@@ -1,7 +1,7 @@
 # AgentMesh 通用协作群：产品方案与实施计划
 
 - 日期：2026-10-30。
-- 文档状态：执行中；用户已于 2026-10-30 授权实施完整方案。P1 与 P2.1/P2.2 已验证复核，下一步 P2.3；按 slice 验证、外审、提交后推进。
+- 文档状态：执行中；用户已于 2026-10-30 授权实施完整方案。P1 与 P2.1–P2.3 已验证复核，下一步 P2.4；按 slice 验证、外审、提交后推进。
 - 目标：让用户在 Studio 建立长期多 agent 团队，分配职责，让成员自主讨论并交付方案、研究、文档、分析或软件，同时看清人员、责任、进度、全过程、上下文和产物。
 - 技术基础：沿用本仓库 Node.js >= 22、TypeScript、React、Mantine、Vite、app-server 与现有 CLI adapter；第一版不引入新的数据库、前端框架或 agent 宿主协议。
 - 维护约定：根目录 `plan.md` 是本功能唯一有效规格、实施清单和进度事实源；旧讨论稿仅保留指向本文件的索引。首版按 P1–P6 推进；P7 为后续工作目录/workflow 扩展，不阻塞首版，使用 `superpowers:executing-plans`；默认一个主控，外审通过 AgentMesh 完成，不默认启动并行编码。
@@ -555,7 +555,7 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
   - 收尾：执行 9.1 第 6–7 条，逐项更新证据和活指针。
   - 建议提交：`功能(runtime)：实现协作任务决策与全局状态投影`。
 
-- [ ] P2.3 实现受控资料读取与来源证据
+- [x] ~~P2.3 实现受控资料读取与来源证据~~
   - Slice：`P2.3`；依赖：P2.2。
   - 文件：新增 packages/runtime/src/rooms/materials.ts、tests-node/room-materials.test.ts。
   - 目标与动作：实现本地导入、授权 HTTP(S) 读取、material.request 队列、来源哈希和四类 SourceRef（material、context_entry、trace、self_reported）；固定超时/大小限制，重定向逐跳校验，网络读取内容只作为数据。
@@ -565,7 +565,7 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
   - 外审执行：按 9.1 的 AgentMesh review stage 合同，只读 reviewer 核对本 slice 需求、差异与验证。
   - 外审失败策略：按 9.1 第 5 条，修复已接受问题后回归再审；外审不可用重试后仍失败则 needs_decision。
   - 证据：`docs/reviews/rooms/p2.3.md` 保存验证、审查、日志/产物引用。
-  - 进度记录：未开始；未验证、未审查、日志未写、未提交（仅制定计划）；下一步为本阶段下一项或 P2.Z。
+  - 进度记录：2026-10-31完成；21项资料专项和840项全量通过，边界/whitespace通过；独立native复核已修复目录替换、空正文、迟到结果、非法URL问题并定向LGTM，经AgentMesh workflow-20261031011746归档裁决ready。Opus workflow-20261031004923首次超时且重试中，不计为通过；证据docs/reviews/rooms/p2.3.md，随本地提交收尾。下一步P2.4。
   - 收尾：执行 9.1 第 6–7 条并更新活指针。
   - 建议提交：`功能(runtime)：增加受控资料读取与来源记录`。
 

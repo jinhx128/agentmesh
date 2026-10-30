@@ -39,7 +39,7 @@ export function projectRoomOverview(state: RoomState): RoomOverview {
       decisions: state.decisions.filter((d) => d.goalId === goal?.id && d.state === "pending").length,
       grants: state.actionRequests.filter((r) => r.goalId === goal?.id && r.state === "pending").length,
       blockedTasks: blocked.length,
-      failures: tasks.filter((t) => t.state === "failed").length + state.outbox.filter((o) => o.goalId === goal?.id && o.state === "failed").length,
+      failures: tasks.filter((t) => t.state === "failed").length + state.outbox.filter((o) => o.goalId === goal?.id && o.state === "failed").length + state.materialRequests.filter((r) => r.goalId === goal?.id && r.state === "failed").length,
       interrupted: turns.filter((t) => t.state === "interrupted" && !t.reconciliation).length,
       budget: goal && (goal.budget.chargedCalls >= goal.budget.maxCalls || goal.budget.activeElapsedMs >= goal.budget.activeDurationMs) ? 1 : 0,
     },

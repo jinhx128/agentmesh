@@ -7,6 +7,7 @@ import { RoomCommandError, acceptRoomTask, activeRoomTurn, applyRoomTaskUpdate, 
 import { consumeRoomGrant, closeRoomGoalWork, expireRoomActionRequests } from "./decisions.js";
 import { requestRoomControl, settleRoomControls, type RoomEmitter } from "./controls.js";
 import { projectRoomOverview } from "./projections.js";
+import { normalizeRoomMaterialLocator, queueRoomMaterialRequest } from "./materials.js";
 
 export type RoomActor = { kind: "user" } | { kind: "member"; memberId: string; turnId: string; attemptId: string; epoch: number };
 type Request = z.infer<typeof RoomCommandRequestSchema>;
@@ -34,7 +35,7 @@ export class RoomService {
     const index = this.store.readIndex(roomId);
     // Projection does not load historical messages, source bodies or snapshots.
     const state = { schemaVersion: 1, room: index.room } as RoomState;
-    for (const key of ["members", "goals", "tasks", "turns", "outbox", "decisions", "controlRequests", "actionRequests"] as const) Object.assign(state, { [key]: this.store.readCollection(roomId, index, key) });
+    for (const key of ["members", "goals", "tasks", "turns", "outbox", "decisions", "controlRequests", "actionRequests", "materialRequests"] as const) Object.assign(state, { [key]: this.store.readCollection(roomId, index, key) });
     return projectRoomOverview(state);
   }
   /** Internal scheduling primitive. The snapshot and ownership are checked in
@@ -147,6 +148,10 @@ export class RoomService {
         state.messages.push({ id, sequence: nextSequence(), goalId: goal?.id ?? null, goalGeneration: goal?.generation ?? null, taskId: command.taskId ?? null, authorId: actorId, to: command.to, body: command.body, kind: command.inReplyTo ? "reply" : "message", inReplyTo: command.inReplyTo ?? null, turnId: turn?.id ?? null, contextSnapshotId: turn?.contextSnapshotId ?? null, deliveryState: "queued" });
         emit("message.sent", id, "消息已排队", goal?.id ?? null); return id;
       }
+      case "material.request": {
+        const request = queueRoomMaterialRequest(state, command, actor.kind === "user" ? state.room.coordinatorId! : actor.memberId, goal!.id);
+        emit("material.changed", request.id, request.error ?? "资料请求已排队", goal!.id); return request.id;
+      }
       case "task.propose": {
         if (command.ownerId) enabledRoomMember(state, command.ownerId);
         const id = randomUUID(), managed = actor.kind === "user" || actor.memberId === state.room.coordinatorId;
@@ -243,7 +248,8 @@ export class RoomService {
       case "grant.create": {
         userOnly(); if (command.memberId) enabledRoomMember(state, command.memberId);
         if (command.expiresAt && Date.parse(command.expiresAt) <= Date.now()) throw new RoomCommandError("授权有效期已过");
-        const id = randomUUID(); state.grants.push({ id, goalId: goal!.id, revision: 0, capability: command.capability, object: command.object, memberId: command.memberId, maxUses: command.maxUses, used: 0, expiresAt: command.expiresAt, state: "active" });
+        const object = command.capability === "material.read" ? normalizeRoomMaterialLocator(state.room.workspacePath, command.object) : command.object;
+        const id = randomUUID(); state.grants.push({ id, goalId: goal!.id, revision: 0, capability: command.capability, object, memberId: command.memberId, maxUses: command.maxUses, used: 0, expiresAt: command.expiresAt, state: "active" });
         if (command.requestId) {
           const request = state.actionRequests.find((r) => r.id === command.requestId && r.goalId === goal!.id && r.goalGeneration === goal!.generation && r.state === "pending");
           if (!request || request.capability !== command.capability || request.object !== command.object || (command.memberId && command.memberId !== request.requesterId)) throw new RoomCommandError("授权与原请求不匹配");

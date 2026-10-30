@@ -55,3 +55,4 @@ export * from "./workspaces/registry.js";
 export * from "./rooms/store.js";
 export * from "./rooms/service.js";
 export * from "./rooms/projections.js";
+export * from "./rooms/materials.js";

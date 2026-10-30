@@ -152,6 +152,7 @@ export const RoomControlRequestSchema = z.strictObject({
 });
 export const RoomMaterialRequestSchema = z.strictObject({
   id: Id, goalId: Id, goalGeneration: z.number().int().positive(), memberId: Id, taskId: NullableId,
+  revision: Revision.default(0), shareWithGoal: z.boolean().default(false),
   locator: Text, purpose: Text, grantId: NullableId,
   state: z.enum(["pending", "reading", "completed", "failed", "cancelled"]), resultVersionId: NullableId, error: Text.nullable(),
 });
@@ -240,7 +241,7 @@ export const RoomOutboxItemSchema = z.strictObject({
 });
 export const RoomEventSchema = z.strictObject({
   id: Id, sequence: z.number().int().positive(), revision: z.number().int().positive(), at: z.iso.datetime(),
-  type: z.enum(["goal.activated", "task.ready", "artifact.in_review", "review.revise", "delivery.ready", "dependency.resolved", "message.received", "material.completed", "decision.resolved", "room.created", "room.archived", "room.restored", "member.changed", "goal.changed", "task.changed", "turn.changed", "message.sent", "context.changed", "artifact.submitted", "review.submitted", "decision.requested", "grant.changed", "budget.changed", "command.rejected", "control.requested", "control.changed", "action_request.changed"]),
+  type: z.enum(["goal.activated", "task.ready", "artifact.in_review", "review.revise", "delivery.ready", "dependency.resolved", "message.received", "material.completed", "material.changed", "decision.resolved", "room.created", "room.archived", "room.restored", "member.changed", "goal.changed", "task.changed", "turn.changed", "message.sent", "context.changed", "artifact.submitted", "review.submitted", "decision.requested", "grant.changed", "budget.changed", "command.rejected", "control.requested", "control.changed", "action_request.changed"]),
   goalId: NullableId, actorId: Id, entityId: Id, message: z.string(),
 });
 export const RoomViewCursorSchema = z.strictObject({ sequence: Revision });
