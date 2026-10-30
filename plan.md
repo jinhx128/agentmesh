@@ -490,11 +490,11 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
   - 外审执行：按 9.1 的 AgentMesh review stage 合同，只读 reviewer 检查本 slice 的需求、差异和验证证据。
   - 外审失败策略：按 9.1 第 5 条；有未解决 Must Fix 不进入下一 slice，高风险不可用时 needs_decision。
   - 证据：`docs/reviews/rooms/p1.1.md` 记录命令、结果、外审及截图/日志引用；原始运行记录保留在本地 packet/call 中。
-  - 进度记录：2026-10-30 完成；30 项合同测试、边界检查退出 0；全量 npm test 768/768（含 P1.2 预备测试）。AgentMesh DeepSeek 正式外审和本地独立定向复核已处理，后者 LGTM；证据 docs/reviews/rooms/p1.1.md。随本 slice 中文 commit 提交（确切 hash 记入下一次进度更新）。唯一下一步 P1.2。
+  - 进度记录：2026-10-30 完成；30 项合同测试、边界检查退出 0；全量 npm test 768/768（含 P1.2 预备测试）。AgentMesh DeepSeek 正式外审和本地独立定向复核已处理，后者 LGTM；证据 docs/reviews/rooms/p1.1.md。已提交 `45a0280`（功能(core)：定义通用协作群合同与全局视图样例）。唯一下一步 P1.2。
   - 收尾：执行 9.1 第 6–7 条，逐项更新证据和活指针。
   - 建议提交：`功能(core)：定义通用协作群合同与全局视图样例`。
 
-- [ ] P1.2 验证 adapter 能力并固化交互降级
+- [x] ~~P1.2 验证 adapter 能力并固化交互降级~~
   - Slice：`P1.2`；依赖：P1.1。
   - 文件：新增 packages/runtime/src/adapters/room-capabilities.ts、tests-node/room-capabilities.test.ts、docs/diagnostics/room-agent-capability-matrix.md。
   - 目标与动作：对首版要支持的已安装 CLI 逐项探针：禁用执行工具、结构化信封、流式内容、cwd、取消进程树和权限事件；保存命令/版本/结果；验证 finalText 来自何种完成事件/最终文件并与日志分离，使用含中文、多行正文和 JSON 示例的实际信封探针；不支持项显式降级。至少验证一个真实 provider 的禁用工具/文本信封/取消能力和三个独立成员实例；其他 provider 逐个验证后开放，单家不可用不阻塞其余已验证成员。原生工具/联网轨迹探针放到 P7，不作为首版前置条件。
@@ -504,7 +504,7 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
   - 外审执行：按 9.1 的 AgentMesh review stage 合同，只读 reviewer 检查本 slice 的需求、差异和验证证据。
   - 外审失败策略：按 9.1 第 5 条；有未解决 Must Fix 不进入下一 slice，高风险不可用时 needs_decision。
   - 证据：`docs/reviews/rooms/p1.2.md` 记录命令、结果、外审及截图/日志引用；原始运行记录保留在本地 packet/call 中。
-  - 进度记录：未开始；验证未运行；审查未运行；日志未写；未提交（当前仅制定计划）；完成后下一步为本阶段下一项或阶段 Z。
+  - 进度记录：2026-10-30 完成；37 项专项与 npm test 770/770、边界/whitespace 检查退出 0；真实三成员与活动中取消探针通过。AgentMesh Opus 外审 4 Should 已修复，本地独立补充复核 LGTM。证据 docs/reviews/rooms/p1.2.md；随本 slice 提交；下一步 P1.Z。
   - 收尾：执行 9.1 第 6–7 条，逐项更新证据和活指针。
   - 建议提交：`功能(adapter)：验证协作群能力并定义降级行为`。
 
@@ -1057,5 +1057,6 @@ Summary: 4 Must, 2 Should, 0 Nit
 ### 13.6 实施进度（2026-10-30）
 
 - P1.1 完成共享合同、30 项测试、全局视图 fixture 与读模型；正式外审和独立修复复核已完成，证据见 docs/reviews/rooms/p1.1.md。
-- 唯一当前下一步：P1.2 能力门禁；真实 Claude 三实例/取消探针已预备，尚未完成 P1.2 外审或阶段门禁。
+- P1.2 能力门禁完成：37 项专项、770 项全量回归和真实 Claude 三实例/活动中取消探针通过，外审问题已闭环。
+- 唯一当前下一步：P1.Z 阶段门禁，AgentMesh Opus independent workflow-20261030181429 审查中。
 - 产品保持 not_ready；Studio/运行时尚未实现。本节覆盖前文历史记录中的“下一步 P1.1”。

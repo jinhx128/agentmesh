@@ -1,4 +1,5 @@
 export * from "./adapters.js";
+export * from "./adapters/room-capabilities.js";
 export * from "./agents/lifecycle.js";
 export * from "./adapters/plugin.js";
 export * from "./adapters/session.js";
