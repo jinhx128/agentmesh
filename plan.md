@@ -477,7 +477,7 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
 
 ### P1. 合同、能力探针与 Studio 读模型样例
 
-- [ ] P1 阶段完成门禁（仅在 P1.Z 验证、审查、日志和提交后完成）
+- [x] ~~P1 阶段完成门禁~~
 - 阶段目标：先固化通用任务和全局可视性的可测试合同，验证实际 agent 能力，避免运行时完成后补字段。
 
 - [x] ~~P1.1 定义领域合同与全局视图回放样例~~
@@ -504,11 +504,11 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
   - 外审执行：按 9.1 的 AgentMesh review stage 合同，只读 reviewer 检查本 slice 的需求、差异和验证证据。
   - 外审失败策略：按 9.1 第 5 条；有未解决 Must Fix 不进入下一 slice，高风险不可用时 needs_decision。
   - 证据：`docs/reviews/rooms/p1.2.md` 记录命令、结果、外审及截图/日志引用；原始运行记录保留在本地 packet/call 中。
-  - 进度记录：2026-10-30 完成；37 项专项与 npm test 770/770、边界/whitespace 检查退出 0；真实三成员与活动中取消探针通过。AgentMesh Opus 外审 4 Should 已修复，本地独立补充复核 LGTM。证据 docs/reviews/rooms/p1.2.md；随本 slice 提交；下一步 P1.Z。
+  - 进度记录：2026-10-30 完成；37 项专项与 npm test 770/770、边界/whitespace 检查退出 0；真实三成员与活动中取消探针通过。AgentMesh Opus 外审 4 Should 已修复，本地独立补充复核 LGTM。证据 docs/reviews/rooms/p1.2.md；已提交 `156218a`；下一步 P1.Z。
   - 收尾：执行 9.1 第 6–7 条，逐项更新证据和活指针。
   - 建议提交：`功能(adapter)：验证协作群能力并定义降级行为`。
 
-- [ ] P1.Z 阶段收尾校准
+- [x] ~~P1.Z 阶段收尾校准~~
   - Slice：`P1.Z`；依赖：本阶段所有实现 slice。
   - 文件：`plan.md`、`docs/reviews/rooms/p1-gate.md`、本阶段适用的 README/手册/变更记录；涉及代码问题只修对应所有权模块。
   - 目标与动作：复核本阶段目标、上下文/能力限制、需求映射、所有已接受发现和待办；校准文档承诺与真实实现。
@@ -518,7 +518,7 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
   - 外审执行：AgentMesh review stage 提供完整阶段证据和残余风险，重点检查需求偏差及前阶段回归。
   - 外审失败策略：核对发现后修复再审；不可用先重试/换审，高风险或验证不足时 needs_decision，不勾完成。
   - 证据：`docs/reviews/rooms/p1-gate.md`、测试日志、外审结果、README/index 适用性与 commit。
-  - 进度记录：未开始；未验证、未审查、未写阶段日志、未提交；下一步在门禁通过后为 P2.1。
+  - 进度记录：2026-10-30 完成；37 项专项和 770 项全量通过。Opus independent 外审首次超时、600 秒重试完成，0 Must/6 Should/5 Nit；P1→P2 无阻断，启用前待办明确挂入 P3.1，证据 docs/reviews/rooms/p1-gate.md。阶段文档随本提交；唯一下一步 P2.1。
   - 收尾：同步实际进度和日志、最终验证、提交后勾选本阶段门禁。
   - 建议提交：`文档：校准协作群 P1 阶段交付证据`。
 
@@ -617,7 +617,7 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
 - 阶段目标：让团队能自主交流并交付，进程行为和 UI 状态始终有证据。
 
 - [ ] P3.1 抽取可控调用与结构化动作执行
-  - Slice：`P3.1`；依赖：P2.Z。
+  - Slice：`P3.1`；依赖：P2.Z。启用前必须关闭 docs/reviews/rooms/p1-gate.md 的 6 项能力证据和 5 项诊断待办，并重新跑真实探针。
   - 文件：新增 packages/runtime/src/invocations/process.ts、protocol.ts；修改 packages/runtime/src/adapters.ts；新增 tests-node/invocation-process.test.ts、room-protocol.test.ts。
   - 目标与动作：补齐实际 cwd、记录工作区配置解析与执行目录分离、生命周期事件、外部取消和进程树清理；最终回答通道规范化，日志有界保存，超限/非零退出不提交动作；P3–P6 的 cwd 固定为按 attempt 隔离目录，仅放行已验证禁用执行工具的文本信封成员，资料由运行时注入；将房间受管调用接入；实现完整 JSON 信封和内部动作执行器（CLI 入口后置 P7.2），身份从执行上下文绑定；普通文本输出不执行动作；仅对无成功动作的格式/旧 revision 错误自动修正一次，记录 repair 关联和预算。
   - 产出：startTurn/stopTurn 底层调用和逐动作去重回执；首版使用新调用重建上下文。
@@ -1058,5 +1058,6 @@ Summary: 4 Must, 2 Should, 0 Nit
 
 - P1.1 完成共享合同、30 项测试、全局视图 fixture 与读模型；正式外审和独立修复复核已完成，证据见 docs/reviews/rooms/p1.1.md。
 - P1.2 能力门禁完成：37 项专项、770 项全量回归和真实 Claude 三实例/活动中取消探针通过，外审问题已闭环。
-- 唯一当前下一步：P1.Z 阶段门禁，AgentMesh Opus independent workflow-20261030181429 审查中。
+- P1.Z 门禁完成；Opus independent workflow-20261030181429 无阻断项。能力证据待办明确要求在 P3.1 启用前处理，见 docs/reviews/rooms/p1-gate.md。
+- 唯一当前下一步：P2.1；15 项初始事务/崩溃/并发测试通过，正在修复独立审查发现的 macOS 时区身份问题，尚未完成外审或提交。
 - 产品保持 not_ready；Studio/运行时尚未实现。本节覆盖前文历史记录中的“下一步 P1.1”。
