@@ -1,7 +1,7 @@
 # AgentMesh 通用协作群：产品方案与实施计划
 
 - 日期：2026-10-30。
-- 文档状态：执行中；用户已于 2026-10-30 授权实施完整方案。当前从 P1.1 开始，按 slice 验证、外审、提交后推进。
+- 文档状态：执行中；用户已于 2026-10-30 授权实施完整方案。当前 P1.1 已验证与复核，正在实现 P1.2；按 slice 验证、外审、提交后推进。
 - 目标：让用户在 Studio 建立长期多 agent 团队，分配职责，让成员自主讨论并交付方案、研究、文档、分析或软件，同时看清人员、责任、进度、全过程、上下文和产物。
 - 技术基础：沿用本仓库 Node.js >= 22、TypeScript、React、Mantine、Vite、app-server 与现有 CLI adapter；第一版不引入新的数据库、前端框架或 agent 宿主协议。
 - 维护约定：根目录 `plan.md` 是本功能唯一有效规格、实施清单和进度事实源；旧讨论稿仅保留指向本文件的索引。首版按 P1–P6 推进；P7 为后续工作目录/workflow 扩展，不阻塞首版，使用 `superpowers:executing-plans`；默认一个主控，外审通过 AgentMesh 完成，不默认启动并行编码。
@@ -480,7 +480,7 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
 - [ ] P1 阶段完成门禁（仅在 P1.Z 验证、审查、日志和提交后完成）
 - 阶段目标：先固化通用任务和全局可视性的可测试合同，验证实际 agent 能力，避免运行时完成后补字段。
 
-- [ ] P1.1 定义领域合同与全局视图回放样例
+- [x] ~~P1.1 定义领域合同与全局视图回放样例~~
   - Slice：`P1.1`；依赖：无。
   - 文件：新增 packages/core/src/rooms.ts、tests-node/room-contracts.test.ts、tests-node/fixtures/rooms/general-team.json；修改 packages/core/src/index.ts。
   - 目标与动作：固化第 5–7 节 schema/状态转换/动作与回执；逐项检查每个完成条件都有用户命令/成员动作写入来源；包含 review.submit、decision.record、context.propose、material.request、task.assign/依赖更新、nextStep/waitingOn、查看游标；明确业务事件唤醒表、无目标直接答复和对象级并发前置条件；定义关注计数的进入清除规则、上下文完整性；录制 3 人研究目标含等待回复、资料变更、文档分叉和等待用户的 fixture。
@@ -490,7 +490,7 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
   - 外审执行：按 9.1 的 AgentMesh review stage 合同，只读 reviewer 检查本 slice 的需求、差异和验证证据。
   - 外审失败策略：按 9.1 第 5 条；有未解决 Must Fix 不进入下一 slice，高风险不可用时 needs_decision。
   - 证据：`docs/reviews/rooms/p1.1.md` 记录命令、结果、外审及截图/日志引用；原始运行记录保留在本地 packet/call 中。
-  - 进度记录：未开始；验证未运行；审查未运行；日志未写；未提交（当前仅制定计划）；完成后下一步为本阶段下一项或阶段 Z。
+  - 进度记录：2026-10-30 完成；30 项合同测试、边界检查退出 0；全量 npm test 768/768（含 P1.2 预备测试）。AgentMesh DeepSeek 正式外审和本地独立定向复核已处理，后者 LGTM；证据 docs/reviews/rooms/p1.1.md。随本 slice 中文 commit 提交（确切 hash 记入下一次进度更新）。唯一下一步 P1.2。
   - 收尾：执行 9.1 第 6–7 条，逐项更新证据和活指针。
   - 建议提交：`功能(core)：定义通用协作群合同与全局视图样例`。
 
@@ -1053,3 +1053,9 @@ Summary: 4 Must, 2 Should, 0 Nit
 以上六项均已落实到方案和指定验证项；这只表示文档修订，不代表实现已经通过测试。没有增加阶段、slice 或产品模块。核对源码入口：packages/runtime/src/adapters.ts、adapters/invocation.ts、adapters/plugin.ts、workspaces/registry.ts、packages/app-server/src/server.ts、packet-browser.ts 及 Studio API client。前轮定向 LGTM 只覆盖当时的五项文字合同，不自动覆盖本轮新增修订；实施中的状态/权限/恢复外审仍按 9.1 执行。
 
 本轮文档验证采用原结构/依赖检查及 whitespace 检查，并静态核对“单次发目标→分工→开工→送审→返工或通过→主持汇总”的事件链；没有运行产品测试或真实 UI 演示。产品状态仍为 not_ready，实施下一步仍为 P1.1。
+
+### 13.6 实施进度（2026-10-30）
+
+- P1.1 完成共享合同、30 项测试、全局视图 fixture 与读模型；正式外审和独立修复复核已完成，证据见 docs/reviews/rooms/p1.1.md。
+- 唯一当前下一步：P1.2 能力门禁；真实 Claude 三实例/取消探针已预备，尚未完成 P1.2 外审或阶段门禁。
+- 产品保持 not_ready；Studio/运行时尚未实现。本节覆盖前文历史记录中的“下一步 P1.1”。

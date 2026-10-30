@@ -1,0 +1,89 @@
+# 协作群合同 v1
+
+本合同由 `packages/core/src/rooms.ts` 导出，根 `plan.md` 为范围与进度事实源。Schema 校验数据形状和引用；它不是授权器。所有写入必须由后续 Room service 在可信调用身份、目标代际、对象版本和当前授权下执行。当前 slice 不提供可运行的协作群。
+
+## 身份、版本与不可变字段
+
+- Member.id 是群内实例，agentId 是注册配置引用；两个成员可引用同一 agentId。`user` 保留为本地用户身份。
+- 每个实体的 id、所属群（存储位置）、goalId 不可修改；Turn 的 attemptId、启动快照和成员身份，ArtifactVersion 的正文/哈希/来源/作者/基线，Review 的目标版本和作者均不可覆写。更正通过新实体/版本留下因果关系。
+- Task/Goal/Member/ContextEntry 的 revision 分别递增。追加聊天不会使任务 expectedRevision 失效。Room.revision 是事务版本，Room.sequence 是已提交事件水位；二者不要求相等。viewSequence 取已提交 sequence 内的 max，不能代表成员已读。
+- 复核保留 `assignmentRevision`，按提交当时的指派校验；换复核者不得重写或丢弃历史。任务验收保存 `acceptance`（验收者、criteria 副本、成果/消息/决定引用、sequence），协调任务可用答复或决定验收。目标完成保存不可变 `completion` 引用；后续资料过期只加需复核标记，不使完成历史不可读。
+- 复核使用数值 `criteriaVersion`，与 Goal.criteriaVersion 一致（替代设计示例中的字符串 criteriaVersionId）。接受版本必须存在且属于该目标；来源过期或缺乏对应版本复核不能完成目标。
+- Schema 可识别 `check.request` 和 workspace ReviewTarget，P7 前执行器统一返回 unsupported。原生 trace 来源尚未启用，不得写入有效状态；自报来源保留 self_reported 标签。
+
+## 动作权限与证据
+
+下列权限都需要活跃目标、当前代际与有效回合；用户控制命令不以 agent 自报身份授权。
+
+| 动作 | 可请求者 | 提交前证据/限制 |
+| --- | --- | --- |
+| message.send | 用户、已启用成员 | 群内接收者、同目标任务/回复，普通 notification 不唤醒 |
+| task.propose | 用户、成员 | 候选方案；被主持采纳并具备负责人后才可调度 |
+| task.assign / dependencies.update | 用户、获授权主持 | 对象 revision；成员可用、复核独立、同目标无环；运行中先停止 |
+| task.update | 负责人、用户、获授权主持 | 状态图 + task criteria 对应证据；done 不能仅凭请求写入 |
+| context.propose | 成员 | kind/来源、同目标；提议不自动变成用户硬约束或群知识 |
+| material.request | 成员 | 精确 locator 的 Grant、次数/有效期、大小和地址策略；无目标禁止 |
+| artifact.submit | 任务负责人（或用户） | 受控正文/路径、来源、冻结输入；旧 baseVersion 产生分叉 |
+| review.submit | 指派的独立复核者 | 同任务、确切成果版本、当前验收版本；不能复核自己的成果 |
+| decision.record | 用户、授权范围内的主持 | scope 与 Grant 匹配；user_scope 仅用户可采纳 |
+| decision.request | 成员 | 同目标 blockedTaskIds，问题/选项有记录 |
+| goal.propose_completion | 主持 | 只提出完成；运行时检查交付、复核、任务、决策和中断 |
+| check.request | P7 授权成员 | 首版 unsupported；后续仅已登记检查及资源许可 |
+
+用户直接上传成果时 authorId=user，turnId/contextSnapshotId=null，来源引用仍校验；不伪造模型调用快照。
+
+用户命令另外覆盖创建/排队目标、成员维护、预算扩充、任务/目标暂停恢复取消、Grant、决策回应、上下文采纳/移除/提升、成果采纳、中断核对、归档恢复。暂停/撤销无需陈旧快照阻塞，但在提交时校验最新目标和进程状态。用户或主持豁免任务必须记录接受者/理由，不能豁免必需交付项。
+
+## 状态转换证据
+
+| 对象与转换 | 权限及必要条件 |
+| --- | --- |
+| Task.todo → ready / waiting_dependency / waiting_user | 用户/授权主持采纳；负责人、依赖、输入已校验 |
+| ready → running | 仅调度器；唯一负责人 Turn 与任务同事务开始，预算预留成功 |
+| running → ready / waiting_* / in_review | 仅结束事务；回合退出、动作回执与 disposition 匹配 |
+| running → done / in_review → done | 运行时；任务验收证据成立，需独立复核时精确绑定版本 |
+| in_review → needs_revision | 指派复核者提交 revise，保留对应版本与 findings |
+| needs_revision / waiting_* → ready | 运行时重新检查等待对象/依赖、目标和 suspended；非任意消息唤醒 |
+| running → failed / interrupted | 执行证据/恢复核对；不确定副作用不得自动重跑 |
+| failed / interrupted → ready | 用户核对、明确继续，创建新 attempt；不能复用旧 epoch |
+| 非终态 → cancelled | 用户/获授权主持；先停止活动回合；保留历史与交付义务 |
+| done / cancelled | 终态，不原地重开；创建后继任务 |
+| Goal.queued → active | 运行时，群内无其他当前目标且旧回合已退出 |
+| active → waiting_user / ready_for_user | 运行时根据结构化阻塞/交付条件；不是队列空即完成 |
+| active / waiting_user / ready_for_user → paused | 用户控制，先 stopping，确认退出后 paused |
+| paused / waiting_user → active | 用户继续或所登记等待事项完成；预算及中断重新校验 |
+| 非终态 Goal → completed | 必需交付 accepted + 精确版本复核 + 无必需决策/未决任务/活动或中断回合 |
+| 非终态 Goal → cancelled / failed | 控制或不可恢复错误；关闭代际并取消未投递工作 |
+| Turn.queued → starting → running | 同事务记录 intent/预算，进程启动证据，冻结上下文 |
+| starting / running → stopping → cancelled / interrupted | 外部停止、退出证据；未知副作用用 interrupted |
+| running → succeeded / failed | 已验证最终通道与退出状态；成功退出不等于业务完成 |
+
+Task.suspended 与业务状态正交：停止确认前仍 running + stopping，干净退出后 ready 且 suspended；未知副作用为 interrupted。咨询/复核 Turn 可引用 taskId，但不持该任务的负责人执行身份。
+
+## 概览与关注计数
+
+概览从同一已提交 revision 确定性投影，前端不调用模型推测进度。历史回放样例位于 `tests-node/fixtures/rooms/general-team.json`。
+
+| 计数 | 进入 | 清除 |
+| --- | --- | --- |
+| decisions | 当前目标 pending DecisionRequest | resolved / cancelled 或目标关闭 |
+| grants | 当前目标等待有效授权的请求 | 授权/拒绝/请求取消 |
+| blockedTasks | 当前目标 waiting_reply / waiting_dependency / waiting_user | 状态离开等待，暂停单独展示 |
+| failures | 当前目标未处理的失败任务/投递 | 用户处理、重派或目标关闭 |
+| interrupted | 尚未核对的中断回合 | 有证据的 reconcile |
+| budget | 任一调度预算耗尽 | 用户扩充且重新检查可运行 |
+| unreadChanges | 已提交关键事件 sequence 高于本地 viewSequence | 前端实际显示后推进游标 |
+
+回放：主持负责 synthesis；研究员 compare 等复核员回复；复核员 verify 等用户 decision-1。两位专员使用同一 agentId，各自状态/职责隔离。snapshot-1 使用 source-v1，明确列出运行后才更新的 source-v2；proposal 同时保留 version-1 和分叉 version-2，旧复核不能自动覆盖新版本。
+
+下一回合预览与冻结快照独立。快照列出真实注入正文 blob、版本来源、省略理由与实际字节数；宿主附加上下文 unknown 不伪装为完整可见，unknown token 不显示估计数值。
+
+## 输入与响应
+
+用户命令外层明确携带 goalId/goalGeneration（群级和空闲聊天为 null），提交时核对绑定对象；不根据处理当时的当前目标猜测。成员身份与目标范围来自可信 Turn。
+
+完整 finalText 严格解析为 RoomTurnResult，UTF-8 最多 256 KiB、16 个动作，拒绝重复 action id 和额外身份字段。不从日志截取 JSON，不截断执行。动作按 (attemptId, actionId) 幂等，逐项事务提交，失败之后明确 skipped；只有零成功且无未知副作用的格式/旧版本错误允许一次修正，正常计费与计数。
+
+goalId=null 的直接答复仍有 Turn/快照，只允许 actions=[]、done、无 nextStep/waitingOn。该解析器拒绝越权信封；调用层仍应保留原文，并向用户显示需要发起目标，不能把解析错误吞掉。
+
+`ROOM_WAKE_EVENTS` 固定业务触发：目标激活→主持、任务 ready→负责人、送审→复核者、revise→负责人、交付就绪→主持、依赖/资料/决定→登记等待者、定向消息→接收者。显示通知和查看游标不入此表。

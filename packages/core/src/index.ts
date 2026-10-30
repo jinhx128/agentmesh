@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export * from "./rooms.js";
+
 export const CURRENT_SCHEMA_VERSION = 1 as const;
 export const SUPPORTED_SCHEMA_VERSIONS = [CURRENT_SCHEMA_VERSION] as const;
 export const CURRENT_PACKET_SCHEMA_VERSION = 2 as const;
