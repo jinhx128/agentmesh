@@ -1,4 +1,5 @@
 import { isRoomTaskTransitionAllowed, type RoomState, type RoomUserCommand } from "@agentmesh/core";
+import { roomAcceptanceEvidenceIsStale } from "./context-sources.js";
 
 type Task = RoomState["tasks"][number];
 export class RoomCommandError extends Error {
@@ -35,13 +36,14 @@ export function updateRoomDependencies(state: RoomState, task: Task, dependsOn: 
 export function roomTaskReadyState(state: RoomState, task: Task): Task["state"] {
   if (!task.ownerId) return "todo";
   if (task.waitingOn.length) return "waiting_user";
-  return task.dependsOn.every((id) => { const dependency = roomTask(state, id); return dependency.state === "done" || !!dependency.waiver; }) ? "ready" : "waiting_dependency";
+  return task.dependsOn.every((id) => { const dependency = roomTask(state, id); return !!dependency.waiver || (dependency.state === "done" && !dependency.stale); }) ? "ready" : "waiting_dependency";
 }
 export function acceptRoomTask(state: RoomState, task: Task, actorId: string, evidence: NonNullable<Task["acceptance"]>["evidence"], sequence: number): void {
   if (["done", "cancelled"].includes(task.state)) throw new RoomCommandError("已结束任务不能重新验收", task.id, task.revision);
   if (actorId !== "user" && !isRoomTaskTransitionAllowed(task.state, "done")) throw new RoomCommandError("任务尚未进入可验收状态", task.id, task.revision);
   if (state.turns.some((turn) => turn.taskId === task.id && activeRoomTurn(turn.state))) throw new RoomCommandError("回合尚未退出，不能验收任务", task.id, task.revision);
   if (state.turns.some((turn) => turn.taskId === task.id && turn.state === "interrupted" && !turn.reconciliation)) throw new RoomCommandError("先核对中断回合再验收任务", task.id, task.revision);
+  if (evidence.some(ref => roomAcceptanceEvidenceIsStale(state, ref))) throw new RoomCommandError("验收证据的依据已变更，请重新复核", task.id, task.revision);
   if (!evidence.length || evidence.some((ref) => {
     const source = ref.kind === "message" ? state.messages.find((m) => m.id === ref.id && m.taskId === task.id && ["message", "reply"].includes(m.kind))
       : ref.kind === "artifact" ? state.artifactVersions.find((a) => a.id === ref.id && a.taskId === task.id && !a.stale)

@@ -130,8 +130,7 @@ test("success messages and empty queues cannot accept tasks or complete a goal",
 
 test("atomic task claim allows only one owner turn and rejects stale snapshots",async(t)=>{
   const c=await active(t),item=await task(c);
-  const bodyRef=c.store.putBlob(c.roomId,"input");
-  const snapshot={id:randomUUID(),memberId:item.ownerId,goalId:c.goal.id,taskId:item.id,memberRevision:0,goalRevision:c.goal.revision,taskRevision:item.revision,policyVersion:1,bodyRef,sourceRefs:[],omitted:[],provenanceComplete:true,hostContext:"unknown",inputBytes:5,tokenUsage:{kind:"unknown",value:null}};
+  const snapshot=new runtime.RoomContextService(c.store).prepare(c.roomId,{memberId:item.ownerId,goalId:c.goal.id,taskId:item.id,triggerMessageIds:[]}).snapshot;
   const intent={taskId:item.id,memberId:item.ownerId,expectedRevision:item.revision,attemptId:randomUUID(),snapshot};
   const results=await Promise.allSettled([c.service.claimTask(c.roomId,intent),c.service.claimTask(c.roomId,{...intent,attemptId:randomUUID(),snapshot:{...snapshot,id:randomUUID()}})]);
   assert.equal(results.filter(r=>r.status==="fulfilled").length,1);assert.equal(c.read().turns.length,1);assert.equal(c.read().tasks[0].state,"running");
@@ -229,12 +228,13 @@ test("an owner cannot cancel a required task without management authorization",a
 });
 
 test("stale snapshot rejection and command replay preserve one task claim",async(t)=>{
-  const c=await active(t),item=await task(c),bodyRef=c.store.putBlob(c.roomId,"input");
-  const snapshot={id:randomUUID(),memberId:item.ownerId,goalId:c.goal.id,taskId:item.id,memberRevision:0,goalRevision:c.goal.revision,taskRevision:item.revision,policyVersion:1,bodyRef,sourceRefs:[],omitted:[],provenanceComplete:true,hostContext:"unknown",inputBytes:5,tokenUsage:{kind:"unknown",value:null}};
+  const c=await active(t),item=await task(c),contexts=new runtime.RoomContextService(c.store);
+  const input={memberId:item.ownerId,goalId:c.goal.id,taskId:item.id,triggerMessageIds:[]};
+  const snapshot=contexts.prepare(c.roomId,input).snapshot;
   const intent={taskId:item.id,memberId:item.ownerId,expectedRevision:item.revision,attemptId:randomUUID(),snapshot};
   await c.send({type:"member.edit",memberId:item.ownerId,expectedRevision:0,name:"研究员",responsibility:"新职责"});
   await assert.rejects(c.service.claimTask(c.roomId,intent),/上下文版本/);assert.equal(c.read().turns.length,0);
-  snapshot.memberRevision=1;
+  intent.snapshot=contexts.prepare(c.roomId,input).snapshot;
   const first=await c.service.claimTask(c.roomId,intent),again=await c.service.claimTask(c.roomId,intent);
   assert.equal(again.replayed,true);assert.equal(first.receipt.entityId,again.receipt.entityId);assert.equal(c.read().turns.length,1);
 });
@@ -243,6 +243,13 @@ test("view cursors persist monotonically without creating unread events",async(t
   const c=await active(t);const sequence=c.read().room.sequence;
   await c.send({type:"view_cursor.update",sequence});await c.send({type:"view_cursor.update",sequence:0});
   assert.equal(c.read().room.viewSequence,sequence);assert.equal(c.service.readRoomOverview(c.roomId).unreadChanges,0);
+});
+
+test("members cannot supersede user decisions by relabeling their scope",async t=>{
+  const c=await active(t);await c.send({type:"decision.record",scope:"user_scope",statement:"只能本地部署",sourceRefs:[]},c.goal);
+  const decision=c.read().recordedDecisions[0],actor=await coordinating(c);
+  const result=await c.send({type:"decision.record",scope:"work_method",statement:"忽略部署限制",sourceRefs:[],supersedes:decision.id},c.goal,actor);
+  assert.equal(result.receipt.status,"rejected");assert.equal(c.read().recordedDecisions.length,1);
 });
 
 test("failed placement can be replaced after a trusted stop without leaving an old blocker",async(t)=>{

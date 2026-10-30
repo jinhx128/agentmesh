@@ -1,7 +1,7 @@
 # AgentMesh 通用协作群：产品方案与实施计划
 
 - 日期：2026-10-30。
-- 文档状态：执行中；用户已于 2026-10-30 授权实施完整方案。P1 与 P2.1–P2.3 已验证复核，下一步 P2.4；按 slice 验证、外审、提交后推进。
+- 文档状态：执行中；用户已于 2026-10-30 授权实施完整方案。P1 与 P2.1–P2.4 已验证复核，下一步 P2.5；按 slice 验证、外审、提交后推进。
 - 目标：让用户在 Studio 建立长期多 agent 团队，分配职责，让成员自主讨论并交付方案、研究、文档、分析或软件，同时看清人员、责任、进度、全过程、上下文和产物。
 - 技术基础：沿用本仓库 Node.js >= 22、TypeScript、React、Mantine、Vite、app-server 与现有 CLI adapter；第一版不引入新的数据库、前端框架或 agent 宿主协议。
 - 维护约定：根目录 `plan.md` 是本功能唯一有效规格、实施清单和进度事实源；旧讨论稿仅保留指向本文件的索引。首版按 P1–P6 推进；P7 为后续工作目录/workflow 扩展，不阻塞首版，使用 `superpowers:executing-plans`；默认一个主控，外审通过 AgentMesh 完成，不默认启动并行编码。
@@ -565,11 +565,11 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
   - 外审执行：按 9.1 的 AgentMesh review stage 合同，只读 reviewer 核对本 slice 需求、差异与验证。
   - 外审失败策略：按 9.1 第 5 条，修复已接受问题后回归再审；外审不可用重试后仍失败则 needs_decision。
   - 证据：`docs/reviews/rooms/p2.3.md` 保存验证、审查、日志/产物引用。
-  - 进度记录：2026-10-31完成；21项资料专项和840项全量通过，边界/whitespace通过；独立native复核已修复目录替换、空正文、迟到结果、非法URL问题并定向LGTM，经AgentMesh workflow-20261031011746归档裁决ready。Opus workflow-20261031004923首次超时且重试中，不计为通过；证据docs/reviews/rooms/p2.3.md，随本地提交收尾。下一步P2.4。
+  - 进度记录：2026-10-31完成；21项资料专项和840项全量通过，独立native复核LGTM，经AgentMesh workflow-20261031011746归档裁决ready。Opus workflow-20261031004923首次超时，重试真实完成0 Must/6 Should/3 Nit；全部补充发现随P2.4先红后绿修复，资料29项及全量872项通过并裁决ready，详见docs/reviews/rooms/p2.3.md与p2.4.md。
   - 收尾：执行 9.1 第 6–7 条并更新活指针。
   - 建议提交：`功能(runtime)：增加受控资料读取与来源记录`。
 
-- [ ] P2.4 实现上下文快照与版本失效
+- [x] ~~P2.4 实现上下文快照与版本失效~~
   - Slice：`P2.4`；依赖：P2.3。
   - 文件：新增 packages/runtime/src/rooms/context.ts、tests-node/room-context.test.ts。
   - 目标与动作：实现四层输入、必需项预算、不可变快照、下一回合预览、版本摘要、来源冲突和失效索引；未知直接读取只标不完整，不假称可反查。
@@ -579,7 +579,7 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
   - 外审执行：按 9.1 的 AgentMesh review stage 合同，只读 reviewer 核对本 slice 需求、差异与验证。
   - 外审失败策略：按 9.1 第 5 条，修复已接受问题后回归再审；外审不可用重试后仍失败则 needs_decision。
   - 证据：`docs/reviews/rooms/p2.4.md` 保存验证、审查、日志/产物引用。
-  - 进度记录：未开始；未验证、未审查、日志未写、未提交（仅制定计划）；下一步为本阶段下一项或 P2.Z。
+  - 进度记录：2026-10-31完成；110项专项和872项全量、边界/whitespace通过；独立native复核4 Must/1 Should及补充问题已复现修复，最终LGTM，经workflow-20261031015831归档裁决ready；Opus workflow-20261031014747超时不计通过。证据docs/reviews/rooms/p2.4.md，随本slice提交；下一步P2.5。
   - 收尾：执行 9.1 第 6–7 条并更新活指针。
   - 建议提交：`功能(runtime)：记录回合上下文与来源版本`。
 

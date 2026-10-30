@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { randomUUID, createHash } from "node:crypto";
 import childProcesses, { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync, symlinkSync, mkdirSync } from "node:fs";
-import filesystem from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -30,6 +29,86 @@ function fakeIO(handler:(url:string)=>any=()=>response("来源正文")) {
   return {calls,addresses,io:{resolveHost:async()=>[{address:"93.184.216.34",family:4}],get:async(url:URL,address:any)=>{calls.push(url.href);addresses.push(address.address);return handler(url.href);}}};
 }
 
+test("queued goals can retain supplied material until activation without reading ahead", async t => {
+  const fake=fakeIO(),c=await setup(t,{io:fake.io});
+  const created=await c.service.applyRoomCommand(c.roomId,{idempotencyKey:randomUUID(),goalId:null,goalGeneration:null,command:{type:"goal.create",title:"排队目标",request:"排队研究",criteria:["有依据"],deliveries:[{id:"next",kind:"research",title:"分析",required:true,reviewRequired:false,state:"draft",acceptedVersionId:null}]}},{kind:"user"});
+  const goal=c.read().goals.find(g=>g.id===created.receipt.entityId)!;
+  await c.materials.provide(c.roomId,{idempotencyKey:randomUUID(),goalId:goal.id,goalGeneration:goal.generation,locators:["https://example.com/next"],memberId:c.memberId,maxUses:2});
+  await c.materials.process(c.roomId,c.read().materialRequests[0].id);
+  assert.equal(fake.calls.length,0);assert.equal(c.read().materialRequests[0].state,"pending");
+});
+
+test("material request keys are scoped to a goal and member",async t=>{
+  const c=await setup(t);const first=await c.request("https://example.com/a","m1");
+  await c.service.applyRoomCommand(c.roomId,{idempotencyKey:randomUUID(),goalId:c.goal.id,goalGeneration:c.goal.generation,command:{type:"goal.cancel",goalId:c.goal.id}},{kind:"user"});
+  const created=await c.service.applyRoomCommand(c.roomId,{idempotencyKey:randomUUID(),goalId:null,goalGeneration:null,command:{type:"goal.create",title:"下一目标",request:"另一个资料",criteria:["有依据"],deliveries:[{id:"next",kind:"research",title:"分析",required:true,reviewRequired:false,state:"draft",acceptedVersionId:null}]}},{kind:"user"});
+  const goal=c.read().goals.find(g=>g.id===created.receipt.entityId)!;
+  const second=await c.service.applyRoomCommand(c.roomId,{idempotencyKey:randomUUID(),goalId:goal.id,goalGeneration:goal.generation,command:{type:"material.request",requestId:"m1",locator:"https://example.com/b",purpose:"另一个请求"}},{kind:"user"});
+  assert.equal(second.receipt.status,"accepted");assert.notEqual(first.receipt.entityId,second.receipt.entityId);
+});
+
+test("internal room storage is never accepted as user material",async t=>{
+  const c=await setup(t);
+  await assert.rejects(c.provide([`.agentmesh/rooms/${c.roomId}/CURRENT.json`]),/内部|记录|路径/);
+});
+
+test("supplying a missing redirect resumes its original request instead of creating duplicates",async t=>{
+  const fake=fakeIO(url=>url.endsWith("/a")?response("",302,{location:"/b"}):response("final")),c=await setup(t,{io:fake.io});
+  await c.provide(["https://example.com/a"]);const original=c.read().materialRequests[0];
+  await c.materials.process(c.roomId,original.id);
+  assert.equal(Reflect.get(c.read().materialRequests[0],"missingLocator"),"https://example.com/b");
+  await c.provide(["https://example.com/b"]);
+  assert.equal(c.read().materialRequests.length,1);assert.equal(c.read().materialRequests[0].state,"pending");
+  await c.materials.process(c.roomId,original.id);
+  assert.equal(c.read().materialRequests[0].state,"completed");assert.equal(c.read().contextEntries.length,1);
+});
+
+test("explicit grants restore failed requests and dead tasks cancel pending requests",async t=>{
+  const c=await setup(t);await c.request("https://example.com/source","r1");
+  const send=(command:any)=>c.service.applyRoomCommand(c.roomId,{idempotencyKey:randomUUID(),goalId:c.goal.id,goalGeneration:c.goal.generation,command},{kind:"user"});
+  await send({type:"grant.create",goalId:c.goal.id,capability:"material.read",object:"https://example.com/source",memberId:c.memberId,maxUses:2,expiresAt:null});
+  assert.equal(c.read().materialRequests[0].state,"pending");
+  const task=await send({type:"task.propose",title:"读资料",ownerId:c.memberId,dependsOn:[],criteria:["阅读"]});
+  const r=await send({type:"material.request",requestId:"r2",locator:"https://example.com/source",purpose:"阅读",taskId:task.receipt.entityId});
+  await send({type:"task.update",taskId:task.receipt.entityId,expectedRevision:0,state:"cancelled",reason:"取消"});
+  await c.materials.process(c.roomId,r.receipt.entityId!);
+  assert.equal(c.read().materialRequests.find(m=>m.id===r.receipt.entityId)!.state,"cancelled");
+});
+
+test("interrupted material persistence is recoverable and visible without repeating IO",async t=>{
+  const fake=fakeIO(),c=await setup(t,{io:fake.io});await c.provide(["https://example.com/source"]);
+  const original=c.store.putBlob.bind(c.store);c.store.putBlob=()=>{throw new Error("simulated disk failure");};
+  await assert.rejects(c.materials.process(c.roomId,c.read().materialRequests[0].id),/disk/);c.store.putBlob=original;
+  assert.equal(typeof c.materials.recoverInterrupted,"function");await c.materials.recoverInterrupted(c.roomId);
+  assert.equal(c.read().materialRequests[0].state,"failed");assert.equal(c.service.readRoomOverview(c.roomId).attention.failures,1);assert.equal(fake.calls.length,1);
+});
+
+test("shared material stores a content reference without duplicating its large body",async t=>{
+  const text="大正文".repeat(10000),fake=fakeIO(()=>response(text)),c=await setup(t,{io:fake.io});
+  await c.provide(["https://example.com/source"]);await c.materials.process(c.roomId,c.read().materialRequests[0].id);
+  assert.ok(JSON.stringify(c.read().contextEntries).length<2000);
+  assert.equal(Reflect.get(c.read().contextEntries[0],"materialVersionId"),c.read().materialVersions[0].id);
+});
+
+test("one explicit batch restores missing-source requests across members",async t=>{
+  const c=await setup(t),url="https://example.com/shared";
+  const added=await c.service.applyRoomCommand(c.roomId,{idempotencyKey:randomUUID(),goalId:null,goalGeneration:null,command:{type:"member.add",agentId:"provider",name:"专员",responsibility:"读资料"}},{kind:"user"});
+  await c.request(url,"same-key");
+  await c.store.transact(c.roomId,{idempotencyKey:randomUUID(),commandHash:"a".repeat(64)},state=>{
+    runtime.queueRoomMaterialRequest(state,{type:"material.request",requestId:"same-key",locator:url,purpose:"读资料"},added.receipt.entityId!,c.goal.id);
+    return{events:[],receipt:{status:"accepted",entityId:null,entityRevision:null,reason:"second member request"}};
+  });
+  await c.provide([url]);assert.equal(c.read().materialRequests.length,2);assert.ok(c.read().materialRequests.every(r=>r.state==="pending"));
+});
+
+test("recovery cannot steal an active material reader",async t=>{
+  let release!:()=>void, started!:()=>void;const gate=new Promise<void>(r=>release=r),start=new Promise<void>(r=>started=r);
+  const fake=fakeIO(async()=>{started();await gate;return response("in flight");}),c=await setup(t,{io:fake.io});
+  await c.provide(["https://example.com/source"]);const processing=c.materials.process(c.roomId,c.read().materialRequests[0].id);await start;
+  await new runtime.RoomMaterialService(c.store).recoverInterrupted(c.roomId);assert.equal(c.read().materialRequests[0].state,"reading");
+  release();await processing;assert.equal(c.read().materialRequests[0].state,"completed");
+});
+
 test("material import stores immutable bytes, actual read time and source provenance",async(t)=>{
   const c=await setup(t);writeFileSync(path.join(c.workspace,"source.txt"),"可追溯中文资料");
   await c.provide(["source.txt"]);const before=Date.now(),request=c.read().materialRequests[0];
@@ -52,7 +131,7 @@ test("local material reads reject traversal and symlink escapes",async(t)=>{
 test("generated URLs cannot encode room content into new paths or queries without exact grants",async(t)=>{
   const fake=fakeIO(),c=await setup(t,{io:fake.io});await c.provide(["https://example.com/source?q=public"]);
   await c.request("https://example.com/source?q=room-secret","generated");
-  const request=c.read().materialRequests.find(r=>r.id==="generated")!;assert.equal(request.state,"failed");
+  const request=c.read().materialRequests.find(r=>r.clientRequestId==="generated")!;assert.equal(request.state,"failed");
   await c.materials.process(c.roomId,request.id);assert.equal(fake.calls.length,0);assert.equal(c.read().actionRequests.length,0);
   assert.equal(c.read().decisions.length,0);
 });
@@ -120,14 +199,14 @@ test("revocation during DNS resolution prevents the subsequent HTTP request",asy
 
 test("maximum-length material IDs remain executable",async(t)=>{
   const fake=fakeIO(),c=await setup(t,{io:fake.io}),id="a".repeat(160);await c.request("https://example.com/source",id);
-  await c.provide(["https://example.com/source"]);await c.materials.process(c.roomId,id);
+  await c.provide(["https://example.com/source"]);await c.materials.process(c.roomId,c.read().materialRequests[0].id);
   assert.equal(c.read().materialRequests[0].state,"completed");
 });
 
 test("missing sources show attention until provision succeeds",async(t)=>{
   const fake=fakeIO(),c=await setup(t,{io:fake.io});await c.request("https://example.com/source","missing");
   assert.equal(c.service.readRoomOverview(c.roomId).attention.failures,1);
-  await c.provide(["https://example.com/source"]);await c.materials.process(c.roomId,"missing");
+  await c.provide(["https://example.com/source"]);await c.materials.process(c.roomId,c.read().materialRequests[0].id);
   assert.equal(c.service.readRoomOverview(c.roomId).attention.failures,0);
 });
 
@@ -155,7 +234,7 @@ test("late task material is retained only as evidence after its task is cancelle
   const send=(command:any)=>c.service.applyRoomCommand(c.roomId,{idempotencyKey:randomUUID(),goalId:c.goal.id,goalGeneration:c.goal.generation,command},{kind:"user"});
   const task=await send({type:"task.propose",title:"核对资料",ownerId:c.memberId,dependsOn:[],criteria:["引文"]}),taskId=task.receipt.entityId!;
   await send({type:"material.request",requestId:"task-source",locator:"https://example.com/source",purpose:"核对",taskId});
-  await c.provide(["https://example.com/source"]);const pending=c.materials.process(c.roomId,"task-source");await start;
+  await c.provide(["https://example.com/source"]);const pending=c.materials.process(c.roomId,c.read().materialRequests[0].id);await start;
   await send({type:"task.update",taskId,expectedRevision:c.read().tasks[0].revision,state:"cancelled",reason:"不再需要"});release();await pending;
   assert.equal(c.read().materialVersions.length,1);assert.equal(c.read().materialRequests[0].state,"cancelled");assert.equal(c.read().contextEntries.length,0);
   assert.equal(c.store.readEvents(c.roomId,0).events.some(e=>e.type==="material.completed"),false);
@@ -165,24 +244,6 @@ test("invalid material locators return a durable command rejection",async(t)=>{
   const c=await setup(t);const result=await c.request("https://[","bad-url");
   assert.equal(result.receipt.status,"rejected");assert.equal(c.read().materialRequests.length,0);
   assert.equal(c.store.readEvents(c.roomId,0).events.at(-1)?.type,"command.rejected");
-});
-
-test("swapping an ancestor between path checks cannot import bytes from outside the workspace",async(t)=>{
-  const c=await setup(t),outside=mkdtempSync(path.join(os.tmpdir(),"room-race-outside-"));t.after(()=>rmSync(outside,{recursive:true,force:true}));
-  const docs=path.join(c.workspace,"docs"),saved=path.join(c.workspace,"saved-docs");mkdirSync(docs);writeFileSync(path.join(docs,"source.txt"),"inside");writeFileSync(path.join(outside,"source.txt"),"outside-workspace secret");
-  await c.provide(["docs/source.txt"]);
-  const original=filesystem.lstat;let visits=0;
-  const mocked=t.mock.method(filesystem,"lstat",async(name:any,...args:any[])=>{
-    if(String(name)!==docs) return (original as any)(name,...args);
-    visits++;
-    if(visits===2){await filesystem.unlink(docs);await filesystem.rename(saved,docs);}
-    const stat=await (original as any)(name,...args);
-    if(visits<=2){await filesystem.rename(docs,saved);await filesystem.symlink(outside,docs);}
-    return stat;
-  });syncBuiltinESMExports();
-  try { await c.materials.process(c.roomId,c.read().materialRequests[0].id); }
-  finally {mocked.mock.restore();syncBuiltinESMExports();}
-  for(const version of c.read().materialVersions) assert.equal(c.store.readBlob(c.roomId,version.bodyRef).toString(),"inside");
 });
 
 test("the local reader detects a directory replacement between descriptor open and cwd entry",async(t)=>{

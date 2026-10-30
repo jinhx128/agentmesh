@@ -29,6 +29,8 @@ export const RoomWaitingOnSchema = z.strictObject({
 export const RoomSourceRefSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("material"), materialId: Id, versionId: Id, contentHash: Hash }),
   z.strictObject({ kind: z.literal("context_entry"), entryId: Id, versionId: Id }),
+  z.strictObject({ kind: z.literal("decision"), decisionId: Id }),
+  z.strictObject({ kind: z.literal("message"), messageId: Id }),
   z.strictObject({ kind: z.literal("trace"), traceId: Id, contentHash: Hash }),
   z.strictObject({ kind: z.literal("self_reported"), locator: Text, reportedBy: Id }),
 ]);
@@ -66,7 +68,7 @@ export const RoomTaskAcceptanceSchema = z.strictObject({
 });
 export const RoomTaskSchema = z.strictObject({
   id: Id, goalId: Id, revision: Revision, title: Text, ownerId: NullableId, reviewerId: NullableId,
-  reviewBaselineRevision: Revision.default(0),
+  reviewBaselineRevision: Revision.default(0), stale: z.boolean().default(false),
   criteria: z.array(Text).min(1), required: z.boolean(),
   waiver: z.strictObject({ acceptedBy: Id, reason: Text }).nullable(),
   acceptance: RoomTaskAcceptanceSchema.nullable(),
@@ -89,6 +91,7 @@ export const RoomMessageSchema = z.strictObject({
 const ContextKind = z.enum(["material", "fact", "inference", "recommendation"]);
 export const RoomContextEntrySchema = z.strictObject({
   id: Id, versionId: Id, revision: Revision, goalId: NullableId, kind: ContextKind,
+  taskId: NullableId.default(null), conflictsWith: Sources.default([]), stale: z.boolean().default(false), materialVersionId: NullableId.default(null),
   body: Text, sourceRefs: Sources, state: z.enum(["proposed", "accepted", "rejected", "superseded", "removed"]),
   verification: z.enum(["unverified", "reviewed"]), hardConstraint: z.boolean(), authorId: Id, supersedes: NullableId,
 });
@@ -96,7 +99,11 @@ export const RoomContextSnapshotSchema = z.strictObject({
   id: Id, memberId: Id, goalId: NullableId, taskId: NullableId,
   memberRevision: Revision, goalRevision: Revision.nullable(), taskRevision: Revision.nullable(), policyVersion: Revision,
   bodyRef: Hash, sourceRefs: Sources,
-  omitted: z.array(z.strictObject({ ref: Text, reason: z.enum(["updated_after_start", "budget", "out_of_scope", "removed", "secret_redacted"]) })),
+  sourceFingerprints: z.array(z.strictObject({ key: Text, fingerprint: Hash })).default([]),
+  goalGeneration: Revision.nullable().default(null), triggerMessageIds: Ids.default([]), inputFingerprint: Hash.nullable().default(null), policyHash: Hash.nullable().default(null), createdAt: z.iso.datetime().nullable().default(null),
+  inputRefs: z.array(z.strictObject({ ref: Text, layer: z.enum(["room", "goal", "task", "member"]), contentHash: Hash, mandatory: z.boolean(), start: Revision, end: Revision })).default([]),
+  redactions: z.array(z.strictObject({ start: Revision, end: Revision, reason: Text })).default([]),
+  omitted: z.array(z.strictObject({ ref: Text, reason: z.enum(["updated_after_start", "budget", "out_of_scope", "removed", "secret_redacted", "source_changed", "not_accepted"]) })),
   provenanceComplete: z.boolean(), hostContext: z.enum(["unknown", "captured", "none"]), inputBytes: Revision,
   tokenUsage: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("unknown"), value: z.null() }),
@@ -152,6 +159,8 @@ export const RoomControlRequestSchema = z.strictObject({
 });
 export const RoomMaterialRequestSchema = z.strictObject({
   id: Id, goalId: Id, goalGeneration: z.number().int().positive(), memberId: Id, taskId: NullableId,
+  clientRequestId: NullableId.default(null), missingLocator: Text.nullable().default(null),
+  reader: z.strictObject({ pid: z.number().int().positive(), host: Text, start: Text.nullable() }).nullable().default(null),
   revision: Revision.default(0), shareWithGoal: z.boolean().default(false),
   locator: Text, purpose: Text, grantId: NullableId,
   state: z.enum(["pending", "reading", "completed", "failed", "cancelled"]), resultVersionId: NullableId, error: Text.nullable(),
@@ -166,7 +175,7 @@ export const RoomActionSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("task.update"), taskId: Id, expectedRevision: Revision, state: RoomTaskStateSchema, reason: Text, evidence: z.array(RoomAcceptanceEvidenceSchema).optional() }),
   z.strictObject({ type: z.literal("task.assign"), taskId: Id, expectedRevision: Revision, ownerId: Id, reviewerId: Id.optional() }),
   z.strictObject({ type: z.literal("task.dependencies.update"), taskId: Id, expectedRevision: Revision, dependsOn: Ids }),
-  z.strictObject({ type: z.literal("context.propose"), taskId: Id.optional(), kind: ContextKind, body: Text, sourceRefs: Sources }),
+  z.strictObject({ type: z.literal("context.propose"), taskId: Id.optional(), kind: ContextKind, body: Text, sourceRefs: Sources, conflictsWith: Sources.optional() }),
   z.strictObject({ type: z.literal("material.request"), requestId: Id, locator: Text, purpose: Text, taskId: Id.optional() }),
   z.strictObject({ type: z.literal("artifact.submit"), taskId: Id, artifactId: Id.optional(), baseVersion: Id.optional(), title: Text, format: z.enum(["md", "txt", "json"]), body: Text, sourceRefs: Sources }),
   z.strictObject({ type: z.literal("review.submit"), taskId: Id, target: RoomReviewTargetSchema, criteriaVersion: z.number().int().positive(), verdict: z.enum(["pass", "revise"]), findings: z.array(Text), sourceRefs: Sources }),
@@ -209,9 +218,9 @@ export const RoomUserCommandSchema = z.union([
   z.strictObject({ type: z.literal("member.edit"), memberId: Id, expectedRevision: Revision, name: Text, responsibility: Text }),
   z.strictObject({ type: z.literal("member.disable"), memberId: Id, reassignTo: Id.optional() }),
   z.strictObject({ type: z.literal("coordinator.handoff"), memberId: Id }),
-  z.strictObject({ type: z.literal("context.add"), goalId: NullableId, kind: ContextKind, body: Text, hardConstraint: z.boolean(), sourceRefs: Sources }),
+  z.strictObject({ type: z.literal("context.add"), goalId: NullableId, kind: ContextKind, body: Text, hardConstraint: z.boolean(), sourceRefs: Sources, conflictsWith: Sources.optional() }),
   z.strictObject({ type: z.enum(["context.accept", "context.reject", "context.remove", "context.promote"]), entryId: Id, expectedRevision: Revision }),
-  z.strictObject({ type: z.literal("context.revise"), entryId: Id, expectedRevision: Revision, body: Text, sourceRefs: Sources }),
+  z.strictObject({ type: z.literal("context.revise"), entryId: Id, expectedRevision: Revision, body: Text, sourceRefs: Sources, conflictsWith: Sources.optional() }),
   z.strictObject({ type: z.literal("decision.respond"), decisionId: Id, expectedRevision: Revision, resolution: Text }),
   z.strictObject({ type: z.literal("grant.create"), goalId: Id, capability: RoomGrantSchema.shape.capability, object: Text, memberId: NullableId, maxUses: z.number().int().positive(), expiresAt: z.iso.datetime().nullable(), requestId: Id.optional() }),
   z.strictObject({ type: z.literal("grant.revoke"), grantId: Id }),
@@ -298,6 +307,9 @@ export const RoomStateSchema = RoomStateDataSchema.superRefine((s, ctx) => {
       } else if (ref.kind === "material") {
         const source = s.materialVersions.find((v) => v.id === ref.versionId && v.requestId === ref.materialId);
         if (!source || source.contentHash !== ref.contentHash || (!promoted && source.goalId !== goalId)) issue(path, "missing, changed or cross-goal material source");
+      } else if (ref.kind === "decision" || ref.kind === "message") {
+        const source = ref.kind === "decision" ? s.recordedDecisions.find((v) => v.id === ref.decisionId) : s.messages.find((v) => v.id === ref.messageId);
+        if (!source || (!promoted && source.goalId !== goalId)) issue(path, "missing or cross-goal discussion source");
       } else if (ref.kind === "self_reported") actor(ref.reportedBy, path, true);
       else issue(path, "native tool trace sources unsupported until tool capability is enabled");
     }
@@ -374,10 +386,13 @@ export const RoomStateSchema = RoomStateDataSchema.superRefine((s, ctx) => {
   s.contextSnapshots.forEach((v, i) => {
     const p = ["contextSnapshots", i]; actor(v.memberId, p); scope(v.goalId, v.taskId, p); sources(v.sourceRefs, v.goalId, p);
     if ((v.goalId === null) !== (v.goalRevision === null) || (v.taskId === null) !== (v.taskRevision === null)) issue(p, "context revision scope mismatch");
+    for (const id of v.triggerMessageIds) if (!s.messages.some((m) => m.id === id && m.goalId === v.goalId && m.to === v.memberId)) issue(p, "context trigger scope mismatch");
   });
   s.contextEntries.forEach((v, i) => {
-    const p = ["contextEntries", i]; actor(v.authorId, p, true); scope(v.goalId, null, p);
+    const p = ["contextEntries", i]; actor(v.authorId, p, true); scope(v.goalId, v.taskId, p);
     sources(v.sourceRefs, v.goalId, p, v.goalId === null && v.authorId === "user");
+    sources(v.conflictsWith, v.goalId, p, v.goalId === null && v.authorId === "user");
+    if (v.materialVersionId && !s.materialVersions.some(m => m.id === v.materialVersionId && v.sourceRefs.some(r => (r.kind === "material" && r.versionId === m.id) || (r.kind === "context_entry" && s.contextEntries.some(e => e.id === r.entryId && e.versionId === r.versionId && e.materialVersionId === m.id))))) issue(p, "material context body requires a captured version reference");
     if (v.hardConstraint && v.authorId !== "user") issue(p, "only user can set hard constraints");
     if (v.supersedes && !s.contextEntries.some((old) => old.versionId === v.supersedes && old.id === v.id && old.goalId === v.goalId && old.revision < v.revision)) issue(p, "invalid context predecessor");
   });
@@ -453,7 +468,7 @@ export const RoomStateSchema = RoomStateDataSchema.superRefine((s, ctx) => {
     const p = ["materialRequests", i]; scope(m.goalId, m.taskId, p); actor(m.memberId, p);
     if (m.grantId && !s.grants.some((g) => g.id === m.grantId && g.goalId === m.goalId)) issue(p, "material grant scope mismatch");
     if (m.resultVersionId && !s.materialVersions.some((v) => v.id === m.resultVersionId && v.requestId === m.id)) issue(p, "material result mismatch");
-    if (["pending", "reading"].includes(m.state) && (!liveGoal(goals.get(m.goalId)?.state ?? "") || goals.get(m.goalId)?.generation !== m.goalGeneration)) issue(p, "pending material belongs to a closed goal generation");
+    if (["pending", "reading"].includes(m.state) && ((!liveGoal(goals.get(m.goalId)?.state ?? "") && !(m.state === "pending" && goals.get(m.goalId)?.state === "queued")) || goals.get(m.goalId)?.generation !== m.goalGeneration)) issue(p, "pending material belongs to a closed goal generation");
   });
   s.materialVersions.forEach((v, i) => { if (!s.materialRequests.some((r) => r.id === v.requestId && r.goalId === v.goalId)) issue(["materialVersions", i], "material request scope mismatch"); });
   s.outbox.forEach((v, i) => {
@@ -519,7 +534,7 @@ export function roomTaskIsRunnable(s: RoomState, taskId: string): boolean {
     && s.members.some((m) => m.id === task.ownerId && m.enabled)
     && !s.turns.some((t) => (t.memberId === task.ownerId && activeTurn(t.state)) || ((t.memberId === task.ownerId || t.taskId === task.id) && t.state === "interrupted" && !t.reconciliation))
     && !s.controlRequests.some((r) => roomControlBlocksWork(s, r, { goalId: task.goalId, taskId: task.id, memberId: task.ownerId! }))
-    && task.dependsOn.every((id) => s.tasks.some((d) => d.id === id && d.goalId === task.goalId && (d.state === "done" || d.waiver !== null)));
+    && task.dependsOn.every((id) => s.tasks.some((d) => d.id === id && d.goalId === task.goalId && ((d.state === "done" && !d.stale) || d.waiver !== null)));
 }
 export function roomGoalCompletionIssues(s: RoomState, goalId: string): string[] {
   const goal = s.goals.find((g) => g.id === goalId);
@@ -534,6 +549,7 @@ export function roomGoalCompletionIssues(s: RoomState, goalId: string): string[]
     if (delivery.reviewRequired && review?.verdict !== "pass") issues.push(`delivery ${delivery.id} requires review of accepted version and criteria`);
   }
   if (s.tasks.some((t) => t.goalId === goalId && t.required && (t.state !== "done" || !t.acceptance) && !t.waiver)) issues.push("required tasks unresolved");
+  if (s.tasks.some((t) => t.goalId === goalId && t.required && t.stale && !t.waiver)) issues.push("required tasks have changed sources");
   if (s.decisions.some((d) => d.goalId === goalId && d.required && d.state !== "resolved")) issues.push("required decisions unresolved");
   if (s.turns.some((t) => t.goalId === goalId && (activeTurn(t.state) || t.state === "queued" || (t.state === "interrupted" && !t.reconciliation)))) issues.push("active or unreconciled turns remain");
   return issues;

@@ -37,7 +37,9 @@ P2.2 的自由文本协调任务由用户显式采纳同任务消息/成果或�
 
 资料读取由 RoomMaterialService 执行。用户 provide 明确授权一批完整 locator，并可恢复缺资料请求；模型 material.request 不自动授予联网权限。每跳 Grant 在短事务中重查/计次，网络只连接已验证的公网地址；授权/目标在等待 DNS 期间变化时连接前再次拒绝。单请求10 MiB/30秒/3跳，UTF-8文本、JSON/HTML作为数据，空正文/非法编码明确失败。本地路径限workspace，读取子进程用固定目录句柄逐级验证cwd；macOS/Linux开放，Windows未验证且禁用此入口。
 
-MaterialRequest.revision 支持显式补料后的新读取代际，requestId业务幂等不变；shareWithGoal只能由用户provide设置。成员读取结果不自动共享；用户资料生成目标级material条目且verification仍unverified。原始字节hash/正文引用、实际完成时间和最终URL保存在不可变MaterialVersion。目标或任务关闭后的迟到结果只留版本证据，不发唤醒事件。
+MaterialRequest.revision 支持显式补料后的新读取代际；clientRequestId按goal/member幂等，实体ID由运行时生成。shareWithGoal只能由用户provide设置。成员读取结果不自动共享；用户资料生成目标级material条目且verification仍unverified，完整正文只存MaterialVersion blob。原始字节hash/正文引用、实际完成时间和最终URL保存在不可变MaterialVersion。目标或任务关闭后的迟到结果只留版本证据，不发唤醒事件。
+
+排队目标允许保存pending资料但激活前不得读取；禁止导入.agentmesh/.git内部路径。请求记录实际reader进程身份，recoverInterrupted只处理已退出读者，不抢活动IO，不退回已消耗次数。missingLocator指向精确缺失跳转，用户补料或显式grant恢复原请求；批量共享授权可恢复多个成员，次数仍为总预算。
 
 用户命令另外覆盖创建/排队目标、成员维护、预算扩充、任务/目标暂停恢复取消、Grant、决策回应、上下文采纳/移除/提升、成果采纳、中断核对、归档恢复。暂停/撤销无需陈旧快照阻塞，但在提交时校验最新目标和进程状态。用户或主持豁免任务必须记录接受者/理由，不能豁免必需交付项。
 
@@ -88,6 +90,12 @@ Task.suspended 与业务状态正交：停止确认前仍 running + stopping，�
 回放：主持负责 synthesis；研究员 compare 等复核员回复；复核员 verify 等用户 decision-1。两位专员使用同一 agentId，各自状态/职责隔离。snapshot-1 使用 source-v1，明确列出运行后才更新的 source-v2；proposal 同时保留 version-1 和分叉 version-2，旧复核不能自动覆盖新版本。
 
 下一回合预览与冻结快照独立。快照列出真实注入正文 blob、版本来源、省略理由与实际字节数；宿主附加上下文 unknown 不伪装为完整可见，unknown token 不显示估计数值。
+
+P2.4提供RoomContextService.preview/prepare/readTurnContext。四层输入、必需约束和触发引用连同格式计入UTF-8字节预算；可选项整项省略并说明。正文写入blob前脱敏，inputRefs/redactions的位置按最终文本UTF-16 code-unit记录。prepare只保存正文，claim同事务校验成员/任务/目标版本、代际及适用输入/策略指纹并冻结快照，无关聊天不使输入失效。
+
+ContextEntry保留kind、verification、冲突和原版本来源。只有用户可提升选定内容为群知识，不能把旧目标全部带入新目标。被明确采纳的用户硬约束/决定不会因引用过期自动消失，而是显示依据变化；普通过期历史消息不注入新快照。来源完整仅代表捕获引用链，不代表事实正确或宿主全部上下文可见。
+
+每份快照保存来源版本指纹。成果来源和冻结快照共同决定失效，当前任务使用当前验收或最近输入/版本，终态不重开。依赖任务的验收消息/记录决定或成果来源同时进入下游快照，传递版本失效但不注入上游私有正文；失效依赖阻止新准备和认领，明确豁免后不再引用被放弃的依据。旧快照正文和来源不改写。
 
 ## 输入与响应
 

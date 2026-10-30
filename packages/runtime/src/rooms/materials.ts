@@ -6,10 +6,12 @@ import { BlockList, isIP } from "node:net";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "zod";
-import { roomControlBlocksWork, type RoomState, type RoomUserCommand } from "@agentmesh/core";
+import { RoomContextEntrySchema, RoomMaterialRequestSchema, roomControlBlocksWork, type RoomState, type RoomUserCommand } from "@agentmesh/core";
 import { RoomStore, type RoomEventDraft } from "./store.js";
 import { RoomCommandError, closedRoomGoal, enabledRoomMember } from "./tasks.js";
 import { readLocalRoomMaterial } from "./material-local.js";
+import { roomProcessOwner, roomProcessOwnerIsLive } from "./transactions.js";
+import { refreshRoomSourceImpacts } from "./context-sources.js";
 
 type MaterialRequest = RoomState["materialRequests"][number];
 type Address = { address: string; family: number };
@@ -24,6 +26,10 @@ const MAX_BYTES = 10 * 1024 * 1024, TIMEOUT_MS = 30_000, MAX_REDIRECTS = 3;
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const operationKey = (id: string, revision: number, phase: string) => `material:${hash([id, revision, phase])}`;
 class MaterialDeferred extends Error {}
+class MissingMaterialGrant extends RoomCommandError {
+  constructor(readonly locator: string) { super("缺少该精确资料对象的有效授权，请补充 missingLocator 指向的资料"); }
+}
+const activeReaders = new Set<string>();
 const privateV4 = new BlockList(), publicV6 = new BlockList(), specialV6 = new BlockList();
 for (const [network, prefix] of [["0.0.0.0",8],["10.0.0.0",8],["100.64.0.0",10],["127.0.0.0",8],["169.254.0.0",16],["172.16.0.0",12],["192.0.0.0",24],["192.0.2.0",24],["192.88.99.0",24],["192.168.0.0",16],["198.18.0.0",15],["198.51.100.0",24],["203.0.113.0",24],["224.0.0.0",3]] as const) privateV4.addSubnet(network, prefix, "ipv4");
 publicV6.addSubnet("2000::", 3, "ipv6");
@@ -53,6 +59,7 @@ function normalizeLocator(workspace: string, locator: string): string {
   } else absolute = path.resolve(workspace, locator);
   const relative = path.relative(workspace, absolute);
   if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) throw new RoomCommandError("资料路径超出 workspace 范围");
+  if (relative.split(path.sep).some(segment => [".agentmesh", ".git"].includes(segment.toLowerCase()))) throw new RoomCommandError("内部记录目录不能作为资料路径");
   return pathToFileURL(absolute).href;
 }
 function validGrant(state: RoomState, request: Pick<MaterialRequest, "goalId" | "memberId">, locator: string) {
@@ -60,7 +67,7 @@ function validGrant(state: RoomState, request: Pick<MaterialRequest, "goalId" | 
 }
 function consumeGrant(state: RoomState, request: MaterialRequest, locator: string): string {
   const grant = validGrant(state, request, locator);
-  if (!grant) throw new RoomCommandError("缺少该精确资料对象的有效授权，请批量补充资料");
+  if (!grant) throw new MissingMaterialGrant(locator);
   grant.used++; grant.revision++; if (grant.used === grant.maxUses) grant.state = "exhausted";
   return grant.id;
 }
@@ -68,14 +75,25 @@ export function queueRoomMaterialRequest(state: RoomState, command: Extract<Room
   enabledRoomMember(state, memberId);
   const goal = state.goals.find((g) => g.id === goalId)!;
   const locator = normalizeRoomMaterialLocator(state.room.workspacePath, command.locator);
-  const prior = state.materialRequests.find((r) => r.id === command.requestId);
+  const prior = state.materialRequests.find((r) => (r.clientRequestId ?? r.id) === command.requestId && r.goalId === goalId && r.memberId === memberId);
   if (prior) {
     if (prior.goalId !== goalId || prior.memberId !== memberId || prior.locator !== locator || prior.taskId !== (command.taskId ?? null) || prior.purpose !== command.purpose) throw new RoomCommandError("资料请求标识已用于不同内容");
     return prior;
   }
-  const request: MaterialRequest = { id: command.requestId, revision: 0, goalId, goalGeneration: goal.generation, memberId, taskId: command.taskId ?? null, locator, purpose: command.purpose, grantId: null, state: "pending", resultVersionId: null, error: null, shareWithGoal: false };
-  if (!validGrant(state, request, locator)) { request.state = "failed"; request.error = "资料尚未提供或未获精确授权，请补充资料"; }
+  const request = RoomMaterialRequestSchema.parse({ id: randomUUID(), clientRequestId: command.requestId, revision: 0, goalId, goalGeneration: goal.generation, memberId, taskId: command.taskId ?? null, locator, purpose: command.purpose, grantId: null, state: "pending", resultVersionId: null, error: null, shareWithGoal: false });
+  if (!validGrant(state, request, locator)) { request.state = "failed"; request.missingLocator = locator; request.error = "资料尚未提供或未获精确授权，请补充资料"; }
   state.materialRequests.push(request); return request;
+}
+function requestEnded(state: RoomState, request: MaterialRequest): boolean {
+  return !state.members.some(m => m.id === request.memberId && m.enabled) || state.goals.some(g => g.id === request.goalId && (closedRoomGoal(g.state) || g.generation !== request.goalGeneration)) || !!(request.taskId && state.tasks.some(t => t.id === request.taskId && ["done", "cancelled"].includes(t.state)));
+}
+export function settleRoomMaterialRequests(state: RoomState): void {
+  for (const request of state.materialRequests) if (["pending", "failed"].includes(request.state) && requestEnded(state, request)) { request.state = "cancelled"; request.revision++; }
+}
+export function restoreRoomMaterialRequests(state: RoomState, goalId: string, locator: string, memberId: string | null): MaterialRequest[] {
+  const requests = state.materialRequests.filter(r => r.goalId === goalId && (memberId === null || r.memberId === memberId) && r.state === "failed" && !requestEnded(state, r) && (r.locator === locator || r.missingLocator === locator));
+  for (const request of requests) { request.state = "pending"; request.error = null; request.revision++; }
+  return requests;
 }
 const defaultIO: RoomMaterialIO = {
   resolveHost: (hostname) => lookup(hostname, { all: true, verbatim: true }),
@@ -146,10 +164,10 @@ export class RoomMaterialService {
       enabledRoomMember(state, request.memberId);
       const events: RoomEventDraft[] = [];
       for (const locator of locators) {
-        const grantId = randomUUID(); state.grants.push({ id: grantId, revision: 0, goalId: goal.id, capability: "material.read", object: locator, memberId: request.memberId, maxUses: request.maxUses, used: 0, expiresAt: null, state: "active" });
-        const retry = state.materialRequests.filter((r) => r.goalId === goal.id && r.goalGeneration === goal.generation && r.memberId === request.memberId && r.locator === locator && r.state === "failed");
-        if (retry.length) for (const item of retry) { item.state = "pending"; item.error = null; item.revision++; item.shareWithGoal = true; }
-        else state.materialRequests.push({ id: randomUUID(), revision: 0, goalId: goal.id, goalGeneration: goal.generation, memberId: request.memberId, taskId: null, locator, purpose: "用户提供资料", grantId: null, state: "pending", resultVersionId: null, error: null, shareWithGoal: true });
+        const grantId = randomUUID(); state.grants.push({ id: grantId, revision: 0, goalId: goal.id, capability: "material.read", object: locator, memberId: null, maxUses: request.maxUses, used: 0, expiresAt: null, state: "active" });
+        const retry = restoreRoomMaterialRequests(state, goal.id, locator, null);
+        if (retry.length) for (const item of retry) item.shareWithGoal = true;
+        else state.materialRequests.push(RoomMaterialRequestSchema.parse({ id: randomUUID(), revision: 0, goalId: goal.id, goalGeneration: goal.generation, memberId: request.memberId, taskId: null, locator, purpose: "用户提供资料", grantId: null, state: "pending", resultVersionId: null, error: null, shareWithGoal: true }));
         events.push({ id: randomUUID(), type: "material.changed", actorId: "user", entityId: grantId, goalId: goal.id, message: "用户已提供精确资料来源" });
       }
       return { events, receipt: { status: "accepted", entityId: goal.id, entityRevision: goal.revision, reason: "" } };
@@ -161,24 +179,48 @@ export class RoomMaterialService {
       && (!request.taskId || state.tasks.some((t) => t.id === request.taskId && !t.suspended && !["done", "cancelled"].includes(t.state)))
       && !state.controlRequests.some((r) => roomControlBlocksWork(state, r, request));
   }
+  private readerKey(roomId: string, requestId: string): string { return `${this.store.workspace}\0${roomId}\0${requestId}`; }
+  /** No timed lease stealing. Only exited owners, or finished in-process IO, are recovered. */
+  async recoverInterrupted(roomId: string): Promise<void> {
+    await this.store.transact(roomId, { idempotencyKey: `material-recover:${randomUUID()}`, commandHash: hash("recover") }, state => {
+      const events: RoomEventDraft[] = [];
+      for (const request of state.materialRequests) {
+        if (request.state !== "reading" || !request.reader || activeReaders.has(this.readerKey(roomId, request.id))) continue;
+        if (request.reader.pid !== process.pid && roomProcessOwnerIsLive(request.reader)) continue;
+        request.state = requestEnded(state, request) ? "cancelled" : "failed"; request.revision++; request.error = "资料读取中断，已保留原授权计数；请明确补料后重试";
+        events.push({ id: randomUUID(), type: "material.changed", actorId: "user", entityId: request.id, goalId: request.goalId, message: request.error });
+      }
+      return { events, receipt: { status: "accepted", entityId: state.room.id, entityRevision: null, reason: "已核对资料读取进程" } };
+    });
+  }
   async process(roomId: string, requestId: string): Promise<void> {
+    const key = this.readerKey(roomId, requestId);
+    if (activeReaders.has(key)) return;
+    activeReaders.add(key);
+    try { await this.processRequest(roomId, requestId); } finally { activeReaders.delete(key); }
+  }
+  private async processRequest(roomId: string, requestId: string): Promise<void> {
     const initial = this.store.read(roomId).materialRequests.find((r) => r.id === requestId);
     if (!initial || initial.state !== "pending") return;
     let claimed: Awaited<ReturnType<RoomStore["transact"]>>;
     try { claimed = await this.store.transact(roomId, { idempotencyKey: operationKey(requestId, initial.revision, "claim"), commandHash: hash({ requestId, revision: initial.revision }) }, (state) => {
       const request = state.materialRequests.find((r) => r.id === requestId)!;
-      if (request.state !== "pending" || request.revision !== initial.revision || !this.allowed(state, request)) throw new MaterialDeferred();
-      try { request.grantId = consumeGrant(state, request, request.locator); request.state = "reading"; request.error = null; }
-      catch (error) { request.state = "failed"; request.error = error instanceof RoomCommandError ? error.message : "资料授权不可用"; }
+      if (request.state !== "pending" || request.revision !== initial.revision) throw new MaterialDeferred();
+      if (!requestEnded(state, request) && !this.allowed(state, request)) throw new MaterialDeferred();
+      try {
+        if (requestEnded(state, request)) request.state = "cancelled";
+        else { request.grantId = consumeGrant(state, request, request.missingLocator ?? request.locator); request.reader = roomProcessOwner(); request.state = "reading"; request.error = null; }
+      }
+      catch (error) { request.state = "failed"; if (error instanceof MissingMaterialGrant) request.missingLocator = error.locator; request.error = error instanceof RoomCommandError ? error.message : "资料授权不可用"; }
       request.revision++;
       return { events: [{ id: randomUUID(), type: "material.changed", actorId: request.memberId, entityId: request.id, goalId: request.goalId, message: request.error ?? "资料开始读取" }], receipt: { status: request.state === "reading" ? "accepted" : "rejected", entityId: request.id, entityRevision: request.revision, reason: request.error ?? "" } };
     }); } catch (error) { if (error instanceof MaterialDeferred) return; throw error; }
     if (claimed.replayed || claimed.receipt.status !== "accepted") return;
     const request = claimed.state.materialRequests.find((r) => r.id === requestId)!;
-    let acquired: { locator: string; bytes: Buffer } | undefined, error: string | null = null;
+    let acquired: { locator: string; bytes: Buffer } | undefined, error: string | null = null, missingLocator: string | null = null;
     const reserved = new Map<number, string>([[0, request.grantId!]]);
     try {
-      acquired = await acquireMaterial(this.store.workspace, request.locator, this.options, async (locator, hop, phase) => {
+      acquired = await acquireMaterial(this.store.workspace, request.missingLocator ?? request.locator, this.options, async (locator, hop, phase) => {
         const latest = this.store.read(roomId), current = latest.materialRequests.find((r) => r.id === requestId)!;
         if (current.state !== "reading" || current.revision !== request.revision || !this.allowed(latest, current)) throw new RoomCommandError("资料读取已被暂停或取消");
         if (hop === 0 || phase === "connect") {
@@ -196,7 +238,7 @@ export class RoomMaterialService {
       });
       if (!new TextDecoder("utf-8", { fatal: true }).decode(acquired.bytes).length) throw new RoomCommandError("资料正文为空，请提供有效内容");
       if (acquired.bytes.includes(0)) throw new RoomCommandError("资料不是支持的文本格式");
-    } catch (failure) { acquired = undefined; error = failure instanceof RoomCommandError ? failure.message : "资料读取失败或编码不支持"; }
+    } catch (failure) { acquired = undefined; if (failure instanceof MissingMaterialGrant) missingLocator = failure.locator; error = failure instanceof RoomCommandError ? failure.message : "资料读取失败或编码不支持"; }
     const readAt = new Date().toISOString(), bodyRef = acquired ? this.store.putBlob(roomId, acquired.bytes) : null;
     await this.store.transact(roomId, { idempotencyKey: operationKey(requestId, request.revision, "result"), commandHash: hash({ bodyRef, error, locator: acquired?.locator }) }, (state) => {
       const current = state.materialRequests.find((r) => r.id === requestId)!, goal = state.goals.find((g) => g.id === current.goalId)!;
@@ -207,12 +249,13 @@ export class RoomMaterialService {
       if (acquired && bodyRef) {
         const versionId = randomUUID(); state.materialVersions.push({ id: versionId, requestId, goalId: current.goalId, locator: acquired.locator, readAt, contentHash: bodyRef, bodyRef, bytes: acquired.bytes.length });
         if (live) {
-          current.state = "completed"; current.resultVersionId = versionId; current.error = null; current.revision++;
-          if (current.shareWithGoal) state.contextEntries.push({ id: randomUUID(), versionId: randomUUID(), revision: 0, goalId: current.goalId, kind: "material", body: new TextDecoder("utf-8").decode(acquired.bytes), sourceRefs: [{ kind: "material", materialId: current.id, versionId, contentHash: bodyRef }], state: "accepted", verification: "unverified", hardConstraint: false, authorId: "user", supersedes: null });
+          current.state = "completed"; current.resultVersionId = versionId; current.error = null; current.missingLocator = null; current.revision++;
+          if (current.shareWithGoal) state.contextEntries.push(RoomContextEntrySchema.parse({ id: randomUUID(), versionId: randomUUID(), revision: 0, goalId: current.goalId, kind: "material", body: "用户提供的资料", materialVersionId: versionId, sourceRefs: [{ kind: "material", materialId: current.id, versionId, contentHash: bodyRef }], state: "accepted", verification: "unverified", hardConstraint: false, authorId: "user", supersedes: null }));
+          refreshRoomSourceImpacts(state);
           events.push({ id: randomUUID(), type: "material.completed", actorId: current.memberId, entityId: current.id, goalId: current.goalId, message: "资料已读取并保存来源" });
         } else events.push({ id: randomUUID(), type: "material.changed", actorId: current.memberId, entityId: current.id, goalId: current.goalId, message: "晚到资料仅保存执行证据" });
       } else if (live) {
-        current.state = "failed"; current.error = error; current.revision++;
+        current.state = "failed"; current.error = error; current.missingLocator = missingLocator; current.revision++;
         events.push({ id: randomUUID(), type: "material.changed", actorId: current.memberId, entityId: current.id, goalId: current.goalId, message: error ?? "资料读取失败" });
       }
       return { events, receipt: { status: "accepted", entityId: current.id, entityRevision: current.revision, reason: error ?? "" } };

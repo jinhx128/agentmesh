@@ -7,7 +7,9 @@ import { RoomCommandError, acceptRoomTask, activeRoomTurn, applyRoomTaskUpdate, 
 import { consumeRoomGrant, closeRoomGoalWork, expireRoomActionRequests } from "./decisions.js";
 import { requestRoomControl, settleRoomControls, type RoomEmitter } from "./controls.js";
 import { projectRoomOverview } from "./projections.js";
-import { normalizeRoomMaterialLocator, queueRoomMaterialRequest } from "./materials.js";
+import { normalizeRoomMaterialLocator, queueRoomMaterialRequest, restoreRoomMaterialRequests, settleRoomMaterialRequests } from "./materials.js";
+import { applyRoomContextCommand, refreshRoomSourceImpacts } from "./context-sources.js";
+import { assertRoomContextCurrent, type RoomContextOptions } from "./context.js";
 
 export type RoomActor = { kind: "user" } | { kind: "member"; memberId: string; turnId: string; attemptId: string; epoch: number };
 type Request = z.infer<typeof RoomCommandRequestSchema>;
@@ -22,7 +24,7 @@ const authorizationInput = RoomActionRequestSchema.pick({ capability: true, obje
  * are bound by the invocation runtime, never deserialized from a public request.
  */
 export class RoomService {
-  constructor(readonly store: RoomStore) {}
+  constructor(readonly store: RoomStore, private readonly contextOptions: RoomContextOptions = {}) {}
   async createRoom(input: z.infer<typeof createInput>): Promise<RoomState> {
     const data = createInput.parse(input);
     if (data.members.filter((member) => member.role === "coordinator").length !== 1) throw new RoomCommandError("新群需要一位主持");
@@ -47,6 +49,7 @@ export class RoomService {
       const goal = state.goals.find((g) => g.id === task.goalId)!;
       if (task.ownerId !== member.id || !roomTaskIsRunnable(state, task.id)) throw new RoomCommandError("任务当前不可认领", task.id, task.revision);
       if (snapshot.memberId !== member.id || snapshot.taskId !== task.id || snapshot.goalId !== goal.id || snapshot.memberRevision !== member.revision || snapshot.taskRevision !== task.revision || snapshot.goalRevision !== goal.revision) throw new RoomCommandError("上下文版本已变化，请重新装配");
+      assertRoomContextCurrent(state, snapshot, this.contextOptions);
       if (this.store.readBlob(roomId, snapshot.bodyRef).length !== snapshot.inputBytes) throw new RoomCommandError("上下文正文长度不匹配");
       const turnId = randomUUID();
       state.contextSnapshots.push(snapshot);
@@ -80,7 +83,9 @@ export class RoomService {
         const goal = this.authorize(state, request, actor);
         expireRoomActionRequests(state);
         const entityId = this.execute(state, request.command, actor, goal, emit, () => state.room.sequence + events.length + 1);
+        refreshRoomSourceImpacts(state);
         settleRoomControls(state, emit);
+        settleRoomMaterialRequests(state);
         this.activateQueuedGoal(state, emit);
         // Validate before returning to the store so business rejections leave a
         // receipt without accidentally retaining a partly mutated draft.
@@ -107,7 +112,7 @@ export class RoomService {
       if (turn.goalId !== request.goalId) throw new RoomCommandError("回合目标与命令不匹配");
       if (!RoomActionSchema.safeParse(command).success) throw new RoomCommandError("该命令仅用户可操作");
     }
-    if (goal && closedRoomGoal(goal.state) && !["view_cursor.update", "turn.reconcile"].includes(command.type)) throw new RoomCommandError("目标已经关闭");
+    if (goal && closedRoomGoal(goal.state) && !["view_cursor.update", "turn.reconcile", "context.promote"].includes(command.type)) throw new RoomCommandError("目标已经关闭");
     const needsGoal = /^(task\.|decision\.|budget\.|artifact\.|review\.|check\.|grant\.|material\.|goal\.propose)/.test(command.type);
     if (needsGoal && !goal) throw new RoomCommandError("该操作需要明确目标");
     return goal ?? null;
@@ -132,6 +137,7 @@ export class RoomService {
   private execute(state: RoomState, command: RoomUserCommand, actor: RoomActor, goal: Goal | null, emit: RoomEmitter, nextSequence: () => number): string | null {
     const actorId = actor.kind === "user" ? "user" : actor.memberId;
     const userOnly = () => { if (actor.kind !== "user") throw new RoomCommandError("该操作仅用户可执行"); };
+    if (command.type.startsWith("context.")) return applyRoomContextCommand(state, command, actor, goal?.id ?? null, emit);
     switch (command.type) {
       case "goal.create": {
         userOnly();
@@ -155,7 +161,7 @@ export class RoomService {
       case "task.propose": {
         if (command.ownerId) enabledRoomMember(state, command.ownerId);
         const id = randomUUID(), managed = actor.kind === "user" || actor.memberId === state.room.coordinatorId;
-        const task: RoomState["tasks"][number] = { id, goalId: goal!.id, revision: 0, title: command.title, ownerId: command.ownerId ?? null, reviewerId: null, reviewBaselineRevision: 0, criteria: command.criteria, required: true, waiver: null, acceptance: null, state: "todo", suspended: false, dependsOn: [], waitingOn: [], priority: 0, nextStep: null };
+        const task: RoomState["tasks"][number] = { id, goalId: goal!.id, revision: 0, title: command.title, ownerId: command.ownerId ?? null, reviewerId: null, reviewBaselineRevision: 0, stale: false, criteria: command.criteria, required: true, waiver: null, acceptance: null, state: "todo", suspended: false, dependsOn: [], waitingOn: [], priority: 0, nextStep: null };
         state.tasks.push(task); updateRoomDependencies(state, task, command.dependsOn);
         if (managed) task.state = roomTaskReadyState(state, task);
         emit(task.state === "ready" ? "task.ready" : "task.changed", id, "任务已提出", goal!.id); return id;
@@ -242,7 +248,11 @@ export class RoomService {
           if (command.scope === "user_scope") throw new RoomCommandError("范围和业务决策必须由用户采纳");
           if (actor.memberId !== state.room.coordinatorId) consumeRoomGrant(state, { goalId: goal!.id, memberId: actor.memberId, capability: "decision.adopt", object: command.scope }, Date.now());
         }
-        if (command.supersedes && !state.recordedDecisions.some((d) => d.id === command.supersedes && d.goalId === goal!.id)) throw new RoomCommandError("被取代决定不属于当前目标");
+        if (command.supersedes) {
+          const prior = state.recordedDecisions.find(d => d.id === command.supersedes && d.goalId === goal!.id);
+          if (!prior || state.recordedDecisions.some(d => d.supersedes === prior.id)) throw new RoomCommandError("被取代决定不存在或已被取代");
+          if (prior.scope !== command.scope || (prior.adoptedBy === "user" && actor.kind !== "user")) throw new RoomCommandError("不能改变决定范围或由成员取代用户决定");
+        }
         const id = randomUUID(); state.recordedDecisions.push({ id, goalId: goal!.id, scope: command.scope, statement: command.statement, adoptedBy: actorId, sourceRefs: command.sourceRefs, supersedes: command.supersedes ?? null }); emit("decision.resolved", id, command.statement, goal!.id); return id;
       }
       case "grant.create": {
@@ -255,6 +265,7 @@ export class RoomService {
           if (!request || request.capability !== command.capability || request.object !== command.object || (command.memberId && command.memberId !== request.requesterId)) throw new RoomCommandError("授权与原请求不匹配");
           request.state = "granted"; request.grantId = id; request.resolvedBy = "user"; request.resolution = "已授权"; request.revision++; emit("action_request.changed", request.id, "授权请求已解决", goal!.id);
         }
+        if (command.capability === "material.read") restoreRoomMaterialRequests(state, goal!.id, object, command.memberId);
         emit("grant.changed", id, "用户已授予精确对象权限", goal!.id); return id;
       }
       case "grant.revoke": {
