@@ -527,7 +527,7 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
 - [ ] P2 阶段完成门禁（仅在 P2.Z 验证、审查、日志和提交后完成）
 - 阶段目标：形成独立于模型调用的可靠业务底座，支持完整读模型回放。
 
-- [ ] P2.1 实现原子事务、版本与 outbox 存储
+- [x] ~~P2.1 实现原子事务、版本与 outbox 存储~~
   - Slice：`P2.1`；依赖：P1.Z。
   - 文件：新增 packages/runtime/src/rooms/store.ts、transactions.ts、tests-node/room-store.test.ts。
   - 目标与动作：实现不可变事务目录、内容寻址正文、CURRENT 原子发布、内部提交 revision/外部对象版本分离、动作幂等与 outbox；在每个写入边界注入崩溃，重启只读取已提交引用；增加 schema 过新只读/拒绝路径。
@@ -537,7 +537,7 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
   - 外审执行：按 9.1 的 AgentMesh review stage 合同，只读 reviewer 检查本 slice 的需求、差异和验证证据。
   - 外审失败策略：按 9.1 第 5 条；有未解决 Must Fix 不进入下一 slice，高风险不可用时 needs_decision。
   - 证据：`docs/reviews/rooms/p2.1.md` 记录命令、结果、外审及截图/日志引用；原始运行记录保留在本地 packet/call 中。
-  - 进度记录：未开始；验证未运行；审查未运行；日志未写；未提交（当前仅制定计划）；完成后下一步为本阶段下一项或阶段 Z。
+  - 进度记录：2026-10-30 完成；58项专项、791项全量、边界和whitespace检查通过。两位独立复核已修复3 Must/3 Should并LGTM，经AgentMesh workflow-20261030235509归档与裁决ready。Opus两次超时、DeepSeek空产物未当通过。证据 docs/reviews/rooms/p2.1.md；随本slice提交；下一步P2.2。
   - 收尾：执行 9.1 第 6–7 条，逐项更新证据和活指针。
   - 建议提交：`功能(runtime)：增加协作群事务与可靠投递存储`。
 
@@ -1059,5 +1059,6 @@ Summary: 4 Must, 2 Should, 0 Nit
 - P1.1 完成共享合同、30 项测试、全局视图 fixture 与读模型；正式外审和独立修复复核已完成，证据见 docs/reviews/rooms/p1.1.md。
 - P1.2 能力门禁完成：37 项专项、770 项全量回归和真实 Claude 三实例/活动中取消探针通过，外审问题已闭环。
 - P1.Z 门禁完成；Opus independent workflow-20261030181429 无阻断项。能力证据待办明确要求在 P3.1 启用前处理，见 docs/reviews/rooms/p1-gate.md。
-- 唯一当前下一步：P2.1；15 项初始事务/崩溃/并发测试通过，正在修复独立审查发现的 macOS 时区身份问题，尚未完成外审或提交。
+- P2.1完成：58项专项、791项全量，独立审查问题已关闭并LGTM，AgentMesh证据归档裁决ready。
+- 唯一当前下一步：P2.2；8个服务场景已写失败测试，补齐停止/交接/授权请求合同后实现。
 - 产品保持 not_ready；Studio/运行时尚未实现。本节覆盖前文历史记录中的“下一步 P1.1”。
