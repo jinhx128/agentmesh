@@ -1,7 +1,7 @@
 # AgentMesh 通用协作群：产品方案与实施计划
 
 - 日期：2026-10-30。
-- 文档状态：执行中；用户已于 2026-10-30 授权实施完整方案。P1 与 P2.1–P2.4 已验证复核，下一步 P2.5；按 slice 验证、外审、提交后推进。
+- 文档状态：执行中；用户已于 2026-10-30 授权实施完整方案。P1 与 P2.1–P2.5 已验证复核，下一步 P2.Z；按 slice 验证、外审、提交后推进。
 - 目标：让用户在 Studio 建立长期多 agent 团队，分配职责，让成员自主讨论并交付方案、研究、文档、分析或软件，同时看清人员、责任、进度、全过程、上下文和产物。
 - 技术基础：沿用本仓库 Node.js >= 22、TypeScript、React、Mantine、Vite、app-server 与现有 CLI adapter；第一版不引入新的数据库、前端框架或 agent 宿主协议。
 - 维护约定：根目录 `plan.md` 是本功能唯一有效规格、实施清单和进度事实源；旧讨论稿仅保留指向本文件的索引。首版按 P1–P6 推进；P7 为后续工作目录/workflow 扩展，不阻塞首版，使用 `superpowers:executing-plans`；默认一个主控，外审通过 AgentMesh 完成，不默认启动并行编码。
@@ -583,7 +583,7 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
   - 收尾：执行 9.1 第 6–7 条并更新活指针。
   - 建议提交：`功能(runtime)：记录回合上下文与来源版本`。
 
-- [ ] P2.5 实现成果版本和独立复核
+- [x] ~~P2.5 实现成果版本和独立复核~~
   - Slice：`P2.5`；依赖：P2.4。
   - 文件：新增 packages/runtime/src/rooms/artifacts.ts、tests-node/room-artifacts.test.ts。
   - 目标与动作：实现 Markdown/TXT/JSON 正文代写、CAS基线冲突分叉、成果采纳和复核绑定；ReviewTarget 绑定不可变版本或检查点，作者不能冒充独立复核者。
@@ -593,7 +593,7 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
   - 外审执行：按 9.1 的 AgentMesh review stage 合同，只读 reviewer 核对本 slice 需求、差异与验证。
   - 外审失败策略：按 9.1 第 5 条，修复已接受问题后回归再审；外审不可用重试后仍失败则 needs_decision。
   - 证据：`docs/reviews/rooms/p2.5.md` 保存验证、审查、日志/产物引用。
-  - 进度记录：未开始；未验证、未审查、日志未写、未提交（仅制定计划）；下一步为本阶段下一项或 P2.Z。
+  - 进度记录：2026-10-31完成；23项成果专项纳入162项房间全集通过，895项全量（含Studio构建）、边界/whitespace通过。Opus independent workflow-20261031020746真实返回2 Must/3 Should/2 Nit，全部复现修复；native独立定向及P2整合LGTM；正式裁决ready。证据docs/reviews/rooms/p2.5.md，随本slice提交；下一步P2.Z。
   - 收尾：执行 9.1 第 6–7 条并更新活指针。
   - 建议提交：`功能(runtime)：支持成果版本与独立复核`。
 

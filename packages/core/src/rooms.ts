@@ -31,6 +31,7 @@ export const RoomSourceRefSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("context_entry"), entryId: Id, versionId: Id }),
   z.strictObject({ kind: z.literal("decision"), decisionId: Id }),
   z.strictObject({ kind: z.literal("message"), messageId: Id }),
+  z.strictObject({ kind: z.literal("artifact"), artifactVersionId: Id }),
   z.strictObject({ kind: z.literal("trace"), traceId: Id, contentHash: Hash }),
   z.strictObject({ kind: z.literal("self_reported"), locator: Text, reportedBy: Id }),
 ]);
@@ -46,6 +47,7 @@ export const RoomBudgetSchema = z.strictObject({
   maxCalls: z.number().int().min(1), reservedClosingCalls: Revision,
   activeDurationMs: z.number().int().positive(), maxConcurrency: z.number().int().min(1).max(32),
   chargedCalls: Revision, startedCalls: Revision, activeElapsedMs: Revision,
+  maxContextBytes: z.number().int().min(1024).max(8 * 1024 * 1024).optional(),
 }).refine((b) => b.reservedClosingCalls <= b.maxCalls && b.startedCalls <= b.chargedCalls && b.chargedCalls <= b.maxCalls, "invalid budget accounting");
 export const RoomDeliverySchema = z.strictObject({
   id: Id, kind: z.enum(["proposal", "research", "document", "software", "custom"]), title: Text,
@@ -66,12 +68,17 @@ export const RoomAcceptanceEvidenceSchema = z.strictObject({ kind: z.enum(["arti
 export const RoomTaskAcceptanceSchema = z.strictObject({
   acceptedBy: Id, criteria: z.array(Text).min(1), evidence: z.array(RoomAcceptanceEvidenceSchema).min(1), sequence: Revision,
 });
+export const RoomCompletionConditionSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("reply"), questionId: Id, responderId: Id }),
+  z.strictObject({ kind: z.literal("decision"), decisionId: Id }),
+]);
 export const RoomTaskSchema = z.strictObject({
   id: Id, goalId: Id, revision: Revision, title: Text, ownerId: NullableId, reviewerId: NullableId,
   reviewBaselineRevision: Revision.default(0), stale: z.boolean().default(false),
   criteria: z.array(Text).min(1), required: z.boolean(),
   waiver: z.strictObject({ acceptedBy: Id, reason: Text }).nullable(),
   acceptance: RoomTaskAcceptanceSchema.nullable(),
+  completionCondition: RoomCompletionConditionSchema.nullable().optional(),
   state: RoomTaskStateSchema, suspended: z.boolean(), dependsOn: Ids,
   waitingOn: z.array(RoomWaitingOnSchema), priority: z.number().int(), nextStep: Text.nullable(),
 });
@@ -99,6 +106,7 @@ export const RoomContextSnapshotSchema = z.strictObject({
   id: Id, memberId: Id, goalId: NullableId, taskId: NullableId,
   memberRevision: Revision, goalRevision: Revision.nullable(), taskRevision: Revision.nullable(), policyVersion: Revision,
   bodyRef: Hash, sourceRefs: Sources,
+  reviewTargetId: NullableId.optional(), criteriaVersion: Revision.nullable().optional(),
   sourceFingerprints: z.array(z.strictObject({ key: Text, fingerprint: Hash })).default([]),
   goalGeneration: Revision.nullable().default(null), triggerMessageIds: Ids.default([]), inputFingerprint: Hash.nullable().default(null), policyHash: Hash.nullable().default(null), createdAt: z.iso.datetime().nullable().default(null),
   inputRefs: z.array(z.strictObject({ ref: Text, layer: z.enum(["room", "goal", "task", "member"]), contentHash: Hash, mandatory: z.boolean(), start: Revision, end: Revision })).default([]),
@@ -115,6 +123,7 @@ export const RoomArtifactVersionSchema = z.strictObject({
   id: Id, artifactId: Id, goalId: Id, taskId: Id, authorId: Id, turnId: NullableId, contextSnapshotId: NullableId,
   baseVersion: NullableId, branch: z.boolean(), title: Text, format: z.enum(["md", "txt", "json"]),
   bodyRef: Hash, contentHash: Hash, sourceRefs: Sources, stale: z.boolean(),
+  executionStatus: z.literal("unexecuted").optional(), containsExampleCode: z.boolean().optional(),
 });
 export const RoomReviewTargetSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("artifact"), artifactVersionId: Id }),
@@ -123,6 +132,7 @@ export const RoomReviewTargetSchema = z.discriminatedUnion("kind", [
 export const RoomReviewSchema = z.strictObject({
   id: Id, goalId: Id, taskId: Id, reviewerId: Id, artifactVersionId: Id, criteriaVersion: z.number().int().positive(),
   assignmentRevision: Revision,
+  turnId: NullableId.optional(), contextSnapshotId: NullableId.optional(), stale: z.boolean().optional(),
   verdict: z.enum(["pass", "revise"]), findings: z.array(Text), sourceRefs: Sources,
 });
 export const RoomDecisionRequestSchema = z.strictObject({
@@ -177,7 +187,7 @@ export const RoomActionSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("task.dependencies.update"), taskId: Id, expectedRevision: Revision, dependsOn: Ids }),
   z.strictObject({ type: z.literal("context.propose"), taskId: Id.optional(), kind: ContextKind, body: Text, sourceRefs: Sources, conflictsWith: Sources.optional() }),
   z.strictObject({ type: z.literal("material.request"), requestId: Id, locator: Text, purpose: Text, taskId: Id.optional() }),
-  z.strictObject({ type: z.literal("artifact.submit"), taskId: Id, artifactId: Id.optional(), baseVersion: Id.optional(), title: Text, format: z.enum(["md", "txt", "json"]), body: Text, sourceRefs: Sources }),
+  z.strictObject({ type: z.literal("artifact.submit"), taskId: Id, artifactId: Id.optional(), baseVersion: Id.optional(), title: Text, format: z.enum(["md", "txt", "json"]), body: Text, sourceRefs: Sources, containsExampleCode: z.boolean().optional() }),
   z.strictObject({ type: z.literal("review.submit"), taskId: Id, target: RoomReviewTargetSchema, criteriaVersion: z.number().int().positive(), verdict: z.enum(["pass", "revise"]), findings: z.array(Text), sourceRefs: Sources }),
   z.strictObject({ type: z.literal("check.request"), taskId: Id, registeredCheckId: Id, checkpointId: Id }),
   z.strictObject({ type: z.literal("decision.record"), scope: DecisionScope, statement: Text, sourceRefs: Sources, supersedes: Id.optional() }),
@@ -213,7 +223,8 @@ export const RoomUserCommandSchema = z.union([
   z.strictObject({ type: z.literal("task.waive"), taskId: Id, expectedRevision: Revision, reason: Text }),
   z.strictObject({ type: z.literal("task.accept"), taskId: Id, expectedRevision: Revision, evidence: z.array(RoomAcceptanceEvidenceSchema).min(1) }),
   z.strictObject({ type: z.literal("task.edit"), taskId: Id, expectedRevision: Revision, title: Text, priority: z.number().int(), criteria: z.array(Text).min(1) }),
-  z.strictObject({ type: z.literal("budget.update"), goalId: Id, expectedRevision: Revision, maxCalls: z.number().int().positive(), activeDurationMs: z.number().int().positive(), maxConcurrency: z.number().int().min(1).max(32) }),
+  z.strictObject({ type: z.literal("task.completion.set"), taskId: Id, expectedRevision: Revision, condition: RoomCompletionConditionSchema.nullable() }),
+  z.strictObject({ type: z.literal("budget.update"), goalId: Id, expectedRevision: Revision, maxCalls: z.number().int().positive(), activeDurationMs: z.number().int().positive(), maxConcurrency: z.number().int().min(1).max(32), maxContextBytes: z.number().int().min(1024).max(8 * 1024 * 1024).optional() }),
   z.strictObject({ type: z.literal("member.add"), agentId: Id, name: Text, responsibility: Text }),
   z.strictObject({ type: z.literal("member.edit"), memberId: Id, expectedRevision: Revision, name: Text, responsibility: Text }),
   z.strictObject({ type: z.literal("member.disable"), memberId: Id, reassignTo: Id.optional() }),
@@ -256,6 +267,7 @@ export const RoomEventSchema = z.strictObject({
 export const RoomViewCursorSchema = z.strictObject({ sequence: Revision });
 const RoomSchema = z.strictObject({
   id: Id, title: Text, workspacePath: Text, outputPath: Text, revision: Revision,
+  outputAnchor: z.strictObject({ dev: Revision, ino: Revision }).optional(),
   state: z.enum(["open", "archived"]), currentGoalId: NullableId, coordinatorId: NullableId, viewSequence: Revision, sequence: Revision,
 });
 const RoomStateDataSchema = z.strictObject({
@@ -310,6 +322,9 @@ export const RoomStateSchema = RoomStateDataSchema.superRefine((s, ctx) => {
       } else if (ref.kind === "decision" || ref.kind === "message") {
         const source = ref.kind === "decision" ? s.recordedDecisions.find((v) => v.id === ref.decisionId) : s.messages.find((v) => v.id === ref.messageId);
         if (!source || (!promoted && source.goalId !== goalId)) issue(path, "missing or cross-goal discussion source");
+      } else if (ref.kind === "artifact") {
+        const source = versions.get(ref.artifactVersionId);
+        if (!source || (!promoted && source.goalId !== goalId)) issue(path, "missing or cross-goal artifact source");
       } else if (ref.kind === "self_reported") actor(ref.reportedBy, path, true);
       else issue(path, "native tool trace sources unsupported until tool capability is enabled");
     }
@@ -331,6 +346,9 @@ export const RoomStateSchema = RoomStateDataSchema.superRefine((s, ctx) => {
     if (t.reviewerId !== null) actor(t.reviewerId, p);
     if (t.ownerId !== null && t.ownerId === t.reviewerId) issue(p, "reviewer must be independent");
     if (t.reviewBaselineRevision > t.revision) issue(p, "review baseline exceeds task revision");
+    const condition = t.completionCondition;
+    if (condition?.kind === "reply" && !s.messages.some(m => m.id === condition.questionId && m.goalId === t.goalId && m.taskId === t.id && m.to === condition.responderId)) issue(p, "completion question scope mismatch");
+    if (condition?.kind === "decision" && !s.decisions.some(d => d.id === condition.decisionId && d.goalId === t.goalId && d.blockedTaskIds.includes(t.id))) issue(p, "completion decision scope mismatch");
     if (t.waiver) actor(t.waiver.acceptedBy, p, true);
     if (t.state === "done" && !t.acceptance) issue(p, "done task requires acceptance evidence");
     if (t.acceptance) {
@@ -386,6 +404,7 @@ export const RoomStateSchema = RoomStateDataSchema.superRefine((s, ctx) => {
   s.contextSnapshots.forEach((v, i) => {
     const p = ["contextSnapshots", i]; actor(v.memberId, p); scope(v.goalId, v.taskId, p); sources(v.sourceRefs, v.goalId, p);
     if ((v.goalId === null) !== (v.goalRevision === null) || (v.taskId === null) !== (v.taskRevision === null)) issue(p, "context revision scope mismatch");
+    if (v.reviewTargetId && !s.artifactVersions.some(a => a.id === v.reviewTargetId && a.taskId === v.taskId && a.goalId === v.goalId && v.sourceRefs.some(r => r.kind === "artifact" && r.artifactVersionId === a.id))) issue(p, "review context target mismatch");
     for (const id of v.triggerMessageIds) if (!s.messages.some((m) => m.id === id && m.goalId === v.goalId && m.to === v.memberId)) issue(p, "context trigger scope mismatch");
   });
   s.contextEntries.forEach((v, i) => {
@@ -421,6 +440,10 @@ export const RoomStateSchema = RoomStateDataSchema.superRefine((s, ctx) => {
     if (!target || target.goalId !== v.goalId || target.taskId !== v.taskId) issue(p, "review target scope mismatch");
     if (target?.authorId === v.reviewerId) issue(p, "review requires independent reviewer");
     if (v.assignmentRevision > (tasks.get(v.taskId)?.revision ?? -1)) issue(p, "review assignment cannot reference a future revision");
+    if (v.turnId || v.contextSnapshotId) {
+      const turn = s.turns.find(t => t.id === v.turnId), snapshot = snapshots.get(v.contextSnapshotId ?? "");
+      if (!turn || turn.purpose !== "review" || turn.memberId !== v.reviewerId || turn.taskId !== v.taskId || turn.contextSnapshotId !== v.contextSnapshotId || snapshot?.reviewTargetId !== v.artifactVersionId) issue(p, "review turn or frozen target mismatch");
+    }
   });
   s.goals.forEach((g, i) => {
     if (new Set(g.deliveries.map((d) => d.id)).size !== g.deliveries.length) issue(["goals", i], "duplicate delivery id");
@@ -436,7 +459,7 @@ export const RoomStateSchema = RoomStateDataSchema.superRefine((s, ctx) => {
         if (d.state !== "accepted" || !d.acceptedVersionId || !g.completion.deliveryVersionIds.includes(d.acceptedVersionId)) issue(p, "completion missing required delivery");
         if (d.reviewRequired && !s.reviews.some((r) => g.completion!.reviewIds.includes(r.id) && r.artifactVersionId === d.acceptedVersionId && r.goalId === g.id && r.criteriaVersion === g.completion!.criteriaVersion && r.verdict === "pass")) issue(p, "completion missing frozen review evidence");
       }
-      for (const id of g.completion.reviewIds) if (!s.reviews.some((r) => r.id === id && r.goalId === g.id && g.completion!.deliveryVersionIds.includes(r.artifactVersionId) && r.criteriaVersion === g.completion!.criteriaVersion && r.verdict === "pass")) issue(p, "completion review scope mismatch");
+      for (const id of g.completion.reviewIds) if (!s.reviews.some((r) => r.id === id && r.goalId === g.id && (g.completion!.deliveryVersionIds.includes(r.artifactVersionId) || s.tasks.some(t => g.completion!.taskIds.includes(t.id) && t.id === r.taskId && t.goalId === g.id && t.acceptance?.evidence.some(e => e.kind === "artifact" && e.id === r.artifactVersionId))) && r.criteriaVersion === g.completion!.criteriaVersion && r.verdict === "pass")) issue(p, "completion review scope mismatch");
       for (const id of g.completion.taskIds) if (tasks.get(id)?.goalId !== g.id) issue(p, "completion task scope mismatch");
       for (const t of s.tasks.filter((t) => t.goalId === g.id && t.required)) if (!g.completion.taskIds.includes(t.id) || ((t.state !== "done" || !t.acceptance) && !t.waiver)) issue(p, "completion missing task acceptance");
       for (const id of g.completion.decisionIds) if (!s.decisions.some((d) => d.id === id && d.goalId === g.id && d.state === "resolved")) issue(p, "completion decision scope mismatch");
@@ -513,6 +536,13 @@ const TASK_TRANSITIONS: Record<RoomTaskState, readonly RoomTaskState[]> = {
 export function isRoomTaskTransitionAllowed(from: RoomTaskState, to: RoomTaskState): boolean {
   return TASK_TRANSITIONS[from]?.includes(to) ?? false;
 }
+/** Latest verdict for the current assignment and exact immutable target. */
+export function roomValidArtifactReview(s: RoomState, versionId: string) {
+  const version = s.artifactVersions.find(v => v.id === versionId), task = s.tasks.find(t => t.id === version?.taskId), goal = s.goals.find(g => g.id === version?.goalId);
+  if (!version || version.stale || !task || !goal) return undefined;
+  const review = [...s.reviews].reverse().find(r => r.artifactVersionId === versionId && r.taskId === task.id && r.goalId === goal.id && r.criteriaVersion === goal.criteriaVersion && r.reviewerId === task.reviewerId && r.reviewerId !== version.authorId && r.assignmentRevision >= task.reviewBaselineRevision);
+  return review && !review.stale ? review : undefined;
+}
 /** Match the current operation scope, including work added after a stop request. */
 export function roomControlBlocksWork(s: RoomState, request: RoomState["controlRequests"][number], work: { goalId: string | null; taskId: string | null; memberId: string }): boolean {
   if (["applied", "cancelled"].includes(request.state)) return false;
@@ -545,7 +575,7 @@ export function roomGoalCompletionIssues(s: RoomState, goalId: string): string[]
     if (delivery.state !== "accepted" || !version) { issues.push(`delivery ${delivery.id} is not accepted`); continue; }
     if (version.stale) issues.push(`delivery ${delivery.id} has stale sources`);
     // Reviews are append-only in commit order; a later revise invalidates a pass.
-    const review = [...s.reviews].reverse().find((r) => r.artifactVersionId === version.id && r.goalId === goalId && r.taskId === version.taskId && r.criteriaVersion === goal.criteriaVersion && r.reviewerId !== version.authorId && s.tasks.some((t) => t.id === r.taskId && t.reviewerId === r.reviewerId && r.assignmentRevision >= t.reviewBaselineRevision));
+    const review = roomValidArtifactReview(s, version.id);
     if (delivery.reviewRequired && review?.verdict !== "pass") issues.push(`delivery ${delivery.id} requires review of accepted version and criteria`);
   }
   if (s.tasks.some((t) => t.goalId === goalId && t.required && (t.state !== "done" || !t.acceptance) && !t.waiver)) issues.push("required tasks unresolved");

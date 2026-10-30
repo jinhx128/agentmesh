@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
+import path from "node:path";
 import { z } from "zod";
-import { RoomActionRequestSchema, RoomActionSchema, RoomCommandRequestSchema, RoomContextSnapshotSchema, RoomMemberSchema, RoomStateSchema, roomControlBlocksWork, roomGoalCompletionIssues, roomTaskIsRunnable, type RoomState, type RoomUserCommand } from "@agentmesh/core";
+import { RoomActionRequestSchema, RoomActionSchema, RoomCommandRequestSchema, RoomContextSnapshotSchema, RoomMemberSchema, RoomStateSchema, roomControlBlocksWork, roomGoalCompletionIssues, roomTaskIsRunnable, roomValidArtifactReview, type RoomState, type RoomUserCommand } from "@agentmesh/core";
 import { RoomStore, type RoomEventDraft, type RoomMutation } from "./store.js";
 import { RoomCommandError, acceptRoomTask, activeRoomTurn, applyRoomTaskUpdate, closedRoomGoal, enabledRoomMember, pendingRoomControl, roomTask, roomTaskReadyState, updateRoomDependencies, validateRoomAssignment } from "./tasks.js";
 import { consumeRoomGrant, closeRoomGoalWork, expireRoomActionRequests } from "./decisions.js";
@@ -10,6 +11,7 @@ import { projectRoomOverview } from "./projections.js";
 import { normalizeRoomMaterialLocator, queueRoomMaterialRequest, restoreRoomMaterialRequests, settleRoomMaterialRequests } from "./materials.js";
 import { applyRoomContextCommand, refreshRoomSourceImpacts } from "./context-sources.js";
 import { assertRoomContextCurrent, type RoomContextOptions } from "./context.js";
+import { applyRoomArtifactCommand } from "./artifacts.js";
 
 export type RoomActor = { kind: "user" } | { kind: "member"; memberId: string; turnId: string; attemptId: string; epoch: number };
 type Request = z.infer<typeof RoomCommandRequestSchema>;
@@ -28,8 +30,10 @@ export class RoomService {
   async createRoom(input: z.infer<typeof createInput>): Promise<RoomState> {
     const data = createInput.parse(input);
     if (data.members.filter((member) => member.role === "coordinator").length !== 1) throw new RoomCommandError("新群需要一位主持");
+    const outputPath = realpathSync(data.outputPath), outputStat = statSync(outputPath);
+    if (!outputStat.isDirectory() || outputPath.split(path.sep).some(p => [".agentmesh", ".git"].includes(p.toLowerCase()))) throw new RoomCommandError("输出目录无效或属于内部存储");
     const members = data.members.map((member) => ({ ...member, id: randomUUID(), revision: 0, enabled: true, configVersion: "unverified", capabilities }));
-    const state = RoomStateSchema.parse({ schemaVersion: 1, room: { id: randomUUID(), title: data.title, workspacePath: this.store.workspace, outputPath: realpathSync(data.outputPath), revision: 0, state: "open", currentGoalId: null, coordinatorId: members.find((m) => m.role === "coordinator")!.id, viewSequence: 0, sequence: 0 }, members,
+    const state = RoomStateSchema.parse({ schemaVersion: 1, room: { id: randomUUID(), title: data.title, workspacePath: this.store.workspace, outputPath, outputAnchor: { dev: outputStat.dev, ino: outputStat.ino }, revision: 0, state: "open", currentGoalId: null, coordinatorId: members.find((m) => m.role === "coordinator")!.id, viewSequence: 0, sequence: 0 }, members,
       goals: [], tasks: [], turns: [], messages: [], contextEntries: [], contextSnapshots: [], artifactVersions: [], reviews: [], decisions: [], recordedDecisions: [], grants: [], materialRequests: [], materialVersions: [], outbox: [], receipts: [], controlRequests: [], actionRequests: [] });
     return this.store.create(state);
   }
@@ -48,6 +52,7 @@ export class RoomService {
       const task = roomTask(state, intent.taskId, intent.expectedRevision), member = enabledRoomMember(state, intent.memberId);
       const goal = state.goals.find((g) => g.id === task.goalId)!;
       if (task.ownerId !== member.id || !roomTaskIsRunnable(state, task.id)) throw new RoomCommandError("任务当前不可认领", task.id, task.revision);
+      if (snapshot.reviewTargetId) throw new RoomCommandError("执行回合不能使用复核快照");
       if (snapshot.memberId !== member.id || snapshot.taskId !== task.id || snapshot.goalId !== goal.id || snapshot.memberRevision !== member.revision || snapshot.taskRevision !== task.revision || snapshot.goalRevision !== goal.revision) throw new RoomCommandError("上下文版本已变化，请重新装配");
       assertRoomContextCurrent(state, snapshot, this.contextOptions);
       if (this.store.readBlob(roomId, snapshot.bodyRef).length !== snapshot.inputBytes) throw new RoomCommandError("上下文正文长度不匹配");
@@ -56,6 +61,33 @@ export class RoomService {
       state.turns.push({ id: turnId, memberId: member.id, goalId: goal.id, taskId: task.id, purpose: "execute", attemptId: intent.attemptId, epoch: 1, state: "starting", contextSnapshotId: snapshot.id, reconciliation: null });
       task.state = "running"; task.revision++;
       return { events: [{ id: randomUUID(), type: "turn.changed", actorId: member.id, entityId: turnId, goalId: goal.id, message: "任务已认领，等待启动" }], receipt: { status: "accepted", entityId: turnId, entityRevision: null, reason: "" } };
+    });
+  }
+  /** Internal review claim; ownership and the author's execution state stay intact. */
+  async claimReview(roomId: string, intent: { taskId: string; memberId: string; expectedRevision: number; attemptId: string; snapshot: RoomState["contextSnapshots"][number] }) {
+    const snapshot = RoomContextSnapshotSchema.parse(intent.snapshot);
+    return this.store.transact(roomId, { idempotencyKey: "review-claim", attemptId: intent.attemptId, commandHash: digest(intent) }, state => {
+      const task = roomTask(state, intent.taskId, intent.expectedRevision), member = enabledRoomMember(state, intent.memberId), goal = state.goals.find(g => g.id === task.goalId)!;
+      if (task.reviewerId !== member.id || task.ownerId === member.id || task.state !== "in_review" || task.suspended || goal.state !== "active" || state.room.currentGoalId !== goal.id || state.room.state !== "open" || !state.room.coordinatorId) throw new RoomCommandError("任务当前不可复核");
+      if (state.turns.some(t => (t.taskId === task.id || t.memberId === member.id) && (activeRoomTurn(t.state) || (t.state === "interrupted" && !t.reconciliation))) || state.controlRequests.some(r => roomControlBlocksWork(state, r, { goalId: goal.id, taskId: task.id, memberId: member.id }))) throw new RoomCommandError("已有相关活动回合或待处理控制");
+      if (!snapshot.reviewTargetId || snapshot.taskId !== task.id || snapshot.memberId !== member.id || snapshot.goalId !== goal.id || snapshot.taskRevision !== task.revision || snapshot.memberRevision !== member.revision || snapshot.goalRevision !== goal.revision) throw new RoomCommandError("复核快照范围或版本不匹配");
+      assertRoomContextCurrent(state, snapshot, this.contextOptions);
+      if (this.store.readBlob(roomId, snapshot.bodyRef).length !== snapshot.inputBytes) throw new RoomCommandError("复核正文长度不匹配");
+      const id = randomUUID(); state.contextSnapshots.push(snapshot);
+      state.turns.push({ id, memberId: member.id, goalId: goal.id, taskId: task.id, purpose: "review", attemptId: intent.attemptId, epoch: 1, state: "starting", contextSnapshotId: snapshot.id, reconciliation: null });
+      return { events: [{ id: randomUUID(), type: "turn.changed", actorId: member.id, entityId: id, goalId: goal.id, message: "独立复核已认领，等待启动" }], receipt: { status: "accepted", entityId: id, entityRevision: null, reason: "" } };
+    });
+  }
+  /** Invocation finalization calls this only after the participating turns exit. */
+  async completeTask(roomId: string, input: { taskId: string; expectedRevision: number; evidence: NonNullable<RoomState["tasks"][number]["acceptance"]>["evidence"] }) {
+    return this.store.transact(roomId, { idempotencyKey: `complete:${input.taskId}:${input.expectedRevision}`, commandHash: digest(input) }, state => {
+      const task = roomTask(state, input.taskId, input.expectedRevision);
+      if (!task.ownerId) throw new RoomCommandError("任务缺少负责人");
+      refreshRoomSourceImpacts(state);
+      if (state.room.state !== "open" || state.room.currentGoalId !== task.goalId || !state.goals.some(g => g.id === task.goalId && g.state === "active") || task.suspended || task.waitingOn.length || !state.members.some(m => m.id === task.ownerId && m.enabled)
+        || !task.dependsOn.every(id => state.tasks.some(d => d.id === id && (!!d.waiver || (d.state === "done" && !d.stale)))) || state.controlRequests.some(r => roomControlBlocksWork(state, r, { goalId: task.goalId, taskId: task.id, memberId: task.ownerId! }))) throw new RoomCommandError("任务仍有依赖、暂停或目标控制，不能自动验收");
+      acceptRoomTask(state, task, task.ownerId, input.evidence, state.room.sequence + 1);
+      return { events: [{ id: randomUUID(), type: "task.changed", actorId: task.ownerId, entityId: task.id, goalId: task.goalId, message: "任务已按声明条件验收" }], receipt: { status: "accepted", entityId: task.id, entityRevision: task.revision, reason: "" } };
     });
   }
   /** Called by the command executor for a supported action that lacks a grant.
@@ -82,6 +114,7 @@ export class RoomService {
       try {
         const goal = this.authorize(state, request, actor);
         expireRoomActionRequests(state);
+        refreshRoomSourceImpacts(state);
         const entityId = this.execute(state, request.command, actor, goal, emit, () => state.room.sequence + events.length + 1);
         refreshRoomSourceImpacts(state);
         settleRoomControls(state, emit);
@@ -138,9 +171,11 @@ export class RoomService {
     const actorId = actor.kind === "user" ? "user" : actor.memberId;
     const userOnly = () => { if (actor.kind !== "user") throw new RoomCommandError("该操作仅用户可执行"); };
     if (command.type.startsWith("context.")) return applyRoomContextCommand(state, command, actor, goal?.id ?? null, emit);
+    if (command.type.startsWith("artifact.") || command.type === "review.submit") return applyRoomArtifactCommand(this.store, state, command, actor, emit);
     switch (command.type) {
       case "goal.create": {
         userOnly();
+        if (command.deliveries.some(d => d.kind === "software")) throw new RoomCommandError("软件执行交付尚未开放，请选择文档或方案", null, null, "unsupported");
         if (command.deliveries.some((d) => d.state !== "draft" || d.acceptedVersionId)) throw new RoomCommandError("新目标不能携带已验收交付");
         const created: Goal = { id: randomUUID(), revision: 0, title: command.title, request: command.request, state: "queued", generation: 1, criteriaVersion: 1, criteria: command.criteria, deliveries: command.deliveries,
           budget: { maxCalls: 40, reservedClosingCalls: 2, activeDurationMs: 45 * 60 * 1000, maxConcurrency: 4, chargedCalls: 0, startedCalls: 0, activeElapsedMs: 0 }, completion: null };
@@ -185,8 +220,22 @@ export class RoomService {
       case "task.edit": {
         userOnly(); const task = roomTask(state, command.taskId, command.expectedRevision);
         if (["running", "done", "cancelled"].includes(task.state)) throw new RoomCommandError("先停止任务再修改验收，已结束任务请新建", task.id, task.revision);
-        if (JSON.stringify(task.criteria) !== JSON.stringify(command.criteria)) task.reviewBaselineRevision = task.revision + 1;
+        if (JSON.stringify(task.criteria) !== JSON.stringify(command.criteria)) { task.reviewBaselineRevision = task.revision + 1; task.completionCondition = null; }
         task.title = command.title; task.criteria = command.criteria; task.priority = command.priority; task.acceptance = null; task.revision++; emit("task.changed", task.id, "任务要求已更新", task.goalId); return task.id;
+      }
+      case "task.completion.set": {
+        userOnly(); const task = roomTask(state, command.taskId, command.expectedRevision);
+        if (["done", "cancelled", "running"].includes(task.state) || state.turns.some(t => t.taskId === task.id && activeRoomTurn(t.state))) throw new RoomCommandError("先停止任务再声明协调验收条件");
+        if (command.condition?.kind === "reply") {
+          const condition = command.condition;
+          if (!state.messages.some(m => m.id === condition.questionId && m.taskId === task.id && m.goalId === task.goalId && m.to === condition.responderId && m.deliveryState !== "cancelled")) throw new RoomCommandError("协调验收问题不属于本任务或答复者");
+          if (state.messages.some(m => m.inReplyTo === condition.questionId)) throw new RoomCommandError("协调验收条件必须在答复前声明");
+        } else if (command.condition?.kind === "decision") {
+          const id = command.condition.decisionId;
+          if (!state.decisions.some(d => d.id === id && d.goalId === task.goalId && d.blockedTaskIds.includes(task.id) && d.state === "pending")) throw new RoomCommandError("协调决定必须尚待回应并关联本任务");
+        }
+        task.completionCondition = command.condition; task.acceptance = null; task.reviewBaselineRevision = ++task.revision;
+        emit("task.changed", task.id, "用户已声明结构化协调验收条件", task.goalId); return task.id;
       }
       case "task.accept": {
         userOnly(); const task = roomTask(state, command.taskId, command.expectedRevision); acceptRoomTask(state, task, actorId, command.evidence, nextSequence()); emit("task.changed", task.id, "任务已验收", task.goalId); return task.id;
@@ -211,7 +260,9 @@ export class RoomService {
       case "budget.update": {
         userOnly(); if (goal!.revision !== command.expectedRevision) throw new RoomCommandError("目标版本已变化", goal!.id, goal!.revision);
         if (command.maxCalls < goal!.budget.maxCalls || command.activeDurationMs < goal!.budget.activeDurationMs || command.maxConcurrency < goal!.budget.maxConcurrency) throw new RoomCommandError("预算更新只允许扩充");
+        if (command.maxContextBytes !== undefined && command.maxContextBytes < (goal!.budget.maxContextBytes ?? 128 * 1024)) throw new RoomCommandError("上下文预算只允许扩充");
         const old = { ...goal!.budget }; Object.assign(goal!.budget, { maxCalls: command.maxCalls, activeDurationMs: command.activeDurationMs, maxConcurrency: command.maxConcurrency }); goal!.revision++;
+        if (command.maxContextBytes !== undefined) goal!.budget.maxContextBytes = command.maxContextBytes;
         emit("budget.changed", goal!.id, JSON.stringify({ authorizedBy: "user", old, new: goal!.budget }), goal!.id); return goal!.id;
       }
       case "member.add": {
@@ -286,7 +337,7 @@ export class RoomService {
         const issues = roomGoalCompletionIssues(state, goal!.id); if (issues.length) throw new RoomCommandError(issues.join("；"), goal!.id, goal!.revision);
         const versions = goal!.deliveries.filter((d) => d.required).map((d) => d.acceptedVersionId!);
         if (versions.some((id) => !command.deliveryVersionIds.includes(id))) throw new RoomCommandError("完成请求遗漏必需交付版本");
-        const reviews = goal!.deliveries.filter((d) => d.required && d.reviewRequired).map((d) => [...state.reviews].reverse().find((r) => r.artifactVersionId === d.acceptedVersionId && r.criteriaVersion === goal!.criteriaVersion && r.verdict === "pass")!.id);
+        const reviews = [...new Set([...goal!.deliveries.filter(d => d.required && d.reviewRequired).map(d => roomValidArtifactReview(state, d.acceptedVersionId!)!.id), ...state.tasks.filter(t => t.goalId === goal!.id && t.required && t.reviewerId && !t.waiver).flatMap(t => (t.acceptance?.evidence ?? []).flatMap(ref => { const review = ref.kind === "artifact" ? roomValidArtifactReview(state, ref.id) : null; return review?.verdict === "pass" ? [review.id] : []; }))])];
         goal!.completion = { acceptedBy: actorId, criteriaVersion: goal!.criteriaVersion, deliveryVersionIds: versions, reviewIds: reviews, taskIds: state.tasks.filter((t) => t.goalId === goal!.id && t.required).map((t) => t.id), decisionIds: state.decisions.filter((d) => d.goalId === goal!.id && d.required && d.state === "resolved").map((d) => d.id), sequence: nextSequence() };
         goal!.state = "completed"; goal!.revision++; goal!.generation++; closeRoomGoalWork(state, goal!.id); state.room.currentGoalId = null; emit("goal.changed", goal!.id, "目标验收完成", goal!.id); return goal!.id;
       }

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { RoomContextEntrySchema, type RoomSourceRef, type RoomState, type RoomUserCommand } from "@agentmesh/core";
+import { RoomContextEntrySchema, roomValidArtifactReview, type RoomSourceRef, type RoomState, type RoomUserCommand } from "@agentmesh/core";
 import type { RoomActor } from "./service.js";
 import type { RoomEmitter } from "./controls.js";
 import { RoomCommandError } from "./tasks.js";
@@ -15,11 +15,13 @@ export function roomSourceKey(ref: RoomSourceRef): string {
     case "material": return `material:${ref.materialId}:${ref.versionId}`;
     case "decision": return `decision:${ref.decisionId}`;
     case "message": return `message:${ref.messageId}`;
+    case "artifact": return `artifact:${ref.artifactVersionId}`;
     case "trace": return `trace:${ref.traceId}`;
     case "self_reported": return `self_reported:${ref.reportedBy}`;
   }
 }
 function children(state: RoomState, ref: RoomSourceRef): RoomSourceRef[] {
+  if (ref.kind === "artifact") { const version = state.artifactVersions.find(v => v.id === ref.artifactVersionId); return [...(version?.sourceRefs ?? []), ...(state.contextSnapshots.find(s => s.id === version?.contextSnapshotId)?.sourceRefs ?? [])]; }
   if (ref.kind === "context_entry") return state.contextEntries.find(e => e.id === ref.entryId && e.versionId === ref.versionId)?.sourceRefs ?? [];
   if (ref.kind === "decision") return state.recordedDecisions.find(d => d.id === ref.decisionId)?.sourceRefs ?? [];
   if (ref.kind === "message") {
@@ -42,6 +44,7 @@ export function roomSourceVersionFingerprint(state: RoomState, ref: RoomSourceRe
   else if (ref.kind === "material") { const request = state.materialRequests.find(r => r.id === ref.materialId); current = request ? [request.state, request.resultVersionId, latestMaterial(state, request)?.id] : null; }
   else if (ref.kind === "decision") current = state.recordedDecisions.filter(d => d.id === ref.decisionId || d.supersedes === ref.decisionId).map(d => d.id);
   else if (ref.kind === "message") current = state.messages.some(m => m.id === ref.messageId);
+  else if (ref.kind === "artifact") { const version = state.artifactVersions.find(v => v.id === ref.artifactVersionId); current = version ? [version.id, version.contentHash] : null; }
   const fingerprint = createHash("sha256").update(JSON.stringify([ref, current, children(state, ref).map(r => roomSourceVersionFingerprint(state, r, memo, new Set(visiting).add(key)))])).digest("hex");
   memo.set(key, fingerprint); return fingerprint;
 }
@@ -71,6 +74,12 @@ export function roomSourceIsStale(state: RoomState, ref: RoomSourceRef, visiting
     if (!message) return true;
     const snapshot = state.contextSnapshots.find(s => s.id === message.contextSnapshotId);
     if (snapshot?.sourceFingerprints.length) { const stale = roomSnapshotSourcesChanged(state, snapshot); memo.set(key, stale); return stale; }
+  } else if (ref.kind === "artifact") {
+    const version = state.artifactVersions.find(v => v.id === ref.artifactVersionId);
+    if (!version || version.stale) return true;
+    const snapshot = state.contextSnapshots.find(s => s.id === version.contextSnapshotId);
+    const stale = !!(snapshot && roomSnapshotSourcesChanged(state, snapshot)) || version.sourceRefs.some(child => roomSourceIsStale(state, child, next, memo));
+    memo.set(key, stale); return stale;
   }
   const stale = children(state, ref).some(child => roomSourceIsStale(state, child, next, memo));
   memo.set(key, stale); return stale;
@@ -105,7 +114,9 @@ export function roomDependencySources(state: RoomState, task: RoomState["tasks"]
       else if (ref.kind === "decision" && state.recordedDecisions.some(d => d.id === ref.id)) sources.push({ kind: "decision", decisionId: ref.id });
       else if (ref.kind === "artifact") {
         const version = state.artifactVersions.find(v => v.id === ref.id)!;
-        sources.push(...version.sourceRefs, ...(state.contextSnapshots.find(s => s.id === version.contextSnapshotId)?.sourceRefs ?? []));
+        sources.push({ kind: "artifact", artifactVersionId: version.id }, ...version.sourceRefs, ...(state.contextSnapshots.find(s => s.id === version.contextSnapshotId)?.sourceRefs ?? []));
+        const review = dependency.reviewerId ? roomValidArtifactReview(state, version.id) : null;
+        if (review) sources.push(...review.sourceRefs, ...(state.contextSnapshots.find(s => s.id === review.contextSnapshotId)?.sourceRefs ?? []));
       }
     }
   }
@@ -125,14 +136,34 @@ export function refreshRoomSourceImpacts(state: RoomState): { taskIds: string[];
       version.stale = true; result.versionIds.push(version.id);
     }
   }
+  for (const review of state.reviews) {
+    if (!review.stale && ((review.contextSnapshotId && staleSnapshots.has(review.contextSnapshotId)) || review.sourceRefs.some(ref => roomSourceIsStale(state, ref)) || state.artifactVersions.find(v => v.id === review.artifactVersionId)?.stale)) review.stale = true;
+  }
   for (const task of state.tasks) {
-    const latestSnapshot = [...state.contextSnapshots].reverse().find(s => s.taskId === task.id);
+    const latestSnapshot = [...state.contextSnapshots].reverse().find(s => s.taskId === task.id && state.turns.some(t => t.contextSnapshotId === s.id && t.purpose === "execute"));
     const latestVersions = new Map(state.artifactVersions.filter(v => v.taskId === task.id && !v.branch).map(v => [v.artifactId, v]));
-    const stale = task.acceptance ? task.acceptance.evidence.some(ref => roomAcceptanceEvidenceIsStale(state, ref))
+    const stale = task.acceptance ? task.acceptance.evidence.some(ref => roomAcceptanceEvidenceIsStale(state, ref) || (ref.kind === "artifact" && task.reviewerId && roomValidArtifactReview(state, ref.id)?.verdict !== "pass"))
       : !!((latestSnapshot && staleSnapshots.has(latestSnapshot.id)) || [...latestVersions.values()].some(v => v.stale));
     if (task.stale !== stale) { task.stale = stale; task.revision++; result.taskIds.push(task.id); }
   }
   return result;
+}
+
+export function assertRoomCapturedSources(state: RoomState, snapshotId: string, refs: RoomSourceRef[], actorId: string): void {
+  const captured = new Set<string>();
+  const snapshot = state.contextSnapshots.find(s => s.id === snapshotId);
+  for (const ref of snapshot?.sourceRefs ?? []) {
+    if (!snapshot!.inputRefs.some(block => block.ref === roomSourceKey(ref))) continue;
+    captured.add(roomSourceKey(ref));
+    // A shared material wrapper renders that exact blob. Artifact/message
+    // provenance only records upstream dependencies, never access to their bodies.
+    if (ref.kind === "context_entry") {
+      const entry = state.contextEntries.find(e => e.id === ref.entryId && e.versionId === ref.versionId);
+      const material = state.materialVersions.find(v => v.id === entry?.materialVersionId);
+      if (material) captured.add(roomSourceKey({ kind: "material", materialId: material.requestId, versionId: material.id, contentHash: material.contentHash }));
+    }
+  }
+  if (refs.some(ref => ref.kind === "self_reported" ? ref.reportedBy !== actorId : !captured.has(roomSourceKey(ref)))) throw new RoomCommandError("来源未包含在本回合冻结输入中；未读取来源只能明确自报");
 }
 
 export function applyRoomContextCommand(state: RoomState, command: RoomUserCommand, actor: RoomActor, goalId: string | null, emit: RoomEmitter): string {

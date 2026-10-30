@@ -57,3 +57,4 @@ export * from "./rooms/service.js";
 export * from "./rooms/projections.js";
 export * from "./rooms/materials.js";
 export * from "./rooms/context.js";
+export * from "./rooms/artifacts.js";

@@ -5,7 +5,7 @@ import { RoomCommandError, enabledRoomMember } from "./tasks.js";
 import { latestRoomContextEntries, roomDependencySources, roomSourceIsStale, roomSourceKey, roomSourcesComplete, roomSourceVersionFingerprint } from "./context-sources.js";
 
 type Snapshot = RoomState["contextSnapshots"][number];
-export interface RoomContextInput { memberId: string; goalId: string | null; taskId: string | null; triggerMessageIds: string[] }
+export interface RoomContextInput { memberId: string; goalId: string | null; taskId: string | null; triggerMessageIds: string[]; reviewTargetId?: string | null }
 export interface RoomContextOptions { maxBytes?: number; redactPatterns?: string[]; secretValues?: string[] }
 type Block = { ref: string; layer: "room" | "goal" | "task" | "member"; mandatory: boolean; data: unknown; sources: RoomSourceRef[]; materialBodyRef?: string };
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -30,6 +30,8 @@ function selectContext(state: RoomState, input: RoomContextInput): { blocks: Blo
   if (input.goalId && (!goal || state.room.currentGoalId !== goal.id)) throw new RoomCommandError("上下文目标不是当前目标");
   if (input.taskId && (!task || task.goalId !== input.goalId)) throw new RoomCommandError("上下文任务与目标不匹配");
   if (!input.goalId && input.taskId) throw new RoomCommandError("无目标回合不能携带任务");
+  const reviewTarget = input.reviewTargetId ? state.artifactVersions.find(v => v.id === input.reviewTargetId && v.taskId === task?.id && v.goalId === goal?.id) : null;
+  if (input.reviewTargetId && (!reviewTarget || task?.reviewerId !== member.id || reviewTarget.authorId === member.id || reviewTarget.stale || reviewTarget.branch)) throw new RoomCommandError("复核目标或独立复核指派无效");
   if (new Set(input.triggerMessageIds).size !== input.triggerMessageIds.length) throw new RoomCommandError("重复触发消息");
   const triggers = input.triggerMessageIds.map(id => {
     const m = state.messages.find(m => m.id === id && m.to === member.id && m.goalId === input.goalId && m.goalGeneration === (goal?.generation ?? null));
@@ -62,6 +64,27 @@ function selectContext(state: RoomState, input: RoomContextInput): { blocks: Blo
   for (const entry of includedEntries.filter(e => e.hardConstraint)) add(entryBlock(entry));
   if (goal) add({ ref: `goal:${goal.id}:${goal.revision}`, layer: "goal", mandatory: true, sources: [], data: { title: goal.title, originalRequest: goal.request, generation: goal.generation, criteria: goal.criteria, criteriaVersion: goal.criteriaVersion, deliveries: goal.deliveries, budget: goal.budget } });
   if (task) add({ ref: `task:${task.id}:${task.revision}`, layer: "task", mandatory: true, sources: roomDependencySources(state, task), data: { ...task, dependencies: task.dependsOn.map(id => state.tasks.find(t => t.id === id)) } });
+  const artifactBlock = (version: RoomState["artifactVersions"][number], mandatory: boolean): Block => ({ ref: `artifact:${version.id}`, layer: "task", mandatory, sources: [{ kind: "artifact", artifactVersionId: version.id }], materialBodyRef: version.bodyRef, data: { kind: "artifact", versionId: version.id, artifactId: version.artifactId, title: version.title, format: version.format, contentHash: version.contentHash, executionStatus: "unexecuted" } });
+  if (reviewTarget) add(artifactBlock(reviewTarget, true));
+  else if (task) {
+    const versions = new Map(state.artifactVersions.filter(v => v.taskId === task.id && !v.branch).map(v => [v.artifactId, v]));
+    for (const version of versions.values()) {
+      if (version.stale) { add({ ref: `stale-artifact:${version.id}`, layer: "task", mandatory: true, sources: [], data: { notice: "当前成果依据已变化，需从当前基线修订", artifactId: version.artifactId, baseVersion: version.id } }); omitted.push({ ref: `artifact:${version.id}`, reason: "source_changed" }); }
+      else add(artifactBlock(version, false));
+    }
+  }
+  if (task) for (const dependency of state.tasks.filter(t => task.dependsOn.includes(t.id) && !t.waiver)) for (const ref of dependency.acceptance?.evidence ?? []) {
+    if (ref.kind === "artifact") add(artifactBlock(state.artifactVersions.find(v => v.id === ref.id)!, true));
+    else if (ref.kind === "message") {
+      const message = state.messages.find(m => m.id === ref.id)!;
+      const parent = state.messages.find(m => m.id === message.inReplyTo && m.goalId === message.goalId && m.goalGeneration === message.goalGeneration);
+      if (parent) add({ ref: `message:${parent.id}`, layer: "task", mandatory: true, sources: [{ kind: "message", messageId: parent.id }], data: { kind: "accepted_dependency_question", message: parent } });
+      add({ ref: `message:${message.id}`, layer: "task", mandatory: true, sources: [{ kind: "message", messageId: message.id }], data: { kind: "accepted_dependency_reply", message } });
+    } else if (!state.recordedDecisions.some(d => d.id === ref.id)) {
+      const decision = state.decisions.find(d => d.id === ref.id && d.state === "resolved")!;
+      add({ ref: `resolved-decision:${decision.id}`, layer: "task", mandatory: true, sources: [], data: { kind: "accepted_dependency_decision", question: decision.question, resolution: decision.resolution, resolvedBy: decision.resolvedBy, decisionId: decision.id } });
+    }
+  }
   add({ ref: `member:${member.id}:${member.revision}`, layer: "member", mandatory: true, sources: [], data: { member, permissions: state.grants.filter(g => g.goalId === input.goalId && (g.memberId === null || g.memberId === member.id) && g.state === "active" && g.used < g.maxUses && (!g.expiresAt || Date.parse(g.expiresAt) > Date.now())).map(g => ({ id: g.id, revision: g.revision, capability: g.capability, object: g.object, remainingUses: g.maxUses - g.used, expiresAt: g.expiresAt })) } });
   const messageBlock = (m: RoomState["messages"][number], mandatory: boolean): Block => ({ ref: `message:${m.id}`, layer: "member", mandatory, sources: [{ kind: "message", messageId: m.id }], data: { id: m.id, authorId: m.authorId, to: m.to, taskId: m.taskId, kind: m.kind, inReplyTo: m.inReplyTo, body: m.body, staleSource: roomSourceIsStale(state, { kind: "message", messageId: m.id }) } });
   const parents = [...new Set(triggers.map(m => m.inReplyTo).filter((id): id is string => !!id && !input.triggerMessageIds.includes(id)))].map(id => state.messages.find(m => m.id === id && m.goalId === input.goalId)!);
@@ -109,12 +132,13 @@ export function assertRoomContextCurrent(state: RoomState, snapshot: Snapshot, o
 export class RoomContextService {
   private readonly maxBytes: number;
   constructor(readonly store: RoomStore, private readonly options: RoomContextOptions = {}) {
-    this.maxBytes = options.maxBytes ?? 128 * 1024;
+    this.maxBytes = options.maxBytes ?? 8 * 1024 * 1024;
     if (!Number.isSafeInteger(this.maxBytes) || this.maxBytes < 1 || this.maxBytes > 8 * 1024 * 1024) throw new RoomCommandError("上下文预算无效");
     for (const pattern of options.redactPatterns ?? []) new RegExp(pattern, "g");
   }
   preview(roomId: string, input: RoomContextInput) {
     const state = this.store.read(roomId), selected = selectContext(state, input), generatedAt = new Date().toISOString();
+    const maxBytes = Math.min(this.maxBytes, state.goals.find(g => g.id === input.goalId)?.budget.maxContextBytes ?? 128 * 1024);
     let body = "";
     const inputRefs: Snapshot["inputRefs"] = [], omitted = [...selected.omitted], refs: RoomSourceRef[] = [];
     const render = (block: Block) => {
@@ -129,12 +153,12 @@ export class RoomContextService {
     // Mandatory inputs and all formatting count towards the actual byte budget.
     const mandatory = selected.blocks.filter(b => b.mandatory).map(render);
     const mandatoryBytes = mandatory.reduce((total, block) => total + Buffer.byteLength(block.content), 0);
-    if (mandatoryBytes > this.maxBytes) throw new RoomCommandError(`必需上下文输入过大：${mandatoryBytes} bytes，预算 ${this.maxBytes} bytes`);
+    if (mandatoryBytes > maxBytes) throw new RoomCommandError(`必需上下文输入过大：${mandatoryBytes} bytes，预算 ${maxBytes} bytes；请用户扩充上下文预算或调整任务依赖`);
     let reservedBytes = mandatoryBytes;
     for (const block of selected.blocks) {
       const rendered = block.mandatory ? mandatory.find(b => b.block === block)! : render(block);
       const bytes = Buffer.byteLength(rendered.content);
-      if (!block.mandatory && reservedBytes + bytes > this.maxBytes) { omitted.push({ ref: block.ref, reason: "budget" }); continue; }
+      if (!block.mandatory && reservedBytes + bytes > maxBytes) { omitted.push({ ref: block.ref, reason: "budget" }); continue; }
       if (!block.mandatory) reservedBytes += bytes;
       inputRefs.push({ ref: block.ref, layer: block.layer, mandatory: block.mandatory, contentHash: hash(rendered.content), start: body.length, end: body.length + rendered.content.length });
       if (rendered.redacted) omitted.push({ ref: block.ref, reason: "secret_redacted" });
@@ -144,7 +168,7 @@ export class RoomContextService {
     const sourceRefs = [...new Map(refs.map(ref => [roomSourceKey(ref), ref])).values()];
     const memo = new Map<string, string>(), sourceFingerprints = sourceRefs.map(ref => ({ key: roomSourceKey(ref), fingerprint: roomSourceVersionFingerprint(state, ref, memo) }));
     const snapshot = RoomContextSnapshotSchema.parse({ id: randomUUID(), ...input, memberRevision: state.members.find(m => m.id === input.memberId)!.revision, goalRevision: state.goals.find(g => g.id === input.goalId)?.revision ?? null, taskRevision: state.tasks.find(t => t.id === input.taskId)?.revision ?? null,
-      goalGeneration: state.goals.find(g => g.id === input.goalId)?.generation ?? null, policyHash: roomContextPolicyHash(this.options), inputFingerprint: roomContextInputFingerprint(state, input, roomContextPolicyHash(this.options)), createdAt: generatedAt, policyVersion: 1, bodyRef: hash(body), sourceRefs, sourceFingerprints, inputRefs, redactions, omitted, provenanceComplete: roomSourcesComplete(state, sourceRefs), hostContext: "unknown", inputBytes: Buffer.byteLength(body), tokenUsage: { kind: "unknown", value: null } });
+      goalGeneration: state.goals.find(g => g.id === input.goalId)?.generation ?? null, reviewTargetId: input.reviewTargetId ?? null, criteriaVersion: state.goals.find(g => g.id === input.goalId)?.criteriaVersion ?? null, policyHash: roomContextPolicyHash(this.options), inputFingerprint: roomContextInputFingerprint(state, input, roomContextPolicyHash(this.options)), createdAt: generatedAt, policyVersion: 1, bodyRef: hash(body), sourceRefs, sourceFingerprints, inputRefs, redactions, omitted, provenanceComplete: roomSourcesComplete(state, sourceRefs), hostContext: "unknown", inputBytes: Buffer.byteLength(body), tokenUsage: { kind: "unknown", value: null } });
     return { kind: "preview" as const, schemaVersion: 1 as const, roomId, revision: state.room.revision, generatedAt, body, snapshot, redactions };
   }
   /** Preparation persists only content. The claim transaction freezes the snapshot. */

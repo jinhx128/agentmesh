@@ -1,6 +1,6 @@
 # 协作群合同 v1
 
-本合同由 `packages/core/src/rooms.ts` 导出，根 `plan.md` 为范围与进度事实源。Schema 校验数据形状和引用；它不是授权器。RoomService 在可信调用身份、目标代际、对象版本和当前授权下执行写入。P2.2 已具备持久化命令服务，尚未接入真实调度、HTTP 或 Studio，产品仍不可运行。
+本合同由 `packages/core/src/rooms.ts` 导出，根 `plan.md` 为范围与进度事实源。Schema 校验数据形状和引用；它不是授权器。RoomService 在可信调用身份、目标代际、对象版本和当前授权下执行写入。P2已具备持久状态、资料、上下文、成果和复核服务，尚未接入真实调度、HTTP或Studio，产品仍不可运行。
 
 ## 身份、版本与不可变字段
 
@@ -33,7 +33,11 @@
 
 用户直接上传成果时 authorId=user，turnId/contextSnapshotId=null，来源引用仍校验；不伪造模型调用快照。
 
-P2.2 的自由文本协调任务由用户显式采纳同任务消息/成果或相关已采纳决定，成员不能用任意聊天证明自由文本条件成立。自动完成需要对应独立复核；P2.5 继续落实协调任务的明确验收规则。任何验收都不能重开 done/cancelled 或绕过未核对中断。取消必需任务要求用户、主持或精确 task.manage 授权。
+自由文本协调任务由用户显式采纳，成员不能用任意聊天证明自由文本条件成立。用户可事先通过task.completion.set声明精确questionId/responderId或pending DecisionRequest；只有匹配本任务、代际、有效来源且未取消的答复/已解决决定才能自动验收。criteria修改清空旧条件；标题/优先级修改不影响条件。自动completeTask还校验活跃目标、成员、依赖、暂停、等待、控制和退出证据；任何验收不能重开done/cancelled或绕过未核对中断。
+
+artifact.submit仅在本任务execute回合由负责人提交，用户可上传；正文256 KiB以内、md/txt/json且JSON有效。逻辑成果绑定任务，baseVersion与当前主线不符保留分叉；目标采纳和任务验收均拒绝旧head/分叉/过期成果。输出路径使用建群保存的目录身份和runtime版本ID，独占写入不覆盖；blob为权威正文，失败事务可能留下无引用副本。成员显式来源只认实际渲染输入，不借artifact/message来源链冒称读取上游私有正文。
+
+review必须来自指派的独立review回合，快照必需包含目标正文，绑定目标版本、criteriaVersion和reviewBaselineRevision；Review保存turnId/contextSnapshotId。复核依据变化使旧pass失效，任务和成果验收及目标完成使用统一选择器。完成记录同时保存必需中间任务采用的复核，不把中间成果写成最终交付。成果提交/复核不能覆盖用户等待或中断状态。示例文本始终unexecuted，代码块检测不能由false压制。
 
 资料读取由 RoomMaterialService 执行。用户 provide 明确授权一批完整 locator，并可恢复缺资料请求；模型 material.request 不自动授予联网权限。每跳 Grant 在短事务中重查/计次，网络只连接已验证的公网地址；授权/目标在等待 DNS 期间变化时连接前再次拒绝。单请求10 MiB/30秒/3跳，UTF-8文本、JSON/HTML作为数据，空正文/非法编码明确失败。本地路径限workspace，读取子进程用固定目录句柄逐级验证cwd；macOS/Linux开放，Windows未验证且禁用此入口。
 
@@ -92,6 +96,8 @@ Task.suspended 与业务状态正交：停止确认前仍 running + stopping，�
 下一回合预览与冻结快照独立。快照列出真实注入正文 blob、版本来源、省略理由与实际字节数；宿主附加上下文 unknown 不伪装为完整可见，unknown token 不显示估计数值。
 
 P2.4提供RoomContextService.preview/prepare/readTurnContext。四层输入、必需约束和触发引用连同格式计入UTF-8字节预算；可选项整项省略并说明。正文写入blob前脱敏，inputRefs/redactions的位置按最终文本UTF-16 code-unit记录。prepare只保存正文，claim同事务校验成员/任务/目标版本、代际及适用输入/策略指纹并冻结快照，无关聊天不使输入失效。
+
+目标上下文默认128 KiB；用户budget.update可扩充maxContextBytes至8 MiB，runtime显式maxBytes仍是硬上限。超预算明确失败，不截断必需项。依赖验收的成果和协调问答正文实际进入下游；已解决DecisionRequest作为不可变用户输入，不冒充recorded decision。
 
 ContextEntry保留kind、verification、冲突和原版本来源。只有用户可提升选定内容为群知识，不能把旧目标全部带入新目标。被明确采纳的用户硬约束/决定不会因引用过期自动消失，而是显示依据变化；普通过期历史消息不注入新快照。来源完整仅代表捕获引用链，不代表事实正确或宿主全部上下文可见。
 
