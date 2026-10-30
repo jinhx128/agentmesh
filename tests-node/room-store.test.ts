@@ -46,6 +46,17 @@ function child(script: string, args: string[] = [], env?: NodeJS.ProcessEnv): Pr
 const storeModule = new URL("../packages/runtime/src/index.js", import.meta.url).href;
 const transactionModule = new URL("../packages/runtime/src/rooms/transactions.js", import.meta.url).href;
 
+test("pre-control v1 room indexes load with empty added collections and remain writable", async(t)=>{
+  const workspace=sandbox(t),store=makeStore(workspace);await store.create(seed());
+  const root=path.join(workspace,".agentmesh","rooms","room-test"),pointerFile=path.join(root,"CURRENT.json"),pointer=JSON.parse(readFileSync(pointerFile,"utf8"));
+  const batch=path.join(root,"transactions",pointer.transactionId),indexFile=path.join(batch,"state.json"),index=JSON.parse(readFileSync(indexFile,"utf8"));
+  delete index.collections.controlRequests;delete index.collections.actionRequests;writeFileSync(indexFile,`${JSON.stringify(index)}\n`);
+  pointer.checksum=createHash("sha256").update(Buffer.concat(["state.json","events.json","outbox.json","manifest.json"].flatMap(name=>[readFileSync(path.join(batch,name)),Buffer.from([0])]))).digest("hex");
+  writeFileSync(pointerFile,`${JSON.stringify(pointer)}\n`);
+  assert.deepEqual(store.read("room-test").controlRequests,[]);assert.deepEqual(store.read("room-test").actionRequests,[]);
+  await store.transact("room-test",request("upgrade"),change);assert.equal(store.read("room-test").room.title,"更新后的群");
+});
+
 test("room transaction atomically commits state, events, receipt and outbox with idempotent replay", async (t) => {
   const workspace = sandbox(t), store = makeStore(workspace);
   await store.create(seed());

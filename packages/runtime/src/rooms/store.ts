@@ -9,7 +9,7 @@ const Hash = z.string().regex(/^[a-f0-9]{64}$/);
 const RoomId = z.string().max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/);
 const PointerSchema = z.strictObject({ schemaVersion: z.literal(1), roomId: RoomId, revision: z.number().int().positive(), sequence: z.number().int().nonnegative(), transactionId: z.string().regex(/^\d+-[a-f0-9-]{36}$/), checksum: Hash, manifestHash: Hash, eventsHash: Hash });
 type Pointer = z.infer<typeof PointerSchema>;
-const collections = ["members", "goals", "tasks", "turns", "messages", "contextEntries", "contextSnapshots", "artifactVersions", "reviews", "decisions", "recordedDecisions", "grants", "materialRequests", "materialVersions", "receipts"] as const;
+const collections = ["members", "goals", "tasks", "turns", "messages", "contextEntries", "contextSnapshots", "artifactVersions", "reviews", "decisions", "recordedDecisions", "grants", "materialRequests", "materialVersions", "receipts", "controlRequests", "actionRequests"] as const;
 export type RoomCollection = typeof collections[number] | "outbox";
 type Receipt = z.infer<typeof RoomActionReceiptSchema>;
 type Event = z.infer<typeof RoomEventSchema>;
@@ -18,7 +18,7 @@ const DedupSchema = z.strictObject({ key: z.string().min(1).max(160), attemptId:
 type Dedup = z.infer<typeof DedupSchema>;
 const IndexSchema = z.strictObject({
   schemaVersion: z.literal(1), room: RoomStateSchema.shape.room,
-  collections: z.strictObject(Object.fromEntries(collections.map((key) => [key, z.array(Hash)]))),
+  collections: z.strictObject(Object.fromEntries(collections.map((key) => [key, ["controlRequests", "actionRequests"].includes(key) ? z.array(Hash).default([]) : z.array(Hash)]))),
   commands: z.array(DedupSchema), eventIds: z.array(z.string().min(1)),
 });
 const OutboxSchema = z.strictObject({ schemaVersion: z.literal(1), items: z.array(Hash) });

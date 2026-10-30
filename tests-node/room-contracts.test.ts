@@ -360,3 +360,22 @@ test("call accounting cannot exceed reservation limit but wall clock can record 
   state.goals[0].budget.chargedCalls=40;state.goals[0].budget.activeElapsedMs=3000000;
   assert.equal(schema("RoomStateSchema").safeParse(state).success,true);
 });
+
+test("pending control requests preserve ownership while absent coordinators require a paused goal", () => {
+  const state=fixture().state;
+  state.controlRequests=[{id:"control-1",revision:0,requestedBy:"user",reason:"交接",goalId:"goal-1",goalGeneration:1,operation:{type:"member.disable",memberId:"researcher",reassignTo:"critic"},affectedTaskIds:["compare"],waitingTurns:[],state:"waiting_assignment"}];
+  assert.equal(schema("RoomStateSchema").safeParse(state).success,true);
+  state.room.coordinatorId=null;state.members[0].role="specialist";state.members[0].enabled=false;state.goals[0].state="paused";
+  assert.equal(schema("RoomStateSchema").safeParse(state).success,true);
+  state.goals[0].state="active";
+  assert.equal(schema("RoomStateSchema").safeParse(state).success,false);
+});
+
+test("authorization requests can be awaited before any grant exists and cannot cross goals", () => {
+  const state=fixture().state;
+  state.actionRequests=[{id:"authorization-1",revision:0,goalId:"goal-1",goalGeneration:1,requesterId:"researcher",taskId:"compare",capability:"task.manage",object:"compare",actionRef:"action-1",reason:"需要授权",state:"pending",grantId:null,resolvedBy:null,resolution:null}];
+  state.tasks[0].waitingOn=[{kind:"action_request",id:"authorization-1"}];
+  assert.equal(schema("RoomStateSchema").safeParse(state).success,true);
+  state.actionRequests[0].goalId="foreign-goal";
+  assert.equal(schema("RoomStateSchema").safeParse(state).success,false);
+});

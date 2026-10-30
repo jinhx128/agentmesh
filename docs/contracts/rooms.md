@@ -1,6 +1,6 @@
 # 协作群合同 v1
 
-本合同由 `packages/core/src/rooms.ts` 导出，根 `plan.md` 为范围与进度事实源。Schema 校验数据形状和引用；它不是授权器。所有写入必须由后续 Room service 在可信调用身份、目标代际、对象版本和当前授权下执行。当前 slice 不提供可运行的协作群。
+本合同由 `packages/core/src/rooms.ts` 导出，根 `plan.md` 为范围与进度事实源。Schema 校验数据形状和引用；它不是授权器。RoomService 在可信调用身份、目标代际、对象版本和当前授权下执行写入。P2.2 已具备持久化命令服务，尚未接入真实调度、HTTP 或 Studio，产品仍不可运行。
 
 ## 身份、版本与不可变字段
 
@@ -8,6 +8,7 @@
 - 每个实体的 id、所属群（存储位置）、goalId 不可修改；Turn 的 attemptId、启动快照和成员身份，ArtifactVersion 的正文/哈希/来源/作者/基线，Review 的目标版本和作者均不可覆写。更正通过新实体/版本留下因果关系。
 - Task/Goal/Member/ContextEntry 的 revision 分别递增。追加聊天不会使任务 expectedRevision 失效。Room.revision 是事务版本，Room.sequence 是已提交事件水位；二者不要求相等。viewSequence 取已提交 sequence 内的 max，不能代表成员已读。
 - 复核保留 `assignmentRevision`，按提交当时的指派校验；换复核者不得重写或丢弃历史。任务验收保存 `acceptance`（验收者、criteria 副本、成果/消息/决定引用、sequence），协调任务可用答复或决定验收。目标完成保存不可变 `completion` 引用；后续资料过期只加需复核标记，不使完成历史不可读。
+- Task.reviewBaselineRevision 指向最近一次修改验收条件或负责人/复核者时的任务 revision。旧复核仍保留，只有 assignmentRevision 不早于该基线且版本/复核者匹配的复核可用于当前验收；普通聊天或任务进度不推动基线。历史 v1 记录默认基线为 0。
 - 复核使用数值 `criteriaVersion`，与 Goal.criteriaVersion 一致（替代设计示例中的字符串 criteriaVersionId）。接受版本必须存在且属于该目标；来源过期或缺乏对应版本复核不能完成目标。
 - Schema 可识别 `check.request` 和 workspace ReviewTarget，P7 前执行器统一返回 unsupported。原生 trace 来源尚未启用，不得写入有效状态；自报来源保留 self_reported 标签。
 
@@ -31,6 +32,8 @@
 | check.request | P7 授权成员 | 首版 unsupported；后续仅已登记检查及资源许可 |
 
 用户直接上传成果时 authorId=user，turnId/contextSnapshotId=null，来源引用仍校验；不伪造模型调用快照。
+
+P2.2 的自由文本协调任务由用户显式采纳同任务消息/成果或相关已采纳决定，成员不能用任意聊天证明自由文本条件成立。自动完成需要对应独立复核；P2.5 继续落实协调任务的明确验收规则。任何验收都不能重开 done/cancelled 或绕过未核对中断。取消必需任务要求用户、主持或精确 task.manage 授权。
 
 用户命令另外覆盖创建/排队目标、成员维护、预算扩充、任务/目标暂停恢复取消、Grant、决策回应、上下文采纳/移除/提升、成果采纳、中断核对、归档恢复。暂停/撤销无需陈旧快照阻塞，但在提交时校验最新目标和进程状态。用户或主持豁免任务必须记录接受者/理由，不能豁免必需交付项。
 
@@ -60,6 +63,10 @@
 
 Task.suspended 与业务状态正交：停止确认前仍 running + stopping，干净退出后 ready 且 suspended；未知副作用为 interrupted。咨询/复核 Turn 可引用 taskId，但不持该任务的负责人执行身份。
 
+控制请求持久化为 waiting_stop / waiting_reconcile / waiting_assignment / applied / cancelled。停止按实时目标、成员和群范围拦截后来新增的工作；冲突同时检查目标、任务和回合，包含无任务的主持回合。改派/交接目标成员在请求处理期间不能停用。失效接手者进入待安置，新的同目标安置显式取代旧请求；确认进程退出的事实不会因为接手者失效而回滚。停用主持后 coordinatorId=null，目标暂停，主持交接不清除用户局部暂停。
+
+授权待办使用 ActionRequest，不能凭“当前没有 Grant”推测计数。当前可执行授权请求仅 task.manage 和有限的 decision.adopt；新增 URL 走资料补料流程，不逐条生成授权弹窗。Grant 必须匹配目标、对象、成员、次数和期限；目标结束同时关闭请求、撤销授权及排队工作。
+
 ## 概览与关注计数
 
 概览从同一已提交 revision 确定性投影，前端不调用模型推测进度。历史回放样例位于 `tests-node/fixtures/rooms/general-team.json`。
@@ -68,7 +75,7 @@ Task.suspended 与业务状态正交：停止确认前仍 running + stopping，�
 | --- | --- | --- |
 | decisions | 当前目标 pending DecisionRequest | resolved / cancelled 或目标关闭 |
 | grants | 当前目标等待有效授权的请求 | 授权/拒绝/请求取消 |
-| blockedTasks | 当前目标 waiting_reply / waiting_dependency / waiting_user | 状态离开等待，暂停单独展示 |
+| blockedTasks | 当前目标未结束任务的等待项或待安置控制，按任务去重 | 等待/安置解决或任务结束，暂停单独展示 |
 | failures | 当前目标未处理的失败任务/投递 | 用户处理、重派或目标关闭 |
 | interrupted | 尚未核对的中断回合 | 有证据的 reconcile |
 | budget | 任一调度预算耗尽 | 用户扩充且重新检查可运行 |

@@ -1,7 +1,7 @@
 # AgentMesh 通用协作群：产品方案与实施计划
 
 - 日期：2026-10-30。
-- 文档状态：执行中；用户已于 2026-10-30 授权实施完整方案。当前 P1.1 已验证与复核，正在实现 P1.2；按 slice 验证、外审、提交后推进。
+- 文档状态：执行中；用户已于 2026-10-30 授权实施完整方案。P1 与 P2.1/P2.2 已验证复核，下一步 P2.3；按 slice 验证、外审、提交后推进。
 - 目标：让用户在 Studio 建立长期多 agent 团队，分配职责，让成员自主讨论并交付方案、研究、文档、分析或软件，同时看清人员、责任、进度、全过程、上下文和产物。
 - 技术基础：沿用本仓库 Node.js >= 22、TypeScript、React、Mantine、Vite、app-server 与现有 CLI adapter；第一版不引入新的数据库、前端框架或 agent 宿主协议。
 - 维护约定：根目录 `plan.md` 是本功能唯一有效规格、实施清单和进度事实源；旧讨论稿仅保留指向本文件的索引。首版按 P1–P6 推进；P7 为后续工作目录/workflow 扩展，不阻塞首版，使用 `superpowers:executing-plans`；默认一个主控，外审通过 AgentMesh 完成，不默认启动并行编码。
@@ -541,7 +541,7 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
   - 收尾：执行 9.1 第 6–7 条，逐项更新证据和活指针。
   - 建议提交：`功能(runtime)：增加协作群事务与可靠投递存储`。
 
-- [ ] P2.2 实现任务、决策、授权和状态投影
+- [x] ~~P2.2 实现任务、决策、授权和状态投影~~
   - Slice：`P2.2`；依赖：P2.1。
   - 文件：新增 packages/runtime/src/rooms/service.ts、tasks.ts、decisions.ts、projections.ts、tests-node/room-service.test.ts。
   - 目标与动作：实现创建/归档群、成员版本、一个活跃目标、目标排队、原子认领、依赖环检测、DecisionRequest/Grant、交付验收；成员停用/主持交接采用请求—待停止—任务安置—生效的纯状态合同，P3.3 接实际停止，不能直接删除忙碌实例；概览由单 revision 推导；主持代决限定枚举 scope 和允许修改的字段。
@@ -551,7 +551,7 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
   - 外审执行：按 9.1 的 AgentMesh review stage 合同，只读 reviewer 检查本 slice 的需求、差异和验证证据。
   - 外审失败策略：按 9.1 第 5 条；有未解决 Must Fix 不进入下一 slice，高风险不可用时 needs_decision。
   - 证据：`docs/reviews/rooms/p2.2.md` 记录命令、结果、外审及截图/日志引用；原始运行记录保留在本地 packet/call 中。
-  - 进度记录：未开始；验证未运行；审查未运行；日志未写；未提交（当前仅制定计划）；完成后下一步为本阶段下一项或阶段 Z。
+  - 进度记录：2026-10-31 完成；86项专项、819项全量、边界/whitespace通过。两位独立只读复核的9 Must/3 Should均修复并定向LGTM；AgentMesh workflow-20261031003012归档与裁决ready，详见证据文件。随本slice提交；下一步P2.3。
   - 收尾：执行 9.1 第 6–7 条，逐项更新证据和活指针。
   - 建议提交：`功能(runtime)：实现协作任务决策与全局状态投影`。
 
@@ -1060,5 +1060,6 @@ Summary: 4 Must, 2 Should, 0 Nit
 - P1.2 能力门禁完成：37 项专项、770 项全量回归和真实 Claude 三实例/活动中取消探针通过，外审问题已闭环。
 - P1.Z 门禁完成；Opus independent workflow-20261030181429 无阻断项。能力证据待办明确要求在 P3.1 启用前处理，见 docs/reviews/rooms/p1-gate.md。
 - P2.1完成：58项专项、791项全量，独立审查问题已关闭并LGTM，AgentMesh证据归档裁决ready。
-- 唯一当前下一步：P2.2；8个服务场景已写失败测试，补齐停止/交接/授权请求合同后实现。
+- P2.2完成：86项专项、819项全量；独立复核9 Must/3 Should修复后LGTM，AgentMesh workflow-20261031003012归档裁决ready。证据 docs/reviews/rooms/p2.2.md。
+- 唯一当前下一步：P2.3，受控资料读取与来源证据。
 - 产品保持 not_ready；Studio/运行时尚未实现。本节覆盖前文历史记录中的“下一步 P1.1”。
