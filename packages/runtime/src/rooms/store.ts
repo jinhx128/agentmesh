@@ -4,6 +4,8 @@ import path from "node:path";
 import { z } from "zod";
 import { RoomActionReceiptSchema, RoomEventSchema, RoomStateSchema, type RoomState } from "@agentmesh/core";
 import { publishRoomFile, readRoomFile, replaceRoomFile, roomDirectory, syncRoomDirectory, withRoomTransaction, writeRoomFile } from "./transactions.js";
+import { enqueueRoomWakeups } from "./wakeups.js";
+import { accountRoomBudgets, settleRoomBudgets } from "./budget.js";
 
 const Hash = z.string().regex(/^[a-f0-9]{64}$/);
 const RoomId = z.string().max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/);
@@ -43,7 +45,7 @@ export interface RoomMutation {
   receipt: Pick<Receipt, "status" | "entityId" | "entityRevision" | "reason" | "failureCode">;
 }
 export type RoomStoreFault = "after_blob" | "after_state" | "after_events" | "after_outbox" | "after_manifest" | "after_transaction_publish" | "after_current_write" | "after_current_publish";
-export interface RoomStoreOptions { lockTimeoutMs?: number; fault?: (point: RoomStoreFault) => void }
+export interface RoomStoreOptions { lockTimeoutMs?: number; fault?: (point: RoomStoreFault) => void; now?: () => number }
 export class RoomRevisionConflict extends Error {
   readonly code = "REVISION_CONFLICT";
   constructor(readonly currentRevision: number | null) { super("room entity revision conflict"); }
@@ -64,6 +66,7 @@ function checksum(parts: Buffer[]): string { return hash(Buffer.concat(parts.fla
 export class RoomStore {
   readonly workspace: string;
   constructor(workspace: string, private readonly options: RoomStoreOptions = {}) { this.workspace = realpathSync(workspace); }
+  now():number {return this.options.now?.()??Date.now();}
   private directory(roomId: string, create = false): string {
     RoomId.parse(roomId);
     return roomDirectory(this.workspace, [".agentmesh", "rooms", roomId], create);
@@ -213,9 +216,18 @@ export class RoomStore {
         const entity = state[expected.collection]?.find((item) => item.id === expected.id);
         if (!entity || entity.revision !== expected.revision) throw new RoomRevisionConflict(entity?.revision ?? null);
       }
+      const before = structuredClone(state), now=this.now();
+      accountRoomBudgets(state,now);
       const mutation = mutate(state);
       if (!mutation || typeof (mutation as unknown as { then?: unknown }).then === "function") throw new Error("room mutation must be synchronous");
       if (state.room.id !== roomId || state.room.revision !== previous.revision || state.room.sequence !== previous.sequence) throw new Error("mutation cannot override room commit identity");
+      accountRoomBudgets(state,now);
+      settleRoomBudgets(before,state,mutation.events);
+      enqueueRoomWakeups(before,state,mutation.events);
+      if(mutation.receipt.status==="accepted"&&mutation.receipt.entityId) {
+        const entity=[...state.tasks,...state.goals,...state.members,...state.decisions,...state.materialRequests,...state.actionRequests,...state.grants].find(item=>item.id===mutation.receipt.entityId);
+        if(entity)mutation.receipt.entityRevision=entity.revision;
+      }
       const revision = previous.revision + 1, at = new Date().toISOString();
       const events = mutation.events.map((event, i) => RoomEventSchema.parse({ ...event, at, sequence: previous.sequence + i + 1, revision }));
       const eventIds = [...index.eventIds, ...events.map((event) => event.id)];

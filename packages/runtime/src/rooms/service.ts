@@ -4,7 +4,7 @@ import path from "node:path";
 import { z } from "zod";
 import { RoomActionRequestSchema, RoomActionSchema, RoomCommandRequestSchema, RoomContextSnapshotSchema, RoomMemberSchema, RoomStateSchema, roomControlBlocksWork, roomGoalCompletionIssues, roomTaskIsRunnable, roomValidArtifactReview, type RoomState, type RoomUserCommand } from "@agentmesh/core";
 import { RoomStore, type RoomEventDraft, type RoomMutation } from "./store.js";
-import { RoomCommandError, acceptRoomTask, activeRoomTurn, applyRoomTaskUpdate, closedRoomGoal, enabledRoomMember, pendingRoomControl, roomTask, roomTaskReadyState, updateRoomDependencies, validateRoomAssignment } from "./tasks.js";
+import { RoomCommandError, acceptRoomTask, activeRoomTurn, applyRoomTaskUpdate, canAutoAcceptRoomTask, closedRoomGoal, enabledRoomMember, pendingRoomControl, roomTask, roomTaskReadyState, updateRoomDependencies, validateRoomAssignment } from "./tasks.js";
 import { consumeRoomGrant, closeRoomGoalWork, expireRoomActionRequests } from "./decisions.js";
 import { requestRoomControl, settleRoomControls, type RoomEmitter } from "./controls.js";
 import { projectRoomOverview } from "./projections.js";
@@ -99,8 +99,7 @@ export class RoomService {
       const task = roomTask(state, input.taskId, input.expectedRevision);
       if (!task.ownerId) throw new RoomCommandError("任务缺少负责人");
       refreshRoomSourceImpacts(state);
-      if (state.room.state !== "open" || state.room.currentGoalId !== task.goalId || !state.goals.some(g => g.id === task.goalId && g.state === "active") || task.suspended || task.waitingOn.length || !state.members.some(m => m.id === task.ownerId && m.enabled)
-        || !task.dependsOn.every(id => state.tasks.some(d => d.id === id && (!!d.waiver || (d.state === "done" && !d.stale)))) || state.controlRequests.some(r => roomControlBlocksWork(state, r, { goalId: task.goalId, taskId: task.id, memberId: task.ownerId! }))) throw new RoomCommandError("任务仍有依赖、暂停或目标控制，不能自动验收");
+      if (!canAutoAcceptRoomTask(state,task)) throw new RoomCommandError("任务仍有依赖、暂停或目标控制，不能自动验收");
       acceptRoomTask(state, task, task.ownerId, input.evidence, state.room.sequence + 1);
       return { events: [{ id: randomUUID(), type: "task.changed", actorId: task.ownerId, entityId: task.id, goalId: task.goalId, message: "任务已按声明条件验收" }], receipt: { status: "accepted", entityId: task.id, entityRevision: task.revision, reason: "" } };
     });
@@ -132,7 +131,7 @@ export class RoomService {
         refreshRoomSourceImpacts(state);
         const entityId = this.execute(state, request.command, actor, goal, emit, () => state.room.sequence + events.length + 1);
         refreshRoomSourceImpacts(state);
-        settleRoomControls(state, emit);
+        this.settleAfterTurn(state, emit);
         settleRoomMaterialRequests(state);
         this.activateQueuedGoal(state, emit);
         // Validate before returning to the store so business rejections leave a
@@ -186,7 +185,46 @@ export class RoomService {
    * as commands and explicit stop confirmation. */
   settleAfterTurn(state: RoomState, emit: RoomEmitter): void {
     settleRoomControls(state, emit);
+    const goal=state.goals.find(g=>g.id===state.room.currentGoalId);
+    if(goal&&state.room.state==="open"&&["active","ready_for_user"].includes(goal.state)) {
+      refreshRoomSourceImpacts(state);
+      for(const task of state.tasks.filter(t=>t.goalId===goal.id&&t.ownerId&&!t.suspended&&!t.waitingOn.length&&!["done","cancelled","failed","interrupted","running","todo"].includes(t.state))) {
+        if(!canAutoAcceptRoomTask(state,task))continue;
+        const evidence:NonNullable<typeof task.acceptance>["evidence"]=[];
+        if(task.reviewerId) {
+          for(const version of state.artifactVersions.filter(v=>v.taskId===task.id&&!v.branch&&!v.stale))if(roomValidArtifactReview(state,version.id)?.verdict==="pass")evidence.push({kind:"artifact",id:version.id});
+        } else if(task.completionCondition?.kind==="decision")evidence.push({kind:"decision",id:task.completionCondition.decisionId});
+        else if(task.completionCondition?.kind==="reply") {
+          const condition=task.completionCondition;
+          for(const m of state.messages.filter(m=>m.inReplyTo===condition.questionId&&m.authorId===condition.responderId))evidence.push({kind:"message",id:m.id});
+        }
+        if(!evidence.length||!task.dependsOn.every(id=>state.tasks.some(t=>t.id===id&&(!!t.waiver||(t.state==="done"&&!t.stale)))))continue;
+        try {acceptRoomTask(state,task,task.ownerId!,evidence,state.room.sequence+1);emit("task.changed",task.id,"已按声明条件和指定版本证据验收",goal.id);}
+        catch(error) {if(!(error instanceof RoomCommandError))throw error;}
+      }
+      const proposalTurn=[...state.turns].reverse().find(t=>t.goalId===goal.id&&t.state==="succeeded"&&t.memberId===state.room.coordinatorId&&t.completionProposal?.goalGeneration===goal.generation);
+      if(proposalTurn?.completionProposal) {
+        const versions=proposalTurn.completionProposal.deliveryVersionIds;
+        const valid=versions.length>0&&versions.every(id=>state.artifactVersions.some(v=>v.id===id&&v.goalId===goal.id&&!v.stale&&!v.branch&&[...state.artifactVersions].reverse().find(a=>a.artifactId===v.artifactId&&!a.branch)?.id===id));
+        const issues=roomGoalCompletionIssues(state,goal.id);
+        const coversAccepted=goal.deliveries.filter(d=>d.required&&d.acceptedVersionId).every(d=>versions.includes(d.acceptedVersionId!));
+        const reviewed=goal.deliveries.every(d=>!d.required||!d.reviewRequired||(d.acceptedVersionId?roomValidArtifactReview(state,d.acceptedVersionId)?.verdict==="pass":versions.every(id=>roomValidArtifactReview(state,id)?.verdict==="pass")));
+        if(valid&&coversAccepted&&!issues.length)this.completeGoal(state,goal,proposalTurn.memberId,versions,emit);
+        else if(valid&&coversAccepted&&reviewed&&issues.length&&issues.every(issue=>/^delivery .+ is not accepted$/.test(issue))&&goal.state!=="ready_for_user") {
+          goal.state="ready_for_user";goal.revision++;
+          for(const delivery of goal.deliveries)if(delivery.state!=="accepted")delivery.state="ready_for_user";
+          emit("goal.changed",goal.id,"成果和任务已就绪，等待用户采纳指定版本",goal.id);
+        }
+      }
+    }
     this.activateQueuedGoal(state, emit);
+  }
+  private completeGoal(state:RoomState,goal:Goal,actorId:string,proposed:string[],emit:RoomEmitter) {
+    const versions=goal.deliveries.filter(d=>d.required).map(d=>d.acceptedVersionId!);
+    if(versions.some(id=>!proposed.includes(id)))throw new RoomCommandError("完成请求遗漏必需交付版本");
+    const reviews=[...new Set([...goal.deliveries.filter(d=>d.required&&d.reviewRequired).map(d=>roomValidArtifactReview(state,d.acceptedVersionId!)!.id),...state.tasks.filter(t=>t.goalId===goal.id&&t.required&&t.reviewerId&&!t.waiver).flatMap(t=>(t.acceptance?.evidence??[]).flatMap(ref=>{const r=ref.kind==="artifact"?roomValidArtifactReview(state,ref.id):null;return r?.verdict==="pass"?[r.id]:[];}))])];
+    goal.completion={acceptedBy:actorId,criteriaVersion:goal.criteriaVersion,deliveryVersionIds:versions,reviewIds:reviews,taskIds:state.tasks.filter(t=>t.goalId===goal.id&&t.required).map(t=>t.id),decisionIds:state.decisions.filter(d=>d.goalId===goal.id&&d.required&&d.state==="resolved").map(d=>d.id),sequence:state.room.sequence+1};
+    goal.state="completed";goal.revision++;goal.generation++;closeRoomGoalWork(state,goal.id);state.room.currentGoalId=null;emit("goal.changed",goal.id,"目标验收完成",goal.id);
   }
   private execute(state: RoomState, command: RoomUserCommand, actor: RoomActor, goal: Goal | null, emit: RoomEmitter, nextSequence: () => number): string | null {
     const actorId = actor.kind === "user" ? "user" : actor.memberId;
@@ -287,6 +325,7 @@ export class RoomService {
         if (command.maxContextBytes !== undefined && command.maxContextBytes < (goal!.budget.maxContextBytes ?? 128 * 1024)) throw new RoomCommandError("上下文预算只允许扩充");
         const old = { ...goal!.budget }; Object.assign(goal!.budget, { maxCalls: command.maxCalls, activeDurationMs: command.activeDurationMs, maxConcurrency: command.maxConcurrency }); goal!.revision++;
         if (command.maxContextBytes !== undefined) goal!.budget.maxContextBytes = command.maxContextBytes;
+        if(goal!.budget.chargedCalls<goal!.budget.maxCalls-goal!.budget.reservedClosingCalls)delete goal!.budget.closingTurnId;
         emit("budget.changed", goal!.id, JSON.stringify({ authorizedBy: "user", old, new: goal!.budget }), goal!.id); return goal!.id;
       }
       case "member.add": {
@@ -358,12 +397,13 @@ export class RoomService {
       }
       case "goal.propose_completion": {
         if (actor.kind !== "user" && actor.memberId !== state.room.coordinatorId) throw new RoomCommandError("仅主持可以提出完成");
+        if(actor.kind==="member") {
+          if(!command.deliveryVersionIds.length||command.deliveryVersionIds.some(id=>!state.artifactVersions.some(v=>v.id===id&&v.goalId===goal!.id&&!v.stale&&!v.branch)))throw new RoomCommandError("完成提议需要当前目标的有效交付版本");
+          state.turns.find(t=>t.id===actor.turnId)!.completionProposal={deliveryVersionIds:command.deliveryVersionIds,goalGeneration:goal!.generation};
+          emit("goal.changed",goal!.id,"完成提议已记录，回合退出后核对验收条件",goal!.id);return goal!.id;
+        }
         const issues = roomGoalCompletionIssues(state, goal!.id); if (issues.length) throw new RoomCommandError(issues.join("；"), goal!.id, goal!.revision);
-        const versions = goal!.deliveries.filter((d) => d.required).map((d) => d.acceptedVersionId!);
-        if (versions.some((id) => !command.deliveryVersionIds.includes(id))) throw new RoomCommandError("完成请求遗漏必需交付版本");
-        const reviews = [...new Set([...goal!.deliveries.filter(d => d.required && d.reviewRequired).map(d => roomValidArtifactReview(state, d.acceptedVersionId!)!.id), ...state.tasks.filter(t => t.goalId === goal!.id && t.required && t.reviewerId && !t.waiver).flatMap(t => (t.acceptance?.evidence ?? []).flatMap(ref => { const review = ref.kind === "artifact" ? roomValidArtifactReview(state, ref.id) : null; return review?.verdict === "pass" ? [review.id] : []; }))])];
-        goal!.completion = { acceptedBy: actorId, criteriaVersion: goal!.criteriaVersion, deliveryVersionIds: versions, reviewIds: reviews, taskIds: state.tasks.filter((t) => t.goalId === goal!.id && t.required).map((t) => t.id), decisionIds: state.decisions.filter((d) => d.goalId === goal!.id && d.required && d.state === "resolved").map((d) => d.id), sequence: nextSequence() };
-        goal!.state = "completed"; goal!.revision++; goal!.generation++; closeRoomGoalWork(state, goal!.id); state.room.currentGoalId = null; emit("goal.changed", goal!.id, "目标验收完成", goal!.id); return goal!.id;
+        this.completeGoal(state,goal!,actorId,command.deliveryVersionIds,emit);return goal!.id;
       }
       default: throw new RoomCommandError("该能力尚未开放", null, null, "unsupported");
     }

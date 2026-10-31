@@ -48,6 +48,7 @@ export const RoomBudgetSchema = z.strictObject({
   activeDurationMs: z.number().int().positive(), maxConcurrency: z.number().int().min(1).max(32),
   chargedCalls: Revision, startedCalls: Revision, activeElapsedMs: Revision,
   maxContextBytes: z.number().int().min(1024).max(8 * 1024 * 1024).optional(),
+  activeSince: z.iso.datetime().optional(), closingTurnId: Id.optional(),
 }).refine((b) => b.reservedClosingCalls <= b.maxCalls && b.startedCalls <= b.chargedCalls && b.chargedCalls <= b.maxCalls, "invalid budget accounting");
 export const RoomDeliverySchema = z.strictObject({
   id: Id, kind: z.enum(["proposal", "research", "document", "software", "custom"]), title: Text,
@@ -88,6 +89,8 @@ export const RoomTurnSchema = z.strictObject({
   attemptId: Id, epoch: Revision, state: RoomTurnStateSchema, contextSnapshotId: Id,
   invocationRef: Hash.nullable().optional(), invocationStartedRef: Hash.nullable().optional(), invocationResultRef: Hash.nullable().optional(), protocolRef: Hash.nullable().optional(),
   repairOfAttemptId: NullableId.optional(), budgetChargedAt: z.iso.datetime().optional(),
+  disposition: z.enum(["continue", "wait", "done"]).optional(), nextStep: Text.nullable().optional(), waitingOn: z.array(RoomWaitingOnSchema).optional(),
+  completionProposal: z.strictObject({deliveryVersionIds:Ids,goalGeneration:Revision}).optional(),
   reconciliation: z.strictObject({ resolvedBy: Id, resolution: z.enum(["continue", "abandon"]), evidence: Text, sequence: Revision }).nullable().default(null),
 });
 export const RoomMessageSchema = z.strictObject({
@@ -256,15 +259,17 @@ export const ROOM_WAKE_EVENTS = {
   "goal.activated": "coordinator", "task.ready": "owner", "artifact.in_review": "reviewer",
   "review.revise": "owner", "delivery.ready": "coordinator", "dependency.resolved": "waiters",
   "message.received": "recipient", "material.completed": "waiters", "decision.resolved": "waiters",
+  "task.proposed": "coordinator", "turn.continue": "member",
 } as const;
 export const RoomOutboxItemSchema = z.strictObject({
   id: Id, eventId: Id, goalId: Id, goalGeneration: z.number().int().positive(), memberId: Id,
   taskId: NullableId, objectId: Id, objectVersion: Text.nullable(), cause: z.enum(Object.keys(ROOM_WAKE_EVENTS) as [keyof typeof ROOM_WAKE_EVENTS, ...(keyof typeof ROOM_WAKE_EVENTS)[]]),
   state: z.enum(["queued", "claimed", "delivered", "responded", "cancelled", "failed"]),
+  turnId: NullableId.optional(),
 });
 export const RoomEventSchema = z.strictObject({
   id: Id, sequence: z.number().int().positive(), revision: z.number().int().positive(), at: z.iso.datetime(),
-  type: z.enum(["goal.activated", "task.ready", "artifact.in_review", "review.revise", "delivery.ready", "dependency.resolved", "message.received", "material.completed", "material.changed", "decision.resolved", "room.created", "room.archived", "room.restored", "member.changed", "goal.changed", "task.changed", "turn.changed", "message.sent", "context.changed", "artifact.submitted", "review.submitted", "decision.requested", "grant.changed", "budget.changed", "command.rejected", "control.requested", "control.changed", "action_request.changed"]),
+  type: z.enum(["goal.activated", "task.ready", "artifact.in_review", "review.revise", "delivery.ready", "dependency.resolved", "message.received", "material.completed", "material.changed", "decision.resolved", "room.created", "room.archived", "room.restored", "member.changed", "goal.changed", "task.changed", "turn.changed", "message.sent", "context.changed", "artifact.submitted", "review.submitted", "decision.requested", "grant.changed", "budget.changed", "command.rejected", "control.requested", "control.changed", "action_request.changed", "task.proposed", "turn.continue"]),
   goalId: NullableId, actorId: Id, entityId: Id, message: z.string(),
 });
 export const RoomViewCursorSchema = z.strictObject({ sequence: Revision });
@@ -389,6 +394,7 @@ export const RoomStateSchema = RoomStateDataSchema.superRefine((s, ctx) => {
   s.turns.forEach((t, i) => {
     const p = ["turns", i];
     actor(t.memberId, p); scope(t.goalId, t.taskId, p);
+    if(t.waitingOn?.length) {if(t.goalId)waitRefs(t.waitingOn,t.goalId,p);else issue(p,"direct reply cannot wait for collaboration");}
     if (t.reconciliation) {
       actor(t.reconciliation.resolvedBy, p, true);
       if (t.state !== "interrupted" || t.reconciliation.sequence > s.room.sequence) issue(p, "invalid turn reconciliation");
@@ -500,6 +506,7 @@ export const RoomStateSchema = RoomStateDataSchema.superRefine((s, ctx) => {
   s.outbox.forEach((v, i) => {
     const p = ["outbox", i]; scope(v.goalId, v.taskId, p); actor(v.memberId, p);
     const goal = goals.get(v.goalId);
+    if(v.turnId && !s.turns.some(t=>t.id===v.turnId && t.goalId===v.goalId && t.memberId===v.memberId)) issue(p,"outbox turn binding mismatch");
     if (["queued", "claimed", "delivered"].includes(v.state) && (!goal || !liveGoal(goal.state) || goal.generation !== v.goalGeneration)) issue(p, "pending work cannot belong to a closed goal generation");
   });
   s.actionRequests.forEach((r, i) => {

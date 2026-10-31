@@ -1,4 +1,4 @@
-import { isRoomTaskTransitionAllowed, roomValidArtifactReview, type RoomState, type RoomUserCommand } from "@agentmesh/core";
+import { isRoomTaskTransitionAllowed, roomControlBlocksWork, roomValidArtifactReview, type RoomState, type RoomUserCommand } from "@agentmesh/core";
 import { roomAcceptanceEvidenceIsStale } from "./context-sources.js";
 
 type Task = RoomState["tasks"][number];
@@ -37,6 +37,12 @@ export function roomTaskReadyState(state: RoomState, task: Task): Task["state"] 
   if (!task.ownerId) return "todo";
   if (task.waitingOn.length) return "waiting_user";
   return task.dependsOn.every((id) => { const dependency = roomTask(state, id); return !!dependency.waiver || (dependency.state === "done" && !dependency.stale); }) ? "ready" : "waiting_dependency";
+}
+export function canAutoAcceptRoomTask(state: RoomState, task: Task): boolean {
+  return state.room.state==="open"&&state.room.currentGoalId===task.goalId&&state.goals.some(g=>g.id===task.goalId&&g.state==="active")
+    &&!task.suspended&&!task.waitingOn.length&&state.members.some(m=>m.id===task.ownerId&&m.enabled)
+    &&task.dependsOn.every(id=>state.tasks.some(d=>d.id===id&&(!!d.waiver||(d.state==="done"&&!d.stale))))
+    &&!state.controlRequests.some(r=>roomControlBlocksWork(state,r,{goalId:task.goalId,taskId:task.id,memberId:task.ownerId!}));
 }
 export function acceptRoomTask(state: RoomState, task: Task, actorId: string, evidence: NonNullable<Task["acceptance"]>["evidence"], sequence: number): void {
   if (["done", "cancelled"].includes(task.state)) throw new RoomCommandError("已结束任务不能重新验收", task.id, task.revision);

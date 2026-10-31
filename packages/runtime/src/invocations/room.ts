@@ -12,6 +12,7 @@ import { startInvocationProcess, invocationDiagnostic, type InvocationProcessRes
 import { applyRoomTurnResult, assertRoomTurnActor, type RoomProtocolResult, type RoomTurnActor } from "./protocol.js";
 import type { RoomEventDraft } from "../rooms/store.js";
 import { reserveRoomRepair } from "./repair.js";
+import { roomWaitResolved } from "../rooms/wakeups.js";
 
 const Hash = z.string().regex(/^[a-f0-9]{64}$/);
 export const RoomInvocationIntentSchema = z.strictObject({
@@ -197,12 +198,17 @@ export class RoomInvocationRunner {
         else {
           const stopping=turn.state==="stopping";
           turn.state=protocol?.category==="unknown" ? "interrupted" : stopping || output.cancelled ? "cancelled" : protocol && protocol.category===null ? "succeeded" : "failed";
+          if(turn.state==="succeeded"&&protocol?.envelope) {
+            turn.disposition=protocol.envelope.disposition;turn.nextStep=protocol.envelope.nextStep;turn.waitingOn=protocol.envelope.waitingOn;
+          }
           if(stopping || output.cancelled) turn.epoch++;
           if(turn.taskId && turn.purpose==="execute") {
             const task=s.tasks.find(t=>t.id===turn.taskId)!;
             if(task.state==="running") {
+              if(turn.state==="succeeded")task.waitingOn=[...new Map([...task.waitingOn,...(turn.waitingOn??[])].map(w=>[`${w.kind}:${w.id}`,w])).values()].filter(w=>!roomWaitResolved(s,w,{memberId:actor.memberId,goalId:turn.goalId,taskId:task.id}));
               task.state=turn.state==="cancelled" ? roomTaskReadyState(s,task) : turn.state==="interrupted" ? "interrupted" : turn.state==="failed" ? "failed"
-                : task.waitingOn.length ? "waiting_user" : s.artifactVersions.some(a=>a.turnId===turn.id && !a.branch && !a.stale) ? "in_review" : "waiting_user";
+                : task.waitingOn.length ? task.waitingOn.every(w=>w.kind==="member")?"waiting_reply":task.waitingOn.every(w=>w.kind==="task")?"waiting_dependency":"waiting_user"
+                : s.artifactVersions.some(a=>a.turnId===turn.id && !a.branch && !a.stale) ? "in_review" : (turn.disposition==="continue"&&turn.nextStep) || (turn.disposition==="wait" && !!turn.waitingOn?.length) ? roomTaskReadyState(s,task) : "waiting_user";
               task.nextStep=protocol?.envelope?.nextStep ?? (task.state==="waiting_user" ? "本轮未提供可验收成果或明确下一步" : task.nextStep); task.revision++;
             }
           }

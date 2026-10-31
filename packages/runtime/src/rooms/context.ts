@@ -68,10 +68,28 @@ function selectContext(state: RoomState, input: RoomContextInput): { blocks: Blo
       data: { kind: entry.kind, verification: entry.verification, authorId: entry.authorId, hardConstraint: entry.hardConstraint, stale: entry.stale, body: entry.body, sourceRefs: entry.sourceRefs,
         ...(material ? { material: { locator: material.locator, readAt: material.readAt, contentHash: material.contentHash, bytes: material.bytes } } : {}) } };
   };
+  // DecisionRequest responses are immutable user input, distinct from a
+  // recorded-decision SourceRef. Keep their exact answer in resumed inputs.
+  for (const decision of state.decisions.filter(d=>d.goalId===input.goalId&&(d.blockedTaskIds.includes(input.taskId??"")||(!input.taskId&&member.id===state.room.coordinatorId)))) {
+    add({ref:`decision-request:${decision.id}`,layer:input.taskId?"task":"goal",mandatory:true,sources:[],data:decision});
+  }
+  const currentTurn=[...state.turns].reverse().find(t=>t.memberId===member.id&&t.goalId===input.goalId&&t.taskId===input.taskId&&["starting","running"].includes(t.state));
+  if(currentTurn?.purpose==="summarize")add({ref:"closing-instruction",layer:"member",mandatory:true,sources:[],data:{instruction:"调用额度进入收尾：只汇总已有成果、未完成工作和待用户决定的事项。actions=[]，disposition=done，waitingOn=[]，nextStep=null；不能新建任务或启动工作。"}});
+  for(const request of state.materialRequests.filter(r=>r.goalId===input.goalId&&r.goalGeneration===goal?.generation&&(r.shareWithGoal||r.memberId===member.id)&&(!r.taskId||r.taskId===input.taskId))) {
+    add({ref:`material-status:${request.id}:${request.revision}`,layer:request.taskId?"task":"goal",mandatory:request.memberId===member.id,sources:[],data:{id:request.id,state:request.state,purpose:request.purpose,locator:request.locator,error:request.error,resultVersionId:request.resultVersionId}});
+  }
   for (const entry of includedEntries.filter(e => e.hardConstraint)) add(entryBlock(entry));
   if (goal) add({ ref: `goal:${goal.id}:${goal.revision}`, layer: "goal", mandatory: true, sources: [], data: { title: goal.title, originalRequest: goal.request, generation: goal.generation, criteria: goal.criteria, criteriaVersion: goal.criteriaVersion, deliveries: goal.deliveries, budget: goal.budget } });
   if (task) add({ ref: `task:${task.id}:${task.revision}`, layer: "task", mandatory: true, sources: roomDependencySources(state, task), data: { ...task, dependencies: task.dependsOn.map(id => state.tasks.find(t => t.id === id)) } });
   const artifactBlock = (version: RoomState["artifactVersions"][number], mandatory: boolean): Block => ({ ref: `artifact:${version.id}`, layer: "task", mandatory, sources: [{ kind: "artifact", artifactVersionId: version.id }], materialBodyRef: version.bodyRef, data: { kind: "artifact", versionId: version.id, artifactId: version.artifactId, title: version.title, format: version.format, contentHash: version.contentHash, executionStatus: "unexecuted" } });
+  if(goal&&member.role==="coordinator"&&!task) {
+    add({ref:"goal-work",layer:"goal",mandatory:true,sources:[],data:{tasks:state.tasks.filter(t=>t.goalId===goal.id),reviews:state.reviews.filter(r=>r.goalId===goal.id&&!r.stale)}});
+    for(const version of new Map(state.artifactVersions.filter(v=>v.goalId===goal.id&&!v.branch).map(v=>[v.artifactId,v])).values())if(!version.stale)add(artifactBlock(version,true));
+  }
+  if(task)for(const review of state.reviews.filter(r=>r.taskId===task.id&&!r.stale)) {
+    const version=state.artifactVersions.find(v=>v.id===review.artifactVersionId)!;
+    if([...state.artifactVersions].reverse().find(v=>v.artifactId===version.artifactId&&!v.branch)?.id===version.id)add({ref:`review:${review.id}`,layer:"task",mandatory:true,sources:[{kind:"artifact",artifactVersionId:version.id}],data:review});
+  }
   if (reviewTarget) add(artifactBlock(reviewTarget, true));
   else if (task) {
     const versions = new Map(state.artifactVersions.filter(v => v.taskId === task.id && !v.branch).map(v => [v.artifactId, v]));
@@ -136,7 +154,7 @@ export function roomContextInputFingerprint(state: RoomState, input: RoomContext
   const blocks = selectContext(state, input).blocks.map(block => {
     if (!block.ref.startsWith("goal:")) return block;
     const data = block.data as { budget: RoomState["goals"][number]["budget"] };
-    const { chargedCalls, startedCalls, activeElapsedMs, ...budget } = data.budget;
+    const { chargedCalls, startedCalls, activeElapsedMs, activeSince, closingTurnId, ...budget } = data.budget;
     // Runtime counters are checked atomically at reservation. Unrelated calls
     // must not invalidate prepared business inputs; frozen bodies keep facts.
     return { ...block, data: { ...data, budget } };

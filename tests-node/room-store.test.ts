@@ -115,7 +115,9 @@ test("independent processes serialize short room transactions without losing acc
   await Promise.all([child(script, [workspace, "first"]), child(script, [workspace, "second"])]);
   const state = store.read("room-test");
   assert.equal(state.room.revision, 9); assert.equal(state.tasks[0].revision, 8); assert.equal(state.receipts.length, 8);
-  assert.deepEqual(store.readEvents("room-test", 0, 20).events.map((e: any) => e.sequence), [1,2,3,4,5,6,7,8,9]);
+  const events=store.readEvents("room-test",0,100).events;
+  assert.deepEqual(events.map((e:any)=>e.sequence),Array.from({length:state.room.sequence},(_,i)=>i+1));
+  assert.equal(events.filter((e:any)=>e.type==="task.changed").length,8);
 });
 
 test("content addressed bodies are room scoped, verified, deduplicated and loaded on demand", async (t) => {

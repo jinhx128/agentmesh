@@ -20,6 +20,8 @@ export async function reserveRoomRepair(service: RoomService, roomId: string, tu
       const id = randomUUID(), attemptId = randomUUID(), snapshotId = randomUUID();
       state.turns.push({ id, attemptId, memberId: prior.memberId, goalId: prior.goalId, taskId: prior.taskId, purpose: prior.purpose,
         epoch: 1, state: "starting", contextSnapshotId: snapshotId, reconciliation: null, repairOfAttemptId: prior.attemptId, budgetChargedAt });
+      for(const item of state.outbox.filter(o=>o.turnId===prior.id&&o.state==="failed")){item.state="claimed";item.turnId=id;}
+      for(const message of state.messages.filter(m=>previous.triggerMessageIds.includes(m.id)&&m.deliveryState==="failed"))message.deliveryState="claimed";
       if (prior.purpose === "execute") {
         const task = state.tasks.find(t => t.id === prior.taskId)!;
         task.state = "running"; task.revision++;

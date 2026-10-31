@@ -95,7 +95,7 @@ test("independent reviews bind exact frozen artifact, criteria and current assig
   await c.finish(reviewer); assert.equal((await c.accept(submitted.receipt.entityId)).receipt.status, "accepted");
   const old = c.read().artifactVersions[0];
   const newer = await c.submit("draft v2", { artifactId: old.artifactId, baseVersion: old.id });
-  assert.equal((await c.accept(newer.receipt.entityId)).receipt.status, "rejected");
+  assert.equal(newer.receipt.status, "rejected", "a task automatically accepted after review cannot append a new version");
   assert.equal(c.read().goals[0].deliveries[0].acceptedVersionId, old.id);
 });
 
@@ -177,8 +177,8 @@ test("coordination decision must match the declared pending request and resolved
   assert.equal(condition.receipt.status, "accepted", condition.receipt.reason);
   await assert.rejects(c.service.completeTask(c.roomId, { taskId: c.taskId, expectedRevision: c.read().tasks[0].revision, evidence: [{ kind: "decision", id: request.receipt.entityId }] }));
   await c.send({ type: "decision.respond", decisionId: request.receipt.entityId, expectedRevision: 0, resolution: "md" });
-  const done = await c.service.completeTask(c.roomId, { taskId: c.taskId, expectedRevision: c.read().tasks[0].revision, evidence: [{ kind: "decision", id: request.receipt.entityId }] });
-  assert.equal(done.receipt.status, "accepted");
+  assert.equal(c.read().tasks[0].state,"done");
+  assert.deepEqual(c.read().tasks[0].acceptance!.evidence,[{kind:"decision",id:request.receipt.entityId}]);
 });
 
 test("artifact size and mandatory review body budgets fail explicitly", async t => {
@@ -205,12 +205,13 @@ test("automatic coordination completion respects dependencies, suspension and go
   await c.send({ type: "decision.respond", decisionId: request.receipt.entityId, expectedRevision: 0, resolution: "yes" });
   const complete = () => c.service.completeTask(c.roomId, { taskId: c.taskId, expectedRevision: c.read().tasks[0].revision, evidence: [{ kind: "decision", id: request.receipt.entityId }] });
   await assert.rejects(complete(), /依赖|自动验收/);
+  await c.send({ type: "task.pause", taskId: c.taskId });
   await c.send({ type: "task.waive", taskId: upstream.receipt.entityId, expectedRevision: c.read().tasks[1].revision, reason: "明确豁免" });
-  await c.send({ type: "task.pause", taskId: c.taskId }); await assert.rejects(complete(), /暂停|自动验收/);
-  await c.send({ type: "task.resume", taskId: c.taskId });
-  await c.send({ type: "goal.pause", goalId: c.read().room.currentGoalId }); await assert.rejects(complete(), /目标|自动验收/);
+  await assert.rejects(complete(), /暂停|自动验收/);
+  await c.send({ type: "goal.pause", goalId: c.read().room.currentGoalId });
+  await c.send({ type: "task.resume", taskId: c.taskId }); await assert.rejects(complete(), /目标|自动验收/);
   await c.send({ type: "goal.resume", goalId: c.read().room.currentGoalId });
-  assert.equal((await complete()).receipt.status, "accepted");
+  assert.equal(c.read().tasks[0].state,"done");
 });
 
 test("artifact references preserve the frozen baseline for known outdated supporting citations", async t => {
@@ -246,8 +247,8 @@ test("changing acceptance criteria invalidates a previously declared coordinatio
   const c = await setup(t);
   const request = await c.send({ type: "decision.request", question: "只需确认格式", options: ["md"], blockedTaskIds: [c.taskId] });
   await c.send({ type: "task.completion.set", taskId: c.taskId, expectedRevision: c.read().tasks[0].revision, condition: { kind: "decision", decisionId: request.receipt.entityId } });
-  await c.send({ type: "decision.respond", decisionId: request.receipt.entityId, expectedRevision: 0, resolution: "md" });
   await c.send({ type: "task.edit", taskId: c.taskId, expectedRevision: c.read().tasks[0].revision, title: "新增风险分析", priority: 0, criteria: ["完成新的风险分析"] });
+  await c.send({ type: "decision.respond", decisionId: request.receipt.entityId, expectedRevision: 0, resolution: "md" });
   await assert.rejects(c.service.completeTask(c.roomId, { taskId: c.taskId, expectedRevision: c.read().tasks[0].revision, evidence: [{ kind: "decision", id: request.receipt.entityId }] }));
   assert.equal(c.read().tasks[0].completionCondition, null);
 });
@@ -305,7 +306,7 @@ test("downstream context includes the exact adopted coordination answer", async 
   const request = await c.send({ type: "decision.request", question: "具体采用哪个存储", options: ["ADOPTED_SQLITE_ONLY_73921", "files"], blockedTaskIds: [c.taskId] });
   await c.send({ type: "task.completion.set", taskId: c.taskId, expectedRevision: c.read().tasks[0].revision, condition: { kind: "decision", decisionId: request.receipt.entityId } });
   await c.send({ type: "decision.respond", decisionId: request.receipt.entityId, expectedRevision: 0, resolution: "ADOPTED_SQLITE_ONLY_73921" });
-  await c.service.completeTask(c.roomId, { taskId: c.taskId, expectedRevision: c.read().tasks[0].revision, evidence: [{ kind: "decision", id: request.receipt.entityId }] });
+  assert.equal(c.read().tasks[0].state,"done");
   const downstream = await c.send({ type: "task.propose", title: "编写下游方案", ownerId: c.members[0].id, dependsOn: [c.taskId], criteria: ["依据用户选择"] });
   const view = c.context.preview(c.roomId, { memberId: c.members[0].id, goalId: c.read().room.currentGoalId, taskId: downstream.receipt.entityId, triggerMessageIds: [] });
   assert.ok(view.body.includes("具体采用哪个存储")); assert.ok(view.body.includes("ADOPTED_SQLITE_ONLY_73921"));

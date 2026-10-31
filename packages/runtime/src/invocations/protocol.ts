@@ -5,6 +5,7 @@ import { RoomService, type RoomActor } from "../rooms/service.js";
 import { redactRoomContext } from "../rooms/context.js";
 import { RoomCommandError } from "../rooms/tasks.js";
 import type { RoomEventDraft } from "../rooms/store.js";
+import { roomWaitTargetIsValid } from "../rooms/wakeups.js";
 
 export type RoomTurnActor = Extract<RoomActor, {kind:"member"}>;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -70,21 +71,35 @@ export async function applyRoomTurnResult(service: RoomService, roomId: string, 
   assertRoomTurnActor(initial,actor);
   let envelope: RoomProtocolResult["envelope"]=null, category: RoomProtocolResult["category"]=null;
   try {
-    parseRoomTurnResult(finalText,{goalId:bound.turn.goalId});
-    envelope=parseRoomTurnResult(safeOutput(finalText),{goalId:bound.turn.goalId});
+    // A no-goal reply still validates the entire schema. Retain its text while
+    // explicitly declining collaboration; it cannot create an invisible goal.
+    const scope={goalId:bound.turn.goalId??"schema-only"};
+    parseRoomTurnResult(finalText,scope);
+    envelope=parseRoomTurnResult(safeOutput(finalText),scope);
+    if(bound.turn.goalId===null) {
+      const needsGoal=envelope.actions.length||envelope.disposition!=="done"||envelope.waitingOn.length||envelope.nextStep!==null;
+      envelope={...envelope,message:envelope.message+(needsGoal?"\n\n这些协作操作需要先创建明确目标，本次仅保留答复。":""),actions:[],disposition:"done",waitingOn:[],nextStep:null};
+    }
+    if(bound.turn.purpose==="summarize" && envelope.actions.length) {
+      envelope={...envelope,message:envelope.message+"\n\n预算已进入收尾阶段，本轮仅汇总已有结果，不执行新动作。",actions:[],disposition:"done",waitingOn:[],nextStep:null};
+    }
   }
   catch { category="invalid_envelope"; }
+  const invalidWait=envelope?.waitingOn.some(wait=>!roomWaitTargetIsValid(initial,wait,bound.turn));
+  if(invalidWait) {category="rejected";envelope=null;}
   const bodyRef=service.store.putBlob(roomId,safeOutput(finalText));
   await service.store.transact(roomId,{attemptId:actor.attemptId,idempotencyKey:"sys.protocol.begin",commandHash:hash(JSON.stringify({actor,finalHash}))},state=>{
     const {turn,snapshot}=assertRoomTurnActor(state,actor);
     const events: RoomEventDraft[] = [];
     if (envelope?.message.trim()) {
       const id=randomUUID();
-      state.messages.push({id,sequence:state.room.sequence+1,goalId:turn.goalId,goalGeneration:snapshot.goalGeneration,taskId:turn.taskId,authorId:turn.memberId,to:"user",body:envelope.message,kind:"reply",
-        inReplyTo:turn.purpose==="direct_reply" ? snapshot.triggerMessageIds[0] ?? null : null,turnId:turn.id,contextSnapshotId:turn.contextSnapshotId,deliveryState:"responded"});
+      const trigger=snapshot.triggerMessageIds.length===1?state.messages.find(m=>m.id===snapshot.triggerMessageIds[0]):null;
+      const recipient=trigger&&trigger.kind!=="reply"?trigger.authorId:"user";
+      state.messages.push({id,sequence:state.room.sequence+1,goalId:turn.goalId,goalGeneration:snapshot.goalGeneration,taskId:turn.taskId,authorId:turn.memberId,to:recipient,body:envelope.message,kind:"reply",
+        inReplyTo:trigger?.id??null,turnId:turn.id,contextSnapshotId:turn.contextSnapshotId,deliveryState:recipient==="user"?"responded":"queued"});
       events.push({id:randomUUID(),type:"message.sent",actorId:turn.memberId,entityId:id,goalId:turn.goalId,message:"成员本轮答复"});
     }
-    return {events,receipt:{status:"accepted",entityId:turn.id,entityRevision:null,reason:category ?? ""}};
+    return {events,receipt:{status:invalidWait?"rejected":"accepted",entityId:turn.id,entityRevision:null,reason:invalidWait?"等待对象不存在、跨目标、指向自身或尚不支持；本轮信封未执行":category ?? ""}};
   });
   // Internal prefixes and hashed client IDs occupy disjoint key spaces. An
   // action named "sys.protocol.begin" cannot collide with a runtime receipt.

@@ -62,3 +62,5 @@ export * from "./invocations/process.js";
 export * from "./invocations/protocol.js";
 export * from "./invocations/room.js";
 export * from "./invocations/repair.js";
+export * from "./rooms/scheduler.js";
+export * from "./rooms/supervisor.js";
