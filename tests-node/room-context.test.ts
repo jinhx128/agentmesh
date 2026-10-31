@@ -57,13 +57,15 @@ test("mandatory constraints and triggers fail explicitly instead of truncating t
 });
 
 test("optional content omissions explain budgets and removal without reading other goal bodies", async t => {
-  const c = await setup(t, { maxBytes: 5000 });
+  const c = await setup(t);
+  const maxBytes = c.context.preview(c.roomId, c.input()).snapshot.inputBytes + 512;
+  const limited = new runtime.RoomContextService(c.store, { maxBytes });
   const big = await c.add("可选资料".repeat(5000)), removed = await c.add("不再注入的资料");
   await c.send({ type: "context.remove", entryId: removed.id, expectedRevision: removed.revision });
-  const view = c.context.preview(c.roomId, c.input());
+  const view = limited.preview(c.roomId, c.input());
   assert.ok(view.snapshot.omitted.some((o: any) => o.ref.includes(big.id) && o.reason === "budget"));
   assert.ok(view.snapshot.omitted.some((o: any) => o.ref.includes(removed.id) && o.reason === "removed"));
-  assert.ok(!view.body.includes("不再注入的资料")); assert.ok(Buffer.byteLength(view.body) <= 5000);
+  assert.ok(!view.body.includes("不再注入的资料")); assert.ok(Buffer.byteLength(view.body) <= maxBytes);
 });
 
 test("actual turn context stays frozen while preview shows revised sources", async t => {

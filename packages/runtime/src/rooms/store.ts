@@ -40,7 +40,7 @@ export interface RoomTransactionRequest {
 }
 export interface RoomMutation {
   events: RoomEventDraft[];
-  receipt: Pick<Receipt, "status" | "entityId" | "entityRevision" | "reason">;
+  receipt: Pick<Receipt, "status" | "entityId" | "entityRevision" | "reason" | "failureCode">;
 }
 export type RoomStoreFault = "after_blob" | "after_state" | "after_events" | "after_outbox" | "after_manifest" | "after_transaction_publish" | "after_current_write" | "after_current_publish";
 export interface RoomStoreOptions { lockTimeoutMs?: number; fault?: (point: RoomStoreFault) => void }
@@ -234,6 +234,7 @@ export class RoomStore {
   private commit(input: RoomState, events: Event[], commands: Dedup[], eventIds: string[], previous: Pointer | null): void {
     const state = RoomStateSchema.parse(input), roomId = state.room.id, directory = this.directory(roomId);
     for (const item of [...state.contextSnapshots, ...state.artifactVersions, ...state.materialVersions]) this.readBlob(roomId, item.bodyRef);
+    for (const turn of state.turns) for (const ref of [turn.invocationRef, turn.invocationStartedRef, turn.invocationResultRef, turn.protocolRef]) if (ref) this.readBlob(roomId, ref);
     if (state.outbox.some((item) => !eventIds.includes(item.eventId))) throw new Error("outbox references an uncommitted or foreign event");
     const refs = Object.fromEntries(collections.map((key) => [key, state[key].map((item) => this.persistBlob(roomId, json(item)))]));
     const outbox = state.outbox.map((item) => this.persistBlob(roomId, json(item)));

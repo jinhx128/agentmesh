@@ -3,7 +3,7 @@ import { roomAcceptanceEvidenceIsStale } from "./context-sources.js";
 
 type Task = RoomState["tasks"][number];
 export class RoomCommandError extends Error {
-  constructor(message: string, readonly entityId: string | null = null, readonly entityRevision: number | null = null, readonly status: "rejected" | "unsupported" = "rejected") { super(message); }
+  constructor(message: string, readonly entityId: string | null = null, readonly entityRevision: number | null = null, readonly status: "rejected" | "unsupported" = "rejected", readonly failureCode?: "stale_revision") { super(message); }
 }
 export const activeRoomTurn = (state: string) => ["starting", "running", "stopping"].includes(state);
 export const closedRoomGoal = (state: string) => ["completed", "cancelled", "failed"].includes(state);
@@ -11,7 +11,7 @@ export const pendingRoomControl = (state: string) => !["applied", "cancelled"].i
 export function roomTask(state: RoomState, id: string, expectedRevision?: number): Task {
   const task = state.tasks.find((item) => item.id === id);
   if (!task) throw new RoomCommandError("任务不存在", id);
-  if (expectedRevision !== undefined && task.revision !== expectedRevision) throw new RoomCommandError("任务版本已变化，请刷新后重试", id, task.revision);
+  if (expectedRevision !== undefined && task.revision !== expectedRevision) throw new RoomCommandError("任务版本已变化，请刷新后重试", id, task.revision, "rejected", "stale_revision");
   return task;
 }
 export function enabledRoomMember(state: RoomState, id: string): RoomState["members"][number] {

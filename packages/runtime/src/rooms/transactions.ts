@@ -62,7 +62,7 @@ export function replaceRoomFile(temporary: string, target: string): void {
 }
 
 interface Owner { pid: number; host: string; start: string | null }
-export function roomProcessOwner(): Owner { return { pid: process.pid, host: os.hostname(), start: processStart(process.pid, 1000) }; }
+export function roomProcessOwner(pid = process.pid): Owner { return { pid, host: os.hostname(), start: processStart(pid, 1000) }; }
 export function roomProcessOwnerIsLive(owner: Owner): boolean { return liveOwner(owner, 1000); }
 interface Claim extends Owner { token: string; ticket?: number }
 function processStart(pid: number, remainingMs: number): string | null {

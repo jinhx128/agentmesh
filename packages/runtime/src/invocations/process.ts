@@ -1,0 +1,140 @@
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { ROOM_MAX_OUTPUT_BYTES } from "@agentmesh/core";
+
+export type InvocationEvent =
+  | { type: "started"; at: string; pid: number }
+  | { type: "output"; at: string; channel: "stdout" | "stderr"; bytes: number }
+  | { type: "stopping"; at: string; reason: string }
+  | { type: "closed" | "stop_unconfirmed"; at: string };
+export interface InvocationProcessOptions {
+  command: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; stdin?: string;
+  timeoutMs: number; maxOutputBytes?: number; killGraceMs?: number; signal?: AbortSignal;
+  onEvent?: (event: InvocationEvent) => void; onStdout?: (text: string) => void;
+}
+export interface InvocationProcessResult {
+  pid: number | null; cwd: string; spawned: boolean; startedAt: string | null; exitedAt: string | null; settledAt: string;
+  exitCode: number | null; signal: NodeJS.Signals | null; closeConfirmed: boolean; processGroupGone: boolean;
+  stdout: string; stderr: string; timedOut: boolean; cancelled: boolean; overflow: boolean; observerFailed: boolean;
+  stopReason: string | null; stopSignal: "SIGTERM" | "SIGKILL" | null; escalated: boolean;
+  diagnostics: { stdout: { bytes: number; hash: string }; stderr: { bytes: number; hash: string }; error: { bytes: number; hash: string } | null };
+}
+export function invocationDiagnostic(value: string) {
+  return { bytes: Buffer.byteLength(value), hash: createHash("sha256").update(value).digest("hex") };
+}
+/** Permission errors mean unknown/alive, never proof that a group has exited. */
+export function invocationProcessGroupGone(pid: number): boolean {
+  try { process.kill(-pid, 0); return false; }
+  catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+}
+
+/** One bounded lifecycle shared by probes and Room calls. No provider text is
+ * persisted here, and output notifications never pretend to be text streaming.
+ * POSIX process groups do not constrain a hostile process that deliberately
+ * escapes its group; this is cancellation, not a host sandbox.
+ */
+export function startInvocationProcess(options: InvocationProcessOptions) {
+  if (process.platform === "win32") throw new Error("controlled process groups are not verified on Windows");
+  const limit = options.maxOutputBytes ?? ROOM_MAX_OUTPUT_BYTES, grace = options.killGraceMs ?? 1500;
+  if (!Number.isSafeInteger(limit) || limit < 1 || !Number.isSafeInteger(options.timeoutMs) || options.timeoutMs < 1 || !Number.isSafeInteger(grace) || grace < 1) throw new Error("invalid invocation process limits");
+  const cwd = realpathSync(options.cwd), chunks: Record<"stdout" | "stderr", Buffer[]> = { stdout: [], stderr: [] };
+  const hashes = { stdout: createHash("sha256"), stderr: createHash("sha256") }, sizes = { stdout: 0, stderr: 0 };
+  let kept = 0, errorSummary: InvocationProcessResult["diagnostics"]["error"] = null;
+  let child: ReturnType<typeof spawn> | undefined, pid: number | null = null, spawned = false, startedAt: string | null = null, exitedAt: string | null = null;
+  let exitCode: number | null = null, exitSignal: NodeJS.Signals | null = null, closeConfirmed = false;
+  let cancelled = false, timedOut = false, overflow = false, observerFailed = false, stopReason: string | null = null;
+  let stopSignal: "SIGTERM" | "SIGKILL" | null = null, escalated = false, finished = false;
+  let timeout: ReturnType<typeof setTimeout> | undefined, escalation: ReturnType<typeof setTimeout> | undefined, deadline: ReturnType<typeof setTimeout> | undefined;
+  let resolveResult!: (result: InvocationProcessResult) => void;
+  const result = new Promise<InvocationProcessResult>(resolve => { resolveResult = resolve; });
+  const gone = () => pid === null || invocationProcessGroupGone(pid);
+  const rememberError = (error: unknown) => { errorSummary = invocationDiagnostic(String(error)); };
+  const emit = (event: InvocationEvent) => {
+    try { options.onEvent?.(event); }
+    catch (error) { observerFailed = true; rememberError(error); stop("observer_error"); }
+  };
+  const abort = () => stop("cancelled");
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timeout); clearTimeout(escalation); clearTimeout(deadline);
+    options.signal?.removeEventListener("abort", abort);
+    if (spawned || closeConfirmed) emit({ type: closeConfirmed ? "closed" : "stop_unconfirmed", at: new Date().toISOString() });
+    resolveResult({
+      pid, cwd, spawned, startedAt, exitedAt, settledAt: new Date().toISOString(), exitCode, signal: exitSignal, closeConfirmed,
+      processGroupGone: gone(), stdout: Buffer.concat(chunks.stdout).toString("utf8"), stderr: Buffer.concat(chunks.stderr).toString("utf8"),
+      cancelled, timedOut, overflow, observerFailed, stopReason, stopSignal, escalated,
+      diagnostics: { stdout: { bytes: sizes.stdout, hash: hashes.stdout.digest("hex") }, stderr: { bytes: sizes.stderr, hash: hashes.stderr.digest("hex") }, error: errorSummary },
+    });
+  };
+  const send = (signal: "SIGTERM" | "SIGKILL") => {
+    if (pid === null || gone()) return;
+    try { process.kill(-pid, signal); stopSignal = signal; if (signal === "SIGKILL") escalated = true; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") rememberError(error); }
+  };
+  function stop(reason = "cancelled") {
+    if (finished) return;
+    // Cancellation/timeout remain true even when cleanup was already running.
+    cancelled ||= reason === "cancelled"; timedOut ||= reason === "timeout";
+    if (finished || stopReason) return;
+    stopReason = reason;
+    emit({ type: "stopping", at: new Date().toISOString(), reason });
+    send("SIGTERM");
+    escalation = setTimeout(() => {
+      send("SIGKILL");
+      // close may precede a grandchild's exit. Wait briefly for process-group
+      // disappearance rather than releasing its permit on leader close alone.
+      const check = () => {
+        if (finished) return;
+        if (closeConfirmed && gone()) { finish(); return; }
+        deadline = setTimeout(check, 20);
+      };
+      check();
+    }, grace);
+    // A stuck/unverifiable descendant cannot hold this promise indefinitely;
+    // the caller receives processGroupGone=false and must retain its permit.
+    const hardDeadline = setTimeout(() => {
+      child?.stdin?.destroy(); child?.stdout?.destroy(); child?.stderr?.destroy();
+      finish();
+    }, grace + 2000);
+    result.then(() => clearTimeout(hardDeadline));
+  }
+  if (options.signal?.aborted) {
+    cancelled = true; stopReason = "cancelled"; finish();
+    return { pid, stop: () => stop("cancelled"), result };
+  }
+  try {
+    child = spawn(options.command, options.args, { cwd, env: options.env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+    pid = child.pid ?? null;
+  } catch (error) { rememberError(error); finish(); return { pid, stop: () => stop("cancelled"), result }; }
+  child.on("spawn", () => {
+    spawned = true; startedAt = new Date().toISOString();
+    emit({ type: "started", at: startedAt, pid: pid! });
+    if (stopReason) send("SIGTERM");
+  });
+  child.on("error", error => { rememberError(error); });
+  child.on("exit", (code, signal) => {
+    exitCode = code; exitSignal = signal; exitedAt = new Date().toISOString();
+    if (!gone()) stop("descendant_cleanup");
+  });
+  child.on("close", (code, signal) => {
+    exitCode = spawned ? code : null; exitSignal = signal; closeConfirmed = true;
+    if (gone()) finish(); else stop("descendant_cleanup");
+  });
+  for (const channel of ["stdout", "stderr"] as const) child[channel]!.on("data", (chunk: Buffer) => {
+    if (finished) return;
+    hashes[channel].update(chunk); sizes[channel] += chunk.length;
+    if (sizes.stdout + sizes.stderr > limit) { overflow = true; stop("output_limit"); return; }
+    kept += chunk.length; if (kept <= limit) chunks[channel].push(chunk);
+    emit({ type: "output", at: new Date().toISOString(), channel, bytes: chunk.length });
+    if (channel === "stdout") try { options.onStdout?.(chunk.toString("utf8")); }
+    catch (error) { observerFailed = true; rememberError(error); stop("observer_error"); }
+  });
+  child.stdin!.on("error", error => { if ((error as NodeJS.ErrnoException).code !== "EPIPE") { rememberError(error); stop("stdin_error"); } });
+  child.stdin!.end(options.stdin ?? "");
+  options.signal?.addEventListener("abort", abort, { once: true });
+  if (options.signal?.aborted) abort();
+  timeout = setTimeout(() => stop("timeout"), options.timeoutMs);
+  return { pid, stop: () => stop("cancelled"), result };
+}

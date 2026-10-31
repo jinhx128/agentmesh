@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import { STAGE_TYPES } from "@agentmesh/core";
@@ -27,6 +27,23 @@ import {
 import type { AdapterSessionDirective, AdapterStructuredResult } from "./adapters/session.js";
 import { resolveProviderTool } from "./adapters/provider-tools.js";
 import { buildAgentProcessEnv } from "./process-env.js";
+import { prepareRoomInvocation, roomProcessEnv, roomConfigFingerprint, ROOM_INVOCATION_PROFILE_VERSION, type RoomCapabilityIdentity } from "./adapters/room-capabilities.js";
+
+/** Resolve registration/tools in the recorded project; execute in a separate,
+ * runtime-owned attempt directory. Legacy calls retain their existing API. */
+export function prepareRegisteredRoomInvocation(options: { workspace: string; executionCwd: string; agentId: string; prompt: string }) {
+  const workspace = realpathSync(options.workspace), executionCwd = realpathSync(options.executionCwd);
+  const agent = resolveAgent(loadAgents(undefined, workspace), options.agentId);
+  if (agent.disabled) throw new Error("room agent is disabled");
+  const prepared = prepareRoomInvocation(agent, { prompt: options.prompt, workspace: executionCwd });
+  const tool = resolveProviderTool(agent, { workspace });
+  if (!tool.path) throw new Error("room provider executable was not found");
+  const execution = { resolvedCommand: realpathSync(tool.path), env: roomProcessEnv(buildAgentProcessEnv(prepared.env, { adapterId: agent.adapter })) };
+  const version = spawnSync(execution.resolvedCommand, ["--version"], { cwd: executionCwd, env: execution.env, encoding: "utf8", timeout: 10_000, maxBuffer: 4096 });
+  if (version.status !== 0 || !version.stdout.trim()) throw new Error("room provider version could not be verified");
+  const identity: RoomCapabilityIdentity = { adapter: agent.adapter, cliVersion: version.stdout.trim(), platform: process.platform as RoomCapabilityIdentity["platform"], profileVersion: ROOM_INVOCATION_PROFILE_VERSION, configHash: roomConfigFingerprint(agent, execution) };
+  return { workspace, executionCwd, agent, prepared, execution, identity };
+}
 
 export interface BuiltinAdapter {
   name: string;

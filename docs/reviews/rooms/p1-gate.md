@@ -29,3 +29,18 @@ P1 阶段 ready，表示可进入持久化实现。产品 `not_ready`；P2 事�
 唯一下一步：P2.1（实现已准备，15 项首轮测试通过；仍需修复锁审查问题与正式外审）。
 
 Verdict: ready
+
+## P3.1 关闭记录（2026-10-31）
+
+以下为后续实现证据，不改写上面 P1 当时尚未实现的结论。
+
+1. 环境身份：probe 与实际 spawn 共用 `roomProcessEnv`；仅剔除 PWD/OLDPWD/SHLVL/`_`/实测易变的 CODEX_TOOL_CALL_ID，未知变量继续纳入 hash。
+2. 宿主边界：profile v2 记录实际模型/插件及 hook 事件；hostIsolation 固定 unsupported，hostContext 保持 unknown。
+3. 活动取消：记录触发 type/subtype/index、停止信号、finalObserved 和 processGroupGone；不满足即不具备能力。
+4. 全实例统计：三个成功实例及取消实例共同验证工具/MCP/cwd/两处 canary/工具和 hook 事件；插件漂移不能被 null 吞掉。
+5. 调用证据：Turn 关联 intent/started/result/protocol blob，冻结 profile/CLI/configHash/probeRef/id/time、模型/插件、两个目录、快照 hash；started 保存 PID/host/start。
+6. 有效期与模型：24 小时过期及未来时间拒绝；默认或别名模型绑定真实观测值，每次调用再次校验。
+
+诊断待办也已实现：code-unit 稳定排序、工具事件后缀与 permission_denials 校验、失败取消保留合法失败观测、stderr/parser error 仅摘要 hash/长度、capabilities 固定联合 key。凭据和 PEM 的 JSON 解码后脱敏另有回归。
+
+真实重新探针 `probe-cBsoM5` 通过，真实 Room runner smoke 已通过；详细测试、限制及独立复核见 [p3.1.md](p3.1.md)。能力待办实现已齐备，P3.1 最后门禁仍以该文档最终裁决为准。

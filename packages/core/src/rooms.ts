@@ -86,6 +86,8 @@ export const RoomTurnSchema = z.strictObject({
   id: Id, memberId: Id, goalId: NullableId, taskId: NullableId,
   purpose: z.enum(["execute", "consult", "review", "coordinate", "direct_reply", "summarize"]),
   attemptId: Id, epoch: Revision, state: RoomTurnStateSchema, contextSnapshotId: Id,
+  invocationRef: Hash.nullable().optional(), invocationStartedRef: Hash.nullable().optional(), invocationResultRef: Hash.nullable().optional(), protocolRef: Hash.nullable().optional(),
+  repairOfAttemptId: NullableId.optional(), budgetChargedAt: z.iso.datetime().optional(),
   reconciliation: z.strictObject({ resolvedBy: Id, resolution: z.enum(["continue", "abandon"]), evidence: Text, sequence: Revision }).nullable().default(null),
 });
 export const RoomMessageSchema = z.strictObject({
@@ -248,6 +250,7 @@ export const RoomCommandRequestSchema = z.strictObject({
 export const RoomActionReceiptSchema = z.strictObject({
   id: Id, attemptId: NullableId, actionId: Id, status: z.enum(["accepted", "rejected", "unsupported", "skipped"]),
   revision: Revision, entityId: NullableId, entityRevision: Revision.nullable(), reason: z.string(),
+  failureCode: z.enum(["stale_revision"]).optional(),
 });
 export const ROOM_WAKE_EVENTS = {
   "goal.activated": "coordinator", "task.ready": "owner", "artifact.in_review": "reviewer",

@@ -10,7 +10,8 @@ import { requestRoomControl, settleRoomControls, type RoomEmitter } from "./cont
 import { projectRoomOverview } from "./projections.js";
 import { normalizeRoomMaterialLocator, queueRoomMaterialRequest, restoreRoomMaterialRequests, settleRoomMaterialRequests } from "./materials.js";
 import { applyRoomContextCommand, refreshRoomSourceImpacts } from "./context-sources.js";
-import { assertRoomContextCurrent, type RoomContextOptions } from "./context.js";
+import { assertRoomContextCurrent, RoomContextService, type RoomContextOptions, type RoomContextInput } from "./context.js";
+import { reserveRoomCall } from "./budget.js";
 import { applyRoomArtifactCommand } from "./artifacts.js";
 
 export type RoomActor = { kind: "user" } | { kind: "member"; memberId: string; turnId: string; attemptId: string; epoch: number };
@@ -57,9 +58,10 @@ export class RoomService {
       assertRoomContextCurrent(state, snapshot, this.contextOptions);
       if (this.store.readBlob(roomId, snapshot.bodyRef).length !== snapshot.inputBytes) throw new RoomCommandError("上下文正文长度不匹配");
       const turnId = randomUUID();
-      state.contextSnapshots.push(snapshot);
-      state.turns.push({ id: turnId, memberId: member.id, goalId: goal.id, taskId: task.id, purpose: "execute", attemptId: intent.attemptId, epoch: 1, state: "starting", contextSnapshotId: snapshot.id, reconciliation: null });
+      const budgetChargedAt = reserveRoomCall(state, goal.id, member.id);
+      state.turns.push({ id: turnId, memberId: member.id, goalId: goal.id, taskId: task.id, purpose: "execute", attemptId: intent.attemptId, epoch: 1, state: "starting", contextSnapshotId: snapshot.id, budgetChargedAt, reconciliation: null });
       task.state = "running"; task.revision++;
+      this.freezeTurnContext(state, snapshot, snapshot.id);
       return { events: [{ id: randomUUID(), type: "turn.changed", actorId: member.id, entityId: turnId, goalId: goal.id, message: "任务已认领，等待启动" }], receipt: { status: "accepted", entityId: turnId, entityRevision: null, reason: "" } };
     });
   }
@@ -73,10 +75,23 @@ export class RoomService {
       if (!snapshot.reviewTargetId || snapshot.taskId !== task.id || snapshot.memberId !== member.id || snapshot.goalId !== goal.id || snapshot.taskRevision !== task.revision || snapshot.memberRevision !== member.revision || snapshot.goalRevision !== goal.revision) throw new RoomCommandError("复核快照范围或版本不匹配");
       assertRoomContextCurrent(state, snapshot, this.contextOptions);
       if (this.store.readBlob(roomId, snapshot.bodyRef).length !== snapshot.inputBytes) throw new RoomCommandError("复核正文长度不匹配");
-      const id = randomUUID(); state.contextSnapshots.push(snapshot);
-      state.turns.push({ id, memberId: member.id, goalId: goal.id, taskId: task.id, purpose: "review", attemptId: intent.attemptId, epoch: 1, state: "starting", contextSnapshotId: snapshot.id, reconciliation: null });
+      const id = randomUUID(), budgetChargedAt = reserveRoomCall(state, goal.id, member.id);
+      state.turns.push({ id, memberId: member.id, goalId: goal.id, taskId: task.id, purpose: "review", attemptId: intent.attemptId, epoch: 1, state: "starting", contextSnapshotId: snapshot.id, budgetChargedAt, reconciliation: null });
+      this.freezeTurnContext(state, snapshot, snapshot.id);
       return { events: [{ id: randomUUID(), type: "turn.changed", actorId: member.id, entityId: id, goalId: goal.id, message: "独立复核已认领，等待启动" }], receipt: { status: "accepted", entityId: id, entityRevision: null, reason: "" } };
     });
+  }
+  /** Internal only. A prepared preview is not a committed historical snapshot;
+   * freeze its final input after claim mutations, before the atomic commit. */
+  freezeTurnContext(state: RoomState, input: RoomContextInput, id: string = randomUUID()) {
+    const view = new RoomContextService(this.store, this.contextOptions).assemble(state, {
+      memberId: input.memberId, goalId: input.goalId, taskId: input.taskId,
+      triggerMessageIds: input.triggerMessageIds, reviewTargetId: input.reviewTargetId ?? null,
+    });
+    const snapshot = { ...view.snapshot, id };
+    this.store.putBlob(state.room.id, view.body);
+    state.contextSnapshots.push(snapshot);
+    return snapshot;
   }
   /** Invocation finalization calls this only after the participating turns exit. */
   async completeTask(roomId: string, input: { taskId: string; expectedRevision: number; evidence: NonNullable<RoomState["tasks"][number]["acceptance"]>["evidence"] }) {
@@ -129,7 +144,7 @@ export class RoomService {
         if (!(error instanceof RoomCommandError) && !(error instanceof z.ZodError)) throw error;
         Object.assign(state, before);
         const failure = error instanceof RoomCommandError ? error : new RoomCommandError("命令违反状态、引用或证据约束");
-        return { events: [{ id: randomUUID(), type: "command.rejected", actorId: state.members.some((m) => m.id === actorId) ? actorId : "user", entityId: failure.entityId ?? state.room.id, goalId: state.goals.some((g) => g.id === request.goalId) ? request.goalId : null, message: failure.message }], receipt: { status: failure.status, entityId: failure.entityId, entityRevision: failure.entityRevision, reason: failure.message } };
+        return { events: [{ id: randomUUID(), type: "command.rejected", actorId: state.members.some((m) => m.id === actorId) ? actorId : "user", entityId: failure.entityId ?? state.room.id, goalId: state.goals.some((g) => g.id === request.goalId) ? request.goalId : null, message: failure.message }], receipt: { status: failure.status, entityId: failure.entityId, entityRevision: failure.entityRevision, reason: failure.message, ...(failure.failureCode ? { failureCode: failure.failureCode } : {}) } };
       }
     });
   }
@@ -167,6 +182,12 @@ export class RoomService {
     const goal = state.goals.find((g) => g.state === "queued");
     if (goal) { goal.state = "active"; goal.revision++; state.room.currentGoalId = goal.id; emit("goal.activated", goal.id, "目标已激活", goal.id); }
   }
+  /** Internal turn finalization shares the same control/queued-goal ordering
+   * as commands and explicit stop confirmation. */
+  settleAfterTurn(state: RoomState, emit: RoomEmitter): void {
+    settleRoomControls(state, emit);
+    this.activateQueuedGoal(state, emit);
+  }
   private execute(state: RoomState, command: RoomUserCommand, actor: RoomActor, goal: Goal | null, emit: RoomEmitter, nextSequence: () => number): string | null {
     const actorId = actor.kind === "user" ? "user" : actor.memberId;
     const userOnly = () => { if (actor.kind !== "user") throw new RoomCommandError("该操作仅用户可执行"); };
@@ -202,17 +223,20 @@ export class RoomService {
         emit(task.state === "ready" ? "task.ready" : "task.changed", id, "任务已提出", goal!.id); return id;
       }
       case "task.assign": {
-        const task = roomTask(state, command.taskId, command.expectedRevision); this.manage(state, actor, goal!, task.id);
+        const task = roomTask(state, command.taskId); this.manage(state, actor, goal!, task.id);
+        roomTask(state, command.taskId, command.expectedRevision);
         requestRoomControl(state, { type: "task.assign", taskId: task.id, ownerId: command.ownerId, reviewerId: command.reviewerId ?? null }, actorId, emit); return task.id;
       }
       case "task.dependencies.update": {
-        const task = roomTask(state, command.taskId, command.expectedRevision); this.manage(state, actor, goal!, task.id);
+        const task = roomTask(state, command.taskId); this.manage(state, actor, goal!, task.id);
+        roomTask(state, command.taskId, command.expectedRevision);
         if (task.state === "running" || ["done", "cancelled"].includes(task.state)) throw new RoomCommandError("运行或结束任务不能修改依赖", task.id, task.revision);
         updateRoomDependencies(state, task, command.dependsOn); task.state = roomTaskReadyState(state, task); task.revision++; emit("task.changed", task.id, "依赖已更新", task.goalId); return task.id;
       }
       case "task.update": {
-        const task = roomTask(state, command.taskId, command.expectedRevision);
+        const task = roomTask(state, command.taskId);
         if (actor.kind !== "user" && (task.ownerId !== actor.memberId || (task.required && command.state === "cancelled"))) this.manage(state, actor, goal!, task.id);
+        roomTask(state, command.taskId, command.expectedRevision);
         if (command.state === "done") acceptRoomTask(state, task, actorId, command.evidence ?? [], nextSequence());
         else applyRoomTaskUpdate(state, task, command);
         emit("task.changed", task.id, command.reason, task.goalId); return task.id;

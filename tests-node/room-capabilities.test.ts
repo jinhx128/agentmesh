@@ -12,7 +12,7 @@ const execution = {resolvedCommand:"/tools/claude",env:{CLAUDE_CONFIG_DIR:"/prof
 const finalText = JSON.stringify({schemaVersion:1,message:'中文\n示例 {"a":true}',actions:[],nextStep:null,waitingOn:[],disposition:"done"});
 function output(overrides: Record<string, unknown> = {}): any {
   return {exitCode:0,timedOut:false,cancelled:false,overflow:false,stdout:[
-    {type:"system",subtype:"init",session_id:"session-1",cwd:"/managed/attempt-1",tools:[],mcp_servers:[]},
+    {type:"system",subtype:"init",session_id:"session-1",cwd:"/managed/attempt-1",tools:[],mcp_servers:[],model:"opus-actual",plugins:[]},
     {type:"assistant",session_id:"session-1",message:{content:[{type:"text",text:finalText}]}},
     {type:"result",subtype:"success",session_id:"session-1",is_error:false,result:finalText},
   ].map((r)=>JSON.stringify(r)).join("\n"),stderr:"provider diagnostic",...overrides};
@@ -44,6 +44,12 @@ test("only the successful final event yields a room envelope", () => {
   }
 });
 
+test("observed Claude UI invalidation prelude is not a model answer or a second lifecycle", () => {
+  const parse=operation("parseRoomProviderResult"), base=output(), scope={cwd:"/managed/attempt-1",goalId:"goal-1"};
+  assert.equal(parse("claude-code-cli",output({stdout:JSON.stringify({type:"system",subtype:"ui_invalidate"})+"\n"+base.stdout}),scope).finalText,finalText);
+  assert.throws(()=>parse("claude-code-cli",output({stdout:JSON.stringify({type:"assistant",session_id:"session-1"})+"\n"+base.stdout}),scope),/lifecycle/);
+});
+
 test("logs, tool activity, wrong cwd and duplicate completion cannot execute actions", () => {
   const parse=operation("parseRoomProviderResult");
   const base=output();
@@ -66,8 +72,8 @@ test("logs, tool activity, wrong cwd and duplicate completion cannot execute act
 
 test("unverified claims and version drift cannot enable autonomous room calls", () => {
   const assess=operation("assessRoomCapabilities");
-  const identity={adapter:"claude-code-cli",cliVersion:"2.1.310",platform:"darwin",profileVersion:1,configHash:"a".repeat(64)};
-  const evidence={identity,probedAt:"2026-10-30T09:35:00.000Z",observations:{independentMembers:3,toolsEmpty:true,mcpEmpty:true,canaryUnchanged:true,toolEvents:0,strictEnvelope:true,cwdMatched:true,exitCode:0,cancelExitConfirmed:true,cancelPhase:"request_active",cancelSignal:"SIGTERM",cancelEscalated:false,processGroupGone:true,finalChannel:"claude-result",textStreaming:false}};
+  const identity={adapter:"claude-code-cli",cliVersion:"2.1.310",platform:"darwin",profileVersion:Reflect.get(runtime,"ROOM_INVOCATION_PROFILE_VERSION"),configHash:"a".repeat(64)};
+  const evidence={identity,probeId:"probe-test",probedAt:new Date().toISOString(),observations:{independentMembers:3,toolsEmpty:true,mcpEmpty:true,canaryUnchanged:true,toolEvents:0,strictEnvelope:true,cwdMatched:true,exitCode:0,cancelExitConfirmed:true,cancelPhase:"request_active",cancelTrigger:"assistant",cancelFinalObserved:false,cancelSignal:"SIGTERM",cancelEscalated:false,processGroupGone:true,finalChannel:"claude-result",textStreaming:false,models:["opus-actual"],plugins:[],pluginsConsistent:true,hookEvents:0}};
   assert.equal(assess(identity,{toolsDisabled:"verified"}).eligible,false);
   assert.equal(assess(identity,evidence).eligible,true);
   assert.equal(assess({...identity,cliVersion:"2.1.311"},evidence).eligible,false);
@@ -78,6 +84,15 @@ test("unverified claims and version drift cannot enable autonomous room calls", 
   assert.equal(assess(identity,{...evidence,observations:{...evidence.observations,cancelPhase:"init"}}).eligible,false);
   assert.equal(assess(identity,evidence).capabilities.textStreaming,"unsupported");
   assert.equal(assess(identity,evidence).capabilities.permissionInteraction,"unsupported");
+  assert.equal(assess(identity,evidence).capabilities.hostIsolation,"unsupported");
+  assert.equal(assess(identity,{...evidence,probedAt:new Date(Date.now()+60_000).toISOString()}).eligible,false);
+  assert.equal(assess(identity,{...evidence,probedAt:"2020-01-01T00:00:00.000Z"}).eligible,false);
+  for (const changes of [{pluginsConsistent:false},{cancelFinalObserved:true},{cancelTrigger:null},{models:[]},{models:["one","two"]}]) {
+    assert.equal(assess(identity,{...evidence,observations:{...evidence.observations,...changes}}).eligible,false);
+  }
+  const failed={...evidence,observations:{...evidence.observations,cancelPhase:"unverified",cancelTrigger:null,cancelSignal:null}};
+  assert.equal(Reflect.get(runtime,"RoomCapabilityEvidenceSchema").safeParse(failed).success,true);
+  assert.match(assess(identity,failed).reason,/capability|cancel/);
 });
 
 test("raw provider observations remain factual when the model envelope is malformed", () => {
@@ -103,6 +118,23 @@ test("config fingerprint covers the effective fixed room profile", () => {
   assert.notEqual(expected,fingerprint(agent,{...execution,env:{...execution.env,ANTHROPIC_BASE_URL:"https://different-provider.example"}}));
   assert.notEqual(expected,fingerprint(agent,{...execution,env:{...execution.env,CLAUDE_CONFIG_DIR:"/other-profile"}}));
   assert.equal(expected,fingerprint(agent,{...execution,env:{PATH:"/tools",CLAUDE_CONFIG_DIR:"/profile/default"}}));
+  assert.equal(expected,fingerprint(agent,{...execution,env:{...execution.env,PWD:"/attempt",OLDPWD:"/workspace",SHLVL:"4",_:"/bin/cli",CODEX_TOOL_CALL_ID:"host-trace-1"}}));
+  assert.notEqual(expected,fingerprint(agent,{...execution,env:{...execution.env,UNKNOWN_PROVIDER_FLAG:"changed"}}));
+});
+
+test("every invocation verifies observed model and plugin identity and rejects tool-event suffixes and denials", () => {
+  const parse=operation("parseRoomProviderResult"), base=output();
+  const scope={cwd:"/managed/attempt-1",goalId:"goal-1",expectedModel:"opus-actual",expectedPlugins:[]};
+  assert.equal(parse("claude-code-cli",base,scope).observations.model,"opus-actual");
+  assert.throws(()=>parse("claude-code-cli",base,{...scope,expectedModel:"other"}),/model/);
+  const records=base.stdout.split("\n").map((s:string)=>JSON.parse(s));
+  for (const event of [{type:"mcp_tool_use",name:"read"},{type:"permission_denial"},{type:"result",permission_denials:[{tool_name:"Bash"}]}]) {
+    assert.throws(()=>parse("claude-code-cli",output({stdout:[records[0],{...records[1],event},records[2]].map(r=>JSON.stringify(r)).join("\n")}),scope),/profile/);
+  }
+  const observed=operation("observeRoomProviderOutput")(JSON.stringify(records[0])+"\n{partial",scope.cwd);
+  assert.equal(observed.model,"opus-actual");
+  assert.deepEqual(observed.plugins,[]);
+  assert.equal(observed.parseComplete,false);
 });
 
 test("room config fingerprint changes for model or invocation settings without revealing environment values", () => {
