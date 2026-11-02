@@ -70,6 +70,45 @@ test("unrelated task edits and chat do not conflict while stale same-task revisi
   assert.equal(stale.receipt.status,"rejected");assert.equal(stale.receipt.entityRevision,first.revision+1);
 });
 
+test("interrupt atomically queues a user adjustment and stops only the exact turn",async t=>{
+  const c=await active(t),a=await task(c),b=await task(c,c.members[2].id),actor=await running(c,a.id),other=await running(c,b.id);
+  const command={type:"turn.interrupt",turnId:actor.turnId,expectedEpoch:actor.epoch,body:"先补充成本比较，再继续方案"};
+  const key=randomUUID(),result=await c.send(command,c.goal,user,key);
+  assert.equal(result.receipt.status,"accepted",result.receipt.reason);
+  const state=c.read(),message=state.messages.find((m:any)=>m.id===result.receipt.entityId);
+  assert.equal(message.body,command.body);assert.equal(message.to,actor.memberId);assert.equal(message.taskId,a.id);assert.equal(message.deliveryState,"queued");
+  assert.equal(state.turns.find((v:any)=>v.id===actor.turnId).state,"stopping");
+  assert.equal(state.turns.find((v:any)=>v.id===other.turnId).state,"running");
+  assert.equal(state.tasks[0].suspended,false);assert.equal(state.tasks[0].state,"running");
+  assert.equal((await c.send(command,c.goal,user,key)).replayed,true);assert.equal(c.read().messages.length,1);
+  const late=await c.send({type:"message.send",to:c.members[0].id,body:"旧结果"},c.goal,actor);assert.equal(late.receipt.status,"rejected");
+  await c.service.confirmTurnStopped(c.roomId,{turnId:actor.turnId,epoch:actor.epoch,outcome:"unknown",evidence:"进程已退出，但结果需核对"});
+  assert.equal(c.read().turns[0].state,"interrupted");assert.equal(c.read().tasks[0].state,"interrupted");
+  assert.equal(c.read().messages[0].deliveryState,"queued");
+});
+
+test("interrupt rejects stale epochs and member impersonation without storing adjustments",async t=>{
+  const c=await active(t),a=await task(c),actor=await running(c,a.id);
+  const command={type:"turn.interrupt",turnId:actor.turnId,expectedEpoch:actor.epoch+1,body:"旧页面操作"};
+  const stale=await c.send(command,c.goal);assert.equal(stale.receipt.status,"rejected");assert.equal(stale.receipt.failureCode,"stale_revision");
+  const impersonated=await c.send({...command,expectedEpoch:actor.epoch},c.goal,actor);assert.equal(impersonated.receipt.status,"rejected");
+  const wrongScope=await c.send({...command,expectedEpoch:actor.epoch});assert.equal(wrongScope.receipt.status,"rejected");
+  assert.equal(c.read().messages.length,0);assert.equal(c.read().turns[0].state,"running");
+});
+
+test("interrupting a direct reply waits for confirmed exit before answering its new instruction",async t=>{
+  const c=await setup(t),member=c.read().members[1],scheduler=new runtime.RoomScheduler(c.service);
+  await c.send({type:"message.send",to:member.id,body:"给一个长标题"});
+  const actor=await scheduler.claimNext(c.roomId);assert.ok(actor);
+  const result=await c.send({type:"turn.interrupt",turnId:actor.turnId,expectedEpoch:actor.epoch,body:"改为三个字"});assert.equal(result.receipt.status,"accepted");
+  assert.equal(await scheduler.claimNext(c.roomId),null);
+  await c.service.confirmTurnStopped(c.roomId,{turnId:actor.turnId,epoch:actor.epoch,outcome:"clean",evidence:"已确认尚未spawn"});
+  const next=await scheduler.claimNext(c.roomId);assert.ok(next);assert.notEqual(next.turnId,actor.turnId);
+  const turn=c.read().turns.find((v:any)=>v.id===next.turnId),snapshot=c.read().contextSnapshots.find((s:any)=>s.id===turn.contextSnapshotId);
+  assert.ok(c.store.readBlob(c.roomId,snapshot.bodyRef).toString().includes("改为三个字"));
+  assert.equal(c.read().goals.length,0);
+});
+
 test("running task reassignment preserves its owner until trusted stop confirmation",async(t)=>{
   const c=await active(t),item=await task(c),actor=await running(c,item.id);
   const request=await c.send({type:"task.assign",taskId:item.id,expectedRevision:item.revision,ownerId:c.members[2].id},c.goal);

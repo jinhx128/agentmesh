@@ -1,0 +1,81 @@
+import { roomBrowserStorage } from "./storage.js";
+import { Alert, Button, Group, Loader, Paper, Select, Stack, Tabs, Text, Title } from "@mantine/core";
+import { useCallback, useEffect, useState } from "react";
+import type { StudioApiClient } from "../../api/client.js";
+import { loadStudioAgents, type StudioAgentSummary } from "../../api/agents.js";
+import type { RoomListPayload } from "../../api/rooms.js";
+import { useRoomWorkspace } from "./hooks.js";
+import { OverviewBar } from "./OverviewBar.js";
+import { MemberPanel } from "./MemberPanel.js";
+import { Conversation } from "./Conversation.js";
+import { Composer } from "./Composer.js";
+import { TaskBoard } from "./TaskBoard.js";
+import { RoomActionDialog } from "./RoomDialogs.js";
+import { CreateRoomDialog } from "./CreateRoomDialog.js";
+import { roomStatusLabel } from "./model.js";
+
+// View preferences are optional; command acknowledgements use stricter durable
+// storage in model.ts so a lost response can never silently become a new send.
+function preference(key: string): string | null { try { return roomBrowserStorage.getItem(key); } catch { return null; } }
+function remember(key: string, value: string): void { try { roomBrowserStorage.setItem(key, value); } catch { /* Optional preference. */ } }
+const selectionKey = "agentmesh:room:selection";
+export function RoomPage({ client, active }: { client: StudioApiClient; active: boolean }) {
+  const [list, setList] = useState<RoomListPayload | null>(null), [agents, setAgents] = useState<StudioAgentSummary[]>([]);
+  const [selected, setSelected] = useState<string | null>(() => preference(selectionKey)), [creating, setCreating] = useState(false), [error, setError] = useState<string | null>(null);
+  const reload = useCallback(async () => {
+    try {
+      const next = await client.getJson<RoomListPayload>("/api/rooms"); setList(next); setError(null);
+      setSelected(current => current && next.rooms.some(r => `${r.workspaceId}:${r.roomId}` === current) ? current : next.rooms[0] ? `${next.rooms[0].workspaceId}:${next.rooms[0].roomId}` : null);
+    } catch (failure) { setError(failure instanceof Error ? failure.message : "协作群列表读取失败"); }
+  }, [client]);
+  useEffect(() => {
+    if (!active) return;
+    void reload(); void loadStudioAgents(client).then(result => setAgents(result.agents)).catch(failure => setError(String(failure)));
+    const timer = setInterval(() => void reload(), 10000); return () => clearInterval(timer);
+  }, [client, active, reload]);
+  useEffect(() => { if (selected) remember(selectionKey, selected); }, [selected]);
+  const room = list?.rooms.find(r => `${r.workspaceId}:${r.roomId}` === selected);
+  return <Stack gap="md" className="room-page" data-studio-section="rooms-workspace" hidden={!active}>
+    <Group justify="space-between" align="end"><Select className="room-picker" aria-label="协作群" placeholder="选择长期团队" searchable value={selected} allowDeselect={false} onChange={setSelected} data={list?.rooms.map(r => ({ value: `${r.workspaceId}:${r.roomId}`, label: `${r.title} · ${roomStatusLabel(r.state)}${r.unreadChanges ? ` · ${r.unreadChanges} 条变化` : ""}` })) ?? []} /><Group><Button variant="default" onClick={() => void reload()}>刷新</Button><Button onClick={() => setCreating(true)}>创建协作群</Button></Group></Group>
+    {error && <Alert color="red">{error}</Alert>}
+    {!!list?.diagnostics.length && <Alert color="orange">部分群读取失败：{list.diagnostics.map(d => d.error).join("；")}</Alert>}
+    {room ? <RoomWorkspace key={`${room.workspaceId}:${room.roomId}`} client={client} active={active} roomId={room.roomId} workspaceId={room.workspaceId} agents={agents} /> : <Paper withBorder radius="md" p="xl"><Stack><Title order={3}>让团队持续协作</Title><Text c="dimmed">建立团队，给主持、研究员和复核员分配职责。目标完成后，成员、过程和成果继续保留。</Text><Text size="sm">当前支持基于所供资料生成方案、研究和文档；运行工具、修改业务代码尚未开放。</Text></Stack></Paper>}
+    {creating && <CreateRoomDialog client={client} agents={agents} workspaces={list?.workspaces ?? []} onClose={() => setCreating(false)} onCreated={created => { setCreating(false); setSelected(`${created.workspace.id}:${created.roomId}`); void reload(); }} />}
+  </Stack>;
+}
+
+function RoomWorkspace({ client, roomId, workspaceId, active, agents }: { client: StudioApiClient; roomId: string; workspaceId: string; active: boolean; agents: StudioAgentSummary[] }) {
+  const c = useRoomWorkspace(client, roomId, workspaceId, active), { data, history } = c;
+  const prefix = `agentmesh:room:${workspaceId}:${roomId}:view:`, [mode, setMode] = useState<string | null>(null);
+  const [receiver, setReceiver] = useState<string | null>(() => preference(prefix + "receiver")), [goal, setGoal] = useState(() => preference(prefix + "goal") ?? "current"), [tab, setTab] = useState(() => preference(prefix + "tab") ?? "conversation");
+  useEffect(() => { remember(prefix + "goal", goal); remember(prefix + "tab", tab); if (receiver) remember(prefix + "receiver", receiver); }, [prefix, goal, tab, receiver]);
+  if (!data) return <Stack>{c.error && <Alert color="red">{c.error}</Alert>}<Group><Loader size="sm" /><Text>读取协作群…</Text></Group></Stack>;
+  const goalId = goal === "current" ? data.room.currentGoalId : goal === "chat" ? null : goal;
+  const action = (value: string) => {
+    if (value === "pause" || value === "resume") { if (data.room.currentGoalId) void c.send({ type: value === "pause" ? "goal.pause" : "goal.resume", goalId: data.room.currentGoalId }); }
+    else setMode(value);
+  };
+  const memberPanel = <MemberPanel data={data} onSelect={id => setMode(`member:${id}`)} onAdd={() => setMode("add-member")} onMention={id => { setReceiver(id); setGoal("current"); setTab("conversation"); }} />;
+  const taskPanel = <TaskBoard data={data} goalId={goalId} busy={c.busy} send={c.send} onEdit={id => setMode(`task:${id}`)} onCreate={() => setMode("add-task")} onReconcile={id => setMode(`reconcile:${id}`)} />;
+  return <>
+    <OverviewBar data={data} connection={c.connection} onAction={action} />
+    {c.error && <Alert color="red" title="操作或连接提示">{c.error}</Alert>}
+    {c.pending && !c.busy && <Alert color="orange" title="有一项提交结果尚未确认"><Text size="sm">{c.pending.command.type} · 原操作已保留，确认前无法提交不同操作。</Text><Button mt="xs" size="xs" loading={c.busy} onClick={() => void c.retry()}>重试确认原操作</Button></Alert>}
+    {c.unreadAtEntry > 0 && <Alert color="blue"><Group justify="space-between"><Text size="sm">离开后有 {c.unreadAtEntry} 条关键变化，已从历史补齐。</Text><Button variant="subtle" size="compact-xs" onClick={c.dismissUnread}>已查看</Button></Group></Alert>}
+    {data.runtime.error && <Alert color="orange">运行时：{data.runtime.error}</Alert>}
+    <Select aria-label="查看目标" value={goal} allowDeselect={false} onChange={value => setGoal(value ?? "current")} data={[{ value: "current", label: "当前目标" }, { value: "chat", label: "空闲聊天" }, ...data.goals.map(g => ({ value: g.id, label: `${g.title} · ${roomStatusLabel(g.state)}` }))]} />
+    <div className="room-layout">
+      <aside className="room-members-wide">{memberPanel}</aside>
+      <Paper withBorder p="md" radius="md" className="room-main">
+        <Tabs value={tab} onChange={value => setTab(value ?? "conversation")} keepMounted={false}>
+          <Tabs.List><Tabs.Tab value="conversation">会话</Tabs.Tab><Tabs.Tab value="tasks">任务</Tabs.Tab><Tabs.Tab value="members" className="room-members-tab">成员</Tabs.Tab></Tabs.List>
+          <Tabs.Panel value="conversation" pt="md"><Conversation key={goalId ?? "chat"} data={data} history={history} goalId={goalId} onOlder={() => void c.older()} /><Composer data={data} receiver={receiver} onReceiver={setReceiver} busy={c.busy} send={c.send} readOnly={goalId !== data.room.currentGoalId} /></Tabs.Panel>
+          <Tabs.Panel value="tasks" pt="md">{taskPanel}</Tabs.Panel>
+          <Tabs.Panel value="members" pt="md">{memberPanel}</Tabs.Panel>
+        </Tabs>
+      </Paper>
+      <aside className="room-tasks-wide">{taskPanel}</aside>
+    </div>
+    {mode && <RoomActionDialog key={mode} mode={mode} data={data} controller={c} agents={agents} onClose={() => setMode(null)} />}
+  </>;
+}

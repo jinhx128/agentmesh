@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 
 const root = process.cwd();
 const failures = [];
@@ -69,18 +70,20 @@ function assertNoMatch(filePath, content, pattern, message) {
 }
 
 function assertStudioFrontendPackageImports(filePath, content) {
-  const importPattern =
-    /(?:^|\n)\s*(import|export)\s+(type\s+)?[\s\S]*?\sfrom\s+["'](@agentmesh\/[^"']+)["']|import\s*\(\s*["'](@agentmesh\/[^"']+)["']\s*\)/g;
-  for (const match of content.matchAll(importPattern)) {
-    const specifier = match[3] ?? match[4];
-    const typeOnly = Boolean(match[2]) && match[4] === undefined;
-    if (typeOnly && (specifier === "@agentmesh/core" || specifier === "@agentmesh/sdk")) {
-      continue;
+  const source = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, true, filePath.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const inspect = (node) => {
+    let module, typeOnly = false;
+    if (ts.isImportDeclaration(node)) { module = node.moduleSpecifier; typeOnly = node.importClause?.isTypeOnly ?? false; }
+    else if (ts.isExportDeclaration(node)) { module = node.moduleSpecifier; typeOnly = node.isTypeOnly; }
+    else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) module = node.arguments[0];
+    else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) { module = node.argument.literal; typeOnly = true; }
+    if (module && ts.isStringLiteral(module) && module.text.startsWith("@agentmesh/")) {
+      const specifier = module.text;
+      if (!typeOnly || !["@agentmesh/core", "@agentmesh/sdk"].includes(specifier)) failures.push(`${filePath}: Studio frontend may only use App Server APIs plus type-only @agentmesh/core|sdk contracts: ${specifier}`);
     }
-    failures.push(
-      `${filePath}: Studio frontend may only use App Server APIs plus type-only @agentmesh/core|sdk contracts: ${specifier}`,
-    );
-  }
+    ts.forEachChild(node, inspect);
+  };
+  inspect(source);
 }
 
 function sourceFiles(dirs) {

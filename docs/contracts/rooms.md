@@ -1,6 +1,6 @@
 # 协作群合同 v1
 
-本合同由 `packages/core/src/rooms.ts` 导出，根 `plan.md` 为范围与进度事实源。Schema 校验数据形状和引用；它不是授权器。RoomService 在可信调用身份、目标代际、对象版本和当前授权下执行写入。P1–P3 已具备持久状态、资料、上下文、成果复核、受控调用、自动调度和显式恢复；P4 接入 HTTP/SSE，Studio 入口尚未完成，产品保持 `not_ready`。
+本合同由 `packages/core/src/rooms.ts` 导出，根 `plan.md` 为范围与进度事实源。Schema 校验数据形状和引用；它不是授权器。RoomService 在可信调用身份、目标代际、对象版本和当前授权下执行写入。P1–P3 已具备持久状态、资料、上下文、成果复核、受控调用、自动调度和显式恢复；P4 接入 HTTP/SSE；P5.1接入Studio全局视图与聊天/管理操作，上下文/成果/决策页面及自主交付验收仍待P5.2/P5.3，产品保持 `not_ready`。
 
 ## 身份、版本与不可变字段
 
@@ -128,3 +128,11 @@ goalId=null 的直接答复仍有 Turn/快照，只允许 actions=[]、done、�
 RoomScheduler 以业务对象/版本产生和合并待办，原子认领后才调用 provider；单成员最多一个 queued/活动回合，未核对中断仍阻止该成员工作。无目标只执行一次直接答复，完整协作需要明确目标。活动时长预算排除暂停/等待用户，达到时长硬停；调用额度包含未启动的预留，收尾额度仅主持用于汇总且禁止执行协作动作。空队列、成功退出或主持的完成提议均不能替代交付和任务验收。
 
 受管调用仅允许匹配当前 CLI/配置/模型且未过期的能力证据。每个 attempt 使用独立 cwd，凭据环境与注册工作区解析分离；实际 stdin 为冻结正文，最终回答与日志隔离。首版仅使用禁用工具的文本成员，由 runtime 读取授权资料和保存成果；原生工具、业务目录修改和软件执行仍属 P7。当前已实测 provider 为 P3.1 记录的 Claude profile，证据有效期 24 小时，过期需要重新探针，不据旧报告永久放行。
+
+## Studio 控制与调用证据（P5.1）
+
+turn.interrupt仅用户可执行，绑定turnId/expectedEpoch及目标代际；同事务保存调整消息并停止指定回合，不暂停其他任务。退出未知仍须turn.reconcile。turns/:id/evidence同时展示协议与同attempt权威动作回执，protocolComplete=false表示最终协议尚未完整归档，不等于无副作用。overview.activity仅取真实记录的启动/结束和配置/观察模型。message-status按消息sequence批量刷新投递状态，不用原发送事件推断后续回执。
+
+members/:id/capability的GET读取有效证据、POST以幂等键启动最多四次合成调用；cancel只控制本Studio拥有的活动操作。相同工作区/注册Agent跨实例去重，未确认进程组退出保持stop_unconfirmed并阻止再次启动。逐调用保存spawn前意图、进程身份和退出事实，重启不以Studio退出推断子进程退出。当前版本缺失进程身份的崩溃窗口保守保留占用，需人工核对，不提供一键强行释放。
+
+客户端持久pending命令必须原key原内容重试；草稿确认按版本清理，晚回执不删除新草稿。409 cursor reset清两类快照并废弃旧请求；旧历史不回退最新投递状态。浏览器存储失败时阻止无法可靠记录身份的新提交。

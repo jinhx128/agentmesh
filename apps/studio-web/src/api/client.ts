@@ -24,6 +24,7 @@ export class StudioApiError extends Error {
 }
 
 export interface StudioApiClient {
+  openEventStream?(path: string, signal: AbortSignal): Promise<Response>;
   getJson<T>(path: string): Promise<T>;
   postJson<T>(path: string, body: unknown): Promise<T>;
   putJson<T>(path: string, body: unknown): Promise<T>;
@@ -55,6 +56,15 @@ export function createStudioApiClient(options: StudioApiClientOptions = {}): Stu
   const fetchImpl = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
 
   return {
+    openEventStream: async (path, signal) => {
+      const url = buildApiUrl(path, baseUrl), redactedUrl = redactStudioApiUrl(url, token);
+      const headers = new Headers({ accept: "text/event-stream" });
+      if (token) headers.set("authorization", `Bearer ${token}`);
+      const response = await fetchImpl(url, { method: "GET", headers, credentials: "same-origin", signal });
+      if (!response.ok) throw await errorFromResponse(response, redactedUrl, token);
+      if (!response.headers.get("content-type")?.startsWith("text/event-stream")) throw new StudioApiError({ kind: "parse", message: "事件订阅响应无效", url: redactedUrl });
+      return response;
+    },
     getJson: <T>(path: string) =>
       requestJson<T>(path, { method: "GET" }, { baseUrl, token, fetchImpl }),
     postJson: <T>(path: string, body: unknown) =>

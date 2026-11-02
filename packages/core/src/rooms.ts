@@ -245,6 +245,7 @@ export const RoomUserCommandSchema = z.union([
   z.strictObject({ type: z.literal("view_cursor.update"), sequence: Revision }),
   z.strictObject({ type: z.literal("artifact.accept"), goalId: Id, deliveryId: Id, versionId: Id, expectedRevision: Revision }),
   z.strictObject({ type: z.literal("turn.reconcile"), turnId: Id, resolution: z.enum(["continue", "abandon"]), evidence: Text }),
+  z.strictObject({ type: z.literal("turn.interrupt"), turnId: Id, expectedEpoch: z.number().int().positive(), body: Text }),
   z.strictObject({ type: z.enum(["room.archive", "room.restore"]) }),
   z.strictObject({ type: z.literal("room.output.configure"), expectedOutputPath: Text, outputPath: Text }),
 ]);

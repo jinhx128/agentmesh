@@ -1,4 +1,6 @@
 const STUDIO_COPY = {
+    rooms: "协作群",
+    roomsSubtitle: "查看长期团队的职责、会话、任务和成果。",
     action: "操作",
     actionCompleted: "该运行已完成，无需继续操作。",
     actionExecutionDetails: "执行详情",

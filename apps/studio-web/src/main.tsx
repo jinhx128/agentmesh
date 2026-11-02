@@ -6,6 +6,7 @@ import "@mantine/notifications/styles.layer.css";
 import { App } from "./app/App";
 import { StudioThemeProvider } from "./app/StudioThemeProvider";
 import "./styles.css";
+import "./features/rooms/rooms.css";
 
 const rootElement = document.getElementById("root");
 

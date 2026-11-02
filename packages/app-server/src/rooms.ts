@@ -11,6 +11,8 @@ import { RoomCommandError } from "@agentmesh/runtime/src/rooms/tasks.js";
 import { projectRoomOverview } from "@agentmesh/runtime/src/rooms/projections.js";
 import { RoomContextService } from "@agentmesh/runtime/src/rooms/context.js";
 import { RoomArtifactService } from "@agentmesh/runtime/src/rooms/artifacts.js";
+import { readRoomTurnEvidence } from "@agentmesh/runtime/src/rooms/evidence.js";
+import { RoomCapabilityProbeManager } from "@agentmesh/runtime/src/invocations/room-probe-operations.js";
 import { RoomSupervisor, type RoomSupervisorOptions } from "@agentmesh/runtime/src/rooms/supervisor.js";
 import { roomDirectory } from "@agentmesh/runtime/src/rooms/transactions.js";
 import { loadConfig } from "@agentmesh/runtime/src/config.js";
@@ -44,6 +46,7 @@ export class StudioRooms {
   private timer: ReturnType<typeof setInterval> | null = null;
   private refreshing: Promise<void> | null = null;
   private closed = false;
+  private probes = new RoomCapabilityProbeManager();
   constructor(readonly cwd: string, readonly options: StudioRoomOptions = {}) {}
   private workspaces(url?: URL): Workspace[] {
     const current = currentWorkspaceRegistryEntry(this.cwd), id = url?.searchParams.get("workspace_id"), scope = url?.searchParams.get("scope") ?? "all";
@@ -112,6 +115,7 @@ export class StudioRooms {
     for (const close of this.streams) close();
     await this.refreshing;
     await Promise.allSettled([...this.sessions.values()].map(async pending => (await pending).supervisor.close()));
+    await this.probes.close();
   }
   private runtime(session: Session) {
     return { status: !this.enabled(session.service.store.workspace) ? "disabled" : session.error ? "error" : this.options.autoStart === false ? "offline" : session.owned ? "online" : "external_owner", error: session.error ?? session.supervisor.lastError };
@@ -166,11 +170,35 @@ export class StudioRooms {
     }
     const roomId = parts[2], workspace = this.locate(roomId, url), session = await this.session(workspace, roomId);
     const { service } = session, store = service.store, resource = parts.slice(3).join("/");
+    if (parts[3] === "members" && parts[5] === "capability" && parts.length === 6) {
+      const member = store.readCollection(roomId, store.readIndex(roomId), "members").find(m => m.id === parts[4]);
+      if (!member) throw new RoomHttpError(404, "member_missing", "成员不属于此群");
+      if (method === "GET") {
+        json(response, 200, this.probes.inspect(workspace.path, member.agentId, this.options.configPath)); return;
+      }
+      requireMethod(method, "POST");
+      const input = z.strictObject({ idempotencyKey: Id }).parse(await body(request));
+      if (!member.enabled || !this.enabled(workspace.path)) throw new RoomHttpError(422, "probe_disabled", "请先启用成员及协作群功能");
+      json(response, 202, await this.probes.start({ workspace: workspace.path, agentId: member.agentId, configPath: this.options.configPath, idempotencyKey: input.idempotencyKey })); return;
+    }
+    if (parts[3] === "members" && parts[5] === "capability" && parts[6] === "cancel" && parts.length === 7) {
+      requireMethod(method, "POST");
+      const input = z.strictObject({ operationId: Id }).parse(await body(request));
+      const member = store.readCollection(roomId, store.readIndex(roomId), "members").find(m => m.id === parts[4]);
+      if (!member) throw new RoomHttpError(404, "member_missing", "成员不属于此群");
+      await this.probes.cancel(workspace.path, member.agentId, input.operationId);
+      json(response, 200, { cancelled: true }); return;
+    }
     if (resource === "overview") {
       requireMethod(method, "GET"); const index = store.readIndex(roomId), state = { schemaVersion: 1, room: index.room } as RoomState;
       for (const collection of ["members", "goals", "tasks", "turns", "outbox", "decisions", "recordedDecisions", "actionRequests", "controlRequests", "grants", "materialRequests", "artifactVersions"] as const) Object.assign(state, { [collection]: store.readCollection(roomId, index, collection) });
+      const latestTurns = new Map(state.turns.map(turn => [turn.memberId, turn.id]));
       json(response, 200, { schemaVersion: 1, roomId, revision: state.room.revision, cursor: state.room.sequence, overview: projectRoomOverview(state), room: state.room, workspace,
-        goals: state.goals, tasks: state.tasks, decisions: state.decisions, recordedDecisions: state.recordedDecisions, actionRequests: state.actionRequests, controlRequests: state.controlRequests, grants: state.grants, materialRequests: state.materialRequests, artifacts: state.artifactVersions, turns: state.turns, runtime: this.runtime(session) }); return;
+        members: state.members, goals: state.goals, tasks: state.tasks, decisions: state.decisions, recordedDecisions: state.recordedDecisions, actionRequests: state.actionRequests, controlRequests: state.controlRequests, grants: state.grants, materialRequests: state.materialRequests, artifacts: state.artifactVersions, turns: state.turns,
+        activity: state.turns.filter(t => ["starting", "running", "stopping"].includes(t.state) || latestTurns.get(t.memberId) === t.id).map(t => {
+          const { turnId, memberId, startedAt, endedAt, configuredModel, actualModel } = readRoomTurnEvidence(store, roomId, t, false);
+          return { turnId, memberId, startedAt, endedAt, configuredModel, actualModel };
+        }), runtime: this.runtime(session) }); return;
     }
     if (resource === "history" || resource === "events") {
       requireMethod(method, "GET");
@@ -182,6 +210,14 @@ export class StudioRooms {
         this.streams.add(close);
       }
       return;
+    }
+    if (resource === "message-status") {
+      requireMethod(method, "POST");
+      const { sequences } = z.strictObject({ sequences: z.array(z.number().int().nonnegative()).max(500) }).parse(await body(request));
+      const index = store.readIndex(roomId);
+      const messages = [...new Set(sequences)].flatMap(sequence => store.readMessageRange(roomId, index, sequence - 1, sequence))
+        .map(({ id, sequence, deliveryState }) => ({ id, sequence, deliveryState }));
+      json(response, 200, { revision: index.room.revision, messages }); return;
     }
     if (resource === "commands" || (resource === "view-cursor" && method === "PUT")) {
       requireMethod(method, resource === "commands" ? "POST" : "PUT");
@@ -199,6 +235,11 @@ export class StudioRooms {
       requireMethod(method, "POST"); json(response, 200, new RoomContextService(store).preview(roomId, Preview.parse(await body(request)))); return;
     }
     requireMethod(method, "GET");
+    if (parts[3] === "turns" && parts[5] === "evidence" && parts.length === 6) {
+      const turn = store.read(roomId).turns.find(t => t.id === parts[4]);
+      if (!turn) throw new RoomHttpError(404, "turn_missing", "回合不属于此群");
+      json(response, 200, readRoomTurnEvidence(store, roomId, turn)); return;
+    }
     if (resource === "context") {
       const state = store.read(roomId);
       json(response, 200, { schemaVersion: 1, roomId, revision: state.room.revision, entries: state.contextEntries, materials: state.materialVersions, decisions: state.recordedDecisions }); return;

@@ -14,6 +14,7 @@ import {
 } from "@mantine/core";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import { useStudioCopy, type StudioCopyKey } from "./copy.js";
+import { RoomPage } from "../features/rooms/RoomPage.js";
 import {
   requireStudioMutationSuccess,
   showStudioError,
@@ -178,7 +179,7 @@ type BootstrapViewState =
   | { status: "ready"; bootstrap: StudioBootstrapPayload }
   | { status: "error"; error: StudioApiError };
 
-type WorkspaceView = "runs" | "calls" | "settings" | "definitions";
+type WorkspaceView = "runs" | "calls" | "settings" | "definitions" | "rooms";
 export type RunDetailTab = "details" | "actions" | "events";
 
 const RUN_DETAIL_TABS: Array<{
@@ -1113,6 +1114,7 @@ export function App(): ReactElement {
               </Group>
             </Group>
           </Paper>
+          <Button style={{ flexShrink: 0 }} variant={workspaceView === "rooms" ? "light" : "default"} aria-pressed={workspaceView === "rooms"} onClick={() => setWorkspaceView("rooms")}>{t("rooms")}</Button>
           <Box className="studio-navigator-list">
             <ActivityNavigator
               runsState={runsState}
@@ -1157,6 +1159,7 @@ export function App(): ReactElement {
           </Paper>
 
           <Box className={workspaceScrollClassName(workspaceView)}>
+            {apiClient && <RoomPage client={apiClient} active={workspaceView === "rooms"} />}
             <Stack data-studio-section="run-workspace" hidden={workspaceView !== "runs"} gap="md">
               <Box className="run-workspace-layout">
                 <Box className="run-workspace-main">
@@ -1413,6 +1416,7 @@ function workspaceLabel(workspace: WorkspaceView, t: (key: StudioCopyKey) => str
     calls: t("calls"),
     settings: t("settings"),
     definitions: t("definitions"),
+    rooms: t("rooms"),
   }[workspace];
 }
 
@@ -1422,6 +1426,7 @@ function workspaceSubtitle(workspace: WorkspaceView, t: (key: StudioCopyKey) => 
     calls: t("callsSubtitle"),
     settings: t("settingsSubtitle"),
     definitions: t("definitionsSubtitle"),
+    rooms: t("roomsSubtitle"),
   }[workspace];
 }
 

@@ -10,6 +10,7 @@ import { loadConfig, parseAgentmeshToml } from "../packages/runtime/src/config.j
 import type { StudioRoomOptions } from "../packages/app-server/src/rooms.js";
 import { RoomService } from "../packages/runtime/src/rooms/service.js";
 import { RoomStore } from "../packages/runtime/src/rooms/store.js";
+import { RoomScheduler } from "../packages/runtime/src/rooms/scheduler.js";
 
 async function setup(t: any, options: { rooms?: StudioRoomOptions; config?: string } = {}) {
   const workspace = mkdtempSync(path.join(tmpdir(), "room-api-"));
@@ -43,6 +44,8 @@ test("room HTTP routes require existing auth and expose one-revision overview wi
   assert.equal(result.body.overview.revision, result.body.revision);
   assert.equal(result.body.overview.cursor, result.body.cursor);
   assert.equal(result.body.overview.members.length, 2);
+  assert.deepEqual(result.body.members, c.state.members);
+  assert.deepEqual(result.body.activity, []);
   assert.equal(result.body.runtime.status, "offline");
   const list = await c.request("/api/rooms?scope=current");
   assert.equal(list.status, 200); assert.equal(list.body.rooms[0].roomId, c.state.room.id);
@@ -207,4 +210,24 @@ test("HTTP overview replays P1 ownership and attention counts at one committed r
   assert.equal(body.overview.attention.decisions, fixture.overview.attention.decisions);
   assert.equal(body.overview.attention.blockedTasks, fixture.overview.attention.blockedTasks);
   assert.equal(body.overview.currentGoalId, fixture.overview.currentGoalId);
+});
+
+test("message status refresh and turn interruption remain scoped, revisioned and retry-safe over HTTP", async t => {
+  const c = await setup(t), to = c.state.members[0].id;
+  const sent = await c.command({ type: "message.send", to, body: "A" });
+  const actor = await new RoomScheduler(c.service).claimNext(c.state.room.id); assert.ok(actor);
+  const message = c.store.read(c.state.room.id).messages.find(m => m.id === sent.body.receipt.entityId)!;
+  const status = await c.request(c.root + "/message-status", { sequences: [message.sequence] });
+  assert.equal(status.status, 200); assert.equal(status.body.messages[0].deliveryState, "claimed");
+  const interrupt = { type: "turn.interrupt", turnId: actor.turnId, expectedEpoch: actor.epoch, body: "调整" }, key = randomUUID();
+  assert.equal((await c.command({ ...interrupt, expectedEpoch: actor.epoch + 1 })).status, 409);
+  assert.equal((await c.command(interrupt, key)).status, 200); assert.equal((await c.command(interrupt, key)).body.replayed, true);
+  const after = c.store.read(c.state.room.id);
+  assert.equal(after.turns[0].state, "stopping"); assert.equal(after.messages.filter(m => m.body === "调整").length, 1);
+  const evidence = await c.request(c.root + `/turns/${actor.turnId}/evidence`);
+  assert.equal(evidence.status, 200); assert.equal(evidence.body.startedAt, null); assert.equal(evidence.body.actualModel, null);
+  await c.store.transact(c.state.room.id, { idempotencyKey: "action.partial", attemptId: actor.attemptId, commandHash: "e".repeat(64) }, () => ({ events: [], receipt: { status: "accepted", entityId: message.id, entityRevision: null, reason: "已提交但协议归档尚未保存" } }));
+  const partial = await c.request(c.root + `/turns/${actor.turnId}/evidence`);
+  assert.equal(partial.body.protocolComplete, false); assert.equal(partial.body.actions.length, 1); assert.equal(partial.body.actions[0].receipt.actionId, "action.partial");
+  assert.equal((await c.request(c.root + "/message-status", { sequences: Array.from({ length: 501 }, (_, i) => i) })).status, 400);
 });

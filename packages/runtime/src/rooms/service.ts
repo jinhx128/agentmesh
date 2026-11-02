@@ -259,6 +259,19 @@ export class RoomService {
         state.messages.push({ id, sequence: nextSequence(), goalId: goal?.id ?? null, goalGeneration: goal?.generation ?? null, taskId: command.taskId ?? null, authorId: actorId, to: command.to, body: command.body, kind: command.inReplyTo ? "reply" : "message", inReplyTo: command.inReplyTo ?? null, turnId: turn?.id ?? null, contextSnapshotId: turn?.contextSnapshotId ?? null, deliveryState: "queued" });
         emit("message.sent", id, "消息已排队", goal?.id ?? null); return id;
       }
+      case "turn.interrupt": {
+        userOnly();
+        const turn = state.turns.find(t => t.id === command.turnId && t.goalId === (goal?.id ?? null));
+        if (!turn) throw new RoomCommandError("回合不属于本次目标");
+        if (turn.epoch !== command.expectedEpoch) throw new RoomCommandError("回合代际已变化，请刷新后重试", turn.id, turn.epoch, "rejected", "stale_revision");
+        if (!["starting", "running"].includes(turn.state)) throw new RoomCommandError("回合已经结束或正在停止");
+        // Persist the adjustment and stop intent together. Until confirmed
+        // exit, the existing turn continues to own its member/task slot.
+        const messageId = this.execute(state, { type: "message.send", to: turn.memberId, ...(turn.taskId ? { taskId: turn.taskId } : {}), body: command.body }, actor, goal, emit, nextSequence);
+        turn.state = "stopping";
+        emit("turn.changed", turn.id, "用户已保存调整指令，等待当前回合停止", turn.goalId);
+        return messageId;
+      }
       case "material.request": {
         const request = queueRoomMaterialRequest(state, command, actor.kind === "user" ? state.room.coordinatorId! : actor.memberId, goal!.id);
         emit("material.changed", request.id, request.error ?? "资料请求已排队", goal!.id); return request.id;

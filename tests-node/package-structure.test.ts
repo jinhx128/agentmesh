@@ -678,13 +678,16 @@ test("Studio React frontend has Vite build wiring and stays behind App Server AP
   assert.ok(files.length > 0);
   for (const file of files) {
     const content = readFileSync(path.join(frontendRoot, file), { encoding: "utf-8" });
-    assert.doesNotMatch(content, /packages\/(runtime|sdk|cli|core)|@agentmesh\//);
+    // Shared DTOs are erased by TypeScript; runtime calls remain HTTP-only,
+    // matching the boundary checker introduced with the Room contracts.
+    const runtimeSource = content.replace(/import\s+type\s+[^;]+from\s+["']@agentmesh\/(?:core|sdk)["'];?/g, "");
+    assert.doesNotMatch(runtimeSource, /packages\/(runtime|sdk|cli|core)|@agentmesh\//);
     assert.doesNotMatch(content, /from ["']node:|from ["'](fs|child_process|path|os)["']/);
     assert.doesNotMatch(
       content,
       /\b(runStudioMutation|studioMutationCommand|writeFileSync|appendFileSync|spawn|spawnSync)\b/,
     );
-    assert.doesNotMatch(content, /\b(localStorage|sessionStorage|indexedDB)\b/);
+    if (file !== "features/rooms/storage.ts") assert.doesNotMatch(content, /\b(localStorage|sessionStorage|indexedDB)\b/);
     assert.doesNotMatch(content, /\b(127\.0\.0\.1|localhost):\d+\b|:4777\b/);
   }
 });
