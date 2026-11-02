@@ -6,6 +6,7 @@ import { redactRoomContext } from "../rooms/context.js";
 import { RoomCommandError } from "../rooms/tasks.js";
 import type { RoomEventDraft } from "../rooms/store.js";
 import { roomWaitTargetIsValid } from "../rooms/wakeups.js";
+import { decodeRoomReferences, RoomReferenceError } from "../rooms/references.js";
 
 export type RoomTurnActor = Extract<RoomActor, {kind:"member"}>;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -74,8 +75,9 @@ export async function applyRoomTurnResult(service: RoomService, roomId: string, 
     // A no-goal reply still validates the entire schema. Retain its text while
     // explicitly declining collaboration; it cannot create an invisible goal.
     const scope={goalId:bound.turn.goalId??"schema-only"};
-    parseRoomTurnResult(finalText,scope);
-    envelope=parseRoomTurnResult(safeOutput(finalText),scope);
+    const decoded = decodeRoomReferences(finalText, bound.snapshot.referenceEncoding);
+    parseRoomTurnResult(decoded,scope);
+    envelope=parseRoomTurnResult(safeOutput(decoded),scope);
     if(bound.turn.goalId===null) {
       const needsGoal=envelope.actions.length||envelope.disposition!=="done"||envelope.waitingOn.length||envelope.nextStep!==null;
       envelope={...envelope,message:envelope.message+(needsGoal?"\n\n这些协作操作需要先创建明确目标，本次仅保留答复。":""),actions:[],disposition:"done",waitingOn:[],nextStep:null};
@@ -84,7 +86,7 @@ export async function applyRoomTurnResult(service: RoomService, roomId: string, 
       envelope={...envelope,message:envelope.message+"\n\n预算已进入收尾阶段，本轮仅汇总已有结果，不执行新动作。",actions:[],disposition:"done",waitingOn:[],nextStep:null};
     }
   }
-  catch { category="invalid_envelope"; }
+  catch (error) { category=error instanceof RoomReferenceError ? "rejected" : "invalid_envelope"; }
   const invalidWait=envelope?.waitingOn.some(wait=>!roomWaitTargetIsValid(initial,wait,bound.turn));
   if(invalidWait) {category="rejected";envelope=null;}
   const bodyRef=service.store.putBlob(roomId,safeOutput(finalText));

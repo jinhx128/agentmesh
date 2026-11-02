@@ -203,7 +203,8 @@ test("continuation includes committed action receipts even without a final proto
   const resumed=c.read().turns[1],actor=await new runtime.RoomScheduler(c.service).promoteQueued(c.roomId,resumed.id,resumed.epoch);assert.ok(actor);
   const state=c.read(),snapshot=state.contextSnapshots.find(s=>s.id===state.turns[1].contextSnapshotId)!;
   const body=c.store.readBlob(c.roomId,snapshot.bodyRef).toString("utf8");
-  assert.ok(body.includes(actionId));assert.ok(body.includes(applied.receipt.entityId!));assert.match(body,/确认只创建了一个后续任务/);
+  const createdRef=snapshot.referenceEncoding?.entities.find(e=>e.kind==="task"&&e.id===applied.receipt.entityId)?.ref;
+  assert.ok(createdRef);assert.ok(body.includes(actionId));assert.ok(body.includes(createdRef));assert.match(body,/确认只创建了一个后续任务/);
 });
 
 test("a no-goal interrupted direct reply can be explicitly continued once",async t=>{
@@ -296,7 +297,8 @@ test("two consecutive recoveries preserve earlier committed actions and user rec
   }
   const state=c.read(),snapshot=state.contextSnapshots.find(s=>s.id===state.turns.at(-1)!.contextSnapshotId)!;
   const body=c.store.readBlob(c.roomId,snapshot.bodyRef).toString("utf8");
-  assert.ok(body.includes(actionId));assert.ok(body.includes(applied.receipt.entityId!));assert.match(body,/首次核对：任务确已提交/);assert.match(body,/再次核对：本次尚未执行新动作/);
+  const createdRef=snapshot.referenceEncoding?.entities.find(e=>e.kind==="task"&&e.id===applied.receipt.entityId)?.ref;
+  assert.ok(createdRef);assert.ok(body.includes(actionId));assert.ok(body.includes(createdRef));assert.match(body,/首次核对：任务确已提交/);assert.match(body,/再次核对：本次尚未执行新动作/);
 });
 
 test("explicit continuation of an interrupted repair cannot reset the one-repair limit",async t=>{

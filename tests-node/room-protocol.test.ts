@@ -232,7 +232,8 @@ test("protocol commit failures before or after persistence freeze side effects f
     const next=c.read().turns.at(-1)!;
     assert.ok(await new runtime.RoomScheduler(c.service).promoteQueued(c.roomId,next.id,next.epoch));
     const current=c.read(),snapshot=current.contextSnapshots.find(s=>s.id===current.turns.at(-1)!.contextSnapshotId)!;
-    assert.ok(c.store.readBlob(c.roomId,snapshot.bodyRef).toString().includes(created.id));
+    const createdRef=snapshot.referenceEncoding?.entities.find(e=>e.kind==="task"&&e.id===created.id)?.ref;
+    assert.ok(createdRef); assert.ok(c.store.readBlob(c.roomId,snapshot.bodyRef).toString().includes(createdRef));
     assert.equal(current.tasks.filter(v=>v.title==="已提交的子任务").length,1);
   }
 });

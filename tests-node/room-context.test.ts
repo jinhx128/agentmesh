@@ -7,6 +7,29 @@ import test from "node:test";
 import * as runtime from "../packages/runtime/src/index.js";
 import { roomTaskIsRunnable } from "../packages/core/src/rooms.js";
 
+test("provider input exposes exact copyable citations and trusted turn semantics", async t => {
+  const c = await setup(t), entry = await c.add("可直接引用的原始资料");
+  const prepared = c.context.prepare(c.roomId, c.input());
+  const claimed = await c.service.claimTask(c.roomId, { taskId: c.input().taskId, memberId: c.members[1].id, expectedRevision: c.read().tasks[0].revision, attemptId: randomUUID(), snapshot: prepared.snapshot });
+  const context = c.context.readTurnContext(c.roomId, claimed.receipt.entityId);
+  const blocks = context.body.trim().split("\n").map((line: string) => JSON.parse(line));
+  const material = blocks.find((b: any) => b.data.body === "可直接引用的原始资料");
+  const encoding = context.snapshot.referenceEncoding;
+  const materialSource = encoding.sources.find((s: any) => s.source.kind === "context_entry" && s.source.entryId === entry.id);
+  assert.deepEqual(materialSource.source, { kind: "context_entry", entryId: entry.id, versionId: entry.versionId });
+  assert.deepEqual(material.sourceRefs, [materialSource.ref], "providers cite complete captured sources through snapshot-bound aliases");
+  const protocol = blocks.find((b: any) => b.ref === "room-protocol").data;
+  assert.equal(protocol.turn.purpose, "execute");
+  assert.equal(protocol.turn.taskId, encoding.entities.find((e: any) => e.kind === "task" && e.id === c.input().taskId).ref);
+  assert.equal(protocol.turn.reviewTargetId, null);
+  assert.match(protocol.workflow.execution, /task.update/);
+  assert.match(protocol.workflow.execution, /disposition/);
+  assert.match(protocol.workflow.assignment, /reviewerId/);
+  assert.match(protocol.workflow.reply, /message.send/);
+  assert.match(protocol.workflow.sources, /sourceRefs/);
+  assert.ok(protocol.schema.$defs.CapturedSource.enum.includes(materialSource.ref));
+});
+
 async function setup(t: any, options: any = {}) {
   const workspace = mkdtempSync(path.join(os.tmpdir(), "room-context-"));
   t.after(() => rmSync(workspace, { recursive: true, force: true }));
@@ -66,6 +89,10 @@ test("optional content omissions explain budgets and removal without reading oth
   assert.ok(view.snapshot.omitted.some((o: any) => o.ref.includes(big.id) && o.reason === "budget"));
   assert.ok(view.snapshot.omitted.some((o: any) => o.ref.includes(removed.id) && o.reason === "removed"));
   assert.ok(!view.body.includes("不再注入的资料")); assert.ok(Buffer.byteLength(view.body) <= maxBytes);
+  const permitted = JSON.parse(view.body.split("\n")[0]).data.schema.$defs.CapturedSource.enum ?? [];
+  assert.ok(view.snapshot.referenceEncoding);
+  assert.deepEqual(permitted, view.snapshot.referenceEncoding.sources.map((s: any) => s.ref));
+  assert.ok(!view.snapshot.referenceEncoding.sources.some((s: any) => s.source.entryId === big.id || s.source.entryId === removed.id), "the output schema must not offer sources omitted by budget or removal");
 });
 
 test("actual turn context stays frozen while preview shows revised sources", async t => {
@@ -297,6 +324,11 @@ test("dependency acceptance captures private source versions without injecting p
   const taskId = proposal.receipt.entityId!, input = { memberId: c.members[2].id, goalId, taskId, triggerMessageIds: [] };
   const next = c.context.prepare(c.roomId, input);
   assert.ok(!next.body.includes("private upstream input v1"));
+  const copyable = next.body.trim().split("\n").flatMap((line: string) => JSON.parse(line).sourceRefs ?? []).map((ref: string) => next.snapshot.referenceEncoding.sources.find((s: any) => s.ref === ref)!.source);
+  assert.ok(copyable.some((ref: any) => ref.kind === "artifact" && ref.artifactVersionId === "up-v1"));
+  assert.ok(!copyable.some((ref: any) => ref.kind === "material" && ref.versionId === "private-v1"), "unread upstream provenance must not be advertised as a directly citable source");
+  const schema = JSON.parse(next.body.split("\n")[0]).data.schema;
+  assert.ok(!next.snapshot.referenceEncoding.sources.some((s: any) => schema.$defs.CapturedSource.enum.includes(s.ref) && s.source.kind === "material" && s.source.versionId === "private-v1"));
   const downstream = await c.service.claimTask(c.roomId, { taskId, memberId: input.memberId, expectedRevision: c.read().tasks.find(t => t.id === taskId)!.revision, attemptId: randomUUID(), snapshot: next.snapshot });
   await seed(state => state.artifactVersions.push({ id: "down-v1", artifactId: "down-doc", goalId, taskId, authorId: input.memberId, turnId: downstream.receipt.entityId, contextSnapshotId: next.snapshot.id, baseVersion: null, branch: false, title: "Downstream", format: "md", bodyRef: resultRef, contentHash: resultRef, sourceRefs: [], stale: false }));
   const v2 = c.store.putBlob(c.roomId, "private upstream input v2");

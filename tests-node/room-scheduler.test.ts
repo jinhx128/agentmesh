@@ -67,12 +67,13 @@ test("direct chat has one answer, no hidden goal, and retains text when actions 
   assert.equal(await scheduler.claimNext(c.roomId),null);
 });
 
-test("directed help releases the owner and a matching reply resumes only that task",async t=>{
+test("directed help without an explicit task inherits its turn scope and resumes only that task",async t=>{
   const c=await setup(t),scheduler=c.scheduler(),host=c.members[0].id,writer=c.members[1].id,reviewer=c.members[2].id;
   const first=await scheduler.claimNext(c.roomId);assert.ok(first);assert.equal(first.memberId,host);
   await c.finish(first,envelope([{id:"draft",action:{type:"task.propose",title:"研究报告",ownerId:writer,criteria:["清晰"],dependsOn:[]}}]));
   const taskId=c.read().tasks[0].id,author=await scheduler.claimNext(c.roomId);assert.ok(author);assert.equal(author.memberId,writer);
-  await c.finish(author,envelope([{id:"ask",action:{type:"message.send",to:reviewer,taskId,body:"有哪些遗漏？"}}],{disposition:"wait",nextStep:"等复核建议",waitingOn:[{kind:"member",id:reviewer}]}));
+  await c.finish(author,envelope([{id:"ask",action:{type:"message.send",to:reviewer,body:"有哪些遗漏？"}}],{disposition:"wait",nextStep:"等复核建议",waitingOn:[{kind:"member",id:reviewer}]}));
+  assert.equal(c.read().messages.find(m=>m.body==="有哪些遗漏？")!.taskId,taskId);
   assert.equal(c.read().tasks[0].state,"waiting_reply");
   assert.ok(!c.read().turns.some(t=>["starting","running","stopping"].includes(t.state)));
   const consult=await scheduler.claimNext(c.roomId);assert.ok(consult);assert.equal(consult.memberId,reviewer);

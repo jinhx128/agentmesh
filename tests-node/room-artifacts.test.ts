@@ -287,7 +287,8 @@ test("stale head stays identifiable and code block detection cannot be explicitl
   await c.send({ type: "context.revise", entryId: entry.id, expectedRevision: 0, body: "new source", sourceRefs: [] });
   const view = c.context.preview(c.roomId, { memberId: c.members[1].id, goalId: c.read().room.currentGoalId, taskId: c.taskId, triggerMessageIds: [] });
   assert.ok(!view.snapshot.inputRefs.some((r: any) => r.ref === `artifact:${v1.receipt.entityId}`));
-  assert.ok(view.body.includes(v2.receipt.entityId)); assert.ok(view.body.includes("当前成果依据已变化"));
+  const versionRef = view.snapshot.referenceEncoding?.entities.find((e: any) => e.kind === "artifact_version" && e.id === v2.receipt.entityId)?.ref;
+  assert.ok(versionRef); assert.ok(view.body.includes(versionRef)); assert.ok(view.body.includes("当前成果依据已变化"));
 });
 
 test("user can expand context budget to review a large artifact without changing its version", async t => {

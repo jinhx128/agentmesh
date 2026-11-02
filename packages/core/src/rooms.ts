@@ -108,10 +108,21 @@ export const RoomContextEntrySchema = z.strictObject({
   body: Text, sourceRefs: Sources, state: z.enum(["proposed", "accepted", "rejected", "superseded", "removed"]),
   verification: z.enum(["unverified", "reviewed"]), hardConstraint: z.boolean(), authorId: Id, supersedes: NullableId,
 });
+export const RoomReferenceEncodingSchema = z.strictObject({
+  version: z.literal(1),
+  entities: z.array(z.strictObject({
+    ref: Id, kind: z.enum(["member", "task", "message", "artifact", "artifact_version", "decision", "decision_request", "grant", "action_request", "material_request"]), id: Id,
+  })),
+  sources: z.array(z.strictObject({ ref: Id, source: RoomSourceRefSchema })),
+}).superRefine((encoding, ctx) => {
+  const refs = [...encoding.entities, ...encoding.sources].map(item => item.ref);
+  if (new Set(refs).size !== refs.length) ctx.addIssue({ code: "custom", message: "duplicate model reference" });
+});
 export const RoomContextSnapshotSchema = z.strictObject({
   id: Id, memberId: Id, goalId: NullableId, taskId: NullableId,
   memberRevision: Revision, goalRevision: Revision.nullable(), taskRevision: Revision.nullable(), policyVersion: Revision,
   bodyRef: Hash, sourceRefs: Sources,
+  referenceEncoding: RoomReferenceEncodingSchema.optional(),
   reviewTargetId: NullableId.optional(), criteriaVersion: Revision.nullable().optional(),
   sourceFingerprints: z.array(z.strictObject({ key: Text, fingerprint: Hash })).default([]),
   goalGeneration: Revision.nullable().default(null), triggerMessageIds: Ids.default([]), inputFingerprint: Hash.nullable().default(null), policyHash: Hash.nullable().default(null), createdAt: z.iso.datetime().nullable().default(null),

@@ -98,7 +98,7 @@ export class RoomService {
     const view = new RoomContextService(this.store, this.contextOptions).assemble(state, {
       memberId: input.memberId, goalId: input.goalId, taskId: input.taskId,
       triggerMessageIds: input.triggerMessageIds, reviewTargetId: input.reviewTargetId ?? null,
-    });
+    }, "committed");
     const snapshot = { ...view.snapshot, id };
     this.store.putBlob(state.room.id, view.body);
     state.contextSnapshots.push(snapshot);
@@ -256,7 +256,7 @@ export class RoomService {
         if (command.inReplyTo && !state.messages.some((m) => m.id === command.inReplyTo && m.goalId === (goal?.id ?? null))) throw new RoomCommandError("回复消息不存在或跨目标");
         const turn = actor.kind === "member" ? state.turns.find((t) => t.id === actor.turnId)! : null;
         const id = randomUUID();
-        state.messages.push({ id, sequence: nextSequence(), goalId: goal?.id ?? null, goalGeneration: goal?.generation ?? null, taskId: command.taskId ?? null, authorId: actorId, to: command.to, body: command.body, kind: command.inReplyTo ? "reply" : "message", inReplyTo: command.inReplyTo ?? null, turnId: turn?.id ?? null, contextSnapshotId: turn?.contextSnapshotId ?? null, deliveryState: "queued" });
+        state.messages.push({ id, sequence: nextSequence(), goalId: goal?.id ?? null, goalGeneration: goal?.generation ?? null, taskId: command.taskId ?? turn?.taskId ?? null, authorId: actorId, to: command.to, body: command.body, kind: command.inReplyTo ? "reply" : "message", inReplyTo: command.inReplyTo ?? null, turnId: turn?.id ?? null, contextSnapshotId: turn?.contextSnapshotId ?? null, deliveryState: "queued" });
         emit("message.sent", id, "消息已排队", goal?.id ?? null); return id;
       }
       case "turn.interrupt": {
