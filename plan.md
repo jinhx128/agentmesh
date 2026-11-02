@@ -1,7 +1,7 @@
 # AgentMesh 通用协作群：产品方案与实施计划
 
 - 日期：2026-10-30。
-- 文档状态：执行中；用户已于 2026-10-30 授权实施完整方案。P1–P3 已验证复核，P3.Z 两项交界修复及阶段证据随本次提交；当前唯一下一项 P4.1 HTTP/SSE，已准备失败用例。
+- 文档状态：执行中；用户已于 2026-10-30 授权实施完整方案。P1–P3 已验证复核并提交；P4.1 HTTP/SSE 最终990项全量通过并独立复核LGTM，随本slice提交；下一步P4.Z阶段校准。
 - 目标：让用户在 Studio 建立长期多 agent 团队，分配职责，让成员自主讨论并交付方案、研究、文档、分析或软件，同时看清人员、责任、进度、全过程、上下文和产物。
 - 技术基础：沿用本仓库 Node.js >= 22、TypeScript、React、Mantine、Vite、app-server 与现有 CLI adapter；第一版不引入新的数据库、前端框架或 agent 宿主协议。
 - 维护约定：根目录 `plan.md` 是本功能唯一有效规格、实施清单和进度事实源；旧讨论稿仅保留指向本文件的索引。首版按 P1–P6 推进；P7 为后续工作目录/workflow 扩展，不阻塞首版，使用 `superpowers:executing-plans`；默认一个主控，外审通过 AgentMesh 完成，不默认启动并行编码。
@@ -677,7 +677,7 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
 - [ ] P4 阶段完成门禁（仅在 P4.Z 验证、审查、日志和提交后完成）
 - 阶段目标：让 UI 拥有一致的读写合同、真实实时状态及可靠重连。
 
-- [ ] P4.1 实现 Room API 与 SSE 续订
+- [x] ~~P4.1 实现 Room API 与 SSE 续订~~
   - Slice：`P4.1`；依赖：P3.Z。
   - 文件：新增 packages/app-server/src/rooms.ts、room-events.ts；修改 server.ts；新增 tests-node/room-api.test.ts、room-events.test.ts。
   - 目标与动作：路由接入统一 service/supervisor；复用鉴权；实现 overview、命令回执、历史分页和 SSE cursor 续订；全量快照与事件流有一致 revision。
@@ -687,7 +687,7 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
   - 外审执行：按 9.1 的 AgentMesh review stage 合同，只读 reviewer 检查本 slice 的需求、差异和验证证据。
   - 外审失败策略：按 9.1 第 5 条；有未解决 Must Fix 不进入下一 slice，高风险不可用时 needs_decision。
   - 证据：`docs/reviews/rooms/p4.1.md` 记录命令、结果、外审及截图/日志引用；原始运行记录保留在本地 packet/call 中。
-  - 进度记录：未开始；验证未运行；审查未运行；日志未写；未提交（当前仅制定计划）；完成后下一步为本阶段下一项或阶段 Z。
+  - 进度记录：2026-11-02完成；完整构建后990/990全量（测试并发4）、Studio workspace类型检查/构建、边界与whitespace退出0。native独立复核发现1 Must并先红后绿修复，最终LGTM；Opus workflow-20261102111537超时不计通过，workflow-20261102113318归档。证据docs/reviews/rooms/p4.1.md随本slice提交；产品not_ready，下一步P4.Z。
   - 收尾：执行 9.1 第 6–7 条，逐项更新证据和活指针。
   - 建议提交：`功能(server)：开放协作群接口与可恢复事件流`。
 
@@ -713,8 +713,9 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
 - [ ] P5.1 实现全局总览、成员与聊天交互
   - Slice：`P5.1`；依赖：P4.Z，使用 P1 录制样例。
   - 文件：新增 apps/studio-web/src/features/rooms/RoomPage.tsx、OverviewBar.tsx、MemberPanel.tsx、Conversation.tsx、Composer.tsx、TaskBoard.tsx、hooks.ts；新增 api/rooms.ts、room-events.ts；修改 app/App.tsx、app/copy.ts、导航；新增 tests-node/room-ui-overview.test.ts。
-  - 目标与动作：建群/成员职责/目录配置、成员停用与主持交接、归档恢复；固定关注栏与目标条；@、排队回执、任务卡的暂停/继续、成员等待状态；预算扩充、中断核对后继续/放弃重派；订阅断线恢复、草稿和视图状态保留；持久查看游标与离开后变化计数；样式沿用现有 Mantine。
+  - 目标与动作：建群/成员职责/目录配置、成员停用与主持交接、归档恢复；固定关注栏与目标条；@、排队回执、任务卡的暂停/继续、成员等待状态；预算扩充、中断核对后继续/放弃重派；订阅断线恢复、草稿和视图状态保留；持久查看游标与离开后变化计数；样式沿用现有 Mantine。提取既有真实能力探针为 runtime API 并接 Studio 管理操作，建群不依赖手工 CLI；真实模型/开始时间从调用证据读取，未知则明示。
   - 产出：真正可用的房间主要界面和命令交互。
+  - 实施校准：P4阶段独立复核确认现有task.pause不是单回合打断，turn.reconcile只能处理已中断状态。P5.1补仅用户turn.interrupt（turnId/expectedEpoch、绑定goal/generation），同一事务保存调整消息并停止指定回合；复用退出确认、epoch及未知结果核对，覆盖无目标直接答复、陈旧点击、晚输出与其他任务不受影响。
   - 验证：`npm run build:node` 后运行 `node --test dist-node/tests-node/room-ui-overview.test.js`，预期退出 0；覆盖 10 秒全局识别任务；成员停用先安置任务、主持交接后职责/待办正确、归档恢复和查看游标跨重启保留、预算扩充有授权记录；三个成员与同模型双实例区分；无 stream adapter 有真实计时；窄屏可访问状态；单任务暂停与全目标暂停的对象可识别；刷新不重复发送；离线保留草稿不假报成功。
   - 审查方式：外审。判定依据与重点：核心用户行为和跨端状态，外审需结合浏览器操作录制与截图，静态 render 测试不替代真实交互。
   - 外审执行：按 9.1 的 AgentMesh review stage 合同，只读 reviewer 检查本 slice 的需求、差异和验证证据。
@@ -923,7 +924,7 @@ git diff --check
 
 ### 10.3 当前门禁
 
-- 产品实现/发布：**not_ready**。P1、P2、P3.1–P3.3 已完成并验证；P3.Z 阶段校准、P4 API、P5 Studio 与 P6 整体验收尚未完成，不能把运行时证据当产品可用。
+- 产品实现/发布：**not_ready**。P1–P3 已完成并验证；P4 API 正在收口，P5 Studio 与 P6 整体验收尚未完成，不能把运行时证据当产品可用。
 - 方案交付：本轮多 agent 审查与修订记录见第 13.4 节，产品验证仍须实施后完成。
 - 首版 ready 需：P1–P6 完成、A1–A21 中首版适用场景验证（A13 后置，A15 仅验建议+文档及未开放提示）、关键已接受发现修复、兼容/恢复证据和文档齐全。P7 有独立扩展门禁，不提前宣称群内代码执行已支持。
 - 完整产品需求 ready 还需 P7 及 A13/A15 软件执行场景通过；首版的受限研究/工具边界需在交付说明中列明。未通过验证和审查的门禁不提前勾选。
@@ -954,7 +955,7 @@ git diff --check
 
 首版 slice 完成后汇总：功能差异、非代码演示、已开放能力矩阵、取消恢复和上下文局限、验证命令/结果、跳过项、已接受/拒绝/未解决发现、回滚方式及交付决策人。P7 完成后另补代码演示与扩展能力证据。提交遵循中文摘要和逻辑边界；发布、推送或外部发送遵循用户实际授权，不由计划制定自动执行。
 
-**唯一当前下一步：P3.Z——校准调用、调度、预算与恢复的阶段交付证据。** 实施工作区为 `codex/collaboration-rooms`。只有对应验证与审查完成后才勾选实现进度；下文早期讨论中的下一步仅是历史记录。
+**唯一当前下一步：P4.Z——校准 HTTP/SSE 阶段交付证据。** 实施工作区为 `codex/collaboration-rooms`。只有对应验证与审查完成后才勾选实现进度；下文早期讨论中的下一步仅是历史记录。
 
 ## 13. 讨论记录、来源与本轮文档验证
 
@@ -1054,7 +1055,7 @@ Summary: 4 Must, 2 Should, 0 Nit
 
 本轮文档验证采用原结构/依赖检查及 whitespace 检查，并静态核对“单次发目标→分工→开工→送审→返工或通过→主持汇总”的事件链；没有运行产品测试或真实 UI 演示。产品状态仍为 not_ready，实施下一步仍为 P1.1。
 
-### 13.6 实施进度（更新至2026-10-31）
+### 13.6 实施进度（更新至2026-11-02）
 
 - P1.1 完成共享合同、30 项测试、全局视图 fixture 与读模型；正式外审和独立修复复核已完成，证据见 docs/reviews/rooms/p1.1.md。
 - P1.2 能力门禁完成：37 项专项、770 项全量回归和真实 Claude 三实例/活动中取消探针通过，外审问题已闭环。
@@ -1063,4 +1064,5 @@ Summary: 4 Must, 2 Should, 0 Nit
 - P2.2完成：86项专项、819项全量；独立复核9 Must/3 Should修复后LGTM，AgentMesh workflow-20261031003012归档裁决ready。证据 docs/reviews/rooms/p2.2.md。
 - P2.3、P2.4、P2.5、P2.Z完成；895项全量及162项房间全集通过，见对应slice/阶段证据，提交c571fdf/ac2de54/3384677/ef4f1a5。
 - P3.1完成；928项全量、真实能力探针和Room runner调用通过，Opus发现已闭环、native最终LGTM；本slice提交记录见git历史及docs/reviews/rooms/p3.1.md。
-- 下一步统一见第12节；产品保持not_ready。当前已实现持久底座与真实调用，调度/API/Studio尚未完成。
+- P3.2、P3.3、P3.Z 已完成，调度/预算/恢复通过971项全量与130项最终组合回归；提交 fca7813/229e9b2/649411e，证据见对应审查记录。
+- 下一步统一见第12节；产品保持not_ready。当前已实现持久底座、真实调用与调度恢复，API 正在收口，Studio尚未完成。

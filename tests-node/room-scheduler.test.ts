@@ -261,6 +261,46 @@ test("newer work supersedes an old continuation and compatible coordinator work 
   await c.finish(actor,envelope());assert.equal(await scheduler.claimNext(c.roomId),null);
 });
 
+for (const operation of ["task.pause", "task.assign"] as const) test(`disabling rooms stops all work with a pending ${operation} and preserves reconciliation`,async t=>{
+  const c=await setup(t),scheduler=c.scheduler();
+  await c.finish(await scheduler.claimNext(c.roomId),envelope());
+  for(const member of c.members.slice(1))await c.send({type:"task.propose",title:member.name,ownerId:member.id,criteria:["清晰"],dependsOn:[]});
+  let enabled=true;
+  const actors:any[]=[],stops=new Set<string>(),resolves:Array<()=>void>=[];
+  const supervisor=new runtime.RoomSupervisor(c.service,{pollIntervalMs:0,enabled:()=>enabled,runner:{startTurn:async(_roomId,actor)=>{
+    actors.push(actor);
+    await c.mutate(s=>{s.turns.find((t:any)=>t.id===actor.turnId).state="running";});
+    return {result:new Promise<void>(resolve=>resolves.push(resolve)),stop:()=>{stops.add(actor.turnId);}};
+  }}});
+  c.cleanup.push(async()=>{resolves.forEach(resolve=>resolve());await supervisor.close();});
+  await supervisor.start(c.roomId);await supervisor.tick();
+  const [a,b]=c.read().tasks;
+  const actorA=actors.find(actor=>c.read().turns.find(t=>t.id===actor.turnId)?.taskId===a.id);
+  const actorB=actors.find(actor=>c.read().turns.find(t=>t.id===actor.turnId)?.taskId===b.id);
+  assert.ok(actorA);assert.ok(actorB);
+  await c.send(operation==="task.pause"?{type:operation,taskId:a.id}:{type:operation,taskId:a.id,expectedRevision:a.revision,ownerId:c.members[0].id});
+  const control=c.read().controlRequests[0];assert.equal(control.state,"waiting_stop");
+  const queuedId=randomUUID();
+  await c.mutate(s=>{s.turns.push({...s.turns[0],id:queuedId,attemptId:randomUUID(),state:"queued",reconciliation:null});});
+  enabled=false;await supervisor.tick();
+  assert.ok(stops.has(actorB.turnId),"global disable must also stop the unrelated running task");
+  assert.ok(stops.has(actorA.turnId));
+  assert.equal(c.read().turns.find(t=>t.id===queuedId)!.state,"cancelled");
+  assert.equal(c.read().controlRequests.find(r=>r.operation.type==="goal.pause")?.state,"waiting_stop");
+  assert.equal(c.read().controlRequests[0].id,control.id);assert.equal(c.read().controlRequests[0].state,"waiting_stop");
+  const late=await c.service.applyRoomCommand(c.roomId,{idempotencyKey:randomUUID(),goalId:b.goalId,goalGeneration:1,command:{type:"message.send",to:c.members[0].id,body:"late output"}},{kind:"member",...actorB});
+  assert.equal(late.receipt.status,"rejected");
+  const revision=c.read().room.revision;await supervisor.tick();assert.equal(c.read().room.revision,revision,"repeated disabled ticks must not create new controls");
+  for(const actor of actors)await c.service.confirmTurnStopped(c.roomId,{turnId:actor.turnId,epoch:actor.epoch,outcome:actor===actorA?"unknown":"clean",evidence:"合成进程退出证据"});
+  assert.equal(c.read().controlRequests[0].state,"waiting_reconcile");
+  await c.send({type:"turn.reconcile",turnId:actorA.turnId,resolution:"abandon",evidence:"已核对旧回合，放弃未确定结果"});
+  assert.equal(c.read().controlRequests[0].state,"applied");
+  assert.equal(c.read().goals[0].state,"paused");
+  if(operation==="task.pause")assert.equal(c.read().tasks[0].suspended,true);
+  else assert.equal(c.read().tasks[0].ownerId,c.members[0].id);
+  enabled=true;assert.equal(await supervisor.tick(),0,"re-enabling config does not silently resume a paused goal");
+});
+
 test("one supervisor owns a room and drives follow-up work without duplicate starts",async t=>{
   const c=await setup(t),Ctor=Reflect.get(runtime,"RoomSupervisor");assert.equal(typeof Ctor,"function");
   const started:string[]=[];

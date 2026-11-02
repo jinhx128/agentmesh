@@ -179,7 +179,7 @@ export function applyRoomContextCommand(state: RoomState, command: RoomUserComma
   if (actor.kind !== "user") throw new RoomCommandError("采纳、修订和保留群知识仅用户可操作");
   const old = latestRoomContextEntries(state).find(e => e.id === command.entryId);
   if (!old || old.goalId !== goalId) throw new RoomCommandError("上下文不存在或目标不匹配");
-  if (old.revision !== command.expectedRevision) throw new RoomCommandError("上下文版本已变化", old.id, old.revision);
+  if (old.revision !== command.expectedRevision) throw new RoomCommandError("上下文版本已变化", old.id, old.revision, "rejected", "stale_revision");
   if (command.type === "context.promote") {
     if (old.goalId === null || old.state !== "accepted" || old.stale) throw new RoomCommandError("只可保留已采纳且依据未过期的目标资料");
     const entry = RoomContextEntrySchema.parse({ ...old, id: randomUUID(), versionId: randomUUID(), revision: 0, goalId: null, taskId: null, authorId: "user", supersedes: null,

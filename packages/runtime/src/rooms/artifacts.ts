@@ -57,7 +57,7 @@ export function applyRoomArtifactCommand(store: RoomStore, state: RoomState, com
   if (command.type === "artifact.accept") {
     if (actor.kind !== "user") throw new RoomCommandError("成果采纳仅用户可执行");
     const goal = state.goals.find(g => g.id === command.goalId)!;
-    if (goal.revision !== command.expectedRevision) throw new RoomCommandError("目标版本已变化", goal.id, goal.revision);
+    if (goal.revision !== command.expectedRevision) throw new RoomCommandError("目标版本已变化", goal.id, goal.revision, "rejected", "stale_revision");
     const delivery = goal.deliveries.find(d => d.id === command.deliveryId), version = state.artifactVersions.find(v => v.id === command.versionId && v.goalId === goal.id);
     if (!delivery || !version || version.branch || version.stale || [...state.artifactVersions].reverse().find(v => v.artifactId === version.artifactId && !v.branch)?.id !== version.id) throw new RoomCommandError("只能采纳未过期的当前成果主版本");
     if (delivery.kind === "software") throw new RoomCommandError("软件执行验收尚未开放", null, null, "unsupported");

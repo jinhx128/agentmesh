@@ -68,7 +68,7 @@ export function findRoomCapabilityEvidence(workspace: string, identity: RoomCapa
  * binds an already-claimed turn to one fresh, cancellable provider invocation. */
 export class RoomInvocationRunner {
   private active = new Map<string,AbortController>();
-  constructor(readonly service:RoomService) {}
+  constructor(readonly service:RoomService,private readonly options:{configPath?:string}={}) {}
   stopTurn(roomId:string,turnId:string) { this.active.get(roomId+":"+turnId)?.abort(); }
   async startTurn(roomId:string,actor:RoomTurnActor,options:{timeoutMs:number}): Promise<{stop:()=>void;result:Promise<RoomInvocationCompletion>}> {
     const key=roomId+":"+actor.turnId;
@@ -84,7 +84,7 @@ export class RoomInvocationRunner {
       const member=state.members.find(m=>m.id===turn.memberId)!;
       const cwd=roomDirectory(this.service.store.workspace,[".agentmesh","rooms",roomId,"attempts",turn.attemptId],true);
       const input=this.service.store.readBlob(roomId,snapshot.bodyRef).toString("utf8");
-      const call=prepareRegisteredRoomInvocation({workspace:this.service.store.workspace,executionCwd:cwd,agentId:member.agentId,prompt:input});
+      const call=prepareRegisteredRoomInvocation({workspace:this.service.store.workspace,executionCwd:cwd,agentId:member.agentId,prompt:input,configPath:this.options.configPath});
       const probe=findRoomCapabilityEvidence(call.workspace,call.identity), probeRef=this.service.store.putBlob(roomId,JSON.stringify(probe));
       const intent=RoomInvocationIntentSchema.parse({
         schemaVersion:1,attemptId:turn.attemptId,turnId:turn.id,epoch:turn.epoch,memberId:member.id,agentId:member.agentId,

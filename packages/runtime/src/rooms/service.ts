@@ -18,7 +18,7 @@ export type RoomActor = { kind: "user" } | { kind: "member"; memberId: string; t
 type Request = z.infer<typeof RoomCommandRequestSchema>;
 type Goal = RoomState["goals"][number];
 const memberInput = RoomMemberSchema.pick({ agentId: true, name: true, responsibility: true, role: true });
-const createInput = z.strictObject({ title: z.string().trim().min(1), outputPath: z.string().min(1), members: z.array(memberInput).min(1).max(32) });
+const createInput = z.strictObject({ title: z.string().trim().min(1), outputPath: z.string().min(1), members: z.array(memberInput).min(1).max(32), idempotencyKey: z.string().min(1).max(160).optional() });
 function digest(value: unknown): string { return createHash("sha256").update(JSON.stringify(value)).digest("hex"); }
 const capabilities = { toolsDisabled: "unsupported", finalText: "unsupported", cancellation: "unsupported", textStreaming: "unsupported" } as const;
 const authorizationInput = RoomActionRequestSchema.pick({ capability: true, object: true, actionRef: true, reason: true, taskId: true }).extend({ idempotencyKey: z.string().min(1).max(160) });
@@ -30,13 +30,24 @@ export class RoomService {
   constructor(readonly store: RoomStore, private readonly contextOptions: RoomContextOptions = {}) {}
   async createRoom(input: z.infer<typeof createInput>): Promise<RoomState> {
     const data = createInput.parse(input);
+    const id = data.idempotencyKey ? "room-" + digest(data.idempotencyKey) : randomUUID();
+    const creationRequestHash = data.idempotencyKey ? digest(data) : undefined;
+    const existing = () => {
+      try {
+        const state = this.store.read(id);
+        if (!creationRequestHash || state.room.creationRequestHash !== creationRequestHash) throw new Error("idempotency key already used by a different command");
+        return state;
+      } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error instanceof Error && error.message === "room has no committed state")) return null; throw error; }
+    };
+    if (creationRequestHash) { const prior = existing(); if (prior) return prior; }
     if (data.members.filter((member) => member.role === "coordinator").length !== 1) throw new RoomCommandError("新群需要一位主持");
     const outputPath = realpathSync(data.outputPath), outputStat = statSync(outputPath);
     if (!outputStat.isDirectory() || outputPath.split(path.sep).some(p => [".agentmesh", ".git"].includes(p.toLowerCase()))) throw new RoomCommandError("输出目录无效或属于内部存储");
     const members = data.members.map((member) => ({ ...member, id: randomUUID(), revision: 0, enabled: true, configVersion: "unverified", capabilities }));
-    const state = RoomStateSchema.parse({ schemaVersion: 1, room: { id: randomUUID(), title: data.title, workspacePath: this.store.workspace, outputPath, outputAnchor: { dev: outputStat.dev, ino: outputStat.ino }, revision: 0, state: "open", currentGoalId: null, coordinatorId: members.find((m) => m.role === "coordinator")!.id, viewSequence: 0, sequence: 0 }, members,
+    const state = RoomStateSchema.parse({ schemaVersion: 1, room: { id, creationRequestHash, title: data.title, workspacePath: this.store.workspace, outputPath, outputAnchor: { dev: outputStat.dev, ino: outputStat.ino }, revision: 0, state: "open", currentGoalId: null, coordinatorId: members.find((m) => m.role === "coordinator")!.id, viewSequence: 0, sequence: 0 }, members,
       goals: [], tasks: [], turns: [], messages: [], contextEntries: [], contextSnapshots: [], artifactVersions: [], reviews: [], decisions: [], recordedDecisions: [], grants: [], materialRequests: [], materialVersions: [], outbox: [], receipts: [], controlRequests: [], actionRequests: [] });
-    return this.store.create(state);
+    try { return await this.store.create(state); }
+    catch (error) { if (creationRequestHash) { const prior = existing(); if (prior) return prior; } throw error; }
   }
   readRoomOverview(roomId: string) {
     const index = this.store.readIndex(roomId);
@@ -320,7 +331,7 @@ export class RoomService {
         goal!.state = "active"; goal!.revision++; emit("goal.changed", goal!.id, "目标已恢复", goal!.id); return goal!.id;
       }
       case "budget.update": {
-        userOnly(); if (goal!.revision !== command.expectedRevision) throw new RoomCommandError("目标版本已变化", goal!.id, goal!.revision);
+        userOnly(); if (goal!.revision !== command.expectedRevision) throw new RoomCommandError("目标版本已变化", goal!.id, goal!.revision, "rejected", "stale_revision");
         if (command.maxCalls < goal!.budget.maxCalls || command.activeDurationMs < goal!.budget.activeDurationMs || command.maxConcurrency < goal!.budget.maxConcurrency) throw new RoomCommandError("预算更新只允许扩充");
         if (command.maxContextBytes !== undefined && command.maxContextBytes < (goal!.budget.maxContextBytes ?? 128 * 1024)) throw new RoomCommandError("上下文预算只允许扩充");
         const old = { ...goal!.budget }; Object.assign(goal!.budget, { maxCalls: command.maxCalls, activeDurationMs: command.activeDurationMs, maxConcurrency: command.maxConcurrency }); goal!.revision++;
@@ -331,8 +342,17 @@ export class RoomService {
       case "member.add": {
         userOnly(); const member = { id: randomUUID(), agentId: command.agentId, name: command.name, responsibility: command.responsibility, revision: 0, role: "specialist" as const, enabled: true, configVersion: "unverified", capabilities }; state.members.push(member); emit("member.changed", member.id, "成员已加入", null); return member.id;
       }
+      case "room.output.configure": {
+        userOnly();
+        if (state.room.outputPath !== command.expectedOutputPath) throw new RoomCommandError("输出目录已经变化，请刷新后重试", state.room.id, state.room.revision, "rejected", "stale_revision");
+        if (state.turns.some(t => activeRoomTurn(t.state) || t.state === "queued" || (t.state === "interrupted" && !t.reconciliation))) throw new RoomCommandError("请先停止并核对回合，再修改输出目录");
+        const outputPath = realpathSync(command.outputPath), outputStat = statSync(outputPath);
+        if (!outputStat.isDirectory() || outputPath.split(path.sep).some(p => [".agentmesh", ".git"].includes(p.toLowerCase()))) throw new RoomCommandError("输出目录无效或属于内部存储");
+        state.room.outputPath = outputPath; state.room.outputAnchor = { dev: outputStat.dev, ino: outputStat.ino };
+        emit("room.configured", state.room.id, "用户重新配置了输出目录，已有成果版本保持不变", null); return state.room.id;
+      }
       case "member.edit": {
-        userOnly(); const member = enabledRoomMember(state, command.memberId); if (member.revision !== command.expectedRevision) throw new RoomCommandError("成员职责版本已变化", member.id, member.revision);
+        userOnly(); const member = enabledRoomMember(state, command.memberId); if (member.revision !== command.expectedRevision) throw new RoomCommandError("成员职责版本已变化", member.id, member.revision, "rejected", "stale_revision");
         member.name = command.name; member.responsibility = command.responsibility; member.revision++; emit("member.changed", member.id, "成员职责已更新，下回合生效", null); return member.id;
       }
       case "member.disable": userOnly(); requestRoomControl(state, { ...command, reassignTo: command.reassignTo ?? null }, actorId, emit); return command.memberId;
@@ -351,7 +371,7 @@ export class RoomService {
       }
       case "decision.respond": {
         userOnly(); const decision = state.decisions.find((d) => d.id === command.decisionId && d.goalId === goal!.id);
-        if (!decision || decision.state !== "pending" || decision.revision !== command.expectedRevision) throw new RoomCommandError("决策已变化", decision?.id ?? command.decisionId, decision?.revision ?? null);
+        if (!decision || decision.state !== "pending" || decision.revision !== command.expectedRevision) throw new RoomCommandError("决策已变化", decision?.id ?? command.decisionId, decision?.revision ?? null, "rejected", decision && decision.revision !== command.expectedRevision ? "stale_revision" : undefined);
         if (!decision.options.includes(command.resolution)) throw new RoomCommandError("请选择已列出的决策选项");
         decision.state = "resolved"; decision.resolvedBy = actorId; decision.resolution = command.resolution; decision.revision++;
         for (const task of state.tasks.filter((t) => t.goalId === goal!.id && !["done", "cancelled"].includes(t.state))) { const before = task.waitingOn.length; task.waitingOn = task.waitingOn.filter((w) => !(w.kind === "decision" && w.id === decision.id)); if (before !== task.waitingOn.length) { if (task.state !== "running") task.state = roomTaskReadyState(state, task); task.revision++; } }
@@ -386,7 +406,7 @@ export class RoomService {
         userOnly(); const grant = state.grants.find((g) => g.id === command.grantId && g.goalId === goal!.id); if (!grant) throw new RoomCommandError("授权不存在"); grant.state = "revoked"; grant.revision++; emit("grant.changed", grant.id, "授权已撤销", goal!.id); return grant.id;
       }
       case "action_request.reject": {
-        userOnly(); const request = state.actionRequests.find((r) => r.id === command.requestId && r.goalId === goal?.id); if (!request || request.state !== "pending" || request.revision !== command.expectedRevision) throw new RoomCommandError("授权请求已变化");
+        userOnly(); const request = state.actionRequests.find((r) => r.id === command.requestId && r.goalId === goal?.id); if (!request || request.state !== "pending" || request.revision !== command.expectedRevision) throw new RoomCommandError("授权请求已变化", request?.id ?? command.requestId, request?.revision ?? null, "rejected", request && request.revision !== command.expectedRevision ? "stale_revision" : undefined);
         request.state = "rejected"; request.resolvedBy = "user"; request.resolution = command.reason; request.revision++; emit("action_request.changed", request.id, command.reason, request.goalId); return request.id;
       }
       case "turn.reconcile": {

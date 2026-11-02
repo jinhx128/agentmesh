@@ -68,6 +68,7 @@ import {
   deleteStudioActivity,
   isStudioActivityDeletionError,
 } from "./activity-deletion.js";
+import { StudioRooms, type StudioRoomOptions } from "./rooms.js";
 
 export interface StudioServerOptions {
   cwd?: string;
@@ -77,6 +78,7 @@ export interface StudioServerOptions {
   assetDir?: string;
   entrypoint?: string;
   integrations?: StudioIntegrationOptions;
+  rooms?: StudioRoomOptions;
 }
 
 export interface StartedStudioServer {
@@ -94,9 +96,14 @@ export function createStudioServer(options: StudioServerOptions = {}): Server {
     ...(options.configPath ? { configPath: options.configPath } : {}),
   };
   const assetDir = options.assetDir;
-  return createServer((request, response) => {
+  const rooms = new StudioRooms(cwd, { ...options.rooms, configPath });
+  const onError = (response: ServerResponse, error: unknown) => {
+    if (response.headersSent) { response.end(); return; }
+    sendJson(response, 500, { error: error instanceof Error ? error.message : String(error) });
+  };
+  const server = createServer((request, response) => {
     try {
-      void handleStudioRequest(request, response, {
+      void Promise.resolve(handleStudioRequest(request, response, {
         cwd,
         configPath,
         mutationOptions,
@@ -105,13 +112,19 @@ export function createStudioServer(options: StudioServerOptions = {}): Server {
         assetDir,
         entrypoint,
         integrations: options.integrations,
-      });
+        rooms,
+      })).catch(error => onError(response, error));
     } catch (error) {
-      sendJson(response, 500, {
-        error: error instanceof Error ? error.message : String(error),
-      });
+      onError(response, error);
     }
   });
+  server.once("listening", () => rooms.start());
+  const close = server.close.bind(server);
+  server.close = (callback?: (err?: Error) => void) => {
+    void rooms.close().finally(() => close(callback));
+    return server;
+  };
+  return server;
 }
 
 export function startStudioServer(options: StudioServerOptions & {
@@ -128,6 +141,7 @@ export function startStudioServer(options: StudioServerOptions & {
     assetDir: options.assetDir,
     entrypoint: options.entrypoint,
     integrations: options.integrations,
+    rooms: options.rooms,
   });
   return new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -154,6 +168,7 @@ function handleStudioRequest(
     assetDir?: string;
     entrypoint: string;
     integrations?: StudioIntegrationOptions;
+    rooms: StudioRooms;
   },
 ): Promise<void> | void {
   const cwd = options.cwd;
@@ -192,6 +207,9 @@ function handleStudioRequest(
   }
   if (!authorizeRequest(request, response, options.authToken)) {
     return;
+  }
+  if (url.pathname === "/api/rooms" || url.pathname.startsWith("/api/rooms/")) {
+    return options.rooms.handle(request, response, url);
   }
   if (url.pathname === "/api/health") {
     if (!requireMethod(request, response, "GET")) {

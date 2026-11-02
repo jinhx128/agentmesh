@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, realpathSync, renameSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { RoomActionReceiptSchema, RoomEventSchema, RoomStateSchema, type RoomState } from "@agentmesh/core";
+import { RoomActionReceiptSchema, RoomEventSchema, RoomMessageSchema, RoomStateSchema, type RoomState } from "@agentmesh/core";
 import { publishRoomFile, readRoomFile, replaceRoomFile, roomDirectory, syncRoomDirectory, withRoomTransaction, writeRoomFile } from "./transactions.js";
 import { enqueueRoomWakeups } from "./wakeups.js";
 import { accountRoomBudgets, settleRoomBudgets } from "./budget.js";
@@ -20,6 +20,7 @@ const DedupSchema = z.strictObject({ key: z.string().min(1).max(160), attemptId:
 type Dedup = z.infer<typeof DedupSchema>;
 const IndexSchema = z.strictObject({
   schemaVersion: z.literal(1), room: RoomStateSchema.shape.room,
+  messageOrder: z.literal("sequence").optional(),
   collections: z.strictObject(Object.fromEntries(collections.map((key) => [key, ["controlRequests", "actionRequests"].includes(key) ? z.array(Hash).default([]) : z.array(Hash)]))),
   commands: z.array(DedupSchema), eventIds: z.array(z.string().min(1)),
 });
@@ -28,6 +29,7 @@ const EventsSchema = z.strictObject({ schemaVersion: z.literal(1), events: z.arr
 const ManifestSchema = z.strictObject({ schemaVersion: z.literal(1), roomId: RoomId, revision: z.number().int().positive(), sequence: z.number().int().nonnegative(), previous: PointerSchema.nullable(), ancestors: z.array(PointerSchema).max(53) });
 export interface RoomIndex {
   schemaVersion: 1;
+  messageOrder?: "sequence";
   room: RoomState["room"];
   collections: Record<RoomCollection, string[]>;
   commands: Dedup[];
@@ -128,6 +130,19 @@ export class RoomStore {
     if (![...collections, "outbox"].includes(collection)) throw new Error("unknown room collection");
     const items = index.collections[collection].map((ref) => JSON.parse(this.readBlob(roomId, ref).toString("utf8")));
     return RoomStateSchema.shape[collection].parse(items) as RoomState[K];
+  }
+  readMessageRange(roomId: string, index: RoomIndex, after: number, through: number): RoomState["messages"] {
+    if (index.room.id !== roomId) throw new Error("cross-room index reference");
+    if (!Number.isSafeInteger(after) || !Number.isSafeInteger(through) || after < 0 || through < after || through > index.room.sequence) throw new Error("invalid room message range");
+    // Old v1 indexes remain readable; their next commit writes the ordering marker.
+    if (index.messageOrder !== "sequence") return this.readCollection(roomId, index, "messages").filter(m => m.sequence > after && m.sequence <= through);
+    const refs = index.collections.messages;
+    const read = (i: number) => RoomMessageSchema.parse(JSON.parse(this.readBlob(roomId, refs[i]).toString("utf8")));
+    let low = 0, high = refs.length;
+    while (low < high) { const middle = Math.floor((low + high) / 2); if (read(middle).sequence <= after) low = middle + 1; else high = middle; }
+    const messages: RoomState["messages"] = [];
+    for (let i = low; i < refs.length; i++) { const message = read(i); if (message.sequence > through) break; messages.push(message); }
+    return messages;
   }
   read(roomId: string): RoomState {
     const index = this.readIndex(roomId);
@@ -248,7 +263,7 @@ export class RoomStore {
     for (const item of [...state.contextSnapshots, ...state.artifactVersions, ...state.materialVersions]) this.readBlob(roomId, item.bodyRef);
     for (const turn of state.turns) for (const ref of [turn.invocationRef, turn.invocationStartedRef, turn.invocationResultRef, turn.protocolRef, turn.recoveryRef]) if (ref) this.readBlob(roomId, ref);
     if (state.outbox.some((item) => !eventIds.includes(item.eventId))) throw new Error("outbox references an uncommitted or foreign event");
-    const refs = Object.fromEntries(collections.map((key) => [key, state[key].map((item) => this.persistBlob(roomId, json(item)))]));
+    const refs = Object.fromEntries(collections.map((key) => [key, (key === "messages" ? [...state.messages].sort((a, b) => a.sequence - b.sequence) : state[key]).map((item) => this.persistBlob(roomId, json(item)))]));
     const outbox = state.outbox.map((item) => this.persistBlob(roomId, json(item)));
     const ancestors: Pointer[] = previous ? [previous] : [];
     for (let level = 1; level <= 52 && ancestors[level - 1]; level++) {
@@ -260,7 +275,7 @@ export class RoomStore {
     const id = `${state.room.revision}-${randomUUID()}`;
     const stage = roomDirectory(transactions, [`.stage-${id}`], true);
     const payloads = [
-      json({ schemaVersion: 1, room: state.room, collections: refs, commands, eventIds }),
+      json({ schemaVersion: 1, room: state.room, messageOrder: "sequence", collections: refs, commands, eventIds }),
       json({ schemaVersion: 1, events }), json({ schemaVersion: 1, items: outbox }),
       json({ schemaVersion: 1, roomId, revision: state.room.revision, sequence: state.room.sequence, previous, ancestors }),
     ];

@@ -28,6 +28,7 @@ const REASONING_EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "
 
 export interface AgentmeshConfig {
   schema_version: number;
+  rooms?: { enabled?: boolean };
   agents: Record<string, Record<string, unknown>>;
   mcp_servers: Record<string, Record<string, unknown>>;
   workflow_defaults: Record<string, Record<string, unknown>>;
@@ -271,6 +272,11 @@ export function parseAgentmeshToml(content: string, label: string): AgentmeshCon
       config.schema_version = value;
       continue;
     }
+    if (key === "rooms") {
+      if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(k => k !== "enabled") || ("enabled" in value && typeof value.enabled !== "boolean")) throw new Error(`invalid agentmesh TOML ${label}: rooms.enabled must be a boolean`);
+      config.rooms = value as { enabled?: boolean };
+      continue;
+    }
     if (key === "agents" || key === "mcp_servers" || key === "workflow_defaults") {
       config[key] = configSectionMap(value, key, label);
       continue;
@@ -470,6 +476,7 @@ function dedupeLayerCandidates(candidates: ConfigLayerCandidate[]): ConfigLayerC
 function emptyConfig(): AgentmeshConfig {
   return {
     schema_version: 1,
+    rooms: {},
     agents: {},
     mcp_servers: {},
     workflow_defaults: {},
@@ -499,6 +506,7 @@ function mergeConfigLayer(
     executionPolicySources: ConfigSourceRef[];
   },
 ): void {
+  if (layerConfig.rooms?.enabled !== undefined) (merged.rooms ??= {}).enabled = layerConfig.rooms.enabled;
   if (layer.kind === "user" && Object.keys(layerConfig.review_policy).length > 0) {
     throw new Error("review_policy is project-scoped and cannot be set in user config");
   }

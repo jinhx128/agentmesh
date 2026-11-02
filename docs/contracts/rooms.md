@@ -1,6 +1,6 @@
 # 协作群合同 v1
 
-本合同由 `packages/core/src/rooms.ts` 导出，根 `plan.md` 为范围与进度事实源。Schema 校验数据形状和引用；它不是授权器。RoomService 在可信调用身份、目标代际、对象版本和当前授权下执行写入。P1–P3 已具备持久状态、资料、上下文、成果复核、受控调用、自动调度和显式恢复；HTTP 与 Studio 入口尚未接入，产品保持 `not_ready`。
+本合同由 `packages/core/src/rooms.ts` 导出，根 `plan.md` 为范围与进度事实源。Schema 校验数据形状和引用；它不是授权器。RoomService 在可信调用身份、目标代际、对象版本和当前授权下执行写入。P1–P3 已具备持久状态、资料、上下文、成果复核、受控调用、自动调度和显式恢复；P4 接入 HTTP/SSE，Studio 入口尚未完成，产品保持 `not_ready`。
 
 ## 身份、版本与不可变字段
 
@@ -108,6 +108,14 @@ ContextEntry保留kind、verification、冲突和原版本来源。只有用户�
 每份快照保存来源版本指纹。成果来源和冻结快照共同决定失效，当前任务使用当前验收或最近输入/版本，终态不重开。依赖任务的验收消息/记录决定或成果来源同时进入下游快照，传递版本失效但不注入上游私有正文；失效依赖阻止新准备和认领，明确豁免后不再引用被放弃的依据。旧快照正文和来源不改写。
 
 ## 输入与响应
+
+Studio 的 `/api/rooms` 提供 GET 列表、POST 建群；`/api/rooms/:id` 下提供 overview、history、events、commands、view-cursor、members/:id、context、context-preview、turns/:id/context、artifacts/:id/versions/:id。使用既有本机鉴权；scope/current/workspace 与 workspace_id 选择工作区。创建时不指定 workspaceId 则使用受管普通目录，不要求 Git。
+
+overview 与 history 返回 revision/cursor；SSE 的 room.events 数据为 history 页，id 为已发 cursor，断线后带 after 或 Last-Event-ID 补读。使用 fetch Authorization header，拒绝 URL token。历史不裁剪；超出 head 的 cursor 返回409/cursor_reset_required，由客户端重取快照。订阅只读，不影响成员消息投递。查看游标仅由显式 PUT view-cursor 推进。
+
+commands 只接收 RoomCommandRequest，不接收调用方 actor。accepted 返回200，对象版本过期和幂等键内容冲突返回409，业务拒绝/unsupported 返回422，格式错误400，JSON 超2 MiB为413。message.send 不要求全群 expectedRevision；同一对象的编辑仍校验其当前版本。建群的 idempotencyKey 绑定请求内容，重复不会创建多个团队。
+
+rooms.enabled=false 阻止新调用并持久执行停止协议；已有局部控制不影响全目标停止覆盖，用户核对未知结果后各控制仍按原语义生效，历史继续可读。重新开启配置后需要显式恢复已暂停目标。输出目录用 room.output.configure 显式更新，要求停止/核对全部回合并匹配 expectedOutputPath。
 
 用户命令外层明确携带 goalId/goalGeneration（群级和空闲聊天为 null），提交时核对绑定对象；不根据处理当时的当前目标猜测。成员身份与目标范围来自可信 Turn。
 

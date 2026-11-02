@@ -24,6 +24,14 @@ function globalControl(state: RoomState, operation: Control["operation"]): boole
   return operation.type === "room.archive" || operation.type === "coordinator.handoff" || (operation.type === "member.disable" && operation.memberId === state.room.coordinatorId);
 }
 export function requestRoomControl(state: RoomState, operation: Control["operation"], actorId: string, emit: RoomEmitter): Control {
+  return requestControl(state, operation, actorId, emit, false);
+}
+/** Configuration shutdown can overlap local controls: both retain their exact
+ * waiting turns and still require confirmed exits / explicit reconciliation. */
+export function pauseRoomForDisabledConfig(state: RoomState, goalId: string, emit: RoomEmitter): Control {
+  return requestControl(state, { type: "goal.pause", goalId }, "user", emit, true);
+}
+function requestControl(state: RoomState, operation: Control["operation"], actorId: string, emit: RoomEmitter, systemPause: boolean): Control {
   const replaced = state.controlRequests.filter((r) => r.state === "waiting_assignment" && sameControlTarget(r.operation, operation));
   const pending = state.controlRequests.filter((r) => pendingRoomControl(r.state) && !replaced.includes(r));
   if (pending.some((r) => (operation.type === "member.disable" && operationMembers(r.operation).includes(operation.memberId))
@@ -49,7 +57,7 @@ export function requestRoomControl(state: RoomState, operation: Control["operati
     affected = allTasks.filter((t) => t.goalId === operation.goalId); turnMatches = (turn) => turn.goalId === operation.goalId;
   }
   const turns = state.turns.filter((turn) => turnMatches(turn) && (activeRoomTurn(turn.state) || (turn.state === "interrupted" && !turn.reconciliation)));
-  if (pending.some((request) => request.state !== "waiting_assignment" && (
+  if (!systemPause && pending.some((request) => request.state !== "waiting_assignment" && (
     globalControl(state, operation) || globalControl(state, request.operation)
     || ("goalId" in operation && "goalId" in request.operation && operation.goalId === request.operation.goalId)
     || request.affectedTaskIds.some((id) => affected.some((task) => task.id === id))

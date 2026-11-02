@@ -1,0 +1,241 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { mkdirSync, readdirSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { z } from "zod";
+import { RoomCommandRequestSchema, RoomMemberDetailSchema, RoomMemberSchema, type RoomState } from "@agentmesh/core";
+import { RoomStore, RoomRevisionConflict } from "@agentmesh/runtime/src/rooms/store.js";
+import { RoomService } from "@agentmesh/runtime/src/rooms/service.js";
+import { RoomCommandError } from "@agentmesh/runtime/src/rooms/tasks.js";
+import { projectRoomOverview } from "@agentmesh/runtime/src/rooms/projections.js";
+import { RoomContextService } from "@agentmesh/runtime/src/rooms/context.js";
+import { RoomArtifactService } from "@agentmesh/runtime/src/rooms/artifacts.js";
+import { RoomSupervisor, type RoomSupervisorOptions } from "@agentmesh/runtime/src/rooms/supervisor.js";
+import { roomDirectory } from "@agentmesh/runtime/src/rooms/transactions.js";
+import { loadConfig } from "@agentmesh/runtime/src/config.js";
+import { currentWorkspaceRegistryEntry, listRegisteredWorkspaces, registerWorkspace, resolveRegisteredWorkspace } from "@agentmesh/runtime/src/workspaces/registry.js";
+import { readRoomHistory, roomInteger, RoomHttpError, streamRoomEvents } from "./room-events.js";
+
+export interface StudioRoomOptions {
+  configPath?: string;
+  autoStart?: boolean;
+  registryPath?: string;
+  managedRoot?: string;
+  supervisor?: RoomSupervisorOptions;
+  eventPollIntervalMs?: number;
+}
+type Workspace = ReturnType<typeof currentWorkspaceRegistryEntry>;
+type Session = { service: RoomService; supervisor: RoomSupervisor; owned: boolean; error: string | null };
+const Id = z.string().min(1).max(160).regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/);
+const CreateRoom = z.strictObject({
+  idempotencyKey: Id.optional(),
+  title: z.string().trim().min(1).max(500), outputPath: z.string().min(1).optional(), workspaceId: z.string().min(1).optional(),
+  members: z.array(RoomMemberSchema.pick({ agentId: true, name: true, responsibility: true, role: true })).min(1).max(32),
+});
+const Preview = z.strictObject({ memberId: Id, goalId: Id.nullable(), taskId: Id.nullable(), triggerMessageIds: z.array(Id).max(100), reviewTargetId: Id.nullable().optional() });
+const ViewCursor = z.strictObject({ sequence: z.number().int().nonnegative(), idempotencyKey: Id });
+
+/** HTTP only binds the local authenticated user. Scheduling remains entirely
+ * within the runtime supervisor, whose persisted lease spans Studio instances. */
+export class StudioRooms {
+  private sessions = new Map<string, Promise<Session>>();
+  private streams = new Set<() => void>();
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private refreshing: Promise<void> | null = null;
+  private closed = false;
+  constructor(readonly cwd: string, readonly options: StudioRoomOptions = {}) {}
+  private workspaces(url?: URL): Workspace[] {
+    const current = currentWorkspaceRegistryEntry(this.cwd), id = url?.searchParams.get("workspace_id"), scope = url?.searchParams.get("scope") ?? "all";
+    if (!["all", "current", "workspace"].includes(scope)) throw new RoomHttpError(400, "invalid_scope", "工作区范围无效");
+    if (id) {
+      const workspace = resolveRegisteredWorkspace(id, { currentWorkspace: this.cwd, registryPath: this.options.registryPath });
+      if (!workspace) throw new RoomHttpError(404, "workspace_missing", "工作区不存在或已停用");
+      return [workspace];
+    }
+    if (scope === "workspace") throw new RoomHttpError(400, "workspace_required", "需要工作区 ID");
+    if (scope === "current") return [current];
+    return [current, ...listRegisteredWorkspaces({ registryPath: this.options.registryPath }).filter(w => w.enabled && w.id !== current.id)];
+  }
+  private roomIds(workspace: Workspace): string[] {
+    try { return readdirSync(roomDirectory(workspace.path, [".agentmesh", "rooms"])).filter(id => Id.safeParse(id).success); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
+  }
+  private locate(roomId: string, url: URL): Workspace {
+    Id.parse(roomId);
+    const found = this.workspaces(url).filter(w => this.roomIds(w).includes(roomId));
+    if (!found.length) throw new RoomHttpError(404, "room_missing", "协作群不存在");
+    if (found.length > 1) throw new RoomHttpError(409, "workspace_required", "多个工作区存在该群，请选择所属工作区");
+    return found[0];
+  }
+  private session(workspace: Workspace, roomId: string): Promise<Session> {
+    const key = workspace.id + ":" + roomId;
+    let pending = this.sessions.get(key);
+    if (!pending) {
+      pending = (async () => {
+        const service = new RoomService(new RoomStore(workspace.path)), supervisor = new RoomSupervisor(service, { ...this.options.supervisor, configPath: this.options.configPath, enabled: () => this.enabled(workspace.path) });
+        const session: Session = { service, supervisor, owned: false, error: null };
+        if (this.options.autoStart !== false && !this.closed) {
+          try { session.owned = await supervisor.start(roomId); }
+          catch (error) { session.error = String(error); }
+        }
+        return session;
+      })();
+      this.sessions.set(key, pending);
+      void pending.catch(() => this.sessions.delete(key));
+    }
+    return pending;
+  }
+  start(): void {
+    if (this.timer || this.closed || this.options.autoStart === false) return;
+    const refresh = () => {
+      if (this.refreshing || this.closed) return;
+      this.refreshing = (async () => {
+        for (const workspace of this.workspaces()) {
+          try {
+            for (const id of this.roomIds(workspace)) {
+              if (this.closed) return;
+              const session = await this.session(workspace, id);
+              if (!session.owned) {
+                try { session.owned = await session.supervisor.start(id); session.error = null; }
+                catch (error) { session.error = String(error); }
+              }
+            }
+          } catch { /* Read endpoints report inaccessible workspaces individually. */ }
+        }
+      })().catch(() => {}).finally(() => { this.refreshing = null; });
+    };
+    this.timer = setInterval(refresh, 1000); this.timer.unref(); refresh();
+  }
+  async close(): Promise<void> {
+    this.closed = true; if (this.timer) clearInterval(this.timer);
+    for (const close of this.streams) close();
+    await this.refreshing;
+    await Promise.allSettled([...this.sessions.values()].map(async pending => (await pending).supervisor.close()));
+  }
+  private runtime(session: Session) {
+    return { status: !this.enabled(session.service.store.workspace) ? "disabled" : session.error ? "error" : this.options.autoStart === false ? "offline" : session.owned ? "online" : "external_owner", error: session.error ?? session.supervisor.lastError };
+  }
+  private enabled(workspace: string): boolean {
+    try { return loadConfig(this.options.configPath, workspace).rooms?.enabled !== false; }
+    catch (error) { return error instanceof Error && error.message.startsWith("no config found;"); }
+  }
+  async handle(request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> {
+    try { if (this.closed) throw new RoomHttpError(503, "server_closing", "服务正在关闭"); await this.route(request, response, url); }
+    catch (error) {
+      if (response.headersSent) { response.end(); return; }
+      const known = error instanceof RoomHttpError;
+      const status = known ? error.status : error instanceof z.ZodError || error instanceof SyntaxError ? 400 : error instanceof RoomRevisionConflict || (error instanceof Error && error.message === "idempotency key already used by a different command") ? 409 : error instanceof RoomCommandError ? 422 : (error as NodeJS.ErrnoException).code === "ENOENT" ? 404 : 503;
+      json(response, status, { code: known ? error.code : status === 400 ? "invalid_request" : status === 404 ? "not_found" : status === 409 ? "conflict" : status === 422 ? "command_rejected" : "room_unavailable", error: error instanceof z.ZodError ? "请求字段不符合协作群合同" : error instanceof Error ? error.message : String(error) });
+    }
+  }
+  private async route(request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> {
+    const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent), method = request.method ?? "GET";
+    if (parts.length === 2) {
+      if (method === "GET") {
+        const workspaces = this.workspaces(url), rooms: unknown[] = [], diagnostics: unknown[] = [];
+        for (const workspace of workspaces) {
+          try {
+            for (const id of this.roomIds(workspace)) {
+              try { const session = await this.session(workspace, id); rooms.push({ ...session.service.readRoomOverview(id), workspaceId: workspace.id, runtime: this.runtime(session) }); }
+              catch (error) { diagnostics.push({ workspaceId: workspace.id, roomId: id, error: String(error) }); }
+            }
+          } catch (error) { diagnostics.push({ workspaceId: workspace.id, error: String(error) }); }
+        }
+        json(response, 200, { schemaVersion: 1, rooms, workspaces, diagnostics }); return;
+      }
+      requireMethod(method, "POST");
+      const input = CreateRoom.parse(await body(request));
+      if (!this.enabled(this.cwd)) throw new RoomHttpError(503, "rooms_disabled", "协作群功能已关闭，已有记录仍可读取");
+      let workspace: Workspace;
+      if (input.workspaceId) {
+        const existing = resolveRegisteredWorkspace(input.workspaceId, { currentWorkspace: this.cwd, registryPath: this.options.registryPath });
+        if (!existing) throw new RoomHttpError(404, "workspace_missing", "工作区不存在或已停用");
+        workspace = existing;
+      } else {
+        const directory = path.join(this.options.managedRoot ?? path.join(os.homedir(), ".local", "share", "agentmesh", "room-workspaces"), input.idempotencyKey ? createHash("sha256").update(input.idempotencyKey).digest("hex") : randomUUID());
+        mkdirSync(directory, { recursive: true, mode: 0o700 });
+        workspace = currentWorkspaceRegistryEntry(directory);
+      }
+      const outputPath = input.outputPath ?? roomDirectory(workspace.path, ["outputs"], true);
+      const service = new RoomService(new RoomStore(workspace.path));
+      const state = await service.createRoom({ title: input.title, members: input.members, outputPath, idempotencyKey: input.idempotencyKey });
+      registerWorkspace(workspace.path, { registryPath: this.options.registryPath, label: input.title });
+      const session = await this.session(workspace, state.room.id);
+      json(response, 201, { schemaVersion: 1, roomId: state.room.id, workspace, room: state.room, members: state.members, runtime: this.runtime(session) }); return;
+    }
+    const roomId = parts[2], workspace = this.locate(roomId, url), session = await this.session(workspace, roomId);
+    const { service } = session, store = service.store, resource = parts.slice(3).join("/");
+    if (resource === "overview") {
+      requireMethod(method, "GET"); const index = store.readIndex(roomId), state = { schemaVersion: 1, room: index.room } as RoomState;
+      for (const collection of ["members", "goals", "tasks", "turns", "outbox", "decisions", "recordedDecisions", "actionRequests", "controlRequests", "grants", "materialRequests", "artifactVersions"] as const) Object.assign(state, { [collection]: store.readCollection(roomId, index, collection) });
+      json(response, 200, { schemaVersion: 1, roomId, revision: state.room.revision, cursor: state.room.sequence, overview: projectRoomOverview(state), room: state.room, workspace,
+        goals: state.goals, tasks: state.tasks, decisions: state.decisions, recordedDecisions: state.recordedDecisions, actionRequests: state.actionRequests, controlRequests: state.controlRequests, grants: state.grants, materialRequests: state.materialRequests, artifacts: state.artifactVersions, turns: state.turns, runtime: this.runtime(session) }); return;
+    }
+    if (resource === "history" || resource === "events") {
+      requireMethod(method, "GET");
+      const after = roomInteger(url.searchParams.get("after") ?? (typeof request.headers["last-event-id"] === "string" ? request.headers["last-event-id"] : null), 0);
+      if (resource === "history") json(response, 200, readRoomHistory(store, roomId, after, roomInteger(url.searchParams.get("limit"), 100, 500)));
+      else {
+        let close: () => void;
+        close = streamRoomEvents(response, cursor => readRoomHistory(store, roomId, cursor, 100), after, { pollIntervalMs: this.options.eventPollIntervalMs, onClose: () => this.streams.delete(close) });
+        this.streams.add(close);
+      }
+      return;
+    }
+    if (resource === "commands" || (resource === "view-cursor" && method === "PUT")) {
+      requireMethod(method, resource === "commands" ? "POST" : "PUT");
+      const data = await body(request);
+      const input = resource === "commands" ? RoomCommandRequestSchema.parse(data) : (() => { const view = ViewCursor.parse(data); return { idempotencyKey: view.idempotencyKey, goalId: null, goalGeneration: null, command: { type: "view_cursor.update" as const, sequence: view.sequence } }; })();
+      const result = await service.applyRoomCommand(roomId, input, { kind: "user" });
+      json(response, result.receipt.status === "accepted" ? 200 : result.receipt.failureCode === "stale_revision" ? 409 : result.receipt.status === "unsupported" ? 422 : 422,
+        { schemaVersion: 1, roomId, revision: result.state.room.revision, cursor: result.state.room.sequence, replayed: result.replayed, receipt: result.receipt }); return;
+    }
+    if (resource === "view-cursor") {
+      requireMethod(method, "GET"); const { room } = store.readIndex(roomId);
+      json(response, 200, { schemaVersion: 1, roomId, revision: room.revision, sequence: room.viewSequence, cursor: room.sequence }); return;
+    }
+    if (resource === "context-preview") {
+      requireMethod(method, "POST"); json(response, 200, new RoomContextService(store).preview(roomId, Preview.parse(await body(request)))); return;
+    }
+    requireMethod(method, "GET");
+    if (resource === "context") {
+      const state = store.read(roomId);
+      json(response, 200, { schemaVersion: 1, roomId, revision: state.room.revision, entries: state.contextEntries, materials: state.materialVersions, decisions: state.recordedDecisions }); return;
+    }
+    if (parts[3] === "members" && parts.length === 5) {
+      const state = store.read(roomId), member = state.members.find(m => m.id === parts[4]);
+      if (!member) throw new RoomHttpError(404, "member_missing", "成员不属于此群");
+      json(response, 200, RoomMemberDetailSchema.parse({ schemaVersion: 1, roomId, revision: state.room.revision, member,
+        tasks: state.tasks.filter(t => t.ownerId === member.id || t.reviewerId === member.id), turns: state.turns.filter(t => t.memberId === member.id), pendingMessageIds: state.messages.filter(m => m.to === member.id && ["queued", "claimed"].includes(m.deliveryState)).map(m => m.id) })); return;
+    }
+    if (parts[3] === "turns" && parts[5] === "context" && parts.length === 6) {
+      if (!store.read(roomId).turns.some(t => t.id === parts[4])) throw new RoomHttpError(404, "turn_missing", "回合不属于此群");
+      json(response, 200, new RoomContextService(store).readTurnContext(roomId, parts[4])); return;
+    }
+    if (parts[3] === "artifacts" && parts[5] === "versions" && parts.length === 7) {
+      const state = store.read(roomId);
+      if (!state.artifactVersions.some(v => v.id === parts[6] && v.artifactId === parts[4])) throw new RoomHttpError(404, "artifact_missing", "成果版本不属于此群或成果");
+      json(response, 200, new RoomArtifactService(store).readVersion(roomId, parts[6])); return;
+    }
+    throw new RoomHttpError(404, "route_missing", "接口不存在");
+  }
+}
+
+function json(response: ServerResponse, status: number, payload: unknown): void {
+  response.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }); response.end(JSON.stringify(payload));
+}
+function requireMethod(actual: string, expected: string): void {
+  if (actual !== expected) throw new RoomHttpError(405, "method_not_allowed", "请求方法不支持");
+}
+async function body(request: IncomingMessage): Promise<unknown> {
+  if (!request.headers["content-type"]?.toLowerCase().startsWith("application/json")) throw new RoomHttpError(415, "json_required", "需要 application/json");
+  const chunks: Buffer[] = []; let bytes = 0;
+  for await (const chunk of request) {
+    const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk); bytes += data.length;
+    // Allow a 256 KiB artifact plus its escaped JSON framing without unbounded input.
+    if (bytes > 2 * 1024 * 1024) throw new RoomHttpError(413, "body_too_large", "请求正文超过上限");
+    chunks.push(data);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}

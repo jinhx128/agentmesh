@@ -8,6 +8,8 @@ import { RoomService } from "./service.js";
 import { RoomScheduler } from "./scheduler.js";
 import { RoomMaterialService } from "./materials.js";
 import { RoomRecoveryService, type RoomRecoveryOptions } from "./recovery.js";
+import { pauseRoomForDisabledConfig, type RoomEmitter } from "./controls.js";
+import { activeRoomTurn, closedRoomGoal, pendingRoomControl } from "./tasks.js";
 import { readRoomFile, replaceRoomFile, roomDirectory, roomProcessOwner, roomProcessOwnerIsLive, syncRoomDirectory, withRoomTransaction, writeRoomFile } from "./transactions.js";
 
 const OwnerSchema=z.strictObject({pid:z.number().int().positive(),host:z.string(),start:z.string().nullable(),token:z.string().uuid()});
@@ -18,6 +20,8 @@ export interface RoomSupervisorOptions {
   materials?:Pick<RoomMaterialService,"process"|"recoverInterrupted">;
   recovery?:RoomRecoveryOptions;
   turnTimeoutMs?:number; pollIntervalMs?:number;
+  enabled?:()=>boolean;
+  configPath?:string;
 }
 
 /** One local owner per room. Ownership is acquired under the existing atomic
@@ -38,7 +42,7 @@ export class RoomSupervisor {
   lastError:string|null=null;
   constructor(readonly service:RoomService,private readonly options:RoomSupervisorOptions={}) {
     this.scheduler=new RoomScheduler(service);
-    this.runner=options.runner??new RoomInvocationRunner(service);
+    this.runner=options.runner??new RoomInvocationRunner(service,{configPath:options.configPath});
     this.materials=options.materials??new RoomMaterialService(service.store);
     this.recovery=new RoomRecoveryService(service, options.recovery);
     if(options.pollIntervalMs!==undefined&&(!Number.isSafeInteger(options.pollIntervalMs)||options.pollIntervalMs<0))throw new Error("invalid room poll interval");
@@ -73,11 +77,19 @@ export class RoomSupervisor {
   private async pump():Promise<number> {
     const roomId=this.roomId;
     if(!roomId||this.closing||!this.ownsLease())return 0;
+    if(this.options.enabled?.()===false) {
+      await this.suspend(roomId);
+      for(const turn of this.service.store.read(roomId).turns.filter(t=>t.state==="stopping")) {
+        const handle=this.handles.get(turn.id);
+        if(handle)handle.stop();else await this.recovery.stop(roomId,turn.id);
+      }
+      return 0;
+    }
     await this.scheduler.maintain(roomId);
     let state=this.service.store.read(roomId),started=0;
     // Continuations use the same atomic scheduling checks as fresh work.
     for (const queued of state.turns.filter(t=>t.state==="queued")) {
-      if(this.closing)break;
+      if(this.closing||this.options.enabled?.()===false)break;
       const actor=await this.scheduler.promoteQueued(roomId,queued.id,queued.epoch);
       if(!actor)continue;
       try {const handle=await this.runner.startTurn(roomId,actor,{timeoutMs:this.options.turnTimeoutMs??600_000});this.handles.set(actor.turnId,handle);started++;void handle.result.catch(error=>{this.lastError=String(error);}).finally(()=>this.handles.delete(actor.turnId));}
@@ -99,7 +111,7 @@ export class RoomSupervisor {
     }
     // A bounded pump coalesces notifications; it never holds a transaction
     // during provider IO. The scheduler enforces per-member and goal capacity.
-    for(let count=0;count<32&&!this.closing;count++) {
+    for(let count=0;count<32&&!this.closing&&this.options.enabled?.()!==false;count++) {
       const actor=await this.scheduler.claimNext(roomId);if(!actor)break;
       try {
         const handle=await this.runner.startTurn(roomId,actor,{timeoutMs:this.options.turnTimeoutMs??600_000});
@@ -114,6 +126,21 @@ export class RoomSupervisor {
       }
     }
     return started;
+  }
+  private async suspend(roomId:string):Promise<void> {
+    const state=this.service.store.read(roomId),goal=state.goals.find(g=>g.id===state.room.currentGoalId);
+    if((!goal||closedRoomGoal(goal.state)||goal.state==="paused"||state.controlRequests.some(r=>r.operation.type==="goal.pause"&&r.operation.goalId===goal.id&&pendingRoomControl(r.state)))&&!state.turns.some(t=>["queued","starting","running"].includes(t.state)))return;
+    await this.service.store.transact(roomId,{idempotencyKey:`sys.disabled:${state.room.revision}`,commandHash:"d".repeat(64)},s=>{
+      const events:import("./store.js").RoomEventDraft[]=[];
+      const emit:RoomEmitter=(type,entityId,message,goalId=null)=>events.push({id:randomUUID(),type,actorId:"user",entityId,message,goalId});
+      const current=s.goals.find(g=>g.id===s.room.currentGoalId);
+      if(current&&!closedRoomGoal(current.state)&&current.state!=="paused"&&!s.controlRequests.some(r=>r.operation.type==="goal.pause"&&r.operation.goalId===current.id&&pendingRoomControl(r.state)))pauseRoomForDisabledConfig(s,current.id,emit);
+      for(const turn of s.turns.filter(t=>activeRoomTurn(t.state)||t.state==="queued")) {
+        if(turn.state==="stopping")continue;
+        turn.state=turn.state==="queued"?"cancelled":"stopping";emit("turn.changed",turn.id,"协作群配置已关闭，停止当前回合",turn.goalId);
+      }
+      return{events,receipt:{status:"accepted",entityId:roomId,entityRevision:null,reason:"rooms.enabled=false"}};
+    });
   }
   async close():Promise<void> {
     this.closing=true;if(this.timer){clearInterval(this.timer);this.timer=null;}

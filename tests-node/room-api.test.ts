@@ -1,0 +1,210 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { AddressInfo } from "node:net";
+import test from "node:test";
+import { createStudioServer } from "../packages/app-server/src/server.js";
+import { loadConfig, parseAgentmeshToml } from "../packages/runtime/src/config.js";
+import type { StudioRoomOptions } from "../packages/app-server/src/rooms.js";
+import { RoomService } from "../packages/runtime/src/rooms/service.js";
+import { RoomStore } from "../packages/runtime/src/rooms/store.js";
+
+async function setup(t: any, options: { rooms?: StudioRoomOptions; config?: string } = {}) {
+  const workspace = mkdtempSync(path.join(tmpdir(), "room-api-"));
+  const output = path.join(workspace, "output"); mkdirSync(output);
+  const store = new RoomStore(workspace), service = new RoomService(store);
+  const state = await service.createRoom({ title: "研究团队", outputPath: output, members: [
+    { agentId: "test", name: "主持", role: "coordinator", responsibility: "汇总" },
+    { agentId: "test", name: "专员", role: "specialist", responsibility: "研究" },
+  ] });
+  const configPath = path.join(workspace, "config.toml");
+  writeFileSync(configPath, options.config ?? "schema_version = 1\n");
+  const server = createStudioServer({ cwd: workspace, configPath, authToken: "secret", rooms: { autoStart: false, registryPath: path.join(workspace, "registry.json"), managedRoot: path.join(workspace, "managed"), ...options.rooms } });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  t.after(async () => { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); rmSync(workspace, { recursive: true, force: true }); });
+  const request = async (route: string, body?: unknown, method = body === undefined ? "GET" : "POST") => {
+    const response = await fetch(url + route, { method, headers: { Authorization: "Bearer secret", "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    return { status: response.status, body: await response.json() as any };
+  };
+  const root = `/api/rooms/${state.room.id}`;
+  const command = (command: any, idempotencyKey = randomUUID(), extra = {}) => request(root + "/commands", { idempotencyKey, goalId: null, goalGeneration: null, command, ...extra });
+  return { workspace, output, service, store, state, url, root, request, command, configPath, server };
+}
+
+test("room HTTP routes require existing auth and expose one-revision overview with offline status", async t => {
+  const c = await setup(t);
+  assert.equal((await fetch(c.url + c.root + "/overview")).status, 401);
+  assert.equal((await fetch(c.url + c.root + "/events?auth_token=secret")).status, 401);
+  const result = await c.request(c.root + "/overview");
+  assert.equal(result.status, 200);
+  assert.equal(result.body.overview.revision, result.body.revision);
+  assert.equal(result.body.overview.cursor, result.body.cursor);
+  assert.equal(result.body.overview.members.length, 2);
+  assert.equal(result.body.runtime.status, "offline");
+  const list = await c.request("/api/rooms?scope=current");
+  assert.equal(list.status, 200); assert.equal(list.body.rooms[0].roomId, c.state.room.id);
+});
+
+test("rooms configuration defaults on, preserves an explicit off value and rejects invalid values", async t => {
+  const c = await setup(t, { config: "schema_version = 1\n[rooms]\nenabled = false\n" });
+  assert.equal(loadConfig(c.configPath, c.workspace).rooms?.enabled, false);
+  assert.equal(parseAgentmeshToml("schema_version = 1", "default").rooms?.enabled ?? true, true);
+  assert.throws(() => parseAgentmeshToml('[rooms]\nenabled = "false"', "bad"), /enabled/);
+});
+
+test("two Studio instances share one supervisor and disabling rooms stops active work while keeping reads", async t => {
+  const starts: string[] = [], stops: string[] = [];
+  let c: Awaited<ReturnType<typeof setup>>;
+  const supervisor = { pollIntervalMs: 20, runner: { startTurn: async (roomId: string, actor: any) => {
+    starts.push(actor.turnId);
+    let finish!: () => void;
+    const result = new Promise<void>(resolve => { finish = resolve; });
+    let stopped = false;
+    return { result, stop: () => {
+      if (stopped) return; stopped = true; stops.push(actor.turnId);
+      void c.service.confirmTurnStopped(roomId, { turnId: actor.turnId, epoch: actor.epoch, outcome: "clean", evidence: "fake runner confirmed exited" }).then(finish, finish);
+    } };
+  } } };
+  c = await setup(t, { rooms: { autoStart: true, supervisor } });
+  const second = createStudioServer({ cwd: c.workspace, configPath: c.configPath, authToken: "secret", rooms: { registryPath: path.join(c.workspace, "registry.json"), supervisor } });
+  await new Promise<void>(resolve => second.listen(0, "127.0.0.1", resolve));
+  t.after(async () => { second.closeAllConnections(); await new Promise<void>(resolve => second.close(() => resolve())); });
+  const eventually = async (check: () => boolean) => { const end = Date.now() + 5000; while (!check() && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 20)); assert.ok(check()); };
+  await c.command({ type: "goal.create", title: "研究", request: "开始", criteria: ["完成报告"], deliveries: [{ id: "report", kind: "document", title: "报告", required: true, reviewRequired: false, state: "draft", acceptedVersionId: null }] });
+  await eventually(() => starts.length > 0); assert.equal(starts.length, 1);
+  writeFileSync(c.configPath, "schema_version = 1\n[rooms]\nenabled = false\n");
+  await eventually(() => stops.length === 1);
+  await eventually(() => c.store.read(c.state.room.id).goals[0].state === "paused");
+  const result = await c.request(c.root + "/overview");
+  assert.equal(result.status, 200); assert.equal(result.body.runtime.status, "disabled");
+  assert.equal(starts.length, 1);
+});
+
+test("HTTP binds the user actor and replays a duplicate command without duplicate messages", async t => {
+  const c = await setup(t), key = randomUUID(), message = { type: "message.send", to: c.state.members[0].id, body: "先讨论方案" };
+  const first = await c.command(message, key), repeated = await c.command(message, key);
+  assert.equal(first.status, 200); assert.equal(repeated.status, 200);
+  assert.equal(repeated.body.replayed, true); assert.equal(repeated.body.receipt.id, first.body.receipt.id);
+  assert.equal(c.store.read(c.state.room.id).messages.length, 1);
+  const forged = await c.command(message, randomUUID(), { actor: { kind: "member", memberId: c.state.members[1].id } });
+  assert.equal(forged.status, 400); assert.equal(c.store.read(c.state.room.id).messages.length, 1);
+  assert.equal((await c.command({ ...message, body: "changed" }, key)).status, 409);
+});
+
+test("unrelated member edits and chat do not conflict; the same stale member returns its current revision", async t => {
+  const c = await setup(t), [host, worker] = c.state.members;
+  const edit = (memberId: string, expectedRevision: number) => ({ type: "member.edit", memberId, expectedRevision, name: "新昵称", responsibility: "新职责" });
+  assert.equal((await c.command(edit(host.id, 0))).status, 200);
+  assert.equal((await c.command({ type: "message.send", to: host.id, body: "插话" })).status, 200);
+  assert.equal((await c.command(edit(worker.id, 0))).status, 200);
+  const stale = await c.command(edit(host.id, 0));
+  assert.equal(stale.status, 409); assert.equal(stale.body.receipt.entityRevision, 1);
+  assert.equal(stale.body.revision, c.store.readIndex(c.state.room.id).room.revision);
+});
+
+test("foreign room references are rejected and view cursors advance monotonically without waking members", async t => {
+  const c = await setup(t);
+  const other = await c.service.createRoom({ title: "另一群", outputPath: c.output, members: [{ agentId: "test", name: "主持", responsibility: "汇总", role: "coordinator" }] });
+  assert.equal((await c.request(c.root + `/members/${other.members[0].id}`)).status, 404);
+  const before = c.store.read(c.state.room.id);
+  const invalid = await c.command({ type: "member.edit", memberId: other.members[0].id, expectedRevision: 0, name: "冒充", responsibility: "错误" });
+  assert.equal(invalid.status, 422);
+  assert.deepEqual(c.store.read(c.state.room.id).members, before.members);
+  const sequence = c.store.readIndex(c.state.room.id).room.sequence;
+  const advance = await c.request(c.root + "/view-cursor", { sequence: sequence + 100, idempotencyKey: randomUUID() }, "PUT");
+  assert.equal(advance.status, 200);
+  await c.request(c.root + "/view-cursor", { sequence: 0, idempotencyKey: randomUUID() }, "PUT");
+  const cursor = await c.request(c.root + "/view-cursor");
+  assert.equal(cursor.body.sequence, sequence);
+  assert.equal(c.store.read(c.state.room.id).outbox.length, 0);
+});
+
+test("history is paged, includes linked message bodies, and future cursors require a new snapshot", async t => {
+  const c = await setup(t);
+  for (const body of ["一", "二", "三"]) await c.command({ type: "message.send", to: c.state.members[0].id, body });
+  const first = await c.request(c.root + "/history?after=0&limit=2");
+  assert.equal(first.status, 200); assert.equal(first.body.events.length, 2); assert.equal(first.body.hasMore, true);
+  const next = await c.request(c.root + `/history?after=${first.body.cursor}&limit=100`);
+  assert.ok(next.body.events.every((e: any) => e.sequence > first.body.cursor));
+  assert.ok([...first.body.messages, ...next.body.messages].some((m: any) => m.body === "三"));
+  assert.equal((await c.request(c.root + "/history?after=1junk")).status, 400);
+  const expired = await c.request(c.root + "/history?after=99999");
+  assert.equal(expired.status, 409); assert.equal(expired.body.code, "cursor_reset_required");
+});
+
+test("HTTP creates a persistent room without Git and context preview does not create a turn", async t => {
+  const c = await setup(t);
+  const list = await c.request("/api/rooms?scope=current"); assert.equal(list.status, 200);
+  const result = await c.request("/api/rooms", { title: "文档群", outputPath: c.output, members: [{ agentId: "test", name: "主持", role: "coordinator", responsibility: "写文档" }], workspaceId: list.body.workspaces[0].id });
+  assert.equal(result.status, 201);
+  const message = await c.command({ type: "message.send", to: c.state.members[0].id, body: "准备下次答复" });
+  const preview = await c.request(c.root + "/context-preview", { memberId: c.state.members[0].id, goalId: null, taskId: null, triggerMessageIds: [message.body.receipt.entityId] });
+  assert.equal(preview.status, 200); assert.equal(preview.body.kind, "preview");
+  assert.equal(c.store.read(c.state.room.id).turns.length, 0);
+  assert.equal((await c.request(c.root + "/context")).status, 200);
+  assert.equal((await c.request(c.root + "/turns/missing/context")).status, 404);
+});
+
+test("oversized HTTP JSON gets a bounded 413 response and malformed JSON gets 400", async t => {
+  const c = await setup(t);
+  const result = await c.command({ type: "message.send", to: c.state.members[0].id, body: "x".repeat(2 * 1024 * 1024) });
+  assert.equal(result.status, 413);
+  const invalid = await fetch(c.url + c.root + "/commands", { method: "POST", headers: { Authorization: "Bearer secret", "Content-Type": "application/json" }, body: "{" });
+  assert.equal(invalid.status, 400);
+});
+
+test("managed creation is retry-safe and output directory repair is an explicit user command", async t => {
+  const c = await setup(t), key = randomUUID();
+  const input = { idempotencyKey: key, title: "持久文档组", members: [{ agentId: "test", name: "主持", role: "coordinator", responsibility: "撰写" }] };
+  const [first, repeated] = await Promise.all([c.request("/api/rooms", input), c.request("/api/rooms", input)]);
+  assert.equal(first.status, 201); assert.equal(repeated.status, 201); assert.equal(first.body.roomId, repeated.body.roomId);
+  assert.equal((await c.request("/api/rooms", { ...input, title: "不同请求" })).status, 409);
+  const output = path.join(c.workspace, "new-output"); mkdirSync(output);
+  const configured = await c.command({ type: "room.output.configure", expectedOutputPath: c.state.room.outputPath, outputPath: output });
+  assert.equal(configured.status, 200); assert.equal(c.store.read(c.state.room.id).room.outputPath, realpathSync(output));
+  assert.equal((await c.command({ type: "room.output.configure", expectedOutputPath: c.state.room.outputPath, outputPath: c.output })).status, 409);
+});
+
+test("context revision conflicts use the same explicit 409 contract as task and member edits", async t => {
+  const c = await setup(t);
+  const added = await c.command({ type: "context.add", goalId: null, kind: "fact", body: "原资料", hardConstraint: false, sourceRefs: [] });
+  assert.equal(added.status, 200);
+  const entry = c.store.read(c.state.room.id).contextEntries[0];
+  const edit = { type: "context.revise", entryId: entry.id, expectedRevision: 0, body: "资料修订", sourceRefs: [] };
+  assert.equal((await c.command(edit)).status, 200);
+  const stale = await c.command(edit);
+  assert.equal(stale.status, 409); assert.equal(stale.body.receipt.entityRevision, 1);
+});
+
+test("independent task edits retain object revisions across unrelated edits and chat", async t => {
+  const c = await setup(t);
+  await c.command({ type: "goal.create", title: "研究", request: "比较两个方案", criteria: ["清楚"], deliveries: [{ id: "report", kind: "document", title: "报告", required: true, reviewRequired: false, state: "draft", acceptedVersionId: null }] });
+  const goal = c.store.read(c.state.room.id).goals[0], scope = { goalId: goal.id, goalGeneration: goal.generation };
+  for (const title of ["方案 A", "方案 B"]) assert.equal((await c.command({ type: "task.propose", title, criteria: ["有依据"], dependsOn: [] }, randomUUID(), scope)).status, 200);
+  const [a, b] = c.store.read(c.state.room.id).tasks;
+  const edit = (task: typeof a) => ({ type: "task.edit", taskId: task.id, expectedRevision: task.revision, title: task.title + " 修订", criteria: task.criteria, priority: 1 });
+  assert.equal((await c.command(edit(a), randomUUID(), scope)).status, 200);
+  assert.equal((await c.command({ type: "message.send", to: c.state.members[0].id, body: "增加对比" }, randomUUID(), scope)).status, 200);
+  assert.equal((await c.command(edit(b), randomUUID(), scope)).status, 200);
+  assert.equal((await c.command(edit(a), randomUUID(), scope)).status, 409);
+});
+
+test("HTTP overview replays P1 ownership and attention counts at one committed revision", async t => {
+  const c = await setup(t), fixture = JSON.parse(readFileSync("tests-node/fixtures/rooms/general-team.json", "utf8"));
+  for (const snapshot of fixture.state.contextSnapshots) snapshot.bodyRef = c.store.putBlob(c.state.room.id, "录制输入");
+  for (const version of fixture.state.artifactVersions) version.bodyRef = version.contentHash = c.store.putBlob(c.state.room.id, "录制成果");
+  await c.store.transact(c.state.room.id, { idempotencyKey: randomUUID(), commandHash: "f".repeat(64) }, state => {
+    const room = { ...fixture.state.room, id: state.room.id, revision: state.room.revision, sequence: state.room.sequence, viewSequence: 0, workspacePath: state.room.workspacePath, outputPath: state.room.outputPath };
+    Object.assign(state, fixture.state, { room });
+    return { events: [{ id: randomUUID(), type: "goal.changed", actorId: "user", entityId: room.currentGoalId, goalId: room.currentGoalId, message: "录制场景回放" }], receipt: { status: "accepted", entityId: null, entityRevision: null, reason: "fixture" } };
+  });
+  const { body, status } = await c.request(c.root + "/overview");
+  assert.equal(status, 200); assert.equal(body.overview.revision, body.revision);
+  assert.deepEqual(body.overview.members.map((m: any) => [m.id, m.taskIds]), fixture.overview.members.map((m: any) => [m.id, m.taskIds]));
+  assert.equal(body.overview.attention.decisions, fixture.overview.attention.decisions);
+  assert.equal(body.overview.attention.blockedTasks, fixture.overview.attention.blockedTasks);
+  assert.equal(body.overview.currentGoalId, fixture.overview.currentGoalId);
+});

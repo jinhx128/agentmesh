@@ -246,6 +246,7 @@ export const RoomUserCommandSchema = z.union([
   z.strictObject({ type: z.literal("artifact.accept"), goalId: Id, deliveryId: Id, versionId: Id, expectedRevision: Revision }),
   z.strictObject({ type: z.literal("turn.reconcile"), turnId: Id, resolution: z.enum(["continue", "abandon"]), evidence: Text }),
   z.strictObject({ type: z.enum(["room.archive", "room.restore"]) }),
+  z.strictObject({ type: z.literal("room.output.configure"), expectedOutputPath: Text, outputPath: Text }),
 ]);
 export type RoomUserCommand = z.infer<typeof RoomUserCommandSchema>;
 export const RoomCommandRequestSchema = z.strictObject({
@@ -270,13 +271,14 @@ export const RoomOutboxItemSchema = z.strictObject({
 });
 export const RoomEventSchema = z.strictObject({
   id: Id, sequence: z.number().int().positive(), revision: z.number().int().positive(), at: z.iso.datetime(),
-  type: z.enum(["goal.activated", "task.ready", "artifact.in_review", "review.revise", "delivery.ready", "dependency.resolved", "message.received", "material.completed", "material.changed", "decision.resolved", "room.created", "room.archived", "room.restored", "member.changed", "goal.changed", "task.changed", "turn.changed", "message.sent", "context.changed", "artifact.submitted", "review.submitted", "decision.requested", "grant.changed", "budget.changed", "command.rejected", "control.requested", "control.changed", "action_request.changed", "task.proposed", "turn.continue"]),
+  type: z.enum(["goal.activated", "task.ready", "artifact.in_review", "review.revise", "delivery.ready", "dependency.resolved", "message.received", "material.completed", "material.changed", "decision.resolved", "room.created", "room.archived", "room.restored", "room.configured", "member.changed", "goal.changed", "task.changed", "turn.changed", "message.sent", "context.changed", "artifact.submitted", "review.submitted", "decision.requested", "grant.changed", "budget.changed", "command.rejected", "control.requested", "control.changed", "action_request.changed", "task.proposed", "turn.continue"]),
   goalId: NullableId, actorId: Id, entityId: Id, message: z.string(),
 });
 export const RoomViewCursorSchema = z.strictObject({ sequence: Revision });
 const RoomSchema = z.strictObject({
   id: Id, title: Text, workspacePath: Text, outputPath: Text, revision: Revision,
   outputAnchor: z.strictObject({ dev: Revision, ino: Revision }).optional(),
+  creationRequestHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   state: z.enum(["open", "archived"]), currentGoalId: NullableId, coordinatorId: NullableId, viewSequence: Revision, sequence: Revision,
 });
 const RoomStateDataSchema = z.strictObject({
