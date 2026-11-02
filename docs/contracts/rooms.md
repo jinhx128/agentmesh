@@ -1,6 +1,6 @@
 # 协作群合同 v1
 
-本合同由 `packages/core/src/rooms.ts` 导出，根 `plan.md` 为范围与进度事实源。Schema 校验数据形状和引用；它不是授权器。RoomService 在可信调用身份、目标代际、对象版本和当前授权下执行写入。P2已具备持久状态、资料、上下文、成果和复核服务，尚未接入真实调度、HTTP或Studio，产品仍不可运行。
+本合同由 `packages/core/src/rooms.ts` 导出，根 `plan.md` 为范围与进度事实源。Schema 校验数据形状和引用；它不是授权器。RoomService 在可信调用身份、目标代际、对象版本和当前授权下执行写入。P1–P3 已具备持久状态、资料、上下文、成果复核、受控调用、自动调度和显式恢复；HTTP 与 Studio 入口尚未接入，产品保持 `not_ready`。
 
 ## 身份、版本与不可变字段
 
@@ -67,13 +67,17 @@ MaterialRequest.revision 支持显式补料后的新读取代际；clientRequest
 | paused / waiting_user → active | 用户继续或所登记等待事项完成；预算及中断重新校验 |
 | 非终态 Goal → completed | 必需交付 accepted + 精确版本复核 + 无必需决策/未决任务/活动或中断回合 |
 | 非终态 Goal → cancelled / failed | 控制或不可恢复错误；关闭代际并取消未投递工作 |
-| Turn.queued → starting → running | 同事务记录 intent/预算，进程启动证据，冻结上下文 |
+| Turn.queued → starting → running | 原子预留预算/冻结上下文；另存调用 intent 后启动，以真实进程启动证据进入 running；排队继续提升时重查条件并冻结新输入 |
 | starting / running → stopping → cancelled / interrupted | 外部停止、退出证据；未知副作用用 interrupted |
 | running → succeeded / failed | 已验证最终通道与退出状态；成功退出不等于业务完成 |
 
 Task.suspended 与业务状态正交：停止确认前仍 running + stopping，干净退出后 ready 且 suspended；未知副作用为 interrupted。咨询/复核 Turn 可引用 taskId，但不持该任务的负责人执行身份。
 
 控制请求持久化为 waiting_stop / waiting_reconcile / waiting_assignment / applied / cancelled。停止按实时目标、成员和群范围拦截后来新增的工作；冲突同时检查目标、任务和回合，包含无任务的主持回合。改派/交接目标成员在请求处理期间不能停用。失效接手者进入待安置，新的同目标安置显式取代旧请求；确认进程退出的事实不会因为接手者失效而回滚。停用主持后 coordinatorId=null，目标暂停，主持交接不清除用户局部暂停。
+
+RoomSupervisor 取得本机单所有者后先恢复孤立回合与材料，再开始调度。未确认进程组退出则保留 stopping；只能对已核实本机 PID/启动标识的进程发送 TERM/KILL。外部主机、身份未知或原 leader 不在但进程组仍存在时不猜测退出。恢复原因与 recoveryRef 在等待停止前持久化，后续 tick 与晚到结果不能把重启未知结果改成干净取消；确认退出后进入 interrupted 并推进 waiting_reconcile。进程组控制不等于操作系统沙箱。
+
+turn.reconcile 仅用户可执行一次。continue 创建新 attempt，重新预留额度并保留旧回合；queued 继续占用成员与并发许可，启动前重查目标代际、控制、依赖、指派及复核版本，重新冻结当前输入。依赖等变化使继续不再适用时取消未启动 attempt，释放成员供普通任务调度；时长耗尽同样取消排队继续。原始已核对动作回执、用户核对证据在同任务/成员/目标代际内作为必需输入保留，连续恢复也不能遗漏；无目标答复只关联原问题。必需回执超上下文预算时明确失败，不静默裁掉。
 
 授权待办使用 ActionRequest，不能凭“当前没有 Grant”推测计数。当前可执行授权请求仅 task.manage 和有限的 decision.adopt；新增 URL 走资料补料流程，不逐条生成授权弹窗。Grant 必须匹配目标、对象、成员、次数和期限；目标结束同时关闭请求、撤销授权及排队工作。
 
@@ -112,3 +116,7 @@ ContextEntry保留kind、verification、冲突和原版本来源。只有用户�
 goalId=null 的直接答复仍有 Turn/快照，只允许 actions=[]、done、无 nextStep/waitingOn。该解析器拒绝越权信封；调用层仍应保留原文，并向用户显示需要发起目标，不能把解析错误吞掉。
 
 `ROOM_WAKE_EVENTS` 固定业务触发：目标激活→主持、任务 ready→负责人、送审→复核者、revise→负责人、交付就绪→主持、依赖/资料/决定→登记等待者、定向消息→接收者。显示通知和查看游标不入此表。
+
+RoomScheduler 以业务对象/版本产生和合并待办，原子认领后才调用 provider；单成员最多一个 queued/活动回合，未核对中断仍阻止该成员工作。无目标只执行一次直接答复，完整协作需要明确目标。活动时长预算排除暂停/等待用户，达到时长硬停；调用额度包含未启动的预留，收尾额度仅主持用于汇总且禁止执行协作动作。空队列、成功退出或主持的完成提议均不能替代交付和任务验收。
+
+受管调用仅允许匹配当前 CLI/配置/模型且未过期的能力证据。每个 attempt 使用独立 cwd，凭据环境与注册工作区解析分离；实际 stdin 为冻结正文，最终回答与日志隔离。首版仅使用禁用工具的文本成员，由 runtime 读取授权资料和保存成果；原生工具、业务目录修改和软件执行仍属 P7。当前已实测 provider 为 P3.1 记录的 Claude profile，证据有效期 24 小时，过期需要重新探针，不据旧报告永久放行。

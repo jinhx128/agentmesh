@@ -38,7 +38,7 @@ export const RoomInvocationResultSchema = z.strictObject({
     toolsEmpty:z.boolean().nullable(),mcpEmpty:z.boolean().nullable(),cwdMatched:z.boolean().nullable(),toolEvents:z.number().int().nullable(),
     requestActivityObserved:z.boolean(),finalObserved:z.boolean(),
   }),
-  failure:z.enum(["process","provider","binding"]).nullable(), parserDiagnostic:Diagnostic.nullable(),
+  failure:z.enum(["process","provider","binding","commit"]).nullable(), parserDiagnostic:Diagnostic.nullable(),
 });
 export type RoomInvocationCompletion = { process: InvocationProcessResult; protocol: RoomProtocolResult | null; evidenceRef: string; repairTurnId?: string; repair?: RoomInvocationCompletion };
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -126,20 +126,26 @@ export class RoomInvocationRunner {
       const result=(async():Promise<RoomInvocationCompletion>=>{
         const output=await processHandle.result;
         let failure:z.infer<typeof RoomInvocationResultSchema>["failure"]=null,parserDiagnostic:null|ReturnType<typeof invocationDiagnostic>=null,protocol:RoomProtocolResult|null=null;
+        let protocolStarted=false,commitUnknown=false;
         try {
           await startWrite;
           if(!output.spawned || !output.closeConfirmed || !output.processGroupGone || output.observerFailed || output.diagnostics.error) throw new Error("unconfirmed process lifecycle");
           const final=readRoomProviderFinal(call.agent.adapter,output,{cwd:call.executionCwd,expectedModel:intent.model,expectedPlugins:intent.plugins});
           assertRoomTurnActor(this.service.store.read(roomId),actor);
+          protocolStarted=true;
           protocol=await applyRoomTurnResult(this.service,roomId,actor,final.finalText);
         } catch(error) {
-          failure=output.exitCode!==0 || output.cancelled || output.timedOut || output.overflow || !output.processGroupGone ? "process" : "provider";
+          // Once protocol application starts, any unexpected persistence error
+          // may follow committed actions (including a published final receipt).
+          // Provider/process failure handling cannot erase that uncertainty.
+          commitUnknown=protocolStarted;
+          failure=commitUnknown ? "commit" : output.exitCode!==0 || output.cancelled || output.timedOut || output.overflow || !output.processGroupGone ? "process" : "provider";
           parserDiagnostic=invocationDiagnostic(String(error));
         }
         const {stdout,stderr,cwd:unusedCwd,...facts}=output;
         const evidence=RoomInvocationResultSchema.parse({schemaVersion:1,intentRef,...facts,observations:observeRoomProviderOutput(stdout,call.executionCwd),failure,parserDiagnostic});
         const evidenceRef=this.service.store.putBlob(roomId,JSON.stringify(evidence));
-        await this.finish(roomId,actor,evidenceRef,output,protocol);
+        await this.finish(roomId,actor,evidenceRef,output,protocol,commitUnknown);
         const completion:RoomInvocationCompletion={process:output,protocol,evidenceRef};
         const repairActor=!controller.signal.aborted && protocol?.repairEligible ? await reserveRoomRepair(this.service,roomId,actor.turnId) : null;
         if(repairActor) {
@@ -186,7 +192,7 @@ export class RoomInvocationRunner {
       return {events,receipt:{status:"accepted",entityId:turn.id,entityRevision:null,reason:JSON.stringify(diagnostic)}};
     }); } catch(error) { if(!(error instanceof PreflightNotOwned)) throw error; }
   }
-  private async finish(roomId:string,actor:RoomTurnActor,evidenceRef:string,output:InvocationProcessResult,protocol:RoomProtocolResult|null) {
+  private async finish(roomId:string,actor:RoomTurnActor,evidenceRef:string,output:InvocationProcessResult,protocol:RoomProtocolResult|null,commitUnknown=false) {
     await this.service.store.transact(roomId,{attemptId:actor.attemptId,idempotencyKey:"sys.invocation.finished",commandHash:hash({actor,evidenceRef})},s=>{
       // Always retain late execution evidence; an old epoch can never commit
       // actions or change the newer turn's business state.
@@ -197,11 +203,12 @@ export class RoomInvocationRunner {
         if(!output.processGroupGone || (output.spawned && !output.closeConfirmed)) turn.state="stopping";
         else {
           const stopping=turn.state==="stopping";
-          turn.state=protocol?.category==="unknown" ? "interrupted" : stopping || output.cancelled ? "cancelled" : protocol && protocol.category===null ? "succeeded" : "failed";
+          turn.state=commitUnknown || protocol?.category==="unknown" ? "interrupted" : stopping || output.cancelled ? "cancelled" : protocol && protocol.category===null ? "succeeded" : "failed";
+          if(turn.state==="interrupted")turn.interruptionReason=commitUnknown ? "协议持久化结果未知，请核对已提交动作后继续或放弃" : "动作结果未知，请核对后继续或放弃";
           if(turn.state==="succeeded"&&protocol?.envelope) {
             turn.disposition=protocol.envelope.disposition;turn.nextStep=protocol.envelope.nextStep;turn.waitingOn=protocol.envelope.waitingOn;
           }
-          if(stopping || output.cancelled) turn.epoch++;
+          if(stopping || output.cancelled || turn.state==="interrupted") turn.epoch++;
           if(turn.taskId && turn.purpose==="execute") {
             const task=s.tasks.find(t=>t.id===turn.taskId)!;
             if(task.state==="running") {

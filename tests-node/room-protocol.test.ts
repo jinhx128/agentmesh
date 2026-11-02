@@ -167,10 +167,10 @@ test("repair is allowed once only for zero-action revision errors with current s
   await c.send({type:"goal.pause",goalId:c.goalId}); assert.equal(canRepair(c.read(),c.actor.turnId,result),false);
 });
 
-async function runnerFixture(t:any, mode:"success"|"drift"|"nonzero"|"cancel"|"repair"|"repair_missing_probe"="success") {
+async function runnerFixture(t:any, mode:"success"|"drift"|"nonzero"|"cancel"|"repair"|"repair_missing_probe"|"actions"="success") {
   const c=await setup(t), script=path.join(c.workspace,"fake-claude.cjs");
   const init={type:"system",subtype:"init",session_id:"fake",tools:[],mcp_servers:[],model:mode==="drift" ? "different-model" : "actual-model",plugins:[]};
-  const final={type:"result",subtype:"success",session_id:"fake",is_error:false,result:envelope()};
+  const final={type:"result",subtype:"success",session_id:"fake",is_error:false,result:envelope(mode==="actions"?[{id:"created-task",action:{type:"task.propose",title:"已提交的子任务",criteria:["不得重复"],dependsOn:[]}}]:[])};
   writeFileSync(script,[
     "#!"+process.execPath,
     "if(process.argv.includes('--version')) {console.log('fake-claude-v1');process.exit(0)}",
@@ -209,6 +209,32 @@ test("managed runner resolves project registration but executes the exact snapsh
   assert.equal(c.store.readBlob(c.roomId,turn.invocationResultRef!).toString().includes("do-not-store-this-raw-value"),false);
   assert.equal(c.read().goals[0].budget.startedCalls,1);
   await assert.rejects(c.runner.startTurn(c.roomId,c.actor,{timeoutMs:5000}),/启动/);
+});
+
+test("protocol commit failures before or after persistence freeze side effects for explicit reconciliation",async t=>{
+  for(const phase of ["before","after"] as const) {
+    const c=await runnerFixture(t,"actions"),original=c.store.transact.bind(c.store);
+    let injected=false;
+    c.store.transact=async(...args:Parameters<typeof original>)=>{
+      if(args[1].idempotencyKey!=="sys.protocol.result"||injected)return original(...args);
+      injected=true;
+      if(phase==="after")await original(...args);
+      throw new Error("injected protocol persistence failure");
+    };
+    const result=await (await c.runner.startTurn(c.roomId,c.actor,{timeoutMs:5000})).result;
+    const state=c.read(),turn=state.turns[0],created=state.tasks.find(v=>v.title==="已提交的子任务")!;
+    assert.ok(injected);assert.ok(created);assert.equal(turn.state,"interrupted");
+    assert.equal(state.tasks[0].state,"interrupted");assert.equal(result.repair,undefined);
+    assert.ok(turn.interruptionReason);assert.equal(turn.reconciliation,null);
+    assert.equal(await new runtime.RoomScheduler(c.service).claimNext(c.roomId),null);
+    const reconciled=await c.send({type:"turn.reconcile",turnId:turn.id,resolution:"continue",evidence:"子任务已创建，后续不得重复"});
+    assert.equal(reconciled.receipt.status,"accepted");
+    const next=c.read().turns.at(-1)!;
+    assert.ok(await new runtime.RoomScheduler(c.service).promoteQueued(c.roomId,next.id,next.epoch));
+    const current=c.read(),snapshot=current.contextSnapshots.find(s=>s.id===current.turns.at(-1)!.contextSnapshotId)!;
+    assert.ok(c.store.readBlob(c.roomId,snapshot.bodyRef).toString().includes(created.id));
+    assert.equal(current.tasks.filter(v=>v.title==="已提交的子任务").length,1);
+  }
 });
 
 test("managed runner executes only one fresh repair and rejects uncharged attempts",async t=>{

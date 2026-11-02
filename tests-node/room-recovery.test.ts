@@ -298,3 +298,28 @@ test("two consecutive recoveries preserve earlier committed actions and user rec
   const body=c.store.readBlob(c.roomId,snapshot.bodyRef).toString("utf8");
   assert.ok(body.includes(actionId));assert.ok(body.includes(applied.receipt.entityId!));assert.match(body,/首次核对：任务确已提交/);assert.match(body,/再次核对：本次尚未执行新动作/);
 });
+
+test("explicit continuation of an interrupted repair cannot reset the one-repair limit",async t=>{
+  const c=await setup(t),original=c.read().turns[0],goal=c.read().goals[0];
+  const actor={kind:"member" as const,memberId:original.memberId,turnId:original.id,attemptId:original.attemptId,epoch:original.epoch};
+  const fail=async(turnId:string)=>c.store.transact(c.roomId,{idempotencyKey:randomUUID(),commandHash:"a".repeat(64)},s=>{
+    s.turns.find(v=>v.id===turnId)!.state="failed";s.tasks[0].state="failed";
+    return{events:[],receipt:{status:"accepted",entityId:null,entityRevision:null,reason:"synthetic confirmed process exit"}};
+  });
+  await runtime.applyRoomTurnResult(c.service,c.roomId,actor,"invalid JSON");await fail(original.id);
+  const repair=await runtime.reserveRoomRepair(c.service,c.roomId,original.id);assert.ok(repair);
+  await c.recovery.recover(c.roomId);
+  const result=await c.service.applyRoomCommand(c.roomId,{idempotencyKey:randomUUID(),goalId:goal.id,goalGeneration:goal.generation,command:{type:"turn.reconcile",turnId:repair.turnId,resolution:"continue",evidence:"已核对修正回合未提交动作"}},{kind:"user"});
+  assert.equal(result.receipt.status,"accepted",result.receipt.reason);
+  const queued=c.read().turns.at(-1)!;
+  const continued=await new runtime.RoomScheduler(c.service).promoteQueued(c.roomId,queued.id,queued.epoch);assert.ok(continued);
+  await c.store.transact(c.roomId,{idempotencyKey:randomUUID(),commandHash:"b".repeat(64)},s=>{
+    s.turns.find(v=>v.id===continued.turnId)!.state="running";
+    return{events:[],receipt:{status:"accepted",entityId:null,entityRevision:null,reason:"synthetic start"}};
+  });
+  const protocol=await runtime.applyRoomTurnResult(c.service,c.roomId,continued,"invalid JSON again");
+  assert.equal(protocol.repairEligible,false);
+  await fail(continued.turnId);
+  assert.equal(await runtime.reserveRoomRepair(c.service,c.roomId,continued.turnId),null);
+  assert.equal(c.read().turns.length,3);
+});

@@ -414,7 +414,7 @@ export class RoomService {
           const budgetChargedAt = goal ? reserveRoomCall(state, goal.id, turn.memberId, turn.purpose === "summarize") : undefined;
           const nextTurnId = randomUUID(), nextAttemptId = randomUUID(), nextSnapshotId = randomUUID();
           this.freezeTurnContext(state, { memberId: turn.memberId, goalId: turn.goalId, taskId: turn.taskId, triggerMessageIds: snapshot.triggerMessageIds, reviewTargetId: snapshot.reviewTargetId ?? null }, nextSnapshotId);
-          state.turns.push({ id: nextTurnId, memberId: turn.memberId, goalId: turn.goalId, taskId: turn.taskId, purpose: turn.purpose, attemptId: nextAttemptId, epoch: 1, state: "queued", contextSnapshotId: nextSnapshotId, reconciliation: null, budgetChargedAt });
+          state.turns.push({ id: nextTurnId, memberId: turn.memberId, goalId: turn.goalId, taskId: turn.taskId, purpose: turn.purpose, attemptId: nextAttemptId, epoch: 1, state: "queued", contextSnapshotId: nextSnapshotId, reconciliation: null, budgetChargedAt, repairOfAttemptId: turn.repairOfAttemptId });
           if (goal && turn.purpose === "summarize") goal.budget.closingTurnId = nextTurnId;
           emit("turn.changed", nextTurnId, "用户核对后创建新的待启动回合", turn.goalId);
         }
