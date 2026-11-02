@@ -113,7 +113,7 @@ Studio 的 `/api/rooms` 提供 GET 列表、POST 建群；`/api/rooms/:id` 下�
 
 overview 与 history 返回 revision/cursor；SSE 的 room.events 数据为 history 页，id 为已发 cursor，断线后带 after 或 Last-Event-ID 补读。使用 fetch Authorization header，拒绝 URL token。历史不裁剪；超出 head 的 cursor 返回409/cursor_reset_required，由客户端重取快照。订阅只读，不影响成员消息投递。查看游标仅由显式 PUT view-cursor 推进。
 
-commands 只接收 RoomCommandRequest，不接收调用方 actor。accepted 返回200，对象版本过期和幂等键内容冲突返回409，业务拒绝/unsupported 返回422，格式错误400，JSON 超2 MiB为413。message.send 不要求全群 expectedRevision；同一对象的编辑仍校验其当前版本。建群的 idempotencyKey 绑定请求内容，重复不会创建多个团队。
+commands 接收 RoomCommandRequest 和下述 Studio 展示适配命令，不接收调用方 actor。accepted 返回200，对象版本过期和幂等键内容冲突返回409，业务拒绝/unsupported 返回422，格式错误400，JSON 超2 MiB为413。message.send 不要求全群 expectedRevision；同一对象的编辑仍校验其当前版本。建群的 idempotencyKey 绑定请求内容，重复不会创建多个团队。
 
 rooms.enabled=false 阻止新调用并持久执行停止协议；已有局部控制不影响全目标停止覆盖，用户核对未知结果后各控制仍按原语义生效，历史继续可读。重新开启配置后需要显式恢复已暂停目标。输出目录用 room.output.configure 显式更新，要求停止/核对全部回合并匹配 expectedOutputPath。
 
@@ -136,3 +136,15 @@ turn.interrupt仅用户可执行，绑定turnId/expectedEpoch及目标代际；�
 members/:id/capability的GET读取有效证据、POST以幂等键启动最多四次合成调用；cancel只控制本Studio拥有的活动操作。相同工作区/注册Agent跨实例去重，未确认进程组退出保持stop_unconfirmed并阻止再次启动。逐调用保存spawn前意图、进程身份和退出事实，重启不以Studio退出推断子进程退出。当前版本缺失进程身份的崩溃窗口保守保留占用，需人工核对，不提供一键强行释放。
 
 客户端持久pending命令必须原key原内容重试；草稿确认按版本清理，晚回执不删除新草稿。409 cursor reset清两类快照并废弃旧请求；旧历史不回退最新投递状态。浏览器存储失败时阻止无法可靠记录身份的新提交。
+
+## Studio 来源与验收视图（P5.2）
+
+上下文、成果、决策与授权、全过程四个视图与会话/成员/任务互相连接。来源详情读取精确版本；消息通过 messages/:id 获取，不依赖消息恰好位于已加载的分页。trace/self_reported 明示未完整捕获。共同资料区别群、目标、任务范围，显式提升才能跨目标继承。历史目标只读，保留运行时明确允许的群知识提升。
+
+HTTP JSON 和 SSE 在展示边界统一脱敏，存储正文和原始 hash 不变。显示值不能用作原始对象身份：decision.choose 按 decisionId/expectedRevision/optionIndex 转换成核心 decision.respond；grant.approve 按 requestId 精确绑定原请求的目标、成员、能力和对象；context.revise_saved_sources 按条目 ID/版本保留原来源；decision.replace 按旧决定保留原 scope/来源。HTTP 转换后仍走既有用户权限、代际、实体 revision 和幂等检查。上述命令只供 Studio 适配，不加入成员动作协议。
+
+POST materials/provide 使用运行时原子登记，不在 HTTP 内同步读网络。新提供 locators 是目标级精确来源授权；失败请求通过 retryRequestId/expectedRevision 在事务内解析原来源，重复同键在 revision 改变后仍返回原回执。GET materials/:versionId 返回读取时间、原始 hash、脱敏正文及标记。
+
+overview 增加 reviews 和按 goalId 索引的 completionIssues，完成条件沿用核心投影。成果采纳绑定指定当前主版本及有效独立复核，最新 revise 或 stale 不能回找旧 pass；目标完成独立检查所有必需交付、任务、决定和未结束回合。任务详情提供用户选择证据验收和有理由豁免，done+stale 仍可明确豁免；豁免不自动解除交付义务。
+
+下一回合预览不启动调用；实际上下文读取冻结快照，展示四层输入、省略原因、字节、token unknown、宿主上下文 unknown，不展示内部推理。成果 Markdown 作为安全文本/结构渲染，代码围栏不执行；比较和下载保持精确版本，下载的是已脱敏展示正文。

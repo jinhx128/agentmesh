@@ -13,6 +13,12 @@ import { TaskBoard } from "./TaskBoard.js";
 import { RoomActionDialog } from "./RoomDialogs.js";
 import { CreateRoomDialog } from "./CreateRoomDialog.js";
 import { roomStatusLabel } from "./model.js";
+import { ContextInspector } from "./ContextInspector.js";
+import { ArtifactPanel } from "./ArtifactPanel.js";
+import { DecisionCard } from "./DecisionCard.js";
+import { Timeline } from "./Timeline.js";
+import { RoomDetails } from "./RoomDetails.js";
+import type { RoomFocus } from "./SourceLinks.js";
 
 // View preferences are optional; command acknowledgements use stricter durable
 // storage in model.ts so a lost response can never silently become a new send.
@@ -47,16 +53,18 @@ export function RoomPage({ client, active }: { client: StudioApiClient; active: 
 function RoomWorkspace({ client, roomId, workspaceId, active, agents }: { client: StudioApiClient; roomId: string; workspaceId: string; active: boolean; agents: StudioAgentSummary[] }) {
   const c = useRoomWorkspace(client, roomId, workspaceId, active), { data, history } = c;
   const prefix = `agentmesh:room:${workspaceId}:${roomId}:view:`, [mode, setMode] = useState<string | null>(null);
+  const [focus, setFocus] = useState<RoomFocus | null>(null);
   const [receiver, setReceiver] = useState<string | null>(() => preference(prefix + "receiver")), [goal, setGoal] = useState(() => preference(prefix + "goal") ?? "current"), [tab, setTab] = useState(() => preference(prefix + "tab") ?? "conversation");
   useEffect(() => { remember(prefix + "goal", goal); remember(prefix + "tab", tab); if (receiver) remember(prefix + "receiver", receiver); }, [prefix, goal, tab, receiver]);
   if (!data) return <Stack>{c.error && <Alert color="red">{c.error}</Alert>}<Group><Loader size="sm" /><Text>读取协作群…</Text></Group></Stack>;
   const goalId = goal === "current" ? data.room.currentGoalId : goal === "chat" ? null : goal;
   const action = (value: string) => {
-    if (value === "pause" || value === "resume") { if (data.room.currentGoalId) void c.send({ type: value === "pause" ? "goal.pause" : "goal.resume", goalId: data.room.currentGoalId }); }
+    if (["decisions", "grants", "blockedTasks", "failures", "interrupted"].includes(value)) { setGoal("current"); setTab(["decisions", "grants"].includes(value) ? "decisions" : "tasks"); }
+    else if (value === "pause" || value === "resume") { if (data.room.currentGoalId) void c.send({ type: value === "pause" ? "goal.pause" : "goal.resume", goalId: data.room.currentGoalId }); }
     else setMode(value);
   };
-  const memberPanel = <MemberPanel data={data} onSelect={id => setMode(`member:${id}`)} onAdd={() => setMode("add-member")} onMention={id => { setReceiver(id); setGoal("current"); setTab("conversation"); }} />;
-  const taskPanel = <TaskBoard data={data} goalId={goalId} busy={c.busy} send={c.send} onEdit={id => setMode(`task:${id}`)} onCreate={() => setMode("add-task")} onReconcile={id => setMode(`reconcile:${id}`)} />;
+  const memberPanel = <MemberPanel data={data} onSelect={id => setFocus({ kind: "member", id })} onAdd={() => setMode("add-member")} onMention={id => { setReceiver(id); setGoal("current"); setTab("conversation"); }} />;
+  const taskPanel = <TaskBoard data={data} goalId={goalId} busy={c.busy} send={c.send} onEdit={id => setMode(`task:${id}`)} onCreate={() => setMode("add-task")} onReconcile={id => setMode(`reconcile:${id}`)} onDetail={id => setFocus({ kind: "task", id })} />;
   return <>
     <OverviewBar data={data} connection={c.connection} onAction={action} />
     {c.error && <Alert color="red" title="操作或连接提示">{c.error}</Alert>}
@@ -68,14 +76,19 @@ function RoomWorkspace({ client, roomId, workspaceId, active, agents }: { client
       <aside className="room-members-wide">{memberPanel}</aside>
       <Paper withBorder p="md" radius="md" className="room-main">
         <Tabs value={tab} onChange={value => setTab(value ?? "conversation")} keepMounted={false}>
-          <Tabs.List><Tabs.Tab value="conversation">会话</Tabs.Tab><Tabs.Tab value="tasks">任务</Tabs.Tab><Tabs.Tab value="members" className="room-members-tab">成员</Tabs.Tab></Tabs.List>
-          <Tabs.Panel value="conversation" pt="md"><Conversation key={goalId ?? "chat"} data={data} history={history} goalId={goalId} onOlder={() => void c.older()} /><Composer data={data} receiver={receiver} onReceiver={setReceiver} busy={c.busy} send={c.send} readOnly={goalId !== data.room.currentGoalId} /></Tabs.Panel>
+          <Tabs.List><Tabs.Tab value="conversation">会话</Tabs.Tab><Tabs.Tab value="tasks">任务</Tabs.Tab><Tabs.Tab value="context">上下文</Tabs.Tab><Tabs.Tab value="artifacts">成果</Tabs.Tab><Tabs.Tab value="decisions">决策与授权</Tabs.Tab><Tabs.Tab value="timeline">全过程</Tabs.Tab><Tabs.Tab value="members" className="room-members-tab">成员</Tabs.Tab></Tabs.List>
+          <Tabs.Panel value="conversation" pt="md"><Conversation key={goalId ?? "chat"} data={data} history={history} goalId={goalId} onOlder={() => void c.older()} onContext={id => setFocus({ kind: "turn", id })} onMessage={id => setFocus({ kind: "message", messageId: id })} onTask={id => setFocus({ kind: "task", id })} /><Composer data={data} receiver={receiver} onReceiver={setReceiver} busy={c.busy} send={c.send} readOnly={goalId !== data.room.currentGoalId} /></Tabs.Panel>
           <Tabs.Panel value="tasks" pt="md">{taskPanel}</Tabs.Panel>
           <Tabs.Panel value="members" pt="md">{memberPanel}</Tabs.Panel>
+          <Tabs.Panel value="context" pt="md"><ContextInspector key={goalId ?? "chat"} data={data} controller={c} goalId={goalId} onOpen={setFocus} /></Tabs.Panel>
+          <Tabs.Panel value="artifacts" pt="md"><ArtifactPanel data={data} controller={c} goalId={goalId} onOpen={setFocus} /></Tabs.Panel>
+          <Tabs.Panel value="decisions" pt="md"><DecisionCard key={goalId ?? "chat"} data={data} controller={c} goalId={goalId} onOpen={setFocus} /></Tabs.Panel>
+          <Tabs.Panel value="timeline" pt="md"><Timeline key={goalId ?? "chat"} data={data} history={history} goalId={goalId} onOlder={() => void c.older()} onOpen={setFocus} /></Tabs.Panel>
         </Tabs>
       </Paper>
       <aside className="room-tasks-wide">{taskPanel}</aside>
     </div>
     {mode && <RoomActionDialog key={mode} mode={mode} data={data} controller={c} agents={agents} onClose={() => setMode(null)} />}
+    {focus && <RoomDetails data={data} controller={c} focus={focus} onOpen={setFocus} onClose={() => setFocus(null)} onEditMember={id => { setFocus(null); setMode(`member:${id}`); }} />}
   </>;
 }

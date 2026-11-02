@@ -67,6 +67,17 @@ test("SSE authentication and invalid cursor errors occur before streaming header
   const bad = await fetch(c.url + "/events?after=-1", { headers: { Authorization: "Bearer secret" } }); assert.equal(bad.status, 400);
 });
 
+test("SSE redacts credentials in both replay and live messages without changing cursors", async t => {
+  const c = await setup(t), secret = "sk-abcdefghijklmnopqrstuvwxyz1234567890";
+  await c.send(`公开内容 api_key=${secret}`);
+  const stream = await c.subscribe(0), replay = await stream.page();
+  assert.ok(!JSON.stringify(replay.payload).includes(secret));
+  assert.ok(replay.payload.messages.some((m: any) => m.body.includes("公开内容")));
+  await c.send(`live password=${secret}`);
+  const live = await stream.page(); assert.ok(!JSON.stringify(live.payload).includes(secret));
+  assert.ok(live.payload.cursor > replay.payload.cursor); await stream.close();
+});
+
 test("server shutdown closes live event streams instead of hanging on subscribers", async t => {
   const c = await setup(t), subscription = await c.subscribe(0); await subscription.page();
   const closed = new Promise<void>(resolve => c.server.close(() => resolve()));

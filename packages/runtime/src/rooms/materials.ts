@@ -146,7 +146,11 @@ async function acquireMaterial(workspace: string, initial: string, options: Requ
     })()]);
   } finally { clearTimeout(timer); controller.abort(); }
 }
-const provideInput = z.strictObject({ idempotencyKey: z.string().min(1).max(160), goalId: z.string().min(1), goalGeneration: z.number().int().positive(), locators: z.array(z.string().min(1)).min(1).max(100), memberId: z.string().min(1), maxUses: z.number().int().min(1).max(100) });
+const provisionScope = { idempotencyKey: z.string().min(1).max(160), goalId: z.string().min(1), goalGeneration: z.number().int().positive(), memberId: z.string().min(1), maxUses: z.number().int().min(1).max(100) };
+export const RoomMaterialProvisionSchema = z.union([
+  z.strictObject({ ...provisionScope, locators: z.array(z.string().min(1)).min(1).max(100) }),
+  z.strictObject({ ...provisionScope, retryRequestId: z.string().min(1), expectedRevision: z.number().int().nonnegative() }),
+]);
 
 export class RoomMaterialService {
   private readonly options: Required<RoomMaterialOptions>;
@@ -156,12 +160,16 @@ export class RoomMaterialService {
   }
   /** Trusted user entry point: this records explicit batch provision. It is not
    * an action that a model can invoke or a generic origin-wide permission. */
-  async provide(roomId: string, input: z.infer<typeof provideInput>) {
-    const request = provideInput.parse(input), locators = [...new Set(request.locators.map((locator) => normalizeRoomMaterialLocator(this.store.workspace, locator)))];
+  async provide(roomId: string, input: z.infer<typeof RoomMaterialProvisionSchema>) {
+    const request = RoomMaterialProvisionSchema.parse(input);
     return this.store.transact(roomId, { idempotencyKey: request.idempotencyKey, commandHash: hash({ type: "material.provide", request }) }, (state) => {
       const goal = state.goals.find((g) => g.id === request.goalId && g.generation === request.goalGeneration);
       if (!goal || closedRoomGoal(goal.state) || state.room.state !== "open") throw new RoomCommandError("目标已关闭或代际已变化");
       enabledRoomMember(state, request.memberId);
+      const prior = "retryRequestId" in request ? state.materialRequests.find(r => r.id === request.retryRequestId && r.goalId === goal.id && r.goalGeneration === goal.generation && r.memberId === request.memberId && r.revision === request.expectedRevision && r.state === "failed") : null;
+      if ("retryRequestId" in request && !prior) throw new RoomCommandError("资料读取请求已变化，请重新查看后重试");
+      const raw = "locators" in request ? request.locators : [prior!.missingLocator ?? prior!.locator];
+      const locators = [...new Set(raw.map(locator => normalizeRoomMaterialLocator(this.store.workspace, locator)))];
       const events: RoomEventDraft[] = [];
       for (const locator of locators) {
         const grantId = randomUUID(); state.grants.push({ id: grantId, revision: 0, goalId: goal.id, capability: "material.read", object: locator, memberId: null, maxUses: request.maxUses, used: 0, expiresAt: null, state: "active" });

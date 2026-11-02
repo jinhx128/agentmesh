@@ -4,12 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { RoomCommandRequestSchema, RoomMemberDetailSchema, RoomMemberSchema, type RoomState } from "@agentmesh/core";
+import { RoomCommandRequestSchema, RoomMemberDetailSchema, RoomMemberSchema, roomGoalCompletionIssues, type RoomState } from "@agentmesh/core";
 import { RoomStore, RoomRevisionConflict } from "@agentmesh/runtime/src/rooms/store.js";
 import { RoomService } from "@agentmesh/runtime/src/rooms/service.js";
 import { RoomCommandError } from "@agentmesh/runtime/src/rooms/tasks.js";
 import { projectRoomOverview } from "@agentmesh/runtime/src/rooms/projections.js";
-import { RoomContextService } from "@agentmesh/runtime/src/rooms/context.js";
+import { RoomContextService, redactRoomContext } from "@agentmesh/runtime/src/rooms/context.js";
+import { RoomMaterialService, RoomMaterialProvisionSchema } from "@agentmesh/runtime/src/rooms/materials.js";
 import { RoomArtifactService } from "@agentmesh/runtime/src/rooms/artifacts.js";
 import { readRoomTurnEvidence } from "@agentmesh/runtime/src/rooms/evidence.js";
 import { RoomCapabilityProbeManager } from "@agentmesh/runtime/src/invocations/room-probe-operations.js";
@@ -18,6 +19,8 @@ import { roomDirectory } from "@agentmesh/runtime/src/rooms/transactions.js";
 import { loadConfig } from "@agentmesh/runtime/src/config.js";
 import { currentWorkspaceRegistryEntry, listRegisteredWorkspaces, registerWorkspace, resolveRegisteredWorkspace } from "@agentmesh/runtime/src/workspaces/registry.js";
 import { readRoomHistory, roomInteger, RoomHttpError, streamRoomEvents } from "./room-events.js";
+import { serializeRoomView } from "./room-views.js";
+import { resolveRoomStudioCommand } from "./room-commands.js";
 
 export interface StudioRoomOptions {
   configPath?: string;
@@ -191,10 +194,11 @@ export class StudioRooms {
     }
     if (resource === "overview") {
       requireMethod(method, "GET"); const index = store.readIndex(roomId), state = { schemaVersion: 1, room: index.room } as RoomState;
-      for (const collection of ["members", "goals", "tasks", "turns", "outbox", "decisions", "recordedDecisions", "actionRequests", "controlRequests", "grants", "materialRequests", "artifactVersions"] as const) Object.assign(state, { [collection]: store.readCollection(roomId, index, collection) });
+      for (const collection of ["members", "goals", "tasks", "turns", "outbox", "decisions", "recordedDecisions", "actionRequests", "controlRequests", "grants", "materialRequests", "artifactVersions", "reviews"] as const) Object.assign(state, { [collection]: store.readCollection(roomId, index, collection) });
       const latestTurns = new Map(state.turns.map(turn => [turn.memberId, turn.id]));
       json(response, 200, { schemaVersion: 1, roomId, revision: state.room.revision, cursor: state.room.sequence, overview: projectRoomOverview(state), room: state.room, workspace,
         members: state.members, goals: state.goals, tasks: state.tasks, decisions: state.decisions, recordedDecisions: state.recordedDecisions, actionRequests: state.actionRequests, controlRequests: state.controlRequests, grants: state.grants, materialRequests: state.materialRequests, artifacts: state.artifactVersions, turns: state.turns,
+        reviews: state.reviews, completionIssues: Object.fromEntries(state.goals.map(g => [g.id, roomGoalCompletionIssues(state, g.id)])),
         activity: state.turns.filter(t => ["starting", "running", "stopping"].includes(t.state) || latestTurns.get(t.memberId) === t.id).map(t => {
           const { turnId, memberId, startedAt, endedAt, configuredModel, actualModel } = readRoomTurnEvidence(store, roomId, t, false);
           return { turnId, memberId, startedAt, endedAt, configuredModel, actualModel };
@@ -219,10 +223,16 @@ export class StudioRooms {
         .map(({ id, sequence, deliveryState }) => ({ id, sequence, deliveryState }));
       json(response, 200, { revision: index.room.revision, messages }); return;
     }
+    if (resource === "materials/provide") {
+      requireMethod(method, "POST");
+      const input = RoomMaterialProvisionSchema.parse(await body(request));
+      const result = await new RoomMaterialService(store).provide(roomId, input);
+      json(response, 200, { schemaVersion: 1, roomId, revision: result.state.room.revision, cursor: result.state.room.sequence, replayed: result.replayed, receipt: result.receipt }); return;
+    }
     if (resource === "commands" || (resource === "view-cursor" && method === "PUT")) {
       requireMethod(method, resource === "commands" ? "POST" : "PUT");
       const data = await body(request);
-      const input = resource === "commands" ? RoomCommandRequestSchema.parse(data) : (() => { const view = ViewCursor.parse(data); return { idempotencyKey: view.idempotencyKey, goalId: null, goalGeneration: null, command: { type: "view_cursor.update" as const, sequence: view.sequence } }; })();
+      const input = resource === "commands" ? resolveRoomStudioCommand(store, roomId, data) : (() => { const view = ViewCursor.parse(data); return { idempotencyKey: view.idempotencyKey, goalId: null, goalGeneration: null, command: { type: "view_cursor.update" as const, sequence: view.sequence } }; })();
       const result = await service.applyRoomCommand(roomId, input, { kind: "user" });
       json(response, result.receipt.status === "accepted" ? 200 : result.receipt.failureCode === "stale_revision" ? 409 : result.receipt.status === "unsupported" ? 422 : 422,
         { schemaVersion: 1, roomId, revision: result.state.room.revision, cursor: result.state.room.sequence, replayed: result.replayed, receipt: result.receipt }); return;
@@ -235,6 +245,17 @@ export class StudioRooms {
       requireMethod(method, "POST"); json(response, 200, new RoomContextService(store).preview(roomId, Preview.parse(await body(request)))); return;
     }
     requireMethod(method, "GET");
+    if (parts[3] === "messages" && parts.length === 5) {
+      const state = store.read(roomId), message = state.messages.find(m => m.id === parts[4]);
+      if (!message) throw new RoomHttpError(404, "message_missing", "消息不属于此群");
+      json(response, 200, { schemaVersion: 1, roomId, revision: state.room.revision, message }); return;
+    }
+    if (parts[3] === "materials" && parts.length === 5) {
+      const state = store.read(roomId), version = state.materialVersions.find(v => v.id === parts[4]);
+      if (!version) throw new RoomHttpError(404, "material_missing", "资料版本不属于此群");
+      const view = redactRoomContext(store.readBlob(roomId, version.bodyRef).toString("utf8"));
+      json(response, 200, { schemaVersion: 1, roomId, revision: state.room.revision, version, body: view.content, redacted: view.redacted }); return;
+    }
     if (parts[3] === "turns" && parts[5] === "evidence" && parts.length === 6) {
       const turn = store.read(roomId).turns.find(t => t.id === parts[4]);
       if (!turn) throw new RoomHttpError(404, "turn_missing", "回合不属于此群");
@@ -264,7 +285,7 @@ export class StudioRooms {
 }
 
 function json(response: ServerResponse, status: number, payload: unknown): void {
-  response.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }); response.end(JSON.stringify(payload));
+  response.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }); response.end(serializeRoomView(payload));
 }
 function requireMethod(actual: string, expected: string): void {
   if (actual !== expected) throw new RoomHttpError(405, "method_not_allowed", "请求方法不支持");

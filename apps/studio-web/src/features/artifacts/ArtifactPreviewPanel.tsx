@@ -821,7 +821,7 @@ export function renderMarkdownBlocks(content: string): ReactElement[] {
       continue;
     }
 
-    const fence = line.match(/^\s*```([A-Za-z0-9_-]*)\s*$/);
+    const fence = line.match(/^\s*```(.*)$/);
     if (fence) {
       const codeLines: string[] = [];
       index += 1;
@@ -834,7 +834,7 @@ export function renderMarkdownBlocks(content: string): ReactElement[] {
       }
       blocks.push(
         <pre className="artifact-markdown-code" key={`code:${blocks.length}`}>
-          <code data-language={fence[1] || undefined}>{codeLines.join("\n")}</code>
+          <code data-language={fence[1].trim() || undefined}>{codeLines.join("\n")}</code>
         </pre>,
       );
       continue;
@@ -913,6 +913,9 @@ export function renderMarkdownBlocks(content: string): ReactElement[] {
       paragraphLines.push((lines[index] ?? "").trim());
       index += 1;
     }
+    // Unknown block syntax must still consume a line. This guarantees forward
+    // progress when new block recognizers are added independently in the future.
+    if (!paragraphLines.length) paragraphLines.push(lines[index++] ?? "");
     blocks.push(
       <p key={`p:${blocks.length}`}>
         {renderInlineMarkdown(paragraphLines.join(" "), `p:${blocks.length}`)}

@@ -63,3 +63,28 @@ export function clearRoomSubmission(storage: RoomStorage, room: string, id: stri
 export function roomGoalScope(goal: RoomState["goals"][number] | null | undefined) {
   return { goalId: goal?.id ?? null, goalGeneration: goal?.generation ?? null };
 }
+
+export function roomContextHeads(entries: RoomState["contextEntries"], goalId: string | null) {
+  const heads = new Map<string, RoomState["contextEntries"][number]>();
+  for (const entry of entries) if (!heads.has(entry.id) || heads.get(entry.id)!.revision < entry.revision) heads.set(entry.id, entry);
+  return [...heads.values()].filter(entry => entry.goalId === null || entry.goalId === goalId);
+}
+export function roomGrantForRequest(request: RoomState["actionRequests"][number], maxUses: number): Extract<import("../../api/rooms.js").RoomStudioCommand, { type: "grant.approve" }> {
+  if (request.state !== "pending") throw new Error("授权请求已经变化");
+  if (!["task.manage", "decision.adopt"].includes(request.capability)) throw new Error("此执行能力尚未开放");
+  return { type: "grant.approve", requestId: request.id, maxUses };
+}
+export function roomSnapshotFacts(snapshot: Pick<RoomState["contextSnapshots"][number], "inputBytes" | "tokenUsage" | "provenanceComplete" | "hostContext">) {
+  return { bytes: `${snapshot.inputBytes} bytes`, tokens: snapshot.tokenUsage.kind === "unknown" ? "Token 用量未知" : `${snapshot.tokenUsage.kind === "estimated" ? "估计" : "实际"} Token ${snapshot.tokenUsage.value}`, sources: snapshot.provenanceComplete ? "来源引用完整" : "来源引用不完整", host: snapshot.hostContext === "unknown" ? "宿主附加上下文未知" : snapshot.hostContext === "none" ? "未附加宿主上下文" : "已记录宿主附加上下文" };
+}
+export function roomTextDifference(before: string, after: string) {
+  const left = before.split("\n"), right = after.split("\n"); let start = 0, end = 0;
+  while (start < left.length && start < right.length && left[start] === right[start]) start++;
+  while (end < left.length - start && end < right.length - start && left[left.length - end - 1] === right[right.length - end - 1]) end++;
+  return [...left.slice(0, start).map(text => ({ kind: "same", text })), ...left.slice(start, left.length - end).map(text => ({ kind: "removed", text })), ...right.slice(start, right.length - end).map(text => ({ kind: "added", text })), ...left.slice(left.length - end).map(text => ({ kind: "same", text }))];
+}
+export function roomArtifactReadiness(version: RoomState["artifactVersions"][number], versions: RoomState["artifactVersions"], reviews: RoomState["reviews"], goal: Pick<RoomState["goals"][number], "id" | "criteriaVersion">, task: Pick<RoomState["tasks"][number], "id" | "reviewerId" | "reviewBaselineRevision"> | undefined) {
+  const review = task && [...reviews].reverse().find(r => r.artifactVersionId === version.id && r.taskId === task.id && r.goalId === goal.id && r.reviewerId === task.reviewerId && r.reviewerId !== version.authorId && r.criteriaVersion === goal.criteriaVersion && r.assignmentRevision >= task.reviewBaselineRevision);
+  return { current: !version.branch && !version.stale && versions.filter(v => v.artifactId === version.artifactId && !v.branch).at(-1)?.id === version.id,
+    reviewed: !version.stale && !!review && !review.stale && review.verdict === "pass" };
+}

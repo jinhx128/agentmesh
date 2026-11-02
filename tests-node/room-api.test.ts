@@ -11,6 +11,7 @@ import type { StudioRoomOptions } from "../packages/app-server/src/rooms.js";
 import { RoomService } from "../packages/runtime/src/rooms/service.js";
 import { RoomStore } from "../packages/runtime/src/rooms/store.js";
 import { RoomScheduler } from "../packages/runtime/src/rooms/scheduler.js";
+import { RoomMaterialService } from "../packages/runtime/src/rooms/materials.js";
 
 async function setup(t: any, options: { rooms?: StudioRoomOptions; config?: string } = {}) {
   const workspace = mkdtempSync(path.join(tmpdir(), "room-api-"));
@@ -95,6 +96,85 @@ test("HTTP binds the user actor and replays a duplicate command without duplicat
   const forged = await c.command(message, randomUUID(), { actor: { kind: "member", memberId: c.state.members[1].id } });
   assert.equal(forged.status, 400); assert.equal(c.store.read(c.state.room.id).messages.length, 1);
   assert.equal((await c.command({ ...message, body: "changed" }, key)).status, 409);
+});
+
+test("Studio detail and history redact credentials while keeping immutable source identities", async t => {
+  const c = await setup(t), secret = "sk-abcdefghijklmnopqrstuvwxyz1234567890";
+  const sent = await c.command({ type: "message.send", to: c.state.members[0].id, body: `公开内容 api_key=${secret}` });
+  const id = sent.body.receipt.entityId;
+  const message = await c.request(c.root + `/messages/${id}`);
+  assert.equal(message.status, 200);
+  assert.equal(message.body.message.id, id); assert.match(message.body.message.body, /公开内容/);
+  assert.ok(!JSON.stringify(message.body).includes(secret));
+  assert.equal((await c.request(c.root + "/messages/foreign")).status, 404);
+  const history = await c.request(c.root + "/history");
+  assert.ok(!JSON.stringify(history.body).includes(secret));
+  await c.command({ type: "context.add", goalId: null, kind: "material", body: `资料 api_key=${secret}`, sourceRefs: [], hardConstraint: false });
+  const context = await c.request(c.root + "/context");
+  assert.ok(!JSON.stringify(context.body).includes(secret));
+  assert.ok(c.store.read(c.state.room.id).contextEntries[0].body.includes(secret), "redacted views do not rewrite source history");
+  await c.command({ type: "goal.create", title: "验收", request: "给出文档", criteria: ["有依据"], deliveries: [{ id: "doc", kind: "document", title: "文档", required: true, reviewRequired: false, state: "draft", acceptedVersionId: null }] });
+  const goal = c.store.read(c.state.room.id).goals[0], scope = { goalId: goal.id, goalGeneration: goal.generation };
+  const task = await c.command({ type: "task.propose", title: "文档任务", ownerId: c.state.members[1].id, criteria: ["来源完整"], dependsOn: [] }, randomUUID(), scope);
+  const submitted = await c.command({ type: "artifact.submit", taskId: task.body.receipt.entityId, title: "公开报告", format: "md", body: `# 结论\npassword=${secret}`, sourceRefs: [] }, randomUUID(), scope);
+  assert.equal(submitted.status, 200);
+  const v = c.store.read(c.state.room.id).artifactVersions[0];
+  const artifact = await c.request(c.root + `/artifacts/${v.artifactId}/versions/${v.id}`);
+  assert.equal(artifact.status, 200); assert.ok(!JSON.stringify(artifact.body).includes(secret));
+  assert.equal(artifact.body.version.contentHash, v.contentHash);
+  const overview = await c.request(c.root + "/overview");
+  assert.ok(overview.body.completionIssues[goal.id].includes("delivery doc is not accepted"));
+});
+
+test("redacted decision options are selected by stable index and replay without resending secrets", async t => {
+  const c = await setup(t), secret = "sk-abcdefghijklmnopqrstuvwxyz1234567890";
+  await c.command({ type: "goal.create", title: "决策", request: "选择方案", criteria: ["决定"], deliveries: [{ id: "doc", kind: "document", title: "文档", required: true, reviewRequired: false, state: "draft", acceptedVersionId: null }] });
+  const goal = c.store.read(c.state.room.id).goals[0], scope = { goalId: goal.id, goalGeneration: goal.generation };
+  const decision = await c.command({ type: "decision.request", question: "凭证处理", options: [`移除 api_key=${secret}`, "保留离线"], blockedTaskIds: [] }, randomUUID(), scope);
+  const overview = await c.request(c.root + "/overview"); assert.ok(!JSON.stringify(overview.body).includes(secret));
+  const input = { ...scope, idempotencyKey: randomUUID(), command: { type: "decision.choose", decisionId: decision.body.receipt.entityId, expectedRevision: 0, optionIndex: 0 } };
+  const result = await c.request(c.root + "/commands", input);
+  assert.equal(result.status, 200); assert.equal((await c.request(c.root + "/commands", input)).body.replayed, true);
+  assert.equal(c.store.read(c.state.room.id).decisions[0].resolution, `移除 api_key=${secret}`);
+  assert.ok(!JSON.stringify(result.body).includes(secret));
+  assert.equal((await c.request(c.root + "/commands", { ...input, idempotencyKey: randomUUID(), command: { ...input.command, optionIndex: 2 } })).status, 422);
+});
+
+test("Studio approvals resolve the stored exact grant object and source-preserving edits keep source identity", async t => {
+  const c = await setup(t), secret = "sk-abcdefghijklmnopqrstuvwxyz1234567890";
+  await c.command({ type: "goal.create", title: "范围", request: "复核", criteria: ["依据"], deliveries: [{ id: "doc", kind: "document", title: "文档", required: true, reviewRequired: false, state: "draft", acceptedVersionId: null }] });
+  const goal = c.store.read(c.state.room.id).goals[0], scope = { goalId: goal.id, goalGeneration: goal.generation }, object = `task-${secret}`;
+  await c.store.transact(c.state.room.id, { idempotencyKey: randomUUID(), commandHash: "a".repeat(64) }, state => {
+    state.actionRequests.push({ id: "request", revision: 0, goalId: goal.id, goalGeneration: goal.generation, requesterId: c.state.members[1].id, taskId: null, capability: "task.manage", object, actionRef: "change", reason: "范围测试", state: "pending", grantId: null, resolvedBy: null, resolution: null });
+    return { events: [], receipt: { status: "accepted", entityId: null, entityRevision: null, reason: "fixture" } };
+  });
+  const request = { ...scope, idempotencyKey: randomUUID(), command: { type: "grant.approve", requestId: "request", maxUses: 2 } };
+  assert.equal((await c.request(c.root + "/commands", request)).status, 200);
+  assert.equal((await c.request(c.root + "/commands", request)).body.replayed, true);
+  const grant = c.store.read(c.state.room.id).grants[0]; assert.equal(grant.object, object); assert.equal(grant.memberId, c.state.members[1].id);
+  const sourceRefs = [{ kind: "self_reported", locator: `source access_token=${secret}`, reportedBy: "user" }];
+  await c.command({ type: "context.add", goalId: goal.id, kind: "fact", body: "原文", hardConstraint: false, sourceRefs }, randomUUID(), scope);
+  const entry = c.store.read(c.state.room.id).contextEntries[0];
+  const revise = { ...scope, idempotencyKey: randomUUID(), command: { type: "context.revise_saved_sources", entryId: entry.id, expectedRevision: entry.revision, body: "新版" } };
+  assert.equal((await c.request(c.root + "/commands", revise)).status, 200);
+  assert.equal((await c.request(c.root + "/commands", revise)).body.replayed, true);
+  assert.deepEqual(c.store.read(c.state.room.id).contextEntries.at(-1)!.sourceRefs, sourceRefs);
+});
+
+test("failed material requests can be retried by identity after display redaction and replay after their revision changes", async t => {
+  const c = await setup(t), locator = "sk-abcdefghijklmnopqrstuvwxyz1234567890.txt";
+  await c.command({ type: "goal.create", title: "补料", request: "读取", criteria: ["依据"], deliveries: [{ id: "doc", kind: "document", title: "文档", required: true, reviewRequired: false, state: "draft", acceptedVersionId: null }] });
+  const goal = c.store.read(c.state.room.id).goals[0];
+  await c.request(c.root + "/materials/provide", { idempotencyKey: randomUUID(), goalId: goal.id, goalGeneration: goal.generation, locators: [locator], memberId: c.state.members[0].id, maxUses: 1 });
+  const id = c.store.read(c.state.room.id).materialRequests[0].id;
+  await new RoomMaterialService(c.store).process(c.state.room.id, id);
+  const failed = c.store.read(c.state.room.id).materialRequests[0]; assert.equal(failed.state, "failed");
+  writeFileSync(path.join(c.workspace, locator), "可读内容");
+  const retry = { idempotencyKey: randomUUID(), goalId: goal.id, goalGeneration: goal.generation, retryRequestId: id, expectedRevision: failed.revision, memberId: failed.memberId, maxUses: 1 };
+  assert.equal((await c.request(c.root + "/materials/provide", retry)).status, 200);
+  await new RoomMaterialService(c.store).process(c.state.room.id, id);
+  assert.equal(c.store.read(c.state.room.id).materialRequests[0].state, "completed");
+  assert.equal((await c.request(c.root + "/materials/provide", retry)).body.replayed, true);
 });
 
 test("unrelated member edits and chat do not conflict; the same stale member returns its current revision", async t => {
@@ -230,4 +310,24 @@ test("message status refresh and turn interruption remain scoped, revisioned and
   const partial = await c.request(c.root + `/turns/${actor.turnId}/evidence`);
   assert.equal(partial.body.protocolComplete, false); assert.equal(partial.body.actions.length, 1); assert.equal(partial.body.actions[0].receipt.actionId, "action.partial");
   assert.equal((await c.request(c.root + "/message-status", { sequences: Array.from({ length: 501 }, (_, i) => i) })).status, 400);
+});
+
+test("Studio material provision is goal-bound, retry-safe and returns a redacted captured source", async t => {
+  const c = await setup(t);
+  await c.command({ type: "goal.create", title: "资料分析", request: "读取给定资料", criteria: ["依据可追溯"], deliveries: [{ id: "report", kind: "document", title: "报告", required: true, reviewRequired: false, state: "draft", acceptedVersionId: null }] });
+  const goal = c.store.read(c.state.room.id).goals[0], memberId = c.state.members[0].id;
+  writeFileSync(path.join(c.workspace, "source.txt"), "公开依据\napi_key=sk-abcdefghijklmnopqrstuvwxyz1234567890\n");
+  const input = { idempotencyKey: "material-ui-test", goalId: goal.id, goalGeneration: goal.generation, locators: ["source.txt"], memberId, maxUses: 3 };
+  const first = await c.request(c.root + "/materials/provide", input);
+  assert.equal(first.status, 200); assert.equal(first.body.receipt.status, "accepted");
+  assert.equal((await c.request(c.root + "/materials/provide", input)).body.replayed, true);
+  assert.equal((await c.request(c.root + "/materials/provide", { ...input, idempotencyKey: "foreign", goalGeneration: goal.generation + 1 })).status, 422);
+  const pending = c.store.read(c.state.room.id).materialRequests[0];
+  await new RoomMaterialService(c.store).process(c.state.room.id, pending.id);
+  const version = c.store.read(c.state.room.id).materialVersions[0]; assert.ok(version);
+  const source = await c.request(c.root + `/materials/${version.id}`);
+  assert.equal(source.status, 200); assert.ok(source.body.body.includes("公开依据"));
+  assert.ok(!source.body.body.includes("sk-abcdefghijklmnopqrstuvwxyz1234567890"));
+  assert.equal(source.body.version.readAt, version.readAt); assert.equal(source.body.version.contentHash, version.contentHash);
+  assert.equal((await c.request(c.root + "/materials/foreign-version")).status, 404);
 });

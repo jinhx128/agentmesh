@@ -1,7 +1,7 @@
 # AgentMesh 通用协作群：产品方案与实施计划
 
 - 日期：2026-10-30。
-- 文档状态：执行中；用户已于 2026-10-30 授权实施完整方案。P1–P4 已验证复核；P4.1提交6204696，P4.Z阶段记录随本次提交；P5.1已验证复核，随本slice提交；当前唯一下一项P5.2上下文、成果、决策与全过程视图。
+- 文档状态：执行中；用户已于 2026-10-30 授权实施完整方案。P1–P4 已验证复核；P4.1提交6204696，P4.Z阶段记录已提交；P5.1提交70a2aed；P5.2已验证复核，随本slice提交；当前唯一下一项P5.3无Git三成员自主协作闭环。
 - 目标：让用户在 Studio 建立长期多 agent 团队，分配职责，让成员自主讨论并交付方案、研究、文档、分析或软件，同时看清人员、责任、进度、全过程、上下文和产物。
 - 技术基础：沿用本仓库 Node.js >= 22、TypeScript、React、Mantine、Vite、app-server 与现有 CLI adapter；第一版不引入新的数据库、前端框架或 agent 宿主协议。
 - 维护约定：根目录 `plan.md` 是本功能唯一有效规格、实施清单和进度事实源；旧讨论稿仅保留指向本文件的索引。首版按 P1–P6 推进；P7 为后续工作目录/workflow 扩展，不阻塞首版，使用 `superpowers:executing-plans`；默认一个主控，外审通过 AgentMesh 完成，不默认启动并行编码。
@@ -721,11 +721,11 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
   - 外审执行：按 9.1 的 AgentMesh review stage 合同，只读 reviewer 检查本 slice 的需求、差异和验证证据。
   - 外审失败策略：按 9.1 第 5 条；有未解决 Must Fix 不进入下一 slice，高风险不可用时 needs_decision。
   - 证据：`docs/reviews/rooms/p5.1.md` 记录命令、结果、外审及截图/日志引用；原始运行记录保留在本地 packet/call 中。
-  - 进度记录：2026-11-02完成；Node全量1009/1009、定向29/29、Node/Studio构建、边界/whitespace通过；真实UI完成建群、草稿、断线重连、任务/预算/交接/归档和390px操作，真实Opus四调用能力探针通过。native独立复核全部Must/Should修复并LGTM；Opus900/600秒两次超时不计通过，workflow-20261102141823归档。证据docs/reviews/rooms/p5.1.md及截图；随本slice中文提交，产品not_ready；下一步P5.2。
+  - 进度记录：2026-11-02完成；Node全量1009/1009、定向29/29、Node/Studio构建、边界/whitespace通过；真实UI完成建群、草稿、断线重连、任务/预算/交接/归档和390px操作，真实Opus四调用能力探针通过。native独立复核全部Must/Should修复并LGTM；Opus900/600秒两次超时不计通过，workflow-20261102141823归档。证据docs/reviews/rooms/p5.1.md及截图；已提交70a2aed，产品not_ready；下一步P5.2。
   - 收尾：执行 9.1 第 6–7 条，逐项更新证据和活指针。
   - 建议提交：`功能(studio)：新增协作群全局视图与聊天交互`。
 
-- [ ] P5.2 实现上下文、成果、决策与全过程视图
+- [x] ~~P5.2 实现上下文、成果、决策与全过程视图~~
   - Slice：`P5.2`；依赖：P5.1。
   - 文件：新增 features/rooms/Timeline.tsx、ContextInspector.tsx、ArtifactPanel.tsx、DecisionCard.tsx、MemberDetail.tsx；新增 tests-node/room-ui-context.test.ts、room-ui-artifacts.test.ts。
   - 目标与动作：消息/任务/产物联动到调用快照；共同资料修订、未注入原因、下一回合预览和完整性标签；版本差异/分叉/复核；关键时间线、主持代决、Grant/ActionRequest 授予与撤销；可查看过去目标。
@@ -735,7 +735,7 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
   - 外审执行：按 9.1 的 AgentMesh review stage 合同，只读 reviewer 检查本 slice 的需求、差异和验证证据。
   - 外审失败策略：按 9.1 第 5 条；有未解决 Must Fix 不进入下一 slice，高风险不可用时 needs_decision。
   - 证据：`docs/reviews/rooms/p5.2.md` 记录命令、结果、外审及截图/日志引用；原始运行记录保留在本地 packet/call 中。
-  - 进度记录：未开始；验证未运行；审查未运行；日志未写；未提交（当前仅制定计划）；完成后下一步为本阶段下一项或阶段 Z。
+  - 进度记录：2026-11-02完成；最终Node全量1025/1025、定向70/70、Node/Studio构建、边界/whitespace通过；浏览器覆盖来源版本、资料修订/提升、决策、成果差异、时间线和390px布局。native独立复核LGTM，workflow-20261102152306完成归档；证据docs/reviews/rooms/p5.2.md及截图，随本slice中文提交；产品not_ready，下一步P5.3。
   - 收尾：执行 9.1 第 6–7 条，逐项更新证据和活指针。
   - 建议提交：`功能(studio)：展示上下文来源与成果协作全过程`。
 
@@ -955,7 +955,7 @@ git diff --check
 
 首版 slice 完成后汇总：功能差异、非代码演示、已开放能力矩阵、取消恢复和上下文局限、验证命令/结果、跳过项、已接受/拒绝/未解决发现、回滚方式及交付决策人。P7 完成后另补代码演示与扩展能力证据。提交遵循中文摘要和逻辑边界；发布、推送或外部发送遵循用户实际授权，不由计划制定自动执行。
 
-**唯一当前下一步：P5.2——实现上下文、成果、决策与全过程视图，补齐来源联动、资料提供和验收交互。** 实施工作区为 `codex/collaboration-rooms`。只有对应验证与审查完成后才勾选实现进度；下文早期讨论中的下一步仅是历史记录。
+**唯一当前下一步：P5.3——验证无 Git 工作区内三个独立成员在 Studio 自主分工、互问、复核与交付，以及用户插话和中断恢复。** 实施工作区为 `codex/collaboration-rooms`。只有对应验证与审查完成后才勾选实现进度；下文早期讨论中的下一步仅是历史记录。
 
 ## 13. 讨论记录、来源与本轮文档验证
 

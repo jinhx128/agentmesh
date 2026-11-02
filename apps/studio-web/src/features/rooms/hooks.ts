@@ -1,8 +1,7 @@
 import { roomBrowserStorage } from "./storage.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { RoomUserCommand } from "@agentmesh/core";
 import type { StudioApiClient } from "../../api/client.js";
-import { createRoomApi, type RoomCommandInput, type RoomHistoryPage, type RoomOverviewPayload } from "../../api/rooms.js";
+import { createRoomApi, type RoomCommandInput, type RoomStudioCommand, type RoomHistoryPage, type RoomOverviewPayload } from "../../api/rooms.js";
 import { consumeRoomEvents } from "../../api/room-events.js";
 import { acknowledgeRoomSubmission, clearRoomSubmission, mergeRoomHistory, prepareRoomSubmission, readRoomSubmission, roomGoalScope } from "./model.js";
 
@@ -104,7 +103,7 @@ export function useRoomWorkspace(client: StudioApiClient, roomId: string, worksp
     } catch (failure) { if (version === generation.current) setError(failure instanceof Error ? failure.message : "提交结果未确认，请重试原操作"); return false; }
     finally { sending.current = false; setBusy(false); }
   };
-  const send = (command: RoomUserCommand, goalId: string | null = data?.room.currentGoalId ?? null) => submit({ ...roomGoalScope(data?.goals.find(g => g.id === goalId)), command });
+  const send = (command: RoomStudioCommand, goalId: string | null = data?.room.currentGoalId ?? null) => submit({ ...roomGoalScope(data?.goals.find(g => g.id === goalId)), command });
   const retry = () => pending ? submit({ goalId: pending.goalId, goalGeneration: pending.goalGeneration, command: pending.command }) : Promise.resolve(false);
   const older = async () => {
     const current = historyRef.current; if (!current?.events.length) return;

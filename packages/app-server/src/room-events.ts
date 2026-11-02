@@ -1,5 +1,6 @@
 import type { ServerResponse } from "node:http";
 import type { RoomStore } from "@agentmesh/runtime/src/rooms/store.js";
+import { serializeRoomView } from "./room-views.js";
 
 export class RoomHttpError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) { super(message); }
@@ -40,7 +41,7 @@ export function streamRoomEvents(response: ServerResponse, read: (after: number)
       const page = initial ?? read(cursor); initial = null;
       if (page.events.length) {
         cursor = page.cursor; idle = 0;
-        write(`id: ${cursor}\nevent: room.events\ndata: ${JSON.stringify(page)}\n\n`);
+        write(`id: ${cursor}\nevent: room.events\ndata: ${serializeRoomView(page)}\n\n`);
       } else if (++idle >= 30) { idle = 0; write(": heartbeat\n\n"); }
     } catch (error) {
       write(`event: room.error\ndata: ${JSON.stringify({ code: error instanceof RoomHttpError ? error.code : "room_unavailable", message: "事件订阅已断开，请重新读取概览" })}\n\n`);

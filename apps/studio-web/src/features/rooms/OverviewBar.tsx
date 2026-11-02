@@ -18,7 +18,7 @@ export function OverviewBar({ data, connection, onAction }: { data: RoomOverview
       {goal && <Text size="xs" lineClamp={2} title={goal.request}>{goal.request}</Text>}
       <Group gap="sm"><Text size="xs">{data.overview.members.filter(m => m.enabled).length} 位成员</Text><Text size="xs">任务 {taskCounts.done} / {taskCounts.total}</Text><Text size="xs">进行中 {taskCounts.running} · 阻塞 {taskCounts.blocked}</Text>{goal && <Button size="compact-xs" variant="subtle" onClick={() => onAction("budget")}>调用 {goal.budget.chargedCalls} / {goal.budget.maxCalls} · 调整预算</Button>}</Group>
       {taskCounts.total > 0 && <Progress size={3} value={100 * taskCounts.done / taskCounts.total} aria-label="已验收任务进度" />}
-      <Group gap="xs" aria-label="需要关注">{Object.entries(attention).filter(([, n]) => n > 0).map(([key, n]) => <Badge key={key} size="sm" color={key === "failures" ? "red" : "orange"} variant="light">{{ decisions: "待决策", grants: "待授权", blockedTasks: "阻塞任务", failures: "失败", interrupted: "中断待核对", budget: "预算耗尽" }[key]} {n}</Badge>)}{Object.values(attention).every(n => n === 0) && <Text size="xs" c="dimmed">当前没有待处理事项</Text>}</Group>
+      <Group gap="xs" aria-label="需要关注">{Object.entries(attention).filter(([, n]) => n > 0).map(([key, n]) => <Button key={key} size="compact-xs" color={key === "failures" ? "red" : "orange"} variant="light" onClick={() => onAction(key)}>{{ decisions: "待决策", grants: "待授权", blockedTasks: "阻塞任务", failures: "失败", interrupted: "中断待核对", budget: "预算耗尽" }[key]} {n}</Button>)}{Object.values(attention).every(n => n === 0) && <Text size="xs" c="dimmed">当前没有待处理事项</Text>}</Group>
     </Stack>
   </Paper>;
 }
