@@ -81,3 +81,18 @@ test("stale history pages cannot regress authoritative message delivery states",
   const current = model.mergeRoomHistory(null, page(5, "responded") as any);
   assert.equal(model.mergeRoomHistory(current, page(2, "queued") as any).messages[0].deliveryState, "responded");
 });
+
+test("room filters survive remounts while remaining scoped to workspace, room, goal and view", () => {
+  const values = new Map<string, string>(), storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); }, removeItem: (key: string) => { values.delete(key); } };
+  const read = operation(model, "readRoomFilters"), save = operation(model, "saveRoomFilters");
+  const scope = { workspaceId: "w1", roomId: "r1", goalId: "g1", view: "conversation" };
+  save(storage, scope, { member: "m1", task: "t1" });
+  assert.deepEqual(read(storage, scope), { member: "m1", task: "t1" });
+  for (const patch of [{ workspaceId: "w2" }, { roomId: "r2" }, { goalId: "g2" }, { goalId: null }, { view: "timeline" }]) assert.deepEqual(read(storage, { ...scope, ...patch }), {});
+  save(storage, scope, { member: null, task: "t1" });
+  assert.deepEqual(read(storage, scope), { member: null, task: "t1" });
+  const key = [...values.keys()][0]; values.set(key, '{broken'); assert.deepEqual(read(storage, scope), {});
+  values.set(key, '{"member":{},"task":["t1"],"actor":"m2"}'); assert.deepEqual(read(storage, scope), { actor: "m2" });
+  assert.deepEqual(read({ getItem() { throw new Error("storage denied"); } }, scope), {});
+  assert.doesNotThrow(() => save({ setItem() { throw new Error("quota"); } }, scope, { member: "m1" }));
+});

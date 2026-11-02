@@ -38,7 +38,7 @@ test("artifact adoption excludes branches, stale sources, old heads and stale re
 
 test("unreviewed tasks have explicit user acceptance and waiver controls, and review timeline links the exact artifact", () => {
   const fixture = JSON.parse(readFileSync("tests-node/fixtures/rooms/general-team.json", "utf8")), s = fixture.state;
-  const data = { ...s, overview: fixture.overview, artifacts: s.artifactVersions }, controller = { busy: false, history: { messages: s.messages } };
+  const data = { ...s, workspace: { id: "fixture" }, overview: fixture.overview, artifacts: s.artifactVersions }, controller = { busy: false, history: { messages: s.messages } };
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(TaskDetail, { data, controller, taskId: s.tasks[2].id, focus: { kind: "task", id: s.tasks[2].id }, onOpen: () => {} } as any)));
   assert.match(html, /按所选证据验收任务/); assert.match(html, /记录原因并豁免任务/);
   const stale = structuredClone(data); stale.tasks[2].state = "done"; stale.tasks[2].stale = true;

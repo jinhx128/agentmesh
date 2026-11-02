@@ -1,4 +1,5 @@
-import { Alert, Badge, Button, Group, Modal, MultiSelect, NumberInput, Select, Stack, Text, Textarea, TextInput } from "@mantine/core";
+import { Alert, Badge, Button, Checkbox, Group, Modal, MultiSelect, NumberInput, Paper, Select, Stack, Text, Textarea, TextInput } from "@mantine/core";
+import type { RoomState } from "@agentmesh/core";
 import { useEffect, useState } from "react";
 import type { StudioAgentSummary } from "../../api/agents.js";
 import type { RoomOverviewPayload, RoomTurnEvidence } from "../../api/rooms.js";
@@ -21,13 +22,24 @@ function CancelGoalForm({ data, controller: c, onClose }: Props) {
   return <Stack><Text>取消“{goal?.title}”会停止活动回合、取消未完成任务并释放目标授权。已保存的会话、成果和核对记录继续保留，后续排队目标将接续。</Text><Button color="orange" disabled={!goal || c.busy} onClick={() => goal && void c.send({ type: "goal.cancel", goalId: goal.id }, goal.id).then(ok => { if (ok) onClose(); })}>取消此目标</Button></Stack>;
 }
 function GoalForm({ data, controller: c, onClose }: Props) {
-  const [title, setTitle] = useState(""), [request, setRequest] = useState(""), [criteria, setCriteria] = useState("明确结论、依据和局限"), [kind, setKind] = useState("proposal");
+  type Delivery = RoomState["goals"][number]["deliveries"][number];
+  const draft = (): Delivery => ({ id: crypto.randomUUID(), title: "", kind: "proposal", required: true, reviewRequired: true, state: "draft", acceptedVersionId: null });
+  const [title, setTitle] = useState(""), [request, setRequest] = useState(""), [criteria, setCriteria] = useState("明确结论、依据和局限");
+  const [deliveries, setDeliveries] = useState<Delivery[]>(() => [draft()]);
+  const edit = (id: string, patch: Partial<Delivery>) => setDeliveries(rows => rows.map(row => row.id === id ? { ...row, ...patch } : row));
   return <Stack gap="sm"><Text size="sm">{data.room.currentGoalId ? "当前目标完成或取消后，新目标会自动接续。" : "给出目标和验收要求，主持将按成员职责组织协作。"}</Text>
     <TextInput label="目标标题" required value={title} onChange={e => setTitle(e.currentTarget.value)} /><Textarea label="目标说明" required minRows={4} value={request} onChange={e => setRequest(e.currentTarget.value)} />
     <Textarea label="验收要求（每行一条）" required value={criteria} onChange={e => setCriteria(e.currentTarget.value)} />
-    <Select label="交付类型" value={kind} allowDeselect={false} onChange={value => setKind(value ?? "proposal")} data={[{ value: "proposal", label: "方案 / 决策建议" }, { value: "research", label: "研究 / 分析" }, { value: "document", label: "文档" }, { value: "custom", label: "自定义成果" }, { value: "software", label: "软件执行（尚未开放）", disabled: true }]} />
-    <Button loading={c.busy} disabled={!title.trim() || !request.trim() || !lines(criteria).length || data.room.state === "archived"} onClick={() => void c.send({ type: "goal.create", title, request, criteria: lines(criteria), deliveries: [{ id: crypto.randomUUID(), title, kind: kind as "proposal" | "research" | "document" | "custom", required: true, reviewRequired: true, state: "draft", acceptedVersionId: null }] }, null).then(ok => { if (ok) onClose(); })}>创建目标</Button>
-    <Text size="xs" c="dimmed">资料来源、共同约束与额外交付项可在上下文及成果区管理。代码示例按未执行文本展示。</Text>
+    <Text size="sm" fw={600}>交付清单</Text>
+    {deliveries.map((delivery, index) => <Paper withBorder p="sm" key={delivery.id}><Stack gap="xs">
+      <TextInput label={`交付项名称 ${index + 1}`} placeholder={index === 0 ? "默认使用目标标题" : "例如：实施文档"} required={index > 0} value={delivery.title} onChange={e => edit(delivery.id, { title: e.currentTarget.value })} />
+      <Select label={index === 0 ? "交付类型" : `交付类型 ${index + 1}`} value={delivery.kind} allowDeselect={false} onChange={value => edit(delivery.id, { kind: (value ?? "proposal") as Delivery["kind"] })} data={[{ value: "proposal", label: "方案 / 决策建议" }, { value: "research", label: "研究 / 分析" }, { value: "document", label: "文档" }, { value: "custom", label: "自定义成果" }, { value: "software", label: "软件执行（尚未开放）", disabled: true }]} />
+      <Checkbox label={`必需交付 ${index + 1}`} checked={delivery.required} onChange={e => edit(delivery.id, { required: e.currentTarget.checked })} /><Checkbox label={`需要独立复核 ${index + 1}`} checked={delivery.reviewRequired} onChange={e => edit(delivery.id, { reviewRequired: e.currentTarget.checked })} />
+      {deliveries.length > 1 && <Button variant="subtle" color="red" size="compact-xs" onClick={() => setDeliveries(rows => rows.filter(row => row.id !== delivery.id))}>移除交付项 {index + 1}</Button>}
+    </Stack></Paper>)}
+    <Button variant="light" onClick={() => setDeliveries(rows => [...rows, draft()])}>添加交付项</Button>
+    <Button loading={c.busy} disabled={!title.trim() || !request.trim() || !lines(criteria).length || deliveries.some((d, i) => i > 0 && !d.title.trim()) || data.room.state === "archived"} onClick={() => void c.send({ type: "goal.create", title: title.trim(), request, criteria: lines(criteria), deliveries: deliveries.map(d => ({ ...d, title: d.title.trim() || title.trim() })) }, null).then(ok => { if (ok) onClose(); })}>创建目标</Button>
+    <Text size="xs" c="dimmed">创建前可编辑交付清单，创建后在成果区逐项采纳。运行中暂不支持修改清单；资料和共同约束可在上下文补充。代码示例按未执行文本展示。</Text>
   </Stack>;
 }
 function BudgetForm({ data, controller: c, onClose }: Props) {

@@ -3,7 +3,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { StudioApiClient } from "../../api/client.js";
 import { createRoomApi, type RoomCommandInput, type RoomStudioCommand, type RoomHistoryPage, type RoomOverviewPayload } from "../../api/rooms.js";
 import { consumeRoomEvents } from "../../api/room-events.js";
-import { acknowledgeRoomSubmission, clearRoomSubmission, mergeRoomHistory, prepareRoomSubmission, readRoomSubmission, roomGoalScope } from "./model.js";
+import { acknowledgeRoomSubmission, clearRoomSubmission, mergeRoomHistory, prepareRoomSubmission, readRoomSubmission, roomGoalScope, readRoomFilters, saveRoomFilters, type RoomFilterScope, type RoomFilters } from "./model.js";
+
+/** Parents key the views by room and goal, so each mount restores its own filters. */
+export function useRoomFilters(scope: RoomFilterScope) {
+  const [filters, setFilters] = useState(() => readRoomFilters(roomBrowserStorage, scope));
+  const update = (patch: RoomFilters) => {
+    const next = { ...filters, ...patch };
+    saveRoomFilters(roomBrowserStorage, scope, next);
+    setFilters(next);
+  };
+  return [filters, update] as const;
+}
 
 export function useRoomWorkspace(client: StudioApiClient, roomId: string, workspaceId: string, active: boolean) {
   const api = useMemo(() => createRoomApi(client, roomId, workspaceId), [client, roomId, workspaceId]);

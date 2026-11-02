@@ -5,7 +5,7 @@ export const roomStatusLabels: Record<string, string> = {
   idle: "空闲", active: "进行中", open: "开放", queued: "已排队", starting: "正在启动", running: "调用中", stopping: "等待停止确认",
   waiting_reply: "等待成员回复", waiting_dependency: "等待前置任务", waiting_user: "等待你处理", waiting_grant: "等待授权", waiting_resource: "等待资料",
   interrupted: "中断待核对", failed: "失败待处理", paused: "已暂停", disabled: "已停用", archived: "已归档", ready_for_user: "待你采纳",
-  todo: "待分派", ready: "待执行", in_review: "待复核", needs_revision: "需修改", done: "已完成", completed: "已完成", cancelled: "已取消", succeeded: "回合完成",
+  todo: "待分派", ready: "待执行", in_review: "待复核", needs_revision: "需修改", done: "已完成", completed: "已完成", cancelled: "已取消", succeeded: "回合完成", accepted: "已采纳", draft: "待交付",
   waiting_stop: "等待退出确认", waiting_reconcile: "等待结果核对", waiting_assignment: "等待任务安置", applied: "已生效", online: "运行服务在线", external_owner: "另一 Studio 正在调度", offline: "运行服务离线", error: "运行服务异常",
 };
 export const roomStatusLabel = (status: string) => roomStatusLabels[status] ?? status;
@@ -25,6 +25,19 @@ export function mergeRoomHistory(current: RoomHistoryPage | null, page: RoomHist
   return { ...page, revision: Math.max(current?.revision ?? 0, page.revision), cursor: Math.max(current?.cursor ?? 0, page.cursor), events: merge(current?.events ?? [], page.events), messages: page.revision >= (current?.revision ?? 0) ? merge(current?.messages ?? [], page.messages) : merge(page.messages, current?.messages ?? []) };
 }
 export type RoomStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+export type RoomFilterScope = { workspaceId: string; roomId: string; goalId: string | null; view: "conversation" | "timeline" };
+export type RoomFilters = Record<string, string | null>;
+const filterKey = (scope: RoomFilterScope) => `agentmesh:room:filters:${JSON.stringify([scope.workspaceId, scope.roomId, scope.goalId, scope.view])}`;
+export function readRoomFilters(storage: Pick<RoomStorage, "getItem">, scope: RoomFilterScope): RoomFilters {
+  try {
+    const value: unknown = JSON.parse(storage.getItem(filterKey(scope)) ?? "{}");
+    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+    return Object.fromEntries(Object.entries(value).filter(([key, value]) => ["member", "task", "category", "actor"].includes(key) && (value === null || typeof value === "string")));
+  } catch { return {}; }
+}
+export function saveRoomFilters(storage: Pick<RoomStorage, "setItem">, scope: RoomFilterScope, filters: RoomFilters): void {
+  try { storage.setItem(filterKey(scope), JSON.stringify(filters)); } catch { /* Optional view preference; sending remains independent. */ }
+}
 const submissionKey = (room: string) => `agentmesh:room:${room}:pending`;
 const draftKey = (room: string) => `agentmesh:room:${room}:draft`;
 export function readRoomDraft(storage: RoomStorage, room: string): { id: string; body: string } {
