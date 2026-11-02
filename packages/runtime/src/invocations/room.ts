@@ -193,7 +193,7 @@ export class RoomInvocationRunner {
       const turn=s.turns.find(t=>t.id===actor.turnId && t.attemptId===actor.attemptId && t.memberId===actor.memberId);
       if(!turn) throw new RoomCommandError("调用记录没有对应回合");
       turn.invocationResultRef=evidenceRef;
-      if(turn.epoch===actor.epoch && ["starting","running","stopping"].includes(turn.state)) {
+      if(turn.epoch===actor.epoch && !turn.recoveryRef && ["starting","running","stopping"].includes(turn.state)) {
         if(!output.processGroupGone || (output.spawned && !output.closeConfirmed)) turn.state="stopping";
         else {
           const stopping=turn.state==="stopping";

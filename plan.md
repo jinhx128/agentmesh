@@ -1,7 +1,7 @@
 # AgentMesh 通用协作群：产品方案与实施计划
 
 - 日期：2026-10-30。
-- 文档状态：执行中；用户已于 2026-10-30 授权实施完整方案。P1、P2阶段已验证复核并提交，P3.1 实现与独立外审中；按 slice 验证、外审、提交后推进。
+- 文档状态：执行中；用户已于 2026-10-30 授权实施完整方案。P1、P2、P3.1、P3.2 已验证复核并提交，P3.3 验证及独立复核已闭环，随本 slice 提交；下一项 P3.Z 阶段校准。
 - 目标：让用户在 Studio 建立长期多 agent 团队，分配职责，让成员自主讨论并交付方案、研究、文档、分析或软件，同时看清人员、责任、进度、全过程、上下文和产物。
 - 技术基础：沿用本仓库 Node.js >= 22、TypeScript、React、Mantine、Vite、app-server 与现有 CLI adapter；第一版不引入新的数据库、前端框架或 agent 宿主协议。
 - 维护约定：根目录 `plan.md` 是本功能唯一有效规格、实施清单和进度事实源；旧讨论稿仅保留指向本文件的索引。首版按 P1–P6 推进；P7 为后续工作目录/workflow 扩展，不阻塞首版，使用 `superpowers:executing-plans`；默认一个主控，外审通过 AgentMesh 完成，不默认启动并行编码。
@@ -644,9 +644,9 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
   - 收尾：执行 9.1 第 6–7 条，逐项更新证据和活指针。
   - 建议提交：`功能(runtime)：支持定向协作调度与目标预算`。
 
-- [ ] P3.3 实现暂停、代际隔离和重启冻结
+- [x] ~~P3.3 实现暂停、代际隔离和重启冻结~~
   - Slice：`P3.3`；依赖：P3.2。
-  - 文件：新增 packages/runtime/src/rooms/recovery.ts、tests-node/room-recovery.test.ts；修改 supervisor.ts 和 invocations/process.ts。
+  - 文件：新增 packages/runtime/src/rooms/recovery.ts、tests-node/room-recovery.test.ts；修改 core/rooms.ts、runtime/rooms 的 service、supervisor、scheduler、controls、context、budget、store 及 invocations/room.ts、protocol.ts；复用既有 process.ts 进程组能力。
   - 目标与动作：目标暂停先停调度再停进程；task.pause/task.resume 使用 suspended 标志与同一停止协调，不能通过新消息绕过局部暂停；成员停用/主持交接与中断重派复用同一停止协调；确认退出后释放资源；重启冻结未知尝试，提供现场核对和显式继续/重派；持久化控制原因与 epoch。
   - 产出：可解释的 stopping/interrupted/waiting_user 恢复流程。
   - 验证：`npm run build:node` 后运行 `node --test dist-node/tests-node/room-recovery.test.js`，预期退出 0；覆盖 启动前后崩溃、投递确认前后崩溃、claimed消息冻结而非自动重发、同回合重复action与跨回合相同action ID、停止超时、旧进程晚返回、继续按钮重复点击、未知副作用阻塞完成、Turn 结束同步迁出 Task.running、孤立 running 重启标 interrupted、目标结束取消未投递项且材料晚返回不唤醒新目标、外部进程无法确认时不释放许可；停用忙碌成员复用同一停止协调且不双发终止，未知副作用未核对时停用不生效，任务不能同时分给新成员；暂停任务后回复/材料到达不唤醒、其他任务可继续、目标恢复不清除局部暂停、干净停止由 running 转 ready、副作用未知转 interrupted、显式恢复后重新评估依赖。
@@ -654,7 +654,7 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
   - 外审执行：按 9.1 的 AgentMesh review stage 合同，只读 reviewer 检查本 slice 的需求、差异和验证证据。
   - 外审失败策略：按 9.1 第 5 条；有未解决 Must Fix 不进入下一 slice，高风险不可用时 needs_decision。
   - 证据：`docs/reviews/rooms/p3.3.md` 记录命令、结果、外审及截图/日志引用；原始运行记录保留在本地 packet/call 中。
-  - 进度记录：未开始；验证未运行；审查未运行；日志未写；未提交（当前仅制定计划）；完成后下一步为本阶段下一项或阶段 Z。
+  - 进度记录：2026-11-02 完成；23 项恢复专项（含真实本机进程终止）、最终 969/969 全量、Node/Studio 构建、边界与 whitespace 通过。修复延迟退出、PID 身份、启动持久化间隙、取消竞态、同成员依赖死锁及连续恢复回执遗漏；native 最终 LGTM。Opus/Astra review 均超时，不计通过，独立 native 结论由 workflow-20261102102808 归档。证据 docs/reviews/rooms/p3.3.md 随本 slice 提交；产品 not_ready；下一步 P3.Z。
   - 收尾：执行 9.1 第 6–7 条，逐项更新证据和活指针。
   - 建议提交：`功能(runtime)：支持协作群暂停与显式中断恢复`。
 
@@ -923,7 +923,7 @@ git diff --check
 
 ### 10.3 当前门禁
 
-- 产品实现/发布：**not_ready**。P1、P2、P3.1 已完成并验证；P3.2 调度、P3.3 恢复、P4 API、P5 Studio 与 P6 整体验收尚未完成，不能把单回合运行证据当产品可用。
+- 产品实现/发布：**not_ready**。P1、P2、P3.1–P3.3 已完成并验证；P3.Z 阶段校准、P4 API、P5 Studio 与 P6 整体验收尚未完成，不能把运行时证据当产品可用。
 - 方案交付：本轮多 agent 审查与修订记录见第 13.4 节，产品验证仍须实施后完成。
 - 首版 ready 需：P1–P6 完成、A1–A21 中首版适用场景验证（A13 后置，A15 仅验建议+文档及未开放提示）、关键已接受发现修复、兼容/恢复证据和文档齐全。P7 有独立扩展门禁，不提前宣称群内代码执行已支持。
 - 完整产品需求 ready 还需 P7 及 A13/A15 软件执行场景通过；首版的受限研究/工具边界需在交付说明中列明。未通过验证和审查的门禁不提前勾选。
@@ -954,7 +954,7 @@ git diff --check
 
 首版 slice 完成后汇总：功能差异、非代码演示、已开放能力矩阵、取消恢复和上下文局限、验证命令/结果、跳过项、已接受/拒绝/未解决发现、回滚方式及交付决策人。P7 完成后另补代码演示与扩展能力证据。提交遵循中文摘要和逻辑边界；发布、推送或外部发送遵循用户实际授权，不由计划制定自动执行。
 
-**唯一当前下一步：P3.2——成员调度、业务事件唤醒与目标时长预算。** 实施工作区为 `codex/collaboration-rooms`。只有对应验证与审查完成后才勾选实现进度；下文早期讨论中的下一步仅是历史记录。
+**唯一当前下一步：P3.Z——校准调用、调度、预算与恢复的阶段交付证据。** 实施工作区为 `codex/collaboration-rooms`。只有对应验证与审查完成后才勾选实现进度；下文早期讨论中的下一步仅是历史记录。
 
 ## 13. 讨论记录、来源与本轮文档验证
 

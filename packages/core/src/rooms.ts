@@ -92,6 +92,7 @@ export const RoomTurnSchema = z.strictObject({
   disposition: z.enum(["continue", "wait", "done"]).optional(), nextStep: Text.nullable().optional(), waitingOn: z.array(RoomWaitingOnSchema).optional(),
   completionProposal: z.strictObject({deliveryVersionIds:Ids,goalGeneration:Revision}).optional(),
   reconciliation: z.strictObject({ resolvedBy: Id, resolution: z.enum(["continue", "abandon"]), evidence: Text, sequence: Revision }).nullable().default(null),
+  interruptionReason: Text.optional(), recoveryRef: Hash.optional(),
 });
 export const RoomMessageSchema = z.strictObject({
   id: Id, sequence: Revision, goalId: NullableId, taskId: NullableId, authorId: Id, to: Id,
@@ -404,7 +405,7 @@ export const RoomStateSchema = RoomStateDataSchema.superRefine((s, ctx) => {
     if (attempts.has(t.attemptId)) issue(p, "duplicate attempt");
     attempts.add(t.attemptId);
     if ((t.goalId === null) !== (t.purpose === "direct_reply") || (t.goalId === null && t.taskId !== null)) issue(p, "direct reply must have no goal or task");
-    if (activeTurn(t.state)) {
+    if (activeTurn(t.state) || t.state === "queued") {
       if (activeMembers.has(t.memberId)) issue(p, "member already has an active turn");
       activeMembers.add(t.memberId);
       if (t.goalId !== null && !liveGoal(goals.get(t.goalId)?.state ?? "")) issue(p, "active turn cannot belong to terminal or queued goal");
@@ -572,7 +573,7 @@ export function roomTaskIsRunnable(s: RoomState, taskId: string): boolean {
   return s.room.state === "open" && !!s.room.coordinatorId && s.room.currentGoalId === task.goalId
     && s.goals.some((g) => g.id === task.goalId && g.state === "active")
     && s.members.some((m) => m.id === task.ownerId && m.enabled)
-    && !s.turns.some((t) => (t.memberId === task.ownerId && activeTurn(t.state)) || ((t.memberId === task.ownerId || t.taskId === task.id) && t.state === "interrupted" && !t.reconciliation))
+    && !s.turns.some((t) => (t.memberId === task.ownerId && (activeTurn(t.state) || t.state === "queued")) || ((t.memberId === task.ownerId || t.taskId === task.id) && t.state === "interrupted" && !t.reconciliation))
     && !s.controlRequests.some((r) => roomControlBlocksWork(s, r, { goalId: task.goalId, taskId: task.id, memberId: task.ownerId! }))
     && task.dependsOn.every((id) => s.tasks.some((d) => d.id === id && d.goalId === task.goalId && ((d.state === "done" && !d.stale) || d.waiver !== null)));
 }

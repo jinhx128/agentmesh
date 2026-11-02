@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { RoomState } from "@agentmesh/core";
+import { roomControlBlocksWork, type RoomState } from "@agentmesh/core";
 import type { RoomEventDraft } from "./store.js";
 import { closeRoomGoalWork } from "./decisions.js";
 import { RoomCommandError, activeRoomTurn, closedRoomGoal, enabledRoomMember, pendingRoomControl, roomTask, roomTaskReadyState, validateRoomAssignment } from "./tasks.js";
@@ -68,6 +68,10 @@ export function settleRoomControls(state: RoomState, emit: RoomEmitter): void {
     if (!pendingRoomControl(request.state)) continue;
     const waiting = (next: Control["state"]) => { if (request.state !== next) { request.state = next; request.revision++; emit("control.changed", request.id, next, request.goalId); } };
     const turns = request.waitingTurns.map((wait) => state.turns.find((turn) => turn.id === wait.turnId)!);
+    // A continuation may be created while the stop request is waiting for
+    // reconciliation. It inherits the same control scope and must be
+    // cancelled before the control is applied.
+    for (const turn of state.turns.filter(turn => turn.state === "queued" && roomControlBlocksWork(state, request, turn))) turn.state = "cancelled";
     if (turns.some((turn) => activeRoomTurn(turn.state))) { waiting("waiting_stop"); continue; }
     if (turns.some((turn) => turn.state === "interrupted" && !turn.reconciliation)) { waiting("waiting_reconcile"); continue; }
     const op = request.operation;

@@ -64,3 +64,4 @@ export * from "./invocations/room.js";
 export * from "./invocations/repair.js";
 export * from "./rooms/scheduler.js";
 export * from "./rooms/supervisor.js";
+export * from "./rooms/recovery.js";

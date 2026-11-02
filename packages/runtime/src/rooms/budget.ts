@@ -26,7 +26,11 @@ export function settleRoomBudgets(before:RoomState,state:RoomState,events:RoomEv
     const usage=(b:typeof budget)=>Math.max(b.chargedCalls/b.maxCalls,b.activeElapsedMs/b.activeDurationMs);
     if(usage(budget)>=0.8&&(!previous||usage(previous)<0.8))events.push({id:randomUUID(),type:"budget.changed",actorId:"user",entityId:goal.id,goalId:goal.id,message:"目标预算已用到 80%，将保留额度汇总已有结果"});
     const deadline=budget.activeElapsedMs>=budget.activeDurationMs;
-    const occupied=state.turns.filter(t=>t.goalId===goal.id&&(activeRoomTurn(t.state)||(t.state==="interrupted"&&!t.reconciliation)));
+    if(deadline)for(const turn of state.turns.filter(t=>t.goalId===goal.id&&t.state==="queued")) {
+      turn.state="cancelled";
+      events.push({id:randomUUID(),type:"turn.changed",actorId:"user",entityId:turn.id,goalId:goal.id,message:"活动时长到限，取消尚未启动的继续回合"});
+    }
+    const occupied=state.turns.filter(t=>t.goalId===goal.id&&(activeRoomTurn(t.state)||t.state==="queued"||(t.state==="interrupted"&&!t.reconciliation)));
     if(deadline)for(const turn of occupied)if(["starting","running"].includes(turn.state)) {
       turn.state="stopping";
       events.push({id:randomUUID(),type:"turn.changed",actorId:"user",entityId:turn.id,goalId:goal.id,message:"活动时长到限，等待确认进程停止"});
@@ -50,7 +54,7 @@ export function reserveRoomCall(state: RoomState, goalId: string, memberId: stri
   if (closing && memberId !== state.room.coordinatorId) throw new RoomCommandError("收尾额度仅主持可用");
   const budget = goal.budget, limit = budget.maxCalls - (closing ? 0 : budget.reservedClosingCalls);
   if (budget.chargedCalls >= limit || budget.activeElapsedMs >= budget.activeDurationMs) throw new RoomCommandError("目标调用或活动时长预算已到限");
-  if (state.turns.filter(t => t.goalId === goalId && (activeRoomTurn(t.state) || (t.state === "interrupted" && !t.reconciliation))).length >= budget.maxConcurrency) throw new RoomCommandError("目标并发额度已满");
+  if (state.turns.filter(t => t.goalId === goalId && (activeRoomTurn(t.state) || t.state === "queued" || (t.state === "interrupted" && !t.reconciliation))).length >= budget.maxConcurrency) throw new RoomCommandError("目标并发额度已满");
   budget.chargedCalls++;
   return new Date().toISOString();
 }

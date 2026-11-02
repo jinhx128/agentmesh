@@ -42,7 +42,7 @@ export function canRepairRoomTurn(state: RoomState, turnId: string, result: Room
       || !task.dependsOn.every(id=>state.tasks.some(d=>d.id===id && d.goalId===goal.id && ((d.state==="done" && !d.stale) || d.waiver!==null)))))
     || (turn.purpose==="review" && (!task || task.reviewerId!==turn.memberId || task.state!=="in_review"))
     || state.turns.slice(state.turns.indexOf(turn)+1).some(t=>t.memberId===turn.memberId && t.goalId===turn.goalId && t.taskId===turn.taskId)
-    || state.turns.some(t=>t.id!==turn.id && (t.memberId===turn.memberId || (turn.taskId!==null && t.taskId===turn.taskId && t.purpose==="execute")) && (["starting","running","stopping"].includes(t.state) || (t.state==="interrupted" && !t.reconciliation)))
+    || state.turns.some(t=>t.id!==turn.id && (t.memberId===turn.memberId || (turn.taskId!==null && t.taskId===turn.taskId && t.purpose==="execute")) && (["queued","starting","running","stopping"].includes(t.state) || (t.state==="interrupted" && !t.reconciliation)))
     || state.turns.some(t=>t.repairOfAttemptId===turn.attemptId) || state.controlRequests.some(r=>roomControlBlocksWork(state,r,turn))) return false;
   return true;
 }

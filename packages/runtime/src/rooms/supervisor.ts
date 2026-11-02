@@ -7,6 +7,7 @@ import type { RoomTurnActor } from "../invocations/protocol.js";
 import { RoomService } from "./service.js";
 import { RoomScheduler } from "./scheduler.js";
 import { RoomMaterialService } from "./materials.js";
+import { RoomRecoveryService, type RoomRecoveryOptions } from "./recovery.js";
 import { readRoomFile, replaceRoomFile, roomDirectory, roomProcessOwner, roomProcessOwnerIsLive, syncRoomDirectory, withRoomTransaction, writeRoomFile } from "./transactions.js";
 
 const OwnerSchema=z.strictObject({pid:z.number().int().positive(),host:z.string(),start:z.string().nullable(),token:z.string().uuid()});
@@ -15,6 +16,7 @@ type Handle={stop:()=>void;result:Promise<unknown>};
 export interface RoomSupervisorOptions {
   runner?:{startTurn(roomId:string,actor:RoomTurnActor,options:{timeoutMs:number}):Promise<Handle>};
   materials?:Pick<RoomMaterialService,"process"|"recoverInterrupted">;
+  recovery?:RoomRecoveryOptions;
   turnTimeoutMs?:number; pollIntervalMs?:number;
 }
 
@@ -27,6 +29,7 @@ export class RoomSupervisor {
   private readonly scheduler:RoomScheduler;
   private readonly runner:NonNullable<RoomSupervisorOptions["runner"]>;
   private readonly materials:NonNullable<RoomSupervisorOptions["materials"]>;
+  private readonly recovery:RoomRecoveryService;
   private readonly handles=new Map<string,Handle>();
   private readonly readers=new Map<string,Promise<void>>();
   private ticking:Promise<number>|null=null;
@@ -37,6 +40,7 @@ export class RoomSupervisor {
     this.scheduler=new RoomScheduler(service);
     this.runner=options.runner??new RoomInvocationRunner(service);
     this.materials=options.materials??new RoomMaterialService(service.store);
+    this.recovery=new RoomRecoveryService(service, options.recovery);
     if(options.pollIntervalMs!==undefined&&(!Number.isSafeInteger(options.pollIntervalMs)||options.pollIntervalMs<0))throw new Error("invalid room poll interval");
     if(options.turnTimeoutMs!==undefined&&(!Number.isSafeInteger(options.turnTimeoutMs)||options.turnTimeoutMs<1))throw new Error("invalid room turn timeout");
   }
@@ -51,7 +55,7 @@ export class RoomSupervisor {
     });
     if(!acquired)return false;
     this.roomId=roomId;this.leaseDirectory=directory;this.closing=false;
-    try {await this.materials.recoverInterrupted(roomId);}
+    try {await this.recovery.recover(roomId);await this.materials.recoverInterrupted(roomId);}
     catch(error){await this.close();throw error;}
     if((this.options.pollIntervalMs??500)>0) {
       this.timer=setInterval(()=>{void this.tick().catch(error=>{this.lastError=String(error);});},this.options.pollIntervalMs??500);
@@ -71,7 +75,22 @@ export class RoomSupervisor {
     if(!roomId||this.closing||!this.ownsLease())return 0;
     await this.scheduler.maintain(roomId);
     let state=this.service.store.read(roomId),started=0;
-    for(const turn of state.turns.filter(t=>t.state==="stopping"))this.handles.get(turn.id)?.stop();
+    // Continuations use the same atomic scheduling checks as fresh work.
+    for (const queued of state.turns.filter(t=>t.state==="queued")) {
+      if(this.closing)break;
+      const actor=await this.scheduler.promoteQueued(roomId,queued.id,queued.epoch);
+      if(!actor)continue;
+      try {const handle=await this.runner.startTurn(roomId,actor,{timeoutMs:this.options.turnTimeoutMs??600_000});this.handles.set(actor.turnId,handle);started++;void handle.result.catch(error=>{this.lastError=String(error);}).finally(()=>this.handles.delete(actor.turnId));}
+      catch(error){this.lastError=String(error);if(this.service.store.read(roomId).turns.some(t=>t.id===actor.turnId&&["starting","running","stopping"].includes(t.state)))throw error;}
+    }
+    for(const turn of this.service.store.read(roomId).turns.filter(t=>t.state==="stopping")) {
+      const handle=this.handles.get(turn.id);
+      if(handle) handle.stop();
+      else {
+        try { await this.recovery.stop(roomId,turn.id); }
+        catch(error) { this.lastError=String(error); }
+      }
+    }
     for(const request of state.materialRequests.filter(r=>r.state==="pending")) {
       if(this.readers.size>=2)break;
       if(this.readers.has(request.id))continue;

@@ -115,11 +115,17 @@ function selectContext(state: RoomState, input: RoomContextInput): { blocks: Blo
   const parents = [...new Set(triggers.map(m => m.inReplyTo).filter((id): id is string => !!id && !input.triggerMessageIds.includes(id)))].map(id => state.messages.find(m => m.id === id && m.goalId === input.goalId)!);
   for (const m of parents) { if (!m) throw new RoomCommandError("直接回复引用不存在或跨目标"); add(messageBlock(m, true)); }
   for (const m of triggers) add(messageBlock(m, true));
-  const prior = [...state.turns].reverse().find(t => t.memberId === member.id && t.goalId === input.goalId && t.taskId === input.taskId && t.protocolRef
-    && state.contextSnapshots.some(s => s.id === t.contextSnapshotId && s.goalGeneration === (goal?.generation ?? null)));
-  if (prior) add({ ref: `receipts:${prior.attemptId}`, layer: "member", mandatory: true, sources: [], protocolRef: prior.protocolRef!, data: {
-    notice: "上一回合的运行时回执。新增实体 ID 以回执为准。若本轮是修正，整个失败链只能修正一次，按当前状态重新生成信封。",
+  const relatedTurns = state.turns.filter(t => t.memberId === member.id && t.goalId === input.goalId && t.taskId === input.taskId
+    && state.contextSnapshots.some(s => s.id === t.contextSnapshotId && s.goalGeneration === (goal?.generation ?? null)
+      && (goal || (s.triggerMessageIds.length === input.triggerMessageIds.length && s.triggerMessageIds.every(id => input.triggerMessageIds.includes(id))))));
+  const latestProtocol = [...relatedTurns].reverse().find(t => t.protocolRef);
+  // Every explicitly reconciled interruption remains relevant to this scope:
+  // a second crash with no new actions must not erase the first one's effects.
+  for (const prior of relatedTurns.filter(t => t === latestProtocol || (t.state === "interrupted" && t.reconciliation?.resolution === "continue"))) add({ ref: `receipts:${prior.attemptId}`, layer: "member", mandatory: true, sources: [], protocolRef: prior.protocolRef ?? undefined, data: {
+    notice: "上一回合的运行时回执。新增实体 ID 以回执为准，已提交动作不得自动重做。若上一回合中断，没有回执不代表动作未发生，先按用户核对结果和当前状态继续。若本轮是修正，整个失败链只能修正一次。",
     turnId: prior.id, attemptId: prior.attemptId,
+    reconciliation: prior.reconciliation,
+    committedActions: state.receipts.filter(r => r.attemptId === prior.attemptId && r.actionId.startsWith("action.")),
   } });
   for (const entry of includedEntries.filter(e => e.conflictsWith.length)) add({ ref: `conflict:${entry.versionId}`, layer: "goal", mandatory: true, sources: [source(entry)], data: { notice: "未解决冲突：保留双方出处，不得静默覆盖用户约束", entry: source(entry), conflictsWith: entry.conflictsWith } });
   for (const d of state.recordedDecisions.filter(d => d.goalId === input.goalId)) {

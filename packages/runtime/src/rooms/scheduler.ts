@@ -12,7 +12,7 @@ type Selection = {
   reviewTargetId: string | null; priority: number; closing?: boolean;
 };
 class NoRoomWork extends Error {}
-const occupied = (t: RoomState["turns"][number]) => activeRoomTurn(t.state) || (t.state === "interrupted" && !t.reconciliation);
+const occupied = (t: RoomState["turns"][number]) => activeRoomTurn(t.state) || t.state === "queued" || (t.state === "interrupted" && !t.reconciliation);
 const canExecute = (s: RoomState, id: string) => roomTaskIsRunnable({ ...s, tasks: s.tasks.map(t => t.id === id && t.state === "needs_revision" ? { ...t, state: "ready" } : t) }, id);
 
 function selectRoomWork(s: RoomState): Selection | null {
@@ -77,6 +77,43 @@ function selectRoomWork(s: RoomState): Selection | null {
  * single room supervisor. Independent claims cannot double-charge an item. */
 export class RoomScheduler {
   constructor(readonly service: RoomService) {}
+  /** Recheck a user-authorized continuation at the actual dispatch boundary. */
+  async promoteQueued(roomId: string, turnId: string, epoch: number): Promise<RoomTurnActor | null> {
+    try {
+      const result = await this.service.store.transact(roomId, { idempotencyKey: `sys.recovery.promote:${turnId}:${epoch}`, commandHash: "2".repeat(64) }, state => {
+        const turn = state.turns.find(t => t.id === turnId && t.epoch === epoch && t.state === "queued");
+        if (!turn) throw new NoRoomWork();
+        const snapshot = state.contextSnapshots.find(s => s.id === turn.contextSnapshotId)!;
+        const task = state.tasks.find(t => t.id === turn.taskId), goal = state.goals.find(g => g.id === turn.goalId);
+        const target = snapshot.reviewTargetId ? state.artifactVersions.find(v => v.id === snapshot.reviewTargetId) : null;
+        const obsolete = state.room.state !== "open" || !state.members.some(m => m.id === turn.memberId && m.enabled)
+          || (turn.goalId !== null && (!goal || state.room.currentGoalId !== goal.id || goal.generation !== snapshot.goalGeneration))
+          || state.controlRequests.some(r => roomControlBlocksWork(state, r, turn))
+          || (task && ["done", "cancelled"].includes(task.state))
+          || (turn.purpose === "execute" && task?.ownerId !== turn.memberId)
+          || (turn.purpose === "execute" && task && (task.suspended || !["ready", "needs_revision"].includes(task.state) || task.waitingOn.length > 0 || !task.dependsOn.every(id => state.tasks.some(d => d.id === id && ((d.state === "done" && !d.stale) || d.waiver !== null)))))
+          || (turn.purpose === "coordinate" && state.room.coordinatorId !== turn.memberId)
+          || (turn.purpose === "review" && (!task || task.reviewerId !== turn.memberId || task.state !== "in_review" || !target || target.stale || target.branch || [...state.artifactVersions].reverse().find(v => v.artifactId === target.artifactId && !v.branch)?.id !== target.id));
+        if (obsolete) {
+          turn.state = "cancelled";
+          return { events: [{ id: randomUUID(), type: "turn.changed", actorId: "user", entityId: turn.id, goalId: turn.goalId, message: "继续回合的工作范围已失效，取消启动" }], receipt: { status: "accepted", entityId: null, entityRevision: null, reason: "继续范围已变化" } };
+        }
+        if (task?.suspended || (goal && (goal.state !== "active" || goal.budget.activeElapsedMs >= goal.budget.activeDurationMs))
+          || state.turns.some(t => t.id !== turn.id && t.memberId === turn.memberId && occupied(t))) throw new NoRoomWork();
+        if (turn.purpose === "execute") {
+          if (!task || !canExecute({ ...state, turns: state.turns.filter(t => t.id !== turn.id) }, task.id)) throw new NoRoomWork();
+          task.state = "running"; task.revision++;
+        }
+        turn.state = "starting";
+        const freshSnapshot = this.service.freezeTurnContext(state, { memberId: turn.memberId, goalId: turn.goalId, taskId: turn.taskId, triggerMessageIds: snapshot.triggerMessageIds, reviewTargetId: snapshot.reviewTargetId ?? null });
+        turn.contextSnapshotId = freshSnapshot.id;
+        return { events: [{ id: randomUUID(), type: "turn.changed", actorId: turn.memberId, entityId: turn.id, goalId: turn.goalId, message: "已重新核对继续条件并冻结最新输入，等待启动" }], receipt: { status: "accepted", entityId: turn.id, entityRevision: null, reason: "" } };
+      });
+      if (result.replayed || !result.receipt.entityId) return null;
+      const turn = result.state.turns.find(t => t.id === result.receipt.entityId && t.state === "starting")!;
+      return { kind: "member", memberId: turn.memberId, turnId: turn.id, attemptId: turn.attemptId, epoch: turn.epoch };
+    } catch (error) { if (error instanceof NoRoomWork) return null; throw error; }
+  }
   async maintain(roomId: string): Promise<void> {
     const state = this.service.store.read(roomId), goal = state.goals.find(g => g.id === state.room.currentGoalId && g.state === "active");
     if (!goal) return;

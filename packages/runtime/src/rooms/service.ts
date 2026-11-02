@@ -71,7 +71,7 @@ export class RoomService {
     return this.store.transact(roomId, { idempotencyKey: "review-claim", attemptId: intent.attemptId, commandHash: digest(intent) }, state => {
       const task = roomTask(state, intent.taskId, intent.expectedRevision), member = enabledRoomMember(state, intent.memberId), goal = state.goals.find(g => g.id === task.goalId)!;
       if (task.reviewerId !== member.id || task.ownerId === member.id || task.state !== "in_review" || task.suspended || goal.state !== "active" || state.room.currentGoalId !== goal.id || state.room.state !== "open" || !state.room.coordinatorId) throw new RoomCommandError("任务当前不可复核");
-      if (state.turns.some(t => (t.taskId === task.id || t.memberId === member.id) && (activeRoomTurn(t.state) || (t.state === "interrupted" && !t.reconciliation))) || state.controlRequests.some(r => roomControlBlocksWork(state, r, { goalId: goal.id, taskId: task.id, memberId: member.id }))) throw new RoomCommandError("已有相关活动回合或待处理控制");
+      if (state.turns.some(t => (t.taskId === task.id || t.memberId === member.id) && (activeRoomTurn(t.state) || t.state === "queued" || (t.state === "interrupted" && !t.reconciliation))) || state.controlRequests.some(r => roomControlBlocksWork(state, r, { goalId: goal.id, taskId: task.id, memberId: member.id }))) throw new RoomCommandError("已有相关活动回合或待处理控制");
       if (!snapshot.reviewTargetId || snapshot.taskId !== task.id || snapshot.memberId !== member.id || snapshot.goalId !== goal.id || snapshot.taskRevision !== task.revision || snapshot.memberRevision !== member.revision || snapshot.goalRevision !== goal.revision) throw new RoomCommandError("复核快照范围或版本不匹配");
       assertRoomContextCurrent(state, snapshot, this.contextOptions);
       if (this.store.readBlob(roomId, snapshot.bodyRef).length !== snapshot.inputBytes) throw new RoomCommandError("复核正文长度不匹配");
@@ -392,7 +392,32 @@ export class RoomService {
       case "turn.reconcile": {
         userOnly(); const turn = state.turns.find((t) => t.id === command.turnId && t.goalId === (goal?.id ?? null)); if (!turn || turn.state !== "interrupted" || turn.reconciliation) throw new RoomCommandError("回合不是待核对中断");
         turn.reconciliation = { resolvedBy: "user", resolution: command.resolution, evidence: command.evidence, sequence: nextSequence() };
-        if (turn.taskId) { const task = roomTask(state, turn.taskId); if (task.state === "interrupted") { task.state = command.resolution === "continue" ? roomTaskReadyState(state, task) : "waiting_user"; task.nextStep = command.resolution === "continue" ? "等待新回合" : "旧回合已放弃，等待重新安置"; task.revision++; } }
+        if (turn.taskId) {
+          const task = roomTask(state, turn.taskId);
+          if (task.state === "interrupted" && turn.purpose === "execute") {
+            task.state = command.resolution === "continue" ? roomTaskReadyState(state, task) : "waiting_user";
+            task.nextStep = command.resolution === "continue" ? "等待新回合" : "旧回合已放弃，等待重新安置";
+            task.revision++;
+          }
+        }
+        if (command.resolution === "continue") {
+          const goal = state.goals.find(g => g.id === turn.goalId);
+          const snapshot = state.contextSnapshots.find(s => s.id === turn.contextSnapshotId)!;
+          const task = turn.taskId ? roomTask(state, turn.taskId) : null;
+          if (state.room.state !== "open" || (turn.goalId && (!goal || goal.state !== "active" || state.room.currentGoalId !== goal.id || snapshot.goalGeneration !== goal.generation))) throw new RoomCommandError("目标当前不能继续回合");
+          enabledRoomMember(state, turn.memberId);
+          const occupied = (t: RoomState["turns"][number]) => activeRoomTurn(t.state) || t.state === "queued" || (t.state === "interrupted" && !t.reconciliation);
+          if (state.turns.some(t => t.id !== turn.id && t.memberId === turn.memberId && occupied(t))) throw new RoomCommandError("成员仍有其他待处理回合");
+          if (!goal && state.turns.filter(t => t.goalId === null && occupied(t)).length >= 4) throw new RoomCommandError("直接答复并发额度已满");
+          if (task?.ownerId && task.ownerId !== turn.memberId && turn.purpose === "execute") throw new RoomCommandError("任务负责人已变化，不能继续旧回合");
+          if (state.controlRequests.some(r => roomControlBlocksWork(state, r, turn))) throw new RoomCommandError("回合仍有待处理控制");
+          const budgetChargedAt = goal ? reserveRoomCall(state, goal.id, turn.memberId, turn.purpose === "summarize") : undefined;
+          const nextTurnId = randomUUID(), nextAttemptId = randomUUID(), nextSnapshotId = randomUUID();
+          this.freezeTurnContext(state, { memberId: turn.memberId, goalId: turn.goalId, taskId: turn.taskId, triggerMessageIds: snapshot.triggerMessageIds, reviewTargetId: snapshot.reviewTargetId ?? null }, nextSnapshotId);
+          state.turns.push({ id: nextTurnId, memberId: turn.memberId, goalId: turn.goalId, taskId: turn.taskId, purpose: turn.purpose, attemptId: nextAttemptId, epoch: 1, state: "queued", contextSnapshotId: nextSnapshotId, reconciliation: null, budgetChargedAt });
+          if (goal && turn.purpose === "summarize") goal.budget.closingTurnId = nextTurnId;
+          emit("turn.changed", nextTurnId, "用户核对后创建新的待启动回合", turn.goalId);
+        }
         emit("turn.changed", turn.id, "中断已核对，保留原执行状态", turn.goalId); return turn.id;
       }
       case "goal.propose_completion": {
@@ -414,8 +439,9 @@ export class RoomService {
     return this.store.transact(roomId, { idempotencyKey: `stop:${evidence.turnId}:${evidence.epoch}`, commandHash: digest(evidence) }, (state): RoomMutation => {
       const turn = state.turns.find((t) => t.id === evidence.turnId && t.epoch === evidence.epoch && t.state === "stopping");
       if (!turn) throw new RoomCommandError("停止回合或代际已变化");
-      turn.state = evidence.outcome === "clean" ? "cancelled" : "interrupted"; turn.epoch++;
-      if (turn.taskId && turn.purpose === "execute") { const task = roomTask(state, turn.taskId); task.state = evidence.outcome === "clean" ? roomTaskReadyState(state, task) : "interrupted"; task.revision++; }
+      const unknown = evidence.outcome === "unknown" || !!turn.recoveryRef;
+      turn.state = unknown ? "interrupted" : "cancelled"; turn.epoch++;
+      if (turn.taskId && turn.purpose === "execute") { const task = roomTask(state, turn.taskId); task.state = unknown ? "interrupted" : roomTaskReadyState(state, task); task.revision++; }
       const events: RoomEventDraft[] = [], emit: RoomEmitter = (type, entityId, message, goalId = turn.goalId) => events.push({ id: randomUUID(), type, entityId, message, goalId, actorId: "user" });
       emit("turn.changed", turn.id, evidence.evidence); settleRoomControls(state, emit); this.activateQueuedGoal(state, emit);
       return { events, receipt: { status: "accepted", entityId: turn.id, entityRevision: null, reason: "" } };
