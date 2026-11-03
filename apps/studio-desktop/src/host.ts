@@ -12,6 +12,7 @@ export interface StartStudioDesktopHostOptions {
   assetDir?: string;
   token?: string;
   integrations?: StudioIntegrationOptions;
+  workspaceRegistryPath?: string;
 }
 
 export interface StartedStudioDesktopHost {
@@ -48,6 +49,7 @@ export async function startStudioDesktopHost(
       assetDir,
       entrypoint: "desktop",
       integrations: options.integrations,
+      workspaceRegistryPath: options.workspaceRegistryPath,
     });
   } catch (error) {
     throw new Error(

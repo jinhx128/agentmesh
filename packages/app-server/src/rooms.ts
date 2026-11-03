@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { mkdirSync, readdirSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -21,6 +21,7 @@ import { currentWorkspaceRegistryEntry, listRegisteredWorkspaces, registerWorksp
 import { readRoomHistory, roomInteger, RoomHttpError, streamRoomEvents } from "./room-events.js";
 import { serializeRoomView } from "./room-views.js";
 import { resolveRoomStudioCommand } from "./room-commands.js";
+import { StudioDiscovery } from "./discovery.js";
 
 export interface StudioRoomOptions {
   configPath?: string;
@@ -50,7 +51,7 @@ export class StudioRooms {
   private refreshing: Promise<void> | null = null;
   private closed = false;
   private probes = new RoomCapabilityProbeManager();
-  constructor(readonly cwd: string, readonly options: StudioRoomOptions = {}) {}
+  constructor(readonly cwd: string, readonly options: StudioRoomOptions = {}, private readonly discovery = new StudioDiscovery()) {}
   private workspaces(url?: URL): Workspace[] {
     const current = currentWorkspaceRegistryEntry(this.cwd), id = url?.searchParams.get("workspace_id"), scope = url?.searchParams.get("scope") ?? "all";
     if (!["all", "current", "workspace"].includes(scope)) throw new RoomHttpError(400, "invalid_scope", "工作区范围无效");
@@ -63,13 +64,13 @@ export class StudioRooms {
     if (scope === "current") return [current];
     return [current, ...listRegisteredWorkspaces({ registryPath: this.options.registryPath }).filter(w => w.enabled && w.id !== current.id)];
   }
-  private roomIds(workspace: Workspace): string[] {
-    try { return readdirSync(roomDirectory(workspace.path, [".agentmesh", "rooms"])).filter(id => Id.safeParse(id).success); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
+  private roomIds(workspace: Workspace): Promise<string[]> {
+    return this.discovery.read("rooms", { workspace: workspace.path });
   }
-  private locate(roomId: string, url: URL): Workspace {
+  private async locate(roomId: string, url: URL): Promise<Workspace> {
     Id.parse(roomId);
-    const found = this.workspaces(url).filter(w => this.roomIds(w).includes(roomId));
+    const found: Workspace[] = [];
+    for (const workspace of this.workspaces(url)) if ((await this.roomIds(workspace)).includes(roomId)) found.push(workspace);
     if (!found.length) throw new RoomHttpError(404, "room_missing", "协作群不存在");
     if (found.length > 1) throw new RoomHttpError(409, "workspace_required", "多个工作区存在该群，请选择所属工作区");
     return found[0];
@@ -99,7 +100,7 @@ export class StudioRooms {
       this.refreshing = (async () => {
         for (const workspace of this.workspaces()) {
           try {
-            for (const id of this.roomIds(workspace)) {
+            for (const id of await this.roomIds(workspace)) {
               if (this.closed) return;
               const session = await this.session(workspace, id);
               if (!session.owned) {
@@ -115,6 +116,7 @@ export class StudioRooms {
   }
   async close(): Promise<void> {
     this.closed = true; if (this.timer) clearInterval(this.timer);
+    this.discovery.close();
     for (const close of this.streams) close();
     await this.refreshing;
     await Promise.allSettled([...this.sessions.values()].map(async pending => (await pending).supervisor.close()));
@@ -143,7 +145,7 @@ export class StudioRooms {
         const workspaces = this.workspaces(url), rooms: unknown[] = [], diagnostics: unknown[] = [];
         for (const workspace of workspaces) {
           try {
-            for (const id of this.roomIds(workspace)) {
+            for (const id of await this.roomIds(workspace)) {
               try { const session = await this.session(workspace, id); rooms.push({ ...session.service.readRoomOverview(id), workspaceId: workspace.id, runtime: this.runtime(session) }); }
               catch (error) { diagnostics.push({ workspaceId: workspace.id, roomId: id, error: String(error) }); }
             }
@@ -171,7 +173,7 @@ export class StudioRooms {
       const session = await this.session(workspace, state.room.id);
       json(response, 201, { schemaVersion: 1, roomId: state.room.id, workspace, room: state.room, members: state.members, runtime: this.runtime(session) }); return;
     }
-    const roomId = parts[2], workspace = this.locate(roomId, url), session = await this.session(workspace, roomId);
+    const roomId = parts[2], workspace = await this.locate(roomId, url), session = await this.session(workspace, roomId);
     const { service } = session, store = service.store, resource = parts.slice(3).join("/");
     if (parts[3] === "members" && parts[5] === "capability" && parts.length === 6) {
       const member = store.readCollection(roomId, store.readIndex(roomId), "members").find(m => m.id === parts[4]);

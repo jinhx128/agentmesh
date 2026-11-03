@@ -9,13 +9,11 @@ import {
   readStudioArtifactPreview,
   readStudioCompatibility,
   readStudioRun,
-  listStudioRunIndex,
   listStudioRuns,
 } from "./packet-browser.js";
 import {
   isInvalidStudioCallIdError,
   isMissingStudioCallError,
-  listStudioCalls,
   readStudioCall,
 } from "./calls-browser.js";
 import { readStudioCatalog } from "./catalog.js";
@@ -69,6 +67,7 @@ import {
   isStudioActivityDeletionError,
 } from "./activity-deletion.js";
 import { StudioRooms, type StudioRoomOptions } from "./rooms.js";
+import { StudioDiscovery, StudioDiscoveryError } from "./discovery.js";
 
 export interface StudioServerOptions {
   cwd?: string;
@@ -78,6 +77,7 @@ export interface StudioServerOptions {
   assetDir?: string;
   entrypoint?: string;
   integrations?: StudioIntegrationOptions;
+  workspaceRegistryPath?: string;
   rooms?: StudioRoomOptions;
 }
 
@@ -96,10 +96,11 @@ export function createStudioServer(options: StudioServerOptions = {}): Server {
     ...(options.configPath ? { configPath: options.configPath } : {}),
   };
   const assetDir = options.assetDir;
-  const rooms = new StudioRooms(cwd, { ...options.rooms, configPath });
+  const discovery = new StudioDiscovery();
+  const rooms = new StudioRooms(cwd, { registryPath: options.workspaceRegistryPath, ...options.rooms, configPath }, discovery);
   const onError = (response: ServerResponse, error: unknown) => {
     if (response.headersSent) { response.end(); return; }
-    sendJson(response, 500, { error: error instanceof Error ? error.message : String(error) });
+    sendJson(response, error instanceof StudioDiscoveryError ? 503 : 500, { error: error instanceof Error ? error.message : String(error) });
   };
   const server = createServer((request, response) => {
     try {
@@ -112,7 +113,9 @@ export function createStudioServer(options: StudioServerOptions = {}): Server {
         assetDir,
         entrypoint,
         integrations: options.integrations,
+        workspaceRegistryPath: options.workspaceRegistryPath,
         rooms,
+        discovery,
       })).catch(error => onError(response, error));
     } catch (error) {
       onError(response, error);
@@ -141,6 +144,7 @@ export function startStudioServer(options: StudioServerOptions & {
     assetDir: options.assetDir,
     entrypoint: options.entrypoint,
     integrations: options.integrations,
+    workspaceRegistryPath: options.workspaceRegistryPath,
     rooms: options.rooms,
   });
   return new Promise((resolve, reject) => {
@@ -168,7 +172,9 @@ function handleStudioRequest(
     assetDir?: string;
     entrypoint: string;
     integrations?: StudioIntegrationOptions;
+    workspaceRegistryPath?: string;
     rooms: StudioRooms;
+    discovery: StudioDiscovery;
   },
 ): Promise<void> | void {
   const cwd = options.cwd;
@@ -255,22 +261,22 @@ function handleStudioRequest(
     if (!requireMethod(request, response, "GET")) {
       return;
     }
-    sendJson(response, 200, listStudioRunIndex({
+    return options.discovery.read("runs", {
       cwd,
+      registryPath: options.workspaceRegistryPath,
       reviewerSessions: studioReviewerSessionMetadata(),
       ...studioWorkspaceQueryOptions(url.searchParams),
-    }));
-    return;
+    }).then(index => { sendJson(response, 200, index); });
   }
   if (url.pathname === "/api/calls") {
     if (!requireMethod(request, response, "GET")) {
       return;
     }
-    sendJson(response, 200, listStudioCalls({
+    return options.discovery.read("calls", {
       cwd,
+      registryPath: options.workspaceRegistryPath,
       ...studioWorkspaceQueryOptions(url.searchParams),
-    }));
-    return;
+    }).then(index => { sendJson(response, 200, index); });
   }
   if (url.pathname === "/api/catalog") {
     if (!requireMethod(request, response, "GET")) {

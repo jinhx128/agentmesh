@@ -128,6 +128,7 @@ test("CLI Studio and desktop Studio keep separate sessions while using runtime A
   const cliStudio = await startCliStudio(workspace);
   const desktopStudio = await startStudioDesktopHost({
     workspace,
+    workspaceRegistryPath: path.join(workspace, "registry.json"),
     port: 0,
     token: "desktop-session-token",
   });
@@ -216,6 +217,7 @@ test("desktop App-originated mutations use runtime APIs when PATH has another ag
   process.env.PATH = `${binDir}${path.delimiter}${previousPath ?? ""}`;
   const started = await startStudioDesktopHost({
     workspace,
+    workspaceRegistryPath: path.join(workspace, "registry.json"),
     port: 0,
     token: "coexistence-token",
   });
@@ -280,6 +282,7 @@ test("app and npm CLI channels share the filesystem run lock for the same run", 
   const runDir = writeRun(workspace, "locked-run");
   const started = await startStudioDesktopHost({
     workspace,
+    workspaceRegistryPath: path.join(workspace, "registry.json"),
     port: 0,
     token: "lock-token",
   });
@@ -335,6 +338,7 @@ test("desktop mutations fail fast on unsupported newer packets without overwriti
   const artifactPath = path.join(runDir, "plan.md");
   const started = await startStudioDesktopHost({
     workspace,
+    workspaceRegistryPath: path.join(workspace, "registry.json"),
     port: 0,
     token: "schema-token",
   });
