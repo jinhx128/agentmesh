@@ -18,6 +18,17 @@ the special `current` agent.
 AgentMesh Skill teaches the entry agent to call the local `agentmesh` CLI. The
 skill is not a second orchestration engine.
 
+## Studio 协作群（当前源码，未发布）
+
+协作群用于跨目标保留成员、职责、会话、上下文与成果，不局限于编程。Workflow是可复用配方，Run是一次执行且Packet仍保留；不要把Run结束说成记录消失，也不要把持久Room当作复用provider原生session。
+
+- 用户希望长期团队自主讨论、研究、写方案或文档时，引导使用Studio左侧“协作群”→“创建协作群”，分配主持/专员/复核职责，再创建目标与交付清单；无需Git，也不要求用户手动跑CLI推进。
+- 当前仅支持通过本机能力验证的Claude Code文本协作。成员中的“验证协作能力”最多发起4次合成调用，可能计费，24小时有效；普通注册/doctor成功不证明Room资格。
+- 资料通过“上下文”提供，默认目标级；提升到群知识必须用户明确选择。实际调用快照与下一回合预览不同，来源/宿主上下文/Token未知须明确披露。
+- 成果逐项采纳指定版本并完成验收，不能由exit 0或模型自述判定成功。暂停、未知结果核对、继续或放弃均走Studio受控操作；不要直接改Room JSON或重放未知副作用。
+- 群内原生工具、工作目录执行、Room CLI/SDK和workflow自动触发尚未开放。不要编造`rooms`子命令、私有token或绕过服务所有者；现有独立Run/Call仍按本skill其他章节处理。
+- 当前开发能力不属于已发布v0.3.5资产；完整目标还需P7。配置`rooms.enabled=false`须作用于群自身工作区（见群设置）；默认受管群不读取启动项目配置。优先级为用户→群工作区`.agentmesh/config.toml`→`agentmesh.toml`→显式配置或`AGENTMESH_CONFIG`，新文件需`schema_version=1`。确认界面停用且回合停止/核对后再备份回退，历史可读，旧版不得改写新格式。
+
 Default flow:
 
 1. Understand the user's task, repository, scope, and requested roles.

@@ -788,7 +788,7 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
   - 收尾：执行 9.1 第 6–7 条，逐项更新证据和活指针。
   - 建议提交：`测试(room)：覆盖通用协作故障与规模回归`。
 
-- [ ] P6.2 同步使用入口、能力说明与发布证据
+- [x] ~~P6.2 同步使用入口、能力说明与发布证据~~
   - Slice：`P6.2`；依赖：P6.1。
   - 文件：修改 README.md、根 index.html、apps/studio-web/src/features/manual/ManualView.tsx、packages/skills/agentmesh-skill/SKILL.md、changelog/ 对应记录；新增 docs/reviews/rooms/release-gate.md。
   - 目标与动作：说明 Studio 建群/职责/上下文/成果/恢复全流程、能力限制和非代码示例；明确群内原生工具、CLI 和 workflow 自动触发尚未开放；同步本 plan 的完成证据；复核发布门禁，不在本计划制定轮执行发布。
@@ -798,7 +798,7 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
   - 外审执行：按 9.1 的 AgentMesh review stage 合同，只读 reviewer 检查本 slice 的需求、差异和验证证据。
   - 外审失败策略：按 9.1 第 5 条；有未解决 Must Fix 不进入下一 slice，高风险不可用时 needs_decision。
   - 证据：`docs/reviews/rooms/p6.2.md` 记录命令、结果、外审及截图/日志引用；原始运行记录保留在本地 packet/call 中。
-  - 进度记录：未开始；验证未运行；审查未运行；日志未写；未提交（当前仅制定计划）；完成后下一步为本阶段下一项或阶段 Z。
+  - 进度记录：2026-11-03完成；README/index/Studio手册/canonical Skill/changelog/交付门禁同步，声明源码未发布与P7能力未开放。文档组合80/80、Node/Studio及前端构建、边界/whitespace、本地链接与锚点通过；实际手册/首页截图。外审1Should（停用配置作用域）、1Nit（复核版本语义）均修订，定向复核LGTM，workflow-20261103202936裁决ready；日志docs/reviews/rooms/p6.2.md、changelog/2026-11-03.md随slice提交。P6.1已提交e2f5100；产品not_ready；下一步P6.Z。
   - 收尾：执行 9.1 第 6–7 条，逐项更新证据和活指针。
   - 建议提交：`文档：交付通用协作群使用与验证说明`。
 
@@ -957,7 +957,7 @@ git diff --check
 
 首版 slice 完成后汇总：功能差异、非代码演示、已开放能力矩阵、取消恢复和上下文局限、验证命令/结果、跳过项、已接受/拒绝/未解决发现、回滚方式及交付决策人。P7 完成后另补代码演示与扩展能力证据。提交遵循中文摘要和逻辑边界；发布、推送或外部发送遵循用户实际授权，不由计划制定自动执行。
 
-**唯一当前下一步：P6.2——同步使用入口、能力说明与发布证据。** P6.1完成规模/全量1048/1048及真实跨端验证和独立复核，发现扫描阻塞已修复；证据见 `docs/reviews/rooms/p6-regression.md`。实施工作区为 `codex/collaboration-rooms`。只有对应验证与审查完成后才勾选实现进度；下文早期讨论中的下一步仅是历史记录。
+**唯一当前下一步：P6.Z——校准通用协作首版范围与阶段门禁。** P6.1提交e2f5100，P6.2文档与实际能力已同步并复核通过；完整目标仍需P7，不把首版当全部完成。实施工作区为 `codex/collaboration-rooms`。只有对应验证与审查完成后才勾选实现进度；下文早期讨论中的下一步仅是历史记录。
 
 ## 13. 讨论记录、来源与本轮文档验证
 

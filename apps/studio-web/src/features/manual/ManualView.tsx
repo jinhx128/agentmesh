@@ -11,7 +11,7 @@ import {
 } from "@mantine/core";
 import { useState, type ReactElement } from "react";
 
-type ManualSectionId = "overview" | "setup" | "quickstart" | "concepts" | "operations" | "architecture";
+type ManualSectionId = "overview" | "setup" | "quickstart" | "rooms" | "concepts" | "operations" | "architecture";
 
 interface ManualSection {
   id: ManualSectionId;
@@ -32,10 +32,11 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     items: [
       {
         title: "AgentMesh 是什么",
-        body: "AgentMesh 是本地优先的 AI coding agent 编排工具，把 Codex、Claude、Antigravity、Cursor、OpenCode 等外部工具组织成可追踪、可恢复的协作流程。",
+        body: "AgentMesh 是本地优先的多 Agent 协作工具，既支持一次运行的 workflow，也支持跨目标保留团队、会话和成果的协作群。",
         details: [
           "把一次任务拆成 plan、execute、verify、review、decide 等阶段，每个阶段可以由不同 Agent 或当前入口处理。",
           "每次运行都会落成 Packet、事件、产物和底层 Call 证据，便于复盘、审查和交接。",
+          "协作群从 Studio 开始，可做方案、研究和文档，不要求 Git；各 provider 的群协作能力需单独验证，注册可用不等于已开放。",
           "本地控制台只读取和触发受控操作，真正的写入仍走 runtime API、锁和兼容性检查。",
         ],
       },
@@ -68,7 +69,7 @@ export const MANUAL_SECTIONS: ManualSection[] = [
         title: "安装渠道",
         body: "AgentMesh 有 CLI 和桌面端两个使用入口；两者读写同一套工作区文件，但安装和更新渠道分开。",
         details: [
-          "CLI 发布包：npm install -g agentmesh；源码调试：npm install 后 npm run build，再用 npm run agentmesh -- --help。",
+          "CLI 发布包：npm install -g @jinhx128/agentmesh；源码调试：npm install 后 npm run build，再用 npm run agentmesh -- --help。",
           "桌面端：安装 AgentMesh.app，启动后会自带 app-managed runtime，不依赖全局 agentmesh CLI 执行控制台操作。",
           "指定项目时可以从项目目录启动，或使用 agentmesh studio --workspace /path/to/project / 桌面端 --workspace 参数。",
         ],
@@ -141,6 +142,52 @@ export const MANUAL_SECTIONS: ManualSection[] = [
           "详情页看 Workflow Flow、阶段状态、实际 Agent、耗时、尝试次数和退出码。",
           "审查发布页看 release verdict、findings、raw reviews、skipped checks 和 residual risk。",
           "产物和日志事件提供可追溯证据；排障时先看失败阶段、底层 Call 和 stderr。",
+        ],
+      },
+    ],
+  },
+  {
+    id: "rooms",
+    label: "协作群",
+    title: "持久协作群：从目标到成果",
+    items: [
+      {
+        title: "1. 建群与分配职责",
+        body: "打开左侧“协作群”→“创建协作群”，为主持、研究员、复核员选择注册 Agent 并填写各自职责。无 Git 项目也能使用。",
+        details: [
+          "团队跨目标保留；一个群只有一个活跃目标，后续目标排队。Workflow 是可复用配方，一次 Run 结束后 Packet 仍保留，不会消失。",
+          "同一注册 Agent 可创建多个独立成员实例，不共享原生会话。窄屏通过“成员”页签查看职责与状态。",
+          "在成员详情“编辑职责与能力”中进行能力验证，点击“验证协作能力”。当前仅开放已通过验证的 Claude Code 文本协作；最多4次合成调用，可能产生模型费用，证据24小时有效。",
+        ],
+      },
+      {
+        title: "2. 提出目标与交付清单",
+        body: "“新目标”中写目标、验收要求和交付清单；可添加方案、研究或文档等多项成果，逐项指定必需与独立复核。",
+        details: [
+          "示例：比较给定的两种选型资料，交付选型建议和实施文档，明确依据、风险与未知项。主持按职责分工，成员定向互问、执行、复核和汇总。",
+          "普通聊天只给指定成员一次回复；需要团队自主推进时创建目标。@消息不等于全员收到或已阅读。",
+          "资料放入“上下文”，默认仅本目标有效；精确网址/路径需通过界面授权读取，也可直接补充文字。只有明确“保留到群知识”才跨目标继承。",
+          "调用数、时长与并发受预算约束；当前尚未开放软件目录执行、原生工具、Room CLI/SDK和workflow自动触发。代码片段仅作为未执行文本。",
+        ],
+      },
+      {
+        title: "3. 看全局、上下文与成果",
+        body: "全局栏看当前目标、负责人、真实任务进度与待处理事项；会话、任务、上下文、成果、决策与授权、全过程互相定位。",
+        details: [
+          "实际调用快照显示当时注入内容、来源版本、遗漏原因；下一回合预览不是已发送输入。Token未知与宿主附加上下文未知分别标注。",
+          "在成果中查看版本、差异、复核和来源，逐项采纳指定版本，再确认完成目标；退出码0或模型自称完成不能替代验收。",
+          "运行中不支持改写交付清单；新版本不继承旧版复核，需要对应复核，旧版本结论仍保留。来源变化可能使相关结论过期；上下文更新保留旧快照，不回写历史。",
+        ],
+      },
+      {
+        title: "4. 暂停、恢复与限制",
+        body: "可暂停目标或单个任务、调整预算、交接主持；未知结果的中断回合必须核对已保存输出与动作，再明确继续或放弃。",
+        details: [
+          "重启不盲目重放可能已产生副作用的动作；停止未确认时不释放冲突资源。继续会创建新回合并重新计入预算。",
+          "停用rooms.enabled须按“群设置”里的群自身工作区配置；默认受管群不读取启动项目的配置。新建配置文件包含schema_version=1。配置优先级：用户→群工作区.agentmesh/config.toml→agentmesh.toml→显式配置或AGENTMESH_CONFIG，后层可覆盖前层。",
+          "确认界面“已停用”、活动回合已停止且未知结果已核对后才能回退；保留历史可读，重新启用需显式恢复暂停目标。回退前备份，不让旧版改写不识别的新格式。",
+          "Desktop动态端口改变后需重新选择群和目标；业务历史保留，但UI偏好不保证跨端口保留。目录权限提示应由用户处理，扫描超时不等于目录为空。",
+          "已验证macOS浏览器及Desktop，Windows/Linux原生端未实测。工具禁用不是操作系统沙箱；长历史仍增加上下文准备I/O及元数据量。",
         ],
       },
     ],

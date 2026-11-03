@@ -2634,7 +2634,7 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
 
   const manual = renderStudioElement(React.createElement(ManualView));
   assert.match(manual, /AgentMesh 是什么/);
-  assert.match(manual, /本地优先的 AI coding agent 编排工具/);
+  assert.match(manual, /本地优先的多 Agent 协作工具/);
   assert.match(manual, /架构与数据/);
   assert.match(manual, />概览</);
   assert.match(manual, />安装与环境</);
@@ -2654,7 +2654,7 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
 
   assert.deepEqual(
     MANUAL_SECTIONS.map((section) => section.label),
-    ["概览", "安装与环境", "快速上手", "核心概念", "操作与排障", "架构与数据"],
+    ["概览", "安装与环境", "快速上手", "协作群", "核心概念", "操作与排障", "架构与数据"],
   );
   const overview = MANUAL_SECTIONS.find((section) => section.id === "overview");
   assert.ok(overview);
@@ -2686,6 +2686,14 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
     quickstart.items.map((item) => item.title),
     ["1. 确认环境", "2. 配置 Agent 与 Preset", "3. 启动一次运行", "4. 查看结果"],
   );
+  const rooms = MANUAL_SECTIONS.find((section) => String(section.id) === "rooms");
+  assert.ok(rooms, "Studio must explain the persistent, artifact-neutral room workflow");
+  const roomCopy = rooms.items.flatMap(item => [item.body, ...item.details]).join("\n");
+  for (const text of ["创建协作群", "主持", "能力验证", "交付清单", "上下文", "逐项采纳", "核对", "无 Git", "尚未开放", "rooms.enabled", "动态端口"]) assert.ok(roomCopy.includes(text), text);
+  assert.match(roomCopy, /Run.*保留|保留.*Run/);
+  assert.match(roomCopy, /新版本不继承旧版复核/);
+  assert.match(roomCopy, /群自身工作区/);
+  assert.match(roomCopy, /配置优先级/);
   const concepts = MANUAL_SECTIONS.find((section) => section.id === "concepts");
   assert.ok(concepts);
   assert.deepEqual(
@@ -2733,6 +2741,21 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
     architecture.items.map((item) => item.title),
     ["控制面边界", "文件事实源", "App Server 与 Runtime", "安全边界"],
   );
+});
+
+test("room entry documentation distinguishes source capabilities from released packages", () => {
+  const root = process.cwd();
+  const read = (file: string) => readFileSync(path.join(root, file), "utf8");
+  for (const file of ["README.md", "index.html", "packages/skills/agentmesh-skill/SKILL.md"]) {
+    const text = read(file);
+    for (const term of ["协作群", "未发布", "Studio", "尚未开放"]) assert.ok(text.includes(term), `${file}: ${term}`);
+  }
+  const readme = read("README.md");
+  assert.match(readme, /rooms\.enabled|\[rooms\]/);
+  for (const term of ["群自身工作区", "room-workspaces", "schema_version = 1", "显式配置", "确认"]) assert.ok(readme.includes(term), term);
+  for (const evidence of ["docs/reviews/rooms/release-gate.md", "docs/reviews/rooms/p6-regression.md"]) assert.ok(readme.includes(evidence) && existsSync(path.join(root, evidence)));
+  assert.match(read("index.html"), /href="#rooms"[\s\S]*id="rooms"/);
+  assert.doesNotMatch(read("packages/skills/agentmesh-skill/SKILL.md"), /agentmesh rooms (create|send|run)/);
 });
 
 test("browser Studio keeps native updater APIs unavailable", async () => {
