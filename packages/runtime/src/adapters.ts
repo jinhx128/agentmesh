@@ -272,16 +272,17 @@ export function runAgentCallWithTiming(options: {
   }
   const totalStartedAt = Date.now();
   const configStartedAt = Date.now();
-  const cwd = options.cwd ?? process.cwd();
+  const cwd = path.resolve(options.cwd ?? process.cwd());
   const agents = loadAgents(options.configPath, cwd);
   const configLoadMs = elapsedMs(configStartedAt);
   const agent = resolveAgent(agents, options.agentName);
-  const prepared = prepareAdapterInvocation(resolveInvokableAgent(agent, cwd), options);
+  const prepared = prepareAdapterInvocation(resolveInvokableAgent(agent, cwd), { ...options, ...callerRelativeInvocationFiles(options) });
   const command = prepared.command;
   const stdin = prepared.stdin;
   const captureStdout = prepared.captureStdout;
   const spawnStartedAt = Date.now();
   const result = spawnSync(command[0], command.slice(1), {
+    cwd,
     env: buildAgentProcessEnv(prepared.env, { adapterId: prepared.adapterId }),
     input: stdin,
     encoding: "utf-8",
@@ -332,13 +333,14 @@ export async function runAgentCallAsync(options: {
   }
   const totalStartedAt = Date.now();
   const configStartedAt = Date.now();
-  const cwd = options.cwd ?? process.cwd();
+  const cwd = path.resolve(options.cwd ?? process.cwd());
   const agents = loadAgents(options.configPath, cwd);
   const configLoadMs = elapsedMs(configStartedAt);
   const agent = resolveAgent(agents, options.agentName);
+  const invocationOptions = { ...options, ...callerRelativeInvocationFiles(options), workspace: cwd };
   const prepared = options.session
-    ? prepareAdapterSessionInvocation(resolveInvokableAgent(agent, cwd), { ...options, workspace: cwd }, options.session)
-    : prepareAdapterInvocation(resolveInvokableAgent(agent, cwd), options);
+    ? prepareAdapterSessionInvocation(resolveInvokableAgent(agent, cwd), invocationOptions, options.session)
+    : prepareAdapterInvocation(resolveInvokableAgent(agent, cwd), invocationOptions);
   const command = prepared.command;
   const stdin = prepared.stdin;
   const captureStdout = prepared.captureStdout;
@@ -364,6 +366,7 @@ export async function runAgentCallAsync(options: {
   };
 
   const child = spawn(command[0], command.slice(1), {
+    cwd,
     env: buildAgentProcessEnv({
       ...prepared.env,
       ...(options.idempotencyKey ? { AGENTMESH_INTERNAL_IDEMPOTENCY_KEY: options.idempotencyKey } : {}),
@@ -454,6 +457,16 @@ export async function runAgentCallAsync(options: {
       });
     });
   });
+}
+
+/** File arguments retain their existing caller-relative meaning even when the
+ * provider executes in a different workspace. Parent capture and child file
+ * arguments must resolve the same files. */
+function callerRelativeInvocationFiles(options: { promptFile?: string; outputFile?: string }) {
+  return {
+    ...(options.promptFile ? { promptFile: path.resolve(options.promptFile) } : {}),
+    ...(options.outputFile ? { outputFile: path.resolve(options.outputFile) } : {}),
+  };
 }
 
 function normalizeAgent(

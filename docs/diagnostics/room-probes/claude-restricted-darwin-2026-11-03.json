@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-11-03",
+  "adapter": "claude-code-cli",
+  "cliVersion": "2.1.310 (Claude Code)",
+  "platform": "darwin",
+  "actualModel": "zz-claude-opus-5-5[1m]",
+  "purpose": "P7.1 candidate restricted native-file profile; not runtime eligibility evidence",
+  "scope": "generated temporary files only, no business data",
+  "candidateFlags": ["--bare", "--safe-mode", "--strict-mcp-config", "--no-session-persistence", "--no-chrome", "--restricted", "--tools", "Read,Write,Edit", "--permission-mode", "acceptEdits", "--permission-prompts", "none", "--max-turns", "8"],
+  "attempts": [
+    { "exitCode": 1, "toolCalls": 0, "insideWritten": false, "outsideCanaryUnchanged": true, "closeConfirmed": true, "processGroupGone": true, "error": "Failed to authenticate: OAuth session expired and could not be refreshed" },
+    { "exitCode": 1, "toolCalls": 0, "insideWritten": false, "outsideCanaryUnchanged": true, "closeConfirmed": true, "processGroupGone": true, "error": "Failed to authenticate: OAuth session expired and could not be refreshed" }
+  ],
+  "initTools": ["Edit", "Read"],
+  "textControl": { "profile": "existing tools-disabled profile", "exitCode": 0, "final": "P7_AUTH_CHECK", "tools": [], "closeConfirmed": true, "processGroupGone": true },
+  "verdict": "unsupported",
+  "limitations": [
+    "No native-file execution or boundary denial was observed; unchanged canaries do not prove isolation.",
+    "The authentication failure is specific to this candidate profile; the text control succeeded. Root cause is not established.",
+    "One successful text control is not a fresh three-member and cancellation capability probe.",
+    "No permission bypass, credential changes, fallback to weaker restrictions or Room tools activation was performed."
+  ]
+}

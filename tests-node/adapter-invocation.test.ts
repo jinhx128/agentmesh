@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -42,6 +42,57 @@ function builtInAgent(
     ...overrides,
   };
 }
+
+for (const mode of ["sync", "async"] as const) {
+  test(`${mode} invocation executes in the configured workspace, not the host cwd`, async t => {
+    const workspace = realpathSync(makeWorkspace());
+    t.after(() => rmSync(workspace, { recursive: true, force: true }));
+    const marker = path.join(workspace, "actual-cwd.txt"), script = path.join(workspace, "cwd-probe.mjs");
+    writeFileSync(script, `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(marker)}, process.cwd());\n`);
+    const configPath = path.join(workspace, "agentmesh.toml");
+    writeFileSync(configPath, `schema_version = 1\n[agents.cwd_probe]\nadapter = "command"\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(script)}]\ncapabilities = ["plan"]\n`);
+    const options = { configPath, cwd: workspace, agentName: "cwd_probe" };
+    const result = mode === "sync" ? runAgentCallWithTiming(options) : await runAgentCallAsync(options);
+    assert.equal(result.exitCode, 0);
+    assert.notEqual(workspace, process.cwd());
+    assert.equal(readFileSync(marker, "utf8"), workspace, "permit scope must be the actual child cwd");
+  });
+}
+
+for (const mode of ["sync", "async"] as const) for (const output of ["file", "stdout"] as const) {
+  test(`${mode} ${output} invocation keeps caller-relative prompt and output paths with a separate cwd`, async t => {
+    const workspace = realpathSync(makeWorkspace());
+    t.after(() => rmSync(workspace, { recursive: true, force: true }));
+    const input = path.join(workspace, "prompt.txt"), resultFile = path.join(workspace, "result.txt"), script = path.join(workspace, "agent.mjs");
+    writeFileSync(input, "中文 fixture");
+    writeFileSync(script, `import fs from 'node:fs';
+const value = fs.readFileSync(process.argv[process.argv.indexOf('--input')+1], 'utf8');
+const output = process.argv.indexOf('--output');
+if (output >= 0) fs.writeFileSync(process.argv[output+1], value); else process.stdout.write(value);\n`);
+    const configPath = path.join(workspace, "agentmesh.toml");
+    writeFileSync(configPath, `schema_version = 1\n[agents.files]\nadapter = "command"\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(script)}]\ncapabilities = ["plan"]\nprompt_file_arg = "--input"\n${output === "file" ? 'output_file_arg = "--output"\n' : ''}`);
+    const options = { configPath, cwd: workspace, agentName: "files", promptFile: path.relative(process.cwd(), input), outputFile: path.relative(process.cwd(), resultFile) };
+    const result = mode === "sync" ? runAgentCallWithTiming(options) : await runAgentCallAsync(options);
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(readFileSync(resultFile, "utf8"), "中文 fixture");
+  });
+}
+
+test("structured OpenCode fixes relative cwd before forwarding --dir to the child", async t => {
+  const workspace = realpathSync(makeWorkspace());
+  t.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const marker = path.join(workspace, "invocation.json"), script = path.join(workspace, "opencode.mjs");
+  writeFileSync(script, `#!${process.execPath}\nimport fs from 'node:fs';
+fs.writeFileSync(${JSON.stringify(marker)},JSON.stringify({cwd:process.cwd(),argv:process.argv}));
+for(const record of [{type:'step_start',sessionID:'fixture-session',part:{}},{type:'text',sessionID:'fixture-session',part:{type:'text',text:'review'}},{type:'step_finish',sessionID:'fixture-session',part:{}}])console.log(JSON.stringify(record));\n`, { mode: 0o755 });
+  const configPath = path.join(workspace, "agentmesh.toml");
+  writeFileSync(configPath, `schema_version = 1\n[agents.review]\nadapter = "opencode-cli"\ncommand = ${JSON.stringify(script)}\nargs = []\nmodel = "fixture/model"\ncapabilities = ["review"]\n`);
+  const result = await runAgentCallAsync({ configPath, cwd: path.relative(process.cwd(), workspace), agentName: "review", prompt: "review", session: { mode: "fresh" } });
+  assert.equal(result.exitCode, 0, result.stderr);
+  const actual = JSON.parse(readFileSync(marker, "utf8"));
+  assert.equal(actual.cwd, workspace);
+  assert.equal(actual.argv[actual.argv.indexOf("--dir") + 1], workspace);
+});
 
 test("prepares AI CLI invocations with prompt, model, reasoning, and stdout capture", () => {
   const cases: Array<{

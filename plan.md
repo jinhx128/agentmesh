@@ -831,7 +831,7 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
   - 外审执行：按 9.1 的 AgentMesh review stage 合同，只读 reviewer 检查本 slice 的需求、差异和验证证据。
   - 外审失败策略：按 9.1 第 5 条；有未解决 Must Fix 不进入下一 slice，高风险不可用时 needs_decision。
   - 证据：`docs/reviews/rooms/p7.1.md` 记录命令、结果、外审及截图/日志引用；原始运行记录保留在本地 packet/call 中。
-  - 进度记录：未开始；验证未运行；审查未运行；日志未写；未提交（当前仅制定计划）；完成后下一步为本阶段下一项或阶段 Z。
+  - 进度记录：2026-11-03进行中；P6.Z已提交b689d75。独立定位共同spawn与检查点基础，先修实际cwd前置问题；sync/async两红，补4个相对文件与1个structured相对cwd兼容红→组合88/88，独立定向LGTM；最终全量1056/1056、构建/前端/边界/diff通过，前置修复独立提交但不代表P7.1完成。受限工具profile两次认证失败且0工具调用，文本认证对照成功；能力仍unsupported，不绕过限制或改凭据。证据docs/reviews/rooms/p7.1.md及diagnostics/room-probes/claude-restricted-darwin-2026-11-03.json；共享permit/检查点尚未实现，不勾P7.1。内部按cwd→permit生命周期→稳定检查点/能力门禁分检查点验证审查提交；下一步仍P7.1。
   - 收尾：执行 9.1 第 6–7 条，逐项更新证据和活指针。
   - 建议提交：`功能(runtime)：统一共享工作目录的执行许可`。
 
