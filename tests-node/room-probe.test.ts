@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, rmSync, readFileSync, renameSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, readFileSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import * as runtime from "../packages/runtime/src/index.js";
+import { InvocationResourcePermits } from "../packages/runtime/src/invocations/resource-permits.js";
+import { startResourceInvocation } from "../packages/runtime/src/invocations/resource-invocation.js";
 
 function probe(options: any, deps: any) {
   const fn = Reflect.get(runtime, "runRoomCapabilityProbe"); assert.equal(typeof fn, "function", "Studio must share the real runtime probe"); return fn(options, deps);
@@ -108,4 +110,27 @@ test("a failed pre-spawn intent does not retain an unstarted process permit", as
   assert.ok(failed); assert.equal(c.calls.some(call => path.basename(call.cwd) === "host"), false);
   assert.equal(manager.latest(c.workspace, "registered")?.status, "failed");
   await manager.close();
+});
+
+test("probe resource admission failure records no spawned writer and permits a later retry", async t => {
+  const c = fixture(t), registry = path.join(c.workspace, "permits"); mkdirSync(registry);
+  const permits = new InvocationResourcePermits({ directory: registry }), blocker = await permits.acquire([c.workspace]);
+  const manager = new runtime.RoomCapabilityProbeManager({ run: options => probe(options, { ...c.deps, start: (input: any) => startResourceInvocation({ ...input, permits, waitTimeoutMs: 0 }) }) });
+  try {
+  await manager.start({ workspace: c.workspace, agentId: "registered", idempotencyKey: "resource-conflict" });
+  const deadline = Date.now() + 5000;
+  while (manager.latest(c.workspace, "registered")?.status === "running" && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(manager.latest(c.workspace, "registered")?.status, "failed");
+  assert.ok(manager.latest(c.workspace, "registered")?.invocations.every(call => call.owner === null && call.processGroupGone));
+  await manager.start({ workspace: c.workspace, agentId: "registered", idempotencyKey: "retry-resource-conflict" });
+  } finally { await manager.close(); await blocker.releaseUnspawned(); }
+});
+
+test("a vanished probe cwd before admission is recorded as never spawned", async t => {
+  const c = fixture(t), calls: Array<{ owner: unknown; processGroupGone: boolean }> = [];
+  await assert.rejects(probe({ workspace: c.workspace, agentId: "registered", onInvocation: (call: any) => calls.push(call) }, {
+    ...c.deps,
+    start: (input: any) => { rmSync(input.cwd, { recursive: true }); return startResourceInvocation(input); },
+  }), /ENOENT/);
+  assert.equal(calls.filter(call => call.processGroupGone && call.owner === null).length, 3);
 });

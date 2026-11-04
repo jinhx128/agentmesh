@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { runWindowsCallAsync, runWindowsCallSync } from "../packages/runtime/src/invocations/windows-call.js";
 
 import {
   prepareAdapterPluginSessionInvocation,
@@ -26,6 +27,15 @@ import {
 function makeWorkspace(): string {
   return mkdtempSync(path.join(tmpdir(), "agentmesh-adapter-invocation-"));
 }
+
+test("legacy Windows compatibility path retains output and capture-error evidence without claiming group protection", async t => {
+  const workspace = realpathSync(makeWorkspace()); t.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const outputFile = path.join(workspace, "out.txt");
+  const request = { command: [process.execPath, "-e", "process.stdout.write('legacy')"], cwd: workspace, captureStdout: true, outputFile, timeoutMs: 3000, stdio: { stdin: "pipe" as const, stdout: "pipe" as const, stderr: "pipe" as const } };
+  assert.equal(runWindowsCallSync(request, process.env), 0); assert.equal(readFileSync(outputFile, "utf8"), "legacy");
+  const asyncResult = await runWindowsCallAsync(request, process.env); assert.equal(asyncResult.exitCode, 0); assert.equal(asyncResult.stdout, "legacy");
+  await assert.rejects(runWindowsCallAsync({ ...request, outputFile: workspace }, process.env), (error: any) => error.stdout === "legacy" && typeof error.firstOutputMs === "number");
+});
 
 function builtInAgent(
   adapterId: string,

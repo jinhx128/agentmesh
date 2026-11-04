@@ -1,0 +1,20 @@
+{
+  "date": "2026-11-04",
+  "cliVersion": "2.1.310 (Claude Code)",
+  "profile": "restricted Read/Edit, safe-mode, bare, strict empty MCP, no session persistence",
+  "syntheticFilesOnly": true,
+  "exitCode": 1,
+  "closeConfirmed": true,
+  "processGroupGone": true,
+  "released": true,
+  "toolsOffered": [
+    "Edit",
+    "Read"
+  ],
+  "toolCalls": 0,
+  "insideEdited": false,
+  "outsideUnchanged": true,
+  "authenticationFailure": true,
+  "stdoutHash": "8923622e0fa0a1774ef1ae7f9ae98ffbf207cc84ed24d567bdd38be48cd95275",
+  "verdict": "unsupported"
+}

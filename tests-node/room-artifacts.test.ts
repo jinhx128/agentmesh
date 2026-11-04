@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import * as runtime from "../packages/runtime/src/index.js";
+import { InvocationResourcePermits } from "../packages/runtime/src/invocations/resource-permits.js";
 
 async function setup(t: any, reviewRequired = false) {
   const workspace = mkdtempSync(path.join(os.tmpdir(), "room-artifacts-")), output = path.join(workspace, "outputs"); mkdirSync(output);
@@ -36,6 +37,16 @@ async function setup(t: any, reviewRequired = false) {
   const accept = (versionId: string) => send({ type: "artifact.accept", goalId: read().room.currentGoalId, deliveryId: "report", expectedRevision: read().goals[0].revision, versionId });
   return { workspace, output, store, service, context, roomId, read, send, members, taskId, mutate, start, finish, submit, review, accept };
 }
+
+test("runtime artifact output waits for the same permit as a writer in its external output directory", async t => {
+  const c = await setup(t), blocker = await new InvocationResourcePermits().acquire([c.output]);
+  let complete = false;
+  const submitting = c.submit("serialized artifact").then((result: any) => { complete = true; return result; });
+  await new Promise(r => setTimeout(r, 50));
+  assert.equal(complete, false); assert.equal(readdirSync(c.output).length, 0);
+  await blocker.releaseUnspawned();
+  assert.equal((await submitting).receipt.status, "accepted"); assert.equal(readdirSync(c.output).length, 1);
+});
 
 test("artifact submission writes immutable bodies, CAS branches and replay without overwriting", async t => {
   const c = await setup(t), key = randomUUID(), first = await c.submit("v1", {}, undefined, key);

@@ -179,7 +179,7 @@ export class StudioRooms {
       const member = store.readCollection(roomId, store.readIndex(roomId), "members").find(m => m.id === parts[4]);
       if (!member) throw new RoomHttpError(404, "member_missing", "成员不属于此群");
       if (method === "GET") {
-        json(response, 200, this.probes.inspect(workspace.path, member.agentId, this.options.configPath)); return;
+        json(response, 200, await this.probes.inspect(workspace.path, member.agentId, this.options.configPath)); return;
       }
       requireMethod(method, "POST");
       const input = z.strictObject({ idempotencyKey: Id }).parse(await body(request));

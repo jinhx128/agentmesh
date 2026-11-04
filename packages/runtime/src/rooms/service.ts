@@ -13,6 +13,7 @@ import { applyRoomContextCommand, refreshRoomSourceImpacts } from "./context-sou
 import { assertRoomContextCurrent, RoomContextService, type RoomContextOptions, type RoomContextInput } from "./context.js";
 import { reserveRoomCall } from "./budget.js";
 import { applyRoomArtifactCommand } from "./artifacts.js";
+import { InvocationResourcePermits } from "../invocations/resource-permits.js";
 
 export type RoomActor = { kind: "user" } | { kind: "member"; memberId: string; turnId: string; attemptId: string; epoch: number };
 type Request = z.infer<typeof RoomCommandRequestSchema>;
@@ -132,7 +133,12 @@ export class RoomService {
   }
   async applyRoomCommand(roomId: string, input: Request, actor: RoomActor) {
     const request = RoomCommandRequestSchema.parse(input);
-    return this.store.transact(roomId, { idempotencyKey: request.idempotencyKey, commandHash: digest({ actor, request }), attemptId: actor.kind === "member" ? actor.attemptId : undefined }, (state) => {
+    const output = request.command.type === "artifact.submit" ? this.store.readIndex(roomId).room.outputPath : null;
+    const permit = output ? await new InvocationResourcePermits().acquire([output], { timeoutMs: 30000 }) : null;
+    try {
+      await permit?.markWriteAttempt();
+      return await this.store.transact(roomId, { idempotencyKey: request.idempotencyKey, commandHash: digest({ actor, request }), attemptId: actor.kind === "member" ? actor.attemptId : undefined }, (state) => {
+      if (permit) { permit.assertCurrent(); if (state.room.outputPath !== output) throw new RoomCommandError("成果输出目录已变化，请重试"); }
       const before = structuredClone(state), events: RoomEventDraft[] = [];
       const actorId = actor.kind === "user" ? "user" : actor.memberId;
       const emit: RoomEmitter = (type, entityId, message, goalId = request.goalId) => events.push({ id: randomUUID(), type, actorId, entityId, message, goalId });
@@ -156,7 +162,7 @@ export class RoomService {
         const failure = error instanceof RoomCommandError ? error : new RoomCommandError("命令违反状态、引用或证据约束");
         return { events: [{ id: randomUUID(), type: "command.rejected", actorId: state.members.some((m) => m.id === actorId) ? actorId : "user", entityId: failure.entityId ?? state.room.id, goalId: state.goals.some((g) => g.id === request.goalId) ? request.goalId : null, message: failure.message }], receipt: { status: failure.status, entityId: failure.entityId, entityRevision: failure.entityRevision, reason: failure.message, ...(failure.failureCode ? { failureCode: failure.failureCode } : {}) } };
       }
-    });
+    }); } finally { await permit?.releaseUnspawned(); }
   }
   private authorize(state: RoomState, request: Request, actor: RoomActor): Goal | null {
     const command = request.command;

@@ -45,11 +45,11 @@ export class RoomCapabilityProbeManager {
     for (const [key, job] of this.jobs) if (key.startsWith(directory + ":")) try { job.flush?.(); } catch { /* Keep ownership until the final write succeeds. */ }
     return this.read(directory)[0] ?? null;
   }
-  inspect(workspace: string, agentId: string, configPath?: string) {
+  async inspect(workspace: string, agentId: string, configPath?: string) {
     const operation = this.latest(workspace, agentId);
     if (operation?.status === "running" || operation?.status === "stop_unconfirmed") return { operation, report: { eligible: false, reason: operation.error ?? "能力验证正在进行" }, probedAt: null, actualModel: null };
     try {
-      const { identity } = prepareRegisteredRoomInvocation({ workspace, executionCwd: workspace, agentId, prompt: "validate profile", configPath });
+      const { identity } = await prepareRegisteredRoomInvocation({ workspace, executionCwd: workspace, agentId, prompt: "validate profile", configPath });
       const evidence = findRoomCapabilityEvidence(workspace, identity);
       return { operation, report: assessRoomCapabilities(identity, evidence), probedAt: evidence.probedAt, actualModel: evidence.observations.models[0] ?? null };
     } catch (error) {

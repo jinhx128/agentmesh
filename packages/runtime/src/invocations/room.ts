@@ -8,7 +8,8 @@ import { assessRoomCapabilities, RoomCapabilityEvidenceSchema, readRoomProviderF
 import { RoomService } from "../rooms/service.js";
 import { readRoomFile, roomDirectory, roomProcessOwner } from "../rooms/transactions.js";
 import { RoomCommandError, roomTaskReadyState } from "../rooms/tasks.js";
-import { startInvocationProcess, invocationDiagnostic, type InvocationProcessResult } from "./process.js";
+import { invocationDiagnostic, type InvocationProcessResult } from "./process.js";
+import { startResourceInvocation } from "./resource-invocation.js";
 import { applyRoomTurnResult, assertRoomTurnActor, type RoomProtocolResult, type RoomTurnActor } from "./protocol.js";
 import type { RoomEventDraft } from "../rooms/store.js";
 import { reserveRoomRepair } from "./repair.js";
@@ -81,10 +82,20 @@ export class RoomInvocationRunner {
       validated=true;
       if(turn.state!=="starting" || turn.invocationRef || state.room.state!=="open" || state.controlRequests.some(r=>roomControlBlocksWork(state,r,turn)) || (turn.goalId && !state.goals.some(g=>g.id===turn.goalId && g.state==="active"))) throw new RoomCommandError("回合当前不可启动");
       if(turn.goalId && !turn.budgetChargedAt) throw new RoomCommandError("回合尚未预留调用预算，不能启动");
+      // Version detection yields to the event loop. Claim preparation first so
+      // a competing runner cannot fail or spawn the same turn while it waits.
+      validated=false;
+      const preparation=await this.service.store.transact(roomId,{attemptId:actor.attemptId,idempotencyKey:"sys.invocation.prepare",commandHash:hash({actor})},s=>{
+        const current=assertRoomTurnActor(s,actor,false).turn;
+        if(current.state!=="starting" || current.invocationRef || s.controlRequests.some(r=>roomControlBlocksWork(s,r,current))) throw new RoomCommandError("回合当前不可启动");
+        return {events:[],receipt:{status:"accepted",entityId:current.id,entityRevision:null,reason:"调用准备已预留"}};
+      });
+      if(preparation.replayed) throw new RoomCommandError("该 attempt 的调用准备已被预留，不能重复启动");
+      validated=true;
       const member=state.members.find(m=>m.id===turn.memberId)!;
       const cwd=roomDirectory(this.service.store.workspace,[".agentmesh","rooms",roomId,"attempts",turn.attemptId],true);
       const input=this.service.store.readBlob(roomId,snapshot.bodyRef).toString("utf8");
-      const call=prepareRegisteredRoomInvocation({workspace:this.service.store.workspace,executionCwd:cwd,agentId:member.agentId,prompt:input,configPath:this.options.configPath});
+      const call=await prepareRegisteredRoomInvocation({workspace:this.service.store.workspace,executionCwd:cwd,agentId:member.agentId,prompt:input,configPath:this.options.configPath,signal:controller.signal});
       const probe=findRoomCapabilityEvidence(call.workspace,call.identity), probeRef=this.service.store.putBlob(roomId,JSON.stringify(probe));
       const intent=RoomInvocationIntentSchema.parse({
         schemaVersion:1,attemptId:turn.attemptId,turnId:turn.id,epoch:turn.epoch,memberId:member.id,agentId:member.agentId,
@@ -103,8 +114,8 @@ export class RoomInvocationRunner {
       ownedIntentRef=intentRef;
       let startWrite:Promise<unknown>=Promise.resolve();
       const goal=state.goals.find(g=>g.id===turn.goalId), timeoutMs=Math.min(options.timeoutMs,goal ? goal.budget.activeDurationMs-goal.budget.activeElapsedMs : options.timeoutMs);
-      const processHandle=startInvocationProcess({
-        command:call.execution.resolvedCommand,args:call.prepared.command.slice(1),cwd:call.executionCwd,env:call.execution.env,stdin:call.prepared.stdin,timeoutMs,signal:controller.signal,
+      const processHandle=await startResourceInvocation({
+        command:call.execution.resolvedCommand,args:call.prepared.command.slice(1),cwd:call.executionCwd,env:call.execution.env,stdin:call.prepared.stdin,timeoutMs,signal:controller.signal,waitTimeoutMs:0,
         onEvent:event=>{
           if(event.type!=="started") return;
           const started=RoomInvocationStartedSchema.parse({schemaVersion:1,intentRef,startedAt:event.at,owner:roomProcessOwner(event.pid)});
@@ -131,6 +142,10 @@ export class RoomInvocationRunner {
           await startWrite;
           if(!output.spawned || !output.closeConfirmed || !output.processGroupGone || output.observerFailed || output.diagnostics.error) throw new Error("unconfirmed process lifecycle");
           const final=readRoomProviderFinal(call.agent.adapter,output,{cwd:call.executionCwd,expectedModel:intent.model,expectedPlugins:intent.plugins});
+          // Text-only providers have exited and cannot write business files.
+          // Runtime artifact writes take their own short output-root permit;
+          // releasing the attempt first avoids parent/output-root self-deadlock.
+          await processHandle.release();
           assertRoomTurnActor(this.service.store.read(roomId),actor);
           protocolStarted=true;
           protocol=await applyRoomTurnResult(this.service,roomId,actor,final.finalText);
@@ -146,6 +161,9 @@ export class RoomInvocationRunner {
         const evidence=RoomInvocationResultSchema.parse({schemaVersion:1,intentRef,...facts,observations:observeRoomProviderOutput(stdout,call.executionCwd),failure,parserDiagnostic});
         const evidenceRef=this.service.store.putBlob(roomId,JSON.stringify(evidence));
         await this.finish(roomId,actor,evidenceRef,output,protocol,commitUnknown);
+        // Protected finish precedes release; a repair is a new invocation and
+        // must not inherit or wait on its parent's resource token.
+        await processHandle.release();
         const completion:RoomInvocationCompletion={process:output,protocol,evidenceRef};
         const repairActor=!controller.signal.aborted && protocol?.repairEligible ? await reserveRoomRepair(this.service,roomId,actor.turnId) : null;
         if(repairActor) {
@@ -165,7 +183,7 @@ export class RoomInvocationRunner {
           finally { controller.signal.removeEventListener("abort",stop); }
         }
         return completion;
-      })().finally(()=>this.active.delete(key));
+      })().finally(async()=>{ try { await processHandle.release(); } finally { this.active.delete(key); } });
       return {stop:()=>controller.abort(),result};
     } catch(error) {
       this.active.delete(key);

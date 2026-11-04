@@ -10,7 +10,9 @@ export type InvocationEvent =
   | { type: "closed" | "stop_unconfirmed"; at: string };
 export interface InvocationProcessOptions {
   command: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; stdin?: string;
-  timeoutMs: number; maxOutputBytes?: number; killGraceMs?: number; signal?: AbortSignal;
+  timeoutMs: number | null; maxOutputBytes?: number; killGraceMs?: number; signal?: AbortSignal;
+  /** Legacy CLI streams may be inherited; Room calls always use bounded pipes. */
+  stdio?: { stdin?: "inherit" | "pipe" | number; stdout?: "inherit" | "pipe"; stderr?: "inherit" | "pipe" };
   onEvent?: (event: InvocationEvent) => void; onStdout?: (text: string) => void;
 }
 export interface InvocationProcessResult {
@@ -37,7 +39,7 @@ export function invocationProcessGroupGone(pid: number): boolean {
 export function startInvocationProcess(options: InvocationProcessOptions) {
   if (process.platform === "win32") throw new Error("controlled process groups are not verified on Windows");
   const limit = options.maxOutputBytes ?? ROOM_MAX_OUTPUT_BYTES, grace = options.killGraceMs ?? 1500;
-  if (!Number.isSafeInteger(limit) || limit < 1 || !Number.isSafeInteger(options.timeoutMs) || options.timeoutMs < 1 || !Number.isSafeInteger(grace) || grace < 1) throw new Error("invalid invocation process limits");
+  if (!Number.isSafeInteger(limit) || limit < 1 || (options.timeoutMs !== null && (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs < 1)) || !Number.isSafeInteger(grace) || grace < 1) throw new Error("invalid invocation process limits");
   const cwd = realpathSync(options.cwd), chunks: Record<"stdout" | "stderr", Buffer[]> = { stdout: [], stderr: [] };
   const hashes = { stdout: createHash("sha256"), stderr: createHash("sha256") }, sizes = { stdout: 0, stderr: 0 };
   let kept = 0, errorSummary: InvocationProcessResult["diagnostics"]["error"] = null;
@@ -105,7 +107,7 @@ export function startInvocationProcess(options: InvocationProcessOptions) {
     return { pid, stop: () => stop("cancelled"), result };
   }
   try {
-    child = spawn(options.command, options.args, { cwd, env: options.env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+    child = spawn(options.command, options.args, { cwd, env: options.env, detached: true, stdio: [options.stdio?.stdin ?? "pipe", options.stdio?.stdout ?? "pipe", options.stdio?.stderr ?? "pipe"] });
     pid = child.pid ?? null;
   } catch (error) { rememberError(error); finish(); return { pid, stop: () => stop("cancelled"), result }; }
   child.on("spawn", () => {
@@ -122,7 +124,7 @@ export function startInvocationProcess(options: InvocationProcessOptions) {
     exitCode = spawned ? code : null; exitSignal = signal; closeConfirmed = true;
     if (gone()) finish(); else stop("descendant_cleanup");
   });
-  for (const channel of ["stdout", "stderr"] as const) child[channel]!.on("data", (chunk: Buffer) => {
+  for (const channel of ["stdout", "stderr"] as const) child[channel]?.on("data", (chunk: Buffer) => {
     if (finished) return;
     hashes[channel].update(chunk); sizes[channel] += chunk.length;
     if (sizes.stdout + sizes.stderr > limit) { overflow = true; stop("output_limit"); return; }
@@ -131,10 +133,10 @@ export function startInvocationProcess(options: InvocationProcessOptions) {
     if (channel === "stdout") try { options.onStdout?.(chunk.toString("utf8")); }
     catch (error) { observerFailed = true; rememberError(error); stop("observer_error"); }
   });
-  child.stdin!.on("error", error => { if ((error as NodeJS.ErrnoException).code !== "EPIPE") { rememberError(error); stop("stdin_error"); } });
-  child.stdin!.end(options.stdin ?? "");
+  child.stdin?.on("error", error => { if ((error as NodeJS.ErrnoException).code !== "EPIPE") { rememberError(error); stop("stdin_error"); } });
+  child.stdin?.end(options.stdin ?? "");
   options.signal?.addEventListener("abort", abort, { once: true });
   if (options.signal?.aborted) abort();
-  timeout = setTimeout(() => stop("timeout"), options.timeoutMs);
+  if (options.timeoutMs !== null) timeout = setTimeout(() => stop("timeout"), options.timeoutMs);
   return { pid, stop: () => stop("cancelled"), result };
 }

@@ -36,7 +36,7 @@
     "release:github:verify": "node scripts/github-release.mjs --verify-only",
     "cli:install-smoke": "npm run build && node --test --test-name-pattern \"root CLI pack installs and runs in a clean project\" dist-node/tests-node/package-structure.test.js",
     "check:boundaries": "node scripts/check-boundaries.mjs",
-    "test": "npm run build && node --test dist-node/tests-node/*.test.js",
+    "test": "npm run build && node scripts/run-node-tests.mjs",
     "check": "npm test"
   },
   "engines": {

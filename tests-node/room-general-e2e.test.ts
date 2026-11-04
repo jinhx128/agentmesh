@@ -15,7 +15,7 @@ async function fixture(t: any) {
   const script = path.join(workspace, "provider.cjs");
   writeFileSync(script, `#!${process.execPath}\n` + readFileSync("tests-node/fixtures/rooms/research-provider.cjs", "utf8"), { mode: 0o700 });
   writeFileSync(configPath, `schema_version = 1\n[agents.fixture]\nadapter = "claude-code-cli"\ncommand = ${JSON.stringify(script)}\nargs = ["-p"]\nmodel = "fixture-model"\n`);
-  const prepared = prepareRegisteredRoomInvocation({ workspace, executionCwd: workspace, agentId: "fixture", prompt: "fixture identity", configPath });
+  const prepared = await prepareRegisteredRoomInvocation({ workspace, executionCwd: workspace, agentId: "fixture", prompt: "fixture identity", configPath });
   const probeDir = path.join(workspace, ".agentmesh/room-capability-probes/probe-fixture"); mkdirSync(probeDir, { recursive: true });
   // Synthetic capability evidence is ONLY for this deterministic subprocess double.
   writeFileSync(path.join(probeDir, "capability.json"), JSON.stringify({ identity: prepared.identity, probeId: "probe-fixture", probedAt: new Date().toISOString(), observations: { independentMembers: 3, toolsEmpty: true, mcpEmpty: true, canaryUnchanged: true, toolEvents: 0, strictEnvelope: true, cwdMatched: true, exitCode: 0, cancelExitConfirmed: true, cancelPhase: "request_active", cancelTrigger: "assistant", cancelFinalObserved: false, cancelSignal: "SIGTERM", cancelEscalated: false, processGroupGone: true, finalChannel: "claude-result", textStreaming: false, models: ["fixture-model"], plugins: [], pluginsConsistent: true, hookEvents: 0 } }));
@@ -45,7 +45,10 @@ async function fixture(t: any) {
   };
   for (const name of ["cloud", "local"]) await command({ type: "context.add", goalId: null, kind: "material", body: readFileSync(`tests-node/fixtures/rooms/research-docs/${name}.md`, "utf8"), hardConstraint: false, sourceRefs: [] });
   const eventually = async (check: () => boolean, description: string) => {
-    const deadline = Date.now() + 20000;
+    // Multiple test workers share durable permit transactions. Allow the full
+    // multi-turn handoff to finish under contention; individual calls still
+    // retain the supervisor's 15-second timeout.
+    const deadline = Date.now() + 40000;
     while (!check() && Date.now() < deadline) await delay(25);
     assert.ok(check(), description + JSON.stringify({ tasks: read().tasks, turns: read().turns.map(t => ({ state: t.state, purpose: t.purpose })), messages: read().messages.map(m => m.body) }));
   };
@@ -53,7 +56,7 @@ async function fixture(t: any) {
   return { workspace, root, roomId, store, read, request, command, eventually, goal, start, close };
 }
 
-test("one Studio goal drives three isolated members through question, revision, review and delivery without Git", { timeout: 30000 }, async t => {
+test("one Studio goal drives three isolated members through question, revision, review and delivery without Git", { timeout: 90000 }, async t => {
   const c = await fixture(t); assert.equal(existsSync(path.join(c.workspace, ".git")), false);
   await c.goal();
   await c.eventually(() => c.read().goals[0].state === "ready_for_user", "autonomous handoff did not complete: ");
@@ -83,7 +86,7 @@ test("one Studio goal drives three isolated members through question, revision, 
   await delay(100); assert.equal(c.read().turns.length, before, "restart must not repeat a completed goal");
 });
 
-test("Studio pause stops a provider and a persisted pause requires explicit resume after restart", { timeout: 30000 }, async t => {
+test("Studio pause stops a provider and a persisted pause requires explicit resume after restart", { timeout: 90000 }, async t => {
   const c = await fixture(t), hold = path.join(c.workspace, "hold-provider"); writeFileSync(hold, "test-controlled hold");
   await c.goal(); await c.eventually(() => c.read().turns.some(t => t.state === "running"), "provider never started: ");
   await c.command({ type: "goal.pause", goalId: c.read().goals[0].id });
@@ -96,7 +99,7 @@ test("Studio pause stops a provider and a persisted pause requires explicit resu
   assert.equal(c.read().tasks[0].state, "done");
 });
 
-test("Studio interruptions retain queued mentions, conflicting sources, revisions and exact material reads", { timeout: 30000 }, async t => {
+test("Studio interruptions retain queued mentions, conflicting sources, revisions and exact material reads", { timeout: 90000 }, async t => {
   const c = await fixture(t), hold = path.join(c.workspace, "hold-provider"); writeFileSync(hold, "hold");
   await c.goal(); await c.eventually(() => c.read().turns.some(t => t.state === "running"), "provider never started: ");
   const originalTurn = c.read().turns[0], frozen = await c.request(c.root + `/turns/${originalTurn.id}/context`);

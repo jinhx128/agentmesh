@@ -1,5 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { spawn, spawnSync } from "node:child_process";
+import { executeLegacyInvocationSync } from "./invocations/sync-call.js";
+import { executeLegacyInvocation, type LegacyInvocationRequest, type LegacyInvocationOutcome } from "./invocations/legacy-call.js";
+import { runWindowsCallAsync, runWindowsCallSync } from "./invocations/windows-call.js";
 import path from "node:path";
 import { STAGE_TYPES } from "@agentmesh/core";
 
@@ -31,7 +33,7 @@ import { prepareRoomInvocation, roomProcessEnv, roomConfigFingerprint, ROOM_INVO
 
 /** Resolve registration/tools in the recorded project; execute in a separate,
  * runtime-owned attempt directory. Legacy calls retain their existing API. */
-export function prepareRegisteredRoomInvocation(options: { workspace: string; executionCwd: string; agentId: string; prompt: string; configPath?: string }) {
+export async function prepareRegisteredRoomInvocation(options: { workspace: string; executionCwd: string; agentId: string; prompt: string; configPath?: string; signal?: AbortSignal }) {
   const workspace = realpathSync(options.workspace), executionCwd = realpathSync(options.executionCwd);
   const agent = resolveAgent(loadAgents(options.configPath, workspace), options.agentId);
   if (agent.disabled) throw new Error("room agent is disabled");
@@ -39,8 +41,8 @@ export function prepareRegisteredRoomInvocation(options: { workspace: string; ex
   const tool = resolveProviderTool(agent, { workspace });
   if (!tool.path) throw new Error("room provider executable was not found");
   const execution = { resolvedCommand: realpathSync(tool.path), env: roomProcessEnv(buildAgentProcessEnv(prepared.env, { adapterId: agent.adapter })) };
-  const version = spawnSync(execution.resolvedCommand, ["--version"], { cwd: executionCwd, env: execution.env, encoding: "utf8", timeout: 10_000, maxBuffer: 4096 });
-  if (version.status !== 0 || !version.stdout.trim()) throw new Error("room provider version could not be verified");
+  const version = (await executeLegacyInvocation({ command: [execution.resolvedCommand, "--version"], cwd: executionCwd, captureStdout: false, timeoutMs: 10_000, waitTimeoutMs: 0, stdio: { stdin: "pipe", stdout: "pipe", stderr: "pipe" } }, execution.env, options.signal)).process;
+  if (version.exitCode !== 0 || !version.closeConfirmed || !version.processGroupGone || !version.stdout.trim()) throw new Error("room provider version could not be verified");
   const identity: RoomCapabilityIdentity = { adapter: agent.adapter, cliVersion: version.stdout.trim(), platform: process.platform as RoomCapabilityIdentity["platform"], profileVersion: ROOM_INVOCATION_PROFILE_VERSION, configHash: roomConfigFingerprint(agent, execution) };
   return { workspace, executionCwd, agent, prepared, execution, identity };
 }
@@ -281,17 +283,19 @@ export function runAgentCallWithTiming(options: {
   const stdin = prepared.stdin;
   const captureStdout = prepared.captureStdout;
   const spawnStartedAt = Date.now();
-  const result = spawnSync(command[0], command.slice(1), {
-    cwd,
-    env: buildAgentProcessEnv(prepared.env, { adapterId: prepared.adapterId }),
-    input: stdin,
-    encoding: "utf-8",
-    timeout: options.timeoutSecs ? options.timeoutSecs * 1000 : undefined,
-    stdio:
-      stdin === undefined
-        ? ["inherit", captureStdout ? "pipe" : "inherit", "inherit"]
-        : ["pipe", captureStdout ? "pipe" : "inherit", "inherit"],
-  });
+  const request: LegacyInvocationRequest = {
+    command, cwd, stdin, captureStdout, outputFile: prepared.outputFile,
+    timeoutMs: options.timeoutSecs ? options.timeoutSecs * 1000 : null,
+    stdio: { stdin: stdin === undefined ? "inherit" : "pipe", stdout: captureStdout ? "pipe" : "inherit", stderr: "inherit" },
+  };
+  if (process.platform === "win32") {
+    const timing = () => ({ config_load_ms: configLoadMs, adapter_spawn_ms: elapsedMs(spawnStartedAt), agent_total_ms: elapsedMs(totalStartedAt), total_ms: elapsedMs(totalStartedAt) });
+    try { return { exitCode: runWindowsCallSync(request, buildAgentProcessEnv(prepared.env, { adapterId: prepared.adapterId })), timing: timing() }; }
+    catch (error) { throw new AgentCallError(asError(error), timing()); }
+  }
+  let outcome: LegacyInvocationOutcome;
+  try { outcome = executeLegacyInvocationSync(request, buildAgentProcessEnv(prepared.env, { adapterId: prepared.adapterId })); }
+  catch (error) { throw new AgentCallError(asError(error), { config_load_ms: configLoadMs, adapter_spawn_ms: elapsedMs(spawnStartedAt), agent_total_ms: elapsedMs(totalStartedAt), total_ms: elapsedMs(totalStartedAt) }); }
   const adapterSpawnMs = elapsedMs(spawnStartedAt);
   const timing = (): AgentCallRuntimeTiming => {
     const totalMs = elapsedMs(totalStartedAt);
@@ -302,16 +306,8 @@ export function runAgentCallWithTiming(options: {
       total_ms: totalMs,
     };
   };
-  if (result.error) {
-    throw new AgentCallError(result.error, timing());
-  }
-  if (captureStdout && prepared.outputFile && result.stdout) {
-    writeFileSync(prepared.outputFile, result.stdout, { encoding: "utf-8" });
-  }
-  return {
-    exitCode: result.status ?? 1,
-    timing: timing(),
-  };
+  if (outcome.error || outcome.process.timedOut) throw new AgentCallError(new Error(outcome.process.timedOut ? `agent invocation timed out after ${options.timeoutSecs}s` : outcome.error), timing(), { timedOut: outcome.process.timedOut });
+  return { exitCode: outcome.process.exitCode ?? 1, timing: timing() };
 }
 
 export async function runAgentCallAsync(options: {
@@ -341,122 +337,39 @@ export async function runAgentCallAsync(options: {
   const prepared = options.session
     ? prepareAdapterSessionInvocation(resolveInvokableAgent(agent, cwd), invocationOptions, options.session)
     : prepareAdapterInvocation(resolveInvokableAgent(agent, cwd), invocationOptions);
-  const command = prepared.command;
-  const stdin = prepared.stdin;
-  const captureStdout = prepared.captureStdout;
   const spawnStartedAt = Date.now();
-  let firstOutputMs: number | undefined;
-  let stdout = "";
-  let stderr = "";
-  let settled = false;
-  let timedOut = false;
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  let forceKillTimeout: ReturnType<typeof setTimeout> | undefined;
-  const timeoutMs = timeoutSecsToMs(options.timeoutSecs);
-
-  const timing = (): AgentCallRuntimeTiming => {
-    const totalMs = elapsedMs(totalStartedAt);
-    return {
-      config_load_ms: configLoadMs,
-      adapter_spawn_ms: elapsedMs(spawnStartedAt),
-      ...(firstOutputMs === undefined ? {} : { first_output_ms: firstOutputMs }),
-      agent_total_ms: totalMs,
-      total_ms: totalMs,
-    };
-  };
-
-  const child = spawn(command[0], command.slice(1), {
-    cwd,
-    env: buildAgentProcessEnv({
-      ...prepared.env,
-      ...(options.idempotencyKey ? { AGENTMESH_INTERNAL_IDEMPOTENCY_KEY: options.idempotencyKey } : {}),
-    }, { adapterId: prepared.adapterId }),
-    stdio:
-      stdin === undefined
-        ? ["inherit", "pipe", "pipe"]
-        : ["pipe", "pipe", "pipe"],
-  });
-
-  if (timeoutMs !== undefined) {
-    timeout = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGTERM");
-      forceKillTimeout = setTimeout(() => {
-        if (!settled) {
-          child.kill("SIGKILL");
-        }
-      }, 1_000);
-    }, timeoutMs);
+  if (process.platform === "win32") {
+    const timing = (first?: number) => ({ config_load_ms: configLoadMs, adapter_spawn_ms: elapsedMs(spawnStartedAt), ...(first === undefined ? {} : { first_output_ms: first }), agent_total_ms: elapsedMs(totalStartedAt), total_ms: elapsedMs(totalStartedAt) });
+    try {
+      const result = await runWindowsCallAsync({ command: prepared.command, cwd, stdin: prepared.stdin, captureStdout: !options.session && prepared.captureStdout, outputFile: prepared.outputFile, timeoutMs: timeoutSecsToMs(options.timeoutSecs) ?? null, stdio: { stdin: prepared.stdin === undefined ? "inherit" : "pipe", stdout: "pipe", stderr: "pipe" } }, buildAgentProcessEnv({ ...prepared.env, ...(options.idempotencyKey ? { AGENTMESH_INTERNAL_IDEMPOTENCY_KEY: options.idempotencyKey } : {}) }, { adapterId: prepared.adapterId }));
+      if (result.timedOut) throw new AgentCallError(new Error(`agent invocation timed out after ${options.timeoutSecs}s`), timing(result.firstOutputMs), result);
+      return { ...result, timing: timing(result.firstOutputMs), ...(options.session ? { structuredSessionResult: parseAdapterStructuredSessionResult(agent.adapter, result) } : {}) };
+    } catch (error) {
+      if (error instanceof AgentCallError) throw error;
+      const output = error as { stdout?: string; stderr?: string; timedOut?: boolean; firstOutputMs?: number };
+      throw new AgentCallError(asError(error), timing(output.firstOutputMs), output);
+    }
   }
-
-  if (stdin !== undefined) {
-    child.stdin?.end(stdin);
+  let outcome: LegacyInvocationOutcome | undefined;
+  const timing = (): AgentCallRuntimeTiming => ({
+    config_load_ms: configLoadMs, adapter_spawn_ms: elapsedMs(spawnStartedAt),
+    ...(outcome?.firstOutputMs === undefined ? {} : { first_output_ms: outcome.firstOutputMs }),
+    agent_total_ms: elapsedMs(totalStartedAt), total_ms: elapsedMs(totalStartedAt),
+  });
+  try {
+    outcome = await executeLegacyInvocation({
+      command: prepared.command, cwd, stdin: prepared.stdin, captureStdout: !options.session && prepared.captureStdout,
+      outputFile: options.session ? undefined : prepared.outputFile, timeoutMs: timeoutSecsToMs(options.timeoutSecs) ?? null,
+      stdio: { stdin: prepared.stdin === undefined ? "inherit" : "pipe", stdout: "pipe", stderr: "pipe" },
+    }, buildAgentProcessEnv({ ...prepared.env, ...(options.idempotencyKey ? { AGENTMESH_INTERNAL_IDEMPOTENCY_KEY: options.idempotencyKey } : {}) }, { adapterId: prepared.adapterId }));
+    const { stdout, stderr, timedOut, exitCode } = outcome.process;
+    if (timedOut || outcome.error) throw new AgentCallError(new Error(timedOut ? `agent invocation timed out after ${options.timeoutSecs}s` : outcome.error), timing(), { stdout, stderr, timedOut });
+    const structuredSessionResult = options.session ? parseAdapterStructuredSessionResult(agent.adapter, { exitCode: exitCode ?? 1, stdout, stderr, timedOut }) : undefined;
+    return { exitCode: exitCode ?? 1, timing: timing(), stdout, stderr, timedOut, ...(structuredSessionResult ? { structuredSessionResult } : {}) };
+  } catch (error) {
+    if (error instanceof AgentCallError) throw error;
+    throw new AgentCallError(asError(error), timing());
   }
-  child.stdout?.on("data", (chunk: Buffer | string) => {
-    firstOutputMs ??= elapsedMs(spawnStartedAt);
-    stdout += chunk.toString();
-  });
-  child.stderr?.on("data", (chunk: Buffer | string) => {
-    firstOutputMs ??= elapsedMs(spawnStartedAt);
-    stderr += chunk.toString();
-  });
-
-  return new Promise<AgentCallResult>((resolve, reject) => {
-    child.on("error", (error) => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      if (timeout) {
-        clearTimeout(timeout);
-      }
-      if (forceKillTimeout) {
-        clearTimeout(forceKillTimeout);
-      }
-      reject(new AgentCallError(asError(error), timing(), { stdout, stderr, timedOut }));
-    });
-    child.on("close", (code) => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      if (timeout) {
-        clearTimeout(timeout);
-      }
-      if (forceKillTimeout) {
-        clearTimeout(forceKillTimeout);
-      }
-      if (timedOut) {
-        reject(
-          new AgentCallError(
-            new Error(`agent invocation timed out after ${options.timeoutSecs}s`),
-            timing(),
-            { stdout, stderr, timedOut },
-          ),
-        );
-        return;
-      }
-      try {
-        if (!options.session && captureStdout && prepared.outputFile && stdout) {
-          writeFileSync(prepared.outputFile, stdout, { encoding: "utf-8" });
-        }
-      } catch (error) {
-        reject(new AgentCallError(asError(error), timing(), { stdout, stderr, timedOut }));
-        return;
-      }
-      const structuredSessionResult = options.session
-        ? parseAdapterStructuredSessionResult(agent.adapter, { exitCode: code ?? 1, stdout, stderr, timedOut })
-        : undefined;
-      resolve({
-        exitCode: code ?? 1,
-        timing: timing(),
-        stdout,
-        stderr,
-        timedOut,
-        ...(structuredSessionResult ? { structuredSessionResult } : {}),
-      });
-    });
-  });
 }
 
 /** File arguments retain their existing caller-relative meaning even when the

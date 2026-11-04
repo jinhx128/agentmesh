@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import * as runtime from "../packages/runtime/src/index.js";
+import { InvocationResourcePermits } from "../packages/runtime/src/invocations/resource-permits.js";
 
 const originalConfig = process.env.AGENTMESH_CONFIG;
 test.afterEach(() => {
@@ -188,13 +189,44 @@ async function runnerFixture(t:any, mode:"success"|"drift"|"nonzero"|"cancel"|"r
   process.env.AGENTMESH_CONFIG = "test-config.toml";
   await c.mutate(s=>{s.turns[0].state="starting";});
   const prepare=Reflect.get(runtime,"prepareRegisteredRoomInvocation");
-  const call=prepare({workspace:c.workspace,executionCwd:c.output,agentId:"agent",prompt:"ignored"});
+  const call=await prepare({workspace:c.workspace,executionCwd:c.output,agentId:"agent",prompt:"ignored"});
   const probeDir=path.join(c.workspace,".agentmesh","room-capability-probes","probe-fake");mkdirSync(probeDir,{recursive:true});
   const evidence={identity:call.identity,probeId:"probe-fake",probedAt:new Date().toISOString(),observations:{independentMembers:3,toolsEmpty:true,mcpEmpty:true,canaryUnchanged:true,toolEvents:0,strictEnvelope:true,cwdMatched:true,exitCode:0,cancelExitConfirmed:true,cancelPhase:"request_active",cancelTrigger:"assistant",cancelFinalObserved:false,cancelSignal:"SIGTERM",cancelEscalated:false,processGroupGone:true,finalChannel:"claude-result",textStreaming:false,models:["actual-model"],plugins:[],pluginsConsistent:true,hookEvents:0}};
   writeFileSync(path.join(probeDir,"capability.json"),JSON.stringify(evidence));
   const runner=new runtime.RoomInvocationRunner(c.service);
   return {...c,runner,evidence,probeDir};
 }
+
+test("Room provider preparation leaves the event loop available for active invocation cleanup", async t => {
+  const c = await runnerFixture(t);
+  let progressed = false;
+  const pending = setImmediate(() => { progressed = true; });
+  try {
+    await runtime.prepareRegisteredRoomInvocation({ workspace: c.workspace, executionCwd: c.output, agentId: "agent", prompt: "identity" });
+    assert.equal(progressed, true, "provider version detection must allow other invocation callbacks to run");
+  } finally { clearImmediate(pending); }
+});
+
+test("Room runner cannot bypass an existing parent workspace writer permit", async t => {
+  const c = await runnerFixture(t), permits = new InvocationResourcePermits();
+  const blocker = await permits.acquire([c.workspace]);
+  const before = Date.now();
+  try { await assert.rejects(c.runner.startTurn(c.roomId, c.actor, { timeoutMs: 5000 }), /resource.*busy/); }
+  finally { await blocker.releaseUnspawned(); }
+  assert.ok(Date.now() - before < 2000, "Room admission must not stall the supervisor behind another writer");
+  assert.equal(c.read().turns[0].invocationStartedRef, undefined);
+});
+
+test("Room finalization failure does not permanently retain a confirmed stopped attempt permit", async t => {
+  const c = await runnerFixture(t), original = c.store.transact.bind(c.store);
+  c.store.transact = async (...args: Parameters<typeof original>) => {
+    if (args[1].idempotencyKey === "sys.invocation.finished") throw new Error("fixture finish unavailable");
+    return original(...args);
+  };
+  const handle = await c.runner.startTurn(c.roomId, c.actor, { timeoutMs: 5000 });
+  await assert.rejects(handle.result, /fixture finish unavailable/);
+  const next = await new InvocationResourcePermits().acquire([c.workspace], { timeoutMs: 1000 }); await next.releaseUnspawned();
+});
 
 test("managed runner resolves project registration but executes the exact snapshot in an isolated cwd", async t=>{
   const c=await runnerFixture(t);
@@ -263,7 +295,7 @@ test("a losing runner cannot release the invocation reserved by another runner",
   let arrivals=0,secondReady!:()=>void,firstCommitted!:()=>void,releaseFirst!:()=>void;
   const both=new Promise<void>(r=>secondReady=r), committed=new Promise<void>(r=>firstCommitted=r), release=new Promise<void>(r=>releaseFirst=r);
   c.store.transact=async(...args:Parameters<typeof original>)=>{
-    if(args[1].idempotencyKey!=="sys.invocation.intent")return original(...args);
+    if(args[1].idempotencyKey!=="sys.invocation.prepare")return original(...args);
     if(++arrivals===1) {await both;const result=await original(...args);firstCommitted();await release;return result;}
     secondReady();await committed;return original(...args);
   };

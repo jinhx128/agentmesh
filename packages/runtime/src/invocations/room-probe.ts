@@ -6,19 +6,21 @@ import { prepareRegisteredRoomInvocation } from "../adapters.js";
 import { roomDirectory, roomProcessOwner } from "../rooms/transactions.js";
 import { assessRoomCapabilities, observeRoomProviderOutput, parseRoomProviderResult, prepareRoomInvocation, RoomCapabilityEvidenceSchema } from "../adapters/room-capabilities.js";
 import { startInvocationProcess, invocationDiagnostic, type InvocationProcessOptions } from "./process.js";
+import { InvocationNotStartedError, startResourceInvocation } from "./resource-invocation.js";
 export interface RoomCapabilityProbeOptions {
   workspace: string; agentId: string; configPath?: string; signal?: AbortSignal;
   onProgress?: (phase: "members" | "cancellation") => void;
   onInvocation?: (call: { memberId: string; cwd: string; owner: ReturnType<typeof roomProcessOwner> | null; processGroupGone: boolean }) => void;
 }
+type PreparedProbe = Pick<Awaited<ReturnType<typeof prepareRegisteredRoomInvocation>>, "agent" | "identity" | "execution">;
 type ProbeDependencies = {
-  prepare: (options: Parameters<typeof prepareRegisteredRoomInvocation>[0]) => Pick<ReturnType<typeof prepareRegisteredRoomInvocation>, "agent" | "identity" | "execution">;
-  start: (options: InvocationProcessOptions) => Pick<ReturnType<typeof startInvocationProcess>, "result">;
+  prepare: (options: Parameters<typeof prepareRegisteredRoomInvocation>[0]) => PreparedProbe | Promise<PreparedProbe>;
+  start: (options: InvocationProcessOptions) => (Pick<ReturnType<typeof startInvocationProcess>, "result"> & { release?: () => Promise<boolean> }) | Promise<Pick<ReturnType<typeof startInvocationProcess>, "result"> & { release?: () => Promise<boolean> }>;
 };
-export async function runRoomCapabilityProbe(options: RoomCapabilityProbeOptions, dependencies: ProbeDependencies = { prepare: prepareRegisteredRoomInvocation, start: startInvocationProcess }) {
+export async function runRoomCapabilityProbe(options: RoomCapabilityProbeOptions, dependencies: ProbeDependencies = { prepare: prepareRegisteredRoomInvocation, start: options => startResourceInvocation({ ...options, waitTimeoutMs: 0 }) }) {
 const assertActive = () => { if (options.signal?.aborted) throw new Error("能力验证已取消"); }; assertActive();
 const workspace = realpathSync(options.workspace);
-const { agent, execution, identity } = dependencies.prepare({ workspace, executionCwd: workspace, agentId: options.agentId, prompt: "validate profile", configPath: options.configPath });
+const { agent, execution, identity } = await dependencies.prepare({ workspace, executionCwd: workspace, agentId: options.agentId, prompt: "validate profile", configPath: options.configPath, signal: options.signal });
 const parent = roomDirectory(workspace, [".agentmesh", "room-capability-probes"], true);
 const directory = mkdtempSync(path.join(parent, "probe-"));
 const probeId = path.basename(directory);
@@ -37,6 +39,7 @@ async function run(memberId: string, cancellation = false) {
   const abort = () => controller.abort(); options.signal?.addEventListener("abort", abort, { once: true });
   if (options.signal?.aborted) abort();
   let owner: ReturnType<typeof roomProcessOwner> | null = null;
+  let handle: Awaited<ReturnType<ProbeDependencies["start"]>> | undefined;
   try {
   try { options.onInvocation?.({ memberId, cwd, owner, processGroupGone: false }); }
   catch (error) {
@@ -45,7 +48,7 @@ async function run(memberId: string, cancellation = false) {
     try { options.onInvocation?.({ memberId, cwd, owner: null, processGroupGone: true }); } catch { /* manager retains the corrected in-memory fact */ }
     throw error;
   }
-  const processResult = await dependencies.start({ command: execution.resolvedCommand, args: invocation.command.slice(1), cwd, env: execution.env, stdin: invocation.stdin, timeoutMs: 150000, signal: controller.signal,
+  handle = await dependencies.start({ command: execution.resolvedCommand, args: invocation.command.slice(1), cwd, env: execution.env, stdin: invocation.stdin, timeoutMs: 150000, signal: controller.signal,
     onEvent(event) {
       if (event.type === "started") { owner = roomProcessOwner(event.pid); options.onInvocation?.({ memberId, cwd, owner, processGroupGone: false }); }
     },
@@ -55,7 +58,8 @@ async function run(memberId: string, cancellation = false) {
       const facts = observeRoomProviderOutput(observedText, cwd);
       if (facts.activityTrigger && !facts.finalObserved) { cancelTrigger = facts.activityTrigger; controller.abort(); }
     },
-  }).result;
+  });
+  const processResult = await handle.result;
   options.onInvocation?.({ memberId, cwd, owner, processGroupGone: processResult.processGroupGone });
   const facts = observeRoomProviderOutput(processResult.stdout, cwd);
   let parsed, parseFailure = null;
@@ -77,7 +81,12 @@ async function run(memberId: string, cancellation = false) {
     finalText: parsed?.finalText ?? null, parseFailure };
   writeFileSync(path.join(cwd, "evidence.json"), JSON.stringify(evidence, null, 2) + "\n");
   return evidence;
-  } finally { options.signal?.removeEventListener("abort", abort); }
+  } catch (error) {
+    if (!handle && owner === null && error instanceof InvocationNotStartedError) {
+      options.onInvocation?.({ memberId, cwd, owner: null, processGroupGone: true });
+    }
+    throw error;
+  } finally { try { await handle?.release?.(); } finally { options.signal?.removeEventListener("abort", abort); } }
 }
 options.onProgress?.("members");
 const settled = await Promise.allSettled(["host", "researcher", "critic"].map(id => run(id)));

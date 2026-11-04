@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, realpathSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, existsSync, writeFileSync, readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -85,4 +87,20 @@ test("unconfirmed stop never emits a closed or exited claim", async t => {
     assert.equal(result.closeConfirmed,false);assert.equal(result.processGroupGone,false);assert.equal(result.exitedAt,null);
     assert.equal(events.some(e=>e.type==="closed"),false);assert.equal(events.at(-1).type,"stop_unconfirmed");
   } finally {mock.mock.restore();original(-call.pid,"SIGKILL");}
+});
+
+test("managed lifecycle supports inherited stdin and output without corrupting its result channel", async t => {
+  const cwd = directory(t), module = new URL("../packages/runtime/src/invocations/process.js", import.meta.url).href, resultPath = path.join(cwd, "result.json");
+  const script = `import fs from 'node:fs';import {startInvocationProcess} from ${JSON.stringify(module)};
+const result=await startInvocationProcess({command:process.execPath,args:['-e',"process.stdin.on('data',d=>{process.stdout.write(d);process.stderr.write('diagnostic')})"],cwd:${JSON.stringify(cwd)},env:process.env,timeoutMs:null,stdio:{stdin:'inherit',stdout:'inherit',stderr:'inherit'}}).result;
+fs.writeFileSync(${JSON.stringify(resultPath)},JSON.stringify(result));`;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: ["pipe", "pipe", "pipe"] });
+  t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); });
+  let stdout = "", stderr = "";
+  child.stdout.on("data", c => { stdout += c; }); child.stderr.on("data", c => { stderr += c; });
+  const closed = once(child, "close"); child.stdin.end("中文 inherited input");
+  assert.equal((await closed)[0], 0, stderr);
+  assert.equal(stdout, "中文 inherited input"); assert.equal(stderr, "diagnostic");
+  const result = JSON.parse(readFileSync(resultPath, "utf8"));
+  assert.equal(result.exitCode, 0); assert.equal(result.processGroupGone, true); assert.equal(result.stdout, "");
 });

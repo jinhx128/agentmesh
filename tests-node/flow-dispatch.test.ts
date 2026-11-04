@@ -648,7 +648,7 @@ test("plan fanout writes isolated outputs and synthesizes canonical plan", async
   assert.ok(synthesisPrompt.indexOf("### planner_a") < synthesisPrompt.indexOf("### planner_b"));
 });
 
-test("plan fanout starts candidate agents concurrently", () => {
+test("plan fanout serializes potential writers in the same workspace", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const planner = path.join(workspace, "concurrent-planner.sh");
@@ -686,14 +686,9 @@ test("plan fanout starts candidate agents concurrently", () => {
       "test -f \"$run_dir/prompts/plan/planner_a.md\"",
       "test -f \"$run_dir/prompts/plan/planner_b.md\"",
       "touch \"$marker_dir/${agent_name}.started\"",
-      "deadline=$((SECONDS + 5))",
-      "while [[ ! -f \"$marker_dir/${other_agent}.started\" ]]; do",
-      "  if (( SECONDS >= deadline )); then",
-      "    echo \"timed out waiting for ${other_agent}\" >&2",
-      "    exit 9",
-      "  fi",
-      "  sleep 0.05",
-      "done",
+      "mkdir \"$marker_dir/active-writer\"",
+      "trap 'rmdir \"$marker_dir/active-writer\"' EXIT",
+      "sleep 0.1",
       "printf '# Plan\\n\\n%s concurrent candidate.\\n' \"$agent_name\" > \"$output_file\"",
       "",
     ].join("\n"),
@@ -756,6 +751,9 @@ test("plan fanout starts candidate agents concurrently", () => {
 
   const runDir = path.join(workspace, ".agentmesh", "runs", "concurrent-plan-fanout-flow");
   assert.match(readFileSync(path.join(runDir, "plan.md"), "utf-8"), /Synthesized concurrent candidates/);
+  const events = readFileSync(path.join(runDir, "events.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+  const admissions = events.filter(event => ["stage.agent_started", "stage.agent_completed"].includes(event.event));
+  assert.deepEqual(admissions.map(event => event.event), ["stage.agent_started", "stage.agent_completed", "stage.agent_started", "stage.agent_completed"]);
 });
 
 test("plan fanout prompts reference context without replaying it", () => {
@@ -1940,7 +1938,7 @@ test("decide fanout writes isolated outputs and synthesizes canonical decision",
   assert.ok(synthesisPrompt.indexOf("### decider_a") < synthesisPrompt.indexOf("### decider_b"));
 });
 
-test("decide fanout starts candidate agents concurrently", () => {
+test("decide fanout serializes potential writers in the same workspace", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const decider = path.join(workspace, "concurrent-decider.sh");
@@ -1978,14 +1976,9 @@ test("decide fanout starts candidate agents concurrently", () => {
       "test -f \"$run_dir/prompts/decide/decider_a.md\"",
       "test -f \"$run_dir/prompts/decide/decider_b.md\"",
       "touch \"$marker_dir/${agent_name}.started\"",
-      "deadline=$((SECONDS + 5))",
-      "while [[ ! -f \"$marker_dir/${other_agent}.started\" ]]; do",
-      "  if (( SECONDS >= deadline )); then",
-      "    echo \"timed out waiting for ${other_agent}\" >&2",
-      "    exit 9",
-      "  fi",
-      "  sleep 0.05",
-      "done",
+      "mkdir \"$marker_dir/active-writer\"",
+      "trap 'rmdir \"$marker_dir/active-writer\"' EXIT",
+      "sleep 0.1",
       "printf '# Decision\\n\\n%s concurrent recommendation.\\n' \"$agent_name\" > \"$output_file\"",
       "",
     ].join("\n"),
@@ -3018,7 +3011,7 @@ test("run creation rejects verify agents whose capabilities exclude verify", () 
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "verify-capability-flow")), false);
 });
 
-test("verify fanout starts agents concurrently and writes aggregate evidence", () => {
+test("verify fanout serializes potential writers and writes aggregate evidence", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const verifier = path.join(workspace, "verifier.sh");
@@ -3049,14 +3042,9 @@ test("verify fanout starts agents concurrently and writes aggregate evidence", (
       "test -f \"$(dirname \"$(dirname \"$(dirname \"$output_file\")\")\")/prompts/verify/verifier_a.md\"",
       "test -f \"$(dirname \"$(dirname \"$(dirname \"$output_file\")\")\")/prompts/verify/verifier_b.md\"",
       "touch \"$marker_dir/${agent_name}.started\"",
-      "deadline=$((SECONDS + 5))",
-      "while [[ ! -f \"$marker_dir/${other_agent}.started\" ]]; do",
-      "  if (( SECONDS >= deadline )); then",
-      "    echo \"timed out waiting for ${other_agent}\" >&2",
-      "    exit 9",
-      "  fi",
-      "  sleep 0.05",
-      "done",
+      "mkdir \"$marker_dir/active-writer\"",
+      "trap 'rmdir \"$marker_dir/active-writer\"' EXIT",
+      "sleep 0.1",
       "printf '# Verification\\n\\n%s concurrent evidence.\\n' \"$agent_name\" > \"$output_file\"",
       "",
     ].join("\n"),
@@ -3529,7 +3517,7 @@ test("flow attach rejects repeated successor nodes until predecessors complete",
   assert.equal(existsSync(path.join(runDir, "handoff_2.md")), false);
 });
 
-test("review fanout starts agents concurrently after writing all prompts", () => {
+test("review fanout writes all prompts then serializes potential writers", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const reviewer = path.join(workspace, "concurrent-reviewer.sh");
@@ -3561,14 +3549,9 @@ test("review fanout starts agents concurrently after writing all prompts", () =>
       "test -f \"$run_dir/prompts/review/reviewer_a.md\"",
       "test -f \"$run_dir/prompts/review/reviewer_b.md\"",
       "touch \"$marker_dir/${agent_name}.started\"",
-      "deadline=$((SECONDS + 5))",
-      "while [[ ! -f \"$marker_dir/${other_agent}.started\" ]]; do",
-      "  if (( SECONDS >= deadline )); then",
-      "    echo \"timed out waiting for ${other_agent}\" >&2",
-      "    exit 9",
-      "  fi",
-      "  sleep 0.05",
-      "done",
+      "mkdir \"$marker_dir/active-writer\"",
+      "trap 'rmdir \"$marker_dir/active-writer\"' EXIT",
+      "sleep 0.1",
       "printf '# Review\\n\\n%s concurrent output.\\n' \"$agent_name\" > \"$output_file\"",
       "",
     ].join("\n"),

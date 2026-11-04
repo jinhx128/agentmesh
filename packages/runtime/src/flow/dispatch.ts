@@ -44,7 +44,6 @@ import { isReleaseVerdictNode, updateReleaseVerdict } from "../release/verdict.j
 import {
   adapterTimeoutSecsForDispatch,
   assertAutoDispatchAllowed,
-  fanoutConcurrencyLimit,
   assertRetryAllowed,
 } from "./execution-policy.js";
 import {
@@ -535,7 +534,10 @@ async function dispatchFanoutAgents(
 
   const settled = await mapWithConcurrency(
     pending,
-    fanoutConcurrencyLimit(status) ?? pending.length,
+    // These lanes all execute in cwd and are potential writers. Admit each
+    // only after the previous lane finishes, so its permit wait budget is not
+    // consumed by another lane's potentially long model invocation.
+    1,
     async ({ agent, promptPath, outputPath }): Promise<FanoutAgentResult> => {
       const node = stageNodeForId(status, stage);
       const relativeOutputPath = path.relative(runDir, outputPath).split(path.sep).join("/");
