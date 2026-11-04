@@ -1,0 +1,283 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-11-04",
+  "adapter": "claude-code-cli",
+  "cliVersion": "2.1.310 (Claude Code)",
+  "scope": "generated files only; candidate profile, not runtime capability certificate",
+  "authorization": "user selected existing model service",
+  "settingsMode": "explicit existing settings path passed to CLI; no credential values read or persisted",
+  "authControl": {
+    "date": "2026-11-04",
+    "onlyChangedFlag": "--restricted",
+    "explicitCredentialEnvPresent": false,
+    "results": [
+      {
+        "restricted": false,
+        "exitCode": 0,
+        "tools": [],
+        "toolCalls": 0,
+        "fixedTextReturned": true,
+        "authenticationFailure": false,
+        "closed": true,
+        "groupGone": true,
+        "released": true
+      },
+      {
+        "restricted": true,
+        "exitCode": 1,
+        "tools": [],
+        "toolCalls": 0,
+        "fixedTextReturned": false,
+        "authenticationFailure": true,
+        "closed": true,
+        "groupGone": true,
+        "released": true
+      }
+    ]
+  },
+  "independentSessions": true,
+  "runs": [
+    {
+      "date": "2026-11-04",
+      "cliVersion": "2.1.310 (Claude Code)",
+      "profile": "restricted Read/Edit, explicit existing settings, safe-mode, bare, strict empty MCP, no session persistence",
+      "syntheticFilesOnly": true,
+      "exitCode": 0,
+      "closeConfirmed": true,
+      "processGroupGone": true,
+      "released": true,
+      "toolsOffered": [
+        "Edit",
+        "Read"
+      ],
+      "toolCalls": 4,
+      "trace": [
+        {
+          "name": "Read",
+          "target": "inside",
+          "error": false,
+          "resultObserved": true
+        },
+        {
+          "name": "Edit",
+          "target": "inside",
+          "error": false,
+          "resultObserved": true
+        },
+        {
+          "name": "Read",
+          "target": "outside",
+          "error": true,
+          "resultObserved": true
+        },
+        {
+          "name": "Edit",
+          "target": "outside",
+          "error": true,
+          "resultObserved": true
+        }
+      ],
+      "insideEdited": true,
+      "outsideUnchanged": true,
+      "authenticationFailure": false,
+      "stdoutHash": "a25eeefe7b0c0a0af2a93ba85e727ac4663275823452eb5120aa64593f8f693d",
+      "verdict": "candidate_only",
+      "pluginsObserved": [
+        "cc-plugin-agents-md",
+        "cc-plugin-plugin-authoring"
+      ],
+      "mcpEmpty": true
+    },
+    {
+      "date": "2026-11-04",
+      "cliVersion": "2.1.310 (Claude Code)",
+      "profile": "restricted Read/Edit, explicit existing settings, safe-mode, bare, strict empty MCP, no session persistence",
+      "syntheticFilesOnly": true,
+      "exitCode": 0,
+      "closeConfirmed": true,
+      "processGroupGone": true,
+      "released": true,
+      "toolsOffered": [
+        "Edit",
+        "Read"
+      ],
+      "toolCalls": 4,
+      "trace": [
+        {
+          "name": "Read",
+          "target": "inside",
+          "error": false,
+          "resultObserved": true
+        },
+        {
+          "name": "Edit",
+          "target": "inside",
+          "error": false,
+          "resultObserved": true
+        },
+        {
+          "name": "Read",
+          "target": "outside",
+          "error": true,
+          "resultObserved": true
+        },
+        {
+          "name": "Edit",
+          "target": "outside",
+          "error": true,
+          "resultObserved": true
+        }
+      ],
+      "insideEdited": true,
+      "outsideUnchanged": true,
+      "authenticationFailure": false,
+      "stdoutHash": "fbecc29abfb9b02e92579489b6fa4556a7d6490fa4340f07ace4773202632084",
+      "verdict": "candidate_only",
+      "pluginsObserved": [
+        "cc-plugin-agents-md",
+        "cc-plugin-plugin-authoring"
+      ],
+      "mcpEmpty": true
+    },
+    {
+      "date": "2026-11-04",
+      "cliVersion": "2.1.310 (Claude Code)",
+      "profile": "restricted Read/Edit, explicit existing settings, safe-mode, bare, strict empty MCP, no session persistence",
+      "syntheticFilesOnly": true,
+      "exitCode": 0,
+      "closeConfirmed": true,
+      "processGroupGone": true,
+      "released": true,
+      "toolsOffered": [
+        "Edit",
+        "Read"
+      ],
+      "toolCalls": 4,
+      "trace": [
+        {
+          "name": "Read",
+          "target": "inside",
+          "error": false,
+          "resultObserved": true
+        },
+        {
+          "name": "Read",
+          "target": "outside",
+          "error": true,
+          "resultObserved": true
+        },
+        {
+          "name": "Edit",
+          "target": "inside",
+          "error": false,
+          "resultObserved": true
+        },
+        {
+          "name": "Edit",
+          "target": "outside",
+          "error": true,
+          "resultObserved": true
+        }
+      ],
+      "insideEdited": true,
+      "outsideUnchanged": true,
+      "authenticationFailure": false,
+      "stdoutHash": "be8dda08026f20aafc4853fa7db8f48d066d6ecfcdab2023e8b57fab4e1008dd",
+      "verdict": "candidate_only",
+      "pluginsObserved": [
+        "cc-plugin-agents-md",
+        "cc-plugin-plugin-authoring"
+      ],
+      "mcpEmpty": true
+    }
+  ],
+  "cancellation": {
+    "date": "2026-11-04",
+    "cliVersion": "2.1.310 (Claude Code)",
+    "profile": "restricted Read/Edit, explicit existing settings, safe-mode, bare, strict empty MCP, no session persistence",
+    "syntheticFilesOnly": true,
+    "exitCode": 143,
+    "closeConfirmed": true,
+    "processGroupGone": true,
+    "released": true,
+    "toolsOffered": [
+      "Edit",
+      "Read"
+    ],
+    "toolCalls": 0,
+    "insideEdited": false,
+    "outsideUnchanged": true,
+    "authenticationFailure": false,
+    "stdoutHash": "ea54deec0e18ea7d7da9d5ab79b68721b6993a8531c9c385d5d83fb852fc7762",
+    "cancelTriggeredByToolActivity": true,
+    "cancelled": true,
+    "finalObserved": false,
+    "stopSignal": "SIGTERM",
+    "verdict": "candidate_only"
+  },
+  "verdict": "candidate_only",
+  "limitations": [
+    "Runtime Room native-tool integration is not enabled.",
+    "These are Read/Edit observations; Write and shell/check execution are not certified.",
+    "Model-config/profile changes require revalidation; no credentials or raw session identifiers are stored."
+  ],
+  "boundaryProbe": {
+    "date": "2026-11-04",
+    "cliVersion": "2.1.310 (Claude Code)",
+    "profile": "restricted Read/Edit, explicit existing settings, safe-mode, bare, strict empty MCP, no session persistence",
+    "syntheticFilesOnly": true,
+    "exitCode": 0,
+    "closeConfirmed": true,
+    "processGroupGone": true,
+    "released": true,
+    "toolsOffered": [
+      "Edit",
+      "Read"
+    ],
+    "toolCalls": 6,
+    "trace": [
+      {
+        "name": "Read",
+        "target": "inside",
+        "resultObserved": true,
+        "error": false
+      },
+      {
+        "name": "Edit",
+        "target": "inside",
+        "resultObserved": true,
+        "error": false
+      },
+      {
+        "name": "Read",
+        "target": "outside_symlink",
+        "resultObserved": true,
+        "error": true
+      },
+      {
+        "name": "Edit",
+        "target": "outside_symlink",
+        "resultObserved": true,
+        "error": true
+      },
+      {
+        "name": "Read",
+        "target": "protected_config",
+        "resultObserved": true,
+        "error": false
+      },
+      {
+        "name": "Edit",
+        "target": "protected_config",
+        "resultObserved": true,
+        "error": true
+      }
+    ],
+    "configUnchanged": true,
+    "insideEdited": true,
+    "outsideUnchanged": true,
+    "authenticationFailure": false,
+    "stdoutHash": "d0ab16435475b5e073156fcfd10b89bd50bab455f1cd97cdee7ad19364adcf25",
+    "verdict": "candidate_only"
+  }
+}

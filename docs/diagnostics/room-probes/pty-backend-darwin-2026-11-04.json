@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "dependency": "node-pty@1.1.0",
+  "platform": "darwin",
+  "results": [
+    {
+      "mode": "tty",
+      "ownGroup": true,
+      "output": "{\"tty\":true,\"controllingTTY\":true,\"columns\":80,\"rows\":24}\r\nRESIZED 101x37\r\n",
+      "exit": {
+        "exitCode": 0,
+        "signal": 0
+      },
+      "groupGone": true
+    },
+    {
+      "mode": "cancel",
+      "ownGroup": true,
+      "output": "ACTIVE\r\n",
+      "exit": {
+        "exitCode": 0,
+        "signal": 0
+      },
+      "groupGone": true
+    }
+  ],
+  "candidateOnly": true,
+  "installObservation": "macOS arm64 spawn-helper lacked execute permission on fresh isolated npm install; chmod u+x needed for prototype",
+  "limitations": [
+    "Not wired into product invocation lifecycle",
+    "Only same process group cleanup covered",
+    "No Ctrl-C/Ctrl-Z, parent crash, raw-mode restoration, npm/Desktop distribution or signing validation"
+  ]
+}
