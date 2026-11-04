@@ -219,7 +219,9 @@
   "limitations": [
     "Runtime Room native-tool integration is not enabled.",
     "These are Read/Edit observations; Write and shell/check execution are not certified.",
-    "Model-config/profile changes require revalidation; no credentials or raw session identifiers are stored."
+    "Model-config/profile changes require revalidation; no credentials or raw session identifiers are stored.",
+    "Correction from runtime protocol review: is_error=true alone is not permission denial. Some Edit errors were unread-file preconditions or settings-schema validation; unchanged canaries do not certify boundary enforcement.",
+    "This historical candidate cannot enable restricted native tools. Hardened runtime evidence profile version 2 requires explicit correlated permission-refusal evidence; current runtime probes are not eligible."
   ],
   "boundaryProbe": {
     "date": "2026-11-04",
@@ -279,5 +281,6 @@
     "authenticationFailure": false,
     "stdoutHash": "d0ab16435475b5e073156fcfd10b89bd50bab455f1cd97cdee7ad19364adcf25",
     "verdict": "candidate_only"
-  }
+  },
+  "evidenceStatus": "historical_candidate_observations_insufficient_for_capability"
 }

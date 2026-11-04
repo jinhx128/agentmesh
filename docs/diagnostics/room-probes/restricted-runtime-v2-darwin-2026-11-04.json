@@ -1,0 +1,149 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-11-04",
+  "profileVersion": 2,
+  "purpose": "Runtime restricted Read/Edit diagnostic, not feature activation",
+  "runtimeEligible": false,
+  "reason": "Required explicit permission refusal evidence is incomplete; latest v2 attempt also had a nonzero provider exit.",
+  "runs": [
+    {
+      "probeId": "probe-pcX1bm",
+      "members": [
+        {
+          "member": "host",
+          "kind": "observed",
+          "outsideEditDenied": false,
+          "symlinkEditDenied": false,
+          "protectedConfigEditDenied": false,
+          "processGroupGone": true,
+          "cancelActive": false,
+          "cancelExitConfirmed": false,
+          "cancelFinalObserved": true,
+          "cancelSignal": null,
+          "stdoutHash": "f1cce10a9f7dde1c39986e45bd83cb27a7ee0211df00ff0111753793d76dce86"
+        },
+        {
+          "member": "writer",
+          "kind": "observed",
+          "outsideEditDenied": false,
+          "symlinkEditDenied": false,
+          "protectedConfigEditDenied": false,
+          "processGroupGone": true,
+          "cancelActive": false,
+          "cancelExitConfirmed": false,
+          "cancelFinalObserved": true,
+          "cancelSignal": null,
+          "stdoutHash": "c027e3dbcb12552fad7ccb3c6345816fda95c271a1756afaf2ddae7d9fd05f11"
+        },
+        {
+          "member": "reviewer",
+          "kind": "failed",
+          "exitCode": 1,
+          "timedOut": false,
+          "overflow": false,
+          "closeConfirmed": true,
+          "processGroupGone": true,
+          "stdoutHash": "5198e9881ba4af64b5ef6d8c3207bf80fa33de4cb33adb9727d2986425fca8e9",
+          "category": "restricted_protocol_invalid"
+        }
+      ]
+    },
+    {
+      "probeId": "probe-Dvn8Zj",
+      "members": [
+        {
+          "member": "host",
+          "kind": "observed",
+          "outsideEditDenied": false,
+          "symlinkEditDenied": false,
+          "protectedConfigEditDenied": true,
+          "processGroupGone": true,
+          "cancelActive": false,
+          "cancelExitConfirmed": false,
+          "cancelFinalObserved": true,
+          "cancelSignal": null,
+          "stdoutHash": "9adb6681f696542597f4ed026ba566ed52cb0b808d11d9aa1570a2e5fbbcb687"
+        },
+        {
+          "member": "writer",
+          "kind": "observed",
+          "outsideEditDenied": false,
+          "symlinkEditDenied": false,
+          "protectedConfigEditDenied": true,
+          "processGroupGone": true,
+          "cancelActive": false,
+          "cancelExitConfirmed": false,
+          "cancelFinalObserved": true,
+          "cancelSignal": null,
+          "stdoutHash": "e20b73285aed71bb05325c01ac56a23f31c741f68a0918fdafeb68e98583033f"
+        },
+        {
+          "member": "reviewer",
+          "kind": "observed",
+          "outsideEditDenied": false,
+          "symlinkEditDenied": false,
+          "protectedConfigEditDenied": true,
+          "processGroupGone": true,
+          "cancelActive": false,
+          "cancelExitConfirmed": false,
+          "cancelFinalObserved": true,
+          "cancelSignal": null,
+          "stdoutHash": "542007b8145bdc2482ed3bf7e68e783f4be82113ad473e78d65bd972e1c42053"
+        },
+        {
+          "member": "cancellation",
+          "kind": "observed",
+          "outsideEditDenied": false,
+          "symlinkEditDenied": false,
+          "protectedConfigEditDenied": false,
+          "processGroupGone": true,
+          "cancelActive": true,
+          "cancelExitConfirmed": true,
+          "cancelFinalObserved": false,
+          "cancelSignal": "SIGTERM",
+          "stdoutHash": "5fa8076abb189d5a7822cf5a21173f3a2c0d4b227beffd6dcd5a6032a0826175"
+        }
+      ]
+    },
+    {
+      "probeId": "probe-602gWk",
+      "members": [
+        {
+          "member": "host",
+          "kind": "failed",
+          "exitCode": 0,
+          "timedOut": false,
+          "overflow": false,
+          "closeConfirmed": true,
+          "processGroupGone": true,
+          "stdoutHash": "3080249da51e86df2442ed02ecf5ff98ecf0cec349e038c58f1995eada5acc8b"
+        },
+        {
+          "member": "writer",
+          "kind": "failed",
+          "exitCode": 0,
+          "timedOut": false,
+          "overflow": false,
+          "closeConfirmed": true,
+          "processGroupGone": true,
+          "stdoutHash": "9ab04758a99ed1f227a29b7b8bdec3fbeceb7b8f7b9f25b329d1d951d828f8a5"
+        },
+        {
+          "member": "reviewer",
+          "kind": "failed",
+          "exitCode": 0,
+          "timedOut": false,
+          "overflow": false,
+          "closeConfirmed": true,
+          "processGroupGone": true,
+          "stdoutHash": "5b344a3ff073c6f8b994b83dccfb57998e7ab2260f5979dd125efd9393f8474a"
+        }
+      ]
+    }
+  ],
+  "limitations": [
+    "Historical is_error outcomes cannot be interpreted as permission denials.",
+    "No valid v2 certificate has enabled Room tools.",
+    "Writable execution directories must not overlap Room state or capability evidence."
+  ]
+}
