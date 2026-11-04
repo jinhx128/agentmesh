@@ -831,7 +831,7 @@ commands 覆盖创建/排队目标、发送/定向消息、任务修改及 task.
   - 外审执行：按 9.1 的 AgentMesh review stage 合同，只读 reviewer 检查本 slice 的需求、差异和验证证据。
   - 外审失败策略：按 9.1 第 5 条；有未解决 Must Fix 不进入下一 slice，高风险不可用时 needs_decision。
   - 证据：`docs/reviews/rooms/p7.1.md` 记录命令、结果、外审及截图/日志引用；原始运行记录保留在本地 packet/call 中。
-  - 进度记录：2026-11-04进行中；cwd修复86d26dc后已实现共享permit/生命周期/同步helper及稳定检查点内部原语。持久写入代次、完整Git/非Git观测和持锁消费已验证；全量1115/1115，最后歧义名称修订专项52/52，前端/边界/diff通过。AgentMesh归档workflow-20261104181250，native独立定向LGTM限内部实现。受限工具仍认证失败、0工具调用；真实PTY确认/dev/tty=ENXIO兼容缺口，软件验收未开放，不勾P7.1、不进P7.2。原未知starting记录保留。完整证据docs/reviews/rooms/p7.1.md；本地提交后继续这两项门禁，未推送发布。
+  - 进度记录：2026-11-04进行中；共享许可/稳定检查点基础6034e70、认证与PTY原型证据9175113。用户批准后已接入真实交互PTY，终端设备互斥、raw恢复、取消清理、npm干净安装及Desktop原生资产校验已有测试；全量1141/1141、最终终端修订专项6/6，前端/边界/diff通过，native最终LGTM归档workflow-20261104201312。signed readiness要求正确Developer ID覆盖，正式签名/公证、Linux/x64实测未执行。受限Read/Edit候选已通过但配置指纹/证书、Room原生执行/软件验收未接入，P7.1保持not_ready；未推送发布。
   - 收尾：执行 9.1 第 6–7 条，逐项更新证据和活指针。
   - 建议提交：`功能(runtime)：统一共享工作目录的执行许可`。
 
@@ -959,7 +959,7 @@ git diff --check
 
 **唯一当前下一步：P7.1——统一共享资源许可和稳定复核。** P1–P6通用Studio首版阶段已完成，P6.1提交e2f5100、P6.2提交fe0e9f8；按已有完整授权继续P7，不把首版当全部完成。实施工作区为 `codex/collaboration-rooms`。只有对应验证与审查完成后才勾选实现进度；下文早期讨论中的下一步仅是历史记录。
 
-2026-11-04恢复会话：共享permit和稳定检查点内部实现已在原worktree验证，证据以 `docs/reviews/rooms/p7.1.md` 的后续记录为准。全量1115/1115、最后文件名边界专项52/52通过。持久写入代次可使写后恢复原字节的旧证据失效；Room软件验收尚未接入。用户选择沿用现有服务后，显式settings的受限Read/Edit候选已通过三实例、活动取消、outside/软链接/配置保护实测；尚未接入Room能力证书。node-pty原型解决/dev/tty、resize和同组清理，但生产接入及原生分发未完成；下一步实施交互PTY后端及受限能力配置接入。P7.1保持not_ready，未推送或发布。
+2026-11-04恢复会话：共享permit和稳定检查点内部实现已在原worktree验证，证据以 `docs/reviews/rooms/p7.1.md` 的后续记录为准。全量1115/1115、最后文件名边界专项52/52通过。持久写入代次可使写后恢复原字节的旧证据失效；Room软件验收尚未接入。用户选择沿用现有服务后，显式settings的受限Read/Edit候选已通过三实例、活动取消、outside/软链接/配置保护实测；尚未接入Room能力证书。用户已批准并接入node-pty真实交互后端，新增终端设备互斥、输入/resize/raw恢复、异常清理与npm/Desktop原生打包校验；signed readiness因正式Developer ID覆盖未验证而阻断。下一步是受限能力配置/证书与Room原生执行接入；完整证据见P7.1记录。P7.1保持not_ready，未推送或发布。
 
 ## 13. 讨论记录、来源与本轮文档验证
 

@@ -4,7 +4,7 @@ import { lstatSync, realpathSync } from "node:fs";
 export class InvocationNotStartedError extends Error {}
 /** The caller must release after all protected output/checkpoint work. The
  * process result alone never releases the directory for another writer. */
-export async function startResourceInvocation(options: InvocationProcessOptions & { resources?: string[]; permits?: InvocationResourcePermits; waitTimeoutMs?: number; beforeSpawn?: () => void }) {
+export async function startResourceInvocation(options: InvocationProcessOptions & { resources?: string[]; permits?: InvocationResourcePermits; waitTimeoutMs?: number; beforeSpawn?: () => void; onUnspawned?: () => void }) {
   let permit: InvocationResourcePermit, cwd: string, before: { dev: number; ino: number };
   try {
     const permits = options.permits ?? new InvocationResourcePermits();
@@ -25,9 +25,11 @@ export async function startResourceInvocation(options: InvocationProcessOptions 
     if (ancestors.length >= 32) throw new Error("nested invocation resource ancestry limit exceeded");
     process = startInvocationProcess({ ...options, cwd, env: { ...options.env, AGENTMESH_PARENT_RESOURCE_PERMIT: [...ancestors, permit.id].join(",") } });
   } catch (error) {
+    let failure = error;
+    try { options.onUnspawned?.(); } catch (cleanup) { failure = cleanup; }
     try { await permit.releaseUnspawned(); }
-    catch (cleanup) { throw new InvocationNotStartedError(`${String(error)}; permit cleanup failed: ${String(cleanup)}`, { cause: cleanup }); }
-    throw new InvocationNotStartedError(String(error), { cause: error });
+    catch (cleanup) { throw new InvocationNotStartedError(`${String(failure)}; permit cleanup failed: ${String(cleanup)}`, { cause: cleanup }); }
+    throw new InvocationNotStartedError(String(failure), { cause: failure });
   }
   let bound = false, bindingError: ReturnType<typeof invocationDiagnostic> | null = null;
   if (process.pid !== null) {

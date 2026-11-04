@@ -1,7 +1,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { studioDesktopSidecarPaths } from "./sidecar-bundle.js";
+import { studioDesktopPtyNativeFiles, studioDesktopSidecarPaths } from "./sidecar-bundle.js";
 
 export type DistributionSmokeMode = "dev" | "signed" | "metadata";
 
@@ -290,6 +291,11 @@ export function validateStudioDesktopDistribution(
     pubkey: tauriConfig?.plugins?.updater?.pubkey,
   });
   if (options.mode === "signed") {
+    signedIssues.push(...ptyNativeSignatureIssues(
+      path.join(cwd, sidecar.nodeModulesPath),
+      sidecar.targetTriple,
+      options.env?.APPLE_TEAM_ID,
+    ));
     if (options.dryRun) {
       warnings.push(...signedIssues);
     } else {
@@ -466,6 +472,14 @@ function validateSidecarBundle(
   requireFile(issues, cwd, path.join(sidecar.nodeModulesPath, "zod/package.json"));
   requireFile(issues, cwd, path.join(sidecar.nodeModulesPath, "smol-toml/package.json"));
   requireFile(issues, cwd, path.join(sidecar.nodeModulesPath, "@modelcontextprotocol/sdk/package.json"));
+  try {
+    const nativeFiles = studioDesktopPtyNativeFiles(path.join(cwd, sidecar.nodeModulesPath), sidecar.targetTriple);
+    if ((statSync(nativeFiles[1]).mode & 0o111) !== 0o111) {
+      issues.push(`desktop node-pty spawn-helper must be executable: ${nativeFiles[1]}`);
+    }
+  } catch (error) {
+    issues.push(error instanceof Error ? error.message : String(error));
+  }
   if (sidecar.entrypointRelative !== "../src/main.js") {
     issues.push("desktop sidecar launcher must use the relative desktop host entrypoint");
   }
@@ -594,6 +608,31 @@ function signedDistributionIssues(options: {
     issues.push("updater pubkey must be replaced before signed distribution");
   }
   return issues;
+}
+
+function ptyNativeSignatureIssues(nodeModulesPath: string, targetTriple: string, teamId: string | undefined): string[] {
+  let files: string[];
+  try {
+    files = studioDesktopPtyNativeFiles(nodeModulesPath, targetTriple);
+  } catch (error) {
+    return [error instanceof Error ? error.message : String(error)];
+  }
+  if (process.platform !== "darwin" || !teamId || !/^[A-Z0-9]{10}$/.test(teamId)) {
+    return ["node-pty native code signature verification requires macOS and a valid APPLE_TEAM_ID; sign both PTY native files before signed distribution"];
+  }
+  // Tauri's resource copy does not add these binaries to its sign_paths.
+  // Ad-hoc signatures or signatures belonging to the upstream vendor do not
+  // establish that our app's Developer ID covers the bundled native code.
+  const requirement = `=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "${teamId}"`;
+  return files.flatMap((file) => {
+    const verification = spawnSync("/usr/bin/codesign", ["--verify", "--strict", "--test-requirement", requirement, file], {
+      encoding: "utf8",
+      timeout: 10000,
+    });
+    return verification.status === 0 ? [] : [
+      `node-pty native code signature is not verified for APPLE_TEAM_ID ${teamId}: ${file}; explicitly sign this bundled resource with the app's Developer ID before packaging (${verification.error?.message ?? verification.stderr.trim()})`,
+    ];
+  });
 }
 
 function parseCliOptions(args: string[]): DistributionSmokeOptions {

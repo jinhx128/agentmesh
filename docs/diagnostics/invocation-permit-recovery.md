@@ -43,3 +43,7 @@ runner 为同一轮测试及其 Node 子进程提供共享的临时主目录，�
   SIGWINCH、Ctrl-Z 等交互终端行为尚未完成真实 PTY 验证，不能承诺兼容。
 - 稳定检查点和写入代次内部原语已实现；Room软件验收接入、受限原生工具实证仍未完成。
 - 2026-11-04真实PTY已验证stdin/stdout继承，但受管独立session打开`/dev/tty`返回`ENXIO`；完整控制终端兼容仍不可承诺。
+
+2026-11-04后续：真实交互调用已接入PTY transport，继承终端且无prompt/capture时启用；
+其余仍为pipes。终端状态、Ctrl-C/Ctrl-Z和发布限制见`interactive-pty.md`。
+原`/dev/tty=ENXIO`记录是修复前的对照，不应解读为新PTY路径仍失败。

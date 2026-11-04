@@ -12,12 +12,14 @@
     "agentmesh": "dist-node/packages/cli/src/cli.js"
   },
   "files": [
+    "scripts/prepare-pty.mjs",
     "dist-node/packages/",
     "dist-node/apps/studio/",
     "dist-node/apps/studio-web/",
     "packages/skills/agentmesh-skill/"
   ],
   "scripts": {
+    "postinstall": "node scripts/prepare-pty.mjs",
     "build": "npm run build:node && npm run build:studio-frontend",
     "build:node": "node -e \"require('node:fs').rmSync('dist-node', { recursive: true, force: true })\" && tsc -p tsconfig.json && node scripts/rewrite-package-imports.mjs && node -e \"require('node:fs').chmodSync('dist-node/packages/cli/src/cli.js', 0o755)\"",
     "build:studio-frontend": "vite build --config apps/studio-web/vite.config.ts",
@@ -56,6 +58,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.29.0",
+    "node-pty": "1.1.0",
     "smol-toml": "^1.6.1",
     "zod": "^4.4.3"
   }

@@ -28,6 +28,7 @@ export interface StudioDesktopSidecarBundleSummary extends StudioDesktopSidecarP
   usesBundledNode: boolean;
   bundledNodeLibraryCount: number;
   bundledRuntimeDependencyCount: number;
+  bundledPtyNativeFiles: string[];
 }
 
 const sidecarBaseRelative = "dist-node/apps/studio-desktop/sidecar/agentmesh-studio-sidecar";
@@ -74,12 +75,14 @@ export function bundleStudioDesktopSidecar(options: {
   writeFileSync(paths.launcherPath, launcherScript(), { mode: 0o755 });
   chmodSync(paths.launcherPath, 0o755);
   const bundledRuntimeDependencyCount = bundleRuntimeNodeModules(cwd, paths.nodeModulesPath);
+  const bundledPtyNativeFiles = prepareBundledPtyNativeFiles(paths.nodeModulesPath, paths.targetTriple);
 
   return {
     ...paths,
     usesBundledNode: true,
     bundledNodeLibraryCount,
     bundledRuntimeDependencyCount,
+    bundledPtyNativeFiles,
   };
 }
 
@@ -199,6 +202,69 @@ function bundleRuntimeNodeModules(cwd: string, targetNodeModulesPath: string): n
 
 function isTypeScriptSourceFile(filePath: string): boolean {
   return /\.(?:ts|tsx|mts|cts)$/.test(filePath) && !/\.d\.ts$/.test(filePath);
+}
+
+/** The exact native pair used by node-pty, also needed by a macOS signing step. */
+export function studioDesktopPtyNativeFiles(nodeModulesPath: string, targetTriple: string): string[] {
+  const arch = targetTriple === "aarch64-apple-darwin" ? "arm64"
+    : targetTriple === "x86_64-apple-darwin" ? "x64" : undefined;
+  if (!arch) {
+    throw new Error(`unsupported desktop sidecar target: ${targetTriple}`);
+  }
+  const packagePath = path.join(nodeModulesPath, "node-pty");
+  // Match node-pty's loader order, including locally compiled installations.
+  const directories = ["build/Release", "build/Debug", `prebuilds/darwin-${arch}`];
+  for (const directory of directories) {
+    const files = ["pty.node", "spawn-helper"].map((name) => path.join(packagePath, directory, name));
+    if (files.every((file) => isMacOsNativeFile(file, arch))) {
+      return files;
+    }
+  }
+  throw new Error(`missing or incompatible node-pty native assets for darwin-${arch}: require pty.node and spawn-helper in ${directories.join(", ")}`);
+}
+
+function prepareBundledPtyNativeFiles(nodeModulesPath: string, targetTriple: string): string[] {
+  const files = studioDesktopPtyNativeFiles(nodeModulesPath, targetTriple);
+  const packagePath = path.join(nodeModulesPath, "node-pty");
+  const selectedDir = path.dirname(files[0]);
+  // Remove foreign prebuilds and shadowing build artifacts so the loader and
+  // the signing inventory agree on the one native pair that will execute.
+  for (const directory of ["build", "prebuilds"]) {
+    const parent = path.join(packagePath, directory);
+    if (!existsSync(parent)) {
+      continue;
+    }
+    if (!selectedDir.startsWith(`${parent}${path.sep}`)) {
+      rmSync(parent, { recursive: true, force: true });
+      continue;
+    }
+    for (const entry of readdirSync(parent)) {
+      const candidate = path.join(parent, entry);
+      if (candidate !== selectedDir) {
+        rmSync(candidate, { recursive: true, force: true });
+      }
+    }
+  }
+  for (const entry of readdirSync(selectedDir)) {
+    const candidate = path.join(selectedDir, entry);
+    if (!files.includes(candidate)) {
+      rmSync(candidate, { recursive: true, force: true });
+    }
+  }
+  rmSync(path.join(packagePath, "third_party"), { recursive: true, force: true });
+  // Upstream macOS prebuilds can install this helper with mode 0644. Change
+  // only the bundled copy, before code signing or creating the app archive.
+  chmodSync(files[1], 0o755);
+  return files;
+}
+
+function isMacOsNativeFile(filePath: string, arch: "arm64" | "x64"): boolean {
+  if (!existsSync(filePath) || !statSync(filePath).isFile()) {
+    return false;
+  }
+  const header = readFileSync(filePath);
+  const cpuType = arch === "arm64" ? 0x0100000c : 0x01000007;
+  return header.length >= 32 && header.readUInt32LE(0) === 0xfeedfacf && header.readUInt32LE(4) === cpuType;
 }
 
 function sourceTypeScriptFiles(entryPath: string): string[] {

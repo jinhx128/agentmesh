@@ -115,6 +115,7 @@ test("signed distribution smoke is gated by signing, notarization, and updater s
   assert.match(blocked.issues.join("\n"), /APPLE_SIGNING_IDENTITY/);
   assert.match(blocked.issues.join("\n"), /APPLE_ID/);
   assert.match(blocked.issues.join("\n"), /TAURI_SIGNING_PRIVATE_KEY/);
+  assert.match(blocked.issues.join("\n"), /native code signature verification requires/);
   assert.doesNotMatch(blocked.issues.join("\n"), /updater pubkey/);
 
   const dryRun = validateStudioDesktopDistribution({
@@ -125,6 +126,7 @@ test("signed distribution smoke is gated by signing, notarization, and updater s
   });
 
   assert.equal(dryRun.ok, true);
+  assert.match(dryRun.warnings.join("\n"), /native code signature verification requires/);
   assert.deepEqual(dryRun.missingEnvironment, [
     "APPLE_SIGNING_IDENTITY",
     "APPLE_ID",

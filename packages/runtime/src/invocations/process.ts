@@ -1,4 +1,7 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import os from "node:os";
+import type { IPty } from "node-pty";
+import { loadPty } from "./pty-native.js";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { ROOM_MAX_OUTPUT_BYTES } from "@agentmesh/core";
@@ -13,6 +16,8 @@ export interface InvocationProcessOptions {
   timeoutMs: number | null; maxOutputBytes?: number; killGraceMs?: number; signal?: AbortSignal;
   /** Legacy CLI streams may be inherited; Room calls always use bounded pipes. */
   stdio?: { stdin?: "inherit" | "pipe" | number; stdout?: "inherit" | "pipe"; stderr?: "inherit" | "pipe" };
+  /** Explicit interactive transport; output is a single terminal stream. */
+  terminal?: { columns: number; rows: number };
   onEvent?: (event: InvocationEvent) => void; onStdout?: (text: string) => void;
 }
 export interface InvocationProcessResult {
@@ -44,6 +49,7 @@ export function startInvocationProcess(options: InvocationProcessOptions) {
   const hashes = { stdout: createHash("sha256"), stderr: createHash("sha256") }, sizes = { stdout: 0, stderr: 0 };
   let kept = 0, errorSummary: InvocationProcessResult["diagnostics"]["error"] = null;
   let child: ReturnType<typeof spawn> | undefined, pid: number | null = null, spawned = false, startedAt: string | null = null, exitedAt: string | null = null;
+  let terminal: IPty | undefined;
   let exitCode: number | null = null, exitSignal: NodeJS.Signals | null = null, closeConfirmed = false;
   let cancelled = false, timedOut = false, overflow = false, observerFailed = false, stopReason: string | null = null;
   let stopSignal: "SIGTERM" | "SIGKILL" | null = null, escalated = false, finished = false;
@@ -57,6 +63,10 @@ export function startInvocationProcess(options: InvocationProcessOptions) {
     catch (error) { observerFailed = true; rememberError(error); stop("observer_error"); }
   };
   const abort = () => stop("cancelled");
+  const handle = () => ({ pid, stop: () => stop("cancelled"), result,
+    write: (data: string | Buffer) => { if (!finished && terminal) terminal.write(data); },
+    resize: (columns: number, rows: number) => { if (!finished && terminal && Number.isInteger(columns) && columns > 0 && Number.isInteger(rows) && rows > 0) terminal.resize(columns, rows); },
+  });
   const finish = () => {
     if (finished) return;
     finished = true;
@@ -104,12 +114,53 @@ export function startInvocationProcess(options: InvocationProcessOptions) {
   }
   if (options.signal?.aborted) {
     cancelled = true; stopReason = "cancelled"; finish();
-    return { pid, stop: () => stop("cancelled"), result };
+    return handle();
+  }
+  const output = (channel: "stdout" | "stderr", chunk: Buffer) => {
+    if (finished) return;
+    hashes[channel].update(chunk); sizes[channel] += chunk.length;
+    if (sizes.stdout + sizes.stderr > limit) { overflow = true; stop("output_limit"); return; }
+    kept += chunk.length; if (kept <= limit) chunks[channel].push(chunk);
+    emit({ type: "output", at: new Date().toISOString(), channel, bytes: chunk.length });
+    if (channel === "stdout") try { options.onStdout?.(chunk.toString("utf8")); }
+    catch (error) { observerFailed = true; rememberError(error); stop("observer_error"); }
+  };
+  if (options.terminal) {
+    const { columns, rows } = options.terminal;
+    if (![columns, rows].every(n => Number.isInteger(n) && n > 0 && n <= 65535) || options.stdin !== undefined) throw new Error("invalid interactive terminal options");
+    try {
+      terminal = loadPty().spawn(options.command, options.args, { cwd, env: Object.fromEntries(Object.entries(options.env).filter((entry): entry is [string, string] => entry[1] !== undefined)), cols: columns, rows, encoding: "utf8" });
+      pid = terminal.pid; spawned = true; startedAt = new Date().toISOString();
+      terminal.onData(data => output("stdout", Buffer.from(data)));
+      terminal.onExit(event => {
+        exitCode = event.signal ? null : event.exitCode;
+        exitSignal = Object.entries(os.constants.signals).find(([, value]) => value === event.signal)?.[0] as NodeJS.Signals | undefined ?? null;
+        exitedAt = new Date().toISOString(); closeConfirmed = true;
+        if (gone()) finish(); else stop("descendant_cleanup");
+      });
+      // node-pty 1.1.0 exposes native stream errors through its EventEmitter.
+      (terminal as IPty & { on(event: "error", listener: (error: Error) => void): void }).on("error", error => { rememberError(error); stop("terminal_error"); });
+      let pgid: string | undefined;
+      try { pgid = execFileSync("/bin/ps", ["-p", String(pid), "-o", "pgid="], { encoding: "utf8", timeout: 1000, stdio: ["ignore", "pipe", "ignore"] }).trim(); }
+      catch (error) { if (!gone()) throw error; }
+      if (pgid !== undefined && pgid !== String(pid)) throw new Error("PTY provider does not own its process group");
+      queueMicrotask(() => emit({ type: "started", at: startedAt!, pid: pid! }));
+    } catch (error) {
+      rememberError(error);
+      if (pid === null) { finish(); return handle(); }
+      // A live PID is returned even on post-spawn failure so its caller binds
+      // and reconciles the actual process instead of releasing as unspawned.
+      stop("terminal_start_failed");
+    }
+    options.signal?.addEventListener("abort", abort, { once: true });
+    if (options.signal?.aborted) abort();
+    if (options.timeoutMs !== null) timeout = setTimeout(() => stop("timeout"), options.timeoutMs);
+    return handle();
   }
   try {
     child = spawn(options.command, options.args, { cwd, env: options.env, detached: true, stdio: [options.stdio?.stdin ?? "pipe", options.stdio?.stdout ?? "pipe", options.stdio?.stderr ?? "pipe"] });
     pid = child.pid ?? null;
-  } catch (error) { rememberError(error); finish(); return { pid, stop: () => stop("cancelled"), result }; }
+  } catch (error) { rememberError(error); finish(); return handle(); }
   child.on("spawn", () => {
     spawned = true; startedAt = new Date().toISOString();
     emit({ type: "started", at: startedAt, pid: pid! });
@@ -125,18 +176,12 @@ export function startInvocationProcess(options: InvocationProcessOptions) {
     if (gone()) finish(); else stop("descendant_cleanup");
   });
   for (const channel of ["stdout", "stderr"] as const) child[channel]?.on("data", (chunk: Buffer) => {
-    if (finished) return;
-    hashes[channel].update(chunk); sizes[channel] += chunk.length;
-    if (sizes.stdout + sizes.stderr > limit) { overflow = true; stop("output_limit"); return; }
-    kept += chunk.length; if (kept <= limit) chunks[channel].push(chunk);
-    emit({ type: "output", at: new Date().toISOString(), channel, bytes: chunk.length });
-    if (channel === "stdout") try { options.onStdout?.(chunk.toString("utf8")); }
-    catch (error) { observerFailed = true; rememberError(error); stop("observer_error"); }
+    output(channel, chunk);
   });
   child.stdin?.on("error", error => { if ((error as NodeJS.ErrnoException).code !== "EPIPE") { rememberError(error); stop("stdin_error"); } });
   child.stdin?.end(options.stdin ?? "");
   options.signal?.addEventListener("abort", abort, { once: true });
   if (options.signal?.aborted) abort();
   if (options.timeoutMs !== null) timeout = setTimeout(() => stop("timeout"), options.timeoutMs);
-  return { pid, stop: () => stop("cancelled"), result };
+  return handle();
 }

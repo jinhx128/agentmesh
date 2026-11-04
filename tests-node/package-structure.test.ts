@@ -275,6 +275,7 @@ test("root package owns the only installable CLI tarball boundary", () => {
   });
   assert.equal(packageJson.bin.agentmesh, "dist-node/packages/cli/src/cli.js");
   assert.deepEqual(packageJson.files, [
+    "scripts/prepare-pty.mjs",
     "dist-node/packages/",
     "dist-node/apps/studio/",
     "dist-node/apps/studio-web/",
@@ -314,6 +315,7 @@ test("root CLI pack contains only the runtime surface needed by the installed bi
   const files = packageFilesFromDryRun(root);
 
   for (const requiredPath of [
+    "scripts/prepare-pty.mjs",
     "package.json",
     "README.md",
     "LICENSE",
@@ -376,7 +378,7 @@ test("root CLI pack installs and runs in a clean project", () => {
   });
   assertSpawnOk(initResult, "npm init -y");
 
-  const installResult = spawnSync("npm", ["install", tarball, "--ignore-scripts"], {
+  const installResult = spawnSync("npm", ["install", tarball], {
     cwd: installDir,
     encoding: "utf-8",
   });
@@ -410,6 +412,13 @@ test("root CLI pack installs and runs in a clean project", () => {
     AGENTMESH_CONFIG: "",
     HOME: smokeHome,
   };
+  if (process.platform !== "win32") {
+    const runtimePath = path.join(installDir, "node_modules/@jinhx128/agentmesh/dist-node/packages/runtime/src/invocations/process.js");
+    const ptyScript = `import {startInvocationProcess} from ${JSON.stringify(runtimePath)};const r=await startInvocationProcess({command:process.execPath,args:['-e',"const f=require('fs');f.closeSync(f.openSync('/dev/tty','r+'));console.log('PACKAGED_PTY_OK')"],cwd:process.cwd(),env:process.env,timeoutMs:5000,terminal:{columns:80,rows:24}}).result;console.log(JSON.stringify(r));process.exitCode=r.exitCode===0&&r.processGroupGone&&!r.diagnostics.error?0:1;`;
+    const ptyResult = spawnSync(process.execPath, ["--input-type=module", "-e", ptyScript], { cwd: installDir, env: smokeEnv, encoding: "utf8", timeout: 10000 });
+    assertSpawnOk(ptyResult, "installed package PTY native spawn");
+    assert.match(ptyResult.stdout, /PACKAGED_PTY_OK/);
+  }
   const helpResult = spawnSync(bin, ["--help"], { cwd: installDir, env: smokeEnv, encoding: "utf-8" });
   assertSpawnOk(helpResult, "agentmesh --help");
   assert.match(helpResult.stderr, /usage: agentmesh/);

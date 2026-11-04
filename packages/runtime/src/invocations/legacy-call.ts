@@ -4,12 +4,15 @@ import { startResourceInvocation } from "./resource-invocation.js";
 import type { InvocationProcessResult } from "./process.js";
 import { InvocationResourcePermits } from "./resource-permits.js";
 import { registerInvocationTermination } from "./termination.js";
+import { createTerminalBridge } from "./terminal-bridge.js";
 
 export interface LegacyInvocationRequest {
   command: string[]; cwd: string; stdin?: string; outputFile?: string;
   captureStdout: boolean; timeoutMs: number | null;
   permitDirectory?: string;
   waitTimeoutMs?: number;
+  /** Original caller's mode, carried across the synchronous helper boundary. */
+  terminalInputWasRaw?: boolean;
   stdio: { stdin: "inherit" | "pipe" | number; stdout: "inherit" | "pipe"; stderr: "inherit" | "pipe" };
 }
 export interface LegacyInvocationOutcome {
@@ -31,20 +34,29 @@ export async function executeLegacyInvocation(request: LegacyInvocationRequest, 
   }
   const started = performance.now(); let firstOutputMs: number | undefined;
   const command = request.command.map(arg => request.outputFile && arg === request.outputFile ? output! : arg);
+  const permits = new InvocationResourcePermits({ directory: request.permitDirectory });
+  const terminal = createTerminalBridge(request, permits.directory);
+  if (terminal) resources.push(terminal.resource);
   const termination = registerInvocationTermination();
   try {
   const call = await startResourceInvocation({
     command: command[0], args: command.slice(1), cwd: request.cwd, env, stdin: request.stdin,
-    timeoutMs: request.timeoutMs, maxOutputBytes: 8 * 1024 * 1024, stdio: request.stdio, signal: signal ? AbortSignal.any([signal, termination.signal]) : termination.signal,
-    resources, waitTimeoutMs: request.waitTimeoutMs ?? 300000, permits: new InvocationResourcePermits({ directory: request.permitDirectory }),
+    timeoutMs: request.timeoutMs, maxOutputBytes: 8 * 1024 * 1024, stdio: request.stdio,
+    terminal: terminal?.terminal,
+    signal: AbortSignal.any([termination.signal, ...(signal ? [signal] : []), ...(terminal ? [terminal.signal] : [])]),
+    resources, waitTimeoutMs: request.waitTimeoutMs ?? 300000, permits,
     beforeSpawn: () => {
       if (request.outputFile && output) {
         if (realpathSync(path.dirname(path.resolve(request.outputFile))) !== path.dirname(output)) throw new Error("invocation output directory changed");
         assertOutputFile(output);
       }
+      terminal?.open();
     },
+    onUnspawned: () => terminal?.close(),
+    onStdout: terminal ? text => terminal.output(text) : undefined,
     onEvent: event => { if (event.type === "output") firstOutputMs ??= performance.now() - started; },
   });
+  try { terminal?.attach(call); } catch { call.stop(); }
   const result = await call.result;
   let error: string | undefined;
   try {
@@ -64,9 +76,14 @@ export async function executeLegacyInvocation(request: LegacyInvocationRequest, 
       } finally { closeSync(fd); }
     }
   } catch (failure) { error = failure instanceof Error ? failure.message : String(failure); }
-  finally { if (!(await call.release())) error ??= "agent invocation stop remains unconfirmed; resource permit retained"; }
+  finally {
+    // Restore terminal modes before another caller can acquire this terminal.
+    try { terminal?.close(); }
+    catch (failure) { error ??= `terminal restoration failed: ${String(failure)}`; }
+    finally { if (!(await call.release())) error ??= "agent invocation stop remains unconfirmed; resource permit retained"; }
+  }
   return { process: result, ...(firstOutputMs === undefined ? {} : { firstOutputMs }), ...(error ? { error } : {}) };
-  } finally { termination.release(); }
+  } finally { try { terminal?.close(); } finally { termination.release(); } }
 }
 
 function assertOutputFile(file: string) {

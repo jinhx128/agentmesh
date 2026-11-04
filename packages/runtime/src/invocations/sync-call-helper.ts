@@ -7,6 +7,8 @@ import { roomProcessOwner, roomProcessOwnerIsLive } from "../rooms/transactions.
 const controller = new AbortController(), parent = roomProcessOwner(process.ppid);
 process.once("SIGTERM", () => controller.abort());
 process.once("SIGINT", () => controller.abort());
+// Session-leader death or terminal hangup must run the same provider cleanup.
+process.once("SIGHUP", () => controller.abort());
 const monitor = setInterval(() => {
   try { if (process.ppid !== parent.pid || !roomProcessOwnerIsLive(parent)) controller.abort(); }
   catch { controller.abort(); } // Unknown host/identity must stop the provider, not crash its owner.
