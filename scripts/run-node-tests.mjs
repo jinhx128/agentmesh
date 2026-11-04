@@ -1,11 +1,11 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const directory = mkdtempSync(path.join(os.tmpdir(), "agentmesh-tests-"));
+const directory = realpathSync(mkdtempSync(path.join(os.tmpdir(), "agentmesh-tests-")));
 const preload = fileURLToPath(new URL("./test-environment.mjs", import.meta.url));
 const requested = process.argv.slice(2);
 const tests = requested.length ? requested : readdirSync(path.join(root, "dist-node/tests-node"))

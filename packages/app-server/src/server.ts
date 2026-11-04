@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { publishRoomServer, type PublishedRoomServer } from "@agentmesh/runtime/src/rooms/server-discovery.js";
 import {
   isInvalidStudioRunIdError,
   isMissingStudioArtifactError,
@@ -73,6 +74,7 @@ export interface StudioServerOptions {
   cwd?: string;
   configPath?: string;
   authToken?: string;
+  roomDiscoveryDirectory?: string;
   allowUnauthenticatedBootstrap?: boolean;
   assetDir?: string;
   entrypoint?: string;
@@ -97,7 +99,8 @@ export function createStudioServer(options: StudioServerOptions = {}): Server {
   };
   const assetDir = options.assetDir;
   const discovery = new StudioDiscovery();
-  const rooms = new StudioRooms(cwd, { registryPath: options.workspaceRegistryPath, ...options.rooms, configPath }, discovery);
+  let published: PublishedRoomServer | undefined;
+  const rooms = new StudioRooms(cwd, { registryPath: options.workspaceRegistryPath, ...options.rooms, configPath, memberCredentialsEnabled: Boolean(options.authToken) }, discovery);
   const onError = (response: ServerResponse, error: unknown) => {
     if (response.headersSent) { response.end(); return; }
     sendJson(response, error instanceof StudioDiscoveryError ? 503 : 500, { error: error instanceof Error ? error.message : String(error) });
@@ -116,14 +119,23 @@ export function createStudioServer(options: StudioServerOptions = {}): Server {
         workspaceRegistryPath: options.workspaceRegistryPath,
         rooms,
         discovery,
+        roomServerId: () => published?.id ?? null,
       })).catch(error => onError(response, error));
     } catch (error) {
       onError(response, error);
     }
   });
-  server.once("listening", () => rooms.start());
+  server.once("listening", () => {
+    const address = server.address();
+    if (options.authToken && address && typeof address !== "string" && ["127.0.0.1", "::1"].includes(address.address)) {
+      try { published = publishRoomServer({ workspace: cwd, url: `http://${address.address === "::1" ? "[::1]" : address.address}:${address.port}`, token: options.authToken, directory: options.roomDiscoveryDirectory }); }
+      catch { /* Explicit URL access remains available; discovery fails closed. */ }
+    }
+    rooms.start();
+  });
   const close = server.close.bind(server);
   server.close = (callback?: (err?: Error) => void) => {
+    published?.close(); published = undefined;
     void rooms.close().finally(() => close(callback));
     return server;
   };
@@ -140,6 +152,7 @@ export function startStudioServer(options: StudioServerOptions & {
     cwd: options.cwd,
     configPath: options.configPath,
     authToken: options.authToken,
+    roomDiscoveryDirectory: options.roomDiscoveryDirectory,
     allowUnauthenticatedBootstrap: options.allowUnauthenticatedBootstrap,
     assetDir: options.assetDir,
     entrypoint: options.entrypoint,
@@ -175,6 +188,7 @@ function handleStudioRequest(
     workspaceRegistryPath?: string;
     rooms: StudioRooms;
     discovery: StudioDiscovery;
+    roomServerId: () => string | null;
   },
 ): Promise<void> | void {
   const cwd = options.cwd;
@@ -211,8 +225,17 @@ function handleStudioRequest(
     sendText(response, 200, STUDIO_HTML, "text/html; charset=utf-8", initialHeaders);
     return;
   }
+  // This one endpoint uses its scoped member credential, never the Studio
+  // user's bearer/cookie. Local-host checks above still apply.
+  if (/^\/api\/rooms\/[A-Za-z0-9_-]+\/member-commands$/.test(url.pathname)) {
+    return options.rooms.handle(request, response, url);
+  }
   if (!authorizeRequest(request, response, options.authToken)) {
     return;
+  }
+  if (url.pathname === "/api/rooms/server-info") {
+    if (!requireMethod(request, response, "GET")) return;
+    sendJson(response, 200, { schemaVersion: 1, id: options.roomServerId() }); return;
   }
   if (url.pathname === "/api/rooms" || url.pathname.startsWith("/api/rooms/")) {
     return options.rooms.handle(request, response, url);
@@ -980,6 +1003,9 @@ function authorizeRequest(
   options: { allowQueryToken?: boolean } = {},
 ): boolean {
   if (!authToken) {
+    if (request.headers.authorization) {
+      sendJson(response, 401, { error: "unauthorized" }); return false;
+    }
     return true;
   }
   const provided = bearerToken(request.headers.authorization)

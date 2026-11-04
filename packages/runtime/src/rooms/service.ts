@@ -131,13 +131,17 @@ export class RoomService {
       return { events: [{ id: randomUUID(), type: "action_request.changed", actorId: actor.memberId, entityId: id, goalId: goal.id, message: request.reason }], receipt: { status: "accepted", entityId: id, entityRevision: 0, reason: "" } };
     });
   }
-  async applyRoomCommand(roomId: string, input: Request, actor: RoomActor) {
+  async applyRoomCommand(roomId: string, input: Request, actor: RoomActor, authorizeAtCommit?: () => void) {
+    authorizeAtCommit?.();
     const request = RoomCommandRequestSchema.parse(input);
     const output = request.command.type === "artifact.submit" ? this.store.readIndex(roomId).room.outputPath : null;
     const permit = output ? await new InvocationResourcePermits().acquire([output], { timeoutMs: 30000 }) : null;
     try {
       await permit?.markWriteAttempt();
-      return await this.store.transact(roomId, { idempotencyKey: request.idempotencyKey, commandHash: digest({ actor, request }), attemptId: actor.kind === "member" ? actor.attemptId : undefined }, (state) => {
+      return await this.store.transact(roomId, { idempotencyKey: request.idempotencyKey, commandHash: digest({ actor, request }), attemptId: actor.kind === "member" ? actor.attemptId : undefined,
+        ...(authorizeAtCommit ? { authorize: (state: RoomState) => { authorizeAtCommit(); this.authorize(state, request, actor); } } : {}),
+      }, (state) => {
+      authorizeAtCommit?.();
       if (permit) { permit.assertCurrent(); if (state.room.outputPath !== output) throw new RoomCommandError("成果输出目录已变化，请重试"); }
       const before = structuredClone(state), events: RoomEventDraft[] = [];
       const actorId = actor.kind === "user" ? "user" : actor.memberId;

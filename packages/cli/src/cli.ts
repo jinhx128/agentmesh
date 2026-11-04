@@ -49,6 +49,7 @@ import { sessionsCommand } from "./commands/sessions.js";
 import { skillExport, skillInstall, skillShow, skillVerify } from "./commands/skill.js";
 import { specCheck } from "./commands/spec.js";
 import { studio } from "./commands/studio.js";
+import { roomsCommand } from "./commands/rooms.js";
 import { updateCommand } from "./commands/update.js";
 import { versionCommand } from "./commands/version.js";
 import { workspacesCommand } from "./commands/workspaces.js";
@@ -126,6 +127,11 @@ const COMMAND_USAGE_LINES = [
   "skill verify --target <host> [--json]",
   "spec check [--path <path>] [--json]",
   "studio [--host <host>] [--port <port>] [--workspace <path>] [--no-open]",
+  "rooms list [--url <loopback-origin>] [--scope <all|current|workspace>] [--workspace-id <id>] [--json]",
+  "rooms show <room-id> [--url <loopback-origin>] [--workspace-id <id>] [--json]",
+  "rooms history <room-id> [--after <sequence>] [--limit <count>] [--url <loopback-origin>] [--json]",
+  "rooms command <room-id> --file <command.json> [--url <loopback-origin>] [--json]",
+  "rooms member-command <room-id> --file <command.json> [--url <loopback-origin>] [--json]",
   "update check [--json]",
   "update install --target <cli|desktop> [--dry-run] [--json]",
 ];
@@ -322,6 +328,9 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     }
     if (command === "studio") {
       return await studio([subcommand, ...rest].filter((arg): arg is string => Boolean(arg)), parsed.configPath);
+    }
+    if (command === "rooms") {
+      return await roomsCommand([subcommand, ...rest].filter((arg): arg is string => Boolean(arg)));
     }
     if (command === "update") {
       return await updateCommand([subcommand, ...rest].filter((arg): arg is string => Boolean(arg)));

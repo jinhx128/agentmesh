@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { RoomCommandRequestSchema, RoomMemberDetailSchema, RoomMemberSchema, roomGoalCompletionIssues, type RoomState } from "@agentmesh/core";
+import { RoomActionSchema, RoomCommandRequestSchema, RoomMemberDetailSchema, RoomMemberSchema, roomGoalCompletionIssues, type RoomState } from "@agentmesh/core";
+import { RoomMemberCredentials } from "@agentmesh/runtime/src/rooms/member-credentials.js";
 import { RoomStore, RoomRevisionConflict } from "@agentmesh/runtime/src/rooms/store.js";
 import { RoomService } from "@agentmesh/runtime/src/rooms/service.js";
 import { RoomCommandError } from "@agentmesh/runtime/src/rooms/tasks.js";
@@ -30,6 +31,8 @@ export interface StudioRoomOptions {
   managedRoot?: string;
   supervisor?: RoomSupervisorOptions;
   eventPollIntervalMs?: number;
+  /** Set only by an authenticated Studio host; never by a room command. */
+  memberCredentialsEnabled?: boolean;
 }
 type Workspace = ReturnType<typeof currentWorkspaceRegistryEntry>;
 type Session = { service: RoomService; supervisor: RoomSupervisor; owned: boolean; error: string | null };
@@ -51,6 +54,7 @@ export class StudioRooms {
   private refreshing: Promise<void> | null = null;
   private closed = false;
   private probes = new RoomCapabilityProbeManager();
+  private credentials = new RoomMemberCredentials();
   constructor(readonly cwd: string, readonly options: StudioRoomOptions = {}, private readonly discovery = new StudioDiscovery()) {}
   private workspaces(url?: URL): Workspace[] {
     const current = currentWorkspaceRegistryEntry(this.cwd), id = url?.searchParams.get("workspace_id"), scope = url?.searchParams.get("scope") ?? "all";
@@ -115,6 +119,7 @@ export class StudioRooms {
     this.timer = setInterval(refresh, 1000); this.timer.unref(); refresh();
   }
   async close(): Promise<void> {
+    this.credentials.close();
     this.closed = true; if (this.timer) clearInterval(this.timer);
     this.discovery.close();
     for (const close of this.streams) close();
@@ -140,6 +145,11 @@ export class StudioRooms {
   }
   private async route(request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> {
     const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent), method = request.method ?? "GET";
+    if (parts.length === 4 && parts[3] === "member-commands") {
+      const auth = request.headers.authorization;
+      const token = typeof auth === "string" && auth.startsWith("Bearer ") ? auth.slice(7) : "";
+      if (!this.credentials.authenticate(token, parts[2])) throw new RoomHttpError(401, "invalid_member_credential", "成员凭据已失效");
+    }
     if (parts.length === 2) {
       if (method === "GET") {
         const workspaces = this.workspaces(url), rooms: unknown[] = [], diagnostics: unknown[] = [];
@@ -175,6 +185,36 @@ export class StudioRooms {
     }
     const roomId = parts[2], workspace = await this.locate(roomId, url), session = await this.session(workspace, roomId);
     const { service } = session, store = service.store, resource = parts.slice(3).join("/");
+    if (resource === "member-credentials") {
+      requireMethod(method, "POST");
+      if (!this.options.memberCredentialsEnabled) throw new RoomHttpError(403, "authenticated_host_required", "成员凭据需要启用认证的服务");
+      const input = z.strictObject({ turnId: Id, ttlMs: z.number().int().min(1).max(3600000).optional() }).parse(await body(request));
+      const state = store.read(roomId), turn = state.turns.find(t => t.id === input.turnId), goal = state.goals.find(g => g.id === turn?.goalId);
+      if (!turn || turn.state !== "running" || !goal || goal.state !== "active" || state.room.currentGoalId !== goal.id || state.room.state !== "open") throw new RoomHttpError(409, "turn_not_active", "只能为当前活动回合签发成员凭据");
+      const token = this.credentials.issue({ roomId, workspace: store.workspace, memberId: turn.memberId, turnId: turn.id, attemptId: turn.attemptId, epoch: turn.epoch, goalId: goal.id, goalGeneration: goal.generation }, { ttlMs: input.ttlMs });
+      // Deliberately serialize only this credential response directly. Generic
+      // Room views remain secret-redacted; this user-authenticated handoff is
+      // no-store and never persisted in room history.
+      response.writeHead(201, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      response.end(JSON.stringify({ token, roomId, turnId: turn.id, expiresInMs: input.ttlMs ?? 300000 })); return;
+    }
+    if (resource === "member-commands") {
+      requireMethod(method, "POST");
+      if (!this.enabled(store.workspace)) throw new RoomHttpError(403, "rooms_disabled", "协作群功能已关闭");
+      const auth = request.headers.authorization;
+      const token = typeof auth === "string" && auth.startsWith("Bearer ") ? auth.slice(7) : "";
+      const scoped = this.credentials.resolve(token, roomId, store.workspace);
+      const state = store.read(roomId), turn = state.turns.find(t => t.id === scoped?.turnId), goal = state.goals.find(g => g.id === scoped?.goalId);
+      if (!scoped || !turn || turn.state !== "running" || turn.attemptId !== scoped.attemptId || turn.memberId !== scoped.memberId || turn.epoch !== scoped.epoch || !goal || goal.generation !== scoped.goalGeneration || goal.state !== "active" || state.room.currentGoalId !== goal.id || state.room.state !== "open") throw new RoomHttpError(401, "invalid_member_credential", "成员凭据已失效");
+      const input = RoomCommandRequestSchema.parse(await body(request));
+      if (!this.credentials.resolve(token, roomId, store.workspace)) throw new RoomHttpError(401, "invalid_member_credential", "成员凭据已失效");
+      if (input.goalId !== scoped.goalId || input.goalGeneration !== scoped.goalGeneration || !RoomActionSchema.safeParse(input.command).success) throw new RoomHttpError(403, "member_scope", "命令超出成员回合范围");
+      const result = await service.applyRoomCommand(roomId, input, { kind: "member", memberId: scoped.memberId, turnId: scoped.turnId, attemptId: scoped.attemptId, epoch: scoped.epoch }, () => {
+        if (!this.credentials.resolve(token, roomId, store.workspace)) throw new RoomHttpError(401, "invalid_member_credential", "成员凭据已失效");
+      });
+      json(response, result.receipt.status === "accepted" ? 200 : result.receipt.failureCode === "stale_revision" ? 409 : 422,
+        { schemaVersion: 1, roomId, revision: result.state.room.revision, cursor: result.state.room.sequence, replayed: result.replayed, receipt: result.receipt }); return;
+    }
     if (parts[3] === "members" && parts[5] === "capability" && parts.length === 6) {
       const member = store.readCollection(roomId, store.readIndex(roomId), "members").find(m => m.id === parts[4]);
       if (!member) throw new RoomHttpError(404, "member_missing", "成员不属于此群");

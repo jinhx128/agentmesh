@@ -36,6 +36,8 @@ export interface RoomIndex {
   eventIds: string[];
 }
 export interface RoomTransactionRequest {
+  /** Trusted ephemeral authorization, evaluated under the lock before replay. */
+  authorize?: (state: RoomState) => void;
   idempotencyKey: string;
   /** Hash includes actor, scope and full command; callers must not hash just its ID. */
   commandHash: string;
@@ -219,6 +221,7 @@ export class RoomStore {
       const previous = this.pointer(roomId)!;
       const index = this.batch(roomId, previous).index;
       const state = this.read(roomId);
+      request.authorize?.(state);
       const prior = index.commands.find((command) => command.key === request.idempotencyKey && command.attemptId === attemptId);
       if (prior) {
         if (prior.commandHash !== request.commandHash) throw new Error("idempotency key already used by a different command");

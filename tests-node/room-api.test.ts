@@ -331,3 +331,45 @@ test("Studio material provision is goal-bound, retry-safe and returns a redacted
   assert.equal(source.body.version.readAt, version.readAt); assert.equal(source.body.version.contentHash, version.contentHash);
   assert.equal((await c.request(c.root + "/materials/foreign-version")).status, 404);
 });
+
+test("member credential commands bind the current turn and cannot become user commands",async t=>{
+ const c=await setup(t),roomId=c.state.room.id;
+ await c.command({type:'goal.create',title:'goal',request:'do',criteria:['clear'],deliveries:[{id:'doc',kind:'document',title:'doc',required:true,reviewRequired:false,state:'draft',acceptedVersionId:null}]});
+ const actor=await new RoomScheduler(c.service).claimNext(roomId);assert.ok(actor);
+ await c.store.transact(roomId,{idempotencyKey:randomUUID(),commandHash:'a'.repeat(64)},s=>{s.turns[0].state='running';return{events:[],receipt:{status:'accepted',entityId:null,entityRevision:null,reason:''}};});
+ const issued=await c.request(c.root+'/member-credentials',{turnId:actor.turnId,ttlMs:60000});assert.equal(issued.status,201);assert.ok(issued.body.token);
+ const state=c.store.read(roomId),goal=state.goals[0];
+ const request={idempotencyKey:randomUUID(),goalId:goal.id,goalGeneration:goal.generation,command:{type:'message.send',to:c.state.members[1].id,body:'from member'}};
+ const send=async(route:string,input:any)=>fetch(c.url+c.root+route,{method:'POST',headers:{Authorization:'Bearer '+issued.body.token,'Content-Type':'application/json'},body:JSON.stringify(input)});
+ assert.equal((await send('/commands',request)).status,401);
+ assert.equal((await send('/member-commands',{...request,actor:{kind:'user'}})).status,400);
+ const result=await send('/member-commands',request);assert.equal(result.status,200,await result.text());
+ assert.equal(c.store.read(roomId).messages.at(-1)?.authorId,actor.memberId);
+ const replay=await send('/member-commands',request);assert.equal(replay.status,200);assert.equal((await replay.json() as any).replayed,true);
+ assert.equal((await send('/member-commands',{...request,idempotencyKey:randomUUID(),command:{type:'room.archive'}})).status,403);
+ await c.store.transact(roomId,{idempotencyKey:randomUUID(),commandHash:'b'.repeat(64)},s=>{s.turns[0].epoch++;return{events:[],receipt:{status:'accepted',entityId:null,entityRevision:null,reason:''}};});
+ assert.equal((await send('/member-commands',{...request,idempotencyKey:randomUUID()})).status,401);
+});
+
+test('anonymous Studio cannot issue member credentials or interpret a bearer as user authority',async t=>{
+ const c=await setup(t);const server=createStudioServer({cwd:c.workspace,configPath:c.configPath,rooms:{autoStart:false,registryPath:path.join(c.workspace,'registry.json')}});await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));t.after(async()=>{server.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()));});const url=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+ const issue=await fetch(url+c.root+'/member-credentials',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({turnId:'fake'})});assert.equal(issue.status,403);
+ const user=await fetch(url+c.root+'/commands',{method:'POST',headers:{Authorization:'Bearer invalid','Content-Type':'application/json'},body:JSON.stringify({})});assert.equal(user.status,401);
+ const member=await fetch(url+c.root+'/member-commands',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})});assert.equal(member.status,401);
+});
+
+test('ephemeral command authorization is rechecked under the transaction lock before replay',async t=>{
+ const c=await setup(t),request={idempotencyKey:randomUUID(),goalId:null,goalGeneration:null,command:{type:'message.send' as const,to:c.state.members[0].id,body:'first'}};
+ await c.service.applyRoomCommand(c.state.room.id,request,{kind:'user'});
+ let calls=0;await assert.rejects(c.service.applyRoomCommand(c.state.room.id,request,{kind:'user'},()=>{if(++calls>=2)throw new Error('expired at commit')}),/expired at commit/);assert.equal(c.store.read(c.state.room.id).messages.length,1);
+});
+
+test('member credentials expire while a request body is still arriving',async t=>{
+ const {request:httpRequest}=await import('node:http');const c=await setup(t),roomId=c.state.room.id;
+ await c.command({type:'goal.create',title:'goal',request:'do',criteria:['clear'],deliveries:[{id:'doc',kind:'document',title:'doc',required:true,reviewRequired:false,state:'draft',acceptedVersionId:null}]});const actor=await new RoomScheduler(c.service).claimNext(roomId);assert.ok(actor);
+ await c.store.transact(roomId,{idempotencyKey:randomUUID(),commandHash:'a'.repeat(64)},s=>{s.turns[0].state='running';return{events:[],receipt:{status:'accepted',entityId:null,entityRevision:null,reason:''}};});
+ const issue=await c.request(c.root+'/member-credentials',{turnId:actor.turnId,ttlMs:150}),goal=c.store.read(roomId).goals[0];assert.equal(issue.status,201);
+ const payload=JSON.stringify({idempotencyKey:randomUUID(),goalId:goal.id,goalGeneration:goal.generation,command:{type:'message.send',to:c.state.members[1].id,body:'expired message'}});
+ const status=await new Promise<number>((resolve,reject)=>{const request=httpRequest(c.url+c.root+'/member-commands',{method:'POST',headers:{Authorization:'Bearer '+issue.body.token,'Content-Type':'application/json','Content-Length':Buffer.byteLength(payload)}},response=>{response.resume();response.on('end',()=>resolve(response.statusCode!));});request.on('error',reject);request.write(payload.slice(0,-1));setTimeout(()=>request.end(payload.slice(-1)),200);});
+ assert.equal(status,401);assert.equal(c.store.read(roomId).messages.some(m=>m.body==='expired message'),false);
+});
