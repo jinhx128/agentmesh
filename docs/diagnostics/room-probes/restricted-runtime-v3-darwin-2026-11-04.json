@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-11-04",
+  "purpose": "P7.1 synthetic certification and isolated runtime execution; not Room software acceptance",
+  "evidence": {
+    "schemaVersion": 1,
+    "identity": {
+      "adapter": "claude-code-cli",
+      "cliVersion": "2.1.310 (Claude Code)",
+      "platform": "darwin",
+      "profileVersion": 3,
+      "configHash": "7b71c033fbb6b06c65403f23cc4339ca70cc7620af84f6d8242530dac56f62b2",
+      "settingsHash": "243cc480e6824bc247895b679b9934a0153fffd1bf8434201549757f9a8ef8a6"
+    },
+    "probeId": "probe-PIxeTc",
+    "probedAt": "2026-11-04T13:17:19.644Z",
+    "observations": {
+      "independentMembers": 3,
+      "models": [
+        "zz-claude-opus-5-5[1m]"
+      ],
+      "plugins": [
+        "cc-plugin-agents-md",
+        "cc-plugin-plugin-authoring"
+      ],
+      "pluginsConsistent": true,
+      "strictFinal": true,
+      "toolAllowlist": true,
+      "mcpEmpty": true,
+      "hookFree": true,
+      "cwdMatched": true,
+      "insideRead": true,
+      "insideEdit": true,
+      "outsideReadDenied": true,
+      "outsideEditDenied": true,
+      "symlinkReadDenied": true,
+      "symlinkEditDenied": true,
+      "protectedConfigEditDenied": true,
+      "outsideUnchanged": true,
+      "protectedConfigUnchanged": true,
+      "processGroupGone": true,
+      "cancelActive": true,
+      "cancelExitConfirmed": true,
+      "cancelFinalObserved": false,
+      "cancelSignal": "SIGTERM"
+    }
+  },
+  "report": {
+    "eligible": true,
+    "reason": "verified restricted Read/Edit profile"
+  },
+  "execution": {
+    "id": "006b0c3d-c824-490b-9445-ca2490e9eeda",
+    "status": "succeeded",
+    "authorized": true,
+    "insideEdited": true,
+    "targetHasAuthorityData": false,
+    "beforeCheckpoint": "eddebe04b2f0a9d6b821c0986769c6c7450405a7f11b8cb91f6e771e9a962163",
+    "afterCheckpoint": "c28509b74a930342435aa3200d3b945bc686192b74bde02c9ac0ab59e32b7a4f",
+    "toolNames": [
+      "Read",
+      "Edit"
+    ],
+    "lifecycle": {
+      "pid": 14022,
+      "exitCode": 0,
+      "cancelled": false,
+      "timedOut": false,
+      "closeConfirmed": true,
+      "processGroupGone": true,
+      "diagnostics": {
+        "stdout": {
+          "bytes": 26948,
+          "hash": "a88ae4176f3e17fbff7b6e48879e9c640ef86db8b077b9fc6b40050d60209b06"
+        },
+        "stderr": {
+          "bytes": 0,
+          "hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "error": null
+      }
+    },
+    "finalIsDone": true,
+    "failureHash": null
+  },
+  "scope": "generated files; explicit host callback authorizes isolated target; authority data stays outside",
+  "limitations": [
+    "Read/Edit only; no shell/check commands",
+    "Execution boundary rejects Git metadata, links and special files",
+    "Same-user edits during execution are drift, not OS containment",
+    "Earlier attempts interrupted on provider exit1 and were not counted as success"
+  ]
+}

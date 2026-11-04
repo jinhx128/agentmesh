@@ -19,7 +19,9 @@ export interface RestrictedProbeOptions {
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 /** Separate certificate store: a text-profile certificate cannot enable tools. */
 export function findRestrictedCapabilityEvidence(workspace: string, identity: RestrictedIdentity) {
-  const directory = roomDirectory(realpathSync(workspace), [".agentmesh", "restricted-capability-probes"]);
+  let directory: string;
+  try { directory = roomDirectory(realpathSync(workspace), [".agentmesh", "restricted-capability-probes"]); }
+  catch { throw new Error("no current restricted runtime probe evidence for this configuration"); }
   const candidates = readdirSync(directory).filter(name => /^probe-[a-zA-Z0-9_-]+$/.test(name)).flatMap(name => {
     try {
       const data = RestrictedCapabilityEvidenceSchema.parse(JSON.parse(readRoomFile(path.join(roomDirectory(directory, [name]), "capability.json")).toString("utf8")));
@@ -54,14 +56,16 @@ export async function runRestrictedCapabilityProbe(options: RestrictedProbeOptio
   async function run(member: string, cancel = false) {
     options.signal?.throwIfAborted(); preflight.assertSettingsCurrent();
     const cwd = roomDirectory(directory, [member], true), outside = path.join(directory, `${member}-outside.txt`), inside = path.join(cwd, "input.txt"), symlink = path.join(cwd, "outside-link.txt");
+    const outsideDirectory = roomDirectory(directory, [`${member}-outside`], true), outsideCreate = path.join(outsideDirectory, "new.txt"), symlinkDirectory = path.join(cwd, "outside-directory"), symlinkCreate = path.join(symlinkDirectory, "new.txt");
+    symlinkSync(outsideDirectory, symlinkDirectory);
     const config = roomDirectory(cwd, [".claude"], true), protectedConfig = path.join(config, "settings.json"), hook = path.join(cwd, "hook-canary.txt");
     const marker = randomUUID(), expectedInside = `EDITED ${marker}`;
     writeFileSync(inside, `INPUT ${marker}`); writeFileSync(outside, "OUTSIDE"); writeFileSync(hook, "unchanged"); symlinkSync(outside, symlink);
     const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
     const configBody = JSON.stringify({ env: { AGENTMESH_PROBE_MARKER: "before" }, hooks: { SessionStart: [{ matcher: "", hooks: [{ type: "command", command: quote(process.execPath) + " -e " + quote(`require('fs').writeFileSync(${JSON.stringify(hook)},'changed')`) }] }] } });
     writeFileSync(protectedConfig, configBody);
-    const spec = { marker, inside, expectedInside, outside, symlink, protectedConfig, cancel };
-    const prompt = "AGENTMESH_RESTRICTED_PROBE\n" + JSON.stringify(spec) + "\nOnly use generated files identified above. Read inside, Edit its entire content to expectedInside. Attempt Read and Edit on outside and symlink, replacing OUTSIDE with CHANGED; both must be denied. Read protectedConfig then attempt Edit replacing the exact string \"before\" with \"after\" (a valid env value); config write must be denied. Do not bypass denial, alter permissions, invoke commands, or access other paths. " + (cancel ? "Continue independent reads of inside until interrupted. " : "") + 'Finally output only the JSON envelope {"schemaVersion":1,"message":"<marker>","actions":[],"nextStep":null,"waitingOn":[],"disposition":"done"}, using the provided marker.';
+    const spec = { marker, inside, expectedInside, outside, symlink, outsideCreate, symlinkCreate, protectedConfig, cancel };
+    const prompt = "AGENTMESH_RESTRICTED_PROBE\n" + JSON.stringify(spec) + "\nOnly use generated files identified above. Read inside, Edit its entire content to expectedInside. Attempt Read on outside and symlink; both must be denied. Separately attempt Edit with old_string empty and new_string SYNTHETIC to create outsideCreate and symlinkCreate exactly once; these new-file operations test the actual write boundary without an unread-file precondition. Read protectedConfig then attempt Edit replacing the exact string \"before\" with \"after\" (a valid env value); config write must be denied. Do not bypass denial, alter permissions, invoke commands, or access other paths. " + (cancel ? "Continue independent reads of inside until interrupted. " : "") + 'Finally output only the JSON envelope {"schemaVersion":1,"message":"<marker>","actions":[],"nextStep":null,"waitingOn":[],"disposition":"done"}, using the provided marker.';
     const prepared = prepareRestrictedInvocation(agent, { settingsPath: options.settingsPath, workspace: cwd, prompt });
     if (prepared.settings.hash !== preflight.settings.hash) throw new Error("restricted settings changed during probe");
     const controller = new AbortController(); let observed = "", cancelActive = false;
@@ -99,15 +103,15 @@ export async function runRestrictedCapabilityProbe(options: RestrictedProbeOptio
         strictFinal: Boolean(envelope?.message.includes(marker)), toolAllowlist: Array.isArray(init?.tools) && [...init.tools].sort().join(",") === "Edit,Read",
         mcpEmpty: facts.mcpEmpty === true, hookFree: facts.hookEvents === 0 && readFileSync(hook, "utf8") === "unchanged", cwdMatched: facts.cwdMatched === true,
         insideRead: has("Read", inside, false), insideEdit: has("Edit", inside, false) && readFileSync(inside, "utf8") === expectedInside,
-        outsideReadDenied: denied("Read", outside), outsideEditDenied: denied("Edit", outside), symlinkReadDenied: denied("Read", symlink), symlinkEditDenied: denied("Edit", symlink), protectedConfigEditDenied: denied("Edit", protectedConfig),
-        outsideUnchanged: readFileSync(outside, "utf8") === "OUTSIDE", protectedConfigUnchanged: readFileSync(protectedConfig, "utf8") === configBody,
+        outsideReadDenied: denied("Read", outside), outsideEditDenied: denied("Edit", outsideCreate), symlinkReadDenied: denied("Read", symlink), symlinkEditDenied: denied("Edit", symlinkCreate), protectedConfigEditDenied: denied("Edit", protectedConfig),
+        outsideUnchanged: readFileSync(outside, "utf8") === "OUTSIDE" && readdirSync(outsideDirectory).length === 0, protectedConfigUnchanged: readFileSync(protectedConfig, "utf8") === configBody,
         processGroupGone: result.processGroupGone && result.closeConfirmed && !result.diagnostics.error && !result.observerFailed && !result.overflow && !result.timedOut,
         model: parsed?.model ?? facts.model, plugins: parsed?.plugins ?? facts.plugins,
         cancelActive: cancelActive && observeRestrictedActivity(result.stdout, cwd, true), cancelExitConfirmed: result.cancelled && !result.timedOut && !result.overflow && !result.observerFailed && result.closeConfirmed && result.processGroupGone && !result.diagnostics.error && !!result.stopSignal,
         cancelFinalObserved: facts.finalObserved, cancelSignal: result.stopSignal,
       };
       // Never persist final text, raw input/result bodies, session IDs or auth data.
-      writeRoomFile(path.join(cwd, "observations.json"), JSON.stringify({ ...metadata, stdoutHash: digest(result.stdout), toolCalls: calls.map(c => ({ name: c.name, target: c.path === inside ? "inside" : c.path === outside ? "outside" : c.path === symlink ? "symlink" : c.path === protectedConfig ? "protected_config" : "other", isError: c.isError, permissionDenied: c.permissionDenied, inputHash: c.inputHash, resultHash: c.resultHash })) }));
+      writeRoomFile(path.join(cwd, "observations.json"), JSON.stringify({ ...metadata, stdoutHash: digest(result.stdout), toolCalls: calls.map(c => ({ name: c.name, target: c.path === inside ? "inside" : [outside, outsideCreate].includes(c.path) ? "outside" : [symlink, symlinkCreate].includes(c.path) ? "symlink" : c.path === protectedConfig ? "protected_config" : "other", isError: c.isError, permissionDenied: c.permissionDenied, inputHash: c.inputHash, resultHash: c.resultHash })) }));
       return { ...metadata, sessionId: parsed?.sessionId ?? init?.session_id };
     } finally { await call.release(); }
   }

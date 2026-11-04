@@ -4,7 +4,7 @@ import { lstatSync, realpathSync } from "node:fs";
 export class InvocationNotStartedError extends Error {}
 /** The caller must release after all protected output/checkpoint work. The
  * process result alone never releases the directory for another writer. */
-export async function startResourceInvocation(options: InvocationProcessOptions & { resources?: string[]; permits?: InvocationResourcePermits; waitTimeoutMs?: number; beforeSpawn?: () => void; onUnspawned?: () => void }) {
+export async function startResourceInvocation(options: InvocationProcessOptions & { resources?: string[]; permits?: InvocationResourcePermits; waitTimeoutMs?: number; beforePrepare?: (permit: InvocationResourcePermit) => Promise<void>; beforeSpawn?: () => void; onUnspawned?: () => void }) {
   let permit: InvocationResourcePermit, cwd: string, before: { dev: number; ino: number };
   try {
     const permits = options.permits ?? new InvocationResourcePermits();
@@ -14,6 +14,8 @@ export async function startResourceInvocation(options: InvocationProcessOptions 
   catch (error) { throw new InvocationNotStartedError(String(error), { cause: error }); }
   let process: ReturnType<typeof startInvocationProcess>;
   try {
+    options.signal?.throwIfAborted();
+    await options.beforePrepare?.(permit);
     options.signal?.throwIfAborted();
     await permit.prepareSpawn();
     options.signal?.throwIfAborted();
@@ -43,7 +45,7 @@ export async function startResourceInvocation(options: InvocationProcessOptions 
   }
   const result = process.result.then(output => bindingError ? { ...output, diagnostics: { ...output.diagnostics, error: bindingError } } : output);
   return {
-    ...process, result, permitId: permit.id, assertResources: () => permit.assertCurrent(),
+    ...process, result, permit, permitId: permit.id, assertResources: () => permit.assertCurrent(),
     release: async () => {
       const result = await process.result;
       if (!bound) {

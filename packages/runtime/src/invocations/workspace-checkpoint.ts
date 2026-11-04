@@ -19,11 +19,13 @@ const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(valu
 export class WorkspaceCheckpointService {
   readonly workspace: string;
   private readonly permits: InvocationResourcePermits;
-  constructor(workspace: string, options: { permits?: InvocationResourcePermits } = {}) {
+  private readonly storageWorkspace: string;
+  constructor(workspace: string, options: { permits?: InvocationResourcePermits; storageWorkspace?: string } = {}) {
     this.workspace = realpathSync(workspace);
+    this.storageWorkspace = realpathSync(options.storageWorkspace ?? workspace);
     this.permits = options.permits ?? new InvocationResourcePermits();
   }
-  private directory(create = false) { return roomDirectory(this.workspace, [".agentmesh", "workspace-checkpoints"], create); }
+  private directory(create = false) { return roomDirectory(this.storageWorkspace, [".agentmesh", "workspace-checkpoints"], create); }
   read(id: string): WorkspaceCheckpoint {
     Hash.parse(id);
     const checkpoint = WorkspaceCheckpointSchema.parse(JSON.parse(readRoomFile(path.join(this.directory(), id + ".json")).toString("utf8")));
@@ -33,7 +35,13 @@ export class WorkspaceCheckpointService {
   }
   async capture(options: CaptureOptions = {}): Promise<WorkspaceCheckpoint> {
     const permit = await this.permits.acquire([this.workspace], options);
-    try {
+    try { return this.captureHeld(permit, options); }
+    finally { await permit.releaseUnspawned(); }
+  }
+  /** Trusted runtime may capture before/after a writer using its existing
+   * permit; it is never acquired twice or released by this method. */
+  captureHeld(permit: InvocationResourcePermit, options: CaptureOptions = {}): WorkspaceCheckpoint {
+      if (!permit.resources.some(root => { const relative = path.relative(root, this.workspace); return relative === "" || (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`)); })) throw new Error("checkpoint workspace is not covered by the held permit");
       const directory = this.directory(true);
       const evidence = this.observe(permit, options);
       const checkpoint = { ...evidence, id: hash(evidence) };
@@ -42,7 +50,6 @@ export class WorkspaceCheckpointService {
         if (JSON.stringify(this.read(checkpoint.id)) !== JSON.stringify(checkpoint)) throw new Error("checkpoint identity collision");
       }
       return checkpoint;
-    } finally { await permit.releaseUnspawned(); }
   }
   /** Verify and consume under the same permit. Releasing before
    * consumption would admit a new writer between validation and acceptance. */

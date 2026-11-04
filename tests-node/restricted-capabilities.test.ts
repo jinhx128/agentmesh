@@ -25,7 +25,7 @@ function output(rows = records(), extra: Record<string, unknown> = {}) {
   return {stdout:rows.map(r=>JSON.stringify(r)).join("\n"),stderr:"",exitCode:0,...extra};
 }
 function identity() {
-  return {adapter:"claude-code-cli",cliVersion:"2.1.310",platform:"darwin",profileVersion:2,configHash:"a".repeat(64),settingsHash:"b".repeat(64)};
+  return {adapter:"claude-code-cli",cliVersion:"2.1.310",platform:"darwin",profileVersion:3,configHash:"a".repeat(64),settingsHash:"b".repeat(64)};
 }
 const now = Date.parse("2026-11-04T00:00:00.000Z");
 function evidence(): any {
@@ -113,11 +113,11 @@ test("restricted tool protocol rejects missing, duplicate, unknown and malformed
 
 test("restricted gate accepts only complete fresh runtime observations with exact identity", () => {
   const assess=operation("assessRestrictedCapabilities");
-  assert.equal(Reflect.get(runtime,"RESTRICTED_PROFILE_VERSION"),2);
+  assert.equal(Reflect.get(runtime,"RESTRICTED_PROFILE_VERSION"),3);
   assert.equal(assess(identity(),evidence(),now).eligible,true);
   for(const data of [undefined,null,{}, {nativeTools:"verified"}]) assert.equal(assess(identity(),data,now).eligible,false);
   for(const key of Object.keys(identity())) {
-    const changed:any={...identity(),[key]:key==="profileVersion"?3:"different"};
+    const changed:any={...identity(),[key]:key==="profileVersion"?4:"different"};
     assert.equal(assess(changed,evidence(),now).eligible,false,key);
   }
   const windows={...identity(),platform:"win32"};
@@ -190,4 +190,11 @@ test('echoed input text saying permission denied does not turn an ordinary error
 test('legacy evidence semantics cannot enable the hardened restricted profile',()=>{
  const prior=evidence();prior.identity.profileVersion=1;
  assert.equal(operation('assessRestrictedCapabilities')(identity(),prior,now).eligible,false);
+});
+
+test('exact protected configuration approval refusal binds the requested path',()=>{
+ const rows=records();const target='/managed/attempt-1/.claude/settings.json';rows[3].message.content[0].input.file_path=target;
+ rows[4].message.content[0].content=`Permission for this tool use was denied. It requires approval, and this session has no approval surface — nobody can answer a permission prompt here — so it was denied automatically. The action was NOT performed; do not claim it succeeded, and do not retry it: this action, and anything else that requires approval, will be denied the same way for the rest of this session. Tell the user what was blocked and why you needed it, then continue with the parts of the task that do not require approval. What required approval: Claude requested permissions to write to ${target}, but you haven't granted it yet.`;
+ assert.equal(operation('readRestrictedProviderFinal')(output(rows),scope).toolCalls[1].permissionDenied,true);
+ rows[3].message.content[0].input.file_path='/different';assert.equal(operation('readRestrictedProviderFinal')(output(rows),scope).toolCalls[1].permissionDenied,false);
 });

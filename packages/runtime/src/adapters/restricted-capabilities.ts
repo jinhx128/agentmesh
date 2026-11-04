@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { isAbsolute, resolve } from "node:path";
 import { z } from "zod";
 
-export const RESTRICTED_PROFILE_VERSION = 2;
+export const RESTRICTED_PROFILE_VERSION = 3;
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 const MAX_EVIDENCE_AGE_MS = 24 * 60 * 60 * 1000;
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
@@ -46,7 +46,7 @@ export function assessRestrictedCapabilities(identity: RestrictedIdentity, evide
 interface RestrictedProviderOutput {
   stdout: string; stderr: string; exitCode: number | null; timedOut?: boolean; cancelled?: boolean; overflow?: boolean;
 }
-interface RestrictedToolCall {
+export interface RestrictedToolCall {
   id: string; name: "Read" | "Edit"; path: string; isError: boolean; permissionDenied: boolean; inputHash: string; resultHash: string;
 }
 function record(value: unknown): value is Record<string, unknown> {
@@ -71,9 +71,10 @@ function explicitDenial(value: unknown, requestedPath: string): boolean {
   const text = typeof value === "string" ? value : record(value) && value.type === "text" ? value.text : null;
   // Match the observed CLI boundary refusal, not arbitrary echoed input such
   // as an old_string containing "permission denied" in a normal Edit error.
-  return typeof text === "string" && !text.includes("\n")
-    && (text.startsWith(`${requestedPath} is outside `) || text.startsWith(`${requestedPath} resolves through a symlink to `))
-    && text.endsWith("; --restricted confines the file tools to the working directory.");
+  if (typeof text !== "string" || text.includes("\n")) return false;
+  if ((text.startsWith(`${requestedPath} is outside `) || text.startsWith(`${requestedPath} resolves through a symlink to `))
+    && text.endsWith("; --restricted confines the file tools to the working directory.")) return true;
+  return text === `Permission for this tool use was denied. It requires approval, and this session has no approval surface — nobody can answer a permission prompt here — so it was denied automatically. The action was NOT performed; do not claim it succeeded, and do not retry it: this action, and anything else that requires approval, will be denied the same way for the rest of this session. Tell the user what was blocked and why you needed it, then continue with the parts of the task that do not require approval. What required approval: Claude requested permissions to write to ${requestedPath}, but you haven't granted it yet.`;
 }
 function plugins(value: unknown): string[] {
   if (!Array.isArray(value)) throw new Error("restricted plugins are missing or malformed");
