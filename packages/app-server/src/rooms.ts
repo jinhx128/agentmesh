@@ -19,7 +19,7 @@ import { projectRoomOverview } from "@agentmesh/runtime/src/rooms/projections.js
 import { RoomContextService, redactRoomContext } from "@agentmesh/runtime/src/rooms/context.js";
 import { RoomMaterialService, RoomMaterialProvisionSchema } from "@agentmesh/runtime/src/rooms/materials.js";
 import { RoomArtifactService } from "@agentmesh/runtime/src/rooms/artifacts.js";
-import { readRoomTurnEvidence } from "@agentmesh/runtime/src/rooms/evidence.js";
+import { readRoomTurnEvidence, readMessageDeliveryEvidence } from "@agentmesh/runtime/src/rooms/evidence.js";
 import { RoomCapabilityProbeManager } from "@agentmesh/runtime/src/invocations/room-probe-operations.js";
 import { RoomSupervisor, type RoomSupervisorOptions } from "@agentmesh/runtime/src/rooms/supervisor.js";
 import { RoomMemberRecovery, MemberSessionRecoveryInput } from "@agentmesh/runtime/src/rooms/member-session.js";
@@ -404,6 +404,9 @@ export class StudioRooms {
       requireMethod(method, "POST"); json(response, 200, new RoomContextService(store).preview(roomId, Preview.parse(await body(request)))); return;
     }
     requireMethod(method, "GET");
+    if (parts[3] === "messages" && parts[5] === "delivery" && parts.length === 6) {
+      requireMethod(method, "GET"); json(response, 200, readMessageDeliveryEvidence(store,roomId,Id.parse(parts[4]))); return;
+    }
     if (parts[3] === "messages" && parts.length === 5) {
       const state = store.read(roomId), message = state.messages.find(m => m.id === parts[4]);
       if (!message) throw new RoomHttpError(404, "message_missing", "消息不属于此群");

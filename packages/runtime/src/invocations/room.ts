@@ -43,6 +43,7 @@ export const RoomInvocationResultSchema = z.strictObject({
     requestActivityObserved:z.boolean(),finalObserved:z.boolean(),
   }),
   failure:z.enum(["process","provider","binding","commit"]).nullable(), parserDiagnostic:Diagnostic.nullable(),
+  failureCode:z.enum(["authentication","connection","timeout","provider","process","unknown"]).optional(),
 });
 export type RoomInvocationCompletion = { process: InvocationProcessResult; protocol: RoomProtocolResult | null; evidenceRef: string; repairTurnId?: string; repair?: RoomInvocationCompletion };
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -178,7 +179,9 @@ export class RoomInvocationRunner {
           parserDiagnostic=invocationDiagnostic(String(error));
         }
         const {stdout,stderr,cwd:unusedCwd,...facts}=output;
-        const evidence=RoomInvocationResultSchema.parse({schemaVersion:1,intentRef,...facts,observations:observeRoomProviderOutput(stdout,call.executionCwd),failure,parserDiagnostic});
+        // Persist a bounded category, never raw stderr or provider credentials.
+        const failureCode=commitUnknown?"unknown":output.timedOut?"timeout":failure&&/\b401\b|unauthorized|authentication failed|not logged in|invalid api key/i.test(stderr)?"authentication":failure&&/ECONNREFUSED|ENOTFOUND|connection refused|network unreachable/i.test(stderr)?"connection":failure==="provider"?"provider":failure?"process":undefined;
+        const evidence=RoomInvocationResultSchema.parse({schemaVersion:1,intentRef,...facts,observations:observeRoomProviderOutput(stdout,call.executionCwd),failure,parserDiagnostic,...(failureCode?{failureCode}:{})});
         const evidenceRef=this.service.store.putBlob(roomId,JSON.stringify(evidence));
         await this.finish(roomId,actor,evidenceRef,output,protocol,commitUnknown);
         if (sessions && sessionClaim) {
@@ -225,11 +228,11 @@ export class RoomInvocationRunner {
         await sessions.settle(sessionClaim, !spawnRequested || error instanceof InvocationNotStartedError ? "unspawned" : "blocked");
         sessionClaim=undefined;
       }
-      if(validated && !processCreated) await this.failBeforeSpawn(roomId,actor,ownedIntentRef,invocationDiagnostic(String(error)));
+      if(validated && !processCreated) await this.failBeforeSpawn(roomId,actor,ownedIntentRef,invocationDiagnostic(String(error)), !spawnRequested || error instanceof InvocationNotStartedError, String(error));
       throw error;
     }
   }
-  private async failBeforeSpawn(roomId:string,actor:RoomTurnActor,ownedIntentRef:string|null,diagnostic:ReturnType<typeof invocationDiagnostic>) {
+  private async failBeforeSpawn(roomId:string,actor:RoomTurnActor,ownedIntentRef:string|null,diagnostic:ReturnType<typeof invocationDiagnostic>,unspawned:boolean,errorText:string) {
     try { await this.service.store.transact(roomId,{attemptId:actor.attemptId,idempotencyKey:"sys.invocation.preflight",commandHash:hash({actor,diagnostic})},s=>{
       const turn=s.turns.find(t=>t.id===actor.turnId && t.attemptId===actor.attemptId && t.memberId===actor.memberId && t.epoch===actor.epoch);
       // The gap between intent commit and PID persistence belongs to its
@@ -238,12 +241,15 @@ export class RoomInvocationRunner {
         // No receipt either: the loser must not consume the owner's cleanup key.
         throw new PreflightNotOwned();
       }
-      turn.state=turn.state==="stopping" ? "cancelled" : "failed";
+      const code = /session|会话/i.test(errorText) ? "session" : /permit|resource.*busy|resource.*changed|许可/i.test(errorText) ? "resource" : /capabilit|探针|能力/i.test(errorText) ? "capability" : /auth|401|登录|认证/i.test(errorText) ? "authentication" : /config|agent.*(found|unknown)|unknown.*agent|配置/i.test(errorText) ? "configuration" : "preflight";
+      turn.preflightFailure={code,unspawned};
+      turn.state=!unspawned ? "interrupted" : turn.state==="stopping" ? "cancelled" : "failed";
+      if(!unspawned)turn.interruptionReason="启动结果未知，请核对进程与动作证据，不能直接重试";
       if(turn.taskId && turn.purpose==="execute") {
         const task=s.tasks.find(t=>t.id===turn.taskId)!;
-        if(task.state==="running") {task.state=turn.state==="cancelled" ? roomTaskReadyState(s,task) : "failed";task.revision++;task.nextStep="调用启动前准备失败，请检查成员能力和配置";}
+        if(task.state==="running") {task.state=turn.state==="cancelled" ? roomTaskReadyState(s,task) : turn.state==="interrupted" ? "interrupted" : "failed";task.revision++;task.nextStep=unspawned?"调用启动前准备失败，请检查成员能力和配置":"启动结果未知，请核对";}
       }
-      const events:RoomEventDraft[]=[{id:randomUUID(),type:"turn.changed",actorId:actor.memberId,entityId:turn.id,goalId:turn.goalId,message:"启动前准备失败，未创建进程；已预留额度保留"}];
+      const events:RoomEventDraft[]=[{id:randomUUID(),type:"turn.changed",actorId:actor.memberId,entityId:turn.id,goalId:turn.goalId,message:unspawned?"启动前准备失败，未创建进程；已预留额度保留":"启动结果未知，保留原尝试等待核对"}];
       this.service.settleAfterTurn(s,(type,entityId,message,goalId=turn.goalId)=>events.push({id:randomUUID(),type,entityId,message,goalId,actorId:actor.memberId}));
       return {events,receipt:{status:"accepted",entityId:turn.id,entityRevision:null,reason:JSON.stringify(diagnostic)}};
     }); } catch(error) { if(!(error instanceof PreflightNotOwned)) throw error; }

@@ -57,3 +57,8 @@ test("automatic follow only applies within the bottom threshold", () => {
   assert.equal(chatIsNearBottom({ scrollHeight: 1000, scrollTop: 560, clientHeight: 400 }), true);
   assert.equal(chatIsNearBottom({ scrollHeight: 200, scrollTop: 0, clientHeight: 400 }), true);
 });
+
+test('failed delivery exposes a direct evidence action in the public message timeline',()=>{
+  const html=render({history:{...history,messages:[{...messages[1],deliveryState:'failed'}]}});
+  assert.match(html,/投递失败/);assert.match(html,/投递证据与恢复/);assert.doesNotMatch(html,/自动重试/);
+});

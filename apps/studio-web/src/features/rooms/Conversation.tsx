@@ -67,6 +67,7 @@ export function Conversation({ data, history, error, onOlder, onContext, onMessa
             <div className="room-chat-bubble"><Text size="xs" c="dimmed" className="room-chat-mention">@{name(message.to)}</Text><Text size="sm" className="room-prewrap">{message.body}</Text></div>
             <Group gap={5} mt={4} className="room-chat-tags"><Badge size="xs" variant="light" color="gray">{message.goalId ? data.goals.find(goal => goal.id === message.goalId)?.title ?? "历史目标" : "日常讨论"}</Badge>{message.taskId && <Badge size="xs" variant="light" color="gray">{data.tasks.find(task => task.id === message.taskId)?.title ?? "关联任务"}</Badge>}{message.deliveryState === "failed" && <Text size="xs" c="red">投递失败</Text>}</Group>
             <details className="room-chat-message-details"><summary>消息详情</summary><Stack gap={4} pt={4}><Text size="xs" c="dimmed">{delivery[message.deliveryState] ?? "状态未知"} · 消息 {message.sequence}</Text><Group gap={5}>
+              {onMessage && <Button size="compact-xs" variant="subtle" onClick={() => onMessage(message.id)}>投递证据与恢复</Button>}
               {message.taskId && onTask && <Button size="compact-xs" variant="subtle" onClick={() => onTask(message.taskId!)}>查看关联任务</Button>}
               {message.inReplyTo && onMessage && <Button size="compact-xs" variant="subtle" onClick={() => onMessage(message.inReplyTo!)}>查看原问题</Button>}
               {message.turnId && onContext && <Button size="compact-xs" variant="subtle" onClick={() => onContext(message.turnId!)}>查看实际上下文</Button>}

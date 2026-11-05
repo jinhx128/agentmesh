@@ -107,6 +107,7 @@ export class RoomScheduler {
           task.state = "running"; task.revision++;
         }
         turn.state = "starting";
+        if(turn.retryOfTurnId)for(const message of state.messages.filter(m=>snapshot.triggerMessageIds.includes(m.id)&&m.deliveryState==="failed"))message.deliveryState="claimed";
         const freshSnapshot = this.service.freezeTurnContext(state, { memberId: turn.memberId, goalId: turn.goalId, taskId: turn.taskId, triggerMessageIds: snapshot.triggerMessageIds, reviewTargetId: snapshot.reviewTargetId ?? null });
         turn.contextSnapshotId = freshSnapshot.id;
         return { events: [{ id: randomUUID(), type: "turn.changed", actorId: turn.memberId, entityId: turn.id, goalId: turn.goalId, message: "已重新核对继续条件并冻结最新输入，等待启动" }], receipt: { status: "accepted", entityId: turn.id, entityRevision: null, reason: "" } };

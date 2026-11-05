@@ -493,3 +493,14 @@ test("member recovery is scoped to the selected room and never exposes native ID
   assert.notEqual(denied.status,200);assert.equal(sessions.status(c.state.room.id,member.id),'pending');
   await sessions.settle(claim,'unspawned');
 });
+
+test("message delivery API links receiving attempts without revealing other room data",async t=>{
+  const c=await setup(t),sent=await c.command({type:'message.send',to:c.state.members[0].id,body:'diagnose'});
+  const actor=(await new RoomScheduler(c.service).claimNext(c.state.room.id))!;
+  const {RoomInvocationRunner}=await import('../packages/runtime/src/invocations/room.js');
+  await assert.rejects(new RoomInvocationRunner(c.service,{configPath:c.configPath}).startTurn(c.state.room.id,actor,{timeoutMs:1000}));
+  const view=await c.request(c.root+`/messages/${sent.body.receipt.entityId}/delivery`);
+  assert.equal(view.status,200);assert.equal(view.body.canRetry,true);assert.equal(view.body.attempts[0].turnId,actor.turnId);
+  const retry=await c.command({type:'turn.retry',turnId:actor.turnId,expectedEpoch:actor.epoch});assert.equal(retry.status,200);
+  const unavailable=await c.request(c.root+'/messages/foreign/delivery');assert.notEqual(unavailable.status,200);
+});

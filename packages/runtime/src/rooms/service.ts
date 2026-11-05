@@ -11,6 +11,7 @@ import { projectRoomOverview } from "./projections.js";
 import { normalizeRoomMaterialLocator, queueRoomMaterialRequest, restoreRoomMaterialRequests, settleRoomMaterialRequests } from "./materials.js";
 import { applyRoomContextCommand, refreshRoomSourceImpacts } from "./context-sources.js";
 import { assertRoomContextCurrent, RoomContextService, type RoomContextOptions, type RoomContextInput } from "./context.js";
+import { unspawnedRetryIssue } from "./retry.js";
 import { reserveRoomCall } from "./budget.js";
 import { applyRoomArtifactCommand } from "./artifacts.js";
 import { InvocationResourcePermits } from "../invocations/resource-permits.js";
@@ -487,18 +488,28 @@ export class RoomService {
         userOnly(); const request = state.actionRequests.find((r) => r.id === command.requestId && r.goalId === goal?.id); if (!request || request.state !== "pending" || request.revision !== command.expectedRevision) throw new RoomCommandError("授权请求已变化", request?.id ?? command.requestId, request?.revision ?? null, "rejected", request && request.revision !== command.expectedRevision ? "stale_revision" : undefined);
         request.state = "rejected"; request.resolvedBy = "user"; request.resolution = command.reason; request.revision++; emit("action_request.changed", request.id, command.reason, request.goalId); return request.id;
       }
+      case "turn.retry":
       case "turn.reconcile": {
-        userOnly(); const turn = state.turns.find((t) => t.id === command.turnId && t.goalId === (goal?.id ?? null)); if (!turn || turn.state !== "interrupted" || turn.reconciliation) throw new RoomCommandError("回合不是待核对中断");
-        turn.reconciliation = { resolvedBy: "user", resolution: command.resolution, evidence: command.evidence, sequence: nextSequence() };
+        userOnly(); const turn = state.turns.find((t) => t.id === command.turnId && t.goalId === (goal?.id ?? null));
+        const retry=command.type==="turn.retry",resolution=retry?"continue":command.resolution;
+        if(!turn)throw new RoomCommandError("调用尝试不存在或不属于当前目标");
+        if(retry) {
+          if(turn.epoch!==command.expectedEpoch)throw new RoomCommandError("调用代际已变化，请刷新后核对");
+          const prior=state.turns.find(t=>t.retryOfTurnId===turn.id);if(prior)return prior.id;
+          const issue=unspawnedRetryIssue(state,turn);if(issue)throw new RoomCommandError(issue);
+        } else {
+          if(turn.state!=="interrupted"||turn.reconciliation)throw new RoomCommandError("回合不是待核对中断");
+          turn.reconciliation = { resolvedBy: "user", resolution, evidence: command.evidence, sequence: nextSequence() };
+        }
         if (turn.taskId) {
           const task = roomTask(state, turn.taskId);
-          if (task.state === "interrupted" && turn.purpose === "execute") {
-            task.state = command.resolution === "continue" ? roomTaskReadyState(state, task) : "waiting_user";
-            task.nextStep = command.resolution === "continue" ? "等待新回合" : "旧回合已放弃，等待重新安置";
+          if ((task.state === "interrupted" || retry&&task.state==="failed") && turn.purpose === "execute") {
+            task.state = resolution === "continue" ? roomTaskReadyState(state, task) : "waiting_user";
+            task.nextStep = resolution === "continue" ? "等待新回合" : "旧回合已放弃，等待重新安置";
             task.revision++;
           }
         }
-        if (command.resolution === "continue") {
+        if (resolution === "continue") {
           const goal = state.goals.find(g => g.id === turn.goalId);
           const snapshot = state.contextSnapshots.find(s => s.id === turn.contextSnapshotId)!;
           const task = turn.taskId ? roomTask(state, turn.taskId) : null;
@@ -512,11 +523,11 @@ export class RoomService {
           const budgetChargedAt = goal ? reserveRoomCall(state, goal.id, turn.memberId, turn.purpose === "summarize") : undefined;
           const nextTurnId = randomUUID(), nextAttemptId = randomUUID(), nextSnapshotId = randomUUID();
           this.freezeTurnContext(state, { memberId: turn.memberId, goalId: turn.goalId, taskId: turn.taskId, triggerMessageIds: snapshot.triggerMessageIds, reviewTargetId: snapshot.reviewTargetId ?? null }, nextSnapshotId);
-          state.turns.push({ id: nextTurnId, memberId: turn.memberId, goalId: turn.goalId, taskId: turn.taskId, purpose: turn.purpose, attemptId: nextAttemptId, epoch: 1, state: "queued", contextSnapshotId: nextSnapshotId, reconciliation: null, budgetChargedAt, repairOfAttemptId: turn.repairOfAttemptId });
+          state.turns.push({ id: nextTurnId, memberId: turn.memberId, goalId: turn.goalId, taskId: turn.taskId, purpose: turn.purpose, attemptId: nextAttemptId, epoch: 1, state: "queued", contextSnapshotId: nextSnapshotId, reconciliation: null, budgetChargedAt, repairOfAttemptId: turn.repairOfAttemptId, ...(retry?{retryOfTurnId:turn.id}:{}) });
           if (goal && turn.purpose === "summarize") goal.budget.closingTurnId = nextTurnId;
           emit("turn.changed", nextTurnId, "用户核对后创建新的待启动回合", turn.goalId);
         }
-        emit("turn.changed", turn.id, "中断已核对，保留原执行状态", turn.goalId); return turn.id;
+        emit("turn.changed", turn.id, retry?"用户请求重试未启动的调用，原失败证据保留":"中断已核对，保留原执行状态", turn.goalId); return retry?state.turns.find(t=>t.retryOfTurnId===turn.id)!.id:turn.id;
       }
       case "goal.propose_completion": {
         if (actor.kind !== "user" && actor.memberId !== state.room.coordinatorId) throw new RoomCommandError("仅主持可以提出完成");

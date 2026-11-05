@@ -78,6 +78,8 @@ const mode=fs.existsSync(${JSON.stringify(mode)})?fs.readFileSync(${JSON.stringi
 if(resume&&!fs.existsSync('memory'))process.exit(2);if(!resume)fs.writeFileSync('memory',sid);if(fs.readFileSync('memory','utf8')!==sid)process.exit(3);
 fs.appendFileSync(${JSON.stringify(path.join(f.root,"calls"))},JSON.stringify({resume,sid,cwd:process.cwd()})+'\\n');const actual=mode==='foreign'?'foreign':sid;
 console.log(JSON.stringify({type:'system',subtype:'init',session_id:actual,cwd:process.cwd(),tools:[],mcp_servers:[],plugins:[],model:'actual'}));
+if(mode==='auth'){console.error('401 Unauthorized');process.exit(1);}
+if(mode==='connection'){console.error('ECONNREFUSED');process.exit(1);}
 if(mode==='cancel'){setInterval(()=>{},1000);return;}
 console.log(JSON.stringify({type:'result',subtype:'success',session_id:actual,is_error:false,result:mode==='malformed'?'bad':JSON.stringify({schemaVersion:1,message:resume?'remembered':'first',actions:[],disposition:'done',nextStep:null,waitingOn:[]})}));});`,{mode:0o700});
   writeFileSync(configPath,`schema_version=1\n[agents.agent]\nadapter="claude-code-cli"\ncommand=${JSON.stringify(script)}\nargs=["-p"]\nmodel="actual"\n`);
@@ -228,4 +230,12 @@ test("an exited ready binding can be explicitly replaced after configuration cha
   assert.equal(view.state,'ready');assert.equal(view.canReplace,true);
   const input={expectedHash:view.hash!,requestId:crypto.randomUUID(),evidence:'provider configuration changed; choose replacement',sharePublicHistory:true};
   assert.equal((await manager.replace(f.roomId,f.memberId,input)).epoch,2);
+});
+
+for(const mode of ['auth','connection','cancel'])test(`delivery evidence reports ${mode} without offering an unspawned retry`,async t=>{
+  const f=await runnerFixture(t),{writeFileSync}=await import('node:fs');writeFileSync(f.mode,mode);
+  const actor=await f.next();await(await new f.Runner(f.service,f.options).startTurn(f.roomId,actor,{timeoutMs:mode==='cancel'?500:5000})).result;
+  const {readMessageDeliveryEvidence}=await import('../packages/runtime/src/rooms/evidence.js');
+  const state=f.store.read(f.roomId),messageId=state.contextSnapshots.find(s=>s.id===state.turns[0].contextSnapshotId)!.triggerMessageIds[0];
+  const view=readMessageDeliveryEvidence(f.store,f.roomId,messageId);assert.equal(view.code,mode==='auth'?'authentication':mode==='connection'?'connection':'timeout');assert.equal(view.canRetry,false);assert.equal(view.attempts[0].attemptId,actor.attemptId);
 });

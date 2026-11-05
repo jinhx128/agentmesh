@@ -5,6 +5,7 @@ import type { MemberRecoveryView } from "./recovery.js";
 export interface RoomWorkspace { id: string; path: string; label: string }
 export interface RoomRuntime { status: "online" | "external_owner" | "offline" | "disabled" | "error"; error: string | null }
 export interface RoomActivity { turnId: string; memberId: string; startedAt: string | null; endedAt: string | null; actualModel: string | null; configuredModel: string | null }
+export interface MessageDeliveryEvidence { messageId: string; code: string; reason: string; canRetry: boolean; nextAction: string; attempts: Array<{turnId:string;attemptId:string;epoch:number;state:string;code:string|null;unspawned:boolean;startedAt:string|null;endedAt:string|null}> }
 export interface RoomOverviewPayload {
   schemaVersion: 1; roomId: string; revision: number; cursor: number; overview: RoomOverview;
   softwareEnabled?: boolean;
@@ -69,6 +70,7 @@ export function createRoomApi(client: StudioApiClient, roomId: string, workspace
     preview: (input: RoomPreviewInput) => client.postJson<RoomContextPreview>(route("context-preview"), input),
     material: (id: string) => client.getJson<RoomMaterialView>(route(`materials/${encodeURIComponent(id)}`)),
     message: (id: string) => client.getJson<{ message: RoomState["messages"][number] }>(route(`messages/${encodeURIComponent(id)}`)),
+    messageDelivery: (id: string) => client.getJson<MessageDeliveryEvidence>(route(`messages/${encodeURIComponent(id)}/delivery`)),
     turnContext: (id: string) => client.getJson<RoomTurnContextView>(route(`turns/${encodeURIComponent(id)}/context`)),
     artifact: (artifactId: string, versionId: string) => client.getJson<RoomArtifactVersionView>(route(`artifacts/${encodeURIComponent(artifactId)}/versions/${encodeURIComponent(versionId)}`)),
     executions: () => client.getJson<{ executions: RoomExecution[] }>(route("executions")),

@@ -116,6 +116,8 @@ export const RoomTurnSchema = z.strictObject({
   completionProposal: z.strictObject({deliveryVersionIds:Ids,goalGeneration:Revision}).optional(),
   reconciliation: z.strictObject({ resolvedBy: Id, resolution: z.enum(["continue", "abandon"]), evidence: Text, sequence: Revision }).nullable().default(null),
   interruptionReason: Text.optional(), recoveryRef: Hash.optional(),
+  preflightFailure: z.strictObject({ code: z.enum(["configuration", "capability", "resource", "authentication", "session", "preflight"]), unspawned: z.boolean() }).optional(),
+  retryOfTurnId: Id.optional(),
 });
 export const RoomMessageSchema = z.strictObject({
   id: Id, sequence: Revision, goalId: NullableId, taskId: NullableId, authorId: Id, to: Id,
@@ -281,6 +283,7 @@ export const RoomUserCommandSchema = z.union([
   z.strictObject({ type: z.literal("view_cursor.update"), sequence: Revision }),
   z.strictObject({ type: z.literal("artifact.accept"), goalId: Id, deliveryId: Id, versionId: Id, expectedRevision: Revision }),
   z.strictObject({ type: z.literal("turn.reconcile"), turnId: Id, resolution: z.enum(["continue", "abandon"]), evidence: Text }),
+  z.strictObject({ type: z.literal("turn.retry"), turnId: Id, expectedEpoch: z.number().int().positive() }),
   z.strictObject({ type: z.literal("turn.interrupt"), turnId: Id, expectedEpoch: z.number().int().positive(), body: Text }),
   z.strictObject({ type: z.enum(["room.archive", "room.restore"]) }),
   z.strictObject({ type: z.literal("room.output.configure"), expectedOutputPath: Text, outputPath: Text }),
@@ -447,6 +450,11 @@ export const RoomStateSchema = RoomStateDataSchema.superRefine((s, ctx) => {
     const snapshot = snapshots.get(t.contextSnapshotId);
     if (!snapshot || snapshot.memberId !== t.memberId || snapshot.goalId !== t.goalId || snapshot.taskId !== t.taskId) issue(p, "turn context scope mismatch");
     if (attempts.has(t.attemptId)) issue(p, "duplicate attempt");
+    if(t.retryOfTurnId) {
+      const prior=s.turns.slice(0,i).find(v=>v.id===t.retryOfTurnId);
+      if(!prior||prior.memberId!==t.memberId||prior.goalId!==t.goalId||prior.taskId!==t.taskId||prior.purpose!==t.purpose||!prior.preflightFailure?.unspawned||prior.state!=="failed"||s.turns.filter(v=>v.retryOfTurnId===t.retryOfTurnId).length!==1)issue(p,"invalid unspawned retry origin");
+    }
+    if(t.preflightFailure?.unspawned&&(t.invocationStartedRef||t.invocationResultRef))issue(p,"unspawned preflight cannot have process evidence");
     attempts.add(t.attemptId);
     if ((t.goalId === null) !== (t.purpose === "direct_reply") || (t.goalId === null && t.taskId !== null)) issue(p, "direct reply must have no goal or task");
     if (activeTurn(t.state) || t.state === "queued") {

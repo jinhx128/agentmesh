@@ -311,7 +311,8 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
   - 依赖：P0.1；文件：runtime invocations/resource-permits、rooms/member-session/recovery、恢复API/UI；测试`runtime-recovery-center.test.ts`。
   - 动作/产出：展示进程/许可/session证据，确认未spawn或进程组退出才可释放，unknown核对；替代epoch留审计。
   - 验证：无PID、PID复用、leader退出后代存活、目录移动、错误用户确认、崩溃重试；已知活写者不可绕过。D；提交：`功能(runtime)：提供有证据的执行恢复`。
-- [ ] P0.3 投递失败关联与受控重试。
+- [x] ~~P0.3 投递失败关联与受控重试。~~
+  - 进度记录（2026-11-06）：完成。固定失败分类与真实接收attempt关联，未知不重试；用户重试已知未启动、单父唯一与3次上限、读写资格一致。最终79/79＋相关恢复30/30、真实auth/connection/timeout专项通过；两个独立只读审查LGTM，接受项全闭合。[日志](docs/reviews/workspace-client/P0.3.md)，随本记录提交，下一步P0.Z。
   - 依赖：P0.2；文件：runtime invocations/room、evidence API、rooms Conversation/MemberDetail；测试`message-failure-recovery.test.ts`。
   - 动作/产出：消息关联attempt、具体原因/恢复入口；未执行可重试，未知结果先核对。
   - 验证：连接失败、许可阻塞、能力不合格、超时、成功但回执丢失；不重复写入。D；提交：`功能(studio)：解释投递失败并关联恢复操作`。
@@ -449,5 +450,5 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - 本版覆盖所有最新决定；旧五轮审查只保留为历史证据，见[设计审查记录](docs/reviews/workspace-client/2026-11-05-design-review.md)。
 - 本轮独立review：workflow-20261105233047（1 Must/3 Should/3 Nit）、workflow-20261105233914（前轮闭合，新增2 Should/2 Nit）、workflow-20261106001040（前轮闭合，仅2 Nit）。均真实fresh/hermetic、exit 0；末轮两处表述逐字收敛后主控自审关闭，没有再做第四轮整文复审。
 - 文档验证：12节连续、12项需求、18项验收、26个唯一slice、7个阶段及Z门禁；链接、占位符、尾空格与git diff --check通过。核对了当前CLI命令族、coordinator权限、旧许可路径与构建/测试脚本；没有运行产品测试。实施已进入P0.1；设计审查不替代产品阶段验收。
-- **唯一当前下一步：P0.3—投递失败关联与受控重试。**P0.1/P0.2完成，P0阶段门禁尚未完成。
+- **唯一当前下一步：P0.Z—安装态可靠性阶段收尾。**P0.1–P0.3完成，阶段门禁仍待整体验证。
 - 设计阶段未改业务代码/用户数据。实施自2026-11-06开始，各slice收尾记录真实验证和提交；不自动删除用户旧数据。

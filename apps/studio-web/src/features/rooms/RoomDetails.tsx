@@ -8,6 +8,7 @@ import { SourceLinks, type RoomFocus, type RoomNavigate } from "./SourceLinks.js
 import { useRoomRead } from "./read.js";
 import { roomStatusLabel } from "./model.js";
 import { ExecutionPanel, roomTaskExecutionsUnsettled } from "./ExecutionPanel.js";
+import { DeliveryRecovery } from "./DeliveryRecovery.js";
 
 type Props = { data: RoomOverviewPayload; controller: RoomWorkspaceController; focus: RoomFocus; onOpen: RoomNavigate };
 export function RoomDetails({ onClose, onEditMember, ...props }: Props & { onClose: () => void; onEditMember: (id: string) => void }) {
@@ -51,7 +52,7 @@ function MessageDetail({ controller: c, data, messageId, onOpen }: Props & { mes
   if (error) return <Alert color="red">{error}</Alert>;
   if (!value) return <Loader size="sm" />;
   const m = value.message, name = (id: string) => id === "user" ? "你" : data.members.find(member => member.id === id)?.name ?? id;
-  return <Stack><Title order={4}>{name(m.authorId)} → {name(m.to)}</Title><Text size="xs">{data.goals.find(g => g.id === m.goalId)?.title ?? "日常讨论"} · 消息 {m.sequence}</Text><Text size="sm" className="room-prewrap">{m.body}</Text><Text size="xs">投递状态：{m.deliveryState}；不代表已阅读或理解。</Text><Group>{m.inReplyTo && <Button variant="subtle" size="xs" onClick={() => onOpen({ kind: "message", messageId: m.inReplyTo! })}>查看原问题</Button>}{m.turnId && <Button variant="light" size="xs" onClick={() => onOpen({ kind: "turn", id: m.turnId! })}>实际调用与上下文</Button>}{m.taskId && <Button variant="subtle" size="xs" onClick={() => onOpen({ kind: "task", id: m.taskId! })}>关联任务</Button>}</Group></Stack>;
+  return <Stack><Title order={4}>{name(m.authorId)} → {name(m.to)}</Title><Text size="xs">{data.goals.find(g => g.id === m.goalId)?.title ?? "日常讨论"} · 消息 {m.sequence}</Text><Text size="sm" className="room-prewrap">{m.body}</Text><Text size="xs">投递状态：{m.deliveryState}；不代表已阅读或理解。</Text>{m.to!=="user"&&<DeliveryRecovery messageId={m.id} memberId={m.to} goalId={m.goalId} revision={data.revision} controller={c} onOpen={onOpen}/>}<Group>{m.inReplyTo && <Button variant="subtle" size="xs" onClick={() => onOpen({ kind: "message", messageId: m.inReplyTo! })}>查看原问题</Button>}{m.turnId && <Button variant="light" size="xs" onClick={() => onOpen({ kind: "turn", id: m.turnId! })}>实际调用与上下文</Button>}{m.taskId && <Button variant="subtle" size="xs" onClick={() => onOpen({ kind: "task", id: m.taskId! })}>关联任务</Button>}</Group></Stack>;
 }
 function ContextDetail({ controller: c, data, versionId, focus, onOpen }: Props & { versionId: string }) {
   const { value, error } = useRoomRead(useCallback(() => c.api.context(), [c.api, data.revision]));
