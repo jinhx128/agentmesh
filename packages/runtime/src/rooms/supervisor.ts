@@ -110,12 +110,14 @@ export class RoomSupervisor {
       return 0;
     }
     await this.scheduler.maintain(roomId);
-    let state=this.service.store.read(roomId),started=0;
+    let state=this.service.store.read(roomId),started=0,attempted=false;
     // Continuations use the same atomic scheduling checks as fresh work.
     for (const queued of state.turns.filter(t=>t.state==="queued")) {
       if(this.closing)break;
+      if(attempted&&(await this.enabled()!==true||this.closing))break;
       const actor=await this.scheduler.promoteQueued(roomId,queued.id,queued.epoch);
       if(!actor)continue;
+      attempted=true;
       try {const handle=await this.runner.startTurn(roomId,actor,{timeoutMs:this.options.turnTimeoutMs??600_000});this.handles.set(actor.turnId,handle);started++;void handle.result.catch(error=>{this.lastError=String(error);}).finally(()=>this.handles.delete(actor.turnId));}
       catch(error){this.lastError=String(error);if(this.service.store.read(roomId).turns.some(t=>t.id===actor.turnId&&["starting","running","stopping"].includes(t.state)))throw error;}
     }
@@ -136,7 +138,12 @@ export class RoomSupervisor {
     // A bounded pump coalesces notifications; it never holds a transaction
     // during provider IO. The scheduler enforces per-member and goal capacity.
     for(let count=0;count<32&&!this.closing;count++) {
+      // Preparation yields to configuration edits. Reuse the entry observation
+      // only until the first dispatch, then recheck before every further claim.
+      // A busy observer ends this pump; it does not persist a disable control.
+      if(attempted&&(await this.enabled()!==true||this.closing))break;
       const actor=await this.scheduler.claimNext(roomId);if(!actor)break;
+      attempted=true;
       try {
         const handle=await this.runner.startTurn(roomId,actor,{timeoutMs:this.options.turnTimeoutMs??600_000});
         this.handles.set(actor.turnId,handle);started++;

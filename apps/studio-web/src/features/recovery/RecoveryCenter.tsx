@@ -1,3 +1,4 @@
+import { roomBrowserStorage } from "../rooms/storage.js";
 import { StudioApiError } from "../../api/client.js";
 import { Alert, Badge, Button, Checkbox, Group, Loader, Modal, Paper, Stack, Text, Textarea, Title } from "@mantine/core";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -20,7 +21,7 @@ export function RecoveryCenter({ client }: { client: StudioApiClient }) {
   useEffect(() => { void reload(); }, [reload]);
   useEffect(() => {
     try {
-      const saved = readRecoveryPending(window.localStorage, "permits");
+      const saved = readRecoveryPending(roomBrowserStorage, "permits");
       if (saved?.id) {
         const input = saved as PermitReleaseInput;
         setPending(input); setEvidence(input.evidence); setConfirmed(true);
@@ -32,8 +33,8 @@ export function RecoveryCenter({ client }: { client: StudioApiClient }) {
     if (!selected?.hash || busy || !confirmed || !evidence.trim()) return;
     const input = pending ?? { id: selected.id, expectedHash: selected.hash, requestId: crypto.randomUUID(), evidence: evidence.trim() };
     setBusy(true);
-    try { saveRecoveryPending(window.localStorage, "permits", input); setPending(input); await api.release(input); clearRecoveryPending(window.localStorage, "permits", input.requestId); setSelected(null); setPending(null); setEvidence(""); setConfirmed(false); await reload(); }
-    catch (e) { if (e instanceof StudioApiError && [400, 409, 422].includes(e.status ?? 0)) { clearRecoveryPending(window.localStorage, "permits", input.requestId); setPending(null); } setError(String(e)); } finally { setBusy(false); }
+    try { saveRecoveryPending(roomBrowserStorage, "permits", input); setPending(input); await api.release(input); clearRecoveryPending(roomBrowserStorage, "permits", input.requestId); setSelected(null); setPending(null); setEvidence(""); setConfirmed(false); await reload(); }
+    catch (e) { if (e instanceof StudioApiError && [400, 409, 422].includes(e.status ?? 0)) { clearRecoveryPending(roomBrowserStorage, "permits", input.requestId); setPending(null); } setError(String(e)); } finally { setBusy(false); }
   };
   return <Stack><Group justify="space-between"><Title order={3}>恢复中心</Title><Button variant="light" onClick={() => void reload()} disabled={busy}>刷新证据</Button></Group>
     <Text size="sm">查看本机执行占用。未知启动、活进程或无法核实的记录会继续保留，时间过期不会自动解除保护。</Text>

@@ -327,10 +327,10 @@ for(const code of ["io_busy","io_timeout","io_closed","io_failed"]) test(`tempor
   c.cleanup.push(async()=>{resolves.forEach(resolve=>resolve());await supervisor.close();});
   await supervisor.start(c.roomId);await supervisor.tick();
   const state=c.read();assert.equal(state.turns[0].state,"running");
-  failure=true;await supervisor.tick();
+  const readsBeforeFailure=reads;failure=true;await supervisor.tick();
   assert.equal(c.read().goals[0].state,"active");assert.equal(c.read().turns[0].state,"running");
   assert.equal(c.read().controlRequests.length,0);assert.equal(stops,0);
-  assert.equal(reads,2,"one config observation per pump; transient errors must not amplify worker creation");
+  assert.equal(reads-readsBeforeFailure,1,"a transient observation must end the pump without repeated worker creation");
 });
 
 test("closing a supervisor during a config read does not persist a config-disable control",async t=>{
@@ -342,4 +342,16 @@ test("closing a supervisor during a config read does not persist a config-disabl
   reject(Object.assign(new Error("discovery closed"),{code:"io_closed"}));
   await Promise.all([tick,close]);
   assert.equal(c.read().goals[0].state,"active");assert.equal(c.read().controlRequests.length,0);
+});
+
+test("disabling execution during the first dispatch prevents the second member from starting in that pump",async t=>{
+  const c=await setup(t,false);for(const member of c.members.slice(0,2))await c.send({type:'message.send',to:member.id,body:'one reply'});
+  let enabled=true;const starts:string[]=[],resolves:Array<()=>void>=[];
+  const supervisor=new runtime.RoomSupervisor(c.service,{pollIntervalMs:0,enabled:async()=>enabled,runner:{startTurn:async(_roomId,actor)=>{
+    starts.push(actor.turnId);enabled=false;await Promise.resolve();
+    return{result:new Promise<void>(resolve=>resolves.push(resolve)),stop:()=>{}};
+  }}});
+  c.cleanup.push(async()=>{resolves.forEach(resolve=>resolve());await supervisor.close();});
+  await supervisor.start(c.roomId);await supervisor.tick();assert.equal(starts.length,1);
+  assert.equal(c.read().turns.length,1);assert.equal(c.read().messages[1].deliveryState,'queued');
 });
