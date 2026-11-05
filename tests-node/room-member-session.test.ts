@@ -168,3 +168,64 @@ test("a late stop after durable successful finish preserves the same session for
   const calls=readFileSync(path.join(f.root,'calls'),'utf8').trim().split('\n').map(line=>JSON.parse(line));
   assert.deepEqual(calls.map(call=>call.resume),[false,true]);assert.equal(calls[0].sid,calls[1].sid);
 });
+
+test("blocked member replacement preserves old evidence and uses a new epoch/cwd with idempotent replay",async t=>{
+  const f=fixture(t),binding=await f.store.open('room','one','agent',false),claim=await f.store.claim(binding,'attempt',f.identity);
+  await f.store.settle(claim,'blocked');
+  assert.equal(typeof (f.store as any).inspectRecovery,'function');assert.equal(typeof (f.store as any).replaceBlocked,'function');
+  const view=(f.store as any).inspectRecovery('room','one');assert.equal(view.state,'blocked');assert.equal(JSON.stringify(view).includes(binding.sessionId),false);
+  const input={expectedHash:view.hash,requestId:crypto.randomUUID(),evidence:'confirmed process exit; approved public history'};
+  let validations=0;
+  const replacement=await (f.store as any).replaceBlocked('room','one',input,()=>{validations++;});
+  assert.equal(replacement.epoch,2);assert.equal(validations,1);
+  const next=await f.store.open('room','one','agent',true);assert.notEqual(next.sessionId,binding.sessionId);assert.notEqual(next.cwd,binding.cwd);
+  assert.deepEqual(await (f.store as any).replaceBlocked('room','one',input,()=>{throw Error('must replay');}),replacement);
+  await assert.rejects((f.store as any).replaceBlocked('room','one',{...input,evidence:'different'},()=>{}),/请求|request/);
+  await assert.rejects(f.store.settle(claim,'ready'),/变化/);
+  const retry=await f.store.claim(next,'next',f.identity);assert.equal(retry.mode,'fresh');await f.store.settle(retry,'ready');
+});
+test("replacement cannot override a live pending owner or failed process validation",async t=>{
+  const f=fixture(t),binding=await f.store.open('room','one','agent',false),claim=await f.store.claim(binding,'attempt',f.identity);
+  assert.equal(typeof (f.store as any).inspectRecovery,'function');
+  let view=(f.store as any).inspectRecovery('room','one');
+  await assert.rejects((f.store as any).replaceBlocked('room','one',{expectedHash:view.hash,requestId:crypto.randomUUID(),evidence:'user confirms'},()=>{}),/活动|占用/);
+  await f.store.settle(claim,'blocked');view=(f.store as any).inspectRecovery('room','one');
+  await assert.rejects((f.store as any).replaceBlocked('room','one',{expectedHash:view.hash,requestId:crypto.randomUUID(),evidence:'user confirms'},()=>{throw Error('process still alive');}),/still alive/);
+  assert.equal((f.store as any).inspectRecovery('room','one').epoch,1);
+});
+
+test("replacement service requires real exited attempt evidence and an explicit public-history choice",async t=>{
+  const f=await runnerFixture(t),{writeFileSync}=await import('node:fs');writeFileSync(f.mode,'malformed');
+  await(await new f.Runner(f.service,f.options).startTurn(f.roomId,await f.next(),{timeoutMs:5000})).result;
+  const recovery=await import('../packages/runtime/src/rooms/member-session.js');
+  const Factory=Reflect.get(recovery,'RoomMemberRecovery');assert.equal(typeof Factory,'function');
+  const manager=new Factory(f.service,{directory:f.directory}),view=manager.inspect(f.roomId,f.memberId);
+  assert.equal(view.canReplace,true);assert.equal(view.attemptId,f.store.read(f.roomId).turns[0].attemptId);
+  const input={expectedHash:view.hash,requestId:crypto.randomUUID(),evidence:'verified malformed result and stopped process',sharePublicHistory:true};
+  await assert.rejects(manager.replace(f.roomId,f.memberId,{...input,sharePublicHistory:false}),/历史|history/);
+  const replaced=await manager.replace(f.roomId,f.memberId,input);assert.equal(replaced.epoch,2);
+  writeFileSync(f.mode,'');
+  await(await new f.Runner(f.service,f.options).startTurn(f.roomId,await f.next(),{timeoutMs:5000})).result;
+  const calls=readFileSync(path.join(f.root,'calls'),'utf8').trim().split('\n').map(s=>JSON.parse(s));
+  assert.equal(calls.length,2);assert.notEqual(calls[0].sid,calls[1].sid);assert.equal(calls[1].resume,false);
+});
+
+test("replacement interrupted after journal publication keeps one new epoch on retry",async t=>{
+  const f=fixture(t),binding=await f.store.open('room','one','agent',false),claim=await f.store.claim(binding,'attempt',f.identity);
+  await f.store.settle(claim,'blocked');const view=(f.store as any).inspectRecovery('room','one'),input={expectedHash:view.hash,requestId:crypto.randomUUID(),evidence:'confirmed old process exit'};
+  const fs=(await import('node:fs')).default,{syncBuiltinESMExports}=await import('node:module'),rename=fs.renameSync;
+  fs.renameSync=((source:any,target:any)=>{if(String(target)===path.join(binding.directory,'binding.json'))throw Error('simulated pointer failure');return rename(source,target);}) as typeof fs.renameSync;syncBuiltinESMExports();
+  try{await assert.rejects((f.store as any).replaceBlocked('room','one',input,()=>{}),/simulated/);}finally{fs.renameSync=rename;syncBuiltinESMExports();}
+  const result=await(f.store as any).replaceBlocked('room','one',input,()=>{});assert.equal(result.epoch,2);
+  assert.equal((await f.store.open('room','one','agent',true)).epoch,2);
+});
+
+test("an exited ready binding can be explicitly replaced after configuration changes",async t=>{
+  const f=await runnerFixture(t);
+  await(await new f.Runner(f.service,f.options).startTurn(f.roomId,await f.next(),{timeoutMs:5000})).result;
+  const {RoomMemberRecovery}=await import('../packages/runtime/src/rooms/member-session.js');
+  const manager=new RoomMemberRecovery(f.service,{directory:f.directory}),view=manager.inspect(f.roomId,f.memberId);
+  assert.equal(view.state,'ready');assert.equal(view.canReplace,true);
+  const input={expectedHash:view.hash!,requestId:crypto.randomUUID(),evidence:'provider configuration changed; choose replacement',sharePublicHistory:true};
+  assert.equal((await manager.replace(f.roomId,f.memberId,input)).epoch,2);
+});

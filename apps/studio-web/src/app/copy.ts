@@ -6,6 +6,7 @@ const STUDIO_COPY = {
     actionExecutionDetails: "执行详情",
     actionResult: "阶段结果",
     about: "关于",
+    recoveryCenter: "恢复中心",
     actionRejected: "操作被拒绝",
     actionStage: "操作阶段",
     actionsUnavailable: "操作不可用",

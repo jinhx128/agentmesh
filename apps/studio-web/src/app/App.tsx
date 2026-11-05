@@ -15,6 +15,7 @@ import {
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import { useStudioCopy, type StudioCopyKey } from "./copy.js";
 import { RoomPage } from "../features/rooms/RoomPage.js";
+import { RecoveryCenter } from "../features/recovery/RecoveryCenter.js";
 import {
   requireStudioMutationSuccess,
   showStudioError,
@@ -1260,6 +1261,7 @@ export function App(): ReactElement {
 
             <Stack data-studio-section="settings-workspace" hidden={workspaceView !== "settings"} gap="md">
               <SettingsView
+                recovery={apiClient ? <RecoveryCenter client={apiClient} /> : undefined}
                 updateAvailable={updateAvailable}
                 resources={{
                   state: catalogState,

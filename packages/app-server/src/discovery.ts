@@ -5,6 +5,8 @@ import type { StudioCatalog, StudioCatalogOptions } from "./catalog.js";
 import type { StudioAgentListPayload } from "./agent-lifecycle.js";
 import type { StudioAdvancedSettingsPayload } from "./advanced-settings.js";
 import type { StudioIntegrationsReport, StudioIntegrationOptions } from "./integrations.js";
+import type { InvocationResourcePermits } from "@agentmesh/runtime/src/invocations/resource-permits.js";
+import type { RoomMemberRecovery } from "@agentmesh/runtime/src/rooms/member-session.js";
 
 export interface StudioDiscoveryInputs {
   runs: StudioReadOptions;
@@ -15,11 +17,15 @@ export interface StudioDiscoveryInputs {
   agents: StudioCatalogOptions;
   settings: StudioCatalogOptions;
   integrations: { cwd: string; entrypoint: string; integrations?: Omit<StudioIntegrationOptions, "registryFetch"> };
+  permitRecovery: Record<string, never>;
+  memberRecovery: { workspace: string; roomId: string; memberId: string };
 }
 interface StudioDiscoveryResults {
   runs: StudioRunIndex; calls: StudioCallIndex; rooms: string[]; roomsEnabled: boolean;
   catalog: StudioCatalog; agents: StudioAgentListPayload; settings: StudioAdvancedSettingsPayload;
   integrations: StudioIntegrationsReport;
+  permitRecovery: Awaited<ReturnType<InvocationResourcePermits["inspectRecovery"]>>;
+  memberRecovery: ReturnType<RoomMemberRecovery["inspect"]>;
 }
 export class StudioDiscoveryError extends Error {
   constructor(message: string, readonly code = "io_failed") { super(message); }

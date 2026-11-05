@@ -1,5 +1,6 @@
 import type { RoomEventPage, RoomMemberDetail, RoomOverview, RoomState, RoomUserCommand, RoomTurnContextView, RoomArtifactVersionView } from "@agentmesh/core";
 import type { StudioApiClient } from "./client.js";
+import type { MemberRecoveryView } from "./recovery.js";
 
 export interface RoomWorkspace { id: string; path: string; label: string }
 export interface RoomRuntime { status: "online" | "external_owner" | "offline" | "disabled" | "error"; error: string | null }
@@ -58,6 +59,8 @@ export function createRoomApi(client: StudioApiClient, roomId: string, workspace
     messageStatus: (sequences: number[]) => client.postJson<{ revision: number; messages: Array<Pick<RoomState["messages"][number], "id" | "sequence" | "deliveryState">> }>(route("message-status"), { sequences }),
     viewed: (sequence: number) => client.putJson(route("view-cursor"), { sequence, idempotencyKey: `view-${roomId}-${sequence}` }),
     member: (id: string) => client.getJson<RoomMemberDetail>(route(`members/${encodeURIComponent(id)}`)),
+    memberRecovery: (id: string) => client.getJson<MemberRecoveryView>(route(`members/${encodeURIComponent(id)}/recovery`)),
+    replaceMemberSession: (id: string, input: { expectedHash: string; requestId: string; evidence: string; sharePublicHistory: true }) => client.postJson<{ epoch: number; requestId: string }>(route(`members/${encodeURIComponent(id)}/recovery`), input),
     capability: (id: string) => client.getJson<RoomCapabilityStatus>(route(`members/${encodeURIComponent(id)}/capability`)),
     probe: (id: string, idempotencyKey: string) => client.postJson<RoomProbeOperation>(route(`members/${encodeURIComponent(id)}/capability`), { idempotencyKey }),
     cancelProbe: (id: string, operationId: string) => client.postJson(route(`members/${encodeURIComponent(id)}/capability/cancel`), { operationId }),

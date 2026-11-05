@@ -306,7 +306,8 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
   - 依赖：实施授权；文件：`packages/app-server/src/{server,rooms,discovery}.ts`、runtime config、desktop host；测试`studio-startup-io.test.ts`。
   - 动作/产出：配置读取有界异步/worker、懒加载、按workspace诊断；复现已消失则记录并以故障注入验证防线，禁止仅加超时。
   - 验证：阻塞open时health/bootstrap可响应、关闭不留无限worker；安装冷启动/重开/不可读workspace。D；提交：`修复(studio)：隔离配置读取并提供启动诊断`。
-- [ ] P0.2 许可与原生会话恢复中心。
+- [x] ~~P0.2 许可与原生会话恢复中心。~~
+  - 进度记录（2026-11-06）：完成。许可诊断/安全释放/私有审计，成员显式替代epoch/cwd，认证API、UI与持久pending；扩大122/122，末次许可/pending9/9，前端/Node/边界通过。AgentMesh三次超时后记录回退，两个独立只读子代理最终LGTM；所有接受项闭合。日志[见P0.2](docs/reviews/workspace-client/P0.2.md)，随本记录提交，下一步P0.3。
   - 依赖：P0.1；文件：runtime invocations/resource-permits、rooms/member-session/recovery、恢复API/UI；测试`runtime-recovery-center.test.ts`。
   - 动作/产出：展示进程/许可/session证据，确认未spawn或进程组退出才可释放，unknown核对；替代epoch留审计。
   - 验证：无PID、PID复用、leader退出后代存活、目录移动、错误用户确认、崩溃重试；已知活写者不可绕过。D；提交：`功能(runtime)：提供有证据的执行恢复`。
@@ -448,5 +449,5 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - 本版覆盖所有最新决定；旧五轮审查只保留为历史证据，见[设计审查记录](docs/reviews/workspace-client/2026-11-05-design-review.md)。
 - 本轮独立review：workflow-20261105233047（1 Must/3 Should/3 Nit）、workflow-20261105233914（前轮闭合，新增2 Should/2 Nit）、workflow-20261106001040（前轮闭合，仅2 Nit）。均真实fresh/hermetic、exit 0；末轮两处表述逐字收敛后主控自审关闭，没有再做第四轮整文复审。
 - 文档验证：12节连续、12项需求、18项验收、26个唯一slice、7个阶段及Z门禁；链接、占位符、尾空格与git diff --check通过。核对了当前CLI命令族、coordinator权限、旧许可路径与构建/测试脚本；没有运行产品测试。实施已进入P0.1；设计审查不替代产品阶段验收。
-- **唯一当前下一步：P0.2—执行许可与原生会话恢复中心。**P0.1完成并验证，依次推进，P0阶段尚未完成。
+- **唯一当前下一步：P0.3—投递失败关联与受控重试。**P0.1/P0.2完成，P0阶段门禁尚未完成。
 - 设计阶段未改业务代码/用户数据。实施自2026-11-06开始，各slice收尾记录真实验证和提交；不自动删除用户旧数据。

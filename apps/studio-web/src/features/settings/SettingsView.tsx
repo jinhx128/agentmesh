@@ -25,7 +25,7 @@ import {
   type AdvancedSettingsPanelProps,
 } from "./AdvancedSettingsPanel.js";
 
-export type SettingsTabId = "resources" | "advanced" | "about";
+export type SettingsTabId = "resources" | "advanced" | "recovery" | "about";
 
 type AboutTabId = "version-update" | "agent-tools";
 
@@ -39,6 +39,7 @@ export interface SettingsViewProps {
   advanced: AdvancedSettingsPanelProps;
   environment: AgentIntegrationsPanelProps;
   about: SettingsAboutPanelProps;
+  recovery?: ReactElement;
   initialTab?: SettingsTabId;
   /** Marks the About tab and its version sub-tab when an update is available. */
   updateAvailable?: boolean;
@@ -50,6 +51,7 @@ const SETTINGS_TABS: Array<{
 }> = [
   { id: "resources", labelKey: "resources" },
   { id: "advanced", labelKey: "advanced" },
+  { id: "recovery", labelKey: "recoveryCenter" },
   { id: "about", labelKey: "about" },
 ];
 
@@ -58,6 +60,7 @@ export function SettingsView({
   advanced,
   environment,
   about,
+  recovery,
   initialTab = "resources",
   updateAvailable = false,
 }: SettingsViewProps): ReactElement {
@@ -94,6 +97,7 @@ export function SettingsView({
       <Tabs.Panel value="advanced" pt="md" data-studio-section="settings-advanced-workspace">
         <AdvancedSettingsPanel {...advanced} />
       </Tabs.Panel>
+      <Tabs.Panel value="recovery" pt="md">{recovery ?? <Text>等待本地服务连接。</Text>}</Tabs.Panel>
       <Tabs.Panel value="about" pt="md" data-studio-section="settings-about-workspace">
         <Paper component="section" className="studio-panel" withBorder radius="md" p="lg">
           <Group justify="space-between" align="flex-start" gap="md">

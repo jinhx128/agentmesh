@@ -6,6 +6,7 @@ import { roomStatusLabel } from "./model.js";
 import { useRoomRead } from "./read.js";
 import { PreviewForm, SnapshotView } from "./ContextInspector.js";
 import type { RoomNavigate } from "./SourceLinks.js";
+import { MemberRecovery } from "./MemberRecovery.js";
 
 type Props = { data: RoomOverviewPayload; controller: RoomWorkspaceController; onOpen: RoomNavigate };
 export function MemberDetail({ data, controller: c, memberId, onOpen, onEdit }: Props & { memberId: string; onEdit: () => void }) {
@@ -13,6 +14,7 @@ export function MemberDetail({ data, controller: c, memberId, onOpen, onEdit }: 
   if (error) return <Alert color="red">{error}</Alert>;
   if (!value) return <Loader size="sm" />;
   return <Stack gap="sm"><Group justify="space-between"><Title order={4}>{value.member.name}</Title><Button variant="light" size="xs" onClick={onEdit}>编辑职责与能力</Button></Group><Text size="sm">{value.member.responsibility}</Text><Text size="xs">独立成员 {value.member.id} · 注册 Agent {value.member.agentId}</Text><Text size="xs">待进入回合的消息 {value.pendingMessageIds.length} 条。投递状态不代表成员已阅读或理解。</Text>
+    <MemberRecovery memberId={memberId} controller={c} />
     <Title order={5}>负责或复核的任务</Title>{value.tasks.map(t => <Button key={t.id} size="xs" variant="subtle" onClick={() => onOpen({ kind: "task", id: t.id })}>{t.title} · {roomStatusLabel(t.state)}</Button>)}
     <Title order={5}>调用历史</Title>{!value.turns.length && <Text size="sm" c="dimmed">尚无调用记录。</Text>}{[...value.turns].reverse().map(t => <Paper withBorder p="sm" key={t.id}><Group justify="space-between"><Text size="sm">{data.goals.find(g => g.id === t.goalId)?.title ?? "空闲答复"} · {roomStatusLabel(t.state)}</Text><Button size="compact-xs" variant="light" onClick={() => onOpen({ kind: "turn", id: t.id })}>调用证据与实际上下文</Button></Group><Text size="xs">{data.tasks.find(task => task.id === t.taskId)?.title ?? "无关联任务"} · {t.purpose}</Text></Paper>)}
     <PreviewForm key={data.room.currentGoalId ?? "chat"} data={data} controller={c} goalId={data.room.currentGoalId} memberId={memberId} onOpen={onOpen} />

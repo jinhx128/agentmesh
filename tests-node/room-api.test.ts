@@ -479,3 +479,17 @@ test("invalid workspace config does not prevent later rooms from starting recove
   while (!ids.every(id => c.store.read(id).goals[0].state === "paused") && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
   assert.deepEqual(ids.map(id => c.store.read(id).goals[0].state), ["paused", "paused"]);
 });
+
+test("member recovery is scoped to the selected room and never exposes native IDs",async t=>{
+  const c=await setup(t),member=c.state.members[0];
+  const {RoomMemberSessionStore}=await import('../packages/runtime/src/rooms/member-session.js');
+  const sessions=new RoomMemberSessionStore(c.workspace),binding=await sessions.open(c.state.room.id,member.id,member.agentId,false);
+  const claim=await sessions.claim(binding,'unknown-attempt','a'.repeat(64));
+  const response=await c.request(c.root+`/members/${member.id}/recovery`);
+  assert.equal(response.status,200);assert.equal(response.body.canReplace,false);assert.equal(response.body.state,'pending');
+  assert.equal(JSON.stringify(response.body).includes(binding.sessionId),false);
+  const foreign=await c.request(c.root+'/members/foreign/recovery');assert.notEqual(foreign.status,200);
+  const denied=await c.request(c.root+`/members/${member.id}/recovery`,{expectedHash:response.body.hash,requestId:randomUUID(),evidence:'force',sharePublicHistory:true});
+  assert.notEqual(denied.status,200);assert.equal(sessions.status(c.state.room.id,member.id),'pending');
+  await sessions.settle(claim,'unspawned');
+});

@@ -22,6 +22,7 @@ import { RoomArtifactService } from "@agentmesh/runtime/src/rooms/artifacts.js";
 import { readRoomTurnEvidence } from "@agentmesh/runtime/src/rooms/evidence.js";
 import { RoomCapabilityProbeManager } from "@agentmesh/runtime/src/invocations/room-probe-operations.js";
 import { RoomSupervisor, type RoomSupervisorOptions } from "@agentmesh/runtime/src/rooms/supervisor.js";
+import { RoomMemberRecovery, MemberSessionRecoveryInput } from "@agentmesh/runtime/src/rooms/member-session.js";
 import { roomDirectory } from "@agentmesh/runtime/src/rooms/transactions.js";
 import { currentWorkspaceRegistryEntry, listRegisteredWorkspaces, registerWorkspace, resolveRegisteredWorkspace } from "@agentmesh/runtime/src/workspaces/registry.js";
 import { readRoomHistory, roomInteger, RoomHttpError, streamRoomEvents } from "./room-events.js";
@@ -223,6 +224,14 @@ export class StudioRooms {
     }
     const roomId = parts[2], workspace = await this.locate(roomId, url), session = await this.session(workspace, roomId);
     const { service } = session, store = service.store, resource = parts.slice(3).join("/");
+    if (parts[3] === "members" && parts[5] === "recovery" && parts.length === 6) {
+      if (!this.options.memberCredentialsEnabled) throw new RoomHttpError(403, "authenticated_host_required", "会话恢复需要认证服务");
+      const memberId = Id.parse(parts[4]);
+      if (method === "GET") { json(response, 200, await this.discovery.read("memberRecovery", { workspace: store.workspace, roomId, memberId })); return; }
+      requireMethod(method, "POST");
+      const input = MemberSessionRecoveryInput.extend({ sharePublicHistory: z.literal(true) }).parse(await body(request));
+      json(response, 200, await new RoomMemberRecovery(service).replace(roomId, memberId, input)); return;
+    }
     if (parts[3] === "tasks" && parts[5] === "execution-config" && parts.length === 6) {
       requireMethod(method, "POST");
       if (!this.options.memberCredentialsEnabled) throw new RoomHttpError(403, "authenticated_host_required", "自动执行配置需要认证服务");

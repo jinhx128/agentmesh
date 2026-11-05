@@ -16,6 +16,15 @@ const Claim = z.strictObject({
 type Claim = z.infer<typeof Claim>;
 type Resource = z.infer<typeof Resource>;
 const Generations = z.strictObject({ schemaVersion: z.literal(1), epoch: z.uuid(), writes: z.array(z.strictObject({ id: z.uuid(), resources: z.array(Resource).min(1).max(32) })).max(4096) });
+export const PermitRecoveryInput = z.strictObject({ id: z.uuid(), expectedHash: z.string().regex(/^[a-f0-9]{64}$/), requestId: z.uuid(), evidence: z.string().trim().min(1).max(2000) });
+export class PermitRecoveryConflict extends Error {}
+export interface PermitRecoveryView {
+  id: string; hash: string | null; phase: string; status: "active" | "releasable" | "unknown" | "invalid";
+  owner: z.infer<typeof Owner> | null; process: z.infer<typeof Owner> | null;
+  resources: Array<Resource & { identityMatches: boolean }>;
+  canRelease: boolean; reason: string;
+}
+const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 function identity(directory: string): Resource {
   const stat = lstatSync(directory);
   if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("invocation resource directory changed");
@@ -60,6 +69,71 @@ export class InvocationResourcePermits {
     this.directory = options.directory ? realpathSync(options.directory) : roomDirectory(realpathSync(os.homedir()), [".local", "share", "agentmesh", "invocation-permits"], true);
     this.root = identity(this.directory);
     this.claims = identity(roomDirectory(this.directory, ["claims"], true));
+  }
+
+  /** Observation never retires a record. A user confirmation cannot substitute
+   * for trusted process evidence or turn an unknown spawn into an empty slot. */
+  async inspectRecovery(): Promise<{ claims: PermitRecoveryView[] }> {
+    return this.mutate(() => {
+      const names = readdirSync(this.claims.path).filter(name => name.endsWith(".json"));
+      if (names.length > 1024) throw new Error("许可登记过多，请先核对登记目录");
+      return { claims: names.map(name => {
+        const id = name.slice(0, -5);
+        try { if (!z.uuid().safeParse(id).success) throw new Error(); return this.recoveryView(this.read(id)); }
+        catch { return { id, hash: null, phase: "unknown", status: "invalid" as const, owner: null, process: null, resources: [], canRelease: false, reason: "记录无效，保留原文件并核对；不能自动释放" }; }
+      }) };
+    });
+  }
+
+  private recoveryView(claim: Claim): PermitRecoveryView {
+    let ownerLive = true, local = claim.owner.host === os.hostname();
+    if (local) ownerLive = roomProcessOwnerIsLive(claim.owner);
+    const groupGone = claim.process?.host === os.hostname() && process.platform !== "win32" && invocationProcessGroupGone(claim.process.pid);
+    const unspawned = local && !ownerLive && claim.phase === "reserved";
+    const exited = local && (!ownerLive || claim.phase === "releasing") && groupGone;
+    const canRelease = process.platform !== "win32" && Boolean(unspawned || exited);
+    const unknown = !local || claim.phase === "starting" && !claim.process || claim.process?.host !== os.hostname() && claim.process !== null;
+    return {
+      id: claim.id, hash: digest(claim), phase: claim.phase, owner: claim.owner, process: claim.process,
+      resources: claim.resources.map(resource => { let identityMatches = false; try { identityMatches = same(resource, identity(resource.path)) && realpathSync(resource.path) === resource.path; } catch {} return { ...resource, identityMatches }; }),
+      status: canRelease ? "releasable" : unknown ? "unknown" : "active", canRelease,
+      reason: unspawned ? "原持有者已退出，记录证明尚未进入启动阶段" : exited ? "原进程组已确认退出且持有者已退出或完成释放准备" : unknown ? "启动或进程身份未知，须核对原调用证据；不能强制释放" : "持有者或进程组仍可能活动，请先停止相关工作",
+    };
+  }
+
+  async recoverClaim(raw: z.input<typeof PermitRecoveryInput>): Promise<{ released: true; id: string; requestId: string }> {
+    const input = PermitRecoveryInput.parse(raw), requestHash = digest(input);
+    return this.mutate(() => {
+      const directory = roomDirectory(this.directory, ["recovery"], true), file = path.join(directory, `${input.requestId}.json`);
+      const Audit = z.strictObject({ schemaVersion: z.literal(1), requestHash: z.string(), claim: Claim, evidence: z.string(), reason: z.string(), at: z.string(), result: z.strictObject({ released: z.literal(true), id: z.uuid(), requestId: z.uuid() }) });
+      let prior: z.infer<typeof Audit> | undefined;
+      try { prior = Audit.parse(JSON.parse(readRoomFile(file).toString("utf8"))); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+      if (prior && prior.requestHash !== requestHash) throw new PermitRecoveryConflict("恢复请求身份已用于其他内容");
+      let claim: Claim;
+      try { claim = this.read(input.id); }
+      catch (error) {
+        // read() deliberately hides parse errors, so distinguish true absence
+        // with a no-follow read; an invalid replacement must never replay success.
+        try { readRoomFile(this.file(input.id)); }
+        catch (missing) {
+          if ((missing as NodeJS.ErrnoException).code === "ENOENT") {
+            if (prior) return prior.result;
+            throw new PermitRecoveryConflict("许可记录已不存在，请刷新证据；本请求未执行恢复");
+          }
+        }
+        throw error;
+      }
+      if (digest(claim) !== input.expectedHash) throw new PermitRecoveryConflict("许可记录已变化，请刷新后核对");
+      const view = this.recoveryView(claim);
+      if (!view.canRelease) throw new PermitRecoveryConflict(view.reason);
+      const result = { released: true as const, id: input.id, requestId: input.requestId };
+      // Journal before unlink; after a crash the same request rechecks the
+      // record and completes the removal, or returns the durable receipt.
+      if (!prior && !publishRoomFile(file, JSON.stringify({ schemaVersion: 1, requestHash, claim, evidence: input.evidence, reason: view.reason, at: new Date().toISOString(), result }))) throw new Error("恢复请求记录冲突");
+      this.remove(claim.id);
+      return prior?.result ?? result;
+    });
   }
 
   async acquire(resources: string[], options: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<InvocationResourcePermit> {
