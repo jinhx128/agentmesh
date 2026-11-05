@@ -32,7 +32,7 @@ skill is not a second orchestration engine.
 - 软件目标要求独立复核。认证服务完成受限能力验证后，可对用户指定的普通非 Git 目录使用 Read/Edit；用户另行登记固定主机检查并分别授予精确目录写入和检查权限。成员请求执行后生成完整文件报告，检查和采纳绑定稳定检查点，漂移使旧证据失效。主机检查可以执行目标代码，不是操作系统沙箱；任意模型 shell 与 Git 管理目录不在受限能力范围内。
 - 已关联 workflow/run 可由用户在任务详情授予精确单次 `workflow.dispatch` 权限后启动，按原 provider 原生权限在群工作区运行，可能写文件或执行命令。它不是受限 Read/Edit 执行；每次 provider 尝试均计预算，停止仅针对本服务拥有的调度。`current` 仍在原宿主 prompt/attach，后续调度需新授权；未知中断先核对，不自动重放。
 - 文件报告限完整 UTF-8 文本，含元数据的完整 JSON 上限 128 KiB；空目录、二进制、敏感内容或超限均拒绝发布。配置小而明确的交付目录，不能把检查成功当作报告必定可发布。
-- 当前开发能力不属于已发布v0.3.5资产；P1–P7已完成公开支持范围的源码门禁，正式发布与未测平台不由此推定。配置`rooms.enabled=false`须作用于群自身工作区（见群设置）；默认受管群不读取启动项目配置。优先级为用户→群工作区`.agentmesh/config.toml`→`agentmesh.toml`→显式配置或`AGENTMESH_CONFIG`，新文件需`schema_version=1`。确认界面停用且回合停止/核对后再备份回退，历史可读，旧版不得改写新格式。
+- 当前开发能力不属于已发布v0.3.5资产；P0可靠性已完成；P1–P7尚未完成，不能据此推定后续能力已开放，正式发布与未测平台不由此推定。配置`rooms.enabled=false`须作用于群自身工作区（见群设置）；默认受管群不读取启动项目配置。优先级为用户→群工作区`.agentmesh/config.toml`→`agentmesh.toml`→显式配置或`AGENTMESH_CONFIG`，新文件需`schema_version=1`。确认界面停用且回合停止/核对后再备份回退，历史可读，旧版不得改写新格式。
 
 Default flow:
 
