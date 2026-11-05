@@ -16,12 +16,12 @@ const OwnerSchema=z.strictObject({pid:z.number().int().positive(),host:z.string(
 type Owner=z.infer<typeof OwnerSchema>;
 type Handle={stop:()=>void;result:Promise<unknown>};
 export interface RoomSupervisorOptions {
-  runner?:{startTurn(roomId:string,actor:RoomTurnActor,options:{timeoutMs:number}):Promise<Handle>};
+  runner?:{memberAvailable?:(roomId:string,memberId:string)=>boolean;startTurn(roomId:string,actor:RoomTurnActor,options:{timeoutMs:number}):Promise<Handle>};
   materials?:Pick<RoomMaterialService,"process"|"recoverInterrupted">;
   recovery?:RoomRecoveryOptions;
   turnTimeoutMs?:number; pollIntervalMs?:number;
   enabled?:()=>boolean;
-  configPath?:string;
+  configPath?:string; persistentMemberSessions?:boolean;
 }
 
 /** One local owner per room. Ownership is acquired under the existing atomic
@@ -41,8 +41,13 @@ export class RoomSupervisor {
   private closing=false;
   lastError:string|null=null;
   constructor(readonly service:RoomService,private readonly options:RoomSupervisorOptions={}) {
-    this.scheduler=new RoomScheduler(service);
-    this.runner=options.runner??new RoomInvocationRunner(service,{configPath:options.configPath});
+    this.runner=options.runner??new RoomInvocationRunner(service,{configPath:options.configPath,persistentMemberSessions:options.persistentMemberSessions});
+    this.scheduler=new RoomScheduler(service,memberId=>{
+      try {
+        const available=!this.roomId || !this.runner.memberAvailable || this.runner.memberAvailable(this.roomId,memberId);
+        return available;
+      } catch { this.lastError="成员会话已阻塞或记录无法安全读取，请核对证据；当前不能自动继续";return false; }
+    });
     this.materials=options.materials??new RoomMaterialService(service.store);
     this.recovery=new RoomRecoveryService(service, options.recovery);
     if(options.pollIntervalMs!==undefined&&(!Number.isSafeInteger(options.pollIntervalMs)||options.pollIntervalMs<0))throw new Error("invalid room poll interval");

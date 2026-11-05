@@ -87,7 +87,7 @@ export function Composer({ data, mentionRequest, onMentionHandled, busy, send }:
   return <Stack className="room-composer room-chat-composer" gap="xs" aria-label="发送团队消息">
     {storageError && <Alert color="red">{storageError}</Alert>}
     {!member && <Alert color="orange">{routedMention ? "被 @ 的成员已停用或不存在，请重新选择回应成员。" : "当前没有可回应的主持，请 @ 一位启用成员。"}</Alert>}
-    <Group justify="space-between" gap="xs"><Group gap={6}><Button variant="subtle" size="compact-xs" disabled={archived} onClick={openMentions}>@成员</Button><Text size="xs">{routedMention ? `本条请 ${member?.name ?? routedMention.label.slice(1)} 回应` : `默认由${member?.name ?? "主持"}回应`}</Text>{routedMention && <Button size="compact-xs" variant="subtle" onClick={clearMention}>取消 @</Button>}</Group><Badge size="xs" variant="light" color="gray">{data.goals.find(g => g.id === data.room.currentGoalId)?.title ?? "闲聊"}</Badge></Group>
+    <Group justify="space-between" gap="xs"><Group gap={6}><Button variant="subtle" size="compact-xs" disabled={archived} onClick={openMentions}>@成员</Button><Text size="xs">{routedMention ? `本条请 ${member?.name ?? routedMention.label.slice(1)} 回应` : `默认由${member?.name ?? "主持"}回应`}</Text>{routedMention && <Button size="compact-xs" variant="subtle" onClick={clearMention}>取消 @</Button>}</Group><Badge size="xs" variant="light" color="gray">{data.goals.find(g => g.id === data.room.currentGoalId)?.title ?? "日常讨论"}</Badge></Group>
     <div className="room-mention-input">
       {query && !archived && <Paper ref={menu} withBorder shadow="md" p="xs" className="room-mention-menu" role="listbox" id={menuId} aria-label="可 @ 的成员">
         <Text size="xs" c="dimmed" px="xs" pb={4}>选择一位成员回应 · ↑↓ 选择，Enter 确认</Text>

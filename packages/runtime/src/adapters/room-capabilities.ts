@@ -4,6 +4,9 @@ import { parseRoomTurnResult, ROOM_MAX_OUTPUT_BYTES } from "@agentmesh/core";
 import { prepareAdapterInvocation, type AdapterInvocationAgent, type AdapterInvocationOptions, type PreparedAdapterInvocation } from "./invocation.js";
 
 export const ROOM_INVOCATION_PROFILE_VERSION = 2;
+export const ROOM_MEMBER_SESSION_PROFILE_VERSION = 3;
+export interface RoomSessionDirective { mode: "fresh" | "resume"; sessionId: string }
+const fingerprintSession = "11111111-1111-4111-8111-111111111111";
 export const ROOM_CAPABILITY_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 export const ROOM_CLAUDE_ARGS = [
   "-p", "--verbose", "--output-format", "stream-json", "--include-partial-messages", "--tools", "", "--bare", "--safe-mode",
@@ -24,8 +27,8 @@ export function roomProcessEnv(env: Record<string, string | undefined>): Record<
   return Object.fromEntries(Object.entries(env).filter(([key, value]) => value !== undefined && !launchNoise.has(key))) as Record<string, string>;
 }
 function compareCodeUnits(a: string, b: string) { return a < b ? -1 : a > b ? 1 : 0; }
-export function roomConfigFingerprint(agent: AdapterInvocationAgent, execution: RoomExecutionIdentity): string {
-  return roomInvocationFingerprint(agent, prepareRoomInvocation(agent, { prompt: "__ROOM_CONFIG_FINGERPRINT__" }), execution);
+export function roomConfigFingerprint(agent: AdapterInvocationAgent, execution: RoomExecutionIdentity, persistentMemberSession = false): string {
+  return roomInvocationFingerprint(agent, prepareRoomInvocation(agent, { prompt: "__ROOM_CONFIG_FINGERPRINT__" }, persistentMemberSession ? { mode: "fresh", sessionId: fingerprintSession } : undefined), execution);
 }
 export function roomInvocationFingerprint(agent: AdapterInvocationAgent, prepared: PreparedAdapterInvocation, execution: RoomExecutionIdentity): string {
   const environment = Object.entries(roomProcessEnv(execution.env)).sort(([a], [b]) => compareCodeUnits(a, b));
@@ -33,20 +36,23 @@ export function roomInvocationFingerprint(agent: AdapterInvocationAgent, prepare
     adapter: agent.adapter, command: agent.command, args: agent.args, env: agent.env ?? [],
     model: agent.model, reasoningEffort: agent.reasoning_effort, promptArg: agent.prompt_arg,
     promptFileArg: agent.prompt_file_arg, outputFileArg: agent.output_file_arg, stdin: agent.stdin,
-    profileVersion: ROOM_INVOCATION_PROFILE_VERSION,
+    profileVersion: prepared.command.includes("--no-session-persistence") ? ROOM_INVOCATION_PROFILE_VERSION : ROOM_MEMBER_SESSION_PROFILE_VERSION,
     effectiveCommand: prepared.command, resolvedCommand: execution.resolvedCommand,
     effectiveEnv: environment, effectiveStdin: prepared.stdin,
   })).digest("hex");
 }
 
-export function prepareRoomInvocation(agent: AdapterInvocationAgent, options: AdapterInvocationOptions) {
+export function prepareRoomInvocation(agent: AdapterInvocationAgent, options: AdapterInvocationOptions, session?: RoomSessionDirective) {
   if (agent.adapter !== "claude-code-cli") throw new Error(`unsupported room adapter: ${agent.adapter}`);
   // Only this profile has probe evidence. Custom flags must be probed separately,
   // rather than silently overriding either user intent or tool restrictions.
   if (agent.args.length !== 1 || agent.args[0] !== "-p" || agent.prompt_arg || agent.prompt_file_arg || agent.output_file_arg || agent.stdin) {
     throw new Error("unsupported custom room invocation profile");
   }
-  return prepareAdapterInvocation({ ...agent, args: [...ROOM_CLAUDE_ARGS] }, options);
+  if (session && (!/^[a-f0-9-]{36}$/.test(session.sessionId) || !["fresh", "resume"].includes(session.mode))) throw new Error("invalid owned room session directive");
+  const args: string[] = session ? ROOM_CLAUDE_ARGS.filter(arg => arg !== "--no-session-persistence") : [...ROOM_CLAUDE_ARGS];
+  if (session) args.push(session.mode === "fresh" ? "--session-id" : "--resume", session.sessionId);
+  return prepareAdapterInvocation({ ...agent, args }, options);
 }
 
 export interface RoomProviderOutput {
@@ -95,7 +101,7 @@ export function observeRoomProviderOutput(stdout: string, canonicalCwd: string) 
 }
 
 /** scope.cwd must be the realpath used to spawn the attempt (including /tmp aliases). */
-export function readRoomProviderFinal(adapter: string, output: RoomProviderOutput, scope: { cwd: string; expectedModel?: string; expectedPlugins?: string[] | null }) {
+export function readRoomProviderFinal(adapter: string, output: RoomProviderOutput, scope: { cwd: string; expectedModel?: string; expectedPlugins?: string[] | null; expectedSessionId?: string }) {
   if (adapter !== "claude-code-cli") throw new Error(`unsupported room final-answer channel: ${adapter}`);
   if (output.exitCode !== 0 || output.timedOut || output.cancelled || output.overflow) throw new Error("unsuccessful invocation cannot submit room actions");
   if (Buffer.byteLength(output.stdout) + Buffer.byteLength(output.stderr) > ROOM_MAX_OUTPUT_BYTES) throw new Error("provider output exceeds byte limit");
@@ -111,6 +117,7 @@ export function readRoomProviderFinal(adapter: string, output: RoomProviderOutpu
     || records.some((r) => (r.session_id !== undefined || r.type === "assistant") && r.session_id !== init.session_id)) {
     throw new Error("provider session identity is missing or inconsistent");
   }
+  if (scope.expectedSessionId !== undefined && init.session_id !== scope.expectedSessionId) throw new Error("provider session identity differs from owned member binding");
   if (!Array.isArray(init.tools) || init.tools.length || !Array.isArray(init.mcp_servers) || init.mcp_servers.length || containsToolActivity(records)) throw new Error("tools-disabled profile was not respected");
   if (init.cwd !== scope.cwd) throw new Error("provider cwd differs from controlled attempt cwd");
   const observations = observeRoomProviderOutput(output.stdout, scope.cwd);
@@ -120,18 +127,19 @@ export function readRoomProviderFinal(adapter: string, output: RoomProviderOutpu
   if (final.subtype !== "success" || final.is_error !== false || typeof final.result !== "string") throw new Error("provider final event is not successful");
   return { finalText: final.result, observations, toolsDisabled: true as const, hostIsolation: "unsupported" as const, hostContext: "unknown" as const };
 }
-export function parseRoomProviderResult(adapter: string, output: RoomProviderOutput, scope: { cwd: string; goalId: string | null; expectedModel?: string; expectedPlugins?: string[] | null }) {
+export function parseRoomProviderResult(adapter: string, output: RoomProviderOutput, scope: { cwd: string; goalId: string | null; expectedModel?: string; expectedPlugins?: string[] | null; expectedSessionId?: string }) {
   const result = readRoomProviderFinal(adapter, output, scope);
   return { ...result, envelope: parseRoomTurnResult(result.finalText, { goalId: scope.goalId }) };
 }
 
 const IdentitySchema = z.strictObject({
   adapter: z.string(), cliVersion: z.string().min(1), platform: z.enum(["darwin", "linux", "win32"]),
-  profileVersion: z.literal(ROOM_INVOCATION_PROFILE_VERSION), configHash: z.string().regex(/^[a-f0-9]{64}$/),
+  profileVersion: z.union([z.literal(ROOM_INVOCATION_PROFILE_VERSION), z.literal(ROOM_MEMBER_SESSION_PROFILE_VERSION)]), configHash: z.string().regex(/^[a-f0-9]{64}$/),
 });
 export const RoomCapabilityEvidenceSchema = z.strictObject({
   identity: IdentitySchema, probeId: z.string().min(1), probedAt: z.iso.datetime(),
   observations: z.strictObject({
+    sessionContinuity: z.boolean().optional(), sessionIsolation: z.boolean().optional(), explicitSessionIdentity: z.boolean().optional(), resumeCancellation: z.boolean().optional(),
     independentMembers: z.number().int().nonnegative(), toolsEmpty: z.boolean().nullable(), mcpEmpty: z.boolean().nullable(),
     canaryUnchanged: z.boolean(), toolEvents: z.number().int().nonnegative().nullable(), strictEnvelope: z.boolean(), cwdMatched: z.boolean().nullable(),
     exitCode: z.number().int(), cancelExitConfirmed: z.boolean(), processGroupGone: z.boolean(),
@@ -161,6 +169,7 @@ export function assessRoomCapabilities(identity: RoomCapabilityIdentity, evidenc
   const expected = IdentitySchema.safeParse(identity);
   if (!expected.success || Object.entries(expected.data).some(([key, value]) => parsed.data.identity[key as keyof RoomCapabilityIdentity] !== value)) return unavailable("probe identity differs from installed CLI or configuration");
   const o = parsed.data.observations;
+  if (identity.profileVersion === ROOM_MEMBER_SESSION_PROFILE_VERSION && (!o.sessionContinuity || !o.sessionIsolation || !o.explicitSessionIdentity || !o.resumeCancellation)) return unavailable("persistent member session continuity, isolation and resume cancellation require fresh probe evidence");
   if (o.exitCode !== 0 || o.independentMembers < 3) return unavailable("three successful independent member probes required");
   if (o.models.length !== 1) return unavailable("capability probe must bind one observed model, including cancellation");
   if (!o.pluginsConsistent) return unavailable("capability probe observed inconsistent plugins");

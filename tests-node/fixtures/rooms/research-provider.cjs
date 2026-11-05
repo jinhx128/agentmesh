@@ -6,7 +6,17 @@ if (process.argv.includes('--version')) { console.log('room-research-fixture-v1'
 let input = '';
 process.stdin.on('data', chunk => input += chunk);
 process.stdin.on('end', () => {
-  const session = path.basename(process.cwd());
+  const resume = process.argv.includes('--resume'), flag = resume ? '--resume' : '--session-id';
+  const flagIndex = process.argv.indexOf(flag), session = process.argv[flagIndex + 1];
+  if (flagIndex < 0 || !/^[a-f0-9-]{36}$/.test(session) || process.argv.includes('--no-session-persistence')) throw new Error('persistent session directive required');
+  const memoryFile = path.join(process.cwd(), 'fixture-session.json');
+  if (resume) {
+    if (!fs.existsSync(memoryFile) || JSON.parse(fs.readFileSync(memoryFile, 'utf8')).session !== session) throw new Error('owned native session missing');
+  } else {
+    if (fs.existsSync(memoryFile)) throw new Error('fresh invocation cannot replace existing session');
+    fs.writeFileSync(memoryFile, JSON.stringify({ session }), { mode: 0o600 });
+  }
+  fs.appendFileSync(path.join(__dirname, 'provider-calls.jsonl'), JSON.stringify({ session, resume, cwd: process.cwd() }) + '\n');
   console.log(JSON.stringify({type:'system',subtype:'init',session_id:session,tools:[],mcp_servers:[],model:'fixture-model',plugins:[],cwd:process.cwd()}));
   if (fs.existsSync(path.join(__dirname, 'hold-provider'))) { setInterval(() => {}, 1000); return; }
   try {

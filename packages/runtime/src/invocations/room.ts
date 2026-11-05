@@ -4,12 +4,13 @@ import path from "node:path";
 import { z } from "zod";
 import { roomControlBlocksWork } from "@agentmesh/core";
 import { prepareRegisteredRoomInvocation } from "../adapters.js";
-import { assessRoomCapabilities, RoomCapabilityEvidenceSchema, readRoomProviderFinal, observeRoomProviderOutput, type RoomCapabilityIdentity } from "../adapters/room-capabilities.js";
+import { prepareRoomInvocation, assessRoomCapabilities, RoomCapabilityEvidenceSchema, readRoomProviderFinal, observeRoomProviderOutput, type RoomCapabilityIdentity } from "../adapters/room-capabilities.js";
 import { RoomService } from "../rooms/service.js";
 import { readRoomFile, roomDirectory, roomProcessOwner } from "../rooms/transactions.js";
 import { RoomCommandError, roomTaskReadyState } from "../rooms/tasks.js";
 import { invocationDiagnostic, type InvocationProcessResult } from "./process.js";
-import { startResourceInvocation } from "./resource-invocation.js";
+import { RoomMemberSessionStore, type RoomMemberSessionClaim } from "../rooms/member-session.js";
+import { InvocationNotStartedError, startResourceInvocation } from "./resource-invocation.js";
 import { InvocationResourcePermits } from "./resource-permits.js";
 import { applyRoomTurnResult, assertRoomTurnActor, type RoomProtocolResult, type RoomTurnActor } from "./protocol.js";
 import type { RoomEventDraft } from "../rooms/store.js";
@@ -21,6 +22,7 @@ export const RoomInvocationIntentSchema = z.strictObject({
   schemaVersion:z.literal(1), attemptId:z.string(), turnId:z.string(), epoch:z.number().int(), memberId:z.string(), agentId:z.string(),
   configurationWorkspace:z.string(), executionCwd:z.string(), snapshotId:z.string(), inputHash:Hash, probeRef:Hash,
   identity:RoomCapabilityEvidenceSchema.shape.identity, probeId:z.string(), probedAt:z.iso.datetime(), model:z.string(), plugins:z.array(z.string()).nullable(),
+  memberSession: z.strictObject({ bindingRef: Hash, epoch: z.number().int().positive(), mode: z.enum(["fresh", "resume"]) }).optional(),
   createdAt:z.iso.datetime(), hostIsolation:z.literal("unsupported"), hostContext:z.literal("unknown"),
 });
 const Diagnostic = z.strictObject({bytes:z.number().int().nonnegative(),hash:Hash});
@@ -70,13 +72,20 @@ export function findRoomCapabilityEvidence(workspace: string, identity: RoomCapa
  * binds an already-claimed turn to one fresh, cancellable provider invocation. */
 export class RoomInvocationRunner {
   private active = new Map<string,AbortController>();
-  constructor(readonly service:RoomService,private readonly options:{configPath?:string; permits?:InvocationResourcePermits}={}) {}
+  constructor(readonly service:RoomService,private readonly options:{configPath?:string; permits?:InvocationResourcePermits; persistentMemberSessions?:boolean; memberSessionDirectory?:string}={}) {}
+  memberAvailable(roomId:string,memberId:string) {
+    if (!this.options.persistentMemberSessions) return true;
+    const status = new RoomMemberSessionStore(this.service.store.workspace,{directory:this.options.memberSessionDirectory}).status(roomId,memberId);
+    if (status === "blocked") throw new RoomCommandError("成员会话上次调用未安全完成，请核对证据；当前不能自动继续");
+    return status !== "pending";
+  }
   stopTurn(roomId:string,turnId:string) { this.active.get(roomId+":"+turnId)?.abort(); }
   async startTurn(roomId:string,actor:RoomTurnActor,options:{timeoutMs:number}): Promise<{stop:()=>void;result:Promise<RoomInvocationCompletion>}> {
     const key=roomId+":"+actor.turnId;
     if(this.active.has(key)) throw new RoomCommandError("该回合已经启动");
     const controller=new AbortController(); this.active.set(key,controller);
-    let validated=false,processCreated=false,ownedIntentRef:string|null=null;
+    let validated=false,processCreated=false,spawnRequested=false,ownedIntentRef:string|null=null;
+    let sessions: RoomMemberSessionStore | undefined, sessionClaim: RoomMemberSessionClaim | undefined;
     try {
       if(!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs<1) throw new RoomCommandError("调用超时必须为正整数");
       const state=this.service.store.read(roomId), {turn,snapshot}=assertRoomTurnActor(state,actor,false);
@@ -94,14 +103,22 @@ export class RoomInvocationRunner {
       if(preparation.replayed) throw new RoomCommandError("该 attempt 的调用准备已被预留，不能重复启动");
       validated=true;
       const member=state.members.find(m=>m.id===turn.memberId)!;
-      const cwd=roomDirectory(this.service.store.workspace,[".agentmesh","rooms",roomId,"attempts",turn.attemptId],true);
+      sessions = this.options.persistentMemberSessions ? new RoomMemberSessionStore(this.service.store.workspace, { directory: this.options.memberSessionDirectory }) : undefined;
+      const priorBinding = state.turns.some(t => t.memberId === member.id && t.invocationRef && RoomInvocationIntentSchema.parse(JSON.parse(this.service.store.readBlob(roomId,t.invocationRef).toString("utf8"))).memberSession);
+      const binding = sessions ? await sessions.open(roomId, member.id, member.agentId, priorBinding) : undefined;
+      const cwd=binding?.cwd ?? roomDirectory(this.service.store.workspace,[".agentmesh","rooms",roomId,"attempts",turn.attemptId],true);
       const input=this.service.store.readBlob(roomId,snapshot.bodyRef).toString("utf8");
-      const call=await prepareRegisteredRoomInvocation({workspace:this.service.store.workspace,executionCwd:cwd,agentId:member.agentId,prompt:input,configPath:this.options.configPath,signal:controller.signal,permitDirectory:this.options.permits?.directory});
+      const call=await prepareRegisteredRoomInvocation({workspace:this.service.store.workspace,executionCwd:cwd,agentId:member.agentId,prompt:input,configPath:this.options.configPath,signal:controller.signal,permitDirectory:this.options.permits?.directory,persistentMemberSession:!!sessions});
       const probe=findRoomCapabilityEvidence(call.workspace,call.identity), probeRef=this.service.store.putBlob(roomId,JSON.stringify(probe));
+      if (sessions && binding) {
+        sessionClaim = await sessions.claim(binding, actor.attemptId, hash(call.identity));
+        call.prepared = prepareRoomInvocation(call.agent, { prompt: input, workspace: cwd }, { mode: sessionClaim.mode, sessionId: sessionClaim.sessionId });
+      }
       const intent=RoomInvocationIntentSchema.parse({
         schemaVersion:1,attemptId:turn.attemptId,turnId:turn.id,epoch:turn.epoch,memberId:member.id,agentId:member.agentId,
         configurationWorkspace:call.workspace,executionCwd:call.executionCwd,snapshotId:snapshot.id,inputHash:snapshot.bodyRef,probeRef,
         identity:call.identity,probeId:probe.probeId,probedAt:probe.probedAt,model:probe.observations.models[0],plugins:probe.observations.plugins,
+        ...(sessionClaim ? { memberSession: { bindingRef: sessionClaim.key, epoch: sessionClaim.epoch, mode: sessionClaim.mode } } : {}),
         createdAt:new Date().toISOString(),hostIsolation:"unsupported",hostContext:"unknown",
       });
       const intentRef=this.service.store.putBlob(roomId,JSON.stringify(intent));
@@ -115,8 +132,10 @@ export class RoomInvocationRunner {
       ownedIntentRef=intentRef;
       let startWrite:Promise<unknown>=Promise.resolve();
       const goal=state.goals.find(g=>g.id===turn.goalId), timeoutMs=Math.min(options.timeoutMs,goal ? goal.budget.activeDurationMs-goal.budget.activeElapsedMs : options.timeoutMs);
+      spawnRequested = true;
       const processHandle=await startResourceInvocation({
         command:call.execution.resolvedCommand,args:call.prepared.command.slice(1),cwd:call.executionCwd,env:call.execution.env,stdin:call.prepared.stdin,timeoutMs,signal:controller.signal,waitTimeoutMs:0,permits:this.options.permits,
+        beforeSpawn: () => { if (sessions && sessionClaim) sessions.assertOwned(sessionClaim); },
         onEvent:event=>{
           if(event.type!=="started") return;
           const started=RoomInvocationStartedSchema.parse({schemaVersion:1,intentRef,startedAt:event.at,owner:roomProcessOwner(event.pid)});
@@ -142,7 +161,7 @@ export class RoomInvocationRunner {
         try {
           await startWrite;
           if(!output.spawned || !output.closeConfirmed || !output.processGroupGone || output.observerFailed || output.diagnostics.error) throw new Error("unconfirmed process lifecycle");
-          const final=readRoomProviderFinal(call.agent.adapter,output,{cwd:call.executionCwd,expectedModel:intent.model,expectedPlugins:intent.plugins});
+          const final=readRoomProviderFinal(call.agent.adapter,output,{cwd:call.executionCwd,expectedModel:intent.model,expectedPlugins:intent.plugins,expectedSessionId:sessionClaim?.sessionId});
           // Text-only providers have exited and cannot write business files.
           // Runtime artifact writes take their own short output-root permit;
           // releasing the attempt first avoids parent/output-root self-deadlock.
@@ -162,11 +181,22 @@ export class RoomInvocationRunner {
         const evidence=RoomInvocationResultSchema.parse({schemaVersion:1,intentRef,...facts,observations:observeRoomProviderOutput(stdout,call.executionCwd),failure,parserDiagnostic});
         const evidenceRef=this.service.store.putBlob(roomId,JSON.stringify(evidence));
         await this.finish(roomId,actor,evidenceRef,output,protocol,commitUnknown);
+        if (sessions && sessionClaim) {
+          const current = this.service.store.read(roomId).turns.find(t => t.id === actor.turnId);
+          // A stop arriving after durable success cannot invalidate a provider
+          // that already exited cleanly and committed under this exact epoch.
+          const committed = current?.state === "succeeded" && current.epoch === actor.epoch
+            && current.attemptId === actor.attemptId && !current.recoveryRef && !failure
+            && output.exitCode === 0 && output.closeConfirmed && output.processGroupGone
+            && !output.cancelled && !output.timedOut && !output.overflow && !output.observerFailed && !output.diagnostics.error;
+          await sessions.settle(sessionClaim, !output.spawned ? "unspawned" : committed ? "ready" : "blocked");
+          sessionClaim = undefined;
+        }
         // Protected finish precedes release; a repair is a new invocation and
         // must not inherit or wait on its parent's resource token.
         await processHandle.release();
         const completion:RoomInvocationCompletion={process:output,protocol,evidenceRef};
-        const repairActor=!controller.signal.aborted && protocol?.repairEligible ? await reserveRoomRepair(this.service,roomId,actor.turnId) : null;
+        const repairActor=!sessions && !controller.signal.aborted && protocol?.repairEligible ? await reserveRoomRepair(this.service,roomId,actor.turnId) : null;
         if(repairActor) {
           completion.repairTurnId=repairActor.turnId;
           let repair:Awaited<ReturnType<RoomInvocationRunner["startTurn"]>>;
@@ -184,10 +214,17 @@ export class RoomInvocationRunner {
           finally { controller.signal.removeEventListener("abort",stop); }
         }
         return completion;
-      })().finally(async()=>{ try { await processHandle.release(); } finally { this.active.delete(key); } });
+      })().finally(async()=>{
+        try { if (sessions && sessionClaim) { await sessions.settle(sessionClaim,"blocked"); sessionClaim=undefined; } }
+        finally { try { await processHandle.release(); } finally { this.active.delete(key); } }
+      });
       return {stop:()=>controller.abort(),result};
     } catch(error) {
       this.active.delete(key);
+      if (sessions && sessionClaim) {
+        await sessions.settle(sessionClaim, !spawnRequested || error instanceof InvocationNotStartedError ? "unspawned" : "blocked");
+        sessionClaim=undefined;
+      }
       if(validated && !processCreated) await this.failBeforeSpawn(roomId,actor,ownedIntentRef,invocationDiagnostic(String(error)));
       throw error;
     }

@@ -30,21 +30,21 @@ import {
 import type { AdapterSessionDirective, AdapterStructuredResult } from "./adapters/session.js";
 import { resolveProviderTool } from "./adapters/provider-tools.js";
 import { buildAgentProcessEnv } from "./process-env.js";
-import { prepareRoomInvocation, roomProcessEnv, roomConfigFingerprint, ROOM_INVOCATION_PROFILE_VERSION, type RoomCapabilityIdentity } from "./adapters/room-capabilities.js";
+import { prepareRoomInvocation, roomProcessEnv, roomConfigFingerprint, ROOM_INVOCATION_PROFILE_VERSION, ROOM_MEMBER_SESSION_PROFILE_VERSION, type RoomSessionDirective, type RoomCapabilityIdentity } from "./adapters/room-capabilities.js";
 
 /** Resolve registration/tools in the recorded project; execute in a separate,
  * runtime-owned attempt directory. Legacy calls retain their existing API. */
-export async function prepareRegisteredRoomInvocation(options: { workspace: string; executionCwd: string; agentId: string; prompt: string; configPath?: string; signal?: AbortSignal; permitDirectory?: string }) {
+export async function prepareRegisteredRoomInvocation(options: { workspace: string; executionCwd: string; agentId: string; prompt: string; configPath?: string; signal?: AbortSignal; permitDirectory?: string; session?: RoomSessionDirective; persistentMemberSession?: boolean }) {
   const workspace = realpathSync(options.workspace), executionCwd = realpathSync(options.executionCwd);
   const agent = resolveAgent(loadAgents(options.configPath, workspace), options.agentId);
   if (agent.disabled) throw new Error("room agent is disabled");
-  const prepared = prepareRoomInvocation(agent, { prompt: options.prompt, workspace: executionCwd });
+  const prepared = prepareRoomInvocation(agent, { prompt: options.prompt, workspace: executionCwd }, options.session);
   const tool = resolveProviderTool(agent, { workspace });
   if (!tool.path) throw new Error("room provider executable was not found");
   const execution = { resolvedCommand: realpathSync(tool.path), env: roomProcessEnv(buildAgentProcessEnv(prepared.env, { adapterId: agent.adapter })) };
   const version = (await executeLegacyInvocation({ command: [execution.resolvedCommand, "--version"], cwd: executionCwd, captureStdout: false, timeoutMs: 10_000, waitTimeoutMs: 0, permitDirectory: options.permitDirectory, stdio: { stdin: "pipe", stdout: "pipe", stderr: "pipe" } }, execution.env, options.signal)).process;
   if (version.exitCode !== 0 || !version.closeConfirmed || !version.processGroupGone || !version.stdout.trim()) throw new Error("room provider version could not be verified");
-  const identity: RoomCapabilityIdentity = { adapter: agent.adapter, cliVersion: version.stdout.trim(), platform: process.platform as RoomCapabilityIdentity["platform"], profileVersion: ROOM_INVOCATION_PROFILE_VERSION, configHash: roomConfigFingerprint(agent, execution) };
+  const identity: RoomCapabilityIdentity = { adapter: agent.adapter, cliVersion: version.stdout.trim(), platform: process.platform as RoomCapabilityIdentity["platform"], profileVersion: options.persistentMemberSession || options.session ? ROOM_MEMBER_SESSION_PROFILE_VERSION : ROOM_INVOCATION_PROFILE_VERSION, configHash: roomConfigFingerprint(agent, execution, options.persistentMemberSession || !!options.session) };
   return { workspace, executionCwd, agent, prepared, execution, identity };
 }
 

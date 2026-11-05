@@ -37,7 +37,7 @@ export function CapabilityPanel({ controller, memberId, storageKey, supported }:
     {unconfirmed && <Alert color="orange">旧验证的进程组退出尚未确认，暂不能再次启动。系统会继续检查已记录的进程；无法识别的进程需要人工核对。</Alert>}
     {status?.operation?.error && <Text size="xs" c="orange">上次验证：{status.operation.error}</Text>}
     {!supported && <Alert color="gray">此适配器尚无已验证的协作模式。请在设置中注册支持的 Claude Code Agent。</Alert>}
-    <Text size="xs" c="dimmed">验证最多调用 4 次模型，只使用合成内容，检查禁用工具、独立成员和取消能力。同一工作区内使用该 Agent 的成员共享验证结果。</Text>
+    <Text size="xs" c="dimmed">验证最多调用 5 次模型，只使用合成内容，检查会话续接、独立成员、禁用工具和取消能力。同一工作区内使用该 Agent 的成员共享验证结果。</Text>
     {error && <Alert color="red">{error}</Alert>}
     <Group><Button size="xs" variant="light" loading={busy} disabled={!supported || running || unconfirmed} onClick={() => void start()}>验证协作能力</Button>{running && <Button size="xs" variant="subtle" color="orange" disabled={busy} onClick={() => void controller.api.cancelProbe(memberId, status.operation!.id).then(() => setVersion(v => v + 1)).catch(failure => setError(String(failure)))}>取消验证</Button>}</Group>
   </Stack>;

@@ -11,10 +11,10 @@ type Props = { mode: string; data: RoomOverviewPayload; controller: RoomWorkspac
 const lines = (text: string) => text.split("\n").map(line => line.trim()).filter(Boolean);
 export function RoomActionDialog(props: Props) {
   const { mode, onClose } = props;
-  const title = mode === "cancel-goal" ? "取消当前目标" : mode === "goal" ? "创建协作目标" : mode === "budget" ? "扩充目标预算" : mode === "settings" ? "团队设置" : mode.startsWith("member:") ? "成员职责与管理" : mode === "add-member" ? "邀请成员" : mode.startsWith("reconcile:") ? "核对中断回合" : mode === "add-task" ? "新增任务" : "调整任务";
+  const title = mode === "delete-room" ? "删除团队（可恢复）" : mode === "restore-room" ? "恢复团队" : mode === "cancel-goal" ? "取消当前目标" : mode === "goal" ? "创建协作目标" : mode === "budget" ? "扩充目标预算" : mode === "settings" ? "团队设置" : mode.startsWith("member:") ? "成员职责与管理" : mode === "add-member" ? "邀请成员" : mode.startsWith("reconcile:") ? "核对中断回合" : mode === "add-task" ? "新增任务" : "调整任务";
   return <Modal opened onClose={onClose} title={title} size="lg"><Stack gap="md">
     {props.controller.error && <Alert color="red">{props.controller.error}</Alert>}
-    {mode === "cancel-goal" ? <CancelGoalForm {...props} /> : mode === "goal" ? <GoalForm {...props} /> : mode === "budget" ? <BudgetForm {...props} /> : mode === "settings" ? <SettingsForm {...props} /> : mode.startsWith("reconcile:") ? <ReconcileForm {...props} /> : mode.startsWith("member:") || mode === "add-member" ? <MemberForm {...props} /> : <TaskForm {...props} />}
+    {mode === "delete-room" || mode === "restore-room" ? <TeamLifecycleForm {...props} /> : mode === "cancel-goal" ? <CancelGoalForm {...props} /> : mode === "goal" ? <GoalForm {...props} /> : mode === "budget" ? <BudgetForm {...props} /> : mode === "settings" ? <SettingsForm {...props} /> : mode.startsWith("reconcile:") ? <ReconcileForm {...props} /> : mode.startsWith("member:") || mode === "add-member" ? <MemberForm {...props} /> : <TaskForm {...props} />}
   </Stack></Modal>;
 }
 function CancelGoalForm({ data, controller: c, onClose }: Props) {
@@ -80,9 +80,20 @@ function TaskForm({ mode, data, controller: c, onClose }: Props) {
 }
 function SettingsForm({ data, controller: c, onClose }: Props) {
   const [output, setOutput] = useState(data.room.outputPath), [expectedOutput] = useState(data.room.outputPath);
+  const [confirmLifecycle, setConfirmLifecycle] = useState(false);
   return <Stack gap="sm"><Text size="sm">工作区：{data.workspace.path}</Text><TextInput label="成果输出目录" value={output} onChange={e => setOutput(e.currentTarget.value)} /><Text size="xs" c="dimmed">目录须已存在。全部回合停止并核对后才可修改；旧成果仍保留原版本。</Text>
     <Button disabled={c.busy || !output.trim() || data.room.state === "archived"} onClick={() => void c.send({ type: "room.output.configure", expectedOutputPath: expectedOutput, outputPath: output }, null).then(ok => { if (ok) onClose(); })}>保存输出目录</Button>
-    <Text size="sm" fw={600}>团队与历史</Text><Text size="xs">归档会停止活动回合并取消未完成目标，成员和全部历史继续保留。恢复团队后可以创建新的目标。</Text><Button color="orange" variant="light" disabled={c.busy} onClick={() => void c.send({ type: data.room.state === "archived" ? "room.restore" : "room.archive" }, null).then(ok => { if (ok) onClose(); })}>{data.room.state === "archived" ? "恢复团队" : "归档团队"}</Button>
+    <Text size="sm" fw={600}>团队与历史</Text>{confirmLifecycle ? <TeamLifecycleForm data={data} controller={c} onClose={onClose} mode={data.room.state === "archived" ? "restore-room" : "delete-room"} /> : <Button color="orange" variant="light" disabled={c.busy} onClick={() => setConfirmLifecycle(true)}>{data.room.state === "archived" ? "恢复团队" : "删除团队（可恢复）"}</Button>}
+  </Stack>;
+}
+export function TeamLifecycleForm({ data, controller: c, mode, onClose }: Pick<Props, "data" | "controller" | "mode" | "onClose">) {
+  const restore = mode === "restore-room";
+  const pendingDelete = data.controlRequests.some(request => request.operation.type === "room.archive" && !["applied", "cancelled"].includes(request.state));
+  const commandType = restore ? "room.restore" : "room.archive";
+  const retry = c.pending?.command.type === commandType;
+  return <Stack gap="sm"><Text fw={600}>{data.room.title}</Text><Text>{restore ? "恢复团队到正常列表，保留原有历史和成果；已取消的目标不会自动重新执行。" : "停止活动回合、取消未完成目标，移出列表；历史和成果文件保留，可从已删除团队恢复。"}</Text>
+    {pendingDelete && <Alert color="orange">删除请求已提交，正在等待活动执行退出或人工核对；完成前仍显示在正常列表。</Alert>}
+    <Group justify="flex-end"><Button variant="default" onClick={onClose}>取消</Button><Button color={restore ? "blue" : "red"} loading={c.busy} disabled={c.busy || !retry && (restore ? data.room.state !== "archived" : data.room.state === "archived" || pendingDelete)} onClick={() => void (retry ? c.retry() : c.send({ type: commandType }, null)).then(ok => { if (ok) onClose(); })}>{retry ? "重试确认原操作" : restore ? "确认恢复团队" : "确认删除团队（可恢复）"}</Button></Group>
   </Stack>;
 }
 function ReconcileForm({ mode, data, controller: c, onClose }: Props) {

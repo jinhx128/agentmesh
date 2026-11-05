@@ -61,7 +61,7 @@ export class StudioRooms {
   private timer: ReturnType<typeof setInterval> | null = null;
   private refreshing: Promise<void> | null = null;
   private closed = false;
-  private probes = new RoomCapabilityProbeManager();
+  private probes = new RoomCapabilityProbeManager(undefined, { persistentMemberSessions: true });
   private credentials = new RoomMemberCredentials();
   private restrictedProbes = new RestrictedProbeManager();
   constructor(readonly cwd: string, readonly options: StudioRoomOptions = {}, private readonly discovery = new StudioDiscovery()) {}
@@ -93,7 +93,7 @@ export class StudioRooms {
     let pending = this.sessions.get(key);
     if (!pending) {
       pending = (async () => {
-        const service = new RoomService(new RoomStore(workspace.path), {}, { softwareEnabled: this.options.memberCredentialsEnabled, minimumMembers: 2 }), supervisor = new RoomSupervisor(service, { ...this.options.supervisor, configPath: this.options.configPath, enabled: () => this.enabled(workspace.path) });
+        const service = new RoomService(new RoomStore(workspace.path), { publicRoomHistory: true }, { softwareEnabled: this.options.memberCredentialsEnabled, minimumMembers: 2 }), supervisor = new RoomSupervisor(service, { ...this.options.supervisor, persistentMemberSessions: true, configPath: this.options.configPath, enabled: () => this.enabled(workspace.path) });
         const executions = new RoomExecutionService(service), software = new RoomSoftwareService(service);
         const session: Session = { service, supervisor, executions, workflows: new RoomWorkflowService(service), software, executionPump: new RoomExecutionPump(service, executions, software, this.options.configPath), owned: false, error: null };
         if (this.options.autoStart !== false && !this.closed) {

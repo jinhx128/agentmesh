@@ -28,7 +28,7 @@ export class RoomCapabilityProbeManager {
   private jobs = new Map<string, { controller: AbortController; completion: Promise<void>; flush?: () => void }>();
   private admissions = new Set<Promise<ProbeOperation>>();
   private closed = false;
-  constructor(private readonly dependencies: { run: typeof runRoomCapabilityProbe; replace?: typeof replaceRoomFile } = { run: runRoomCapabilityProbe }) {}
+  constructor(private readonly dependencies: { run: typeof runRoomCapabilityProbe; replace?: typeof replaceRoomFile } = { run: runRoomCapabilityProbe }, private readonly options: { persistentMemberSessions?: boolean } = {}) {}
   private directory(workspace: string, agentId: string) { return roomDirectory(workspace, [".agentmesh", "room-capability-operations", digest(agentId)], true); }
   private read(directory: string): ProbeOperation[] {
     return readdirSync(directory).filter(name => /^[a-f0-9]{64}\.json$/.test(name)).map(name => {
@@ -49,7 +49,7 @@ export class RoomCapabilityProbeManager {
     const operation = this.latest(workspace, agentId);
     if (operation?.status === "running" || operation?.status === "stop_unconfirmed") return { operation, report: { eligible: false, reason: operation.error ?? "能力验证正在进行" }, probedAt: null, actualModel: null };
     try {
-      const { identity } = await prepareRegisteredRoomInvocation({ workspace, executionCwd: workspace, agentId, prompt: "validate profile", configPath });
+      const { identity } = await prepareRegisteredRoomInvocation({ workspace, executionCwd: workspace, agentId, prompt: "validate profile", configPath, persistentMemberSession: this.options.persistentMemberSessions });
       const evidence = findRoomCapabilityEvidence(workspace, identity);
       return { operation, report: assessRoomCapabilities(identity, evidence), probedAt: evidence.probedAt, actualModel: evidence.observations.models[0] ?? null };
     } catch (error) {
@@ -83,7 +83,7 @@ export class RoomCapabilityProbeManager {
     const completion = Promise.resolve().then(async () => {
       try {
         if (controller.signal.aborted) { operation.status = "cancelled"; return; }
-        const result = await this.dependencies.run({ ...input, signal: controller.signal, onProgress: phase => { operation.phase = phase; persist(); }, onInvocation: call => {
+        const result = await this.dependencies.run({ ...input, persistentMemberSessions: this.options.persistentMemberSessions, signal: controller.signal, onProgress: phase => { operation.phase = phase; persist(); }, onInvocation: call => {
           const index = operation.invocations.findIndex(prior => prior.memberId === call.memberId);
           if (index < 0) operation.invocations.push(call); else operation.invocations[index] = call;
           persist();

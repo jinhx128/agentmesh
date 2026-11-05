@@ -15,9 +15,9 @@ class NoRoomWork extends Error {}
 const occupied = (t: RoomState["turns"][number]) => activeRoomTurn(t.state) || t.state === "queued" || (t.state === "interrupted" && !t.reconciliation);
 const canExecute = (s: RoomState, id: string) => roomTaskIsRunnable({ ...s, tasks: s.tasks.map(t => t.id === id && t.state === "needs_revision" ? { ...t, state: "ready" } : t) }, id);
 
-function selectRoomWork(s: RoomState): Selection | null {
+function selectRoomWork(s: RoomState, memberAvailable: (memberId: string) => boolean): Selection | null {
   if (s.room.state !== "open") return null;
-  const available = (memberId: string, goalId: string | null, taskId: string | null) => s.members.some(m => m.id === memberId && m.enabled)
+  const available = (memberId: string, goalId: string | null, taskId: string | null) => memberAvailable(memberId) && s.members.some(m => m.id === memberId && m.enabled)
     && !s.turns.some(t => t.memberId === memberId && occupied(t))
     && !s.executions.some(e => (e.memberId === memberId || e.taskId === taskId) && roomExecutionIsUnresolved(e))
     && !s.controlRequests.some(r => roomControlBlocksWork(s, r, { memberId, goalId, taskId }))
@@ -78,13 +78,13 @@ function selectRoomWork(s: RoomState): Selection | null {
 /** Pure selection and atomic reservation; provider processes belong to the
  * single room supervisor. Independent claims cannot double-charge an item. */
 export class RoomScheduler {
-  constructor(readonly service: RoomService) {}
+  constructor(readonly service: RoomService, private readonly memberAvailable: (memberId: string) => boolean = () => true) {}
   /** Recheck a user-authorized continuation at the actual dispatch boundary. */
   async promoteQueued(roomId: string, turnId: string, epoch: number): Promise<RoomTurnActor | null> {
     try {
       const result = await this.service.store.transact(roomId, { idempotencyKey: `sys.recovery.promote:${turnId}:${epoch}`, commandHash: "2".repeat(64) }, state => {
         const turn = state.turns.find(t => t.id === turnId && t.epoch === epoch && t.state === "queued");
-        if (!turn) throw new NoRoomWork();
+        if (!turn || !this.memberAvailable(turn.memberId)) throw new NoRoomWork();
         const snapshot = state.contextSnapshots.find(s => s.id === turn.contextSnapshotId)!;
         const task = state.tasks.find(t => t.id === turn.taskId), goal = state.goals.find(g => g.id === turn.goalId);
         const target = snapshot.reviewTargetId ? state.artifactVersions.find(v => v.id === snapshot.reviewTargetId) : null;
@@ -125,11 +125,11 @@ export class RoomScheduler {
   }
   async claimNext(roomId: string): Promise<RoomTurnActor | null> {
     await this.maintain(roomId);
-    if (!selectRoomWork(this.service.store.read(roomId))) return null;
+    if (!selectRoomWork(this.service.store.read(roomId), this.memberAvailable)) return null;
     const attemptId = randomUUID();
     try {
       const result = await this.service.store.transact(roomId, { idempotencyKey: "sys.schedule.claim", attemptId, commandHash: "0".repeat(64) }, state => {
-        const work = selectRoomWork(state); if (!work) throw new NoRoomWork();
+        const work = selectRoomWork(state, this.memberAvailable); if (!work) throw new NoRoomWork();
         const budgetChargedAt = work.goalId ? reserveRoomCall(state, work.goalId, work.memberId, work.closing === true) : undefined;
         const id = randomUUID(), snapshotId = randomUUID(), task = state.tasks.find(t => t.id === work.taskId);
         if (work.purpose === "execute") { task!.state = "running"; task!.revision++; }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
+import os, { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
@@ -12,16 +12,17 @@ import { RoomStore } from "../packages/runtime/src/rooms/store.js";
 
 async function fixture(t: any) {
   const workspace = realpathSync(mkdtempSync(path.join(tmpdir(), "room-general-"))), configPath = path.join(workspace, "config.toml");
+  t.mock.method(os,"homedir",()=>workspace);
   const script = path.join(workspace, "provider.cjs");
   writeFileSync(script, `#!${process.execPath}\n` + readFileSync("tests-node/fixtures/rooms/research-provider.cjs", "utf8"), { mode: 0o700 });
   writeFileSync(configPath, `schema_version = 1\n[agents.fixture]\nadapter = "claude-code-cli"\ncommand = ${JSON.stringify(script)}\nargs = ["-p"]\nmodel = "fixture-model"\n`);
-  const prepared = await prepareRegisteredRoomInvocation({ workspace, executionCwd: workspace, agentId: "fixture", prompt: "fixture identity", configPath });
+  const prepared = await prepareRegisteredRoomInvocation({ workspace, executionCwd: workspace, agentId: "fixture", prompt: "fixture identity", configPath, persistentMemberSession: true });
   const probeDir = path.join(workspace, ".agentmesh/room-capability-probes/probe-fixture"); mkdirSync(probeDir, { recursive: true });
   // Synthetic capability evidence is ONLY for this deterministic subprocess double.
-  writeFileSync(path.join(probeDir, "capability.json"), JSON.stringify({ identity: prepared.identity, probeId: "probe-fixture", probedAt: new Date().toISOString(), observations: { independentMembers: 3, toolsEmpty: true, mcpEmpty: true, canaryUnchanged: true, toolEvents: 0, strictEnvelope: true, cwdMatched: true, exitCode: 0, cancelExitConfirmed: true, cancelPhase: "request_active", cancelTrigger: "assistant", cancelFinalObserved: false, cancelSignal: "SIGTERM", cancelEscalated: false, processGroupGone: true, finalChannel: "claude-result", textStreaming: false, models: ["fixture-model"], plugins: [], pluginsConsistent: true, hookEvents: 0 } }));
+  writeFileSync(path.join(probeDir, "capability.json"), JSON.stringify({ identity: prepared.identity, probeId: "probe-fixture", probedAt: new Date().toISOString(), observations: { sessionContinuity:true,sessionIsolation:true,explicitSessionIdentity:true,resumeCancellation:true, independentMembers: 3, toolsEmpty: true, mcpEmpty: true, canaryUnchanged: true, toolEvents: 0, strictEnvelope: true, cwdMatched: true, exitCode: 0, cancelExitConfirmed: true, cancelPhase: "request_active", cancelTrigger: "assistant", cancelFinalObserved: false, cancelSignal: "SIGTERM", cancelEscalated: false, processGroupGone: true, finalChannel: "claude-result", textStreaming: false, models: ["fixture-model"], plugins: [], pluginsConsistent: true, hookEvents: 0 } }));
   let server: ReturnType<typeof createStudioServer>, url = "";
-  const start = async () => {
-    server = createStudioServer({ cwd: workspace, configPath, authToken: "fixture-auth", rooms: { registryPath: path.join(workspace, "registry.json"), managedRoot: path.join(workspace, "managed"), supervisor: { pollIntervalMs: 20, turnTimeoutMs: 15000 } } });
+  const start = async (autoStart = true) => {
+    server = createStudioServer({ cwd: workspace, configPath, authToken: "fixture-auth", rooms: { autoStart, registryPath: path.join(workspace, "registry.json"), managedRoot: path.join(workspace, "managed"), supervisor: { pollIntervalMs: 20, turnTimeoutMs: 15000 } } });
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
     url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   };
@@ -70,7 +71,18 @@ test("one Studio goal drives three isolated members through question, revision, 
   assert.equal(question.taskId, s.tasks[0].id); assert.equal(question.deliveryState, "responded");
   assert.equal(s.messages.filter(m => m.inReplyTo === question.id).length, 1);
   const intents = s.turns.map(turn => JSON.parse(c.store.readBlob(c.roomId, turn.invocationRef!).toString()));
-  assert.equal(new Set(intents.map(i => i.executionCwd)).size, s.turns.length);
+  assert.equal(new Set(intents.map(i => i.executionCwd)).size, 3);
+  assert.ok(intents.every(i => i.identity.profileVersion === 3 && i.memberSession));
+  for (const member of s.members) {
+    const own = intents.filter(i => i.memberId === member.id);
+    assert.equal(new Set(own.map(i => i.memberSession.bindingRef)).size,1);
+    assert.equal(own[0].memberSession.mode,'fresh');
+    assert.ok(own.slice(1).every(i=>i.memberSession.mode==='resume'));
+  }
+  const calls=readFileSync(path.join(c.workspace,'provider-calls.jsonl'),'utf8').trim().split('\n').map(line=>JSON.parse(line));
+  assert.equal(new Set(calls.map(call=>call.session)).size,3);
+  assert.equal(calls.filter(call=>!call.resume).length,3);
+  assert.ok(calls.some(call=>call.resume));
   assert.ok(intents.every(i => i.model === "fixture-model"));
   const overview = await c.request(c.root + "/overview");
   assert.equal(overview.body.overview.members.length, 3); assert.equal(overview.body.reviews.length, 2);
@@ -86,7 +98,7 @@ test("one Studio goal drives three isolated members through question, revision, 
   await delay(100); assert.equal(c.read().turns.length, before, "restart must not repeat a completed goal");
 });
 
-test("Studio pause stops a provider and a persisted pause requires explicit resume after restart", { timeout: 90000 }, async t => {
+test("Studio pause stops a persistent provider and restart never silently replaces its uncertain session", { timeout: 90000 }, async t => {
   const c = await fixture(t), hold = path.join(c.workspace, "hold-provider"); writeFileSync(hold, "test-controlled hold");
   await c.goal(); await c.eventually(() => c.read().turns.some(t => t.state === "running"), "provider never started: ");
   await c.command({ type: "goal.pause", goalId: c.read().goals[0].id });
@@ -95,14 +107,21 @@ test("Studio pause stops a provider and a persisted pause requires explicit resu
   const before = c.read().turns.length; await c.close(); rmSync(hold); await c.start();
   await delay(150); assert.equal(c.read().goals[0].state, "paused"); assert.equal(c.read().turns.length, before);
   await c.command({ type: "goal.resume", goalId: c.read().goals[0].id });
-  await c.eventually(() => c.read().goals[0].state === "ready_for_user", "explicit resume did not finish: ");
-  assert.equal(c.read().tasks[0].state, "done");
+  await delay(300);
+  assert.equal(c.read().turns.length,before,"goal resume must not silently reset cancelled native session");
+  assert.equal(readFileSync(path.join(c.workspace,'provider-calls.jsonl'),'utf8').trim().split('\n').length,1);
+  const overview=await c.request(c.root+'/overview');
+  assert.match(JSON.stringify(overview.body.runtime),/会话|阻塞|不能自动继续/);
 });
 
 test("Studio interruptions retain queued mentions, conflicting sources, revisions and exact material reads", { timeout: 90000 }, async t => {
-  const c = await fixture(t), hold = path.join(c.workspace, "hold-provider"); writeFileSync(hold, "hold");
-  await c.goal(); await c.eventually(() => c.read().turns.some(t => t.state === "running"), "provider never started: ");
+  const c = await fixture(t);
+  await c.command({type:'message.send',to:c.read().members[0].id,body:'先确认研究准备。'},randomUUID(),null);
+  await c.eventually(()=>c.read().turns[0]?.state==='succeeded','warm-up chat did not finish: ');
   const originalTurn = c.read().turns[0], frozen = await c.request(c.root + `/turns/${originalTurn.id}/context`);
+  // Pause before goal admission; cancelling an already spawned persistent call
+  // deliberately blocks that member and is covered by the preceding test.
+  await c.close(); await c.start(false); await c.goal();
   await c.command({ type: "goal.pause", goalId: c.read().goals[0].id });
   await c.eventually(() => c.read().goals[0].state === "paused", "pause did not settle: ");
   const s = c.read(), goal = s.goals[0], reviewer = s.members.find(m => m.name === "复核员")!;
@@ -122,7 +141,7 @@ test("Studio interruptions retain queued mentions, conflicting sources, revision
   const provision = await c.request(c.root + "/materials/provide", { idempotencyKey: randomUUID(), goalId: goal.id, goalGeneration: goal.generation, memberId: reviewer.id, locators: [materialPath], maxUses: 1 });
   assert.equal(provision.status, 200, JSON.stringify(provision.body));
   await delay(100); assert.equal(c.read().materialVersions.length, 0, "pause defers exact-source IO");
-  rmSync(hold); await c.command({ type: "goal.resume", goalId: goal.id });
+  await c.close(); await c.start(); await c.command({ type: "goal.resume", goalId: goal.id });
   await c.eventually(() => c.read().materialVersions.length === 1 && c.read().messages.some(m => m.inReplyTo === mention.body.receipt.entityId), "queued input or material did not resume: ");
   const material = c.read().materialVersions[0];
   assert.ok(Date.parse(material.readAt)); assert.match(material.contentHash, /^[a-f0-9]{64}$/);

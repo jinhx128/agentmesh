@@ -134,3 +134,27 @@ test("a vanished probe cwd before admission is recorded as never spawned", async
   }), /ENOENT/);
   assert.equal(calls.filter(call => call.processGroupGone && call.owner === null).length, 3);
 });
+
+test("persistent member probe proves memory on explicit resume and rejects a second fresh invocation", async t => {
+  for (const remembers of [true, false]) {
+    const c = fixture(t), memory = new Map<string, string>(), calls: any[] = [];
+    c.deps.prepare = () => ({ agent: { id:"registered", adapter:"claude-code-cli", command:"claude", args:["-p"], env:[], model:"configured" }, identity: { adapter:"claude-code-cli", cliVersion:"fixture", platform:process.platform, profileVersion:3, configHash:"a".repeat(64) } as any, execution: { resolvedCommand:"/fake/claude",env:{} } });
+    c.deps.start = (options: any) => {
+      calls.push(options); const resume = options.args.includes("--resume"), flag = resume ? "--resume" : "--session-id", sid = options.args[options.args.indexOf(flag)+1];
+      const marker = options.stdin.match(/标记 ([^，]+)/)[1], remember = options.stdin.match(/记住连续性记忆码 (MEMORY_[^，]+)/)?.[1];
+      if (remember) memory.set(sid, remember);
+      const message = `${marker}\n中文 {"示例":true}` + (resume && remembers ? memory.get(sid) ?? "" : "");
+      if (resume) assert.equal(options.stdin.includes(memory.get(sid)), false, "resume prompt must not leak memory challenge");
+      const result = JSON.stringify({ schemaVersion:1,message,actions:[],nextStep:null,waitingOn:[],disposition:"done" });
+      let stdout = [ {type:"system",subtype:"init",session_id:sid,cwd:options.cwd,tools:[],mcp_servers:[],model:"observed",plugins:[]}, {type:"assistant",session_id:sid,message:{content:[{type:"text",text:result}]}} ].map(v=>JSON.stringify(v)).join("\n")+"\n";
+      options.onStdout(stdout); const cancelled=options.signal.aborted;
+      if(!cancelled)stdout+=JSON.stringify({type:"result",subtype:"success",session_id:sid,is_error:false,result});
+      return {result:Promise.resolve({cwd:options.cwd,stdout,stderr:"",pid:42,spawned:true,startedAt:new Date().toISOString(),exitedAt:new Date().toISOString(),settledAt:new Date().toISOString(),exitCode:cancelled?null:0,signal:cancelled?"SIGTERM":null,cancelled,timedOut:false,overflow:false,observerFailed:false,closeConfirmed:true,processGroupGone:true,stopSignal:cancelled?"SIGTERM":null,stopReason:cancelled?"cancelled":null,escalated:false,diagnostics:{stdout:runtime.invocationDiagnostic(stdout),stderr:runtime.invocationDiagnostic(""),error:null}})};
+    };
+    const result = await probe({ workspace:c.workspace,agentId:"registered",persistentMemberSessions:true },c.deps);
+    assert.equal(calls.length,5); assert.equal(result.report.eligible,remembers);
+    assert.equal(result.evidence.observations.sessionContinuity,remembers);
+    assert.equal(result.evidence.observations.resumeCancellation,true);
+    assert.equal(calls.filter(c=>c.args.includes("--resume")).length,2);
+  }
+});
