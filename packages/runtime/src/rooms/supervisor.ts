@@ -20,7 +20,7 @@ export interface RoomSupervisorOptions {
   materials?:Pick<RoomMaterialService,"process"|"recoverInterrupted">;
   recovery?:RoomRecoveryOptions;
   turnTimeoutMs?:number; pollIntervalMs?:number;
-  enabled?:()=>boolean;
+  enabled?:()=>boolean|Promise<boolean>;
   configPath?:string; persistentMemberSessions?:boolean;
 }
 
@@ -39,6 +39,7 @@ export class RoomSupervisor {
   private ticking:Promise<number>|null=null;
   private timer:ReturnType<typeof setInterval>|null=null;
   private closing=false;
+  private configError:string|null=null;
   lastError:string|null=null;
   constructor(readonly service:RoomService,private readonly options:RoomSupervisorOptions={}) {
     this.runner=options.runner??new RoomInvocationRunner(service,{configPath:options.configPath,persistentMemberSessions:options.persistentMemberSessions});
@@ -79,11 +80,29 @@ export class RoomSupervisor {
     if(this.ticking)return this.ticking;
     this.ticking=this.pump().finally(()=>{this.ticking=null;});return this.ticking;
   }
+  private async enabled():Promise<boolean|undefined> {
+    try {
+      const enabled=await this.options.enabled?.();
+      if(this.configError&&this.lastError===this.configError)this.lastError=null;
+      this.configError=null;
+      return enabled!==false;
+    } catch(error) {
+      const code=(error as {code?:string})?.code;
+      const definite=code==="config_unavailable"||code==="io_permission";
+      this.configError=definite?"配置暂不可用，请检查配置语法和文件权限":"配置读取暂未完成，本轮不派发新工作";
+      this.lastError=this.configError;
+      // A saturated/closing observer is not a user disabling execution. Do not
+      // turn transient read failures into persistent pause/cancel controls.
+      return definite?false:undefined;
+    }
+  }
   private async pump():Promise<number> {
     const roomId=this.roomId;
     if(!roomId||this.closing||!this.ownsLease())return 0;
-    if(this.options.enabled?.()===false) {
-      await this.suspend(roomId);
+    const enabled = await this.enabled();
+    if(this.closing)return 0;
+    if(enabled!==true) {
+      if(enabled===false)await this.suspend(roomId);
       for(const turn of this.service.store.read(roomId).turns.filter(t=>t.state==="stopping")) {
         const handle=this.handles.get(turn.id);
         if(handle)handle.stop();else await this.recovery.stop(roomId,turn.id);
@@ -94,7 +113,7 @@ export class RoomSupervisor {
     let state=this.service.store.read(roomId),started=0;
     // Continuations use the same atomic scheduling checks as fresh work.
     for (const queued of state.turns.filter(t=>t.state==="queued")) {
-      if(this.closing||this.options.enabled?.()===false)break;
+      if(this.closing)break;
       const actor=await this.scheduler.promoteQueued(roomId,queued.id,queued.epoch);
       if(!actor)continue;
       try {const handle=await this.runner.startTurn(roomId,actor,{timeoutMs:this.options.turnTimeoutMs??600_000});this.handles.set(actor.turnId,handle);started++;void handle.result.catch(error=>{this.lastError=String(error);}).finally(()=>this.handles.delete(actor.turnId));}
@@ -116,7 +135,7 @@ export class RoomSupervisor {
     }
     // A bounded pump coalesces notifications; it never holds a transaction
     // during provider IO. The scheduler enforces per-member and goal capacity.
-    for(let count=0;count<32&&!this.closing&&this.options.enabled?.()!==false;count++) {
+    for(let count=0;count<32&&!this.closing;count++) {
       const actor=await this.scheduler.claimNext(roomId);if(!actor)break;
       try {
         const handle=await this.runner.startTurn(roomId,actor,{timeoutMs:this.options.turnTimeoutMs??600_000});
@@ -142,9 +161,9 @@ export class RoomSupervisor {
       if(current&&!closedRoomGoal(current.state)&&current.state!=="paused"&&!s.controlRequests.some(r=>r.operation.type==="goal.pause"&&r.operation.goalId===current.id&&pendingRoomControl(r.state)))pauseRoomForDisabledConfig(s,current.id,emit);
       for(const turn of s.turns.filter(t=>activeRoomTurn(t.state)||t.state==="queued")) {
         if(turn.state==="stopping")continue;
-        turn.state=turn.state==="queued"?"cancelled":"stopping";emit("turn.changed",turn.id,"协作群配置已关闭，停止当前回合",turn.goalId);
+        turn.state=turn.state==="queued"?"cancelled":"stopping";emit("turn.changed",turn.id,this.configError?"协作群配置暂不可用，停止当前回合":"协作群配置已关闭，停止当前回合",turn.goalId);
       }
-      return{events,receipt:{status:"accepted",entityId:roomId,entityRevision:null,reason:"rooms.enabled=false"}};
+      return{events,receipt:{status:"accepted",entityId:roomId,entityRevision:null,reason:this.configError?"configuration_unavailable":"rooms.enabled=false"}};
     });
   }
   async close():Promise<void> {

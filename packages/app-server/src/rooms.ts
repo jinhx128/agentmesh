@@ -23,12 +23,11 @@ import { readRoomTurnEvidence } from "@agentmesh/runtime/src/rooms/evidence.js";
 import { RoomCapabilityProbeManager } from "@agentmesh/runtime/src/invocations/room-probe-operations.js";
 import { RoomSupervisor, type RoomSupervisorOptions } from "@agentmesh/runtime/src/rooms/supervisor.js";
 import { roomDirectory } from "@agentmesh/runtime/src/rooms/transactions.js";
-import { loadConfig } from "@agentmesh/runtime/src/config.js";
 import { currentWorkspaceRegistryEntry, listRegisteredWorkspaces, registerWorkspace, resolveRegisteredWorkspace } from "@agentmesh/runtime/src/workspaces/registry.js";
 import { readRoomHistory, roomInteger, RoomHttpError, streamRoomEvents } from "./room-events.js";
 import { serializeRoomView } from "./room-views.js";
 import { resolveRoomStudioCommand } from "./room-commands.js";
-import { StudioDiscovery } from "./discovery.js";
+import { StudioDiscovery, StudioDiscoveryError } from "./discovery.js";
 import { readStudioCall } from "./calls-browser.js";
 import { readStudioRun } from "./packet-browser.js";
 
@@ -44,6 +43,7 @@ export interface StudioRoomOptions {
 }
 type Workspace = ReturnType<typeof currentWorkspaceRegistryEntry>;
 type Session = { service: RoomService; supervisor: RoomSupervisor; executions: RoomExecutionService; workflows: RoomWorkflowService; software: RoomSoftwareService; executionPump: RoomExecutionPump; owned: boolean; error: string | null };
+type ConfigurationStatus = { enabled: boolean; error?: string; code?: string };
 const Id = z.string().min(1).max(160).regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/);
 const CreateRoom = z.strictObject({
   idempotencyKey: Id.optional(),
@@ -57,6 +57,7 @@ const ViewCursor = z.strictObject({ sequence: z.number().int().nonnegative(), id
  * within the runtime supervisor, whose persisted lease spans Studio instances. */
 export class StudioRooms {
   private sessions = new Map<string, Promise<Session>>();
+  private openedWorkspaces = new Map<string, Workspace>();
   private streams = new Set<() => void>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private refreshing: Promise<void> | null = null;
@@ -89,6 +90,7 @@ export class StudioRooms {
     return found[0];
   }
   private session(workspace: Workspace, roomId: string): Promise<Session> {
+    this.openedWorkspaces.set(workspace.id, workspace);
     const key = workspace.id + ":" + roomId;
     let pending = this.sessions.get(key);
     if (!pending) {
@@ -112,16 +114,24 @@ export class StudioRooms {
     const refresh = () => {
       if (this.refreshing || this.closed) return;
       this.refreshing = (async () => {
-        for (const workspace of this.workspaces()) {
+        // Only resume the launch workspace and workspaces explicitly opened
+        // through a read/action. A registry entry is not permission to scan a
+        // disconnected or protected directory on every application launch.
+        const current = currentWorkspaceRegistryEntry(this.cwd);
+        const workspaces = new Map(this.openedWorkspaces);
+        workspaces.set(current.id, current);
+        for (const workspace of workspaces.values()) {
           try {
-            for (const id of await this.roomIds(workspace)) {
+            const ids = await this.roomIds(workspace);
+            const configuration = ids.length && this.options.memberCredentialsEnabled ? await this.configurationStatus(workspace.path) : undefined;
+            for (const id of ids) {
               if (this.closed) return;
               const session = await this.session(workspace, id);
               if (!session.owned) {
                 try { session.owned = await session.supervisor.start(id); session.error = null; }
                 catch (error) { session.error = String(error); }
               }
-              if (session.owned && this.options.memberCredentialsEnabled && this.enabled(workspace.path)) {
+              if (session.owned && this.options.memberCredentialsEnabled && configuration?.enabled) {
                 try { await session.executionPump.pump(id); }
                 catch { session.error = "目录执行流水线等待检查或用户核对"; }
               }
@@ -145,12 +155,20 @@ export class StudioRooms {
     await this.probes.close();
     await this.restrictedProbes.close();
   }
-  private runtime(session: Session) {
-    return { status: !this.enabled(session.service.store.workspace) ? "disabled" : session.error ? "error" : this.options.autoStart === false ? "offline" : session.owned ? "online" : "external_owner", error: session.error ?? session.workflows.lastError ?? session.executionPump.lastError ?? session.supervisor.lastError };
+  private async configurationStatus(workspace: string): Promise<ConfigurationStatus> {
+    try { return { enabled: await this.enabled(workspace) }; }
+    catch (error) {
+      return { enabled: false, error: error instanceof StudioDiscoveryError ? error.message : "配置读取暂不可用，请检查配置、权限或稍后刷新", code: error instanceof StudioDiscoveryError ? error.code : "io_failed" };
+    }
   }
-  private enabled(workspace: string): boolean {
-    try { return loadConfig(this.options.configPath, workspace).rooms?.enabled !== false; }
-    catch (error) { return error instanceof Error && error.message.startsWith("no config found;"); }
+  private async runtime(session: Session, configuration?: ConfigurationStatus) {
+    const config = configuration ?? await this.configurationStatus(session.service.store.workspace);
+    return { status: config.error ? "error" : !config.enabled ? "disabled" : session.error ? "error" : this.options.autoStart === false ? "offline" : session.owned ? "online" : "external_owner", error: config.error ?? session.error ?? session.workflows.lastError ?? session.executionPump.lastError ?? session.supervisor.lastError, ...(config.code ? { code: config.code } : {}) };
+  }
+  private enabled(workspace: string): Promise<boolean> {
+    // Cache only an in-flight read for this exact workspace/config pair. Never
+    // retain a stale enabled=true result after a user disables execution.
+    return this.discovery.read("roomsEnabled", { workspace, configPath: this.options.configPath });
   }
   async handle(request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> {
     try { if (this.closed) throw new RoomHttpError(503, "server_closing", "服务正在关闭"); await this.route(request, response, url); }
@@ -158,7 +176,7 @@ export class StudioRooms {
       if (response.headersSent) { response.end(); return; }
       const known = error instanceof RoomHttpError;
       const status = known ? error.status : error instanceof z.ZodError || error instanceof SyntaxError ? 400 : error instanceof RoomRevisionConflict || (error instanceof Error && error.message === "idempotency key already used by a different command") ? 409 : error instanceof RoomCommandError ? 422 : (error as NodeJS.ErrnoException).code === "ENOENT" ? 404 : 503;
-      json(response, status, { code: known ? error.code : status === 400 ? "invalid_request" : status === 404 ? "not_found" : status === 409 ? "conflict" : status === 422 ? "command_rejected" : "room_unavailable", error: error instanceof z.ZodError ? "请求字段不符合协作群合同" : error instanceof Error ? error.message : String(error) });
+      json(response, status, { code: known || error instanceof StudioDiscoveryError ? error.code : status === 400 ? "invalid_request" : status === 404 ? "not_found" : status === 409 ? "conflict" : status === 422 ? "command_rejected" : "room_unavailable", error: error instanceof z.ZodError ? "请求字段不符合协作群合同" : error instanceof Error ? error.message : String(error) });
     }
   }
   private async route(request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> {
@@ -173,8 +191,10 @@ export class StudioRooms {
         const workspaces = this.workspaces(url), rooms: unknown[] = [], diagnostics: unknown[] = [];
         for (const workspace of workspaces) {
           try {
-            for (const id of await this.roomIds(workspace)) {
-              try { const session = await this.session(workspace, id); rooms.push({ ...session.service.readRoomOverview(id), workspaceId: workspace.id, executionDispatches: session.workflows.ownedIds(), runtime: this.runtime(session) }); }
+            const ids = await this.roomIds(workspace);
+            const configuration = ids.length ? await this.configurationStatus(workspace.path) : undefined;
+            for (const id of ids) {
+              try { const session = await this.session(workspace, id); rooms.push({ ...session.service.readRoomOverview(id), workspaceId: workspace.id, executionDispatches: session.workflows.ownedIds(), runtime: await this.runtime(session, configuration) }); }
               catch (error) { diagnostics.push({ workspaceId: workspace.id, roomId: id, error: String(error) }); }
             }
           } catch (error) { diagnostics.push({ workspaceId: workspace.id, error: String(error) }); }
@@ -183,7 +203,7 @@ export class StudioRooms {
       }
       requireMethod(method, "POST");
       const input = CreateRoom.parse(await body(request));
-      if (!this.enabled(this.cwd)) throw new RoomHttpError(503, "rooms_disabled", "协作群功能已关闭，已有记录仍可读取");
+      if (!await this.enabled(this.cwd)) throw new RoomHttpError(503, "rooms_disabled", "协作群功能已关闭，已有记录仍可读取");
       let workspace: Workspace;
       if (input.workspaceId) {
         const existing = resolveRegisteredWorkspace(input.workspaceId, { currentWorkspace: this.cwd, registryPath: this.options.registryPath });
@@ -199,7 +219,7 @@ export class StudioRooms {
       const state = await service.createRoom({ title: input.title, members: input.members, outputPath, idempotencyKey: input.idempotencyKey });
       registerWorkspace(workspace.path, { registryPath: this.options.registryPath, label: input.title });
       const session = await this.session(workspace, state.room.id);
-      json(response, 201, { schemaVersion: 1, roomId: state.room.id, workspace, room: state.room, members: state.members, runtime: this.runtime(session) }); return;
+      json(response, 201, { schemaVersion: 1, roomId: state.room.id, workspace, room: state.room, members: state.members, runtime: await this.runtime(session) }); return;
     }
     const roomId = parts[2], workspace = await this.locate(roomId, url), session = await this.session(workspace, roomId);
     const { service } = session, store = service.store, resource = parts.slice(3).join("/");
@@ -216,7 +236,7 @@ export class StudioRooms {
     }
     if (parts[3] === "executions" && parts.length === 6 && ["check", "report"].includes(parts[5])) {
       requireMethod(method, "POST");
-      if (!this.options.memberCredentialsEnabled || !this.enabled(store.workspace)) throw new RoomHttpError(403, "authenticated_host_required", "软件检查需要认证服务");
+      if (!this.options.memberCredentialsEnabled || !await this.enabled(store.workspace)) throw new RoomHttpError(403, "authenticated_host_required", "软件检查需要认证服务");
       const executionId = Id.parse(parts[4]);
       if (parts[5] === "check") {
         const input = z.strictObject({ registeredCheckId: Id, idempotencyKey: Id }).parse(await body(request));
@@ -228,7 +248,7 @@ export class StudioRooms {
     }
     if (resource === "executions/capability") {
       requireMethod(method, "POST");
-      if (!this.options.memberCredentialsEnabled || !this.enabled(store.workspace)) throw new RoomHttpError(403, "authenticated_host_required", "能力验证需要启用认证的服务");
+      if (!this.options.memberCredentialsEnabled || !await this.enabled(store.workspace)) throw new RoomHttpError(403, "authenticated_host_required", "能力验证需要启用认证的服务");
       const input = z.strictObject({ memberId: Id, settingsPath: z.string().min(1), idempotencyKey: Id }).parse(await body(request));
       const member = store.read(roomId).members.find(m => m.id === input.memberId && m.enabled); if (!member) throw new RoomHttpError(404, "member_missing", "成员不存在");
       json(response, 202, this.restrictedProbes.start({ workspace: store.workspace, agentId: member.agentId, settingsPath: input.settingsPath, idempotencyKey: input.idempotencyKey, configPath: this.options.configPath })); return;
@@ -256,13 +276,13 @@ export class StudioRooms {
     }
     if (resource === "executions/start") {
       requireMethod(method, "POST");
-      if (!this.options.memberCredentialsEnabled || !this.enabled(store.workspace)) throw new RoomHttpError(403, "authenticated_host_required", "目录执行需要启用认证的服务");
+      if (!this.options.memberCredentialsEnabled || !await this.enabled(store.workspace)) throw new RoomHttpError(403, "authenticated_host_required", "目录执行需要启用认证的服务");
       const input = z.strictObject({ taskId: Id, target: z.string().min(1), settingsPath: z.string().min(1), prompt: z.string().min(1).max(262144), timeoutMs: z.number().int().min(1000).max(3600000), idempotencyKey: Id }).parse(await body(request));
       json(response, 202, { execution: await session.executions.start(roomId, { ...input, configPath: this.options.configPath }) }); return;
     }
     if (parts[3] === "executions" && parts.length === 6 && parts[5] === "dispatch") {
       requireMethod(method, "POST");
-      if (!this.options.memberCredentialsEnabled || !this.enabled(store.workspace)) throw new RoomHttpError(403, "authenticated_host_required", "工作流调度需要启用认证的服务");
+      if (!this.options.memberCredentialsEnabled || !await this.enabled(store.workspace)) throw new RoomHttpError(403, "authenticated_host_required", "工作流调度需要启用认证的服务");
       const input = z.strictObject({ idempotencyKey: Id, timeoutMs: z.number().int().min(1).max(3_600_000) }).parse(await body(request));
       json(response, 202, { execution: await session.workflows.dispatch(roomId, { ...input, executionId: Id.parse(parts[4]), configPath: this.options.configPath }) }); return;
     }
@@ -288,7 +308,7 @@ export class StudioRooms {
     }
     if (resource === "member-commands") {
       requireMethod(method, "POST");
-      if (!this.enabled(store.workspace)) throw new RoomHttpError(403, "rooms_disabled", "协作群功能已关闭");
+      if (!await this.enabled(store.workspace)) throw new RoomHttpError(403, "rooms_disabled", "协作群功能已关闭");
       const auth = request.headers.authorization;
       const token = typeof auth === "string" && auth.startsWith("Bearer ") ? auth.slice(7) : "";
       const scoped = this.credentials.resolve(token, roomId, store.workspace);
@@ -311,7 +331,7 @@ export class StudioRooms {
       }
       requireMethod(method, "POST");
       const input = z.strictObject({ idempotencyKey: Id }).parse(await body(request));
-      if (!member.enabled || !this.enabled(workspace.path)) throw new RoomHttpError(422, "probe_disabled", "请先启用成员及协作群功能");
+      if (!member.enabled || !await this.enabled(workspace.path)) throw new RoomHttpError(422, "probe_disabled", "请先启用成员及协作群功能");
       json(response, 202, await this.probes.start({ workspace: workspace.path, agentId: member.agentId, configPath: this.options.configPath, idempotencyKey: input.idempotencyKey })); return;
     }
     if (parts[3] === "members" && parts[5] === "capability" && parts[6] === "cancel" && parts.length === 7) {
@@ -332,7 +352,7 @@ export class StudioRooms {
         activity: state.turns.filter(t => ["starting", "running", "stopping"].includes(t.state) || latestTurns.get(t.memberId) === t.id).map(t => {
           const { turnId, memberId, startedAt, endedAt, configuredModel, actualModel } = readRoomTurnEvidence(store, roomId, t, false);
           return { turnId, memberId, startedAt, endedAt, configuredModel, actualModel };
-        }), runtime: this.runtime(session) }); return;
+        }), runtime: await this.runtime(session) }); return;
     }
     if (resource === "history" || resource === "events") {
       requireMethod(method, "GET");

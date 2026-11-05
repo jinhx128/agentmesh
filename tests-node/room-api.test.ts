@@ -135,6 +135,37 @@ test("two Studio instances share one supervisor and disabling rooms stops active
   assert.equal(starts.length, 1);
 });
 
+test("a configuration read failure stops active work and reports diagnostics without pretending disabled", async t => {
+  const starts: string[] = [], stops: string[] = [];
+  let c: Awaited<ReturnType<typeof setup>>;
+  const supervisor = { pollIntervalMs: 20, runner: { startTurn: async (roomId: string, actor: any) => {
+    starts.push(actor.turnId);
+    let finish!: () => void;
+    const result = new Promise<void>(resolve => { finish = resolve; });
+    let stopped = false;
+    return { result, stop: () => {
+      if (stopped) return; stopped = true; stops.push(actor.turnId);
+      void c.service.confirmTurnStopped(roomId, { turnId: actor.turnId, epoch: actor.epoch, outcome: "clean", evidence: "fake runner confirmed exited" }).then(finish, finish);
+    } };
+  } } };
+  c = await setup(t, { rooms: { autoStart: true, supervisor } });
+  const second = createStudioServer({ cwd: c.workspace, configPath: c.configPath, authToken: "secret", rooms: { registryPath: path.join(c.workspace, "registry.json"), supervisor } });
+  await new Promise<void>(resolve => second.listen(0, "127.0.0.1", resolve));
+  t.after(async () => { second.closeAllConnections(); await new Promise<void>(resolve => second.close(() => resolve())); });
+  const eventually = async (check: () => boolean) => { const end = Date.now() + 5000; while (!check() && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 20)); assert.ok(check()); };
+  await c.command({ type: "goal.create", title: "研究", request: "开始", criteria: ["完成报告"], deliveries: [{ id: "report", kind: "document", title: "报告", required: true, reviewRequired: false, state: "draft", acceptedVersionId: null }] });
+  await eventually(() => starts.length > 0); assert.equal(starts.length, 1);
+  writeFileSync(c.configPath, 'schema_version = 1\n[rooms]\nenabled = "invalid"\n');
+  await eventually(() => stops.length === 1);
+  await eventually(() => c.store.read(c.state.room.id).goals[0].state === "paused");
+  const result = await c.request(c.root + "/overview");
+  assert.equal(result.status, 200); assert.equal(result.body.runtime.status, "error"); assert.equal(result.body.runtime.code, "config_unavailable");
+  const list = await c.request("/api/rooms?scope=current");
+  assert.equal(list.status, 200); assert.equal(list.body.rooms.length, 1);
+  assert.equal(list.body.rooms[0].runtime.code, "config_unavailable");
+  assert.equal(starts.length, 1);
+});
+
 test("HTTP binds the user actor and replays a duplicate command without duplicate messages", async t => {
   const c = await setup(t), key = randomUUID(), message = { type: "message.send", to: c.state.members[0].id, body: "先讨论方案" };
   const first = await c.command(message, key), repeated = await c.command(message, key);
@@ -431,3 +462,20 @@ test('execution link HTTP exposes legacy call state without completing the Room 
 });
 
 test('explicit launch token replaces a stale browser cookie without enabling query auth on APIs',async t=>{const c=await setup(t);const root=await fetch(c.url+'/?token=secret',{headers:{Cookie:'agentmesh_studio_token=old'}});assert.equal(root.status,200);assert.match(root.headers.get('set-cookie')??'',/agentmesh_studio_token=secret/);const api=await fetch(c.url+c.root+'/overview?token=secret',{headers:{Cookie:'agentmesh_studio_token=old'}});assert.equal(api.status,401);});
+
+test("invalid workspace config does not prevent later rooms from starting recovery and pausing goals", async t => {
+  const c = await setup(t, { config: '[rooms]\nenabled = "invalid"\n', rooms: { autoStart: true, supervisor: { pollIntervalMs: 20 } } });
+  const second = await c.service.createRoom({ title: "second", outputPath: c.output, members: [
+    { agentId: "test", name: "A", role: "coordinator", responsibility: "plan" },
+    { agentId: "test", name: "B", role: "specialist", responsibility: "review" },
+  ] });
+  const ids = [c.state.room.id, second.room.id];
+  for (const id of ids) {
+    const result = await c.service.applyRoomCommand(id, { idempotencyKey: randomUUID(), goalId: null, goalGeneration: null,
+      command: { type: "goal.create", title: "goal", request: "wait for correct config", criteria: ["report"], deliveries: [{ id: "report", kind: "document", title: "report", required: true, reviewRequired: false, state: "draft", acceptedVersionId: null }] } }, { kind: "user" });
+    assert.equal(result.receipt.status, "accepted");
+  }
+  const deadline = Date.now() + 5000;
+  while (!ids.every(id => c.store.read(id).goals[0].state === "paused") && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(ids.map(id => c.store.read(id).goals[0].state), ["paused", "paused"]);
+});

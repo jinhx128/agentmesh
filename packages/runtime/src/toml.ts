@@ -13,7 +13,7 @@ export function parseTomlDocument(
     return payload as Record<string, unknown>;
   } catch (error) {
     if (error instanceof TomlError) {
-      throw new Error(`${errorPrefix} ${label}: ${error.message}`);
+      throw Object.assign(new Error(`${errorPrefix} ${label}: ${error.message}`), { line: error.line, column: error.column });
     }
     throw new Error(
       `${errorPrefix} ${label}: ${error instanceof Error ? error.message : String(error)}`,

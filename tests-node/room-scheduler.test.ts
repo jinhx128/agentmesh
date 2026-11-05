@@ -317,3 +317,29 @@ test("one supervisor owns a room and drives follow-up work without duplicate sta
   assert.equal(c.read().tasks[0].state,"waiting_user");assert.equal(new Set(started).size,2);assert.equal(started.length,2);
   await first.close();assert.equal(await second.start(c.roomId),true);
 });
+
+for(const code of ["io_busy","io_timeout","io_closed","io_failed"]) test(`temporary config observation ${code} does not pause work or stop an active turn`,async t=>{
+  const c=await setup(t);let failure=false,reads=0,stops=0;const resolves:Array<()=>void>=[];
+  const supervisor=new runtime.RoomSupervisor(c.service,{pollIntervalMs:0,enabled:async()=>{reads++;if(failure)throw Object.assign(new Error("temporary observer failure"),{code});return true;},runner:{startTurn:async(_roomId,actor)=>{
+    await c.mutate(s=>{s.turns.find((turn:any)=>turn.id===actor.turnId).state="running";});
+    return{result:new Promise<void>(resolve=>resolves.push(resolve)),stop:()=>{stops++;}};
+  }}});
+  c.cleanup.push(async()=>{resolves.forEach(resolve=>resolve());await supervisor.close();});
+  await supervisor.start(c.roomId);await supervisor.tick();
+  const state=c.read();assert.equal(state.turns[0].state,"running");
+  failure=true;await supervisor.tick();
+  assert.equal(c.read().goals[0].state,"active");assert.equal(c.read().turns[0].state,"running");
+  assert.equal(c.read().controlRequests.length,0);assert.equal(stops,0);
+  assert.equal(reads,2,"one config observation per pump; transient errors must not amplify worker creation");
+});
+
+test("closing a supervisor during a config read does not persist a config-disable control",async t=>{
+  const c=await setup(t);let reject!: (error:Error)=>void;
+  const supervisor=new runtime.RoomSupervisor(c.service,{pollIntervalMs:0,enabled:()=>new Promise<boolean>((_resolve,fail)=>{reject=fail;})});
+  c.cleanup.push(()=>supervisor.close());await supervisor.start(c.roomId);
+  const tick=supervisor.tick();
+  const close=supervisor.close();
+  reject(Object.assign(new Error("discovery closed"),{code:"io_closed"}));
+  await Promise.all([tick,close]);
+  assert.equal(c.read().goals[0].state,"active");assert.equal(c.read().controlRequests.length,0);
+});

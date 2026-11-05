@@ -68,6 +68,13 @@ export async function detectAgentMeshCli(
   };
 }
 
+/** Refresh only remote metadata after local CLI discovery has run off-thread. */
+export async function refreshAgentMeshCliRegistry(report: AgentMeshCliReport, registryFetch?: typeof fetch): Promise<AgentMeshCliReport> {
+  const diagnostics = [...report.diagnostics];
+  const latestVersion = await readLatestCliVersion(registryFetch, diagnostics);
+  return { ...report, latest_version: latestVersion, status: cliStatus(report.installed, report.installed_version, latestVersion), diagnostics };
+}
+
 export async function installLatestAgentMeshCli(
   options: AgentMeshCliManagementOptions,
 ): Promise<AgentMeshCliInstallResult> {

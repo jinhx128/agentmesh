@@ -17,18 +17,15 @@ import {
   isMissingStudioCallError,
   readStudioCall,
 } from "./calls-browser.js";
-import { readStudioCatalog } from "./catalog.js";
 import {
   readStudioAgent,
   readStudioAgentLifecycleOperation,
   readStudioAgentModels,
-  readStudioAgents,
   runStudioAgentLifecycleOperation,
   type StudioAgentCreateRequest,
   type StudioAgentUpdateRequest,
 } from "./agent-lifecycle.js";
 import {
-  readStudioAdvancedSettings,
   updateStudioAdvancedSettings,
   type StudioAdvancedSettingsUpdateRequest,
 } from "./advanced-settings.js";
@@ -52,10 +49,10 @@ import {
 import {
   installStudioAgentSkills,
   installStudioCommandLineTool,
-  readStudioIntegrations,
   type StudioIntegrationOptions,
 } from "./integrations.js";
 import { checkAgentMeshUpdate } from "@agentmesh/runtime/src/update/check.js";
+import { refreshAgentMeshCliRegistry } from "@agentmesh/runtime/src/cli-management.js";
 import {
   closeReviewerSessionReference,
   listReviewerSessionSummaries,
@@ -98,12 +95,15 @@ export function createStudioServer(options: StudioServerOptions = {}): Server {
     ...(options.configPath ? { configPath: options.configPath } : {}),
   };
   const assetDir = options.assetDir;
-  const discovery = new StudioDiscovery();
+  // The first page concurrently requests runs, calls, agents, settings and the
+  // catalog, plus room discovery/config. Keep those reads bounded without
+  // rejecting a healthy initial page as busy.
+  const discovery = new StudioDiscovery({ maxWorkers: 8 });
   let published: PublishedRoomServer | undefined;
   const rooms = new StudioRooms(cwd, { registryPath: options.workspaceRegistryPath, ...options.rooms, configPath, memberCredentialsEnabled: Boolean(options.authToken) }, discovery);
   const onError = (response: ServerResponse, error: unknown) => {
     if (response.headersSent) { response.end(); return; }
-    sendJson(response, error instanceof StudioDiscoveryError ? 503 : 500, { error: error instanceof Error ? error.message : String(error) });
+    sendJson(response, error instanceof StudioDiscoveryError ? 503 : 500, { ...(error instanceof StudioDiscoveryError ? { code: error.code } : {}), error: error instanceof Error ? error.message : String(error) });
   };
   const server = createServer((request, response) => {
     try {
@@ -305,11 +305,10 @@ function handleStudioRequest(
     if (!requireMethod(request, response, "GET")) {
       return;
     }
-    sendJson(response, 200, readStudioCatalog({
+    return options.discovery.read("catalog", {
       cwd,
       ...(options.configPath ? { configPath: options.configPath } : {}),
-    }));
-    return;
+    }).then(catalog => { sendJson(response, 200, catalog); });
   }
   if (url.pathname === "/api/compatibility") {
     if (!requireMethod(request, response, "GET")) {
@@ -337,15 +336,17 @@ function handleStudioRequest(
       return;
     }
     const checkCli = url.searchParams.get("checkCli") !== "false";
-    return readStudioIntegrations({
+    const { registryFetch, ...localIntegrations } = options.integrations ?? {};
+    return options.discovery.read("integrations", {
       cwd,
       entrypoint: options.entrypoint,
-      integrations: options.integrations,
-      checkCliRegistry: checkCli,
-    }).then((report) => {
+      integrations: localIntegrations,
+    }).then(async (report) => {
+      if (checkCli) report.command_line_tool = { ...await refreshAgentMeshCliRegistry(report.command_line_tool, registryFetch), supported: report.command_line_tool.supported };
       sendJson(response, 200, report);
     }).catch((error) => {
-      sendJson(response, 502, {
+      sendJson(response, error instanceof StudioDiscoveryError ? 503 : 502, {
+        ...(error instanceof StudioDiscoveryError ? { code: error.code } : {}),
         error: error instanceof Error ? error.message : String(error),
       });
     });
@@ -389,11 +390,10 @@ function handleStudioRequest(
   }
   if (url.pathname === "/api/v1/agents") {
     if (request.method === "GET") {
-      sendJson(response, 200, readStudioAgents({
+      return options.discovery.read("agents", {
         cwd,
         ...(options.configPath ? { configPath: options.configPath } : {}),
-      }));
-      return;
+      }).then(agents => { sendJson(response, 200, agents); });
     }
     if (request.method === "POST") {
       return readJsonBody(request)
@@ -481,15 +481,10 @@ function handleStudioRequest(
   }
   if (url.pathname === "/api/v1/settings/advanced") {
     if (request.method === "GET") {
-      try {
-        sendJson(response, 200, readStudioAdvancedSettings({
-          cwd,
-          ...(options.configPath ? { configPath: options.configPath } : {}),
-        }));
-      } catch (error) {
-        sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) });
-      }
-      return;
+      return options.discovery.read("settings", {
+        cwd,
+        ...(options.configPath ? { configPath: options.configPath } : {}),
+      }).then(settings => { sendJson(response, 200, settings); });
     }
     if (request.method === "PUT") {
       return readJsonBody(request)
