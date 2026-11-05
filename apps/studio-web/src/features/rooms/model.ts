@@ -1,4 +1,5 @@
 import type { RoomState } from "@agentmesh/core";
+import { validTeamMention, type TeamMention } from "./team-mentions.js";
 import type { RoomCommandInput, RoomHistoryPage, RoomOverviewPayload } from "../../api/rooms.js";
 
 export const roomStatusLabels: Record<string, string> = {
@@ -40,14 +41,14 @@ export function saveRoomFilters(storage: Pick<RoomStorage, "setItem">, scope: Ro
 }
 const submissionKey = (room: string) => `agentmesh:room:${room}:pending`;
 const draftKey = (room: string) => `agentmesh:room:${room}:draft`;
-export function readRoomDraft(storage: RoomStorage, room: string): { id: string; body: string } {
+export function readRoomDraft(storage: RoomStorage, room: string): { id: string; body: string; mention?: TeamMention } {
   const value = storage.getItem(draftKey(room));
   if (!value) return { id: "", body: "" };
-  try { const draft = JSON.parse(value); if (typeof draft.id === "string" && typeof draft.body === "string") return draft; } catch { /* Upgrade the early plain-text draft without losing it. */ }
+  try { const draft = JSON.parse(value); if (typeof draft.id === "string" && typeof draft.body === "string") return { id: draft.id, body: draft.body, ...(validTeamMention(draft.body, draft.mention) ? { mention: draft.mention } : {}) }; } catch { /* Upgrade the early plain-text draft without losing it. */ }
   return { id: "legacy", body: value };
 }
-export function saveRoomDraft(storage: RoomStorage, room: string, body: string) {
-  const draft = { id: crypto.randomUUID(), body }; storage.setItem(draftKey(room), JSON.stringify(draft)); return draft;
+export function saveRoomDraft(storage: RoomStorage, room: string, body: string, mention?: TeamMention | null) {
+  const draft = { id: crypto.randomUUID(), body, ...(validTeamMention(body, mention) ? { mention } : {}) }; storage.setItem(draftKey(room), JSON.stringify(draft)); return draft;
 }
 export type RoomSubmission = RoomCommandInput & { idempotencyKey: string; draftId?: string };
 export function prepareRoomSubmission(storage: RoomStorage, room: string, request: RoomCommandInput) {

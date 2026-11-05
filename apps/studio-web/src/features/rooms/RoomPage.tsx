@@ -63,8 +63,8 @@ function RoomWorkspace({ client, roomId, workspaceId, active, agents }: { client
   const c = useRoomWorkspace(client, roomId, workspaceId, active), { data, history } = c;
   const prefix = `agentmesh:room:${workspaceId}:${roomId}:view:`, [mode, setMode] = useState<string | null>(null);
   const [focus, setFocus] = useState<RoomFocus | null>(null);
-  const [receiver, setReceiver] = useState<string | null>(() => preference(prefix + "receiver")), [goal, setGoal] = useState(() => preference(prefix + "goal") ?? "current"), [tab, setTab] = useState(() => preference(prefix + "tab") ?? "conversation");
-  useEffect(() => { remember(prefix + "goal", goal); remember(prefix + "tab", tab); if (receiver) remember(prefix + "receiver", receiver); }, [prefix, goal, tab, receiver]);
+  const [mentionRequest, setMentionRequest] = useState<{memberId:string;requestId:string} | null>(null), [goal, setGoal] = useState(() => preference(prefix + "goal") ?? "current"), [tab, setTab] = useState("conversation");
+  useEffect(() => { remember(prefix + "goal", goal); }, [prefix, goal]);
   if (!data) return <Stack>{c.error && <Alert color="red">{c.error}</Alert>}<Group><Loader size="sm" /><Text>读取团队…</Text></Group></Stack>;
   const goalId = goal === "current" ? data.room.currentGoalId : goal === "chat" ? null : goal;
   const action = (value: string) => {
@@ -72,21 +72,24 @@ function RoomWorkspace({ client, roomId, workspaceId, active, agents }: { client
     else if (value === "pause" || value === "resume") { if (data.room.currentGoalId) void c.send({ type: value === "pause" ? "goal.pause" : "goal.resume", goalId: data.room.currentGoalId }); }
     else setMode(value);
   };
-  const memberPanel = <MemberPanel data={data} onSelect={id => setFocus({ kind: "member", id })} onAdd={() => setMode("add-member")} onMention={id => { setReceiver(id); setGoal("current"); setTab("conversation"); }} />;
+  const memberPanel = <MemberPanel data={data} onSelect={id => setFocus({ kind: "member", id })} onAdd={() => setMode("add-member")} onMention={id => { setMentionRequest({ memberId: id, requestId: crypto.randomUUID() }); setTab("conversation"); }} />;
   const taskPanel = <TaskBoard data={data} goalId={goalId} busy={c.busy} send={c.send} onEdit={id => setMode(`task:${id}`)} onCreate={() => setMode("add-task")} onReconcile={id => setMode(`reconcile:${id}`)} onDetail={id => setFocus({ kind: "task", id })} />;
   return <>
-    <OverviewBar data={data} connection={c.connection} onAction={action} />
+    {tab === "conversation" ? <>
+      <Group className="room-chat-heading" justify="space-between"><Group gap="xs"><Title order={3}>{data.room.title}</Title><Text size="sm" c="dimmed">{data.members.filter(m => m.enabled).length} 位成员</Text></Group><Group gap="xs"><Button size="compact-xs" variant="subtle" onClick={() => setTab("members")}>查看成员</Button><Button size="compact-xs" variant="default" onClick={() => setMode("settings")}>团队设置</Button><Button size="compact-xs" disabled={data.room.state === "archived"} onClick={() => setMode("goal")}>新目标</Button></Group></Group>
+      <details className="room-chat-status"><summary>目标与运行状态 · {data.goals.find(g => g.id === data.room.currentGoalId)?.title ?? "当前闲聊"}</summary><OverviewBar data={data} connection={c.connection} onAction={action} /></details>
+    </> : <OverviewBar data={data} connection={c.connection} onAction={action} />}
     {c.error && <Alert color="red" title="操作或连接提示">{c.error}</Alert>}
     {c.pending && !c.busy && <Alert color="orange" title="有一项提交结果尚未确认"><Text size="sm">{c.pending.command.type} · 原操作已保留，确认前无法提交不同操作。</Text><Button mt="xs" size="xs" loading={c.busy} onClick={() => void c.retry()}>重试确认原操作</Button></Alert>}
     {c.unreadAtEntry > 0 && <Alert color="blue"><Group justify="space-between"><Text size="sm">离开后有 {c.unreadAtEntry} 条关键变化，已从历史补齐。</Text><Button variant="subtle" size="compact-xs" onClick={c.dismissUnread}>已查看</Button></Group></Alert>}
     {data.runtime.error && <Alert color="orange">运行时：{data.runtime.error}</Alert>}
-    <Select aria-label="查看目标" value={goal} allowDeselect={false} onChange={value => setGoal(value ?? "current")} data={[{ value: "current", label: "当前目标" }, { value: "chat", label: "空闲聊天" }, ...data.goals.map(g => ({ value: g.id, label: `${g.title} · ${roomStatusLabel(g.state)}` }))]} />
-    <div className="room-layout">
+    {tab !== "conversation" && <Select aria-label="查看目标" value={goal} allowDeselect={false} onChange={value => setGoal(value ?? "current")} data={[{ value: "current", label: "当前目标" }, { value: "chat", label: "空闲聊天" }, ...data.goals.map(g => ({ value: g.id, label: `${g.title} · ${roomStatusLabel(g.state)}` }))]} />}
+    <div className={`room-layout${tab === "conversation" ? " room-layout-chat" : ""}`}>
       <aside className="room-members-wide">{memberPanel}</aside>
       <Paper withBorder p="md" radius="md" className="room-main">
         <Tabs value={tab} onChange={value => setTab(value ?? "conversation")} keepMounted={false}>
-          <Tabs.List><Tabs.Tab value="conversation">会话</Tabs.Tab><Tabs.Tab value="tasks">任务</Tabs.Tab><Tabs.Tab value="context">上下文</Tabs.Tab><Tabs.Tab value="artifacts">成果</Tabs.Tab><Tabs.Tab value="decisions">决策与授权</Tabs.Tab><Tabs.Tab value="timeline">全过程</Tabs.Tab><Tabs.Tab value="members" className="room-members-tab">成员</Tabs.Tab></Tabs.List>
-          <Tabs.Panel value="conversation" pt="md"><Conversation key={goalId ?? "chat"} data={data} history={history} goalId={goalId} onOlder={() => void c.older()} onContext={id => setFocus({ kind: "turn", id })} onMessage={id => setFocus({ kind: "message", messageId: id })} onTask={id => setFocus({ kind: "task", id })} /><Composer data={data} receiver={receiver} onReceiver={setReceiver} busy={c.busy} send={c.send} readOnly={goalId !== data.room.currentGoalId} /></Tabs.Panel>
+          <Tabs.List><Tabs.Tab value="conversation">聊天</Tabs.Tab><Tabs.Tab value="tasks">任务</Tabs.Tab><Tabs.Tab value="context">上下文</Tabs.Tab><Tabs.Tab value="artifacts">成果</Tabs.Tab><Tabs.Tab value="decisions">决策与授权</Tabs.Tab><Tabs.Tab value="timeline">全过程</Tabs.Tab><Tabs.Tab value="members" >成员</Tabs.Tab></Tabs.List>
+          <Tabs.Panel value="conversation" pt="md"><Conversation data={data} history={history} error={!history ? c.error : null} onOlder={c.older} onContext={id => setFocus({ kind: "turn", id })} onMessage={id => setFocus({ kind: "message", messageId: id })} onTask={id => setFocus({ kind: "task", id })} /><Composer data={data} mentionRequest={mentionRequest} onMentionHandled={() => setMentionRequest(null)} busy={c.busy} send={c.send} /></Tabs.Panel>
           <Tabs.Panel value="tasks" pt="md">{taskPanel}</Tabs.Panel>
           <Tabs.Panel value="members" pt="md">{memberPanel}</Tabs.Panel>
           <Tabs.Panel value="context" pt="md"><ContextInspector key={goalId ?? "chat"} data={data} controller={c} goalId={goalId} onOpen={setFocus} /></Tabs.Panel>

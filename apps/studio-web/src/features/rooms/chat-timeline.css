@@ -1,0 +1,19 @@
+.room-chat-timeline { min-width: 0; }
+.room-chat-filters { border-bottom: 1px solid var(--mantine-color-default-border); padding: .25rem .5rem .6rem; }
+.room-chat-filters > summary, .room-chat-message-details > summary { cursor: pointer; font-size: .75rem; color: var(--mantine-color-dimmed); }
+.room-chat-filter-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
+.room-chat-viewport { height: clamp(16rem, 51vh, 42rem); overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; padding: .75rem .5rem; min-width: 0; }
+.room-chat-row { display: flex; align-items: flex-start; gap: .55rem; margin: 0 0 1.15rem; min-width: 0; }
+.room-chat-avatar { flex: 0 0 auto; margin-top: 1.25rem; }
+.room-chat-message { max-width: min(82%, 44rem); min-width: 0; }
+.room-chat-row-user { flex-direction: row-reverse; }
+.room-chat-row-user .room-chat-meta, .room-chat-row-user .room-chat-tags { justify-content: flex-end; }
+.room-chat-bubble { border: 1px solid var(--mantine-color-default-border); border-radius: .2rem .9rem .9rem; padding: .65rem .8rem; background: var(--mantine-color-body); overflow-wrap: anywhere; }
+.room-chat-row-user .room-chat-bubble { border-radius: .9rem .2rem .9rem .9rem; background: light-dark(var(--mantine-color-blue-0), var(--mantine-color-dark-6)); }
+.room-chat-meta { margin-bottom: .3rem; }
+.room-chat-mention { margin-bottom: .3rem; overflow-wrap: anywhere; }
+.room-chat-message-details { margin-top: .3rem; }
+.room-chat-tags .mantine-Badge-label { white-space: normal; overflow-wrap: anywhere; }
+.room-chat-tags .mantine-Badge-root { height: auto; min-height: 1rem; }
+@media (max-width: 1024px) { .room-chat-viewport { height: clamp(16rem, 48vh, 34rem); } .room-chat-message { max-width: 86%; } }
+@media (max-width: 700px) { .room-chat-filter-fields { grid-template-columns: minmax(0, 1fr); } .room-chat-viewport { padding-inline: .1rem; height: 45vh; min-height: 15rem; } .room-chat-row { gap: .35rem; } .room-chat-message { max-width: calc(100% - 2.5rem); } .room-chat-bubble { padding: .55rem .65rem; } }
