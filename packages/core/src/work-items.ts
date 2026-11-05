@@ -13,8 +13,16 @@ export type WorkItem = z.infer<typeof WorkItemSchema>;
 export const WorkAuthorityChangeSchema = z.strictObject({
   workItemId: Id, fromCoordinatorParticipantId: Id, toCoordinatorParticipantId: Id,
   expectedAuthorityRevision: Revision, reason: z.string().min(1).max(2000), requestId: Id,
+}).superRefine((change, ctx) => {
+  if (change.fromCoordinatorParticipantId === change.toCoordinatorParticipantId) ctx.addIssue({ code: "custom", path: ["toCoordinatorParticipantId"], message: "authority change must change coordinator" });
 });
 export type WorkAuthorityChange = z.infer<typeof WorkAuthorityChangeSchema>;
+export function assertWorkAuthorityChange(change: WorkAuthorityChange, currentCoordinatorParticipantId: string, currentAuthorityRevision: number, nextAuthorityRevision: number = currentAuthorityRevision + 1): void {
+  WorkAuthorityChangeSchema.parse(change);
+  if (change.fromCoordinatorParticipantId !== currentCoordinatorParticipantId) throw new Error("work authority source is stale");
+  if (change.expectedAuthorityRevision !== currentAuthorityRevision) throw new Error("work authority revision is stale");
+  if (nextAuthorityRevision !== currentAuthorityRevision + 1) throw new Error("work authority revision must advance exactly once");
+}
 export function canRetryUnspawned(status: WorkItem["status"], attempts: number): boolean {
   return status === "failed" && attempts < 3;
 }

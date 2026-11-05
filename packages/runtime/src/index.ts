@@ -68,3 +68,5 @@ export * from "./rooms/recovery.js";
 
 export * from "./invocations/room-probe.js";
 export * from "./invocations/room-probe-operations.js";
+
+export * from "./conversations/storage.js";

@@ -329,7 +329,8 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
   - 依赖：P0.Z；文件：core rooms/conversations/work-items、runtime rooms权限/事件路由；测试`conversation-contracts.test.ts`。
   - 动作/产出：1..32成员、唯一primary、WorkItem=Goal、每工作协调权/authorityRevision、任务owner、状态映射、稳定绑定、HistoryGrant schema/join/left边界；移除全局coordinator决定所有工作权限的假设。
   - 验证：单人1/团队2..32、并发移除不为0、切主不改旧owner/coordinator、新主不越权、显式转交拒绝旧协调权迟到动作；跨会话引用拒绝、同epoch grant不可缩小、unknown最高优先/暂停占槽/删除不提前终态、切根不静默resume。D；提交：`功能(core)：定义统一会话与工作授权合同`。
-- [ ] P1.2 新格式初始化、事务与备份恢复。
+- [x] ~~P1.2 新格式初始化、事务与备份恢复。~~
+  - 进度记录（2026-11-06）：完成。client-v1 authority采用workspace/conversation分区、严格manifest/权限/regular-file校验、call-run-index、authority lock与原子备份/恢复；恢复拒绝覆盖已有数据，P1测试8/8通过。等待P1.Z阶段审查。
   - 依赖：P1.1；文件：`packages/runtime/src/conversations/{store,storage}.ts`、workspace registry；测试`conversation-storage.test.ts`。
   - 动作/产出：client-v1 authority、manifest/事务复用、Call/Run索引、一致备份，无旧reader/迁移。
   - 验证：空目录/重复初始化、各提交点崩溃、并发幂等、schema不合拒写、备份恢复；旧数据/登录/业务目录未变；native丢失不假resume。D；提交：`功能(runtime)：初始化可恢复的新会话存储`。
@@ -453,5 +454,5 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - 本版覆盖所有最新决定；旧五轮审查只保留为历史证据，见[设计审查记录](docs/reviews/workspace-client/2026-11-05-design-review.md)。
 - 本轮独立review：workflow-20261105233047（1 Must/3 Should/3 Nit）、workflow-20261105233914（前轮闭合，新增2 Should/2 Nit）、workflow-20261106001040（前轮闭合，仅2 Nit）。均真实fresh/hermetic、exit 0；末轮两处表述逐字收敛后主控自审关闭，没有再做第四轮整文复审。
 - 文档验证：12节连续、12项需求、18项验收、26个唯一slice、7个阶段及Z门禁；链接、占位符、尾空格与git diff --check通过。核对了当前CLI命令族、coordinator权限、旧许可路径与构建/测试脚本；没有运行产品测试。实施已进入P0.1；设计审查不替代产品阶段验收。
-- **唯一当前下一步：P1.2—新格式初始化、事务与备份恢复。**P1.1合同已完成，继续建立client-v1 authority。
+- **唯一当前下一步：P1.Z—合同与数据阶段收尾。**P1.1/P1.2完成，需阶段审查和组合门禁。
 - 设计阶段未改业务代码/用户数据。实施自2026-11-06开始，各slice收尾记录真实验证和提交；不自动删除用户旧数据。
