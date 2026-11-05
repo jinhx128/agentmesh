@@ -9,6 +9,17 @@ function operation(source: object, name: string): (...args: any[]) => any {
   const fn = Reflect.get(source, name); assert.equal(typeof fn, "function", `${name} must be exported`); return fn;
 }
 
+test("room discovery diagnostics group repeated failures and bound visible text", () => {
+  const summarize = operation(model, "roomDiscoveryDiagnostics");
+  const diagnostics = Array.from({ length: 40 }, () => ({ error: "Error: 目录读取繁忙，请稍后刷新" }));
+  const summary = summarize(diagnostics);
+  assert.equal(summary.total, 40);
+  assert.deepEqual(summary.items, [{ message: "目录读取繁忙，请稍后刷新", count: 40 }]);
+  const varied = summarize(Array.from({ length: 10 }, (_, i) => ({ error: `${i}:` + "x".repeat(10000) })));
+  assert.equal(varied.items.length, 3); assert.equal(varied.remaining, 7);
+  assert.ok(varied.items.every((item: {message:string}) => item.message.length <= 181));
+});
+
 test("room overview presents explicit owners, waiting targets and unknown timing without provider conflation", () => {
   const fixture = JSON.parse(readFileSync("tests-node/fixtures/rooms/general-team.json", "utf8"));
   const rows = operation(model, "roomMemberRows")({ overview: fixture.overview, tasks: fixture.state.tasks, members: fixture.state.members, turns: fixture.state.turns });

@@ -12,7 +12,7 @@ import { Composer } from "./Composer.js";
 import { TaskBoard } from "./TaskBoard.js";
 import { RoomActionDialog } from "./RoomDialogs.js";
 import { CreateRoomDialog } from "./CreateRoomDialog.js";
-import { roomStatusLabel } from "./model.js";
+import { roomDiscoveryDiagnostics, roomStatusLabel } from "./model.js";
 import { ContextInspector } from "./ContextInspector.js";
 import { ArtifactPanel } from "./ArtifactPanel.js";
 import { DecisionCard } from "./DecisionCard.js";
@@ -41,10 +41,11 @@ export function RoomPage({ client, active }: { client: StudioApiClient; active: 
   }, [client, active, reload]);
   useEffect(() => { if (selected) remember(selectionKey, selected); }, [selected]);
   const room = list?.rooms.find(r => `${r.workspaceId}:${r.roomId}` === selected);
+  const diagnostics = roomDiscoveryDiagnostics(list?.diagnostics ?? []);
   return <Stack gap="md" className="room-page" data-studio-section="rooms-workspace" hidden={!active}>
     <Group justify="space-between" align="end"><Select className="room-picker" aria-label="协作群" placeholder="选择长期团队" searchable value={selected} allowDeselect={false} onChange={setSelected} data={list?.rooms.map(r => ({ value: `${r.workspaceId}:${r.roomId}`, label: `${r.title} · ${roomStatusLabel(r.state)}${r.unreadChanges ? ` · ${r.unreadChanges} 条变化` : ""}` })) ?? []} /><Group><Button variant="default" onClick={() => void reload()}>刷新</Button><Button onClick={() => setCreating(true)}>创建协作群</Button></Group></Group>
     {error && <Alert color="red">{error}</Alert>}
-    {!!list?.diagnostics.length && <Alert color="orange">部分群读取失败：{list.diagnostics.map(d => d.error).join("；")}</Alert>}
+    {!!diagnostics.total && <Alert color="orange" title={`有 ${diagnostics.total} 项目录或协作群暂未读取成功`}><Text size="sm">已读取的协作群仍可使用；可稍后点击刷新。</Text><details><summary>查看原因</summary>{diagnostics.items.map((item, index) => <Text key={index} size="sm">{item.message}{item.count > 1 ? `（${item.count} 项）` : ""}</Text>)}{diagnostics.remaining > 0 && <Text size="sm">另有 {diagnostics.remaining} 项，请刷新后重试。</Text>}</details></Alert>}
     {room ? <RoomWorkspace key={`${room.workspaceId}:${room.roomId}`} client={client} active={active} roomId={room.roomId} workspaceId={room.workspaceId} agents={agents} /> : <Paper withBorder radius="md" p="xl"><Stack><Title order={3}>让团队持续协作</Title><Text c="dimmed">建立团队，给主持、研究员和复核员分配职责。目标完成后，成员、过程和成果继续保留。</Text><Text size="sm">支持所供资料的方案、研究和文档；认证服务可配置经验证的受限文件执行与软件检查，具体入口和授权见任务详情。</Text></Stack></Paper>}
     {creating && <CreateRoomDialog client={client} agents={agents} workspaces={list?.workspaces ?? []} onClose={() => setCreating(false)} onCreated={created => { setCreating(false); setSelected(`${created.workspace.id}:${created.roomId}`); void reload(); }} />}
   </Stack>;

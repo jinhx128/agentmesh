@@ -8,6 +8,17 @@ import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { StudioDiscovery } from "../packages/app-server/src/discovery.js";
 
+test("completed discovery releases its worker slot before the next sequential directory read", async t => {
+  const workspace = mkdtempSync(path.join(tmpdir(), "studio-discovery-sequence-"));
+  const entry = path.join(workspace, "reader.mjs");
+  writeFileSync(entry, `import {parentPort,workerData} from 'node:worker_threads';
+parentPort.postMessage({ok:true,value:[workerData.input.workspace]});
+setTimeout(()=>parentPort.close(),50);`);
+  const discovery = new StudioDiscovery({ timeoutMs: 2000, maxWorkers: 1, workerUrl: pathToFileURL(entry) });
+  t.after(() => { discovery.close(); rmSync(workspace, { recursive: true, force: true }); });
+  for (let i = 0; i < 8; i++) assert.deepEqual(await discovery.read("rooms", { workspace: `directory-${i}` }), [`directory-${i}`]);
+});
+
 for (const kind of ["runs", "calls", "rooms"] as const) {
   test(`a synchronously blocked ${kind} discovery does not block HTTP health`, { timeout: 15000 }, async t => {
     const workspace = realpathSync(mkdtempSync(path.join(tmpdir(), "studio-discovery-")));

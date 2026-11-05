@@ -101,3 +101,17 @@ export function roomArtifactReadiness(version: RoomState["artifactVersions"][num
   return { current: !version.branch && !version.stale && versions.filter(v => v.artifactId === version.artifactId && !v.branch).at(-1)?.id === version.id,
     reviewed: !version.stale && !!review && !review.stale && review.verdict === "pass" };
 }
+/** Group repeated workspace failures; diagnostics must not overwhelm the room. */
+export function roomDiscoveryDiagnostics(diagnostics: Array<{ error: string }>) {
+  const counts = new Map<string, number>();
+  for (const item of diagnostics) {
+    const message = item.error.replace(/^Error:\s*/, "").trim() || "目录读取失败";
+    counts.set(message, (counts.get(message) ?? 0) + 1);
+  }
+  const entries = [...counts];
+  return {
+    total: diagnostics.length,
+    items: entries.slice(0, 3).map(([message, count]) => ({ message: message.length > 180 ? message.slice(0, 180) + "…" : message, count })),
+    remaining: entries.slice(3).reduce((sum, [, count]) => sum + count, 0),
+  };
+}

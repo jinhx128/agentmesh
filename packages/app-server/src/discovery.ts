@@ -24,24 +24,29 @@ export class StudioDiscovery {
     const key = JSON.stringify([kind, input]);
     const existing = this.pending.get(key);
     if (existing) return existing.result as Promise<StudioDiscoveryResults[K]>;
-    if (this.pending.size >= (this.options.maxWorkers ?? 4)) return Promise.reject(new StudioDiscoveryError("目录读取仍在等待，请处理系统权限提示或稍后刷新"));
+    if (this.pending.size >= (this.options.maxWorkers ?? 4)) return Promise.reject(new StudioDiscoveryError("目录读取仍在等待：后台扫描繁忙，请稍后刷新"));
     let worker: Worker;
     try { worker = new Worker(this.options.workerUrl ?? new URL("./discovery-worker.js", import.meta.url), { workerData: { kind, input } }); }
     catch (error) { return Promise.reject(error); }
     let reject!: (error: Error) => void;
     let settled = false;
+    let reply: { ok: boolean; value?: StudioDiscoveryResults[K]; error?: string } | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const result = new Promise<StudioDiscoveryResults[K]>((resolve, fail) => {
       reject = error => { if (settled) return; settled = true; clearTimeout(timer); fail(error); };
       worker.once("message", (message: { ok: boolean; value?: StudioDiscoveryResults[K]; error?: string }) => {
         if (settled) return;
-        if (!message.ok) { reject(new StudioDiscoveryError(message.error ?? "目录读取失败")); return; }
-        settled = true; clearTimeout(timer); resolve(message.value!);
+        // Returning now lets a sequential scan occupy another slot while this
+        // worker is still exiting. Publish only after its slot is released.
+        reply = message;
       });
       worker.once("error", reject);
       worker.once("exit", code => {
         this.pending.delete(key);
-        reject(new StudioDiscoveryError(`目录读取进程提前退出 (${code})`));
+        if (settled) return;
+        if (code !== 0 || !reply) { reject(new StudioDiscoveryError(`目录读取进程提前退出 (${code})`)); return; }
+        if (!reply.ok) { reject(new StudioDiscoveryError(reply.error ?? "目录读取失败")); return; }
+        settled = true; clearTimeout(timer); resolve(reply.value!);
       });
     });
     this.pending.set(key, { worker, result, reject });
