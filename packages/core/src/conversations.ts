@@ -20,6 +20,7 @@ export const HistoryGrantSchema = z.strictObject({
   scopeRevision: Revision, createdBy: z.literal("user"), epoch: z.number().int().positive(),
 }).superRefine((grant, ctx) => {
   if (grant.selectedMessageIds.length === 0 && grant.summaryRef === null && grant.sourceRefs.length === 0) ctx.addIssue({ code: "custom", path: ["selectedMessageIds"], message: "history grant must contain selected messages, summary or sources" });
+  if (new Set(grant.selectedMessageIds).size !== grant.selectedMessageIds.length || new Set(grant.sourceRefs).size !== grant.sourceRefs.length) ctx.addIssue({ code: "custom", path: ["selectedMessageIds"], message: "history grant references must be unique" });
 });
 export type HistoryGrant = z.infer<typeof HistoryGrantSchema>;
 export function assertHistoryGrantExpansion(previous: HistoryGrant, next: HistoryGrant): void {
@@ -44,7 +45,7 @@ export const ConversationSchema = z.strictObject({
   for (const grant of conversation.historyGrants) {
     const recipient = conversation.participants.find(p => p.id === grant.recipientParticipantId);
     if (grant.conversationId !== conversation.id || !recipient) ctx.addIssue({ code: "custom", path: ["historyGrants"], message: "history grant scope mismatch" });
-    else if (grant.epoch !== recipient.sessionEpoch || grant.boundarySequence < recipient.joinedSequence || (recipient.leftSequence !== null && grant.boundarySequence > recipient.leftSequence)) ctx.addIssue({ code: "custom", path: ["historyGrants"], message: "history grant crosses participant epoch boundary" });
+    else if (grant.epoch !== recipient.sessionEpoch || grant.scopeRevision > conversation.revision || grant.boundarySequence < recipient.joinedSequence || (recipient.leftSequence !== null && grant.boundarySequence > recipient.leftSequence)) ctx.addIssue({ code: "custom", path: ["historyGrants"], message: "history grant crosses participant epoch or revision boundary" });
   }
 });
 export type Conversation = z.infer<typeof ConversationSchema>;
@@ -56,7 +57,6 @@ export type CreateConversationInput = z.infer<typeof CreateConversationInputSche
 export function assertConversationCreation(input: CreateConversationInput): void {
   const parsed = CreateConversationInputSchema.parse(input);
   const count = parsed.participants.length;
-  if (new Set(parsed.participants.map(p => p.profileId)).size !== count) throw new Error("conversation participants must use unique profiles");
   if (parsed.mode === "single" && count !== 1) throw new Error("single conversation requires exactly one participant");
   if (parsed.mode === "team" && count < 2) throw new Error("team conversation requires at least two participants");
   if (!parsed.participants.some(p => p.profileId === parsed.primaryProfileId)) throw new Error("primary profile must be a participant");
