@@ -227,6 +227,13 @@ export function App(): ReactElement {
   const [activityQuery, setActivityQuery] = useState("");
   const [apiClient, setApiClient] = useState<StudioApiClient | undefined>(undefined);
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>("runs");
+  const [navigationKind, setNavigationKind] = useState<"activities" | "rooms">("activities");
+  const [roomNavigationTarget, setRoomNavigationTarget] = useState<HTMLDivElement | null>(null);
+  const lastActivityView = useRef<"runs" | "calls">("runs");
+  useEffect(() => {
+    if (workspaceView === "runs" || workspaceView === "calls") { lastActivityView.current = workspaceView; setNavigationKind("activities"); }
+    else if (workspaceView === "rooms") setNavigationKind("rooms");
+  }, [workspaceView]);
   const [autoRefreshSeconds, setAutoRefreshSeconds] = useState<AutoRefreshSeconds>(15);
   const [runDetailTab, setRunDetailTab] = useState<RunDetailTab>("details");
   const [runDetailReloadKey, setRunDetailReloadKey] = useState(0);
@@ -1114,8 +1121,13 @@ export function App(): ReactElement {
               </Group>
             </Group>
           </Paper>
-          <Button style={{ flexShrink: 0 }} variant={workspaceView === "rooms" ? "light" : "default"} aria-pressed={workspaceView === "rooms"} onClick={() => setWorkspaceView("rooms")}>{t("rooms")}</Button>
-          <Box className="studio-navigator-list">
+          <Tabs className="studio-navigation-tabs" value={navigationKind} onChange={value => {
+            const next = value === "rooms" ? "rooms" : "activities";
+            setNavigationKind(next); setWorkspaceView(next === "rooms" ? "rooms" : lastActivityView.current);
+          }}>
+            <Tabs.List grow aria-label="会话类型"><Tabs.Tab value="activities">单次</Tabs.Tab><Tabs.Tab value="rooms">团队</Tabs.Tab></Tabs.List>
+          </Tabs>
+          <Box className="studio-navigator-list" hidden={navigationKind !== "activities"}>
             <ActivityNavigator
               runsState={runsState}
               callsState={callsState}
@@ -1143,6 +1155,7 @@ export function App(): ReactElement {
               onDeleteActivity={deleteActivity}
             />
           </Box>
+          <Box ref={setRoomNavigationTarget} className="studio-navigator-list" hidden={navigationKind !== "rooms"} />
         </Stack>
       </AppShell.Navbar>
       <AppShell.Main className="studio-main">
@@ -1159,7 +1172,7 @@ export function App(): ReactElement {
           </Paper>
 
           <Box className={workspaceScrollClassName(workspaceView)}>
-            {apiClient && <RoomPage client={apiClient} active={workspaceView === "rooms"} />}
+            {apiClient && <RoomPage client={apiClient} active={workspaceView === "rooms"} navigationTarget={roomNavigationTarget} onActivate={() => setWorkspaceView("rooms")} />}
             <Stack data-studio-section="run-workspace" hidden={workspaceView !== "runs"} gap="md">
               <Box className="run-workspace-layout">
                 <Box className="run-workspace-main">

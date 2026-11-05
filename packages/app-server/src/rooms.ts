@@ -93,7 +93,7 @@ export class StudioRooms {
     let pending = this.sessions.get(key);
     if (!pending) {
       pending = (async () => {
-        const service = new RoomService(new RoomStore(workspace.path), {}, { softwareEnabled: this.options.memberCredentialsEnabled }), supervisor = new RoomSupervisor(service, { ...this.options.supervisor, configPath: this.options.configPath, enabled: () => this.enabled(workspace.path) });
+        const service = new RoomService(new RoomStore(workspace.path), {}, { softwareEnabled: this.options.memberCredentialsEnabled, minimumMembers: 2 }), supervisor = new RoomSupervisor(service, { ...this.options.supervisor, configPath: this.options.configPath, enabled: () => this.enabled(workspace.path) });
         const executions = new RoomExecutionService(service), software = new RoomSoftwareService(service);
         const session: Session = { service, supervisor, executions, workflows: new RoomWorkflowService(service), software, executionPump: new RoomExecutionPump(service, executions, software, this.options.configPath), owned: false, error: null };
         if (this.options.autoStart !== false && !this.closed) {
@@ -195,7 +195,7 @@ export class StudioRooms {
         workspace = currentWorkspaceRegistryEntry(directory);
       }
       const outputPath = input.outputPath ?? roomDirectory(workspace.path, ["outputs"], true);
-      const service = new RoomService(new RoomStore(workspace.path));
+      const service = new RoomService(new RoomStore(workspace.path), {}, { minimumMembers: 2 });
       const state = await service.createRoom({ title: input.title, members: input.members, outputPath, idempotencyKey: input.idempotencyKey });
       registerWorkspace(workspace.path, { registryPath: this.options.registryPath, label: input.title });
       const session = await this.session(workspace, state.room.id);

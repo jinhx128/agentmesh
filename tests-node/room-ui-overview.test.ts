@@ -37,7 +37,7 @@ test("room history merges reconnect duplicates and older pages without losing di
   let state = merge(null, page([3, 4])); state = merge(state, page([4, 5])); state = merge(state, page([1, 2]));
   assert.deepEqual(state.events.map((e: any) => e.sequence), [1, 2, 3, 4, 5]);
   assert.equal(state.messages.length, 5); assert.equal(state.cursor, 5);
-  assert.throws(() => merge(state, { ...page([1]), roomId: "foreign" }), /群|room/);
+  assert.throws(() => merge(state, { ...page([1]), roomId: "foreign" }), /团队|room/);
 });
 
 test("persistent pending commands reuse their identity after a lost acknowledgement", () => {

@@ -20,7 +20,7 @@ export function roomMemberRows(data: Pick<RoomOverviewPayload, "overview" | "tas
   });
 }
 export function mergeRoomHistory(current: RoomHistoryPage | null, page: RoomHistoryPage): RoomHistoryPage {
-  if (current && current.roomId !== page.roomId) throw new Error("不能混合不同协作群的历史");
+  if (current && current.roomId !== page.roomId) throw new Error("不能混合不同团队的历史");
   const merge = <T extends { id: string; sequence: number }>(a: T[], b: T[]) => [...new Map([...a, ...b].map(item => [item.id, item])).values()].sort((x, y) => x.sequence - y.sequence);
   return { ...page, revision: Math.max(current?.revision ?? 0, page.revision), cursor: Math.max(current?.cursor ?? 0, page.cursor), events: merge(current?.events ?? [], page.events), messages: page.revision >= (current?.revision ?? 0) ? merge(current?.messages ?? [], page.messages) : merge(page.messages, current?.messages ?? []) };
 }

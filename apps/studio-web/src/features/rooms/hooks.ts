@@ -54,7 +54,7 @@ export function useRoomWorkspace(client: StudioApiClient, roomId: string, worksp
     };
     const apply = (page: RoomHistoryPage) => {
       if (!current()) return;
-      if (page.roomId !== roomId) throw new Error("事件返回了不同协作群");
+      if (page.roomId !== roomId) throw new Error("事件返回了不同团队");
       retain(mergeRoomHistory(historyRef.current, page)); cursor = Math.max(cursor, page.cursor);
     };
     void (async () => {

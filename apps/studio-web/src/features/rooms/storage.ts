@@ -5,4 +5,4 @@ export const roomBrowserStorage = {
   setItem(key: string, value: string): void { check(key); window.localStorage.setItem(key, value); },
   removeItem(key: string): void { check(key); window.localStorage.removeItem(key); },
 };
-function check(key: string) { if (!key.startsWith("agentmesh:room:")) throw new Error("浏览器持久化仅用于协作群草稿和视图"); }
+function check(key: string) { if (!key.startsWith("agentmesh:room:")) throw new Error("浏览器持久化仅用于团队草稿和视图"); }

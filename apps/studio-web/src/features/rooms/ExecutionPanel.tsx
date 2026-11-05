@@ -213,8 +213,8 @@ export function WorkflowDispatchPanel({ data, task, execution, controller: c, di
   const action = `dispatch:${execution.id}`;
   let pending = false;
   try { pending = typeof window !== "undefined" && !!roomBrowserStorage.getItem(`agentmesh:room:${scope}:execution-pending:${action}`); } catch { /* Submission reports storage errors. */ }
-  return <Stack gap="xs"><Alert color="orange">此操作会调度已有 Workflow 的原生 provider 工具权限，在群工作区运行，可能写文件或执行命令。它不使用受限 Read/Edit 文件工具配置。</Alert>
-    <Text size="xs" className="room-prewrap">群工作区：{data.workspace.path}；原执行引用：{execution.referenceId ?? "未记录"}。授权仅用于当前目标、负责人及此引用，最多一次，10 分钟有效；本次调度最长 10 分钟。授权不会自动启动。</Text>
+  return <Stack gap="xs"><Alert color="orange">此操作会调度已有 Workflow 的原生 provider 工具权限，在团队工作区运行，可能写文件或执行命令。它不使用受限 Read/Edit 文件工具配置。</Alert>
+    <Text size="xs" className="room-prewrap">团队工作区：{data.workspace.path}；原执行引用：{execution.referenceId ?? "未记录"}。授权仅用于当前目标、负责人及此引用，最多一次，10 分钟有效；本次调度最长 10 分钟。授权不会自动启动。</Text>
     {owned ? <><Text size="xs">本服务正在管理此 Workflow 调度。</Text><Button size="xs" variant="light" color="orange" disabled={disabled} onClick={() => void run(() => c.api.stopExecution(execution.id), "停止调度结果未确认，请查看执行证据并重试。")}>停止 Workflow 调度并等待退出</Button></> : <Group>
       <Button size="xs" variant="light" disabled={disabled || !canDispatch || hasGrant} onClick={() => void run(async () => {
         const grant = roomWorkflowGrant(task, execution), prior = c.pending?.command;

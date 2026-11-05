@@ -29,7 +29,7 @@ const authorizationInput = RoomActionRequestSchema.pick({ capability: true, obje
  * are bound by the invocation runtime, never deserialized from a public request.
  */
 export class RoomService {
-  constructor(readonly store: RoomStore, private readonly contextOptions: RoomContextOptions = {}, readonly executionOptions: { softwareEnabled?: boolean; permits?: InvocationResourcePermits } = {}) {}
+  constructor(readonly store: RoomStore, private readonly contextOptions: RoomContextOptions = {}, readonly executionOptions: { softwareEnabled?: boolean; permits?: InvocationResourcePermits; minimumMembers?: number } = {}) {}
   async createRoom(input: z.infer<typeof createInput>): Promise<RoomState> {
     const data = createInput.parse(input);
     const id = data.idempotencyKey ? "room-" + digest(data.idempotencyKey) : randomUUID();
@@ -42,6 +42,7 @@ export class RoomService {
       } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error instanceof Error && error.message === "room has no committed state")) return null; throw error; }
     };
     if (creationRequestHash) { const prior = existing(); if (prior) return prior; }
+    if (data.members.length < (this.executionOptions.minimumMembers ?? 1)) throw new RoomCommandError(`团队至少需要${this.executionOptions.minimumMembers}名启用成员`);
     if (data.members.filter((member) => member.role === "coordinator").length !== 1) throw new RoomCommandError("新群需要一位主持");
     const outputPath = realpathSync(data.outputPath), outputStat = statSync(outputPath);
     if (!outputStat.isDirectory() || outputPath.split(path.sep).some(p => [".agentmesh", ".git"].includes(p.toLowerCase()))) throw new RoomCommandError("输出目录无效或属于内部存储");
@@ -421,7 +422,18 @@ export class RoomService {
         userOnly(); const member = enabledRoomMember(state, command.memberId); if (member.revision !== command.expectedRevision) throw new RoomCommandError("成员职责版本已变化", member.id, member.revision, "rejected", "stale_revision");
         member.name = command.name; member.responsibility = command.responsibility; member.revision++; emit("member.changed", member.id, "成员职责已更新，下回合生效", null); return member.id;
       }
-      case "member.disable": userOnly(); requestRoomControl(state, { ...command, reassignTo: command.reassignTo ?? null }, actorId, emit); return command.memberId;
+      case "member.disable": {
+        userOnly();
+        if (this.executionOptions.minimumMembers !== undefined) {
+          enabledRoomMember(state, command.memberId);
+          // This executes under RoomStore's transaction lock. Reserve every
+          // pending disable target, including controls awaiting reassignment.
+          const disabling = new Set([command.memberId]);
+          for (const request of state.controlRequests) if (pendingRoomControl(request.state) && request.operation.type === "member.disable") disabling.add(request.operation.memberId);
+          if (state.members.filter(member => member.enabled && !disabling.has(member.id)).length < this.executionOptions.minimumMembers) throw new RoomCommandError(`团队至少需要${this.executionOptions.minimumMembers}名启用成员`);
+        }
+        requestRoomControl(state, { ...command, reassignTo: command.reassignTo ?? null }, actorId, emit); return command.memberId;
+      }
       case "coordinator.handoff": userOnly(); requestRoomControl(state, { type: "coordinator.handoff", fromMemberId: state.room.coordinatorId, toMemberId: command.memberId }, actorId, emit); return command.memberId;
       case "room.archive": userOnly(); requestRoomControl(state, { type: "room.archive" }, actorId, emit); return state.room.id;
       case "room.restore": userOnly(); state.room.state = "open"; emit("room.restored", state.room.id, "协作群已恢复", null); return state.room.id;

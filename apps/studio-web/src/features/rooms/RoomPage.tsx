@@ -1,6 +1,8 @@
+import { createPortal } from "react-dom";
+import { RoomNavigator } from "./RoomNavigator.js";
 import { roomBrowserStorage } from "./storage.js";
 import { Alert, Button, Group, Loader, Paper, Select, Stack, Tabs, Text, Title } from "@mantine/core";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { StudioApiClient } from "../../api/client.js";
 import { loadStudioAgents, type StudioAgentSummary } from "../../api/agents.js";
 import type { RoomListPayload } from "../../api/rooms.js";
@@ -25,14 +27,20 @@ import type { RoomFocus } from "./SourceLinks.js";
 function preference(key: string): string | null { try { return roomBrowserStorage.getItem(key); } catch { return null; } }
 function remember(key: string, value: string): void { try { roomBrowserStorage.setItem(key, value); } catch { /* Optional preference. */ } }
 const selectionKey = "agentmesh:room:selection";
-export function RoomPage({ client, active }: { client: StudioApiClient; active: boolean }) {
+export function RoomPage({ client, active, navigationTarget, onActivate }: { client: StudioApiClient; active: boolean; navigationTarget: HTMLElement | null; onActivate(): void }) {
   const [list, setList] = useState<RoomListPayload | null>(null), [agents, setAgents] = useState<StudioAgentSummary[]>([]);
   const [selected, setSelected] = useState<string | null>(() => preference(selectionKey)), [creating, setCreating] = useState(false), [error, setError] = useState<string | null>(null);
-  const reload = useCallback(async () => {
+  const [query, setQuery] = useState(""), [loading, setLoading] = useState(false);
+  const loadGeneration = useRef(0);
+  const reload = useCallback(async (preferredSelection?: string) => {
+    const generation = ++loadGeneration.current; setLoading(true);
     try {
-      const next = await client.getJson<RoomListPayload>("/api/rooms"); setList(next); setError(null);
-      setSelected(current => current && next.rooms.some(r => `${r.workspaceId}:${r.roomId}` === current) ? current : next.rooms[0] ? `${next.rooms[0].workspaceId}:${next.rooms[0].roomId}` : null);
-    } catch (failure) { setError(failure instanceof Error ? failure.message : "协作群列表读取失败"); }
+      const next = await client.getJson<RoomListPayload>("/api/rooms");
+      if (generation !== loadGeneration.current) return;
+      setList(next); setError(null);
+      setSelected(current => { const desired = preferredSelection ?? current; return desired && next.rooms.some(r => `${r.workspaceId}:${r.roomId}` === desired) ? desired : next.rooms[0] ? `${next.rooms[0].workspaceId}:${next.rooms[0].roomId}` : null; });
+    } catch (failure) { if (generation === loadGeneration.current) setError(failure instanceof Error ? failure.message : "团队列表读取失败"); }
+    finally { if (generation === loadGeneration.current) setLoading(false); }
   }, [client]);
   useEffect(() => {
     if (!active) return;
@@ -43,11 +51,11 @@ export function RoomPage({ client, active }: { client: StudioApiClient; active: 
   const room = list?.rooms.find(r => `${r.workspaceId}:${r.roomId}` === selected);
   const diagnostics = roomDiscoveryDiagnostics(list?.diagnostics ?? []);
   return <Stack gap="md" className="room-page" data-studio-section="rooms-workspace" hidden={!active}>
-    <Group justify="space-between" align="end"><Select className="room-picker" aria-label="协作群" placeholder="选择长期团队" searchable value={selected} allowDeselect={false} onChange={setSelected} data={list?.rooms.map(r => ({ value: `${r.workspaceId}:${r.roomId}`, label: `${r.title} · ${roomStatusLabel(r.state)}${r.unreadChanges ? ` · ${r.unreadChanges} 条变化` : ""}` })) ?? []} /><Group><Button variant="default" onClick={() => void reload()}>刷新</Button><Button onClick={() => setCreating(true)}>创建协作群</Button></Group></Group>
+    {navigationTarget && createPortal(<RoomNavigator list={list} selected={selected} query={query} loading={loading} onQueryChange={setQuery} onSelect={value => { setSelected(value); onActivate(); }} onRefresh={() => void reload()} onCreate={() => { onActivate(); setCreating(true); }} />, navigationTarget)}
     {error && <Alert color="red">{error}</Alert>}
-    {!!diagnostics.total && <Alert color="orange" title={`有 ${diagnostics.total} 项目录或协作群暂未读取成功`}><Text size="sm">已读取的协作群仍可使用；可稍后点击刷新。</Text><details><summary>查看原因</summary>{diagnostics.items.map((item, index) => <Text key={index} size="sm">{item.message}{item.count > 1 ? `（${item.count} 项）` : ""}</Text>)}{diagnostics.remaining > 0 && <Text size="sm">另有 {diagnostics.remaining} 项，请刷新后重试。</Text>}</details></Alert>}
+    {!!diagnostics.total && <Alert color="orange" title={`有 ${diagnostics.total} 项目录或团队暂未读取成功`}><Text size="sm">已读取的团队仍可使用；可稍后点击刷新。</Text><details><summary>查看原因</summary>{diagnostics.items.map((item, index) => <Text key={index} size="sm">{item.message}{item.count > 1 ? `（${item.count} 项）` : ""}</Text>)}{diagnostics.remaining > 0 && <Text size="sm">另有 {diagnostics.remaining} 项，请刷新后重试。</Text>}</details></Alert>}
     {room ? <RoomWorkspace key={`${room.workspaceId}:${room.roomId}`} client={client} active={active} roomId={room.roomId} workspaceId={room.workspaceId} agents={agents} /> : <Paper withBorder radius="md" p="xl"><Stack><Title order={3}>让团队持续协作</Title><Text c="dimmed">建立团队，给主持、研究员和复核员分配职责。目标完成后，成员、过程和成果继续保留。</Text><Text size="sm">支持所供资料的方案、研究和文档；认证服务可配置经验证的受限文件执行与软件检查，具体入口和授权见任务详情。</Text></Stack></Paper>}
-    {creating && <CreateRoomDialog client={client} agents={agents} workspaces={list?.workspaces ?? []} onClose={() => setCreating(false)} onCreated={created => { setCreating(false); setSelected(`${created.workspace.id}:${created.roomId}`); void reload(); }} />}
+    {creating && <CreateRoomDialog client={client} agents={agents} workspaces={list?.workspaces ?? []} onClose={() => setCreating(false)} onCreated={created => { setCreating(false); const key = `${created.workspace.id}:${created.roomId}`; setSelected(key); onActivate(); void reload(key); }} />}
   </Stack>;
 }
 
@@ -57,7 +65,7 @@ function RoomWorkspace({ client, roomId, workspaceId, active, agents }: { client
   const [focus, setFocus] = useState<RoomFocus | null>(null);
   const [receiver, setReceiver] = useState<string | null>(() => preference(prefix + "receiver")), [goal, setGoal] = useState(() => preference(prefix + "goal") ?? "current"), [tab, setTab] = useState(() => preference(prefix + "tab") ?? "conversation");
   useEffect(() => { remember(prefix + "goal", goal); remember(prefix + "tab", tab); if (receiver) remember(prefix + "receiver", receiver); }, [prefix, goal, tab, receiver]);
-  if (!data) return <Stack>{c.error && <Alert color="red">{c.error}</Alert>}<Group><Loader size="sm" /><Text>读取协作群…</Text></Group></Stack>;
+  if (!data) return <Stack>{c.error && <Alert color="red">{c.error}</Alert>}<Group><Loader size="sm" /><Text>读取团队…</Text></Group></Stack>;
   const goalId = goal === "current" ? data.room.currentGoalId : goal === "chat" ? null : goal;
   const action = (value: string) => {
     if (["decisions", "grants", "blockedTasks", "failures", "interrupted"].includes(value)) { setGoal("current"); setTab(["decisions", "grants"].includes(value) ? "decisions" : "tasks"); }

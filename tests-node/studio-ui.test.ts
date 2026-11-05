@@ -2654,7 +2654,7 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
 
   assert.deepEqual(
     MANUAL_SECTIONS.map((section) => section.label),
-    ["概览", "安装与环境", "快速上手", "协作群", "核心概念", "操作与排障", "架构与数据"],
+    ["概览", "安装与环境", "快速上手", "团队", "核心概念", "操作与排障", "架构与数据"],
   );
   const overview = MANUAL_SECTIONS.find((section) => section.id === "overview");
   assert.ok(overview);
@@ -2689,11 +2689,11 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
   const rooms = MANUAL_SECTIONS.find((section) => String(section.id) === "rooms");
   assert.ok(rooms, "Studio must explain the persistent, artifact-neutral room workflow");
   const roomCopy = rooms.items.flatMap(item => [item.body, ...item.details]).join("\n");
-  for (const text of ["创建协作群", "主持", "能力验证", "交付清单", "上下文", "逐项采纳", "核对", "无 Git", "Read/Edit", "独立复核", "rooms.enabled", "动态端口"]) assert.ok(roomCopy.includes(text), text);
+  for (const text of ["创建团队", "主持", "能力验证", "交付清单", "上下文", "逐项采纳", "核对", "无 Git", "Read/Edit", "独立复核", "rooms.enabled", "动态端口"]) assert.ok(roomCopy.includes(text), text);
   assert.match(roomCopy, /任意模型shell与Git管理目录不在受限能力内/);
   assert.match(roomCopy, /Run.*保留|保留.*Run/);
   assert.match(roomCopy, /新版本不继承旧版复核/);
-  assert.match(roomCopy, /群自身工作区/);
+  assert.match(roomCopy, /团队自身工作区/);
   assert.match(roomCopy, /配置优先级/);
   const concepts = MANUAL_SECTIONS.find((section) => section.id === "concepts");
   assert.ok(concepts);

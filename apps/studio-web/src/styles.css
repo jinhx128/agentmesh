@@ -329,6 +329,14 @@ button:not(:disabled),
   flex: 1 1 auto;
 }
 
+.studio-navigator-list[hidden] { display: none; }
+.studio-navigation-tabs { flex: 0 0 auto; }
+.studio-navigation-tabs .mantine-Tabs-list { width: 100%; }
+.room-navigator-items { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 2px; }
+.room-navigator-item { flex: 0 0 auto; width: 100%; height: auto; min-height: 68px; padding: 12px; text-align: left; }
+.room-navigator-item .mantine-Button-label { width: 100%; white-space: normal; }
+.room-navigator-item[aria-current="page"] { box-shadow: inset 0 0 0 1px var(--mantine-color-agentmesh-4); }
+
 .studio-data-navigator {
   display: flex;
   flex-direction: column;

@@ -12,6 +12,7 @@ import { RoomService } from "../packages/runtime/src/rooms/service.js";
 import { RoomStore } from "../packages/runtime/src/rooms/store.js";
 import { RoomScheduler } from "../packages/runtime/src/rooms/scheduler.js";
 import { RoomMaterialService } from "../packages/runtime/src/rooms/materials.js";
+import { RoomClient } from "../packages/sdk/src/rooms.js";
 
 async function setup(t: any, options: { rooms?: StudioRoomOptions; config?: string } = {}) {
   const workspace = mkdtempSync(path.join(tmpdir(), "room-api-"));
@@ -50,6 +51,53 @@ test("room HTTP routes require existing auth and expose one-revision overview wi
   assert.equal(result.body.runtime.status, "offline");
   const list = await c.request("/api/rooms?scope=current");
   assert.equal(list.status, 200); assert.equal(list.body.rooms[0].roomId, c.state.room.id);
+});
+
+test("public room creation requires two enabled members and replays successful legacy creation", async t => {
+  const c = await setup(t), members = [{ agentId: "test", name: "主持", role: "coordinator", responsibility: "汇总" }];
+  const single = await c.request("/api/rooms", { title: "单人成员", members, idempotencyKey: randomUUID() });
+  assert.equal(single.status, 422); assert.match(single.body.error, /团队至少需要2名启用成员/);
+  const pair = await c.request("/api/rooms", { title: "双人成员", members: [...members, { ...members[0], name: "专员", role: "specialist" }], idempotencyKey: randomUUID() });
+  assert.equal(pair.status, 201); assert.equal(pair.body.members.filter((member: any) => member.enabled).length, 2);
+  const input = { title: "历史单人群", outputPath: c.output, members: [{ ...members[0], role: "coordinator" as const }], idempotencyKey: randomUUID() };
+  const legacy = await c.service.createRoom(input);
+  const overview = await c.request(c.root + "/overview");
+  const replay = await c.request("/api/rooms", { ...input, workspaceId: overview.body.workspace.id });
+  assert.equal(replay.status, 201); assert.equal(replay.body.roomId, legacy.room.id); assert.equal(replay.body.members.length, 1);
+});
+
+test("public member disable keeps two enabled members and serializes concurrent disables", async t => {
+  const c = await setup(t), minimumError = /团队至少需要2名启用成员/;
+  const denied = await c.command({ type: "member.disable", memberId: c.state.members[1].id });
+  assert.equal(denied.status, 422); assert.match(denied.body.receipt.reason, minimumError);
+  const sdk = new RoomClient({ url: c.url, token: "secret" });
+  const sdkDenied = await sdk.command(c.state.room.id, { idempotencyKey: randomUUID(), goalId: null, goalGeneration: null, command: { type: "member.disable", memberId: c.state.members[1].id } });
+  assert.equal(sdkDenied.receipt.status, "rejected"); assert.match(sdkDenied.receipt.reason, minimumError);
+  const third = await c.command({ type: "member.add", agentId: "test", name: "第三成员", responsibility: "协作" });
+  assert.equal(third.status, 200);
+  const results = await Promise.all([c.command({ type: "member.disable", memberId: c.state.members[1].id }), c.command({ type: "member.disable", memberId: third.body.receipt.entityId })]);
+  assert.deepEqual(results.map(result => result.status).sort(), [200, 422]);
+  assert.match(results.find(result => result.status === 422)!.body.receipt.reason, minimumError);
+  assert.equal(c.store.read(c.state.room.id).members.filter(member => member.enabled).length, 2);
+});
+
+test("pending public member disable reserves the minimum headcount before settling", async t => {
+  const c = await setup(t), third = await c.command({ type: "member.add", agentId: "test", name: "第三成员", responsibility: "协作" });
+  await c.command({ type: "goal.create", title: "保留任务", request: "研究", criteria: ["报告"], deliveries: [{ id: "report", kind: "document", title: "报告", required: true, reviewRequired: false, state: "draft", acceptedVersionId: null }] });
+  const goal = c.store.read(c.state.room.id).goals[0];
+  const assigned = await c.command({ type: "task.propose", title: "待安置任务", ownerId: c.state.members[1].id, criteria: ["结果"], dependsOn: [] }, randomUUID(), { goalId: goal.id, goalGeneration: goal.generation });
+  assert.equal(assigned.status, 200);
+  const disableKey = randomUUID(), disableCommand = { type: "member.disable", memberId: c.state.members[1].id };
+  const first = await c.command(disableCommand, disableKey);
+  assert.equal(first.status, 200);
+  assert.ok(c.store.read(c.state.room.id).controlRequests.some(request => request.state === "waiting_assignment" && request.operation.type === "member.disable"));
+  const second = await c.command({ type: "member.disable", memberId: third.body.receipt.entityId });
+  assert.equal(second.status, 422); assert.match(second.body.receipt.reason, /团队至少需要2名启用成员/);
+  const replacement = await c.command({ type: "member.disable", memberId: c.state.members[1].id, reassignTo: third.body.receipt.entityId });
+  assert.equal(replacement.status, 200);
+  assert.equal(c.store.read(c.state.room.id).members.filter(member => member.enabled).length, 2);
+  const replay = await c.command(disableCommand, disableKey);
+  assert.equal(replay.status, 200); assert.equal(replay.body.replayed, true);
 });
 
 test("rooms configuration defaults on, preserves an explicit off value and rejects invalid values", async t => {
@@ -221,7 +269,7 @@ test("history is paged, includes linked message bodies, and future cursors requi
 test("HTTP creates a persistent room without Git and context preview does not create a turn", async t => {
   const c = await setup(t);
   const list = await c.request("/api/rooms?scope=current"); assert.equal(list.status, 200);
-  const result = await c.request("/api/rooms", { title: "文档群", outputPath: c.output, members: [{ agentId: "test", name: "主持", role: "coordinator", responsibility: "写文档" }], workspaceId: list.body.workspaces[0].id });
+  const result = await c.request("/api/rooms", { title: "文档群", outputPath: c.output, members: [{ agentId: "test", name: "主持", role: "coordinator", responsibility: "写文档" }, { agentId: "test", name: "专员", role: "specialist", responsibility: "复核" }], workspaceId: list.body.workspaces[0].id });
   assert.equal(result.status, 201);
   const message = await c.command({ type: "message.send", to: c.state.members[0].id, body: "准备下次答复" });
   const preview = await c.request(c.root + "/context-preview", { memberId: c.state.members[0].id, goalId: null, taskId: null, triggerMessageIds: [message.body.receipt.entityId] });
@@ -241,7 +289,7 @@ test("oversized HTTP JSON gets a bounded 413 response and malformed JSON gets 40
 
 test("managed creation is retry-safe and output directory repair is an explicit user command", async t => {
   const c = await setup(t), key = randomUUID();
-  const input = { idempotencyKey: key, title: "持久文档组", members: [{ agentId: "test", name: "主持", role: "coordinator", responsibility: "撰写" }] };
+  const input = { idempotencyKey: key, title: "持久文档组", members: [{ agentId: "test", name: "主持", role: "coordinator", responsibility: "撰写" }, { agentId: "test", name: "专员", role: "specialist", responsibility: "复核" }] };
   const [first, repeated] = await Promise.all([c.request("/api/rooms", input), c.request("/api/rooms", input)]);
   assert.equal(first.status, 201); assert.equal(repeated.status, 201); assert.equal(first.body.roomId, repeated.body.roomId);
   assert.equal((await c.request("/api/rooms", { ...input, title: "不同请求" })).status, 409);
