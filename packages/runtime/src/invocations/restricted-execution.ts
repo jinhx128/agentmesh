@@ -58,7 +58,7 @@ export async function prepareRestrictedExecution(options: RestrictedExecutionOpt
 
 /** Internal execution building block; Room caller must consume its precise
  * goal/member/path grant in authorize. No caller-supplied certificate accepted. */
-export async function startRestrictedExecution(options: RestrictedExecutionOptions & { authorize: () => Promise<void> }) {
+export async function startRestrictedExecution(options: RestrictedExecutionOptions & { authorize: () => Promise<void>; assertAuthorized?: () => void }) {
   if (typeof options.authorize !== "function" || !Number.isSafeInteger(options.timeoutMs) || options.timeoutMs < 1) throw new Error("explicit host authorization and bounded timeout are required");
   const prepared = await prepareRestrictedExecution(options), certificate = findRestrictedCapabilityEvidence(prepared.workspace, prepared.identity);
   const checkpoints = new WorkspaceCheckpointService(prepared.target, { permits: prepared.permits, storageWorkspace: prepared.workspace });
@@ -74,7 +74,7 @@ export async function startRestrictedExecution(options: RestrictedExecutionOptio
       await options.authorize(); signal.throwIfAborted();
       writeRoomFile(path.join(directory, "intent.json"), JSON.stringify({ schemaVersion: 1, id, target: prepared.target, identity: prepared.identity, probeId: certificate.probeId, promptHash: hash(options.prompt), beforeCheckpointId: captured.before.id, createdAt: new Date().toISOString() }));
     },
-    beforeSpawn: () => { prepared.assertAuthorityCurrent(); findRestrictedCapabilityEvidence(prepared.workspace, prepared.identity); },
+    beforeSpawn: () => { prepared.assertAuthorityCurrent(); findRestrictedCapabilityEvidence(prepared.workspace, prepared.identity); options.assertAuthorized?.(); },
   });
   const result = (async () => {
     const process = await call.result;
@@ -94,9 +94,9 @@ export async function startRestrictedExecution(options: RestrictedExecutionOptio
       status = "succeeded";
     } catch (error) { failureHash = hash(String(error)); }
     const safe = { schemaVersion: 1, id, status, beforeCheckpointId: captured.before?.id ?? null, afterCheckpointId: afterCheckpoint?.id ?? null, finalHash: finalText === null ? null : hash(finalText), toolCalls, failureHash,
-      lifecycle: { pid: process.pid, exitCode: process.exitCode, cancelled: process.cancelled, timedOut: process.timedOut, closeConfirmed: process.closeConfirmed, processGroupGone: process.processGroupGone, diagnostics: process.diagnostics } };
+      lifecycle: { pid: process.pid, spawned: process.spawned, startedAt: process.startedAt, exitCode: process.exitCode, cancelled: process.cancelled, timedOut: process.timedOut, closeConfirmed: process.closeConfirmed, processGroupGone: process.processGroupGone, diagnostics: process.diagnostics } };
     writeRoomFile(path.join(directory, "result.json"), JSON.stringify(safe));
     return { ...safe, finalText, beforeCheckpoint: captured.before, afterCheckpoint };
   })().finally(async () => { await call.release(); });
-  return { id, directory, stop: () => controller.abort(), result };
+  return { id, directory, started: call.pid !== null, stop: () => controller.abort(), result };
 }

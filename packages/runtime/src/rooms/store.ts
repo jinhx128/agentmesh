@@ -11,7 +11,7 @@ const Hash = z.string().regex(/^[a-f0-9]{64}$/);
 const RoomId = z.string().max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/);
 const PointerSchema = z.strictObject({ schemaVersion: z.literal(1), roomId: RoomId, revision: z.number().int().positive(), sequence: z.number().int().nonnegative(), transactionId: z.string().regex(/^\d+-[a-f0-9-]{36}$/), checksum: Hash, manifestHash: Hash, eventsHash: Hash });
 type Pointer = z.infer<typeof PointerSchema>;
-const collections = ["members", "goals", "tasks", "turns", "messages", "contextEntries", "contextSnapshots", "artifactVersions", "reviews", "decisions", "recordedDecisions", "grants", "materialRequests", "materialVersions", "receipts", "controlRequests", "actionRequests"] as const;
+const collections = ["members", "goals", "tasks", "turns", "messages", "contextEntries", "contextSnapshots", "artifactVersions", "reviews", "decisions", "recordedDecisions", "grants", "materialRequests", "materialVersions", "receipts", "controlRequests", "actionRequests", "executions"] as const;
 export type RoomCollection = typeof collections[number] | "outbox";
 type Receipt = z.infer<typeof RoomActionReceiptSchema>;
 type Event = z.infer<typeof RoomEventSchema>;
@@ -21,7 +21,7 @@ type Dedup = z.infer<typeof DedupSchema>;
 const IndexSchema = z.strictObject({
   schemaVersion: z.literal(1), room: RoomStateSchema.shape.room,
   messageOrder: z.literal("sequence").optional(),
-  collections: z.strictObject(Object.fromEntries(collections.map((key) => [key, ["controlRequests", "actionRequests"].includes(key) ? z.array(Hash).default([]) : z.array(Hash)]))),
+  collections: z.strictObject(Object.fromEntries(collections.map((key) => [key, ["controlRequests", "actionRequests", "executions"].includes(key) ? z.array(Hash).default([]) : z.array(Hash)]))),
   commands: z.array(DedupSchema), eventIds: z.array(z.string().min(1)),
 });
 const OutboxSchema = z.strictObject({ schemaVersion: z.literal(1), items: z.array(Hash) });
@@ -264,7 +264,9 @@ export class RoomStore {
   private commit(input: RoomState, events: Event[], commands: Dedup[], eventIds: string[], previous: Pointer | null): void {
     const state = RoomStateSchema.parse(input), roomId = state.room.id, directory = this.directory(roomId);
     for (const item of [...state.contextSnapshots, ...state.artifactVersions, ...state.materialVersions]) this.readBlob(roomId, item.bodyRef);
+    for (const version of state.artifactVersions) if (version.executionBinding) this.readBlob(roomId, version.executionBinding.checkResultRef);
     for (const turn of state.turns) for (const ref of [turn.invocationRef, turn.invocationStartedRef, turn.invocationResultRef, turn.protocolRef, turn.recoveryRef]) if (ref) this.readBlob(roomId, ref);
+    for (const execution of state.executions) if (execution.resultRef) this.readBlob(roomId, execution.resultRef);
     if (state.outbox.some((item) => !eventIds.includes(item.eventId))) throw new Error("outbox references an uncommitted or foreign event");
     const refs = Object.fromEntries(collections.map((key) => [key, (key === "messages" ? [...state.messages].sort((a, b) => a.sequence - b.sequence) : state[key]).map((item) => this.persistBlob(roomId, json(item)))]));
     const outbox = state.outbox.map((item) => this.persistBlob(roomId, json(item)));

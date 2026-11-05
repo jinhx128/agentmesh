@@ -10,6 +10,7 @@ import { readRoomFile, roomDirectory, roomProcessOwner } from "../rooms/transact
 import { RoomCommandError, roomTaskReadyState } from "../rooms/tasks.js";
 import { invocationDiagnostic, type InvocationProcessResult } from "./process.js";
 import { startResourceInvocation } from "./resource-invocation.js";
+import { InvocationResourcePermits } from "./resource-permits.js";
 import { applyRoomTurnResult, assertRoomTurnActor, type RoomProtocolResult, type RoomTurnActor } from "./protocol.js";
 import type { RoomEventDraft } from "../rooms/store.js";
 import { reserveRoomRepair } from "./repair.js";
@@ -69,7 +70,7 @@ export function findRoomCapabilityEvidence(workspace: string, identity: RoomCapa
  * binds an already-claimed turn to one fresh, cancellable provider invocation. */
 export class RoomInvocationRunner {
   private active = new Map<string,AbortController>();
-  constructor(readonly service:RoomService,private readonly options:{configPath?:string}={}) {}
+  constructor(readonly service:RoomService,private readonly options:{configPath?:string; permits?:InvocationResourcePermits}={}) {}
   stopTurn(roomId:string,turnId:string) { this.active.get(roomId+":"+turnId)?.abort(); }
   async startTurn(roomId:string,actor:RoomTurnActor,options:{timeoutMs:number}): Promise<{stop:()=>void;result:Promise<RoomInvocationCompletion>}> {
     const key=roomId+":"+actor.turnId;
@@ -95,7 +96,7 @@ export class RoomInvocationRunner {
       const member=state.members.find(m=>m.id===turn.memberId)!;
       const cwd=roomDirectory(this.service.store.workspace,[".agentmesh","rooms",roomId,"attempts",turn.attemptId],true);
       const input=this.service.store.readBlob(roomId,snapshot.bodyRef).toString("utf8");
-      const call=await prepareRegisteredRoomInvocation({workspace:this.service.store.workspace,executionCwd:cwd,agentId:member.agentId,prompt:input,configPath:this.options.configPath,signal:controller.signal});
+      const call=await prepareRegisteredRoomInvocation({workspace:this.service.store.workspace,executionCwd:cwd,agentId:member.agentId,prompt:input,configPath:this.options.configPath,signal:controller.signal,permitDirectory:this.options.permits?.directory});
       const probe=findRoomCapabilityEvidence(call.workspace,call.identity), probeRef=this.service.store.putBlob(roomId,JSON.stringify(probe));
       const intent=RoomInvocationIntentSchema.parse({
         schemaVersion:1,attemptId:turn.attemptId,turnId:turn.id,epoch:turn.epoch,memberId:member.id,agentId:member.agentId,
@@ -115,7 +116,7 @@ export class RoomInvocationRunner {
       let startWrite:Promise<unknown>=Promise.resolve();
       const goal=state.goals.find(g=>g.id===turn.goalId), timeoutMs=Math.min(options.timeoutMs,goal ? goal.budget.activeDurationMs-goal.budget.activeElapsedMs : options.timeoutMs);
       const processHandle=await startResourceInvocation({
-        command:call.execution.resolvedCommand,args:call.prepared.command.slice(1),cwd:call.executionCwd,env:call.execution.env,stdin:call.prepared.stdin,timeoutMs,signal:controller.signal,waitTimeoutMs:0,
+        command:call.execution.resolvedCommand,args:call.prepared.command.slice(1),cwd:call.executionCwd,env:call.execution.env,stdin:call.prepared.stdin,timeoutMs,signal:controller.signal,waitTimeoutMs:0,permits:this.options.permits,
         onEvent:event=>{
           if(event.type!=="started") return;
           const started=RoomInvocationStartedSchema.parse({schemaVersion:1,intentRef,startedAt:event.at,owner:roomProcessOwner(event.pid)});

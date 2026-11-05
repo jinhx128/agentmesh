@@ -7,6 +7,7 @@ import { MemberDetail, TurnDetail } from "./MemberDetail.js";
 import { SourceLinks, type RoomFocus, type RoomNavigate } from "./SourceLinks.js";
 import { useRoomRead } from "./read.js";
 import { roomStatusLabel } from "./model.js";
+import { ExecutionPanel, roomTaskExecutionsUnsettled } from "./ExecutionPanel.js";
 
 type Props = { data: RoomOverviewPayload; controller: RoomWorkspaceController; focus: RoomFocus; onOpen: RoomNavigate };
 export function RoomDetails({ onClose, onEditMember, ...props }: Props & { onClose: () => void; onEditMember: (id: string) => void }) {
@@ -27,7 +28,7 @@ export function TaskDetail({ data, controller: c, taskId, onOpen }: Props & { ta
   const [evidenceIds, setEvidenceIds] = useState<string[]>([]), [waiverReason, setWaiverReason] = useState("");
   const task = data.tasks.find(t => t.id === taskId);
   if (!task) return <Alert color="orange">任务不存在</Alert>;
-  const unsettled = data.turns.some(t => t.taskId === task.id && (["queued", "starting", "running", "stopping"].includes(t.state) || (t.state === "interrupted" && !t.reconciliation)));
+  const unsettled = data.turns.some(t => t.taskId === task.id && (["queued", "starting", "running", "stopping"].includes(t.state) || (t.state === "interrupted" && !t.reconciliation))) || roomTaskExecutionsUnsettled(data, task);
   const editable = task.goalId === data.room.currentGoalId && data.room.state === "open";
   const canAccept = !["done", "cancelled"].includes(task.state), canWaive = !task.waiver && (task.state !== "done" || task.stale);
   const choices = [
@@ -38,7 +39,8 @@ export function TaskDetail({ data, controller: c, taskId, onOpen }: Props & { ta
   ];
   return <Stack gap="sm"><Title order={4}>{task.title}</Title><Badge>{roomStatusLabel(task.state)}</Badge><Text size="sm">验收：{task.criteria.join("；")}</Text><Text size="sm">下一步：{task.nextStep ?? "未记录"}</Text>{task.stale && <Alert color="orange">任务依据已变化，原验收需重新核对。</Alert>}<Group>{[task.ownerId, task.reviewerId].filter((id): id is string => !!id).map(id => <Button variant="subtle" size="xs" key={id} onClick={() => onOpen({ kind: "member", id })}>{data.members.find(m => m.id === id)?.name ?? id}</Button>)}</Group><Title order={5}>依赖与验收</Title>{task.dependsOn.map(id => <Button key={id} size="xs" variant="subtle" onClick={() => onOpen({ kind: "task", id })}>{data.tasks.find(t => t.id === id)?.title ?? id}</Button>)}{task.acceptance && <><Text size="xs">已验收：{task.acceptance.criteria.join("；")}</Text>{task.acceptance.evidence.map((e, i) => <Button key={i} size="compact-xs" variant="subtle" onClick={() => onOpen(e.kind === "artifact" ? { kind: "artifact", artifactVersionId: e.id } : e.kind === "message" ? { kind: "message", messageId: e.id } : { kind: "decision", decisionId: e.id })}>验收依据 {i + 1}</Button>)}</>}{task.waiver && <Text size="xs">豁免原因：{task.waiver.reason}</Text>}
     <Title order={5}>成果</Title>{data.artifacts.filter(v => v.taskId === taskId).map(v => <Button key={v.id} size="xs" variant="light" onClick={() => onOpen({ kind: "artifact", artifactVersionId: v.id })}>{v.title} · {v.id.slice(0, 8)}{v.branch ? " · 分叉" : ""}</Button>)}<Title order={5}>调用与实际上下文</Title>{data.turns.filter(t => t.taskId === taskId).map(t => <Button key={t.id} size="xs" variant="subtle" onClick={() => onOpen({ kind: "turn", id: t.id })}>{data.members.find(m => m.id === t.memberId)?.name} · {roomStatusLabel(t.state)} · {t.purpose}</Button>)}
-    {editable && (canAccept || canWaive) && <Paper withBorder p="sm"><Stack gap="xs"><Title order={5}>人工验收任务</Title><Text size="xs">根据上方验收要求选择具体依据。系统仍会核查依据、独立复核和结构化完成条件。</Text>{unsettled && <Alert color="orange">先等待回合结束或核对中断结果，再验收或豁免。</Alert>}
+    <ExecutionPanel data={data} controller={c} task={task} />
+    {editable && (canAccept || canWaive) && <Paper withBorder p="sm"><Stack gap="xs"><Title order={5}>人工验收任务</Title><Text size="xs">根据上方验收要求选择具体依据。系统仍会核查依据、独立复核和结构化完成条件。</Text>{unsettled && <Alert color="orange">先等待回合及任务执行结束，或核对中断结果，再验收或豁免。</Alert>}
       {canAccept && <><MultiSelect label="选择验收依据" disabled={c.busy || unsettled} data={choices} value={evidenceIds} onChange={setEvidenceIds} /><Button disabled={c.busy || unsettled || !evidenceIds.length} onClick={() => void c.send({ type: "task.accept", taskId: task.id, expectedRevision: task.revision, evidence: evidenceIds.map(value => { const [kind, ...id] = value.split(":"); return { kind: kind as "artifact" | "message" | "decision", id: id.join(":") }; }) }, task.goalId)}>按所选证据验收任务</Button></>}
       {canWaive && <><Textarea label="明确豁免此任务的原因" value={waiverReason} disabled={c.busy || unsettled} onChange={e => setWaiverReason(e.currentTarget.value)} /><Text size="xs">豁免只解除任务义务，必需交付仍须单独采纳。</Text><Button color="orange" variant="light" disabled={c.busy || unsettled || !waiverReason.trim()} onClick={() => void c.send({ type: "task.waive", taskId: task.id, expectedRevision: task.revision, reason: waiverReason }, task.goalId)}>记录原因并豁免任务</Button></>}
     </Stack></Paper>}

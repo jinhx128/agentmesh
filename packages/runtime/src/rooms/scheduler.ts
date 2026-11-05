@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { roomControlBlocksWork, roomTaskIsRunnable, type RoomState } from "@agentmesh/core";
+import { roomControlBlocksWork, roomExecutionIsUnresolved, roomTaskIsRunnable, type RoomState } from "@agentmesh/core";
 import { RoomService } from "./service.js";
 import { activeRoomTurn } from "./tasks.js";
 import { reserveRoomCall, roomGoalElapsedMs } from "./budget.js";
@@ -19,6 +19,7 @@ function selectRoomWork(s: RoomState): Selection | null {
   if (s.room.state !== "open") return null;
   const available = (memberId: string, goalId: string | null, taskId: string | null) => s.members.some(m => m.id === memberId && m.enabled)
     && !s.turns.some(t => t.memberId === memberId && occupied(t))
+    && !s.executions.some(e => (e.memberId === memberId || e.taskId === taskId) && roomExecutionIsUnresolved(e))
     && !s.controlRequests.some(r => roomControlBlocksWork(s, r, { memberId, goalId, taskId }))
     && !s.tasks.some(t => t.id === taskId && t.suspended);
   const candidates: Selection[] = [];
@@ -31,11 +32,12 @@ function selectRoomWork(s: RoomState): Selection | null {
   const goal = s.goals.find(g => g.id === s.room.currentGoalId && g.state === "active");
   if (!goal || !s.room.coordinatorId) return candidates[0] ?? null;
   const budget = goal.budget, running = s.turns.filter(t => t.goalId === goal.id && occupied(t));
-  if (budget.activeElapsedMs >= budget.activeDurationMs || running.length >= budget.maxConcurrency) return candidates[0] ?? null;
+  const activeExecutions = s.executions.filter(e => e.goalId === goal.id && roomExecutionIsUnresolved(e));
+  if (budget.activeElapsedMs >= budget.activeDurationMs || running.length + activeExecutions.length >= budget.maxConcurrency) return candidates[0] ?? null;
   if (budget.chargedCalls >= budget.maxCalls - budget.reservedClosingCalls) {
     // Wait for current work to settle before the one read-only summary. A hard
     // wall-time deadline has no grace period and never starts this call.
-    if (!running.length && !budget.closingTurnId && budget.chargedCalls < budget.maxCalls && available(s.room.coordinatorId, goal.id, null)) {
+    if (!running.length && !activeExecutions.length && !budget.closingTurnId && budget.chargedCalls < budget.maxCalls && available(s.room.coordinatorId, goal.id, null)) {
       return candidates[0] ?? { memberId: s.room.coordinatorId, goalId: goal.id, taskId: null, purpose: "summarize", workIds: [], messageIds: [], reviewTargetId: null, priority: 3, closing: true };
     }
     return candidates[0] ?? null;
@@ -98,7 +100,7 @@ export class RoomScheduler {
           turn.state = "cancelled";
           return { events: [{ id: randomUUID(), type: "turn.changed", actorId: "user", entityId: turn.id, goalId: turn.goalId, message: "继续回合的工作范围已失效，取消启动" }], receipt: { status: "accepted", entityId: null, entityRevision: null, reason: "继续范围已变化" } };
         }
-        if (task?.suspended || (goal && (goal.state !== "active" || goal.budget.activeElapsedMs >= goal.budget.activeDurationMs))
+        if (state.executions.some(e => (e.memberId === turn.memberId || e.taskId === turn.taskId) && roomExecutionIsUnresolved(e)) || task?.suspended || (goal && (goal.state !== "active" || goal.budget.activeElapsedMs >= goal.budget.activeDurationMs))
           || state.turns.some(t => t.id !== turn.id && t.memberId === turn.memberId && occupied(t))) throw new NoRoomWork();
         if (turn.purpose === "execute") {
           if (!task || !canExecute({ ...state, turns: state.turns.filter(t => t.id !== turn.id) }, task.id)) throw new NoRoomWork();

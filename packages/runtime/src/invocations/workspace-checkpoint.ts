@@ -64,6 +64,11 @@ export class WorkspaceCheckpointService {
       return result;
     } finally { await permit.releaseUnspawned(); }
   }
+  assertCurrentHeld(id: string, permit: InvocationResourcePermit): WorkspaceCheckpoint {
+    const expected = this.read(id), current = this.captureHeld(permit);
+    if (expected.id !== current.id) throw new Error("workspace checkpoint changed; old verification is invalid");
+    return expected;
+  }
   private observe(permit: InvocationResourcePermit, options: CaptureOptions) {
     options.signal?.throwIfAborted();
     const generation = permit.checkpointToken();

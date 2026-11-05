@@ -10,7 +10,9 @@ const preload = fileURLToPath(new URL("./test-environment.mjs", import.meta.url)
 const requested = process.argv.slice(2);
 const tests = requested.length ? requested : readdirSync(path.join(root, "dist-node/tests-node"))
   .filter(name => name.endsWith(".test.js")).sort().map(name => path.join(root, "dist-node/tests-node", name));
-const child = spawn(process.execPath, ["--test", "--test-concurrency=4", ...tests], {
+// Process-heavy tests share one permit registry. Bound contention so short
+// lifecycle/probe deadlines measure behavior rather than parallel test load.
+const child = spawn(process.execPath, ["--test", "--test-concurrency=2", ...tests], {
   cwd: root, stdio: "inherit", env: {
     ...process.env,
     AGENTMESH_TEST_HOME: directory,

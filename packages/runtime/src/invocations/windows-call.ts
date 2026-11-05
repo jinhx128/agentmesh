@@ -21,8 +21,8 @@ export async function runWindowsCallAsync(request: LegacyInvocationRequest, env:
   let force: ReturnType<typeof setTimeout> | undefined;
   const timeout = request.timeoutMs === null ? undefined : setTimeout(() => { timedOut = true; child.kill("SIGTERM"); force = setTimeout(() => child.kill("SIGKILL"), 1000); }, request.timeoutMs);
   child.stdin?.end(request.stdin);
-  child.stdout!.on("data", chunk => { firstOutputMs ??= performance.now() - started; stdout += chunk; });
-  child.stderr!.on("data", chunk => { firstOutputMs ??= performance.now() - started; stderr += chunk; });
+  child.stdout!.on("data", chunk => { firstOutputMs ??= Math.max(0, Math.round(performance.now() - started)); stdout += chunk; });
+  child.stderr!.on("data", chunk => { firstOutputMs ??= Math.max(0, Math.round(performance.now() - started)); stderr += chunk; });
   try {
     const exitCode = await new Promise<number>((resolve, reject) => { child.once("error", reject); child.once("close", code => resolve(code ?? 1)); });
     if (!timedOut && request.captureStdout && request.outputFile && stdout) writeFileSync(request.outputFile, stdout, "utf8");

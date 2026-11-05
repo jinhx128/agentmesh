@@ -1,3 +1,4 @@
+import { admitInvocation, assertInvocationActive, invocationSignal } from "./invocations/call-scope.js";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { executeLegacyInvocationSync } from "./invocations/sync-call.js";
 import { executeLegacyInvocation, type LegacyInvocationRequest, type LegacyInvocationOutcome } from "./invocations/legacy-call.js";
@@ -33,7 +34,7 @@ import { prepareRoomInvocation, roomProcessEnv, roomConfigFingerprint, ROOM_INVO
 
 /** Resolve registration/tools in the recorded project; execute in a separate,
  * runtime-owned attempt directory. Legacy calls retain their existing API. */
-export async function prepareRegisteredRoomInvocation(options: { workspace: string; executionCwd: string; agentId: string; prompt: string; configPath?: string; signal?: AbortSignal }) {
+export async function prepareRegisteredRoomInvocation(options: { workspace: string; executionCwd: string; agentId: string; prompt: string; configPath?: string; signal?: AbortSignal; permitDirectory?: string }) {
   const workspace = realpathSync(options.workspace), executionCwd = realpathSync(options.executionCwd);
   const agent = resolveAgent(loadAgents(options.configPath, workspace), options.agentId);
   if (agent.disabled) throw new Error("room agent is disabled");
@@ -41,7 +42,7 @@ export async function prepareRegisteredRoomInvocation(options: { workspace: stri
   const tool = resolveProviderTool(agent, { workspace });
   if (!tool.path) throw new Error("room provider executable was not found");
   const execution = { resolvedCommand: realpathSync(tool.path), env: roomProcessEnv(buildAgentProcessEnv(prepared.env, { adapterId: agent.adapter })) };
-  const version = (await executeLegacyInvocation({ command: [execution.resolvedCommand, "--version"], cwd: executionCwd, captureStdout: false, timeoutMs: 10_000, waitTimeoutMs: 0, stdio: { stdin: "pipe", stdout: "pipe", stderr: "pipe" } }, execution.env, options.signal)).process;
+  const version = (await executeLegacyInvocation({ command: [execution.resolvedCommand, "--version"], cwd: executionCwd, captureStdout: false, timeoutMs: 10_000, waitTimeoutMs: 0, permitDirectory: options.permitDirectory, stdio: { stdin: "pipe", stdout: "pipe", stderr: "pipe" } }, execution.env, options.signal)).process;
   if (version.exitCode !== 0 || !version.closeConfirmed || !version.processGroupGone || !version.stdout.trim()) throw new Error("room provider version could not be verified");
   const identity: RoomCapabilityIdentity = { adapter: agent.adapter, cliVersion: version.stdout.trim(), platform: process.platform as RoomCapabilityIdentity["platform"], profileVersion: ROOM_INVOCATION_PROFILE_VERSION, configHash: roomConfigFingerprint(agent, execution) };
   return { workspace, executionCwd, agent, prepared, execution, identity };
@@ -311,6 +312,7 @@ export function runAgentCallWithTiming(options: {
 }
 
 export async function runAgentCallAsync(options: {
+  signal?: AbortSignal;
   configPath?: string;
   cwd?: string;
   agentName: string;
@@ -322,6 +324,9 @@ export async function runAgentCallAsync(options: {
   /** Opaque runtime metadata; never added to prompts, artifacts, or adapter argv. */
   idempotencyKey?: string;
 }): Promise<AgentCallResult> {
+  const signal = invocationSignal(options.signal);
+  assertInvocationActive(signal);
+  if (signal && process.platform === "win32") throw new Error("cancellable agent invocations are not supported on Windows");
   if (options.agentName === "current") {
     throw new Error(
       "current is host-only and cannot be invoked with agentmesh call; use flow prompt and flow attach on a run stage so the current entrance agent writes an artifact.",
@@ -337,6 +342,8 @@ export async function runAgentCallAsync(options: {
   const prepared = options.session
     ? prepareAdapterSessionInvocation(resolveInvokableAgent(agent, cwd), invocationOptions, options.session)
     : prepareAdapterInvocation(resolveInvokableAgent(agent, cwd), invocationOptions);
+  await admitInvocation();
+  assertInvocationActive(signal);
   const spawnStartedAt = Date.now();
   if (process.platform === "win32") {
     const timing = (first?: number) => ({ config_load_ms: configLoadMs, adapter_spawn_ms: elapsedMs(spawnStartedAt), ...(first === undefined ? {} : { first_output_ms: first }), agent_total_ms: elapsedMs(totalStartedAt), total_ms: elapsedMs(totalStartedAt) });
@@ -361,12 +368,17 @@ export async function runAgentCallAsync(options: {
       command: prepared.command, cwd, stdin: prepared.stdin, captureStdout: !options.session && prepared.captureStdout,
       outputFile: options.session ? undefined : prepared.outputFile, timeoutMs: timeoutSecsToMs(options.timeoutSecs) ?? null,
       stdio: { stdin: prepared.stdin === undefined ? "inherit" : "pipe", stdout: "pipe", stderr: "pipe" },
-    }, buildAgentProcessEnv({ ...prepared.env, ...(options.idempotencyKey ? { AGENTMESH_INTERNAL_IDEMPOTENCY_KEY: options.idempotencyKey } : {}) }, { adapterId: prepared.adapterId }));
+    }, buildAgentProcessEnv({ ...prepared.env, ...(options.idempotencyKey ? { AGENTMESH_INTERNAL_IDEMPOTENCY_KEY: options.idempotencyKey } : {}) }, { adapterId: prepared.adapterId }), signal);
+    assertInvocationActive(signal);
+    if (outcome.process.cancelled) throw new Error("agent invocation cancelled");
     const { stdout, stderr, timedOut, exitCode } = outcome.process;
     if (timedOut || outcome.error) throw new AgentCallError(new Error(timedOut ? `agent invocation timed out after ${options.timeoutSecs}s` : outcome.error), timing(), { stdout, stderr, timedOut });
     const structuredSessionResult = options.session ? parseAdapterStructuredSessionResult(agent.adapter, { exitCode: exitCode ?? 1, stdout, stderr, timedOut }) : undefined;
     return { exitCode: exitCode ?? 1, timing: timing(), stdout, stderr, timedOut, ...(structuredSessionResult ? { structuredSessionResult } : {}) };
   } catch (error) {
+    // Permit preparation may throw signal.reason. Sanitize before any caller
+    // can record the exception in stage attempts or logs.
+    assertInvocationActive(signal);
     if (error instanceof AgentCallError) throw error;
     throw new AgentCallError(asError(error), timing());
   }

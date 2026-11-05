@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { BUILTIN_WORKFLOW_IDS } from "@agentmesh/core";
 import {
   appendEvent,
@@ -19,7 +20,6 @@ import {
   loadAgents,
   resolveAgent,
   runAgentCallAsync,
-  runAgentCallWithTiming,
   type AgentCallResult,
   type AgentCallRuntimeTiming,
 } from "../adapters.js";
@@ -82,6 +82,7 @@ import {
   stageIsCompleted,
   stageOutputPath,
 } from "./state.js";
+import { assertInvocationActive, invocationInterrupted, invocationSignal, withInvocationScope } from "../invocations/call-scope.js";
 import type { DispatchOptions, DispatchResult } from "./types.js";
 
 const FANOUT_OUTPUT_PROMPT_CONTENT_MAX_BYTES = 6_000;
@@ -152,7 +153,7 @@ export async function dispatchFlowStage(
   cwd = process.cwd(),
 ): Promise<DispatchResult> {
   const runDir = resolveRunDirectory(run, cwd);
-  return withRunMutationLockAsync(runDir, `flow.dispatch:${stage}`, async () => {
+  return withDispatchScope(runDir, `flow.dispatch:${stage}`, options, async () => {
     if (stage === "all") {
       return dispatchRemainingStages(runDir, options, cwd);
     }
@@ -160,7 +161,7 @@ export async function dispatchFlowStage(
     assertStageInRun(status, stage);
     await dispatchOneStage(runDir, status, stage, options, cwd);
     return { runDir, dispatched: [stage] };
-  }, { entrypoint: options.entrypoint });
+  });
 }
 
 export async function retryFlowStage(
@@ -170,7 +171,7 @@ export async function retryFlowStage(
   cwd = process.cwd(),
 ): Promise<DispatchResult> {
   const runDir = resolveRunDirectory(run, cwd);
-  return withRunMutationLockAsync(runDir, `flow.retry:${stage ?? "failed"}`, async () => {
+  return withDispatchScope(runDir, `flow.retry:${stage ?? "failed"}`, options, async () => {
     const status = loadStatus(runDir);
     const target = stage ?? failedStageId(status);
     if (!target) {
@@ -184,7 +185,7 @@ export async function retryFlowStage(
     appendStageEvent(runDir, "stage.retry_requested", status, target);
     await dispatchOneStage(runDir, status, target, options, cwd);
     return { runDir, dispatched: [target] };
-  }, { entrypoint: options.entrypoint });
+  });
 }
 
 export async function resumeFlow(
@@ -194,7 +195,7 @@ export async function resumeFlow(
   cwd = process.cwd(),
 ): Promise<DispatchResult> {
   const runDir = resolveRunDirectory(run, cwd);
-  return withRunMutationLockAsync(runDir, `flow.resume:${stage ?? "next"}`, async () => {
+  return withDispatchScope(runDir, `flow.resume:${stage ?? "next"}`, options, async () => {
     const status = loadStatus(runDir);
     const start = stage ?? failedStageId(status) ?? firstIncompleteStage(status);
     if (!start) {
@@ -203,7 +204,31 @@ export async function resumeFlow(
     assertStageInRun(status, start);
     appendStageEvent(runDir, "flow.resume_requested", status, start);
     return dispatchRemainingStages(runDir, options, cwd, start);
-  }, { entrypoint: options.entrypoint });
+  });
+}
+
+function withDispatchScope<T>(
+  runDir: string,
+  operation: string,
+  options: DispatchOptions,
+  action: () => Promise<T>,
+): Promise<T> {
+  return withInvocationScope(options, () => withRunMutationLockAsync(runDir, operation, async () => {
+    assertInvocationActive();
+    try {
+      return await action();
+    } catch (error) {
+      if (invocationInterrupted()) {
+        const status = loadStatus(runDir);
+        const stage = status.current_stage;
+        if (stage && status.stage_status[stage] === "running") {
+          failStage(runDir, stage, stageAgents(status, stage).join(","));
+        }
+        assertInvocationActive();
+      }
+      throw error;
+    }
+  }, { entrypoint: options.entrypoint }));
 }
 
 export function flowStatus(run: string, cwd = process.cwd()): PacketStatus {
@@ -228,6 +253,7 @@ async function dispatchRemainingStages(
     : 0;
   const dispatched: string[] = [];
   for (const node of orderedNodes.slice(Math.max(startIndex, 0))) {
+    assertInvocationActive();
     status = loadStatus(runDir);
     if (stageIsCompleted(status, node.id)) {
       continue;
@@ -252,6 +278,7 @@ async function dispatchOneStage(
   options: DispatchOptions,
   cwd: string,
 ): Promise<void> {
+  assertInvocationActive();
   const node = stageNodeForId(status, stage);
   assertPredecessorsCompleted(status, node.id);
   if (stageIsCompleted(status, node.id)) {
@@ -276,6 +303,7 @@ async function dispatchOneStage(
   startStage(runDir, node.id, agents);
   if (isFanout) {
     const results = await dispatchFanoutAgents(runDir, status, node.id, agents, options, cwd);
+    assertInvocationActive();
     const failures = fanoutFailures(results);
     for (const result of fanoutSuccesses(results)) {
       if (!result.reused) {
@@ -297,11 +325,12 @@ async function dispatchOneStage(
       throw fanoutFailureError(node.id, failure);
     }
     if (requiresFanoutSynthesis(node.type)) {
-      synthesizeFanoutStage(runDir, status, node.id, agents, options, cwd);
+      await synthesizeFanoutStage(runDir, status, node.id, agents, options, cwd);
     }
     if (node.type === "decide") {
       updateReleaseVerdict(runDir, node.id, readOptional(canonicalStageOutputPath(runDir, status, node.id)));
     }
+    assertInvocationActive();
     completeStage(runDir, node.id, agents.join(","));
     return;
   }
@@ -342,11 +371,12 @@ async function dispatchOneStage(
     refreshFindingsRawReviews(runDir, node);
   }
   if (isFanout && requiresFanoutSynthesis(node.type)) {
-    synthesizeFanoutStage(runDir, status, node.id, agents, options, cwd);
+    await synthesizeFanoutStage(runDir, status, node.id, agents, options, cwd);
   }
   if (node.type === "decide") {
     updateReleaseVerdict(runDir, node.id, readOptional(canonicalStageOutputPath(runDir, status, node.id)));
   }
+  assertInvocationActive();
   completeStage(runDir, node.id, agents.join(","));
 }
 
@@ -441,39 +471,18 @@ function failStage(
   });
 }
 
-function invokeAgentForStage(
-  runDir: string,
-  stage: string,
-  agent: string,
-  input: Parameters<typeof runAgentCallWithTiming>[0],
-): number {
-  startAgentTiming(runDir, stage, agent);
-  let result: ReturnType<typeof runAgentCallWithTiming>;
-  try {
-    result = runAgentCallWithTiming(input);
-  } catch (error) {
-    failAgentTiming(runDir, stage, agent, undefined, agentCallTimingFromError(error));
-    throw error;
-  }
-  const exitCode = result.exitCode;
-  if (exitCode === 0) {
-    completeAgentTiming(runDir, stage, agent, result.timing);
-  } else {
-    failAgentTiming(runDir, stage, agent, exitCode, result.timing);
-  }
-  return exitCode;
-}
-
 async function invokeAgentForStageAsync(
   runDir: string,
   stage: string,
   agent: string,
   input: Parameters<typeof runAgentCallAsync>[0],
 ): Promise<AgentCallResult> {
+  assertInvocationActive();
   startAgentTiming(runDir, stage, agent);
   let result: Awaited<ReturnType<typeof runAgentCallAsync>>;
   try {
     result = await runAgentCallAsync(input);
+    assertInvocationActive();
   } catch (error) {
     failAgentTiming(runDir, stage, agent, undefined, agentCallTimingFromError(error));
     throw error;
@@ -539,6 +548,7 @@ async function dispatchFanoutAgents(
     // consumed by another lane's potentially long model invocation.
     1,
     async ({ agent, promptPath, outputPath }): Promise<FanoutAgentResult> => {
+      assertInvocationActive();
       const node = stageNodeForId(status, stage);
       const relativeOutputPath = path.relative(runDir, outputPath).split(path.sep).join("/");
       appendEvent(runDir, "stage.agent_started", {
@@ -761,6 +771,7 @@ async function invokeStageAgentWithFallback(
     promptPath: options.primaryPromptPath,
     timeoutSecs: options.requestedTimeoutSecs ?? primaryInvocation?.timeout_seconds ?? undefined,
   });
+  assertInvocationActive();
   if (primaryResult.success) {
     return primaryResult;
   }
@@ -774,6 +785,7 @@ async function invokeStageAgentWithFallback(
   let lastResult = primaryResult;
   for (const candidate of fallback?.agents ?? []) {
     for (let index = 0; index < maxAttempts; index += 1) {
+      assertInvocationActive();
       const promptPath = writePrompt(runDir, stage, options.cwd, candidate.agent);
       const fallbackResult = await invokeStageAgentAttempt(runDir, status, stage, {
         configPath: options.configPath,
@@ -787,6 +799,7 @@ async function invokeStageAgentWithFallback(
         promptPath,
         timeoutSecs: options.requestedTimeoutSecs ?? candidate.timeout_seconds,
       });
+      assertInvocationActive();
       lastResult = fallbackResult;
       if (fallbackResult.success) {
         return fallbackResult;
@@ -813,6 +826,7 @@ async function invokeStageAgentAttempt(
     timeoutSecs?: number | null;
   },
 ): Promise<StageAgentAttemptResult> {
+  assertInvocationActive();
   const startedAt = new Date().toISOString();
   const laneAttempt = nextLaneAttempt(runDir, stage, options.laneId);
   try {
@@ -931,9 +945,11 @@ async function invokeReviewAgentWithSession(
     effectiveMode: status.resolved_reviewer_session_policy?.effective_mode ?? "independent",
     attemptIdentity: { runId: status.run_id, laneId: options.laneId, attempt: options.attempt },
     prepareResumedPrompt: () => {
+      assertInvocationActive();
       writePrompt(runDir, stage, options.cwd, options.agent, { reviewerSessionDelta: true });
     },
     prepareFreshPrompt: () => {
+      assertInvocationActive();
       writePrompt(runDir, stage, options.cwd, options.agent);
     },
     invokeFresh: async (context) => {
@@ -1027,12 +1043,13 @@ async function invokeReviewAgentWithSession(
           : undefined;
       },
       close: (key, expectedEpoch) => closeReviewerSession(key, { expectedEpoch }).status === "closed",
-      sleep: async (delayMs) => new Promise<void>((resolve) => setTimeout(resolve, delayMs)),
+      sleep: async (delayMs) => { await delay(delayMs, undefined, { signal: invocationSignal() }); },
       jitter: (baseMs) => Math.max(1, Math.round(baseMs * (0.8 + Math.random() * 0.4))),
       remainingBudgetMs: () => sessionBudgetMs === undefined
         ? Number.POSITIVE_INFINITY
         : Math.max(0, sessionBudgetMs - (Date.now() - sessionStartedAt)),
       normalizeInvocationException: (error) => {
+        assertInvocationActive();
         const output = agentCallOutputFromError(error);
         const timing = agentCallTimingFromError(error);
         return output?.timedOut
@@ -1042,6 +1059,7 @@ async function invokeReviewAgentWithSession(
       onEvent: (event, payload) => appendEvent(runDir, event, payload),
     },
   });
+  assertInvocationActive();
   if (!usedStructuredSessionInvocation && lastCall) {
     writeAgentLogs(runDir, stage, options.agent, lastCall);
   }
@@ -1347,14 +1365,15 @@ function isTimeoutError(error: unknown): boolean {
   );
 }
 
-function synthesizeFanoutStage(
+async function synthesizeFanoutStage(
   runDir: string,
   status: PacketStatus,
   stage: string,
   agents: string[],
   options: DispatchOptions,
   cwd: string,
-): void {
+): Promise<void> {
+  assertInvocationActive();
   const node = stageNodeForId(status, stage);
   const controllerAgent = agents[0];
   const promptPath = writeSynthesisPrompt(runDir, status, node.id, controllerAgent, agents, cwd);
@@ -1363,14 +1382,14 @@ function synthesizeFanoutStage(
   mkdirSync(path.dirname(outputPath), { recursive: true });
   let exitCode: number;
   try {
-    exitCode = invokeAgentForStage(runDir, stage, controllerAgent, {
+    exitCode = (await invokeAgentForStageAsync(runDir, stage, controllerAgent, {
       configPath: options.configPath,
       cwd,
       agentName: controllerAgent,
       promptFile: promptPath,
       outputFile: outputPath,
       timeoutSecs: options.timeoutSecs,
-    });
+    })).exitCode;
   } catch (error) {
     failStage(runDir, stage, controllerAgent);
     throw error;

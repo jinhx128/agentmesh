@@ -1,6 +1,6 @@
 # 协作群合同 v1
 
-本合同由 `packages/core/src/rooms.ts` 导出，根 `plan.md` 为范围与进度事实源。Schema 校验数据形状和引用；它不是授权器。RoomService 在可信调用身份、目标代际、对象版本和当前授权下执行写入。P1–P3 已具备持久状态、资料、上下文、成果复核、受控调用、自动调度和显式恢复；P4 接入 HTTP/SSE；P5 接入 Studio 全局视图、聊天、上下文、成果、决策及全过程，并完成真实提供方双目标自主交付与恢复验收。目标创建前可编辑多项交付，创建后逐项采纳；运行中尚不支持改写交付清单。P6跨端/规模、入口文档与阶段独立复核已完成；通用Studio首版阶段ready，P7工作目录执行仍未完成，完整产品保持`not_ready`。
+本合同由 `packages/core/src/rooms.ts` 导出，根 `plan.md` 为范围与进度事实源。Schema 校验数据形状和引用；它不是授权器。RoomService 在可信调用身份、目标代际、对象版本和当前授权下执行写入。P1–P3 已具备持久状态、资料、上下文、成果复核、受控调用、自动调度和显式恢复；P4 接入 HTTP/SSE；P5 接入 Studio 全局视图、聊天、上下文、成果、决策及全过程，并完成真实提供方双目标自主交付与恢复验收。目标创建前可编辑多项交付，创建后逐项采纳；运行中尚不支持改写交付清单。P6跨端/规模、入口文档与阶段独立复核已完成；通用Studio首版阶段ready，P7已增加共享许可、检查点、客户端及受限文件软件闭环；支持范围限经验证Read/Edit、独立普通目录和用户登记检查，正式发布/跨平台限制保持明确。
 
 ## 身份、版本与不可变字段
 
@@ -37,7 +37,7 @@
 
 artifact.submit仅在本任务execute回合由负责人提交，用户可上传；正文256 KiB以内、md/txt/json且JSON有效。逻辑成果绑定任务，baseVersion与当前主线不符保留分叉；目标采纳和任务验收均拒绝旧head/分叉/过期成果。输出路径使用建群保存的目录身份和runtime版本ID，独占写入不覆盖；blob为权威正文，失败事务可能留下无引用副本。成员显式来源只认实际渲染输入，不借artifact/message来源链冒称读取上游私有正文。
 
-review必须来自指派的独立review回合，快照必需包含目标正文，绑定目标版本、criteriaVersion和reviewBaselineRevision；Review保存turnId/contextSnapshotId。复核依据变化使旧pass失效，任务和成果验收及目标完成使用统一选择器。完成记录同时保存必需中间任务采用的复核，不把中间成果写成最终交付。成果提交/复核不能覆盖用户等待或中断状态。示例文本始终unexecuted，代码块检测不能由false压制。
+review必须来自指派的独立review回合，快照必需包含目标正文，绑定目标版本、criteriaVersion和reviewBaselineRevision；Review保存turnId/contextSnapshotId。复核依据变化使旧pass失效，任务和成果验收及目标完成使用统一选择器。完成记录同时保存必需中间任务采用的复核，不把中间成果写成最终交付。成果提交/复核不能覆盖用户等待或中断状态。普通示例文本始终unexecuted，代码块检测不能由false压制；运行时生成的完整文件检查报告可为verified_files，并绑定执行/check/result/checkpoint，不由成员artifact.submit自报。
 
 资料读取由 RoomMaterialService 执行。用户 provide 明确授权一批完整 locator，并可恢复缺资料请求；模型 material.request 不自动授予联网权限。每跳 Grant 在短事务中重查/计次，网络只连接已验证的公网地址；授权/目标在等待 DNS 期间变化时连接前再次拒绝。单请求10 MiB/30秒/3跳，UTF-8文本、JSON/HTML作为数据，空正文/非法编码明确失败。本地路径限workspace，读取子进程用固定目录句柄逐级验证cwd；macOS/Linux开放，Windows未验证且禁用此入口。
 
@@ -148,3 +148,18 @@ POST materials/provide 使用运行时原子登记，不在 HTTP 内同步读网
 overview 增加 reviews 和按 goalId 索引的 completionIssues，完成条件沿用核心投影。成果采纳绑定指定当前主版本及有效独立复核，最新 revise 或 stale 不能回找旧 pass；目标完成独立检查所有必需交付、任务、决定和未结束回合。任务详情提供用户选择证据验收和有理由豁免，done+stale 仍可明确豁免；豁免不自动解除交付义务。
 
 下一回合预览不启动调用；实际上下文读取冻结快照，展示四层输入、省略原因、字节、token unknown、宿主上下文 unknown，不展示内部推理。成果 Markdown 作为安全文本/结构渲染，代码围栏不执行；比较和下载保持精确版本，下载的是已脱敏展示正文。
+
+## P7 执行与软件检查扩展
+
+可选executions集合兼容无该集合的旧v1数据。restricted/check/legacy引用状态不代表任务验收；未结束或未知执行计入成员占用与控制等待。用户配置task.nativeExecution后，任务负责人可execution.request；回合退出后服务仅消费精确目录/检查授权，依次执行检查与报告，独立复核仍使用真实文本回合。
+
+软件交付要求运行时完整文件报告、当前检查点和独立复核。task.accept/task.update(done)/artifact.accept/review.submit/goal.propose_completion及成功回执重放均核对当前目录和写代次，漂移拒绝采纳并标旧报告失效。普通材料或模型文本不能伪造executionBinding。
+
+CLI/SDK与短期成员凭据见room-clients诊断文档；注册check为用户主机操作，不是模型任意shell。执行目录与Room权威数据隔离，当前拒绝.git、根.agentmesh、软硬链接、特殊文件及无法完整捕获输入；这是合作运行时校验而非同用户OS沙箱。
+## 已关联工作流的用户调度
+
+认证宿主可对已关联workflow/run调用`POST executions/:id/dispatch`，请求含`idempotencyKey`与`timeoutMs`。调度要求当前目标/负责人/精确referenceId的单次`workflow.dispatch`授权；不创建新packet，不允许文本成员自报授权。原生provider沿用其权限并在群工作区运行，可能写文件和执行命令，不属于受限Read/Edit证书路径。
+
+可选dispatchId保存Room调度归属；overview.executionDispatches仅列当前服务拥有的活动job。每次provider尝试（含fallback、复核重试和fanout汇总）锁内复验范围并计预算，预留未启动也计费额但不虚增startedCalls。所有同cwd的provider写者共用资源许可。控制/目标代际/成员/时限变化仅取消自己的AbortSignal并等待真实child退出；重启未知调度不自动重放或以旧packet成功释放占用。
+
+current返回awaiting_current，原宿主attach后后续调用需要新授权；最终current完成可在run锁内安全刷新终态。人工核对managed未知状态必须同时取得run锁及工作区许可，不能绕过存活写者；晚到finish保留已核对终态。workflow成功本身不产生软件验收证据。

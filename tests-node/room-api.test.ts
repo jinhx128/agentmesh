@@ -373,3 +373,13 @@ test('member credentials expire while a request body is still arriving',async t=
  const status=await new Promise<number>((resolve,reject)=>{const request=httpRequest(c.url+c.root+'/member-commands',{method:'POST',headers:{Authorization:'Bearer '+issue.body.token,'Content-Type':'application/json','Content-Length':Buffer.byteLength(payload)}},response=>{response.resume();response.on('end',()=>resolve(response.statusCode!));});request.on('error',reject);request.write(payload.slice(0,-1));setTimeout(()=>request.end(payload.slice(-1)),200);});
  assert.equal(status,401);assert.equal(c.store.read(roomId).messages.some(m=>m.body==='expired message'),false);
 });
+
+test('execution link HTTP exposes legacy call state without completing the Room task',async t=>{
+ const c=await setup(t);await c.command({type:'goal.create',title:'goal',request:'do',criteria:['valid'],deliveries:[{id:'d',kind:'document',title:'doc',required:true,reviewRequired:false,state:'draft',acceptedVersionId:null}]});let state=c.store.read(c.state.room.id);const goal=state.goals[0];
+ await c.command({type:'task.propose',title:'work',ownerId:state.members[0].id,criteria:['valid'],dependsOn:[]},randomUUID(),{goalId:goal.id,goalGeneration:goal.generation});state=c.store.read(c.state.room.id);
+ const {createCallRecord,completeCallRecord}=await import('../packages/runtime/src/calls/history.js');const call=createCallRecord({workspace:c.workspace,cwd:c.workspace,agentId:'test',adapter:'command',promptSource:'inline'});completeCallRecord(call,{status:'success',stdout:'done'});
+ const input={taskId:state.tasks[0].id,kind:'call',referenceId:call.record.id,idempotencyKey:randomUUID()};const linked=await c.request(c.root+'/executions/link',input);assert.equal(linked.status,200);assert.equal(linked.body.execution.state,'succeeded');const repeat=await c.request(c.root+'/executions/link',input);assert.equal(repeat.body.execution.id,linked.body.execution.id);
+ const overview=await c.request(c.root+'/overview');assert.equal(overview.body.executions.length,1);assert.notEqual(overview.body.tasks[0].state,'done');assert.equal((await c.request(c.root+'/executions')).body.executions.length,1);
+});
+
+test('explicit launch token replaces a stale browser cookie without enabling query auth on APIs',async t=>{const c=await setup(t);const root=await fetch(c.url+'/?token=secret',{headers:{Cookie:'agentmesh_studio_token=old'}});assert.equal(root.status,200);assert.match(root.headers.get('set-cookie')??'',/agentmesh_studio_token=secret/);const api=await fetch(c.url+c.root+'/overview?token=secret',{headers:{Cookie:'agentmesh_studio_token=old'}});assert.equal(api.status,401);});

@@ -14,6 +14,7 @@ import { assertRoomContextCurrent, RoomContextService, type RoomContextOptions, 
 import { reserveRoomCall } from "./budget.js";
 import { applyRoomArtifactCommand } from "./artifacts.js";
 import { InvocationResourcePermits } from "../invocations/resource-permits.js";
+import { WorkspaceCheckpointService } from "../invocations/workspace-checkpoint.js";
 
 export type RoomActor = { kind: "user" } | { kind: "member"; memberId: string; turnId: string; attemptId: string; epoch: number };
 type Request = z.infer<typeof RoomCommandRequestSchema>;
@@ -28,7 +29,7 @@ const authorizationInput = RoomActionRequestSchema.pick({ capability: true, obje
  * are bound by the invocation runtime, never deserialized from a public request.
  */
 export class RoomService {
-  constructor(readonly store: RoomStore, private readonly contextOptions: RoomContextOptions = {}) {}
+  constructor(readonly store: RoomStore, private readonly contextOptions: RoomContextOptions = {}, readonly executionOptions: { softwareEnabled?: boolean; permits?: InvocationResourcePermits } = {}) {}
   async createRoom(input: z.infer<typeof createInput>): Promise<RoomState> {
     const data = createInput.parse(input);
     const id = data.idempotencyKey ? "room-" + digest(data.idempotencyKey) : randomUUID();
@@ -134,19 +135,50 @@ export class RoomService {
   async applyRoomCommand(roomId: string, input: Request, actor: RoomActor, authorizeAtCommit?: () => void) {
     authorizeAtCommit?.();
     const request = RoomCommandRequestSchema.parse(input);
+    const verifiedCommands = ["artifact.accept", "task.accept", "task.update", "review.submit", "goal.propose_completion"];
+    const initial = verifiedCommands.includes(request.command.type) ? this.store.read(roomId) : null;
+    const allBoundVersions = initial?.artifactVersions.filter(v => v.goalId === request.goalId && v.executionBinding) ?? [];
+    const boundVersions = allBoundVersions.filter(v => !v.stale);
+    const referencedIds = request.command.type === "artifact.accept" ? [request.command.versionId] : request.command.type === "review.submit" && request.command.target.kind === "artifact" ? [request.command.target.artifactVersionId] : request.command.type === "task.accept" || request.command.type === "task.update" ? (request.command.evidence ?? []).filter(e => e.kind === "artifact").map(e => e.id) : request.command.type === "goal.propose_completion" ? request.command.deliveryVersionIds : [];
+    const referencedBound = allBoundVersions.filter(v => referencedIds.includes(v.id));
+    const bindings = boundVersions.map(v => v.executionBinding!);
     const output = request.command.type === "artifact.submit" ? this.store.readIndex(roomId).room.outputPath : null;
-    const permit = output ? await new InvocationResourcePermits().acquire([output], { timeoutMs: 30000 }) : null;
+    const roots = [...new Set([...(output ? [output] : []), ...bindings.map(b => b.targetPath)])];
+    const permit = roots.length ? await (this.executionOptions.permits ?? new InvocationResourcePermits()).acquire(roots, { timeoutMs: 30000 }) : null;
     try {
-      await permit?.markWriteAttempt();
+      if (output) await permit?.markWriteAttempt();
       return await this.store.transact(roomId, { idempotencyKey: request.idempotencyKey, commandHash: digest({ actor, request }), attemptId: actor.kind === "member" ? actor.attemptId : undefined,
-        ...(authorizeAtCommit ? { authorize: (state: RoomState) => { authorizeAtCommit(); this.authorize(state, request, actor); } } : {}),
+        ...((authorizeAtCommit || allBoundVersions.length) ? { authorize: (state: RoomState) => {
+          authorizeAtCommit?.();
+          if (authorizeAtCommit) this.authorize(state, request, actor);
+          // Replays also consume a previously validated software result; do
+          // not let an old accepted receipt conceal current workspace drift.
+          if (state.receipts.some(r => r.actionId === request.idempotencyKey && r.attemptId === (actor.kind === "member" ? actor.attemptId : null))) {
+            if (referencedBound.some(v => state.artifactVersions.find(current => current.id === v.id)?.stale)) throw new RoomCommandError("已失效的软件证据不能重放为已验收");
+            for (const version of boundVersions) { const binding = version.executionBinding!; new WorkspaceCheckpointService(binding.targetPath, { storageWorkspace: this.store.workspace }).assertCurrentHeld(binding.checkpointId, permit!); }
+          }
+        } } : {}),
       }, (state) => {
       authorizeAtCommit?.();
-      if (permit) { permit.assertCurrent(); if (state.room.outputPath !== output) throw new RoomCommandError("成果输出目录已变化，请重试"); }
-      const before = structuredClone(state), events: RoomEventDraft[] = [];
+      if (permit) { permit.assertCurrent(); if (output && state.room.outputPath !== output) throw new RoomCommandError("成果输出目录已变化，请重试"); }
+      let before = structuredClone(state); const events: RoomEventDraft[] = [];
       const actorId = actor.kind === "user" ? "user" : actor.memberId;
       const emit: RoomEmitter = (type, entityId, message, goalId = request.goalId) => events.push({ id: randomUUID(), type, actorId, entityId, message, goalId });
       try {
+        if (verifiedCommands.includes(request.command.type)) {
+          const current = state.artifactVersions.filter(v => v.goalId === request.goalId && v.executionBinding && !v.stale);
+          if (current.some(v => !boundVersions.some(old => old.id === v.id && JSON.stringify(old.executionBinding) === JSON.stringify(v.executionBinding)))) throw new RoomCommandError("执行验收版本已变化，请重试");
+          for (const version of current) {
+            const binding = version.executionBinding!;
+            try { new WorkspaceCheckpointService(binding.targetPath, { storageWorkspace: this.store.workspace }).assertCurrentHeld(binding.checkpointId, permit!); }
+            catch {
+              version.stale = true;
+              refreshRoomSourceImpacts(state);
+              before = structuredClone(state); // Drift is a fact, not a rolled-back user mutation.
+              throw new RoomCommandError("工作目录或写入代次已变化，旧检查/复核不可采纳");
+            }
+          }
+        }
         const goal = this.authorize(state, request, actor);
         expireRoomActionRequests(state);
         refreshRoomSourceImpacts(state);
@@ -224,7 +256,7 @@ export class RoomService {
         catch(error) {if(!(error instanceof RoomCommandError))throw error;}
       }
       const proposalTurn=[...state.turns].reverse().find(t=>t.goalId===goal.id&&t.state==="succeeded"&&t.memberId===state.room.coordinatorId&&t.completionProposal?.goalGeneration===goal.generation);
-      if(proposalTurn?.completionProposal) {
+      if(proposalTurn?.completionProposal && !state.artifactVersions.some(v => v.goalId === goal.id && v.executionBinding)) {
         const versions=proposalTurn.completionProposal.deliveryVersionIds;
         const valid=versions.length>0&&versions.every(id=>state.artifactVersions.some(v=>v.id===id&&v.goalId===goal.id&&!v.stale&&!v.branch&&[...state.artifactVersions].reverse().find(a=>a.artifactId===v.artifactId&&!a.branch)?.id===id));
         const issues=roomGoalCompletionIssues(state,goal.id);
@@ -253,9 +285,20 @@ export class RoomService {
     if (command.type.startsWith("context.")) return applyRoomContextCommand(state, command, actor, goal?.id ?? null, emit);
     if (command.type.startsWith("artifact.") || command.type === "review.submit") return applyRoomArtifactCommand(this.store, state, command, actor, emit);
     switch (command.type) {
+      case "execution.request": {
+        const task = roomTask(state, command.taskId);
+        const turn = actor.kind === "member" ? state.turns.find(t => t.id === actor.turnId) : null;
+        if (!this.executionOptions.softwareEnabled || !task.nativeExecution) throw new RoomCommandError("请先由用户配置隔离目录和注册检查", null, null, "unsupported");
+        if (actor.kind !== "member" || task.ownerId !== actor.memberId || turn?.purpose !== "execute" || turn.taskId !== task.id) throw new RoomCommandError("仅当前任务负责人的执行回合可请求目录执行");
+        if (task.executionRequest) throw new RoomCommandError("已有目录执行请求，请等待结果或用户核对");
+        task.executionRequest = { id: randomUUID(), memberId: actor.memberId, goalGeneration: goal!.generation, configurationHash: digest(task.nativeExecution), prompt: command.prompt };
+        task.nextStep = "等待当前回合退出后执行已授权的目录任务"; task.revision++;
+        emit("task.changed", task.id, "成员已请求用户预配置的目录执行", task.goalId); return task.id;
+      }
       case "goal.create": {
         userOnly();
-        if (command.deliveries.some(d => d.kind === "software")) throw new RoomCommandError("软件执行交付尚未开放，请选择文档或方案", null, null, "unsupported");
+        if (command.deliveries.some(d => d.kind === "software") && !this.executionOptions.softwareEnabled) throw new RoomCommandError("软件执行交付尚未开放，请选择文档或方案", null, null, "unsupported");
+        if (command.deliveries.some(d => d.kind === "software" && !d.reviewRequired)) throw new RoomCommandError("软件交付必须要求独立复核");
         if (command.deliveries.some((d) => d.state !== "draft" || d.acceptedVersionId)) throw new RoomCommandError("新目标不能携带已验收交付");
         const created: Goal = { id: randomUUID(), revision: 0, title: command.title, request: command.request, state: "queued", generation: 1, criteriaVersion: 1, criteria: command.criteria, deliveries: command.deliveries,
           budget: { maxCalls: 40, reservedClosingCalls: 2, activeDurationMs: 45 * 60 * 1000, maxConcurrency: 4, chargedCalls: 0, startedCalls: 0, activeElapsedMs: 0 }, completion: null };
@@ -345,7 +388,7 @@ export class RoomService {
       case "task.resume": {
         userOnly(); const task = roomTask(state, command.taskId);
         if (state.controlRequests.some((r) => pendingRoomControl(r.state) && r.affectedTaskIds.includes(task.id))) throw new RoomCommandError("任务仍有待处理控制请求");
-        task.suspended = false; task.revision++; emit("task.changed", task.id, "任务已恢复", task.goalId); return task.id;
+        task.suspended = false; delete task.userPaused; task.revision++; emit("task.changed", task.id, "任务已恢复", task.goalId); return task.id;
       }
       case "goal.pause": case "goal.cancel": userOnly(); requestRoomControl(state, { type: command.type, goalId: command.goalId }, actorId, emit); return command.goalId;
       case "goal.resume": {

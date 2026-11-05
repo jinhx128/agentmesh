@@ -108,7 +108,7 @@ export function decodeRoomReferences(text: string, encoding?: Encoding): string 
       "message.send": ["to", "taskId", "inReplyTo"], "task.propose": ["ownerId"], "task.update": ["taskId"],
       "task.assign": ["taskId", "ownerId", "reviewerId"], "task.dependencies.update": ["taskId"],
       "context.propose": ["taskId"], "material.request": ["taskId"], "artifact.submit": ["taskId", "artifactId", "baseVersion"],
-      "review.submit": ["taskId"], "check.request": ["taskId"],
+      "review.submit": ["taskId"], "check.request": ["taskId"], "execution.request": ["taskId"],
     } as Record<string, string[]>)[action.type] ?? [];
     for (const key of keys) if (key in action) action[key] = entity(fields[key], action[key]);
     if (["task.propose", "task.dependencies.update"].includes(action.type) && Array.isArray(action.dependsOn)) action.dependsOn = action.dependsOn.map((id: any) => entity("task", id));

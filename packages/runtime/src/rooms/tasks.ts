@@ -1,4 +1,4 @@
-import { isRoomTaskTransitionAllowed, roomControlBlocksWork, roomValidArtifactReview, type RoomState, type RoomUserCommand } from "@agentmesh/core";
+import { isRoomTaskTransitionAllowed, roomControlBlocksWork, roomExecutionIsUnresolved, roomValidArtifactReview, type RoomState, type RoomUserCommand } from "@agentmesh/core";
 import { roomAcceptanceEvidenceIsStale } from "./context-sources.js";
 
 type Task = RoomState["tasks"][number];
@@ -39,12 +39,15 @@ export function roomTaskReadyState(state: RoomState, task: Task): Task["state"] 
   return task.dependsOn.every((id) => { const dependency = roomTask(state, id); return !!dependency.waiver || (dependency.state === "done" && !dependency.stale); }) ? "ready" : "waiting_dependency";
 }
 export function canAutoAcceptRoomTask(state: RoomState, task: Task): boolean {
+  if (state.artifactVersions.some(v => v.taskId === task.id && v.executionBinding)) return false;
   return state.room.state==="open"&&state.room.currentGoalId===task.goalId&&state.goals.some(g=>g.id===task.goalId&&g.state==="active")
     &&!task.suspended&&!task.waitingOn.length&&state.members.some(m=>m.id===task.ownerId&&m.enabled)
     &&task.dependsOn.every(id=>state.tasks.some(d=>d.id===id&&(!!d.waiver||(d.state==="done"&&!d.stale))))
+    &&!state.executions.some(execution=>execution.taskId===task.id&&roomExecutionIsUnresolved(execution))
     &&!state.controlRequests.some(r=>roomControlBlocksWork(state,r,{goalId:task.goalId,taskId:task.id,memberId:task.ownerId!}));
 }
 export function acceptRoomTask(state: RoomState, task: Task, actorId: string, evidence: NonNullable<Task["acceptance"]>["evidence"], sequence: number): void {
+  if (state.executions.some(execution => execution.taskId === task.id && roomExecutionIsUnresolved(execution))) throw new RoomCommandError("执行尚未结束或核对，不能验收任务", task.id, task.revision);
   if (["done", "cancelled"].includes(task.state)) throw new RoomCommandError("已结束任务不能重新验收", task.id, task.revision);
   if (actorId !== "user" && !task.completionCondition && !isRoomTaskTransitionAllowed(task.state, "done")) throw new RoomCommandError("任务尚未进入可验收状态", task.id, task.revision);
   if (state.turns.some((turn) => turn.taskId === task.id && activeRoomTurn(turn.state))) throw new RoomCommandError("回合尚未退出，不能验收任务", task.id, task.revision);

@@ -60,7 +60,7 @@ export function applyRoomArtifactCommand(store: RoomStore, state: RoomState, com
     if (goal.revision !== command.expectedRevision) throw new RoomCommandError("目标版本已变化", goal.id, goal.revision, "rejected", "stale_revision");
     const delivery = goal.deliveries.find(d => d.id === command.deliveryId), version = state.artifactVersions.find(v => v.id === command.versionId && v.goalId === goal.id);
     if (!delivery || !version || version.branch || version.stale || [...state.artifactVersions].reverse().find(v => v.artifactId === version.artifactId && !v.branch)?.id !== version.id) throw new RoomCommandError("只能采纳未过期的当前成果主版本");
-    if (delivery.kind === "software") throw new RoomCommandError("软件执行验收尚未开放", null, null, "unsupported");
+    if (delivery.kind === "software" && (!version.executionBinding || version.executionStatus !== "verified_files")) throw new RoomCommandError("软件交付需要当前检查点的运行时检查报告", null, null, "unsupported");
     if (state.turns.some(t => t.taskId === version.taskId && (activeRoomTurn(t.state) || (t.state === "interrupted" && !t.reconciliation)))) throw new RoomCommandError("成果关联回合尚未退出或核对");
     const task = roomTask(state, version.taskId);
     if ((delivery.reviewRequired || task.reviewerId) && roomValidArtifactReview(state, version.id)?.verdict !== "pass") throw new RoomCommandError("缺少当前版本和验收清单的有效独立复核");

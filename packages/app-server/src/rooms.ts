@@ -6,6 +6,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { RoomActionSchema, RoomCommandRequestSchema, RoomMemberDetailSchema, RoomMemberSchema, roomGoalCompletionIssues, type RoomState } from "@agentmesh/core";
 import { RoomMemberCredentials } from "@agentmesh/runtime/src/rooms/member-credentials.js";
+import { RoomWorkflowService } from "@agentmesh/runtime/src/rooms/workflows.js";
+import { RoomExecutionService } from "@agentmesh/runtime/src/rooms/executions.js";
+import { RestrictedProbeManager } from "@agentmesh/runtime/src/invocations/restricted-probe-manager.js";
+import { RoomSoftwareService } from "@agentmesh/runtime/src/rooms/software.js";
+import { WorkspaceCheckRegistrationSchema } from "@agentmesh/runtime/src/invocations/workspace-check.js";
+import { RoomExecutionPump } from "@agentmesh/runtime/src/rooms/execution-pump.js";
 import { RoomStore, RoomRevisionConflict } from "@agentmesh/runtime/src/rooms/store.js";
 import { RoomService } from "@agentmesh/runtime/src/rooms/service.js";
 import { RoomCommandError } from "@agentmesh/runtime/src/rooms/tasks.js";
@@ -23,6 +29,8 @@ import { readRoomHistory, roomInteger, RoomHttpError, streamRoomEvents } from ".
 import { serializeRoomView } from "./room-views.js";
 import { resolveRoomStudioCommand } from "./room-commands.js";
 import { StudioDiscovery } from "./discovery.js";
+import { readStudioCall } from "./calls-browser.js";
+import { readStudioRun } from "./packet-browser.js";
 
 export interface StudioRoomOptions {
   configPath?: string;
@@ -35,7 +43,7 @@ export interface StudioRoomOptions {
   memberCredentialsEnabled?: boolean;
 }
 type Workspace = ReturnType<typeof currentWorkspaceRegistryEntry>;
-type Session = { service: RoomService; supervisor: RoomSupervisor; owned: boolean; error: string | null };
+type Session = { service: RoomService; supervisor: RoomSupervisor; executions: RoomExecutionService; workflows: RoomWorkflowService; software: RoomSoftwareService; executionPump: RoomExecutionPump; owned: boolean; error: string | null };
 const Id = z.string().min(1).max(160).regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/);
 const CreateRoom = z.strictObject({
   idempotencyKey: Id.optional(),
@@ -55,6 +63,7 @@ export class StudioRooms {
   private closed = false;
   private probes = new RoomCapabilityProbeManager();
   private credentials = new RoomMemberCredentials();
+  private restrictedProbes = new RestrictedProbeManager();
   constructor(readonly cwd: string, readonly options: StudioRoomOptions = {}, private readonly discovery = new StudioDiscovery()) {}
   private workspaces(url?: URL): Workspace[] {
     const current = currentWorkspaceRegistryEntry(this.cwd), id = url?.searchParams.get("workspace_id"), scope = url?.searchParams.get("scope") ?? "all";
@@ -84,8 +93,9 @@ export class StudioRooms {
     let pending = this.sessions.get(key);
     if (!pending) {
       pending = (async () => {
-        const service = new RoomService(new RoomStore(workspace.path)), supervisor = new RoomSupervisor(service, { ...this.options.supervisor, configPath: this.options.configPath, enabled: () => this.enabled(workspace.path) });
-        const session: Session = { service, supervisor, owned: false, error: null };
+        const service = new RoomService(new RoomStore(workspace.path), {}, { softwareEnabled: this.options.memberCredentialsEnabled }), supervisor = new RoomSupervisor(service, { ...this.options.supervisor, configPath: this.options.configPath, enabled: () => this.enabled(workspace.path) });
+        const executions = new RoomExecutionService(service), software = new RoomSoftwareService(service);
+        const session: Session = { service, supervisor, executions, workflows: new RoomWorkflowService(service), software, executionPump: new RoomExecutionPump(service, executions, software, this.options.configPath), owned: false, error: null };
         if (this.options.autoStart !== false && !this.closed) {
           try { session.owned = await supervisor.start(roomId); }
           catch (error) { session.error = String(error); }
@@ -111,6 +121,10 @@ export class StudioRooms {
                 try { session.owned = await session.supervisor.start(id); session.error = null; }
                 catch (error) { session.error = String(error); }
               }
+              if (session.owned && this.options.memberCredentialsEnabled && this.enabled(workspace.path)) {
+                try { await session.executionPump.pump(id); }
+                catch { session.error = "目录执行流水线等待检查或用户核对"; }
+              }
             }
           } catch { /* Read endpoints report inaccessible workspaces individually. */ }
         }
@@ -125,10 +139,14 @@ export class StudioRooms {
     for (const close of this.streams) close();
     await this.refreshing;
     await Promise.allSettled([...this.sessions.values()].map(async pending => (await pending).supervisor.close()));
+    await Promise.allSettled([...this.sessions.values()].map(async pending => (await pending).workflows.close()));
+    await Promise.allSettled([...this.sessions.values()].map(async pending => (await pending).executions.close()));
+    await Promise.allSettled([...this.sessions.values()].map(async pending => (await pending).software.close()));
     await this.probes.close();
+    await this.restrictedProbes.close();
   }
   private runtime(session: Session) {
-    return { status: !this.enabled(session.service.store.workspace) ? "disabled" : session.error ? "error" : this.options.autoStart === false ? "offline" : session.owned ? "online" : "external_owner", error: session.error ?? session.supervisor.lastError };
+    return { status: !this.enabled(session.service.store.workspace) ? "disabled" : session.error ? "error" : this.options.autoStart === false ? "offline" : session.owned ? "online" : "external_owner", error: session.error ?? session.workflows.lastError ?? session.executionPump.lastError ?? session.supervisor.lastError };
   }
   private enabled(workspace: string): boolean {
     try { return loadConfig(this.options.configPath, workspace).rooms?.enabled !== false; }
@@ -156,7 +174,7 @@ export class StudioRooms {
         for (const workspace of workspaces) {
           try {
             for (const id of await this.roomIds(workspace)) {
-              try { const session = await this.session(workspace, id); rooms.push({ ...session.service.readRoomOverview(id), workspaceId: workspace.id, runtime: this.runtime(session) }); }
+              try { const session = await this.session(workspace, id); rooms.push({ ...session.service.readRoomOverview(id), workspaceId: workspace.id, executionDispatches: session.workflows.ownedIds(), runtime: this.runtime(session) }); }
               catch (error) { diagnostics.push({ workspaceId: workspace.id, roomId: id, error: String(error) }); }
             }
           } catch (error) { diagnostics.push({ workspaceId: workspace.id, error: String(error) }); }
@@ -185,6 +203,76 @@ export class StudioRooms {
     }
     const roomId = parts[2], workspace = await this.locate(roomId, url), session = await this.session(workspace, roomId);
     const { service } = session, store = service.store, resource = parts.slice(3).join("/");
+    if (parts[3] === "tasks" && parts[5] === "execution-config" && parts.length === 6) {
+      requireMethod(method, "POST");
+      if (!this.options.memberCredentialsEnabled) throw new RoomHttpError(403, "authenticated_host_required", "自动执行配置需要认证服务");
+      const input = z.strictObject({ target: z.string().min(1), settingsPath: z.string().min(1), registeredCheckId: Id, expectedRevision: z.number().int().nonnegative(), idempotencyKey: Id }).parse(await body(request));
+      json(response, 200, { task: await session.executionPump.configure(roomId, { ...input, taskId: Id.parse(parts[4]) }) }); return;
+    }
+    if (resource === "executions/checks") {
+      if (!this.options.memberCredentialsEnabled) throw new RoomHttpError(403, "authenticated_host_required", "检查命令注册需要认证服务");
+      if (method === "GET") { json(response, 200, { checks: session.software.list() }); return; }
+      requireMethod(method, "POST"); json(response, 201, { check: session.software.register(WorkspaceCheckRegistrationSchema.parse(await body(request))) }); return;
+    }
+    if (parts[3] === "executions" && parts.length === 6 && ["check", "report"].includes(parts[5])) {
+      requireMethod(method, "POST");
+      if (!this.options.memberCredentialsEnabled || !this.enabled(store.workspace)) throw new RoomHttpError(403, "authenticated_host_required", "软件检查需要认证服务");
+      const executionId = Id.parse(parts[4]);
+      if (parts[5] === "check") {
+        const input = z.strictObject({ registeredCheckId: Id, idempotencyKey: Id }).parse(await body(request));
+        json(response, 202, { execution: await session.software.check(roomId, { ...input, executionId }) }); return;
+      }
+      const input = z.strictObject({ checkExecutionId: Id, idempotencyKey: Id }).parse(await body(request));
+      const version = await session.software.publishReport(roomId, { ...input, executionId });
+      json(response, 200, { artifactVersionId: version.id }); return;
+    }
+    if (resource === "executions/capability") {
+      requireMethod(method, "POST");
+      if (!this.options.memberCredentialsEnabled || !this.enabled(store.workspace)) throw new RoomHttpError(403, "authenticated_host_required", "能力验证需要启用认证的服务");
+      const input = z.strictObject({ memberId: Id, settingsPath: z.string().min(1), idempotencyKey: Id }).parse(await body(request));
+      const member = store.read(roomId).members.find(m => m.id === input.memberId && m.enabled); if (!member) throw new RoomHttpError(404, "member_missing", "成员不存在");
+      json(response, 202, this.restrictedProbes.start({ workspace: store.workspace, agentId: member.agentId, settingsPath: input.settingsPath, idempotencyKey: input.idempotencyKey, configPath: this.options.configPath })); return;
+    }
+    if (parts[3] === "executions" && parts[4] === "capability" && (parts.length === 6 || parts.length === 7 && parts[6] === "cancel")) {
+      const id = Id.parse(parts[5]);
+      if (parts.length === 7) { requireMethod(method, "POST"); json(response, 200, await this.restrictedProbes.cancel(store.workspace, id)); }
+      else { requireMethod(method, "GET"); json(response, 200, this.restrictedProbes.get(store.workspace, id)); }
+      return;
+    }
+    if (resource === "executions") {
+      requireMethod(method, "GET"); json(response, 200, { executions: session.executions.list(roomId) }); return;
+    }
+    if (parts[3] === "executions" && parts.length === 6 && parts[5] === "evidence") {
+      requireMethod(method, "GET"); const ref = session.executions.list(roomId).find(e => e.id === Id.parse(parts[4]));
+      if (!ref) throw new RoomHttpError(404, "execution_missing", "执行记录不存在");
+      if (ref.kind === "call") { json(response, 200, { kind: ref.kind, execution: ref, evidence: readStudioCall(ref.referenceId!, { cwd: store.workspace, previewBytes: 32768 }) }); return; }
+      if (ref.kind === "workflow" || ref.kind === "run") { json(response, 200, { kind: ref.kind, execution: ref, evidence: readStudioRun(ref.referenceId!, { cwd: store.workspace, previewBytes: 32768, eventLimit: 50 }) }); return; }
+      json(response, 200, { kind: ref.kind, execution: ref, evidence: ref.resultRef ? JSON.parse(store.readBlob(roomId, ref.resultRef).toString("utf8")) : null }); return;
+    }
+    if (resource === "executions/link") {
+      requireMethod(method, "POST");
+      const input = z.strictObject({ taskId: Id, kind: z.enum(["workflow", "run", "call"]), referenceId: Id, idempotencyKey: Id }).parse(await body(request));
+      json(response, 200, { execution: await session.executions.link(roomId, input) }); return;
+    }
+    if (resource === "executions/start") {
+      requireMethod(method, "POST");
+      if (!this.options.memberCredentialsEnabled || !this.enabled(store.workspace)) throw new RoomHttpError(403, "authenticated_host_required", "目录执行需要启用认证的服务");
+      const input = z.strictObject({ taskId: Id, target: z.string().min(1), settingsPath: z.string().min(1), prompt: z.string().min(1).max(262144), timeoutMs: z.number().int().min(1000).max(3600000), idempotencyKey: Id }).parse(await body(request));
+      json(response, 202, { execution: await session.executions.start(roomId, { ...input, configPath: this.options.configPath }) }); return;
+    }
+    if (parts[3] === "executions" && parts.length === 6 && parts[5] === "dispatch") {
+      requireMethod(method, "POST");
+      if (!this.options.memberCredentialsEnabled || !this.enabled(store.workspace)) throw new RoomHttpError(403, "authenticated_host_required", "工作流调度需要启用认证的服务");
+      const input = z.strictObject({ idempotencyKey: Id, timeoutMs: z.number().int().min(1).max(3_600_000) }).parse(await body(request));
+      json(response, 202, { execution: await session.workflows.dispatch(roomId, { ...input, executionId: Id.parse(parts[4]), configPath: this.options.configPath }) }); return;
+    }
+    if (parts[3] === "executions" && parts.length === 6 && ["refresh", "stop", "reconcile"].includes(parts[5])) {
+      requireMethod(method, "POST"); const executionId = Id.parse(parts[4]);
+      if (parts[5] === "refresh") { json(response, 200, { execution: await session.executions.refresh(roomId, executionId) }); return; }
+      if (parts[5] === "stop") { const ref = session.executions.list(roomId).find(e => e.id === executionId); if (ref?.dispatchId) await session.workflows.stop(executionId); else if (ref?.kind === "check") await session.software.stop(executionId); else await session.executions.stop(executionId); json(response, 200, { stopped: true }); return; }
+      const input = z.strictObject({ evidence: z.string().min(1).max(8192), idempotencyKey: Id }).parse(await body(request));
+      json(response, 200, { execution: await session.executions.reconcile(roomId, { ...input, executionId }) }); return;
+    }
     if (resource === "member-credentials") {
       requireMethod(method, "POST");
       if (!this.options.memberCredentialsEnabled) throw new RoomHttpError(403, "authenticated_host_required", "成员凭据需要启用认证的服务");
@@ -236,11 +324,11 @@ export class StudioRooms {
     }
     if (resource === "overview") {
       requireMethod(method, "GET"); const index = store.readIndex(roomId), state = { schemaVersion: 1, room: index.room } as RoomState;
-      for (const collection of ["members", "goals", "tasks", "turns", "outbox", "decisions", "recordedDecisions", "actionRequests", "controlRequests", "grants", "materialRequests", "artifactVersions", "reviews"] as const) Object.assign(state, { [collection]: store.readCollection(roomId, index, collection) });
+      for (const collection of ["members", "goals", "tasks", "turns", "executions", "outbox", "decisions", "recordedDecisions", "actionRequests", "controlRequests", "grants", "materialRequests", "artifactVersions", "reviews"] as const) Object.assign(state, { [collection]: store.readCollection(roomId, index, collection) });
       const latestTurns = new Map(state.turns.map(turn => [turn.memberId, turn.id]));
-      json(response, 200, { schemaVersion: 1, roomId, revision: state.room.revision, cursor: state.room.sequence, overview: projectRoomOverview(state), room: state.room, workspace,
+      json(response, 200, { schemaVersion: 1, roomId, revision: state.room.revision, cursor: state.room.sequence, softwareEnabled: this.options.memberCredentialsEnabled === true, executionDispatches: session.workflows.ownedIds(), overview: projectRoomOverview(state), room: state.room, workspace,
         members: state.members, goals: state.goals, tasks: state.tasks, decisions: state.decisions, recordedDecisions: state.recordedDecisions, actionRequests: state.actionRequests, controlRequests: state.controlRequests, grants: state.grants, materialRequests: state.materialRequests, artifacts: state.artifactVersions, turns: state.turns,
-        reviews: state.reviews, completionIssues: Object.fromEntries(state.goals.map(g => [g.id, roomGoalCompletionIssues(state, g.id)])),
+        reviews: state.reviews, executions: state.executions, completionIssues: Object.fromEntries(state.goals.map(g => [g.id, roomGoalCompletionIssues(state, g.id)])),
         activity: state.turns.filter(t => ["starting", "running", "stopping"].includes(t.state) || latestTurns.get(t.memberId) === t.id).map(t => {
           const { turnId, memberId, startedAt, endedAt, configuredModel, actualModel } = readRoomTurnEvidence(store, roomId, t, false);
           return { turnId, memberId, startedAt, endedAt, configuredModel, actualModel };

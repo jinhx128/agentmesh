@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { roomControlBlocksWork, type RoomState } from "@agentmesh/core";
+import { roomControlBlocksWork, roomExecutionIsUnresolved, type RoomState } from "@agentmesh/core";
 import type { RoomEventDraft } from "./store.js";
 import { closeRoomGoalWork } from "./decisions.js";
 import { RoomCommandError, activeRoomTurn, closedRoomGoal, enabledRoomMember, pendingRoomControl, roomTask, roomTaskReadyState, validateRoomAssignment } from "./tasks.js";
@@ -76,6 +76,9 @@ export function settleRoomControls(state: RoomState, emit: RoomEmitter): void {
     if (!pendingRoomControl(request.state)) continue;
     const waiting = (next: Control["state"]) => { if (request.state !== next) { request.state = next; request.revision++; emit("control.changed", request.id, next, request.goalId); } };
     const turns = request.waitingTurns.map((wait) => state.turns.find((turn) => turn.id === wait.turnId)!);
+    const executions = state.executions.filter(e => request.affectedTaskIds.includes(e.taskId) && roomExecutionIsUnresolved(e));
+    if (executions.some(e => e.state !== "interrupted")) { waiting("waiting_stop"); continue; }
+    if (executions.length) { waiting("waiting_reconcile"); continue; }
     // A continuation may be created while the stop request is waiting for
     // reconciliation. It inherits the same control scope and must be
     // cancelled before the control is applied.
@@ -88,17 +91,19 @@ export function settleRoomControls(state: RoomState, emit: RoomEmitter): void {
       // evidence. Keep the control visible for placement instead.
       if (![op.ownerId, op.reviewerId].filter(Boolean).every((id) => state.members.some((m) => m.id === id && m.enabled)) || op.ownerId === op.reviewerId) { waiting("waiting_assignment"); continue; }
       const task = roomTask(state, op.taskId);
+      if (task.ownerId !== op.ownerId) delete task.executionRequest;
       if (task.ownerId !== op.ownerId || task.reviewerId !== op.reviewerId) task.reviewBaselineRevision = task.revision + 1;
       task.ownerId = op.ownerId; task.reviewerId = op.reviewerId; task.revision++;
       if (!["done", "cancelled"].includes(task.state)) task.state = roomTaskReadyState(state, task);
       emit("task.changed", task.id, "负责人改派已生效", task.goalId);
     } else if (op.type === "task.pause") {
-      const task = roomTask(state, op.taskId); task.suspended = true; task.revision++;
+      const task = roomTask(state, op.taskId); task.suspended = true; task.userPaused = true; task.revision++;
       emit("task.changed", task.id, "任务已暂停", task.goalId);
     } else if (op.type === "member.disable") {
       const remaining = state.tasks.filter((t) => unfinished(t) && (t.ownerId === op.memberId || t.reviewerId === op.memberId));
       if (remaining.length && (!op.reassignTo || !state.members.some((m) => m.id === op.reassignTo && m.enabled))) { waiting("waiting_assignment"); continue; }
       for (const task of remaining) {
+        if (task.ownerId === op.memberId) delete task.executionRequest;
         if (task.ownerId === op.memberId) { task.ownerId = op.reassignTo; if (task.reviewerId === op.reassignTo) task.reviewerId = null; }
         if (task.reviewerId === op.memberId) task.reviewerId = null;
         task.revision++; task.reviewBaselineRevision = task.revision; emit("task.changed", task.id, "停用成员任务已安置", task.goalId);

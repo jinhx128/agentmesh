@@ -2689,7 +2689,8 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
   const rooms = MANUAL_SECTIONS.find((section) => String(section.id) === "rooms");
   assert.ok(rooms, "Studio must explain the persistent, artifact-neutral room workflow");
   const roomCopy = rooms.items.flatMap(item => [item.body, ...item.details]).join("\n");
-  for (const text of ["创建协作群", "主持", "能力验证", "交付清单", "上下文", "逐项采纳", "核对", "无 Git", "尚未开放", "rooms.enabled", "动态端口"]) assert.ok(roomCopy.includes(text), text);
+  for (const text of ["创建协作群", "主持", "能力验证", "交付清单", "上下文", "逐项采纳", "核对", "无 Git", "Read/Edit", "独立复核", "rooms.enabled", "动态端口"]) assert.ok(roomCopy.includes(text), text);
+  assert.match(roomCopy, /任意模型shell与Git管理目录不在受限能力内/);
   assert.match(roomCopy, /Run.*保留|保留.*Run/);
   assert.match(roomCopy, /新版本不继承旧版复核/);
   assert.match(roomCopy, /群自身工作区/);
@@ -2748,14 +2749,17 @@ test("room entry documentation distinguishes source capabilities from released p
   const read = (file: string) => readFileSync(path.join(root, file), "utf8");
   for (const file of ["README.md", "index.html", "packages/skills/agentmesh-skill/SKILL.md"]) {
     const text = read(file);
-    for (const term of ["协作群", "未发布", "Studio", "尚未开放"]) assert.ok(text.includes(term), `${file}: ${term}`);
+    for (const term of ["协作群", "未发布", "Studio", "Read/Edit", "独立复核", "检查点"]) assert.ok(text.includes(term), `${file}: ${term}`);
   }
   const readme = read("README.md");
   assert.match(readme, /rooms\.enabled|\[rooms\]/);
   for (const term of ["群自身工作区", "room-workspaces", "schema_version = 1", "显式配置", "确认"]) assert.ok(readme.includes(term), term);
   for (const evidence of ["docs/reviews/rooms/release-gate.md", "docs/reviews/rooms/p6-regression.md"]) assert.ok(readme.includes(evidence) && existsSync(path.join(root, evidence)));
   assert.match(read("index.html"), /href="#rooms"[\s\S]*id="rooms"/);
-  assert.doesNotMatch(read("packages/skills/agentmesh-skill/SKILL.md"), /agentmesh rooms (create|send|run)/);
+  const skill = read("packages/skills/agentmesh-skill/SKILL.md");
+  assert.match(skill, /本机服务/);
+  assert.match(skill, /任意模型 shell.*Git 管理目录/);
+  assert.doesNotMatch(skill, /Room CLI\/SDK和workflow自动触发尚未开放/);
 });
 
 test("browser Studio keeps native updater APIs unavailable", async () => {

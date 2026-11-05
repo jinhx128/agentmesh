@@ -63,14 +63,15 @@ function selectContext(state: RoomState, input: RoomContextInput): { blocks: Blo
   const add = (block: Block) => blocks.push(block);
   const currentTurn = [...state.turns].reverse().find(t => t.memberId === member.id && t.goalId === input.goalId && t.taskId === input.taskId && ["starting", "running"].includes(t.state));
   add({ref:"room-protocol",layer:"room",mandatory:true,sources:[],data:{
-    instruction:"只在最终回答返回完整 JSON 信封，不加 Markdown 围栏或信封外文字。message 是公开答复；actions 按顺序独立执行，失败后跳过后续项。动作 id 在本回合唯一；新增实体 ID 从下一回合回执获得，不猜 ID。disposition 不代表任务已验收。只提交你实际看过的来源，未知来源用 self_reported。禁止 shell、原生工具和工作目录执行。请求帮助后让出回合，等待具体对象。",
+    instruction:"只在最终回答返回完整 JSON 信封，不加 Markdown 围栏或信封外文字。message 是公开答复；actions 按顺序独立执行，失败后跳过后续项。动作 id 在本回合唯一；新增实体 ID 从下一回合回执获得，不猜 ID。disposition 不代表任务已验收。只提交你实际看过的来源，未知来源用 self_reported。本回合禁止直接 shell/原生工具；仅在任务已有 nativeExecution 用户配置时，可用 execution.request 请求运行时执行。请求帮助后让出回合，等待具体对象。",
     noGoal:input.goalId===null ? "当前没有目标：仅直接答复本次消息，actions=[]，disposition=done，nextStep=null，waitingOn=[]。" : null,
     turn: { purpose: currentTurn?.purpose ?? null, taskId: input.taskId, reviewTargetId: input.reviewTargetId ?? null, triggerMessageIds: input.triggerMessageIds },
     workflow: {
       assignment: "主持应先 task.propose 不填 ownerId，disposition=continue 获取回执中的 taskId；下一回合 task.assign 一次指定 ownerId 和独立 reviewerId。只需要同一成果的复核时，不要另建复核任务；复核会自动唤醒。所有新任务默认必需，纯交流用消息，避免创建无法自动验收的占位任务。",
+      nativeExecution: "任务有nativeExecution配置且需要编辑文件时，execution.request填当前taskId和具体prompt，然后disposition=done、waitingOn=[]让出回合。运行时在当前回合退出后消费用户精确授权，依次执行/检查/生成完整报告并唤醒独立复核。不得自行指定目录、命令或settings。失败等待用户核对，不能重复请求或宣称完成。",
       execution: "本轮运行任务的状态由运行时维护，禁止用 task.update 手工改为 running/waiting_reply/in_review/done 等状态。执行者继续用 disposition=continue 与明确 nextStep；向成员求助用 message.send（填当前 taskId）和 disposition=wait、waitingOn=[{kind:member,id:被问成员ID}]。不要等待自己或要求对方先完成依赖自己的工作。",
       reply: "consult 回合的 message 会自动作为原问题的答复投递，通常 actions=[]、disposition=done、waitingOn=[]；不要再 message.send 重复发送同一答复。给出能让提问者继续工作的答案，不需要为回答新建任务。",
-      review: "仅在 purpose=review 时，用 review.submit 复核 turn.reviewTargetId 对应版本，taskId 使用当前任务；criteriaVersion 使用目标标准版本。revise 会自动唤醒作者，pass 会自动验收任务并唤醒主持。修订 artifact.submit 须填原 artifactId 和最新 baseVersion，防止另建或分叉。",
+      review: "仅在 purpose=review 时，用 review.submit 复核 turn.reviewTargetId 对应版本，taskId 使用当前任务；criteriaVersion 使用目标标准版本。revise 会自动唤醒作者，普通文本pass可自动验收；verified_files文件报告的pass仍需用户在当前检查点下显式验收。修订 artifact.submit 须填原 artifactId 和最新 baseVersion，防止另建或分叉。",
       completion: "主持在必需任务全部有效完成且交付版本独立复核通过后，goal.propose_completion 引用实际成果版本；最终采纳由用户完成。无需重复生成已经通过复核的相同正文。",
       sources: "输出 schema 的 CapturedSource 列出本轮实际注入的来源短引用（以 s 开头）。sourceRefs 使用该短引用字符串的数组，不要构造来源对象或复制 hash。各块外层 sourceRefs 提供本块引用；data.sourceRefs 可能仅是上游依据。所有结构化成员/任务/成果 ID 使用本轮给出的短引用，不从正文或旧回合复制。短引用仅在本回合有效；没有来源的工作安排用 sourceRefs=[]。",
     },
@@ -108,7 +109,7 @@ function selectContext(state: RoomState, input: RoomContextInput): { blocks: Blo
   for (const entry of includedEntries.filter(e => e.hardConstraint)) add(entryBlock(entry));
   if (goal) add({ ref: `goal:${goal.id}:${goal.revision}`, layer: "goal", mandatory: true, sources: [], data: { title: goal.title, originalRequest: goal.request, generation: goal.generation, criteria: goal.criteria, criteriaVersion: goal.criteriaVersion, deliveries: goal.deliveries, budget: goal.budget } });
   if (task) add({ ref: `task:${task.id}:${task.revision}`, layer: "task", mandatory: true, sources: roomDependencySources(state, task), data: { ...task, dependencies: task.dependsOn.map(id => state.tasks.find(t => t.id === id)) } });
-  const artifactBlock = (version: RoomState["artifactVersions"][number], mandatory: boolean): Block => ({ ref: `artifact:${version.id}`, layer: "task", mandatory, sources: [{ kind: "artifact", artifactVersionId: version.id }], materialBodyRef: version.bodyRef, data: { kind: "artifact", versionId: version.id, artifactId: version.artifactId, title: version.title, format: version.format, contentHash: version.contentHash, executionStatus: "unexecuted" } });
+  const artifactBlock = (version: RoomState["artifactVersions"][number], mandatory: boolean): Block => ({ ref: `artifact:${version.id}`, layer: "task", mandatory, sources: [{ kind: "artifact", artifactVersionId: version.id }], materialBodyRef: version.bodyRef, data: { kind: "artifact", versionId: version.id, artifactId: version.artifactId, title: version.title, format: version.format, contentHash: version.contentHash, executionStatus: version.executionStatus ?? "unexecuted", ...(version.executionBinding ? { executionBinding: version.executionBinding } : {}) } });
   if(goal&&member.role==="coordinator"&&!task) {
     add({ref:"goal-work",layer:"goal",mandatory:true,sources:[],data:{tasks:state.tasks.filter(t=>t.goalId===goal.id),reviews:state.reviews.filter(r=>r.goalId===goal.id&&!r.stale)}});
     for(const version of new Map(state.artifactVersions.filter(v=>v.goalId===goal.id&&!v.branch).map(v=>[v.artifactId,v])).values())if(!version.stale)add(artifactBlock(version,true));

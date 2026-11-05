@@ -1009,8 +1009,8 @@ function authorizeRequest(
     return true;
   }
   const provided = bearerToken(request.headers.authorization)
-    ?? cookieToken(request.headers.cookie)
-    ?? (options.allowQueryToken ? requestQueryToken(request.url) : undefined);
+    ?? (options.allowQueryToken ? requestQueryToken(request.url) : undefined)
+    ?? cookieToken(request.headers.cookie);
   if (provided === authToken) {
     return true;
   }

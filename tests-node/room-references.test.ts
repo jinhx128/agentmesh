@@ -136,3 +136,5 @@ test("snapshots without an encoding retain the original full-ID protocol", async
   const result = await c.apply([{ id: "legacy", action: { type: "message.send", to: c.read().members[2].id, body: "旧协议" } }]);
   assert.equal(result.category, null); assert.equal(result.acceptedActions, 1);
 });
+
+test('execution requests decode the current task alias without altering free text',async t=>{const c=await setup(t),alias=c.ref('task',c.taskId);const decoded=JSON.parse(decodeRoomReferences(JSON.stringify({actions:[{id:'execute',action:{type:'execution.request',taskId:alias,prompt:'mention '+alias}}]}),c.snapshot.referenceEncoding));assert.equal(decoded.actions[0].action.taskId,c.taskId);assert.equal(decoded.actions[0].action.prompt,'mention '+alias);});

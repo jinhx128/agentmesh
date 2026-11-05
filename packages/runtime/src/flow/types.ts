@@ -99,6 +99,10 @@ export interface WorkflowCompatibilityInput {
 }
 
 export interface DispatchOptions {
+  /** Cancels this dispatch and its invocations; never persisted. */
+  signal?: AbortSignal;
+  /** In-memory admission gate before each provider call, including fallback and synthesis. */
+  beforeInvocation?: () => Promise<void>;
   configPath?: string;
   entrypoint?: string;
   timeoutSecs?: number;

@@ -54,7 +54,7 @@ export async function executeLegacyInvocation(request: LegacyInvocationRequest, 
     },
     onUnspawned: () => terminal?.close(),
     onStdout: terminal ? text => terminal.output(text) : undefined,
-    onEvent: event => { if (event.type === "output") firstOutputMs ??= performance.now() - started; },
+    onEvent: event => { if (event.type === "output") firstOutputMs ??= Math.max(0, Math.round(performance.now() - started)); },
   });
   try { terminal?.attach(call); } catch { call.stop(); }
   const result = await call.result;
@@ -64,7 +64,7 @@ export async function executeLegacyInvocation(request: LegacyInvocationRequest, 
     else if (!result.closeConfirmed || !result.processGroupGone) error = "agent invocation stop remains unconfirmed; resource permit retained";
     else if (result.overflow) error = "agent invocation output exceeds byte limit";
     else if (result.observerFailed || result.diagnostics.error) error = "agent invocation lifecycle failed";
-    else if (request.captureStdout && output && result.stdout && !result.timedOut) {
+    else if (request.captureStdout && output && result.stdout && !result.timedOut && !result.cancelled) {
       call.assertResources();
       assertOutputFile(output);
       const fd = openSync(output, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);

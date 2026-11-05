@@ -6,11 +6,13 @@ export interface RoomRuntime { status: "online" | "external_owner" | "offline" |
 export interface RoomActivity { turnId: string; memberId: string; startedAt: string | null; endedAt: string | null; actualModel: string | null; configuredModel: string | null }
 export interface RoomOverviewPayload {
   schemaVersion: 1; roomId: string; revision: number; cursor: number; overview: RoomOverview;
+  softwareEnabled?: boolean;
+  executionDispatches?: string[];
   room: RoomState["room"]; workspace: RoomWorkspace; members: RoomState["members"];
   goals: RoomState["goals"]; tasks: RoomState["tasks"]; turns: RoomState["turns"];
   decisions: RoomState["decisions"]; recordedDecisions: RoomState["recordedDecisions"]; actionRequests: RoomState["actionRequests"];
   controlRequests: RoomState["controlRequests"]; grants: RoomState["grants"]; materialRequests: RoomState["materialRequests"];
-  artifacts: RoomState["artifactVersions"]; reviews?: RoomState["reviews"]; activity?: RoomActivity[]; runtime: RoomRuntime; completionIssues?: Record<string, string[]>;
+  artifacts: RoomState["artifactVersions"]; executions?: RoomState["executions"]; reviews?: RoomState["reviews"]; activity?: RoomActivity[]; runtime: RoomRuntime; completionIssues?: Record<string, string[]>;
 }
 export type RoomHistoryPage = RoomEventPage & { messages: RoomState["messages"] };
 export type RoomStudioCommand = RoomUserCommand
@@ -31,6 +33,13 @@ export interface RoomMaterialView { version: RoomState["materialVersions"][numbe
 export interface RoomProbeOperation { id: string; status: "running" | "succeeded" | "failed" | "cancelled" | "interrupted" | "stop_unconfirmed"; phase: string; startedAt: string; endedAt: string | null; error: string | null }
 export interface RoomCapabilityStatus { operation: RoomProbeOperation | null; report: { eligible: boolean; reason: string }; probedAt: string | null; actualModel: string | null }
 export interface RoomTurnEvidence extends RoomActivity { output: string | null; protocolComplete: boolean; category: string | null; actions: Array<{ actionId: string; receipt: RoomState["receipts"][number] }>; result: { exitCode: number | null; closeConfirmed: boolean; processGroupGone: boolean; cancelled: boolean; timedOut: boolean } | null }
+export type RoomExecution = RoomState["executions"][number];
+export interface RoomExecutionLinkInput { taskId: string; kind: "workflow" | "run" | "call"; referenceId: string; idempotencyKey: string }
+export interface RoomExecutionStartInput { taskId: string; target: string; settingsPath: string; prompt: string; timeoutMs: number; idempotencyKey: string }
+export interface RoomExecutionCapability { id: string; status: "running" | "succeeded" | "failed" | "cancelled"; eligible: boolean | null; error: string | null }
+export interface RoomCheckRegistration { id: string; command: string; args: string[]; timeoutMs: number }
+export interface RoomTaskExecutionConfigInput { target: string; settingsPath: string; registeredCheckId: string; expectedRevision: number; idempotencyKey: string }
+export interface RoomExecutionEvidence { kind: RoomExecution["kind"]; execution: RoomExecution; evidence: unknown }
 
 export function roomPath(roomId: string, workspaceId: string, resource: string, query: Record<string, string | number> = {}): string {
   const params = new URLSearchParams({ workspace_id: workspaceId });
@@ -59,6 +68,22 @@ export function createRoomApi(client: StudioApiClient, roomId: string, workspace
     message: (id: string) => client.getJson<{ message: RoomState["messages"][number] }>(route(`messages/${encodeURIComponent(id)}`)),
     turnContext: (id: string) => client.getJson<RoomTurnContextView>(route(`turns/${encodeURIComponent(id)}/context`)),
     artifact: (artifactId: string, versionId: string) => client.getJson<RoomArtifactVersionView>(route(`artifacts/${encodeURIComponent(artifactId)}/versions/${encodeURIComponent(versionId)}`)),
+    executions: () => client.getJson<{ executions: RoomExecution[] }>(route("executions")),
+    executionEvidence: (id: string) => client.getJson<RoomExecutionEvidence>(route(`executions/${encodeURIComponent(id)}/evidence`)),
+    linkExecution: (input: RoomExecutionLinkInput) => client.postJson<{ execution: RoomExecution }>(route("executions/link"), input),
+    startExecution: (input: RoomExecutionStartInput) => client.postJson<{ execution: RoomExecution }>(route("executions/start"), input),
+    dispatchExecution: (id: string, input: { idempotencyKey: string; timeoutMs: number }) => client.postJson<{ execution: RoomExecution }>(route(`executions/${encodeURIComponent(id)}/dispatch`), input),
+    probeExecutionCapability: (input: { memberId: string; settingsPath: string; idempotencyKey: string }) => client.postJson<RoomExecutionCapability>(route("executions/capability"), input),
+    executionCapability: (id: string) => client.getJson<RoomExecutionCapability>(route(`executions/capability/${encodeURIComponent(id)}`)),
+    cancelExecutionCapability: (id: string) => client.postJson(route(`executions/capability/${encodeURIComponent(id)}/cancel`), {}),
+    executionChecks: () => client.getJson<{ checks: RoomCheckRegistration[] }>(route("executions/checks")),
+    registerExecutionCheck: (input: RoomCheckRegistration) => client.postJson<{ check: RoomCheckRegistration }>(route("executions/checks"), input),
+    runExecutionCheck: (id: string, input: { registeredCheckId: string; idempotencyKey: string }) => client.postJson<{ execution: RoomExecution }>(route(`executions/${encodeURIComponent(id)}/check`), input),
+    executionReport: (id: string, input: { checkExecutionId: string; idempotencyKey: string }) => client.postJson<{ artifactVersionId: string }>(route(`executions/${encodeURIComponent(id)}/report`), input),
+    configureTaskExecution: (id: string, input: RoomTaskExecutionConfigInput) => client.postJson<{ task: RoomState["tasks"][number] }>(route(`tasks/${encodeURIComponent(id)}/execution-config`), input),
+    refreshExecution: (id: string) => client.postJson<{ execution: RoomExecution }>(route(`executions/${encodeURIComponent(id)}/refresh`), {}),
+    stopExecution: (id: string) => client.postJson<{ stopped: boolean }>(route(`executions/${encodeURIComponent(id)}/stop`), {}),
+    reconcileExecution: (id: string, input: { evidence: string; idempotencyKey: string }) => client.postJson<{ execution: RoomExecution }>(route(`executions/${encodeURIComponent(id)}/reconcile`), input),
     eventsPath: (after: number) => route("events", { after }),
   };
 }

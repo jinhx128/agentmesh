@@ -80,9 +80,32 @@ export const RoomTaskSchema = z.strictObject({
   waiver: z.strictObject({ acceptedBy: Id, reason: Text }).nullable(),
   acceptance: RoomTaskAcceptanceSchema.nullable(),
   completionCondition: RoomCompletionConditionSchema.nullable().optional(),
-  state: RoomTaskStateSchema, suspended: z.boolean(), dependsOn: Ids,
+  nativeExecution: z.strictObject({ target: Text, settingsPath: Text, registeredCheckId: Id }).optional(),
+  executionRequest: z.strictObject({ id: Id, memberId: Id, goalGeneration: Revision, configurationHash: Hash, prompt: Text }).optional(),
+  state: RoomTaskStateSchema, suspended: z.boolean(), userPaused: z.boolean().optional(), dependsOn: Ids,
   waitingOn: z.array(RoomWaitingOnSchema), priority: z.number().int(), nextStep: Text.nullable(),
 });
+/** Execution provenance is not task acceptance or software delivery evidence. */
+export const RoomExecutionRefSchema = z.strictObject({
+  id: Id, goalId: Id, taskId: Id, memberId: Id,
+  kind: z.enum(["restricted", "check", "workflow", "run", "call"]), referenceId: NullableId, targetPath: Text.nullable(),
+  state: z.enum(["reserved", "running", "awaiting_current", "succeeded", "failed", "cancelled", "interrupted"]),
+  beforeCheckpointId: Hash.nullable(), afterCheckpointId: Hash.nullable(), resultRef: Hash.nullable(),
+  dispatchId: Id.optional(),
+  createdAt: z.iso.datetime(), endedAt: z.iso.datetime().nullable(),
+}).superRefine((execution, ctx) => {
+  const issue = (field: string, message: string) => ctx.addIssue({ code: "custom", path: [field], message });
+  if (["restricted", "check"].includes(execution.kind) && execution.targetPath === null) issue("targetPath", "restricted execution requires a target path");
+  if (execution.referenceId === null && (!["restricted", "check"].includes(execution.kind) || ["running", "awaiting_current", "succeeded"].includes(execution.state))) issue("referenceId", "execution requires an existing reference");
+  if (["restricted", "check"].includes(execution.kind) && execution.state === "succeeded") {
+    for (const field of ["beforeCheckpointId", "afterCheckpointId", "resultRef"] as const) if (execution[field] === null) issue(field, "successful restricted execution requires captured evidence");
+  }
+  const terminal = ["succeeded", "failed", "cancelled", "interrupted"].includes(execution.state);
+  if (terminal !== (execution.endedAt !== null)) issue("endedAt", "only terminal executions require an end time");
+  if (execution.endedAt !== null && Date.parse(execution.endedAt) < Date.parse(execution.createdAt)) issue("endedAt", "execution cannot end before creation");
+});
+export type RoomExecutionRef = z.infer<typeof RoomExecutionRefSchema>;
+export const roomExecutionIsUnresolved = (execution: RoomExecutionRef): boolean => ["reserved", "running", "awaiting_current", "interrupted"].includes(execution.state);
 export const RoomTurnSchema = z.strictObject({
   id: Id, memberId: Id, goalId: NullableId, taskId: NullableId,
   purpose: z.enum(["execute", "consult", "review", "coordinate", "direct_reply", "summarize"]),
@@ -140,7 +163,8 @@ export const RoomArtifactVersionSchema = z.strictObject({
   id: Id, artifactId: Id, goalId: Id, taskId: Id, authorId: Id, turnId: NullableId, contextSnapshotId: NullableId,
   baseVersion: NullableId, branch: z.boolean(), title: Text, format: z.enum(["md", "txt", "json"]),
   bodyRef: Hash, contentHash: Hash, sourceRefs: Sources, stale: z.boolean(),
-  executionStatus: z.literal("unexecuted").optional(), containsExampleCode: z.boolean().optional(),
+  executionStatus: z.enum(["unexecuted", "verified_files"]).optional(), containsExampleCode: z.boolean().optional(),
+  executionBinding: z.strictObject({ executionId: Id, targetPath: Text, checkpointId: Hash, checkId: Id, checkResultRef: Hash }).optional(),
 });
 export const RoomReviewTargetSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("artifact"), artifactVersionId: Id }),
@@ -162,7 +186,7 @@ export const RoomDecisionSchema = z.strictObject({
   id: Id, goalId: Id, scope: DecisionScope, statement: Text, adoptedBy: Id, sourceRefs: Sources, supersedes: NullableId,
 });
 export const RoomGrantSchema = z.strictObject({
-  id: Id, goalId: Id, revision: Revision, capability: z.enum(["material.read", "decision.adopt", "task.manage", "artifact.accept", "workspace.write", "check.execute"]),
+  id: Id, goalId: Id, revision: Revision, capability: z.enum(["material.read", "decision.adopt", "task.manage", "artifact.accept", "workspace.write", "check.execute", "workflow.dispatch"]),
   object: Text, memberId: NullableId, maxUses: z.number().int().positive(), used: Revision,
   expiresAt: z.iso.datetime().nullable(), state: z.enum(["active", "revoked", "exhausted"]),
 });
@@ -197,6 +221,7 @@ export const RoomMaterialVersionSchema = z.strictObject({
 });
 
 export const RoomActionSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("execution.request"), taskId: Id, prompt: z.string().min(1).max(262144) }),
   z.strictObject({ type: z.literal("message.send"), to: Id, taskId: Id.optional(), body: Text, inReplyTo: Id.optional() }),
   z.strictObject({ type: z.literal("task.propose"), title: Text, ownerId: Id.optional(), dependsOn: Ids, criteria: z.array(Text).min(1) }),
   z.strictObject({ type: z.literal("task.update"), taskId: Id, expectedRevision: Revision, state: RoomTaskStateSchema, reason: Text, evidence: z.array(RoomAcceptanceEvidenceSchema).optional() }),
@@ -283,7 +308,7 @@ export const RoomOutboxItemSchema = z.strictObject({
 });
 export const RoomEventSchema = z.strictObject({
   id: Id, sequence: z.number().int().positive(), revision: z.number().int().positive(), at: z.iso.datetime(),
-  type: z.enum(["goal.activated", "task.ready", "artifact.in_review", "review.revise", "delivery.ready", "dependency.resolved", "message.received", "material.completed", "material.changed", "decision.resolved", "room.created", "room.archived", "room.restored", "room.configured", "member.changed", "goal.changed", "task.changed", "turn.changed", "message.sent", "context.changed", "artifact.submitted", "review.submitted", "decision.requested", "grant.changed", "budget.changed", "command.rejected", "control.requested", "control.changed", "action_request.changed", "task.proposed", "turn.continue"]),
+  type: z.enum(["goal.activated", "task.ready", "artifact.in_review", "review.revise", "delivery.ready", "dependency.resolved", "message.received", "material.completed", "material.changed", "decision.resolved", "room.created", "room.archived", "room.restored", "room.configured", "member.changed", "goal.changed", "task.changed", "turn.changed", "execution.changed", "message.sent", "context.changed", "artifact.submitted", "review.submitted", "decision.requested", "grant.changed", "budget.changed", "command.rejected", "control.requested", "control.changed", "action_request.changed", "task.proposed", "turn.continue"]),
   goalId: NullableId, actorId: Id, entityId: Id, message: z.string(),
 });
 export const RoomViewCursorSchema = z.strictObject({ sequence: Revision });
@@ -302,6 +327,7 @@ const RoomStateDataSchema = z.strictObject({
   materialRequests: z.array(RoomMaterialRequestSchema), materialVersions: z.array(RoomMaterialVersionSchema),
   outbox: z.array(RoomOutboxItemSchema), receipts: z.array(RoomActionReceiptSchema),
   controlRequests: z.array(RoomControlRequestSchema).default([]), actionRequests: z.array(RoomActionRequestSchema).default([]),
+  executions: z.array(RoomExecutionRefSchema).default([]),
 });
 export type RoomState = z.infer<typeof RoomStateDataSchema>;
 const liveGoal = (state: string) => ["active", "waiting_user", "paused", "ready_for_user"].includes(state);
@@ -334,6 +360,10 @@ export const RoomStateSchema = RoomStateDataSchema.superRefine((s, ctx) => {
   const actor = (id: string, path: (string | number)[], user = false) => {
     if (!(user && id === "user") && !members.has(id)) issue(path, "unknown member");
   };
+  s.executions.forEach((execution, i) => {
+    const p = ["executions", i];
+    scope(execution.goalId, execution.taskId, p); actor(execution.memberId, p);
+  });
   const sources = (refs: RoomSourceRef[], goalId: string | null, path: (string | number)[], promoted = false) => {
     for (const ref of refs) {
       if (ref.kind === "context_entry") {
@@ -443,6 +473,10 @@ export const RoomStateSchema = RoomStateDataSchema.superRefine((s, ctx) => {
     const p = ["artifactVersions", i];
     actor(v.authorId, p, true); scope(v.goalId, v.taskId, p);
     sources(v.sourceRefs, v.goalId, p);
+    if (v.executionBinding) {
+      const execution = s.executions.find(e => e.id === v.executionBinding!.executionId);
+      if (v.executionStatus !== "verified_files" || v.authorId !== "user" || !execution || execution.kind !== "restricted" || execution.state !== "succeeded" || execution.goalId !== v.goalId || execution.taskId !== v.taskId || execution.targetPath !== v.executionBinding.targetPath) issue(p, "software report must bind a successful same-task runtime execution");
+    } else if (v.executionStatus === "verified_files") issue(p, "verified files require runtime execution binding");
     const snapshot = v.contextSnapshotId ? snapshots.get(v.contextSnapshotId) : null;
     if (v.authorId === "user") {
       if (v.contextSnapshotId !== null || v.turnId !== null) issue(p, "user upload cannot impersonate a member turn");
@@ -489,6 +523,7 @@ export const RoomStateSchema = RoomStateDataSchema.superRefine((s, ctx) => {
       for (const id of g.completion.decisionIds) if (!s.decisions.some((d) => d.id === id && d.goalId === g.id && d.state === "resolved")) issue(p, "completion decision scope mismatch");
       for (const d of s.decisions.filter((d) => d.goalId === g.id && d.required)) if (!g.completion.decisionIds.includes(d.id)) issue(p, "completion missing required decision");
       if (s.turns.some((t) => t.goalId === g.id && (activeTurn(t.state) || t.state === "queued" || (t.state === "interrupted" && !t.reconciliation)))) issue(p, "completed goal has unfinished or unreconciled turn");
+      if (s.executions.some((execution) => execution.goalId === g.id && roomExecutionIsUnresolved(execution))) issue(p, "completed goal has unfinished or unreconciled execution");
     }
   });
   s.decisions.forEach((d, i) => {
@@ -588,6 +623,7 @@ export function roomTaskIsRunnable(s: RoomState, taskId: string): boolean {
     && s.goals.some((g) => g.id === task.goalId && g.state === "active")
     && s.members.some((m) => m.id === task.ownerId && m.enabled)
     && !s.turns.some((t) => (t.memberId === task.ownerId && (activeTurn(t.state) || t.state === "queued")) || ((t.memberId === task.ownerId || t.taskId === task.id) && t.state === "interrupted" && !t.reconciliation))
+    && !s.executions.some((execution) => (execution.taskId === task.id || execution.memberId === task.ownerId) && roomExecutionIsUnresolved(execution))
     && !s.controlRequests.some((r) => roomControlBlocksWork(s, r, { goalId: task.goalId, taskId: task.id, memberId: task.ownerId! }))
     && task.dependsOn.every((id) => s.tasks.some((d) => d.id === id && d.goalId === task.goalId && ((d.state === "done" && !d.stale) || d.waiver !== null)));
 }
@@ -607,6 +643,7 @@ export function roomGoalCompletionIssues(s: RoomState, goalId: string): string[]
   if (s.tasks.some((t) => t.goalId === goalId && t.required && t.stale && !t.waiver)) issues.push("required tasks have changed sources");
   if (s.decisions.some((d) => d.goalId === goalId && d.required && d.state !== "resolved")) issues.push("required decisions unresolved");
   if (s.turns.some((t) => t.goalId === goalId && (activeTurn(t.state) || t.state === "queued" || (t.state === "interrupted" && !t.reconciliation)))) issues.push("active or unreconciled turns remain");
+  if (s.executions.some((execution) => execution.goalId === goalId && roomExecutionIsUnresolved(execution))) issues.push("active or unreconciled executions remain");
   return issues;
 }
 
