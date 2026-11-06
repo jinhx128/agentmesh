@@ -411,6 +411,7 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
   - 动作/产出：最近/打开目录、新建单人/团队，统一现有CLI workspaces配置注册入口到新版workspace UUID/authority；成员直接选择已安装CLI工具→模型→思考强度，无预注册Agent前置；主Agent选择、统一消息流/工作卡片、运行记录二级入口；将P0.3失败attempt/原因/恢复入口接入新时间流，复用诊断服务，不丢旧组件已验证能力。
   - 验证：普通/Git/中文路径/失效目录、单人及团队人数校验、provider缺失、跨workspace草稿不串、打开不执行脚本；P0.3五类失败在新消息流仍可定位与受控重试。D；提交：`功能(studio)：以工作空间组织统一会话`。
 - [ ] P3.2 邀请与可验证历史共享。
+  - 进度记录（2026-11-07，进行中）：已实现邀请/HistoryGrant API、SDK、CLI/UI入口；新成员独立participant/sessionEpoch，授权只包含选定公开消息，重复成员名、越界sequence、未知消息和不支持profile拒绝；定向4/4、前端构建、边界通过。附件元数据/成员文件权限和派生来源尚未完成，继续在本slice补齐。[日志待补]
   - 依赖：P3.1；文件：runtime context/grants/participants、邀请UI/API/SDK/CLI；测试`participant-history-grant.test.ts`。
   - 动作/产出：预览原文/摘要/省略、scopeRevision、join/left边界、只扩展授权、新成员独立绑定；附件元数据、会话/成员文件权限revision与认证接口、来源可见范围传递，邀请不隐式授予旧附件。
   - 验证：1→多人→1原A不换binding，未授权正文/任务/材料/派生摘要不间接泄露；真实provider专属cwd/epoch关闭自动记忆探针（无工具也要测）；@公开可见与退出重入规则。D；提交：`功能(conversation)：邀请成员并授予会话历史`。

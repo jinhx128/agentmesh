@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { CommandEnvelopeSchema, CreateConversationInputSchema, assertConversationCreation,
-  type Conversation, type ConversationEvent, type ConversationTransport, type ConversationProfile } from "@agentmesh/core";
+  type Conversation, type ConversationEvent, type ConversationTransport, type ConversationProfile, HistoryGrantSchema } from "@agentmesh/core";
 import type { RuntimeServiceContext } from "../service/types.js";
 import { ConversationStorage, type ConversationStorageOptions } from "./storage.js";
 import { conversationMessageEvidence } from "./evidence.js";
@@ -203,7 +203,27 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           if (value.state === "deleted" && envelope.command.kind !== "restore") throw new ApiError(409, "CONVERSATION_DELETED");
           const revision = value.revision, command = envelope.command;
           let messageId: string | undefined;
-          if (command.kind === "send") {
+          if (command.kind === "invite") {
+            if (value.participants.some(participant => participant.name === command.participant.name)) throw new ApiError(409, "DUPLICATE_MEMBER_NAME");
+            if (command.grant.boundarySequence > transport.events.length) throw new ApiError(400, "INVALID_HISTORY_GRANT");
+            const selected = new Set(command.grant.selectedMessageIds);
+            const messages = transport.messages.filter(message => selected.has(message.id));
+            if (messages.length !== selected.size || messages.some(message => message.sequence > command.grant.boundarySequence)) throw new ApiError(400, "INVALID_HISTORY_GRANT");
+            const profile = command.participant.profile;
+            let validated = profile;
+            if (profile) {
+              if (!options.validateProfile) throw new ApiError(503, "PROFILE_UNAVAILABLE");
+              try { validated = await options.validateProfile(profile); } catch { throw new ApiError(400, "UNSUPPORTED_PROFILE"); }
+            }
+            const participant = { profileId: command.participant.profileId, name: command.participant.name, responsibility: command.participant.responsibility,
+              ...(validated ? { profile: validated, toolId: validated.toolId, configRevision: 0 } : {}), id: randomUUID(), enabled: true,
+              joinedSequence: transport.events.length, leftSequence: null, sessionEpoch: 1, configHash: validated ? digest(validated) : null };
+            value.participants.push(participant);
+            const grant = HistoryGrantSchema.parse({ id: randomUUID(), conversationId: value.id, recipientParticipantId: participant.id,
+              boundarySequence: command.grant.boundarySequence, selectedMessageIds: command.grant.selectedMessageIds, summaryRef: command.grant.summaryRef ?? null,
+              sourceRefs: command.grant.sourceRefs ?? [], scopeRevision: value.revision + 1, createdBy: "user", epoch: participant.sessionEpoch });
+            value.historyGrants.push(grant);
+          } else if (command.kind === "send") {
             const recipients = command.participantIds ?? [value.primaryParticipantId];
             if (new Set(recipients).size !== recipients.length || recipients.some(p => !value.participants.some(member => member.id === p && member.enabled))) throw new ApiError(400, "INVALID_RECIPIENT");
             messageId = randomUUID();

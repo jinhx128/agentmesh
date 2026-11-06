@@ -6,7 +6,7 @@ import { optionValue, positionalArgs } from "../flags.js";
 
 export async function conversationsCommand(args: string[]): Promise<number> {
   const [operation, ...rest] = args;
-  const flags: Record<string, string[]> = { create: ["--file", "--request-id"], list: ["--workspace-id"], show: ["--workspace-id"], status: ["--workspace-id"],
+  const flags: Record<string, string[]> = { create: ["--file", "--request-id"], list: ["--workspace-id"], show: ["--workspace-id"], status: ["--workspace-id"], invite: ["--file", "--workspace-id", "--request-id", "--expected-revision"],
     send: ["--workspace-id", "--text", "--request-id"], events: ["--workspace-id", "--after", "--limit", "--follow"],
     pause: ["--workspace-id", "--request-id", "--expected-revision"], resume: ["--workspace-id", "--request-id", "--expected-revision"],
     delete: ["--workspace-id", "--request-id", "--expected-revision"], restore: ["--workspace-id", "--request-id", "--expected-revision"] };
@@ -25,7 +25,7 @@ export async function conversationsCommand(args: string[]): Promise<number> {
   }
   const positional = positionalArgs(rest), workspaceId = optionValue(rest, "--workspace-id");
   const conversationId = positional[0], requestId = optionValue(rest, "--request-id") ?? randomUUID();
-  if (operation === "create" && !optionValue(rest, "--file") || !["create", "list"].includes(operation) && (!workspaceId || !conversationId)
+  if (operation === "create" && !optionValue(rest, "--file") || operation === "invite" && (!optionValue(rest, "--file") || !workspaceId || !conversationId) || !["create", "list", "invite"].includes(operation) && (!workspaceId || !conversationId)
       || operation === "send" && !optionValue(rest, "--text") || positional.length > (operation === "create" || operation === "list" ? 0 : 1)) {
     console.error("create requires --file <input.json>; other operations require <conversation-id> --workspace-id <id>; send requires --text <text>"); return 2;
   }
@@ -36,6 +36,7 @@ export async function conversationsCommand(args: string[]): Promise<number> {
   const client = new ConversationClient(await ensureAppRuntime({ directory: process.env.AGENTMESH_RUNTIME_DIRECTORY }));
   let result: unknown;
   if (operation === "create") result = await client.create(JSON.parse(readFileSync(optionValue(rest, "--file")!, "utf8")), requestId);
+  else if (operation === "invite") result = await client.command(workspaceId!, conversationId, { kind: "invite", ...(JSON.parse(readFileSync(optionValue(rest, "--file")!, "utf8"))) }, requestId, revision);
   else if (operation === "list") result = await client.list(workspaceId);
   else if (operation === "show" || operation === "status") result = await client.show(workspaceId!, conversationId);
   else if (operation === "send") result = await client.send(workspaceId!, conversationId, optionValue(rest, "--text")!, requestId);

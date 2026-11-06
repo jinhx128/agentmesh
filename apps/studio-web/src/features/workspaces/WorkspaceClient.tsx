@@ -1,4 +1,4 @@
-import { Alert, Badge, Button, Card, Group, Loader, ScrollArea, Select, Stack, Text, Textarea, TextInput, Title } from "@mantine/core";
+import { Alert, Badge, Button, Card, Checkbox, Group, Loader, Modal, ScrollArea, Select, Stack, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ConversationView, Receipt, MessageEvidence } from "@agentmesh/sdk";
 import { createStudioApiClient } from "../../api/client.js";
@@ -21,6 +21,7 @@ export function WorkspaceClient() {
   const [tools, setTools] = useState<ToolOption[]>([]), [creating, setCreating] = useState(false), [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>(), [drafts, setDrafts] = useState<Record<string, string>>({}), [manual, setManual] = useState(false), [records, setRecords] = useState<unknown[]>();
   const [settings, setSettings] = useState(false);
+  const [invite, setInvite] = useState(false);
   const [evidence, setEvidence] = useState<MessageEvidence>();
   const requestIds = useRef(new Map<string, { text: string; requestId: string }>()), selectedRef = useRef("");
   const createRequest = useRef<{ digest: string; requestId: string } | undefined>(undefined);
@@ -109,7 +110,7 @@ export function WorkspaceClient() {
       : manual ? <ManualView /> : records ? <Stack><Title order={2}>运行记录</Title>{records.length ? records.map((record, index) => <RecordCard key={index} record={record} onConversation={id => { setSelected(id); setRecords(undefined); }} />) : <Text c="dimmed">此工作空间还没有独立运行记录。</Text>}</Stack>
       : current ? <Stack className="workspace-conversation">
         <Group justify="space-between"><Title order={2}>{current.title}</Title><Badge>{current.participants.filter(p => p.enabled).length === 1 ? "单人" : "团队"}</Badge></Group>
-        <Group>{current.participants.filter(p => p.enabled).map(member => <Badge key={member.id} variant={member.id === current.primaryParticipantId ? "filled" : "light"}>{member.name}{member.id === current.primaryParticipantId ? " · 主" : ""}</Badge>)}</Group>
+        <Group>{current.participants.filter(p => p.enabled).map(member => <Badge key={member.id} variant={member.id === current.primaryParticipantId ? "filled" : "light"}>{member.name}{member.id === current.primaryParticipantId ? " · 主" : ""}</Badge>)}<Button size="xs" variant="subtle" onClick={() => setInvite(true)}>邀请成员</Button></Group>
         {current.transport?.queue.frozen && <Alert color="yellow">队列已冻结：{current.transport.queue.reason === "service_restart" ? "服务重启后需要显式继续" : "会话已暂停"}。新消息不会自动解冻。</Alert>}
         <ScrollArea className="workspace-messages"><Stack>{page?.hasMore && <Button variant="subtle" onClick={() => {
           const key = draftKey; void client.getJson<MessagePage>(`${route(workspaceId, selected, "/messages")}&before=${page.nextBefore}`).then(older => { if (selectedRef.current === key) setPage(value => ({ ...older, messages: [...older.messages, ...(value?.messages ?? [])] })); }).catch(failure => setError(errorText(failure)));
@@ -130,7 +131,17 @@ export function WorkspaceClient() {
       </Stack> : <Stack align="center" justify="center" h="100%"><Title order={2}>为一项需求开始会话</Title><Text c="dimmed">选择工作空间，再新建单人或团队会话。</Text></Stack>}
   </WorkspaceView>
     <NewConversation opened={creating && !!workspaceId} tools={tools} client={client} busy={busy} error={error} onClose={() => setCreating(false)} onCreate={(title, members, primary) => void create(title, members, primary)} />
+    <InviteMember opened={invite && !!current} client={client} workspaceId={workspaceId} conversation={current} onClose={() => setInvite(false)} onDone={() => { setInvite(false); setSelected(selected); }} />
   </>;
+}
+
+function InviteMember({ opened, client, workspaceId, conversation, onClose, onDone }: { opened: boolean; client: ReturnType<typeof createStudioApiClient>; workspaceId: string; conversation?: ConversationView; onClose: () => void; onDone: () => void }) {
+  const [name, setName] = useState("B"), [responsibility, setResponsibility] = useState("复核"), [error, setError] = useState<string>();
+  const publicMessages = conversation?.transport?.messages.filter(message => message.status !== "unknown") ?? [];
+  return <Modal opened={opened} onClose={onClose} title="邀请成员并授权历史"><Stack><TextInput label="成员名称" value={name} onChange={event => setName(event.currentTarget.value)} /><TextInput label="职责" value={responsibility} onChange={event => setResponsibility(event.currentTarget.value)} /><Text size="xs" c="dimmed">默认只显示本会话已公开的消息；选择授权范围不会复制原成员的 provider session。</Text>{publicMessages.map(message => <Checkbox key={message.id} label={message.text.slice(0, 100)} defaultChecked />)}{error && <Alert color="red">{error}</Alert>}<Button onClick={() => {
+    if (!conversation) return; const selectedMessageIds = publicMessages.map(message => message.id);
+    void client.postJson(route(workspaceId, conversation.id, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId: crypto.randomUUID(), workspaceId, conversationId: conversation.id, expectedRevision: conversation.revision, command: { kind: "invite", participant: { profileId: "direct", name: name.trim(), responsibility: responsibility.trim() }, grant: { selectedMessageIds, boundarySequence: conversation.transport?.events.length ?? 0 } } }).then(onDone).catch(failure => setError(errorText(failure)));
+  }}>授予所选历史并邀请</Button></Stack></Modal>;
 }
 
 export function WorkspaceView({ workspaces, workspaceId, conversations, selected, onOpen, onWorkspace, onSelect, onCreate, onRecords, onManual, onSettings, busy, error, children }: {

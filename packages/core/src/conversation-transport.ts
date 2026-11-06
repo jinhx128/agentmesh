@@ -26,6 +26,7 @@ export const ConversationCommandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("pause") }), z.strictObject({ kind: z.literal("resume") }),
   z.strictObject({ kind: z.literal("delete") }), z.strictObject({ kind: z.literal("restore") }),
   z.strictObject({ kind: z.literal("retry"), messageId: Id }),
+  z.strictObject({ kind: z.literal("invite"), participant: z.strictObject({ profileId: Id, name: z.string().trim().min(1).max(160), responsibility: z.string().trim().min(1).max(500), profile: z.object({ toolId: Id, model: z.string().min(1).max(256), reasoningEffort: z.string().min(1).max(32) }).optional() }), grant: z.strictObject({ boundarySequence: Revision, selectedMessageIds: z.array(Id).max(1000), summaryRef: Id.nullable().optional(), sourceRefs: z.array(Id).max(1000).optional() }) }),
 ]);
 export const CommandEnvelopeSchema = z.strictObject({
   schemaVersion: z.literal(1), clientId: Id, requestId: Id, workspaceId: Id,
