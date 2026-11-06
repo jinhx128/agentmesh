@@ -38,6 +38,7 @@ export interface ConversationView {
   transport?: {
     queue: { frozen: boolean; reason: "none" | "service_restart" | "user" | "deleted"; ownerInstanceId: string };
     messages: Array<{ id: string; sequence: number; text: string; addressedParticipantIds: string[]; effectiveParticipantIds?: string[]; disposition?: "redirected" | "cancelled"; primaryRevision: number;
+      senderParticipantId?: string; inputMessageIds?: string[]; createdAt?: string;
       status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "unknown" }>;
     events: ConversationEvent[];
     messageCount?: number; eventCount?: number;

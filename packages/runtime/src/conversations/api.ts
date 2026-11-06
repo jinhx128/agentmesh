@@ -324,8 +324,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (!message) throw new ApiError(404, "NOT_FOUND");
             if (!conversationMessageEvidence(value, message).canRetry) throw new ApiError(409, "RETRY_REQUIRES_UNSPAWNED");
             message.status = "queued";
-            message.attempts = [...(message.attempts ?? []), { id: randomUUID(), epoch: value.participants.find(p => p.id === message.addressedParticipantIds[0])?.sessionEpoch ?? 1,
-              state: "queued", code: null, unspawned: true, startedAt: null, endedAt: null }];
+            message.deliveries = [];
             messageId = message.id;
           } else {
             assertConversationQuiescent(value);

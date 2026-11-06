@@ -69,6 +69,7 @@ test("model changes freeze the old turn and require explicit replacement before 
   const next = await client.send(w, c, "next A", "next-a", [a.id]);
   const ready = api.store.read(w, c); ready.turns![0].state = "succeeded"; ready.transport!.messages[0].status = "succeeded";
   ready.transport!.messages[0].attempts![0].state = "succeeded";
+  ready.transport!.messages[0].deliveries![0].state = "succeeded";
   ready.providerSessionBindings.push({ workspaceId: w, conversationId: c, participantId: a.id, channel: "control", epoch: 1, profileHash: turn.profileHash, cwdPath: "/private/old-control", cwdDev: 1, cwdIno: 1, executionRootId: null });
   const nextTurn = freezeConversationTurn(ready, next.messageId!, a.id);
   assert.equal(nextTurn.epoch, 2); assert.equal(nextTurn.profile.model, "next"); assert.equal(ready.turns![0].profile.model, "test"); assert.equal(ready.providerSessionBindings[0].epoch, 1);

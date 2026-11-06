@@ -33,7 +33,8 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
     <MemberEditor member={member} tools={tools} client={client} onChange={setMember} />
     <Text size="sm">已选择 {selected.length} 条原文，{bytes} 字节。未选择的加入前历史不会授权，旧附件权限需单独授予。</Text>
     <Text size="xs" c="dimmed">部分历史邀请需要此工具通过自动记忆隔离验证；新成员使用独立绑定。</Text>
-    {page?.messages.map(message => <Checkbox key={message.id} label={message.text.slice(0, 200)} checked={selected.includes(message.id)} onChange={event => { const checked = event.currentTarget.checked; setSelected(value => checked ? [...value, message.id] : value.filter(id => id !== message.id)); }} />)}
+    {page?.messages.map(message => <Stack key={message.id} gap={4}><Checkbox label={message.text.slice(0, 200)} checked={selected.includes(message.id)} onChange={event => { const checked = event.currentTarget.checked; setSelected(value => checked ? [...value, message.id] : value.filter(id => id !== message.id)); }} />
+      {message.text.length > 200 && <details><summary>查看完整原文</summary><Text size="sm" style={{ whiteSpace: "pre-wrap" }}>{message.text}</Text></details>}</Stack>)}
     {page?.hasMore && <Button variant="subtle" disabled={busy || page.messages.length >= 1000} onClick={() => {
       setBusy(true); const id = snapshot?.id;
       void client.getJson<Page>(`/api/v1/conversations/${encodeURIComponent(id ?? "")}/messages?workspaceId=${encodeURIComponent(workspaceId)}&before=${page.nextBefore}&limit=50`).then(older => setPage(value => ({ ...older, messages: [...older.messages, ...(value?.messages ?? [])] }))).catch(failure => setError(String(failure))).finally(() => setBusy(false));

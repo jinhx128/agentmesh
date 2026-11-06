@@ -5,6 +5,8 @@ import path from "node:path";
 import { StudioDiscovery } from "./discovery.js";
 import { ConversationProfileSchema, type ConversationProfile } from "@agentmesh/core";
 import { ConversationCapabilities } from "@agentmesh/runtime/src/conversations/capabilities.js";
+import { ConversationExecutor } from "@agentmesh/runtime/src/conversations/executor.js";
+import { NativeConversationRunner } from "@agentmesh/runtime/src/conversations/native-runner.js";
 import { InvocationResourcePermits, PermitRecoveryInput, PermitRecoveryConflict } from "@agentmesh/runtime/src/invocations/resource-permits.js";
 
 // Installed CLI and Desktop resolve this bundled entrypoint. It opens no GUI.
@@ -18,10 +20,11 @@ const validateProfile = async (profile: ConversationProfile): Promise<Conversati
 };
 const capabilities = new ConversationCapabilities(authorityRoot);
 const conversations = createConversationApi({ root: authorityRoot, validateProfile, validateHistoryIsolation: profile => capabilities.verified(profile) });
+const executor = new ConversationExecutor(conversations, new NativeConversationRunner(conversations, profile => capabilities.verified(profile)));
 const worker = workerEntrypoint ? createRuntimeCliWorkerHandler({ entrypoint: workerEntrypoint, authorityRoot }) : undefined;
 const service = await runRuntimeService({
   directory: process.env.AGENTMESH_RUNTIME_DIRECTORY,
-  onStart: conversations.start,
+  onStart: async identity => { await conversations.start(identity); executor.start(); },
   handler: async (request, response, context) => {
     const route = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
     const model = route.match(/^\/api\/v1\/agents\/tools\/([a-z0-9-]+)$/);
@@ -67,9 +70,18 @@ const service = await runRuntimeService({
     }
     return await conversations.handle(request, response, context) || await worker?.handle(request, response) || false;
   },
-  onStop: async () => { await capabilities.stop(); discovery.close(); await conversations.stop(); await worker?.stop(); },
-  canIdle: () => (worker?.activeCount() ?? 0) === 0 && capabilities.activeCount() === 0,
-  inspectImpact: worker?.inspectImpact,
+  onStop: async () => {
+    try { await executor.stop(); await worker?.stop(); await capabilities.stop(); }
+    catch (error) { executor.resume(); throw error; }
+    discovery.close(); await conversations.stop();
+  },
+  canIdle: () => (worker?.activeCount() ?? 0) === 0 && capabilities.activeCount() === 0 && executor.activeCount() === 0,
+  inspectImpact: async () => {
+    const [calls, conversations] = await Promise.all([worker?.inspectImpact() ?? { workspaces: [], activeCalls: 0, unknownCalls: 0 }, executor.inspectImpact()]);
+    const workspaces = new Map<string, { path: string; activeCalls: number; unknownCalls: number }>();
+    for (const item of [...calls.workspaces, ...conversations.workspaces]) { const previous = workspaces.get(item.path); workspaces.set(item.path, previous ? { path: item.path, activeCalls: previous.activeCalls + item.activeCalls, unknownCalls: previous.unknownCalls + item.unknownCalls } : item); }
+    return { workspaces: [...workspaces.values()], activeCalls: calls.activeCalls + conversations.activeCalls + capabilities.activeCount(), unknownCalls: calls.unknownCalls + conversations.unknownCalls };
+  },
 });
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.on(signal, () => { void service.close().catch(() => { process.exitCode = 1; }); });
