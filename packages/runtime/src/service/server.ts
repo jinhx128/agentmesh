@@ -14,6 +14,7 @@ function equalToken(actual: string, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 function reply(response: ServerResponse, code: number, body: unknown): void {
+  if (code >= 400 && body && typeof body === "object" && !("code" in body)) body = { ...body, code: `HTTP_${code}` };
   response.writeHead(code, { "content-type": "application/json", "cache-control": "no-store" });
   response.end(JSON.stringify(body));
 }
@@ -74,17 +75,17 @@ export async function runRuntimeService(options: RunRuntimeServiceOptions = {}):
     return { ...identity, state: "running", url: record.url, pid: record.owner.pid, clients: clients.size, stopping };
   };
   const prepareStop = (): Promise<void> => {
-    if (preparing) return preparing;
     stopping = true;
-    preparing = bounded((async () => {
+    if (!preparing) preparing = (async () => {
       await options.onStop?.();
       while (activeRequests > 0) await delay(10);
-    })(), drainTimeoutMs).catch(error => {
-      // An unresolved drain retains ownership and rejects new business work.
-      // Do not retry onStop concurrently with the first (possibly still live) call.
+    })().catch(error => {
+      // Only a settled failure permits a new drain. A timed-out but live
+      // operation stays shared, so explicit retries cannot overlap onStop.
+      preparing = undefined;
       throw error;
     });
-    return preparing;
+    return bounded(preparing, drainTimeoutMs);
   };
   const finishStop = (): Promise<void> => {
     if (closing) return closing;
@@ -126,6 +127,7 @@ export async function runRuntimeService(options: RunRuntimeServiceOptions = {}):
     const route = url.pathname, method = request.method ?? "GET";
     if (route === `${PREFIX}/status` && method === "GET") { reply(response, 200, status()); return; }
     if (route === `${PREFIX}/impact` && method === "GET") {
+      if (scope === "read") { reply(response, 403, { code: "SERVICE_SCOPE_REQUIRED" }); return; }
       try {
         const work = await options.inspectImpact?.() ?? { workspaces: [], activeCalls: 0, unknownCalls: 0 };
         const count = (value: number) => Number.isSafeInteger(value) && value >= 0;

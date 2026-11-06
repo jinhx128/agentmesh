@@ -18,21 +18,19 @@ the special `current` agent.
 AgentMesh Skill teaches the entry agent to call the local `agentmesh` CLI. The
 skill is not a second orchestration engine.
 
-## Studio 协作群（当前源码，未发布）
+## Workspace client development boundary (P2, 未发布)
 
-用户界面统一称“团队”。成员会话按工作区/团队/成员独立绑定并持续复用，禁止把别的成员或团队的原生 ID 用来续聊。应用重启后正常绑定继续；缺失、未知、取消或配置不匹配不静默新开。公开团队历史以有界快照同步给本次被唤醒的成员，@不广播唤醒全体。开发分支提供“设置→恢复中心”许可诊断及成员详情“会话恢复”；只有可信退出证据允许替代，隐藏记忆不继承，未知启动/绑定丢失仍拒绝强制恢复。消息详情可查看接收attempt，已知未启动失败仅显式重试、连续最多3次；不自动重发未知副作用。团队删除为可恢复移出，使用现有受控archive/restore，保留记录和成果文件。
+当前分支采用共享 runtime：Desktop 与 studio CLI 仅作认证 UI proxy，关闭窗口不停止后台工作。
+Cmd+Q 先预览跨工作空间影响，再选择取消、后台继续或安全停止；unknown 保留 owner，不能盲目重放。
+P2 提供新版会话传输，完整产品仍 not_ready；P3–P6 的统一界面、成员授权/投递/续聊、意图和文件/Git尚未完成。
 
-协作群用于跨目标保留成员、职责、会话、上下文与成果，不局限于编程。Workflow是可复用配方，Run是一次执行且Packet仍保留；不要把Run结束说成记录消失，也不要把持久Room当作复用provider原生session。
-
-- 用户希望长期团队自主讨论、研究、写方案或文档时，引导使用Studio左侧“协作群”→“创建协作群”，分配主持/专员/复核职责，再创建目标与交付清单；无需Git，也不要求用户手动跑CLI推进。
-- 当前仅支持通过本机能力验证的Claude Code文本协作。成员中的“验证协作能力”最多发起4次合成调用，可能计费，24小时有效；普通注册/doctor成功不证明Room资格。
-- 资料通过“上下文”提供，默认目标级；提升到群知识必须用户明确选择。实际调用快照与下一回合预览不同，来源/宿主上下文/Token未知须明确披露。
-- 成果逐项采纳指定版本并完成验收，不能由exit 0或模型自述判定成功。暂停、未知结果核对、继续或放弃均走Studio受控操作；不要直接改Room JSON或重放未知副作用。
-- 当前源码提供经本机服务操作的 Room CLI/SDK；先读取 `agentmesh help rooms`，按实际帮助使用命令。已有 Run/Call/workflow 可关联状态并查看原始证据；执行成功不等于任务验收。不要编造私有 token 或绕过服务所有者。
-- 软件目标要求独立复核。认证服务完成受限能力验证后，可对用户指定的普通非 Git 目录使用 Read/Edit；用户另行登记固定主机检查并分别授予精确目录写入和检查权限。成员请求执行后生成完整文件报告，检查和采纳绑定稳定检查点，漂移使旧证据失效。主机检查可以执行目标代码，不是操作系统沙箱；任意模型 shell 与 Git 管理目录不在受限能力范围内。
-- 已关联 workflow/run 可由用户在任务详情授予精确单次 `workflow.dispatch` 权限后启动，按原 provider 原生权限在群工作区运行，可能写文件或执行命令。它不是受限 Read/Edit 执行；每次 provider 尝试均计预算，停止仅针对本服务拥有的调度。`current` 仍在原宿主 prompt/attach，后续调度需新授权；未知中断先核对，不自动重放。
-- 文件报告限完整 UTF-8 文本，含元数据的完整 JSON 上限 128 KiB；空目录、二进制、敏感内容或超限均拒绝发布。配置小而明确的交付目录，不能把检查成功当作报告必定可发布。
-- 当前开发能力不属于已发布v0.3.5资产；P0可靠性与P1统一合同/新存储已完成；P2–P6尚未完成，不能据此推定后续能力已开放，正式发布与未测平台不由此推定。配置`rooms.enabled=false`须作用于群自身工作区（见群设置）；默认受管群不读取启动项目配置。优先级为用户→群工作区`.agentmesh/config.toml`→`agentmesh.toml`→显式配置或`AGENTMESH_CONFIG`，新文件需`schema_version=1`。确认界面停用且回合停止/核对后再备份回退，历史可读，旧版不得改写新格式。
+- New CLI: first read agentmesh help conversations and agentmesh help service. Use workspaces open to obtain an explicit workspace UUID; create/send/status/events and revision-checked pause/resume/delete/restore share the authenticated API.
+- Service restart freezes old queues; new CLI startup and sends never implicitly resume them. Restoring a deleted conversation leaves it paused. A receipt means persisted acceptance, not model execution.
+- rooms returns exit code 2 and REMOVED_COMMAND: 请使用 agentmesh conversations，旧数据不自动导入。Do not recover the old Room execution path to hide unavailable UI routes.
+- Independent call/run/flow retain configuration, workflows/presets, review and current stages. Pass --request-id for durable retry identity and --conversation-id only when intentionally linking a known conversation; never infer the latest conversation. Nonexistent WorkItem IDs are rejected until P4 creates them.
+- New packet/prompt/output lives in private client-v1 activity authority, outside business roots. Use flow prompt/attach and packet read <run-id> --workspace-id <id> --path <relative-artifact>; do not interpret agentmesh-artifact references as filesystem paths. Old packet paths return UNSUPPORTED_DATA_VERSION.
+- SDK local tarball target @jinhx128/agentmesh-sdk is not published. It contains ESM JS/types with no internal private packages, connects to an installed local service, defaults to read scope and does not install or start runtime. See packages/sdk/README.public.md.
+- These development commands do not update the separately installed v0.3.5 CLI or App. Use current help from the actual binary; final installation/publishing remains a separate authorized operation. Never delete user old data automatically.
 
 Default flow:
 

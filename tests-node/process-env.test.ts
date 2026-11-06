@@ -410,3 +410,10 @@ test("macOS system proxy parser ignores unrelated scutil keys", () => {
   assert.equal(env.HTTPS_PROXY, undefined);
   assert.equal(env.ALL_PROXY, undefined);
 });
+test("provider environment cannot inherit or reintroduce runtime worker bypass and private activity selectors", () => {
+  const result = buildAgentProcessEnv({ AGENTMESH_RUNTIME_WORKER: "1", AGENTMESH_CALL_ID: "explicit-internal-id" }, {
+    platform: "linux", baseEnv: { PATH: "/bin", AGENTMESH_RUNTIME_WORKER: "1", AGENTMESH_ACTIVITY_AUTHORITY: "/private/authority", AGENTMESH_CALL_ID: "internal-id", AGENTMESH_RUNTIME_WORKER_ENTRYPOINT: "/internal/worker.js" },
+  });
+  assert.equal(result.PATH, "/bin");
+  for (const key of ["AGENTMESH_RUNTIME_WORKER", "AGENTMESH_ACTIVITY_AUTHORITY", "AGENTMESH_CALL_ID", "AGENTMESH_RUNTIME_WORKER_ENTRYPOINT"]) assert.equal(result[key], undefined, key);
+});

@@ -10,5 +10,6 @@ if (mode === "wait") {
   setInterval(() => {}, 1000);
 } else {
   const runtimePid = Number(execFileSync("/bin/ps", ["-p", String(process.ppid), "-o", "ppid="], { encoding: "utf8" }).trim());
-  process.stdout.write(JSON.stringify({ providerPid: process.pid, workerPid: process.ppid, runtimePid }));
+  process.stdout.write(JSON.stringify({ providerPid: process.pid, workerPid: process.ppid, runtimePid,
+    workerBypassVisible: Boolean(process.env.AGENTMESH_RUNTIME_WORKER), privateAuthorityVisible: Boolean(process.env.AGENTMESH_ACTIVITY_AUTHORITY) }));
 }

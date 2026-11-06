@@ -31,6 +31,17 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     title: "概览",
     items: [
       {
+        title: "当前分支：P2 共享运行服务（未发布）",
+        body: "独立工作空间客户端正在改造，完整产品仍为 not_ready。旧首页部分路由尚未接入，不应恢复旧 Room 执行来隐藏错误。",
+        details: [
+          "P2 的 Desktop/studio CLI 通过认证代理连接共享 runtime；关闭窗口只断开界面，后台工作继续。退出可取消、后台继续或查看影响后安全停止。",
+          "新版 CLI/SDK 可创建和持久发送会话消息、按游标读取事件；服务重启冻结，必须显式恢复，新 CLI 启动不会解冻。接受回执不等于成员已执行。",
+          "P3–P6 统一界面、成员授权/投递/真实续聊、自然语言、文件/Git和完整安装验收尚未完成。",
+          "新版 Call/Run packet 放私有 authority；旧 rooms 返回 REMOVED_COMMAND/退出2，不导入或删除旧数据。SDK 仅提供本地 tarball，未公开发布。",
+          "后续章节保留旧引擎概念和历史说明，不能将其当作当前新版 GUI 功能已开放。",
+        ],
+      },
+      {
         title: "AgentMesh 是什么",
         body: "AgentMesh 是本地优先的多 Agent 协作工具，既支持一次运行的 workflow，也支持跨目标保留团队、会话和成果的团队。",
         details: [
@@ -67,7 +78,7 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     items: [
       {
         title: "安装渠道",
-        body: "AgentMesh 有 CLI 和桌面端两个使用入口；两者读写同一套工作区文件，但安装和更新渠道分开。",
+        body: "AgentMesh 有 CLI 和桌面端两个使用入口；两者连接同一共享 runtime，但安装和更新渠道分开；新版正文位于私有 authority。",
         details: [
           "CLI 发布包：npm install -g @jinhx128/agentmesh；源码调试：npm install 后 npm run build，再用 npm run agentmesh -- --help。",
           "桌面端：安装 AgentMesh.app，启动后会自带 app-managed runtime，不依赖全局 agentmesh CLI 执行控制台操作。",
@@ -338,8 +349,8 @@ export const MANUAL_SECTIONS: ManualSection[] = [
         title: "文件事实源",
         body: "所有可恢复状态都落在本机文件系统，方便人读、CLI 校验和其他 Agent 接手。",
         details: [
-          ".agentmesh/runs/<run-id>/ 保存 status、events、assignment、artifacts 和 context。",
-          ".agentmesh/calls 保存底层工具调用证据和本地采纳状态。",
+          "新版 status/events/assignment/artifacts/context 保存在 client-v1/activity/<workspace UUID>/runs；.agentmesh/runs 仅为旧引擎历史。",
+          "新版 calls 证据在私有 client-v1 authority；.agentmesh/calls 仅为旧引擎历史，不导入。",
           "user/project registry 保存 agents、workflows、presets、MCP server、project spec 和 corrections。",
         ],
       },

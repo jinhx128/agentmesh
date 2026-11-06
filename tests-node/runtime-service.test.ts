@@ -84,6 +84,7 @@ test("capability scope comes from bearer token and read clients cannot mutate or
       contexts.push(context.scope); response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify({ scope: context.scope })); return true;
     } });
     const read = await api.ensureRuntimeService({ directory: f.directory, entrypoint: fixturePath, scope: "read" });
+    assert.equal((await raw(read, "/api/v1/service/impact")).status, 403);
     assert.equal((await raw(read, "/business", { "x-agentmesh-scope": "service" }, "POST", { role: "user" })).status, 403);
     assert.equal((await raw(read, "/api/v1/service/stop", {}, "POST")).status, 403);
     const result = await raw(read, "/business");
@@ -292,4 +293,19 @@ test("draining owners remain inspectable and reject new ensure clients", async (
     const exited = new Promise<void>(resolve => child.once("exit", () => resolve()));
     child.kill("SIGTERM"); await exited; f.cleanup();
   }
+});
+
+test("a timed-out drain can finish on explicit retry without running overlapping onStop operations", async () => {
+  const api = await load(), f = fixture();
+  let release!: () => void, calls = 0;
+  const draining = new Promise<void>(resolve => { release = resolve; });
+  const handle = await api.runRuntimeService({ directory: f.directory, drainTimeoutMs: 30, onStop: async () => { calls++; await draining; } });
+  try {
+    await assert.rejects(api.stopRuntimeService({ directory: f.directory, timeoutMs: 1000 }), /503/);
+    await assert.rejects(api.stopRuntimeService({ directory: f.directory, timeoutMs: 1000 }), /503/);
+    assert.equal(calls, 1); assert.equal(existsSync(path.join(f.directory, "WRITER.json")), true);
+    release(); await delay(10);
+    assert.equal(await api.stopRuntimeService({ directory: f.directory, timeoutMs: 1000 }), true);
+    assert.equal(calls, 1); assert.equal((await api.statusRuntimeService({ directory: f.directory })).state, "absent");
+  } finally { release(); await handle.close().catch(() => {}); f.cleanup(); }
 });

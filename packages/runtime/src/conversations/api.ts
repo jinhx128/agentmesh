@@ -29,8 +29,20 @@ function append(transport: ConversationTransport, kind: string, requestId: strin
 }
 
 /** The HTTP transport owns no provider execution. P3/P4 consume the durable queue. */
-export function createConversationApi(options: ConversationStorageOptions = {}) {
+export function createConversationApi(options: ConversationStorageOptions & { maxConversationBytes?: number } = {}) {
   const store = new ConversationStorage(options);
+  const maxBytes = options.maxConversationBytes ?? 32 * 1024 * 1024;
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1024 || maxBytes > 32 * 1024 * 1024) throw new Error("Invalid conversation size limit.");
+  const recoveryBytes = 1024 * 1024;
+  const assertBound = (conversation: Conversation, reserveControlSpace = false, extraBytes = 0) => {
+    const limit = maxBytes + extraBytes - (reserveControlSpace ? Math.min(64 * 1024, Math.floor(maxBytes / 4)) : 0);
+    if (Buffer.byteLength(JSON.stringify(conversation)) > limit) throw new ApiError(413, "CONVERSATION_LIMIT_REACHED");
+  };
+  const view = (conversation: Conversation, messages = 20) => ({ ...conversation,
+    ...(conversation.transport ? { transport: { queue: conversation.transport.queue,
+      messages: conversation.transport.messages.slice(-messages), events: [],
+      messageCount: conversation.transport.messages.length, eventCount: conversation.transport.events.length } } : {}),
+  });
   let tail: Promise<unknown> = Promise.resolve();
   const serialize = <T>(operation: () => Promise<T>): Promise<T> => {
     const next = tail.then(operation); tail = next.catch(() => {}); return next;
@@ -46,10 +58,13 @@ export function createConversationApi(options: ConversationStorageOptions = {}) 
     const transport = value.transport;
     if (!transport || transport.queue.ownerInstanceId === instanceId) return value;
     const revision = value.revision;
+    const wasFrozen = transport.queue.frozen;
     transport.queue = { frozen: true, reason: "service_restart", ownerInstanceId: instanceId };
     for (const message of transport.messages) if (message.status === "running") message.status = "unknown";
-    append(transport, "queue.frozen", null, { reason: "service_restart" });
-    value.revision++; await store.save(value, revision); return value;
+    if (!wasFrozen) append(transport, "queue.frozen", null, { reason: "service_restart" });
+    // Recovery metadata has an independent bounded allowance. Already frozen
+    // queues do not accumulate another event on every restart.
+    value.revision++; assertBound(value, false, recoveryBytes); await store.save(value, revision); return value;
   };
   const events = (conversation: Conversation, cursor: number, limit: number) => {
     const all = conversation.transport?.events ?? [];
@@ -85,7 +100,7 @@ export function createConversationApi(options: ConversationStorageOptions = {}) 
             if (request.method === "GET") {
               const values: Conversation[] = [];
               for (const value of store.list()) if (!url.searchParams.has("workspaceId") || value.workspaceId === url.searchParams.get("workspaceId")) values.push(await recover(value, context.instanceId));
-              return { conversations: values };
+              return { conversations: values.map(value => ({ ...view(value), transport: value.transport ? { queue: value.transport.queue, messages: [], events: [] } : undefined })) };
             }
             if (request.method !== "POST") throw new ApiError(405, "METHOD_NOT_ALLOWED");
             const input = await body(request) as Record<string, unknown>;
@@ -107,9 +122,10 @@ export function createConversationApi(options: ConversationStorageOptions = {}) 
             append(transport, "conversation.created", input.requestId, { conversationId });
             const receipt = { conversationId, revision: 0, sequence: 1 };
             transport.receipts.push({ requestId: input.requestId, digest: hash, result: receipt });
-            await store.save({ schemaVersion: 1, id: conversationId, workspaceId: parsed.workspaceId, title: parsed.title,
+            const value: Conversation = { schemaVersion: 1, id: conversationId, workspaceId: parsed.workspaceId, title: parsed.title,
               state: "active", primaryParticipantId: participants[parsed.primaryParticipantIndex].id, primaryRevision: 0,
-              participants, historyGrants: [], providerSessionBindings: [], executionRootId: null, executionEpoch: 1, revision: 0, transport });
+              participants, historyGrants: [], providerSessionBindings: [], executionRootId: null, executionEpoch: 1, revision: 0, transport };
+            assertBound(value, true); await store.save(value);
             return receipt;
           }
           const match = /^\/api\/v1\/conversations\/([a-zA-Z0-9_.:-]+)(?:\/(commands|events))?$/.exec(url.pathname);
@@ -117,7 +133,7 @@ export function createConversationApi(options: ConversationStorageOptions = {}) 
           const workspaceId = url.searchParams.get("workspaceId");
           if (!id(workspaceId)) throw new ApiError(400, "WORKSPACE_REQUIRED");
           const value = await recover(read(workspaceId, match[1]), context.instanceId);
-          if (!match[2] && request.method === "GET") return value;
+          if (!match[2] && request.method === "GET") return view(value);
           if (match[2] === "events" && request.method === "GET") {
             const raw = request.headers["last-event-id"] ?? url.searchParams.get("after") ?? "0";
             const cursor = Number(raw), limit = Number(url.searchParams.get("limit") ?? 100);
@@ -171,6 +187,7 @@ export function createConversationApi(options: ConversationStorageOptions = {}) 
           value.revision++;
           const receipt = { conversationId: value.id, revision: value.revision, sequence: event.sequence, ...(messageId ? { messageId } : {}) };
           transport.receipts.push({ requestId: envelope.requestId, digest: hash, result: receipt });
+          assertBound(value, command.kind !== "delete", command.kind === "delete" ? recoveryBytes : 0);
           await store.save(value, revision); return receipt;
         });
         if (!response.headersSent) json(response, 200, result);

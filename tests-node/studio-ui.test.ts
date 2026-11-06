@@ -2660,7 +2660,7 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
   assert.ok(overview);
   assert.deepEqual(
     overview.items.map((item) => item.title),
-    ["AgentMesh 是什么", "适合的任务", "AgentMesh 不做什么"],
+    ["当前分支：P2 共享运行服务（未发布）", "AgentMesh 是什么", "适合的任务", "AgentMesh 不做什么"],
   );
   assert.match(
     overview.items.flatMap((item) => [item.body, ...item.details]).join("\n"),
@@ -2744,22 +2744,22 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
   );
 });
 
-test("room entry documentation distinguishes source capabilities from released packages", () => {
+test("client documentation distinguishes P2 transport from pending product stages and released packages", () => {
   const root = process.cwd();
   const read = (file: string) => readFileSync(path.join(root, file), "utf8");
   for (const file of ["README.md", "index.html", "packages/skills/agentmesh-skill/SKILL.md"]) {
     const text = read(file);
-    for (const term of ["协作群", "未发布", "Studio", "Read/Edit", "独立复核", "检查点"]) assert.ok(text.includes(term), `${file}: ${term}`);
+    for (const term of ["P2", "P3", "未发布", "runtime", "SDK"]) assert.ok(text.includes(term), `${file}: ${term}`);
   }
   const readme = read("README.md");
-  assert.match(readme, /rooms\.enabled|\[rooms\]/);
-  for (const term of ["群自身工作区", "room-workspaces", "schema_version = 1", "显式配置", "确认"]) assert.ok(readme.includes(term), term);
-  for (const evidence of ["docs/reviews/rooms/release-gate.md", "docs/reviews/rooms/p6-regression.md"]) assert.ok(readme.includes(evidence) && existsSync(path.join(root, evidence)));
+  assert.match(readme, /REMOVED_COMMAND/);
+  for (const term of ["client-v1", "requestId", "冻结", "显式", "关闭窗口"]) assert.ok(readme.includes(term), term);
+  for (const evidence of ["docs/diagnostics/workspace-clients.md", "docs/reviews/workspace-client/P2.3.md"]) assert.ok(readme.includes(evidence) && existsSync(path.join(root, evidence)));
   assert.match(read("index.html"), /href="#rooms"[\s\S]*id="rooms"/);
   const skill = read("packages/skills/agentmesh-skill/SKILL.md");
-  assert.match(skill, /本机服务/);
-  assert.match(skill, /任意模型 shell.*Git 管理目录/);
-  assert.doesNotMatch(skill, /Room CLI\/SDK和workflow自动触发尚未开放/);
+  assert.match(skill, /共享 runtime/);
+  assert.match(skill, /agentmesh conversations/);
+  assert.doesNotMatch(skill, /先读取 `agentmesh help rooms`/);
 });
 
 test("browser Studio keeps native updater APIs unavailable", async () => {

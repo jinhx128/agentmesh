@@ -43,6 +43,10 @@ export function buildAgentProcessEnv(
       env[key] = value;
     }
   }
+  // Internal selectors belong only to the service's CLI worker. Inheriting
+  // them would let a provider-launched CLI bypass dispatch or reuse authority.
+  const internal = new Set(["AGENTMESH_RUNTIME_WORKER", "AGENTMESH_RUNTIME_WORKER_ENTRYPOINT", "AGENTMESH_ACTIVITY_AUTHORITY", "AGENTMESH_CALL_ID"]);
+  for (const key of Object.keys(env)) if (internal.has(platform === "win32" ? key.toUpperCase() : key)) delete env[key];
   mirrorProxyAliases(env);
   return env;
 }

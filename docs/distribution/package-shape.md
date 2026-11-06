@@ -5,6 +5,18 @@
 This document defines the internal team distribution boundary for the monorepo
 package split. It is a release gate, not a marketing package matrix.
 
+## Workspace client development boundary (P2)
+
+The current development branch has a shared runtime with authenticated CLI/Desktop
+clients. The workspace UI and member execution are still being rebuilt in P3–P6;
+this is not a complete installable product claim and it is not published.
+The separate local SDK build targets `@jinhx128/agentmesh-sdk`, with compiled ESM,
+declarations, README/LICENSE, protocol/data version 1, and no unpublished workspace
+dependencies. `npm run build:sdk` writes `dist-release/sdk`; `npm pack` is tested in
+an isolated consumer. The repository workspace `@agentmesh/sdk` remains private.
+The SDK connects to Desktop/CLI service, and never silently installs or starts it.
+See `docs/diagnostics/workspace-clients.md` and `packages/sdk/README.public.md`.
+
 ## CLI Tarball
 
 The root package `@jinhx128/agentmesh` is the only installable CLI tarball.

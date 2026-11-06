@@ -206,10 +206,15 @@ export function createRuntimeCliWorkerHandler(options: RuntimeCliWorkerOptions):
       catch { json(response, 409, { error: "Legacy writer evidence blocks this workspace execution." }); return true; }
       if (stopping) { json(response, 503, { error: "Runtime service is draining." }); return true; }
       const dispatch = async (command: WorkerRequest, authority?: string, recordId?: string): Promise<RuntimeCliWorkerResult> => {
-        if (stopping) throw new ActivityError("SERVICE_DRAINING");
+        if (stopping) throw new ActivityError("NOT_SPAWNED");
         const id = randomUUID(), worker: WorkerOwnership = {
           workspace: command.cwd,
-          process: spawnBounded({ ...options, entrypoint }, command, authority, recordId),
+          process: (() => {
+            // This non-PTY entry point throws only before a process handle exists.
+            // Once a handle exists, its result carries the real spawn/exit evidence.
+            try { return spawnBounded({ ...options, entrypoint }, command, authority, recordId); }
+            catch { throw new ActivityError("NOT_SPAWNED"); }
+          })(),
         };
         workers.set(id, worker);
         const result = await worker.process.result;

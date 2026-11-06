@@ -1,5 +1,9 @@
 # Room SDK 与 CLI
 
+> 历史旧引擎说明。当前工作空间客户端分支已经移除 rooms 执行入口，返回
+> REMOVED_COMMAND/退出2；不迁移旧数据，也不把这些旧接口接回共享 runtime。
+> 新版请读 [工作空间客户端协议](workspace-clients.md)。以下仅供历史测试原语参考。
+
 SDK通过本机服务HTTP操作，不读写Room存储文件：
 
 ```ts

@@ -325,7 +325,7 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 **用户已授权按以下阶段开始实施。**默认单主控顺序，一slice收尾提交后才开下一项。各slice沿用完成合同D：
 
 1. 阅读实际接口与适用规则，明确文件责任；补对应失败场景测试，再做最小实现，不机械复制全部设计伪代码。
-2. 定向验证：`npm run build:node`，再`node scripts/run-node-tests.mjs dist-node/tests-node/<具体测试名>.test.js`；UI另`npm run build --workspace @agentmesh/studio-web`；`npm run check:boundaries`、`git diff --check`。阶段Z及最终门禁运行覆盖全阶段的组合测试，最终`npm test`与真实安装演练。
+2. **验证范围硬约束（用户2026-11-06强调，控制时间与token成本）：全量回归仅留到最终交付P6.1，日常slice、缺陷修复、复审和阶段Z都不得默认跑全量。** 每次先按改动/失败场景选择具体用例，修复后只复跑该失败场景及直接受影响的必要用例；优先使用`--test-name-pattern`缩小范围。阶段Z只补本阶段尚未覆盖的关键组合，不机械重跑所有已绿用例，不因文档/局部修改扩大全仓。禁止无测试文件参数运行`node scripts/run-node-tests.mjs`或提前执行`npm test`；除最终交付外，只有用户另行明确要求才可跑全量。构建按需串行执行；UI修改才补前端检查，包边界/`git diff --check`按影响执行。验证输出只保留失败定位和简短结果，不把全量日志塞入上下文。P6.1最终全量通过后，P6.Z只复跑后续改动直接影响的用例，不再无故重复全量。此前P0/P2已跑全量作为历史证据保留，不能作为继续重复的依据。
 3. 实施期间外审固定使用已安装且验证的AgentMesh 0.3.5（当前`/opt/homebrew/bin/agentmesh`，实施前记录真实目标路径/版本/校验和，不覆盖该安装），reviewer只读、独立临时控制cwd、仅传明确源码/文档。旧审查packet留在实现checkout的私有`.agentmesh/runs`且不作为新版业务执行根输入，不并行执行旧execute阶段或写业务文件；如能力探针不满足隔离则拒绝派发。新版CLI构建不替换审查工具；直到P6专门验证新review/decide通路才切换，避免自举中断。用户于2026-11-06明确调整为集中完成后再审查、减少频繁review，并指定Opus 5（非Opus 5.5）；后续实现slice先定向验证/自审和提交，阶段Z对整阶段集中执行AgentMesh独立review，已知缺陷仍必须修复回归。审查关注需求、故障/并发边界、维护性和验证证据，不是投票，先核对事实。
 4. 审查不通过：接受项修复、回归、复审；拒绝项写理由；未决项明确阻塞。外审不可用重试一次或换已验证reviewer，高风险与阶段Z不可自称通过，标needs_decision。
 5. 日志存`docs/reviews/workspace-client/<slice>.md`，含状态、完成时间、命令结果、接受/拒绝/未解意见、UI/CLI证据、残余风险、commit或未提交原因、下一步。
@@ -379,7 +379,8 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 
 ### P2 共享运行服务与外部调用
 
-- [ ] P2 阶段门禁：不开GUI也可用，多入口只有一个owner。
+- [x] ~~P2 阶段门禁：不开GUI也可用，多入口只有一个owner。~~
+  - 阶段完成记录（2026-11-06）：P2.1/P2.2/P2.3/P2.Z完成；认证owner/版本与scope矩阵、持久回执/SSE/冻结、独立调用和原生生命周期已验证。Opus5集中审查接受项全闭合，最后定向复核workflow-20261106231838为fresh/hermetic、exit0、LGTM；产品仍not_ready，下一步P3.1。详见[P2.Z](docs/reviews/workspace-client/P2.Z.md)。
 - [x] ~~P2.1 按需service、认证与版本握手。~~
   - 进度记录（2026-11-06）：实现完成。runtime-v1 owner/writer围栏、递增epoch、scope/版本握手、租约/空闲退出、旧writer只读检查、service CLI及受管call/flow执行；真实provider祖先PID及停止进程组验证通过，组合123/123，前端/边界通过。按用户最新指令外审集中P2.Z用Opus 5；[日志](docs/reviews/workspace-client/P2.1.md)。正文外置/新版协议在P2.3，桌面接入在P2.2，阶段门禁保持未关闭。
   - 依赖：P1.Z；文件：runtime/service、app-server/server、CLI service；测试`runtime-service.test.ts`。
@@ -396,7 +397,9 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
   - 动作/产出：create/send/status/events/delete/restore标准命令、独立Call/Run与显式关联、第5.1节命令族清单和外置packet；第5.2节独立SDK公共入口/JS与类型构建、私有依赖封装、协议版本声明；invite随P3.2授权完成再开放。
   - 验证：GUI/CLI同request只执行1次、断流补齐、跨会话token拒绝、不猜最近会话、GUI未开可调用、记录查询不修改历史；保留命令族及current prompt/attach实际可用，rooms退出2/REMOVED_COMMAND、旧格式拒读，业务根无新packet正文。D；提交：`功能(client)：统一会话与独立调用协议`。
   - P2.2接续项：接入新会话持久请求/队列时落实服务重启冻结、显式恢复与CLI启动不解冻，成员实际投递/同binding续聊在P3.2联合验证；移除代理对所有404的过渡503改写；校准安全停止时CLI的结构化取消回执。P2.Z前必须给出对应证据。
-- [ ] P2.Z 服务与入口收尾。
+- [x] ~~P2.Z 服务与入口收尾。~~
+  - 验证策略纠正（2026-11-06用户明确指令）：本阶段多次全量/扩大回归属执行过度，不再重复。后续审查修复仅验证对应失败场景和直接依赖；下一次全量严格保留给P6.1最终交付。时间与token成本是执行约束，不以“保险”为由扩大测试范围。
+  - 进度记录（2026-11-06）：完成。Opus5集中审查及复审发现全闭合，最后23KB定向复核workflow-20261106231838为LGTM，3个成功review/decide流程均已完成；首轮超时明确不计通过。原生+CLI/Rust10项、阶段188项及后续3个定向场景通过，provider环境实际进程断言通过；此前全量1500通过/1平台跳过仅保留历史证据，不再重复。满容量恢复、drain超时/刷新后重试、NOT_SPAWNED、CSP与内部环境边界均闭合；跨会话排队性能留P6.1。README/index/手册/SDK/CLI与canonical skill已校准，随中文提交保存。唯一下一步P3.1，产品仍not_ready。[日志](docs/reviews/workspace-client/P2.Z.md)。
   - 依赖：P2.1–P2.3；产出：真实native＋CLI演练、owner/fencing/版本偏斜矩阵；组合service/lifecycle/client/call/flow。D；提交：`文档：校准多入口运行服务门禁`。
 
 ### P3 会话、成员与主Agent体验
@@ -457,6 +460,7 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 
 - [ ] P6 阶段门禁：全部验收、文档与真实安装一致。
 - [ ] P6.1 干净安装、多入口与故障回归。
+  - 规模验收补充：覆盖接近持久容量上限的大会话与其他workspace/会话并存时的跨会话读写/SSE等待延迟，检验当前全局serialize及全文件事务的排队影响；只在本最终阶段执行，不能在局部修复时扩大全量。
   - 依赖：P5.Z；文件：clean-state/CLI/native/scale E2E与诊断；产出：全验收报告。
   - 安装/外审通路：测试CLI安装至独立临时prefix，桌面安装至独立测试app bundle，隔离新数据目录；不覆盖`/opt/homebrew/bin/agentmesh`或用户正式App。先用新版CLI以真实Opus验证run→review→current prompt/attach→decide→status及外置packet/权限/恢复，把验证结果及二进制路径/版本/hash放入P6.1审查材料，再由固定旧版AgentMesh调用reviewer审查；验证及审查均通过后才切换为P6.2/P6.Z外审工具；未通过则P6.1不完成，旧版保留用于排障外审，不能用降级代替新通路门禁。
   - 验证：A1–A19、完整`npm test`、前端构建、边界、desktop sidecar打包及真实安装；桌面在无全局AgentMesh CLI的环境可用；CLI在无桌面的环境可用；SDK tarball在干净项目安装并通过导出/类型/HTTP/SSE/服务缺失/版本冲突测试，公开产物不依赖未发布私包；未测平台列明，不能借skip宣称全部。D；提交：`测试(client)：验证统一客户端安装与恢复`。
@@ -499,5 +503,5 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - 本版覆盖所有最新决定；旧五轮审查只保留为历史证据，见[设计审查记录](docs/reviews/workspace-client/2026-11-05-design-review.md)。
 - 本轮独立review：workflow-20261105233047（1 Must/3 Should/3 Nit）、workflow-20261105233914（前轮闭合，新增2 Should/2 Nit）、workflow-20261106001040（前轮闭合，仅2 Nit）。均真实fresh/hermetic、exit 0；末轮两处表述逐字收敛后主控自审关闭，没有再做第四轮整文复审。
 - 文档验证：12节连续、12项需求、18项验收、26个唯一slice、7个阶段及Z门禁；链接、占位符、尾空格与git diff --check通过。核对了当前CLI命令族、coordinator权限、旧许可路径与构建/测试脚本；没有运行产品测试。实施已进入P0.1；设计审查不替代产品阶段验收。
-- **唯一当前下一步：P2.Z—服务与入口收尾。**P2.1/P2.2/P2.3实现与验证已记录；用户已明确继续按计划实施，之前提交后停止的指令已解除。P2.Z使用固定已安装AgentMesh调用Opus 5集中独立审查最终P2源码，后续阶段门禁保持未完成，见[接续说明](docs/reviews/workspace-client/HANDOFF.md)。
+- **唯一当前下一步：P3.1—工作空间与统一会话导航。**P2阶段实现、集中Opus5审查及修复复审已闭合，产品仍not_ready；后续门禁保持未完成，见[接续说明](docs/reviews/workspace-client/HANDOFF.md)。**执行优先约束：局部修复只做定向回归，阶段Z不跑全量；下一次全量只在P6.1最终交付，节省时间和token。**
 - 设计阶段未改业务代码/用户数据。实施自2026-11-06开始，各slice收尾记录真实验证和提交；不自动删除用户旧数据。

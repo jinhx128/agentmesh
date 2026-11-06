@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
-import { ConversationClient } from "../packages/sdk/src/client.js";
+import { AgentMeshClientError, ConversationClient } from "../packages/sdk/src/client.js";
 import { startDesktopRuntimeProxy } from "../packages/app-server/src/desktop-runtime.js";
 
 test("client persists one receipt across clients, replays events, freezes restart queues and restores deleted as paused", async () => {
@@ -70,4 +70,50 @@ test("SDK refuses remote endpoints and incompatible versions before sending cred
   assert.throws(() => new ConversationClient({ ...base, url: "https://example.com" }), /loopback/);
   assert.throws(() => new ConversationClient({ ...base, url: "http://127.0.0.1:1234", protocolVersion: 99 }), /version/i);
   assert.equal(JSON.stringify(new ConversationClient({ ...base, url: "http://127.0.0.1:1234" })).includes("private"), false);
+});
+
+test("conversation history has an explicit byte bound and rejects overflow before accepting another receipt", async () => {
+  const temp = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-conversation-bound-"))), workspacePath = path.join(temp, "workspace"); mkdirSync(workspacePath);
+  const api = createConversationApi({ root: path.join(temp, "client-v1"), maxConversationBytes: 4000 });
+  const service = await runRuntimeService({ directory: path.join(temp, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
+  try {
+    const client = new ConversationClient(service.endpoint), workspace = await client.openWorkspace(workspacePath);
+    const created = await client.create({ workspaceId: workspace.id, title: "Bound", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "claude", name: "A", responsibility: "work" }] });
+    await assert.rejects(client.send(workspace.id, created.conversationId, "x".repeat(4000), "oversized"), /CONVERSATION_LIMIT_REACHED/);
+    assert.equal((await client.show(workspace.id, created.conversationId)).transport?.messages.length, 0);
+    await client.send(workspace.id, created.conversationId, "small", "small");
+    assert.equal((await client.events(workspace.id, created.conversationId)).events.length, 2);
+  } finally { await service.close(); rmSync(temp, { recursive: true, force: true }); }
+});
+
+test("SDK preserves HTTP status and structured error type for a truncated or non-JSON error response", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-sdk-error-")));
+  const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: (_request, response) => {
+    response.writeHead(502, { "content-type": "application/json" }); response.end('{"code":'); return true;
+  } });
+  try { await assert.rejects(new ConversationClient(service.endpoint).show("workspace", "conversation"),
+    error => error instanceof AgentMeshClientError && error.status === 502 && error.code === "INVALID_RESPONSE"); }
+  finally { await service.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("restart freezes a full conversation without blocking runtime startup or growing the recovery log again", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-full-recover-"))), workspacePath = path.join(root, "workspace"); mkdirSync(workspacePath);
+  const initial = createConversationApi({ root: path.join(root, "client-v1") });
+  let service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: initial.handle, onStart: initial.start, onStop: initial.stop });
+  try {
+    const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspacePath);
+    const c = await client.create({ workspaceId: ws.id, title: "full", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "claude", name: "A", responsibility: "work" }] });
+    const size = Buffer.byteLength(JSON.stringify(initial.store.read(ws.id, c.conversationId)));
+    await service.close();
+    const start = async () => { const api = createConversationApi({ root: path.join(root, "client-v1"), maxConversationBytes: size + 1 }); return runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop }); };
+    service = await start();
+    const frozen = await new ConversationClient(service.endpoint).show(ws.id, c.conversationId);
+    assert.equal(frozen.transport?.queue.frozen, true);
+    const events = await new ConversationClient(service.endpoint).events(ws.id, c.conversationId);
+    await service.close(); service = await start();
+    assert.equal((await new ConversationClient(service.endpoint).events(ws.id, c.conversationId)).events.length, events.events.length);
+    const finalClient = new ConversationClient(service.endpoint), finalState = await finalClient.show(ws.id, c.conversationId);
+    await finalClient.command(ws.id, c.conversationId, { kind: "delete" }, "delete-full", finalState.revision);
+    assert.equal((await finalClient.show(ws.id, c.conversationId)).state, "deleted");
+  } finally { await service.close().catch(() => {}); rmSync(root, { recursive: true, force: true }); }
 });

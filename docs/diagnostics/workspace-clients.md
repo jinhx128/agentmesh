@@ -1,0 +1,65 @@
+# 新版工作空间客户端协议（开发中，未发布）
+
+唯一计划与当前阶段见根 `plan.md`；完整桌面产品仍为 not_ready。
+P2 提供共享运行服务与传输，P3–P6 继续实现 UI、成员投递/授权、协作、文件/Git 与安装验收。
+
+## 本机运行服务
+
+```sh
+agentmesh service status --json
+agentmesh service start --json
+agentmesh workspaces open /absolute/business/project --json
+agentmesh conversations create --file /absolute/create.json --request-id create-1 --json
+agentmesh conversations send <conversation-id> --workspace-id <workspace-uuid> --text '你好' --request-id send-1 --json
+agentmesh conversations events <conversation-id> --workspace-id <workspace-uuid> --after 0 --follow
+```
+
+创建 JSON 包含 workspaceId、title、mode（single/team）、primaryParticipantIndex，
+以及 participants（profileId/name/responsibility）；团队初始至少两人，单人恰好一人。
+当前发送回执表示已持久接收，尚不保证成员已执行；真实投递和成员能力由 P3/P4 接入。
+控制命令 pause/resume/delete/restore 必须带 --expected-revision，先 show/status 获取当前值。
+重启会冻结已有队列，单纯 CLI 启动和新发送不解冻；恢复已删除会话为 paused，已取消消息不重跑。
+
+GUI、CLI、SDK 的同 requestId/同内容返回原回执，改变内容复用 ID 返回冲突。
+SSE 与分页共享 sequence 游标；断线后从最后处理的 sequence 补读，连接恢复不重放写请求。
+当前普通会话写入有32MiB上限，所有普通命令均预留恢复空间；恢复/删除另有1MiB固定余量，
+已冻结队列不会因反复重启累积冻结事件。到限拒绝新增普通写入并返回
+CONVERSATION_LIMIT_REACHED，保留已有历史，需另建会话。show默认返回最近20条消息，
+list返回摘要，完整事件通过分页/SSE读取；不会静默裁剪回执或授权历史。
+P6仍需验证固定规模的吞吐/内存，当前全文件事务实现不宣称无限历史或恒定写入开销。
+
+Desktop 和 `agentmesh studio` 均为认证代理。关闭窗口或退出界面只 detach，
+安全停止前预览跨工作空间影响，未知进程/结果保留 owner。已确认停止的 CLI 等待端返回
+`{"status":"cancelled","code":"SERVICE_STOPPED"}`，退出码130。
+
+## 独立调用与工作流
+
+原有 call/run/flow 配方、消费者 calls mark/select、current prompt/attach 继续保留。
+新版受管正文、事件和控制 packet 在 `~/.local/share/agentmesh/client-v1/activity/<workspace UUID>`，
+业务根只存显式项目配置，不生成新 `.agentmesh/runs` 或 `.agentmesh/calls`。
+
+可在 call/run/flow 命令传 --request-id，重试先返回原结果；结果丢失保留 unknown，禁止重复执行。
+--conversation-id 必须显式传入并与当前工作空间匹配；未传保持独立，不猜最近会话。
+WorkItem 由 P4 创建，目前不存在的 --work-item-id 会拒绝。
+
+```sh
+agentmesh flow prompt <run-id> --stage plan
+agentmesh packet read <run-id> --workspace-id <workspace-uuid> --path context.md
+agentmesh flow attach <run-id> --stage plan --file /absolute/result.md
+agentmesh flow status <run-id> --json
+```
+
+输出 `agentmesh-artifact:` 是受控引用；通过 packet read/SDK artifact 获取有界正文，不能直接当磁盘路径。
+旧 packet 路径拒绝为 UNSUPPORTED_DATA_VERSION；rooms 命令退出2/REMOVED_COMMAND，不读写旧记录。
+
+## SDK 与数据
+
+公共入口与安装方式见 `packages/sdk/README.public.md`。本地 tarball 名为
+`@jinhx128/agentmesh-sdk`，未公开发布；Node >=22 ESM，无内部私包依赖。
+发现默认 read scope；写操作显式申请 service scope。仅同用户、owner-only 元数据和 literal loopback；
+实例、epoch、协议与数据版本不合则拒绝，不另启 owner。
+
+默认新 authority 为 client-v1，服务发现为 runtime-v1，审查会话为 review-v1。
+不兼容或迁移旧数据，也不自动删除。备份覆盖新会话/索引/完成活动数据；prepared/unknown
+先核对，不能通过备份/恢复重放副作用。provider 私有历史与认证不纳入备份承诺。
+正式安装替换、发布和推送均未执行。

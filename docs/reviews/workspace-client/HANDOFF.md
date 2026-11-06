@@ -2,11 +2,14 @@
 
 更新于 2026-11-06。用户已明确解除上个会话提交后停止的断点，授权持续按 plan.md 实施到计划完成；逐点验证、记录和中文提交，不自动发布或推送。
 
+用户最新硬约束：全量只在最终P6.1跑；局部修复只跑关联用例，阶段Z也不自动跑全量。执行以plan.md第9.2条为准，时间与token成本必须控制。
+
 - 工作树：`/Users/zz/.codex/worktrees/collaboration-rooms/agentmesh`
 - 分支：`codex/collaboration-rooms`
-- 唯一计划：[plan.md](../../../plan.md)，唯一下一步 **P2.Z**。
+- 唯一计划：[plan.md](../../../plan.md)，唯一下一步 **P3.1**。
 - P2.1 提交：`35f35fd`。P2.2 为本交接文件所在提交，可用 `git log -1 --oneline -- docs/reviews/workspace-client/P2.2.md` 查找。
-- P2.3 完成证据：[P2.3.md](P2.3.md)。完整1494通过/1平台跳过，自审收口后151项组合通过；新API、持久回执/SSE、重启冻结、外置packet、结构化取消、SDK tarball边界已落地。本文件随P2.3中文提交保存；产品仍 `not_ready`，P2 阶段门禁未关闭。
+- P2.3 完成证据：[P2.3.md](P2.3.md)。完整1494通过/1平台跳过，自审收口后151项组合通过；新API、持久回执/SSE、重启冻结、外置packet、结构化取消、SDK tarball边界已落地。产品仍 `not_ready`，P2后续收尾见下一条。
+- P2.Z完成：[P2.Z.md](P2.Z.md)。原生/CLI重演、Rust10项与阶段188项通过；最后边界修复只跑3个关联场景。Opus5最后复核workflow-20261106231838成功LGTM，接受项全闭合；阶段门禁已关闭，产品仍not_ready，下一步P3.1。
 
 ## 继续前先知道
 
@@ -14,7 +17,7 @@ Desktop 与 studio CLI 均为认证 UI proxy，只连接共享 runtime，不再�
 
 P2.3 的持久队列/回执在同一Conversation事务内提交，服务重启冻结，显式resume校验revision，新发送/CLI启动不解冻；当前尚无实际成员派发。Call/Run记录与请求日志放外置authority，current通过packet read/SDK artifact读取受控正文。安全停止的CLI等待端已返回结构化cancelled/SERVICE_STOPPED/退出130；unknown不伪报成功。SDK已做本地tarball独立构建安装，未公开发布。workspaces旧配置注册命令与新UUID管理的统一在P3.1，真实成员投递、同binding续聊和授权边界在P3/P4联合验收。
 
-P2.2 已处理 Opus 5 的退出死锁、停止失败丢心跳、draining 误报、可见性初值等发现；定向复审超时不算通过。P2.Z 必须用Opus 5审最终源码，不能把阶段门禁提前勾选。固定工具路径/hash见P2.2；本轮再次核对hash一致，a-a9d455aa doctor/auth/non-interactive probe通过。只读review不得换成Opus 5.5或覆盖全局安装。原review packet为workflow-20261106164431。
+P2.2 已处理 Opus 5 的退出死锁、停止失败丢心跳、draining 误报、可见性初值等发现；定向复审超时不算通过。P2.Z最终源码已由Opus 5独立审查及修复复审闭合。固定工具路径/hash见P2.2；本轮再次核对hash一致，a-a9d455aa doctor/auth/non-interactive probe通过。只读review不得换成Opus 5.5或覆盖全局安装。原review packet为workflow-20261106164431。
 
 ## 已确认的产品约束
 

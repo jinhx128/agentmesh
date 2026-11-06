@@ -666,7 +666,7 @@
           <h1>AgentMesh</h1>
           <p class="lead">
             把 Codex、Claude Code、Cursor、Antigravity、OpenCode 和自定义命令接入同一套本地
-            workflow 协议。开发中的 Studio 协作群还可保留长期团队、讨论和成果，支持方案、研究与文档。
+            workflow 协议。独立工作空间客户端正在改造，共享 runtime 与新版外部入口已实现，完整会话界面仍待验收。
           </p>
           <div class="hero-actions">
             <a class="button" href="https://github.com/jinhx128/agentmesh/releases/tag/v0.3.5">下载 v0.3.5</a>
@@ -922,16 +922,15 @@ agentmesh skill verify --target codex --json</code></pre>
       <section id="rooms" class="band">
         <div class="section-inner">
           <div class="section-title">
-            <h2>持久协作群，不只写代码</h2>
-            <p>当前源码能力 · 未发布 · 不包含在上方 v0.3.5 历史发布资产中。支持受限文件目录的软件检查与独立复核，正式发布仍需平台签名验收。</p>
+            <h2>工作空间客户端开发进度</h2>
+            <p>当前分支未发布，产品 not_ready；P2 共享运行服务已实现，P3–P6 统一界面和工作闭环尚未完成。</p>
           </div>
           <div class="grid-3">
-            <article class="card"><h3>团队一直在</h3><p>Studio → 协作群 → 创建协作群，安排主持、研究员、复核员职责。无需 Git；一个目标完成后成员、资料、会话和成果仍保留。Workflow 可复用，Run 完成后的 Packet 同样不会消失。</p></article>
-            <article class="card"><h3>看得见全局</h3><p>查看谁负责什么、任务进度、等待对象、会话、上下文来源、调用快照和全过程。给出目标和多项交付清单，成员分工、互问与复核，用户逐项采纳指定版本。</p></article>
-            <article class="card"><h3>边界与恢复明确</h3><p>开发分支提供许可恢复中心、成员替代会话和消息投递证据；仅确认未启动的失败可明确重试，未知结果不强制清理。能力验证通过后可在独立普通目录使用 Read/Edit；用户授权主机检查，生成完整报告并独立复核，采纳前重验检查点。Room CLI/SDK 已接入；未知结果先核对，任意模型 shell 与 Git 管理目录不在开放范围。</p></article>
+            <article class="card"><h3>共享运行服务</h3><p>Desktop、studio CLI 和外部入口共用认证 runtime。关闭窗口只断开界面，后台工作继续；退出可取消、后台继续或查看影响后安全停止。</p></article>
+            <article class="card"><h3>可靠的外部入口</h3><p>新版会话 API/CLI/SDK 提供持久 requestId、SSE 游标和重启冻结。普通启动不解冻，恢复须显式操作。独立 Call/Run 的私有 packet 不写业务根，rooms 入口已移除且不迁移旧数据。</p></article>
+            <article class="card"><h3>尚待验收</h3><p>P3 的统一会话界面和成员授权/续聊、P4 自然语言协作、P5 文件与 Git、P6 完整安装体验仍在实施。SDK 已完成本地独立 tarball 验证，尚未发布，不能宣称完整产品可用。</p></article>
           </div>
-          <p>示例：根据所供 A/B 资料比较选型，交付建议与实施文档，注明来源、风险和未知项。实际验证覆盖 macOS 浏览器和 Desktop；其他原生平台未实测。长历史的 I/O 与元数据仍随规模增长。</p>
-          <p><a href="README.md">完整使用说明</a> · <a href="docs/reviews/rooms/release-gate.md">交付门禁与限制</a> · <a href="docs/reviews/rooms/p6-regression.md">跨端回归证据</a></p>
+          <p><a href="plan.md">唯一计划与状态</a> · <a href="docs/diagnostics/workspace-clients.md">新版客户端协议</a> · <a href="docs/reviews/workspace-client/P2.3.md">实现与验证</a></p>
         </div>
       </section>
 

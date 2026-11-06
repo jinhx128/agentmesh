@@ -64,7 +64,10 @@ export class ConversationClient {
       for (;;) { const { value, done } = await reader.read(); if (done) break;
         size += value.length; if (size > 4 * 1024 * 1024) throw new AgentMeshClientError("RESPONSE_TOO_LARGE"); chunks.push(value); }
     } finally { await reader.cancel().catch(() => {}); }
-    const value = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    let value: any;
+    try { value = JSON.parse(Buffer.concat(chunks).toString("utf8")); }
+    catch { throw new AgentMeshClientError("INVALID_RESPONSE", response.status); }
+    if (value === null || typeof value !== "object") throw new AgentMeshClientError("INVALID_RESPONSE", response.status);
     if (!response.ok) throw new AgentMeshClientError(typeof value.code === "string" ? value.code : "REQUEST_REJECTED", response.status);
     return value as T;
   }

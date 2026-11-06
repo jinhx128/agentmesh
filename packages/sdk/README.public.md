@@ -49,3 +49,9 @@ Use `records("runs" | "calls", workspaceId)` to inspect records and
 `artifact(kind, workspaceId, recordId, relativePath)` for a bounded artifact preview.
 CLI users can read workflow artifacts with `agentmesh packet read <runId>
 --workspace-id <id> --path <relative-artifact>`. Old packet paths are not imported.
+Ordinary conversation writes have an explicit 32 MiB budget, with headroom for
+control and a separate bounded recovery/deletion allowance. Overflow rejects a
+write with `CONVERSATION_LIMIT_REACHED`; history and request receipts are retained.
+`show` returns the latest 20 messages and `list` returns summaries; use event pages
+or SSE for the full timeline. A known `NOT_SPAWNED` attempt can be explicitly retried
+with its original request ID; an unknown outcome cannot.

@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { ConversationClient } from "../packages/sdk/src/client.js";
 import { discoverService } from "../packages/sdk/src/discovery.js";
-import { createActivityJournal } from "../packages/runtime/src/service/activity.js";
+import { ActivityError, createActivityJournal } from "../packages/runtime/src/service/activity.js";
 import { ConversationStorage } from "../packages/runtime/src/conversations/storage.js";
 
 const entry = path.join(process.cwd(), "dist-node/packages/cli/src/cli.js");
@@ -117,6 +117,30 @@ test("lost execution outcome remains unknown after restart; completed authority 
     await completedStore.backup(backup); await new ConversationStorage({ root: restoredRoot }).restore(backup);
     const replay = await createActivityJournal(restoredRoot).execute({ ...request, requestId: "completed-call" }, async () => { throw new Error("duplicate spawn"); });
     assert.deepEqual(replay, result);
+    const completedWorkspace = completedStore.listClientWorkspaces()[0];
+    const requestDirectory = path.join(await completedStore.activityRoot(completedWorkspace.id), "requests");
+    writeFileSync(path.join(requestDirectory, "a".repeat(64) + ".json"), '{"schemaVersion":', { mode: 0o600 });
+    await assert.rejects(completedStore.backup(path.join(root, "corrupt-backup")), /INVALID_REQUEST_JOURNAL/);
     assert.equal(existsSync(path.join(workspace, ".agentmesh")), false);
+    const unknownRoot = path.join(root, "unknown-v1");
+    await createActivityJournal(unknownRoot).execute({ ...request, requestId: "unknown-result" }, async () => ({ stdout: "", stderr: "", exitCode: 1, truncated: false, status: "unknown", code: "WAITING_RECONCILE" }));
+    await assert.rejects(new ConversationStorage({ root: unknownRoot }).backup(path.join(root, "unknown-backup")), /reconcil|unknown/i);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("activity preflight distinguishes no spawn from unknown and rejects a missing run id before any execution", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-preflight-"))), authority = path.join(root, "client-v1"), workspace = path.join(root, "workspace");
+  mkdirSync(workspace); let spawns = 0;
+  try {
+    const request = { command: "run" as const, args: ["--run-id"], cwd: workspace, requestId: "missing-run-id" };
+    const journal = createActivityJournal(authority);
+    await assert.rejects(journal.execute(request, async () => { spawns++; return { stdout: "", stderr: "", exitCode: 0, truncated: false }; }), /INVALID_ACTIVITY_ID/);
+    assert.equal(spawns, 0);
+    const call = { command: "call" as const, args: ["--agent", "probe"], cwd: workspace, requestId: "preflight-call" };
+    await assert.rejects(journal.execute(call, async () => { throw new ActivityError("NOT_SPAWNED"); }), /NOT_SPAWNED/);
+    assert.equal((await journal.records("call"))[0].status, "not_spawned");
+    const result = { stdout: "executed once", stderr: "", exitCode: 0, truncated: false, status: "completed" as const };
+    assert.deepEqual(await createActivityJournal(authority).execute(call, async () => { spawns++; return result; }), result);
+    assert.equal(spawns, 1);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

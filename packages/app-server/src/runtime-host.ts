@@ -91,7 +91,7 @@ export async function attachDesktopRuntime(options: { directory?: string }) {
       return impact;
     },
     async stopRuntime(expected: DesktopRuntimeIdentity): Promise<DesktopRuntimeStopResult> {
-      if (draining && expected.instanceId === endpoint.instanceId && expected.epoch === endpoint.epoch) {
+      if (draining && !inspected && expected.instanceId === endpoint.instanceId && expected.epoch === endpoint.epoch) {
         throw new Error("Runtime drain remains unconfirmed; its owner was retained.");
       }
       if (!inspected || expected.instanceId !== inspected.instanceId || expected.epoch !== inspected.epoch
@@ -105,6 +105,7 @@ export async function attachDesktopRuntime(options: { directory?: string }) {
       try { await stopRuntimeServiceInstance(control, { directory }); }
       catch (error) { visible = wasVisible; throw error; }
       clearInterval(heartbeat);
+      detached = true; inspected = undefined;
       return { ...expected, stopped: true };
     },
     async detach(): Promise<void> {

@@ -97,6 +97,8 @@ test("built UI assets are bounded to the asset root, and absent runtime applicat
     host = await api.startStudioDesktopHost(hostOptions(f));
     const page = await fetch(`${host.serverUrl}/?token=${host.token}`);
     assert.equal(page.status, 200); assert.match(page.headers.get("set-cookie")!, /HttpOnly.*SameSite=Strict/);
+    assert.match(page.headers.get("content-security-policy")!, /script-src 'self'/);
+    assert.equal(page.headers.get("x-content-type-options"), "nosniff");
     assert.match(await page.text(), /Runtime UI/);
     assert.equal((await fetch(`${host.serverUrl}/assets/app.js`, { headers: headers(host) })).status, 200);
     assert.equal((await fetch(`${host.serverUrl}/assets/escape.txt`, { headers: headers(host) })).status, 404);
@@ -196,6 +198,32 @@ test("a failed stop keeps the visible client's heartbeat available for normal re
     await until(async () => (await api.statusRuntimeService({ directory: f.directory })).clients === 1, 25_000);
     assert.equal(host.runtimeInstanceId, replacement.endpoint.instanceId);
   } finally { await host?.stop(); await runtime.close(); await replacement?.close(); f.cleanup(); }
+});
+
+test("successful Desktop stop is terminal for that attachment and cannot start a heartbeat-less owner", async () => {
+  const api = await load(), f = fixture(); let host: any;
+  const runtime = await api.runRuntimeService({ directory: f.directory });
+  try {
+    host = await api.startStudioDesktopHost(hostOptions(f));
+    const impact = await host.inspectImpact(); await host.stopRuntime(impact);
+    assert.equal((await api.statusRuntimeService({ directory: f.directory })).state, "absent");
+    await host.setVisible(true);
+    assert.equal((await api.statusRuntimeService({ directory: f.directory })).state, "absent");
+  } finally { await host?.stop(); await runtime.close().catch(() => {}); await api.stopRuntimeService({ directory: f.directory }).catch(() => {}); f.cleanup(); }
+});
+
+test("Desktop can refresh draining impact and explicitly retry after the original cleanup completes", async () => {
+  const api = await load(), f = fixture(); let host: any, release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const runtime = await api.runRuntimeService({ directory: f.directory, drainTimeoutMs: 30, onStop: () => pending });
+  try {
+    host = await api.startStudioDesktopHost(hostOptions(f)); const impact = await host.inspectImpact();
+    await assert.rejects(host.stopRuntime(impact), /503/);
+    assert.equal((await host.inspectImpact()).stopping, true);
+    release(); await delay(10);
+    assert.equal((await host.stopRuntime(impact)).stopped, true);
+    assert.equal((await api.statusRuntimeService({ directory: f.directory })).state, "absent");
+  } finally { release(); await host?.stop(); await runtime.close().catch(() => {}); f.cleanup(); }
 });
 
 test("visible Desktop reconnects to a restarted service without replaying application writes", async () => {

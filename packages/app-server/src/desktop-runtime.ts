@@ -182,6 +182,8 @@ export async function startDesktopRuntimeProxy(options: DesktopRuntimeProxyOptio
     const file = asset(assetRoot, pathname);
     if (!file) { json(response, 404, { error: "Built Desktop asset not found." }); return; }
     response.writeHead(200, { "content-type": file.type, "cache-control": "no-store", "referrer-policy": "no-referrer",
+      "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+      "x-content-type-options": "nosniff",
       ...(pathname === "/" ? { "set-cookie": `agentmesh_studio_token=${encodeURIComponent(options.authToken)}; Path=/; HttpOnly; SameSite=Strict` } : {}) });
     response.end(method === "HEAD" ? undefined : file.bytes);
   };

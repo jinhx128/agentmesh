@@ -36,6 +36,7 @@ test('real CLI provider execution is owned by the existing runtime process',asyn
    assert.equal(result.code,0,result.err);const evidence=JSON.parse(JSON.parse(result.out).output);
    const status=JSON.parse((await cli(['service','status','--json'],directory,root)).out);
    assert.equal(evidence.runtimePid,status.pid);assert.notEqual(evidence.workerPid,status.pid);
+   assert.equal(evidence.workerBypassVisible,false);assert.equal(evidence.privateAuthorityVisible,false);
  }finally{await cli(['service','stop','--json'],directory);rmSync(root,{recursive:true,force:true});}
 });
 test('stopping the runtime cancels a real provider in its own process group',async()=>{
