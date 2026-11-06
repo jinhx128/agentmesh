@@ -32,6 +32,18 @@ test("dispatch serializes each participant while switching primary preserves que
   } finally { release(); await executor.stop(); await service.close(); rmSync(root, { recursive: true, force: true }); }
 });
 
+test("preflight rejection is recorded once instead of leaving a queue that spins forever", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-dispatch-preflight-"))), workspace = path.join(root, "workspace"); mkdirSync(workspace);
+  const api = createConversationApi({ root: path.join(root, "client-v1") });
+  const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
+  const executor = new ConversationExecutor(api, { async run() { throw new Error("must not spawn"); } });
+  try {
+    const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace), created = await client.create({ workspaceId: ws.id, title: "preflight", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "p", name: "A", responsibility: "work" }] });
+    await client.send(ws.id, created.conversationId, "cannot run"); await executor.tick(); await executor.tick();
+    const message = api.store.read(ws.id, created.conversationId).transport!.messages[0]; assert.equal(message.status, "failed"); assert.equal(message.attempts?.length, 1);
+  } finally { await executor.stop(); await service.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
 test("pause bypasses occupied slots and only reports paused after active processes settle", async () => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-dispatch-control-"))), workspace = path.join(root, "workspace"); mkdirSync(workspace);
   const api = createConversationApi({ root: path.join(root, "client-v1"), validateProfile: async profile => profile });

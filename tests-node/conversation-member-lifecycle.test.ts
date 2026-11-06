@@ -58,6 +58,14 @@ test("redirect preserves original recipients and removing a primary requires a r
   const restored = await client.show(w, c); assert.equal(restored.state, "paused"); assert.equal(restored.transport!.messages[0].status, "cancelled"); assert.equal(restored.transport!.queue.frozen, true);
 }));
 
+test("cancelling one recipient of a multi-recipient message preserves the other recipient", () => fixture(async ({ api, client, workspaceId: w, conversationId: c }) => {
+  const value = await client.show(w, c), [a, b, next] = value.participants;
+  await client.send(w, c, "shared", "shared", [a.id, b.id]);
+  const queued = api.store.read(w, c); queued.transport!.messages[0].deliveries = [{ participantId: a.id, turnId: "turn-a", state: "succeeded", outputMessageId: null }]; queued.transport!.messages[0].status = "running"; queued.revision++; await api.store.save(queued, queued.revision - 1);
+  await client.command(w, c, { kind: "member.remove", participantId: b.id, replacementParticipantId: next.id, pendingMessages: { kind: "cancel" } }, "cancel-one", queued.revision);
+  const after = api.store.read(w, c); assert.deepEqual(after.transport!.messages[0].effectiveParticipantIds, [a.id]); assert.equal(after.transport!.messages[0].status, "running"); assert.equal(after.participants.find(p => p.id === b.id)?.enabled, false);
+}));
+
 test("model changes freeze the old turn and require explicit replacement before the next epoch", () => fixture(async ({ api, client, workspaceId: w, conversationId: c }) => {
   const sent = await client.send(w, c, "first"), value = api.store.read(w, c), a = value.participants[0];
   const turn = freezeConversationTurn(value, sent.messageId!, a.id); value.revision++; await api.store.save(value, value.revision - 1);

@@ -8,6 +8,7 @@ export const ConversationMessageSchema = z.strictObject({
   addressedParticipantIds: z.array(Id).min(1).max(32), primaryRevision: Revision,
   effectiveParticipantIds: z.array(Id).min(1).max(32).optional(), disposition: z.enum(["redirected", "cancelled"]).optional(),
   senderParticipantId: Id.optional(), inputMessageIds: z.array(Id).max(1000).optional(), attachmentIds: z.array(Id).max(100).optional(),
+  workItemId: Id.nullable().optional(),
   createdAt: z.string().datetime().optional(),
   deliveries: z.array(z.strictObject({ participantId: Id, turnId: Id, state: z.enum(["starting", "running", "succeeded", "failed", "cancelled", "unknown"]), outputMessageId: Id.nullable() })).max(32).optional(),
   status: z.enum(["queued", "running", "succeeded", "failed", "cancelled", "unknown"]),

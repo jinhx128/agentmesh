@@ -511,5 +511,5 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - 本版覆盖所有最新决定；旧五轮审查只保留为历史证据，见[设计审查记录](docs/reviews/workspace-client/2026-11-05-design-review.md)。
 - 本轮独立review：workflow-20261105233047（1 Must/3 Should/3 Nit）、workflow-20261105233914（前轮闭合，新增2 Should/2 Nit）、workflow-20261106001040（前轮闭合，仅2 Nit）。均真实fresh/hermetic、exit 0；末轮两处表述逐字收敛后主控自审关闭，没有再做第四轮整文复审。
 - 文档验证：12节连续、12项需求、18项验收、26个唯一slice、7个阶段及Z门禁；链接、占位符、尾空格与git diff --check通过。核对了当前CLI命令族、coordinator权限、旧许可路径与构建/测试脚本；没有运行产品测试。实施已进入P0.1；设计审查不替代产品阶段验收。
-- **唯一当前下一步：P3.3—补齐活动调用暂停/删除控制、原生替代/核对及工作交接联合验收。**P3.2实质缺口与真实队列/原绑定演练已闭合，P3.3安全原语已有实现；P3阶段真实UI/集中外审尚未完成。产品仍not_ready；见[接续说明](docs/reviews/workspace-client/HANDOFF.md)。**执行优先约束：局部修复只做定向回归，阶段Z不跑全量；下一次全量只在P6.1最终交付，节省时间和token。**
+- **唯一当前下一步：P3.Z—使用隔离桌面App完成真实创建/切主/邀请/移除/暂停删除恢复演练并留交互证据。**P3.2、P3.3实现、真实provider演练、P3组合32/32和集中Opus5审查已完成；P3.Z仍因真实UI录像未完成而not_ready。详见[P3.Z记录](docs/reviews/workspace-client/P3.Z.md)和[接续说明](docs/reviews/workspace-client/HANDOFF.md)。**执行优先约束：局部修复只做定向回归，阶段Z不跑全量；下一次全量只在P6.1最终交付，节省时间与token。**
 - 设计阶段未改业务代码/用户数据。实施自2026-11-06开始，各slice收尾记录真实验证和提交；不自动删除用户旧数据。

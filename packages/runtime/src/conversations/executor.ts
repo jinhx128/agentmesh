@@ -26,7 +26,7 @@ export class ConversationExecutor {
     }).finally(() => { this.starting = undefined; });
     this.starting = operation; return operation;
   }
-  resume() { this.closed = false; clearInterval(this.timer); this.timer = undefined; void this.start().catch(() => { this.unresolved.add("STARTUP_RECONCILIATION_FAILED"); }); }
+  resume() { this.closed = false; clearInterval(this.timer); this.timer = undefined; void this.start().catch(() => {}); }
   tick(): Promise<void> {
     if (this.ticking) return this.ticking;
     const current = this.dispatch().finally(() => { this.ticking = undefined; }); this.ticking = current; return current;
@@ -45,6 +45,7 @@ export class ConversationExecutor {
         if (message.senderParticipantId || !["queued", "running"].includes(message.status)) continue;
         for (const participantId of message.effectiveParticipantIds ?? message.addressedParticipantIds) {
           const key = `${conversation.workspaceId}:${conversation.id}:${participantId}`;
+          if (!conversation.participants.some(participant => participant.id === participantId && participant.enabled)) continue;
           if (message.deliveries?.some(delivery => delivery.participantId === participantId) || [...this.active.values()].some(active => active.participant === key)) continue;
           try { assertParticipantIdle(conversation, participantId); candidate = { messageId: message.id, participantId }; break; } catch { /* preserve the busy/unknown member's queue */ }
         }
@@ -52,17 +53,29 @@ export class ConversationExecutor {
       }
       if (!candidate) continue;
       const { messageId, participantId } = candidate;
-      const prepared = await this.api.update(conversation.workspaceId, conversation.id, value => {
-        const turn = freezeConversationTurn(value, messageId, participantId), source = value.transport!.messages.find(message => message.id === messageId)!;
-        const context = buildContext(value, participantId);
-        context.messages = context.messages.filter(message => message.sequence <= source.sequence || message.senderParticipantId);
-        context.inputMessageIds = context.messages.map(message => message.id);
-        const inherited = (value.turns ?? []).filter(previous => previous.id !== turn.id && previous.participantId === participantId && previous.epoch === turn.epoch).flatMap(previous => previous.inputMessageIds ?? []);
-        const inputs = [...new Set([...inherited, ...context.inputMessageIds])];
-        const blocked = inputs.length > 1000;
-        value.turns!.find(current => current.id === turn.id)!.inputMessageIds = blocked ? context.inputMessageIds : inputs;
-        return { conversation: structuredClone(value), turn: structuredClone(value.turns!.find(current => current.id === turn.id)!), context, blocked };
-      }, "turn.prepared", { messageId, participantId });
+      let prepared: { conversation: Conversation; turn: ConversationTurn; context: ReturnType<typeof buildContext>; blocked: boolean };
+      try {
+        prepared = await this.api.update(conversation.workspaceId, conversation.id, value => {
+          const turn = freezeConversationTurn(value, messageId, participantId), source = value.transport!.messages.find(message => message.id === messageId)!;
+          const context = buildContext(value, participantId, 128 * 1024, messageId);
+          context.messages = context.messages.filter(message => message.sequence <= source.sequence);
+          context.inputMessageIds = context.messages.map(message => message.id);
+          const inherited = (value.turns ?? []).filter(previous => previous.id !== turn.id && previous.participantId === participantId && previous.epoch === turn.epoch).flatMap(previous => previous.inputMessageIds ?? []);
+          const inputs = [...new Set([...inherited, ...context.inputMessageIds])];
+          const blocked = inputs.length > 1000;
+          value.turns!.find(current => current.id === turn.id)!.inputMessageIds = blocked ? context.inputMessageIds : inputs;
+          return { conversation: structuredClone(value), turn: structuredClone(value.turns!.find(current => current.id === turn.id)!), context, blocked };
+        }, "turn.prepared", { messageId, participantId });
+      } catch (error) {
+        await this.api.update(conversation.workspaceId, conversation.id, value => {
+          const source = value.transport?.messages.find(message => message.id === messageId);
+          if (!source || source.senderParticipantId || ["succeeded", "cancelled"].includes(source.status)) return;
+          const code = error instanceof Error && "code" in error && typeof (error as { code?: unknown }).code === "string" ? (error as { code: string }).code : "preflight";
+          source.status = "failed";
+          (source.attempts ??= []).push({ id: randomUUID(), epoch: value.participants.find(participant => participant.id === participantId)?.sessionEpoch ?? 1, state: "failed", code, unspawned: true, startedAt: null, endedAt: new Date().toISOString() });
+        }, "turn.preflight_failed", { messageId, participantId });
+        continue;
+      }
       const controller = new AbortController(), key = prepared.turn.id;
       const promise = (prepared.blocked ? Promise.resolve<ConversationTurnResult>({ state: "failed", code: "CONTEXT_LIMIT_REQUIRES_NEW_EPOCH", text: "", unspawned: true, startedAt: null, endedAt: new Date().toISOString() })
         : Promise.resolve().then(() => this.runner.run({ ...prepared, signal: controller.signal }))).catch(() => ({ state: "unknown" as const, code: "INVOCATION_UNKNOWN", text: "", unspawned: false, startedAt: null, endedAt: null }))

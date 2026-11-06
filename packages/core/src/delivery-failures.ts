@@ -12,6 +12,10 @@ export function deliveryFailureReason(code: string): string {
     process: "调用进程失败，请核对退出和动作证据",
     unknown: "执行或提交结果未知，不可直接重试；先核对调用证据",
     queued: "新尝试已排队，等待成员可用，尚未实际启动",
+    CONTEXT_LIMIT_REQUIRES_NEW_EPOCH: "当前可见上下文超出本回合上限，请缩小授权范围或开启新的成员 epoch",
+    HISTORY_SCOPE_DENIED: "当前请求不在该成员的授权上下文中，不能自动重试",
+    PARTICIPANT_NOT_FOUND: "目标成员已退出会话，不能自动重试",
+    PROFILE_UNAVAILABLE: "成员配置未通过验证，不能启动本回合",
     starting: "尝试正在准备启动", running: "尝试正在执行", none: "尚无失败证据",
   };
   return reasons[code] ?? reasons.unknown;

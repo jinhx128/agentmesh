@@ -22,13 +22,17 @@ export function visibleConversationMessages(value: Conversation, participantId: 
   return messages.filter(message => visible(message.id));
 }
 
-export function conversationContext(value: Conversation, participantId: string, maxBytes = 128 * 1024) {
+export function conversationContext(value: Conversation, participantId: string, maxBytes = 128 * 1024, requiredMessageId?: string) {
   const visible = visibleConversationMessages(value, participantId), selected: Message[] = [];
+  const required = requiredMessageId ? visible.find(message => message.id === requiredMessageId) : undefined;
   let bytes = 0;
+  if (required) { selected.push(required); bytes = Buffer.byteLength(required.text) + 256; }
   for (const message of [...visible].reverse()) {
+    if (message.id === requiredMessageId) continue;
     const size = Buffer.byteLength(message.text) + 256;
-    if (bytes + size > maxBytes || selected.length >= 100) break;
+    if (bytes + size > maxBytes || selected.length >= 100) continue;
     selected.unshift(message); bytes += size;
   }
+  selected.sort((a, b) => a.sequence - b.sequence);
   return { messages: selected, inputMessageIds: selected.map(m => m.id), bytes, omittedCount: visible.length - selected.length };
 }

@@ -7,7 +7,7 @@ import { optionValue, positionalArgs } from "../flags.js";
 export async function conversationsCommand(args: string[]): Promise<number> {
   const [operation, ...rest] = args;
   const flags: Record<string, string[]> = { probe: ["--file"], capability: ["--file"], create: ["--file", "--request-id"], list: ["--workspace-id"], show: ["--workspace-id"], status: ["--workspace-id"], command: ["--file", "--workspace-id", "--request-id", "--expected-revision"], invite: ["--file", "--workspace-id", "--request-id", "--expected-revision"],
-    send: ["--workspace-id", "--text", "--request-id"], events: ["--workspace-id", "--after", "--limit", "--follow"],
+    send: ["--workspace-id", "--text", "--request-id", "--participant-id"], events: ["--workspace-id", "--after", "--limit", "--follow"],
     pause: ["--workspace-id", "--request-id", "--expected-revision"], resume: ["--workspace-id", "--request-id", "--expected-revision"],
     delete: ["--workspace-id", "--request-id", "--expected-revision"], restore: ["--workspace-id", "--request-id", "--expected-revision"] };
   let invalid = !Object.hasOwn(flags, operation);
@@ -21,7 +21,7 @@ export async function conversationsCommand(args: string[]): Promise<number> {
     if (!["--json", "--follow"].includes(option) && (rest[++i] === undefined || rest[i].startsWith("--"))) invalid = true;
   }
   if (invalid) {
-    console.error("usage: agentmesh conversations create|list|show|send|events|pause|resume|delete|restore; invite opens after history authorization is available"); return 2;
+    console.error("usage: agentmesh conversations create|list|show|send|events|pause|resume|delete|restore|invite|command"); return 2;
   }
   const positional = positionalArgs(rest), workspaceId = optionValue(rest, "--workspace-id");
   const profileOperation = ["probe", "capability"].includes(operation);
@@ -42,7 +42,7 @@ export async function conversationsCommand(args: string[]): Promise<number> {
   else if (operation === "invite") result = await client.command(workspaceId!, conversationId, { kind: "invite", ...(JSON.parse(readFileSync(optionValue(rest, "--file")!, "utf8"))) }, requestId, revision);
   else if (operation === "list") result = await client.list(workspaceId);
   else if (operation === "show" || operation === "status") result = await client.show(workspaceId!, conversationId);
-  else if (operation === "send") result = await client.send(workspaceId!, conversationId, optionValue(rest, "--text")!, requestId);
+  else if (operation === "send") result = await client.send(workspaceId!, conversationId, optionValue(rest, "--text")!, requestId, optionValue(rest, "--participant-id") ? [optionValue(rest, "--participant-id")!] : undefined);
   else if (operation === "events") {
     const after = Number(optionValue(rest, "--after") ?? 0), limit = Number(optionValue(rest, "--limit") ?? 100);
     if (rest.includes("--follow")) {

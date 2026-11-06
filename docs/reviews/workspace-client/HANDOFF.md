@@ -6,7 +6,7 @@
 
 - 工作树：`/Users/zz/.codex/worktrees/collaboration-rooms/agentmesh`
 - 分支：`codex/collaboration-rooms`
-- 唯一计划：[plan.md](../../../plan.md)，唯一下一步 **P3.3 活动调用控制/原生替代与工作交接联合验收**。P3.2提前勾选后发现的实质缺口已补齐并完成真实队列/原绑定1→多人→1演练，证据见[P3.2.md](P3.2.md)；P3.3安全原语定向7项通过，活动控制和阶段验收仍待完成，见[P3.3.md](P3.3.md)。
+- 唯一计划：[plan.md](../../../plan.md)，唯一下一步 **P3.Z 隔离桌面App真实会话演练**。P3.2/P3.3实质实现、真实provider/队列演练、P3组合32/32和Opus5集中审查已完成；P3.Z尚缺创建/切主/邀请/移除/暂停删除恢复的真实UI录像，见[P3.Z.md](P3.Z.md)。
 - P2.1 提交：`35f35fd`。P2.2 为本交接文件所在提交，可用 `git log -1 --oneline -- docs/reviews/workspace-client/P2.2.md` 查找。
 - P2.3 完成证据：[P2.3.md](P2.3.md)。完整1494通过/1平台跳过，自审收口后151项组合通过；新API、持久回执/SSE、重启冻结、外置packet、结构化取消、SDK tarball边界已落地。产品仍 `not_ready`，P2后续收尾见下一条。
 - P2.Z完成：[P2.Z.md](P2.Z.md)。原生/CLI重演、Rust10项与阶段188项通过；最后边界修复只跑3个关联场景。Opus5最后复核workflow-20261106231838成功LGTM，接受项全闭合；阶段门禁已关闭，产品仍not_ready，下一步P3.1。

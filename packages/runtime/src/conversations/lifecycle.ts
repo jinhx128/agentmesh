@@ -11,7 +11,7 @@ const terminal = (state: string) => ["completed", "cancelled", "failed"].include
 
 export function assertParticipantIdle(value: Conversation, participantId: string, workItemId?: string): void {
   if ((value.turns ?? []).some(turn => turn.participantId === participantId && active(turn.state) && (!workItemId || turn.workItemId === workItemId))
-    || value.transport?.messages.some(message => (message.effectiveParticipantIds ?? message.addressedParticipantIds).includes(participantId)
+    || value.transport?.messages.some(message => (!workItemId || message.workItemId === workItemId) && (message.effectiveParticipantIds ?? message.addressedParticipantIds).includes(participantId)
       && (message.deliveries ? message.deliveries.some(delivery => delivery.participantId === participantId && active(delivery.state))
         : active(message.status) || message.attempts?.some(attempt => active(attempt.state))))) conflict("WAITING_RECONCILE");
 }
@@ -93,7 +93,10 @@ export function applyMemberControl(value: Conversation, command: Extract<Convers
   assertParticipantIdle(value, target.id);
   if ((value.work ?? []).some(work => !terminal(work.goal.state) && (work.authority.coordinatorParticipantId === target.id
     || work.authority.ownerParticipantId === target.id || work.tasks.some(task => !["done", "failed", "cancelled"].includes(task.state) && (task.ownerId === target.id || task.reviewerId === target.id))))) conflict("MEMBER_WORK_HANDOFF_REQUIRED");
-  const pending = value.transport?.messages.filter(message => message.status === "queued" && (message.effectiveParticipantIds ?? message.addressedParticipantIds).includes(target.id)) ?? [];
+  const pending = value.transport?.messages.filter(message => {
+    const recipients = message.effectiveParticipantIds ?? message.addressedParticipantIds;
+    return recipients.includes(target.id) && !message.deliveries?.some(delivery => delivery.participantId === target.id && ["succeeded", "failed", "cancelled", "unknown"].includes(delivery.state));
+  }) ?? [];
   if (pending.length && !command.pendingMessages) conflict("PENDING_MESSAGE_DECISION_REQUIRED");
   const disposition = command.pendingMessages;
   if (disposition?.kind === "redirect" && !remaining.some(p => p.id === disposition.participantId)) conflict("REDIRECT_TARGET_INVALID");
@@ -103,7 +106,12 @@ export function applyMemberControl(value: Conversation, command: Extract<Convers
     if (!remaining.some(p => p.id === replacement)) conflict("PRIMARY_REPLACEMENT_REQUIRED");
   }
   for (const message of pending) {
-    if (disposition?.kind === "cancel") { message.status = "cancelled"; message.disposition = "cancelled"; }
+    if (disposition?.kind === "cancel") {
+      const remainingRecipients = (message.effectiveParticipantIds ?? message.addressedParticipantIds).filter(id => id !== target.id);
+      if (remainingRecipients.length) message.effectiveParticipantIds = remainingRecipients;
+      message.disposition = "cancelled";
+      if (!remainingRecipients.length) message.status = "cancelled";
+    }
     else if (disposition?.kind === "redirect") {
       message.effectiveParticipantIds = [...new Set((message.effectiveParticipantIds ?? message.addressedParticipantIds).map(id => id === target.id ? disposition.participantId : id))];
       message.disposition = "redirected";
@@ -157,7 +165,8 @@ export function requestConversationControl(value: Conversation, kind: "pause" | 
 }
 
 export function memberRemovalImpact(value: Conversation, participantId: string) {
-  const pendingMessageIds = (value.transport?.messages ?? []).filter(m => m.status === "queued" && (m.effectiveParticipantIds ?? m.addressedParticipantIds).includes(participantId)).map(m => m.id);
+  const pendingMessageIds = (value.transport?.messages ?? []).filter(message => (message.effectiveParticipantIds ?? message.addressedParticipantIds).includes(participantId)
+    && !message.deliveries?.some(delivery => delivery.participantId === participantId && ["succeeded", "failed", "cancelled", "unknown"].includes(delivery.state))).map(message => message.id);
   const workItemIds = (value.work ?? []).filter(work => !terminal(work.goal.state) && (work.authority.ownerParticipantId === participantId || work.authority.coordinatorParticipantId === participantId
     || work.tasks.some(t => !["done", "failed", "cancelled"].includes(t.state) && (t.ownerId === participantId || t.reviewerId === participantId)))).map(work => work.goal.id);
   let activeOrUnknown = false; try { assertParticipantIdle(value, participantId); } catch { activeOrUnknown = true; }
