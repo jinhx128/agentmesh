@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ConversationTransportSchema } from "./conversation-transport.js";
+import { ConversationAttachmentSchema } from "./conversation-attachments.js";
 
 const Id = z.string().min(1).max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/);
 const Text = z.string().min(1);
@@ -56,6 +57,7 @@ export const ConversationSchema = z.strictObject({
   providerSessionBindings: z.array(ProviderSessionBindingSchema),
   executionRootId: Id.nullable(), executionEpoch: z.number().int().positive(), revision: Revision,
   transport: ConversationTransportSchema.optional(),
+  attachments: z.array(ConversationAttachmentSchema).optional(),
 }).superRefine((conversation, ctx) => {
   const enabled = conversation.participants.filter(p => p.enabled);
   if (enabled.length > 32) ctx.addIssue({ code: "custom", path: ["participants"], message: "conversation allows at most 32 enabled participants" });

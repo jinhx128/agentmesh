@@ -5,6 +5,7 @@ export * from "./conversations.js";
 export * from "./work-items.js";
 export * from "./conversation-transport.js";
 export * from "./delivery-failures.js";
+export * from "./conversation-attachments.js";
 
 export const CURRENT_SCHEMA_VERSION = 1 as const;
 export const SUPPORTED_SCHEMA_VERSIONS = [CURRENT_SCHEMA_VERSION] as const;
