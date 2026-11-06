@@ -125,6 +125,19 @@ export async function runRuntimeService(options: RunRuntimeServiceOptions = {}):
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     const route = url.pathname, method = request.method ?? "GET";
     if (route === `${PREFIX}/status` && method === "GET") { reply(response, 200, status()); return; }
+    if (route === `${PREFIX}/impact` && method === "GET") {
+      try {
+        const work = await options.inspectImpact?.() ?? { workspaces: [], activeCalls: 0, unknownCalls: 0 };
+        const count = (value: number) => Number.isSafeInteger(value) && value >= 0;
+        if (!count(work.activeCalls) || !count(work.unknownCalls) || work.workspaces.length > 1024
+            || work.workspaces.some(w => typeof w.path !== "string" || !count(w.activeCalls) || !count(w.unknownCalls))) throw new Error("Invalid work impact.");
+        reply(response, 200, { ...identity, clients: status().clients, stopping,
+          activeCalls: work.activeCalls, unknownCalls: work.unknownCalls,
+          workspaces: work.workspaces.map(w => ({ path: w.path, activeCalls: w.activeCalls, unknownCalls: w.unknownCalls })),
+        });
+      } catch { reply(response, 503, { error: "Runtime impact cannot be verified." }); }
+      return;
+    }
     if (route === `${PREFIX}/stop` && method === "POST") {
       if (scope !== "control") { reply(response, 403, { error: "Control capability required." }); return; }
       try {

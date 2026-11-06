@@ -27,6 +27,15 @@ export interface RuntimeServiceStatus extends Partial<RuntimeServiceIdentity> {
   reason?: string;
 }
 export interface RuntimeServiceLocation { directory?: string; timeoutMs?: number }
+export interface RuntimeWorkImpact {
+  workspaces: Array<{ path: string; activeCalls: number; unknownCalls: number }>;
+  activeCalls: number;
+  unknownCalls: number;
+}
+export interface RuntimeServiceImpact extends RuntimeServiceIdentity, RuntimeWorkImpact {
+  clients: number;
+  stopping: boolean;
+}
 export type RuntimeCliWorkerCommand = "call" | "run" | "flow.run" | "flow.dispatch" | "flow.retry" | "flow.resume" | "flow.attach" | "flow.prompt" | "calls.mark" | "calls.select";
 export interface RuntimeCliWorkerResult { stdout: string; stderr: string; exitCode: number | null; truncated: boolean }
 export interface EnsureRuntimeServiceOptions extends RuntimeServiceLocation {
@@ -48,6 +57,7 @@ export interface RunRuntimeServiceOptions {
   canIdle?: () => boolean | Promise<boolean>;
   /** Freeze dispatch and stop/reconcile work before releasing this owner. */
   onStop?: () => void | Promise<void>;
+  inspectImpact?: () => RuntimeWorkImpact | Promise<RuntimeWorkImpact>;
 }
 export interface RuntimeOwnerRecord extends RuntimeServiceIdentity {
   owner: ReturnType<typeof roomProcessOwner>;

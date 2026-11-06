@@ -1,8 +1,12 @@
 import { randomBytes } from "node:crypto";
 import type { Server } from "node:http";
 
-import { startStudioServer } from "@agentmesh/app-server/src/server.js";
-import type { StudioIntegrationOptions } from "@agentmesh/app-server/src/integrations.js";
+import {
+  startDesktopRuntimeProxy,
+  type DesktopRuntimeIdentity,
+  type DesktopRuntimeImpact,
+  type DesktopRuntimeStopResult,
+} from "@agentmesh/app-server/src/desktop-runtime.js";
 import { defaultBundledStudioAssetDir } from "./options.js";
 
 export interface StartStudioDesktopHostOptions {
@@ -11,8 +15,7 @@ export interface StartStudioDesktopHostOptions {
   workspace: string;
   assetDir?: string;
   token?: string;
-  integrations?: StudioIntegrationOptions;
-  workspaceRegistryPath?: string;
+  runtimeDirectory?: string;
 }
 
 export interface StartedStudioDesktopHost {
@@ -23,6 +26,10 @@ export interface StartedStudioDesktopHost {
   workspace: string;
   assetDir: string;
   stop: () => Promise<void>;
+  setVisible(visible: boolean): Promise<void>;
+  inspectImpact(): Promise<DesktopRuntimeImpact>;
+  stopRuntime(expected: DesktopRuntimeIdentity): Promise<DesktopRuntimeStopResult>;
+  readonly runtimeInstanceId: string;
 }
 
 export interface StudioDesktopLaunchEvent {
@@ -39,17 +46,15 @@ export async function startStudioDesktopHost(
   const host = options.host ?? "127.0.0.1";
   const token = options.token ?? generateLaunchToken();
   const assetDir = options.assetDir ?? defaultBundledStudioAssetDir();
-  let started: Awaited<ReturnType<typeof startStudioServer>>;
+  let started: Awaited<ReturnType<typeof startDesktopRuntimeProxy>>;
   try {
-    started = await startStudioServer({
+    started = await startDesktopRuntimeProxy({
       host,
       port: options.port,
-      cwd: options.workspace,
+      workspace: options.workspace,
       authToken: token,
       assetDir,
-      entrypoint: "desktop",
-      integrations: options.integrations,
-      workspaceRegistryPath: options.workspaceRegistryPath,
+      runtimeDirectory: options.runtimeDirectory,
     });
   } catch (error) {
     throw new Error(
@@ -67,20 +72,11 @@ export async function startStudioDesktopHost(
     token,
     workspace: options.workspace,
     assetDir,
-    stop: () =>
-      new Promise<void>((resolve, reject) => {
-        if (!started.server.listening) {
-          resolve();
-          return;
-        }
-        started.server.close((error) => {
-          if (error) {
-            reject(error);
-            return;
-          }
-          resolve();
-        });
-      }),
+    stop: () => started.close(),
+    setVisible: visible => started.setVisible(visible),
+    inspectImpact: () => started.inspectImpact(),
+    stopRuntime: expected => started.stopRuntime(expected),
+    get runtimeInstanceId() { return started.identity().instanceId; },
   };
 }
 

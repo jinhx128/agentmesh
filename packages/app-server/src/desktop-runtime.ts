@@ -1,0 +1,230 @@
+import { timingSafeEqual } from "node:crypto";
+import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
+import http, { type IncomingMessage, type ServerResponse } from "node:http";
+import path from "node:path";
+import {
+  attachDesktopRuntime,
+  type DesktopRuntimeIdentity,
+  type DesktopRuntimeImpact,
+  type DesktopRuntimeStopResult,
+} from "./runtime-host.js";
+
+export type { DesktopRuntimeIdentity, DesktopRuntimeImpact, DesktopRuntimeStopResult } from "./runtime-host.js";
+export interface DesktopRuntimeProxyOptions {
+  workspace: string;
+  assetDir: string;
+  authToken: string;
+  host?: "127.0.0.1";
+  port?: number;
+  runtimeDirectory?: string;
+}
+const MAX_BODY = 1024 * 1024;
+const MAX_ASSET = 16 * 1024 * 1024;
+const APPLICATION_ROUTE = /^\/api\/(?:v1\/(?:workspaces|conversations|calls|runs|agents|settings|workflows|presets|reviewer-sessions|update)(?:\/|$)|(?:runs|calls|catalog|compatibility|mutations)(?:\/|$)|desktop\/integrations(?:\/|$))/;
+function json(response: ServerResponse, status: number, value: unknown): void {
+  response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+  response.end(JSON.stringify(value));
+}
+function equal(value: string | undefined, token: string): boolean {
+  if (value === undefined) return false;
+  const supplied = Buffer.from(value), expected = Buffer.from(token);
+  return supplied.length === expected.length && timingSafeEqual(supplied, expected);
+}
+function cookieToken(request: IncomingMessage): string | undefined {
+  const value = request.headers.cookie?.split(";").map(part => part.trim()).find(part => part.startsWith("agentmesh_studio_token="));
+  try { return value ? decodeURIComponent(value.slice("agentmesh_studio_token=".length)) : undefined; }
+  catch { return undefined; }
+}
+function safePath(requestUrl: string): { pathname: string; url: URL } {
+  if (!requestUrl.startsWith("/") || requestUrl.startsWith("//") || requestUrl.includes("\\")) throw new Error("Invalid request path.");
+  const raw = requestUrl.split(/[?#]/, 1)[0], decoded = decodeURIComponent(raw);
+  if (decoded.includes("\0") || decoded.includes("\\") || decoded.split("/").some(part => part === "." || part === "..")) throw new Error("Invalid request path.");
+  const url = new URL(requestUrl, "http://127.0.0.1");
+  return { pathname: decoded, url };
+}
+async function body(request: IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let length = 0;
+  for await (const chunk of request) {
+    length += Buffer.byteLength(chunk);
+    if (length > MAX_BODY) throw new Error("Desktop request body exceeds the size limit.");
+    chunks.push(Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks);
+}
+function contentType(file: string): string {
+  const extensions: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".woff": "font/woff", ".woff2": "font/woff2" };
+  return extensions[path.extname(file)] ?? "application/octet-stream";
+}
+function asset(root: string, pathname: string): { bytes: Buffer; type: string } | undefined {
+  const candidate = path.resolve(root, `.${pathname === "/" ? "/index.html" : pathname}`);
+  if (!candidate.startsWith(`${root}${path.sep}`)) return undefined;
+  let fd: number | undefined;
+  try {
+    const actual = realpathSync(candidate);
+    if (!actual.startsWith(`${root}${path.sep}`)) return undefined;
+    fd = openSync(actual, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > MAX_ASSET) return undefined;
+    const buffer = Buffer.alloc(stat.size + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const count = readSync(fd, buffer, length, buffer.length - length, null);
+      if (!count) break;
+      length += count;
+    }
+    if (length > stat.size) return undefined;
+    return { bytes: buffer.subarray(0, length), type: contentType(actual) };
+  } catch { return undefined; }
+  finally { if (fd !== undefined) closeSync(fd); }
+}
+
+/** The UI host serves assets and authenticated HTTP transport only. */
+export async function startDesktopRuntimeProxy(options: DesktopRuntimeProxyOptions) {
+  if (!options.authToken || Buffer.byteLength(options.authToken) > 4096) throw new Error("A bounded Desktop launch token is required.");
+  if (options.host !== undefined && options.host !== "127.0.0.1") throw new Error("Desktop UI proxy requires literal loopback.");
+  const workspace = realpathSync(options.workspace), assetRoot = realpathSync(options.assetDir);
+  const runtime = await attachDesktopRuntime({ directory: options.runtimeDirectory });
+  const active = new Map<http.ClientRequest, ServerResponse>();
+  let url = "", visible = true, closed = false;
+  let closing: Promise<void> | undefined;
+  const endConnections = () => {
+    for (const [upstream, downstream] of active) { upstream.destroy(); downstream.end(); }
+    active.clear();
+  };
+  const forward = async (request: IncomingMessage, response: ServerResponse, target: URL) => {
+    if (!visible) { json(response, 503, { error: "Desktop window is detached from the runtime." }); return; }
+    const data = await body(request);
+    if (!visible || closed) { json(response, 503, { error: "Desktop window is detached from the runtime." }); return; }
+    const connection = runtime.connection();
+    target.searchParams.delete("token");
+    const headers: Record<string, string> = { ...connection.headers };
+    for (const name of ["accept", "content-type", "last-event-id"] as const) {
+      const value = request.headers[name]; if (typeof value === "string") headers[name] = value;
+    }
+    headers["content-length"] = String(data.length);
+    const upstream = http.request(`${connection.url}${target.pathname}${target.search}`, { method: request.method, headers });
+    active.set(upstream, response);
+    const headerDeadline = setTimeout(() => upstream.destroy(new Error("Runtime response headers timed out.")), 10_000);
+    upstream.once("response", incoming => {
+      clearTimeout(headerDeadline);
+      incoming.once("error", () => { if (!response.writableEnded) response.end(); });
+      if (response.destroyed || response.writableEnded) { incoming.destroy(); return; }
+      if (incoming.headers["x-agentmesh-instance-id"] !== connection.instanceId
+          || incoming.headers["x-agentmesh-epoch"] !== String(connection.epoch)
+          || incoming.headers["x-agentmesh-protocol-version"] !== connection.headers["x-agentmesh-protocol-version"]
+          || incoming.headers["x-agentmesh-data-version"] !== connection.headers["x-agentmesh-data-version"]) {
+        incoming.destroy(); json(response, 502, { error: "Runtime identity handshake failed; reconnect the window." }); return;
+      }
+      if (incoming.statusCode === 404) {
+        incoming.resume(); json(response, 503, { error: "This runtime application route is not available in the current service version." }); return;
+      }
+      if ((incoming.statusCode ?? 500) >= 300 && incoming.statusCode! < 400) {
+        incoming.resume(); json(response, 502, { error: "Runtime redirects are not allowed." }); return;
+      }
+      const forwarded: Record<string, string> = { "cache-control": "no-store" };
+      for (const name of ["content-type", "content-disposition"] as const) {
+        const value = incoming.headers[name]; if (typeof value === "string") forwarded[name] = value;
+      }
+      response.writeHead(incoming.statusCode ?? 502, forwarded);
+      incoming.pipe(response);
+    });
+    upstream.once("error", () => {
+      clearTimeout(headerDeadline);
+      if (response.destroyed || response.writableEnded) return;
+      if (!response.headersSent) json(response, 503, { error: "Runtime connection unavailable; reconnect before retrying an execution." });
+      else if (!response.writableEnded) response.end();
+    });
+    response.once("close", () => { clearTimeout(headerDeadline); active.delete(upstream); upstream.destroy(); });
+    upstream.end(data);
+  };
+  const handle = async (request: IncomingMessage, response: ServerResponse) => {
+    let target: ReturnType<typeof safePath>;
+    try { target = safePath(request.url ?? "/"); }
+    catch { json(response, 400, { error: "Invalid request path." }); return; }
+    const expected = new URL(url);
+    if (request.headers.host !== expected.host || request.headers.origin !== undefined && request.headers.origin !== expected.origin
+        || request.headers["sec-fetch-site"] === "cross-site") { json(response, 403, { error: "Forbidden Desktop host or origin." }); return; }
+    const bearer = request.headers.authorization?.startsWith("Bearer ") ? request.headers.authorization.slice(7) : undefined;
+    const bearerValid = equal(bearer, options.authToken);
+    const authorized = bearerValid || equal(cookieToken(request), options.authToken)
+      || target.pathname === "/" && equal(target.url.searchParams.get("token") ?? undefined, options.authToken);
+    if (!authorized) { json(response, 401, { error: "Desktop launch authentication required." }); return; }
+    const method = request.method ?? "GET";
+    if (!["GET", "HEAD", "OPTIONS"].includes(method) && request.headers.origin !== expected.origin && !bearerValid) {
+      json(response, 403, { error: "Same-origin confirmation required for Desktop writes." }); return;
+    }
+    if (method === "OPTIONS") { response.writeHead(204); response.end(); return; }
+    const pathname = target.pathname;
+    if (pathname === "/api/v1/service" || pathname.startsWith("/api/v1/service/")) {
+      json(response, 403, { error: "Raw runtime management is not exposed to the Desktop UI." }); return;
+    }
+    if (pathname === "/api/health" && method === "GET") { json(response, 200, { ok: true }); return; }
+    if (pathname === "/api/bootstrap" && method === "GET") {
+      json(response, 200, { schema_version: 1, authenticated: true, workspace, api_base_url: "" }); return;
+    }
+    if (pathname === "/api/desktop/runtime" && method === "GET") { json(response, 200, await runtime.inspectImpact()); return; }
+    if (pathname === "/api/desktop/runtime/stop" && method === "POST") {
+      let expectedIdentity: DesktopRuntimeIdentity;
+      try {
+        const parsed = JSON.parse((await body(request)).toString("utf8"));
+        if (!parsed || Object.keys(parsed).sort().join(",") !== "epoch,instanceId" || typeof parsed.instanceId !== "string"
+            || !Number.isSafeInteger(parsed.epoch) || parsed.epoch < 1) throw new Error();
+        expectedIdentity = parsed;
+      } catch { json(response, 400, { error: "Expected runtime instanceId and epoch." }); return; }
+      try { json(response, 200, await runtime.stopRuntime(expectedIdentity)); }
+      catch (error) {
+        const stale = error instanceof Error && /inspect|identity|instance/.test(error.message);
+        json(response, stale ? 409 : 503, { error: stale ? "Runtime identity changed; inspect before stopping." : "Runtime drain remains unconfirmed; its owner was retained." });
+      }
+      return;
+    }
+    if (APPLICATION_ROUTE.test(pathname)) { await forward(request, response, target.url); return; }
+    if (pathname.startsWith("/api/")) { json(response, 404, { error: "Unknown Desktop application route." }); return; }
+    if (method !== "GET" && method !== "HEAD") { json(response, 405, { error: "Method not allowed." }); return; }
+    const file = asset(assetRoot, pathname);
+    if (!file) { json(response, 404, { error: "Built Desktop asset not found." }); return; }
+    response.writeHead(200, { "content-type": file.type, "cache-control": "no-store", "referrer-policy": "no-referrer",
+      ...(pathname === "/" ? { "set-cookie": `agentmesh_studio_token=${encodeURIComponent(options.authToken)}; Path=/; HttpOnly; SameSite=Strict` } : {}) });
+    response.end(method === "HEAD" ? undefined : file.bytes);
+  };
+  const server = http.createServer((request, response) => {
+    void handle(request, response).catch(() => {
+      if (!response.headersSent) json(response, 503, { error: "Desktop runtime operation unavailable; inspect the service before retrying." });
+      else response.end();
+    });
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(options.port ?? 0, "127.0.0.1", () => { server.off("error", reject); resolve(); });
+    });
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Desktop proxy did not bind loopback.");
+    url = `http://127.0.0.1:${address.port}`;
+  } catch (error) { await runtime.detach(); throw error; }
+  return {
+    server, url, identity: runtime.identity,
+    inspectImpact: (): Promise<DesktopRuntimeImpact> => runtime.inspectImpact(),
+    stopRuntime: (identity: DesktopRuntimeIdentity): Promise<DesktopRuntimeStopResult> => runtime.stopRuntime(identity),
+    async setVisible(next: boolean): Promise<void> {
+      if (closed) return;
+      visible = next;
+      if (!next) endConnections();
+      await runtime.setVisible(next);
+    },
+    close(): Promise<void> {
+      if (closing) return closing;
+      closed = true; visible = false; endConnections();
+      closing = (async () => {
+        await runtime.detach();
+        if (!server.listening) return;
+        await new Promise<void>((resolve, reject) => {
+          server.close(error => error ? reject(error) : resolve());
+          server.closeIdleConnections(); server.closeAllConnections();
+        });
+      })();
+      return closing;
+    },
+  };
+}

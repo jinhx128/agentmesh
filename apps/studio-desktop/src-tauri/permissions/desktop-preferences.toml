@@ -2,3 +2,8 @@
 identifier = "allow-desktop-preferences"
 description = "Allows the AgentMesh desktop shell to read and update its native preferences."
 commands.allow = ["get_desktop_preferences", "set_desktop_preferences"]
+
+[[permission]]
+identifier = "allow-desktop-lifecycle"
+description = "Allows the trusted Desktop UI to confirm or cancel an explicit quit choice."
+commands.allow = ["desktop_quit_cancel", "desktop_quit_confirm", "desktop_quit_presented"]

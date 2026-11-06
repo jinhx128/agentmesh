@@ -8,6 +8,7 @@ const service = await runRuntimeService({
   handler: worker?.handle,
   onStop: worker?.stop,
   canIdle: () => (worker?.activeCount() ?? 0) === 0,
+  inspectImpact: worker?.inspectImpact,
 });
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.on(signal, () => { void service.close().catch(() => { process.exitCode = 1; }); });

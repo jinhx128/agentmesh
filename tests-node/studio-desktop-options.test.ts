@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { createServer, request as httpRequest } from "node:http";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { once } from "node:events";
 
-import { parseStudioDesktopArgs } from "../apps/studio-desktop/src/options.js";
+import { defaultBundledStudioAssetDir, parseStudioDesktopArgs } from "../apps/studio-desktop/src/options.js";
 import {
   redactStudioUrlForLog,
   restartStudioDesktopHost,
@@ -18,7 +18,36 @@ import {
   readStudioIntegrations,
   type StudioIntegrationOptions,
 } from "../packages/app-server/src/integrations.js";
+import { startStudioServer, type StudioServerOptions } from "../packages/app-server/src/server.js";
+import { runRuntimeService } from "../packages/runtime/src/service/index.js";
+import type { StartStudioDesktopHostOptions } from "../apps/studio-desktop/src/host.js";
 import { currentPacketStatus } from "./helpers/current-packet-status.js";
+
+/** The old backend contract remains tested as an explicit standalone server.
+ * Desktop UI proxy tests live in desktop-runtime-lifecycle.test.ts. */
+async function startStandaloneStudioFixture(options: StartStudioDesktopHostOptions & Pick<StudioServerOptions, "integrations" | "workspaceRegistryPath">) {
+  const token = options.token ?? "standalone-studio-test-token";
+  const assetDir = options.assetDir ?? defaultBundledStudioAssetDir();
+  const started = await startStudioServer({
+    cwd: options.workspace, port: options.port, host: "127.0.0.1", authToken: token,
+    assetDir, entrypoint: "desktop", integrations: options.integrations,
+    workspaceRegistryPath: options.workspaceRegistryPath,
+  });
+  return { server: started.server, serverUrl: started.url, token,
+    webviewUrl: `${started.url}/`, workspace: options.workspace, assetDir,
+    stop: () => new Promise<void>((resolve, reject) => {
+      if (!started.server.listening) { resolve(); return; }
+      started.server.close(error => error ? reject(error) : resolve());
+    }),
+  };
+}
+async function runtimeForDesktopTest(): Promise<string> {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "desktop-options-runtime-")));
+  const directory = path.join(root, "runtime");
+  const service = await runRuntimeService({ directory });
+  test.after(async () => { await service.close(); rmSync(root, { recursive: true, force: true }); });
+  return directory;
+}
 
 function makeWorkspace(): string {
   return mkdtempSync(path.join(tmpdir(), "agentmesh-studio-desktop-"));
@@ -341,14 +370,14 @@ test("parseStudioDesktopArgs rejects invalid workspace and port", () => {
   );
 });
 
-test("startStudioDesktopHost starts cookie-authenticated App Server and reads runs", async () => {
+test("standalone App Server starts cookie-authenticated and reads runs", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeRun(workspace, "desktop-run");
   const restoreHome = isolateHome(path.join(workspace, "home"));
   test.after(restoreHome);
 
-  const started = await startStudioDesktopHost({
+  const started = await startStandaloneStudioFixture({
     workspace,
     port: 0,
     token: "test-token",
@@ -459,14 +488,14 @@ test("startStudioDesktopHost starts cookie-authenticated App Server and reads ru
   await started.stop();
 });
 
-test("desktop App Server rejects unsafe host origin and CORS probes", async () => {
+test("standalone App Server rejects unsafe host origin and CORS probes", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeRun(workspace, "origin-run");
   const restoreHome = isolateHome(path.join(workspace, "home"));
   test.after(restoreHome);
 
-  const started = await startStudioDesktopHost({
+  const started = await startStandaloneStudioFixture({
     workspace,
     port: 0,
     token: "origin-token",
@@ -525,6 +554,7 @@ test("desktop launch JSON exposes a cookie-authenticated URL for the Tauri shell
   writeRun(workspace, "launch-json-run");
 
   const started = await startStudioDesktopHost({
+    runtimeDirectory: await runtimeForDesktopTest(),
     workspace,
     port: 0,
     token: "launch-json-token",
@@ -562,12 +592,12 @@ test("desktop launch JSON exposes a cookie-authenticated URL for the Tauri shell
   await started.stop();
 });
 
-test("startStudioDesktopHost uses runtime APIs for mutations without a bundled CLI", async () => {
+test("standalone App Server uses runtime APIs for mutations without a bundled CLI", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeRun(workspace, "mutation-run");
 
-  const started = await startStudioDesktopHost({
+  const started = await startStandaloneStudioFixture({
     workspace,
     port: 0,
     token: "mutation-token",
@@ -608,7 +638,7 @@ test("startStudioDesktopHost uses runtime APIs for mutations without a bundled C
   await started.stop();
 });
 
-test("desktop integrations expose no-global CLI status without blocking Studio", async () => {
+test("standalone desktop integrations expose no-global CLI status", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeRun(workspace, "no-global-cli-run");
@@ -625,7 +655,7 @@ test("desktop integrations expose no-global CLI status without blocking Studio",
   process.env.PATH = "";
   process.env.HOME = fakeHome;
   process.env.SHELL = path.join(workspace, "missing-shell");
-  const started = await startStudioDesktopHost({
+  const started = await startStandaloneStudioFixture({
     workspace,
     port: 0,
     token: "integration-token",
@@ -875,7 +905,7 @@ test("desktop keeps installed CLI status when npm registry is unavailable", asyn
   }
 });
 
-test("desktop skill install writes only selected targets and reports each result", async () => {
+test("standalone desktop integration installs skills only to selected targets", async () => {
   const workspace = makeWorkspace();
   const home = path.join(workspace, "home");
   const restoreHome = isolateHome(home);
@@ -887,7 +917,7 @@ test("desktop skill install writes only selected targets and reports each result
   mkdirSync(workspaceSkillDir, { recursive: true });
   writeFileSync(path.join(workspaceSkillDir, "SKILL.md"), "# Wrong Workspace Skill\n");
 
-  const started = await startStudioDesktopHost({
+  const started = await startStandaloneStudioFixture({
     workspace,
     port: 0,
     token: "skill-token",
@@ -946,9 +976,11 @@ test("startStudioDesktopHost reports actionable port allocation errors", async (
   test.after(() => blocker.close());
   const address = blocker.address();
   assert.ok(address && typeof address === "object");
+  const runtimeDirectory = await runtimeForDesktopTest();
 
   await assert.rejects(
     () => startStudioDesktopHost({
+      runtimeDirectory,
       workspace,
       port: address.port,
       token: "blocked-token",
@@ -962,12 +994,15 @@ test("restartStudioDesktopHost replaces the launch token after sidecar exit", as
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeRun(workspace, "restart-run");
 
+  const runtimeDirectory = await runtimeForDesktopTest();
   const first = await startStudioDesktopHost({
+    runtimeDirectory,
     workspace,
     port: 0,
     token: "first-token",
   });
   const restarted = await restartStudioDesktopHost(first, {
+    runtimeDirectory,
     workspace,
     port: 0,
     token: "second-token",
@@ -977,6 +1012,7 @@ test("restartStudioDesktopHost replaces the launch token after sidecar exit", as
   });
 
   assert.equal(first.server.listening, false);
+  assert.equal(restarted.runtimeInstanceId, first.runtimeInstanceId);
   assert.equal(restarted.token, "second-token");
   assert.equal(restarted.webviewUrl, `${restarted.serverUrl}/`);
 

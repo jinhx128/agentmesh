@@ -3,7 +3,7 @@ import { lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { startInvocationProcess, type InvocationProcessResult } from "../invocations/process.js";
 import { assertNoLegacyWriters, inspectLegacyWriters } from "../invocations/legacy-writers.js";
-import type { RuntimeCliWorkerCommand, RuntimeCliWorkerResult } from "./types.js";
+import type { RuntimeCliWorkerCommand, RuntimeCliWorkerResult, RuntimeWorkImpact } from "./types.js";
 
 const ROUTE = "/api/v1/service/cli/dispatch";
 const MAX_REQUEST_BYTES = 1024 * 1024;
@@ -34,6 +34,7 @@ export interface RuntimeCliWorkerHandler {
   handle(request: import("node:http").IncomingMessage, response: import("node:http").ServerResponse): Promise<boolean>;
   stop(): Promise<void>;
   activeCount(): number;
+  inspectImpact(): RuntimeWorkImpact;
 }
 interface WorkerRequest { command: RuntimeCliWorkerCommand; args: string[]; cwd: string; configPath?: string }
 interface RunningWorker {
@@ -140,6 +141,16 @@ export function createRuntimeCliWorkerHandler(options: RuntimeCliWorkerOptions):
   let stopping = false;
   return {
     activeCount: () => workers.size,
+    inspectImpact() {
+      const roots = new Map<string, RuntimeWorkImpact["workspaces"][number]>();
+      for (const worker of workers.values()) {
+        let root = roots.get(worker.workspace);
+        if (!root) { root = { path: worker.workspace, activeCalls: 0, unknownCalls: 0 }; roots.set(worker.workspace, root); }
+        if (worker.outcome) root.unknownCalls++; else root.activeCalls++;
+      }
+      const workspaces = [...roots.values()];
+      return { workspaces, activeCalls: workspaces.reduce((n, w) => n + w.activeCalls, 0), unknownCalls: workspaces.reduce((n, w) => n + w.unknownCalls, 0) };
+    },
     async handle(request, response) {
       if (request.url?.split("?", 1)[0] !== ROUTE) return false;
       if (request.method !== "POST") { json(response, 405, { error: "Method not allowed." }); return true; }

@@ -9,6 +9,7 @@
   "permissions": [
     "core:default",
     "allow-desktop-preferences",
+    "allow-desktop-lifecycle",
     "updater:default",
     "process:allow-restart"
   ]

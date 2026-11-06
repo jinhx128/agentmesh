@@ -174,6 +174,22 @@ export async function stopRuntimeService(options: RuntimeServiceLocation = {}): 
   }
   throw new Error("Runtime stop drain did not release its owner record.");
 }
+/** Stop only the instance whose impact the caller inspected. Never retarget a new owner. */
+export async function stopRuntimeServiceInstance(endpoint: RuntimeServiceEndpoint, options: RuntimeServiceLocation = {}): Promise<{ stopped: true; instanceId: string; epoch: number }> {
+  const current = discovery(options);
+  if (!current || current.instanceId !== endpoint.instanceId || current.epoch !== endpoint.epoch) throw new Error("Runtime instance changed; refresh its work impact before stopping.");
+  const result = await requestRuntimeService<{ stopped: boolean; instanceId: string; epoch: number }>(endpoint, {
+    path: "/api/v1/service/stop", method: "POST", timeoutMs: options.timeoutMs ?? 15_000,
+  });
+  if (!result.stopped || result.instanceId !== endpoint.instanceId || result.epoch !== endpoint.epoch) throw new Error("Runtime stop identity mismatch.");
+  const deadline = performance.now() + duration(options.timeoutMs);
+  while (performance.now() < deadline) {
+    const owner = discovery(options);
+    if (!owner || owner.instanceId !== endpoint.instanceId || owner.epoch !== endpoint.epoch) return { stopped: true, instanceId: endpoint.instanceId, epoch: endpoint.epoch };
+    await delay(10);
+  }
+  throw new Error("Runtime drain did not release the inspected owner.");
+}
 export async function registerRuntimeServiceClient(endpoint: RuntimeServiceEndpoint, options: { ttlMs?: number } = {}): Promise<{
   clientId: string; heartbeat(): Promise<void>; close(): Promise<void>;
 }> {

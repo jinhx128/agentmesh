@@ -21,6 +21,7 @@ import {
   validateStudioDesktopDistribution,
   type DistributionSmokeSummary,
 } from "../apps/studio-desktop/src/distribution-smoke.js";
+import { statusRuntimeService, stopRuntimeService } from "../packages/runtime/src/service/index.js";
 import { currentPacketStatus } from "./helpers/current-packet-status.js";
 
 const root = process.cwd();
@@ -248,7 +249,18 @@ test("sidecar bundle launches with app-bundled Node and no PATH dependency", asy
   assert.deepEqual(sourceTypeScriptFiles(bundle.nodeModulesPath), []);
 
   const workspace = mkdtempSync(path.join(tmpdir(), "agentmesh-sidecar-bundle-"));
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const runtimeDirectory = path.join(realpathSync(workspace), "runtime");
+  let sidecar: ReturnType<typeof spawn> | undefined;
+  test.after(async () => {
+    if (sidecar && sidecar.exitCode === null && sidecar.signalCode === null) {
+      sidecar.stdin?.end();
+      const exited = new Promise<void>(resolve => sidecar!.once("exit", () => resolve()));
+      sidecar.kill("SIGTERM");
+      await exited;
+    }
+    await stopRuntimeService({ directory: runtimeDirectory }).catch(() => {});
+    rmSync(workspace, { recursive: true, force: true });
+  });
   const runDir = path.join(workspace, ".agentmesh", "runs", "sidecar-bundle-run");
   mkdirSync(runDir, { recursive: true });
   writeFileSync(
@@ -272,12 +284,12 @@ test("sidecar bundle launches with app-bundled Node and no PATH dependency", asy
     workspace,
   ], {
     PATH: path.join(workspace, "empty-path"),
+    AGENTMESH_RUNTIME_DIRECTORY: runtimeDirectory,
   });
-  test.after(() => {
-    if (launch.child.exitCode === null) {
-      launch.child.kill("SIGTERM");
-    }
-  });
+  sidecar = launch.child;
+  const service = await statusRuntimeService({ directory: runtimeDirectory });
+  assert.equal(service.state, "running");
+  assert.equal(service.clients, 1);
 
   assert.match(launch.ready.webview_url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
   assert.doesNotMatch(JSON.stringify(launch.ready), /sidecar-launch-token/);
@@ -316,6 +328,7 @@ test("sidecar bundle launches with app-bundled Node and no PATH dependency", asy
     headers: {
       "content-type": "application/json",
       cookie: `agentmesh_studio_token=${launch.token}`,
+      origin: launch.ready.server_url,
     },
     body: JSON.stringify({
       action: "attach",
@@ -324,27 +337,19 @@ test("sidecar bundle launches with app-bundled Node and no PATH dependency", asy
       text: "sidecar bundle attach",
     }),
   });
-  assert.equal(authorized.status, 200);
-  const result = await authorized.json() as {
-    command: string[];
-    stdout: string;
-  };
-  assert.deepEqual(result.command, [
-    "runtime",
-    "flow",
-    "attach",
-    "sidecar-bundle-run",
-    "--stage",
-    "plan",
-    "--text",
-    "sidecar bundle attach",
-  ]);
-  assert.match(result.stdout, /Attached:/);
+  assert.equal(authorized.status, 503);
+  const unavailable = await authorized.json() as { error: string };
+  assert.match(unavailable.error, /application route.*not available/i);
+  assert.equal(existsSync(path.join(runDir, "stages", "plan", "output.md")), false);
 
   launch.child.stdin?.end();
   const exit = await waitForChildExit(launch.child, 3000);
   assert.equal(exit.code, 0);
   assert.equal(exit.signal, null);
+  const background = await statusRuntimeService({ directory: runtimeDirectory });
+  assert.equal(background.state, "running");
+  assert.equal(background.instanceId, service.instanceId);
+  assert.equal(background.clients, 0);
 });
 
 test("sidecar launcher resolves packaged app resources layout", () => {

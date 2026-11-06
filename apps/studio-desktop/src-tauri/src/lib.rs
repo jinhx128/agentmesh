@@ -5,12 +5,134 @@ use std::{
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
+    sync::{atomic::{AtomicBool, Ordering}, Mutex},
 };
 use tauri::{
     webview::{cookie::SameSite, Cookie},
-    AppHandle, Manager, RunEvent, WebviewWindow, WindowEvent,
+    AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, WindowEvent,
 };
-use tauri_plugin_shell::{process::CommandEvent, ShellExt};
+use tauri_plugin_shell::{process::{CommandChild, CommandEvent}, ShellExt};
+
+#[derive(Default)]
+struct DesktopRuntimeControl {
+    sidecar: Mutex<Option<CommandChild>>,
+    hidden: AtomicBool,
+    quit: Mutex<DesktopQuitState>,
+}
+
+#[derive(Default)]
+struct DesktopQuitState {
+    generation: u64,
+    pending: bool,
+    presented: bool,
+    authorized: bool,
+}
+
+impl DesktopQuitState {
+    fn begin(&mut self) -> Option<u64> {
+        if self.pending { return None; }
+        self.generation += 1;
+        self.pending = true;
+        self.presented = false;
+        Some(self.generation)
+    }
+
+    fn fallback(&mut self, generation: u64) -> bool {
+        if !self.pending || self.presented || self.generation != generation { return false; }
+        self.pending = false;
+        self.authorized = true;
+        true
+    }
+}
+
+fn visibility_command(visible: bool) -> Vec<u8> {
+    format!("{}\n", serde_json::json!({"schema_version": 1, "type": "visibility", "visible": visible})).into_bytes()
+}
+
+fn set_runtime_visibility(app: &AppHandle, visible: bool) {
+    let state = app.state::<DesktopRuntimeControl>();
+    state.hidden.store(!visible, Ordering::SeqCst);
+    if let Ok(mut sidecar) = state.sidecar.lock() {
+        if let Some(child) = sidecar.as_mut() {
+            if let Err(error) = child.write(&visibility_command(visible)) {
+                eprintln!("failed to update Desktop runtime visibility: {error}");
+            }
+        }
+    };
+}
+
+fn request_desktop_quit(app: &AppHandle) {
+    let state = app.state::<DesktopRuntimeControl>();
+    let generation = match state.quit.lock().ok().and_then(|mut quit| quit.begin()) {
+        Some(generation) => generation,
+        None => return,
+    };
+    set_runtime_visibility(app, true);
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.set_focus();
+        let _ = window.emit("agentmesh:quit-requested", ());
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        // The startup/error shell has no JS listener. A crashed webview must
+        // still allow a background-only exit without stopping runtime work.
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        let should_exit = app.state::<DesktopRuntimeControl>().quit.lock()
+            .map(|mut quit| quit.fallback(generation)).unwrap_or(false);
+        if should_exit { app.exit(0); }
+    });
+}
+
+#[tauri::command]
+fn desktop_quit_cancel(state: State<'_, DesktopRuntimeControl>) {
+    if let Ok(mut quit) = state.quit.lock() { quit.pending = false; }
+}
+
+#[tauri::command]
+fn desktop_quit_presented(state: State<'_, DesktopRuntimeControl>) {
+    if let Ok(mut quit) = state.quit.lock() {
+        if quit.pending { quit.presented = true; }
+    }
+}
+
+#[tauri::command]
+fn desktop_quit_confirm(app: AppHandle, state: State<'_, DesktopRuntimeControl>) -> Result<(), String> {
+    {
+        let mut quit = state.quit.lock().map_err(|_| "Desktop quit state unavailable.")?;
+        if !quit.pending { return Err("No Desktop quit request is pending.".into()); }
+        quit.pending = false;
+        quit.authorized = true;
+    }
+    // Runtime shutdown, if chosen, is authenticated and confirmed by the UI first.
+    // Exiting only drops the UI sidecar connection; the detached runtime owns work.
+    app.exit(0);
+    Ok(())
+}
+
+fn desktop_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    let menu = tauri::menu::Menu::default(app)?;
+    #[cfg(target_os = "macos")]
+    {
+        use tauri::menu::{MenuItem, PredefinedMenuItem, Submenu};
+        // AppKit's predefined Quit invokes terminate: directly, bypassing
+        // ExitRequested. A normal menu item routes Cmd+Q through our choice.
+        let quit = MenuItem::with_id(app, "desktop-quit", "退出 AgentMesh", true, Some("CmdOrCtrl+Q"))?;
+        let app_menu = Submenu::with_items(app, app.package_info().name.clone(), true, &[
+            &PredefinedMenuItem::about(app, None, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::services(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::hide(app, None)?,
+            &PredefinedMenuItem::hide_others(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &quit,
+        ])?;
+        menu.remove_at(0)?;
+        menu.prepend(&app_menu)?;
+    }
+    Ok(menu)
+}
 
 /// Proxy variables that decide whether the launching environment already configured a proxy.
 const PROXY_URL_ENV_KEYS: &[&str] = &["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"];
@@ -61,12 +183,20 @@ pub fn run() {
     // GUI launch inherits none, so publish the macOS system proxy before any request runs.
     apply_proxy_env_to_current_process();
     tauri::Builder::default()
+        .manage(DesktopRuntimeControl::default())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .menu(desktop_menu)
+        .on_menu_event(|app, event| {
+            if event.id().as_ref() == "desktop-quit" { request_desktop_quit(app); }
+        })
         .invoke_handler(tauri::generate_handler![
             get_desktop_preferences,
             set_desktop_preferences,
+            desktop_quit_cancel,
+            desktop_quit_presented,
+            desktop_quit_confirm,
         ])
         .setup(|app| {
             start_app_server_sidecar(app)?;
@@ -77,19 +207,33 @@ pub fn run() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if cfg!(target_os = "macos") {
                     api.prevent_close();
+                    set_runtime_visibility(window.app_handle(), false);
                     let _ = window.hide();
+                } else {
+                    api.prevent_close();
+                    request_desktop_quit(window.app_handle());
                 }
             }
         })
         .build(tauri::generate_context!())
         .expect("failed to build AgentMesh desktop shell")
         .run(|app, event| match event {
-            // 没有可见窗口时不退出进程，等 Cmd+Q 或 Dock 菜单退出。
-            RunEvent::ExitRequested { api, code, .. } if code.is_none() => {
-                api.prevent_exit();
+            RunEvent::ExitRequested { api, code, .. } => {
+                // Both a native Quit and a programmatic exit need the explicit
+                // UI decision. Updater relaunch detaches and preserves work.
+                let authorized = app.state::<DesktopRuntimeControl>().quit.lock().map(|mut quit| {
+                    let authorized = quit.authorized;
+                    quit.authorized = false;
+                    authorized
+                }).unwrap_or(false);
+                if !authorized && code != Some(tauri::RESTART_EXIT_CODE) {
+                    api.prevent_exit();
+                    request_desktop_quit(app);
+                }
             }
             // 点 Dock 图标重新唤出窗口。
             RunEvent::Reopen { .. } => {
+                set_runtime_visibility(app, true);
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.show();
                     let _ = window.set_focus();
@@ -204,6 +348,13 @@ fn start_app_server_sidecar(app: &mut tauri::App) -> Result<(), Box<dyn std::err
             eprintln!("failed to send AgentMesh launch handshake: {error}");
             return;
         }
+        if let Ok(mut sidecar) = app_handle.state::<DesktopRuntimeControl>().sidecar.lock() {
+            let visible = !app_handle.state::<DesktopRuntimeControl>().hidden.load(Ordering::SeqCst);
+            if let Err(error) = child.write(&visibility_command(visible)) {
+                eprintln!("failed to send initial Desktop visibility: {error}");
+            }
+            *sidecar = Some(child);
+        }
 
         let mut stdout_buffer = String::new();
         let mut navigated = false;
@@ -222,6 +373,7 @@ fn start_app_server_sidecar(app: &mut tauri::App) -> Result<(), Box<dyn std::err
                     eprintln!("{}", String::from_utf8_lossy(&bytes).trim_end());
                 }
                 CommandEvent::Terminated(status) => {
+                    if let Ok(mut sidecar) = app_handle.state::<DesktopRuntimeControl>().sidecar.lock() { *sidecar = None; }
                     if !navigated {
                         eprintln!("AgentMesh sidecar exited before readiness: {status:?}");
                     }
@@ -493,7 +645,47 @@ mod tests {
         sidecar_launch_config_from_args,
         write_desktop_preferences,
         DesktopPreferences,
+        DesktopQuitState,
+        visibility_command,
     };
+
+    #[test]
+    fn visibility_control_contains_only_bounded_window_state() {
+        for visible in [true, false] {
+            let encoded = visibility_command(visible);
+            assert!(encoded.ends_with(b"\n"));
+            let value: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+            assert_eq!(value["schema_version"], 1);
+            assert_eq!(value["type"], "visibility");
+            assert_eq!(value["visible"], visible);
+            assert_eq!(value.as_object().unwrap().len(), 3);
+        }
+    }
+
+    #[test]
+    fn unavailable_quit_ui_falls_back_without_affecting_a_later_request() {
+        let mut quit = DesktopQuitState::default();
+        let first = quit.begin().unwrap();
+        assert_eq!(quit.begin(), None);
+        quit.pending = false;
+        let second = quit.begin().unwrap();
+        assert!(!quit.fallback(first));
+        assert!(quit.pending);
+        assert!(quit.fallback(second));
+        assert!(quit.authorized);
+        assert!(!quit.pending);
+    }
+
+    #[test]
+    fn presented_or_cancelled_quit_never_uses_the_timeout_fallback() {
+        let mut quit = DesktopQuitState::default();
+        let first = quit.begin().unwrap();
+        quit.presented = true;
+        assert!(!quit.fallback(first));
+        assert!(!quit.authorized);
+        quit.pending = false;
+        assert!(!quit.fallback(first));
+    }
     use std::{
         fs::{create_dir_all, remove_dir_all, write},
         path::PathBuf,

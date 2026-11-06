@@ -14,7 +14,19 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { startStudioDesktopHost } from "../apps/studio-desktop/src/host.js";
+import { startStudioServer } from "../packages/app-server/src/server.js";
+import { defaultBundledStudioAssetDir } from "../apps/studio-desktop/src/options.js";
+
+// Legacy mutation contracts remain standalone App Server tests. The Desktop
+// transport/shared service contract lives in desktop-runtime-lifecycle.test.ts.
+async function startStandaloneStudioFixture(options: { workspace: string; workspaceRegistryPath: string; port: number; token: string }) {
+  const started = await startStudioServer({ cwd: options.workspace, port: options.port,
+    host: "127.0.0.1", authToken: options.token, assetDir: defaultBundledStudioAssetDir(),
+    workspaceRegistryPath: options.workspaceRegistryPath, entrypoint: "desktop" });
+  return { serverUrl: started.url, stop: () => new Promise<void>((resolve, reject) => {
+    started.server.close(error => error ? reject(error) : resolve());
+  }) };
+}
 import { withRunMutationLockAsync } from "../packages/runtime/src/packet/lock.js";
 import { currentPacketStatus } from "./helpers/current-packet-status.js";
 
@@ -119,14 +131,14 @@ async function startCliStudio(workspace: string): Promise<{
   });
 }
 
-test("CLI Studio and desktop Studio keep separate sessions while using runtime APIs", async () => {
+test("CLI Studio and authenticated standalone App Server keep separate sessions", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeRun(workspace, "shared-cli-run");
   writeRun(workspace, "shared-desktop-run");
 
   const cliStudio = await startCliStudio(workspace);
-  const desktopStudio = await startStudioDesktopHost({
+  const desktopStudio = await startStandaloneStudioFixture({
     workspace,
     workspaceRegistryPath: path.join(workspace, "registry.json"),
     port: 0,
@@ -206,7 +218,7 @@ test("CLI Studio and desktop Studio keep separate sessions while using runtime A
   }
 });
 
-test("desktop App-originated mutations use runtime APIs when PATH has another agentmesh", async () => {
+test("standalone App Server mutations use runtime APIs when PATH has another agentmesh", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeRun(workspace, "app-run");
@@ -215,7 +227,7 @@ test("desktop App-originated mutations use runtime APIs when PATH has another ag
 
   const previousPath = process.env.PATH;
   process.env.PATH = `${binDir}${path.delimiter}${previousPath ?? ""}`;
-  const started = await startStudioDesktopHost({
+  const started = await startStandaloneStudioFixture({
     workspace,
     workspaceRegistryPath: path.join(workspace, "registry.json"),
     port: 0,
@@ -276,11 +288,11 @@ test("terminal and entry-agent style invocations resolve the PATH-visible agentm
   assert.equal(output.trim(), "PATH_VISIBLE_AGENTMESH studio --from-entry-agent");
 });
 
-test("app and npm CLI channels share the filesystem run lock for the same run", async () => {
+test("standalone App Server and npm CLI share the filesystem run lock for the same run", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const runDir = writeRun(workspace, "locked-run");
-  const started = await startStudioDesktopHost({
+  const started = await startStandaloneStudioFixture({
     workspace,
     workspaceRegistryPath: path.join(workspace, "registry.json"),
     port: 0,
@@ -329,14 +341,14 @@ test("app and npm CLI channels share the filesystem run lock for the same run", 
   }
 });
 
-test("desktop mutations fail fast on unsupported newer packets without overwriting data", async () => {
+test("standalone mutations fail fast on unsupported newer packets without overwriting data", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const runDir = writeRun(workspace, "newer-run", 3);
   const statusPath = path.join(runDir, "status.json");
   const beforeStatus = readFileSync(statusPath, "utf-8");
   const artifactPath = path.join(runDir, "plan.md");
-  const started = await startStudioDesktopHost({
+  const started = await startStandaloneStudioFixture({
     workspace,
     workspaceRegistryPath: path.join(workspace, "registry.json"),
     port: 0,

@@ -385,14 +385,16 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
   - 依赖：P1.Z；文件：runtime/service、app-server/server、CLI service；测试`runtime-service.test.ts`。
   - 动作/产出：ensure/status/start/stop、原子启动、instance/scope认证、懒加载、5分钟空闲退出、call/flow统一执行入口。
   - 验证：10入口启动仅1owner、端口复用/过期发现拒绝误连、scope伪造拒绝、版本偏斜拒绝另启owner、旧writer冲突阻断、旧未知permit不被忽略。D；提交：`功能(runtime)：统一按需服务与执行所有权`。
-- [ ] P2.2 桌面连接与生命周期。
+- [x] ~~P2.2 桌面连接与生命周期。~~
+  - 进度记录（2026-11-06）：桌面传输/生命周期实现完成；组合65/65、分发7/7、Rust10/10、前端/边界通过。隔离native实测活动provider跨关窗、界面重启、后台退出继续；重开同runtime owner，安全停止后provider/界面退出、owner消失。Opus 5独立审查2 Must/1 Should/3 Nit已核对，生命周期缺陷修复回归；定向复审超时不算通过，P2.Z复核最终树。原生provider binding续聊与业务队列恢复不冒充已验收；[日志](docs/reviews/workspace-client/P2.2.md)、[交接](docs/reviews/workspace-client/HANDOFF.md)。本次随中文commit保存后按用户要求停止；下一步P2.3，P2门禁保持未完成。
   - 依赖：P2.1；文件：desktop host/main、Tauri host、settings；测试`desktop-runtime-lifecycle.test.ts`。
-  - 动作/产出：关窗继续、显式退出选择、服务异常重连、重启队列冻结和恢复。
-  - 验证：实际native关窗继续、Cmd+Q选择、重开同binding、service/GUI分别崩溃、CLI启动不解冻旧队列。D；提交：`功能(desktop)：分离窗口与工作生命周期`。
+  - 动作/产出：关窗继续、显式退出选择、服务异常重连；仅重建连接/租约，不重放业务请求。
+  - 验证：实际native关窗继续、Cmd+Q选择、重开同runtime owner、service重启/GUI进程退出、停止失败仍可重连。实施校准：新会话发送/持久队列尚依赖P2.3/P3.2；原定重开同binding、重启冻结/恢复与CLI启动不解冻的业务验收保留在P2.3/P3.2并由P2.Z/P3.Z闭合，不用传输测试代替。D；提交：`功能(desktop)：分离窗口与工作生命周期`。
 - [ ] P2.3 新版API/SDK/CLI能力。
   - 依赖：P2.2；文件：SDK conversations、CLI conversations/call/flow、认证HTTP；测试`conversation-client.test.ts`。
   - 动作/产出：create/send/status/events/delete/restore标准命令、独立Call/Run与显式关联、第5.1节命令族清单和外置packet；第5.2节独立SDK公共入口/JS与类型构建、私有依赖封装、协议版本声明；invite随P3.2授权完成再开放。
   - 验证：GUI/CLI同request只执行1次、断流补齐、跨会话token拒绝、不猜最近会话、GUI未开可调用、记录查询不修改历史；保留命令族及current prompt/attach实际可用，rooms退出2/REMOVED_COMMAND、旧格式拒读，业务根无新packet正文。D；提交：`功能(client)：统一会话与独立调用协议`。
+  - P2.2接续项：接入新会话持久请求/队列时落实服务重启冻结、显式恢复与CLI启动不解冻，成员实际投递/同binding续聊在P3.2联合验证；移除代理对所有404的过渡503改写；校准安全停止时CLI的结构化取消回执。P2.Z前必须给出对应证据。
 - [ ] P2.Z 服务与入口收尾。
   - 依赖：P2.1–P2.3；产出：真实native＋CLI演练、owner/fencing/版本偏斜矩阵；组合service/lifecycle/client/call/flow。D；提交：`文档：校准多入口运行服务门禁`。
 
@@ -496,5 +498,5 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - 本版覆盖所有最新决定；旧五轮审查只保留为历史证据，见[设计审查记录](docs/reviews/workspace-client/2026-11-05-design-review.md)。
 - 本轮独立review：workflow-20261105233047（1 Must/3 Should/3 Nit）、workflow-20261105233914（前轮闭合，新增2 Should/2 Nit）、workflow-20261106001040（前轮闭合，仅2 Nit）。均真实fresh/hermetic、exit 0；末轮两处表述逐字收敛后主控自审关闭，没有再做第四轮整文复审。
 - 文档验证：12节连续、12项需求、18项验收、26个唯一slice、7个阶段及Z门禁；链接、占位符、尾空格与git diff --check通过。核对了当前CLI命令族、coordinator权限、旧许可路径与构建/测试脚本；没有运行产品测试。实施已进入P0.1；设计审查不替代产品阶段验收。
-- **唯一当前下一步：P2.2—桌面连接与生命周期。**P2.1实现和123项组合验证通过；P2阶段集中外审在P2.Z，后续阶段门禁保持未完成。
+- **唯一当前下一步：P2.3—新版API/SDK/CLI能力。**P2.2实现与定向/native验证已记录；P2阶段集中外审在P2.Z，后续阶段门禁保持未完成。用户要求当前点提交后停止，后续由新会话接续，见[交接断点](docs/reviews/workspace-client/HANDOFF.md)。
 - 设计阶段未改业务代码/用户数据。实施自2026-11-06开始，各slice收尾记录真实验证和提交；不自动删除用户旧数据。

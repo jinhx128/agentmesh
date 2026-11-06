@@ -3,109 +3,101 @@ import {
   redactStudioUrlForLog,
   serializeStudioDesktopLaunchEvent,
   startStudioDesktopHost,
+  type StartedStudioDesktopHost,
 } from "./host.js";
-
-interface StudioDesktopLaunchHandshake {
-  schema_version: 1;
-  studio_token: string;
-}
 
 const rawArgs = process.argv.slice(2);
 const launchJson = rawArgs.includes("--launch-json");
-
 try {
-  const options = parseStudioDesktopArgs(rawArgs.filter((arg) => arg !== "--launch-json"));
-  const launchToken = launchJson ? await readLaunchHandshakeToken() : undefined;
-  const started = await startStudioDesktopHost({
-    ...options,
-    ...(launchToken ? { token: launchToken } : {}),
-  });
-  if (launchJson) {
+  const options = parseStudioDesktopArgs(rawArgs.filter(arg => arg !== "--launch-json"));
+  // The parser stays attached while startup runs so commands following the
+  // handshake in the same pipe chunk cannot be lost.
+  const input = launchJson ? desktopInput() : undefined;
+  const launchToken = await input?.token;
+  const started = await startStudioDesktopHost({ ...options, ...(launchToken ? { token: launchToken } : {}) });
+  if (input) {
     console.log(serializeStudioDesktopLaunchEvent(started));
-    stopDesktopHostWhenParentInputCloses(started.stop);
+    input.attach(started);
   } else {
     console.log(`AgentMesh Desktop Studio: ${redactStudioUrlForLog(started.webviewUrl)}`);
     console.log(`Workspace: ${started.workspace}`);
     console.log(`Studio Assets: ${started.assetDir}`);
-    console.log("Press Ctrl+C to stop.");
+    console.log("Press Ctrl+C to detach the Desktop UI.");
   }
-} catch (error) {
+  for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => {
+    process.stdin.pause();
+    void started.stop().then(() => process.stdin.destroy()).catch(reportError);
+  });
+} catch (error) { reportError(error); }
+
+function reportError(error: unknown): void {
   const message = error instanceof Error ? error.message : String(error);
-  if (launchJson) {
-    console.error(JSON.stringify({
-      schema_version: 1,
-      event: "agentmesh_studio_error",
-      message,
-    }));
-  } else {
-    console.error(message);
-  }
+  console.error(launchJson ? JSON.stringify({ schema_version: 1, event: "agentmesh_studio_error", message }) : message);
   process.exitCode = 1;
 }
-
-function stopDesktopHostWhenParentInputCloses(stop: () => Promise<void>): void {
-  let stopping = false;
-  const stopHost = () => {
-    if (stopping) return;
-    stopping = true;
-    void stop().catch((error: unknown) => {
-      console.error(`failed to stop AgentMesh App Server: ${error instanceof Error ? error.message : String(error)}`);
-      process.exitCode = 1;
-    });
+function desktopInput() {
+  let buffer = "", handshakeRead = false, ended = false, failed = false;
+  let desiredVisible = true;
+  let host: StartedStudioDesktopHost | undefined;
+  let sequence = Promise.resolve();
+  let resolveToken!: (token: string) => void, rejectToken!: (error: Error) => void;
+  const token = new Promise<string>((resolve, reject) => { resolveToken = resolve; rejectToken = reject; });
+  const timeout = setTimeout(() => fail("Timed out waiting for Desktop launch handshake."), 5000);
+  const queue = (operation: () => Promise<void>) => { sequence = sequence.then(operation).catch(reportError); };
+  const detach = () => { if (host) queue(() => host!.stop()); };
+  const fail = (message: string) => {
+    if (failed) return;
+    failed = true;
+    clearTimeout(timeout);
+    if (!handshakeRead) rejectToken(new Error(message));
+    else { reportError(new Error(message)); detach(); }
+    process.stdin.pause();
   };
-  if (process.stdin.readableEnded) {
-    stopHost();
-  } else {
-    process.stdin.once("end", stopHost);
-  }
-}
-
-function readLaunchHandshakeToken(): Promise<string> {
-  return new Promise((resolve, reject) => {
-    let content = "";
-    const timeout = setTimeout(() => {
-      cleanup();
-      reject(new Error("timed out waiting for Studio launch handshake"));
-    }, 5000);
-    const cleanup = () => {
-      clearTimeout(timeout);
-      process.stdin.off("data", onData);
-      process.stdin.off("end", onEnd);
-      process.stdin.off("error", onError);
-    };
-    const onData = (chunk: Buffer | string) => {
-      content += chunk.toString();
-      if (content.length > 4096) {
-        cleanup();
-        reject(new Error("Studio launch handshake is too large"));
-        return;
+  const line = (value: string) => {
+    if (failed) return;
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(value);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || parsed.schema_version !== 1) throw new Error();
+    } catch { fail("Invalid Desktop input JSON."); return; }
+    if (!handshakeRead) {
+      if (typeof parsed.studio_token !== "string" || !parsed.studio_token.trim() || Buffer.byteLength(parsed.studio_token) > 4096) {
+        fail("Invalid Desktop launch handshake."); return;
       }
-      if (content.includes("\n")) {
-        finish(content.slice(0, content.indexOf("\n")));
-      }
-    };
-    const onEnd = () => finish(content);
-    const onError = (error: Error) => {
-      cleanup();
-      reject(error);
-    };
-    const finish = (line: string) => {
-      cleanup();
-      try {
-        const parsed = JSON.parse(line) as Partial<StudioDesktopLaunchHandshake>;
-        if (parsed.schema_version !== 1 || typeof parsed.studio_token !== "string" || parsed.studio_token.trim() === "") {
-          reject(new Error("invalid Studio launch handshake"));
-          return;
-        }
-        resolve(parsed.studio_token);
-      } catch {
-        reject(new Error("invalid Studio launch handshake JSON"));
-      }
-    };
-    process.stdin.setEncoding("utf-8");
-    process.stdin.on("data", onData);
-    process.stdin.once("end", onEnd);
-    process.stdin.once("error", onError);
-    process.stdin.resume();
+      handshakeRead = true; clearTimeout(timeout); resolveToken(parsed.studio_token); return;
+    }
+    if (Object.keys(parsed).sort().join(",") !== "schema_version,type,visible" || parsed.type !== "visibility" || typeof parsed.visible !== "boolean") {
+      fail("Unsupported Desktop input command."); return;
+    }
+    desiredVisible = parsed.visible;
+    if (host) { const visible = desiredVisible; queue(() => host!.setVisible(visible)); }
+  };
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (chunk: string) => {
+    buffer += chunk;
+    for (;;) {
+      const newline = buffer.indexOf("\n");
+      if (newline < 0) break;
+      const content = buffer.slice(0, newline); buffer = buffer.slice(newline + 1);
+      if (Buffer.byteLength(content) > 8192) { fail("Desktop input line is too large."); return; }
+      if (content.trim()) line(content);
+    }
+    if (Buffer.byteLength(buffer) > 8192) fail("Desktop input line is too large.");
   });
+  process.stdin.once("end", () => {
+    if (buffer.trim() && !failed) line(buffer);
+    ended = true;
+    if (!handshakeRead && !failed) fail("Desktop launch handshake was missing.");
+    detach();
+  });
+  process.stdin.once("error", () => fail("Desktop parent input failed."));
+  process.stdin.resume();
+  return {
+    token,
+    attach(started: StartedStudioDesktopHost) {
+      host = started;
+      if (ended || failed) detach();
+      else queue(() => started.setVisible(desiredVisible));
+    },
+  };
 }

@@ -13,6 +13,24 @@ const modulePath = "../packages/runtime/src/service/index.js";
 const load = async (): Promise<any> => import(modulePath);
 const fixturePath = fileURLToPath(new URL("./fixtures/runtime-service-child.js", import.meta.url));
 const execute = promisify(execFile);
+test("impact exposes scoped work counters and stopping rejects an obsolete instance", async () => {
+  const api = await load(), f = fixture();
+  let handle: any;
+  try {
+    handle = await api.runRuntimeService({ directory: f.directory, inspectImpact: () => ({
+      workspaces: [{ path: f.root, activeCalls: 1, unknownCalls: 2 }], activeCalls: 1, unknownCalls: 2,
+    }) });
+    const impact = await api.requestRuntimeService(handle.endpoint, { path: "/api/v1/service/impact" });
+    assert.equal(impact.instanceId, handle.endpoint.instanceId); assert.equal(impact.activeCalls, 1);
+    assert.equal(impact.unknownCalls, 2); assert.equal(impact.workspaces[0].path, f.root);
+    assert.equal(Object.hasOwn(impact, "token"), false);
+    const old = { ...handle.endpoint, token: record(f.directory).tokens.control };
+    await handle.close();
+    handle = await api.runRuntimeService({ directory: f.directory });
+    await assert.rejects(api.stopRuntimeServiceInstance(old, { directory: f.directory }));
+    assert.equal((await api.statusRuntimeService({ directory: f.directory })).instanceId, handle.endpoint.instanceId);
+  } finally { await handle?.close(); f.cleanup(); }
+});
 function fixture() {
   const root = mkdtempSync(path.join(realpathSync(os.tmpdir()), "runtime-service-"));
   return { root, directory: path.join(root, "runtime"), cleanup: () => rmSync(root, { recursive: true, force: true }) };
