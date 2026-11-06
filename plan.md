@@ -380,7 +380,8 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 ### P2 共享运行服务与外部调用
 
 - [ ] P2 阶段门禁：不开GUI也可用，多入口只有一个owner。
-- [ ] P2.1 按需service、认证与版本握手。
+- [x] ~~P2.1 按需service、认证与版本握手。~~
+  - 进度记录（2026-11-06）：实现完成。runtime-v1 owner/writer围栏、递增epoch、scope/版本握手、租约/空闲退出、旧writer只读检查、service CLI及受管call/flow执行；真实provider祖先PID及停止进程组验证通过，组合123/123，前端/边界通过。按用户最新指令外审集中P2.Z用Opus 5；[日志](docs/reviews/workspace-client/P2.1.md)。正文外置/新版协议在P2.3，桌面接入在P2.2，阶段门禁保持未关闭。
   - 依赖：P1.Z；文件：runtime/service、app-server/server、CLI service；测试`runtime-service.test.ts`。
   - 动作/产出：ensure/status/start/stop、原子启动、instance/scope认证、懒加载、5分钟空闲退出、call/flow统一执行入口。
   - 验证：10入口启动仅1owner、端口复用/过期发现拒绝误连、scope伪造拒绝、版本偏斜拒绝另启owner、旧writer冲突阻断、旧未知permit不被忽略。D；提交：`功能(runtime)：统一按需服务与执行所有权`。
@@ -455,7 +456,7 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - [ ] P6.1 干净安装、多入口与故障回归。
   - 依赖：P5.Z；文件：clean-state/CLI/native/scale E2E与诊断；产出：全验收报告。
   - 安装/外审通路：测试CLI安装至独立临时prefix，桌面安装至独立测试app bundle，隔离新数据目录；不覆盖`/opt/homebrew/bin/agentmesh`或用户正式App。先用新版CLI以真实Opus验证run→review→current prompt/attach→decide→status及外置packet/权限/恢复，把验证结果及二进制路径/版本/hash放入P6.1审查材料，再由固定旧版AgentMesh调用reviewer审查；验证及审查均通过后才切换为P6.2/P6.Z外审工具；未通过则P6.1不完成，旧版保留用于排障外审，不能用降级代替新通路门禁。
-  - 验证：A1–A18、完整`npm test`、前端构建、边界、desktop sidecar打包及真实安装；桌面在无全局AgentMesh CLI的环境可用；CLI在无桌面的环境可用；SDK tarball在干净项目安装并通过导出/类型/HTTP/SSE/服务缺失/版本冲突测试，公开产物不依赖未发布私包；未测平台列明，不能借skip宣称全部。D；提交：`测试(client)：验证统一客户端安装与恢复`。
+  - 验证：A1–A19、完整`npm test`、前端构建、边界、desktop sidecar打包及真实安装；桌面在无全局AgentMesh CLI的环境可用；CLI在无桌面的环境可用；SDK tarball在干净项目安装并通过导出/类型/HTTP/SSE/服务缺失/版本冲突测试，公开产物不依赖未发布私包；未测平台列明，不能借skip宣称全部。D；提交：`测试(client)：验证统一客户端安装与恢复`。
 - [ ] P6.2 用户文档与帮助。
   - 依赖：P6.1；文件：README、index.html、Studio Manual、canonical skill、SDK/CLI、新数据恢复说明。
   - 动作/产出：新用户全GUI教程、外部接入、能力限制、无旧数据兼容说明，去旧产品定义。
@@ -495,5 +496,5 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - 本版覆盖所有最新决定；旧五轮审查只保留为历史证据，见[设计审查记录](docs/reviews/workspace-client/2026-11-05-design-review.md)。
 - 本轮独立review：workflow-20261105233047（1 Must/3 Should/3 Nit）、workflow-20261105233914（前轮闭合，新增2 Should/2 Nit）、workflow-20261106001040（前轮闭合，仅2 Nit）。均真实fresh/hermetic、exit 0；末轮两处表述逐字收敛后主控自审关闭，没有再做第四轮整文复审。
 - 文档验证：12节连续、12项需求、18项验收、26个唯一slice、7个阶段及Z门禁；链接、占位符、尾空格与git diff --check通过。核对了当前CLI命令族、coordinator权限、旧许可路径与构建/测试脚本；没有运行产品测试。实施已进入P0.1；设计审查不替代产品阶段验收。
-- **唯一当前下一步：P2.1—按需service、认证与版本握手。**P1合同/存储阶段通过78项组合与独立复核；后续阶段尚未实施。
+- **唯一当前下一步：P2.2—桌面连接与生命周期。**P2.1实现和123项组合验证通过；P2阶段集中外审在P2.Z，后续阶段门禁保持未完成。
 - 设计阶段未改业务代码/用户数据。实施自2026-11-06开始，各slice收尾记录真实验证和提交；不自动删除用户旧数据。

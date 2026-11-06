@@ -50,17 +50,20 @@ import { skillExport, skillInstall, skillShow, skillVerify } from "./commands/sk
 import { specCheck } from "./commands/spec.js";
 import { studio } from "./commands/studio.js";
 import { roomsCommand } from "./commands/rooms.js";
+import { routeCliExecution, serviceCommand } from "./commands/service.js";
 import { updateCommand } from "./commands/update.js";
 import { versionCommand } from "./commands/version.js";
 import { workspacesCommand } from "./commands/workspaces.js";
 import { workflowsAdd, workflowsList, workflowsRemove, workflowsShow, workflowsUpdate } from "./commands/workflows.js";
 import { parseGlobalArgs } from "./flags.js";
+import { withInvocationScope } from "@agentmesh/runtime/src/invocations/call-scope.js";
 
 const HELP_FLAGS = new Set(["--help", "-h"]);
 
 const COMMAND_USAGE_LINES = [
   "--version",
   "version [--json]",
+  "service start|status|stop [--json]",
   "help [command]",
   "init [--output <path>] [--force]",
   "agents list [--json]",
@@ -155,6 +158,8 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     if (command === "version") {
       return versionCommand([subcommand, ...rest].filter((arg): arg is string => Boolean(arg)));
     }
+    const runtimeResult = await routeCliExecution(parsed.args, parsed.configPath);
+    if (runtimeResult !== undefined) return runtimeResult;
     if (command === "init") {
       return init([subcommand, ...rest].filter((arg): arg is string => Boolean(arg)));
     }
@@ -329,6 +334,9 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     if (command === "studio") {
       return await studio([subcommand, ...rest].filter((arg): arg is string => Boolean(arg)), parsed.configPath);
     }
+    if (command === "service") {
+      return await serviceCommand([subcommand, ...rest].filter((arg): arg is string => Boolean(arg)));
+    }
     if (command === "rooms") {
       return await roomsCommand([subcommand, ...rest].filter((arg): arg is string => Boolean(arg)));
     }
@@ -421,4 +429,13 @@ function printHelp(topicParts: string[]): number {
   return 0;
 }
 
-process.exitCode = await main();
+if (process.env.AGENTMESH_RUNTIME_WORKER === "1") {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  process.on("SIGTERM", abort);
+  process.on("SIGINT", abort);
+  try { process.exitCode = await withInvocationScope({ signal: controller.signal }, () => main()); }
+  finally { process.off("SIGTERM", abort); process.off("SIGINT", abort); }
+} else {
+  process.exitCode = await main();
+}
