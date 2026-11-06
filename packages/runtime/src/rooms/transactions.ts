@@ -19,13 +19,14 @@ export function roomDirectory(base: string, parts: string[], create = false): st
   }
   return current;
 }
-export function syncRoomDirectory(directory: string): void {
+export function syncRoomDirectory(directory: string, flush: (fd: number) => void = fsyncSync): boolean {
   let fd: number | undefined;
-  try { fd = openSync(directory, constants.O_RDONLY | constants.O_NOFOLLOW); fsyncSync(fd); }
+  try { fd = openSync(directory, constants.O_RDONLY | constants.O_NOFOLLOW); flush(fd); return true; }
   catch (error) {
     // Some local filesystems do not implement directory fsync. File contents
-    // remain synced; these platforms cannot claim power-loss directory durability.
-    if (!["EINVAL", "ENOTSUP", "EISDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+    // remain synced; callers that require power-loss durability must reject false.
+    if (["EINVAL", "ENOTSUP", "EISDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return false;
+    throw error;
   } finally { if (fd !== undefined) closeSync(fd); }
 }
 export function readRoomFile(file: string): Buffer {

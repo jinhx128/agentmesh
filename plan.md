@@ -323,19 +323,21 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 
 ### P1 统一合同与新格式存储
 
-- [ ] P1 阶段门禁：统一会话、主Agent和工作权责分离；新存储可恢复。
+- [x] ~~P1 阶段门禁：统一会话/成员/工作合同完整，新格式authority安全初始化、事务写入和备份恢复；成员行为、真实切主与工作交接在P3/P4验收。~~
+  - 进度记录（2026-11-06）：78/78组合通过，构建/边界/diff通过；AgentMesh多轮审查发现已闭合，最终超时回退两位独立只读复核均LGTM。[阶段证据](docs/reviews/workspace-client/P1.Z.md)。
 - [x] ~~P1.1 Workspace/Conversation/WorkItem合同与权限。~~
-  - 进度记录（2026-11-06）：完成。新增Conversation/Participant/HistoryGrant/WorkItem/authority contracts，创建单人/团队初始人数校验，主Agent与工作协调者分离；conversation-contracts 3/3通过。P1.1提交后进入P1.2新格式存储。
-  - 依赖：P0.Z；文件：core rooms/conversations/work-items、runtime rooms权限/事件路由；测试`conversation-contracts.test.ts`。
-  - 动作/产出：1..32成员、唯一primary、WorkItem=Goal、每工作协调权/authorityRevision、任务owner、状态映射、稳定绑定、HistoryGrant schema/join/left边界；移除全局coordinator决定所有工作权限的假设。
-  - 验证：单人1/团队2..32、并发移除不为0、切主不改旧owner/coordinator、新主不越权、显式转交拒绝旧协调权迟到动作；跨会话引用拒绝、同epoch grant不可缩小、unknown最高优先/暂停占槽/删除不提前终态、切根不静默resume。D；提交：`功能(core)：定义统一会话与工作授权合同`。
+  - 进度记录（2026-11-06）：合同slice完成。新增Conversation/Participant/HistoryGrant/WorkItem authority overlay/WorkItemProjection/ProviderSessionBinding schemas、单人/团队初始人数校验、HistoryGrant epoch/加入/退出边界、工作权责CAS合同；9项合同测试通过。WorkItem可见state只从canonical Goal projection，不重复持久状态。原P1.1条目误将runtime权限/事件路由及真实成员/切主行为列入本slice；本次收窄范围，真实行为保留给P3.2/P3.3/P4，P5.3负责执行根能力验证。P1.Z复核发现均已修复，最终独立只读复审LGTM。
+  - 依赖：P0.Z；文件：`packages/core/src/{conversations,work-items}.ts`及导出、测试`conversation-contracts.test.ts`。本slice只定义数据合同，不实现runtime行为。
+  - 动作/产出：1..32成员schema、唯一primary、WorkItem authority overlay与Goal共用ID；可见state只从canonical Goal投影，不独立持久化；每工作协调权/authorityRevision投影、任务owner、ProviderSessionBinding通道/profile/cwd身份、HistoryGrant scope/join/left边界。
+  - 行为验证：成员历史授权由P3.2；切主、移除与工作交接由P3.3；自然语言工作状态与调度由P4.1/P4.2；执行根身份与resume由P5.3验收。D；提交：`功能(core)：定义统一会话与工作授权合同`。
 - [x] ~~P1.2 新格式初始化、事务与备份恢复。~~
-  - 进度记录（2026-11-06）：完成。client-v1 authority采用workspace/conversation分区、严格manifest/权限/regular-file校验、call-run-index、authority lock与原子备份/恢复；恢复拒绝覆盖已有数据，P1测试8/8通过。等待P1.Z阶段审查。
+  - 进度记录（2026-11-06）：实现slice完成；P1.Z复核后补严known-layout拒写、restore marker恢复/拒绝覆盖与备份重叠防护、读写路径symlink检查、revision CAS、fsync严格拒绝及schema/owner验证。合同、存储、RoomStore和恢复组合验证78/78通过；构建、Studio前端、边界和diff检查通过。最终独立只读复审LGTM，见P1.Z阶段日志。
   - 依赖：P1.1；文件：`packages/runtime/src/conversations/{store,storage}.ts`、workspace registry；测试`conversation-storage.test.ts`。
   - 动作/产出：client-v1 authority、manifest/事务复用、Call/Run索引、一致备份，无旧reader/迁移。
   - 验证：空目录/重复初始化、各提交点崩溃、并发幂等、schema不合拒写、备份恢复；旧数据/登录/业务目录未变；native丢失不假resume。D；提交：`功能(runtime)：初始化可恢复的新会话存储`。
-- [ ] P1.Z 合同与数据收尾。
-  - 依赖：P1.1–P1.2；产出：权限/事务故障矩阵、恢复记录；组合P1测试和既有事务回归，核对无模板/旧数据迁移路径。D；提交：`文档：校准会话合同与新存储门禁`。
+- [x] ~~P1.Z 合同与数据收尾。~~
+  - 进度记录（2026-11-06）：完成。接受项全闭合，最终78/78；两位独立只读复审LGTM，外部AgentMesh成功审查与超时回退证据均留档。README/index/Manual/CLI/SDK仍按现有产品入口表述；canonical skill同步阶段范围。随本次中文提交收尾，下一步P2.1。
+  - 依赖：P1.1–P1.2；产出：权限/事务故障矩阵、恢复记录；运行合同/存储与既有RoomStore/恢复组合测试；核对无模板/旧数据迁移路径；外审检查数据不覆盖、marker恢复和稳定绑定合同。日志：`docs/reviews/workspace-client/P1.Z.md`。D；提交：`文档：校准会话合同与新存储门禁`。
 
 ### P2 共享运行服务与外部调用
 
@@ -454,5 +456,5 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - 本版覆盖所有最新决定；旧五轮审查只保留为历史证据，见[设计审查记录](docs/reviews/workspace-client/2026-11-05-design-review.md)。
 - 本轮独立review：workflow-20261105233047（1 Must/3 Should/3 Nit）、workflow-20261105233914（前轮闭合，新增2 Should/2 Nit）、workflow-20261106001040（前轮闭合，仅2 Nit）。均真实fresh/hermetic、exit 0；末轮两处表述逐字收敛后主控自审关闭，没有再做第四轮整文复审。
 - 文档验证：12节连续、12项需求、18项验收、26个唯一slice、7个阶段及Z门禁；链接、占位符、尾空格与git diff --check通过。核对了当前CLI命令族、coordinator权限、旧许可路径与构建/测试脚本；没有运行产品测试。实施已进入P0.1；设计审查不替代产品阶段验收。
-- **唯一当前下一步：P1.Z—合同与数据阶段收尾。**P1.1/P1.2完成，需阶段审查和组合门禁。
+- **唯一当前下一步：P2.1—按需service、认证与版本握手。**P1合同/存储阶段通过78项组合与独立复核；后续阶段尚未实施。
 - 设计阶段未改业务代码/用户数据。实施自2026-11-06开始，各slice收尾记录真实验证和提交；不自动删除用户旧数据。

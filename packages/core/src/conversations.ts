@@ -3,6 +3,7 @@ import { z } from "zod";
 const Id = z.string().min(1).max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/);
 const Text = z.string().min(1);
 const Revision = z.number().int().nonnegative();
+const Hash = z.string().regex(/^[a-f0-9]{64}$/);
 export const CONVERSATION_SCHEMA_VERSION = 1 as const;
 export const ConversationParticipantSchema = z.strictObject({
   id: Id, profileId: Id, name: Text, responsibility: Text,
@@ -23,6 +24,16 @@ export const HistoryGrantSchema = z.strictObject({
   if (new Set(grant.selectedMessageIds).size !== grant.selectedMessageIds.length || new Set(grant.sourceRefs).size !== grant.sourceRefs.length) ctx.addIssue({ code: "custom", path: ["selectedMessageIds"], message: "history grant references must be unique" });
 });
 export type HistoryGrant = z.infer<typeof HistoryGrantSchema>;
+export const ProviderSessionBindingSchema = z.strictObject({
+  workspaceId: Id, conversationId: Id, participantId: Id,
+  channel: z.enum(["control", "execution"]), epoch: z.number().int().positive(), profileHash: Hash,
+  cwdPath: z.string().min(1).refine(value => value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value) || value.startsWith("\\\\"), "cwd path must be absolute"),
+  cwdDev: Revision, cwdIno: Revision, executionRootId: Id.nullable(),
+}).superRefine((binding, ctx) => {
+  if (binding.channel === "control" && binding.executionRootId !== null) ctx.addIssue({ code: "custom", path: ["executionRootId"], message: "control binding cannot use an execution root" });
+  if (binding.channel === "execution" && binding.executionRootId === null) ctx.addIssue({ code: "custom", path: ["executionRootId"], message: "execution binding requires an execution root" });
+});
+export type ProviderSessionBinding = z.infer<typeof ProviderSessionBindingSchema>;
 export function assertHistoryGrantExpansion(previous: HistoryGrant, next: HistoryGrant): void {
   HistoryGrantSchema.parse(previous); HistoryGrantSchema.parse(next);
   if (previous.conversationId !== next.conversationId || previous.recipientParticipantId !== next.recipientParticipantId || previous.epoch !== next.epoch) throw new Error("history grant identity changed");
@@ -34,14 +45,21 @@ export function assertHistoryGrantExpansion(previous: HistoryGrant, next: Histor
 export const ConversationSchema = z.strictObject({
   schemaVersion: z.literal(CONVERSATION_SCHEMA_VERSION), id: Id, workspaceId: Id, title: Text,
   state: z.enum(["active", "paused", "deleted"]), primaryParticipantId: Id, primaryRevision: Revision,
-  participants: z.array(ConversationParticipantSchema).min(1).max(32), historyGrants: z.array(HistoryGrantSchema),
+  participants: z.array(ConversationParticipantSchema).min(1), historyGrants: z.array(HistoryGrantSchema),
+  providerSessionBindings: z.array(ProviderSessionBindingSchema),
   executionRootId: Id.nullable(), executionEpoch: z.number().int().positive(), revision: Revision,
 }).superRefine((conversation, ctx) => {
   const enabled = conversation.participants.filter(p => p.enabled);
+  if (enabled.length > 32) ctx.addIssue({ code: "custom", path: ["participants"], message: "conversation allows at most 32 enabled participants" });
   if (enabled.length === 0) ctx.addIssue({ code: "custom", path: ["participants"], message: "active conversation requires one enabled participant" });
   if (!enabled.some(p => p.id === conversation.primaryParticipantId)) ctx.addIssue({ code: "custom", path: ["primaryParticipantId"], message: "primary must be enabled" });
   if (new Set(conversation.participants.map(p => p.id)).size !== conversation.participants.length) ctx.addIssue({ code: "custom", path: ["participants"], message: "duplicate participant" });
   if (new Set(conversation.historyGrants.map(g => g.id)).size !== conversation.historyGrants.length) ctx.addIssue({ code: "custom", path: ["historyGrants"], message: "duplicate history grant" });
+  if (new Set(conversation.providerSessionBindings.map(b => `${b.participantId}:${b.channel}:${b.epoch}`)).size !== conversation.providerSessionBindings.length) ctx.addIssue({ code: "custom", path: ["providerSessionBindings"], message: "duplicate provider session binding epoch" });
+  for (const binding of conversation.providerSessionBindings) {
+    const participant = conversation.participants.find(p => p.id === binding.participantId);
+    if (binding.conversationId !== conversation.id || binding.workspaceId !== conversation.workspaceId || !participant || participant.configHash === null || participant.configHash !== binding.profileHash) ctx.addIssue({ code: "custom", path: ["providerSessionBindings"], message: "provider session binding scope or profile mismatch" });
+  }
   for (const grant of conversation.historyGrants) {
     const recipient = conversation.participants.find(p => p.id === grant.recipientParticipantId);
     if (grant.conversationId !== conversation.id || !recipient) ctx.addIssue({ code: "custom", path: ["historyGrants"], message: "history grant scope mismatch" });
@@ -50,8 +68,10 @@ export const ConversationSchema = z.strictObject({
 });
 export type Conversation = z.infer<typeof ConversationSchema>;
 export const CreateConversationInputSchema = z.strictObject({
-  workspaceId: Id, title: Text, mode: z.enum(["single", "team"]), primaryProfileId: Id,
+  workspaceId: Id, title: Text, mode: z.enum(["single", "team"]), primaryParticipantIndex: z.number().int().nonnegative(),
   participants: z.array(z.strictObject({ profileId: Id, name: Text, responsibility: Text })).min(1).max(32),
+}).superRefine((input, ctx) => {
+  if (input.primaryParticipantIndex >= input.participants.length) ctx.addIssue({ code: "custom", path: ["primaryParticipantIndex"], message: "primary participant index is out of range" });
 });
 export type CreateConversationInput = z.infer<typeof CreateConversationInputSchema>;
 export function assertConversationCreation(input: CreateConversationInput): void {
@@ -59,5 +79,4 @@ export function assertConversationCreation(input: CreateConversationInput): void
   const count = parsed.participants.length;
   if (parsed.mode === "single" && count !== 1) throw new Error("single conversation requires exactly one participant");
   if (parsed.mode === "team" && count < 2) throw new Error("team conversation requires at least two participants");
-  if (!parsed.participants.some(p => p.profileId === parsed.primaryProfileId)) throw new Error("primary profile must be a participant");
 }

@@ -1,16 +1,22 @@
 import { z } from "zod";
+import { RoomGoalStateSchema } from "./rooms.js";
 import type { Conversation } from "./conversations.js";
 const Id = z.string().min(1).max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/);
 const Revision = z.number().int().nonnegative();
+/** Work authority overlay keyed by the canonical Goal identity; it does not own Goal state. */
 export const WorkItemSchema = z.strictObject({
   id: Id, conversationId: Id, originMessageId: Id.nullable(), presentation: z.enum(["lightweight", "structured"]),
   ownerParticipantId: Id.nullable(), coordinatorParticipantId: Id, authorityRevision: Revision,
-  status: z.enum(["queued", "running", "waiting_dependency", "waiting_user", "paused", "succeeded", "failed", "cancelled", "unknown"]),
-  goalId: Id, budgetRevision: Revision,
-}).superRefine((work, ctx) => {
-  if (work.status === "running" && work.coordinatorParticipantId.length === 0) ctx.addIssue({ code: "custom", path: ["coordinatorParticipantId"], message: "running work requires coordinator" });
+  budgetRevision: Revision,
 });
 export type WorkItem = z.infer<typeof WorkItemSchema>;
+export const WorkItemProjectionSchema = WorkItemSchema.extend({ state: RoomGoalStateSchema });
+export type WorkItemProjection = z.infer<typeof WorkItemProjectionSchema>;
+export function projectWorkItem(goal: { id: string; state: WorkItemProjection["state"] }, work: WorkItem): WorkItemProjection {
+  const authority = WorkItemSchema.parse(work);
+  if (goal.id !== authority.id) throw new Error("work item identity does not match its canonical goal");
+  return WorkItemProjectionSchema.parse({ ...authority, state: goal.state });
+}
 export function assertWorkItemScope(work: WorkItem, conversation: Conversation): void {
   WorkItemSchema.parse(work); if (work.conversationId !== conversation.id) throw new Error("work item belongs to another conversation");
   const enabled = conversation.participants.filter(p => p.enabled);
@@ -24,13 +30,15 @@ export const WorkAuthorityChangeSchema = z.strictObject({
   if (change.fromCoordinatorParticipantId === change.toCoordinatorParticipantId) ctx.addIssue({ code: "custom", path: ["toCoordinatorParticipantId"], message: "authority change must change coordinator" });
 });
 export type WorkAuthorityChange = z.infer<typeof WorkAuthorityChangeSchema>;
-export function assertWorkAuthorityChange(change: WorkAuthorityChange, currentCoordinatorParticipantId: string, currentAuthorityRevision: number, nextAuthorityRevision: number = currentAuthorityRevision + 1, conversation?: Conversation): void {
+export function assertWorkAuthorityChange(change: WorkAuthorityChange, current: WorkItem, conversation: Conversation, nextAuthorityRevision: number = current.authorityRevision + 1): void {
   WorkAuthorityChangeSchema.parse(change);
-  if (change.fromCoordinatorParticipantId !== currentCoordinatorParticipantId) throw new Error("work authority source is stale");
-  if (change.expectedAuthorityRevision !== currentAuthorityRevision) throw new Error("work authority revision is stale");
-  if (nextAuthorityRevision !== currentAuthorityRevision + 1) throw new Error("work authority revision must advance exactly once");
-  if (conversation && !conversation.participants.some(p => p.id === change.toCoordinatorParticipantId && p.enabled)) throw new Error("new coordinator must be enabled in this conversation");
+  assertWorkItemScope(current, conversation);
+  if (change.workItemId !== current.id) throw new Error("work authority change belongs to another work item");
+  if (change.fromCoordinatorParticipantId !== current.coordinatorParticipantId) throw new Error("work authority source is stale");
+  if (change.expectedAuthorityRevision !== current.authorityRevision) throw new Error("work authority revision is stale");
+  if (nextAuthorityRevision !== current.authorityRevision + 1) throw new Error("work authority revision must advance exactly once");
+  if (!conversation.participants.some(p => p.id === change.toCoordinatorParticipantId && p.enabled)) throw new Error("new coordinator must be enabled in this conversation");
 }
-export function canRetryUnspawned(status: WorkItem["status"], attempts: number): boolean {
-  return status === "failed" && attempts < 3;
+export function canRetryUnspawned(state: WorkItemProjection["state"], attempts: number): boolean {
+  return state === "failed" && attempts < 3;
 }

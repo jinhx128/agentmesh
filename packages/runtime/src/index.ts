@@ -69,4 +69,5 @@ export * from "./rooms/recovery.js";
 export * from "./invocations/room-probe.js";
 export * from "./invocations/room-probe-operations.js";
 
-export * from "./conversations/storage.js";
+export { CLIENT_DATA_SCHEMA_VERSION, ConversationStorage } from "./conversations/storage.js";
+export type { ActivityLink, ClientManifest, ConversationStorageOptions } from "./conversations/storage.js";
