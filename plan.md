@@ -233,6 +233,27 @@ paused/waiting_user/ready_for_user仍占唯一liveGoal槽，不释放给后续�
 
 新版run/flow/call的正文、prompt、审查和控制packet全部放外置authority（含独立运行，无conversation也一样）。业务根的`.agentmesh`只可存用户明确的非敏感项目配置，不生成`.agentmesh/runs`或聊天副本；CLI返回runId与受控artifact引用，prompt/attach/status通过服务解析。导出审查结果到业务目录是用户明确选择的成果操作，不把私有packet整包自动复制。所有外部写入口共享许可和scope；配置类操作不必启动provider。
 
+### 5.2 安装渠道、共存与SDK分发
+
+2026-11-06用户确认：桌面、终端及外部客户端是可选入口，不要求普通用户安装全部组件。后台服务由桌面或CLI安装包提供，无须单独部署。
+
+| 使用场景 | 安装与依赖合同 |
+| --- | --- |
+| 只用桌面 | macOS安装DMG中的AgentMesh.app；应用内置Node、runtime和界面，不要求PATH上存在全局AgentMesh CLI。底层provider CLI仍按所选Agent安装/认证，由GUI检测引导 |
+| 使用终端 | 独立安装`@jinhx128/agentmesh` CLI npm包或Release tarball，用户提供受支持Node；包内包含按需service，GUI未开或未安装也可用 |
+| 让外部客户端里的Agent调用 | 在CLI基础上安装对应AgentMesh Skill；Skill是命令协议说明，不是模型执行器或后台服务，也不是手动CLI调用的强制依赖 |
+| 自写程序集成 | 在调用方项目安装独立SDK依赖；SDK连接桌面或CLI提供的本机service，不内置provider执行器、不静默安装CLI或自动下载服务 |
+
+**SDK当前事实与目标：**仓库`packages/sdk/package.json`仍为`private:true`的`@agentmesh/sdk`，导出TypeScript源文件并依赖内部`@agentmesh/core`，不能声称已经公开可安装。新版拟公开包名为`@jinhx128/agentmesh-sdk`，与CLI分开打包；这是计划目标，实际发布前验证名称归属和发布权限，未发布时文档只提供本地tarball测试方式。仓库内部导入名可保留，不把内部workspace依赖暴露为公共安装要求。
+
+SDK首次目标为Node.js受支持版本的ESM客户端：发布编译后JavaScript、`.d.ts`、明确的`exports`、README/LICENSE和协议兼容信息。通过认证HTTP/SSE操作新版会话/Call/Run；不再通过旧Room/packet文件reader承诺新版能力。公开产物不得依赖未发布的内部core/runtime包、node-pty、桌面资源或仓库相对路径；必要协议类型随SDK构建封装，不能要求使用者克隆本仓库。首版不承诺浏览器、CommonJS或Python SDK。
+
+SDK提供显式端点/凭据接入及同用户本机发现入口；发现仅限经权限校验的service元数据，不读取provider私有状态或旧业务记录。不连接远程端点、不在日志输出token；默认申请最小所需scope，版本/instance不匹配拒绝连接。service未运行时返回可操作提示，用户可启动桌面或运行`agentmesh service start`；SDK自身不冒充已安装服务。任务/会话身份必须显式传入，不猜最近会话。
+
+桌面与npm CLI独立升级，但同用户、同数据根下复用唯一兼容service owner；握手校验协议和数据schema，版本不兼容时提示升级/安全停止，禁止另起owner规避冲突。更新/卸载的运行中任务处理沿用第3.4节，不能删发现文件或替换资源来假装服务已安全退出。Skill随目标CLI命令能力同步；SDK使用声明的协议兼容范围，不承诺任意版本互通。
+
+落实归属：P2.3实现公共SDK入口/构建边界；P6.1以独立临时prefix安装CLI、隔离app安装桌面、在全新项目只安装SDK tarball后运行HTTP/SSE样例，检查导出、类型、无内部私包依赖、服务缺失提示与版本不兼容拒绝；P6.2同步三个安装渠道及Skill关系。真实npm发布、推送与正式App替换仍须届时授权，不因补充本节自动执行。
+
 ## 6. 数据、模块与干净切换
 
 ### 6.1 新存储
@@ -352,7 +373,7 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
   - 验证：实际native关窗继续、Cmd+Q选择、重开同binding、service/GUI分别崩溃、CLI启动不解冻旧队列。D；提交：`功能(desktop)：分离窗口与工作生命周期`。
 - [ ] P2.3 新版API/SDK/CLI能力。
   - 依赖：P2.2；文件：SDK conversations、CLI conversations/call/flow、认证HTTP；测试`conversation-client.test.ts`。
-  - 动作/产出：create/send/status/events/delete/restore标准命令、独立Call/Run与显式关联、第5.1节命令族清单和外置packet；invite随P3.2授权完成再开放。
+  - 动作/产出：create/send/status/events/delete/restore标准命令、独立Call/Run与显式关联、第5.1节命令族清单和外置packet；第5.2节独立SDK公共入口/JS与类型构建、私有依赖封装、协议版本声明；invite随P3.2授权完成再开放。
   - 验证：GUI/CLI同request只执行1次、断流补齐、跨会话token拒绝、不猜最近会话、GUI未开可调用、记录查询不修改历史；保留命令族及current prompt/attach实际可用，rooms退出2/REMOVED_COMMAND、旧格式拒读，业务根无新packet正文。D；提交：`功能(client)：统一会话与独立调用协议`。
 - [ ] P2.Z 服务与入口收尾。
   - 依赖：P2.1–P2.3；产出：真实native＋CLI演练、owner/fencing/版本偏斜矩阵；组合service/lifecycle/client/call/flow。D；提交：`文档：校准多入口运行服务门禁`。
@@ -417,7 +438,7 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - [ ] P6.1 干净安装、多入口与故障回归。
   - 依赖：P5.Z；文件：clean-state/CLI/native/scale E2E与诊断；产出：全验收报告。
   - 安装/外审通路：测试CLI安装至独立临时prefix，桌面安装至独立测试app bundle，隔离新数据目录；不覆盖`/opt/homebrew/bin/agentmesh`或用户正式App。先用新版CLI以真实Opus验证run→review→current prompt/attach→decide→status及外置packet/权限/恢复，把验证结果及二进制路径/版本/hash放入P6.1审查材料，再由固定旧版AgentMesh调用reviewer审查；验证及审查均通过后才切换为P6.2/P6.Z外审工具；未通过则P6.1不完成，旧版保留用于排障外审，不能用降级代替新通路门禁。
-  - 验证：A1–A18、完整`npm test`、前端构建、边界、desktop sidecar打包及真实安装；未测平台列明，不能借skip宣称全部。D；提交：`测试(client)：验证统一客户端安装与恢复`。
+  - 验证：A1–A18、完整`npm test`、前端构建、边界、desktop sidecar打包及真实安装；桌面在无全局AgentMesh CLI的环境可用；CLI在无桌面的环境可用；SDK tarball在干净项目安装并通过导出/类型/HTTP/SSE/服务缺失/版本冲突测试，公开产物不依赖未发布私包；未测平台列明，不能借skip宣称全部。D；提交：`测试(client)：验证统一客户端安装与恢复`。
 - [ ] P6.2 用户文档与帮助。
   - 依赖：P6.1；文件：README、index.html、Studio Manual、canonical skill、SDK/CLI、新数据恢复说明。
   - 动作/产出：新用户全GUI教程、外部接入、能力限制、无旧数据兼容说明，去旧产品定义。
