@@ -55,6 +55,7 @@ import { routeCliExecution, serviceCommand } from "./commands/service.js";
 import { updateCommand } from "./commands/update.js";
 import { versionCommand } from "./commands/version.js";
 import { workspacesCommand } from "./commands/workspaces.js";
+import { workspaceClientCommand } from "./commands/workspace-client.js";
 import { workflowsAdd, workflowsList, workflowsRemove, workflowsShow, workflowsUpdate } from "./commands/workflows.js";
 import { parseGlobalArgs } from "./flags.js";
 import { withInvocationScope } from "@agentmesh/runtime/src/invocations/call-scope.js";
@@ -168,6 +169,7 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     if (command === "rooms") { console.error("REMOVED_COMMAND: 请使用 agentmesh conversations，旧数据不自动导入"); return 2; }
     if (command === "conversations") return await conversationsCommand([subcommand, ...rest].filter((a): a is string => Boolean(a)));
     if (command === "workspaces" && subcommand === "open") return await openWorkspaceCommand(rest);
+    if (command === "workspaces" && process.env.AGENTMESH_RUNTIME_WORKER !== "1") return await workspaceClientCommand([subcommand, ...rest].filter((arg): arg is string => Boolean(arg)));
     if (command === "packet" && subcommand === "read") return await readArtifactCommand(rest);
     if (["call", "run", "flow", "calls", "packet", "release-check"].includes(command)) {
       const known = new Set(COMMAND_USAGE_LINES.filter(line => line.startsWith(command + " ")).flatMap(line => line.match(/--[a-z-]+/g) ?? []));

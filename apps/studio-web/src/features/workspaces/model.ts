@@ -1,0 +1,17 @@
+export const conversationDraftKey = (workspaceId: string, conversationId: string) => JSON.stringify([workspaceId, conversationId]);
+export function deliveryExplanation(kind: string): string {
+  const descriptions: Record<string, string> = {
+    connection: "连接失败，消息与原请求身份保留；连接恢复后可核对或重试原请求。",
+    authentication: "工具认证失败，请先登录对应 CLI，再明确重试尚未启动的请求。",
+    permit: "工作目录的写许可正被占用，需等待或在恢复中心核对持有者。",
+    capability: "工具能力未通过当前会话要求，请检查工具、模型和支持的参数。",
+    timeout: "调用超时；先核对实际 attempt 是否已启动，不能直接重复副作用。",
+    unknown: "结果未知，保留记录并先核对原 attempt，不自动重新执行。",
+    queued: "消息已持久接收并排队；接受回执不表示模型已执行。",
+  };
+  return descriptions[kind] ?? "请查看该消息的实际调用证据和恢复状态。";
+}
+export interface WorkspaceMeta { id: string; path: string; label: string; dev: number; ino: number; enabled?: boolean }
+export interface ToolOption { id: string; name: string; found: boolean; version: string; diagnostic?: string }
+export interface ToolModels { toolId: string; models: string[]; reasoningEfforts: string[]; diagnostic?: string }
+export interface MemberChoice { name: string; responsibility: string; toolId: string; model: string; reasoningEffort: string }

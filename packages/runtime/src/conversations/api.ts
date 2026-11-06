@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { CommandEnvelopeSchema, CreateConversationInputSchema, assertConversationCreation,
-  type Conversation, type ConversationEvent, type ConversationTransport } from "@agentmesh/core";
+  type Conversation, type ConversationEvent, type ConversationTransport, type ConversationProfile } from "@agentmesh/core";
 import type { RuntimeServiceContext } from "../service/types.js";
 import { ConversationStorage, type ConversationStorageOptions } from "./storage.js";
+import { conversationMessageEvidence } from "./evidence.js";
 
 class ApiError extends Error {
   constructor(readonly status: number, readonly code: string) { super(code); }
@@ -29,7 +30,7 @@ function append(transport: ConversationTransport, kind: string, requestId: strin
 }
 
 /** The HTTP transport owns no provider execution. P3/P4 consume the durable queue. */
-export function createConversationApi(options: ConversationStorageOptions & { maxConversationBytes?: number } = {}) {
+export function createConversationApi(options: ConversationStorageOptions & { maxConversationBytes?: number; validateProfile?: (profile: ConversationProfile) => Promise<ConversationProfile> } = {}) {
   const store = new ConversationStorage(options);
   const maxBytes = options.maxConversationBytes ?? 32 * 1024 * 1024;
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1024 || maxBytes > 32 * 1024 * 1024) throw new Error("Invalid conversation size limit.");
@@ -94,7 +95,19 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (request.method !== "POST") throw new ApiError(405, "METHOD_NOT_ALLOWED");
             const input = await body(request) as Record<string, unknown>;
             if (!input || typeof input.path !== "string" || !id(input.requestId) || Object.keys(input).some(k => !["path", "requestId"].includes(k))) throw new ApiError(400, "INVALID_WORKSPACE");
-            return store.openWorkspace(input.path);
+            try { return await store.openWorkspace(input.path); }
+            catch (error) {
+              if (["ENOENT", "ENOTDIR", "EACCES", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) throw new ApiError(400, "WORKSPACE_UNAVAILABLE");
+              if (/workspace.*(overlap|directory|identity)/i.test((error as Error).message)) throw new ApiError(409, "WORKSPACE_IDENTITY_INVALID");
+              throw error;
+            }
+          }
+          const workspaceRoute = /^\/api\/v1\/workspaces\/([a-zA-Z0-9_.:-]+)$/.exec(url.pathname);
+          if (workspaceRoute && request.method === "POST") {
+            const input = await body(request) as Record<string, unknown>;
+            if (!input || Object.keys(input).some(key => !["enabled", "label"].includes(key)) || input.enabled !== undefined && typeof input.enabled !== "boolean" || input.label !== undefined && typeof input.label !== "string") throw new ApiError(400, "INVALID_WORKSPACE");
+            if (!store.listClientWorkspaces().some(w => w.id === workspaceRoute[1])) throw new ApiError(404, "WORKSPACE_NOT_FOUND");
+            return store.updateClientWorkspace(workspaceRoute[1], input as { enabled?: boolean; label?: string });
           }
           if (url.pathname === "/api/v1/conversations") {
             if (request.method === "GET") {
@@ -107,6 +120,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (!input || input.schemaVersion !== 1 || !id(input.clientId) || !id(input.requestId)
               || Object.keys(input).some(k => !["schemaVersion", "clientId", "requestId", "input"].includes(k))) throw new ApiError(400, "INVALID_ENVELOPE");
             const parsed = CreateConversationInputSchema.parse(input.input); assertConversationCreation(parsed);
+            if (new Set(parsed.participants.map(p => p.name.trim())).size !== parsed.participants.length) throw new ApiError(400, "DUPLICATE_MEMBER_NAME");
             if (!store.listClientWorkspaces().some(w => w.id === parsed.workspaceId)) throw new ApiError(404, "WORKSPACE_NOT_FOUND");
             const conversationId = `c-${digest([parsed.workspaceId, input.requestId]).slice(0, 40)}`;
             const hash = digest(parsed);
@@ -116,8 +130,16 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
               if (receipt?.digest !== hash) throw new ApiError(409, "REQUEST_ID_CONFLICT");
               return receipt.result;
             }
-            const participants = parsed.participants.map(p => ({ ...p, id: randomUUID(), enabled: true,
-              joinedSequence: 0, leftSequence: null, sessionEpoch: 1, configHash: null }));
+            const participants = await Promise.all(parsed.participants.map(async p => {
+              let profile: ConversationProfile | undefined;
+              if (p.profile) {
+                if (!options.validateProfile) throw new ApiError(503, "PROFILE_UNAVAILABLE");
+                try { profile = await options.validateProfile(p.profile); }
+                catch (error) { throw new ApiError((error as Error).message === "UNSUPPORTED_PROFILE" ? 400 : 503, (error as Error).message === "UNSUPPORTED_PROFILE" ? "UNSUPPORTED_PROFILE" : "PROFILE_UNAVAILABLE"); }
+              }
+              return { ...p, ...(profile ? { profile, toolId: profile.toolId, configRevision: 0 } : {}), id: randomUUID(), enabled: true,
+                joinedSequence: 0, leftSequence: null, sessionEpoch: 1, configHash: profile ? digest(profile) : null };
+            }));
             const transport: ConversationTransport = { queue: { frozen: false, reason: "none", ownerInstanceId: context.instanceId }, messages: [], events: [], receipts: [] };
             append(transport, "conversation.created", input.requestId, { conversationId });
             const receipt = { conversationId, revision: 0, sequence: 1 };
@@ -128,12 +150,24 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             assertBound(value, true); await store.save(value);
             return receipt;
           }
-          const match = /^\/api\/v1\/conversations\/([a-zA-Z0-9_.:-]+)(?:\/(commands|events))?$/.exec(url.pathname);
+          const evidenceRoute = /^\/api\/v1\/conversations\/([a-zA-Z0-9_.:-]+)\/messages\/([a-zA-Z0-9_.:-]+)\/evidence$/.exec(url.pathname);
+          if (evidenceRoute && request.method === "GET") {
+            const workspace = url.searchParams.get("workspaceId"); if (!id(workspace)) throw new ApiError(400, "WORKSPACE_REQUIRED");
+            const conversation = read(workspace, evidenceRoute[1]), message = conversation.transport?.messages.find(m => m.id === evidenceRoute[2]);
+            if (!message) throw new ApiError(404, "NOT_FOUND"); return conversationMessageEvidence(conversation, message);
+          }
+          const match = /^\/api\/v1\/conversations\/([a-zA-Z0-9_.:-]+)(?:\/(commands|events|messages))?$/.exec(url.pathname);
           if (!match) throw new ApiError(404, "NOT_FOUND");
           const workspaceId = url.searchParams.get("workspaceId");
           if (!id(workspaceId)) throw new ApiError(400, "WORKSPACE_REQUIRED");
           const value = await recover(read(workspaceId, match[1]), context.instanceId);
           if (!match[2] && request.method === "GET") return view(value);
+          if (match[2] === "messages" && request.method === "GET") {
+            const before = Number(url.searchParams.get("before") ?? Number.MAX_SAFE_INTEGER), limit = Number(url.searchParams.get("limit") ?? 20);
+            if (!Number.isSafeInteger(before) || before < 1 || !Number.isSafeInteger(limit) || limit < 1 || limit > 50) throw new ApiError(400, "INVALID_CURSOR");
+            const available = (value.transport?.messages ?? []).filter(message => message.sequence < before), messages = available.slice(-limit);
+            return { messages, hasMore: available.length > messages.length, nextBefore: messages[0]?.sequence ?? before };
+          }
           if (match[2] === "events" && request.method === "GET") {
             const raw = request.headers["last-event-id"] ?? url.searchParams.get("after") ?? "0";
             const cursor = Number(raw), limit = Number(url.searchParams.get("limit") ?? 100);
@@ -175,6 +209,14 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             messageId = randomUUID();
             transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text,
               addressedParticipantIds: recipients, primaryRevision: value.primaryRevision, status: "queued" });
+          } else if (command.kind === "retry") {
+            const message = transport.messages.find(message => message.id === command.messageId);
+            if (!message) throw new ApiError(404, "NOT_FOUND");
+            if (!conversationMessageEvidence(value, message).canRetry) throw new ApiError(409, "RETRY_REQUIRES_UNSPAWNED");
+            message.status = "queued";
+            message.attempts = [...(message.attempts ?? []), { id: randomUUID(), epoch: value.participants.find(p => p.id === message.addressedParticipantIds[0])?.sessionEpoch ?? 1,
+              state: "queued", code: null, unspawned: true, startedAt: null, endedAt: null }];
+            messageId = message.id;
           } else {
             if (transport.messages.some(m => m.status === "running" || m.status === "unknown")) throw new ApiError(409, "WAITING_RECONCILE");
             if (command.kind === "restore" && value.state !== "deleted") throw new ApiError(409, "NOT_DELETED");

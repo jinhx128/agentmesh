@@ -3,9 +3,10 @@ import { createRoot } from "react-dom/client";
 import "@mantine/core/styles.layer.css";
 import { Notifications } from "@mantine/notifications";
 import "@mantine/notifications/styles.layer.css";
-import { App } from "./app/App";
+import { WorkspaceClient as App } from "./features/workspaces/WorkspaceClient";
 import { StudioThemeProvider } from "./app/StudioThemeProvider";
 import "./styles.css";
+import "./features/workspaces/workspace-client.css";
 import "./features/rooms/rooms.css";
 import "./features/rooms/chat-timeline.css";
 

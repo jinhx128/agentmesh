@@ -236,10 +236,10 @@ async function responseErrorMessage(response: Response): Promise<string> {
     return fallback;
   }
   try {
-    const parsed = JSON.parse(text) as { error?: unknown };
+    const parsed = JSON.parse(text) as { error?: unknown; code?: unknown };
     return typeof parsed.error === "string" && parsed.error.trim().length > 0
       ? parsed.error
-      : fallback;
+      : typeof parsed.code === "string" ? parsed.code : fallback;
   } catch {
     return fallback;
   }

@@ -6,6 +6,10 @@ export const ConversationMessageSchema = z.strictObject({
   id: Id, sequence: Revision, text: z.string().min(1).max(65536),
   addressedParticipantIds: z.array(Id).min(1).max(32), primaryRevision: Revision,
   status: z.enum(["queued", "running", "succeeded", "failed", "cancelled", "unknown"]),
+  attempts: z.array(z.strictObject({ id: Id, epoch: z.number().int().positive(),
+    state: z.enum(["queued", "starting", "running", "succeeded", "failed", "cancelled", "unknown"]),
+    code: z.string().max(80).nullable(), unspawned: z.boolean(), startedAt: z.string().nullable(), endedAt: z.string().nullable(),
+  })).optional(),
 });
 export const ConversationEventSchema = z.strictObject({
   sequence: z.number().int().positive(), kind: z.string().min(1),
@@ -21,6 +25,7 @@ export const ConversationCommandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("send"), text: z.string().trim().min(1).max(65536), participantIds: z.array(Id).min(1).max(32).optional() }),
   z.strictObject({ kind: z.literal("pause") }), z.strictObject({ kind: z.literal("resume") }),
   z.strictObject({ kind: z.literal("delete") }), z.strictObject({ kind: z.literal("restore") }),
+  z.strictObject({ kind: z.literal("retry"), messageId: Id }),
 ]);
 export const CommandEnvelopeSchema = z.strictObject({
   schemaVersion: z.literal(1), clientId: Id, requestId: Id, workspaceId: Id,

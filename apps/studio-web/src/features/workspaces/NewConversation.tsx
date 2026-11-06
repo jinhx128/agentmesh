@@ -1,0 +1,57 @@
+import { Alert, Button, Group, Modal, NumberInput, Select, Stack, Text, TextInput } from "@mantine/core";
+import { useEffect, useState } from "react";
+import type { StudioApiClient } from "../../api/client.js";
+import type { MemberChoice, ToolModels, ToolOption } from "./model.js";
+
+export function NewConversation({ opened, tools, client, busy, error, onClose, onCreate }: {
+  opened: boolean; tools: ToolOption[]; client: StudioApiClient; busy: boolean; error?: string;
+  onClose: () => void; onCreate: (title: string, members: MemberChoice[], primary: number) => void;
+}) {
+  const [title, setTitle] = useState("新会话"), [count, setCount] = useState<number>(1), [primary, setPrimary] = useState("0");
+  const [members, setMembers] = useState<MemberChoice[]>([]);
+  useEffect(() => {
+    if (!opened) return;
+    setTitle("新会话"); setCount(1); setPrimary("0");
+    setMembers([{ name: "A", responsibility: "协助处理本会话", toolId: tools.find(tool => tool.found)?.id ?? "", model: "", reasoningEffort: "none" }]);
+  }, [opened]);
+  useEffect(() => {
+    const first = tools.find(tool => tool.found)?.id;
+    if (opened && first) setMembers(current => current.map(member => member.toolId ? member : { ...member, toolId: first }));
+  }, [opened, tools]);
+  const resize = (value: string | number) => {
+    const length = Math.max(1, Math.min(32, Number(value) || 1)); setCount(length);
+    setMembers(current => Array.from({ length }, (_, index) => current[index] ?? { name: String.fromCharCode(65 + index), responsibility: "协作成员", toolId: tools.find(tool => tool.found)?.id ?? "", model: "", reasoningEffort: "none" }));
+    if (Number(primary) >= length) setPrimary("0");
+  };
+  const ready = title.trim() && members.length === count && members.every(member => member.name.trim() && member.toolId && member.model) && new Set(members.map(member => member.name.trim())).size === count;
+  return <Modal opened={opened} onClose={onClose} title="新建会话" size="lg">
+    <Stack>
+      <TextInput label="会话名称" value={title} onChange={event => setTitle(event.currentTarget.value)} />
+      <Group align="end"><Select label="开始方式" value={count === 1 ? "single" : "team"} data={[{ value: "single", label: "单人" }, { value: "team", label: "团队" }]} onChange={value => resize(value === "team" ? 2 : 1)} />
+        {count > 1 && <NumberInput label="成员人数" min={2} max={32} value={count} onChange={resize} />}</Group>
+      {!tools.some(tool => tool.found) && <Alert color="orange">未检测到可用工具。请安装并登录 provider CLI，然后刷新工具列表。</Alert>}
+      {members.map((member, index) => <MemberEditor key={index} member={member} tools={tools} client={client} onChange={next => setMembers(current => current.map((m, i) => i === index ? next : m))} />)}
+      <Select label="主 Agent" value={primary} data={members.map((member, index) => ({ value: String(index), label: member.name || `成员 ${index + 1}` }))} onChange={value => setPrimary(value ?? "0")} />
+      <Text size="xs" c="dimmed">无需全局注册 Agent。工具在成员创建后固定；不支持的模型与参数不会提交。</Text>
+      {error && <Alert color="red">{error}</Alert>}
+      <Button disabled={!ready || busy} loading={busy} onClick={() => onCreate(title.trim(), members, Number(primary))}>开始会话</Button>
+    </Stack>
+  </Modal>;
+}
+function MemberEditor({ member, tools, client, onChange }: { member: MemberChoice; tools: ToolOption[]; client: StudioApiClient; onChange: (member: MemberChoice) => void }) {
+  const [catalog, setCatalog] = useState<ToolModels>(), [error, setError] = useState<string>();
+  useEffect(() => {
+    let active = true; setCatalog(undefined); setError(undefined);
+    if (member.toolId) void client.getJson<ToolModels>(`/api/v1/agents/tools/${encodeURIComponent(member.toolId)}`).then(value => { if (active) setCatalog(value); }).catch(() => { if (active) setError("模型目录暂不可用，请刷新工具或重新选择。"); });
+    return () => { active = false; };
+  }, [client, member.toolId]);
+  return <Stack gap="xs" p="sm" style={{ border: "1px solid var(--mantine-color-gray-3)", borderRadius: 8 }}>
+    <Group grow><TextInput label="成员名称" value={member.name} onChange={event => onChange({ ...member, name: event.currentTarget.value })} />
+      <TextInput label="职责" value={member.responsibility} onChange={event => onChange({ ...member, responsibility: event.currentTarget.value })} /></Group>
+    <Select label="CLI 工具" value={member.toolId || null} data={tools.map(tool => ({ value: tool.id, label: `${tool.name}${tool.found ? "" : "（未安装）"}`, disabled: !tool.found }))} onChange={value => onChange({ ...member, toolId: value ?? "", model: "", reasoningEffort: "none" })} />
+    <Group grow><Select label="模型" searchable value={member.model || null} data={catalog?.models ?? []} placeholder={catalog ? "选择已发现的模型" : "读取模型目录…"} disabled={!catalog?.models.length} onChange={value => onChange({ ...member, model: value ?? "" })} />
+      <Select label="思考强度 / CLI effort" value={member.reasoningEffort} data={(catalog?.reasoningEfforts ?? ["none"]).map(value => ({ value, label: value === "none" ? "工具默认" : value }))} onChange={value => onChange({ ...member, reasoningEffort: value ?? "none" })} /></Group>
+    {(error || catalog?.diagnostic) && <Alert color="orange">{error ?? catalog?.diagnostic}</Alert>}
+    {catalog?.reasoningEfforts.length === 1 && <Text size="xs" c="dimmed">该工具当前未提供可验证的强度选项，使用工具默认。</Text>}
+  </Stack>;
+}

@@ -406,6 +406,7 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 
 - [ ] P3 阶段门禁：单人/团队创建、动态成员、切主与多会话隔离可用。
 - [ ] P3.1 工作空间与统一会话导航。
+  - 进度记录（2026-11-07，进行中）：核心工作空间导航、CLI/SDK UUID统一、直接成员profile选择/模型发现、消息证据/分类/受控重试、运行记录二级入口和设置恢复入口已实现；定向10/10、前端构建、边界/diff通过。P0.3历史attempt五类失败尚未完整投影到新版时间流，真实成员投递/续聊留P3.2/P3.3；唯一下一步仍为P3.1。[日志](docs/reviews/workspace-client/P3.1.md)。
   - 依赖：P2.Z；文件：App、features/workspaces/conversations、workspace API；测试`workspace-conversation-ui.test.ts`。
   - 动作/产出：最近/打开目录、新建单人/团队，统一现有CLI workspaces配置注册入口到新版workspace UUID/authority；成员直接选择已安装CLI工具→模型→思考强度，无预注册Agent前置；主Agent选择、统一消息流/工作卡片、运行记录二级入口；将P0.3失败attempt/原因/恢复入口接入新时间流，复用诊断服务，不丢旧组件已验证能力。
   - 验证：普通/Git/中文路径/失效目录、单人及团队人数校验、provider缺失、跨workspace草稿不串、打开不执行脚本；P0.3五类失败在新消息流仍可定位与受控重试。D；提交：`功能(studio)：以工作空间组织统一会话`。

@@ -9,14 +9,14 @@ export const CLIENT_DATA_SCHEMA_VERSION = 1 as const;
 export type ConversationStorageOptions = { root?: string };
 export type ClientManifest = { schemaVersion: 1; clientId: string; createdAt: string; updatedAt: string };
 export type ActivityLink = { kind: "call" | "run"; id: string; workspaceId: string; conversationId: string | null; workItemId: string | null; createdAt: string };
-export type ClientWorkspace = { id: string; path: string; dev: number; ino: number; label: string };
+export type ClientWorkspace = { id: string; path: string; dev: number; ino: number; label: string; enabled?: boolean };
 const ManifestKeys = ["schemaVersion", "clientId", "createdAt", "updatedAt"];
 const ActivityIndex = {
   parse(value: unknown): { schemaVersion: 1; entries: ActivityLink[]; workspaces?: ClientWorkspace[] } {
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("invalid Call/Run index");
     const v=value as Record<string,unknown>;
     if(v.schemaVersion!==1||!Array.isArray(v.entries)||Object.keys(v).some(k=>!['schemaVersion','entries','workspaces'].includes(k))) throw new Error("unsupported Call/Run index");
-    if(v.workspaces!==undefined && (!Array.isArray(v.workspaces)||v.workspaces.some(w=>!w||typeof w!=="object"||typeof w.id!=="string"||typeof w.path!=="string"||!path.isAbsolute(w.path)||typeof w.label!=="string"||!Number.isSafeInteger(w.dev)||!Number.isSafeInteger(w.ino)||Object.keys(w).some(k=>!["id","path","dev","ino","label"].includes(k)))))throw new Error("invalid client workspaces");
+    if(v.workspaces!==undefined && (!Array.isArray(v.workspaces)||v.workspaces.some(w=>!w||typeof w!=="object"||typeof w.id!=="string"||typeof w.path!=="string"||!path.isAbsolute(w.path)||typeof w.label!=="string"||!Number.isSafeInteger(w.dev)||!Number.isSafeInteger(w.ino)||(w.enabled!==undefined&&typeof w.enabled!=="boolean")||Object.keys(w).some(k=>!["id","path","dev","ino","label","enabled"].includes(k)))))throw new Error("invalid client workspaces");
     const workspaces=v.workspaces as ClientWorkspace[]|undefined;
     for(const w of workspaces??[])assertId(w.id,"workspace id");
     if(workspaces&&(new Set(workspaces.map(w=>w.id)).size!==workspaces.length||new Set(workspaces.map(w=>w.path)).size!==workspaces.length))throw new Error("duplicate client workspace");
@@ -117,6 +117,7 @@ export class ConversationStorage {
   async linkActivity(link:Omit<ActivityLink,"createdAt">):Promise<void>{assertId(link.workspaceId,"workspace id");assertId(link.id,"activity id");if(link.conversationId!==null)assertId(link.conversationId,"conversation id");if(link.workItemId!==null)assertId(link.workItemId,"work item id");await this.initialize();await this.locked(()=>{const index=this.parseIndex(),prior=index.entries.find(e=>e.kind===link.kind&&e.id===link.id);if(prior){if(prior.workspaceId!==link.workspaceId||prior.conversationId!==link.conversationId||prior.workItemId!==link.workItemId)throw new Error("Call/Run identity already linked differently");return;}if(link.conversationId!==null&&!this.conversationExists(this.root,link.workspaceId,link.conversationId))throw new Error("linked conversation not found");index.entries.push({...link,createdAt:new Date().toISOString()});writeSecure(this.indexPath(),JSON.stringify(index));syncAuthorityDirectory(this.root);});}
   listActivity():ActivityLink[]{this.readManifest();return this.parseIndex().entries;}
   listClientWorkspaces():ClientWorkspace[]{this.readManifest();return this.parseIndex().workspaces??[];}
+  async updateClientWorkspace(id:string,patch:{enabled?:boolean;label?:string}):Promise<ClientWorkspace>{assertId(id,"workspace id");if(patch.label!==undefined&&(!patch.label.trim()||patch.label.length>160))throw new Error("invalid workspace label");await this.initialize();return this.locked(()=>{const index=this.parseIndex(),workspace=index.workspaces?.find(w=>w.id===id);if(!workspace)throw new Error("workspace not found");if(patch.enabled!==undefined)workspace.enabled=patch.enabled;if(patch.label!==undefined)workspace.label=patch.label.trim();writeSecure(this.indexPath(),JSON.stringify(index));return workspace;});}
   async activityRoot(workspaceId:string):Promise<string>{assertId(workspaceId,"workspace id");await this.initialize();return this.locked(()=>{const directory=path.join(this.root,"activity",workspaceId);mkdirDurably(directory,0o700);secureDir(path.dirname(directory));secureDir(directory);syncDirectoryChain(this.root,directory);return directory;});}
   async openWorkspace(directory:string):Promise<ClientWorkspace>{
     await this.initialize();return this.locked(()=>{
@@ -124,7 +125,7 @@ export class ConversationStorage {
       if(!stat.isDirectory())throw new Error("workspace must be a directory");
       if(isWithin(this.root,canonical)||isWithin(canonical,this.root))throw new Error("workspace cannot overlap client authority");
       const index=this.parseIndex(),workspaces=index.workspaces??[],existing=workspaces.find(w=>w.path===canonical);
-      if(existing){if(existing.dev!==stat.dev||existing.ino!==stat.ino)throw new Error("workspace identity changed");return existing;}
+      if(existing){if(existing.dev!==stat.dev||existing.ino!==stat.ino)throw new Error("workspace identity changed");if(existing.enabled===false){existing.enabled=true;writeSecure(this.indexPath(),JSON.stringify(index));}return existing;}
       const entry:ClientWorkspace={id:randomUUID(),path:canonical,dev:stat.dev,ino:stat.ino,label:path.basename(canonical)};
       workspaces.push(entry);writeSecure(this.indexPath(),JSON.stringify({...index,workspaces}));return entry;
     });

@@ -3,10 +3,10 @@ import { randomUUID } from "node:crypto";
 export const PROTOCOL_VERSION = 1;
 export const DATA_VERSION = 1;
 export interface ServiceEndpoint { url: string; token: string; instanceId: string; epoch: number; protocolVersion: number; dataVersion: number }
-export interface Workspace { id: string; path: string; dev: number; ino: number; label: string }
+export interface Workspace { id: string; path: string; dev: number; ino: number; label: string; enabled?: boolean }
 export interface CreateConversation {
   workspaceId: string; title: string; mode: "single" | "team"; primaryParticipantIndex: number;
-  participants: Array<{ profileId: string; name: string; responsibility: string }>;
+  participants: Array<{ profileId: string; name: string; responsibility: string; profile?: { toolId: string; model: string; reasoningEffort: string } }>;
 }
 export interface Receipt { conversationId: string; revision: number; sequence: number; messageId?: string }
 export interface ConversationEvent { sequence: number; kind: string; requestId: string | null; payload: Record<string, unknown> }
@@ -14,11 +14,13 @@ export interface EventPage { events: ConversationEvent[]; nextCursor: number; ha
 export interface ExecutionResult { stdout: string; stderr: string; exitCode: number | null; truncated: boolean; status?: "completed" | "cancelled" | "unknown"; code?: string }
 export interface ActivityRecord { id: string; kind: "call" | "run"; workspaceId: string; conversationId: string | null; workItemId: string | null; status: string; artifactRef: string; result?: ExecutionResult }
 export type ExecutionCommand = "call" | "run" | "flow.run" | "flow.dispatch" | "flow.retry" | "flow.resume" | "flow.attach" | "flow.prompt" | "flow.status" | "flow.events" | "calls.mark" | "calls.select" | "packet.validate" | "packet.status" | "packet.events" | "packet.artifacts" | "release-check.summary";
-export type ConversationCommand = { kind: "send"; text: string; participantIds?: string[] } | { kind: "pause" | "resume" | "delete" | "restore" };
+export type ConversationCommand = { kind: "send"; text: string; participantIds?: string[] } | { kind: "pause" | "resume" | "delete" | "restore" } | { kind: "retry"; messageId: string };
+export interface MessageEvidence { messageId: string; code: string; reason: string; canRetry: boolean; nextAction: string;
+  attempts: Array<{ id: string; epoch: number; state: string; code: string | null; unspawned: boolean; startedAt: string | null; endedAt: string | null }> }
 export interface ConversationView {
   id: string; workspaceId: string; title: string; state: "active" | "paused" | "deleted"; revision: number;
   primaryParticipantId: string; primaryRevision: number;
-  participants: Array<{ id: string; profileId: string; name: string; responsibility: string; enabled: boolean; sessionEpoch: number }>;
+  participants: Array<{ id: string; profileId: string; name: string; responsibility: string; enabled: boolean; sessionEpoch: number; profile?: { toolId: string; model: string; reasoningEffort: string } }>;
   transport?: {
     queue: { frozen: boolean; reason: "none" | "service_restart" | "user" | "deleted"; ownerInstanceId: string };
     messages: Array<{ id: string; sequence: number; text: string; addressedParticipantIds: string[]; primaryRevision: number;
@@ -89,6 +91,12 @@ export class ConversationClient {
   list(workspaceId?: string): Promise<{ conversations: ConversationView[] }> { return this.request(`/api/v1/conversations${workspaceId ? `?workspaceId=${safeId(workspaceId)}` : ""}`); }
   private route(workspaceId: string, conversationId: string, suffix = "") { return `/api/v1/conversations/${safeId(conversationId)}${suffix}?workspaceId=${safeId(workspaceId)}`; }
   show(workspaceId: string, conversationId: string): Promise<ConversationView> { return this.request(this.route(workspaceId, conversationId)); }
+  messages(workspaceId: string, conversationId: string, before?: number, limit = 20): Promise<{ messages: NonNullable<ConversationView["transport"]>["messages"]; hasMore: boolean; nextBefore: number }> {
+    return this.request(`${this.route(workspaceId, conversationId, "/messages")}&limit=${limit}${before === undefined ? "" : `&before=${before}`}`);
+  }
+  messageEvidence(workspaceId: string, conversationId: string, messageId: string): Promise<MessageEvidence> {
+    return this.request(this.route(workspaceId, conversationId, `/messages/${safeId(messageId)}/evidence`));
+  }
   command(workspaceId: string, conversationId: string, command: ConversationCommand, requestId: string = randomUUID(), expectedRevision?: number): Promise<Receipt> {
     return this.request(this.route(workspaceId, conversationId, "/commands"), { schemaVersion: 1, clientId: this.clientId,
       requestId, workspaceId, conversationId, ...(expectedRevision === undefined ? {} : { expectedRevision }), command });

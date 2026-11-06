@@ -1,0 +1,9 @@
+.workspace-client { display: grid; grid-template-columns: 280px minmax(0,1fr); height: 100dvh; background: var(--mantine-color-gray-0); }
+.workspace-navigation { border-right: 1px solid var(--mantine-color-gray-3); padding: 20px 16px; min-height: 0; }
+.workspace-navigation > .mantine-Stack-root { height: 100%; }
+.workspace-conversation-list { flex: 1; min-height: 80px; }
+.workspace-main { min-width: 0; min-height: 0; padding: 24px; overflow: auto; }
+.workspace-conversation { height: 100%; min-height: 0; }
+.workspace-messages { flex: 1; min-height: 120px; }
+@media (max-width: 760px) { .workspace-client { grid-template-columns: 220px minmax(0,1fr); } .workspace-main { padding: 14px; } .workspace-navigation { padding: 14px 10px; } }
+@media (max-width: 520px) { .workspace-client { display: flex; flex-direction: column; height: auto; min-height: 100dvh; } .workspace-navigation { border-right: 0; border-bottom: 1px solid var(--mantine-color-gray-3); } .workspace-conversation-list { max-height: 160px; } .workspace-main { min-height: 60dvh; } .workspace-conversation { min-height: 60dvh; } }

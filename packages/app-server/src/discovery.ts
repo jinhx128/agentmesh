@@ -7,8 +7,11 @@ import type { StudioAdvancedSettingsPayload } from "./advanced-settings.js";
 import type { StudioIntegrationsReport, StudioIntegrationOptions } from "./integrations.js";
 import type { InvocationResourcePermits } from "@agentmesh/runtime/src/invocations/resource-permits.js";
 import type { RoomMemberRecovery } from "@agentmesh/runtime/src/rooms/member-session.js";
+import type { ConversationTool, ConversationToolModels } from "@agentmesh/runtime/src/conversations/tools.js";
 
 export interface StudioDiscoveryInputs {
+  conversationTools: Record<string, never>;
+  conversationToolModels: { toolId: string };
   runs: StudioReadOptions;
   calls: NonNullable<Parameters<typeof listStudioCalls>[0]>;
   rooms: { workspace: string };
@@ -21,6 +24,7 @@ export interface StudioDiscoveryInputs {
   memberRecovery: { workspace: string; roomId: string; memberId: string };
 }
 interface StudioDiscoveryResults {
+  conversationTools: { tools: ConversationTool[] }; conversationToolModels: ConversationToolModels;
   runs: StudioRunIndex; calls: StudioCallIndex; rooms: string[]; roomsEnabled: boolean;
   catalog: StudioCatalog; agents: StudioAgentListPayload; settings: StudioAdvancedSettingsPayload;
   integrations: StudioIntegrationsReport;

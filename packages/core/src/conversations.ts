@@ -6,11 +6,17 @@ const Text = z.string().min(1);
 const Revision = z.number().int().nonnegative();
 const Hash = z.string().regex(/^[a-f0-9]{64}$/);
 export const CONVERSATION_SCHEMA_VERSION = 1 as const;
+export const ConversationProfileSchema = z.strictObject({
+  toolId: Id, model: z.string().min(1).max(256), reasoningEffort: z.string().min(1).max(32),
+});
+export type ConversationProfile = z.infer<typeof ConversationProfileSchema>;
 export const ConversationParticipantSchema = z.strictObject({
   id: Id, profileId: Id, name: Text, responsibility: Text,
   enabled: z.boolean(), joinedSequence: Revision, leftSequence: Revision.nullable(),
   sessionEpoch: z.number().int().positive(), configHash: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
+  toolId: Id.optional(), profile: ConversationProfileSchema.optional(), configRevision: Revision.optional(),
 }).superRefine((participant, ctx) => {
+  if (participant.profile && (participant.toolId !== participant.profile.toolId || participant.configRevision === undefined || participant.configHash === null)) ctx.addIssue({ code: "custom", path: ["profile"], message: "direct profile requires its fixed tool, configuration revision and hash" });
   if (participant.leftSequence !== null && participant.leftSequence < participant.joinedSequence) ctx.addIssue({ code: "custom", path: ["leftSequence"], message: "left sequence cannot precede join" });
   if (participant.enabled && participant.leftSequence !== null) ctx.addIssue({ code: "custom", path: ["enabled"], message: "enabled participant cannot have left sequence" });
   if (!participant.enabled && participant.leftSequence === null) ctx.addIssue({ code: "custom", path: ["leftSequence"], message: "disabled participant requires left sequence" });
@@ -71,7 +77,7 @@ export const ConversationSchema = z.strictObject({
 export type Conversation = z.infer<typeof ConversationSchema>;
 export const CreateConversationInputSchema = z.strictObject({
   workspaceId: Id, title: Text, mode: z.enum(["single", "team"]), primaryParticipantIndex: z.number().int().nonnegative(),
-  participants: z.array(z.strictObject({ profileId: Id, name: Text, responsibility: Text })).min(1).max(32),
+  participants: z.array(z.strictObject({ profileId: Id, name: Text, responsibility: Text, profile: ConversationProfileSchema.optional() })).min(1).max(32),
 }).superRefine((input, ctx) => {
   if (input.primaryParticipantIndex >= input.participants.length) ctx.addIssue({ code: "custom", path: ["primaryParticipantIndex"], message: "primary participant index is out of range" });
 });
