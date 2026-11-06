@@ -203,7 +203,23 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           if (value.state === "deleted" && envelope.command.kind !== "restore") throw new ApiError(409, "CONVERSATION_DELETED");
           const revision = value.revision, command = envelope.command;
           let messageId: string | undefined;
-          if (command.kind === "attachment.add") {
+          if (command.kind === "primary.set") {
+            const target = value.participants.find(participant => participant.id === command.targetParticipantId && participant.enabled);
+            if (!target) throw new ApiError(400, "PRIMARY_TARGET_INVALID");
+            value.primaryParticipantId = target.id; value.primaryRevision++;
+          } else if (command.kind === "member.remove") {
+            const target = value.participants.find(participant => participant.id === command.participantId && participant.enabled);
+            if (!target) throw new ApiError(404, "PARTICIPANT_NOT_FOUND");
+            if (value.participants.filter(participant => participant.enabled).length <= 1) throw new ApiError(409, "LAST_PARTICIPANT");
+            target.enabled = false; target.leftSequence = transport.events.length;
+            if (value.primaryParticipantId === target.id) { const replacement = value.participants.find(participant => participant.enabled && participant.id !== target.id); if (!replacement) throw new ApiError(409, "PRIMARY_REPLACEMENT_REQUIRED"); value.primaryParticipantId = replacement.id; value.primaryRevision++; }
+          } else if (command.kind === "member.config") {
+            const target = value.participants.find(participant => participant.id === command.participantId && participant.enabled);
+            if (!target) throw new ApiError(404, "PARTICIPANT_NOT_FOUND");
+            if (!options.validateProfile) throw new ApiError(503, "PROFILE_UNAVAILABLE");
+            try { const profile = await options.validateProfile(command.profile); target.profile = profile; target.toolId = profile.toolId; target.configRevision = (target.configRevision ?? 0) + 1; target.configHash = digest(profile); }
+            catch { throw new ApiError(400, "UNSUPPORTED_PROFILE"); }
+          } else if (command.kind === "attachment.add") {
             if (value.attachments?.some(attachment => attachment.id === command.attachment.id)) throw new ApiError(409, "ATTACHMENT_EXISTS");
             const participants = new Set(value.participants.filter(participant => participant.enabled).map(participant => participant.id));
             if (command.attachment.permissions.some(permission => !participants.has(permission.participantId))) throw new ApiError(403, "ATTACHMENT_PERMISSION_SCOPE");

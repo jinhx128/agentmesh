@@ -417,6 +417,7 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
   - 动作/产出：预览原文/摘要/省略、scopeRevision、join/left边界、只扩展授权、新成员独立绑定；附件元数据、会话/成员文件权限revision与认证接口、来源可见范围传递，邀请不隐式授予旧附件。
   - 验证：1→多人→1原A不换binding，未授权正文/任务/材料/派生摘要不间接泄露；真实provider专属cwd/epoch关闭自动记忆探针（无工具也要测）；@公开可见与退出重入规则。D；提交：`功能(conversation)：邀请成员并授予会话历史`。
 - [ ] P3.3 主Agent切换、移除与删除恢复。
+  - 进度记录（2026-11-07，进行中）：已实现 primary.set、member.remove、member.config 的 CAS/启用成员校验与旧消息寻址保留；最后成员拒绝移除，移除主自动接任。定向1/1、构建/边界通过；删除恢复已由P2基础命令覆盖，工作责任交接和真实Provider配置下一安全回合仍待本slice补齐。
   - 依赖：P3.2；文件：runtime conversations/primary/participants/controls、GUI成员条、SDK/CLI；测试`conversation-primary.test.ts`、`conversation-member-lifecycle.test.ts`。
   - 动作/产出：primary.set、接收者冻结、切主公开事件、成员model/reasoning配置revision与下个安全回合生效（工具固定；验证过的原生切换或明确新epoch续接）、工作责任交接原语（原子owner/coordinator/authorityRevision变更与安全边界校验）、待处理消息改投/取消、删除恢复。本阶段通过runtime结构化测试入口/fixture建立WorkItem与活动turn测试，尚不交付自然语言建工作；自然语言在P4接同合同。工作责任迁移只在此实现一次，P4复用。
   - 验证：A执行时切B不打断A，旧消息仍A、新消息B，@C不改主；并发切主/发送/修订冲突；改成员模型/强度时当前turn配置不变、下一turn取新revision、不支持选项/工具变更拒绝、原生切换能力未验证不得假resume；新主不继承隐藏历史；移除主同步接替/最后成员拒移除、unknown不伪删、恢复不重放。D；提交：`功能(conversation)：切换主Agent并管理成员生命周期`。
