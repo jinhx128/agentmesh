@@ -2,10 +2,14 @@ import { z } from "zod";
 
 const Id = z.string().min(1).max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/);
 const Revision = z.number().int().nonnegative();
+const GrantInput = z.strictObject({ boundarySequence: Revision, selectedMessageIds: z.array(Id).max(1000), summaryRef: Id.nullable().optional(), sourceRefs: z.array(Id).max(1000).optional() });
 export const ConversationMessageSchema = z.strictObject({
   id: Id, sequence: Revision, text: z.string().min(1).max(65536),
   addressedParticipantIds: z.array(Id).min(1).max(32), primaryRevision: Revision,
   effectiveParticipantIds: z.array(Id).min(1).max(32).optional(), disposition: z.enum(["redirected", "cancelled"]).optional(),
+  senderParticipantId: Id.optional(), inputMessageIds: z.array(Id).max(1000).optional(), attachmentIds: z.array(Id).max(100).optional(),
+  createdAt: z.string().datetime().optional(),
+  deliveries: z.array(z.strictObject({ participantId: Id, turnId: Id, state: z.enum(["starting", "running", "succeeded", "failed", "cancelled", "unknown"]), outputMessageId: Id.nullable() })).max(32).optional(),
   status: z.enum(["queued", "running", "succeeded", "failed", "cancelled", "unknown"]),
   attempts: z.array(z.strictObject({ id: Id, epoch: z.number().int().positive(),
     state: z.enum(["queued", "starting", "running", "succeeded", "failed", "cancelled", "unknown"]),
@@ -28,8 +32,9 @@ export const ConversationCommandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("delete") }), z.strictObject({ kind: z.literal("restore") }),
   z.strictObject({ kind: z.literal("retry"), messageId: Id }),
   z.strictObject({ kind: z.literal("invite"), participant: z.strictObject({ profileId: Id, name: z.string().trim().min(1).max(160), responsibility: z.string().trim().min(1).max(500), profile: z.object({ toolId: Id, model: z.string().min(1).max(256), reasoningEffort: z.string().min(1).max(32) }).optional() }), grant: z.strictObject({ boundarySequence: Revision, selectedMessageIds: z.array(Id).max(1000), summaryRef: Id.nullable().optional(), sourceRefs: z.array(Id).max(1000).optional() }) }),
+  z.strictObject({ kind: z.literal("history.grant"), participantId: Id, expectedEpoch: z.number().int().positive(), expectedScopeRevision: Revision, grant: GrantInput }),
   z.strictObject({ kind: z.literal("attachment.add"), attachment: z.object({ id: Id, name: z.string().min(1).max(255), mimeType: z.string().min(1).max(160), size: z.number().int().nonnegative().max(128 * 1024 * 1024), contentHash: z.string().regex(/^[a-f0-9]{64}$/), source: z.unknown(), permissions: z.array(z.object({ participantId: Id, access: z.enum(["read", "edit"]) })).max(32) }) }),
-  z.strictObject({ kind: z.literal("attachment.permissions"), attachmentId: Id, expectedPermissionRevision: Revision, permissions: z.array(z.object({ participantId: Id, access: z.enum(["read", "edit"]) })).max(32) }),
+  z.strictObject({ kind: z.literal("attachment.permissions"), attachmentId: Id, expectedPermissionRevision: Revision, permissions: z.array(z.object({ participantId: Id, access: z.enum(["read", "edit"]) })).max(32), replaceSessions: z.array(z.strictObject({ participantId: Id, expectedEpoch: z.number().int().positive() })).max(32).optional() }),
   z.strictObject({ kind: z.literal("primary.set"), targetParticipantId: Id, expectedPrimaryRevision: Revision.optional() }),
   z.strictObject({ kind: z.literal("member.remove"), participantId: Id, replacementParticipantId: Id.optional(), pendingMessages: z.discriminatedUnion("kind", [z.strictObject({ kind: z.literal("cancel") }), z.strictObject({ kind: z.literal("redirect"), participantId: Id })]).optional() }),
   z.strictObject({ kind: z.literal("member.config"), participantId: Id, expectedEpoch: z.number().int().positive().optional(), replaceSession: z.boolean().optional(), profile: z.object({ toolId: Id, model: z.string().min(1).max(256), reasoningEffort: z.string().min(1).max(32) }) }),

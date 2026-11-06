@@ -3,7 +3,8 @@ import { createConversationApi } from "@agentmesh/runtime/src/conversations/api.
 import { runtimeDirectory } from "@agentmesh/runtime/src/service/storage.js";
 import path from "node:path";
 import { StudioDiscovery } from "./discovery.js";
-import type { ConversationProfile } from "@agentmesh/core";
+import { ConversationProfileSchema, type ConversationProfile } from "@agentmesh/core";
+import { ConversationCapabilities } from "@agentmesh/runtime/src/conversations/capabilities.js";
 import { InvocationResourcePermits, PermitRecoveryInput, PermitRecoveryConflict } from "@agentmesh/runtime/src/invocations/resource-permits.js";
 
 // Installed CLI and Desktop resolve this bundled entrypoint. It opens no GUI.
@@ -15,7 +16,8 @@ const validateProfile = async (profile: ConversationProfile): Promise<Conversati
   if (!result.models.includes(profile.model) || !result.reasoningEfforts.includes(profile.reasoningEffort)) throw new Error("UNSUPPORTED_PROFILE");
   return profile;
 };
-const conversations = createConversationApi({ root: authorityRoot, validateProfile });
+const capabilities = new ConversationCapabilities(authorityRoot);
+const conversations = createConversationApi({ root: authorityRoot, validateProfile, validateHistoryIsolation: profile => capabilities.verified(profile) });
 const worker = workerEntrypoint ? createRuntimeCliWorkerHandler({ entrypoint: workerEntrypoint, authorityRoot }) : undefined;
 const service = await runRuntimeService({
   directory: process.env.AGENTMESH_RUNTIME_DIRECTORY,
@@ -23,6 +25,25 @@ const service = await runRuntimeService({
   handler: async (request, response, context) => {
     const route = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
     const model = route.match(/^\/api\/v1\/agents\/tools\/([a-z0-9-]+)$/);
+    const capability = route.match(/^\/api\/v1\/agents\/tools\/([a-z0-9-]+)\/(capability|probe)$/);
+    if (capability) {
+      try {
+        let input: unknown;
+        if (capability[2] === "probe" && request.method === "POST") {
+          const chunks: Buffer[] = []; let size = 0;
+          for await (const chunk of request) { size += Buffer.byteLength(chunk); if (size > 8192) throw new Error("INVALID_PROFILE"); chunks.push(Buffer.from(chunk)); }
+          input = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        } else if (capability[2] === "capability" && request.method === "GET") {
+          const url = new URL(request.url!, "http://127.0.0.1"); input = { toolId: capability[1], model: url.searchParams.get("model"), reasoningEffort: url.searchParams.get("reasoningEffort") };
+        } else throw new Error("INVALID_METHOD");
+        const profile = ConversationProfileSchema.parse(input);
+        if (profile.toolId !== capability[1]) throw new Error("INVALID_PROFILE");
+        await validateProfile(profile);
+        const result = capability[2] === "probe" ? capabilities.request(profile) : await capabilities.status(profile);
+        response.writeHead(capability[2] === "probe" ? 202 : 200, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify(result));
+      } catch { response.writeHead(400, { "content-type": "application/json" }); response.end(JSON.stringify({ code: "INVALID_OR_UNSUPPORTED_PROFILE" })); }
+      return true;
+    }
     if (request.method === "GET" && (route === "/api/v1/agents/tools" || model)) {
       try { const result = model ? await discovery.read("conversationToolModels", { toolId: model[1] }) : await discovery.read("conversationTools", {});
         response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify(result)); }
@@ -46,8 +67,8 @@ const service = await runRuntimeService({
     }
     return await conversations.handle(request, response, context) || await worker?.handle(request, response) || false;
   },
-  onStop: async () => { discovery.close(); await conversations.stop(); await worker?.stop(); },
-  canIdle: () => (worker?.activeCount() ?? 0) === 0,
+  onStop: async () => { await capabilities.stop(); discovery.close(); await conversations.stop(); await worker?.stop(); },
+  canIdle: () => (worker?.activeCount() ?? 0) === 0 && capabilities.activeCount() === 0,
   inspectImpact: worker?.inspectImpact,
 });
 for (const signal of ["SIGTERM", "SIGINT"] as const) {

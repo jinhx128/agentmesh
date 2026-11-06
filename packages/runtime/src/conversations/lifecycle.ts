@@ -12,7 +12,8 @@ const terminal = (state: string) => ["completed", "cancelled", "failed"].include
 export function assertParticipantIdle(value: Conversation, participantId: string, workItemId?: string): void {
   if ((value.turns ?? []).some(turn => turn.participantId === participantId && active(turn.state) && (!workItemId || turn.workItemId === workItemId))
     || value.transport?.messages.some(message => (message.effectiveParticipantIds ?? message.addressedParticipantIds).includes(participantId)
-      && (active(message.status) || message.attempts?.some(attempt => active(attempt.state))))) conflict("WAITING_RECONCILE");
+      && (message.deliveries ? message.deliveries.some(delivery => delivery.participantId === participantId && active(delivery.state))
+        : active(message.status) || message.attempts?.some(attempt => active(attempt.state))))) conflict("WAITING_RECONCILE");
 }
 
 /** Apply only when preparing the next turn, never to a frozen invocation. */
@@ -24,20 +25,29 @@ export function applyPendingConfiguration(value: Conversation, participantId: st
   assertParticipantIdle(value, participantId);
   if (pending.expectedEpoch !== participant.sessionEpoch) conflict("SESSION_EPOCH_CONFLICT");
   if (pending.replaceSession) {
-    const previousEpoch = participant.sessionEpoch++;
-    // A replacement carries exactly the approved scope; historical grants remain auditable.
-    value.historyGrants.push(...value.historyGrants.filter(grant => grant.recipientParticipantId === participantId && grant.epoch === previousEpoch)
-      .map(grant => ({ ...grant, id: randomUUID(), epoch: participant.sessionEpoch })));
+    replaceParticipantEpoch(value, participantId, pending.expectedEpoch);
   }
   participant.profile = pending.profile; participant.configHash = pending.hash; participant.configRevision = pending.revision;
   delete participant.pendingConfig;
+}
+
+export function replaceParticipantEpoch(value: Conversation, participantId: string, expectedEpoch: number): void {
+  const participant = value.participants.find(p => p.id === participantId && p.enabled);
+  if (!participant || participant.sessionEpoch !== expectedEpoch) conflict("SESSION_EPOCH_CONFLICT");
+  assertParticipantIdle(value, participantId);
+  const previousEpoch = participant.sessionEpoch++;
+  value.historyGrants.push(...value.historyGrants.filter(grant => grant.recipientParticipantId === participantId && grant.epoch === previousEpoch)
+    .map(grant => ({ ...grant, id: randomUUID(), epoch: participant.sessionEpoch })));
+  for (const attachment of value.attachments ?? []) for (const permission of attachment.permissions) if (permission.participantId === participantId && permission.epoch === previousEpoch) permission.epoch = participant.sessionEpoch;
+  if (participant.pendingConfig) { participant.pendingConfig.expectedEpoch = participant.sessionEpoch; participant.pendingConfig.replaceSession = false; }
 }
 
 /** Caller persists the entire conversation with CAS before spawning a provider. */
 export function freezeConversationTurn(value: Conversation, messageId: string, participantId: string, workItemId: string | null = null) {
   if (value.state !== "active" || !value.transport || value.transport.queue.frozen) conflict("QUEUE_FROZEN");
   const message = value.transport.messages.find(m => m.id === messageId);
-  if (!message || message.status !== "queued" || !(message.effectiveParticipantIds ?? message.addressedParticipantIds).includes(participantId)) conflict("MESSAGE_NOT_DELIVERABLE");
+  if (!message || message.senderParticipantId || !["queued", "running"].includes(message.status) || !(message.effectiveParticipantIds ?? message.addressedParticipantIds).includes(participantId)
+    || message.deliveries?.some(delivery => delivery.participantId === participantId)) conflict("MESSAGE_NOT_DELIVERABLE");
   assertParticipantIdle(value, participantId); applyPendingConfiguration(value, participantId);
   const participant = value.participants.find(p => p.id === participantId && p.enabled);
   if (!participant?.profile || !participant.configHash) conflict("PROFILE_UNAVAILABLE");
@@ -45,6 +55,7 @@ export function freezeConversationTurn(value: Conversation, messageId: string, p
     epoch: participant.sessionEpoch, configRevision: participant.configRevision ?? 0,
     profileHash: participant.configHash, profile: { ...participant.profile }, state: "starting" as const };
   (value.turns ??= []).push(turn); message.status = "running";
+  (message.deliveries ??= []).push({ participantId, turnId: turn.id, state: "starting", outputMessageId: null });
   (message.attempts ??= []).push({ id: turn.id, epoch: turn.epoch, state: "starting", code: null, unspawned: true, startedAt: null, endedAt: null });
   return turn;
 }

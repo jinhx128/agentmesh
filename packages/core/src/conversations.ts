@@ -32,7 +32,6 @@ export const HistoryGrantSchema = z.strictObject({
   selectedMessageIds: z.array(Id).max(1000), summaryRef: Id.nullable(), sourceRefs: z.array(Id).max(1000),
   scopeRevision: Revision, createdBy: z.literal("user"), epoch: z.number().int().positive(),
 }).superRefine((grant, ctx) => {
-  if (grant.selectedMessageIds.length === 0 && grant.summaryRef === null && grant.sourceRefs.length === 0) ctx.addIssue({ code: "custom", path: ["selectedMessageIds"], message: "history grant must contain selected messages, summary or sources" });
   if (new Set(grant.selectedMessageIds).size !== grant.selectedMessageIds.length || new Set(grant.sourceRefs).size !== grant.sourceRefs.length) ctx.addIssue({ code: "custom", path: ["selectedMessageIds"], message: "history grant references must be unique" });
 });
 export type HistoryGrant = z.infer<typeof HistoryGrantSchema>;
@@ -50,6 +49,7 @@ export const ConversationTurnSchema = z.strictObject({
   id: Id, messageId: Id, participantId: Id, workItemId: Id.nullable(),
   channel: z.enum(["control", "execution"]), epoch: z.number().int().positive(),
   configRevision: Revision, profileHash: Hash, profile: ConversationProfileSchema,
+  inputMessageIds: z.array(Id).max(1000).optional(),
   state: z.enum(["starting", "running", "succeeded", "failed", "cancelled", "unknown"]),
 });
 export const ConversationWorkSchema = z.strictObject({ goal: RoomGoalSchema, authority: WorkItemSchema, tasks: z.array(RoomTaskSchema) });
@@ -94,6 +94,30 @@ export const ConversationSchema = z.strictObject({
   if (new Set((conversation.work ?? []).map(work => work.goal.id)).size !== (conversation.work ?? []).length) ctx.addIssue({ code: "custom", path: ["work"], message: "duplicate canonical goal" });
   for (const turn of conversation.turns ?? []) if (!conversation.participants.some(p => p.id === turn.participantId && turn.epoch <= p.sessionEpoch)
     || !conversation.transport?.messages.some(m => m.id === turn.messageId)) ctx.addIssue({ code: "custom", path: ["turns"], message: "turn scope mismatch" });
+  const attachments = new Map((conversation.attachments ?? []).map(attachment => [attachment.id, attachment]));
+  if (attachments.size !== (conversation.attachments ?? []).length) ctx.addIssue({ code: "custom", path: ["attachments"], message: "duplicate attachment" });
+  const visited = new Set<string>(), visiting = new Set<string>();
+  const validSources = (id: string): boolean => {
+    if (visited.has(id)) return true;
+    const attachment = attachments.get(id); if (!attachment || visiting.has(id)) return false;
+    visiting.add(id);
+    if (attachment.source.kind === "derived" && !attachment.source.parentAttachmentIds.every(validSources)) return false;
+    visiting.delete(id); visited.add(id); return true;
+  };
+  for (const attachment of attachments.values()) {
+    if (attachment.conversationId !== conversation.id || !validSources(attachment.id)) ctx.addIssue({ code: "custom", path: ["attachments"], message: "attachment scope, source or dependency cycle invalid" });
+    const source = attachment.source;
+    if (source.kind === "upload" && (source.attachmentId !== attachment.id || source.contentHash !== attachment.contentHash)
+      || source.kind === "workspace" && (source.workspaceId !== conversation.workspaceId || source.executionRootId !== conversation.executionRootId)) ctx.addIssue({ code: "custom", path: ["attachments"], message: "attachment source identity mismatch" });
+    if (new Set(attachment.permissions.map(p => p.participantId)).size !== attachment.permissions.length
+      || attachment.permissions.some(permission => !conversation.participants.some(p => p.id === permission.participantId && permission.epoch <= p.sessionEpoch) || permission.revision !== attachment.permissionRevision)) ctx.addIssue({ code: "custom", path: ["attachments"], message: "attachment permission scope mismatch" });
+  }
+  const messages = new Map((conversation.transport?.messages ?? []).map(message => [message.id, message]));
+  for (const message of messages.values()) {
+    if (message.senderParticipantId && (!conversation.participants.some(p => p.id === message.senderParticipantId) || !message.inputMessageIds?.length)
+      || message.inputMessageIds?.some(id => !messages.has(id) || messages.get(id)!.sequence >= message.sequence)
+      || message.attachmentIds?.some(id => !attachments.has(id))) ctx.addIssue({ code: "custom", path: ["transport", "messages"], message: "message source provenance or attachment scope invalid" });
+  }
 });
 export type Conversation = z.infer<typeof ConversationSchema>;
 export const CreateConversationInputSchema = z.strictObject({

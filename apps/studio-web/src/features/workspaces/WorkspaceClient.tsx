@@ -6,6 +6,7 @@ import { DesktopQuitDialog } from "../desktop/DesktopQuitDialog.js";
 import { ManualView } from "../manual/ManualView.js";
 import { NewConversation } from "./NewConversation.js";
 import { MemberActions } from "./MemberActions.js";
+import { InviteMember } from "./InviteMember.js";
 import { RecoveryCenter } from "../recovery/RecoveryCenter.js";
 import { conversationDraftKey, deliveryExplanation, type MemberChoice, type ToolOption, type WorkspaceMeta } from "./model.js";
 
@@ -147,15 +148,6 @@ export function WorkspaceClient() {
     <NewConversation opened={creating && !!workspaceId} tools={tools} client={client} busy={busy} error={error} onClose={() => setCreating(false)} onCreate={(title, members, primary) => void create(title, members, primary)} />
     <InviteMember opened={invite && !!current} client={client} workspaceId={workspaceId} conversation={current} onClose={() => setInvite(false)} onDone={() => { setInvite(false); setRefreshVersion(value => value + 1); }} />
   </>;
-}
-
-function InviteMember({ opened, client, workspaceId, conversation, onClose, onDone }: { opened: boolean; client: ReturnType<typeof createStudioApiClient>; workspaceId: string; conversation?: ConversationView; onClose: () => void; onDone: () => void }) {
-  const [name, setName] = useState("B"), [responsibility, setResponsibility] = useState("复核"), [error, setError] = useState<string>();
-  const publicMessages = conversation?.transport?.messages.filter(message => message.status !== "unknown") ?? [];
-  return <Modal opened={opened} onClose={onClose} title="邀请成员并授权历史"><Stack><TextInput label="成员名称" value={name} onChange={event => setName(event.currentTarget.value)} /><TextInput label="职责" value={responsibility} onChange={event => setResponsibility(event.currentTarget.value)} /><Text size="xs" c="dimmed">默认只显示本会话已公开的消息；选择授权范围不会复制原成员的 provider session。</Text>{publicMessages.map(message => <Checkbox key={message.id} label={message.text.slice(0, 100)} defaultChecked />)}{error && <Alert color="red">{error}</Alert>}<Button onClick={() => {
-    if (!conversation) return; const selectedMessageIds = publicMessages.map(message => message.id);
-    void client.postJson(route(workspaceId, conversation.id, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId: crypto.randomUUID(), workspaceId, conversationId: conversation.id, expectedRevision: conversation.revision, command: { kind: "invite", participant: { profileId: "direct", name: name.trim(), responsibility: responsibility.trim() }, grant: { selectedMessageIds, boundarySequence: conversation.transport?.events.length ?? 0 } } }).then(onDone).catch(failure => setError(errorText(failure)));
-  }}>授予所选历史并邀请</Button></Stack></Modal>;
 }
 
 export function WorkspaceView({ workspaces, workspaceId, conversations, selected, onOpen, onWorkspace, onSelect, onCreate, onRecords, onManual, onSettings, busy, error, children }: {

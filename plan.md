@@ -413,6 +413,7 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - [ ] P3.2 邀请与可验证历史共享。
   - 进度记录（2026-11-07）：完成 HistoryGrant 邀请与附件 metadata/source/permissionRevision/CAS 合同及接口校验。新成员独立participant/sessionEpoch，授权只包含选定公开消息；重复成员名、越界sequence、未知消息、不支持profile、未知附件成员和权限revision冲突均拒绝；附件可见性按participant read/edit权限隔离。定向4/4通过，边界/构建/diff通过；实际字节上传、附件卡片和受控文件读取归P4.3/P5.1。[日志](docs/reviews/workspace-client/P3.2.md)。提交`3c6ff4d`、`4b12b94`及本次收口提交。下一步P3.3。
   - 事实校准（2026-11-07）：撤销提前完成的勾选。前述4项测试只证明基础合同，尚未证明实际上下文过滤、派生来源权限交集、真实provider自动记忆隔离、UI选择及profile提交正确；这些是本slice原要求，不能以归入后续阶段代替。已提交基础实现保留，完成状态待实际验证后更新。
+  - 补齐记录（2026-11-07）：历史API/context同源过滤、输入来源继承、history.grant只扩展、附件来源/路径/epoch与派生权限求交、权限缩小显式换epoch、邀请UI选择及profile已修复；8项定向通过，后续只复跑4个变更相关用例通过，前端/边界通过。真实claude-sonnet-5的5次禁工具调用完成续聊/跨成员/新epoch/自动记忆正反对照，合成memory文件未变；Opus5探针被provider拒绝，不启用其部分历史能力，不用Opus5.5代替。剩实际队列投递与原绑定1→多人→1联合演练，继续本slice；[证据](docs/reviews/workspace-client/P3.2.md)。
   - 依赖：P3.1；文件：runtime context/grants/participants、邀请UI/API/SDK/CLI；测试`participant-history-grant.test.ts`。
   - 动作/产出：预览原文/摘要/省略、scopeRevision、join/left边界、只扩展授权、新成员独立绑定；附件元数据、会话/成员文件权限revision与认证接口、来源可见范围传递，邀请不隐式授予旧附件。
   - 验证：1→多人→1原A不换binding，未授权正文/任务/材料/派生摘要不间接泄露；真实provider专属cwd/epoch关闭自动记忆探针（无工具也要测）；@公开可见与退出重入规则。D；提交：`功能(conversation)：邀请成员并授予会话历史`。
@@ -508,5 +509,5 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - 本版覆盖所有最新决定；旧五轮审查只保留为历史证据，见[设计审查记录](docs/reviews/workspace-client/2026-11-05-design-review.md)。
 - 本轮独立review：workflow-20261105233047（1 Must/3 Should/3 Nit）、workflow-20261105233914（前轮闭合，新增2 Should/2 Nit）、workflow-20261106001040（前轮闭合，仅2 Nit）。均真实fresh/hermetic、exit 0；末轮两处表述逐字收敛后主控自审关闭，没有再做第四轮整文复审。
 - 文档验证：12节连续、12项需求、18项验收、26个唯一slice、7个阶段及Z门禁；链接、占位符、尾空格与git diff --check通过。核对了当前CLI命令族、coordinator权限、旧许可路径与构建/测试脚本；没有运行产品测试。实施已进入P0.1；设计审查不替代产品阶段验收。
-- **唯一当前下一步：P3.2—补齐实际历史/派生来源授权和真实provider隔离验证。**P3.1完成，P3.2提前勾选已据实撤销；P3.3安全原语已补齐，真实续聊联合验收尚未完成。P2阶段门禁已闭合，产品仍not_ready；见[接续说明](docs/reviews/workspace-client/HANDOFF.md)。**执行优先约束：局部修复只做定向回归，阶段Z不跑全量；下一次全量只在P6.1最终交付，节省时间和token。**
+- **唯一当前下一步：P3.2—接入真实队列投递与独立原生绑定，完成1→多人→1授权联合演练。**历史/附件授权原语与Sonnet5真实隔离探针已补齐；P3.3安全原语已补齐，真实续聊联合验收尚未完成。P2阶段门禁已闭合，产品仍not_ready；见[接续说明](docs/reviews/workspace-client/HANDOFF.md)。**执行优先约束：局部修复只做定向回归，阶段Z不跑全量；下一次全量只在P6.1最终交付，节省时间和token。**
 - 设计阶段未改业务代码/用户数据。实施自2026-11-06开始，各slice收尾记录真实验证和提交；不自动删除用户旧数据。

@@ -15,9 +15,9 @@ test("attachment metadata is scoped to a conversation and permissions are explic
 
 test("attachment metadata permissions use a conversation revision and reject unknown members", async () => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-attachment-api-"))), workspacePath = path.join(root, "workspace"); mkdirSync(workspacePath);
-  const api = createConversationApi({ root: path.join(root, "client-v1") }), service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
+  const api = createConversationApi({ root: path.join(root, "client-v1"), validateProfile: async profile => profile }), service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
   try {
-    const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspacePath), created = await client.create({ workspaceId: ws.id, title: "files", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "p", name: "P", responsibility: "work" }] });
+    const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspacePath), created = await client.create({ workspaceId: ws.id, title: "files", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "p", name: "P", responsibility: "work", profile: { toolId: "claude-code-cli", model: "test", reasoningEffort: "none" } }] });
     const current = await client.show(ws.id, created.conversationId), participant = current.participants[0];
     const added = await client.command(ws.id, created.conversationId, { kind: "attachment.add", attachment: { id: "att-1", name: "note.txt", mimeType: "text/plain", size: 4, contentHash: "a".repeat(64), source: { kind: "upload", attachmentId: "att-1", contentHash: "a".repeat(64) }, permissions: [{ participantId: participant.id, access: "read" }] } }, "attach-1", current.revision);
     const after = await client.show(ws.id, created.conversationId); assert.equal(after.attachments?.[0].permissionRevision, 0); assert.equal(added.conversationId, created.conversationId);
@@ -25,5 +25,11 @@ test("attachment metadata permissions use a conversation revision and reject unk
     assert.equal((await client.show(ws.id, created.conversationId)).attachments?.[0].permissions[0].access, "edit");
     await assert.rejects(client.command(ws.id, created.conversationId, { kind: "attachment.permissions", attachmentId: "att-1", expectedPermissionRevision: 0, permissions: [] }, "attach-stale", changed.revision), /ATTACHMENT_PERMISSION_CONFLICT/);
     await assert.rejects(client.command(ws.id, created.conversationId, { kind: "attachment.add", attachment: { id: "att-2", name: "x", mimeType: "text/plain", size: 1, contentHash: "b".repeat(64), source: { kind: "upload", attachmentId: "att-2", contentHash: "b".repeat(64) }, permissions: [{ participantId: "unknown", access: "read" }] } }, "attach-unknown", changed.revision), /ATTACHMENT_PERMISSION_SCOPE/);
+    const bound = api.store.read(ws.id, created.conversationId);
+    bound.providerSessionBindings.push({ workspaceId: ws.id, conversationId: created.conversationId, participantId: participant.id, channel: "control", epoch: 1, profileHash: bound.participants[0].configHash!, cwdPath: "/private/test-control", cwdDev: 1, cwdIno: 1, executionRootId: null });
+    bound.revision++; await api.store.save(bound, bound.revision - 1);
+    await assert.rejects(client.command(ws.id, created.conversationId, { kind: "attachment.permissions", attachmentId: "att-1", expectedPermissionRevision: 1, permissions: [] }, "revoke-implicit", bound.revision), /SESSION_REPLACEMENT_REQUIRED/);
+    await client.command(ws.id, created.conversationId, { kind: "attachment.permissions", attachmentId: "att-1", expectedPermissionRevision: 1, permissions: [], replaceSessions: [{ participantId: participant.id, expectedEpoch: 1 }] }, "revoke-explicit", bound.revision);
+    const revoked = api.store.read(ws.id, created.conversationId); assert.equal(revoked.participants[0].sessionEpoch, 2); assert.deepEqual(revoked.attachments![0].permissions, []); assert.equal(revoked.providerSessionBindings[0].epoch, 1);
   } finally { await service.close(); rmSync(root, { recursive: true, force: true }); }
 });

@@ -4,6 +4,8 @@ export const PROTOCOL_VERSION = 1;
 export const DATA_VERSION = 1;
 export interface ServiceEndpoint { url: string; token: string; instanceId: string; epoch: number; protocolVersion: number; dataVersion: number }
 export interface Workspace { id: string; path: string; dev: number; ino: number; label: string; enabled?: boolean }
+export interface ConversationProfile { toolId: string; model: string; reasoningEffort: string }
+export interface ControlCapabilityStatus { state: "unverified" | "running" | "verified" | "failed"; code?: string }
 export interface CreateConversation {
   workspaceId: string; title: string; mode: "single" | "team"; primaryParticipantIndex: number;
   participants: Array<{ profileId: string; name: string; responsibility: string; profile?: { toolId: string; model: string; reasoningEffort: string } }>;
@@ -17,8 +19,9 @@ export type ExecutionCommand = "call" | "run" | "flow.run" | "flow.dispatch" | "
 export type ConversationCommand = { kind: "send"; text: string; participantIds?: string[] }
   | { kind: "pause" | "resume" | "delete" | "restore" } | { kind: "retry"; messageId: string }
   | { kind: "invite"; participant: { profileId: string; name: string; responsibility: string; profile?: { toolId: string; model: string; reasoningEffort: string } }; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }
+  | { kind: "history.grant"; participantId: string; expectedEpoch: number; expectedScopeRevision: number; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }
   | { kind: "attachment.add"; attachment: { id: string; name: string; mimeType: string; size: number; contentHash: string; source: unknown; permissions: Array<{ participantId: string; access: "read" | "edit" }> } }
-  | { kind: "attachment.permissions"; attachmentId: string; expectedPermissionRevision: number; permissions: Array<{ participantId: string; access: "read" | "edit" }> }
+  | { kind: "attachment.permissions"; attachmentId: string; expectedPermissionRevision: number; permissions: Array<{ participantId: string; access: "read" | "edit" }>; replaceSessions?: Array<{ participantId: string; expectedEpoch: number }> }
   | { kind: "primary.set"; targetParticipantId: string; expectedPrimaryRevision?: number }
   | { kind: "member.remove"; participantId: string; replacementParticipantId?: string; pendingMessages?: { kind: "cancel" } | { kind: "redirect"; participantId: string } }
   | { kind: "member.config"; participantId: string; expectedEpoch?: number; replaceSession?: boolean; profile: { toolId: string; model: string; reasoningEffort: string } }
@@ -99,12 +102,14 @@ export class ConversationClient {
     return this.request(`/api/v1/${kind}/${safeId(recordId)}/artifacts?workspaceId=${safeId(workspaceId)}&path=${encodeURIComponent(relative)}`);
   }
   workspaces(): Promise<{ workspaces: Workspace[] }> { return this.request("/api/v1/workspaces"); }
+  capability(profile: ConversationProfile): Promise<ControlCapabilityStatus> { return this.request(`/api/v1/agents/tools/${safeId(profile.toolId)}/capability?model=${encodeURIComponent(profile.model)}&reasoningEffort=${encodeURIComponent(profile.reasoningEffort)}`); }
+  probe(profile: ConversationProfile): Promise<ControlCapabilityStatus> { return this.request(`/api/v1/agents/tools/${safeId(profile.toolId)}/probe`, profile); }
   create(input: CreateConversation, requestId: string = randomUUID()): Promise<Receipt> { return this.request("/api/v1/conversations", { schemaVersion: 1, clientId: this.clientId, requestId, input }); }
   list(workspaceId?: string): Promise<{ conversations: ConversationView[] }> { return this.request(`/api/v1/conversations${workspaceId ? `?workspaceId=${safeId(workspaceId)}` : ""}`); }
   private route(workspaceId: string, conversationId: string, suffix = "") { return `/api/v1/conversations/${safeId(conversationId)}${suffix}?workspaceId=${safeId(workspaceId)}`; }
   show(workspaceId: string, conversationId: string): Promise<ConversationView> { return this.request(this.route(workspaceId, conversationId)); }
-  messages(workspaceId: string, conversationId: string, before?: number, limit = 20): Promise<{ messages: NonNullable<ConversationView["transport"]>["messages"]; hasMore: boolean; nextBefore: number }> {
-    return this.request(`${this.route(workspaceId, conversationId, "/messages")}&limit=${limit}${before === undefined ? "" : `&before=${before}`}`);
+  messages(workspaceId: string, conversationId: string, before?: number, limit = 20, participantId?: string): Promise<{ messages: NonNullable<ConversationView["transport"]>["messages"]; hasMore: boolean; nextBefore: number }> {
+    return this.request(`${this.route(workspaceId, conversationId, "/messages")}&limit=${limit}${before === undefined ? "" : `&before=${before}`}${participantId ? `&participantId=${safeId(participantId)}` : ""}`);
   }
   messageEvidence(workspaceId: string, conversationId: string, messageId: string): Promise<MessageEvidence> {
     return this.request(this.route(workspaceId, conversationId, `/messages/${safeId(messageId)}/evidence`));

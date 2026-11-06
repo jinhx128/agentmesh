@@ -5,7 +5,10 @@ import { CommandEnvelopeSchema, CreateConversationInputSchema, assertConversatio
 import type { RuntimeServiceContext } from "../service/types.js";
 import { ConversationStorage, type ConversationStorageOptions } from "./storage.js";
 import { conversationMessageEvidence } from "./evidence.js";
-import { ConversationControlError as ApiError, applyMemberControl, assertConversationQuiescent, profileHash, memberRemovalImpact } from "./lifecycle.js";
+import { ConversationControlError as ApiError, applyMemberControl, assertConversationQuiescent, profileHash, memberRemovalImpact, replaceParticipantEpoch } from "./lifecycle.js";
+import { visibleConversationMessages } from "./context.js";
+import { attachmentAccess } from "./attachments.js";
+import { expandHistoryGrant, validateHistorySelection } from "./grants.js";
 
 function json(response: ServerResponse, status: number, value: unknown) {
   response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify(value));
@@ -28,7 +31,8 @@ function append(transport: ConversationTransport, kind: string, requestId: strin
 }
 
 /** The HTTP transport owns no provider execution. P3/P4 consume the durable queue. */
-export function createConversationApi(options: ConversationStorageOptions & { maxConversationBytes?: number; validateProfile?: (profile: ConversationProfile) => Promise<ConversationProfile> } = {}) {
+export function createConversationApi(options: ConversationStorageOptions & { maxConversationBytes?: number; validateProfile?: (profile: ConversationProfile) => Promise<ConversationProfile>;
+  validateHistoryIsolation?: (profile: ConversationProfile) => Promise<boolean> } = {}) {
   const store = new ConversationStorage(options);
   const maxBytes = options.maxConversationBytes ?? 32 * 1024 * 1024;
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1024 || maxBytes > 32 * 1024 * 1024) throw new Error("Invalid conversation size limit.");
@@ -77,6 +81,16 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
   };
   return {
     store,
+    snapshot: () => serialize(async () => store.list()),
+    update<T>(workspaceId: string, conversationId: string, operation: (value: Conversation) => T, kind: string, payload: Record<string, unknown> = {}): Promise<T> {
+      return serialize(async () => {
+        const value = read(workspaceId, conversationId), revision = value.revision;
+        const result = operation(value);
+        if (value.transport) append(value.transport, kind, null, payload);
+        value.revision++; assertBound(value, false, recoveryBytes); await store.save(value, revision);
+        return result;
+      });
+    },
     async start(context: { instanceId: string }) {
       await serialize(async () => { await initialize(); for (const value of store.list()) await recover(value, context.instanceId); });
     },
@@ -163,18 +177,39 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           if (evidenceRoute && request.method === "GET") {
             const workspace = url.searchParams.get("workspaceId"); if (!id(workspace)) throw new ApiError(400, "WORKSPACE_REQUIRED");
             const conversation = read(workspace, evidenceRoute[1]), message = conversation.transport?.messages.find(m => m.id === evidenceRoute[2]);
+            const participantId = url.searchParams.get("participantId");
+            if (participantId && !visibleConversationMessages(conversation, participantId).some(m => m.id === evidenceRoute[2])) throw new ApiError(403, "HISTORY_SCOPE_DENIED");
             if (!message) throw new ApiError(404, "NOT_FOUND"); return conversationMessageEvidence(conversation, message);
+          }
+          const attachmentRoute = /^\/api\/v1\/conversations\/([a-zA-Z0-9_.:-]+)\/attachments\/([a-zA-Z0-9_.:-]+)$/.exec(url.pathname);
+          if (attachmentRoute && request.method === "GET") {
+            const workspace = url.searchParams.get("workspaceId"); if (!id(workspace)) throw new ApiError(400, "WORKSPACE_REQUIRED");
+            const conversation = read(workspace, attachmentRoute[1]), attachment = conversation.attachments?.find(item => item.id === attachmentRoute[2]);
+            if (!attachment) throw new ApiError(404, "ATTACHMENT_NOT_FOUND");
+            const participantId = url.searchParams.get("participantId");
+            if (participantId && !attachmentAccess(conversation, attachment.id, participantId)) throw new ApiError(403, "ATTACHMENT_SCOPE_DENIED");
+            return { attachment, availability: "metadata_only" };
           }
           const match = /^\/api\/v1\/conversations\/([a-zA-Z0-9_.:-]+)(?:\/(commands|events|messages))?$/.exec(url.pathname);
           if (!match) throw new ApiError(404, "NOT_FOUND");
           const workspaceId = url.searchParams.get("workspaceId");
           if (!id(workspaceId)) throw new ApiError(400, "WORKSPACE_REQUIRED");
           const value = await recover(read(workspaceId, match[1]), context.instanceId);
-          if (!match[2] && request.method === "GET") return view(value);
+          if (!match[2] && request.method === "GET") {
+            const participantId = url.searchParams.get("participantId");
+            if (!participantId) return view(value);
+            if (!value.participants.some(p => p.id === participantId && p.enabled)) throw new ApiError(404, "PARTICIPANT_NOT_FOUND");
+            return view({ ...value, historyGrants: value.historyGrants.filter(grant => grant.recipientParticipantId === participantId),
+              providerSessionBindings: value.providerSessionBindings.filter(binding => binding.participantId === participantId),
+              attachments: value.attachments?.filter(attachment => attachmentAccess(value, attachment.id, participantId)), work: undefined, turns: undefined,
+              transport: value.transport ? { ...value.transport, messages: visibleConversationMessages(value, participantId) } : undefined });
+          }
           if (match[2] === "messages" && request.method === "GET") {
             const before = Number(url.searchParams.get("before") ?? Number.MAX_SAFE_INTEGER), limit = Number(url.searchParams.get("limit") ?? 20);
             if (!Number.isSafeInteger(before) || before < 1 || !Number.isSafeInteger(limit) || limit < 1 || limit > 50) throw new ApiError(400, "INVALID_CURSOR");
-            const available = (value.transport?.messages ?? []).filter(message => message.sequence < before), messages = available.slice(-limit);
+            const participantId = url.searchParams.get("participantId");
+            if (participantId && !value.participants.some(p => p.id === participantId && p.enabled)) throw new ApiError(404, "PARTICIPANT_NOT_FOUND");
+            const available = (participantId ? visibleConversationMessages(value, participantId) : value.transport?.messages ?? []).filter(message => message.sequence < before), messages = available.slice(-limit);
             return { messages, hasMore: available.length > messages.length, nextBefore: messages[0]?.sequence ?? before };
           }
           if (match[2] === "events" && request.method === "GET") {
@@ -233,7 +268,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (value.attachments?.some(attachment => attachment.id === command.attachment.id)) throw new ApiError(409, "ATTACHMENT_EXISTS");
             const participants = new Set(value.participants.filter(participant => participant.enabled).map(participant => participant.id));
             if (command.attachment.permissions.some(permission => !participants.has(permission.participantId))) throw new ApiError(403, "ATTACHMENT_PERMISSION_SCOPE");
-            const attachment = ConversationAttachmentSchema.parse({ ...command.attachment, conversationId: value.id, uploaderParticipantId: "user", permissions: command.attachment.permissions.map(permission => ({ ...permission, revision: 0 })), permissionRevision: 0, createdAt: new Date().toISOString() });
+            const attachment = ConversationAttachmentSchema.parse({ ...command.attachment, conversationId: value.id, uploaderParticipantId: "user", permissions: command.attachment.permissions.map(permission => ({ ...permission, epoch: value.participants.find(p => p.id === permission.participantId)!.sessionEpoch, revision: 0 })), permissionRevision: 0, createdAt: new Date().toISOString() });
             value.attachments = [...(value.attachments ?? []), attachment];
           } else if (command.kind === "attachment.permissions") {
             const attachment = value.attachments?.find(attachment => attachment.id === command.attachmentId);
@@ -241,22 +276,38 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (attachment.permissionRevision !== command.expectedPermissionRevision) throw new ApiError(409, "ATTACHMENT_PERMISSION_CONFLICT");
             const participants = new Set(value.participants.filter(participant => participant.enabled).map(participant => participant.id));
             if (command.permissions.some(permission => !participants.has(permission.participantId))) throw new ApiError(403, "ATTACHMENT_PERMISSION_SCOPE");
-            attachment.permissions = command.permissions.map(permission => ({ ...permission, revision: attachment.permissionRevision + 1 })); attachment.permissionRevision++;
+            const preview = structuredClone(value), previewAttachment = preview.attachments!.find(item => item.id === attachment.id)!;
+            previewAttachment.permissions = command.permissions.map(permission => ({ ...permission, epoch: value.participants.find(p => p.id === permission.participantId)!.sessionEpoch, revision: attachment.permissionRevision }));
+            const affected = value.participants.filter(participant => participant.enabled && (value.providerSessionBindings.some(binding => binding.participantId === participant.id && binding.epoch === participant.sessionEpoch)
+              || value.turns?.some(turn => turn.participantId === participant.id && turn.epoch === participant.sessionEpoch)) && (value.attachments ?? []).some(item => {
+                const before = attachmentAccess(value, item.id, participant.id), after = attachmentAccess(preview, item.id, participant.id);
+                return before && (!after || before === "edit" && after === "read");
+              }));
+            const replacements = new Map(command.replaceSessions?.map(item => [item.participantId, item.expectedEpoch]) ?? []);
+            if (affected.some(participant => replacements.get(participant.id) !== participant.sessionEpoch)) throw new ApiError(409, "SESSION_REPLACEMENT_REQUIRED");
+            if (replacements.size !== affected.length || replacements.size !== (command.replaceSessions?.length ?? 0)) throw new ApiError(400, "INVALID_SESSION_REPLACEMENTS");
+            for (const participant of affected) replaceParticipantEpoch(value, participant.id, participant.sessionEpoch);
+            attachment.permissions = command.permissions.map(permission => ({ ...permission, epoch: value.participants.find(p => p.id === permission.participantId)!.sessionEpoch, revision: attachment.permissionRevision + 1 })); attachment.permissionRevision++;
+          } else if (command.kind === "history.grant") {
+            const participant = value.participants.find(p => p.id === command.participantId && p.enabled);
+            if (!participant?.profile) throw new ApiError(400, "PROFILE_REQUIRED");
+            if (new Set(command.grant.selectedMessageIds).size < transport.messages.length && !await options.validateHistoryIsolation?.(participant.profile)) throw new ApiError(409, "HISTORY_ISOLATION_UNVERIFIED");
+            expandHistoryGrant(value, command);
           } else if (command.kind === "invite") {
             if (value.participants.some(participant => participant.name === command.participant.name)) throw new ApiError(409, "DUPLICATE_MEMBER_NAME");
-            if (command.grant.boundarySequence > transport.events.length) throw new ApiError(400, "INVALID_HISTORY_GRANT");
+            validateHistorySelection(value, command.grant);
             const selected = new Set(command.grant.selectedMessageIds);
-            const messages = transport.messages.filter(message => selected.has(message.id));
-            if (messages.length !== selected.size || messages.some(message => message.sequence > command.grant.boundarySequence)) throw new ApiError(400, "INVALID_HISTORY_GRANT");
             const profile = command.participant.profile;
             let validated = profile;
             if (profile) {
               if (!options.validateProfile) throw new ApiError(503, "PROFILE_UNAVAILABLE");
               try { validated = await options.validateProfile(profile); } catch { throw new ApiError(400, "UNSUPPORTED_PROFILE"); }
             }
+            if (!validated) throw new ApiError(400, "PROFILE_REQUIRED");
+            if (selected.size < transport.messages.length && !await options.validateHistoryIsolation?.(validated)) throw new ApiError(409, "HISTORY_ISOLATION_UNVERIFIED");
             const participant = { profileId: command.participant.profileId, name: command.participant.name, responsibility: command.participant.responsibility,
               ...(validated ? { profile: validated, toolId: validated.toolId, configRevision: 0 } : {}), id: randomUUID(), enabled: true,
-              joinedSequence: transport.events.length, leftSequence: null, sessionEpoch: 1, configHash: validated ? digest(validated) : null };
+              joinedSequence: transport.messages.length, leftSequence: null, sessionEpoch: 1, configHash: validated ? digest(validated) : null };
             value.participants.push(participant);
             const grant = HistoryGrantSchema.parse({ id: randomUUID(), conversationId: value.id, recipientParticipantId: participant.id,
               boundarySequence: command.grant.boundarySequence, selectedMessageIds: command.grant.selectedMessageIds, summaryRef: command.grant.summaryRef ?? null,
@@ -267,7 +318,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (new Set(recipients).size !== recipients.length || recipients.some(p => !value.participants.some(member => member.id === p && member.enabled))) throw new ApiError(400, "INVALID_RECIPIENT");
             messageId = randomUUID();
             transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text,
-              addressedParticipantIds: recipients, primaryRevision: value.primaryRevision, status: "queued" });
+              addressedParticipantIds: recipients, primaryRevision: value.primaryRevision, createdAt: new Date().toISOString(), status: "queued" });
           } else if (command.kind === "retry") {
             const message = transport.messages.find(message => message.id === command.messageId);
             if (!message) throw new ApiError(404, "NOT_FOUND");

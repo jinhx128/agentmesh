@@ -7,7 +7,7 @@ import { RESTRICTED_PROFILE_VERSION } from "./restricted-capabilities.js";
 
 export type RestrictedSettings = { path: string; dev: number; ino: number; hash: string };
 /** Hash bytes without parsing, exposing or copying authentication settings. */
-function fingerprintSettings(requested: string): RestrictedSettings {
+export function fingerprintSettings(requested: string): RestrictedSettings {
   const file = path.resolve(requested);
   const before = lstatSync(file);
   if (!before.isFile() || before.isSymbolicLink() || before.size > 1024 * 1024) throw new Error("restricted settings must be a regular file at most 1 MiB");

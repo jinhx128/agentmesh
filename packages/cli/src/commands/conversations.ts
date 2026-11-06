@@ -6,7 +6,7 @@ import { optionValue, positionalArgs } from "../flags.js";
 
 export async function conversationsCommand(args: string[]): Promise<number> {
   const [operation, ...rest] = args;
-  const flags: Record<string, string[]> = { create: ["--file", "--request-id"], list: ["--workspace-id"], show: ["--workspace-id"], status: ["--workspace-id"], command: ["--file", "--workspace-id", "--request-id", "--expected-revision"], invite: ["--file", "--workspace-id", "--request-id", "--expected-revision"],
+  const flags: Record<string, string[]> = { probe: ["--file"], capability: ["--file"], create: ["--file", "--request-id"], list: ["--workspace-id"], show: ["--workspace-id"], status: ["--workspace-id"], command: ["--file", "--workspace-id", "--request-id", "--expected-revision"], invite: ["--file", "--workspace-id", "--request-id", "--expected-revision"],
     send: ["--workspace-id", "--text", "--request-id"], events: ["--workspace-id", "--after", "--limit", "--follow"],
     pause: ["--workspace-id", "--request-id", "--expected-revision"], resume: ["--workspace-id", "--request-id", "--expected-revision"],
     delete: ["--workspace-id", "--request-id", "--expected-revision"], restore: ["--workspace-id", "--request-id", "--expected-revision"] };
@@ -24,9 +24,10 @@ export async function conversationsCommand(args: string[]): Promise<number> {
     console.error("usage: agentmesh conversations create|list|show|send|events|pause|resume|delete|restore; invite opens after history authorization is available"); return 2;
   }
   const positional = positionalArgs(rest), workspaceId = optionValue(rest, "--workspace-id");
+  const profileOperation = ["probe", "capability"].includes(operation);
   const conversationId = positional[0], requestId = optionValue(rest, "--request-id") ?? randomUUID();
-  if (operation === "create" && !optionValue(rest, "--file") || ["invite", "command"].includes(operation) && (!optionValue(rest, "--file") || !workspaceId || !conversationId) || !["create", "list", "invite", "command"].includes(operation) && (!workspaceId || !conversationId)
-      || operation === "send" && !optionValue(rest, "--text") || positional.length > (operation === "create" || operation === "list" ? 0 : 1)) {
+  if ((operation === "create" || profileOperation) && !optionValue(rest, "--file") || ["invite", "command"].includes(operation) && (!optionValue(rest, "--file") || !workspaceId || !conversationId) || !profileOperation && !["create", "list", "invite", "command"].includes(operation) && (!workspaceId || !conversationId)
+      || operation === "send" && !optionValue(rest, "--text") || positional.length > (operation === "create" || operation === "list" || profileOperation ? 0 : 1)) {
     console.error("create requires --file <input.json>; other operations require <conversation-id> --workspace-id <id>; send requires --text <text>"); return 2;
   }
   const revisionText = optionValue(rest, "--expected-revision"), revision = revisionText === undefined ? undefined : Number(revisionText);
@@ -35,7 +36,8 @@ export async function conversationsCommand(args: string[]): Promise<number> {
   }
   const client = new ConversationClient(await ensureAppRuntime({ directory: process.env.AGENTMESH_RUNTIME_DIRECTORY }));
   let result: unknown;
-  if (operation === "create") result = await client.create(JSON.parse(readFileSync(optionValue(rest, "--file")!, "utf8")), requestId);
+  if (profileOperation) { const profile = JSON.parse(readFileSync(optionValue(rest, "--file")!, "utf8")); result = operation === "probe" ? await client.probe(profile) : await client.capability(profile); }
+  else if (operation === "create") result = await client.create(JSON.parse(readFileSync(optionValue(rest, "--file")!, "utf8")), requestId);
   else if (operation === "command") result = await client.command(workspaceId!, conversationId, JSON.parse(readFileSync(optionValue(rest, "--file")!, "utf8")), requestId, revision);
   else if (operation === "invite") result = await client.command(workspaceId!, conversationId, { kind: "invite", ...(JSON.parse(readFileSync(optionValue(rest, "--file")!, "utf8"))) }, requestId, revision);
   else if (operation === "list") result = await client.list(workspaceId);
