@@ -10,7 +10,7 @@ export interface CreateConversation {
   workspaceId: string; title: string; mode: "single" | "team"; primaryParticipantIndex: number;
   participants: Array<{ profileId: string; name: string; responsibility: string; profile?: { toolId: string; model: string; reasoningEffort: string } }>;
 }
-export interface Receipt { conversationId: string; revision: number; sequence: number; messageId?: string }
+export interface Receipt { conversationId: string; revision: number; sequence: number; messageId?: string; controlState?: "stopping" | "paused" | "deleted" | "waiting_reconcile" }
 export interface ConversationEvent { sequence: number; kind: string; requestId: string | null; payload: Record<string, unknown> }
 export interface EventPage { events: ConversationEvent[]; nextCursor: number; hasMore: boolean }
 export interface ExecutionResult { stdout: string; stderr: string; exitCode: number | null; truncated: boolean; status?: "completed" | "cancelled" | "unknown"; code?: string }
@@ -30,6 +30,7 @@ export interface MessageEvidence { messageId: string; code: string; reason: stri
   attempts: Array<{ id: string; epoch: number; state: string; code: string | null; unspawned: boolean; startedAt: string | null; endedAt: string | null }> }
 export interface ConversationView {
   id: string; workspaceId: string; title: string; state: "active" | "paused" | "deleted"; revision: number;
+  pendingControl?: { kind: "pause" | "delete"; requestId: string; requestedAt: string; state: "stopping" | "waiting_reconcile" };
   primaryParticipantId: string; primaryRevision: number;
   attachments?: Array<{ id: string; conversationId: string; name: string; mimeType: string; size: number; contentHash: string; permissionRevision: number; permissions: Array<{ participantId: string; access: "read" | "edit"; revision: number }> }>;
   historyGrants?: Array<{ id: string; recipientParticipantId: string; boundarySequence: number; selectedMessageIds: string[]; summaryRef: string | null; sourceRefs: string[]; scopeRevision: number; epoch: number }>;

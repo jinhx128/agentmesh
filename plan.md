@@ -421,6 +421,7 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - [ ] P3.3 主Agent切换、移除与删除恢复。
   - 进度记录（2026-11-07，安全边界补齐）：新增冻结turn配置快照、待生效配置及显式替代epoch、固定工具、unknown/活动调用保护、待处理消息显式改投/取消（保留原寻址）、主成员接替选择、canonical Goal上的工作权责原子交接与迟到协调权拒绝；SDK/CLI command及GUI管理/删除恢复接入。定向7/7、前端构建、边界检查通过，未跑全量。当前完成安全原语，真实provider续聊/隔离及P3.Z仍未完成；不将fixture视为真实native证据。详见[P3.3记录](docs/reviews/workspace-client/P3.3.md)。先修复P3.2被提前勾选的缺口，再完成本slice联合验收。
   - 进度记录（2026-11-07，进行中）：已实现 primary.set、member.remove、member.config 的 CAS/启用成员校验与旧消息寻址保留；最后成员拒绝移除，移除主自动接任。定向1/1、构建/边界通过；删除恢复已由P2基础命令覆盖，工作责任交接和真实Provider配置下一安全回合仍待本slice补齐。
+  - 补齐记录（2026-11-07）：`ConversationExecutor`、独立native runner、活动控制pendingControl、队列冻结/公平轮转、活动回合取消后暂停/删除、unknown核对、配置冻结与工作authority fencing已实现；真实Sonnet5 A→B→A续聊证据见P3.2。P3.3相关10/10定向测试、TypeScript、前端构建、边界/diff通过，未跑全量。下一步先做P3.Z真实UI/组合验收与集中Opus5 review，不把本记录直接标为阶段完成。
   - 依赖：P3.2；文件：runtime conversations/primary/participants/controls、GUI成员条、SDK/CLI；测试`conversation-primary.test.ts`、`conversation-member-lifecycle.test.ts`。
   - 动作/产出：primary.set、接收者冻结、切主公开事件、成员model/reasoning配置revision与下个安全回合生效（工具固定；验证过的原生切换或明确新epoch续接）、工作责任交接原语（原子owner/coordinator/authorityRevision变更与安全边界校验）、待处理消息改投/取消、删除恢复。本阶段通过runtime结构化测试入口/fixture建立WorkItem与活动turn测试，尚不交付自然语言建工作；自然语言在P4接同合同。工作责任迁移只在此实现一次，P4复用。
   - 验证：A执行时切B不打断A，旧消息仍A、新消息B，@C不改主；并发切主/发送/修订冲突；改成员模型/强度时当前turn配置不变、下一turn取新revision、不支持选项/工具变更拒绝、原生切换能力未验证不得假resume；新主不继承隐藏历史；移除主同步接替/最后成员拒移除、unknown不伪删、恢复不重放。D；提交：`功能(conversation)：切换主Agent并管理成员生命周期`。

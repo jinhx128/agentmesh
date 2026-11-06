@@ -66,6 +66,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
     } catch (error) {
       if (claim && sessions) { try { await sessions.settle(claim, handle ? "blocked" : "unspawned"); } catch { return { ...failure("WAITING_RECONCILE", false), state: "unknown", endedAt: null }; } }
       if (handle) return { ...failure("WAITING_RECONCILE", false), state: "unknown", endedAt: null };
+      if (signal.aborted) return { ...failure("cancelled"), state: "cancelled" };
       const message = error instanceof Error ? error.message : "";
       return failure(error instanceof InvocationNotStartedError ? "resource" : /HISTORY_SCOPE/.test(message) ? "HISTORY_SCOPE_DENIED" : /WORKSPACE/.test(message) ? "WORKSPACE_UNAVAILABLE" : /CONTROL_PROVIDER/.test(message) ? "CONTROL_PROVIDER_UNVERIFIED" : /会话|绑定/.test(message) ? "NATIVE_BINDING_BLOCKED" : "PROVIDER_PREPARE_FAILED");
     } finally {

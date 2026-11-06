@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
 import { ConversationExecutor, type ConversationTurnRunner } from "../packages/runtime/src/conversations/executor.js";
@@ -29,4 +30,32 @@ test("dispatch serializes each participant while switching primary preserves que
     const value = api.store.read(ws.id, c); assert.equal(value.transport!.messages.filter(m => m.senderParticipantId).length, 3);
     assert.ok(value.turns!.every(turn => turn.inputMessageIds?.length));
   } finally { release(); await executor.stop(); await service.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("pause bypasses occupied slots and only reports paused after active processes settle", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-dispatch-control-"))), workspace = path.join(root, "workspace"); mkdirSync(workspace);
+  const api = createConversationApi({ root: path.join(root, "client-v1"), validateProfile: async profile => profile });
+  const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
+  let calls = 0;
+  const executor = new ConversationExecutor(api, { run(input) { calls++; return new Promise(resolve => {
+    const cancelled = () => resolve({ state: "cancelled", code: "cancelled", text: "", unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() });
+    if (input.signal.aborted) cancelled(); else input.signal.addEventListener("abort", cancelled, { once: true });
+  }); } });
+  try {
+    const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace), created = await client.create({ workspaceId: ws.id, title: "pause", mode: "team", primaryParticipantIndex: 0,
+      participants: ["A", "B"].map(name => ({ profileId: "direct", name, responsibility: "work", profile: { toolId: "claude-code-cli", model: "test", reasoningEffort: "none" } })) });
+    const c = created.conversationId;
+    const b = (await client.show(ws.id, c)).participants[1].id;
+    await client.send(ws.id, c, "running"); await client.send(ws.id, c, "preserve queued"); await client.send(ws.id, c, "B running", randomUUID(), [b]); await executor.tick(); await executor.tick();
+    let value = await client.show(ws.id, c);
+    const accepted = await client.command(ws.id, c, { kind: "pause" }, "pause", value.revision);
+    assert.equal((accepted as typeof accepted & { controlState: string }).controlState, "stopping");
+    value = await client.show(ws.id, c); assert.equal(value.state, "active"); assert.equal(value.transport!.queue.frozen, true);
+    await executor.tick(); await executor.idle(); value = await client.show(ws.id, c);
+    assert.equal(value.state, "paused"); assert.equal(value.transport!.messages[0].status, "cancelled"); assert.equal(value.transport!.messages[1].status, "queued"); assert.equal(value.transport!.messages[2].status, "cancelled"); assert.equal(calls, 2);
+    await client.command(ws.id, c, { kind: "delete" }, "delete", value.revision); value = await client.show(ws.id, c);
+    await client.command(ws.id, c, { kind: "restore" }, "restore", value.revision); value = await client.show(ws.id, c);
+    assert.equal(value.state, "paused"); assert.ok(value.transport!.messages.every(message => message.status === "cancelled"));
+    await executor.tick(); assert.equal(calls, 2);
+  } finally { await executor.stop(); await service.close(); rmSync(root, { recursive: true, force: true }); }
 });

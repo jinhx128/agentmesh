@@ -122,7 +122,8 @@ export function WorkspaceClient() {
       : current ? <Stack className="workspace-conversation">
         <Group justify="space-between"><Title order={2}>{current.title}</Title><Badge>{current.participants.filter(p => p.enabled).length === 1 ? "单人" : "团队"}</Badge></Group>
         {current.state !== "deleted" && <><MemberActions conversation={current} client={client} onCommand={perform} /><Button size="xs" variant="subtle" onClick={() => setInvite(true)}>邀请成员</Button></>}
-        <Group>{(current.state === "deleted" ? ["restore"] : [current.state === "paused" || current.transport?.queue.frozen ? "resume" : "pause", "delete"]).map(kind => <Button key={kind} size="xs" color={kind === "delete" ? "red" : "blue"} variant="light" onClick={() => {
+        {current.pendingControl && <Alert color="yellow">{current.pendingControl.state === "waiting_reconcile" ? "调用结果尚未核对，操作未完成" : `正在停止本轮调用，尚未${current.pendingControl.kind === "delete" ? "删除" : "暂停"}会话`}。</Alert>}
+        <Group>{(current.pendingControl ? [] : current.state === "deleted" ? ["restore"] : [current.state === "paused" || current.transport?.queue.frozen ? "resume" : "pause", "delete"]).map(kind => <Button key={kind} size="xs" color={kind === "delete" ? "red" : "blue"} variant="light" onClick={() => {
           if (kind === "delete" && !confirm("删除会话将取消排队消息并保留历史和业务文件。活动或未知调用需要先核对。")) return;
           void perform({ kind: kind as "pause" | "resume" | "delete" | "restore" }).catch(failure => setError(errorText(failure)));
         }}>{({ pause: "暂停", resume: "明确继续", delete: "删除会话", restore: "恢复为暂停" } as Record<string, string>)[kind]}</Button>)}</Group>

@@ -5,7 +5,7 @@ import { CommandEnvelopeSchema, CreateConversationInputSchema, assertConversatio
 import type { RuntimeServiceContext } from "../service/types.js";
 import { ConversationStorage, type ConversationStorageOptions } from "./storage.js";
 import { conversationMessageEvidence } from "./evidence.js";
-import { ConversationControlError as ApiError, applyMemberControl, assertConversationQuiescent, profileHash, memberRemovalImpact, replaceParticipantEpoch } from "./lifecycle.js";
+import { ConversationControlError as ApiError, applyMemberControl, assertConversationQuiescent, profileHash, memberRemovalImpact, replaceParticipantEpoch, requestConversationControl } from "./lifecycle.js";
 import { visibleConversationMessages } from "./context.js";
 import { attachmentAccess } from "./attachments.js";
 import { expandHistoryGrant, validateHistorySelection } from "./grants.js";
@@ -66,8 +66,10 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     for (const message of transport.messages) {
       if (message.status === "running") message.status = "unknown";
       for (const attempt of message.attempts ?? []) if (["starting", "running"].includes(attempt.state)) { attempt.state = "unknown"; attempt.code = "SERVICE_RESTART"; }
+      for (const delivery of message.deliveries ?? []) if (["starting", "running"].includes(delivery.state)) delivery.state = "unknown";
     }
     for (const turn of value.turns ?? []) if (["starting", "running"].includes(turn.state)) turn.state = "unknown";
+    if (value.pendingControl) value.pendingControl.state = "waiting_reconcile";
     if (!wasFrozen) append(transport, "queue.frozen", null, { reason: "service_restart" });
     // Recovery metadata has an independent bounded allowance. Already frozen
     // queues do not accumulate another event on every restart.
@@ -86,7 +88,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
       return serialize(async () => {
         const value = read(workspaceId, conversationId), revision = value.revision;
         const result = operation(value);
-        if (value.transport) append(value.transport, kind, null, payload);
+        if (value.transport) append(value.transport, kind, null, { ...payload, conversationState: value.state, controlState: value.pendingControl?.state ?? null });
         value.revision++; assertBound(value, false, recoveryBytes); await store.save(value, revision);
         return result;
       });
@@ -247,6 +249,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           if (value.state === "deleted" && envelope.command.kind !== "restore") throw new ApiError(409, "CONVERSATION_DELETED");
           const revision = value.revision, command = envelope.command;
           let messageId: string | undefined;
+          let controlState: "stopping" | "paused" | "deleted" | undefined;
           if (command.kind === "primary.set" || command.kind === "member.remove" || command.kind === "work.handoff") {
             applyMemberControl(value, command, envelope.requestId);
           } else if (command.kind === "member.config") {
@@ -314,6 +317,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
               sourceRefs: command.grant.sourceRefs ?? [], scopeRevision: value.revision + 1, createdBy: "user", epoch: participant.sessionEpoch });
             value.historyGrants.push(grant);
           } else if (command.kind === "send") {
+            if (value.pendingControl?.kind === "delete") throw new ApiError(409, "CONVERSATION_DELETING");
             const recipients = command.participantIds ?? [value.primaryParticipantId];
             if (new Set(recipients).size !== recipients.length || recipients.some(p => !value.participants.some(member => member.id === p && member.enabled))) throw new ApiError(400, "INVALID_RECIPIENT");
             messageId = randomUUID();
@@ -327,14 +331,13 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             message.deliveries = [];
             messageId = message.id;
           } else {
-            assertConversationQuiescent(value);
-            if (command.kind === "restore" && value.state !== "deleted") throw new ApiError(409, "NOT_DELETED");
-            value.state = command.kind === "delete" ? "deleted" : command.kind === "resume" ? "active" : "paused";
-            transport.queue = { frozen: command.kind !== "resume", reason: command.kind === "delete" ? "deleted" : command.kind === "resume" ? "none" : "user", ownerInstanceId: context.instanceId };
-            if (command.kind === "delete") for (const message of transport.messages) if (message.status === "queued") message.status = "cancelled";
-            for (const work of value.work ?? []) if (!["completed", "cancelled", "failed"].includes(work.goal.state)) {
-              if (command.kind === "delete") { work.goal.state = "cancelled"; for (const task of work.tasks) if (!["done", "failed", "cancelled"].includes(task.state)) task.state = "cancelled"; }
-              else if (command.kind === "pause") work.goal.state = "paused";
+            if (command.kind === "pause" || command.kind === "delete") controlState = requestConversationControl(value, command.kind, envelope.requestId);
+            else {
+              if (value.pendingControl) throw new ApiError(409, "CONTROL_PENDING");
+              assertConversationQuiescent(value);
+              if (command.kind === "restore" && value.state !== "deleted") throw new ApiError(409, "NOT_DELETED");
+              value.state = command.kind === "resume" ? "active" : "paused";
+              transport.queue = { frozen: command.kind !== "resume", reason: command.kind === "resume" ? "none" : "user", ownerInstanceId: context.instanceId };
             }
           }
           const event = append(transport, command.kind === "send" ? "message.accepted" : `conversation.${command.kind}`, envelope.requestId,
@@ -342,7 +345,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
               ...(command.kind === "member.remove" ? { participantId: command.participantId, pendingMessages: command.pendingMessages ?? null } : {}),
               ...(command.kind === "work.handoff" ? { workItemId: command.workItemId, targetParticipantId: command.targetParticipantId, authorityRevision: command.expectedAuthorityRevision + 1, reason: command.reason } : {}) });
           value.revision++;
-          const receipt = { conversationId: value.id, revision: value.revision, sequence: event.sequence, ...(messageId ? { messageId } : {}) };
+          const receipt = { conversationId: value.id, revision: value.revision, sequence: event.sequence, ...(messageId ? { messageId } : {}), ...(controlState ? { controlState } : {}) };
           transport.receipts.push({ requestId: envelope.requestId, digest: hash, result: receipt });
           assertBound(value, command.kind !== "delete", command.kind === "delete" ? recoveryBytes : 0);
           await store.save(value, revision); return receipt;

@@ -2,7 +2,7 @@ import type { Conversation } from "@agentmesh/core";
 import type { createConversationApi } from "./api.js";
 import type { conversationContext } from "./context.js";
 import { conversationContext as buildContext } from "./context.js";
-import { freezeConversationTurn, assertParticipantIdle } from "./lifecycle.js";
+import { freezeConversationTurn, assertParticipantIdle, settleConversationControl } from "./lifecycle.js";
 import { randomUUID } from "node:crypto";
 
 export type ConversationTurn = NonNullable<Conversation["turns"]>[number];
@@ -13,18 +13,29 @@ export class ConversationExecutor {
   private readonly unresolved = new Set<string>();
   private timer?: ReturnType<typeof setInterval>;
   private ticking?: Promise<void>;
+  private starting?: Promise<void>;
   private closed = false;
   private offset = 0;
   constructor(readonly api: ReturnType<typeof createConversationApi>, readonly runner: ConversationTurnRunner) {}
-  start() { if (!this.timer) this.timer = setInterval(() => { void this.tick().catch(() => {}); }, 200); }
-  resume() { this.closed = false; this.timer = undefined; this.start(); }
+  start(): Promise<void> {
+    if (this.starting) return this.starting;
+    if (this.timer) return Promise.resolve();
+    const operation = this.api.snapshot().then(values => {
+      for (const value of values) if (value.turns?.some(turn => turn.state === "unknown") || value.transport?.messages.some(message => message.status === "unknown")) this.unresolved.add(`${value.workspaceId}:${value.id}`);
+      if (!this.closed) this.timer = setInterval(() => { void this.tick().catch(() => {}); }, 200);
+    }).finally(() => { this.starting = undefined; });
+    this.starting = operation; return operation;
+  }
+  resume() { this.closed = false; clearInterval(this.timer); this.timer = undefined; void this.start().catch(() => { this.unresolved.add("STARTUP_RECONCILIATION_FAILED"); }); }
   tick(): Promise<void> {
     if (this.ticking) return this.ticking;
     const current = this.dispatch().finally(() => { this.ticking = undefined; }); this.ticking = current; return current;
   }
   private async dispatch(): Promise<void> {
-    if (this.closed || this.active.size >= 2) return;
+    if (this.closed) return;
     const all = await this.api.snapshot(); if (!all.length) return;
+    for (const value of all) if (value.pendingControl) for (const active of this.active.values()) if (active.participant.startsWith(`${value.workspaceId}:${value.id}:`)) active.controller.abort();
+    if (this.active.size >= 2) return;
     const offset = this.offset++ % all.length, conversations = [...all.slice(offset), ...all.slice(0, offset)];
     for (const conversation of conversations) {
       if (this.closed || this.active.size >= 2) break;
@@ -78,25 +89,27 @@ export class ConversationExecutor {
       if (message.deliveries!.some(item => item.state === "unknown")) { message.status = "unknown"; value.transport!.queue.frozen = true; value.transport!.queue.reason = "user"; }
       else if (recipients.every(id => message.deliveries!.some(item => item.participantId === id && !["starting", "running"].includes(item.state)))) {
         message.status = message.deliveries!.every(item => item.state === "succeeded") ? "succeeded" : message.deliveries!.some(item => item.state === "failed") ? "failed" : "cancelled";
-      }
+      } else message.status = message.deliveries!.some(item => ["starting", "running"].includes(item.state)) ? "running" : "queued";
+      settleConversationControl(value);
     }, "turn.settled", { turnId, state: result.state });
     if (result.state === "unknown") this.unresolved.add(`${workspaceId}:${conversationId}`);
   }
-  activeCount() { return this.active.size + this.unresolved.size; }
+  activeCount() { return this.active.size + this.unresolved.size + (this.starting ? 1 : 0); }
   async inspectImpact() {
     const values = await this.api.snapshot(), workspaces = this.api.store.listClientWorkspaces();
     const items = workspaces.map(workspace => {
       const turns = values.filter(value => value.workspaceId === workspace.id).flatMap(value => value.turns ?? []);
       return { path: workspace.path, activeCalls: turns.filter(turn => ["starting", "running"].includes(turn.state)).length, unknownCalls: turns.filter(turn => turn.state === "unknown").length };
     }).filter(item => item.activeCalls || item.unknownCalls);
-    return { workspaces: items, activeCalls: items.reduce((total, item) => total + item.activeCalls, 0), unknownCalls: items.reduce((total, item) => total + item.unknownCalls, 0) + this.unresolved.size };
+    const uncommitted = [...this.unresolved].filter(key => !values.some(value => `${value.workspaceId}:${value.id}` === key && value.turns?.some(turn => turn.state === "unknown"))).length;
+    return { workspaces: items, activeCalls: items.reduce((total, item) => total + item.activeCalls, 0), unknownCalls: items.reduce((total, item) => total + item.unknownCalls, 0) + uncommitted };
   }
   async idle(): Promise<void> { await Promise.allSettled([...this.active.values()].map(active => active.promise)); }
   async stop(): Promise<void> {
     const wasRunning = !!this.timer;
-    this.closed = true; clearInterval(this.timer); this.timer = undefined; await this.ticking;
+    this.closed = true; clearInterval(this.timer); this.timer = undefined; await this.starting; await this.ticking;
     for (const active of this.active.values()) active.controller.abort();
     await this.idle();
-    if (this.unresolved.size || (await this.api.snapshot()).some(value => value.turns?.some(turn => turn.state === "unknown"))) { this.closed = false; if (wasRunning) this.start(); throw new Error("WAITING_RECONCILE"); }
+    if (this.unresolved.size || (await this.api.snapshot()).some(value => value.turns?.some(turn => turn.state === "unknown"))) { this.closed = false; if (wasRunning) void this.start().catch(() => {}); throw new Error("WAITING_RECONCILE"); }
   }
 }

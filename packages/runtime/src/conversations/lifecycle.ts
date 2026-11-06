@@ -115,6 +115,45 @@ export function applyMemberControl(value: Conversation, command: Extract<Convers
 
 export function assertConversationQuiescent(value: Conversation): void {
   for (const participant of value.participants) assertParticipantIdle(value, participant.id);
+  if (value.work?.some(work => work.tasks.some(task => task.state === "running"))) conflict("WAITING_RECONCILE");
+}
+
+function hasUnknownExecution(value: Conversation): boolean {
+  return !!value.turns?.some(turn => turn.state === "unknown") || !!value.transport?.messages.some(message => message.status === "unknown" || message.attempts?.some(attempt => attempt.state === "unknown"));
+}
+function hasActiveExecution(value: Conversation): boolean {
+  return !!value.turns?.some(turn => ["starting", "running"].includes(turn.state)) || !!value.transport?.messages.some(message => message.status === "running" && (!message.deliveries || message.deliveries.some(delivery => ["starting", "running"].includes(delivery.state))));
+}
+function cancelQueuedMessages(value: Conversation): void {
+  for (const message of value.transport?.messages ?? []) if (message.status === "queued") {
+    message.status = "cancelled"; message.disposition = "cancelled";
+    for (const attempt of message.attempts ?? []) if (attempt.state === "queued") { attempt.state = "cancelled"; attempt.endedAt = new Date().toISOString(); }
+  }
+}
+export function settleConversationControl(value: Conversation): boolean {
+  const pending = value.pendingControl;
+  if (!pending) return false;
+  if (hasUnknownExecution(value)) { pending.state = "waiting_reconcile"; return false; }
+  if (hasActiveExecution(value)) return false;
+  try { assertConversationQuiescent(value); } catch { pending.state = "waiting_reconcile"; return false; }
+  const deleted = pending.kind === "delete";
+  value.state = deleted ? "deleted" : "paused";
+  value.transport!.queue.frozen = true; value.transport!.queue.reason = deleted ? "deleted" : "user";
+  if (deleted) cancelQueuedMessages(value);
+  for (const work of value.work ?? []) if (!terminal(work.goal.state)) {
+    work.goal.state = deleted ? "cancelled" : "paused";
+    if (deleted) for (const task of work.tasks) if (!["done", "failed", "cancelled"].includes(task.state)) task.state = "cancelled";
+  }
+  delete value.pendingControl; return true;
+}
+export function requestConversationControl(value: Conversation, kind: "pause" | "delete", requestId: string): "stopping" | "paused" | "deleted" {
+  if (hasUnknownExecution(value)) conflict("WAITING_RECONCILE");
+  if (value.pendingControl?.kind === "delete" && kind === "pause") conflict("CONVERSATION_DELETING");
+  if (!hasActiveExecution(value)) assertConversationQuiescent(value);
+  value.transport!.queue.frozen = true; value.transport!.queue.reason = "user";
+  value.pendingControl = { kind, requestId, requestedAt: new Date().toISOString(), state: "stopping" };
+  if (kind === "delete") cancelQueuedMessages(value);
+  return settleConversationControl(value) ? kind === "delete" ? "deleted" : "paused" : "stopping";
 }
 
 export function memberRemovalImpact(value: Conversation, participantId: string) {

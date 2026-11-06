@@ -24,7 +24,7 @@ const executor = new ConversationExecutor(conversations, new NativeConversationR
 const worker = workerEntrypoint ? createRuntimeCliWorkerHandler({ entrypoint: workerEntrypoint, authorityRoot }) : undefined;
 const service = await runRuntimeService({
   directory: process.env.AGENTMESH_RUNTIME_DIRECTORY,
-  onStart: async identity => { await conversations.start(identity); executor.start(); },
+  onStart: async identity => { await conversations.start(identity); await executor.start(); },
   handler: async (request, response, context) => {
     const route = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
     const model = route.match(/^\/api\/v1\/agents\/tools\/([a-z0-9-]+)$/);

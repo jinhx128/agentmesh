@@ -24,7 +24,7 @@ export const ConversationTransportSchema = z.strictObject({
   queue: z.strictObject({ frozen: z.boolean(), reason: z.enum(["none", "service_restart", "user", "deleted"]), ownerInstanceId: Id }),
   messages: z.array(ConversationMessageSchema), events: z.array(ConversationEventSchema),
   receipts: z.array(z.strictObject({ requestId: Id, digest: z.string().regex(/^[a-f0-9]{64}$/),
-    result: z.strictObject({ conversationId: Id, revision: Revision, messageId: Id.optional(), sequence: Revision }) })),
+    result: z.strictObject({ conversationId: Id, revision: Revision, messageId: Id.optional(), sequence: Revision, controlState: z.enum(["stopping", "paused", "deleted", "waiting_reconcile"]).optional() }) })),
 });
 export const ConversationCommandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("send"), text: z.string().trim().min(1).max(65536), participantIds: z.array(Id).min(1).max(32).optional() }),
