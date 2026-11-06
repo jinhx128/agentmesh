@@ -1,9 +1,29 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ConversationAttachmentSchema, ConversationSchema } from "../packages/core/src/index.js";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync } from "node:fs";
+import os from "node:os"; import path from "node:path";
+import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
+import { runRuntimeService } from "../packages/runtime/src/service/server.js";
+import { ConversationClient } from "../packages/sdk/src/client.js";
 
 test("attachment metadata is scoped to a conversation and permissions are explicit", () => {
   const attachment = ConversationAttachmentSchema.parse({ id: "att", conversationId: "c", uploaderParticipantId: "user", name: "note.txt", mimeType: "text/plain", size: 4, contentHash: "a".repeat(64), source: { kind: "upload", attachmentId: "att", contentHash: "a".repeat(64) }, permissions: [{ participantId: "p", access: "read", revision: 0 }], permissionRevision: 0, createdAt: new Date().toISOString() });
   assert.equal(attachment.permissions[0].access, "read");
   assert.equal(ConversationSchema.safeParse({ schemaVersion: 1, id: "c", workspaceId: "ws", title: "t", state: "active", primaryParticipantId: "p", primaryRevision: 0, participants: [{ id: "p", profileId: "p", name: "P", responsibility: "work", enabled: true, joinedSequence: 0, leftSequence: null, sessionEpoch: 1, configHash: null }], historyGrants: [], providerSessionBindings: [], executionRootId: null, executionEpoch: 1, revision: 0, attachments: [attachment] }).success, true);
+});
+
+test("attachment metadata permissions use a conversation revision and reject unknown members", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-attachment-api-"))), workspacePath = path.join(root, "workspace"); mkdirSync(workspacePath);
+  const api = createConversationApi({ root: path.join(root, "client-v1") }), service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
+  try {
+    const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspacePath), created = await client.create({ workspaceId: ws.id, title: "files", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "p", name: "P", responsibility: "work" }] });
+    const current = await client.show(ws.id, created.conversationId), participant = current.participants[0];
+    const added = await client.command(ws.id, created.conversationId, { kind: "attachment.add", attachment: { id: "att-1", name: "note.txt", mimeType: "text/plain", size: 4, contentHash: "a".repeat(64), source: { kind: "upload", attachmentId: "att-1", contentHash: "a".repeat(64) }, permissions: [{ participantId: participant.id, access: "read" }] } }, "attach-1", current.revision);
+    const after = await client.show(ws.id, created.conversationId); assert.equal(after.attachments?.[0].permissionRevision, 0); assert.equal(added.conversationId, created.conversationId);
+    const changed = await client.command(ws.id, created.conversationId, { kind: "attachment.permissions", attachmentId: "att-1", expectedPermissionRevision: 0, permissions: [{ participantId: participant.id, access: "edit" }] }, "attach-perm", after.revision);
+    assert.equal((await client.show(ws.id, created.conversationId)).attachments?.[0].permissions[0].access, "edit");
+    await assert.rejects(client.command(ws.id, created.conversationId, { kind: "attachment.permissions", attachmentId: "att-1", expectedPermissionRevision: 0, permissions: [] }, "attach-stale", changed.revision), /ATTACHMENT_PERMISSION_CONFLICT/);
+    await assert.rejects(client.command(ws.id, created.conversationId, { kind: "attachment.add", attachment: { id: "att-2", name: "x", mimeType: "text/plain", size: 1, contentHash: "b".repeat(64), source: { kind: "upload", attachmentId: "att-2", contentHash: "b".repeat(64) }, permissions: [{ participantId: "unknown", access: "read" }] } }, "attach-unknown", changed.revision), /ATTACHMENT_PERMISSION_SCOPE/);
+  } finally { await service.close(); rmSync(root, { recursive: true, force: true }); }
 });

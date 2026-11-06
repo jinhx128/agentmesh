@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { CommandEnvelopeSchema, CreateConversationInputSchema, assertConversationCreation,
+import { CommandEnvelopeSchema, CreateConversationInputSchema, assertConversationCreation, ConversationAttachmentSchema,
   type Conversation, type ConversationEvent, type ConversationTransport, type ConversationProfile, HistoryGrantSchema } from "@agentmesh/core";
 import type { RuntimeServiceContext } from "../service/types.js";
 import { ConversationStorage, type ConversationStorageOptions } from "./storage.js";
@@ -203,7 +203,20 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           if (value.state === "deleted" && envelope.command.kind !== "restore") throw new ApiError(409, "CONVERSATION_DELETED");
           const revision = value.revision, command = envelope.command;
           let messageId: string | undefined;
-          if (command.kind === "invite") {
+          if (command.kind === "attachment.add") {
+            if (value.attachments?.some(attachment => attachment.id === command.attachment.id)) throw new ApiError(409, "ATTACHMENT_EXISTS");
+            const participants = new Set(value.participants.filter(participant => participant.enabled).map(participant => participant.id));
+            if (command.attachment.permissions.some(permission => !participants.has(permission.participantId))) throw new ApiError(403, "ATTACHMENT_PERMISSION_SCOPE");
+            const attachment = ConversationAttachmentSchema.parse({ ...command.attachment, conversationId: value.id, uploaderParticipantId: "user", permissions: command.attachment.permissions.map(permission => ({ ...permission, revision: 0 })), permissionRevision: 0, createdAt: new Date().toISOString() });
+            value.attachments = [...(value.attachments ?? []), attachment];
+          } else if (command.kind === "attachment.permissions") {
+            const attachment = value.attachments?.find(attachment => attachment.id === command.attachmentId);
+            if (!attachment) throw new ApiError(404, "ATTACHMENT_NOT_FOUND");
+            if (attachment.permissionRevision !== command.expectedPermissionRevision) throw new ApiError(409, "ATTACHMENT_PERMISSION_CONFLICT");
+            const participants = new Set(value.participants.filter(participant => participant.enabled).map(participant => participant.id));
+            if (command.permissions.some(permission => !participants.has(permission.participantId))) throw new ApiError(403, "ATTACHMENT_PERMISSION_SCOPE");
+            attachment.permissions = command.permissions.map(permission => ({ ...permission, revision: attachment.permissionRevision + 1 })); attachment.permissionRevision++;
+          } else if (command.kind === "invite") {
             if (value.participants.some(participant => participant.name === command.participant.name)) throw new ApiError(409, "DUPLICATE_MEMBER_NAME");
             if (command.grant.boundarySequence > transport.events.length) throw new ApiError(400, "INVALID_HISTORY_GRANT");
             const selected = new Set(command.grant.selectedMessageIds);
