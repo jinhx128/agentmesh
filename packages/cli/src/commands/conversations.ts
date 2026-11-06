@@ -1,0 +1,71 @@
+import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { ensureAppRuntime } from "@agentmesh/app-server/src/runtime-host.js";
+import { ConversationClient } from "@agentmesh/sdk/src/client.js";
+import { optionValue, positionalArgs } from "../flags.js";
+
+export async function conversationsCommand(args: string[]): Promise<number> {
+  const [operation, ...rest] = args;
+  const flags: Record<string, string[]> = { create: ["--file", "--request-id"], list: ["--workspace-id"], show: ["--workspace-id"], status: ["--workspace-id"],
+    send: ["--workspace-id", "--text", "--request-id"], events: ["--workspace-id", "--after", "--limit", "--follow"],
+    pause: ["--workspace-id", "--request-id", "--expected-revision"], resume: ["--workspace-id", "--request-id", "--expected-revision"],
+    delete: ["--workspace-id", "--request-id", "--expected-revision"], restore: ["--workspace-id", "--request-id", "--expected-revision"] };
+  let invalid = !Object.hasOwn(flags, operation);
+  if (invalid) { console.error("usage: agentmesh conversations create|list|show|send|events|pause|resume|delete|restore"); return 2; }
+  const seen = new Set<string>();
+  for (let i = 0; i < rest.length; i++) {
+    if (!rest[i].startsWith("--")) continue;
+    const option = rest[i];
+    if (seen.has(option) || option !== "--json" && !flags[operation]?.includes(option)) invalid = true;
+    seen.add(option);
+    if (!["--json", "--follow"].includes(option) && (rest[++i] === undefined || rest[i].startsWith("--"))) invalid = true;
+  }
+  if (invalid) {
+    console.error("usage: agentmesh conversations create|list|show|send|events|pause|resume|delete|restore; invite opens after history authorization is available"); return 2;
+  }
+  const positional = positionalArgs(rest), workspaceId = optionValue(rest, "--workspace-id");
+  const conversationId = positional[0], requestId = optionValue(rest, "--request-id") ?? randomUUID();
+  if (operation === "create" && !optionValue(rest, "--file") || !["create", "list"].includes(operation) && (!workspaceId || !conversationId)
+      || operation === "send" && !optionValue(rest, "--text") || positional.length > (operation === "create" || operation === "list" ? 0 : 1)) {
+    console.error("create requires --file <input.json>; other operations require <conversation-id> --workspace-id <id>; send requires --text <text>"); return 2;
+  }
+  const revisionText = optionValue(rest, "--expected-revision"), revision = revisionText === undefined ? undefined : Number(revisionText);
+  if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 0) || ["pause", "resume", "delete", "restore"].includes(operation) && revision === undefined) {
+    console.error("controls require --expected-revision <nonnegative integer>"); return 2;
+  }
+  const client = new ConversationClient(await ensureAppRuntime({ directory: process.env.AGENTMESH_RUNTIME_DIRECTORY }));
+  let result: unknown;
+  if (operation === "create") result = await client.create(JSON.parse(readFileSync(optionValue(rest, "--file")!, "utf8")), requestId);
+  else if (operation === "list") result = await client.list(workspaceId);
+  else if (operation === "show" || operation === "status") result = await client.show(workspaceId!, conversationId);
+  else if (operation === "send") result = await client.send(workspaceId!, conversationId, optionValue(rest, "--text")!, requestId);
+  else if (operation === "events") {
+    const after = Number(optionValue(rest, "--after") ?? 0), limit = Number(optionValue(rest, "--limit") ?? 100);
+    if (rest.includes("--follow")) {
+      for await (const event of client.streamEvents(workspaceId!, conversationId, after)) console.log(JSON.stringify(event));
+      return 0;
+    }
+    result = await client.events(workspaceId!, conversationId, after, limit);
+  } else result = await client.command(workspaceId!, conversationId, { kind: operation as "pause" | "resume" | "delete" | "restore" }, requestId, revision);
+  console.log(JSON.stringify(result, null, rest.includes("--json") ? undefined : 2)); return 0;
+}
+
+export async function openWorkspaceCommand(args: string[]): Promise<number> {
+  const positional = positionalArgs(args);
+  if (positional.length !== 1 || args.some(a => a.startsWith("--") && a !== "--json")) { console.error("usage: agentmesh workspaces open <path> [--json]"); return 2; }
+  const client = new ConversationClient(await ensureAppRuntime({ directory: process.env.AGENTMESH_RUNTIME_DIRECTORY }));
+  console.log(JSON.stringify(await client.openWorkspace(positional[0]))); return 0;
+}
+export async function readArtifactCommand(args: string[]): Promise<number> {
+  const allowed = new Set(["--workspace-id", "--path", "--json"]);
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]; if (!arg.startsWith("--")) continue;
+    if (!allowed.has(arg) || arg !== "--json" && (args[++i] === undefined || args[i].startsWith("--"))) { console.error("unsupported or incomplete artifact option"); return 2; }
+  }
+  const runId = positionalArgs(args)[0], workspaceId = optionValue(args, "--workspace-id"), relative = optionValue(args, "--path");
+  if (!runId || positionalArgs(args).length !== 1 || !workspaceId || !relative) { console.error("usage: agentmesh packet read <run> --workspace-id <id> --path <relative-artifact> [--json]"); return 2; }
+  const client = new ConversationClient(await ensureAppRuntime({ directory: process.env.AGENTMESH_RUNTIME_DIRECTORY, scope: "read" }));
+  const result = await client.artifact("runs", workspaceId, runId, relative);
+  if (args.includes("--json")) console.log(JSON.stringify(result)); else { process.stdout.write(result.text); if (result.truncated) console.error("Artifact preview truncated; request a bounded artifact for further inspection."); }
+  return 0;
+}

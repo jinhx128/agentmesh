@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import os from "node:os";
 import path from "node:path";
@@ -23,6 +23,7 @@ test('CLI starts and discovers a shared App Server runtime without opening GUI',
  }finally{await cli(['service','stop','--json'],directory);rmSync(root,{recursive:true,force:true});}
 });
 function providerConfig(root:string, mode:string, marker='') {
+  mkdirSync(path.join(root,'workspace'),{recursive:true});
   const config=path.join(root,'provider.toml');
   writeFileSync(config,`schema_version = 1\n[agents.probe]\nadapter = "command"\ncommand = ${JSON.stringify(process.execPath)}\nargs = ${JSON.stringify([path.join(cwd,'dist-node/tests-node/fixtures/runtime-provider-probe.js'),mode,marker])}\ncapabilities = ["execute"]\n`,{mode:0o600});
   return config;
@@ -31,7 +32,7 @@ test('real CLI provider execution is owned by the existing runtime process',asyn
  const root=realpathSync(mkdtempSync(path.join(os.tmpdir(),'runtime-cli-provider-'))),directory=path.join(root,'runtime');
  try{
    const config=providerConfig(root,'identity');
-   const result=await cli(['--config',config,'call','--agent','probe','--prompt','identity','--no-record','--json'],directory,root);
+   const result=await cli(['--config',config,'call','--agent','probe','--prompt','identity','--no-record','--json'],directory,path.join(root,'workspace'));
    assert.equal(result.code,0,result.err);const evidence=JSON.parse(JSON.parse(result.out).output);
    const status=JSON.parse((await cli(['service','status','--json'],directory,root)).out);
    assert.equal(evidence.runtimePid,status.pid);assert.notEqual(evidence.workerPid,status.pid);
@@ -42,11 +43,14 @@ test('stopping the runtime cancels a real provider in its own process group',asy
  let pending:Promise<{code:number|null;out:string;err:string}>|undefined;
  try{
    const config=providerConfig(root,'wait',marker);
-   pending=cli(['--config',config,'call','--agent','probe','--prompt','wait','--no-record','--json'],directory,root);
+   pending=cli(['--config',config,'call','--agent','probe','--prompt','wait','--no-record','--json'],directory,path.join(root,'workspace'));
    const deadline=Date.now()+15000;while(!existsSync(marker)&&Date.now()<deadline)await delay(20);
    assert.equal(existsSync(marker),true,'provider must have started');
    const stopped=await cli(['service','stop','--json'],directory,root);assert.equal(stopped.code,0,stopped.err);
-   await pending;assert.equal(existsSync(`${marker}.stopped`),true);
+   const cancelled=await pending;assert.equal(cancelled.code,130,cancelled.err);
+   assert.equal(JSON.parse(cancelled.out).status,"cancelled");
+   assert.equal(JSON.parse(cancelled.out).code,"SERVICE_STOPPED");
+   assert.equal(existsSync(`${marker}.stopped`),true);
    const pid=Number(readFileSync(marker,'utf8'));assert.throws(()=>process.kill(pid,0),{code:'ESRCH'});
  }finally{await cli(['service','stop','--json'],directory);if(pending)await pending;rmSync(root,{recursive:true,force:true});}
 });

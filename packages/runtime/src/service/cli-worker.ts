@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
+import { ConversationStorage } from "../conversations/storage.js";
+import { ActivityError, createActivityJournal, type ActivityRequest } from "./activity.js";
+import { readActivityArtifact } from "./artifacts.js";
 import { startInvocationProcess, type InvocationProcessResult } from "../invocations/process.js";
 import { assertNoLegacyWriters, inspectLegacyWriters } from "../invocations/legacy-writers.js";
 import type { RuntimeCliWorkerCommand, RuntimeCliWorkerResult, RuntimeWorkImpact } from "./types.js";
@@ -17,11 +20,19 @@ const COMMAND_ARGS: Record<RuntimeCliWorkerCommand, string[]> = {
   "flow.resume": ["flow", "resume"],
   "flow.attach": ["flow", "attach"],
   "flow.prompt": ["flow", "prompt"],
+  "flow.status": ["flow", "status"],
+  "flow.events": ["flow", "events"],
+  "packet.validate": ["packet", "validate"],
+  "packet.status": ["packet", "status"],
+  "packet.events": ["packet", "events"],
+  "packet.artifacts": ["packet", "artifacts"],
+  "release-check.summary": ["release-check", "summary"],
   "calls.mark": ["calls", "mark"],
   "calls.select": ["calls", "select"],
 };
 
 export interface RuntimeCliWorkerOptions {
+  authorityRoot?: string;
   entrypoint: string;
   assertNoLegacyWriters?: (workspace: string) => void | Promise<void>;
   /** Trusted post-exit check for detached provider groups and unresolved permits. */
@@ -36,7 +47,7 @@ export interface RuntimeCliWorkerHandler {
   activeCount(): number;
   inspectImpact(): RuntimeWorkImpact;
 }
-interface WorkerRequest { command: RuntimeCliWorkerCommand; args: string[]; cwd: string; configPath?: string }
+interface WorkerRequest extends ActivityRequest {}
 interface RunningWorker {
   stop(): void;
   result: Promise<InvocationProcessResult>;
@@ -45,6 +56,7 @@ interface WorkerOwnership {
   workspace: string;
   process: RunningWorker;
   outcome?: InvocationProcessResult;
+  stopRequested?: boolean;
 }
 
 function canonicalFile(value: unknown, name: string): string | undefined {
@@ -57,7 +69,8 @@ function canonicalFile(value: unknown, name: string): string | undefined {
 function parseRequest(value: unknown, byteLength: number): WorkerRequest {
   if (byteLength > MAX_REQUEST_BYTES || !value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid runtime CLI worker request.");
   const input = value as Record<string, unknown>;
-  if (Object.keys(input).some(key => !["command", "args", "cwd", "configPath"].includes(key))) throw new Error("Runtime CLI worker request contains unsupported fields.");
+  if (Object.keys(input).some(key => !["command", "args", "cwd", "configPath", "requestId", "conversationId", "workItemId"].includes(key))) throw new Error("Runtime CLI worker request contains unsupported fields.");
+  for (const key of ["requestId", "conversationId", "workItemId"]) if (input[key] !== undefined && (typeof input[key] !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/.test(input[key] as string))) throw new Error(`Invalid ${key}.`);
   const command = input.command;
   if (typeof command !== "string" || !Object.hasOwn(COMMAND_ARGS, command)) throw new Error("Runtime CLI command is not allowlisted.");
   if (!Array.isArray(input.args) || input.args.length > 256 || !input.args.every(argument => typeof argument === "string" && Buffer.byteLength(argument) <= 512 * 1024)) {
@@ -71,6 +84,9 @@ function parseRequest(value: unknown, byteLength: number): WorkerRequest {
     command: command as RuntimeCliWorkerCommand,
     args: input.args as string[],
     cwd,
+    requestId: input.requestId as string | undefined ?? randomUUID(),
+    ...(input.conversationId ? { conversationId: input.conversationId as string } : {}),
+    ...(input.workItemId ? { workItemId: input.workItemId as string } : {}),
     ...(input.configPath === undefined ? {} : { configPath: canonicalFile(input.configPath, "Runtime CLI configPath")! }),
   };
 }
@@ -95,7 +111,7 @@ function json(response: import("node:http").ServerResponse, status: number, valu
   response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
   response.end(JSON.stringify(value));
 }
-function spawnBounded(options: RuntimeCliWorkerOptions, request: WorkerRequest): RunningWorker {
+function spawnBounded(options: RuntimeCliWorkerOptions, request: WorkerRequest, authority?: string, recordId?: string): RunningWorker {
   // Recheck paths after the asynchronous legacy-owner inspection.
   if (realpathSync(request.cwd) !== request.cwd || !lstatSync(request.cwd).isDirectory()) throw new Error("Runtime CLI workspace identity changed.");
   canonicalFile(options.entrypoint, "Runtime CLI worker entrypoint");
@@ -106,6 +122,10 @@ function spawnBounded(options: RuntimeCliWorkerOptions, request: WorkerRequest):
   // workers; only the server has authority to dispatch and stop sibling work.
   delete env.AGENTMESH_RUNTIME_DIRECTORY;
   delete env.AGENTMESH_RUNTIME_WORKER_ENTRYPOINT;
+  delete env.AGENTMESH_ACTIVITY_AUTHORITY;
+  delete env.AGENTMESH_CALL_ID;
+  if (authority) env.AGENTMESH_ACTIVITY_AUTHORITY = authority;
+  if (recordId) env.AGENTMESH_CALL_ID = recordId;
   return startInvocationProcess({
     command: process.execPath, args: [options.entrypoint, ...cliArgs],
     cwd: request.cwd, env, timeoutMs: options.timeoutMs ?? 30 * 60_000,
@@ -124,6 +144,8 @@ export function createRuntimeCliWorkerHandler(options: RuntimeCliWorkerOptions):
   if (!options.entrypoint) throw new Error("Runtime CLI worker entrypoint is required.");
   const entrypoint = canonicalFile(options.entrypoint, "Runtime CLI worker entrypoint")!;
   const workers = new Map<string, WorkerOwnership>();
+  const store = options.authorityRoot ? new ConversationStorage({ root: options.authorityRoot }) : undefined;
+  const journal = options.authorityRoot ? createActivityJournal(options.authorityRoot) : undefined;
   const canReleaseWorkspace = options.canReleaseWorkspace
     ?? (async (workspace: string) => (await inspectLegacyWriters({ workspace })).blockers.length === 0);
   const releaseCompleted = async (workspace: string): Promise<boolean> => {
@@ -152,34 +174,81 @@ export function createRuntimeCliWorkerHandler(options: RuntimeCliWorkerOptions):
       return { workspaces, activeCalls: workspaces.reduce((n, w) => n + w.activeCalls, 0), unknownCalls: workspaces.reduce((n, w) => n + w.unknownCalls, 0) };
     },
     async handle(request, response) {
-      if (request.url?.split("?", 1)[0] !== ROUTE) return false;
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      const recordsRoute = /^\/api\/v1\/(calls|runs)(?:\/([A-Za-z0-9._-]+))?$/.exec(url.pathname);
+      const artifactRoute = /^\/api\/v1\/(calls|runs)\/([A-Za-z0-9._-]+)\/artifacts$/.exec(url.pathname);
+      if (artifactRoute && request.method === "GET" && journal && store) {
+        const workspaceId = url.searchParams.get("workspaceId"), relative = url.searchParams.get("path");
+        if (!workspaceId || !relative) { json(response, 400, { code: "INVALID_ARTIFACT" }); return true; }
+        const kind = artifactRoute[1] === "calls" ? "call" : "run";
+        const records = await journal.records(kind, workspaceId, artifactRoute[2]);
+        if (!records.length) { json(response, 404, { code: "NOT_FOUND" }); return true; }
+        try { json(response, 200, readActivityArtifact(await store.activityRoot(workspaceId), kind, artifactRoute[2], relative)); }
+        catch (error) { json(response, (error as NodeJS.ErrnoException).code === "ENOENT" ? 404 : 400, { code: (error as NodeJS.ErrnoException).code === "ENOENT" ? "NOT_FOUND" : "INVALID_ARTIFACT" }); }
+        return true;
+      }
+      if (recordsRoute && request.method === "GET" && journal) {
+        const records = await journal.records(recordsRoute[1] === "calls" ? "call" : "run", url.searchParams.get("workspaceId") ?? undefined, recordsRoute[2]);
+        json(response, recordsRoute[2] && !records.length ? 404 : 200, recordsRoute[2] && !records.length ? { code: "NOT_FOUND" } : { records }); return true;
+      }
+      if (![ROUTE, "/api/v1/calls/execute", "/api/v1/runs/execute"].includes(url.pathname)) return false;
       if (request.method !== "POST") { json(response, 405, { error: "Method not allowed." }); return true; }
       if (stopping) { json(response, 503, { error: "Runtime service is draining." }); return true; }
       let command: WorkerRequest;
       try {
         const body = await requestBody(request);
         command = parseRequest(body.value, body.bytes);
+        if (url.pathname === "/api/v1/calls/execute" && command.command !== "call" && !command.command.startsWith("calls.") || url.pathname === "/api/v1/runs/execute" && (command.command === "call" || command.command.startsWith("calls."))) throw new Error("Command route scope mismatch.");
       } catch (error) {
         json(response, 400, { error: error instanceof Error ? error.message : "Invalid worker request." }); return true;
       }
       try { await (options.assertNoLegacyWriters ?? (workspace => assertNoLegacyWriters({ workspace })))(command.cwd); }
       catch { json(response, 409, { error: "Legacy writer evidence blocks this workspace execution." }); return true; }
       if (stopping) { json(response, 503, { error: "Runtime service is draining." }); return true; }
-      const id = randomUUID(), worker: WorkerOwnership = {
-        workspace: command.cwd,
-        process: spawnBounded({ ...options, entrypoint }, command),
+      const dispatch = async (command: WorkerRequest, authority?: string, recordId?: string): Promise<RuntimeCliWorkerResult> => {
+        if (stopping) throw new ActivityError("SERVICE_DRAINING");
+        const id = randomUUID(), worker: WorkerOwnership = {
+          workspace: command.cwd,
+          process: spawnBounded({ ...options, entrypoint }, command, authority, recordId),
+        };
+        workers.set(id, worker);
+        const result = await worker.process.result;
+        worker.outcome = result;
+        if (result.closeConfirmed && result.processGroupGone) await releaseCompleted(worker.workspace);
+        const cancelled = worker.stopRequested === true;
+        const confirmed = result.closeConfirmed && result.processGroupGone && !workers.has(id);
+        return cancelled ? {
+          stdout: JSON.stringify({ status: confirmed ? "cancelled" : "unknown", code: confirmed ? "SERVICE_STOPPED" : "WAITING_RECONCILE" }) + "\n",
+          stderr: "", exitCode: confirmed ? 130 : 1, truncated: false,
+          status: confirmed ? "cancelled" : "unknown", code: confirmed ? "SERVICE_STOPPED" : "WAITING_RECONCILE",
+      } : { ...publicResult(result), status: confirmed ? "completed" : "unknown", ...(confirmed ? {} : { code: "WAITING_RECONCILE" }) };
       };
-      workers.set(id, worker);
-      const result = await worker.process.result;
-      worker.outcome = result;
-      if (result.closeConfirmed && result.processGroupGone) await releaseCompleted(worker.workspace);
-      json(response, 200, publicResult(result));
+      try {
+        const readOnly = ["flow.status", "flow.events", "flow.prompt", "packet.validate", "packet.status", "packet.events", "packet.artifacts", "release-check.summary"].includes(command.command);
+        let result: RuntimeCliWorkerResult;
+        if (journal && !readOnly) result = await journal.execute(command, dispatch);
+        else {
+          const workspace = await store?.openWorkspace(command.cwd);
+          const authority = workspace ? await store!.activityRoot(workspace.id) : undefined;
+          result = await dispatch(command, authority);
+          if (authority && workspace) {
+            const ref = `agentmesh-artifact:${workspace.id}`;
+            const relative = path.relative(command.cwd, authority);
+            result = { ...result, stdout: result.stdout.replaceAll(authority, ref).replaceAll(relative, ref), stderr: result.stderr.replaceAll(authority, ref).replaceAll(relative, ref) };
+            if (command.command === "flow.prompt") result.stdout += `\nPrivate artifacts: agentmesh packet read ${command.args[0]} --workspace-id ${workspace.id} --path <relative-artifact>\n`;
+          }
+        }
+        json(response, 200, result);
+      } catch (error) {
+        if (error instanceof ActivityError) json(response, 409, { code: error.code });
+        else throw error;
+      }
       return true;
     },
     async stop() {
       stopping = true;
       const current = [...workers.values()];
-      for (const worker of current) worker.process.stop();
+      for (const worker of current) { worker.stopRequested = true; worker.process.stop(); }
       await Promise.all(current.map(async worker => { worker.outcome = await worker.process.result; }));
       for (const workspace of new Set(current.map(worker => worker.workspace))) await releaseCompleted(workspace);
       if (workers.size) {

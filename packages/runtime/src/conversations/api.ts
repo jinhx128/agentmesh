@@ -1,0 +1,185 @@
+import { createHash, randomUUID } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { CommandEnvelopeSchema, CreateConversationInputSchema, assertConversationCreation,
+  type Conversation, type ConversationEvent, type ConversationTransport } from "@agentmesh/core";
+import type { RuntimeServiceContext } from "../service/types.js";
+import { ConversationStorage, type ConversationStorageOptions } from "./storage.js";
+
+class ApiError extends Error {
+  constructor(readonly status: number, readonly code: string) { super(code); }
+}
+function json(response: ServerResponse, status: number, value: unknown) {
+  response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify(value));
+}
+async function body(request: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = []; let size = 0;
+  for await (const chunk of request) {
+    size += Buffer.byteLength(chunk);
+    if (size > 256 * 1024) throw new ApiError(413, "REQUEST_TOO_LARGE");
+    chunks.push(Buffer.from(chunk));
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); }
+  catch { throw new ApiError(400, "INVALID_JSON"); }
+}
+const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const id = (value: unknown): value is string => typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}$/.test(value);
+function append(transport: ConversationTransport, kind: string, requestId: string | null, payload: Record<string, unknown>): ConversationEvent {
+  const event = { sequence: transport.events.length + 1, kind, requestId, payload };
+  transport.events.push(event); return event;
+}
+
+/** The HTTP transport owns no provider execution. P3/P4 consume the durable queue. */
+export function createConversationApi(options: ConversationStorageOptions = {}) {
+  const store = new ConversationStorage(options);
+  let tail: Promise<unknown> = Promise.resolve();
+  const serialize = <T>(operation: () => Promise<T>): Promise<T> => {
+    const next = tail.then(operation); tail = next.catch(() => {}); return next;
+  };
+  const streams = new Set<ServerResponse>();
+  let stopping = false;
+  const initialize = () => store.initialize();
+  const read = (workspaceId: string, conversationId: string): Conversation => {
+    try { return store.read(workspaceId, conversationId); }
+    catch (error) { if ((error as Error).message === "conversation not found") throw new ApiError(404, "NOT_FOUND"); throw error; }
+  };
+  const recover = async (value: Conversation, instanceId: string): Promise<Conversation> => {
+    const transport = value.transport;
+    if (!transport || transport.queue.ownerInstanceId === instanceId) return value;
+    const revision = value.revision;
+    transport.queue = { frozen: true, reason: "service_restart", ownerInstanceId: instanceId };
+    for (const message of transport.messages) if (message.status === "running") message.status = "unknown";
+    append(transport, "queue.frozen", null, { reason: "service_restart" });
+    value.revision++; await store.save(value, revision); return value;
+  };
+  const events = (conversation: Conversation, cursor: number, limit: number) => {
+    const all = conversation.transport?.events ?? [];
+    if (cursor > all.length) throw new ApiError(409, "INVALID_CURSOR");
+    const page = all.slice(cursor, cursor + limit);
+    return { events: page, nextCursor: page.at(-1)?.sequence ?? cursor, hasMore: cursor + page.length < all.length };
+  };
+  return {
+    store,
+    async start(context: { instanceId: string }) {
+      await serialize(async () => { await initialize(); for (const value of store.list()) await recover(value, context.instanceId); });
+    },
+    async stop() {
+      stopping = true;
+      for (const response of streams) response.end(); streams.clear();
+      await tail;
+    },
+    async handle(request: IncomingMessage, response: ServerResponse, context: RuntimeServiceContext): Promise<boolean> {
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (!/^\/api\/v1\/(workspaces|conversations)(\/|$)/.test(url.pathname)) return false;
+      try {
+        if (stopping) throw new ApiError(503, "SERVICE_DRAINING");
+        const result = await serialize(async () => {
+          await initialize();
+          if (url.pathname === "/api/v1/workspaces") {
+            if (request.method === "GET") return { workspaces: store.listClientWorkspaces() };
+            if (request.method !== "POST") throw new ApiError(405, "METHOD_NOT_ALLOWED");
+            const input = await body(request) as Record<string, unknown>;
+            if (!input || typeof input.path !== "string" || !id(input.requestId) || Object.keys(input).some(k => !["path", "requestId"].includes(k))) throw new ApiError(400, "INVALID_WORKSPACE");
+            return store.openWorkspace(input.path);
+          }
+          if (url.pathname === "/api/v1/conversations") {
+            if (request.method === "GET") {
+              const values: Conversation[] = [];
+              for (const value of store.list()) if (!url.searchParams.has("workspaceId") || value.workspaceId === url.searchParams.get("workspaceId")) values.push(await recover(value, context.instanceId));
+              return { conversations: values };
+            }
+            if (request.method !== "POST") throw new ApiError(405, "METHOD_NOT_ALLOWED");
+            const input = await body(request) as Record<string, unknown>;
+            if (!input || input.schemaVersion !== 1 || !id(input.clientId) || !id(input.requestId)
+              || Object.keys(input).some(k => !["schemaVersion", "clientId", "requestId", "input"].includes(k))) throw new ApiError(400, "INVALID_ENVELOPE");
+            const parsed = CreateConversationInputSchema.parse(input.input); assertConversationCreation(parsed);
+            if (!store.listClientWorkspaces().some(w => w.id === parsed.workspaceId)) throw new ApiError(404, "WORKSPACE_NOT_FOUND");
+            const conversationId = `c-${digest([parsed.workspaceId, input.requestId]).slice(0, 40)}`;
+            const hash = digest(parsed);
+            const existing = store.list().find(c => c.id === conversationId && c.workspaceId === parsed.workspaceId);
+            if (existing) {
+              const receipt = existing.transport?.receipts[0];
+              if (receipt?.digest !== hash) throw new ApiError(409, "REQUEST_ID_CONFLICT");
+              return receipt.result;
+            }
+            const participants = parsed.participants.map(p => ({ ...p, id: randomUUID(), enabled: true,
+              joinedSequence: 0, leftSequence: null, sessionEpoch: 1, configHash: null }));
+            const transport: ConversationTransport = { queue: { frozen: false, reason: "none", ownerInstanceId: context.instanceId }, messages: [], events: [], receipts: [] };
+            append(transport, "conversation.created", input.requestId, { conversationId });
+            const receipt = { conversationId, revision: 0, sequence: 1 };
+            transport.receipts.push({ requestId: input.requestId, digest: hash, result: receipt });
+            await store.save({ schemaVersion: 1, id: conversationId, workspaceId: parsed.workspaceId, title: parsed.title,
+              state: "active", primaryParticipantId: participants[parsed.primaryParticipantIndex].id, primaryRevision: 0,
+              participants, historyGrants: [], providerSessionBindings: [], executionRootId: null, executionEpoch: 1, revision: 0, transport });
+            return receipt;
+          }
+          const match = /^\/api\/v1\/conversations\/([a-zA-Z0-9_.:-]+)(?:\/(commands|events))?$/.exec(url.pathname);
+          if (!match) throw new ApiError(404, "NOT_FOUND");
+          const workspaceId = url.searchParams.get("workspaceId");
+          if (!id(workspaceId)) throw new ApiError(400, "WORKSPACE_REQUIRED");
+          const value = await recover(read(workspaceId, match[1]), context.instanceId);
+          if (!match[2] && request.method === "GET") return value;
+          if (match[2] === "events" && request.method === "GET") {
+            const raw = request.headers["last-event-id"] ?? url.searchParams.get("after") ?? "0";
+            const cursor = Number(raw), limit = Number(url.searchParams.get("limit") ?? 100);
+            if (!Number.isSafeInteger(cursor) || cursor < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 500) throw new ApiError(400, "INVALID_CURSOR");
+            const page = events(value, cursor, limit);
+            if (request.headers.accept !== "text/event-stream") return page;
+            response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+            streams.add(response); let after = cursor, polling = false;
+            const emit = (items: ConversationEvent[]) => { for (const event of items) { response.write(`id: ${event.sequence}\nevent: conversation\ndata: ${JSON.stringify(event)}\n\n`); after = event.sequence; } };
+            emit(page.events);
+            const timer = setInterval(() => {
+              if (polling || response.destroyed || response.writableEnded) return;
+              // Bound each poll and disconnect slow consumers; cursor replay recovers.
+              if (response.writableLength > 256 * 1024) { response.end(); return; }
+              polling = true;
+              void serialize(async () => events(read(workspaceId, match[1]), after, limit)).then(page => {
+                emit(page.events); if (!page.events.length) response.write(": heartbeat\n\n");
+              }).catch(() => response.end()).finally(() => { polling = false; });
+            }, 250);
+            response.once("close", () => { clearInterval(timer); streams.delete(response); });
+            return undefined;
+          }
+          if (match[2] !== "commands" || request.method !== "POST") throw new ApiError(405, "METHOD_NOT_ALLOWED");
+          const envelope = CommandEnvelopeSchema.parse(await body(request));
+          if (envelope.workspaceId !== workspaceId || envelope.conversationId !== value.id) throw new ApiError(403, "SCOPE_MISMATCH");
+          const transport = value.transport;
+          if (!transport) throw new ApiError(409, "TRANSPORT_NOT_INITIALIZED");
+          const hash = digest({ workspaceId, conversationId: value.id, expectedRevision: envelope.expectedRevision, command: envelope.command });
+          const previous = transport.receipts.find(r => r.requestId === envelope.requestId);
+          if (previous) { if (previous.digest !== hash) throw new ApiError(409, "REQUEST_ID_CONFLICT"); return previous.result; }
+          if (envelope.expectedRevision !== undefined && value.revision !== envelope.expectedRevision) throw new ApiError(409, "REVISION_CONFLICT");
+          if (envelope.command.kind !== "send" && envelope.expectedRevision === undefined) throw new ApiError(400, "REVISION_REQUIRED");
+          if (value.state === "deleted" && envelope.command.kind !== "restore") throw new ApiError(409, "CONVERSATION_DELETED");
+          const revision = value.revision, command = envelope.command;
+          let messageId: string | undefined;
+          if (command.kind === "send") {
+            const recipients = command.participantIds ?? [value.primaryParticipantId];
+            if (new Set(recipients).size !== recipients.length || recipients.some(p => !value.participants.some(member => member.id === p && member.enabled))) throw new ApiError(400, "INVALID_RECIPIENT");
+            messageId = randomUUID();
+            transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text,
+              addressedParticipantIds: recipients, primaryRevision: value.primaryRevision, status: "queued" });
+          } else {
+            if (transport.messages.some(m => m.status === "running" || m.status === "unknown")) throw new ApiError(409, "WAITING_RECONCILE");
+            if (command.kind === "restore" && value.state !== "deleted") throw new ApiError(409, "NOT_DELETED");
+            value.state = command.kind === "delete" ? "deleted" : command.kind === "resume" ? "active" : "paused";
+            transport.queue = { frozen: command.kind !== "resume", reason: command.kind === "delete" ? "deleted" : command.kind === "resume" ? "none" : "user", ownerInstanceId: context.instanceId };
+            if (command.kind === "delete") for (const message of transport.messages) if (message.status === "queued") message.status = "cancelled";
+          }
+          const event = append(transport, command.kind === "send" ? "message.accepted" : `conversation.${command.kind}`, envelope.requestId,
+            { ...(messageId ? { messageId } : {}), state: value.state });
+          value.revision++;
+          const receipt = { conversationId: value.id, revision: value.revision, sequence: event.sequence, ...(messageId ? { messageId } : {}) };
+          transport.receipts.push({ requestId: envelope.requestId, digest: hash, result: receipt });
+          await store.save(value, revision); return receipt;
+        });
+        if (!response.headersSent) json(response, 200, result);
+      } catch (error) {
+        if (error instanceof ApiError) json(response, error.status, { code: error.code });
+        else if ((error as Error).name === "ZodError") json(response, 400, { code: "INVALID_ENVELOPE" });
+        else json(response, 503, { code: "AUTHORITY_UNAVAILABLE" });
+      }
+      return true;
+    },
+  };
+}

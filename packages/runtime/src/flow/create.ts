@@ -1,5 +1,6 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
+import { runsDirectory } from "../packet/location.js";
 import {
   BUILTIN_WORKFLOW_IDS,
   CURRENT_PACKET_SCHEMA_VERSION,
@@ -86,7 +87,7 @@ export async function createFlowRun(input: FlowRunInput, cwd = process.cwd()): P
   const stageAssignments = assignmentResolution.assignments;
   const routingResolution = resolveExecutionRouting(input, stageNodes, stageAssignments);
   const firstStage = stageNodes[0];
-  const runDir = path.resolve(cwd, ".agentmesh", "runs", input.runId);
+  const runDir = path.join(runsDirectory(cwd), input.runId);
   const createdAt = new Date();
   const now = createdAt.toISOString();
   mkdirSync(runDir, { recursive: true });

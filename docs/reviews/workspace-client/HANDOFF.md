@@ -1,20 +1,20 @@
 # 新会话接续断点
 
-更新于 2026-11-06。用户明确要求：完成 P2.2、标记并提交后停止，由用户另开会话继续。不要自动开始 P2.3。
+更新于 2026-11-06。用户已明确解除上个会话提交后停止的断点，授权持续按 plan.md 实施到计划完成；逐点验证、记录和中文提交，不自动发布或推送。
 
 - 工作树：`/Users/zz/.codex/worktrees/collaboration-rooms/agentmesh`
 - 分支：`codex/collaboration-rooms`
-- 唯一计划：[plan.md](../../../plan.md)，唯一下一步 **P2.3**。
+- 唯一计划：[plan.md](../../../plan.md)，唯一下一步 **P2.Z**。
 - P2.1 提交：`35f35fd`。P2.2 为本交接文件所在提交，可用 `git log -1 --oneline -- docs/reviews/workspace-client/P2.2.md` 查找。
-- 完成证据和局限：[P2.2.md](P2.2.md)。65 项组合、7 项分发、10 项 Rust 测试通过，隔离原生窗口/活动进程生命周期实测通过；产品仍 `not_ready`，P2 阶段门禁未关闭。
+- P2.3 完成证据：[P2.3.md](P2.3.md)。完整1494通过/1平台跳过，自审收口后151项组合通过；新API、持久回执/SSE、重启冻结、外置packet、结构化取消、SDK tarball边界已落地。本文件随P2.3中文提交保存；产品仍 `not_ready`，P2 阶段门禁未关闭。
 
 ## 继续前先知道
 
-Desktop 现已是认证 UI proxy，只连接共享 runtime，不再启动旧 Room 调度器。业务 API 尚未接入，旧首页报 503 是已记录的阶段中间态。不要为消除错误恢复旧执行路径。
+Desktop 与 studio CLI 均为认证 UI proxy，只连接共享 runtime，不再启动旧 Room 调度器。新版 workspace/conversation/call/run API 已接入，旧首页仍待P3替换。未知路由/真实资源不存在保留404；不要为消除旧首页错误恢复旧执行路径。
 
-P2.3 需要实现新版 conversation API/SDK/CLI、统一请求幂等和 SSE 恢复、独立 Call/Run 和外置 packet、旧 rooms 命令退出、SDK 公共构建边界。接入持久新会话队列时，补齐“服务重启冻结、显式恢复、单纯 CLI 启动不得解冻”的行为；不能用本次连接重试当作已恢复业务队列。代理 404→503 过渡逻辑也必须收敛，真实资源不存在要保留 404。安全停止后的 CLI 取消回执尚无结构化协议，本次实测等待端为 `fetch failed`。
+P2.3 的持久队列/回执在同一Conversation事务内提交，服务重启冻结，显式resume校验revision，新发送/CLI启动不解冻；当前尚无实际成员派发。Call/Run记录与请求日志放外置authority，current通过packet read/SDK artifact读取受控正文。安全停止的CLI等待端已返回结构化cancelled/SERVICE_STOPPED/退出130；unknown不伪报成功。SDK已做本地tarball独立构建安装，未公开发布。workspaces旧配置注册命令与新UUID管理的统一在P3.1，真实成员投递、同binding续聊和授权边界在P3/P4联合验收。
 
-P2.2 已处理 Opus 5 的退出死锁、停止失败丢心跳、draining 误报、可见性初值等发现；定向复审超时不算通过。P2.Z 用 Opus 5 审最终源码，不能把阶段门禁提前勾选。只读 review 通过固定已安装 AgentMesh 0.3.5 编排，不覆盖全局审查工具。原 review packet 为 `workflow-20261106164431`，源码审查/决策细节在 P2.2 日志。
+P2.2 已处理 Opus 5 的退出死锁、停止失败丢心跳、draining 误报、可见性初值等发现；定向复审超时不算通过。P2.Z 必须用Opus 5审最终源码，不能把阶段门禁提前勾选。固定工具路径/hash见P2.2；本轮再次核对hash一致，a-a9d455aa doctor/auth/non-interactive probe通过。只读review不得换成Opus 5.5或覆盖全局安装。原review packet为workflow-20261106164431。
 
 ## 已确认的产品约束
 

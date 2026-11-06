@@ -337,9 +337,9 @@ test("sidecar bundle launches with app-bundled Node and no PATH dependency", asy
       text: "sidecar bundle attach",
     }),
   });
-  assert.equal(authorized.status, 503);
+  assert.equal(authorized.status, 404);
   const unavailable = await authorized.json() as { error: string };
-  assert.match(unavailable.error, /application route.*not available/i);
+  assert.match(unavailable.error, /unknown runtime route/i);
   assert.equal(existsSync(path.join(runDir, "stages", "plan", "output.md")), false);
 
   launch.child.stdin?.end();

@@ -23,6 +23,8 @@ export function runCli(
 ) {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
+    // Engine unit fixtures use the internal worker entry; public protocol is covered by client-cli-protocol.
+    AGENTMESH_RUNTIME_WORKER: "1",
     HOME: path.join(workspace, ".home"),
     ...envOverrides,
   };

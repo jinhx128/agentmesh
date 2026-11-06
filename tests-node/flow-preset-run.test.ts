@@ -27,6 +27,8 @@ function runCli(workspace: string, args: string[]) {
     cwd: workspace,
     env: {
       ...process.env,
+      // Exercise preset engine primitives; external service behavior has dedicated tests.
+      AGENTMESH_RUNTIME_WORKER: "1",
       HOME: path.join(workspace, ".home"),
       AGENTMESH_CONFIG: undefined,
     },

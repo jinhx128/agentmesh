@@ -16,7 +16,7 @@ const SCOPE = "cs-1111111111111111";
 const SECRET = "provider-native-session-secret";
 
 function registryPath(workspace: string): string {
-  return path.join(workspace, ".home", ".config", "agentmesh", "reviewer-sessions");
+  return path.join(workspace, ".home", ".local", "share", "agentmesh", "review-v1", "sessions");
 }
 
 function seedSession(workspace: string, overrides: {

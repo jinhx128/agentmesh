@@ -28,6 +28,8 @@ function runCli(
 ) {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
+    // Adapter/packet primitive tests; new external entrypoints have separate protocol tests.
+    AGENTMESH_RUNTIME_WORKER: "1",
     HOME: path.join(workspace, ".home"),
     ...envOverrides,
   };
@@ -1223,7 +1225,7 @@ test("flow run, prompt, attach, status, and events use TS packet files", () => {
 
   const unsupportedTail = runCli(workspace, ["flow", "events", "typed-flow", "--follow"]);
   assert.equal(unsupportedTail.status, 2);
-  assert.match(unsupportedTail.stderr, /not supported/);
+  assert.match(unsupportedTail.stderr, /not supported|unsupported option/);
 
   const runDir = path.join(workspace, ".agentmesh", "runs", "typed-flow");
   assert.equal(readFileSync(path.join(runDir, "plan.md"), "utf-8"), "# Plan\n\nDo it.\n");

@@ -1,16 +1,24 @@
-import assert from 'node:assert/strict';import {randomUUID} from 'node:crypto';import {spawn} from 'node:child_process';import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import path from 'node:path';import type {AddressInfo} from 'node:net';import test from 'node:test';
-import {createStudioServer} from '../packages/app-server/src/server.js';import {RoomStore} from '../packages/runtime/src/rooms/store.js';import {RoomService} from '../packages/runtime/src/rooms/service.js';
-const cli=path.resolve('dist-node/packages/cli/src/cli.js');
-async function run(cwd:string,args:string[],env:NodeJS.ProcessEnv={}){const child=spawn(process.execPath,[cli,...args],{cwd,env:{...process.env,...env},stdio:['ignore','pipe','pipe']});let stdout='',stderr='';child.stdout.on('data',c=>stdout+=c);child.stderr.on('data',c=>stderr+=c);const code=await new Promise<number|null>((resolve,reject)=>{child.once('error',reject);child.once('close',resolve)});return{code,stdout,stderr};}
-async function fixture(t:any){const cwd=mkdtempSync(path.join(tmpdir(),'room-cli-')),output=path.join(cwd,'output');mkdirSync(output);const service=new RoomService(new RoomStore(cwd));const state=await service.createRoom({title:'CLI room',outputPath:output,members:[{agentId:'fixture',name:'host',role:'coordinator',responsibility:'do'}]});const server=createStudioServer({cwd,authToken:'fixture-secret',rooms:{autoStart:false,registryPath:path.join(cwd,'registry.json')}});await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));const url=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;t.after(async()=>{server.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()));rmSync(cwd,{recursive:true,force:true});});return{cwd,service,state,url};}
-test('room CLI queries and submits idempotent user commands through HTTP',async t=>{const c=await fixture(t),env={AGENTMESH_ROOM_URL:c.url,AGENTMESH_ROOM_TOKEN:'fixture-secret'};const list=await run(c.cwd,['rooms','list','--scope','current'],env);assert.equal(list.code,0,list.stderr);assert.equal(JSON.parse(list.stdout).rooms[0].roomId,c.state.room.id);const file=path.join(c.cwd,'command.json');writeFileSync(file,JSON.stringify({idempotencyKey:randomUUID(),goalId:null,goalGeneration:null,command:{type:'message.send',to:c.state.members[0].id,body:'cli message'}}));const first=await run(c.cwd,['rooms','command',c.state.room.id,'--file',file],env);assert.equal(first.code,0,first.stderr);const repeat=await run(c.cwd,['rooms','command',c.state.room.id,'--file',file],env);assert.equal(JSON.parse(repeat.stdout).replayed,true);assert.equal(c.service.store.read(c.state.room.id).messages.length,1);});
-test('room CLI rejects missing server and token CLI flags without leaking secrets',async t=>{const c=await fixture(t);const result=await run(c.cwd,['rooms','list','--url','http://127.0.0.1:1'],{AGENTMESH_ROOM_URL:'',AGENTMESH_ROOM_TOKEN:'PRIVATE_MARKER'});assert.notEqual(result.code,0);assert.equal(result.stderr.includes('PRIVATE_MARKER'),false);const flag=await run(c.cwd,['rooms','list','--token','PRIVATE_MARKER']);assert.notEqual(flag.code,0);assert.equal(flag.stderr.includes('PRIVATE_MARKER'),false);});
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
 
-test('room CLI discovers an authenticated live server and validates its instance identity',async t=>{const c=await fixture(t);const result=await run(c.cwd,['rooms','list','--scope','current'],{AGENTMESH_ROOM_URL:'',AGENTMESH_ROOM_TOKEN:''});assert.equal(result.code,0,result.stderr);assert.equal(JSON.parse(result.stdout).rooms[0].roomId,c.state.room.id);assert.equal(result.stdout.includes('fixture-secret'),false);});
-
-test('CLI preserves stale revisions after another client updates the same entity',async t=>{
- const c=await fixture(t),roomId=c.state.room.id,env={AGENTMESH_ROOM_URL:c.url,AGENTMESH_ROOM_TOKEN:'fixture-secret'};
- const send=async(command:any)=>{const r=await fetch(c.url+`/api/rooms/${roomId}/commands`,{method:'POST',headers:{Authorization:'Bearer fixture-secret','Content-Type':'application/json'},body:JSON.stringify({idempotencyKey:randomUUID(),goalId:null,goalGeneration:null,command})});return r.json() as Promise<any>;};
- const state=c.service.store.read(roomId),member=state.members[0];const command={type:'member.edit',memberId:member.id,expectedRevision:member.revision,name:'new',responsibility:'updated'};
- const update=await send(command);assert.equal(update.receipt.status,'accepted');const file=path.join(c.cwd,'stale.json');writeFileSync(file,JSON.stringify({idempotencyKey:randomUUID(),goalId:null,goalGeneration:null,command}));const cli=await run(c.cwd,['rooms','command',roomId,'--file',file],env);assert.equal(cli.code,1,cli.stderr);const result=JSON.parse(cli.stdout);assert.equal(result.receipt.status,'rejected');assert.equal(result.receipt.failureCode,'stale_revision');
+test("every removed rooms operation exits 2 without reading, migrating or changing old data", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "removed-rooms-"));
+  const directory = path.join(root, ".agentmesh", "rooms"); mkdirSync(directory, { recursive: true });
+  const old = path.join(directory, "old.json"); writeFileSync(old, "old private marker\n");
+  try {
+    for (const operation of ["list", "show", "history", "command", "member-command"]) {
+      const result = spawnSync(process.execPath, [path.resolve("dist-node/packages/cli/src/cli.js"), "rooms", operation, "--token", "PRIVATE_MARKER"], {
+        cwd: root, env: { ...process.env, AGENTMESH_ROOM_URL: "http://127.0.0.1:1", AGENTMESH_ROOM_TOKEN: "PRIVATE_MARKER" }, encoding: "utf8",
+      });
+      assert.equal(result.status, 2, result.stderr);
+      assert.match(result.stderr, /REMOVED_COMMAND.*agentmesh conversations/);
+      assert.equal((result.stdout + result.stderr).includes("PRIVATE_MARKER"), false);
+      assert.equal(readFileSync(old, "utf8"), "old private marker\n");
+      assert.deepEqual(readdirSync(directory), ["old.json"]);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

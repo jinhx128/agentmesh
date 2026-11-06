@@ -390,7 +390,8 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
   - 依赖：P2.1；文件：desktop host/main、Tauri host、settings；测试`desktop-runtime-lifecycle.test.ts`。
   - 动作/产出：关窗继续、显式退出选择、服务异常重连；仅重建连接/租约，不重放业务请求。
   - 验证：实际native关窗继续、Cmd+Q选择、重开同runtime owner、service重启/GUI进程退出、停止失败仍可重连。实施校准：新会话发送/持久队列尚依赖P2.3/P3.2；原定重开同binding、重启冻结/恢复与CLI启动不解冻的业务验收保留在P2.3/P3.2并由P2.Z/P3.Z闭合，不用传输测试代替。D；提交：`功能(desktop)：分离窗口与工作生命周期`。
-- [ ] P2.3 新版API/SDK/CLI能力。
+- [x] ~~P2.3 新版API/SDK/CLI能力。~~
+  - 进度记录（2026-11-06）：实现与自审完成。新版认证Conversation API/持久回执/SSE游标、重启冻结/显式恢复、CLI启动不解冻、独立Call/Run请求日志与外置packet、current/artifact读取、rooms退出2、真实404和结构化取消回执已落地。公共SDK单独JS/类型构建及干净tarball安装/HTTP/SSE通过，未发布。完整1494通过/1平台跳过；自审参数/凭据修正后151/151组合、前端/边界/diff通过。[日志](docs/reviews/workspace-client/P2.3.md)。按用户要求阶段外审集中P2.Z，本点随中文commit保存；唯一下一步P2.Z，P2门禁未关闭。有效WorkItem关联随P4对象建立接入，当前不存在的工作项拒绝关联；真实成员投递/绑定续聊仍在P3/P4验证。
   - 依赖：P2.2；文件：SDK conversations、CLI conversations/call/flow、认证HTTP；测试`conversation-client.test.ts`。
   - 动作/产出：create/send/status/events/delete/restore标准命令、独立Call/Run与显式关联、第5.1节命令族清单和外置packet；第5.2节独立SDK公共入口/JS与类型构建、私有依赖封装、协议版本声明；invite随P3.2授权完成再开放。
   - 验证：GUI/CLI同request只执行1次、断流补齐、跨会话token拒绝、不猜最近会话、GUI未开可调用、记录查询不修改历史；保留命令族及current prompt/attach实际可用，rooms退出2/REMOVED_COMMAND、旧格式拒读，业务根无新packet正文。D；提交：`功能(client)：统一会话与独立调用协议`。
@@ -403,7 +404,7 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - [ ] P3 阶段门禁：单人/团队创建、动态成员、切主与多会话隔离可用。
 - [ ] P3.1 工作空间与统一会话导航。
   - 依赖：P2.Z；文件：App、features/workspaces/conversations、workspace API；测试`workspace-conversation-ui.test.ts`。
-  - 动作/产出：最近/打开目录、新建单人/团队；成员直接选择已安装CLI工具→模型→思考强度，无预注册Agent前置；主Agent选择、统一消息流/工作卡片、运行记录二级入口；将P0.3失败attempt/原因/恢复入口接入新时间流，复用诊断服务，不丢旧组件已验证能力。
+  - 动作/产出：最近/打开目录、新建单人/团队，统一现有CLI workspaces配置注册入口到新版workspace UUID/authority；成员直接选择已安装CLI工具→模型→思考强度，无预注册Agent前置；主Agent选择、统一消息流/工作卡片、运行记录二级入口；将P0.3失败attempt/原因/恢复入口接入新时间流，复用诊断服务，不丢旧组件已验证能力。
   - 验证：普通/Git/中文路径/失效目录、单人及团队人数校验、provider缺失、跨workspace草稿不串、打开不执行脚本；P0.3五类失败在新消息流仍可定位与受控重试。D；提交：`功能(studio)：以工作空间组织统一会话`。
 - [ ] P3.2 邀请与可验证历史共享。
   - 依赖：P3.1；文件：runtime context/grants/participants、邀请UI/API/SDK/CLI；测试`participant-history-grant.test.ts`。
@@ -498,5 +499,5 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - 本版覆盖所有最新决定；旧五轮审查只保留为历史证据，见[设计审查记录](docs/reviews/workspace-client/2026-11-05-design-review.md)。
 - 本轮独立review：workflow-20261105233047（1 Must/3 Should/3 Nit）、workflow-20261105233914（前轮闭合，新增2 Should/2 Nit）、workflow-20261106001040（前轮闭合，仅2 Nit）。均真实fresh/hermetic、exit 0；末轮两处表述逐字收敛后主控自审关闭，没有再做第四轮整文复审。
 - 文档验证：12节连续、12项需求、18项验收、26个唯一slice、7个阶段及Z门禁；链接、占位符、尾空格与git diff --check通过。核对了当前CLI命令族、coordinator权限、旧许可路径与构建/测试脚本；没有运行产品测试。实施已进入P0.1；设计审查不替代产品阶段验收。
-- **唯一当前下一步：P2.3—新版API/SDK/CLI能力。**P2.2实现与定向/native验证已记录；P2阶段集中外审在P2.Z，后续阶段门禁保持未完成。用户要求当前点提交后停止，后续由新会话接续，见[交接断点](docs/reviews/workspace-client/HANDOFF.md)。
+- **唯一当前下一步：P2.Z—服务与入口收尾。**P2.1/P2.2/P2.3实现与验证已记录；用户已明确继续按计划实施，之前提交后停止的指令已解除。P2.Z使用固定已安装AgentMesh调用Opus 5集中独立审查最终P2源码，后续阶段门禁保持未完成，见[接续说明](docs/reviews/workspace-client/HANDOFF.md)。
 - 设计阶段未改业务代码/用户数据。实施自2026-11-06开始，各slice收尾记录真实验证和提交；不自动删除用户旧数据。

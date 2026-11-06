@@ -102,7 +102,7 @@ export function resolveHostScope(
 }
 
 export function hostScopeKeyPath(): string {
-  return path.join(os.homedir(), ".config", "agentmesh", SCOPE_KEY_FILE_NAME);
+  return path.join(os.homedir(), ".local", "share", "agentmesh", "review-v1", SCOPE_KEY_FILE_NAME);
 }
 
 function normalizeHostKind(value: string | undefined): HostKind {

@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -31,7 +32,7 @@ import { withRunMutationLockAsync } from "../packages/runtime/src/packet/lock.js
 import { currentPacketStatus } from "./helpers/current-packet-status.js";
 
 function makeWorkspace(): string {
-  return mkdtempSync(path.join(tmpdir(), "agentmesh-studio-coexistence-"));
+  return realpathSync(mkdtempSync(path.join(tmpdir(), "agentmesh-studio-coexistence-")));
 }
 
 function writeRun(workspace: string, runId: string, schemaVersion = 2): string {
@@ -67,9 +68,11 @@ async function startCliStudio(workspace: string): Promise<{
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     HOME: path.join(workspace, ".home"),
+    AGENTMESH_RUNTIME_DIRECTORY: path.join(workspace, ".test-runtime", "runtime"),
     AGENTMESH_STUDIO_OPEN_COMMAND: "agentmesh-open-should-not-run",
   };
   delete env.AGENTMESH_CONFIG;
+  mkdirSync(env.HOME!, { recursive: true });
   const child = spawn(process.execPath, [
     cliPath,
     "studio",
@@ -100,6 +103,7 @@ async function startCliStudio(workspace: string): Promise<{
       child.kill("SIGKILL");
       await once(child, "exit");
     }
+    execFileSync(process.execPath, [cliPath, "service", "stop", "--json"], { cwd: workspace, env, stdio: "ignore" });
   };
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
@@ -131,91 +135,24 @@ async function startCliStudio(workspace: string): Promise<{
   });
 }
 
-test("CLI Studio and authenticated standalone App Server keep separate sessions", async () => {
+test("CLI proxy and standalone legacy fixture keep separate authenticated sessions", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  writeRun(workspace, "shared-cli-run");
-  writeRun(workspace, "shared-desktop-run");
-
+  writeRun(workspace, "legacy-fixture-run");
   const cliStudio = await startCliStudio(workspace);
-  const desktopStudio = await startStandaloneStudioFixture({
-    workspace,
-    workspaceRegistryPath: path.join(workspace, "registry.json"),
-    port: 0,
-    token: "desktop-session-token",
-  });
+  const standalone = await startStandaloneStudioFixture({ workspace, workspaceRegistryPath: path.join(workspace, "registry.json"), port: 0, token: "legacy-fixture-token" });
   try {
-    assert.notEqual(cliStudio.url, desktopStudio.serverUrl);
-
-    const cliRuns = await fetch(`${cliStudio.url}/api/runs`);
-    assert.equal(cliRuns.status, 200, await cliRuns.text());
-    const desktopRunsWithoutToken = await fetch(`${desktopStudio.serverUrl}/api/runs`);
-    assert.equal(desktopRunsWithoutToken.status, 401, await desktopRunsWithoutToken.text());
-    const desktopRuns = await fetch(`${desktopStudio.serverUrl}/api/runs`, {
-      headers: { cookie: "agentmesh_studio_token=desktop-session-token" },
-    });
-    assert.equal(desktopRuns.status, 200, await desktopRuns.text());
-
-    const cliMutation = await fetch(`${cliStudio.url}/api/mutations`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        action: "attach",
-        run_id: "shared-cli-run",
-        stage: "plan",
-        text: "cli studio attach",
-      }),
-    });
-    const cliMutationText = await cliMutation.text();
-    assert.equal(cliMutation.status, 200, cliMutationText);
-    const cliResult = JSON.parse(cliMutationText) as {
-      command: string[];
-    };
-    assert.deepEqual(cliResult.command, [
-      "runtime",
-      "flow",
-      "attach",
-      "shared-cli-run",
-      "--stage",
-      "plan",
-      "--text",
-      "cli studio attach",
-    ]);
-
-    const desktopMutation = await fetch(`${desktopStudio.serverUrl}/api/mutations`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        cookie: "agentmesh_studio_token=desktop-session-token",
-      },
-      body: JSON.stringify({
-        action: "attach",
-        run_id: "shared-desktop-run",
-        stage: "plan",
-        text: "desktop studio attach",
-      }),
-    });
-    const desktopMutationText = await desktopMutation.text();
-    assert.equal(desktopMutation.status, 200, desktopMutationText);
-    const desktopResult = JSON.parse(desktopMutationText) as {
-      command: string[];
-      stdout: string;
-    };
-    assert.deepEqual(desktopResult.command, [
-      "runtime",
-      "flow",
-      "attach",
-      "shared-desktop-run",
-      "--stage",
-      "plan",
-      "--text",
-      "desktop studio attach",
-    ]);
-    assert.match(desktopResult.stdout, /Attached:/);
-  } finally {
-    await desktopStudio.stop();
-    await cliStudio.stop();
-  }
+    const launch = new URL(cliStudio.url), origin = launch.origin;
+    assert.equal((await fetch(origin + "/api/v1/conversations")).status, 401);
+    const headers = { authorization: "Bearer " + launch.searchParams.get("token") };
+    const conversations = await fetch(origin + "/api/v1/conversations", { headers });
+    assert.equal(conversations.status, 200); assert.deepEqual(await conversations.json(), { conversations: [] });
+    assert.equal((await fetch(origin + "/api/runs", { headers })).status, 404);
+    assert.equal((await fetch(standalone.serverUrl + "/api/runs", { headers })).status, 401);
+    assert.equal((await fetch(origin + "/api/v1/conversations", { headers: { cookie: "agentmesh_studio_token=legacy-fixture-token" } })).status, 401);
+    const legacyRuns = await fetch(standalone.serverUrl + "/api/runs", { headers: { cookie: "agentmesh_studio_token=legacy-fixture-token" } });
+    assert.equal(legacyRuns.status, 200); assert.equal((await legacyRuns.json()).runs[0].run_id, "legacy-fixture-run");
+  } finally { await standalone.stop(); await cliStudio.stop(); }
 });
 
 test("standalone App Server mutations use runtime APIs when PATH has another agentmesh", async () => {

@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { activityAuthority, callsDirectory } from "../packet/location.js";
 
 import type { AgentCallResult } from "../adapters.js";
 import { formatLocalTimestamp, reserveTimestampedId } from "../generated-id.js";
@@ -146,6 +147,7 @@ export function isAgentMeshWorkspace(cwd: string): boolean {
 }
 
 export function assertAgentMeshWorkspace(cwd: string): void {
+  if (activityAuthority()) return;
   if (!isAgentMeshWorkspace(cwd)) {
     throw new Error(
       `not an AgentMesh workspace: ${cwd}. Run from a workspace or pass --no-record to make this call intentionally invisible in Studio.`,
@@ -159,7 +161,11 @@ export function validateWorkspaceOutputPath(workspace: string, outputFile: strin
 
 export function createCallRecord(input: CreateCallRecordInput): CreatedCallRecord {
   const createdAt = input.createdAt === undefined ? new Date() : new Date(input.createdAt);
-  const reservation = reserveTimestampedId("call", path.join(input.workspace, CALLS_RELATIVE_DIR), createdAt);
+  const explicitId = activityAuthority() ? process.env.AGENTMESH_CALL_ID : undefined;
+  if (explicitId && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/.test(explicitId)) throw new Error("Invalid runtime call id.");
+  const reservation = explicitId ? { id: explicitId, path: path.join(callsDirectory(input.workspace), explicitId) }
+    : reserveTimestampedId("call", callsDirectory(input.workspace), createdAt);
+  if (explicitId) { mkdirSync(callsDirectory(input.workspace), { recursive: true, mode: 0o700 }); mkdirSync(reservation.path, { mode: 0o700 }); }
   const id = reservation.id;
   const callDir = reservation.path;
   const now = createdAt.toISOString();
@@ -275,7 +281,7 @@ export function readCallRecord(callDir: string): DirectCallRecord {
 }
 
 export function listCallRecords(workspace: string): DirectCallRecord[] {
-  const callsDir = path.join(workspace, CALLS_RELATIVE_DIR);
+  const callsDir = callsDirectory(workspace);
   if (!existsSync(callsDir)) {
     return [];
   }

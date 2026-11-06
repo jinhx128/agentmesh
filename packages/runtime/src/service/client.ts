@@ -45,7 +45,6 @@ export async function requestRuntimeService<T = any>(endpoint: RuntimeServiceEnd
     await response.body?.cancel();
     throw new Error("Runtime identity handshake mismatch.");
   }
-  if (!response.ok) { await response.body?.cancel(); throw new Error(`Runtime request rejected (${response.status}).`); }
   // Bound discovery/control response parsing even if the port was reused.
   const reader = response.body?.getReader();
   if (!reader) throw new Error("Runtime response body is missing.");
@@ -59,7 +58,9 @@ export async function requestRuntimeService<T = any>(endpoint: RuntimeServiceEnd
       if (length > 4 * 1024 * 1024) throw new Error("Runtime response exceeds the size limit.");
       chunks.push(value);
     }
-    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as T;
+    const result = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (!response.ok) throw new Error(`Runtime request rejected (${response.status})${typeof result.code === "string" ? `: ${result.code}` : ""}.`);
+    return result as T;
   } finally { await reader.cancel().catch(() => {}); }
 }
 function discovery(options: RuntimeServiceLocation): RuntimeOwnerRecord | null {
@@ -149,13 +150,14 @@ export async function dispatchRuntimeCliCommand(
   args: string[],
   cwd: string,
   configPath?: string,
+  identity: { requestId?: string; conversationId?: string; workItemId?: string } = {},
 ): Promise<RuntimeCliWorkerResult> {
-  if (!["call", "run", "flow.run", "flow.dispatch", "flow.retry", "flow.resume", "flow.attach", "flow.prompt", "calls.mark", "calls.select"].includes(command)) {
+  if (!["call", "run", "flow.run", "flow.dispatch", "flow.retry", "flow.resume", "flow.attach", "flow.prompt", "flow.status", "flow.events", "calls.mark", "calls.select", "packet.validate", "packet.status", "packet.events", "packet.artifacts", "release-check.summary"].includes(command)) {
     throw new Error("Runtime CLI command is not allowlisted.");
   }
   return requestRuntimeService(endpoint, {
     path: "/api/v1/service/cli/dispatch", method: "POST", timeoutMs: 24 * 60 * 60_000,
-    body: { command, args, cwd, ...(configPath === undefined ? {} : { configPath }) },
+    body: { command, args, cwd, ...identity, ...(configPath === undefined ? {} : { configPath }) },
   });
 }
 export async function stopRuntimeService(options: RuntimeServiceLocation = {}): Promise<boolean> {

@@ -1,0 +1,124 @@
+import { randomUUID } from "node:crypto";
+
+export const PROTOCOL_VERSION = 1;
+export const DATA_VERSION = 1;
+export interface ServiceEndpoint { url: string; token: string; instanceId: string; epoch: number; protocolVersion: number; dataVersion: number }
+export interface Workspace { id: string; path: string; dev: number; ino: number; label: string }
+export interface CreateConversation {
+  workspaceId: string; title: string; mode: "single" | "team"; primaryParticipantIndex: number;
+  participants: Array<{ profileId: string; name: string; responsibility: string }>;
+}
+export interface Receipt { conversationId: string; revision: number; sequence: number; messageId?: string }
+export interface ConversationEvent { sequence: number; kind: string; requestId: string | null; payload: Record<string, unknown> }
+export interface EventPage { events: ConversationEvent[]; nextCursor: number; hasMore: boolean }
+export interface ExecutionResult { stdout: string; stderr: string; exitCode: number | null; truncated: boolean; status?: "completed" | "cancelled" | "unknown"; code?: string }
+export interface ActivityRecord { id: string; kind: "call" | "run"; workspaceId: string; conversationId: string | null; workItemId: string | null; status: string; artifactRef: string; result?: ExecutionResult }
+export type ExecutionCommand = "call" | "run" | "flow.run" | "flow.dispatch" | "flow.retry" | "flow.resume" | "flow.attach" | "flow.prompt" | "flow.status" | "flow.events" | "calls.mark" | "calls.select" | "packet.validate" | "packet.status" | "packet.events" | "packet.artifacts" | "release-check.summary";
+export type ConversationCommand = { kind: "send"; text: string; participantIds?: string[] } | { kind: "pause" | "resume" | "delete" | "restore" };
+export interface ConversationView {
+  id: string; workspaceId: string; title: string; state: "active" | "paused" | "deleted"; revision: number;
+  primaryParticipantId: string; primaryRevision: number;
+  participants: Array<{ id: string; profileId: string; name: string; responsibility: string; enabled: boolean; sessionEpoch: number }>;
+  transport?: {
+    queue: { frozen: boolean; reason: "none" | "service_restart" | "user" | "deleted"; ownerInstanceId: string };
+    messages: Array<{ id: string; sequence: number; text: string; addressedParticipantIds: string[]; primaryRevision: number;
+      status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "unknown" }>;
+    events: ConversationEvent[];
+  };
+}
+export class AgentMeshClientError extends Error {
+  constructor(readonly code: string, readonly status?: number) { super(status ? `${code} (${status})` : code); this.name = "AgentMeshClientError"; }
+}
+const safeId = (value: string) => { if (!/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}$/.test(value)) throw new AgentMeshClientError("INVALID_ID"); return encodeURIComponent(value); };
+
+/** Node ESM client. Only explicit writes; reconnecting never replays a command. */
+export class ConversationClient {
+  readonly #endpoint: ServiceEndpoint;
+  private readonly clientId = randomUUID();
+  constructor(endpoint: ServiceEndpoint) {
+    if (!/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(endpoint.url) || new URL(endpoint.url).origin !== endpoint.url) throw new Error("AgentMesh requires a literal loopback origin.");
+    if (endpoint.protocolVersion !== PROTOCOL_VERSION || endpoint.dataVersion !== DATA_VERSION) throw new Error("AgentMesh service version is incompatible.");
+    if (!endpoint.token || !endpoint.instanceId || !Number.isSafeInteger(endpoint.epoch) || endpoint.epoch < 1) throw new Error("Invalid AgentMesh service identity.");
+    this.#endpoint = { ...endpoint };
+  }
+  private async response(route: string, options: { body?: unknown; signal?: AbortSignal; stream?: boolean } = {}): Promise<Response> {
+    const e = this.#endpoint;
+    const response = await fetch(`${e.url}${route}`, { method: options.body === undefined ? "GET" : "POST",
+      headers: { authorization: `Bearer ${e.token}`, "content-type": "application/json",
+        ...(options.stream ? { accept: "text/event-stream" } : {}),
+        "x-agentmesh-instance-id": e.instanceId, "x-agentmesh-epoch": String(e.epoch),
+        "x-agentmesh-protocol-version": String(PROTOCOL_VERSION), "x-agentmesh-data-version": String(DATA_VERSION) },
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      redirect: "error", signal: options.signal ?? AbortSignal.timeout(route.endsWith("/execute") ? 24 * 60 * 60_000 : 15_000) });
+    if (response.headers.get("x-agentmesh-instance-id") !== e.instanceId || response.headers.get("x-agentmesh-epoch") !== String(e.epoch)
+      || response.headers.get("x-agentmesh-protocol-version") !== String(PROTOCOL_VERSION) || response.headers.get("x-agentmesh-data-version") !== String(DATA_VERSION)) {
+      await response.body?.cancel(); throw new AgentMeshClientError("IDENTITY_MISMATCH");
+    }
+    return response;
+  }
+  private async request<T>(route: string, body?: unknown): Promise<T> {
+    const response = await this.response(route, { body });
+    const reader = response.body?.getReader(); if (!reader) throw new AgentMeshClientError("EMPTY_RESPONSE");
+    const chunks: Uint8Array[] = []; let size = 0;
+    try {
+      for (;;) { const { value, done } = await reader.read(); if (done) break;
+        size += value.length; if (size > 4 * 1024 * 1024) throw new AgentMeshClientError("RESPONSE_TOO_LARGE"); chunks.push(value); }
+    } finally { await reader.cancel().catch(() => {}); }
+    const value = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (!response.ok) throw new AgentMeshClientError(typeof value.code === "string" ? value.code : "REQUEST_REJECTED", response.status);
+    return value as T;
+  }
+  openWorkspace(path: string, requestId: string = randomUUID()): Promise<Workspace> { return this.request("/api/v1/workspaces", { path, requestId }); }
+  serviceStatus(): Promise<{ state: string; instanceId: string; epoch: number; pid: number; stopping: boolean }> { return this.request("/api/v1/service/status"); }
+  execute(command: ExecutionCommand, args: string[], cwd: string, options: { requestId?: string; configPath?: string; conversationId?: string; workItemId?: string } = {}): Promise<ExecutionResult> {
+    return this.request(`/api/v1/${command === "call" || command.startsWith("calls.") ? "calls" : "runs"}/execute`, {
+      command, args, cwd, ...options, requestId: options.requestId ?? randomUUID(),
+    });
+  }
+  records(kind: "calls" | "runs", workspaceId: string, recordId?: string): Promise<{ records: ActivityRecord[] }> {
+    return this.request(`/api/v1/${kind}${recordId ? `/${safeId(recordId)}` : ""}?workspaceId=${safeId(workspaceId)}`);
+  }
+  artifact(kind: "calls" | "runs", workspaceId: string, recordId: string, relative: string): Promise<{ text: string; truncated: boolean; size: number }> {
+    return this.request(`/api/v1/${kind}/${safeId(recordId)}/artifacts?workspaceId=${safeId(workspaceId)}&path=${encodeURIComponent(relative)}`);
+  }
+  workspaces(): Promise<{ workspaces: Workspace[] }> { return this.request("/api/v1/workspaces"); }
+  create(input: CreateConversation, requestId: string = randomUUID()): Promise<Receipt> { return this.request("/api/v1/conversations", { schemaVersion: 1, clientId: this.clientId, requestId, input }); }
+  list(workspaceId?: string): Promise<{ conversations: ConversationView[] }> { return this.request(`/api/v1/conversations${workspaceId ? `?workspaceId=${safeId(workspaceId)}` : ""}`); }
+  private route(workspaceId: string, conversationId: string, suffix = "") { return `/api/v1/conversations/${safeId(conversationId)}${suffix}?workspaceId=${safeId(workspaceId)}`; }
+  show(workspaceId: string, conversationId: string): Promise<ConversationView> { return this.request(this.route(workspaceId, conversationId)); }
+  command(workspaceId: string, conversationId: string, command: ConversationCommand, requestId: string = randomUUID(), expectedRevision?: number): Promise<Receipt> {
+    return this.request(this.route(workspaceId, conversationId, "/commands"), { schemaVersion: 1, clientId: this.clientId,
+      requestId, workspaceId, conversationId, ...(expectedRevision === undefined ? {} : { expectedRevision }), command });
+  }
+  send(workspaceId: string, conversationId: string, text: string, requestId: string = randomUUID(), participantIds?: string[]): Promise<Receipt> {
+    return this.command(workspaceId, conversationId, { kind: "send", text, ...(participantIds ? { participantIds } : {}) }, requestId);
+  }
+  events(workspaceId: string, conversationId: string, after = 0, limit = 100): Promise<EventPage> {
+    return this.request(`${this.route(workspaceId, conversationId, "/events")}&after=${after}&limit=${limit}`);
+  }
+  async *streamEvents(workspaceId: string, conversationId: string, after = 0, signal?: AbortSignal): AsyncGenerator<ConversationEvent> {
+    const abort = new AbortController();
+    const response = await this.response(`${this.route(workspaceId, conversationId, "/events")}&after=${after}`, {
+      stream: true, signal: signal ? AbortSignal.any([signal, abort.signal]) : abort.signal });
+    if (!response.ok || !response.headers.get("content-type")?.startsWith("text/event-stream")) {
+      await response.body?.cancel(); throw new AgentMeshClientError("STREAM_REJECTED", response.status);
+    }
+    const reader = response.body!.getReader(), decoder = new TextDecoder(); let pending = "", cursor = after;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read(); if (done) return;
+        pending += decoder.decode(value, { stream: true });
+        if (pending.length > 512 * 1024) throw new AgentMeshClientError("EVENT_TOO_LARGE");
+        let end: number;
+        while ((end = pending.indexOf("\n\n")) >= 0) {
+          const frame = pending.slice(0, end); pending = pending.slice(end + 2);
+          const data = frame.split("\n").find(line => line.startsWith("data: "));
+          if (!data) continue;
+          const event = JSON.parse(data.slice(6)) as ConversationEvent;
+          if (!Number.isSafeInteger(event.sequence) || event.sequence !== cursor + 1) throw new AgentMeshClientError("EVENT_CURSOR_GAP");
+          cursor = event.sequence; yield event;
+        }
+      }
+    } finally { abort.abort(); await reader.cancel().catch(() => {}); }
+  }
+}

@@ -169,7 +169,7 @@ test("loads packet artifacts with inline TOML comments", () => {
   });
 });
 
-test("packet status, events, and artifacts CLI commands emit JSON", () => {
+test("packet engine worker status, events, and artifacts emit JSON", () => {
   const runDir = makeRunDir();
   test.after(() => rmSync(runDir, { recursive: true, force: true }));
 
@@ -177,7 +177,7 @@ test("packet status, events, and artifacts CLI commands emit JSON", () => {
   const statusResult = spawnSync(
     process.execPath,
     [cliPath, "packet", "status", runDir, "--json"],
-    { encoding: "utf-8" },
+    { encoding: "utf-8", env: { ...process.env, AGENTMESH_RUNTIME_WORKER: "1" } },
   );
   assert.equal(statusResult.status, 0, statusResult.stderr);
   assert.equal(JSON.parse(statusResult.stdout).run_status, "awaiting_current");
@@ -185,7 +185,7 @@ test("packet status, events, and artifacts CLI commands emit JSON", () => {
   const eventsResult = spawnSync(
     process.execPath,
     [cliPath, "packet", "events", runDir, "--json"],
-    { encoding: "utf-8" },
+    { encoding: "utf-8", env: { ...process.env, AGENTMESH_RUNTIME_WORKER: "1" } },
   );
   assert.equal(eventsResult.status, 0, eventsResult.stderr);
   assert.equal(JSON.parse(eventsResult.stdout)[0].event, "created");
@@ -193,7 +193,7 @@ test("packet status, events, and artifacts CLI commands emit JSON", () => {
   const artifactsResult = spawnSync(
     process.execPath,
     [cliPath, "packet", "artifacts", runDir, "--json"],
-    { encoding: "utf-8" },
+    { encoding: "utf-8", env: { ...process.env, AGENTMESH_RUNTIME_WORKER: "1" } },
   );
   assert.equal(artifactsResult.status, 0, artifactsResult.stderr);
   assert.equal(JSON.parse(artifactsResult.stdout).status.path, "status.json");

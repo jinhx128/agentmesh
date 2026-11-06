@@ -49,7 +49,8 @@ import { sessionsCommand } from "./commands/sessions.js";
 import { skillExport, skillInstall, skillShow, skillVerify } from "./commands/skill.js";
 import { specCheck } from "./commands/spec.js";
 import { studio } from "./commands/studio.js";
-import { roomsCommand } from "./commands/rooms.js";
+import { conversationsCommand, openWorkspaceCommand } from "./commands/conversations.js";
+import { readArtifactCommand } from "./commands/conversations.js";
 import { routeCliExecution, serviceCommand } from "./commands/service.js";
 import { updateCommand } from "./commands/update.js";
 import { versionCommand } from "./commands/version.js";
@@ -78,7 +79,15 @@ const COMMAND_USAGE_LINES = [
   "cli detect [--json]",
   "calls mark <call-id> --status accepted|rejected [--reason <text>] [--json]",
   "calls select <call-id> [--reason <text>] [--json]",
+  "workspaces open <path> [--json]",
   "workspaces list [--json]",
+  "conversations create --file <input.json> [--request-id <id>] [--json]",
+  "conversations list [--workspace-id <id>] [--json]",
+  "conversations show <id> --workspace-id <id> [--json]",
+  "conversations status <id> --workspace-id <id> [--json]",
+  "conversations send <id> --workspace-id <id> --text <text> [--request-id <id>] [--json]",
+  "conversations events <id> --workspace-id <id> [--after <sequence>] [--limit <n>] [--follow] [--json]",
+  ...["pause", "resume", "delete", "restore"].map(command => `conversations ${command} <id> --workspace-id <id> --expected-revision <n> [--request-id <id>] [--json]`),
   "workspaces add <path> [--label <label>] [--json]",
   "workspaces enable <workspace-id> [--json]",
   "workspaces disable <workspace-id> [--json]",
@@ -99,6 +108,7 @@ const COMMAND_USAGE_LINES = [
   "packet status <run> [--json]",
   "packet events <run> [--json]",
   "packet artifacts <run> [--json]",
+  "packet read <run> --workspace-id <id> --path <relative-artifact> [--json]",
   "preset list [--json]",
   "preset show <preset-id> [--json]",
   "preset init --workflow <workflow-id>",
@@ -130,11 +140,6 @@ const COMMAND_USAGE_LINES = [
   "skill verify --target <host> [--json]",
   "spec check [--path <path>] [--json]",
   "studio [--host <host>] [--port <port>] [--workspace <path>] [--no-open]",
-  "rooms list [--url <loopback-origin>] [--scope <all|current|workspace>] [--workspace-id <id>] [--json]",
-  "rooms show <room-id> [--url <loopback-origin>] [--workspace-id <id>] [--json]",
-  "rooms history <room-id> [--after <sequence>] [--limit <count>] [--url <loopback-origin>] [--json]",
-  "rooms command <room-id> --file <command.json> [--url <loopback-origin>] [--json]",
-  "rooms member-command <room-id> --file <command.json> [--url <loopback-origin>] [--json]",
   "update check [--json]",
   "update install --target <cli|desktop> [--dry-run] [--json]",
 ];
@@ -143,6 +148,8 @@ const COMMAND_HELP_TOPICS = Array.from(new Set(COMMAND_USAGE_LINES.flatMap((line
   const words = commandWordsFromUsage(line);
   return words.map((_, index) => words.slice(0, index + 1).join(" "));
 }))).sort((left, right) => right.split(" ").length - left.split(" ").length);
+
+if (process.env.AGENTMESH_RUNTIME_WORKER === "1" && process.env.AGENTMESH_ACTIVITY_AUTHORITY) process.umask(0o077);
 
 async function main(argv = process.argv.slice(2)): Promise<number> {
   const parsed = parseGlobalArgs(argv);
@@ -157,6 +164,19 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     }
     if (command === "version") {
       return versionCommand([subcommand, ...rest].filter((arg): arg is string => Boolean(arg)));
+    }
+    if (command === "rooms") { console.error("REMOVED_COMMAND: 请使用 agentmesh conversations，旧数据不自动导入"); return 2; }
+    if (command === "conversations") return await conversationsCommand([subcommand, ...rest].filter((a): a is string => Boolean(a)));
+    if (command === "workspaces" && subcommand === "open") return await openWorkspaceCommand(rest);
+    if (command === "packet" && subcommand === "read") return await readArtifactCommand(rest);
+    if (["call", "run", "flow", "calls", "packet", "release-check"].includes(command)) {
+      const known = new Set(COMMAND_USAGE_LINES.filter(line => line.startsWith(command + " ")).flatMap(line => line.match(/--[a-z-]+/g) ?? []));
+      for (let i = 1; i < parsed.args.length; i++) {
+        const arg = parsed.args[i];
+        if (!arg.startsWith("--")) continue;
+        if (!known.has(arg) && !["--request-id", "--conversation-id", "--work-item-id"].includes(arg)) { console.error(`unsupported option: ${arg}`); return 2; }
+        if (!["--json", "--no-record", "--user-gate", "--include-spec", "--write"].includes(arg)) i++;
+      }
     }
     const runtimeResult = await routeCliExecution(parsed.args, parsed.configPath);
     if (runtimeResult !== undefined) return runtimeResult;
@@ -336,9 +356,6 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     }
     if (command === "service") {
       return await serviceCommand([subcommand, ...rest].filter((arg): arg is string => Boolean(arg)));
-    }
-    if (command === "rooms") {
-      return await roomsCommand([subcommand, ...rest].filter((arg): arg is string => Boolean(arg)));
     }
     if (command === "update") {
       return await updateCommand([subcommand, ...rest].filter((arg): arg is string => Boolean(arg)));

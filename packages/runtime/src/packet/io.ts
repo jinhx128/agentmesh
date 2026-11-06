@@ -7,6 +7,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { activityAuthority, runsDirectory } from "./location.js";
 
 import {
   CURRENT_SCHEMA_VERSION,
@@ -42,6 +43,11 @@ export function validateRunId(runId: string): string {
 }
 
 export function resolveRunDirectory(runIdOrDir: string, cwd = process.cwd()): string {
+  if (activityAuthority()) {
+    if (path.isAbsolute(runIdOrDir) && path.dirname(runIdOrDir) === runsDirectory(cwd)) return runIdOrDir;
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(runIdOrDir) || runIdOrDir === "." || runIdOrDir === "..") throw new Error("UNSUPPORTED_DATA_VERSION: only new runtime run IDs are accepted; old packet paths are not imported.");
+    return path.join(runsDirectory(cwd), validateRunId(runIdOrDir));
+  }
   const directPath = path.resolve(cwd, runIdOrDir);
   if (isDirectory(directPath)) {
     return directPath;

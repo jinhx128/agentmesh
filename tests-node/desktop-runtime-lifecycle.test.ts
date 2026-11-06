@@ -102,7 +102,7 @@ test("built UI assets are bounded to the asset root, and absent runtime applicat
     assert.equal((await fetch(`${host.serverUrl}/assets/escape.txt`, { headers: headers(host) })).status, 404);
     assert.equal((await fetch(`${host.serverUrl}/assets/%2e%2e%2fsecret.txt`, { headers: headers(host) })).status, 400);
     const missing = await fetch(`${host.serverUrl}/api/v1/conversations`, { headers: headers(host) });
-    assert.equal(missing.status, 503); assert.match((await missing.json()).error, /runtime.*route|available/i);
+    assert.equal(missing.status, 404); assert.match((await missing.json()).error, /route/i);
     assert.equal(existsSync(path.join(f.workspace, ".agentmesh")), false);
   } finally { await host?.stop(); await runtime.close(); f.cleanup(); }
 });

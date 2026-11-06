@@ -35,6 +35,7 @@ import {
 } from "@agentmesh/runtime/src/mcp/resource.js";
 import { validateCorrectionId } from "@agentmesh/runtime/src/corrections/index.js";
 import { loadStatus, resolveRunDirectory } from "@agentmesh/runtime/src/packet/io.js";
+import { runsDirectory } from "@agentmesh/runtime/src/packet/location.js";
 import { withRunMutationLock } from "@agentmesh/runtime/src/packet/lock.js";
 import {
   getPreset,
@@ -149,7 +150,7 @@ async function presetRun(
   ) {
     throw new Error("--user-gate or execution_policy.require_user_gate requires --decide current");
   }
-  const runId = optionValue(args, "--run-id") ?? reserveTimestampedId("preset", path.join(cwd, ".agentmesh", "runs")).id;
+  const runId = optionValue(args, "--run-id") ?? reserveTimestampedId("preset", runsDirectory(cwd)).id;
   const mcpResources = optionValues(args, "--mcp-resource");
   const mcpResourceSpecs = parseMcpResourceSpecs(mcpResources);
   const excludeCorrections = optionValues(args, "--exclude-correction").map(validateCorrectionId);
@@ -278,7 +279,7 @@ export async function flowRun(args: string[], configPath?: string): Promise<numb
   if (workflowFile && workflow) {
     validateTemporaryWorkflowAgents({ plan, execute, verify, review, decide }, configPath);
   }
-  const runId = optionValue(args, "--run-id") ?? reserveTimestampedId("workflow", path.join(cwd, ".agentmesh", "runs")).id;
+  const runId = optionValue(args, "--run-id") ?? reserveTimestampedId("workflow", runsDirectory(cwd)).id;
   const mcpResources = optionValues(args, "--mcp-resource");
   const mcpResourceSpecs = parseMcpResourceSpecs(mcpResources);
   const excludeCorrections = optionValues(args, "--exclude-correction").map(validateCorrectionId);

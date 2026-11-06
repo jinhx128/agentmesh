@@ -1,0 +1,122 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { ConversationClient } from "../packages/sdk/src/client.js";
+import { discoverService } from "../packages/sdk/src/discovery.js";
+import { createActivityJournal } from "../packages/runtime/src/service/activity.js";
+import { ConversationStorage } from "../packages/runtime/src/conversations/storage.js";
+
+const entry = path.join(process.cwd(), "dist-node/packages/cli/src/cli.js");
+function cli(args: string[], cwd: string, directory: string): Promise<{ code: number | null; out: string; err: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [entry, ...args], { cwd, env: { ...process.env, AGENTMESH_RUNTIME_DIRECTORY: directory }, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "", err = "";
+    child.stdout.on("data", c => out += c); child.stderr.on("data", c => err += c);
+    child.once("error", reject); child.once("close", code => resolve({ code, out, err }));
+  });
+}
+test("CLI creates and sends without GUI, shares request receipts, removes rooms and rejects unknown flags", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-client-cli-"))), directory = path.join(root, "runtime"), workspace = path.join(root, "workspace");
+  mkdirSync(workspace);
+  try {
+    const opened = await cli(["workspaces", "open", workspace, "--json"], workspace, directory);
+    assert.equal(opened.code, 0, opened.err); const ws = JSON.parse(opened.out);
+    const file = path.join(root, "create.json");
+    writeFileSync(file, JSON.stringify({ workspaceId: ws.id, title: "CLI", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "claude", name: "A", responsibility: "执行" }] }));
+    const created = await cli(["conversations", "create", "--file", file, "--request-id", "cli-create", "--json"], workspace, directory);
+    assert.equal(created.code, 0, created.err); const c = JSON.parse(created.out);
+    const args = ["conversations", "send", c.conversationId, "--workspace-id", ws.id, "--text", "你好", "--request-id", "cli-send", "--json"];
+    const a = await cli(args, workspace, directory), b = await cli(args, workspace, directory);
+    assert.equal(a.code, 0, a.err); assert.equal(b.code, 0, b.err); assert.deepEqual(JSON.parse(a.out), JSON.parse(b.out));
+    const removed = await cli(["rooms", "list", "--json"], workspace, directory);
+    assert.equal(removed.code, 2); assert.match(removed.err + removed.out, /REMOVED_COMMAND/);
+    const invalid = await cli(["call", "--agent", "probe", "--obsolete", "x"], workspace, directory);
+    assert.equal(invalid.code, 2); assert.match(invalid.err, /unsupported|unknown|不支持/i);
+  } finally { await cli(["service", "stop", "--json"], workspace, directory); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("current flow packet, prompt and attach stay in private authority and legacy packet paths refuse", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-external-packet-"))), directory = path.join(root, "runtime"), workspace = path.join(root, "workspace");
+  mkdirSync(workspace);
+  const config = path.join(root, "agentmesh.toml"); writeFileSync(config, "schema_version = 1\n");
+  const contextFile = path.join(workspace, "context-input.md"); writeFileSync(contextFile, "authorized context\n");
+  try {
+    const run = await cli(["--config", config, "run", "--workflow", "w-f43236a0", "--plan", "current", "--execute", "current", "--review", "current", "--decide", "current", "--task", "private marker", "--run-id", "external-test", "--context-file", contextFile], workspace, directory);
+    assert.equal(run.code, 0, run.err);
+    assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs")), false);
+    const prompt = await cli(["flow", "prompt", "external-test", "--stage", "plan"], workspace, directory);
+    assert.equal(prompt.code, 0, prompt.err); assert.match(prompt.out, /private marker/);
+    const artifact = path.join(root, "plan-result.md"); writeFileSync(artifact, "# Plan\n\nReviewable plan.\n");
+    const attached = await cli(["flow", "attach", "external-test", "--stage", "plan", "--file", artifact], workspace, directory);
+    assert.equal(attached.code, 0, attached.err);
+    const status = await cli(["flow", "status", "external-test", "--json"], workspace, directory);
+    assert.equal(status.code, 0, status.err); assert.equal(JSON.parse(status.out).run_id, "external-test");
+    for (const operation of ["status", "events", "artifacts", "validate"]) {
+      const packet = await cli(["packet", operation, "external-test", "--json"], workspace, directory);
+      assert.equal(packet.code, 0, packet.err);
+    }
+    const reader = await discoverService({ directory });
+    const records = await reader.records("runs", (await reader.workspaces()).workspaces[0].id);
+    const wsId = records.records[0].workspaceId;
+    const context = await reader.artifact("runs", wsId, "external-test", "context.md");
+    assert.equal(context.truncated, false);
+    assert.match(context.text, /authorized context/);
+    await assert.rejects(reader.artifact("runs", wsId, "external-test", "../../manifest.json"), /INVALID_ARTIFACT/);
+    const text = await cli(["packet", "read", "external-test", "--workspace-id", wsId, "--path", "request.md"], workspace, directory);
+    assert.equal(text.code, 0, text.err); assert.match(text.out, /private marker/);
+    const old = await cli(["packet", "status", path.join(workspace, ".agentmesh", "runs", "old"), "--json"], workspace, directory);
+    assert.equal(old.code, 1); assert.match(old.err, /UNSUPPORTED_DATA_VERSION/);
+    assert.equal(readFileSync(artifact, "utf8"), "# Plan\n\nReviewable plan.\n");
+  } finally { await cli(["service", "stop", "--json"], workspace, directory); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("independent calls share durable request identity across CLI and SDK, with explicit conversation links", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-call-identity-"))), directory = path.join(root, "runtime"), workspace = path.join(root, "workspace");
+  mkdirSync(workspace);
+  const count = path.join(root, "count.txt"), config = path.join(root, "config.toml"), provider = path.join(root, "provider.mjs");
+  writeFileSync(provider, 'import{appendFileSync}from"node:fs";appendFileSync(process.argv[2],"once\\n");process.stdout.write("result");');
+  writeFileSync(config, `schema_version = 1\n[agents.probe]\nadapter = "command"\ncommand = ${JSON.stringify(process.execPath)}\nargs = ${JSON.stringify([provider, count])}\ncapabilities = ["execute"]\n`);
+  try {
+    await cli(["service", "start", "--json"], workspace, directory);
+    const sdk: ConversationClient = await discoverService({ directory, scope: "service" });
+    const ws = await sdk.openWorkspace(workspace), c = await sdk.create({ workspaceId: ws.id, title: "linked", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "probe", name: "A", responsibility: "执行" }] });
+    const args = ["--agent", "probe", "--prompt", "hello", "--json"];
+    const first = await cli(["--config", config, "call", ...args, "--request-id", "same-call", "--conversation-id", c.conversationId], workspace, directory);
+    assert.equal(first.code, 0, first.err);
+    const replay = await sdk.execute("call", args, workspace, { requestId: "same-call", configPath: config, conversationId: c.conversationId });
+    assert.equal(replay.stdout, first.out); assert.equal(readFileSync(count, "utf8"), "once\n");
+    const records = await sdk.records("calls", ws.id);
+    assert.equal(records.records.length, 1); assert.equal(records.records[0].conversationId, c.conversationId);
+    assert.equal(existsSync(path.join(workspace, ".agentmesh", "calls")), false);
+    await assert.rejects(sdk.execute("call", ["--agent", "probe", "--prompt", "changed", "--json"], workspace, { requestId: "same-call", configPath: config, conversationId: c.conversationId }), /REQUEST_ID_CONFLICT/);
+    await assert.rejects(sdk.execute("call", args, workspace, { requestId: "cross", configPath: config, conversationId: "unrelated-conversation" }), /CONVERSATION_NOT_FOUND/);
+    const ordinaryText = await cli(["--config", config, "call", "--agent", "probe", "--prompt", "constructor", "--json", "--request-id", "ordinary-text"], workspace, directory);
+    assert.equal(ordinaryText.code, 0, ordinaryText.err);
+    assert.equal(readFileSync(count, "utf8"), "once\nonce\n");
+  } finally { await cli(["service", "stop", "--json"], workspace, directory); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("lost execution outcome remains unknown after restart; completed authority survives backup without business copies", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-call-outcome-"))), authority = path.join(root, "client-v1"), workspace = path.join(root, "workspace");
+  mkdirSync(workspace);
+  try {
+    const request = { command: "call" as const, args: ["--agent", "probe"], cwd: workspace, requestId: "unknown-call" };
+    let spawns = 0;
+    await assert.rejects(createActivityJournal(authority).execute(request, async () => { spawns++; throw new Error("outcome lost"); }), /outcome lost/);
+    await assert.rejects(createActivityJournal(authority).execute(request, async () => { spawns++; throw new Error("must not spawn"); }), /UNKNOWN_OUTCOME/);
+    assert.equal(spawns, 1);
+    const store = new ConversationStorage({ root: authority });
+    await assert.rejects(store.backup(path.join(root, "unsafe-backup")), /reconcil|unknown|prepared/i);
+    const completedRoot = path.join(root, "completed-v1"), completed = createActivityJournal(completedRoot);
+    const result = { stdout: "immutable output", stderr: "", exitCode: 0, truncated: false, status: "completed" as const };
+    await completed.execute({ ...request, requestId: "completed-call" }, async () => result);
+    const completedStore = new ConversationStorage({ root: completedRoot }), backup = path.join(root, "backup"), restoredRoot = path.join(root, "restored-v1");
+    await completedStore.backup(backup); await new ConversationStorage({ root: restoredRoot }).restore(backup);
+    const replay = await createActivityJournal(restoredRoot).execute({ ...request, requestId: "completed-call" }, async () => { throw new Error("duplicate spawn"); });
+    assert.deepEqual(replay, result);
+    assert.equal(existsSync(path.join(workspace, ".agentmesh")), false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

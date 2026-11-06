@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { callsDirectory } from "@agentmesh/runtime/src/packet/location.js";
 
 import {
-  CALLS_RELATIVE_DIR,
   listCallResultEvents,
   markCallResult,
   selectCallResult,
@@ -59,7 +59,7 @@ function printResult(callId: string, status: string, callDir: string, json: bool
 
 function resolveCallDirectory(callId: string, cwd: string): string {
   if (!/^[A-Za-z0-9._-]+$/.test(callId)) throw new Error(`invalid call-id: ${callId}`);
-  const callsDir = path.resolve(cwd, CALLS_RELATIVE_DIR);
+  const callsDir = callsDirectory(cwd);
   const callDir = path.resolve(callsDir, callId);
   const relative = path.relative(callsDir, callDir);
   if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) {

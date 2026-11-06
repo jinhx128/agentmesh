@@ -280,7 +280,7 @@ const reviewerSessionFutureEpochSchema = z.object({
 }).passthrough();
 
 export function reviewerSessionRegistryPath(): string {
-  return path.join(os.homedir(), ".config", "agentmesh", "reviewer-sessions");
+  return path.join(os.homedir(), ".local", "share", "agentmesh", "review-v1", "sessions");
 }
 
 export function reviewerSessionInvocationFingerprint(

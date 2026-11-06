@@ -14,6 +14,8 @@ export function versionCommand(args: string[]): number {
     console.log(JSON.stringify({
       schema_version: 1,
       current_version: currentVersion,
+      protocol_version: 1,
+      data_version: 1,
       update_check_hint: "agentmesh update check --json",
     }, null, 2));
     return 0;

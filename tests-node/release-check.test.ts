@@ -443,7 +443,7 @@ test("refresh writes release-summary.md and records a release_summary artifact",
   });
 });
 
-test("release-check summary CLI writes and reports JSON", () => {
+test("release-check engine worker writes and reports JSON", () => {
   const runDir = makeReleaseRunDir();
   test.after(() => rmSync(runDir, { recursive: true, force: true }));
   const cliPath = fileURLToPath(new URL("../packages/cli/src/cli.js", import.meta.url));
@@ -451,7 +451,7 @@ test("release-check summary CLI writes and reports JSON", () => {
   const result = spawnSync(
     process.execPath,
     [cliPath, "release-check", "summary", runDir, "--write", "--json"],
-    { encoding: "utf-8" },
+    { encoding: "utf-8", env: { ...process.env, AGENTMESH_RUNTIME_WORKER: "1" } },
   );
 
   assert.equal(result.status, 0, result.stderr);

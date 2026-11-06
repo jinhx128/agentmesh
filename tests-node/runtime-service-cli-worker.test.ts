@@ -127,7 +127,9 @@ test("bounded service stop terminates an in-flight worker and waits for its resu
     assert.equal(worker.activeCount(), 1);
     assert.equal(await api.stopRuntimeService({ directory: f.directory, timeoutMs: 5000 }), true);
     const result = await resultPromise;
-    assert.equal(result.exitCode, null);
+    assert.equal(result.exitCode, 130);
+    assert.equal(result.status, "cancelled");
+    assert.equal(result.code, "SERVICE_STOPPED");
     assert.equal(worker.activeCount(), 0);
     await handle.closed;
   } finally { await handle.close().catch(() => {}); f.cleanup(); }

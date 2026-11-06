@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Read-only AgentMesh SDK for stable local state discovery.",
   "scripts": {
-    "build": "tsc -p tsconfig.json --noEmit"
+    "build": "node ../../scripts/build-sdk.mjs"
   },
   "exports": {
     ".": "./src/index.ts",

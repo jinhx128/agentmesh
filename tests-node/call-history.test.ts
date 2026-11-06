@@ -284,12 +284,16 @@ test("agentmesh call records prompt-file evidence while adapters receive file co
   assert.match(readFileSync(path.join(workspace, ".agentmesh", "calls", call.id, "prompt.md"), "utf-8"), /review from file/);
 });
 
-test("agentmesh call refuses outside a workspace before invoking the provider unless no-record is set", () => {
+test("managed call registers an ordinary directory without creating project packet copies; no-record stays explicit", () => {
   const workspace = makeWorkspace();
   const outside = makeWorkspace();
+  const runtimeRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "call-service-")));
+  const env = { ...process.env, AGENTMESH_RUNTIME_DIRECTORY: path.join(runtimeRoot, "runtime") };
   test.after(() => {
+    spawnSync(process.execPath, [cliPath, "service", "stop", "--json"], { env });
     rmSync(workspace, { recursive: true, force: true });
     rmSync(outside, { recursive: true, force: true });
+    rmSync(runtimeRoot, { recursive: true, force: true });
   });
   const marker = path.join(outside, "provider-ran.txt");
   const agent = path.join(workspace, "marker-agent.sh");
@@ -307,11 +311,11 @@ test("agentmesh call refuses outside a workspace before invoking the provider un
   const refused = spawnSync(
     process.execPath,
     [cliPath, "--config", configPath, "call", "--agent", "marker", "--prompt", "no workspace"],
-    { cwd: outside, encoding: "utf-8" },
+    { cwd: outside, env, encoding: "utf-8" },
   );
-  assert.equal(refused.status, 1);
-  assert.match(refused.stderr, /not an AgentMesh workspace/);
-  assert.equal(existsSync(marker), false);
+  assert.equal(refused.status, 0, refused.stderr);
+  assert.equal(existsSync(marker), true);
+  assert.equal(existsSync(path.join(outside, ".agentmesh", "calls")), false);
 
   const unrecorded = spawnSync(
     process.execPath,
@@ -326,7 +330,7 @@ test("agentmesh call refuses outside a workspace before invoking the provider un
       "explicitly invisible",
       "--no-record",
     ],
-    { cwd: outside, encoding: "utf-8" },
+    { cwd: outside, env, encoding: "utf-8" },
   );
   assert.equal(unrecorded.status, 0, unrecorded.stderr);
   assert.match(unrecorded.stderr, /not recorded; it will not appear in Studio/);

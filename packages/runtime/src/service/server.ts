@@ -211,6 +211,7 @@ export async function runRuntimeService(options: RunRuntimeServiceOptions = {}):
   server.headersTimeout = 10_000;
   server.keepAliveTimeout = 1000;
   try {
+    await options.onStart?.(Object.freeze(identity));
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
       server.listen(0, "127.0.0.1", () => { server.off("error", reject); resolve(); });

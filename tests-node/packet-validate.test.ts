@@ -393,7 +393,7 @@ test("reports malformed event log lines with line numbers", () => {
   assert.match(result.errors.join("\n"), /events\.jsonl:2 invalid JSON/);
 });
 
-test("packet validate CLI prints a JSON readiness report", () => {
+test("packet engine worker validates a JSON readiness report", () => {
   const runDir = makeRunDir();
   test.after(() => rmSync(runDir, { recursive: true, force: true }));
   mkdirSync(path.join(runDir, "nested"), { recursive: true });
@@ -402,7 +402,7 @@ test("packet validate CLI prints a JSON readiness report", () => {
   const result = spawnSync(
     process.execPath,
     [cliPath, "packet", "validate", runDir, "--json"],
-    { encoding: "utf-8" },
+    { encoding: "utf-8", env: { ...process.env, AGENTMESH_RUNTIME_WORKER: "1" } },
   );
 
   assert.equal(result.status, 0, result.stderr);

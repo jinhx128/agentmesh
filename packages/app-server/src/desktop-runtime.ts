@@ -116,9 +116,6 @@ export async function startDesktopRuntimeProxy(options: DesktopRuntimeProxyOptio
           || incoming.headers["x-agentmesh-data-version"] !== connection.headers["x-agentmesh-data-version"]) {
         incoming.destroy(); json(response, 502, { error: "Runtime identity handshake failed; reconnect the window." }); return;
       }
-      if (incoming.statusCode === 404) {
-        incoming.resume(); json(response, 503, { error: "This runtime application route is not available in the current service version." }); return;
-      }
       if ((incoming.statusCode ?? 500) >= 300 && incoming.statusCode! < 400) {
         incoming.resume(); json(response, 502, { error: "Runtime redirects are not allowed." }); return;
       }

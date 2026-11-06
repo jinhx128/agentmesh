@@ -1,0 +1,32 @@
+import { z } from "zod";
+
+const Id = z.string().min(1).max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/);
+const Revision = z.number().int().nonnegative();
+export const ConversationMessageSchema = z.strictObject({
+  id: Id, sequence: Revision, text: z.string().min(1).max(65536),
+  addressedParticipantIds: z.array(Id).min(1).max(32), primaryRevision: Revision,
+  status: z.enum(["queued", "running", "succeeded", "failed", "cancelled", "unknown"]),
+});
+export const ConversationEventSchema = z.strictObject({
+  sequence: z.number().int().positive(), kind: z.string().min(1),
+  requestId: Id.nullable(), payload: z.record(z.string(), z.unknown()),
+});
+export const ConversationTransportSchema = z.strictObject({
+  queue: z.strictObject({ frozen: z.boolean(), reason: z.enum(["none", "service_restart", "user", "deleted"]), ownerInstanceId: Id }),
+  messages: z.array(ConversationMessageSchema), events: z.array(ConversationEventSchema),
+  receipts: z.array(z.strictObject({ requestId: Id, digest: z.string().regex(/^[a-f0-9]{64}$/),
+    result: z.strictObject({ conversationId: Id, revision: Revision, messageId: Id.optional(), sequence: Revision }) })),
+});
+export const ConversationCommandSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("send"), text: z.string().trim().min(1).max(65536), participantIds: z.array(Id).min(1).max(32).optional() }),
+  z.strictObject({ kind: z.literal("pause") }), z.strictObject({ kind: z.literal("resume") }),
+  z.strictObject({ kind: z.literal("delete") }), z.strictObject({ kind: z.literal("restore") }),
+]);
+export const CommandEnvelopeSchema = z.strictObject({
+  schemaVersion: z.literal(1), clientId: Id, requestId: Id, workspaceId: Id,
+  conversationId: Id, expectedRevision: Revision.optional(), command: ConversationCommandSchema,
+});
+export type ConversationTransport = z.infer<typeof ConversationTransportSchema>;
+export type ConversationEvent = z.infer<typeof ConversationEventSchema>;
+export type ConversationCommand = z.infer<typeof ConversationCommandSchema>;
+export type CommandEnvelope = z.infer<typeof CommandEnvelopeSchema>;

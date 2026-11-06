@@ -236,7 +236,7 @@ test("packages and apps are explicit workspace build units", () => {
     assert.equal(unitPackageJson.name, packageName);
     assert.equal(unitPackageJson.private, true);
     assert.equal(unitPackageJson.type, "module");
-    assert.match(unitPackageJson.scripts?.build ?? "", /tsc -p tsconfig\.json/);
+    assert.match(unitPackageJson.scripts?.build ?? "", unitPath === "packages/sdk" ? /scripts\/build-sdk\.mjs/ : /tsc -p tsconfig\.json/);
     assert.equal(unitTsconfig.extends, "../../tsconfig.json");
     assert.equal(unitTsconfig.compilerOptions.rootDir, "../..");
     assert.equal(unitTsconfig.compilerOptions.outDir, "../../dist-node");
