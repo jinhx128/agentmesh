@@ -5,10 +5,8 @@ import { CommandEnvelopeSchema, CreateConversationInputSchema, assertConversatio
 import type { RuntimeServiceContext } from "../service/types.js";
 import { ConversationStorage, type ConversationStorageOptions } from "./storage.js";
 import { conversationMessageEvidence } from "./evidence.js";
+import { ConversationControlError as ApiError, applyMemberControl, assertConversationQuiescent, profileHash, memberRemovalImpact } from "./lifecycle.js";
 
-class ApiError extends Error {
-  constructor(readonly status: number, readonly code: string) { super(code); }
-}
 function json(response: ServerResponse, status: number, value: unknown) {
   response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify(value));
 }
@@ -61,7 +59,11 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     const revision = value.revision;
     const wasFrozen = transport.queue.frozen;
     transport.queue = { frozen: true, reason: "service_restart", ownerInstanceId: instanceId };
-    for (const message of transport.messages) if (message.status === "running") message.status = "unknown";
+    for (const message of transport.messages) {
+      if (message.status === "running") message.status = "unknown";
+      for (const attempt of message.attempts ?? []) if (["starting", "running"].includes(attempt.state)) { attempt.state = "unknown"; attempt.code = "SERVICE_RESTART"; }
+    }
+    for (const turn of value.turns ?? []) if (["starting", "running"].includes(turn.state)) turn.state = "unknown";
     if (!wasFrozen) append(transport, "queue.frozen", null, { reason: "service_restart" });
     // Recovery metadata has an independent bounded allowance. Already frozen
     // queues do not accumulate another event on every restart.
@@ -150,6 +152,13 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             assertBound(value, true); await store.save(value);
             return receipt;
           }
+          const impactRoute = /^\/api\/v1\/conversations\/([a-zA-Z0-9_.:-]+)\/members\/([a-zA-Z0-9_.:-]+)\/impact$/.exec(url.pathname);
+          if (impactRoute && request.method === "GET") {
+            const workspace = url.searchParams.get("workspaceId"); if (!id(workspace)) throw new ApiError(400, "WORKSPACE_REQUIRED");
+            const conversation = await recover(read(workspace, impactRoute[1]), context.instanceId);
+            if (!conversation.participants.some(p => p.id === impactRoute[2])) throw new ApiError(404, "PARTICIPANT_NOT_FOUND");
+            return memberRemovalImpact(conversation, impactRoute[2]);
+          }
           const evidenceRoute = /^\/api\/v1\/conversations\/([a-zA-Z0-9_.:-]+)\/messages\/([a-zA-Z0-9_.:-]+)\/evidence$/.exec(url.pathname);
           if (evidenceRoute && request.method === "GET") {
             const workspace = url.searchParams.get("workspaceId"); if (!id(workspace)) throw new ApiError(400, "WORKSPACE_REQUIRED");
@@ -203,22 +212,23 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           if (value.state === "deleted" && envelope.command.kind !== "restore") throw new ApiError(409, "CONVERSATION_DELETED");
           const revision = value.revision, command = envelope.command;
           let messageId: string | undefined;
-          if (command.kind === "primary.set") {
-            const target = value.participants.find(participant => participant.id === command.targetParticipantId && participant.enabled);
-            if (!target) throw new ApiError(400, "PRIMARY_TARGET_INVALID");
-            value.primaryParticipantId = target.id; value.primaryRevision++;
-          } else if (command.kind === "member.remove") {
-            const target = value.participants.find(participant => participant.id === command.participantId && participant.enabled);
-            if (!target) throw new ApiError(404, "PARTICIPANT_NOT_FOUND");
-            if (value.participants.filter(participant => participant.enabled).length <= 1) throw new ApiError(409, "LAST_PARTICIPANT");
-            target.enabled = false; target.leftSequence = transport.events.length;
-            if (value.primaryParticipantId === target.id) { const replacement = value.participants.find(participant => participant.enabled && participant.id !== target.id); if (!replacement) throw new ApiError(409, "PRIMARY_REPLACEMENT_REQUIRED"); value.primaryParticipantId = replacement.id; value.primaryRevision++; }
+          if (command.kind === "primary.set" || command.kind === "member.remove" || command.kind === "work.handoff") {
+            applyMemberControl(value, command, envelope.requestId);
           } else if (command.kind === "member.config") {
             const target = value.participants.find(participant => participant.id === command.participantId && participant.enabled);
             if (!target) throw new ApiError(404, "PARTICIPANT_NOT_FOUND");
+            if (command.profile.toolId !== target.toolId) throw new ApiError(409, "PARTICIPANT_TOOL_FIXED");
+            if (command.expectedEpoch !== undefined && command.expectedEpoch !== target.sessionEpoch) throw new ApiError(409, "SESSION_EPOCH_CONFLICT");
+            const hasSession = value.providerSessionBindings.some(binding => binding.participantId === target.id && binding.epoch === target.sessionEpoch)
+              || value.turns?.some(turn => turn.participantId === target.id && turn.epoch === target.sessionEpoch);
+            if (hasSession && (command.replaceSession !== true || command.expectedEpoch === undefined)) throw new ApiError(409, "SESSION_REPLACEMENT_CONFIRMATION_REQUIRED");
             if (!options.validateProfile) throw new ApiError(503, "PROFILE_UNAVAILABLE");
-            try { const profile = await options.validateProfile(command.profile); target.profile = profile; target.toolId = profile.toolId; target.configRevision = (target.configRevision ?? 0) + 1; target.configHash = digest(profile); }
+            let profile: ConversationProfile;
+            try { profile = await options.validateProfile(command.profile); }
             catch { throw new ApiError(400, "UNSUPPORTED_PROFILE"); }
+            if (profile.toolId !== target.toolId) throw new ApiError(409, "PARTICIPANT_TOOL_FIXED");
+            target.pendingConfig = { profile, revision: (target.pendingConfig?.revision ?? target.configRevision ?? 0) + 1,
+              hash: profileHash(profile), expectedEpoch: target.sessionEpoch, replaceSession: command.replaceSession === true };
           } else if (command.kind === "attachment.add") {
             if (value.attachments?.some(attachment => attachment.id === command.attachment.id)) throw new ApiError(409, "ATTACHMENT_EXISTS");
             const participants = new Set(value.participants.filter(participant => participant.enabled).map(participant => participant.id));
@@ -267,14 +277,20 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
               state: "queued", code: null, unspawned: true, startedAt: null, endedAt: null }];
             messageId = message.id;
           } else {
-            if (transport.messages.some(m => m.status === "running" || m.status === "unknown")) throw new ApiError(409, "WAITING_RECONCILE");
+            assertConversationQuiescent(value);
             if (command.kind === "restore" && value.state !== "deleted") throw new ApiError(409, "NOT_DELETED");
             value.state = command.kind === "delete" ? "deleted" : command.kind === "resume" ? "active" : "paused";
             transport.queue = { frozen: command.kind !== "resume", reason: command.kind === "delete" ? "deleted" : command.kind === "resume" ? "none" : "user", ownerInstanceId: context.instanceId };
             if (command.kind === "delete") for (const message of transport.messages) if (message.status === "queued") message.status = "cancelled";
+            for (const work of value.work ?? []) if (!["completed", "cancelled", "failed"].includes(work.goal.state)) {
+              if (command.kind === "delete") { work.goal.state = "cancelled"; for (const task of work.tasks) if (!["done", "failed", "cancelled"].includes(task.state)) task.state = "cancelled"; }
+              else if (command.kind === "pause") work.goal.state = "paused";
+            }
           }
           const event = append(transport, command.kind === "send" ? "message.accepted" : `conversation.${command.kind}`, envelope.requestId,
-            { ...(messageId ? { messageId } : {}), state: value.state });
+            { ...(messageId ? { messageId } : {}), state: value.state, ...(command.kind === "primary.set" ? { primaryParticipantId: value.primaryParticipantId, primaryRevision: value.primaryRevision } : {}),
+              ...(command.kind === "member.remove" ? { participantId: command.participantId, pendingMessages: command.pendingMessages ?? null } : {}),
+              ...(command.kind === "work.handoff" ? { workItemId: command.workItemId, targetParticipantId: command.targetParticipantId, authorityRevision: command.expectedAuthorityRevision + 1, reason: command.reason } : {}) });
           value.revision++;
           const receipt = { conversationId: value.id, revision: value.revision, sequence: event.sequence, ...(messageId ? { messageId } : {}) };
           transport.receipts.push({ requestId: envelope.requestId, digest: hash, result: receipt });

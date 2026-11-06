@@ -1,10 +1,11 @@
 import { Alert, Badge, Button, Card, Checkbox, Group, Loader, Modal, ScrollArea, Select, Stack, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ConversationView, Receipt, MessageEvidence } from "@agentmesh/sdk";
+import type { ConversationView, Receipt, MessageEvidence, ConversationCommand } from "@agentmesh/sdk";
 import { createStudioApiClient } from "../../api/client.js";
 import { DesktopQuitDialog } from "../desktop/DesktopQuitDialog.js";
 import { ManualView } from "../manual/ManualView.js";
 import { NewConversation } from "./NewConversation.js";
+import { MemberActions } from "./MemberActions.js";
 import { RecoveryCenter } from "../recovery/RecoveryCenter.js";
 import { conversationDraftKey, deliveryExplanation, type MemberChoice, type ToolOption, type WorkspaceMeta } from "./model.js";
 
@@ -22,6 +23,7 @@ export function WorkspaceClient() {
   const [error, setError] = useState<string>(), [drafts, setDrafts] = useState<Record<string, string>>({}), [manual, setManual] = useState(false), [records, setRecords] = useState<unknown[]>();
   const [settings, setSettings] = useState(false);
   const [invite, setInvite] = useState(false);
+  const [refreshVersion, setRefreshVersion] = useState(0);
   const [evidence, setEvidence] = useState<MessageEvidence>();
   const requestIds = useRef(new Map<string, { text: string; requestId: string }>()), selectedRef = useRef("");
   const createRequest = useRef<{ digest: string; requestId: string } | undefined>(undefined);
@@ -32,7 +34,7 @@ export function WorkspaceClient() {
   }).catch(failure => { if (active) setError(errorText(failure)); }); return () => { active = false; }; }, [client]);
   useEffect(() => {
     let active = true; setConversations([]); setSelected(""); setCurrent(undefined); setPage(undefined); setRecords(undefined); setError(undefined);
-    if (workspaceId) void client.getJson<{ conversations: ConversationView[] }>(`/api/v1/conversations?workspaceId=${encodeURIComponent(workspaceId)}`).then(value => { if (active) setConversations(value.conversations.filter(c => c.state !== "deleted")); }).catch(failure => { if (active) setError(errorText(failure)); });
+    if (workspaceId) void client.getJson<{ conversations: ConversationView[] }>(`/api/v1/conversations?workspaceId=${encodeURIComponent(workspaceId)}`).then(value => { if (active) setConversations(value.conversations); }).catch(failure => { if (active) setError(errorText(failure)); });
     return () => { active = false; };
   }, [client, workspaceId]);
   useEffect(() => {
@@ -49,7 +51,7 @@ export function WorkspaceClient() {
     };
     void refresh(); const interval = setInterval(() => void refresh(), 5000);
     return () => { active = false; clearInterval(interval); };
-  }, [client, workspaceId, selected]);
+  }, [client, workspaceId, selected, refreshVersion]);
   useEffect(() => {
     let disposed = false, release: (() => void) | undefined;
     void import("@tauri-apps/api/event").then(async ({ listen }) => {
@@ -103,6 +105,14 @@ export function WorkspaceClient() {
       if (scope === workspaceRef.current) setRecords([...calls.records, ...runs.records]);
     } catch (failure) { setError(errorText(failure)); }
   };
+  const perform = async (command: ConversationCommand, revision = current?.revision) => {
+    if (!current) return;
+    const key = draftKey;
+    await client.postJson<Receipt>(route(workspaceId, selected, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId: crypto.randomUUID(), workspaceId, conversationId: selected, expectedRevision: revision, command });
+    if (selectedRef.current === key) setRefreshVersion(value => value + 1);
+    const list = await client.getJson<{ conversations: ConversationView[] }>(`/api/v1/conversations?workspaceId=${encodeURIComponent(workspaceId)}`);
+    if (workspaceRef.current === workspaceId) setConversations(list.conversations);
+  };
   return <><DesktopQuitDialog /><WorkspaceView workspaces={workspaces} workspaceId={workspaceId} conversations={conversations} tools={tools}
     selected={selected} onOpen={path => void open(path)} onWorkspace={id => { setWorkspaceId(id); setCreating(false); }} onSelect={id => { setSelected(id); setManual(false); setSettings(false); setRecords(undefined); }}
     onCreate={() => void startCreate()} onRecords={() => { setManual(false); setSettings(false); void showRecords(); }} onManual={() => { setManual(value => !value); setSettings(false); setRecords(undefined); }} onSettings={() => { setSettings(value => !value); setManual(false); setRecords(undefined); }} busy={busy} error={error}>
@@ -110,12 +120,11 @@ export function WorkspaceClient() {
       : manual ? <ManualView /> : records ? <Stack><Title order={2}>运行记录</Title>{records.length ? records.map((record, index) => <RecordCard key={index} record={record} onConversation={id => { setSelected(id); setRecords(undefined); }} />) : <Text c="dimmed">此工作空间还没有独立运行记录。</Text>}</Stack>
       : current ? <Stack className="workspace-conversation">
         <Group justify="space-between"><Title order={2}>{current.title}</Title><Badge>{current.participants.filter(p => p.enabled).length === 1 ? "单人" : "团队"}</Badge></Group>
-        <Group>{current.participants.filter(p => p.enabled).map(member => <Group key={member.id} gap={4}><Badge variant={member.id === current.primaryParticipantId ? "filled" : "light"}>{member.name}{member.id === current.primaryParticipantId ? " · 主" : ""}</Badge>{member.id !== current.primaryParticipantId && <Button size="compact-xs" variant="subtle" onClick={() => {
-          void client.postJson<Receipt>(route(workspaceId, selected, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId: crypto.randomUUID(), workspaceId, conversationId: selected, expectedRevision: current.revision, command: { kind: "primary.set", targetParticipantId: member.id } }).then(() => setSelected(selected)).catch(failure => setError(errorText(failure)));
-        }}>设为主</Button>}{current.participants.filter(p => p.enabled).length > 1 && <Button size="compact-xs" color="red" variant="subtle" onClick={() => {
-          if (!confirm(`移除成员 ${member.name}？历史会保留，活动工作需要后续处理。`)) return;
-          void client.postJson<Receipt>(route(workspaceId, selected, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId: crypto.randomUUID(), workspaceId, conversationId: selected, expectedRevision: current.revision, command: { kind: "member.remove", participantId: member.id } }).then(() => setSelected(selected)).catch(failure => setError(errorText(failure)));
-        }}>移除</Button>}</Group>)}<Button size="xs" variant="subtle" onClick={() => setInvite(true)}>邀请成员</Button></Group>
+        {current.state !== "deleted" && <><MemberActions conversation={current} client={client} onCommand={perform} /><Button size="xs" variant="subtle" onClick={() => setInvite(true)}>邀请成员</Button></>}
+        <Group>{(current.state === "deleted" ? ["restore"] : [current.state === "paused" || current.transport?.queue.frozen ? "resume" : "pause", "delete"]).map(kind => <Button key={kind} size="xs" color={kind === "delete" ? "red" : "blue"} variant="light" onClick={() => {
+          if (kind === "delete" && !confirm("删除会话将取消排队消息并保留历史和业务文件。活动或未知调用需要先核对。")) return;
+          void perform({ kind: kind as "pause" | "resume" | "delete" | "restore" }).catch(failure => setError(errorText(failure)));
+        }}>{({ pause: "暂停", resume: "明确继续", delete: "删除会话", restore: "恢复为暂停" } as Record<string, string>)[kind]}</Button>)}</Group>
         {current.transport?.queue.frozen && <Alert color="yellow">队列已冻结：{current.transport.queue.reason === "service_restart" ? "服务重启后需要显式继续" : "会话已暂停"}。新消息不会自动解冻。</Alert>}
         <ScrollArea className="workspace-messages"><Stack>{page?.hasMore && <Button variant="subtle" onClick={() => {
           const key = draftKey; void client.getJson<MessagePage>(`${route(workspaceId, selected, "/messages")}&before=${page.nextBefore}`).then(older => { if (selectedRef.current === key) setPage(value => ({ ...older, messages: [...older.messages, ...(value?.messages ?? [])] })); }).catch(failure => setError(errorText(failure)));
@@ -132,11 +141,11 @@ export function WorkspaceClient() {
           </Stack></Alert>}
         </Card>)}{!page?.messages.length && <Text c="dimmed">开始这段会话。普通发送会保存到此会话，不会串到其他需求。</Text>}</Stack></ScrollArea>
         <Textarea label={`消息 · 默认给 ${current.participants.find(p => p.id === current.primaryParticipantId)?.name ?? "主 Agent"}`} value={drafts[draftKey] ?? ""} onChange={event => { const value = event.currentTarget.value; setDrafts(values => ({ ...values, [draftKey]: value })); }} minRows={3} maxRows={8} autosize />
-        <Group justify="space-between"><Text size="xs" c="dimmed">当前阶段先持久接收；成员实际投递将在后续会话能力接入。</Text><Button disabled={busy || !drafts[draftKey]?.trim()} loading={busy} onClick={() => void send()}>发送</Button></Group>
+        <Group justify="space-between"><Text size="xs" c="dimmed">当前阶段先持久接收；成员实际投递将在后续会话能力接入。</Text><Button disabled={busy || current.state === "deleted" || !drafts[draftKey]?.trim()} loading={busy} onClick={() => void send()}>发送</Button></Group>
       </Stack> : <Stack align="center" justify="center" h="100%"><Title order={2}>为一项需求开始会话</Title><Text c="dimmed">选择工作空间，再新建单人或团队会话。</Text></Stack>}
   </WorkspaceView>
     <NewConversation opened={creating && !!workspaceId} tools={tools} client={client} busy={busy} error={error} onClose={() => setCreating(false)} onCreate={(title, members, primary) => void create(title, members, primary)} />
-    <InviteMember opened={invite && !!current} client={client} workspaceId={workspaceId} conversation={current} onClose={() => setInvite(false)} onDone={() => { setInvite(false); setSelected(selected); }} />
+    <InviteMember opened={invite && !!current} client={client} workspaceId={workspaceId} conversation={current} onClose={() => setInvite(false)} onDone={() => { setInvite(false); setRefreshVersion(value => value + 1); }} />
   </>;
 }
 
@@ -162,7 +171,7 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, selected
       <Button variant="default" disabled={busy || !path.trim()} onClick={() => onOpen(path.trim())}>打开目录</Button>
       <Text size="xs" c="dimmed">打开只登记目录，不执行项目脚本或授权写入。</Text>
       <Button disabled={!workspaceId || busy} onClick={onCreate}>新建会话</Button>
-      <ScrollArea className="workspace-conversation-list"><Stack gap="xs">{conversations.map(c => <Button key={c.id} variant={selected === c.id ? "light" : "subtle"} justify="flex-start" onClick={() => onSelect(c.id)}>{c.title}</Button>)}</Stack></ScrollArea>
+      <ScrollArea className="workspace-conversation-list"><Stack gap="xs">{conversations.map(c => <Button key={c.id} variant={selected === c.id ? "light" : "subtle"} justify="flex-start" onClick={() => onSelect(c.id)}>{c.state === "deleted" ? "[已删除] " : ""}{c.title}</Button>)}</Stack></ScrollArea>
       <Button variant="subtle" disabled={!workspaceId} onClick={onRecords}>运行记录</Button><Button variant="subtle" onClick={onSettings}>设置与恢复</Button><Button variant="subtle" onClick={onManual}>手册</Button>
     </Stack></aside><section className="workspace-main" aria-label="统一会话">{error && <Alert color="red" mb="md">{error}</Alert>}{busy && <Loader size="xs" mb="sm" />}{children}</section></main>;
 }

@@ -15,7 +15,7 @@ test("primary change and member removal are revision checked and preserve old ad
     const after = await client.show(ws.id, created.conversationId); assert.equal(after.primaryParticipantId, before.participants[1].id); assert.equal(after.primaryRevision, 1);
     const next = await client.send(ws.id, created.conversationId, "new", "new"); const messages = (await client.messages(ws.id, created.conversationId)).messages; assert.equal(messages.at(-1)?.sequence, 2); assert.equal(next.sequence > old.sequence, true);
     await assert.rejects(client.command(ws.id, created.conversationId, { kind: "primary.set", targetParticipantId: before.participants[0].id }, "primary-stale", before.revision), /REVISION_CONFLICT/);
-    const removed = await client.command(ws.id, created.conversationId, { kind: "member.remove", participantId: before.participants[0].id }, "remove-1", after.revision + 1);
+    const removed = await client.command(ws.id, created.conversationId, { kind: "member.remove", participantId: before.participants[0].id, pendingMessages: { kind: "cancel" } }, "remove-1", after.revision + 1);
     const final = await client.show(ws.id, created.conversationId); assert.equal(final.participants.find(p => p.id === before.participants[0].id)?.enabled, false); assert.equal(final.primaryParticipantId, before.participants[1].id); assert.equal(removed.conversationId, created.conversationId);
     await assert.rejects(client.command(ws.id, created.conversationId, { kind: "member.remove", participantId: before.participants[1].id }, "remove-last", final.revision), /LAST_PARTICIPANT/);
   } finally { await service.close(); rmSync(root, { recursive: true, force: true }); }

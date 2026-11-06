@@ -1,0 +1,115 @@
+import { createHash, randomUUID } from "node:crypto";
+import { assertWorkAuthorityChange, type Conversation, type ConversationCommand, type ConversationProfile } from "@agentmesh/core";
+
+export class ConversationControlError extends Error {
+  constructor(readonly status: number, readonly code: string) { super(code); }
+}
+function conflict(code: string): never { throw new ConversationControlError(409, code); }
+export const profileHash = (profile: ConversationProfile): string => createHash("sha256").update(JSON.stringify(profile)).digest("hex");
+const active = (state: string) => ["starting", "running", "unknown"].includes(state);
+const terminal = (state: string) => ["completed", "cancelled", "failed"].includes(state);
+
+export function assertParticipantIdle(value: Conversation, participantId: string, workItemId?: string): void {
+  if ((value.turns ?? []).some(turn => turn.participantId === participantId && active(turn.state) && (!workItemId || turn.workItemId === workItemId))
+    || value.transport?.messages.some(message => (message.effectiveParticipantIds ?? message.addressedParticipantIds).includes(participantId)
+      && (active(message.status) || message.attempts?.some(attempt => active(attempt.state))))) conflict("WAITING_RECONCILE");
+}
+
+/** Apply only when preparing the next turn, never to a frozen invocation. */
+export function applyPendingConfiguration(value: Conversation, participantId: string): void {
+  const participant = value.participants.find(p => p.id === participantId && p.enabled);
+  if (!participant) conflict("PARTICIPANT_NOT_FOUND");
+  const pending = participant.pendingConfig;
+  if (!pending) return;
+  assertParticipantIdle(value, participantId);
+  if (pending.expectedEpoch !== participant.sessionEpoch) conflict("SESSION_EPOCH_CONFLICT");
+  if (pending.replaceSession) {
+    const previousEpoch = participant.sessionEpoch++;
+    // A replacement carries exactly the approved scope; historical grants remain auditable.
+    value.historyGrants.push(...value.historyGrants.filter(grant => grant.recipientParticipantId === participantId && grant.epoch === previousEpoch)
+      .map(grant => ({ ...grant, id: randomUUID(), epoch: participant.sessionEpoch })));
+  }
+  participant.profile = pending.profile; participant.configHash = pending.hash; participant.configRevision = pending.revision;
+  delete participant.pendingConfig;
+}
+
+/** Caller persists the entire conversation with CAS before spawning a provider. */
+export function freezeConversationTurn(value: Conversation, messageId: string, participantId: string, workItemId: string | null = null) {
+  if (value.state !== "active" || !value.transport || value.transport.queue.frozen) conflict("QUEUE_FROZEN");
+  const message = value.transport.messages.find(m => m.id === messageId);
+  if (!message || message.status !== "queued" || !(message.effectiveParticipantIds ?? message.addressedParticipantIds).includes(participantId)) conflict("MESSAGE_NOT_DELIVERABLE");
+  assertParticipantIdle(value, participantId); applyPendingConfiguration(value, participantId);
+  const participant = value.participants.find(p => p.id === participantId && p.enabled);
+  if (!participant?.profile || !participant.configHash) conflict("PROFILE_UNAVAILABLE");
+  const turn = { id: randomUUID(), messageId, participantId, workItemId, channel: "control" as const,
+    epoch: participant.sessionEpoch, configRevision: participant.configRevision ?? 0,
+    profileHash: participant.configHash, profile: { ...participant.profile }, state: "starting" as const };
+  (value.turns ??= []).push(turn); message.status = "running";
+  (message.attempts ??= []).push({ id: turn.id, epoch: turn.epoch, state: "starting", code: null, unspawned: true, startedAt: null, endedAt: null });
+  return turn;
+}
+
+export function assertWorkCoordinator(value: Conversation, workItemId: string, participantId: string, authorityRevision: number): void {
+  const work = value.work?.find(item => item.goal.id === workItemId);
+  if (!work || work.authority.coordinatorParticipantId !== participantId || work.authority.authorityRevision !== authorityRevision) conflict("WORK_AUTHORITY_CONFLICT");
+  if (terminal(work.goal.state)) conflict("WORK_TERMINAL");
+}
+
+/** Authenticated user controls share the same transaction as messages and receipts. */
+export function applyMemberControl(value: Conversation, command: Extract<ConversationCommand, { kind: "primary.set" | "member.remove" | "work.handoff" }>, requestId: string): void {
+  if (command.kind === "primary.set") {
+    if (command.expectedPrimaryRevision !== undefined && command.expectedPrimaryRevision !== value.primaryRevision) conflict("PRIMARY_REVISION_CONFLICT");
+    const target = value.participants.find(p => p.id === command.targetParticipantId && p.enabled);
+    if (!target) throw new ConversationControlError(400, "PRIMARY_TARGET_INVALID");
+    value.primaryParticipantId = target.id; value.primaryRevision++; return;
+  }
+  if (command.kind === "work.handoff") {
+    const work = value.work?.find(item => item.goal.id === command.workItemId);
+    if (!work) throw new ConversationControlError(404, "WORK_NOT_FOUND");
+    if (terminal(work.goal.state)) conflict("WORK_TERMINAL");
+    assertWorkCoordinator(value, work.goal.id, work.authority.coordinatorParticipantId, command.expectedAuthorityRevision);
+    assertParticipantIdle(value, work.authority.coordinatorParticipantId, work.goal.id);
+    const change = { workItemId: work.goal.id, fromCoordinatorParticipantId: work.authority.coordinatorParticipantId,
+      toCoordinatorParticipantId: command.targetParticipantId, expectedAuthorityRevision: command.expectedAuthorityRevision, reason: command.reason, requestId };
+    try { assertWorkAuthorityChange(change, work.authority, value); } catch { conflict("WORK_AUTHORITY_CONFLICT"); }
+    work.authority.ownerParticipantId = command.targetParticipantId; work.authority.coordinatorParticipantId = command.targetParticipantId;
+    work.authority.authorityRevision++; return;
+  }
+  const target = value.participants.find(p => p.id === command.participantId && p.enabled);
+  if (!target) throw new ConversationControlError(404, "PARTICIPANT_NOT_FOUND");
+  const remaining = value.participants.filter(p => p.enabled && p.id !== target.id);
+  if (!remaining.length) conflict("LAST_PARTICIPANT");
+  assertParticipantIdle(value, target.id);
+  if ((value.work ?? []).some(work => !terminal(work.goal.state) && (work.authority.coordinatorParticipantId === target.id
+    || work.authority.ownerParticipantId === target.id || work.tasks.some(task => !["done", "failed", "cancelled"].includes(task.state) && (task.ownerId === target.id || task.reviewerId === target.id))))) conflict("MEMBER_WORK_HANDOFF_REQUIRED");
+  const pending = value.transport?.messages.filter(message => message.status === "queued" && (message.effectiveParticipantIds ?? message.addressedParticipantIds).includes(target.id)) ?? [];
+  if (pending.length && !command.pendingMessages) conflict("PENDING_MESSAGE_DECISION_REQUIRED");
+  const disposition = command.pendingMessages;
+  if (disposition?.kind === "redirect" && !remaining.some(p => p.id === disposition.participantId)) conflict("REDIRECT_TARGET_INVALID");
+  let replacement: string | undefined;
+  if (value.primaryParticipantId === target.id) {
+    replacement = command.replacementParticipantId ?? (remaining.length === 1 ? remaining[0].id : undefined);
+    if (!remaining.some(p => p.id === replacement)) conflict("PRIMARY_REPLACEMENT_REQUIRED");
+  }
+  for (const message of pending) {
+    if (disposition?.kind === "cancel") { message.status = "cancelled"; message.disposition = "cancelled"; }
+    else if (disposition?.kind === "redirect") {
+      message.effectiveParticipantIds = [...new Set((message.effectiveParticipantIds ?? message.addressedParticipantIds).map(id => id === target.id ? disposition.participantId : id))];
+      message.disposition = "redirected";
+    }
+  }
+  target.enabled = false; target.leftSequence = value.transport?.messages.length ?? 0;
+  if (replacement) { value.primaryParticipantId = replacement; value.primaryRevision++; }
+}
+
+export function assertConversationQuiescent(value: Conversation): void {
+  for (const participant of value.participants) assertParticipantIdle(value, participant.id);
+}
+
+export function memberRemovalImpact(value: Conversation, participantId: string) {
+  const pendingMessageIds = (value.transport?.messages ?? []).filter(m => m.status === "queued" && (m.effectiveParticipantIds ?? m.addressedParticipantIds).includes(participantId)).map(m => m.id);
+  const workItemIds = (value.work ?? []).filter(work => !terminal(work.goal.state) && (work.authority.ownerParticipantId === participantId || work.authority.coordinatorParticipantId === participantId
+    || work.tasks.some(t => !["done", "failed", "cancelled"].includes(t.state) && (t.ownerId === participantId || t.reviewerId === participantId)))).map(work => work.goal.id);
+  let activeOrUnknown = false; try { assertParticipantIdle(value, participantId); } catch { activeOrUnknown = true; }
+  return { revision: value.revision, participantId, pendingMessageIds, workItemIds, activeOrUnknown };
+}

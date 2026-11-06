@@ -410,13 +410,14 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
   - 依赖：P2.Z；文件：App、features/workspaces/conversations、workspace API；测试`workspace-conversation-ui.test.ts`。
   - 动作/产出：最近/打开目录、新建单人/团队，统一现有CLI workspaces配置注册入口到新版workspace UUID/authority；成员直接选择已安装CLI工具→模型→思考强度，无预注册Agent前置；主Agent选择、统一消息流/工作卡片、运行记录二级入口；将P0.3失败attempt/原因/恢复入口接入新时间流，复用诊断服务，不丢旧组件已验证能力。
   - 验证：普通/Git/中文路径/失效目录、单人及团队人数校验、provider缺失、跨workspace草稿不串、打开不执行脚本；P0.3五类失败在新消息流仍可定位与受控重试。D；提交：`功能(studio)：以工作空间组织统一会话`。
-- [x] ~~P3.2 邀请与可验证历史共享。~~
+- [ ] P3.2 邀请与可验证历史共享。
   - 进度记录（2026-11-07）：完成 HistoryGrant 邀请与附件 metadata/source/permissionRevision/CAS 合同及接口校验。新成员独立participant/sessionEpoch，授权只包含选定公开消息；重复成员名、越界sequence、未知消息、不支持profile、未知附件成员和权限revision冲突均拒绝；附件可见性按participant read/edit权限隔离。定向4/4通过，边界/构建/diff通过；实际字节上传、附件卡片和受控文件读取归P4.3/P5.1。[日志](docs/reviews/workspace-client/P3.2.md)。提交`3c6ff4d`、`4b12b94`及本次收口提交。下一步P3.3。
-  - 进度记录（2026-11-07，进行中）：已实现邀请/HistoryGrant API、SDK、CLI/UI入口；新成员独立participant/sessionEpoch，授权只包含选定公开消息，重复成员名、越界sequence、未知消息和不支持profile拒绝；定向4/4、前端构建、边界通过。附件元数据/成员文件权限和派生来源尚未完成，继续在本slice补齐。[日志待补]
+  - 事实校准（2026-11-07）：撤销提前完成的勾选。前述4项测试只证明基础合同，尚未证明实际上下文过滤、派生来源权限交集、真实provider自动记忆隔离、UI选择及profile提交正确；这些是本slice原要求，不能以归入后续阶段代替。已提交基础实现保留，完成状态待实际验证后更新。
   - 依赖：P3.1；文件：runtime context/grants/participants、邀请UI/API/SDK/CLI；测试`participant-history-grant.test.ts`。
   - 动作/产出：预览原文/摘要/省略、scopeRevision、join/left边界、只扩展授权、新成员独立绑定；附件元数据、会话/成员文件权限revision与认证接口、来源可见范围传递，邀请不隐式授予旧附件。
   - 验证：1→多人→1原A不换binding，未授权正文/任务/材料/派生摘要不间接泄露；真实provider专属cwd/epoch关闭自动记忆探针（无工具也要测）；@公开可见与退出重入规则。D；提交：`功能(conversation)：邀请成员并授予会话历史`。
 - [ ] P3.3 主Agent切换、移除与删除恢复。
+  - 进度记录（2026-11-07，安全边界补齐）：新增冻结turn配置快照、待生效配置及显式替代epoch、固定工具、unknown/活动调用保护、待处理消息显式改投/取消（保留原寻址）、主成员接替选择、canonical Goal上的工作权责原子交接与迟到协调权拒绝；SDK/CLI command及GUI管理/删除恢复接入。定向7/7、前端构建、边界检查通过，未跑全量。当前完成安全原语，真实provider续聊/隔离及P3.Z仍未完成；不将fixture视为真实native证据。详见[P3.3记录](docs/reviews/workspace-client/P3.3.md)。先修复P3.2被提前勾选的缺口，再完成本slice联合验收。
   - 进度记录（2026-11-07，进行中）：已实现 primary.set、member.remove、member.config 的 CAS/启用成员校验与旧消息寻址保留；最后成员拒绝移除，移除主自动接任。定向1/1、构建/边界通过；删除恢复已由P2基础命令覆盖，工作责任交接和真实Provider配置下一安全回合仍待本slice补齐。
   - 依赖：P3.2；文件：runtime conversations/primary/participants/controls、GUI成员条、SDK/CLI；测试`conversation-primary.test.ts`、`conversation-member-lifecycle.test.ts`。
   - 动作/产出：primary.set、接收者冻结、切主公开事件、成员model/reasoning配置revision与下个安全回合生效（工具固定；验证过的原生切换或明确新epoch续接）、工作责任交接原语（原子owner/coordinator/authorityRevision变更与安全边界校验）、待处理消息改投/取消、删除恢复。本阶段通过runtime结构化测试入口/fixture建立WorkItem与活动turn测试，尚不交付自然语言建工作；自然语言在P4接同合同。工作责任迁移只在此实现一次，P4复用。
@@ -507,5 +508,5 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - 本版覆盖所有最新决定；旧五轮审查只保留为历史证据，见[设计审查记录](docs/reviews/workspace-client/2026-11-05-design-review.md)。
 - 本轮独立review：workflow-20261105233047（1 Must/3 Should/3 Nit）、workflow-20261105233914（前轮闭合，新增2 Should/2 Nit）、workflow-20261106001040（前轮闭合，仅2 Nit）。均真实fresh/hermetic、exit 0；末轮两处表述逐字收敛后主控自审关闭，没有再做第四轮整文复审。
 - 文档验证：12节连续、12项需求、18项验收、26个唯一slice、7个阶段及Z门禁；链接、占位符、尾空格与git diff --check通过。核对了当前CLI命令族、coordinator权限、旧许可路径与构建/测试脚本；没有运行产品测试。实施已进入P0.1；设计审查不替代产品阶段验收。
-- **唯一当前下一步：P3.1—工作空间与统一会话导航。**P2阶段实现、集中Opus5审查及修复复审已闭合，产品仍not_ready；后续门禁保持未完成，见[接续说明](docs/reviews/workspace-client/HANDOFF.md)。**执行优先约束：局部修复只做定向回归，阶段Z不跑全量；下一次全量只在P6.1最终交付，节省时间和token。**
+- **唯一当前下一步：P3.2—补齐实际历史/派生来源授权和真实provider隔离验证。**P3.1完成，P3.2提前勾选已据实撤销；P3.3安全原语已补齐，真实续聊联合验收尚未完成。P2阶段门禁已闭合，产品仍not_ready；见[接续说明](docs/reviews/workspace-client/HANDOFF.md)。**执行优先约束：局部修复只做定向回归，阶段Z不跑全量；下一次全量只在P6.1最终交付，节省时间和token。**
 - 设计阶段未改业务代码/用户数据。实施自2026-11-06开始，各slice收尾记录真实验证和提交；不自动删除用户旧数据。

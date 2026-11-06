@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { ConversationTransportSchema } from "./conversation-transport.js";
 import { ConversationAttachmentSchema } from "./conversation-attachments.js";
+import { WorkItemSchema } from "./work-items.js";
+import { RoomGoalSchema, RoomTaskSchema } from "./rooms.js";
 
 const Id = z.string().min(1).max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/);
 const Text = z.string().min(1);
@@ -16,6 +18,8 @@ export const ConversationParticipantSchema = z.strictObject({
   enabled: z.boolean(), joinedSequence: Revision, leftSequence: Revision.nullable(),
   sessionEpoch: z.number().int().positive(), configHash: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
   toolId: Id.optional(), profile: ConversationProfileSchema.optional(), configRevision: Revision.optional(),
+  pendingConfig: z.strictObject({ profile: ConversationProfileSchema, revision: Revision, hash: Hash,
+    expectedEpoch: z.number().int().positive(), replaceSession: z.boolean() }).optional(),
 }).superRefine((participant, ctx) => {
   if (participant.profile && (participant.toolId !== participant.profile.toolId || participant.configRevision === undefined || participant.configHash === null)) ctx.addIssue({ code: "custom", path: ["profile"], message: "direct profile requires its fixed tool, configuration revision and hash" });
   if (participant.leftSequence !== null && participant.leftSequence < participant.joinedSequence) ctx.addIssue({ code: "custom", path: ["leftSequence"], message: "left sequence cannot precede join" });
@@ -42,6 +46,13 @@ export const ProviderSessionBindingSchema = z.strictObject({
   if (binding.channel === "execution" && binding.executionRootId === null) ctx.addIssue({ code: "custom", path: ["executionRootId"], message: "execution binding requires an execution root" });
 });
 export type ProviderSessionBinding = z.infer<typeof ProviderSessionBindingSchema>;
+export const ConversationTurnSchema = z.strictObject({
+  id: Id, messageId: Id, participantId: Id, workItemId: Id.nullable(),
+  channel: z.enum(["control", "execution"]), epoch: z.number().int().positive(),
+  configRevision: Revision, profileHash: Hash, profile: ConversationProfileSchema,
+  state: z.enum(["starting", "running", "succeeded", "failed", "cancelled", "unknown"]),
+});
+export const ConversationWorkSchema = z.strictObject({ goal: RoomGoalSchema, authority: WorkItemSchema, tasks: z.array(RoomTaskSchema) });
 export function assertHistoryGrantExpansion(previous: HistoryGrant, next: HistoryGrant): void {
   HistoryGrantSchema.parse(previous); HistoryGrantSchema.parse(next);
   if (previous.conversationId !== next.conversationId || previous.recipientParticipantId !== next.recipientParticipantId || previous.epoch !== next.epoch) throw new Error("history grant identity changed");
@@ -58,6 +69,7 @@ export const ConversationSchema = z.strictObject({
   executionRootId: Id.nullable(), executionEpoch: z.number().int().positive(), revision: Revision,
   transport: ConversationTransportSchema.optional(),
   attachments: z.array(ConversationAttachmentSchema).optional(),
+  turns: z.array(ConversationTurnSchema).optional(), work: z.array(ConversationWorkSchema).optional(),
 }).superRefine((conversation, ctx) => {
   const enabled = conversation.participants.filter(p => p.enabled);
   if (enabled.length > 32) ctx.addIssue({ code: "custom", path: ["participants"], message: "conversation allows at most 32 enabled participants" });
@@ -68,13 +80,20 @@ export const ConversationSchema = z.strictObject({
   if (new Set(conversation.providerSessionBindings.map(b => `${b.participantId}:${b.channel}:${b.epoch}`)).size !== conversation.providerSessionBindings.length) ctx.addIssue({ code: "custom", path: ["providerSessionBindings"], message: "duplicate provider session binding epoch" });
   for (const binding of conversation.providerSessionBindings) {
     const participant = conversation.participants.find(p => p.id === binding.participantId);
-    if (binding.conversationId !== conversation.id || binding.workspaceId !== conversation.workspaceId || !participant || participant.configHash === null || participant.configHash !== binding.profileHash) ctx.addIssue({ code: "custom", path: ["providerSessionBindings"], message: "provider session binding scope or profile mismatch" });
+    if (binding.conversationId !== conversation.id || binding.workspaceId !== conversation.workspaceId || !participant || binding.epoch > participant.sessionEpoch || participant.configHash === null || (binding.epoch === participant.sessionEpoch && participant.configHash !== binding.profileHash)) ctx.addIssue({ code: "custom", path: ["providerSessionBindings"], message: "provider session binding scope or profile mismatch" });
   }
   for (const grant of conversation.historyGrants) {
     const recipient = conversation.participants.find(p => p.id === grant.recipientParticipantId);
     if (grant.conversationId !== conversation.id || !recipient) ctx.addIssue({ code: "custom", path: ["historyGrants"], message: "history grant scope mismatch" });
-    else if (grant.epoch !== recipient.sessionEpoch || grant.scopeRevision > conversation.revision || grant.boundarySequence < recipient.joinedSequence || (recipient.leftSequence !== null && grant.boundarySequence > recipient.leftSequence)) ctx.addIssue({ code: "custom", path: ["historyGrants"], message: "history grant crosses participant epoch or revision boundary" });
+    else if (grant.epoch > recipient.sessionEpoch || grant.scopeRevision > conversation.revision || grant.boundarySequence < recipient.joinedSequence || (recipient.leftSequence !== null && grant.boundarySequence > recipient.leftSequence)) ctx.addIssue({ code: "custom", path: ["historyGrants"], message: "history grant crosses participant epoch or revision boundary" });
   }
+  for (const work of conversation.work ?? []) {
+    if (work.goal.id !== work.authority.id || work.authority.conversationId !== conversation.id || work.tasks.some(task => task.goalId !== work.goal.id)
+      || !conversation.participants.some(p => p.id === work.authority.coordinatorParticipantId)) ctx.addIssue({ code: "custom", path: ["work"], message: "work identity or authority scope mismatch" });
+  }
+  if (new Set((conversation.work ?? []).map(work => work.goal.id)).size !== (conversation.work ?? []).length) ctx.addIssue({ code: "custom", path: ["work"], message: "duplicate canonical goal" });
+  for (const turn of conversation.turns ?? []) if (!conversation.participants.some(p => p.id === turn.participantId && turn.epoch <= p.sessionEpoch)
+    || !conversation.transport?.messages.some(m => m.id === turn.messageId)) ctx.addIssue({ code: "custom", path: ["turns"], message: "turn scope mismatch" });
 });
 export type Conversation = z.infer<typeof ConversationSchema>;
 export const CreateConversationInputSchema = z.strictObject({

@@ -5,6 +5,7 @@ const Revision = z.number().int().nonnegative();
 export const ConversationMessageSchema = z.strictObject({
   id: Id, sequence: Revision, text: z.string().min(1).max(65536),
   addressedParticipantIds: z.array(Id).min(1).max(32), primaryRevision: Revision,
+  effectiveParticipantIds: z.array(Id).min(1).max(32).optional(), disposition: z.enum(["redirected", "cancelled"]).optional(),
   status: z.enum(["queued", "running", "succeeded", "failed", "cancelled", "unknown"]),
   attempts: z.array(z.strictObject({ id: Id, epoch: z.number().int().positive(),
     state: z.enum(["queued", "starting", "running", "succeeded", "failed", "cancelled", "unknown"]),
@@ -29,9 +30,10 @@ export const ConversationCommandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("invite"), participant: z.strictObject({ profileId: Id, name: z.string().trim().min(1).max(160), responsibility: z.string().trim().min(1).max(500), profile: z.object({ toolId: Id, model: z.string().min(1).max(256), reasoningEffort: z.string().min(1).max(32) }).optional() }), grant: z.strictObject({ boundarySequence: Revision, selectedMessageIds: z.array(Id).max(1000), summaryRef: Id.nullable().optional(), sourceRefs: z.array(Id).max(1000).optional() }) }),
   z.strictObject({ kind: z.literal("attachment.add"), attachment: z.object({ id: Id, name: z.string().min(1).max(255), mimeType: z.string().min(1).max(160), size: z.number().int().nonnegative().max(128 * 1024 * 1024), contentHash: z.string().regex(/^[a-f0-9]{64}$/), source: z.unknown(), permissions: z.array(z.object({ participantId: Id, access: z.enum(["read", "edit"]) })).max(32) }) }),
   z.strictObject({ kind: z.literal("attachment.permissions"), attachmentId: Id, expectedPermissionRevision: Revision, permissions: z.array(z.object({ participantId: Id, access: z.enum(["read", "edit"]) })).max(32) }),
-  z.strictObject({ kind: z.literal("primary.set"), targetParticipantId: Id }),
-  z.strictObject({ kind: z.literal("member.remove"), participantId: Id }),
-  z.strictObject({ kind: z.literal("member.config"), participantId: Id, profile: z.object({ toolId: Id, model: z.string().min(1).max(256), reasoningEffort: z.string().min(1).max(32) }) }),
+  z.strictObject({ kind: z.literal("primary.set"), targetParticipantId: Id, expectedPrimaryRevision: Revision.optional() }),
+  z.strictObject({ kind: z.literal("member.remove"), participantId: Id, replacementParticipantId: Id.optional(), pendingMessages: z.discriminatedUnion("kind", [z.strictObject({ kind: z.literal("cancel") }), z.strictObject({ kind: z.literal("redirect"), participantId: Id })]).optional() }),
+  z.strictObject({ kind: z.literal("member.config"), participantId: Id, expectedEpoch: z.number().int().positive().optional(), replaceSession: z.boolean().optional(), profile: z.object({ toolId: Id, model: z.string().min(1).max(256), reasoningEffort: z.string().min(1).max(32) }) }),
+  z.strictObject({ kind: z.literal("work.handoff"), workItemId: Id, targetParticipantId: Id, expectedAuthorityRevision: Revision, reason: z.string().trim().min(1).max(2000) }),
 ]);
 export const CommandEnvelopeSchema = z.strictObject({
   schemaVersion: z.literal(1), clientId: Id, requestId: Id, workspaceId: Id,

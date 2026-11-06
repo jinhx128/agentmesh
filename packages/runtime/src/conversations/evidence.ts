@@ -4,7 +4,8 @@ export function conversationMessageEvidence(conversation: Conversation, message:
   const attempts = message.attempts ?? [], latest = attempts.at(-1);
   const code = latest?.code ?? (message.status === "failed" || message.status === "unknown" ? "unknown" : message.status);
   const canRetry = conversation.state === "active" && message.status === "failed" && latest?.state === "failed"
-    && latest.unspawned && latest.startedAt === null && attempts.length <= 3 && !conversation.transport?.queue.frozen;
+    && latest.unspawned && latest.startedAt === null && attempts.length < 3 && !conversation.transport?.queue.frozen
+    && (message.effectiveParticipantIds ?? message.addressedParticipantIds).every(id => conversation.participants.some(p => p.id === id && p.enabled));
   return { messageId: message.id, code, attempts, reason: deliveryFailureReason(code), canRetry: Boolean(canRetry),
     nextAction: canRetry ? "retry_unspawned" : code === "resource" ? "permit_recovery" : "inspect_evidence" };
 }

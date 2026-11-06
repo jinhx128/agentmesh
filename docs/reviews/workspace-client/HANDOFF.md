@@ -1,19 +1,19 @@
 # 新会话接续断点
 
-更新于 2026-11-06。用户已明确解除上个会话提交后停止的断点，授权持续按 plan.md 实施到计划完成；逐点验证、记录和中文提交，不自动发布或推送。
+更新于 2026-11-07。用户授权持续按 plan.md 实施到计划完成，不要每完成小点就结束回复；逐点验证、记录和中文提交，不自动发布或推送。
 
 用户最新硬约束：全量只在最终P6.1跑；局部修复只跑关联用例，阶段Z也不自动跑全量。执行以plan.md第9.2条为准，时间与token成本必须控制。
 
 - 工作树：`/Users/zz/.codex/worktrees/collaboration-rooms/agentmesh`
 - 分支：`codex/collaboration-rooms`
-- 唯一计划：[plan.md](../../../plan.md)，唯一下一步 **P3.1**。
+- 唯一计划：[plan.md](../../../plan.md)，唯一下一步 **P3.2 实际历史/派生授权与provider隔离**。原P3.2完成勾选已据实撤销；P3.3安全原语定向7项通过，真实native联合验收仍待完成，详见[P3.3.md](P3.3.md)。
 - P2.1 提交：`35f35fd`。P2.2 为本交接文件所在提交，可用 `git log -1 --oneline -- docs/reviews/workspace-client/P2.2.md` 查找。
 - P2.3 完成证据：[P2.3.md](P2.3.md)。完整1494通过/1平台跳过，自审收口后151项组合通过；新API、持久回执/SSE、重启冻结、外置packet、结构化取消、SDK tarball边界已落地。产品仍 `not_ready`，P2后续收尾见下一条。
 - P2.Z完成：[P2.Z.md](P2.Z.md)。原生/CLI重演、Rust10项与阶段188项通过；最后边界修复只跑3个关联场景。Opus5最后复核workflow-20261106231838成功LGTM，接受项全闭合；阶段门禁已关闭，产品仍not_ready，下一步P3.1。
 
 ## 继续前先知道
 
-Desktop 与 studio CLI 均为认证 UI proxy，只连接共享 runtime，不再启动旧 Room 调度器。新版 workspace/conversation/call/run API 已接入，旧首页仍待P3替换。未知路由/真实资源不存在保留404；不要为消除旧首页错误恢复旧执行路径。
+Desktop 与 studio CLI 均为认证 UI proxy，只连接共享 runtime，不再启动旧 Room 调度器。新版 workspace/conversation/call/run API 已接入，P3.1已用WorkspaceClient替换旧首页。未知路由/真实资源不存在保留404；不要恢复旧执行路径。
 
 P2.3 的持久队列/回执在同一Conversation事务内提交，服务重启冻结，显式resume校验revision，新发送/CLI启动不解冻；当前尚无实际成员派发。Call/Run记录与请求日志放外置authority，current通过packet read/SDK artifact读取受控正文。安全停止的CLI等待端已返回结构化cancelled/SERVICE_STOPPED/退出130；unknown不伪报成功。SDK已做本地tarball独立构建安装，未公开发布。workspaces旧配置注册命令与新UUID管理的统一在P3.1，真实成员投递、同binding续聊和授权边界在P3/P4联合验收。
 

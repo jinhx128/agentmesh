@@ -38,7 +38,7 @@ export function NewConversation({ opened, tools, client, busy, error, onClose, o
     </Stack>
   </Modal>;
 }
-function MemberEditor({ member, tools, client, onChange }: { member: MemberChoice; tools: ToolOption[]; client: StudioApiClient; onChange: (member: MemberChoice) => void }) {
+export function MemberEditor({ member, tools, client, onChange, fixedTool = false }: { member: MemberChoice; tools: ToolOption[]; client: StudioApiClient; onChange: (member: MemberChoice) => void; fixedTool?: boolean }) {
   const [catalog, setCatalog] = useState<ToolModels>(), [error, setError] = useState<string>();
   useEffect(() => {
     let active = true; setCatalog(undefined); setError(undefined);
@@ -48,7 +48,7 @@ function MemberEditor({ member, tools, client, onChange }: { member: MemberChoic
   return <Stack gap="xs" p="sm" style={{ border: "1px solid var(--mantine-color-gray-3)", borderRadius: 8 }}>
     <Group grow><TextInput label="成员名称" value={member.name} onChange={event => onChange({ ...member, name: event.currentTarget.value })} />
       <TextInput label="职责" value={member.responsibility} onChange={event => onChange({ ...member, responsibility: event.currentTarget.value })} /></Group>
-    <Select label="CLI 工具" value={member.toolId || null} data={tools.map(tool => ({ value: tool.id, label: `${tool.name}${tool.found ? "" : "（未安装）"}`, disabled: !tool.found }))} onChange={value => onChange({ ...member, toolId: value ?? "", model: "", reasoningEffort: "none" })} />
+    <Select label="CLI 工具" disabled={fixedTool} value={member.toolId || null} data={tools.map(tool => ({ value: tool.id, label: `${tool.name}${tool.found ? "" : "（未安装）"}`, disabled: !tool.found }))} onChange={value => onChange({ ...member, toolId: value ?? "", model: "", reasoningEffort: "none" })} />
     <Group grow><Select label="模型" searchable value={member.model || null} data={catalog?.models ?? []} placeholder={catalog ? "选择已发现的模型" : "读取模型目录…"} disabled={!catalog?.models.length} onChange={value => onChange({ ...member, model: value ?? "" })} />
       <Select label="思考强度 / CLI effort" value={member.reasoningEffort} data={(catalog?.reasoningEfforts ?? ["none"]).map(value => ({ value, label: value === "none" ? "工具默认" : value }))} onChange={value => onChange({ ...member, reasoningEffort: value ?? "none" })} /></Group>
     {(error || catalog?.diagnostic) && <Alert color="orange">{error ?? catalog?.diagnostic}</Alert>}
