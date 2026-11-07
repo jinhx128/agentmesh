@@ -24,6 +24,8 @@ export type GitRepository = {
     error?: string;
 };
 export async function gitCommand(root: string, args: string[], options: {
+    input?: string|Buffer;
+    indexFile?: string;
     signal?: AbortSignal;
     limit?: number;
     allowCodes?: number[];
@@ -33,11 +35,13 @@ export async function gitCommand(root: string, args: string[], options: {
     truncated: boolean;
 }> {
     const env = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' };
+    if (options.indexFile) (env as any).GIT_INDEX_FILE = options.indexFile;
     for (const name of Object.keys(env))
-        if (name.startsWith('GIT_') && !['GIT_OPTIONAL_LOCKS', 'GIT_TERMINAL_PROMPT'].includes(name))
+        if (name.startsWith('GIT_') && !['GIT_OPTIONAL_LOCKS', 'GIT_TERMINAL_PROMPT', ...(options.indexFile?['GIT_INDEX_FILE']:[])].includes(name))
             delete (env as any)[name];
     return new Promise((resolve, reject) => {
-        const child = spawn('git', ['--no-pager', '-c', 'core.fsmonitor=false', '-c', 'diff.external=', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+        const child = spawn('git', ['--no-pager', '-c', 'core.fsmonitor=false', '-c', 'diff.external=', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: root, env, stdio: ['pipe', 'pipe', 'pipe'] });
+        child.stdin.on('error',()=>{});child.stdin.end(options.input);
         const chunks: Buffer[] = [];
         let size = 0, truncated = false, timeout = false, err = '';
         const limit = options.limit ?? LIMIT;

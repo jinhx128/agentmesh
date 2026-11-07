@@ -6,14 +6,18 @@
 
 - 工作树：`/Users/zz/.codex/worktrees/collaboration-rooms/agentmesh`
 - 分支：`codex/collaboration-rooms`
-- 唯一计划：[plan.md](../../../plan.md)，唯一下一步 **P4.Z 真实provider、NL/Slash、原生UI及集中Opus5验收**。P4.1–P4.3已实现并定向验证；实际附件字节/续传/成员权限/重启下载与消息关联幂等已测。真实provider多人协作、IME/拖拽/下载与NL/Slash等价仍未验收，不得把fixture或分类超时当通过。见[P4.1.md](P4.1.md)、[P4.2.md](P4.2.md)、[P4.3.md](P4.3.md)。
+- 唯一计划：[plan.md](../../../plan.md)，唯一下一步 **P5.Z 文件工作收尾与P4/P5集中Opus5验收**。P4.1–P4.3已实现并定向验证；实际附件字节/续传/成员权限/重启下载与消息关联幂等已测。真实provider多人协作、IME/拖拽/下载与NL/Slash等价仍未验收，不得把fixture或分类超时当通过。见[P4.1.md](P4.1.md)、[P4.2.md](P4.2.md)、[P4.3.md](P4.3.md)。
 - P2.1 提交：`35f35fd`。P2.2 为本交接文件所在提交，可用 `git log -1 --oneline -- docs/reviews/workspace-client/P2.2.md` 查找。
 - P2.3 完成证据：[P2.3.md](P2.3.md)。完整1494通过/1平台跳过，自审收口后151项组合通过；新API、持久回执/SSE、重启冻结、外置packet、结构化取消、SDK tarball边界已落地。产品仍 `not_ready`，P2后续收尾见下一条。
 - P2.Z完成：[P2.Z.md](P2.Z.md)。原生/CLI重演、Rust10项与阶段188项通过；最后边界修复只跑3个关联场景。Opus5最后复核workflow-20261106231838成功LGTM，接受项全闭合；阶段门禁已关闭，产品仍not_ready，下一步P3.1。
 
+## P5.3 接续记录
+
+2026-11-07：P5.3 已完成。定向9/9通过；真实 Sonnet5 Git 闭环4次调用完成隔离 worktree、受控文件写入/检查、preview/apply，源目录和用户 dirty 保留证据见`/tmp/am-p53-native-git.log`。请求回执、旧 revision 重试、嵌套未跟踪目录和旧 binding epoch 阻断已补齐。详见[P5.3.md](P5.3.md)。唯一下一步 P5.Z。
+
 ## 继续前先知道
 
-最新用户授权（2026-11-07）：先完成P5，再P4/P5合并外审。唯一下一步改为P5.3（P5.UI已落地，沿用原logo并改为全员统一消息流）；P4.Z门禁及未验证的拖拽/IME保留，之前“不得进入P5”由本次授权替代。每slice定向验证/自审/中文提交，全量仍仅P6.1。
+最新用户授权（2026-11-07）：先完成P5，再P4/P5合并外审。唯一下一步改为P5.Z（P5.UI沿用原logo并改为全员统一消息流，P5.3 Git执行根与显式交付已落地）；P4.Z门禁及未验证的拖拽/IME保留，之前“不得进入P5”由本次授权替代；P5.Z需补P4/P5合并外审。每slice定向验证/自审/中文提交，全量仍仅P6.1。
 
 P4.Z最近断点（2026-11-07）：真实HTTP→分类→成员、NL工作/切主/否定引用及A→B→C→A、B/C并发汇合已验证（9次成员、6次分类，2次超时显式retry，峰值2、同成员串行）。原生已验证选择上传、read/edit、42字节下载、键盘菜单；实际拖拽手势/OS中文组合态没有可靠证据。续传补源hash、NL采纳精确结果确认、等待工作补充唤醒已实现定向验证。Opus5共尝试6次：3次timeout、2次sandbox拒绝context读取而未实际审查、1次直接调用timeout；无可用结论。最终定向21/21、Rust1/1、前端/边界/diff通过。P4.Z保持needs_decision，P5依赖P4.Z，不能越过。
 

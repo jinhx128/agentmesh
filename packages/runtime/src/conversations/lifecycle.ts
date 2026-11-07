@@ -57,6 +57,7 @@ export function freezeConversationTurn(value: Conversation, messageId: string, p
   const task = work?.tasks.find(task => task.id === message.taskId);
   if (task && !message.reviewTask) task.state = "running";
   const turn: NonNullable<Conversation["turns"]>[number] = { id: randomUUID(), messageId, participantId, workItemId: goalId, channel: work?.execution ? "execution" as const : "control" as const,
+    ...(work?.execution?{executionEpoch:value.executionEpoch}:{}),
     epoch: participant.sessionEpoch, configRevision: participant.configRevision ?? 0,
     profileHash: participant.configHash, profile: { ...participant.profile }, state: "starting" as const,
     supplementIds: message.taskId ? [] : (work?.supplements ?? []).filter(item => item.state === "pending").map(item => item.id), ...(work ? { authorityRevision: work.authority.authorityRevision } : {}),

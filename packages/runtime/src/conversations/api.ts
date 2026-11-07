@@ -14,6 +14,7 @@ import { applyWorkControl, queueWorkContinuation, acceptWorkResult } from "./wor
 import { ConversationAttachmentStore } from "./attachment-store.js";
 import {handleWorkspaceFiles,validateWorkspaceReference,workspaceFileService}from"../workspaces/file-api.js";
 import {configureFileScope}from"../workspaces/file-scope.js";
+import {handleExecutionApi}from"../workspaces/execution-api.js";
 import {WorkspaceGitService}from"../workspaces/git.js";
 
 function json(response: ServerResponse, status: number, value: unknown) {
@@ -120,6 +121,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     async handle(request: IncomingMessage, response: ServerResponse, context: RuntimeServiceContext): Promise<boolean> {
       const gitRoute=/^\/api\/v1\/workspaces\/([a-zA-Z0-9_.:-]+)\/git(?:\/(diff))?$/.exec(new URL(request.url??"/","http://localhost").pathname);
       if(gitRoute&&request.method==='GET'){const url=new URL(request.url!,"http://localhost"),controller=new AbortController();response.once('close',()=>controller.abort());try{const result=gitRoute[2]?await git.fileDiff(gitRoute[1],url.searchParams.get('repositoryId')??'',url.searchParams.get('path')??'',(url.searchParams.get('stage')??'unstaged') as 'staged'|'unstaged'|'untracked',controller.signal):{repositories:await git.discover(gitRoute[1],controller.signal)};json(response,200,result);}catch(e){if(!response.destroyed)json(response,409,{code:e instanceof Error?e.message:'GIT_UNAVAILABLE'});}return true;}
+      if(await handleExecutionApi(request,response,store,update))return true;
       if(await handleWorkspaceFiles(request,response,store,update))return true;
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
       if (!/^\/api\/v1\/(workspaces|conversations)(\/|$)/.test(url.pathname)) return false;
@@ -266,6 +268,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           if (envelope.expectedRevision !== undefined && value.revision !== envelope.expectedRevision) throw new ApiError(409, "REVISION_CONFLICT");
           if (!["send", "intent.submit"].includes(envelope.command.kind) && envelope.expectedRevision === undefined) throw new ApiError(400, "REVISION_REQUIRED");
           if (value.state === "deleted" && envelope.command.kind !== "restore") throw new ApiError(409, "CONVERSATION_DELETED");
+          if(value.executionPending)throw new ApiError(409,"EXECUTION_CHANGE_PENDING");
           const revision = value.revision, command = envelope.command;
           let messageId: string | undefined;
           let controlState: "stopping" | "paused" | "deleted" | undefined;

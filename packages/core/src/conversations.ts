@@ -38,6 +38,7 @@ export const HistoryGrantSchema = z.strictObject({
 export type HistoryGrant = z.infer<typeof HistoryGrantSchema>;
 export const ProviderSessionBindingSchema = z.strictObject({
   workspaceId: Id, conversationId: Id, participantId: Id,
+  executionEpoch: z.number().int().positive().optional(),
   channel: z.enum(["control", "execution"]), epoch: z.number().int().positive(), profileHash: Hash,
   cwdPath: z.string().min(1).refine(value => value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value) || value.startsWith("\\\\"), "cwd path must be absolute"),
   cwdDev: Revision, cwdIno: Revision, executionRootId: Id.nullable(),
@@ -48,6 +49,7 @@ export const ProviderSessionBindingSchema = z.strictObject({
 export type ProviderSessionBinding = z.infer<typeof ProviderSessionBindingSchema>;
 export const ConversationTurnSchema = z.strictObject({
   id: Id, messageId: Id, participantId: Id, workItemId: Id.nullable(),
+  executionEpoch: z.number().int().positive().optional(),
   channel: z.enum(["control", "execution"]), epoch: z.number().int().positive(),
   configRevision: Revision, profileHash: Hash, profile: ConversationProfileSchema,
   inputMessageIds: z.array(Id).max(1000).optional(),
@@ -81,6 +83,11 @@ export const ConversationSchema = z.strictObject({
   participants: z.array(ConversationParticipantSchema).min(1), historyGrants: z.array(HistoryGrantSchema),
   providerSessionBindings: z.array(ProviderSessionBindingSchema),
   executionRootId: Id.nullable(), executionEpoch: z.number().int().positive(), revision: Revision,
+  executionPending: z.strictObject({requestId:Id,reason:z.enum(["configure","apply"]),requestHash:Hash,wasFrozen:z.boolean()}).optional(),
+  executionReceipts: z.array(z.strictObject({requestId:Id,requestHash:Hash,result:z.union([
+    z.strictObject({root:ExecutionRootSchema,permissionsReset:z.literal(true),executionEpoch:z.number().int().positive()}),
+    z.strictObject({rootId:Id,token:Hash,requestId:Id,applied:z.literal(true),sourceIndexUnchanged:z.literal(true)})
+  ])})).max(1000).optional(),
   executionRoot: ExecutionRootSchema.optional(), fileScope: FileScopeSchema.optional(),
   transport: ConversationTransportSchema.optional(),
   attachments: z.array(ConversationAttachmentSchema).optional(),
@@ -92,7 +99,7 @@ export const ConversationSchema = z.strictObject({
   if (!enabled.some(p => p.id === conversation.primaryParticipantId)) ctx.addIssue({ code: "custom", path: ["primaryParticipantId"], message: "primary must be enabled" });
   if (new Set(conversation.participants.map(p => p.id)).size !== conversation.participants.length) ctx.addIssue({ code: "custom", path: ["participants"], message: "duplicate participant" });
   if (new Set(conversation.historyGrants.map(g => g.id)).size !== conversation.historyGrants.length) ctx.addIssue({ code: "custom", path: ["historyGrants"], message: "duplicate history grant" });
-  if (new Set(conversation.providerSessionBindings.map(b => `${b.participantId}:${b.channel}:${b.epoch}`)).size !== conversation.providerSessionBindings.length) ctx.addIssue({ code: "custom", path: ["providerSessionBindings"], message: "duplicate provider session binding epoch" });
+  if (new Set(conversation.providerSessionBindings.map(b => `${b.participantId}:${b.channel}:${b.epoch}:${b.executionEpoch??0}`)).size !== conversation.providerSessionBindings.length) ctx.addIssue({ code: "custom", path: ["providerSessionBindings"], message: "duplicate provider session binding epoch" });
   for (const binding of conversation.providerSessionBindings) {
     const participant = conversation.participants.find(p => p.id === binding.participantId);
     if (binding.conversationId !== conversation.id || binding.workspaceId !== conversation.workspaceId || !participant || binding.epoch > participant.sessionEpoch || participant.configHash === null || (binding.epoch === participant.sessionEpoch && participant.configHash !== binding.profileHash)) ctx.addIssue({ code: "custom", path: ["providerSessionBindings"], message: "provider session binding scope or profile mismatch" });
