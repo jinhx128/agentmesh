@@ -1,6 +1,6 @@
 import { lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
-import type { ConversationProfile } from "@agentmesh/core";
+import { ConversationWorkOutputSchema, type ConversationProfile } from "@agentmesh/core";
 import type { createConversationApi } from "./api.js";
 import type { ConversationTurnRunner, ConversationTurnResult } from "./executor.js";
 import { prepareConversationProvider } from "./provider.js";
@@ -54,15 +54,22 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const { stdout, stderr, ...facts } = output;
       const evidenceRoot = roomDirectory(activity, ["conversation-invocations"], true);
       writeRoomFile(path.join(evidenceRoot, `${turn.id}.json`), JSON.stringify({ schemaVersion: 1, conversationId: conversation.id, participantId: turn.participantId, epoch: turn.epoch, mode: claim.mode, identityHash: provider.identityHash, ...facts }));
-      let text = "", code: string | null = null;
+      let text = "", code: string | null = null, workOutput: ConversationTurnResult["workOutput"];
       let state: ConversationTurnResult["state"] = !output.processGroupGone || !output.closeConfirmed ? "unknown" : output.cancelled ? "cancelled" : output.exitCode === 0 && !output.timedOut && !output.overflow && !output.observerFailed ? "succeeded" : "failed";
       if (state === "succeeded") {
-        try { text = readRoomProviderFinal(turn.profile.toolId, output, { cwd: binding.cwd, expectedSessionId: claim.sessionId }).finalText; }
+        try {
+          text = readRoomProviderFinal(turn.profile.toolId, output, { cwd: binding.cwd, expectedSessionId: claim.sessionId }).finalText;
+          if (turn.workItemId) {
+            const body = text.trim(), wrapped = /^```(?:json)?\s*\n([\s\S]*?)\n```$/.exec(body);
+            workOutput = ConversationWorkOutputSchema.parse(JSON.parse(wrapped ? wrapped[1] : body)); text = workOutput.text;
+            if (turn.reviewTask && !workOutput.review) throw new Error("TASK_REVIEW_EVIDENCE_REQUIRED");
+          }
+        }
         catch { state = "failed"; code = "PROVIDER_PROTOCOL_INVALID"; }
       }
       if (!code && state !== "succeeded") code = state === "unknown" ? "WAITING_RECONCILE" : output.timedOut ? "timeout" : output.cancelled ? "cancelled" : /safeguards flagged/.test(stdout) ? "PROVIDER_POLICY_REJECTED" : "PROVIDER_FAILED";
       await sessions.settle(claim, state === "succeeded" ? "ready" : output.spawned ? "blocked" : "unspawned"); claim = undefined;
-      return { state, code, text, unspawned: !output.spawned, startedAt: output.startedAt, endedAt: output.closeConfirmed ? output.settledAt : null };
+      return { state, code, text, unspawned: !output.spawned, startedAt: output.startedAt, endedAt: output.closeConfirmed ? output.settledAt : null, ...(workOutput ? { workOutput } : {}) };
     } catch (error) {
       if (claim && sessions) { try { await sessions.settle(claim, handle ? "blocked" : "unspawned"); } catch { return { ...failure("WAITING_RECONCILE", false), state: "unknown", endedAt: null }; } }
       if (handle) return { ...failure("WAITING_RECONCILE", false), state: "unknown", endedAt: null };

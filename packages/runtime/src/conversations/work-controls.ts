@@ -7,8 +7,8 @@ export function settleWorkControl(value: Conversation, workId: string): boolean 
   if (!work?.pendingControl) return false;
   if (value.turns?.some(turn => turn.workItemId === workId && ["starting", "running", "unknown"].includes(turn.state))) return false;
   const action = work.pendingControl.kind;
-  work.goal.state = action === "pause" ? "paused" : "cancelled"; work.goal.revision++;
-  if (action === "cancel") {
+  work.goal.state = action === "pause" ? "paused" : action === "fail" ? "failed" : "cancelled"; work.goal.revision++;
+  if (action !== "pause") {
     for (const supplement of work.supplements ?? []) if (supplement.state === "pending") supplement.state = "undelivered";
     for (const message of value.transport?.messages ?? []) if (message.workItemId === workId && message.status === "queued") message.status = "cancelled";
     for (const task of work.tasks) if (!["done", "failed", "cancelled"].includes(task.state)) { task.state = "cancelled"; task.revision++; }

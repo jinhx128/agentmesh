@@ -1,0 +1,9 @@
+import { z } from "zod";
+const Id = z.string().min(1).max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/);
+export const ConversationWorkActionSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("task.delegate"), id: Id, ownerParticipantId: Id, title: z.string().min(1).max(200), request: z.string().min(1).max(16000), dependsOn: z.array(Id).max(32), reviewerParticipantId: Id.nullable().optional() }),
+  z.strictObject({ kind: z.literal("task.rework"), taskId: Id, request: z.string().min(1).max(16000) }),
+]);
+export const ConversationWorkOutputSchema = z.strictObject({ text: z.string().min(1).max(65536), disposition: z.enum(["done", "wait", "continue"]), actions: z.array(ConversationWorkActionSchema).max(8), review: z.enum(["pass", "changes_requested"]).optional() });
+export type ConversationWorkAction = z.infer<typeof ConversationWorkActionSchema>;
+export type ConversationWorkOutput = z.infer<typeof ConversationWorkOutputSchema>;

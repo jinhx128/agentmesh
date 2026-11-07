@@ -439,9 +439,10 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
   - 进度记录（2026-11-07）：新增IntentProposal合同、独立无工具/无历史分类器、持久intent.submit、work.create canonical Goal+WorkItem overlay、clarify阻塞与intent.resolve旁路、CLI `--intent`及GUI工作卡/状态显示；5项定向测试通过，TypeScript、Studio构建、边界与diff通过。真实Sonnet5分类试跑被provider策略拒绝，错误已细分并保留请求，支持显式 retry_classification；不把拒绝算作provider通过，P4.1仍未完成。
   - 完成记录（2026-11-07）：正式JSON合同保持严格，真实Sonnet4.6在7.7秒内返回完整JSON围栏，按结构化最终事件解析并验证tools/MCP/cwd；独立分类槽采用该配置，成员模型不变。分类改为单槽后台派发（不阻塞双成员槽），每消息先持久化claim/attempt；顺序/20秒排队超限、含糊/失败阻塞、结构化旁路、重启冻结/显式恢复均落地。canonical Goal唯一origin、补充pending/consumed/undelivered、当前协调者authority路由、终态先行待选择、排队工作与文本完成证据已落地；直接组合20项及新增双槽控制1项通过。原“provider策略拒绝”的概括不准确：正式HTTP演练证据为超时，单独真实调用7.7秒成功；完整真实多人链路留P4.Z验收，不把超时或label诊断当成功。详见[P4.1.md](docs/reviews/workspace-client/P4.1.md)。下一步P4.2。
   - 验证：问答/交办/否定/引用/假设/代码块/多对象，多个@以显式协调者或首@协调且不唤醒额外主Agent；M1慢/M2补充不串目标，切主后补充旧工作只唤醒原协调者、新主零调用，控制不唤醒任何成员session（结构化控制零模型调用，NL仍计分类），authority竞态按新协调者投递；补充与完成/采纳/暂停/取消/失败并发、terminal-first待选择、崩溃后pending消费回执幂等；分类改kind不重复建项、回执丢失/崩溃、全工作槽占满仍可控制、20秒排队上限、切主待解析期间接收者明确。D；提交：`功能(conversation)：自然语言进入受控工作项`。
-- [ ] P4.2 协作依赖与显式交接。
+- [x] ~~P4.2 协作依赖与显式交接。~~
   - 依赖：P4.1及P3.3交接原语；文件：runtime scheduler/tasks/grants/controls、协调授权；测试`conversation-delegation.test.ts`。
   - 动作/产出：A→B→C→A、B/C汇合、预算/深度/依赖环限制、公开结果；复用P3.3原语接入真实协作链路、验证转交后的authority fencing，不另建交接状态机。
+  - 完成记录（2026-11-07）：增加受控文本工作输出合同、事务验证delegate/rework、canonical Task依赖图和来源记录；同成员串行、不同成员双槽并发、结果公开后汇回协调者。依赖环/跨工作/重复ID/深度3/步骤32/调用预算与最终汇总预留拒绝；新工作默认8次、5分钟，既存预算不修改。指定reviewer复核与返工、旧协调者authority fencing、未转交步骤继续均有定向证据；失败先停止其他活动回合后进入终态，unknown仍阻塞。9项相关用例通过（其中HTTP+队列A→B/C→A真实调度、模型执行使用fixture）；真实provider协作仍统一在P4.Z，不以fixture冒称通过。详见[P4.2.md](docs/reviews/workspace-client/P4.2.md)。下一步P4.3。
   - 验证：无限互问停止、越权/依赖环拒绝、返工/汇合、切主后旧工作继续、显式转交后迟到新动作拒绝且未转交Task继续、unknown先核对。D；提交：`功能(runtime)：执行有界协作与工作交接`。
 - [ ] P4.3 Slash、@与引用交互。
   - 依赖：P4.2；文件：Composer、work cards、slash模型与SDK；测试`conversation-slash.test.ts`。
@@ -515,5 +516,5 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - 本版覆盖所有最新决定；旧五轮审查只保留为历史证据，见[设计审查记录](docs/reviews/workspace-client/2026-11-05-design-review.md)。
 - 本轮独立review：workflow-20261105233047（1 Must/3 Should/3 Nit）、workflow-20261105233914（前轮闭合，新增2 Should/2 Nit）、workflow-20261106001040（前轮闭合，仅2 Nit）。均真实fresh/hermetic、exit 0；末轮两处表述逐字收敛后主控自审关闭，没有再做第四轮整文复审。
 - 文档验证：12节连续、12项需求、18项验收、26个唯一slice、7个阶段及Z门禁；链接、占位符、尾空格与git diff --check通过。核对了当前CLI命令族、coordinator权限、旧许可路径与构建/测试脚本；没有运行产品测试。实施已进入P0.1；设计审查不替代产品阶段验收。
-- **唯一当前下一步：P4.2—完成依赖图、委派/汇合、预算和显式交接在真实工作链路中的执行。**P4.1已提交意图分类/事务/补充回执基础，真实多人provider链路统一在P4.Z集中验收；产品仍not_ready。**执行优先约束：局部修复只做定向回归，阶段Z不跑全量；全量只在P6.1最终交付。**
+- **唯一当前下一步：P4.3—接入slash、成员引用、实际附件上传与权限交互。**P4.1/P4.2运行时合同与定向调度已实现；真实多人provider协作、UI和集中Opus5审查统一在P4.Z验收，产品仍not_ready。**执行优先约束：局部修复只做定向回归，阶段Z不跑全量；全量只在P6.1最终交付。**
 - 设计阶段未改业务代码/用户数据。实施自2026-11-06开始，各slice收尾记录真实验证和提交；不自动删除用户旧数据。

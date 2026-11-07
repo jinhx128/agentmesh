@@ -53,10 +53,13 @@ export function freezeConversationTurn(value: Conversation, messageId: string, p
   if (!participant?.profile || !participant.configHash) conflict("PROFILE_UNAVAILABLE");
   const goalId = workItemId === undefined ? message.workItemId ?? null : workItemId;
   const work = value.work?.find(work => work.goal.id === goalId);
+  const task = work?.tasks.find(task => task.id === message.taskId);
+  if (task && !message.reviewTask) task.state = "running";
   const turn = { id: randomUUID(), messageId, participantId, workItemId: goalId, channel: "control" as const,
     epoch: participant.sessionEpoch, configRevision: participant.configRevision ?? 0,
     profileHash: participant.configHash, profile: { ...participant.profile }, state: "starting" as const,
-    supplementIds: (work?.supplements ?? []).filter(item => item.state === "pending").map(item => item.id), ...(work ? { authorityRevision: work.authority.authorityRevision } : {}) };
+    supplementIds: message.taskId ? [] : (work?.supplements ?? []).filter(item => item.state === "pending").map(item => item.id), ...(work ? { authorityRevision: work.authority.authorityRevision } : {}),
+    ...(task ? { taskId: task.id, taskRevision: task.revision, reviewTask: message.reviewTask ?? false } : {}) };
   if (work) work.goal.budget.chargedCalls++;
   (value.turns ??= []).push(turn); message.status = "running";
   (message.deliveries ??= []).push({ participantId, turnId: turn.id, state: "starting", outputMessageId: null });

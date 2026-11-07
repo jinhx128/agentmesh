@@ -11,6 +11,7 @@ export const ConversationMessageSchema = z.strictObject({
   effectiveParticipantIds: z.array(Id).min(1).max(32).optional(), disposition: z.enum(["redirected", "cancelled"]).optional(),
   senderParticipantId: Id.optional(), inputMessageIds: z.array(Id).max(1000).optional(), attachmentIds: z.array(Id).max(100).optional(),
   workItemId: Id.nullable().optional(),
+  taskId: Id.nullable().optional(), internal: z.boolean().optional(), reviewTask: z.boolean().optional(),
   intentKind: z.enum(["chat", "work.create", "work.update", "control", "clarify"]).optional(),
   intentStatus: z.enum(["pending", "classifying", "classified", "needs_user_choice", "failed"]).optional(), intentProposal: ConversationIntentProposalSchema.optional(),
   intentClaim: z.strictObject({ id: Id, revision: Revision, startedAt: z.string().datetime() }).optional(),

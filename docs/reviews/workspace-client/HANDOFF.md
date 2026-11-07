@@ -6,7 +6,7 @@
 
 - 工作树：`/Users/zz/.codex/worktrees/collaboration-rooms/agentmesh`
 - 分支：`codex/collaboration-rooms`
-- 唯一计划：[plan.md](../../../plan.md)，唯一下一步 **P4.2 依赖协作、预算与真实工作链路交接**。P4.1已完成独立后台分类槽、严格JSON/来源校验、唯一origin、补充消费回执、20秒排队与结构化控制旁路；20项组合及新增双槽控制用例通过。真实单分类Sonnet4.6在7.7秒成功，完整HTTP演练有超时，真实多人provider链路留P4.Z集中验收；不得将超时或裸label诊断当通过，见[P4.1.md](P4.1.md)。
+- 唯一计划：[plan.md](../../../plan.md)，唯一下一步 **P4.3 slash、成员引用与实际附件上传交互**。P4.1分类/补充回执与P4.2依赖调度/预算/交接已实现并定向验证；真实provider多人协作及集中Opus5审查留P4.Z，不得把fixture或分类超时当通过。见[P4.1.md](P4.1.md)、[P4.2.md](P4.2.md)。
 - P2.1 提交：`35f35fd`。P2.2 为本交接文件所在提交，可用 `git log -1 --oneline -- docs/reviews/workspace-client/P2.2.md` 查找。
 - P2.3 完成证据：[P2.3.md](P2.3.md)。完整1494通过/1平台跳过，自审收口后151项组合通过；新API、持久回执/SSE、重启冻结、外置packet、结构化取消、SDK tarball边界已落地。产品仍 `not_ready`，P2后续收尾见下一条。
 - P2.Z完成：[P2.Z.md](P2.Z.md)。原生/CLI重演、Rust10项与阶段188项通过；最后边界修复只跑3个关联场景。Opus5最后复核workflow-20261106231838成功LGTM，接受项全闭合；阶段门禁已关闭，产品仍not_ready，下一步P3.1。

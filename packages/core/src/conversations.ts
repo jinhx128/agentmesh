@@ -51,12 +51,15 @@ export const ConversationTurnSchema = z.strictObject({
   configRevision: Revision, profileHash: Hash, profile: ConversationProfileSchema,
   inputMessageIds: z.array(Id).max(1000).optional(),
   supplementIds: z.array(Id).max(1000).optional(), authorityRevision: Revision.optional(),
+  taskId: Id.nullable().optional(), taskRevision: Revision.optional(), reviewTask: z.boolean().optional(),
   state: z.enum(["starting", "running", "succeeded", "failed", "cancelled", "unknown"]),
 });
 export const ConversationWorkSchema = z.strictObject({ goal: RoomGoalSchema, authority: WorkItemSchema, tasks: z.array(RoomTaskSchema),
-  pendingControl: z.strictObject({ kind: z.enum(["pause", "cancel"]), requestedAt: z.string().datetime() }).optional(),
+  pendingControl: z.strictObject({ kind: z.enum(["pause", "cancel", "fail"]), requestedAt: z.string().datetime() }).optional(),
   supplements: z.array(z.strictObject({ id: Id, messageId: Id, deliveryId: Id, state: z.enum(["pending", "consumed", "undelivered"]), authorityRevision: Revision, consumedTurnId: Id.nullable() })).optional(),
   resultMessageId: Id.nullable().optional(), resultRevision: Revision.optional(),
+  taskInputs: z.record(Id, z.strictObject({ request: z.string().min(1).max(16000), parentTaskId: Id.nullable(), inputMessageIds: z.array(Id).max(1000), resultMessageId: Id.nullable(), depth: z.number().int().min(1).max(3), dispatchMessageId: Id.nullable() })).optional(),
+  closingMessageId: Id.nullable().optional(),
 });
 export function assertHistoryGrantExpansion(previous: HistoryGrant, next: HistoryGrant): void {
   HistoryGrantSchema.parse(previous); HistoryGrantSchema.parse(next);
@@ -96,6 +99,12 @@ export const ConversationSchema = z.strictObject({
   for (const work of conversation.work ?? []) {
     if (work.goal.id !== work.authority.id || work.authority.conversationId !== conversation.id || work.tasks.some(task => task.goalId !== work.goal.id)
       || !conversation.participants.some(p => p.id === work.authority.coordinatorParticipantId)) ctx.addIssue({ code: "custom", path: ["work"], message: "work identity or authority scope mismatch" });
+    const ids = new Set(work.tasks.map(task => task.id));
+    if (ids.size !== work.tasks.length || ids.size > 32 || work.tasks.some(task => task.dependsOn.some(id => !ids.has(id)) || task.ownerId && !conversation.participants.some(p => p.id === task.ownerId) || task.reviewerId && !conversation.participants.some(p => p.id === task.reviewerId))) ctx.addIssue({ code: "custom", path: ["work"], message: "task identity, dependency or participant scope invalid" });
+    const visited = new Set<string>(), visiting = new Set<string>();
+    const visit = (id: string): boolean => { if (visiting.has(id)) return false; if (visited.has(id)) return true; visiting.add(id); const task = work.tasks.find(task => task.id === id); if (!task || !task.dependsOn.every(visit)) return false; visiting.delete(id); visited.add(id); return true; };
+    if (!work.tasks.every(task => visit(task.id))) ctx.addIssue({ code: "custom", path: ["work"], message: "task dependency cycle" });
+    for (const [id, input] of Object.entries(work.taskInputs ?? {})) if (!ids.has(id) || input.parentTaskId && !ids.has(input.parentTaskId)) ctx.addIssue({ code: "custom", path: ["work"], message: "task input scope mismatch" });
   }
   if (new Set((conversation.work ?? []).map(work => work.goal.id)).size !== (conversation.work ?? []).length) ctx.addIssue({ code: "custom", path: ["work"], message: "duplicate canonical goal" });
   for (const turn of conversation.turns ?? []) if (!conversation.participants.some(p => p.id === turn.participantId && turn.epoch <= p.sessionEpoch)

@@ -6,10 +6,12 @@ import { freezeConversationTurn, assertParticipantIdle, settleConversationContro
 import { randomUUID } from "node:crypto";
 import { ConversationIntentDispatch, type ConversationIntentClassifierLike } from "./intent-dispatch.js";
 import { prepareWorkMessage, settleWorkTurn } from "./work-state.js";
+import { applyConversationWorkActions, scheduleConversationTasks, settleConversationTask } from "./delegation.js";
+import type { ConversationWorkOutput } from "@agentmesh/core";
 export type { ConversationIntentClassifierLike } from "./intent-dispatch.js";
 
 export type ConversationTurn = NonNullable<Conversation["turns"]>[number];
-export interface ConversationTurnResult { state: "succeeded" | "failed" | "cancelled" | "unknown"; code: string | null; text: string; unspawned: boolean; startedAt: string | null; endedAt: string | null }
+export interface ConversationTurnResult { state: "succeeded" | "failed" | "cancelled" | "unknown"; code: string | null; text: string; unspawned: boolean; startedAt: string | null; endedAt: string | null; workOutput?: ConversationWorkOutput }
 export interface ConversationTurnRunner { run(input: { conversation: Conversation; turn: ConversationTurn; context: ReturnType<typeof conversationContext>; signal: AbortSignal }): Promise<ConversationTurnResult> }
 export class ConversationExecutor {
   private readonly active = new Map<string, { participant: string; controller: AbortController; promise: Promise<void> }>();
@@ -37,7 +39,9 @@ export class ConversationExecutor {
   }
   private async dispatch(): Promise<void> {
     if (this.closed) return;
-    const all = await this.api.snapshot(); if (!all.length) return;
+    let all = await this.api.snapshot(); if (!all.length) return;
+    for (const value of all) if (scheduleConversationTasks(value)) await this.api.update(value.workspaceId, value.id, current => scheduleConversationTasks(current), "work.scheduled");
+    all = await this.api.snapshot();
     await this.intents?.tick(all);
     for (const value of all) if (value.pendingControl) for (const active of this.active.values()) if (active.participant.startsWith(`${value.workspaceId}:${value.id}:`)) active.controller.abort();
     for (const value of all) for (const work of value.work ?? []) if (work.pendingControl) for (const turn of value.turns ?? []) if (turn.workItemId === work.goal.id) this.active.get(turn.id)?.controller.abort();
@@ -71,7 +75,7 @@ export class ConversationExecutor {
           if (turn.workItemId) {
             const work = value.work!.find(work => work.goal.id === turn.workItemId)!;
             const visible = visibleConversationMessages(value, participantId);
-            const needed = [work.authority.originMessageId, ...(work.supplements ?? []).filter(item => item.state === "pending").map(item => item.messageId)].filter((id): id is string => !!id);
+            const needed = [work.authority.originMessageId, ...(source.inputMessageIds ?? []), ...(turn.taskId ? [] : (work.supplements ?? []).filter(item => item.state === "pending").map(item => item.messageId))].filter((id): id is string => !!id);
             for (const id of needed) {
               const item = visible.find(item => item.id === id);
               if (!item) throw new Error("HISTORY_SCOPE_DENIED");
@@ -82,7 +86,7 @@ export class ConversationExecutor {
                 context.messages.push(item);
               }
             }
-            turn.supplementIds = (work.supplements ?? []).filter(item => item.state === "pending" && context.messages.some(message => message.id === item.messageId)).map(item => item.id);
+            turn.supplementIds = turn.taskId ? [] : (work.supplements ?? []).filter(item => item.state === "pending" && context.messages.some(message => message.id === item.messageId)).map(item => item.id);
           }
           context.inputMessageIds = context.messages.map(message => message.id);
           context.bytes = context.messages.reduce((sum, message) => sum + Buffer.byteLength(message.text) + 256, 0);
@@ -98,8 +102,11 @@ export class ConversationExecutor {
           const source = value.transport?.messages.find(message => message.id === messageId);
           if (!source || source.senderParticipantId || ["succeeded", "cancelled"].includes(source.status)) return;
           const code = error instanceof Error && "code" in error && typeof (error as { code?: unknown }).code === "string" ? (error as { code: string }).code : "preflight";
-          source.status = "failed";
-          (source.attempts ??= []).push({ id: randomUUID(), epoch: value.participants.find(participant => participant.id === participantId)?.sessionEpoch ?? 1, state: "failed", code, unspawned: true, startedAt: null, endedAt: new Date().toISOString() });
+          const attemptId = randomUUID();
+          (source.attempts ??= []).push({ id: attemptId, epoch: value.participants.find(participant => participant.id === participantId)?.sessionEpoch ?? 1, state: "failed", code, unspawned: true, startedAt: null, endedAt: new Date().toISOString() });
+          if (!source.deliveries?.some(delivery => delivery.participantId === participantId)) (source.deliveries ??= []).push({ participantId, turnId: attemptId, state: "failed", outputMessageId: null });
+          const pending = (source.effectiveParticipantIds ?? source.addressedParticipantIds).some(id => !source.deliveries!.some(delivery => delivery.participantId === id));
+          source.status = source.deliveries!.some(delivery => ["starting", "running"].includes(delivery.state)) ? "running" : pending ? "queued" : "failed";
         }, "turn.preflight_failed", { messageId, participantId });
         continue;
       }
@@ -117,7 +124,7 @@ export class ConversationExecutor {
       const turn = value.turns?.find(turn => turn.id === turnId);
       if (!turn || !["starting", "running"].includes(turn.state)) throw new Error("TURN_OWNERSHIP_CONFLICT");
       const message = value.transport!.messages.find(message => message.id === turn.messageId)!, delivery = message.deliveries!.find(delivery => delivery.turnId === turnId)!, attempt = message.attempts!.find(attempt => attempt.id === turnId)!;
-      const state = result.state === "succeeded" && !result.text.trim() ? "failed" : result.state;
+      let state = result.state === "succeeded" && !result.text.trim() ? "failed" : result.state;
       turn.state = state; delivery.state = state;
       Object.assign(attempt, { state, code: state === "failed" && result.state === "succeeded" ? "EMPTY_PROVIDER_OUTPUT" : result.code, unspawned: result.unspawned, startedAt: result.startedAt, endedAt: result.endedAt });
       let outputMessageId: string | null = null;
@@ -126,13 +133,19 @@ export class ConversationExecutor {
         outputMessageId = id;
         value.transport!.messages.push({ id, sequence: value.transport!.messages.length + 1, text: result.text.length > 65536 ? `${result.text.slice(0, 65480)}\n[输出已截断，请查看调用证据]` : result.text,
           addressedParticipantIds: [turn.participantId], senderParticipantId: turn.participantId, primaryRevision: message.primaryRevision, status: "succeeded", createdAt: new Date().toISOString(), inputMessageIds: turn.inputMessageIds });
+        try {
+          if (result.workOutput) applyConversationWorkActions(value, turn, result.workOutput.actions, id);
+          settleConversationTask(value, turn, state, id, result.workOutput);
+        } catch (error) {
+          state = "failed"; turn.state = state; delivery.state = state; attempt.state = state; attempt.code = error instanceof Error ? error.message.slice(0, 80) : "WORK_ACTION_INVALID";
+        }
       }
       const recipients = message.effectiveParticipantIds ?? message.addressedParticipantIds;
       if (message.deliveries!.some(item => item.state === "unknown")) { message.status = "unknown"; value.transport!.queue.frozen = true; value.transport!.queue.reason = "user"; }
       else if (recipients.every(id => message.deliveries!.some(item => item.participantId === id && !["starting", "running"].includes(item.state)))) {
         message.status = message.deliveries!.every(item => item.state === "succeeded") ? "succeeded" : message.deliveries!.some(item => item.state === "failed") ? "failed" : "cancelled";
       } else message.status = message.deliveries!.some(item => ["starting", "running"].includes(item.state)) ? "running" : "queued";
-      settleWorkTurn(value, turn, state, outputMessageId, result.startedAt, result.endedAt);
+      settleWorkTurn(value, turn, state, outputMessageId, result.startedAt, result.endedAt, result.workOutput);
       settleConversationControl(value);
     }, "turn.settled", { turnId, state: result.state });
     if (result.state === "unknown") this.unresolved.add(`${workspaceId}:${conversationId}`);
