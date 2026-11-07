@@ -6,6 +6,7 @@ use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
     sync::{atomic::{AtomicBool, Ordering}, Mutex},
+    process::Command,
 };
 use tauri::{
     webview::{cookie::SameSite, Cookie},
@@ -20,6 +21,18 @@ fn desktop_drop_file_chunk(state: State<'_, dropped_files::DroppedFiles>, id: St
 }
 #[tauri::command]
 fn desktop_drop_file_release(state: State<'_, dropped_files::DroppedFiles>, id: String) { state.release(&id); }
+#[tauri::command]
+fn desktop_open_workspace_file(path: String) -> Result<(), String> {
+    let candidate = std::fs::canonicalize(&path).map_err(|_| "FILE_NOT_FOUND")?;
+    let metadata = std::fs::symlink_metadata(&candidate).map_err(|_| "FILE_NOT_FOUND")?;
+    if !metadata.is_file() || metadata.is_symlink() || !candidate.is_absolute() { return Err("FILE_NOT_REGULAR".into()); }
+    #[cfg(target_os = "macos")]
+    { Command::new("open").arg(&candidate).status().map_err(|_| "EXTERNAL_OPEN_FAILED")?.success().then_some(()).ok_or_else(|| "EXTERNAL_OPEN_FAILED".into()) }
+    #[cfg(target_os = "linux")]
+    { Command::new("xdg-open").arg(&candidate).status().map_err(|_| "EXTERNAL_OPEN_FAILED")?.success().then_some(()).ok_or_else(|| "EXTERNAL_OPEN_FAILED".into()) }
+    #[cfg(target_os = "windows")]
+    { Command::new("cmd").args(["/C", "start", "", candidate.to_string_lossy().as_ref()]).status().map_err(|_| "EXTERNAL_OPEN_FAILED")?.success().then_some(()).ok_or_else(|| "EXTERNAL_OPEN_FAILED".into()) }
+}
 
 #[derive(Default)]
 struct DesktopRuntimeControl {
@@ -208,6 +221,7 @@ pub fn run() {
             desktop_quit_confirm,
             desktop_drop_file_chunk,
             desktop_drop_file_release,
+            desktop_open_workspace_file,
         ])
         .setup(|app| {
             start_app_server_sidecar(app)?;
