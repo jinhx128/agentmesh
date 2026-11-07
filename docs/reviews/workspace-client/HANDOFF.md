@@ -19,6 +19,8 @@ P5.3 提交 `92ed36c`。本轮 P5.Z 修复 Git 变更面板跟随实际 executio
 
 **唯一下一步 P5.Z 原生门禁缺口处置**：阶段Opus5审查和修复范围收口已完成，见[P5.Z-opus-review.md](P5.Z-opus-review.md)、[P5.Z-opus-followup.md](P5.Z-opus-followup.md)、[P5.Z-opus-close-review.md](P5.Z-opus-close-review.md)及[P5.Z-opus-resolution.md](P5.Z-opus-resolution.md)。最终定向23/23，P5.Z源码和过程验证已保存。真实跨窗文件拖拽、OS中文组合态与连续录像仍未验收；按用户选择保留门禁，不标通过。P4/P5仍not_ready，P6.1全量未运行。
 
+2026-11-08 续接复试仍无法关闭原生门禁：微信输入法虽已列入输入源，隔离App的真实按键只产生拉丁串和“Nihau”候选；Finder跨窗拖拽返回`noWindowsAvailable`；QuickTime调用约5秒后超时且没有录像。草稿已清空，门禁继续`not_ready`；P6.1不启动。细节见[P5.Z.md](P5.Z.md)。
+
 ## P5.3 接续记录
 
 2026-11-07：P5.3 已完成。定向9/9通过；真实 Sonnet5 Git 闭环4次调用完成隔离 worktree、受控文件写入/检查、preview/apply，源目录和用户 dirty 保留证据见`/tmp/am-p53-native-git.log`。请求回执、旧 revision 重试、嵌套未跟踪目录和旧 binding epoch 阻断已补齐。详见[P5.3.md](P5.3.md)。唯一下一步 P5.Z。
