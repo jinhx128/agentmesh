@@ -34,7 +34,7 @@ export function createConversationAttachmentApi(api: ReturnType<typeof createCon
                     const participantId = url.searchParams.get("participantId");
                     if (participantId && !attachmentAccess(conversation, attachment.id, participantId))
                         throw new Error("ATTACHMENT_SCOPE_DENIED");
-                    if (attachment.source.kind !== "upload")
+                    if (attachment.source.kind !== "upload" && attachment.source.kind !== "derived")
                         throw new Error("ATTACHMENT_CONTENT_UNAVAILABLE");
                     const bytes = await store.read(workspaceId, conversationId, attachment.id);
                     response.writeHead(200, { "content-type": "application/octet-stream", "content-length": bytes.length, "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(attachment.name)}`, "cache-control": "no-store", "x-content-type-options": "nosniff" });

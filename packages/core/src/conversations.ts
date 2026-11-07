@@ -57,7 +57,7 @@ export const ConversationTurnSchema = z.strictObject({
   state: z.enum(["starting", "running", "succeeded", "failed", "cancelled", "unknown"]),
 });
 export const ConversationWorkSchema = z.strictObject({ goal: RoomGoalSchema, authority: WorkItemSchema, tasks: z.array(RoomTaskSchema),
-  execution: z.strictObject({rootId:Id,scopeRevision:Revision}).optional(),
+  execution: z.strictObject({rootId:Id,scopeRevision:Revision,evidence:z.array(z.strictObject({operation:z.string().max(16),path:z.string().max(4096),hash:Hash,passed:z.boolean().optional()})).max(512).optional()}).optional(),
   pendingControl: z.strictObject({ kind: z.enum(["pause", "cancel", "fail"]), requestedAt: z.string().datetime() }).optional(),
   supplements: z.array(z.strictObject({ id: Id, messageId: Id, deliveryId: Id, state: z.enum(["pending", "consumed", "undelivered"]), authorityRevision: Revision, consumedTurnId: Id.nullable() })).optional(),
   resultMessageId: Id.nullable().optional(), resultRevision: Revision.optional(),

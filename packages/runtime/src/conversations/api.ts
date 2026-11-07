@@ -12,7 +12,7 @@ import { expandHistoryGrant, validateHistorySelection } from "./grants.js";
 import { commitConversationIntent } from "./intent-routing.js";
 import { applyWorkControl, queueWorkContinuation, acceptWorkResult } from "./work-controls.js";
 import { ConversationAttachmentStore } from "./attachment-store.js";
-import {handleWorkspaceFiles,validateWorkspaceReference}from"../workspaces/file-api.js";
+import {handleWorkspaceFiles,validateWorkspaceReference,workspaceFileService}from"../workspaces/file-api.js";
 import {configureFileScope}from"../workspaces/file-scope.js";
 
 function json(response: ServerResponse, status: number, value: unknown) {
@@ -266,6 +266,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           let messageId: string | undefined;
           let controlState: "stopping" | "paused" | "deleted" | undefined;
           if (command.kind === "send" || command.kind === "intent.submit" || command.kind === "work.create") {
+            if(command.attachmentIds?.length&&!value.executionRoot){const w=store.listClientWorkspaces().find(w=>w.id===workspaceId)!;value.executionRoot={id:`source:${workspaceId}`,workspaceId,path:w.path,dev:w.dev,ino:w.ino,kind:"source"};value.executionRootId=value.executionRoot.id;value.fileScope??={revision:0,grants:[]};}
             for (const attachmentId of command.attachmentIds ?? []) {
               try {validateWorkspaceReference(store,value,attachmentId);}catch{throw new ApiError(409,"FILE_REFERENCE_STALE");}
               const attachment = value.attachments?.find(item => item.id === attachmentId);
@@ -274,6 +275,10 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             }
           }
           if(command.kind==="files.configure"){
+            const workspace=store.listClientWorkspaces().find(w=>w.id===workspaceId)!;
+            const files=workspaceFileService(store,value);
+            for(const grant of command.grants)files.target(workspaceId,grant.path,grant.kind==='file');
+            if(!value.executionRoot){value.executionRoot={id:`source:${workspaceId}`,workspaceId,path:workspace.path,dev:workspace.dev,ino:workspace.ino,kind:'source'};value.executionRootId=value.executionRoot.id;}
             configureFileScope(value,command);
           } else if (command.kind === "primary.set" || command.kind === "member.remove" || command.kind === "work.handoff") {
             applyMemberControl(value, command, envelope.requestId);

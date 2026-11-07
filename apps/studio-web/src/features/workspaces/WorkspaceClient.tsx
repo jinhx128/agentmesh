@@ -195,9 +195,9 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, selected
   onRecords?: () => void; onManual?: () => void; onSettings?: () => void; busy?: boolean; error?: string; children?: React.ReactNode; panel?: React.ReactNode;
 }) {
   const [path, setPath] = useState("");
-  const [left,setLeft]=useState(()=>localStorage.getItem("agentmesh.nav.closed")!=="true"),[right,setRight]=useState(()=>localStorage.getItem("agentmesh.files.closed")!=="true"),[width,setWidth]=useState(()=>Math.max(260,Math.min(700,Number(localStorage.getItem("agentmesh.files.width"))||340)));
+  const [left,setLeft]=useState(()=>(typeof localStorage==="undefined"?null:localStorage.getItem("agentmesh.nav.closed"))!=="true"),[right,setRight]=useState(()=>(typeof localStorage==="undefined"?null:localStorage.getItem("agentmesh.files.closed"))!=="true"),[width,setWidth]=useState(()=>Math.max(260,Math.min(700,Number(typeof localStorage==="undefined"?null:localStorage.getItem("agentmesh.files.width"))||340)));
   const fileTrigger=useRef<HTMLButtonElement>(null);
-  useEffect(()=>{localStorage.setItem("agentmesh.nav.closed",String(!left));localStorage.setItem("agentmesh.files.closed",String(!right));localStorage.setItem("agentmesh.files.width",String(width));},[left,right,width]);
+  useEffect(()=>{try{localStorage.setItem("agentmesh.nav.closed",String(!left));localStorage.setItem("agentmesh.files.closed",String(!right));localStorage.setItem("agentmesh.files.width",String(width));}catch{}},[left,right,width]);
   return <><div className="workspace-panel-controls"><Button size="compact-xs" variant="default" aria-expanded={left} onClick={()=>setLeft(v=>!v)}>工作空间栏</Button><Button ref={fileTrigger} size="compact-xs" variant="default" aria-expanded={!!panel&&right} onClick={()=>setRight(v=>!v)}>文件面板</Button></div><main className="workspace-client" style={{gridTemplateColumns:`${left?"280px":"0px"} minmax(0,1fr) ${panel&&right?width+"px":"0px"}`}} data-studio-section="workspace-client"><aside className="workspace-navigation" hidden={!left}>
     <Stack><Title order={1} size="h3">AgentMesh</Title><Text size="sm" fw={600}>工作空间</Text>
       <Select aria-label="当前工作空间" placeholder="选择已打开的目录" value={workspaceId || null} data={workspaces.map(w => ({ value: w.id, label: w.label }))} onChange={value => { if (value) onWorkspace?.(value); }} />

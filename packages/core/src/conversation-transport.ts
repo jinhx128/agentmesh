@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ConversationIntentProposalSchema } from "./conversation-intents.js";
+import { ConversationFileActionSchema } from "./conversation-work-actions.js";
 import { FileGrantInput, FileSourceSchema } from "./conversation-files.js";
 
 const Id = z.string().min(1).max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/);
@@ -14,6 +15,7 @@ export const ConversationMessageSchema = z.strictObject({
   workItemId: Id.nullable().optional(),
   taskId: Id.nullable().optional(), internal: z.boolean().optional(), reviewTask: z.boolean().optional(),
   fileSources: z.array(FileSourceSchema).max(128).optional(),
+  fileActions: z.array(ConversationFileActionSchema).max(16).optional(),
   intentKind: z.enum(["chat", "work.create", "work.update", "control", "clarify"]).optional(),
   intentStatus: z.enum(["pending", "classifying", "classified", "needs_user_choice", "failed"]).optional(), intentProposal: ConversationIntentProposalSchema.optional(),
   intentClaim: z.strictObject({ id: Id, revision: Revision, startedAt: z.string().datetime() }).optional(),

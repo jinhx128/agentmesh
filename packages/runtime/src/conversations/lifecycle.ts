@@ -38,6 +38,7 @@ export function replaceParticipantEpoch(value: Conversation, participantId: stri
   const previousEpoch = participant.sessionEpoch++;
   value.historyGrants.push(...value.historyGrants.filter(grant => grant.recipientParticipantId === participantId && grant.epoch === previousEpoch)
     .map(grant => ({ ...grant, id: randomUUID(), epoch: participant.sessionEpoch })));
+  for(const grant of value.fileScope?.grants??[])if(grant.participantId===participantId&&grant.epoch===previousEpoch)grant.epoch=participant.sessionEpoch;
   for (const attachment of value.attachments ?? []) for (const permission of attachment.permissions) if (permission.participantId === participantId && permission.epoch === previousEpoch) permission.epoch = participant.sessionEpoch;
   if (participant.pendingConfig) { participant.pendingConfig.expectedEpoch = participant.sessionEpoch; participant.pendingConfig.replaceSession = false; }
 }
@@ -55,7 +56,7 @@ export function freezeConversationTurn(value: Conversation, messageId: string, p
   const work = value.work?.find(work => work.goal.id === goalId);
   const task = work?.tasks.find(task => task.id === message.taskId);
   if (task && !message.reviewTask) task.state = "running";
-  const turn = { id: randomUUID(), messageId, participantId, workItemId: goalId, channel: "control" as const,
+  const turn: NonNullable<Conversation["turns"]>[number] = { id: randomUUID(), messageId, participantId, workItemId: goalId, channel: work?.execution ? "execution" as const : "control" as const,
     epoch: participant.sessionEpoch, configRevision: participant.configRevision ?? 0,
     profileHash: participant.configHash, profile: { ...participant.profile }, state: "starting" as const,
     supplementIds: message.taskId ? [] : (work?.supplements ?? []).filter(item => item.state === "pending").map(item => item.id), ...(work ? { authorityRevision: work.authority.authorityRevision } : {}),

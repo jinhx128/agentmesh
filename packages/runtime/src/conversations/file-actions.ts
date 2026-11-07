@@ -1,0 +1,55 @@
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import type { Conversation, ConversationFileAction } from '@agentmesh/core';
+import type { createConversationApi } from './api.js';
+import { ConversationFileTools } from '../workspaces/file-tools.js';
+import { workspaceFileService } from '../workspaces/file-api.js';
+import { fileAccess } from '../workspaces/file-scope.js';
+import { roomDirectory, writeRoomFile } from '../rooms/transactions.js';
+import { ConversationAttachmentStore } from './attachment-store.js';
+import { attachmentAccess } from './attachments.js';
+import { fileDigest } from '../workspaces/files.js';
+export async function executeConversationFileActions(api: ReturnType<typeof createConversationApi>, value: Conversation, turnId: string, actions: ConversationFileAction[]) {
+    const turn = value.turns!.find(t => t.id === turnId)!, rootId = value.executionRootId!;
+    if (turn.channel !== 'execution' || !value.executionRoot)
+        throw Error('FILE_EXECUTION_NOT_AUTHORIZED');
+    const facts: Array<{
+        rootId: string;
+        path: string;
+        access: 'read' | 'edit';
+        hash: string;
+    }> = [], results: unknown[] = [];
+    const directory = roomDirectory(await api.store.activityRoot(value.workspaceId), ['file-actions'], true);
+    const tools = new ConversationFileTools(workspaceFileService(api.store, value), value.workspaceId, p => fileAccess(value, turn.participantId, rootId, p), async (fact) => { facts.push({ rootId, path: fact.path, access: fact.access, hash: fact.hash }); writeRoomFile(path.join(directory, `${turn.id}-${randomUUID()}.json`), JSON.stringify({ turnId: turn.id, ...fact, at: new Date().toISOString() })); await api.update(value.workspaceId, value.id, current => { const work = current.work!.find(w => w.goal.id === turn.workItemId)!; if (!work.execution)
+        throw Error('FILE_EXECUTION_NOT_AUTHORIZED'); const evidence = work.execution.evidence ??= []; if (evidence.length >= 512)
+        throw Error('FILE_EVIDENCE_LIMIT'); const { operation, path, hash, passed } = fact; evidence.push({ operation, path, hash, ...(passed !== undefined ? { passed } : {}) }); }, 'file.operation', { turnId: turn.id, operation: fact.operation, path: fact.path, hash: fact.hash }); });
+    for (let i = 0; i < actions.length; i++) {
+        const action = actions[i], latest = api.store.read(value.workspaceId, value.id);
+        if (latest.executionRootId !== rootId || latest.fileScope?.revision !== value.fileScope?.revision || latest.participants.find(m => m.id === turn.participantId)?.sessionEpoch !== turn.epoch || latest.pendingControl || latest.work?.find(w => w.goal.id === turn.workItemId)?.pendingControl)
+            throw Error('FILE_SCOPE_CHANGED');
+        if (action.operation === 'attachment.write') {
+            const parent = latest.attachments?.find(a => a.id === action.attachmentId);
+            if (!parent || parent.source.kind === 'workspace' || parent.contentHash !== action.expectedHash || attachmentAccess(latest, parent.id, turn.participantId) !== 'edit')
+                throw Error('ATTACHMENT_SCOPE_DENIED');
+            const store = new ConversationAttachmentStore(api.store.root), bytes = Buffer.from(action.content), upload = await store.begin(value.workspaceId, value.id, { requestId: `derived-${turn.id}-${i}`, name: parent.name, mimeType: 'text/plain', size: bytes.length, contentHash: fileDigest(bytes) });
+            for (let offset = upload.offset; offset < bytes.length; offset += 128 * 1024)
+                await store.chunk(value.workspaceId, value.id, upload.id, offset, bytes.subarray(offset, offset + 128 * 1024));
+            const completed = await store.complete(value.workspaceId, value.id, upload.id);
+            await api.update(value.workspaceId, value.id, current => { if (attachmentAccess(current, parent.id, turn.participantId) !== 'edit')
+                throw Error('ATTACHMENT_SCOPE_DENIED'); if (!current.attachments?.some(a => a.id === upload.id))
+                (current.attachments ??= []).push({ ...completed, conversationId: value.id, uploaderParticipantId: 'user', source: { kind: 'derived', parentAttachmentIds: [parent.id], operation: 'edit' }, permissions: parent.permissions.map(p => ({ ...p, revision: 0 })), permissionRevision: 0, createdAt: new Date().toISOString() }); }, 'attachment.derived', { attachmentId: upload.id, parentId: parent.id });
+            results.push({ attachmentId: upload.id, hash: completed.contentHash, state: 'ready', sourceUnchanged: true });
+            continue;
+        }
+        const intentFile = path.join(directory, `${turn.id}-${i}-intent.json`);
+        writeRoomFile(intentFile, JSON.stringify({ turnId: turn.id, operation: action.operation, path: action.path, state: 'prepared' }));
+        try {
+            results.push(await tools.call(action));
+        }
+        catch (error) {
+            results.push({ error: error instanceof Error ? error.message : 'FILE_ACTION_FAILED' });
+            break;
+        }
+    }
+    return { results, sources: facts };
+}
