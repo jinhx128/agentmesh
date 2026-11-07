@@ -113,6 +113,7 @@ export class ConversationClient {
   artifact(kind: "calls" | "runs", workspaceId: string, recordId: string, relative: string): Promise<{ text: string; truncated: boolean; size: number }> {
     return this.request(`/api/v1/${kind}/${safeId(recordId)}/artifacts?workspaceId=${safeId(workspaceId)}&path=${encodeURIComponent(relative)}`);
   }
+  gitRepositories(workspaceId:string):Promise<{repositories:any[]}>{return this.request(`/api/v1/workspaces/${safeId(workspaceId)}/git`);}
   workspaces(): Promise<{ workspaces: Workspace[] }> { return this.request("/api/v1/workspaces"); }
   beginUpload(workspaceId: string, conversationId: string, input: { requestId: string; name: string; mimeType: string; size: number; contentHash?: string }): Promise<{ id: string; offset: number; state: string }> { return this.request(this.route(workspaceId, conversationId, "/attachments/uploads"), input); }
   uploadStatus(workspaceId: string, conversationId: string, uploadId: string): Promise<{ id: string; offset: number; size: number; state: string }> { return this.request(this.route(workspaceId, conversationId, `/attachments/uploads/${safeId(uploadId)}`)); }
