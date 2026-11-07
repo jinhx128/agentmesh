@@ -15,7 +15,7 @@ import { ConversationAttachmentStore } from "./attachment-store.js";
 import {handleWorkspaceFiles,validateWorkspaceReference,workspaceFileService}from"../workspaces/file-api.js";
 import {configureFileScope}from"../workspaces/file-scope.js";
 import {handleExecutionApi}from"../workspaces/execution-api.js";
-import {WorkspaceGitService}from"../workspaces/git.js";
+import {handleWorkspaceGit}from"../workspaces/git-api.js";
 
 function json(response: ServerResponse, status: number, value: unknown) {
   response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify(value));
@@ -42,7 +42,6 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
   validateHistoryIsolation?: (profile: ConversationProfile) => Promise<boolean> } = {}) {
   const store = new ConversationStorage(options);
   const uploads = new ConversationAttachmentStore(store.root);
-  const git = new WorkspaceGitService(id => store.listClientWorkspaces().find(w => w.id === id));
   const maxBytes = options.maxConversationBytes ?? 32 * 1024 * 1024;
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1024 || maxBytes > 32 * 1024 * 1024) throw new Error("Invalid conversation size limit.");
   const recoveryBytes = 1024 * 1024;
@@ -119,8 +118,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
       await tail;
     },
     async handle(request: IncomingMessage, response: ServerResponse, context: RuntimeServiceContext): Promise<boolean> {
-      const gitRoute=/^\/api\/v1\/workspaces\/([a-zA-Z0-9_.:-]+)\/git(?:\/(diff))?$/.exec(new URL(request.url??"/","http://localhost").pathname);
-      if(gitRoute&&request.method==='GET'){const url=new URL(request.url!,"http://localhost"),controller=new AbortController();response.once('close',()=>controller.abort());try{const result=gitRoute[2]?await git.fileDiff(gitRoute[1],url.searchParams.get('repositoryId')??'',url.searchParams.get('path')??'',(url.searchParams.get('stage')??'unstaged') as 'staged'|'unstaged'|'untracked',controller.signal):{repositories:await git.discover(gitRoute[1],controller.signal)};json(response,200,result);}catch(e){if(!response.destroyed)json(response,409,{code:e instanceof Error?e.message:'GIT_UNAVAILABLE'});}return true;}
+      if(await handleWorkspaceGit(request,response,store))return true;
       if(await handleExecutionApi(request,response,store,update))return true;
       if(await handleWorkspaceFiles(request,response,store,update))return true;
       const url = new URL(request.url ?? "/", "http://127.0.0.1");

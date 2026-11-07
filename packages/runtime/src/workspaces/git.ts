@@ -25,6 +25,7 @@ export type GitRepository = {
 };
 export async function gitCommand(root: string, args: string[], options: {
     input?: string|Buffer;
+    onSpawn?: (pid:number)=>Promise<void>;
     indexFile?: string;
     signal?: AbortSignal;
     limit?: number;
@@ -40,12 +41,14 @@ export async function gitCommand(root: string, args: string[], options: {
         if (name.startsWith('GIT_') && !['GIT_OPTIONAL_LOCKS', 'GIT_TERMINAL_PROMPT', ...(options.indexFile?['GIT_INDEX_FILE']:[])].includes(name))
             delete (env as any)[name];
     return new Promise((resolve, reject) => {
-        const child = spawn('git', ['--no-pager', '-c', 'core.fsmonitor=false', '-c', 'diff.external=', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: root, env, stdio: ['pipe', 'pipe', 'pipe'] });
+        const child = spawn('git', ['--no-pager', '-c', 'core.fsmonitor=false', '-c', 'diff.external=', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: root, env, stdio: ['pipe', 'pipe', 'pipe'],detached:!!options.onSpawn });
+        const kill=()=>{try{if(options.onSpawn&&child.pid)process.kill(-child.pid,'SIGKILL');else child.kill('SIGKILL');}catch{}};
+        let bindingError:unknown;const binding=child.pid&&options.onSpawn?options.onSpawn(child.pid).catch(error=>{bindingError=error;kill();}):Promise.resolve();
         child.stdin.on('error',()=>{});child.stdin.end(options.input);
         const chunks: Buffer[] = [];
         let size = 0, truncated = false, timeout = false, err = '';
         const limit = options.limit ?? LIMIT;
-        const timer = setTimeout(() => { timeout = true; child.kill('SIGKILL'); }, 5000), abort = () => child.kill('SIGKILL');
+        const timer = setTimeout(() => { timeout = true; kill(); }, 5000), abort = () => kill();
         options.signal?.addEventListener('abort', abort, { once: true });
         if (options.signal?.aborted)
             abort();
@@ -55,7 +58,7 @@ export async function gitCommand(root: string, args: string[], options: {
         child.stderr.on('data', b => { if (err.length < 4096)
             err += b.toString(); });
         child.once('error', e => { clearTimeout(timer); options.signal?.removeEventListener('abort', abort); reject(Error((e as NodeJS.ErrnoException).code === 'ENOENT' ? 'GIT_UNAVAILABLE' : 'GIT_FAILED')); });
-        child.once('close', code => { clearTimeout(timer); options.signal?.removeEventListener('abort', abort); if (options.signal?.aborted)
+        child.once('close', async code => {clearTimeout(timer); options.signal?.removeEventListener('abort', abort); await binding; if(bindingError)return reject(Error('GIT_PROCESS_BINDING_UNKNOWN')); if (options.signal?.aborted)
             return reject(Error('GIT_CANCELLED')); if (timeout)
             return reject(Error('GIT_TIMEOUT')); if (code !== 0 && !options.allowCodes?.includes(code ?? -1))
             return reject(Error('GIT_REPOSITORY_UNAVAILABLE')); resolve({ text: Buffer.concat(chunks).toString('utf8'), code: code ?? -1, truncated }); });

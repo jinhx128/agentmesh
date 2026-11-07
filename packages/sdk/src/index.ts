@@ -1792,4 +1792,4 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export * from "./rooms.js";
-export type { ConversationView, ConversationCommand, Receipt, MessageEvidence } from "./client.js";
+export type { ConversationView, ConversationCommand, Receipt, MessageEvidence, ConversationExecutionRoot, ExecutionConfigure, ExecutionPreview, ExecutionApplied, ExecutionRootCommand, ExecutionRootResults, ExecutionRootStatus } from "./client.js";

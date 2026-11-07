@@ -55,6 +55,13 @@ export interface ConversationView {
     messageCount?: number; eventCount?: number;
   };
 }
+export interface ConversationExecutionRoot {id:string;path:string;kind:"source"|"worktree";workspaceId:string;dev:number;ino:number}
+export interface ExecutionConfigure {operation:"configure";mode:"source"|"worktree";requestId:string;expectedRevision:number;repositoryId:string;expectedBase:string;includeDirtyPaths?:string[]}
+export interface ExecutionPreview {rootId:string;token:string;patch:string;resultTree:string;targetTree:string;targetHead:string}
+export interface ExecutionApplied {rootId:string;token:string;requestId:string;applied:true;sourceIndexUnchanged:true}
+export type ExecutionRootCommand=ExecutionConfigure|{operation:"preview"}|{operation:"apply";requestId:string;expectedRevision:number;token:string};
+export interface ExecutionRootResults {configure:{root:ConversationExecutionRoot;permissionsReset:true;executionEpoch:number};preview:ExecutionPreview;apply:ExecutionApplied}
+export interface ExecutionRootStatus {root:ConversationExecutionRoot|null;pending:{requestId:string;reason:"configure"|"apply";requestHash:string;wasFrozen:boolean}|null;executionEpoch:number;scopeRevision:number}
 export class AgentMeshClientError extends Error {
   constructor(readonly code: string, readonly status?: number) { super(status ? `${code} (${status})` : code); this.name = "AgentMeshClientError"; }
 }
@@ -113,7 +120,9 @@ export class ConversationClient {
   artifact(kind: "calls" | "runs", workspaceId: string, recordId: string, relative: string): Promise<{ text: string; truncated: boolean; size: number }> {
     return this.request(`/api/v1/${kind}/${safeId(recordId)}/artifacts?workspaceId=${safeId(workspaceId)}&path=${encodeURIComponent(relative)}`);
   }
-  execution(workspaceId:string,conversationId:string,body?:unknown):Promise<any>{return this.request(this.route(workspaceId,conversationId,"/execution"),body);}
+  execution(workspaceId:string,conversationId:string):Promise<ExecutionRootStatus>;
+  execution<T extends ExecutionRootCommand>(workspaceId:string,conversationId:string,body:T):Promise<ExecutionRootResults[T["operation"]]>;
+  execution(workspaceId:string,conversationId:string,body?:ExecutionRootCommand):Promise<ExecutionRootStatus|ExecutionRootResults[keyof ExecutionRootResults]>{return this.request(this.route(workspaceId,conversationId,"/execution"),body);}
   gitRepositories(workspaceId:string):Promise<{repositories:any[]}>{return this.request(`/api/v1/workspaces/${safeId(workspaceId)}/git`);}
   workspaces(): Promise<{ workspaces: Workspace[] }> { return this.request("/api/v1/workspaces"); }
   beginUpload(workspaceId: string, conversationId: string, input: { requestId: string; name: string; mimeType: string; size: number; contentHash?: string }): Promise<{ id: string; offset: number; state: string }> { return this.request(this.route(workspaceId, conversationId, "/attachments/uploads"), input); }

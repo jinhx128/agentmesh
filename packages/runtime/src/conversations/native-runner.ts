@@ -14,6 +14,7 @@ import { conversationPrompt } from "./prompt.js";
 import {assertFileCompletion}from'./file-completion.js';
 import {executeConversationFileActions}from'./file-actions.js';
 import {workspaceFileService}from'../workspaces/file-api.js';
+import {GitWorktreeService}from'../workspaces/git-worktree.js';
 
 export function executionBindingEpochGuard(conversation:{providerSessionBindings?:Array<{participantId:string;channel:"control"|"execution";epoch:number;executionEpoch?:number}>},turn:{participantId:string;channel:"control"|"execution";epoch:number;executionEpoch?:number}):string|null{
   if(turn.channel!=="execution")return null;
@@ -39,7 +40,8 @@ export class NativeConversationRunner implements ConversationTurnRunner {
         const stat = lstatSync(workspace.path);
         if (realpathSync(workspace.path) !== workspace.path || !stat.isDirectory() || stat.dev !== workspace.dev || stat.ino !== workspace.ino) throw new Error("WORKSPACE_IDENTITY_CHANGED");
       };
-      assertWorkspace();
+      const assertExecutionRoot=()=>{assertWorkspace();if(turn.channel==='execution'){workspaceFileService(this.api.store,conversation).root(conversation.workspaceId);if(conversation.executionRoot?.kind==='worktree')new GitWorktreeService(id=>this.api.store.listClientWorkspaces().find(w=>w.id===id),this.api.store.root).read(conversation.executionRoot.id);}};
+      assertExecutionRoot();
       const bindingGuard=executionBindingEpochGuard(conversation,turn);if(bindingGuard)return failure(bindingGuard);
       const activity = await this.api.store.activityRoot(conversation.workspaceId), root = roomDirectory(activity, ["conversation-sessions"], true);
       sessions = new RoomMemberSessionStore(workspace.path, { directory: root });
@@ -47,7 +49,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const executionCwd=turn.channel==='execution'?workspaceFileService(this.api.store,conversation).root(conversation.workspaceId).path:undefined;
       const binding = await sessions.open(conversation.id, `${turn.participantId}.${turn.channel}.${turn.epoch}${turn.channel==="execution"?"."+turn.executionEpoch:""}`, turn.profile.toolId, !!prior,executionCwd);
       const identity = lstatSync(binding.cwd);
-      if (prior && (prior.cwdPath !== binding.cwd || prior.cwdDev !== identity.dev || prior.cwdIno !== identity.ino || prior.profileHash !== turn.profileHash)) return failure("NATIVE_BINDING_IDENTITY_CHANGED");
+      if (prior && (prior.cwdPath !== binding.cwd || prior.cwdDev !== identity.dev || prior.cwdIno !== identity.ino || prior.profileHash !== turn.profileHash || turn.channel==='execution'&&prior.executionRootId!==conversation.executionRootId)) return failure("NATIVE_BINDING_IDENTITY_CHANGED");
       claim = await sessions.claim(binding, turn.id, provider.identityHash);
       await this.api.update(conversation.workspaceId, conversation.id, value => {
         const current = value.turns?.find(current => current.id === turn.id);
@@ -61,7 +63,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const permits = new InvocationResourcePermits({ directory: roomDirectory(this.api.store.root, ["activity", "control-permits"], true) });
       handle = await startResourceInvocation({ command: provider.execution.resolvedCommand, args: prepared.command.slice(1), stdin: prepared.stdin, cwd: binding.cwd,
         env: provider.execution.env, timeoutMs: 150000, signal, permits, waitTimeoutMs: 20000,
-        beforeSpawn: () => { sessions!.assertOwned(claim!); assertWorkspace(); } });
+        beforeSpawn: () => { sessions!.assertOwned(claim!); assertExecutionRoot(); } });
       const output = await handle.result;
       const { stdout, stderr, ...facts } = output;
       const evidenceRoot = roomDirectory(activity, ["conversation-invocations"], true);
