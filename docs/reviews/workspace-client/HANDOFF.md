@@ -13,6 +13,8 @@
 
 ## 继续前先知道
 
+P4.Z进行中：NL/结构化工作停止与恢复、终态总结、取消原目标确认和上传初始化崩溃缺口已修；隔离证据v2真实探针八项通过，旧v1不再授权。接续详情及未完成验收见[P4.Z.md](P4.Z.md)。全量仍只在P6.1；构建完成后才能启动依赖dist-node的实际演练。
+
 Desktop 与 studio CLI 均为认证 UI proxy，只连接共享 runtime，不再启动旧 Room 调度器。新版 workspace/conversation/call/run API 已接入，P3.1已用WorkspaceClient替换旧首页。未知路由/真实资源不存在保留404；不要恢复旧执行路径。
 
 P2.3 的持久队列/回执在同一Conversation事务内提交，服务重启冻结，显式resume校验revision，新发送/CLI启动不解冻；当前尚无实际成员派发。Call/Run记录与请求日志放外置authority，current通过packet read/SDK artifact读取受控正文。安全停止的CLI等待端已返回结构化cancelled/SERVICE_STOPPED/退出130；unknown不伪报成功。SDK已做本地tarball独立构建安装，未公开发布。workspaces旧配置注册命令与新UUID管理的统一在P3.1，真实成员投递、同binding续聊和授权边界在P3/P4联合验收。

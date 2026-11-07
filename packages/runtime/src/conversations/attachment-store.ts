@@ -44,14 +44,26 @@ export class ConversationAttachmentStore {
                     throw new Error("UPLOAD_REQUEST_CONFLICT");
                 return { id, offset: old.offset, state: old.state };
             }
-            const folders = readdirSync(parent).filter(name => name.startsWith("att-"));
+            const folders = readdirSync(parent).filter(name => name.startsWith("att-") && name !== id);
             if (folders.length >= 128)
                 throw new Error("ATTACHMENT_QUOTA_EXCEEDED");
             const entries = folders.filter(name => existsSync(path.join(parent, name, "upload.json"))).map(name => this.metadata(path.join(parent, name)));
             if (entries.length >= 128 || entries.filter(meta => meta.state !== "cancelled").reduce((sum, meta) => sum + meta.input.size, 0) + parsed.size > 512 * 1024 * 1024)
                 throw new Error("ATTACHMENT_QUOTA_EXCEEDED");
             this.directory(workspaceId, conversationId, id, true);
-            const fd = openSync(path.join(dir, "bytes.part"), constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
+            const part = path.join(dir, "bytes.part");
+            let fd: number;
+            try { fd = openSync(part, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600); }
+            catch (error) {
+                if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+                // Only an empty private file can precede metadata creation. Unknown bytes are evidence.
+                this.assertFile(part);
+                fd = openSync(part, constants.O_WRONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+                const stat = fstatSync(fd);
+                if (!stat.isFile() || stat.nlink !== 1 || stat.size !== 0 || readdirSync(dir).some(name => name !== "bytes.part")) {
+                    closeSync(fd); throw new Error("UPLOAD_INITIALIZATION_UNKNOWN");
+                }
+            }
             fsyncSync(fd);
             closeSync(fd);
             const meta: Meta = { schemaVersion: 1, id, workspaceId, conversationId, input: parsed, digest, offset: 0, state: "open", contentHash: null, chunks: [] };

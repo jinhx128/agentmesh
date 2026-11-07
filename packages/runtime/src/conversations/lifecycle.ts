@@ -157,6 +157,8 @@ export function settleConversationControl(value: Conversation): boolean {
   if (deleted) cancelQueuedMessages(value);
   for (const work of value.work ?? []) if (!terminal(work.goal.state)) {
     work.goal.state = deleted ? "cancelled" : "paused";
+    work.goal.revision++;
+    if (deleted) delete work.conversationSuspendedState;
     if (deleted) for (const task of work.tasks) if (!["done", "failed", "cancelled"].includes(task.state)) task.state = "cancelled";
   }
   delete value.pendingControl; return true;
@@ -165,6 +167,10 @@ export function requestConversationControl(value: Conversation, kind: "pause" | 
   if (hasUnknownExecution(value)) conflict("WAITING_RECONCILE");
   if (value.pendingControl?.kind === "delete" && kind === "pause") conflict("CONVERSATION_DELETING");
   if (!hasActiveExecution(value)) assertConversationQuiescent(value);
+  for (const work of value.work ?? []) {
+    const state = work.goal.state;
+    if (state === "active" || state === "queued" || state === "waiting_user" || state === "ready_for_user") work.conversationSuspendedState ??= state;
+  }
   value.transport!.queue.frozen = true; value.transport!.queue.reason = "user";
   value.pendingControl = { kind, requestId, requestedAt: new Date().toISOString(), state: "stopping" };
   if (kind === "delete") cancelQueuedMessages(value);

@@ -10,7 +10,7 @@ import { visibleConversationMessages } from "./context.js";
 import { attachmentAccess } from "./attachments.js";
 import { expandHistoryGrant, validateHistorySelection } from "./grants.js";
 import { commitConversationIntent } from "./intent-routing.js";
-import { applyWorkControl } from "./work-controls.js";
+import { applyWorkControl, queueWorkContinuation } from "./work-controls.js";
 import { ConversationAttachmentStore } from "./attachment-store.js";
 
 function json(response: ServerResponse, status: number, value: unknown) {
@@ -301,7 +301,12 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             const target = transport.messages.find(message => message.id === command.messageId);
             if (!target || !["needs_user_choice", "failed"].includes(target.intentStatus ?? "")) throw new ApiError(409, "INTENT_NOT_WAITING_FOR_CHOICE");
             if (target.classificationAttempts?.some(attempt => attempt.state === "unknown")) throw new ApiError(409, "WAITING_RECONCILE");
-            if (command.decision === "retry_classification") {
+            if (command.decision === "confirm_control") {
+              const proposal = target.intentProposal;
+              if (proposal?.kind !== "control" || proposal.action !== "work.cancel" || !proposal.targetWorkItemId || command.expectedWorkRevision === undefined || command.expectedAuthorityRevision === undefined) throw new ApiError(409, "CONTROL_CONFIRMATION_INVALID");
+              applyWorkControl(value, { kind: "work.control", action: "cancel", workItemId: proposal.targetWorkItemId, expectedWorkRevision: command.expectedWorkRevision, expectedAuthorityRevision: command.expectedAuthorityRevision });
+              target.intentStatus = "classified"; target.status = "succeeded"; target.workItemId = proposal.targetWorkItemId;
+            } else if (command.decision === "retry_classification") {
               if (target.classificationAttempts?.some(attempt => attempt.state === "unknown")) throw new ApiError(409, "WAITING_RECONCILE");
               if ((target.classificationAttempts?.length ?? 0) >= 3) throw new ApiError(409, "INTENT_RETRY_LIMIT");
               target.intentStatus = "pending"; target.intentKind = undefined; target.intentProposal = undefined; target.status = "queued";
@@ -398,6 +403,12 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
               if (command.kind === "restore" && value.state !== "deleted") throw new ApiError(409, "NOT_DELETED");
               value.state = command.kind === "resume" ? "active" : "paused";
               transport.queue = { frozen: command.kind !== "resume", reason: command.kind === "resume" ? "none" : "user", ownerInstanceId: context.instanceId };
+              if (command.kind === "resume") for (const work of value.work ?? []) {
+                if (work.goal.state !== "paused" || !work.conversationSuspendedState) continue;
+                work.goal.state = work.conversationSuspendedState; work.goal.revision++;
+                delete work.conversationSuspendedState;
+                if (work.goal.state === "active") queueWorkContinuation(value, work);
+              }
             }
           }
           const event = append(transport, command.kind === "send" ? "message.accepted" : `conversation.${command.kind}`, envelope.requestId,

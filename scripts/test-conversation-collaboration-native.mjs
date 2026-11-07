@@ -1,0 +1,50 @@
+// Explicit real-provider phase gate; excluded from routine incremental tests.
+import assert from 'node:assert/strict';
+import {mkdtempSync,mkdirSync,realpathSync,writeFileSync,readdirSync,readFileSync} from 'node:fs';
+import os from 'node:os';import path from 'node:path';import {randomUUID} from 'node:crypto';
+import {createConversationApi} from '../dist-node/packages/runtime/src/conversations/api.js';
+import {ConversationExecutor} from '../dist-node/packages/runtime/src/conversations/executor.js';
+import {NativeConversationRunner} from '../dist-node/packages/runtime/src/conversations/native-runner.js';
+import {ConversationIntentClassifier} from '../dist-node/packages/runtime/src/conversations/intent-classifier.js';
+import {prepareConversationProvider} from '../dist-node/packages/runtime/src/conversations/provider.js';
+import {acceptsIsolationEvidence} from '../dist-node/packages/runtime/src/conversations/isolation-probe.js';
+import {runRuntimeService} from '../dist-node/packages/runtime/src/service/server.js';
+import {ConversationClient} from '../dist-node/packages/sdk/src/client.js';
+const proof=process.argv[2];if(!proof)throw Error('Pass genuine v2 isolation evidence explicitly.');
+const profile={toolId:'claude-code-cli',model:'claude-sonnet-5',reasoningEffort:'none'};
+const verified=async p=>acceptsIsolationEvidence(proof,(await prepareConversationProvider(p)).identityHash);
+assert.equal(await verified(profile),true);
+const root=realpathSync(mkdtempSync(path.join(os.tmpdir(),'am-p4z-native-'))),workspace=path.join(root,'workspace');mkdirSync(workspace);
+const api=createConversationApi({root:path.join(root,'client-v1'),validateProfile:async p=>p,validateHistoryIsolation:verified});
+const executor=new ConversationExecutor(api,new NativeConversationRunner(api,verified),new ConversationIntentClassifier(64,20000,{...profile,model:'claude-sonnet-4-6'}));
+const service=await runRuntimeService({directory:path.join(root,'runtime'),handler:api.handle,onStart:api.start,onStop:api.stop});
+const client=new ConversationClient(service.endpoint),observations={root,profile,passed:{},stages:[]};
+let ws,c;const save=()=>writeFileSync(path.join(root,'evidence.json'),JSON.stringify(observations,null,2),{mode:0o600});
+console.log(JSON.stringify({root}));save();
+const value=()=>api.store.read(ws.id,c);
+const wait=async(check,stage)=>{const started=Date.now();for(;;){const current=value();if(check(current)){observations.stages.push({stage,elapsedMs:Date.now()-started});save();console.log(JSON.stringify({stage,elapsedMs:Date.now()-started}));return current;}const failed=current.transport.messages.find(m=>m.intentStatus==='failed'||m.status==='failed'||m.status==='unknown');if(failed)throw Error(`${stage}: ${failed.classificationAttempts?.at(-1)?.code??failed.attempts?.at(-1)?.code??failed.status}`);if(Date.now()-started>180000)throw Error(`${stage}: GATE_TIMEOUT`);await new Promise(r=>setTimeout(r,200));}};
+try{
+ ws=await client.openWorkspace(workspace);c=(await client.create({workspaceId:ws.id,title:'P4 real text collaboration',mode:'team',primaryParticipantIndex:0,participants:['A','B','C'].map(name=>({profileId:'direct',name,responsibility:name==='A'?'coordinate and summarize text work':name==='B'?'write text steps and delegate a requested substep to C':'write requested text results',profile}))})).conversationId;
+ await executor.start();
+ const chat=await client.submitIntent(ws.id,c,'What is two plus two? Answer only 4.','real-chat');
+ let current=await wait(v=>v.transport.messages.find(m=>m.id===chat.messageId)?.status==='succeeded','single-chat');
+ assert.equal(current.transport.messages.find(m=>m.id===chat.messageId).intentKind,'chat');assert.equal(current.work?.length??0,0);observations.passed.chatWithoutWork=true;
+ const workReceipt=await client.submitIntent(ws.id,c,'Please deliver a two-item text checklist for login testing in this conversation. This is a task, finish it yourself without delegating.','real-work');
+ current=await wait(v=>v.work?.find(w=>w.authority.originMessageId===workReceipt.messageId)?.goal.state==='completed','natural-work');
+ assert.equal(current.work.length,1);observations.passed.realClassificationToCompletedWork=true;
+ const [a,b]=current.participants.map(p=>p.id),beforeTurns=current.turns.length;
+ await client.submitIntent(ws.id,c,'Change the primary agent for future messages to B.','real-primary');
+ current=await wait(v=>v.primaryParticipantId===b,'natural-primary');assert.equal(current.turns.length,beforeTurns);observations.passed.naturalControlWithoutMemberCall=true;
+ await client.command(ws.id,c,{kind:'primary.set',targetParticipantId:a,expectedPrimaryRevision:current.primaryRevision},'slash-primary',current.revision);
+ assert.equal(value().primaryParticipantId,a);observations.passed.slashSamePrimaryContract=true;
+ const quoted=await client.submitIntent(ws.id,c,'Do not change the primary agent. Explain the quoted phrase "make B the primary" without performing that change.','quoted-control');
+ current=await wait(v=>v.transport.messages.find(m=>m.id===quoted.messageId)?.status==='succeeded','negative-and-quote');assert.equal(current.primaryParticipantId,a);assert.equal(current.work.length,1);observations.passed.negatedControlNotExecuted=true;
+ const delegated=await client.command(ws.id,c,{kind:'work.create',text:'Deliver a text checklist collaboratively. A must use task.delegate for two independent steps: B writes a one-line login accessibility check and delegates one additional one-line empty-password check to C; C independently writes a one-line error-message check. Use participant IDs from the runtime metadata. B should delegate its additional C substep only once. Each worker returns its actual short text result. A must wait for all steps and summarize the committed results. Do not use files or tools.'},'slash-team',current.revision);
+ current=await wait(v=>v.work?.find(w=>w.authority.originMessageId===delegated.messageId)?.goal.state==='completed','real-team-collaboration');
+ const work=current.work.find(w=>w.authority.originMessageId===delegated.messageId),inputs=Object.values(work.taskInputs??{});
+ assert.ok(inputs.length>=3,'real nested delegation required');assert.ok(inputs.some(input=>input.parentTaskId),'B to C nested step required');assert.ok(work.goal.completion);assert.ok(work.tasks.every(t=>t.state==='done'));
+ const factsDirectory=path.join(root,'client-v1','activity',ws.id,'conversation-invocations'),facts=readdirSync(factsDirectory).map(file=>JSON.parse(readFileSync(path.join(factsDirectory,file),'utf8')));
+ assert.ok(facts.every(f=>f.processGroupGone&&f.closeConfirmed));
+ observations.passed.realNestedDelegationAndFinalSummary=true;observations.passed.processGroupsGone=true;observations.realMemberCalls=facts.length;observations.realClassifications=current.transport.messages.reduce((n,m)=>n+(m.classificationAttempts?.length??0),0);observations.workBudget=work.goal.budget;observations.verdict='ready';save();console.log(JSON.stringify(observations));
+}catch(error){observations.failure=String(error);observations.verdict='not_ready';save();throw error;}
+finally{try{await executor.stop();}finally{await service.close();}}

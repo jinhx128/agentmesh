@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { ConversationWorkActionSchema, type Conversation, type ConversationWorkAction, type ConversationWorkOutput } from "@agentmesh/core";
 import { ConversationControlError } from "./lifecycle.js";
-import { workTerminal } from "./intent-routing.js";
+import { workTerminal } from "./work-status.js";
 type Work = NonNullable<Conversation["work"]>[number];
 type Turn = NonNullable<Conversation["turns"]>[number];
 function reject(code: string): never { throw new ConversationControlError(409, code); }

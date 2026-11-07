@@ -1,6 +1,19 @@
 import type { Conversation, ConversationCommand } from "@agentmesh/core";
+import { randomUUID } from "node:crypto";
 import { ConversationControlError } from "./lifecycle.js";
-import { workTerminal } from "./intent-routing.js";
+import { workTerminal } from "./work-status.js";
+
+export function queueWorkContinuation(value: Conversation, work: NonNullable<Conversation["work"]>[number]): void {
+  if (value.transport?.messages.some(message => message.workItemId === work.goal.id && !message.senderParticipantId && ["queued", "running"].includes(message.status))) return;
+  for (const task of work.tasks) if (work.taskInputs?.[task.id] && ["waiting_user", "interrupted"].includes(task.state)) {
+    task.state = "ready"; task.revision++; work.taskInputs[task.id].dispatchMessageId = null;
+  }
+  const id = randomUUID();
+  const delegated = work.tasks.filter(task => work.taskInputs?.[task.id]);
+  if (delegated.length && delegated.every(task => task.state === "done")) work.closingMessageId = id;
+  else delete work.closingMessageId;
+  value.transport!.messages.push({ id, sequence: value.transport!.messages.length + 1, text: "用户已明确继续此工作。根据已提交的请求、进度和结果继续；被中断回合的副作用需先核对，不得宣称其已完成。", addressedParticipantIds: [work.authority.coordinatorParticipantId], primaryRevision: value.primaryRevision, workItemId: work.goal.id, internal: true, status: "queued", createdAt: new Date().toISOString(), inputMessageIds: [work.authority.originMessageId, work.resultMessageId].filter((id): id is string => !!id) });
+}
 
 export function settleWorkControl(value: Conversation, workId: string): boolean {
   const work = value.work?.find(work => work.goal.id === workId);
@@ -24,8 +37,11 @@ export function applyWorkControl(value: Conversation, command: Extract<Conversat
   if (value.turns?.some(turn => turn.workItemId === work.goal.id && turn.state === "unknown")) throw new ConversationControlError(409, "WAITING_RECONCILE");
   if (command.action === "resume") {
     if (work.pendingControl || value.state !== "active" || value.transport?.queue.frozen) throw new ConversationControlError(409, "QUEUE_FROZEN");
-    work.goal.state = "active"; work.goal.revision++; return;
+    if (!["paused", "waiting_user"].includes(work.goal.state)) return;
+    delete work.conversationSuspendedState;
+    work.goal.state = "active"; work.goal.revision++; queueWorkContinuation(value, work); return;
   }
+  delete work.conversationSuspendedState;
   work.pendingControl = { kind: command.action, requestedAt: new Date().toISOString() };
   settleWorkControl(value, work.goal.id);
 }

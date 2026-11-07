@@ -80,3 +80,18 @@ test("HTTP and public SDK transfer actual bytes, keep permissions scoped and mak
         rmSync(root, { recursive: true, force: true });
     }
 });
+
+test("upload initialization recovers an empty orphan and preserves unknown nonempty bytes", async () => {
+  const { unlinkSync, writeFileSync, readFileSync } = await import("node:fs");
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-upload-init-crash-"))), authority = path.join(root, "authority"); mkdirSync(authority, { mode: 0o700 });
+  try {
+    const store = new ConversationAttachmentStore(authority), input = { requestId: "r", name: "notes", mimeType: "text/plain", size: 3 };
+    const first = await store.begin("w", "c", input), directory = path.join(authority, "activity", "attachments", "w", "c", first.id);
+    unlinkSync(path.join(directory, "upload.json"));
+    assert.deepEqual(await store.begin("w", "c", input), first);
+    unlinkSync(path.join(directory, "upload.json"));
+    writeFileSync(path.join(directory, "bytes.part"), "unknown");
+    await assert.rejects(store.begin("w", "c", input), /UPLOAD_INITIALIZATION_UNKNOWN/);
+    assert.equal(readFileSync(path.join(directory, "bytes.part"), "utf8"), "unknown");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

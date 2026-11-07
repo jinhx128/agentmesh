@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { ConversationIntentProposalSchema, type Conversation, type ConversationIntentProposal } from "@agentmesh/core";
-import { applyMemberControl, assertParticipantIdle, ConversationControlError } from "./lifecycle.js";
+import { applyMemberControl, ConversationControlError } from "./lifecycle.js";
 import { workGoalForProposal } from "./intent.js";
 import { attachmentAccess } from "./attachments.js";
 
-export const workTerminal = (state: string) => ["completed", "failed", "cancelled"].includes(state);
-export const workLive = (state: string) => ["active", "paused", "waiting_user", "ready_for_user"].includes(state);
+import { workTerminal, workLive } from "./work-status.js";
+import { applyWorkControl } from "./work-controls.js";
 export function commitConversationIntent(value: Conversation, input: ConversationIntentProposal): void {
   const proposal = ConversationIntentProposalSchema.parse(input);
   const message = value.transport?.messages.find(message => message.id === proposal.messageId && !message.senderParticipantId);
@@ -22,7 +22,7 @@ export function commitConversationIntent(value: Conversation, input: Conversatio
   message.intentProposal = proposal; message.intentKind = proposal.kind; message.intentStatus = "classified";
   const choose = () => { message.intentStatus = "needs_user_choice"; message.status = "needs_user_choice"; };
   if (proposal.kind === "clarify" || proposal.ambiguity !== "none") { choose(); return; }
-  if (proposal.kind === "chat") { message.effectiveParticipantIds = proposal.participantIds; return; }
+  if (proposal.kind === "chat") { delete message.workItemId; delete message.effectiveAuthorityRevision; message.effectiveParticipantIds = proposal.participantIds; return; }
   if (proposal.kind === "work.create") {
     if (value.work?.some(work => work.authority.originMessageId === message.id)) return;
     const work = workGoalForProposal(proposal, value.id, proposal.participantIds[0], value.work?.some(work => workLive(work.goal.state)) ? "queued" : "active");
@@ -36,7 +36,15 @@ export function commitConversationIntent(value: Conversation, input: Conversatio
     message.status = "succeeded"; return;
   }
   const work = value.work?.find(work => work.goal.id === proposal.targetWorkItemId);
-  if (!work || workTerminal(work.goal.state)) { choose(); return; }
+  if (!work) { choose(); return; }
+  if (proposal.kind === "control" && proposal.action === "work.summary") {
+    delete message.workItemId; delete message.effectiveAuthorityRevision;
+    message.effectiveParticipantIds = [value.participants.some(member => member.id === work.authority.coordinatorParticipantId && member.enabled) ? work.authority.coordinatorParticipantId : value.primaryParticipantId];
+    message.inputMessageIds = [...new Set([work.authority.originMessageId, work.resultMessageId, ...work.tasks.flatMap(task => work.taskInputs?.[task.id]?.resultMessageId ?? [])].filter((id): id is string => !!id))];
+    // Summaries are discussions over the authorized results, never a new work turn.
+    message.status = "queued"; return;
+  }
+  if (workTerminal(work.goal.state)) { choose(); return; }
   message.workItemId = work.goal.id;
   message.effectiveAuthorityRevision = work.authority.authorityRevision;
   message.effectiveParticipantIds = [work.authority.coordinatorParticipantId];
@@ -48,21 +56,16 @@ export function commitConversationIntent(value: Conversation, input: Conversatio
   }
   if (proposal.kind !== "control") { choose(); return; }
   if (proposal.action === "work.progress") { message.status = "succeeded"; return; }
-  if (proposal.action === "work.summary") { message.status = "queued"; return; }
   if (proposal.action === "work.handoff" && proposal.targetParticipantId) {
     applyMemberControl(value, { kind: "work.handoff", workItemId: work.goal.id, targetParticipantId: proposal.targetParticipantId, expectedAuthorityRevision: work.authority.authorityRevision, reason: "用户明确交接工作" }, message.id);
     message.status = "succeeded"; return;
   }
   if (proposal.action === "work.cancel") { choose(); return; }
-  if (proposal.action === "work.pause") {
-    for (const turn of value.turns ?? []) if (turn.workItemId === work.goal.id && turn.state === "unknown") throw new ConversationControlError(409, "WAITING_RECONCILE");
-    if (value.turns?.some(turn => turn.workItemId === work.goal.id && ["starting", "running"].includes(turn.state))) { choose(); return; }
-    work.goal.state = "paused"; work.goal.revision++;
-    message.status = "succeeded"; return;
-  }
-  if (proposal.action === "work.resume" && work.goal.state === "paused") {
-    assertParticipantIdle(value, work.authority.coordinatorParticipantId, work.goal.id);
-    work.goal.state = "active"; work.goal.revision++; message.status = "succeeded"; return;
+  if (proposal.action === "work.pause" || proposal.action === "work.resume") {
+    // Control messages are receipts and must never become member work turns.
+    message.status = "succeeded";
+    applyWorkControl(value, { kind: "work.control", workItemId: work.goal.id, action: proposal.action === "work.pause" ? "pause" : "resume", expectedWorkRevision: work.goal.revision, expectedAuthorityRevision: work.authority.authorityRevision });
+    return;
   }
   choose();
 }

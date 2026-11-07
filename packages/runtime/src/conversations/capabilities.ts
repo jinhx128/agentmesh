@@ -15,7 +15,7 @@ export class ConversationCapabilities {
   private unresolved = 0;
   constructor(private readonly authorityRoot: string) {}
   private key(profile: ConversationProfile) { return createHash("sha256").update(JSON.stringify(profile)).digest("hex"); }
-  private file(identityHash: string) { return path.join(roomDirectory(this.authorityRoot, ["activity", "control-capabilities"], true), `${identityHash}.json`); }
+  private file(identityHash: string) { return path.join(roomDirectory(this.authorityRoot, ["activity", "control-capabilities"], true), `v2-${identityHash}.json`); }
   async status(profile: ConversationProfile): Promise<ControlCapabilityStatus> {
     const key = this.key(profile);
     if (this.running.has(key)) return { state: "running" };

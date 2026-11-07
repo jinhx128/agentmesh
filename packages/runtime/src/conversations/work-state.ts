@@ -1,5 +1,5 @@
 import type { Conversation, ConversationTransport, ConversationWorkOutput } from "@agentmesh/core";
-import { workLive, workTerminal } from "./intent-routing.js";
+import { workLive, workTerminal } from "./work-status.js";
 import { ConversationControlError } from "./lifecycle.js";
 import { settleWorkControl } from "./work-controls.js";
 type Message = ConversationTransport["messages"][number];

@@ -37,3 +37,48 @@ test("structured work creation bypasses classification and result acceptance is 
         rmSync(root, { recursive: true, force: true });
     }
 });
+
+test("conversation resume restores only work suspended by that conversation and makes stopped work deliverable", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-resume-work-"))), workspace = path.join(root, "workspace"); mkdirSync(workspace);
+  const api = createConversationApi({ root: path.join(root, "client-v1") });
+  const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
+  try {
+    const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace), c = (await client.create({ workspaceId: ws.id, title: "resume", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "p", name: "A", responsibility: "work" }] })).conversationId;
+    await client.command(ws.id, c, { kind: "work.create", text: "first" }, "create-first", 0);
+    let value = api.store.read(ws.id, c);
+    await client.command(ws.id, c, { kind: "work.create", text: "manual paused" }, "create-second", value.revision);
+    await api.update(ws.id, c, value => {
+      value.work![1].goal.state = "paused";
+      value.transport!.messages[0].status = "succeeded";
+    }, "test.fixture");
+    value = api.store.read(ws.id, c);
+    await client.command(ws.id, c, { kind: "pause" }, "pause", value.revision);
+    value = api.store.read(ws.id, c);
+    assert.deepEqual(value.work!.map(work => work.goal.state), ["paused", "paused"]);
+    await client.command(ws.id, c, { kind: "resume" }, "resume", value.revision);
+    value = api.store.read(ws.id, c);
+    assert.deepEqual(value.work!.map(work => work.goal.state), ["active", "paused"]);
+    assert.ok(value.transport!.messages.some(message => message.workItemId === value.work![0].goal.id && message.status === "queued"));
+    assert.equal(value.work![0].goal.budget.chargedCalls, 0);
+  } finally { await service.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a proposed natural language cancellation requires a matching explicit confirmation and is idempotent", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-confirm-control-"))), workspace = path.join(root, "workspace"); mkdirSync(workspace);
+  const api = createConversationApi({ root: path.join(root, "client-v1") }), service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
+  try {
+    const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace), c = (await client.create({ workspaceId: ws.id, title: "cancel", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "p", name: "A", responsibility: "work" }] })).conversationId;
+    await client.command(ws.id, c, { kind: "work.create", text: "report" }, "create", 0);
+    await api.update(ws.id, c, value => {
+      value.transport!.messages.push({ id: "cancel-proposal", sequence: 2, text: "取消这个工作", addressedParticipantIds: [value.primaryParticipantId], primaryRevision: 0, status: "needs_user_choice", intentStatus: "needs_user_choice", intentKind: "control", intentProposal: { messageId: "cancel-proposal", kind: "control", action: "work.cancel", targetWorkItemId: value.work![0].goal.id, participantIds: [value.primaryParticipantId], title: "cancel", request: "cancel", explanation: "confirm", ambiguity: "none", proposedSteps: [] } });
+    }, "test.fixture");
+    const value = api.store.read(ws.id, c), work = value.work![0];
+    const command = { kind: "intent.resolve", messageId: "cancel-proposal", decision: "confirm_control", expectedWorkRevision: work.goal.revision, expectedAuthorityRevision: 0 } as any;
+    await assert.rejects(client.command(ws.id, c, { ...command, expectedWorkRevision: 99 }, "stale", value.revision), /WORK_REVISION_CONFLICT/);
+    const first = await client.command(ws.id, c, command, "confirm", value.revision), duplicate = await client.command(ws.id, c, command, "confirm", value.revision);
+    assert.deepEqual(first, duplicate);
+    const result = api.store.read(ws.id, c);
+    assert.equal(result.work![0].goal.state, "cancelled");
+    assert.equal(result.transport!.messages.find(message => message.id === "cancel-proposal")!.intentStatus, "classified");
+  } finally { await service.close(); rmSync(root, { recursive: true, force: true }); }
+});
