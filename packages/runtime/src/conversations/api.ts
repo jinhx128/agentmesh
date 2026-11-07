@@ -12,6 +12,8 @@ import { expandHistoryGrant, validateHistorySelection } from "./grants.js";
 import { commitConversationIntent } from "./intent-routing.js";
 import { applyWorkControl, queueWorkContinuation, acceptWorkResult } from "./work-controls.js";
 import { ConversationAttachmentStore } from "./attachment-store.js";
+import {handleWorkspaceFiles,validateWorkspaceReference}from"../workspaces/file-api.js";
+import {configureFileScope}from"../workspaces/file-scope.js";
 
 function json(response: ServerResponse, status: number, value: unknown) {
   response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify(value));
@@ -89,6 +91,10 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     const page = all.slice(cursor, cursor + limit);
     return { events: page, nextCursor: page.at(-1)?.sequence ?? cursor, hasMore: cursor + page.length < all.length };
   };
+  const update = <T>(workspaceId: string, conversationId: string, operation: (value: Conversation) => T, kind: string, payload: Record<string, unknown> = {}): Promise<T> => serialize(async () => {
+    const value=read(workspaceId,conversationId),revision=value.revision,result=operation(value);
+    if(value.transport)append(value.transport,kind,null,payload);value.revision++;assertBound(value,false,recoveryBytes);await store.save(value,revision);return result;
+  });
   return {
     store,
     snapshot: () => serialize(async () => store.list()),
@@ -110,6 +116,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
       await tail;
     },
     async handle(request: IncomingMessage, response: ServerResponse, context: RuntimeServiceContext): Promise<boolean> {
+      if(await handleWorkspaceFiles(request,response,store,update))return true;
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
       if (!/^\/api\/v1\/(workspaces|conversations)(\/|$)/.test(url.pathname)) return false;
       try {
@@ -260,12 +267,15 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           let controlState: "stopping" | "paused" | "deleted" | undefined;
           if (command.kind === "send" || command.kind === "intent.submit" || command.kind === "work.create") {
             for (const attachmentId of command.attachmentIds ?? []) {
+              try {validateWorkspaceReference(store,value,attachmentId);}catch{throw new ApiError(409,"FILE_REFERENCE_STALE");}
               const attachment = value.attachments?.find(item => item.id === attachmentId);
               if (!attachment || (command.participantIds ?? [value.primaryParticipantId]).some(id => !attachmentAccess(value, attachmentId, id))) throw new ApiError(403, "ATTACHMENT_SCOPE_DENIED");
               if (attachment.source.kind === "upload" && (await uploads.status(value.workspaceId, value.id, attachmentId)).state !== "ready") throw new ApiError(409, "ATTACHMENT_NOT_READY");
             }
           }
-          if (command.kind === "primary.set" || command.kind === "member.remove" || command.kind === "work.handoff") {
+          if(command.kind==="files.configure"){
+            configureFileScope(value,command);
+          } else if (command.kind === "primary.set" || command.kind === "member.remove" || command.kind === "work.handoff") {
             applyMemberControl(value, command, envelope.requestId);
           } else if (command.kind === "work.control") {
             applyWorkControl(value, command);

@@ -460,10 +460,11 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 用户于2026-11-07明确授权：先完成P5，再将P4/P5合并外审。P4.Z及其原生拖拽/IME证据保持未完成，此授权只调整推进依赖和审查时点，不代表审查通过。P5各slice先定向验证、自审和中文提交；P5.Z统一补真实文件闭环与P4/P5集中Opus5外审。
 
 - [ ] P5 阶段门禁：文件面板可收起，非Git直接工作，Git差异和隔离交付可用。
-- [ ] P5.1 文件浏览与普通目录执行。
+- [x] ~~P5.1 文件浏览与普通目录执行。~~
   - 依赖：P4.1–P4.3已提交实现；按用户2026-11-07授权将P4.Z未完成外审合并到P5.Z，不阻止本slice；文件：features/workspace-panel、file API、runtime workspaces/files/execution-roots及adapter；测试`workspace-file-panel.test.ts`、`conversation-file-work.test.ts`。
   - 动作/产出：左右栏折叠、拖宽/记忆、文件树/搜索/安全预览/引用、真实根标识；第2.4节附件预览/下载/受控材料、逐文件/目录读写权限与工具执行边界；普通目录直接编辑/检查/输出链接，不采集业务目录内容快照。
   - 验证：收起不停工、窄屏/键盘/焦点、切根迟到响应/引用拒绝、跨会话不串文件、大文件/二进制/链接越界/无权限；非Git创建修改删除有证据但无diff/撤销；同根B/C写排队；真实工具读取控制/transcript/未授权历史拒绝，自动记忆探针通过。D；提交：`功能(workspace)：提供文件面板与普通目录工作`。
+  - 进度记录（2026-11-07）：完成。新增安全文件服务、HTTP root/list/search/preview/reference、逐成员文件scope和受控 read/write/delete/check/list 合同；GUI右侧面板独立折叠/宽度记忆/窄屏布局/授权入口接入。定向文件4项、HTTP3项、受控工具1项、restricted boundary3项通过；前端/TypeScript/边界/diff通过，未跑全量。P4.Z外审缺口按用户授权并入P5.Z，不阻塞本slice。日志[P5.1.md](docs/reviews/workspace-client/P5.1.md)。中文提交后唯一下一步P5.2。
 - [ ] P5.2 Git状态和diff。
   - 依赖：P5.1；文件：runtime workspaces/git、Git API、workspace-panel变更页签；测试`workspace-git-changes.test.ts`。
   - 动作/产出：发现工作空间根和直接子目录中的Git仓库；允许一个非Git总目录下有多个微服务仓库；仓库按相对路径分别列出，提供独立状态/diff/冲突/超限提示、全仓筛选、刷新去抖和取消；不扫描更深层目录。

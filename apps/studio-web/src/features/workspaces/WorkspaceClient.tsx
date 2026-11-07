@@ -2,6 +2,7 @@ import { Alert, Badge, Button, Card, Checkbox, Group, Loader, Modal, ScrollArea,
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ConversationView, Receipt, MessageEvidence, ConversationCommand } from "@agentmesh/sdk";
 import { createStudioApiClient } from "../../api/client.js";
+import { WorkspaceFilesPanel } from "./WorkspaceFilesPanel.js";
 import { DesktopQuitDialog } from "../desktop/DesktopQuitDialog.js";
 import { ManualView } from "../manual/ManualView.js";
 import { NewConversation } from "./NewConversation.js";
@@ -125,7 +126,7 @@ export function WorkspaceClient() {
   };
   return <><DesktopQuitDialog /><WorkspaceView workspaces={workspaces} workspaceId={workspaceId} conversations={conversations} tools={tools}
     selected={selected} onOpen={path => void open(path)} onWorkspace={id => { setWorkspaceId(id); setCreating(false); }} onSelect={id => { setSelected(id); setManual(false); setSettings(false); setRecords(undefined); }}
-    onCreate={() => void startCreate()} onRecords={() => { setManual(false); setSettings(false); void showRecords(); }} onManual={() => { setManual(value => !value); setSettings(false); setRecords(undefined); }} onSettings={() => { setSettings(value => !value); setManual(false); setRecords(undefined); }} busy={busy} error={error}>
+    onCreate={() => void startCreate()} onRecords={() => { setManual(false); setSettings(false); void showRecords(); }} onManual={() => { setManual(value => !value); setSettings(false); setRecords(undefined); }} onSettings={() => { setSettings(value => !value); setManual(false); setRecords(undefined); }} busy={busy} error={error} panel={current ? <WorkspaceFilesPanel client={client} conversation={current} onCommand={perform} onReference={id=>{setComposerOptions(value=>{const before=value[draftKey]??{participantIds:[],attachmentIds:[]};return {...value,[draftKey]:{...before,attachmentIds:[...new Set([...before.attachmentIds,id])]}}});setRefreshVersion(v=>v+1);}}/> : undefined}>
     {settings ? <Stack><Title order={2}>设置与恢复</Title><Text>工具使用各自 CLI 的登录态；AgentMesh 不复制认证信息。</Text><Button variant="default" onClick={() => void startCreate()} disabled={!workspaceId}>检测工具并配置会话</Button><RecoveryCenter client={client} /></Stack>
       : manual ? <ManualView /> : records ? <Stack><Title order={2}>运行记录</Title>{records.length ? records.map((record, index) => <RecordCard key={index} record={record} onConversation={id => { setSelected(id); setRecords(undefined); }} />) : <Text c="dimmed">此工作空间还没有独立运行记录。</Text>}</Stack>
       : current ? <Stack className="workspace-conversation">
@@ -188,13 +189,16 @@ export function WorkspaceClient() {
   </>;
 }
 
-export function WorkspaceView({ workspaces, workspaceId, conversations, selected, onOpen, onWorkspace, onSelect, onCreate, onRecords, onManual, onSettings, busy, error, children }: {
+export function WorkspaceView({ workspaces, workspaceId, conversations, selected, onOpen, onWorkspace, onSelect, onCreate, onRecords, onManual, onSettings, busy, error, children, panel }: {
   workspaces: WorkspaceMeta[]; workspaceId?: string; conversations: ConversationView[]; tools: ToolOption[]; selected?: string;
   onOpen: (path: string) => void; onWorkspace?: (id: string) => void; onSelect: (id: string) => void; onCreate: () => void;
-  onRecords?: () => void; onManual?: () => void; onSettings?: () => void; busy?: boolean; error?: string; children?: React.ReactNode;
+  onRecords?: () => void; onManual?: () => void; onSettings?: () => void; busy?: boolean; error?: string; children?: React.ReactNode; panel?: React.ReactNode;
 }) {
   const [path, setPath] = useState("");
-  return <main className="workspace-client" data-studio-section="workspace-client"><aside className="workspace-navigation">
+  const [left,setLeft]=useState(()=>localStorage.getItem("agentmesh.nav.closed")!=="true"),[right,setRight]=useState(()=>localStorage.getItem("agentmesh.files.closed")!=="true"),[width,setWidth]=useState(()=>Math.max(260,Math.min(700,Number(localStorage.getItem("agentmesh.files.width"))||340)));
+  const fileTrigger=useRef<HTMLButtonElement>(null);
+  useEffect(()=>{localStorage.setItem("agentmesh.nav.closed",String(!left));localStorage.setItem("agentmesh.files.closed",String(!right));localStorage.setItem("agentmesh.files.width",String(width));},[left,right,width]);
+  return <><div className="workspace-panel-controls"><Button size="compact-xs" variant="default" aria-expanded={left} onClick={()=>setLeft(v=>!v)}>工作空间栏</Button><Button ref={fileTrigger} size="compact-xs" variant="default" aria-expanded={!!panel&&right} onClick={()=>setRight(v=>!v)}>文件面板</Button></div><main className="workspace-client" style={{gridTemplateColumns:`${left?"280px":"0px"} minmax(0,1fr) ${panel&&right?width+"px":"0px"}`}} data-studio-section="workspace-client"><aside className="workspace-navigation" hidden={!left}>
     <Stack><Title order={1} size="h3">AgentMesh</Title><Text size="sm" fw={600}>工作空间</Text>
       <Select aria-label="当前工作空间" placeholder="选择已打开的目录" value={workspaceId || null} data={workspaces.map(w => ({ value: w.id, label: w.label }))} onChange={value => { if (value) onWorkspace?.(value); }} />
       <TextInput label="本地目录路径" placeholder="输入路径，或将目录拖入窗口" value={path} onChange={event => setPath(event.currentTarget.value)} />
@@ -203,7 +207,7 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, selected
       <Button disabled={!workspaceId || busy} onClick={onCreate}>新建会话</Button>
       <ScrollArea className="workspace-conversation-list"><Stack gap="xs">{conversations.map(c => <Button key={c.id} variant={selected === c.id ? "light" : "subtle"} justify="flex-start" onClick={() => onSelect(c.id)}>{c.state === "deleted" ? "[已删除] " : ""}{c.title}</Button>)}</Stack></ScrollArea>
       <Button variant="subtle" disabled={!workspaceId} onClick={onRecords}>运行记录</Button><Button variant="subtle" onClick={onSettings}>设置与恢复</Button><Button variant="subtle" onClick={onManual}>手册</Button>
-    </Stack></aside><section className="workspace-main" aria-label="统一会话">{error && <Alert color="red" mb="md">{error}</Alert>}{busy && <Loader size="xs" mb="sm" />}{children}</section></main>;
+    </Stack></aside><section className="workspace-main" aria-label="统一会话">{error && <Alert color="red" mb="md">{error}</Alert>}{busy && <Loader size="xs" mb="sm" />}{children}</section>{panel&&right&&<aside className="workspace-files-panel" aria-label="工作空间文件"><Group justify="space-between"><label style={{fontSize:12}}>面板宽度<input aria-label="文件面板宽度" type="range" min="260" max="700" value={width} onChange={e=>setWidth(Number(e.currentTarget.value))}/></label><Button size="compact-xs" variant="subtle" onClick={()=>{setRight(false);fileTrigger.current?.focus();}}>收起</Button></Group>{panel}</aside>}</main></>;
 }
 function RecordCard({ record, onConversation }: { record: unknown; onConversation: (id: string) => void }) {
   const value = record as { id: string; kind: string; status: string; conversationId?: string; result?: { stdout: string; stderr: string; exitCode: number | null } };

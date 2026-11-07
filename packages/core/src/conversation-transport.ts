@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ConversationIntentProposalSchema } from "./conversation-intents.js";
+import { FileGrantInput, FileSourceSchema } from "./conversation-files.js";
 
 const Id = z.string().min(1).max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/);
 const Revision = z.number().int().nonnegative();
@@ -12,6 +13,7 @@ export const ConversationMessageSchema = z.strictObject({
   senderParticipantId: Id.optional(), inputMessageIds: z.array(Id).max(1000).optional(), attachmentIds: z.array(Id).max(100).optional(),
   workItemId: Id.nullable().optional(),
   taskId: Id.nullable().optional(), internal: z.boolean().optional(), reviewTask: z.boolean().optional(),
+  fileSources: z.array(FileSourceSchema).max(128).optional(),
   intentKind: z.enum(["chat", "work.create", "work.update", "control", "clarify"]).optional(),
   intentStatus: z.enum(["pending", "classifying", "classified", "needs_user_choice", "failed"]).optional(), intentProposal: ConversationIntentProposalSchema.optional(),
   intentClaim: z.strictObject({ id: Id, revision: Revision, startedAt: z.string().datetime() }).optional(),
@@ -36,6 +38,7 @@ export const ConversationTransportSchema = z.strictObject({
     result: z.strictObject({ conversationId: Id, revision: Revision, messageId: Id.optional(), sequence: Revision, controlState: z.enum(["stopping", "paused", "deleted", "waiting_reconcile"]).optional() }) })),
 });
 export const ConversationCommandSchema = z.discriminatedUnion("kind", [
+  z.strictObject({kind:z.literal("files.configure"),expectedScopeRevision:Revision,grants:z.array(FileGrantInput).max(128),replaceSessions:z.array(z.strictObject({participantId:Id,expectedEpoch:z.number().int().positive()})).max(32).optional()}),
   z.strictObject({ kind: z.literal("send"), text: z.string().trim().min(1).max(65536), participantIds: z.array(Id).min(1).max(32).optional(), attachmentIds: z.array(Id).max(100).optional() }),
   z.strictObject({ kind: z.literal("intent.submit"), text: z.string().trim().min(1).max(65536), participantIds: z.array(Id).min(1).max(32).optional(), attachmentIds: z.array(Id).max(100).optional() }),
   z.strictObject({ kind: z.literal("intent.resolve"), messageId: Id, decision: z.enum(["chat", "work.create", "retry_classification", "confirm_control"]), participantIds: z.array(Id).min(1).max(32).optional(), expectedWorkRevision: Revision.optional(), expectedAuthorityRevision: Revision.optional(), expectedResultRevision: Revision.optional() }),

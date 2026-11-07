@@ -942,3 +942,4 @@ export const AdapterInvocationOutputSchema = z
 export type AdapterInvocationOutput = z.infer<
   typeof AdapterInvocationOutputSchema
 >;
+export * from "./conversation-files.js";

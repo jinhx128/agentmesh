@@ -1,4 +1,5 @@
 import type { Conversation, ConversationTransport } from "@agentmesh/core";
+import { fileAccess } from "../workspaces/file-scope.js";
 import { attachmentAccess } from "./attachments.js";
 
 type Message = ConversationTransport["messages"][number];
@@ -15,6 +16,7 @@ export function visibleConversationMessages(value: Conversation, participantId: 
     const message = byId.get(id);
     if (!message || seen.has(id) || message.sequence <= participant.joinedSequence && !approved.has(id)
       || participant.leftSequence !== null && message.sequence > participant.leftSequence
+      || (message.fileSources ?? []).some(source => !fileAccess(value,participantId,source.rootId,source.path))
       || (message.attachmentIds ?? []).some(attachmentId => !attachmentAccess(value, attachmentId, participantId))) return false;
     const next = new Set(seen).add(id);
     const allowed = (message.inputMessageIds ?? []).every(source => visible(source, next)); memo.set(id, allowed); return allowed;

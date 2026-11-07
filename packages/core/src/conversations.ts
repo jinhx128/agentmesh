@@ -3,6 +3,7 @@ import { ConversationTransportSchema } from "./conversation-transport.js";
 import { ConversationAttachmentSchema } from "./conversation-attachments.js";
 import { WorkItemSchema } from "./work-items.js";
 import { RoomGoalSchema, RoomTaskSchema } from "./rooms.js";
+import { ExecutionRootSchema, FileScopeSchema, FileSourceSchema } from "./conversation-files.js";
 
 const Id = z.string().min(1).max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/);
 const Text = z.string().min(1);
@@ -52,9 +53,11 @@ export const ConversationTurnSchema = z.strictObject({
   inputMessageIds: z.array(Id).max(1000).optional(),
   supplementIds: z.array(Id).max(1000).optional(), authorityRevision: Revision.optional(),
   taskId: Id.nullable().optional(), taskRevision: Revision.optional(), reviewTask: z.boolean().optional(),
+  fileSources: z.array(FileSourceSchema).max(128).optional(),
   state: z.enum(["starting", "running", "succeeded", "failed", "cancelled", "unknown"]),
 });
 export const ConversationWorkSchema = z.strictObject({ goal: RoomGoalSchema, authority: WorkItemSchema, tasks: z.array(RoomTaskSchema),
+  execution: z.strictObject({rootId:Id,scopeRevision:Revision}).optional(),
   pendingControl: z.strictObject({ kind: z.enum(["pause", "cancel", "fail"]), requestedAt: z.string().datetime() }).optional(),
   supplements: z.array(z.strictObject({ id: Id, messageId: Id, deliveryId: Id, state: z.enum(["pending", "consumed", "undelivered"]), authorityRevision: Revision, consumedTurnId: Id.nullable() })).optional(),
   resultMessageId: Id.nullable().optional(), resultRevision: Revision.optional(),
@@ -78,6 +81,7 @@ export const ConversationSchema = z.strictObject({
   participants: z.array(ConversationParticipantSchema).min(1), historyGrants: z.array(HistoryGrantSchema),
   providerSessionBindings: z.array(ProviderSessionBindingSchema),
   executionRootId: Id.nullable(), executionEpoch: z.number().int().positive(), revision: Revision,
+  executionRoot: ExecutionRootSchema.optional(), fileScope: FileScopeSchema.optional(),
   transport: ConversationTransportSchema.optional(),
   attachments: z.array(ConversationAttachmentSchema).optional(),
   turns: z.array(ConversationTurnSchema).optional(), work: z.array(ConversationWorkSchema).optional(),
@@ -125,7 +129,7 @@ export const ConversationSchema = z.strictObject({
     if (attachment.conversationId !== conversation.id || !validSources(attachment.id)) ctx.addIssue({ code: "custom", path: ["attachments"], message: "attachment scope, source or dependency cycle invalid" });
     const source = attachment.source;
     if (source.kind === "upload" && (source.attachmentId !== attachment.id || source.contentHash !== attachment.contentHash)
-      || source.kind === "workspace" && (source.workspaceId !== conversation.workspaceId || source.executionRootId !== conversation.executionRootId)) ctx.addIssue({ code: "custom", path: ["attachments"], message: "attachment source identity mismatch" });
+      || source.kind === "workspace" && source.workspaceId !== conversation.workspaceId) ctx.addIssue({ code: "custom", path: ["attachments"], message: "attachment source identity mismatch" });
     if (new Set(attachment.permissions.map(p => p.participantId)).size !== attachment.permissions.length
       || attachment.permissions.some(permission => !conversation.participants.some(p => p.id === permission.participantId && permission.epoch <= p.sessionEpoch) || permission.revision !== attachment.permissionRevision)) ctx.addIssue({ code: "custom", path: ["attachments"], message: "attachment permission scope mismatch" });
   }

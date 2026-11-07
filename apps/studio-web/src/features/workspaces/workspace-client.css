@@ -7,3 +7,8 @@
 .workspace-messages { flex: 1; min-height: 120px; }
 @media (max-width: 760px) { .workspace-client { grid-template-columns: 220px minmax(0,1fr); } .workspace-main { padding: 14px; } .workspace-navigation { padding: 14px 10px; } }
 @media (max-width: 520px) { .workspace-client { display: flex; flex-direction: column; height: auto; min-height: 100dvh; } .workspace-navigation { border-right: 0; border-bottom: 1px solid var(--mantine-color-gray-3); } .workspace-conversation-list { max-height: 160px; } .workspace-main { min-height: 60dvh; } .workspace-conversation { min-height: 60dvh; } }
+.workspace-panel-controls {position:fixed;right:12px;top:6px;z-index:50;display:flex;gap:6px}
+.workspace-files-panel {border-left:1px solid var(--mantine-color-gray-3);padding:40px 12px 12px;overflow:auto;min-height:0;background:var(--mantine-color-white)}
+.workspace-navigation[hidden] {display:none}
+.workspace-files-panel input[type=range] {max-width:150px;display:block}
+@media(max-width:1000px){.workspace-client{grid-template-columns:minmax(0,1fr)!important}.workspace-navigation{position:fixed;left:0;top:36px;bottom:0;width:min(280px,80vw);z-index:40;background:var(--mantine-color-gray-0)}.workspace-files-panel{position:fixed;right:0;top:36px;bottom:0;width:min(90vw,500px);z-index:45;box-shadow:0 0 12px #0002}.workspace-main{grid-column:1}}
