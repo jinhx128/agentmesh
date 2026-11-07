@@ -12,6 +12,14 @@ use tauri::{
     AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, WindowEvent,
 };
 use tauri_plugin_shell::{process::{CommandChild, CommandEvent}, ShellExt};
+mod dropped_files;
+
+#[tauri::command]
+fn desktop_drop_file_chunk(state: State<'_, dropped_files::DroppedFiles>, id: String, offset: u64, length: usize) -> Result<String, String> {
+    state.chunk(&id, offset, length)
+}
+#[tauri::command]
+fn desktop_drop_file_release(state: State<'_, dropped_files::DroppedFiles>, id: String) { state.release(&id); }
 
 #[derive(Default)]
 struct DesktopRuntimeControl {
@@ -184,6 +192,7 @@ pub fn run() {
     apply_proxy_env_to_current_process();
     tauri::Builder::default()
         .manage(DesktopRuntimeControl::default())
+        .manage(dropped_files::DroppedFiles::default())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
@@ -197,10 +206,20 @@ pub fn run() {
             desktop_quit_cancel,
             desktop_quit_presented,
             desktop_quit_confirm,
+            desktop_drop_file_chunk,
+            desktop_drop_file_release,
         ])
         .setup(|app| {
             start_app_server_sidecar(app)?;
             Ok(())
+        })
+        .on_webview_event(|webview, event| {
+            if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                let captured = webview.state::<dropped_files::DroppedFiles>().capture(paths);
+                #[cfg(debug_assertions)]
+                eprintln!("AgentMesh drop: {} files, {} directories, {} errors", captured.files.len(), captured.directories.len(), captured.errors.len());
+                let _ = webview.emit("agentmesh://items-dropped", captured);
+            }
         })
         .on_window_event(|window, event| {
             // macOS 约定：Cmd+W 只隐藏窗口，App 留在 Dock 里；退出走 Cmd+Q。

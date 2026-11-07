@@ -82,3 +82,24 @@ test("a proposed natural language cancellation requires a matching explicit conf
     assert.equal(result.transport!.messages.find(message => message.id === "cancel-proposal")!.intentStatus, "classified");
   } finally { await service.close(); rmSync(root, { recursive: true, force: true }); }
 });
+
+test("natural language result acceptance confirms the exact committed result revision", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-confirm-accept-"))), workspace = path.join(root, "workspace"); mkdirSync(workspace);
+  const api = createConversationApi({ root: path.join(root, "client-v1") }), service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
+  try {
+    const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace), c = (await client.create({ workspaceId: ws.id, title: "accept", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "p", name: "A", responsibility: "work" }] })).conversationId;
+    await client.command(ws.id, c, { kind: "work.create", text: "report", requireAcceptance: true }, "create", 0);
+    await api.update(ws.id, c, value => {
+      const work = value.work![0]; work.goal.state = "ready_for_user"; work.resultMessageId = "result"; work.resultRevision = 1; work.tasks[0].state = "done";
+      value.transport!.messages[0].status = "succeeded";
+      value.transport!.messages.push({ id: "result", sequence: 2, text: "actual committed result fixture", senderParticipantId: value.primaryParticipantId, addressedParticipantIds: [value.primaryParticipantId], primaryRevision: 0, status: "succeeded", inputMessageIds: [work.authority.originMessageId!] });
+      value.transport!.messages.push({ id: "accept-proposal", sequence: 3, text: "采纳这份成果", addressedParticipantIds: [value.primaryParticipantId], primaryRevision: 0, status: "needs_user_choice", intentStatus: "needs_user_choice", intentKind: "control", intentProposal: { messageId: "accept-proposal", kind: "control", action: "work.accept", targetWorkItemId: work.goal.id, participantIds: [value.primaryParticipantId], title: "accept", request: "accept", explanation: "confirm exact result", ambiguity: "none", proposedSteps: [] } });
+    }, "test.fixture");
+    const value = api.store.read(ws.id, c), work = value.work![0], command: any = { kind: "intent.resolve", messageId: "accept-proposal", decision: "confirm_control", expectedWorkRevision: work.goal.revision, expectedAuthorityRevision: 0, expectedResultRevision: 1 };
+    await assert.rejects(client.command(ws.id, c, { ...command, expectedResultRevision: 2 }, "stale", value.revision), /WORK_ACCEPT_STALE/);
+    await client.command(ws.id, c, command, "accept", value.revision);
+    const result = api.store.read(ws.id, c);
+    assert.equal(result.work![0].goal.completion?.acceptedBy, "user");
+    assert.equal(result.transport!.messages.find(message => message.id === "accept-proposal")!.intentStatus, "classified");
+  } finally { await service.close(); rmSync(root, { recursive: true, force: true }); }
+});

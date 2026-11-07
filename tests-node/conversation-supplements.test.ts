@@ -34,3 +34,15 @@ test("explicit cancellation waits for a running turn and then marks pending supp
  assert.equal(work.goal.state,"active");assert.equal(work.pendingControl?.kind,"cancel");value.turns![0].state="cancelled";settleWorkControl(value,work.goal.id);
  assert.equal(work.goal.state,"cancelled");assert.equal(work.supplements![0].state,"undelivered");
 });
+
+test("a supplement to a waiting or awaiting-acceptance work becomes deliverable while an explicit pause stays frozen", () => {
+  for (const state of ["waiting_user", "ready_for_user", "paused"] as const) {
+    const value = fixture(); commitConversationIntent(value, p("m1", "work.create")); const work = value.work![0];
+    value.transport!.messages[0].status = "succeeded"; work.goal.state = state;
+    value.transport!.messages.push({ id: "m2", sequence: 2, text: "revise the conclusion", addressedParticipantIds: ["b"], primaryRevision: 0, status: "queued", intentStatus: "pending" });
+    commitConversationIntent(value, p("m2", "work.update", work.goal.id));
+    assert.equal(work.goal.state, state === "paused" ? "paused" : "active");
+    assert.equal(prepareWorkMessage(value, value.transport!.messages[1]), state !== "paused");
+    assert.equal(work.supplements![0].state, "pending");
+  }
+});

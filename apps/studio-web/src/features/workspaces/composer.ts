@@ -1,6 +1,10 @@
 import type { ConversationCommand, ConversationView } from "@agentmesh/sdk";
 export const conversationSlashCommands = ["交办", "补充", "进度", "暂停", "继续", "总结", "转交", "复核", "重试", "采纳", "取消", "邀请", "主"] as const;
-export function insertConversationSlash(command: string, draft = ""): string { return `/${command} ${draft.replace(/^\/[^\s]+\s*/, "")}`; }
+export function insertConversationSlash(command: string, draft = ""): string {
+    const prefix = /^\/([^\s]*)(?:\s+|$)/.exec(draft);
+    const rest = prefix && conversationSlashCommands.some(item => item.startsWith(prefix[1])) ? draft.slice(prefix[0].length) : draft;
+    return `/${command} ${rest}`;
+}
 export type ComposerResult = {
     type: "command";
     command: ConversationCommand;

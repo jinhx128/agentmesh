@@ -5,7 +5,7 @@ import path from "node:path";
 import { z } from "zod";
 import { roomDirectory, readRoomFile, writeRoomFile, replaceRoomFile, withRoomTransaction, syncRoomDirectory } from "../rooms/transactions.js";
 const Id = z.string().min(1).max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/);
-export const UploadInput = z.strictObject({ requestId: Id, name: z.string().min(1).max(255).refine(value => !value.includes("\0")), mimeType: z.string().min(1).max(160).refine(value => !/[\r\n\0]/.test(value)), size: z.number().int().nonnegative().max(128 * 1024 * 1024) });
+export const UploadInput = z.strictObject({ requestId: Id, name: z.string().min(1).max(255).refine(value => !value.includes("\0")), mimeType: z.string().min(1).max(160).refine(value => !/[\r\n\0]/.test(value)), size: z.number().int().nonnegative().max(128 * 1024 * 1024), contentHash: z.string().regex(/^[a-f0-9]{64}$/).optional() });
 const Metadata = z.strictObject({ schemaVersion: z.literal(1), id: Id, workspaceId: Id, conversationId: Id, input: UploadInput, digest: z.string(), offset: z.number().int().nonnegative(), state: z.enum(["open", "ready", "cancelled"]), contentHash: z.string().nullable(), chunks: z.array(z.strictObject({ offset: z.number(), size: z.number(), hash: z.string() })).max(1024) });
 type Meta = z.infer<typeof Metadata>;
 const hash = (value: Buffer | string) => createHash("sha256").update(value).digest("hex");
@@ -134,6 +134,7 @@ export class ConversationAttachmentStore {
         const contentHash = digest.digest("hex");
         return this.locked(() => {
             const meta = this.metadata(prepared.dir);
+            if (meta.input.contentHash && meta.input.contentHash !== contentHash) throw new Error("UPLOAD_HASH_MISMATCH");
             if (meta.state === "cancelled")
                 throw new Error("UPLOAD_CANCELLED");
             const part = path.join(prepared.dir, "bytes.part"), blob = path.join(prepared.dir, "blob"), source = existsSync(blob) ? blob : part;

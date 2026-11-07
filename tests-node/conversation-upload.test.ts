@@ -56,6 +56,7 @@ test("HTTP and public SDK transfer actual bytes, keep permissions scoped and mak
         const first = await client.uploadAttachment(ws.id, c, input, [{ participantId: a.id, access: "read" }]);
         const duplicate = await client.uploadAttachment(ws.id, c, input, [{ participantId: a.id, access: "read" }]);
         assert.equal(first.attachment.id, duplicate.attachment.id);
+        await assert.rejects(client.uploadAttachment(ws.id, c, { ...input, bytes: Buffer.alloc(bytes.length, 120) }, [{ participantId: a.id, access: "read" }]), /CONFLICT/);
         assert.equal((await client.show(ws.id, c)).attachments!.length, 1);
         assert.equal(Buffer.from(await client.downloadAttachment(ws.id, c, first.attachment.id, a.id)).toString(), bytes.toString());
         await assert.rejects(client.downloadAttachment(ws.id, c, first.attachment.id, b.id), /SCOPE_DENIED/);
@@ -93,5 +94,18 @@ test("upload initialization recovers an empty orphan and preserves unknown nonem
     writeFileSync(path.join(directory, "bytes.part"), "unknown");
     await assert.rejects(store.begin("w", "c", input), /UPLOAD_INITIALIZATION_UNKNOWN/);
     assert.equal(readFileSync(path.join(directory, "bytes.part"), "utf8"), "unknown");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("attachment completion verifies the declared source content before promoting bytes", async () => {
+  const { createHash } = await import("node:crypto");
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-upload-source-"))), authority = path.join(root, "authority"); mkdirSync(authority, { mode: 0o700 });
+  try {
+    const store = new ConversationAttachmentStore(authority), contentHash = createHash("sha256").update("abc").digest("hex");
+    const upload = await store.begin("w", "c", { requestId: "source", name: "notes", mimeType: "text/plain", size: 3, contentHash } as any);
+    await store.chunk("w", "c", upload.id, 0, Buffer.from("abd"));
+    await assert.rejects(store.complete("w", "c", upload.id), /UPLOAD_HASH_MISMATCH/);
+    assert.equal((await store.status("w", "c", upload.id)).state, "open");
+    await assert.rejects(store.read("w", "c", upload.id), /NOT_READY/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

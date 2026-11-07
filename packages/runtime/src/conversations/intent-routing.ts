@@ -51,6 +51,7 @@ export function commitConversationIntent(value: Conversation, input: Conversatio
   if (proposal.kind === "work.update") {
     const supplements = work.supplements ??= [];
     if (!supplements.some(item => item.messageId === message.id)) supplements.push({ id: randomUUID(), messageId: message.id, deliveryId: randomUUID(), state: "pending", authorityRevision: work.authority.authorityRevision, consumedTurnId: null });
+    if (work.goal.state === "waiting_user" || work.goal.state === "ready_for_user") { work.goal.state = "active"; work.goal.revision++; }
     // This is a durable saved/pending receipt, not a claim of provider consumption.
     return;
   }

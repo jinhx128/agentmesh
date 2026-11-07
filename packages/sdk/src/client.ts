@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 export const PROTOCOL_VERSION = 1;
 export const DATA_VERSION = 1;
@@ -16,7 +16,7 @@ export interface EventPage { events: ConversationEvent[]; nextCursor: number; ha
 export interface ExecutionResult { stdout: string; stderr: string; exitCode: number | null; truncated: boolean; status?: "completed" | "cancelled" | "unknown"; code?: string }
 export interface ActivityRecord { id: string; kind: "call" | "run"; workspaceId: string; conversationId: string | null; workItemId: string | null; status: string; artifactRef: string; result?: ExecutionResult }
 export type ExecutionCommand = "call" | "run" | "flow.run" | "flow.dispatch" | "flow.retry" | "flow.resume" | "flow.attach" | "flow.prompt" | "flow.status" | "flow.events" | "calls.mark" | "calls.select" | "packet.validate" | "packet.status" | "packet.events" | "packet.artifacts" | "release-check.summary";
-export type ConversationCommand = { kind: "send"; text: string; participantIds?: string[]; attachmentIds?: string[] } | { kind: "intent.submit"; text: string; participantIds?: string[]; attachmentIds?: string[] } | { kind: "intent.resolve"; messageId: string; decision: "chat" | "work.create" | "retry_classification" | "confirm_control"; participantIds?: string[]; expectedWorkRevision?: number; expectedAuthorityRevision?: number }
+export type ConversationCommand = { kind: "send"; text: string; participantIds?: string[]; attachmentIds?: string[] } | { kind: "intent.submit"; text: string; participantIds?: string[]; attachmentIds?: string[] } | { kind: "intent.resolve"; messageId: string; decision: "chat" | "work.create" | "retry_classification" | "confirm_control"; participantIds?: string[]; expectedWorkRevision?: number; expectedAuthorityRevision?: number; expectedResultRevision?: number }
   | { kind: "pause" | "resume" | "delete" | "restore" } | { kind: "retry"; messageId: string }
   | { kind: "invite"; participant: { profileId: string; name: string; responsibility: string; profile?: { toolId: string; model: string; reasoningEffort: string } }; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }
   | { kind: "history.grant"; participantId: string; expectedEpoch: number; expectedScopeRevision: number; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }
@@ -112,13 +112,14 @@ export class ConversationClient {
     return this.request(`/api/v1/${kind}/${safeId(recordId)}/artifacts?workspaceId=${safeId(workspaceId)}&path=${encodeURIComponent(relative)}`);
   }
   workspaces(): Promise<{ workspaces: Workspace[] }> { return this.request("/api/v1/workspaces"); }
-  beginUpload(workspaceId: string, conversationId: string, input: { requestId: string; name: string; mimeType: string; size: number }): Promise<{ id: string; offset: number; state: string }> { return this.request(this.route(workspaceId, conversationId, "/attachments/uploads"), input); }
+  beginUpload(workspaceId: string, conversationId: string, input: { requestId: string; name: string; mimeType: string; size: number; contentHash?: string }): Promise<{ id: string; offset: number; state: string }> { return this.request(this.route(workspaceId, conversationId, "/attachments/uploads"), input); }
   uploadStatus(workspaceId: string, conversationId: string, uploadId: string): Promise<{ id: string; offset: number; size: number; state: string }> { return this.request(this.route(workspaceId, conversationId, `/attachments/uploads/${safeId(uploadId)}`)); }
   uploadChunk(workspaceId: string, conversationId: string, uploadId: string, offset: number, bytes: Uint8Array): Promise<{ id: string; offset: number }> { return this.request(this.route(workspaceId, conversationId, `/attachments/uploads/${safeId(uploadId)}/chunk`), { offset, data: Buffer.from(bytes).toString("base64") }); }
   completeUpload(workspaceId: string, conversationId: string, uploadId: string, permissions: Array<{ participantId: string; access: "read" | "edit" }>): Promise<{ attachment: NonNullable<ConversationView["attachments"]>[number] }> { return this.request(this.route(workspaceId, conversationId, `/attachments/uploads/${safeId(uploadId)}/complete`), { permissions }); }
   cancelUpload(workspaceId: string, conversationId: string, uploadId: string): Promise<{ id: string; state: string }> { return this.request(this.route(workspaceId, conversationId, `/attachments/uploads/${safeId(uploadId)}/cancel`), {}); }
   async uploadAttachment(workspaceId: string, conversationId: string, input: { name: string; mimeType: string; bytes: Uint8Array; requestId?: string }, permissions: Array<{ participantId: string; access: "read" | "edit" }>) {
-    const upload = await this.beginUpload(workspaceId, conversationId, { requestId: input.requestId ?? randomUUID(), name: input.name, mimeType: input.mimeType, size: input.bytes.byteLength });
+    const contentHash = createHash("sha256").update(input.bytes).digest("hex");
+    const upload = await this.beginUpload(workspaceId, conversationId, { requestId: input.requestId ?? randomUUID(), name: input.name, mimeType: input.mimeType, size: input.bytes.byteLength, contentHash });
     let offset = upload.offset;
     while (offset < input.bytes.byteLength) offset = (await this.uploadChunk(workspaceId, conversationId, upload.id, offset, input.bytes.subarray(offset, offset + 128 * 1024))).offset;
     return this.completeUpload(workspaceId, conversationId, upload.id, permissions);

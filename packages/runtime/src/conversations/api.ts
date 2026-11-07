@@ -10,7 +10,7 @@ import { visibleConversationMessages } from "./context.js";
 import { attachmentAccess } from "./attachments.js";
 import { expandHistoryGrant, validateHistorySelection } from "./grants.js";
 import { commitConversationIntent } from "./intent-routing.js";
-import { applyWorkControl, queueWorkContinuation } from "./work-controls.js";
+import { applyWorkControl, queueWorkContinuation, acceptWorkResult } from "./work-controls.js";
 import { ConversationAttachmentStore } from "./attachment-store.js";
 
 function json(response: ServerResponse, status: number, value: unknown) {
@@ -282,10 +282,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             messageId = randomUUID(); transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text, addressedParticipantIds: [value.primaryParticipantId], primaryRevision: value.primaryRevision, status: "queued", intentStatus: "pending", createdAt: new Date().toISOString() });
             commitConversationIntent(value, { messageId, kind: command.action === "supplement" ? "work.update" : "control", ...(command.action === "summary" ? { action: "work.summary" as const } : {}), participantIds: [work.authority.coordinatorParticipantId], targetWorkItemId: work.goal.id, title: command.text.slice(0,80), request: command.text, explanation: "用户提交现有工作的结构化请求", ambiguity: "none", proposedSteps: [] });
           } else if (command.kind === "work.accept") {
-            const work = value.work?.find(work => work.goal.id === command.workItemId); if (!work) throw new ApiError(404, "WORK_NOT_FOUND");
-            if (work.goal.state !== "ready_for_user" || work.goal.revision !== command.expectedWorkRevision || work.resultRevision !== command.expectedResultRevision || work.supplements?.some(item => item.state === "pending") || !work.resultMessageId || work.tasks.some(task => task.required && task.state !== "done")) throw new ApiError(409, "WORK_ACCEPT_STALE");
-            for (const delivery of work.goal.deliveries) { delivery.state = "accepted"; delivery.acceptedVersionId = work.resultMessageId; }
-            work.goal.state = "completed"; work.goal.revision++; work.goal.completion = { acceptedBy: "user", criteriaVersion: work.goal.criteriaVersion, deliveryVersionIds: [work.resultMessageId], reviewIds: [], taskIds: work.tasks.map(task=>task.id), decisionIds: [], sequence: transport.events.length+1 };
+            acceptWorkResult(value, command);
           } else if (command.kind === "work.review") {
             const work = value.work?.find(work=>work.goal.id===command.workItemId),task = work?.tasks.find(task=>task.id===command.taskId);
             if (!work || !task || !work.taskInputs?.[task.id]) throw new ApiError(404,"TASK_NOT_FOUND");
@@ -303,8 +300,12 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (target.classificationAttempts?.some(attempt => attempt.state === "unknown")) throw new ApiError(409, "WAITING_RECONCILE");
             if (command.decision === "confirm_control") {
               const proposal = target.intentProposal;
-              if (proposal?.kind !== "control" || proposal.action !== "work.cancel" || !proposal.targetWorkItemId || command.expectedWorkRevision === undefined || command.expectedAuthorityRevision === undefined) throw new ApiError(409, "CONTROL_CONFIRMATION_INVALID");
-              applyWorkControl(value, { kind: "work.control", action: "cancel", workItemId: proposal.targetWorkItemId, expectedWorkRevision: command.expectedWorkRevision, expectedAuthorityRevision: command.expectedAuthorityRevision });
+              if (proposal?.kind !== "control" || !["work.cancel", "work.accept"].includes(proposal.action ?? "") || !proposal.targetWorkItemId || command.expectedWorkRevision === undefined || command.expectedAuthorityRevision === undefined) throw new ApiError(409, "CONTROL_CONFIRMATION_INVALID");
+              if (proposal.action === "work.accept") {
+                if (command.expectedResultRevision === undefined) throw new ApiError(409, "CONTROL_CONFIRMATION_INVALID");
+                if (value.work?.find(work => work.goal.id === proposal.targetWorkItemId)?.authority.authorityRevision !== command.expectedAuthorityRevision) throw new ApiError(409, "WORK_AUTHORITY_CONFLICT");
+                acceptWorkResult(value, { kind: "work.accept", workItemId: proposal.targetWorkItemId, expectedWorkRevision: command.expectedWorkRevision, expectedResultRevision: command.expectedResultRevision });
+              } else applyWorkControl(value, { kind: "work.control", action: "cancel", workItemId: proposal.targetWorkItemId, expectedWorkRevision: command.expectedWorkRevision, expectedAuthorityRevision: command.expectedAuthorityRevision });
               target.intentStatus = "classified"; target.status = "succeeded"; target.workItemId = proposal.targetWorkItemId;
             } else if (command.decision === "retry_classification") {
               if (target.classificationAttempts?.some(attempt => attempt.state === "unknown")) throw new ApiError(409, "WAITING_RECONCILE");

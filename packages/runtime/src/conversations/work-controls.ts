@@ -3,6 +3,15 @@ import { randomUUID } from "node:crypto";
 import { ConversationControlError } from "./lifecycle.js";
 import { workTerminal } from "./work-status.js";
 
+export function acceptWorkResult(value: Conversation, command: Extract<ConversationCommand, { kind: "work.accept" }>): void {
+  const work = value.work?.find(work => work.goal.id === command.workItemId);
+  if (!work) throw new ConversationControlError(404, "WORK_NOT_FOUND");
+  if (work.goal.state !== "ready_for_user" || work.goal.revision !== command.expectedWorkRevision || work.resultRevision !== command.expectedResultRevision || work.supplements?.some(item => item.state === "pending") || !work.resultMessageId || work.tasks.some(task => task.required && task.state !== "done")) throw new ConversationControlError(409, "WORK_ACCEPT_STALE");
+  for (const delivery of work.goal.deliveries) { delivery.state = "accepted"; delivery.acceptedVersionId = work.resultMessageId; }
+  work.goal.state = "completed"; work.goal.revision++;
+  work.goal.completion = { acceptedBy: "user", criteriaVersion: work.goal.criteriaVersion, deliveryVersionIds: [work.resultMessageId], reviewIds: [], taskIds: work.tasks.map(task => task.id), decisionIds: [], sequence: value.transport!.events.length + 1 };
+}
+
 export function queueWorkContinuation(value: Conversation, work: NonNullable<Conversation["work"]>[number]): void {
   if (value.transport?.messages.some(message => message.workItemId === work.goal.id && !message.senderParticipantId && ["queued", "running"].includes(message.status))) return;
   for (const task of work.tasks) if (work.taskInputs?.[task.id] && ["waiting_user", "interrupted"].includes(task.state)) {

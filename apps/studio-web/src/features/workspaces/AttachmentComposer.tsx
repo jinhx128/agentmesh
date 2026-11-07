@@ -7,12 +7,24 @@ type Permission = {
     participantId: string;
     access: "read" | "edit";
 };
+interface UploadSource { name: string; size: number; type: string; read: (offset: number, length: number) => Promise<Uint8Array>; release?: () => Promise<void> }
+async function hashUploadSource(file: UploadSource): Promise<string> {
+    const bytes = new Uint8Array(file.size);
+    for (let offset = 0; offset < file.size; offset += 128 * 1024) {
+        const length = Math.min(128 * 1024, file.size - offset), chunk = await file.read(offset, length);
+        if (chunk.length !== length) throw new Error("UPLOAD_SOURCE_CHANGED");
+        bytes.set(chunk, offset);
+    }
+    return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+interface DroppedItems { files: Array<{ id: string; name: string; size: number }>; errors: string[] }
 interface PendingUpload {
     key: string;
     requestId: string;
     name: string;
     size: number;
     mimeType: string;
+    contentHash?: string;
     uploadId?: string;
     offset: number;
     state: "uploading" | "waiting_file" | "ready" | "failed" | "cancelled";
@@ -39,6 +51,8 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
         return [];
     } });
     const [fresh, setFresh] = useState<Record<string, Attachment>>({}), [error, setError] = useState<string>();
+    const [preparing, setPreparing] = useState(0), pendingSources = useRef(Promise.resolve());
+    const uploadsRef = useRef(uploads); uploadsRef.current = uploads;
     const [replacement, setReplacement] = useState<{
         attachment: Attachment;
         permissions: Permission[];
@@ -47,23 +61,24 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
     selected.current = selectedIds;
     const route = (suffix: string) => `/api/v1/conversations/${encodeURIComponent(conversation.id)}/attachments${suffix}?workspaceId=${encodeURIComponent(conversation.workspaceId)}`;
     useEffect(() => { alive.current = true; return () => { alive.current = false; onBusy(false); }; }, []);
-    useEffect(() => { onBusy(uploads.some(upload => upload.state === "uploading")); try {
+    useEffect(() => { onBusy(preparing > 0 || uploads.some(upload => upload.state === "uploading")); try {
         localStorage.setItem(storageKey, JSON.stringify(uploads));
     }
-    catch { } }, [uploads]);
+    catch { } }, [uploads, preparing]);
     const update = (key: string, next: Partial<PendingUpload>) => { if (alive.current)
         setUploads(current => current.map(upload => upload.key === key ? { ...upload, ...next } : upload)); };
     const attachments = new Map((conversation.attachments ?? []).map(attachment => [attachment.id, attachment]));
     for (const attachment of Object.values(fresh))
         if ((attachments.get(attachment.id)?.permissionRevision ?? -1) <= attachment.permissionRevision)
             attachments.set(attachment.id, attachment);
-    const uploadFile = async (file: File) => {
-        const prior = uploads.find(upload => upload.name === file.name && upload.size === file.size && ["waiting_file", "failed"].includes(upload.state));
-        const item: PendingUpload = prior ? { ...prior, state: "uploading", error: undefined } : { key: crypto.randomUUID(), requestId: crypto.randomUUID(), name: file.name, size: file.size, mimeType: file.type || "application/octet-stream", offset: 0, state: "uploading" };
+    const uploadFile = async (file: UploadSource) => {
         if (file.size > 128 * 1024 * 1024) {
             setError("单个附件不能超过128 MiB。");
             return;
         }
+        const contentHash = await hashUploadSource(file);
+        const prior = uploadsRef.current.find(upload => upload.name === file.name && upload.size === file.size && upload.contentHash === contentHash && ["waiting_file", "failed"].includes(upload.state));
+        const item: PendingUpload = prior ? { ...prior, state: "uploading", error: undefined } : { key: crypto.randomUUID(), requestId: crypto.randomUUID(), name: file.name, size: file.size, contentHash, mimeType: file.type || "application/octet-stream", offset: 0, state: "uploading" };
         setUploads(current => prior ? current.map(upload => upload.key === prior.key ? item : upload) : [...current, item]);
         cancelled.current.delete(item.key);
         try {
@@ -71,14 +86,15 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
                 id: string;
                 offset: number;
                 state: string;
-            }>(route("/uploads"), { requestId: item.requestId, name: item.name, mimeType: item.mimeType, size: item.size });
+            }>(route("/uploads"), { requestId: item.requestId, name: item.name, mimeType: item.mimeType, size: item.size, contentHash });
             item.uploadId = started.id;
             update(item.key, { uploadId: started.id, offset: started.offset });
             let offset = started.offset;
             while (offset < file.size) {
                 if (cancelled.current.has(item.key))
                     throw new Error("UPLOAD_CANCELLED");
-                const bytes = new Uint8Array(await file.slice(offset, offset + 128 * 1024).arrayBuffer());
+                const bytes = await file.read(offset, Math.min(128 * 1024, file.size - offset));
+                if (bytes.length !== Math.min(128 * 1024, file.size - offset)) throw new Error("UPLOAD_SOURCE_CHANGED");
                 const next = await client.postJson<{
                     offset: number;
                 }>(route(`/uploads/${encodeURIComponent(started.id)}/chunk`), { offset, data: base64(bytes) });
@@ -108,9 +124,32 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
             update(item.key, { state: cancelled.current.has(item.key) ? "cancelled" : "failed", error: message });
         }
     };
+    const uploadRef = useRef(uploadFile); uploadRef.current = uploadFile;
+    const enqueueFile = (file: UploadSource) => {
+        setPreparing(count => count + 1);
+        pendingSources.current = pendingSources.current.then(() => uploadRef.current(file)).catch(failure => { if (alive.current) setError(String(failure)); }).finally(async () => {
+            await file.release?.().catch(() => {});
+            if (alive.current) setPreparing(count => count - 1);
+        });
+    };
+    useEffect(() => {
+        let disposed = false, release: (() => void) | undefined;
+        void Promise.all([import("@tauri-apps/api/event"), import("@tauri-apps/api/core")]).then(async ([{ listen }, { invoke }]) => {
+            const unlisten = await listen<DroppedItems>("agentmesh://items-dropped", event => {
+                if (disposed) return;
+                if (event.payload.errors.length) setError(event.payload.errors.join(" · "));
+                for (const file of event.payload.files) enqueueFile({ name: file.name, size: file.size, type: "application/octet-stream",
+                    read: async (offset, length) => { const encoded = await invoke<string>("desktop_drop_file_chunk", { id: file.id, offset, length }); return Uint8Array.from(atob(encoded), char => char.charCodeAt(0)); },
+                    release: () => invoke<void>("desktop_drop_file_release", { id: file.id }),
+                });
+            });
+            if (disposed) unlisten(); else release = unlisten;
+        }).catch(() => {});
+        return () => { disposed = true; release?.(); };
+    }, []);
     const choose = (files: FileList | null) => { if (files)
         for (const file of Array.from(files).slice(0, 16))
-            void uploadFile(file); };
+            enqueueFile({ name: file.name, size: file.size, type: file.type, read: async (offset, length) => new Uint8Array(await file.slice(offset, offset + length).arrayBuffer()) }); };
     const permissions = async (attachment: Attachment, next: Permission[], replace = false) => {
         setError(undefined);
         try {
@@ -148,6 +187,7 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
     <input ref={input} type="file" multiple hidden onChange={event => { choose(event.currentTarget.files); event.currentTarget.value = ""; }}/>
     <Group><Button size="xs" variant="light" onClick={() => input.current?.click()}>选择文件或拖拽到这里</Button><Text size="xs" c="dimmed">上传副本，源文件保持原样；每个附件分别授权。</Text></Group>
     {error && <Alert color="red">{error}</Alert>}
+    {preparing > 0 && <Text size="xs" c="dimmed">正在核对源文件内容并上传（{preparing} 个文件），完成后才能发送。</Text>}
     {replacement && <Alert color="yellow"><Text size="sm">收窄权限需要在安全边界替换有关成员绑定。旧工具私有记忆可能不保留；活动或未知调用必须先核对。</Text><Button size="xs" mt="xs" onClick={() => void permissions(replacement.attachment, replacement.permissions, true)}>确认替换后应用此权限</Button></Alert>}
     {uploads.filter(upload => upload.state !== "ready").map(upload => <Card key={upload.key} withBorder p="xs"><Group justify="space-between"><Text size="sm">{upload.name} · {upload.state === "uploading" ? "上传中" : upload.state === "waiting_file" ? "重新选择同一文件以恢复" : upload.state === "cancelled" ? "已取消" : "上传失败，可重新选择重试"}</Text>{upload.state === "uploading" && <Button size="compact-xs" variant="subtle" onClick={() => { cancelled.current.add(upload.key); if (upload.uploadId)
         void client.postJson(route(`/uploads/${encodeURIComponent(upload.uploadId)}/cancel`), {}).catch(failure => setError(String(failure))); update(upload.key, { state: "cancelled" }); }}>取消上传</Button>}</Group><Progress value={upload.size ? upload.offset / upload.size * 100 : 0}/>{upload.error && <Text size="xs" c="red">{upload.error}</Text>}</Card>)}

@@ -27,7 +27,7 @@ export function WorkspaceClient() {
   const [settings, setSettings] = useState(false);
   const [invite, setInvite] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{ workspaceId: string; conversationId: string; revision: number; title: string }>();
-  const [cancelTarget, setCancelTarget] = useState<{ workspaceId: string; conversationId: string; revision: number; title: string; command: ConversationCommand }>();
+  const [controlTarget, setControlTarget] = useState<{ workspaceId: string; conversationId: string; revision: number; title: string; action: "cancel" | "accept"; resultText?: string; command: ConversationCommand }>();
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [evidence, setEvidence] = useState<MessageEvidence>();
   const [composerOptions,setComposerOptions]=useState<Record<string,ComposerOptions>>({}),[localProgress,setLocalProgress]=useState<string>();
@@ -61,7 +61,7 @@ export function WorkspaceClient() {
   useEffect(() => {
     let disposed = false, release: (() => void) | undefined;
     void import("@tauri-apps/api/event").then(async ({ listen }) => {
-      const unlisten = await listen<{ paths: string[] }>("tauri://drag-drop", event => { if (event.payload.paths.length === 1) void open(event.payload.paths[0]); });
+      const unlisten = await listen<{ directories: string[]; files: unknown[] }>("agentmesh://items-dropped", event => { if (event.payload.directories.length === 1 && !event.payload.files.length) void open(event.payload.directories[0]); });
       if (disposed) unlisten(); else release = unlisten;
     }).catch(() => {});
     return () => { disposed = true; release?.(); };
@@ -143,10 +143,10 @@ export function WorkspaceClient() {
           <Text style={{ whiteSpace: "pre-wrap" }}>{message.text}</Text>
           {message.intentStatus && <Badge variant="light">{message.intentStatus === "pending" ? "等待意图分类" : message.intentStatus === "classifying" ? "正在判断意图" : message.intentStatus === "failed" ? "分类失败，后续意图等待" : message.intentStatus === "needs_user_choice" ? "等待选择处理方式" : message.intentKind === "work.create" ? "工作项已保存" : message.intentKind === "work.update" ? "补充已保存，等待协调成员处理" : "意图已确定"}</Badge>}
           {["needs_user_choice", "failed"].includes(message.intentStatus ?? "") && <Stack gap="xs"><Text size="sm">{message.intentProposal?.explanation ?? message.classificationAttempts?.at(-1)?.code ?? "请选择处理方式，原请求会保留。"}</Text><Group>
-            {message.intentProposal?.action === "work.cancel" && current.work?.find(work => work.goal.id === message.intentProposal?.targetWorkItemId) && <Button size="xs" color="red" variant="light" disabled={busy} onClick={() => {
+            {["work.cancel", "work.accept"].includes(message.intentProposal?.action ?? "") && current.work?.find(work => work.goal.id === message.intentProposal?.targetWorkItemId) && <Button size="xs" color="red" variant="light" disabled={busy} onClick={() => {
               const work = current.work!.find(work => work.goal.id === message.intentProposal!.targetWorkItemId)!;
-              setCancelTarget({ workspaceId, conversationId: selected, revision: current.revision, title: work.goal.title, command: { kind: "intent.resolve", messageId: message.id, decision: "confirm_control", expectedWorkRevision: work.goal.revision, expectedAuthorityRevision: work.authority.authorityRevision } });
-            }}>确认取消原目标…</Button>}
+              setControlTarget({ workspaceId, conversationId: selected, revision: current.revision, title: work.goal.title, action: message.intentProposal!.action === "work.accept" ? "accept" : "cancel", resultText: page?.messages.find(item => item.id === work.resultMessageId)?.text, command: { kind: "intent.resolve", messageId: message.id, decision: "confirm_control", expectedWorkRevision: work.goal.revision, expectedAuthorityRevision: work.authority.authorityRevision, ...(message.intentProposal!.action === "work.accept" ? { expectedResultRevision: work.resultRevision } : {}) } });
+            }}>{message.intentProposal?.action === "work.accept" ? "确认采纳当前成果…" : "确认取消原目标…"}</Button>}
             <Button size="xs" variant="light" disabled={busy} onClick={() => void perform({ kind: "intent.resolve", messageId: message.id, decision: "chat" }).catch(failure => setError(errorText(failure)))}>作为普通讨论</Button>
             <Button size="xs" variant="light" disabled={busy} onClick={() => void perform({ kind: "intent.resolve", messageId: message.id, decision: "work.create" }).catch(failure => setError(errorText(failure)))}>明确新建工作</Button>
             {message.intentStatus === "failed" && !message.classificationAttempts?.some(attempt => attempt.state === "unknown") && <Button size="xs" variant="light" disabled={busy} onClick={() => void perform({ kind: "intent.resolve", messageId: message.id, decision: "retry_classification" }).catch(failure => setError(errorText(failure)))}>重试分类</Button>}
@@ -178,13 +178,13 @@ export function WorkspaceClient() {
           .catch(failure => { setDeleteTarget(undefined); setError(errorText(failure)); }).finally(() => setBusy(false));
       }}>确认删除并保留记录</Button></Group>
     </Stack></Modal>
-    <Modal opened={!!cancelTarget} onClose={() => setCancelTarget(undefined)} title="确认取消工作"><Stack><Text>取消“{cancelTarget?.title}”。活动回合停止并核对后才记为取消，已有成果和文件保留。</Text><Group justify="flex-end"><Button variant="default" onClick={() => setCancelTarget(undefined)}>保留工作</Button><Button color="red" disabled={busy} onClick={() => {
-      if (!cancelTarget) return;
-      const target = cancelTarget; setBusy(true); setError(undefined);
+    <Modal opened={!!controlTarget} onClose={() => setControlTarget(undefined)} title={controlTarget?.action === "accept" ? "确认采纳成果" : "确认取消工作"}><Stack><Text>{controlTarget?.action === "accept" ? `采纳“${controlTarget.title}”的以下已提交成果；版本变化会拒绝本次确认。` : `取消“${controlTarget?.title}”。活动回合停止并核对后才记为取消，已有成果和文件保留。`}</Text>{controlTarget?.action === "accept" && <Text style={{ whiteSpace: "pre-wrap", maxHeight: 300, overflow: "auto" }}>{controlTarget.resultText ?? "成果消息尚未载入，请先读取对应历史消息再采纳。"}</Text>}<Group justify="flex-end"><Button variant="default" onClick={() => setControlTarget(undefined)}>保留工作</Button><Button color={controlTarget?.action === "accept" ? "blue" : "red"} disabled={busy || controlTarget?.action === "accept" && !controlTarget.resultText} onClick={() => {
+      if (!controlTarget) return;
+      const target = controlTarget; setBusy(true); setError(undefined);
       void client.postJson<Receipt>(route(target.workspaceId, target.conversationId, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId: crypto.randomUUID(), workspaceId: target.workspaceId, conversationId: target.conversationId, expectedRevision: target.revision, command: target.command })
-        .then(() => { setCancelTarget(undefined); if (selectedRef.current === conversationDraftKey(target.workspaceId, target.conversationId)) setRefreshVersion(value => value + 1); })
-        .catch(failure => { setCancelTarget(undefined); setError(errorText(failure)); }).finally(() => setBusy(false));
-    }}>确认取消此工作</Button></Group></Stack></Modal>
+        .then(() => { setControlTarget(undefined); if (selectedRef.current === conversationDraftKey(target.workspaceId, target.conversationId)) setRefreshVersion(value => value + 1); })
+        .catch(failure => { setControlTarget(undefined); setError(errorText(failure)); }).finally(() => setBusy(false));
+    }}>{controlTarget?.action === "accept" ? "确认采纳此成果" : "确认取消此工作"}</Button></Group></Stack></Modal>
   </>;
 }
 

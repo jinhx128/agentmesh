@@ -23,7 +23,7 @@ const validateProfile = async (profile: ConversationProfile): Promise<Conversati
 const capabilities = new ConversationCapabilities(authorityRoot);
 const conversations = createConversationApi({ root: authorityRoot, classifyMessages: true, validateProfile, validateHistoryIsolation: profile => capabilities.verified(profile) });
 const attachments = createConversationAttachmentApi(conversations);
-const classificationProfile: ConversationProfile = { toolId: "claude-code-cli", model: "claude-sonnet-4-6", reasoningEffort: "none" };
+const classificationProfile: ConversationProfile = { toolId: "claude-code-cli", model: "claude-sonnet-5", reasoningEffort: "none" };
 const intentClassifier = new ConversationIntentClassifier(64, 20_000, classificationProfile);
 const executor = new ConversationExecutor(conversations, new NativeConversationRunner(conversations, profile => capabilities.verified(profile)), {
   classify: async (value, messageId, text, participantIds, signal) => {
