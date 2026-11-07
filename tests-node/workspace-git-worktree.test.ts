@@ -7,6 +7,17 @@ import { execFileSync } from 'node:child_process';
 import { GitWorktreeService } from '../packages/runtime/src/workspaces/git-worktree.js';
 import { WorkspaceGitService } from '../packages/runtime/src/workspaces/git.js';
 async function fixture() { const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'am-p53-'))), repo = path.join(root, 'repo'), authority = path.join(root, 'client-v1'); mkdirSync(repo); mkdirSync(authority, { mode: 0o700 }); const git = (args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }); git(['init', '-q']); git(['config', 'user.email', 'test@example.com']); git(['config', 'user.name', 'test']); writeFileSync(path.join(repo, 'a.txt'), 'before\n'); writeFileSync(path.join(repo, 'user.txt'), 'user\n'); git(['add', '.']); git(['commit', '-qm', 'initial']); const st = statSync(repo), resolve = () => ({ id: 'w', path: repo, label: 'repo', dev: st.dev, ino: st.ino }), service = new GitWorktreeService(resolve, authority), r = (await new WorkspaceGitService(resolve).discover('w'))[0]; return { root, repo, authority, git, service, r }; }
+test('first Git root creation refuses stale HEAD before copying selected dirty files', async () => {
+    const f = await fixture();
+    try {
+        writeFileSync(path.join(f.repo, 'a.txt'), 'new commit\n');
+        f.git(['add', 'a.txt']); f.git(['commit', '-qm', 'advance']);
+        writeFileSync(path.join(f.repo, 'user.txt'), 'dirty after drift\n');
+        await assert.rejects(f.service.create('w', f.r.id, { conversationId: 'c', requestId: 'stale-first', expectedBase: f.r.head!, includeDirtyPaths: ['user.txt'] }), /GIT_BASE_STALE/);
+        assert.equal(existsSync(path.join(f.root, 'execution-v1')), false);
+        assert.equal(readFileSync(path.join(f.repo, 'user.txt'), 'utf8'), 'dirty after drift\n');
+    } finally { rmSync(f.root, { recursive: true, force: true }); }
+});
 test('independent Git roots keep same-name edits separate and require an exact diff preview before apply', async () => { const f = await fixture(); try {
     const a = await f.service.create('w', f.r.id, { conversationId: 'a', requestId: 'a', expectedBase: f.r.head! }), b = await f.service.create('w', f.r.id, { conversationId: 'b', requestId: 'b', expectedBase: f.r.head! });
     writeFileSync(path.join(a.path, 'a.txt'), 'after A\n');
@@ -108,3 +119,61 @@ test('Git mutation children have durable process identities before touching user
 });
 
 test('moved source repository blocks worktree reuse without deleting the worktree',async()=>{const f=await fixture();try{const wt=await f.service.create('w',f.r.id,{conversationId:'c',requestId:'source-move',expectedBase:f.r.head!});const{renameSync}=await import('node:fs');renameSync(f.repo,f.repo+'-moved');assert.throws(()=>f.service.read(wt.id),/GIT_ROOT_IDENTITY_CHANGED/);assert.equal(readFileSync(path.join(wt.path,'a.txt'),'utf8'),'before\n');}finally{rmSync(f.root,{recursive:true,force:true});}});
+
+test('unselected private, large and linked dirty files do not block isolated work or delivery', async () => {
+    const f = await fixture();
+    try {
+        const { symlinkSync, linkSync } = await import('node:fs');
+        mkdirSync(path.join(f.repo, '.claude'));
+        writeFileSync(path.join(f.repo, '.claude', 'local.json'), 'private local configuration');
+        writeFileSync(path.join(f.repo, 'large.bin'), Buffer.alloc(5 * 1024 * 1024, 1));
+        symlinkSync('user.txt', path.join(f.repo, 'link.txt'));
+        linkSync(path.join(f.repo, 'user.txt'), path.join(f.repo, 'hard.txt'));
+        writeFileSync(path.join(f.repo, 'user.txt'), 'unrelated hardlinked dirty file');
+        const wt = await f.service.create('w', f.r.id, { conversationId: 'c', requestId: 'unselected', expectedBase: f.r.head! });
+        assert.equal((await f.service.preview(wt)).patch, '');
+        writeFileSync(path.join(wt.path, 'a.txt'), 'safe result\n');
+        const preview = await f.service.preview(wt);
+        assert.match(preview.patch, /safe result/);
+        assert.doesNotMatch(preview.patch, /private local configuration|unrelated hardlinked/);
+        writeFileSync(path.join(f.repo, 'large.bin'), Buffer.alloc(5 * 1024 * 1024, 2));
+        await assert.rejects(f.service.apply(wt, preview.token, 'stale-large'), /GIT_MERGE_PREVIEW_STALE/);
+        const refreshed = await f.service.preview(wt);
+        await f.service.apply(wt, refreshed.token, 'safe');
+        assert.equal(readFileSync(path.join(f.repo, 'a.txt'), 'utf8'), 'safe result\n');
+        assert.equal(readFileSync(path.join(f.repo, '.claude', 'local.json'), 'utf8'), 'private local configuration');
+        assert.equal(readFileSync(path.join(f.repo, 'user.txt'), 'utf8'), 'unrelated hardlinked dirty file');
+    } finally {
+        rmSync(f.root, { recursive: true, force: true });
+    }
+});
+
+test('explicitly selected unsafe dirty paths and unsafe delivery changes remain rejected', async () => {
+    const f = await fixture();
+    try {
+        mkdirSync(path.join(f.repo, '.claude'));
+        writeFileSync(path.join(f.repo, '.claude', 'local.json'), 'private');
+        await assert.rejects(f.service.create('w', f.r.id, { conversationId: 'c', requestId: 'private', expectedBase: f.r.head!, includeDirtyPaths: ['.claude/local.json'] }), /FILE_PATH_DENIED/);
+        const wt = await f.service.create('w', f.r.id, { conversationId: 'c', requestId: 'safe', expectedBase: f.r.head! });
+        const { symlinkSync } = await import('node:fs');
+        symlinkSync('a.txt', path.join(wt.path, 'result-link'));
+        await assert.rejects(f.service.preview(wt), /FILE_SYMLINK_DENIED/);
+    } finally {
+        rmSync(f.root, { recursive: true, force: true });
+    }
+});
+
+test('an unfinished root preparation intent remains unknown even when source HEAD changed', async () => {
+    const f = await fixture();
+    try {
+        await f.service.create('w', f.r.id, { conversationId: 'c', requestId: 'seed', expectedBase: f.r.head! });
+        const { fileDigest } = await import('../packages/runtime/src/workspaces/files.js');
+        const id = 'wt-' + fileDigest(JSON.stringify(['w', 'c', 'prepared'])).slice(0, 40);
+        writeFileSync(path.join(f.authority, 'activity', 'git-execution-roots', id + '-intent.json'), JSON.stringify({ id, workspaceId: 'w', repositoryId: f.r.id, base: f.r.head }), { mode: 0o600 });
+        writeFileSync(path.join(f.repo, 'a.txt'), 'new source commit\n');
+        f.git(['add', 'a.txt']); f.git(['commit', '-qm', 'source changed']);
+        await assert.rejects(f.service.create('w', f.r.id, { conversationId: 'c', requestId: 'prepared', expectedBase: f.r.head! }), /GIT_ROOT_PREPARATION_UNKNOWN/);
+    } finally {
+        rmSync(f.root, { recursive: true, force: true });
+    }
+});

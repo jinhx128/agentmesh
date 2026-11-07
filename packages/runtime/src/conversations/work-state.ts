@@ -5,6 +5,20 @@ import { settleWorkControl } from "./work-controls.js";
 type Message = ConversationTransport["messages"][number];
 type Turn = NonNullable<Conversation["turns"]>[number];
 
+export function settleExhaustedWorkBudget(value: Conversation, workItemId: string): boolean {
+  const work = value.work?.find(w => w.goal.id === workItemId);
+  if (!work || workTerminal(work.goal.state) || work.goal.state === 'paused' || work.pendingControl) return false;
+  const budget = work.goal.budget;
+  if (budget.chargedCalls < budget.maxCalls && budget.activeElapsedMs < budget.activeDurationMs) return false;
+  if (work.goal.state !== 'waiting_user') { work.goal.state = 'waiting_user'; work.goal.revision++; }
+  for (const task of work.tasks) {
+    if (['done', 'failed', 'cancelled'].includes(task.state) || value.turns?.some(t => t.workItemId === workItemId && t.taskId === task.id && ['starting', 'running', 'unknown'].includes(t.state))) continue;
+    if (task.state !== 'waiting_user') { task.state = 'waiting_user'; task.revision++; }
+    task.nextStep = '工作预算已用尽，需要用户处理';
+  }
+  return true;
+}
+
 export function prepareWorkMessage(value: Conversation, message: Message): boolean {
   if (!message.workItemId) return true;
   const work = value.work?.find(work => work.goal.id === message.workItemId);
@@ -23,7 +37,7 @@ export function prepareWorkMessage(value: Conversation, message: Message): boole
   return true;
 }
 
-export function settleWorkTurn(value: Conversation, turn: Turn, state: Turn["state"], outputMessageId: string | null, startedAt?: string | null, endedAt?: string | null, output?: ConversationWorkOutput): void {
+export function settleWorkTurn(value: Conversation, turn: Turn, state: Turn["state"], outputMessageId: string | null, startedAt?: string | null, endedAt?: string | null, output?: ConversationWorkOutput, hasToolResults = false): void {
   if (!turn.workItemId) return;
   const work = value.work?.find(work => work.goal.id === turn.workItemId);
   if (!work || workTerminal(work.goal.state)) return;
@@ -43,6 +57,7 @@ export function settleWorkTurn(value: Conversation, turn: Turn, state: Turn["sta
   // A successful commit receipts the exact inputs frozen for this turn, never later inputs.
   for (const item of supplements) if (item.state === "pending" && turn.supplementIds?.includes(item.id)) { item.state = "consumed"; item.consumedTurnId = turn.id; }
   work.resultMessageId = outputMessageId; work.resultRevision = (work.resultRevision ?? 0) + 1;
+  if (hasToolResults) return;
   if (output?.disposition === "wait" || output?.disposition === "continue" && !output.actions.length) {
     work.goal.state = "waiting_user"; work.goal.revision++;
     for (const task of work.tasks) if (!work.taskInputs?.[task.id]) { task.state = "waiting_user"; task.nextStep = output.text; }

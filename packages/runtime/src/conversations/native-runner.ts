@@ -77,13 +77,14 @@ export class NativeConversationRunner implements ConversationTurnRunner {
             const body = text.trim(), wrapped = /^```(?:json)?\s*\n([\s\S]*?)\n```$/.exec(body);
             workOutput = ConversationWorkOutputWithFilesSchema.parse(JSON.parse(wrapped ? wrapped[1] : body)); text = workOutput.text;
             if (turn.reviewTask && !workOutput.review) throw new Error("TASK_REVIEW_EVIDENCE_REQUIRED");
+            // Reject the protocol before any runtime file action can have an effect.
+            if (workOutput.fileActions?.length && (turn.channel !== 'execution' || workOutput.actions.length)) throw new Error('FILE_ACTION_INVALID');
           }
         }
         catch { state = "failed"; code = "PROVIDER_PROTOCOL_INVALID"; }
       }
       if(state==='succeeded'&&turn.channel==='execution'&&workOutput?.disposition==='done'&&!workOutput.fileActions?.length){const latest=this.api.store.read(conversation.workspaceId,conversation.id);try{assertFileCompletion(latest,turn.workItemId!,workspaceFileService(this.api.store,latest));}catch(e){toolResults=[{error:e instanceof Error?e.message:'FILE_CHECK_REQUIRED'}];workOutput={...workOutput,disposition:'continue'};}}
       if(state==='succeeded'&&workOutput?.fileActions?.length){
-        if(turn.channel!=='execution'||workOutput.actions.length)throw Error('FILE_ACTION_INVALID');
         const executed=await executeConversationFileActions(this.api,conversation,turn.id,workOutput.fileActions);
         toolResults=executed.results;fileSources=executed.sources;
         workOutput={...workOutput,disposition:'continue'};

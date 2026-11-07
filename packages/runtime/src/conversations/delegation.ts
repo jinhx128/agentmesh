@@ -84,11 +84,17 @@ export function scheduleConversationTasks(value: Conversation): boolean {
   return changed;
 }
 
+export function assertConversationTaskTurn(value: Conversation, turn: Turn) {
+  const work = value.work?.find(work => work.goal.id === turn.workItemId);
+  const task = work?.tasks.find(task => task.id === turn.taskId), input = turn.taskId ? work?.taskInputs?.[turn.taskId] : undefined;
+  if (!task || !input || (turn.reviewTask ? task.reviewerId : task.ownerId) !== turn.participantId || task.revision !== turn.taskRevision) reject('TASK_OWNERSHIP_CONFLICT');
+  return { task, input };
+}
+
 export function settleConversationTask(value: Conversation, turn: Turn, state: string, outputMessageId: string | null, output?: ConversationWorkOutput): void {
   const work = value.work?.find(work => work.goal.id === turn.workItemId);
   if (!work || !turn.taskId) return;
-  const task = work.tasks.find(task => task.id === turn.taskId), input = work.taskInputs?.[turn.taskId];
-  if (!task || !input || (turn.reviewTask ? task.reviewerId : task.ownerId) !== turn.participantId || task.revision !== turn.taskRevision) reject("TASK_OWNERSHIP_CONFLICT");
+  const { task, input } = assertConversationTaskTurn(value, turn);
   if (state === "unknown") return;
   if (state !== "succeeded" || !outputMessageId) { task.state = state === "cancelled" ? "interrupted" : "failed"; task.revision++; return; }
   if (turn.reviewTask) {

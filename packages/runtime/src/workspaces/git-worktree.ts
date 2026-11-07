@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync, chmodSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { gitCommand, WorkspaceGitService } from './git.js';
+import { gitCommand, parseGitStatus, WorkspaceGitService } from './git.js';
 import { WorkspaceFileService, fileDigest } from './files.js';
 import type { ClientWorkspace } from '../conversations/storage.js';
 import { InvocationResourcePermits } from '../invocations/resource-permits.js';
@@ -15,6 +15,15 @@ export class GitWorktreeService {
     constructor(private readonly resolveWorkspace: (id: string) => ClientWorkspace | undefined, private readonly authorityRoot: string) { this.git = new WorkspaceGitService(resolveWorkspace); }
     private records() { return roomDirectory(this.authorityRoot, ['activity', 'git-execution-roots'], true); }
     private file(id: string) { Id.parse(id); return path.join(this.records(), id + '.json'); }
+    hasMutationEvidence(workspaceId: string, conversationId: string, requestId: string, operation: 'configure' | 'apply', rootId?: string): boolean {
+        if (operation === 'configure') {
+            const id = 'wt-' + fileDigest(JSON.stringify([workspaceId, conversationId, requestId])).slice(0, 40);
+            return existsSync(this.file(id)) || existsSync(path.join(this.records(), id + '-intent.json'));
+        }
+        if (!rootId) return true; // Without a root identity we cannot prove absence of effects.
+        const receipt = path.join(this.records(), 'apply-' + fileDigest(JSON.stringify([rootId, requestId])) + '.json');
+        return existsSync(receipt) || existsSync(receipt + '.intent');
+    }
     read(id: string): GitWorktree { const file = this.file(id), stat = lstatSync(file); if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 0o077) !== 0)
         throw Error('GIT_ROOT_RECORD_INVALID'); const r = RecordSchema.parse(JSON.parse(readFileSync(file, 'utf8'))); if (r.id !== id)
         throw Error('GIT_ROOT_RECORD_INVALID'); this.assertCurrent(r); return r; }
@@ -64,13 +73,29 @@ export class GitWorktreeService {
             return gitCommand(root,args,{input,onSpawn:async current=>{pid=current;await permit.bindProcess(current);bound=true;}});
         };
         try{permit.assertCurrent();return await operation(mutate);}
+        catch(error){
+            // A spawned mutation may already have changed files, even on nonzero exit.
+            // Keep its durable intent and conversation fence until reconciled.
+            if(pid)throw Error('GIT_PROCESS_OUTCOME_UNKNOWN');
+            throw error;
+        }
         finally{if(bound){if(!await permit.releaseExited())throw Error('GIT_PROCESS_OUTCOME_UNKNOWN');}else if(pid){if(!await permit.releaseStoppedUnbound(pid))throw Error('GIT_PROCESS_OUTCOME_UNKNOWN');}else await permit.releaseUnspawned();}
     }
-    private async tree(root: string, workspaceId: string, base: string, extraPaths: string[] = []): Promise<string> {
+    private async state(root: string) {
+        const filter = await gitCommand(root, ['config', '--get-regexp', '^filter\\.'], { allowCodes: [1] });
+        if (filter.text.trim()) throw Error('GIT_FILTER_EXECUTION_UNSUPPORTED');
+        const [head, status] = await Promise.all([
+            gitCommand(root, ['rev-parse', '--verify', 'HEAD']),
+            gitCommand(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=all']),
+        ]);
+        if (status.truncated) throw Error('GIT_STATUS_LIMIT');
+        return { head: head.text.trim(), status: parseGitStatus(status.text) };
+    }
+    private async tree(root: string, workspaceId: string, base: string, selectedPaths?: string[]): Promise<string> {
         const index = path.join(this.records(), '.index-' + randomUUID()), env = { indexFile: index };
         try {
             await gitCommand(root, ['read-tree', base], env);
-            const status = await this.git.read(root), paths = [...new Set([...status.status.flatMap(s => [s.path, ...(s.oldPath ? [s.oldPath] : [])]), ...extraPaths])];
+            const paths = [...new Set(selectedPaths ?? (await this.state(root)).status.flatMap(s => [s.path, ...(s.oldPath ? [s.oldPath] : [])]))];
             if (paths.length > 2000)
                 throw Error('GIT_DELIVERY_LIMIT');
             const files = this.files(root, workspaceId);
@@ -98,6 +123,36 @@ export class GitWorktreeService {
             }
         }
     }
+    private metadata(root: string, relative: string) {
+        if (!relative || relative.includes('\0') || path.isAbsolute(relative) || relative.split('/').some(p => !p || p === '.' || p === '..'))
+            throw Error('GIT_PATH_DENIED');
+        // Record metadata only; never follow a link or ingest unrelated private bytes.
+        let full = root;
+        for (const part of relative.split('/')) {
+            full = path.join(full, part);
+            const s = lstatSync(full, { throwIfNoEntry: false });
+            if (!s) return null;
+            if (s.isSymbolicLink() || full === path.join(root, relative) || !s.isDirectory())
+                return [s.dev, s.ino, s.mode, s.nlink, s.size, s.mtimeMs, s.ctimeMs];
+        }
+        return null;
+    }
+    private async deliveryPaths(record: GitWorktree, resultTree: string) {
+        const result = await gitCommand(record.path, ['diff', '--name-only', '--no-renames', '-z', record.baselineTree, resultTree, '--']);
+        const paths = result.text.split('\0').filter(Boolean);
+        if (result.truncated || paths.length > 2000) throw Error('GIT_DELIVERY_LIMIT');
+        return paths;
+    }
+    private async targetState(record: GitWorktree, paths: string[]) {
+        const state = await this.state(record.repositoryRoot);
+        const dirtyPaths = [...new Set(state.status.flatMap(s => [s.path, ...(s.oldPath ? [s.oldPath] : [])]))].sort();
+        if (dirtyPaths.length > 2000) throw Error('GIT_DELIVERY_LIMIT');
+        const metadata = dirtyPaths.map(p => [p, this.metadata(record.repositoryRoot, p)]);
+        const index = await gitCommand(record.repositoryRoot, ['ls-files', '--stage', '-z']);
+        if (index.truncated) throw Error('GIT_DELIVERY_LIMIT');
+        const tree = await this.tree(record.repositoryRoot, record.workspaceId, state.head, paths);
+        return { head: state.head, fingerprint: fileDigest(JSON.stringify([state.head, state.status, metadata, index.text, tree])) };
+    }
     async create(workspaceId: string, repositoryId: string, options: {
         conversationId: string;
         requestId: string;
@@ -111,18 +166,19 @@ export class GitWorktreeService {
         const selected = options.includeDirtyPaths ?? [];
         if (selected.length > 200 || new Set(selected).size !== selected.length)
             throw Error('GIT_DIRTY_SELECTION_INVALID');
+        const requestHash = fileDigest(JSON.stringify([workspaceId, repositoryId, options])), id = 'wt-' + fileDigest(JSON.stringify([workspaceId, options.conversationId, options.requestId])).slice(0, 40);
+        if (existsSync(this.file(id))) {
+            const old = this.read(id);
+            if (old.requestHash !== requestHash) throw Error('REQUEST_ID_CONFLICT');
+            return old;
+        }
+        const intent = path.join(this.records(), id + '-intent.json');
+        if (existsSync(intent)) throw Error('GIT_ROOT_PREPARATION_UNKNOWN');
         const repo = (await this.git.discover(workspaceId)).find(r => r.id === repositoryId);
         if (!repo || repo.error || !repo.head)
             throw Error('GIT_REPOSITORY_UNAVAILABLE');
         if (repo.head !== options.expectedBase)
             throw Error('GIT_BASE_STALE');
-        const requestHash = fileDigest(JSON.stringify([workspaceId, repositoryId, options])), id = 'wt-' + fileDigest(JSON.stringify([workspaceId, options.conversationId, options.requestId])).slice(0, 40);
-        if (existsSync(this.file(id))) {
-            const old = this.read(id);
-            if (old.requestHash !== requestHash)
-                throw Error('REQUEST_ID_CONFLICT');
-            return old;
-        }
         return this.withPermit([repo.root], async mutate => {
             if (existsSync(this.file(id))) {
                 const old = this.read(id);
@@ -130,13 +186,11 @@ export class GitWorktreeService {
                     throw Error('REQUEST_ID_CONFLICT');
                 return old;
             }
-            const fresh = await this.git.read(repo.root);
+            if (existsSync(intent)) throw Error('GIT_ROOT_PREPARATION_UNKNOWN');
+            const fresh = await this.state(repo.root);
             if (fresh.head !== options.expectedBase)
                 throw Error('GIT_BASE_STALE');
-            const filter = await gitCommand(repo.root, ['config', '--get-regexp', '^filter\\.'], { allowCodes: [1] });
-            if (filter.text.trim())
-                throw Error('GIT_FILTER_EXECUTION_UNSUPPORTED');
-            const sourceTree = await this.tree(repo.root, workspaceId, fresh.head!);
+            const sourceTree = await this.tree(repo.root, workspaceId, fresh.head, selected);
             for (const p of selected)
                 if (!fresh.status.some(s => s.path === p || s.oldPath === p))
                     throw Error('GIT_DIRTY_SELECTION_STALE');
@@ -147,7 +201,7 @@ export class GitWorktreeService {
             const target = path.join(targetParent, id);
             if (existsSync(target))
                 throw Error('GIT_ROOT_PREPARATION_UNKNOWN');
-            writeRoomFile(path.join(this.records(), id + '-intent.json'), JSON.stringify({ id, workspaceId, repositoryId, requestHash, path: target, base: fresh.head }));
+            writeRoomFile(intent, JSON.stringify({ id, workspaceId, repositoryId, requestHash, path: target, base: fresh.head }));
             await mutate(repo.root, ['worktree', 'add', '--detach', target, fresh.head!]);
             const sourceFiles = this.files(repo.root, workspaceId), targetFiles = this.files(target, workspaceId);
             for (const p of selected) {
@@ -167,16 +221,28 @@ export class GitWorktreeService {
                 writeFileSync(to, bytes.bytes, { mode: s.mode & 0o777 });
                 chmodSync(to, s.mode & 0o777);
             }
-            if (await this.tree(repo.root, workspaceId, fresh.head!) !== sourceTree)
+            if ((await this.state(repo.root)).head !== fresh.head || await this.tree(repo.root, workspaceId, fresh.head, selected) !== sourceTree)
                 throw Error('GIT_SOURCE_CHANGED_DURING_PREPARATION');
             const baselineTree = await this.tree(target, workspaceId, fresh.head!, selected), identity = lstatSync(target), source = lstatSync(repo.root), record: GitWorktree = { schemaVersion: 1, id, requestHash, workspaceId, conversationId: options.conversationId, repositoryId, repositoryRoot: repo.root, sourceDev: source.dev, sourceIno: source.ino, path: target, dev: identity.dev, ino: identity.ino, base: fresh.head!, baselineTree, includeDirtyPaths: selected, state: 'active' };
             writeRoomFile(this.file(id), JSON.stringify(record));
             return record;
         });
     }
-    async preview(record: GitWorktree) { this.assertCurrent(record); return this.withPermit([record.path, record.repositoryRoot], async () => { const resultTree = await this.tree(record.path, record.workspaceId, (await this.git.read(record.path)).head!), targetTree = await this.tree(record.repositoryRoot, record.workspaceId, (await this.git.read(record.repositoryRoot)).head!), patch = await gitCommand(record.path, ['diff', '--binary', '--no-ext-diff', '--no-textconv', record.baselineTree, resultTree, '--'], { limit: 2 * 1024 * 1024 }); if (patch.truncated)
-        throw Error('GIT_DELIVERY_DIFF_LIMIT'); const head = (await this.git.read(record.repositoryRoot)).head!, token = fileDigest(JSON.stringify([record.id, resultTree, targetTree, head, patch.text])); const value = { rootId: record.id, resultTree, targetTree, targetHead: head, token, patch: patch.text }; const file = path.join(this.records(), 'preview-' + token + '.json'); if (!existsSync(file))
-        writeRoomFile(file, JSON.stringify(value)); return value; }); }
+    async preview(record: GitWorktree) {
+        this.assertCurrent(record);
+        return this.withPermit([record.path, record.repositoryRoot], async () => {
+            const resultTree = await this.tree(record.path, record.workspaceId, (await this.state(record.path)).head);
+            const target = await this.targetState(record, await this.deliveryPaths(record, resultTree));
+            const patch = await gitCommand(record.path, ['diff', '--binary', '--no-ext-diff', '--no-textconv', record.baselineTree, resultTree, '--'], { limit: 2 * 1024 * 1024 });
+            if (patch.truncated) throw Error('GIT_DELIVERY_DIFF_LIMIT');
+            const targetTree = target.fingerprint, head = target.head;
+            const token = fileDigest(JSON.stringify([record.id, resultTree, targetTree, head, patch.text]));
+            const value = { rootId: record.id, resultTree, targetTree, targetHead: head, token, patch: patch.text };
+            const file = path.join(this.records(), 'preview-' + token + '.json');
+            if (!existsSync(file)) writeRoomFile(file, JSON.stringify(value));
+            return value;
+        });
+    }
     async apply(record: GitWorktree, token: string, requestId: string) {
         Id.parse(requestId);
         if (!/^[a-f0-9]{64}$/.test(token))
@@ -193,10 +259,10 @@ export class GitWorktreeService {
             if (r.token !== token)
                 throw Error('REQUEST_ID_CONFLICT');
             return r;
-        } this.assertCurrent(record); const p = JSON.parse(readFileSync(path.join(this.records(), 'preview-' + token + '.json'), 'utf8')); if (p.rootId !== record.id || p.token !== token)
-            throw Error('GIT_PREVIEW_INVALID'); const resultTree = await this.tree(record.path, record.workspaceId, (await this.git.read(record.path)).head!), target = (await this.git.read(record.repositoryRoot)), targetTree = await this.tree(record.repositoryRoot, record.workspaceId, target.head!); if (resultTree !== p.resultTree || target.head !== p.targetHead || targetTree !== p.targetTree)
+        } const intent = receipt + '.intent'; if (existsSync(intent))
+            throw Error('GIT_MERGE_OUTCOME_UNKNOWN'); this.assertCurrent(record); const p = JSON.parse(readFileSync(path.join(this.records(), 'preview-' + token + '.json'), 'utf8')); if (p.rootId !== record.id || p.token !== token)
+            throw Error('GIT_PREVIEW_INVALID'); const resultTree = await this.tree(record.path, record.workspaceId, (await this.state(record.path)).head), target = await this.targetState(record, await this.deliveryPaths(record, resultTree)); if (resultTree !== p.resultTree || target.head !== p.targetHead || target.fingerprint !== p.targetTree)
             throw Error('GIT_MERGE_PREVIEW_STALE'); if (!p.patch.trim())
-            throw Error('GIT_NO_DELIVERY_CHANGES'); await gitCommand(record.repositoryRoot, ['apply', '--check', '--binary', '--whitespace=nowarn', '-'], { input: p.patch }); const intent = receipt + '.intent'; if (existsSync(intent))
-            throw Error('GIT_MERGE_OUTCOME_UNKNOWN'); writeRoomFile(intent, JSON.stringify({ rootId: record.id, token, requestId })); await mutate(record.repositoryRoot, ['apply', '--binary', '--whitespace=nowarn', '-'], p.patch); const result = { rootId: record.id, token, requestId, applied: true, sourceIndexUnchanged: true }; writeRoomFile(receipt, JSON.stringify(result)); return result; });
+            throw Error('GIT_NO_DELIVERY_CHANGES'); await gitCommand(record.repositoryRoot, ['apply', '--check', '--binary', '--whitespace=nowarn', '-'], { input: p.patch }); writeRoomFile(intent, JSON.stringify({ rootId: record.id, token, requestId })); await mutate(record.repositoryRoot, ['apply', '--binary', '--whitespace=nowarn', '-'], p.patch); const result = { rootId: record.id, token, requestId, applied: true, sourceIndexUnchanged: true }; writeRoomFile(receipt, JSON.stringify(result)); return result; });
     }
 }

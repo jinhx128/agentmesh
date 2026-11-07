@@ -12,8 +12,13 @@ export async function conversationMaterials(store: ConversationStorage, value: C
     if (attachment.source.kind === 'upload' || attachment.source.kind === 'derived')
         bytes = await new ConversationAttachmentStore(store.root).read(value.workspaceId, value.id, id);
     else if (attachment.source.kind === 'workspace') {
-        validateWorkspaceReference(store, value, id);
-        bytes = workspaceFileService(store, value).read(value.workspaceId, attachment.source.relativePath, 64 * 1024).bytes;
+        try {
+            validateWorkspaceReference(store, value, id);
+            bytes = workspaceFileService(store, value).read(value.workspaceId, attachment.source.relativePath, 64 * 1024).bytes;
+        } catch (error) {
+            result.push({ id, name: attachment.name, status: /FILE_REFERENCE_STALE/.test(String(error)) ? 'REFERENCE_STALE' : 'REFERENCE_UNAVAILABLE' });
+            continue;
+        }
     }
     else {
         result.push({ id, name: attachment.name, status: 'CONTENT_NOT_AVAILABLE' });

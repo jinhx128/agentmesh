@@ -15,6 +15,13 @@ test('conversation selects an isolated fixed root, clears old scopes and applies
     v = api.store.read(ws.id, c);
     assert.equal(v.fileScope!.grants.length, 0);
     assert.equal(v.executionEpoch, 2);
+    await client.send(ws.id,c,'queued execution boundary','boundary-message');
+    await api.update(ws.id,c,current=>{current.turns=[{id:'preparing',messageId:current.transport!.messages[0].id,participantId:current.primaryParticipantId,workItemId:null,channel:'execution',epoch:1,executionEpoch:current.executionEpoch,configRevision:0,profileHash:'a'.repeat(64),profile:{toolId:'claude-code-cli',model:'test',reasoningEffort:'none'},state:'starting'}];},'test.starting');
+    v=api.store.read(ws.id,c);
+    await assert.rejects(client.execution(ws.id,c,{operation:'configure',requestId:'must-not-switch',mode:'source',expectedRevision:v.revision,repositoryId:repo.id,expectedBase:repo.head}),/WAITING_RECONCILE/);
+    assert.equal(api.store.read(ws.id,c).executionRootId,configured.root.id);
+    assert.equal(api.store.read(ws.id,c).executionEpoch,2);
+    await api.update(ws.id,c,current=>{current.turns![0].state='cancelled';current.transport!.messages[0].status='cancelled';},'test.settled');
     writeFileSync(path.join(configured.root.path, 'a.txt'), 'after');
     const response = await fetch(service.endpoint.url + '/api/v1/workspaces/' + ws.id + '/git?conversationId=' + c + '&rootId=' + configured.root.id, { headers: { authorization: 'Bearer ' + service.endpoint.token, 'x-agentmesh-instance-id': service.endpoint.instanceId, 'x-agentmesh-epoch': String(service.endpoint.epoch), 'x-agentmesh-protocol-version': '1', 'x-agentmesh-data-version': '1' } });
     assert.equal(response.status, 200);

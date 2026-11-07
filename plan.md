@@ -483,7 +483,9 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
   - 验证：两会话同文件独立、原dirty保留、外部共享资源互斥、移动/删除根阻止resume、过期合入拒绝、取消留文件、会话引用仍存在不清cwd；真实工具能力与自动记忆边界。D；提交：`功能(workspace)：隔离Git执行并审阅交付`。
   - 进度记录（2026-11-07）：完成。新增持久Git worktree、显式source/worktree根选择、dirty带入、基线到成果预览、目标漂移拒绝和显式apply；executionPending冻结、请求hash/持久回执、同request旧revision重试、executionEpoch绑定和旧binding缺身份阻断已接通。定向9/9、真实Sonnet5 Git闭环4次调用、前端/TypeScript/边界/diff通过；未跑全量。真实演练证据见[P5.3.md](docs/reviews/workspace-client/P5.3.md)。中文提交后唯一下一步P5.Z。
 - [ ] P5.Z 文件工作收尾。
-  - 进度记录（2026-11-07）：实现和阶段自审修复已收口；修复Git面板跟随实际execution root、源根身份复验、SDK执行类型和Git mutation子进程持久许可。Git直接组合13/13、根保留定向、前端类型/构建/边界通过；真实普通目录/Git证据沿用已通过记录，原生fixture完成patch预览→显式确认→源字节/一次回执/index/root核对。Opus5集中审查两次180/240秒timeout且无输出；不再反复调用。拖拽/OS中文组合态/连续录像仍未验收。按第9.4条保持needs_decision，需处置门禁缺口后进入P6.1；全量尚未运行。详见[P5.Z.md](docs/reviews/workspace-client/P5.Z.md)。
+  - 接续授权（2026-11-08）：用户选择继续排障Opus5并保留未验收门禁。最小同配置Opus5/xhigh请求8.2秒成功；同24KB材料流式对照中xhigh持续推理到180秒超时，high于41.1秒返回审查，均实际模型claude-opus-5、tools/MCP为空。当前证据指向推理耗时与结束超时预算不匹配，不把历史无输出断言为模型不可用。临时high隔离配置已用于P4/P5集中复审，正式CLI/注册配置不变；非法fileActions误报unknown已先复现并修复，2/2定向通过。集中审查及两轮修复复核均已由固定Opus5/high实际返回且按消费结果标accepted；原5 Must/4 Should、后续5 Should/1 Nit及最终续跑/预算边界已逐项核对修复，记录见P5.Z-opus-resolution.md、P5.Z-opus-close-review.md。最终两文件23/23定向通过，TypeScript/build、包边界、diff检查通过，未跑全量。隔离新版App显示统一消息流与实际worktree；真实拖拽未完成，系统输入仍为ABC且未观察到中文候选，连续录像未完成，三项原生门禁不关闭。
+  - 历史进度记录（2026-11-07）：实现和阶段自审修复已收口；修复Git面板跟随实际execution root、源根身份复验、SDK执行类型和Git mutation子进程持久许可。Git直接组合13/13、根保留定向、前端类型/构建/边界通过；真实普通目录/Git证据沿用已通过记录，原生fixture完成patch预览→显式确认→源字节/一次回执/index/root核对。当日Opus5尝试180/240秒timeout、无输出；该记录已由2026-11-08接续排障覆盖。详见[P5.Z.md](docs/reviews/workspace-client/P5.Z.md)。
+  - 进度记录（2026-11-08）：P4/P5集中审查和修复范围审查已用AgentMesh固定Opus5/high成功收口；复核发现续跑去重漏排协调者消息及超预算丢工具结果，均已红绿验证修复；budget提示Nit再次修正并验证。定向两文件23/23（`conversation-file-continuations`、`workspace-git-worktree`），TypeScript/rewrite、包边界、diff检查通过，退出码记录于`/tmp/am-p45-close-final*`、`/tmp/am-p45-close-boundaries.exit`、`/tmp/am-p45-close-diff.exit`。隔离新版桌面包启动并核对workspace分组、原logo、全员消息与实际worktree。真实拖拽、OS中文候选态、连续录像仍未验收；P4/P5门禁保持`not_ready`，P6.1不得开始，全量尚未运行。唯一后续P5.Z原生缺口处置；详见[P5.Z.md](docs/reviews/workspace-client/P5.Z.md)、[Opus5收口复核](docs/reviews/workspace-client/P5.Z-opus-close-review.md)。
   - 依赖：P5.1–P5.3；产出：真实provider普通目录及Git完整演示、面板录像/能力矩阵；普通目录不因无diff阻塞，Git闭环未通过不称总体完成；组合P5测试。D；提交：`文档：校准文件面板与Git交付门禁`。
 
 ### P6 整合、安装与交付
@@ -533,5 +535,5 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - 本版覆盖所有最新决定；旧五轮审查只保留为历史证据，见[设计审查记录](docs/reviews/workspace-client/2026-11-05-design-review.md)。
 - 本轮独立review：workflow-20261105233047（1 Must/3 Should/3 Nit）、workflow-20261105233914（前轮闭合，新增2 Should/2 Nit）、workflow-20261106001040（前轮闭合，仅2 Nit）。均真实fresh/hermetic、exit 0；末轮两处表述逐字收敛后主控自审关闭，没有再做第四轮整文复审。
 - 文档验证：12节连续、12项需求、18项验收、26个唯一slice、7个阶段及Z门禁；链接、占位符、尾空格与git diff --check通过。核对了当前CLI命令族、coordinator权限、旧许可路径与构建/测试脚本；没有运行产品测试。实施已进入P0.1；设计审查不替代产品阶段验收。
-- **唯一当前下一步：P5.Z—处置P4/P5合并外审与原生证据缺口。**P5.1、P5.2、P5.UI、P5.3已完成，P5.Z实现/定向/原生Git交付证据已保存；Opus5两次集中外审无输出，拖拽/OS中文组合态/连续录像未验收，已询问用户如何推进。P4/P5门禁保持needs_decision，尚未进入P6.1。**执行优先约束：局部修复只做定向回归，阶段Z不跑全量；全量只在P6.1最终交付。**
+- **唯一当前下一步：P5.Z—补齐真实跨窗拖拽、OS中文组合态及连续原生录像证据。**Opus5/high阶段审查、修复范围复审及末轮收口已完成且消费记录已保存；实现与23项定向用例随本条中文提交保存，但原生体验证据缺口仍使P4/P5门禁保持`not_ready`，尚未进入P6.1。用户已授权继续排障Opus5并要求保留未验收门禁；不另行切换reviewer或把主控复核冒充独立阶段通过。**执行优先约束：局部修复只做定向回归，阶段Z不跑全量；全量只在P6.1最终交付。**
 - 设计阶段未改业务代码/用户数据。实施自2026-11-06开始，各slice收尾记录真实验证和提交；不自动删除用户旧数据。

@@ -108,7 +108,9 @@ export async function handleExecutionApi(req: IncomingMessage, res: ServerRespon
                 }
             }, 'execution.preparing', { operation: input.operation, requestId: input.requestId });
         }
+        let resultPrepared = false;
         const finish = async (result: NonNullable<Conversation['executionReceipts']>[number]['result'], configure?: Conversation['executionRoot']) => {
+            resultPrepared = true;
             await update(workspaceId, c, current => {
                 const pending = current.executionPending;
                 if (pending?.requestId !== input.requestId || pending.requestHash !== requestHash)
@@ -130,16 +132,16 @@ export async function handleExecutionApi(req: IncomingMessage, res: ServerRespon
         };
         try {
             if (input.operation === 'configure') {
-                const repo = (await git.discover(workspaceId)).find(r => r.id === input.repositoryId);
-                if (!repo || repo.error || repo.head !== input.expectedBase)
-                    throw Error('GIT_BASE_STALE');
                 if (input.mode === 'source' && input.includeDirtyPaths.length)
                     throw Error('DIRTY_SELECTION_ONLY_FOR_WORKTREE');
                 const wt = input.mode === 'worktree' ? await service.create(workspaceId, input.repositoryId, {
                     conversationId: c, requestId: input.requestId, expectedBase: input.expectedBase, includeDirtyPaths: input.includeDirtyPaths,
                 }) : undefined;
-                const rootPath = wt?.path ?? repo.root, stat = lstatSync(rootPath);
-                const root = { id: wt?.id ?? `source:${workspaceId}:${repo.id}`, path: rootPath, dev: stat.dev, ino: stat.ino,
+                const repo = wt ? undefined : (await git.discover(workspaceId)).find(r => r.id === input.repositoryId);
+                if (!wt && (!repo || repo.error || repo.head !== input.expectedBase))
+                    throw Error('GIT_BASE_STALE');
+                const rootPath = wt?.path ?? repo!.root, stat = lstatSync(rootPath);
+                const root = { id: wt?.id ?? `source:${workspaceId}:${repo!.id}`, path: rootPath, dev: stat.dev, ino: stat.ino,
                     kind: input.mode === 'worktree' ? 'worktree' as const : 'source' as const, workspaceId };
                 await finish({ root, permissionsReset: true, executionEpoch: read().executionEpoch + 1 }, root);
             }
@@ -150,7 +152,9 @@ export async function handleExecutionApi(req: IncomingMessage, res: ServerRespon
         }
         catch (error) {
             await update(workspaceId, c, current => {
-                if (current.executionPending?.requestId === input.requestId)
+                const unknown = /_(OUTCOME|PREPARATION|BINDING)_UNKNOWN$/.test(error instanceof Error ? error.message : '');
+                const mayHaveMutated = recovering && service.hasMutationEvidence(workspaceId, c, input.requestId, input.operation, current.executionRoot?.id);
+                if (current.executionPending?.requestId === input.requestId && !unknown && !resultPrepared && !mayHaveMutated)
                     delete current.executionPending;
                 // Failed/unknown delivery stays frozen and preserves all work files.
             }, 'execution.failed', { requestId: input.requestId, code: error instanceof Error ? error.message : 'EXECUTION_FAILED' });

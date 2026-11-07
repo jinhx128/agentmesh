@@ -13,10 +13,12 @@ export function acceptWorkResult(value: Conversation, command: Extract<Conversat
 }
 
 export function queueWorkContinuation(value: Conversation, work: NonNullable<Conversation["work"]>[number]): void {
-  if (value.transport?.messages.some(message => message.workItemId === work.goal.id && !message.senderParticipantId && ["queued", "running"].includes(message.status))) return;
   for (const task of work.tasks) if (work.taskInputs?.[task.id] && ["waiting_user", "interrupted"].includes(task.state)) {
-    task.state = "ready"; task.revision++; work.taskInputs[task.id].dispatchMessageId = null;
+    const pending = value.transport?.messages.find(message => message.workItemId === work.goal.id && message.taskId === task.id && ["queued", "running"].includes(message.status));
+    task.state = pending?.reviewTask ? 'in_review' : 'ready'; task.revision++;
+    if (!pending) work.taskInputs[task.id].dispatchMessageId = null;
   }
+  if (value.transport?.messages.some(message => message.workItemId === work.goal.id && !message.taskId && !message.senderParticipantId && ["queued", "running"].includes(message.status))) return;
   const id = randomUUID();
   const delegated = work.tasks.filter(task => work.taskInputs?.[task.id]);
   if (delegated.length && delegated.every(task => task.state === "done")) work.closingMessageId = id;
@@ -47,6 +49,7 @@ export function applyWorkControl(value: Conversation, command: Extract<Conversat
   if (command.action === "resume") {
     if (work.pendingControl || value.state !== "active" || value.transport?.queue.frozen) throw new ConversationControlError(409, "QUEUE_FROZEN");
     if (!["paused", "waiting_user"].includes(work.goal.state)) return;
+    if (work.goal.budget.chargedCalls >= work.goal.budget.maxCalls || work.goal.budget.activeElapsedMs >= work.goal.budget.activeDurationMs) throw new ConversationControlError(409, 'WORK_BUDGET_EXHAUSTED');
     delete work.conversationSuspendedState;
     work.goal.state = "active"; work.goal.revision++; queueWorkContinuation(value, work); return;
   }

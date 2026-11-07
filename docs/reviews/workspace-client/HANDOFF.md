@@ -1,21 +1,23 @@
 # 新会话接续断点
 
-更新于 2026-11-07。用户授权持续按 plan.md 实施到计划完成，不要每完成小点就结束回复；逐点验证、记录和中文提交，不自动发布或推送。
+更新于 2026-11-08。用户授权持续按 plan.md 实施到计划完成，不要每完成小点就结束回复；逐点验证、记录和中文提交，不自动发布或推送。
 
 用户最新硬约束：全量只在最终P6.1跑；局部修复只跑关联用例，阶段Z也不自动跑全量。执行以plan.md第9.2条为准，时间与token成本必须控制。
 
 - 工作树：`/Users/zz/.codex/worktrees/collaboration-rooms/agentmesh`
 - 分支：`codex/collaboration-rooms`
-- 唯一计划：[plan.md](../../../plan.md)，唯一下一步 **P5.Z 文件工作收尾与P4/P5集中Opus5验收**。P4.1–P4.3已实现并定向验证；实际附件字节/续传/成员权限/重启下载与消息关联幂等已测。真实provider多人协作、下载与NL/Slash已有后续验证；IME/拖拽/连续录像仍未验收，不得把fixture或分类超时当通过。见[P4.1.md](P4.1.md)、[P4.2.md](P4.2.md)、[P4.3.md](P4.3.md)。
+- 唯一计划：[plan.md](../../../plan.md)，唯一下一步 **P5.Z 原生门禁缺口处置**。Opus5/high阶段及修复审查已成功收口；两文件23/23关联验证通过。真实拖拽、OS中文组合态、连续录像仍未验收，不得把fixture或截图当通过。见[P4.1.md](P4.1.md)、[P4.2.md](P4.2.md)、[P4.3.md](P4.3.md)。
 - P2.1 提交：`35f35fd`。P2.2 为本交接文件所在提交，可用 `git log -1 --oneline -- docs/reviews/workspace-client/P2.2.md` 查找。
 - P2.3 完成证据：[P2.3.md](P2.3.md)。完整1494通过/1平台跳过，自审收口后151项组合通过；新API、持久回执/SSE、重启冻结、外置packet、结构化取消、SDK tarball边界已落地。产品仍 `not_ready`，P2后续收尾见下一条。
 - P2.Z完成：[P2.Z.md](P2.Z.md)。原生/CLI重演、Rust10项与阶段188项通过；最后边界修复只跑3个关联场景。Opus5最后复核workflow-20261106231838成功LGTM，接受项全闭合；阶段门禁已关闭，产品仍not_ready，下一步P3.1。
 
 ## P5.Z 最新断点
 
+2026-11-08用户已选择继续排障Opus5并保留门禁。最小Opus5/xhigh请求8.2秒成功；24KB流式对照中xhigh于180秒超时、high于41.1秒返回。此前5 Must/4 Should及后续复审发现已核对修复，固定AgentMesh/Opus5实际调用已完成收口；最终相关测试23/23。详见下方最新断点及P5.Z复核记录。
+
 P5.3 提交 `92ed36c`。本轮 P5.Z 修复 Git 变更面板跟随实际 execution root、源仓库身份复验、SDK执行类型、mutation子进程持久进程组许可；最后关联组合13/13，根保留专项及前端类型/构建/边界通过，未跑全量。隔离原生 Git 预览→显式apply→源字节/回执/index/root已核对，见[P5.Z.md](P5.Z.md)。
 
-**唯一下一步 P5.Z 门禁缺口处置**：Opus5合并外审 `call-20261107215657`（180秒）和独立临时cwd内联源码 `call-20261107220433`（240秒）均timeout无输出，本轮不再无限重试。真实拖拽/OS中文组合态/连续录像仍未验收。已询问用户继续排障Opus5、允许其他已验证独立reviewer，或接受缺口后继续P6；答案未到前保留needs_decision，不把门禁勾选。P6.1全量尚未运行。
+**唯一下一步 P5.Z 原生门禁缺口处置**：阶段Opus5审查和修复范围收口已完成，见[P5.Z-opus-review.md](P5.Z-opus-review.md)、[P5.Z-opus-followup.md](P5.Z-opus-followup.md)、[P5.Z-opus-close-review.md](P5.Z-opus-close-review.md)及[P5.Z-opus-resolution.md](P5.Z-opus-resolution.md)。最终定向23/23，P5.Z源码和过程验证已保存。真实跨窗文件拖拽、OS中文组合态与连续录像仍未验收；按用户选择保留门禁，不标通过。P4/P5仍not_ready，P6.1全量未运行。
 
 ## P5.3 接续记录
 
