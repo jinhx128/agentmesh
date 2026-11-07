@@ -61,7 +61,7 @@ export function settleWorkTurn(value: Conversation, turn: Turn, state: Turn["sta
   }
   if (work.tasks.some(task => task.required && task.state !== "done")) return;
   if (Object.keys(work.taskInputs ?? {}).length && work.closingMessageId !== turn.messageId) return;
-  if (work.goal.deliveries.some(delivery => delivery.reviewRequired)) { work.goal.state = "ready_for_user"; return; }
+  if (work.requiresAcceptance || work.goal.deliveries.some(delivery => delivery.reviewRequired)) { work.goal.state = "ready_for_user"; return; }
   for (const delivery of work.goal.deliveries) { delivery.state = "accepted"; delivery.acceptedVersionId = outputMessageId; }
   work.goal.state = "completed"; work.goal.revision++;
   work.goal.completion = { acceptedBy: "runtime", criteriaVersion: work.goal.criteriaVersion, deliveryVersionIds: [outputMessageId], reviewIds: [], taskIds: work.tasks.map(task => task.id), decisionIds: [], sequence: value.transport!.events.length + 1 };

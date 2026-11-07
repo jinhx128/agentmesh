@@ -11,6 +11,7 @@ import { attachmentAccess } from "./attachments.js";
 import { expandHistoryGrant, validateHistorySelection } from "./grants.js";
 import { commitConversationIntent } from "./intent-routing.js";
 import { applyWorkControl } from "./work-controls.js";
+import { ConversationAttachmentStore } from "./attachment-store.js";
 
 function json(response: ServerResponse, status: number, value: unknown) {
   response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify(value));
@@ -36,6 +37,7 @@ function append(transport: ConversationTransport, kind: string, requestId: strin
 export function createConversationApi(options: ConversationStorageOptions & { maxConversationBytes?: number; classifyMessages?: boolean; validateProfile?: (profile: ConversationProfile) => Promise<ConversationProfile>;
   validateHistoryIsolation?: (profile: ConversationProfile) => Promise<boolean> } = {}) {
   const store = new ConversationStorage(options);
+  const uploads = new ConversationAttachmentStore(store.root);
   const maxBytes = options.maxConversationBytes ?? 32 * 1024 * 1024;
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1024 || maxBytes > 32 * 1024 * 1024) throw new Error("Invalid conversation size limit.");
   const recoveryBytes = 1024 * 1024;
@@ -256,16 +258,45 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           const revision = value.revision, command = envelope.command;
           let messageId: string | undefined;
           let controlState: "stopping" | "paused" | "deleted" | undefined;
+          if (command.kind === "send" || command.kind === "intent.submit" || command.kind === "work.create") {
+            for (const attachmentId of command.attachmentIds ?? []) {
+              const attachment = value.attachments?.find(item => item.id === attachmentId);
+              if (!attachment || (command.participantIds ?? [value.primaryParticipantId]).some(id => !attachmentAccess(value, attachmentId, id))) throw new ApiError(403, "ATTACHMENT_SCOPE_DENIED");
+              if (attachment.source.kind === "upload" && (await uploads.status(value.workspaceId, value.id, attachmentId)).state !== "ready") throw new ApiError(409, "ATTACHMENT_NOT_READY");
+            }
+          }
           if (command.kind === "primary.set" || command.kind === "member.remove" || command.kind === "work.handoff") {
             applyMemberControl(value, command, envelope.requestId);
           } else if (command.kind === "work.control") {
             applyWorkControl(value, command);
+          } else if (command.kind === "work.create") {
+            if (value.pendingControl?.kind === "delete") throw new ApiError(409, "CONVERSATION_DELETING");
+            messageId = randomUUID(); const participants = command.participantIds ?? [value.primaryParticipantId];
+            if (new Set(participants).size !== participants.length || participants.some(id => !value.participants.some(p => p.id === id && p.enabled))) throw new ApiError(400, "INVALID_RECIPIENT");
+            transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text, addressedParticipantIds: participants, recipientSource: command.participantIds ? "explicit" : "primary", primaryRevision: value.primaryRevision, status: "queued", intentStatus: "pending", attachmentIds: command.attachmentIds ?? [], createdAt: new Date().toISOString() });
+            commitConversationIntent(value, { messageId, kind: "work.create", participantIds: participants, targetWorkItemId: null, title: command.text.slice(0, 80), request: command.text, explanation: "用户通过结构化交办提交", ambiguity: "none", proposedSteps: [] });
+            if (command.requireAcceptance) value.work!.find(work => work.authority.originMessageId === messageId)!.requiresAcceptance = true;
+          } else if (command.kind === "work.request") {
+            const work = value.work?.find(work => work.goal.id === command.workItemId); if (!work) throw new ApiError(404, "WORK_NOT_FOUND");
+            if (work.authority.authorityRevision !== command.expectedAuthorityRevision) throw new ApiError(409, "WORK_AUTHORITY_CONFLICT");
+            messageId = randomUUID(); transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text, addressedParticipantIds: [value.primaryParticipantId], primaryRevision: value.primaryRevision, status: "queued", intentStatus: "pending", createdAt: new Date().toISOString() });
+            commitConversationIntent(value, { messageId, kind: command.action === "supplement" ? "work.update" : "control", ...(command.action === "summary" ? { action: "work.summary" as const } : {}), participantIds: [work.authority.coordinatorParticipantId], targetWorkItemId: work.goal.id, title: command.text.slice(0,80), request: command.text, explanation: "用户提交现有工作的结构化请求", ambiguity: "none", proposedSteps: [] });
+          } else if (command.kind === "work.accept") {
+            const work = value.work?.find(work => work.goal.id === command.workItemId); if (!work) throw new ApiError(404, "WORK_NOT_FOUND");
+            if (work.goal.state !== "ready_for_user" || work.goal.revision !== command.expectedWorkRevision || work.resultRevision !== command.expectedResultRevision || work.supplements?.some(item => item.state === "pending") || !work.resultMessageId || work.tasks.some(task => task.required && task.state !== "done")) throw new ApiError(409, "WORK_ACCEPT_STALE");
+            for (const delivery of work.goal.deliveries) { delivery.state = "accepted"; delivery.acceptedVersionId = work.resultMessageId; }
+            work.goal.state = "completed"; work.goal.revision++; work.goal.completion = { acceptedBy: "user", criteriaVersion: work.goal.criteriaVersion, deliveryVersionIds: [work.resultMessageId], reviewIds: [], taskIds: work.tasks.map(task=>task.id), decisionIds: [], sequence: transport.events.length+1 };
+          } else if (command.kind === "work.review") {
+            const work = value.work?.find(work=>work.goal.id===command.workItemId),task = work?.tasks.find(task=>task.id===command.taskId);
+            if (!work || !task || !work.taskInputs?.[task.id]) throw new ApiError(404,"TASK_NOT_FOUND");
+            if (["completed","failed","cancelled"].includes(work.goal.state) || task.revision !== command.expectedTaskRevision || task.state !== "done" || !value.participants.some(member=>member.id===command.reviewerParticipantId&&member.enabled)) throw new ApiError(409,"TASK_REVIEW_STALE");
+            task.reviewerId=command.reviewerParticipantId;task.state="in_review";task.acceptance=null;task.revision++;work.taskInputs[task.id].dispatchMessageId=null;
           } else if (command.kind === "intent.submit") {
             if (value.pendingControl?.kind === "delete") throw new ApiError(409, "CONVERSATION_DELETING");
             messageId = randomUUID();
             const recipients = command.participantIds ?? [value.primaryParticipantId];
             if (new Set(recipients).size !== recipients.length || recipients.some(id => !value.participants.some(p => p.id === id && p.enabled))) throw new ApiError(400, "INVALID_RECIPIENT");
-            transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text, addressedParticipantIds: recipients, recipientSource: command.participantIds ? "explicit" : "primary", primaryRevision: value.primaryRevision, createdAt: new Date().toISOString(), status: "queued", intentStatus: "pending" });
+            transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text, addressedParticipantIds: recipients, recipientSource: command.participantIds ? "explicit" : "primary", primaryRevision: value.primaryRevision, createdAt: new Date().toISOString(), status: "queued", intentStatus: "pending", attachmentIds: command.attachmentIds ?? [] });
           } else if (command.kind === "intent.resolve") {
             const target = transport.messages.find(message => message.id === command.messageId);
             if (!target || !["needs_user_choice", "failed"].includes(target.intentStatus ?? "")) throw new ApiError(409, "INTENT_NOT_WAITING_FOR_CHOICE");
@@ -351,7 +382,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (new Set(recipients).size !== recipients.length || recipients.some(p => !value.participants.some(member => member.id === p && member.enabled))) throw new ApiError(400, "INVALID_RECIPIENT");
             messageId = randomUUID();
             transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text,
-              addressedParticipantIds: recipients, recipientSource: command.participantIds ? "explicit" : "primary", primaryRevision: value.primaryRevision, createdAt: new Date().toISOString(), status: "queued", ...(options.classifyMessages ? { intentStatus: "pending" as const } : {}) });
+              addressedParticipantIds: recipients, recipientSource: command.participantIds ? "explicit" : "primary", primaryRevision: value.primaryRevision, createdAt: new Date().toISOString(), status: "queued", attachmentIds: command.attachmentIds ?? [], ...(options.classifyMessages ? { intentStatus: "pending" as const } : {}) });
           } else if (command.kind === "retry") {
             const message = transport.messages.find(message => message.id === command.messageId);
             if (!message) throw new ApiError(404, "NOT_FOUND");

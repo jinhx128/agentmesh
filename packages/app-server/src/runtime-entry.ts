@@ -8,6 +8,7 @@ import { ConversationCapabilities } from "@agentmesh/runtime/src/conversations/c
 import { ConversationExecutor } from "@agentmesh/runtime/src/conversations/executor.js";
 import { NativeConversationRunner } from "@agentmesh/runtime/src/conversations/native-runner.js";
 import { ConversationIntentClassifier } from "@agentmesh/runtime/src/conversations/intent-classifier.js";
+import { createConversationAttachmentApi } from "@agentmesh/runtime/src/conversations/attachment-api.js";
 import { InvocationResourcePermits, PermitRecoveryInput, PermitRecoveryConflict } from "@agentmesh/runtime/src/invocations/resource-permits.js";
 
 // Installed CLI and Desktop resolve this bundled entrypoint. It opens no GUI.
@@ -21,6 +22,7 @@ const validateProfile = async (profile: ConversationProfile): Promise<Conversati
 };
 const capabilities = new ConversationCapabilities(authorityRoot);
 const conversations = createConversationApi({ root: authorityRoot, classifyMessages: true, validateProfile, validateHistoryIsolation: profile => capabilities.verified(profile) });
+const attachments = createConversationAttachmentApi(conversations);
 const classificationProfile: ConversationProfile = { toolId: "claude-code-cli", model: "claude-sonnet-4-6", reasoningEffort: "none" };
 const intentClassifier = new ConversationIntentClassifier(64, 20_000, classificationProfile);
 const executor = new ConversationExecutor(conversations, new NativeConversationRunner(conversations, profile => capabilities.verified(profile)), {
@@ -76,7 +78,7 @@ const service = await runRuntimeService({
       } catch (error) { response.writeHead(error instanceof PermitRecoveryConflict ? 409 : 503, { "content-type": "application/json" }); response.end(JSON.stringify({ code: "RECOVERY_UNCONFIRMED" })); }
       return true;
     }
-    return await conversations.handle(request, response, context) || await worker?.handle(request, response) || false;
+    return await attachments.handle(request, response) || await conversations.handle(request, response, context) || await worker?.handle(request, response) || false;
   },
   onStop: async () => {
     try { await executor.stop(); await worker?.stop(); await capabilities.stop(); }

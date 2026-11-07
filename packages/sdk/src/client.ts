@@ -16,7 +16,7 @@ export interface EventPage { events: ConversationEvent[]; nextCursor: number; ha
 export interface ExecutionResult { stdout: string; stderr: string; exitCode: number | null; truncated: boolean; status?: "completed" | "cancelled" | "unknown"; code?: string }
 export interface ActivityRecord { id: string; kind: "call" | "run"; workspaceId: string; conversationId: string | null; workItemId: string | null; status: string; artifactRef: string; result?: ExecutionResult }
 export type ExecutionCommand = "call" | "run" | "flow.run" | "flow.dispatch" | "flow.retry" | "flow.resume" | "flow.attach" | "flow.prompt" | "flow.status" | "flow.events" | "calls.mark" | "calls.select" | "packet.validate" | "packet.status" | "packet.events" | "packet.artifacts" | "release-check.summary";
-export type ConversationCommand = { kind: "send"; text: string; participantIds?: string[] } | { kind: "intent.submit"; text: string; participantIds?: string[] } | { kind: "intent.resolve"; messageId: string; decision: "chat" | "work.create" | "retry_classification"; participantIds?: string[] }
+export type ConversationCommand = { kind: "send"; text: string; participantIds?: string[]; attachmentIds?: string[] } | { kind: "intent.submit"; text: string; participantIds?: string[]; attachmentIds?: string[] } | { kind: "intent.resolve"; messageId: string; decision: "chat" | "work.create" | "retry_classification"; participantIds?: string[] }
   | { kind: "pause" | "resume" | "delete" | "restore" } | { kind: "retry"; messageId: string }
   | { kind: "invite"; participant: { profileId: string; name: string; responsibility: string; profile?: { toolId: string; model: string; reasoningEffort: string } }; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }
   | { kind: "history.grant"; participantId: string; expectedEpoch: number; expectedScopeRevision: number; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }
@@ -25,6 +25,11 @@ export type ConversationCommand = { kind: "send"; text: string; participantIds?:
   | { kind: "primary.set"; targetParticipantId: string; expectedPrimaryRevision?: number }
   | { kind: "member.remove"; participantId: string; replacementParticipantId?: string; pendingMessages?: { kind: "cancel" } | { kind: "redirect"; participantId: string } }
   | { kind: "member.config"; participantId: string; expectedEpoch?: number; replaceSession?: boolean; profile: { toolId: string; model: string; reasoningEffort: string } }
+  | { kind: "work.create"; text: string; participantIds?: string[]; attachmentIds?: string[]; requireAcceptance?: boolean }
+  | { kind: "work.request"; workItemId: string; action: "supplement" | "summary"; text: string; expectedAuthorityRevision: number }
+  | { kind: "work.accept"; workItemId: string; expectedWorkRevision: number; expectedResultRevision: number }
+  | { kind: "work.review"; workItemId: string; taskId: string; reviewerParticipantId: string; expectedTaskRevision: number }
+  | WorkControlCommand
   | { kind: "work.handoff"; workItemId: string; targetParticipantId: string; expectedAuthorityRevision: number; reason: string };
 export type WorkControlCommand = { kind: "work.control"; workItemId: string; action: "pause" | "resume" | "cancel" | "progress"; expectedWorkRevision: number; expectedAuthorityRevision: number };
 export interface MessageEvidence { messageId: string; code: string; reason: string; canRetry: boolean; nextAction: string;
@@ -34,14 +39,14 @@ export interface ConversationView {
   pendingControl?: { kind: "pause" | "delete"; requestId: string; requestedAt: string; state: "stopping" | "waiting_reconcile" };
   primaryParticipantId: string; primaryRevision: number;
   attachments?: Array<{ id: string; conversationId: string; name: string; mimeType: string; size: number; contentHash: string; permissionRevision: number; permissions: Array<{ participantId: string; access: "read" | "edit"; revision: number }> }>;
-  work?: Array<{ goal: { id: string; title: string; state: string }; authority: { coordinatorParticipantId: string; authorityRevision: number }; tasks: Array<{ id: string; state: string; ownerId: string | null }> }>;
+  work?: Array<{ goal: { id: string; title: string; state: string; revision: number }; authority: { coordinatorParticipantId: string; authorityRevision: number }; tasks: Array<{ id: string; title: string; state: string; ownerId: string | null; revision: number }>; resultRevision?: number; resultMessageId?: string | null }>;
   historyGrants?: Array<{ id: string; recipientParticipantId: string; boundarySequence: number; selectedMessageIds: string[]; summaryRef: string | null; sourceRefs: string[]; scopeRevision: number; epoch: number }>;
   participants: Array<{ id: string; profileId: string; name: string; responsibility: string; enabled: boolean; sessionEpoch: number; configRevision?: number; profile?: { toolId: string; model: string; reasoningEffort: string };
     pendingConfig?: { profile: { toolId: string; model: string; reasoningEffort: string }; revision: number; expectedEpoch: number; replaceSession: boolean } }>;
   transport?: {
     queue: { frozen: boolean; reason: "none" | "service_restart" | "user" | "deleted"; ownerInstanceId: string };
     messages: Array<{ id: string; sequence: number; text: string; addressedParticipantIds: string[]; effectiveParticipantIds?: string[]; disposition?: "redirected" | "cancelled"; primaryRevision: number;
-      senderParticipantId?: string; inputMessageIds?: string[]; createdAt?: string; workItemId?: string | null;
+      senderParticipantId?: string; inputMessageIds?: string[]; createdAt?: string; workItemId?: string | null; attachmentIds?: string[]; internal?: boolean;
       status: "queued" | "running" | "needs_user_choice" | "succeeded" | "failed" | "cancelled" | "unknown"; intentStatus?: "pending" | "classifying" | "classified" | "needs_user_choice" | "failed"; intentKind?: "chat" | "work.create" | "work.update" | "control" | "clarify"; intentProposal?: { explanation: string; ambiguity: "none" | "needs_user_choice"; proposedSteps: string[] };
       classificationAttempts?: Array<{ id: string; state: "running" | "succeeded" | "failed" | "unknown"; code: string | null; startedAt: string; endedAt: string | null }> }>;
     events: ConversationEvent[];
@@ -107,6 +112,25 @@ export class ConversationClient {
     return this.request(`/api/v1/${kind}/${safeId(recordId)}/artifacts?workspaceId=${safeId(workspaceId)}&path=${encodeURIComponent(relative)}`);
   }
   workspaces(): Promise<{ workspaces: Workspace[] }> { return this.request("/api/v1/workspaces"); }
+  beginUpload(workspaceId: string, conversationId: string, input: { requestId: string; name: string; mimeType: string; size: number }): Promise<{ id: string; offset: number; state: string }> { return this.request(this.route(workspaceId, conversationId, "/attachments/uploads"), input); }
+  uploadStatus(workspaceId: string, conversationId: string, uploadId: string): Promise<{ id: string; offset: number; size: number; state: string }> { return this.request(this.route(workspaceId, conversationId, `/attachments/uploads/${safeId(uploadId)}`)); }
+  uploadChunk(workspaceId: string, conversationId: string, uploadId: string, offset: number, bytes: Uint8Array): Promise<{ id: string; offset: number }> { return this.request(this.route(workspaceId, conversationId, `/attachments/uploads/${safeId(uploadId)}/chunk`), { offset, data: Buffer.from(bytes).toString("base64") }); }
+  completeUpload(workspaceId: string, conversationId: string, uploadId: string, permissions: Array<{ participantId: string; access: "read" | "edit" }>): Promise<{ attachment: NonNullable<ConversationView["attachments"]>[number] }> { return this.request(this.route(workspaceId, conversationId, `/attachments/uploads/${safeId(uploadId)}/complete`), { permissions }); }
+  cancelUpload(workspaceId: string, conversationId: string, uploadId: string): Promise<{ id: string; state: string }> { return this.request(this.route(workspaceId, conversationId, `/attachments/uploads/${safeId(uploadId)}/cancel`), {}); }
+  async uploadAttachment(workspaceId: string, conversationId: string, input: { name: string; mimeType: string; bytes: Uint8Array; requestId?: string }, permissions: Array<{ participantId: string; access: "read" | "edit" }>) {
+    const upload = await this.beginUpload(workspaceId, conversationId, { requestId: input.requestId ?? randomUUID(), name: input.name, mimeType: input.mimeType, size: input.bytes.byteLength });
+    let offset = upload.offset;
+    while (offset < input.bytes.byteLength) offset = (await this.uploadChunk(workspaceId, conversationId, upload.id, offset, input.bytes.subarray(offset, offset + 128 * 1024))).offset;
+    return this.completeUpload(workspaceId, conversationId, upload.id, permissions);
+  }
+  async downloadAttachment(workspaceId: string, conversationId: string, attachmentId: string, participantId?: string): Promise<Uint8Array> {
+    const route = this.route(workspaceId, conversationId, `/attachments/${safeId(attachmentId)}/content`);
+    const response = await this.response(`${route}${participantId ? `&participantId=${safeId(participantId)}` : ""}`);
+    if (!response.ok) { await response.body?.cancel(); throw new AgentMeshClientError(response.status === 403 ? "ATTACHMENT_SCOPE_DENIED" : "ATTACHMENT_DOWNLOAD_FAILED", response.status); }
+    const reader = response.body!.getReader(), chunks: Uint8Array[] = []; let size = 0;
+    try { for (;;) { const { done, value } = await reader.read(); if (done) break; size += value.byteLength; if (size > 128 * 1024 * 1024) throw new AgentMeshClientError("ATTACHMENT_TOO_LARGE"); chunks.push(value); } } finally { await reader.cancel().catch(() => {}); }
+    return Buffer.concat(chunks);
+  }
   capability(profile: ConversationProfile): Promise<ControlCapabilityStatus> { return this.request(`/api/v1/agents/tools/${safeId(profile.toolId)}/capability?model=${encodeURIComponent(profile.model)}&reasoningEffort=${encodeURIComponent(profile.reasoningEffort)}`); }
   probe(profile: ConversationProfile): Promise<ControlCapabilityStatus> { return this.request(`/api/v1/agents/tools/${safeId(profile.toolId)}/probe`, profile); }
   create(input: CreateConversation, requestId: string = randomUUID()): Promise<Receipt> { return this.request("/api/v1/conversations", { schemaVersion: 1, clientId: this.clientId, requestId, input }); }

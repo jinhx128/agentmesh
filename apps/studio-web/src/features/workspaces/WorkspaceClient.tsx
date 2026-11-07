@@ -8,6 +8,8 @@ import { NewConversation } from "./NewConversation.js";
 import { MemberActions } from "./MemberActions.js";
 import { InviteMember } from "./InviteMember.js";
 import { RecoveryCenter } from "../recovery/RecoveryCenter.js";
+import { ConversationComposer, type ComposerOptions } from "./ConversationComposer.js";
+import type { ComposerResult } from "./composer.js";
 import { conversationDraftKey, deliveryExplanation, type MemberChoice, type ToolOption, type WorkspaceMeta } from "./model.js";
 
 type Message = NonNullable<ConversationView["transport"]>["messages"][number];
@@ -27,7 +29,8 @@ export function WorkspaceClient() {
   const [deleteTarget, setDeleteTarget] = useState<{ workspaceId: string; conversationId: string; revision: number; title: string }>();
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [evidence, setEvidence] = useState<MessageEvidence>();
-  const requestIds = useRef(new Map<string, { text: string; requestId: string }>()), selectedRef = useRef("");
+  const [composerOptions,setComposerOptions]=useState<Record<string,ComposerOptions>>({}),[localProgress,setLocalProgress]=useState<string>();
+  const requestIds = useRef(new Map<string, { digest: string; requestId: string }>()), selectedRef = useRef("");
   const createRequest = useRef<{ digest: string; requestId: string } | undefined>(undefined);
   const workspaceRef = useRef(workspaceId), openGeneration = useRef(0); workspaceRef.current = workspaceId;
   const draftKey = conversationDraftKey(workspaceId, selected); selectedRef.current = draftKey;
@@ -40,7 +43,7 @@ export function WorkspaceClient() {
     return () => { active = false; };
   }, [client, workspaceId]);
   useEffect(() => {
-    let active = true, generation = 0; setCurrent(undefined); setPage(undefined); setError(undefined); setEvidence(undefined);
+    let active = true, generation = 0; setCurrent(undefined); setPage(undefined); setError(undefined); setEvidence(undefined); setLocalProgress(undefined);
     const refresh = async () => {
       if (!workspaceId || !selected) return;
       const round = ++generation;
@@ -91,14 +94,18 @@ export function WorkspaceClient() {
       createRequest.current = undefined;
     } catch (failure) { setError(errorText(failure)); } finally { setBusy(false); }
   };
-  const send = async () => {
-    const key = draftKey, text = drafts[key]?.trim(); if (!text || busy || !current) return;
-    const previous = requestIds.current.get(key), requestId = previous?.text === text ? previous.requestId : crypto.randomUUID(); requestIds.current.set(key, { text, requestId });
+  const send = async (result: ComposerResult) => {
+    const key = draftKey, text = drafts[key]?.trim()??""; if (busy || !current) return;
+    if (result.type === "invite") { setInvite(true); setDrafts(value=>({...value,[key]:""})); return; }
+    if (result.type === "progress") { const work=current.work?.find(work=>work.goal.id===result.workItemId);setLocalProgress(work?`${work.goal.title} · ${work.goal.state} · ${work.tasks.filter(task=>task.state==="done").length}/${work.tasks.length}步骤已完成（会话修订${current.revision}）`:`会话${current.state}，${current.transport?.queue.frozen?"队列冻结":"队列可派发"}（修订${current.revision}）`);setDrafts(value=>({...value,[key]:""}));return; }
+    const digest=JSON.stringify(result.command),previous = requestIds.current.get(key), requestId = previous?.digest === digest ? previous.requestId : crypto.randomUUID(); requestIds.current.set(key, { digest, requestId });
     setBusy(true); setError(undefined);
     try {
-      await client.postJson<Receipt>(route(workspaceId, selected, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId, workspaceId, conversationId: selected, expectedRevision: current.revision, command: { kind: "intent.submit", text } });
+      await client.postJson<Receipt>(route(workspaceId, selected, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId, workspaceId, conversationId: selected, ...(result.command.kind==="intent.submit"?{}:{expectedRevision:current.revision}), command:result.command });
       requestIds.current.delete(key); setDrafts(value => value[key]?.trim() === text ? { ...value, [key]: "" } : value);
+      const attachmentIds="attachmentIds" in result.command?result.command.attachmentIds??[]:[];setComposerOptions(value=>{const before=value[key]??{participantIds:[],attachmentIds:[]};return{...value,[key]:{...before,attachmentIds:before.attachmentIds.filter(id=>!attachmentIds.includes(id))}};});
       const history = await client.getJson<MessagePage>(route(workspaceId, selected, "/messages")); if (selectedRef.current === key) setPage(history);
+      if(selectedRef.current===key)setRefreshVersion(value=>value+1);
     } catch (failure) { if (selectedRef.current === key) setError(errorText(failure)); } finally { setBusy(false); }
   };
   const showRecords = async () => {
@@ -149,8 +156,8 @@ export function WorkspaceClient() {
             }}>明确重试未启动的尝试</Button>}
           </Stack></Alert>}
         </Card>)}{!page?.messages.length && <Text c="dimmed">开始这段会话。普通发送会保存到此会话，不会串到其他需求。</Text>}</Stack></ScrollArea>
-        <Textarea label={`消息 · 默认给 ${current.participants.find(p => p.id === current.primaryParticipantId)?.name ?? "主 Agent"}`} value={drafts[draftKey] ?? ""} onChange={event => { const value = event.currentTarget.value; setDrafts(values => ({ ...values, [draftKey]: value })); }} minRows={3} maxRows={8} autosize />
-        <Group justify="space-between"><Text size="xs" c="dimmed">普通消息先由独立分类器识别意图；分类无工具且不读取成员历史。未验证的成员配置不能启动调用。</Text><Button disabled={busy || current.state === "deleted" || !drafts[draftKey]?.trim()} loading={busy} onClick={() => void send()}>发送</Button></Group>
+        {localProgress&&<Alert color="blue">{localProgress}</Alert>}
+        <ConversationComposer key={draftKey} client={client} conversation={current} text={drafts[draftKey]??""} onText={text=>setDrafts(value=>({...value,[draftKey]:text}))} options={composerOptions[draftKey]??{participantIds:[],attachmentIds:[]}} onOptions={options=>setComposerOptions(value=>({...value,[draftKey]:{...(value[draftKey]??{participantIds:[],attachmentIds:[]}),...options}}))} busy={busy} retryMessageId={evidence?.canRetry?evidence.messageId:undefined} onSubmit={send}/>
       </Stack> : <Stack align="center" justify="center" h="100%"><Title order={2}>为一项需求开始会话</Title><Text c="dimmed">选择工作空间，再新建单人或团队会话。</Text></Stack>}
   </WorkspaceView>
     <NewConversation opened={creating && !!workspaceId} tools={tools} client={client} busy={busy} error={error} onClose={() => setCreating(false)} onCreate={(title, members, primary) => void create(title, members, primary)} />

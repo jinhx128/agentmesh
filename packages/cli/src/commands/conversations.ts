@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
+import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { ensureAppRuntime } from "@agentmesh/app-server/src/runtime-host.js";
 import { ConversationClient } from "@agentmesh/sdk/src/client.js";
@@ -6,7 +7,7 @@ import { optionValue, positionalArgs } from "../flags.js";
 
 export async function conversationsCommand(args: string[]): Promise<number> {
   const [operation, ...rest] = args;
-  const flags: Record<string, string[]> = { probe: ["--file"], capability: ["--file"], create: ["--file", "--request-id"], list: ["--workspace-id"], show: ["--workspace-id"], status: ["--workspace-id"], command: ["--file", "--workspace-id", "--request-id", "--expected-revision"], invite: ["--file", "--workspace-id", "--request-id", "--expected-revision"],
+  const flags: Record<string, string[]> = { upload: ["--file", "--workspace-id", "--permissions-file", "--request-id", "--mime-type"], probe: ["--file"], capability: ["--file"], create: ["--file", "--request-id"], list: ["--workspace-id"], show: ["--workspace-id"], status: ["--workspace-id"], command: ["--file", "--workspace-id", "--request-id", "--expected-revision"], invite: ["--file", "--workspace-id", "--request-id", "--expected-revision"],
     send: ["--workspace-id", "--text", "--request-id", "--participant-id", "--intent"], events: ["--workspace-id", "--after", "--limit", "--follow"],
     pause: ["--workspace-id", "--request-id", "--expected-revision"], resume: ["--workspace-id", "--request-id", "--expected-revision"],
     delete: ["--workspace-id", "--request-id", "--expected-revision"], restore: ["--workspace-id", "--request-id", "--expected-revision"] };
@@ -26,6 +27,7 @@ export async function conversationsCommand(args: string[]): Promise<number> {
   const positional = positionalArgs(rest), workspaceId = optionValue(rest, "--workspace-id");
   const profileOperation = ["probe", "capability"].includes(operation);
   const conversationId = positional[0], requestId = optionValue(rest, "--request-id") ?? randomUUID();
+  if (operation === "upload" && (!optionValue(rest, "--file") || !optionValue(rest, "--permissions-file"))) { console.error("upload requires --file and --permissions-file"); return 2; }
   if ((operation === "create" || profileOperation) && !optionValue(rest, "--file") || ["invite", "command"].includes(operation) && (!optionValue(rest, "--file") || !workspaceId || !conversationId) || !profileOperation && !["create", "list", "invite", "command"].includes(operation) && (!workspaceId || !conversationId)
       || operation === "send" && !optionValue(rest, "--text") || positional.length > (operation === "create" || operation === "list" || profileOperation ? 0 : 1)) {
     console.error("create requires --file <input.json>; other operations require <conversation-id> --workspace-id <id>; send requires --text <text>"); return 2;
@@ -36,7 +38,12 @@ export async function conversationsCommand(args: string[]): Promise<number> {
   }
   const client = new ConversationClient(await ensureAppRuntime({ directory: process.env.AGENTMESH_RUNTIME_DIRECTORY }));
   let result: unknown;
-  if (profileOperation) { const profile = JSON.parse(readFileSync(optionValue(rest, "--file")!, "utf8")); result = operation === "probe" ? await client.probe(profile) : await client.capability(profile); }
+  if (operation === "upload") {
+    const file=path.resolve(optionValue(rest,"--file")!),stat=statSync(file);
+    if (!stat.isFile() || stat.size>128*1024*1024) { console.error("attachment must be a regular file at most 128 MiB"); return 2; }
+    result=await client.uploadAttachment(workspaceId!,conversationId,{name:path.basename(file),mimeType:optionValue(rest,"--mime-type")??"application/octet-stream",bytes:readFileSync(file),requestId},JSON.parse(readFileSync(optionValue(rest,"--permissions-file")!,"utf8")));
+  }
+  else if (profileOperation) { const profile = JSON.parse(readFileSync(optionValue(rest, "--file")!, "utf8")); result = operation === "probe" ? await client.probe(profile) : await client.capability(profile); }
   else if (operation === "create") result = await client.create(JSON.parse(readFileSync(optionValue(rest, "--file")!, "utf8")), requestId);
   else if (operation === "command") result = await client.command(workspaceId!, conversationId, JSON.parse(readFileSync(optionValue(rest, "--file")!, "utf8")), requestId, revision);
   else if (operation === "invite") result = await client.command(workspaceId!, conversationId, { kind: "invite", ...(JSON.parse(readFileSync(optionValue(rest, "--file")!, "utf8"))) }, requestId, revision);

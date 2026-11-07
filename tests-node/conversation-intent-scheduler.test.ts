@@ -22,7 +22,7 @@ test("a slow classifier leaves work dispatch available", () => setup(async (api,
   await add("classify"); const work = await add("work"); work.transport!.messages[0].intentStatus = "classified"; work.revision++; await api.store.save(work, 0);
   let release!: () => void; const waiting = new Promise<void>(resolve => { release = resolve; }); let classified = false, started = 0;
   const executor = new ConversationExecutor(api, { async run() { started++; return { state: "succeeded", text: "answer", code: null, unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() }; } }, { async classify(value, id, text) { classified = true; await waiting; return proposed(value, id, text); } });
-  try { await executor.tick(); assert.equal(classified, true); assert.equal(started, 1); assert.equal(api.store.read(work.workspaceId, "classify").transport!.messages[0].intentStatus, "classifying"); }
+  try { await executor.tick(); assert.equal(classified, true); assert.equal(started, 1); assert.equal(api.store.read(work.workspaceId, "classify").transport!.messages[0].intentStatus, "classifying"); await assert.rejects(api.store.backup(path.join(path.dirname(api.store.root),"active-backup")),/requires reconciliation/); }
   finally { release(); await executor.idle(); await executor.stop(); }
 }));
 

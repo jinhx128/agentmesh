@@ -36,8 +36,8 @@ export const ConversationTransportSchema = z.strictObject({
     result: z.strictObject({ conversationId: Id, revision: Revision, messageId: Id.optional(), sequence: Revision, controlState: z.enum(["stopping", "paused", "deleted", "waiting_reconcile"]).optional() }) })),
 });
 export const ConversationCommandSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("send"), text: z.string().trim().min(1).max(65536), participantIds: z.array(Id).min(1).max(32).optional() }),
-  z.strictObject({ kind: z.literal("intent.submit"), text: z.string().trim().min(1).max(65536), participantIds: z.array(Id).min(1).max(32).optional() }),
+  z.strictObject({ kind: z.literal("send"), text: z.string().trim().min(1).max(65536), participantIds: z.array(Id).min(1).max(32).optional(), attachmentIds: z.array(Id).max(100).optional() }),
+  z.strictObject({ kind: z.literal("intent.submit"), text: z.string().trim().min(1).max(65536), participantIds: z.array(Id).min(1).max(32).optional(), attachmentIds: z.array(Id).max(100).optional() }),
   z.strictObject({ kind: z.literal("intent.resolve"), messageId: Id, decision: z.enum(["chat", "work.create", "retry_classification"]), participantIds: z.array(Id).min(1).max(32).optional() }),
   z.strictObject({ kind: z.literal("pause") }), z.strictObject({ kind: z.literal("resume") }),
   z.strictObject({ kind: z.literal("delete") }), z.strictObject({ kind: z.literal("restore") }),
@@ -51,6 +51,10 @@ export const ConversationCommandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("member.config"), participantId: Id, expectedEpoch: z.number().int().positive().optional(), replaceSession: z.boolean().optional(), profile: z.object({ toolId: Id, model: z.string().min(1).max(256), reasoningEffort: z.string().min(1).max(32) }) }),
   z.strictObject({ kind: z.literal("work.handoff"), workItemId: Id, targetParticipantId: Id, expectedAuthorityRevision: Revision, reason: z.string().trim().min(1).max(2000) }),
   z.strictObject({ kind: z.literal("work.control"), workItemId: Id, action: z.enum(["pause", "resume", "cancel", "progress"]), expectedWorkRevision: Revision, expectedAuthorityRevision: Revision }),
+  z.strictObject({ kind: z.literal("work.create"), text: z.string().trim().min(1).max(65536), participantIds: z.array(Id).min(1).max(32).optional(), attachmentIds: z.array(Id).max(100).optional(), requireAcceptance: z.boolean().optional() }),
+  z.strictObject({ kind: z.literal("work.request"), workItemId: Id, action: z.enum(["supplement", "summary"]), text: z.string().trim().min(1).max(65536), expectedAuthorityRevision: Revision }),
+  z.strictObject({ kind: z.literal("work.accept"), workItemId: Id, expectedWorkRevision: Revision, expectedResultRevision: Revision }),
+  z.strictObject({ kind: z.literal("work.review"), workItemId: Id, taskId: Id, reviewerParticipantId: Id, expectedTaskRevision: Revision }),
 ]);
 export const CommandEnvelopeSchema = z.strictObject({
   schemaVersion: z.literal(1), clientId: Id, requestId: Id, workspaceId: Id,

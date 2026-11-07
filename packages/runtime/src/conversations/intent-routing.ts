@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { ConversationIntentProposalSchema, type Conversation, type ConversationIntentProposal } from "@agentmesh/core";
 import { applyMemberControl, assertParticipantIdle, ConversationControlError } from "./lifecycle.js";
 import { workGoalForProposal } from "./intent.js";
+import { attachmentAccess } from "./attachments.js";
 
 export const workTerminal = (state: string) => ["completed", "failed", "cancelled"].includes(state);
 export const workLive = (state: string) => ["active", "paused", "waiting_user", "ready_for_user"].includes(state);
@@ -17,6 +18,7 @@ export function commitConversationIntent(value: Conversation, input: Conversatio
   // request and message identity always come from the accepted user message.
   proposal.request = message.text;
   if (message.recipientSource === "explicit") proposal.participantIds = message.addressedParticipantIds;
+  if ((message.attachmentIds ?? []).some(id => proposal.participantIds.some(participantId => !attachmentAccess(value, id, participantId)))) throw new ConversationControlError(403, "ATTACHMENT_SCOPE_DENIED");
   message.intentProposal = proposal; message.intentKind = proposal.kind; message.intentStatus = "classified";
   const choose = () => { message.intentStatus = "needs_user_choice"; message.status = "needs_user_choice"; };
   if (proposal.kind === "clarify" || proposal.ambiguity !== "none") { choose(); return; }
