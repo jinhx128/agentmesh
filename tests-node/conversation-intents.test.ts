@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ConversationSchema } from "@agentmesh/core";
 import { classifyConversationIntent, workGoalForProposal } from "../packages/runtime/src/conversations/intent.js";
+import { ConversationExecutor, type ConversationTurnRunner } from "../packages/runtime/src/conversations/executor.js";
 import { mkdtempSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import os from "node:os"; import path from "node:path";
 import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
@@ -13,8 +14,45 @@ test("intent classifier separates chat, explicit work and ambiguity", () => { as
 test("intent submit persists one canonical work item and ambiguity does not create work", async () => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-intent-api-"))), workspace = path.join(root, "workspace"); mkdirSync(workspace);
   const api = createConversationApi({ root: path.join(root, "client-v1") }); const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
+  const runner: ConversationTurnRunner = { async run() { return { state: "succeeded", code: null, text: "answer", unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() }; } };
+  const classifier = { async classify(value: any, messageId: string, text: string) { return classifyConversationIntent(value, messageId, text); } };
+  const executor = new ConversationExecutor(api, runner, classifier);
   try { const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace), created = await client.create({ workspaceId: ws.id, title: "intent", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "p", name: "A", responsibility: "lead" }] });
-    const c = created.conversationId, first = await client.command(ws.id, c, { kind: "intent.submit", text: "请修复登录接口" }, "intent-1", 0), value = api.store.read(ws.id, c); assert.equal(first.conversationId, c); assert.equal(value.work?.length, 1); assert.equal(value.work?.[0].authority.originMessageId, first.messageId);
-    await client.command(ws.id, c, { kind: "intent.submit", text: "刚才那个" }, "intent-2", value.revision); assert.equal(api.store.read(ws.id, c).work?.length, 1);
-  } finally { await service.close(); rmSync(root, { recursive: true, force: true }); }
+    const c = created.conversationId, first = await client.submitIntent(ws.id, c, "请修复登录接口", "intent-1", undefined, 0); await executor.tick(); await executor.idle();
+    let value = api.store.read(ws.id, c); assert.equal(first.conversationId, c); assert.equal(value.work?.length, 1); assert.equal(value.work?.[0].authority.originMessageId, first.messageId); assert.equal(value.work?.[0].authority.coordinatorParticipantId, value.primaryParticipantId); assert.equal(value.transport!.messages[0].workItemId, value.work?.[0].goal.id); assert.equal(value.transport!.messages[0].intentKind, "work.create");
+    await client.command(ws.id, c, { kind: "intent.submit", text: "刚才那个" }, "intent-2", value.revision); await executor.tick(); await executor.idle(); value = api.store.read(ws.id, c); assert.equal(value.work?.length, 1); assert.equal(value.transport!.messages[1].intentKind, "clarify");
+  } finally { await executor.stop(); await service.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("intent classification is deferred outside the serialized command and controls can commit while classifier waits", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-intent-queue-"))), workspace = path.join(root, "workspace"); mkdirSync(workspace);
+  const api = createConversationApi({ root: path.join(root, "client-v1"), validateProfile: async profile => profile }); const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
+  let release!: () => void; const waiting = new Promise<void>(resolve => { release = resolve; });
+  const calls: string[] = [], runner: ConversationTurnRunner = { async run() { return { state: "succeeded", code: null, text: "answer", unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() }; } };
+  const classifier = { async classify(value: any, messageId: string, text: string) { calls.push(text); if (calls.length === 1) await waiting; return { messageId, kind: "work.create" as const, participantIds: [value.primaryParticipantId], targetWorkItemId: null, title: text, request: text, explanation: "clear", ambiguity: "none" as const, proposedSteps: ["answer"] }; } };
+  const executor = new ConversationExecutor(api, runner, classifier);
+  try {
+    const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace), created = await client.create({ workspaceId: ws.id, title: "intent", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "p", name: "A", responsibility: "lead", profile: { toolId: "claude-code-cli", model: "test", reasoningEffort: "none" } }] });
+    const c = created.conversationId, accepted = await client.submitIntent(ws.id, c, "请修复登录接口", "i1", undefined, 0);
+    assert.equal((api.store.read(ws.id, c).transport!.messages[0] as any).intentStatus, "pending"); const dispatch = executor.tick();
+    while (calls.length === 0) await new Promise(resolve => setImmediate(resolve));
+    const before = api.store.read(ws.id, c); await client.command(ws.id, c, { kind: "primary.set", targetParticipantId: before.participants[0].id }, "control", before.revision);
+    assert.equal(calls.length, 1); release(); await dispatch; await executor.idle();
+    const after = api.store.read(ws.id, c); assert.equal(after.work?.length, 1); assert.equal(after.work![0].authority.originMessageId, accepted.messageId); assert.equal((after.transport!.messages[0] as any).intentStatus, "classified");
+  } finally { release(); await executor.stop(); await service.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("ambiguous classification blocks later ordinary intent until the user chooses a resolution", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-intent-choice-"))), workspace = path.join(root, "workspace"); mkdirSync(workspace);
+  const api = createConversationApi({ root: path.join(root, "client-v1"), validateProfile: async profile => profile }); const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
+  const runner: ConversationTurnRunner = { async run() { return { state: "succeeded", code: null, text: "answer", unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() }; } };
+  const classifier = { async classify(value: any, messageId: string, text: string) { return { messageId, kind: "clarify" as const, participantIds: [value.primaryParticipantId], targetWorkItemId: null, title: text, request: text, explanation: "ambiguous target", ambiguity: "needs_user_choice" as const, proposedSteps: [] }; } };
+  const executor = new ConversationExecutor(api, runner, classifier);
+  try {
+    const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace), created = await client.create({ workspaceId: ws.id, title: "choice", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "p", name: "A", responsibility: "lead", profile: { toolId: "claude-code-cli", model: "test", reasoningEffort: "none" } }] });
+    const c = created.conversationId, first = await client.submitIntent(ws.id, c, "请帮我处理刚才那个", "first", undefined, 0), second = await client.submitIntent(ws.id, c, "请修复另一个接口", "second", undefined, first.revision);
+    await executor.tick(); await executor.idle(); let value = api.store.read(ws.id, c); assert.equal((value.transport!.messages[0] as any).intentStatus, "needs_user_choice"); assert.equal((value.transport!.messages[1] as any).intentStatus, "pending"); assert.equal(value.work?.length ?? 0, 0);
+    await client.command(ws.id, c, { kind: "intent.resolve", messageId: first.messageId!, decision: "chat" }, "resolve", value.revision);
+    await executor.tick(); await executor.idle(); value = api.store.read(ws.id, c); assert.equal((value.transport!.messages[1] as any).intentStatus, "needs_user_choice"); assert.equal(value.work?.length ?? 0, 0);
+  } finally { await executor.stop(); await service.close(); rmSync(root, { recursive: true, force: true }); }
 });

@@ -435,6 +435,7 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - [ ] P4.1 意图路由与工作项创建。
   - 依赖：P3.Z；文件：runtime conversations/intent-router/commands、WorkItem投影；测试`conversation-intents.test.ts`。
   - 动作/产出：独立无状态分类槽与来源授权、唯一消息回执、顺序提交、结构化控制旁路、失败回退、轻量工作卡。
+  - 进度记录（2026-11-07）：新增IntentProposal合同、独立无工具/无历史分类器、持久intent.submit、work.create canonical Goal+WorkItem overlay、clarify阻塞与intent.resolve旁路、CLI `--intent`及GUI工作卡/状态显示；4项定向测试通过，TypeScript与diff通过。真实provider分类演练和P4组合验证未完成，仍停留P4.1。
   - 验证：问答/交办/否定/引用/假设/代码块/多对象，多个@以显式协调者或首@协调且不唤醒额外主Agent；M1慢/M2补充不串目标，切主后补充旧工作只唤醒原协调者、新主零调用，控制不唤醒任何成员session（结构化控制零模型调用，NL仍计分类），authority竞态按新协调者投递；补充与完成/采纳/暂停/取消/失败并发、terminal-first待选择、崩溃后pending消费回执幂等；分类改kind不重复建项、回执丢失/崩溃、全工作槽占满仍可控制、20秒排队上限、切主待解析期间接收者明确。D；提交：`功能(conversation)：自然语言进入受控工作项`。
 - [ ] P4.2 协作依赖与显式交接。
   - 依赖：P4.1及P3.3交接原语；文件：runtime scheduler/tasks/grants/controls、协调授权；测试`conversation-delegation.test.ts`。
@@ -512,5 +513,5 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - 本版覆盖所有最新决定；旧五轮审查只保留为历史证据，见[设计审查记录](docs/reviews/workspace-client/2026-11-05-design-review.md)。
 - 本轮独立review：workflow-20261105233047（1 Must/3 Should/3 Nit）、workflow-20261105233914（前轮闭合，新增2 Should/2 Nit）、workflow-20261106001040（前轮闭合，仅2 Nit）。均真实fresh/hermetic、exit 0；末轮两处表述逐字收敛后主控自审关闭，没有再做第四轮整文复审。
 - 文档验证：12节连续、12项需求、18项验收、26个唯一slice、7个阶段及Z门禁；链接、占位符、尾空格与git diff --check通过。核对了当前CLI命令族、coordinator权限、旧许可路径与构建/测试脚本；没有运行产品测试。实施已进入P0.1；设计审查不替代产品阶段验收。
-- **唯一当前下一步：P4.1—实现自然语言意图路由与受控工作项创建。**P3阶段门禁已通过隔离原生App交互证据、P3组合32/32、Opus5集中审查及修复复核关闭；产品仍not_ready，未发布/未推送。详见[P3.Z记录](docs/reviews/workspace-client/P3.Z.md)和[接续说明](docs/reviews/workspace-client/HANDOFF.md)。**执行优先约束：局部修复只做定向回归，阶段Z不跑全量；全量只在P6.1最终交付，节省时间与token。**
+- **唯一当前下一步：P4.1—完成真实无工具分类provider演练、失败/超时回退和P4.1组合验证。**P3阶段门禁已关闭；P4.1合同、持久提案、canonical工作项、clarify阻塞和结构化控制旁路已落地，但真实分类调用、20秒排队上限和全场景组合尚未验收。产品仍not_ready，未发布/未推送。**执行优先约束：局部修复只做定向回归，阶段Z不跑全量；全量只在P6.1最终交付。**
 - 设计阶段未改业务代码/用户数据。实施自2026-11-06开始，各slice收尾记录真实验证和提交；不自动删除用户旧数据。

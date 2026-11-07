@@ -35,5 +35,5 @@ export async function prepareConversationProvider(profile: ConversationProfile) 
       const invocation = prepareRoomInvocation(agent, { prompt, workspace: cwd }, session);
       if (settings) invocation.command.push("--settings", settings.path);
       return invocation;
-    } };
+    }, classifier: (prompt: string, cwd: string) => prepareRoomInvocation(agent, { prompt, workspace: cwd }) };
 }

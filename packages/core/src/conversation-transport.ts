@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ConversationIntentProposalSchema } from "./conversation-intents.js";
 
 const Id = z.string().min(1).max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/);
 const Revision = z.number().int().nonnegative();
@@ -9,9 +10,11 @@ export const ConversationMessageSchema = z.strictObject({
   effectiveParticipantIds: z.array(Id).min(1).max(32).optional(), disposition: z.enum(["redirected", "cancelled"]).optional(),
   senderParticipantId: Id.optional(), inputMessageIds: z.array(Id).max(1000).optional(), attachmentIds: z.array(Id).max(100).optional(),
   workItemId: Id.nullable().optional(),
+  intentKind: z.enum(["chat", "work.create", "work.update", "control", "clarify"]).optional(),
+  intentStatus: z.enum(["pending", "classified", "needs_user_choice", "failed"]).optional(), intentProposal: ConversationIntentProposalSchema.optional(),
   createdAt: z.string().datetime().optional(),
   deliveries: z.array(z.strictObject({ participantId: Id, turnId: Id, state: z.enum(["starting", "running", "succeeded", "failed", "cancelled", "unknown"]), outputMessageId: Id.nullable() })).max(32).optional(),
-  status: z.enum(["queued", "running", "succeeded", "failed", "cancelled", "unknown"]),
+  status: z.enum(["queued", "running", "needs_user_choice", "succeeded", "failed", "cancelled", "unknown"]),
   attempts: z.array(z.strictObject({ id: Id, epoch: z.number().int().positive(),
     state: z.enum(["queued", "starting", "running", "succeeded", "failed", "cancelled", "unknown"]),
     code: z.string().max(80).nullable(), unspawned: z.boolean(), startedAt: z.string().nullable(), endedAt: z.string().nullable(),
@@ -29,7 +32,8 @@ export const ConversationTransportSchema = z.strictObject({
 });
 export const ConversationCommandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("send"), text: z.string().trim().min(1).max(65536), participantIds: z.array(Id).min(1).max(32).optional() }),
-  z.strictObject({ kind: z.literal("intent.submit"), text: z.string().trim().min(1).max(65536), participantIds: z.array(Id).min(1).max(32).optional(), proposal: z.unknown().optional() }),
+  z.strictObject({ kind: z.literal("intent.submit"), text: z.string().trim().min(1).max(65536), participantIds: z.array(Id).min(1).max(32).optional() }),
+  z.strictObject({ kind: z.literal("intent.resolve"), messageId: Id, decision: z.enum(["chat", "work.create"]), participantIds: z.array(Id).min(1).max(32).optional() }),
   z.strictObject({ kind: z.literal("pause") }), z.strictObject({ kind: z.literal("resume") }),
   z.strictObject({ kind: z.literal("delete") }), z.strictObject({ kind: z.literal("restore") }),
   z.strictObject({ kind: z.literal("retry"), messageId: Id }),

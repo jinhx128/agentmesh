@@ -4,10 +4,12 @@ import type { conversationContext } from "./context.js";
 import { conversationContext as buildContext } from "./context.js";
 import { freezeConversationTurn, assertParticipantIdle, settleConversationControl } from "./lifecycle.js";
 import { randomUUID } from "node:crypto";
+import type { ConversationIntentProposal } from "@agentmesh/core";
 
 export type ConversationTurn = NonNullable<Conversation["turns"]>[number];
 export interface ConversationTurnResult { state: "succeeded" | "failed" | "cancelled" | "unknown"; code: string | null; text: string; unspawned: boolean; startedAt: string | null; endedAt: string | null }
 export interface ConversationTurnRunner { run(input: { conversation: Conversation; turn: ConversationTurn; context: ReturnType<typeof conversationContext>; signal: AbortSignal }): Promise<ConversationTurnResult> }
+export interface ConversationIntentClassifierLike { classify(value: Conversation, messageId: string, text: string, participantIds?: string[]): Promise<ConversationIntentProposal> }
 export class ConversationExecutor {
   private readonly active = new Map<string, { participant: string; controller: AbortController; promise: Promise<void> }>();
   private readonly unresolved = new Set<string>();
@@ -16,7 +18,7 @@ export class ConversationExecutor {
   private starting?: Promise<void>;
   private closed = false;
   private offset = 0;
-  constructor(readonly api: ReturnType<typeof createConversationApi>, readonly runner: ConversationTurnRunner) {}
+  constructor(readonly api: ReturnType<typeof createConversationApi>, readonly runner: ConversationTurnRunner, readonly classifier?: ConversationIntentClassifierLike) {}
   start(): Promise<void> {
     if (this.starting) return this.starting;
     if (this.timer) return Promise.resolve();
@@ -34,6 +36,22 @@ export class ConversationExecutor {
   private async dispatch(): Promise<void> {
     if (this.closed) return;
     const all = await this.api.snapshot(); if (!all.length) return;
+    if (this.classifier) for (const value of all) {
+      if (value.transport?.messages.some(message => message.intentStatus === "needs_user_choice")) continue;
+      for (const message of value.transport?.messages ?? []) if (message.intentStatus === "pending") {
+      try {
+        const proposal = await this.classifier.classify(value, message.id, message.text, message.addressedParticipantIds);
+        await this.api.update(value.workspaceId, value.id, current => {
+          const target = current.transport?.messages.find(item => item.id === message.id); if (!target || target.intentStatus !== "pending") return;
+          target.intentStatus = proposal.kind === "clarify" ? "needs_user_choice" : "classified"; target.intentKind = proposal.kind; target.intentProposal = proposal; target.addressedParticipantIds = proposal.participantIds; target.status = proposal.kind === "clarify" ? "needs_user_choice" : "queued";
+          if (proposal.kind === "work.create") { const workId = `g-${randomUUID()}`; target.workItemId = workId; (current.work ??= []).push({ goal: { id: workId, revision: 0, title: proposal.title, request: proposal.request, state: "queued", generation: 1, criteriaVersion: 1, criteria: ["完成用户交办并在会话中公开结果"], deliveries: [{ id: `d-${randomUUID()}`, kind: "custom", title: "会话成果", required: true, reviewRequired: false, state: "draft", acceptedVersionId: null }], budget: { maxCalls: 4, reservedClosingCalls: 1, activeDurationMs: 120000, maxConcurrency: 2, chargedCalls: 0, startedCalls: 0, activeElapsedMs: 0 }, completion: null }, authority: { id: workId, conversationId: current.id, originMessageId: target.id, presentation: "lightweight", ownerParticipantId: proposal.participantIds[0], coordinatorParticipantId: proposal.participantIds[0], authorityRevision: 0, budgetRevision: 0 }, tasks: proposal.proposedSteps.map((title, index) => ({ id: `t-${randomUUID()}`, goalId: workId, revision: 0, title, ownerId: proposal.participantIds[0], reviewerId: null, reviewBaselineRevision: 0, stale: false, criteria: ["在会话内输出步骤结果"], required: true, waiver: null, acceptance: null, state: index === 0 ? "ready" : "todo", suspended: false, dependsOn: [], waitingOn: [], priority: index, nextStep: title })) }); }
+        }, "intent.classified", { messageId: message.id, kind: proposal.kind });
+        if (proposal.kind === "clarify") break;
+      } catch {
+        await this.api.update(value.workspaceId, value.id, current => { const target = current.transport?.messages.find(item => item.id === message.id); if (target) { target.intentStatus = "failed"; target.intentKind = "clarify"; } }, "intent.failed", { messageId: message.id });
+      }
+      }
+    }
     for (const value of all) if (value.pendingControl) for (const active of this.active.values()) if (active.participant.startsWith(`${value.workspaceId}:${value.id}:`)) active.controller.abort();
     if (this.active.size >= 2) return;
     const offset = this.offset++ % all.length, conversations = [...all.slice(offset), ...all.slice(0, offset)];
@@ -42,7 +60,7 @@ export class ConversationExecutor {
       if (conversation.state !== "active" || !conversation.transport || conversation.transport.queue.frozen) continue;
       let candidate: { messageId: string; participantId: string } | undefined;
       for (const message of conversation.transport.messages) {
-        if (message.senderParticipantId || !["queued", "running"].includes(message.status)) continue;
+        if (message.senderParticipantId || message.intentStatus === "pending" || message.intentStatus === "needs_user_choice" || !["queued", "running"].includes(message.status)) continue;
         for (const participantId of message.effectiveParticipantIds ?? message.addressedParticipantIds) {
           const key = `${conversation.workspaceId}:${conversation.id}:${participantId}`;
           if (!conversation.participants.some(participant => participant.id === participantId && participant.enabled)) continue;

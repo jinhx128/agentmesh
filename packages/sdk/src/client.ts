@@ -16,7 +16,7 @@ export interface EventPage { events: ConversationEvent[]; nextCursor: number; ha
 export interface ExecutionResult { stdout: string; stderr: string; exitCode: number | null; truncated: boolean; status?: "completed" | "cancelled" | "unknown"; code?: string }
 export interface ActivityRecord { id: string; kind: "call" | "run"; workspaceId: string; conversationId: string | null; workItemId: string | null; status: string; artifactRef: string; result?: ExecutionResult }
 export type ExecutionCommand = "call" | "run" | "flow.run" | "flow.dispatch" | "flow.retry" | "flow.resume" | "flow.attach" | "flow.prompt" | "flow.status" | "flow.events" | "calls.mark" | "calls.select" | "packet.validate" | "packet.status" | "packet.events" | "packet.artifacts" | "release-check.summary";
-export type ConversationCommand = { kind: "send"; text: string; participantIds?: string[] } | { kind: "intent.submit"; text: string; participantIds?: string[]; proposal?: unknown }
+export type ConversationCommand = { kind: "send"; text: string; participantIds?: string[] } | { kind: "intent.submit"; text: string; participantIds?: string[] } | { kind: "intent.resolve"; messageId: string; decision: "chat" | "work.create"; participantIds?: string[] }
   | { kind: "pause" | "resume" | "delete" | "restore" } | { kind: "retry"; messageId: string }
   | { kind: "invite"; participant: { profileId: string; name: string; responsibility: string; profile?: { toolId: string; model: string; reasoningEffort: string } }; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }
   | { kind: "history.grant"; participantId: string; expectedEpoch: number; expectedScopeRevision: number; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }
@@ -33,13 +33,14 @@ export interface ConversationView {
   pendingControl?: { kind: "pause" | "delete"; requestId: string; requestedAt: string; state: "stopping" | "waiting_reconcile" };
   primaryParticipantId: string; primaryRevision: number;
   attachments?: Array<{ id: string; conversationId: string; name: string; mimeType: string; size: number; contentHash: string; permissionRevision: number; permissions: Array<{ participantId: string; access: "read" | "edit"; revision: number }> }>;
+  work?: Array<{ goal: { id: string; title: string; state: string }; authority: { coordinatorParticipantId: string; authorityRevision: number }; tasks: Array<{ id: string; state: string; ownerId: string | null }> }>;
   historyGrants?: Array<{ id: string; recipientParticipantId: string; boundarySequence: number; selectedMessageIds: string[]; summaryRef: string | null; sourceRefs: string[]; scopeRevision: number; epoch: number }>;
   participants: Array<{ id: string; profileId: string; name: string; responsibility: string; enabled: boolean; sessionEpoch: number; configRevision?: number; profile?: { toolId: string; model: string; reasoningEffort: string };
     pendingConfig?: { profile: { toolId: string; model: string; reasoningEffort: string }; revision: number; expectedEpoch: number; replaceSession: boolean } }>;
   transport?: {
     queue: { frozen: boolean; reason: "none" | "service_restart" | "user" | "deleted"; ownerInstanceId: string };
     messages: Array<{ id: string; sequence: number; text: string; addressedParticipantIds: string[]; effectiveParticipantIds?: string[]; disposition?: "redirected" | "cancelled"; primaryRevision: number;
-      senderParticipantId?: string; inputMessageIds?: string[]; createdAt?: string;
+      senderParticipantId?: string; inputMessageIds?: string[]; createdAt?: string; workItemId?: string | null; intentKind?: "chat" | "work.create" | "work.update" | "control" | "clarify";
       status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "unknown" }>;
     events: ConversationEvent[];
     messageCount?: number; eventCount?: number;
@@ -122,6 +123,9 @@ export class ConversationClient {
   }
   send(workspaceId: string, conversationId: string, text: string, requestId: string = randomUUID(), participantIds?: string[]): Promise<Receipt> {
     return this.command(workspaceId, conversationId, { kind: "send", text, ...(participantIds ? { participantIds } : {}) }, requestId);
+  }
+  submitIntent(workspaceId: string, conversationId: string, text: string, requestId: string = randomUUID(), participantIds?: string[], expectedRevision?: number): Promise<Receipt> {
+    return this.command(workspaceId, conversationId, { kind: "intent.submit", text, ...(participantIds ? { participantIds } : {}) }, requestId, expectedRevision);
   }
   events(workspaceId: string, conversationId: string, after = 0, limit = 100): Promise<EventPage> {
     return this.request(`${this.route(workspaceId, conversationId, "/events")}&after=${after}&limit=${limit}`);

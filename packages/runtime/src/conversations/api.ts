@@ -255,9 +255,19 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             applyMemberControl(value, command, envelope.requestId);
           } else if (command.kind === "intent.submit") {
             messageId = randomUUID();
-            const proposal = classifyConversationIntent(value, messageId, command.text, command.participantIds);
-            transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text, addressedParticipantIds: proposal.participantIds, primaryRevision: value.primaryRevision, createdAt: new Date().toISOString(), status: proposal.kind === "clarify" ? "succeeded" : "queued" });
-            if (proposal.kind === "work.create") { const work = workGoalForProposal(proposal, value.id, proposal.participantIds[0]); (value.work ??= []).push({ ...work, goal: { ...work.goal, state: "active" } }); }
+            const recipients = command.participantIds ?? [value.primaryParticipantId];
+            transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text, addressedParticipantIds: recipients, primaryRevision: value.primaryRevision, createdAt: new Date().toISOString(), status: "queued", intentStatus: "pending" });
+          } else if (command.kind === "intent.resolve") {
+            const target = transport.messages.find(message => message.id === command.messageId);
+            if (!target || target.intentStatus !== "needs_user_choice") throw new ApiError(409, "INTENT_NOT_WAITING_FOR_CHOICE");
+            const participants = command.participantIds ?? target.addressedParticipantIds;
+            if (!participants.length || participants.some(id => !value.participants.some(p => p.id === id && p.enabled))) throw new ApiError(400, "INVALID_RECIPIENT");
+            target.addressedParticipantIds = participants; target.intentStatus = "classified"; target.intentKind = command.decision; target.status = "queued";
+            if (command.decision === "work.create") {
+              const proposal = { messageId: target.id, kind: "work.create" as const, participantIds: participants, targetWorkItemId: null, title: target.text.slice(0, 80), request: target.text, explanation: "用户明确消歧并确认交办", ambiguity: "none" as const, proposedSteps: [] };
+              const work = workGoalForProposal(proposal, value.id, participants[0], "queued"); target.workItemId = work.goal.id;
+              (value.work ??= []).push(work);
+            }
           } else if (command.kind === "member.config") {
             const target = value.participants.find(participant => participant.id === command.participantId && participant.enabled);
             if (!target) throw new ApiError(404, "PARTICIPANT_NOT_FOUND");

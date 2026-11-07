@@ -43,7 +43,7 @@ export function replaceParticipantEpoch(value: Conversation, participantId: stri
 }
 
 /** Caller persists the entire conversation with CAS before spawning a provider. */
-export function freezeConversationTurn(value: Conversation, messageId: string, participantId: string, workItemId: string | null = null) {
+export function freezeConversationTurn(value: Conversation, messageId: string, participantId: string, workItemId?: string | null) {
   if (value.state !== "active" || !value.transport || value.transport.queue.frozen) conflict("QUEUE_FROZEN");
   const message = value.transport.messages.find(m => m.id === messageId);
   if (!message || message.senderParticipantId || !["queued", "running"].includes(message.status) || !(message.effectiveParticipantIds ?? message.addressedParticipantIds).includes(participantId)
@@ -51,7 +51,7 @@ export function freezeConversationTurn(value: Conversation, messageId: string, p
   assertParticipantIdle(value, participantId); applyPendingConfiguration(value, participantId);
   const participant = value.participants.find(p => p.id === participantId && p.enabled);
   if (!participant?.profile || !participant.configHash) conflict("PROFILE_UNAVAILABLE");
-  const turn = { id: randomUUID(), messageId, participantId, workItemId, channel: "control" as const,
+  const turn = { id: randomUUID(), messageId, participantId, workItemId: workItemId === undefined ? message.workItemId ?? null : workItemId, channel: "control" as const,
     epoch: participant.sessionEpoch, configRevision: participant.configRevision ?? 0,
     profileHash: participant.configHash, profile: { ...participant.profile }, state: "starting" as const };
   (value.turns ??= []).push(turn); message.status = "running";

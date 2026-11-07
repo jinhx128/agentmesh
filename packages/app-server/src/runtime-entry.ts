@@ -7,6 +7,7 @@ import { ConversationProfileSchema, type ConversationProfile } from "@agentmesh/
 import { ConversationCapabilities } from "@agentmesh/runtime/src/conversations/capabilities.js";
 import { ConversationExecutor } from "@agentmesh/runtime/src/conversations/executor.js";
 import { NativeConversationRunner } from "@agentmesh/runtime/src/conversations/native-runner.js";
+import { ConversationIntentClassifier } from "@agentmesh/runtime/src/conversations/intent-classifier.js";
 import { InvocationResourcePermits, PermitRecoveryInput, PermitRecoveryConflict } from "@agentmesh/runtime/src/invocations/resource-permits.js";
 
 // Installed CLI and Desktop resolve this bundled entrypoint. It opens no GUI.
@@ -20,7 +21,10 @@ const validateProfile = async (profile: ConversationProfile): Promise<Conversati
 };
 const capabilities = new ConversationCapabilities(authorityRoot);
 const conversations = createConversationApi({ root: authorityRoot, validateProfile, validateHistoryIsolation: profile => capabilities.verified(profile) });
-const executor = new ConversationExecutor(conversations, new NativeConversationRunner(conversations, profile => capabilities.verified(profile)));
+const intentClassifier = new ConversationIntentClassifier();
+const executor = new ConversationExecutor(conversations, new NativeConversationRunner(conversations, profile => capabilities.verified(profile)), {
+  classify: async (value, messageId, text, participantIds) => intentClassifier.classify(value, messageId, text, participantIds),
+});
 const worker = workerEntrypoint ? createRuntimeCliWorkerHandler({ entrypoint: workerEntrypoint, authorityRoot }) : undefined;
 const service = await runRuntimeService({
   directory: process.env.AGENTMESH_RUNTIME_DIRECTORY,

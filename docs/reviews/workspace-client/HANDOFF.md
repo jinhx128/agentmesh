@@ -6,7 +6,7 @@
 
 - 工作树：`/Users/zz/.codex/worktrees/collaboration-rooms/agentmesh`
 - 分支：`codex/collaboration-rooms`
-- 唯一计划：[plan.md](../../../plan.md)，唯一下一步 **P4.1 自然语言意图路由与受控工作项创建**。P3.Z已用隔离原生App完成创建/邀请/切主/移除/暂停/删除/恢复交互，P3组合32/32，Opus5集中审查修复闭合；证据见[P3.Z.md](P3.Z.md)。
+- 唯一计划：[plan.md](../../../plan.md)，唯一下一步 **P4.1 完成真实无工具分类provider演练与组合验证**。P3.Z已用隔离原生App完成创建/邀请/切主/移除/暂停/删除/恢复交互；P4.1合同、异步分类骨架和4项定向测试已提交，真实分类调用与阶段组合仍待完成，见[P4.1.md](P4.1.md)。
 - P2.1 提交：`35f35fd`。P2.2 为本交接文件所在提交，可用 `git log -1 --oneline -- docs/reviews/workspace-client/P2.2.md` 查找。
 - P2.3 完成证据：[P2.3.md](P2.3.md)。完整1494通过/1平台跳过，自审收口后151项组合通过；新API、持久回执/SSE、重启冻结、外置packet、结构化取消、SDK tarball边界已落地。产品仍 `not_ready`，P2后续收尾见下一条。
 - P2.Z完成：[P2.Z.md](P2.Z.md)。原生/CLI重演、Rust10项与阶段188项通过；最后边界修复只跑3个关联场景。Opus5最后复核workflow-20261106231838成功LGTM，接受项全闭合；阶段门禁已关闭，产品仍not_ready，下一步P3.1。
