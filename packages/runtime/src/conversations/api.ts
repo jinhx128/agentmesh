@@ -9,7 +9,8 @@ import { ConversationControlError as ApiError, applyMemberControl, assertConvers
 import { visibleConversationMessages } from "./context.js";
 import { attachmentAccess } from "./attachments.js";
 import { expandHistoryGrant, validateHistorySelection } from "./grants.js";
-import { classifyConversationIntent, workGoalForProposal } from "./intent.js";
+import { commitConversationIntent } from "./intent-routing.js";
+import { applyWorkControl } from "./work-controls.js";
 
 function json(response: ServerResponse, status: number, value: unknown) {
   response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify(value));
@@ -32,7 +33,7 @@ function append(transport: ConversationTransport, kind: string, requestId: strin
 }
 
 /** The HTTP transport owns no provider execution. P3/P4 consume the durable queue. */
-export function createConversationApi(options: ConversationStorageOptions & { maxConversationBytes?: number; validateProfile?: (profile: ConversationProfile) => Promise<ConversationProfile>;
+export function createConversationApi(options: ConversationStorageOptions & { maxConversationBytes?: number; classifyMessages?: boolean; validateProfile?: (profile: ConversationProfile) => Promise<ConversationProfile>;
   validateHistoryIsolation?: (profile: ConversationProfile) => Promise<boolean> } = {}) {
   const store = new ConversationStorage(options);
   const maxBytes = options.maxConversationBytes ?? 32 * 1024 * 1024;
@@ -68,6 +69,10 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
       if (message.status === "running") message.status = "unknown";
       for (const attempt of message.attempts ?? []) if (["starting", "running"].includes(attempt.state)) { attempt.state = "unknown"; attempt.code = "SERVICE_RESTART"; }
       for (const delivery of message.deliveries ?? []) if (["starting", "running"].includes(delivery.state)) delivery.state = "unknown";
+      if (message.intentStatus === "classifying") {
+        message.intentStatus = "failed"; message.status = "failed"; delete message.intentClaim;
+        for (const attempt of message.classificationAttempts ?? []) if (attempt.state === "running") { attempt.state = "failed"; attempt.code = "INTENT_CLASSIFIER_INTERRUPTED"; attempt.endedAt = new Date().toISOString(); }
+      }
     }
     for (const turn of value.turns ?? []) if (["starting", "running"].includes(turn.state)) turn.state = "unknown";
     if (value.pendingControl) value.pendingControl.state = "waiting_reconcile";
@@ -246,32 +251,35 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           const previous = transport.receipts.find(r => r.requestId === envelope.requestId);
           if (previous) { if (previous.digest !== hash) throw new ApiError(409, "REQUEST_ID_CONFLICT"); return previous.result; }
           if (envelope.expectedRevision !== undefined && value.revision !== envelope.expectedRevision) throw new ApiError(409, "REVISION_CONFLICT");
-          if (envelope.command.kind !== "send" && envelope.expectedRevision === undefined) throw new ApiError(400, "REVISION_REQUIRED");
+          if (!["send", "intent.submit"].includes(envelope.command.kind) && envelope.expectedRevision === undefined) throw new ApiError(400, "REVISION_REQUIRED");
           if (value.state === "deleted" && envelope.command.kind !== "restore") throw new ApiError(409, "CONVERSATION_DELETED");
           const revision = value.revision, command = envelope.command;
           let messageId: string | undefined;
           let controlState: "stopping" | "paused" | "deleted" | undefined;
           if (command.kind === "primary.set" || command.kind === "member.remove" || command.kind === "work.handoff") {
             applyMemberControl(value, command, envelope.requestId);
+          } else if (command.kind === "work.control") {
+            applyWorkControl(value, command);
           } else if (command.kind === "intent.submit") {
+            if (value.pendingControl?.kind === "delete") throw new ApiError(409, "CONVERSATION_DELETING");
             messageId = randomUUID();
             const recipients = command.participantIds ?? [value.primaryParticipantId];
-            transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text, addressedParticipantIds: recipients, primaryRevision: value.primaryRevision, createdAt: new Date().toISOString(), status: "queued", intentStatus: "pending" });
+            if (new Set(recipients).size !== recipients.length || recipients.some(id => !value.participants.some(p => p.id === id && p.enabled))) throw new ApiError(400, "INVALID_RECIPIENT");
+            transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text, addressedParticipantIds: recipients, recipientSource: command.participantIds ? "explicit" : "primary", primaryRevision: value.primaryRevision, createdAt: new Date().toISOString(), status: "queued", intentStatus: "pending" });
           } else if (command.kind === "intent.resolve") {
             const target = transport.messages.find(message => message.id === command.messageId);
             if (!target || !["needs_user_choice", "failed"].includes(target.intentStatus ?? "")) throw new ApiError(409, "INTENT_NOT_WAITING_FOR_CHOICE");
+            if (target.classificationAttempts?.some(attempt => attempt.state === "unknown")) throw new ApiError(409, "WAITING_RECONCILE");
             if (command.decision === "retry_classification") {
-              if (target.attempts?.length && target.attempts.length >= 3) throw new ApiError(409, "INTENT_RETRY_LIMIT");
+              if (target.classificationAttempts?.some(attempt => attempt.state === "unknown")) throw new ApiError(409, "WAITING_RECONCILE");
+              if ((target.classificationAttempts?.length ?? 0) >= 3) throw new ApiError(409, "INTENT_RETRY_LIMIT");
               target.intentStatus = "pending"; target.intentKind = undefined; target.intentProposal = undefined; target.status = "queued";
+              target.createdAt = new Date().toISOString();
             } else {
             const participants = command.participantIds ?? target.addressedParticipantIds;
             if (!participants.length || participants.some(id => !value.participants.some(p => p.id === id && p.enabled))) throw new ApiError(400, "INVALID_RECIPIENT");
-            target.addressedParticipantIds = participants; target.intentStatus = "classified"; target.intentKind = command.decision; target.status = "queued";
-            if (command.decision === "work.create") {
-              const proposal = { messageId: target.id, kind: "work.create" as const, participantIds: participants, targetWorkItemId: null, title: target.text.slice(0, 80), request: target.text, explanation: "用户明确消歧并确认交办", ambiguity: "none" as const, proposedSteps: [] };
-              const work = workGoalForProposal(proposal, value.id, participants[0], "queued"); target.workItemId = work.goal.id;
-              (value.work ??= []).push(work);
-            }
+            target.intentStatus = "pending"; target.status = "queued";
+            commitConversationIntent(value, { messageId: target.id, kind: command.decision, participantIds: participants, targetWorkItemId: null, title: target.text.slice(0, 80), request: target.text, explanation: "用户明确选择处理方式", ambiguity: "none", proposedSteps: [] });
             }
           } else if (command.kind === "member.config") {
             const target = value.participants.find(participant => participant.id === command.participantId && participant.enabled);
@@ -343,7 +351,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (new Set(recipients).size !== recipients.length || recipients.some(p => !value.participants.some(member => member.id === p && member.enabled))) throw new ApiError(400, "INVALID_RECIPIENT");
             messageId = randomUUID();
             transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text,
-              addressedParticipantIds: recipients, primaryRevision: value.primaryRevision, createdAt: new Date().toISOString(), status: "queued" });
+              addressedParticipantIds: recipients, recipientSource: command.participantIds ? "explicit" : "primary", primaryRevision: value.primaryRevision, createdAt: new Date().toISOString(), status: "queued", ...(options.classifyMessages ? { intentStatus: "pending" as const } : {}) });
           } else if (command.kind === "retry") {
             const message = transport.messages.find(message => message.id === command.messageId);
             if (!message) throw new ApiError(404, "NOT_FOUND");

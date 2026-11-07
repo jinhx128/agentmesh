@@ -50,9 +50,14 @@ export const ConversationTurnSchema = z.strictObject({
   channel: z.enum(["control", "execution"]), epoch: z.number().int().positive(),
   configRevision: Revision, profileHash: Hash, profile: ConversationProfileSchema,
   inputMessageIds: z.array(Id).max(1000).optional(),
+  supplementIds: z.array(Id).max(1000).optional(), authorityRevision: Revision.optional(),
   state: z.enum(["starting", "running", "succeeded", "failed", "cancelled", "unknown"]),
 });
-export const ConversationWorkSchema = z.strictObject({ goal: RoomGoalSchema, authority: WorkItemSchema, tasks: z.array(RoomTaskSchema) });
+export const ConversationWorkSchema = z.strictObject({ goal: RoomGoalSchema, authority: WorkItemSchema, tasks: z.array(RoomTaskSchema),
+  pendingControl: z.strictObject({ kind: z.enum(["pause", "cancel"]), requestedAt: z.string().datetime() }).optional(),
+  supplements: z.array(z.strictObject({ id: Id, messageId: Id, deliveryId: Id, state: z.enum(["pending", "consumed", "undelivered"]), authorityRevision: Revision, consumedTurnId: Id.nullable() })).optional(),
+  resultMessageId: Id.nullable().optional(), resultRevision: Revision.optional(),
+});
 export function assertHistoryGrantExpansion(previous: HistoryGrant, next: HistoryGrant): void {
   HistoryGrantSchema.parse(previous); HistoryGrantSchema.parse(next);
   if (previous.conversationId !== next.conversationId || previous.recipientParticipantId !== next.recipientParticipantId || previous.epoch !== next.epoch) throw new Error("history grant identity changed");

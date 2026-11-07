@@ -418,10 +418,11 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
   - 依赖：P3.1；文件：runtime context/grants/participants、邀请UI/API/SDK/CLI；测试`participant-history-grant.test.ts`。
   - 动作/产出：预览原文/摘要/省略、scopeRevision、join/left边界、只扩展授权、新成员独立绑定；附件元数据、会话/成员文件权限revision与认证接口、来源可见范围传递，邀请不隐式授予旧附件。
   - 验证：1→多人→1原A不换binding，未授权正文/任务/材料/派生摘要不间接泄露；真实provider专属cwd/epoch关闭自动记忆探针（无工具也要测）；@公开可见与退出重入规则。D；提交：`功能(conversation)：邀请成员并授予会话历史`。
-- [ ] P3.3 主Agent切换、移除与删除恢复。
+- [x] ~~P3.3 主Agent切换、移除与删除恢复。~~
   - 进度记录（2026-11-07，安全边界补齐）：新增冻结turn配置快照、待生效配置及显式替代epoch、固定工具、unknown/活动调用保护、待处理消息显式改投/取消（保留原寻址）、主成员接替选择、canonical Goal上的工作权责原子交接与迟到协调权拒绝；SDK/CLI command及GUI管理/删除恢复接入。定向7/7、前端构建、边界检查通过，未跑全量。当前完成安全原语，真实provider续聊/隔离及P3.Z仍未完成；不将fixture视为真实native证据。详见[P3.3记录](docs/reviews/workspace-client/P3.3.md)。先修复P3.2被提前勾选的缺口，再完成本slice联合验收。
   - 进度记录（2026-11-07，进行中）：已实现 primary.set、member.remove、member.config 的 CAS/启用成员校验与旧消息寻址保留；最后成员拒绝移除，移除主自动接任。定向1/1、构建/边界通过；删除恢复已由P2基础命令覆盖，工作责任交接和真实Provider配置下一安全回合仍待本slice补齐。
   - 补齐记录（2026-11-07）：`ConversationExecutor`、独立native runner、活动控制pendingControl、队列冻结/公平轮转、活动回合取消后暂停/删除、unknown核对、配置冻结与工作authority fencing已实现；真实Sonnet5 A→B→A续聊证据见P3.2。P3.3相关10/10定向测试、TypeScript、前端构建、边界/diff通过，未跑全量。下一步先做P3.Z真实UI/组合验收与集中Opus5 review，不把本记录直接标为阶段完成。
+  - 状态校准（2026-11-07）：P3.Z已完成真实原生创建/邀请/切主/移除/暂停/删除恢复交互，补齐本项最终勾选；行为证据与剩余产品限制见P3.Z记录。
   - 依赖：P3.2；文件：runtime conversations/primary/participants/controls、GUI成员条、SDK/CLI；测试`conversation-primary.test.ts`、`conversation-member-lifecycle.test.ts`。
   - 动作/产出：primary.set、接收者冻结、切主公开事件、成员model/reasoning配置revision与下个安全回合生效（工具固定；验证过的原生切换或明确新epoch续接）、工作责任交接原语（原子owner/coordinator/authorityRevision变更与安全边界校验）、待处理消息改投/取消、删除恢复。本阶段通过runtime结构化测试入口/fixture建立WorkItem与活动turn测试，尚不交付自然语言建工作；自然语言在P4接同合同。工作责任迁移只在此实现一次，P4复用。
   - 验证：A执行时切B不打断A，旧消息仍A、新消息B，@C不改主；并发切主/发送/修订冲突；改成员模型/强度时当前turn配置不变、下一turn取新revision、不支持选项/工具变更拒绝、原生切换能力未验证不得假resume；新主不继承隐藏历史；移除主同步接替/最后成员拒移除、unknown不伪删、恢复不重放。D；提交：`功能(conversation)：切换主Agent并管理成员生命周期`。
@@ -432,10 +433,11 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 ### P4 自然语言与有界协作
 
 - [ ] P4 阶段门禁：无表单交办、自然语言切主、依赖协作和slash可用。
-- [ ] P4.1 意图路由与工作项创建。
+- [x] ~~P4.1 意图路由与工作项创建。~~
   - 依赖：P3.Z；文件：runtime conversations/intent-router/commands、WorkItem投影；测试`conversation-intents.test.ts`。
   - 动作/产出：独立无状态分类槽与来源授权、唯一消息回执、顺序提交、结构化控制旁路、失败回退、轻量工作卡。
   - 进度记录（2026-11-07）：新增IntentProposal合同、独立无工具/无历史分类器、持久intent.submit、work.create canonical Goal+WorkItem overlay、clarify阻塞与intent.resolve旁路、CLI `--intent`及GUI工作卡/状态显示；5项定向测试通过，TypeScript、Studio构建、边界与diff通过。真实Sonnet5分类试跑被provider策略拒绝，错误已细分并保留请求，支持显式 retry_classification；不把拒绝算作provider通过，P4.1仍未完成。
+  - 完成记录（2026-11-07）：正式JSON合同保持严格，真实Sonnet4.6在7.7秒内返回完整JSON围栏，按结构化最终事件解析并验证tools/MCP/cwd；独立分类槽采用该配置，成员模型不变。分类改为单槽后台派发（不阻塞双成员槽），每消息先持久化claim/attempt；顺序/20秒排队超限、含糊/失败阻塞、结构化旁路、重启冻结/显式恢复均落地。canonical Goal唯一origin、补充pending/consumed/undelivered、当前协调者authority路由、终态先行待选择、排队工作与文本完成证据已落地；直接组合20项及新增双槽控制1项通过。原“provider策略拒绝”的概括不准确：正式HTTP演练证据为超时，单独真实调用7.7秒成功；完整真实多人链路留P4.Z验收，不把超时或label诊断当成功。详见[P4.1.md](docs/reviews/workspace-client/P4.1.md)。下一步P4.2。
   - 验证：问答/交办/否定/引用/假设/代码块/多对象，多个@以显式协调者或首@协调且不唤醒额外主Agent；M1慢/M2补充不串目标，切主后补充旧工作只唤醒原协调者、新主零调用，控制不唤醒任何成员session（结构化控制零模型调用，NL仍计分类），authority竞态按新协调者投递；补充与完成/采纳/暂停/取消/失败并发、terminal-first待选择、崩溃后pending消费回执幂等；分类改kind不重复建项、回执丢失/崩溃、全工作槽占满仍可控制、20秒排队上限、切主待解析期间接收者明确。D；提交：`功能(conversation)：自然语言进入受控工作项`。
 - [ ] P4.2 协作依赖与显式交接。
   - 依赖：P4.1及P3.3交接原语；文件：runtime scheduler/tasks/grants/controls、协调授权；测试`conversation-delegation.test.ts`。
@@ -513,5 +515,5 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - 本版覆盖所有最新决定；旧五轮审查只保留为历史证据，见[设计审查记录](docs/reviews/workspace-client/2026-11-05-design-review.md)。
 - 本轮独立review：workflow-20261105233047（1 Must/3 Should/3 Nit）、workflow-20261105233914（前轮闭合，新增2 Should/2 Nit）、workflow-20261106001040（前轮闭合，仅2 Nit）。均真实fresh/hermetic、exit 0；末轮两处表述逐字收敛后主控自审关闭，没有再做第四轮整文复审。
 - 文档验证：12节连续、12项需求、18项验收、26个唯一slice、7个阶段及Z门禁；链接、占位符、尾空格与git diff --check通过。核对了当前CLI命令族、coordinator权限、旧许可路径与构建/测试脚本；没有运行产品测试。实施已进入P0.1；设计审查不替代产品阶段验收。
-- **唯一当前下一步：P4.1—完成真实无工具分类provider演练、失败/超时回退和P4.1组合验证。**P3阶段门禁已关闭；P4.1合同、持久提案、canonical工作项、clarify阻塞和结构化控制旁路已落地，但真实分类调用、20秒排队上限和全场景组合尚未验收。产品仍not_ready，未发布/未推送。**执行优先约束：局部修复只做定向回归，阶段Z不跑全量；全量只在P6.1最终交付。**
+- **唯一当前下一步：P4.2—完成依赖图、委派/汇合、预算和显式交接在真实工作链路中的执行。**P4.1已提交意图分类/事务/补充回执基础，真实多人provider链路统一在P4.Z集中验收；产品仍not_ready。**执行优先约束：局部修复只做定向回归，阶段Z不跑全量；全量只在P6.1最终交付。**
 - 设计阶段未改业务代码/用户数据。实施自2026-11-06开始，各slice收尾记录真实验证和提交；不自动删除用户旧数据。

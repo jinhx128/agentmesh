@@ -1,21 +1,29 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ConversationSchema } from "@agentmesh/core";
-import { classifyConversationIntent, workGoalForProposal } from "../packages/runtime/src/conversations/intent.js";
+import { ConversationSchema, type ConversationIntentProposal } from "@agentmesh/core";
+import { workGoalForProposal } from "../packages/runtime/src/conversations/intent.js";
 import { ConversationExecutor, type ConversationTurnRunner } from "../packages/runtime/src/conversations/executor.js";
 import { mkdtempSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import os from "node:os"; import path from "node:path";
 import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
+import { parseIntentClassifierOutput } from "../packages/runtime/src/conversations/intent-classifier.js";
 const conversation = ConversationSchema.parse({ schemaVersion: 1, id: "c", workspaceId: "w", title: "t", state: "active", primaryParticipantId: "a", primaryRevision: 0, participants: [{ id: "a", profileId: "p", name: "A", responsibility: "lead", enabled: true, joinedSequence: 0, leftSequence: null, sessionEpoch: 1, configHash: null }], historyGrants: [], providerSessionBindings: [], executionRootId: null, executionEpoch: 1, revision: 0 });
-test("intent classifier separates chat, explicit work and ambiguity", () => { assert.equal(classifyConversationIntent(conversation, "m1", "你好").kind, "chat"); const work = classifyConversationIntent(conversation, "m2", "请修复登录接口并给出验证结果"); assert.equal(work.kind, "work.create"); assert.deepEqual(work.participantIds, ["a"]); assert.equal(classifyConversationIntent(conversation, "m3", "刚才那个").ambiguity, "needs_user_choice"); const overlay = workGoalForProposal(work, "c", "a"); assert.equal(overlay.goal.id, overlay.authority.id); });
+test("work creation preserves the canonical goal identity and origin", () => { const work: ConversationIntentProposal = { messageId: "m2", kind: "work.create", participantIds: ["a"], targetWorkItemId: null, title: "request", request: "request", explanation: "fixture", ambiguity: "none", proposedSteps: [] }; const overlay = workGoalForProposal(work, "c", "a"); assert.equal(overlay.goal.id, overlay.authority.id); assert.equal(overlay.authority.originMessageId, "m2"); });
+
+test("provider classifier output requires one successful structured final JSON result", () => {
+  assert.deepEqual(parseIntentClassifierOutput(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify({ kind: "chat" }) })), { kind: "chat" });
+  assert.throws(() => parseIntentClassifierOutput(JSON.stringify({ type: "result", subtype: "error", is_error: true, result: "{}" })), /CLASSIFIER/);
+  assert.throws(() => parseIntentClassifierOutput("not-json"), /CLASSIFIER/);
+  assert.deepEqual(parseIntentClassifierOutput(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: '```json\n{"kind":"chat"}\n```' })), { kind: "chat" });
+});
 
 test("intent submit persists one canonical work item and ambiguity does not create work", async () => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-intent-api-"))), workspace = path.join(root, "workspace"); mkdirSync(workspace);
   const api = createConversationApi({ root: path.join(root, "client-v1") }); const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
   const runner: ConversationTurnRunner = { async run() { return { state: "succeeded", code: null, text: "answer", unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() }; } };
-  const classifier = { async classify(value: any, messageId: string, text: string) { return classifyConversationIntent(value, messageId, text); } };
+  const classifier = { async classify(value: any, messageId: string, text: string): Promise<ConversationIntentProposal> { const kind = text === "刚才那个" ? "clarify" : "work.create"; return { messageId, kind, participantIds: [value.primaryParticipantId], targetWorkItemId: null, title: "fixture", request: text, explanation: "test fixture", ambiguity: kind === "clarify" ? "needs_user_choice" : "none", proposedSteps: [] }; } };
   const executor = new ConversationExecutor(api, runner, classifier);
   try { const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace), created = await client.create({ workspaceId: ws.id, title: "intent", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "p", name: "A", responsibility: "lead" }] });
     const c = created.conversationId, first = await client.submitIntent(ws.id, c, "请修复登录接口", "intent-1", undefined, 0); await executor.tick(); await executor.idle();
@@ -62,7 +70,7 @@ test("classifier failure is persisted as a non-replayed intent with an explicit 
   const api = createConversationApi({ root: path.join(root, "client-v1") }); const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
   const runner: ConversationTurnRunner = { async run() { throw new Error("member must not run while classification fails"); } }, classifier = { async classify() { throw new Error("INTENT_CLASSIFIER_TIMEOUT"); } }, executor = new ConversationExecutor(api, runner, classifier);
   try { const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace), created = await client.create({ workspaceId: ws.id, title: "failure", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "p", name: "A", responsibility: "lead" }] });
-    const c = created.conversationId, r = await client.submitIntent(ws.id, c, "请完成工作", "failure", undefined, 0); await executor.tick(); await executor.idle(); let value = api.store.read(ws.id, c); assert.equal((value.transport!.messages[0] as any).intentStatus, "failed"); assert.equal(value.transport!.messages[0].attempts?.[0].code, "INTENT_CLASSIFIER_TIMEOUT");
+    const c = created.conversationId, r = await client.submitIntent(ws.id, c, "请完成工作", "failure", undefined, 0); await executor.tick(); await executor.idle(); let value = api.store.read(ws.id, c); assert.equal(value.transport!.messages[0].intentStatus, "failed"); assert.equal(value.transport!.messages[0].classificationAttempts?.[0].code, "INTENT_CLASSIFIER_TIMEOUT");
     await client.command(ws.id, c, { kind: "intent.resolve", messageId: r.messageId!, decision: "retry_classification" }, "retry-intent", value.revision); value = api.store.read(ws.id, c); assert.equal((value.transport!.messages[0] as any).intentStatus, "pending");
   } finally { await executor.stop(); await service.close(); rmSync(root, { recursive: true, force: true }); }
 });

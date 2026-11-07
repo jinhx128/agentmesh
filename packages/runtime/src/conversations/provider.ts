@@ -35,5 +35,11 @@ export async function prepareConversationProvider(profile: ConversationProfile) 
       const invocation = prepareRoomInvocation(agent, { prompt, workspace: cwd }, session);
       if (settings) invocation.command.push("--settings", settings.path);
       return invocation;
-    }, classifier: (prompt: string, cwd: string) => prepareRoomInvocation(agent, { prompt, workspace: cwd }) };
+    }, classifier: (prompt: string, cwd: string) => {
+      if (settings && JSON.stringify(fingerprintSettings(settings.path)) !== JSON.stringify(settings)) throw new Error("PROVIDER_SETTINGS_CHANGED");
+      const lowSupported = /--effort\b[\s\S]{0,240}\blow\b/.test(help.stdout);
+      const invocation = prepareRoomInvocation({ ...agent, ...(lowSupported ? { reasoning_effort: "low" } : {}) }, { prompt, workspace: cwd });
+      if (settings) invocation.command.push("--settings", settings.path);
+      return invocation;
+    } };
 }

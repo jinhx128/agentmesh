@@ -7,11 +7,15 @@ const GrantInput = z.strictObject({ boundarySequence: Revision, selectedMessageI
 export const ConversationMessageSchema = z.strictObject({
   id: Id, sequence: Revision, text: z.string().min(1).max(65536),
   addressedParticipantIds: z.array(Id).min(1).max(32), primaryRevision: Revision,
+  recipientSource: z.enum(["primary", "explicit"]).optional(),
   effectiveParticipantIds: z.array(Id).min(1).max(32).optional(), disposition: z.enum(["redirected", "cancelled"]).optional(),
   senderParticipantId: Id.optional(), inputMessageIds: z.array(Id).max(1000).optional(), attachmentIds: z.array(Id).max(100).optional(),
   workItemId: Id.nullable().optional(),
   intentKind: z.enum(["chat", "work.create", "work.update", "control", "clarify"]).optional(),
-  intentStatus: z.enum(["pending", "classified", "needs_user_choice", "failed"]).optional(), intentProposal: ConversationIntentProposalSchema.optional(),
+  intentStatus: z.enum(["pending", "classifying", "classified", "needs_user_choice", "failed"]).optional(), intentProposal: ConversationIntentProposalSchema.optional(),
+  intentClaim: z.strictObject({ id: Id, revision: Revision, startedAt: z.string().datetime() }).optional(),
+  classificationAttempts: z.array(z.strictObject({ id: Id, code: z.string().max(80).nullable(), state: z.enum(["running", "succeeded", "failed", "unknown"]), startedAt: z.string().datetime(), endedAt: z.string().datetime().nullable() })).max(8).optional(),
+  effectiveAuthorityRevision: Revision.optional(),
   createdAt: z.string().datetime().optional(),
   deliveries: z.array(z.strictObject({ participantId: Id, turnId: Id, state: z.enum(["starting", "running", "succeeded", "failed", "cancelled", "unknown"]), outputMessageId: Id.nullable() })).max(32).optional(),
   status: z.enum(["queued", "running", "needs_user_choice", "succeeded", "failed", "cancelled", "unknown"]),
@@ -45,6 +49,7 @@ export const ConversationCommandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("member.remove"), participantId: Id, replacementParticipantId: Id.optional(), pendingMessages: z.discriminatedUnion("kind", [z.strictObject({ kind: z.literal("cancel") }), z.strictObject({ kind: z.literal("redirect"), participantId: Id })]).optional() }),
   z.strictObject({ kind: z.literal("member.config"), participantId: Id, expectedEpoch: z.number().int().positive().optional(), replaceSession: z.boolean().optional(), profile: z.object({ toolId: Id, model: z.string().min(1).max(256), reasoningEffort: z.string().min(1).max(32) }) }),
   z.strictObject({ kind: z.literal("work.handoff"), workItemId: Id, targetParticipantId: Id, expectedAuthorityRevision: Revision, reason: z.string().trim().min(1).max(2000) }),
+  z.strictObject({ kind: z.literal("work.control"), workItemId: Id, action: z.enum(["pause", "resume", "cancel", "progress"]), expectedWorkRevision: Revision, expectedAuthorityRevision: Revision }),
 ]);
 export const CommandEnvelopeSchema = z.strictObject({
   schemaVersion: z.literal(1), clientId: Id, requestId: Id, workspaceId: Id,

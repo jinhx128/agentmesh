@@ -26,6 +26,7 @@ export type ConversationCommand = { kind: "send"; text: string; participantIds?:
   | { kind: "member.remove"; participantId: string; replacementParticipantId?: string; pendingMessages?: { kind: "cancel" } | { kind: "redirect"; participantId: string } }
   | { kind: "member.config"; participantId: string; expectedEpoch?: number; replaceSession?: boolean; profile: { toolId: string; model: string; reasoningEffort: string } }
   | { kind: "work.handoff"; workItemId: string; targetParticipantId: string; expectedAuthorityRevision: number; reason: string };
+export type WorkControlCommand = { kind: "work.control"; workItemId: string; action: "pause" | "resume" | "cancel" | "progress"; expectedWorkRevision: number; expectedAuthorityRevision: number };
 export interface MessageEvidence { messageId: string; code: string; reason: string; canRetry: boolean; nextAction: string;
   attempts: Array<{ id: string; epoch: number; state: string; code: string | null; unspawned: boolean; startedAt: string | null; endedAt: string | null }> }
 export interface ConversationView {
@@ -41,7 +42,8 @@ export interface ConversationView {
     queue: { frozen: boolean; reason: "none" | "service_restart" | "user" | "deleted"; ownerInstanceId: string };
     messages: Array<{ id: string; sequence: number; text: string; addressedParticipantIds: string[]; effectiveParticipantIds?: string[]; disposition?: "redirected" | "cancelled"; primaryRevision: number;
       senderParticipantId?: string; inputMessageIds?: string[]; createdAt?: string; workItemId?: string | null;
-      status: "queued" | "running" | "needs_user_choice" | "succeeded" | "failed" | "cancelled" | "unknown"; intentStatus?: "pending" | "classified" | "needs_user_choice" | "failed"; intentKind?: "chat" | "work.create" | "work.update" | "control" | "clarify"; intentProposal?: { explanation: string; ambiguity: "none" | "needs_user_choice"; proposedSteps: string[] } }>;
+      status: "queued" | "running" | "needs_user_choice" | "succeeded" | "failed" | "cancelled" | "unknown"; intentStatus?: "pending" | "classifying" | "classified" | "needs_user_choice" | "failed"; intentKind?: "chat" | "work.create" | "work.update" | "control" | "clarify"; intentProposal?: { explanation: string; ambiguity: "none" | "needs_user_choice"; proposedSteps: string[] };
+      classificationAttempts?: Array<{ id: string; state: "running" | "succeeded" | "failed" | "unknown"; code: string | null; startedAt: string; endedAt: string | null }> }>;
     events: ConversationEvent[];
     messageCount?: number; eventCount?: number;
   };
@@ -117,7 +119,7 @@ export class ConversationClient {
   messageEvidence(workspaceId: string, conversationId: string, messageId: string): Promise<MessageEvidence> {
     return this.request(this.route(workspaceId, conversationId, `/messages/${safeId(messageId)}/evidence`));
   }
-  command(workspaceId: string, conversationId: string, command: ConversationCommand, requestId: string = randomUUID(), expectedRevision?: number): Promise<Receipt> {
+  command(workspaceId: string, conversationId: string, command: ConversationCommand | WorkControlCommand, requestId: string = randomUUID(), expectedRevision?: number): Promise<Receipt> {
     return this.request(this.route(workspaceId, conversationId, "/commands"), { schemaVersion: 1, clientId: this.clientId,
       requestId, workspaceId, conversationId, ...(expectedRevision === undefined ? {} : { expectedRevision }), command });
   }

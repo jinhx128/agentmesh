@@ -20,10 +20,14 @@ const validateProfile = async (profile: ConversationProfile): Promise<Conversati
   return profile;
 };
 const capabilities = new ConversationCapabilities(authorityRoot);
-const conversations = createConversationApi({ root: authorityRoot, validateProfile, validateHistoryIsolation: profile => capabilities.verified(profile) });
-const intentClassifier = new ConversationIntentClassifier();
+const conversations = createConversationApi({ root: authorityRoot, classifyMessages: true, validateProfile, validateHistoryIsolation: profile => capabilities.verified(profile) });
+const classificationProfile: ConversationProfile = { toolId: "claude-code-cli", model: "claude-sonnet-4-6", reasoningEffort: "none" };
+const intentClassifier = new ConversationIntentClassifier(64, 20_000, classificationProfile);
 const executor = new ConversationExecutor(conversations, new NativeConversationRunner(conversations, profile => capabilities.verified(profile)), {
-  classify: async (value, messageId, text, participantIds) => intentClassifier.classify(value, messageId, text, participantIds),
+  classify: async (value, messageId, text, participantIds, signal) => {
+    await validateProfile(classificationProfile);
+    return intentClassifier.classify(value, messageId, text, participantIds, signal);
+  },
 });
 const worker = workerEntrypoint ? createRuntimeCliWorkerHandler({ entrypoint: workerEntrypoint, authorityRoot }) : undefined;
 const service = await runRuntimeService({
