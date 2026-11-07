@@ -457,9 +457,11 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 
 ### P5 文件面板与Git工作闭环
 
+用户于2026-11-07明确授权：先完成P5，再将P4/P5合并外审。P4.Z及其原生拖拽/IME证据保持未完成，此授权只调整推进依赖和审查时点，不代表审查通过。P5各slice先定向验证、自审和中文提交；P5.Z统一补真实文件闭环与P4/P5集中Opus5外审。
+
 - [ ] P5 阶段门禁：文件面板可收起，非Git直接工作，Git差异和隔离交付可用。
 - [ ] P5.1 文件浏览与普通目录执行。
-  - 依赖：P4.Z；文件：features/workspace-panel、file API、runtime workspaces/files/execution-roots及adapter；测试`workspace-file-panel.test.ts`、`conversation-file-work.test.ts`。
+  - 依赖：P4.1–P4.3已提交实现；按用户2026-11-07授权将P4.Z未完成外审合并到P5.Z，不阻止本slice；文件：features/workspace-panel、file API、runtime workspaces/files/execution-roots及adapter；测试`workspace-file-panel.test.ts`、`conversation-file-work.test.ts`。
   - 动作/产出：左右栏折叠、拖宽/记忆、文件树/搜索/安全预览/引用、真实根标识；第2.4节附件预览/下载/受控材料、逐文件/目录读写权限与工具执行边界；普通目录直接编辑/检查/输出链接，不采集业务目录内容快照。
   - 验证：收起不停工、窄屏/键盘/焦点、切根迟到响应/引用拒绝、跨会话不串文件、大文件/二进制/链接越界/无权限；非Git创建修改删除有证据但无diff/撤销；同根B/C写排队；真实工具读取控制/transcript/未授权历史拒绝，自动记忆探针通过。D；提交：`功能(workspace)：提供文件面板与普通目录工作`。
 - [ ] P5.2 Git状态和diff。
@@ -520,5 +522,5 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - 本版覆盖所有最新决定；旧五轮审查只保留为历史证据，见[设计审查记录](docs/reviews/workspace-client/2026-11-05-design-review.md)。
 - 本轮独立review：workflow-20261105233047（1 Must/3 Should/3 Nit）、workflow-20261105233914（前轮闭合，新增2 Should/2 Nit）、workflow-20261106001040（前轮闭合，仅2 Nit）。均真实fresh/hermetic、exit 0；末轮两处表述逐字收敛后主控自审关闭，没有再做第四轮整文复审。
 - 文档验证：12节连续、12项需求、18项验收、26个唯一slice、7个阶段及Z门禁；链接、占位符、尾空格与git diff --check通过。核对了当前CLI命令族、coordinator权限、旧许可路径与构建/测试脚本；没有运行产品测试。实施已进入P0.1；设计审查不替代产品阶段验收。
-- **唯一当前下一步：P4.Z—解决Opus5外审不可用与原生拖拽/IME证据决策。**实现、定向和真实文本协作证据已完成；P4.Z保持needs_decision，不能进入P5。**执行优先约束：局部修复只做定向回归，阶段Z不跑全量；全量只在P6.1最终交付。**
+- **唯一当前下一步：P5.1—文件浏览、受控材料与普通目录执行。**按用户2026-11-07授权先完成P5，再与P4合并外审；P4.Z及阶段门禁保持未完成，历史失败不冒称通过。**执行优先约束：局部修复只做定向回归，阶段Z不跑全量；全量只在P6.1最终交付。**
 - 设计阶段未改业务代码/用户数据。实施自2026-11-06开始，各slice收尾记录真实验证和提交；不自动删除用户旧数据。
