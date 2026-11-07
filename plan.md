@@ -404,7 +404,7 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 
 ### P3 会话、成员与主Agent体验
 
-- [ ] P3 阶段门禁：单人/团队创建、动态成员、切主与多会话隔离可用。
+- [x] ~~P3 阶段门禁：单人/团队创建、动态成员、切主与多会话隔离可用。~~
 - [x] ~~P3.1 工作空间与统一会话导航。~~
   - 进度记录（2026-11-07）：工作空间优先导航、CLI/SDK UUID统一、直接成员profile选择/模型发现、消息证据/分类/受控重试、P0.3失败语义、运行记录和恢复入口完成；旧Room历史attempt明确保持只读，不导入新版authority。补齐消息证据接口、恢复中心入口、工具发现、失效目录诊断和历史失败语义；定向10/10、前端构建、边界/diff通过；提交`a11f123`、`be02a51`及本次收口提交。产品仍not_ready，下一步P3.2。[日志](docs/reviews/workspace-client/P3.1.md)。
   - 依赖：P2.Z；文件：App、features/workspaces/conversations、workspace API；测试`workspace-conversation-ui.test.ts`。
@@ -425,8 +425,9 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
   - 依赖：P3.2；文件：runtime conversations/primary/participants/controls、GUI成员条、SDK/CLI；测试`conversation-primary.test.ts`、`conversation-member-lifecycle.test.ts`。
   - 动作/产出：primary.set、接收者冻结、切主公开事件、成员model/reasoning配置revision与下个安全回合生效（工具固定；验证过的原生切换或明确新epoch续接）、工作责任交接原语（原子owner/coordinator/authorityRevision变更与安全边界校验）、待处理消息改投/取消、删除恢复。本阶段通过runtime结构化测试入口/fixture建立WorkItem与活动turn测试，尚不交付自然语言建工作；自然语言在P4接同合同。工作责任迁移只在此实现一次，P4复用。
   - 验证：A执行时切B不打断A，旧消息仍A、新消息B，@C不改主；并发切主/发送/修订冲突；改成员模型/强度时当前turn配置不变、下一turn取新revision、不支持选项/工具变更拒绝、原生切换能力未验证不得假resume；新主不继承隐藏历史；移除主同步接替/最后成员拒移除、unknown不伪删、恢复不重放。D；提交：`功能(conversation)：切换主Agent并管理成员生命周期`。
-- [ ] P3.Z 会话体验收尾。
+- [x] ~~P3.Z 会话体验收尾。~~
   - 依赖：P3.1–P3.3；产出：真实UI创建/切主/邀请/删除录像和同profile双会话隔离证据；组合P3测试。D；提交：`文档：校准统一会话与主Agent体验`。
+  - 完成记录（2026-11-07）：隔离 `AgentMesh P3Z Test.app` 实际完成创建单人会话、零历史邀请B、切主、移除A、暂停、应用内删除确认、删除恢复为暂停；持久事件序列和最终状态已保存，证据见[P3.Z.md](docs/reviews/workspace-client/P3.Z.md)及临时captures。修复邀请零历史按钮依赖page的缺陷，新增定向测试并通过；P3组合32/32、前端、边界/diff通过；Opus5集中审查Must/Should全闭合。provider首回复仍受隔离探针门禁保护，采用P3.2真实Sonnet5证据，不伪造UI provider通过。P3阶段门禁关闭，下一步P4.1。
 
 ### P4 自然语言与有界协作
 
@@ -511,5 +512,5 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - 本版覆盖所有最新决定；旧五轮审查只保留为历史证据，见[设计审查记录](docs/reviews/workspace-client/2026-11-05-design-review.md)。
 - 本轮独立review：workflow-20261105233047（1 Must/3 Should/3 Nit）、workflow-20261105233914（前轮闭合，新增2 Should/2 Nit）、workflow-20261106001040（前轮闭合，仅2 Nit）。均真实fresh/hermetic、exit 0；末轮两处表述逐字收敛后主控自审关闭，没有再做第四轮整文复审。
 - 文档验证：12节连续、12项需求、18项验收、26个唯一slice、7个阶段及Z门禁；链接、占位符、尾空格与git diff --check通过。核对了当前CLI命令族、coordinator权限、旧许可路径与构建/测试脚本；没有运行产品测试。实施已进入P0.1；设计审查不替代产品阶段验收。
-- **唯一当前下一步：P3.Z—使用隔离桌面App完成真实创建/切主/邀请/移除/暂停删除恢复演练并留交互证据。**P3.2、P3.3实现、真实provider演练、P3组合32/32和集中Opus5审查已完成；P3.Z仍因真实UI录像未完成而not_ready。详见[P3.Z记录](docs/reviews/workspace-client/P3.Z.md)和[接续说明](docs/reviews/workspace-client/HANDOFF.md)。**执行优先约束：局部修复只做定向回归，阶段Z不跑全量；下一次全量只在P6.1最终交付，节省时间与token。**
+- **唯一当前下一步：P4.1—实现自然语言意图路由与受控工作项创建。**P3阶段门禁已通过隔离原生App交互证据、P3组合32/32、Opus5集中审查及修复复核关闭；产品仍not_ready，未发布/未推送。详见[P3.Z记录](docs/reviews/workspace-client/P3.Z.md)和[接续说明](docs/reviews/workspace-client/HANDOFF.md)。**执行优先约束：局部修复只做定向回归，阶段Z不跑全量；全量只在P6.1最终交付，节省时间与token。**
 - 设计阶段未改业务代码/用户数据。实施自2026-11-06开始，各slice收尾记录真实验证和提交；不自动删除用户旧数据。

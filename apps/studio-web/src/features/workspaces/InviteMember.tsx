@@ -7,6 +7,9 @@ import type { MemberChoice, ToolOption } from "./model.js";
 
 type Messages = NonNullable<ConversationView["transport"]>["messages"];
 interface Page { messages: Messages; hasMore: boolean; nextBefore: number }
+export function inviteCanSubmit(snapshot: ConversationView | undefined, member: MemberChoice, busy: boolean): boolean {
+  return Boolean(snapshot && !busy && member.name.trim() && member.responsibility.trim() && member.model && member.toolId);
+}
 export function InviteMember({ opened, client, workspaceId, conversation, onClose, onDone }: { opened: boolean; client: StudioApiClient; workspaceId: string; conversation?: ConversationView; onClose: () => void; onDone: () => void }) {
   const [snapshot, setSnapshot] = useState<ConversationView>(), [page, setPage] = useState<Page>(), [selected, setSelected] = useState<string[]>([]);
   const [tools, setTools] = useState<ToolOption[]>([]), [member, setMember] = useState<MemberChoice>({ name: "B", responsibility: "复核", toolId: "", model: "", reasoningEffort: "none" });
@@ -22,7 +25,7 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
   }, [opened, conversation?.id, client, workspaceId]);
   const bytes = (page?.messages ?? []).filter(message => selected.includes(message.id)).reduce((total, message) => total + new TextEncoder().encode(message.text).length, 0);
   const submit = async () => {
-    if (!snapshot || !page) return; setBusy(true); setError(undefined);
+    if (!snapshot) return; setBusy(true); setError(undefined);
     try {
       await client.postJson(`/api/v1/conversations/${encodeURIComponent(snapshot.id)}/commands?workspaceId=${encodeURIComponent(workspaceId)}`, { schemaVersion: 1, clientId: "desktop", requestId: crypto.randomUUID(), workspaceId, conversationId: snapshot.id, expectedRevision: snapshot.revision,
         command: { kind: "invite", participant: { profileId: "direct", name: member.name.trim(), responsibility: member.responsibility.trim(), profile: { toolId: member.toolId, model: member.model, reasoningEffort: member.reasoningEffort } },
@@ -40,6 +43,6 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
       void client.getJson<Page>(`/api/v1/conversations/${encodeURIComponent(id ?? "")}/messages?workspaceId=${encodeURIComponent(workspaceId)}&before=${page.nextBefore}&limit=50`).then(older => setPage(value => ({ ...older, messages: [...older.messages, ...(value?.messages ?? [])] }))).catch(failure => setError(String(failure))).finally(() => setBusy(false));
     }}>加载更早历史（尚有省略，最多展示1000条）</Button>}
     {error && <Alert color="red">{error}</Alert>}
-    <Button loading={busy} disabled={!page || !member.name.trim() || !member.responsibility.trim() || !member.model || !member.toolId} onClick={() => void submit()}>仅授予所选历史并邀请</Button>
+    <Button loading={busy} disabled={!inviteCanSubmit(snapshot, member, busy)} onClick={() => void submit()}>仅授予所选历史并邀请</Button>
   </Stack></Modal>;
 }

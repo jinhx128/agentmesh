@@ -10,6 +10,7 @@ import { createConversationApi } from "../packages/runtime/src/conversations/api
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
 import { WorkspaceView } from "../apps/studio-web/src/features/workspaces/WorkspaceClient.js";
+import { inviteCanSubmit } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
 import { conversationDraftKey, deliveryExplanation } from "../apps/studio-web/src/features/workspaces/model.js";
 import { spawn } from "node:child_process";
 import { discoverService } from "../packages/sdk/src/discovery.js";
@@ -21,6 +22,13 @@ test("new navigation is workspace first and explains missing provider without th
   assert.notEqual(conversationDraftKey("workspace-a", "same"), conversationDraftKey("workspace-b", "same"));
   for (const kind of ["connection", "authentication", "permit", "capability", "timeout"]) assert.ok(deliveryExplanation(kind).length > 5);
   assert.match(deliveryExplanation("unknown"), /核对/);
+});
+
+test("zero-history invitation can submit after a valid profile is selected", () => {
+  const conversation = { id: "c", workspaceId: "w", title: "t", state: "active", revision: 1, primaryParticipantId: "a", primaryRevision: 0, participants: [] } as any;
+  const member = { name: "B", responsibility: "review", toolId: "claude-code-cli", model: "claude-sonnet-5", reasoningEffort: "none" };
+  assert.equal(inviteCanSubmit(conversation, member, false), true);
+  assert.equal(inviteCanSubmit(conversation, member, true), false);
 });
 
 test("workspace CLI and SDK share new UUID registration for ordinary directories", async () => {
