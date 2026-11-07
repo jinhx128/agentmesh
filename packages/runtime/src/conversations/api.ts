@@ -9,6 +9,7 @@ import { ConversationControlError as ApiError, applyMemberControl, assertConvers
 import { visibleConversationMessages } from "./context.js";
 import { attachmentAccess } from "./attachments.js";
 import { expandHistoryGrant, validateHistorySelection } from "./grants.js";
+import { classifyConversationIntent, workGoalForProposal } from "./intent.js";
 
 function json(response: ServerResponse, status: number, value: unknown) {
   response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify(value));
@@ -252,6 +253,11 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           let controlState: "stopping" | "paused" | "deleted" | undefined;
           if (command.kind === "primary.set" || command.kind === "member.remove" || command.kind === "work.handoff") {
             applyMemberControl(value, command, envelope.requestId);
+          } else if (command.kind === "intent.submit") {
+            messageId = randomUUID();
+            const proposal = classifyConversationIntent(value, messageId, command.text, command.participantIds);
+            transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text, addressedParticipantIds: proposal.participantIds, primaryRevision: value.primaryRevision, createdAt: new Date().toISOString(), status: proposal.kind === "clarify" ? "succeeded" : "queued" });
+            if (proposal.kind === "work.create") { const work = workGoalForProposal(proposal, value.id, proposal.participantIds[0]); (value.work ??= []).push({ ...work, goal: { ...work.goal, state: "active" } }); }
           } else if (command.kind === "member.config") {
             const target = value.participants.find(participant => participant.id === command.participantId && participant.enabled);
             if (!target) throw new ApiError(404, "PARTICIPANT_NOT_FOUND");

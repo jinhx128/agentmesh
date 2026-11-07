@@ -16,7 +16,7 @@ export interface EventPage { events: ConversationEvent[]; nextCursor: number; ha
 export interface ExecutionResult { stdout: string; stderr: string; exitCode: number | null; truncated: boolean; status?: "completed" | "cancelled" | "unknown"; code?: string }
 export interface ActivityRecord { id: string; kind: "call" | "run"; workspaceId: string; conversationId: string | null; workItemId: string | null; status: string; artifactRef: string; result?: ExecutionResult }
 export type ExecutionCommand = "call" | "run" | "flow.run" | "flow.dispatch" | "flow.retry" | "flow.resume" | "flow.attach" | "flow.prompt" | "flow.status" | "flow.events" | "calls.mark" | "calls.select" | "packet.validate" | "packet.status" | "packet.events" | "packet.artifacts" | "release-check.summary";
-export type ConversationCommand = { kind: "send"; text: string; participantIds?: string[] }
+export type ConversationCommand = { kind: "send"; text: string; participantIds?: string[] } | { kind: "intent.submit"; text: string; participantIds?: string[]; proposal?: unknown }
   | { kind: "pause" | "resume" | "delete" | "restore" } | { kind: "retry"; messageId: string }
   | { kind: "invite"; participant: { profileId: string; name: string; responsibility: string; profile?: { toolId: string; model: string; reasoningEffort: string } }; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }
   | { kind: "history.grant"; participantId: string; expectedEpoch: number; expectedScopeRevision: number; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }
