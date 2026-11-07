@@ -80,3 +80,17 @@ test("direct tool profiles create independent participants without global regist
     await assert.rejects(client.command(ws.id, a.conversationId, { kind: "retry", messageId: message.id }, "retry-unknown", current.revision), /RETRY_REQUIRES_UNSPAWNED/);
   } finally { await service.close(); rmSync(root, { recursive: true, force: true }); }
 });
+
+test("approved navigation groups conversations by workspace and retains the original AgentMesh brand",()=>{
+ const props:any={workspaces:[{id:'w-a',path:'/projects/alpha',label:'alpha'},{id:'w-b',path:'/projects/beta',label:'beta'}],workspaceId:'w-a',selected:'a',conversations:[{id:'a',workspaceId:'w-a',title:'Alpha conversation',state:'active',participants:[]},{id:'b',workspaceId:'w-b',title:'Beta conversation',state:'active',participants:[]}],tools:[],onOpen:()=>{},onSelect:()=>{},onCreate:()=>{}};
+ const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceView,props)));
+ assert.match(html,/aria-label="工作空间 alpha"/);assert.match(html,/aria-label="工作空间 beta"/);assert.match(html,/Alpha conversation/);assert.match(html,/Beta conversation/);assert.match(html,/brand\/agentmesh.svg/);assert.doesNotMatch(html,/今天|昨天|当前工作空间/);
+});
+
+test("team timeline interleaves all senders and member controls never become private chat tabs",async()=>{
+ const {ConversationTimeline}=await import('../apps/studio-web/src/features/workspaces/ConversationTimeline.js'),{MemberActions}=await import('../apps/studio-web/src/features/workspaces/MemberActions.js');const c:any={id:'c',workspaceId:'w',title:'team',state:'active',revision:0,primaryParticipantId:'a',primaryRevision:0,participants:['a','b','c'].map(id=>({id,name:id.toUpperCase(),enabled:true})),work:[]};
+ const messages:any[]=[{id:'u',sequence:1,text:'User request',status:'succeeded',addressedParticipantIds:['a']},...['a','b','c'].map((id,i)=>({id:'m-'+id,sequence:i+2,text:`Public result from ${id}`,senderParticipantId:id,addressedParticipantIds:[id],status:'succeeded'}))];
+ const timeline=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ConversationTimeline,{conversation:c,messages,onEarlier:()=>{},onCommand:async()=>{},onChoice:()=>{},onEvidence:()=>{},onRecovery:()=>{},onAttachment:()=>{}})));assert.match(timeline,/全部成员的统一消息记录/);assert.ok(timeline.indexOf('User request')<timeline.indexOf('Public result from a'));assert.ok(timeline.indexOf('Public result from a')<timeline.indexOf('Public result from b'));assert.ok(timeline.indexOf('Public result from b')<timeline.indexOf('Public result from c'));
+ const roster=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(MemberActions,{conversation:c,client:{} as any,onCommand:async()=>{}})));assert.match(roster,/点击管理，不切换消息/);assert.doesNotMatch(roster,/role="tab|role="tablist/);
+ const{readFileSync}=await import('node:fs');assert.deepEqual(readFileSync('apps/studio-web/src/public/brand/agentmesh.svg'),readFileSync('apps/studio-desktop/src-tauri/icons/agentmesh.svg'));
+});
