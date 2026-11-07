@@ -24,6 +24,7 @@ export function WorkspaceClient() {
   const [error, setError] = useState<string>(), [drafts, setDrafts] = useState<Record<string, string>>({}), [manual, setManual] = useState(false), [records, setRecords] = useState<unknown[]>();
   const [settings, setSettings] = useState(false);
   const [invite, setInvite] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ workspaceId: string; conversationId: string; revision: number; title: string }>();
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [evidence, setEvidence] = useState<MessageEvidence>();
   const requestIds = useRef(new Map<string, { text: string; requestId: string }>()), selectedRef = useRef("");
@@ -124,7 +125,7 @@ export function WorkspaceClient() {
         {current.state !== "deleted" && <><MemberActions conversation={current} client={client} onCommand={perform} /><Button size="xs" variant="subtle" onClick={() => setInvite(true)}>邀请成员</Button></>}
         {current.pendingControl && <Alert color="yellow">{current.pendingControl.state === "waiting_reconcile" ? "调用结果尚未核对，操作未完成" : `正在停止本轮调用，尚未${current.pendingControl.kind === "delete" ? "删除" : "暂停"}会话`}。</Alert>}
         <Group>{(current.pendingControl ? [] : current.state === "deleted" ? ["restore"] : [current.state === "paused" || current.transport?.queue.frozen ? "resume" : "pause", "delete"]).map(kind => <Button key={kind} size="xs" color={kind === "delete" ? "red" : "blue"} variant="light" onClick={() => {
-          if (kind === "delete" && !confirm("删除会话将取消排队消息并保留历史和业务文件。活动或未知调用需要先核对。")) return;
+          if (kind === "delete") { setDeleteTarget({ workspaceId, conversationId: selected, revision: current.revision, title: current.title }); return; }
           void perform({ kind: kind as "pause" | "resume" | "delete" | "restore" }).catch(failure => setError(errorText(failure)));
         }}>{({ pause: "暂停", resume: "明确继续", delete: "删除会话", restore: "恢复为暂停" } as Record<string, string>)[kind]}</Button>)}</Group>
         {current.transport?.queue.frozen && <Alert color="yellow">队列已冻结：{current.transport.messages.some(message => message.status === "unknown") ? "存在结果未知的调用，请先核对" : current.transport.queue.reason === "service_restart" ? "服务重启后需要显式继续" : "会话已暂停"}。新消息不会自动解冻。</Alert>}
@@ -148,6 +149,17 @@ export function WorkspaceClient() {
   </WorkspaceView>
     <NewConversation opened={creating && !!workspaceId} tools={tools} client={client} busy={busy} error={error} onClose={() => setCreating(false)} onCreate={(title, members, primary) => void create(title, members, primary)} />
     <InviteMember opened={invite && !!current} client={client} workspaceId={workspaceId} conversation={current} onClose={() => setInvite(false)} onDone={() => { setInvite(false); setRefreshVersion(value => value + 1); }} />
+    <Modal opened={!!deleteTarget} onClose={() => setDeleteTarget(undefined)} title={`删除会话「${deleteTarget?.title ?? ""}」`}><Stack>
+      <Text>取消排队消息并保留历史和业务文件。活动或未知调用需要先停止并核对；删除后可恢复为暂停状态。</Text>
+      <Group justify="flex-end"><Button variant="default" onClick={() => setDeleteTarget(undefined)}>保留会话</Button><Button color="red" disabled={busy} onClick={() => {
+        if (!deleteTarget) return;
+        const target = deleteTarget; setBusy(true); setError(undefined);
+        void client.postJson<Receipt>(route(target.workspaceId, target.conversationId, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId: crypto.randomUUID(), workspaceId: target.workspaceId, conversationId: target.conversationId, expectedRevision: target.revision, command: { kind: "delete" } })
+          .then(async () => { setDeleteTarget(undefined); if (selectedRef.current === conversationDraftKey(target.workspaceId, target.conversationId)) setRefreshVersion(value => value + 1);
+            const list = await client.getJson<{ conversations: ConversationView[] }>(`/api/v1/conversations?workspaceId=${encodeURIComponent(target.workspaceId)}`); if (workspaceRef.current === target.workspaceId) setConversations(list.conversations); })
+          .catch(failure => { setDeleteTarget(undefined); setError(errorText(failure)); }).finally(() => setBusy(false));
+      }}>确认删除并保留记录</Button></Group>
+    </Stack></Modal>
   </>;
 }
 
