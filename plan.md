@@ -435,7 +435,7 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - [ ] P4.1 意图路由与工作项创建。
   - 依赖：P3.Z；文件：runtime conversations/intent-router/commands、WorkItem投影；测试`conversation-intents.test.ts`。
   - 动作/产出：独立无状态分类槽与来源授权、唯一消息回执、顺序提交、结构化控制旁路、失败回退、轻量工作卡。
-  - 进度记录（2026-11-07）：新增IntentProposal合同、独立无工具/无历史分类器、持久intent.submit、work.create canonical Goal+WorkItem overlay、clarify阻塞与intent.resolve旁路、CLI `--intent`及GUI工作卡/状态显示；4项定向测试通过，TypeScript与diff通过。真实provider分类演练和P4组合验证未完成，仍停留P4.1。
+  - 进度记录（2026-11-07）：新增IntentProposal合同、独立无工具/无历史分类器、持久intent.submit、work.create canonical Goal+WorkItem overlay、clarify阻塞与intent.resolve旁路、CLI `--intent`及GUI工作卡/状态显示；5项定向测试通过，TypeScript、Studio构建、边界与diff通过。真实Sonnet5分类试跑被provider策略拒绝，错误已细分并保留请求，支持显式 retry_classification；不把拒绝算作provider通过，P4.1仍未完成。
   - 验证：问答/交办/否定/引用/假设/代码块/多对象，多个@以显式协调者或首@协调且不唤醒额外主Agent；M1慢/M2补充不串目标，切主后补充旧工作只唤醒原协调者、新主零调用，控制不唤醒任何成员session（结构化控制零模型调用，NL仍计分类），authority竞态按新协调者投递；补充与完成/采纳/暂停/取消/失败并发、terminal-first待选择、崩溃后pending消费回执幂等；分类改kind不重复建项、回执丢失/崩溃、全工作槽占满仍可控制、20秒排队上限、切主待解析期间接收者明确。D；提交：`功能(conversation)：自然语言进入受控工作项`。
 - [ ] P4.2 协作依赖与显式交接。
   - 依赖：P4.1及P3.3交接原语；文件：runtime scheduler/tasks/grants/controls、协调授权；测试`conversation-delegation.test.ts`。

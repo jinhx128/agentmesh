@@ -33,7 +33,7 @@ export const ConversationTransportSchema = z.strictObject({
 export const ConversationCommandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("send"), text: z.string().trim().min(1).max(65536), participantIds: z.array(Id).min(1).max(32).optional() }),
   z.strictObject({ kind: z.literal("intent.submit"), text: z.string().trim().min(1).max(65536), participantIds: z.array(Id).min(1).max(32).optional() }),
-  z.strictObject({ kind: z.literal("intent.resolve"), messageId: Id, decision: z.enum(["chat", "work.create"]), participantIds: z.array(Id).min(1).max(32).optional() }),
+  z.strictObject({ kind: z.literal("intent.resolve"), messageId: Id, decision: z.enum(["chat", "work.create", "retry_classification"]), participantIds: z.array(Id).min(1).max(32).optional() }),
   z.strictObject({ kind: z.literal("pause") }), z.strictObject({ kind: z.literal("resume") }),
   z.strictObject({ kind: z.literal("delete") }), z.strictObject({ kind: z.literal("restore") }),
   z.strictObject({ kind: z.literal("retry"), messageId: Id }),

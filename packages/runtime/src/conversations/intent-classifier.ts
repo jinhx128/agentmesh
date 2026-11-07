@@ -25,8 +25,13 @@ export class ConversationIntentClassifier {
         `Conversation ${JSON.stringify(conversationId)}; candidates ${JSON.stringify(choices)}; defaults ${JSON.stringify(defaultParticipantIds)}; message ${JSON.stringify(text)}`].join("\n");
       const invocation = provider.classifier(prompt, cwd), controller = new AbortController();
       const output = await startInvocationProcess({ command: provider.execution.resolvedCommand, args: invocation.command.slice(1), stdin: invocation.stdin, cwd, env: provider.execution.env, timeoutMs: 10_000, signal: controller.signal }).result;
-      if (output.exitCode !== 0 || !output.closeConfirmed || !output.processGroupGone || output.cancelled || output.timedOut || output.overflow) throw new Error("INTENT_CLASSIFIER_FAILED");
       const lifecycle = output.stdout.split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line)), record = lifecycle.find((value: any) => value.type === "result");
+      if (output.timedOut || output.cancelled || output.overflow || !output.closeConfirmed || !output.processGroupGone) throw new Error(output.timedOut ? "INTENT_CLASSIFIER_TIMEOUT" : "INTENT_CLASSIFIER_EXECUTION_UNKNOWN");
+      if (output.exitCode !== 0) {
+        const diagnostic = typeof record?.result === "string" ? record.result : output.stderr;
+        const safe = diagnostic.replace(/[a-f0-9]{8}-[a-f0-9-]{27,}/gi, "[native-id]").replace(/sk-[a-zA-Z0-9_-]+/g, "[redacted]").slice(0, 240);
+        throw new Error(/safeguards flagged/.test(diagnostic) ? "INTENT_CLASSIFIER_PROVIDER_POLICY_REJECTED" : `INTENT_CLASSIFIER_PROVIDER_ERROR:${safe || `exit ${output.exitCode}`}`);
+      }
       if (typeof record?.result !== "string") throw new Error("INTENT_CLASSIFIER_INVALID_OUTPUT");
       const raw = JSON.parse(record.result), proposal = ConversationIntentProposalSchema.parse({ ...raw, messageId, request: text.trim() });
       if (!proposal.participantIds.length || proposal.participantIds.some(id => !choices.some(choice => choice.id === id)) || proposal.ambiguity === "needs_user_choice" && proposal.kind !== "clarify") throw new Error("INTENT_RECIPIENT_INVALID");

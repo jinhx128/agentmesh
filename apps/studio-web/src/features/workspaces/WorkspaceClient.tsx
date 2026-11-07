@@ -144,7 +144,7 @@ export function WorkspaceClient() {
           </Stack></Alert>}
         </Card>)}{!page?.messages.length && <Text c="dimmed">开始这段会话。普通发送会保存到此会话，不会串到其他需求。</Text>}</Stack></ScrollArea>
         <Textarea label={`消息 · 默认给 ${current.participants.find(p => p.id === current.primaryParticipantId)?.name ?? "主 Agent"}`} value={drafts[draftKey] ?? ""} onChange={event => { const value = event.currentTarget.value; setDrafts(values => ({ ...values, [draftKey]: value })); }} minRows={3} maxRows={8} autosize />
-        <Group justify="space-between"><Text size="xs" c="dimmed">同一成员按顺序处理消息；未验证的工具配置需先在成员管理中验证。</Text><Button disabled={busy || current.state === "deleted" || !drafts[draftKey]?.trim()} loading={busy} onClick={() => void send()}>发送</Button></Group>
+        <Group justify="space-between"><Text size="xs" c="dimmed">普通消息先由独立分类器识别意图；分类无工具且不读取成员历史。未验证的成员配置不能启动调用。</Text><Button disabled={busy || current.state === "deleted" || !drafts[draftKey]?.trim()} loading={busy} onClick={() => void send()}>发送</Button></Group>
       </Stack> : <Stack align="center" justify="center" h="100%"><Title order={2}>为一项需求开始会话</Title><Text c="dimmed">选择工作空间，再新建单人或团队会话。</Text></Stack>}
   </WorkspaceView>
     <NewConversation opened={creating && !!workspaceId} tools={tools} client={client} busy={busy} error={error} onClose={() => setCreating(false)} onCreate={(title, members, primary) => void create(title, members, primary)} />

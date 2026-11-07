@@ -56,3 +56,13 @@ test("ambiguous classification blocks later ordinary intent until the user choos
     await executor.tick(); await executor.idle(); value = api.store.read(ws.id, c); assert.equal((value.transport!.messages[1] as any).intentStatus, "needs_user_choice"); assert.equal(value.work?.length ?? 0, 0);
   } finally { await executor.stop(); await service.close(); rmSync(root, { recursive: true, force: true }); }
 });
+
+test("classifier failure is persisted as a non-replayed intent with an explicit retry path", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-intent-failure-"))), workspace = path.join(root, "workspace"); mkdirSync(workspace);
+  const api = createConversationApi({ root: path.join(root, "client-v1") }); const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
+  const runner: ConversationTurnRunner = { async run() { throw new Error("member must not run while classification fails"); } }, classifier = { async classify() { throw new Error("INTENT_CLASSIFIER_TIMEOUT"); } }, executor = new ConversationExecutor(api, runner, classifier);
+  try { const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace), created = await client.create({ workspaceId: ws.id, title: "failure", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "p", name: "A", responsibility: "lead" }] });
+    const c = created.conversationId, r = await client.submitIntent(ws.id, c, "请完成工作", "failure", undefined, 0); await executor.tick(); await executor.idle(); let value = api.store.read(ws.id, c); assert.equal((value.transport!.messages[0] as any).intentStatus, "failed"); assert.equal(value.transport!.messages[0].attempts?.[0].code, "INTENT_CLASSIFIER_TIMEOUT");
+    await client.command(ws.id, c, { kind: "intent.resolve", messageId: r.messageId!, decision: "retry_classification" }, "retry-intent", value.revision); value = api.store.read(ws.id, c); assert.equal((value.transport!.messages[0] as any).intentStatus, "pending");
+  } finally { await executor.stop(); await service.close(); rmSync(root, { recursive: true, force: true }); }
+});

@@ -16,6 +16,11 @@ export function deliveryFailureReason(code: string): string {
     HISTORY_SCOPE_DENIED: "当前请求不在该成员的授权上下文中，不能自动重试",
     PARTICIPANT_NOT_FOUND: "目标成员已退出会话，不能自动重试",
     PROFILE_UNAVAILABLE: "成员配置未通过验证，不能启动本回合",
+    INTENT_CLASSIFIER_TIMEOUT: "意图分类超时；请求已保留，可明确重试或选择处理方式",
+    INTENT_CLASSIFIER_EXECUTION_UNKNOWN: "意图分类进程退出状态未知，不能自动重放；请先核对调用证据",
+    INTENT_CLASSIFIER_PROVIDER_POLICY_REJECTED: "模型服务拒绝本次意图分类；原请求已保留，可明确选择普通讨论或重新尝试",
+    INTENT_CLASSIFIER_PROVIDER_ERROR: "意图分类模型调用失败；原请求已保留，可明确重试",
+    INTENT_CLASSIFIER_FAILED: "意图分类失败；原请求已保留，可明确重试",
     starting: "尝试正在准备启动", running: "尝试正在执行", none: "尚无失败证据",
   };
   return reasons[code] ?? reasons.unknown;

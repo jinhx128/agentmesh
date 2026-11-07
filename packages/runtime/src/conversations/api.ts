@@ -259,7 +259,11 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text, addressedParticipantIds: recipients, primaryRevision: value.primaryRevision, createdAt: new Date().toISOString(), status: "queued", intentStatus: "pending" });
           } else if (command.kind === "intent.resolve") {
             const target = transport.messages.find(message => message.id === command.messageId);
-            if (!target || target.intentStatus !== "needs_user_choice") throw new ApiError(409, "INTENT_NOT_WAITING_FOR_CHOICE");
+            if (!target || !["needs_user_choice", "failed"].includes(target.intentStatus ?? "")) throw new ApiError(409, "INTENT_NOT_WAITING_FOR_CHOICE");
+            if (command.decision === "retry_classification") {
+              if (target.attempts?.length && target.attempts.length >= 3) throw new ApiError(409, "INTENT_RETRY_LIMIT");
+              target.intentStatus = "pending"; target.intentKind = undefined; target.intentProposal = undefined; target.status = "queued";
+            } else {
             const participants = command.participantIds ?? target.addressedParticipantIds;
             if (!participants.length || participants.some(id => !value.participants.some(p => p.id === id && p.enabled))) throw new ApiError(400, "INVALID_RECIPIENT");
             target.addressedParticipantIds = participants; target.intentStatus = "classified"; target.intentKind = command.decision; target.status = "queued";
@@ -267,6 +271,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
               const proposal = { messageId: target.id, kind: "work.create" as const, participantIds: participants, targetWorkItemId: null, title: target.text.slice(0, 80), request: target.text, explanation: "用户明确消歧并确认交办", ambiguity: "none" as const, proposedSteps: [] };
               const work = workGoalForProposal(proposal, value.id, participants[0], "queued"); target.workItemId = work.goal.id;
               (value.work ??= []).push(work);
+            }
             }
           } else if (command.kind === "member.config") {
             const target = value.participants.find(participant => participant.id === command.participantId && participant.enabled);

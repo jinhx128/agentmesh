@@ -47,8 +47,9 @@ export class ConversationExecutor {
           if (proposal.kind === "work.create") { const workId = `g-${randomUUID()}`; target.workItemId = workId; (current.work ??= []).push({ goal: { id: workId, revision: 0, title: proposal.title, request: proposal.request, state: "queued", generation: 1, criteriaVersion: 1, criteria: ["完成用户交办并在会话中公开结果"], deliveries: [{ id: `d-${randomUUID()}`, kind: "custom", title: "会话成果", required: true, reviewRequired: false, state: "draft", acceptedVersionId: null }], budget: { maxCalls: 4, reservedClosingCalls: 1, activeDurationMs: 120000, maxConcurrency: 2, chargedCalls: 0, startedCalls: 0, activeElapsedMs: 0 }, completion: null }, authority: { id: workId, conversationId: current.id, originMessageId: target.id, presentation: "lightweight", ownerParticipantId: proposal.participantIds[0], coordinatorParticipantId: proposal.participantIds[0], authorityRevision: 0, budgetRevision: 0 }, tasks: proposal.proposedSteps.map((title, index) => ({ id: `t-${randomUUID()}`, goalId: workId, revision: 0, title, ownerId: proposal.participantIds[0], reviewerId: null, reviewBaselineRevision: 0, stale: false, criteria: ["在会话内输出步骤结果"], required: true, waiver: null, acceptance: null, state: index === 0 ? "ready" : "todo", suspended: false, dependsOn: [], waitingOn: [], priority: index, nextStep: title })) }); }
         }, "intent.classified", { messageId: message.id, kind: proposal.kind });
         if (proposal.kind === "clarify") break;
-      } catch {
-        await this.api.update(value.workspaceId, value.id, current => { const target = current.transport?.messages.find(item => item.id === message.id); if (target) { target.intentStatus = "failed"; target.intentKind = "clarify"; } }, "intent.failed", { messageId: message.id });
+      } catch (error) {
+        const code = error instanceof Error && /^INTENT_CLASSIFIER_[A-Z_]+/.test(error.message) ? error.message.split(":", 1)[0] : "INTENT_CLASSIFIER_FAILED";
+        await this.api.update(value.workspaceId, value.id, current => { const target = current.transport?.messages.find(item => item.id === message.id); if (target) { target.intentStatus = "failed"; target.intentKind = "clarify"; target.status = "failed"; (target.attempts ??= []).push({ id: randomUUID(), epoch: current.participants.find(p => p.id === target.addressedParticipantIds[0])?.sessionEpoch ?? 1, state: "failed", code, unspawned: true, startedAt: null, endedAt: new Date().toISOString() }); } }, "intent.failed", { messageId: message.id, code });
       }
       }
     }
@@ -60,7 +61,7 @@ export class ConversationExecutor {
       if (conversation.state !== "active" || !conversation.transport || conversation.transport.queue.frozen) continue;
       let candidate: { messageId: string; participantId: string } | undefined;
       for (const message of conversation.transport.messages) {
-        if (message.senderParticipantId || message.intentStatus === "pending" || message.intentStatus === "needs_user_choice" || !["queued", "running"].includes(message.status)) continue;
+        if (message.senderParticipantId || ["pending", "needs_user_choice", "failed"].includes(message.intentStatus ?? "") || !["queued", "running"].includes(message.status)) continue;
         for (const participantId of message.effectiveParticipantIds ?? message.addressedParticipantIds) {
           const key = `${conversation.workspaceId}:${conversation.id}:${participantId}`;
           if (!conversation.participants.some(participant => participant.id === participantId && participant.enabled)) continue;
