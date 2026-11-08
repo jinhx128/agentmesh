@@ -506,7 +506,7 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
   - 完成记录（2026-11-08）：README、官网、应用内手册、客户端协议与 canonical Skill 已统一为工作空间优先客户端；明确单/团队会话、统一消息流、成员与附件权限、文件/Git、`AGENTMESH_HOME`、持久回执、重启冻结、关窗/退出差异、旧数据不兼容和 SDK 未发布边界。文档/恢复定向 4/4 通过，前端构建退出0；详见[P6.2.md](docs/reviews/workspace-client/P6.2.md)。按用户指令，最终全量仍延后到全部实现与文档定稿之后。
 - [x] ~~P6.Z 最终交付门禁。~~
   - 依赖：P6.1–P6.2；产出：ready/not_ready/needs_decision，接受/拒绝/未解发现、验证/跳过/残余风险、最终决策、源码commit与下一步。
-  - 完成记录（2026-11-08）：源码决策ready，最终提交`bbe0b30`。完整全量1623/1624通过、0失败、1平台条件跳过；最终CLI/SDK/App产物和真实Opus5通过。P6.Z真实Opus5流程：先保留无登录失败、xhigh 300秒超时，再由固定Opus5/high独立review→decide得到0 Must/3 Should/6 Nit并修复；修复复审再次0 Must/2 Should/5 Nit，剩余Should及关键Nits已落地。发布、签名、公证、推送、正式App/全局CLI替换明确未执行。详见[P6.Z.md](docs/reviews/workspace-client/P6.Z.md)。
+  - 完成记录（2026-11-08）：源码决策ready，最终代码提交`bbe0b30`、最终文档提交`72d8e83`。计划完成后的最终树完整全量1623/1624通过、0失败、1平台条件跳过（554.8秒，`/tmp/am-p6z-final-tree-full.log`）；最终CLI/SDK/App产物和真实Opus5通过。P6.Z真实Opus5流程：先保留无登录失败、xhigh 300秒超时，再由固定Opus5/high独立review→decide得到0 Must/3 Should/6 Nit并修复；修复复审再次0 Must/2 Should/5 Nit，剩余Should及关键Nits已落地。发布、签名、公证、推送、正式App/全局CLI替换明确未执行。详见[P6.Z.md](docs/reviews/workspace-client/P6.Z.md)。
   - 验证：最终树适用回归、安装体验、new-state备份恢复、使用P6.1验证过的独立prefix新版AgentMesh做独立review/decide（记录二进制hash）；发布/签名/推送/正式安装替换按当时授权另行执行。D；提交：`文档：校准独立工作客户端交付证据`。
 
 ## 11. 验收矩阵与风险
