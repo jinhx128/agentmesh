@@ -9,7 +9,7 @@ import { MantineProvider } from "@mantine/core";
 import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
-import { WorkspaceView } from "../apps/studio-web/src/features/workspaces/WorkspaceClient.js";
+import { allActivityRecordRoutes, WorkspaceView } from "../apps/studio-web/src/features/workspaces/WorkspaceClient.js";
 import { WorkspaceFilePreview } from "../apps/studio-web/src/features/workspaces/WorkspaceFilePreview.js";
 import { WorkspaceSettingsView } from "../apps/studio-web/src/features/workspaces/WorkspaceSettingsView.js";
 import { inviteCanSubmit } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
@@ -21,6 +21,7 @@ test("new navigation is workspace first and explains missing provider without th
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(WorkspaceView, { workspaces: [], conversations: [], tools: [], onOpen: () => {}, onSelect: () => {}, onCreate: () => {} })));
   assert.match(html, /工作空间/); assert.match(html, /打开目录/); assert.match(html, /运行记录/);
   assert.doesNotMatch(html, /创建协作群|单次/);
+  assert.deepEqual(allActivityRecordRoutes, ["/api/v1/calls", "/api/v1/runs"]);
   assert.notEqual(conversationDraftKey("workspace-a", "same"), conversationDraftKey("workspace-b", "same"));
   for (const kind of ["connection", "authentication", "permit", "capability", "timeout"]) assert.ok(deliveryExplanation(kind).length > 5);
   assert.match(deliveryExplanation("unknown"), /核对/);
