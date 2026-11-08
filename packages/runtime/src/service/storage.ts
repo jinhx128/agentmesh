@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, unlinkSync, type Stats } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { agentMeshDataPath } from "../home.js";
 import { replaceRoomFile, roomProcessOwner, roomProcessOwnerIsLive, syncRoomDirectory, withRoomTransaction, writeRoomFile } from "../rooms/transactions.js";
 import { RUNTIME_DATA_VERSION, RUNTIME_PROTOCOL_VERSION, type RuntimeOwnerRecord, type RuntimeServiceEndpoint, type RuntimeServiceScope } from "./types.js";
 
@@ -16,7 +17,7 @@ function privatePermissions(stat: Stats, mode: number): void {
   }
 }
 export function runtimeDirectory(selected?: string, create = false): string {
-  const absolute = path.resolve(selected ?? path.join(realpathSync(os.homedir()), ".local", "share", "agentmesh", "runtime-v1"));
+  const absolute = path.resolve(selected ?? agentMeshDataPath("runtime-v1"));
   let current = path.parse(absolute).root;
   for (const part of absolute.slice(current.length).split(path.sep).filter(Boolean)) {
     current = path.join(current, part);

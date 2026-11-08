@@ -1,6 +1,7 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { agentMeshHome } from "../home.js";
 import { z } from "zod";
 import { roomProcessOwnerIsLive } from "../rooms/transactions.js";
 import { invocationProcessGroupGone } from "./process.js";
@@ -43,7 +44,7 @@ function processState(owner: z.infer<typeof Owner>): "dead" | "active" | "unknow
 /** Strictly metadata-only. Never creates directories, deletes claims or opens room history. */
 export async function inspectLegacyWriters(options: LegacyWriterOptions): Promise<{ blockers: LegacyWriterBlocker[] }> {
   const workspace = realpathSync(options.workspace), blockers: LegacyWriterBlocker[] = [];
-  const home = realpathSync(os.homedir());
+  const home = agentMeshHome();
   const add = (source: LegacyWriterBlocker["source"], state: LegacyWriterBlocker["state"], reason: string) => blockers.push({ source, state, reason });
   const scan = (directory: string, source: LegacyWriterBlocker["source"], visit: (file: string) => void, privateMode = true) => {
     try {

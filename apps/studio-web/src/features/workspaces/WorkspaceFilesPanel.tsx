@@ -4,6 +4,7 @@ import { Alert, Button, Checkbox, Group, Modal, Select, Stack, Text, TextInput, 
 import { useEffect, useRef, useState } from 'react';
 import type { ConversationView, ConversationCommand } from '@agentmesh/sdk';
 import type { StudioApiClient } from '../../api/client.js';
+import { readWorkspaceFilePath, writeWorkspaceFilePath } from "./storage.js";
 type Entry = {
     path: string;
     name: string;
@@ -49,10 +50,10 @@ export function WorkspaceFilesPanel({ client, conversation, onCommand, onReferen
     const shrinksScope = scopeChange.shrinkingMembers.length > 0;
     const scopeConfirmationKey = JSON.stringify([key, scopeChange.command]);
     const replaceScope = confirmedScope === scopeConfirmationKey;
-    const sequence = useRef(0), current = useRef(key);
+    const sequence = useRef(0), current = useRef(key), restoredFile = useRef(false);
     current.current = key;
     const route = `/api/v1/conversations/${encodeURIComponent(conversation.id)}/files?workspaceId=${encodeURIComponent(conversation.workspaceId)}`;
-    useEffect(() => { setGrant(false); setMembers([]); setConfirmedScope(''); setDirectory(''); setQuery(''); setEntries([]); setPreview(undefined); setError(undefined); setHasGit(false); setTab('files'); void client.getJson<{
+    useEffect(() => { restoredFile.current = false; setGrant(false); setMembers([]); setConfirmedScope(''); setDirectory(''); setQuery(''); setEntries([]); setPreview(undefined); setError(undefined); setHasGit(false); setTab('files'); void client.getJson<{
         repositories: unknown[];
     }>(`/api/v1/workspaces/${encodeURIComponent(conversation.workspaceId)}/git?conversationId=${encodeURIComponent(conversation.id)}&rootId=${encodeURIComponent(conversation.executionRootId??`source:${conversation.workspaceId}`)}`).then(r => { if (current.current === key)
         setHasGit(r.repositories.length > 0); }).catch(() => { }); const id = ++sequence.current; void client.getJson<typeof root>(route + '&operation=root').then(r => { if (current.current === key)
@@ -79,15 +80,21 @@ export function WorkspaceFilesPanel({ client, conversation, onCommand, onReferen
         const value = await client.getJson<Preview>(route + '&operation=preview&path=' + encodeURIComponent(entry.path));
         if (current.current === scope && id === sequence.current) {
             setPreview(value);
-            try {
-                sessionStorage.setItem('agentmesh.file:' + key, entry.path);
-            }
-            catch { }
+            writeWorkspaceFilePath(key, entry.path);
         }
     }
     catch (e) {
         setError(String(e));
     } };
+    useEffect(() => {
+        if (restoredFile.current || entries.length === 0)
+            return;
+        restoredFile.current = true;
+        const selectedPath = readWorkspaceFilePath(key);
+        const entry = selectedPath ? entries.find(item => item.path === selectedPath && item.kind === 'file') : undefined;
+        if (entry)
+            void open(entry);
+    }, [entries, key]);
     const reference = async () => { if (!preview || !root)
         return; setRefBusy(true); setError(undefined); try {
         const result = await client.postJson<{

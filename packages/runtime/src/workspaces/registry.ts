@@ -5,8 +5,8 @@ import {
   realpathSync,
   statSync,
 } from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { agentMeshConfigPath } from "../home.js";
 
 import { writeFileAtomic } from "../packet/io.js";
 
@@ -43,7 +43,7 @@ export interface WorkspaceRegistryResolveOptions extends WorkspaceRegistryReadOp
 }
 
 export function workspaceRegistryPath(): string {
-  return path.join(os.homedir(), ".config", "agentmesh", "workspaces.json");
+  return agentMeshConfigPath("workspaces.json");
 }
 
 export function workspaceIdForPath(workspacePath: string): string {

@@ -1,0 +1,57 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  readPendingUploads,
+  readWorkspaceFilePath,
+  readWorkspaceLayoutPreferences,
+  uploadStorageKey,
+  writePendingUploads,
+  writeWorkspaceFilePath,
+  writeWorkspaceLayoutPreferences,
+  type PendingUpload,
+} from "../apps/studio-web/src/features/workspaces/storage.js";
+
+function mapStorage(): Storage {
+  const values = new Map<string, string>();
+  return {
+    get length() { return values.size; },
+    clear() { values.clear(); },
+    getItem(key) { return values.get(key) ?? null; },
+    key(index) { return [...values.keys()][index] ?? null; },
+    removeItem(key) { values.delete(key); },
+    setItem(key, value) { values.set(key, String(value)); },
+  };
+}
+
+function withBrowserStorage(run: () => void): void {
+  const localStorage = mapStorage(), sessionStorage = mapStorage();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { localStorage, sessionStorage } });
+  try {
+    run();
+  } finally {
+    if (previous)
+      Object.defineProperty(globalThis, "window", previous);
+    else
+      Reflect.deleteProperty(globalThis, "window");
+  }
+}
+
+test("workspace storage restores bounded layout and per-conversation file selection", () => withBrowserStorage(() => {
+  assert.deepEqual(readWorkspaceLayoutPreferences(), { navigationClosed: false, filesClosed: false, filesWidth: 330 });
+  writeWorkspaceLayoutPreferences({ navigationClosed: true, filesClosed: false, filesWidth: 999 });
+  assert.deepEqual(readWorkspaceLayoutPreferences(), { navigationClosed: true, filesClosed: false, filesWidth: 600 });
+  const key = uploadStorageKey("workspace", "conversation");
+  writeWorkspaceFilePath(key, "src/index.ts");
+  assert.equal(readWorkspaceFilePath(key), "src/index.ts");
+}));
+
+test("workspace storage recovers only valid pending upload records and marks interrupted uploads as waiting", () => withBrowserStorage(() => {
+  const key = uploadStorageKey("workspace", "conversation");
+  const valid: PendingUpload = { key: "file", requestId: "request", name: "notes.md", size: 8, mimeType: "text/markdown", offset: 3, state: "uploading" };
+  window.localStorage.setItem(key, JSON.stringify([valid, { ...valid, key: "bad", size: Number.NaN }]));
+  assert.deepEqual(readPendingUploads(key), [{ ...valid, state: "waiting_file" }]);
+  const ready: PendingUpload = { ...valid, key: "ready", state: "ready" };
+  writePendingUploads(key, [ready]);
+  assert.deepEqual(readPendingUploads(key), [ready]);
+}));

@@ -14,6 +14,7 @@ import { RecoveryCenter } from "../recovery/RecoveryCenter.js";
 import { ConversationComposer, type ComposerOptions } from "./ConversationComposer.js";
 import type { ComposerResult } from "./composer.js";
 import { conversationDraftKey, deliveryExplanation, type MemberChoice, type ToolOption, type WorkspaceMeta } from "./model.js";
+import { readWorkspaceLayoutPreferences, writeWorkspaceLayoutPreferences } from "./storage.js";
 type Message = NonNullable<ConversationView["transport"]>["messages"][number];
 interface MessagePage {
     messages: Message[];
@@ -347,21 +348,12 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, selected
     panel?: React.ReactNode;
     panelFocus?: string;
 }) {
-    const stored = (key: string, fallback: string) => { if (typeof window === "undefined")
-        return fallback; try {
-        return window.localStorage.getItem(key) ?? fallback;
-    }
-    catch {
-        return fallback;
-    } };
-    const [left, setLeft] = useState(() => stored("agentmesh.nav.closed", "false") !== "true"), [right, setRight] = useState(() => stored("agentmesh.files.closed", "false") !== "true"), [width, setWidth] = useState(() => Math.max(280, Math.min(600, Number(stored("agentmesh.files.width", "330"))))), [openDirectory, setOpenDirectory] = useState(false), [directory, setDirectory] = useState("");
+    const preferences = useRef(readWorkspaceLayoutPreferences()).current;
+    const [left, setLeft] = useState(!preferences.navigationClosed), [right, setRight] = useState(!preferences.filesClosed), [width, setWidth] = useState(preferences.filesWidth), [openDirectory, setOpenDirectory] = useState(false), [directory, setDirectory] = useState("");
     const fileTrigger = useRef<HTMLButtonElement>(null), navTrigger = useRef<HTMLButtonElement>(null);
-    useEffect(() => { try {
-        localStorage.setItem("agentmesh.nav.closed", String(!left));
-        localStorage.setItem("agentmesh.files.closed", String(!right));
-        localStorage.setItem("agentmesh.files.width", String(width));
-    }
-    catch { } }, [left, right, width]);
+    useEffect(() => {
+        writeWorkspaceLayoutPreferences({ navigationClosed: !left, filesClosed: !right, filesWidth: width });
+    }, [left, right, width]);
     useEffect(() => { if (panelFocus)
         setRight(true); }, [panelFocus]);
     return <div className="workspace-app"><div className="workspace-toolbar"><Button ref={navTrigger} size="compact-xs" variant="subtle" aria-label="折叠工作空间栏" aria-expanded={left} onClick={() => setLeft(v => !v)}>▥</Button><span>AgentMesh</span><Button ref={fileTrigger} size="compact-xs" variant="subtle" aria-expanded={!!panel && right} onClick={() => setRight(v => !v)}>文件面板 ▥</Button></div><main className="workspace-client" style={{ gridTemplateColumns: `${left ? "238px" : "0px"} minmax(0,1fr) ${panel && right ? width + "px" : "0px"}` }} data-studio-section="workspace-client"><aside className="workspace-navigation" hidden={!left}><WorkspaceNavigation workspaces={workspaces} conversations={conversations} selected={selected} workspaceId={workspaceId} busy={busy} onSelect={(id, scope) => { onSelect(id, scope); if (window.matchMedia('(max-width: 1000px)').matches) {

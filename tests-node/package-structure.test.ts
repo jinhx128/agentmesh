@@ -696,7 +696,7 @@ test("Studio React frontend has Vite build wiring and stays behind App Server AP
       content,
       /\b(runStudioMutation|studioMutationCommand|writeFileSync|appendFileSync|spawn|spawnSync)\b/,
     );
-    if (file !== "features/rooms/storage.ts") assert.doesNotMatch(content, /\b(localStorage|sessionStorage|indexedDB)\b/);
+    if (!["features/rooms/storage.ts", "features/workspaces/storage.ts"].includes(file)) assert.doesNotMatch(content, /\b(localStorage|sessionStorage|indexedDB)\b/);
     assert.doesNotMatch(content, /\b(127\.0\.0\.1|localhost):\d+\b|:4777\b/);
   }
 });

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, readdirSync, realpathSync, unlinkSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { agentMeshHome } from "../home.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { publishRoomFile, readRoomFile, replaceRoomFile, roomDirectory, roomProcessOwner, roomProcessOwnerIsLive, syncRoomDirectory, withRoomTransaction, writeRoomFile } from "../rooms/transactions.js";
@@ -66,7 +67,7 @@ export class InvocationResourcePermits {
   private readonly root: Resource;
   private readonly claims: Resource;
   constructor(options: { directory?: string } = {}) {
-    this.directory = options.directory ? realpathSync(options.directory) : roomDirectory(realpathSync(os.homedir()), [".local", "share", "agentmesh", "invocation-permits"], true);
+    this.directory = options.directory ? realpathSync(options.directory) : roomDirectory(agentMeshHome(), [".local", "share", "agentmesh", "invocation-permits"], true);
     this.root = identity(this.directory);
     this.claims = identity(roomDirectory(this.directory, ["claims"], true));
   }

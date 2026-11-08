@@ -2,6 +2,7 @@ import { Alert, Button, Card, Checkbox, Group, Progress, Select, Stack, Text } f
 import { useEffect, useRef, useState } from "react";
 import type { ConversationView, Receipt } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
+import { readPendingUploads, uploadStorageKey, writePendingUploads, type PendingUpload } from "./storage.js";
 type Attachment = NonNullable<ConversationView["attachments"]>[number];
 type Permission = {
     participantId: string;
@@ -18,18 +19,6 @@ async function hashUploadSource(file: UploadSource): Promise<string> {
     return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 interface DroppedItems { files: Array<{ id: string; name: string; size: number }>; errors: string[] }
-interface PendingUpload {
-    key: string;
-    requestId: string;
-    name: string;
-    size: number;
-    mimeType: string;
-    contentHash?: string;
-    uploadId?: string;
-    offset: number;
-    state: "uploading" | "waiting_file" | "ready" | "failed" | "cancelled";
-    error?: string;
-}
 function base64(bytes: Uint8Array) { let text = ""; for (let offset = 0; offset < bytes.length; offset += 32768)
     text += String.fromCharCode(...bytes.subarray(offset, offset + 32768)); return btoa(text); }
 export function AttachmentComposer({ client, conversation, selectedIds, onSelected, onBusy }: {
@@ -39,17 +28,8 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
     onSelected: (ids: string[]) => void;
     onBusy: (busy: boolean) => void;
 }) {
-    const scope = JSON.stringify([conversation.workspaceId, conversation.id]), storageKey = `agentmesh.uploads:${scope}`;
-    const [uploads, setUploads] = useState<PendingUpload[]>(() => { try {
-        const raw = localStorage.getItem(storageKey);
-        if (!raw || raw.length > 64000)
-            return [];
-        const rows = JSON.parse(raw);
-        return Array.isArray(rows) ? rows.slice(0, 64).filter(row => typeof row.key === "string" && typeof row.requestId === "string" && typeof row.name === "string" && Number.isSafeInteger(row.size)).map(row => ({ ...row, state: row.state === "uploading" ? "waiting_file" : row.state })) : [];
-    }
-    catch {
-        return [];
-    } });
+    const storageKey = uploadStorageKey(conversation.workspaceId, conversation.id);
+    const [uploads, setUploads] = useState<PendingUpload[]>(() => readPendingUploads(storageKey));
     const [fresh, setFresh] = useState<Record<string, Attachment>>({}), [error, setError] = useState<string>();
     const [preparing, setPreparing] = useState(0), pendingSources = useRef(Promise.resolve());
     const uploadsRef = useRef(uploads); uploadsRef.current = uploads;
@@ -61,10 +41,10 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
     selected.current = selectedIds;
     const route = (suffix: string) => `/api/v1/conversations/${encodeURIComponent(conversation.id)}/attachments${suffix}?workspaceId=${encodeURIComponent(conversation.workspaceId)}`;
     useEffect(() => { alive.current = true; return () => { alive.current = false; onBusy(false); }; }, []);
-    useEffect(() => { onBusy(preparing > 0 || uploads.some(upload => upload.state === "uploading")); try {
-        localStorage.setItem(storageKey, JSON.stringify(uploads));
-    }
-    catch { } }, [uploads, preparing]);
+    useEffect(() => {
+        onBusy(preparing > 0 || uploads.some(upload => upload.state === "uploading"));
+        writePendingUploads(storageKey, uploads);
+    }, [uploads, preparing]);
     const update = (key: string, next: Partial<PendingUpload>) => { if (alive.current)
         setUploads(current => current.map(upload => upload.key === key ? { ...upload, ...next } : upload)); };
     const attachments = new Map((conversation.attachments ?? []).map(attachment => [attachment.id, attachment]));
