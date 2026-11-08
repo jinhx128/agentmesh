@@ -73,7 +73,17 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       let state: ConversationTurnResult["state"] = !output.processGroupGone || !output.closeConfirmed ? "unknown" : output.cancelled ? "cancelled" : output.exitCode === 0 && !output.timedOut && !output.overflow && !output.observerFailed ? "succeeded" : "failed";
       if (state === "succeeded") {
         try {
-          text = readRoomProviderFinal(turn.profile.toolId, output, { cwd: binding.cwd, expectedSessionId: claim.sessionId }).finalText;
+          const providerFinal = readRoomProviderFinal(turn.profile.toolId, output, {
+            cwd: binding.cwd,
+            expectedSessionId: claim.mode === "resume" ? claim.sessionId : undefined,
+          });
+          if (claim.mode === "fresh" && providerFinal.sessionId !== claim.sessionId) {
+            if (turn.profile.toolId === "claude-code-cli") throw new Error("provider session identity differs from owned member binding");
+            claim = await sessions.bindProviderSessionId(claim, providerFinal.sessionId);
+          } else if (providerFinal.sessionId !== claim.sessionId) {
+            throw new Error("provider session identity differs from owned member binding");
+          }
+          text = providerFinal.finalText;
           if (turn.workItemId) {
             const body = text.trim(), wrapped = /^```(?:json)?\s*\n([\s\S]*?)\n```$/.exec(body);
             workOutput = ConversationWorkOutputWithFilesSchema.parse(JSON.parse(wrapped ? wrapped[1] : body)); text = workOutput.text;

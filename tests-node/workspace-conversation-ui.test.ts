@@ -16,7 +16,7 @@ import { WorkspaceSettingsView } from "../apps/studio-web/src/features/workspace
 import { MemberTabs, NewConversation } from "../apps/studio-web/src/features/workspaces/NewConversation.js";
 import { ConversationComposer } from "../apps/studio-web/src/features/workspaces/ConversationComposer.js";
 import { inviteCanSubmit } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
-import { conversationDraftKey, defaultMemberName, deliveryExplanation, shouldAutoResumeOnOpen } from "../apps/studio-web/src/features/workspaces/model.js";
+import { conversationDraftKey, defaultConversationToolId, defaultMemberName, deliveryExplanation, shouldAutoResumeOnOpen } from "../apps/studio-web/src/features/workspaces/model.js";
 import { spawn } from "node:child_process";
 import { discoverService } from "../packages/sdk/src/discovery.js";
 
@@ -116,6 +116,13 @@ test("approved navigation groups conversations by workspace and retains the orig
 test("member default name follows the original agent label with reasoning effort",()=>{
  assert.equal(defaultMemberName('Claude Code CLI','claude-sonnet-5','high'),'Claude Code CLI (claude-sonnet-5) · high');
  assert.equal(defaultMemberName('Codex CLI','gpt-5.5','none'),'Codex CLI (gpt-5.5) · 默认');
+});
+
+test("new members keep Claude as the established default while Codex and OpenCode remain selectable",()=>{
+ const tools=[{id:'codex-cli',name:'Codex CLI',found:true,supported:true,version:'1'},{id:'claude-code-cli',name:'Claude Code CLI',found:true,supported:true,version:'1'},{id:'opencode-cli',name:'OpenCode CLI',found:true,supported:true,version:'1'},{id:'cursor-agent',name:'Cursor Agent',found:true,supported:false,version:'1'}];
+ assert.equal(defaultConversationToolId(tools),'claude-code-cli');
+ assert.equal(defaultConversationToolId(tools.filter(tool=>tool.id!=='claude-code-cli')),'codex-cli');
+ assert.equal(defaultConversationToolId(tools.filter(tool=>!tool.supported)),'');
 });
 
 test("workspace uses bounded draggable dividers instead of width sliders",()=>{

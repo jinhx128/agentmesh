@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { parseRoomTurnResult, ROOM_MAX_OUTPUT_BYTES } from "@agentmesh/core";
-import { prepareAdapterInvocation, type AdapterInvocationAgent, type AdapterInvocationOptions, type PreparedAdapterInvocation } from "./invocation.js";
+import { parseAdapterStructuredSessionResult, prepareAdapterInvocation, type AdapterInvocationAgent, type AdapterInvocationOptions, type PreparedAdapterInvocation } from "./invocation.js";
 
 export const ROOM_INVOCATION_PROFILE_VERSION = 2;
 export const ROOM_MEMBER_SESSION_PROFILE_VERSION = 3;
@@ -102,9 +102,22 @@ export function observeRoomProviderOutput(stdout: string, canonicalCwd: string) 
 
 /** scope.cwd must be the realpath used to spawn the attempt (including /tmp aliases). */
 export function readRoomProviderFinal(adapter: string, output: RoomProviderOutput, scope: { cwd: string; expectedModel?: string; expectedPlugins?: string[] | null; expectedSessionId?: string }) {
-  if (adapter !== "claude-code-cli") throw new Error(`unsupported room final-answer channel: ${adapter}`);
   if (output.exitCode !== 0 || output.timedOut || output.cancelled || output.overflow) throw new Error("unsuccessful invocation cannot submit room actions");
   if (Buffer.byteLength(output.stdout) + Buffer.byteLength(output.stderr) > ROOM_MAX_OUTPUT_BYTES) throw new Error("provider output exceeds byte limit");
+  if (adapter !== "claude-code-cli") {
+    if (!["codex-cli", "opencode-cli"].includes(adapter)) throw new Error(`unsupported room final-answer channel: ${adapter}`);
+    const parsed = parseAdapterStructuredSessionResult(adapter, { ...output, exitCode: output.exitCode ?? 1 });
+    if (parsed.failure || !parsed.providerSessionId) throw new Error("provider did not return a valid structured session result");
+    if (scope.expectedSessionId !== undefined && parsed.providerSessionId !== scope.expectedSessionId) throw new Error("provider session identity differs from owned member binding");
+    return {
+      finalText: parsed.outputText,
+      sessionId: parsed.providerSessionId,
+      observations: null,
+      toolsDisabled: false as const,
+      hostIsolation: "unsupported" as const,
+      hostContext: "unknown" as const,
+    };
+  }
   const records: unknown[] = output.stdout.split(/\r?\n/).filter((line) => line.trim()).map((line) => JSON.parse(line));
   if (!records.length || !records.every(record)) throw new Error("invalid structured provider output");
   const inits = records.filter((r) => r.type === "system" && r.subtype === "init");
@@ -125,7 +138,7 @@ export function readRoomProviderFinal(adapter: string, output: RoomProviderOutpu
   if (scope.expectedPlugins !== undefined && JSON.stringify(observations.plugins) !== JSON.stringify(scope.expectedPlugins)) throw new Error("provider plugins changed; a fresh capability probe is required");
   if (observations.hookEvents !== 0) throw new Error("tools-disabled profile emitted hook activity");
   if (final.subtype !== "success" || final.is_error !== false || typeof final.result !== "string") throw new Error("provider final event is not successful");
-  return { finalText: final.result, observations, toolsDisabled: true as const, hostIsolation: "unsupported" as const, hostContext: "unknown" as const };
+  return { finalText: final.result, sessionId: init.session_id, observations, toolsDisabled: true as const, hostIsolation: "unsupported" as const, hostContext: "unknown" as const };
 }
 export function parseRoomProviderResult(adapter: string, output: RoomProviderOutput, scope: { cwd: string; goalId: string | null; expectedModel?: string; expectedPlugins?: string[] | null; expectedSessionId?: string }) {
   const result = readRoomProviderFinal(adapter, output, scope);

@@ -5,14 +5,27 @@ import { ConversationIntentProposalSchema, type Conversation, type ConversationI
 import { prepareConversationProvider } from "./provider.js";
 import { startInvocationProcess } from "../invocations/process.js";
 import { readRoomProviderFinal } from "../adapters/room-capabilities.js";
+import { parseAdapterStructuredSessionResult } from "../adapters/invocation.js";
 
 export function parseIntentClassifierOutput(stdout: string): unknown {
   let records: any[];
   try { records = stdout.split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line)); }
   catch { throw new Error("INTENT_CLASSIFIER_INVALID_OUTPUT"); }
   const finals = records.filter(row => row?.type === "result");
-  if (finals.length !== 1 || finals[0].subtype !== "success" || finals[0].is_error !== false || typeof finals[0].result !== "string") throw new Error("INTENT_CLASSIFIER_INVALID_OUTPUT");
-  const body = finals[0].result.trim();
+  if (finals.length) {
+    if (finals.length !== 1 || finals[0].subtype !== "success" || finals[0].is_error !== false || typeof finals[0].result !== "string") throw new Error("INTENT_CLASSIFIER_INVALID_OUTPUT");
+    return parseIntentClassifierBody(finals[0].result);
+  }
+  const adapter = records.some(row => row?.type === "thread.started") ? "codex-cli"
+    : records.some(row => typeof row?.sessionID === "string") ? "opencode-cli" : "";
+  if (!adapter) throw new Error("INTENT_CLASSIFIER_INVALID_OUTPUT");
+  const parsed = parseAdapterStructuredSessionResult(adapter, { exitCode: 0, stdout });
+  if (parsed.failure) throw new Error("INTENT_CLASSIFIER_INVALID_OUTPUT");
+  return parseIntentClassifierBody(parsed.outputText);
+}
+
+export function parseIntentClassifierBody(result: string): unknown {
+  const body = result.trim();
   const wrapped = /^```(?:json)?\s*\n([\s\S]*?)\n```$/.exec(body);
   try { return JSON.parse(wrapped ? wrapped[1] : body); } catch { throw new Error("INTENT_CLASSIFIER_INVALID_OUTPUT"); }
 }
@@ -43,8 +56,8 @@ export class ConversationIntentClassifier {
       if (output.timedOut) throw new Error("INTENT_CLASSIFIER_TIMEOUT");
       if (output.cancelled) throw new Error("INTENT_CLASSIFIER_CANCELLED");
       if (output.exitCode !== 0 || output.overflow || output.observerFailed) throw new Error(/safeguards flagged/.test(output.stdout) ? "INTENT_CLASSIFIER_PROVIDER_POLICY_REJECTED" : "INTENT_CLASSIFIER_PROVIDER_ERROR");
-      readRoomProviderFinal(profile.toolId, output, { cwd });
-      const raw = parseIntentClassifierOutput(output.stdout);
+      const providerFinal = readRoomProviderFinal(profile.toolId, output, { cwd });
+      const raw = parseIntentClassifierBody(providerFinal.finalText);
       const proposal = ConversationIntentProposalSchema.parse({ participantIds: defaults, targetWorkItemId: null, ambiguity: "none", title: text.trim().slice(0, 80), explanation: "独立分类器提案，权限由运行时核对", proposedSteps: [], ...(raw as object), messageId, request: text.trim() });
       if (proposal.participantIds.some(id => !choices.some(choice => choice.id === id)) || proposal.targetParticipantId && !choices.some(choice => choice.id === proposal.targetParticipantId)
         || proposal.targetWorkItemId && !workCandidates.some(work => work.id === proposal.targetWorkItemId)) throw new Error("INTENT_RECIPIENT_INVALID");

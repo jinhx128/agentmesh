@@ -356,6 +356,7 @@ test("keeps legacy antigravity current invocations on the CLI-selected model", (
 
 test("verified provider session builders preserve the observed fresh and resume argv", () => {
   const claude = builtInAgent("claude-code-cli", { command: "claude", args: ["-p"] });
+  const codex = builtInAgent("codex-cli", { command: "codex", args: ["exec"] });
   const opencode = builtInAgent("opencode-cli", { command: "opencode", args: ["run"] });
 
   const claudeFresh = prepareAdapterSessionInvocation(
@@ -378,6 +379,10 @@ test("verified provider session builders preserve the observed fresh and resume 
     "plan",
     "--safe-mode",
     "--no-chrome",
+    "--model",
+    "model-a",
+    "--effort",
+    "high",
     "review this change",
   ]);
   assert.deepEqual(claudeResume.command, [
@@ -390,9 +395,54 @@ test("verified provider session builders preserve the observed fresh and resume 
     "plan",
     "--safe-mode",
     "--no-chrome",
+    "--model",
+    "model-a",
+    "--effort",
+    "high",
     "--resume",
     "session-test-123",
     "review the follow-up",
+  ]);
+
+  const codexFresh = prepareAdapterSessionInvocation(
+    codex,
+    { prompt: "review this change", workspace: "/workspace" },
+    { mode: "fresh" },
+  );
+  const codexResume = prepareAdapterSessionInvocation(
+    codex,
+    { prompt: "review the follow-up", workspace: "/workspace" },
+    { mode: "resume", providerSessionId: "session-test-123" },
+  );
+  assert.deepEqual(codexFresh.command, [
+    "codex",
+    "exec",
+    "--json",
+    "--skip-git-repo-check",
+    "--ignore-rules",
+    "--sandbox",
+    "read-only",
+    "-C",
+    "/workspace",
+    "-m",
+    "model-a",
+    "-c",
+    'model_reasoning_effort="high"',
+    "-",
+  ]);
+  assert.deepEqual(codexResume.command, [
+    "codex",
+    "exec",
+    "resume",
+    "--json",
+    "--skip-git-repo-check",
+    "--ignore-rules",
+    "-m",
+    "model-a",
+    "-c",
+    'model_reasoning_effort="high"',
+    "session-test-123",
+    "-",
   ]);
 
   const opencodeFresh = prepareAdapterSessionInvocation(
@@ -410,8 +460,15 @@ test("verified provider session builders preserve the observed fresh and resume 
     "run",
     "--format",
     "json",
+    "--pure",
+    "--agent",
+    "plan",
     "--dir",
     process.cwd(),
+    "--model",
+    "model-a",
+    "--variant",
+    "high",
     "review this change",
   ]);
   assert.deepEqual(opencodeResume.command, [
@@ -419,16 +476,30 @@ test("verified provider session builders preserve the observed fresh and resume 
     "run",
     "--format",
     "json",
+    "--pure",
+    "--agent",
+    "plan",
     "--dir",
     process.cwd(),
+    "--model",
+    "model-a",
+    "--variant",
+    "high",
     "--session",
     "session-test-123",
     "review the follow-up",
   ]);
 
+  assert.equal(codexFresh.stdin, "review this change");
+  assert.equal(codexResume.stdin, "review the follow-up");
   for (const prepared of [claudeFresh, claudeResume, opencodeFresh, opencodeResume]) {
     assert.equal(prepared.captureStdout, true);
     assert.equal(prepared.stdin, undefined);
+    assert.equal(prepared.outputFile, undefined);
+    assert.equal(prepared.nonInteractive, true);
+  }
+  for (const prepared of [codexFresh, codexResume]) {
+    assert.equal(prepared.captureStdout, true);
     assert.equal(prepared.outputFile, undefined);
     assert.equal(prepared.nonInteractive, true);
   }
@@ -444,6 +515,10 @@ test("verified provider parsers accept only their documented structured session 
     exitCode: 0,
     stdout: readFileSync(path.join(fixtureRoot, "opencode-cli", "start.jsonl"), "utf-8"),
   });
+  const codex = parseAdapterStructuredSessionResult("codex-cli", {
+    exitCode: 0,
+    stdout: readFileSync(path.join(fixtureRoot, "codex-cli", "start.jsonl"), "utf-8"),
+  });
 
   assert.deepEqual(claude, {
     providerSessionId: "session-test-123",
@@ -452,6 +527,10 @@ test("verified provider parsers accept only their documented structured session 
   assert.deepEqual(opencode, {
     providerSessionId: "session-test-123",
     outputText: "Structured OpenCode response",
+  });
+  assert.deepEqual(codex, {
+    providerSessionId: "thread-test-123",
+    outputText: "Structured Codex response",
   });
 
   const invalidOutputs = [
@@ -555,16 +634,45 @@ test("OpenCode structured parser requires the fixture lifecycle, order, and card
     sessionID: session,
     part: { type: "text", text: "Structured OpenCode response" },
   });
-  const finish = JSON.stringify({ type: "step_finish", sessionID: session, part: {} });
+  const finish = JSON.stringify({ type: "step_finish", sessionID: session, part: { reason: "stop" } });
+
+  assert.deepEqual(
+    parseAdapterStructuredSessionResult("opencode-cli", {
+      exitCode: 0,
+      stdout: [start, text, text, finish].join("\n"),
+    }),
+    {
+      providerSessionId: session,
+      outputText: "Structured OpenCode response\nStructured OpenCode response",
+    },
+  );
+  assert.deepEqual(
+    parseAdapterStructuredSessionResult("opencode-cli", {
+      exitCode: 0,
+      stdout: [
+        start,
+        text,
+        JSON.stringify({ type: "step_finish", sessionID: session, part: { reason: "tool-calls" } }),
+        start,
+        JSON.stringify({ type: "text", sessionID: session, part: { type: "text", text: "final text" } }),
+        finish,
+      ].join("\n"),
+    }),
+    {
+      providerSessionId: session,
+      outputText: "Structured OpenCode response\nfinal text",
+    },
+  );
 
   for (const output of [
     text,
     [start, finish].join("\n"),
     [start, text].join("\n"),
     [text, start, finish].join("\n"),
-    [start, text, text, finish].join("\n"),
-    [start, start, text, finish].join("\n"),
     [start, text, finish, finish].join("\n"),
+    [start, text, JSON.stringify({ type: "step_finish", sessionID: session, part: { reason: "error" } })].join("\n"),
+    [start, text, finish, JSON.stringify({ type: "text", sessionID: session, part: { type: "text", text: "late" } })].join("\n"),
+    [start, JSON.stringify({ type: "text", sessionID: "other-session", part: { type: "text", text: "wrong" } }), finish].join("\n"),
   ]) {
     assert.equal(
       parseAdapterStructuredSessionResult("opencode-cli", { exitCode: 0, stdout: output })
@@ -574,9 +682,39 @@ test("OpenCode structured parser requires the fixture lifecycle, order, and card
   }
 });
 
+test("Codex structured parser ignores diagnostics but requires one thread, final message, and completion", () => {
+  const session = "thread-test-123";
+  const start = JSON.stringify({ type: "thread.started", thread_id: session });
+  const diagnostic = JSON.stringify({ type: "item.completed", item: { type: "error", message: "configuration warning" } });
+  const message = JSON.stringify({ type: "item.completed", item: { id: "item_1", type: "agent_message", text: "final text" } });
+  const complete = JSON.stringify({ type: "turn.completed", usage: {} });
+
+  assert.deepEqual(
+    parseAdapterStructuredSessionResult("codex-cli", {
+      exitCode: 0,
+      stdout: [start, diagnostic, JSON.stringify({ type: "turn.started" }), message, complete].join("\n"),
+    }),
+    { providerSessionId: session, outputText: "final text" },
+  );
+  for (const output of [
+    [diagnostic, JSON.stringify({ type: "turn.started" }), message, complete].join("\n"),
+    [start, start, message, complete].join("\n"),
+    [start, message, message, complete].join("\n"),
+    [start, message].join("\n"),
+    [start, message, JSON.stringify({ type: "turn.failed", error: { message: "failed" } }), complete].join("\n"),
+    [start, message, complete, JSON.stringify({ type: "error", message: "late" })].join("\n"),
+  ]) {
+    assert.equal(
+      parseAdapterStructuredSessionResult("codex-cli", { exitCode: 0, stdout: output }).failure?.classification,
+      "invalid_output",
+    );
+  }
+});
+
 test("verified provider parsers map public failures without returning provider diagnostics", () => {
   const notFoundCases = [
     ["claude-code-cli", "No conversation found with session ID: session-test-123"],
+    ["codex-cli", "thread not found: session-test-123"],
     ["opencode-cli", "Error: Session not found"],
   ] as const;
   for (const [adapter, stderr] of notFoundCases) {
@@ -631,7 +769,7 @@ test("verified provider parsers map public failures without returning provider d
 });
 
 test("fresh-only providers retain their legacy invocation and reject structured parsing", () => {
-  for (const adapter of ["codex-cli", "cursor-agent", "antigravity-cli"]) {
+  for (const adapter of ["cursor-agent", "antigravity-cli"]) {
     const agent = builtInAgent(adapter, { reasoning_effort: "none" });
     assert.deepEqual(
       prepareAdapterSessionInvocation(agent, { prompt: "fresh prompt" }, {
@@ -647,7 +785,7 @@ test("fresh-only providers retain their legacy invocation and reject structured 
   }
 });
 
-test("P5 quality gate keeps every built-in provider session runtime fresh-only", () => {
+test("reviewer session dispatch remains disabled without its explicit evidence gate", () => {
   for (const adapter of [
     "codex-cli",
     "claude-code-cli",

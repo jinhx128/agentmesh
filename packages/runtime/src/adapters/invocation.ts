@@ -75,11 +75,12 @@ export function prepareAdapterSessionInvocation(
     return prepareAdapterInvocation(agent, options);
   }
   const prompt = readPrompt(options.promptFile, options.prompt);
-  const command = sessionCommand(adapter.id, agent.command, prompt, session, options.workspace);
+  const command = sessionCommand(agent, prompt, session, options.workspace);
   return {
     adapterId: adapter.id,
     command,
     env: prepareAdapterEnvironment(agent),
+    stdin: adapter.id === "codex-cli" ? prompt : undefined,
     captureStdout: true,
     nonInteractive: true,
   };
@@ -111,6 +112,9 @@ export function parseAdapterStructuredSessionResult(
   }
   if (adapter.id === "claude-code-cli") {
     return parseClaudeStructuredSessionResult(records);
+  }
+  if (adapter.id === "codex-cli") {
+    return parseCodexStructuredSessionResult(records);
   }
   if (adapter.id === "opencode-cli") {
     return parseOpenCodeStructuredSessionResult(records);
@@ -211,15 +215,14 @@ function prepareAiCliInvocation(
 }
 
 function sessionCommand(
-  adapterId: string,
-  command: string,
+  agent: AdapterInvocationAgent,
   prompt: string,
   session: AdapterSessionDirective,
   workspace: string | undefined,
 ): string[] {
-  if (adapterId === "claude-code-cli") {
+  if (agent.adapter === "claude-code-cli") {
     return [
-      command,
+      agent.command,
       "-p",
       "--verbose",
       "--output-format",
@@ -228,23 +231,42 @@ function sessionCommand(
       "plan",
       "--safe-mode",
       "--no-chrome",
+      ...modelArgs(agent.adapter, agent),
       ...(session.mode === "resume" ? ["--resume", session.providerSessionId] : []),
       prompt,
     ];
   }
-  if (adapterId === "opencode-cli") {
+  if (agent.adapter === "codex-cli") {
     return [
-      command,
+      agent.command,
+      "exec",
+      ...(session.mode === "resume" ? ["resume"] : []),
+      "--json",
+      "--skip-git-repo-check",
+      "--ignore-rules",
+      ...(session.mode === "fresh" ? ["--sandbox", "read-only", "-C", workspace ?? process.cwd()] : []),
+      ...modelArgs(agent.adapter, agent),
+      ...(session.mode === "resume" ? [session.providerSessionId] : []),
+      "-",
+    ];
+  }
+  if (agent.adapter === "opencode-cli") {
+    return [
+      agent.command,
       "run",
       "--format",
       "json",
+      "--pure",
+      "--agent",
+      "plan",
       "--dir",
       workspace ?? process.cwd(),
+      ...modelArgs(agent.adapter, agent),
       ...(session.mode === "resume" ? ["--session", session.providerSessionId] : []),
       prompt,
     ];
   }
-  throw new Error(`adapter ${adapterId} has no verified structured session invocation`);
+  throw new Error(`adapter ${agent.adapter} has no verified structured session invocation`);
 }
 
 function parseClaudeStructuredSessionResult(records: Record<string, unknown>[]): AdapterStructuredResult {
@@ -278,29 +300,78 @@ function parseClaudeStructuredSessionResult(records: Record<string, unknown>[]):
 }
 
 function parseOpenCodeStructuredSessionResult(records: Record<string, unknown>[]): AdapterStructuredResult {
-  if (records.length !== 3) {
-    return invalidStructuredOutput("provider produced an incomplete structured session lifecycle");
-  }
-  const [start, text, finish] = records;
+  const starts = records.filter((record) => record.type === "step_start");
+  const finishes = records.filter((record) => record.type === "step_finish");
+  const texts = records.filter((record) => record.type === "text");
+  const finish = records.at(-1);
+  const sessionIds = records.map((record) => structuredSessionId(record, "sessionID"));
+  const sessionId = sessionIds[0];
+  let activeStep = false;
+  const orderedLifecycle = records.every((record) => {
+    if (record.type === "step_start") {
+      if (activeStep) return false;
+      activeStep = true;
+      return true;
+    }
+    if (record.type === "text") return activeStep;
+    if (record.type === "step_finish") {
+      if (!activeStep) return false;
+      activeStep = false;
+      return true;
+    }
+    return false;
+  });
   if (
-    start.type !== "step_start"
-    || !isRecord(start.part)
-    || text.type !== "text"
-    || !isRecord(text.part)
-    || text.part.type !== "text"
-    || typeof text.part.text !== "string"
+    !sessionId
+    || sessionIds.some((value) => value !== sessionId)
+    || !orderedLifecycle
+    || activeStep
+    || starts.length < 1
+    || starts.some((record) => !isRecord(record.part))
+    || texts.length < 1
+    || texts.some((record) => !isRecord(record.part) || record.part.type !== "text" || typeof record.part.text !== "string")
+    || finishes.length < 1
+    || !finish
     || finish.type !== "step_finish"
     || !isRecord(finish.part)
+    || finish.part.reason !== "stop"
   ) {
-    return invalidStructuredOutput("provider produced an unrecognized structured session lifecycle");
-  }
-  const sessionId = structuredSessionId(start, "sessionID");
-  const textSessionId = structuredSessionId(text, "sessionID");
-  const finishSessionId = structuredSessionId(finish, "sessionID");
-  if (!sessionId || textSessionId !== sessionId || finishSessionId !== sessionId) {
     return invalidStructuredOutput("provider produced an invalid structured session ID");
   }
-  return { providerSessionId: sessionId, outputText: text.part.text };
+  const outputText = texts.map((record) => (record.part as { text: string }).text).join("\n");
+  if (!outputText.trim()) {
+    return invalidStructuredOutput("provider produced no final text");
+  }
+  return { providerSessionId: sessionId, outputText };
+}
+
+function parseCodexStructuredSessionResult(records: Record<string, unknown>[]): AdapterStructuredResult {
+  const starts = records.filter((record) => record.type === "thread.started");
+  const completions = records.filter((record) => record.type === "turn.completed");
+  const messages = records.filter((record) => {
+    const item = record.item;
+    return record.type === "item.completed" && isRecord(item) && item.type === "agent_message";
+  });
+  const start = starts[0];
+  const message = messages[0];
+  const completion = completions[0];
+  const sessionId = start ? structuredSessionId(start, "thread_id") : undefined;
+  if (
+    starts.length !== 1
+    || !sessionId
+    || messages.length !== 1
+    || !message
+    || !isRecord(message.item)
+    || typeof message.item.text !== "string"
+    || !message.item.text.trim()
+    || completion === undefined
+    || completions.length !== 1
+    || records.some((record) => record.type === "turn.failed")
+    || records.at(-1) !== completion
+  ) {
+    return invalidStructuredOutput("provider produced an invalid structured session lifecycle");
+  }
+  return { providerSessionId: sessionId, outputText: message.item.text };
 }
 
 function structuredProviderFailure(
@@ -318,6 +389,7 @@ function structuredProviderFailure(
   const evidence = output.stderr ?? "";
   if (
     (adapterId === "claude-code-cli" && /No conversation found with session ID:/i.test(evidence))
+    || (adapterId === "codex-cli" && /(?:thread|session|conversation) not found/i.test(evidence))
     || (adapterId === "opencode-cli" && /Error:\s*Session not found/i.test(evidence))
   ) {
     return {
@@ -362,7 +434,7 @@ function parseStructuredJsonLines(value: string | undefined): Record<string, unk
 
 function structuredSessionId(
   record: Record<string, unknown>,
-  field: "session_id" | "sessionID",
+  field: "session_id" | "sessionID" | "thread_id",
 ): string | null | undefined {
   if (!Object.hasOwn(record, field)) {
     return undefined;

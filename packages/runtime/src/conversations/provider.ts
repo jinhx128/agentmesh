@@ -6,46 +6,186 @@ import os from "node:os";
 import path from "node:path";
 import type { ConversationProfile } from "@agentmesh/core";
 import { resolveProviderTool } from "../adapters/provider-tools.js";
-import { prepareRoomInvocation, roomConfigFingerprint, roomProcessEnv, type RoomSessionDirective } from "../adapters/room-capabilities.js";
+import { prepareAdapterInvocation } from "../adapters/invocation.js";
+import { prepareRoomInvocation, roomInvocationFingerprint, roomProcessEnv, type RoomSessionDirective } from "../adapters/room-capabilities.js";
 import { buildAgentProcessEnv } from "../process-env.js";
 import { fingerprintSettings } from "../adapters/restricted-profile.js";
 
 const execute = promisify(execFile);
-const CONVERSATION_CONTROL_TOOL_IDS = new Set(["claude-code-cli"]);
+const CONVERSATION_CONTROL_TOOL_IDS = new Set(["claude-code-cli", "codex-cli", "opencode-cli"]);
+const FINGERPRINT_SESSION = "11111111-1111-4111-8111-111111111111";
+const FINGERPRINT_CWD = "/agentmesh/conversation-fingerprint";
+type ConversationDirectInvocation = ReturnType<typeof prepareRoomInvocation>;
 
 export function supportsConversationControlTool(toolId: string): boolean {
   return CONVERSATION_CONTROL_TOOL_IDS.has(toolId) && process.platform !== "win32";
 }
 
-/** Uses the existing tools-disabled adapter mechanism, without starting a Room. */
+/** Uses each CLI's verified non-interactive session protocol without starting a Room. */
 export async function prepareConversationProvider(profile: ConversationProfile) {
   if (!supportsConversationControlTool(profile.toolId)) throw new Error("CONTROL_PROVIDER_UNVERIFIED");
-  const resolution = resolveProviderTool({ id: "direct", label: "conversation", adapter: profile.toolId, command: "claude", args: ["-p"], env: [], capabilities: [] }, { enabled: true, probeTimeoutMs: 500 });
+  const defaults = providerDefaults(profile.toolId);
+  const resolution = resolveProviderTool({ id: "direct", label: "conversation", adapter: profile.toolId, command: defaults.command, args: defaults.args, env: [], capabilities: [] }, { enabled: true, probeTimeoutMs: 500 });
   if (!resolution.ok || !resolution.path) throw new Error("PROVIDER_UNAVAILABLE");
-  const env = roomProcessEnv(buildAgentProcessEnv({ CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }, { adapterId: profile.toolId }));
-  const [version, help] = await Promise.all([
-    execute(resolution.path, ["--version"], { env, timeout: 3000, maxBuffer: 65536 }),
-    execute(resolution.path, ["--help"], { env, timeout: 3000, maxBuffer: 128 * 1024 }),
-  ]);
-  if (!["--bare", "auto-memory", "--safe-mode", "--tools", "--session-id", "--resume"].every(flag => help.stdout.includes(flag))) throw new Error("CONTROL_PROVIDER_UNVERIFIED");
-  const agent = { id: "direct", adapter: profile.toolId, command: resolution.path, args: ["-p"], model: profile.model,
-    ...(profile.reasoningEffort !== "none" ? { reasoning_effort: profile.reasoningEffort } : {}) };
+  const env = roomProcessEnv(buildAgentProcessEnv(profile.toolId === "claude-code-cli" ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } : undefined, { adapterId: profile.toolId }));
+  const probes = await providerProbes(profile.toolId, resolution.path, env);
+  assertVerifiedHelp(profile.toolId, probes);
+  const agent = {
+    id: "direct",
+    adapter: profile.toolId,
+    command: resolution.path,
+    args: defaults.args,
+    model: profile.model,
+    ...(profile.reasoningEffort !== "none" ? { reasoning_effort: profile.reasoningEffort } : {}),
+  };
   const execution = { resolvedCommand: resolution.path, env };
-  // Refer to the CLI's own auth configuration; never parse or copy its contents.
-  // Bare mode requires an explicit apiKeyHelper/settings reference for this login path.
-  const settingsPath = path.join(os.homedir(), ".claude", "settings.json"), settings = existsSync(settingsPath) ? fingerprintSettings(settingsPath) : null;
-  const identityHash = createHash("sha256").update(JSON.stringify({ version: version.stdout.trim(), fingerprint: roomConfigFingerprint(agent, execution, true), settings })).digest("hex");
-  return { agent, execution, identityHash, version: version.stdout.trim(),
-    invocation: (prompt: string, cwd: string, session: RoomSessionDirective) => {
-      if (settings && JSON.stringify(fingerprintSettings(settings.path)) !== JSON.stringify(settings)) throw new Error("PROVIDER_SETTINGS_CHANGED");
-      const invocation = prepareRoomInvocation(agent, { prompt, workspace: cwd }, session);
-      if (settings) invocation.command.push("--settings", settings.path);
+  const settings = providerSettings(profile.toolId);
+  const fingerprintInvocation = controlInvocation(agent, "__ROOM_CONFIG_FINGERPRINT__", FINGERPRINT_CWD, { mode: "resume", sessionId: FINGERPRINT_SESSION });
+  const identityHash = createHash("sha256").update(JSON.stringify({
+    version: probes.version.stdout.trim(),
+    fingerprint: roomInvocationFingerprint(agent, fingerprintInvocation, execution),
+    settings,
+  })).digest("hex");
+  const assertSettingsCurrent = () => {
+    if (settings && JSON.stringify(fingerprintSettings(settings.path)) !== JSON.stringify(settings)) throw new Error("PROVIDER_SETTINGS_CHANGED");
+  };
+  return {
+    agent,
+    execution,
+    identityHash,
+    version: probes.version.stdout.trim(),
+    invocation: (prompt: string, cwd: string, session: RoomSessionDirective): ConversationDirectInvocation => {
+      assertSettingsCurrent();
+      assertOwnedSessionDirective(session);
+      const invocation = controlInvocation(agent, prompt, cwd, session);
+      if (profile.toolId === "claude-code-cli" && settings) invocation.command.push("--settings", settings.path);
       return invocation;
-    }, classifier: (prompt: string, cwd: string) => {
-      if (settings && JSON.stringify(fingerprintSettings(settings.path)) !== JSON.stringify(settings)) throw new Error("PROVIDER_SETTINGS_CHANGED");
-      const lowSupported = /--effort\b[\s\S]{0,240}\blow\b/.test(help.stdout);
-      const invocation = prepareRoomInvocation({ ...agent, ...(lowSupported ? { reasoning_effort: "low" } : {}) }, { prompt, workspace: cwd });
-      if (settings) invocation.command.push("--settings", settings.path);
+    },
+    classifier: (prompt: string, cwd: string): ConversationDirectInvocation => {
+      assertSettingsCurrent();
+      const classifierAgent = profile.toolId === "claude-code-cli" && /--effort\b[\s\S]{0,240}\blow\b/.test(probes.help.stdout)
+        ? { ...agent, reasoning_effort: "low" }
+        : agent;
+      const invocation = classifierInvocation(classifierAgent, prompt, cwd);
+      if (profile.toolId === "claude-code-cli" && settings) invocation.command.push("--settings", settings.path);
       return invocation;
-    } };
+    },
+  };
+}
+
+function providerDefaults(toolId: string): { command: string; args: string[] } {
+  if (toolId === "claude-code-cli") return { command: "claude", args: ["-p"] };
+  if (toolId === "codex-cli") return { command: "codex", args: ["exec"] };
+  if (toolId === "opencode-cli") return { command: "opencode", args: ["run"] };
+  throw new Error("CONTROL_PROVIDER_UNVERIFIED");
+}
+
+function providerProbes(toolId: string, command: string, env: Record<string, string>) {
+  const base = { env, timeout: 3000, maxBuffer: 128 * 1024, encoding: "utf8" as const };
+  if (toolId === "codex-cli") {
+    return Promise.all([
+      execute(command, ["--version"], base),
+      execute(command, ["--help"], base),
+      execute(command, ["exec", "--help"], base),
+      execute(command, ["exec", "resume", "--help"], base),
+    ]).then(([version, help, execHelp, resumeHelp]) => ({ version, help, detail: [help, execHelp, resumeHelp].map((probe) => `${probe.stdout}\n${probe.stderr}`).join("\n") }));
+  }
+  if (toolId === "opencode-cli") {
+    return Promise.all([
+      execute(command, ["--version"], base),
+      execute(command, ["--help"], base),
+      execute(command, ["run", "--help"], base),
+    ]).then(([version, help, runHelp]) => ({ version, help, detail: [help, runHelp].map((probe) => `${probe.stdout}\n${probe.stderr}`).join("\n") }));
+  }
+  return Promise.all([
+    execute(command, ["--version"], base),
+    execute(command, ["--help"], base),
+  ]).then(([version, help]) => ({ version, help, detail: `${help.stdout}\n${help.stderr}` }));
+}
+
+function assertVerifiedHelp(toolId: string, probes: { detail: string }) {
+  const required = toolId === "codex-cli"
+    ? ["resume", "--json", "--sandbox", "--skip-git-repo-check", "--ephemeral", "--ignore-rules"]
+    : toolId === "opencode-cli"
+      ? ["run", "--format", "--session", "--dir", "--pure", "--agent", "--variant"]
+      : ["--bare", "auto-memory", "--safe-mode", "--tools", "--session-id", "--resume"];
+  if (!required.every((flag) => probes.detail.includes(flag))) throw new Error("CONTROL_PROVIDER_UNVERIFIED");
+}
+
+function providerSettings(toolId: string) {
+  const file = toolId === "claude-code-cli"
+    ? path.join(os.homedir(), ".claude", "settings.json")
+    : toolId === "codex-cli"
+      ? path.join(os.homedir(), ".codex", "config.toml")
+      : path.join(os.homedir(), ".config", "opencode", "opencode.json");
+  return existsSync(file) ? fingerprintSettings(file) : null;
+}
+
+function assertOwnedSessionDirective(session: RoomSessionDirective) {
+  if (!["fresh", "resume"].includes(session.mode) || !/^[A-Za-z0-9_-]{8,200}$/.test(session.sessionId)) throw new Error("invalid owned conversation session directive");
+}
+
+function controlInvocation(
+  agent: ReturnType<typeof providerAgent>,
+  prompt: string,
+  cwd: string,
+  session: RoomSessionDirective,
+): ConversationDirectInvocation {
+  if (agent.adapter === "claude-code-cli") return prepareRoomInvocation(agent, { prompt, workspace: cwd }, session);
+  assertOwnedSessionDirective(session);
+  if (agent.adapter === "codex-cli") {
+    const args = [
+      "exec",
+      ...(session.mode === "resume" ? ["resume"] : []),
+      "--json",
+      "--skip-git-repo-check",
+      "--ignore-rules",
+      ...(session.mode === "fresh" ? ["--sandbox", "read-only", "-C", cwd] : []),
+      ...(session.mode === "resume" ? [session.sessionId] : []),
+    ];
+    return prepareAdapterInvocation({ ...agent, args }, { prompt, workspace: cwd });
+  }
+  if (agent.adapter === "opencode-cli") {
+    const args = [
+      "run",
+      "--format",
+      "json",
+      "--pure",
+      "--agent",
+      "plan",
+      "--dir",
+      cwd,
+      ...(session.mode === "resume" ? ["--session", session.sessionId] : []),
+    ];
+    return prepareAdapterInvocation({ ...agent, args }, { prompt, workspace: cwd });
+  }
+  throw new Error(`unsupported conversation provider: ${agent.adapter}`);
+}
+
+function classifierInvocation(agent: ReturnType<typeof providerAgent>, prompt: string, cwd: string): ConversationDirectInvocation {
+  if (agent.adapter === "claude-code-cli") return prepareRoomInvocation(agent, { prompt, workspace: cwd });
+  if (agent.adapter === "codex-cli") {
+    return prepareAdapterInvocation({
+      ...agent,
+      args: ["exec", "--json", "--skip-git-repo-check", "--ignore-rules", "--sandbox", "read-only", "--ephemeral", "-C", cwd],
+    }, { prompt, workspace: cwd });
+  }
+  if (agent.adapter === "opencode-cli") {
+    return prepareAdapterInvocation({
+      ...agent,
+      args: ["run", "--format", "json", "--pure", "--agent", "plan", "--dir", cwd],
+    }, { prompt, workspace: cwd });
+  }
+  throw new Error(`unsupported conversation provider: ${agent.adapter}`);
+}
+
+function providerAgent(profile: ConversationProfile) {
+  return {
+    id: "direct",
+    adapter: profile.toolId,
+    command: providerDefaults(profile.toolId).command,
+    args: providerDefaults(profile.toolId).args,
+    model: profile.model,
+    ...(profile.reasoningEffort !== "none" ? { reasoning_effort: profile.reasoningEffort } : {}),
+  };
 }

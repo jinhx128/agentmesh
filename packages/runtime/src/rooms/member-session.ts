@@ -11,7 +11,7 @@ import { publishRoomFile, readRoomFile, replaceRoomFile, roomDirectory, roomProc
 
 const RecordSchema = z.strictObject({
   schemaVersion: z.literal(1), key: z.string(), workspace: z.string(), roomId: z.string(), memberId: z.string(), agentId: z.string(),
-  sessionId: z.string().uuid(), epoch: z.number().int().positive(), configHash: z.string().nullable(),
+  sessionId: z.string().trim().min(8).max(200), epoch: z.number().int().positive(), configHash: z.string().nullable(),
   state: z.enum(["new", "ready", "pending", "blocked"]), initialized: z.boolean(),
   pending: z.strictObject({ attemptId: z.string(), token: z.string().uuid(), owner: z.object({ pid: z.number().int(), host: z.string(), start: z.string().nullable() }) }).nullable(),
   cwdIdentity: z.strictObject({ dev: z.number(), ino: z.number() }), lastAttemptId: z.string().nullable(), updatedAt: z.iso.datetime(),
@@ -81,6 +81,19 @@ export class RoomMemberSessionStore {
       if (outcome === "ready") record.initialized = true;
       if (outcome !== "unspawned") record.lastAttemptId = claim.attemptId;
       record.pending = null; this.write(claim.directory, record);
+    });
+  }
+  /** Provider-owned session IDs are recorded only after a fresh invocation
+   * returns the exact ID from its structured lifecycle. Resume never rebinds. */
+  async bindProviderSessionId(claim: RoomMemberSessionClaim, providerSessionId: string): Promise<RoomMemberSessionClaim> {
+    if (!/^[A-Za-z0-9_-]{8,200}$/.test(providerSessionId)) throw new RoomCommandError("成员原生会话 ID 无效");
+    return withRoomTransaction(claim.directory, () => {
+      const record = this.bound(claim);
+      if (record.state !== "pending" || record.pending?.token !== claim.token || record.pending.attemptId !== claim.attemptId) throw new RoomCommandError("成员会话提交 epoch 或所有权已变化");
+      if (claim.mode === "resume" && record.sessionId !== providerSessionId) throw new RoomCommandError("成员会话身份与原生会话不一致");
+      record.sessionId = providerSessionId;
+      this.write(claim.directory, record);
+      return { ...claim, sessionId: providerSessionId };
     });
   }
   status(roomId: string, memberId: string): Record["state"] | null {

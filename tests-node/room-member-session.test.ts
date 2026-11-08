@@ -22,6 +22,22 @@ test("member session survives a new store and isolates room/member even for same
   assert.equal(new Set([next.sessionId, otherMember.sessionId, otherRoom.sessionId]).size, 3);
   await restarted.settle(next, "ready");
 });
+
+test("provider-owned IDs are adopted after fresh launch and pinned on resume", async t => {
+  const f = fixture(t), binding = await f.store.open("room", "provider", "opencode-cli", false);
+  const fresh = await f.store.claim(binding, "attempt-1", f.identity);
+  const adopted = await f.store.bindProviderSessionId(fresh, "ses_provider_owned_123");
+  assert.equal(adopted.sessionId, "ses_provider_owned_123");
+  await f.store.settle(adopted, "ready");
+
+  const reopened = await f.store.open("room", "provider", "opencode-cli", true);
+  assert.equal(reopened.sessionId, "ses_provider_owned_123");
+  const resumed = await f.store.claim(reopened, "attempt-2", f.identity);
+  assert.equal(resumed.mode, "resume");
+  await assert.rejects(f.store.bindProviderSessionId(resumed, "ses_foreign_owned_456"), /身份/);
+  const pinned = await f.store.bindProviderSessionId(resumed, "ses_provider_owned_123");
+  await f.store.settle(pinned, "ready");
+});
 test("pending ownership fences concurrent callers, unknown outcomes and changed config", async t => {
   const f = fixture(t), binding = await f.store.open("room", "one", "agent", false);
   const pending = await f.store.claim(binding, "attempt-1", f.identity);

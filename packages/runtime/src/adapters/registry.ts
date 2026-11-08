@@ -38,7 +38,7 @@ const RUNTIME_ADAPTERS: RuntimeAdapterMetadata[] = [
     command: "codex",
     args: ["exec", "--skip-git-repo-check"],
     label: "Codex CLI",
-    capabilities: aiCliCapabilities(false),
+    capabilities: aiCliCapabilities(true),
   },
   {
     id: "claude-code-cli",

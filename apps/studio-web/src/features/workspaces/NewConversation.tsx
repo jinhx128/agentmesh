@@ -1,12 +1,12 @@
 import { Alert, Button, Group, Select, Stack, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { useEffect, useState } from "react";
 import type { StudioApiClient } from "../../api/client.js";
-import { defaultMemberName, type MemberChoice, type ToolModels, type ToolOption, type WorkspaceMeta } from "./model.js";
+import { defaultConversationToolId, defaultMemberName, type MemberChoice, type ToolModels, type ToolOption, type WorkspaceMeta } from "./model.js";
 
 
 const newMember = (tools: ToolOption[], index: number): MemberChoice => ({
   name: String.fromCharCode(65 + index), responsibility: "协作成员",
-  toolId: tools.find(tool => tool.found && tool.supported)?.id ?? "", model: "", reasoningEffort: "none", nameCustomized: false,
+  toolId: defaultConversationToolId(tools), model: "", reasoningEffort: "none", nameCustomized: false,
 });
 
 export function MemberTabs({ members, active, onSelect, onAdd }: {
@@ -37,7 +37,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
   const [title, setTitle] = useState(""), [primary, setPrimary] = useState("0"), [members, setMembers] = useState<MemberChoice[]>([]), [activeMember, setActiveMember] = useState(0);
   const [prompt, setPrompt] = useState(""), [showConfig, setShowConfig] = useState(false), [localError, setLocalError] = useState<string>(), [composing, setComposing] = useState(false);
   useEffect(() => {
-    const first = tools.find(tool => tool.found && tool.supported)?.id;
+    const first = defaultConversationToolId(tools);
     if (!first) return;
     setMembers(current => current.map(member => member.toolId ? member : { ...member, toolId: first }));
   }, [tools]);

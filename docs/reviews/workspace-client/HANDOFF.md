@@ -6,7 +6,7 @@
 
 - 工作树：`/Users/zz/.codex/worktrees/collaboration-rooms/agentmesh`
 - 分支：`codex/collaboration-rooms`
-- 唯一计划：[plan.md](../../../plan.md)。当前无内部门禁下一步；源码结论为 `ready`，唯一后续动作是用户试用本地隔离 App 并反馈。P5.Z 原生拖拽、OS 中文组合态和连续录像保留为未验收门禁，不得把 fixture 或截图当通过。
+- 唯一计划：[plan.md](../../../plan.md)。Codex/OpenCode会话成员扩展已提交前完成定向验证；源码结论仍为 `ready`，唯一后续动作是用户在隔离 App 中试用 Codex/OpenCode并反馈。Cursor Agent与Antigravity CLI按用户要求暂缓。全量未因本次局部扩展重跑，只有用户明确要求最终全量时执行。P5.Z 原生拖拽、OS 中文组合态和连续录像保留为未验收门禁，不得把 fixture 或截图当通过。
 - P2.1 提交：`35f35fd`。P2.2 为本交接文件所在提交，可用 `git log -1 --oneline -- docs/reviews/workspace-client/P2.2.md` 查找。
 - P2.3 完成证据：[P2.3.md](P2.3.md)。完整1494通过/1平台跳过，自审收口后151项组合通过；新API、持久回执/SSE、重启冻结、外置packet、结构化取消、SDK tarball边界已落地。产品仍 `not_ready`，P2后续收尾见下一条。
 - P2.Z完成：[P2.Z.md](P2.Z.md)。原生/CLI重演、Rust10项与阶段188项通过；最后边界修复只跑3个关联场景。Opus5最后复核workflow-20261106231838成功LGTM，接受项全闭合；阶段门禁已关闭，产品仍not_ready，下一步P3.1。
@@ -18,6 +18,10 @@
 ## 最新会话删除与视觉收口
 
 2026-11-08 用户要求在临时试用中继续修正会话删除与导航视觉。`delete`已改为永久删除：停止/核对活动或未知执行后，清理会话JSON、Call/Run索引与产物、附件副本、native绑定、invocation证据、activity journal和会话专用Git worktree；用户项目源文件保留。公开UI/CLI/SDK的`restore`入口已移除，确认弹窗使用永久删除语义。会话及工作空间定向回归59/59，Node/前端构建、隔离App签名与重启通过。导航使用大号SVG箭头、独立文件夹/文件图标，右上角文件面板改为图标，命名空间字号高于会话一级并加深整体对比度。用户主动从左侧或运行记录进入因服务重启冻结的会话时，现在会自动安全恢复队列；用户暂停、控制未完成或存在unknown结果时仍保持冻结。定向UI/SDK回归17/17，隔离App原生点击验证通过。新建会话现用成员标签表达单人/多人，右侧＋添加；会话名称位于配置底部。CLI目录显示全部检测工具，但仅Claude Code具备当前已验证的会话执行协议，其余工具明确标灰。工作空间类弹窗已居中，右上文件面板按钮已扩大。定向UI/工具目录回归49/49，隔离App原生交互通过。当前仍无内部门禁下一步，唯一后续是用户继续试用隔离App；全量仍延后到用户要求时运行。
+
+## Codex/OpenCode 会话成员
+
+2026-11-08 用户要求补齐Codex与OpenCode，Cursor Agent和Antigravity CLI暂缓。实现为Codex `exec --json`/`exec resume`和OpenCode `run --format json --session`的受控会话协议：首次回合从provider结构化输出取得原生会话ID并写回私有绑定，后续续聊校验同一ID；Codex配置警告不误判失败，OpenCode支持多step/多文本，而失败、重复、乱序、越界会话ID和无最终文本保持拒绝。工具目录现放行Claude/Codex/OpenCode，后两者可在新会话和邀请中选择；默认仍为Claude。关联定向回归91/91、Node/前端构建通过；真实Codex 0.167.0与OpenCode 1.19.5均完成隔离新会话和同ID续聊。隔离App已更新为独立bundle id、ad-hoc签名并严格校验，原生窗口确认两个新工具可选及Codex模型目录可用。Tauri updater归档未生成，原因是未配置私有签名密钥；未发布、未推送、未替换正式App或全局CLI，也未因本轮局部改动重跑全量。
 
 ## P5.Z 最新断点
 

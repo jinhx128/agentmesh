@@ -44,6 +44,30 @@ test("only the successful final event yields a room envelope", () => {
   }
 });
 
+test("Codex and OpenCode final readers return provider session identity and enforce the owned binding", () => {
+  const read=operation("readRoomProviderFinal"), scope={cwd:"/managed/attempt-1"};
+  const codex=read("codex-cli",{exitCode:0,stdout:[
+    JSON.stringify({type:"thread.started",thread_id:"thread-test-123"}),
+    JSON.stringify({type:"item.completed",item:{type:"error",message:"configuration warning"}}),
+    JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"CODEX"}}),
+    JSON.stringify({type:"turn.completed",usage:{}}),
+  ].join("\n"),stderr:""},scope);
+  assert.equal(codex.finalText,"CODEX");assert.equal(codex.sessionId,"thread-test-123");
+  assert.throws(()=>read("codex-cli",{exitCode:0,stdout:[
+    JSON.stringify({type:"thread.started",thread_id:"thread-test-123"}),
+    JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"CODEX"}}),
+    JSON.stringify({type:"turn.completed",usage:{}}),
+  ].join("\n"),stderr:""},{...scope,expectedSessionId:"thread-test-456"}),/session identity/);
+
+  const opencode=read("opencode-cli",{exitCode:0,stdout:[
+    JSON.stringify({type:"step_start",sessionID:"ses_test_123",part:{}}),
+    JSON.stringify({type:"text",sessionID:"ses_test_123",part:{type:"text",text:"OPEN"}}),
+    JSON.stringify({type:"text",sessionID:"ses_test_123",part:{type:"text",text:"CODE"}}),
+    JSON.stringify({type:"step_finish",sessionID:"ses_test_123",part:{reason:"stop"}}),
+  ].join("\n"),stderr:""},scope);
+  assert.equal(opencode.finalText,"OPEN\nCODE");assert.equal(opencode.sessionId,"ses_test_123");
+});
+
 test("observed Claude UI invalidation prelude is not a model answer or a second lifecycle", () => {
   const parse=operation("parseRoomProviderResult"), base=output(), scope={cwd:"/managed/attempt-1",goalId:"goal-1"};
   assert.equal(parse("claude-code-cli",output({stdout:JSON.stringify({type:"system",subtype:"ui_invalidate"})+"\n"+base.stdout}),scope).finalText,finalText);
