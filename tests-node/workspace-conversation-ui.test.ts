@@ -9,7 +9,8 @@ import { MantineProvider } from "@mantine/core";
 import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
-import { allActivityRecordRoutes, WorkspaceView } from "../apps/studio-web/src/features/workspaces/WorkspaceClient.js";
+import { WorkspaceView } from "../apps/studio-web/src/features/workspaces/WorkspaceClient.js";
+import { allActivityRecordRoutes, loadAllActivityRecords, WorkspaceActivityRecords } from "../apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.js";
 import { WorkspaceFilePreview } from "../apps/studio-web/src/features/workspaces/WorkspaceFilePreview.js";
 import { WorkspaceSettingsView } from "../apps/studio-web/src/features/workspaces/WorkspaceSettingsView.js";
 import { inviteCanSubmit } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
@@ -112,6 +113,13 @@ test("file preview renders multiple tabs and each tab can be closed",()=>{
 test("workspace settings restores the full resource and platform sections",()=>{
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceSettingsView,{client:{} as any})));
  assert.match(html,/管理资源、环境集成和版本信息/);assert.match(html,/资源/);assert.match(html,/高级/);assert.match(html,/关于/);assert.doesNotMatch(html,/设置与恢复<\/h2>/);
+});
+
+test("activity records use a compact master list and expose call/run filters",()=>{
+ const records=[{id:'call-a',kind:'call' as const,workspaceId:'w',conversationId:null,status:'success',title:'Review implementation',workspaceLabel:'agentmesh',createdAt:'2026-11-08T01:02:03Z',agentLabel:'codex-cli · gpt-5.5',legacy:true},{id:'run-a',kind:'run' as const,workspaceId:'w',conversationId:null,status:'completed',title:'Release workflow',workspaceLabel:'agentmesh',createdAt:'2026-11-07T01:02:03Z',legacy:true}];
+ const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceActivityRecords,{client:{} as any,records,workspaces:[{id:'w',path:'/workspace',label:'agentmesh',dev:1,ino:1}],onOpenConversation:()=>{}})));
+ assert.match(html,/本机运行记录/);assert.match(html,/Review implementation/);assert.match(html,/Release workflow/);assert.match(html,/Call 1/);assert.match(html,/Run 1/);assert.doesNotMatch(html,/运行记录详情/);
+ assert.equal(typeof loadAllActivityRecords,'function');
 });
 
 test("team timeline interleaves all senders and member controls never become private chat tabs",async()=>{

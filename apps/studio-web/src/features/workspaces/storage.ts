@@ -30,6 +30,9 @@ export const FILE_PREVIEW_MIN_WIDTH = 280;
 export const FILE_PREVIEW_MAX_WIDTH = 900;
 export const WORKSPACE_CONVERSATION_MIN_WIDTH = 280;
 export const WORKSPACE_RESIZER_WIDTH = 8;
+export const ACTIVITY_DETAIL_DEFAULT_WIDTH = 520;
+export const ACTIVITY_DETAIL_MIN_WIDTH = 320;
+export const ACTIVITY_DETAIL_MAX_WIDTH = 900;
 
 const maxPendingUploads = 64;
 const maxPendingUploadBytes = 64_000;
@@ -164,6 +167,29 @@ function boundedWidth(raw: string): number {
 
 export function clampFilePreviewWidth(value: number): number {
     return Number.isFinite(value) ? Math.max(FILE_PREVIEW_MIN_WIDTH, Math.min(FILE_PREVIEW_MAX_WIDTH, value)) : FILE_PREVIEW_DEFAULT_WIDTH;
+}
+
+export function clampActivityDetailWidth(value: number): number {
+    return Number.isFinite(value) ? Math.max(ACTIVITY_DETAIL_MIN_WIDTH, Math.min(ACTIVITY_DETAIL_MAX_WIDTH, value)) : ACTIVITY_DETAIL_DEFAULT_WIDTH;
+}
+
+export function readActivityDetailWidth(): number {
+    try {
+        const raw = browserStorage()?.getItem("agentmesh.activity.detail.width");
+        return raw?.trim() ? clampActivityDetailWidth(Number(raw)) : ACTIVITY_DETAIL_DEFAULT_WIDTH;
+    }
+    catch {
+        return ACTIVITY_DETAIL_DEFAULT_WIDTH;
+    }
+}
+
+export function writeActivityDetailWidth(value: number): void {
+    try {
+        browserStorage()?.setItem("agentmesh.activity.detail.width", String(clampActivityDetailWidth(value)));
+    }
+    catch {
+        // Detail width is optional and must not block browsing records.
+    }
 }
 
 function boundedPreviewWidth(raw: string): number {

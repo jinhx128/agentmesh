@@ -19,7 +19,7 @@ const authorityRoot = path.join(path.dirname(runtimeDirectory(process.env.AGENTM
 const discovery = new StudioDiscovery({ maxWorkers: 2, kindTimeoutMs: { conversationTools: 20_000, conversationToolModels: 20_000 } });
 const settingsDiscovery = new StudioDiscovery({ maxWorkers: 8 });
 const settingsRoute = /^\/api\/(?:catalog|compatibility|(?:v1\/(?:agents|settings|workflows|presets|update)(?:\/|$))|desktop\/integrations(?:\/|$))/;
-const legacyActivityListRoute = /^\/api\/(?:calls|runs)$/;
+const legacyActivityReadRoute = /^\/api\/(?:calls|runs)(?:\/[A-Za-z0-9._-]+)?$/;
 const validateProfile = (profile: ConversationProfile): Promise<ConversationProfile> => validateConversationProfile(
   profile,
   toolId => discovery.read("conversationToolModels", { toolId }),
@@ -67,7 +67,7 @@ const service = await runRuntimeService({
       catch { response.writeHead(503, { "content-type": "application/json" }); response.end(JSON.stringify({ code: "TOOL_DISCOVERY_UNAVAILABLE" })); }
       return true;
     }
-    if (settingsRoute.test(route) || request.method === "GET" && legacyActivityListRoute.test(route)) {
+    if (settingsRoute.test(route) || request.method === "GET" && legacyActivityReadRoute.test(route)) {
       // The detached Desktop runtime inherits an arbitrary launch cwd. Legacy readers need a
       // registered workspace only as the discovery anchor; scope=all still scans every workspace.
       const cwd = conversations.store.listClientWorkspaces().find(workspace => workspace.enabled !== false)?.path ?? process.cwd();
