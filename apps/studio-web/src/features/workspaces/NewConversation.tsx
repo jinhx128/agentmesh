@@ -97,11 +97,13 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
       <Group className="new-conversation-actions" justify="space-between" align="center"><Button variant="subtle" size="compact-sm" onClick={openConfig}>＋ 成员与模型</Button><Text size="xs" c="dimmed">Enter 发送 · Shift+Enter 换行</Text><Button leftSection="↑" loading={busy} disabled={!prompt.trim() || busy} onClick={() => void send()}>发送</Button></Group>
       {showConfig && <div ref={configRef} className="new-conversation-config">
         <Group className="new-conversation-config-header"><div><Text fw={650}>成员与模型</Text><Text size="xs" c="dimmed">每个标签是一位成员；点击右侧＋添加多人协作</Text></div></Group>
+        <div className="new-conversation-details-row">
+          <Select className="new-conversation-primary" comboboxProps={memberComboboxProps} label="主 Agent" value={primary} data={members.map((member, index) => ({ value: String(index), label: member.name || `成员 ${index + 1}` }))} onChange={value => setPrimary(value ?? "0")}/>
+          <TextInput className="new-conversation-title-field" label="会话名称（可选）" placeholder="默认使用首行内容" value={title} onChange={event => setTitle(event.currentTarget.value)}/>
+        </div>
         <MemberTabs members={members} active={activeMember} onSelect={setActiveMember} onAdd={addMember}/>
         <div className="new-conversation-config-body">
           {members[activeMember] ? <div id={`conversation-member-panel-${activeMember}`} role="tabpanel"><MemberEditor key={activeMember} member={members[activeMember]} tools={tools} client={client} onChange={next => setMembers(current => current.map((value, memberIndex) => memberIndex === activeMember ? next : value))}/></div> : <Button variant="light" onClick={addMember}>＋ 添加第一位成员</Button>}
-          <Select className="new-conversation-primary" comboboxProps={memberComboboxProps} label="主 Agent" value={primary} data={members.map((member, index) => ({ value: String(index), label: member.name || `成员 ${index + 1}` }))} onChange={value => setPrimary(value ?? "0")}/>
-          <TextInput className="new-conversation-title-field" label="会话名称（可选）" placeholder="默认使用首行内容" value={title} onChange={event => setTitle(event.currentTarget.value)}/>
           {!tools.some(tool => tool.found && tool.supported) && <Alert color="orange">未检测到可用于会话的工具。请安装并登录受支持的 provider CLI。</Alert>}
         </div>
       </div>}

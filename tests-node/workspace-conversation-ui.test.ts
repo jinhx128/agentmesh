@@ -48,6 +48,7 @@ test("new conversation config uses member tabs instead of an explicit team mode 
   const source = readFileSync("apps/studio-web/src/features/workspaces/NewConversation.tsx", "utf8");
   assert.doesNotMatch(source, /开始方式|成员人数/);
   assert.ok(source.indexOf('className="new-conversation-title-field"') > source.indexOf('className="new-conversation-primary"'));
+  assert.ok(source.indexOf('className="new-conversation-title-field"') < source.indexOf('<MemberTabs members='));
 });
 
 test("zero-history invitation can submit after a valid profile is selected", () => {
