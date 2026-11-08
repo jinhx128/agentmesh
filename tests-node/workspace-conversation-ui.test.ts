@@ -13,6 +13,8 @@ import { WorkspaceView } from "../apps/studio-web/src/features/workspaces/Worksp
 import { allActivityRecordRoutes, loadAllActivityRecords, WorkspaceActivityRecords } from "../apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.js";
 import { WorkspaceFilePreview } from "../apps/studio-web/src/features/workspaces/WorkspaceFilePreview.js";
 import { WorkspaceSettingsView } from "../apps/studio-web/src/features/workspaces/WorkspaceSettingsView.js";
+import { NewConversation } from "../apps/studio-web/src/features/workspaces/NewConversation.js";
+import { ConversationComposer } from "../apps/studio-web/src/features/workspaces/ConversationComposer.js";
 import { inviteCanSubmit } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
 import { conversationDraftKey, defaultMemberName, deliveryExplanation } from "../apps/studio-web/src/features/workspaces/model.js";
 import { spawn } from "node:child_process";
@@ -120,6 +122,15 @@ test("activity records use a compact master list and expose call/run filters",()
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceActivityRecords,{client:{} as any,records,workspaces:[{id:'w',path:'/workspace',label:'agentmesh',dev:1,ino:1}],onOpenConversation:()=>{}})));
  assert.match(html,/本机运行记录/);assert.match(html,/Review implementation/);assert.match(html,/Release workflow/);assert.match(html,/Call 1/);assert.match(html,/Run 1/);assert.doesNotMatch(html,/运行记录详情/);
  assert.equal(typeof loadAllActivityRecords,'function');
+});
+
+test("new conversation is an inline page and composer suggestions render as an overlay list",()=>{
+ const workspace=[{id:'w',path:'/workspace',label:'agentmesh',dev:1,ino:1}];
+ const page=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(NewConversation,{tools:[],client:{} as any,busy:false,workspaces:workspace,workspaceId:'w',onWorkspace:()=>{},onClose:()=>{},onCreate:async()=>{}})));
+ assert.match(page,/你想让成员做什么/);assert.match(page,/添加成员/);assert.match(page,/新会话输入/);assert.doesNotMatch(page,/mantine-Modal-root/);
+ const c:any={id:'c',workspaceId:'w',title:'Conversation',state:'active',revision:0,primaryParticipantId:'a',participants:[{id:'a',name:'A',enabled:true}],work:[]};
+ const composer=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ConversationComposer,{client:{upload:async()=>{}} as any,conversation:c,text:'/',onText:()=>{},options:{participantIds:[],attachmentIds:[]},onOptions:()=>{},busy:false,onSubmit:async()=>{}})));
+ assert.match(composer,/composer-suggestion-popover/);assert.match(composer,/会话命令/);assert.match(composer,/创建并分派一项明确工作/);assert.doesNotMatch(composer,/>命令 \//);
 });
 
 test("team timeline interleaves all senders and member controls never become private chat tabs",async()=>{

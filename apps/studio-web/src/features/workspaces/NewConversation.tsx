@@ -1,43 +1,65 @@
-import { Alert, Button, Group, Modal, NumberInput, Select, Stack, Text, TextInput } from "@mantine/core";
+import { Alert, Button, Group, NumberInput, Select, Stack, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { useEffect, useState } from "react";
 import type { StudioApiClient } from "../../api/client.js";
-import { defaultMemberName, type MemberChoice, type ToolModels, type ToolOption } from "./model.js";
+import { defaultMemberName, type MemberChoice, type ToolModels, type ToolOption, type WorkspaceMeta } from "./model.js";
 
-export function NewConversation({ opened, tools, client, busy, error, onClose, onCreate }: {
-  opened: boolean; tools: ToolOption[]; client: StudioApiClient; busy: boolean; error?: string;
-  onClose: () => void; onCreate: (title: string, members: MemberChoice[], primary: number) => void;
+export function NewConversation({ tools, client, busy, error, workspaces, workspaceId, onWorkspace, onClose, onCreate }: {
+  tools: ToolOption[];
+  client: StudioApiClient;
+  busy: boolean;
+  error?: string;
+  workspaces: WorkspaceMeta[];
+  workspaceId?: string;
+  onWorkspace: (workspaceId: string) => void;
+  onClose: () => void;
+  onCreate: (title: string, members: MemberChoice[], primary: number, initialText: string) => Promise<void>;
 }) {
-  const [title, setTitle] = useState("新会话"), [count, setCount] = useState<number>(1), [primary, setPrimary] = useState("0");
-  const [members, setMembers] = useState<MemberChoice[]>([]);
-  useEffect(() => {
-    if (!opened) return;
-    setTitle("新会话"); setCount(1); setPrimary("0");
-    setMembers([{ name: "A", responsibility: "协助处理本会话", toolId: tools.find(tool => tool.found)?.id ?? "", model: "", reasoningEffort: "none", nameCustomized: false }]);
-  }, [opened]);
+  const [title, setTitle] = useState(""), [count, setCount] = useState(1), [primary, setPrimary] = useState("0"), [members, setMembers] = useState<MemberChoice[]>([]);
+  const [prompt, setPrompt] = useState(""), [showConfig, setShowConfig] = useState(false), [localError, setLocalError] = useState<string>(), [composing, setComposing] = useState(false);
   useEffect(() => {
     const first = tools.find(tool => tool.found)?.id;
-    if (opened && first) setMembers(current => current.map(member => member.toolId ? member : { ...member, toolId: first }));
-  }, [opened, tools]);
+    if (!first) return;
+    setMembers(current => current.map(member => member.toolId ? member : { ...member, toolId: first }));
+  }, [tools]);
   const resize = (value: string | number) => {
     const length = Math.max(1, Math.min(32, Number(value) || 1)); setCount(length);
     setMembers(current => Array.from({ length }, (_, index) => current[index] ?? { name: String.fromCharCode(65 + index), responsibility: "协作成员", toolId: tools.find(tool => tool.found)?.id ?? "", model: "", reasoningEffort: "none", nameCustomized: false }));
     if (Number(primary) >= length) setPrimary("0");
   };
-  const ready = title.trim() && members.length === count && members.every(member => member.name.trim() && member.toolId && member.model) && new Set(members.map(member => member.name.trim())).size === count;
-  return <Modal opened={opened} onClose={onClose} title="新建会话" size="lg">
-    <Stack>
-      <TextInput label="会话名称" value={title} onChange={event => setTitle(event.currentTarget.value)} />
-      <Group align="end"><Select label="开始方式" value={count === 1 ? "single" : "team"} data={[{ value: "single", label: "单人" }, { value: "team", label: "团队" }]} onChange={value => resize(value === "team" ? 2 : 1)} />
-        {count > 1 && <NumberInput label="成员人数" min={2} max={32} value={count} onChange={resize} />}</Group>
-      {!tools.some(tool => tool.found) && <Alert color="orange">未检测到可用工具。请安装并登录 provider CLI，然后刷新工具列表。</Alert>}
-      {members.map((member, index) => <MemberEditor key={index} member={member} tools={tools} client={client} onChange={next => setMembers(current => current.map((m, i) => i === index ? next : m))} />)}
-      <Select label="主 Agent" value={primary} data={members.map((member, index) => ({ value: String(index), label: member.name || `成员 ${index + 1}` }))} onChange={value => setPrimary(value ?? "0")} />
-      <Text size="xs" c="dimmed">无需全局注册 Agent。工具在成员创建后固定；不支持的模型与参数不会提交。</Text>
-      {error && <Alert color="red">{error}</Alert>}
-      <Button disabled={!ready || busy} loading={busy} onClick={() => onCreate(title.trim(), members, Number(primary))}>开始会话</Button>
-    </Stack>
-  </Modal>;
+  const addMember = () => {
+    if (!members.length) resize(1);
+    setShowConfig(true); setLocalError(undefined);
+  };
+  const membersReady = members.length > 0 && members.every(member => member.name.trim() && member.toolId && member.model) && new Set(members.map(member => member.name.trim())).size === members.length;
+  const send = async () => {
+    setLocalError(undefined);
+    if (!workspaceId) { setLocalError("发送前请先选择工作空间。"); return; }
+    if (!membersReady) { setLocalError("发送前请先添加成员，并选择可用的工具与模型。"); setShowConfig(true); return; }
+    if (!prompt.trim()) { setLocalError("请输入要让成员处理的内容。"); return; }
+    const generatedTitle = title.trim() || prompt.trim().split(/\r?\n/, 1)[0].slice(0, 60) || "新会话";
+    try { await onCreate(generatedTitle, members, Number(primary), prompt.trim()); }
+    catch (failure) { setLocalError(failure instanceof Error ? failure.message : String(failure)); }
+  };
+  return <section className="new-conversation-page">
+    <header className="new-conversation-page-header"><div><Title order={2}>新会话</Title><Text size="xs" c="dimmed">{workspaces.find(workspace => workspace.id === workspaceId)?.label ?? "未选择工作空间"} / 等待输入</Text></div><Button size="compact-xs" variant="subtle" onClick={onClose}>返回</Button></header>
+    <div className="new-conversation-center">
+      <div className="new-conversation-mark" aria-hidden="true">＋</div>
+      <Title order={1}>你想让成员做什么？</Title>
+      <Text c="dimmed">直接描述需求。发送前再确认工作空间、成员与模型。</Text>
+    </div>
+    <div className="new-conversation-input-wrap">
+      {(localError || error) && <Alert color="orange" title="发送前需要补充信息"><Group justify="space-between" align="center" wrap="wrap"><Text size="sm">{localError ?? error}</Text><Group gap="xs">{!workspaceId && <Text size="xs">请先在左侧打开工作空间。</Text>}{!membersReady && <Button size="compact-xs" variant="light" onClick={addMember}>配置成员</Button>}</Group></Group></Alert>}
+      <div className="new-conversation-context">
+        <Select aria-label="工作空间" value={workspaceId || null} placeholder="选择工作空间" data={workspaces.map(workspace => ({ value: workspace.id, label: workspace.label }))} onChange={value => value && onWorkspace(value)} leftSection="▱" />
+        <button type="button" className={`new-conversation-context-chip ${membersReady ? "" : "is-missing"}`} onClick={addMember}><span>◉</span>{members.length ? members.map(member => member.name).join("、") : "添加成员"}<span>⌄</span></button>
+      </div>
+      <Textarea aria-label="新会话输入" placeholder="随心输入要交办的内容…" autosize minRows={3} maxRows={10} value={prompt} onChange={event => { setPrompt(event.currentTarget.value); setLocalError(undefined); }} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !composing && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); void send(); } }}/>
+      <Group className="new-conversation-actions" justify="space-between" align="center"><Button variant="subtle" size="compact-sm" onClick={() => { setShowConfig(value => !value); setLocalError(undefined); }}>＋ {showConfig ? "收起配置" : "成员与模型"}</Button><Text size="xs" c="dimmed">Enter 发送 · Shift+Enter 换行</Text><Button leftSection="↑" loading={busy} disabled={!prompt.trim() || busy} onClick={() => void send()}>发送</Button></Group>
+    </div>
+    {showConfig && <div className="new-conversation-config"><Group justify="space-between"><Text fw={600}>成员与模型</Text><Button size="compact-xs" variant="subtle" onClick={() => setShowConfig(false)}>收起</Button></Group><TextInput label="会话名称（可选）" placeholder="默认使用首行内容" value={title} onChange={event => setTitle(event.currentTarget.value)}/><Group align="end"><Select label="开始方式" value={count === 1 ? "single" : "team"} data={[{ value: "single", label: "单人" }, { value: "team", label: "团队" }]} onChange={value => resize(value === "team" ? Math.max(2, members.length) : 1)} />{count > 1 && <NumberInput label="成员人数" min={2} max={32} value={count} onChange={resize} />}</Group>{members.length ? members.map((member, index) => <MemberEditor key={index} member={member} tools={tools} client={client} onChange={next => setMembers(current => current.map((value, memberIndex) => memberIndex === index ? next : value))}/>) : <Button variant="light" onClick={addMember}>＋ 添加第一位成员</Button>}<Select label="主 Agent" value={primary} data={members.map((member, index) => ({ value: String(index), label: member.name || `成员 ${index + 1}` }))} onChange={value => setPrimary(value ?? "0")}/>{!tools.some(tool => tool.found) && <Alert color="orange">未检测到可用工具。请先安装并登录受支持的 provider CLI。</Alert>}</div>}
+  </section>;
 }
+
 export function MemberEditor({ member, tools, client, onChange, fixedTool = false }: { member: MemberChoice; tools: ToolOption[]; client: StudioApiClient; onChange: (member: MemberChoice) => void; fixedTool?: boolean }) {
   const [catalog, setCatalog] = useState<ToolModels>(), [error, setError] = useState<string>();
   const [capability, setCapability] = useState<{ state: string; code?: string }>(), [probeVersion, setProbeVersion] = useState(0);

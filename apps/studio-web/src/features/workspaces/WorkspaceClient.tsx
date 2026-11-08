@@ -59,6 +59,7 @@ export function WorkspaceClient() {
     const createRequest = useRef<{
         digest: string;
         requestId: string;
+        initialRequestId: string;
     } | undefined>(undefined);
     const workspaceRef = useRef(workspaceId), openGeneration = useRef(0);
     workspaceRef.current = workspaceId;
@@ -157,7 +158,7 @@ export function WorkspaceClient() {
             setWorkspaceId(scope);
             setSelected("");
         }
-        setCreating(true);
+        setCreating(true); setManual(false); setSettings(false); setRecords(undefined);
         setError(undefined);
         try {
             setTools((await client.getJson<{
@@ -168,7 +169,7 @@ export function WorkspaceClient() {
             setError(errorText(failure));
         }
     };
-    const create = async (title: string, members: MemberChoice[], primary: number) => {
+    const create = async (title: string, members: MemberChoice[], primary: number, initialText: string) => {
         setBusy(true);
         setError(undefined);
         const scope = workspaceId;
@@ -177,9 +178,10 @@ export function WorkspaceClient() {
                 workspaceId: scope, title, mode: members.length === 1 ? "single" : "team", primaryParticipantIndex: primary,
                 participants: members.map(member => ({ profileId: "direct", name: member.name.trim(), responsibility: member.responsibility.trim() || "协作成员", profile: { toolId: member.toolId, model: member.model, reasoningEffort: member.reasoningEffort } })),
             };
-            const digest = JSON.stringify(input), request = createRequest.current?.digest === digest ? createRequest.current : { digest, requestId: crypto.randomUUID() };
+            const digest = JSON.stringify({ input, initialText }), request = createRequest.current?.digest === digest ? createRequest.current : { digest, requestId: crypto.randomUUID(), initialRequestId: crypto.randomUUID() };
             createRequest.current = request;
             const receipt = await client.postJson<Receipt>("/api/v1/conversations", { schemaVersion: 1, clientId: "desktop", requestId: request.requestId, input });
+            await client.postJson<Receipt>(route(scope, receipt.conversationId, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId: request.initialRequestId, workspaceId: scope, conversationId: receipt.conversationId, command: { kind: "intent.submit", text: initialText } });
             const list = await client.getJson<{
                 conversations: ConversationView[];
             }>("/api/v1/conversations");
@@ -262,9 +264,10 @@ export function WorkspaceClient() {
             setConversations(list.conversations);
     };
     return <><DesktopQuitDialog /><WorkspaceView workspaces={workspaces} workspaceId={workspaceId} conversations={conversations} tools={tools} selected={selected} onOpen={path => void open(path)} onWorkspace={id => { setWorkspaceId(id); setCreating(false); }} onDeleteConversation={target => setDeleteTarget({ workspaceId: target.workspaceId, conversationId: target.id, revision: target.revision, title: target.title })} onSelect={(id, scope) => { if (scope)
-        setWorkspaceId(scope); setSelected(id); setManual(false); setSettings(false); setRecords(undefined); }} onCreate={scope => void startCreate(scope)} onRecords={() => { setManual(false); setSettings(false); void showRecords(); }} onManual={() => { setManual(value => !value); setSettings(false); setRecords(undefined); }} onSettings={() => { setSettings(value => !value); setManual(false); setRecords(undefined); }} busy={busy} error={error} panelFocus={attachmentFocus} panelKey={current ? JSON.stringify([current.workspaceId, current.id, current.executionRootId]) : undefined} panel={!records && current ? onOpenFile => <WorkspaceFilesPanel client={client} conversation={current} focusAttachmentId={attachmentFocus} onOpenFile={onOpenFile} onReference={id => { setComposerOptions(value => { const before = value[draftKey] ?? { participantIds: [], attachmentIds: [] }; return { ...value, [draftKey]: { ...before, attachmentIds: [...new Set([...before.attachmentIds, id])] } }; }); setRefreshVersion(v => v + 1); }}/> : undefined}>
+        setWorkspaceId(scope); setSelected(id); setManual(false); setSettings(false); setRecords(undefined); }} onCreate={scope => void startCreate(scope)} onRecords={() => { setManual(false); setSettings(false); void showRecords(); }} onManual={() => { setManual(value => !value); setSettings(false); setRecords(undefined); }} onSettings={() => { setSettings(value => !value); setManual(false); setRecords(undefined); }} busy={busy} error={error} panelFocus={attachmentFocus} panelKey={current ? JSON.stringify([current.workspaceId, current.id, current.executionRootId]) : undefined} panel={!records && !creating && current ? onOpenFile => <WorkspaceFilesPanel client={client} conversation={current} focusAttachmentId={attachmentFocus} onOpenFile={onOpenFile} onReference={id => { setComposerOptions(value => { const before = value[draftKey] ?? { participantIds: [], attachmentIds: [] }; return { ...value, [draftKey]: { ...before, attachmentIds: [...new Set([...before.attachmentIds, id])] } }; }); setRefreshVersion(v => v + 1); }}/> : undefined}>
     {settings ? <WorkspaceSettingsView client={client}/>
             : manual ? <ManualView /> : records ? recordsLoading && !records.length ? <Group><Loader size="sm"/><Text>读取本机运行记录…</Text></Group> : <WorkspaceActivityRecords client={client} records={records} workspaces={workspaces} onOpenConversation={(workspaceId, conversationId) => { setWorkspaceId(workspaceId); setSelected(conversationId); setRecords(undefined); }}/>
+                : creating ? <NewConversation tools={tools} client={client} busy={busy} error={error} workspaces={workspaces} workspaceId={workspaceId} onWorkspace={id => { setWorkspaceId(id); setSelected(""); }} onClose={() => setCreating(false)} onCreate={create}/>
                 : current ? <Stack className="workspace-conversation">
         <header className="conversation-topbar"><div><Title order={2}>{current.title}</Title><Text size="xs" c="dimmed">{workspaces.find(w => w.id === workspaceId)?.label} / {current.participants.filter(p => p.enabled).length === 1 ? "持续会话" : "团队会话 · 全员消息流"}</Text></div><span className="conversation-state-label">{current.pendingControl ? "正在停止并核对" : current.transport?.queue.frozen ? "队列冻结" : current.state === "deleted" ? "已删除" : "会话已连接"}</span><details className="conversation-actions"><summary aria-label="会话操作">···</summary><div className="conversation-action-menu">
 
@@ -290,7 +293,6 @@ export function WorkspaceClient() {
         <ConversationComposer key={draftKey} client={client} conversation={current} text={drafts[draftKey] ?? ""} onText={text => setDrafts(value => ({ ...value, [draftKey]: text }))} options={composerOptions[draftKey] ?? { participantIds: [], attachmentIds: [] }} onOptions={options => setComposerOptions(value => ({ ...value, [draftKey]: { ...(value[draftKey] ?? { participantIds: [], attachmentIds: [] }), ...options } }))} busy={busy} retryMessageId={evidence?.canRetry ? evidence.messageId : undefined} onSubmit={send}/>
       </Stack> : <Stack align="center" justify="center" h="100%"><Title order={2}>为一项需求开始会话</Title><Text c="dimmed">选择工作空间，再新建单人或团队会话。</Text></Stack>}
   </WorkspaceView>
-    <NewConversation opened={creating && !!workspaceId} tools={tools} client={client} busy={busy} error={error} onClose={() => setCreating(false)} onCreate={(title, members, primary) => void create(title, members, primary)}/>
     <InviteMember opened={invite && !!current} client={client} workspaceId={workspaceId} conversation={current} onClose={() => setInvite(false)} onDone={() => { setInvite(false); setRefreshVersion(value => value + 1); }}/>
     <Modal opened={!!deleteTarget} onClose={() => setDeleteTarget(undefined)} title={`删除会话「${deleteTarget?.title ?? ""}」`}><Stack>
       <Text>取消排队消息并保留历史和业务文件。活动或未知调用需要先停止并核对；删除后可恢复为暂停状态。</Text>
