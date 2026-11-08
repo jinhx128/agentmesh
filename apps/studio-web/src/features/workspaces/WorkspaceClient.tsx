@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent a
 import type { ConversationView, Receipt, MessageEvidence, ConversationCommand } from "@agentmesh/sdk";
 import { createStudioApiClient } from "../../api/client.js";
 import { WorkspaceNavigation } from "./WorkspaceNavigation.js";
+import { FilesPanelIcon } from "./WorkspaceIcons.js";
 import { ConversationTimeline } from "./ConversationTimeline.js";
 import { WorkspaceFilesPanel } from "./WorkspaceFilesPanel.js";
 import { WorkspaceFilePreview, type WorkspaceFilePreviewTab } from "./WorkspaceFilePreview.js";
@@ -272,13 +273,13 @@ export function WorkspaceClient() {
         <header className="conversation-topbar"><div><Title order={2}>{current.title}</Title><Text size="xs" c="dimmed">{workspaces.find(w => w.id === workspaceId)?.label} / {current.participants.filter(p => p.enabled).length === 1 ? "持续会话" : "团队会话 · 全员消息流"}</Text></div><span className="conversation-state-label">{current.pendingControl ? "正在停止并核对" : current.transport?.queue.frozen ? "队列冻结" : current.state === "deleted" ? "已删除" : "会话已连接"}</span><details className="conversation-actions"><summary aria-label="会话操作">···</summary><div className="conversation-action-menu">
 
         {current.pendingControl && <Alert color="yellow">{current.pendingControl.state === "waiting_reconcile" ? "调用结果尚未核对，操作未完成" : `正在停止本轮调用，尚未${current.pendingControl.kind === "delete" ? "删除" : "暂停"}会话`}。</Alert>}
-        <Group>{(current.pendingControl ? [] : current.state === "deleted" ? ["restore"] : [current.state === "paused" || current.transport?.queue.frozen ? "resume" : "pause", "delete"]).map(kind => <Button key={kind} size="xs" color={kind === "delete" ? "red" : "blue"} variant="light" onClick={() => {
+        <Group>{(current.pendingControl ? [] : current.state === "deleted" ? ["delete"] : [current.state === "paused" || current.transport?.queue.frozen ? "resume" : "pause", "delete"]).map(kind => <Button key={kind} size="xs" color={kind === "delete" ? "red" : "blue"} variant="light" onClick={() => {
                             if (kind === "delete") {
                                 setDeleteTarget({ workspaceId, conversationId: selected, revision: current.revision, title: current.title });
                                 return;
                             }
-                            void perform({ kind: kind as "pause" | "resume" | "delete" | "restore" }).catch(failure => setError(errorText(failure)));
-                        }}>{({ pause: "暂停", resume: "明确继续", delete: "删除会话", restore: "恢复为暂停" } as Record<string, string>)[kind]}</Button>)}</Group></div></details></header><div className="conversation-members-row" aria-label="本会话成员列表">{current.state !== "deleted" && <><MemberActions conversation={current} client={client} onCommand={perform}/><Button size="compact-xs" variant="subtle" onClick={() => setInvite(true)}>＋ 添加成员</Button></>}</div>
+                            void perform({ kind: kind as "pause" | "resume" | "delete" }).catch(failure => setError(errorText(failure)));
+                        }}>{({ pause: "暂停", resume: "明确继续", delete: "删除会话" } as Record<string, string>)[kind]}</Button>)}</Group></div></details></header><div className="conversation-members-row" aria-label="本会话成员列表">{current.state !== "deleted" && <><MemberActions conversation={current} client={client} onCommand={perform}/><Button size="compact-xs" variant="subtle" onClick={() => setInvite(true)}>＋ 添加成员</Button></>}</div>
         {current.transport?.queue.frozen && <Alert color="yellow"><Group justify="space-between" align="center" gap="md" wrap="wrap"><Text size="sm">{current.transport.messages.some(message => message.status === "unknown") ? "存在结果未知的调用，请先从投递证据核对结果。" : current.transport.queue.reason === "service_restart" ? "服务重启后，为避免自动重放未确认的消息，队列已暂停。请确认后继续。" : "会话已暂停，新消息会先排队，不会自动恢复执行。"}</Text>{!current.pendingControl && !current.transport.messages.some(message => message.status === "unknown") && <Button size="compact-sm" variant="light" onClick={() => void perform({ kind: "resume" }).catch(failure => setError(errorText(failure)))}>继续会话</Button>}</Group></Alert>}
         <ScrollArea className="workspace-messages"><ConversationTimeline conversation={current} messages={page?.messages ?? []} hasMore={page?.hasMore} onEarlier={() => { const key = draftKey; void client.getJson<MessagePage>(route(workspaceId, selected, "/messages") + "&before=" + page?.nextBefore).then(older => { if (selectedRef.current === key)
                     setPage(value => ({ ...older, messages: [...older.messages, ...(value?.messages ?? [])] })); }).catch(failure => setError(errorText(failure))); }} onCommand={async (command) => { try {
@@ -294,9 +295,9 @@ export function WorkspaceClient() {
       </Stack> : <Stack align="center" justify="center" h="100%"><Title order={2}>为一项需求开始会话</Title><Text c="dimmed">选择工作空间，再新建单人或团队会话。</Text></Stack>}
   </WorkspaceView>
     <InviteMember opened={invite && !!current} client={client} workspaceId={workspaceId} conversation={current} onClose={() => setInvite(false)} onDone={() => { setInvite(false); setRefreshVersion(value => value + 1); }}/>
-    <Modal opened={!!deleteTarget} onClose={() => setDeleteTarget(undefined)} title={`删除会话「${deleteTarget?.title ?? ""}」`}><Stack>
-      <Text>取消排队消息并保留历史和业务文件。活动或未知调用需要先停止并核对；删除后可恢复为暂停状态。</Text>
-      <Group justify="flex-end"><Button variant="default" onClick={() => setDeleteTarget(undefined)}>保留会话</Button><Button color="red" disabled={busy} onClick={() => {
+    <Modal opened={!!deleteTarget} onClose={() => setDeleteTarget(undefined)} title="永久删除会话"><Stack>
+      <Text>永久删除会话、消息、附件副本、调用证据和成员绑定。活动或未知调用会先被阻止；用户项目源文件不会删除。</Text>
+      <Group justify="flex-end"><Button variant="default" onClick={() => setDeleteTarget(undefined)}>取消</Button><Button color="red" disabled={busy} onClick={() => {
             if (!deleteTarget)
                 return;
             const target = deleteTarget;
@@ -318,7 +319,7 @@ export function WorkspaceClient() {
                     setConversations(list.conversations);
             })
                 .catch(failure => { setDeleteTarget(undefined); setError(errorText(failure)); }).finally(() => setBusy(false));
-        }}>确认删除并保留记录</Button></Group>
+        }}>永久删除</Button></Group>
     </Stack></Modal>
     <Modal opened={!!controlTarget} onClose={() => setControlTarget(undefined)} title={controlTarget?.action === "accept" ? "确认采纳成果" : "确认取消工作"}><Stack><Text>{controlTarget?.action === "accept" ? `采纳“${controlTarget.title}”的以下已提交成果；版本变化会拒绝本次确认。` : `取消“${controlTarget?.title}”。活动回合停止并核对后才记为取消，已有成果和文件保留。`}</Text>{controlTarget?.action === "accept" && <Text style={{ whiteSpace: "pre-wrap", maxHeight: 300, overflow: "auto" }}>{controlTarget.resultText ?? "成果消息尚未载入，请先读取对应历史消息再采纳。"}</Text>}<Group justify="flex-end"><Button variant="default" onClick={() => setControlTarget(undefined)}>保留工作</Button><Button color={controlTarget?.action === "accept" ? "blue" : "red"} disabled={busy || controlTarget?.action === "accept" && !controlTarget.resultText} onClick={() => {
             if (!controlTarget)
@@ -455,7 +456,7 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, selected
         event.preventDefault(); setPreviewWidth(clampFilePreviewWidth(next));
     };
     return <div className="workspace-app">
-        <div className="workspace-toolbar"><Button ref={navTrigger} size="compact-xs" variant="subtle" aria-label="折叠工作空间栏" aria-expanded={left} onClick={() => setLeft(v => !v)}>▥</Button><span>AgentMesh</span><Button ref={fileTrigger} size="compact-xs" variant="subtle" aria-expanded={treeOpen} onClick={() => setRight(v => !v)}>文件面板 ▥</Button></div>
+        <div className="workspace-toolbar"><Button ref={navTrigger} size="compact-xs" variant="subtle" aria-label="折叠工作空间栏" aria-expanded={left} onClick={() => setLeft(v => !v)}>▥</Button><span>AgentMesh</span><Button ref={fileTrigger} className="workspace-toolbar-panel" size="compact-xs" variant="subtle" aria-label={treeOpen ? "收起文件面板" : "展开文件面板"} title={treeOpen ? "收起文件面板" : "展开文件面板"} aria-expanded={treeOpen} onClick={() => setRight(v => !v)}><FilesPanelIcon size={19}/></Button></div>
         <main ref={clientRef} className={`workspace-client${resizingNavigation || resizingFiles || resizingPreview ? ' is-resizing-files' : ''}`} style={{ gridTemplateColumns: columns }} data-studio-section="workspace-client">
             <aside className="workspace-navigation" hidden={!left}><WorkspaceNavigation workspaces={workspaces} conversations={conversations} selected={selected} workspaceId={workspaceId} busy={busy} onDeleteConversation={onDeleteConversation} onSelect={(id, scope) => { onSelect(id, scope); if (window.matchMedia('(max-width: 999px)').matches) { setLeft(false); navTrigger.current?.focus(); } }} onCreate={onCreate} onOpen={() => setOpenDirectory(true)} onRecords={onRecords} onSettings={onSettings} onManual={onManual}/></aside>
             {left && <div className="workspace-file-resizer" role="separator" tabIndex={0} aria-label="拖动调整工作空间导航宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={NAVIGATION_MIN_WIDTH} aria-valuemax={NAVIGATION_MAX_WIDTH} aria-valuenow={fitted.navigationWidth} title={`拖动调整导航宽度，双击恢复 ${NAVIGATION_DEFAULT_WIDTH}px`} onPointerDown={event => beginResize(event, 'navigation')} onPointerMove={resizeNavigation} onPointerUp={event => stopResize(event, 'navigation')} onPointerCancel={event => stopResize(event, 'navigation')} onDoubleClick={() => setNavigationWidth(NAVIGATION_DEFAULT_WIDTH)} onKeyDown={resizeNavigationWithKeyboard}/>}

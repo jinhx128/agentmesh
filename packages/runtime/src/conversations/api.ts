@@ -16,6 +16,7 @@ import {handleWorkspaceFiles,validateWorkspaceReference,workspaceFileService}fro
 import {configureFileScope}from"../workspaces/file-scope.js";
 import {handleExecutionApi}from"../workspaces/execution-api.js";
 import {handleWorkspaceGit}from"../workspaces/git-api.js";
+import { purgeConversationData } from "./purge.js";
 
 function json(response: ServerResponse, status: number, value: unknown) {
   response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify(value));
@@ -108,6 +109,9 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
         value.revision++; assertBound(value, false, recoveryBytes); await store.save(value, revision);
         return result;
       });
+    },
+    purgeConversation(workspaceId: string, conversationId: string): Promise<void> {
+      return serialize(() => purgeConversationData(store, workspaceId, conversationId));
     },
     async start(context: { instanceId: string }) {
       await serialize(async () => { await initialize(); for (const value of store.list()) await recover(value, context.instanceId); });
@@ -265,7 +269,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           if (previous) { if (previous.digest !== hash) throw new ApiError(409, "REQUEST_ID_CONFLICT"); return previous.result; }
           if (envelope.expectedRevision !== undefined && value.revision !== envelope.expectedRevision) throw new ApiError(409, "REVISION_CONFLICT");
           if (!["send", "intent.submit"].includes(envelope.command.kind) && envelope.expectedRevision === undefined) throw new ApiError(400, "REVISION_REQUIRED");
-          if (value.state === "deleted" && envelope.command.kind !== "restore") throw new ApiError(409, "CONVERSATION_DELETED");
+          if (value.state === "deleted" && envelope.command.kind !== "delete") throw new ApiError(409, "CONVERSATION_DELETED");
           if(value.executionPending)throw new ApiError(409,"EXECUTION_CHANGE_PENDING");
           const revision = value.revision, command = envelope.command;
           let messageId: string | undefined;
@@ -421,10 +425,9 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             else {
               if (value.pendingControl) throw new ApiError(409, "CONTROL_PENDING");
               assertConversationQuiescent(value);
-              if (command.kind === "restore" && value.state !== "deleted") throw new ApiError(409, "NOT_DELETED");
-              value.state = command.kind === "resume" ? "active" : "paused";
-              transport.queue = { frozen: command.kind !== "resume", reason: command.kind === "resume" ? "none" : "user", ownerInstanceId: context.instanceId };
-              if (command.kind === "resume") for (const work of value.work ?? []) {
+              value.state = "active";
+              transport.queue = { frozen: false, reason: "none", ownerInstanceId: context.instanceId };
+              for (const work of value.work ?? []) {
                 if (work.goal.state !== "paused" || !work.conversationSuspendedState) continue;
                 work.goal.state = work.conversationSuspendedState; work.goal.revision++;
                 delete work.conversationSuspendedState;
@@ -440,7 +443,10 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           const receipt = { conversationId: value.id, revision: value.revision, sequence: event.sequence, ...(messageId ? { messageId } : {}), ...(controlState ? { controlState } : {}) };
           transport.receipts.push({ requestId: envelope.requestId, digest: hash, result: receipt });
           assertBound(value, command.kind !== "delete", command.kind === "delete" ? recoveryBytes : 0);
-          await store.save(value, revision); return receipt;
+          await store.save(value, revision);
+          if (command.kind === "delete" && controlState === "deleted")
+            await purgeConversationData(store, value.workspaceId, value.id);
+          return receipt;
         });
         if (!response.headersSent) json(response, 200, result);
       } catch (error) {

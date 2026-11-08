@@ -89,7 +89,7 @@ const COMMAND_USAGE_LINES = [
   "conversations invite <id> --workspace-id <id> --file <invite.json> --expected-revision <n> [--request-id <id>] [--json]",
   "conversations send <id> --workspace-id <id> --text <text> [--request-id <id>] [--json]",
   "conversations events <id> --workspace-id <id> [--after <sequence>] [--limit <n>] [--follow] [--json]",
-  ...["pause", "resume", "delete", "restore"].map(command => `conversations ${command} <id> --workspace-id <id> --expected-revision <n> [--request-id <id>] [--json]`),
+  ...["pause", "resume", "delete"].map(command => `conversations ${command} <id> --workspace-id <id> --expected-revision <n> [--request-id <id>] [--json]`),
   "workspaces add <path> [--label <label>] [--json]",
   "workspaces enable <workspace-id> [--json]",
   "workspaces disable <workspace-id> [--json]",

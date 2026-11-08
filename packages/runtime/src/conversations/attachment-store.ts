@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, constants, existsSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, unlinkSync, writeSync } from "node:fs";
 import { createReadStream } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -161,6 +161,13 @@ export class ConversationAttachmentStore {
         unlinkSync(part);
         syncRoomDirectory(dir);
     } return { id, state: "cancelled" }; }); }
+    async removeConversationArtifacts(workspaceId: string, conversationId: string): Promise<void> { await this.locked(() => {
+        let root: string;
+        try { root = this.directory(workspaceId, conversationId); }
+        catch (error) { if ((error as Error).message === "UPLOAD_NOT_FOUND") return; throw error; }
+        const stat = lstatSync(root); if (!stat.isDirectory() || stat.isSymbolicLink() || realpathSync(root) !== path.resolve(root)) throw new Error("ATTACHMENT_DIRECTORY_UNSAFE");
+        rmSync(root, { recursive: true, force: false });
+    }); }
     async read(workspaceId: string, conversationId: string, id: string): Promise<Buffer> { return this.locked(() => { const dir = this.directory(workspaceId, conversationId, id), meta = this.metadata(dir); if (meta.state !== "ready")
         throw new Error("ATTACHMENT_NOT_READY"); const blob = path.join(dir, "blob"); this.assertFile(blob); if (lstatSync(blob).size !== meta.input.size)
         throw new Error("ATTACHMENT_CONTENT_CHANGED"); const fd = openSync(blob, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); try {

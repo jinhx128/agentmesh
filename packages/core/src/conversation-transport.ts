@@ -45,7 +45,7 @@ export const ConversationCommandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("intent.submit"), text: z.string().trim().min(1).max(65536), participantIds: z.array(Id).min(1).max(32).optional(), attachmentIds: z.array(Id).max(100).optional() }),
   z.strictObject({ kind: z.literal("intent.resolve"), messageId: Id, decision: z.enum(["chat", "work.create", "retry_classification", "confirm_control"]), participantIds: z.array(Id).min(1).max(32).optional(), expectedWorkRevision: Revision.optional(), expectedAuthorityRevision: Revision.optional(), expectedResultRevision: Revision.optional() }),
   z.strictObject({ kind: z.literal("pause") }), z.strictObject({ kind: z.literal("resume") }),
-  z.strictObject({ kind: z.literal("delete") }), z.strictObject({ kind: z.literal("restore") }),
+  z.strictObject({ kind: z.literal("delete") }),
   z.strictObject({ kind: z.literal("retry"), messageId: Id }),
   z.strictObject({ kind: z.literal("invite"), participant: z.strictObject({ profileId: Id, name: z.string().trim().min(1).max(160), responsibility: z.string().trim().min(1).max(500), profile: z.object({ toolId: Id, model: z.string().min(1).max(256), reasoningEffort: z.string().min(1).max(32) }).optional() }), grant: z.strictObject({ boundarySequence: Revision, selectedMessageIds: z.array(Id).max(1000), summaryRef: Id.nullable().optional(), sourceRefs: z.array(Id).max(1000).optional() }) }),
   z.strictObject({ kind: z.literal("history.grant"), participantId: Id, expectedEpoch: z.number().int().positive(), expectedScopeRevision: Revision, grant: GrantInput }),

@@ -65,9 +65,8 @@ test("pause bypasses occupied slots and only reports paused after active process
     value = await client.show(ws.id, c); assert.equal(value.state, "active"); assert.equal(value.transport!.queue.frozen, true);
     await executor.tick(); await executor.idle(); value = await client.show(ws.id, c);
     assert.equal(value.state, "paused"); assert.equal(value.transport!.messages[0].status, "cancelled"); assert.equal(value.transport!.messages[1].status, "queued"); assert.equal(value.transport!.messages[2].status, "cancelled"); assert.equal(calls, 2);
-    await client.command(ws.id, c, { kind: "delete" }, "delete", value.revision); value = await client.show(ws.id, c);
-    await client.command(ws.id, c, { kind: "restore" }, "restore", value.revision); value = await client.show(ws.id, c);
-    assert.equal(value.state, "paused"); assert.ok(value.transport!.messages.every(message => message.status === "cancelled"));
+    await client.command(ws.id, c, { kind: "delete" }, "delete", value.revision);
+    await assert.rejects(client.show(ws.id, c), /NOT_FOUND/);
     await executor.tick(); assert.equal(calls, 2);
   } finally { await executor.stop(); await service.close(); rmSync(root, { recursive: true, force: true }); }
 });

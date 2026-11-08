@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync, chmodSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, unlinkSync, writeFileSync, chmodSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { gitCommand, parseGitStatus, WorkspaceGitService } from './git.js';
@@ -242,6 +242,32 @@ export class GitWorktreeService {
             if (!existsSync(file)) writeRoomFile(file, JSON.stringify(value));
             return value;
         });
+    }
+    async removeConversation(workspaceId: string, conversationId: string): Promise<void> {
+        const directory = path.join(this.authorityRoot, 'activity', 'git-execution-roots');
+        if (!existsSync(directory)) return;
+        const records = readdirSync(directory).flatMap(name => {
+            if (!/^wt-[a-f0-9]{40}\.json$/.test(name)) return [];
+            try { const record = RecordSchema.parse(JSON.parse(readFileSync(path.join(directory, name), 'utf8'))); return record.workspaceId === workspaceId && record.conversationId === conversationId ? [record] : []; }
+            catch { return []; }
+        });
+        for (const record of records) {
+            const executionRoot = path.join(path.dirname(this.authorityRoot), 'execution-v1', workspaceId);
+            const relative = path.relative(executionRoot, record.path);
+            if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw Error('GIT_ROOT_RECORD_INVALID');
+            if (existsSync(record.path)) {
+                await this.withPermit([record.path, record.repositoryRoot], async mutate => {
+                    await mutate(record.repositoryRoot, ['worktree', 'remove', '--force', record.path]);
+                });
+            }
+            for (const name of readdirSync(directory)) {
+                const file = path.join(directory, name);
+                if (name === `${record.id}.json` || name === `${record.id}-intent.json`) { if (existsSync(file)) unlinkSync(file); continue; }
+                if (!/\.(?:json|intent)$/.test(name)) continue;
+                try { const value = JSON.parse(readFileSync(file, 'utf8')); if (value?.rootId === record.id) unlinkSync(file); }
+                catch { /* Unrelated malformed evidence is retained. */ }
+            }
+        }
     }
     async apply(record: GitWorktree, token: string, requestId: string) {
         Id.parse(requestId);

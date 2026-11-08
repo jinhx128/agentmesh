@@ -92,7 +92,7 @@ flowchart LR
 
 新建：打开/选择工作空间 → 单人或团队 → 选择成员及主Agent → 开始聊天。单人自动主；团队预选第一位且允许修改。无须先建团队再建会话。缺provider显示可操作配置入口及能力限制。
 
-中间始终统一时间流，显示发送者、接收对象、时间与实际状态，不默认拆成多列私聊。成员条有“主”标记和“设为主Agent”菜单；输入框提示默认接收者。会话支持重命名、可恢复删除和恢复；运行记录为二级入口，能链接到相关会话。
+中间始终统一时间流，显示发送者、接收对象、时间与实际状态，不默认拆成多列私聊。成员条有“主”标记和“设为主Agent”菜单；输入框提示默认接收者。会话支持重命名和永久删除；删除在活动/未知执行停止并核对后清理会话及相关运行数据，用户项目源文件不删除。运行记录为二级入口，能链接到相关会话。
 
 工作空间只登记/浏览，不自动执行项目脚本、初始化Git、导入所有文件或授权写入。现有明确授权可沿用，超出范围再请求；文件权限与历史共享权限分别表达。
 
@@ -165,14 +165,14 @@ flowchart LR
 
 ### 3.4 恢复与删除
 
-会话稳定状态`active/paused/deleted`；控制中`pausing/deleting/waiting_reconcile`不是完成终态。原生绑定保留new/ready/pending/blocked，不静默fresh。
+会话稳定状态为`active/paused`；删除经由`deleting/waiting_reconcile`完成，成功后会话记录不再存在，不提供恢复入口。原生绑定保留new/ready/pending/blocked，不静默fresh。
 
 | 操作/故障 | 行为 |
 | --- | --- |
 | 关GUI窗口 | 断开视图，service在预算内继续；重开连接同一owner |
 | 暂停 | 冻结队列；等本轮完成或有界停止；确认无活动写者后paused，unknown先核对 |
-| 删除会话 | 取消排队并留证据；停止/核对活动工作后deleted；不删业务输出 |
-| 恢复删除会话 | 恢复为paused，已取消工作不自动重跑；用户明确继续或新交办 |
+| 永久删除会话 | 取消排队、停止/核对活动工作后，原子清理会话元数据、消息、附件副本、Call/Run证据、native绑定、会话调用证据和会话worktree；不删用户项目源文件 |
+| 删除清理失败 | 保留可核对错误与未清理证据；用户核对后重试永久删除，不提供恢复为会话的入口 |
 | 显式退出/停止服务 | 显示受影响工作，后台继续或安全停止；不能承诺任意CLI挂起 |
 | 服务崩溃/系统重启 | 队列持久保留但冻结，需用户明确继续；CLI新请求不能顺带解冻 |
 | 确认未spawn | 可按原幂等身份重试，保留预算和尝试记录 |
@@ -226,7 +226,7 @@ paused/waiting_user/ready_for_user仍占唯一liveGoal槽，不释放给后续�
 
 拟API使用`/api/v1/workspaces`、`/api/v1/conversations`、`/api/v1/calls`、`/api/v1/runs`；不保留旧rooms兼容路由。CommandEnvelope含schemaVersion/clientId/requestId/workspaceId/conversationId/expectedRevision或epoch/command，权限与入口来源取认证连接，不取模型正文。
 
-拟CLI：`service status/start/stop`、`workspaces open`、`conversations create/list/show/send/events/invite/remove-member/set-primary/delete/restore`；控制和交接通过相同command合同。新版`call/flow`保持独立调用能力，可显式关联conversationId/workItemId；不猜宿主最近会话。成员token绑定conversation/participant/attempt，不能伪装用户。事件游标支持断线补齐、持久回执保证重复请求不重复执行。
+拟CLI：`service status/start/stop`、`workspaces open`、`conversations create/list/show/send/events/invite/remove-member/set-primary/delete`；控制和交接通过相同command合同。新版`call/flow`保持独立调用能力，可显式关联conversationId/workItemId；不猜宿主最近会话。成员token绑定conversation/participant/attempt，不能伪装用户。事件游标支持断线补齐、持久回执保证重复请求不重复执行。
 
 外部客户端支持指调用AgentMesh CLI/SDK/连接器，不接管其他客户端私有会话/权限框/账号。先用已验证Claude完成持续会话门禁，其他provider按resume/工具/结构化/停止等能力逐项开放；保留可验证的独立调用能力，不谎称等价支持。
 
@@ -394,7 +394,7 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - [x] ~~P2.3 新版API/SDK/CLI能力。~~
   - 进度记录（2026-11-06）：实现与自审完成。新版认证Conversation API/持久回执/SSE游标、重启冻结/显式恢复、CLI启动不解冻、独立Call/Run请求日志与外置packet、current/artifact读取、rooms退出2、真实404和结构化取消回执已落地。公共SDK单独JS/类型构建及干净tarball安装/HTTP/SSE通过，未发布。完整1494通过/1平台跳过；自审参数/凭据修正后151/151组合、前端/边界/diff通过。[日志](docs/reviews/workspace-client/P2.3.md)。按用户要求阶段外审集中P2.Z，本点随中文commit保存；唯一下一步P2.Z，P2门禁未关闭。有效WorkItem关联随P4对象建立接入，当前不存在的工作项拒绝关联；真实成员投递/绑定续聊仍在P3/P4验证。
   - 依赖：P2.2；文件：SDK conversations、CLI conversations/call/flow、认证HTTP；测试`conversation-client.test.ts`。
-  - 动作/产出：create/send/status/events/delete/restore标准命令、独立Call/Run与显式关联、第5.1节命令族清单和外置packet；第5.2节独立SDK公共入口/JS与类型构建、私有依赖封装、协议版本声明；invite随P3.2授权完成再开放。
+  - 动作/产出：create/send/status/events/delete标准命令、独立Call/Run与显式关联、第5.1节命令族清单和外置packet；第5.2节独立SDK公共入口/JS与类型构建、私有依赖封装、协议版本声明；invite随P3.2授权完成再开放。
   - 验证：GUI/CLI同request只执行1次、断流补齐、跨会话token拒绝、不猜最近会话、GUI未开可调用、记录查询不修改历史；保留命令族及current prompt/attach实际可用，rooms退出2/REMOVED_COMMAND、旧格式拒读，业务根无新packet正文。D；提交：`功能(client)：统一会话与独立调用协议`。
   - P2.2接续项：接入新会话持久请求/队列时落实服务重启冻结、显式恢复与CLI启动不解冻，成员实际投递/同binding续聊在P3.2联合验证；移除代理对所有404的过渡503改写；校准安全停止时CLI的结构化取消回执。P2.Z前必须给出对应证据。
 - [x] ~~P2.Z 服务与入口收尾。~~
@@ -418,18 +418,18 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
   - 依赖：P3.1；文件：runtime context/grants/participants、邀请UI/API/SDK/CLI；测试`participant-history-grant.test.ts`。
   - 动作/产出：预览原文/摘要/省略、scopeRevision、join/left边界、只扩展授权、新成员独立绑定；附件元数据、会话/成员文件权限revision与认证接口、来源可见范围传递，邀请不隐式授予旧附件。
   - 验证：1→多人→1原A不换binding，未授权正文/任务/材料/派生摘要不间接泄露；真实provider专属cwd/epoch关闭自动记忆探针（无工具也要测）；@公开可见与退出重入规则。D；提交：`功能(conversation)：邀请成员并授予会话历史`。
-- [x] ~~P3.3 主Agent切换、移除与删除恢复。~~
-  - 进度记录（2026-11-07，安全边界补齐）：新增冻结turn配置快照、待生效配置及显式替代epoch、固定工具、unknown/活动调用保护、待处理消息显式改投/取消（保留原寻址）、主成员接替选择、canonical Goal上的工作权责原子交接与迟到协调权拒绝；SDK/CLI command及GUI管理/删除恢复接入。定向7/7、前端构建、边界检查通过，未跑全量。当前完成安全原语，真实provider续聊/隔离及P3.Z仍未完成；不将fixture视为真实native证据。详见[P3.3记录](docs/reviews/workspace-client/P3.3.md)。先修复P3.2被提前勾选的缺口，再完成本slice联合验收。
-  - 进度记录（2026-11-07，进行中）：已实现 primary.set、member.remove、member.config 的 CAS/启用成员校验与旧消息寻址保留；最后成员拒绝移除，移除主自动接任。定向1/1、构建/边界通过；删除恢复已由P2基础命令覆盖，工作责任交接和真实Provider配置下一安全回合仍待本slice补齐。
+- [x] ~~P3.3 主Agent切换、移除与删除。~~
+  - 进度记录（2026-11-07，安全边界补齐）：新增冻结turn配置快照、待生效配置及显式替代epoch、固定工具、unknown/活动调用保护、待处理消息显式改投/取消（保留原寻址）、主成员接替选择、canonical Goal上的工作权责原子交接与迟到协调权拒绝；SDK/CLI command及GUI管理接入；删除行为后续在P6收紧为永久删除。定向7/7、前端构建、边界检查通过，未跑全量。当前完成安全原语，真实provider续聊/隔离及P3.Z仍未完成；不将fixture视为真实native证据。此条历史中的恢复交互已由2026-11-08用户决策取代为永久删除。详见[P3.3记录](docs/reviews/workspace-client/P3.3.md)。先修复P3.2被提前勾选的缺口，再完成本slice联合验收。
+  - 进度记录（2026-11-07，进行中）：已实现 primary.set、member.remove、member.config 的 CAS/启用成员校验与旧消息寻址保留；最后成员拒绝移除，移除主自动接任。定向1/1、构建/边界通过；删除基础命令已由P2覆盖，后续在P6按用户决策收紧为永久删除；工作责任交接和真实Provider配置下一安全回合仍待本slice补齐。
   - 补齐记录（2026-11-07）：`ConversationExecutor`、独立native runner、活动控制pendingControl、队列冻结/公平轮转、活动回合取消后暂停/删除、unknown核对、配置冻结与工作authority fencing已实现；真实Sonnet5 A→B→A续聊证据见P3.2。P3.3相关10/10定向测试、TypeScript、前端构建、边界/diff通过，未跑全量。下一步先做P3.Z真实UI/组合验收与集中Opus5 review，不把本记录直接标为阶段完成。
   - 补齐完成（2026-11-07）：真实Sonnet5四调用完成拒绝未授权读取、修改、新建和两次检查，Goal完成，cwd固定实际根。受控文件动作、正文材料、上传派生成果、来源权限继承和检查hash完成门禁已接通；绑定/文件直接关联31项、前端/TypeScript/边界通过。日志P5.1追加真实证据，提交后唯一下一步P5.2，阶段集中外审仍P5.Z。
-  - 状态校准（2026-11-07，历史）：P3.Z已完成真实原生创建/邀请/切主/移除/暂停/删除恢复交互，补齐本项最终勾选；行为证据与剩余产品限制见P3.Z记录。
+  - 状态校准（2026-11-07，历史）：P3.Z当时已完成真实原生创建/邀请/切主/移除/暂停与删除交互，补齐本项最终勾选；后续已由2026-11-08用户决策收紧为永久删除；行为证据与剩余产品限制见P3.Z记录。
   - 依赖：P3.2；文件：runtime conversations/primary/participants/controls、GUI成员条、SDK/CLI；测试`conversation-primary.test.ts`、`conversation-member-lifecycle.test.ts`。
-  - 动作/产出：primary.set、接收者冻结、切主公开事件、成员model/reasoning配置revision与下个安全回合生效（工具固定；验证过的原生切换或明确新epoch续接）、工作责任交接原语（原子owner/coordinator/authorityRevision变更与安全边界校验）、待处理消息改投/取消、删除恢复。本阶段通过runtime结构化测试入口/fixture建立WorkItem与活动turn测试，尚不交付自然语言建工作；自然语言在P4接同合同。工作责任迁移只在此实现一次，P4复用。
+  - 动作/产出：primary.set、接收者冻结、切主公开事件、成员model/reasoning配置revision与下个安全回合生效（工具固定；验证过的原生切换或明确新epoch续接）、工作责任交接原语（原子owner/coordinator/authorityRevision变更与安全边界校验）、待处理消息改投/取消、永久删除。本阶段通过runtime结构化测试入口/fixture建立WorkItem与活动turn测试，尚不交付自然语言建工作；自然语言在P4接同合同。工作责任迁移只在此实现一次，P4复用。
   - 验证：A执行时切B不打断A，旧消息仍A、新消息B，@C不改主；并发切主/发送/修订冲突；改成员模型/强度时当前turn配置不变、下一turn取新revision、不支持选项/工具变更拒绝、原生切换能力未验证不得假resume；新主不继承隐藏历史；移除主同步接替/最后成员拒移除、unknown不伪删、恢复不重放。D；提交：`功能(conversation)：切换主Agent并管理成员生命周期`。
 - [x] ~~P3.Z 会话体验收尾。~~
   - 依赖：P3.1–P3.3；产出：真实UI创建/切主/邀请/删除录像和同profile双会话隔离证据；组合P3测试。D；提交：`文档：校准统一会话与主Agent体验`。
-  - 完成记录（2026-11-07）：隔离 `AgentMesh P3Z Test.app` 实际完成创建单人会话、零历史邀请B、切主、移除A、暂停、应用内删除确认、删除恢复为暂停；持久事件序列和最终状态已保存，证据见[P3.Z.md](docs/reviews/workspace-client/P3.Z.md)及临时captures。修复邀请零历史按钮依赖page的缺陷，新增定向测试并通过；P3组合32/32、前端、边界/diff通过；Opus5集中审查Must/Should全闭合。provider首回复仍受隔离探针门禁保护，采用P3.2真实Sonnet5证据，不伪造UI provider通过。P3阶段门禁关闭，下一步P4.1。
+  - 完成记录（2026-11-07）：隔离 `AgentMesh P3Z Test.app` 实际完成创建单人会话、零历史邀请B、切主、移除A、暂停和应用内删除确认；该历史恢复交互已由2026-11-08用户决策取代为永久删除；持久事件序列和最终状态已保存，证据见[P3.Z.md](docs/reviews/workspace-client/P3.Z.md)及临时captures。修复邀请零历史按钮依赖page的缺陷，新增定向测试并通过；P3组合32/32、前端、边界/diff通过；Opus5集中审查Must/Should全闭合。provider首回复仍受隔离探针门禁保护，采用P3.2真实Sonnet5证据，不伪造UI provider通过。P3阶段门禁关闭，下一步P4.1。
 
 ### P4 自然语言与有界协作
 
@@ -525,7 +525,7 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 | A10 | provider/service/GUI分别崩溃，未知不重放，恢复有证据 | P0/P2 |
 | A11 | 非Git执行→检查→结果，Git执行→检查→diff→显式合入 | P5 |
 | A12 | 新格式初始化/恢复，不读旧数据、不改登录/业务文件；版本偏斜和旧writer冲突阻断 | P1/P2/P6 |
-| A13 | 移除主同步接任、最后成员拒移除；删除不删成果、恢复不重跑取消工作 | P3 |
+| A13 | 移除主同步接任、最后成员拒移除；删除活动/未知先核对，成功后清理会话相关运行数据且不删用户源文件 | P3/P6 |
 | A14 | 1..32成员、20个有队列会话、2工作槽+1分类槽、10000事件；测公平性/20秒超限率/分页内存 | P6 |
 | A15 | 不支持resume/工具/边界的provider禁对应操作，不伪造能力 | P3/P5 |
 | A16 | A执行中切B：旧工作/寻址记录不变，新交办给B但槽被A占用时排队显示等待A；补充旧工作只唤醒其协调者A，卡片注明实际投递，暂停走runtime且均不唤醒B；@C不改主；显式交接后旧协调权失效 | P1/P3/P4 |
@@ -555,5 +555,7 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - 进度记录（2026-11-08，新会话输入布局与成员浮层）：新会话输入卡固定在与普通会话一致的底部位置，默认两行并随内容增长；成员与模型配置不再向下撑高页面，改为从输入区上方浮出的可滚动画板，点击成员标签即可打开。定向工作空间 UI 回归 **12/12**、Node/前端构建和 App 签名通过；原生窗口验证输入位置、成员浮层和配置滚动。
 - 进度记录（2026-11-08，新会话切换与成员选择样式）：移除新会话页“返回”按钮；从草稿页点击左侧任一已有会话会直接取消草稿态并切换会话。成员与模型浮层重新排版为固定头部、独立滚动内容、两列基础信息和统一尺寸控件，避免大块松散边框与页面级滚动。定向 UI 回归 **12/12**、Node/前端构建和 App 签名通过；原生窗口验证无返回按钮、草稿到会话直接切换以及成员浮层布局。
 - 进度记录（2026-11-08，本地连接错误提示）：将前端无法访问本地代理时的 `Network request failed` 改为可操作的中文说明；新会话页不再把父级网络错误误标为“缺少成员”并重复显示。实际复现时确认 WebView 尚在但 API sidecar 已退出、runtime 仍存活，重启隔离 App 后连接恢复。相关 UI/API 回归 **43/43**、Node/前端构建和 App 签名通过。
+- 进度记录（2026-11-08，会话永久删除）：删除不再软删除或恢复。无活动/未知执行时同步清理会话JSON与Call/Run索引、附件副本、native绑定、invocation证据、关联activity journal、Call/Run产物及会话专用Git worktree；活动回合settle后执行同一清理，unknown先阻断并保留证据。公开UI/CLI/SDK移除`restore`入口，确认弹窗改为“永久删除”，用户项目源文件不删除。会话/派发/成员生命周期与工作空间UI定向回归 **59/59**，Node、前端构建、隔离App ad-hoc签名和重启通过。
+- 进度记录（2026-11-08，导航与文件树视觉复核）：工作空间分组字样比会话高一级；分组与文件树箭头改为更大的SVG chevron，文件夹和文件使用独立SVG图标；右上角“文件面板”文案改为图标按钮。加深导航、辅助文字、边框、文件树、消息与输入区的灰阶对比，保留原AgentMesh logo。隔离App原生窗口确认分组、会话、文件树展开、右上图标和永久删除弹窗均正确显示。
 - **当前无内部门禁下一步。**P0–P6全部完成，源码决策为`ready`；本轮安装后发现的问题已按定向复验闭合，唯一后续动作是用户继续试用本地隔离 App 并反馈。公共SDK仍未发布，正式签名/公证/发布/推送、`/Applications/AgentMesh.app`和全局CLI替换均等待用户另行授权。
 - 设计阶段未改业务代码/用户数据。实施自2026-11-06开始，各slice收尾记录真实验证和提交；不自动删除用户旧数据。

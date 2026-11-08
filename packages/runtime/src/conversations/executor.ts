@@ -131,7 +131,7 @@ export class ConversationExecutor {
     }
   }
   private async finish(workspaceId: string, conversationId: string, turnId: string, result: ConversationTurnResult): Promise<void> {
-    await this.api.update(workspaceId, conversationId, value => {
+    const deletedAfterSettlement = await this.api.update(workspaceId, conversationId, value => {
       const turn = value.turns?.find(turn => turn.id === turnId);
       if (!turn || !["starting", "running"].includes(turn.state)) throw new Error("TURN_OWNERSHIP_CONFLICT");
       const message = value.transport!.messages.find(message => message.id === turn.messageId)!, delivery = message.deliveries!.find(delivery => delivery.turnId === turnId)!, attempt = message.attempts!.find(attempt => attempt.id === turnId)!;
@@ -182,8 +182,12 @@ export class ConversationExecutor {
           if (turn.taskId && work.taskInputs?.[turn.taskId]) work.taskInputs[turn.taskId].dispatchMessageId = id;
         }
       }
+      const deleting = value.pendingControl?.kind === "delete";
       settleConversationControl(value);
+      return deleting && value.state === "deleted";
     }, "turn.settled", { turnId, state: result.state });
+    if (deletedAfterSettlement)
+      await this.api.purgeConversation(workspaceId, conversationId);
     if (result.state === "unknown") this.unresolved.add(`${workspaceId}:${conversationId}`);
   }
   activeCount() { return this.active.size + this.unresolved.size + (this.starting ? 1 : 0) + (this.intents?.activeCount() ?? 0); }

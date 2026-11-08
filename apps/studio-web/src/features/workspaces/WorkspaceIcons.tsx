@@ -1,0 +1,29 @@
+type IconProps = { size?: number; className?: string };
+
+export function ChevronIcon({ size = 16, className, open = false }: IconProps & { open?: boolean }) {
+  return <svg className={className} width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true" style={{ transform: open ? "rotate(90deg)" : undefined, transition: "transform 120ms ease" }}>
+    <path d="m7.5 4.5 5 5.5-5 5.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
+  </svg>;
+}
+
+export function FolderIcon({ size = 17, className, open = false }: IconProps & { open?: boolean }) {
+  return <svg className={className} width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+    <path d={open ? "M2.5 6.25h5l1.4 1.5h8.6l-1.7 7.5H4.2L2.5 6.25Z" : "M2.5 5.7c0-.7.55-1.2 1.2-1.2h3.1l1.55 1.65h6.45c.67 0 1.2.53 1.2 1.2v6.45c0 .66-.53 1.2-1.2 1.2H3.7c-.65 0-1.2-.54-1.2-1.2V5.7Z"} fill="currentColor" opacity=".16"/>
+    <path d={open ? "M2.5 6.25h5l1.4 1.5h8.6l-1.7 7.5H4.2L2.5 6.25Z" : "M2.5 5.7c0-.7.55-1.2 1.2-1.2h3.1l1.55 1.65h6.45c.67 0 1.2.53 1.2 1.2v6.45c0 .66-.53 1.2-1.2 1.2H3.7c-.65 0-1.2-.54-1.2-1.2V5.7Z"} stroke="currentColor" strokeWidth="1.45" strokeLinejoin="round"/>
+  </svg>;
+}
+
+export function FileIcon({ size = 17, className }: IconProps) {
+  return <svg className={className} width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+    <path d="M5.1 2.6h6.15l3.65 3.7v10.05c0 .58-.47 1.05-1.05 1.05H5.1c-.58 0-1.05-.47-1.05-1.05V3.65c0-.58.47-1.05 1.05-1.05Z" fill="currentColor" opacity=".12"/>
+    <path d="M5.1 2.6h6.15l3.65 3.7v10.05c0 .58-.47 1.05-1.05 1.05H5.1c-.58 0-1.05-.47-1.05-1.05V3.65c0-.58.47-1.05 1.05-1.05Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round"/>
+    <path d="M11.1 2.75V6.4h3.55M6.6 9.15h5.8M6.6 12h4.55" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round"/>
+  </svg>;
+}
+
+export function FilesPanelIcon({ size = 18, className }: IconProps) {
+  return <svg className={className} width={size} height={size} viewBox="0 0 22 22" fill="none" aria-hidden="true">
+    <rect x="2.5" y="3.5" width="17" height="15" rx="2.6" stroke="currentColor" strokeWidth="1.55"/>
+    <path d="M7.2 3.8v14.4M10 7h6.2M10 10.2h6.2M10 13.4h4.1" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round"/>
+  </svg>;
+}

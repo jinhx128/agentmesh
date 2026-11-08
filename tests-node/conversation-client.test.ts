@@ -1,17 +1,19 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
+import { ConversationStorage } from "../packages/runtime/src/conversations/storage.js";
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { AgentMeshClientError, ConversationClient } from "../packages/sdk/src/client.js";
 import { startDesktopRuntimeProxy } from "../packages/app-server/src/desktop-runtime.js";
 
-test("client persists one receipt across clients, replays events, freezes restart queues and restores deleted as paused", async () => {
+test("client persists receipts, replays events, freezes restart queues and hard deletes conversation-owned data", async () => {
   const temp = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-client-")));
   const workspacePath = path.join(temp, "业务"); mkdirSync(workspacePath);
   const root = path.join(temp, "client-v1");
+  const initial = { store: new ConversationStorage({ root }) };
   const start = async () => {
     const api = createConversationApi({ root });
     return runRuntimeService({ directory: path.join(temp, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
@@ -52,16 +54,24 @@ test("client persists one receipt across clients, replays events, freezes restar
     assert.equal((await client.show(workspace.id, created.conversationId)).transport?.queue.frozen, true);
     const resume = await client.command(workspace.id, created.conversationId, { kind: "resume" }, "resume-1", frozen.revision + 1);
     assert.equal((await client.show(workspace.id, created.conversationId)).transport?.queue.frozen, false);
+    const activity = path.join(root, "activity", workspace.id), sessionDir = path.join(activity, "conversation-sessions", "session-test"), invocationDir = path.join(activity, "conversation-invocations"), attachmentDir = path.join(root, "activity", "attachments", workspace.id, created.conversationId), requestDir = path.join(activity, "requests");
+    mkdirSync(sessionDir, { recursive: true, mode: 0o700 }); mkdirSync(invocationDir, { recursive: true, mode: 0o700 }); mkdirSync(attachmentDir, { recursive: true, mode: 0o700 }); mkdirSync(requestDir, { recursive: true, mode: 0o700 });
+    writeFileSync(path.join(sessionDir, "binding.json"), JSON.stringify({ roomId: created.conversationId, workspace: workspacePath }), { mode: 0o600 });
+    writeFileSync(path.join(attachmentDir, "blob"), "attachment copy", { mode: 0o600 });
+    writeFileSync(path.join(invocationDir, "turn-test.json"), JSON.stringify({ conversationId: created.conversationId }), { mode: 0o600 });
+    writeFileSync(path.join(requestDir, "a".repeat(64) + ".json"), JSON.stringify({ schemaVersion: 1, requestId: "linked-call", digest: "0".repeat(64), state: "completed", result: { stdout: "", stderr: "", exitCode: 0, truncated: false, status: "completed" }, record: { id: "call-linked", kind: "call", workspaceId: workspace.id, conversationId: created.conversationId, workItemId: null, status: "completed", artifactRef: `agentmesh-artifact:${workspace.id}/calls/call-linked` } }), { mode: 0o600 });
+    await initial.store.linkActivity({ kind: "call", id: "call-linked", workspaceId: workspace.id, conversationId: created.conversationId, workItemId: null });
+    const orphanRunDir = path.join(activity, "runs", "run-index-only"); mkdirSync(orphanRunDir, { recursive: true, mode: 0o700 }); writeFileSync(path.join(orphanRunDir, "record.json"), "linked without journal", { mode: 0o600 });
+    await initial.store.linkActivity({ kind: "run", id: "run-index-only", workspaceId: workspace.id, conversationId: created.conversationId, workItemId: null });
+    const sourceFile = path.join(workspacePath, "keep.txt"); writeFileSync(sourceFile, "user source", { mode: 0o600 });
     await client.command(workspace.id, created.conversationId, { kind: "delete" }, "delete-1", resume.revision);
-    const deleted = await client.show(workspace.id, created.conversationId);
-    assert.equal(deleted.state, "deleted");
-    assert.ok(deleted.transport?.messages.every(m => m.status === "cancelled"));
-    await client.command(workspace.id, created.conversationId, { kind: "restore" }, "restore-1", deleted.revision);
-    const restored = await client.show(workspace.id, created.conversationId);
-    assert.equal(restored.state, "paused"); assert.equal(restored.transport?.queue.frozen, true);
+    await assert.rejects(client.show(workspace.id, created.conversationId), /NOT_FOUND/);
+    assert.equal(existsSync(path.join(root, "workspaces", workspace.id, "conversations", `${created.conversationId}.json`)), false);
+    assert.equal(existsSync(sessionDir), false); assert.equal(existsSync(attachmentDir), false); assert.equal(existsSync(path.join(invocationDir, "turn-test.json")), false);
+    assert.equal(existsSync(path.join(requestDir, "a".repeat(64) + ".json")), false); assert.equal(existsSync(orphanRunDir), false); assert.deepEqual(initial.store.listActivity(), []);
+    assert.equal(readFileSync(sourceFile, "utf8"), "user source");
     await assert.rejects(client.show("another-workspace", created.conversationId), /NOT_FOUND/);
     await assert.rejects(new ConversationClient({ ...service.endpoint, token: "member-of-another-conversation" }).show(workspace.id, created.conversationId), /401/);
-    assert.equal((await client.events(workspace.id, created.conversationId, page.nextCursor)).events[0].kind, "queue.frozen");
   } finally { await proxy?.close(); await service.close(); rmSync(temp, { recursive: true, force: true }); }
 });
 
@@ -114,6 +124,6 @@ test("restart freezes a full conversation without blocking runtime startup or gr
     assert.equal((await new ConversationClient(service.endpoint).events(ws.id, c.conversationId)).events.length, events.events.length);
     const finalClient = new ConversationClient(service.endpoint), finalState = await finalClient.show(ws.id, c.conversationId);
     await finalClient.command(ws.id, c.conversationId, { kind: "delete" }, "delete-full", finalState.revision);
-    assert.equal((await finalClient.show(ws.id, c.conversationId)).state, "deleted");
+    await assert.rejects(finalClient.show(ws.id, c.conversationId), /NOT_FOUND/);
   } finally { await service.close().catch(() => {}); rmSync(root, { recursive: true, force: true }); }
 });

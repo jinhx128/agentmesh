@@ -54,8 +54,7 @@ test("redirect preserves original recipients and removing a primary requires a r
   const after = await client.show(w, c), message = after.transport!.messages[0];
   assert.deepEqual(message.addressedParticipantIds, [a.id]); assert.deepEqual(message.effectiveParticipantIds, [b.id]); assert.equal(message.status, "queued");
   await client.command(w, c, { kind: "delete" }, "delete", after.revision);
-  const deleted = await client.show(w, c); await client.command(w, c, { kind: "restore" }, "restore", deleted.revision);
-  const restored = await client.show(w, c); assert.equal(restored.state, "paused"); assert.equal(restored.transport!.messages[0].status, "cancelled"); assert.equal(restored.transport!.queue.frozen, true);
+  await assert.rejects(client.show(w, c), /NOT_FOUND/);
 }));
 
 test("cancelling one recipient of a multi-recipient message preserves the other recipient", () => fixture(async ({ api, client, workspaceId: w, conversationId: c }) => {

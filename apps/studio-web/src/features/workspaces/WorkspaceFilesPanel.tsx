@@ -4,6 +4,7 @@ import type { ConversationView, ConversationCommand } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
 import { clearWorkspaceFilePath, readWorkspaceFilePath, writeWorkspaceFilePath } from "./storage.js";
 import type { WorkspaceFilePreviewData, WorkspaceFilePreviewTab } from "./WorkspaceFilePreview.js";
+import { ChevronIcon, FileIcon, FolderIcon } from "./WorkspaceIcons.js";
 
 type Entry = { path: string; name: string; kind: "file" | "directory"; size: number };
 type Root = { rootId: string; path: string; kind: string; scopeRevision: number };
@@ -140,14 +141,13 @@ export function WorkspaceFilesPanel({ client, conversation, onOpenFile, onRefere
   };
   const renderEntry = (entry: Entry, depth: number) => {
     const directory = entry.kind === "directory", open = expanded.has(entry.path), children = tree[entry.path], busy = loading.has(entry.path);
-    const extension = entry.name.includes(".") ? entry.name.split(".").pop()!.slice(0, 3).toUpperCase() : "·";
     return <div key={entry.path} className="workspace-file-tree-node">
       <button className={`workspace-file-tree-row ${directory ? "is-directory" : "is-file"}`} style={{ paddingLeft: 8 + depth * 15 }} aria-expanded={directory ? open : undefined} title={entry.path} onClick={() => directory ? toggleDirectory(entry) : void openFile(entry)}>
-        {directory ? <><span className="workspace-file-tree-caret">{open ? "▾" : "▸"}</span><span className="workspace-file-tree-folder" aria-hidden="true">▱</span></> : <><span className="workspace-file-tree-caret"/><span className="workspace-file-tree-type" aria-hidden="true">{extension}</span></>}<span>{entry.name}</span>
+        {directory ? <><span className="workspace-file-tree-caret"><ChevronIcon size={16} open={open}/></span><span className="workspace-file-tree-folder"><FolderIcon size={18} open={open}/></span></> : <><span className="workspace-file-tree-caret is-placeholder"/><span className="workspace-file-tree-file"><FileIcon size={17}/></span></>}<span>{entry.name}</span>
       </button>
       {directory && open && <div>{busy ? <div className="workspace-file-tree-loading"><Loader size={11}/>读取中</div> : children?.length ? children.map(child => renderEntry(child, depth + 1)) : <div className="workspace-file-tree-empty">空目录</div>}</div>}
     </div>;
   };
   const visible = searchResults ?? tree[""] ?? [];
-  return <Stack gap="xs" className="workspace-file-tree"><TextInput className="workspace-file-search" aria-label="搜索文件名" placeholder="搜索文件名" leftSection="⌕" value={query} onChange={event => { setError(undefined); setQuery(event.currentTarget.value); }}/>{error && <Alert color="red">{error}</Alert>}<div className="workspace-file-tree-list" aria-label="工作空间文件树">{visible.map(entry => searchResults ? <div key={entry.path} className="workspace-file-search-result"><button className="workspace-file-tree-row is-file" title={entry.path} onClick={() => entry.kind === "directory" ? void revealDirectory(entry) : void openFile(entry)}><span className="workspace-file-tree-folder" aria-hidden="true">{entry.kind === "directory" ? "▱" : "·"}</span><span>{entry.path}</span></button></div> : renderEntry(entry, 0))}{!visible.length && !loading.size && <Text size="xs" c="dimmed" className="workspace-file-tree-empty">{query ? "没有匹配文件" : "目录为空"}</Text>}</div></Stack>;
+  return <Stack gap="xs" className="workspace-file-tree"><TextInput className="workspace-file-search" aria-label="搜索文件名" placeholder="搜索文件名" leftSection="⌕" value={query} onChange={event => { setError(undefined); setQuery(event.currentTarget.value); }}/>{error && <Alert color="red">{error}</Alert>}<div className="workspace-file-tree-list" aria-label="工作空间文件树">{visible.map(entry => searchResults ? <div key={entry.path} className="workspace-file-search-result"><button className="workspace-file-tree-row is-file" title={entry.path} onClick={() => entry.kind === "directory" ? void revealDirectory(entry) : void openFile(entry)}>{entry.kind === "directory" ? <span className="workspace-file-tree-folder"><FolderIcon size={18}/></span> : <span className="workspace-file-tree-file"><FileIcon size={17}/></span>}<span>{entry.path}</span></button></div> : renderEntry(entry, 0))}{!visible.length && !loading.size && <Text size="xs" c="dimmed" className="workspace-file-tree-empty">{query ? "没有匹配文件" : "目录为空"}</Text>}</div></Stack>;
 }
