@@ -11,10 +11,10 @@
       {
         "label": "main",
         "title": "AgentMesh",
-        "width": 1024,
-        "height": 700,
-        "minWidth": 1024,
-        "minHeight": 700,
+        "width": 1600,
+        "height": 1000,
+        "minWidth": 1100,
+        "minHeight": 720,
         "url": "index.html"
       }
     ],

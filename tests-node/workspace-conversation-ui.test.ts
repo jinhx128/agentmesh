@@ -96,10 +96,10 @@ test("member default name follows the original agent label with reasoning effort
  assert.equal(defaultMemberName('Codex CLI','gpt-5.5','none'),'Codex CLI (gpt-5.5) · 默认');
 });
 
-test("file panel uses a bounded draggable divider instead of a width slider",()=>{
+test("workspace uses bounded draggable dividers instead of width sliders",()=>{
  const props:any={workspaces:[{id:'w',path:'/projects/alpha',label:'alpha'}],workspaceId:'w',selected:'c',conversations:[{id:'c',workspaceId:'w',title:'Conversation',state:'active',participants:[]}],tools:[],onOpen:()=>{},onSelect:()=>{},onCreate:()=>{},panel:React.createElement('div',{},'panel content')};
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceView,props)));
- assert.match(html,/role="separator"/);assert.match(html,/aria-valuemin="280"/);assert.match(html,/aria-valuemax="600"/);assert.match(html,/aria-valuenow="330"/);assert.match(html,/拖动调整文件面板宽度/);assert.doesNotMatch(html,/aria-label="文件面板宽度"/);
+ assert.match(html,/拖动调整工作空间导航宽度/);assert.match(html,/拖动调整文件面板宽度/);assert.match(html,/aria-valuemin="180"/);assert.match(html,/aria-valuemax="600"/);assert.match(html,/aria-valuenow="330"/);assert.doesNotMatch(html,/aria-label="文件面板宽度"/);
 });
 
 test("file preview renders multiple tabs and each tab can be closed",()=>{

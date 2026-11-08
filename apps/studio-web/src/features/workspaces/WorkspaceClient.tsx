@@ -15,7 +15,7 @@ import { WorkspaceSettingsView } from "./WorkspaceSettingsView.js";
 import { ConversationComposer, type ComposerOptions } from "./ConversationComposer.js";
 import type { ComposerResult } from "./composer.js";
 import { conversationDraftKey, deliveryExplanation, type MemberChoice, type ToolOption, type WorkspaceMeta } from "./model.js";
-import { clampFilePreviewWidth, clampFilesPanelWidth, FILES_PANEL_DEFAULT_WIDTH, FILES_PANEL_MAX_WIDTH, FILES_PANEL_MIN_WIDTH, FILE_PREVIEW_DEFAULT_WIDTH, FILE_PREVIEW_MAX_WIDTH, FILE_PREVIEW_MIN_WIDTH, readWorkspaceLayoutPreferences, writeWorkspaceLayoutPreferences } from "./storage.js";
+import { clampFilePreviewWidth, clampFilesPanelWidth, clampNavigationWidth, fitWorkspacePaneWidths, FILES_PANEL_DEFAULT_WIDTH, FILES_PANEL_MAX_WIDTH, FILES_PANEL_MIN_WIDTH, FILE_PREVIEW_DEFAULT_WIDTH, FILE_PREVIEW_MAX_WIDTH, FILE_PREVIEW_MIN_WIDTH, NAVIGATION_DEFAULT_WIDTH, NAVIGATION_MAX_WIDTH, NAVIGATION_MIN_WIDTH, readWorkspaceLayoutPreferences, WORKSPACE_RESIZER_WIDTH, writeWorkspaceLayoutPreferences } from "./storage.js";
 type Message = NonNullable<ConversationView["transport"]>["messages"][number];
 interface MessagePage {
     messages: Message[];
@@ -279,7 +279,7 @@ export function WorkspaceClient() {
                             }
                             void perform({ kind: kind as "pause" | "resume" | "delete" | "restore" }).catch(failure => setError(errorText(failure)));
                         }}>{({ pause: "暂停", resume: "明确继续", delete: "删除会话", restore: "恢复为暂停" } as Record<string, string>)[kind]}</Button>)}</Group></div></details></header><div className="conversation-members-row" aria-label="本会话成员列表">{current.state !== "deleted" && <><MemberActions conversation={current} client={client} onCommand={perform}/><Button size="compact-xs" variant="subtle" onClick={() => setInvite(true)}>＋ 添加成员</Button></>}</div>
-        {current.transport?.queue.frozen && <Alert color="yellow">队列已冻结：{current.transport.messages.some(message => message.status === "unknown") ? "存在结果未知的调用，请先核对" : current.transport.queue.reason === "service_restart" ? "服务重启后需要显式继续" : "会话已暂停"}。新消息不会自动解冻。</Alert>}
+        {current.transport?.queue.frozen && <Alert color="yellow"><Group justify="space-between" align="center" gap="md" wrap="wrap"><Text size="sm">{current.transport.messages.some(message => message.status === "unknown") ? "存在结果未知的调用，请先从投递证据核对结果。" : current.transport.queue.reason === "service_restart" ? "服务重启后，为避免自动重放未确认的消息，队列已暂停。请确认后继续。" : "会话已暂停，新消息会先排队，不会自动恢复执行。"}</Text>{!current.pendingControl && !current.transport.messages.some(message => message.status === "unknown") && <Button size="compact-sm" variant="light" onClick={() => void perform({ kind: "resume" }).catch(failure => setError(errorText(failure)))}>继续会话</Button>}</Group></Alert>}
         <ScrollArea className="workspace-messages"><ConversationTimeline conversation={current} messages={page?.messages ?? []} hasMore={page?.hasMore} onEarlier={() => { const key = draftKey; void client.getJson<MessagePage>(route(workspaceId, selected, "/messages") + "&before=" + page?.nextBefore).then(older => { if (selectedRef.current === key)
                     setPage(value => ({ ...older, messages: [...older.messages, ...(value?.messages ?? [])] })); }).catch(failure => setError(errorText(failure))); }} onCommand={async (command) => { try {
                     await perform(command);
@@ -357,23 +357,35 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, selected
 }) {
     const [preferences] = useState(readWorkspaceLayoutPreferences);
     const [left, setLeft] = useState(!preferences.navigationClosed), [right, setRight] = useState(!preferences.filesClosed);
+    const [navigationWidth, setNavigationWidth] = useState(preferences.navigationWidth);
     const [width, setWidth] = useState(preferences.filesWidth), [previewWidth, setPreviewWidth] = useState(preferences.previewWidth);
+    const [paneViewportWidth, setPaneViewportWidth] = useState(1600);
     const [openDirectory, setOpenDirectory] = useState(false), [directory, setDirectory] = useState("");
-    const [resizingFiles, setResizingFiles] = useState(false), [resizingPreview, setResizingPreview] = useState(false);
+    const [resizingNavigation, setResizingNavigation] = useState(false), [resizingFiles, setResizingFiles] = useState(false), [resizingPreview, setResizingPreview] = useState(false);
     const [previewTabs, setPreviewTabs] = useState<WorkspaceFilePreviewTab[]>([]), [activePreviewKey, setActivePreviewKey] = useState<string>(), [previewOpen, setPreviewOpen] = useState(false);
-    const fileTrigger = useRef<HTMLButtonElement>(null), navTrigger = useRef<HTMLButtonElement>(null);
-    const fileResizeOrigin = useRef<{ x: number; width: number } | undefined>(undefined), previewResizeOrigin = useRef<{ x: number; width: number } | undefined>(undefined);
+    const clientRef = useRef<HTMLElement>(null), fileTrigger = useRef<HTMLButtonElement>(null), navTrigger = useRef<HTMLButtonElement>(null);
+    const navigationResizeOrigin = useRef<{ x: number; width: number } | undefined>(undefined), fileResizeOrigin = useRef<{ x: number; width: number } | undefined>(undefined), previewResizeOrigin = useRef<{ x: number; width: number } | undefined>(undefined);
     useEffect(() => {
-        writeWorkspaceLayoutPreferences({ navigationClosed: !left, filesClosed: !right, filesWidth: width, previewWidth });
-    }, [left, right, width, previewWidth]);
+        writeWorkspaceLayoutPreferences({ navigationClosed: !left, navigationWidth, filesClosed: !right, filesWidth: width, previewWidth });
+    }, [left, navigationWidth, right, width, previewWidth]);
     useEffect(() => {
-        if (!resizingFiles && !resizingPreview)
+        const element = clientRef.current;
+        if (!element)
+            return;
+        const update = () => setPaneViewportWidth(element.clientWidth);
+        update();
+        const observer = new ResizeObserver(update);
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, []);
+    useEffect(() => {
+        if (!resizingNavigation && !resizingFiles && !resizingPreview)
             return;
         const previousCursor = document.body.style.cursor, previousSelect = document.body.style.userSelect;
         document.body.style.cursor = 'col-resize';
         document.body.style.userSelect = 'none';
         return () => { document.body.style.cursor = previousCursor; document.body.style.userSelect = previousSelect; };
-    }, [resizingFiles, resizingPreview]);
+    }, [resizingNavigation, resizingFiles, resizingPreview]);
     useEffect(() => { if (panelFocus)
         setRight(true); }, [panelFocus]);
     useEffect(() => { setPreviewTabs([]); setActivePreviewKey(undefined); setPreviewOpen(false); }, [panelKey]);
@@ -381,7 +393,7 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, selected
         setPreviewTabs(current => current.some(value => value.key === tab.key) ? current.map(value => value.key === tab.key ? tab : value) : [...current, tab]);
         setActivePreviewKey(tab.key);
         setPreviewOpen(true);
-        if (window.matchMedia('(max-width: 1000px)').matches)
+        if (window.matchMedia('(max-width: 999px)').matches)
             setRight(false);
     }, []);
     const activePreview = previewTabs.find(tab => tab.key === activePreviewKey) ?? previewTabs[0];
@@ -395,41 +407,63 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, selected
     };
     const panelContent = typeof panel === 'function' ? panel(openFile) : panel;
     const treeOpen = !!panelContent && right, previewVisible = !!panelContent && previewOpen && !!activePreview;
-    const columns = [`${left ? "238px" : "0px"}`, "minmax(0,1fr)", ...(previewVisible ? ["8px", `${previewWidth}px`] : []), ...(treeOpen ? ["8px", `${width}px`] : [])].join(" ");
+    const fitted = fitWorkspacePaneWidths({ navigationWidth, previewWidth, filesWidth: width }, { navigation: left, preview: previewVisible, files: treeOpen }, paneViewportWidth);
+    const columns = [
+        `${left ? fitted.navigationWidth : 0}px`,
+        ...(left ? [`${WORKSPACE_RESIZER_WIDTH}px`] : []),
+        'minmax(0,1fr)',
+        ...(previewVisible ? [`${WORKSPACE_RESIZER_WIDTH}px`, `${fitted.previewWidth}px`] : []),
+        ...(treeOpen ? [`${WORKSPACE_RESIZER_WIDTH}px`, `${fitted.filesWidth}px`] : []),
+    ].join(' ');
+    const beginResize = (event: ReactPointerEvent<HTMLDivElement>, kind: 'navigation' | 'preview' | 'files') => {
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        if (kind === 'navigation') { navigationResizeOrigin.current = { x: event.clientX, width: fitted.navigationWidth }; setResizingNavigation(true); }
+        else if (kind === 'preview') { previewResizeOrigin.current = { x: event.clientX, width: fitted.previewWidth }; setResizingPreview(true); }
+        else { fileResizeOrigin.current = { x: event.clientX, width: fitted.filesWidth }; setResizingFiles(true); }
+    };
+    const resizeNavigation = (event: ReactPointerEvent<HTMLDivElement>) => {
+        const origin = navigationResizeOrigin.current;
+        if (origin) setNavigationWidth(clampNavigationWidth(origin.width + event.clientX - origin.x));
+    };
     const resizeFiles = (event: ReactPointerEvent<HTMLDivElement>) => {
         const origin = fileResizeOrigin.current;
         if (origin) setWidth(clampFilesPanelWidth(origin.width + origin.x - event.clientX));
-    };
-    const stopFileResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-        fileResizeOrigin.current = undefined; setResizingFiles(false);
-        if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-    };
-    const resizeFilesWithKeyboard = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-        const next = event.key === 'Home' ? FILES_PANEL_MIN_WIDTH : event.key === 'End' ? FILES_PANEL_MAX_WIDTH : event.key === 'ArrowLeft' ? width + 20 : event.key === 'ArrowRight' ? width - 20 : undefined;
-        if (next === undefined) return;
-        event.preventDefault(); setWidth(clampFilesPanelWidth(next));
     };
     const resizePreview = (event: ReactPointerEvent<HTMLDivElement>) => {
         const origin = previewResizeOrigin.current;
         if (origin) setPreviewWidth(clampFilePreviewWidth(origin.width + origin.x - event.clientX));
     };
-    const stopPreviewResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-        previewResizeOrigin.current = undefined; setResizingPreview(false);
+    const stopResize = (event: ReactPointerEvent<HTMLDivElement>, kind: 'navigation' | 'preview' | 'files') => {
+        if (kind === 'navigation') { navigationResizeOrigin.current = undefined; setResizingNavigation(false); }
+        else if (kind === 'preview') { previewResizeOrigin.current = undefined; setResizingPreview(false); }
+        else { fileResizeOrigin.current = undefined; setResizingFiles(false); }
         if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
     };
+    const resizeNavigationWithKeyboard = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+        const next = event.key === 'Home' ? NAVIGATION_MIN_WIDTH : event.key === 'End' ? NAVIGATION_MAX_WIDTH : event.key === 'ArrowLeft' ? fitted.navigationWidth - 20 : event.key === 'ArrowRight' ? fitted.navigationWidth + 20 : undefined;
+        if (next === undefined) return;
+        event.preventDefault(); setNavigationWidth(clampNavigationWidth(next));
+    };
+    const resizeFilesWithKeyboard = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+        const next = event.key === 'Home' ? FILES_PANEL_MIN_WIDTH : event.key === 'End' ? FILES_PANEL_MAX_WIDTH : event.key === 'ArrowLeft' ? fitted.filesWidth + 20 : event.key === 'ArrowRight' ? fitted.filesWidth - 20 : undefined;
+        if (next === undefined) return;
+        event.preventDefault(); setWidth(clampFilesPanelWidth(next));
+    };
     const resizePreviewWithKeyboard = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-        const next = event.key === 'Home' ? FILE_PREVIEW_MIN_WIDTH : event.key === 'End' ? FILE_PREVIEW_MAX_WIDTH : event.key === 'ArrowLeft' ? previewWidth + 20 : event.key === 'ArrowRight' ? previewWidth - 20 : undefined;
+        const next = event.key === 'Home' ? FILE_PREVIEW_MIN_WIDTH : event.key === 'End' ? FILE_PREVIEW_MAX_WIDTH : event.key === 'ArrowLeft' ? fitted.previewWidth + 20 : event.key === 'ArrowRight' ? fitted.previewWidth - 20 : undefined;
         if (next === undefined) return;
         event.preventDefault(); setPreviewWidth(clampFilePreviewWidth(next));
     };
     return <div className="workspace-app">
         <div className="workspace-toolbar"><Button ref={navTrigger} size="compact-xs" variant="subtle" aria-label="折叠工作空间栏" aria-expanded={left} onClick={() => setLeft(v => !v)}>▥</Button><span>AgentMesh</span><Button ref={fileTrigger} size="compact-xs" variant="subtle" aria-expanded={treeOpen} onClick={() => setRight(v => !v)}>文件面板 ▥</Button></div>
-        <main className={`workspace-client${resizingFiles || resizingPreview ? ' is-resizing-files' : ''}`} style={{ gridTemplateColumns: columns }} data-studio-section="workspace-client">
-            <aside className="workspace-navigation" hidden={!left}><WorkspaceNavigation workspaces={workspaces} conversations={conversations} selected={selected} workspaceId={workspaceId} busy={busy} onDeleteConversation={onDeleteConversation} onSelect={(id, scope) => { onSelect(id, scope); if (window.matchMedia('(max-width: 1000px)').matches) { setLeft(false); navTrigger.current?.focus(); } }} onCreate={onCreate} onOpen={() => setOpenDirectory(true)} onRecords={onRecords} onSettings={onSettings} onManual={onManual}/></aside>
+        <main ref={clientRef} className={`workspace-client${resizingNavigation || resizingFiles || resizingPreview ? ' is-resizing-files' : ''}`} style={{ gridTemplateColumns: columns }} data-studio-section="workspace-client">
+            <aside className="workspace-navigation" hidden={!left}><WorkspaceNavigation workspaces={workspaces} conversations={conversations} selected={selected} workspaceId={workspaceId} busy={busy} onDeleteConversation={onDeleteConversation} onSelect={(id, scope) => { onSelect(id, scope); if (window.matchMedia('(max-width: 999px)').matches) { setLeft(false); navTrigger.current?.focus(); } }} onCreate={onCreate} onOpen={() => setOpenDirectory(true)} onRecords={onRecords} onSettings={onSettings} onManual={onManual}/></aside>
+            {left && <div className="workspace-file-resizer" role="separator" tabIndex={0} aria-label="拖动调整工作空间导航宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={NAVIGATION_MIN_WIDTH} aria-valuemax={NAVIGATION_MAX_WIDTH} aria-valuenow={fitted.navigationWidth} title={`拖动调整导航宽度，双击恢复 ${NAVIGATION_DEFAULT_WIDTH}px`} onPointerDown={event => beginResize(event, 'navigation')} onPointerMove={resizeNavigation} onPointerUp={event => stopResize(event, 'navigation')} onPointerCancel={event => stopResize(event, 'navigation')} onDoubleClick={() => setNavigationWidth(NAVIGATION_DEFAULT_WIDTH)} onKeyDown={resizeNavigationWithKeyboard}/>}
             <section className="workspace-main" aria-label="统一会话">{error && <Alert color="red">{error}</Alert>}{children}</section>
-            {previewVisible && <div className="workspace-file-resizer" role="separator" tabIndex={0} aria-label="拖动调整文件预览宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={FILE_PREVIEW_MIN_WIDTH} aria-valuemax={FILE_PREVIEW_MAX_WIDTH} aria-valuenow={previewWidth} title={`拖动调整预览宽度，双击恢复 ${FILE_PREVIEW_DEFAULT_WIDTH}px`} onPointerDown={event => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); previewResizeOrigin.current = { x: event.clientX, width: previewWidth }; setResizingPreview(true); }} onPointerMove={resizePreview} onPointerUp={stopPreviewResize} onPointerCancel={stopPreviewResize} onDoubleClick={() => setPreviewWidth(FILE_PREVIEW_DEFAULT_WIDTH)} onKeyDown={resizePreviewWithKeyboard}/>}
+            {previewVisible && <div className="workspace-file-resizer" role="separator" tabIndex={0} aria-label="拖动调整文件预览宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={FILE_PREVIEW_MIN_WIDTH} aria-valuemax={FILE_PREVIEW_MAX_WIDTH} aria-valuenow={fitted.previewWidth} title={`拖动调整预览宽度，双击恢复 ${FILE_PREVIEW_DEFAULT_WIDTH}px`} onPointerDown={event => beginResize(event, 'preview')} onPointerMove={resizePreview} onPointerUp={event => stopResize(event, 'preview')} onPointerCancel={event => stopResize(event, 'preview')} onDoubleClick={() => setPreviewWidth(FILE_PREVIEW_DEFAULT_WIDTH)} onKeyDown={resizePreviewWithKeyboard}/>}
             {previewVisible && <WorkspaceFilePreview tabs={previewTabs} activeKey={activePreview?.key} onActivate={setActivePreviewKey} onClose={closePreviewTab} onCollapse={() => setPreviewOpen(false)}/>}
-            {treeOpen && <div className="workspace-file-resizer" role="separator" tabIndex={0} aria-label="拖动调整文件面板宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={FILES_PANEL_MIN_WIDTH} aria-valuemax={FILES_PANEL_MAX_WIDTH} aria-valuenow={width} title={`拖动调整宽度，双击恢复 ${FILES_PANEL_DEFAULT_WIDTH}px`} onPointerDown={event => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); fileResizeOrigin.current = { x: event.clientX, width }; setResizingFiles(true); }} onPointerMove={resizeFiles} onPointerUp={stopFileResize} onPointerCancel={stopFileResize} onDoubleClick={() => setWidth(FILES_PANEL_DEFAULT_WIDTH)} onKeyDown={resizeFilesWithKeyboard}/>}
+            {treeOpen && <div className="workspace-file-resizer" role="separator" tabIndex={0} aria-label="拖动调整文件面板宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={FILES_PANEL_MIN_WIDTH} aria-valuemax={FILES_PANEL_MAX_WIDTH} aria-valuenow={fitted.filesWidth} title={`拖动调整文件树宽度，双击恢复 ${FILES_PANEL_DEFAULT_WIDTH}px`} onPointerDown={event => beginResize(event, 'files')} onPointerMove={resizeFiles} onPointerUp={event => stopResize(event, 'files')} onPointerCancel={event => stopResize(event, 'files')} onDoubleClick={() => setWidth(FILES_PANEL_DEFAULT_WIDTH)} onKeyDown={resizeFilesWithKeyboard}/>}
             {treeOpen && <aside className="workspace-files-panel" aria-label="工作空间文件树">{panelContent}</aside>}
         </main>
         <Modal opened={openDirectory} onClose={() => setOpenDirectory(false)} title="打开工作空间"><Stack><TextInput label="本地目录路径" placeholder="选择或输入本地目录" value={directory} onChange={e => setDirectory(e.currentTarget.value)}/><Text size="xs" c="dimmed">只登记目录，不执行项目脚本或授权写入。</Text><Button disabled={busy || !directory.trim()} onClick={() => { onOpen(directory.trim()); setOpenDirectory(false); }}>打开目录</Button></Stack></Modal>

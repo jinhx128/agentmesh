@@ -13,17 +13,23 @@ export interface PendingUpload {
 
 export interface WorkspaceLayoutPreferences {
     navigationClosed: boolean;
+    navigationWidth: number;
     filesClosed: boolean;
     filesWidth: number;
     previewWidth: number;
 }
 
+export const NAVIGATION_DEFAULT_WIDTH = 238;
+export const NAVIGATION_MIN_WIDTH = 180;
+export const NAVIGATION_MAX_WIDTH = 360;
 export const FILES_PANEL_DEFAULT_WIDTH = 330;
-export const FILES_PANEL_MIN_WIDTH = 280;
+export const FILES_PANEL_MIN_WIDTH = 240;
 export const FILES_PANEL_MAX_WIDTH = 600;
 export const FILE_PREVIEW_DEFAULT_WIDTH = 480;
-export const FILE_PREVIEW_MIN_WIDTH = 360;
+export const FILE_PREVIEW_MIN_WIDTH = 280;
 export const FILE_PREVIEW_MAX_WIDTH = 900;
+export const WORKSPACE_CONVERSATION_MIN_WIDTH = 280;
+export const WORKSPACE_RESIZER_WIDTH = 8;
 
 const maxPendingUploads = 64;
 const maxPendingUploadBytes = 64_000;
@@ -86,6 +92,7 @@ export function readWorkspaceLayoutPreferences(): WorkspaceLayoutPreferences {
     };
     return {
         navigationClosed: read("agentmesh.nav.closed", "false") === "true",
+        navigationWidth: boundedNavigationWidth(read("agentmesh.nav.width", String(NAVIGATION_DEFAULT_WIDTH))),
         filesClosed: read("agentmesh.files.closed", "false") === "true",
         filesWidth: boundedWidth(read("agentmesh.files.width", String(FILES_PANEL_DEFAULT_WIDTH))),
         previewWidth: boundedPreviewWidth(read("agentmesh.preview.width", String(FILE_PREVIEW_DEFAULT_WIDTH))),
@@ -96,6 +103,7 @@ export function writeWorkspaceLayoutPreferences(preferences: WorkspaceLayoutPref
     try {
         const storage = browserStorage();
         storage?.setItem("agentmesh.nav.closed", String(preferences.navigationClosed));
+        storage?.setItem("agentmesh.nav.width", String(preferences.navigationWidth));
         storage?.setItem("agentmesh.files.closed", String(preferences.filesClosed));
         storage?.setItem("agentmesh.files.width", String(preferences.filesWidth));
         storage?.setItem("agentmesh.preview.width", String(preferences.previewWidth));
@@ -140,6 +148,15 @@ export function clampFilesPanelWidth(value: number): number {
     return Number.isFinite(value) ? Math.max(FILES_PANEL_MIN_WIDTH, Math.min(FILES_PANEL_MAX_WIDTH, value)) : FILES_PANEL_DEFAULT_WIDTH;
 }
 
+export function clampNavigationWidth(value: number): number {
+    return Number.isFinite(value) ? Math.max(NAVIGATION_MIN_WIDTH, Math.min(NAVIGATION_MAX_WIDTH, value)) : NAVIGATION_DEFAULT_WIDTH;
+}
+
+function boundedNavigationWidth(raw: string): number {
+    const width = Number(raw);
+    return raw.trim() ? clampNavigationWidth(width) : NAVIGATION_DEFAULT_WIDTH;
+}
+
 function boundedWidth(raw: string): number {
     const width = Number(raw);
     return raw.trim() ? clampFilesPanelWidth(width) : FILES_PANEL_DEFAULT_WIDTH;
@@ -152,4 +169,47 @@ export function clampFilePreviewWidth(value: number): number {
 function boundedPreviewWidth(raw: string): number {
     const width = Number(raw);
     return raw.trim() ? clampFilePreviewWidth(width) : FILE_PREVIEW_DEFAULT_WIDTH;
+}
+
+export interface WorkspacePaneWidthState {
+    navigationWidth: number;
+    previewWidth: number;
+    filesWidth: number;
+}
+
+export interface WorkspacePaneVisibility {
+    navigation: boolean;
+    preview: boolean;
+    files: boolean;
+}
+
+/** Fit secondary panes around the conversation's minimum width without overlap. */
+export function fitWorkspacePaneWidths(
+    widths: WorkspacePaneWidthState,
+    visible: WorkspacePaneVisibility,
+    viewportWidth: number,
+): WorkspacePaneWidthState {
+    const values = {
+        navigationWidth: visible.navigation ? clampNavigationWidth(widths.navigationWidth) : 0,
+        previewWidth: visible.preview ? clampFilePreviewWidth(widths.previewWidth) : 0,
+        filesWidth: visible.files ? clampFilesPanelWidth(widths.filesWidth) : 0,
+    };
+    const paneCount = Number(visible.navigation) + Number(visible.preview) + Number(visible.files);
+    const required = values.navigationWidth + values.previewWidth + values.filesWidth + paneCount * WORKSPACE_RESIZER_WIDTH + WORKSPACE_CONVERSATION_MIN_WIDTH;
+    let overflow = Math.max(0, required - Math.max(0, viewportWidth));
+    if (!overflow)
+        return values;
+    const panes: Array<{ key: keyof WorkspacePaneWidthState; min: number; active: boolean }> = [
+        { key: "previewWidth", min: FILE_PREVIEW_MIN_WIDTH, active: visible.preview },
+        { key: "filesWidth", min: FILES_PANEL_MIN_WIDTH, active: visible.files },
+        { key: "navigationWidth", min: NAVIGATION_MIN_WIDTH, active: visible.navigation },
+    ];
+    for (const pane of panes) {
+        if (overflow <= 0 || !pane.active)
+            continue;
+        const reduction = Math.min(overflow, Math.max(0, values[pane.key] - pane.min));
+        values[pane.key] -= reduction;
+        overflow -= reduction;
+    }
+    return values;
 }

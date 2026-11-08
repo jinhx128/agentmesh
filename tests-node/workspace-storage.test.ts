@@ -3,9 +3,14 @@ import test from "node:test";
 import {
   clampFilePreviewWidth,
   clampFilesPanelWidth,
+  clampNavigationWidth,
+  fitWorkspacePaneWidths,
   FILE_PREVIEW_DEFAULT_WIDTH,
   FILE_PREVIEW_MAX_WIDTH,
   FILE_PREVIEW_MIN_WIDTH,
+  NAVIGATION_DEFAULT_WIDTH,
+  NAVIGATION_MAX_WIDTH,
+  NAVIGATION_MIN_WIDTH,
   FILES_PANEL_DEFAULT_WIDTH,
   FILES_PANEL_MAX_WIDTH,
   FILES_PANEL_MIN_WIDTH,
@@ -47,9 +52,9 @@ function withBrowserStorage(run: () => void): void {
 }
 
 test("workspace storage restores bounded layout and per-conversation file selection", () => withBrowserStorage(() => {
-  assert.deepEqual(readWorkspaceLayoutPreferences(), { navigationClosed: false, filesClosed: false, filesWidth: 330, previewWidth: FILE_PREVIEW_DEFAULT_WIDTH });
-  writeWorkspaceLayoutPreferences({ navigationClosed: true, filesClosed: false, filesWidth: 999, previewWidth: 9999 });
-  assert.deepEqual(readWorkspaceLayoutPreferences(), { navigationClosed: true, filesClosed: false, filesWidth: 600, previewWidth: FILE_PREVIEW_MAX_WIDTH });
+  assert.deepEqual(readWorkspaceLayoutPreferences(), { navigationClosed: false, navigationWidth: NAVIGATION_DEFAULT_WIDTH, filesClosed: false, filesWidth: 330, previewWidth: FILE_PREVIEW_DEFAULT_WIDTH });
+  writeWorkspaceLayoutPreferences({ navigationClosed: true, navigationWidth: 999, filesClosed: false, filesWidth: 999, previewWidth: 9999 });
+  assert.deepEqual(readWorkspaceLayoutPreferences(), { navigationClosed: true, navigationWidth: NAVIGATION_MAX_WIDTH, filesClosed: false, filesWidth: 600, previewWidth: FILE_PREVIEW_MAX_WIDTH });
   window.localStorage.setItem("agentmesh.files.width", "not-a-number");
   assert.equal(readWorkspaceLayoutPreferences().filesWidth, 330);
   window.localStorage.setItem("agentmesh.files.width", "");
@@ -62,6 +67,9 @@ test("workspace storage restores bounded layout and per-conversation file select
 }));
 
 test("file panel width clamps drag and keyboard input to the persisted bounds", () => {
+  assert.equal(clampNavigationWidth(Number.NaN), NAVIGATION_DEFAULT_WIDTH);
+  assert.equal(clampNavigationWidth(1), NAVIGATION_MIN_WIDTH);
+  assert.equal(clampNavigationWidth(999), NAVIGATION_MAX_WIDTH);
   assert.equal(clampFilesPanelWidth(Number.NaN), FILES_PANEL_DEFAULT_WIDTH);
   assert.equal(clampFilesPanelWidth(120), FILES_PANEL_MIN_WIDTH);
   assert.equal(clampFilesPanelWidth(900), FILES_PANEL_MAX_WIDTH);
@@ -69,6 +77,12 @@ test("file panel width clamps drag and keyboard input to the persisted bounds", 
   assert.equal(clampFilePreviewWidth(Number.NaN), FILE_PREVIEW_DEFAULT_WIDTH);
   assert.equal(clampFilePreviewWidth(100), FILE_PREVIEW_MIN_WIDTH);
   assert.equal(clampFilePreviewWidth(1200), FILE_PREVIEW_MAX_WIDTH);
+});
+
+test("workspace panes preserve the conversation minimum without overlap",()=>{
+ const fitted=fitWorkspacePaneWidths({navigationWidth:238,previewWidth:480,filesWidth:330},{navigation:true,preview:true,files:true},1024);
+ assert.equal(fitted.navigationWidth+fitted.previewWidth+fitted.filesWidth+24+280,1024);
+ assert.ok(fitted.navigationWidth>=NAVIGATION_MIN_WIDTH);assert.ok(fitted.previewWidth>=FILE_PREVIEW_MIN_WIDTH);assert.ok(fitted.filesWidth>=FILES_PANEL_MIN_WIDTH);
 });
 
 test("workspace storage recovers only valid pending upload records and marks interrupted uploads as waiting", () => withBrowserStorage(() => {
