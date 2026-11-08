@@ -4,7 +4,7 @@ import { Alert, Button, Checkbox, Group, Modal, Select, Stack, Text, TextInput, 
 import { useEffect, useRef, useState } from 'react';
 import type { ConversationView, ConversationCommand } from '@agentmesh/sdk';
 import type { StudioApiClient } from '../../api/client.js';
-import { readWorkspaceFilePath, writeWorkspaceFilePath } from "./storage.js";
+import { clearWorkspaceFilePath, readWorkspaceFilePath, writeWorkspaceFilePath } from "./storage.js";
 type Entry = {
     path: string;
     name: string;
@@ -50,34 +50,31 @@ export function WorkspaceFilesPanel({ client, conversation, onCommand, onReferen
     const shrinksScope = scopeChange.shrinkingMembers.length > 0;
     const scopeConfirmationKey = JSON.stringify([key, scopeChange.command]);
     const replaceScope = confirmedScope === scopeConfirmationKey;
-    const sequence = useRef(0), current = useRef(key), restoredFile = useRef(false);
+    const sequence = useRef(0), restore = useRef(0), current = useRef(key);
     current.current = key;
     const route = `/api/v1/conversations/${encodeURIComponent(conversation.id)}/files?workspaceId=${encodeURIComponent(conversation.workspaceId)}`;
-    useEffect(() => { restoredFile.current = false; setGrant(false); setMembers([]); setConfirmedScope(''); setDirectory(''); setQuery(''); setEntries([]); setPreview(undefined); setError(undefined); setHasGit(false); setTab('files'); void client.getJson<{
+    useEffect(() => { const restoreRequest = ++restore.current; setGrant(false); setMembers([]); setConfirmedScope(''); setDirectory(''); setQuery(''); setEntries([]); setPreview(undefined); setError(undefined); setHasGit(false); setTab('files'); void client.getJson<{
         repositories: unknown[];
     }>(`/api/v1/workspaces/${encodeURIComponent(conversation.workspaceId)}/git?conversationId=${encodeURIComponent(conversation.id)}&rootId=${encodeURIComponent(conversation.executionRootId??`source:${conversation.workspaceId}`)}`).then(r => { if (current.current === key)
         setHasGit(r.repositories.length > 0); }).catch(() => { }); const id = ++sequence.current; void client.getJson<typeof root>(route + '&operation=root').then(async r => { if (current.current !== key)
         return;
     setRoot(r);
     const selectedPath = readWorkspaceFilePath(key);
-    if (!selectedPath) {
-        restoredFile.current = true;
+    if (!selectedPath)
         return;
-    }
     try {
         const restored = await client.getJson<Preview>(route + '&operation=preview&path=' + encodeURIComponent(selectedPath));
-        if (current.current === key) {
+        if (current.current === key && restore.current === restoreRequest) {
             setPreview(restored);
             setPreviewAttachment(undefined);
             setDirectory(selectedPath.split('/').slice(0, -1).join('/'));
             setQuery('');
-            restoredFile.current = true;
             writeWorkspaceFilePath(key, selectedPath);
         }
     }
     catch (restoreError) {
-        if (current.current === key) {
-            restoredFile.current = true;
+        if (current.current === key && restore.current === restoreRequest) {
+            clearWorkspaceFilePath(key);
             setError(String(restoreError));
         }
     }
@@ -96,7 +93,7 @@ export function WorkspaceFilesPanel({ client, conversation, onCommand, onReferen
         return; let live = true; setTab('files'); setPreviewAttachment(focusAttachmentId); void client.getJson<Preview>(route + '&operation=attachment&attachmentId=' + encodeURIComponent(focusAttachmentId)).then(v => { if (live)
         setPreview(v); }).catch(e => { if (live)
         setError(String(e)); }); return () => { live = false; }; }, [key, focusAttachmentId]);
-    const open = async (entry: Entry) => { setPreviewAttachment(undefined); if (entry.kind === 'directory') {
+    const open = async (entry: Entry) => { restore.current++; setPreviewAttachment(undefined); if (entry.kind === 'directory') {
         setDirectory(entry.path);
         setQuery('');
         return;
@@ -127,7 +124,7 @@ export function WorkspaceFilesPanel({ client, conversation, onCommand, onReferen
         setRefBusy(false);
     } };
     return <Stack gap="xs"><ExecutionControls client={client} conversation={conversation} onChanged={onChanged??(()=>{})}/><Group><Button size="compact-xs" variant={tab === "files" ? "light" : "subtle"} onClick={() => setTab("files")}>文件</Button>{hasGit && <Button size="compact-xs" variant={tab === "git" ? "light" : "subtle"} onClick={() => setTab("git")}>变更</Button>}</Group>{tab === "git" ? <WorkspaceGitPanel client={client} workspaceId={conversation.workspaceId} conversationId={conversation.id} executionRootId={conversation.executionRootId}/> : <><Title order={4}>文件</Title><Text size="xs" c="dimmed" truncate title={root?.path}>{root?.kind === 'worktree' ? '实际执行目录' : '源目录'}：{root?.path ?? '读取中'}</Text>{error && <Alert color="red">{error}</Alert>}
- <Group><Button size="compact-xs" variant="subtle" onClick={() => { setDirectory(directory.split('/').slice(0, -1).join('/')); setQuery(''); }}>上一级</Button><Button size="compact-xs" onClick={() => { setConfirmedScope(''); setGrant(true); }}>授权文件或目录</Button></Group><TextInput aria-label="搜索文件名" placeholder="搜索文件名" value={query} onChange={e => setQuery(e.currentTarget.value)}/><Text size="xs">/{directory}</Text>
+ <Group><Button size="compact-xs" variant="subtle" onClick={() => { setDirectory(directory.split('/').slice(0, -1).join('/')); setQuery(''); }}>上一级</Button><Button size="compact-xs" onClick={() => { setConfirmedScope(''); setGrant(true); }}>授权文件或目录</Button></Group><TextInput aria-label="搜索文件名" placeholder="搜索文件名" value={query} onChange={e => { restore.current++; setQuery(e.currentTarget.value); }}/><Text size="xs">/{directory}</Text>
  <Stack gap={2} style={{ maxHeight: 240, overflow: 'auto' }}>{entries.map(entry => <Button key={entry.path} size="compact-xs" variant="subtle" justify="flex-start" onClick={() => void open(entry)}>{entry.kind === 'directory' ? '▸ ' : ' '}{query ? entry.path : entry.name}</Button>)}</Stack>
  {preview && <><Text fw={600}>{preview.path}</Text><Text size="xs">{preview.size} 字节{preview.truncated ? ' · 预览已截断' : ''}</Text>{preview.data ? <img alt={preview.path} style={{ maxWidth: '100%' }} src={`data:${preview.mimeType};base64,${preview.data}`}/> : preview.text !== null ? <pre tabIndex={0} style={{ whiteSpace: 'pre-wrap', overflow: 'auto', maxHeight: 400, fontSize: 12 }}>{preview.text}</pre> : <Text size="sm">二进制文件，仅显示元数据。</Text>}<Group><Button size="xs" disabled={refBusy || preview.truncated || !!previewAttachment} onClick={() => void reference()}>引用到消息</Button><Button size="xs" variant="subtle" disabled={!!previewAttachment} onClick={() => void import('@tauri-apps/api/core').then(({ invoke }) => invoke('desktop_open_workspace_file', { path: root!.path + '/' + preview.path })).catch(e => setError(String(e)))}>外部打开</Button></Group></>}
  <Modal opened={grant} onClose={() => setGrant(false)} title="授权会话成员访问文件">

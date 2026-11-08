@@ -4,6 +4,7 @@ import {
   readPendingUploads,
   readWorkspaceFilePath,
   readWorkspaceLayoutPreferences,
+  clearWorkspaceFilePath,
   uploadStorageKey,
   writePendingUploads,
   writeWorkspaceFilePath,
@@ -43,9 +44,13 @@ test("workspace storage restores bounded layout and per-conversation file select
   assert.deepEqual(readWorkspaceLayoutPreferences(), { navigationClosed: true, filesClosed: false, filesWidth: 600 });
   window.localStorage.setItem("agentmesh.files.width", "not-a-number");
   assert.equal(readWorkspaceLayoutPreferences().filesWidth, 330);
+  window.localStorage.setItem("agentmesh.files.width", "");
+  assert.equal(readWorkspaceLayoutPreferences().filesWidth, 330);
   const key = uploadStorageKey("workspace", "conversation");
   writeWorkspaceFilePath(key, "src/index.ts");
   assert.equal(readWorkspaceFilePath(key), "src/index.ts");
+  clearWorkspaceFilePath(key);
+  assert.equal(readWorkspaceFilePath(key), undefined);
 }));
 
 test("workspace storage recovers only valid pending upload records and marks interrupted uploads as waiting", () => withBrowserStorage(() => {

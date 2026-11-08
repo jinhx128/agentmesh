@@ -105,6 +105,16 @@ export function readWorkspaceFilePath(scopeKey: string): string | undefined {
     }
 }
 
+export function clearWorkspaceFilePath(scopeKey: string): void {
+    try {
+        if (typeof window !== "undefined")
+            window.sessionStorage.removeItem(`agentmesh.file:${scopeKey}`);
+    }
+    catch {
+        // Session-only selection is optional and must not block file browsing.
+    }
+}
+
 export function writeWorkspaceFilePath(scopeKey: string, relativePath: string): void {
     try {
         if (typeof window !== "undefined")
@@ -118,5 +128,5 @@ export function writeWorkspaceFilePath(scopeKey: string, relativePath: string): 
 
 function boundedWidth(raw: string): number {
     const width = Number(raw);
-    return Number.isFinite(width) ? Math.max(280, Math.min(600, width)) : 330;
+    return raw.trim() && Number.isFinite(width) ? Math.max(280, Math.min(600, width)) : 330;
 }
