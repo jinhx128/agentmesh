@@ -3,11 +3,10 @@ import { useEffect, useState } from "react";
 import type { StudioApiClient } from "../../api/client.js";
 import { defaultMemberName, type MemberChoice, type ToolModels, type ToolOption, type WorkspaceMeta } from "./model.js";
 
-export function NewConversation({ tools, client, busy, error, workspaces, workspaceId, onWorkspace, onCreate }: {
+export function NewConversation({ tools, client, busy, workspaces, workspaceId, onWorkspace, onCreate }: {
   tools: ToolOption[];
   client: StudioApiClient;
   busy: boolean;
-  error?: string;
   workspaces: WorkspaceMeta[];
   workspaceId?: string;
   onWorkspace: (workspaceId: string) => void;
@@ -47,7 +46,7 @@ export function NewConversation({ tools, client, busy, error, workspaces, worksp
       <Text c="dimmed">直接描述需求。发送前再确认工作空间、成员与模型。</Text>
     </div>
     <div className="new-conversation-input-wrap">
-      {(localError || error) && <Alert color="orange" title="发送前需要补充信息"><Group justify="space-between" align="center" wrap="wrap"><Text size="sm">{localError ?? error}</Text><Group gap="xs">{!workspaceId && <Text size="xs">请先在左侧打开工作空间。</Text>}{!membersReady && <Button size="compact-xs" variant="light" onClick={addMember}>配置成员</Button>}</Group></Group></Alert>}
+      {localError && <Alert color="orange" title="发送前需要补充信息"><Group justify="space-between" align="center" wrap="wrap"><Text size="sm">{localError}</Text>{!membersReady && <Button size="compact-xs" variant="light" onClick={addMember}>配置成员</Button>}</Group></Alert>}
       <div className="new-conversation-context">
         <Select aria-label="工作空间" value={workspaceId || null} placeholder="选择工作空间" data={workspaces.map(workspace => ({ value: workspace.id, label: workspace.label }))} onChange={value => value && onWorkspace(value)} leftSection="▱" />
         <button type="button" className={`new-conversation-context-chip ${membersReady ? "" : "is-missing"}`} onClick={addMember}><span>◉</span>{members.length ? members.map(member => member.name).join("、") : "添加成员"}<span>⌄</span></button>

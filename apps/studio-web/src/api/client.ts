@@ -86,7 +86,7 @@ export function normalizeStudioApiError(error: unknown): StudioApiError {
   }
   return new StudioApiError({
     kind: "network",
-    message: "Network request failed",
+    message: "无法连接本地 AgentMesh 服务，请重新打开应用或稍后重试。",
     url: "",
   });
 }
@@ -126,7 +126,7 @@ async function requestJson<T>(
   } catch {
     throw new StudioApiError({
       kind: "network",
-      message: "Network request failed",
+      message: "无法连接本地 AgentMesh 服务，请重新打开应用或稍后重试。",
       url: redactedUrl,
     });
   }
@@ -168,7 +168,7 @@ async function requestJsonWithStatus<T>(
   } catch {
     throw new StudioApiError({
       kind: "network",
-      message: "Network request failed",
+      message: "无法连接本地 AgentMesh 服务，请重新打开应用或稍后重试。",
       url: redactedUrl,
     });
   }
