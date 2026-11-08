@@ -6,7 +6,7 @@
 
 - 工作树：`/Users/zz/.codex/worktrees/collaboration-rooms/agentmesh`
 - 分支：`codex/collaboration-rooms`
-- 唯一计划：[plan.md](../../../plan.md)。Codex/OpenCode会话成员扩展已提交前完成定向验证；源码结论仍为 `ready`，唯一后续动作是用户在隔离 App 中试用 Codex/OpenCode并反馈。Cursor Agent与Antigravity CLI按用户要求暂缓。全量未因本次局部扩展重跑，只有用户明确要求最终全量时执行。P5.Z 原生拖拽、OS 中文组合态和连续录像保留为未验收门禁，不得把 fixture 或截图当通过。
+- 唯一计划：[plan.md](../../../plan.md)。Codex/OpenCode会话成员扩展与成员配置精简均已完成定向验证；源码结论仍为 `ready`，唯一后续动作是用户在已更新的隔离 App 中试用成员配置与 Codex/OpenCode并反馈。Cursor Agent与Antigravity CLI按用户要求暂缓。全量未因本次局部扩展重跑，只有用户明确要求最终全量时执行。P5.Z 原生拖拽、OS 中文组合态和连续录像保留为未验收门禁，不得把 fixture 或截图当通过。
 - P2.1 提交：`35f35fd`。P2.2 为本交接文件所在提交，可用 `git log -1 --oneline -- docs/reviews/workspace-client/P2.2.md` 查找。
 - P2.3 完成证据：[P2.3.md](P2.3.md)。完整1494通过/1平台跳过，自审收口后151项组合通过；新API、持久回执/SSE、重启冻结、外置packet、结构化取消、SDK tarball边界已落地。产品仍 `not_ready`，P2后续收尾见下一条。
 - P2.Z完成：[P2.Z.md](P2.Z.md)。原生/CLI重演、Rust10项与阶段188项通过；最后边界修复只跑3个关联场景。Opus5最后复核workflow-20261106231838成功LGTM，接受项全闭合；阶段门禁已关闭，产品仍not_ready，下一步P3.1。
@@ -23,7 +23,13 @@
 
 2026-11-08 用户要求补齐Codex与OpenCode，Cursor Agent和Antigravity CLI暂缓。实现为Codex `exec --json`/`exec resume`和OpenCode `run --format json --session`的受控会话协议：首次回合从provider结构化输出取得原生会话ID并写回私有绑定，后续续聊校验同一ID；Codex配置警告不误判失败，OpenCode支持多step/多文本，而失败、重复、乱序、越界会话ID和无最终文本保持拒绝。工具目录现放行Claude/Codex/OpenCode，后两者可在新会话和邀请中选择；默认仍为Claude。关联定向回归91/91、Node/前端构建通过；真实Codex 0.167.0与OpenCode 1.19.5均完成隔离新会话和同ID续聊。隔离App已更新为独立bundle id、ad-hoc签名并严格校验，原生窗口确认两个新工具可选及Codex模型目录可用。Tauri updater归档未生成，原因是未配置私有签名密钥；未发布、未推送、未替换正式App或全局CLI，也未因本轮局部改动重跑全量。
 
+## 成员配置精简
+
+2026-11-08 用户要求移除收起按钮、点击外部关闭、成员默认名只保留模型名，并将工具/模型/思考强度放在一行。新建和邀请共用的 MemberEditor 已同步调整；职责仍是给模型的分工说明，并增加用途提示。portal 中的下拉选项带专属边界标记，点击选项不会误关配置；关闭重开保留草稿，未选模型时用“成员 1”等占位。Node/前端构建、定向 UI 5/5、`git diff --check`及隔离 App 严格签名校验通过；原生窗口验证三列排布、模型自动命名、外部关闭及配置保留。只更新隔离 App 前端资源并重新 ad-hoc 签名，旧资源备份于 `/Users/zz/.local/share/agentmesh/app-backups/member-config-20261108/frontend`；未跑全量、未改正式安装。完整证据见[P6.Z.md](P6.Z.md)。
+
 ## P5.Z 最新断点
+
+本节为历史断点，当前下一步以本文顶部及 plan.md 为准。
 
 2026-11-08用户已选择继续排障Opus5并保留门禁。最小Opus5/xhigh请求8.2秒成功；24KB流式对照中xhigh于180秒超时、high于41.1秒返回。此前5 Must/4 Should及后续复审发现已核对修复，固定AgentMesh/Opus5实际调用已完成收口；最终相关测试23/23。详见下方最新断点及P5.Z复核记录。
 

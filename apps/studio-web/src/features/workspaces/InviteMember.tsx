@@ -12,14 +12,14 @@ export function inviteCanSubmit(snapshot: ConversationView | undefined, member: 
 }
 export function InviteMember({ opened, client, workspaceId, conversation, onClose, onDone }: { opened: boolean; client: StudioApiClient; workspaceId: string; conversation?: ConversationView; onClose: () => void; onDone: () => void }) {
   const [snapshot, setSnapshot] = useState<ConversationView>(), [page, setPage] = useState<Page>(), [selected, setSelected] = useState<string[]>([]);
-  const [tools, setTools] = useState<ToolOption[]>([]), [member, setMember] = useState<MemberChoice>({ name: "B", responsibility: "复核", toolId: "", model: "", reasoningEffort: "none", nameCustomized: false });
+  const [tools, setTools] = useState<ToolOption[]>([]), [member, setMember] = useState<MemberChoice>({ name: "", responsibility: "复核", toolId: "", model: "", reasoningEffort: "none", nameCustomized: false });
   const [busy, setBusy] = useState(false), [error, setError] = useState<string>();
   useEffect(() => {
     let live = true; setSelected([]); setPage(undefined); setError(undefined);
     if (opened && conversation) {
       setSnapshot(conversation);
       void client.getJson<Page>(`/api/v1/conversations/${encodeURIComponent(conversation.id)}/messages?workspaceId=${encodeURIComponent(workspaceId)}&limit=50`).then(value => { if (live) setPage(value); }).catch(failure => { if (live) setError(String(failure)); });
-      void client.getJson<{ tools: ToolOption[] }>("/api/v1/agents/tools").then(value => { if (live) { setTools(value.tools); setMember({ name: "B", responsibility: "复核", toolId: defaultConversationToolId(value.tools), model: "", reasoningEffort: "none", nameCustomized: false }); } }).catch(failure => { if (live) setError(String(failure)); });
+      void client.getJson<{ tools: ToolOption[] }>("/api/v1/agents/tools").then(value => { if (live) { setTools(value.tools); setMember({ name: "", responsibility: "复核", toolId: defaultConversationToolId(value.tools), model: "", reasoningEffort: "none", nameCustomized: false }); } }).catch(failure => { if (live) setError(String(failure)); });
     }
     return () => { live = false; };
   }, [opened, conversation?.id, client, workspaceId]);

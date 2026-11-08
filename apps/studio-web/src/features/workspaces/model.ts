@@ -34,7 +34,6 @@ export function defaultConversationToolId(tools: ToolOption[]): string {
     ?? "";
 }
 
-export function defaultMemberName(toolLabel: string, model: string, reasoningEffort: string): string {
-  const effort = reasoningEffort === "none" ? "默认" : reasoningEffort.trim();
-  return `${toolLabel.trim()} (${model.trim()})${effort ? ` · ${effort}` : ""}`;
+export function defaultMemberName(model: string): string {
+  return model.trim();
 }

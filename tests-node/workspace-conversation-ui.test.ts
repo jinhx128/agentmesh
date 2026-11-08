@@ -113,9 +113,11 @@ test("approved navigation groups conversations by workspace and retains the orig
  assert.match(html,/aria-label="工作空间 alpha"/);assert.match(html,/aria-label="工作空间 beta"/);assert.match(html,/Alpha conversation/);assert.match(html,/Beta conversation/);assert.match(html,/aria-label="删除会话 Alpha conversation"/);assert.match(html,/brand\/agentmesh.svg/);assert.doesNotMatch(html,/Deleted conversation|\[已删除\]|今天|昨天|当前工作空间/);
 });
 
-test("member default name follows the original agent label with reasoning effort",()=>{
- assert.equal(defaultMemberName('Claude Code CLI','claude-sonnet-5','high'),'Claude Code CLI (claude-sonnet-5) · high');
- assert.equal(defaultMemberName('Codex CLI','gpt-5.5','none'),'Codex CLI (gpt-5.5) · 默认');
+test("member default name uses only the selected model",()=>{
+ assert.equal(defaultMemberName('claude-sonnet-5'),'claude-sonnet-5');
+ assert.equal(defaultMemberName('gpt-6-sol'),'gpt-6-sol');
+ assert.equal(defaultMemberName(' zz-tokenhub/deepseek-flash '),'zz-tokenhub/deepseek-flash');
+ assert.equal(defaultMemberName(''),'');
 });
 
 test("new members keep Claude as the established default while Codex and OpenCode remain selectable",()=>{
