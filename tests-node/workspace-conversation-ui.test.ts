@@ -16,7 +16,7 @@ import { WorkspaceSettingsView } from "../apps/studio-web/src/features/workspace
 import { MemberTabs, NewConversation } from "../apps/studio-web/src/features/workspaces/NewConversation.js";
 import { ConversationComposer } from "../apps/studio-web/src/features/workspaces/ConversationComposer.js";
 import { inviteCanSubmit } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
-import { conversationDraftKey, defaultConversationToolId, defaultMemberName, deliveryExplanation, removeDraftMember, shouldAutoResumeOnOpen } from "../apps/studio-web/src/features/workspaces/model.js";
+import { conversationDraftKey, defaultConversationToolId, defaultMemberName, deliveryExplanation, draftMemberIssue, removeDraftMember, shouldAutoResumeOnOpen } from "../apps/studio-web/src/features/workspaces/model.js";
 import { spawn } from "node:child_process";
 import { discoverService } from "../packages/sdk/src/discovery.js";
 
@@ -66,6 +66,30 @@ test("draft member removal keeps the selected members and replaces a removed pri
     for (const member of next.members) assert.equal(member, members.find(original => original.name === member.name));
   }
   assert.equal(members.length, 3);
+});
+
+test("draft member addition requires complete profiles and distinct names", () => {
+  const member = { name: "A", responsibility: "", toolId: "codex-cli", model: "gpt-6-sol", reasoningEffort: "none" };
+  assert.equal(draftMemberIssue([member]), undefined);
+  assert.equal(draftMemberIssue([member, { ...member, name: "B" }]), undefined);
+  for (const field of ["name", "toolId", "model"] as const) {
+    const issue = draftMemberIssue([member, { ...member, name: "B", [field]: "  " }]);
+    assert.equal(issue?.index, 1);
+    assert.match(issue?.message ?? "", /成员 2.*配置/);
+  }
+  const duplicate = draftMemberIssue([member, { ...member, name: " A " }]);
+  assert.equal(duplicate?.index, 1);
+  assert.match(duplicate?.message ?? "", /名称.*重复/);
+  assert.ok(draftMemberIssue([]));
+});
+
+test("draft member addition is disabled at five and becomes available below the limit", () => {
+  const members = Array.from({ length: 5 }, (_, index) => ({ name: `Member ${index + 1}`, responsibility: "work", toolId: "codex-cli", model: "gpt-6-sol", reasoningEffort: "none" }));
+  const props = { members, active: 0, onSelect: () => {}, onAdd: () => {}, onRemove: () => {} };
+  const full = renderToStaticMarkup(React.createElement(MemberTabs, props));
+  assert.match(full, /aria-label="添加成员"[^>]*title="最多 5 位成员"[^>]*disabled/);
+  const belowLimit = renderToStaticMarkup(React.createElement(MemberTabs, { ...props, members: members.slice(0, 4) }));
+  assert.doesNotMatch(belowLimit, /aria-label="添加成员"[^>]*disabled/);
 });
 
 test("draft member removal protects the final member in state and the tab controls", () => {

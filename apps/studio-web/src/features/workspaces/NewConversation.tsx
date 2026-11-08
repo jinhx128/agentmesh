@@ -1,7 +1,7 @@
 import { Alert, Button, Group, Select, Stack, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
 import type { StudioApiClient } from "../../api/client.js";
-import { defaultConversationToolId, defaultMemberName, removeDraftMember, type MemberChoice, type ToolModels, type ToolOption, type WorkspaceMeta } from "./model.js";
+import { defaultConversationToolId, defaultMemberName, draftMemberIssue, MAX_DRAFT_MEMBERS, removeDraftMember, type MemberChoice, type ToolModels, type ToolOption, type WorkspaceMeta } from "./model.js";
 
 
 const memberComboboxProps = { attributes: { dropdown: { "data-member-config-dropdown": true } } };
@@ -28,7 +28,7 @@ export function MemberTabs({ members, active, onSelect, onAdd, onRemove }: {
           title={members.length <= 1 ? "至少保留一位成员" : "删除成员"} disabled={members.length <= 1} onClick={() => onRemove(index)}>×</button>
       </div>)}
     </div>
-    <button type="button" className="new-conversation-member-add" aria-label="添加成员" title={members.length >= 32 ? "最多 32 位成员" : "添加成员"} disabled={members.length >= 32} onClick={onAdd}>＋</button>
+    <button type="button" className="new-conversation-member-add" aria-label="添加成员" title={members.length >= MAX_DRAFT_MEMBERS ? `最多 ${MAX_DRAFT_MEMBERS} 位成员` : "添加成员"} disabled={members.length >= MAX_DRAFT_MEMBERS} onClick={onAdd}>＋</button>
   </div>;
 }
 
@@ -43,6 +43,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
 }) {
   const [title, setTitle] = useState(""), [primary, setPrimary] = useState("0"), [members, setMembers] = useState<MemberChoice[]>([]), [activeMember, setActiveMember] = useState(0);
   const [prompt, setPrompt] = useState(""), [showConfig, setShowConfig] = useState(false), [localError, setLocalError] = useState<string>(), [composing, setComposing] = useState(false);
+  const [memberError, setMemberError] = useState<string>();
   const configRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!showConfig) return;
@@ -66,14 +67,18 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
     }
     setShowConfig(true);
     setLocalError(undefined);
+    setMemberError(undefined);
   };
   const addMember = () => {
-    if (members.length >= 32) return;
+    setShowConfig(true);
+    if (members.length >= MAX_DRAFT_MEMBERS) { setMemberError(`最多 ${MAX_DRAFT_MEMBERS} 位成员。`); return; }
+    const issue = members.length ? draftMemberIssue(members) : undefined;
+    if (issue) { setActiveMember(issue.index); setMemberError(issue.message); return; }
     const index = members.length;
     setMembers(current => [...current, newMember(tools)]);
     setActiveMember(index);
-    setShowConfig(true);
     setLocalError(undefined);
+    setMemberError(undefined);
   };
   const removeMember = (index: number) => {
     const next = removeDraftMember({ members, active: activeMember, primary: Number(primary) }, index);
@@ -81,8 +86,9 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
     setActiveMember(next.active);
     setPrimary(String(next.primary));
     setLocalError(undefined);
+    setMemberError(undefined);
   };
-  const membersReady = members.length > 0 && members.every(member => member.name.trim() && member.toolId && member.model) && new Set(members.map(member => member.name.trim())).size === members.length;
+  const membersReady = members.length <= MAX_DRAFT_MEMBERS && !draftMemberIssue(members);
   const send = async () => {
     setLocalError(undefined);
     if (!workspaceId) { setLocalError("发送前请先选择工作空间。"); return; }
@@ -108,14 +114,15 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
       <Textarea aria-label="新会话输入" placeholder="随心输入要交办的内容…" autosize minRows={2} maxRows={8} value={prompt} onChange={event => { setPrompt(event.currentTarget.value); setLocalError(undefined); }} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !composing && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); void send(); } }}/>
       <Group className="new-conversation-actions" justify="space-between" align="center"><Button variant="subtle" size="compact-sm" onClick={openConfig}>＋ 成员与模型</Button><Text size="xs" c="dimmed">Enter 发送 · Shift+Enter 换行</Text><Button leftSection="↑" loading={busy} disabled={!prompt.trim() || busy} onClick={() => void send()}>发送</Button></Group>
       {showConfig && <div ref={configRef} className="new-conversation-config">
-        <Group className="new-conversation-config-header"><div><Text fw={650}>成员与模型</Text><Text size="xs" c="dimmed">每个标签是一位成员；点击右侧＋添加多人协作</Text></div></Group>
+        <Group className="new-conversation-config-header"><div><Text fw={650}>成员与模型</Text><Text size="xs" c="dimmed">配置完成后点击右侧＋添加，最多 {MAX_DRAFT_MEMBERS} 位成员</Text></div></Group>
         <div className="new-conversation-details-row">
           <Select className="new-conversation-primary" comboboxProps={memberComboboxProps} label="主 Agent" value={primary} data={members.map((member, index) => ({ value: String(index), label: member.name || `成员 ${index + 1}` }))} onChange={value => setPrimary(value ?? "0")}/>
           <TextInput className="new-conversation-title-field" label="会话名称（可选）" placeholder="默认使用首行内容" value={title} onChange={event => setTitle(event.currentTarget.value)}/>
         </div>
         <MemberTabs members={members} active={activeMember} onSelect={setActiveMember} onAdd={addMember} onRemove={removeMember}/>
+        {memberError && <Alert className="new-conversation-member-alert" color="orange">{memberError}</Alert>}
         <div className="new-conversation-config-body">
-          {members[activeMember] ? <div id={`conversation-member-panel-${activeMember}`} role="tabpanel"><MemberEditor key={activeMember} member={members[activeMember]} tools={tools} client={client} onChange={next => setMembers(current => current.map((value, memberIndex) => memberIndex === activeMember ? next : value))}/></div> : <Button variant="light" onClick={addMember}>＋ 添加第一位成员</Button>}
+          {members[activeMember] ? <div id={`conversation-member-panel-${activeMember}`} role="tabpanel"><MemberEditor key={activeMember} member={members[activeMember]} tools={tools} client={client} onChange={next => { setMembers(current => current.map((value, memberIndex) => memberIndex === activeMember ? next : value)); setMemberError(undefined); }}/></div> : <Button variant="light" onClick={addMember}>＋ 添加第一位成员</Button>}
           {!tools.some(tool => tool.found && tool.supported) && <Alert color="orange">未检测到可用于会话的工具。请安装并登录受支持的 provider CLI。</Alert>}
         </div>
       </div>}

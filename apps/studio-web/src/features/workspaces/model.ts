@@ -38,6 +38,22 @@ export function defaultMemberName(model: string): string {
   return model.trim();
 }
 
+export const MAX_DRAFT_MEMBERS = 5;
+
+export function draftMemberIssue(members: MemberChoice[]): { index: number; message: string } | undefined {
+  if (!members.length) return { index: 0, message: "请先添加一位成员。" };
+  const names = new Set<string>();
+  for (const [index, member] of members.entries()) {
+    const name = member.name.trim();
+    if (!name || !member.toolId.trim() || !member.model.trim()) {
+      return { index, message: `请先完成成员 ${index + 1} 的配置：填写名称并选择工具和模型。` };
+    }
+    if (names.has(name)) return { index, message: `成员 ${index + 1} 的名称与其他成员重复，请修改名称。` };
+    names.add(name);
+  }
+  return undefined;
+}
+
 export function removeDraftMember(state: { members: MemberChoice[]; active: number; primary: number }, index: number) {
   if (state.members.length <= 1 || !Number.isInteger(index) || index < 0 || index >= state.members.length) return state;
   const members = state.members.filter((_, memberIndex) => memberIndex !== index);
