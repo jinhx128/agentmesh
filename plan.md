@@ -498,10 +498,11 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
   - 依赖：P5.Z；文件：clean-state/CLI/native/scale E2E与诊断；产出：全验收报告。
   - 安装/外审通路：测试CLI安装至独立临时prefix，桌面安装至独立测试app bundle，隔离新数据目录；不覆盖`/opt/homebrew/bin/agentmesh`或用户正式App。先用新版CLI以真实Opus验证run→review→current prompt/attach→decide→status及外置packet/权限/恢复，把验证结果及二进制路径/版本/hash放入P6.1审查材料，再由固定旧版AgentMesh调用reviewer审查；验证及审查均通过后才切换为P6.2/P6.Z外审工具；未通过则P6.1不完成，旧版保留用于排障外审，不能用降级代替新通路门禁。
   - 验证：A1–A19、完整`npm test`、前端构建、边界、desktop sidecar打包及真实安装；桌面在无全局AgentMesh CLI的环境可用；CLI在无桌面的环境可用；SDK tarball在干净项目安装并通过导出/类型/HTTP/SSE/服务缺失/版本冲突测试，公开产物不依赖未发布私包；未测平台列明，不能借skip宣称全部。D；提交：`测试(client)：验证统一客户端安装与恢复`。
-- [ ] P6.2 用户文档与帮助。
+- [x] ~~P6.2 用户文档与帮助。~~
   - 依赖：P6.1；文件：README、index.html、Studio Manual、canonical skill、SDK/CLI、新数据恢复说明。
   - 动作/产出：新用户全GUI教程、外部接入、能力限制、无旧数据兼容说明，去旧产品定义。
   - 验证：help命令/链接/术语/截图、非Git无diff、关窗和退出说明；开发版/发布版能力区分。D；提交：`文档：说明工作空间会话客户端及外部入口`。
+  - 完成记录（2026-11-08）：README、官网、应用内手册、客户端协议与 canonical Skill 已统一为工作空间优先客户端；明确单/团队会话、统一消息流、成员与附件权限、文件/Git、`AGENTMESH_HOME`、持久回执、重启冻结、关窗/退出差异、旧数据不兼容和 SDK 未发布边界。文档/恢复定向 4/4 通过，前端构建退出0；详见[P6.2.md](docs/reviews/workspace-client/P6.2.md)。按用户指令，最终全量仍延后到全部实现与文档定稿之后。
 - [ ] P6.Z 最终交付门禁。
   - 依赖：P6.1–P6.2；产出：ready/not_ready/needs_decision，接受/拒绝/未解发现、验证/跳过/残余风险、最终决策、源码commit与下一步。
   - 验证：最终树适用回归、安装体验、new-state备份恢复、使用P6.1验证过的独立prefix新版AgentMesh做独立review/decide（记录二进制hash）；发布/签名/推送/正式安装替换按当时授权另行执行。D；提交：`文档：校准独立工作客户端交付证据`。
@@ -537,5 +538,5 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - 本版覆盖所有最新决定；旧五轮审查只保留为历史证据，见[设计审查记录](docs/reviews/workspace-client/2026-11-05-design-review.md)。
 - 本轮独立review：workflow-20261105233047（1 Must/3 Should/3 Nit）、workflow-20261105233914（前轮闭合，新增2 Should/2 Nit）、workflow-20261106001040（前轮闭合，仅2 Nit）。均真实fresh/hermetic、exit 0；末轮两处表述逐字收敛后主控自审关闭，没有再做第四轮整文复审。
 - 文档验证：12节连续、12项需求、18项验收、26个唯一slice、7个阶段及Z门禁；链接、占位符、尾空格与git diff --check通过。核对了当前CLI命令族、coordinator权限、旧许可路径与构建/测试脚本；没有运行产品测试。实施已进入P0.1；设计审查不替代产品阶段验收。
-- **唯一当前下一步：P6.1—干净安装、多入口与故障回归。**P4/P5阶段门禁已关闭：固定Opus5集中审查和三轮修复复核完成，用户现场确认中文与跨窗拖拽，窗口级连续录像已由AVFoundation核对时长、尺寸、帧率与抽帧内容。P6.1才执行用户要求的最终全量回归；此前未跑全量。**执行优先约束：局部修复只做定向回归；完整`npm test`、最终安装和规模验收统一在P6.1。**
+- **唯一当前下一步：P6.1—在全部实现和文档定稿后的最终全量回归。**P6.2 已完成；安装、SDK、Desktop sidecar、10×10,000 事件规模、真实 Opus5 call 与新 CLI 的 Review Gate/current prompt-attach 已通过定向验收。按用户最新指令，完整 `npm test` 只运行一次并放在此最终树；通过后关闭 P6.1，再进入 P6.Z 的最终独立审查与决策。
 - 设计阶段未改业务代码/用户数据。实施自2026-11-06开始，各slice收尾记录真实验证和提交；不自动删除用户旧数据。

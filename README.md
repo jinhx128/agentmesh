@@ -9,30 +9,46 @@ shell command 注册成可复用的 agents，再用统一的 workflow、packet�
 同一套本地协议里，让 plan、execute、verify、review、decide 这些步骤可以被追踪、
 重试、交接和复盘。
 
-## 工作空间客户端开发状态（未发布）
+## 工作空间客户端
 
-当前分支按 [plan.md](plan.md) 改造独立工作空间客户端，**产品仍为 not_ready**。
-P0/P1 完成，P2 共享运行服务、认证入口和外部协议已实现并完成阶段独立审查。
-P3–P6 的统一会话界面、成员授权/续聊、自然语言协作、文件/Git 和最终安装门禁尚未完成。
-旧首页仍使用先前路由，当前会显示未实现路由错误；这是阶段中间态，不代表完整桌面产品可用。
-历史 Room 功能的证据留在 docs/reviews/rooms，不作为新版入口已开放的承诺。
+当前分支把 AgentMesh 改造成以工作空间为核心的独立客户端。实现已覆盖 Desktop、CLI、SDK、共享
+runtime、单人与团队会话、自然语言协作、文件附件、文件预览和 Git 隔离交付；最终可用性以
+`plan.md` 的 P6 安装、全量回归和独立审查门禁为准。公共 SDK 目标
+`@jinhx128/agentmesh-sdk` 已通过本地 tarball 独立构建安装验证，但**尚未公开发布**。
 
-- Desktop 和 studio CLI 通过认证代理连接同一按需 runtime；关闭窗口仅断开视图，后台工作继续。
-  Cmd+Q 提供取消、后台继续并退出、停止后退出；安全停止会影响其他窗口和 CLI 工作，先显示影响范围。
-- CLI/SDK 无 GUI 可打开工作空间、创建/发送/查询会话、读事件；requestId 持久幂等，断流按游标补齐。
-  服务重启冻结旧队列，CLI 新启动或新消息不会顺带解冻；显式 resume 校验 revision。
-  当前仅持久接收消息，真实成员投递与同 binding 续聊等待 P3/P4，不把接受回执当模型已执行。
-- 独立 call/run/flow 使用共享服务，正文和 packet 放用户私有 client-v1 authority。
-  current 通过 flow prompt/attach 和 packet read 访问受控材料，不在业务根生成新的 .agentmesh/runs/calls。
-  rooms 命令返回退出码2/REMOVED_COMMAND；不导入、迁移或自动删除旧数据。
-- 桌面、终端 CLI、外部客户端 Skill、SDK 是可选安装入口。桌面内置 runtime，不要求全局 AgentMesh CLI；
-  provider CLI 仍须独立安装认证。SDK 仅连接已安装服务，不下载或启动服务。
-- 公共 SDK 目标名为 @jinhx128/agentmesh-sdk，**未发布**；内部 workspace 包仍为私有 @agentmesh/sdk。
-  本地运行 npm run build:sdk，再 npm pack ./dist-release/sdk；产物包含独立 ESM JS/类型和协议声明，
-  已以干净项目安装 tarball 验证 HTTP/SSE，不要求克隆仓库或安装内部私包。
-- 使用当前源码先读 agentmesh help conversations、agentmesh help service、agentmesh help packet。
-  新版入口详见 [客户端协议](docs/diagnostics/workspace-clients.md)、[SDK](packages/sdk/README.public.md)、
-  [P2.3验证](docs/reviews/workspace-client/P2.3.md)。其他说明仍包含历史 v0.3.5/旧引擎内容，不能用其绕回旧Room执行。
+### 主要路径
+
+1. 打开一个本地目录作为工作空间。
+2. 新建单人会话，或创建 2–32 人团队会话并选择主 Agent。
+3. 在统一消息流中直接交办；`@` 只定向成员，`/` 打开命令，附件可逐成员授予只读或编辑权限。
+4. 通过顶部成员条管理成员与主 Agent；切换主 Agent 只影响后续默认接收者。
+5. 右侧面板按需查看文件、附件和 Git 变更；Git 成果先预览，再由用户确认应用。
+6. 关闭窗口只断开界面，后台工作继续。`Cmd+Q` 先展示影响，可选择取消、后台继续并退出或安全停止。
+
+### 入口与边界
+
+- Desktop 内置 app-managed runtime，不要求安装全局 AgentMesh CLI；provider CLI 仍需单独安装和登录。
+- CLI、SDK 和外部客户端 Skill 是可选入口。它们只连接认证 loopback runtime；SDK 不启动服务。
+- 新版会话与活动数据写入 client-v1 authority，runtime 发现写入 runtime-v1。设置绝对路径
+  `AGENTMESH_HOME` 可隔离安装或恢复演练；显式 `AGENTMESH_RUNTIME_DIRECTORY` 仍可覆盖 runtime 目录。
+- 服务重启后的现有队列冻结，必须用当前 revision 显式恢复。新 CLI 启动和新发送不会自动解冻。
+- 接收回执不等于成员已经执行。已知未启动失败可显式重试；未知退出或副作用保留证据，不能自动重放。
+- 不导入或迁移旧 Room、Call、Run、provider native locator 或旧路由。`rooms` 命令返回退出码
+  2 / `REMOVED_COMMAND`；不要恢复旧 Room 调度来掩盖新版错误。旧数据不会被自动删除。
+- non-Git 工作空间支持文件浏览和直接工作，但不提供 diff、内容快照、版本历史或一键回滚。
+- 正式审阅、签名、公证、发布、推送和替换 `/Applications/AgentMesh.app` 或全局 CLI 仍需单独授权。
+
+新版协议与示例见 [客户端协议](docs/diagnostics/workspace-clients.md)、
+[SDK](packages/sdk/README.public.md) 和 [工作空间客户端验收记录](docs/reviews/workspace-client/)。
+使用源码时可先运行：
+
+```bash
+npm install
+npm run build
+node dist-node/packages/cli/src/cli.js --help
+node dist-node/packages/cli/src/cli.js help conversations
+node dist-node/packages/cli/src/cli.js help packet
+```
 
 以下 v0.3.5 发布下载和历史运行示例保留为既有发布说明，**不包含当前未发布改造**。
 

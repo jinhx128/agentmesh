@@ -1,7 +1,6 @@
-# 新版工作空间客户端协议（开发中，未发布）
+# 工作空间客户端协议
 
-唯一计划与当前阶段见根 `plan.md`；完整桌面产品仍为 not_ready。
-P2 提供共享运行服务与传输，P3–P6 继续实现 UI、成员投递/授权、协作、文件/Git 与安装验收。
+唯一计划、当前阶段和最终门禁见根 `plan.md`。桌面端以工作空间和会话为核心；CLI、SDK 与外部客户端通过认证 loopback runtime 接入同一协议。公共 SDK 尚未发布。
 
 ## 本机运行服务
 
@@ -16,7 +15,7 @@ agentmesh conversations events <conversation-id> --workspace-id <workspace-uuid>
 
 创建 JSON 包含 workspaceId、title、mode（single/team）、primaryParticipantIndex，
 以及 participants（profileId/name/responsibility）；团队初始至少两人，单人恰好一人。
-当前发送回执表示已持久接收，尚不保证成员已执行；真实投递和成员能力由 P3/P4 接入。
+发送回执表示已持久接收，不保证成员已完成执行。主 Agent 切换、工作协调权、成员授权和文件权限分别校验。
 控制命令 pause/resume/delete/restore 必须带 --expected-revision，先 show/status 获取当前值。
 重启会冻结已有队列，单纯 CLI 启动和新发送不解冻；恢复已删除会话为 paused，已取消消息不重跑。
 
@@ -26,7 +25,7 @@ SSE 与分页共享 sequence 游标；断线后从最后处理的 sequence 补�
 已冻结队列不会因反复重启累积冻结事件。到限拒绝新增普通写入并返回
 CONVERSATION_LIMIT_REACHED，保留已有历史，需另建会话。show默认返回最近20条消息，
 list返回摘要，完整事件通过分页/SSE读取；不会静默裁剪回执或授权历史。
-P6仍需验证固定规模的吞吐/内存，当前全文件事务实现不宣称无限历史或恒定写入开销。
+固定规模吞吐/内存由最终门禁记录；全文件事务实现不宣称无限历史或恒定写入开销。
 
 Desktop 和 `agentmesh studio` 均为认证代理。关闭窗口或退出界面只 detach，
 安全停止前预览跨工作空间影响，未知进程/结果保留 owner。已确认停止的 CLI 等待端返回
@@ -40,7 +39,7 @@ Desktop 和 `agentmesh studio` 均为认证代理。关闭窗口或退出界面�
 
 可在 call/run/flow 命令传 --request-id，重试先返回原结果；结果丢失保留 unknown，禁止重复执行。
 --conversation-id 必须显式传入并与当前工作空间匹配；未传保持独立，不猜最近会话。
-WorkItem 由 P4 创建，目前不存在的 --work-item-id 会拒绝。
+WorkItem 由自然语言或受控命令创建；不存在的 --work-item-id 会拒绝，不猜最近工作项。
 
 ```sh
 agentmesh flow prompt <run-id> --stage plan
@@ -59,7 +58,7 @@ agentmesh flow status <run-id> --json
 发现默认 read scope；写操作显式申请 service scope。仅同用户、owner-only 元数据和 literal loopback；
 实例、epoch、协议与数据版本不合则拒绝，不另启 owner。
 
-默认新 authority 为 client-v1，服务发现为 runtime-v1，审查会话为 review-v1。
+默认新 authority 为 client-v1，服务发现为 runtime-v1，审查会话为 review-v1。绝对路径 `AGENTMESH_HOME` 可统一隔离这些用户状态；显式 runtime/data 参数优先。
 不兼容或迁移旧数据，也不自动删除。备份覆盖新会话/索引/完成活动数据；prepared/unknown
 先核对，不能通过备份/恢复重放副作用。provider 私有历史与认证不纳入备份承诺。
 正式安装替换、发布和推送均未执行。

@@ -18,19 +18,29 @@ the special `current` agent.
 AgentMesh Skill teaches the entry agent to call the local `agentmesh` CLI. The
 skill is not a second orchestration engine.
 
-## Workspace client development boundary (P2, 未发布)
+## Workspace client boundary
 
-当前分支采用共享 runtime：Desktop 与 studio CLI 仅作认证 UI proxy，关闭窗口不停止后台工作。
-Cmd+Q 先预览跨工作空间影响，再选择取消、后台继续或安全停止；unknown 保留 owner，不能盲目重放。
-P2 提供新版会话传输，完整产品仍 not_ready；P3–P6 的统一界面、成员授权/投递/续聊、意图和文件/Git尚未完成。
+AgentMesh Desktop 是以工作空间为核心的独立客户端。Desktop、CLI、SDK 与外部入口 agent
+共用认证 runtime。关闭窗口只断开 UI lease，后台工作继续；closing the window never stops runtime work. Visible Quit shows cross-workspace impact before cancel, background,
+or confirmed stop. Unknown owners or outcomes retain evidence and must never be replayed blindly.
 
-- New CLI: first read agentmesh help conversations and agentmesh help service. Use workspaces open to obtain an explicit workspace UUID; create/send/status/events and revision-checked pause/resume/delete/restore share the authenticated API.
-- Service restart freezes old queues; new CLI startup and sends never implicitly resume them. Restoring a deleted conversation leaves it paused. A receipt means persisted acceptance, not model execution.
-- rooms returns exit code 2 and REMOVED_COMMAND: 请使用 agentmesh conversations，旧数据不自动导入。Do not recover the old Room execution path to hide unavailable UI routes.
-- Independent call/run/flow retain configuration, workflows/presets, review and current stages. Pass --request-id for durable retry identity and --conversation-id only when intentionally linking a known conversation; never infer the latest conversation. Nonexistent WorkItem IDs are rejected until P4 creates them.
-- New packet/prompt/output lives in private client-v1 activity authority, outside business roots. Use flow prompt/attach and packet read <run-id> --workspace-id <id> --path <relative-artifact>; do not interpret agentmesh-artifact references as filesystem paths. Old packet paths return UNSUPPORTED_DATA_VERSION.
-- SDK local tarball target @jinhx128/agentmesh-sdk is not published. It contains ESM JS/types with no internal private packages, connects to an installed local service, defaults to read scope and does not install or start runtime. See packages/sdk/README.public.md.
-- These development commands do not update the separately installed v0.3.5 CLI or App. Use current help from the actual binary; final installation/publishing remains a separate authorized operation. Never delete user old data automatically.
+- Use `agentmesh workspaces open` to obtain an explicit workspace UUID. Use `agentmesh conversations`
+  for create/list/show/status/send/events and revision-checked lifecycle commands. Create single or team
+  conversations with stable request IDs, send messages, read paginated/SSE events, and use
+  revision-checked pause/resume/delete/restore commands.
+- A receipt means durable acceptance, not model completion. Restart freezes existing queues; a new
+  CLI launch or new send never resumes them implicitly. Restoring a deleted conversation leaves it paused.
+- Members, primary-Agent changes, work authority, file/attachment permissions, and file execution
+  roots are separate authorization boundaries. Never infer a workspace, conversation, participant,
+  WorkItem, native session, or permission grant from recent state.
+- `rooms` returns exit code 2 / `REMOVED_COMMAND`. Do not recover the old Room path or import native
+  locators. Old data is neither migrated nor automatically deleted.
+- Independent call/run/flow and private packet artifacts remain available. Use `flow prompt/attach`,
+  `packet read`, or the SDK artifact API; `agentmesh-artifact:` values are not filesystem paths.
+- The public target `@jinhx128/agentmesh-sdk` is built and installed from local tarballs for testing,
+  but has not been published. It connects to an existing service and never installs or starts one.
+- Set an absolute `AGENTMESH_HOME` for isolated install/recovery drills. Use a temporary app copy and
+  npm prefix; do not replace the formal app or global CLI without separate authorization.
 
 Default flow:
 

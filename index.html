@@ -651,7 +651,7 @@
         <a href="#components">组件</a>
         <a href="#install">安装</a>
         <a href="#adapters">工具</a>
-        <a href="#rooms">协作群</a>
+        <a href="#rooms">协作</a>
         <a href="#workflow">工作流</a>
         <a href="#reviewer-sessions">会话</a>
         <a href="#config">配置</a>
@@ -666,7 +666,7 @@
           <h1>AgentMesh</h1>
           <p class="lead">
             把 Codex、Claude Code、Cursor、Antigravity、OpenCode 和自定义命令接入同一套本地
-            workflow 协议。独立工作空间客户端正在改造，共享 runtime 与新版外部入口已实现，完整会话界面仍待验收。
+            工作空间会话与 workflow 协议。Desktop、CLI、SDK 和外部客户端共用认证 runtime；最终门禁见计划与验收记录。
           </p>
           <div class="hero-actions">
             <a class="button" href="https://github.com/jinhx128/agentmesh/releases/tag/v0.3.5">下载 v0.3.5</a>
@@ -708,7 +708,7 @@
             <br />
             <span class="console-line"><span class="prompt">$</span> agentmesh flow dispatch run-123 --stage all</span>
             <span class="console-line ok">plan -> execute -> verify -> review -> decide</span>
-            <span class="console-line dim">events and artifacts written to .agentmesh/runs/run-123</span>
+            <span class="console-line dim">events and artifacts written to private client-v1 authority</span>
           </div>
         </div>
       </div>
@@ -922,13 +922,13 @@ agentmesh skill verify --target codex --json</code></pre>
       <section id="rooms" class="band">
         <div class="section-inner">
           <div class="section-title">
-            <h2>工作空间客户端开发进度</h2>
-            <p>当前分支未发布，产品 not_ready；P2 共享运行服务已实现，P3–P6 统一界面和工作闭环尚未完成。</p>
+            <h2>独立工作空间客户端</h2>
+            <p>打开本地目录，创建单人或团队会话，在统一消息流中交办、查看文件与交付；最终可用性以 P6 安装、回归和独立审查门禁为准。</p>
           </div>
           <div class="grid-3">
-            <article class="card"><h3>共享运行服务</h3><p>Desktop、studio CLI 和外部入口共用认证 runtime。关闭窗口只断开界面，后台工作继续；退出可取消、后台继续或查看影响后安全停止。</p></article>
-            <article class="card"><h3>可靠的外部入口</h3><p>新版会话 API/CLI/SDK 提供持久 requestId、SSE 游标和重启冻结。普通启动不解冻，恢复须显式操作。独立 Call/Run 的私有 packet 不写业务根，rooms 入口已移除且不迁移旧数据。</p></article>
-            <article class="card"><h3>尚待验收</h3><p>P3 的统一会话界面和成员授权/续聊、P4 自然语言协作、P5 文件与 Git、P6 完整安装体验仍在实施。SDK 已完成本地独立 tarball 验证，尚未发布，不能宣称完整产品可用。</p></article>
+            <article class="card"><h3>工作空间优先</h3><p>左侧按工作空间分组；中间是用户和全部成员的统一消息流；顶部成员条只用于成员管理。文件与 Git 面板可按空间收起。</p></article>
+            <article class="card"><h3>可靠的外部入口</h3><p>Desktop、CLI、SDK 共用认证 loopback runtime。持久 requestId、SSE 游标和显式恢复可用；关闭窗口只断开界面，后台继续工作。</p></article>
+            <article class="card"><h3>安装与兼容边界</h3><p>Desktop 内置 app-managed runtime，不要求全局 CLI。旧 Room/Call/Run 数据不导入也不自动删除；SDK 已做本地 tarball 验证但尚未公开发布。</p></article>
           </div>
           <p><a href="plan.md">唯一计划与状态</a> · <a href="docs/diagnostics/workspace-clients.md">新版客户端协议</a> · <a href="docs/reviews/workspace-client/P2.3.md">实现与验证</a></p>
         </div>
