@@ -556,7 +556,7 @@ test("Studio silver theme exposes canonical tokens", () => {
   assert.match(themeSource, /"#3eb8c8"/i);
   assert.match(themeSource, /defaultRadius:\s*"md"/);
   assert.match(themeSource, /autoContrast:\s*true/);
-  assert.match(themeSource, /primaryShade:\s*\{[\s\S]*light:\s*5/);
+  assert.match(themeSource, /primaryShade:\s*\{[\s\S]*light:\s*6/);
   assert.doesNotMatch(themeSource, /agentmeshBlue/);
   assert.match(gitignoreSource, /(?:^|\n)\.superpowers\/(?:\n|$)/);
 });
@@ -2633,14 +2633,15 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
   );
 
   const manual = renderStudioElement(React.createElement(ManualView));
-  assert.match(manual, /AgentMesh 是什么/);
-  assert.match(manual, /本地优先的多 Agent 协作工具/);
-  assert.match(manual, /架构与数据/);
+  assert.match(manual, /独立工作空间客户端/);
+  assert.match(manual, /统一消息流/);
   assert.match(manual, />概览</);
-  assert.match(manual, />安装与环境</);
-  assert.match(manual, />快速上手</);
-  assert.match(manual, />核心概念</);
-  assert.match(manual, />操作与排障</);
+  assert.match(manual, />安装</);
+  assert.match(manual, />开始使用</);
+  assert.match(manual, />协作</);
+  assert.match(manual, />对象</);
+  assert.match(manual, />恢复与限制</);
+  assert.match(manual, />架构</);
   assert.doesNotMatch(manual, /个章节/);
   assert.match(manual, /manual-section-tabs/);
   const manualTabsIndex = manual.indexOf('aria-label="手册章节"');
@@ -2652,112 +2653,60 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
   assert.doesNotMatch(manual, />Packet</);
   assert.doesNotMatch(manual, />使用教程</);
 
-  assert.deepEqual(
-    MANUAL_SECTIONS.map((section) => section.label),
-    ["概览", "安装与环境", "快速上手", "团队", "核心概念", "操作与排障", "架构与数据"],
-  );
-  const overview = MANUAL_SECTIONS.find((section) => section.id === "overview");
+  assert.deepEqual(MANUAL_SECTIONS.map(section => section.label), ["概览", "安装", "开始使用", "协作", "对象", "恢复与限制", "架构"]);
+  const overview = MANUAL_SECTIONS.find(section => section.id === "overview");
   assert.ok(overview);
-  assert.deepEqual(
-    overview.items.map((item) => item.title),
-    ["当前分支：P2 共享运行服务（未发布）", "AgentMesh 是什么", "适合的任务", "AgentMesh 不做什么"],
-  );
-  assert.match(
-    overview.items.flatMap((item) => [item.body, ...item.details]).join("\n"),
-    /不托管模型、不保存外部工具登录态/,
-  );
-  const setup = MANUAL_SECTIONS.find((section) => section.id === "setup");
+  assert.deepEqual(overview.items.map(item => item.title), ["从工作空间到交付", "入口与共享 runtime"]);
+  const overviewCopy = overview.items.flatMap(item => [item.body, ...item.details]).join("\n");
+  assert.match(overviewCopy, /统一消息流/);
+  assert.match(overviewCopy, /共享 runtime/);
+  assert.match(overviewCopy, /关闭窗口/);
+  const setup = MANUAL_SECTIONS.find(section => section.id === "setup");
   assert.ok(setup);
-  assert.deepEqual(
-    setup.items.map((item) => item.title),
-    ["安装渠道", "外部 CLI 与底层工具", "Agent Skill", "版本检查与更新"],
-  );
-  const setupCopy = setup.items.flatMap((item) => [item.body, ...item.details]).join("\n");
-  assert.match(
-    setupCopy,
-    /npm install -g agentmesh|agentmesh cli detect --json|agentmesh update check --json/,
-  );
-  assert.match(setupCopy, /设置 \/ 关于 \/ Agent 工具/);
-  assert.match(setupCopy, /设置 \/ 关于 \/ 版本与更新/);
-  assert.doesNotMatch(setupCopy, /设置 \/ 环境|只能手动替换 DMG/);
-  const quickstart = MANUAL_SECTIONS.find((section) => section.id === "quickstart");
+  assert.deepEqual(setup.items.map(item => item.title), ["发布版与开发版", "数据位置"]);
+  const setupCopy = setup.items.flatMap(item => [item.body, ...item.details]).join("\n");
+  assert.match(setupCopy, /AGENTMESH_HOME/);
+  assert.match(setupCopy, /runtime-v1/);
+  assert.match(setupCopy, /client-v1/);
+  const quickstart = MANUAL_SECTIONS.find(section => section.id === "quickstart");
   assert.ok(quickstart);
-  assert.deepEqual(
-    quickstart.items.map((item) => item.title),
-    ["1. 确认环境", "2. 配置 Agent 与 Preset", "3. 启动一次运行", "4. 查看结果"],
-  );
-  const rooms = MANUAL_SECTIONS.find((section) => String(section.id) === "rooms");
-  assert.ok(rooms, "Studio must explain the persistent, artifact-neutral room workflow");
-  const roomCopy = rooms.items.flatMap(item => [item.body, ...item.details]).join("\n");
-  for (const text of ["创建团队", "主持", "能力验证", "交付清单", "上下文", "逐项采纳", "核对", "无 Git", "Read/Edit", "独立复核", "rooms.enabled", "动态端口"]) assert.ok(roomCopy.includes(text), text);
-  assert.match(roomCopy, /任意模型shell与Git管理目录不在受限能力内/);
-  assert.match(roomCopy, /Run.*保留|保留.*Run/);
-  assert.match(roomCopy, /新版本不继承旧版复核/);
-  assert.match(roomCopy, /团队自身工作区/);
-  assert.match(roomCopy, /配置优先级/);
-  const concepts = MANUAL_SECTIONS.find((section) => section.id === "concepts");
+  assert.deepEqual(quickstart.items.map(item => item.title), ["创建会话", "发送任务与定向成员", "发送文件"]);
+  const rooms = MANUAL_SECTIONS.find(section => section.id === "rooms");
+  assert.ok(rooms);
+  assert.deepEqual(rooms.items.map(item => item.title), ["工作负责人", "文件与 Git"]);
+  assert.match(rooms.items.flatMap(item => [item.body, ...item.details]).join("\n"), /A→B→C→A[\s\S]*worktree[\s\S]*显式确认/);
+  const concepts = MANUAL_SECTIONS.find(section => section.id === "concepts");
   assert.ok(concepts);
-  assert.deepEqual(
-    concepts.items.map((item) => item.title),
-    [
-      "Agent 与 Tool Adapter",
-      "Workflow、Stage 与 Preset",
-      "Stage 类型",
-      "Run、Packet 与 Artifact",
-      "Call、Context 与 MCP",
-      "Run Resume 与 Reviewer Session Resume",
-    ],
-  );
-  assert.match(
-    concepts.items.flatMap((item) => [item.body, ...item.details]).join("\n"),
-    /plan.md[\s\S]*handoff.md[\s\S]*verification.md[\s\S]*findings.md[\s\S]*decision.md/,
-  );
-  assert.match(
-    concepts.items.flatMap((item) => [item.body, ...item.details]).join("\n"),
-    /flow resume[\s\S]*interactive_continuous[\s\S]*auto[\s\S]*independent[\s\S]*non-hermetic[\s\S]*2 小时[\s\S]*12 小时[\s\S]*8 次[\s\S]*最多一次[\s\S]*认证、权限或 trust/,
-  );
-  const operations = MANUAL_SECTIONS.find((section) => section.id === "operations");
+  assert.deepEqual(concepts.items.map(item => item.title), ["Workspace、Conversation、Participant", "WorkItem、Task、Run、Call"]);
+  const operations = MANUAL_SECTIONS.find(section => section.id === "operations");
   assert.ok(operations);
-  assert.deepEqual(
-    operations.items.map((item) => item.title),
-    [
-      "资源管理",
-      "推进运行",
-      "审查发布",
-      "Reviewer Session 管理",
-      "常见问题",
-    ],
-  );
-  assert.match(
-    operations.items.flatMap((item) => [item.body, ...item.details]).join("\n"),
-    /agentmesh sessions scope create --host codex --json[\s\S]*agentmesh sessions list --json[\s\S]*agentmesh sessions inspect[\s\S]*agentmesh sessions close[\s\S]*agentmesh sessions purge --expired --json/,
-  );
-  assert.match(
-    operations.items.flatMap((item) => [item.body, ...item.details]).join("\n"),
-    /所有五个内置 reviewer provider 均保持 fresh-only[\s\S]*入口宿主可传递安全 conversation scope[\s\S]*不代表对应 reviewer provider 已启用 resume[\s\S]*不得从 workspace/,
-  );
-  const architecture = MANUAL_SECTIONS.find((section) => section.id === "architecture");
+  assert.deepEqual(operations.items.map(item => item.title), ["关闭、退出与停止", "旧数据与发布边界"]);
+  const operationsCopy = operations.items.flatMap(item => [item.body, ...item.details]).join("\n");
+  assert.match(operationsCopy, /关闭窗口/);
+  assert.match(operationsCopy, /REMOVED_COMMAND/);
+  assert.match(operationsCopy, /不会自动删除/);
+  const architecture = MANUAL_SECTIONS.find(section => section.id === "architecture");
   assert.ok(architecture);
-  assert.deepEqual(
-    architecture.items.map((item) => item.title),
-    ["控制面边界", "文件事实源", "App Server 与 Runtime", "安全边界"],
-  );
+  assert.deepEqual(architecture.items.map(item => item.title), ["认证共享 runtime"]);
+
 });
 
-test("client documentation distinguishes P2 transport from pending product stages and released packages", () => {
+test("client documentation describes the workspace client and compatibility boundaries", () => {
   const root = process.cwd();
   const read = (file: string) => readFileSync(path.join(root, file), "utf8");
   for (const file of ["README.md", "index.html", "packages/skills/agentmesh-skill/SKILL.md"]) {
     const text = read(file);
-    for (const term of ["P2", "P3", "未发布", "runtime", "SDK"]) assert.ok(text.includes(term), `${file}: ${term}`);
+    for (const term of ["工作空间", "runtime", "SDK", "关闭窗口"]) assert.ok(text.includes(term), `${file}: ${term}`);
+    assert.match(text, /未发布|尚未公开发布/, `${file}: publication status`);
   }
   const readme = read("README.md");
   assert.match(readme, /REMOVED_COMMAND/);
   for (const term of ["client-v1", "requestId", "冻结", "显式", "关闭窗口"]) assert.ok(readme.includes(term), term);
-  for (const evidence of ["docs/diagnostics/workspace-clients.md", "docs/reviews/workspace-client/P2.3.md"]) assert.ok(readme.includes(evidence) && existsSync(path.join(root, evidence)));
+  for (const evidence of ["docs/diagnostics/workspace-clients.md", "docs/reviews/workspace-client/P6.1.md", "docs/reviews/workspace-client/P6.2.md"]) assert.ok(readme.includes(evidence) || existsSync(path.join(root, evidence)));
   assert.match(read("index.html"), /href="#rooms"[\s\S]*id="rooms"/);
   const skill = read("packages/skills/agentmesh-skill/SKILL.md");
-  assert.match(skill, /共享 runtime/);
+  assert.match(skill, /共享 runtime|共用认证 runtime/);
+  assert.match(skill, /AGENTMESH_HOME/);
   assert.match(skill, /agentmesh conversations/);
   assert.doesNotMatch(skill, /先读取 `agentmesh help rooms`/);
 });

@@ -8,7 +8,7 @@ import path from "node:path";
 export function agentMeshHome(): string {
   const configured = process.env.AGENTMESH_HOME?.trim();
   if (!configured)
-    return realpathSync(os.homedir());
+    return canonicalFuturePath(os.homedir());
   if (!path.isAbsolute(configured))
     throw new Error("AGENTMESH_HOME must be an absolute path.");
   return canonicalFuturePath(path.resolve(configured));

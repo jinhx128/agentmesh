@@ -32,7 +32,7 @@ runtime、单人与团队会话、自然语言协作、文件附件、文件预�
 - 新版会话与活动数据写入 client-v1 authority，runtime 发现写入 runtime-v1。设置绝对路径
   `AGENTMESH_HOME` 可隔离安装或恢复演练；显式 `AGENTMESH_RUNTIME_DIRECTORY` 仍可覆盖 runtime 目录。
 - 服务重启后的现有队列冻结，必须用当前 revision 显式恢复。新 CLI 启动和新发送不会自动解冻。
-- 接收回执不等于成员已经执行。已知未启动失败可显式重试；未知退出或副作用保留证据，不能自动重放。
+- 同一 `requestId` 和正文重复提交返回原回执，复用 ID 改正文会被拒绝。接收回执不等于成员已经执行；已知未启动失败可显式重试，未知退出或副作用保留证据，不能自动重放。
 - 不导入或迁移旧 Room、Call、Run、provider native locator 或旧路由。`rooms` 命令返回退出码
   2 / `REMOVED_COMMAND`；不要恢复旧 Room 调度来掩盖新版错误。旧数据不会被自动删除。
 - non-Git 工作空间支持文件浏览和直接工作，但不提供 diff、内容快照、版本历史或一键回滚。

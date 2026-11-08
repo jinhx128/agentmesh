@@ -538,5 +538,6 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - 本版覆盖所有最新决定；旧五轮审查只保留为历史证据，见[设计审查记录](docs/reviews/workspace-client/2026-11-05-design-review.md)。
 - 本轮独立review：workflow-20261105233047（1 Must/3 Should/3 Nit）、workflow-20261105233914（前轮闭合，新增2 Should/2 Nit）、workflow-20261106001040（前轮闭合，仅2 Nit）。均真实fresh/hermetic、exit 0；末轮两处表述逐字收敛后主控自审关闭，没有再做第四轮整文复审。
 - 文档验证：12节连续、12项需求、18项验收、26个唯一slice、7个阶段及Z门禁；链接、占位符、尾空格与git diff --check通过。核对了当前CLI命令族、coordinator权限、旧许可路径与构建/测试脚本；没有运行产品测试。实施已进入P0.1；设计审查不替代产品阶段验收。
+  - 进度记录（2026-11-08）：最终全量首跑1624项/1618通过/5失败/1平台跳过；根因是默认HOME未来路径、主题旧断言及应用内手册旧文案。修复后studio-ui、studio、home-isolation与docs定向79/79通过，前端构建退出0；首跑不计通过，当前树将重新执行完整全量。详见[P6.1.md](docs/reviews/workspace-client/P6.1.md)。
 - **唯一当前下一步：P6.1—在全部实现和文档定稿后的最终全量回归。**P6.2 已完成；安装、SDK、Desktop sidecar、10×10,000 事件规模、真实 Opus5 call 与新 CLI 的 Review Gate/current prompt-attach 已通过定向验收。按用户最新指令，完整 `npm test` 只运行一次并放在此最终树；通过后关闭 P6.1，再进入 P6.Z 的最终独立审查与决策。
 - 设计阶段未改业务代码/用户数据。实施自2026-11-06开始，各slice收尾记录真实验证和提交；不自动删除用户旧数据。

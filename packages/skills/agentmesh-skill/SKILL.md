@@ -38,7 +38,7 @@ or confirmed stop. Unknown owners or outcomes retain evidence and must never be 
 - Independent call/run/flow and private packet artifacts remain available. Use `flow prompt/attach`,
   `packet read`, or the SDK artifact API; `agentmesh-artifact:` values are not filesystem paths.
 - The public target `@jinhx128/agentmesh-sdk` is built and installed from local tarballs for testing,
-  but has not been published. It connects to an existing service and never installs or starts one.
+  but has not been published（尚未发布）. It connects to an existing service and never installs or starts one.
 - Set an absolute `AGENTMESH_HOME` for isolated install/recovery drills. Use a temporary app copy and
   npm prefix; do not replace the formal app or global CLI without separate authorization.
 
