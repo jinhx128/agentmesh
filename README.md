@@ -12,8 +12,8 @@ shell command 注册成可复用的 agents，再用统一的 workflow、packet�
 ## 工作空间客户端
 
 当前分支把 AgentMesh 改造成以工作空间为核心的独立客户端。实现已覆盖 Desktop、CLI、SDK、共享
-runtime、单人与团队会话、自然语言协作、文件附件、文件预览和 Git 隔离交付；最终可用性以
-`plan.md` 的 P6 安装、全量回归和独立审查门禁为准。公共 SDK 目标
+runtime、单人与团队会话、自然语言协作、文件附件、文件预览和 Git 隔离交付；最终源码门禁已通过，
+验收结论见 `docs/reviews/workspace-client/P6.Z.md`。公共 SDK 目标
 `@jinhx128/agentmesh-sdk` 已通过本地 tarball 独立构建安装验证，但**尚未公开发布**。
 
 ### 主要路径
