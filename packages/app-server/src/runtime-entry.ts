@@ -11,11 +11,14 @@ import { ConversationIntentClassifier } from "@agentmesh/runtime/src/conversatio
 import { createConversationAttachmentApi } from "@agentmesh/runtime/src/conversations/attachment-api.js";
 import { InvocationResourcePermits, PermitRecoveryInput, PermitRecoveryConflict } from "@agentmesh/runtime/src/invocations/resource-permits.js";
 import { validateConversationProfile } from "@agentmesh/runtime/src/conversations/profile-validation.js";
+import { handleStudioRequest } from "./server.js";
 
 // Installed CLI and Desktop resolve this bundled entrypoint. It opens no GUI.
 const workerEntrypoint = process.env.AGENTMESH_RUNTIME_WORKER_ENTRYPOINT;
 const authorityRoot = path.join(path.dirname(runtimeDirectory(process.env.AGENTMESH_RUNTIME_DIRECTORY, true)), "client-v1");
 const discovery = new StudioDiscovery({ maxWorkers: 2, kindTimeoutMs: { conversationTools: 20_000, conversationToolModels: 20_000 } });
+const settingsDiscovery = new StudioDiscovery({ maxWorkers: 8 });
+const settingsRoute = /^\/api\/(?:catalog|compatibility|(?:v1\/(?:agents|settings|workflows|presets|update)(?:\/|$))|desktop\/integrations(?:\/|$))/;
 const validateProfile = (profile: ConversationProfile): Promise<ConversationProfile> => validateConversationProfile(
   profile,
   toolId => discovery.read("conversationToolModels", { toolId }),
@@ -63,6 +66,18 @@ const service = await runRuntimeService({
       catch { response.writeHead(503, { "content-type": "application/json" }); response.end(JSON.stringify({ code: "TOOL_DISCOVERY_UNAVAILABLE" })); }
       return true;
     }
+    if (settingsRoute.test(route)) {
+      const cwd = process.cwd();
+      await handleStudioRequest(request, response, {
+        cwd,
+        mutationOptions: { cwd, entrypoint: "cli" },
+        authorized: true,
+        entrypoint: "cli",
+        discovery: settingsDiscovery,
+        roomServerId: () => null,
+      });
+      return true;
+    }
     if (route === "/api/recovery/permits" && request.method === "GET") {
       const result = await discovery.read("permitRecovery", {});
       response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify(result)); return true;
@@ -83,7 +98,7 @@ const service = await runRuntimeService({
   onStop: async () => {
     try { await executor.stop(); await worker?.stop(); await capabilities.stop(); }
     catch (error) { executor.resume(); throw error; }
-    discovery.close(); await conversations.stop();
+    discovery.close(); settingsDiscovery.close(); await conversations.stop();
   },
   canIdle: () => (worker?.activeCount() ?? 0) === 0 && capabilities.activeCount() === 0 && executor.activeCount() === 0,
   inspectImpact: async () => {

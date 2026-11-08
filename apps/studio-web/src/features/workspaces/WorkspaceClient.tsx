@@ -11,7 +11,7 @@ import { ManualView } from "../manual/ManualView.js";
 import { NewConversation } from "./NewConversation.js";
 import { MemberActions } from "./MemberActions.js";
 import { InviteMember } from "./InviteMember.js";
-import { RecoveryCenter } from "../recovery/RecoveryCenter.js";
+import { WorkspaceSettingsView } from "./WorkspaceSettingsView.js";
 import { ConversationComposer, type ComposerOptions } from "./ConversationComposer.js";
 import type { ComposerResult } from "./composer.js";
 import { conversationDraftKey, deliveryExplanation, type MemberChoice, type ToolOption, type WorkspaceMeta } from "./model.js";
@@ -266,7 +266,7 @@ export function WorkspaceClient() {
     };
     return <><DesktopQuitDialog /><WorkspaceView workspaces={workspaces} workspaceId={workspaceId} conversations={conversations} tools={tools} selected={selected} onOpen={path => void open(path)} onWorkspace={id => { setWorkspaceId(id); setCreating(false); }} onDeleteConversation={target => setDeleteTarget({ workspaceId: target.workspaceId, conversationId: target.id, revision: target.revision, title: target.title })} onSelect={(id, scope) => { if (scope)
         setWorkspaceId(scope); setSelected(id); setManual(false); setSettings(false); setRecords(undefined); }} onCreate={scope => void startCreate(scope)} onRecords={() => { setManual(false); setSettings(false); void showRecords(); }} onManual={() => { setManual(value => !value); setSettings(false); setRecords(undefined); }} onSettings={() => { setSettings(value => !value); setManual(false); setRecords(undefined); }} busy={busy} error={error} panelFocus={attachmentFocus} panelKey={current ? JSON.stringify([current.workspaceId, current.id, current.executionRootId]) : undefined} panel={current ? onOpenFile => <WorkspaceFilesPanel client={client} conversation={current} focusAttachmentId={attachmentFocus} onOpenFile={onOpenFile} onReference={id => { setComposerOptions(value => { const before = value[draftKey] ?? { participantIds: [], attachmentIds: [] }; return { ...value, [draftKey]: { ...before, attachmentIds: [...new Set([...before.attachmentIds, id])] } }; }); setRefreshVersion(v => v + 1); }}/> : undefined}>
-    {settings ? <Stack><Title order={2}>设置与恢复</Title><Text>工具使用各自 CLI 的登录态；AgentMesh 不复制认证信息。</Text><Button variant="default" onClick={() => void startCreate()} disabled={!workspaceId}>检测工具并配置会话</Button><RecoveryCenter client={client}/></Stack>
+    {settings ? <WorkspaceSettingsView client={client}/>
             : manual ? <ManualView /> : records ? <Stack><Title order={2}>运行记录</Title>{records.length ? records.map((record, index) => <RecordCard key={index} record={record} onConversation={id => { setSelected(id); setRecords(undefined); }}/>) : <Text c="dimmed">此工作空间还没有独立运行记录。</Text>}</Stack>
                 : current ? <Stack className="workspace-conversation">
         <header className="conversation-topbar"><div><Title order={2}>{current.title}</Title><Text size="xs" c="dimmed">{workspaces.find(w => w.id === workspaceId)?.label} / {current.participants.filter(p => p.enabled).length === 1 ? "持续会话" : "团队会话 · 全员消息流"}</Text></div><span className="conversation-state-label">{current.pendingControl ? "正在停止并核对" : current.transport?.queue.frozen ? "队列冻结" : current.state === "deleted" ? "已删除" : "会话已连接"}</span><details className="conversation-actions"><summary aria-label="会话操作">···</summary><div className="conversation-action-menu">

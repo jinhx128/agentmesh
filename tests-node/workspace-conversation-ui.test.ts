@@ -11,6 +11,7 @@ import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
 import { WorkspaceView } from "../apps/studio-web/src/features/workspaces/WorkspaceClient.js";
 import { WorkspaceFilePreview } from "../apps/studio-web/src/features/workspaces/WorkspaceFilePreview.js";
+import { WorkspaceSettingsView } from "../apps/studio-web/src/features/workspaces/WorkspaceSettingsView.js";
 import { inviteCanSubmit } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
 import { conversationDraftKey, defaultMemberName, deliveryExplanation } from "../apps/studio-web/src/features/workspaces/model.js";
 import { spawn } from "node:child_process";
@@ -105,6 +106,11 @@ test("file preview renders multiple tabs and each tab can be closed",()=>{
  const preview={path:'src/index.ts',size:12,hash:'a'.repeat(64),version:'v',mimeType:'text/plain',text:'console.log(1)',truncated:false,binary:false};
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceFilePreview,{tabs:[{key:'src/index.ts',title:'index.ts',preview},{key:'README.md',title:'README.md',preview:{...preview,path:'README.md',text:'# AgentMesh'}}],activeKey:'src/index.ts',onActivate:()=>{},onClose:()=>{},onCollapse:()=>{}})));
  assert.match(html,/role="tablist"/);assert.match(html,/index\.ts/);assert.match(html,/README\.md/);assert.match(html,/aria-label="关闭 README\.md"/);assert.match(html,/收起文件预览/);
+});
+
+test("workspace settings restores the full resource and platform sections",()=>{
+ const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceSettingsView,{client:{} as any})));
+ assert.match(html,/管理资源、环境集成和版本信息/);assert.match(html,/资源/);assert.match(html,/高级/);assert.match(html,/关于/);assert.doesNotMatch(html,/设置与恢复<\/h2>/);
 });
 
 test("team timeline interleaves all senders and member controls never become private chat tabs",async()=>{

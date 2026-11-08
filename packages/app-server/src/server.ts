@@ -174,23 +174,27 @@ export function startStudioServer(options: StudioServerOptions & {
   });
 }
 
-function handleStudioRequest(
+export interface StudioRequestHandlerOptions {
+  cwd: string;
+  configPath?: string;
+  mutationOptions: StudioMutationOptions;
+  /** The caller has already completed its own authenticated transport boundary. */
+  authorized?: boolean;
+  authToken?: string;
+  allowUnauthenticatedBootstrap?: boolean;
+  assetDir?: string;
+  entrypoint: string;
+  integrations?: StudioIntegrationOptions;
+  workspaceRegistryPath?: string;
+  rooms?: StudioRooms;
+  discovery: StudioDiscovery;
+  roomServerId: () => string | null;
+}
+
+export function handleStudioRequest(
   request: IncomingMessage,
   response: ServerResponse,
-  options: {
-    cwd: string;
-    configPath?: string;
-    mutationOptions: StudioMutationOptions;
-    authToken?: string;
-    allowUnauthenticatedBootstrap?: boolean;
-    assetDir?: string;
-    entrypoint: string;
-    integrations?: StudioIntegrationOptions;
-    workspaceRegistryPath?: string;
-    rooms: StudioRooms;
-    discovery: StudioDiscovery;
-    roomServerId: () => string | null;
-  },
+  options: StudioRequestHandlerOptions,
 ): Promise<void> | void {
   const cwd = options.cwd;
   const url = new URL(request.url ?? "/", "http://studio.local");
@@ -229,9 +233,10 @@ function handleStudioRequest(
   // This one endpoint uses its scoped member credential, never the Studio
   // user's bearer/cookie. Local-host checks above still apply.
   if (/^\/api\/rooms\/[A-Za-z0-9_-]+\/member-commands$/.test(url.pathname)) {
+    if (!options.rooms) { sendJson(response, 404, { error: "Legacy room routes are unavailable." }); return; }
     return options.rooms.handle(request, response, url);
   }
-  if (!authorizeRequest(request, response, options.authToken)) {
+  if (!options.authorized && !authorizeRequest(request, response, options.authToken)) {
     return;
   }
   if (url.pathname === "/api/recovery/permits" || url.pathname === "/api/recovery/permits/release") {
@@ -252,6 +257,7 @@ function handleStudioRequest(
     sendJson(response, 200, { schemaVersion: 1, id: options.roomServerId() }); return;
   }
   if (url.pathname === "/api/rooms" || url.pathname.startsWith("/api/rooms/")) {
+    if (!options.rooms) { sendJson(response, 404, { error: "Legacy room routes are unavailable." }); return; }
     return options.rooms.handle(request, response, url);
   }
   if (url.pathname === "/api/health") {
