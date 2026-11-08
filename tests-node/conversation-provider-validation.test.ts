@@ -29,8 +29,10 @@ test("conversation creation rejects uncatalogued models before provider preparat
   assert.equal(prepared, false);
 });
 
-test("conversation tool catalog exposes only providers with a controlled execution profile", () => {
+test("conversation tool catalog exposes detected providers and marks unsupported protocols", () => {
   assert.equal(supportsConversationControlTool("claude-code-cli"), true);
   assert.equal(supportsConversationControlTool("codex-cli"), false);
-  assert.deepEqual(conversationTools().tools.map(tool => tool.id), ["claude-code-cli"]);
+  const tools = conversationTools().tools;
+  assert.ok(tools.some(tool => tool.id === "claude-code-cli" && tool.supported));
+  assert.ok(tools.filter(tool => tool.id !== "claude-code-cli").every(tool => !tool.supported));
 });

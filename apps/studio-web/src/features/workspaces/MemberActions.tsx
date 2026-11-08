@@ -60,7 +60,7 @@ export function MemberActions({ conversation, client, onCommand }: {
     <Modal opened={!!target} onClose={() => setSelected(undefined)} title={`管理成员 ${target?.name ?? ""}`}><Stack>
       {error && <Alert color="red">{error}</Alert>}
       {target?.id !== conversation.primaryParticipantId && <Button variant="light" onClick={() => void execute({ kind: "primary.set", targetParticipantId: target!.id, expectedPrimaryRevision: conversation.primaryRevision })}>设为主 Agent</Button>}
-      {profile && <><MemberEditor fixedTool member={profile} tools={tools.length ? tools : [{ id: profile.toolId, name: profile.toolId, found: true, version: "" }]} client={client} onChange={setProfile}/>
+      {profile && <><MemberEditor fixedTool member={profile} tools={tools.length ? tools : [{ id: profile.toolId, name: profile.toolId, found: true, supported: true, version: "" }]} client={client} onChange={setProfile}/>
         <Checkbox checked={replaceSession} onChange={event => setReplaceSession(event.currentTarget.checked)} label="允许在当前回合结束后创建新会话绑定；旧工具私有记忆可能不保留，授权范围不扩大"/>
         <Button loading={busy} disabled={!impact || !profile.model} onClick={() => void execute({ kind: "member.config", participantId: target!.id, expectedEpoch: target!.sessionEpoch, replaceSession, profile: { toolId: profile.toolId, model: profile.model, reasoningEffort: profile.reasoningEffort } })}>保存下一回合配置</Button></>}
       <Text size="sm">待处理消息 {impact?.pendingMessageIds.length ?? "…"} 条；承担工作 {impact?.workItemIds.length ?? "…"} 项。</Text>

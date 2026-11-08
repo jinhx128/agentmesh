@@ -7,17 +7,19 @@ import { buildAgentProcessEnv } from "../process-env.js";
 import { supportsConversationControlTool } from "./provider.js";
 
 export interface ConversationTool {
-  id: string; name: string; found: boolean; version: string; diagnostic?: string;
+  id: string; name: string; found: boolean; supported: boolean; version: string; diagnostic?: string; unsupportedReason?: string;
 }
 export interface ConversationToolModels { toolId: string; models: string[]; reasoningEfforts: string[]; diagnostic?: string }
 /** Called only in the bounded discovery worker, never in the HTTP event loop. */
 export function conversationTools(): { tools: ConversationTool[] } {
-  return { tools: detectSupportedProviderClis({ enabled: true, versionTimeoutMs: 2000, probeTimeoutMs: 1000 }).tools
-    .filter(tool => supportsConversationControlTool(tool.adapter))
-    .map(tool => ({
-      id: tool.adapter, name: tool.label, found: tool.found, version: tool.version,
+  return { tools: detectSupportedProviderClis({ enabled: true, versionTimeoutMs: 2000, probeTimeoutMs: 1000 }).tools.map(tool => {
+    const supported = supportsConversationControlTool(tool.adapter);
+    return {
+      id: tool.adapter, name: tool.label, found: tool.found, supported, version: tool.version,
       ...(tool.diagnostic ? { diagnostic: tool.diagnostic } : {}),
-    })) };
+      ...(tool.found && !supported ? { unsupportedReason: "当前会话协议尚未验证此工具，暂不可选择。" } : {}),
+    };
+  }) };
 }
 export function conversationToolModels(toolId: string): ConversationToolModels {
   if (!["claude-code-cli", "codex-cli", "cursor-agent", "antigravity-cli", "opencode-cli"].includes(toolId)) throw new Error("UNSUPPORTED_PROFILE");

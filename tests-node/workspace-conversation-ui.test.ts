@@ -13,7 +13,7 @@ import { WorkspaceView } from "../apps/studio-web/src/features/workspaces/Worksp
 import { allActivityRecordRoutes, loadAllActivityRecords, WorkspaceActivityRecords } from "../apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.js";
 import { WorkspaceFilePreview } from "../apps/studio-web/src/features/workspaces/WorkspaceFilePreview.js";
 import { WorkspaceSettingsView } from "../apps/studio-web/src/features/workspaces/WorkspaceSettingsView.js";
-import { NewConversation } from "../apps/studio-web/src/features/workspaces/NewConversation.js";
+import { MemberTabs, NewConversation } from "../apps/studio-web/src/features/workspaces/NewConversation.js";
 import { ConversationComposer } from "../apps/studio-web/src/features/workspaces/ConversationComposer.js";
 import { inviteCanSubmit } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
 import { conversationDraftKey, defaultMemberName, deliveryExplanation, shouldAutoResumeOnOpen } from "../apps/studio-web/src/features/workspaces/model.js";
@@ -35,6 +35,19 @@ test("new navigation is workspace first and explains missing provider without th
   assert.equal(shouldAutoResumeOnOpen(frozen), true);
   assert.equal(shouldAutoResumeOnOpen({ ...frozen, pendingControl: { kind: "pause" } }), false);
   assert.equal(shouldAutoResumeOnOpen({ ...frozen, transport: { ...frozen.transport, messages: [{ ...frozen.transport.messages[0], status: "unknown" }] } }), false);
+});
+
+test("new conversation config uses member tabs instead of an explicit team mode and count", async () => {
+  const members = [
+    { name: "成员 A", responsibility: "协作成员", toolId: "claude-code-cli", model: "claude-sonnet-5", reasoningEffort: "none" },
+    { name: "成员 B", responsibility: "协作成员", toolId: "claude-code-cli", model: "claude-sonnet-5", reasoningEffort: "none" },
+  ];
+  const html = renderToStaticMarkup(React.createElement(MemberTabs, { members, active: 0, onSelect: () => {}, onAdd: () => {} }));
+  assert.match(html, /role="tablist"/); assert.match(html, /成员 A/); assert.match(html, /成员 B/); assert.match(html, /aria-label="添加成员"/);
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync("apps/studio-web/src/features/workspaces/NewConversation.tsx", "utf8");
+  assert.doesNotMatch(source, /开始方式|成员人数/);
+  assert.ok(source.indexOf('className="new-conversation-title-field"') > source.indexOf('className="new-conversation-primary"'));
 });
 
 test("zero-history invitation can submit after a valid profile is selected", () => {
