@@ -16,7 +16,7 @@ import { WorkspaceSettingsView } from "../apps/studio-web/src/features/workspace
 import { MemberTabs, NewConversation } from "../apps/studio-web/src/features/workspaces/NewConversation.js";
 import { ConversationComposer } from "../apps/studio-web/src/features/workspaces/ConversationComposer.js";
 import { inviteCanSubmit } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
-import { conversationDraftKey, defaultConversationToolId, defaultMemberName, deliveryExplanation, shouldAutoResumeOnOpen } from "../apps/studio-web/src/features/workspaces/model.js";
+import { conversationDraftKey, defaultConversationToolId, defaultMemberName, deliveryExplanation, removeDraftMember, shouldAutoResumeOnOpen } from "../apps/studio-web/src/features/workspaces/model.js";
 import { spawn } from "node:child_process";
 import { discoverService } from "../packages/sdk/src/discovery.js";
 
@@ -42,13 +42,43 @@ test("new conversation config uses member tabs instead of an explicit team mode 
     { name: "成员 A", responsibility: "协作成员", toolId: "claude-code-cli", model: "claude-sonnet-5", reasoningEffort: "none" },
     { name: "成员 B", responsibility: "协作成员", toolId: "claude-code-cli", model: "claude-sonnet-5", reasoningEffort: "none" },
   ];
-  const html = renderToStaticMarkup(React.createElement(MemberTabs, { members, active: 0, onSelect: () => {}, onAdd: () => {} }));
+  const html = renderToStaticMarkup(React.createElement(MemberTabs, { members, active: 0, onSelect: () => {}, onAdd: () => {}, onRemove: () => {} }));
   assert.match(html, /role="tablist"/); assert.match(html, /成员 A/); assert.match(html, /成员 B/); assert.match(html, /aria-label="添加成员"/);
   const { readFileSync } = await import("node:fs");
   const source = readFileSync("apps/studio-web/src/features/workspaces/NewConversation.tsx", "utf8");
   assert.doesNotMatch(source, /开始方式|成员人数/);
   assert.ok(source.indexOf('className="new-conversation-title-field"') > source.indexOf('className="new-conversation-primary"'));
   assert.ok(source.indexOf('className="new-conversation-title-field"') < source.indexOf('<MemberTabs members='));
+});
+
+test("draft member removal keeps the selected members and replaces a removed primary", () => {
+  const members = ["A", "B", "C"].map(name => ({ name, responsibility: "work", toolId: "codex-cli", model: name, reasoningEffort: "none" }));
+  for (const scenario of [
+    { index: 0, active: 2, primary: 1, remaining: ["B", "C"], activeName: "C", primaryName: "B" },
+    { index: 1, active: 1, primary: 2, remaining: ["A", "C"], activeName: "C", primaryName: "C" },
+    { index: 2, active: 2, primary: 0, remaining: ["A", "B"], activeName: "B", primaryName: "A" },
+    { index: 1, active: 0, primary: 1, remaining: ["A", "C"], activeName: "A", primaryName: "A" },
+  ]) {
+    const next = removeDraftMember({ members, active: scenario.active, primary: scenario.primary }, scenario.index);
+    assert.deepEqual(next.members.map(member => member.name), scenario.remaining);
+    assert.equal(next.members[next.active].name, scenario.activeName);
+    assert.equal(next.members[next.primary].name, scenario.primaryName);
+    for (const member of next.members) assert.equal(member, members.find(original => original.name === member.name));
+  }
+  assert.equal(members.length, 3);
+});
+
+test("draft member removal protects the final member in state and the tab controls", () => {
+  const members = [{ name: "A", responsibility: "work", toolId: "codex-cli", model: "gpt-6-sol", reasoningEffort: "none" }];
+  const state = { members, active: 0, primary: 0 };
+  assert.equal(removeDraftMember(state, 0), state);
+  const props = { members, active: 0, onSelect: () => {}, onAdd: () => {}, onRemove: () => {} };
+  const single = renderToStaticMarkup(React.createElement(MemberTabs, props));
+  assert.match(single, /aria-label="删除成员 A"[^>]*disabled/);
+  assert.match(single, /至少保留一位成员/);
+  const multiple = renderToStaticMarkup(React.createElement(MemberTabs, { ...props, members: [...members, { ...members[0], name: "B" }] }));
+  assert.match(multiple, /aria-label="删除成员 B"/);
+  assert.doesNotMatch(multiple, /disabled/);
 });
 
 test("zero-history invitation can submit after a valid profile is selected", () => {

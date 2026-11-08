@@ -37,3 +37,11 @@ export function defaultConversationToolId(tools: ToolOption[]): string {
 export function defaultMemberName(model: string): string {
   return model.trim();
 }
+
+export function removeDraftMember(state: { members: MemberChoice[]; active: number; primary: number }, index: number) {
+  if (state.members.length <= 1 || !Number.isInteger(index) || index < 0 || index >= state.members.length) return state;
+  const members = state.members.filter((_, memberIndex) => memberIndex !== index);
+  const active = state.active === index ? Math.min(index, members.length - 1) : state.active > index ? state.active - 1 : state.active;
+  const primary = state.primary === index ? 0 : state.primary > index ? state.primary - 1 : state.primary;
+  return { members, active, primary };
+}

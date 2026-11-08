@@ -1,7 +1,7 @@
 import { Alert, Button, Group, Select, Stack, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
 import type { StudioApiClient } from "../../api/client.js";
-import { defaultConversationToolId, defaultMemberName, type MemberChoice, type ToolModels, type ToolOption, type WorkspaceMeta } from "./model.js";
+import { defaultConversationToolId, defaultMemberName, removeDraftMember, type MemberChoice, type ToolModels, type ToolOption, type WorkspaceMeta } from "./model.js";
 
 
 const memberComboboxProps = { attributes: { dropdown: { "data-member-config-dropdown": true } } };
@@ -11,17 +11,22 @@ const newMember = (tools: ToolOption[]): MemberChoice => ({
   toolId: defaultConversationToolId(tools), model: "", reasoningEffort: "none", nameCustomized: false,
 });
 
-export function MemberTabs({ members, active, onSelect, onAdd }: {
+export function MemberTabs({ members, active, onSelect, onAdd, onRemove }: {
   members: MemberChoice[];
   active: number;
   onSelect: (index: number) => void;
   onAdd: () => void;
+  onRemove: (index: number) => void;
 }) {
   return <div className="new-conversation-member-tabs">
     <div className="new-conversation-member-tab-list" role="tablist" aria-label="会话成员">
-      {members.map((member, index) => <button key={index} type="button" role="tab" aria-selected={active === index}
-        aria-controls={`conversation-member-panel-${index}`} className={`new-conversation-member-tab ${active === index ? "is-active" : ""}`}
-        onClick={() => onSelect(index)}>{member.name || `成员 ${index + 1}`}</button>)}
+      {members.map((member, index) => <div key={index} className="new-conversation-member-tab-item" role="presentation">
+        <button type="button" role="tab" aria-selected={active === index}
+          aria-controls={`conversation-member-panel-${index}`} className={`new-conversation-member-tab ${active === index ? "is-active" : ""}`}
+          onClick={() => onSelect(index)}>{member.name || `成员 ${index + 1}`}</button>
+        <button type="button" className="new-conversation-member-remove" aria-label={`删除成员 ${member.name || `成员 ${index + 1}`}`}
+          title={members.length <= 1 ? "至少保留一位成员" : "删除成员"} disabled={members.length <= 1} onClick={() => onRemove(index)}>×</button>
+      </div>)}
     </div>
     <button type="button" className="new-conversation-member-add" aria-label="添加成员" title={members.length >= 32 ? "最多 32 位成员" : "添加成员"} disabled={members.length >= 32} onClick={onAdd}>＋</button>
   </div>;
@@ -70,6 +75,13 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
     setShowConfig(true);
     setLocalError(undefined);
   };
+  const removeMember = (index: number) => {
+    const next = removeDraftMember({ members, active: activeMember, primary: Number(primary) }, index);
+    setMembers(next.members);
+    setActiveMember(next.active);
+    setPrimary(String(next.primary));
+    setLocalError(undefined);
+  };
   const membersReady = members.length > 0 && members.every(member => member.name.trim() && member.toolId && member.model) && new Set(members.map(member => member.name.trim())).size === members.length;
   const send = async () => {
     setLocalError(undefined);
@@ -101,7 +113,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
           <Select className="new-conversation-primary" comboboxProps={memberComboboxProps} label="主 Agent" value={primary} data={members.map((member, index) => ({ value: String(index), label: member.name || `成员 ${index + 1}` }))} onChange={value => setPrimary(value ?? "0")}/>
           <TextInput className="new-conversation-title-field" label="会话名称（可选）" placeholder="默认使用首行内容" value={title} onChange={event => setTitle(event.currentTarget.value)}/>
         </div>
-        <MemberTabs members={members} active={activeMember} onSelect={setActiveMember} onAdd={addMember}/>
+        <MemberTabs members={members} active={activeMember} onSelect={setActiveMember} onAdd={addMember} onRemove={removeMember}/>
         <div className="new-conversation-config-body">
           {members[activeMember] ? <div id={`conversation-member-panel-${activeMember}`} role="tabpanel"><MemberEditor key={activeMember} member={members[activeMember]} tools={tools} client={client} onChange={next => setMembers(current => current.map((value, memberIndex) => memberIndex === activeMember ? next : value))}/></div> : <Button variant="light" onClick={addMember}>＋ 添加第一位成员</Button>}
           {!tools.some(tool => tool.found && tool.supported) && <Alert color="orange">未检测到可用于会话的工具。请安装并登录受支持的 provider CLI。</Alert>}
