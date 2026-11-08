@@ -10,6 +10,7 @@ import { createConversationApi } from "../packages/runtime/src/conversations/api
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
 import { WorkspaceView } from "../apps/studio-web/src/features/workspaces/WorkspaceClient.js";
+import { WorkspaceFilePreview } from "../apps/studio-web/src/features/workspaces/WorkspaceFilePreview.js";
 import { inviteCanSubmit } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
 import { conversationDraftKey, defaultMemberName, deliveryExplanation } from "../apps/studio-web/src/features/workspaces/model.js";
 import { spawn } from "node:child_process";
@@ -84,9 +85,9 @@ test("direct tool profiles create independent participants without global regist
 });
 
 test("approved navigation groups conversations by workspace and retains the original AgentMesh brand",()=>{
- const props:any={workspaces:[{id:'w-a',path:'/projects/alpha',label:'alpha'},{id:'w-b',path:'/projects/beta',label:'beta'}],workspaceId:'w-a',selected:'a',conversations:[{id:'a',workspaceId:'w-a',title:'Alpha conversation',state:'active',participants:[]},{id:'b',workspaceId:'w-b',title:'Beta conversation',state:'active',participants:[]}],tools:[],onOpen:()=>{},onSelect:()=>{},onDeleteConversation:()=>{},onCreate:()=>{}};
+ const props:any={workspaces:[{id:'w-a',path:'/projects/alpha',label:'alpha'},{id:'w-b',path:'/projects/beta',label:'beta'}],workspaceId:'w-a',selected:'a',conversations:[{id:'a',workspaceId:'w-a',title:'Alpha conversation',state:'active',participants:[]},{id:'b',workspaceId:'w-b',title:'Beta conversation',state:'active',participants:[]},{id:'deleted',workspaceId:'w-b',title:'Deleted conversation',state:'deleted',participants:[]}],tools:[],onOpen:()=>{},onSelect:()=>{},onDeleteConversation:()=>{},onCreate:()=>{}};
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceView,props)));
- assert.match(html,/aria-label="工作空间 alpha"/);assert.match(html,/aria-label="工作空间 beta"/);assert.match(html,/Alpha conversation/);assert.match(html,/Beta conversation/);assert.match(html,/aria-label="删除会话 Alpha conversation"/);assert.match(html,/brand\/agentmesh.svg/);assert.doesNotMatch(html,/今天|昨天|当前工作空间/);
+ assert.match(html,/aria-label="工作空间 alpha"/);assert.match(html,/aria-label="工作空间 beta"/);assert.match(html,/Alpha conversation/);assert.match(html,/Beta conversation/);assert.match(html,/aria-label="删除会话 Alpha conversation"/);assert.match(html,/brand\/agentmesh.svg/);assert.doesNotMatch(html,/Deleted conversation|\[已删除\]|今天|昨天|当前工作空间/);
 });
 
 test("member default name follows the original agent label with reasoning effort",()=>{
@@ -98,6 +99,12 @@ test("file panel uses a bounded draggable divider instead of a width slider",()=
  const props:any={workspaces:[{id:'w',path:'/projects/alpha',label:'alpha'}],workspaceId:'w',selected:'c',conversations:[{id:'c',workspaceId:'w',title:'Conversation',state:'active',participants:[]}],tools:[],onOpen:()=>{},onSelect:()=>{},onCreate:()=>{},panel:React.createElement('div',{},'panel content')};
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceView,props)));
  assert.match(html,/role="separator"/);assert.match(html,/aria-valuemin="280"/);assert.match(html,/aria-valuemax="600"/);assert.match(html,/aria-valuenow="330"/);assert.match(html,/拖动调整文件面板宽度/);assert.doesNotMatch(html,/aria-label="文件面板宽度"/);
+});
+
+test("file preview renders multiple tabs and each tab can be closed",()=>{
+ const preview={path:'src/index.ts',size:12,hash:'a'.repeat(64),version:'v',mimeType:'text/plain',text:'console.log(1)',truncated:false,binary:false};
+ const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceFilePreview,{tabs:[{key:'src/index.ts',title:'index.ts',preview},{key:'README.md',title:'README.md',preview:{...preview,path:'README.md',text:'# AgentMesh'}}],activeKey:'src/index.ts',onActivate:()=>{},onClose:()=>{},onCollapse:()=>{}})));
+ assert.match(html,/role="tablist"/);assert.match(html,/index\.ts/);assert.match(html,/README\.md/);assert.match(html,/aria-label="关闭 README\.md"/);assert.match(html,/收起文件预览/);
 });
 
 test("team timeline interleaves all senders and member controls never become private chat tabs",async()=>{

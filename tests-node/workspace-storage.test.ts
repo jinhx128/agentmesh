@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  clampFilePreviewWidth,
   clampFilesPanelWidth,
+  FILE_PREVIEW_DEFAULT_WIDTH,
+  FILE_PREVIEW_MAX_WIDTH,
+  FILE_PREVIEW_MIN_WIDTH,
   FILES_PANEL_DEFAULT_WIDTH,
   FILES_PANEL_MAX_WIDTH,
   FILES_PANEL_MIN_WIDTH,
@@ -43,9 +47,9 @@ function withBrowserStorage(run: () => void): void {
 }
 
 test("workspace storage restores bounded layout and per-conversation file selection", () => withBrowserStorage(() => {
-  assert.deepEqual(readWorkspaceLayoutPreferences(), { navigationClosed: false, filesClosed: false, filesWidth: 330 });
-  writeWorkspaceLayoutPreferences({ navigationClosed: true, filesClosed: false, filesWidth: 999 });
-  assert.deepEqual(readWorkspaceLayoutPreferences(), { navigationClosed: true, filesClosed: false, filesWidth: 600 });
+  assert.deepEqual(readWorkspaceLayoutPreferences(), { navigationClosed: false, filesClosed: false, filesWidth: 330, previewWidth: FILE_PREVIEW_DEFAULT_WIDTH });
+  writeWorkspaceLayoutPreferences({ navigationClosed: true, filesClosed: false, filesWidth: 999, previewWidth: 9999 });
+  assert.deepEqual(readWorkspaceLayoutPreferences(), { navigationClosed: true, filesClosed: false, filesWidth: 600, previewWidth: FILE_PREVIEW_MAX_WIDTH });
   window.localStorage.setItem("agentmesh.files.width", "not-a-number");
   assert.equal(readWorkspaceLayoutPreferences().filesWidth, 330);
   window.localStorage.setItem("agentmesh.files.width", "");
@@ -62,6 +66,9 @@ test("file panel width clamps drag and keyboard input to the persisted bounds", 
   assert.equal(clampFilesPanelWidth(120), FILES_PANEL_MIN_WIDTH);
   assert.equal(clampFilesPanelWidth(900), FILES_PANEL_MAX_WIDTH);
   assert.equal(clampFilesPanelWidth(417.5), 417.5);
+  assert.equal(clampFilePreviewWidth(Number.NaN), FILE_PREVIEW_DEFAULT_WIDTH);
+  assert.equal(clampFilePreviewWidth(100), FILE_PREVIEW_MIN_WIDTH);
+  assert.equal(clampFilePreviewWidth(1200), FILE_PREVIEW_MAX_WIDTH);
 });
 
 test("workspace storage recovers only valid pending upload records and marks interrupted uploads as waiting", () => withBrowserStorage(() => {
