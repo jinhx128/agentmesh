@@ -11,7 +11,7 @@ import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
 import { WorkspaceView } from "../apps/studio-web/src/features/workspaces/WorkspaceClient.js";
 import { inviteCanSubmit } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
-import { conversationDraftKey, deliveryExplanation } from "../apps/studio-web/src/features/workspaces/model.js";
+import { conversationDraftKey, defaultMemberName, deliveryExplanation } from "../apps/studio-web/src/features/workspaces/model.js";
 import { spawn } from "node:child_process";
 import { discoverService } from "../packages/sdk/src/discovery.js";
 
@@ -84,9 +84,14 @@ test("direct tool profiles create independent participants without global regist
 });
 
 test("approved navigation groups conversations by workspace and retains the original AgentMesh brand",()=>{
- const props:any={workspaces:[{id:'w-a',path:'/projects/alpha',label:'alpha'},{id:'w-b',path:'/projects/beta',label:'beta'}],workspaceId:'w-a',selected:'a',conversations:[{id:'a',workspaceId:'w-a',title:'Alpha conversation',state:'active',participants:[]},{id:'b',workspaceId:'w-b',title:'Beta conversation',state:'active',participants:[]}],tools:[],onOpen:()=>{},onSelect:()=>{},onCreate:()=>{}};
+ const props:any={workspaces:[{id:'w-a',path:'/projects/alpha',label:'alpha'},{id:'w-b',path:'/projects/beta',label:'beta'}],workspaceId:'w-a',selected:'a',conversations:[{id:'a',workspaceId:'w-a',title:'Alpha conversation',state:'active',participants:[]},{id:'b',workspaceId:'w-b',title:'Beta conversation',state:'active',participants:[]}],tools:[],onOpen:()=>{},onSelect:()=>{},onDeleteConversation:()=>{},onCreate:()=>{}};
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceView,props)));
- assert.match(html,/aria-label="工作空间 alpha"/);assert.match(html,/aria-label="工作空间 beta"/);assert.match(html,/Alpha conversation/);assert.match(html,/Beta conversation/);assert.match(html,/brand\/agentmesh.svg/);assert.doesNotMatch(html,/今天|昨天|当前工作空间/);
+ assert.match(html,/aria-label="工作空间 alpha"/);assert.match(html,/aria-label="工作空间 beta"/);assert.match(html,/Alpha conversation/);assert.match(html,/Beta conversation/);assert.match(html,/aria-label="删除会话 Alpha conversation"/);assert.match(html,/brand\/agentmesh.svg/);assert.doesNotMatch(html,/今天|昨天|当前工作空间/);
+});
+
+test("member default name follows the original agent label with reasoning effort",()=>{
+ assert.equal(defaultMemberName('Claude Code CLI','claude-sonnet-5','high'),'Claude Code CLI (claude-sonnet-5) · high');
+ assert.equal(defaultMemberName('Codex CLI','gpt-5.5','none'),'Codex CLI (gpt-5.5) · 默认');
 });
 
 test("file panel uses a bounded draggable divider instead of a width slider",()=>{
