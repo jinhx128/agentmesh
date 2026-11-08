@@ -348,7 +348,7 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, selected
     panel?: React.ReactNode;
     panelFocus?: string;
 }) {
-    const preferences = useRef(readWorkspaceLayoutPreferences()).current;
+    const [preferences] = useState(readWorkspaceLayoutPreferences);
     const [left, setLeft] = useState(!preferences.navigationClosed), [right, setRight] = useState(!preferences.filesClosed), [width, setWidth] = useState(preferences.filesWidth), [openDirectory, setOpenDirectory] = useState(false), [directory, setDirectory] = useState("");
     const fileTrigger = useRef<HTMLButtonElement>(null), navTrigger = useRef<HTMLButtonElement>(null);
     useEffect(() => {

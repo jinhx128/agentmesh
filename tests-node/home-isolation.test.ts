@@ -31,6 +31,12 @@ test("AGENTMESH_HOME isolates runtime, registry, permits and legacy-writer scans
   assert.equal(permits.directory, path.join(root, ".local", "share", "agentmesh", "invocation-permits"));
   assert.equal(statSync(permits.directory).mode & 0o777, 0o700);
   await assert.doesNotReject(assertNoLegacyWriters({ workspace: root }));
+  const explicitRuntime = path.join(root, "explicit-runtime");
+  assert.equal(runtimeDirectory(explicitRuntime, true), explicitRuntime);
+  delete process.env.AGENTMESH_HOME;
+  assert.equal(agentMeshHome(), realpathSync(os.homedir()));
   process.env.AGENTMESH_HOME = "relative-state-home";
   assert.throws(() => agentMeshHome(), /absolute path/);
+  process.env.AGENTMESH_HOME = "   ";
+  assert.throws(() => agentMeshHome(), /must not be empty/);
 });

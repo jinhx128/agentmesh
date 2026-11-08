@@ -41,6 +41,8 @@ test("workspace storage restores bounded layout and per-conversation file select
   assert.deepEqual(readWorkspaceLayoutPreferences(), { navigationClosed: false, filesClosed: false, filesWidth: 330 });
   writeWorkspaceLayoutPreferences({ navigationClosed: true, filesClosed: false, filesWidth: 999 });
   assert.deepEqual(readWorkspaceLayoutPreferences(), { navigationClosed: true, filesClosed: false, filesWidth: 600 });
+  window.localStorage.setItem("agentmesh.files.width", "not-a-number");
+  assert.equal(readWorkspaceLayoutPreferences().filesWidth, 330);
   const key = uploadStorageKey("workspace", "conversation");
   writeWorkspaceFilePath(key, "src/index.ts");
   assert.equal(readWorkspaceFilePath(key), "src/index.ts");
@@ -49,7 +51,7 @@ test("workspace storage restores bounded layout and per-conversation file select
 test("workspace storage recovers only valid pending upload records and marks interrupted uploads as waiting", () => withBrowserStorage(() => {
   const key = uploadStorageKey("workspace", "conversation");
   const valid: PendingUpload = { key: "file", requestId: "request", name: "notes.md", size: 8, mimeType: "text/markdown", offset: 3, state: "uploading" };
-  window.localStorage.setItem(key, JSON.stringify([valid, { ...valid, key: "bad", size: Number.NaN }]));
+  window.localStorage.setItem(key, JSON.stringify([valid, { ...valid, key: "bad", size: Number.NaN }, { ...valid, key: "negative", offset: -1 }, { ...valid, key: "overrun", offset: 9 }, { ...valid, key: "bad-hash", contentHash: 7 }]));
   assert.deepEqual(readPendingUploads(key), [{ ...valid, state: "waiting_file" }]);
   const ready: PendingUpload = { ...valid, key: "ready", state: "ready" };
   writePendingUploads(key, [ready]);

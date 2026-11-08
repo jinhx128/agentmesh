@@ -40,7 +40,12 @@ export function readPendingUploads(key: string): PendingUpload[] {
             if (typeof row !== "object" || row === null)
                 return [];
             const value = row as Partial<PendingUpload>;
-            if (typeof value.key !== "string" || typeof value.requestId !== "string" || typeof value.name !== "string" || !Number.isSafeInteger(value.size) || !Number.isSafeInteger(value.offset) || typeof value.mimeType !== "string")
+            if (typeof value.key !== "string" || typeof value.requestId !== "string" || typeof value.name !== "string" || typeof value.mimeType !== "string"
+                || !Number.isSafeInteger(value.size) || (value.size as number) < 0
+                || !Number.isSafeInteger(value.offset) || (value.offset as number) < 0 || (value.offset as number) > (value.size as number)
+                || value.contentHash !== undefined && typeof value.contentHash !== "string"
+                || value.uploadId !== undefined && typeof value.uploadId !== "string"
+                || value.error !== undefined && typeof value.error !== "string")
                 return [];
             const state = ["uploading", "waiting_file", "ready", "failed", "cancelled"].includes(String(value.state))
                 ? value.state === "uploading" ? "waiting_file" : value.state as PendingUpload["state"]
@@ -74,7 +79,7 @@ export function readWorkspaceLayoutPreferences(): WorkspaceLayoutPreferences {
     return {
         navigationClosed: read("agentmesh.nav.closed", "false") === "true",
         filesClosed: read("agentmesh.files.closed", "false") === "true",
-        filesWidth: Math.max(280, Math.min(600, Number(read("agentmesh.files.width", "330")))),
+        filesWidth: boundedWidth(read("agentmesh.files.width", "330")),
     };
 }
 
@@ -108,4 +113,10 @@ export function writeWorkspaceFilePath(scopeKey: string, relativePath: string): 
     catch {
         // Session-only selection is optional and must not block file browsing.
     }
+}
+
+
+function boundedWidth(raw: string): number {
+    const width = Number(raw);
+    return Number.isFinite(width) ? Math.max(280, Math.min(600, width)) : 330;
 }

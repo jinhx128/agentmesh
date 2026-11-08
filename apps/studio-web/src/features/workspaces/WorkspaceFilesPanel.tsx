@@ -56,8 +56,32 @@ export function WorkspaceFilesPanel({ client, conversation, onCommand, onReferen
     useEffect(() => { restoredFile.current = false; setGrant(false); setMembers([]); setConfirmedScope(''); setDirectory(''); setQuery(''); setEntries([]); setPreview(undefined); setError(undefined); setHasGit(false); setTab('files'); void client.getJson<{
         repositories: unknown[];
     }>(`/api/v1/workspaces/${encodeURIComponent(conversation.workspaceId)}/git?conversationId=${encodeURIComponent(conversation.id)}&rootId=${encodeURIComponent(conversation.executionRootId??`source:${conversation.workspaceId}`)}`).then(r => { if (current.current === key)
-        setHasGit(r.repositories.length > 0); }).catch(() => { }); const id = ++sequence.current; void client.getJson<typeof root>(route + '&operation=root').then(r => { if (current.current === key)
-        setRoot(r); }).catch(e => { if (current.current === key)
+        setHasGit(r.repositories.length > 0); }).catch(() => { }); const id = ++sequence.current; void client.getJson<typeof root>(route + '&operation=root').then(async r => { if (current.current !== key)
+        return;
+    setRoot(r);
+    const selectedPath = readWorkspaceFilePath(key);
+    if (!selectedPath) {
+        restoredFile.current = true;
+        return;
+    }
+    try {
+        const restored = await client.getJson<Preview>(route + '&operation=preview&path=' + encodeURIComponent(selectedPath));
+        if (current.current === key) {
+            setPreview(restored);
+            setPreviewAttachment(undefined);
+            setDirectory(selectedPath.split('/').slice(0, -1).join('/'));
+            setQuery('');
+            restoredFile.current = true;
+            writeWorkspaceFilePath(key, selectedPath);
+        }
+    }
+    catch (restoreError) {
+        if (current.current === key) {
+            restoredFile.current = true;
+            setError(String(restoreError));
+        }
+    }
+}).catch(e => { if (current.current === key)
         setError(String(e)); }); }, [key]);
     useEffect(() => { let active = true; const id = ++sequence.current; setError(undefined); const timer = setTimeout(() => { void client.getJson<{
         entries: Entry[];
@@ -86,15 +110,6 @@ export function WorkspaceFilesPanel({ client, conversation, onCommand, onReferen
     catch (e) {
         setError(String(e));
     } };
-    useEffect(() => {
-        if (restoredFile.current || entries.length === 0)
-            return;
-        restoredFile.current = true;
-        const selectedPath = readWorkspaceFilePath(key);
-        const entry = selectedPath ? entries.find(item => item.path === selectedPath && item.kind === 'file') : undefined;
-        if (entry)
-            void open(entry);
-    }, [entries, key]);
     const reference = async () => { if (!preview || !root)
         return; setRefBusy(true); setError(undefined); try {
         const result = await client.postJson<{
