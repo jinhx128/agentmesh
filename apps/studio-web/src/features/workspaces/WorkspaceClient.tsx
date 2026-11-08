@@ -2,6 +2,9 @@ import { Alert, Badge, Button, Card, Checkbox, Group, Loader, Modal, ScrollArea,
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { ConversationView, Receipt, MessageEvidence, ConversationCommand } from "@agentmesh/sdk";
 import { createStudioApiClient } from "../../api/client.js";
+import type { StudioCallSummary } from "../../api/calls.js";
+import type { StudioRunSummary } from "../../api/runs.js";
+import { formatLocalDateTime } from "../../app/time.js";
 import { WorkspaceNavigation } from "./WorkspaceNavigation.js";
 import { ConversationTimeline } from "./ConversationTimeline.js";
 import { WorkspaceFilesPanel } from "./WorkspaceFilesPanel.js";
@@ -28,13 +31,18 @@ interface ActivityRecordView {
     workspaceId: string;
     conversationId: string | null;
     status: string;
+    title?: string;
+    createdAt?: string;
+    workspaceLabel?: string;
+    workspacePath?: string;
+    agentLabel?: string;
     result?: {
         stdout: string;
         stderr: string;
         exitCode: number | null;
     };
 }
-export const allActivityRecordRoutes = ["/api/v1/calls", "/api/v1/runs"] as const;
+export const allActivityRecordRoutes = ["/api/v1/calls", "/api/v1/runs", "/api/calls?scope=all", "/api/runs?scope=all"] as const;
 const route = (workspace: string, conversation: string, suffix = "") => `/api/v1/conversations/${encodeURIComponent(conversation)}${suffix}?workspaceId=${encodeURIComponent(workspace)}`;
 const errorText = (error: unknown) => error instanceof Error ? error.message : "请求未完成，请核对后重试。";
 export function WorkspaceClient() {
@@ -43,7 +51,7 @@ export function WorkspaceClient() {
     const [conversations, setConversations] = useState<ConversationView[]>([]), [selected, setSelected] = useState("");
     const [current, setCurrent] = useState<ConversationView>(), [page, setPage] = useState<MessagePage>();
     const [tools, setTools] = useState<ToolOption[]>([]), [creating, setCreating] = useState(false), [busy, setBusy] = useState(false);
-    const [error, setError] = useState<string>(), [drafts, setDrafts] = useState<Record<string, string>>({}), [manual, setManual] = useState(false), [records, setRecords] = useState<ActivityRecordView[]>();
+    const [error, setError] = useState<string>(), [drafts, setDrafts] = useState<Record<string, string>>({}), [manual, setManual] = useState(false), [records, setRecords] = useState<ActivityRecordView[]>(), [recordLimit, setRecordLimit] = useState(100);
     const [settings, setSettings] = useState(false);
     const [invite, setInvite] = useState(false);
     const [deleteTarget, setDeleteTarget] = useState<{
@@ -251,8 +259,26 @@ export function WorkspaceClient() {
     const showRecords = async () => {
         setError(undefined);
         try {
-            const [calls, runs] = await Promise.all(allActivityRecordRoutes.map(path => client.getJson<{ records: ActivityRecordView[] }>(path)) as [Promise<{ records: ActivityRecordView[] }>, Promise<{ records: ActivityRecordView[] }>]);
-            setRecords([...calls.records, ...runs.records]);
+            const [calls, runs, legacyCalls, legacyRuns] = await Promise.all([
+                client.getJson<{ records: ActivityRecordView[] }>(allActivityRecordRoutes[0]),
+                client.getJson<{ records: ActivityRecordView[] }>(allActivityRecordRoutes[1]),
+                client.getJson<{ calls: StudioCallSummary[] }>(allActivityRecordRoutes[2]),
+                client.getJson<{ runs: StudioRunSummary[] }>(allActivityRecordRoutes[3]),
+            ]);
+            const modern = [...calls.records, ...runs.records];
+            const oldCalls: ActivityRecordView[] = legacyCalls.calls.map(call => ({
+                id: call.id, kind: "call", workspaceId: call.workspace.id, conversationId: null, status: call.status,
+                title: call.title?.trim() || call.purpose, createdAt: call.created_at,
+                workspaceLabel: call.workspace.label, workspacePath: call.workspace.path,
+                agentLabel: [call.agent_id ?? call.adapter, call.model].filter(Boolean).join(" · "),
+            }));
+            const oldRuns: ActivityRecordView[] = legacyRuns.runs.map(run => ({
+                id: run.run_id, kind: "run", workspaceId: run.workspace.id, conversationId: null, status: run.run_status,
+                title: run.title?.trim() || run.workflow || "工作流运行", createdAt: run.created_at,
+                workspaceLabel: run.workspace.label, workspacePath: run.workspace.path,
+            }));
+            setRecordLimit(100);
+            setRecords([...modern, ...oldCalls, ...oldRuns].sort((left, right) => (right.createdAt ?? "").localeCompare(left.createdAt ?? "")));
         }
         catch (failure) {
             setError(errorText(failure));
@@ -274,7 +300,7 @@ export function WorkspaceClient() {
     return <><DesktopQuitDialog /><WorkspaceView workspaces={workspaces} workspaceId={workspaceId} conversations={conversations} tools={tools} selected={selected} onOpen={path => void open(path)} onWorkspace={id => { setWorkspaceId(id); setCreating(false); }} onDeleteConversation={target => setDeleteTarget({ workspaceId: target.workspaceId, conversationId: target.id, revision: target.revision, title: target.title })} onSelect={(id, scope) => { if (scope)
         setWorkspaceId(scope); setSelected(id); setManual(false); setSettings(false); setRecords(undefined); }} onCreate={scope => void startCreate(scope)} onRecords={() => { setManual(false); setSettings(false); void showRecords(); }} onManual={() => { setManual(value => !value); setSettings(false); setRecords(undefined); }} onSettings={() => { setSettings(value => !value); setManual(false); setRecords(undefined); }} busy={busy} error={error} panelFocus={attachmentFocus} panelKey={current ? JSON.stringify([current.workspaceId, current.id, current.executionRootId]) : undefined} panel={current ? onOpenFile => <WorkspaceFilesPanel client={client} conversation={current} focusAttachmentId={attachmentFocus} onOpenFile={onOpenFile} onReference={id => { setComposerOptions(value => { const before = value[draftKey] ?? { participantIds: [], attachmentIds: [] }; return { ...value, [draftKey]: { ...before, attachmentIds: [...new Set([...before.attachmentIds, id])] } }; }); setRefreshVersion(v => v + 1); }}/> : undefined}>
     {settings ? <WorkspaceSettingsView client={client}/>
-            : manual ? <ManualView /> : records ? <Stack><Title order={2}>本机运行记录</Title><Text size="sm" c="dimmed">展示这台电脑上所有 AgentMesh 工作空间的独立调用和工作流运行，不包含会话聊天消息。</Text>{records.length ? records.map(record => <RecordCard key={`${record.kind}:${record.workspaceId}:${record.id}`} record={record} workspaces={workspaces} onConversation={(workspaceId, conversationId) => { setWorkspaceId(workspaceId); setSelected(conversationId); setRecords(undefined); }}/>) : <Text c="dimmed">这台电脑上还没有独立运行记录。</Text>}</Stack>
+            : manual ? <ManualView /> : records ? <Stack><Group justify="space-between" align="end"><div><Title order={2}>本机运行记录</Title><Text size="sm" c="dimmed">汇总所有已登记工作空间的新版与历史 Call / Run；只读展示，不迁移或改写旧记录。</Text></div><Badge>{records.length} 条</Badge></Group>{records.length ? <>{records.slice(0, recordLimit).map(record => <RecordCard key={`${record.kind}:${record.workspaceId}:${record.id}`} record={record} workspaces={workspaces} onConversation={(workspaceId, conversationId) => { setWorkspaceId(workspaceId); setSelected(conversationId); setRecords(undefined); }}/>)}{records.length > recordLimit && <Button variant="light" onClick={() => setRecordLimit(value => value + 100)}>再显示 100 条（剩余 {records.length - recordLimit}）</Button>}</> : <Text c="dimmed">这台电脑上还没有独立运行记录。</Text>}</Stack>
                 : current ? <Stack className="workspace-conversation">
         <header className="conversation-topbar"><div><Title order={2}>{current.title}</Title><Text size="xs" c="dimmed">{workspaces.find(w => w.id === workspaceId)?.label} / {current.participants.filter(p => p.enabled).length === 1 ? "持续会话" : "团队会话 · 全员消息流"}</Text></div><span className="conversation-state-label">{current.pendingControl ? "正在停止并核对" : current.transport?.queue.frozen ? "队列冻结" : current.state === "deleted" ? "已删除" : "会话已连接"}</span><details className="conversation-actions"><summary aria-label="会话操作">···</summary><div className="conversation-action-menu">
 
@@ -483,7 +509,7 @@ function RecordCard({ record, workspaces, onConversation }: {
     onConversation: (workspaceId: string, conversationId: string) => void;
 }) {
     const workspace = workspaces.find(item => item.id === record.workspaceId);
-    return <Card withBorder><Stack gap="xs"><Group justify="space-between"><Text fw={600}>{record.kind === "call" ? "独立调用" : "工作流运行"}</Text><Badge>{record.status}</Badge></Group><Text size="xs" c="dimmed">{workspace?.label ?? record.workspaceId}{workspace?.path ? ` · ${workspace.path}` : ""}</Text><Text size="xs" c="dimmed">{record.id}</Text>
+    return <Card withBorder><Stack gap="xs"><Group justify="space-between"><Text fw={600}>{record.title || (record.kind === "call" ? "独立调用" : "工作流运行")}</Text><Badge>{record.status}</Badge></Group><Group gap="xs"><Badge size="sm" variant="light">{record.kind === "call" ? "Call" : "Run"}</Badge>{record.createdAt && <Text size="xs" c="dimmed">{formatLocalDateTime(record.createdAt)}</Text>}</Group><Text size="xs" c="dimmed">{record.workspaceLabel ?? workspace?.label ?? record.workspaceId}{record.workspacePath ? ` · ${record.workspacePath}` : workspace?.path ? ` · ${workspace.path}` : ""}</Text>{record.agentLabel && <Text size="xs" c="dimmed">Agent：{record.agentLabel}</Text>}<Text size="xs" c="dimmed">{record.id}</Text>
     {record.conversationId && <Button variant="subtle" size="xs" onClick={() => onConversation(record.workspaceId, record.conversationId!)}>打开关联会话</Button>}
     {record.result && <details><summary>查看执行证据 · 退出码 {record.result.exitCode ?? "未知"}</summary><Text component="pre" size="sm" style={{ whiteSpace: "pre-wrap" }}>{record.result.stdout.slice(0, 12000)}</Text>{record.result.stderr && <Text size="sm" c="red" style={{ whiteSpace: "pre-wrap" }}>{record.result.stderr.slice(0, 4000)}</Text>}</details>}
   </Stack></Card>;
