@@ -126,8 +126,8 @@ test("activity records use a compact master list and expose call/run filters",()
 
 test("new conversation is an inline page and composer suggestions render as an overlay list",()=>{
  const workspace=[{id:'w',path:'/workspace',label:'agentmesh',dev:1,ino:1}];
- const page=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(NewConversation,{tools:[],client:{} as any,busy:false,workspaces:workspace,workspaceId:'w',onWorkspace:()=>{},onClose:()=>{},onCreate:async()=>{}})));
- assert.match(page,/你想让成员做什么/);assert.match(page,/添加成员/);assert.match(page,/新会话输入/);assert.doesNotMatch(page,/mantine-Modal-root/);
+ const page=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(NewConversation,{tools:[],client:{} as any,busy:false,workspaces:workspace,workspaceId:'w',onWorkspace:()=>{},onCreate:async()=>{}})));
+ assert.match(page,/你想让成员做什么/);assert.match(page,/添加成员/);assert.match(page,/新会话输入/);assert.doesNotMatch(page,/mantine-Modal-root|aria-label="返回"/);
  const c:any={id:'c',workspaceId:'w',title:'Conversation',state:'active',revision:0,primaryParticipantId:'a',participants:[{id:'a',name:'A',enabled:true}],work:[]};
  const composer=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ConversationComposer,{client:{upload:async()=>{}} as any,conversation:c,text:'/',onText:()=>{},options:{participantIds:[],attachmentIds:[]},onOptions:()=>{},busy:false,onSubmit:async()=>{}})));
  assert.match(composer,/composer-suggestion-popover/);assert.match(composer,/会话命令/);assert.match(composer,/创建并分派一项明确工作/);assert.doesNotMatch(composer,/>命令 \//);

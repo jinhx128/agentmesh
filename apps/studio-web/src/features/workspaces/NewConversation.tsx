@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { StudioApiClient } from "../../api/client.js";
 import { defaultMemberName, type MemberChoice, type ToolModels, type ToolOption, type WorkspaceMeta } from "./model.js";
 
-export function NewConversation({ tools, client, busy, error, workspaces, workspaceId, onWorkspace, onClose, onCreate }: {
+export function NewConversation({ tools, client, busy, error, workspaces, workspaceId, onWorkspace, onCreate }: {
   tools: ToolOption[];
   client: StudioApiClient;
   busy: boolean;
@@ -11,7 +11,6 @@ export function NewConversation({ tools, client, busy, error, workspaces, worksp
   workspaces: WorkspaceMeta[];
   workspaceId?: string;
   onWorkspace: (workspaceId: string) => void;
-  onClose: () => void;
   onCreate: (title: string, members: MemberChoice[], primary: number, initialText: string) => Promise<void>;
 }) {
   const [title, setTitle] = useState(""), [count, setCount] = useState(1), [primary, setPrimary] = useState("0"), [members, setMembers] = useState<MemberChoice[]>([]);
@@ -41,7 +40,7 @@ export function NewConversation({ tools, client, busy, error, workspaces, worksp
     catch (failure) { setLocalError(failure instanceof Error ? failure.message : String(failure)); }
   };
   return <section className="new-conversation-page">
-    <header className="new-conversation-page-header"><div><Title order={2}>新会话</Title><Text size="xs" c="dimmed">{workspaces.find(workspace => workspace.id === workspaceId)?.label ?? "未选择工作空间"} / 等待输入</Text></div><Button size="compact-xs" variant="subtle" onClick={onClose}>返回</Button></header>
+    <header className="new-conversation-page-header"><div><Title order={2}>新会话</Title><Text size="xs" c="dimmed">{workspaces.find(workspace => workspace.id === workspaceId)?.label ?? "未选择工作空间"} / 等待输入</Text></div></header>
     <div className="new-conversation-center">
       <div className="new-conversation-mark" aria-hidden="true">＋</div>
       <Title order={1}>你想让成员做什么？</Title>
@@ -55,7 +54,7 @@ export function NewConversation({ tools, client, busy, error, workspaces, worksp
       </div>
       <Textarea aria-label="新会话输入" placeholder="随心输入要交办的内容…" autosize minRows={2} maxRows={8} value={prompt} onChange={event => { setPrompt(event.currentTarget.value); setLocalError(undefined); }} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !composing && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); void send(); } }}/>
       <Group className="new-conversation-actions" justify="space-between" align="center"><Button variant="subtle" size="compact-sm" onClick={() => { setShowConfig(value => !value); setLocalError(undefined); }}>＋ {showConfig ? "收起配置" : "成员与模型"}</Button><Text size="xs" c="dimmed">Enter 发送 · Shift+Enter 换行</Text><Button leftSection="↑" loading={busy} disabled={!prompt.trim() || busy} onClick={() => void send()}>发送</Button></Group>
-      {showConfig && <div className="new-conversation-config"><Group justify="space-between"><Text fw={600}>成员与模型</Text><Button size="compact-xs" variant="subtle" onClick={() => setShowConfig(false)}>收起</Button></Group><TextInput label="会话名称（可选）" placeholder="默认使用首行内容" value={title} onChange={event => setTitle(event.currentTarget.value)}/><Group align="end"><Select label="开始方式" value={count === 1 ? "single" : "team"} data={[{ value: "single", label: "单人" }, { value: "team", label: "团队" }]} onChange={value => resize(value === "team" ? Math.max(2, members.length) : 1)} />{count > 1 && <NumberInput label="成员人数" min={2} max={32} value={count} onChange={resize} />}</Group>{members.length ? members.map((member, index) => <MemberEditor key={index} member={member} tools={tools} client={client} onChange={next => setMembers(current => current.map((value, memberIndex) => memberIndex === index ? next : value))}/>) : <Button variant="light" onClick={addMember}>＋ 添加第一位成员</Button>}<Select label="主 Agent" value={primary} data={members.map((member, index) => ({ value: String(index), label: member.name || `成员 ${index + 1}` }))} onChange={value => setPrimary(value ?? "0")}/>{!tools.some(tool => tool.found) && <Alert color="orange">未检测到可用工具。请先安装并登录受支持的 provider CLI。</Alert>}</div>}
+      {showConfig && <div className="new-conversation-config"><Group justify="space-between" className="new-conversation-config-header"><div><Text fw={650}>成员与模型</Text><Text size="xs" c="dimmed">配置完成后回到输入框发送首条消息</Text></div><Button size="compact-xs" variant="subtle" aria-label="收起成员配置" onClick={() => setShowConfig(false)}>收起</Button></Group><div className="new-conversation-config-body"><div className="new-conversation-config-basics"><TextInput label="会话名称（可选）" placeholder="默认使用首行内容" value={title} onChange={event => setTitle(event.currentTarget.value)}/><Group align="end"><Select label="开始方式" value={count === 1 ? "single" : "team"} data={[{ value: "single", label: "单人" }, { value: "team", label: "团队" }]} onChange={value => resize(value === "team" ? Math.max(2, members.length) : 1)} />{count > 1 && <NumberInput label="成员人数" min={2} max={32} value={count} onChange={resize} />}</Group></div><div className="new-conversation-config-members">{members.length ? members.map((member, index) => <MemberEditor key={index} member={member} tools={tools} client={client} onChange={next => setMembers(current => current.map((value, memberIndex) => memberIndex === index ? next : value))}/>) : <Button variant="light" onClick={addMember}>＋ 添加第一位成员</Button>}</div><Select className="new-conversation-primary" label="主 Agent" value={primary} data={members.map((member, index) => ({ value: String(index), label: member.name || `成员 ${index + 1}` }))} onChange={value => setPrimary(value ?? "0")}/>{!tools.some(tool => tool.found) && <Alert color="orange">未检测到可用工具。请先安装并登录受支持的 provider CLI。</Alert>}</div></div>}
     </div>
   </section>;
 }
