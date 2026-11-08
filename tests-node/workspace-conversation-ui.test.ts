@@ -16,7 +16,7 @@ import { WorkspaceSettingsView } from "../apps/studio-web/src/features/workspace
 import { NewConversation } from "../apps/studio-web/src/features/workspaces/NewConversation.js";
 import { ConversationComposer } from "../apps/studio-web/src/features/workspaces/ConversationComposer.js";
 import { inviteCanSubmit } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
-import { conversationDraftKey, defaultMemberName, deliveryExplanation } from "../apps/studio-web/src/features/workspaces/model.js";
+import { conversationDraftKey, defaultMemberName, deliveryExplanation, shouldAutoResumeOnOpen } from "../apps/studio-web/src/features/workspaces/model.js";
 import { spawn } from "node:child_process";
 import { discoverService } from "../packages/sdk/src/discovery.js";
 
@@ -30,6 +30,11 @@ test("new navigation is workspace first and explains missing provider without th
   assert.match(deliveryExplanation("unknown"), /核对/);
   assert.match(deliveryExplanation("failed", "CONTROL_PROVIDER_UNVERIFIED"), /重新选择受支持的工具与模型/);
   assert.match(deliveryExplanation("failed", "UNSUPPORTED_PROFILE"), /受支持的工具与模型/);
+  const frozen = { id: "c", workspaceId: "w", title: "t", state: "active", revision: 1, primaryParticipantId: "a", primaryRevision: 0, participants: [],
+    transport: { queue: { frozen: true, reason: "service_restart", ownerInstanceId: "i" }, messages: [{ id: "m", sequence: 1, text: "queued", addressedParticipantIds: ["a"], primaryRevision: 0, status: "queued" }], events: [] } } as any;
+  assert.equal(shouldAutoResumeOnOpen(frozen), true);
+  assert.equal(shouldAutoResumeOnOpen({ ...frozen, pendingControl: { kind: "pause" } }), false);
+  assert.equal(shouldAutoResumeOnOpen({ ...frozen, transport: { ...frozen.transport, messages: [{ ...frozen.transport.messages[0], status: "unknown" }] } }), false);
 });
 
 test("zero-history invitation can submit after a valid profile is selected", () => {

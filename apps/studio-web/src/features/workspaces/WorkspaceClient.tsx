@@ -16,7 +16,7 @@ import { InviteMember } from "./InviteMember.js";
 import { WorkspaceSettingsView } from "./WorkspaceSettingsView.js";
 import { ConversationComposer, type ComposerOptions } from "./ConversationComposer.js";
 import type { ComposerResult } from "./composer.js";
-import { conversationDraftKey, deliveryExplanation, type MemberChoice, type ToolOption, type WorkspaceMeta } from "./model.js";
+import { conversationDraftKey, deliveryExplanation, shouldAutoResumeOnOpen, type MemberChoice, type ToolOption, type WorkspaceMeta } from "./model.js";
 import { clampFilePreviewWidth, clampFilesPanelWidth, clampNavigationWidth, fitWorkspacePaneWidths, FILES_PANEL_DEFAULT_WIDTH, FILES_PANEL_MAX_WIDTH, FILES_PANEL_MIN_WIDTH, FILE_PREVIEW_DEFAULT_WIDTH, FILE_PREVIEW_MAX_WIDTH, FILE_PREVIEW_MIN_WIDTH, NAVIGATION_DEFAULT_WIDTH, NAVIGATION_MAX_WIDTH, NAVIGATION_MIN_WIDTH, readWorkspaceLayoutPreferences, WORKSPACE_RESIZER_WIDTH, writeWorkspaceLayoutPreferences } from "./storage.js";
 type Message = NonNullable<ConversationView["transport"]>["messages"][number];
 interface MessagePage {
@@ -53,10 +53,11 @@ export function WorkspaceClient() {
     const [refreshVersion, setRefreshVersion] = useState(0), [attachmentFocus, setAttachmentFocus] = useState<string>();
     const [evidence, setEvidence] = useState<MessageEvidence>();
     const [composerOptions, setComposerOptions] = useState<Record<string, ComposerOptions>>({}), [localProgress, setLocalProgress] = useState<string>();
+    const [resumeOnOpen, setResumeOnOpen] = useState<{ key: string; version: number }>();
     const requestIds = useRef(new Map<string, {
         digest: string;
         requestId: string;
-    }>()), selectedRef = useRef("");
+    }>()), selectedRef = useRef(""), autoResumed = useRef(new Set<string>());
     const createRequest = useRef<{
         digest: string;
         requestId: string;
@@ -264,10 +265,21 @@ export function WorkspaceClient() {
         if (workspaceRef.current === workspaceId)
             setConversations(list.conversations);
     };
-    return <><DesktopQuitDialog /><WorkspaceView workspaces={workspaces} workspaceId={workspaceId} conversations={conversations} tools={tools} selected={selected} onOpen={path => void open(path)} onWorkspace={id => { setWorkspaceId(id); setCreating(false); }} onDeleteConversation={target => setDeleteTarget({ workspaceId: target.workspaceId, conversationId: target.id, revision: target.revision, title: target.title })} onSelect={(id, scope) => { if (scope)
+    useEffect(() => {
+        if (!resumeOnOpen || !current || conversationDraftKey(current.workspaceId, current.id) !== resumeOnOpen.key)
+            return;
+        setResumeOnOpen(undefined);
+        const attempt = `${resumeOnOpen.key}:${current.revision}`;
+        if (!shouldAutoResumeOnOpen(current) || autoResumed.current.has(attempt))
+            return;
+        autoResumed.current.add(attempt);
+        void perform({ kind: "resume" }, current.revision).catch(failure => setError(errorText(failure)));
+    }, [current, resumeOnOpen]);
+    const resumeAfterOpen = (scope: string, conversationId: string) => setResumeOnOpen(value => ({ key: conversationDraftKey(scope, conversationId), version: (value?.version ?? 0) + 1 }));
+    return <><DesktopQuitDialog /><WorkspaceView workspaces={workspaces} workspaceId={workspaceId} conversations={conversations} tools={tools} selected={selected} onOpen={path => void open(path)} onWorkspace={id => { setWorkspaceId(id); setCreating(false); }} onDeleteConversation={target => setDeleteTarget({ workspaceId: target.workspaceId, conversationId: target.id, revision: target.revision, title: target.title })} onSelect={(id, scope) => { const targetWorkspace = scope ?? workspaceId; resumeAfterOpen(targetWorkspace, id); if (scope)
         setWorkspaceId(scope); setSelected(id); setCreating(false); setManual(false); setSettings(false); setRecords(undefined); }} onCreate={scope => void startCreate(scope)} onRecords={() => { setManual(false); setSettings(false); void showRecords(); }} onManual={() => { setManual(value => !value); setSettings(false); setRecords(undefined); }} onSettings={() => { setSettings(value => !value); setManual(false); setRecords(undefined); }} busy={busy} error={error} panelFocus={attachmentFocus} panelKey={current ? JSON.stringify([current.workspaceId, current.id, current.executionRootId]) : undefined} panel={!records && !creating && current ? onOpenFile => <WorkspaceFilesPanel client={client} conversation={current} focusAttachmentId={attachmentFocus} onOpenFile={onOpenFile} onReference={id => { setComposerOptions(value => { const before = value[draftKey] ?? { participantIds: [], attachmentIds: [] }; return { ...value, [draftKey]: { ...before, attachmentIds: [...new Set([...before.attachmentIds, id])] } }; }); setRefreshVersion(v => v + 1); }}/> : undefined}>
     {settings ? <WorkspaceSettingsView client={client}/>
-            : manual ? <ManualView /> : records ? recordsLoading && !records.length ? <Group><Loader size="sm"/><Text>读取本机运行记录…</Text></Group> : <WorkspaceActivityRecords client={client} records={records} workspaces={workspaces} onOpenConversation={(workspaceId, conversationId) => { setWorkspaceId(workspaceId); setSelected(conversationId); setRecords(undefined); }}/>
+            : manual ? <ManualView /> : records ? recordsLoading && !records.length ? <Group><Loader size="sm"/><Text>读取本机运行记录…</Text></Group> : <WorkspaceActivityRecords client={client} records={records} workspaces={workspaces} onOpenConversation={(workspaceId, conversationId) => { resumeAfterOpen(workspaceId, conversationId); setWorkspaceId(workspaceId); setSelected(conversationId); setRecords(undefined); }}/>
                 : creating ? <NewConversation tools={tools} client={client} busy={busy} workspaces={workspaces} workspaceId={workspaceId} onWorkspace={id => { setWorkspaceId(id); setSelected(""); }} onCreate={create}/>
                 : current ? <Stack className="workspace-conversation">
         <header className="conversation-topbar"><div><Title order={2}>{current.title}</Title><Text size="xs" c="dimmed">{workspaces.find(w => w.id === workspaceId)?.label} / {current.participants.filter(p => p.enabled).length === 1 ? "持续会话" : "团队会话 · 全员消息流"}</Text></div><span className="conversation-state-label">{current.pendingControl ? "正在停止并核对" : current.transport?.queue.frozen ? "队列冻结" : current.state === "deleted" ? "已删除" : "会话已连接"}</span><details className="conversation-actions"><summary aria-label="会话操作">···</summary><div className="conversation-action-menu">
