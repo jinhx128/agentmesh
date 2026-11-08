@@ -25,7 +25,7 @@ for(const channel of ['control','execution'] as const)test(`${channel} invalid f
   if(channel==='execution'){await client.command(ws.id,c,{kind:'files.configure',expectedScopeRevision:0,grants:[{participantId:v.primaryParticipantId,path:'output.txt',kind:'file',access:'edit'}]},'files',v.revision);v=api.store.read(ws.id,c);}
   await client.command(ws.id,c,{kind:'work.create',text:'produce a result'},'work',v.revision);
   const turn=await api.update(ws.id,c,current=>freezeConversationTurn(current,current.transport!.messages[0].id,current.primaryParticipantId),'test.freeze');
-  v=api.store.read(ws.id,c);const result=await new NativeConversationRunner(api,async()=>true).run({conversation:v,turn,context:conversationContext(v,v.primaryParticipantId),signal:new AbortController().signal});
+  v=api.store.read(ws.id,c);const result=await new NativeConversationRunner(api).run({conversation:v,turn,context:conversationContext(v,v.primaryParticipantId),signal:new AbortController().signal});
   assert.equal(result.state,'failed');assert.equal(result.code,'PROVIDER_PROTOCOL_INVALID');assert.ok(result.endedAt);assert.equal(result.unspawned,false);
   const{existsSync}=await import('node:fs');assert.equal(existsSync(path.join(workspace,'output.txt')),false);
  }finally{await service.close();process.env.PATH=oldPath;rmSync(root,{recursive:true,force:true});}

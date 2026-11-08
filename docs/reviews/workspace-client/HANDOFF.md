@@ -6,10 +6,14 @@
 
 - 工作树：`/Users/zz/.codex/worktrees/collaboration-rooms/agentmesh`
 - 分支：`codex/collaboration-rooms`
-- 唯一计划：[plan.md](../../../plan.md)，唯一下一步 **P5.Z 原生门禁缺口处置**。Opus5/high阶段及修复审查已成功收口；两文件23/23关联验证通过。真实拖拽、OS中文组合态、连续录像仍未验收，不得把fixture或截图当通过。见[P4.1.md](P4.1.md)、[P4.2.md](P4.2.md)、[P4.3.md](P4.3.md)。
+- 唯一计划：[plan.md](../../../plan.md)。当前无内部门禁下一步；源码结论为 `ready`，唯一后续动作是用户试用本地隔离 App 并反馈。P5.Z 原生拖拽、OS 中文组合态和连续录像保留为未验收门禁，不得把 fixture 或截图当通过。
 - P2.1 提交：`35f35fd`。P2.2 为本交接文件所在提交，可用 `git log -1 --oneline -- docs/reviews/workspace-client/P2.2.md` 查找。
 - P2.3 完成证据：[P2.3.md](P2.3.md)。完整1494通过/1平台跳过，自审收口后151项组合通过；新API、持久回执/SSE、重启冻结、外置packet、结构化取消、SDK tarball边界已落地。产品仍 `not_ready`，P2后续收尾见下一条。
 - P2.Z完成：[P2.Z.md](P2.Z.md)。原生/CLI重演、Rust10项与阶段188项通过；最后边界修复只跑3个关联场景。Opus5最后复核workflow-20261106231838成功LGTM，接受项全闭合；阶段门禁已关闭，产品仍not_ready，下一步P3.1。
+
+## 本地安装复验
+
+2026-11-08 用户试用隔离 App 时发现普通新会话首条中文消息失败。根因是执行器把部分历史邀请所需的隔离证据误作所有普通回合的前置条件；这破坏了计划中“探针失败只禁用部分历史邀请”的边界，并让已通过工具/模型/provider准备校验的 Claude Code 会话无法执行。修复后历史邀请门禁不变，普通回合仍执行 provider准备校验。关联回归 15/15、Node/前端构建与 App 签名校验通过；隔离 App 中原生 UI 收到“修复验证成功。”，旧失败记录保留。详见[P6.Z.md](P6.Z.md)。
 
 ## P5.Z 最新断点
 

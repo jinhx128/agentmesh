@@ -1,5 +1,7 @@
 export const conversationDraftKey = (workspaceId: string, conversationId: string) => JSON.stringify([workspaceId, conversationId]);
-export function deliveryExplanation(kind: string): string {
+export function deliveryExplanation(kind: string, code?: string): string {
+  if (code === "CONTROL_PROVIDER_UNVERIFIED") return "该成员的工具配置未通过受控会话验证。请重新选择受支持的工具与模型并完成验证；旧尝试已保留。";
+  if (code === "UNSUPPORTED_PROFILE") return "该工具或模型不能执行会话任务。请更换为受支持的工具与模型。";
   const descriptions: Record<string, string> = {
     connection: "连接失败，消息与原请求身份保留；连接恢复后可核对或重试原请求。",
     authentication: "工具认证失败，请先登录对应 CLI，再明确重试尚未启动的请求。",

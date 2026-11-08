@@ -22,6 +22,8 @@ test("new navigation is workspace first and explains missing provider without th
   assert.notEqual(conversationDraftKey("workspace-a", "same"), conversationDraftKey("workspace-b", "same"));
   for (const kind of ["connection", "authentication", "permit", "capability", "timeout"]) assert.ok(deliveryExplanation(kind).length > 5);
   assert.match(deliveryExplanation("unknown"), /核对/);
+  assert.match(deliveryExplanation("failed", "CONTROL_PROVIDER_UNVERIFIED"), /重新选择受支持的工具与模型/);
+  assert.match(deliveryExplanation("failed", "UNSUPPORTED_PROFILE"), /受支持的工具与模型/);
 });
 
 test("zero-history invitation can submit after a valid profile is selected", () => {

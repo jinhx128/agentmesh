@@ -11,9 +11,15 @@ import { buildAgentProcessEnv } from "../process-env.js";
 import { fingerprintSettings } from "../adapters/restricted-profile.js";
 
 const execute = promisify(execFile);
+const CONVERSATION_CONTROL_TOOL_IDS = new Set(["claude-code-cli"]);
+
+export function supportsConversationControlTool(toolId: string): boolean {
+  return CONVERSATION_CONTROL_TOOL_IDS.has(toolId) && process.platform !== "win32";
+}
+
 /** Uses the existing tools-disabled adapter mechanism, without starting a Room. */
 export async function prepareConversationProvider(profile: ConversationProfile) {
-  if (profile.toolId !== "claude-code-cli" || process.platform === "win32") throw new Error("CONTROL_PROVIDER_UNVERIFIED");
+  if (!supportsConversationControlTool(profile.toolId)) throw new Error("CONTROL_PROVIDER_UNVERIFIED");
   const resolution = resolveProviderTool({ id: "direct", label: "conversation", adapter: profile.toolId, command: "claude", args: ["-p"], env: [], capabilities: [] }, { enabled: true, probeTimeoutMs: 500 });
   if (!resolution.ok || !resolution.path) throw new Error("PROVIDER_UNAVAILABLE");
   const env = roomProcessEnv(buildAgentProcessEnv({ CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }, { adapterId: profile.toolId }));
