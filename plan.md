@@ -493,9 +493,10 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 ### P6 整合、安装与交付
 
 - [ ] P6 阶段门禁：全部验收、文档与真实安装一致。
-- [ ] P6.1 干净安装、多入口与故障回归。
+- [x] ~~P6.1 干净安装、多入口与故障回归。~~
   - 规模验收补充：覆盖接近持久容量上限的大会话与其他workspace/会话并存时的跨会话读写/SSE等待延迟，检验当前全局serialize及全文件事务的排队影响；只在本最终阶段执行，不能在局部修复时扩大全量。
   - 依赖：P5.Z；文件：clean-state/CLI/native/scale E2E与诊断；产出：全验收报告。
+  - 完成记录（2026-11-08）：最终提交`c0c839a`。完整`npm test` 1624项/1623通过/0失败/1平台跳过（685.3秒）；最终CLI/SDK tarball独立安装、真实Opus5、SDK HTTP/SSE/缺失服务/版本冲突、Desktop sidecar与Tauri候选App通过。最终App在隔离副本ad-hoc签名后严格codesign校验通过，内置UI和手册实际打开；未替换正式App/CLI。证据与hash见[P6.1.md](docs/reviews/workspace-client/P6.1.md)。唯一下一步P6.Z。
   - 安装/外审通路：测试CLI安装至独立临时prefix，桌面安装至独立测试app bundle，隔离新数据目录；不覆盖`/opt/homebrew/bin/agentmesh`或用户正式App。先用新版CLI以真实Opus验证run→review→current prompt/attach→decide→status及外置packet/权限/恢复，把验证结果及二进制路径/版本/hash放入P6.1审查材料，再由固定旧版AgentMesh调用reviewer审查；验证及审查均通过后才切换为P6.2/P6.Z外审工具；未通过则P6.1不完成，旧版保留用于排障外审，不能用降级代替新通路门禁。
   - 验证：A1–A19、完整`npm test`、前端构建、边界、desktop sidecar打包及真实安装；桌面在无全局AgentMesh CLI的环境可用；CLI在无桌面的环境可用；SDK tarball在干净项目安装并通过导出/类型/HTTP/SSE/服务缺失/版本冲突测试，公开产物不依赖未发布私包；未测平台列明，不能借skip宣称全部。D；提交：`测试(client)：验证统一客户端安装与恢复`。
 - [x] ~~P6.2 用户文档与帮助。~~
@@ -539,5 +540,5 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - 本轮独立review：workflow-20261105233047（1 Must/3 Should/3 Nit）、workflow-20261105233914（前轮闭合，新增2 Should/2 Nit）、workflow-20261106001040（前轮闭合，仅2 Nit）。均真实fresh/hermetic、exit 0；末轮两处表述逐字收敛后主控自审关闭，没有再做第四轮整文复审。
 - 文档验证：12节连续、12项需求、18项验收、26个唯一slice、7个阶段及Z门禁；链接、占位符、尾空格与git diff --check通过。核对了当前CLI命令族、coordinator权限、旧许可路径与构建/测试脚本；没有运行产品测试。实施已进入P0.1；设计审查不替代产品阶段验收。
   - 进度记录（2026-11-08）：最终全量首跑1624项/1618通过/5失败/1平台跳过；根因是默认HOME未来路径、主题旧断言及应用内手册旧文案。修复后studio-ui、studio、home-isolation与docs定向79/79通过，前端构建退出0；首跑不计通过，当前树将重新执行完整全量。详见[P6.1.md](docs/reviews/workspace-client/P6.1.md)。
-- **唯一当前下一步：P6.1—在全部实现和文档定稿后的最终全量回归。**P6.2 已完成；安装、SDK、Desktop sidecar、10×10,000 事件规模、真实 Opus5 call 与新 CLI 的 Review Gate/current prompt-attach 已通过定向验收。按用户最新指令，完整 `npm test` 只运行一次并放在此最终树；通过后关闭 P6.1，再进入 P6.Z 的最终独立审查与决策。
+- **唯一当前下一步：P6.Z—最终独立审查与交付决策。**P6.1已关闭：最终全量1623通过/0失败/1平台跳过，CLI/SDK/App隔离安装与真实Opus5通过。P6.Z需在最终树保存接受/拒绝/未解发现、验证/跳过/残余风险，使用P6.1验证过的独立prefix新版AgentMesh完成independent review/decide并记录二进制hash；发布、签名、推送和正式安装替换不在本次授权范围。
 - 设计阶段未改业务代码/用户数据。实施自2026-11-06开始，各slice收尾记录真实验证和提交；不自动删除用户旧数据。
