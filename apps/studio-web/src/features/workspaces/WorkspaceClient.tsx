@@ -1,5 +1,5 @@
 import { Alert, Badge, Button, Card, Checkbox, Group, Loader, Modal, ScrollArea, Select, Stack, Text, Textarea, TextInput, Title } from "@mantine/core";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { ConversationView, Receipt, MessageEvidence, ConversationCommand } from "@agentmesh/sdk";
 import { createStudioApiClient } from "../../api/client.js";
 import { WorkspaceNavigation } from "./WorkspaceNavigation.js";
@@ -14,7 +14,7 @@ import { RecoveryCenter } from "../recovery/RecoveryCenter.js";
 import { ConversationComposer, type ComposerOptions } from "./ConversationComposer.js";
 import type { ComposerResult } from "./composer.js";
 import { conversationDraftKey, deliveryExplanation, type MemberChoice, type ToolOption, type WorkspaceMeta } from "./model.js";
-import { readWorkspaceLayoutPreferences, writeWorkspaceLayoutPreferences } from "./storage.js";
+import { clampFilesPanelWidth, FILES_PANEL_DEFAULT_WIDTH, FILES_PANEL_MAX_WIDTH, FILES_PANEL_MIN_WIDTH, readWorkspaceLayoutPreferences, writeWorkspaceLayoutPreferences } from "./storage.js";
 type Message = NonNullable<ConversationView["transport"]>["messages"][number];
 interface MessagePage {
     messages: Message[];
@@ -350,16 +350,44 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, selected
 }) {
     const [preferences] = useState(readWorkspaceLayoutPreferences);
     const [left, setLeft] = useState(!preferences.navigationClosed), [right, setRight] = useState(!preferences.filesClosed), [width, setWidth] = useState(preferences.filesWidth), [openDirectory, setOpenDirectory] = useState(false), [directory, setDirectory] = useState("");
-    const fileTrigger = useRef<HTMLButtonElement>(null), navTrigger = useRef<HTMLButtonElement>(null);
+    const [resizingFiles, setResizingFiles] = useState(false);
+    const fileTrigger = useRef<HTMLButtonElement>(null), navTrigger = useRef<HTMLButtonElement>(null), resizeOrigin = useRef<{ x: number; width: number } | undefined>(undefined);
     useEffect(() => {
         writeWorkspaceLayoutPreferences({ navigationClosed: !left, filesClosed: !right, filesWidth: width });
     }, [left, right, width]);
+    useEffect(() => {
+        if (!resizingFiles)
+            return;
+        const previousCursor = document.body.style.cursor, previousSelect = document.body.style.userSelect;
+        document.body.style.cursor = 'col-resize';
+        document.body.style.userSelect = 'none';
+        return () => { document.body.style.cursor = previousCursor; document.body.style.userSelect = previousSelect; };
+    }, [resizingFiles]);
     useEffect(() => { if (panelFocus)
         setRight(true); }, [panelFocus]);
-    return <div className="workspace-app"><div className="workspace-toolbar"><Button ref={navTrigger} size="compact-xs" variant="subtle" aria-label="折叠工作空间栏" aria-expanded={left} onClick={() => setLeft(v => !v)}>▥</Button><span>AgentMesh</span><Button ref={fileTrigger} size="compact-xs" variant="subtle" aria-expanded={!!panel && right} onClick={() => setRight(v => !v)}>文件面板 ▥</Button></div><main className="workspace-client" style={{ gridTemplateColumns: `${left ? "238px" : "0px"} minmax(0,1fr) ${panel && right ? width + "px" : "0px"}` }} data-studio-section="workspace-client"><aside className="workspace-navigation" hidden={!left}><WorkspaceNavigation workspaces={workspaces} conversations={conversations} selected={selected} workspaceId={workspaceId} busy={busy} onSelect={(id, scope) => { onSelect(id, scope); if (window.matchMedia('(max-width: 1000px)').matches) {
+    const resizeFiles = (event: ReactPointerEvent<HTMLDivElement>) => {
+        const origin = resizeOrigin.current;
+        if (!origin)
+            return;
+        setWidth(clampFilesPanelWidth(origin.width + origin.x - event.clientX));
+    };
+    const stopFileResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+        resizeOrigin.current = undefined;
+        setResizingFiles(false);
+        if (event.currentTarget.hasPointerCapture(event.pointerId))
+            event.currentTarget.releasePointerCapture(event.pointerId);
+    };
+    const resizeFilesWithKeyboard = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+        const next = event.key === 'Home' ? FILES_PANEL_MIN_WIDTH : event.key === 'End' ? FILES_PANEL_MAX_WIDTH : event.key === 'ArrowLeft' ? width + 20 : event.key === 'ArrowRight' ? width - 20 : undefined;
+        if (next === undefined)
+            return;
+        event.preventDefault();
+        setWidth(clampFilesPanelWidth(next));
+    };
+    return <div className="workspace-app"><div className="workspace-toolbar"><Button ref={navTrigger} size="compact-xs" variant="subtle" aria-label="折叠工作空间栏" aria-expanded={left} onClick={() => setLeft(v => !v)}>▥</Button><span>AgentMesh</span><Button ref={fileTrigger} size="compact-xs" variant="subtle" aria-expanded={!!panel && right} onClick={() => setRight(v => !v)}>文件面板 ▥</Button></div><main className={`workspace-client${resizingFiles ? ' is-resizing-files' : ''}`} style={{ gridTemplateColumns: `${left ? "238px" : "0px"} minmax(0,1fr) ${panel && right ? '8px' : '0px'} ${panel && right ? width + "px" : "0px"}` }} data-studio-section="workspace-client"><aside className="workspace-navigation" hidden={!left}><WorkspaceNavigation workspaces={workspaces} conversations={conversations} selected={selected} workspaceId={workspaceId} busy={busy} onSelect={(id, scope) => { onSelect(id, scope); if (window.matchMedia('(max-width: 1000px)').matches) {
         setLeft(false);
         navTrigger.current?.focus();
-    } }} onCreate={onCreate} onOpen={() => setOpenDirectory(true)} onRecords={onRecords} onSettings={onSettings} onManual={onManual}/></aside><section className="workspace-main" aria-label="统一会话">{error && <Alert color="red">{error}</Alert>}{children}</section>{panel && right && <aside className="workspace-files-panel" aria-label="工作空间文件"><div className="files-panel-control"><label>宽度<input aria-label="文件面板宽度" type="range" min="280" max="600" value={width} onChange={e => setWidth(Number(e.currentTarget.value))}/></label><Button size="compact-xs" variant="subtle" onClick={() => { setRight(false); fileTrigger.current?.focus(); }}>收起 ›</Button></div>{panel}</aside>}</main><Modal opened={openDirectory} onClose={() => setOpenDirectory(false)} title="打开工作空间"><Stack><TextInput label="本地目录路径" placeholder="选择或输入本地目录" value={directory} onChange={e => setDirectory(e.currentTarget.value)}/><Text size="xs" c="dimmed">只登记目录，不执行项目脚本或授权写入。</Text><Button disabled={busy || !directory.trim()} onClick={() => { onOpen(directory.trim()); setOpenDirectory(false); }}>打开目录</Button></Stack></Modal></div>;
+    } }} onCreate={onCreate} onOpen={() => setOpenDirectory(true)} onRecords={onRecords} onSettings={onSettings} onManual={onManual}/></aside><section className="workspace-main" aria-label="统一会话">{error && <Alert color="red">{error}</Alert>}{children}</section>{panel && right && <div className="workspace-file-resizer" role="separator" tabIndex={0} aria-label="拖动调整文件面板宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={FILES_PANEL_MIN_WIDTH} aria-valuemax={FILES_PANEL_MAX_WIDTH} aria-valuenow={width} title={`拖动调整宽度，双击恢复 ${FILES_PANEL_DEFAULT_WIDTH}px`} onPointerDown={event => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); resizeOrigin.current = { x: event.clientX, width }; setResizingFiles(true); }} onPointerMove={resizeFiles} onPointerUp={stopFileResize} onPointerCancel={stopFileResize} onDoubleClick={() => setWidth(FILES_PANEL_DEFAULT_WIDTH)} onKeyDown={resizeFilesWithKeyboard}/>}{panel && right && <aside className="workspace-files-panel" aria-label="工作空间文件"><div className="files-panel-control"><Button size="compact-xs" variant="subtle" onClick={() => { setRight(false); fileTrigger.current?.focus(); }}>收起 ›</Button></div>{panel}</aside>}</main><Modal opened={openDirectory} onClose={() => setOpenDirectory(false)} title="打开工作空间"><Stack><TextInput label="本地目录路径" placeholder="选择或输入本地目录" value={directory} onChange={e => setDirectory(e.currentTarget.value)}/><Text size="xs" c="dimmed">只登记目录，不执行项目脚本或授权写入。</Text><Button disabled={busy || !directory.trim()} onClick={() => { onOpen(directory.trim()); setOpenDirectory(false); }}>打开目录</Button></Stack></Modal></div>;
 }
 function RecordCard({ record, onConversation }: {
     record: unknown;

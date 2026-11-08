@@ -17,6 +17,10 @@ export interface WorkspaceLayoutPreferences {
     filesWidth: number;
 }
 
+export const FILES_PANEL_DEFAULT_WIDTH = 330;
+export const FILES_PANEL_MIN_WIDTH = 280;
+export const FILES_PANEL_MAX_WIDTH = 600;
+
 const maxPendingUploads = 64;
 const maxPendingUploadBytes = 64_000;
 
@@ -79,7 +83,7 @@ export function readWorkspaceLayoutPreferences(): WorkspaceLayoutPreferences {
     return {
         navigationClosed: read("agentmesh.nav.closed", "false") === "true",
         filesClosed: read("agentmesh.files.closed", "false") === "true",
-        filesWidth: boundedWidth(read("agentmesh.files.width", "330")),
+        filesWidth: boundedWidth(read("agentmesh.files.width", String(FILES_PANEL_DEFAULT_WIDTH))),
     };
 }
 
@@ -126,7 +130,11 @@ export function writeWorkspaceFilePath(scopeKey: string, relativePath: string): 
 }
 
 
+export function clampFilesPanelWidth(value: number): number {
+    return Number.isFinite(value) ? Math.max(FILES_PANEL_MIN_WIDTH, Math.min(FILES_PANEL_MAX_WIDTH, value)) : FILES_PANEL_DEFAULT_WIDTH;
+}
+
 function boundedWidth(raw: string): number {
     const width = Number(raw);
-    return raw.trim() && Number.isFinite(width) ? Math.max(280, Math.min(600, width)) : 330;
+    return raw.trim() ? clampFilesPanelWidth(width) : FILES_PANEL_DEFAULT_WIDTH;
 }

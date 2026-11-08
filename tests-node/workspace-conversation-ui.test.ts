@@ -89,6 +89,12 @@ test("approved navigation groups conversations by workspace and retains the orig
  assert.match(html,/aria-label="工作空间 alpha"/);assert.match(html,/aria-label="工作空间 beta"/);assert.match(html,/Alpha conversation/);assert.match(html,/Beta conversation/);assert.match(html,/brand\/agentmesh.svg/);assert.doesNotMatch(html,/今天|昨天|当前工作空间/);
 });
 
+test("file panel uses a bounded draggable divider instead of a width slider",()=>{
+ const props:any={workspaces:[{id:'w',path:'/projects/alpha',label:'alpha'}],workspaceId:'w',selected:'c',conversations:[{id:'c',workspaceId:'w',title:'Conversation',state:'active',participants:[]}],tools:[],onOpen:()=>{},onSelect:()=>{},onCreate:()=>{},panel:React.createElement('div',{},'panel content')};
+ const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceView,props)));
+ assert.match(html,/role="separator"/);assert.match(html,/aria-valuemin="280"/);assert.match(html,/aria-valuemax="600"/);assert.match(html,/aria-valuenow="330"/);assert.match(html,/拖动调整文件面板宽度/);assert.doesNotMatch(html,/aria-label="文件面板宽度"/);
+});
+
 test("team timeline interleaves all senders and member controls never become private chat tabs",async()=>{
  const {ConversationTimeline}=await import('../apps/studio-web/src/features/workspaces/ConversationTimeline.js'),{MemberActions}=await import('../apps/studio-web/src/features/workspaces/MemberActions.js');const c:any={id:'c',workspaceId:'w',title:'team',state:'active',revision:0,primaryParticipantId:'a',primaryRevision:0,participants:['a','b','c'].map(id=>({id,name:id.toUpperCase(),enabled:true})),work:[]};
  const messages:any[]=[{id:'u',sequence:1,text:'User request',status:'succeeded',addressedParticipantIds:['a']},...['a','b','c'].map((id,i)=>({id:'m-'+id,sequence:i+2,text:`Public result from ${id}`,senderParticipantId:id,addressedParticipantIds:[id],status:'succeeded'}))];

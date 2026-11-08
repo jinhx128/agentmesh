@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  clampFilesPanelWidth,
+  FILES_PANEL_DEFAULT_WIDTH,
+  FILES_PANEL_MAX_WIDTH,
+  FILES_PANEL_MIN_WIDTH,
   readPendingUploads,
   readWorkspaceFilePath,
   readWorkspaceLayoutPreferences,
@@ -52,6 +56,13 @@ test("workspace storage restores bounded layout and per-conversation file select
   clearWorkspaceFilePath(key);
   assert.equal(readWorkspaceFilePath(key), undefined);
 }));
+
+test("file panel width clamps drag and keyboard input to the persisted bounds", () => {
+  assert.equal(clampFilesPanelWidth(Number.NaN), FILES_PANEL_DEFAULT_WIDTH);
+  assert.equal(clampFilesPanelWidth(120), FILES_PANEL_MIN_WIDTH);
+  assert.equal(clampFilesPanelWidth(900), FILES_PANEL_MAX_WIDTH);
+  assert.equal(clampFilesPanelWidth(417.5), 417.5);
+});
 
 test("workspace storage recovers only valid pending upload records and marks interrupted uploads as waiting", () => withBrowserStorage(() => {
   const key = uploadStorageKey("workspace", "conversation");
