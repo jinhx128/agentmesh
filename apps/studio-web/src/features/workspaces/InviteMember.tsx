@@ -1,48 +1,83 @@
-import { Alert, Button, Checkbox, Modal, Stack, Text } from "@mantine/core";
-import { useEffect, useState } from "react";
+import { Alert, Button, Checkbox, Group, Modal, Stack, Text } from "@mantine/core";
+import { useEffect, useRef, useState } from "react";
 import type { ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
 import { MemberEditor } from "./NewConversation.js";
 import { defaultConversationToolId, type MemberChoice, type ToolOption } from "./model.js";
 
 type Messages = NonNullable<ConversationView["transport"]>["messages"];
-interface Page { messages: Messages; hasMore: boolean; nextBefore: number }
+const historyLimit = 30;
+const historyBoundary = (snapshot: ConversationView) => snapshot.transport?.messageCount ?? Math.max(0, ...(snapshot.transport?.messages.map(message => message.sequence) ?? []));
+
+export async function loadInviteHistory(client: StudioApiClient, workspaceId: string, conversationId: string, selected: string[] = []) {
+  const route = `/api/v1/conversations/${encodeURIComponent(conversationId)}`;
+  const scope = `workspaceId=${encodeURIComponent(workspaceId)}`;
+  const snapshot = await client.getJson<ConversationView>(`${route}?${scope}`);
+  const boundary = historyBoundary(snapshot);
+  const page = await client.getJson<{ messages: Messages }>(`${route}/messages?${scope}&before=${boundary + 1}&limit=${historyLimit}`);
+  const messages = page.messages.filter(message => message.sequence <= boundary).slice(-historyLimit);
+  const retained = selected.filter(id => messages.some(message => message.id === id));
+  return { snapshot, messages, selected: retained, removedSelections: selected.length - retained.length };
+}
+
+export function inviteErrorMessage(failure: unknown, refreshing = false): string {
+  const message = failure instanceof Error ? failure.message : String(failure);
+  if (message.includes("REVISION_CONFLICT")) return "会话内容或状态已更新，本次邀请未提交。请点击刷新，核对历史后再邀请。";
+  if (message.includes("HISTORY_ISOLATION_UNVERIFIED")) return "此工具尚未通过历史隔离验证，请先验证此工具配置，再邀请成员。";
+  if (message.includes("DUPLICATE_MEMBER_NAME")) return "已有同名成员，请修改成员名称后再邀请。";
+  if (message.includes("UNSUPPORTED_PROFILE") || message.includes("PROFILE_UNAVAILABLE")) return "工具配置暂不可用，请核对工具和模型后再邀请。";
+  return refreshing ? "刷新失败，成员配置和原有勾选已保留，请稍后再刷新。" : "邀请未完成，请检查连接或工具配置后再试。";
+}
 export function inviteCanSubmit(snapshot: ConversationView | undefined, member: MemberChoice, busy: boolean): boolean {
   return Boolean(snapshot && !busy && member.name.trim() && member.responsibility.trim() && member.model && member.toolId);
 }
 export function InviteMember({ opened, client, workspaceId, conversation, onClose, onDone }: { opened: boolean; client: StudioApiClient; workspaceId: string; conversation?: ConversationView; onClose: () => void; onDone: () => void }) {
-  const [snapshot, setSnapshot] = useState<ConversationView>(), [page, setPage] = useState<Page>(), [selected, setSelected] = useState<string[]>([]);
+  const [snapshot, setSnapshot] = useState<ConversationView>(), [messages, setMessages] = useState<Messages>([]), [selected, setSelected] = useState<string[]>([]);
   const [tools, setTools] = useState<ToolOption[]>([]), [member, setMember] = useState<MemberChoice>({ name: "", responsibility: "复核", toolId: "", model: "", reasoningEffort: "none", nameCustomized: false });
-  const [busy, setBusy] = useState(false), [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false), [error, setError] = useState<string>(), [notice, setNotice] = useState<string>(), [needsRefresh, setNeedsRefresh] = useState(false);
+  const generation = useRef(0);
+  const refresh = async (id: string, selection: string[]) => {
+    const request = ++generation.current;
+    setBusy(true); setError(undefined); setNotice(undefined); setNeedsRefresh(true);
+    try {
+      const result = await loadInviteHistory(client, workspaceId, id, selection);
+      if (request !== generation.current) return;
+      setSnapshot(result.snapshot); setMessages(result.messages); setSelected(result.selected); setNeedsRefresh(false);
+      setNotice(result.removedSelections ? `已刷新，${result.removedSelections} 条已勾选记录不在最近 30 条内，已取消勾选。请核对后再邀请。` : "已刷新，请核对历史后再邀请。");
+    } catch (failure) { if (request === generation.current) setError(inviteErrorMessage(failure, true)); }
+    finally { if (request === generation.current) setBusy(false); }
+  };
   useEffect(() => {
-    let live = true; setSelected([]); setPage(undefined); setError(undefined);
+    let live = true; setSelected([]); setMessages([]); setSnapshot(undefined); setError(undefined); setNotice(undefined); setBusy(false); setNeedsRefresh(false);
     if (opened && conversation) {
-      setSnapshot(conversation);
-      void client.getJson<Page>(`/api/v1/conversations/${encodeURIComponent(conversation.id)}/messages?workspaceId=${encodeURIComponent(workspaceId)}&limit=50`).then(value => { if (live) setPage(value); }).catch(failure => { if (live) setError(String(failure)); });
-      void client.getJson<{ tools: ToolOption[] }>("/api/v1/agents/tools").then(value => { if (live) { setTools(value.tools); setMember({ name: "", responsibility: "复核", toolId: defaultConversationToolId(value.tools), model: "", reasoningEffort: "none", nameCustomized: false }); } }).catch(failure => { if (live) setError(String(failure)); });
+      void refresh(conversation.id, []);
+      void client.getJson<{ tools: ToolOption[] }>("/api/v1/agents/tools").then(value => { if (live) { setTools(value.tools); setMember({ name: "", responsibility: "复核", toolId: defaultConversationToolId(value.tools), model: "", reasoningEffort: "none", nameCustomized: false }); } }).catch(() => { if (live) setError("工具列表加载失败，请关闭弹窗后重新打开。"); });
     }
-    return () => { live = false; };
+    return () => { live = false; generation.current++; };
   }, [opened, conversation?.id, client, workspaceId]);
-  const bytes = (page?.messages ?? []).filter(message => selected.includes(message.id)).reduce((total, message) => total + new TextEncoder().encode(message.text).length, 0);
+  const bytes = messages.filter(message => selected.includes(message.id)).reduce((total, message) => total + new TextEncoder().encode(message.text).length, 0);
   const submit = async () => {
-    if (!snapshot) return; setBusy(true); setError(undefined);
+    if (!snapshot || busy || needsRefresh) return;
+    const request = generation.current; setBusy(true); setError(undefined);
     try {
       await client.postJson(`/api/v1/conversations/${encodeURIComponent(snapshot.id)}/commands?workspaceId=${encodeURIComponent(workspaceId)}`, { schemaVersion: 1, clientId: "desktop", requestId: crypto.randomUUID(), workspaceId, conversationId: snapshot.id, expectedRevision: snapshot.revision,
         command: { kind: "invite", participant: { profileId: "direct", name: member.name.trim(), responsibility: member.responsibility.trim(), profile: { toolId: member.toolId, model: member.model, reasoningEffort: member.reasoningEffort } },
-          grant: { selectedMessageIds: selected, boundarySequence: snapshot.transport?.messageCount ?? Math.max(0, ...(snapshot.transport?.messages.map(message => message.sequence) ?? [])) } } }); onDone();
-    } catch (failure) { setError(String(failure)); } finally { setBusy(false); }
+          grant: { selectedMessageIds: selected, boundarySequence: historyBoundary(snapshot) } } });
+      if (request === generation.current) onDone();
+    } catch (failure) { if (request === generation.current) { setError(inviteErrorMessage(failure)); if (String(failure).includes("REVISION_CONFLICT")) setNeedsRefresh(true); } }
+    finally { if (request === generation.current) setBusy(false); }
   };
   return <Modal opened={opened} onClose={onClose} title="邀请成员并授权历史" size="min(980px, calc(100vw - 48px))"><Stack>
     <MemberEditor member={member} tools={tools} client={client} onChange={setMember} />
     <Text size="sm">已选择 {selected.length} 条原文，{bytes} 字节。未选择的加入前历史不会授权，旧附件权限需单独授予。</Text>
     <Text size="xs" c="dimmed">部分历史邀请需要此工具通过自动记忆隔离验证；新成员使用独立绑定。</Text>
-    {page?.messages.map(message => <Stack key={message.id} gap={4}><Checkbox label={message.text.slice(0, 200)} checked={selected.includes(message.id)} onChange={event => { const checked = event.currentTarget.checked; setSelected(value => checked ? [...value, message.id] : value.filter(id => id !== message.id)); }} />
+    <Alert color={error ? "red" : "blue"}><Group justify="space-between" wrap="nowrap" align="center">
+      <Text size="sm" style={{ flex: 1 }}>{error ?? notice ?? "仅展示最近 30 条记录，请勾选要授权给新成员的历史。"}</Text>
+      <Button size="xs" variant="light" loading={busy} disabled={!conversation} onClick={() => { if (conversation && !busy) void refresh(conversation.id, selected); }}>刷新</Button>
+    </Group></Alert>
+    <Text size="xs" c="dimmed">最近 {messages.length} 条记录（最多 30 条）</Text>
+    {messages.map(message => <Stack key={message.id} gap={4}><Checkbox disabled={busy} label={message.text.slice(0, 200)} checked={selected.includes(message.id)} onChange={event => { const checked = event.currentTarget.checked; setSelected(value => checked ? [...value, message.id] : value.filter(id => id !== message.id)); }} />
       {message.text.length > 200 && <details><summary>查看完整原文</summary><Text size="sm" style={{ whiteSpace: "pre-wrap" }}>{message.text}</Text></details>}</Stack>)}
-    {page?.hasMore && <Button variant="subtle" disabled={busy || page.messages.length >= 1000} onClick={() => {
-      setBusy(true); const id = snapshot?.id;
-      void client.getJson<Page>(`/api/v1/conversations/${encodeURIComponent(id ?? "")}/messages?workspaceId=${encodeURIComponent(workspaceId)}&before=${page.nextBefore}&limit=50`).then(older => setPage(value => ({ ...older, messages: [...older.messages, ...(value?.messages ?? [])] }))).catch(failure => setError(String(failure))).finally(() => setBusy(false));
-    }}>加载更早历史（尚有省略，最多展示1000条）</Button>}
-    {error && <Alert color="red">{error}</Alert>}
-    <Button loading={busy} disabled={!inviteCanSubmit(snapshot, member, busy)} onClick={() => void submit()}>仅授予所选历史并邀请</Button>
+    <Button loading={busy} disabled={needsRefresh || !inviteCanSubmit(snapshot, member, busy)} onClick={() => void submit()}>仅授予所选历史并邀请</Button>
   </Stack></Modal>;
 }
