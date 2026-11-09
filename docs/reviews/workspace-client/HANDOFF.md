@@ -14,7 +14,9 @@
 
 最新展示收口（2026-11-10）：按用户确认移除成员配置浮层顶部重复说明区，只保留实际配置内容和添加入口。成员标签、主Agent、会话名称、详情、最多5位和至少一位保护均保留。UI定向22/22、Node/前端构建、包边界与diff检查通过；Verified.app仅更新前端资源，安装前后runtime epoch96及active/unknown均核对通过，严格签名通过。证据[P7-member-config-header-install-20261110.json](P7-member-config-header-install-20261110.json)、P7.md、`/tmp/am-member-config-header-native-final.png`。未跑全量或重复外审，P7.Z仍因有效独立外审缺口保持`not_ready`。
 
-最新产品收口（2026-11-10）：用户确认移除“职责”概念。新建/邀请/成员管理不再展示或要求职责，创建与邀请不再写入；`@`候选显示模型名。Conversation/SDK 只保留旧快照兼容的可选字段，新建参与者不再持久化；模型提示和历史分类器不再注入职责文本。相关定向54/54、Node/前端构建、边界/diff通过；未跑全量、未安装或重复外审。P7.Z有效独立外审缺口保持`not_ready`。源码待中文提交。
+最新产品收口（2026-11-10）：用户确认移除“职责”概念。新建/邀请/成员管理不再展示或要求职责，创建与邀请不再写入；`@`候选显示模型名。Conversation/SDK 只保留旧快照兼容的可选字段，新建参与者不再持久化；模型提示和历史分类器不再注入职责文本。相关定向54/54、Node/前端构建、边界/diff通过；未跑全量或重复外审。源码提交`b80e306`已保存，安装复验见下一条；P7.Z有效独立外审缺口保持`not_ready`。
+
+最新安装复验（2026-11-10）：源码提交`b80e306`已同步到隔离 Verified.app。先用 App 自身“后台继续并退出”安全退出桌面进程，共享 runtime 未停止；备份`/Users/zz/.local/share/agentmesh/app-backups/remove-responsibility-20261110-035043`。仅替换`dist-node/packages/core`、`runtime`、`sdk`、`app-server`和`apps/studio-web/frontend`，源/安装五目录摘要一致，证据`/tmp/am-remove-responsibility-install.json`；ad-hoc 签名与严格 `codesign` 校验通过，证据`/tmp/am-remove-responsibility-sign*.log`。重开后原生新会话成员配置已核对只剩成员名称、CLI 工具、模型、思考强度，不再出现“职责”；未发送消息、邀请成员或调用模型。未跑全量或重复外审，P7.Z仍因有效独立外审缺口保持`not_ready`。
 
 最新展示调整（2026-11-09 23:46 CST）：源码提交`61526ef`，成员回复已增加与用户消息一致的圆角消息框、边框与留白，去掉会话/新会话输入区底部键盘说明。前端构建、TypeScript无输出检查与diff检查通过，隔离只读预览已确认（`/tmp/am-reply-frame-preview.png`）；本轮安装复用上述证据，未重复构建、测试、全量或外审。用户已选择“现在重开并更新”，Verified.app已备份并只替换暂存前端，源/安装摘要一致，其余Resources摘要保持，ad-hoc签名与严格校验通过。重签名引发Documents权限重新确认，TCC日志和runtime采样定位目录读取阻塞；用户已再次允许，随后认证status/impact/conversation/files root/list均HTTP200且身份一致。原生核对回复框、两类输入区、会话已连接与文件22项；同runtime实例`8f67610c-05a6-4365-a1f1-3cabb5158258`、epoch89保持，前后active/unknown均0。已还原用户原来的新会话页、agentmesh工作空间和空草稿，未发送/编辑/取消消息。安装与复验证据见[P7安装摘要](P7-reply-frame-install-20261109.json)、P7.md和`/tmp/am-reply-frame-install.json`、`/tmp/am-reply-frame-native-verified.json`，截图`/tmp/am-reply-frame-native-final.png`与`/tmp/am-reply-frame-new-native.png`。本次安装与权限复验均已完成，不再等待用户操作；唯一下一步回到P7.Z有效独立外审结论缺口，阶段保持not_ready。
 
