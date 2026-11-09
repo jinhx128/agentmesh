@@ -37,11 +37,11 @@ test("supplements route to existing coordinator with a persisted pending receipt
   assert.equal(value.transport!.messages[2].intentStatus, "needs_user_choice"); assert.equal(work.supplements!.length, 1);
 });
 
-test("new work queues behind paused or waiting work while structured progress calls no member", () => {
+test("another member's paused work does not queue new work and structured progress calls no member", () => {
   const value = fixture(); commitConversationIntent(value, proposal()); value.work![0].goal.state = "paused";
   value.transport!.messages.push({ id: "m2", sequence: 2, text: "second report", addressedParticipantIds: ["b"], primaryRevision: 0, status: "queued", intentStatus: "pending" });
   commitConversationIntent(value, proposal("m2", { participantIds: ["b"] }));
-  assert.equal(value.work![1].goal.state, "queued");
+  assert.equal(value.work![1].goal.state, "active");
   value.transport!.messages.push({ id: "m3", sequence: 3, text: "progress", addressedParticipantIds: ["b"], primaryRevision: 0, status: "queued", intentStatus: "pending" });
   commitConversationIntent(value, proposal("m3", { kind: "control", action: "work.progress", targetWorkItemId: value.work![0].goal.id }));
   assert.equal(value.transport!.messages[2].status, "succeeded"); assert.equal(value.turns?.length ?? 0, 0);

@@ -4,14 +4,21 @@ import type { Conversation, ConversationIntentProposal } from "@agentmesh/core";
 import type { createConversationApi } from "./api.js";
 import { commitConversationIntent } from "./intent-routing.js";
 import { invocationProcessGroupGone } from "../invocations/process.js";
+import { queueRecipients } from "./member-queue.js";
 
 export interface ConversationIntentClassifierLike {
   classify(value: Conversation, messageId: string, text: string, participantIds?: string[], signal?: AbortSignal): Promise<ConversationIntentProposal>;
 }
 function pendingHead(value: Conversation) {
   if (value.state !== "active" || value.pendingControl || value.transport?.queue.frozen) return undefined;
-  const head = value.transport?.messages.find(message => !message.senderParticipantId && message.intentStatus && ["pending", "classifying", "needs_user_choice", "failed"].includes(message.intentStatus) && message.status !== "cancelled");
-  return head?.intentStatus === "pending" ? head : undefined;
+  const blocked = new Set<string>();
+  for (const message of value.transport?.messages ?? []) {
+    if (message.senderParticipantId || message.status === "cancelled" || !["pending", "classifying", "needs_user_choice"].includes(message.intentStatus ?? "")) continue;
+    const recipients = queueRecipients(value, message);
+    if (message.intentStatus === "pending" && !recipients.some(id => blocked.has(id))) return message;
+    for (const id of recipients) blocked.add(id);
+  }
+  return undefined;
 }
 /** A separate global slot. A slow classification never holds the work dispatch loop or API transaction. */
 export class ConversationIntentDispatch {

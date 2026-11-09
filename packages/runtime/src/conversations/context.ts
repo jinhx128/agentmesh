@@ -1,6 +1,7 @@
 import type { Conversation, ConversationTransport } from "@agentmesh/core";
 import { fileAccess } from "../workspaces/file-scope.js";
 import { attachmentAccess } from "./attachments.js";
+import { queueSequence } from "./member-queue.js";
 
 type Message = ConversationTransport["messages"][number];
 /** The runtime supplies participant identity from its frozen turn, never from model text. */
@@ -25,7 +26,24 @@ export function visibleConversationMessages(value: Conversation, participantId: 
 }
 
 export function conversationContext(value: Conversation, participantId: string, maxBytes = 128 * 1024, requiredMessageId?: string) {
-  const visible = visibleConversationMessages(value, participantId).filter(message => message.status !== "cancelled"), selected: Message[] = [];
+  const messages = value.transport?.messages ?? [], byId = new Map(messages.map(message => [message.id, message]));
+  const source = requiredMessageId ? byId.get(requiredMessageId) : undefined;
+  const cutoff = source ? queueSequence(value, source) : Infinity;
+  const origins = new Map(messages.flatMap(message => (message.deliveries ?? []).flatMap(delivery => delivery.outputMessageId ? [[delivery.outputMessageId, message] as const] : [])));
+  const causalMemo = new Map<string, boolean>();
+  const causal = (message: Message, seen = new Set<string>()): boolean => {
+    if (!source || message.id === source.id || message.sequence <= Math.min(source.sequence, cutoff)) return true;
+    if (message.internal && message.sequence <= source.sequence && queueSequence(value, message) <= cutoff) return true;
+    if (causalMemo.has(message.id)) return causalMemo.get(message.id)!;
+    const origin = origins.get(message.id);
+    if (!message.senderParticipantId || !origin || seen.has(message.id)) return false;
+    const next = new Set(seen).add(message.id);
+    const allowed = causal(origin, next) && (message.inputMessageIds ?? []).every(id => !!byId.get(id) && causal(byId.get(id)!, next));
+    causalMemo.set(message.id, allowed); return allowed;
+  };
+  // A reply may be appended after an already queued request. Include prior replies, never future requests.
+  const visible = visibleConversationMessages(value, participantId).filter(message => message.status !== "cancelled"
+    && (!message.intentStatus || message.intentStatus === "classified" || message.id === requiredMessageId) && causal(message)), selected: Message[] = [];
   const required = requiredMessageId ? visible.find(message => message.id === requiredMessageId) : undefined;
   let bytes = 0;
   if (required) { selected.push(required); bytes = Buffer.byteLength(required.text) + 256; }

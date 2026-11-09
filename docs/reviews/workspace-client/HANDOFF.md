@@ -6,7 +6,13 @@
 
 - 工作树：`/Users/zz/.codex/worktrees/collaboration-rooms/agentmesh`
 - 分支：`codex/collaboration-rooms`
-- 唯一计划：[plan.md](../../../plan.md)。2026-11-08 P0–P6基线已完成（含P4/P5原生门禁及P6最终全量），不要从下方历史断点重新启动旧任务。2026-11-09用户反馈的滚动/成员标签及排队消息修改取消已完成源码、构建、63项定向验证和隔离App资源安装复验；当前扩展外审结论为 `needs_review`，不是原基线ready自动延续。用户手动允许macOS Documents目录后，隔离App重开epoch80，认证status/impact与文件列表HTTP200，原生文件树和会话连接正常。Opus 5外审首次超时、第二次响应模型标识出现zz-claude-opus-5-5，已停止此通路并保留未验收。全量只在用户明确要求最终全量时执行，Cursor Agent与Antigravity CLI暂缓。当前唯一下一步是可信Opus 5外审，以plan.md末尾为准，证据见[P6.Z.md](P6.Z.md)。
+- 唯一计划：[plan.md](../../../plan.md)。2026-11-08 P0–P6基线已完成（含原生门禁及最终全量），不要从历史断点重做。2026-11-09成员独立队列修复实现/Node构建/85项定向/边界通过，已更新隔离App的runtime资源，core/SDK/前端未改，epoch81连接与文件树正常。原排队的“2”已自动分类chat并派发，但原生启动前失败NATIVE_BINDING_BLOCKED，绑定记录ready且目录身份正确，核对为provider配置指纹不匹配；旧分类失败“1”不重试，不自动覆盖旧绑定。**当前唯一下一步是等待用户决定是否替换A的原生会话绑定，再重试确认未启动的“2”并复验实际回复**；替换保留可见历史，隐藏私有记忆可能丢失，必须明确选择。扩展外审仍`needs_review`：Opus 5曾超时及响应身份出现zz-claude-opus-5-5，冲突通路停用，不重复调用。全量只在用户明确要求时执行，Cursor/Antigravity暂缓，证据见[P6.Z.md](P6.Z.md)。
+
+## 成员独立队列（2026-11-09）
+
+会话级分类head和执行break会阻塞无关成员；旧上下文sequence截断还会漏掉排队后才生成的前条回复。现在按成员队首派发并在freeze事务再次复验；明确分类失败允许后续继续，失败/待分类内容不被隐式消费，修改取消保护仍在。多接收者逐个投递；工作补充逐条消费，wait后仍有补充则继续，既存waiting_user中的补充可恢复；内部文件续跑/委派用原请求顺序，避免被后发独立工作反向堵塞。第4节计划已从会话唯一工作槽改为按成员排队，保留双执行槽、单分类槽、同根文件写入和未知结果门禁。
+
+最终`npm run build:node`、14个受影响文件85/85、`npm run check:boundaries`与diff检查通过，日志`/tmp/am-member-queues-final-build.log`、`/tmp/am-member-queues-verified.log`、`/tmp/am-member-queues-boundaries.log`。只安装runtime，备份`/Users/zz/.local/share/agentmesh/app-backups/member-queues-20261109/runtime`；资源摘要与签名校验通过，证据`/tmp/am-member-queues-install.json`、`/tmp/am-member-queues-stop.json`。原生未注入测试消息，原“2”的自动派发记录、启动前失败与绑定核对见`/tmp/am-member-queues-native-receipts.json`、`/tmp/am-member-queues-native-binding.json`，不能称已收到真实回复。源码随中文提交保存，外审门禁保留；下一步以上方唯一指针为准。
 - P2.1 提交：`35f35fd`。P2.2 为本交接文件所在提交，可用 `git log -1 --oneline -- docs/reviews/workspace-client/P2.2.md` 查找。
 - P2.3 完成证据：[P2.3.md](P2.3.md)。完整1494通过/1平台跳过，自审收口后151项组合通过；新API、持久回执/SSE、重启冻结、外置packet、结构化取消、SDK tarball边界已落地。产品仍 `not_ready`，P2后续收尾见下一条。
 - P2.Z完成：[P2.Z.md](P2.Z.md)。原生/CLI重演、Rust10项与阶段188项通过；最后边界修复只跑3个关联场景。Opus5最后复核workflow-20261106231838成功LGTM，接受项全闭合；阶段门禁已关闭，产品仍not_ready，下一步P3.1。

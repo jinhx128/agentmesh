@@ -1,5 +1,5 @@
 import type { Conversation, ConversationTransport, ConversationWorkOutput } from "@agentmesh/core";
-import { workLive, workTerminal } from "./work-status.js";
+import { workTerminal } from "./work-status.js";
 import { ConversationControlError } from "./lifecycle.js";
 import { settleWorkControl } from "./work-controls.js";
 type Message = ConversationTransport["messages"][number];
@@ -24,7 +24,12 @@ export function prepareWorkMessage(value: Conversation, message: Message): boole
   const work = value.work?.find(work => work.goal.id === message.workItemId);
   if (!work || workTerminal(work.goal.state)) return false;
   if (work.goal.state === "queued") {
-    if (value.work!.some(other => other !== work && workLive(other.goal.state))) return false;
+    if (value.work!.some(other => other !== work && other.authority.coordinatorParticipantId === work.authority.coordinatorParticipantId && (other.goal.state === "active" || !!other.pendingControl))) return false;
+    work.goal.state = "active"; work.goal.revision++;
+  }
+  // Repair a saved supplement overtaken by the previous turn's waiting receipt; never replay its origin.
+  if (["waiting_user", "ready_for_user"].includes(work.goal.state) && !work.pendingControl && message.intentKind === "work.update"
+    && work.supplements?.some(item => item.messageId === message.id && item.state === "pending")) {
     work.goal.state = "active"; work.goal.revision++;
   }
   if (work.goal.state !== "active" || work.pendingControl) return false;
@@ -59,8 +64,9 @@ export function settleWorkTurn(value: Conversation, turn: Turn, state: Turn["sta
   work.resultMessageId = outputMessageId; work.resultRevision = (work.resultRevision ?? 0) + 1;
   if (hasToolResults) return;
   if (output?.disposition === "wait" || output?.disposition === "continue" && !output.actions.length) {
-    work.goal.state = "waiting_user"; work.goal.revision++;
-    for (const task of work.tasks) if (!work.taskInputs?.[task.id]) { task.state = "waiting_user"; task.nextStep = output.text; }
+    const pending = supplements.some(item => item.state === "pending");
+    work.goal.state = pending ? "active" : "waiting_user"; work.goal.revision++;
+    for (const task of work.tasks) if (!work.taskInputs?.[task.id]) { task.state = pending ? "ready" : "waiting_user"; task.nextStep = output.text; }
     return;
   }
   if (supplements.some(item => item.state === "pending")) {

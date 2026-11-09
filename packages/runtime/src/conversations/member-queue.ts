@@ -1,0 +1,32 @@
+import type { Conversation, ConversationTransport } from "@agentmesh/core";
+
+type Message = ConversationTransport["messages"][number];
+/** Tool continuations and delegated steps remain part of the original request's place in the queue. */
+export function queueSequence(value: Conversation, message: Message): number {
+  const work = message.internal ? value.work?.find(work => work.goal.id === message.workItemId) : undefined;
+  if (!work) return message.sequence;
+  return value.transport?.messages.find(source => source.id === work.authority.originMessageId)?.sequence ?? message.sequence;
+}
+
+export function queueRecipients(value: Conversation, message: Message): string[] {
+  const work = value.work?.find(work => work.goal.id === message.workItemId);
+  const task = work?.tasks.find(task => task.id === message.taskId);
+  return work ? [task ? (message.reviewTask ? task.reviewerId! : task.ownerId!) : work.authority.coordinatorParticipantId]
+    : message.effectiveParticipantIds ?? message.addressedParticipantIds;
+}
+
+/** A delivery is ordered only against earlier messages for this member, including unresolved routing. */
+export function isMemberQueueHead(value: Conversation, message: Message, participantId: string): boolean {
+  const sequence = queueSequence(value, message);
+  return !(value.transport?.messages ?? []).some(previous => {
+    if (previous.senderParticipantId || previous.status === "cancelled") return false;
+    const earlier = queueSequence(value, previous);
+    if (earlier > sequence || earlier === sequence && previous.sequence >= message.sequence || !queueRecipients(value, previous).includes(participantId)) return false;
+    if (["pending", "classifying", "needs_user_choice"].includes(previous.intentStatus ?? "")) return true;
+    if (previous.intentStatus === "failed" || !["queued", "running", "unknown"].includes(previous.status)) return false;
+    const work = value.work?.find(work => work.goal.id === previous.workItemId);
+    if (work && ["completed", "cancelled", "failed"].includes(work.goal.state)) return false;
+    const delivery = previous.deliveries?.find(delivery => delivery.participantId === participantId);
+    return !delivery || ["starting", "running", "unknown"].includes(delivery.state);
+  });
+}

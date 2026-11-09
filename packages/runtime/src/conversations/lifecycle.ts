@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { assertWorkAuthorityChange, type Conversation, type ConversationCommand, type ConversationProfile } from "@agentmesh/core";
+import { isMemberQueueHead, queueSequence } from "./member-queue.js";
 
 export class ConversationControlError extends Error {
   constructor(readonly status: number, readonly code: string) { super(code); }
@@ -49,6 +50,7 @@ export function freezeConversationTurn(value: Conversation, messageId: string, p
   const message = value.transport.messages.find(m => m.id === messageId);
   if (!message || message.senderParticipantId || !["queued", "running"].includes(message.status) || (message.intentStatus && message.intentStatus !== "classified") || !(message.effectiveParticipantIds ?? message.addressedParticipantIds).includes(participantId)
     || message.deliveries?.some(delivery => delivery.participantId === participantId)) conflict("MESSAGE_NOT_DELIVERABLE");
+  if (!isMemberQueueHead(value, message, participantId)) conflict("MEMBER_QUEUE_WAITING");
   assertParticipantIdle(value, participantId); applyPendingConfiguration(value, participantId);
   const participant = value.participants.find(p => p.id === participantId && p.enabled);
   if (!participant?.profile || !participant.configHash) conflict("PROFILE_UNAVAILABLE");
@@ -60,7 +62,7 @@ export function freezeConversationTurn(value: Conversation, messageId: string, p
     ...(work?.execution?{executionEpoch:value.executionEpoch}:{}),
     epoch: participant.sessionEpoch, configRevision: participant.configRevision ?? 0,
     profileHash: participant.configHash, profile: { ...participant.profile }, state: "starting" as const,
-    supplementIds: message.taskId ? [] : (work?.supplements ?? []).filter(item => item.state === "pending").map(item => item.id), ...(work ? { authorityRevision: work.authority.authorityRevision } : {}),
+    supplementIds: message.taskId ? [] : (work?.supplements ?? []).filter(item => item.state === "pending" && value.transport!.messages.some(source => source.id === item.messageId && source.sequence <= queueSequence(value, message))).map(item => item.id), ...(work ? { authorityRevision: work.authority.authorityRevision } : {}),
     ...(task ? { taskId: task.id, taskRevision: task.revision, reviewTask: message.reviewTask ?? false } : {}) };
   if (work) { work.goal.budget.chargedCalls++; if (turn.supplementIds?.length) delete work.pendingSupplementState; }
   (value.turns ??= []).push(turn); message.status = "running";

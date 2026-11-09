@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { ConversationIntentDispatch, type ConversationIntentClassifierLike } from "./intent-dispatch.js";
 import { prepareWorkMessage, settleExhaustedWorkBudget, settleWorkTurn } from "./work-state.js";
 import { workTerminal } from "./work-status.js";
+import { isMemberQueueHead } from "./member-queue.js";
 import { applyConversationWorkActions, assertConversationTaskTurn, scheduleConversationTasks, settleConversationTask } from "./delegation.js";
 import type { ConversationWorkOutput, ConversationFileAction } from "@agentmesh/core";
 export type { ConversationIntentClassifierLike } from "./intent-dispatch.js";
@@ -54,8 +55,7 @@ export class ConversationExecutor {
       let candidate: { messageId: string; participantId: string } | undefined;
       for (const message of conversation.transport.messages) {
         if (message.status === "cancelled") continue;
-        if (!message.senderParticipantId && ["pending", "classifying", "needs_user_choice", "failed"].includes(message.intentStatus ?? "")) break;
-        if (message.senderParticipantId || ["pending", "needs_user_choice", "failed"].includes(message.intentStatus ?? "") || !["queued", "running"].includes(message.status)) continue;
+        if (message.senderParticipantId || message.intentStatus && message.intentStatus !== "classified" || !["queued", "running"].includes(message.status)) continue;
         try { if (!prepareWorkMessage(conversation, message)) continue; }
         catch (error) {
           if (error instanceof Error && error.message === 'WORK_BUDGET_EXHAUSTED' && message.workItemId)
@@ -63,6 +63,7 @@ export class ConversationExecutor {
           continue;
         }
         for (const participantId of message.effectiveParticipantIds ?? message.addressedParticipantIds) {
+          if (!isMemberQueueHead(conversation, message, participantId)) continue;
           const key = `${conversation.workspaceId}:${conversation.id}:${participantId}`;
           if (!conversation.participants.some(participant => participant.id === participantId && participant.enabled)) continue;
           if (message.deliveries?.some(delivery => delivery.participantId === participantId) || [...this.active.values()].some(active => active.participant === key)) continue;
@@ -78,11 +79,10 @@ export class ConversationExecutor {
           if (!prepareWorkMessage(value, value.transport!.messages.find(message => message.id === messageId)!)) throw new Error("WORK_NOT_READY");
           const turn = freezeConversationTurn(value, messageId, participantId), source = value.transport!.messages.find(message => message.id === messageId)!;
           const context = buildContext(value, participantId, 128 * 1024, messageId);
-          context.messages = context.messages.filter(message => message.sequence <= source.sequence);
           if (turn.workItemId) {
             const work = value.work!.find(work => work.goal.id === turn.workItemId)!;
             const visible = visibleConversationMessages(value, participantId);
-            const needed = [work.authority.originMessageId, ...(source.inputMessageIds ?? []), ...(turn.taskId ? [] : (work.supplements ?? []).filter(item => item.state === "pending").map(item => item.messageId))].filter((id): id is string => !!id);
+            const needed = [work.authority.originMessageId, ...(source.inputMessageIds ?? []), ...(turn.taskId ? [] : (work.supplements ?? []).filter(item => turn.supplementIds?.includes(item.id)).map(item => item.messageId))].filter((id): id is string => !!id);
             for (const id of needed) {
               const item = visible.find(item => item.id === id);
               if (!item) throw new Error("HISTORY_SCOPE_DENIED");
@@ -93,7 +93,7 @@ export class ConversationExecutor {
                 context.messages.push(item);
               }
             }
-            turn.supplementIds = turn.taskId ? [] : (work.supplements ?? []).filter(item => item.state === "pending" && context.messages.some(message => message.id === item.messageId)).map(item => item.id);
+            turn.supplementIds = turn.taskId ? [] : (work.supplements ?? []).filter(item => turn.supplementIds?.includes(item.id) && context.messages.some(message => message.id === item.messageId)).map(item => item.id);
           }
           context.inputMessageIds = context.messages.map(message => message.id);
           context.bytes = context.messages.reduce((sum, message) => sum + Buffer.byteLength(message.text) + 256, 0);
@@ -108,6 +108,7 @@ export class ConversationExecutor {
           return { conversation: structuredClone(value), turn: structuredClone(value.turns!.find(current => current.id === turn.id)!), context, blocked };
         }, "turn.prepared", { messageId, participantId });
       } catch (error) {
+        if (error instanceof Error && error.message === "MEMBER_QUEUE_WAITING") continue;
         await this.api.update(conversation.workspaceId, conversation.id, value => {
           const source = value.transport?.messages.find(message => message.id === messageId);
           if (!source || source.senderParticipantId || ["succeeded", "cancelled"].includes(source.status) || (source.intentStatus && source.intentStatus !== "classified")) return;
