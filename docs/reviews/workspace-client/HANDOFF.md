@@ -6,7 +6,7 @@
 
 - 工作树：`/Users/zz/.codex/worktrees/collaboration-rooms/agentmesh`
 - 分支：`codex/collaboration-rooms`
-- 唯一计划：[plan.md](../../../plan.md)。2026-11-08 P0–P6基线已完成（含P4/P5原生门禁及P6最终全量），不要从下方历史断点重新启动旧任务。2026-11-09用户反馈的滚动/成员标签及排队消息修改取消已完成源码、构建、63项定向验证和隔离App资源安装；当前扩展外审结论为 `needs_review`，不是原基线ready自动延续。原生连接复验遇macOS Documents目录重新授权，CUA禁止操作系统授权窗口，等待用户手动允许后复验。Opus 5外审首次超时、第二次响应模型标识出现zz-claude-opus-5-5，已停止此通路并保留未验收。全量只在用户明确要求最终全量时执行，Cursor Agent与Antigravity CLI暂缓。当前唯一下一步以plan.md末尾为准，证据见[P6.Z.md](P6.Z.md)。
+- 唯一计划：[plan.md](../../../plan.md)。2026-11-08 P0–P6基线已完成（含P4/P5原生门禁及P6最终全量），不要从下方历史断点重新启动旧任务。2026-11-09用户反馈的滚动/成员标签及排队消息修改取消已完成源码、构建、63项定向验证和隔离App资源安装复验；当前扩展外审结论为 `needs_review`，不是原基线ready自动延续。用户手动允许macOS Documents目录后，隔离App重开epoch80，认证status/impact与文件列表HTTP200，原生文件树和会话连接正常。Opus 5外审首次超时、第二次响应模型标识出现zz-claude-opus-5-5，已停止此通路并保留未验收。全量只在用户明确要求最终全量时执行，Cursor Agent与Antigravity CLI暂缓。当前唯一下一步是可信Opus 5外审，以plan.md末尾为准，证据见[P6.Z.md](P6.Z.md)。
 - P2.1 提交：`35f35fd`。P2.2 为本交接文件所在提交，可用 `git log -1 --oneline -- docs/reviews/workspace-client/P2.2.md` 查找。
 - P2.3 完成证据：[P2.3.md](P2.3.md)。完整1494通过/1平台跳过，自审收口后151项组合通过；新API、持久回执/SSE、重启冻结、外置packet、结构化取消、SDK tarball边界已落地。产品仍 `not_ready`，P2后续收尾见下一条。
 - P2.Z完成：[P2.Z.md](P2.Z.md)。原生/CLI重演、Rust10项与阶段188项通过；最后边界修复只跑3个关联场景。Opus5最后复核workflow-20261106231838成功LGTM，接受项全闭合；阶段门禁已关闭，产品仍not_ready，下一步P3.1。
@@ -43,7 +43,7 @@
 
 “待生效”表示pendingConfig等下一次真正成员执行时应用，排队/分类/等待选择不会应用；隔离验证只门控部分历史邀请，不是普通聊天门槛。移除成员影响中的待处理消息按成员终态delivery计算，可能包含旧失败请求，不等于当前运行数量。本次未改这些runtime语义。
 
-## 消息滚动与排队反馈（源码完成，原生复验与外审待收口）
+## 消息滚动与排队反馈（隔离安装复验完成，外审待收口）
 
 2026-11-09：已去掉成员条“待生效”，配置仍在下一成员回合应用。新增ConversationScrollArea管理首次打开、主动发送、底部跟随、向上阅读保持及加载历史锚点，监听容器/内容大小变化。旧版30条模拟消息回车后距底部5118px；新版发送与回复距底部≤1px、向上阅读top2019.5px保持、加载历史锚点保持。首次实现重复使用输入框的React key导致滚动区累积，已使用独立key修复，最终单容器和焦点保持验证通过。Node构建、前端最终构建和UI18/18通过，详见[P6.Z.md](P6.Z.md)。暂未替换隔离App，等本批队列能力集中构建后一次更新。
 
@@ -51,7 +51,7 @@
 
 AgentMesh workflow-20261109122718在180秒超时；call-20261109123214请求claude-opus-5/high，响应出现zz-claude-opus-5-5，已停止通路，不计Opus 5外审通过。报告中6项经源码及红灯核对后修复，报告accepted仅表示用于修复。原始报告与身份差异见[message-queue-opus-review.md](message-queue-opus-review.md)。
 
-隔离App四个编译资源目录已更新、摘要与签名通过，epoch78安全停止前active/unknown/clients均0，重启为epoch79。原生原会话出现新操作与中文错误、滚动到底部且无待生效；文件树访问随后在macOS Documents权限等待中阻塞，不能计安装验收通过。日志明确重签名后旧code requirement不匹配；工具拒绝操作UserNotificationCenter，已请用户手动允许。没有发送、编辑或取消用户实际消息。备份/安装摘要/日志见P6.Z。待授权后复验连接，再补可信Opus 5外审；不因收尾重跑63项或全量。
+隔离App四个编译资源目录已更新、摘要与签名通过，epoch78安全停止前active/unknown/clients均0，首次重启epoch79曾因macOS Documents权限等待而阻塞；日志明确重签名后旧code requirement不匹配，工具拒绝操作UserNotificationCenter。用户已手动允许，2026-11-09重开为epoch80，status/impact HTTP200且instance/epoch匹配、active/unknown均0，文件列表HTTP200、22项；原生原会话“会话已连接”、文件树正常、中文分类提示及编辑/取消入口完整、无待生效或连接错误，安装复验关闭。没有发送、编辑或取消用户实际消息，打开会话沿用此前授权的自动安全resume。备份/安装摘要/日志与最终截图见P6.Z。当前只剩可信Opus 5外审；源码未变，复用63项，不因收尾重跑全量。
 
 ## P5.Z 历史断点（已在2026-11-08闭合）
 
