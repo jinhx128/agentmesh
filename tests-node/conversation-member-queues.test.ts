@@ -48,6 +48,36 @@ test("a member automatically receives each queued message after its previous rep
   } finally { held.release(); await executor.stop(); }
 }));
 
+test("all five members can run concurrently while a second request to the same member waits", () => fixture(async (api, value) => {
+  const template = value.participants[0];
+  value.participants = ["a", "b", "c", "d", "e"].map(id => ({ ...template, id, name: id }));
+  value.transport!.messages.push(...value.participants.map((p, i) => message(`first-${p.id}`, i + 1, [p.id])), message("second-a", 6));
+  await api.store.save(value);
+  const held = deferred(), calls: string[] = [];
+  const executor = new ConversationExecutor(api, { async run({ turn }) { calls.push(turn.messageId); await held.promise; return done("reply"); } });
+  try {
+    for (let i = 0; i < 8; i++) await executor.tick();
+    assert.deepEqual(calls, ["first-a", "first-b", "first-c", "first-d", "first-e"]);
+    assert.equal(executor.activeCount(), 5);
+    held.release(); await executor.idle(); await executor.tick(); await executor.idle();
+    assert.deepEqual(calls, ["first-a", "first-b", "first-c", "first-d", "first-e", "second-a"]);
+  } finally { held.release(); await executor.stop(); }
+}));
+
+test("members in different conversations do not contend for a fixed global pair of slots", () => fixture(async (api, value) => {
+  for (const id of ["c", "other", "third"]) {
+    const copy = structuredClone(value); copy.id = id;
+    copy.transport!.messages.push(message(`request-${id}`, 1)); await api.store.save(copy);
+  }
+  const held = deferred(), calls: string[] = [];
+  const executor = new ConversationExecutor(api, { async run({ conversation }) { calls.push(conversation.id); await held.promise; return done("reply"); } });
+  try {
+    for (let i = 0; i < 4; i++) await executor.tick();
+    assert.equal(new Set(calls).size, 3);
+    assert.equal(executor.activeCount(), 3);
+  } finally { held.release(); await executor.stop(); }
+}));
+
 for (const status of ["pending", "classifying", "needs_user_choice", "failed"] as const) {
   test(`member A ${status} does not block member B and preserves A ordering`, () => fixture(async (api, value) => {
     const first = message("a-first", 1); first.intentStatus = status; first.status = status === "failed" ? "failed" : status === "needs_user_choice" ? status : "queued";

@@ -47,10 +47,9 @@ export class ConversationExecutor {
     await this.intents?.tick(all);
     for (const value of all) if (value.pendingControl) for (const active of this.active.values()) if (active.participant.startsWith(`${value.workspaceId}:${value.id}:`)) active.controller.abort();
     for (const value of all) for (const work of value.work ?? []) if (work.pendingControl) for (const turn of value.turns ?? []) if (turn.workItemId === work.goal.id) this.active.get(turn.id)?.controller.abort();
-    if (this.active.size >= 2) return;
     const offset = this.offset++ % all.length, conversations = [...all.slice(offset), ...all.slice(0, offset)];
     for (const conversation of conversations) {
-      if (this.closed || this.active.size >= 2) break;
+      if (this.closed) break;
       if (conversation.state !== "active" || !conversation.transport || conversation.transport.queue.frozen) continue;
       let candidate: { messageId: string; participantId: string } | undefined;
       for (const message of conversation.transport.messages) {
