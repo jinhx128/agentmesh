@@ -88,12 +88,15 @@ export function WorkspaceClient() {
         setConversations(value.conversations); }).catch(failure => { if (active)
         setError(errorText(failure)); }); return () => { active = false; }; }, [client, workspaces, refreshVersion]);
     useEffect(() => {
-        let active = true, generation = 0;
+        // Refresh the selected conversation in place; only a selection change resets its UI.
         setCurrent(undefined);
         setPage(undefined);
         setError(undefined);
         setEvidence(undefined);
         setLocalProgress(undefined);
+    }, [client, workspaceId, selected]);
+    useEffect(() => {
+        let active = true, generation = 0;
         const refresh = async () => {
             if (!workspaceId || !selected)
                 return;
@@ -226,9 +229,6 @@ export function WorkspaceClient() {
             setDrafts(value => value[key]?.trim() === text ? { ...value, [key]: "" } : value);
             const attachmentIds = "attachmentIds" in result.command ? result.command.attachmentIds ?? [] : [];
             setComposerOptions(value => { const before = value[key] ?? { participantIds: [], attachmentIds: [] }; return { ...value, [key]: { ...before, attachmentIds: before.attachmentIds.filter(id => !attachmentIds.includes(id)) } }; });
-            const history = await client.getJson<MessagePage>(route(workspaceId, selected, "/messages"));
-            if (selectedRef.current === key)
-                setPage(history);
             if (selectedRef.current === key)
                 setRefreshVersion(value => value + 1);
         }
