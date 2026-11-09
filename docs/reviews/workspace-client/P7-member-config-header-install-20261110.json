@@ -1,0 +1,84 @@
+{
+  "at": "2026-11-09T19:23:14.851Z",
+  "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+  "stage": "/Users/zz/.local/share/agentmesh/app-updates/member-config-header-1794252194844",
+  "backup": "/Users/zz/.local/share/agentmesh/app-backups/member-config-header-1794252194844",
+  "sourceHash": "7651e4b28d95aed712127ced9bc108700daeb534b3a94a18ecd42f27164abc06",
+  "stagedHash": "7651e4b28d95aed712127ced9bc108700daeb534b3a94a18ecd42f27164abc06",
+  "installedBeforeHash": "d219dc652baf5d0653febe00d5bec0b086d0c7ea83500c03557500d313e9132f",
+  "resourcesBeforeHash": "36606a0ba488ba5215042235de4fb2a0443bbf67ad1b5cab0a386b792d547f19",
+  "before": {
+    "instanceId": "d7a7d9fd-18e1-44d6-b1d9-1c50f46d2af1",
+    "epoch": 96,
+    "checks": {
+      "status": {
+        "status": 200,
+        "identityMatches": true
+      },
+      "impact": {
+        "status": 200,
+        "identityMatches": true
+      }
+    },
+    "status": {
+      "instanceId": "d7a7d9fd-18e1-44d6-b1d9-1c50f46d2af1",
+      "epoch": 96,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "state": "running",
+      "url": "http://127.0.0.1:53524",
+      "pid": 7753,
+      "clients": 1,
+      "stopping": false
+    },
+    "impact": {
+      "instanceId": "d7a7d9fd-18e1-44d6-b1d9-1c50f46d2af1",
+      "epoch": 96,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "clients": 1,
+      "stopping": false,
+      "activeCalls": 0,
+      "unknownCalls": 0,
+      "workspaces": []
+    }
+  },
+  "installed": true,
+  "installedAt": "2026-11-09T19:23:41.506Z",
+  "afterInstall": {
+    "instanceId": "d7a7d9fd-18e1-44d6-b1d9-1c50f46d2af1",
+    "epoch": 96,
+    "checks": {
+      "status": {
+        "status": 200,
+        "identityMatches": true
+      },
+      "impact": {
+        "status": 200,
+        "identityMatches": true
+      }
+    },
+    "status": {
+      "instanceId": "d7a7d9fd-18e1-44d6-b1d9-1c50f46d2af1",
+      "epoch": 96,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "state": "running",
+      "url": "http://127.0.0.1:53524",
+      "pid": 7753,
+      "clients": 0,
+      "stopping": false
+    },
+    "impact": {
+      "instanceId": "d7a7d9fd-18e1-44d6-b1d9-1c50f46d2af1",
+      "epoch": 96,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "clients": 0,
+      "stopping": false,
+      "activeCalls": 0,
+      "unknownCalls": 0,
+      "workspaces": []
+    }
+  }
+}

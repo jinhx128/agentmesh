@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -256,6 +256,8 @@ test("new conversation is an inline page and composer suggestions render as an o
  const workspace=[{id:'w',path:'/workspace',label:'agentmesh',dev:1,ino:1}];
  const page=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(NewConversation,{tools:[],client:{} as any,busy:false,workspaces:workspace,workspaceId:'w',onWorkspace:()=>{},onOpenWorkspace:async()=>workspace[0],onCreate:async()=>{}})));
  assert.match(page,/你想让成员做什么/);assert.match(page,/添加成员/);assert.match(page,/新会话输入/);assert.doesNotMatch(page,/mantine-Modal-root|aria-label="返回"/);
+ assert.doesNotMatch(page,/配置完成后点击右侧＋添加/);
+ assert.doesNotMatch(readFileSync("apps/studio-web/src/features/workspaces/NewConversation.tsx", "utf8"),/配置完成后点击右侧＋添加/);
  const c:any={id:'c',workspaceId:'w',title:'Conversation',state:'active',revision:0,primaryParticipantId:'a',participants:[{id:'a',name:'A',enabled:true}],work:[]};
  const composer=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ConversationComposer,{client:{upload:async()=>{}} as any,conversation:c,text:'/',onText:()=>{},options:{participantIds:[],attachmentIds:[]},onOptions:()=>{},busy:false,onSubmit:async()=>{}})));
  assert.match(composer,/composer-suggestion-popover/);assert.match(composer,/会话命令/);assert.match(composer,/查看消息执行与队列状态/);assert.doesNotMatch(composer,/>命令 \/|创建并分派一项明确工作|命令作用对象|确认采纳/);
