@@ -29,11 +29,11 @@ export function inviteErrorMessage(failure: unknown, refreshing = false): string
   return refreshing ? "刷新失败，成员配置和原有勾选已保留，请稍后再刷新。" : "邀请未完成，请检查连接或工具配置后再试。";
 }
 export function inviteCanSubmit(snapshot: ConversationView | undefined, member: MemberChoice, busy: boolean): boolean {
-  return Boolean(snapshot && !busy && member.name.trim() && member.responsibility.trim() && member.model && member.toolId);
+  return Boolean(snapshot && !busy && member.name.trim() && member.model && member.toolId);
 }
 export function InviteMember({ opened, client, workspaceId, conversation, onClose, onDone }: { opened: boolean; client: StudioApiClient; workspaceId: string; conversation?: ConversationView; onClose: () => void; onDone: () => void }) {
   const [snapshot, setSnapshot] = useState<ConversationView>(), [messages, setMessages] = useState<Messages>([]), [selected, setSelected] = useState<string[]>([]);
-  const [tools, setTools] = useState<ToolOption[]>([]), [member, setMember] = useState<MemberChoice>({ name: "", responsibility: "复核", toolId: "", model: "", reasoningEffort: "none", nameCustomized: false });
+  const [tools, setTools] = useState<ToolOption[]>([]), [member, setMember] = useState<MemberChoice>({ name: "", toolId: "", model: "", reasoningEffort: "none", nameCustomized: false });
   const [busy, setBusy] = useState(false), [error, setError] = useState<string>(), [notice, setNotice] = useState<string>(), [needsRefresh, setNeedsRefresh] = useState(false);
   const generation = useRef(0);
   const refresh = async (id: string, selection: string[]) => {
@@ -51,7 +51,7 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
     let live = true; setSelected([]); setMessages([]); setSnapshot(undefined); setError(undefined); setNotice(undefined); setBusy(false); setNeedsRefresh(false);
     if (opened && conversation) {
       void refresh(conversation.id, []);
-      void client.getJson<{ tools: ToolOption[] }>("/api/v1/agents/tools").then(value => { if (live) { setTools(value.tools); setMember({ name: "", responsibility: "复核", toolId: defaultConversationToolId(value.tools), model: "", reasoningEffort: "none", nameCustomized: false }); } }).catch(() => { if (live) setError("工具列表加载失败，请关闭弹窗后重新打开。"); });
+      void client.getJson<{ tools: ToolOption[] }>("/api/v1/agents/tools").then(value => { if (live) { setTools(value.tools); setMember({ name: "", toolId: defaultConversationToolId(value.tools), model: "", reasoningEffort: "none", nameCustomized: false }); } }).catch(() => { if (live) setError("工具列表加载失败，请关闭弹窗后重新打开。"); });
     }
     return () => { live = false; generation.current++; };
   }, [opened, conversation?.id, client, workspaceId]);
@@ -61,7 +61,7 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
     const request = generation.current; setBusy(true); setError(undefined);
     try {
       await client.postJson(`/api/v1/conversations/${encodeURIComponent(snapshot.id)}/commands?workspaceId=${encodeURIComponent(workspaceId)}`, { schemaVersion: 1, clientId: "desktop", requestId: crypto.randomUUID(), workspaceId, conversationId: snapshot.id, expectedRevision: snapshot.revision,
-        command: { kind: "invite", participant: { profileId: "direct", name: member.name.trim(), responsibility: member.responsibility.trim(), profile: { toolId: member.toolId, model: member.model, reasoningEffort: member.reasoningEffort } },
+        command: { kind: "invite", participant: { profileId: "direct", name: member.name.trim(), profile: { toolId: member.toolId, model: member.model, reasoningEffort: member.reasoningEffort } },
           grant: { selectedMessageIds: selected, boundarySequence: historyBoundary(snapshot) } } });
       if (request === generation.current) onDone();
     } catch (failure) { if (request === generation.current) { setError(inviteErrorMessage(failure)); if (String(failure).includes("REVISION_CONFLICT")) setNeedsRefresh(true); } }

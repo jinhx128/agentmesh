@@ -180,7 +180,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
                 try { profile = await options.validateProfile(p.profile); }
                 catch (error) { throw new ApiError((error as Error).message === "UNSUPPORTED_PROFILE" ? 400 : 503, (error as Error).message === "UNSUPPORTED_PROFILE" ? "UNSUPPORTED_PROFILE" : "PROFILE_UNAVAILABLE"); }
               }
-              return { ...p, ...(profile ? { profile, toolId: profile.toolId, configRevision: 0 } : {}), id: randomUUID(), enabled: true,
+              return { profileId: p.profileId, name: p.name, ...(profile ? { profile, toolId: profile.toolId, configRevision: 0 } : {}), id: randomUUID(), enabled: true,
                 joinedSequence: 0, leftSequence: null, sessionEpoch: 1, configHash: profile ? digest(profile) : null };
             }));
             const transport: ConversationTransport = { queue: { frozen: false, reason: "none", ownerInstanceId: context.instanceId }, messages: [], events: [], receipts: [] };
@@ -415,7 +415,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             }
             if (!validated) throw new ApiError(400, "PROFILE_REQUIRED");
             if (selected.size < transport.messages.length && !await options.validateHistoryIsolation?.(validated)) throw new ApiError(409, "HISTORY_ISOLATION_UNVERIFIED");
-            const participant = { profileId: command.participant.profileId, name: command.participant.name, responsibility: command.participant.responsibility,
+            const participant = { profileId: command.participant.profileId, name: command.participant.name,
               ...(validated ? { profile: validated, toolId: validated.toolId, configRevision: 0 } : {}), id: randomUUID(), enabled: true,
               joinedSequence: transport.messages.length, leftSequence: null, sessionEpoch: 1, configHash: validated ? digest(validated) : null };
             value.participants.push(participant);

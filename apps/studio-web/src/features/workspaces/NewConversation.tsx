@@ -9,7 +9,7 @@ const memberComboboxProps = { attributes: { dropdown: { "data-member-config-drop
 const modelComboboxProps = { ...memberComboboxProps, width: "min(520px, calc(100vw - 32px))", position: "bottom-start" as const };
 
 const newMember = (tools: ToolOption[]): MemberChoice => ({
-  name: "", responsibility: "协作成员",
+  name: "",
   toolId: defaultConversationToolId(tools), model: "", reasoningEffort: "none", nameCustomized: false,
 });
 
@@ -151,8 +151,7 @@ export function MemberEditor({ member, tools, client, onChange, fixedTool = fals
     return () => { active = false; };
   }, [client, member.toolId]);
   return <Stack className="conversation-member-editor" gap="xs" p="sm" style={{ border: "1px solid var(--mantine-color-gray-3)", borderRadius: 8 }}>
-    <Group grow align="flex-start"><TextInput label="成员名称" placeholder="选择模型后自动命名" disabled={fixedTool} value={member.name} onChange={event => onChange({ ...member, name: event.currentTarget.value, nameCustomized: true })} />
-      <TextInput label="职责" description="成员的分工，例如实现、测试或审查" inputWrapperOrder={["label", "input", "description", "error"]} disabled={fixedTool} value={member.responsibility} onChange={event => onChange({ ...member, responsibility: event.currentTarget.value })} /></Group>
+    <TextInput label="成员名称" placeholder="选择模型后自动命名" disabled={fixedTool} value={member.name} onChange={event => onChange({ ...member, name: event.currentTarget.value, nameCustomized: true })} />
     <div className="conversation-member-profile-row">
       <Select label="CLI 工具" comboboxProps={memberComboboxProps} disabled={fixedTool} value={member.toolId || null} data={tools.map(tool => ({ value: tool.id, label: `${tool.name}${!tool.found ? "（未安装）" : !tool.supported ? "（当前不可用于会话）" : ""}`, disabled: !tool.found || !tool.supported }))} onChange={value => updateProfile({ ...member, toolId: value ?? "", model: "", reasoningEffort: "none" })} />
       <Select label="模型" comboboxProps={modelComboboxProps} searchable value={member.model || null} title={member.model || undefined} data={catalog?.models ?? []} placeholder={catalog ? "选择已发现的模型" : "读取模型目录…"} disabled={!catalog?.models.length} onChange={value => updateProfile({ ...member, model: value ?? "" })} />

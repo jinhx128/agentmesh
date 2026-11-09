@@ -192,7 +192,7 @@ export function WorkspaceClient() {
         try {
             const input = {
                 workspaceId: scope, title, mode: members.length === 1 ? "single" : "team", primaryParticipantIndex: primary,
-                participants: members.map(member => ({ profileId: "direct", name: member.name.trim(), responsibility: member.responsibility.trim() || "协作成员", profile: { toolId: member.toolId, model: member.model, reasoningEffort: member.reasoningEffort } })),
+                participants: members.map(member => ({ profileId: "direct", name: member.name.trim(), profile: { toolId: member.toolId, model: member.model, reasoningEffort: member.reasoningEffort } })),
             };
             const digest = JSON.stringify({ input, initialText }), request = createRequest.current?.digest === digest ? createRequest.current : { digest, requestId: crypto.randomUUID(), initialRequestId: crypto.randomUUID() };
             createRequest.current = request;

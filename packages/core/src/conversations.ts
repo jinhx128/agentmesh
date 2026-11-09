@@ -16,7 +16,7 @@ export const ConversationProfileSchema = z.strictObject({
 });
 export type ConversationProfile = z.infer<typeof ConversationProfileSchema>;
 export const ConversationParticipantSchema = z.strictObject({
-  id: Id, profileId: Id, name: Text, responsibility: Text,
+  id: Id, profileId: Id, name: Text, responsibility: Text.optional(),
   enabled: z.boolean(), joinedSequence: Revision, leftSequence: Revision.nullable(),
   sessionEpoch: z.number().int().positive(), configHash: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
   toolId: Id.optional(), profile: ConversationProfileSchema.optional(), configRevision: Revision.optional(),
@@ -194,7 +194,7 @@ export const ConversationSchema = z.strictObject({
 export type Conversation = z.infer<typeof ConversationSchema>;
 export const CreateConversationInputSchema = z.strictObject({
   workspaceId: Id, title: Text, mode: z.enum(["single", "team"]), primaryParticipantIndex: z.number().int().nonnegative(),
-  participants: z.array(z.strictObject({ profileId: Id, name: Text, responsibility: Text, profile: ConversationProfileSchema.optional() })).min(1).max(32),
+  participants: z.array(z.strictObject({ profileId: Id, name: Text, responsibility: Text.optional(), profile: ConversationProfileSchema.optional() })).min(1).max(32),
 }).superRefine((input, ctx) => {
   if (input.primaryParticipantIndex >= input.participants.length) ctx.addIssue({ code: "custom", path: ["primaryParticipantIndex"], message: "primary participant index is out of range" });
 });

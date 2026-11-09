@@ -8,6 +8,9 @@ test('single and team creation enforce initial participant count while later sta
   assert.throws(()=>assertConversationCreation({workspaceId:'ws',title:'bad',mode:'team',primaryParticipantIndex:0,participants:[{profileId:'a',name:'A',responsibility:'work'}]}),/at least two/);
   assert.doesNotThrow(()=>assertConversationCreation({workspaceId:'ws',title:'reuse',mode:'team',primaryParticipantIndex:0,participants:[{profileId:'a',name:'A plan',responsibility:'plan'},{profileId:'a',name:'A review',responsibility:'review'}]}));
 });
+test('conversation participants no longer require a responsibility field',()=>{
+  assert.doesNotThrow(()=>assertConversationCreation({workspaceId:'ws',title:'without role text',mode:'single',primaryParticipantIndex:0,participants:[{profileId:'a',name:'A'}]}));
+});
 test('conversation primary and participant grants are scoped and validated',()=>{
   const value=ConversationSchema.parse({schemaVersion:1,id:'c',workspaceId:'ws',title:'task',state:'active',primaryParticipantId:'a',primaryRevision:0,participants:[participant('a'),participant('b')],historyGrants:[],providerSessionBindings:[],executionRootId:null,executionEpoch:1,revision:0});
   assert.equal(value.participants.length,2);assert.throws(()=>ConversationSchema.parse({...value,primaryParticipantId:'missing'}),/primary/);

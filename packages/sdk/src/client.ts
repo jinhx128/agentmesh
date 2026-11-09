@@ -8,7 +8,7 @@ export interface ConversationProfile { toolId: string; model: string; reasoningE
 export interface ControlCapabilityStatus { state: "unverified" | "running" | "verified" | "failed"; code?: string }
 export interface CreateConversation {
   workspaceId: string; title: string; mode: "single" | "team"; primaryParticipantIndex: number;
-  participants: Array<{ profileId: string; name: string; responsibility: string; profile?: { toolId: string; model: string; reasoningEffort: string } }>;
+  participants: Array<{ profileId: string; name: string; responsibility?: string; profile?: { toolId: string; model: string; reasoningEffort: string } }>;
 }
 export interface Receipt { conversationId: string; revision: number; sequence: number; messageId?: string; controlState?: "stopping" | "paused" | "deleted" | "waiting_reconcile" }
 export interface ConversationEvent { sequence: number; kind: string; requestId: string | null; payload: Record<string, unknown> }
@@ -22,7 +22,7 @@ export type ConversationCommand = {kind:"files.configure";expectedScopeRevision:
   | { kind: "execution.control"; executionId: string; action: "pause" | "resume" | "cancel"; expectedExecutionRevision: number; allowance?: { calls: number; durationMs: number } }
   | { kind: "message.edit"; messageId: string; text: string } | { kind: "message.cancel"; messageId: string }
   | { kind: "message.deliver"; messageId: string }
-  | { kind: "invite"; participant: { profileId: string; name: string; responsibility: string; profile?: { toolId: string; model: string; reasoningEffort: string } }; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }
+  | { kind: "invite"; participant: { profileId: string; name: string; responsibility?: string; profile?: { toolId: string; model: string; reasoningEffort: string } }; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }
   | { kind: "history.grant"; participantId: string; expectedEpoch: number; expectedScopeRevision: number; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }
   | { kind: "attachment.add"; attachment: { id: string; name: string; mimeType: string; size: number; contentHash: string; source: unknown; permissions: Array<{ participantId: string; access: "read" | "edit" }> } }
   | { kind: "attachment.permissions"; attachmentId: string; expectedPermissionRevision: number; permissions: Array<{ participantId: string; access: "read" | "edit" }>; replaceSessions?: Array<{ participantId: string; expectedEpoch: number }> }
@@ -47,7 +47,7 @@ export interface ConversationView {
   work?: Array<{ goal: { id: string; title: string; state: string; revision: number }; authority: { originMessageId?:string|null; coordinatorParticipantId: string; authorityRevision: number }; tasks: Array<{ id: string; title: string; state: string; ownerId: string | null; revision: number }>; resultRevision?: number; resultMessageId?: string | null }>;
   executions?: MessageExecution[];
   historyGrants?: Array<{ id: string; recipientParticipantId: string; boundarySequence: number; selectedMessageIds: string[]; summaryRef: string | null; sourceRefs: string[]; scopeRevision: number; epoch: number }>;
-  participants: Array<{ id: string; profileId: string; name: string; responsibility: string; enabled: boolean; sessionEpoch: number; configRevision?: number; profile?: { toolId: string; model: string; reasoningEffort: string };
+  participants: Array<{ id: string; profileId: string; name: string; responsibility?: string; enabled: boolean; sessionEpoch: number; configRevision?: number; profile?: { toolId: string; model: string; reasoningEffort: string };
     pendingConfig?: { profile: { toolId: string; model: string; reasoningEffort: string }; revision: number; expectedEpoch: number; replaceSession: boolean } }>;
   transport?: {
     queue: { frozen: boolean; reason: "none" | "service_restart" | "user" | "deleted"; ownerInstanceId: string };

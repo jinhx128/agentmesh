@@ -21,3 +21,12 @@ test("required current request remains in a bounded context window", () => {
     transport: { queue: { frozen: false, reason: "none", ownerInstanceId: "owner" }, messages: [{ id: "old", sequence: 1, text: "x".repeat(65536), addressedParticipantIds: ["a"], primaryRevision: 0, status: "succeeded" }, { id: "current", sequence: 2, text: "current request", addressedParticipantIds: ["a"], primaryRevision: 0, status: "queued" }], events: [], receipts: [] } });
   const context = conversationContext(value, "a", 128 * 1024, "current"); assert.equal(context.messages.at(-1)?.id, "current"); assert.ok(context.inputMessageIds.includes("current"));
 });
+
+test("conversation prompt does not add the removed responsibility concept", () => {
+  const value = ConversationSchema.parse({ schemaVersion: 1, id: "c", workspaceId: "w", title: "t", state: "active", primaryParticipantId: "a", primaryRevision: 0,
+    participants: [{ id: "a", profileId: "direct", name: "A", responsibility: "旧职责不应进入提示", enabled: true, joinedSequence: 0, leftSequence: null, sessionEpoch: 1, toolId: "claude-code-cli", configHash: "a".repeat(64), configRevision: 0, profile: { toolId: "claude-code-cli", model: "test", reasoningEffort: "none" } }], historyGrants: [], providerSessionBindings: [], executionRootId: null, executionEpoch: 1, revision: 0,
+    transport: { queue: { frozen: false, reason: "none", ownerInstanceId: "owner" }, messages: [{ id: "current", sequence: 1, text: "hello", addressedParticipantIds: ["a"], primaryRevision: 0, status: "queued" }], events: [], receipts: [] } });
+  const turn = freezeConversationTurn(value, "current", "a");
+  const prompt = conversationPrompt(value, turn, conversationContext(value, "a"));
+  assert.doesNotMatch(prompt, /旧职责不应进入提示|responsibility/);
+});

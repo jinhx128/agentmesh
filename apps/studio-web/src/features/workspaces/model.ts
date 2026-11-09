@@ -26,7 +26,7 @@ export function shouldAutoResumeOnOpen(conversation: ConversationView): boolean 
 export interface WorkspaceMeta { id: string; path: string; label: string; dev: number; ino: number; enabled?: boolean }
 export interface ToolOption { id: string; name: string; found: boolean; supported: boolean; version: string; diagnostic?: string; unsupportedReason?: string }
 export interface ToolModels { toolId: string; models: string[]; reasoningEfforts: string[]; diagnostic?: string }
-export interface MemberChoice { name: string; responsibility: string; toolId: string; model: string; reasoningEffort: string; nameCustomized?: boolean }
+export interface MemberChoice { name: string; toolId: string; model: string; reasoningEffort: string; nameCustomized?: boolean; /** @deprecated legacy snapshots only */ responsibility?: string }
 
 export function defaultConversationToolId(tools: ToolOption[]): string {
   return tools.find(tool => tool.id === "claude-code-cli" && tool.found && tool.supported)?.id

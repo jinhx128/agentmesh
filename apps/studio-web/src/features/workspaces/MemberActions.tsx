@@ -29,7 +29,7 @@ export function MemberActions({ conversation, client, onCommand }: {
         setRedirect(null);
         setReplaceSession(false);
         const member = conversation.participants.find(p => p.id === selected);
-        setProfile(member?.profile ? { ...member.profile, name: member.name, responsibility: member.responsibility } : undefined);
+        setProfile(member?.profile ? { ...member.profile, name: member.name } : undefined);
         if (selected) {
             void client.getJson<Impact>(`/api/v1/conversations/${encodeURIComponent(conversation.id)}/members/${encodeURIComponent(selected)}/impact?workspaceId=${encodeURIComponent(conversation.workspaceId)}`)
                 .then(value => { if (live)

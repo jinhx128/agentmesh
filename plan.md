@@ -56,7 +56,7 @@
 | AgentTool | 已安装并通过能力探针的 CLI 工具（例如 Codex CLI、Claude Code、OpenCode）；会话成员创建后固定 |
 | AgentProfile | 成员当前模型、思考强度、参数与配置来源，引用登录态；各会话独立配置 |
 | Conversation | 具体工作实例，1..32启用成员，唯一primary、消息、工作队列、预算和执行根 |
-| Participant | 会话内UUID、profile配置版本、职责、加入/退出边界；不以显示名/profileId作session键 |
+| Participant | 会话内UUID、profile配置版本、加入/退出边界；不以显示名/profileId作session键 |
 | ProviderSessionBinding | workspace/conversation/participant/channel/epoch，加稳定cwd身份、profileHash和executionRootId |
 | WorkItem | 沿用Goal同ID、同一持久状态机的展示投影；owner、coordinator、authorityRevision、预算与完成条件 |
 | Task | WorkItem步骤，owner/reviewer、依赖、状态、调用与输出证据 |
@@ -75,7 +75,7 @@ flowchart LR
   A --> T[工作项 → 步骤 → Run/Call]
 ```
 
-没有Team实体、TeamTemplate或模板版本。新建时不再要求显式选择“单人/团队”或填写人数，成员标签数量直接决定1人会话或2..32人团队；之后按当前人数显示，不保存不可逆类型。创建成员时先选已探测的AgentTool，再选该工具支持的模型与思考强度；不要求先注册全局Agent。不同会话可以选择相同工具/模型组合，每次生成独立Participant UUID和native binding。同会话允许同一工具或模型承担不同职责，但必须有不同成员身份及可辨名称。
+没有Team实体、TeamTemplate或模板版本。新建时不再要求显式选择“单人/团队”或填写人数，成员标签数量直接决定1人会话或2..32人团队；之后按当前人数显示，不保存不可逆类型。创建成员时先选已探测的AgentTool，再选该工具支持的模型与思考强度；不要求先注册全局Agent。不同会话可以选择相同工具/模型组合，每次生成独立Participant UUID和native binding。同会话允许同一工具或模型由不同成员使用，但必须有不同成员身份及可辨名称。
 
 成员配置分为固定和可变两层：`toolId/adapter` 固定在Participant绑定上；`model`、`reasoningEffort`及工具支持的可调参数属于Participant配置版本。选择器由该工具当前能力目录驱动，同时显示规范字段和CLI原生叫法；不支持项不得提交。运行中改模型或思考强度生成新config revision，只影响下一个尚未冻结的安全回合；正在运行的调用保留原配置。若CLI经探针确认支持原生会话内切换则可复用binding；否则该Participant开启新session epoch，按授权历史/进度续接，并明确提示provider私有记忆可能不保留。变更不改工具、不扩大历史或文件权限、不改主Agent或既有WorkItem负责人。工具切换不是模型切换，需创建新Participant或经过用户明确的成员替换流程。
 
@@ -90,7 +90,7 @@ flowchart LR
 设置 / 恢复中心          任务与成果从卡片展开
 ```
 
-新建：打开/选择工作空间 → 通过成员标签配置模型 → 选择主Agent → 开始聊天。首个标签自动主，右侧＋添加多人，标签右侧×删除草稿成员，至少保留一位；删除主Agent后由第一位剩余成员接替，删除当前标签后切至相邻成员。主Agent与可选会话名称在标题说明下方、成员标签上方并排展示。成员默认名只取模型名，手动命名后不随配置变化覆盖；工具、模型、思考强度在同一行选择。成员配置浮层点击外部关闭，不设收起按钮；职责是传给成员的分工说明。无须先建团队再建会话。缺provider显示可操作配置入口及能力限制。
+新建：打开/选择工作空间 → 通过成员标签配置模型 → 选择主Agent → 开始聊天。首个标签自动主，右侧＋添加多人，标签右侧×删除草稿成员，至少保留一位；删除主Agent后由第一位剩余成员接替，删除当前标签后切至相邻成员。主Agent与可选会话名称在标题说明下方、成员标签上方并排展示。成员默认名只取模型名，手动命名后不随配置变化覆盖；工具、模型、思考强度在同一行选择。成员配置浮层点击外部关闭，不设收起按钮。新会话不再要求或展示成员职责字段。无须先建团队再建会话。缺provider显示可操作配置入口及能力限制。
 
 中间始终统一时间流，显示发送者、接收对象、时间与实际状态，不默认拆成多列私聊。成员条有“主”标记和“设为主Agent”菜单；输入框提示默认接收者。会话支持重命名和永久删除；删除在活动/未知执行停止并核对后清理会话及相关运行数据，用户项目源文件不删除。运行记录为二级入口，能链接到相关会话。
 
@@ -139,7 +139,7 @@ flowchart LR
 
 每个未删除会话有唯一启用的`primaryParticipantId/primaryRevision`，它是默认接收者和**新工作**默认协调者。界面不另设“默认应答者/全局协调者”两套选项。
 
-当前全局coordinator权限必须调整为`WorkItem.coordinatorParticipantId/authorityRevision`，Task.owner仍是实际执行者。创建工作时冻结owner/coordinator，切主不撤销既有工作授权；事件路由、动作校验和结果回执按工作项权限判定。用户明确@B交办时B担任该工作负责人/协调者而不改变会话主。多个@的工作请求，用户明确指定协调者时遵从；否则以消息中第一个显式@成员作为工作协调者并在卡片标明，其余成员按步骤分工，不额外唤醒未被@的主Agent。没有显式@则使用接收时冻结的主Agent；无法确定名称或职责冲突才澄清。多@的纯讨论分别投递所选成员，不创建工作项。
+当前全局coordinator权限必须调整为`WorkItem.coordinatorParticipantId/authorityRevision`，Task.owner仍是实际执行者。创建工作时冻结owner/coordinator，切主不撤销既有工作授权；事件路由、动作校验和结果回执按工作项权限判定。用户明确@B交办时B担任该工作负责人/协调者而不改变会话主。多个@的工作请求，用户明确指定协调者时遵从；否则以消息中第一个显式@成员作为工作协调者并在卡片标明，其余成员按步骤分工，不额外唤醒未被@的主Agent。没有显式@则使用接收时冻结的主Agent；无法确定名称或目标冲突才澄清。多@的纯讨论分别投递所选成员，不创建工作项。
 
 - 未@消息在服务接收事务中绑定当时primary及revision；明确@绑定选中成员。此原寻址对象随后不因切主变动；既有工作控制另记录实际协调接收人。
 - `conversation.primary.set(targetParticipantId, expectedPrimaryRevision, requestId)`仅用户可执行；目标启用且具备会话能力，事务更新并追加公开事件。成员普通回复不能自行夺取主身份。
@@ -570,6 +570,7 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
   - 当前唯一下一步：处理P7.Z有效独立外审结论缺口；两次超时不重复原样空耗，已知Opus5模型身份冲突通路保持停用。原生安装和权限复验已关闭；外审未通过前P7保持`not_ready`，阶段门禁不勾选，不声称发布就绪。
   - [x] ~~回复消息框与输入区提示精简~~（2026-11-09）：成员回复采用与用户消息一致的13px圆角、边框和13×16px留白，以浅色区分；删除会话/新会话输入区底部的发送换行说明，保留发送按钮原有位置与键盘行为。`npm run build:studio-frontend`、`npx tsc -p tsconfig.json --noEmit`、`git diff --check`退出0，隔离只读fixture核对回复框及两类输入区，无真实消息/模型调用；纯样式调整未新增测试或跑全量。用户已授权立即重开，Verified.app只替换前端，源/安装摘要一致，其余Resources摘要保持，备份及ad-hoc严格签名校验通过。重签名后TCC要求重新授权Documents，用户完成系统操作后，原生会话连接、22项文件及两类输入区通过复验；runtime实例/epoch89保持、active/unknown均0，已还原原来的空白新会话页，未发送/编辑/取消用户消息。本轮复用已有构建/类型证据，未全量或外审；[安装复验摘要](docs/reviews/workspace-client/P7-reply-frame-install-20261109.json)，详情见P7.md。既有P7.Z外审门禁与唯一下一步不变。
   - [x] ~~成员配置顶部说明精简~~（2026-11-10）：移除成员配置浮层顶部重复的“成员与模型/配置完成后点击右侧＋添加，最多5位成员”说明区，保留成员标签、主Agent、会话名称、成员详情和添加按钮；既有新增校验、最多5位及至少保留一位行为不变。`workspace-conversation-ui.test.ts` **22/22**、`npm run build:node`、`npm run build:studio-frontend`、`npm run check:boundaries`及`git diff --check`通过。隔离 Verified.app仅更新前端资源，安装前后runtime实例/epoch96一致，active/unknown均0，严格签名通过；证据[P7-member-config-header-install-20261110.json](docs/reviews/workspace-client/P7-member-config-header-install-20261110.json)，原生截图`/tmp/am-member-config-header-native-final.png`。未跑全量或重复外审，P7.Z有效独立外审缺口仍保留。
+  - [x] ~~移除成员职责概念~~（2026-11-10）：新建/邀请/成员管理界面不再展示或要求职责；新会话创建和邀请请求不再写入该字段，`@`候选改显示模型名。Conversation/SDK 合同将其改为旧快照兼容的可选字段，新建参与者不再持久化；模型提示、历史分类器候选不再注入职责文本。旧会话仍可读取，不做数据迁移或删除。新增无职责创建、提示不泄漏和界面无字段断言；相关 Conversation/UI 定向 **54/54**、Node/前端构建、边界与diff检查通过，未跑全量。P7.Z有效独立外审缺口仍保留。
 
 
 
