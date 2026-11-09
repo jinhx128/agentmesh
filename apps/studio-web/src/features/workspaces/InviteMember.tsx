@@ -32,7 +32,7 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
           grant: { selectedMessageIds: selected, boundarySequence: snapshot.transport?.messageCount ?? Math.max(0, ...(snapshot.transport?.messages.map(message => message.sequence) ?? [])) } } }); onDone();
     } catch (failure) { setError(String(failure)); } finally { setBusy(false); }
   };
-  return <Modal opened={opened} onClose={onClose} title="邀请成员并授权历史" size="lg"><Stack>
+  return <Modal opened={opened} onClose={onClose} title="邀请成员并授权历史" size="min(980px, calc(100vw - 48px))"><Stack>
     <MemberEditor member={member} tools={tools} client={client} onChange={setMember} />
     <Text size="sm">已选择 {selected.length} 条原文，{bytes} 字节。未选择的加入前历史不会授权，旧附件权限需单独授予。</Text>
     <Text size="xs" c="dimmed">部分历史邀请需要此工具通过自动记忆隔离验证；新成员使用独立绑定。</Text>
