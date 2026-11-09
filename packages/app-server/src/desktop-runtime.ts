@@ -92,9 +92,9 @@ export async function startDesktopRuntimeProxy(options: DesktopRuntimeProxyOptio
     for (const [upstream, downstream] of active) { upstream.destroy(); downstream.end(); }
     active.clear();
   };
-  const forward = async (request: IncomingMessage, response: ServerResponse, target: URL) => {
+  const forward = async (request: IncomingMessage, response: ServerResponse, target: URL, retryRead = true, buffered?: Buffer): Promise<void> => {
     if (!visible) { json(response, 503, { error: "Desktop window is detached from the runtime." }); return; }
-    const data = await body(request);
+    const data = buffered ?? await body(request);
     if (!visible || closed) { json(response, 503, { error: "Desktop window is detached from the runtime." }); return; }
     const connection = runtime.connection();
     target.searchParams.delete("token");
@@ -128,9 +128,18 @@ export async function startDesktopRuntimeProxy(options: DesktopRuntimeProxyOptio
     });
     upstream.once("error", () => {
       clearTimeout(headerDeadline);
+      active.delete(upstream);
       if (response.destroyed || response.writableEnded) return;
-      if (!response.headersSent) json(response, 503, { error: "Runtime connection unavailable; reconnect before retrying an execution." });
-      else if (!response.writableEnded) response.end();
+      if (response.headersSent) { response.end(); return; }
+      // Repair the attachment immediately; only safe reads may be retried.
+      // A write can have been accepted before the response connection failed.
+      const unavailable = () => { if (!response.destroyed && !response.writableEnded) json(response, 503, { code: "RUNTIME_CONNECTION_UNAVAILABLE", error: "正在重新连接本地服务。刚才的操作未收到确认，请连接恢复后核对状态。" }); };
+      if (!retryRead) { unavailable(); return; }
+      void runtime.reconnect().then(async () => {
+        if (response.destroyed || response.writableEnded) return;
+        if (["GET", "HEAD"].includes(request.method ?? "GET")) await forward(request, response, target, false, data);
+        else unavailable();
+      }).catch(unavailable);
     });
     response.once("close", () => { clearTimeout(headerDeadline); active.delete(upstream); upstream.destroy(); });
     upstream.end(data);
@@ -189,7 +198,7 @@ export async function startDesktopRuntimeProxy(options: DesktopRuntimeProxyOptio
   };
   const server = http.createServer((request, response) => {
     void handle(request, response).catch(() => {
-      if (!response.headersSent) json(response, 503, { error: "Desktop runtime operation unavailable; inspect the service before retrying." });
+      if (!response.headersSent) json(response, 503, { code: "RUNTIME_CONNECTION_UNAVAILABLE", error: "正在重新连接本地服务，连接恢复后会自动更新。" });
       else response.end();
     });
   });

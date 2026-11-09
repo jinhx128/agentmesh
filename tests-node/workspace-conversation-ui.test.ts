@@ -39,6 +39,9 @@ test("legacy undelivered messages offer direct delivery without classification o
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: c, messages: [m], onEarlier() {}, onCommand: async () => {}, onChoice() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
   assert.match(html, /发送给原成员/);
   assert.match(html, /无需选择消息类型/);
+  assert.match(html, /class="message-delivery-note/);
+  assert.match(html, /<svg/);
+  assert.doesNotMatch(html, /mantine-Alert-root/);
   assert.doesNotMatch(html, /INTENT_CLASSIFIER_QUEUE_TIMEOUT|作为普通讨论|明确新建工作|请查看该消息的实际调用证据/);
 });
 
@@ -66,6 +69,16 @@ test("new navigation is workspace first and explains missing provider without th
   assert.equal(shouldAutoResumeOnOpen(frozen), true);
   assert.equal(shouldAutoResumeOnOpen({ ...frozen, pendingControl: { kind: "pause" } }), false);
   assert.equal(shouldAutoResumeOnOpen({ ...frozen, transport: { ...frozen.transport, messages: [{ ...frozen.transport.messages[0], status: "unknown" }] } }), false);
+});
+
+test("one connection notice keeps an unconfirmed operation visible while reconnecting", () => {
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(WorkspaceView, {
+    workspaces: [], conversations: [], tools: [], onOpen() {}, onSelect() {}, onCreate() {},
+    error: "正在重新连接本地服务。刚才的操作未收到确认，请连接恢复后核对状态。",
+  })));
+  assert.match(html, /刚才的操作未收到确认/);
+  assert.match(html, /role="status"/);
+  assert.doesNotMatch(html, /mantine-Alert-root/);
 });
 
 test("new conversation config uses member tabs instead of an explicit team mode and count", async () => {

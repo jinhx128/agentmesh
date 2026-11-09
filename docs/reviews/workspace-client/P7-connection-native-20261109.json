@@ -1,0 +1,136 @@
+{
+  "verification": {
+    "at": "2026-11-09T14:37:18.788Z",
+    "status": {
+      "state": "running",
+      "instanceId": "80f053fd-041e-4bcf-9f66-609982a07d70",
+      "epoch": 88,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "url": "http://127.0.0.1:54115",
+      "pid": 74209,
+      "clients": 1,
+      "stopping": false
+    },
+    "impact": {
+      "instanceId": "80f053fd-041e-4bcf-9f66-609982a07d70",
+      "epoch": 88,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "clients": 1,
+      "stopping": false,
+      "activeCalls": 0,
+      "unknownCalls": 0,
+      "workspaces": []
+    },
+    "conversation": {
+      "id": "c-c0ae8eb86c02750eeea5f754688262d949f6ef8a",
+      "workspaceId": "fd726210-46a9-4cb0-b6ff-90a0df0d966a",
+      "revision": 29,
+      "state": "active",
+      "queue": {
+        "frozen": false,
+        "reason": "none",
+        "ownerInstanceId": "80f053fd-041e-4bcf-9f66-609982a07d70"
+      },
+      "legacyMessages": [
+        {
+          "id": "9688a5d8-9d0b-41f2-8104-67ed405b5732",
+          "status": "failed",
+          "intentStatus": "failed"
+        }
+      ]
+    },
+    "files": {
+      "rootId": "source:fd726210-46a9-4cb0-b6ff-90a0df0d966a",
+      "count": 22
+    },
+    "afterImpact": {
+      "instanceId": "80f053fd-041e-4bcf-9f66-609982a07d70",
+      "epoch": 88,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "clients": 1,
+      "stopping": false,
+      "activeCalls": 0,
+      "unknownCalls": 0,
+      "workspaces": []
+    },
+    "fixture": {
+      "resumes": 2,
+      "reads": 42,
+      "fileReads": 3,
+      "onlyResumeCommands": true,
+      "sameRequestId": true
+    },
+    "screenshot": "/tmp/am-connection-native-final.png"
+  },
+  "installation": {
+    "at": "2026-11-09T14:34:54.223Z",
+    "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+    "backup": "/Users/zz/.local/share/agentmesh/app-backups/connection-20261109-1794234891773",
+    "changes": [
+      {
+        "relative": "dist-node/packages/app-server",
+        "sourceHash": "478cbc2f976dfb2972e0e19105afb3c75fe1811afab2f079179cb283b7c8a710",
+        "installedHash": "478cbc2f976dfb2972e0e19105afb3c75fe1811afab2f079179cb283b7c8a710"
+      },
+      {
+        "relative": "dist-node/apps/studio-web/frontend",
+        "sourceHash": "b3b17566172b802fa2df87daff1daf7a7314312e01410e52c5a6735e6bf4d836",
+        "installedHash": "b3b17566172b802fa2df87daff1daf7a7314312e01410e52c5a6735e6bf4d836"
+      }
+    ],
+    "unchanged": [
+      {
+        "relative": "dist-node/packages/core",
+        "before": "ff86db801f6c801c1fddeeab793188bcacbe6d17cdddebf5e2742025baf9b71f",
+        "after": "ff86db801f6c801c1fddeeab793188bcacbe6d17cdddebf5e2742025baf9b71f"
+      },
+      {
+        "relative": "dist-node/packages/runtime",
+        "before": "8525bfa13f8730736addec8a12958a2cd0ada1f4102aa9e4842cd81a718f4dc1",
+        "after": "8525bfa13f8730736addec8a12958a2cd0ada1f4102aa9e4842cd81a718f4dc1"
+      },
+      {
+        "relative": "dist-node/packages/sdk",
+        "before": "73c4e048a2df242f4e4cd2cb1aac30f7cfa506c5aadcfdc0df59ee3196ad0abb",
+        "after": "73c4e048a2df242f4e4cd2cb1aac30f7cfa506c5aadcfdc0df59ee3196ad0abb"
+      },
+      {
+        "relative": "dist-node/apps/studio-desktop",
+        "before": "edcdea9bc45bc5a58820bf450e27a920cb90668be4accbd50b84eca413677de7",
+        "after": "edcdea9bc45bc5a58820bf450e27a920cb90668be4accbd50b84eca413677de7"
+      }
+    ],
+    "signingExitCode": 0,
+    "strictVerifyExitCode": 0
+  },
+  "checks": {
+    "targeted": {
+      "command": "node --test dist-node/tests-node/desktop-runtime-lifecycle.test.js dist-node/tests-node/workspace-conversation-ui.test.js dist-node/tests-node/conversation-connection-ui.test.js",
+      "tests": 43,
+      "passed": 43,
+      "failed": 0,
+      "exitCode": 0,
+      "log": "/tmp/am-connection-final-targeted.log"
+    },
+    "nodeBuild": {
+      "command": "npm run build:node",
+      "exitCode": 0,
+      "log": "/tmp/am-connection-final-build.log"
+    },
+    "frontendBuild": {
+      "command": "npm run build:studio-frontend",
+      "exitCode": 0,
+      "log": "/tmp/am-connection-final-frontend.log"
+    },
+    "boundaries": {
+      "command": "npm run check:boundaries",
+      "exitCode": 0,
+      "log": "/tmp/am-connection-final-boundaries.log"
+    },
+    "fullSuite": "not_run_for_this_local_fix",
+    "externalReview": "existing_P7_gate_open"
+  }
+}

@@ -5,6 +5,8 @@ import { createStudioApiClient } from "../../api/client.js";
 import { WorkspaceNavigation } from "./WorkspaceNavigation.js";
 import { FilesPanelIcon } from "./WorkspaceIcons.js";
 import { ConversationTimeline } from "./ConversationTimeline.js";
+import { ConversationQueueNotice } from "./ConversationQueueNotice.js";
+import { errorAfterRuntimeRecovery, isRuntimeConnectionError, refreshConversationConnection, type ConversationMessagePage as MessagePage } from "./connection.js";
 import { ConversationScrollArea } from "./ConversationScrollArea.js";
 import { WorkspaceFilesPanel } from "./WorkspaceFilesPanel.js";
 import { WorkspaceFilePreview, type WorkspaceFilePreviewTab } from "./WorkspaceFilePreview.js";
@@ -19,12 +21,6 @@ import { ConversationComposer, type ComposerOptions } from "./ConversationCompos
 import type { ComposerResult } from "./composer.js";
 import { conversationDraftKey, deliveryExplanation, shouldAutoResumeOnOpen, type MemberChoice, type ToolOption, type WorkspaceMeta } from "./model.js";
 import { clampFilePreviewWidth, clampFilesPanelWidth, clampNavigationWidth, fitWorkspacePaneWidths, FILES_PANEL_DEFAULT_WIDTH, FILES_PANEL_MAX_WIDTH, FILES_PANEL_MIN_WIDTH, FILE_PREVIEW_DEFAULT_WIDTH, FILE_PREVIEW_MAX_WIDTH, FILE_PREVIEW_MIN_WIDTH, NAVIGATION_DEFAULT_WIDTH, NAVIGATION_MAX_WIDTH, NAVIGATION_MIN_WIDTH, readWorkspaceLayoutPreferences, WORKSPACE_RESIZER_WIDTH, writeWorkspaceLayoutPreferences } from "./storage.js";
-type Message = NonNullable<ConversationView["transport"]>["messages"][number];
-interface MessagePage {
-    messages: Message[];
-    hasMore: boolean;
-    nextBefore: number;
-}
 const route = (workspace: string, conversation: string, suffix = "") => `/api/v1/conversations/${encodeURIComponent(conversation)}${suffix}?workspaceId=${encodeURIComponent(workspace)}`;
 const errorText = (error: unknown) => error instanceof Error ? error.message : "请求未完成，请核对后重试。";
 export function WorkspaceClient() {
@@ -55,11 +51,12 @@ export function WorkspaceClient() {
     const [evidence, setEvidence] = useState<MessageEvidence>();
     const [messageScrollVersion, setMessageScrollVersion] = useState(0);
     const [composerOptions, setComposerOptions] = useState<Record<string, ComposerOptions>>({}), [localProgress, setLocalProgress] = useState<string>();
-    const [resumeOnOpen, setResumeOnOpen] = useState<{ key: string; version: number }>();
+    const [connectionVersion, setConnectionVersion] = useState(0);
+    const interrupted = useRef(false);
     const requestIds = useRef(new Map<string, {
         digest: string;
         requestId: string;
-    }>()), selectedRef = useRef(""), autoResumed = useRef(new Set<string>());
+    }>()), selectedRef = useRef("");
     const createRequest = useRef<{
         digest: string;
         requestId: string;
@@ -70,25 +67,28 @@ export function WorkspaceClient() {
     const draftKey = conversationDraftKey(workspaceId, selected);
     selectedRef.current = draftKey;
     useEffect(() => {
-        let active = true;
-        void client.getJson<{
+        let active = true, retry: ReturnType<typeof setTimeout> | undefined;
+        const load = () => client.getJson<{
             workspaces: WorkspaceMeta[];
         }>("/api/v1/workspaces").then(value => {
             if (active) {
                 const available = value.workspaces.filter(w => w.enabled !== false);
                 setWorkspaces(available);
-                if (available[0])
-                    setWorkspaceId(available[0].id);
+                setWorkspaceId(previous => previous || available[0]?.id || "");
+                setError(errorAfterRuntimeRecovery);
             }
-        }).catch(failure => { if (active)
-            setError(errorText(failure)); });
-        return () => { active = false; };
+        }).catch(failure => { if (active) {
+            setError(errorText(failure));
+            if (isRuntimeConnectionError(failure)) retry = setTimeout(() => void load(), 2500);
+        } });
+        void load();
+        return () => { active = false; clearTimeout(retry); };
     }, [client]);
-    useEffect(() => { let active = true; void client.getJson<{
+    useEffect(() => { let active = true, retry: ReturnType<typeof setTimeout> | undefined; const load = () => client.getJson<{
         conversations: ConversationView[];
-    }>("/api/v1/conversations").then(value => { if (active)
-        setConversations(value.conversations); }).catch(failure => { if (active)
-        setError(errorText(failure)); }); return () => { active = false; }; }, [client, workspaces, refreshVersion]);
+    }>("/api/v1/conversations").then(value => { if (active) {
+        setConversations(value.conversations); setError(errorAfterRuntimeRecovery); } }).catch(failure => { if (active)
+        { setError(errorText(failure)); if (isRuntimeConnectionError(failure)) retry = setTimeout(() => void load(), 2500); } }); void load(); return () => { active = false; clearTimeout(retry); }; }, [client, workspaces, refreshVersion]);
     useEffect(() => {
         // Refresh the selected conversation in place; only a selection change resets its UI.
         setCurrent(undefined);
@@ -98,15 +98,19 @@ export function WorkspaceClient() {
         setLocalProgress(undefined);
     }, [client, workspaceId, selected]);
     useEffect(() => {
-        let active = true, generation = 0;
+        let active = true, generation = 0, refreshing = false;
         const refresh = async () => {
-            if (!workspaceId || !selected)
+            if (!workspaceId || !selected || refreshing)
                 return;
+            refreshing = true;
             const round = ++generation;
             try {
-                const [value, history] = await Promise.all([client.getJson<ConversationView>(route(workspaceId, selected)), client.getJson<MessagePage>(route(workspaceId, selected, "/messages"))]);
-                if (active && round === generation) {
+                const snapshot = await refreshConversationConnection(client, workspaceId, selected, () => active && round === generation && selectedRef.current === conversationDraftKey(workspaceId, selected));
+                if (snapshot) {
+                    const { conversation: value, history } = snapshot;
                     setCurrent(value);
+                    setError(errorAfterRuntimeRecovery);
+                    if (interrupted.current) { interrupted.current = false; setConnectionVersion(v => v + 1); }
                     setPage(previous => {
                         const older = previous?.messages.filter(message => message.sequence < (history.messages[0]?.sequence ?? Number.MAX_SAFE_INTEGER)) ?? [];
                         return older.length ? { messages: [...older, ...history.messages], hasMore: previous!.hasMore, nextBefore: previous!.nextBefore } : history;
@@ -114,9 +118,12 @@ export function WorkspaceClient() {
                 }
             }
             catch (failure) {
-                if (active)
+                if (active && round === generation) {
+                    if (isRuntimeConnectionError(failure)) interrupted.current = true;
                     setError(errorText(failure));
+                }
             }
+            finally { refreshing = false; }
         };
         void refresh();
         const interval = setInterval(() => void refresh(), 5000);
@@ -270,24 +277,15 @@ export function WorkspaceClient() {
         if (workspaceRef.current === workspaceId)
             setConversations(list.conversations);
     };
-    useEffect(() => {
-        if (!resumeOnOpen || !current || conversationDraftKey(current.workspaceId, current.id) !== resumeOnOpen.key)
-            return;
-        setResumeOnOpen(undefined);
-        const attempt = `${resumeOnOpen.key}:${current.revision}`;
-        if (!shouldAutoResumeOnOpen(current) || autoResumed.current.has(attempt))
-            return;
-        autoResumed.current.add(attempt);
-        void perform({ kind: "resume" }, current.revision).catch(failure => setError(errorText(failure)));
-    }, [current, resumeOnOpen]);
-    const resumeAfterOpen = (scope: string, conversationId: string) => setResumeOnOpen(value => ({ key: conversationDraftKey(scope, conversationId), version: (value?.version ?? 0) + 1 }));
-    return <><DesktopQuitDialog /><WorkspaceView workspaces={workspaces} workspaceId={workspaceId} conversations={conversations} tools={tools} selected={selected} onOpen={path => void open(path)} onWorkspace={id => { setWorkspaceId(id); setCreating(false); }} onDeleteConversation={target => setDeleteTarget({ workspaceId: target.workspaceId, conversationId: target.id, revision: target.revision, title: target.title })} onSelect={(id, scope) => { const targetWorkspace = scope ?? workspaceId; resumeAfterOpen(targetWorkspace, id); if (scope)
-        setWorkspaceId(scope); setSelected(id); setCreating(false); setManual(false); setSettings(false); setRecords(undefined); }} onCreate={scope => void startCreate(scope)} onRecords={() => { setManual(false); setSettings(false); void showRecords(); }} onManual={() => { setManual(value => !value); setSettings(false); setRecords(undefined); }} onSettings={() => { setSettings(value => !value); setManual(false); setRecords(undefined); }} busy={busy} error={error} panelFocus={attachmentFocus} panelKey={current ? JSON.stringify([current.workspaceId, current.id, current.executionRootId]) : undefined} panel={!records && !creating && current ? onOpenFile => <WorkspaceFilesPanel client={client} conversation={current} focusAttachmentId={attachmentFocus} onOpenFile={onOpenFile} onReference={id => { setComposerOptions(value => { const before = value[draftKey] ?? { participantIds: [], attachmentIds: [] }; return { ...value, [draftKey]: { ...before, attachmentIds: [...new Set([...before.attachmentIds, id])] } }; }); setRefreshVersion(v => v + 1); }}/> : undefined}>
+    const resumeAfterOpen = () => setRefreshVersion(value => value + 1);
+    const reconnecting = isRuntimeConnectionError(error);
+    return <><DesktopQuitDialog /><WorkspaceView workspaces={workspaces} workspaceId={workspaceId} conversations={conversations} tools={tools} selected={selected} onOpen={path => void open(path)} onWorkspace={id => { setWorkspaceId(id); setCreating(false); }} onDeleteConversation={target => setDeleteTarget({ workspaceId: target.workspaceId, conversationId: target.id, revision: target.revision, title: target.title })} onSelect={(id, scope) => { resumeAfterOpen(); if (scope)
+        setWorkspaceId(scope); setSelected(id); setCreating(false); setManual(false); setSettings(false); setRecords(undefined); }} onCreate={scope => void startCreate(scope)} onRecords={() => { setManual(false); setSettings(false); void showRecords(); }} onManual={() => { setManual(value => !value); setSettings(false); setRecords(undefined); }} onSettings={() => { setSettings(value => !value); setManual(false); setRecords(undefined); }} busy={busy} error={error} panelFocus={attachmentFocus} panelKey={current ? JSON.stringify([current.workspaceId, current.id, current.executionRootId]) : undefined} panel={!records && !creating && current ? onOpenFile => <WorkspaceFilesPanel client={client} conversation={current} connectionVersion={connectionVersion} onConnectionError={failure => { interrupted.current = true; setError(errorText(failure)); }} focusAttachmentId={attachmentFocus} onOpenFile={onOpenFile} onReference={id => { setComposerOptions(value => { const before = value[draftKey] ?? { participantIds: [], attachmentIds: [] }; return { ...value, [draftKey]: { ...before, attachmentIds: [...new Set([...before.attachmentIds, id])] } }; }); setRefreshVersion(v => v + 1); }}/> : undefined}>
     {settings ? <WorkspaceSettingsView client={client}/>
-            : manual ? <ManualView /> : records ? recordsLoading && !records.length ? <Group><Loader size="sm"/><Text>读取本机运行记录…</Text></Group> : <WorkspaceActivityRecords client={client} records={records} workspaces={workspaces} onOpenConversation={(workspaceId, conversationId) => { resumeAfterOpen(workspaceId, conversationId); setWorkspaceId(workspaceId); setSelected(conversationId); setRecords(undefined); }}/>
+            : manual ? <ManualView /> : records ? recordsLoading && !records.length ? <Group><Loader size="sm"/><Text>读取本机运行记录…</Text></Group> : <WorkspaceActivityRecords client={client} records={records} workspaces={workspaces} onOpenConversation={(workspaceId, conversationId) => { resumeAfterOpen(); setWorkspaceId(workspaceId); setSelected(conversationId); setRecords(undefined); }}/>
                 : creating ? <NewConversation tools={tools} client={client} busy={busy} workspaces={workspaces} workspaceId={workspaceId} onWorkspace={id => { setWorkspaceId(id); setSelected(""); }} onCreate={create}/>
                 : current ? <Stack className="workspace-conversation">
-        <header className="conversation-topbar"><div><Title order={2}>{current.title}</Title><Text size="xs" c="dimmed">{workspaces.find(w => w.id === workspaceId)?.label} / {current.participants.filter(p => p.enabled).length === 1 ? "持续会话" : "团队会话 · 全员消息流"}</Text></div><span className="conversation-state-label">{current.pendingControl ? "正在停止并核对" : current.transport?.queue.frozen ? "队列冻结" : current.state === "deleted" ? "已删除" : "会话已连接"}</span><details className="conversation-actions"><summary aria-label="会话操作">···</summary><div className="conversation-action-menu">
+        <header className="conversation-topbar"><div><Title order={2}>{current.title}</Title><Text size="xs" c="dimmed">{workspaces.find(w => w.id === workspaceId)?.label} / {current.participants.filter(p => p.enabled).length === 1 ? "持续会话" : "团队会话 · 全员消息流"}</Text></div><span className="conversation-state-label">{reconnecting ? "正在连接" : current.pendingControl ? "正在停止并核对" : shouldAutoResumeOnOpen(current) ? "正在恢复" : current.transport?.queue.frozen ? "已暂停" : current.state === "deleted" ? "已删除" : "会话已连接"}</span><details className="conversation-actions"><summary aria-label="会话操作">···</summary><div className="conversation-action-menu">
 
         {current.pendingControl && <Alert color="yellow">{current.pendingControl.state === "waiting_reconcile" ? "调用结果尚未核对，操作未完成" : `正在停止本轮调用，尚未${current.pendingControl.kind === "delete" ? "删除" : "暂停"}会话`}。</Alert>}
         <Group>{(current.pendingControl ? [] : current.state === "deleted" ? ["delete"] : [current.state === "paused" || current.transport?.queue.frozen ? "resume" : "pause", "delete"]).map(kind => <Button key={kind} size="xs" color={kind === "delete" ? "red" : "blue"} variant="light" onClick={() => {
@@ -297,7 +295,7 @@ export function WorkspaceClient() {
                             }
                             void perform({ kind: kind as "pause" | "resume" | "delete" }).catch(failure => setError(errorText(failure)));
                         }}>{({ pause: "暂停", resume: "明确继续", delete: "删除会话" } as Record<string, string>)[kind]}</Button>)}</Group></div></details></header><div className="conversation-members-row" aria-label="本会话成员列表">{current.state !== "deleted" && <><MemberActions conversation={current} client={client} onCommand={perform}/><Button size="compact-xs" variant="subtle" onClick={() => setInvite(true)}>＋ 添加成员</Button></>}</div>
-        {current.transport?.queue.frozen && <Alert color="yellow"><Group justify="space-between" align="center" gap="md" wrap="wrap"><Text size="sm">{current.transport.messages.some(message => message.status === "unknown" || message.classificationAttempts?.some(attempt => attempt.state === "unknown")) ? "存在结果未知的调用，请先从投递证据核对结果。" : current.transport.queue.reason === "service_restart" ? "服务重启后，为避免自动重放未确认的消息，队列已暂停。请确认后继续。" : "会话已暂停，新消息会先排队，不会自动恢复执行。"}</Text>{!current.pendingControl && !current.transport.messages.some(message => message.status === "unknown" || message.classificationAttempts?.some(attempt => attempt.state === "unknown")) && <Button size="compact-sm" variant="light" onClick={() => void perform({ kind: "resume" }).catch(failure => setError(errorText(failure)))}>继续会话</Button>}</Group></Alert>}
+        <ConversationQueueNotice conversation={current} reconnecting={reconnecting} onResume={() => void perform({ kind: "resume" }).catch(failure => setError(errorText(failure)))}/>
         <ConversationScrollArea key={`messages:${draftKey}`} messageIds={(page?.messages ?? []).map(message => message.id)} followVersion={messageScrollVersion}><ConversationTimeline conversation={current} messages={page?.messages ?? []} hasMore={page?.hasMore} onEarlier={() => { const key = draftKey; void client.getJson<MessagePage>(route(workspaceId, selected, "/messages") + "&before=" + page?.nextBefore).then(older => { if (selectedRef.current === key)
                     setPage(value => ({ ...older, messages: [...older.messages, ...(value?.messages ?? [])] })); }).catch(failure => setError(errorText(failure))); }} onCommand={perform} onChoice={message => { const work = current.work?.find(w => w.goal.id === message.intentProposal?.targetWorkItemId); if (!work)
                     return; setControlTarget({ workspaceId, conversationId: selected, revision: current.revision, title: work.goal.title, action: message.intentProposal?.action === "work.accept" ? "accept" : "cancel", resultText: page?.messages.find(m => m.id === work.resultMessageId)?.text, command: { kind: "intent.resolve", messageId: message.id, decision: "confirm_control", expectedWorkRevision: work.goal.revision, expectedAuthorityRevision: work.authority.authorityRevision, ...(message.intentProposal?.action === "work.accept" ? { expectedResultRevision: work.resultRevision } : {}) } }); }} onEvidence={id => { const key = draftKey; void client.getJson<MessageEvidence>(route(workspaceId, selected, "/messages/" + id + "/evidence")).then(value => { if (selectedRef.current === key)
@@ -472,7 +470,7 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, selected
         <main ref={clientRef} className={`workspace-client${resizingNavigation || resizingFiles || resizingPreview ? ' is-resizing-files' : ''}`} style={{ gridTemplateColumns: columns }} data-studio-section="workspace-client">
             <aside className="workspace-navigation" hidden={!left}><WorkspaceNavigation workspaces={workspaces} conversations={conversations} selected={selected} workspaceId={workspaceId} busy={busy} onDeleteConversation={onDeleteConversation} onSelect={(id, scope) => { onSelect(id, scope); if (window.matchMedia('(max-width: 999px)').matches) { setLeft(false); navTrigger.current?.focus(); } }} onCreate={onCreate} onOpen={() => setOpenDirectory(true)} onRecords={onRecords} onSettings={onSettings} onManual={onManual}/></aside>
             {left && <div className="workspace-file-resizer" role="separator" tabIndex={0} aria-label="拖动调整工作空间导航宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={NAVIGATION_MIN_WIDTH} aria-valuemax={NAVIGATION_MAX_WIDTH} aria-valuenow={fitted.navigationWidth} title={`拖动调整导航宽度，双击恢复 ${NAVIGATION_DEFAULT_WIDTH}px`} onPointerDown={event => beginResize(event, 'navigation')} onPointerMove={resizeNavigation} onPointerUp={event => stopResize(event, 'navigation')} onPointerCancel={event => stopResize(event, 'navigation')} onDoubleClick={() => setNavigationWidth(NAVIGATION_DEFAULT_WIDTH)} onKeyDown={resizeNavigationWithKeyboard}/>}
-            <section className="workspace-main" aria-label="统一会话">{error && <Alert color="red">{error}</Alert>}{children}</section>
+            <section className="workspace-main" aria-label="统一会话">{error && (isRuntimeConnectionError(error) ? <div className="conversation-connection-note" role="status"><Loader size={14}/><span>正在重新连接本地服务…{error.includes("操作未收到确认") && "刚才的操作未收到确认，恢复后请核对状态。"}</span></div> : <Alert color="red">{error}</Alert>)}{children}</section>
             {previewVisible && <div className="workspace-file-resizer" role="separator" tabIndex={0} aria-label="拖动调整文件预览宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={FILE_PREVIEW_MIN_WIDTH} aria-valuemax={FILE_PREVIEW_MAX_WIDTH} aria-valuenow={fitted.previewWidth} title={`拖动调整预览宽度，双击恢复 ${FILE_PREVIEW_DEFAULT_WIDTH}px`} onPointerDown={event => beginResize(event, 'preview')} onPointerMove={resizePreview} onPointerUp={event => stopResize(event, 'preview')} onPointerCancel={event => stopResize(event, 'preview')} onDoubleClick={() => setPreviewWidth(FILE_PREVIEW_DEFAULT_WIDTH)} onKeyDown={resizePreviewWithKeyboard}/>}
             {previewVisible && <WorkspaceFilePreview tabs={previewTabs} activeKey={activePreview?.key} onActivate={setActivePreviewKey} onClose={closePreviewTab} onCollapse={() => setPreviewOpen(false)}/>}
             {treeOpen && <div className="workspace-file-resizer" role="separator" tabIndex={0} aria-label="拖动调整文件面板宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={FILES_PANEL_MIN_WIDTH} aria-valuemax={FILES_PANEL_MAX_WIDTH} aria-valuenow={fitted.filesWidth} title={`拖动调整文件树宽度，双击恢复 ${FILES_PANEL_DEFAULT_WIDTH}px`} onPointerDown={event => beginResize(event, 'files')} onPointerMove={resizeFiles} onPointerUp={event => stopResize(event, 'files')} onPointerCancel={event => stopResize(event, 'files')} onDoubleClick={() => setWidth(FILES_PANEL_DEFAULT_WIDTH)} onKeyDown={resizeFilesWithKeyboard}/>}

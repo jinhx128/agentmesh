@@ -1,5 +1,16 @@
 type IconProps = { size?: number; className?: string };
 
+export function MessageStatusIcon({ size = 16, className, blocked = false }: IconProps & { blocked?: boolean }) {
+  return <svg className={className} width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+    <circle cx="10" cy="10" r="7" stroke="currentColor" strokeWidth="1.5"/>
+    {blocked ? <path d="M10 6v4.5m0 3v.1" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/> : <path d="M10 5.8v4.4l2.8 1.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>}
+  </svg>;
+}
+
+export function SendMessageIcon({ size = 15 }: IconProps) {
+  return <svg width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m3 3 14 7-14 7 2.6-7L3 3Zm2.6 7H17" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>;
+}
+
 export function ChevronIcon({ size = 16, className, open = false }: IconProps & { open?: boolean }) {
   return <svg className={className} width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true" style={{ transform: open ? "rotate(90deg)" : undefined, transition: "transform 120ms ease" }}>
     <path d="m7.5 4.5 5 5.5-5 5.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>

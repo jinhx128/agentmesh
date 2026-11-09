@@ -33,6 +33,7 @@ export async function attachDesktopRuntime(options: { directory?: string }) {
   let inspected: RuntimeServiceEndpoint | undefined;
   let draining = false;
   let pending = Promise.resolve();
+  let reconnecting: Promise<void> | undefined;
   const sequence = (operation: () => Promise<void>): Promise<void> => {
     const next = pending.then(operation);
     pending = next.catch(() => {});
@@ -65,6 +66,15 @@ export async function attachDesktopRuntime(options: { directory?: string }) {
   return {
     identity: () => ({ instanceId: endpoint.instanceId, epoch: endpoint.epoch }),
     connection: () => ({ url: endpoint.url, headers: runtimeServiceHeaders(endpoint), ...endpointIdentity(endpoint) }),
+    reconnect(): Promise<void> {
+      if (!reconnecting) {
+        reconnecting = sequence(async () => {
+          if (!visible || detached) throw new Error("Desktop runtime client is detached.");
+          await refresh();
+        }).finally(() => { reconnecting = undefined; });
+      }
+      return reconnecting;
+    },
     async setVisible(next: boolean): Promise<void> {
       visible = next;
       await sequence(async () => {

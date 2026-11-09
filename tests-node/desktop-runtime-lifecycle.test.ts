@@ -245,6 +245,41 @@ test("visible Desktop reconnects to a restarted service without replaying applic
   } finally { await host?.stop(); await runtime.close(); await api.stopRuntimeService({ directory: f.directory }).catch(() => {}); f.cleanup(); }
 });
 
+test("application reads immediately reconnect to a replacement runtime before the heartbeat", async () => {
+  const api = await load(), f = fixture(); let host: any, replacement: any;
+  const runtime = await api.runRuntimeService({ directory: f.directory });
+  try {
+    host = await api.startStudioDesktopHost(hostOptions(f));
+    await runtime.close();
+    replacement = await api.runRuntimeService({ directory: f.directory, handler: (_request: any, response: any) => {
+      response.writeHead(200, { "content-type": "application/json" }); response.end('{"reconnected":true}'); return true;
+    } });
+    const response = await fetch(`${host.serverUrl}/api/v1/conversations`, { headers: headers(host) });
+    assert.equal(response.status, 200, "selection reads should repair the attachment immediately");
+    assert.equal((await response.json()).reconnected, true);
+    assert.equal(host.runtimeInstanceId, replacement.endpoint.instanceId);
+    assert.equal((await api.statusRuntimeService({ directory: f.directory })).clients, 1);
+  } finally { await host?.stop(); await runtime.close(); await replacement?.close(); f.cleanup(); }
+});
+
+test("ambiguous proxy write failures reconnect without replaying the write and return a Chinese status", async () => {
+  const api = await load(), f = fixture(); let host: any, writes = 0;
+  const runtime = await api.runRuntimeService({ directory: f.directory, handler: (request: any, response: any) => {
+    if (request.method === "POST") { writes++; request.socket.destroy(); return true; }
+    response.writeHead(200, { "content-type": "application/json" }); response.end('{"ok":true}'); return true;
+  } });
+  try {
+    host = await api.startStudioDesktopHost(hostOptions(f));
+    const response = await fetch(`${host.serverUrl}/api/v1/conversations/c/commands`, { method: "POST", headers: headers(host, true), body: '{"requestId":"only-once"}' });
+    assert.equal(response.status, 503);
+    const failure = await response.json();
+    assert.equal(failure.code, "RUNTIME_CONNECTION_UNAVAILABLE");
+    assert.match(failure.error, /重新连接/);
+    assert.equal((await fetch(`${host.serverUrl}/api/v1/conversations`, { headers: headers(host) })).status, 200);
+    assert.equal(writes, 1, "a response lost after acceptance must never duplicate the command");
+  } finally { await host?.stop(); await runtime.close(); f.cleanup(); }
+});
+
 test("a failed explicit drain leaves its exact runtime owner visible and inspectable", async () => {
   const api = await load(), f = fixture(); let host: any, other: any;
   const serviceModule = new URL("../packages/runtime/src/service/index.js", import.meta.url).href;

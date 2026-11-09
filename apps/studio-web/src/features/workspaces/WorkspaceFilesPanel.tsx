@@ -5,6 +5,7 @@ import type { StudioApiClient } from "../../api/client.js";
 import { clearWorkspaceFilePath, readWorkspaceFilePath, writeWorkspaceFilePath } from "./storage.js";
 import type { WorkspaceFilePreviewData, WorkspaceFilePreviewTab } from "./WorkspaceFilePreview.js";
 import { ChevronIcon, FileIcon, FolderIcon } from "./WorkspaceIcons.js";
+import { isRuntimeConnectionError } from "./connection.js";
 
 type Entry = { path: string; name: string; kind: "file" | "directory"; size: number };
 type Root = { rootId: string; path: string; kind: string; scopeRevision: number };
@@ -37,18 +38,25 @@ function previewTab(client: StudioApiClient, conversation: ConversationView, roo
   };
 }
 
-export function WorkspaceFilesPanel({ client, conversation, onOpenFile, onReference, focusAttachmentId }: {
+export function WorkspaceFilesPanel({ client, conversation, onOpenFile, onReference, focusAttachmentId, connectionVersion = 0, onConnectionError }: {
   client: StudioApiClient;
   conversation: ConversationView;
   onOpenFile: (tab: WorkspaceFilePreviewTab) => void;
   onReference: (id: string) => void;
   focusAttachmentId?: string;
+  connectionVersion?: number;
+  onConnectionError?: (error: unknown) => void;
 }) {
   const key = JSON.stringify([conversation.workspaceId, conversation.id, conversation.executionRootId]);
   const [query, setQuery] = useState(""), [root, setRoot] = useState<Root>(), [tree, setTree] = useState<Record<string, Entry[]>>({}), [expanded, setExpanded] = useState<Set<string>>(() => new Set()), [searchResults, setSearchResults] = useState<Entry[]>(), [loading, setLoading] = useState<Set<string>>(() => new Set()), [error, setError] = useState<string>();
   const route = `/api/v1/conversations/${encodeURIComponent(conversation.id)}/files?workspaceId=${encodeURIComponent(conversation.workspaceId)}`;
   const generation = useRef(0), current = useRef(key), onOpenFileRef = useRef(onOpenFile);
   current.current = key; onOpenFileRef.current = onOpenFile;
+  const loadedKey = useRef<string | undefined>(undefined);
+  const reportFailure = (failure: unknown) => {
+    if (isRuntimeConnectionError(failure) && onConnectionError) { onConnectionError(failure); return; }
+    setError(failure instanceof Error ? failure.message : String(failure));
+  };
 
   const loadDirectory = async (path: string) => {
     const request = ++generation.current, scope = key;
@@ -61,7 +69,7 @@ export function WorkspaceFilesPanel({ client, conversation, onOpenFile, onRefere
       }
     }
     catch (failure) {
-      if (current.current === scope) setError(failure instanceof Error ? failure.message : String(failure));
+      if (current.current === scope) reportFailure(failure);
     }
     finally {
       if (current.current === scope) setLoading(value => { const next = new Set(value); next.delete(path); return next; });
@@ -70,15 +78,17 @@ export function WorkspaceFilesPanel({ client, conversation, onOpenFile, onRefere
 
   useEffect(() => {
     let live = true; const scope = key;
-    setQuery(""); setTree({}); setExpanded(new Set()); setSearchResults(undefined); setError(undefined); setRoot(undefined);
+    const changed = loadedKey.current !== key; loadedKey.current = key;
+    if (changed) { setQuery(""); setTree({}); setExpanded(new Set()); setSearchResults(undefined); setRoot(undefined); }
+    setError(undefined);
     void client.getJson<Root>(route + "&operation=root").then(async value => {
       if (!live || current.current !== scope) return;
       setRoot(value);
       const result = await client.getJson<{ entries: Entry[]; truncated?: boolean }>(route + "&path=");
       if (!live || current.current !== scope) return;
-      setTree({ "": result.entries });
+      setTree(previous => ({ ...previous, "": result.entries }));
       if (result.truncated) setError("目录内容已截断，请使用搜索缩小范围。");
-      const restoredPath = readWorkspaceFilePath(key);
+      const restoredPath = changed ? readWorkspaceFilePath(key) : undefined;
       if (!restoredPath) return;
       try {
         const restored = await client.getJson<WorkspaceFilePreviewData>(route + "&operation=preview&path=" + encodeURIComponent(restoredPath));
@@ -88,9 +98,9 @@ export function WorkspaceFilesPanel({ client, conversation, onOpenFile, onRefere
         }
       }
       catch { clearWorkspaceFilePath(key); }
-    }).catch(failure => { if (live) setError(failure instanceof Error ? failure.message : String(failure)); });
+    }).catch(failure => { if (live) reportFailure(failure); });
     return () => { live = false; };
-  }, [key]);
+  }, [key, connectionVersion]);
 
   useEffect(() => {
     if (!query.trim()) { setSearchResults(undefined); return; }
@@ -100,17 +110,17 @@ export function WorkspaceFilesPanel({ client, conversation, onOpenFile, onRefere
           setSearchResults(value.entries);
           if (value.truncated) setError("搜索结果已截断，请输入更精确的文件名。");
         }
-      }).catch(failure => { if (live) setError(failure instanceof Error ? failure.message : String(failure)); });
+      }).catch(failure => { if (live) reportFailure(failure); });
     }, 180);
     return () => { live = false; clearTimeout(timer); };
-  }, [key, query]);
+  }, [key, query, connectionVersion]);
 
   useEffect(() => {
     if (!focusAttachmentId || !root) return;
     let live = true; const scope = key;
     void client.getJson<WorkspaceFilePreviewData>(route + "&operation=attachment&attachmentId=" + encodeURIComponent(focusAttachmentId)).then(preview => {
       if (live && current.current === scope) onOpenFileRef.current({ key: `attachment:${focusAttachmentId}`, title: preview.path.split("/").pop() ?? "附件", preview });
-    }).catch(failure => { if (live) setError(failure instanceof Error ? failure.message : String(failure)); });
+    }).catch(failure => { if (live) reportFailure(failure); });
     return () => { live = false; };
   }, [key, focusAttachmentId, root]);
 
@@ -121,7 +131,7 @@ export function WorkspaceFilesPanel({ client, conversation, onOpenFile, onRefere
       writeWorkspaceFilePath(key, entry.path);
       onOpenFile(previewTab(client, conversation, root, preview, entry.path, entry.name, onReference));
     }
-    catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
+    catch (failure) { reportFailure(failure); }
   };
   const toggleDirectory = (entry: Entry) => {
     const opening = !expanded.has(entry.path);
