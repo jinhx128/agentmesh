@@ -1,0 +1,198 @@
+{
+  "schemaVersion": 1,
+  "sourceCommit": "61526ef",
+  "verifiedAt": "2026-11-09T15:46:32.462Z",
+  "scope": "仅更新隔离Verified.app的前端并重签名",
+  "status": "installed_and_native_verified",
+  "install": {
+    "at": "2026-11-09T15:37:54.120Z",
+    "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+    "stage": "/Users/zz/.local/share/agentmesh/app-updates/reply-frame-20261109-1794236727805/frontend",
+    "backup": "/Users/zz/.local/share/agentmesh/app-backups/reply-frame-20261109-1794238674095",
+    "nativeStopped": true,
+    "expected": "2712cdce4c9c688516cd1020d1f8fbe9efcc336e7d65871437ee814e273cdff6",
+    "frontendBefore": "b3b17566172b802fa2df87daff1daf7a7314312e01410e52c5a6735e6bf4d836",
+    "otherResourcesBefore": "36606a0ba488ba5215042235de4fb2a0443bbf67ad1b5cab0a386b792d547f19",
+    "nativeBefore": "66066b7690defa2e926884ad9f14afc52be2dd080b1ed1ad35af9f4abf353a9d",
+    "runtimeBefore": {
+      "state": "running",
+      "instanceId": "8f67610c-05a6-4365-a1f1-3cabb5158258",
+      "epoch": 89,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "url": "http://127.0.0.1:51600",
+      "pid": 26781,
+      "clients": 1,
+      "stopping": false
+    },
+    "checks": {
+      "sign": {
+        "exitCode": 0,
+        "log": "/tmp/am-reply-frame-sign.log"
+      },
+      "strictSignature": {
+        "exitCode": 0,
+        "log": "/tmp/am-reply-frame-sign-verify.log"
+      }
+    },
+    "updated": true,
+    "frontendAfter": "2712cdce4c9c688516cd1020d1f8fbe9efcc336e7d65871437ee814e273cdff6",
+    "otherResourcesAfter": "36606a0ba488ba5215042235de4fb2a0443bbf67ad1b5cab0a386b792d547f19",
+    "nativeAfter": "3938612f8fcc050f7b02c815479d38044cec833ee00af7bdc2f05cdd4a9c81c6",
+    "runtimePidStillPresent": true
+  },
+  "sourceChecks": {
+    "typecheck": {
+      "command": "npx tsc -p tsconfig.json --noEmit",
+      "exitCode": 0,
+      "log": "/tmp/am-reply-frame-types.log"
+    },
+    "frontend": {
+      "command": "npm run build:studio-frontend",
+      "exitCode": 0,
+      "log": "/tmp/am-reply-frame-frontend.log"
+    },
+    "visual": {
+      "screenshot": "/tmp/am-reply-frame-preview.png",
+      "replyFramed": true,
+      "conversationHintRemoved": true,
+      "newConversationHintRemoved": true
+    }
+  },
+  "verificationEvidenceReuse": "源码、依赖与候选资源未变，复用已有前端构建、TypeScript和只读fixture证据；未重复构建、测试、全量或外审。",
+  "before": {
+    "status": {
+      "state": "running",
+      "instanceId": "8f67610c-05a6-4365-a1f1-3cabb5158258",
+      "epoch": 89,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "url": "http://127.0.0.1:51600",
+      "pid": 26781,
+      "clients": 1,
+      "stopping": false
+    },
+    "impact": {
+      "instanceId": "8f67610c-05a6-4365-a1f1-3cabb5158258",
+      "epoch": 89,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "clients": 1,
+      "stopping": false,
+      "activeCalls": 0,
+      "unknownCalls": 0,
+      "workspaces": []
+    }
+  },
+  "native": {
+    "at": "2026-11-09T15:46:32.462Z",
+    "status": {
+      "instanceId": "8f67610c-05a6-4365-a1f1-3cabb5158258",
+      "epoch": 89,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "state": "running",
+      "url": "http://127.0.0.1:51600",
+      "pid": 26781,
+      "clients": 1,
+      "stopping": false
+    },
+    "impact": {
+      "instanceId": "8f67610c-05a6-4365-a1f1-3cabb5158258",
+      "epoch": 89,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "clients": 1,
+      "stopping": false,
+      "activeCalls": 0,
+      "unknownCalls": 0,
+      "workspaces": []
+    },
+    "conversation": {
+      "id": "c-c0ae8eb86c02750eeea5f754688262d949f6ef8a",
+      "workspaceId": "fd726210-46a9-4cb0-b6ff-90a0df0d966a",
+      "revision": 38,
+      "state": "active"
+    },
+    "files": {
+      "rootId": "source:fd726210-46a9-4cb0-b6ff-90a0df0d966a",
+      "count": 22
+    },
+    "checks": {
+      "status": {
+        "http": 200,
+        "identityValid": true
+      },
+      "impact": {
+        "http": 200,
+        "identityValid": true
+      },
+      "conversation": {
+        "http": 200,
+        "identityValid": true
+      },
+      "root": {
+        "http": 200,
+        "identityValid": true
+      },
+      "files": {
+        "http": 200,
+        "identityValid": true
+      }
+    },
+    "native": {
+      "replyFramed": true,
+      "conversationHintRemoved": true,
+      "newConversationHintRemoved": true,
+      "connected": true,
+      "fileTreeVisible": true,
+      "restoredPage": "new_conversation",
+      "draftEmptyBeforeAndAfter": true
+    },
+    "userDocumentsPermission": "allowed_by_user_after_resign",
+    "runtimeRestarted": false,
+    "userMessagesSent": false,
+    "userMessagesEditedOrCancelled": false,
+    "conversationScreenshot": "/tmp/am-reply-frame-native-final.png",
+    "newConversationScreenshot": "/tmp/am-reply-frame-new-native.png"
+  },
+  "screenshots": [
+    {
+      "path": "/tmp/am-reply-frame-native-final.png",
+      "sha256": "f94b99e1287a305b5c7afa28ca2cfffe287c7ba350ffc34d11c09c3ee6dd7483"
+    },
+    {
+      "path": "/tmp/am-reply-frame-new-native.png",
+      "sha256": "50580980883b8b381e87339a34f3322b7c65a958b2953dbc0325d2d4a9f020a3"
+    }
+  ],
+  "permission": {
+    "trigger": "ad-hoc重签名后原Documents授权requirement不匹配",
+    "evidence": [
+      "/tmp/am-reply-frame-runtime.sample",
+      "/tmp/am-reply-frame-tcc.log"
+    ],
+    "userAllowed": true,
+    "verificationPassed": true
+  },
+  "diagnosticScopeRejection": {
+    "route": "/api/v1/service/impact",
+    "scope": "read",
+    "http": 403,
+    "code": "SERVICE_SCOPE_REQUIRED",
+    "finalScope": "service",
+    "finalHttp": 200
+  },
+  "constraints": {
+    "formalAppUnmodified": true,
+    "globalCliUnmodified": true,
+    "noPublishOrPush": true,
+    "noUserMessagesSent": true,
+    "noUserDataDeleted": true,
+    "sharedRuntimeNotStopped": true
+  },
+  "phaseGate": {
+    "P7": "not_ready",
+    "remaining": "P7.Z有效独立外审结论缺口"
+  }
+}
