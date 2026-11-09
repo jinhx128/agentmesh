@@ -567,6 +567,7 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
   - [x] ~~P7隔离App原生权限复验~~（2026-11-09 19:35 CST）：用户已手动允许Documents权限。核对旧runtime owner为空后，通过App“后台继续并退出”真正退出再重新启动；新实例`cec78676-8c44-4abc-b961-7ea9ef684a93`、epoch83。认证status/impact及files root/list均HTTP200，响应头instance/epoch一致，文件列表22项，前后activeCalls/unknownCalls均0；原生原会话显示“会话已连接”，目录和文件正常展示，无连接错误。进入原会话沿用此前授权的安全resume，旧未投递消息仍要求显式“发送给原成员”，未发送/编辑/取消消息或提交邀请。证据见[P7原生复验摘要](docs/reviews/workspace-client/P7-native-permission-20261109.json)及P7.md。本次只更新文档和证据，源码、依赖、安装资源与签名均未改，复用既有87项定向等验证，不重跑全量。
   - [x] ~~断线自动恢复与提示收口~~（2026-11-09 22:37 CST）：代理连接失败时立即修复runtime attachment，GET/HEAD最多安全重试一次，写请求不自动重放；选中会话持续读取权威状态并幂等恢复安全的`service_restart`冻结，首次失败和revision冲突不再永久阻止后续恢复，用户暂停/pending control/unknown保护保留。连接与恢复只显示一处紧凑状态；旧未投递消息改为图标、“未发送/待核对”和发送按钮；写操作未确认提醒在连接恢复后仍保留。相关3文件**43/43**、Node/前端构建、包边界与diff检查退出0，日志`/tmp/am-connection-final-*`；未全量。Verified.app仅更新app-server/前端资源，core/runtime/SDK/native资源摘要保持，备份、签名及严格校验通过。原生点击原会话显示“会话已连接”、文件22项，epoch88保持、前后active/unknown均0；无用户消息发送/编辑/取消。本轮无系统权限弹窗，但ad-hoc重签名不承诺未来冷启动免授权。证据见[P7.md](docs/reviews/workspace-client/P7.md)。既有外审门禁不变，唯一下一步仍为有效独立外审结论缺口。
   - 当前唯一下一步：处理P7.Z有效独立外审结论缺口；两次超时不重复原样空耗，已知Opus5模型身份冲突通路保持停用。原生安装和权限复验已关闭；外审未通过前P7保持`not_ready`，阶段门禁不勾选，不声称发布就绪。
+  - [x] ~~回复消息框与输入区提示精简~~（2026-11-09）：成员回复采用与用户消息一致的13px圆角、边框和13×16px留白，以浅色区分；删除会话/新会话输入区底部的发送换行说明，保留发送按钮原有位置与键盘行为。`npm run build:studio-frontend`、`npx tsc -p tsconfig.json --noEmit`、`git diff --check`退出0，隔离只读fixture核对回复框及两类输入区，无真实消息/模型调用；纯样式调整未新增测试或跑全量。试用App前端已构建并暂存，因工具检测用户正在操作窗口，等待用户重开选择后安装；详情见P7.md。既有P7.Z外审门禁不变。
 
 
 

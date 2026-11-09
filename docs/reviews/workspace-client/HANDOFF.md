@@ -10,6 +10,8 @@
 
 ## 当前新增授权（2026-11-09）
 
+最新展示调整（2026-11-09）：成员回复已增加与用户消息一致的圆角消息框、边框与留白，去掉会话/新会话输入区底部键盘说明。前端构建、TypeScript无输出检查与diff检查通过，隔离只读预览已确认（`/tmp/am-reply-frame-preview.png`），未测试/全量/外审。前端候选暂存`/Users/zz/.local/share/agentmesh/app-updates/reply-frame-20261109-1794236727805/frontend`，摘要和验证记录`/tmp/am-reply-frame-prepared.json`。检测到用户正在操作试用App的工作空间下拉，为保护草稿未重开/替换App；已请求是否现在重开，当前仍待选择，后续先完成或按用户选择延期该次安装，再回P7.Z外审缺口。
+
 最新追加（2026-11-09 22:37 CST）：用户反馈断线未自动恢复、冻结提示重复和旧消息提醒过重；修复已完成并更新Verified.app。代理读请求失败立即重连、最多重试一次，写请求不重放且未确认提醒保留；已选会话每轮按最新revision安全恢复`service_restart`冻结，原暂停/unknown/控制保护不变。连接/恢复提示合并为一处，旧消息使用紧凑图标与显式发送入口。最终定向43/43、Node/前端构建、包边界/diff通过，未全量或重复外审。只替换隔离App的app-server/前端并重新ad-hoc签名（严格校验通过），core/runtime/SDK/native资源未变，共享runtime未停止，epoch88保持；原生点击原会话自动连接、文件22项，前后active/unknown均0，旧失败消息保持未投递。安装/备份与原生证据见P7.md及`/tmp/am-connection-install.json`、`/tmp/am-connection-native-verified.json`；截图`/tmp/am-connection-native-final.png`。本轮无权限弹窗，不承诺ad-hoc后续冷启动免授权。唯一下一步仍为P7.Z有效独立外审结论缺口；以下19:35及更早的“不重装或重签名”等为当时复验记录，不覆盖本条。
 
 用户授权按讨论统一改造消息驱动与成员并发，根plan新增P7为唯一当前范围：去掉固定双执行槽/普通消息前置分类，保持逐条FIFO、不合并消息，轻量执行记录承载工具/协作/恢复状态，界面不要求任务管理；保留权限、unknown和独立Call/Run边界。P7.Z当前结论`not_ready`只因外审缺口：Opus5.5两次超时、旧Opus5门禁未关闭。原生权限复验已通过，不再等待用户授权，不重装或重签名。唯一下一步为处理有效独立外审结论缺口；不原样重试超时路由，已知模型身份冲突通路保持停用。决定文件未成功attach到workflow（review前置未完成），不能冒称已完成decide。未发布、未推送、未覆盖正式App或全局CLI。

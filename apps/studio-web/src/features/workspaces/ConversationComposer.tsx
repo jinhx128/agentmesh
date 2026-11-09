@@ -77,7 +77,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     </div>}
   </div>
   <details className="composer-attachments"><summary>＋ 附件{options.attachmentIds.length ? ` · 已选 ${options.attachmentIds.length} 个` : "与文件权限"}</summary><AttachmentComposer key={JSON.stringify([conversation.workspaceId, conversation.id])} client={client} conversation={conversation} selectedIds={options.attachmentIds} onSelected={attachmentIds => onOptions({ attachmentIds })} onBusy={setUploading}/></details>
-  <Group justify="space-between"><Text size="xs" c="dimmed">未 @ 时由主 Agent 接收 · Enter 发送 · Shift+Enter 换行</Text><Button disabled={!canSend} loading={busy} onClick={() => void send()}>发送</Button></Group>
+  <Group justify="flex-end"><Button disabled={!canSend} loading={busy} onClick={() => void send()}>发送</Button></Group>
   <Modal opened={!!confirm} onClose={() => setConfirm(undefined)} title="确认命令影响"><Stack><Text>{confirm?.confirm}</Text><Group justify="flex-end"><Button variant="default" onClick={() => setConfirm(undefined)}>保留草稿</Button><Button color="orange" disabled={busy} onClick={() => {
             if (confirm)
                 void onSubmit(confirm).then(() => setConfirm(undefined)).catch(failure => { setConfirm(undefined); setError(String(failure)); });
