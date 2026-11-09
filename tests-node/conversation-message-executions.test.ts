@@ -262,3 +262,24 @@ test("the native provider protocol executes ordinary-message file tools and resu
     assert.equal(readFileSync(path.join(workspace.path, "note.txt"), "utf8"), "after");
   } finally { await executor.stop(); process.env.PATH = originalPath; }
 }));
+
+test("a pause between selection and claim preserves the queue; a changed execution root settles a preflight failure", () => fixture(async (api, v) => {
+  add(v, "preflight"); await api.store.save(v); let calls = 0;
+  const executor = new ConversationExecutor(api, { async run() { calls++; return { ...done("tools"), toolResults: [{ ok: true }] }; } });
+  const original = api.update;
+  try {
+    await executor.tick(); await executor.idle();
+    (api as any).update = async (...args: any[]) => {
+      if (args[3] === "turn.prepared") { (api as any).update = original; await original(v.workspaceId, v.id, value => controlMessageExecution(value, value.executions![0].id, "pause", value.executions![0].revision), "fixture.race"); }
+      return (original as any)(...args);
+    };
+    await executor.tick(); await executor.idle(); let current = api.store.read(v.workspaceId, v.id);
+    assert.equal(calls, 1); assert.equal(current.executions![0].state, "paused"); assert.equal(current.transport!.messages.at(-1)!.status, "queued");
+    await original(v.workspaceId, v.id, value => {
+      const e = value.executions![0]; controlMessageExecution(value, e.id, "resume", e.revision);
+      e.files = { rootId: "old-root", scopeRevision: 0, evidence: [] }; value.executionRootId = "new-root";
+    }, "fixture.root");
+    await executor.tick(); await executor.idle(); current = api.store.read(v.workspaceId, v.id);
+    assert.equal(current.executions![0].state, "failed"); assert.equal(current.transport!.messages.at(-1)!.status, "failed"); assert.equal(calls, 1);
+  } finally { api.update = original; await executor.stop(); }
+}));

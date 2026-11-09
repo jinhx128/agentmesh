@@ -21,6 +21,7 @@ export type ConversationCommand = {kind:"files.configure";expectedScopeRevision:
   | { kind: "pause" | "resume" | "delete" } | { kind: "retry"; messageId: string }
   | { kind: "execution.control"; executionId: string; action: "pause" | "resume" | "cancel"; expectedExecutionRevision: number; allowance?: { calls: number; durationMs: number } }
   | { kind: "message.edit"; messageId: string; text: string } | { kind: "message.cancel"; messageId: string }
+  | { kind: "message.deliver"; messageId: string }
   | { kind: "invite"; participant: { profileId: string; name: string; responsibility: string; profile?: { toolId: string; model: string; reasoningEffort: string } }; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }
   | { kind: "history.grant"; participantId: string; expectedEpoch: number; expectedScopeRevision: number; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }
   | { kind: "attachment.add"; attachment: { id: string; name: string; mimeType: string; size: number; contentHash: string; source: unknown; permissions: Array<{ participantId: string; access: "read" | "edit" }> } }
@@ -44,6 +45,7 @@ export interface ConversationView {
   primaryParticipantId: string; primaryRevision: number;
   attachments?: Array<{ id: string; conversationId: string; name: string; mimeType: string; size: number; contentHash: string; permissionRevision: number; permissions: Array<{ participantId: string; access: "read" | "edit"; revision: number }> }>;
   work?: Array<{ goal: { id: string; title: string; state: string; revision: number }; authority: { originMessageId?:string|null; coordinatorParticipantId: string; authorityRevision: number }; tasks: Array<{ id: string; title: string; state: string; ownerId: string | null; revision: number }>; resultRevision?: number; resultMessageId?: string | null }>;
+  executions?: MessageExecution[];
   historyGrants?: Array<{ id: string; recipientParticipantId: string; boundarySequence: number; selectedMessageIds: string[]; summaryRef: string | null; sourceRefs: string[]; scopeRevision: number; epoch: number }>;
   participants: Array<{ id: string; profileId: string; name: string; responsibility: string; enabled: boolean; sessionEpoch: number; configRevision?: number; profile?: { toolId: string; model: string; reasoningEffort: string };
     pendingConfig?: { profile: { toolId: string; model: string; reasoningEffort: string }; revision: number; expectedEpoch: number; replaceSession: boolean } }>;
@@ -51,6 +53,7 @@ export interface ConversationView {
     queue: { frozen: boolean; reason: "none" | "service_restart" | "user" | "deleted"; ownerInstanceId: string };
     messages: Array<{ id: string; sequence: number; text: string; addressedParticipantIds: string[]; effectiveParticipantIds?: string[]; disposition?: "redirected" | "cancelled"; primaryRevision: number;
       senderParticipantId?: string; inputMessageIds?: string[]; createdAt?: string; workItemId?: string | null; attachmentIds?: string[]; internal?: boolean;
+      executionId?: string; delegationId?: string;
       intentSource?: "natural" | "structured"; intentFailureCode?: string;
       deliveries?: Array<{ participantId: string; turnId: string; state: "starting" | "running" | "succeeded" | "failed" | "cancelled" | "unknown"; outputMessageId: string | null }>;
       attempts?: Array<{ id: string; epoch: number; state: "queued" | "starting" | "running" | "succeeded" | "failed" | "cancelled" | "unknown"; code: string | null; unspawned: boolean; startedAt: string | null; endedAt: string | null }>;
@@ -59,6 +62,15 @@ export interface ConversationView {
     events: ConversationEvent[];
     messageCount?: number; eventCount?: number;
   };
+}
+export interface MessageExecution {
+  id: string; rootMessageId: string; ownerParticipantId: string; revision: number;
+  state: "active" | "waiting" | "paused" | "completed" | "failed" | "cancelled";
+  waitingReason?: "user" | "budget"; pendingControl?: "pause" | "cancel";
+  budget: { calls: number; maxCalls: number; elapsedMs: number; maxDurationMs: number };
+  resultMessageId: string | null; closingMessageId: string | null;
+  delegations: Array<{ id: string; parentId: string | null; ownerParticipantId: string; reviewerParticipantId: string | null; request: string; dependsOn: string[]; depth: number; revision: number;
+    state: "queued" | "running" | "waiting" | "reviewing" | "changes_requested" | "done" | "failed" | "cancelled"; inputMessageIds: string[]; dispatchMessageId: string | null; resultMessageId: string | null; reviewMessageId?: string | null }>;
 }
 export interface ConversationExecutionRoot {id:string;path:string;kind:"source"|"worktree";workspaceId:string;dev:number;ino:number}
 export interface ExecutionConfigure {operation:"configure";mode:"source"|"worktree";requestId:string;expectedRevision:number;repositoryId:string;expectedBase:string;includeDirtyPaths?:string[]}
@@ -168,6 +180,12 @@ export class ConversationClient {
   }
   send(workspaceId: string, conversationId: string, text: string, requestId: string = randomUUID(), participantIds?: string[]): Promise<Receipt> {
     return this.command(workspaceId, conversationId, { kind: "send", text, ...(participantIds ? { participantIds } : {}) }, requestId);
+  }
+  controlExecution(workspaceId: string, conversationId: string, command: Omit<Extract<ConversationCommand, { kind: "execution.control" }>, "kind">, requestId: string, expectedRevision: number): Promise<Receipt> {
+    return this.command(workspaceId, conversationId, { kind: "execution.control", ...command }, requestId, expectedRevision);
+  }
+  deliverMessage(workspaceId: string, conversationId: string, messageId: string, requestId: string, expectedRevision: number): Promise<Receipt> {
+    return this.command(workspaceId, conversationId, { kind: "message.deliver", messageId }, requestId, expectedRevision);
   }
   submitIntent(workspaceId: string, conversationId: string, text: string, requestId: string = randomUUID(), participantIds?: string[], expectedRevision?: number): Promise<Receipt> {
     return this.command(workspaceId, conversationId, { kind: "intent.submit", text, ...(participantIds ? { participantIds } : {}) }, requestId, expectedRevision);

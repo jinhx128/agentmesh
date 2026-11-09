@@ -8,6 +8,7 @@ interface Impact {
     revision: number;
     pendingMessageIds: string[];
     workItemIds: string[];
+    executionIds?: string[];
     activeOrUnknown: boolean;
 }
 export function MemberActions({ conversation, client, onCommand }: {
@@ -63,13 +64,14 @@ export function MemberActions({ conversation, client, onCommand }: {
       {profile && <><MemberEditor fixedTool member={profile} tools={tools.length ? tools : [{ id: profile.toolId, name: profile.toolId, found: true, supported: true, version: "" }]} client={client} onChange={setProfile}/>
         <Checkbox checked={replaceSession} onChange={event => setReplaceSession(event.currentTarget.checked)} label="允许在当前回合结束后创建新会话绑定；旧工具私有记忆可能不保留，授权范围不扩大"/>
         <Button loading={busy} disabled={!impact || !profile.model} onClick={() => void execute({ kind: "member.config", participantId: target!.id, expectedEpoch: target!.sessionEpoch, replaceSession, profile: { toolId: profile.toolId, model: profile.model, reasoningEffort: profile.reasoningEffort } })}>保存下一回合配置</Button></>}
-      <Text size="sm">待处理消息 {impact?.pendingMessageIds.length ?? "…"} 条；承担工作 {impact?.workItemIds.length ?? "…"} 项。</Text>
+      <Text size="sm">待处理消息 {impact?.pendingMessageIds.length ?? "…"} 条；未结束请求 {impact?.executionIds?.length ?? 0} 条。</Text>
       {impact?.activeOrUnknown && <Alert color="yellow">活动调用或结果尚未核对，暂不能移除。</Alert>}
       {!!impact?.workItemIds.length && <Alert color="yellow">先转交或取消承担的工作，再移除成员。</Alert>}
+      {!!impact?.executionIds?.length && <Alert color="yellow">先在原消息旁取消或完成该成员参与的请求，再移除成员。</Alert>}
       {target?.id === conversation.primaryParticipantId && choices.length > 1 && <Select label="接替主 Agent" value={replacement} onChange={setReplacement} data={choices}/>}
       {!!impact?.pendingMessageIds.length && <><Select label="如何处理待处理消息" value={disposition} onChange={setDisposition} data={[{ value: "cancel", label: "取消并保留记录" }, { value: "redirect", label: "明确改投其他成员" }]}/>
         {disposition === "redirect" && <Select label="改投成员" value={redirect} onChange={setRedirect} data={choices}/>}</>}
-      <Button color="red" loading={busy} disabled={!impact || impact.activeOrUnknown || !!impact.workItemIds.length || choices.length === 0 || (!!impact.pendingMessageIds.length && (!disposition || disposition === "redirect" && !redirect)) || (target?.id === conversation.primaryParticipantId && choices.length > 1 && !replacement)} onClick={() => void execute({ kind: "member.remove", participantId: target!.id,
+      <Button color="red" loading={busy} disabled={!impact || impact.activeOrUnknown || !!impact.workItemIds.length || !!impact.executionIds?.length || choices.length === 0 || (!!impact.pendingMessageIds.length && (!disposition || disposition === "redirect" && !redirect)) || (target?.id === conversation.primaryParticipantId && choices.length > 1 && !replacement)} onClick={() => void execute({ kind: "member.remove", participantId: target!.id,
             ...(replacement ? { replacementParticipantId: replacement } : {}), ...(disposition === "cancel" ? { pendingMessages: { kind: "cancel" } } : disposition === "redirect" && redirect ? { pendingMessages: { kind: "redirect", participantId: redirect } } : {}) })}>移除成员，保留历史</Button>
     </Stack></Modal>
   </>;

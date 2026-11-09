@@ -48,6 +48,7 @@ export const ConversationCommandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("intent.resolve"), messageId: Id, decision: z.enum(["chat", "work.create", "retry_classification", "confirm_control"]), participantIds: z.array(Id).min(1).max(32).optional(), expectedWorkRevision: Revision.optional(), expectedAuthorityRevision: Revision.optional(), expectedResultRevision: Revision.optional() }),
   z.strictObject({ kind: z.literal("message.edit"), messageId: Id, text: z.string().trim().min(1).max(65536) }),
   z.strictObject({ kind: z.literal("message.cancel"), messageId: Id }),
+  z.strictObject({ kind: z.literal("message.deliver"), messageId: Id }),
   z.strictObject({ kind: z.literal("pause") }), z.strictObject({ kind: z.literal("resume") }),
   z.strictObject({ kind: z.literal("execution.control"), executionId: Id, action: z.enum(["pause", "resume", "cancel"]), expectedExecutionRevision: Revision,
     allowance: z.strictObject({ calls: z.number().int().min(1).max(32), durationMs: z.number().int().min(1000).max(1800000) }).optional() }),

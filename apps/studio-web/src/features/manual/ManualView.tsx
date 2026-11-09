@@ -79,8 +79,8 @@ export const MANUAL_SECTIONS: ManualSection[] = [
         ],
       },
       {
-        title: "发送任务与定向成员",
-        body: "自然语言可以直接交办；`@` 只唤醒指定成员，slash 命令与按钮使用同一权限和持久回执。",
+        title: "发送消息与定向成员",
+        body: "消息直接进入成员队列，无需选择类型或创建任务卡；`@` 定向成员，slash 命令与按钮使用同一权限和持久回执。",
         details: [
           "没有显式 @ 时，新消息交给接收时冻结的主 Agent。",
           "切换主 Agent 只改变后续默认接收者，不打断已接收任务，也不改变旧工作负责人。",
@@ -135,14 +135,15 @@ export const MANUAL_SECTIONS: ManualSection[] = [
         details: [
           "不存在全局 Team 或 TeamTemplate；单人是 1 人会话，团队是同一引擎下的多人会话。",
           "同一工具或模型可在不同成员或会话中复用，但 provider native session 不共享。",
-          "主 Agent 与具体 WorkItem 的协调者是两个不同概念。",
+          "各成员独立排队、逐条回复，不合并消息；不同成员可同时处理各自请求。",
         ],
       },
       {
-        title: "WorkItem、Task、Run、Call",
-        body: "WorkItem 表示用户交办的工作，Task 是其步骤；Run 和 Call 是可关联或独立的执行记录。",
+        title: "消息执行、Run 与 Call",
+        body: "执行回执关联原消息，记录工具、成员协作和预算。普通消息不建立WorkItem/Task，Run和Call仍可独立运行。",
         details: [
           "持久队列在同一事务内保存接收和回执；接受消息不等于成员已经执行。",
+          "默认每条请求最多8次调用、累计5分钟；原消息旁可暂停、继续、取消，额度用尽后需明确增加额度。",
           "服务重启后已有队列冻结，必须用当前 revision 显式 resume；新 CLI 启动或新发送不会顺带解冻。",
           "已知未启动失败可显式重试；退出或副作用未知时保留 owner 和证据，不能自动重放。",
         ],

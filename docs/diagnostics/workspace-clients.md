@@ -15,7 +15,7 @@ agentmesh conversations events <conversation-id> --workspace-id <workspace-uuid>
 
 创建 JSON 包含 workspaceId、title、mode（single/team）、primaryParticipantIndex，
 以及 participants（profileId/name/responsibility）；团队初始至少两人，单人恰好一人。
-发送回执表示已持久接收，不保证成员已完成执行。主 Agent 切换、工作协调权、成员授权和文件权限分别校验。
+发送回执表示已持久接收，不保证成员已完成执行。主 Agent 切换、成员授权和文件权限分别校验。
 控制命令 pause/resume/delete 必须带 --expected-revision，先 show/status 获取当前值。
 重启会冻结已有队列，单纯 CLI 启动和新发送不解冻；已删除会话永久移除，已取消消息不重跑。
 
@@ -24,7 +24,23 @@ agentmesh conversations events <conversation-id> --workspace-id <workspace-uuid>
 `conversations command --file <command.json> --expected-revision <revision>`，SDK 使用
 `client.command(workspaceId, conversationId, command, requestId, revision)`。
 修改保留原消息身份、队列位置、接收成员和附件；取消保留记录并不再阻挡后续消息。
-已派发或结果未知时拒绝修改/取消；分类失败可重试、修改或取消，只有确有歧义时要求选择处理方式。
+已派发或结果未知时拒绝修改/取消。旧版尚未投递的消息可用`message.deliver`明确投递给原成员；旧分类进程运行中或unknown时拒绝，不自动重试。新消息不再做独立模型分类。
+
+## 消息执行与成员协作
+
+`send`与兼容别名`intent.submit`都直接进入接收成员队列。同成员逐条FIFO，工具续跑仍属于原消息；不同成员可并发至启用成员数，跨会话无固定双执行槽。runtime仍执行同根文件写许可、provider session串行和unknown冻结。
+
+`show`的`executions`是消息执行回执，关联`rootMessageId`与接收成员。它保存累计预算（默认8次调用/300000ms）、工具证据和有界委派关系；不自动创建Goal、Task或Deliverable。成员在本轮授权上下文内请求受控工具/委派/复核，子成员必须有自己的文件和历史权限。`state`为active/waiting/paused/completed/failed/cancelled，等待原因是user或budget。
+
+单条请求的控制走`execution.control`，包含executionId、action（pause/resume/cancel）、expectedExecutionRevision，并携带会话expectedRevision及稳定requestId。resume不自动增加预算；额度用尽后必须显式传`allowance:{calls:8,durationMs:300000}`，调用和耗时累计值不重置。取消会停止关联子调用并保留已发生的文件变更和证据；unknown必须先核对。CLI示例：
+
+```sh
+agentmesh conversations execution <conversation-id> --workspace-id <id> --execution-id <execution-id> --action pause --execution-revision 0 --expected-revision 4 --request-id pause-message-1 --json
+# 读取最新修订后，明确增加额度并继续：
+agentmesh conversations execution <conversation-id> --workspace-id <id> --execution-id <execution-id> --action resume --execution-revision 1 --expected-revision 5 --add-calls 8 --add-duration-ms 300000 --request-id resume-message-1 --json
+```
+
+SDK提供`controlExecution`与`deliverMessage`，或使用相同的`client.command`合同。旧WorkItem仅由已有结构化接口维护，作为历史兼容保留，不为新消息建立第二份状态。
 
 GUI、CLI、SDK 的同 requestId/同内容返回原回执，改变内容复用 ID 返回冲突。
 SSE 与分页共享 sequence 游标；断线后从最后处理的 sequence 补读，连接恢复不重放写请求。
@@ -46,7 +62,7 @@ Desktop 和 `agentmesh studio` 均为认证代理。关闭窗口或退出界面�
 
 可在 call/run/flow 命令传 --request-id，重试先返回原结果；结果丢失保留 unknown，禁止重复执行。
 --conversation-id 必须显式传入并与当前工作空间匹配；未传保持独立，不猜最近会话。
-WorkItem 由自然语言或受控命令创建；不存在的 --work-item-id 会拒绝，不猜最近工作项。
+WorkItem只在历史兼容结构化接口中创建；新消息不会创建它。不存在的 --work-item-id 会拒绝，不猜最近工作项。
 
 ```sh
 agentmesh flow prompt <run-id> --stage plan

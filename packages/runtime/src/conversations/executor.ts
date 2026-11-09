@@ -112,7 +112,7 @@ export class ConversationExecutor {
           return { conversation: structuredClone(value), turn: structuredClone(value.turns!.find(current => current.id === turn.id)!), context, blocked };
         }, "turn.prepared", { messageId, participantId });
       } catch (error) {
-        if (error instanceof Error && error.message === "MEMBER_QUEUE_WAITING") continue;
+        if (error instanceof Error && ["MEMBER_QUEUE_WAITING", "EXECUTION_NOT_READY"].includes(error.message)) continue;
         await this.api.update(conversation.workspaceId, conversation.id, value => {
           const source = value.transport?.messages.find(message => message.id === messageId);
           if (!source || source.senderParticipantId || ["succeeded", "cancelled"].includes(source.status) || (source.intentStatus && source.intentStatus !== "classified")) return;
@@ -124,6 +124,7 @@ export class ConversationExecutor {
           if (!source.deliveries?.some(delivery => delivery.participantId === participantId)) (source.deliveries ??= []).push({ participantId, turnId: attemptId, state: "failed", outputMessageId: null });
           const pending = (source.effectiveParticipantIds ?? source.addressedParticipantIds).some(id => !source.deliveries!.some(delivery => delivery.participantId === id));
           source.status = source.deliveries!.some(delivery => ["starting", "running"].includes(delivery.state)) ? "running" : pending ? "queued" : "failed";
+          if (source.executionId) { const execution = messageExecution(value, source); if (execution && !execution.pendingControl) execution.state = "failed"; }
         }, "turn.preflight_failed", { messageId, participantId });
         continue;
       }

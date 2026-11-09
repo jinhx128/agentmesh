@@ -33,12 +33,22 @@ test("queued user messages expose edit and cancel, while started or cancelled me
   }
 });
 
-test("classification failures explain the queue timeout in Chinese without forcing an intent choice", () => {
+test("legacy undelivered messages offer direct delivery without classification or a type choice", () => {
   const c: any = { id: "c", workspaceId: "w", title: "queue", state: "active", revision: 1, primaryParticipantId: "a", participants: [{ id: "a", name: "A" }], work: [] };
   const m: any = { id: "m", text: "1", sequence: 1, primaryRevision: 0, addressedParticipantIds: ["a"], status: "failed", intentStatus: "failed", classificationAttempts: [{ id: "a", state: "failed", code: "INTENT_CLASSIFIER_QUEUE_TIMEOUT", startedAt: new Date().toISOString(), endedAt: new Date().toISOString() }] };
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: c, messages: [m], onEarlier() {}, onCommand: async () => {}, onChoice() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
-  assert.match(html, /分类等待超时/);
+  assert.match(html, /发送给原成员/);
+  assert.match(html, /无需选择消息类型/);
   assert.doesNotMatch(html, /INTENT_CLASSIFIER_QUEUE_TIMEOUT|作为普通讨论|明确新建工作|请查看该消息的实际调用证据/);
+});
+
+test("message execution status exposes bounded controls and hides internal continuation prompts", () => {
+  const execution: any = { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 2, state: "waiting", waitingReason: "budget", budget: { calls: 8, maxCalls: 8, elapsedMs: 1000, maxDurationMs: 300000 }, delegations: [] };
+  const c: any = { id: "c", workspaceId: "w", state: "active", revision: 2, participants: [{ id: "a", name: "A" }], executions: [execution] };
+  const messages: any[] = [{ id: "m", text: "ordinary request", sequence: 1, addressedParticipantIds: ["a"], status: "succeeded" }, { id: "internal", text: "PRIVATE_RUNTIME_CONTINUATION", internal: true, executionId: "x", addressedParticipantIds: ["a"], status: "queued" }];
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: c, messages, onEarlier() {}, onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
+  assert.match(html, /本次执行额度已用尽/); assert.match(html, /增加8次调用\/5分钟额度并继续/); assert.match(html, /取消/);
+  assert.doesNotMatch(html, /PRIVATE_RUNTIME_CONTINUATION|选择工作|等待分类/);
 });
 
 test("new navigation is workspace first and explains missing provider without the old Room entry", () => {
@@ -233,7 +243,7 @@ test("new conversation is an inline page and composer suggestions render as an o
  assert.match(page,/你想让成员做什么/);assert.match(page,/添加成员/);assert.match(page,/新会话输入/);assert.doesNotMatch(page,/mantine-Modal-root|aria-label="返回"/);
  const c:any={id:'c',workspaceId:'w',title:'Conversation',state:'active',revision:0,primaryParticipantId:'a',participants:[{id:'a',name:'A',enabled:true}],work:[]};
  const composer=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ConversationComposer,{client:{upload:async()=>{}} as any,conversation:c,text:'/',onText:()=>{},options:{participantIds:[],attachmentIds:[]},onOptions:()=>{},busy:false,onSubmit:async()=>{}})));
- assert.match(composer,/composer-suggestion-popover/);assert.match(composer,/会话命令/);assert.match(composer,/创建并分派一项明确工作/);assert.doesNotMatch(composer,/>命令 \//);
+ assert.match(composer,/composer-suggestion-popover/);assert.match(composer,/会话命令/);assert.match(composer,/查看消息执行与队列状态/);assert.doesNotMatch(composer,/>命令 \/|创建并分派一项明确工作|命令作用对象|确认采纳/);
 });
 
 test("team timeline interleaves all senders and member controls never become private chat tabs",async()=>{

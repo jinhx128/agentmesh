@@ -216,8 +216,8 @@ export function WorkspaceClient() {
             return;
         }
         if (result.type === "progress") {
-            const work = current.work?.find(work => work.goal.id === result.workItemId);
-            setLocalProgress(work ? `${work.goal.title} · ${work.goal.state} · ${work.tasks.filter(task => task.state === "done").length}/${work.tasks.length}步骤已完成（会话修订${current.revision}）` : `会话${current.state}，${current.transport?.queue.frozen ? "队列冻结" : "队列可派发"}（修订${current.revision}）`);
+            const active = current.executions?.filter(e => e.state === "active").length ?? 0, waiting = current.executions?.filter(e => ["paused", "waiting"].includes(e.state)).length ?? 0;
+            setLocalProgress(`${active} 条请求执行中，${waiting} 条等待继续；${current.transport?.queue.frozen ? "会话队列冻结" : "按成员独立派发"}。`);
             setDrafts(value => ({ ...value, [key]: "" }));
             return;
         }
@@ -226,7 +226,7 @@ export function WorkspaceClient() {
         setBusy(true);
         setError(undefined);
         try {
-            await client.postJson<Receipt>(route(workspaceId, selected, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId, workspaceId, conversationId: selected, ...(result.command.kind === "intent.submit" ? {} : { expectedRevision: current.revision }), command: result.command });
+            await client.postJson<Receipt>(route(workspaceId, selected, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId, workspaceId, conversationId: selected, ...(["intent.submit", "send"].includes(result.command.kind) ? {} : { expectedRevision: current.revision }), command: result.command });
             requestIds.current.delete(key);
             setDrafts(value => value[key]?.trim() === text ? { ...value, [key]: "" } : value);
             const attachmentIds = "attachmentIds" in result.command ? result.command.attachmentIds ?? [] : [];

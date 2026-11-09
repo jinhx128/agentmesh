@@ -10,6 +10,7 @@ export async function conversationsCommand(args: string[]): Promise<number> {
   const flags: Record<string, string[]> = { upload: ["--file", "--workspace-id", "--permissions-file", "--request-id", "--mime-type"], probe: ["--file"], capability: ["--file"], create: ["--file", "--request-id"], list: ["--workspace-id"], show: ["--workspace-id"], status: ["--workspace-id"], command: ["--file", "--workspace-id", "--request-id", "--expected-revision"], invite: ["--file", "--workspace-id", "--request-id", "--expected-revision"],
     send: ["--workspace-id", "--text", "--request-id", "--participant-id", "--intent"], events: ["--workspace-id", "--after", "--limit", "--follow"],
     pause: ["--workspace-id", "--request-id", "--expected-revision"], resume: ["--workspace-id", "--request-id", "--expected-revision"],
+    execution: ["--workspace-id", "--request-id", "--expected-revision", "--execution-id", "--execution-revision", "--action", "--add-calls", "--add-duration-ms"],
     delete: ["--workspace-id", "--request-id", "--expected-revision"] };
   let invalid = !Object.hasOwn(flags, operation);
   if (invalid) { console.error("usage: agentmesh conversations create|list|show|send|events|pause|resume|delete"); return 2; }
@@ -33,8 +34,14 @@ export async function conversationsCommand(args: string[]): Promise<number> {
     console.error("create requires --file <input.json>; other operations require <conversation-id> --workspace-id <id>; send requires --text <text>"); return 2;
   }
   const revisionText = optionValue(rest, "--expected-revision"), revision = revisionText === undefined ? undefined : Number(revisionText);
-  if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 0) || ["pause", "resume", "delete", "invite", "command"].includes(operation) && revision === undefined) {
+  if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 0) || ["pause", "resume", "delete", "invite", "command", "execution"].includes(operation) && revision === undefined) {
     console.error("controls require --expected-revision <nonnegative integer>"); return 2;
+  }
+  const executionId = optionValue(rest, "--execution-id"), action = optionValue(rest, "--action"), executionRevision = Number(optionValue(rest, "--execution-revision"));
+  const addCalls = optionValue(rest, "--add-calls"), addDuration = optionValue(rest, "--add-duration-ms");
+  if (operation === "execution" && (!executionId || !["pause", "resume", "cancel"].includes(action ?? "") || !Number.isSafeInteger(executionRevision) || executionRevision < 0
+    || (addCalls !== undefined || addDuration !== undefined) && (action !== "resume" || !Number.isSafeInteger(Number(addCalls)) || Number(addCalls) < 1 || Number(addCalls) > 32 || !Number.isSafeInteger(Number(addDuration)) || Number(addDuration) < 1000 || Number(addDuration) > 1800000))) {
+    console.error("execution requires --execution-id, --execution-revision and --action pause|resume|cancel; a resume allowance requires --add-calls 1..32 and --add-duration-ms 1000..1800000"); return 2;
   }
   const client = new ConversationClient(await ensureAppRuntime({ directory: process.env.AGENTMESH_RUNTIME_DIRECTORY }));
   let result: unknown;
@@ -49,6 +56,8 @@ export async function conversationsCommand(args: string[]): Promise<number> {
   else if (operation === "invite") result = await client.command(workspaceId!, conversationId, { kind: "invite", ...(JSON.parse(readFileSync(optionValue(rest, "--file")!, "utf8"))) }, requestId, revision);
   else if (operation === "list") result = await client.list(workspaceId);
   else if (operation === "show" || operation === "status") result = await client.show(workspaceId!, conversationId);
+  else if (operation === "execution") result = await client.controlExecution(workspaceId!, conversationId, { executionId: executionId!, action: action as "pause" | "resume" | "cancel", expectedExecutionRevision: executionRevision,
+    ...(addCalls !== undefined ? { allowance: { calls: Number(addCalls), durationMs: Number(addDuration) } } : {}) }, requestId, revision!);
   else if (operation === "send") result = rest.includes("--intent")
     ? await client.submitIntent(workspaceId!, conversationId, optionValue(rest, "--text")!, requestId, optionValue(rest, "--participant-id") ? [optionValue(rest, "--participant-id")!] : undefined, (await client.show(workspaceId!, conversationId)).revision)
     : await client.send(workspaceId!, conversationId, optionValue(rest, "--text")!, requestId, optionValue(rest, "--participant-id") ? [optionValue(rest, "--participant-id")!] : undefined);

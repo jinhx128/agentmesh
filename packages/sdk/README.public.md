@@ -42,6 +42,28 @@ sequence. Service restart freezes existing queues; explicit revision checked
 `resume` is required. Deleted conversations are permanently removed. Accepting a
 message is not evidence of model execution.
 
+Messages go directly to their recipients without a separate classification model.
+Each member has a FIFO queue; tool continuations finish before its next request.
+Different members run concurrently without a fixed global pair of slots.
+`ConversationView.executions` contains bounded message receipts, not user-managed
+tasks. Delegations and reviews share the original request's budget (8 calls and
+300000 ms by default); ordinary messages never create WorkItems or Tasks.
+
+```js
+const current = await client.show(workspace.id, created.conversationId);
+const execution = current.executions.find(e => e.state === "active");
+await client.controlExecution(workspace.id, created.conversationId,
+  { executionId: execution.id, action: "pause", expectedExecutionRevision: execution.revision },
+  "pause-message-1", current.revision);
+// Resume with fresh conversation/execution revisions. Budget is never reset.
+// An exhausted request needs an explicit allowance: { calls: 8, durationMs: 300000 }.
+```
+
+An unresolved legacy classification can be explicitly delivered to its original
+recipients with `deliverMessage(workspaceId, conversationId, messageId, requestId,
+expectedRevision)`. Running or unknown attempts still block this operation.
+Independent Call/Run execution remains unchanged.
+
 Queued user messages can be changed before any member turn consumes them. Keep
 the original message ID and use the conversation revision for conflict checking:
 

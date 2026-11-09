@@ -27,9 +27,15 @@ or confirmed stop. Unknown owners or outcomes retain evidence and must never be 
 - Use `agentmesh workspaces open` to obtain an explicit workspace UUID. Use `agentmesh conversations`
   for create/list/show/status/send/events and revision-checked lifecycle commands. Create single or team
   conversations with stable request IDs, send messages, read paginated/SSE events, and use
-  revision-checked pause/resume/delete/restore commands.
+  revision-checked pause/resume/delete commands. Deleted conversations are permanently removed.
 - A receipt means durable acceptance, not model completion. Restart freezes existing queues; a new
-  CLI launch or new send never resumes them implicitly. Restoring a deleted conversation leaves it paused.
+  CLI launch or new send never resumes them implicitly.
+- Ordinary messages go directly to recipient queues without a separate classification model.
+  Each member consumes FIFO messages one at a time, without merging. Different members run concurrently
+  without a fixed global pair of slots. Tool continuations remain with the originating message.
+- New messages use bounded execution receipts, not WorkItem/Goal/Task/Deliverable objects. To control one,
+  use `conversations execution` with explicit execution ID and both revisions; extra budget requires
+  explicit `--add-calls` and `--add-duration-ms`. Unknown outcomes still block resume/replay.
 - Members, primary-Agent changes, work authority, file/attachment permissions, and file execution
   roots are separate authorization boundaries. Never infer a workspace, conversation, participant,
   WorkItem, native session, or permission grant from recent state.
