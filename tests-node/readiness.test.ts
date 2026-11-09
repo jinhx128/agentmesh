@@ -106,7 +106,12 @@ test("provider CLI detection projects only matrix-verified session capabilities"
       supportsStructuredSessionId: true,
       version: "missing",
     });
-    for (const adapter of ["codex-cli", "cursor-agent", "antigravity-cli"]) {
+    assert.deepEqual(capabilityByAdapter["codex-cli"], {
+      supportsResume: true,
+      supportsStructuredSessionId: true,
+      version: "missing",
+    });
+    for (const adapter of ["cursor-agent", "antigravity-cli"]) {
       assert.deepEqual(capabilityByAdapter[adapter], {
         supportsResume: false,
         supportsStructuredSessionId: false,

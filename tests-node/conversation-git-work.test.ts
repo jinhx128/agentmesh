@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, readFileSync, rmSync, statSync, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -38,7 +38,7 @@ test('conversation selects an isolated fixed root, clears old scopes and applies
     await assert.rejects(client.execution(ws.id, c, { operation: 'configure', requestId: 'root', mode: 'source', expectedRevision: 0, repositoryId: repo.id, expectedBase: repo.head, includeDirtyPaths: [] }), /REQUEST_ID_CONFLICT/);
     assert.equal(readFileSync(path.join(source, 'a.txt'), 'utf8'), 'after');
     assert.equal(api.store.read(ws.id, c).executionRootId, configured.root.id);
-    v=api.store.read(ws.id,c);await client.command(ws.id,c,{kind:'delete'},'delete-keeping-files',v.revision);assert.equal(api.store.read(ws.id,c).state,'deleted');assert.equal(readFileSync(path.join(configured.root.path,'a.txt'),'utf8'),'after');assert.equal(readFileSync(path.join(source,'a.txt'),'utf8'),'after');
+    v=api.store.read(ws.id,c);await client.command(ws.id,c,{kind:'delete'},'delete-keeping-source',v.revision);assert.throws(()=>api.store.read(ws.id,c),/conversation not found/);await assert.rejects(client.show(ws.id,c),/NOT_FOUND/);assert.equal(existsSync(configured.root.path),false);assert.equal(readFileSync(path.join(source,'a.txt'),'utf8'),'after');
 }
 finally {
     await service.close();

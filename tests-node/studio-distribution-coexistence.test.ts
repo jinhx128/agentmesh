@@ -147,7 +147,10 @@ test("CLI proxy and standalone legacy fixture keep separate authenticated sessio
     const headers = { authorization: "Bearer " + launch.searchParams.get("token") };
     const conversations = await fetch(origin + "/api/v1/conversations", { headers });
     assert.equal(conversations.status, 200); assert.deepEqual(await conversations.json(), { conversations: [] });
-    assert.equal((await fetch(origin + "/api/runs", { headers })).status, 404);
+    assert.equal((await fetch(origin + "/api/runs")).status, 401);
+    const observedRuns = await fetch(origin + "/api/runs", { headers });
+    assert.equal(observedRuns.status, 200);
+    assert.equal((await observedRuns.json()).runs[0].run_id, "legacy-fixture-run");
     assert.equal((await fetch(standalone.serverUrl + "/api/runs", { headers })).status, 401);
     assert.equal((await fetch(origin + "/api/v1/conversations", { headers: { cookie: "agentmesh_studio_token=legacy-fixture-token" } })).status, 401);
     const legacyRuns = await fetch(standalone.serverUrl + "/api/runs", { headers: { cookie: "agentmesh_studio_token=legacy-fixture-token" } });

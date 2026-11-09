@@ -2670,14 +2670,14 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
   assert.match(setupCopy, /client-v1/);
   const quickstart = MANUAL_SECTIONS.find(section => section.id === "quickstart");
   assert.ok(quickstart);
-  assert.deepEqual(quickstart.items.map(item => item.title), ["创建会话", "发送任务与定向成员", "发送文件"]);
+  assert.deepEqual(quickstart.items.map(item => item.title), ["创建会话", "发送消息与定向成员", "发送文件"]);
   const rooms = MANUAL_SECTIONS.find(section => section.id === "rooms");
   assert.ok(rooms);
-  assert.deepEqual(rooms.items.map(item => item.title), ["工作负责人", "文件与 Git"]);
+  assert.deepEqual(rooms.items.map(item => item.title), ["成员协作", "文件与 Git"]);
   assert.match(rooms.items.flatMap(item => [item.body, ...item.details]).join("\n"), /A→B→C→A[\s\S]*worktree[\s\S]*显式确认/);
   const concepts = MANUAL_SECTIONS.find(section => section.id === "concepts");
   assert.ok(concepts);
-  assert.deepEqual(concepts.items.map(item => item.title), ["Workspace、Conversation、Participant", "WorkItem、Task、Run、Call"]);
+  assert.deepEqual(concepts.items.map(item => item.title), ["Workspace、Conversation、Participant", "消息执行、Run 与 Call"]);
   const operations = MANUAL_SECTIONS.find(section => section.id === "operations");
   assert.ok(operations);
   assert.deepEqual(operations.items.map(item => item.title), ["关闭、退出与停止", "旧数据与发布边界"]);

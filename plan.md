@@ -548,7 +548,7 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
 - 单主控顺序推进；每点先定向红绿验证、自审、日志及handoff同步、中文提交再进入下一点。Node构建串行，开发不跑全量；全部功能结束统一一次最终全量及集中Opus5.5审查，失败只补定向。此次Opus5.5不抵销旧Opus5身份门禁。
 - 架构讨论证据：AgentMesh调用call-20261109171927、call-20261109172250；原文临时记录/tmp/am-work-concept-opus55-20261109-discussion.md。已排除自动合并消息、删除协作约束和关键词控制建议。用户已授权实施，不再重复讨论方案。
 
-- [ ] P7 阶段完成门禁（P7.Z完成后勾选）
+- [ ] P7 阶段完成门禁（外审与原生权限复验仍未关闭）
 - [x] ~~P7.1 按成员放行并发，去掉固定双执行槽。~~
   - 进度记录（2026-11-09）：完成；移除executor固定active.size>=2，保留按成员session互斥、FIFO及跨会话轮询。新增五成员并发/同成员后续等待和三个会话并发两项测试，旧实现均按预期失败（仅2成员/2会话启动）；最终3文件24/24、Node构建及包边界退出0。日志/tmp/am-p71-*，主控自审无剩余问题，集中外审留P7.Z；未全量、未安装。随中文提交保存，下一步P7.2。
   - 文件：runtime conversations/executor、成员队列测试；验证五成员并行、同成员串行、跨会话互不占用固定槽、暂停/unknown边界。自审足够作为局部切片，阶段集中外审。日志P7.md；中文提交后下一步P7.2。
@@ -562,7 +562,9 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
   - 进度记录（2026-11-09）：完成。GUI默认send，移除分类选择、工作对象和成果采纳配置；原消息显示执行/协作状态及明确暂停/继续/取消，预算扩充标明8次/5分钟，内部续跑提示不冒充用户消息，历史工作折叠保留。旧未投递消息可显式message.deliver至原成员，运行/unknown拒绝。SDK公开执行类型、controlExecution/deliverMessage及CLI execution入口已接通；README/协议/手册/canonical skill同步。5文件27/27（包含CLI实调、SDK干净tarball安装/JS类型/HTTP/SSE）通过，原UI失败是过时的交办文案断言，更新后通过；自审派发中途暂停竞态和执行根预检失败补1项回归通过。Node/前端/边界/diff退出0，有效证据复用，未全量/安装。日志P7.md、/tmp/am-p74-*；中文提交后下一步P7.Z。
   - 文件：Studio会话/命令、SDK/CLI入口、README/手册；去掉任务分类选择和强制工作卡片，显示消息/执行状态，结构化立即控制保留；现有独立Run不受影响。验证UI/HTTP/SDK独立构建安装及必要关联回归，不发布。自审/日志/提交后下一步P7.Z。
 - [ ] P7.Z 最终验收、集中外审与隔离安装。
-  - 功能全部完成后统一运行一次项目全量（npm test）、包边界、必要SDK独立安装和构建；此前有效证据复用。AgentMesh调用Opus5.5集中只读审查本阶段，核对发现并定向修复；外审失败如实保留门禁、不伪报通过。仅隔离Verified.app备份安装/签名/安全重启/真实回合与并发演练，不覆盖正式App或全局CLI、不推送发布、不删除用户会话。同步计划、README、P7日志、HANDOFF并中文提交，报告未完成项与残余风险。
+  - 进度记录（2026-11-09）：功能、定向修正和隔离安装已完成；`npm test`仅运行本次唯一全量，1703项中1698通过、4项失败、1项平台跳过，退出1。4项失败均核对为P7合同已更新后的旧断言（永久删除、Codex能力、共享runtime历史只读路由、手册对象/消息文案）；修正后受影响4文件定向87/87通过，未重新机械全量；TypeScript、前端构建、包边界和diff检查通过。真实隔离演练13次成员调用：三成员实际重叠2255ms，同成员FIFO/原生resume、受控read/write/check、私有文件上下文不得委派、文本会话B/C并行委派及A汇总通过；分类调用0，WorkItem 0，所有进程组退出，证据`/tmp/am-p7z-native-final.log`、`/tmp/am-p7z-native-observations.json`。Verified.app已备份并更新core/runtime/sdk/app-server/cli/frontend/canonical skill，源/安装摘要一致，原生桌面代码和dist-node/packages/skills保持不变，ad-hoc签名与严格校验退出0；安装证据`/tmp/am-p7z-install.json`、停止核对`/tmp/am-p7z-stop.json`。未覆盖正式App/全局CLI、未发布推送、未删除用户数据。
+  - 外审门禁未通过：workflow-20261109183548指定Opus5.5 High独立审查600秒超时；缩小源码输入的`call-20261109184842`继续300秒超时且无review输出，不能把超时算LGTM。旧Opus5身份门禁仍单独保留。重签名后macOS重新要求Verified.app访问Documents，TCC日志出现`AUTHREQ_PROMPTING`/code requirement mismatch；当前窗口可启动但runtime连接在权限复验前不可用，需用户完成一次系统“文稿”授权后再核对原生连接/文件树，未绕过权限。
+  - 当前唯一下一步：用户完成Verified.app的Documents权限后，重开隔离App复验status/impact/files并更新本条；随后再决定是否保留P7为未验收（外审超时）或由用户另行授权替代审查。阶段门禁不勾选，产品不声称发布就绪。
 
 
 
