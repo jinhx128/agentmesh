@@ -15,10 +15,31 @@ import { WorkspaceFilePreview } from "../apps/studio-web/src/features/workspaces
 import { WorkspaceSettingsView } from "../apps/studio-web/src/features/workspaces/WorkspaceSettingsView.js";
 import { MemberTabs, NewConversation } from "../apps/studio-web/src/features/workspaces/NewConversation.js";
 import { ConversationComposer } from "../apps/studio-web/src/features/workspaces/ConversationComposer.js";
+import { ConversationTimeline } from "../apps/studio-web/src/features/workspaces/ConversationTimeline.js";
 import { inviteCanSubmit } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
 import { conversationDraftKey, defaultConversationToolId, defaultMemberName, deliveryExplanation, draftMemberIssue, removeDraftMember, shouldAutoResumeOnOpen } from "../apps/studio-web/src/features/workspaces/model.js";
 import { spawn } from "node:child_process";
 import { discoverService } from "../packages/sdk/src/discovery.js";
+
+test("queued user messages expose edit and cancel, while started or cancelled messages do not", () => {
+  const c: any = { id: "c", workspaceId: "w", title: "queue", state: "active", revision: 1, primaryParticipantId: "a", participants: [{ id: "a", name: "A" }], work: [] };
+  const message: any = { id: "m", text: "queued text", sequence: 1, primaryRevision: 0, addressedParticipantIds: ["a"], status: "queued", intentStatus: "pending" };
+  const render = (m: any) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: c, messages: [m], onEarlier() {}, onCommand: async () => {}, onChoice() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
+  for (const m of [message, { ...message, intentStatus: "classifying" }, { ...message, status: "needs_user_choice", intentStatus: "needs_user_choice" }, { ...message, status: "failed", intentStatus: "failed" }]) {
+    assert.match(render(m), /修改消息/); assert.match(render(m), /取消排队/);
+  }
+  for (const m of [{ ...message, status: "running" }, { ...message, status: "cancelled", intentStatus: "failed" }, { ...message, senderParticipantId: "a" }, { ...message, internal: true }, { ...message, deliveries: [{ state: "starting" }] }, { ...message, attempts: [{ state: "running" }] }, { ...message, classificationAttempts: [{ state: "unknown" }] }]) {
+    assert.doesNotMatch(render(m), /修改消息|取消排队/);
+  }
+});
+
+test("classification failures explain the queue timeout in Chinese without forcing an intent choice", () => {
+  const c: any = { id: "c", workspaceId: "w", title: "queue", state: "active", revision: 1, primaryParticipantId: "a", participants: [{ id: "a", name: "A" }], work: [] };
+  const m: any = { id: "m", text: "1", sequence: 1, primaryRevision: 0, addressedParticipantIds: ["a"], status: "failed", intentStatus: "failed", classificationAttempts: [{ id: "a", state: "failed", code: "INTENT_CLASSIFIER_QUEUE_TIMEOUT", startedAt: new Date().toISOString(), endedAt: new Date().toISOString() }] };
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: c, messages: [m], onEarlier() {}, onCommand: async () => {}, onChoice() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
+  assert.match(html, /分类等待超时/);
+  assert.doesNotMatch(html, /INTENT_CLASSIFIER_QUEUE_TIMEOUT|作为普通讨论|明确新建工作|请查看该消息的实际调用证据/);
+});
 
 test("new navigation is workspace first and explains missing provider without the old Room entry", () => {
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(WorkspaceView, { workspaces: [], conversations: [], tools: [], onOpen: () => {}, onSelect: () => {}, onCreate: () => {} })));

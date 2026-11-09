@@ -19,6 +19,7 @@ export type ExecutionCommand = "call" | "run" | "flow.run" | "flow.dispatch" | "
 export interface FileGrant {participantId:string;path:string;kind:"file"|"directory";access:"read"|"edit";epoch?:number}
 export type ConversationCommand = {kind:"files.configure";expectedScopeRevision:number;grants:FileGrant[];replaceSessions?:Array<{participantId:string;expectedEpoch:number}>} | { kind: "send"; text: string; participantIds?: string[]; attachmentIds?: string[] } | { kind: "intent.submit"; text: string; participantIds?: string[]; attachmentIds?: string[] } | { kind: "intent.resolve"; messageId: string; decision: "chat" | "work.create" | "retry_classification" | "confirm_control"; participantIds?: string[]; expectedWorkRevision?: number; expectedAuthorityRevision?: number; expectedResultRevision?: number }
   | { kind: "pause" | "resume" | "delete" } | { kind: "retry"; messageId: string }
+  | { kind: "message.edit"; messageId: string; text: string } | { kind: "message.cancel"; messageId: string }
   | { kind: "invite"; participant: { profileId: string; name: string; responsibility: string; profile?: { toolId: string; model: string; reasoningEffort: string } }; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }
   | { kind: "history.grant"; participantId: string; expectedEpoch: number; expectedScopeRevision: number; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }
   | { kind: "attachment.add"; attachment: { id: string; name: string; mimeType: string; size: number; contentHash: string; source: unknown; permissions: Array<{ participantId: string; access: "read" | "edit" }> } }
@@ -49,8 +50,11 @@ export interface ConversationView {
     queue: { frozen: boolean; reason: "none" | "service_restart" | "user" | "deleted"; ownerInstanceId: string };
     messages: Array<{ id: string; sequence: number; text: string; addressedParticipantIds: string[]; effectiveParticipantIds?: string[]; disposition?: "redirected" | "cancelled"; primaryRevision: number;
       senderParticipantId?: string; inputMessageIds?: string[]; createdAt?: string; workItemId?: string | null; attachmentIds?: string[]; internal?: boolean;
+      intentSource?: "natural" | "structured"; intentFailureCode?: string;
+      deliveries?: Array<{ participantId: string; turnId: string; state: "starting" | "running" | "succeeded" | "failed" | "cancelled" | "unknown"; outputMessageId: string | null }>;
+      attempts?: Array<{ id: string; epoch: number; state: "queued" | "starting" | "running" | "succeeded" | "failed" | "cancelled" | "unknown"; code: string | null; unspawned: boolean; startedAt: string | null; endedAt: string | null }>;
       status: "queued" | "running" | "needs_user_choice" | "succeeded" | "failed" | "cancelled" | "unknown"; intentStatus?: "pending" | "classifying" | "classified" | "needs_user_choice" | "failed"; intentKind?: "chat" | "work.create" | "work.update" | "control" | "clarify"; intentProposal?: { kind?: "chat" | "work.create" | "work.update" | "control" | "clarify"; action?: string; targetWorkItemId?: string | null; explanation: string; ambiguity: "none" | "needs_user_choice"; proposedSteps: string[] };
-      classificationAttempts?: Array<{ id: string; state: "running" | "succeeded" | "failed" | "unknown"; code: string | null; startedAt: string; endedAt: string | null }> }>;
+      classificationAttempts?: Array<{ id: string; state: "running" | "succeeded" | "failed" | "unknown"; code: string | null; startedAt: string; endedAt: string | null; processGroup?: { pid: number; host: string } }> }>;
     events: ConversationEvent[];
     messageCount?: number; eventCount?: number;
   };

@@ -16,8 +16,15 @@ agentmesh conversations events <conversation-id> --workspace-id <workspace-uuid>
 创建 JSON 包含 workspaceId、title、mode（single/team）、primaryParticipantIndex，
 以及 participants（profileId/name/responsibility）；团队初始至少两人，单人恰好一人。
 发送回执表示已持久接收，不保证成员已完成执行。主 Agent 切换、工作协调权、成员授权和文件权限分别校验。
-控制命令 pause/resume/delete/restore 必须带 --expected-revision，先 show/status 获取当前值。
-重启会冻结已有队列，单纯 CLI 启动和新发送不解冻；恢复已删除会话为 paused，已取消消息不重跑。
+控制命令 pause/resume/delete 必须带 --expected-revision，先 show/status 获取当前值。
+重启会冻结已有队列，单纯 CLI 启动和新发送不解冻；已删除会话永久移除，已取消消息不重跑。
+
+尚未被任何成员回合消费的用户消息支持 `message.edit`（messageId/text）和
+`message.cancel`（messageId）。桌面消息下方提供修改和取消入口；CLI 使用
+`conversations command --file <command.json> --expected-revision <revision>`，SDK 使用
+`client.command(workspaceId, conversationId, command, requestId, revision)`。
+修改保留原消息身份、队列位置、接收成员和附件；取消保留记录并不再阻挡后续消息。
+已派发或结果未知时拒绝修改/取消；分类失败可重试、修改或取消，只有确有歧义时要求选择处理方式。
 
 GUI、CLI、SDK 的同 requestId/同内容返回原回执，改变内容复用 ID 返回冲突。
 SSE 与分页共享 sequence 游标；断线后从最后处理的 sequence 补读，连接恢复不重放写请求。

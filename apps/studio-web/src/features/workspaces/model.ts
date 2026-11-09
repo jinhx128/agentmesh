@@ -1,7 +1,7 @@
 import type { ConversationView } from "@agentmesh/sdk";
 
 export const conversationDraftKey = (workspaceId: string, conversationId: string) => JSON.stringify([workspaceId, conversationId]);
-export function deliveryExplanation(kind: string, code?: string): string {
+export function deliveryExplanation(kind: string, code?: string | null): string {
   if (code === "CONTROL_PROVIDER_UNVERIFIED") return "该成员的工具配置未通过受控会话验证。请重新选择受支持的工具与模型并完成验证；旧尝试已保留。";
   if (code === "UNSUPPORTED_PROFILE") return "该工具或模型不能执行会话任务。请更换为受支持的工具与模型。";
   const descriptions: Record<string, string> = {
@@ -20,7 +20,7 @@ export function shouldAutoResumeOnOpen(conversation: ConversationView): boolean 
     && !conversation.pendingControl
     && conversation.transport?.queue.frozen === true
     && conversation.transport.queue.reason === "service_restart"
-    && !conversation.transport.messages.some(message => message.status === "unknown");
+    && !conversation.transport.messages.some(message => message.status === "unknown" || message.classificationAttempts?.some(attempt => attempt.state === "unknown"));
 }
 
 export interface WorkspaceMeta { id: string; path: string; label: string; dev: number; ino: number; enabled?: boolean }

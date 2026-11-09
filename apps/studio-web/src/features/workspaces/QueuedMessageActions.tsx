@@ -1,0 +1,51 @@
+import { useState } from "react";
+import { Alert, Button, Group, Stack, Text, Textarea } from "@mantine/core";
+import type { ConversationCommand, ConversationView } from "@agentmesh/sdk";
+
+type Message = NonNullable<ConversationView["transport"]>["messages"][number];
+
+export function canChangeQueuedMessage(message: Message): boolean {
+  return !message.senderParticipantId && !message.internal
+    && ["queued", "needs_user_choice", "failed"].includes(message.status)
+    && (message.status !== "failed" || message.intentStatus === "failed")
+    && !message.deliveries?.length && !message.attempts?.length
+    && !message.classificationAttempts?.some(attempt => attempt.state === "unknown");
+}
+
+function queueError(error: unknown): string {
+  const text = error instanceof Error ? error.message : "";
+  if (text.includes("REVISION_CONFLICT")) return "消息状态已更新，修改内容已保留。请核对后点击“重试保存”。";
+  if (text.includes("MESSAGE_ALREADY_STARTED")) return "这条消息已开始处理或结果待核对，无法再修改或取消。";
+  if (text.includes("CONTROL_PENDING")) return "会话正在停止，请稍后再试。";
+  if (text.includes("INTENT_ATTEMPT_LIMIT")) return "这条消息已达到分类记录上限，请取消后重新发送。";
+  return text || "操作未完成，请稍后重试。";
+}
+
+export function QueuedMessageActions({ message, revision, disabled, onCommand }: {
+  message: Message;
+  revision: number;
+  disabled?: boolean;
+  onCommand: (command: ConversationCommand, revision?: number) => Promise<void>;
+}) {
+  const [editing, setEditing] = useState(false), [text, setText] = useState(message.text);
+  const [editRevision, setEditRevision] = useState(revision), [busy, setBusy] = useState(false), [error, setError] = useState<string>();
+  const [conflicted, setConflicted] = useState(false);
+  const execute = async (command: ConversationCommand) => {
+    setBusy(true); setError(undefined);
+    try { await onCommand(command, command.kind === "message.edit" && !conflicted ? editRevision : revision); setEditing(false); setConflicted(false); }
+    catch (failure) { setError(queueError(failure)); if (failure instanceof Error && failure.message.includes("REVISION_CONFLICT")) setConflicted(true); }
+    finally { setBusy(false); }
+  };
+  const changeable = canChangeQueuedMessage(message);
+  if (!changeable && !editing) return null;
+  return <Stack gap="xs" className="queued-message-actions">
+    {editing ? <>
+      <Textarea aria-label="修改排队消息" value={text} onChange={event => setText(event.currentTarget.value)} autosize minRows={2} maxRows={8} maxLength={65536} disabled={busy || disabled} autoFocus />
+      {!changeable && <Text size="sm" c="dimmed">消息已开始处理或结果待核对，不能再保存修改。修改内容保留在此，可复制后另发。</Text>}
+      <Group gap="xs"><Button size="compact-xs" disabled={busy || disabled || !changeable || !text.trim()} loading={busy} onClick={() => void execute({ kind: "message.edit", messageId: message.id, text: text.trim() })}>{conflicted ? "重试保存" : "保存修改"}</Button>
+        <Button size="compact-xs" variant="subtle" disabled={busy} onClick={() => { setEditing(false); setError(undefined); }}>放弃修改</Button></Group>
+    </> : <Group gap="xs"><Button size="compact-xs" variant="subtle" disabled={busy || disabled} onClick={() => { setText(message.text); setEditRevision(revision); setConflicted(false); setError(undefined); setEditing(true); }}>修改消息</Button>
+      <Button size="compact-xs" variant="subtle" color="gray" disabled={busy || disabled} loading={busy} onClick={() => void execute({ kind: "message.cancel", messageId: message.id })}>取消排队</Button></Group>}
+    {error && <Alert color="orange" role="alert">{error}</Alert>}
+  </Stack>;
+}

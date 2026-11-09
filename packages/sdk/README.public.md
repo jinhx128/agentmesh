@@ -39,9 +39,24 @@ requires fresh discovery. Missing service prompts you to open Desktop or run
 Reuse a requestId only for the same command. Writes are never automatically
 replayed. Events can be read in bounded pages or streamed from the last processed
 sequence. Service restart freezes existing queues; explicit revision checked
-`resume` is required. Restoring a deleted conversation leaves it paused and does
-not replay cancelled work. Invites and provider dispatch are enabled in later
-implementation stages; accepting a message is not evidence of model execution.
+`resume` is required. Deleted conversations are permanently removed. Accepting a
+message is not evidence of model execution.
+
+Queued user messages can be changed before any member turn consumes them. Keep
+the original message ID and use the conversation revision for conflict checking:
+
+```js
+const current = await client.show(workspace.id, created.conversationId);
+await client.command(workspace.id, created.conversationId,
+  { kind: "message.edit", messageId, text: "Updated request" },
+  "stable-edit-request", current.revision);
+// For cancellation, read the latest revision and submit:
+// { kind: "message.cancel", messageId }
+```
+
+Editing retains queue position, recipients and attachments. Cancellation retains
+the record and prevents dispatch. Started or unknown execution rejects changes
+with `MESSAGE_ALREADY_STARTED`; stale revisions return `REVISION_CONFLICT`.
 
 Independent calls and workflows use `execute(command, args, cwd, { requestId,
 configPath, conversationId })`; omit conversationId to keep the record independent.

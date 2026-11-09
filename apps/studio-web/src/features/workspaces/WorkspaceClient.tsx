@@ -260,7 +260,8 @@ export function WorkspaceClient() {
         if (!current)
             return;
         const key = draftKey;
-        await client.postJson<Receipt>(route(workspaceId, selected, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId: crypto.randomUUID(), workspaceId, conversationId: selected, expectedRevision: revision, command });
+        try { await client.postJson<Receipt>(route(workspaceId, selected, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId: crypto.randomUUID(), workspaceId, conversationId: selected, expectedRevision: revision, command }); }
+        catch (failure) { if (selectedRef.current === key) setRefreshVersion(value => value + 1); throw failure; }
         if (selectedRef.current === key)
             setRefreshVersion(value => value + 1);
         const list = await client.getJson<{
@@ -296,14 +297,9 @@ export function WorkspaceClient() {
                             }
                             void perform({ kind: kind as "pause" | "resume" | "delete" }).catch(failure => setError(errorText(failure)));
                         }}>{({ pause: "暂停", resume: "明确继续", delete: "删除会话" } as Record<string, string>)[kind]}</Button>)}</Group></div></details></header><div className="conversation-members-row" aria-label="本会话成员列表">{current.state !== "deleted" && <><MemberActions conversation={current} client={client} onCommand={perform}/><Button size="compact-xs" variant="subtle" onClick={() => setInvite(true)}>＋ 添加成员</Button></>}</div>
-        {current.transport?.queue.frozen && <Alert color="yellow"><Group justify="space-between" align="center" gap="md" wrap="wrap"><Text size="sm">{current.transport.messages.some(message => message.status === "unknown") ? "存在结果未知的调用，请先从投递证据核对结果。" : current.transport.queue.reason === "service_restart" ? "服务重启后，为避免自动重放未确认的消息，队列已暂停。请确认后继续。" : "会话已暂停，新消息会先排队，不会自动恢复执行。"}</Text>{!current.pendingControl && !current.transport.messages.some(message => message.status === "unknown") && <Button size="compact-sm" variant="light" onClick={() => void perform({ kind: "resume" }).catch(failure => setError(errorText(failure)))}>继续会话</Button>}</Group></Alert>}
+        {current.transport?.queue.frozen && <Alert color="yellow"><Group justify="space-between" align="center" gap="md" wrap="wrap"><Text size="sm">{current.transport.messages.some(message => message.status === "unknown" || message.classificationAttempts?.some(attempt => attempt.state === "unknown")) ? "存在结果未知的调用，请先从投递证据核对结果。" : current.transport.queue.reason === "service_restart" ? "服务重启后，为避免自动重放未确认的消息，队列已暂停。请确认后继续。" : "会话已暂停，新消息会先排队，不会自动恢复执行。"}</Text>{!current.pendingControl && !current.transport.messages.some(message => message.status === "unknown" || message.classificationAttempts?.some(attempt => attempt.state === "unknown")) && <Button size="compact-sm" variant="light" onClick={() => void perform({ kind: "resume" }).catch(failure => setError(errorText(failure)))}>继续会话</Button>}</Group></Alert>}
         <ConversationScrollArea key={`messages:${draftKey}`} messageIds={(page?.messages ?? []).map(message => message.id)} followVersion={messageScrollVersion}><ConversationTimeline conversation={current} messages={page?.messages ?? []} hasMore={page?.hasMore} onEarlier={() => { const key = draftKey; void client.getJson<MessagePage>(route(workspaceId, selected, "/messages") + "&before=" + page?.nextBefore).then(older => { if (selectedRef.current === key)
-                    setPage(value => ({ ...older, messages: [...older.messages, ...(value?.messages ?? [])] })); }).catch(failure => setError(errorText(failure))); }} onCommand={async (command) => { try {
-                    await perform(command);
-                }
-                catch (failure) {
-                    setError(errorText(failure));
-                } }} onChoice={message => { const work = current.work?.find(w => w.goal.id === message.intentProposal?.targetWorkItemId); if (!work)
+                    setPage(value => ({ ...older, messages: [...older.messages, ...(value?.messages ?? [])] })); }).catch(failure => setError(errorText(failure))); }} onCommand={perform} onChoice={message => { const work = current.work?.find(w => w.goal.id === message.intentProposal?.targetWorkItemId); if (!work)
                     return; setControlTarget({ workspaceId, conversationId: selected, revision: current.revision, title: work.goal.title, action: message.intentProposal?.action === "work.accept" ? "accept" : "cancel", resultText: page?.messages.find(m => m.id === work.resultMessageId)?.text, command: { kind: "intent.resolve", messageId: message.id, decision: "confirm_control", expectedWorkRevision: work.goal.revision, expectedAuthorityRevision: work.authority.authorityRevision, ...(message.intentProposal?.action === "work.accept" ? { expectedResultRevision: work.resultRevision } : {}) } }); }} onEvidence={id => { const key = draftKey; void client.getJson<MessageEvidence>(route(workspaceId, selected, "/messages/" + id + "/evidence")).then(value => { if (selectedRef.current === key)
                     setEvidence(value); }).catch(failure => setError(errorText(failure))); }} evidence={evidence} onRecovery={() => setSettings(true)} onAttachment={id => setAttachmentFocus(id)}/></ConversationScrollArea>
         {localProgress && <Alert color="blue">{localProgress}</Alert>}

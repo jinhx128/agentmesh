@@ -53,6 +53,7 @@ export class ConversationExecutor {
       if (conversation.state !== "active" || !conversation.transport || conversation.transport.queue.frozen) continue;
       let candidate: { messageId: string; participantId: string } | undefined;
       for (const message of conversation.transport.messages) {
+        if (message.status === "cancelled") continue;
         if (!message.senderParticipantId && ["pending", "classifying", "needs_user_choice", "failed"].includes(message.intentStatus ?? "")) break;
         if (message.senderParticipantId || ["pending", "needs_user_choice", "failed"].includes(message.intentStatus ?? "") || !["queued", "running"].includes(message.status)) continue;
         try { if (!prepareWorkMessage(conversation, message)) continue; }
@@ -109,7 +110,7 @@ export class ConversationExecutor {
       } catch (error) {
         await this.api.update(conversation.workspaceId, conversation.id, value => {
           const source = value.transport?.messages.find(message => message.id === messageId);
-          if (!source || source.senderParticipantId || ["succeeded", "cancelled"].includes(source.status)) return;
+          if (!source || source.senderParticipantId || ["succeeded", "cancelled"].includes(source.status) || (source.intentStatus && source.intentStatus !== "classified")) return;
           if (error instanceof Error && error.message === 'WORK_BUDGET_EXHAUSTED' && source.workItemId)
             settleExhaustedWorkBudget(value, source.workItemId);
           const code = error instanceof Error && "code" in error && typeof (error as { code?: unknown }).code === "string" ? (error as { code: string }).code : "preflight";

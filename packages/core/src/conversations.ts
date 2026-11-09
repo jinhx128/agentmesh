@@ -62,6 +62,7 @@ export const ConversationWorkSchema = z.strictObject({ goal: RoomGoalSchema, aut
   execution: z.strictObject({rootId:Id,scopeRevision:Revision,evidence:z.array(z.strictObject({operation:z.string().max(16),path:z.string().max(4096),hash:Hash,passed:z.boolean().optional()})).max(512).optional()}).optional(),
   pendingControl: z.strictObject({ kind: z.enum(["pause", "cancel", "fail"]), requestedAt: z.string().datetime() }).optional(),
   supplements: z.array(z.strictObject({ id: Id, messageId: Id, deliveryId: Id, state: z.enum(["pending", "consumed", "undelivered"]), authorityRevision: Revision, consumedTurnId: Id.nullable() })).optional(),
+  pendingSupplementState: z.enum(["waiting_user", "ready_for_user"]).optional(),
   resultMessageId: Id.nullable().optional(), resultRevision: Revision.optional(),
   requiresAcceptance: z.boolean().optional(),
   conversationSuspendedState: z.enum(["active", "queued", "waiting_user", "ready_for_user"]).optional(),

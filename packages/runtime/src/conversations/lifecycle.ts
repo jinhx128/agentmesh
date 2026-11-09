@@ -47,7 +47,7 @@ export function replaceParticipantEpoch(value: Conversation, participantId: stri
 export function freezeConversationTurn(value: Conversation, messageId: string, participantId: string, workItemId?: string | null) {
   if (value.state !== "active" || !value.transport || value.transport.queue.frozen) conflict("QUEUE_FROZEN");
   const message = value.transport.messages.find(m => m.id === messageId);
-  if (!message || message.senderParticipantId || !["queued", "running"].includes(message.status) || !(message.effectiveParticipantIds ?? message.addressedParticipantIds).includes(participantId)
+  if (!message || message.senderParticipantId || !["queued", "running"].includes(message.status) || (message.intentStatus && message.intentStatus !== "classified") || !(message.effectiveParticipantIds ?? message.addressedParticipantIds).includes(participantId)
     || message.deliveries?.some(delivery => delivery.participantId === participantId)) conflict("MESSAGE_NOT_DELIVERABLE");
   assertParticipantIdle(value, participantId); applyPendingConfiguration(value, participantId);
   const participant = value.participants.find(p => p.id === participantId && p.enabled);
@@ -62,7 +62,7 @@ export function freezeConversationTurn(value: Conversation, messageId: string, p
     profileHash: participant.configHash, profile: { ...participant.profile }, state: "starting" as const,
     supplementIds: message.taskId ? [] : (work?.supplements ?? []).filter(item => item.state === "pending").map(item => item.id), ...(work ? { authorityRevision: work.authority.authorityRevision } : {}),
     ...(task ? { taskId: task.id, taskRevision: task.revision, reviewTask: message.reviewTask ?? false } : {}) };
-  if (work) work.goal.budget.chargedCalls++;
+  if (work) { work.goal.budget.chargedCalls++; if (turn.supplementIds?.length) delete work.pendingSupplementState; }
   (value.turns ??= []).push(turn); message.status = "running";
   (message.deliveries ??= []).push({ participantId, turnId: turn.id, state: "starting", outputMessageId: null });
   (message.attempts ??= []).push({ id: turn.id, epoch: turn.epoch, state: "starting", code: null, unspawned: true, startedAt: null, endedAt: null });
@@ -132,11 +132,12 @@ export function applyMemberControl(value: Conversation, command: Extract<Convers
 
 export function assertConversationQuiescent(value: Conversation): void {
   for (const participant of value.participants) assertParticipantIdle(value, participant.id);
+  if (value.transport?.messages.some(message => message.classificationAttempts?.some(attempt => attempt.state === "unknown"))) conflict("WAITING_RECONCILE");
   if (value.work?.some(work => work.tasks.some(task => task.state === "running"))) conflict("WAITING_RECONCILE");
 }
 
 function hasUnknownExecution(value: Conversation): boolean {
-  return !!value.turns?.some(turn => turn.state === "unknown") || !!value.transport?.messages.some(message => message.status === "unknown" || message.attempts?.some(attempt => attempt.state === "unknown"));
+  return !!value.turns?.some(turn => turn.state === "unknown") || !!value.transport?.messages.some(message => message.status === "unknown" || message.attempts?.some(attempt => attempt.state === "unknown") || message.classificationAttempts?.some(attempt => attempt.state === "unknown"));
 }
 function hasActiveExecution(value: Conversation): boolean {
   return !!value.turns?.some(turn => ["starting", "running"].includes(turn.state)) || !!value.transport?.messages.some(message => message.status === "running" && (!message.deliveries || message.deliveries.some(delivery => ["starting", "running"].includes(delivery.state))));

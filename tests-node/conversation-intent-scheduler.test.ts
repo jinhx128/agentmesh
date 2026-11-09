@@ -38,11 +38,35 @@ test("both occupied work slots can be paused while the independent classifier re
   } finally { release(); await executor.idle(); await executor.stop(); }
 }));
 
-test("pending classifiers expire after twenty seconds and preserve a retryable originating message", () => setup(async (api, add) => {
+test("old creation time does not expire a newly eligible classification", () => setup(async (api, add) => {
   const value = await add("expired"); let calls = 0;
   const now = Date.now() + 20_001, scheduler = new ConversationIntentDispatch(api, { async classify(v, id, text) { calls++; return proposed(v, id, text); } }, () => now);
   await scheduler.tick(await api.snapshot()); await scheduler.idle(); const message = api.store.read(value.workspaceId, value.id).transport!.messages[0];
-  assert.equal(calls, 0); assert.equal(message.intentStatus, "failed"); assert.equal(message.classificationAttempts![0].code, "INTENT_CLASSIFIER_QUEUE_TIMEOUT");
+  assert.equal(calls, 1); assert.equal(message.intentStatus, "classified");
+}));
+
+test("actual waiting for the occupied classifier slot expires after twenty seconds", () => setup(async (api, add) => {
+  await add("first"); const second = await add("second"); let release!: () => void; const held = new Promise<void>(resolve => { release = resolve; });
+  let now = 1_000, calls = 0; const scheduler = new ConversationIntentDispatch(api, { async classify(v, id, text) { calls++; if (calls === 1) await held; return proposed(v, id, text); } }, () => now);
+  try {
+    await scheduler.tick(await api.snapshot()); now += 20_001; await scheduler.tick(await api.snapshot());
+    const queued = api.store.read(second.workspaceId, second.id).transport!.messages[0];
+    assert.equal(queued.intentStatus, "failed"); assert.equal(queued.intentFailureCode, "INTENT_CLASSIFIER_QUEUE_TIMEOUT"); assert.equal(queued.classificationAttempts?.length ?? 0, 0);
+  } finally { release(); await scheduler.idle(); await scheduler.stop(); }
+}));
+
+test("time spent behind user choice and frozen queues does not consume classifier wait", () => setup(async (api, add) => {
+  const value = await add("blocked"), first = value.transport!.messages[0];
+  first.intentStatus = "needs_user_choice"; first.status = "needs_user_choice";
+  value.transport!.messages.push({ ...first, id: "later", sequence: 2, text: "later", intentStatus: "pending", status: "queued" });
+  value.revision++; await api.store.save(value, 0);
+  let now = Date.now(), calls = 0; const scheduler = new ConversationIntentDispatch(api, { async classify(v, id, text) { calls++; return proposed(v, id, text); } }, () => now);
+  await scheduler.tick(await api.snapshot()); now += 60_000;
+  await api.update(value.workspaceId, value.id, v => { v.transport!.messages[0].status = "cancelled"; v.transport!.queue.frozen = true; }, "fixture");
+  await scheduler.tick(await api.snapshot()); now += 60_000;
+  await api.update(value.workspaceId, value.id, v => { v.transport!.queue.frozen = false; }, "fixture");
+  await scheduler.tick(await api.snapshot()); await scheduler.idle();
+  assert.equal(calls, 1); assert.equal(api.store.read(value.workspaceId, value.id).transport!.messages[1].intentStatus, "classified");
 }));
 
 test("restart freezes interrupted classification and never automatically runs it again", () => setup(async (api, add) => {
@@ -53,4 +77,26 @@ test("restart freezes interrupted classification and never automatically runs it
   const restored = api.store.read(value.workspaceId, value.id); assert.equal(restored.transport!.queue.frozen, true); assert.equal(restored.transport!.messages[0].intentStatus, "failed");
   let calls = 0; const scheduler = new ConversationIntentDispatch(api, { async classify(v, id, text) { calls++; return proposed(v, id, text); } });
   await scheduler.tick([restored]); assert.equal(calls, 0);
+}));
+
+test("an available classification slot claims the oldest eligible head without timing it out first",()=>setup(async(api,add)=>{
+  await add("first");const second=await add("second");let release!:()=>void;const held=new Promise<void>(resolve=>{release=resolve;});let now=1000,calls=0;
+  const scheduler=new ConversationIntentDispatch(api,{async classify(v,id,text){calls++;if(calls===1)await held;return proposed(v,id,text);}},()=>now);
+  await scheduler.tick(await api.snapshot());now+=20_001;release();await scheduler.idle();await scheduler.tick(await api.snapshot());await scheduler.idle();
+  assert.equal(api.store.read(second.workspaceId,second.id).transport!.messages[0].intentStatus,"classified");assert.equal(calls,2);await scheduler.stop();
+}));
+
+test("unknown classification holds the global slot until its persisted process group is confirmed gone",()=>setup(async(api,add)=>{
+  const first=await add("unknown-owner");let gone=false,now=1000,calls=0;
+  const classifier={async classify(v:Conversation,id:string,text:string){calls++;throw Object.assign(new Error("INTENT_CLASSIFIER_EXECUTION_UNKNOWN"),{processGroup:{pid:12345,host:os.hostname()}});}};
+  const scheduler=new ConversationIntentDispatch(api,classifier,()=>now,()=>gone);
+  await scheduler.tick([first]);await scheduler.idle();const second=await add("independent");
+  const restarted=new ConversationIntentDispatch(api,{async classify(v,id,text){calls++;return proposed(v,id,text);}},()=>now,()=>gone);
+  await restarted.tick(await api.snapshot());now+=60_000;await restarted.tick(await api.snapshot());
+  assert.equal(calls,1);assert.equal(api.store.read(second.workspaceId,second.id).transport!.messages[0].intentStatus,"pending");
+  gone=true;await restarted.tick(await api.snapshot());await restarted.idle();
+  const recovered=api.store.read(first.workspaceId,first.id);
+  assert.equal(recovered.transport!.queue.frozen,true);assert.equal(recovered.transport!.messages[0].intentStatus,"failed");
+  assert.equal(recovered.transport!.messages[0].classificationAttempts![0].code,"INTENT_CLASSIFIER_STOP_CONFIRMED");
+  assert.equal(api.store.read(second.workspaceId,second.id).transport!.messages[0].intentStatus,"classified");assert.equal(calls,2);await restarted.stop();
 }));

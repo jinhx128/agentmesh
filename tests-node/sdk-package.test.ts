@@ -32,13 +32,20 @@ test("SDK tarball installs alone with JS/types, private discovery and real HTTP/
     const client = await module.discoverService({ directory, scope: "service" });
     const w = await client.openWorkspace(workspace);
     const c = await client.create({ workspaceId: w.id, title: "SDK", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "claude", name: "A", responsibility: "执行" }] });
-    await client.send(w.id, c.conversationId, "tarball message", "tarball-send");
+    const sent = await client.send(w.id, c.conversationId, "tarball message", "tarball-send");
     const stream = client.streamEvents(w.id, c.conversationId, 1);
     assert.equal((await stream.next()).value.kind, "message.accepted"); await stream.return();
+    let current = await client.show(w.id, c.conversationId);
+    await client.command(w.id, c.conversationId, { kind: "message.edit", messageId: sent.messageId, text: "tarball edit" }, "tarball-edit", current.revision);
+    current = await client.show(w.id, c.conversationId);
+    assert.equal(current.transport.messages[0].text, "tarball edit");
+    await client.command(w.id, c.conversationId, { kind: "message.cancel", messageId: sent.messageId }, "tarball-cancel", current.revision);
+    assert.equal((await client.show(w.id, c.conversationId)).transport.messages[0].status, "cancelled");
     const reader = await module.discoverService({ directory });
     await assert.rejects(reader.send(w.id, c.conversationId, "read cannot write"), /403/);
     writeFileSync(path.join(project, "index.ts"), 'import { ConversationClient, type Receipt } from "@jinhx128/agentmesh-sdk";\ndeclare const c: ConversationClient;\nconst receipt: Promise<Receipt> = c.send("workspace", "conversation", "text", "request");\nvoid receipt;\n');
-    const types = spawnSync(process.execPath, [path.join(process.cwd(), "node_modules/typescript/bin/tsc"), "--noEmit", "--strict", "--module", "nodenext", "--target", "es2022", "--skipLibCheck", "index.ts"], { cwd: project, encoding: "utf8" });
+    writeFileSync(path.join(project, "queue.ts"), 'import { type ConversationCommand } from "@jinhx128/agentmesh-sdk";\nconst commands: ConversationCommand[] = [{kind:"message.edit",messageId:"m",text:"updated"},{kind:"message.cancel",messageId:"m"}];\nvoid commands;\n');
+    const types = spawnSync(process.execPath, [path.join(process.cwd(), "node_modules/typescript/bin/tsc"), "--noEmit", "--strict", "--module", "nodenext", "--target", "es2022", "--skipLibCheck", "index.ts", "queue.ts"], { cwd: project, encoding: "utf8" });
     assert.equal(types.status, 0, types.stdout + types.stderr);
   } finally { await service?.close(); rmSync(root, { recursive: true, force: true }); }
 });

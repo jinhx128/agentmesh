@@ -25,7 +25,7 @@ export function visibleConversationMessages(value: Conversation, participantId: 
 }
 
 export function conversationContext(value: Conversation, participantId: string, maxBytes = 128 * 1024, requiredMessageId?: string) {
-  const visible = visibleConversationMessages(value, participantId), selected: Message[] = [];
+  const visible = visibleConversationMessages(value, participantId).filter(message => message.status !== "cancelled"), selected: Message[] = [];
   const required = requiredMessageId ? visible.find(message => message.id === requiredMessageId) : undefined;
   let bytes = 0;
   if (required) { selected.push(required); bytes = Buffer.byteLength(required.text) + 256; }
