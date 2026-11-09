@@ -7,7 +7,6 @@ import { ConversationProfileSchema, type ConversationProfile } from "@agentmesh/
 import { ConversationCapabilities } from "@agentmesh/runtime/src/conversations/capabilities.js";
 import { ConversationExecutor } from "@agentmesh/runtime/src/conversations/executor.js";
 import { NativeConversationRunner } from "@agentmesh/runtime/src/conversations/native-runner.js";
-import { ConversationIntentClassifier } from "@agentmesh/runtime/src/conversations/intent-classifier.js";
 import { createConversationAttachmentApi } from "@agentmesh/runtime/src/conversations/attachment-api.js";
 import { InvocationResourcePermits, PermitRecoveryInput, PermitRecoveryConflict } from "@agentmesh/runtime/src/invocations/resource-permits.js";
 import { validateConversationProfile } from "@agentmesh/runtime/src/conversations/profile-validation.js";
@@ -25,16 +24,9 @@ const validateProfile = (profile: ConversationProfile): Promise<ConversationProf
   toolId => discovery.read("conversationToolModels", { toolId }),
 );
 const capabilities = new ConversationCapabilities(authorityRoot);
-const conversations = createConversationApi({ root: authorityRoot, classifyMessages: true, validateProfile, validateHistoryIsolation: profile => capabilities.verified(profile) });
+const conversations = createConversationApi({ root: authorityRoot, validateProfile, validateHistoryIsolation: profile => capabilities.verified(profile) });
 const attachments = createConversationAttachmentApi(conversations);
-const classificationProfile: ConversationProfile = { toolId: "claude-code-cli", model: "claude-sonnet-5", reasoningEffort: "none" };
-const intentClassifier = new ConversationIntentClassifier(64, 20_000, classificationProfile);
-const executor = new ConversationExecutor(conversations, new NativeConversationRunner(conversations), {
-  classify: async (value, messageId, text, participantIds, signal) => {
-    await validateProfile(classificationProfile);
-    return intentClassifier.classify(value, messageId, text, participantIds, signal);
-  },
-});
+const executor = new ConversationExecutor(conversations, new NativeConversationRunner(conversations));
 const worker = workerEntrypoint ? createRuntimeCliWorkerHandler({ entrypoint: workerEntrypoint, authorityRoot }) : undefined;
 const service = await runRuntimeService({
   directory: process.env.AGENTMESH_RUNTIME_DIRECTORY,

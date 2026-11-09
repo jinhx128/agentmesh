@@ -14,7 +14,7 @@ import { commitConversationIntent } from "../packages/runtime/src/conversations/
 
 async function fixture(run: (input: { api: ReturnType<typeof createConversationApi>; client: ConversationClient; w: string; c: string }) => Promise<void>) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-message-queue-"))), workspace = path.join(root, "workspace"); mkdirSync(workspace);
-  const api = createConversationApi({ root: path.join(root, "client-v1"), validateProfile: async profile => profile });
+  const api = createConversationApi({ classifyMessages: true, root: path.join(root, "client-v1"), validateProfile: async profile => profile });
   const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
   try {
     const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace);
@@ -66,6 +66,7 @@ test("edit during classification fences its late proposal and classifies the new
 
 test("queued changes reject a frozen member turn and preserve original text", () => fixture(async ({api,client,w,c})=>{
   const sent=await client.send(w,c,"already starting"),value=api.store.read(w,c);
+  commitConversationIntent(value,chat(value,sent.messageId!,"already starting"));
   freezeConversationTurn(value,sent.messageId!,value.primaryParticipantId); value.revision++; await api.store.save(value,value.revision-1);
   for(const kind of ["message.edit","message.cancel"])await assert.rejects(client.command(w,c,command(kind,sent.messageId!,kind==="message.edit"?"bad":undefined),kind,value.revision),/MESSAGE_ALREADY_STARTED/);
   assert.equal(api.store.read(w,c).transport!.messages[0].text,"already starting");

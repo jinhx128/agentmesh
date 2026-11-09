@@ -32,7 +32,7 @@ test("provider classifier output requires one successful structured final JSON r
 
 test("intent submit persists one canonical work item and ambiguity does not create work", async () => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-intent-api-"))), workspace = path.join(root, "workspace"); mkdirSync(workspace);
-  const api = createConversationApi({ root: path.join(root, "client-v1") }); const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
+  const api = createConversationApi({ classifyMessages: true, root: path.join(root, "client-v1") }); const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
   const runner: ConversationTurnRunner = { async run() { return { state: "succeeded", code: null, text: "answer", unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() }; } };
   const classifier = { async classify(value: any, messageId: string, text: string): Promise<ConversationIntentProposal> { const kind = text === "刚才那个" ? "clarify" : "work.create"; return { messageId, kind, participantIds: [value.primaryParticipantId], targetWorkItemId: null, title: "fixture", request: text, explanation: "test fixture", ambiguity: kind === "clarify" ? "needs_user_choice" : "none", proposedSteps: [] }; } };
   const executor = new ConversationExecutor(api, runner, classifier);
@@ -45,7 +45,7 @@ test("intent submit persists one canonical work item and ambiguity does not crea
 
 test("intent classification is deferred outside the serialized command and controls can commit while classifier waits", async () => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-intent-queue-"))), workspace = path.join(root, "workspace"); mkdirSync(workspace);
-  const api = createConversationApi({ root: path.join(root, "client-v1"), validateProfile: async profile => profile }); const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
+  const api = createConversationApi({ classifyMessages: true, root: path.join(root, "client-v1"), validateProfile: async profile => profile }); const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
   let release!: () => void; const waiting = new Promise<void>(resolve => { release = resolve; });
   const calls: string[] = [], runner: ConversationTurnRunner = { async run() { return { state: "succeeded", code: null, text: "answer", unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() }; } };
   const classifier = { async classify(value: any, messageId: string, text: string) { calls.push(text); if (calls.length === 1) await waiting; return { messageId, kind: "work.create" as const, participantIds: [value.primaryParticipantId], targetWorkItemId: null, title: text, request: text, explanation: "clear", ambiguity: "none" as const, proposedSteps: ["answer"] }; } };
@@ -63,7 +63,7 @@ test("intent classification is deferred outside the serialized command and contr
 
 test("ambiguous classification blocks later ordinary intent until the user chooses a resolution", async () => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-intent-choice-"))), workspace = path.join(root, "workspace"); mkdirSync(workspace);
-  const api = createConversationApi({ root: path.join(root, "client-v1"), validateProfile: async profile => profile }); const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
+  const api = createConversationApi({ classifyMessages: true, root: path.join(root, "client-v1"), validateProfile: async profile => profile }); const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
   const runner: ConversationTurnRunner = { async run() { return { state: "succeeded", code: null, text: "answer", unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() }; } };
   const classifier = { async classify(value: any, messageId: string, text: string) { return { messageId, kind: "clarify" as const, participantIds: [value.primaryParticipantId], targetWorkItemId: null, title: text, request: text, explanation: "ambiguous target", ambiguity: "needs_user_choice" as const, proposedSteps: [] }; } };
   const executor = new ConversationExecutor(api, runner, classifier);
@@ -78,7 +78,7 @@ test("ambiguous classification blocks later ordinary intent until the user choos
 
 test("classifier failure is persisted as a non-replayed intent with an explicit retry path", async () => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-intent-failure-"))), workspace = path.join(root, "workspace"); mkdirSync(workspace);
-  const api = createConversationApi({ root: path.join(root, "client-v1") }); const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
+  const api = createConversationApi({ classifyMessages: true, root: path.join(root, "client-v1") }); const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
   const runner: ConversationTurnRunner = { async run() { throw new Error("member must not run while classification fails"); } }, classifier = { async classify() { throw new Error("INTENT_CLASSIFIER_TIMEOUT"); } }, executor = new ConversationExecutor(api, runner, classifier);
   try { const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace), created = await client.create({ workspaceId: ws.id, title: "failure", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "p", name: "A", responsibility: "lead" }] });
     const c = created.conversationId, r = await client.submitIntent(ws.id, c, "请完成工作", "failure", undefined, 0); await executor.tick(); await executor.idle(); let value = api.store.read(ws.id, c); assert.equal(value.transport!.messages[0].intentStatus, "failed"); assert.equal(value.transport!.messages[0].classificationAttempts?.[0].code, "INTENT_CLASSIFIER_TIMEOUT");

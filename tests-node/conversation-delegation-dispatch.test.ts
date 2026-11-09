@@ -8,7 +8,7 @@ import { ConversationExecutor, type ConversationTurnRunner } from "../packages/r
 const succeeded = (text: string, actions: any[] = []) => ({ state: "succeeded" as const, code: null, text, unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString(), workOutput: { text, disposition: "done" as const, actions } });
 test("A delegates B and C concurrently, their committed results return to A and one canonical goal completes", async () => {
  const root=realpathSync(mkdtempSync(path.join(os.tmpdir(),"am-delegation-dispatch-"))),workspace=path.join(root,"workspace");mkdirSync(workspace);
- const api=createConversationApi({root:path.join(root,"client-v1"),validateProfile:async profile=>profile}),service=await runRuntimeService({directory:path.join(root,"runtime"),handler:api.handle,onStart:api.start,onStop:api.stop});
+ const api=createConversationApi({classifyMessages:true,root:path.join(root,"client-v1"),validateProfile:async profile=>profile}),service=await runRuntimeService({directory:path.join(root,"runtime"),handler:api.handle,onStart:api.start,onStop:api.stop});
  let release!:()=>void;const waiting=new Promise<void>(resolve=>{release=resolve;});const calls:string[]=[];
  const runner:ConversationTurnRunner={async run({conversation,turn}){const name=conversation.participants.find(p=>p.id===turn.participantId)!.name;calls.push(name);
    if(calls.length===1)return succeeded("delegated",[...conversation.participants.filter(p=>p.name!=="A").map(p=>({kind:"task.delegate",id:`task-${p.name}`,ownerParticipantId:p.id,title:p.name,request:`Text contribution ${p.name}`,dependsOn:[]}))]);

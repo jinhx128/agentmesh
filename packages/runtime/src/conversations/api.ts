@@ -318,7 +318,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             messageId = randomUUID();
             const recipients = command.participantIds ?? [value.primaryParticipantId];
             if (new Set(recipients).size !== recipients.length || recipients.some(id => !value.participants.some(p => p.id === id && p.enabled))) throw new ApiError(400, "INVALID_RECIPIENT");
-            transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text, addressedParticipantIds: recipients, recipientSource: command.participantIds ? "explicit" : "primary", primaryRevision: value.primaryRevision, createdAt: new Date().toISOString(), status: "queued", intentStatus: "pending", intentSource: "natural", attachmentIds: command.attachmentIds ?? [] });
+            transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text, addressedParticipantIds: recipients, recipientSource: command.participantIds ? "explicit" : "primary", primaryRevision: value.primaryRevision, createdAt: new Date().toISOString(), status: "queued", ...(options.classifyMessages ? { intentStatus: "pending" as const, intentSource: "natural" as const } : {}), attachmentIds: command.attachmentIds ?? [] });
           } else if (command.kind === "message.edit" || command.kind === "message.cancel") {
             changeQueuedMessage(value, command);
             messageId = command.messageId;

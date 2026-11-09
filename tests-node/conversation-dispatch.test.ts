@@ -10,6 +10,33 @@ import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
 
 const done = (text: string) => ({ state: "succeeded" as const, text, code: null, unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() });
+test("ordinary send and intent aliases reach their addressed member without classification or work creation", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-direct-message-"))), workspace = path.join(root, "workspace"); mkdirSync(workspace);
+  const api = createConversationApi({ root: path.join(root, "client-v1"), validateProfile: async profile => profile });
+  const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
+  let classifications = 0;
+  const calls: Parameters<ConversationTurnRunner["run"]>[0][] = [];
+  const executor = new ConversationExecutor(api, { async run(input) { calls.push(input); return done("answer"); } }, { async classify() { classifications++; throw Error("classifier must not run"); } });
+  try {
+    const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace);
+    const created = await client.create({ workspaceId: ws.id, title: "direct", mode: "team", primaryParticipantIndex: 0,
+      participants: ["A", "B"].map(name => ({ profileId: "direct", name, responsibility: "work", profile: { toolId: "claude-code-cli", model: "test", reasoningEffort: "none" } })) });
+    const c = created.conversationId, [a, b] = (await client.show(ws.id, c)).participants;
+    const first = await client.submitIntent(ws.id, c, "你是什么模型？", "first", [a.id]);
+    let current = await client.show(ws.id, c);
+    await client.command(ws.id, c, { kind: "primary.set", targetParticipantId: b.id }, "primary", current.revision);
+    const second = await client.send(ws.id, c, "现在由你回复", "second");
+    current = await client.show(ws.id, c);
+    await client.command(ws.id, c, { kind: "message.edit", messageId: first.messageId!, text: "修改后的问题" }, "edit", current.revision);
+    for (let i = 0; i < 3; i++) { await executor.tick(); await executor.idle(); }
+    assert.equal(classifications, 0);
+    assert.deepEqual(calls.map(x => [x.turn.messageId, x.turn.participantId]), [[first.messageId, a.id], [second.messageId, b.id]]);
+    assert.equal(calls[0].context.messages.find(m => m.id === first.messageId)?.text, "修改后的问题");
+    const result = api.store.read(ws.id, c);
+    assert.equal(result.work?.length ?? 0, 0);
+    assert.ok(result.transport!.messages.filter(m => !m.senderParticipantId).every(m => !m.intentStatus && !m.classificationAttempts));
+  } finally { await executor.stop(); await service.close(); rmSync(root, { recursive: true, force: true }); }
+});
 test("dispatch serializes each participant while switching primary preserves queued recipients", async () => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-dispatch-"))), workspace = path.join(root, "workspace"); mkdirSync(workspace);
   const api = createConversationApi({ root: path.join(root, "client-v1"), validateProfile: async profile => profile });
