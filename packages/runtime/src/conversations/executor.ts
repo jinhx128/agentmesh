@@ -9,6 +9,7 @@ import { prepareWorkMessage, settleExhaustedWorkBudget, settleWorkTurn } from ".
 import { workTerminal } from "./work-status.js";
 import { isMemberQueueHead } from "./member-queue.js";
 import { applyConversationWorkActions, assertConversationTaskTurn, scheduleConversationTasks, settleConversationTask } from "./delegation.js";
+import { messageExecution, prepareMessageExecution, scheduleMessageExecutions, settleMessageExecution } from "./message-executions.js";
 import type { ConversationWorkOutput, ConversationFileAction } from "@agentmesh/core";
 export type { ConversationIntentClassifierLike } from "./intent-dispatch.js";
 
@@ -43,10 +44,12 @@ export class ConversationExecutor {
     if (this.closed) return;
     let all = await this.api.snapshot(); if (!all.length) return;
     for (const value of all) if (scheduleConversationTasks(value)) await this.api.update(value.workspaceId, value.id, current => scheduleConversationTasks(current), "work.scheduled");
+    for (const value of all) if (scheduleMessageExecutions(value)) await this.api.update(value.workspaceId, value.id, current => scheduleMessageExecutions(current), "execution.scheduled");
     all = await this.api.snapshot();
     await this.intents?.tick(all);
     for (const value of all) if (value.pendingControl) for (const active of this.active.values()) if (active.participant.startsWith(`${value.workspaceId}:${value.id}:`)) active.controller.abort();
     for (const value of all) for (const work of value.work ?? []) if (work.pendingControl) for (const turn of value.turns ?? []) if (turn.workItemId === work.goal.id) this.active.get(turn.id)?.controller.abort();
+    for (const value of all) for (const execution of value.executions ?? []) if (execution.pendingControl) for (const turn of value.turns ?? []) if (turn.executionId === execution.id) this.active.get(turn.id)?.controller.abort();
     const offset = this.offset++ % all.length, conversations = [...all.slice(offset), ...all.slice(0, offset)];
     for (const conversation of conversations) {
       if (this.closed) break;
@@ -55,7 +58,7 @@ export class ConversationExecutor {
       for (const message of conversation.transport.messages) {
         if (message.status === "cancelled") continue;
         if (message.senderParticipantId || message.intentStatus && message.intentStatus !== "classified" || !["queued", "running"].includes(message.status)) continue;
-        try { if (!prepareWorkMessage(conversation, message)) continue; }
+        try { if (!prepareWorkMessage(conversation, message) || !prepareMessageExecution(conversation, message)) continue; }
         catch (error) {
           if (error instanceof Error && error.message === 'WORK_BUDGET_EXHAUSTED' && message.workItemId)
             await this.api.update(conversation.workspaceId, conversation.id, value => settleExhaustedWorkBudget(value, message.workItemId!), 'work.budget_exhausted', { workItemId: message.workItemId });
@@ -76,23 +79,25 @@ export class ConversationExecutor {
       try {
         prepared = await this.api.update(conversation.workspaceId, conversation.id, value => {
           if (!prepareWorkMessage(value, value.transport!.messages.find(message => message.id === messageId)!)) throw new Error("WORK_NOT_READY");
+          if (!prepareMessageExecution(value, value.transport!.messages.find(message => message.id === messageId)!)) throw new Error("EXECUTION_NOT_READY");
           const turn = freezeConversationTurn(value, messageId, participantId), source = value.transport!.messages.find(message => message.id === messageId)!;
           const context = buildContext(value, participantId, 128 * 1024, messageId);
-          if (turn.workItemId) {
-            const work = value.work!.find(work => work.goal.id === turn.workItemId)!;
+          if (turn.workItemId || turn.executionId) {
+            const work = value.work?.find(work => work.goal.id === turn.workItemId);
+            const execution = messageExecution(value, turn);
             const visible = visibleConversationMessages(value, participantId);
-            const needed = [work.authority.originMessageId, ...(source.inputMessageIds ?? []), ...(turn.taskId ? [] : (work.supplements ?? []).filter(item => turn.supplementIds?.includes(item.id)).map(item => item.messageId))].filter((id): id is string => !!id);
+            const needed = [execution?.rootMessageId, work?.authority.originMessageId, ...(source.inputMessageIds ?? []), ...(turn.taskId ? [] : (work?.supplements ?? []).filter(item => turn.supplementIds?.includes(item.id)).map(item => item.messageId))].filter((id): id is string => !!id);
             for (const id of needed) {
               const item = visible.find(item => item.id === id);
               if (!item) throw new Error("HISTORY_SCOPE_DENIED");
               if (!context.messages.some(message => message.id === id)) {
                 const size = Buffer.byteLength(item.text) + 256;
                 const used = context.messages.reduce((sum, message) => sum + Buffer.byteLength(message.text) + 256, 0);
-                if (used + size > 128 * 1024) continue;
+                if (used + size > 128 * 1024) throw new Error("CONTEXT_LIMIT_REQUIRES_NEW_EPOCH");
                 context.messages.push(item);
               }
             }
-            turn.supplementIds = turn.taskId ? [] : (work.supplements ?? []).filter(item => turn.supplementIds?.includes(item.id) && context.messages.some(message => message.id === item.messageId)).map(item => item.id);
+            turn.supplementIds = turn.taskId ? [] : (work?.supplements ?? []).filter(item => turn.supplementIds?.includes(item.id) && context.messages.some(message => message.id === item.messageId)).map(item => item.id);
           }
           context.inputMessageIds = context.messages.map(message => message.id);
           context.bytes = context.messages.reduce((sum, message) => sum + Buffer.byteLength(message.text) + 256, 0);
@@ -145,9 +150,9 @@ export class ConversationExecutor {
         const id = randomUUID(); delivery.outputMessageId = id;
         outputMessageId = id;
         value.transport!.messages.push({ id, sequence: value.transport!.messages.length + 1, text: result.text.length > 65536 ? `${result.text.slice(0, 65480)}\n[输出已截断，请查看调用证据]` : result.text,
-          addressedParticipantIds: [turn.participantId], senderParticipantId: turn.participantId, primaryRevision: message.primaryRevision, status: "succeeded", createdAt: new Date().toISOString(), inputMessageIds: turn.inputMessageIds,fileSources:turn.fileSources });
+          addressedParticipantIds: [turn.participantId], senderParticipantId: turn.participantId, ...(turn.executionId ? { executionId: turn.executionId, ...(turn.delegationId ? { delegationId: turn.delegationId } : {}) } : {}), primaryRevision: message.primaryRevision, status: "succeeded", createdAt: new Date().toISOString(), inputMessageIds: turn.inputMessageIds,fileSources:turn.fileSources });
         try {
-          if (result.workOutput) applyConversationWorkActions(value, turn, result.workOutput.actions, id);
+          if (result.workOutput && turn.workItemId) applyConversationWorkActions(value, turn, result.workOutput.actions, id);
           if (!result.toolResults) settleConversationTask(value, turn, state, id, result.workOutput);
           else if (turn.taskId) {
             const { task } = assertConversationTaskTurn(value, turn);
@@ -163,6 +168,15 @@ export class ConversationExecutor {
         message.status = message.deliveries!.every(item => item.state === "succeeded") ? "succeeded" : message.deliveries!.some(item => item.state === "failed") ? "failed" : "cancelled";
       } else message.status = message.deliveries!.some(item => ["starting", "running"].includes(item.state)) ? "running" : "queued";
       settleWorkTurn(value, turn, state, outputMessageId, result.startedAt, result.endedAt, result.workOutput, !!result.toolResults);
+      if (turn.executionId) {
+        try { settleMessageExecution(value, turn, state, outputMessageId, result.workOutput, result.toolResults,
+          result.startedAt && result.endedAt ? Date.parse(result.endedAt) - Date.parse(result.startedAt) : 0); }
+        catch (error) {
+          turn.state = delivery.state = attempt.state = "failed";
+          attempt.code = error instanceof Error ? error.message.slice(0, 80) : "EXECUTION_ACTION_INVALID";
+          message.status = "failed"; const execution = messageExecution(value, turn); if (execution) execution.state = "failed";
+        }
+      }
       if (state === 'succeeded' && result.toolResults && turn.workItemId) {
         const work = value.work!.find(w => w.goal.id === turn.workItemId)!;
         if (!workTerminal(work.goal.state) && !['cancel', 'fail'].includes(work.pendingControl?.kind ?? '') && value.pendingControl?.kind !== 'delete') {

@@ -1,0 +1,249 @@
+import { randomUUID } from "node:crypto";
+import { ConversationExecutionSchema, ConversationWorkActionSchema, type Conversation, type ConversationExecution, type ConversationWorkOutput } from "@agentmesh/core";
+import { ConversationControlError } from "./control-error.js";
+
+type Turn = NonNullable<Conversation["turns"]>[number];
+type Message = NonNullable<Conversation["transport"]>["messages"][number];
+const terminal = (state: string) => ["completed", "failed", "cancelled"].includes(state);
+function reject(code: string): never { throw new ConversationControlError(409, code); }
+export const messageExecution = (value: Conversation, turn: Pick<Turn, "executionId">) => value.executions?.find(e => e.id === turn.executionId);
+
+export function prepareMessageExecution(value: Conversation, message: Message): boolean {
+  if (!message.executionId) return true;
+  const execution = messageExecution(value, message);
+  if (!execution || execution.state !== "active" || execution.pendingControl) return false;
+  if (execution.budget.calls >= execution.budget.maxCalls || execution.budget.elapsedMs >= execution.budget.maxDurationMs) {
+    return false;
+  }
+  return true;
+}
+
+/** Called only inside the durable turn claim. Queued messages do not allocate work objects. */
+export function claimMessageExecution(value: Conversation, message: Message, participantId: string, turn: Turn): void {
+  if (turn.workItemId) return;
+  let execution = message.executionId ? messageExecution(value, message)
+    : value.executions?.find(e => e.rootMessageId === message.id && e.ownerParticipantId === participantId);
+  if (!execution) {
+    if (message.internal || message.executionId) reject("EXECUTION_NOT_FOUND");
+    execution = ConversationExecutionSchema.parse({ id: `x-${randomUUID()}`, rootMessageId: message.id, ownerParticipantId: participantId, revision: 0, state: "active",
+      budget: { calls: 0, maxCalls: 8, elapsedMs: 0, maxDurationMs: 300000 }, delegations: [], resultMessageId: null, closingMessageId: null,
+      ...(value.executionRootId && (value.fileScope?.grants.some(g => g.participantId === participantId && g.epoch === turn.epoch) || message.attachmentIds?.length)
+        ? { files: { rootId: value.executionRootId, scopeRevision: value.fileScope?.revision ?? 0, evidence: [] } } : {}) });
+    (value.executions ??= []).push(execution);
+  }
+  if (execution.state !== "active" || execution.pendingControl) reject("EXECUTION_NOT_ACTIVE");
+  if (execution.files && execution.files.rootId !== value.executionRootId) reject("EXECUTION_ROOT_CHANGED");
+  if (execution.budget.calls >= execution.budget.maxCalls || execution.budget.elapsedMs >= execution.budget.maxDurationMs) reject("EXECUTION_BUDGET_EXHAUSTED");
+  const edge = message.delegationId ? execution.delegations.find(d => d.id === message.delegationId) : undefined;
+  const recipient = edge ? message.reviewTask ? edge.reviewerParticipantId : edge.ownerParticipantId : execution.ownerParticipantId;
+  if (recipient !== participantId || message.delegationId && !edge) reject("EXECUTION_AUTHORITY_CONFLICT");
+  if (edge) { turn.delegationId = edge.id; turn.delegationRevision = edge.revision; if (!message.reviewTask) edge.state = "running"; }
+  turn.executionId = execution.id; turn.executionRevision = execution.revision; turn.reviewTask = message.reviewTask ?? false;
+  if (execution.files && (value.fileScope?.grants.some(g => g.participantId === participantId && g.epoch === turn.epoch) || message.attachmentIds?.length
+    || value.attachments?.some(a => a.permissions.some(p => p.participantId === participantId && p.epoch === turn.epoch)))) {
+    turn.channel = "execution"; turn.executionEpoch = value.executionEpoch;
+  }
+  execution.budget.calls++;
+}
+
+export function assertMessageExecutionTurn(value: Conversation, turn: Turn): ConversationExecution {
+  const execution = messageExecution(value, turn);
+  if (!execution || terminal(execution.state) || execution.revision !== turn.executionRevision) reject("EXECUTION_AUTHORITY_CONFLICT");
+  const edge = turn.delegationId ? execution.delegations.find(d => d.id === turn.delegationId) : undefined;
+  if (turn.delegationId && !edge) reject("EXECUTION_AUTHORITY_CONFLICT");
+  if (edge ? edge.revision !== turn.delegationRevision || (turn.reviewTask ? edge.reviewerParticipantId : edge.ownerParticipantId) !== turn.participantId
+    : execution.ownerParticipantId !== turn.participantId) reject("EXECUTION_AUTHORITY_CONFLICT");
+  return execution;
+}
+
+function enqueue(value: Conversation, execution: ConversationExecution, text: string, participantId: string, inputs: string[], edge?: ConversationExecution["delegations"][number], review = false): string {
+  const id = randomUUID();
+  value.transport!.messages.push({ id, sequence: value.transport!.messages.length + 1, text, addressedParticipantIds: [participantId], primaryRevision: value.primaryRevision,
+    executionId: execution.id, ...(edge ? { delegationId: edge.id, reviewTask: review } : {}), internal: true, status: "queued", createdAt: new Date().toISOString(), inputMessageIds: [...new Set(inputs)] });
+  return id;
+}
+
+function applyActions(value: Conversation, execution: ConversationExecution, turn: Turn, output: ConversationWorkOutput, outputMessageId: string): void {
+  if (!output.actions.length) return;
+  if (turn.reviewTask || execution.pendingControl) reject("EXECUTION_AUTHORITY_CONFLICT");
+  if (execution.budget.calls >= execution.budget.maxCalls - 1) reject("EXECUTION_DELEGATION_BUDGET");
+  const next = structuredClone(execution);
+  for (const raw of output.actions) {
+    const action = ConversationWorkActionSchema.parse(raw);
+    if (action.kind === "task.rework") {
+      if (turn.participantId !== execution.ownerParticipantId || turn.delegationId) reject("EXECUTION_AUTHORITY_CONFLICT");
+      const edge = next.delegations.find(d => d.id === action.taskId);
+      if (!edge || !["done", "changes_requested"].includes(edge.state)) reject("DELEGATION_REWORK_UNSAFE");
+      const invalidated = new Set([edge.id]);
+      for (let i = 0; i < next.delegations.length; i++) for (const candidate of next.delegations) {
+        if (candidate.dependsOn.some(id => invalidated.has(id))) invalidated.add(candidate.id);
+      }
+      for (const candidate of next.delegations) if (invalidated.has(candidate.id) && candidate.id !== edge.id) {
+        if (["running", "reviewing", "waiting"].includes(candidate.state)
+          || value.transport?.messages.some(m => m.id === candidate.dispatchMessageId && ["queued", "running", "unknown"].includes(m.status))) reject("DELEGATION_REWORK_UNSAFE");
+        candidate.state = "queued"; candidate.revision++; candidate.resultMessageId = null; candidate.reviewMessageId = null; candidate.dispatchMessageId = null;
+      }
+      edge.request = action.request; edge.state = "queued"; edge.revision++; edge.resultMessageId = null; edge.dispatchMessageId = null;
+      edge.inputMessageIds = [...new Set([...edge.inputMessageIds, outputMessageId])];
+      edge.reviewMessageId = null; next.closingMessageId = null; continue;
+    }
+    if (next.delegations.length >= 32 || next.delegations.some(e => e.id === action.id)) reject("DELEGATION_LIMIT_OR_DUPLICATE");
+    if (![action.ownerParticipantId, ...(action.reviewerParticipantId ? [action.reviewerParticipantId] : [])].every(id => value.participants.some(p => p.id === id && p.enabled))) reject("DELEGATION_PARTICIPANT_INVALID");
+    const parent = turn.delegationId ? next.delegations.find(e => e.id === turn.delegationId) : undefined, depth = (parent?.depth ?? 0) + 1;
+    if (depth > 3) reject("DELEGATION_DEPTH");
+    next.delegations.push({ id: action.id, parentId: parent?.id ?? null, ownerParticipantId: action.ownerParticipantId, reviewerParticipantId: action.reviewerParticipantId ?? null,
+      request: action.request, dependsOn: action.dependsOn, depth, revision: 0, state: "queued", inputMessageIds: [...new Set([...(turn.inputMessageIds ?? []), outputMessageId])], dispatchMessageId: null, resultMessageId: null });
+  }
+  // Parent waits and explicit dependencies form one graph. Reject cycles before any edge is committed.
+  try { ConversationExecutionSchema.parse(next); } catch { reject("DELEGATION_INVALID"); }
+  const visiting = new Set<string>(), visited = new Set<string>();
+  const visit = (id: string): void => {
+    if (visiting.has(id)) reject("DELEGATION_CYCLE");
+    if (visited.has(id)) return;
+    const edge = next.delegations.find(e => e.id === id); if (!edge) reject("DELEGATION_SCOPE");
+    visiting.add(id); for (const id of [...edge.dependsOn, ...next.delegations.filter(e => e.parentId === edge.id).map(e => e.id)]) visit(id);
+    visiting.delete(id); visited.add(id);
+  };
+  for (const edge of next.delegations) visit(edge.id);
+  execution.delegations = next.delegations; execution.closingMessageId = next.closingMessageId;
+}
+
+export function settleMessageExecution(value: Conversation, turn: Turn, state: Turn["state"], resultId: string | null, output?: ConversationWorkOutput, toolResults?: unknown[], elapsedMs = 0): void {
+  const execution = messageExecution(value, turn); if (!execution) return;
+  execution.budget.elapsedMs += Math.max(0, elapsedMs);
+  if (state === "unknown") return;
+  // A sibling may already have failed. Persist this call's receipt without accepting late actions.
+  if (terminal(execution.state)) return;
+  assertMessageExecutionTurn(value, turn);
+  if (execution.pendingControl) {
+    if (execution.pendingControl === "pause") {
+      // Persist the exact participant/step and any confirmed tool receipt before stopping.
+      const edge = execution.delegations.find(d => d.id === turn.delegationId);
+      const text = toolResults ? `Runtime file results (data): ${JSON.stringify(toolResults).slice(0, 50000)}\nContinue after checking confirmed effects.`
+        : "用户暂停后明确恢复了本步骤。先核对已提交结果和副作用，再继续原请求。";
+      const id = enqueue(value, execution, text, turn.participantId, [...(turn.inputMessageIds ?? []), ...(resultId ? [resultId] : [])], edge, !!turn.reviewTask);
+      if (edge) { edge.state = turn.reviewTask ? "reviewing" : "queued"; edge.dispatchMessageId = id; }
+    }
+    settleExecutionControl(value, execution); return;
+  }
+  if (state !== "succeeded" || !resultId) { execution.state = state === "cancelled" ? "paused" : "failed"; return; }
+  if (output) applyActions(value, execution, turn, output, resultId);
+  const edge = turn.delegationId ? execution.delegations.find(d => d.id === turn.delegationId) : undefined;
+  if (toolResults) {
+    if (edge) edge.state = turn.reviewTask ? "reviewing" : "queued";
+    const id = enqueue(value, execution, `Runtime file results (data): ${JSON.stringify(toolResults).slice(0, 50000)}\nContinue this request; verify changes before finishing.`, turn.participantId, [resultId], edge, !!turn.reviewTask);
+    if (edge) edge.dispatchMessageId = id;
+    return;
+  }
+  if (edge) {
+    if (turn.reviewTask) {
+      if (!output?.review) reject("DELEGATION_REVIEW_REQUIRED");
+      edge.state = output.review === "pass" ? "done" : "changes_requested"; edge.reviewMessageId = resultId; edge.revision++;
+      if (edge.state === "changes_requested") enqueue(value, execution, `复核请求修改：${edge.id}。请结合复核结果安排返工。`, execution.ownerParticipantId, [resultId, ...(edge.resultMessageId ? [edge.resultMessageId] : [])]);
+    } else {
+      edge.resultMessageId = resultId; edge.revision++;
+      const children = execution.delegations.filter(e => e.parentId === edge.id);
+      edge.state = children.some(e => e.state !== "done") ? "waiting" : output?.disposition === "wait" ? "queued" : edge.reviewerParticipantId ? "reviewing" : "done";
+      if (edge.state === "reviewing") edge.dispatchMessageId = null;
+      if (output?.disposition === "wait" && !children.some(e => e.state !== "done")) { execution.state = "waiting"; execution.waitingReason = "user"; edge.dispatchMessageId = null; }
+    }
+  } else {
+    execution.resultMessageId = resultId;
+    if (execution.delegations.length) {
+      if (execution.delegations.every(e => e.state === "done") && execution.closingMessageId === turn.messageId && !output?.actions.length) execution.state = output?.disposition === "wait" ? "waiting" : "completed";
+    } else if (output?.disposition === "continue") enqueue(value, execution, "继续原请求，核对已提交结果后回复。", turn.participantId, [resultId]);
+    else execution.state = output?.disposition === "wait" ? "waiting" : "completed";
+    if (execution.state === "waiting") execution.waitingReason = "user";
+  }
+}
+
+export function scheduleMessageExecutions(value: Conversation): boolean {
+  if (value.state !== "active" || value.pendingControl || value.transport?.queue.frozen) return false;
+  let changed = false;
+  for (const execution of value.executions ?? []) {
+    if (execution.state !== "active" || execution.pendingControl) continue;
+    if (execution.budget.calls >= execution.budget.maxCalls || execution.budget.elapsedMs >= execution.budget.maxDurationMs) {
+      if (!value.turns?.some(t => t.executionId === execution.id && ["starting", "running", "unknown"].includes(t.state))) {
+        execution.state = "waiting"; execution.waitingReason = "budget"; changed = true;
+      }
+      continue;
+    }
+    for (const edge of execution.delegations) {
+      if (!["queued", "waiting", "reviewing"].includes(edge.state)) continue;
+      const dependencies = [...edge.dependsOn, ...execution.delegations.filter(e => e.parentId === edge.id).map(e => e.id)];
+      if (dependencies.some(id => execution.delegations.find(e => e.id === id)?.state !== "done")) continue;
+      const previous = value.transport!.messages.find(m => m.id === edge.dispatchMessageId);
+      if (previous && ["queued", "running", "unknown"].includes(previous.status)) continue;
+      if (edge.state === "queued" && previous) continue;
+      if (execution.budget.calls >= execution.budget.maxCalls - 1) { execution.state = "waiting"; execution.waitingReason = "budget"; changed = true; break; }
+      const review = edge.state === "reviewing";
+      const inputs = [...edge.inputMessageIds, ...(edge.resultMessageId ? [edge.resultMessageId] : []), ...dependencies.flatMap(id => {
+        const dependency = execution.delegations.find(e => e.id === id)!; return [dependency.resultMessageId, dependency.reviewMessageId].filter((id): id is string => !!id);
+      })];
+      edge.dispatchMessageId = enqueue(value, execution, review ? `复核以下请求的已提交结果：${edge.request}` : edge.request, review ? edge.reviewerParticipantId! : edge.ownerParticipantId, inputs, edge, review);
+      if (!review) edge.state = "queued"; changed = true;
+    }
+    if (execution.state === "active" && execution.delegations.length && execution.delegations.every(e => e.state === "done") && !execution.closingMessageId) {
+      execution.closingMessageId = enqueue(value, execution, "根据这条请求的各成员已提交结果汇总回复，并说明未验证的内容。", execution.ownerParticipantId,
+        [execution.rootMessageId, ...execution.delegations.flatMap(e => [e.resultMessageId, e.reviewMessageId].filter((id): id is string => !!id))]); changed = true;
+    }
+  }
+  return changed;
+}
+
+function settleExecutionControl(value: Conversation, execution: ConversationExecution): void {
+  const turns = value.turns?.filter(t => t.executionId === execution.id) ?? [];
+  if (turns.some(t => ["starting", "running", "unknown"].includes(t.state))) return;
+  const cancel = execution.pendingControl === "cancel";
+  execution.state = cancel ? "cancelled" : "paused";
+  if (cancel) for (const edge of execution.delegations) if (edge.state !== "done") edge.state = "cancelled";
+  if (cancel) for (const message of value.transport?.messages ?? []) if (message.executionId === execution.id && message.status === "queued") message.status = "cancelled";
+  execution.revision++;
+  delete execution.pendingControl;
+}
+
+export function controlMessageExecution(value: Conversation, executionId: string, action: "pause" | "resume" | "cancel", expectedRevision: number, allowance?: { calls: number; durationMs: number }): void {
+  const execution = value.executions?.find(e => e.id === executionId); if (!execution) reject("EXECUTION_NOT_FOUND");
+  if (execution.revision !== expectedRevision) reject("EXECUTION_REVISION_CONFLICT");
+  if (value.turns?.some(t => t.executionId === executionId && t.state === "unknown")) reject("WAITING_RECONCILE");
+  if (terminal(execution.state)) reject("EXECUTION_TERMINAL");
+  if (execution.pendingControl === "cancel" && action !== "cancel") reject("CONTROL_PENDING");
+  if (action === "resume") {
+    if (execution.pendingControl) reject("CONTROL_PENDING");
+    if (value.turns?.some(t => t.executionId === executionId && ["starting", "running"].includes(t.state))) reject("CONTROL_PENDING");
+    if (execution.state !== "paused" && execution.state !== "waiting") reject("EXECUTION_NOT_PAUSED");
+    if (allowance) { execution.budget.maxCalls += allowance.calls; execution.budget.maxDurationMs += allowance.durationMs; }
+    if (execution.budget.calls >= execution.budget.maxCalls || execution.budget.elapsedMs >= execution.budget.maxDurationMs) reject("EXECUTION_BUDGET_EXHAUSTED");
+    execution.state = "active"; execution.revision++; delete execution.waitingReason;
+    const pending = value.transport?.messages.some(m => m.executionId === execution.id && m.status === "queued");
+    if (!pending && !execution.delegations.some(e => ["queued", "waiting", "reviewing"].includes(e.state))) {
+      const inputs = [execution.rootMessageId, ...(execution.resultMessageId ? [execution.resultMessageId] : [])];
+      enqueue(value, execution, "用户已明确继续此请求。根据已提交的结果继续；先核对已发生的副作用。", execution.ownerParticipantId, inputs);
+    }
+    return;
+  }
+  execution.pendingControl = action;
+  settleExecutionControl(value, execution);
+}
+
+export function suspendMessageExecutions(value: Conversation, action: "pause" | "cancel"): void {
+  for (const execution of value.executions ?? []) if (!terminal(execution.state)) {
+    if (execution.pendingControl === "cancel" && action === "pause") continue;
+    if ((execution.state === "active" || execution.state === "waiting") && !execution.pendingControl) execution.suspendedState ??= execution.state;
+    execution.pendingControl = action; settleExecutionControl(value, execution);
+  }
+}
+
+export function resumeMessageExecutions(value: Conversation): void {
+  for (const execution of value.executions ?? []) if (execution.state === "paused" && execution.suspendedState) {
+    execution.state = execution.suspendedState; delete execution.suspendedState; execution.revision++;
+  }
+}
+
+export function retryMessageExecution(value: Conversation, message: Message): void {
+  for (const execution of value.executions ?? []) if (execution.rootMessageId === message.id || execution.id === message.executionId) {
+    if (execution.state !== "failed" || execution.pendingControl) reject("EXECUTION_RETRY_UNSAFE");
+    if (execution.budget.calls >= execution.budget.maxCalls || execution.budget.elapsedMs >= execution.budget.maxDurationMs) reject("EXECUTION_BUDGET_EXHAUSTED");
+    execution.state = "active"; execution.revision++;
+  }
+}

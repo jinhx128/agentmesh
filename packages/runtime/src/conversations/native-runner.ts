@@ -84,9 +84,13 @@ export class NativeConversationRunner implements ConversationTurnRunner {
             throw new Error("provider session identity differs from owned member binding");
           }
           text = providerFinal.finalText;
-          if (turn.workItemId) {
+          if (turn.workItemId || turn.executionId) {
             const body = text.trim(), wrapped = /^```(?:json)?\s*\n([\s\S]*?)\n```$/.exec(body);
-            workOutput = ConversationWorkOutputWithFilesSchema.parse(JSON.parse(wrapped ? wrapped[1] : body)); text = workOutput.text;
+            // Plain replies remain compatible; only schema-validated JSON may request effects.
+            workOutput = turn.workItemId || wrapped || body.startsWith("{")
+              ? ConversationWorkOutputWithFilesSchema.parse(JSON.parse(wrapped ? wrapped[1] : body))
+              : { text, disposition: "done", actions: [] };
+            text = workOutput.text;
             if (turn.reviewTask && !workOutput.review) throw new Error("TASK_REVIEW_EVIDENCE_REQUIRED");
             // Reject the protocol before any runtime file action can have an effect.
             if (workOutput.fileActions?.length && (turn.channel !== 'execution' || workOutput.actions.length)) throw new Error('FILE_ACTION_INVALID');
@@ -94,7 +98,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
         }
         catch { state = "failed"; code = "PROVIDER_PROTOCOL_INVALID"; }
       }
-      if(state==='succeeded'&&turn.channel==='execution'&&workOutput?.disposition==='done'&&!workOutput.fileActions?.length){const latest=this.api.store.read(conversation.workspaceId,conversation.id);try{assertFileCompletion(latest,turn.workItemId!,workspaceFileService(this.api.store,latest));}catch(e){toolResults=[{error:e instanceof Error?e.message:'FILE_CHECK_REQUIRED'}];workOutput={...workOutput,disposition:'continue'};}}
+      if(state==='succeeded'&&turn.channel==='execution'&&workOutput?.disposition==='done'&&!workOutput.fileActions?.length){const latest=this.api.store.read(conversation.workspaceId,conversation.id);try{assertFileCompletion(latest,(turn.workItemId ?? turn.executionId)!,workspaceFileService(this.api.store,latest));}catch(e){toolResults=[{error:e instanceof Error?e.message:'FILE_CHECK_REQUIRED'}];workOutput={...workOutput,disposition:'continue'};}}
       if(state==='succeeded'&&workOutput?.fileActions?.length){
         const executed=await executeConversationFileActions(this.api,conversation,turn.id,workOutput.fileActions);
         toolResults=executed.results;fileSources=executed.sources;

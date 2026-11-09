@@ -9,6 +9,7 @@ import { roomDirectory, writeRoomFile } from '../rooms/transactions.js';
 import { ConversationAttachmentStore } from './attachment-store.js';
 import { attachmentAccess } from './attachments.js';
 import { fileDigest } from '../workspaces/files.js';
+import { assertMessageExecutionTurn, messageExecution } from './message-executions.js';
 class FileEvidenceCommitError extends Error {
     constructor() { super('FILE_OPERATION_OUTCOME_UNKNOWN'); }
 }
@@ -23,14 +24,19 @@ export async function executeConversationFileActions(api: ReturnType<typeof crea
         hash: string;
     }> = [], results: unknown[] = [];
     const directory = roomDirectory(await api.store.activityRoot(value.workspaceId), ['file-actions'], true);
-    const tools = new ConversationFileTools(workspaceFileService(api.store, value), value.workspaceId, p => fileAccess(value, turn.participantId, rootId, p), async (fact) => { try { facts.push({ rootId, path: fact.path, access: fact.access, hash: fact.hash }); writeRoomFile(path.join(directory, `${turn.id}-${randomUUID()}.json`), JSON.stringify({ turnId: turn.id, ...fact, at: new Date().toISOString() })); await api.update(value.workspaceId, value.id, current => { const work = current.work!.find(w => w.goal.id === turn.workItemId)!; if (!work.execution)
-        throw Error('FILE_EXECUTION_NOT_AUTHORIZED'); const evidence = work.execution.evidence ??= []; if (evidence.length >= 512)
+    const receipt = (current: Conversation) => turn.executionId ? messageExecution(current, turn)?.files : current.work?.find(w => w.goal.id === turn.workItemId)?.execution;
+    const tools = new ConversationFileTools(workspaceFileService(api.store, value), value.workspaceId, p => fileAccess(value, turn.participantId, rootId, p), async (fact) => { try { facts.push({ rootId, path: fact.path, access: fact.access, hash: fact.hash }); writeRoomFile(path.join(directory, `${turn.id}-${randomUUID()}.json`), JSON.stringify({ turnId: turn.id, ...fact, at: new Date().toISOString() })); await api.update(value.workspaceId, value.id, current => { const execution = receipt(current); if (!execution)
+        throw Error('FILE_EXECUTION_NOT_AUTHORIZED'); const evidence = execution.evidence ??= []; if (evidence.length >= 512)
         throw Error('FILE_EVIDENCE_LIMIT'); const { operation, path, hash, passed } = fact; evidence.push({ operation, path, hash, ...(passed !== undefined ? { passed } : {}) }); }, 'file.operation', { turnId: turn.id, operation: fact.operation, path: fact.path, hash: fact.hash }); } catch { throw new FileEvidenceCommitError(); } });
     for (let i = 0; i < actions.length; i++) {
         const action = actions[i], latest = api.store.read(value.workspaceId, value.id);
-        if (latest.executionRootId !== rootId || latest.fileScope?.revision !== value.fileScope?.revision || latest.participants.find(m => m.id === turn.participantId)?.sessionEpoch !== turn.epoch || latest.pendingControl || latest.work?.find(w => w.goal.id === turn.workItemId)?.pendingControl)
+        if (turn.executionId) {
+            try { const execution = assertMessageExecutionTurn(latest, turn); if (execution.pendingControl || execution.state !== 'active') throw Error('EXECUTION_STOPPING'); }
+            catch { results.push({ error: 'FILE_SCOPE_CHANGED' }); break; }
+        }
+        if (!['starting', 'running'].includes(latest.turns?.find(t => t.id === turnId)?.state ?? '') || turn.executionEpoch !== undefined && latest.executionEpoch !== turn.executionEpoch || latest.executionRootId !== rootId || latest.fileScope?.revision !== value.fileScope?.revision || latest.participants.find(m => m.id === turn.participantId)?.sessionEpoch !== turn.epoch || latest.pendingControl || latest.work?.find(w => w.goal.id === turn.workItemId)?.pendingControl)
             { results.push({ error: 'FILE_SCOPE_CHANGED' }); break; }
-        if (action.operation !== 'attachment.write' && (latest.work?.find(w => w.goal.id === turn.workItemId)?.execution?.evidence?.length ?? 0) >= 512)
+        if (action.operation !== 'attachment.write' && (receipt(latest)?.evidence?.length ?? 0) >= 512)
             { results.push({ error: 'FILE_EVIDENCE_LIMIT' }); break; }
         if (action.operation === 'attachment.write') {
             const parent = latest.attachments?.find(a => a.id === action.attachmentId);

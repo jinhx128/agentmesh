@@ -4,6 +4,7 @@ import { ConversationAttachmentSchema } from "./conversation-attachments.js";
 import { WorkItemSchema } from "./work-items.js";
 import { RoomGoalSchema, RoomTaskSchema } from "./rooms.js";
 import { ExecutionRootSchema, FileScopeSchema, FileSourceSchema } from "./conversation-files.js";
+import { ConversationExecutionSchema } from "./conversation-executions.js";
 
 const Id = z.string().min(1).max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/);
 const Text = z.string().min(1);
@@ -54,6 +55,7 @@ export const ConversationTurnSchema = z.strictObject({
   configRevision: Revision, profileHash: Hash, profile: ConversationProfileSchema,
   inputMessageIds: z.array(Id).max(1000).optional(),
   supplementIds: z.array(Id).max(1000).optional(), authorityRevision: Revision.optional(),
+  executionId: Id.optional(), executionRevision: Revision.optional(), delegationId: Id.optional(), delegationRevision: Revision.optional(),
   taskId: Id.nullable().optional(), taskRevision: Revision.optional(), reviewTask: z.boolean().optional(),
   fileSources: z.array(FileSourceSchema).max(128).optional(),
   state: z.enum(["starting", "running", "succeeded", "failed", "cancelled", "unknown"]),
@@ -93,6 +95,7 @@ export const ConversationSchema = z.strictObject({
   transport: ConversationTransportSchema.optional(),
   attachments: z.array(ConversationAttachmentSchema).optional(),
   turns: z.array(ConversationTurnSchema).optional(), work: z.array(ConversationWorkSchema).optional(),
+  executions: z.array(ConversationExecutionSchema).optional(),
 }).superRefine((conversation, ctx) => {
   const enabled = conversation.participants.filter(p => p.enabled);
   if (enabled.length > 32) ctx.addIssue({ code: "custom", path: ["participants"], message: "conversation allows at most 32 enabled participants" });
@@ -123,6 +126,43 @@ export const ConversationSchema = z.strictObject({
   if (new Set((conversation.work ?? []).map(work => work.goal.id)).size !== (conversation.work ?? []).length) ctx.addIssue({ code: "custom", path: ["work"], message: "duplicate canonical goal" });
   for (const turn of conversation.turns ?? []) if (!conversation.participants.some(p => p.id === turn.participantId && turn.epoch <= p.sessionEpoch)
     || !conversation.transport?.messages.some(m => m.id === turn.messageId)) ctx.addIssue({ code: "custom", path: ["turns"], message: "turn scope mismatch" });
+  const executionIds = new Set<string>(), executionRoots = new Set<string>();
+  for (const execution of conversation.executions ?? []) {
+    const members = new Set(conversation.participants.map(p => p.id));
+    const root = conversation.transport?.messages.find(m => m.id === execution.rootMessageId && !m.senderParticipantId && !m.internal);
+    const edges = new Map(execution.delegations.map(edge => [edge.id, edge]));
+    const visiting = new Set<string>(), visited = new Set<string>();
+    const valid = (id: string): boolean => {
+      if (visiting.has(id)) return false;
+      if (visited.has(id)) return true;
+      const edge = edges.get(id); if (!edge) return false;
+      visiting.add(id);
+      const children = execution.delegations.filter(e => e.parentId === id).map(e => e.id);
+      if (![...edge.dependsOn, ...children].every(valid)) return false;
+      visiting.delete(id); visited.add(id); return true;
+    };
+    const rootKey = `${execution.rootMessageId}:${execution.ownerParticipantId}`;
+    const hasMessage = (id: string | null | undefined) => !id || !!conversation.transport?.messages.some(m => m.id === id);
+    if (executionIds.has(execution.id) || executionRoots.has(rootKey) || !root || !(root.effectiveParticipantIds ?? root.addressedParticipantIds).includes(execution.ownerParticipantId) || !members.has(execution.ownerParticipantId) || edges.size !== execution.delegations.length
+      || ![execution.resultMessageId, execution.closingMessageId].every(hasMessage)
+      || execution.delegations.some(edge => !members.has(edge.ownerParticipantId) || edge.reviewerParticipantId && !members.has(edge.reviewerParticipantId)
+        || edge.parentId && !edges.has(edge.parentId) || edge.depth !== (edge.parentId ? (edges.get(edge.parentId)?.depth ?? -1) + 1 : 1)
+        || new Set(edge.dependsOn).size !== edge.dependsOn.length || ![edge.dispatchMessageId, edge.resultMessageId, edge.reviewMessageId, ...edge.inputMessageIds].every(hasMessage))
+      || !execution.delegations.every(edge => valid(edge.id))) ctx.addIssue({ code: "custom", path: ["executions"], message: "message execution identity, participants or dependency graph invalid" });
+    executionIds.add(execution.id); executionRoots.add(rootKey);
+  }
+  for (const turn of conversation.turns ?? []) if (turn.executionId) {
+    const execution = conversation.executions?.find(e => e.id === turn.executionId), edge = execution?.delegations.find(d => d.id === turn.delegationId);
+    const source = conversation.transport?.messages.find(m => m.id === turn.messageId);
+    if (turn.workItemId || !execution || turn.executionRevision === undefined || turn.executionRevision > execution.revision
+      || (source?.executionId ? source.executionId !== turn.executionId || source.delegationId !== turn.delegationId
+        : source?.id !== execution?.rootMessageId || !!turn.delegationId))
+      ctx.addIssue({ code: "custom", path: ["turns"], message: "turn execution scope mismatch" });
+    if (turn.delegationId && (!edge || turn.delegationRevision === undefined || turn.delegationRevision > edge.revision
+      || (turn.reviewTask ? edge.reviewerParticipantId : edge.ownerParticipantId) !== turn.participantId)
+      || !turn.delegationId && execution?.ownerParticipantId !== turn.participantId)
+      ctx.addIssue({ code: "custom", path: ["turns"], message: "turn delegation authority mismatch" });
+  }
   const attachments = new Map((conversation.attachments ?? []).map(attachment => [attachment.id, attachment]));
   if (attachments.size !== (conversation.attachments ?? []).length) ctx.addIssue({ code: "custom", path: ["attachments"], message: "duplicate attachment" });
   const visited = new Set<string>(), visiting = new Set<string>();
@@ -143,6 +183,9 @@ export const ConversationSchema = z.strictObject({
   }
   const messages = new Map((conversation.transport?.messages ?? []).map(message => [message.id, message]));
   for (const message of messages.values()) {
+    const execution = message.executionId ? conversation.executions?.find(e => e.id === message.executionId) : undefined;
+    if (message.executionId && (!execution || message.workItemId || message.delegationId && !execution.delegations.some(d => d.id === message.delegationId))
+      || message.delegationId && !message.executionId) ctx.addIssue({ code: "custom", path: ["transport", "messages"], message: "message execution scope mismatch" });
     if (message.senderParticipantId && (!conversation.participants.some(p => p.id === message.senderParticipantId) || !message.inputMessageIds?.length)
       || message.inputMessageIds?.some(id => !messages.has(id) || messages.get(id)!.sequence >= message.sequence)
       || message.attachmentIds?.some(id => !attachments.has(id))) ctx.addIssue({ code: "custom", path: ["transport", "messages"], message: "message source provenance or attachment scope invalid" });

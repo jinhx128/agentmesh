@@ -1,10 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { assertWorkAuthorityChange, type Conversation, type ConversationCommand, type ConversationProfile } from "@agentmesh/core";
 import { isMemberQueueHead, queueSequence } from "./member-queue.js";
-
-export class ConversationControlError extends Error {
-  constructor(readonly status: number, readonly code: string) { super(code); }
-}
+import { claimMessageExecution, suspendMessageExecutions } from "./message-executions.js";
+import { ConversationControlError } from "./control-error.js";
+export { ConversationControlError } from "./control-error.js";
 function conflict(code: string): never { throw new ConversationControlError(409, code); }
 export const profileHash = (profile: ConversationProfile): string => createHash("sha256").update(JSON.stringify(profile)).digest("hex");
 const active = (state: string) => ["starting", "running", "unknown"].includes(state);
@@ -65,6 +64,7 @@ export function freezeConversationTurn(value: Conversation, messageId: string, p
     supplementIds: message.taskId ? [] : (work?.supplements ?? []).filter(item => item.state === "pending" && value.transport!.messages.some(source => source.id === item.messageId && source.sequence <= queueSequence(value, message))).map(item => item.id), ...(work ? { authorityRevision: work.authority.authorityRevision } : {}),
     ...(task ? { taskId: task.id, taskRevision: task.revision, reviewTask: message.reviewTask ?? false } : {}) };
   if (work) { work.goal.budget.chargedCalls++; if (turn.supplementIds?.length) delete work.pendingSupplementState; }
+  else claimMessageExecution(value, message, participantId, turn);
   (value.turns ??= []).push(turn); message.status = "running";
   (message.deliveries ??= []).push({ participantId, turnId: turn.id, state: "starting", outputMessageId: null });
   (message.attempts ??= []).push({ id: turn.id, epoch: turn.epoch, state: "starting", code: null, unspawned: true, startedAt: null, endedAt: null });
@@ -102,6 +102,7 @@ export function applyMemberControl(value: Conversation, command: Extract<Convers
   const remaining = value.participants.filter(p => p.enabled && p.id !== target.id);
   if (!remaining.length) conflict("LAST_PARTICIPANT");
   assertParticipantIdle(value, target.id);
+  if (memberRemovalImpact(value, target.id).executionIds.length) conflict("MEMBER_EXECUTION_ACTIVE");
   if ((value.work ?? []).some(work => !terminal(work.goal.state) && (work.authority.coordinatorParticipantId === target.id
     || work.authority.ownerParticipantId === target.id || work.tasks.some(task => !["done", "failed", "cancelled"].includes(task.state) && (task.ownerId === target.id || task.reviewerId === target.id))))) conflict("MEMBER_WORK_HANDOFF_REQUIRED");
   const pending = value.transport?.messages.filter(message => {
@@ -160,6 +161,7 @@ export function settleConversationControl(value: Conversation): boolean {
   value.state = deleted ? "deleted" : "paused";
   value.transport!.queue.frozen = true; value.transport!.queue.reason = deleted ? "deleted" : "user";
   if (deleted) cancelQueuedMessages(value);
+  suspendMessageExecutions(value, deleted ? "cancel" : "pause");
   for (const work of value.work ?? []) if (!terminal(work.goal.state)) {
     work.goal.state = deleted ? "cancelled" : "paused";
     work.goal.revision++;
@@ -178,6 +180,7 @@ export function requestConversationControl(value: Conversation, kind: "pause" | 
   }
   value.transport!.queue.frozen = true; value.transport!.queue.reason = "user";
   value.pendingControl = { kind, requestId, requestedAt: new Date().toISOString(), state: "stopping" };
+  suspendMessageExecutions(value, kind === "delete" ? "cancel" : "pause");
   if (kind === "delete") cancelQueuedMessages(value);
   return settleConversationControl(value) ? kind === "delete" ? "deleted" : "paused" : "stopping";
 }
@@ -188,5 +191,7 @@ export function memberRemovalImpact(value: Conversation, participantId: string) 
   const workItemIds = (value.work ?? []).filter(work => !terminal(work.goal.state) && (work.authority.ownerParticipantId === participantId || work.authority.coordinatorParticipantId === participantId
     || work.tasks.some(t => !["done", "failed", "cancelled"].includes(t.state) && (t.ownerId === participantId || t.reviewerId === participantId)))).map(work => work.goal.id);
   let activeOrUnknown = false; try { assertParticipantIdle(value, participantId); } catch { activeOrUnknown = true; }
-  return { revision: value.revision, participantId, pendingMessageIds, workItemIds, activeOrUnknown };
+  const executionIds = (value.executions ?? []).filter(execution => !terminal(execution.state) && (execution.ownerParticipantId === participantId
+    || execution.delegations.some(edge => !["done", "failed", "cancelled"].includes(edge.state) && (edge.ownerParticipantId === participantId || edge.reviewerParticipantId === participantId)))).map(execution => execution.id);
+  return { revision: value.revision, participantId, pendingMessageIds, workItemIds, executionIds, activeOrUnknown };
 }

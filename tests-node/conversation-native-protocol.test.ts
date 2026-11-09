@@ -10,7 +10,7 @@ import {conversationContext} from '../packages/runtime/src/conversations/context
 import {runRuntimeService} from '../packages/runtime/src/service/server.js';
 import {ConversationClient} from '../packages/sdk/src/client.js';
 
-for(const channel of ['control','execution'] as const)test(`${channel} invalid file actions fail before effects instead of requiring unknown reconciliation`,async()=>{
+for(const mode of ['work', 'message'] as const) for(const channel of ['control','execution'] as const)test(`${mode} ${channel} invalid file actions fail before effects instead of requiring unknown reconciliation`,async()=>{
  const root=realpathSync(mkdtempSync(path.join(os.tmpdir(),'am-native-protocol-'))),workspace=path.join(root,'workspace'),bin=path.join(root,'bin'),oldPath=process.env.PATH;
  mkdirSync(workspace);mkdirSync(bin);
  const body={text:'invalid action combination',disposition:'continue',actions:channel==='execution'?[{kind:'task.delegate',id:'t',ownerParticipantId:'unused',title:'task',request:'task',dependsOn:[]}]:[],fileActions:[{operation:'write',path:'output.txt',content:'must not write',expectedHash:null}]};
@@ -23,7 +23,7 @@ for(const channel of ['control','execution'] as const)test(`${channel} invalid f
   const c=(await client.create({workspaceId:ws.id,title:'protocol fixture',mode:'single',primaryParticipantIndex:0,participants:[{profileId:'direct',name:'A',responsibility:'test',profile}]})).conversationId;
   let v=api.store.read(ws.id,c);
   if(channel==='execution'){await client.command(ws.id,c,{kind:'files.configure',expectedScopeRevision:0,grants:[{participantId:v.primaryParticipantId,path:'output.txt',kind:'file',access:'edit'}]},'files',v.revision);v=api.store.read(ws.id,c);}
-  await client.command(ws.id,c,{kind:'work.create',text:'produce a result'},'work',v.revision);
+  await client.command(ws.id,c,{kind:mode === 'work' ? 'work.create' : 'send',text:'produce a result'},'work',v.revision);
   const turn=await api.update(ws.id,c,current=>freezeConversationTurn(current,current.transport!.messages[0].id,current.primaryParticipantId),'test.freeze');
   v=api.store.read(ws.id,c);const result=await new NativeConversationRunner(api).run({conversation:v,turn,context:conversationContext(v,v.primaryParticipantId),signal:new AbortController().signal});
   assert.equal(result.state,'failed');assert.equal(result.code,'PROVIDER_PROTOCOL_INVALID');assert.ok(result.endedAt);assert.equal(result.unspawned,false);

@@ -1,7 +1,7 @@
 import type { Conversation } from '@agentmesh/core';
 import { WorkspaceFileService, fileDigest } from '../workspaces/files.js';
-export function assertFileCompletion(value: Conversation, workId: string, files: WorkspaceFileService) { const work = value.work?.find(w => w.goal.id === workId); if (!work?.execution)
-    return; const evidence = work.execution.evidence ?? [], last = new Map<string, typeof evidence[number]>(); for (const item of evidence)
+export function assertFileCompletion(value: Conversation, workId: string, files: WorkspaceFileService) { const receipt = value.work?.find(w => w.goal.id === workId)?.execution ?? value.executions?.find(e => e.id === workId)?.files; if (!receipt)
+    return; if (receipt.rootId !== value.executionRootId) throw Error('EXECUTION_ROOT_CHANGED'); const evidence = receipt.evidence ?? [], last = new Map<string, typeof evidence[number]>(); for (const item of evidence)
     if (item.operation === 'write' || item.operation === 'delete')
         last.set(item.path, item); for (const item of last.values()) {
     if (item.operation === 'delete') {

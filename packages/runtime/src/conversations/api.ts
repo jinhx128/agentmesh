@@ -11,6 +11,7 @@ import { attachmentAccess } from "./attachments.js";
 import { expandHistoryGrant, validateHistorySelection } from "./grants.js";
 import { commitConversationIntent } from "./intent-routing.js";
 import { applyWorkControl, queueWorkContinuation, acceptWorkResult } from "./work-controls.js";
+import { controlMessageExecution, resumeMessageExecutions, retryMessageExecution } from "./message-executions.js";
 import { ConversationAttachmentStore } from "./attachment-store.js";
 import {handleWorkspaceFiles,validateWorkspaceReference,workspaceFileService}from"../workspaces/file-api.js";
 import {configureFileScope}from"../workspaces/file-scope.js";
@@ -227,7 +228,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (!value.participants.some(p => p.id === participantId && p.enabled)) throw new ApiError(404, "PARTICIPANT_NOT_FOUND");
             return view({ ...value, historyGrants: value.historyGrants.filter(grant => grant.recipientParticipantId === participantId),
               providerSessionBindings: value.providerSessionBindings.filter(binding => binding.participantId === participantId),
-              attachments: value.attachments?.filter(attachment => attachmentAccess(value, attachment.id, participantId)), work: undefined, turns: undefined,
+              attachments: value.attachments?.filter(attachment => attachmentAccess(value, attachment.id, participantId)), work: undefined, turns: undefined, executions: undefined,
               transport: value.transport ? { ...value.transport, messages: visibleConversationMessages(value, participantId) } : undefined });
           }
           if (match[2] === "messages" && request.method === "GET") {
@@ -294,6 +295,10 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             applyMemberControl(value, command, envelope.requestId);
           } else if (command.kind === "work.control") {
             applyWorkControl(value, command);
+          } else if (command.kind === "execution.control") {
+            if (value.pendingControl || value.state !== "active" || transport.queue.frozen) throw new ApiError(409, "CONVERSATION_NOT_ACTIVE");
+            if (command.allowance && command.action !== "resume") throw new ApiError(400, "EXECUTION_ALLOWANCE_INVALID");
+            controlMessageExecution(value, command.executionId, command.action, command.expectedExecutionRevision, command.allowance);
           } else if (command.kind === "work.create") {
             if (value.pendingControl?.kind === "delete") throw new ApiError(409, "CONVERSATION_DELETING");
             messageId = randomUUID(); const participants = command.participantIds ?? [value.primaryParticipantId];
@@ -422,6 +427,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             const message = transport.messages.find(message => message.id === command.messageId);
             if (!message) throw new ApiError(404, "NOT_FOUND");
             if (!conversationMessageEvidence(value, message).canRetry) throw new ApiError(409, "RETRY_REQUIRES_UNSPAWNED");
+            retryMessageExecution(value, message);
             message.status = "queued";
             message.deliveries = [];
             messageId = message.id;
@@ -432,6 +438,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
               assertConversationQuiescent(value);
               value.state = "active";
               transport.queue = { frozen: false, reason: "none", ownerInstanceId: context.instanceId };
+              resumeMessageExecutions(value);
               for (const work of value.work ?? []) {
                 if (work.goal.state !== "paused" || !work.conversationSuspendedState) continue;
                 work.goal.state = work.conversationSuspendedState; work.goal.revision++;

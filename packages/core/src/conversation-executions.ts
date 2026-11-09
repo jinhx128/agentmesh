@@ -1,0 +1,25 @@
+import { z } from "zod";
+
+const Id = z.string().min(1).max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/);
+const Revision = z.number().int().nonnegative();
+const Hash = z.string().regex(/^[a-f0-9]{64}$/);
+
+/** Runtime receipts for a message and its child calls, without a product task model. */
+export const ConversationExecutionSchema = z.strictObject({
+  id: Id, rootMessageId: Id, ownerParticipantId: Id, revision: Revision,
+  state: z.enum(["active", "waiting", "paused", "completed", "failed", "cancelled"]),
+  waitingReason: z.enum(["user", "budget"]).optional(),
+  budget: z.strictObject({ calls: Revision, maxCalls: z.number().int().positive(), elapsedMs: Revision, maxDurationMs: z.number().int().positive() }),
+  files: z.strictObject({ rootId: Id, scopeRevision: Revision,
+    evidence: z.array(z.strictObject({ operation: z.string().max(16), path: z.string().max(4096), hash: Hash, passed: z.boolean().optional() })).max(512) }).optional(),
+  delegations: z.array(z.strictObject({
+    id: Id, parentId: Id.nullable(), ownerParticipantId: Id, reviewerParticipantId: Id.nullable(),
+    request: z.string().min(1).max(16000), dependsOn: z.array(Id).max(32), depth: z.number().int().min(1).max(3), revision: Revision,
+    state: z.enum(["queued", "running", "waiting", "reviewing", "changes_requested", "done", "failed", "cancelled"]),
+    inputMessageIds: z.array(Id).max(1000), dispatchMessageId: Id.nullable(), resultMessageId: Id.nullable(), reviewMessageId: Id.nullable().optional(),
+  })).max(32),
+  resultMessageId: Id.nullable(), closingMessageId: Id.nullable(),
+  pendingControl: z.enum(["pause", "cancel"]).optional(),
+  suspendedState: z.enum(["active", "waiting"]).optional(),
+});
+export type ConversationExecution = z.infer<typeof ConversationExecutionSchema>;
