@@ -1,0 +1,194 @@
+{
+  "at": "2026-11-09T16:46:00.152Z",
+  "scope": "新会话入口精简与本地工作空间选择",
+  "installation": {
+    "at": "2026-11-09T16:40:22.885Z",
+    "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+    "stage": "/Users/zz/.local/share/agentmesh/app-updates/workspace-picker-20261110-1794242422792",
+    "backup": "/Users/zz/.local/share/agentmesh/app-backups/workspace-picker-20261110-1794242422792",
+    "frontendHash": "d219dc652baf5d0653febe00d5bec0b086d0c7ea83500c03557500d313e9132f",
+    "nativeHash": "303c32df3c91d555e13a20a39e914c89f711197e5b921a76caba66450449350c",
+    "otherResourcesHash": "36606a0ba488ba5215042235de4fb2a0443bbf67ad1b5cab0a386b792d547f19",
+    "before": {
+      "instanceId": "8f67610c-05a6-4365-a1f1-3cabb5158258",
+      "epoch": 89,
+      "status": {
+        "instanceId": "8f67610c-05a6-4365-a1f1-3cabb5158258",
+        "epoch": 89,
+        "protocolVersion": 1,
+        "dataVersion": 1,
+        "state": "running",
+        "url": "http://127.0.0.1:51600",
+        "pid": 26781,
+        "clients": 1,
+        "stopping": false
+      },
+      "impact": {
+        "instanceId": "8f67610c-05a6-4365-a1f1-3cabb5158258",
+        "epoch": 89,
+        "protocolVersion": 1,
+        "dataVersion": 1,
+        "clients": 1,
+        "stopping": false,
+        "activeCalls": 0,
+        "unknownCalls": 0,
+        "workspaces": []
+      }
+    },
+    "installed": true,
+    "installedAt": "2026-11-09T16:41:07.088Z",
+    "afterInstall": {
+      "instanceId": "8f67610c-05a6-4365-a1f1-3cabb5158258",
+      "epoch": 89,
+      "status": {
+        "instanceId": "8f67610c-05a6-4365-a1f1-3cabb5158258",
+        "epoch": 89,
+        "protocolVersion": 1,
+        "dataVersion": 1,
+        "state": "running",
+        "url": "http://127.0.0.1:51600",
+        "pid": 26781,
+        "clients": 0,
+        "stopping": false
+      },
+      "impact": {
+        "instanceId": "8f67610c-05a6-4365-a1f1-3cabb5158258",
+        "epoch": 89,
+        "protocolVersion": 1,
+        "dataVersion": 1,
+        "clients": 0,
+        "stopping": false,
+        "activeCalls": 0,
+        "unknownCalls": 0,
+        "workspaces": []
+      }
+    }
+  },
+  "verification": {
+    "node": {
+      "command": "npm run build:node",
+      "exitCode": 0,
+      "log": "/tmp/am-workspace-picker-build.log"
+    },
+    "ui": {
+      "command": "node --test dist-node/tests-node/workspace-conversation-ui.test.js",
+      "exitCode": 0,
+      "passed": 22,
+      "log": "/tmp/am-workspace-picker-ui.log",
+      "redLog": "/tmp/am-workspace-picker-red.log"
+    },
+    "frontend": {
+      "command": "npm run build:studio-frontend",
+      "exitCode": 0,
+      "log": "/tmp/am-workspace-picker-frontend.log"
+    },
+    "sidecar": {
+      "command": "node dist-node/apps/studio-desktop/src/sidecar-bundle.js --verify",
+      "exitCode": 0,
+      "log": "/tmp/am-workspace-picker-sidecar.log"
+    },
+    "rust": {
+      "command": "TAURI_CONFIG=<Verified config> cargo test --manifest-path apps/studio-desktop/src-tauri/Cargo.toml --lib",
+      "exitCode": 0,
+      "passed": 11,
+      "log": "/tmp/am-workspace-picker-rust-final.log"
+    },
+    "nativeBuild": {
+      "command": "TAURI_CONFIG=<Verified config> cargo build --locked --manifest-path apps/studio-desktop/src-tauri/Cargo.toml",
+      "exitCode": 0,
+      "log": "/tmp/am-workspace-picker-native-final.log"
+    },
+    "boundaries": {
+      "command": "npm run check:boundaries",
+      "exitCode": 0,
+      "log": "/tmp/am-workspace-picker-boundaries.log"
+    },
+    "browser": {
+      "triggerWidth": 180,
+      "menuWidth": 260,
+      "cancelPreservedDraft": true,
+      "failureVisibleInDialog": true,
+      "retrySelectedWorkspace": true,
+      "draftPreservedAfterSuccess": true,
+      "emptyRegistryEntryAvailable": true,
+      "lateRegistrationDidNotNavigateBack": true,
+      "fixtureRequests": "/tmp/am-workspace-picker-fixture.log"
+    },
+    "native": {
+      "folderDialogOpened": true,
+      "cancelPreservedDraft": true,
+      "existingDirectorySelected": true,
+      "noDuplicateWorkspace": true,
+      "originalEmptyDraftRestored": true,
+      "workspaceGroupsRetained": true,
+      "oldHeaderAndCentralPlusRemoved": true,
+      "screenshot": "/tmp/am-workspace-picker-native-final.png"
+    },
+    "runtime": {
+      "at": "2026-11-09T16:43:47.197Z",
+      "instanceId": "8f67610c-05a6-4365-a1f1-3cabb5158258",
+      "epoch": 89,
+      "checks": {
+        "status": {
+          "status": 200,
+          "identityMatches": true
+        },
+        "impact": {
+          "status": 200,
+          "identityMatches": true
+        },
+        "workspaces": {
+          "status": 200,
+          "identityMatches": true
+        },
+        "conversations": {
+          "status": 200,
+          "identityMatches": true
+        },
+        "filesRoot": {
+          "status": 200,
+          "identityMatches": true
+        },
+        "filesList": {
+          "status": 200,
+          "identityMatches": true
+        }
+      },
+      "status": {
+        "instanceId": "8f67610c-05a6-4365-a1f1-3cabb5158258",
+        "epoch": 89,
+        "protocolVersion": 1,
+        "dataVersion": 1,
+        "state": "running",
+        "url": "http://127.0.0.1:51600",
+        "pid": 26781,
+        "clients": 1,
+        "stopping": false
+      },
+      "impact": {
+        "instanceId": "8f67610c-05a6-4365-a1f1-3cabb5158258",
+        "epoch": 89,
+        "protocolVersion": 1,
+        "dataVersion": 1,
+        "clients": 1,
+        "stopping": false,
+        "activeCalls": 0,
+        "unknownCalls": 0,
+        "workspaces": []
+      },
+      "workspaceCount": 1,
+      "conversationCount": 2,
+      "fileCount": 22,
+      "conversation": {
+        "id": "c-c0ae8eb86c02750eeea5f754688262d949f6ef8a",
+        "workspaceId": "fd726210-46a9-4cb0-b6ff-90a0df0d966a",
+        "revision": 38
+      },
+      "passed": true
+    }
+  },
+  "fullSuiteRun": false,
+  "externalReviewRun": false,
+  "p7Gate": "not_ready",
+  "remaining": "P7.Z 有效独立外审结论缺口"
+}

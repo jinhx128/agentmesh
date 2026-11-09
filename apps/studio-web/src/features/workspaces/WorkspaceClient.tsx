@@ -144,17 +144,19 @@ export function WorkspaceClient() {
         }).catch(() => { });
         return () => { disposed = true; release?.(); };
     }, [client]);
+    const registerWorkspace = async (path: string) => {
+        const workspace = await client.postJson<WorkspaceMeta>("/api/v1/workspaces", { path, requestId: crypto.randomUUID() });
+        const value = await client.getJson<{ workspaces: WorkspaceMeta[] }>("/api/v1/workspaces");
+        setWorkspaces(value.workspaces.filter(w => w.enabled !== false));
+        return workspace;
+    };
     const open = async (path: string) => {
         const generation = ++openGeneration.current;
         setBusy(true);
         setError(undefined);
         try {
-            const workspace = await client.postJson<WorkspaceMeta>("/api/v1/workspaces", { path, requestId: crypto.randomUUID() });
-            const value = await client.getJson<{
-                workspaces: WorkspaceMeta[];
-            }>("/api/v1/workspaces");
+            const workspace = await registerWorkspace(path);
             if (generation === openGeneration.current) {
-                setWorkspaces(value.workspaces.filter(w => w.enabled !== false));
                 setWorkspaceId(workspace.id);
                 setSelected("");
                 setManual(false);
@@ -279,11 +281,11 @@ export function WorkspaceClient() {
     };
     const resumeAfterOpen = () => setRefreshVersion(value => value + 1);
     const reconnecting = isRuntimeConnectionError(error);
-    return <><DesktopQuitDialog /><WorkspaceView workspaces={workspaces} workspaceId={workspaceId} conversations={conversations} tools={tools} selected={selected} onOpen={path => void open(path)} onWorkspace={id => { setWorkspaceId(id); setCreating(false); }} onDeleteConversation={target => setDeleteTarget({ workspaceId: target.workspaceId, conversationId: target.id, revision: target.revision, title: target.title })} onSelect={(id, scope) => { resumeAfterOpen(); if (scope)
+    return <><DesktopQuitDialog /><WorkspaceView workspaces={workspaces} workspaceId={workspaceId} conversations={conversations} tools={tools} selected={selected} onWorkspace={id => { setWorkspaceId(id); setCreating(false); }} onDeleteConversation={target => setDeleteTarget({ workspaceId: target.workspaceId, conversationId: target.id, revision: target.revision, title: target.title })} onSelect={(id, scope) => { resumeAfterOpen(); if (scope)
         setWorkspaceId(scope); setSelected(id); setCreating(false); setManual(false); setSettings(false); setRecords(undefined); }} onCreate={scope => void startCreate(scope)} onRecords={() => { setManual(false); setSettings(false); void showRecords(); }} onManual={() => { setManual(value => !value); setSettings(false); setRecords(undefined); }} onSettings={() => { setSettings(value => !value); setManual(false); setRecords(undefined); }} busy={busy} error={error} panelFocus={attachmentFocus} panelKey={current ? JSON.stringify([current.workspaceId, current.id, current.executionRootId]) : undefined} panel={!records && !creating && current ? onOpenFile => <WorkspaceFilesPanel client={client} conversation={current} connectionVersion={connectionVersion} onConnectionError={failure => { interrupted.current = true; setError(errorText(failure)); }} focusAttachmentId={attachmentFocus} onOpenFile={onOpenFile} onReference={id => { setComposerOptions(value => { const before = value[draftKey] ?? { participantIds: [], attachmentIds: [] }; return { ...value, [draftKey]: { ...before, attachmentIds: [...new Set([...before.attachmentIds, id])] } }; }); setRefreshVersion(v => v + 1); }}/> : undefined}>
     {settings ? <WorkspaceSettingsView client={client}/>
             : manual ? <ManualView /> : records ? recordsLoading && !records.length ? <Group><Loader size="sm"/><Text>读取本机运行记录…</Text></Group> : <WorkspaceActivityRecords client={client} records={records} workspaces={workspaces} onOpenConversation={(workspaceId, conversationId) => { resumeAfterOpen(); setWorkspaceId(workspaceId); setSelected(conversationId); setRecords(undefined); }}/>
-                : creating ? <NewConversation tools={tools} client={client} busy={busy} workspaces={workspaces} workspaceId={workspaceId} onWorkspace={id => { setWorkspaceId(id); setSelected(""); }} onCreate={create}/>
+                : creating ? <NewConversation onOpenWorkspace={registerWorkspace} tools={tools} client={client} busy={busy} workspaces={workspaces} workspaceId={workspaceId} onWorkspace={id => { setWorkspaceId(id); setSelected(""); }} onCreate={create}/>
                 : current ? <Stack className="workspace-conversation">
         <header className="conversation-topbar"><div><Title order={2}>{current.title}</Title><Text size="xs" c="dimmed">{workspaces.find(w => w.id === workspaceId)?.label} / {current.participants.filter(p => p.enabled).length === 1 ? "持续会话" : "团队会话 · 全员消息流"}</Text></div><span className="conversation-state-label">{reconnecting ? "正在连接" : current.pendingControl ? "正在停止并核对" : shouldAutoResumeOnOpen(current) ? "正在恢复" : current.transport?.queue.frozen ? "已暂停" : current.state === "deleted" ? "已删除" : "会话已连接"}</span><details className="conversation-actions"><summary aria-label="会话操作">···</summary><div className="conversation-action-menu">
 
@@ -344,13 +346,12 @@ export function WorkspaceClient() {
         }}>{controlTarget?.action === "accept" ? "确认采纳此成果" : "确认取消此工作"}</Button></Group></Stack></Modal>
   </>;
 }
-export function WorkspaceView({ workspaces, workspaceId, conversations, selected, onOpen, onSelect, onDeleteConversation, onCreate, onRecords, onManual, onSettings, busy, error, children, panel, panelKey, panelFocus }: {
+export function WorkspaceView({ workspaces, workspaceId, conversations, selected, onSelect, onDeleteConversation, onCreate, onRecords, onManual, onSettings, busy, error, children, panel, panelKey, panelFocus }: {
     workspaces: WorkspaceMeta[];
     workspaceId?: string;
     conversations: ConversationView[];
     tools: ToolOption[];
     selected?: string;
-    onOpen: (path: string) => void;
     onWorkspace?: (id: string) => void;
     onSelect: (id: string, workspaceId?: string) => void;
     onDeleteConversation?: (conversation: ConversationView) => void;
@@ -370,7 +371,6 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, selected
     const [navigationWidth, setNavigationWidth] = useState(preferences.navigationWidth);
     const [width, setWidth] = useState(preferences.filesWidth), [previewWidth, setPreviewWidth] = useState(preferences.previewWidth);
     const [paneViewportWidth, setPaneViewportWidth] = useState(1600);
-    const [openDirectory, setOpenDirectory] = useState(false), [directory, setDirectory] = useState("");
     const [resizingNavigation, setResizingNavigation] = useState(false), [resizingFiles, setResizingFiles] = useState(false), [resizingPreview, setResizingPreview] = useState(false);
     const [previewTabs, setPreviewTabs] = useState<WorkspaceFilePreviewTab[]>([]), [activePreviewKey, setActivePreviewKey] = useState<string>(), [previewOpen, setPreviewOpen] = useState(false);
     const clientRef = useRef<HTMLElement>(null), fileTrigger = useRef<HTMLButtonElement>(null), navTrigger = useRef<HTMLButtonElement>(null);
@@ -468,7 +468,7 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, selected
     return <div className="workspace-app">
         <div className="workspace-toolbar"><Button ref={navTrigger} size="compact-xs" variant="subtle" aria-label="折叠工作空间栏" aria-expanded={left} onClick={() => setLeft(v => !v)}>▥</Button><span>AgentMesh</span><Button ref={fileTrigger} className="workspace-toolbar-panel" size="compact-xs" variant="subtle" aria-label={treeOpen ? "收起文件面板" : "展开文件面板"} title={treeOpen ? "收起文件面板" : "展开文件面板"} aria-expanded={treeOpen} onClick={() => setRight(v => !v)}><FilesPanelIcon size={23}/></Button></div>
         <main ref={clientRef} className={`workspace-client${resizingNavigation || resizingFiles || resizingPreview ? ' is-resizing-files' : ''}`} style={{ gridTemplateColumns: columns }} data-studio-section="workspace-client">
-            <aside className="workspace-navigation" hidden={!left}><WorkspaceNavigation workspaces={workspaces} conversations={conversations} selected={selected} workspaceId={workspaceId} busy={busy} onDeleteConversation={onDeleteConversation} onSelect={(id, scope) => { onSelect(id, scope); if (window.matchMedia('(max-width: 999px)').matches) { setLeft(false); navTrigger.current?.focus(); } }} onCreate={onCreate} onOpen={() => setOpenDirectory(true)} onRecords={onRecords} onSettings={onSettings} onManual={onManual}/></aside>
+            <aside className="workspace-navigation" hidden={!left}><WorkspaceNavigation workspaces={workspaces} conversations={conversations} selected={selected} workspaceId={workspaceId} busy={busy} onDeleteConversation={onDeleteConversation} onSelect={(id, scope) => { onSelect(id, scope); if (window.matchMedia('(max-width: 999px)').matches) { setLeft(false); navTrigger.current?.focus(); } }} onCreate={onCreate} onRecords={onRecords} onSettings={onSettings} onManual={onManual}/></aside>
             {left && <div className="workspace-file-resizer" role="separator" tabIndex={0} aria-label="拖动调整工作空间导航宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={NAVIGATION_MIN_WIDTH} aria-valuemax={NAVIGATION_MAX_WIDTH} aria-valuenow={fitted.navigationWidth} title={`拖动调整导航宽度，双击恢复 ${NAVIGATION_DEFAULT_WIDTH}px`} onPointerDown={event => beginResize(event, 'navigation')} onPointerMove={resizeNavigation} onPointerUp={event => stopResize(event, 'navigation')} onPointerCancel={event => stopResize(event, 'navigation')} onDoubleClick={() => setNavigationWidth(NAVIGATION_DEFAULT_WIDTH)} onKeyDown={resizeNavigationWithKeyboard}/>}
             <section className="workspace-main" aria-label="统一会话">{error && (isRuntimeConnectionError(error) ? <div className="conversation-connection-note" role="status"><Loader size={14}/><span>正在重新连接本地服务…{error.includes("操作未收到确认") && "刚才的操作未收到确认，恢复后请核对状态。"}</span></div> : <Alert color="red">{error}</Alert>)}{children}</section>
             {previewVisible && <div className="workspace-file-resizer" role="separator" tabIndex={0} aria-label="拖动调整文件预览宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={FILE_PREVIEW_MIN_WIDTH} aria-valuemax={FILE_PREVIEW_MAX_WIDTH} aria-valuenow={fitted.previewWidth} title={`拖动调整预览宽度，双击恢复 ${FILE_PREVIEW_DEFAULT_WIDTH}px`} onPointerDown={event => beginResize(event, 'preview')} onPointerMove={resizePreview} onPointerUp={event => stopResize(event, 'preview')} onPointerCancel={event => stopResize(event, 'preview')} onDoubleClick={() => setPreviewWidth(FILE_PREVIEW_DEFAULT_WIDTH)} onKeyDown={resizePreviewWithKeyboard}/>}
@@ -476,6 +476,5 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, selected
             {treeOpen && <div className="workspace-file-resizer" role="separator" tabIndex={0} aria-label="拖动调整文件面板宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={FILES_PANEL_MIN_WIDTH} aria-valuemax={FILES_PANEL_MAX_WIDTH} aria-valuenow={fitted.filesWidth} title={`拖动调整文件树宽度，双击恢复 ${FILES_PANEL_DEFAULT_WIDTH}px`} onPointerDown={event => beginResize(event, 'files')} onPointerMove={resizeFiles} onPointerUp={event => stopResize(event, 'files')} onPointerCancel={event => stopResize(event, 'files')} onDoubleClick={() => setWidth(FILES_PANEL_DEFAULT_WIDTH)} onKeyDown={resizeFilesWithKeyboard}/>}
             {treeOpen && <aside className="workspace-files-panel" aria-label="工作空间文件树">{panelContent}</aside>}
         </main>
-        <Modal centered opened={openDirectory} onClose={() => setOpenDirectory(false)} title="打开工作空间"><Stack><TextInput label="本地目录路径" placeholder="选择或输入本地目录" value={directory} onChange={e => setDirectory(e.currentTarget.value)}/><Text size="xs" c="dimmed">只登记目录，不执行项目脚本或授权写入。</Text><Button disabled={busy || !directory.trim()} onClick={() => { onOpen(directory.trim()); setOpenDirectory(false); }}>打开目录</Button></Stack></Modal>
     </div>;
 }

@@ -55,8 +55,10 @@ test("message execution status exposes bounded controls and hides internal conti
 });
 
 test("new navigation is workspace first and explains missing provider without the old Room entry", () => {
-  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(WorkspaceView, { workspaces: [], conversations: [], tools: [], onOpen: () => {}, onSelect: () => {}, onCreate: () => {} })));
-  assert.match(html, /工作空间/); assert.match(html, /打开目录/); assert.match(html, /运行记录/);
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(WorkspaceView, { workspaces: [], conversations: [], tools: [], onSelect: () => {}, onCreate: () => {} })));
+  assert.match(html, /工作空间/); assert.match(html, /运行记录/);
+  assert.doesNotMatch(html, /class="workspace-new" disabled/);
+  assert.doesNotMatch(html, /打开工作空间|workspace-section-label/);
   assert.doesNotMatch(html, /创建协作群|单次/);
   assert.deepEqual(allActivityRecordRoutes, ["/api/v1/calls", "/api/v1/runs", "/api/calls?scope=all", "/api/runs?scope=all"]);
   assert.notEqual(conversationDraftKey("workspace-a", "same"), conversationDraftKey("workspace-b", "same"));
@@ -73,7 +75,7 @@ test("new navigation is workspace first and explains missing provider without th
 
 test("one connection notice keeps an unconfirmed operation visible while reconnecting", () => {
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(WorkspaceView, {
-    workspaces: [], conversations: [], tools: [], onOpen() {}, onSelect() {}, onCreate() {},
+    workspaces: [], conversations: [], tools: [], onSelect() {}, onCreate() {},
     error: "正在重新连接本地服务。刚才的操作未收到确认，请连接恢复后核对状态。",
   })));
   assert.match(html, /刚才的操作未收到确认/);
@@ -207,7 +209,7 @@ test("direct tool profiles create independent participants without global regist
 });
 
 test("approved navigation groups conversations by workspace and retains the original AgentMesh brand",()=>{
- const props:any={workspaces:[{id:'w-a',path:'/projects/alpha',label:'alpha'},{id:'w-b',path:'/projects/beta',label:'beta'}],workspaceId:'w-a',selected:'a',conversations:[{id:'a',workspaceId:'w-a',title:'Alpha conversation',state:'active',participants:[]},{id:'b',workspaceId:'w-b',title:'Beta conversation',state:'active',participants:[]},{id:'deleted',workspaceId:'w-b',title:'Deleted conversation',state:'deleted',participants:[]}],tools:[],onOpen:()=>{},onSelect:()=>{},onDeleteConversation:()=>{},onCreate:()=>{}};
+ const props:any={workspaces:[{id:'w-a',path:'/projects/alpha',label:'alpha'},{id:'w-b',path:'/projects/beta',label:'beta'}],workspaceId:'w-a',selected:'a',conversations:[{id:'a',workspaceId:'w-a',title:'Alpha conversation',state:'active',participants:[]},{id:'b',workspaceId:'w-b',title:'Beta conversation',state:'active',participants:[]},{id:'deleted',workspaceId:'w-b',title:'Deleted conversation',state:'deleted',participants:[]}],tools:[],onSelect:()=>{},onDeleteConversation:()=>{},onCreate:()=>{}};
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceView,props)));
  assert.match(html,/aria-label="工作空间 alpha"/);assert.match(html,/aria-label="工作空间 beta"/);assert.match(html,/Alpha conversation/);assert.match(html,/Beta conversation/);assert.match(html,/aria-label="删除会话 Alpha conversation"/);assert.match(html,/brand\/agentmesh.svg/);assert.doesNotMatch(html,/Deleted conversation|\[已删除\]|今天|昨天|当前工作空间/);
 });
@@ -227,7 +229,7 @@ test("new members keep Claude as the established default while Codex and OpenCod
 });
 
 test("workspace uses bounded draggable dividers instead of width sliders",()=>{
- const props:any={workspaces:[{id:'w',path:'/projects/alpha',label:'alpha'}],workspaceId:'w',selected:'c',conversations:[{id:'c',workspaceId:'w',title:'Conversation',state:'active',participants:[]}],tools:[],onOpen:()=>{},onSelect:()=>{},onCreate:()=>{},panel:React.createElement('div',{},'panel content')};
+ const props:any={workspaces:[{id:'w',path:'/projects/alpha',label:'alpha'}],workspaceId:'w',selected:'c',conversations:[{id:'c',workspaceId:'w',title:'Conversation',state:'active',participants:[]}],tools:[],onSelect:()=>{},onCreate:()=>{},panel:React.createElement('div',{},'panel content')};
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceView,props)));
  assert.match(html,/拖动调整工作空间导航宽度/);assert.match(html,/拖动调整文件面板宽度/);assert.match(html,/aria-valuemin="180"/);assert.match(html,/aria-valuemax="600"/);assert.match(html,/aria-valuenow="330"/);assert.doesNotMatch(html,/aria-label="文件面板宽度"/);
 });
@@ -252,7 +254,7 @@ test("activity records use a compact master list and expose call/run filters",()
 
 test("new conversation is an inline page and composer suggestions render as an overlay list",()=>{
  const workspace=[{id:'w',path:'/workspace',label:'agentmesh',dev:1,ino:1}];
- const page=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(NewConversation,{tools:[],client:{} as any,busy:false,workspaces:workspace,workspaceId:'w',onWorkspace:()=>{},onCreate:async()=>{}})));
+ const page=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(NewConversation,{tools:[],client:{} as any,busy:false,workspaces:workspace,workspaceId:'w',onWorkspace:()=>{},onOpenWorkspace:async()=>workspace[0],onCreate:async()=>{}})));
  assert.match(page,/你想让成员做什么/);assert.match(page,/添加成员/);assert.match(page,/新会话输入/);assert.doesNotMatch(page,/mantine-Modal-root|aria-label="返回"/);
  const c:any={id:'c',workspaceId:'w',title:'Conversation',state:'active',revision:0,primaryParticipantId:'a',participants:[{id:'a',name:'A',enabled:true}],work:[]};
  const composer=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ConversationComposer,{client:{upload:async()=>{}} as any,conversation:c,text:'/',onText:()=>{},options:{participantIds:[],attachmentIds:[]},onOptions:()=>{},busy:false,onSubmit:async()=>{}})));

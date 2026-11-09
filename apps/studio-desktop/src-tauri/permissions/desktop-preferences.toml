@@ -7,3 +7,8 @@ commands.allow = ["get_desktop_preferences", "set_desktop_preferences"]
 identifier = "allow-desktop-lifecycle"
 description = "Allows the trusted Desktop UI to confirm or cancel an explicit quit choice."
 commands.allow = ["desktop_quit_cancel", "desktop_quit_confirm", "desktop_quit_presented"]
+
+[[permission]]
+identifier = "allow-workspace-directory-picker"
+description = "Allows the trusted Desktop UI to ask the user to select one local workspace directory."
+commands.allow = ["desktop_choose_workspace_directory"]

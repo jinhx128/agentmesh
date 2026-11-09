@@ -13,7 +13,19 @@ use tauri::{
     AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, WindowEvent,
 };
 use tauri_plugin_shell::{process::{CommandChild, CommandEvent}, ShellExt};
+use tauri_plugin_dialog::DialogExt;
 mod dropped_files;
+
+#[tauri::command]
+async fn desktop_choose_workspace_directory(window: WebviewWindow) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(folder) = window.dialog().file().set_parent(&window)
+            .set_title("选择工作空间").blocking_pick_folder() else { return Ok(None); };
+        let path = folder.into_path().map_err(|_| "请选择本机文件夹。")?;
+        if !path.is_absolute() || !path.is_dir() { return Err("请选择可访问的本机文件夹。".into()); }
+        path.into_os_string().into_string().map(Some).map_err(|_| "文件夹路径编码不受支持。".into())
+    }).await.map_err(|_| "无法打开文件夹选择器，请重试。".to_string())?
+}
 
 #[tauri::command]
 fn desktop_drop_file_chunk(state: State<'_, dropped_files::DroppedFiles>, id: String, offset: u64, length: usize) -> Result<String, String> {
@@ -209,11 +221,13 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_dialog::init())
         .menu(desktop_menu)
         .on_menu_event(|app, event| {
             if event.id().as_ref() == "desktop-quit" { request_desktop_quit(app); }
         })
         .invoke_handler(tauri::generate_handler![
+            desktop_choose_workspace_directory,
             get_desktop_preferences,
             set_desktop_preferences,
             desktop_quit_cancel,

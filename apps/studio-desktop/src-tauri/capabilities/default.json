@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Main AgentMesh window. Only bundled local content and the loopback App Server origin may invoke native desktop preferences, the signed updater, and app restart; neither receives filesystem or shell command permissions.",
+  "description": "Main AgentMesh window. Bundled local content and the loopback App Server may invoke desktop preferences, lifecycle, a single-directory picker, the signed updater and restart. No general filesystem or shell command permissions.",
   "windows": ["main"],
   "remote": {
     "urls": ["http://127.0.0.1:*"]
@@ -10,6 +10,7 @@
     "core:default",
     "allow-desktop-preferences",
     "allow-desktop-lifecycle",
+    "allow-workspace-directory-picker",
     "updater:default",
     "process:allow-restart"
   ]

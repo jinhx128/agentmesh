@@ -1,6 +1,7 @@
 import { Alert, Button, Group, Select, Stack, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
 import type { StudioApiClient } from "../../api/client.js";
+import { WorkspacePicker } from "./WorkspacePicker.js";
 import { defaultConversationToolId, defaultMemberName, draftMemberIssue, MAX_DRAFT_MEMBERS, removeDraftMember, type MemberChoice, type ToolModels, type ToolOption, type WorkspaceMeta } from "./model.js";
 
 
@@ -33,13 +34,14 @@ export function MemberTabs({ members, active, onSelect, onAdd, onRemove }: {
   </div>;
 }
 
-export function NewConversation({ tools, client, busy, workspaces, workspaceId, onWorkspace, onCreate }: {
+export function NewConversation({ tools, client, busy, workspaces, workspaceId, onWorkspace, onOpenWorkspace, onCreate }: {
   tools: ToolOption[];
   client: StudioApiClient;
   busy: boolean;
   workspaces: WorkspaceMeta[];
   workspaceId?: string;
   onWorkspace: (workspaceId: string) => void;
+  onOpenWorkspace: (path: string) => Promise<WorkspaceMeta>;
   onCreate: (title: string, members: MemberChoice[], primary: number, initialText: string) => Promise<void>;
 }) {
   const [title, setTitle] = useState(""), [primary, setPrimary] = useState("0"), [members, setMembers] = useState<MemberChoice[]>([]), [activeMember, setActiveMember] = useState(0);
@@ -102,14 +104,13 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
   return <section className="new-conversation-page">
     <header className="new-conversation-page-header"><div><Title order={2}>新会话</Title><Text size="xs" c="dimmed">{workspaces.find(workspace => workspace.id === workspaceId)?.label ?? "未选择工作空间"} / 等待输入</Text></div></header>
     <div className="new-conversation-center">
-      <div className="new-conversation-mark" aria-hidden="true">＋</div>
       <Title order={1}>你想让成员做什么？</Title>
       <Text c="dimmed">直接描述需求。发送前再确认工作空间、成员与模型。</Text>
     </div>
     <div className="new-conversation-input-wrap">
       {localError && <Alert color="orange" title="发送前需要补充信息"><Group justify="space-between" align="center" wrap="wrap"><Text size="sm">{localError}</Text>{!membersReady && <Button size="compact-xs" variant="light" onClick={openConfig}>配置成员</Button>}</Group></Alert>}
       <div className="new-conversation-context">
-        <Select aria-label="工作空间" value={workspaceId || null} placeholder="选择工作空间" data={workspaces.map(workspace => ({ value: workspace.id, label: workspace.label }))} onChange={value => value && onWorkspace(value)} leftSection="▱" />
+        <WorkspacePicker workspaces={workspaces} workspaceId={workspaceId} busy={busy} onWorkspace={onWorkspace} onOpenWorkspace={onOpenWorkspace} onError={setLocalError}/>
         <button type="button" className={`new-conversation-context-chip ${membersReady ? "" : "is-missing"}`} onClick={openConfig}><span>◉</span>{members.length ? members.map((member, index) => member.name || `成员 ${index + 1}`).join("、") : "添加成员"}<span>⌄</span></button>
       </div>
       <Textarea aria-label="新会话输入" placeholder="随心输入要交办的内容…" autosize minRows={2} maxRows={8} value={prompt} onChange={event => { setPrompt(event.currentTarget.value); setLocalError(undefined); }} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !composing && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); void send(); } }}/>

@@ -1,6 +1,6 @@
 # 新会话接续断点
 
-更新于 2026-11-09。用户授权持续按 plan.md 实施到计划完成，不要每完成小点就结束回复；逐点验证、记录和中文提交，不自动发布或推送。
+更新于 2026-11-10。用户授权持续按 plan.md 实施到计划完成，不要每完成小点就结束回复；逐点验证、记录和中文提交，不自动发布或推送。
 
 用户最新硬约束：全量只在最终阶段运行一次；局部修复只跑关联用例，不能机械重复全量。执行以plan.md第9.2条为准，时间与token成本必须控制。
 
@@ -8,7 +8,9 @@
 - 分支：`codex/collaboration-rooms`
 - 唯一计划：[plan.md](../../../plan.md)。2026-11-08 P0–P6基线已完成（含原生门禁及最终全量），不要从历史断点重做。2026-11-09 P7实现、一次最终全量、定向修正、真实隔离演练、Verified.app资源安装和Documents原生复验已完成；原始全量1703项/1698通过/4旧合同断言失败/1平台跳过，修正后受影响定向87/87通过。Opus5.5两次集中审查（600秒workflow、300秒缩小call）均超时，无有效报告，不能计外审通过；旧Opus5门禁仍保留。用户已手动允许Documents；App真正退出再重开后epoch83，status/impact/files均HTTP200、22项文件、原生“会话已连接”，前后active/unknown均0。证据见P7.md、[原生复验摘要](P7-native-permission-20261109.json)与`/tmp/am-p7z-*`。
 
-## 当前新增授权（2026-11-09）
+## 当前新增授权（2026-11-10）
+
+最新追加（2026-11-10）：已按截图移除左侧工作空间标题行及中央装饰加号，保留原工作空间会话分组。底部改为180px按钮/260px菜单，已有目录与“选择电脑上的文件夹…”共用一个入口；桌面打开系统单目录选择框，浏览器保留路径回退。首次无目录可进入新会话，取消/失败不清草稿，迟到登记不抢回页面。UI22/22、Rust11/11、Node/前端/原生构建、sidecar、包边界/diff通过；目录插件固定2.7.1，未升级Tauri 2.11.2。仅更新Verified.app前端和原生可执行文件，其余资源摘要保持；备份与严格签名通过。真实目录选择、取消保留草稿、登记无重复和空草稿还原已验证；认证status/impact/files均HTTP200且身份匹配，文件22项，同runtime实例/epoch89，前后active/unknown均0。本轮未见权限弹窗，未发消息/模型调用、未全量或外审。证据[P7-workspace-picker-install-20261110.json](P7-workspace-picker-install-20261110.json)、P7.md、/tmp/am-workspace-picker-*。本项完成，唯一下一步仍P7.Z有效独立外审结论缺口，not_ready不变。以下安装/不重签名等描述为对应历史轮次，不覆盖本条。
 
 最新展示调整（2026-11-09 23:46 CST）：源码提交`61526ef`，成员回复已增加与用户消息一致的圆角消息框、边框与留白，去掉会话/新会话输入区底部键盘说明。前端构建、TypeScript无输出检查与diff检查通过，隔离只读预览已确认（`/tmp/am-reply-frame-preview.png`）；本轮安装复用上述证据，未重复构建、测试、全量或外审。用户已选择“现在重开并更新”，Verified.app已备份并只替换暂存前端，源/安装摘要一致，其余Resources摘要保持，ad-hoc签名与严格校验通过。重签名引发Documents权限重新确认，TCC日志和runtime采样定位目录读取阻塞；用户已再次允许，随后认证status/impact/conversation/files root/list均HTTP200且身份一致。原生核对回复框、两类输入区、会话已连接与文件22项；同runtime实例`8f67610c-05a6-4365-a1f1-3cabb5158258`、epoch89保持，前后active/unknown均0。已还原用户原来的新会话页、agentmesh工作空间和空草稿，未发送/编辑/取消消息。安装与复验证据见[P7安装摘要](P7-reply-frame-install-20261109.json)、P7.md和`/tmp/am-reply-frame-install.json`、`/tmp/am-reply-frame-native-verified.json`，截图`/tmp/am-reply-frame-native-final.png`与`/tmp/am-reply-frame-new-native.png`。本次安装与权限复验均已完成，不再等待用户操作；唯一下一步回到P7.Z有效独立外审结论缺口，阶段保持not_ready。
 
