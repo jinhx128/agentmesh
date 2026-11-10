@@ -3,6 +3,7 @@ import test from "node:test";
 import { inviteErrorMessage, loadInviteHistory } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
 import { createStudioApiClient, StudioApiError } from "../apps/studio-web/src/api/client.js";
 import { historyCapabilityText } from "../apps/studio-web/src/features/workspaces/NewConversation.js";
+import * as invitation from "../apps/studio-web/src/features/workspaces/InviteMember.js";
 
 const messages = Array.from({ length: 40 }, (_, i) => ({ id: `m${i + 1}`, sequence: i + 1, text: `消息 ${i + 1}` }));
 
@@ -56,4 +57,50 @@ test("history isolation explains zero history, supported verification and unsupp
   const unsupported = historyCapabilityText({ state: "unverified", code: "ISOLATION_PROBE_UNSUPPORTED" });
   assert.match(unsupported, /暂不支持.*授权全部历史/);
   assert.doesNotMatch(unsupported, /ISOLATION_PROBE_UNSUPPORTED|先验证/);
+});
+
+test("all-history invitation resolves every message within the approved boundary, beyond the visible 30", async () => {
+  const loadAll = (invitation as any).loadAllInviteHistory;
+  assert.equal(typeof loadAll, "function");
+  const history = Array.from({ length: 125 }, (_, i) => ({ id: `m${i + 1}`, sequence: i + 1, text: "history" }));
+  const routes: string[] = [];
+  const client = createStudioApiClient({ fetch: async input => {
+    routes.push(input);
+    const query = new URL(input, "http://fixture").searchParams;
+    const before = Number(query.get("before")), limit = Number(query.get("limit"));
+    assert.ok(limit <= 50);
+    const available = history.filter(message => message.sequence < before), page = available.slice(-limit);
+    return Response.json({ messages: page, hasMore: available.length > page.length, nextBefore: page[0]?.sequence ?? before });
+  } });
+  const ids = await loadAll(client, { id: "c", workspaceId: "w", transport: { messageCount: 120, messages: [] } });
+  assert.equal(routes.length, 3);
+  assert.deepEqual(ids, history.slice(0, 120).map(message => message.id));
+  assert.equal(ids.includes("m121"), false, "new messages must not be silently added to the approved boundary");
+});
+
+test("all-history invitation rejects missing pages and the existing 1000-message grant limit", async () => {
+  const loadAll = (invitation as any).loadAllInviteHistory;
+  assert.equal(typeof loadAll, "function");
+  let requests = 0;
+  const client = createStudioApiClient({ fetch: async () => { requests++; return Response.json({ messages: [], hasMore: false, nextBefore: 1 }); } });
+  const snapshot = { id: "c", workspaceId: "w", transport: { messageCount: 2, messages: [] } };
+  await assert.rejects(loadAll(client, snapshot), /INVITE_HISTORY_INCOMPLETE/);
+  await assert.rejects(loadAll(client, { ...snapshot, transport: { ...snapshot.transport, messageCount: 1001 } }), /INVITE_HISTORY_LIMIT/);
+  assert.equal(requests, 1);
+  assert.deepEqual(await loadAll(client, { ...snapshot, transport: { ...snapshot.transport, messageCount: 0 } }), []);
+  assert.equal(requests, 1);
+});
+
+test("invitation explains disabled isolation modes and permits an explicit full-history choice for Codex", () => {
+  const reason = (invitation as any).inviteHistoryBlockReason;
+  assert.equal(typeof reason, "function");
+  const snapshot = { transport: { messageCount: 2, messages: [] } }, unsupported = { state: "unverified", code: "ISOLATION_PROBE_UNSUPPORTED" };
+  assert.match(reason(snapshot, [], "none", unsupported), /全部旧历史/);
+  assert.match(reason(snapshot, ["m1"], "selected", unsupported), /全部旧历史/);
+  assert.equal(reason(snapshot, [], "all", unsupported), undefined);
+  assert.equal(reason(snapshot, ["m1", "m2"], "selected", unsupported), undefined);
+  assert.equal(reason(snapshot, [], "none", { state: "verified" }), undefined);
+  assert.match(reason(snapshot, [], "none", { state: "unverified" }), /验证/);
+  assert.equal(reason({ transport: { messageCount: 0, messages: [] } }, [], "none", unsupported), undefined);
+  assert.match(reason({ transport: { messageCount: 1001, messages: [] } }, [], "all", unsupported), /1000/);
 });

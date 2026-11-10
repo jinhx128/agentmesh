@@ -1,0 +1,79 @@
+{
+  "at": "2026-11-10T12:32:51.629Z",
+  "cause": "The default no-history mode disabled Codex invitations without a direct full-history choice.",
+  "validation": {
+    "red": {
+      "failedAsExpected": 3,
+      "log": "/tmp/am-invite-all-red.log"
+    },
+    "targeted": {
+      "tests": 33,
+      "pass": 33,
+      "fail": 0,
+      "skipped": 0,
+      "exitCode": 0,
+      "log": "/tmp/am-invite-all-targeted.log"
+    },
+    "nodeBuild": {
+      "exitCode": 0,
+      "log": "/tmp/am-invite-all-build.log"
+    },
+    "frontendBuild": {
+      "exitCode": 0,
+      "log": "/tmp/am-invite-all-frontend.log"
+    },
+    "boundaries": {
+      "exitCode": 0,
+      "log": "/tmp/am-invite-all-boundaries.log"
+    },
+    "authenticatedHttp": {
+      "passed": true,
+      "grantedMessages": 65,
+      "hiddenHistoryStillRejected": true,
+      "modelCalls": 0,
+      "serviceClosed": true,
+      "temporaryDataRemoved": true
+    },
+    "fullSuiteRun": false
+  },
+  "installation": {
+    "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+    "backup": "/Users/zz/.local/share/agentmesh/app-backups/invite-all-1794312707538",
+    "changes": [
+      {
+        "relative": "dist-node/apps/studio-web/frontend",
+        "sourceHash": "06748eb15872c36e685fca80ec5aeb6be390cbe9028eaea1fb7216722944149a",
+        "oldHash": "6124722956aaf4fac48fd8f38cfd25908f0af2ce54bbe27bd695c87f2f93a981",
+        "installedHash": "06748eb15872c36e685fca80ec5aeb6be390cbe9028eaea1fb7216722944149a"
+      }
+    ],
+    "signatureVerified": true,
+    "otherResourcesUnchanged": true,
+    "stageRemoved": true,
+    "runtimeUnchanged": {
+      "instanceId": "c06c459a-53c3-413f-af44-96e9e7612e8b",
+      "epoch": 122
+    }
+  },
+  "after": {
+    "instanceId": "c06c459a-53c3-413f-af44-96e9e7612e8b",
+    "epoch": 122,
+    "identityMatched": true,
+    "clients": 1,
+    "activeCalls": 0,
+    "unknownCalls": 0
+  },
+  "nativeUi": {
+    "tool": "Codex CLI",
+    "model": "gpt-6.1-sol",
+    "reasonDisplayedForUnsupportedIsolation": true,
+    "explicitFullHistoryChoice": true,
+    "fullHistoryCount": 2,
+    "inviteEnabled": true,
+    "realInvitationSubmitted": false,
+    "modelCalls": 0,
+    "userDataChanged": false,
+    "finalPage": "Invitation dialog: all old history selected, not submitted."
+  },
+  "remainingReview": "P7.Z independent review gap retained; no repeat of timed-out or identity-conflicting routes"
+}
