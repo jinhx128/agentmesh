@@ -6,6 +6,7 @@ import { readRoomProviderFinal, observeRoomProviderOutput } from "../adapters/ro
 import { InvocationResourcePermits } from "../invocations/resource-permits.js";
 import { startResourceInvocation } from "../invocations/resource-invocation.js";
 import { prepareConversationProvider } from "./provider.js";
+import { probeOpenCode2Isolation, type OpenCodeIsolationEvidence } from "./opencode2-isolation.js";
 
 export interface ConversationIsolationEvidence {
   schemaVersion: 2; identityHash: string; probedAt: string; verified: boolean;
@@ -25,6 +26,8 @@ export function positiveIsolationArguments(original: string[], config: string): 
 }
 /** Synthetic canaries only; never reads or changes the user's provider memory. */
 export async function probeConversationIsolation(profile: ConversationProfile, parent: string, signal?: AbortSignal) {
+  if (profile.toolId === "opencode-cli") return probeOpenCode2Isolation(profile, parent, signal);
+  if (profile.toolId !== "claude-code-cli") throw new Error("ISOLATION_PROBE_UNSUPPORTED");
   const provider = await prepareConversationProvider(profile);
   const directory = realpathSync(mkdtempSync(path.join(parent, "conversation-isolation-"))), config = path.join(directory, "synthetic-provider");
   mkdirSync(config, { mode: 0o700 });
@@ -83,7 +86,12 @@ export function acceptsIsolationEvidence(file: string, identityHash: string, now
   try {
     const stat = lstatSync(file);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 8192 || (stat.mode & 0o077) !== 0 || process.getuid && stat.uid !== process.getuid()) return false;
-    const evidence = JSON.parse(readFileSync(file, "utf8")) as ConversationIsolationEvidence;
+    const evidence = JSON.parse(readFileSync(file, "utf8")) as ConversationIsolationEvidence | OpenCodeIsolationEvidence;
+    if (evidence.schemaVersion === 3) {
+      const keys = ["continuity", "independentMember", "newEpoch", "ambientInstructionsPositiveControl", "ambientInstructionsExcluded", "nativeToolsDisabled", "processGroupsGone"] as const;
+      return evidence.kind === "opencode2-instructions-v1" && evidence.verified === true && evidence.identityHash === identityHash && keys.every(key => evidence.facts?.[key] === true)
+        && Object.keys(evidence.facts).length === keys.length && now >= Date.parse(evidence.probedAt) && now - Date.parse(evidence.probedAt) < 24 * 60 * 60_000;
+    }
     const keys = ["continuity", "independentMember", "newEpoch", "automaticRulesExcluded", "automaticMemoryPositiveControl", "automaticMemoryExcluded", "toolsDisabled", "processGroupsGone"] as const;
     return evidence.schemaVersion === 2 && evidence.verified === true && evidence.identityHash === identityHash && keys.every(key => evidence.facts?.[key] === true)
       && Object.keys(evidence.facts).length === keys.length && now >= Date.parse(evidence.probedAt) && now - Date.parse(evidence.probedAt) < 24 * 60 * 60_000;

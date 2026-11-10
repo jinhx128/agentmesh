@@ -36,3 +36,22 @@ test("positive memory control keeps hook execution disabled while retaining a re
     assert.equal(args.includes("--disable-slash-commands"), true);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("OpenCode evidence requires its own positive control and every scoped observation", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "am-opencode-evidence-")), file = path.join(root, "proof.json"), now = Date.now();
+  const proof = { schemaVersion: 3, kind: "opencode2-instructions-v1", identityHash: "c".repeat(64), probedAt: new Date(now).toISOString(), verified: true,
+    facts: { continuity: true, independentMember: true, newEpoch: true, ambientInstructionsPositiveControl: true, ambientInstructionsExcluded: true, nativeToolsDisabled: true, processGroupsGone: true } };
+  const save = (value: unknown) => writeFileSync(file, JSON.stringify(value), { mode: 0o600 });
+  try {
+    save(proof); assert.equal(acceptsIsolationEvidence(file, proof.identityHash, now), true);
+    for (const fact of Object.keys(proof.facts)) {
+      save({ ...proof, facts: { ...proof.facts, [fact]: false } }); assert.equal(acceptsIsolationEvidence(file, proof.identityHash, now), false, fact);
+    }
+    for (const invalid of [{ ...proof, kind: "claude" }, { ...proof, facts: { ...proof.facts, unknown: true } }, { ...proof, verified: false }]) {
+      save(invalid); assert.equal(acceptsIsolationEvidence(file, proof.identityHash, now), false);
+    }
+    save(proof); assert.equal(acceptsIsolationEvidence(file, "d".repeat(64), now), false);
+    assert.equal(acceptsIsolationEvidence(file, proof.identityHash, now + 86400001), false);
+    assert.equal(acceptsIsolationEvidence(file, proof.identityHash, now - 1), false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

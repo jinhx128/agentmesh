@@ -52,7 +52,7 @@ const service = await runRuntimeService({
           const failure = conversationProfileFailure(error);
           response.writeHead(failure.status, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify({ code: failure.code })); return true;
         }
-        const result = capability[2] === "probe" ? capabilities.request(profile) : await capabilities.status(profile);
+        const result = capability[2] === "probe" ? await capabilities.request(profile) : await capabilities.status(profile);
         response.writeHead(capability[2] === "probe" ? 202 : 200, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify(result));
       } catch { response.writeHead(400, { "content-type": "application/json" }); response.end(JSON.stringify({ code: "INVALID_OR_UNSUPPORTED_PROFILE" })); }
       return true;

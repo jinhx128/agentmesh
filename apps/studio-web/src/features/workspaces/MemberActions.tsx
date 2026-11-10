@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { ConversationCommand, ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
 import type { MemberChoice, ToolOption } from "./model.js";
-import { MemberEditor } from "./NewConversation.js";
+import { MemberEditor, type HistoryCapability } from "./NewConversation.js";
 interface Impact {
     revision: number;
     pendingMessageIds: string[];
@@ -19,6 +19,7 @@ export function MemberActions({ conversation, client, onCommand }: {
     const [selected, setSelected] = useState<string>(), [impact, setImpact] = useState<Impact>(), [error, setError] = useState<string>();
     const [replacement, setReplacement] = useState<string | null>(null), [disposition, setDisposition] = useState<string | null>(null), [redirect, setRedirect] = useState<string | null>(null);
     const [profile, setProfile] = useState<MemberChoice>(), [replaceSession, setReplaceSession] = useState(false), [tools, setTools] = useState<ToolOption[]>([]), [busy, setBusy] = useState(false);
+    const [capability, setCapability] = useState<HistoryCapability>();
     const enabled = conversation.participants.filter(p => p.enabled), target = enabled.find(p => p.id === selected);
     useEffect(() => {
         let live = true;
@@ -28,6 +29,7 @@ export function MemberActions({ conversation, client, onCommand }: {
         setDisposition(null);
         setRedirect(null);
         setReplaceSession(false);
+        setCapability(undefined);
         const member = conversation.participants.find(p => p.id === selected);
         setProfile(member?.profile ? { ...member.profile, name: member.name } : undefined);
         if (selected) {
@@ -50,7 +52,7 @@ export function MemberActions({ conversation, client, onCommand }: {
             setSelected(undefined);
         }
         catch (failure) {
-            setError(String(failure));
+            setError(String(failure).includes("HISTORY_ISOLATION_UNVERIFIED") ? "新配置尚未通过历史隔离验证，请先验证，再保存成员配置。" : String(failure));
         }
         finally {
             setBusy(false);
@@ -61,9 +63,9 @@ export function MemberActions({ conversation, client, onCommand }: {
     <Modal opened={!!target} onClose={() => setSelected(undefined)} title={`管理成员 ${target?.name ?? ""}`} size="min(980px, calc(100vw - 48px))"><Stack>
       {error && <Alert color="red">{error}</Alert>}
       {target?.id !== conversation.primaryParticipantId && <Button variant="light" onClick={() => void execute({ kind: "primary.set", targetParticipantId: target!.id, expectedPrimaryRevision: conversation.primaryRevision })}>设为主 Agent</Button>}
-      {profile && <><MemberEditor fixedTool member={profile} tools={tools.length ? tools : [{ id: profile.toolId, name: profile.toolId, found: true, supported: true, version: "" }]} client={client} onChange={setProfile}/>
+      {profile && <><MemberEditor fixedTool member={profile} tools={tools.length ? tools : [{ id: profile.toolId, name: profile.toolId, found: true, supported: true, version: "" }]} client={client} onChange={next => { if (next.model !== profile.model || next.reasoningEffort !== profile.reasoningEffort) setCapability(undefined); setProfile(next); }} onCapability={setCapability}/>
         <Checkbox checked={replaceSession} onChange={event => setReplaceSession(event.currentTarget.checked)} label="允许在当前回合结束后创建新会话绑定；旧工具私有记忆可能不保留，授权范围不扩大"/>
-        <Button loading={busy} disabled={!impact || !profile.model} onClick={() => void execute({ kind: "member.config", participantId: target!.id, expectedEpoch: target!.sessionEpoch, replaceSession, profile: { toolId: profile.toolId, model: profile.model, reasoningEffort: profile.reasoningEffort } })}>保存下一回合配置</Button></>}
+        <Button loading={busy} disabled={!impact || !profile.model || !!target?.historyIsolation && capability?.state !== "verified"} onClick={() => void execute({ kind: "member.config", participantId: target!.id, expectedEpoch: target!.sessionEpoch, replaceSession, profile: { toolId: profile.toolId, model: profile.model, reasoningEffort: profile.reasoningEffort } })}>保存下一回合配置</Button></>}
       <Text size="sm">待处理消息 {impact?.pendingMessageIds.length ?? "…"} 条；未结束请求 {impact?.executionIds?.length ?? 0} 条。</Text>
       {impact?.activeOrUnknown && <Alert color="yellow">活动调用或结果尚未核对，暂不能移除。</Alert>}
       {!!impact?.workItemIds.length && <Alert color="yellow">先转交或取消承担的工作，再移除成员。</Alert>}

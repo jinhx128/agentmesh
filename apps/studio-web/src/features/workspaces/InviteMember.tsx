@@ -1,8 +1,8 @@
-import { Alert, Button, Checkbox, Group, Modal, Stack, Text } from "@mantine/core";
+import { Alert, Button, Checkbox, Group, Modal, SegmentedControl, Stack, Text } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
 import type { ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
-import { MemberEditor } from "./NewConversation.js";
+import { MemberEditor, type HistoryCapability } from "./NewConversation.js";
 import { defaultConversationToolId, memberProfileErrorMessage, type MemberChoice, type ToolOption } from "./model.js";
 
 type Messages = NonNullable<ConversationView["transport"]>["messages"];
@@ -23,7 +23,7 @@ export async function loadInviteHistory(client: StudioApiClient, workspaceId: st
 export function inviteErrorMessage(failure: unknown, refreshing = false): string {
   const message = failure instanceof Error ? failure.message : String(failure);
   if (message.includes("REVISION_CONFLICT")) return "会话内容或状态已更新，本次邀请未提交。请点击刷新，核对历史后再邀请。";
-  if (message.includes("HISTORY_ISOLATION_UNVERIFIED")) return "此工具尚未通过历史隔离验证，请先验证此工具配置，再邀请成员。";
+  if (message.includes("HISTORY_ISOLATION_UNVERIFIED")) return "本次邀请未提交：不看旧历史或只授权部分记录，需要先通过历史隔离验证。";
   if (message.includes("DUPLICATE_MEMBER_NAME")) return "已有同名成员，请修改成员名称后再邀请。";
   const profileError = memberProfileErrorMessage(failure);
   if (profileError) return profileError;
@@ -36,6 +36,7 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
   const [snapshot, setSnapshot] = useState<ConversationView>(), [messages, setMessages] = useState<Messages>([]), [selected, setSelected] = useState<string[]>([]);
   const [tools, setTools] = useState<ToolOption[]>([]), [member, setMember] = useState<MemberChoice>({ name: "", toolId: "", model: "", reasoningEffort: "none", nameCustomized: false });
   const [busy, setBusy] = useState(false), [error, setError] = useState<string>(), [notice, setNotice] = useState<string>(), [needsRefresh, setNeedsRefresh] = useState(false);
+  const [historyMode, setHistoryMode] = useState("none"), [capability, setCapability] = useState<HistoryCapability>();
   const generation = useRef(0);
   const refresh = async (id: string, selection: string[]) => {
     const request = ++generation.current;
@@ -49,7 +50,7 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
     finally { if (request === generation.current) setBusy(false); }
   };
   useEffect(() => {
-    let live = true; setSelected([]); setMessages([]); setSnapshot(undefined); setError(undefined); setNotice(undefined); setBusy(false); setNeedsRefresh(false);
+    let live = true; setSelected([]); setHistoryMode("none"); setCapability(undefined); setMessages([]); setSnapshot(undefined); setError(undefined); setNotice(undefined); setBusy(false); setNeedsRefresh(false);
     if (opened && conversation) {
       void refresh(conversation.id, []);
       void client.getJson<{ tools: ToolOption[] }>("/api/v1/agents/tools").then(value => { if (live) { setTools(value.tools); setMember({ name: "", toolId: defaultConversationToolId(value.tools), model: "", reasoningEffort: "none", nameCustomized: false }); } }).catch(() => { if (live) setError("工具列表加载失败，请关闭弹窗后重新打开。"); });
@@ -69,16 +70,16 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
     finally { if (request === generation.current) setBusy(false); }
   };
   return <Modal opened={opened} onClose={onClose} title="邀请成员并授权历史" size="min(980px, calc(100vw - 48px))"><Stack>
-    <MemberEditor member={member} tools={tools} client={client} onChange={setMember} />
-    <Text size="sm">已选择 {selected.length} 条原文，{bytes} 字节。未选择的加入前历史不会授权，旧附件权限需单独授予。</Text>
-    <Text size="xs" c="dimmed">部分历史邀请需要此工具通过自动记忆隔离验证；新成员使用独立绑定。</Text>
+    <MemberEditor member={member} tools={tools} client={client} onChange={next => { if (next.toolId !== member.toolId || next.model !== member.model || next.reasoningEffort !== member.reasoningEffort) setCapability(undefined); setMember(next); }} onCapability={setCapability} />
+    <SegmentedControl aria-label="旧历史授权" value={historyMode} disabled={busy} data={[{ value: "none", label: "不看旧历史" }, { value: "selected", label: "选择旧历史" }]} onChange={mode => { setHistoryMode(mode); if (mode === "none") setSelected([]); setError(undefined); }} />
+    <Text size="sm">{historyMode === "none" ? "新成员从加入后的消息开始，不授权加入前的任何聊天记录。" : `已选择 ${selected.length} 条原文，${bytes} 字节。未选择的加入前历史不会授权。`}旧附件权限需单独授予。</Text>
     <Alert color={error ? "red" : "blue"}><Group justify="space-between" wrap="nowrap" align="center">
       <Text size="sm" style={{ flex: 1 }}>{error ?? notice ?? "仅展示最近 30 条记录，请勾选要授权给新成员的历史。"}</Text>
       <Button size="xs" variant="light" loading={busy} disabled={!conversation} onClick={() => { if (conversation && !busy) void refresh(conversation.id, selected); }}>刷新</Button>
     </Group></Alert>
-    <Text size="xs" c="dimmed">最近 {messages.length} 条记录（最多 30 条）</Text>
+    {historyMode === "selected" && <><Text size="xs" c="dimmed">最近 {messages.length} 条记录（最多 30 条）</Text>
     {messages.map(message => <Stack key={message.id} gap={4}><Checkbox disabled={busy} label={message.text.slice(0, 200)} checked={selected.includes(message.id)} onChange={event => { const checked = event.currentTarget.checked; setSelected(value => checked ? [...value, message.id] : value.filter(id => id !== message.id)); }} />
-      {message.text.length > 200 && <details><summary>查看完整原文</summary><Text size="sm" style={{ whiteSpace: "pre-wrap" }}>{message.text}</Text></details>}</Stack>)}
-    <Button loading={busy} disabled={needsRefresh || !inviteCanSubmit(snapshot, member, busy)} onClick={() => void submit()}>仅授予所选历史并邀请</Button>
+      {message.text.length > 200 && <details><summary>查看完整原文</summary><Text size="sm" style={{ whiteSpace: "pre-wrap" }}>{message.text}</Text></details>}</Stack>)}</>}
+    <Button loading={busy} disabled={needsRefresh || !inviteCanSubmit(snapshot, member, busy) || !!snapshot && selected.length < historyBoundary(snapshot) && capability?.state !== "verified"} onClick={() => void submit()}>{historyMode === "none" ? "不看旧历史并邀请" : "仅授予所选历史并邀请"}</Button>
   </Stack></Modal>;
 }

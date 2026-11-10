@@ -17,6 +17,18 @@ export const openCode2Environment = {
   }),
 };
 
+/** Opt-in for newly invited members; existing native bindings keep their fingerprint. */
+export const openCode2IsolatedEnvironment = {
+  ...openCode2Environment,
+  OPENCODE_CONFIG_CONTENT: JSON.stringify({
+    ...JSON.parse(openCode2Environment.OPENCODE_CONFIG_CONTENT),
+    warming: false,
+    plugins: ["-opencode.config.instruction", "-opencode.config.reference", "-opencode.config.skill", "-opencode.warming"],
+    agents: { agentmesh: { mode: "primary", permissions: denied,
+      system: "You are an AgentMesh conversation member. Use only this session and the context explicitly supplied by the runtime. Native tools are unavailable." } },
+  }),
+};
+
 export function prepareOpenCode2Invocation(agent: AdapterInvocationAgent, prompt: string, session?: RoomSessionDirective) {
   const effort = agent.reasoning_effort;
   const model = agent.model + (effort && effort !== "none" ? `#${effort === "xhigh" ? "max" : effort}` : "");

@@ -373,6 +373,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             try { profile = await options.validateProfile(command.profile); }
             catch (error) { const failure = conversationProfileFailure(error); throw new ApiError(failure.status, failure.code); }
             if (profile.toolId !== target.toolId) throw new ApiError(409, "PARTICIPANT_TOOL_FIXED");
+            if (target.historyIsolation && !await options.validateHistoryIsolation?.(profile)) throw new ApiError(409, "HISTORY_ISOLATION_UNVERIFIED");
             target.pendingConfig = { profile, revision: (target.pendingConfig?.revision ?? target.configRevision ?? 0) + 1,
               hash: profileHash(profile), expectedEpoch: target.sessionEpoch, replaceSession: command.replaceSession === true };
           } else if (command.kind === "attachment.add") {
@@ -402,7 +403,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           } else if (command.kind === "history.grant") {
             const participant = value.participants.find(p => p.id === command.participantId && p.enabled);
             if (!participant?.profile) throw new ApiError(400, "PROFILE_REQUIRED");
-            if (new Set(command.grant.selectedMessageIds).size < transport.messages.length && !await options.validateHistoryIsolation?.(participant.profile)) throw new ApiError(409, "HISTORY_ISOLATION_UNVERIFIED");
+            if (new Set(command.grant.selectedMessageIds).size < transport.messages.length && (participant.profile.toolId === "opencode-cli" && !participant.historyIsolation || !await options.validateHistoryIsolation?.(participant.profile))) throw new ApiError(409, "HISTORY_ISOLATION_UNVERIFIED");
             expandHistoryGrant(value, command);
           } else if (command.kind === "invite") {
             if (value.participants.some(participant => participant.name === command.participant.name)) throw new ApiError(409, "DUPLICATE_MEMBER_NAME");
@@ -417,6 +418,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (!validated) throw new ApiError(400, "PROFILE_REQUIRED");
             if (selected.size < transport.messages.length && !await options.validateHistoryIsolation?.(validated)) throw new ApiError(409, "HISTORY_ISOLATION_UNVERIFIED");
             const participant = { profileId: command.participant.profileId, name: command.participant.name,
+              ...(selected.size < transport.messages.length && validated.toolId === "opencode-cli" ? { historyIsolation: "opencode2-v1" as const } : {}),
               ...(validated ? { profile: validated, toolId: validated.toolId, configRevision: 0 } : {}), id: randomUUID(), enabled: true,
               joinedSequence: transport.messages.length, leftSequence: null, sessionEpoch: 1, configHash: validated ? digest(validated) : null };
             value.participants.push(participant);

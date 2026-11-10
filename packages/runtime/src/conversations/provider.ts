@@ -10,7 +10,7 @@ import { prepareAdapterInvocation } from "../adapters/invocation.js";
 import { prepareRoomInvocation, roomInvocationFingerprint, roomProcessEnv, type RoomSessionDirective } from "../adapters/room-capabilities.js";
 import { buildAgentProcessEnv } from "../process-env.js";
 import { fingerprintSettings } from "../adapters/restricted-profile.js";
-import { openCode2Environment, openCode2SessionCheck, prepareOpenCode2Invocation } from "./opencode2.js";
+import { openCode2Environment, openCode2IsolatedEnvironment, openCode2SessionCheck, prepareOpenCode2Invocation } from "./opencode2.js";
 
 const execute = promisify(execFile);
 const CONVERSATION_CONTROL_TOOL_IDS = new Set(["claude-code-cli", "codex-cli", "opencode-cli"]);
@@ -23,7 +23,8 @@ export function supportsConversationControlTool(toolId: string): boolean {
 }
 
 /** Uses each CLI's verified non-interactive session protocol without starting a Room. */
-export async function prepareConversationProvider(profile: ConversationProfile) {
+export async function prepareConversationProvider(profile: ConversationProfile, options: { historyIsolation?: boolean } = {}) {
+  if (options.historyIsolation && !["claude-code-cli", "opencode-cli"].includes(profile.toolId)) throw new Error("ISOLATION_PROBE_UNSUPPORTED");
   if (!supportsConversationControlTool(profile.toolId)) throw new Error("CONTROL_PROVIDER_UNVERIFIED");
   const defaults = providerDefaults(profile.toolId);
   const resolution = resolveProviderTool({ id: "direct", label: "conversation", adapter: profile.toolId, command: defaults.command, args: defaults.args, env: [], capabilities: [] }, { enabled: true, probeTimeoutMs: 500 });
@@ -32,7 +33,15 @@ export async function prepareConversationProvider(profile: ConversationProfile) 
   const probes = await providerProbes(profile.toolId, resolution.path, env);
   assertVerifiedHelp(profile.toolId, probes);
   const openCode2 = profile.toolId === "opencode-cli" && /^(?:opencode\s+)?v?2\./.test(probes.version.stdout.trim());
-  if (openCode2) Object.assign(env, openCode2Environment);
+  if (options.historyIsolation && profile.toolId === "opencode-cli" && !openCode2) throw new Error("ISOLATION_PROBE_UNSUPPORTED");
+  if (openCode2) {
+    Object.assign(env, options.historyIsolation ? openCode2IsolatedEnvironment : openCode2Environment);
+    // Native calls use private per-member cwd values. Resolve configuration before
+    // fingerprinting so relative paths cannot select different files after dispatch.
+    if (options.historyIsolation) for (const key of ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME"]) {
+      if (env[key]) env[key] = path.resolve(env[key]);
+    }
+  }
   const agent = {
     id: "direct",
     adapter: profile.toolId,
@@ -43,6 +52,9 @@ export async function prepareConversationProvider(profile: ConversationProfile) 
   };
   const execution = { resolvedCommand: resolution.path, env };
   const settings = providerSettings(profile.toolId);
+  // Opt-in evidence also binds alternate and managed config sources. Missing files matter:
+  // adding one after verification must invalidate the proof and any existing isolated binding.
+  const isolationSettings = openCode2 && options.historyIsolation ? openCodeIsolationSettings(env) : undefined;
   const fingerprintInvocation = openCode2
     ? prepareOpenCode2Invocation(agent, "__ROOM_CONFIG_FINGERPRINT__", { mode: "resume", sessionId: FINGERPRINT_SESSION })
     : controlInvocation(agent, "__ROOM_CONFIG_FINGERPRINT__", FINGERPRINT_CWD, { mode: "resume", sessionId: FINGERPRINT_SESSION });
@@ -50,9 +62,11 @@ export async function prepareConversationProvider(profile: ConversationProfile) 
     version: probes.version.stdout.trim(),
     fingerprint: roomInvocationFingerprint(agent, fingerprintInvocation, execution),
     settings,
+    ...(isolationSettings ? { isolationSettings } : {}),
   })).digest("hex");
   const assertSettingsCurrent = () => {
     if (settings && JSON.stringify(fingerprintSettings(settings.path)) !== JSON.stringify(settings)) throw new Error("PROVIDER_SETTINGS_CHANGED");
+    if (isolationSettings && JSON.stringify(openCodeIsolationSettings(env)) !== JSON.stringify(isolationSettings)) throw new Error("PROVIDER_SETTINGS_CHANGED");
   };
   return {
     agent,
@@ -80,6 +94,17 @@ export async function prepareConversationProvider(profile: ConversationProfile) 
       return invocation;
     },
   };
+}
+
+function openCodeIsolationSettings(env: Record<string, string>) {
+  const config = env.OPENCODE_CONFIG_DIR || path.join(env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "opencode");
+  const system = process.platform === "darwin" ? "/Library/Application Support/opencode" : "/etc/opencode";
+  const sources = [path.join(config, "opencode.json"), path.join(config, "opencode.jsonc"),
+    path.join(system, "opencode.json"), path.join(system, "opencode.jsonc"),
+    ...(env.OPENCODE_CONFIG ? [path.resolve(env.OPENCODE_CONFIG)] : []),
+    ...(process.platform === "darwin" ? ["/Library/Managed Preferences/ai.opencode.managed.plist",
+      path.join("/Library/Managed Preferences", os.userInfo().username, "ai.opencode.managed.plist")] : [])];
+  return [...new Set(sources)].map(file => ({ path: file, fingerprint: existsSync(file) ? fingerprintSettings(file) : null }));
 }
 
 function providerDefaults(toolId: string): { command: string; args: string[] } {

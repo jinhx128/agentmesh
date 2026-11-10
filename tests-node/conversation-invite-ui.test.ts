@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { inviteErrorMessage, loadInviteHistory } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
 import { createStudioApiClient, StudioApiError } from "../apps/studio-web/src/api/client.js";
+import { historyCapabilityText } from "../apps/studio-web/src/features/workspaces/NewConversation.js";
 
 const messages = Array.from({ length: 40 }, (_, i) => ({ id: `m${i + 1}`, sequence: i + 1, text: `消息 ${i + 1}` }));
 
@@ -46,4 +47,13 @@ test("invitation errors explain conflicts and refresh failures in Chinese withou
   assert.match(inviteErrorMessage(new Error("HISTORY_ISOLATION_UNVERIFIED")), /隔离验证/);
   assert.match(inviteErrorMessage(new Error("CONTROL_PROVIDER_UNVERIFIED")), /CLI.*版本.*不兼容/);
   assert.doesNotMatch(inviteErrorMessage(new Error("CONTROL_PROVIDER_UNVERIFIED")), /历史隔离|核对工具和模型/);
+});
+
+test("history isolation explains zero history, supported verification and unsupported tools without raw codes", () => {
+  assert.match(historyCapabilityText({ state: "verified" }), /不看旧历史/);
+  assert.match(historyCapabilityText({ state: "unverified" }), /先验证隔离/);
+  assert.match(historyCapabilityText({ state: "running" }), /最多 5 次/);
+  const unsupported = historyCapabilityText({ state: "unverified", code: "ISOLATION_PROBE_UNSUPPORTED" });
+  assert.match(unsupported, /暂不支持.*授权全部历史/);
+  assert.doesNotMatch(unsupported, /ISOLATION_PROBE_UNSUPPORTED|先验证/);
 });

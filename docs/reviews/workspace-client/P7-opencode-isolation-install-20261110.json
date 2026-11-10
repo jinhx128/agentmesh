@@ -1,0 +1,159 @@
+{
+  "at": "2026-11-10T09:37:57.022Z",
+  "scope": "OpenCode 2.x new-member zero/partial pre-join history",
+  "provider": {
+    "version": "2.2.6",
+    "model": "zz-tokenhub/deepseek-flash"
+  },
+  "validation": {
+    "initialTargeted": {
+      "tests": 67,
+      "pass": 67,
+      "fail": 0,
+      "skipped": 0,
+      "exitCode": 0,
+      "log": "/tmp/am-opencode-isolation-final-targeted.log"
+    },
+    "closureTargeted": {
+      "tests": 33,
+      "pass": 33,
+      "fail": 0,
+      "skipped": 0,
+      "exitCode": 0,
+      "overlapsInitialSuite": true,
+      "log": "/tmp/am-opencode-isolation-close-targeted.log"
+    },
+    "relativeConfigRed": {
+      "failedAsExpected": true,
+      "log": "/tmp/am-opencode-isolation-relative-red.log",
+      "note": "Initial direct tsc test omitted package-import rewrite and failed before assertions; after rewrite the intended relative-path assertion failed."
+    },
+    "nodeBuild": {
+      "exitCode": 0,
+      "log": "/tmp/am-opencode-isolation-close-build.log"
+    },
+    "frontendBuild": {
+      "exitCode": 0,
+      "log": "/tmp/am-opencode-isolation-close-frontend.log"
+    },
+    "boundaries": {
+      "exitCode": 0,
+      "log": "/tmp/am-opencode-isolation-close-boundaries.log"
+    },
+    "native": {
+      "passed": true,
+      "zeroHistoryInvitation": true,
+      "hiddenAbsentFreshAndResume": true,
+      "newMessageRemembered": true,
+      "sameNativeId": true,
+      "nativePromptHiddenAbsent": true,
+      "processGroupsGone": true,
+      "serviceClosed": true,
+      "cleanedNativeSessions": 5,
+      "temporaryDataRemoved": true,
+      "cleanupRecovered": true,
+      "log": "/tmp/am-opencode-isolation-native-final.log"
+    },
+    "fullSuiteRun": false,
+    "independentReview": "not_ready: existing timeout/model-identity gaps retained"
+  },
+  "installation": {
+    "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+    "backup": "/Users/zz/.local/share/agentmesh/app-backups/opencode-isolation-1794301541933",
+    "changes": [
+      {
+        "relative": "dist-node/packages/core",
+        "sourceHash": "5e3a7925cc39fa252255bd674cfe47d5a3ace9adf438de87c404e9eebd49b05a",
+        "oldHash": "d19241e71a4d57795efa5207c37fdb3be6da11a2a64b4e6b82c935e9565c329a",
+        "installedHash": "5e3a7925cc39fa252255bd674cfe47d5a3ace9adf438de87c404e9eebd49b05a"
+      },
+      {
+        "relative": "dist-node/packages/runtime",
+        "sourceHash": "c8095cce0c4f436db4a21bde4b3db292e2fa823c48ab50f4d6a57afb2ce4b05e",
+        "oldHash": "2891a738e3e531fcba21f2865a64b171347f098051862fb6339b9f077171fc00",
+        "installedHash": "c8095cce0c4f436db4a21bde4b3db292e2fa823c48ab50f4d6a57afb2ce4b05e"
+      },
+      {
+        "relative": "dist-node/packages/sdk",
+        "sourceHash": "1c172c9021abb71bff38c17811e8eb3c414c83661b2e63ef939b033045054256",
+        "oldHash": "36d7cc72eb9fbbfa0e6c88f40fffbe73060bfd37867ff14224cf9d0a4b50cba2",
+        "installedHash": "1c172c9021abb71bff38c17811e8eb3c414c83661b2e63ef939b033045054256"
+      },
+      {
+        "relative": "dist-node/packages/app-server",
+        "sourceHash": "21f2f99d382cc8e38f22139704546ce3895cd230519073384ec9dc94363fbedd",
+        "oldHash": "3ca84f048b9fccff481602878baad84b45e5a03928b37462e4da023a23f9cb64",
+        "installedHash": "21f2f99d382cc8e38f22139704546ce3895cd230519073384ec9dc94363fbedd"
+      },
+      {
+        "relative": "dist-node/apps/studio-web/frontend",
+        "sourceHash": "6124722956aaf4fac48fd8f38cfd25908f0af2ce54bbe27bd695c87f2f93a981",
+        "oldHash": "b1f764543290342f4418dcc1ade3fc241ffb474b1434272c27c458c98807d3a9",
+        "installedHash": "6124722956aaf4fac48fd8f38cfd25908f0af2ce54bbe27bd695c87f2f93a981"
+      }
+    ],
+    "signatureVerified": true,
+    "otherResourcesUnchanged": true,
+    "stopped": {
+      "stopped": true,
+      "instanceId": "941cde9d-a05d-4073-89c7-2a49c7f86603",
+      "epoch": 121
+    },
+    "stageRemoved": true
+  },
+  "installedRuntime": {
+    "instanceId": "c06c459a-53c3-413f-af44-96e9e7612e8b",
+    "epoch": 122,
+    "identityMatched": true,
+    "activeCalls": 0,
+    "unknownCalls": 0,
+    "clients": 1,
+    "capability": {
+      "state": "verified"
+    }
+  },
+  "installedProbe": {
+    "evidence": {
+      "schemaVersion": 3,
+      "kind": "opencode2-instructions-v1",
+      "identityHash": "7125edb8fb4c5a62882f5b13ef0200c44e5945fa930b560fbebfe6df0d9ba4b8",
+      "probedAt": "2026-11-10T09:21:40.852Z",
+      "verified": true,
+      "facts": {
+        "continuity": true,
+        "independentMember": true,
+        "newEpoch": true,
+        "ambientInstructionsPositiveControl": true,
+        "ambientInstructionsExcluded": true,
+        "nativeToolsDisabled": true,
+        "processGroupsGone": true
+      }
+    },
+    "invocations": 5,
+    "nativeSessions": 4,
+    "cleaned": 4,
+    "temporaryDataRemoved": true,
+    "acceptedEvidenceRetained": true
+  },
+  "nativeUi": {
+    "conversationConnected": true,
+    "fileEntries": 22,
+    "defaultNoOldHistory": true,
+    "inviteDisabledBeforeProof": true,
+    "inviteEnabledAfterProof": true,
+    "selectedHistoryRows": 2,
+    "switchToNoneClearsSelections": true,
+    "realInvitationSubmitted": false,
+    "userMessagesChanged": false,
+    "documentsPromptObserved": false,
+    "finalPage": "Invitation for OpenCode / zz-tokenhub/deepseek-flash with no old history selected; not submitted."
+  },
+  "boundaries": {
+    "existingBindingsUnchanged": true,
+    "userHistoryPreserved": true,
+    "formalAppUntouched": true,
+    "globalCliUntouched": true,
+    "published": false,
+    "pushed": false
+  }
+}

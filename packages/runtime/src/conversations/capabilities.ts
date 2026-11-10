@@ -17,17 +17,20 @@ export class ConversationCapabilities {
   private key(profile: ConversationProfile) { return createHash("sha256").update(JSON.stringify(profile)).digest("hex"); }
   private file(identityHash: string) { return path.join(roomDirectory(this.authorityRoot, ["activity", "control-capabilities"], true), `v2-${identityHash}.json`); }
   async status(profile: ConversationProfile): Promise<ControlCapabilityStatus> {
+    if (!["claude-code-cli", "opencode-cli"].includes(profile.toolId)) return { state: "unverified", code: "ISOLATION_PROBE_UNSUPPORTED" };
     const key = this.key(profile);
     if (this.running.has(key)) return { state: "running" };
     try {
-      const provider = await prepareConversationProvider(profile);
+      const provider = await prepareConversationProvider(profile, { historyIsolation: true });
       if (acceptsIsolationEvidence(this.file(provider.identityHash), provider.identityHash)) return { state: "verified" };
-    } catch { return { state: "unverified", code: "CONTROL_PROVIDER_UNVERIFIED" }; }
+    } catch (error) { return { state: "unverified", code: /ISOLATION_PROBE_UNSUPPORTED/.test(String(error)) ? "ISOLATION_PROBE_UNSUPPORTED" : "CONTROL_PROVIDER_UNVERIFIED" }; }
     const previous = this.results.get(key);
     return previous?.state === "failed" ? previous : { state: "unverified" };
   }
   async verified(profile: ConversationProfile): Promise<boolean> { return (await this.status(profile)).state === "verified"; }
-  request(profile: ConversationProfile): ControlCapabilityStatus {
+  async request(profile: ConversationProfile): Promise<ControlCapabilityStatus> {
+    const current = await this.status(profile);
+    if (current.state === "verified" || current.code === "ISOLATION_PROBE_UNSUPPORTED" || current.code === "CONTROL_PROVIDER_UNVERIFIED") return current;
     const key = this.key(profile);
     if (this.running.size > 0 && !this.running.has(key)) return { state: "unverified", code: "PROBE_BUSY" };
     if (!this.running.has(key)) {
