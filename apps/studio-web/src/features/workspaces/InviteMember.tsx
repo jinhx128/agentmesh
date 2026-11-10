@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
 import { MemberEditor } from "./NewConversation.js";
-import { defaultConversationToolId, type MemberChoice, type ToolOption } from "./model.js";
+import { defaultConversationToolId, memberProfileErrorMessage, type MemberChoice, type ToolOption } from "./model.js";
 
 type Messages = NonNullable<ConversationView["transport"]>["messages"];
 const historyLimit = 30;
@@ -25,7 +25,8 @@ export function inviteErrorMessage(failure: unknown, refreshing = false): string
   if (message.includes("REVISION_CONFLICT")) return "会话内容或状态已更新，本次邀请未提交。请点击刷新，核对历史后再邀请。";
   if (message.includes("HISTORY_ISOLATION_UNVERIFIED")) return "此工具尚未通过历史隔离验证，请先验证此工具配置，再邀请成员。";
   if (message.includes("DUPLICATE_MEMBER_NAME")) return "已有同名成员，请修改成员名称后再邀请。";
-  if (message.includes("UNSUPPORTED_PROFILE") || message.includes("PROFILE_UNAVAILABLE")) return "工具配置暂不可用，请核对工具和模型后再邀请。";
+  const profileError = memberProfileErrorMessage(failure);
+  if (profileError) return profileError;
   return refreshing ? "刷新失败，成员配置和原有勾选已保留，请稍后再刷新。" : "邀请未完成，请检查连接或工具配置后再试。";
 }
 export function inviteCanSubmit(snapshot: ConversationView | undefined, member: MemberChoice, busy: boolean): boolean {

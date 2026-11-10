@@ -38,6 +38,20 @@ test("conversation creation rejects uncatalogued models before provider preparat
   assert.equal(prepared, false);
 });
 
+test("profile validation preserves CLI protocol incompatibility instead of reporting an invalid model", async () => {
+  await assert.rejects(validateConversationProfile(
+    { toolId: "opencode-cli", model: "gpt-5.5", reasoningEffort: "none" }, catalog,
+    async () => { throw new Error("CONTROL_PROVIDER_UNVERIFIED"); },
+  ), /^Error: CONTROL_PROVIDER_UNVERIFIED$/);
+});
+
+test("profile validation sanitizes unexpected provider failures as unavailable", async () => {
+  await assert.rejects(validateConversationProfile(
+    { toolId: "opencode-cli", model: "gpt-5.5", reasoningEffort: "none" }, catalog,
+    async () => { throw new Error("private config contents"); },
+  ), /^Error: PROFILE_UNAVAILABLE$/);
+});
+
 test("conversation tool catalog exposes detected providers and marks unsupported protocols", () => {
   assert.equal(supportsConversationControlTool("claude-code-cli"), true);
   assert.equal(supportsConversationControlTool("codex-cli"), true);

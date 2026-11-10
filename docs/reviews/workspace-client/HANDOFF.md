@@ -10,6 +10,8 @@
 
 ## 当前新增授权（2026-11-10）
 
+最新邀请排障（2026-11-10）：用户OpenCode邀请失败已定位为本机CLI现为2.2.6，与旧1.19.5会话适配的帮助协议不兼容（缺`--pure`/`--dir`/`--variant`声明）；模型仍在目录，实际prepare抛`CONTROL_PROVIDER_UNVERIFIED`，在历史授权前即拒绝。已修正校验/API/成员编辑器/邀请的错误传递与中文提示，不放宽隔离或冒称支持OpenCode2。定向14/14、UI相关10/10、Node/前端/边界/diff通过；独立临时runtime真实capability返回400及正确错误码、无模型调用，实例已安全停止清理。用户原邀请弹窗、配置与两条历史勾选未动，试用App和共享runtime未安装/重启。本点仅完成定位与提示源码，OpenCode2.x协议仍需适配，旧版本演练不能证明当前版本可用；未全量/外审。详见P7.md、`/tmp/am-invite-protocol-*`。P7保持`not_ready`，既有外审缺口继续保留。
+
 最新追加（2026-11-10）：已按截图移除左侧工作空间标题行及中央装饰加号，保留原工作空间会话分组。底部改为180px按钮/260px菜单，已有目录与“选择电脑上的文件夹…”共用一个入口；桌面打开系统单目录选择框，浏览器保留路径回退。首次无目录可进入新会话，取消/失败不清草稿，迟到登记不抢回页面。UI22/22、Rust11/11、Node/前端/原生构建、sidecar、包边界/diff通过；目录插件固定2.7.1，未升级Tauri 2.11.2。仅更新Verified.app前端和原生可执行文件，其余资源摘要保持；备份与严格签名通过。真实目录选择、取消保留草稿、登记无重复和空草稿还原已验证；认证status/impact/files均HTTP200且身份匹配，文件22项，同runtime实例/epoch89，前后active/unknown均0。本轮未见权限弹窗，未发消息/模型调用、未全量或外审。证据[P7-workspace-picker-install-20261110.json](P7-workspace-picker-install-20261110.json)、P7.md、/tmp/am-workspace-picker-*。本项完成，唯一下一步仍P7.Z有效独立外审结论缺口，not_ready不变。以下安装/不重签名等描述为对应历史轮次，不覆盖本条。
 
 最新展示收口（2026-11-10）：按用户确认移除成员配置浮层顶部重复说明区，只保留实际配置内容和添加入口。成员标签、主Agent、会话名称、详情、最多5位和至少一位保护均保留。UI定向22/22、Node/前端构建、包边界与diff检查通过；Verified.app仅更新前端资源，安装前后runtime epoch96及active/unknown均核对通过，严格签名通过。证据[P7-member-config-header-install-20261110.json](P7-member-config-header-install-20261110.json)、P7.md、`/tmp/am-member-config-header-native-final.png`。未跑全量或重复外审，P7.Z仍因有效独立外审缺口保持`not_ready`。

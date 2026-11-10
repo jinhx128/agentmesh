@@ -44,4 +44,6 @@ test("invitation errors explain conflicts and refresh failures in Chinese withou
   assert.match(inviteErrorMessage(new Error("secret internal details"), true), /刷新.*失败/);
   assert.doesNotMatch(inviteErrorMessage(new Error("secret internal details")), /secret internal details/);
   assert.match(inviteErrorMessage(new Error("HISTORY_ISOLATION_UNVERIFIED")), /隔离验证/);
+  assert.match(inviteErrorMessage(new Error("CONTROL_PROVIDER_UNVERIFIED")), /CLI.*版本.*不兼容/);
+  assert.doesNotMatch(inviteErrorMessage(new Error("CONTROL_PROVIDER_UNVERIFIED")), /历史隔离|核对工具和模型/);
 });

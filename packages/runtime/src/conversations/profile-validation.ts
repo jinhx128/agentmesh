@@ -6,6 +6,13 @@ interface ProfileCatalog {
   reasoningEfforts: string[];
 }
 
+/** Only these stable codes may cross the HTTP boundary; never return provider output. */
+export function conversationProfileFailure(error: unknown): { status: number; code: string } {
+  const code = error instanceof Error && ["CONTROL_PROVIDER_UNVERIFIED", "UNSUPPORTED_PROFILE", "PROVIDER_UNAVAILABLE"].includes(error.message)
+    ? error.message : "PROFILE_UNAVAILABLE";
+  return { status: code === "PROFILE_UNAVAILABLE" || code === "PROVIDER_UNAVAILABLE" ? 503 : 400, code };
+}
+
 export async function validateConversationProfile(
   profile: ConversationProfile,
   discoverCatalog: (toolId: string) => Promise<ProfileCatalog>,
@@ -19,8 +26,8 @@ export async function validateConversationProfile(
   try {
     await prepare(profile);
   }
-  catch {
-    throw new Error("UNSUPPORTED_PROFILE");
+  catch (error) {
+    throw new Error(conversationProfileFailure(error).code);
   }
   return profile;
 }

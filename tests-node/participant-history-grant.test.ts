@@ -61,3 +61,22 @@ test("partial history invitation stays disabled without runtime isolation eviden
     assert.equal((await client.show(ws.id, created.conversationId)).participants.length, 1);
   } finally { await service.close(); rmSync(root, { recursive: true, force: true }); }
 });
+
+test("incompatible provider invitations preserve their reason without changing members or grants", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-invite-protocol-"))), workspacePath = path.join(root, "workspace"); mkdirSync(workspacePath);
+  const api = createConversationApi({ root: path.join(root, "client-v1"), validateProfile: async () => { throw new Error("CONTROL_PROVIDER_UNVERIFIED"); } });
+  const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
+  try {
+    const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspacePath);
+    const created = await client.create({ workspaceId: ws.id, title: "protocol", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "direct", name: "A" }] });
+    const message = await client.send(ws.id, created.conversationId, "shared");
+    const before = await client.show(ws.id, created.conversationId);
+    const profile = { toolId: "opencode-cli", model: "selected-model", reasoningEffort: "none" };
+    await assert.rejects(client.command(ws.id, created.conversationId, { kind: "invite", participant: { profileId: "direct", name: "B", profile }, grant: { selectedMessageIds: [message.messageId!], boundarySequence: 1 } }, "incompatible", before.revision), /CONTROL_PROVIDER_UNVERIFIED/);
+    const after = await client.show(ws.id, created.conversationId);
+    assert.deepEqual(after.participants, before.participants);
+    assert.deepEqual(after.historyGrants, before.historyGrants);
+    assert.equal(after.revision, before.revision);
+    await assert.rejects(client.create({ workspaceId: ws.id, title: "bad profile", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "direct", name: "C", profile }] }), /CONTROL_PROVIDER_UNVERIFIED/);
+  } finally { await service.close(); rmSync(root, { recursive: true, force: true }); }
+});

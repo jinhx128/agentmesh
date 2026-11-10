@@ -19,6 +19,7 @@ import {handleExecutionApi}from"../workspaces/execution-api.js";
 import {handleWorkspaceGit}from"../workspaces/git-api.js";
 import { purgeConversationData } from "./purge.js";
 import { changeQueuedMessage } from "./message-queue.js";
+import { conversationProfileFailure } from "./profile-validation.js";
 
 function json(response: ServerResponse, status: number, value: unknown) {
   response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify(value));
@@ -178,7 +179,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
               if (p.profile) {
                 if (!options.validateProfile) throw new ApiError(503, "PROFILE_UNAVAILABLE");
                 try { profile = await options.validateProfile(p.profile); }
-                catch (error) { throw new ApiError((error as Error).message === "UNSUPPORTED_PROFILE" ? 400 : 503, (error as Error).message === "UNSUPPORTED_PROFILE" ? "UNSUPPORTED_PROFILE" : "PROFILE_UNAVAILABLE"); }
+                catch (error) { const failure = conversationProfileFailure(error); throw new ApiError(failure.status, failure.code); }
               }
               return { profileId: p.profileId, name: p.name, ...(profile ? { profile, toolId: profile.toolId, configRevision: 0 } : {}), id: randomUUID(), enabled: true,
                 joinedSequence: 0, leftSequence: null, sessionEpoch: 1, configHash: profile ? digest(profile) : null };
@@ -370,7 +371,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (!options.validateProfile) throw new ApiError(503, "PROFILE_UNAVAILABLE");
             let profile: ConversationProfile;
             try { profile = await options.validateProfile(command.profile); }
-            catch { throw new ApiError(400, "UNSUPPORTED_PROFILE"); }
+            catch (error) { const failure = conversationProfileFailure(error); throw new ApiError(failure.status, failure.code); }
             if (profile.toolId !== target.toolId) throw new ApiError(409, "PARTICIPANT_TOOL_FIXED");
             target.pendingConfig = { profile, revision: (target.pendingConfig?.revision ?? target.configRevision ?? 0) + 1,
               hash: profileHash(profile), expectedEpoch: target.sessionEpoch, replaceSession: command.replaceSession === true };
@@ -411,7 +412,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             let validated = profile;
             if (profile) {
               if (!options.validateProfile) throw new ApiError(503, "PROFILE_UNAVAILABLE");
-              try { validated = await options.validateProfile(profile); } catch { throw new ApiError(400, "UNSUPPORTED_PROFILE"); }
+              try { validated = await options.validateProfile(profile); } catch (error) { const failure = conversationProfileFailure(error); throw new ApiError(failure.status, failure.code); }
             }
             if (!validated) throw new ApiError(400, "PROFILE_REQUIRED");
             if (selected.size < transport.messages.length && !await options.validateHistoryIsolation?.(validated)) throw new ApiError(409, "HISTORY_ISOLATION_UNVERIFIED");

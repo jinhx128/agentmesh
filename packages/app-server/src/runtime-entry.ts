@@ -9,7 +9,7 @@ import { ConversationExecutor } from "@agentmesh/runtime/src/conversations/execu
 import { NativeConversationRunner } from "@agentmesh/runtime/src/conversations/native-runner.js";
 import { createConversationAttachmentApi } from "@agentmesh/runtime/src/conversations/attachment-api.js";
 import { InvocationResourcePermits, PermitRecoveryInput, PermitRecoveryConflict } from "@agentmesh/runtime/src/invocations/resource-permits.js";
-import { validateConversationProfile } from "@agentmesh/runtime/src/conversations/profile-validation.js";
+import { conversationProfileFailure, validateConversationProfile } from "@agentmesh/runtime/src/conversations/profile-validation.js";
 import { handleStudioRequest } from "./server.js";
 
 // Installed CLI and Desktop resolve this bundled entrypoint. It opens no GUI.
@@ -47,7 +47,11 @@ const service = await runRuntimeService({
         } else throw new Error("INVALID_METHOD");
         const profile = ConversationProfileSchema.parse(input);
         if (profile.toolId !== capability[1]) throw new Error("INVALID_PROFILE");
-        await validateProfile(profile);
+        try { await validateProfile(profile); }
+        catch (error) {
+          const failure = conversationProfileFailure(error);
+          response.writeHead(failure.status, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify({ code: failure.code })); return true;
+        }
         const result = capability[2] === "probe" ? capabilities.request(profile) : await capabilities.status(profile);
         response.writeHead(capability[2] === "probe" ? 202 : 200, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify(result));
       } catch { response.writeHead(400, { "content-type": "application/json" }); response.end(JSON.stringify({ code: "INVALID_OR_UNSUPPORTED_PROFILE" })); }

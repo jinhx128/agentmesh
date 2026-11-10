@@ -2,7 +2,7 @@ import { Alert, Button, Group, Select, Stack, Text, Textarea, TextInput, Title }
 import { useEffect, useRef, useState } from "react";
 import type { StudioApiClient } from "../../api/client.js";
 import { WorkspacePicker } from "./WorkspacePicker.js";
-import { defaultConversationToolId, defaultMemberName, draftMemberIssue, MAX_DRAFT_MEMBERS, removeDraftMember, type MemberChoice, type ToolModels, type ToolOption, type WorkspaceMeta } from "./model.js";
+import { defaultConversationToolId, defaultMemberName, draftMemberIssue, MAX_DRAFT_MEMBERS, memberProfileErrorMessage, removeDraftMember, type MemberChoice, type ToolModels, type ToolOption, type WorkspaceMeta } from "./model.js";
 
 
 const memberComboboxProps = { attributes: { dropdown: { "data-member-config-dropdown": true } } };
@@ -99,7 +99,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
     if (!prompt.trim()) { setLocalError("请输入要让成员处理的内容。"); return; }
     const generatedTitle = title.trim() || prompt.trim().split(/\r?\n/, 1)[0].slice(0, 60) || "新会话";
     try { await onCreate(generatedTitle, members, Number(primary), prompt.trim()); }
-    catch (failure) { setLocalError(failure instanceof Error ? failure.message : String(failure)); }
+    catch (failure) { setLocalError(memberProfileErrorMessage(failure) ?? (failure instanceof Error ? failure.message : String(failure))); }
   };
   return <section className="new-conversation-page">
     <header className="new-conversation-page-header"><div><Title order={2}>新会话</Title><Text size="xs" c="dimmed">{workspaces.find(workspace => workspace.id === workspaceId)?.label ?? "未选择工作空间"} / 等待输入</Text></div></header>
@@ -133,7 +133,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
 
 export function MemberEditor({ member, tools, client, onChange, fixedTool = false }: { member: MemberChoice; tools: ToolOption[]; client: StudioApiClient; onChange: (member: MemberChoice) => void; fixedTool?: boolean }) {
   const [catalog, setCatalog] = useState<ToolModels>(), [error, setError] = useState<string>();
-  const [capability, setCapability] = useState<{ state: string; code?: string }>(), [probeVersion, setProbeVersion] = useState(0);
+  const [capability, setCapability] = useState<{ state: string; code?: string; error?: string }>(), [probeVersion, setProbeVersion] = useState(0);
   const profileRoute = `/api/v1/agents/tools/${encodeURIComponent(member.toolId)}`;
   const updateProfile = (next: MemberChoice) => {
     if (!next.nameCustomized) next = { ...next, name: defaultMemberName(next.model) };
@@ -141,7 +141,7 @@ export function MemberEditor({ member, tools, client, onChange, fixedTool = fals
   };
   useEffect(() => {
     let live = true, timer: ReturnType<typeof setTimeout> | undefined; setCapability(undefined);
-    const refresh = () => { if (member.toolId && member.model) void client.getJson<{ state: string; code?: string }>(`${profileRoute}/capability?model=${encodeURIComponent(member.model)}&reasoningEffort=${encodeURIComponent(member.reasoningEffort)}`).then(value => { if (live) { setCapability(value); if (value.state === "running") timer = setTimeout(refresh, 3000); } }).catch(() => { if (live) setCapability({ state: "unverified" }); }); };
+    const refresh = () => { if (member.toolId && member.model) void client.getJson<{ state: string; code?: string }>(`${profileRoute}/capability?model=${encodeURIComponent(member.model)}&reasoningEffort=${encodeURIComponent(member.reasoningEffort)}`).then(value => { if (live) { setCapability(value); if (value.state === "running") timer = setTimeout(refresh, 3000); } }).catch(failure => { if (live) { const message = memberProfileErrorMessage(failure); setCapability(message ? { state: "unavailable", error: message } : { state: "unverified" }); } }); };
     refresh();
     return () => { live = false; clearTimeout(timer); };
   }, [client, member.toolId, member.model, member.reasoningEffort, probeVersion]);
@@ -159,9 +159,9 @@ export function MemberEditor({ member, tools, client, onChange, fixedTool = fals
     </div>
     {(error || catalog?.diagnostic) && <Alert color="orange">{error ?? catalog?.diagnostic}</Alert>}
     {catalog?.reasoningEfforts.length === 1 && <Text size="xs" c="dimmed">该工具当前未提供可验证的强度选项，使用工具默认。</Text>}
-    {!!member.model && <><Text size="xs" c={capability?.state === "verified" ? "green" : "dimmed"}>会话隔离：{capability?.state === "verified" ? "已验证" : capability?.state === "running" ? "验证中" : "未验证，部分历史邀请保持禁用"}{capability?.code ? `（${capability.code}）` : ""}</Text>
+    {!!member.model && (capability?.state === "unavailable" ? <Alert color="orange">{capability.error}</Alert> : <><Text size="xs" c={capability?.state === "verified" ? "green" : "dimmed"}>会话隔离：{capability?.state === "verified" ? "已验证" : capability?.state === "running" ? "验证中" : "未验证，部分历史邀请保持禁用"}{capability?.code ? `（${capability.code}）` : ""}</Text>
       <Button size="xs" variant="light" disabled={capability?.state === "running" || capability?.state === "verified"} onClick={() => {
         void client.postJson<{ state: string; code?: string }>(`${profileRoute}/probe`, { toolId: member.toolId, model: member.model, reasoningEffort: member.reasoningEffort }).then(value => { setCapability(value); setProbeVersion(v => v + 1); }).catch(failure => setError(String(failure)));
-      }}>验证此工具配置（最多5次文本调用）</Button></>}
+      }}>验证此工具配置（最多5次文本调用）</Button></>)}
   </Stack>;
 }

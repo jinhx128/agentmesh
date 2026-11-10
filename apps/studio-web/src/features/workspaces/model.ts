@@ -1,6 +1,14 @@
 import type { ConversationView } from "@agentmesh/sdk";
 
 export const conversationDraftKey = (workspaceId: string, conversationId: string) => JSON.stringify([workspaceId, conversationId]);
+export function memberProfileErrorMessage(error: unknown): string | undefined {
+  const message = error instanceof Error ? error.message : String(error);
+  if (message.includes("CONTROL_PROVIDER_UNVERIFIED")) return "当前 CLI 版本与 AgentMesh 的会话执行协议不兼容，请改用其他受支持的工具。";
+  if (message.includes("PROVIDER_UNAVAILABLE")) return "未找到可执行的 CLI 工具，请检查工具安装后重试。";
+  if (message.includes("PROFILE_UNAVAILABLE")) return "工具配置暂时无法读取，请稍后重试。";
+  if (message.includes("UNSUPPORTED_PROFILE")) return "工具配置暂不可用，请核对工具和模型后再邀请。";
+  return undefined;
+}
 export function deliveryExplanation(kind: string, code?: string | null): string {
   if (code === "CONTROL_PROVIDER_UNVERIFIED") return "该成员的工具配置未通过受控会话验证。请重新选择受支持的工具与模型并完成验证；旧尝试已保留。";
   if (code === "UNSUPPORTED_PROFILE") return "该工具或模型不能执行会话任务。请更换为受支持的工具与模型。";
