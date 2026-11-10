@@ -1,8 +1,8 @@
-import { Alert, Button, Checkbox, Group, Modal, SegmentedControl, Stack, Text } from "@mantine/core";
+import { Button, Checkbox, Modal, SegmentedControl, Text } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
 import type { ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
-import { MemberEditor, type HistoryCapability } from "./NewConversation.js";
+import { MemberEditor, MemberHistoryIsolation, type HistoryCapability } from "./NewConversation.js";
 import { defaultConversationToolId, memberProfileErrorMessage, type MemberChoice, type ToolOption } from "./model.js";
 
 type Messages = NonNullable<ConversationView["transport"]>["messages"];
@@ -31,8 +31,8 @@ export function inviteHistoryBlockReason(snapshot: ConversationView | undefined,
   if (mode === "all") return count > 1000 ? "全部旧历史超过当前 1000 条授权上限，请选择支持历史隔离的工具并勾选记录。" : undefined;
   if (count === 0 || mode === "selected" && selected.length === count || capability?.state === "verified") return undefined;
   return capability?.code === "ISOLATION_PROBE_UNSUPPORTED"
-    ? "此工具暂不支持隐藏旧历史。请选择“全部旧历史”后邀请，或改用支持历史隔离的工具。"
-    : "当前选择隐藏了旧历史，请先完成上方的历史隔离验证，或明确选择“全部旧历史”后邀请。";
+    ? "此工具暂不支持隐藏旧历史，可选择“全部旧历史”或更换工具。"
+    : "隐藏旧历史需先验证隔离，也可选择“全部旧历史”。";
 }
 
 export async function loadInviteHistory(client: StudioApiClient, workspaceId: string, conversationId: string, selected: string[] = []) {
@@ -73,7 +73,7 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
       const result = await loadInviteHistory(client, workspaceId, id, selection);
       if (request !== generation.current) return;
       setSnapshot(result.snapshot); setMessages(result.messages); setSelected(result.selected); setNeedsRefresh(false);
-      setNotice(result.removedSelections ? `已刷新，${result.removedSelections} 条已勾选记录不在最近 30 条内，已取消勾选。请核对后再邀请。` : "已刷新，请核对历史后再邀请。");
+      setNotice(result.removedSelections ? `${result.removedSelections} 条已选记录已移出最近 30 条，已取消勾选，请核对。` : undefined);
     } catch (failure) { if (request === generation.current) setError(inviteErrorMessage(failure, true)); }
     finally { if (request === generation.current) setBusy(false); }
   };
@@ -85,7 +85,8 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
     }
     return () => { live = false; generation.current++; };
   }, [opened, conversation?.id, client, workspaceId]);
-  const bytes = messages.filter(message => selected.includes(message.id)).reduce((total, message) => total + new TextEncoder().encode(message.text).length, 0);
+  const count = snapshot ? historyBoundary(snapshot) : 0;
+  const needsIsolation = !!snapshot && count > 0 && historyMode !== "all" && !(historyMode === "selected" && selected.length === count);
   const historyBlockReason = inviteHistoryBlockReason(snapshot, selected, historyMode, capability);
   const submit = async () => {
     if (!snapshot || !inviteCanSubmit(snapshot, member, busy) || needsRefresh || historyBlockReason) return;
@@ -100,18 +101,31 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
     } catch (failure) { if (request === generation.current) { setError(inviteErrorMessage(failure)); if (String(failure).includes("REVISION_CONFLICT")) setNeedsRefresh(true); } }
     finally { if (request === generation.current) setBusy(false); }
   };
-  return <Modal opened={opened} onClose={onClose} title="邀请成员并授权历史" size="min(980px, calc(100vw - 48px))"><Stack>
-    <MemberEditor member={member} tools={tools} client={client} onChange={next => { if (next.toolId !== member.toolId || next.model !== member.model || next.reasoningEffort !== member.reasoningEffort) setCapability(undefined); setMember(next); }} onCapability={setCapability} />
-    <SegmentedControl aria-label="旧历史授权" value={historyMode} disabled={busy} data={[{ value: "none", label: "不看旧历史" }, { value: "selected", label: "选择旧历史" }, { value: "all", label: "全部旧历史" }]} onChange={mode => { setHistoryMode(mode as HistoryMode); if (mode !== "selected") setSelected([]); setError(undefined); }} />
-    <Text size="sm">{historyMode === "none" ? "新成员从加入后的消息开始，不授权加入前的任何聊天记录。" : historyMode === "all" ? `将授权当前快照中的全部 ${snapshot ? historyBoundary(snapshot) : "…"} 条旧消息；刷新后请重新核对条数。` : `已选择 ${selected.length} 条原文，${bytes} 字节。未选择的加入前历史不会授权。`}旧附件权限需单独授予。</Text>
-    <Alert color={error ? "red" : "blue"}><Group justify="space-between" wrap="nowrap" align="center">
-      <Text size="sm" style={{ flex: 1 }}>{error ?? notice ?? "仅展示最近 30 条记录，请勾选要授权给新成员的历史。"}</Text>
-      <Button size="xs" variant="light" loading={busy} disabled={!conversation} onClick={() => { if (conversation && !busy) void refresh(conversation.id, selected); }}>刷新</Button>
-    </Group></Alert>
-    {historyMode === "selected" && <><Text size="xs" c="dimmed">最近 {messages.length} 条记录（最多 30 条）</Text>
-    {messages.map(message => <Stack key={message.id} gap={4}><Checkbox disabled={busy} label={message.text.slice(0, 200)} checked={selected.includes(message.id)} onChange={event => { const checked = event.currentTarget.checked; setSelected(value => checked ? [...value, message.id] : value.filter(id => id !== message.id)); }} />
-      {message.text.length > 200 && <details><summary>查看完整原文</summary><Text size="sm" style={{ whiteSpace: "pre-wrap" }}>{message.text}</Text></details>}</Stack>)}</>}
-    {historyBlockReason && <Alert color="orange" title="暂不能邀请">{historyBlockReason}</Alert>}
-    <Button loading={busy} disabled={needsRefresh || !inviteCanSubmit(snapshot, member, busy) || !!historyBlockReason} onClick={() => void submit()}>邀请成员</Button>
-  </Stack></Modal>;
+  return <Modal opened={opened} onClose={onClose} centered title="邀请成员" size="min(900px, calc(100vw - 32px))" classNames={{ content: "invite-member-modal", header: "invite-member-header", body: "invite-member-body" }}>
+    <div className="invite-member-scroll">
+      <MemberEditor member={member} tools={tools} client={client} plain showHistoryIsolation={false} onChange={next => { if (next.toolId !== member.toolId || next.model !== member.model || next.reasoningEffort !== member.reasoningEffort) setCapability(undefined); setMember(next); }} />
+      <section className="invite-history-section" aria-label="历史权限">
+        <div className="invite-history-heading"><h3>加入前的聊天记录</h3>
+          <Button size="compact-xs" variant="subtle" loading={busy} disabled={!conversation} leftSection={<RefreshHistoryIcon/>} onClick={() => { if (conversation && !busy) void refresh(conversation.id, selected); }}>刷新</Button>
+        </div>
+        <SegmentedControl aria-label="旧历史授权" value={historyMode} disabled={busy} data={[{ value: "none", label: "不看旧历史" }, { value: "selected", label: "选择记录" }, { value: "all", label: "全部旧历史" }]} onChange={mode => { setHistoryMode(mode as HistoryMode); if (mode !== "selected") setSelected([]); setError(undefined); }} />
+        <p className="invite-history-description">{historyMode === "none" ? "仅接收加入后的新消息。" : historyMode === "all" ? `可见加入前的全部 ${snapshot ? count : "…"} 条聊天记录。` : `已选 ${selected.length} 条，仅展示最近 ${messages.length} 条（最多 30 条）。`}<span>旧附件需另行授权。</span></p>
+        {historyMode === "selected" && <div className="invite-history-records" aria-label="可授权的历史记录">
+          {!messages.length && <p className="invite-history-empty">{busy ? "正在读取记录…" : "暂无聊天记录"}</p>}
+          {messages.map(message => <div className={`invite-history-record ${selected.includes(message.id) ? "is-selected" : ""}`} key={message.id}>
+            <Checkbox disabled={busy} label={<span className="invite-history-record-label"><strong>{message.senderParticipantId ? snapshot?.participants.find(participant => participant.id === message.senderParticipantId)?.name ?? "成员" : "你"}<small>#{message.sequence}</small></strong><span>{message.text.slice(0, 200)}</span></span>} checked={selected.includes(message.id)} onChange={event => { const checked = event.currentTarget.checked; setSelected(value => checked ? [...value, message.id] : value.filter(id => id !== message.id)); }} />
+            {message.text.length > 200 && <details><summary>查看完整原文</summary><Text size="sm" style={{ whiteSpace: "pre-wrap" }}>{message.text}</Text></details>}
+          </div>)}
+        </div>}
+        <MemberHistoryIsolation member={member} client={client} onCapability={setCapability} compact needed={needsIsolation} reason={historyBlockReason}/>
+        {!needsIsolation && historyBlockReason && <div className="invite-history-status" role="status"><span className="invite-status-icon" aria-hidden="true">i</span><span>{historyBlockReason}</span></div>}
+        {(error || notice) && <div className={`invite-feedback ${error ? "is-error" : ""}`} role={error ? "alert" : "status"}><span className="invite-status-icon" aria-hidden="true">!</span><span>{error ?? notice}</span></div>}
+      </section>
+    </div>
+    <footer className="invite-member-footer"><Button variant="default" onClick={onClose} disabled={busy}>取消</Button><Button loading={busy} disabled={needsRefresh || !inviteCanSubmit(snapshot, member, busy) || !!historyBlockReason} onClick={() => void submit()}>邀请成员</Button></footer>
+  </Modal>;
+}
+
+function RefreshHistoryIcon() {
+  return <svg width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M16.3 8A6.5 6.5 0 1 0 16 13M16.5 3.5V8H12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>;
 }

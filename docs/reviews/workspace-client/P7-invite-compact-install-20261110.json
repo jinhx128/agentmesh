@@ -1,0 +1,81 @@
+{
+  "at": "2026-11-10T13:47:18.653Z",
+  "scope": "Invitation layout and concise history permission feedback; backend grants unchanged",
+  "validation": {
+    "targeted": {
+      "tests": 29,
+      "pass": 29,
+      "fail": 0,
+      "skipped": 0,
+      "exitCode": 0,
+      "log": "/tmp/am-invite-compact-targeted.log",
+      "scope": "history paging, explicit grants, disabled reasons and associated workspace UI; later presentation-only adjustments verified by types/build/UI"
+    },
+    "nodeBuild": {
+      "exitCode": 0,
+      "log": "/tmp/am-invite-compact-build.log"
+    },
+    "finalTypes": {
+      "exitCode": 0,
+      "log": "/tmp/am-invite-compact-types.log"
+    },
+    "frontendBuild": {
+      "exitCode": 0,
+      "log": "/tmp/am-invite-compact-frontend.log"
+    },
+    "boundaries": {
+      "exitCode": 0,
+      "log": "/tmp/am-invite-compact-boundaries.log"
+    },
+    "browserUi": {
+      "passed": true,
+      "evidence": "/tmp/am-invite-compact-ui.json",
+      "viewport": {
+        "width": 600,
+        "height": 620
+      },
+      "modelCalls": 0
+    },
+    "fullSuiteRun": false
+  },
+  "installation": {
+    "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+    "backup": "/Users/zz/.local/share/agentmesh/app-backups/invite-compact-1794318078488",
+    "changes": [
+      {
+        "relative": "dist-node/apps/studio-web/frontend",
+        "sourceHash": "9320fe43c380d4a7c9b7c01fc5c1bda1966c8acc444dac720a139eef4956f00b",
+        "oldHash": "06748eb15872c36e685fca80ec5aeb6be390cbe9028eaea1fb7216722944149a",
+        "installedHash": "9320fe43c380d4a7c9b7c01fc5c1bda1966c8acc444dac720a139eef4956f00b"
+      }
+    ],
+    "signatureVerified": true,
+    "otherResourcesUnchanged": true,
+    "stageRemoved": true,
+    "runtimeUnchanged": {
+      "instanceId": "c06c459a-53c3-413f-af44-96e9e7612e8b",
+      "epoch": 122
+    }
+  },
+  "after": {
+    "instanceId": "c06c459a-53c3-413f-af44-96e9e7612e8b",
+    "epoch": 122,
+    "identityMatched": true,
+    "activeCalls": 0,
+    "unknownCalls": 0
+  },
+  "nativeUi": {
+    "tool": "Codex CLI",
+    "model": "gpt-6.1-sol",
+    "reasonDisplayedOnce": true,
+    "fullHistoryCount": 2,
+    "fullHistoryInviteEnabled": true,
+    "selectionRecordCount": 2,
+    "finalMode": "none",
+    "realInvitationSubmitted": false,
+    "modelCalls": 0,
+    "userMessagesChanged": false,
+    "screenshot": "/tmp/am-invite-compact-native-final.png"
+  },
+  "stageGate": "not_ready: existing independent review gap remains; this UI refinement does not close it"
+}

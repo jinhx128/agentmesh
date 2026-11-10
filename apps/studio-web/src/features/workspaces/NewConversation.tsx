@@ -140,39 +140,57 @@ export function historyCapabilityText(capability?: HistoryCapability): string {
   return "隐藏旧历史需要先验证隔离；验证不会读取你的会话内容。";
 }
 
-export function MemberEditor({ member, tools, client, onChange, fixedTool = false, onCapability }: { member: MemberChoice; tools: ToolOption[]; client: StudioApiClient; onChange: (member: MemberChoice) => void; fixedTool?: boolean; onCapability?: (capability: HistoryCapability | undefined) => void }) {
-  const [catalog, setCatalog] = useState<ToolModels>(), [error, setError] = useState<string>();
+export function MemberHistoryIsolation({ member, client, onCapability, compact = false, needed = true, reason }: { member: MemberChoice; client: StudioApiClient; onCapability?: (capability: HistoryCapability | undefined) => void; compact?: boolean; needed?: boolean; reason?: string }) {
   const [capability, setCapability] = useState<{ state: string; code?: string; error?: string }>(), [probeVersion, setProbeVersion] = useState(0);
+  const [error, setError] = useState<string>();
+  const generation = useRef(0);
   useEffect(() => { onCapability?.(capability); }, [capability, onCapability]);
   const profileRoute = `/api/v1/agents/tools/${encodeURIComponent(member.toolId)}`;
+  useEffect(() => {
+    let live = true, timer: ReturnType<typeof setTimeout> | undefined; setCapability(undefined); setError(undefined);
+    const refresh = () => { if (member.toolId && member.model) void client.getJson<{ state: string; code?: string }>(`${profileRoute}/capability?model=${encodeURIComponent(member.model)}&reasoningEffort=${encodeURIComponent(member.reasoningEffort)}`).then(value => { if (live) { setCapability(value); if (value.state === "running") timer = setTimeout(refresh, 3000); } }).catch(failure => { if (live) { const message = memberProfileErrorMessage(failure); setCapability(message ? { state: "unavailable", error: message } : { state: "unverified" }); } }); };
+    refresh();
+    return () => { live = false; generation.current++; clearTimeout(timer); };
+  }, [client, member.toolId, member.model, member.reasoningEffort, probeVersion]);
+  if (!member.model || !needed) return null;
+  const verify = () => {
+    const request = generation.current;
+    setError(undefined);
+    setCapability({ state: "running" });
+    void client.postJson<HistoryCapability>(`${profileRoute}/probe`, { toolId: member.toolId, model: member.model, reasoningEffort: member.reasoningEffort }).then(value => { if (request === generation.current) { setCapability(value); setProbeVersion(v => v + 1); } }).catch(failure => { if (request === generation.current) { setCapability({ state: "failed" }); setError(memberProfileErrorMessage(failure) ?? "历史隔离验证失败，请重试。"); } });
+  };
+  const unavailable = capability?.state === "unavailable";
+  const canVerify = !unavailable && capability?.code !== "ISOLATION_PROBE_UNSUPPORTED" && capability?.state !== "verified";
+  if (compact) return <div className={`invite-history-status ${capability?.state === "verified" ? "is-verified" : ""}`} role={error || unavailable ? "alert" : "status"}>
+    <span className="invite-status-icon" aria-hidden="true">{capability?.state === "verified" ? "✓" : "i"}</span>
+    <div><span>{error ?? (unavailable ? capability.error : capability?.state === "running" ? historyCapabilityText(capability) : reason ?? historyCapabilityText(capability))}</span>
+      {canVerify && <small>验证仅使用测试文本，最多 5 次调用。</small>}</div>
+    {canVerify && <Button size="xs" variant="light" loading={capability?.state === "running"} onClick={verify}>验证隔离</Button>}
+  </div>;
+  return <>{error || unavailable ? <Alert color="orange">{error ?? capability?.error}</Alert> : <Text size="xs" c={capability?.state === "verified" ? "green" : "dimmed"}>{historyCapabilityText(capability)}</Text>}
+    {!unavailable && capability?.code !== "ISOLATION_PROBE_UNSUPPORTED" && <Button size="xs" variant="light" disabled={capability?.state === "running" || capability?.state === "verified"} onClick={verify}>验证历史隔离（最多 5 次文本调用）</Button>}</>;
+}
+
+export function MemberEditor({ member, tools, client, onChange, fixedTool = false, onCapability, plain = false, showHistoryIsolation = true }: { member: MemberChoice; tools: ToolOption[]; client: StudioApiClient; onChange: (member: MemberChoice) => void; fixedTool?: boolean; onCapability?: (capability: HistoryCapability | undefined) => void; plain?: boolean; showHistoryIsolation?: boolean }) {
+  const [catalog, setCatalog] = useState<ToolModels>(), [error, setError] = useState<string>();
   const updateProfile = (next: MemberChoice) => {
     if (!next.nameCustomized) next = { ...next, name: defaultMemberName(next.model) };
     onChange(next);
   };
   useEffect(() => {
-    let live = true, timer: ReturnType<typeof setTimeout> | undefined; setCapability(undefined);
-    const refresh = () => { if (member.toolId && member.model) void client.getJson<{ state: string; code?: string }>(`${profileRoute}/capability?model=${encodeURIComponent(member.model)}&reasoningEffort=${encodeURIComponent(member.reasoningEffort)}`).then(value => { if (live) { setCapability(value); if (value.state === "running") timer = setTimeout(refresh, 3000); } }).catch(failure => { if (live) { const message = memberProfileErrorMessage(failure); setCapability(message ? { state: "unavailable", error: message } : { state: "unverified" }); } }); };
-    refresh();
-    return () => { live = false; clearTimeout(timer); };
-  }, [client, member.toolId, member.model, member.reasoningEffort, probeVersion]);
-  useEffect(() => {
     let active = true; setCatalog(undefined); setError(undefined);
     if (member.toolId) void client.getJson<ToolModels>(`/api/v1/agents/tools/${encodeURIComponent(member.toolId)}`).then(value => { if (active) setCatalog(value); }).catch(() => { if (active) setError("模型目录暂不可用，请刷新工具或重新选择。"); });
     return () => { active = false; };
   }, [client, member.toolId]);
-  return <Stack className="conversation-member-editor" gap="xs" p="sm" style={{ border: "1px solid var(--mantine-color-gray-3)", borderRadius: 8 }}>
+  return <Stack className="conversation-member-editor" gap="xs" p={plain ? 0 : "sm"} style={plain ? undefined : { border: "1px solid var(--mantine-color-gray-3)", borderRadius: 8 }}>
     <TextInput label="成员名称" placeholder="选择模型后自动命名" disabled={fixedTool} value={member.name} onChange={event => onChange({ ...member, name: event.currentTarget.value, nameCustomized: true })} />
     <div className="conversation-member-profile-row">
-      <Select label="CLI 工具" comboboxProps={memberComboboxProps} disabled={fixedTool} value={member.toolId || null} data={tools.map(tool => ({ value: tool.id, label: `${tool.name}${!tool.found ? "（未安装）" : !tool.supported ? "（当前不可用于会话）" : ""}`, disabled: !tool.found || !tool.supported }))} onChange={value => updateProfile({ ...member, toolId: value ?? "", model: "", reasoningEffort: "none" })} />
-      <Select label="模型" comboboxProps={modelComboboxProps} searchable value={member.model || null} title={member.model || undefined} data={catalog?.models ?? []} placeholder={catalog ? "选择已发现的模型" : "读取模型目录…"} disabled={!catalog?.models.length} onChange={value => updateProfile({ ...member, model: value ?? "" })} />
-      <Select label="思考强度" comboboxProps={memberComboboxProps} value={member.reasoningEffort} data={(catalog?.reasoningEfforts ?? ["none"]).map(value => ({ value, label: value === "none" ? "工具默认" : value }))} onChange={value => updateProfile({ ...member, reasoningEffort: value ?? "none" })} />
+      <Select className="conversation-member-tool" label="CLI 工具" comboboxProps={memberComboboxProps} disabled={fixedTool} value={member.toolId || null} data={tools.map(tool => ({ value: tool.id, label: `${tool.name}${!tool.found ? "（未安装）" : !tool.supported ? "（当前不可用于会话）" : ""}`, disabled: !tool.found || !tool.supported }))} onChange={value => updateProfile({ ...member, toolId: value ?? "", model: "", reasoningEffort: "none" })} />
+      <Select className="conversation-member-model" label="模型" comboboxProps={modelComboboxProps} searchable value={member.model || null} title={member.model || undefined} data={catalog?.models ?? []} placeholder={catalog ? "选择已发现的模型" : "读取模型目录…"} disabled={!catalog?.models.length} onChange={value => updateProfile({ ...member, model: value ?? "" })} />
+      <Select className="conversation-member-reasoning" label="思考强度" comboboxProps={memberComboboxProps} value={member.reasoningEffort} data={(catalog?.reasoningEfforts ?? ["none"]).map(value => ({ value, label: value === "none" ? "工具默认" : value }))} onChange={value => updateProfile({ ...member, reasoningEffort: value ?? "none" })} />
     </div>
     {(error || catalog?.diagnostic) && <Alert color="orange">{error ?? catalog?.diagnostic}</Alert>}
-    {catalog?.reasoningEfforts.length === 1 && <Text size="xs" c="dimmed">该工具当前未提供可验证的强度选项，使用工具默认。</Text>}
-    {!!member.model && (capability?.state === "unavailable" ? <Alert color="orange">{capability.error}</Alert> : <><Text size="xs" c={capability?.state === "verified" ? "green" : "dimmed"}>{historyCapabilityText(capability)}</Text>
-      {capability?.code !== "ISOLATION_PROBE_UNSUPPORTED" &&
-      <Button size="xs" variant="light" disabled={capability?.state === "running" || capability?.state === "verified"} onClick={() => {
-        void client.postJson<{ state: string; code?: string }>(`${profileRoute}/probe`, { toolId: member.toolId, model: member.model, reasoningEffort: member.reasoningEffort }).then(value => { setCapability(value); setProbeVersion(v => v + 1); }).catch(failure => setError(String(failure)));
-      }}>验证历史隔离（最多 5 次文本调用）</Button>}</>)}
+    {!plain && catalog?.reasoningEfforts.length === 1 && <Text size="xs" c="dimmed">该工具当前未提供可验证的强度选项，使用工具默认。</Text>}
+    {showHistoryIsolation && <MemberHistoryIsolation member={member} client={client} onCapability={onCapability}/>}
   </Stack>;
 }
