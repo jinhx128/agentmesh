@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readConversationWorkOutput } from "../packages/runtime/src/conversations/output.js";
+
+const output = { text: "模型已经回复", disposition: "done", actions: [] };
+const json = JSON.stringify(output);
+const footer = "\n\n---\n_used_: skills=无 · tools=无";
+
+test("structured replies retain the terminal visibility footer as public text", () => {
+  assert.deepEqual(readConversationWorkOutput(json + footer, false), { ...output, text: output.text + footer });
+  assert.deepEqual(readConversationWorkOutput(json + footer, true), { ...output, text: output.text + footer });
+});
+
+test("a complete JSON fence accepts the same visibility footer", () => {
+  assert.deepEqual(readConversationWorkOutput("```json\n" + json + "\n```" + footer, false), { ...output, text: output.text + footer });
+});
+
+test("the visibility footer accepts CRLF while leaving JSON string content untouched", () => {
+  const crlf = footer.replaceAll("\n", "\r\n");
+  assert.equal(readConversationWorkOutput(json + crlf, false).text, output.text + crlf);
+  assert.equal(readConversationWorkOutput(JSON.stringify({ ...output, text: output.text + footer }), false).text, output.text + footer);
+});
+
+test("plain and strict JSON replies keep their existing behavior", () => {
+  assert.deepEqual(readConversationWorkOutput(json, false), output);
+  assert.deepEqual(readConversationWorkOutput("plain" + footer, false), { text: "plain" + footer, disposition: "done", actions: [] });
+  assert.throws(() => readConversationWorkOutput("plain" + footer, true));
+});
+
+test("arbitrary trailing prose, extra envelopes and incomplete footers stay invalid", () => {
+  for (const suffix of ["\nexplanation", "\n" + json, footer + "\nextra", "\n\n---\n_used_: skills=无", "\n\n---\nother metadata"]) {
+    assert.throws(() => readConversationWorkOutput(json + suffix, false));
+  }
+  assert.throws(() => readConversationWorkOutput(json + "\nexplanation" + footer, false));
+});
+
+test("visibility metadata cannot bypass strict envelope or action validation", () => {
+  for (const invalid of [{ ...output, extra: true }, { ...output, actions: [{ kind: "shell", command: "touch file" }] },
+    { ...output, fileActions: [{ operation: "write", path: "file", content: "data" }] }, { ...output, disposition: "invalid" }]) {
+    assert.throws(() => readConversationWorkOutput(JSON.stringify(invalid) + footer, false));
+  }
+});
+
+test("validated file and delegation actions are unchanged by public visibility metadata", () => {
+  const fileActions = [{ operation: "read", path: "note.txt" }];
+  assert.deepEqual(readConversationWorkOutput(JSON.stringify({ ...output, fileActions }) + footer, false).fileActions, fileActions);
+  const actions = [{ kind: "task.delegate", id: "d", ownerParticipantId: "p", title: "check", request: "check", dependsOn: [] }];
+  assert.deepEqual(readConversationWorkOutput(JSON.stringify({ ...output, actions }) + footer, false).actions, actions);
+});
+
+test("appending a footer cannot exceed the public text size limit", () => {
+  assert.throws(() => readConversationWorkOutput(JSON.stringify({ ...output, text: "a".repeat(65536) }) + footer, false));
+});

@@ -77,7 +77,8 @@ if(a.includes('--version'))console.log('opencode v2.2.6');
 else if(a.includes('--help'))console.log(${JSON.stringify(help2)});
 else if(a[0]==='api'){if(${JSON.stringify(lookup)}==='missing'){console.error('HTTP 404 Not Found');process.exitCode=1;}else console.log(JSON.stringify({data:{id,location:{directory:${JSON.stringify(lookup)}==='other-directory'?'/other':process.cwd()}}}));}
 else{const file=${JSON.stringify(calls)},calls=JSON.parse(fs.readFileSync(file));calls.push(a);fs.writeFileSync(file,JSON.stringify(calls));
-for(const value of [{type:'step_start',sessionID:id,part:{}},{type:'text',sessionID:id,part:{type:'text',text:'reply'}},{type:'step_finish',sessionID:id,part:{reason:'stop'}}])console.log(JSON.stringify(value));}
+const text=JSON.stringify({text:'reply',disposition:'done',actions:[]})+'\\n\\n---\\n_used_: skills=无 · tools=无';
+for(const value of [{type:'step_start',sessionID:id,part:{}},{type:'text',sessionID:id,part:{type:'text',text}},{type:'step_finish',sessionID:id,part:{reason:'stop'}}])console.log(JSON.stringify(value));}
 `, { mode: 0o700 });
   process.env.PATH = bin + path.delimiter + oldPath;
   const api = createConversationApi({ root: path.join(root, "client-v1"), validateProfile: async profile => { await prepareConversationProvider(profile); return profile; } });
@@ -90,6 +91,7 @@ for(const value of [{type:'step_start',sessionID:id,part:{}},{type:'text',sessio
     const c = created.conversationId;
     await client.send(ws.id, c, "first"); await executor.tick(); await executor.idle();
     assert.equal(api.store.read(ws.id, c).turns!.at(-1)!.state, "succeeded");
+    assert.equal(api.store.read(ws.id, c).transport!.messages.filter(message => message.senderParticipantId).at(-1)!.text, "reply\n\n---\n_used_: skills=无 · tools=无");
     await client.send(ws.id, c, "second"); await executor.tick(); await executor.idle();
     const result = api.store.read(ws.id, c), last = result.turns!.at(-1)!;
     assert.equal(last.state, lookup === "valid" ? "succeeded" : "failed");

@@ -1,0 +1,155 @@
+{
+  "at": "2026-11-10T04:28:42.954Z",
+  "rootCause": {
+    "executionId": "x-8c1e00a9-e9c1-4407-ba27-d0212c43dda1",
+    "attemptId": "4a6cdf4f-28ad-42a2-9e21-21e7b5c07641",
+    "exitCode": 0,
+    "stderrBytes": 0,
+    "timedOut": false,
+    "code": "PROVIDER_PROTOCOL_INVALID",
+    "cause": "A valid JSON reply was followed by the global _used_ visibility footer.",
+    "nativeReplyHash": "191a145e111125ce05042de6705f56cfe3e9d6b7cc62bf4f250b695df6723be9",
+    "persistedReplyAcceptedAfterFix": true
+  },
+  "validation": {
+    "red": {
+      "failedAsExpected": 3,
+      "log": "/tmp/am-opencode-footer-red.log"
+    },
+    "targeted": {
+      "tests": 32,
+      "pass": 32,
+      "fail": 0,
+      "skipped": 0,
+      "exitCode": 0,
+      "log": "/tmp/am-opencode-footer-targeted.log"
+    },
+    "nodeBuild": {
+      "exitCode": 0,
+      "log": "/tmp/am-opencode-footer-build.log"
+    },
+    "boundaries": {
+      "exitCode": 0,
+      "log": "/tmp/am-opencode-footer-boundaries.log"
+    },
+    "frontendRebuilt": false,
+    "frontendUnchanged": true,
+    "native": {
+      "root": "/private/var/folders/z7/5qhdvww90052dvmch53l7_lm0000ks/T/am-opencode-footer-native-LmwLoF",
+      "startedAt": "2026-11-10T04:20:47.549Z",
+      "persistedReplyParsed": true,
+      "userConversationUntouched": true,
+      "stages": [
+        {
+          "state": "succeeded",
+          "attemptCode": null,
+          "replyPresent": true,
+          "footerPreserved": true,
+          "modelMentioned": true
+        },
+        {
+          "state": "succeeded",
+          "attemptCode": null,
+          "replyPresent": true,
+          "footerPreserved": true,
+          "modelMentioned": true
+        }
+      ],
+      "processesClosed": true,
+      "sameSessionResume": true,
+      "passed": true,
+      "testNativeSessionRemoved": true,
+      "serviceClosed": true,
+      "testDirectoryRemoved": true
+    }
+  },
+  "installation": {
+    "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+    "backup": "/Users/zz/.local/share/agentmesh/app-backups/opencode-footer-1794284555981",
+    "changes": [
+      {
+        "relative": "dist-node/packages/runtime",
+        "sourceHash": "2891a738e3e531fcba21f2865a64b171347f098051862fb6339b9f077171fc00",
+        "oldHash": "b341a2bdf228f0e8aba2791008c6e760926704cc036ac83a51142c834dcb0c75",
+        "installedHash": "2891a738e3e531fcba21f2865a64b171347f098051862fb6339b9f077171fc00"
+      }
+    ],
+    "previousInstanceStopped": {
+      "stopped": true,
+      "instanceId": "b4cfe9bb-3b12-44c8-b6c1-207abeb62ef1",
+      "epoch": 120
+    },
+    "signatureVerified": true,
+    "otherResourcesUnchanged": true,
+    "sourceAndInstalledHashesRechecked": true,
+    "stageRemoved": true
+  },
+  "installedNative": {
+    "at": "2026-11-10T04:25:31.286Z",
+    "instanceId": "941cde9d-a05d-4073-89c7-2a49c7f86603",
+    "epoch": 121,
+    "checks": [
+      {
+        "route": "/api/v1/service/status",
+        "status": 200,
+        "identityMatched": true,
+        "body": {
+          "instanceId": "941cde9d-a05d-4073-89c7-2a49c7f86603",
+          "epoch": 121,
+          "protocolVersion": 1,
+          "dataVersion": 1,
+          "state": "running",
+          "url": "http://127.0.0.1:63332",
+          "pid": 77896,
+          "clients": 1,
+          "stopping": false
+        }
+      },
+      {
+        "route": "/api/v1/service/impact",
+        "status": 200,
+        "identityMatched": true,
+        "body": {
+          "instanceId": "941cde9d-a05d-4073-89c7-2a49c7f86603",
+          "epoch": 121,
+          "protocolVersion": 1,
+          "dataVersion": 1,
+          "clients": 1,
+          "stopping": false,
+          "activeCalls": 0,
+          "unknownCalls": 0,
+          "workspaces": []
+        }
+      }
+    ],
+    "finalImpact": {
+      "status": 200,
+      "identityMatched": true,
+      "body": {
+        "instanceId": "941cde9d-a05d-4073-89c7-2a49c7f86603",
+        "epoch": 121,
+        "protocolVersion": 1,
+        "dataVersion": 1,
+        "clients": 1,
+        "stopping": false,
+        "activeCalls": 0,
+        "unknownCalls": 0,
+        "workspaces": []
+      }
+    },
+    "observations": {
+      "originalConversationConnected": true,
+      "fileTreeItems": 22,
+      "originalFailedMessagePreserved": true,
+      "originalNativeBindingPreservedAndBlocked": true,
+      "userMessagesSentEditedCancelledOrReplayed": false,
+      "documentsPromptObserved": false
+    }
+  },
+  "recovery": "The original blocked native binding is preserved. Continuing with a replacement requires the existing explicit member.config replaceSession confirmation; no silent replacement was made.",
+  "externalReviewRerun": false,
+  "fullSuiteRerun": false,
+  "published": false,
+  "pushed": false,
+  "formalAppOrGlobalCliReplaced": false
+}

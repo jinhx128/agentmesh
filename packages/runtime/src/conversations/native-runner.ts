@@ -1,6 +1,6 @@
 import { lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { ConversationWorkOutputWithFilesSchema, type ConversationProfile } from "@agentmesh/core";
+import { type ConversationProfile } from "@agentmesh/core";
 import type { createConversationApi } from "./api.js";
 import type { ConversationTurnRunner, ConversationTurnResult } from "./executor.js";
 import { prepareConversationProvider } from "./provider.js";
@@ -15,6 +15,7 @@ import {assertFileCompletion}from'./file-completion.js';
 import {executeConversationFileActions}from'./file-actions.js';
 import {workspaceFileService}from'../workspaces/file-api.js';
 import {GitWorktreeService}from'../workspaces/git-worktree.js';
+import { readConversationWorkOutput } from "./output.js";
 
 export function executionBindingEpochGuard(conversation:{providerSessionBindings?:Array<{participantId:string;channel:"control"|"execution";epoch:number;executionEpoch?:number}>},turn:{participantId:string;channel:"control"|"execution";epoch:number;executionEpoch?:number}):string|null{
   if(turn.channel!=="execution")return null;
@@ -99,11 +100,8 @@ export class NativeConversationRunner implements ConversationTurnRunner {
           }
           text = providerFinal.finalText;
           if (turn.workItemId || turn.executionId) {
-            const body = text.trim(), wrapped = /^```(?:json)?\s*\n([\s\S]*?)\n```$/.exec(body);
             // Plain replies remain compatible; only schema-validated JSON may request effects.
-            workOutput = turn.workItemId || wrapped || body.startsWith("{")
-              ? ConversationWorkOutputWithFilesSchema.parse(JSON.parse(wrapped ? wrapped[1] : body))
-              : { text, disposition: "done", actions: [] };
+            workOutput = readConversationWorkOutput(text, !!turn.workItemId);
             text = workOutput.text;
             if (turn.reviewTask && !workOutput.review) throw new Error("TASK_REVIEW_EVIDENCE_REQUIRED");
             // Reject the protocol before any runtime file action can have an effect.
