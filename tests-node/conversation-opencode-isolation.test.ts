@@ -97,7 +97,7 @@ test("unsupported isolation probes report their boundary before starting a provi
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-unsupported-isolation-")));
   const capabilities = new ConversationCapabilities(root);
   try {
-    const unsupported = { toolId: "codex-cli", model: "test", reasoningEffort: "none" };
+    const unsupported = { toolId: "cursor-agent", model: "test", reasoningEffort: "none" };
     assert.equal((await capabilities.request(unsupported)).code, "ISOLATION_PROBE_UNSUPPORTED");
     assert.equal(capabilities.activeCount(), 0);
   } finally { await capabilities.stop(); rmSync(root, { recursive: true, force: true }); }

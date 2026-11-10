@@ -1,0 +1,194 @@
+{
+  "schemaVersion": 1,
+  "scope": [
+    "claude-code-cli",
+    "codex-cli",
+    "opencode-cli 2.x"
+  ],
+  "sourceFiveCalls": {
+    "evidence": {
+      "schemaVersion": 4,
+      "kind": "codex-context-v1",
+      "identityHash": "50a19e6173c2a5d268fbed17e29779fc8ac7066ef7b6c79b8930bcf3ceab5328",
+      "probedAt": "2026-11-10T15:24:02.783Z",
+      "verified": true,
+      "facts": {
+        "continuity": true,
+        "independentMember": true,
+        "newEpoch": true,
+        "ambientInstructionsPositiveControl": true,
+        "ambientInstructionsExcluded": true,
+        "nativeToolsDisabled": true,
+        "processGroupsGone": true
+      }
+    },
+    "elapsedMs": 41221,
+    "note": "Storage-path review fix changes identity; installed proof must be current."
+  },
+  "authenticatedIntegration": {
+    "stages": [
+      "authenticated-partial-history-invitation",
+      {
+        "state": "succeeded",
+        "authorizedKnown": true,
+        "hiddenAbsent": true
+      },
+      {
+        "state": "succeeded",
+        "authorizedKnown": true,
+        "hiddenAbsent": true
+      }
+    ],
+    "nativePromptHiddenAbsent": true,
+    "sameOwnedBinding": true,
+    "passed": true,
+    "closed": true,
+    "temporaryDataRemoved": true
+  },
+  "nativeStorageReplay": {
+    "exit": 0,
+    "requests": 1,
+    "tools": [],
+    "ambientCanaryAbsent": true,
+    "unownedDestinationsAbsent": true,
+    "privateSqliteEnvMatchesHome": true
+  },
+  "validation": {
+    "targeted": {
+      "tests": 76,
+      "failures": 0,
+      "log": "/tmp/am-history-isolation-targeted.log"
+    },
+    "reviewFix": {
+      "tests": 11,
+      "failures": 0,
+      "overlapsTargeted": true,
+      "log": "/tmp/am-history-isolation-review-green.log"
+    },
+    "sdk": {
+      "tests": 1,
+      "failures": 0,
+      "log": "/tmp/am-history-isolation-sdk.log",
+      "published": false
+    },
+    "fullRegressionRun": false
+  },
+  "reviews": {
+    "initial": {
+      "run": "workflow-20261110232400",
+      "must": 1,
+      "should": 1,
+      "accepted": 2,
+      "fixed": true
+    },
+    "followup": {
+      "run": "workflow-20261110233352",
+      "status": "completed",
+      "verdict": "LGTM",
+      "mode": "independent",
+      "fresh": true,
+      "hermetic": true,
+      "decideAttached": true,
+      "workflowStatus": "completed"
+    }
+  },
+  "installed": true,
+  "overallP7": "not_ready",
+  "install": {
+    "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+    "backup": "/Users/zz/.local/share/agentmesh/app-backups/codex-isolation-1794324846872",
+    "changes": [
+      {
+        "relative": "dist-node/packages/core",
+        "sourceHash": "95ba83ce8f831d6b45508347b422ae500e256c901321524a198f7a85423654a1",
+        "oldHash": "5e3a7925cc39fa252255bd674cfe47d5a3ace9adf438de87c404e9eebd49b05a",
+        "installedHash": "95ba83ce8f831d6b45508347b422ae500e256c901321524a198f7a85423654a1"
+      },
+      {
+        "relative": "dist-node/packages/runtime",
+        "sourceHash": "69677c6eab94587aa0d0b9ed65487d0421fca5c2613bc1a1ca87537a56df482c",
+        "oldHash": "c8095cce0c4f436db4a21bde4b3db292e2fa823c48ab50f4d6a57afb2ce4b05e",
+        "installedHash": "69677c6eab94587aa0d0b9ed65487d0421fca5c2613bc1a1ca87537a56df482c"
+      },
+      {
+        "relative": "dist-node/packages/sdk",
+        "sourceHash": "a6d07eb98c61718bd6f1ccf0b628f9b4d570f00e08dc0e2188c572baf17092cb",
+        "oldHash": "1c172c9021abb71bff38c17811e8eb3c414c83661b2e63ef939b033045054256",
+        "installedHash": "a6d07eb98c61718bd6f1ccf0b628f9b4d570f00e08dc0e2188c572baf17092cb"
+      },
+      {
+        "relative": "dist-node/packages/app-server",
+        "sourceHash": "21f2f99d382cc8e38f22139704546ce3895cd230519073384ec9dc94363fbedd",
+        "oldHash": "21f2f99d382cc8e38f22139704546ce3895cd230519073384ec9dc94363fbedd",
+        "installedHash": "21f2f99d382cc8e38f22139704546ce3895cd230519073384ec9dc94363fbedd"
+      },
+      {
+        "relative": "dist-node/apps/studio-web/frontend",
+        "sourceHash": "9406ebb08bc1f0498a92008acf95e8f0c22891c80304167c690cad401f6051e8",
+        "oldHash": "f539f3244fc2ad0800086ec98e6f466799f34a0fa1085c815e301dedc9bb4266",
+        "installedHash": "9406ebb08bc1f0498a92008acf95e8f0c22891c80304167c690cad401f6051e8"
+      }
+    ],
+    "otherResourcesUnchanged": true,
+    "signatureVerified": true,
+    "oldEpoch": 122,
+    "newInstanceId": "8d6aecc7-e7b7-4295-81bd-491d40cf45b9",
+    "newEpoch": 123,
+    "identityMatched": true,
+    "active": 0,
+    "unknown": 0,
+    "capability": {
+      "state": "verified"
+    },
+    "installedFiveCallEvidence": {
+      "schemaVersion": 4,
+      "kind": "codex-context-v1",
+      "identityHash": "7b172af43d265a52cbd2c19b89fd1f2388c4300ba340bbc6e5bdaf2cbc9884fb",
+      "probedAt": "2026-11-10T15:38:42.631Z",
+      "verified": true,
+      "facts": {
+        "continuity": true,
+        "independentMember": true,
+        "newEpoch": true,
+        "ambientInstructionsPositiveControl": true,
+        "ambientInstructionsExcluded": true,
+        "nativeToolsDisabled": true,
+        "processGroupsGone": true
+      }
+    },
+    "probeElapsedMs": 50883
+  },
+  "nativeUi": {
+    "connected": true,
+    "workspaceFiles": 22,
+    "tool": "codex-cli",
+    "model": "gpt-6.1-sol",
+    "reasoningEffort": "none",
+    "historyTotal": 2,
+    "historySelected": 0,
+    "inviteEnabled": true,
+    "headerBackgroundAndDivider": true,
+    "screenshot": "/tmp/am-codex-isolation-native-final.png",
+    "realInvitationSubmitted": false,
+    "userMessagesSent": false,
+    "documentsPermissionPromptObserved": false
+  },
+  "cleanup": {
+    "temporaryDirectories": [
+      "conversation-isolation-fxcNV7",
+      "conversation-isolation-F7lF6a",
+      "conversation-isolation-eL6CA4",
+      "conversation-isolation-xPedoM",
+      "conversation-isolation-hfKYIc",
+      "am-codex-native-catalog-Gkypr0",
+      "am-codex-native-catalog-Xfbzbw",
+      "am-codex-native-catalog-ImwO5u",
+      "am-codex-native-catalog-2FkPYG",
+      "am-codex-native-catalog-0abt2u",
+      "am-codex-native-catalog-LsQMl6"
+    ],
+    "installationStageRemoved": true,
+    "backupRetained": true,
+    "providerConfigurationUntouched": true
+  }
+}

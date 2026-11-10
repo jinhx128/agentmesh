@@ -72,7 +72,7 @@
 
 /* Invitation keeps member configuration and history permission in two clear sections. */
 .invite-member-modal{border-radius:16px}
-.invite-member-header{flex-shrink:0;padding:20px 24px 16px;border-bottom:0}
+.invite-member-header{flex-shrink:0;padding:20px 24px 16px;border-bottom:1px solid var(--studio-border);background:var(--studio-surface-muted,#f4f6f9)}
 .invite-member-header .mantine-Modal-title{font-size:18px;font-weight:700;letter-spacing:-.3px}
 .invite-member-header .mantine-Modal-close{width:30px;height:30px;color:#788292;border-radius:8px}
 .invite-member-body{display:flex;flex-direction:column;min-height:0;padding:0;overflow:hidden}

@@ -50,7 +50,11 @@ export async function purgeConversationData(store: ConversationStorage, workspac
   const sessions = path.join(activity, "conversation-sessions");
   if (existsSync(sessions)) for (const name of readdirSync(sessions)) {
     const directory = path.join(sessions, name), binding = privateJson(path.join(directory, "binding.json"));
-    if (binding?.roomId === conversationId && binding?.workspace === workspace.path) removeDirectoryWithin(store.root, directory);
+    if (binding?.roomId === conversationId && binding?.workspace === workspace.path) {
+      const nativeRoot = path.join(path.dirname(store.root), path.basename(store.root) + ".provider-sessions", "codex");
+      if (/^[a-f0-9]{64}$/.test(name)) removeDirectoryWithin(nativeRoot, path.join(nativeRoot, name));
+      removeDirectoryWithin(store.root, directory);
+    }
   }
   const invocations = path.join(activity, "conversation-invocations");
   if (existsSync(invocations)) for (const name of readdirSync(invocations)) {

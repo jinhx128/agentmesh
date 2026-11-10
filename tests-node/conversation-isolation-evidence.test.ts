@@ -55,3 +55,22 @@ test("OpenCode evidence requires its own positive control and every scoped obser
     assert.equal(acceptsIsolationEvidence(file, proof.identityHash, now - 1), false);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("Codex evidence requires its own positive control and every scoped observation", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "am-codex-evidence-")), file = path.join(root, "proof.json"), now = Date.now();
+  const proof = { schemaVersion: 4, kind: "codex-context-v1", identityHash: "c".repeat(64), probedAt: new Date(now).toISOString(), verified: true,
+    facts: { continuity: true, independentMember: true, newEpoch: true, ambientInstructionsPositiveControl: true, ambientInstructionsExcluded: true, nativeToolsDisabled: true, processGroupsGone: true } };
+  const save = (value: unknown) => writeFileSync(file, JSON.stringify(value), { mode: 0o600 });
+  try {
+    save(proof); assert.equal(acceptsIsolationEvidence(file, proof.identityHash, now), true);
+    for (const fact of Object.keys(proof.facts)) {
+      save({ ...proof, facts: { ...proof.facts, [fact]: false } }); assert.equal(acceptsIsolationEvidence(file, proof.identityHash, now), false, fact);
+    }
+    for (const invalid of [{ ...proof, kind: "claude" }, { ...proof, facts: { ...proof.facts, unknown: true } }, { ...proof, verified: false }]) {
+      save(invalid); assert.equal(acceptsIsolationEvidence(file, proof.identityHash, now), false);
+    }
+    save(proof); assert.equal(acceptsIsolationEvidence(file, "d".repeat(64), now), false);
+    assert.equal(acceptsIsolationEvidence(file, proof.identityHash, now + 86400001), false);
+    assert.equal(acceptsIsolationEvidence(file, proof.identityHash, now - 1), false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

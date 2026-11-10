@@ -47,7 +47,7 @@ export interface ConversationView {
   work?: Array<{ goal: { id: string; title: string; state: string; revision: number }; authority: { originMessageId?:string|null; coordinatorParticipantId: string; authorityRevision: number }; tasks: Array<{ id: string; title: string; state: string; ownerId: string | null; revision: number }>; resultRevision?: number; resultMessageId?: string | null }>;
   executions?: MessageExecution[];
   historyGrants?: Array<{ id: string; recipientParticipantId: string; boundarySequence: number; selectedMessageIds: string[]; summaryRef: string | null; sourceRefs: string[]; scopeRevision: number; epoch: number }>;
-  participants: Array<{ id: string; profileId: string; name: string; responsibility?: string; enabled: boolean; sessionEpoch: number; configRevision?: number; historyIsolation?: "opencode2-v1"; profile?: { toolId: string; model: string; reasoningEffort: string };
+  participants: Array<{ id: string; profileId: string; name: string; responsibility?: string; enabled: boolean; sessionEpoch: number; configRevision?: number; historyIsolation?: "opencode2-v1" | "codex-v1"; profile?: { toolId: string; model: string; reasoningEffort: string };
     pendingConfig?: { profile: { toolId: string; model: string; reasoningEffort: string }; revision: number; expectedEpoch: number; replaceSession: boolean } }>;
   transport?: {
     queue: { frozen: boolean; reason: "none" | "service_restart" | "user" | "deleted"; ownerInstanceId: string };

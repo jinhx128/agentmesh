@@ -17,7 +17,7 @@ export class ConversationCapabilities {
   private key(profile: ConversationProfile) { return createHash("sha256").update(JSON.stringify(profile)).digest("hex"); }
   private file(identityHash: string) { return path.join(roomDirectory(this.authorityRoot, ["activity", "control-capabilities"], true), `v2-${identityHash}.json`); }
   async status(profile: ConversationProfile): Promise<ControlCapabilityStatus> {
-    if (!["claude-code-cli", "opencode-cli"].includes(profile.toolId)) return { state: "unverified", code: "ISOLATION_PROBE_UNSUPPORTED" };
+    if (!["claude-code-cli", "codex-cli", "opencode-cli"].includes(profile.toolId)) return { state: "unverified", code: "ISOLATION_PROBE_UNSUPPORTED" };
     const key = this.key(profile);
     if (this.running.has(key)) return { state: "running" };
     try {

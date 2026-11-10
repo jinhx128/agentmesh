@@ -173,6 +173,7 @@ button:not(:disabled),
 .mantine-Modal-header {
   flex-shrink: 0;
   padding: 20px 24px 16px;
+  background: var(--studio-surface-muted, #f4f6f9);
 }
 
 .mantine-Modal-body {

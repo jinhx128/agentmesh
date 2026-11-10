@@ -403,7 +403,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           } else if (command.kind === "history.grant") {
             const participant = value.participants.find(p => p.id === command.participantId && p.enabled);
             if (!participant?.profile) throw new ApiError(400, "PROFILE_REQUIRED");
-            if (new Set(command.grant.selectedMessageIds).size < transport.messages.length && (participant.profile.toolId === "opencode-cli" && !participant.historyIsolation || !await options.validateHistoryIsolation?.(participant.profile))) throw new ApiError(409, "HISTORY_ISOLATION_UNVERIFIED");
+            if (new Set(command.grant.selectedMessageIds).size < transport.messages.length && (["opencode-cli", "codex-cli"].includes(participant.profile.toolId) && !participant.historyIsolation || !await options.validateHistoryIsolation?.(participant.profile))) throw new ApiError(409, "HISTORY_ISOLATION_UNVERIFIED");
             expandHistoryGrant(value, command);
           } else if (command.kind === "invite") {
             if (value.participants.some(participant => participant.name === command.participant.name)) throw new ApiError(409, "DUPLICATE_MEMBER_NAME");
@@ -419,6 +419,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (selected.size < transport.messages.length && !await options.validateHistoryIsolation?.(validated)) throw new ApiError(409, "HISTORY_ISOLATION_UNVERIFIED");
             const participant = { profileId: command.participant.profileId, name: command.participant.name,
               ...(selected.size < transport.messages.length && validated.toolId === "opencode-cli" ? { historyIsolation: "opencode2-v1" as const } : {}),
+              ...(selected.size < transport.messages.length && validated.toolId === "codex-cli" ? { historyIsolation: "codex-v1" as const } : {}),
               ...(validated ? { profile: validated, toolId: validated.toolId, configRevision: 0 } : {}), id: randomUUID(), enabled: true,
               joinedSequence: transport.messages.length, leftSequence: null, sessionEpoch: 1, configHash: validated ? digest(validated) : null };
             value.participants.push(participant);

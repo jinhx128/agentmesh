@@ -11,6 +11,7 @@ import { prepareRoomInvocation, roomInvocationFingerprint, roomProcessEnv, type 
 import { buildAgentProcessEnv } from "../process-env.js";
 import { fingerprintSettings } from "../adapters/restricted-profile.js";
 import { openCode2Environment, openCode2IsolatedEnvironment, openCode2SessionCheck, prepareOpenCode2Invocation } from "./opencode2.js";
+import { codexIsolationSources, codexDisabledMcp, codexIsolationArguments, codexIsolationProfileIdentity, prepareCodexIsolatedInvocation } from "./codex-isolation.js";
 
 const execute = promisify(execFile);
 const CONVERSATION_CONTROL_TOOL_IDS = new Set(["claude-code-cli", "codex-cli", "opencode-cli"]);
@@ -24,7 +25,7 @@ export function supportsConversationControlTool(toolId: string): boolean {
 
 /** Uses each CLI's verified non-interactive session protocol without starting a Room. */
 export async function prepareConversationProvider(profile: ConversationProfile, options: { historyIsolation?: boolean } = {}) {
-  if (options.historyIsolation && !["claude-code-cli", "opencode-cli"].includes(profile.toolId)) throw new Error("ISOLATION_PROBE_UNSUPPORTED");
+  if (options.historyIsolation && !CONVERSATION_CONTROL_TOOL_IDS.has(profile.toolId)) throw new Error("ISOLATION_PROBE_UNSUPPORTED");
   if (!supportsConversationControlTool(profile.toolId)) throw new Error("CONTROL_PROVIDER_UNVERIFIED");
   const defaults = providerDefaults(profile.toolId);
   const resolution = resolveProviderTool({ id: "direct", label: "conversation", adapter: profile.toolId, command: defaults.command, args: defaults.args, env: [], capabilities: [] }, { enabled: true, probeTimeoutMs: 500 });
@@ -32,6 +33,12 @@ export async function prepareConversationProvider(profile: ConversationProfile, 
   const env = roomProcessEnv(buildAgentProcessEnv(profile.toolId === "claude-code-cli" ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } : undefined, { adapterId: profile.toolId }));
   const probes = await providerProbes(profile.toolId, resolution.path, env);
   assertVerifiedHelp(profile.toolId, probes);
+  const codexIsolated = options.historyIsolation && profile.toolId === "codex-cli";
+  // Do not make old user config warnings fatal. The isolation profile itself is
+  // schema-checked against this CLI version; other versions need new verification.
+  if (codexIsolated && !/^codex-cli 0\.167\.0(?:\s|$)/.test(probes.version.stdout.trim())) throw new Error("ISOLATION_PROBE_UNSUPPORTED");
+  const codexSources = codexIsolated ? codexIsolationSources(env) : undefined;
+  const codexMcp = codexSources ? codexDisabledMcp(codexSources) : [];
   const openCode2 = profile.toolId === "opencode-cli" && /^(?:opencode\s+)?v?2\./.test(probes.version.stdout.trim());
   if (options.historyIsolation && profile.toolId === "opencode-cli" && !openCode2) throw new Error("ISOLATION_PROBE_UNSUPPORTED");
   if (openCode2) {
@@ -51,7 +58,7 @@ export async function prepareConversationProvider(profile: ConversationProfile, 
     ...(profile.reasoningEffort !== "none" ? { reasoning_effort: profile.reasoningEffort } : {}),
   };
   const execution = { resolvedCommand: resolution.path, env };
-  const settings = providerSettings(profile.toolId);
+  const settings = providerSettings(profile.toolId, env);
   // Opt-in evidence also binds alternate and managed config sources. Missing files matter:
   // adding one after verification must invalidate the proof and any existing isolated binding.
   const isolationSettings = openCode2 && options.historyIsolation ? openCodeIsolationSettings(env) : undefined;
@@ -63,10 +70,12 @@ export async function prepareConversationProvider(profile: ConversationProfile, 
     fingerprint: roomInvocationFingerprint(agent, fingerprintInvocation, execution),
     settings,
     ...(isolationSettings ? { isolationSettings } : {}),
+    ...(codexSources ? { codexSources, codexProfile: codexIsolationArguments("/agentmesh/owned-codex-home", codexMcp), codexProfileIdentity: codexIsolationProfileIdentity(profile.model, codexSources) } : {}),
   })).digest("hex");
   const assertSettingsCurrent = () => {
     if (settings && JSON.stringify(fingerprintSettings(settings.path)) !== JSON.stringify(settings)) throw new Error("PROVIDER_SETTINGS_CHANGED");
     if (isolationSettings && JSON.stringify(openCodeIsolationSettings(env)) !== JSON.stringify(isolationSettings)) throw new Error("PROVIDER_SETTINGS_CHANGED");
+    if (codexSources && JSON.stringify(codexIsolationSources(env)) !== JSON.stringify(codexSources)) throw new Error("PROVIDER_SETTINGS_CHANGED");
   };
   return {
     agent,
@@ -77,11 +86,12 @@ export async function prepareConversationProvider(profile: ConversationProfile, 
       assertSettingsCurrent(); assertOwnedSessionDirective(session);
       return openCode2 ? openCode2SessionCheck(agent.command, cwd, session) : undefined;
     },
-    invocation: (prompt: string, cwd: string, session: RoomSessionDirective): ConversationDirectInvocation => {
+    invocation: (prompt: string, cwd: string, session: RoomSessionDirective, stateDirectory = cwd): ConversationDirectInvocation => {
       assertSettingsCurrent();
       assertOwnedSessionDirective(session);
       const invocation = openCode2 ? prepareOpenCode2Invocation(agent, prompt, session) : controlInvocation(agent, prompt, cwd, session);
       if (profile.toolId === "claude-code-cli" && settings) invocation.command.push("--settings", settings.path);
+      if (codexSources) return prepareCodexIsolatedInvocation(invocation, stateDirectory, codexSources, codexMcp, profile.model);
       return invocation;
     },
     classifier: (prompt: string, cwd: string): ConversationDirectInvocation => {
@@ -148,11 +158,11 @@ function assertVerifiedHelp(toolId: string, probes: { detail: string; version: {
   if (!required.every((flag) => probes.detail.includes(flag))) throw new Error("CONTROL_PROVIDER_UNVERIFIED");
 }
 
-function providerSettings(toolId: string) {
+function providerSettings(toolId: string, env: Record<string, string>) {
   const file = toolId === "claude-code-cli"
     ? path.join(os.homedir(), ".claude", "settings.json")
     : toolId === "codex-cli"
-      ? path.join(os.homedir(), ".codex", "config.toml")
+      ? path.resolve(env.CODEX_HOME || path.join(os.homedir(), ".codex"), "config.toml")
       : path.join(os.homedir(), ".config", "opencode", "opencode.json");
   return existsSync(file) ? fingerprintSettings(file) : null;
 }
