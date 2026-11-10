@@ -1,0 +1,41 @@
+import type { AdapterInvocationAgent } from "../adapters/invocation.js";
+import { prepareAdapterInvocation } from "../adapters/invocation.js";
+import type { RoomSessionDirective } from "../adapters/room-capabilities.js";
+
+const denied = [{ action: "*", resource: "*", effect: "deny" }];
+/** V2 has no --pure. Keep native tools unavailable; runtime owns all effects. */
+export const openCode2Environment = {
+  OPENCODE_CONFIG_PROJECT_DISABLE: "1",
+  OPENCODE_DISABLE_CLAUDE_CODE: "1",
+  OPENCODE_DISABLE_AUTOUPDATE: "1",
+  OPENCODE_DISABLE_FILEWATCHER: "1",
+  OPENCODE_CONFIG_CONTENT: JSON.stringify({
+    autoupdate: false, share: "disabled", snapshots: false,
+    permissions: denied,
+    agents: { agentmesh: { mode: "primary", permissions: denied } },
+    policies: ["tool.use", "mcp.use", "skill.use", "plugin.use", "websearch.use"].map(action => ({ action, resource: "*", effect: "deny" })),
+  }),
+};
+
+export function prepareOpenCode2Invocation(agent: AdapterInvocationAgent, prompt: string, session?: RoomSessionDirective) {
+  const effort = agent.reasoning_effort;
+  const model = agent.model + (effort && effort !== "none" ? `#${effort === "xhigh" ? "max" : effort}` : "");
+  return prepareAdapterInvocation({ ...agent, model, reasoning_effort: undefined,
+    args: ["run", "--standalone", "--format", "json", "--archived", "--title", "AgentMesh", "--agent", "agentmesh",
+      ...(session?.mode === "resume" ? ["--session", session.sessionId] : [])],
+  }, { prompt });
+}
+
+/** Unlike V1, V2 run --session creates a missing ID. Verify before any prompt. */
+export function openCode2SessionCheck(command: string, cwd: string, session: RoomSessionDirective) {
+  if (session.mode !== "resume") return undefined;
+  return {
+    command: [command, "api", "--standalone", "GET", `/api/session/${encodeURIComponent(session.sessionId)}`],
+    acceptsOutput(stdout: string): boolean {
+      try {
+        const value = JSON.parse(stdout);
+        return value?.data?.id === session.sessionId && value?.data?.location?.directory === cwd;
+      } catch { return false; }
+    },
+  };
+}

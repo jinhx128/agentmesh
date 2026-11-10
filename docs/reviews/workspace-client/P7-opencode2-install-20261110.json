@@ -1,0 +1,169 @@
+{
+  "at": "2026-11-10T03:53:56.102Z",
+  "scope": "OpenCode 2.x conversation member compatibility",
+  "version": "opencode v2.2.6",
+  "model": "zz-tokenhub/deepseek-flash",
+  "officialSource": {
+    "tag": "v2.2.6",
+    "commit": "dc2ffcf8bf26f9e669b6aa22b95f50e12be15e06"
+  },
+  "validation": {
+    "targeted": {
+      "tests": 31,
+      "passed": 31,
+      "failed": 0,
+      "skipped": 0,
+      "exitCode": 0,
+      "log": "/tmp/am-opencode2-verified-targeted.log"
+    },
+    "nodeBuild": {
+      "exitCode": 0,
+      "log": "/tmp/am-opencode2-verified-build.log"
+    },
+    "frontendBuild": {
+      "exitCode": 0,
+      "log": "/tmp/am-opencode2-frontend.log"
+    },
+    "boundaries": {
+      "exitCode": 0,
+      "log": "/tmp/am-opencode2-boundaries.log"
+    },
+    "native": {
+      "freshAndSameSessionResume": true,
+      "invitationAndRunnerResume": true,
+      "missingSessionRejected": true,
+      "cancellation": {
+        "requestActive": true,
+        "cancelled": true,
+        "gone": true,
+        "closed": true,
+        "escalated": false
+      },
+      "allInvocationGroupsGone": true,
+      "temporaryRuntimeClosed": true
+    }
+  },
+  "installation": {
+    "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+    "backup": "/Users/zz/.local/share/agentmesh/app-backups/opencode2-1794280699887",
+    "changes": [
+      {
+        "relative": "dist-node/packages/runtime",
+        "sourceHash": "b341a2bdf228f0e8aba2791008c6e760926704cc036ac83a51142c834dcb0c75",
+        "oldHash": "db1601f9ab71fea5a89e1e85e8ac5c085948a2127570d2eae2ae212a9646e64e",
+        "installedHash": "b341a2bdf228f0e8aba2791008c6e760926704cc036ac83a51142c834dcb0c75"
+      },
+      {
+        "relative": "dist-node/packages/app-server",
+        "sourceHash": "3ca84f048b9fccff481602878baad84b45e5a03928b37462e4da023a23f9cb64",
+        "oldHash": "3a761a2e32e1e472a0861a586032c7cd80a1955487abeeb2e99446522bf51b96",
+        "installedHash": "3ca84f048b9fccff481602878baad84b45e5a03928b37462e4da023a23f9cb64"
+      },
+      {
+        "relative": "dist-node/apps/studio-web/frontend",
+        "sourceHash": "b1f764543290342f4418dcc1ade3fc241ffb474b1434272c27c458c98807d3a9",
+        "oldHash": "2b461ac5e67614a13703ac46ecdc1ef98b99e56b4282f73838556e815cc8cf68",
+        "installedHash": "b1f764543290342f4418dcc1ade3fc241ffb474b1434272c27c458c98807d3a9"
+      }
+    ],
+    "previousInstanceStopped": {
+      "stopped": true,
+      "instanceId": "d366a894-5a0b-4b17-bbc0-9780a9178fb5",
+      "epoch": 119
+    },
+    "signatureVerified": true,
+    "otherResourcesUnchanged": true,
+    "installedAt": "2026-11-10T03:23:02.092Z",
+    "sourceAndInstalledHashesRechecked": true
+  },
+  "installedNative": {
+    "checkedAt": "2026-11-10T03:31:06.122Z",
+    "instanceId": "b4cfe9bb-3b12-44c8-b6c1-207abeb62ef1",
+    "epoch": 120,
+    "responses": [
+      {
+        "route": "/api/v1/service/status",
+        "status": 200,
+        "identityMatched": true,
+        "body": {
+          "instanceId": "b4cfe9bb-3b12-44c8-b6c1-207abeb62ef1",
+          "epoch": 120,
+          "protocolVersion": 1,
+          "dataVersion": 1,
+          "state": "running",
+          "url": "http://127.0.0.1:64063",
+          "pid": 31936,
+          "clients": 1,
+          "stopping": false
+        }
+      },
+      {
+        "route": "/api/v1/service/impact",
+        "status": 200,
+        "identityMatched": true,
+        "body": {
+          "instanceId": "b4cfe9bb-3b12-44c8-b6c1-207abeb62ef1",
+          "epoch": 120,
+          "protocolVersion": 1,
+          "dataVersion": 1,
+          "clients": 1,
+          "stopping": false,
+          "activeCalls": 0,
+          "unknownCalls": 0,
+          "workspaces": []
+        }
+      }
+    ],
+    "finalImpact": {
+      "status": 200,
+      "identityMatched": true,
+      "body": {
+        "instanceId": "b4cfe9bb-3b12-44c8-b6c1-207abeb62ef1",
+        "epoch": 120,
+        "protocolVersion": 1,
+        "dataVersion": 1,
+        "clients": 1,
+        "stopping": false,
+        "activeCalls": 0,
+        "unknownCalls": 0,
+        "workspaces": []
+      }
+    },
+    "observations": {
+      "conversationConnected": true,
+      "fileTreeItems": 22,
+      "tool": "OpenCode CLI",
+      "model": "zz-tokenhub/deepseek-flash",
+      "protocolIncompatibilityAbsent": true,
+      "inviteButtonEnabled": true,
+      "partialHistoryStillGated": true,
+      "inviteSubmitted": false,
+      "userMessagesSentEditedOrCancelled": false,
+      "dialogClosed": true,
+      "inputEmpty": true,
+      "documentsPromptObserved": false
+    }
+  },
+  "cleanup": {
+    "sessionsRemoved": 3,
+    "eachOwnedDirectoryVerified": true,
+    "eachMissingAfterRemoval": true,
+    "temporaryDirectoriesAndStageRemoved": [
+      "/private/var/folders/z7/5qhdvww90052dvmch53l7_lm0000ks/T/am-opencode2-native-QpuRBq",
+      "/private/var/folders/z7/5qhdvww90052dvmch53l7_lm0000ks/T/am-opencode2-invite-CdNDY1",
+      "/tmp/am-opencode2-cleanup-permits-orhGON",
+      "/Users/zz/.local/share/agentmesh/app-updates/opencode2-1794280699887"
+    ],
+    "backupPreserved": true
+  },
+  "limits": [
+    "Partial-history isolation is still separately gated; global rules or memory isolation is not proven for 2.x.",
+    "Compatibility is scoped to conversation members, not the independent Call/Run adapters.",
+    "Existing P7.Z independent external-review gate remains not_ready."
+  ],
+  "fullSuiteRerun": false,
+  "externalReviewRerun": false,
+  "published": false,
+  "pushed": false,
+  "formalAppOrGlobalCliReplaced": false
+}

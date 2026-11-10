@@ -29,6 +29,7 @@ runtime、单人与团队会话、自然语言协作、文件附件、文件预�
 ### 入口与边界
 
 - Desktop 内置 app-managed runtime，不要求安装全局 AgentMesh CLI；provider CLI 仍需单独安装和登录。
+- 会话成员支持 Claude Code、Codex 和 OpenCode 1.x/2.x；OpenCode 2.x 已用本机 2.2.6 验证邀请、首轮与同一原生会话续聊，续聊前核对会话存在及目录身份。部分历史邀请仍需单独通过隔离验证；2.x 没有旧版 `--pure`，不能据此宣称全局规则或记忆已完全隔离。本次适配限会话成员路径，独立 Call/Run 不在本轮范围。
 - CLI、SDK 和外部客户端 Skill 是可选入口。它们只连接认证 loopback runtime；SDK 不启动服务。
 - 新版会话与活动数据写入 client-v1 authority，runtime 发现写入 runtime-v1。设置绝对路径
   `AGENTMESH_HOME` 可隔离安装或恢复演练；显式 `AGENTMESH_RUNTIME_DIRECTORY` 仍可覆盖 runtime 目录。

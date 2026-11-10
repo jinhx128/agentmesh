@@ -62,6 +62,20 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       }, "binding.ready", { participantId: turn.participantId, epoch: turn.epoch });
       const prepared = provider.invocation(prompt, binding.cwd, { mode: claim.mode, sessionId: claim.sessionId });
       const permits = new InvocationResourcePermits({ directory: roomDirectory(this.api.store.root, ["activity", "control-permits"], true) });
+      const check = provider.sessionCheck(binding.cwd, { mode: claim.mode, sessionId: claim.sessionId });
+      if (check) {
+        handle = await startResourceInvocation({ command: check.command[0], args: check.command.slice(1), cwd: binding.cwd,
+          env: provider.execution.env, timeoutMs: 15000, signal, permits, waitTimeoutMs: 20000,
+          beforeSpawn: () => { sessions!.assertOwned(claim!); assertExecutionRoot(); } });
+        const checked = await handle.result;
+        if (!checked.processGroupGone || !checked.closeConfirmed || !await handle.release()) throw new Error("WAITING_RECONCILE");
+        handle = undefined;
+        if (signal.aborted) { await sessions.settle(claim, "unspawned"); claim = undefined; return { ...failure("cancelled"), state: "cancelled" }; }
+        if (checked.exitCode !== 0 || checked.timedOut || checked.overflow || checked.observerFailed || !check.acceptsOutput(checked.stdout)) {
+          await sessions.settle(claim, "blocked"); claim = undefined;
+          return failure("NATIVE_SESSION_UNAVAILABLE");
+        }
+      }
       handle = await startResourceInvocation({ command: provider.execution.resolvedCommand, args: prepared.command.slice(1), stdin: prepared.stdin, cwd: binding.cwd,
         env: provider.execution.env, timeoutMs: 150000, signal, permits, waitTimeoutMs: 20000,
         beforeSpawn: () => { sessions!.assertOwned(claim!); assertExecutionRoot(); } });

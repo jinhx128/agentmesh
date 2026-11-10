@@ -10,6 +10,7 @@ import { prepareAdapterInvocation } from "../adapters/invocation.js";
 import { prepareRoomInvocation, roomInvocationFingerprint, roomProcessEnv, type RoomSessionDirective } from "../adapters/room-capabilities.js";
 import { buildAgentProcessEnv } from "../process-env.js";
 import { fingerprintSettings } from "../adapters/restricted-profile.js";
+import { openCode2Environment, openCode2SessionCheck, prepareOpenCode2Invocation } from "./opencode2.js";
 
 const execute = promisify(execFile);
 const CONVERSATION_CONTROL_TOOL_IDS = new Set(["claude-code-cli", "codex-cli", "opencode-cli"]);
@@ -30,6 +31,8 @@ export async function prepareConversationProvider(profile: ConversationProfile) 
   const env = roomProcessEnv(buildAgentProcessEnv(profile.toolId === "claude-code-cli" ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } : undefined, { adapterId: profile.toolId }));
   const probes = await providerProbes(profile.toolId, resolution.path, env);
   assertVerifiedHelp(profile.toolId, probes);
+  const openCode2 = profile.toolId === "opencode-cli" && /^(?:opencode\s+)?v?2\./.test(probes.version.stdout.trim());
+  if (openCode2) Object.assign(env, openCode2Environment);
   const agent = {
     id: "direct",
     adapter: profile.toolId,
@@ -40,7 +43,9 @@ export async function prepareConversationProvider(profile: ConversationProfile) 
   };
   const execution = { resolvedCommand: resolution.path, env };
   const settings = providerSettings(profile.toolId);
-  const fingerprintInvocation = controlInvocation(agent, "__ROOM_CONFIG_FINGERPRINT__", FINGERPRINT_CWD, { mode: "resume", sessionId: FINGERPRINT_SESSION });
+  const fingerprintInvocation = openCode2
+    ? prepareOpenCode2Invocation(agent, "__ROOM_CONFIG_FINGERPRINT__", { mode: "resume", sessionId: FINGERPRINT_SESSION })
+    : controlInvocation(agent, "__ROOM_CONFIG_FINGERPRINT__", FINGERPRINT_CWD, { mode: "resume", sessionId: FINGERPRINT_SESSION });
   const identityHash = createHash("sha256").update(JSON.stringify({
     version: probes.version.stdout.trim(),
     fingerprint: roomInvocationFingerprint(agent, fingerprintInvocation, execution),
@@ -54,10 +59,14 @@ export async function prepareConversationProvider(profile: ConversationProfile) 
     execution,
     identityHash,
     version: probes.version.stdout.trim(),
+    sessionCheck: (cwd: string, session: RoomSessionDirective) => {
+      assertSettingsCurrent(); assertOwnedSessionDirective(session);
+      return openCode2 ? openCode2SessionCheck(agent.command, cwd, session) : undefined;
+    },
     invocation: (prompt: string, cwd: string, session: RoomSessionDirective): ConversationDirectInvocation => {
       assertSettingsCurrent();
       assertOwnedSessionDirective(session);
-      const invocation = controlInvocation(agent, prompt, cwd, session);
+      const invocation = openCode2 ? prepareOpenCode2Invocation(agent, prompt, session) : controlInvocation(agent, prompt, cwd, session);
       if (profile.toolId === "claude-code-cli" && settings) invocation.command.push("--settings", settings.path);
       return invocation;
     },
@@ -66,7 +75,7 @@ export async function prepareConversationProvider(profile: ConversationProfile) 
       const classifierAgent = profile.toolId === "claude-code-cli" && /--effort\b[\s\S]{0,240}\blow\b/.test(probes.help.stdout)
         ? { ...agent, reasoning_effort: "low" }
         : agent;
-      const invocation = classifierInvocation(classifierAgent, prompt, cwd);
+      const invocation = openCode2 ? prepareOpenCode2Invocation(classifierAgent, prompt) : classifierInvocation(classifierAgent, prompt, cwd);
       if (profile.toolId === "claude-code-cli" && settings) invocation.command.push("--settings", settings.path);
       return invocation;
     },
@@ -103,11 +112,13 @@ function providerProbes(toolId: string, command: string, env: Record<string, str
   ]).then(([version, help]) => ({ version, help, detail: `${help.stdout}\n${help.stderr}` }));
 }
 
-function assertVerifiedHelp(toolId: string, probes: { detail: string }) {
+function assertVerifiedHelp(toolId: string, probes: { detail: string; version: { stdout: string } }) {
+  const openCodeMajor = /^(?:opencode\s+)?v?(\d+)\./.exec(probes.version.stdout.trim())?.[1];
+  if (toolId === "opencode-cli" && !["1", "2"].includes(openCodeMajor ?? "")) throw new Error("CONTROL_PROVIDER_UNVERIFIED");
   const required = toolId === "codex-cli"
     ? ["resume", "--json", "--sandbox", "--skip-git-repo-check", "--ephemeral", "--ignore-rules"]
     : toolId === "opencode-cli"
-      ? ["run", "--format", "--session", "--dir", "--pure", "--agent", "--variant"]
+      ? openCodeMajor === "2" ? ["run", "api", "--format", "--session", "--agent", "--model", "--standalone", "--archived"] : ["run", "--format", "--session", "--dir", "--pure", "--agent", "--variant"]
       : ["--bare", "auto-memory", "--safe-mode", "--tools", "--session-id", "--resume"];
   if (!required.every((flag) => probes.detail.includes(flag))) throw new Error("CONTROL_PROVIDER_UNVERIFIED");
 }

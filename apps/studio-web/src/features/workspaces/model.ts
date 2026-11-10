@@ -10,6 +10,7 @@ export function memberProfileErrorMessage(error: unknown): string | undefined {
   return undefined;
 }
 export function deliveryExplanation(kind: string, code?: string | null): string {
+  if (code === "NATIVE_SESSION_UNAVAILABLE") return "该成员原有的工具会话无法读取或目录已变化，消息未发送。请在成员管理中核对并明确重新建立会话。";
   if (code === "CONTROL_PROVIDER_UNVERIFIED") return "该成员的工具配置未通过受控会话验证。请重新选择受支持的工具与模型并完成验证；旧尝试已保留。";
   if (code === "UNSUPPORTED_PROFILE") return "该工具或模型不能执行会话任务。请更换为受支持的工具与模型。";
   const descriptions: Record<string, string> = {
