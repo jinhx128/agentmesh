@@ -21,6 +21,8 @@
   --studio-radius-shell: 18px;
   --studio-radius-panel: 14px;
   --studio-radius-control: 10px;
+  --studio-dialog-width: min(900px, calc(100vw - 48px));
+  --studio-dialog-height: min(680px, calc(100dvh - 48px));
   --studio-shadow-sm: 0 3px 10px rgb(37 49 62 / 6%);
   --studio-shadow-md: 0 10px 28px rgb(37 49 62 / 9%);
   --studio-motion-fast: 140ms;
@@ -156,6 +158,28 @@ button:not(:disabled),
 .mantine-Drawer-header {
   border-bottom: 1px solid var(--studio-border);
   background: #ffffff;
+}
+
+.mantine-Modal-content {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 var(--studio-dialog-width);
+  width: var(--studio-dialog-width);
+  height: var(--studio-dialog-height);
+  max-height: var(--studio-dialog-height);
+  overflow: hidden;
+}
+
+.mantine-Modal-header {
+  flex-shrink: 0;
+  padding: 20px 24px 16px;
+}
+
+.mantine-Modal-body {
+  flex: 1;
+  min-height: 0;
+  padding: 20px 24px 24px;
+  overflow: auto;
 }
 
 .mantine-Modal-title,

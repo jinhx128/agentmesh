@@ -8,7 +8,6 @@ import {
   Group,
   List,
   Modal,
-  ScrollArea,
   SimpleGrid,
   Stack,
   Switch,
@@ -463,7 +462,6 @@ function ReleaseNotes({ notes, version }: { notes: string; version: string }): R
         onClose={() => setOpened(false)}
         title={`AgentMesh ${version} 更新说明`}
         size="lg"
-        scrollAreaComponent={ScrollArea.Autosize}
         data-studio-section="settings-release-notes-modal"
       >
         <Box className="artifact-markdown">

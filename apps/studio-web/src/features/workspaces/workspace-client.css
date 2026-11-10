@@ -71,37 +71,35 @@
 .message-execution-status ul, .timeline-legacy-work ul { margin: 6px 0; padding-left: 20px; line-height: 1.8; }
 
 /* Invitation keeps member configuration and history permission in two clear sections. */
-.invite-member-modal{display:flex;flex-direction:column;max-height:calc(100dvh - 64px);overflow:hidden;border-radius:16px}
+.invite-member-modal{border-radius:16px}
 .invite-member-header{flex-shrink:0;padding:20px 24px 16px;border-bottom:0}
 .invite-member-header .mantine-Modal-title{font-size:18px;font-weight:700;letter-spacing:-.3px}
 .invite-member-header .mantine-Modal-close{width:30px;height:30px;color:#788292;border-radius:8px}
 .invite-member-body{display:flex;flex-direction:column;min-height:0;padding:0;overflow:hidden}
-.invite-member-scroll{min-height:0;overflow:auto;padding:4px 24px 22px}
-.invite-member-modal .conversation-member-editor{gap:14px}
+.invite-member-scroll{display:flex;flex:1;flex-direction:column;min-height:0;overflow:auto;padding:4px 24px 22px}
+.invite-member-modal .conversation-member-editor{gap:14px;flex-shrink:0}
 .invite-member-modal .mantine-InputWrapper-label{margin-bottom:6px;font-size:12px;font-weight:600;color:#566174}
 .invite-member-modal .mantine-Input-input{height:38px;min-height:38px;border:1px solid #dce2eb;border-radius:9px;background:#fafbfc;color:#293444;font-size:13px}
 .invite-member-modal .mantine-Input-input:focus{background:#fff;border-color:#8d9bd5;box-shadow:0 0 0 3px #6574c610}
-.invite-history-section{margin-top:22px;padding-top:18px;border-top:1px solid #e8ecf2}
+.invite-history-section{display:flex;flex:1;flex-direction:column;min-height:260px;margin-top:22px;padding-top:18px;border-top:1px solid #e8ecf2}
 .invite-history-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
 .invite-history-heading h3{margin:0;font-size:13px;font-weight:650;color:#3a4658}
 .invite-history-heading .mantine-Button-root{font-size:12px;font-weight:500;color:#6c7890;padding:4px 7px}
-.invite-history-section .mantine-SegmentedControl-root{width:min(480px,100%);padding:4px;border-radius:10px;background:#f0f3f8}
-.invite-history-section .mantine-SegmentedControl-label{padding:7px 10px;font-size:12px;color:#6b768a}
-.invite-history-section .mantine-SegmentedControl-label[data-active]{color:#344b88;font-weight:600}
-.invite-history-section .mantine-SegmentedControl-indicator{border-radius:7px;box-shadow:0 1px 4px #25324e15}
-.invite-history-section .mantine-SegmentedControl-control::before{display:none}
-.invite-history-description{margin:12px 0 0;font-size:12px;line-height:1.7;color:#667387;overflow-wrap:anywhere}
+.invite-history-description{margin:0 0 10px;flex-shrink:0;font-size:12px;line-height:1.7;color:#667387;overflow-wrap:anywhere}
 .invite-history-description>span{margin-left:8px;color:#8993a2}
 .invite-history-status,.invite-feedback{display:flex;align-items:flex-start;gap:9px;margin-top:12px;font-size:12px;line-height:1.65;color:#8c6c36}
 .invite-history-status>div{flex:1;min-width:0}.invite-history-status small{display:block;color:#8390a3;font-size:11px;margin-top:3px}
 .invite-history-status .mantine-Button-root{flex-shrink:0;margin-left:auto;border-radius:7px;font-size:11px;font-weight:550}
 .invite-status-icon{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:16px;height:16px;margin-top:2px;border:1.4px solid currentColor;border-radius:50%;font-size:10px;font-weight:650;line-height:1}
 .invite-history-status.is-verified{color:#47806b}.invite-feedback{color:#6b7891}.invite-feedback.is-error{color:#bd4b54}
-.invite-history-records{max-height:240px;overflow:auto;margin-top:12px;border:1px solid #e2e7f0;border-radius:10px;background:#fafbfd}
-.invite-history-record{padding:12px 14px;border-bottom:1px solid #e8ecf3;transition:background-color 120ms ease}.invite-history-record:last-child{border-bottom:0}.invite-history-record.is-selected{background:#f0f3ff}
-.invite-history-record .mantine-Checkbox-body{align-items:flex-start}.invite-history-record .mantine-Checkbox-input{margin-top:2px;border-color:#c9d2e2;cursor:pointer}.invite-history-record .mantine-Checkbox-labelWrapper{min-width:0;flex:1}.invite-history-record .mantine-Checkbox-label{cursor:pointer;padding-left:10px}
-.invite-history-record-label{display:block;line-height:1.65;overflow-wrap:anywhere}.invite-history-record-label>strong{display:flex;align-items:center;gap:10px;margin-bottom:3px;font-size:11px;font-weight:600;color:#58677e}.invite-history-record-label small{margin-left:auto;font-size:10px;font-weight:400;color:#939caf}.invite-history-record-label>span{font-size:12px;color:#4a566a;white-space:pre-wrap}
-.invite-history-record details{margin:6px 0 0 30px;font-size:11px;color:#6375ad}.invite-history-record summary{cursor:pointer}.invite-history-record details .mantine-Text-root{margin-top:6px;font-size:12px;overflow-wrap:anywhere;color:#4a566a}.invite-history-empty{margin:20px;font-size:12px;color:#8994a6;text-align:center}
+.invite-history-table-wrap{flex:1;min-height:140px;overflow:auto;border:1px solid #e2e7f0;border-radius:10px;background:#fff}
+.invite-history-table{width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed;text-align:left;font-size:12px;color:#4a566a}
+.invite-history-table thead{position:sticky;top:0;z-index:1}.invite-history-table th{padding:10px 12px;border-bottom:1px solid #e1e6ef;background:#f3f5f9;color:#69758a;font-size:11px;font-weight:600}
+.invite-history-table th:nth-child(2){width:145px}.invite-history-table td{padding:11px 12px;vertical-align:top;border-bottom:1px solid #edf0f5}.invite-history-table tr:last-child td{border-bottom:0}.invite-history-table tbody tr:hover{background:#f8faff}.invite-history-table tbody tr.is-selected{background:#f0f3ff}
+.invite-history-table .invite-history-check{width:142px}.invite-history-check .mantine-Checkbox-body{align-items:center}.invite-history-check .mantine-Checkbox-label{font-size:11px;color:#596a89;cursor:pointer;padding-left:7px}.invite-history-check .mantine-Checkbox-input{cursor:pointer}.invite-history-check .mantine-Checkbox-input:disabled{cursor:default}
+.invite-history-sender{overflow-wrap:anywhere;font-weight:550;color:#5b6a81}.invite-history-sender small{display:block;margin-top:3px;font-size:10px;font-weight:400;color:#9ba4b3}.invite-history-text{overflow-wrap:anywhere;line-height:1.7;white-space:pre-wrap}.invite-history-text details{margin-top:5px;font-size:11px;color:#6477ac}.invite-history-text summary{cursor:pointer}.invite-history-text details .mantine-Text-root{font-size:12px;color:#4a566a}
+.invite-history-table .invite-history-empty{height:120px;vertical-align:middle;text-align:center;color:#8994a6}
+@media(max-width:600px){.invite-history-table .invite-history-check{width:115px}.invite-history-table th:nth-child(2){width:100px}.invite-history-table th,.invite-history-table td{padding:10px 8px}}
 .invite-member-footer{display:flex;flex-shrink:0;justify-content:flex-end;gap:10px;padding:15px 24px;border-top:1px solid #e8ecf2;background:#fafbfd}
 .invite-member-footer .mantine-Button-root{height:36px;font-size:12px;font-weight:600;border-radius:8px;padding:0 18px}.invite-member-footer .mantine-Button-root:last-child{background:#384b7c}.invite-member-footer .mantine-Button-root:last-child:disabled{background:#e8ecf3;color:#9da6b6}.invite-member-footer .mantine-Button-root:first-child{border-color:#dce2ec;color:#6b7689;background:#fff}
 @media(max-width:600px){.invite-member-header{padding:16px 18px 12px}.invite-member-scroll{padding:4px 18px 18px}.invite-member-footer{padding:12px 18px}.invite-history-status{flex-wrap:wrap}.invite-history-status .mantine-Button-root{margin-left:25px}.invite-history-description>span{display:block;margin-left:0}}

@@ -91,16 +91,29 @@ test("all-history invitation rejects missing pages and the existing 1000-message
   assert.equal(requests, 1);
 });
 
-test("invitation explains disabled isolation modes and permits an explicit full-history choice for Codex", () => {
+test("checkbox history grants allow Codex only when every record is explicitly selected", () => {
   const reason = (invitation as any).inviteHistoryBlockReason;
   assert.equal(typeof reason, "function");
   const snapshot = { transport: { messageCount: 2, messages: [] } }, unsupported = { state: "unverified", code: "ISOLATION_PROBE_UNSUPPORTED" };
-  assert.match(reason(snapshot, [], "none", unsupported), /全部旧历史/);
-  assert.match(reason(snapshot, ["m1"], "selected", unsupported), /全部旧历史/);
-  assert.equal(reason(snapshot, [], "all", unsupported), undefined);
-  assert.equal(reason(snapshot, ["m1", "m2"], "selected", unsupported), undefined);
-  assert.equal(reason(snapshot, [], "none", { state: "verified" }), undefined);
-  assert.match(reason(snapshot, [], "none", { state: "unverified" }), /验证/);
-  assert.equal(reason({ transport: { messageCount: 0, messages: [] } }, [], "none", unsupported), undefined);
-  assert.match(reason({ transport: { messageCount: 1001, messages: [] } }, [], "all", unsupported), /1000/);
+  assert.match(reason(snapshot, [], unsupported), /全选/);
+  assert.match(reason(snapshot, ["m1"], unsupported), /全选/);
+  assert.equal(reason(snapshot, ["m1", "m2"], unsupported), undefined);
+  assert.equal(reason(snapshot, [], { state: "verified" }), undefined);
+  assert.match(reason(snapshot, [], { state: "unverified" }), /验证/);
+  assert.equal(reason({ transport: { messageCount: 0, messages: [] } }, [], unsupported), undefined);
+  assert.match(reason({ transport: { messageCount: 1001, messages: [] } }, Array.from({ length: 1001 }, (_, i) => `m${i}`), unsupported), /1000/);
+  assert.match(reason({ transport: { messageCount: 1001, messages: [] } }, [], unsupported), /更换支持历史隔离的工具/);
+  assert.match(reason({ transport: { messageCount: 1001, messages: [] } }, [], { state: "unverified" }), /无法全选/);
+  assert.equal(reason({ transport: { messageCount: 1001, messages: [] } }, ["m1001"], { state: "verified" }), undefined);
+});
+
+test("deselecting one record revokes full-history eligibility and duplicate IDs cannot fake all-selected", () => {
+  const reason = (invitation as any).inviteHistoryBlockReason;
+  const snapshot = { transport: { messageCount: 65, messages: [] } };
+  const ids = Array.from({ length: 65 }, (_, i) => `m${i + 1}`);
+  const unsupported = { state: "unverified", code: "ISOLATION_PROBE_UNSUPPORTED" };
+  assert.equal(reason(snapshot, ids, unsupported), undefined);
+  assert.match(reason(snapshot, ids.slice(1), unsupported), /全选/);
+  assert.match(reason(snapshot, Array(65).fill("m1"), unsupported), /全选/);
+  assert.equal(reason(snapshot, ids.slice(1), { state: "verified" }), undefined);
 });

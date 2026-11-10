@@ -35,6 +35,10 @@ export const studioTheme = createTheme({
     Modal: Modal.extend({
       defaultProps: {
         closeButtonProps: { "aria-label": "关闭" },
+        centered: true,
+        size: "var(--studio-dialog-width)",
+        xOffset: 24,
+        yOffset: 24,
       },
     }),
     Drawer: Drawer.extend({

@@ -1,0 +1,110 @@
+{
+  "at": "2026-11-10T14:25:01.792Z",
+  "scope": "Unified fixed-size application modals and direct checkbox history table; existing authorization API and isolation gates retained",
+  "validation": {
+    "red": {
+      "exitCode": 1,
+      "log": "/tmp/am-invite-table-red.log",
+      "reason": "Two new checkbox eligibility cases failed against the old mode-based implementation"
+    },
+    "nodeBuild": {
+      "exitCode": 0,
+      "log": "/tmp/am-invite-table-build.log"
+    },
+    "targeted": {
+      "tests": 34,
+      "pass": 34,
+      "fail": 0,
+      "skipped": 0,
+      "exitCode": 0,
+      "log": "/tmp/am-invite-table-targeted.log",
+      "files": [
+        "conversation-invite-ui",
+        "workspace-conversation-ui",
+        "participant-history-grant"
+      ]
+    },
+    "theme": {
+      "tests": 1,
+      "pass": 1,
+      "fail": 0,
+      "skipped": 0,
+      "exitCode": 0,
+      "log": "/tmp/am-invite-table-theme.log"
+    },
+    "finalTypes": {
+      "exitCode": 0,
+      "command": "npx tsc -p apps/studio-web/tsconfig.json --noEmit",
+      "log": "/tmp/am-invite-table-types.log"
+    },
+    "frontendBuild": {
+      "exitCode": 0,
+      "log": "/tmp/am-invite-table-frontend.log"
+    },
+    "boundaries": {
+      "exitCode": 0,
+      "log": "/tmp/am-invite-table-boundaries.log"
+    },
+    "browserUi": {
+      "passed": true,
+      "evidence": "/tmp/am-invite-table-ui.json",
+      "stats": "/tmp/am-invite-table-gui-stats.json",
+      "fixedSize": {
+        "width": 900,
+        "height": 680
+      },
+      "smallViewport": {
+        "width": 600,
+        "height": 620
+      },
+      "visibleRows": 30,
+      "allExplicitMessageIds": 65,
+      "modelCalls": 0,
+      "fixtureImpactEndpointCorrected": true
+    },
+    "fullSuiteRun": false
+  },
+  "installation": {
+    "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+    "backup": "/Users/zz/.local/share/agentmesh/app-backups/invite-table-1794320506303",
+    "changes": [
+      {
+        "relative": "dist-node/apps/studio-web/frontend",
+        "sourceHash": "f539f3244fc2ad0800086ec98e6f466799f34a0fa1085c815e301dedc9bb4266",
+        "oldHash": "9320fe43c380d4a7c9b7c01fc5c1bda1966c8acc444dac720a139eef4956f00b",
+        "installedHash": "f539f3244fc2ad0800086ec98e6f466799f34a0fa1085c815e301dedc9bb4266"
+      }
+    ],
+    "signatureVerified": true,
+    "otherResourcesUnchanged": true,
+    "stageRemoved": true,
+    "runtimeUnchanged": {
+      "instanceId": "c06c459a-53c3-413f-af44-96e9e7612e8b",
+      "epoch": 122
+    }
+  },
+  "after": {
+    "instanceId": "c06c459a-53c3-413f-af44-96e9e7612e8b",
+    "epoch": 122,
+    "identityMatched": true,
+    "activeCalls": 0,
+    "unknownCalls": 0
+  },
+  "nativeUi": {
+    "tool": "Codex CLI",
+    "model": "gpt-6.1-sol",
+    "recordCount": 2,
+    "fullHistoryInviteEnabled": true,
+    "partialHistoryInviteDisabled": true,
+    "finalSelectedCount": 0,
+    "reasonDisplayedOnce": true,
+    "realInvitationSubmitted": false,
+    "modelCalls": 0,
+    "userMessagesChanged": false,
+    "connected": true,
+    "fileEntries": 22,
+    "documentsPromptObserved": false,
+    "screenshot": "/tmp/am-invite-table-native-final.png"
+  },
+  "stageGate": "not_ready: existing independent review gap remains"
+}
