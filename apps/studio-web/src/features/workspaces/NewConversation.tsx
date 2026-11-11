@@ -167,7 +167,7 @@ export function MemberHistoryIsolation({ member, client, onCapability, compact =
     {!unavailable && capability?.code !== "ISOLATION_PROBE_UNSUPPORTED" && <Button size="xs" variant="light" disabled={capability?.state === "running"} onClick={verify}>验证历史隔离（最多 5 次文本调用）</Button>}</>;
 }
 
-export function MemberEditor({ member, tools, client, onChange, fixedTool = false, onCapability, plain = false, showHistoryIsolation = true }: { member: MemberChoice; tools: ToolOption[]; client: StudioApiClient; onChange: (member: MemberChoice) => void; fixedTool?: boolean; onCapability?: (capability: HistoryCapability | undefined) => void; plain?: boolean; showHistoryIsolation?: boolean }) {
+export function MemberEditor({ member, tools, client, onChange, fixedTool = false, onCapability, plain = false, showHistoryIsolation = false }: { member: MemberChoice; tools: ToolOption[]; client: StudioApiClient; onChange: (member: MemberChoice) => void; fixedTool?: boolean; onCapability?: (capability: HistoryCapability | undefined) => void; plain?: boolean; showHistoryIsolation?: boolean }) {
   const [catalog, setCatalog] = useState<ToolModels>(), [error, setError] = useState<string>();
   const reasoningEfforts = memberReasoningEfforts(catalog, member.model);
   const updateProfile = (next: MemberChoice) => {

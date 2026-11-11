@@ -1,0 +1,80 @@
+{
+  "at": "2026-11-11T14:42:20.124Z",
+  "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+  "scope": "frontend only",
+  "backup": "/Users/zz/.local/share/agentmesh/app-backups/new-member-no-probe-1794407469235",
+  "sourceHash": "e2c126274c27eefae55716f8cafb60cf17f6ae73d7d4cf39c3c1b9dca444ee0c",
+  "stagedHash": "e2c126274c27eefae55716f8cafb60cf17f6ae73d7d4cf39c3c1b9dca444ee0c",
+  "installedHashMatchesSource": true,
+  "otherResourcesUnchanged": true,
+  "deepStrictSignatureVerified": true,
+  "before": {
+    "instanceId": "1a1ed69f-ef0e-44ab-b26f-2189779f7469",
+    "epoch": 159,
+    "activeCalls": 0,
+    "unknownCalls": 0
+  },
+  "afterReopen": {
+    "instanceId": "bc7ac2a9-af0e-4696-ba38-45c5ba1dfbac",
+    "epoch": 161,
+    "checks": {
+      "status": {
+        "status": 200,
+        "identityMatches": true
+      },
+      "impact": {
+        "status": 200,
+        "identityMatches": true
+      }
+    },
+    "activeCalls": 0,
+    "unknownCalls": 0
+  },
+  "installation": {
+    "initialExitCode": 1,
+    "interruption": "After resource replacement and signing, runtime OWNER was absent; installation script exited 1 during its final read-only runtime check. Resource hashes and strict signature were independently verified after reopening.",
+    "resourceAndSignatureRecheckExitCode": 0,
+    "runtimeRecheckExitCode": 0
+  },
+  "native": {
+    "newConversationHistoryVerificationAbsent": true,
+    "memberRestored": "claude-3-5-haiku / Claude Code CLI / tool default",
+    "unsentDraftRestored": true,
+    "draftSent": false,
+    "modelCalls": 0,
+    "screenshot": "/tmp/am-new-member-no-probe-native-final.png"
+  },
+  "verification": [
+    {
+      "command": "npx tsc -p tsconfig.json && node scripts/rewrite-package-imports.mjs",
+      "exitCode": 0,
+      "log": "/tmp/am-new-member-no-probe-build.log"
+    },
+    {
+      "command": "node scripts/run-node-tests.mjs dist-node/tests-node/workspace-conversation-ui.test.js dist-node/tests-node/conversation-invite-ui.test.js",
+      "exitCode": 0,
+      "passed": 31,
+      "failed": 0,
+      "skipped": 0,
+      "log": "/tmp/am-new-member-no-probe-tests.log"
+    },
+    {
+      "command": "npx tsc -p apps/studio-web/tsconfig.json --noEmit",
+      "exitCode": 0,
+      "log": "/tmp/am-new-member-no-probe-types.log"
+    },
+    {
+      "command": "npm run build:studio-frontend",
+      "exitCode": 0,
+      "log": "/tmp/am-new-member-no-probe-frontend.log"
+    },
+    {
+      "command": "npm run check:boundaries",
+      "exitCode": 0,
+      "log": "/tmp/am-new-member-no-probe-boundaries.log"
+    }
+  ],
+  "stageCleaned": true,
+  "backupRetained": true,
+  "p7Gate": "not_ready"
+}

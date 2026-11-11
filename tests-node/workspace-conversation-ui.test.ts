@@ -13,7 +13,7 @@ import { WorkspaceView } from "../apps/studio-web/src/features/workspaces/Worksp
 import { allActivityRecordRoutes, loadAllActivityRecords, WorkspaceActivityRecords } from "../apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.js";
 import { WorkspaceFilePreview } from "../apps/studio-web/src/features/workspaces/WorkspaceFilePreview.js";
 import { WorkspaceSettingsView } from "../apps/studio-web/src/features/workspaces/WorkspaceSettingsView.js";
-import { MemberTabs, NewConversation } from "../apps/studio-web/src/features/workspaces/NewConversation.js";
+import { MemberEditor, MemberTabs, NewConversation } from "../apps/studio-web/src/features/workspaces/NewConversation.js";
 import { ConversationComposer } from "../apps/studio-web/src/features/workspaces/ConversationComposer.js";
 import { ConversationTimeline } from "../apps/studio-web/src/features/workspaces/ConversationTimeline.js";
 import { inviteCanSubmit } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
@@ -113,6 +113,19 @@ test("draft member removal keeps the selected members and replaces a removed pri
     for (const member of next.members) assert.equal(member, members.find(original => original.name === member.name));
   }
   assert.equal(members.length, 3);
+});
+
+test("new member profiles omit history verification unless an existing isolated binding needs it", () => {
+  for (const toolId of ["claude-code-cli", "codex-cli", "opencode-cli", "antigravity-cli"]) {
+    const props = {
+      member: { name: "Member", toolId, model: "model", reasoningEffort: "none" },
+      tools: [{ id: toolId, name: toolId, found: true, supported: true, version: "" }],
+      client: {} as any, onChange: () => {},
+    };
+    const render = (showHistoryIsolation?: boolean) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MemberEditor, { ...props, ...(showHistoryIsolation === undefined ? {} : { showHistoryIsolation }) })));
+    assert.doesNotMatch(render(), /隐藏旧历史需要|验证历史隔离|最多 5 次文本调用/);
+    assert.match(render(true), /验证历史隔离/);
+  }
 });
 
 test("draft member addition requires complete profiles and distinct names", () => {
