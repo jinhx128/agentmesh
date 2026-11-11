@@ -223,7 +223,7 @@ test("member default name uses only the selected model",()=>{
 });
 
 test("new members keep Claude as the established default while Codex and OpenCode remain selectable",()=>{
- const tools=[{id:'codex-cli',name:'Codex CLI',found:true,supported:true,version:'1'},{id:'claude-code-cli',name:'Claude Code CLI',found:true,supported:true,version:'1'},{id:'opencode-cli',name:'OpenCode CLI',found:true,supported:true,version:'1'},{id:'cursor-agent',name:'Cursor Agent',found:true,supported:false,version:'1'}];
+ const tools=[{id:'codex-cli',name:'Codex CLI',found:true,supported:true,version:'1'},{id:'claude-code-cli',name:'Claude Code CLI',found:true,supported:true,version:'1'},{id:'opencode-cli',name:'OpenCode CLI',found:true,supported:true,version:'1'}];
  assert.equal(defaultConversationToolId(tools),'claude-code-cli');
  assert.equal(defaultConversationToolId(tools.filter(tool=>tool.id!=='claude-code-cli')),'codex-cli');
  assert.equal(defaultConversationToolId(tools.filter(tool=>!tool.supported)),'');

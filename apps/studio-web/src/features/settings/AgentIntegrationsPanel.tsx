@@ -54,7 +54,6 @@ interface IntegrationToolRow {
 
 const defaultTargets: AgentMeshSkillTarget[] = [
   "codex",
-  "cursor",
   "antigravity",
   "opencode",
   "claude",
@@ -62,7 +61,6 @@ const defaultTargets: AgentMeshSkillTarget[] = [
 
 const skillTargetLabels: Record<AgentMeshSkillTarget, string> = {
   codex: "Codex",
-  cursor: "Cursor",
   antigravity: "Antigravity",
   opencode: "OpenCode",
   claude: "Claude Code",

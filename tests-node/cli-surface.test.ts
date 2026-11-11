@@ -225,7 +225,6 @@ test("init, agents, and adapters commands are served by the TS CLI", () => {
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
   writeAiCliShim(binDir, "codex");
-  writeAiCliShim(binDir, "cursor-agent");
   writeAiCliShim(binDir, "agy");
   writeExecutable(path.join(binDir, "agy"), [
     "#!/usr/bin/env bash",
@@ -327,11 +326,8 @@ test("init, agents, and adapters commands are served by the TS CLI", () => {
     "--reasoning-effort",
     "high",
   ], env);
-  assert.equal(cursor.status, 0, cursor.stderr);
-  assert.match(cursor.stdout, /Warning: cursor-agent does not support reasoning_effort; stored none instead of high/);
-  assert.match(readFileSync(userConfig(workspace), "utf-8"), /adapter = "cursor-agent"/);
-  assert.match(readFileSync(userConfig(workspace), "utf-8"), /model = "composer-2-fast"/);
-  assert.match(readFileSync(userConfig(workspace), "utf-8"), /reasoning_effort = "none"/);
+  assert.notEqual(cursor.status, 0);
+  assert.doesNotMatch(readFileSync(userConfig(workspace), "utf-8"), /cursor-agent/);
 
   const antigravity = runCli(workspace, [
     "agents",
@@ -352,7 +348,7 @@ test("init, agents, and adapters commands are served by the TS CLI", () => {
   const adapters = runCli(workspace, ["adapters", "list"]);
   assert.equal(adapters.status, 0, adapters.stderr);
   assert.match(adapters.stdout, /opencode-cli\tOpenCode CLI/);
-  assert.match(adapters.stdout, /cursor-agent\tCursor Agent/);
+  assert.doesNotMatch(adapters.stdout, /cursor-agent\tCursor Agent/);
   assert.match(adapters.stdout, /antigravity-cli\tAntigravity CLI/);
   assert.doesNotMatch(adapters.stdout, /gemini-cli\tGemini CLI/);
 });
@@ -430,7 +426,7 @@ test("cli detect reports supported provider CLIs through the shared resolver", (
   assert.equal(payload.schema_version, 1);
   assert.deepEqual(
     payload.tools.map((tool) => tool.tool).sort(),
-    ["antigravity", "claude", "codex", "cursor", "opencode"],
+    ["antigravity", "claude", "codex", "opencode"],
   );
   const opencode = payload.tools.find((tool) => tool.tool === "opencode");
   assert.equal(opencode?.adapter, "opencode-cli");

@@ -88,7 +88,7 @@ The Settings / Agent Integrations "Install Command Line Tool" action must:
 
 The Settings / Agent Integrations "Install Agent Skill" action must:
 
-- present explicit target choices: `codex`, `cursor`, `antigravity`, `opencode`,
+- present explicit target choices: `codex`, `antigravity`, `opencode`,
   and `claude`
 - install only the targets the user selected
 - write shared project targets to `.agents/skills/agentmesh/SKILL.md`

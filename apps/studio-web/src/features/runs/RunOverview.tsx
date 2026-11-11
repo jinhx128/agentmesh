@@ -271,7 +271,6 @@ function ReviewerSessionsPanel({
 function reviewerSessionHostLabel(hostKind: string): string {
   return {
     codex: "Codex",
-    cursor: "Cursor",
     "claude-code": "Claude Code",
     antigravity: "Antigravity",
     opencode: "OpenCode",
@@ -852,8 +851,6 @@ function displayToolName(tool: string): string {
     codex: "Codex CLI",
     "claude-code-cli": "Claude Code CLI",
     claude: "Claude Code CLI",
-    "cursor-agent": "Cursor Agent",
-    cursor: "Cursor Agent",
     "antigravity-cli": "Antigravity CLI",
     antigravity: "Antigravity CLI",
     "opencode-cli": "OpenCode CLI",

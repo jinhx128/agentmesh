@@ -115,7 +115,7 @@ test("host managed marker does not erase independently configured provider crede
 });
 
 test("non-Claude adapters preserve inherited Anthropic configuration even without credentials", () => {
-  for (const adapterId of [undefined, "command", "codex-cli", "cursor-agent", "opencode-cli", "antigravity-cli"]) {
+  for (const adapterId of [undefined, "command", "codex-cli", "opencode-cli", "antigravity-cli"]) {
     const options = {
       adapterId, platform: "linux" as const,
       baseEnv: {

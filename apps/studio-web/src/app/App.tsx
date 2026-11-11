@@ -1410,8 +1410,6 @@ function displayAgentTool(adapter: string): string {
     codex: "Codex CLI",
     "claude-code-cli": "Claude Code CLI",
     claude: "Claude Code CLI",
-    "cursor-agent": "Cursor Agent",
-    cursor: "Cursor Agent",
     "antigravity-cli": "Antigravity CLI",
     antigravity: "Antigravity CLI",
     "opencode-cli": "OpenCode CLI",

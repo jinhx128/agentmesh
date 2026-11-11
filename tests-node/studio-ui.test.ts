@@ -786,12 +786,12 @@ test("Catalog view renders Mantine tabs, cards, diagnostics and states", () => {
   assert.match(loaded, /data-agent-tool="claude-code-cli"/);
   assert.match(loaded, /data-agent-tool="codex-cli"/);
   assert.match(loaded, /data-agent-tool="antigravity-cli"/);
-  assert.match(loaded, /data-agent-tool="cursor-agent"/);
+  assert.doesNotMatch(loaded, /data-agent-tool="cursor-agent"/);
   assert.match(loaded, /data-agent-tool="opencode-cli"/);
   assert.match(loaded, /claude-code-cli · 1/);
   assert.match(loaded, /codex-cli · 1/);
   assert.match(loaded, /antigravity-cli · 0/);
-  assert.match(loaded, /cursor-agent · 0/);
+  assert.doesNotMatch(loaded, /cursor-agent · 0/);
   assert.match(loaded, /opencode-cli · 0/);
   assert.doesNotMatch(loaded, /data-agent-tool="gemini-cli"/);
   assert.match(loaded, /Codex GPT-5\.5 High<\/p><p[^>]*>codex-cli · gpt-5\.5/);
@@ -2267,11 +2267,11 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
   assert.doesNotMatch(integrations, />刷新</);
   assert.doesNotMatch(integrations, /data-studio-action="refresh-agent-skills|refresh-cli-diagnostics"/);
   assert.doesNotMatch(integrations, /agent-integrations-tabs|agent-integrations-skill-tab|agent-integrations-cli-tab/);
-  assert.match(integrations, />0 \/ 5</);
+  assert.match(integrations, />0 \/ 4</);
   // Only opencode has a found CLI with a missing Skill, so the bulk action installs rather than repairs.
   assert.match(integrations, /data-studio-action="install-all-agent-skills"/);
   assert.match(integrations, /mantine-Button-label">一键安装</);
-  for (const tool of ["codex", "cursor", "antigravity", "opencode", "claude"]) {
+  for (const tool of ["codex", "antigravity", "opencode", "claude"]) {
     assert.match(integrations, new RegExp(`data-studio-section="agent-tool-${tool}"`));
   }
   assert.match(integrations, /OpenCode/);
@@ -2289,7 +2289,7 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
     report: {
       ...integrationsFixture(),
       skills: {
-        targets: ["codex", "cursor", "antigravity", "opencode", "claude"].map((target) => ({
+        targets: ["codex", "antigravity", "opencode", "claude"].map((target) => ({
           target: target as AgentMeshSkillTarget,
           expected_path: `~/skills/${target}/SKILL.md`,
           status: "ok" as const,
@@ -2298,7 +2298,7 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
         })),
       },
       provider_clis: {
-        tools: ["codex", "cursor", "antigravity", "opencode", "claude"].map((target) => ({
+        tools: ["codex", "antigravity", "opencode", "claude"].map((target) => ({
           tool: target as AgentMeshSkillTarget,
           label: target.charAt(0).toUpperCase() + target.slice(1),
           adapter: `${target}-cli`,
@@ -2312,7 +2312,7 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
       },
     },
   });
-  assert.match(installedIntegrations, />5 \/ 5</);
+  assert.match(installedIntegrations, />4 \/ 4</);
   assert.doesNotMatch(installedIntegrations, />已找到</);
   // Nothing is actionable once every Skill is ok, so the bulk action disappears.
   assert.doesNotMatch(installedIntegrations, /install-all-agent-skills|一键安装|一键修复/);
@@ -2337,7 +2337,7 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
   assert.match(mismatchedIntegrations, />无法读取</);
   assert.match(mismatchedIntegrations, /请检查文件与上级目录的权限/);
   assert.doesNotMatch(mismatchedIntegrations, /Re-run `agentmesh skill install|Check file permissions/);
-  assert.match(mismatchedIntegrations, />0 \/ 5</);
+  assert.match(mismatchedIntegrations, />0 \/ 4</);
   // A mismatch/unreadable mix is a repair, not a fresh install.
   assert.match(mismatchedIntegrations, /mantine-Button-label">一键修复</);
   assert.doesNotMatch(installedIntegrations, />安装<|>修复</);
@@ -2577,10 +2577,6 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
   assert.equal(
     suggestAgentLabel("claude-code-cli", "claude-opus-4-1", "high"),
     "Claude Claude Opus 4.1 High",
-  );
-  assert.equal(
-    suggestAgentLabel("cursor-agent", "cursor-small", "none"),
-    "Cursor Cursor Small",
   );
   assert.equal(modelOptionLabel("zz-claude-opus-5-5[1M]"), "Claude Opus 5.5");
   assert.equal(

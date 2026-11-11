@@ -201,13 +201,6 @@ function prepareAiCliInvocation(
     command.push(prompt);
     return { command };
   }
-  if (adapterId === "cursor-agent") {
-    if (!prompt.trim()) {
-      throw new Error(`agent ${agent.id}: prompt is required for cursor-agent`);
-    }
-    command.push(prompt);
-    return { command };
-  }
   if (adapterId === "codex-cli") {
     command.push("-");
   }
@@ -472,9 +465,6 @@ function modelArgs(adapterId: string, agent: AdapterInvocationAgent): string[] {
     return effort === "none"
       ? ["--model", model]
       : ["--model", model, "--variant", effort === "xhigh" ? "max" : effort];
-  }
-  if (adapterId === "cursor-agent") {
-    return ["--model", model];
   }
   return [];
 }

@@ -111,7 +111,7 @@ test("provider CLI detection projects only matrix-verified session capabilities"
       supportsStructuredSessionId: true,
       version: "missing",
     });
-    for (const adapter of ["cursor-agent", "antigravity-cli"]) {
+    for (const adapter of ["antigravity-cli"]) {
       assert.deepEqual(capabilityByAdapter[adapter], {
         supportsResume: false,
         supportsStructuredSessionId: false,
@@ -1130,7 +1130,7 @@ test("skill target matrix uses shared global path with Claude home exception", (
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const home = path.join(workspace, "home");
   const expectedSkill = "# AgentMesh Skill\n";
-  const sharedTargets = ["codex", "cursor", "antigravity", "opencode"] as const;
+  const sharedTargets = ["codex", "antigravity", "opencode"] as const;
 
   for (const target of sharedTargets) {
     rmSync(path.join(home, ".agents"), { recursive: true, force: true });
@@ -1165,7 +1165,7 @@ test("skill expected files contract exposes global target paths under the host h
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const home = path.join(workspace, "home");
-  const sharedTargets = ["codex", "cursor", "antigravity", "opencode"] as const;
+  const sharedTargets = ["codex", "antigravity", "opencode"] as const;
 
   for (const target of sharedTargets) {
     const files = expectedSkillFilesForTarget(target, { cwd: workspace, homeDir: home });

@@ -7,12 +7,12 @@ AI coding CLI orchestration tool. The product boundary is:
   packets, stage prompts/attachments, review aggregation, and handoff evidence.
   Worker dispatch returns after the TS write-side runtime is in place.
 - AgentMesh workflows are tool-neutral recipes. They must work for Codex-only,
-  Claude-only, Antigravity-only, OpenCode-only, Cursor-only, and mixed teams through
+  Claude-only, Antigravity-only, OpenCode-only, and mixed teams through
   the same stage capability contract.
 - AgentMesh Skill is the entry-agent ability pack. It teaches the current chat
   agent how to configure, run, inspect, and hand off AgentMesh work by calling
   the CLI.
-- Codex CLI, Claude Code CLI, Antigravity CLI, OpenCode CLI, Cursor, and future
+- Codex CLI, Claude Code CLI, Antigravity CLI, OpenCode CLI, and future
   tools own their own login state, local preferences, model access, and command
   behavior.
 - Personal rules and per-user prompt packs stay outside the repository.
@@ -61,11 +61,9 @@ packet workflow first, then widen host entry support.
   contract.
 - Make `agentmesh skill install` require an explicit host target so AgentMesh
   does not write a fake shared directory that a host may never scan.
-- Support host-specific entry adapters for Codex, Claude, Cursor, Antigravity, and
+- Support host-specific entry adapters for Codex, Claude, Antigravity, and
   OpenCode through `agentmesh skill install --target <host>`, all derived
   from the same packaged AgentMesh Skill.
-- Keep Cursor project rules as a project-local entry adapter until Cursor
-  exposes a stable user-level skill convention.
 - Make `agentmesh init` keep `.agentmesh/` in `.gitignore` so local config,
   workflow drafts, and run packets do not pollute normal project commits.
 - Support `current` as the current entry agent for `plan`, `execute`, `review`,
@@ -120,7 +118,7 @@ another personal dotfiles repo.
   installers, plugin manifests, extensions, or rules are adapters around the
   same packaged Skill content, not separate products.
 - More entry-surface installers and plugin manifests:
-  `agentmesh skill install --target <host>` should grow beyond Codex and Cursor
+  `agentmesh skill install --target <host>` should grow beyond Codex
   as hosts expose stable local conventions, while the canonical AgentMesh Skill
   stays in the AgentMesh package and repository.
 - MCP server mode can come later, after the CLI, packet schema, and MCP client

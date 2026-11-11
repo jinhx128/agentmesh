@@ -66,7 +66,6 @@ import { recordCliWorkspaceActivity } from "../workspace-activity.js";
 
 const HOST_KINDS = [
   "codex",
-  "cursor",
   "claude-code",
   "antigravity",
   "opencode",

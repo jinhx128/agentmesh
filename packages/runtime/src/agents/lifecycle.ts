@@ -19,7 +19,7 @@ import { listRuntimeAdapters, normalizeRuntimeAdapterId } from "../adapters/regi
 import { configPathForAgentWrite, loadConfig } from "../config.js";
 
 const REASONING_EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "xhigh"]);
-const REASONING_UNSUPPORTED_ADAPTERS = new Set(["cursor-agent", "antigravity-cli"]);
+const REASONING_UNSUPPORTED_ADAPTERS = new Set(["antigravity-cli"]);
 const GENERATED_AGENT_ID_PATTERN = /^a-[0-9a-f]{8}$/;
 const MAX_AGENT_ID_GENERATION_ATTEMPTS = 64;
 

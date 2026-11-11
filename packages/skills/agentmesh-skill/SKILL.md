@@ -9,7 +9,7 @@ Use AgentMesh Skill when the user wants to configure, check, run, review, hand
 off, resume, or inspect AgentMesh work from the current entry agent.
 
 The entry agent is the chat surface the user is using now, such as Codex,
-Claude Code, Antigravity CLI, Cursor, OpenCode, or another coding
+Claude Code, Antigravity CLI, OpenCode, or another coding
 assistant. The entry agent can either orchestrate AgentMesh or participate as
 the special `current` agent.
 
@@ -118,7 +118,6 @@ agentmesh skill show
 agentmesh skill export --format markdown
 agentmesh skill install --target codex
 agentmesh skill install --target claude
-agentmesh skill install --target cursor
 agentmesh skill install --target antigravity
 agentmesh skill install --target opencode
 agentmesh skill verify --target codex
@@ -141,7 +140,7 @@ Agent registration runs a readiness probe before writing config. Use
 `--skip-verify` only as an offline setup escape hatch, then run
 `agentmesh doctor` before dispatching.
 Use `agentmesh cli detect --json` to inspect only the supported provider CLIs
-(Codex, Claude Code, Cursor Agent, Antigravity, and OpenCode) with the same
+(Codex, Claude Code, Antigravity, and OpenCode) with the same
 desktop-safe resolver used by the AgentMesh app and dispatch. This command
 reports command path, source, version, and missing state; it is not an auth
 probe and does not require every supported provider to be installed.
@@ -172,7 +171,6 @@ add `--json` when an entry agent needs machine-readable install status.
 Current install targets:
 
 - `--target codex`: `~/.agents/skills/agentmesh/SKILL.md`.
-- `--target cursor`: `~/.agents/skills/agentmesh/SKILL.md`.
 - `--target antigravity`: `~/.agents/skills/agentmesh/SKILL.md`.
 - `--target opencode`: `~/.agents/skills/agentmesh/SKILL.md`.
 - `--target claude`: `~/.claude/skills/agentmesh/SKILL.md`.
@@ -289,7 +287,7 @@ artifacts prove it.
 
 ## Cross-Host Reviewer Session Continuity
 
-Use the same propagated scope workflow for entry hosts `codex`, `cursor`,
+Use the same propagated scope workflow for entry hosts `codex`,
 `claude`, `antigravity`, and `opencode`. When AgentMesh can consume a safe
 native host conversation identity, native host conversation identity takes precedence.
 Do not copy that native value into a command, packet, or propagated token.
@@ -318,7 +316,7 @@ example token; do not persist the raw token in a workspace file or packet.
 Keep the token in entry-agent conversation context only. For later ordinary
 reviews in that same host conversation, reuse the exact same opaque `amscope_v1` token
 and keep the same `--host-kind`. For another supported host, replace only
-`--host-kind` with `cursor`, `claude`, `antigravity`, or `opencode`.
+`--host-kind` with `claude`, `antigravity`, or `opencode`.
 Never copy a provider/native session ID.
 
 If the entry agent no longer has the token, omit `--conversation-scope` and run fresh;

@@ -9,7 +9,7 @@ import {
   WORKFLOW_RECIPE_SCHEMA_VERSION,
 } from "@agentmesh/core";
 
-export type SkillTarget = "codex" | "claude" | "cursor" | "antigravity" | "opencode";
+export type SkillTarget = "codex" | "claude" | "antigravity" | "opencode";
 
 const GENERATED_METADATA_START = "<!-- agentmesh-skill-version-metadata:start -->";
 const GENERATED_METADATA_END = "<!-- agentmesh-skill-version-metadata:end -->";
@@ -239,7 +239,7 @@ function installPathsForTarget(target: SkillTarget, options: VerifyOptions): str
 }
 
 function isSharedAgentsTarget(target: SkillTarget): boolean {
-  return ["codex", "cursor", "antigravity", "opencode"].includes(target);
+  return ["codex", "antigravity", "opencode"].includes(target);
 }
 
 function inspectInstallFile(installFile: InstallFile): SkillFileReport {

@@ -48,11 +48,11 @@ function writeProbe(file: string, claude: boolean, output: string): void {
 
 test("global provider version probes isolate Claude routing without changing other providers", { skip: process.platform === "win32" }, () => {
   withHostEnvironment((directory) => {
-    for (const command of ["claude", "codex", "cursor-agent", "opencode", "agy"]) {
+    for (const command of ["claude", "codex", "opencode", "agy"]) {
       writeProbe(path.join(directory, command), command === "claude", "1.2.3");
     }
     const report = detectSupportedProviderClis({ enabled: false });
-    assert.equal(report.tools.length, 5);
+    assert.equal(report.tools.length, 4);
     for (const provider of report.tools) {
       assert.equal(provider.found, true, provider.tool);
       assert.equal(provider.version, "1.2.3", `${provider.tool}: ${provider.diagnostic}`);

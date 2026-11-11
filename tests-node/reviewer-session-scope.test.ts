@@ -103,9 +103,9 @@ test("a valid propagated token produces a stable ref while invalid or missing to
   const keyParent = mkdtempSync(path.join(os.tmpdir(), "agentmesh-reviewer-key-"));
   try {
     const options = { hmacKeyPath: scopeKeyPath(keyParent) };
-    const first = resolveHostScope({ hostKind: "cursor", propagatedScopeToken: SCOPE_TOKEN }, repository, options);
-    const second = resolveHostScope({ hostKind: "cursor", propagatedScopeToken: SCOPE_TOKEN }, repository, options);
-    const invalid = resolveHostScope({ hostKind: "cursor", propagatedScopeToken: "amscope_v1:not-a-uuid" }, repository, options);
+    const first = resolveHostScope({ hostKind: "opencode", propagatedScopeToken: SCOPE_TOKEN }, repository, options);
+    const second = resolveHostScope({ hostKind: "opencode", propagatedScopeToken: SCOPE_TOKEN }, repository, options);
+    const invalid = resolveHostScope({ hostKind: "opencode", propagatedScopeToken: "amscope_v1:not-a-uuid" }, repository, options);
     const missing = resolveHostScope({ hostKind: "not-a-host" }, repository, options);
 
     assert.equal(first.scope_source, "propagated");
@@ -114,7 +114,7 @@ test("a valid propagated token produces a stable ref while invalid or missing to
     assert.doesNotMatch(JSON.stringify(first), new RegExp(SCOPE_TOKEN));
     assert.deepEqual(
       { host_kind: invalid.host_kind, scope_source: invalid.scope_source, conversation_scope_ref: invalid.conversation_scope_ref },
-      { host_kind: "cursor", scope_source: "missing", conversation_scope_ref: undefined },
+      { host_kind: "opencode", scope_source: "missing", conversation_scope_ref: undefined },
     );
     assert.equal(missing.host_kind, "unknown");
     assert.equal(missing.scope_source, "missing");

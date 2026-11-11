@@ -29,6 +29,8 @@ const INVOCATION_FINGERPRINT_PATTERN = /^if-[a-f0-9]{32}$/;
 const SCOPE_REF_PATTERN = /^cs-[a-f0-9]{16}$/;
 const REVIEWER_ID_PATTERN = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/;
 const SENSITIVE_REVIEWER_ID_PATTERN = /(?:secret|token|provider[-_.]?session|native[-_.]?id|session[-_.]?id)/i;
+// Keep retired hosts readable in historical registry entries. New host scopes
+// are validated by scope.ts, whose current host list excludes retired tools.
 const SAFE_HOST_KINDS = new Set([
   "codex", "cursor", "claude-code", "antigravity", "opencode", "studio-desktop", "headless-cli", "unknown",
 ]);
@@ -872,7 +874,7 @@ function validateUpsertInput(input: UpsertReviewerSessionInput): void {
   if (input.summary !== undefined) {
     if (
       !SCOPE_REF_PATTERN.test(input.summary.scopeRef)
-      || (input.summary.hostKind !== undefined && !SAFE_HOST_KINDS.has(input.summary.hostKind))
+      || (input.summary.hostKind !== undefined && (input.summary.hostKind === "cursor" || !SAFE_HOST_KINDS.has(input.summary.hostKind)))
       || (input.summary.mode !== undefined && !SAFE_SESSION_MODES.has(input.summary.mode))
       || (input.summary.reviewerId !== undefined && (
         !REVIEWER_ID_PATTERN.test(input.summary.reviewerId)

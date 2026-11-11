@@ -74,5 +74,5 @@ export function skillInstall(args: string[]): number {
 }
 
 function isSkillTarget(value: string): value is SkillTarget {
-  return ["codex", "claude", "cursor", "antigravity", "opencode"].includes(value);
+  return ["codex", "claude", "antigravity", "opencode"].includes(value);
 }

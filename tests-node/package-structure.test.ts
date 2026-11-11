@@ -110,7 +110,7 @@ test("canonical AgentMesh skill defines safe cross-host reviewer scope continuit
     "utf-8",
   );
 
-  for (const host of ["codex", "cursor", "claude", "antigravity", "opencode"]) {
+  for (const host of ["codex", "claude", "antigravity", "opencode"]) {
     assert.ok(skill.includes(`\`${host}\``), `missing documented host: ${host}`);
   }
   for (const requiredContract of [

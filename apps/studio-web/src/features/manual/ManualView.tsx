@@ -23,7 +23,7 @@ export const MANUAL_SECTIONS: ManualSection[] = [
           "左侧按工作空间分组会话，不再按日期分组。",
           "中间是用户和全部成员的统一消息流；顶部成员条用于成员管理，不创建单聊副本。",
           "右侧可收起文件或 Git 变更面板；非 Git 工作空间直接浏览文件，不制造 diff。",
-          "Codex、Claude、Cursor、Antigravity、OpenCode 等 provider 仍由各自 CLI 管理登录态和模型权限。",
+          "Codex、Claude、Antigravity、OpenCode 等 provider 仍由各自 CLI 管理登录态和模型权限。",
         ],
       },
       {
@@ -228,7 +228,7 @@ function ArchitectureDiagram(): ReactElement {
       <Stack gap="xs">
         <Card withBorder p="sm"><Text fw={800}>入口</Text><Text size="sm">Desktop WKWebView · CLI · SDK · 外部客户端 Skill</Text></Card>
         <Card withBorder p="sm"><Text fw={800}>认证 App Server / runtime</Text><Text size="sm">工作空间 · 会话事务 · 队列 · 文件与 Git · Call/Run · 恢复中心</Text></Card>
-        <Card withBorder p="sm"><Text fw={800}>Provider CLI</Text><Text size="sm">Codex · Claude · Cursor · Antigravity · OpenCode · 自定义 command</Text></Card>
+        <Card withBorder p="sm"><Text fw={800}>Provider CLI</Text><Text size="sm">Codex · Claude · Antigravity · OpenCode · 自定义 command</Text></Card>
         <Card withBorder p="sm"><Text fw={800}>本机数据</Text><Text size="sm">client-v1 authority · runtime-v1 discovery · 用户选择的工作空间</Text></Card>
       </Stack>
     </Card>

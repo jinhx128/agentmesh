@@ -22,7 +22,7 @@ export function conversationTools(): { tools: ConversationTool[] } {
   }) };
 }
 export function conversationToolModels(toolId: string): ConversationToolModels {
-  if (!["claude-code-cli", "codex-cli", "cursor-agent", "antigravity-cli", "opencode-cli"].includes(toolId)) throw new Error("UNSUPPORTED_PROFILE");
+  if (!["claude-code-cli", "codex-cli", "antigravity-cli", "opencode-cli"].includes(toolId)) throw new Error("UNSUPPORTED_PROFILE");
   const adapter = lookupRuntimeAdapter(toolId);
   const tool = resolveProviderTool({ id: "conversation-tool", label: adapter.label, adapter: adapter.id, command: adapter.command, args: [...adapter.args], env: [], capabilities: [] }, { enabled: true, probeTimeoutMs: 500 });
   if (!tool.ok || !tool.path) return { toolId, models: [], reasoningEfforts: ["none"], diagnostic: "工具未安装或不可执行，请先安装并登录对应 CLI。" };

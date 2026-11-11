@@ -600,7 +600,6 @@ const RUNTIME_ADAPTERS: RuntimeAdapterMetadata[] = [
   { id: "command", aliases: [], command: "", args: [], label: "Command Agent" },
   { id: "codex-cli", aliases: ["codex"], command: "codex", args: ["exec"], label: "Codex CLI" },
   { id: "claude-code-cli", aliases: ["claude"], command: "claude", args: ["-p"], label: "Claude Code CLI" },
-  { id: "cursor-agent", aliases: ["cursor"], command: "cursor-agent", args: ["--print", "--trust"], label: "Cursor Agent" },
   { id: "antigravity-cli", aliases: ["antigravity"], command: "agy", args: [], label: "Antigravity CLI" },
   { id: "opencode-cli", aliases: ["opencode"], command: "opencode", args: ["run"], label: "OpenCode CLI" },
 ];

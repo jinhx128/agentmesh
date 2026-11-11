@@ -50,15 +50,6 @@ const RUNTIME_ADAPTERS: RuntimeAdapterMetadata[] = [
     capabilities: aiCliCapabilities(true),
   },
   {
-    id: "cursor-agent",
-    aliases: ["cursor"],
-    description: "Cursor Agent.",
-    command: "cursor-agent",
-    args: ["--print", "--trust"],
-    label: "Cursor Agent",
-    capabilities: aiCliCapabilities(false),
-  },
-  {
     id: "antigravity-cli",
     aliases: ["antigravity"],
     description: "Antigravity CLI.",

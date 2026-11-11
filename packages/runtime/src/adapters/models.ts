@@ -94,7 +94,6 @@ export interface ModelAliasConfig {
 const KNOWN_MODEL_RESOLUTION_FIXTURES: Record<string, string[]> = {
   "codex-cli": ["gpt-5.4", "gpt-5.5", "gpt-5.5-mini"],
   "claude-code-cli": ["opus-4.7", "claude-opus-4-7", "claude-sonnet-4.5", "claude-sonnet-4-6"],
-  "cursor-agent": ["auto", "composer-2", "composer-2-fast", "grok-4.3", "kimi-k2.5"],
   "opencode-cli": ["openai/gpt-5.5", "zhuanzhuan/deepseek-v4-pro"],
 };
 
@@ -115,14 +114,6 @@ const CLI_MODEL_DISCOVERY_HOOKS: Record<string, AdapterModelDiscoveryHook> = {
     strategy: "executable-strings",
     commandName: "claude",
     calibratedBy: ["claude", "--help"],
-  },
-  "cursor-agent": {
-    status: "supported",
-    adapterId: "cursor-agent",
-    source: "adapter-cli",
-    strategy: "command",
-    command: ["cursor-agent", "models"],
-    calibratedBy: ["cursor-agent", "--help"],
   },
   "antigravity-cli": {
     status: "supported",
@@ -381,7 +372,6 @@ function discoverConfiguredModels(adapterId: string, options: AdapterModelDiscov
   try {
     if (adapterId === "codex-cli") return discoverConfiguredCodexModels(configPath, configText);
     const config = JSON.parse(configText) as Record<string, unknown>;
-    if (adapterId === "cursor-agent") return discoverConfiguredCursorModels(config);
     if (adapterId === "opencode-cli") return discoverConfiguredOpenCodeModels(config);
     if (adapterId === "antigravity-cli") return discoverConfiguredAntigravityModels(config);
   } catch {
@@ -397,15 +387,6 @@ function discoverConfiguredCodexModels(configPath: string, configText: string): 
     ? parseCodexModelCatalog(readTextFile(path.resolve(path.dirname(configPath), catalogPath)) ?? "")
     : [];
   return uniqueSorted([...(model && isModelId(model) ? [model] : []), ...catalogModels]);
-}
-
-function discoverConfiguredCursorModels(config: Record<string, unknown>): string[] {
-  const ids = [
-    nestedString(config, ["model", "modelId"]),
-    nestedString(config, ["selectedModel", "modelId"]),
-    ...Object.keys(asRecord(config.modelParameters) ?? {}),
-  ];
-  return ids.filter((value): value is string => Boolean(value && isModelId(value)));
 }
 
 function discoverConfiguredOpenCodeModels(config: Record<string, unknown>): string[] {
@@ -447,7 +428,6 @@ function discoverConfiguredClaudeModels(options: AdapterModelDiscoveryOptions): 
 function defaultModelConfigPath(adapterId: string): string {
   switch (adapterId) {
     case "codex-cli": return path.join(homedir(), ".codex", "config.toml");
-    case "cursor-agent": return path.join(homedir(), ".cursor", "cli-config.json");
     case "opencode-cli": return path.join(homedir(), ".config", "opencode", "opencode.json");
     case "antigravity-cli": return path.join(homedir(), ".gemini", "antigravity-cli", "settings.json");
     default: return "";
@@ -691,7 +671,7 @@ export function resolveAdapterModel(
   }
   const inputCompactKey = compactModelKey(input);
   const exactKeyMatches = models.filter((model) => {
-    const keys = modelAliasKeys(model, adapterId);
+    const keys = modelAliasKeys(model);
     return keys.includes(inputKey) || Boolean(inputCompactKey && keys.includes(inputCompactKey));
   });
   if (exactKeyMatches.length === 1) {
@@ -701,7 +681,7 @@ export function resolveAdapterModel(
     return ambiguous(input, exactKeyMatches);
   }
 
-  const prefixMatches = models.filter((model) => modelAliasKeys(model, adapterId).some((key) =>
+  const prefixMatches = models.filter((model) => modelAliasKeys(model).some((key) =>
     key.startsWith(inputKey) || Boolean(inputCompactKey && key.startsWith(inputCompactKey))
   ));
   if (prefixMatches.length === 1) {
@@ -731,7 +711,7 @@ export function modelSlugSegment(canonicalModel: string): string {
     .replace(/-+/g, "-");
 }
 
-function modelAliasKeys(model: string, adapterId?: string): string[] {
+function modelAliasKeys(model: string): string[] {
   const finalSegment = model.split("/").filter(Boolean).at(-1) ?? model;
   const normalized = normalizeModelKey(model);
   const normalizedSegment = normalizeModelKey(finalSegment);
@@ -740,21 +720,11 @@ function modelAliasKeys(model: string, adapterId?: string): string[] {
     compactModelKey(model),
     normalizedSegment,
     compactModelKey(finalSegment),
-    ...composerSpellingAliasKeys(normalized, adapterId),
-    ...composerSpellingAliasKeys(normalizedSegment, adapterId),
   ].filter(Boolean));
 }
 
 function compactModelKey(value: string): string {
   return normalizeModelKey(value).replace(/-/g, "");
-}
-
-function composerSpellingAliasKeys(normalizedKey: string, adapterId?: string): string[] {
-  if (adapterId !== "cursor-agent" || !normalizedKey.includes("composer")) {
-    return [];
-  }
-  const composeKey = normalizedKey.replace(/composer/g, "compose");
-  return [composeKey, composeKey.replace(/-/g, "")];
 }
 
 function ambiguous(input: string, candidates: string[]): ModelResolution {

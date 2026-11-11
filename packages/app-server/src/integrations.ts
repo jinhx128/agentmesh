@@ -68,7 +68,6 @@ export interface InstallAgentSkillsResult extends StudioIntegrationsReport {
 
 const supportedSkillTargets: SkillTarget[] = [
   "codex",
-  "cursor",
   "antigravity",
   "opencode",
   "claude",

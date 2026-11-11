@@ -81,11 +81,7 @@ test("model discovery exposes explicit hooks without returning default models", 
   assert.equal(opencodeHook.strategy, "command");
   assert.deepEqual(opencodeHook.command, ["opencode", "models"]);
 
-  const cursorHook = modelDiscoveryHook("cursor");
-  assert.equal(cursorHook.status, "supported");
-  assert.equal(cursorHook.adapterId, "cursor-agent");
-  assert.equal(cursorHook.strategy, "command");
-  assert.deepEqual(cursorHook.command, ["cursor-agent", "models"]);
+  assert.equal(modelDiscoveryHook("cursor").status, "unsupported");
 
   const antigravityHook = modelDiscoveryHook("antigravity");
   assert.equal(antigravityHook.status, "supported");
@@ -124,17 +120,8 @@ test("model discovery hydrates codex from the bundled debug model catalog", () =
 });
 
 test("model discovery does not return built-in model defaults as discovered models", () => {
-  const cursor = discoverAdapterModels("cursor", {
-    runCli: true,
-    commandRunner: (command) => {
-      assert.deepEqual(command, ["cursor-agent", "models"]);
-      return { status: 0, stdout: "", stderr: "" };
-    },
-  });
-
-  assert.equal(cursor.status, "unsupported");
-  assert.equal(cursor.adapterId, "cursor-agent");
-  assert.equal(cursor.source, "unsupported");
+  const discovered = discoverAdapterModels("opencode", { runCli: true, commandRunner: () => ({ status: 0, stdout: "", stderr: "" }) });
+  assert.equal(discovered.status, "unsupported");
 });
 
 test("model discovery hydrates claude from the installed CLI binary catalog", () => {
@@ -201,7 +188,6 @@ test("model discovery merges local model settings for every CLI adapter", () => 
   test.after(() => rmSync(directory, { recursive: true, force: true }));
   const fixtures: Array<[string, string, string, string]> = [
     ["codex", "codex.toml", 'model = "gpt-6-astra-custom"', "gpt-6-astra-custom"],
-    ["cursor", "cursor.json", JSON.stringify({ model: { modelId: "composer-2.5-custom" } }), "composer-2.5-custom"],
     ["opencode", "opencode.json", JSON.stringify({ provider: { local: { models: { "glm-5.2-custom": {} } } } }), "local/glm-5.2-custom"],
     ["antigravity", "agy.json", JSON.stringify({ model: "Claude Opus 5.5 (Thinking)" }), "Claude Opus 5.5 (Thinking)"],
   ];
@@ -365,38 +351,12 @@ test("model discovery can hydrate supported adapters from their CLI output", () 
   assert.ok(opencode.models.includes("openai/gpt-5.5-pro"));
   assert.equal(opencode.models.includes("openai/gpt-5.5"), false);
 
-  const cursor = discoverAdapterModels("cursor", {
-    runCli: true,
-    commandRunner: (command) => {
-      assert.deepEqual(command, ["cursor-agent", "models"]);
-      return {
-        status: 0,
-        stdout: [
-          "Available models",
-          "",
-          "auto - Auto",
-          "composer-2.5-fast - Composer 2.5 Fast",
-          "kimi-k2.5 - Kimi K2.5",
-          "",
-          "Tip: use --model <id> to switch.",
-        ].join("\n"),
-        stderr: "",
-      };
-    },
-  });
-
-  assert.equal(cursor.status, "discovered");
-  assert.equal(cursor.source, "adapter-cli");
-  assert.ok(cursor.models.includes("composer-2.5-fast"));
-  assert.ok(cursor.models.includes("kimi-k2.5"));
-  assert.equal(cursor.models.includes("composer-2-fast"), false);
 });
 
 test("model discovery covers every Studio agent tool explicitly", () => {
   const adapters = [
     "codex-cli",
     "claude-code-cli",
-    "cursor-agent",
     "antigravity-cli",
     "opencode-cli",
   ];
@@ -418,9 +378,6 @@ test("model discovery covers every Studio agent tool explicitly", () => {
         }
         if (adapter === "claude-code-cli") {
           return { status: 0, stdout: "claude-opus-4-7\n", stderr: "" };
-        }
-        if (adapter === "cursor-agent") {
-          return { status: 0, stdout: "composer-2.5-fast\n", stderr: "" };
         }
         if (adapter === "antigravity-cli") {
           return { status: 0, stdout: "Claude Sonnet 4.6 (Thinking)\n", stderr: "" };
@@ -445,7 +402,6 @@ test("model discovery covers every Studio agent tool explicitly", () => {
       ["antigravity-cli", ["agy", "models"]],
       ["claude-code-cli", ["strings", "/tmp/fake-claude"]],
       ["codex-cli", ["codex", "debug", "models", "--bundled"]],
-      ["cursor-agent", ["cursor-agent", "models"]],
       ["opencode-cli", ["opencode", "models"]],
     ],
   );
@@ -465,30 +421,13 @@ test("known adapter model resolution uses discovered canonical fixtures", () => 
     status: "resolved",
     canonicalModel: "gpt-5.5",
   });
-  assert.deepEqual(resolveKnownAdapterModel("cursor", "composer-2"), {
-    status: "resolved",
-    canonicalModel: "composer-2",
-  });
-  assert.deepEqual(resolveKnownAdapterModel("cursor", "compose2-fast"), {
-    status: "resolved",
-    canonicalModel: "composer-2-fast",
-  });
-  assert.deepEqual(resolveKnownAdapterModel("cursor", "composer2fast"), {
-    status: "resolved",
-    canonicalModel: "composer-2-fast",
-  });
   assert.deepEqual(resolveKnownAdapterModel("command", "custom-model"), {
     status: "resolved",
     canonicalModel: "custom-model",
   });
 });
 
-test("composer typo shorthand is scoped to cursor adapter resolution", () => {
-  assert.deepEqual(resolveKnownAdapterModel("cursor", "compose"), {
-    status: "ambiguous",
-    input: "compose",
-    candidates: ["composer-2", "composer-2-fast"],
-  });
+test("model shorthand does not invent composer aliases", () => {
   assert.deepEqual(resolveAdapterModel("opencode", "compose2-fast", ["composer-2-fast"]), {
     status: "not_found",
     input: "compose2-fast",
@@ -539,15 +478,15 @@ test("model resolver uses explicit aliases after adapter discovery misses", () =
 });
 
 test("known adapter model resolution can use live adapter discovery", () => {
-  const resolved = resolveKnownAdapterModelWithAliases("cursor", "composer-2.5-fast", {}, {
+  const resolved = resolveKnownAdapterModelWithAliases("opencode", "openai/gpt-5.5", {}, {
     runCli: true,
     commandRunner: (command) => {
-      assert.deepEqual(command, ["cursor-agent", "models"]);
+      assert.deepEqual(command, ["opencode", "models"]);
       return {
         status: 0,
         stdout: [
           "Available models",
-          "composer-2.5-fast - Composer 2.5 Fast",
+          "openai/gpt-5.5",
           "",
         ].join("\n"),
         stderr: "",
@@ -557,7 +496,7 @@ test("known adapter model resolution can use live adapter discovery", () => {
 
   assert.deepEqual(resolved, {
     status: "resolved",
-    canonicalModel: "composer-2.5-fast",
+    canonicalModel: "openai/gpt-5.5",
   });
 
   const antigravity = resolveKnownAdapterModelWithAliases("antigravity", "claude sonnet 4.6 thinking", {}, {
@@ -671,7 +610,7 @@ test("default agent label uses canonical model and adapter metadata", () => {
     defaultAgentLabel("opencode-cli", "zhuanzhuan/deepseek-v4-pro"),
     "OpenCode CLI (zhuanzhuan/deepseek-v4-pro)",
   );
-  assert.equal(defaultAgentLabel("cursor", "composer-2-fast"), "Cursor Agent (composer-2-fast)");
+  assert.throws(() => defaultAgentLabel("cursor", "composer-2-fast"), /unknown adapter/);
 });
 
 test("agent registration candidate is built from canonical adapter and model", () => {

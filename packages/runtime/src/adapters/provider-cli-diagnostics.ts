@@ -5,7 +5,7 @@ import { buildAgentProcessEnv } from "../process-env.js";
 import { resolveProviderTool, type ProviderToolDiscoveryOptions, type ProviderToolResolutionSource } from "./provider-tools.js";
 import { lookupRuntimeAdapter } from "./registry.js";
 
-export type SupportedProviderCliTool = "codex" | "claude" | "cursor" | "antigravity" | "opencode";
+export type SupportedProviderCliTool = "codex" | "claude" | "antigravity" | "opencode";
 
 export interface ProviderCliDetectionOptions extends ProviderToolDiscoveryOptions {
   versionTimeoutMs?: number;
@@ -37,7 +37,6 @@ const SUPPORTED_PROVIDER_CLIS: Array<{
 }> = [
   { tool: "codex", adapter: "codex-cli" },
   { tool: "claude", adapter: "claude-code-cli" },
-  { tool: "cursor", adapter: "cursor-agent" },
   { tool: "antigravity", adapter: "antigravity-cli" },
   { tool: "opencode", adapter: "opencode-cli" },
 ];

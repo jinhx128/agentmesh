@@ -20,7 +20,6 @@ import type { HostScopeInput } from "../flow/types.js";
 
 export const HOST_KINDS = [
   "codex",
-  "cursor",
   "claude-code",
   "antigravity",
   "opencode",

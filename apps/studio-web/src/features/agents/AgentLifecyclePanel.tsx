@@ -30,7 +30,6 @@ export type AgentToolId =
   | "antigravity-cli"
   | "codex-cli"
   | "claude-code-cli"
-  | "cursor-agent"
   | "opencode-cli";
 
 export interface AgentToolOption {
@@ -49,11 +48,6 @@ export const AGENT_TOOLS: AgentToolOption[] = [
     id: "claude-code-cli",
     label: "Claude Code CLI",
     supportsReasoning: true,
-  },
-  {
-    id: "cursor-agent",
-    label: "Cursor Agent",
-    supportsReasoning: false,
   },
   {
     id: "antigravity-cli",
@@ -908,9 +902,9 @@ function agentToolById(toolId: AgentToolId): AgentToolOption {
   return AGENT_TOOLS.find((tool) => tool.id === toolId) ?? AGENT_TOOLS[0];
 }
 
-function agentToolForAdapter(adapter: string): AgentToolOption {
+function agentToolForAdapter(adapter: string): Omit<AgentToolOption, "id"> & { id: string } {
   return AGENT_TOOLS.find((tool) => tool.id === adapter) ?? {
-    id: "cursor-agent",
+    id: adapter,
     label: adapter,
     supportsReasoning: false,
   };
@@ -942,8 +936,6 @@ function agentToolDisplayName(toolId: AgentToolId | string): string {
       return "Codex";
     case "claude-code-cli":
       return "Claude";
-    case "cursor-agent":
-      return "Cursor";
     case "opencode-cli":
       return "OpenCode";
     default:

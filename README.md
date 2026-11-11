@@ -1,7 +1,7 @@
 # AgentMesh
 
 AgentMesh 是一个本地优先的多 Agent 协作工具，支持 workflow 运行和 Studio 持久协作群。它把已经安装在电脑上的
-Codex CLI、Claude Code CLI、Cursor Agent、Antigravity CLI、OpenCode CLI 和自定义
+Codex CLI、Claude Code CLI、Antigravity CLI、OpenCode CLI 和自定义
 shell command 注册成可复用的 agents，再用统一的 workflow、packet、event 和 artifact
 文件记录一次协作过程。
 
@@ -134,7 +134,7 @@ Studio 有两种运行方式：
 ### Skill
 
 AgentMesh Skill 是给入口 agent 看的协议说明。安装后，Codex、Claude Code、
-Cursor、Antigravity CLI 或 OpenCode 可以知道什么时候调用
+Antigravity CLI 或 OpenCode 可以知道什么时候调用
 `agentmesh`、怎么创建 run、怎么读取 packet、怎么提交 review 结果。
 
 Skill 只是一份 host guidance，不包含私有 CLI 副本。入口 agent 要真正调用
@@ -160,7 +160,6 @@ Desktop Studio DMG：
 node --version
 codex --help          # 使用 Codex CLI agent 时需要
 claude --help         # 使用 Claude Code CLI agent 时需要
-cursor-agent --help   # 使用 Cursor Agent 时需要
 agy --help            # 使用 Antigravity CLI agent 时需要
 opencode --help       # 使用 OpenCode CLI agent 时需要
 ```
@@ -260,7 +259,7 @@ agentmesh update install --target desktop --dry-run --json
 手动用 DMG 替换 `/Applications/AgentMesh.app`。安装 `0.1.11` 后，Settings / About 可以
 检查、下载、验签、安装并重启后续版本。
 
-DMG 只提供 Desktop Studio。Codex、Cursor、Antigravity CLI、OpenCode 或
+DMG 只提供 Desktop Studio。Codex、Antigravity CLI、OpenCode 或
 Claude Code 如果要通过 Skill 调用 AgentMesh，仍然需要 PATH-visible 的
 `agentmesh` CLI。
 
@@ -292,7 +291,6 @@ agentmesh --help
 
 ```bash
 agentmesh skill install --target codex
-agentmesh skill install --target cursor
 agentmesh skill install --target antigravity
 agentmesh skill install --target opencode
 agentmesh skill install --target claude
@@ -313,7 +311,7 @@ agentmesh skill export --format markdown > agentmesh-skill.md
 
 Release 里的 `agentmesh-skill-0.3.5.md` 是同一份可单独下载的 markdown。Skill 安装到用户
 主目录下的全局路径，一次安装对所有项目生效。手动安装时，
-Codex、Cursor、Antigravity CLI 和 OpenCode 使用：
+Codex、Antigravity CLI 和 OpenCode 使用：
 
 ```text
 ~/.agents/skills/agentmesh/SKILL.md
@@ -328,14 +326,13 @@ Claude Code 使用：
 ## 支持的 agent 工具
 
 `agentmesh adapters list` 会列出运行时支持的 adapters。
-`agentmesh cli detect --json` 只检测上表这 5 个 provider CLI 的命令、路径来源和版本；
-不检测 `command` adapter，也不要求 5 个工具全部安装。
+`agentmesh cli detect --json` 只检测上表这 4 个 provider CLI 的命令、路径来源和版本；
+不检测 `command` adapter，也不要求 4 个工具全部安装。
 
 | Adapter | Alias | 默认命令 | 模型处理 | 备注 |
 | --- | --- | --- | --- | --- |
 | `codex-cli` | `codex` | `codex exec` | AgentMesh 传 `-m <model>` 和 reasoning effort | 适合 plan、execute、verify、review、decide |
 | `claude-code-cli` | `claude` | `claude -p` | AgentMesh 传 `--model <model>` 和 effort | 依赖 Claude Code CLI 自己的登录态 |
-| `cursor-agent` | `cursor` | `cursor-agent --print --trust` | AgentMesh 传 `--model <model>` | prompt 不能为空 |
 | `antigravity-cli` | `antigravity` | `agy` | AgentMesh 从 `agy models` 发现并保存实际模型标签 | 传 `--model <model>`，调用形式是 `agy --model <model> -p <prompt>` |
 | `opencode-cli` | `opencode` | `opencode run` | AgentMesh 传 `--model <model>` 和 variant | 依赖 OpenCode CLI 自己的 provider 配置 |
 | `command` | 无 | 自定义命令 | 无固定模型语义 | 用于接入任意本地可执行命令 |
@@ -374,15 +371,6 @@ agentmesh agents add \
   --model claude-opus-4-6 \
   --label "Claude Opus 4.6 High" \
   --reasoning-effort high
-```
-
-添加 Cursor agent：
-
-```bash
-agentmesh agents add \
-  --adapter cursor \
-  --model composer-2.5 \
-  --label "Cursor Composer 2.5"
 ```
 
 添加 Antigravity agent：

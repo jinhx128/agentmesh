@@ -23,11 +23,11 @@ test("runtime adapter registry looks up built-in adapters by id", () => {
 test("runtime adapter registry normalizes public aliases", () => {
   assert.equal(normalizeRuntimeAdapterId("codex"), "codex-cli");
   assert.equal(normalizeRuntimeAdapterId("claude"), "claude-code-cli");
-  assert.equal(normalizeRuntimeAdapterId("cursor"), "cursor-agent");
+  assert.equal(normalizeRuntimeAdapterId("cursor"), "cursor");
   assert.equal(normalizeRuntimeAdapterId("antigravity"), "antigravity-cli");
   assert.equal(normalizeRuntimeAdapterId("opencode"), "opencode-cli");
   assert.equal(normalizeRuntimeAdapterId("gemini"), "gemini");
-  assert.equal(lookupRuntimeAdapter("cursor").label, "Cursor Agent");
+  assert.throws(() => lookupRuntimeAdapter("cursor"), /unknown adapter/);
   assert.equal(lookupRuntimeAdapter("antigravity").label, "Antigravity CLI");
   assert.equal(lookupRuntimeAdapter("opencode").label, "OpenCode CLI");
 });
@@ -43,7 +43,7 @@ test("runtime adapter registry exposes capability metadata", () => {
   const adapters = listRuntimeAdapters();
   assert.deepEqual(
     adapters.map((adapter) => adapter.id),
-    ["antigravity-cli", "claude-code-cli", "codex-cli", "command", "cursor-agent", "opencode-cli"],
+    ["antigravity-cli", "claude-code-cli", "codex-cli", "command", "opencode-cli"],
   );
 
   const command = lookupRuntimeAdapter("command");
@@ -58,7 +58,7 @@ test("runtime adapter registry exposes capability metadata", () => {
   assert.equal(antigravity.capabilities.stages.includes("review"), true);
   assert.equal(isAiCliRuntimeAdapter("antigravity-cli"), true);
   assert.equal(isAiCliRuntimeAdapter("gemini-cli"), false);
-  assert.equal(isAiCliRuntimeAdapter("cursor-agent"), true);
+  assert.equal(isAiCliRuntimeAdapter("cursor-agent"), false);
   assert.equal(isAiCliRuntimeAdapter("command"), false);
 });
 

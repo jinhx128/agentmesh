@@ -707,7 +707,7 @@ test("standalone desktop integrations expose no-global CLI status", async () => 
     assert.equal(payload.command_line_tool.source, "missing");
     assert.deepEqual(
       payload.provider_clis.tools.map((tool) => tool.tool).sort(),
-      ["antigravity", "claude", "codex", "cursor", "opencode"],
+      ["antigravity", "claude", "codex", "opencode"],
     );
     const opencode = payload.provider_clis.tools.find((tool) => tool.tool === "opencode");
     assert.equal(opencode?.adapter, "opencode-cli");
@@ -718,7 +718,7 @@ test("standalone desktop integrations expose no-global CLI status", async () => 
     assert.equal(opencode?.version, "opencode 9.9.9");
     assert.deepEqual(
       payload.skills.targets.map((target) => target.target).sort(),
-      ["antigravity", "claude", "codex", "cursor", "opencode"],
+      ["antigravity", "claude", "codex", "opencode"],
     );
 
     const runs = await fetch(`${started.serverUrl}/api/runs`, {
@@ -959,8 +959,8 @@ test("standalone desktop integration installs skills only to selected targets", 
       "ok",
     );
     assert.equal(
-      payload.skills.targets.find((target) => target.target === "cursor")?.status,
-      "ok",
+      payload.skills.targets.some((target) => target.target === "cursor"),
+      false,
     );
   } finally {
     await started.stop();

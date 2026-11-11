@@ -313,9 +313,9 @@ test("workflow run records a missing scope for a non-Codex host kind", () => {
     "--decide",
     "current",
     "--task",
-    "record missing cursor scope",
+    "record missing opencode scope",
     "--host-kind",
-    "cursor",
+    "opencode",
     "--run-id",
     "reviewer-session-missing-scope",
   ]);
@@ -326,7 +326,7 @@ test("workflow run records a missing scope for a non-Codex host kind", () => {
     "utf-8",
   ));
   assert.deepEqual(status.host_scope_input, {
-    host_kind: "cursor",
+    host_kind: "opencode",
     scope_source: "missing",
   });
 });

@@ -124,11 +124,6 @@ test("prepares AI CLI invocations with prompt, model, reasoning, and stdout capt
       stdin: "hello",
     },
     {
-      adapter: "cursor-agent",
-      effort: "none",
-      command: ["agent", "--print", "--trust", "--model", "model-a", "hello"],
-    },
-    {
       adapter: "antigravity-cli",
       effort: "high",
       command: ["agent", "--model", "model-a", "-p", "hello"],
@@ -177,15 +172,6 @@ test("prepares configured environment variables for adapter invocations", () => 
   });
 });
 
-test("cursor-agent invocation requires a non-empty prompt", () => {
-  assert.throws(
-    () =>
-      prepareAdapterInvocation(builtInAgent("cursor-agent", { reasoning_effort: "none" }), {
-        prompt: "",
-      }),
-    /agent cursor-agent: prompt is required for cursor-agent/,
-  );
-});
 
 test("rejects malformed configured environment variables", () => {
   for (const entry of ["MISSING_EQUALS", "", "=value"]) {
@@ -276,11 +262,6 @@ test("prepares AI CLI prompt-file invocations with file content rather than the 
       effort: "high",
       command: ["agent", "-p", "--model", "model-a", "--effort", "high"],
       stdin: "file prompt for ai\n",
-    },
-    {
-      adapter: "cursor-agent",
-      effort: "none",
-      command: ["agent", "--print", "--trust", "--model", "model-a", "file prompt for ai\n"],
     },
     {
       adapter: "antigravity-cli",
@@ -769,7 +750,7 @@ test("verified provider parsers map public failures without returning provider d
 });
 
 test("fresh-only providers retain their legacy invocation and reject structured parsing", () => {
-  for (const adapter of ["cursor-agent", "antigravity-cli"]) {
+  for (const adapter of ["antigravity-cli"]) {
     const agent = builtInAgent(adapter, { reasoning_effort: "none" });
     assert.deepEqual(
       prepareAdapterSessionInvocation(agent, { prompt: "fresh prompt" }, {
@@ -789,7 +770,6 @@ test("reviewer session dispatch remains disabled without its explicit evidence g
   for (const adapter of [
     "codex-cli",
     "claude-code-cli",
-    "cursor-agent",
     "antigravity-cli",
     "opencode-cli",
   ]) {
@@ -946,7 +926,7 @@ test("all built-in CLI calls and readiness probes isolate host auth and preserve
       "console.log('OK');",
     ].join("\n"), { mode: 0o755 });
 
-    for (const adapter of ["command", "claude-code-cli", "codex-cli", "cursor-agent", "opencode-cli", "antigravity-cli"]) {
+    for (const adapter of ["command", "claude-code-cli", "codex-cli", "opencode-cli", "antigravity-cli"]) {
       for (const mode of ["explicit", "inherited-key", "inherited-no-key"]) {
         if (mode === "inherited-no-key") delete process.env.ANTHROPIC_AUTH_TOKEN;
         else process.env.ANTHROPIC_AUTH_TOKEN = inherited.ANTHROPIC_AUTH_TOKEN;
