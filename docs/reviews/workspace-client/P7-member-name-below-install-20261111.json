@@ -1,0 +1,61 @@
+{
+  "at": "2026-11-11T15:34:39.867Z",
+  "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+  "scope": "frontend field order only",
+  "backup": "/Users/zz/.local/share/agentmesh/app-backups/member-name-below-1794410759761",
+  "sourceHash": "734aefc749a96c62478d4355a13db7d43b4771ad7c7590b2449b4430278c7ef0",
+  "stagedHash": "734aefc749a96c62478d4355a13db7d43b4771ad7c7590b2449b4430278c7ef0",
+  "installed": true,
+  "installedHashMatchesSource": true,
+  "otherResourcesUnchanged": true,
+  "signExitCode": 0,
+  "deepStrictVerifyExitCode": 0,
+  "installLog": "/tmp/am-member-name-below-install.log",
+  "afterReopen": {
+    "instanceId": "9f4104b5-5bd9-402c-a63c-82ff50b2250e",
+    "epoch": 162,
+    "checks": {
+      "status": {
+        "status": 200,
+        "identityMatches": true
+      },
+      "impact": {
+        "status": 200,
+        "identityMatches": true
+      }
+    },
+    "activeCalls": 0,
+    "unknownCalls": 0
+  },
+  "native": {
+    "memberNameBelowProfileRow": true,
+    "draftDiscardExplicitlyAuthorized": true,
+    "messagesSent": 0,
+    "modelCalls": 0,
+    "screenshot": "/tmp/am-member-name-below-native-final.png"
+  },
+  "verification": [
+    {
+      "command": "npx tsc -p apps/studio-web/tsconfig.json --noEmit",
+      "exitCode": 0,
+      "log": "/tmp/am-member-name-below-types.log"
+    },
+    {
+      "command": "npm run build:studio-frontend",
+      "exitCode": 0,
+      "log": "/tmp/am-member-name-below-frontend.log"
+    },
+    {
+      "command": "git diff --check",
+      "exitCode": 0
+    }
+  ],
+  "tests": "not run; field order only, validated by types/build/native UI",
+  "dropdownIssue": {
+    "state": "not_reproduced",
+    "observed": "Single-click tool selection applied; model dropdown opened and switching to reasoning dropdown applied with one click.",
+    "clarificationPending": "whether opening the menu or selecting an option requires two clicks"
+  },
+  "stageCleaned": true,
+  "backupRetained": true
+}
