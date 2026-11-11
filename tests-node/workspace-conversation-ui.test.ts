@@ -130,13 +130,19 @@ test("draft member addition requires complete profiles and distinct names", () =
   assert.ok(draftMemberIssue([]));
 });
 
-test("draft member addition is disabled at five and becomes available below the limit", () => {
+test("draft member addition is disabled for incomplete profiles or five members and recovers when ready", () => {
   const members = Array.from({ length: 5 }, (_, index) => ({ name: `Member ${index + 1}`, responsibility: "work", toolId: "codex-cli", model: "gpt-6-sol", reasoningEffort: "none" }));
   const props = { members, active: 0, onSelect: () => {}, onAdd: () => {}, onRemove: () => {} };
   const full = renderToStaticMarkup(React.createElement(MemberTabs, props));
   assert.match(full, /aria-label="添加成员"[^>]*title="最多 5 位成员"[^>]*disabled/);
   const belowLimit = renderToStaticMarkup(React.createElement(MemberTabs, { ...props, members: members.slice(0, 4) }));
   assert.doesNotMatch(belowLimit, /aria-label="添加成员"[^>]*disabled/);
+  for (const field of ["name", "toolId", "model"] as const) {
+    const incomplete = renderToStaticMarkup(React.createElement(MemberTabs, { ...props, members: [{ ...members[0], [field]: " " }] }));
+    assert.match(incomplete, /aria-label="添加成员"[^>]*disabled/);
+  }
+  const duplicate = renderToStaticMarkup(React.createElement(MemberTabs, { ...props, members: [members[0], { ...members[1], name: members[0].name }] }));
+  assert.match(duplicate, /aria-label="添加成员"[^>]*disabled/);
 });
 
 test("draft member removal protects the final member in state and the tab controls", () => {

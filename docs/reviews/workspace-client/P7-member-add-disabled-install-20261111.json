@@ -1,0 +1,81 @@
+{
+  "at": "2026-11-11T13:38:48.411Z",
+  "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+  "scope": "frontend only",
+  "backup": "/Users/zz/.local/share/agentmesh/app-backups/member-add-disabled-1794402987642",
+  "sourceHash": "8a85c29caa7b9cbdba75954530ccc5b0bd21cdec4902a6a77519596a986f6f8b",
+  "stagedHash": "8a85c29caa7b9cbdba75954530ccc5b0bd21cdec4902a6a77519596a986f6f8b",
+  "installed": true,
+  "installedHashMatchesSource": true,
+  "otherResourcesUnchanged": true,
+  "codesign": {
+    "signExitCode": 0,
+    "deepStrictVerifyExitCode": 0,
+    "log": "/tmp/am-member-add-disabled-sign-verify-error.log"
+  },
+  "before": {
+    "instanceId": "1a1ed69f-ef0e-44ab-b26f-2189779f7469",
+    "epoch": 159,
+    "activeCalls": 0,
+    "unknownCalls": 0
+  },
+  "afterReopen": {
+    "instanceId": "1a1ed69f-ef0e-44ab-b26f-2189779f7469",
+    "epoch": 159,
+    "checks": {
+      "status": {
+        "status": 200,
+        "identityMatches": true
+      },
+      "impact": {
+        "status": 200,
+        "identityMatches": true
+      }
+    },
+    "activeCalls": 0,
+    "unknownCalls": 0
+  },
+  "native": {
+    "incompleteProfileAddDisabled": true,
+    "completeProfileAddEnabled": true,
+    "newSecondMemberAddDisabled": true,
+    "yellowMemberWarningAbsent": true,
+    "draftRestored": true,
+    "draftSent": false,
+    "modelCalls": 0,
+    "screenshot": "/tmp/am-member-add-disabled-native-final.png"
+  },
+  "verification": [
+    {
+      "command": "node scripts/run-node-tests.mjs dist-node/tests-node/workspace-conversation-ui.test.js",
+      "exitCode": 0,
+      "passed": 22,
+      "failed": 0,
+      "skipped": 0,
+      "log": "/tmp/am-member-add-disabled-tests.log"
+    },
+    {
+      "command": "npx tsc -p tsconfig.json && node scripts/rewrite-package-imports.mjs",
+      "exitCode": 0,
+      "log": "/tmp/am-member-add-disabled-build.log"
+    },
+    {
+      "command": "npx tsc -p apps/studio-web/tsconfig.json --noEmit",
+      "exitCode": 0,
+      "log": "/tmp/am-member-add-disabled-types.log"
+    },
+    {
+      "command": "npm run build:studio-frontend",
+      "exitCode": 0,
+      "log": "/tmp/am-member-add-disabled-frontend.log"
+    },
+    {
+      "command": "npm run check:boundaries",
+      "exitCode": 0,
+      "log": "/tmp/am-member-add-disabled-boundaries.log"
+    }
+  ],
+  "stageCleaned": true,
+  "backupRetained": true,
+  "p7Gate": "not_ready"
+}
