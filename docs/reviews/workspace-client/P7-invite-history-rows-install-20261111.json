@@ -1,0 +1,88 @@
+{
+  "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+  "stage": "/Users/zz/.local/share/agentmesh/app-updates/invite-table-1794378718995",
+  "backup": "/Users/zz/.local/share/agentmesh/app-backups/invite-table-1794378718995",
+  "before": {
+    "status": {
+      "instanceId": "19475b6a-4135-4c35-9f4a-ae3aefc55812",
+      "epoch": 157,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "state": "running",
+      "url": "http://127.0.0.1:49248",
+      "pid": 39760,
+      "clients": 1,
+      "stopping": false
+    },
+    "impact": {
+      "instanceId": "19475b6a-4135-4c35-9f4a-ae3aefc55812",
+      "epoch": 157,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "clients": 1,
+      "stopping": false,
+      "activeCalls": 0,
+      "unknownCalls": 0,
+      "workspaces": []
+    }
+  },
+  "changes": [
+    {
+      "relative": "dist-node/apps/studio-web/frontend",
+      "sourceHash": "fc36d125a592ff02429e18ac284f5ca08bd52cbf76542b8640d3b40936c497f6",
+      "oldHash": "aa04cd60ef71b707362e2feed572349878b4655ea7eb55892fecb02ff6626f3f",
+      "installedHash": "fc36d125a592ff02429e18ac284f5ca08bd52cbf76542b8640d3b40936c497f6"
+    }
+  ],
+  "otherHash": "729a6b580cf16593b7fc8c8aa54e791787d24c45fadaf7ef26517fc1115104c8",
+  "preparedAt": "2026-11-11T06:32:00.212Z",
+  "runtimeKept": {
+    "instanceId": "19475b6a-4135-4c35-9f4a-ae3aefc55812",
+    "epoch": 157
+  },
+  "installed": true,
+  "installedAt": "2026-11-11T06:37:12.393Z",
+  "signatureVerified": true,
+  "otherResourcesUnchanged": true,
+  "after": {
+    "status": {
+      "instanceId": "19475b6a-4135-4c35-9f4a-ae3aefc55812",
+      "epoch": 157,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "state": "running",
+      "url": "http://127.0.0.1:49248",
+      "pid": 39760,
+      "clients": 1,
+      "stopping": false
+    },
+    "impact": {
+      "instanceId": "19475b6a-4135-4c35-9f4a-ae3aefc55812",
+      "epoch": 157,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "clients": 1,
+      "stopping": false,
+      "activeCalls": 0,
+      "unknownCalls": 0,
+      "workspaces": []
+    }
+  },
+  "native": {
+    "checked": true,
+    "noPermissionPrompt": true,
+    "historyTable": true,
+    "sequenceFirst": true,
+    "timeVisible": true,
+    "rowsFixed": true,
+    "noRealInvite": true,
+    "screenshot": "/tmp/am-history-rows-native-final.png",
+    "restored": {
+      "conversation": "original",
+      "tool": "opencode-cli",
+      "model": "zz-tokenhub/glm-5.3-flash",
+      "reasoningEffort": "none",
+      "selectedMessages": 0
+    }
+  }
+}

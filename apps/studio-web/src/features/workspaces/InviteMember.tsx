@@ -1,7 +1,8 @@
-import { Button, Checkbox, Modal, Text } from "@mantine/core";
+import { Button, Checkbox, Modal, Popover } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
 import type { ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
+import { formatLocalDateTime } from "../../app/time.js";
 import { MemberEditor, MemberHistoryIsolation, type HistoryCapability } from "./NewConversation.js";
 import { defaultConversationToolId, memberProfileErrorMessage, type MemberChoice, type ToolOption } from "./model.js";
 
@@ -125,13 +126,17 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
         <p className="invite-history-description">共 {snapshot ? count : "…"} 条 · 已勾选 {selected.length} 条{count > historyLimit && ` · 展示最近 ${messages.length} 条（最多 30 条）`}<span>仅授权勾选的记录，旧附件需另行授权。</span></p>
         <div className="invite-history-table-wrap">
           <table className="invite-history-table" aria-label="可授权的历史记录">
-            <thead><tr><th scope="col" className="invite-history-check"><Checkbox label={count > historyLimit ? `全选全部 ${count} 条` : "全选"} aria-label={`全选全部 ${count} 条旧记录`} title={count > 1000 ? "单次最多授权 1000 条，无法全选" : undefined} aria-disabled={busy} disabled={needsRefresh || !snapshot || !count || count > 1000} checked={allSelected} indeterminate={!allSelected && selected.length > 0} onChange={event => void selectAll(event.currentTarget.checked)}/></th><th scope="col">发送者</th><th scope="col">消息内容</th></tr></thead>
-            <tbody>{!messages.length && <tr><td colSpan={3} className="invite-history-empty">{busy ? "正在读取记录…" : "暂无聊天记录"}</td></tr>}
-            {messages.map(message => <tr className={selected.includes(message.id) ? "is-selected" : ""} key={message.id}>
-              <td className="invite-history-check"><Checkbox aria-label={`授权第 ${message.sequence} 条记录`} aria-disabled={busy} disabled={needsRefresh} checked={selected.includes(message.id)} onChange={event => { if (busy) return; const checked = event.currentTarget.checked; setSelected(value => checked ? [...new Set([...value, message.id])] : value.filter(id => id !== message.id)); setError(undefined); setNotice(undefined); }}/></td>
-              <td className="invite-history-sender">{message.internal ? "系统" : message.senderParticipantId ? snapshot?.participants.find(participant => participant.id === message.senderParticipantId)?.name ?? "成员" : "你"}<small>#{message.sequence}</small></td>
-              <td className="invite-history-text"><span>{message.text.slice(0, 200)}</span>{message.text.length > 200 && <details><summary>查看完整原文</summary><Text size="sm" style={{ whiteSpace: "pre-wrap" }}>{message.text}</Text></details>}</td>
-            </tr>)}</tbody>
+            <thead><tr><th scope="col" className="invite-history-sequence">序号</th><th scope="col" className="invite-history-check"><Checkbox size="xs" aria-label={`全选全部 ${count} 条旧记录`} title={count > 1000 ? "单次最多授权 1000 条，无法全选" : `全选全部 ${count} 条旧记录`} aria-disabled={busy} disabled={needsRefresh || !snapshot || !count || count > 1000} checked={allSelected} indeterminate={!allSelected && selected.length > 0} onChange={event => void selectAll(event.currentTarget.checked)}/></th><th scope="col" className="invite-history-sender">发送者</th><th scope="col">消息内容</th><th scope="col" className="invite-history-time">发送时间</th></tr></thead>
+            <tbody>{!messages.length && <tr><td colSpan={5} className="invite-history-empty">{busy ? "正在读取记录…" : "暂无聊天记录"}</td></tr>}
+            {messages.map(message => {
+              const sender = message.internal ? "系统" : message.senderParticipantId ? snapshot?.participants.find(participant => participant.id === message.senderParticipantId)?.name ?? "成员" : "你";
+              return <tr className={selected.includes(message.id) ? "is-selected" : ""} key={message.id}>
+              <td className="invite-history-sequence">{message.sequence}</td>
+              <td className="invite-history-check"><Checkbox size="xs" aria-label={`授权第 ${message.sequence} 条记录`} aria-disabled={busy} disabled={needsRefresh} checked={selected.includes(message.id)} onChange={event => { if (busy) return; const checked = event.currentTarget.checked; setSelected(value => checked ? [...new Set([...value, message.id])] : value.filter(id => id !== message.id)); setError(undefined); setNotice(undefined); }}/></td>
+              <td className="invite-history-sender"><span title={sender}>{sender}</span></td>
+              <td className="invite-history-text"><InviteHistoryPreview message={message}/></td>
+              <td className="invite-history-time"><time dateTime={message.createdAt} title={message.createdAt ? formatLocalDateTime(message.createdAt) : "发送时间未记录"}>{message.createdAt ? formatLocalDateTime(message.createdAt).slice(5, 16) : "未记录"}</time></td>
+            </tr>; })}</tbody>
           </table>
         </div>
         <MemberHistoryIsolation member={member} client={client} onCapability={setCapability} compact needed={needsIsolation} reason={historyBlockReason}/>
@@ -141,6 +146,13 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
     </div>
     <footer className="invite-member-footer"><Button variant="default" onClick={onClose} disabled={operation === "invite"}>取消</Button><Button loading={operation === "invite"} aria-disabled={busy} disabled={needsRefresh || !inviteCanSubmit(snapshot, member, operation === "selectAll" || operation === "invite") || !!historyBlockReason} onClick={() => void submit()}>邀请成员</Button></footer>
   </Modal>;
+}
+
+function InviteHistoryPreview({ message }: { message: Messages[number] }) {
+  return <Popover position="bottom-start" width={460} shadow="md" radius="md" withinPortal returnFocus>
+    <Popover.Target><button type="button" className="invite-history-preview" aria-label={`查看第 ${message.sequence} 条完整消息`} title={message.text}>{message.text}</button></Popover.Target>
+    <Popover.Dropdown className="invite-history-fulltext" aria-label={`第 ${message.sequence} 条完整消息`}><div className="invite-history-fulltext-heading">第 {message.sequence} 条记录<span>{message.createdAt ? formatLocalDateTime(message.createdAt) : "发送时间未记录"}</span></div><div className="invite-history-fulltext-content">{message.text}</div></Popover.Dropdown>
+  </Popover>;
 }
 
 function RefreshHistoryIcon() {
