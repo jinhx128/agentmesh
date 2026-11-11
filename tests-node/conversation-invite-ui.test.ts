@@ -51,7 +51,7 @@ test("invitation errors explain conflicts and refresh failures in Chinese withou
 });
 
 test("history isolation explains zero history, supported verification and unsupported tools without raw codes", () => {
-  assert.match(historyCapabilityText({ state: "verified" }), /不看旧历史/);
+  assert.equal(historyCapabilityText({ state: "verified" }), "");
   assert.match(historyCapabilityText({ state: "unverified" }), /先验证隔离/);
   assert.match(historyCapabilityText({ state: "running" }), /最多 5 次/);
   const unsupported = historyCapabilityText({ state: "unverified", code: "ISOLATION_PROBE_UNSUPPORTED" });

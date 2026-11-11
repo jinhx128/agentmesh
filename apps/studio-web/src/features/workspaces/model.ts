@@ -34,7 +34,13 @@ export function shouldAutoResumeOnOpen(conversation: ConversationView): boolean 
 
 export interface WorkspaceMeta { id: string; path: string; label: string; dev: number; ino: number; enabled?: boolean }
 export interface ToolOption { id: string; name: string; found: boolean; supported: boolean; version: string; diagnostic?: string; unsupportedReason?: string }
-export interface ToolModels { toolId: string; models: string[]; reasoningEfforts: string[]; diagnostic?: string }
+export interface ToolModels { toolId: string; models: string[]; reasoningEfforts: string[]; modelReasoningEfforts?: Record<string, string[]>; diagnostic?: string }
+
+export function memberReasoningEfforts(catalog: ToolModels | undefined, model: string): string[] {
+  if (!model) return ["none"];
+  if (catalog?.modelReasoningEfforts) return Object.hasOwn(catalog.modelReasoningEfforts, model) ? catalog.modelReasoningEfforts[model] : ["none"];
+  return catalog?.reasoningEfforts ?? ["none"];
+}
 export interface MemberChoice { name: string; toolId: string; model: string; reasoningEffort: string; nameCustomized?: boolean; /** @deprecated legacy snapshots only */ responsibility?: string }
 
 export function defaultConversationToolId(tools: ToolOption[]): string {

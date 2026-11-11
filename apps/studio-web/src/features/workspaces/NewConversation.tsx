@@ -2,7 +2,7 @@ import { Alert, Button, Group, Select, Stack, Text, Textarea, TextInput, Title }
 import { useEffect, useRef, useState } from "react";
 import type { StudioApiClient } from "../../api/client.js";
 import { WorkspacePicker } from "./WorkspacePicker.js";
-import { defaultConversationToolId, defaultMemberName, draftMemberIssue, MAX_DRAFT_MEMBERS, memberProfileErrorMessage, removeDraftMember, type MemberChoice, type ToolModels, type ToolOption, type WorkspaceMeta } from "./model.js";
+import { defaultConversationToolId, defaultMemberName, draftMemberIssue, MAX_DRAFT_MEMBERS, memberProfileErrorMessage, memberReasoningEfforts, removeDraftMember, type MemberChoice, type ToolModels, type ToolOption, type WorkspaceMeta } from "./model.js";
 
 
 const memberComboboxProps = { attributes: { dropdown: { "data-member-config-dropdown": true } } };
@@ -134,7 +134,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
 export type HistoryCapability = { state: string; code?: string; error?: string };
 export function historyCapabilityText(capability?: HistoryCapability): string {
   if (capability?.code === "ISOLATION_PROBE_UNSUPPORTED") return "此工具暂不支持隐藏加入前历史；请授权全部历史，或选择其他工具。";
-  if (capability?.state === "verified") return "历史隔离已验证，可以不看旧历史或只授权所选记录。";
+  if (capability?.state === "verified") return "";
   if (capability?.state === "running") return "正在验证历史隔离，完成后即可邀请（最多 5 次文本调用）…";
   if (capability?.state === "failed") return "历史隔离验证未通过，暂不能隐藏旧历史；可重试验证。";
   return "隐藏旧历史需要先验证隔离；验证不会读取你的会话内容。";
@@ -152,7 +152,7 @@ export function MemberHistoryIsolation({ member, client, onCapability, compact =
     refresh();
     return () => { live = false; generation.current++; clearTimeout(timer); };
   }, [client, member.toolId, member.model, member.reasoningEffort, probeVersion]);
-  if (!member.model || !needed) return null;
+  if (!member.model || !needed || capability?.state === "verified") return null;
   const verify = () => {
     const request = generation.current;
     setError(undefined);
@@ -161,18 +161,19 @@ export function MemberHistoryIsolation({ member, client, onCapability, compact =
   };
   const unavailable = capability?.state === "unavailable";
   const canVerify = !unavailable && capability?.code !== "ISOLATION_PROBE_UNSUPPORTED" && capability?.state !== "verified";
-  if (compact) return <div className={`invite-history-status ${capability?.state === "verified" ? "is-verified" : ""}`} role={error || unavailable ? "alert" : "status"}>
-    <span className="invite-status-icon" aria-hidden="true">{capability?.state === "verified" ? "✓" : "i"}</span>
+  if (compact) return <div className="invite-history-status" role={error || unavailable ? "alert" : "status"}>
+    <span className="invite-status-icon" aria-hidden="true">i</span>
     <div><span>{error ?? (unavailable ? capability.error : capability?.state === "running" ? historyCapabilityText(capability) : reason ?? historyCapabilityText(capability))}</span>
       {canVerify && <small>验证仅使用测试文本，最多 5 次调用。</small>}</div>
     {canVerify && <Button size="xs" variant="light" loading={capability?.state === "running"} onClick={verify}>验证隔离</Button>}
   </div>;
-  return <>{error || unavailable ? <Alert color="orange">{error ?? capability?.error}</Alert> : <Text size="xs" c={capability?.state === "verified" ? "green" : "dimmed"}>{historyCapabilityText(capability)}</Text>}
-    {!unavailable && capability?.code !== "ISOLATION_PROBE_UNSUPPORTED" && <Button size="xs" variant="light" disabled={capability?.state === "running" || capability?.state === "verified"} onClick={verify}>验证历史隔离（最多 5 次文本调用）</Button>}</>;
+  return <>{error || unavailable ? <Alert color="orange">{error ?? capability?.error}</Alert> : <Text size="xs" c="dimmed">{historyCapabilityText(capability)}</Text>}
+    {!unavailable && capability?.code !== "ISOLATION_PROBE_UNSUPPORTED" && <Button size="xs" variant="light" disabled={capability?.state === "running"} onClick={verify}>验证历史隔离（最多 5 次文本调用）</Button>}</>;
 }
 
 export function MemberEditor({ member, tools, client, onChange, fixedTool = false, onCapability, plain = false, showHistoryIsolation = true }: { member: MemberChoice; tools: ToolOption[]; client: StudioApiClient; onChange: (member: MemberChoice) => void; fixedTool?: boolean; onCapability?: (capability: HistoryCapability | undefined) => void; plain?: boolean; showHistoryIsolation?: boolean }) {
   const [catalog, setCatalog] = useState<ToolModels>(), [error, setError] = useState<string>();
+  const reasoningEfforts = memberReasoningEfforts(catalog, member.model);
   const updateProfile = (next: MemberChoice) => {
     if (!next.nameCustomized) next = { ...next, name: defaultMemberName(next.model) };
     onChange(next);
@@ -186,11 +187,11 @@ export function MemberEditor({ member, tools, client, onChange, fixedTool = fals
     <TextInput label="成员名称" placeholder="选择模型后自动命名" disabled={fixedTool} value={member.name} onChange={event => onChange({ ...member, name: event.currentTarget.value, nameCustomized: true })} />
     <div className="conversation-member-profile-row">
       <Select className="conversation-member-tool" label="CLI 工具" comboboxProps={memberComboboxProps} disabled={fixedTool} value={member.toolId || null} data={tools.map(tool => ({ value: tool.id, label: `${tool.name}${!tool.found ? "（未安装）" : !tool.supported ? "（当前不可用于会话）" : ""}`, disabled: !tool.found || !tool.supported }))} onChange={value => updateProfile({ ...member, toolId: value ?? "", model: "", reasoningEffort: "none" })} />
-      <Select className="conversation-member-model" label="模型" comboboxProps={modelComboboxProps} searchable value={member.model || null} title={member.model || undefined} data={catalog?.models ?? []} placeholder={catalog ? "选择已发现的模型" : "读取模型目录…"} disabled={!catalog?.models.length} onChange={value => updateProfile({ ...member, model: value ?? "" })} />
-      <Select className="conversation-member-reasoning" label="思考强度" comboboxProps={memberComboboxProps} value={member.reasoningEffort} data={(catalog?.reasoningEfforts ?? ["none"]).map(value => ({ value, label: value === "none" ? "工具默认" : value }))} onChange={value => updateProfile({ ...member, reasoningEffort: value ?? "none" })} />
+      <Select className="conversation-member-model" label="模型" comboboxProps={modelComboboxProps} searchable value={member.model || null} title={member.model || undefined} data={catalog?.models ?? []} placeholder={catalog ? "选择已发现的模型" : "读取模型目录…"} disabled={!catalog?.models.length} onChange={value => updateProfile({ ...member, model: value ?? "", reasoningEffort: memberReasoningEfforts(catalog, value ?? "").includes(member.reasoningEffort) ? member.reasoningEffort : "none" })} />
+      <Select className="conversation-member-reasoning" label="思考强度" comboboxProps={memberComboboxProps} value={member.reasoningEffort} data={reasoningEfforts.map(value => ({ value, label: value === "none" ? "工具默认" : value }))} onChange={value => updateProfile({ ...member, reasoningEffort: value ?? "none" })} />
     </div>
     {(error || catalog?.diagnostic) && <Alert color="orange">{error ?? catalog?.diagnostic}</Alert>}
-    {!plain && catalog?.reasoningEfforts.length === 1 && <Text size="xs" c="dimmed">该工具当前未提供可验证的强度选项，使用工具默认。</Text>}
+    {!plain && member.model && reasoningEfforts.length === 1 && <Text size="xs" c="dimmed">该模型当前未提供可验证的强度选项，使用工具默认。</Text>}
     {showHistoryIsolation && <MemberHistoryIsolation member={member} client={client} onCapability={onCapability}/>}
   </Stack>;
 }

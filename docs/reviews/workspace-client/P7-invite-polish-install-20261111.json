@@ -1,0 +1,237 @@
+{
+  "date": "2026-11-11",
+  "scope": "邀请提示、刷新稳定性与按模型思考强度",
+  "install": {
+    "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+    "backup": "/Users/zz/.local/share/agentmesh/app-backups/invite-polish-1794371647860",
+    "changes": [
+      {
+        "relative": "dist-node/packages/runtime",
+        "sourceHash": "eb4b7d18495615320174f09a52eb3db146d055d4814110de250e52ee0abd020d",
+        "oldHash": "69677c6eab94587aa0d0b9ed65487d0421fca5c2613bc1a1ca87537a56df482c",
+        "installedHash": "eb4b7d18495615320174f09a52eb3db146d055d4814110de250e52ee0abd020d"
+      },
+      {
+        "relative": "dist-node/apps/studio-web/frontend",
+        "sourceHash": "aa04cd60ef71b707362e2feed572349878b4655ea7eb55892fecb02ff6626f3f",
+        "oldHash": "9406ebb08bc1f0498a92008acf95e8f0c22891c80304167c690cad401f6051e8",
+        "installedHash": "aa04cd60ef71b707362e2feed572349878b4655ea7eb55892fecb02ff6626f3f"
+      }
+    ],
+    "signatureVerified": true,
+    "otherResourcesUnchanged": true,
+    "beforeInstance": "c3ef380a-db5d-4189-9a51-3604a8e8a802",
+    "beforeEpoch": 156,
+    "stop": {
+      "alreadyStopped": true,
+      "pidGone": true,
+      "ownerAbsent": true
+    },
+    "stageRemoved": true
+  },
+  "native": {
+    "instanceId": "19475b6a-4135-4c35-9f4a-ae3aefc55812",
+    "epoch": 157,
+    "identityMatched": true,
+    "catalogs": [
+      {
+        "tool": "codex-cli",
+        "model": "gpt-6.1-sol",
+        "efforts": [
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra"
+        ],
+        "modelCount": 10
+      },
+      {
+        "tool": "opencode-cli",
+        "model": "zz-tokenhub/deepseek-flash",
+        "efforts": [
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "modelCount": 93
+      }
+    ],
+    "fileCount": 22,
+    "active": 0,
+    "unknown": 0,
+    "checkedAt": "2026-11-11T04:50:40.716Z",
+    "originalModel": "gpt-6.1-sol",
+    "reasoningEffort": "none",
+    "historyRows": 2,
+    "selections": 0,
+    "successMessageRemoved": true,
+    "refreshContentStable": true,
+    "reasoningOptionsVisible": true,
+    "realInvitationSubmitted": false,
+    "userMessageChanged": false,
+    "documentsPromptObserved": false,
+    "screenshot": "/tmp/am-invite-polish-native-final.png"
+  },
+  "capability": {
+    "state": "unverified",
+    "oldAndNewIdentityEqual": true,
+    "identityHash": "10554d2b5202bd0606da277145555c812e9900d7a40ace0492d219bf595292ab",
+    "priorIdentityHash": "7b172af43d265a52cbd2c19b89fd1f2388c4300ba340bbc6e5bdaf2cbc9884fb",
+    "modelCalls": 0,
+    "temporaryRuntimeRemoved": true,
+    "note": "当前环境/配置与昨晚证明身份不一致；安装前后实现同环境计算身份一致，保留门禁，不复制或重跑探针。"
+  },
+  "ui": {
+    "checks": [
+      {
+        "label": "after-refresh",
+        "rect": {
+          "bottom": 606,
+          "height": 256.4140625,
+          "left": 215,
+          "right": 1065,
+          "top": 349.5859375,
+          "width": 850,
+          "x": 215,
+          "y": 349.5859375
+        },
+        "rows": 30,
+        "selected": "共 65 条 · 已勾选 1 条 · 展示最近 30 条（最多 30 条）仅授权勾选的记录，旧附件需另行授权。",
+        "successVisible": false
+      },
+      {
+        "error": "!刷新失败，成员配置和原有勾选已保留，请稍后再刷新。",
+        "label": "refresh-failed",
+        "rows": 30,
+        "selected": "共 65 条 · 已勾选 1 条 · 展示最近 30 条（最多 30 条）仅授权勾选的记录，旧附件需另行授权。",
+        "submitDisabled": true
+      },
+      {
+        "label": "stable-refresh",
+        "before": {
+          "rect": {
+            "bottom": 606,
+            "height": 256.4140625,
+            "left": 215,
+            "right": 1065,
+            "top": 349.5859375,
+            "width": 850,
+            "x": 215,
+            "y": 349.5859375
+          },
+          "selected": "共 65 条 · 已勾选 1 条 · 展示最近 30 条（最多 30 条）仅授权勾选的记录，旧附件需另行授权。",
+          "top": 1677
+        },
+        "pending": {
+          "footer": [
+            {
+              "ariaDisabled": null,
+              "disabled": false,
+              "loading": null,
+              "text": "取消"
+            },
+            {
+              "ariaDisabled": "true",
+              "disabled": false,
+              "loading": null,
+              "text": "邀请成员"
+            }
+          ],
+          "rect": {
+            "bottom": 606,
+            "height": 256.4140625,
+            "left": 215,
+            "right": 1065,
+            "top": 349.5859375,
+            "width": 850,
+            "x": 215,
+            "y": 349.5859375
+          },
+          "rows": 30,
+          "top": 1677
+        }
+      },
+      {
+        "label": "refresh-complete",
+        "rows": 30,
+        "selected": "共 65 条 · 已勾选 1 条 · 展示最近 30 条（最多 30 条）仅授权勾选的记录，旧附件需另行授权。",
+        "submitDisabled": false,
+        "successVisible": false,
+        "top": 1677
+      }
+    ],
+    "modelChange": "ultra reset to default; collaborator only none/low",
+    "pendingSubmitAttempt": "Playwright respected aria-disabled; no invite submitted",
+    "realModelCalls": 0
+  },
+  "review": {
+    "runId": "workflow-20261111122747",
+    "status": "completed",
+    "attempts": [
+      {
+        "lane_id": "review:a-43b80078",
+        "primary_agent": "a-43b80078",
+        "requested_agent": "a-43b80078",
+        "actual_agent": "a-43b80078",
+        "lane_attempt": 1,
+        "attempt": 1,
+        "timeout_seconds": 180,
+        "status": "completed",
+        "started_at": "2026-11-11T04:28:43.309Z",
+        "completed_at": "2026-11-11T04:30:02.857Z",
+        "exit_code": 0,
+        "session_mode": "fresh",
+        "hermetic": true,
+        "registry_write": false
+      }
+    ],
+    "report": "LGTM",
+    "decisionAttached": true,
+    "wholeP7Gate": "not_ready"
+  },
+  "verification": {
+    "red": {
+      "command": "tsc + node --test conversation-tool-reasoning, conversation-invite-ui, conversation-opencode2",
+      "buildExit": 0,
+      "testExit": 1,
+      "passed": 13,
+      "failed": 6,
+      "log": "/tmp/am-invite-polish-red.log"
+    },
+    "targeted": {
+      "command": "node --test dist-node/tests-node/{conversation-tool-reasoning,conversation-invite-ui,conversation-provider-validation,conversation-opencode2,workspace-conversation-ui}.test.js",
+      "exitCode": 0,
+      "passed": 48,
+      "failed": 0,
+      "skipped": 0,
+      "log": "/tmp/am-invite-polish-targeted.log"
+    },
+    "additional": {
+      "command": "node --test dist-node/tests-node/conversation-tool-reasoning.test.js",
+      "exitCode": 0,
+      "passed": 5,
+      "overlapsPrior": 4,
+      "log": "/tmp/am-invite-polish-reasoning-final.log"
+    },
+    "nodeBuild": 0,
+    "finalTypeScript": 0,
+    "frontendBuild": 0,
+    "boundaries": 0,
+    "diffCheck": 0,
+    "fullSuiteRun": false,
+    "modelProbesRun": 0
+  },
+  "notes": [
+    "原生工具目录和认证HTTP元数据均未调用模型。",
+    "聚焦独立审查一次约79.5秒；不是P7整体门禁。",
+    "安装前后台OWNER已不存在，原pid消失且锁目录空，未对其他实例发停止请求。",
+    "基线对照夹具首次缺core、第二次node_modules路径不对，修正夹具后成功；不计产品测试通过。",
+    "GUI试图在aria-disabled期间按回车被工具阻止，未提交邀请；不声称已直接触发被guard的处理器。"
+  ]
+}

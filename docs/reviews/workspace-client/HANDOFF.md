@@ -1,6 +1,6 @@
 # 新会话接续断点
 
-更新于 2026-11-10。用户授权持续按 plan.md 实施到计划完成，不要每完成小点就结束回复；逐点验证、记录和中文提交，不自动发布或推送。
+更新于 2026-11-11。用户授权持续按 plan.md 实施到计划完成，不要每完成小点就结束回复；逐点验证、记录和中文提交，不自动发布或推送。
 
 用户最新硬约束：全量只在最终阶段运行一次；局部修复只跑关联用例，不能机械重复全量。执行以plan.md第9.2条为准，时间与token成本必须控制。
 
@@ -8,7 +8,9 @@
 - 分支：`codex/collaboration-rooms`
 - 唯一计划：[plan.md](../../../plan.md)。2026-11-08 P0–P6基线已完成（含原生门禁及最终全量），不要从历史断点重做。2026-11-09 P7实现、一次最终全量、定向修正、真实隔离演练、Verified.app资源安装和Documents原生复验已完成；原始全量1703项/1698通过/4旧合同断言失败/1平台跳过，修正后受影响定向87/87通过。Opus5.5两次集中审查（600秒workflow、300秒缩小call）均超时，无有效报告，不能计外审通过；旧Opus5门禁仍保留。用户已手动允许Documents；App真正退出再重开后epoch83，status/impact/files均HTTP200、22项文件、原生“会话已连接”，前后active/unknown均0。证据见P7.md、[原生复验摘要](P7-native-permission-20261109.json)与`/tmp/am-p7z-*`。
 
-## 当前新增授权（2026-11-10）
+## 当前新增授权（2026-11-11）
+
+最新邀请交互修复（2026-11-11）：完成：成功能力仍回传，但verified状态不渲染成功文案或验证按钮。刷新/全选/提交拆分状态，普通刷新只旋转原icon，表格与按钮维持布局/样式，aria-disabled配合handler guard阻止重复操作；失败保留内容和勾选且禁提交，CAS/代际保护不变。Codex从本地supported_reasoning_levels、OpenCode2从只读/api/model variants按模型生成目录，前后端校验一致，切模型保留有效强度或回工具默认；未知目录保守默认，OpenCode2原生xhigh不再误映射max。首批5文件48/48，最终新增UI目录helper后5/5（4项重叠），Node/前端构建、类型/边界/diff通过；合成GUI核对30行、尺寸/位置/滚动与选择稳定、失败保护和切模型校准。AgentMesh workflow-20261111122747独立fresh/hermetic外审退出0、LGTM，decide已attach。Verified.app只更runtime/前端，备份/摘要/严格签名通过，其余资源不变；空闲旧epoch156已退出，重开epoch157，认证身份一致、文件22项、active/unknown0，原生已核对强度列表、无成功文案、刷新内容保持；未提交真实邀请/消息，未见系统权限弹窗。当前Codex配置与昨晚隔离证明身份不匹配，安装前后runtime同环境对照身份一致，保留未验证状态，不重复模型探针。日志[P7.md](P7.md)、[脱敏摘要](P7-invite-polish-install-20261111.json)，随中文提交保存；未全量/发布/推送或覆盖正式App/全局CLI。当前切片ready，P7整体not_ready及有效独立外审缺口保留。唯一下一步回P7.Z整体有效独立外审结论缺口；以下均为历史记录，不覆盖本条。
 
 最新三工具历史隔离收尾（2026-11-10）：用户要求所有已接入会话工具支持“不看旧历史”，已补齐Codex 0.167.0，与Claude Code和OpenCode 2.x统一支持零/部分历史邀请。Codex持久`codex-v1`，成员/通道/epoch私有home及SQLite/log，config/auth仅引用，固定纯文本模型目录禁原生工具与ambient注入；原绑定不静默迁移，配置/模型变化需新证明，本地强制管理配置保守拒绝。邀请头部浅底色和分隔恢复，900×680和表格勾选保持。8文件76/76、修正后两文件11/11（重叠）、SDK独立安装1/1及Node/前端/类型/边界通过；源树真实五调用、部分历史邀请与两轮中文续聊、真实本地请求tools=[]和私有存储检查通过。AgentMesh独立审查workflow-20261110232400的1 Must/1 Should已全部修正，聚焦复审workflow-20261110233352退出0、fresh/hermetic LGTM，两轮decide已attach；本切片ready不代表整个P7完成。Verified.app五目录更新，备份`codex-isolation-1794324846872`、摘要/严格签名通过；空闲epoch122安全停止，重开实例`8d6aecc7-e7b7-4295-81bd-491d40cf45b9`、epoch123。安装态重新执行当前配置五调用并取得有效证明（50883ms），原生Codex/gpt-6.1-sol/工具默认、2条旧记录零勾选可邀请，标题恢复、原会话已连接、22项文件正常，active/unknown均0，未提交真实邀请或发送消息，未见Documents弹窗。11个本轮私有测试目录和安装暂存已精确清理，备份与能力证明保留。详见P7.md、[脱敏证据](P7-codex-isolation-install-20261110.json)和`/tmp/am-codex-isolation-*`，截图`/tmp/am-codex-isolation-native-final.png`。源码/文档随中文提交保存，未全量、发布推送或替换正式App/全局CLI；Cursor/Antigravity仍后置。唯一下一步回P7.Z整体有效独立外审缺口，阶段仍`not_ready`。以下“Codex不能隐藏”等均为历史状态，不覆盖本条。
 

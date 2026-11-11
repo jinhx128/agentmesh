@@ -27,7 +27,7 @@ test("OpenCode 2 uses a private server, controlled agent and model suffix withou
     assert.ok(args.includes("--standalone"));
     assert.ok(args.includes("--archived"));
     assert.equal(args[args.indexOf("--agent") + 1], "agentmesh");
-    assert.equal(args[args.indexOf("--model") + 1], "fixture/model#max");
+    assert.equal(args[args.indexOf("--model") + 1], "fixture/model#xhigh");
     for (const flag of ["--pure", "--dir", "--variant", "--session", "--auto", "--continue"]) assert.equal(args.includes(flag), false, flag);
     const config = JSON.parse(provider.execution.env.OPENCODE_CONFIG_CONTENT);
     assert.deepEqual(config.agents.agentmesh.permissions, [{ action: "*", resource: "*", effect: "deny" }]);

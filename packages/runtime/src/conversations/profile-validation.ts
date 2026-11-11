@@ -4,6 +4,7 @@ import { prepareConversationProvider, supportsConversationControlTool } from "./
 interface ProfileCatalog {
   models: string[];
   reasoningEfforts: string[];
+  modelReasoningEfforts?: Record<string, string[]>;
 }
 
 /** Only these stable codes may cross the HTTP boundary; never return provider output. */
@@ -21,7 +22,10 @@ export async function validateConversationProfile(
   if (!supportsConversationControlTool(profile.toolId))
     throw new Error("UNSUPPORTED_PROFILE");
   const catalog = await discoverCatalog(profile.toolId);
-  if (!catalog.models.includes(profile.model) || !catalog.reasoningEfforts.includes(profile.reasoningEffort))
+  const efforts = catalog.modelReasoningEfforts
+    ? Object.hasOwn(catalog.modelReasoningEfforts, profile.model) ? catalog.modelReasoningEfforts[profile.model] : ["none"]
+    : catalog.reasoningEfforts;
+  if (!catalog.models.includes(profile.model) || !efforts.includes(profile.reasoningEffort))
     throw new Error("UNSUPPORTED_PROFILE");
   try {
     await prepare(profile);

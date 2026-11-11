@@ -31,7 +31,7 @@ export const openCode2IsolatedEnvironment = {
 
 export function prepareOpenCode2Invocation(agent: AdapterInvocationAgent, prompt: string, session?: RoomSessionDirective) {
   const effort = agent.reasoning_effort;
-  const model = agent.model + (effort && effort !== "none" ? `#${effort === "xhigh" ? "max" : effort}` : "");
+  const model = agent.model + (effort && effort !== "none" ? `#${effort}` : "");
   return prepareAdapterInvocation({ ...agent, model, reasoning_effort: undefined,
     args: ["run", "--standalone", "--format", "json", "--archived", "--title", "AgentMesh", "--agent", "agentmesh",
       ...(session?.mode === "resume" ? ["--session", session.sessionId] : [])],

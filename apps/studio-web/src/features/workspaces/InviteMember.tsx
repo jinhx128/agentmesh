@@ -65,22 +65,23 @@ export function inviteCanSubmit(snapshot: ConversationView | undefined, member: 
 export function InviteMember({ opened, client, workspaceId, conversation, onClose, onDone }: { opened: boolean; client: StudioApiClient; workspaceId: string; conversation?: ConversationView; onClose: () => void; onDone: () => void }) {
   const [snapshot, setSnapshot] = useState<ConversationView>(), [messages, setMessages] = useState<Messages>([]), [selected, setSelected] = useState<string[]>([]);
   const [tools, setTools] = useState<ToolOption[]>([]), [member, setMember] = useState<MemberChoice>({ name: "", toolId: "", model: "", reasoningEffort: "none", nameCustomized: false });
-  const [busy, setBusy] = useState(false), [error, setError] = useState<string>(), [notice, setNotice] = useState<string>(), [needsRefresh, setNeedsRefresh] = useState(false);
+  const [operation, setOperation] = useState<"refresh" | "selectAll" | "invite">(), [error, setError] = useState<string>(), [notice, setNotice] = useState<string>(), [needsRefresh, setNeedsRefresh] = useState(false);
+  const busy = operation !== undefined;
   const [capability, setCapability] = useState<HistoryCapability>();
   const generation = useRef(0);
   const refresh = async (id: string, selection: string[]) => {
     const request = ++generation.current;
-    setBusy(true); setError(undefined); setNotice(undefined); setNeedsRefresh(true);
+    setOperation("refresh"); setError(undefined); setNotice(undefined);
     try {
       const result = await loadInviteHistory(client, workspaceId, id, selection);
       if (request !== generation.current) return;
       setSnapshot(result.snapshot); setMessages(result.messages); setSelected(result.selected); setNeedsRefresh(false);
       setNotice(result.removedSelections ? `${result.removedSelections} 条已选记录已移出最近 30 条，已取消勾选，请核对。` : undefined);
-    } catch (failure) { if (request === generation.current) setError(inviteErrorMessage(failure, true)); }
-    finally { if (request === generation.current) setBusy(false); }
+    } catch (failure) { if (request === generation.current) { setError(inviteErrorMessage(failure, true)); setNeedsRefresh(true); } }
+    finally { if (request === generation.current) setOperation(undefined); }
   };
   useEffect(() => {
-    let live = true; setSelected([]); setCapability(undefined); setMessages([]); setSnapshot(undefined); setError(undefined); setNotice(undefined); setBusy(false); setNeedsRefresh(false);
+    let live = true; setSelected([]); setCapability(undefined); setMessages([]); setSnapshot(undefined); setError(undefined); setNotice(undefined); setOperation(undefined); setNeedsRefresh(false);
     if (opened && conversation) {
       void refresh(conversation.id, []);
       void client.getJson<{ tools: ToolOption[] }>("/api/v1/agents/tools").then(value => { if (live) { setTools(value.tools); setMember({ name: "", toolId: defaultConversationToolId(value.tools), model: "", reasoningEffort: "none", nameCustomized: false }); } }).catch(() => { if (live) setError("工具列表加载失败，请关闭弹窗后重新打开。"); });
@@ -96,38 +97,38 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
     setError(undefined); setNotice(undefined);
     if (!checked) { setSelected([]); return; }
     const request = generation.current;
-    setBusy(true);
+    setOperation("selectAll");
     try {
       const ids = await loadAllInviteHistory(client, snapshot);
       if (request === generation.current) setSelected(ids);
     } catch (failure) { if (request === generation.current) setError(inviteErrorMessage(failure)); }
-    finally { if (request === generation.current) setBusy(false); }
+    finally { if (request === generation.current) setOperation(undefined); }
   };
   const submit = async () => {
     if (!snapshot || !inviteCanSubmit(snapshot, member, busy) || needsRefresh || historyBlockReason) return;
-    const request = generation.current; setBusy(true); setError(undefined);
+    const request = generation.current; setOperation("invite"); setError(undefined);
     try {
       await client.postJson(`/api/v1/conversations/${encodeURIComponent(snapshot.id)}/commands?workspaceId=${encodeURIComponent(workspaceId)}`, { schemaVersion: 1, clientId: "desktop", requestId: crypto.randomUUID(), workspaceId, conversationId: snapshot.id, expectedRevision: snapshot.revision,
         command: { kind: "invite", participant: { profileId: "direct", name: member.name.trim(), profile: { toolId: member.toolId, model: member.model, reasoningEffort: member.reasoningEffort } },
           grant: { selectedMessageIds: selected, boundarySequence: historyBoundary(snapshot) } } });
       if (request === generation.current) onDone();
     } catch (failure) { if (request === generation.current) { setError(inviteErrorMessage(failure)); if (String(failure).includes("REVISION_CONFLICT")) setNeedsRefresh(true); } }
-    finally { if (request === generation.current) setBusy(false); }
+    finally { if (request === generation.current) setOperation(undefined); }
   };
   return <Modal opened={opened} onClose={onClose} title="邀请成员" classNames={{ content: "invite-member-modal", header: "invite-member-header", body: "invite-member-body" }}>
     <div className="invite-member-scroll">
       <MemberEditor member={member} tools={tools} client={client} plain showHistoryIsolation={false} onChange={next => { if (next.toolId !== member.toolId || next.model !== member.model || next.reasoningEffort !== member.reasoningEffort) setCapability(undefined); setMember(next); }} />
       <section className="invite-history-section" aria-label="历史权限">
         <div className="invite-history-heading"><h3>加入前的聊天记录</h3>
-          <Button size="compact-xs" variant="subtle" loading={busy} disabled={!conversation} leftSection={<RefreshHistoryIcon/>} onClick={() => { if (conversation && !busy) void refresh(conversation.id, selected); }}>刷新</Button>
+          <Button size="compact-xs" variant="subtle" aria-busy={operation === "refresh"} aria-disabled={busy} disabled={!conversation} leftSection={<RefreshHistoryIcon/>} onClick={() => { if (conversation && !busy) void refresh(conversation.id, selected); }}>刷新</Button>
         </div>
         <p className="invite-history-description">共 {snapshot ? count : "…"} 条 · 已勾选 {selected.length} 条{count > historyLimit && ` · 展示最近 ${messages.length} 条（最多 30 条）`}<span>仅授权勾选的记录，旧附件需另行授权。</span></p>
         <div className="invite-history-table-wrap">
           <table className="invite-history-table" aria-label="可授权的历史记录">
-            <thead><tr><th scope="col" className="invite-history-check"><Checkbox label={count > historyLimit ? `全选全部 ${count} 条` : "全选"} aria-label={`全选全部 ${count} 条旧记录`} title={count > 1000 ? "单次最多授权 1000 条，无法全选" : undefined} disabled={busy || needsRefresh || !snapshot || !count || count > 1000} checked={allSelected} indeterminate={!allSelected && selected.length > 0} onChange={event => void selectAll(event.currentTarget.checked)}/></th><th scope="col">发送者</th><th scope="col">消息内容</th></tr></thead>
+            <thead><tr><th scope="col" className="invite-history-check"><Checkbox label={count > historyLimit ? `全选全部 ${count} 条` : "全选"} aria-label={`全选全部 ${count} 条旧记录`} title={count > 1000 ? "单次最多授权 1000 条，无法全选" : undefined} aria-disabled={busy} disabled={needsRefresh || !snapshot || !count || count > 1000} checked={allSelected} indeterminate={!allSelected && selected.length > 0} onChange={event => void selectAll(event.currentTarget.checked)}/></th><th scope="col">发送者</th><th scope="col">消息内容</th></tr></thead>
             <tbody>{!messages.length && <tr><td colSpan={3} className="invite-history-empty">{busy ? "正在读取记录…" : "暂无聊天记录"}</td></tr>}
             {messages.map(message => <tr className={selected.includes(message.id) ? "is-selected" : ""} key={message.id}>
-              <td className="invite-history-check"><Checkbox aria-label={`授权第 ${message.sequence} 条记录`} disabled={busy || needsRefresh} checked={selected.includes(message.id)} onChange={event => { const checked = event.currentTarget.checked; setSelected(value => checked ? [...new Set([...value, message.id])] : value.filter(id => id !== message.id)); setError(undefined); setNotice(undefined); }}/></td>
+              <td className="invite-history-check"><Checkbox aria-label={`授权第 ${message.sequence} 条记录`} aria-disabled={busy} disabled={needsRefresh} checked={selected.includes(message.id)} onChange={event => { if (busy) return; const checked = event.currentTarget.checked; setSelected(value => checked ? [...new Set([...value, message.id])] : value.filter(id => id !== message.id)); setError(undefined); setNotice(undefined); }}/></td>
               <td className="invite-history-sender">{message.internal ? "系统" : message.senderParticipantId ? snapshot?.participants.find(participant => participant.id === message.senderParticipantId)?.name ?? "成员" : "你"}<small>#{message.sequence}</small></td>
               <td className="invite-history-text"><span>{message.text.slice(0, 200)}</span>{message.text.length > 200 && <details><summary>查看完整原文</summary><Text size="sm" style={{ whiteSpace: "pre-wrap" }}>{message.text}</Text></details>}</td>
             </tr>)}</tbody>
@@ -138,7 +139,7 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
         {(error || notice) && <div className={`invite-feedback ${error ? "is-error" : ""}`} role={error ? "alert" : "status"}><span className="invite-status-icon" aria-hidden="true">!</span><span>{error ?? notice}</span></div>}
       </section>
     </div>
-    <footer className="invite-member-footer"><Button variant="default" onClick={onClose} disabled={busy}>取消</Button><Button loading={busy} disabled={needsRefresh || !inviteCanSubmit(snapshot, member, busy) || !!historyBlockReason} onClick={() => void submit()}>邀请成员</Button></footer>
+    <footer className="invite-member-footer"><Button variant="default" onClick={onClose} disabled={operation === "invite"}>取消</Button><Button loading={operation === "invite"} aria-disabled={busy} disabled={needsRefresh || !inviteCanSubmit(snapshot, member, operation === "selectAll" || operation === "invite") || !!historyBlockReason} onClick={() => void submit()}>邀请成员</Button></footer>
   </Modal>;
 }
 
