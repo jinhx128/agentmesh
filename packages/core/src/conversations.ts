@@ -20,11 +20,11 @@ export const ConversationParticipantSchema = z.strictObject({
   enabled: z.boolean(), joinedSequence: Revision, leftSequence: Revision.nullable(),
   sessionEpoch: z.number().int().positive(), configHash: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
   toolId: Id.optional(), profile: ConversationProfileSchema.optional(), configRevision: Revision.optional(),
-  historyIsolation: z.enum(["opencode2-v1", "codex-v1"]).optional(),
+  historyIsolation: z.enum(["opencode2-v1", "codex-v1", "antigravity-v1"]).optional(),
   pendingConfig: z.strictObject({ profile: ConversationProfileSchema, revision: Revision, hash: Hash,
     expectedEpoch: z.number().int().positive(), replaceSession: z.boolean() }).optional(),
 }).superRefine((participant, ctx) => {
-  if (participant.historyIsolation && participant.toolId !== (participant.historyIsolation === "codex-v1" ? "codex-cli" : "opencode-cli")) ctx.addIssue({ code: "custom", path: ["historyIsolation"], message: "History isolation requires its fixed tool" });
+  if (participant.historyIsolation && participant.toolId !== (participant.historyIsolation === "codex-v1" ? "codex-cli" : participant.historyIsolation === "antigravity-v1" ? "antigravity-cli" : "opencode-cli")) ctx.addIssue({ code: "custom", path: ["historyIsolation"], message: "History isolation requires its fixed tool" });
   if (participant.profile && (participant.toolId !== participant.profile.toolId || participant.configRevision === undefined || participant.configHash === null)) ctx.addIssue({ code: "custom", path: ["profile"], message: "direct profile requires its fixed tool, configuration revision and hash" });
   if (participant.leftSequence !== null && participant.leftSequence < participant.joinedSequence) ctx.addIssue({ code: "custom", path: ["leftSequence"], message: "left sequence cannot precede join" });
   if (participant.enabled && participant.leftSequence !== null) ctx.addIssue({ code: "custom", path: ["enabled"], message: "enabled participant cannot have left sequence" });

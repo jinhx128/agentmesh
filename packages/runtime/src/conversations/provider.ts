@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ConversationProfile } from "@agentmesh/core";
@@ -12,9 +12,10 @@ import { buildAgentProcessEnv } from "../process-env.js";
 import { fingerprintSettings } from "../adapters/restricted-profile.js";
 import { openCode2Environment, openCode2IsolatedEnvironment, openCode2SessionCheck, prepareOpenCode2Invocation } from "./opencode2.js";
 import { codexIsolationSources, codexDisabledMcp, codexIsolationArguments, codexIsolationProfileIdentity, prepareCodexIsolatedInvocation } from "./codex-isolation.js";
+import { ANTIGRAVITY_VERSION, ANTIGRAVITY_PROFILE_HASH, ANTIGRAVITY_ISOLATION_CONTRACT, antigravityEnvironment, prepareAntigravityInvocation } from "./antigravity.js";
 
 const execute = promisify(execFile);
-const CONVERSATION_CONTROL_TOOL_IDS = new Set(["claude-code-cli", "codex-cli", "opencode-cli"]);
+const CONVERSATION_CONTROL_TOOL_IDS = new Set(["claude-code-cli", "codex-cli", "antigravity-cli", "opencode-cli"]);
 const FINGERPRINT_SESSION = "11111111-1111-4111-8111-111111111111";
 const FINGERPRINT_CWD = "/agentmesh/conversation-fingerprint";
 type ConversationDirectInvocation = ReturnType<typeof prepareRoomInvocation>;
@@ -25,6 +26,7 @@ export function supportsConversationControlTool(toolId: string): boolean {
 
 /** Uses each CLI's verified non-interactive session protocol without starting a Room. */
 export async function prepareConversationProvider(profile: ConversationProfile, options: { historyIsolation?: boolean } = {}) {
+  if (profile.toolId === "antigravity-cli") return prepareAntigravityProvider(profile);
   if (options.historyIsolation && !CONVERSATION_CONTROL_TOOL_IDS.has(profile.toolId)) throw new Error("ISOLATION_PROBE_UNSUPPORTED");
   if (!supportsConversationControlTool(profile.toolId)) throw new Error("CONTROL_PROVIDER_UNVERIFIED");
   const defaults = providerDefaults(profile.toolId);
@@ -102,6 +104,42 @@ export async function prepareConversationProvider(profile: ConversationProfile, 
       const invocation = openCode2 ? prepareOpenCode2Invocation(classifierAgent, prompt) : classifierInvocation(classifierAgent, prompt, cwd);
       if (profile.toolId === "claude-code-cli" && settings) invocation.command.push("--settings", settings.path);
       return invocation;
+    },
+  };
+}
+
+async function prepareAntigravityProvider(profile: ConversationProfile) {
+  if (!supportsConversationControlTool(profile.toolId)) throw new Error("CONTROL_PROVIDER_UNVERIFIED");
+  const resolution = resolveProviderTool({ id: "direct", label: "conversation", adapter: profile.toolId, command: "agy", args: [], env: [], capabilities: [] }, { enabled: true, probeTimeoutMs: 500 });
+  if (!resolution.ok || !resolution.path) throw new Error("PROVIDER_UNAVAILABLE");
+  const env = antigravityEnvironment(roomProcessEnv(buildAgentProcessEnv(undefined, { adapterId: profile.toolId })));
+  const base = { env, timeout: 3000, maxBuffer: 128 * 1024, encoding: "utf8" as const };
+  const [version, help] = await Promise.all([
+    execute(resolution.path, ["--version"], base), execute(resolution.path, ["acp", "--help"], base),
+  ]);
+  const detail = `${help.stdout}\n${help.stderr}`;
+  if (version.stdout.trim() !== ANTIGRAVITY_VERSION
+    || !["--gemini-dir", "--app-data-dir", "--agent", "--include-default-customizations", "--disable-telemetry"].every(flag => detail.includes(flag))) {
+    throw new Error("CONTROL_PROVIDER_UNVERIFIED");
+  }
+  const executableIdentity = () => { const stat = statSync(resolution.path!); return [stat.dev, stat.ino, stat.size, stat.mtimeMs]; };
+  const binary = executableIdentity();
+  const assertCurrent = () => { if (JSON.stringify(executableIdentity()) !== JSON.stringify(binary)) throw new Error("PROVIDER_SETTINGS_CHANGED"); };
+  const identityHash = createHash("sha256").update(JSON.stringify({ adapter: profile.toolId, model: profile.model, effort: profile.reasoningEffort,
+    version: version.stdout.trim(), executable: resolution.path, binary, profile: ANTIGRAVITY_PROFILE_HASH, env: Object.entries(env).sort(([a], [b]) => a.localeCompare(b)) })).digest("hex");
+  return {
+    agent: { id: "direct", adapter: profile.toolId, command: resolution.path, args: [], model: profile.model, reasoning_effort: profile.reasoningEffort },
+    execution: { resolvedCommand: process.execPath, env }, identityHash, version: version.stdout.trim(),
+    isolationContract: ANTIGRAVITY_ISOLATION_CONTRACT,
+    sessionCheck: () => undefined,
+    invocation: (prompt: string, cwd: string, session: RoomSessionDirective, stateDirectory = cwd) => {
+      assertCurrent(); assertOwnedSessionDirective(session);
+      return prepareAntigravityInvocation(resolution.path!, profile.model, profile.reasoningEffort, prompt, cwd, session, stateDirectory);
+    },
+    classifier: (prompt: string, cwd: string) => {
+      assertCurrent();
+      return prepareAntigravityInvocation(resolution.path!, profile.model, profile.reasoningEffort, prompt, cwd,
+        { mode: "fresh", sessionId: FINGERPRINT_SESSION }, path.dirname(cwd));
     },
   };
 }

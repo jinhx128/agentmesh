@@ -22,14 +22,14 @@ runtime、单人与团队会话、自然语言协作、文件附件、文件预�
 2. 新建会话并配置成员；桌面新建最多5位，选择其中一位作为主 Agent。
 3. 在统一消息流中直接发送消息；`@` 定向成员，`/` 打开控制操作，附件可逐成员授予只读或编辑权限。成员可在正常回复中使用授权工具或邀请同会话成员协作，无需选择消息类型或创建任务卡。
 4. 通过顶部成员条管理成员与主 Agent；切换主 Agent 只影响后续默认接收者。
-   邀请成员时历史表格默认零勾选，即“不看旧历史”；也可勾选最近30条中的记录，或通过表头明确全选全部记录（当前授权上限1000条）。隐藏加入前历史须先通过当前工具、模型和配置的隔离验证。Claude Code、Codex与OpenCode 2.x均提供隔离验证入口；验证通过后可保持零勾选或只勾选部分记录，不自动扩大授权。版本冲突有中文提示，可在旁边手动刷新，保留配置和仍在列表内的勾选，新消息不会自动授权。
+   邀请成员时历史表格默认零勾选，即“不看旧历史”；也可勾选最近30条中的记录，或通过表头明确全选全部记录（当前授权上限1000条）。Claude Code、Codex与OpenCode 2.x使用当前工具、模型和配置的隔离验证；Antigravity 1.5.5使用已验收的固定ACP隔离配置，邀请不额外调用模型探针。通过相应隔离检查后可保持零勾选或只勾选部分记录，不自动扩大授权。版本冲突有中文提示，可在旁边手动刷新，保留配置和仍在列表内的勾选，新消息不会自动授权。
 5. 右侧面板按需查看文件、附件和 Git 变更；Git 成果先预览，再由用户确认应用。
 6. 关闭窗口只断开界面，后台工作继续。`Cmd+Q` 先展示影响，可选择取消、后台继续并退出或安全停止。
 
 ### 入口与边界
 
 - Desktop 内置 app-managed runtime，不要求安装全局 AgentMesh CLI；provider CLI 仍需单独安装和登录。
-- 会话成员支持 Claude Code、Codex 和 OpenCode 1.x/2.x；OpenCode 2.x 已用本机 2.2.6 验证邀请、首轮与同一原生会话续聊，续聊前核对会话存在及目录身份。OpenCode 2.x 新邀请成员可在隔离验证后隐藏全部或部分旧历史：5次合成文本调用核对自动指令排除、独立成员/新epoch及续聊，证据绑定当前工具、模型和相关配置，有效24小时；隔离配置关闭自动规则、引用、技能和warming注入。既有绑定及全历史邀请保持原配置，不自动迁移。Codex 0.167.0新增隔离配置：每成员/通道/代际独立原生目录，引用现有配置与认证，关闭规则、技能、自动记忆和原生工具，文件操作继续通过AgentMesh授权协议；五次正负对照证明绑定当前模型、环境、配置及模型目录。Codex数据库与日志同样固定到该私有目录；存在本地管理员强制配置时保守拒绝隔离验证。旧Codex绑定不自动迁移。OpenCode 1.x仍需升级2.x后使用隐藏旧历史；原生工具权限及AgentMesh文件授权仍独立校验，历史隔离不等于OS沙箱或阻止成员在公开消息中转述旧内容。本次适配限会话成员路径，独立 Call/Run 不在本轮范围。
+- 会话成员支持 Claude Code、Codex、Antigravity 1.5.5 和 OpenCode 1.x/2.x；OpenCode 2.x 已用本机 2.2.6 验证邀请、首轮与同一原生会话续聊，续聊前核对会话存在及目录身份。OpenCode 2.x 新邀请成员可在隔离验证后隐藏全部或部分旧历史：5次合成文本调用核对自动指令排除、独立成员/新epoch及续聊，证据绑定当前工具、模型和相关配置，有效24小时；隔离配置关闭自动规则、引用、技能和warming注入。既有绑定及全历史邀请保持原配置，不自动迁移。Codex 0.167.0新增隔离配置：每成员/通道/代际独立原生目录，引用现有配置与认证，关闭规则、技能、自动记忆和原生工具，文件操作继续通过AgentMesh授权协议；五次正负对照证明绑定当前模型、环境、配置及模型目录。Codex数据库与日志同样固定到该私有目录；存在本地管理员强制配置时保守拒绝隔离验证。旧Codex绑定不自动迁移。OpenCode 1.x仍需升级2.x后使用隐藏旧历史；原生工具权限及AgentMesh文件授权仍独立校验，历史隔离不等于OS沙箱或阻止成员在公开消息中转述旧内容。本次适配限会话成员路径，独立 Call/Run 不在本轮范围。
 - CLI、SDK 和外部客户端 Skill 是可选入口。它们只连接认证 loopback runtime；SDK 不启动服务。
 - 新版会话与活动数据写入 client-v1 authority，runtime 发现写入 runtime-v1。设置绝对路径
   `AGENTMESH_HOME` 可隔离安装或恢复演练；显式 `AGENTMESH_RUNTIME_DIRECTORY` 仍可覆盖 runtime 目录。
@@ -333,7 +333,7 @@ Claude Code 使用：
 | --- | --- | --- | --- | --- |
 | `codex-cli` | `codex` | `codex exec` | AgentMesh 传 `-m <model>` 和 reasoning effort | 适合 plan、execute、verify、review、decide |
 | `claude-code-cli` | `claude` | `claude -p` | AgentMesh 传 `--model <model>` 和 effort | 依赖 Claude Code CLI 自己的登录态 |
-| `antigravity-cli` | `antigravity` | `agy` | AgentMesh 从 `agy models` 发现并保存实际模型标签 | 传 `--model <model>`，调用形式是 `agy --model <model> -p <prompt>` |
+| `antigravity-cli` | `antigravity` | `agy` | 从 `agy models` 发现实际模型 slug，会话强度取自 ACP 目录 | Call/Run 传 `--model`、`--effort`；会话使用受控 ACP |
 | `opencode-cli` | `opencode` | `opencode run` | AgentMesh 传 `--model <model>` 和 variant | 依赖 OpenCode CLI 自己的 provider 配置 |
 | `command` | 无 | 自定义命令 | 无固定模型语义 | 用于接入任意本地可执行命令 |
 
@@ -378,17 +378,14 @@ agentmesh agents add \
 ```bash
 agentmesh agents add \
   --adapter antigravity \
-  --model "Claude Sonnet 4.6 (Thinking)" \
+  --model "claude-sonnet-4-6" \
   --label "Antigravity Claude Sonnet 4.6" \
   --reasoning-effort none
 ```
 
-模型值以 `agy models` 的实际输出为准。
+模型值以本机 `agy models` 的实际 slug 为准，例如 `claude-sonnet-4-6`。Call/Run 传入 `--model`，非默认强度另传 `--effort`；旧配置 `model = "current"` 仅在该调用路径兼容工具当前模型。
 
-Antigravity 的模型列表直接来自本机 `agy models`。AgentMesh 不写死 Gemini、Claude
-或其他模型名；发现到什么就展示什么，并在注册时保存所选模型标签。运行时向 `agy`
-传入 `--model <model>`，因此每个 Agent 的模型选择是可追踪、可复现的。旧配置中的
-`model = "current"` 仍兼容为使用 Antigravity CLI 当前选择的模型。
+Antigravity 会话使用已验证的 **agy 1.5.5 / ACP v1**，从 ACP 元数据读取每个模型实际支持的思考强度，不根据显示名称推断；读取目录不调用模型。当前 Gemini 目录提供 low/medium/high，Claude 与 GPT-OSS 目录仅提供工具默认。会话使用每成员、通道、代际独立的私有存储和空工作目录，登录文件仅引用；关闭原生工具、MCP、技能和默认自定义注入。邀请、原生ID续聊、成员各自FIFO与并发、取消、授权附件及 runtime 文件操作沿用会话合同。缺失会话、配置不符或未知版本均阻断，不静默创建新会话；隐藏历史不额外要求付费模型探针。工作空间文件读写通过 AgentMesh 授权协议。此合同不等于 OS 沙箱，也不解除独立 reviewer 续聊门禁。
 
 添加 OpenCode agent：
 

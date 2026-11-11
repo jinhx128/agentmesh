@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { loadAgents } from "../packages/runtime/src/adapters.js";
 
 const cliPath = fileURLToPath(new URL("../packages/cli/src/cli.js", import.meta.url));
 
@@ -340,10 +341,11 @@ test("init, agents, and adapters commands are served by the TS CLI", () => {
     "high",
   ], env);
   assert.equal(antigravity.status, 0, antigravity.stderr);
-  assert.match(antigravity.stdout, /Warning: antigravity-cli does not support reasoning_effort; stored none instead of high/);
+  assert.doesNotMatch(antigravity.stdout, /does not support reasoning_effort/);
   assert.match(readFileSync(userConfig(workspace), "utf-8"), /adapter = "antigravity-cli"/);
   assert.match(readFileSync(userConfig(workspace), "utf-8"), /model = "Claude Sonnet 4\.6 \(Thinking\)"/);
-  assert.match(readFileSync(userConfig(workspace), "utf-8"), /reasoning_effort = "none"/);
+  const storedAgy = Object.values(loadAgents(userConfig(workspace), workspace)).find(agent => agent.adapter === "antigravity-cli");
+  assert.equal(storedAgy?.reasoning_effort, "high");
 
   const adapters = runCli(workspace, ["adapters", "list"]);
   assert.equal(adapters.status, 0, adapters.stderr);

@@ -299,11 +299,22 @@ function parseModelDiscoveryOutput(stdout: string): string[] {
 }
 
 function parseAntigravityModelCatalog(stdout: string): string[] {
-  return uniqueSorted(stdout.split(/\r?\n/)
-    .map((line) => line.trim().replace(/^>\s*/, ""))
-    .filter((line) => line.length > 0)
-    .filter((line) => !/^available models$/i.test(line) && !/^tip:/i.test(line))
-    .filter((line) => /^[A-Za-z][A-Za-z0-9][A-Za-z0-9 ._:/-]*(?:\s+\([^\r\n)]+\))?$/.test(line)));
+  return uniqueSorted(parseAntigravityModelRows(stdout).map(row => row.id));
+}
+
+export function parseAntigravityModelRows(stdout: string): Array<{ id: string; label: string }> {
+  const rows: Array<{ id: string; label: string }> = [];
+  for (const raw of stdout.split(/\r?\n/)) {
+    const line = raw.trim().replace(/^>\s*/, "");
+    if (!line || /^available models$/i.test(line) || /^tip:/i.test(line)) continue;
+    if (line.includes("\t")) {
+      const [id, label = ""] = line.split("\t", 2).map(value => value.trim());
+      if (isModelId(id) && label) rows.push({ id, label });
+      continue;
+    }
+    if (/^[A-Za-z][A-Za-z0-9][A-Za-z0-9 ._:/-]*(?:\s+\([^\r\n)]+\))?$/.test(line)) rows.push({ id: line, label: line });
+  }
+  return [...new Map(rows.map(row => [row.id, row])).values()];
 }
 
 function parseCodexModelCatalog(stdout: string): string[] {

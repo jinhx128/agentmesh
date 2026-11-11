@@ -17,7 +17,8 @@ export function parseIntentClassifierOutput(stdout: string): unknown {
     return parseIntentClassifierBody(finals[0].result);
   }
   const adapter = records.some(row => row?.type === "thread.started") ? "codex-cli"
-    : records.some(row => typeof row?.sessionID === "string") ? "opencode-cli" : "";
+    : records.some(row => typeof row?.sessionID === "string") ? "opencode-cli"
+    : records.some(row => row?.event === "init" && typeof row?.conversation_id === "string") ? "antigravity-cli" : "";
   if (!adapter) throw new Error("INTENT_CLASSIFIER_INVALID_OUTPUT");
   const parsed = parseAdapterStructuredSessionResult(adapter, { exitCode: 0, stdout });
   if (parsed.failure) throw new Error("INTENT_CLASSIFIER_INVALID_OUTPUT");

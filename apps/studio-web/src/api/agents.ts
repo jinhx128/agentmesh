@@ -25,6 +25,7 @@ export interface StudioAgentModelListPayload {
   status: "discovered" | "unsupported";
   source: "adapter-cli" | "unsupported";
   models: string[];
+  modelReasoningEfforts?: Record<string, string[]>;
   command?: string[];
   reason?: string;
 }

@@ -56,7 +56,7 @@ const RUNTIME_ADAPTERS: RuntimeAdapterMetadata[] = [
     command: "agy",
     args: [],
     label: "Antigravity CLI",
-    capabilities: aiCliCapabilities(false),
+    capabilities: aiCliCapabilities(true),
   },
   {
     id: "opencode-cli",

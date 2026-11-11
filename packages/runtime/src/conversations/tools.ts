@@ -5,6 +5,7 @@ import { resolveProviderTool } from "../adapters/provider-tools.js";
 import { lookupRuntimeAdapter } from "../adapters/registry.js";
 import { buildAgentProcessEnv } from "../process-env.js";
 import { supportsConversationControlTool } from "./provider.js";
+import { antigravityConversationCatalog } from "./antigravity.js";
 
 export interface ConversationTool {
   id: string; name: string; found: boolean; supported: boolean; version: string; diagnostic?: string; unsupportedReason?: string;
@@ -26,6 +27,12 @@ export function conversationToolModels(toolId: string): ConversationToolModels {
   const adapter = lookupRuntimeAdapter(toolId);
   const tool = resolveProviderTool({ id: "conversation-tool", label: adapter.label, adapter: adapter.id, command: adapter.command, args: [...adapter.args], env: [], capabilities: [] }, { enabled: true, probeTimeoutMs: 500 });
   if (!tool.ok || !tool.path) return { toolId, models: [], reasoningEfforts: ["none"], diagnostic: "工具未安装或不可执行，请先安装并登录对应 CLI。" };
+  if (toolId === "antigravity-cli") {
+    try {
+      const catalog = antigravityConversationCatalog(tool.path, Object.fromEntries(Object.entries(buildAgentProcessEnv(undefined, { adapterId: toolId })).filter((entry): entry is [string, string] => entry[1] !== undefined)));
+      return { toolId, ...catalog, reasoningEfforts: [...new Set(Object.values(catalog.modelReasoningEfforts).flat())] };
+    } catch { return { toolId, models: [], reasoningEfforts: ["none"], diagnostic: "无法读取 Antigravity 会话模型目录，请确认已登录并使用受支持的 CLI 版本。" }; }
+  }
   const result = discoverAdapterModels(toolId, { runCli: true, timeoutMs: 4000, providerToolDiscovery: { enabled: true } });
   const models = result.status === "discovered" ? result.models.slice(0, 500) : [];
   const modelReasoningEfforts = conversationReasoningEfforts(toolId, tool.path, models);

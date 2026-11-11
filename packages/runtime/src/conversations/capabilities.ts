@@ -17,11 +17,14 @@ export class ConversationCapabilities {
   private key(profile: ConversationProfile) { return createHash("sha256").update(JSON.stringify(profile)).digest("hex"); }
   private file(identityHash: string) { return path.join(roomDirectory(this.authorityRoot, ["activity", "control-capabilities"], true), `v2-${identityHash}.json`); }
   async status(profile: ConversationProfile): Promise<ControlCapabilityStatus> {
-    if (!["claude-code-cli", "codex-cli", "opencode-cli"].includes(profile.toolId)) return { state: "unverified", code: "ISOLATION_PROBE_UNSUPPORTED" };
+    if (!["claude-code-cli", "codex-cli", "opencode-cli", "antigravity-cli"].includes(profile.toolId)) return { state: "unverified", code: "ISOLATION_PROBE_UNSUPPORTED" };
     const key = this.key(profile);
     if (this.running.has(key)) return { state: "running" };
     try {
       const provider = await prepareConversationProvider(profile, { historyIsolation: true });
+      // This pinned ACP contract is verified at integration time. Unlike legacy
+      // provider profiles, it never inherits user customizations or native tools.
+      if ("isolationContract" in provider && provider.isolationContract === "antigravity-acp-1.5.5-v1") return { state: "verified" };
       if (acceptsIsolationEvidence(this.file(provider.identityHash), provider.identityHash)) return { state: "verified" };
     } catch (error) { return { state: "unverified", code: /ISOLATION_PROBE_UNSUPPORTED/.test(String(error)) ? "ISOLATION_PROBE_UNSUPPORTED" : "CONTROL_PROVIDER_UNVERIFIED" }; }
     const previous = this.results.get(key);

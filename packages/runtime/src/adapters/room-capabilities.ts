@@ -105,10 +105,15 @@ export function readRoomProviderFinal(adapter: string, output: RoomProviderOutpu
   if (output.exitCode !== 0 || output.timedOut || output.cancelled || output.overflow) throw new Error("unsuccessful invocation cannot submit room actions");
   if (Buffer.byteLength(output.stdout) + Buffer.byteLength(output.stderr) > ROOM_MAX_OUTPUT_BYTES) throw new Error("provider output exceeds byte limit");
   if (adapter !== "claude-code-cli") {
-    if (!["codex-cli", "opencode-cli"].includes(adapter)) throw new Error(`unsupported room final-answer channel: ${adapter}`);
+    if (!["codex-cli", "opencode-cli", "antigravity-cli"].includes(adapter)) throw new Error(`unsupported room final-answer channel: ${adapter}`);
     const parsed = parseAdapterStructuredSessionResult(adapter, { ...output, exitCode: output.exitCode ?? 1 });
     if (parsed.failure || !parsed.providerSessionId) throw new Error("provider did not return a valid structured session result");
     if (scope.expectedSessionId !== undefined && parsed.providerSessionId !== scope.expectedSessionId) throw new Error("provider session identity differs from owned member binding");
+    if (adapter === "antigravity-cli") {
+      const records = output.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
+      if (records.length !== 2 || records[0].init?.cwd !== scope.cwd || records[0].init?.tools?.length !== 0)
+        throw new Error("Antigravity controlled profile was not respected");
+    }
     return {
       finalText: parsed.outputText,
       sessionId: parsed.providerSessionId,

@@ -19,7 +19,6 @@ import { listRuntimeAdapters, normalizeRuntimeAdapterId } from "../adapters/regi
 import { configPathForAgentWrite, loadConfig } from "../config.js";
 
 const REASONING_EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "xhigh"]);
-const REASONING_UNSUPPORTED_ADAPTERS = new Set(["antigravity-cli"]);
 const GENERATED_AGENT_ID_PATTERN = /^a-[0-9a-f]{8}$/;
 const MAX_AGENT_ID_GENERATION_ATTEMPTS = 64;
 
@@ -164,10 +163,6 @@ export function createAgentRegistration(
     `Config: ${targetConfigPath}`,
     ...readiness.warnings.map((warning) => `Warning: ${warning}`),
   ];
-  const reasoningWarning = reasoningEffortWarning(candidate.adapter, input.reasoningEffort);
-  if (reasoningWarning) {
-    lines.push(`Warning: ${reasoningWarning}`);
-  }
   return success("create", lines.join("\n"), candidate.id, targetConfigPath);
 }
 
@@ -307,10 +302,6 @@ export function updateAgentRegistration(
     `Config: ${targetConfigPath}`,
     ...readiness.warnings.map((warning) => `Warning: ${warning}`),
   ];
-  const reasoningWarning = reasoningEffortWarning(candidate.adapter, requestedReasoningEffort);
-  if (reasoningWarning) {
-    lines.push(`Warning: ${reasoningWarning}`);
-  }
   return success("update", lines.join("\n"), candidate.id, targetConfigPath);
 }
 
@@ -360,18 +351,7 @@ function defaultAgentIdGenerator(): string {
 }
 
 function reasoningEffortForAdapter(adapter: string, requested: string | undefined): string {
-  if (REASONING_UNSUPPORTED_ADAPTERS.has(normalizeRuntimeAdapterId(adapter))) {
-    return "none";
-  }
-  return requested ?? "high";
-}
-
-function reasoningEffortWarning(adapter: string, requested: string | undefined): string | undefined {
-  const adapterId = normalizeRuntimeAdapterId(adapter);
-  if (!REASONING_UNSUPPORTED_ADAPTERS.has(adapterId) || !requested || requested === "none") {
-    return undefined;
-  }
-  return `${adapterId} does not support reasoning_effort; stored none instead of ${requested}`;
+  return requested ?? (normalizeRuntimeAdapterId(adapter) === "antigravity-cli" ? "none" : "high");
 }
 
 function reportModelResolutionFailure(resolution: Exclude<ModelResolution, { status: "resolved" }>): string {

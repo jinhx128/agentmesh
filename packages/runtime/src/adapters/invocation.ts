@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import path from "node:path";
 
 import type {
   AdapterPlugin,
@@ -118,6 +119,9 @@ export function parseAdapterStructuredSessionResult(
   }
   if (adapter.id === "opencode-cli") {
     return parseOpenCodeStructuredSessionResult(records);
+  }
+  if (adapter.id === "antigravity-cli") {
+    return parseAntigravityStructuredSessionResult(records);
   }
   return invalidStructuredOutput("adapter does not support structured session output");
 }
@@ -259,6 +263,10 @@ function sessionCommand(
       prompt,
     ];
   }
+  if (agent.adapter === "antigravity-cli") {
+    return [agent.command, ...agent.args, ...modelArgs(agent.adapter, agent), "--output-format", "stream-json",
+      ...(session.mode === "resume" ? ["--conversation", session.providerSessionId] : []), "-p", prompt];
+  }
   throw new Error(`adapter ${agent.adapter} has no verified structured session invocation`);
 }
 
@@ -338,6 +346,22 @@ function parseOpenCodeStructuredSessionResult(records: Record<string, unknown>[]
   return { providerSessionId: sessionId, outputText };
 }
 
+function parseAntigravityStructuredSessionResult(records: Record<string, unknown>[]): AdapterStructuredResult {
+  const init = records[0], result = records.at(-1);
+  if (records.length < 2 || init?.event !== "init" || result?.event !== "result"
+    || records.filter(row => row.event === "init").length !== 1 || records.filter(row => row.event === "result").length !== 1
+    || !isRecord(init.init) || typeof init.init.cwd !== "string" || !path.isAbsolute(init.init.cwd)
+    || !Array.isArray(init.init.tools)
+    || typeof init.conversation_id !== "string" || !/^[A-Za-z0-9_-]{8,200}$/.test(init.conversation_id)
+    || !isRecord(result.result) || result.result.status !== "SUCCESS"
+    || result.result.conversation_id !== init.conversation_id
+    || typeof result.result.response !== "string" || !result.result.response.trim()
+    || records.some(row => row.conversation_id !== undefined && row.conversation_id !== init.conversation_id)) {
+    return invalidStructuredOutput("provider produced an invalid Antigravity session lifecycle");
+  }
+  return { providerSessionId: init.conversation_id, outputText: result.result.response };
+}
+
 function parseCodexStructuredSessionResult(records: Record<string, unknown>[]): AdapterStructuredResult {
   const starts = records.filter((record) => record.type === "thread.started");
   const completions = records.filter((record) => record.type === "turn.completed");
@@ -384,6 +408,7 @@ function structuredProviderFailure(
     (adapterId === "claude-code-cli" && /No conversation found with session ID:/i.test(evidence))
     || (adapterId === "codex-cli" && /(?:thread|session|conversation) not found/i.test(evidence))
     || (adapterId === "opencode-cli" && /Error:\s*Session not found/i.test(evidence))
+    || (adapterId === "antigravity-cli" && /AGY_ACP_SESSION_UNAVAILABLE/.test(evidence))
   ) {
     return {
       classification: "session_not_found",
@@ -459,7 +484,7 @@ function modelArgs(adapterId: string, agent: AdapterInvocationAgent): string[] {
     return effort === "none" ? ["--model", model] : ["--model", model, "--effort", effort];
   }
   if (adapterId === "antigravity-cli") {
-    return model && model !== "current" ? ["--model", model] : [];
+    return [...(model && model !== "current" ? ["--model", model] : []), ...(effort !== "none" ? ["--effort", effort] : [])];
   }
   if (adapterId === "opencode-cli") {
     return effort === "none"

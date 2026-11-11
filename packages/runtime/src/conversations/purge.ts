@@ -12,6 +12,7 @@ function isWithin(root: string, target: string): boolean {
 
 function removeDirectoryWithin(root: string, target: string): void {
   if (!existsSync(target)) return;
+  if (lstatSync(root).isSymbolicLink() || lstatSync(target).isSymbolicLink()) throw new Error("CONVERSATION_PURGE_UNSAFE_PATH");
   const actualRoot = realpathSync(root), actual = realpathSync(target), stat = lstatSync(actual);
   if (!isWithin(actualRoot, actual) || !stat.isDirectory() || stat.isSymbolicLink()) throw new Error("CONVERSATION_PURGE_UNSAFE_PATH");
   rmSync(actual, { recursive: true, force: false });
@@ -53,6 +54,8 @@ export async function purgeConversationData(store: ConversationStorage, workspac
     if (binding?.roomId === conversationId && binding?.workspace === workspace.path) {
       const nativeRoot = path.join(path.dirname(store.root), path.basename(store.root) + ".provider-sessions", "codex");
       if (/^[a-f0-9]{64}$/.test(name)) removeDirectoryWithin(nativeRoot, path.join(nativeRoot, name));
+      const antigravityRoot = path.join(path.dirname(store.root), path.basename(store.root) + ".provider-sessions", "antigravity");
+      if (/^[a-f0-9]{64}$/.test(name)) removeDirectoryWithin(antigravityRoot, path.join(antigravityRoot, name));
       removeDirectoryWithin(store.root, directory);
     }
   }

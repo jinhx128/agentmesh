@@ -5,6 +5,7 @@ import type { createConversationApi } from "./api.js";
 import type { ConversationTurnRunner, ConversationTurnResult } from "./executor.js";
 import { prepareConversationProvider } from "./provider.js";
 import { assertCodexIsolatedOutput, codexStateDirectory } from "./codex-isolation.js";
+import { antigravityStateDirectory, assertAntigravityCwd, prepareAntigravityHome } from "./antigravity.js";
 import { readRoomProviderFinal } from "../adapters/room-capabilities.js";
 import { RoomMemberSessionStore, type RoomMemberSessionClaim } from "../rooms/member-session.js";
 import { roomDirectory, writeRoomFile } from "../rooms/transactions.js";
@@ -52,7 +53,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const prior = conversation.providerSessionBindings.find(binding => binding.participantId === turn.participantId && binding.channel === turn.channel && binding.epoch === turn.epoch && (turn.channel!=="execution"||binding.executionEpoch===turn.executionEpoch));
       // Isolated Codex uses mediated file actions, so it never needs to load a
       // project's local config or inspect the user's execution directory itself.
-      const executionCwd=turn.channel==='execution' && historyIsolation !== 'codex-v1'?workspaceFileService(this.api.store,conversation).root(conversation.workspaceId).path:undefined;
+      const executionCwd=turn.channel==='execution' && historyIsolation !== 'codex-v1' && turn.profile.toolId !== 'antigravity-cli'?workspaceFileService(this.api.store,conversation).root(conversation.workspaceId).path:undefined;
       const binding = await sessions.open(conversation.id, `${turn.participantId}.${turn.channel}.${turn.epoch}${turn.channel==="execution"?"."+turn.executionEpoch:""}`, turn.profile.toolId, !!prior,executionCwd);
       const identity = lstatSync(binding.cwd);
       if (prior && (prior.cwdPath !== binding.cwd || prior.cwdDev !== identity.dev || prior.cwdIno !== identity.ino || prior.profileHash !== turn.profileHash || turn.channel==='execution'&&prior.executionRootId!==conversation.executionRootId)) return failure("NATIVE_BINDING_IDENTITY_CHANGED");
@@ -65,8 +66,8 @@ export class NativeConversationRunner implements ConversationTurnRunner {
           epoch: turn.epoch, ...(turn.channel==="execution"?{executionEpoch:turn.executionEpoch}:{}),profileHash: turn.profileHash, cwdPath: binding.cwd, cwdDev: identity.dev, cwdIno: identity.ino, executionRootId: turn.channel==='execution'?conversation.executionRootId:null,
         });
       }, "binding.ready", { participantId: turn.participantId, epoch: turn.epoch });
-      const prepared = provider.invocation(prompt, binding.cwd, { mode: claim.mode, sessionId: claim.sessionId },
-        historyIsolation === "codex-v1" ? codexStateDirectory(this.api.store.root, binding.key) : binding.directory);
+      const stateDirectory = historyIsolation === "codex-v1" ? codexStateDirectory(this.api.store.root, binding.key) : turn.profile.toolId === "antigravity-cli" ? antigravityStateDirectory(this.api.store.root, binding.key) : binding.directory;
+      const prepared = provider.invocation(prompt, binding.cwd, { mode: claim.mode, sessionId: claim.sessionId }, stateDirectory);
       const permits = new InvocationResourcePermits({ directory: roomDirectory(this.api.store.root, ["activity", "control-permits"], true) });
       const check = provider.sessionCheck(binding.cwd, { mode: claim.mode, sessionId: claim.sessionId });
       if (check) {
@@ -84,7 +85,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       }
       handle = await startResourceInvocation({ command: provider.execution.resolvedCommand, args: prepared.command.slice(1), stdin: prepared.stdin, cwd: binding.cwd,
         env: { ...provider.execution.env, ...prepared.env }, timeoutMs: 150000, signal, permits, waitTimeoutMs: 20000,
-        beforeSpawn: () => { sessions!.assertOwned(claim!); assertExecutionRoot(); } });
+        beforeSpawn: () => { sessions!.assertOwned(claim!); assertExecutionRoot(); if (turn.profile.toolId === "antigravity-cli") { assertAntigravityCwd(binding.cwd); prepareAntigravityHome(stateDirectory); } } });
       const output = await handle.result;
       const { stdout, stderr, ...facts } = output;
       const evidenceRoot = roomDirectory(activity, ["conversation-invocations"], true);

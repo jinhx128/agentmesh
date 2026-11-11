@@ -52,7 +52,7 @@ export const AGENT_TOOLS: AgentToolOption[] = [
   {
     id: "antigravity-cli",
     label: "Antigravity CLI",
-    supportsReasoning: false,
+    supportsReasoning: true,
   },
   {
     id: "opencode-cli",
@@ -68,6 +68,7 @@ type ModelSelectStatus = "idle" | "loading" | "ready" | "empty";
 type AgentModelOptionCacheEntry = {
   status: ModelSelectStatus;
   options: string[];
+  modelReasoningEfforts?: Record<string, string[]>;
 };
 type AgentModelOptionCache = Record<AgentToolId, AgentModelOptionCacheEntry>;
 
@@ -110,11 +111,13 @@ export function AgentLifecyclePanel({
   const [deleteConfirmationAgent, setDeleteConfirmationAgent] = useState<StudioAgentSummary | null>(null);
   const selectedTool = agentToolById(toolId);
   const createModelEntry = modelOptionCacheEntry(createModelCache, toolId);
+  const createReasoningOptions = agentReasoningOptions(toolId, model, createModelEntry);
+  const effectiveReasoning = createReasoningOptions.includes(reasoningEffort) ? reasoningEffort : "none";
   const createToolData = agentToolSelectData(toolId);
   const createModelData = agentModelSelectData(toolId, createModelEntry.options, model);
   const createModelPlaceholder = modelSelectPlaceholder(createModelEntry.status, createModelData, t);
   const createModelDisabled = isModelSelectDisabled(createModelEntry, createModelData);
-  const suggestedAgentLabel = suggestAgentLabel(toolId, model, reasoningEffort);
+  const suggestedAgentLabel = suggestAgentLabel(toolId, model, effectiveReasoning);
   const submittedAgentName = agentName.trim() || suggestedAgentLabel;
   const canCreate = !createModelDisabled && model.trim().length > 0;
 
@@ -159,16 +162,19 @@ export function AgentLifecyclePanel({
     const nextModel = firstModelForTool(createModelCache, nextToolId);
     setToolId(nextToolId);
     setModel(nextModel);
-    setReasoningEffort(agentToolById(nextToolId).supportsReasoning ? "high" : "none");
+    const nextEffort = agentReasoningOptions(nextToolId, nextModel, modelOptionCacheEntry(createModelCache, nextToolId)).includes("high") ? "high" : "none";
+    setReasoningEffort(nextEffort);
     if (!agentNameTouched) {
-      setAgentName(suggestAgentLabel(nextToolId, nextModel, agentToolById(nextToolId).supportsReasoning ? "high" : "none"));
+      setAgentName(suggestAgentLabel(nextToolId, nextModel, nextEffort));
     }
   }
 
   function changeModel(value: string): void {
     setModel(value);
+    const nextEffort = agentReasoningOptions(toolId, value, createModelEntry).includes(reasoningEffort) ? reasoningEffort : "none";
+    setReasoningEffort(nextEffort);
     if (!agentNameTouched) {
-      setAgentName(suggestAgentLabel(toolId, value, reasoningEffort));
+      setAgentName(suggestAgentLabel(toolId, value, nextEffort));
     }
   }
 
@@ -203,7 +209,7 @@ export function AgentLifecyclePanel({
       adapter: toolId,
       model: model.trim(),
       label: submittedAgentName,
-      reasoning_effort: selectedTool.supportsReasoning ? reasoningEffort : "none",
+      reasoning_effort: selectedTool.supportsReasoning ? effectiveReasoning : "none",
     };
     setBusyAction("create");
     setCreateError(undefined);
@@ -319,8 +325,8 @@ export function AgentLifecyclePanel({
               <Select
                 aria-label={t("reasoningEffort")}
                 label={t("reasoningEffort")}
-                value={reasoningEffort}
-                data={REASONING_EFFORT_OPTIONS}
+                value={effectiveReasoning}
+                data={createReasoningOptions}
                 allowDeselect={false}
                 onChange={changeReasoningEffort}
               />
@@ -624,6 +630,8 @@ export function AgentEditForm({
   }, [opened, agent?.id, adapter]);
 
   const selectedTool = agentToolForAdapter(adapter);
+  const reasoningOptions = agentReasoningOptions(adapter, model, modelEntry);
+  const effectiveReasoning = reasoningOptions.includes(reasoningEffort) ? reasoningEffort : "none";
   const toolData = agentToolSelectData(adapter);
   const modelData = agentModelSelectData(adapter, modelEntry.options, model);
   const modelPlaceholder = modelSelectPlaceholder(modelEntry.status, modelData, t);
@@ -655,8 +663,10 @@ export function AgentEditForm({
 
   function changeModel(value: string): void {
     setModel(value);
+    const nextEffort = agentReasoningOptions(adapter, value, modelEntry).includes(reasoningEffort) ? reasoningEffort : "none";
+    setReasoningEffort(nextEffort);
     if (!labelTouched) {
-      setLabel(suggestAgentLabel(adapter as AgentToolId, value, reasoningEffort));
+      setLabel(suggestAgentLabel(adapter as AgentToolId, value, nextEffort));
     }
   }
 
@@ -680,7 +690,7 @@ export function AgentEditForm({
         label: label.trim() || undefined,
         capabilities,
         reasoning_effort: selectedTool.supportsReasoning
-          ? (reasoningEffort.trim() || "high")
+          ? effectiveReasoning
           : "none",
       });
       showStudioSuccess("Agent 保存成功", label.trim() || agent.id);
@@ -738,8 +748,8 @@ export function AgentEditForm({
           data-studio-section="agent-edit-reasoning-select"
           aria-label={t("reasoningEffort")}
           label={t("reasoningEffort")}
-          value={reasoningEffort.trim() || "high"}
-          data={REASONING_EFFORT_OPTIONS}
+          value={effectiveReasoning}
+          data={reasoningOptions}
           allowDeselect={false}
           onChange={changeReasoningEffort}
         />
@@ -821,10 +831,12 @@ export async function loadAgentModelOptionCache(
   const cache = emptyAgentModelOptionCache("idle");
   await Promise.all(toolIds.map(async (toolId) => {
     try {
-      const options = modelOptionsFromPayload(await onLoadAgentModels(toolId));
+      const payload = await onLoadAgentModels(toolId);
+      const options = modelOptionsFromPayload(payload);
       cache[toolId] = {
         status: options.length > 0 ? "ready" : "empty",
         options,
+        ...(payload.modelReasoningEfforts ? { modelReasoningEfforts: payload.modelReasoningEfforts } : {}),
       };
     } catch {
       cache[toolId] = {
@@ -834,6 +846,11 @@ export async function loadAgentModelOptionCache(
     }
   }));
   return cache;
+}
+
+export function agentReasoningOptions(adapter: string, model: string, entry: AgentModelOptionCacheEntry): string[] {
+  if (entry.modelReasoningEfforts) return entry.modelReasoningEfforts[model] ?? ["none"];
+  return adapter === "antigravity-cli" ? ["none"] : REASONING_EFFORT_OPTIONS;
 }
 
 function setModelCacheEntry(

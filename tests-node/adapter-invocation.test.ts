@@ -126,7 +126,7 @@ test("prepares AI CLI invocations with prompt, model, reasoning, and stdout capt
     {
       adapter: "antigravity-cli",
       effort: "high",
-      command: ["agent", "--model", "model-a", "-p", "hello"],
+      command: ["agent", "--model", "model-a", "--effort", "high", "-p", "hello"],
     },
     {
       adapter: "opencode-cli",
@@ -266,7 +266,7 @@ test("prepares AI CLI prompt-file invocations with file content rather than the 
     {
       adapter: "antigravity-cli",
       effort: "high",
-      command: ["agent", "--model", "model-a", "-p", "file prompt for ai\n"],
+      command: ["agent", "--model", "model-a", "--effort", "high", "-p", "file prompt for ai\n"],
     },
     {
       adapter: "opencode-cli",
@@ -307,6 +307,8 @@ test("prepares file-output args for AI adapters when explicitly configured", () 
     "agent",
     "--model",
     "model-a",
+    "--effort",
+    "high",
     "-p",
     "hello",
     "--output-file",
@@ -331,7 +333,7 @@ test("keeps legacy antigravity current invocations on the CLI-selected model", (
     { prompt: "hello" },
   );
 
-  assert.deepEqual(prepared.command, ["agent", "-p", "hello"]);
+  assert.deepEqual(prepared.command, ["agent", "--effort", "high", "-p", "hello"]);
   assert.equal(prepared.stdin, undefined);
 });
 
@@ -749,16 +751,16 @@ test("verified provider parsers map public failures without returning provider d
   );
 });
 
-test("fresh-only providers retain their legacy invocation and reject structured parsing", () => {
+test("Antigravity supports explicit structured resume and rejects incomplete output", () => {
   for (const adapter of ["antigravity-cli"]) {
     const agent = builtInAgent(adapter, { reasoning_effort: "none" });
-    assert.deepEqual(
-      prepareAdapterSessionInvocation(agent, { prompt: "fresh prompt" }, {
+    const invocation = prepareAdapterSessionInvocation(agent, { prompt: "fresh prompt" }, {
         mode: "resume",
         providerSessionId: "session-test-123",
-      }),
-      prepareAdapterInvocation(agent, { prompt: "fresh prompt" }),
-    );
+      });
+    assert.ok(invocation.command.includes("--conversation"));
+    assert.ok(invocation.command.includes("session-test-123"));
+    assert.ok(invocation.command.includes("stream-json"));
     assert.equal(
       parseAdapterStructuredSessionResult(adapter, { exitCode: 0, stdout: "{}" }).failure?.classification,
       "invalid_output",

@@ -496,6 +496,12 @@ export function handleStudioRequest(
       sendJson(response, 400, { error: "adapter is required" });
       return;
     }
+    if (adapter === "antigravity-cli" || adapter === "antigravity") {
+      return options.discovery.read("conversationToolModels", { toolId: "antigravity-cli" }).then(catalog => {
+        sendJson(response, 200, { adapter_id: catalog.toolId, status: catalog.models.length ? "discovered" : "unsupported", source: catalog.models.length ? "adapter-cli" : "unsupported",
+          models: catalog.models, modelReasoningEfforts: catalog.modelReasoningEfforts, ...(catalog.diagnostic ? { reason: catalog.diagnostic } : {}) });
+      });
+    }
     sendJson(response, 200, readStudioAgentModels(adapter, { cwd }));
     return;
   }
