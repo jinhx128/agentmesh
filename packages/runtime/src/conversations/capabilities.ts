@@ -7,7 +7,8 @@ import { prepareConversationProvider } from "./provider.js";
 import { acceptsIsolationEvidence, probeConversationIsolation } from "./isolation-probe.js";
 
 export interface ControlCapabilityStatus { state: "unverified" | "running" | "verified" | "failed"; code?: string }
-/** Only runtime-generated, version/configuration-bound evidence can enable partial history. */
+const integratedContracts = new Set(["claude-safe-mode-2.1.319-v1", "codex-text-only-0.167.0-v1", "opencode-instructions-2.2.6-v1", "antigravity-acp-1.5.5-v1"]);
+/** Integrated profiles or runtime-generated configuration-bound evidence enable partial history. */
 export class ConversationCapabilities {
   private readonly running = new Map<string, Promise<void>>();
   private readonly results = new Map<string, ControlCapabilityStatus>();
@@ -22,9 +23,9 @@ export class ConversationCapabilities {
     if (this.running.has(key)) return { state: "running" };
     try {
       const provider = await prepareConversationProvider(profile, { historyIsolation: true });
-      // This pinned ACP contract is verified at integration time. Unlike legacy
-      // provider profiles, it never inherits user customizations or native tools.
-      if ("isolationContract" in provider && provider.isolationContract === "antigravity-acp-1.5.5-v1") return { state: "verified" };
+      // Preparation checks the installed CLI and current settings on every read.
+      // Do not require paid, expiring per-model probes for integrated profiles.
+      if (provider.isolationContract && integratedContracts.has(provider.isolationContract)) return { state: "verified" };
       if (acceptsIsolationEvidence(this.file(provider.identityHash), provider.identityHash)) return { state: "verified" };
     } catch (error) { return { state: "unverified", code: /ISOLATION_PROBE_UNSUPPORTED/.test(String(error)) ? "ISOLATION_PROBE_UNSUPPORTED" : "CONTROL_PROVIDER_UNVERIFIED" }; }
     const previous = this.results.get(key);

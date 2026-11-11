@@ -84,6 +84,14 @@ export async function prepareConversationProvider(profile: ConversationProfile, 
     execution,
     identityHash,
     version: probes.version.stdout.trim(),
+    // These text-only profiles are integration-tested with the pinned CLI
+    // protocols. Model/effort changes do not re-enable ambient context or tools.
+    // Unrecognized versions still require separate integration/evidence.
+    isolationContract: profile.toolId === "claude-code-cli" && probes.version.stdout.trim() === "2.1.319 (Claude Code)"
+      ? "claude-safe-mode-2.1.319-v1"
+      : codexIsolated ? "codex-text-only-0.167.0-v1"
+      : options.historyIsolation && openCode2 && /^(?:opencode\s+)?v?2\.2\.6$/.test(probes.version.stdout.trim())
+        ? "opencode-instructions-2.2.6-v1" : undefined,
     sessionCheck: (cwd: string, session: RoomSessionDirective) => {
       assertSettingsCurrent(); assertOwnedSessionDirective(session);
       return openCode2 ? openCode2SessionCheck(agent.command, cwd, session) : undefined;

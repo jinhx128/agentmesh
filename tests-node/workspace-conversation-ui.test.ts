@@ -115,7 +115,7 @@ test("draft member removal keeps the selected members and replaces a removed pri
   assert.equal(members.length, 3);
 });
 
-test("new member profiles omit history verification unless an existing isolated binding needs it", () => {
+test("member profiles never offer paid manual history probes, including existing isolated bindings", () => {
   for (const toolId of ["claude-code-cli", "codex-cli", "opencode-cli", "antigravity-cli"]) {
     const props = {
       member: { name: "Member", toolId, model: "model", reasoningEffort: "none" },
@@ -124,7 +124,8 @@ test("new member profiles omit history verification unless an existing isolated 
     };
     const render = (showHistoryIsolation?: boolean) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MemberEditor, { ...props, ...(showHistoryIsolation === undefined ? {} : { showHistoryIsolation }) })));
     assert.doesNotMatch(render(), /隐藏旧历史需要|验证历史隔离|最多 5 次文本调用/);
-    assert.match(render(true), /验证历史隔离/);
+    assert.doesNotMatch(render(true), /验证隔离|验证历史隔离|最多 5 次/);
+    assert.match(render(true), /读取工具配置/);
   }
 });
 

@@ -1,0 +1,182 @@
+{
+  "date": "2026-11-12",
+  "scope": "Remove manual history-isolation probes from invitation/member configuration for integrated CLI versions",
+  "checks": {
+    "nodeCompile": {
+      "exitCode": 0,
+      "log": "/tmp/am-history-support-final-build.log"
+    },
+    "studioTypes": {
+      "exitCode": 0,
+      "log": "/tmp/am-history-support-types.log"
+    },
+    "frontend": {
+      "exitCode": 0,
+      "log": "/tmp/am-history-support-frontend.log"
+    },
+    "boundaries": {
+      "exitCode": 0,
+      "log": "/tmp/am-history-support-boundaries.log"
+    },
+    "targeted": {
+      "files": 6,
+      "passed": 72,
+      "failed": 0,
+      "exitCode": 0,
+      "log": "/tmp/am-history-support-targeted.log"
+    },
+    "actualGateIntegration": {
+      "files": 2,
+      "passed": 14,
+      "failed": 0,
+      "exitCode": 0,
+      "overlapsTargeted": true,
+      "log": "/tmp/am-history-support-integration.log"
+    },
+    "fullSuite": "not rerun for local change"
+  },
+  "nativeCapabilities": [
+    {
+      "toolId": "claude-code-cli",
+      "state": "verified",
+      "activeCalls": 0
+    },
+    {
+      "toolId": "codex-cli",
+      "state": "verified",
+      "activeCalls": 0
+    },
+    {
+      "toolId": "opencode-cli",
+      "state": "verified",
+      "activeCalls": 0
+    },
+    {
+      "toolId": "antigravity-cli",
+      "state": "verified",
+      "activeCalls": 0
+    }
+  ],
+  "claudeAcceptance": {
+    "version": "2.1.319",
+    "model": "claude-sonnet-5",
+    "durationMs": 17091,
+    "verified": true,
+    "facts": {
+      "continuity": true,
+      "independentMember": true,
+      "newEpoch": true,
+      "automaticRulesExcluded": true,
+      "automaticMemoryPositiveControl": true,
+      "automaticMemoryExcluded": true,
+      "toolsDisabled": true,
+      "processGroupsGone": true
+    },
+    "initialAttempt": {
+      "model": "claude-3-5-haiku",
+      "status": "failed",
+      "reason": "AUTOMATIC_MEMORY_POSITIVE_CONTROL_FAILED",
+      "completedInvocations": 1,
+      "log": "/tmp/am-history-support-claude-native.log"
+    }
+  },
+  "ui": {
+    "tools": [
+      "Claude Code CLI",
+      "Codex CLI",
+      "OpenCode CLI",
+      "Antigravity CLI"
+    ],
+    "zeroHistoryEnabled": true,
+    "manualProbeButtons": 0,
+    "partialHistoryEnabled": true,
+    "revisionConflictPreserved": true,
+    "invites": [
+      {
+        "tool": "antigravity-cli",
+        "selectedMessageIds": [],
+        "boundary": 40
+      },
+      {
+        "tool": "antigravity-cli",
+        "selectedMessageIds": [
+          "m12"
+        ],
+        "boundary": 41
+      }
+    ]
+  },
+  "review": {
+    "first": {
+      "run": "workflow-20261112011056",
+      "status": "timed_out",
+      "durationMs": 240024,
+      "usableConclusion": false
+    },
+    "focused": {
+      "run": "workflow-20261112011728",
+      "status": "completed",
+      "durationMs": 55739,
+      "exitCode": 0,
+      "sessionMode": "fresh",
+      "hermetic": true,
+      "result": "LGTM",
+      "scope": "this slice only"
+    }
+  },
+  "installation": {
+    "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+    "backup": "/Users/zz/.local/share/agentmesh/app-backups/history-support-1794417347433",
+    "changes": [
+      {
+        "relative": "dist-node/packages/runtime",
+        "sourceHash": "ef3a982ea5f4dc43db11065ba803356bd11dc6f55b114794502bb68ab378fd7a",
+        "oldHash": "e744be23b85908e02bae45435385b47c33607ead8f035b0d6e910ed05f1410cc",
+        "installedHash": "ef3a982ea5f4dc43db11065ba803356bd11dc6f55b114794502bb68ab378fd7a"
+      },
+      {
+        "relative": "dist-node/apps/studio-web/frontend",
+        "sourceHash": "2395246cc55eb435ac0934aafb05530aeca56a677f00f2ea5ecb32a0b0a1ce82",
+        "oldHash": "0782ce099f5feb81c42b22a416a92db9757ed816a1702303df4c1089c81ae7c9",
+        "installedHash": "2395246cc55eb435ac0934aafb05530aeca56a677f00f2ea5ecb32a0b0a1ce82"
+      }
+    ],
+    "otherResourcesUnchanged": true,
+    "signatureVerified": true,
+    "oldEpoch": 162,
+    "newEpoch": 163,
+    "instanceId": "9193718e-7c13-432c-86ac-9311103c1d5d",
+    "httpStatusAndIdentity": {
+      "status": {
+        "status": 200,
+        "identityMatches": true
+      },
+      "impact": {
+        "status": 200,
+        "identityMatches": true
+      },
+      "codex": {
+        "status": 200,
+        "identityMatches": true
+      }
+    },
+    "activeCalls": 0,
+    "unknownCalls": 0,
+    "documentsPermissionPrompt": false
+  },
+  "nativeUI": {
+    "conversationConnected": true,
+    "filesVisible": 22,
+    "tool": "codex-cli",
+    "model": "gpt-6.1-sol",
+    "effort": "none",
+    "historicalMessages": 2,
+    "selectedMessages": 0,
+    "manualProbeVisible": false,
+    "inviteEnabled": true,
+    "submittedUserInvitations": 0,
+    "sentUserMessages": 0,
+    "screenshot": "/tmp/am-history-support-native-final.png"
+  },
+  "next": "P7.Z overall independent review gap; not_ready"
+}

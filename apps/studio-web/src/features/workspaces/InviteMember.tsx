@@ -30,12 +30,8 @@ export function inviteHistoryBlockReason(snapshot: ConversationView | undefined,
   const count = historyBoundary(snapshot);
   if (selected.length > 1000) return "一次最多授权 1000 条记录，请只勾选需要的记录。";
   if (count === 0 || selected.length === count && new Set(selected).size === count || capability?.state === "verified") return undefined;
-  if (count > 1000) return capability?.code === "ISOLATION_PROBE_UNSUPPORTED"
-    ? "旧历史超过 1000 条授权上限，且此工具暂不支持隐藏旧历史，请更换支持历史隔离的工具。"
-    : "旧历史超过 1000 条，无法全选；请先验证历史隔离，再勾选需要的记录。";
-  return capability?.code === "ISOLATION_PROBE_UNSUPPORTED"
-    ? "此工具暂不支持隐藏旧历史，请勾选表头“全选”后邀请，或更换工具。"
-    : "未勾选的旧记录将隐藏，需先验证隔离；也可勾选表头“全选”。";
+  if (!capability || capability.state === "running") return "正在读取工具配置…";
+  return capability.error ?? "当前 CLI 版本或配置无法隐藏旧历史，请检查工具设置。";
 }
 
 export async function loadInviteHistory(client: StudioApiClient, workspaceId: string, conversationId: string, selected: string[] = []) {
@@ -52,7 +48,7 @@ export async function loadInviteHistory(client: StudioApiClient, workspaceId: st
 export function inviteErrorMessage(failure: unknown, refreshing = false): string {
   const message = failure instanceof Error ? failure.message : String(failure);
   if (message.includes("REVISION_CONFLICT")) return "会话内容或状态已更新，本次邀请未提交。请点击刷新，核对历史后再邀请。";
-  if (message.includes("HISTORY_ISOLATION_UNVERIFIED")) return "本次邀请未提交：不看旧历史或只授权部分记录，需要先通过历史隔离验证。";
+  if (message.includes("HISTORY_ISOLATION_UNVERIFIED")) return "本次邀请未提交：当前 CLI 版本或配置无法隐藏旧历史，请检查工具设置后重试。";
   if (message.includes("DUPLICATE_MEMBER_NAME")) return "已有同名成员，请修改成员名称后再邀请。";
   if (message.includes("INVITE_HISTORY_LIMIT")) return "一次最多授权 1000 条记录，请只勾选需要的记录。";
   if (message.includes("INVITE_HISTORY_INCOMPLETE")) return "旧历史未完整读取，本次邀请未提交。请刷新后再试。";

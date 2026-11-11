@@ -45,17 +45,17 @@ test("invitation errors explain conflicts and refresh failures in Chinese withou
   assert.doesNotMatch(inviteErrorMessage(conflict), /StudioApiError|REVISION_CONFLICT/);
   assert.match(inviteErrorMessage(new Error("secret internal details"), true), /刷新.*失败/);
   assert.doesNotMatch(inviteErrorMessage(new Error("secret internal details")), /secret internal details/);
-  assert.match(inviteErrorMessage(new Error("HISTORY_ISOLATION_UNVERIFIED")), /隔离验证/);
+  assert.match(inviteErrorMessage(new Error("HISTORY_ISOLATION_UNVERIFIED")), /CLI.*版本.*配置/);
   assert.match(inviteErrorMessage(new Error("CONTROL_PROVIDER_UNVERIFIED")), /CLI.*版本.*不兼容/);
   assert.doesNotMatch(inviteErrorMessage(new Error("CONTROL_PROVIDER_UNVERIFIED")), /历史隔离|核对工具和模型/);
 });
 
-test("history isolation explains zero history, supported verification and unsupported tools without raw codes", () => {
+test("history support reports configuration failures without a manual probe or paid-call prompt", () => {
   assert.equal(historyCapabilityText({ state: "verified" }), "");
-  assert.match(historyCapabilityText({ state: "unverified" }), /先验证隔离/);
-  assert.match(historyCapabilityText({ state: "running" }), /最多 5 次/);
+  assert.match(historyCapabilityText({ state: "unverified" }), /CLI.*版本.*配置/);
+  assert.match(historyCapabilityText({ state: "running" }), /读取工具配置/);
   const unsupported = historyCapabilityText({ state: "unverified", code: "ISOLATION_PROBE_UNSUPPORTED" });
-  assert.match(unsupported, /暂不支持.*授权全部历史/);
+  assert.match(unsupported, /CLI.*版本.*配置/);
   assert.doesNotMatch(unsupported, /ISOLATION_PROBE_UNSUPPORTED|先验证/);
 });
 
@@ -91,19 +91,19 @@ test("all-history invitation rejects missing pages and the existing 1000-message
   assert.equal(requests, 1);
 });
 
-test("checkbox history grants allow Codex only when every record is explicitly selected", () => {
+test("history grants require automatic support for zero or partial history and preserve explicit full selection", () => {
   const reason = (invitation as any).inviteHistoryBlockReason;
   assert.equal(typeof reason, "function");
   const snapshot = { transport: { messageCount: 2, messages: [] } }, unsupported = { state: "unverified", code: "ISOLATION_PROBE_UNSUPPORTED" };
-  assert.match(reason(snapshot, [], unsupported), /全选/);
-  assert.match(reason(snapshot, ["m1"], unsupported), /全选/);
+  assert.match(reason(snapshot, [], unsupported), /工具设置/);
+  assert.match(reason(snapshot, ["m1"], unsupported), /工具设置/);
   assert.equal(reason(snapshot, ["m1", "m2"], unsupported), undefined);
   assert.equal(reason(snapshot, [], { state: "verified" }), undefined);
-  assert.match(reason(snapshot, [], { state: "unverified" }), /验证/);
+  assert.match(reason(snapshot, [], { state: "unverified" }), /工具设置/);
   assert.equal(reason({ transport: { messageCount: 0, messages: [] } }, [], unsupported), undefined);
   assert.match(reason({ transport: { messageCount: 1001, messages: [] } }, Array.from({ length: 1001 }, (_, i) => `m${i}`), unsupported), /1000/);
-  assert.match(reason({ transport: { messageCount: 1001, messages: [] } }, [], unsupported), /更换支持历史隔离的工具/);
-  assert.match(reason({ transport: { messageCount: 1001, messages: [] } }, [], { state: "unverified" }), /无法全选/);
+  assert.match(reason({ transport: { messageCount: 1001, messages: [] } }, [], unsupported), /工具设置/);
+  assert.match(reason({ transport: { messageCount: 1001, messages: [] } }, [], { state: "unverified" }), /工具设置/);
   assert.equal(reason({ transport: { messageCount: 1001, messages: [] } }, ["m1001"], { state: "verified" }), undefined);
 });
 
@@ -113,7 +113,7 @@ test("deselecting one record revokes full-history eligibility and duplicate IDs 
   const ids = Array.from({ length: 65 }, (_, i) => `m${i + 1}`);
   const unsupported = { state: "unverified", code: "ISOLATION_PROBE_UNSUPPORTED" };
   assert.equal(reason(snapshot, ids, unsupported), undefined);
-  assert.match(reason(snapshot, ids.slice(1), unsupported), /全选/);
-  assert.match(reason(snapshot, Array(65).fill("m1"), unsupported), /全选/);
+  assert.match(reason(snapshot, ids.slice(1), unsupported), /工具设置/);
+  assert.match(reason(snapshot, Array(65).fill("m1"), unsupported), /工具设置/);
   assert.equal(reason(snapshot, ids.slice(1), { state: "verified" }), undefined);
 });

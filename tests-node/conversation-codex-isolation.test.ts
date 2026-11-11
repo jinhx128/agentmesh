@@ -93,7 +93,8 @@ test("Codex leaking ambient canaries cannot generate accepted isolation evidence
 
 for (const partial of [false, true]) test(`${partial ? "partial" : "zero"}-history Codex invitation persists isolation and never sends hidden history on fresh or resume`, async () => fixture(async root => {
   let isolationAllowed = true;
-  const api = createConversationApi({ root: root + "/client-v1", validateProfile: async p => p, validateHistoryIsolation: async () => isolationAllowed });
+  const capability = new ConversationCapabilities(root + "/client-v1");
+  const api = createConversationApi({ root: root + "/client-v1", validateProfile: async p => p, validateHistoryIsolation: async p => isolationAllowed && await capability.verified(p) });
   const service = await runRuntimeService({ directory: root + "/runtime", handler: api.handle, onStart: api.start, onStop: api.stop });
   const executor = new ConversationExecutor(api, new NativeConversationRunner(api));
   try {

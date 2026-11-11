@@ -138,42 +138,29 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
 
 export type HistoryCapability = { state: string; code?: string; error?: string };
 export function historyCapabilityText(capability?: HistoryCapability): string {
-  if (capability?.code === "ISOLATION_PROBE_UNSUPPORTED") return "此工具暂不支持隐藏加入前历史；请授权全部历史，或选择其他工具。";
+  if (capability?.error) return capability.error;
   if (capability?.state === "verified") return "";
-  if (capability?.state === "running") return "正在验证历史隔离，完成后即可邀请（最多 5 次文本调用）…";
-  if (capability?.state === "failed") return "历史隔离验证未通过，暂不能隐藏旧历史；可重试验证。";
-  return "隐藏旧历史需要先验证隔离；验证不会读取你的会话内容。";
+  if (!capability || capability.state === "running") return "正在读取工具配置…";
+  return "当前 CLI 版本或配置无法隐藏旧历史，请检查工具设置。";
 }
 
 export function MemberHistoryIsolation({ member, client, onCapability, compact = false, needed = true, reason }: { member: MemberChoice; client: StudioApiClient; onCapability?: (capability: HistoryCapability | undefined) => void; compact?: boolean; needed?: boolean; reason?: string }) {
-  const [capability, setCapability] = useState<{ state: string; code?: string; error?: string }>(), [probeVersion, setProbeVersion] = useState(0);
-  const [error, setError] = useState<string>();
-  const generation = useRef(0);
+  const [capability, setCapability] = useState<HistoryCapability>();
   useEffect(() => { onCapability?.(capability); }, [capability, onCapability]);
   const profileRoute = `/api/v1/agents/tools/${encodeURIComponent(member.toolId)}`;
   useEffect(() => {
-    let live = true, timer: ReturnType<typeof setTimeout> | undefined; setCapability(undefined); setError(undefined);
-    const refresh = () => { if (member.toolId && member.model) void client.getJson<{ state: string; code?: string }>(`${profileRoute}/capability?model=${encodeURIComponent(member.model)}&reasoningEffort=${encodeURIComponent(member.reasoningEffort)}`).then(value => { if (live) { setCapability(value); if (value.state === "running") timer = setTimeout(refresh, 3000); } }).catch(failure => { if (live) { const message = memberProfileErrorMessage(failure); setCapability(message ? { state: "unavailable", error: message } : { state: "unverified" }); } }); };
+    let live = true, timer: ReturnType<typeof setTimeout> | undefined; setCapability(undefined);
+    const refresh = () => { if (member.toolId && member.model) void client.getJson<HistoryCapability>(`${profileRoute}/capability?model=${encodeURIComponent(member.model)}&reasoningEffort=${encodeURIComponent(member.reasoningEffort)}`).then(value => { if (live) { setCapability(value); if (value.state === "running") timer = setTimeout(refresh, 3000); } }).catch(failure => { if (live) setCapability({ state: "unavailable", error: memberProfileErrorMessage(failure) ?? "工具配置读取失败，请重新选择工具后再试。" }); }); };
     refresh();
-    return () => { live = false; generation.current++; clearTimeout(timer); };
-  }, [client, member.toolId, member.model, member.reasoningEffort, probeVersion]);
+    return () => { live = false; clearTimeout(timer); };
+  }, [client, member.toolId, member.model, member.reasoningEffort]);
   if (!member.model || !needed || capability?.state === "verified") return null;
-  const verify = () => {
-    const request = generation.current;
-    setError(undefined);
-    setCapability({ state: "running" });
-    void client.postJson<HistoryCapability>(`${profileRoute}/probe`, { toolId: member.toolId, model: member.model, reasoningEffort: member.reasoningEffort }).then(value => { if (request === generation.current) { setCapability(value); setProbeVersion(v => v + 1); } }).catch(failure => { if (request === generation.current) { setCapability({ state: "failed" }); setError(memberProfileErrorMessage(failure) ?? "历史隔离验证失败，请重试。"); } });
-  };
   const unavailable = capability?.state === "unavailable";
-  const canVerify = !unavailable && capability?.code !== "ISOLATION_PROBE_UNSUPPORTED" && capability?.state !== "verified";
-  if (compact) return <div className="invite-history-status" role={error || unavailable ? "alert" : "status"}>
+  if (compact) return <div className="invite-history-status" role={unavailable ? "alert" : "status"}>
     <span className="invite-status-icon" aria-hidden="true">i</span>
-    <div><span>{error ?? (unavailable ? capability.error : capability?.state === "running" ? historyCapabilityText(capability) : reason ?? historyCapabilityText(capability))}</span>
-      {canVerify && <small>验证仅使用测试文本，最多 5 次调用。</small>}</div>
-    {canVerify && <Button size="xs" variant="light" loading={capability?.state === "running"} onClick={verify}>验证隔离</Button>}
+    <span>{unavailable || !capability || capability.state === "running" ? historyCapabilityText(capability) : reason ?? historyCapabilityText(capability)}</span>
   </div>;
-  return <>{error || unavailable ? <Alert color="orange">{error ?? capability?.error}</Alert> : <Text size="xs" c="dimmed">{historyCapabilityText(capability)}</Text>}
-    {!unavailable && capability?.code !== "ISOLATION_PROBE_UNSUPPORTED" && <Button size="xs" variant="light" disabled={capability?.state === "running"} onClick={verify}>验证历史隔离（最多 5 次文本调用）</Button>}</>;
+  return unavailable ? <Alert color="orange">{historyCapabilityText(capability)}</Alert> : <Text size="xs" c="dimmed">{historyCapabilityText(capability)}</Text>;
 }
 
 export function MemberEditor({ member, tools, client, onChange, fixedTool = false, onCapability, plain = false, showHistoryIsolation = false }: { member: MemberChoice; tools: ToolOption[]; client: StudioApiClient; onChange: (member: MemberChoice) => void; fixedTool?: boolean; onCapability?: (capability: HistoryCapability | undefined) => void; plain?: boolean; showHistoryIsolation?: boolean }) {

@@ -52,7 +52,7 @@ export function MemberActions({ conversation, client, onCommand }: {
             setSelected(undefined);
         }
         catch (failure) {
-            setError(String(failure).includes("HISTORY_ISOLATION_UNVERIFIED") ? "新配置尚未通过历史隔离验证，请先验证，再保存成员配置。" : String(failure));
+            setError(String(failure).includes("HISTORY_ISOLATION_UNVERIFIED") ? "当前 CLI 版本或配置无法保留原历史权限，请检查工具设置后重试。" : String(failure));
         }
         finally {
             setBusy(false);
