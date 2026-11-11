@@ -15,6 +15,7 @@ export class AntigravityAcp {
   private bytes = 0;
   private failure: Error | undefined;
   private closing = false;
+  private shutdownSignal: NodeJS.Signals | undefined;
   private active = false;
   private sessionId = "";
   private text = "";
@@ -24,7 +25,10 @@ export class AntigravityAcp {
   constructor(command: string, home: string, private readonly cwd: string) {
     this.child = spawn(command, ["acp", "--gemini-dir", home, "--app-data-dir", "agentmesh", "--agent", "agentmesh",
       "--include-default-customizations=false", "--disable-telemetry"], { cwd, stdio: ["pipe", "pipe", "pipe"] });
-    this.closed = new Promise(resolve => this.child.once("close", () => { if (!this.closing) this.fail("AGY_ACP_CLOSED"); resolve(); }));
+    this.closed = new Promise(resolve => this.child.once("close", (code, signal) => {
+      if (!this.closing || code !== 0 && (!signal || signal !== this.shutdownSignal)) this.fail("AGY_ACP_CLOSED");
+      resolve();
+    }));
     this.child.on("error", () => this.fail("AGY_ACP_SPAWN_FAILED"));
     this.child.stdin.on("error", () => { if (!this.closing) this.fail("AGY_ACP_STDIN_FAILED"); });
     this.child.stderr.on("data", data => { this.bytes += data.length; if (this.bytes > MAX_BYTES) this.fail("AGY_ACP_OUTPUT_OVERFLOW"); });
@@ -153,8 +157,9 @@ export class AntigravityAcp {
     if (this.closing) return this.closed;
     this.closing = true;
     this.child.stdin.end();
-    const graceful = setTimeout(() => this.child.kill("SIGTERM"), 300);
-    const forced = setTimeout(() => this.child.kill("SIGKILL"), 1500);
+    const stop = (signal: NodeJS.Signals) => { if (this.child.kill(signal)) this.shutdownSignal = signal; };
+    const graceful = setTimeout(() => stop("SIGTERM"), 300);
+    const forced = setTimeout(() => stop("SIGKILL"), 1500);
     await this.closed;
     clearTimeout(graceful); clearTimeout(forced);
   }

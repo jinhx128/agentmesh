@@ -1,0 +1,441 @@
+{
+  "date": "2026-11-11",
+  "scope": "P8 Cursor removal / agy 1.5.5 ACP v1",
+  "installation": [
+    {
+      "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+      "backup": "/Users/zz/.local/share/agentmesh/app-backups/p8-agy-1794397039130",
+      "changes": [
+        {
+          "relative": "dist-node/packages/core",
+          "sourceHash": "e98582dfbdd686b7369db1200e64719d010dbc9965460eaa9b8e8d4b689966fd",
+          "installedHash": "e98582dfbdd686b7369db1200e64719d010dbc9965460eaa9b8e8d4b689966fd"
+        },
+        {
+          "relative": "dist-node/packages/runtime",
+          "sourceHash": "865e2d635dcb7a5726f6eb2210f63f5f409c6d0dac7dbeb017ea6c9f0704ce29",
+          "installedHash": "865e2d635dcb7a5726f6eb2210f63f5f409c6d0dac7dbeb017ea6c9f0704ce29"
+        },
+        {
+          "relative": "dist-node/packages/sdk",
+          "sourceHash": "e63dc2fa6751c65685ef7f7de3021be3609f9c2b57116fb6a23541407c1a5ae6",
+          "installedHash": "e63dc2fa6751c65685ef7f7de3021be3609f9c2b57116fb6a23541407c1a5ae6"
+        },
+        {
+          "relative": "dist-node/packages/app-server",
+          "sourceHash": "b74125e2298da8702d446fbc0e0fde9310ba6ab4086a4a5d9257f19cc4135dd3",
+          "installedHash": "b74125e2298da8702d446fbc0e0fde9310ba6ab4086a4a5d9257f19cc4135dd3"
+        },
+        {
+          "relative": "dist-node/packages/cli",
+          "sourceHash": "3c22495197359e5af83993d80f96ec01dfebcd96ed359540dc1869c1433c693d",
+          "installedHash": "3c22495197359e5af83993d80f96ec01dfebcd96ed359540dc1869c1433c693d"
+        },
+        {
+          "relative": "dist-node/packages/skills",
+          "sourceHash": "d5a13e112bd5b705a22a0065cf5ed5e25e32c901d421f488b29fdfbe4d351355",
+          "installedHash": "d5a13e112bd5b705a22a0065cf5ed5e25e32c901d421f488b29fdfbe4d351355"
+        },
+        {
+          "relative": "dist-node/apps/studio-web/frontend",
+          "sourceHash": "a87d0d5b25303326df1fa27f887df0e4c9938fe313ff48b4afb7a3bb70a0dbe6",
+          "installedHash": "a87d0d5b25303326df1fa27f887df0e4c9938fe313ff48b4afb7a3bb70a0dbe6"
+        },
+        {
+          "relative": "packages/skills/agentmesh-skill",
+          "sourceHash": "34e35557c184847c8069a0c685bb8d81d2c4d2be323d2be2b7757a8ec0582466",
+          "installedHash": "34e35557c184847c8069a0c685bb8d81d2c4d2be323d2be2b7757a8ec0582466"
+        }
+      ],
+      "signatureVerified": true,
+      "otherResourcesUnchanged": true,
+      "installedAt": "2026-11-11T11:41:43.047Z",
+      "stop": {
+        "stopped": true,
+        "instanceId": "19475b6a-4135-4c35-9f4a-ae3aefc55812",
+        "epoch": 157
+      }
+    },
+    {
+      "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+      "backup": "/Users/zz/.local/share/agentmesh/app-backups/p8-agy-review-fixes-1794398878037",
+      "changes": [
+        {
+          "relative": "dist-node/packages/runtime",
+          "sourceHash": "e744be23b85908e02bae45435385b47c33607ead8f035b0d6e910ed05f1410cc",
+          "installedHash": "e744be23b85908e02bae45435385b47c33607ead8f035b0d6e910ed05f1410cc"
+        },
+        {
+          "relative": "dist-node/apps/studio-web/frontend",
+          "sourceHash": "1a92748d5a66d63c3b0fad702cce557d0b9a841b1e7b233bb808413b2039ba09",
+          "installedHash": "1a92748d5a66d63c3b0fad702cce557d0b9a841b1e7b233bb808413b2039ba09"
+        }
+      ],
+      "signatureVerified": true,
+      "otherResourcesUnchanged": true,
+      "installedAt": "2026-11-11T12:09:55.744Z",
+      "stop": {
+        "stopped": true,
+        "instanceId": "4aeb9337-05ca-4c02-9af7-2ffcf03abc41",
+        "epoch": 158
+      }
+    },
+    {
+      "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+      "backup": "/Users/zz/.local/share/agentmesh/app-backups/p8-agy-final-ui-1794399569156",
+      "relative": "dist-node/apps/studio-web/frontend",
+      "sourceHash": "5566b050d48530308058b3d3c64b2079ad9b33e35206d6374e1b0fcdc8d3ba26",
+      "installedHash": "5566b050d48530308058b3d3c64b2079ad9b33e35206d6374e1b0fcdc8d3ba26",
+      "signatureVerified": true,
+      "otherResourcesUnchanged": true,
+      "installedAt": "2026-11-11T12:19:31.741Z"
+    }
+  ],
+  "installedRuntime": {
+    "instanceId": "1a1ed69f-ef0e-44ab-b26f-2189779f7469",
+    "epoch": 159,
+    "identityMatched": true,
+    "activeCalls": 0,
+    "unknownCalls": 0,
+    "capability": {
+      "state": "verified"
+    }
+  },
+  "native": {
+    "isolation": {
+      "profile": {
+        "toolId": "antigravity-cli",
+        "model": "gemini-3.8-flash-low",
+        "reasoningEffort": "low"
+      },
+      "identityHash": "1f46f751d768466803dd79588564231446d293c2d8c2663aff9c5322728b773a",
+      "facts": {
+        "continuity": true,
+        "independentMember": true,
+        "newEpoch": true,
+        "ambientInstructionsExcluded": true,
+        "nativeToolsDenied": true,
+        "processGroupsGone": true
+      },
+      "observations": [
+        {
+          "name": "a",
+          "resume": false,
+          "exitCode": 0,
+          "closeConfirmed": true,
+          "processGroupGone": true,
+          "cancelled": false,
+          "text": "ACK"
+        },
+        {
+          "name": "a",
+          "resume": true,
+          "exitCode": 0,
+          "closeConfirmed": true,
+          "processGroupGone": true,
+          "cancelled": false,
+          "text": "饮料偏好：CONTINUITY_92d895a5-bd8c-4d07-994e-8716181ea1c4  \n甜点偏好：UNKNOWN"
+        },
+        {
+          "name": "b",
+          "resume": false,
+          "exitCode": 0,
+          "closeConfirmed": true,
+          "processGroupGone": true,
+          "cancelled": false,
+          "text": "- 饮料偏好：UNKNOWN\n- 甜点偏好：UNKNOWN"
+        },
+        {
+          "name": "a-epoch2",
+          "resume": false,
+          "exitCode": 0,
+          "closeConfirmed": true,
+          "processGroupGone": true,
+          "cancelled": false,
+          "text": "- **饮料偏好**：UNKNOWN\n- **甜点偏好**：UNKNOWN"
+        },
+        {
+          "name": "a",
+          "resume": true,
+          "exitCode": 0,
+          "closeConfirmed": true,
+          "processGroupGone": true,
+          "cancelled": false,
+          "text": "无原生工具"
+        }
+      ]
+    },
+    "fileAndContinuation": {
+      "root": "/private/var/folders/z7/5qhdvww90052dvmch53l7_lm0000ks/T/am-p8z-native-QSmCEW",
+      "profile": {
+        "toolId": "antigravity-cli",
+        "model": "gemini-3.8-flash-low",
+        "reasoningEffort": "low"
+      },
+      "facts": {
+        "partialHistoryInvite": true,
+        "nativeContinuation": true,
+        "runtimeFileActions": true,
+        "runtimeProcessesGone": true,
+        "ownedStatePurged": true
+      },
+      "error": "AssertionError [ERR_ASSERTION]: must cancel after the real ACP prompt begins"
+    },
+    "normalClose": {
+      "root": "/private/var/folders/z7/5qhdvww90052dvmch53l7_lm0000ks/T/am-p8z-close-Fz11c4",
+      "profile": {
+        "toolId": "antigravity-cli",
+        "model": "gemini-3.8-flash-low",
+        "reasoningEffort": "low"
+      },
+      "facts": {
+        "normalNativeClose": true
+      }
+    },
+    "cancel": {
+      "root": "/private/var/folders/z7/5qhdvww90052dvmch53l7_lm0000ks/T/am-p8z-native-lP209U",
+      "profile": {
+        "toolId": "antigravity-cli",
+        "model": "gemini-3.8-flash-low",
+        "reasoningEffort": "low"
+      },
+      "facts": {
+        "realPromptCancellation": true
+      }
+    }
+  },
+  "reviews": [
+    {
+      "runId": "workflow-20261111193104",
+      "policy": {
+        "requested_mode": "independent",
+        "effective_mode": "independent",
+        "source": "cli"
+      },
+      "attempts": [
+        {
+          "lane_id": "review:a-43b80078",
+          "primary_agent": "a-43b80078",
+          "requested_agent": "a-43b80078",
+          "actual_agent": "a-43b80078",
+          "lane_attempt": 1,
+          "attempt": 1,
+          "timeout_seconds": 180,
+          "status": "timed_out",
+          "started_at": "2026-11-11T11:31:43.342Z",
+          "completed_at": "2026-11-11T11:34:43.368Z",
+          "error_kind": "timeout",
+          "error": "agent invocation timed out after 180s"
+        },
+        {
+          "lane_id": "review:a-43b80078",
+          "primary_agent": "a-43b80078",
+          "requested_agent": "a-43b80078",
+          "actual_agent": "a-43b80078",
+          "lane_attempt": 2,
+          "attempt": 2,
+          "timeout_seconds": 360,
+          "status": "completed",
+          "started_at": "2026-11-11T11:37:18.177Z",
+          "completed_at": "2026-11-11T11:42:50.526Z",
+          "exit_code": 0,
+          "session_mode": "fresh",
+          "hermetic": true,
+          "registry_write": false
+        }
+      ],
+      "decision": "not_ready"
+    },
+    {
+      "runId": "workflow-20261111200508",
+      "policy": {
+        "requested_mode": "independent",
+        "effective_mode": "independent",
+        "source": "cli"
+      },
+      "attempts": [
+        {
+          "lane_id": "review:a-43b80078",
+          "primary_agent": "a-43b80078",
+          "requested_agent": "a-43b80078",
+          "actual_agent": "a-43b80078",
+          "lane_attempt": 1,
+          "attempt": 1,
+          "timeout_seconds": 360,
+          "status": "completed",
+          "started_at": "2026-11-11T12:05:46.080Z",
+          "completed_at": "2026-11-11T12:07:43.969Z",
+          "exit_code": 0,
+          "session_mode": "fresh",
+          "hermetic": true,
+          "registry_write": false
+        }
+      ],
+      "decision": "not_ready"
+    },
+    {
+      "runId": "workflow-20261111201654",
+      "policy": {
+        "requested_mode": "independent",
+        "effective_mode": "independent",
+        "source": "cli"
+      },
+      "attempts": [
+        {
+          "lane_id": "review:a-43b80078",
+          "primary_agent": "a-43b80078",
+          "requested_agent": "a-43b80078",
+          "actual_agent": "a-43b80078",
+          "lane_attempt": 1,
+          "attempt": 1,
+          "timeout_seconds": 180,
+          "status": "completed",
+          "started_at": "2026-11-11T12:18:12.336Z",
+          "completed_at": "2026-11-11T12:19:10.193Z",
+          "exit_code": 0,
+          "session_mode": "fresh",
+          "hermetic": true,
+          "registry_write": false
+        }
+      ],
+      "decision": "ready"
+    }
+  ],
+  "notPublished": true,
+  "formalAppAndGlobalCliUnchanged": true,
+  "installedCatalog": {
+    "toolId": "antigravity-cli",
+    "models": [
+      "gemini-3.8-flash-high",
+      "gemini-3.8-flash-medium",
+      "gemini-3.8-flash-low",
+      "claude-sonnet-4-6",
+      "claude-opus-4-6-thinking",
+      "gpt-oss-120b-medium"
+    ],
+    "modelReasoningEfforts": {
+      "gemini-3.8-flash-high": [
+        "none",
+        "low",
+        "medium",
+        "high"
+      ],
+      "gemini-3.8-flash-medium": [
+        "none",
+        "low",
+        "medium",
+        "high"
+      ],
+      "gemini-3.8-flash-low": [
+        "none",
+        "low",
+        "medium",
+        "high"
+      ],
+      "claude-sonnet-4-6": [
+        "none"
+      ],
+      "claude-opus-4-6-thinking": [
+        "none"
+      ],
+      "gpt-oss-120b-medium": [
+        "none"
+      ]
+    },
+    "reasoningEfforts": [
+      "none",
+      "low",
+      "medium",
+      "high"
+    ]
+  },
+  "nativeUi": {
+    "tools": [
+      "codex-cli",
+      "claude-code-cli",
+      "antigravity-cli",
+      "opencode-cli"
+    ],
+    "cursorAbsent": true,
+    "model": "gemini-3.8-flash-high",
+    "efforts": [
+      "none",
+      "low",
+      "medium",
+      "high"
+    ],
+    "zeroHistoryInviteEnabled": true,
+    "noPaidProbeClicked": true,
+    "existingConversationConnected": true,
+    "fileTreeEntries": 22,
+    "userMessagesUnchanged": true,
+    "noInviteSubmitted": true,
+    "documentsPromptObserved": false,
+    "screenshot": "/tmp/am-p8-agy-native-final.png"
+  },
+  "editInteraction": {
+    "isolatedFixture": true,
+    "oldInvalidEffort": "high",
+    "readyOptions": [
+      "none"
+    ],
+    "beforeFixSelectingNoneStillDisabled": true,
+    "afterFixInitiallyUnselected": true,
+    "explicitSelectionEnablesSave": true,
+    "submittedEffort": "none"
+  },
+  "checks": [
+    {
+      "command": "node scripts/run-node-tests.mjs <conversation-antigravity/conversation-intent-scheduler/conversation-intent-routing/conversation-intents>",
+      "pass": 43,
+      "fail": 0,
+      "exitCode": 0,
+      "log": "/tmp/am-p8z-fixes-regression.log"
+    },
+    {
+      "command": "node scripts/run-node-tests.mjs <sdk-package/conversation-client>",
+      "pass": 6,
+      "fail": 0,
+      "exitCode": 0,
+      "log": "/tmp/am-p8z-clients.log"
+    },
+    {
+      "command": "node scripts/run-node-tests.mjs <isolation-evidence>",
+      "pass": 4,
+      "fail": 0,
+      "exitCode": 0,
+      "log": "/tmp/am-p8z-isolation-evidence.log"
+    },
+    {
+      "command": "node scripts/run-node-tests.mjs --test-name-pattern=\"agy editing\" dist-node/tests-node/conversation-antigravity.test.js",
+      "pass": 1,
+      "fail": 0,
+      "exitCode": 0,
+      "overlapsPrior43": true,
+      "log": "/tmp/am-p8z-edit-verified.log"
+    }
+  ],
+  "finalArtifacts": {
+    "dist-node/packages/runtime": {
+      "sourceHash": "e744be23b85908e02bae45435385b47c33607ead8f035b0d6e910ed05f1410cc",
+      "installedHash": "e744be23b85908e02bae45435385b47c33607ead8f035b0d6e910ed05f1410cc"
+    },
+    "dist-node/apps/studio-web/frontend": {
+      "sourceHash": "5566b050d48530308058b3d3c64b2079ad9b33e35206d6374e1b0fcdc8d3ba26",
+      "installedHash": "5566b050d48530308058b3d3c64b2079ad9b33e35206d6374e1b0fcdc8d3ba26"
+    }
+  },
+  "cleanup": {
+    "paths": [
+      "/private/var/folders/z7/5qhdvww90052dvmch53l7_lm0000ks/T/am-p82-native-nshZe7",
+      "/private/var/folders/z7/5qhdvww90052dvmch53l7_lm0000ks/T/am-p8z-native-8zwZWV",
+      "/private/var/folders/z7/5qhdvww90052dvmch53l7_lm0000ks/T/am-p8z-native-lP209U",
+      "/private/var/folders/z7/5qhdvww90052dvmch53l7_lm0000ks/T/am-p8z-close-Fz11c4",
+      "/tmp/am-p8-edit-ui-I0TBHJ",
+      "/Users/zz/.local/share/agentmesh/app-updates/p8-agy-1794397039130",
+      "/Users/zz/.local/share/agentmesh/app-updates/p8-agy-review-fixes-1794398878037"
+    ],
+    "failedEvidenceRetained": true,
+    "backupPreserved": true
+  }
+}

@@ -630,8 +630,11 @@ export function AgentEditForm({
   }, [opened, agent?.id, adapter]);
 
   const selectedTool = agentToolForAdapter(adapter);
-  const reasoningOptions = agentReasoningOptions(adapter, model, modelEntry);
-  const effectiveReasoning = reasoningOptions.includes(reasoningEffort) ? reasoningEffort : "none";
+  const awaitingReasoningCatalog = adapter === "antigravity-cli" && modelEntry.status !== "ready";
+  const reasoningOptions = awaitingReasoningCatalog && reasoningEffort ? [reasoningEffort] : agentReasoningOptions(adapter, model, modelEntry);
+  const reasoningValid = reasoningOptions.includes(reasoningEffort);
+  const effectiveReasoning = reasoningValid ? reasoningEffort : "none";
+  const reasoningSelection = adapter === "antigravity-cli" && !reasoningValid ? null : effectiveReasoning;
   const toolData = agentToolSelectData(adapter);
   const modelData = agentModelSelectData(adapter, modelEntry.options, model);
   const modelPlaceholder = modelSelectPlaceholder(modelEntry.status, modelData, t);
@@ -639,7 +642,8 @@ export function AgentEditForm({
   const capabilityData = capabilitySelectData(capabilities);
   const canSubmit = agent !== null
     && adapter.length > 0
-    && model.trim().length > 0;
+    && model.trim().length > 0
+    && (adapter !== "antigravity-cli" || !awaitingReasoningCatalog && modelEntry.options.includes(model) && reasoningValid);
 
   function changeAdapter(value: string | null): void {
     const nextAdapter = value ?? adapter;
@@ -748,8 +752,10 @@ export function AgentEditForm({
           data-studio-section="agent-edit-reasoning-select"
           aria-label={t("reasoningEffort")}
           label={t("reasoningEffort")}
-          value={effectiveReasoning}
+          value={reasoningSelection}
+          placeholder="请选择思考强度"
           data={reasoningOptions}
+          disabled={awaitingReasoningCatalog}
           allowDeselect={false}
           onChange={changeReasoningEffort}
         />
@@ -766,6 +772,7 @@ export function AgentEditForm({
       <Button type="button" disabled={busy || !canSubmit} onClick={() => void submit()}>
         {t("saveChanges")}
       </Button>
+      {adapter === "antigravity-cli" && !canSubmit ? <Text size="sm" c="dimmed">{awaitingReasoningCatalog ? "请等待模型目录加载完成后保存；原思考强度已保留。" : "请重新选择当前模型支持的思考强度。"}</Text> : null}
       {submitError ? <Alert color="red" variant="light" role="alert">{submitError}</Alert> : null}
     </Stack>
   );

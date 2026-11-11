@@ -4,6 +4,9 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpath
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MantineProvider } from "@mantine/core";
 import { discoverAdapterModels } from "../packages/runtime/src/adapters/models.js";
 import { prepareAdapterInvocation, prepareAdapterSessionInvocation, parseAdapterStructuredSessionResult } from "../packages/runtime/src/adapters/invocation.js";
 import { supportsConversationControlTool, prepareConversationProvider } from "../packages/runtime/src/conversations/provider.js";
@@ -15,8 +18,9 @@ import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
 import { conversationToolModels } from "../packages/runtime/src/conversations/tools.js";
 import { antigravityEnvironment, prepareAntigravityHome } from "../packages/runtime/src/conversations/antigravity.js";
-import { agentReasoningOptions } from "../apps/studio-web/src/features/agents/AgentLifecyclePanel.js";
+import { AgentEditForm, agentReasoningOptions } from "../apps/studio-web/src/features/agents/AgentLifecyclePanel.js";
 import { createConversationAttachmentApi } from "../packages/runtime/src/conversations/attachment-api.js";
+import { ConversationIntentClassifier } from "../packages/runtime/src/conversations/intent-classifier.js";
 import { InvocationResourcePermits } from "../packages/runtime/src/invocations/resource-permits.js";
 import { startResourceInvocation } from "../packages/runtime/src/invocations/resource-invocation.js";
 
@@ -70,6 +74,7 @@ if(scenario==='malformed'){process.stdout.write('not json\\n');return;}
 function finish(){const responses=fs.existsSync(root+'/responses.json')?JSON.parse(fs.readFileSync(root+'/responses.json','utf8')):null;
 state.calls=(state.calls||0)+1;fs.writeFileSync(file,JSON.stringify(state));
 const text=responses?JSON.stringify(responses[Math.min(state.calls-1,responses.length-1)]):secret?'ACK':prompt.includes('recall')?state.secret||'UNKNOWN':'回复成功';
+if(scenario==='abnormal-exit')process.exitCode=7;
 send({method:'session/update',params:{sessionId:scenario==='wrong-id'?'other-session-12345678':session,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text}}}});
 return send({id:m.id,result:{stopReason:scenario==='unfinished'?'max_tokens':'end_turn'}});
 }if(scenario==='gated'&&prompt.includes('Current user request:\\nA1')){const timer=setInterval(()=>{if(fs.existsSync(root+'/release')){clearInterval(timer);finish();}},10);return;}return finish();
@@ -109,11 +114,56 @@ test("agy ACP fresh and resume keep a private native ID, model and effort withou
   assert.ok(calls.some(c => c.method === "session/set_config_option" && c.params.value === "low"));
 }));
 
-for (const scenario of ["wrong-id", "permission", "tool", "malformed", "unfinished", "ignored-config"]) test(`agy ACP rejects ${scenario} without a successful final`, async () => fixture(async root => {
+for (const scenario of ["wrong-id", "permission", "tool", "malformed", "unfinished", "ignored-config", "abnormal-exit"]) test(`agy ACP rejects ${scenario} without a successful final`, async () => fixture(async root => {
   const output = await invoke(root, "hello");
   assert.notEqual(output.exitCode, 0);
   assert.ok(parseAdapterStructuredSessionResult(profile.toolId, output).failure);
 }, scenario));
+
+test("agy classifier removes native transcripts after confirmed success and definite failure", async () => {
+  for (const scenario of ["normal", "malformed"]) await fixture(async root => {
+    writeFileSync(root + "/responses.json", JSON.stringify([{ kind: "chat" }]));
+    const classify = new ConversationIntentClassifier().classifyWithProfile(profile, "conversation", "message", "hello", [{ id: "a", name: "A" }], ["a"]);
+    if (scenario === "normal") assert.equal((await classify).kind, "chat");
+    else await assert.rejects(classify);
+    const home = rpc(root).find(call => call.method === "session/prompt")?.home;
+    assert.ok(home);
+    const temporaryDirectory = path.dirname(home);
+    try { assert.equal(existsSync(temporaryDirectory), false, "classification must not retain native message history"); }
+    finally { rmSync(temporaryDirectory, { recursive: true, force: true }); }
+  }, scenario);
+});
+
+test("agy editing retains saved effort and disables saving while its catalog is unavailable", () => {
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(AgentEditForm, {
+    opened: true, agent: { id: "agy", label: "A", adapter: profile.toolId, model: profile.model, reasoning_effort: "high", capabilities: ["execute"], source_layer: "user" },
+    busy: false, onSubmit: async () => {}, onLoadAgentModels: async () => { throw new Error("offline"); },
+  })));
+  const save = [...html.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)].find(match => /Save changes|保存修改/.test(match[1]));
+  assert.ok(save, "save button must be rendered");
+  assert.match(save[0].slice(0, save[0].indexOf(">")), /disabled/);
+  assert.match(html, /value="high"/);
+});
+
+test("agy classifier records its running group and removes native state after cancellation", async () => fixture(async root => {
+  const controller = new AbortController();
+  const result = new ConversationIntentClassifier().classifyWithProfile(profile, "conversation", "message", "PRIVATE_INPUT_582", [{ id: "a", name: "A" }], ["a"], controller.signal)
+    .then(() => null, error => error);
+  try {
+    await until(() => existsSync(root + "/prompt-started"));
+    const temporaryDirectory = path.dirname(rpc(root).find(call => call.method === "session/prompt")!.home);
+    const markerText = readFileSync(temporaryDirectory + "/recovery.json", "utf8"), marker = JSON.parse(markerText);
+    assert.equal(marker.state, "running");
+    assert.equal(marker.conversationId, "conversation");
+    assert.equal(marker.messageId, "message");
+    assert.ok(marker.processGroup.pid > 0);
+    assert.equal(marker.processGroup.host, os.hostname());
+    assert.doesNotMatch(markerText, /PRIVATE_INPUT_582/);
+    controller.abort();
+    assert.match(String(await result), /INTENT_CLASSIFIER_CANCELLED/);
+    assert.equal(existsSync(temporaryDirectory), false);
+  } finally { controller.abort(); await result; }
+}, "hang"));
 
 test("agy metadata reads each model's ACP options without any prompt or label inference", async () => fixture(async root => {
   const catalog = conversationToolModels(profile.toolId);
