@@ -28,7 +28,7 @@ export async function loadAllInviteHistory(client: StudioApiClient, snapshot: Co
 export function inviteHistoryBlockReason(snapshot: ConversationView | undefined, selected: string[], capability?: HistoryCapability): string | undefined {
   if (!snapshot) return undefined;
   const count = historyBoundary(snapshot);
-  if (selected.length > 1000) return "一次最多授权 1000 条记录，请只勾选需要的记录。";
+  if (selected.length > 1000) return "最多选择 1000 条记录，请只勾选需要的记录。";
   if (count === 0 || selected.length === count && new Set(selected).size === count || capability?.state === "verified") return undefined;
   if (!capability || capability.state === "running") return "正在读取工具配置…";
   return capability.error ?? "当前 CLI 版本或配置无法隐藏旧历史，请检查工具设置。";
@@ -40,7 +40,7 @@ export async function loadInviteHistory(client: StudioApiClient, workspaceId: st
   const snapshot = await client.getJson<ConversationView>(`${route}?${scope}`);
   const boundary = historyBoundary(snapshot);
   const page = await client.getJson<{ messages: Messages }>(`${route}/messages?${scope}&before=${boundary + 1}&limit=${historyLimit}`);
-  const messages = page.messages.filter(message => message.sequence <= boundary).slice(-historyLimit);
+  const messages = page.messages.filter(message => message.sequence <= boundary).sort((a, b) => b.sequence - a.sequence).slice(0, historyLimit);
   const retained = selected.filter(id => messages.some(message => message.id === id));
   return { snapshot, messages, selected: retained, removedSelections: selected.length - retained.length };
 }
@@ -50,7 +50,7 @@ export function inviteErrorMessage(failure: unknown, refreshing = false): string
   if (message.includes("REVISION_CONFLICT")) return "会话内容或状态已更新，本次邀请未提交。请点击刷新，核对历史后再邀请。";
   if (message.includes("HISTORY_ISOLATION_UNVERIFIED")) return "本次邀请未提交：当前 CLI 版本或配置无法隐藏旧历史，请检查工具设置后重试。";
   if (message.includes("DUPLICATE_MEMBER_NAME")) return "已有同名成员，请修改成员名称后再邀请。";
-  if (message.includes("INVITE_HISTORY_LIMIT")) return "一次最多授权 1000 条记录，请只勾选需要的记录。";
+  if (message.includes("INVITE_HISTORY_LIMIT")) return "最多选择 1000 条记录，请只勾选需要的记录。";
   if (message.includes("INVITE_HISTORY_INCOMPLETE")) return "旧历史未完整读取，本次邀请未提交。请刷新后再试。";
   const profileError = memberProfileErrorMessage(failure);
   if (profileError) return profileError;
@@ -115,20 +115,20 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
   return <Modal opened={opened} onClose={onClose} title="邀请成员" classNames={{ content: "invite-member-modal", header: "invite-member-header", body: "invite-member-body" }}>
     <div className="invite-member-scroll">
       <MemberEditor member={member} tools={tools} client={client} plain showHistoryIsolation={false} onChange={next => { if (next.toolId !== member.toolId || next.model !== member.model || next.reasoningEffort !== member.reasoningEffort) setCapability(undefined); setMember(next); }} />
-      <section className="invite-history-section" aria-label="历史权限">
+      <section className="invite-history-section" aria-label="提供给新成员的历史记录">
         <div className="invite-history-heading"><h3>加入前的聊天记录</h3>
           <Button size="compact-xs" variant="subtle" aria-busy={operation === "refresh"} aria-disabled={busy} disabled={!conversation} leftSection={<RefreshHistoryIcon/>} onClick={() => { if (conversation && !busy) void refresh(conversation.id, selected); }}>刷新</Button>
         </div>
-        <p className="invite-history-description">共 {snapshot ? count : "…"} 条 · 已勾选 {selected.length} 条{count > historyLimit && ` · 展示最近 ${messages.length} 条（最多 30 条）`}<span>仅授权勾选的记录，旧附件需另行授权。</span></p>
+        <p className="invite-history-description">共 {snapshot ? count : "…"} 条 · 已勾选 {selected.length} 条{count > historyLimit && ` · 展示最近 ${messages.length} 条（最多 30 条）`}<span>勾选要提供给新成员的旧记录，不选则不提供。</span></p>
         <div className="invite-history-table-wrap">
-          <table className="invite-history-table" aria-label="可授权的历史记录">
-            <thead><tr><th scope="col" className="invite-history-sequence">序号</th><th scope="col" className="invite-history-check"><Checkbox size="xs" aria-label={`全选全部 ${count} 条旧记录`} title={count > 1000 ? "单次最多授权 1000 条，无法全选" : `全选全部 ${count} 条旧记录`} aria-disabled={busy} disabled={needsRefresh || !snapshot || !count || count > 1000} checked={allSelected} indeterminate={!allSelected && selected.length > 0} onChange={event => void selectAll(event.currentTarget.checked)}/></th><th scope="col" className="invite-history-sender">发送者</th><th scope="col">消息内容</th><th scope="col" className="invite-history-time">发送时间</th></tr></thead>
+          <table className="invite-history-table" aria-label="可选择的历史记录">
+            <thead><tr><th scope="col" className="invite-history-sequence">序号</th><th scope="col" className="invite-history-check"><Checkbox size="xs" aria-label={`全选全部 ${count} 条旧记录`} title={count > 1000 ? "最多选择 1000 条，无法全选" : `全选全部 ${count} 条旧记录`} aria-disabled={busy} disabled={needsRefresh || !snapshot || !count || count > 1000} checked={allSelected} indeterminate={!allSelected && selected.length > 0} onChange={event => void selectAll(event.currentTarget.checked)}/></th><th scope="col" className="invite-history-sender">发送者</th><th scope="col">消息内容</th><th scope="col" className="invite-history-time">发送时间</th></tr></thead>
             <tbody>{!messages.length && <tr><td colSpan={5} className="invite-history-empty">{busy ? "正在读取记录…" : "暂无聊天记录"}</td></tr>}
             {messages.map(message => {
               const sender = message.internal ? "系统" : message.senderParticipantId ? snapshot?.participants.find(participant => participant.id === message.senderParticipantId)?.name ?? "成员" : "你";
               return <tr className={selected.includes(message.id) ? "is-selected" : ""} key={message.id}>
               <td className="invite-history-sequence">{message.sequence}</td>
-              <td className="invite-history-check"><Checkbox size="xs" aria-label={`授权第 ${message.sequence} 条记录`} aria-disabled={busy} disabled={needsRefresh} checked={selected.includes(message.id)} onChange={event => { if (busy) return; const checked = event.currentTarget.checked; setSelected(value => checked ? [...new Set([...value, message.id])] : value.filter(id => id !== message.id)); setError(undefined); setNotice(undefined); }}/></td>
+              <td className="invite-history-check"><Checkbox size="xs" aria-label={`提供第 ${message.sequence} 条记录给新成员`} aria-disabled={busy} disabled={needsRefresh} checked={selected.includes(message.id)} onChange={event => { if (busy) return; const checked = event.currentTarget.checked; setSelected(value => checked ? [...new Set([...value, message.id])] : value.filter(id => id !== message.id)); setError(undefined); setNotice(undefined); }}/></td>
               <td className="invite-history-sender"><span title={sender}>{sender}</span></td>
               <td className="invite-history-text"><InviteHistoryPreview message={message}/></td>
               <td className="invite-history-time"><time dateTime={message.createdAt} title={message.createdAt ? formatLocalDateTime(message.createdAt) : "发送时间未记录"}>{message.createdAt ? formatLocalDateTime(message.createdAt).slice(5, 16) : "未记录"}</time></td>

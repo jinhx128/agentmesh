@@ -22,7 +22,8 @@ test("invitation refresh requests only the latest 30 records within the refreshe
   assert.equal(query.get("before"), "41");
   assert.equal(result.snapshot.revision, 12);
   assert.equal(result.messages.length, 30);
-  assert.equal(result.messages[0].id, "m11");
+  assert.equal(result.messages[0].id, "m40", "the newest history record appears first");
+  assert.equal(result.messages.at(-1)?.id, "m11");
   assert.deepEqual(result.selected, ["m39"], "out-of-window selections must not remain silently authorized");
   assert.equal(result.removedSelections, 1);
   assert.equal(result.selected.includes("m40"), false, "refresh must not select new messages automatically");
@@ -34,7 +35,7 @@ test("invitation refresh excludes messages newer than its conversation snapshot 
       ? { messages: messages.slice(0, 4) }
       : { id: "c", workspaceId: "w", revision: 8, transport: { messageCount: count, messages: [] } }) });
     const result = await loadInviteHistory(client, "w", "c", ["m1", "m4"]);
-    assert.deepEqual(result.messages.map(message => message.id), messages.slice(0, count).map(message => message.id));
+    assert.deepEqual(result.messages.map(message => message.id), messages.slice(0, count).reverse().map(message => message.id));
     assert.deepEqual(result.selected, count ? ["m1"] : []);
   }
 });
