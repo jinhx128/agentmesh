@@ -1,0 +1,146 @@
+{
+  "at": "2026-11-11T16:16:35.389Z",
+  "localDate": "2026-11-12",
+  "scope": "MemberEditor and new-conversation primary select only",
+  "baseline": "13dfeb0",
+  "rootCauses": [
+    {
+      "kind": "selected_option_deselected",
+      "oldBehavior": "Clicking selected tool or model clears it; selected high resets to default and selected second primary resets to first.",
+      "source": "Mantine Select defaults allowDeselect=true and submits null for the selected value",
+      "nativeRed": "Installed old app: Codex/deepseek-flash -> one click on selected Codex -> tool empty, model disabled, member name empty.",
+      "fix": "Required member selects use allowDeselect=false."
+    },
+    {
+      "kind": "same_value_search_not_restored",
+      "oldBehavior": "With allowDeselect=false alone, selected alpha -> search alp -> click alpha leaves displayed alp while underlying selection remains alpha.",
+      "source": "Controlled Mantine Select only emits onChange when the value changes, so unchanged selection does not restore search text.",
+      "fix": "Separate temporary search text from the selected label; closing the menu restores the selected label."
+    }
+  ],
+  "browser": {
+    "fixture": "/tmp/am-dropdown-fixture.mjs",
+    "fourTools": [
+      {
+        "tool": "Claude Code CLI",
+        "singleClick": true,
+        "reselectPreservesProfile": true,
+        "searchSameModelRestoresLabel": true
+      },
+      {
+        "tool": "Codex CLI",
+        "singleClick": true,
+        "reselectPreservesProfile": true,
+        "searchSameModelRestoresLabel": true
+      },
+      {
+        "tool": "OpenCode CLI",
+        "singleClick": true,
+        "reselectPreservesProfile": true,
+        "searchSameModelRestoresLabel": true
+      },
+      {
+        "tool": "Antigravity CLI",
+        "singleClick": true,
+        "reselectPreservesProfile": true,
+        "searchSameModelRestoresLabel": true
+      }
+    ],
+    "primary": {
+      "selectSecond": "beta",
+      "reselectSecond": "beta",
+      "searchSame": "beta"
+    },
+    "keyboard": {
+      "arrowDownEnter": "delta",
+      "escapeRestores": "delta"
+    },
+    "switchingOpenMenus": true,
+    "outsideClickCloses": true,
+    "invite": {
+      "model": "beta",
+      "tool": "Claude Code CLI",
+      "reasoning": "high",
+      "sameSearchRestored": true,
+      "toolReselectionPreservedProfile": true
+    },
+    "management": {
+      "tool": "Claude Code CLI",
+      "model": "delta",
+      "reasoning": "xhigh",
+      "toolAndNameRemainDisabled": true
+    },
+    "consoleErrors": 0,
+    "tabClosed": true,
+    "fixtureProcessStopped": true
+  },
+  "native": {
+    "oldReselectionFailureReproduced": true,
+    "updatedSingleClickToolAndModel": true,
+    "reselectedCodexPreservesToolAndModel": true,
+    "searchDeepseekClickRestores": "deepseek-flash",
+    "finalDraft": "Original one unconfigured Claude member, empty title and prompt, config open",
+    "messagesSent": 0,
+    "invitesSubmitted": 0,
+    "modelCalls": 0,
+    "permissionsPrompts": 0
+  },
+  "install": {
+    "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+    "backup": "/Users/zz/.local/share/agentmesh/app-backups/dropdown-selection-1794413370135",
+    "sourceHash": "5655f21430d9944161b3fd445c2a4f6799abe70143e66bc8eceef0bd7e5e3d55",
+    "stagedHash": "5655f21430d9944161b3fd445c2a4f6799abe70143e66bc8eceef0bd7e5e3d55",
+    "frontendHashMatches": true,
+    "otherResourcesUnchanged": true,
+    "signExitCode": 0,
+    "deepStrictVerifyExitCode": 0,
+    "before": {
+      "instanceId": "9f4104b5-5bd9-402c-a63c-82ff50b2250e",
+      "epoch": 162
+    },
+    "afterReopen": {
+      "instanceId": "9f4104b5-5bd9-402c-a63c-82ff50b2250e",
+      "epoch": 162,
+      "checks": {
+        "status": {
+          "status": 200,
+          "identityMatches": true
+        },
+        "impact": {
+          "status": 200,
+          "identityMatches": true
+        }
+      },
+      "activeCalls": 0,
+      "unknownCalls": 0
+    },
+    "stageCleaned": true,
+    "backupRetained": true
+  },
+  "verification": [
+    {
+      "command": "npx tsc -p apps/studio-web/tsconfig.json --noEmit",
+      "exitCode": 0,
+      "log": "/tmp/am-dropdown-selection-types.log"
+    },
+    {
+      "command": "npm run build:studio-frontend",
+      "exitCode": 0,
+      "log": "/tmp/am-dropdown-selection-frontend.log"
+    },
+    {
+      "command": "npx tsc -p tsconfig.json && node scripts/rewrite-package-imports.mjs",
+      "exitCode": 0,
+      "log": "/tmp/am-dropdown-selection-node-compile.log"
+    },
+    {
+      "command": "node --test dist-node/tests-node/workspace-conversation-ui.test.js dist-node/tests-node/conversation-invite-ui.test.js",
+      "exitCode": 0,
+      "passed": 31,
+      "failed": 0,
+      "log": "/tmp/am-dropdown-selection-targeted.log"
+    }
+  ],
+  "limitations": "Different-value single-click choices passed in the observed cases. No claim that every intermittent first-click issue has been captured; no global regression or independent review rerun.",
+  "stage": "P7 remains not_ready due to pre-existing overall independent review gap"
+}

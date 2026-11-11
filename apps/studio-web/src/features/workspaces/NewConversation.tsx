@@ -1,4 +1,4 @@
-import { Alert, Button, Group, Select, Stack, Text, Textarea, TextInput, Title } from "@mantine/core";
+import { Alert, Button, Group, Select, Stack, Text, Textarea, TextInput, Title, type ComboboxItem, type SelectProps } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
 import type { StudioApiClient } from "../../api/client.js";
 import { WorkspacePicker } from "./WorkspacePicker.js";
@@ -7,6 +7,15 @@ import { defaultConversationToolId, defaultMemberName, draftMemberIssue, MAX_DRA
 
 const memberComboboxProps = { attributes: { dropdown: { "data-member-config-dropdown": true } } };
 const modelComboboxProps = { ...memberComboboxProps, width: "min(520px, calc(100vw - 32px))", position: "bottom-start" as const };
+
+function MemberSelect({ data, value, ...props }: Omit<SelectProps, "data" | "allowDeselect" | "searchValue" | "onSearchChange" | "onDropdownClose"> & { data: (string | ComboboxItem)[] }) {
+  const [search, setSearch] = useState<string>();
+  const selected = data.find(option => (typeof option === "string" ? option : option.value) === value);
+  const label = typeof selected === "string" ? selected : selected?.label ?? "";
+  // Closing also restores the label when a search submits the unchanged value.
+  return <Select {...props} data={data} value={value} allowDeselect={false}
+    searchValue={search ?? label} onSearchChange={setSearch} onDropdownClose={() => setSearch(undefined)}/>;
+}
 
 const newMember = (tools: ToolOption[]): MemberChoice => ({
   name: "",
@@ -114,7 +123,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
       <Group className="new-conversation-actions" justify="space-between" align="center"><Button variant="subtle" size="compact-sm" onClick={openConfig}>＋ 成员与模型</Button><Button leftSection="↑" loading={busy} disabled={!prompt.trim() || busy} onClick={() => void send()}>发送</Button></Group>
       {showConfig && <div ref={configRef} className="new-conversation-config">
         <div className="new-conversation-details-row">
-          <Select className="new-conversation-primary" comboboxProps={memberComboboxProps} label="主 Agent" value={primary} data={members.map((member, index) => ({ value: String(index), label: member.name || `成员 ${index + 1}` }))} onChange={value => setPrimary(value ?? "0")}/>
+          <MemberSelect className="new-conversation-primary" comboboxProps={memberComboboxProps} label="主 Agent" value={primary} data={members.map((member, index) => ({ value: String(index), label: member.name || `成员 ${index + 1}` }))} onChange={value => setPrimary(value ?? "0")}/>
           <TextInput className="new-conversation-title-field" label="会话名称（可选）" placeholder="默认使用首行内容" value={title} onChange={event => setTitle(event.currentTarget.value)}/>
         </div>
         <MemberTabs members={members} active={activeMember} onSelect={setActiveMember} onAdd={addMember} onRemove={removeMember}/>
@@ -181,9 +190,9 @@ export function MemberEditor({ member, tools, client, onChange, fixedTool = fals
   }, [client, member.toolId]);
   return <Stack className="conversation-member-editor" gap="xs" p={plain ? 0 : "sm"} style={plain ? undefined : { border: "1px solid var(--mantine-color-gray-3)", borderRadius: 8 }}>
     <div className="conversation-member-profile-row">
-      <Select className="conversation-member-tool" label="CLI 工具" comboboxProps={memberComboboxProps} disabled={fixedTool} value={member.toolId || null} data={tools.map(tool => ({ value: tool.id, label: `${tool.name}${!tool.found ? "（未安装）" : !tool.supported ? "（当前不可用于会话）" : ""}`, disabled: !tool.found || !tool.supported }))} onChange={value => updateProfile({ ...member, toolId: value ?? "", model: "", reasoningEffort: "none" })} />
-      <Select className="conversation-member-model" label="模型" comboboxProps={modelComboboxProps} searchable value={member.model || null} title={member.model || undefined} data={catalog?.models ?? []} placeholder={catalog ? "选择已发现的模型" : "读取模型目录…"} disabled={!catalog?.models.length} onChange={value => updateProfile({ ...member, model: value ?? "", reasoningEffort: memberReasoningEfforts(catalog, value ?? "").includes(member.reasoningEffort) ? member.reasoningEffort : "none" })} />
-      <Select className="conversation-member-reasoning" label="思考强度" comboboxProps={memberComboboxProps} value={member.reasoningEffort} data={reasoningEfforts.map(value => ({ value, label: value === "none" ? "工具默认" : value }))} onChange={value => updateProfile({ ...member, reasoningEffort: value ?? "none" })} />
+      <MemberSelect className="conversation-member-tool" label="CLI 工具" comboboxProps={memberComboboxProps} disabled={fixedTool} value={member.toolId || null} data={tools.map(tool => ({ value: tool.id, label: `${tool.name}${!tool.found ? "（未安装）" : !tool.supported ? "（当前不可用于会话）" : ""}`, disabled: !tool.found || !tool.supported }))} onChange={value => updateProfile({ ...member, toolId: value ?? "", model: "", reasoningEffort: "none" })} />
+      <MemberSelect className="conversation-member-model" label="模型" comboboxProps={modelComboboxProps} searchable value={member.model || null} title={member.model || undefined} data={catalog?.models ?? []} placeholder={catalog ? "选择已发现的模型" : "读取模型目录…"} disabled={!catalog?.models.length} onChange={value => updateProfile({ ...member, model: value ?? "", reasoningEffort: memberReasoningEfforts(catalog, value ?? "").includes(member.reasoningEffort) ? member.reasoningEffort : "none" })} />
+      <MemberSelect className="conversation-member-reasoning" label="思考强度" comboboxProps={memberComboboxProps} value={member.reasoningEffort} data={reasoningEfforts.map(value => ({ value, label: value === "none" ? "工具默认" : value }))} onChange={value => updateProfile({ ...member, reasoningEffort: value ?? "none" })} />
     </div>
     <TextInput label="成员名称" placeholder="选择模型后自动命名" disabled={fixedTool} value={member.name} onChange={event => onChange({ ...member, name: event.currentTarget.value, nameCustomized: true })} />
     {(error || catalog?.diagnostic) && <Alert color="orange">{error ?? catalog?.diagnostic}</Alert>}
