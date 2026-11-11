@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
+import { ConversationExecutor } from "../packages/runtime/src/conversations/executor.js";
+import { NativeConversationRunner } from "../packages/runtime/src/conversations/native-runner.js";
+import { runRuntimeService } from "../packages/runtime/src/service/server.js";
+import { ConversationClient } from "../packages/sdk/src/client.js";
+import { RoomMemberSessionStore } from "../packages/runtime/src/rooms/member-session.js";
+import { ConversationContextDelivery } from "../packages/runtime/src/conversations/context-delivery.js";
+import type { Conversation } from "@agentmesh/core";
+import type { ConversationTurn } from "../packages/runtime/src/conversations/executor.js";
+
+test("native member resume supplies each prior message once and bootstraps each member independently", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-context-delivery-")));
+  const workspace = path.join(root, "workspace"), bin = path.join(root, "bin"), capture = path.join(root, "prompts.jsonl"), oldPath = process.env.PATH;
+  mkdirSync(workspace); mkdirSync(bin);
+  writeFileSync(path.join(bin, "claude"), `#!${process.execPath}
+import { appendFileSync } from 'node:fs';
+const args=process.argv.slice(2);
+if(args.includes('--version')) console.log('fixture 1');
+else if(args.includes('--help')) console.log('--bare auto-memory --safe-mode --tools --session-id --resume');
+else { let input=''; process.stdin.on('data',c=>input+=c); process.stdin.on('end',()=>{
+  const id=args[args.indexOf(args.includes('--resume')?'--resume':'--session-id')+1];
+  appendFileSync(${JSON.stringify(capture)},JSON.stringify({id,input,args})+'\\n');
+  console.log(JSON.stringify({type:'system',subtype:'init',cwd:process.cwd(),tools:[],mcp_servers:[],session_id:id}));
+  console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,session_id:id,result:JSON.stringify({text:'native reply '+id,disposition:'done',actions:[]})}));
+}); }`, { mode: 0o700 });
+  process.env.PATH = bin + path.delimiter + oldPath;
+  const api = createConversationApi({ root: path.join(root, "authority"), validateProfile: async p => p, validateHistoryIsolation: async () => true });
+  const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
+  const executor = new ConversationExecutor(api, new NativeConversationRunner(api));
+  try {
+    const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace);
+    const profile = { toolId: "claude-code-cli", model: "fixture", reasoningEffort: "none" };
+    const id = (await client.create({ workspaceId: ws.id, title: "incremental", mode: "team", primaryParticipantIndex: 0,
+      participants: ["A", "B"].map(name => ({ profileId: "direct", name, profile })) })).conversationId;
+    const participants = api.store.read(ws.id, id).participants;
+    const send = async (text: string, member = participants[0].id) => {
+      const before = api.store.read(ws.id, id);
+      await client.command(ws.id, id, { kind: "send", text, participantIds: [member] }, crypto.randomUUID(), before.revision);
+      await executor.tick(); await executor.idle();
+      const after = api.store.read(ws.id, id);
+      assert.equal(after.turns!.at(-1)!.state, "succeeded");
+    };
+    await send("FIRST_UNIQUE_REQUEST");
+    await send("SECOND_UNIQUE_REQUEST");
+    let prompts = readFileSync(capture, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    assert.equal(prompts[0].id, prompts[1].id);
+    assert.match(prompts[1].input, /SECOND_UNIQUE_REQUEST/);
+    assert.doesNotMatch(prompts[1].input, /FIRST_UNIQUE_REQUEST|native reply/, "a native session already contains its prior user input and own reply");
+    await send("B_FIRST_REQUEST", participants[1].id);
+    prompts = readFileSync(capture, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    assert.notEqual(prompts[2].id, prompts[0].id);
+    assert.match(prompts[2].input, /FIRST_UNIQUE_REQUEST/);
+    await send("B_SECOND_REQUEST", participants[1].id);
+    prompts = readFileSync(capture, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    assert.doesNotMatch(prompts[3].input, /FIRST_UNIQUE_REQUEST|B_FIRST_REQUEST|native reply/);
+    const before = api.store.read(ws.id, id);
+    await client.command(ws.id, id, { kind: "member.config", participantId: participants[0].id, profile, expectedEpoch: 1, replaceSession: true }, "replace", before.revision);
+    await send("NEW_EPOCH_REQUEST");
+    prompts = readFileSync(capture, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    assert.notEqual(prompts[4].id, prompts[0].id);
+    assert.match(prompts[4].input, /FIRST_UNIQUE_REQUEST|SECOND_UNIQUE_REQUEST/, "a replacement session must bootstrap authorized history again");
+  } finally {
+    await executor.stop(); await service.close(); process.env.PATH = oldPath; rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("delivery acknowledgements survive restart, follow the actual provider ID, and never advance on an unspawned call", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-delivery-receipt-")));
+  const value = { turns: [], transport: { messages: [] } } as unknown as Conversation;
+  const turn = { id: "turn1", participantId: "a", channel: "control", epoch: 1 } as ConversationTurn;
+  const context = { messages: [{ id: "m1", sequence: 1, text: "visible" }], inputMessageIds: ["m1"], bytes: 263, omittedCount: 0 } as any;
+  const material = { id: "attachment", hash: "old", status: "TEXT_PROVIDED", text: "original" };
+  try {
+    const sessions = new RoomMemberSessionStore(root, { directory: root });
+    let binding = await sessions.open("c", "a.control.1", "claude-code-cli", false);
+    let claim = await sessions.claim(binding, "not-started", "profile");
+    const pending = new ConversationContextDelivery(value, turn, claim, "profile");
+    assert.equal(pending.knownMessageIds.size, 0);
+    await sessions.settle(claim, "unspawned");
+    binding = await sessions.open("c", "a.control.1", "claude-code-cli", true);
+    claim = await sessions.claim(binding, turn.id, "profile");
+    const first = new ConversationContextDelivery(value, turn, claim, "profile");
+    assert.deepEqual(first.pendingMaterials([material]), [material]);
+    const bound = await sessions.bindProviderSessionId(claim, "provider-real-session-123");
+    await first.acknowledge(sessions, bound, turn.id, context, [material]);
+    await sessions.settle(bound, "ready");
+    const restarted = new RoomMemberSessionStore(root, { directory: root });
+    binding = await restarted.open("c", "a.control.1", "claude-code-cli", true);
+    claim = await restarted.claim(binding, "turn2", "profile");
+    assert.equal(claim.mode, "resume");
+    const second = new ConversationContextDelivery(value, turn, claim, "profile");
+    assert.equal(second.knownMessageIds.has("m1"), true);
+    assert.deepEqual(second.pendingMaterials([material]), []);
+    assert.equal(second.pendingMaterials([{ ...material, hash: "changed", text: "updated" }]).length, 1);
+    for (const changed of [{ ...claim, mode: "fresh" as const }, { ...claim, sessionId: "different-session" }, { ...claim, epoch: claim.epoch + 1 }]) {
+      assert.equal(new ConversationContextDelivery(value, turn, changed, "profile").knownMessageIds.size, 0);
+    }
+    assert.equal(new ConversationContextDelivery(value, turn, claim, "other-profile").knownMessageIds.size, 0);
+    await assert.rejects(second.acknowledge(restarted, { ...claim, token: crypto.randomUUID() }, "turn2", context, []), /OWNERSHIP_CHANGED/);
+    await restarted.settle(claim, "unspawned");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

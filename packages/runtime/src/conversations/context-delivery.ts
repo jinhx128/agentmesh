@@ -1,0 +1,62 @@
+import { createHash, randomUUID } from "node:crypto";
+import { unlinkSync } from "node:fs";
+import path from "node:path";
+import { z } from "zod";
+import type { Conversation } from "@agentmesh/core";
+import type { ConversationTurn } from "./executor.js";
+import type { conversationContext } from "./context.js";
+import type { RoomMemberSessionClaim, RoomMemberSessionStore } from "../rooms/member-session.js";
+import { readRoomFile, replaceRoomFile, withRoomTransaction, writeRoomFile } from "../rooms/transactions.js";
+
+const Receipt = z.strictObject({
+  schemaVersion: z.literal(1), bindingHash: z.string().regex(/^[a-f0-9]{64}$/),
+  messageIds: z.array(z.string().min(1)).max(10000), materialHashes: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(10000),
+  lastTurnId: z.string().min(1),
+});
+const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+/** Private delivery receipt, scoped to the actual owned native session. Preparing a
+ * turn never acknowledges delivery. A legacy session without a receipt bootstraps
+ * once; a replacement session cannot inherit an old session's receipt. */
+export class ConversationContextDelivery {
+  readonly knownMessageIds = new Set<string>();
+  private readonly materialHashes = new Set<string>();
+  private readonly bindingHash: string;
+  private readonly file: string;
+  constructor(value: Conversation, turn: ConversationTurn, private readonly claim: RoomMemberSessionClaim, private readonly identityHash: string) {
+    this.bindingHash = hash([claim.key, claim.epoch, claim.sessionId, identityHash]);
+    this.file = path.join(claim.directory, "context-delivery.json");
+    if (claim.mode !== "resume") return;
+    let receipt: z.infer<typeof Receipt>;
+    try { receipt = Receipt.parse(JSON.parse(readRoomFile(this.file).toString("utf8"))); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return; throw error; }
+    if (receipt.bindingHash !== this.bindingHash) return;
+    for (const id of receipt.messageIds) this.knownMessageIds.add(id);
+    for (const digest of receipt.materialHashes) this.materialHashes.add(digest);
+    // The provider has already generated its own last reply. Its public ID only
+    // exists after executor.finish, so resolve it on the next turn.
+    const previous = value.turns?.find(item => item.id === receipt.lastTurnId);
+    if (previous?.participantId === turn.participantId && previous.epoch === turn.epoch && previous.channel === turn.channel
+      && (turn.channel !== "execution" || previous.executionEpoch === turn.executionEpoch)) {
+      for (const message of value.transport?.messages ?? []) for (const delivery of message.deliveries ?? []) {
+        if (delivery.turnId === previous.id && delivery.participantId === turn.participantId && delivery.outputMessageId) this.knownMessageIds.add(delivery.outputMessageId);
+      }
+    }
+  }
+  pendingMaterials<T>(materials: T[]): T[] { return materials.filter(material => !this.materialHashes.has(hash(material))); }
+  async acknowledge(sessions: RoomMemberSessionStore, settledClaim: RoomMemberSessionClaim, turnId: string, context: ReturnType<typeof conversationContext>, materials: unknown[]): Promise<void> {
+    if (settledClaim.key !== this.claim.key || settledClaim.epoch !== this.claim.epoch || settledClaim.token !== this.claim.token) throw new Error("CONTEXT_DELIVERY_OWNERSHIP_CHANGED");
+    const receipt = Receipt.parse({ schemaVersion: 1, bindingHash: hash([settledClaim.key, settledClaim.epoch, settledClaim.sessionId, this.identityHash]), lastTurnId: turnId,
+      messageIds: [...new Set([...this.knownMessageIds, ...context.inputMessageIds])],
+      materialHashes: [...new Set([...this.materialHashes, ...materials.map(hash)])] });
+    await withRoomTransaction(this.claim.directory, () => {
+      sessions.assertOwned(settledClaim);
+      const temporary = path.join(this.claim.directory, `.context-${randomUUID()}`);
+      let owned = false;
+      try {
+        writeRoomFile(temporary, JSON.stringify(receipt), () => { owned = true; });
+        replaceRoomFile(temporary, this.file); owned = false;
+      } finally { if (owned) unlinkSync(temporary); }
+    });
+  }
+}
