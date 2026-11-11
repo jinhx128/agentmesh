@@ -23,6 +23,7 @@ import { createConversationAttachmentApi } from "../packages/runtime/src/convers
 import { ConversationIntentClassifier } from "../packages/runtime/src/conversations/intent-classifier.js";
 import { InvocationResourcePermits } from "../packages/runtime/src/invocations/resource-permits.js";
 import { startResourceInvocation } from "../packages/runtime/src/invocations/resource-invocation.js";
+import { attachConversationImages, type ConversationImage } from "../packages/runtime/src/conversations/image-input.js";
 
 const profile = { toolId: "antigravity-cli", model: "gemini-fixture-low", reasoningEffort: "low" };
 const id = "agy-session-12345678";
@@ -54,7 +55,7 @@ fs.mkdirSync(dir,{recursive:true,mode:0o700});
 function send(v){process.stdout.write(JSON.stringify({jsonrpc:'2.0',...v})+'\\n');}
 function config(){return [{id:'model',type:'select',currentValue:model,options:['gemini-fixture','claude-fixture'].map(value=>({value,name:value}))},...(model.startsWith('gemini')?[{id:'thought_level',type:'select',currentValue:effort,options:['low','medium','high'].map(value=>({value,name:value}))}]:[])];}
 rl.createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line),p=m.params||{};fs.appendFileSync(root+'/rpc.jsonl',JSON.stringify({method:m.method,params:p,home,cwd:process.cwd()})+'\\n');
-if(m.method==='initialize')return send({id:m.id,result:{protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.5'},agentCapabilities:{loadSession:true}}});
+if(m.method==='initialize')return send({id:m.id,result:{protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.5'},agentCapabilities:{loadSession:true,promptCapabilities:{image:scenario!=='no-image'}}}});
 if(m.method==='session/new'){session='agy-'+crypto.randomUUID();fs.writeFileSync(path.join(dir,session+'.json'),JSON.stringify({secret:''}));return send({id:m.id,result:{sessionId:session,models:{availableModels:[{modelId:'gemini-fixture-low',name:'Gemini Fixture'},{modelId:'claude-fixture',name:'Claude Fixture'}]},configOptions:config()}});}
 if(m.method==='session/load'){session=p.sessionId;const file=path.join(dir,session+'.json');return fs.existsSync(file)?send({id:m.id,result:{configOptions:config(),models:{availableModels:[{modelId:'gemini-fixture-low'},{modelId:'claude-fixture'}]}}}):send({id:m.id,error:{code:-32001,message:'missing session'}});}
 if(m.method==='session/set_model')return send({id:m.id,error:{code:-32602,message:'use config receipt'}});
@@ -86,9 +87,9 @@ if(m.id!==undefined&&m.method)send({id:m.id,error:{code:-32601,message:'unsuppor
   try { await body(root); } finally { process.env.PATH = oldPath; rmSync(root, { recursive: true, force: true }); }
 }
 
-async function invoke(root: string, prompt: string, mode: "fresh" | "resume" = "fresh", sessionId = id, signal?: AbortSignal) {
+async function invoke(root: string, prompt: string, mode: "fresh" | "resume" = "fresh", sessionId = id, signal?: AbortSignal, images: ConversationImage[] = []) {
   const provider = await prepareConversationProvider(profile, { historyIsolation: true });
-  const prepared = provider.invocation(prompt, root + "/private-cwd", { mode, sessionId }, root + "/owned");
+  const prepared = attachConversationImages(profile.toolId, provider.invocation(prompt, root + "/private-cwd", { mode, sessionId }, root + "/owned"), images, root + "/owned").invocation;
   const child = spawn(prepared.command[0], prepared.command.slice(1), { cwd: root + "/private-cwd", env: { ...provider.execution.env, ...prepared.env }, stdio: ["pipe", "pipe", "pipe"] });
   let stdout = "", stderr = "";
   child.stdout.on("data", data => stdout += data); child.stderr.on("data", data => stderr += data);
@@ -113,6 +114,14 @@ test("agy ACP fresh and resume keep a private native ID, model and effort withou
   assert.equal(calls.filter(c => c.method === "session/load").length, 1);
   assert.ok(calls.some(c => c.method === "session/set_config_option" && c.params.value === "low"));
 }));
+
+for (const supported of [true, false]) test(`agy image prompt ${supported ? "includes actual image blocks" : "rejects a server without image capability"}`, async () => fixture(async root => {
+  const image: ConversationImage = { mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/rZkAAAAASUVORK5CYII=" };
+  const result = await invoke(root, "describe the attached picture", "fresh", id, undefined, [image]);
+  const prompts = rpc(root).filter(call => call.method === "session/prompt");
+  if (supported) { assert.equal(result.exitCode, 0); assert.deepEqual(prompts[0].params.prompt[1], { type: "image", mimeType: image.mimeType, data: image.data }); }
+  else { assert.notEqual(result.exitCode, 0); assert.equal(prompts.length, 0); }
+}, supported ? "normal" : "no-image"));
 
 for (const scenario of ["wrong-id", "permission", "tool", "malformed", "unfinished", "ignored-config", "abnormal-exit"]) test(`agy ACP rejects ${scenario} without a successful final`, async () => fixture(async root => {
   const output = await invoke(root, "hello");
@@ -263,7 +272,7 @@ for (const partial of [false, true]) test(`agy ${partial ? "selected" : "zero"} 
     assert.equal(prompts.length, 2); assert.equal(prompts[0].params.sessionId, prompts[1].params.sessionId);
     assert.ok(prompts.every(c => !JSON.stringify(c).includes("HIDDEN_HISTORY_8483")));
     assert.ok(calls.every(c => !c.cwd.startsWith(root + "/workspace")));
-    if (partial) assert.ok(prompts.every(c => JSON.stringify(c).includes("AUTHORIZED_HISTORY_5819")));
+    if (partial) { assert.ok(JSON.stringify(prompts[0]).includes("AUTHORIZED_HISTORY_5819")); assert.equal(JSON.stringify(prompts[1]).includes("AUTHORIZED_HISTORY_5819"), false, "resume must reuse the native session's authorized history"); }
     const nativeRoot = root + "/client-v1.provider-sessions/antigravity";
     assert.equal(readdirSync(nativeRoot).length, 1);
     value = await client.show(ws.id, c); await client.command(ws.id, c, { kind: "delete" }, "delete", value.revision);

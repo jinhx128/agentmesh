@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { conversationImageMime, MAX_CONVERSATION_IMAGE_BYTES, type ConversationImage } from "./image-input.js";
 
 const MAX_BYTES = 8 * 1024 * 1024;
 type RecordValue = Record<string, any>;
@@ -21,6 +22,7 @@ export class AntigravityAcp {
   private text = "";
   private options: RecordValue[] = [];
   private models: string[] = [];
+  private imageInput = false;
   private readonly closed: Promise<void>;
   constructor(command: string, home: string, private readonly cwd: string) {
     this.child = spawn(command, ["acp", "--gemini-dir", home, "--app-data-dir", "agentmesh", "--agent", "agentmesh",
@@ -88,6 +90,7 @@ export class AntigravityAcp {
   async initialize() {
     const result = await this.call("initialize", { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "AgentMesh", version: "0.3.5" } });
     if (result.protocolVersion !== 1 || result.agentCapabilities?.loadSession !== true || result.agentInfo?.version !== "1.5.5") throw new Error("AGY_ACP_UNSUPPORTED");
+    this.imageInput = result.agentCapabilities?.promptCapabilities?.image === true;
   }
   async open(session?: { mode: "fresh" | "resume"; sessionId: string }) {
     if (session && (!["fresh", "resume"].includes(session.mode) || !/^[A-Za-z0-9_-]{8,200}$/.test(session.sessionId))) throw new Error("AGY_ACP_SESSION_INVALID");
@@ -138,9 +141,12 @@ export class AntigravityAcp {
     }
     return { models: this.models, modelReasoningEfforts: efforts };
   }
-  async prompt(prompt: string) {
+  async prompt(prompt: string, images: ConversationImage[] = []) {
+    if (images.length && !this.imageInput) throw new Error("AGY_IMAGE_INPUT_UNSUPPORTED");
+    if (images.length > 8 || images.some(image => typeof image.data !== "string" || Buffer.byteLength(image.data, "base64") > MAX_CONVERSATION_IMAGE_BYTES
+      || conversationImageMime(Buffer.from(image.data, "base64")) !== image.mimeType)) throw new Error("AGY_IMAGE_INPUT_INVALID");
     this.text = ""; this.active = true;
-    const result = await this.call("session/prompt", { sessionId: this.sessionId, prompt: [{ type: "text", text: prompt }] });
+    const result = await this.call("session/prompt", { sessionId: this.sessionId, prompt: [{ type: "text", text: prompt }, ...images.map(image => ({ type: "image", data: image.data, mimeType: image.mimeType }))] });
     this.active = false;
     if (this.failure) throw this.failure;
     if (result.stopReason !== "end_turn" || !this.text.trim()) throw new Error("AGY_ACP_INCOMPLETE_TURN");
@@ -167,7 +173,7 @@ export class AntigravityAcp {
 
 async function main() {
   let bytes = 0, input = "";
-  for await (const data of process.stdin) { bytes += data.length; if (bytes > MAX_BYTES) throw new Error("AGY_INPUT_OVERFLOW"); input += data; }
+  for await (const data of process.stdin) { bytes += data.length; if (bytes > 24 * 1024 * 1024) throw new Error("AGY_INPUT_OVERFLOW"); input += data; }
   const options = JSON.parse(input);
   if (!record(options) || !["command", "home", "cwd"].every(key => typeof options[key] === "string")
     || options.mode !== "catalog" && !["model", "effort", "prompt"].every(key => typeof options[key] === "string")) throw new Error("AGY_INPUT_INVALID");
@@ -186,7 +192,7 @@ async function main() {
     const available = session.models?.availableModels;
     if (Array.isArray(available) && !available.some((entry: RecordValue) => entry.modelId === options.model)) throw new Error("AGY_MODEL_UNSUPPORTED");
     await client.configure(options.model, options.effort);
-    const final = await client.prompt(options.prompt);
+    const final = await client.prompt(options.prompt, options.images);
     await client.close(); client.assertHealthy();
     if (cancelled) throw new Error("AGY_ACP_CANCELLED");
     // One normalized, successful lifecycle. No final is emitted for RPC errors,

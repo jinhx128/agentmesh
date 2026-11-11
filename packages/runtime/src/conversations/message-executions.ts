@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { ConversationExecutionSchema, ConversationWorkActionSchema, type Conversation, type ConversationExecution, type ConversationWorkOutput } from "@agentmesh/core";
 import { ConversationControlError } from "./control-error.js";
+import { attachmentAccess } from "./attachments.js";
 
 type Turn = NonNullable<Conversation["turns"]>[number];
 type Message = NonNullable<Conversation["transport"]>["messages"][number];
@@ -27,7 +28,8 @@ export function claimMessageExecution(value: Conversation, message: Message, par
     if (message.internal || message.executionId) reject("EXECUTION_NOT_FOUND");
     execution = ConversationExecutionSchema.parse({ id: `x-${randomUUID()}`, rootMessageId: message.id, ownerParticipantId: participantId, revision: 0, state: "active",
       budget: { calls: 0, maxCalls: 8, elapsedMs: 0, maxDurationMs: 300000 }, delegations: [], resultMessageId: null, closingMessageId: null,
-      ...(value.executionRootId && (value.fileScope?.grants.some(g => g.participantId === participantId && g.epoch === turn.epoch) || message.attachmentIds?.length)
+      ...(value.executionRootId && (value.fileScope?.grants.some(g => g.participantId === participantId && g.epoch === turn.epoch) || message.attachmentIds?.length
+        || value.attachments?.some(attachment => attachmentAccess(value, attachment.id, participantId)))
         ? { files: { rootId: value.executionRootId, scopeRevision: value.fileScope?.revision ?? 0, evidence: [] } } : {}) });
     (value.executions ??= []).push(execution);
   }

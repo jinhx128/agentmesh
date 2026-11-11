@@ -8,6 +8,7 @@ import { ConversationExecutor } from "../packages/runtime/src/conversations/exec
 import { NativeConversationRunner } from "../packages/runtime/src/conversations/native-runner.js";
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
+import { createConversationAttachmentApi } from "../packages/runtime/src/conversations/attachment-api.js";
 import { RoomMemberSessionStore } from "../packages/runtime/src/rooms/member-session.js";
 import { ConversationContextDelivery } from "../packages/runtime/src/conversations/context-delivery.js";
 import type { Conversation } from "@agentmesh/core";
@@ -30,7 +31,8 @@ else { let input=''; process.stdin.on('data',c=>input+=c); process.stdin.on('end
 }); }`, { mode: 0o700 });
   process.env.PATH = bin + path.delimiter + oldPath;
   const api = createConversationApi({ root: path.join(root, "authority"), validateProfile: async p => p, validateHistoryIsolation: async () => true });
-  const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
+  const attachments = createConversationAttachmentApi(api);
+  const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: async (req, res, context) => await attachments.handle(req, res) || await api.handle(req, res, context), onStart: api.start, onStop: api.stop });
   const executor = new ConversationExecutor(api, new NativeConversationRunner(api));
   try {
     const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace);
@@ -38,17 +40,22 @@ else { let input=''; process.stdin.on('data',c=>input+=c); process.stdin.on('end
     const id = (await client.create({ workspaceId: ws.id, title: "incremental", mode: "team", primaryParticipantIndex: 0,
       participants: ["A", "B"].map(name => ({ profileId: "direct", name, profile })) })).conversationId;
     const participants = api.store.read(ws.id, id).participants;
-    const send = async (text: string, member = participants[0].id) => {
+    const send = async (text: string, member = participants[0].id, attachmentIds: string[] = []) => {
       const before = api.store.read(ws.id, id);
-      await client.command(ws.id, id, { kind: "send", text, participantIds: [member] }, crypto.randomUUID(), before.revision);
+      await client.command(ws.id, id, { kind: "send", text, participantIds: [member], attachmentIds }, crypto.randomUUID(), before.revision);
       await executor.tick(); await executor.idle();
       const after = api.store.read(ws.id, id);
       assert.equal(after.turns!.at(-1)!.state, "succeeded");
     };
-    await send("FIRST_UNIQUE_REQUEST");
+    const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/rZkAAAAASUVORK5CYII=", "base64");
+    const uploaded = await client.uploadAttachment(ws.id, id, { name: "image.png", mimeType: "image/png", bytes }, participants.map(member => ({ participantId: member.id, access: "read" })));
+    await send("FIRST_UNIQUE_REQUEST", participants[0].id, [uploaded.attachment.id]);
     await send("SECOND_UNIQUE_REQUEST");
     let prompts = readFileSync(capture, "utf8").trim().split("\n").map(line => JSON.parse(line));
     assert.equal(prompts[0].id, prompts[1].id);
+    assert.ok(prompts[0].args.includes("--input-format"));
+    assert.deepEqual(Buffer.from(JSON.parse(prompts[0].input).message.content[1].source.data, "base64"), bytes);
+    assert.equal(prompts[1].args.includes("--input-format"), false, "the same image must not be resent on resume");
     assert.match(prompts[1].input, /SECOND_UNIQUE_REQUEST/);
     assert.doesNotMatch(prompts[1].input, /FIRST_UNIQUE_REQUEST|native reply/, "a native session already contains its prior user input and own reply");
     await send("B_FIRST_REQUEST", participants[1].id);

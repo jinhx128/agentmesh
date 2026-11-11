@@ -117,7 +117,7 @@ for (const partial of [false, true]) test(`${partial ? "partial" : "zero"}-histo
     assert.equal(prompts.length, 2); assert.equal(prompts[0].id, prompts[1].id);
     assert.ok(prompts.every(p => p.isolated && !p.prompt.includes("HIDDEN_HISTORY_73542")));
     assert.equal(api.store.read(ws.id, c).providerSessionBindings.length, 1);
-    if (partial) assert.ok(prompts.every(p => p.prompt.includes("AUTHORIZED_HISTORY_7812")));
+    if (partial) { assert.ok(prompts[0].prompt.includes("AUTHORIZED_HISTORY_7812")); assert.equal(prompts[1].prompt.includes("AUTHORIZED_HISTORY_7812"), false, "resume must reuse the native session's authorized history"); }
     value = await client.show(ws.id, c); isolationAllowed = false;
     await assert.rejects(client.command(ws.id, c, { kind: "member.config", participantId: b, expectedEpoch: 1, replaceSession: true,
       profile: { ...profile, model: "other/model" } }, "change-model", value.revision), /HISTORY_ISOLATION_UNVERIFIED/);

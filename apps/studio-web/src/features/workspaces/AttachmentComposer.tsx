@@ -1,5 +1,5 @@
 import { Alert, Button, Card, Checkbox, Group, Progress, Select, Stack, Text } from "@mantine/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { ConversationView, Receipt } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
 import { readPendingUploads, uploadStorageKey, writePendingUploads, type PendingUpload } from "./storage.js";
@@ -19,19 +19,57 @@ async function hashUploadSource(file: UploadSource): Promise<string> {
     return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 interface DroppedItems { files: Array<{ id: string; name: string; size: number }>; errors: string[] }
+export interface AttachmentComposerHandle { addFiles: (files: File[]) => void; openPicker: () => void }
+export function attachmentMimeType(name: string, type: string) {
+    if (type && type !== "application/octet-stream") return type;
+    return ({ png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" } as Record<string, string>)[name.split(".").at(-1)?.toLowerCase() ?? ""] ?? (type || "application/octet-stream");
+}
 function base64(bytes: Uint8Array) { let text = ""; for (let offset = 0; offset < bytes.length; offset += 32768)
     text += String.fromCharCode(...bytes.subarray(offset, offset + 32768)); return btoa(text); }
-export function AttachmentComposer({ client, conversation, selectedIds, onSelected, onBusy }: {
+export function draftFileError(files: Array<Pick<File, "name" | "size" | "type">>): string | undefined {
+    if (files.length > 16) return "每条消息最多选择 16 个附件。";
+    if (files.some(file => file.size > 128 * 1024 * 1024)) return "单个附件不能超过 128 MiB。";
+    if (files.some(file => /^image\/(png|jpeg|gif|webp)$/.test(attachmentMimeType(file.name, file.type)) && file.size > 5 * 1024 * 1024)) return "单张图片不能超过 5 MiB，请压缩后再发送。";
+    const images = files.filter(file => /^image\/(png|jpeg|gif|webp)$/.test(attachmentMimeType(file.name, file.type)));
+    if (images.length > 8 || images.reduce((sum, file) => sum + file.size, 0) > 16 * 1024 * 1024) return "每条消息最多发送 8 张图片，图片合计不能超过 16 MiB。";
+    return undefined;
+}
+/** First-message uploads use the same server-owned byte protocol and stable
+ * request IDs, so retrying creation never duplicates the conversation or files. */
+export async function uploadDraftAttachments(client: StudioApiClient, conversation: ConversationView, files: File[], requestId: string): Promise<string[]> {
+    const error = draftFileError(files); if (error) throw new Error(error);
+    const route = `/api/v1/conversations/${encodeURIComponent(conversation.id)}/attachments`;
+    const scope = `?workspaceId=${encodeURIComponent(conversation.workspaceId)}`, ids: string[] = [];
+    for (const [index, file] of files.entries()) {
+        const source: UploadSource = { name: file.name, type: attachmentMimeType(file.name, file.type), size: file.size,
+            read: async (offset, length) => new Uint8Array(await file.slice(offset, offset + length).arrayBuffer()) };
+        const contentHash = await hashUploadSource(source);
+        const upload = await client.postJson<{ id: string; offset: number }>(route + "/uploads" + scope, { requestId: `${requestId}-${index}`, name: source.name, mimeType: source.type, size: source.size, contentHash });
+        for (let offset = upload.offset; offset < file.size;) {
+            const bytes = await source.read(offset, Math.min(128 * 1024, file.size - offset));
+            const next = await client.postJson<{ offset: number }>(`${route}/uploads/${encodeURIComponent(upload.id)}/chunk${scope}`, { offset, data: base64(bytes) });
+            if (next.offset !== offset + bytes.length) throw new Error("附件上传进度异常，请重试。");
+            offset = next.offset;
+        }
+        const completed = await client.postJson<{ attachment: Attachment }>(`${route}/uploads/${encodeURIComponent(upload.id)}/complete${scope}`, { permissions: [{ participantId: conversation.primaryParticipantId, access: "read" }] });
+        ids.push(completed.attachment.id);
+    }
+    return ids;
+}
+export function AttachmentComposer({ client, conversation, selectedIds, onSelected, onBusy, handleRef, recipientIds }: {
     client: StudioApiClient;
     conversation: ConversationView;
     selectedIds: string[];
     onSelected: (ids: string[]) => void;
     onBusy: (busy: boolean) => void;
+    handleRef?: Ref<AttachmentComposerHandle>;
+    recipientIds?: string[];
 }) {
     const storageKey = uploadStorageKey(conversation.workspaceId, conversation.id);
     const [uploads, setUploads] = useState<PendingUpload[]>(() => readPendingUploads(storageKey));
     const [fresh, setFresh] = useState<Record<string, Attachment>>({}), [error, setError] = useState<string>();
     const [preparing, setPreparing] = useState(0), pendingSources = useRef(Promise.resolve());
+    const pendingFiles = useRef<UploadSource[]>([]);
     const uploadsRef = useRef(uploads); uploadsRef.current = uploads;
     const [replacement, setReplacement] = useState<{
         attachment: Attachment;
@@ -56,7 +94,9 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
             setError("单个附件不能超过128 MiB。");
             return;
         }
+        if (/^image\/(png|jpeg|gif|webp)$/.test(file.type) && file.size > 5 * 1024 * 1024) { setError("单张图片不能超过 5 MiB，请压缩后再发送。"); return; }
         const contentHash = await hashUploadSource(file);
+        if (!alive.current) return;
         const prior = uploadsRef.current.find(upload => upload.name === file.name && upload.size === file.size && upload.contentHash === contentHash && ["waiting_file", "failed"].includes(upload.state));
         const item: PendingUpload = prior ? { ...prior, state: "uploading", error: undefined } : { key: crypto.randomUUID(), requestId: crypto.randomUUID(), name: file.name, size: file.size, contentHash, mimeType: file.type || "application/octet-stream", offset: 0, state: "uploading" };
         setUploads(current => prior ? current.map(upload => upload.key === prior.key ? item : upload) : [...current, item]);
@@ -85,7 +125,7 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
                 throw new Error("UPLOAD_CANCELLED");
             const completed = await client.postJson<{
                 attachment: Attachment;
-            }>(route(`/uploads/${encodeURIComponent(started.id)}/complete`), { permissions: [{ participantId: conversation.primaryParticipantId, access: "read" }] });
+            }>(route(`/uploads/${encodeURIComponent(started.id)}/complete`), { permissions: [...new Set(recipientIds?.length ? recipientIds : [conversation.primaryParticipantId])].map(participantId => ({ participantId, access: "read" })) });
             if (cancelled.current.has(item.key)) {
                 update(item.key, { state: "cancelled" });
                 return;
@@ -105,9 +145,15 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
         }
     };
     const uploadRef = useRef(uploadFile); uploadRef.current = uploadFile;
+    const selectedFiles = useRef<Array<{ name: string; size: number; type: string }>>([]);
+    selectedFiles.current = selectedIds.flatMap(id => { const attachment = attachments.get(id); return attachment ? [{ name: attachment.name, size: attachment.size, type: attachment.mimeType }] : []; });
     const enqueueFile = (file: UploadSource) => {
+        const error = draftFileError([...selectedFiles.current, ...pendingFiles.current, file]);
+        if (error || !alive.current) { if (alive.current && error) setError(error); void file.release?.().catch(() => {}); return; }
+        pendingFiles.current.push(file);
         setPreparing(count => count + 1);
-        pendingSources.current = pendingSources.current.then(() => uploadRef.current(file)).catch(failure => { if (alive.current) setError(String(failure)); }).finally(async () => {
+        pendingSources.current = pendingSources.current.then(() => alive.current ? uploadRef.current(file) : undefined).catch(failure => { if (alive.current) setError(String(failure)); }).finally(async () => {
+            pendingFiles.current = pendingFiles.current.filter(item => item !== file);
             await file.release?.().catch(() => {});
             if (alive.current) setPreparing(count => count - 1);
         });
@@ -118,7 +164,8 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
             const unlisten = await listen<DroppedItems>("agentmesh://items-dropped", event => {
                 if (disposed) return;
                 if (event.payload.errors.length) setError(event.payload.errors.join(" · "));
-                for (const file of event.payload.files) enqueueFile({ name: file.name, size: file.size, type: "application/octet-stream",
+                if (event.payload.files.length > 16) { setError("每次最多添加 16 个附件。"); for (const file of event.payload.files.slice(16)) void invoke("desktop_drop_file_release", { id: file.id }).catch(() => {}); }
+                for (const file of event.payload.files.slice(0, 16)) enqueueFile({ name: file.name, size: file.size, type: attachmentMimeType(file.name, ""),
                     read: async (offset, length) => { const encoded = await invoke<string>("desktop_drop_file_chunk", { id: file.id, offset, length }); return Uint8Array.from(atob(encoded), char => char.charCodeAt(0)); },
                     release: () => invoke<void>("desktop_drop_file_release", { id: file.id }),
                 });
@@ -127,9 +174,12 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
         }).catch(() => {});
         return () => { disposed = true; release?.(); };
     }, []);
-    const choose = (files: FileList | null) => { if (files)
-        for (const file of Array.from(files).slice(0, 16))
-            enqueueFile({ name: file.name, size: file.size, type: file.type, read: async (offset, length) => new Uint8Array(await file.slice(offset, offset + length).arrayBuffer()) }); };
+    const choose = (files: FileList | File[] | null) => { if (files) {
+        const next = Array.from(files), error = draftFileError([...selectedFiles.current, ...pendingFiles.current, ...next]);
+        if (error) { setError(error); return; }
+        for (const file of next) enqueueFile({ name: file.name, size: file.size, type: attachmentMimeType(file.name, file.type), read: async (offset, length) => new Uint8Array(await file.slice(offset, offset + length).arrayBuffer()) });
+    } };
+    useImperativeHandle(handleRef, () => ({ addFiles: choose, openPicker: () => input.current?.click() }));
     const permissions = async (attachment: Attachment, next: Permission[], replace = false) => {
         setError(undefined);
         try {
@@ -156,7 +206,7 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
                 setReplacement({ attachment, permissions: next });
         }
     };
-    return <Stack gap="xs" onDragOver={event => { if (event.dataTransfer.types.includes("Files")) {
+    return <Stack gap="xs" className="composer-attachment-tray" onDragOver={event => { if (event.dataTransfer.types.includes("Files")) {
         event.preventDefault();
         event.stopPropagation();
     } }} onDrop={event => { if (event.dataTransfer.files.length) {
@@ -165,15 +215,15 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
         choose(event.dataTransfer.files);
     } }}>
     <input ref={input} type="file" multiple hidden onChange={event => { choose(event.currentTarget.files); event.currentTarget.value = ""; }}/>
-    <Group><Button size="xs" variant="light" onClick={() => input.current?.click()}>选择文件或拖拽到这里</Button><Text size="xs" c="dimmed">上传副本，源文件保持原样；每个附件分别授权。</Text></Group>
+    {!handleRef && <Button size="xs" variant="light" onClick={() => input.current?.click()}>添加图片或文件</Button>}
     {error && <Alert color="red">{error}</Alert>}
     {preparing > 0 && <Text size="xs" c="dimmed">正在核对源文件内容并上传（{preparing} 个文件），完成后才能发送。</Text>}
     {replacement && <Alert color="yellow"><Text size="sm">收窄权限需要在安全边界替换有关成员绑定。旧工具私有记忆可能不保留；活动或未知调用必须先核对。</Text><Button size="xs" mt="xs" onClick={() => void permissions(replacement.attachment, replacement.permissions, true)}>确认替换后应用此权限</Button></Alert>}
     {uploads.filter(upload => upload.state !== "ready").map(upload => <Card key={upload.key} withBorder p="xs"><Group justify="space-between"><Text size="sm">{upload.name} · {upload.state === "uploading" ? "上传中" : upload.state === "waiting_file" ? "重新选择同一文件以恢复" : upload.state === "cancelled" ? "已取消" : "上传失败，可重新选择重试"}</Text>{upload.state === "uploading" && <Button size="compact-xs" variant="subtle" onClick={() => { cancelled.current.add(upload.key); if (upload.uploadId)
         void client.postJson(route(`/uploads/${encodeURIComponent(upload.uploadId)}/cancel`), {}).catch(failure => setError(String(failure))); update(upload.key, { state: "cancelled" }); }}>取消上传</Button>}</Group><Progress value={upload.size ? upload.offset / upload.size * 100 : 0}/>{upload.error && <Text size="xs" c="red">{upload.error}</Text>}</Card>)}
-    {[...attachments.values()].map(attachment => <Card key={attachment.id} withBorder p="xs"><Stack gap={4}><Group justify="space-between"><Checkbox label={`${attachment.name} · ${attachment.size} 字节`} checked={selectedIds.includes(attachment.id)} onChange={event => onSelected(event.currentTarget.checked ? [...selectedIds, attachment.id] : selectedIds.filter(id => id !== attachment.id))}/><a href={route(`/${encodeURIComponent(attachment.id)}/content`)} download={attachment.name}>下载副本</a></Group>
-      <Group gap="xs">{conversation.participants.filter(member => member.enabled).map(member => { const allowed = attachment.permissions.find(permission => permission.participantId === member.id); return <Group key={member.id} gap={4}><Checkbox label={member.name} checked={!!allowed} onChange={event => void permissions(attachment, event.currentTarget.checked ? [...attachment.permissions.map(({ participantId, access }) => ({ participantId, access })), { participantId: member.id, access: "read" }] : attachment.permissions.filter(permission => permission.participantId !== member.id).map(({ participantId, access }) => ({ participantId, access })))}/>{allowed && <Select aria-label={`${attachment.name} 对 ${member.name} 的访问权限`} size="xs" w={100} value={allowed.access} data={[{ value: "read", label: "只读" }, { value: "edit", label: "可编辑" }]} onChange={access => { if (access === "read" || access === "edit")
+    {[...attachments.values()].filter(attachment => selectedIds.includes(attachment.id)).map(attachment => <Card key={attachment.id} withBorder p="xs" className="composer-attachment-card"><Stack gap={6}><Group justify="space-between" wrap="nowrap"><div className="composer-attachment-file">{/^image\/(png|jpeg|gif|webp)$/.test(attachment.mimeType) ? <img src={route(`/${encodeURIComponent(attachment.id)}/content`)} alt={attachment.name}/> : <span className="composer-file-icon" aria-hidden="true">▤</span>}<span><strong title={attachment.name}>{attachment.name}</strong><small>{attachment.size < 1024 ? `${attachment.size} B` : attachment.size < 1024 * 1024 ? `${Math.ceil(attachment.size / 1024)} KB` : `${(attachment.size / 1024 / 1024).toFixed(1)} MB`} · {attachment.permissions.map(permission => conversation.participants.find(member => member.id === permission.participantId)?.name).filter(Boolean).join("、") || "尚未选择成员"}</small></span></div><Button size="compact-xs" variant="subtle" aria-label={`移除附件 ${attachment.name}`} onClick={() => onSelected(selectedIds.filter(id => id !== attachment.id))}>×</Button></Group>
+      <details className="composer-attachment-permissions"><summary>可见成员与访问方式</summary><Group gap="xs">{conversation.participants.filter(member => member.enabled).map(member => { const allowed = attachment.permissions.find(permission => permission.participantId === member.id); return <Group key={member.id} gap={4}><Checkbox label={member.name} checked={!!allowed} onChange={event => void permissions(attachment, event.currentTarget.checked ? [...attachment.permissions.map(({ participantId, access }) => ({ participantId, access })), { participantId: member.id, access: "read" }] : attachment.permissions.filter(permission => permission.participantId !== member.id).map(({ participantId, access }) => ({ participantId, access })))}/>{allowed && <Select aria-label={`${attachment.name} 对 ${member.name} 的访问权限`} size="xs" w={100} value={allowed.access} allowDeselect={false} data={[{ value: "read", label: "只读" }, { value: "edit", label: "可编辑" }]} onChange={access => { if (access === "read" || access === "edit")
             void permissions(attachment, attachment.permissions.map(permission => ({ participantId: permission.participantId, access: permission.participantId === member.id ? access : permission.access }))); }}/>}</Group>; })}</Group>
-    </Stack></Card>)}
+    </details></Stack></Card>)}
   </Stack>;
 }

@@ -18,6 +18,7 @@ import { MemberActions } from "./MemberActions.js";
 import { InviteMember } from "./InviteMember.js";
 import { WorkspaceSettingsView } from "./WorkspaceSettingsView.js";
 import { ConversationComposer, type ComposerOptions } from "./ConversationComposer.js";
+import { uploadDraftAttachments } from "./AttachmentComposer.js";
 import type { ComposerResult } from "./composer.js";
 import { conversationDraftKey, deliveryExplanation, shouldAutoResumeOnOpen, type MemberChoice, type ToolOption, type WorkspaceMeta } from "./model.js";
 import { clampFilePreviewWidth, clampFilesPanelWidth, clampNavigationWidth, fitWorkspacePaneWidths, FILES_PANEL_DEFAULT_WIDTH, FILES_PANEL_MAX_WIDTH, FILES_PANEL_MIN_WIDTH, FILE_PREVIEW_DEFAULT_WIDTH, FILE_PREVIEW_MAX_WIDTH, FILE_PREVIEW_MIN_WIDTH, NAVIGATION_DEFAULT_WIDTH, NAVIGATION_MAX_WIDTH, NAVIGATION_MIN_WIDTH, readWorkspaceLayoutPreferences, WORKSPACE_RESIZER_WIDTH, writeWorkspaceLayoutPreferences } from "./storage.js";
@@ -185,7 +186,7 @@ export function WorkspaceClient() {
             setError(errorText(failure));
         }
     };
-    const create = async (title: string, members: MemberChoice[], primary: number, initialText: string) => {
+    const create = async (title: string, members: MemberChoice[], primary: number, initialText: string, files: File[] = []) => {
         setBusy(true);
         setError(undefined);
         const scope = workspaceId;
@@ -194,10 +195,11 @@ export function WorkspaceClient() {
                 workspaceId: scope, title, mode: members.length === 1 ? "single" : "team", primaryParticipantIndex: primary,
                 participants: members.map(member => ({ profileId: "direct", name: member.name.trim(), profile: { toolId: member.toolId, model: member.model, reasoningEffort: member.reasoningEffort } })),
             };
-            const digest = JSON.stringify({ input, initialText }), request = createRequest.current?.digest === digest ? createRequest.current : { digest, requestId: crypto.randomUUID(), initialRequestId: crypto.randomUUID() };
+            const digest = JSON.stringify({ input, initialText, files: files.map(file => [file.name, file.size, file.type, file.lastModified]) }), request = createRequest.current?.digest === digest ? createRequest.current : { digest, requestId: crypto.randomUUID(), initialRequestId: crypto.randomUUID() };
             createRequest.current = request;
             const receipt = await client.postJson<Receipt>("/api/v1/conversations", { schemaVersion: 1, clientId: "desktop", requestId: request.requestId, input });
-            await client.postJson<Receipt>(route(scope, receipt.conversationId, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId: request.initialRequestId, workspaceId: scope, conversationId: receipt.conversationId, command: { kind: "intent.submit", text: initialText } });
+            const attachmentIds = files.length ? await uploadDraftAttachments(client, await client.getJson<ConversationView>(route(scope, receipt.conversationId)), files, request.initialRequestId) : [];
+            await client.postJson<Receipt>(route(scope, receipt.conversationId, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId: request.initialRequestId, workspaceId: scope, conversationId: receipt.conversationId, command: { kind: "intent.submit", text: initialText, attachmentIds } });
             const list = await client.getJson<{
                 conversations: ConversationView[];
             }>("/api/v1/conversations");

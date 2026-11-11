@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { ConversationAttachmentStore } from "../packages/runtime/src/conversations/attachment-store.js";
+import { conversationMaterials } from "../packages/runtime/src/conversations/materials.js";
+import { attachConversationImages } from "../packages/runtime/src/conversations/image-input.js";
+import { fileDigest } from "../packages/runtime/src/workspaces/files.js";
+
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/rZkAAAAASUVORK5CYII=", "base64");
+test("workspace image references provide complete bytes beyond the text preview limit", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-image-reference-"))), workspace = path.join(root, "workspace");
+  mkdirSync(workspace); const bytes = Buffer.concat([png, Buffer.alloc(96 * 1024)]); writeFileSync(path.join(workspace, "image.png"), bytes);
+  const stat = statSync(workspace), store: any = { root: path.join(root, "authority"), listClientWorkspaces: () => [{ id: "w", path: workspace, label: "w", dev: stat.dev, ino: stat.ino }] };
+  const value: any = { id: "c", workspaceId: "w", executionRootId: "source:w", participants: [{ id: "a", enabled: true, sessionEpoch: 1 }], attachments: [{
+    id: "image", conversationId: "c", name: "image.png", mimeType: "image/png", size: bytes.length, contentHash: fileDigest(bytes),
+    source: { kind: "workspace", workspaceId: "w", executionRootId: "source:w", relativePath: "image.png" }, permissions: [{ participantId: "a", epoch: 1, access: "read" }],
+  }] };
+  try {
+    const [material] = await conversationMaterials(store, value, "a", { messages: [{ attachmentIds: ["image"] }] } as any);
+    assert.equal(material.status, "IMAGE_PROVIDED"); assert.deepEqual(Buffer.from(material.image!.data, "base64"), bytes);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+test("authorized image attachments supply actual image bytes while denied members receive no metadata", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-image-material-"))), authority = path.join(root, "authority");
+  mkdirSync(authority, { mode: 0o700 });
+  const store = new ConversationAttachmentStore(authority);
+  try {
+    const upload = await store.begin("w", "c", { requestId: "image", name: "screenshot.png", mimeType: "image/png", size: png.length });
+    await store.chunk("w", "c", upload.id, 0, png);
+    const completed = await store.complete("w", "c", upload.id);
+    const value: any = { id: "c", workspaceId: "w", participants: ["a", "b"].map(id => ({ id, enabled: true, sessionEpoch: 1 })),
+      attachments: [{ id: upload.id, conversationId: "c", name: "screenshot.png", mimeType: "image/png", size: png.length, contentHash: completed.contentHash,
+        source: { kind: "upload" }, permissions: [{ participantId: "a", epoch: 1, access: "read" }] }] };
+    const context: any = { messages: [{ attachmentIds: [upload.id] }] };
+    const materials: any[] = await conversationMaterials({ root: authority } as any, value, "a", context);
+    assert.equal(materials[0].status, "IMAGE_PROVIDED");
+    assert.equal(materials[0].image.mimeType, "image/png");
+    assert.deepEqual(Buffer.from(materials[0].image.data, "base64"), png);
+    assert.deepEqual(await conversationMaterials({ root: authority } as any, value, "b", context), []);
+    value.attachments[0].mimeType = "application/octet-stream";
+    assert.equal((await conversationMaterials({ root: authority } as any, value, "a", context) as any[])[0].status, "IMAGE_PROVIDED", "native file drops may not provide a MIME type");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+for (const toolId of ["claude-code-cli", "codex-cli", "opencode-cli", "antigravity-cli"]) test(`${toolId} carries images as native structured input and releases only its staged copy`, () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-image-input-")));
+  const original: any = { adapterId: toolId, command: [toolId, "run", toolId === "opencode-cli" ? "describe image" : "-"], stdin: toolId === "antigravity-cli" ? JSON.stringify({ prompt: "describe image" }) : "describe image", captureStdout: true, nonInteractive: true };
+  const image = { mimeType: "image/png" as const, data: png.toString("base64") };
+  try {
+    const prepared = attachConversationImages(toolId, original, [image], root);
+    let file: string | undefined;
+    if (toolId === "claude-code-cli") {
+      assert.ok(prepared.invocation.command.includes("--input-format"));
+      const input = JSON.parse(prepared.invocation.stdin!);
+      assert.equal(input.message.content[0].text, "describe image");
+      assert.deepEqual(Buffer.from(input.message.content[1].source.data, "base64"), png);
+    } else if (toolId === "antigravity-cli") assert.deepEqual(JSON.parse(prepared.invocation.stdin!).images, [image]);
+    else {
+      file = prepared.invocation.command[prepared.invocation.command.indexOf(toolId === "codex-cli" ? "--image" : "--file") + 1];
+      assert.deepEqual(readFileSync(file), png);
+      assert.ok(file.startsWith(root + path.sep));
+      assert.equal(prepared.invocation.command.at(-1), original.command.at(-1));
+    }
+    assert.equal(original.command.length, 3);
+    prepared.cleanup(); if (file) assert.equal(existsSync(file), false);
+    assert.throws(() => attachConversationImages(toolId, original, [{ ...image, data: Buffer.from("fake image").toString("base64") }], root), /IMAGE_INPUT_INVALID/);
+    assert.throws(() => attachConversationImages(toolId, original, Array(9).fill(image), root), /IMAGE_INPUT_TOO_LARGE/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

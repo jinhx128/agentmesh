@@ -1,8 +1,8 @@
 import { Alert, Button, Group, Modal, MultiSelect, Stack, Text, Textarea } from "@mantine/core";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
-import { AttachmentComposer } from "./AttachmentComposer.js";
+import { AttachmentComposer, type AttachmentComposerHandle } from "./AttachmentComposer.js";
 import { conversationSlashCommands, insertConversationSlash, parseConversationComposer, type ComposerResult } from "./composer.js";
 export interface ComposerOptions {
     participantIds: string[];
@@ -19,6 +19,8 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     retryMessageId?: string;
     onSubmit: (result: ComposerResult) => Promise<void>;
 }) {
+    const attachments = useRef<AttachmentComposerHandle>(null);
+    const [dragging, setDragging] = useState(false);
     const [dismissed, setDismissed] = useState(false), [composing, setComposing] = useState(false), [menuIndex, setMenuIndex] = useState(0), [uploading, setUploading] = useState(false), [error, setError] = useState<string>(), [confirm, setConfirm] = useState<Extract<ComposerResult, {
         type: "command";
     }>>();
@@ -41,10 +43,10 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     };
     const pickCommand = (command: string) => { onText(insertConversationSlash(command, text)); setDismissed(true); setMenuIndex(0); };
     const pickMember = (id: string) => { onOptions({ participantIds: [...new Set([...options.participantIds, id])] }); onText(text.replace(/@[^\s@]*$/, "")); setMenuIndex(0); };
-    return <Stack gap="xs" className="conversation-composer">
+    return <Stack gap="xs" className={`conversation-composer${dragging ? " is-file-dragging" : ""}`} onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }} onDragLeave={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false); }} onDrop={event => { setDragging(false); if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); attachments.current?.addFiles(Array.from(event.dataTransfer.files)); } }}>
   {error && <Alert color="red">{error}</Alert>}
   <details className="composer-routing"><summary>本会话 · {options.participantIds.length ? options.participantIds.map(id => members.find(m => m.id === id)?.name).join("、") : primary?.name ?? "主 Agent"} 接收 <span>选择成员 ⌄</span></summary><MultiSelect label="接收成员（留空默认主 Agent）" value={options.participantIds} data={members.map(member => ({ value: member.id, label: `@${member.name}` }))} onChange={participantIds => onOptions({ participantIds })}/></details>
-  <div className="composer-input-shell"><Textarea aria-label={`消息 · 默认给 ${primary?.name ?? "主 Agent"}`} placeholder="发送消息，输入 @ 选择成员，/ 查看操作…" value={text} onChange={event => { onText(event.currentTarget.value); setDismissed(false); setMenuIndex(0); }} minRows={3} maxRows={8} autosize onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => {
+  <div className="composer-input-shell"><Textarea aria-label={`消息 · 默认给 ${primary?.name ?? "主 Agent"}`} placeholder={dragging ? "松开发送图片或文件…" : "发送消息，输入 @ 选择成员，/ 查看操作…"} value={text} onChange={event => { onText(event.currentTarget.value); setDismissed(false); setMenuIndex(0); }} onPaste={event => { const files = Array.from(event.clipboardData.files); if (files.length) { event.preventDefault(); attachments.current?.addFiles(files); } }} minRows={3} maxRows={8} autosize onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => {
             if (composing || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
                 return;
             if (event.key === "Enter" && (event.metaKey || event.ctrlKey || !event.shiftKey)) {
@@ -76,14 +78,16 @@ export function ConversationComposer({ client, conversation, text, onText, optio
       {showCommands ? items.map((command, index) => <button type="button" key={command} className={menuIndex % Math.max(items.length, 1) === index ? "is-active" : ""} onClick={() => pickCommand(command)}><span className="composer-suggestion-icon">/</span><span><strong>/{command}</strong><small>{commandDescription(command)}</small></span><span aria-hidden="true">›</span></button>) : candidates.map((member, index) => <button type="button" key={member.id} className={index === menuIndex % candidates.length ? "is-active" : ""} onClick={() => pickMember(member.id)}><span className="composer-suggestion-icon member">@</span><span><strong>{member.name}</strong><small>{member.profile?.model ?? "会话成员"}</small></span><span aria-hidden="true">›</span></button>)}
     </div>}
   </div>
-  <details className="composer-attachments"><summary>＋ 附件{options.attachmentIds.length ? ` · 已选 ${options.attachmentIds.length} 个` : "与文件权限"}</summary><AttachmentComposer key={JSON.stringify([conversation.workspaceId, conversation.id])} client={client} conversation={conversation} selectedIds={options.attachmentIds} onSelected={attachmentIds => onOptions({ attachmentIds })} onBusy={setUploading}/></details>
-  <Group justify="flex-end"><Button disabled={!canSend} loading={busy} onClick={() => void send()}>发送</Button></Group>
+  <AttachmentComposer key={JSON.stringify([conversation.workspaceId, conversation.id])} client={client} conversation={conversation} selectedIds={options.attachmentIds} onSelected={attachmentIds => onOptions({ attachmentIds })} onBusy={setUploading} handleRef={attachments} recipientIds={options.participantIds}/>
+  <Group justify="space-between" className="composer-toolbar"><Button variant="subtle" aria-label="添加图片或文件" title="添加图片或文件，也可拖入或粘贴图片" disabled={busy} onClick={() => attachments.current?.openPicker()} leftSection={<PaperclipIcon/>}>图片 / 文件</Button><Button disabled={!canSend} loading={busy} onClick={() => void send()}>发送</Button></Group>
   <Modal opened={!!confirm} onClose={() => setConfirm(undefined)} title="确认命令影响"><Stack><Text>{confirm?.confirm}</Text><Group justify="flex-end"><Button variant="default" onClick={() => setConfirm(undefined)}>保留草稿</Button><Button color="orange" disabled={busy} onClick={() => {
             if (confirm)
                 void onSubmit(confirm).then(() => setConfirm(undefined)).catch(failure => { setConfirm(undefined); setError(String(failure)); });
         }}>确认执行</Button></Group></Stack></Modal>
  </Stack>;
 }
+
+function PaperclipIcon() { return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m8 12 6-6a3.5 3.5 0 0 1 5 5l-8 8a5 5 0 0 1-7-7l8-8M8 12l-1 1a2 2 0 0 0 3 3l7-7" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>; }
 
 function commandDescription(command: string): string {
     const descriptions: Record<string, string> = {

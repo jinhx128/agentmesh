@@ -4,7 +4,12 @@ import { ConversationAttachmentStore } from './attachment-store.js';
 import { attachmentAccess } from './attachments.js';
 import { workspaceFileService, validateWorkspaceReference } from '../workspaces/file-api.js';
 import type { ConversationStorage } from './storage.js';
-export async function conversationMaterials(store: ConversationStorage, value: Conversation, participantId: string, context: ReturnType<typeof conversationContext>) { const ids = [...new Set(context.messages.flatMap(m => m.attachmentIds ?? []))], result: unknown[] = []; let budget = 64 * 1024; for (const id of ids) {
+import { conversationImageMime, MAX_CONVERSATION_IMAGE_BYTES, type ConversationImage } from './image-input.js';
+export interface ConversationMaterial {
+    id: string; name: string; status: string; size?: number; access?: "read" | "edit" | null; hash?: string;
+    text?: string | null; truncated?: boolean; image?: ConversationImage;
+}
+export async function conversationMaterials(store: ConversationStorage, value: Conversation, participantId: string, context: ReturnType<typeof conversationContext>) { const ids = [...new Set(context.messages.flatMap(m => m.attachmentIds ?? []))], result: ConversationMaterial[] = []; let budget = 64 * 1024; for (const id of ids) {
     if (!attachmentAccess(value, id, participantId))
         continue;
     const attachment = value.attachments?.find(a => a.id === id)!;
@@ -14,7 +19,9 @@ export async function conversationMaterials(store: ConversationStorage, value: C
     else if (attachment.source.kind === 'workspace') {
         try {
             validateWorkspaceReference(store, value, id);
-            bytes = workspaceFileService(store, value).read(value.workspaceId, attachment.source.relativePath, 64 * 1024).bytes;
+            const files = workspaceFileService(store, value), preview = files.read(value.workspaceId, attachment.source.relativePath, 64 * 1024);
+            bytes = conversationImageMime(preview.bytes) && preview.size > preview.bytes.length
+                ? files.read(value.workspaceId, attachment.source.relativePath, MAX_CONVERSATION_IMAGE_BYTES).bytes : preview.bytes;
         } catch (error) {
             result.push({ id, name: attachment.name, status: /FILE_REFERENCE_STALE/.test(String(error)) ? 'REFERENCE_STALE' : 'REFERENCE_UNAVAILABLE' });
             continue;
@@ -24,9 +31,15 @@ export async function conversationMaterials(store: ConversationStorage, value: C
         result.push({ id, name: attachment.name, status: 'CONTENT_NOT_AVAILABLE' });
         continue;
     }
-    const count = Math.min(bytes.length, budget), limited = bytes.subarray(0, count), binary = limited.includes(0) || /^(image|audio|video)\//.test(attachment.mimeType);
+    const imageMime = conversationImageMime(bytes);
+    if (imageMime) {
+        if (bytes.length > MAX_CONVERSATION_IMAGE_BYTES) throw new Error('IMAGE_INPUT_TOO_LARGE');
+        result.push({ id, name: attachment.name, size: attachment.size, access: attachmentAccess(value, id, participantId), hash: attachment.contentHash,
+            status: 'IMAGE_PROVIDED', image: { mimeType: imageMime, data: bytes.toString('base64') } });
+        continue;
+    }
+    const count = Math.min(bytes.length, budget), limited = bytes.subarray(0, count), binary = limited.includes(0) || /^(image|audio|video)\//.test(attachment.mimeType)
+        || /^(application\/(pdf|zip|gzip|octet-stream))$/.test(attachment.mimeType) && !Buffer.from(limited.toString('utf8')).equals(limited);
     result.push({ id, name: attachment.name, size: attachment.size, access: attachmentAccess(value, id, participantId), hash: attachment.contentHash, text: binary ? null : limited.toString('utf8'), status: binary ? 'BINARY_METADATA_ONLY' : 'TEXT_PROVIDED', truncated: attachment.size > count });
     budget -= count;
-    if (budget <= 0)
-        break;
 } return result; }

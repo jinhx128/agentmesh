@@ -1,4 +1,5 @@
 import { Alert, Button, Group, Select, Stack, Text, Textarea, TextInput, Title, type ComboboxItem, type SelectProps } from "@mantine/core";
+import { draftFileError } from "./AttachmentComposer.js";
 import { useEffect, useRef, useState } from "react";
 import type { StudioApiClient } from "../../api/client.js";
 import { WorkspacePicker } from "./WorkspacePicker.js";
@@ -52,11 +53,55 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
   workspaceId?: string;
   onWorkspace: (workspaceId: string) => void;
   onOpenWorkspace: (path: string) => Promise<WorkspaceMeta>;
-  onCreate: (title: string, members: MemberChoice[], primary: number, initialText: string) => Promise<void>;
+  onCreate: (title: string, members: MemberChoice[], primary: number, initialText: string, files?: File[]) => Promise<void>;
 }) {
   const [title, setTitle] = useState(""), [primary, setPrimary] = useState("0"), [members, setMembers] = useState<MemberChoice[]>([]), [activeMember, setActiveMember] = useState(0);
   const [prompt, setPrompt] = useState(""), [showConfig, setShowConfig] = useState(false), [localError, setLocalError] = useState<string>(), [composing, setComposing] = useState(false);
   const configRef = useRef<HTMLDivElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null), [files, setFiles] = useState<File[]>([]);
+  const [readingFiles, setReadingFiles] = useState(0), readingFilesRef = useRef(0);
+  const filesRef = useRef(files); filesRef.current = files;
+  const addFiles = (added: File[]) => { const next = [...filesRef.current, ...added], error = draftFileError(next); if (error) setLocalError(error); else { filesRef.current = next; setFiles(next); setLocalError(undefined); } };
+  const addFilesRef = useRef(addFiles); addFilesRef.current = addFiles;
+  useEffect(() => {
+    let disposed = false, release: (() => void) | undefined;
+    void Promise.all([import("@tauri-apps/api/event"), import("@tauri-apps/api/core")]).then(async ([{ listen }, { invoke }]) => {
+      const unlisten = await listen<{ files: Array<{ id: string; name: string; size: number }>; errors: string[] }>("agentmesh://items-dropped", event => {
+        void (async () => {
+          if (event.payload.errors.length && !disposed) setLocalError(event.payload.errors.join(" · "));
+          const validation = draftFileError([...filesRef.current, ...event.payload.files.map(file => ({ ...file, type: "" }))]);
+          if (validation || disposed) {
+            if (!disposed && validation) setLocalError(validation);
+            for (const file of event.payload.files) await invoke("desktop_drop_file_release", { id: file.id }).catch(() => {});
+            return;
+          }
+          const added: File[] = [];
+          readingFilesRef.current++; setReadingFiles(readingFilesRef.current);
+          for (const file of event.payload.files) {
+            try {
+              const error = draftFileError([{ name: file.name, size: file.size, type: "" }]);
+              if (error) throw new Error(error);
+              if (disposed) continue;
+              const bytes = new Uint8Array(file.size);
+              for (let offset = 0; offset < file.size; offset += 128 * 1024) {
+                const length = Math.min(128 * 1024, file.size - offset);
+                const encoded = await invoke<string>("desktop_drop_file_chunk", { id: file.id, offset, length });
+                const chunk = Uint8Array.from(atob(encoded), char => char.charCodeAt(0));
+                if (chunk.length !== length) throw new Error("文件已变化，请重新拖入。");
+                bytes.set(chunk, offset);
+              }
+              if (!disposed) added.push(new File([bytes], file.name));
+            } catch (error) { if (!disposed) setLocalError(String(error)); }
+            finally { await invoke("desktop_drop_file_release", { id: file.id }).catch(() => {}); }
+          }
+          if (!disposed && added.length) addFilesRef.current(added);
+          readingFilesRef.current--; if (!disposed) setReadingFiles(readingFilesRef.current);
+        })();
+      });
+      if (disposed) unlisten(); else release = unlisten;
+    }).catch(() => {});
+    return () => { disposed = true; release?.(); };
+  }, []);
   useEffect(() => {
     if (!showConfig) return;
     const closeOutside = (event: PointerEvent) => {
@@ -99,12 +144,13 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
   };
   const membersReady = members.length <= MAX_DRAFT_MEMBERS && !draftMemberIssue(members);
   const send = async () => {
+    if (busy || readingFilesRef.current) return;
     setLocalError(undefined);
     if (!workspaceId) { setLocalError("发送前请先选择工作空间。"); return; }
     if (!membersReady) { setLocalError("发送前请先添加成员，并选择可用的工具与模型。"); setShowConfig(true); return; }
-    if (!prompt.trim()) { setLocalError("请输入要让成员处理的内容。"); return; }
+    if (!prompt.trim() && !files.length) { setLocalError("请输入消息或选择图片、文件。"); return; }
     const generatedTitle = title.trim() || prompt.trim().split(/\r?\n/, 1)[0].slice(0, 60) || "新会话";
-    try { await onCreate(generatedTitle, members, Number(primary), prompt.trim()); }
+    try { await onCreate(generatedTitle, members, Number(primary), prompt.trim() || "请查看已发送的附件", files); }
     catch (failure) { setLocalError(memberProfileErrorMessage(failure) ?? (failure instanceof Error ? failure.message : String(failure))); }
   };
   return <section className="new-conversation-page">
@@ -113,14 +159,17 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
       <Title order={1}>你想让成员做什么？</Title>
       <Text c="dimmed">直接描述需求。发送前再确认工作空间、成员与模型。</Text>
     </div>
-    <div className="new-conversation-input-wrap">
+    <div className="new-conversation-input-wrap" onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onDrop={event => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); addFiles(Array.from(event.dataTransfer.files)); } }}>
+      <input ref={fileInput} type="file" multiple hidden onChange={event => { if (event.currentTarget.files) addFiles(Array.from(event.currentTarget.files)); event.currentTarget.value = ""; }}/>
       {localError && <Alert color="orange" title="发送前需要补充信息"><Group justify="space-between" align="center" wrap="wrap"><Text size="sm">{localError}</Text>{!membersReady && <Button size="compact-xs" variant="light" onClick={openConfig}>配置成员</Button>}</Group></Alert>}
       <div className="new-conversation-context">
         <WorkspacePicker workspaces={workspaces} workspaceId={workspaceId} busy={busy} onWorkspace={onWorkspace} onOpenWorkspace={onOpenWorkspace} onError={setLocalError}/>
         <button type="button" className={`new-conversation-context-chip ${membersReady ? "" : "is-missing"}`} onClick={openConfig}><span>◉</span>{members.length ? members.map((member, index) => member.name || `成员 ${index + 1}`).join("、") : "添加成员"}<span>⌄</span></button>
       </div>
-      <Textarea aria-label="新会话输入" placeholder="随心输入要交办的内容…" autosize minRows={2} maxRows={8} value={prompt} onChange={event => { setPrompt(event.currentTarget.value); setLocalError(undefined); }} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !composing && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); void send(); } }}/>
-      <Group className="new-conversation-actions" justify="space-between" align="center"><Button variant="subtle" size="compact-sm" onClick={openConfig}>＋ 成员与模型</Button><Button leftSection="↑" loading={busy} disabled={!prompt.trim() || busy} onClick={() => void send()}>发送</Button></Group>
+      <Textarea aria-label="新会话输入" placeholder="随心输入要交办的内容…" autosize minRows={2} maxRows={8} value={prompt} onChange={event => { setPrompt(event.currentTarget.value); setLocalError(undefined); }} onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); addFiles(Array.from(event.clipboardData.files)); } }} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !composing && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); void send(); } }}/>
+      {!!files.length && <div className="draft-attachment-list">{files.map((file, index) => <div key={index}><span title={file.name}>{file.name}</span><Button variant="subtle" size="compact-xs" aria-label={`移除附件 ${file.name}`} disabled={busy} onClick={() => setFiles(current => current.filter((_, item) => item !== index))}>×</Button></div>)}</div>}
+      {readingFiles > 0 && <Text size="xs" c="dimmed">正在读取拖入的文件…</Text>}
+      <Group className="new-conversation-actions" justify="space-between" align="center"><Button variant="subtle" size="compact-sm" aria-label="添加图片或文件" disabled={busy || readingFiles > 0} onClick={() => fileInput.current?.click()}>＋ 图片 / 文件</Button><Button leftSection="↑" loading={busy} disabled={(!prompt.trim() && !files.length) || busy || readingFiles > 0} onClick={() => void send()}>发送</Button></Group>
       {showConfig && <div ref={configRef} className="new-conversation-config">
         <div className="new-conversation-details-row">
           <MemberSelect className="new-conversation-primary" comboboxProps={memberComboboxProps} label="主 Agent" value={primary} data={members.map((member, index) => ({ value: String(index), label: member.name || `成员 ${index + 1}` }))} onChange={value => setPrimary(value ?? "0")}/>
