@@ -3,7 +3,9 @@ import { draftFileError } from "./AttachmentComposer.js";
 import { useEffect, useRef, useState } from "react";
 import type { StudioApiClient } from "../../api/client.js";
 import { WorkspacePicker } from "./WorkspacePicker.js";
-import { defaultConversationToolId, defaultMemberName, draftMemberIssue, MAX_DRAFT_MEMBERS, memberProfileErrorMessage, memberReasoningEfforts, removeDraftMember, type MemberChoice, type ToolModels, type ToolOption, type WorkspaceMeta } from "./model.js";
+import { defaultConversationToolId, defaultMemberName, draftMemberIssue, MAX_DRAFT_MEMBERS, memberProfileErrorMessage, memberReasoningEfforts, removeDraftMember, type MemberChoice, type ToolOption, type WorkspaceMeta } from "./model.js";
+import { getToolCatalog } from "./tool-catalog.js";
+import { useToolCatalog } from "./useToolCatalog.js";
 
 
 const memberComboboxProps = { attributes: { dropdown: { "data-member-config-dropdown": true } } };
@@ -213,25 +215,21 @@ export function MemberHistoryIsolation({ member, client, onCapability, compact =
 }
 
 export function MemberEditor({ member, tools, client, onChange, fixedTool = false, onCapability, plain = false, showHistoryIsolation = false }: { member: MemberChoice; tools: ToolOption[]; client: StudioApiClient; onChange: (member: MemberChoice) => void; fixedTool?: boolean; onCapability?: (capability: HistoryCapability | undefined) => void; plain?: boolean; showHistoryIsolation?: boolean }) {
-  const [catalog, setCatalog] = useState<ToolModels>(), [error, setError] = useState<string>();
+  const directory = useToolCatalog(client);
+  const catalog = directory.models[member.toolId], error = directory.error ?? directory.modelErrors[member.toolId];
   const reasoningEfforts = memberReasoningEfforts(catalog, member.model);
   const updateProfile = (next: MemberChoice) => {
     if (!next.nameCustomized) next = { ...next, name: defaultMemberName(next.model) };
     onChange(next);
   };
-  useEffect(() => {
-    let active = true; setCatalog(undefined); setError(undefined);
-    if (member.toolId) void client.getJson<ToolModels>(`/api/v1/agents/tools/${encodeURIComponent(member.toolId)}`).then(value => { if (active) setCatalog(value); }).catch(() => { if (active) setError("模型目录暂不可用，请刷新工具或重新选择。"); });
-    return () => { active = false; };
-  }, [client, member.toolId]);
   return <Stack className="conversation-member-editor" gap="xs" p={plain ? 0 : "sm"} style={plain ? undefined : { border: "1px solid var(--mantine-color-gray-3)", borderRadius: 8 }}>
     <div className="conversation-member-profile-row">
       <MemberSelect className="conversation-member-tool" label="CLI 工具" comboboxProps={memberComboboxProps} disabled={fixedTool} value={member.toolId || null} data={tools.map(tool => ({ value: tool.id, label: `${tool.name}${!tool.found ? "（未安装）" : !tool.supported ? "（当前不可用于会话）" : ""}`, disabled: !tool.found || !tool.supported }))} onChange={value => updateProfile({ ...member, toolId: value ?? "", model: "", reasoningEffort: "none" })} />
-      <MemberSelect className="conversation-member-model" label="模型" comboboxProps={modelComboboxProps} searchable value={member.model || null} title={member.model || undefined} data={catalog?.models ?? []} placeholder={catalog ? "选择已发现的模型" : "读取模型目录…"} disabled={!catalog?.models.length} onChange={value => updateProfile({ ...member, model: value ?? "", reasoningEffort: memberReasoningEfforts(catalog, value ?? "").includes(member.reasoningEffort) ? member.reasoningEffort : "none" })} />
+      <MemberSelect className="conversation-member-model" label="模型" comboboxProps={modelComboboxProps} searchable value={member.model || null} title={member.model || undefined} data={catalog?.models ?? []} placeholder={catalog ? "选择已发现的模型" : directory.loading ? "读取模型目录…" : "暂无模型，请刷新工具"} disabled={!catalog?.models.length} onChange={value => updateProfile({ ...member, model: value ?? "", reasoningEffort: memberReasoningEfforts(catalog, value ?? "").includes(member.reasoningEffort) ? member.reasoningEffort : "none" })} />
       <MemberSelect className="conversation-member-reasoning" label="思考强度" comboboxProps={memberComboboxProps} value={member.reasoningEffort} data={reasoningEfforts.map(value => ({ value, label: value === "none" ? "工具默认" : value }))} onChange={value => updateProfile({ ...member, reasoningEffort: value ?? "none" })} />
     </div>
     <TextInput label="成员名称" placeholder="选择模型后自动命名" disabled={fixedTool} value={member.name} onChange={event => onChange({ ...member, name: event.currentTarget.value, nameCustomized: true })} />
-    {(error || catalog?.diagnostic) && <Alert color="orange">{error ?? catalog?.diagnostic}</Alert>}
+    {(error || catalog?.diagnostic) && <Alert color="orange">{error ?? catalog?.diagnostic}<Button ml="xs" size="compact-xs" variant="subtle" loading={directory.loading} onClick={() => void getToolCatalog(client).refresh()}>刷新工具</Button></Alert>}
     {!plain && member.model && reasoningEfforts.length === 1 && <Text size="xs" c="dimmed">该模型当前未提供可验证的强度选项，使用工具默认。</Text>}
     {showHistoryIsolation && <MemberHistoryIsolation member={member} client={client} onCapability={onCapability}/>}
   </Stack>;

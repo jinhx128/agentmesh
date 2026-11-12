@@ -18,6 +18,8 @@ import { MemberActions } from "./MemberActions.js";
 import { InviteMember } from "./InviteMember.js";
 import { DeleteConversationDialog } from "./DeleteConversationDialog.js";
 import { WorkspaceSettingsView } from "./WorkspaceSettingsView.js";
+import { getToolCatalog } from "./tool-catalog.js";
+import { useToolCatalog } from "./useToolCatalog.js";
 import { ConversationComposer, type ComposerOptions } from "./ConversationComposer.js";
 import { uploadDraftAttachments } from "./AttachmentComposer.js";
 import type { ComposerResult } from "./composer.js";
@@ -30,7 +32,8 @@ export function WorkspaceClient() {
     const [workspaces, setWorkspaces] = useState<WorkspaceMeta[]>([]), [workspaceId, setWorkspaceId] = useState("");
     const [conversations, setConversations] = useState<ConversationView[]>([]), [selected, setSelected] = useState("");
     const [current, setCurrent] = useState<ConversationView>(), [page, setPage] = useState<MessagePage>();
-    const [tools, setTools] = useState<ToolOption[]>([]), [creating, setCreating] = useState(false), [busy, setBusy] = useState(false);
+    const { tools } = useToolCatalog(client);
+    const [creating, setCreating] = useState(false), [busy, setBusy] = useState(false);
     const [error, setError] = useState<string>(), [drafts, setDrafts] = useState<Record<string, string>>({}), [manual, setManual] = useState(false), [records, setRecords] = useState<ActivityRecordView[]>(), [recordsLoading, setRecordsLoading] = useState(false);
     const [settings, setSettings] = useState(false);
     const [invite, setInvite] = useState(false);
@@ -67,6 +70,7 @@ export function WorkspaceClient() {
     workspaceRef.current = workspaceId;
     const draftKey = conversationDraftKey(workspaceId, selected);
     selectedRef.current = draftKey;
+    useEffect(() => { void getToolCatalog(client).load(); }, [client]);
     useEffect(() => {
         let active = true, retry: ReturnType<typeof setTimeout> | undefined;
         const load = () => client.getJson<{
@@ -170,21 +174,13 @@ export function WorkspaceClient() {
             setBusy(false);
         }
     };
-    const startCreate = async (scope?: string) => {
+    const startCreate = (scope?: string) => {
         if (scope && scope !== workspaceId) {
             setWorkspaceId(scope);
             setSelected("");
         }
         setCreating(true); setManual(false); setSettings(false); setRecords(undefined);
         setError(undefined);
-        try {
-            setTools((await client.getJson<{
-                tools: ToolOption[];
-            }>("/api/v1/agents/tools")).tools);
-        }
-        catch (failure) {
-            setError(errorText(failure));
-        }
     };
     const create = async (title: string, members: MemberChoice[], primary: number, initialText: string, files: File[] = []) => {
         setBusy(true);

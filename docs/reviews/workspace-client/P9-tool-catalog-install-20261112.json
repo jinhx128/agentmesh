@@ -1,0 +1,187 @@
+{
+  "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+  "stage": "/Users/zz/.local/share/agentmesh/app-updates/tool-catalog-1794459604050",
+  "backup": "/Users/zz/.local/share/agentmesh/app-backups/tool-catalog-1794459604050",
+  "before": {
+    "status": {
+      "instanceId": "efbb89a2-28b3-46c4-b6e8-53bfd8a7ca17",
+      "epoch": 194,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "state": "running",
+      "url": "http://127.0.0.1:57113",
+      "pid": 9048,
+      "clients": 1,
+      "stopping": false
+    },
+    "impact": {
+      "instanceId": "efbb89a2-28b3-46c4-b6e8-53bfd8a7ca17",
+      "epoch": 194,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "clients": 1,
+      "stopping": false,
+      "activeCalls": 0,
+      "unknownCalls": 0,
+      "workspaces": []
+    }
+  },
+  "changes": [
+    {
+      "relative": "dist-node/apps/studio-web/frontend",
+      "sourceHash": "826f6da4330bd78abe2b085662abfa0d6022250256722513b2eefd1b59751978",
+      "oldHash": "725fe6fcbb2657b66657e34f40887cbe6b075b957ef7868dcf95a477e26acf61",
+      "installedHash": "826f6da4330bd78abe2b085662abfa0d6022250256722513b2eefd1b59751978"
+    }
+  ],
+  "otherHash": "97f32ad2660f97d9a6cdb3f405681031fbfbc2f1abd71347cdd776aaa9add888",
+  "preparedAt": "2026-11-12T05:00:05.334Z",
+  "installed": true,
+  "installedAt": "2026-11-12T05:03:14.491Z",
+  "signatureVerified": true,
+  "otherResourcesUnchanged": true,
+  "after": {
+    "status": {
+      "instanceId": "6b288340-9ece-45e8-87ff-e3d4a9ea26e4",
+      "epoch": 195,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "state": "running",
+      "url": "http://127.0.0.1:51511",
+      "pid": 11116,
+      "clients": 1,
+      "stopping": false
+    },
+    "impact": {
+      "instanceId": "6b288340-9ece-45e8-87ff-e3d4a9ea26e4",
+      "epoch": 195,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "clients": 1,
+      "stopping": false,
+      "activeCalls": 0,
+      "unknownCalls": 0,
+      "workspaces": []
+    },
+    "identityHeadersMatched": true
+  },
+  "native": {
+    "restoredDraft": {
+      "members": [
+        {
+          "tool": "claude-code-cli",
+          "model": "claude-sonnet-5-5",
+          "reasoningEffort": "none"
+        },
+        {
+          "tool": "claude-code-cli",
+          "model": "",
+          "reasoningEffort": "none"
+        }
+      ],
+      "activeMember": 1,
+      "title": "",
+      "prompt": ""
+    },
+    "modelCatalogImmediatelyAvailable": true,
+    "screenshot": "/tmp/am-tool-catalog-native.png"
+  },
+  "installRetry": {
+    "firstAttempt": "OWNER.json absent before resource replacement; exited 1 with no changes",
+    "recovered": "reopened app, reconfirmed idle state and background quit, install exited 0",
+    "sameInitialRuntimeNotClaimed": true
+  },
+  "gui": {
+    "requests": [
+      "/api/v1/agents/tools",
+      "/api/v1/agents/tools/claude-code-cli",
+      "/api/v1/agents/tools/codex-cli",
+      "/api/v1/agents/tools/opencode-cli",
+      "/api/v1/agents/tools/antigravity-cli",
+      "/api/v1/agents/tools",
+      "/api/v1/agents/tools/claude-code-cli",
+      "/api/v1/agents/tools/codex-cli",
+      "/api/v1/agents/tools/opencode-cli",
+      "/api/v1/agents/tools/antigravity-cli"
+    ],
+    "historyRequests": [
+      {
+        "workspaceId": "w"
+      },
+      {
+        "workspaceId": "w"
+      },
+      {
+        "workspaceId": "w",
+        "before": "41",
+        "limit": "30"
+      },
+      {
+        "workspaceId": "w"
+      },
+      {
+        "workspaceId": "w"
+      },
+      {
+        "workspaceId": "w"
+      },
+      {
+        "workspaceId": "w"
+      },
+      {
+        "workspaceId": "w"
+      },
+      {
+        "workspaceId": "w"
+      },
+      {
+        "workspaceId": "w"
+      },
+      {
+        "workspaceId": "w"
+      },
+      {
+        "workspaceId": "w"
+      },
+      {
+        "workspaceId": "w"
+      },
+      {
+        "workspaceId": "w"
+      },
+      {
+        "workspaceId": "w"
+      },
+      {
+        "workspaceId": "w"
+      },
+      {
+        "workspaceId": "w"
+      },
+      {
+        "workspaceId": "w"
+      },
+      {
+        "workspaceId": "w"
+      },
+      {
+        "workspaceId": "w"
+      },
+      {
+        "workspaceId": "w"
+      }
+    ],
+    "invites": []
+  },
+  "validation": {
+    "tests": 39,
+    "passed": 39,
+    "fullSuiteRun": false,
+    "nodeCompile": 0,
+    "studioTypes": 0,
+    "frontendBuild": 0,
+    "boundaries": 0,
+    "diffCheck": 0,
+    "log": "/tmp/am-tool-catalog-tests.log"
+  }
+}

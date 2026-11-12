@@ -4,7 +4,8 @@ import type { ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
 import { formatLocalDateTime } from "../../app/time.js";
 import { MemberEditor, MemberHistoryIsolation, type HistoryCapability } from "./NewConversation.js";
-import { defaultConversationToolId, memberProfileErrorMessage, type MemberChoice, type ToolOption } from "./model.js";
+import { defaultConversationToolId, memberProfileErrorMessage, type MemberChoice } from "./model.js";
+import { useToolCatalog } from "./useToolCatalog.js";
 
 type Messages = NonNullable<ConversationView["transport"]>["messages"];
 const historyLimit = 30;
@@ -61,7 +62,8 @@ export function inviteCanSubmit(snapshot: ConversationView | undefined, member: 
 }
 export function InviteMember({ opened, client, workspaceId, conversation, onClose, onDone }: { opened: boolean; client: StudioApiClient; workspaceId: string; conversation?: ConversationView; onClose: () => void; onDone: () => void }) {
   const [snapshot, setSnapshot] = useState<ConversationView>(), [messages, setMessages] = useState<Messages>([]), [selected, setSelected] = useState<string[]>([]);
-  const [tools, setTools] = useState<ToolOption[]>([]), [member, setMember] = useState<MemberChoice>({ name: "", toolId: "", model: "", reasoningEffort: "none", nameCustomized: false });
+  const { tools } = useToolCatalog(client);
+  const [member, setMember] = useState<MemberChoice>({ name: "", toolId: "", model: "", reasoningEffort: "none", nameCustomized: false });
   const [operation, setOperation] = useState<"refresh" | "selectAll" | "invite">(), [error, setError] = useState<string>(), [notice, setNotice] = useState<string>(), [needsRefresh, setNeedsRefresh] = useState(false);
   const busy = operation !== undefined;
   const [capability, setCapability] = useState<HistoryCapability>();
@@ -78,13 +80,16 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
     finally { if (request === generation.current) setOperation(undefined); }
   };
   useEffect(() => {
-    let live = true; setSelected([]); setCapability(undefined); setMessages([]); setSnapshot(undefined); setError(undefined); setNotice(undefined); setOperation(undefined); setNeedsRefresh(false);
+    setSelected([]); setCapability(undefined); setMessages([]); setSnapshot(undefined); setError(undefined); setNotice(undefined); setOperation(undefined); setNeedsRefresh(false);
     if (opened && conversation) {
       void refresh(conversation.id, []);
-      void client.getJson<{ tools: ToolOption[] }>("/api/v1/agents/tools").then(value => { if (live) { setTools(value.tools); setMember({ name: "", toolId: defaultConversationToolId(value.tools), model: "", reasoningEffort: "none", nameCustomized: false }); } }).catch(() => { if (live) setError("工具列表加载失败，请关闭弹窗后重新打开。"); });
+      setMember({ name: "", toolId: defaultConversationToolId(tools), model: "", reasoningEffort: "none", nameCustomized: false });
     }
-    return () => { live = false; generation.current++; };
+    return () => { generation.current++; };
   }, [opened, conversation?.id, client, workspaceId]);
+  useEffect(() => {
+    if (opened) setMember(previous => previous.toolId ? previous : { ...previous, toolId: defaultConversationToolId(tools) });
+  }, [opened, tools]);
   const count = snapshot ? historyBoundary(snapshot) : 0;
   const allSelected = count > 0 && selected.length === count && new Set(selected).size === count;
   const needsIsolation = !!snapshot && count > 0 && !allSelected;

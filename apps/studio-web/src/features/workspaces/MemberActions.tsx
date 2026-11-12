@@ -2,7 +2,8 @@ import { Alert, Badge, Button, Checkbox, Group, Modal, Select, Stack, Text } fro
 import { useEffect, useState } from "react";
 import type { ConversationCommand, ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
-import type { MemberChoice, ToolOption } from "./model.js";
+import type { MemberChoice } from "./model.js";
+import { useToolCatalog } from "./useToolCatalog.js";
 import { MemberEditor, type HistoryCapability } from "./NewConversation.js";
 interface Impact {
     revision: number;
@@ -18,7 +19,8 @@ export function MemberActions({ conversation, client, onCommand }: {
 }) {
     const [selected, setSelected] = useState<string>(), [impact, setImpact] = useState<Impact>(), [error, setError] = useState<string>();
     const [replacement, setReplacement] = useState<string | null>(null), [disposition, setDisposition] = useState<string | null>(null), [redirect, setRedirect] = useState<string | null>(null);
-    const [profile, setProfile] = useState<MemberChoice>(), [replaceSession, setReplaceSession] = useState(false), [tools, setTools] = useState<ToolOption[]>([]), [busy, setBusy] = useState(false);
+    const { tools } = useToolCatalog(client);
+    const [profile, setProfile] = useState<MemberChoice>(), [replaceSession, setReplaceSession] = useState(false), [busy, setBusy] = useState(false);
     const [capability, setCapability] = useState<HistoryCapability>();
     const enabled = conversation.participants.filter(p => p.enabled), target = enabled.find(p => p.id === selected);
     useEffect(() => {
@@ -37,10 +39,6 @@ export function MemberActions({ conversation, client, onCommand }: {
                 .then(value => { if (live)
                 setImpact(value); }).catch(failure => { if (live)
                 setError(String(failure)); });
-            void client.getJson<{
-                tools: ToolOption[];
-            }>("/api/v1/agents/tools").then(value => { if (live)
-                setTools(value.tools); }).catch(() => { });
         }
         return () => { live = false; };
     }, [selected, conversation.id]);

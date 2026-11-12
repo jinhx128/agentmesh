@@ -19,6 +19,7 @@ import { AdvancedSettingsState } from "../settings/AdvancedSettingsPanel.js";
 import { AgentIntegrationsState } from "../settings/AgentIntegrationsPanel.js";
 import { SettingsAboutState, SettingsCommandLineToolState, DesktopAutoUpdatePreferenceState } from "../settings/SettingsAboutPanel.js";
 import { SettingsView } from "../settings/SettingsView.js";
+import { getToolCatalog } from "./tool-catalog.js";
 
 export function WorkspaceSettingsView({ client: providedClient }: { client?: StudioApiClient }) {
   const fallbackClient = useMemo(() => createStudioApiClient(), []);
@@ -110,7 +111,12 @@ export function WorkspaceSettingsView({ client: providedClient }: { client?: Stu
     const settings = await updateStudioAdvancedSettings(client, request); setAdvancedState({ status: "ready", settings }); return settings;
   };
   const refreshIntegrations = async () => {
-    try { await reloadIntegrations(true); }
+    try {
+      await reloadIntegrations(true);
+      const catalog = await getToolCatalog(client).refresh();
+      const failures = [catalog.error, ...Object.values(catalog.modelErrors)].filter(Boolean);
+      if (failures.length) throw new Error(failures.join("；"));
+    }
     catch (error) { throw new Error(normalizeStudioApiError(error).message); }
   };
   const saveDesktopUpdate = async (enabled: boolean) => {
