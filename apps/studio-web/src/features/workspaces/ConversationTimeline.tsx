@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Button } from "@mantine/core";
+import { Alert, Button, Popover } from "@mantine/core";
 import type { ConversationView, ConversationCommand, MessageEvidence, ConversationTimelineEntry } from "@agentmesh/sdk";
 import { deliveryExplanation } from "./model.js";
 import { QueuedMessageActions } from "./QueuedMessageActions.js";
@@ -32,7 +32,8 @@ export function ConversationTimeline({ conversation, messages, entries, hasMore,
       const executions = (conversation.executions ?? []).filter(e => e.rootMessageId === message.id || e.id === message.executionId
         && !visible.some(m => m.id === e.rootMessageId) && visible.filter(m => m.executionId === e.id).at(-1)?.id === message.id);
       return <article key={message.id} className={`timeline-message ${message.senderParticipantId ? "is-agent" : "is-user"}`} data-message-id={message.id}>
-        <div className="timeline-message-header"><span className={`timeline-avatar ${message.senderParticipantId === conversation.primaryParticipantId ? "is-primary" : ""}`} aria-hidden="true">{message.senderParticipantId ? name.slice(0, 1) : "你"}</span><strong>{name}</strong><span className="timeline-message-role">{message.senderParticipantId ? message.senderParticipantId === conversation.primaryParticipantId ? "主 Agent" : "会话成员" : `发到本会话 · ${recipients} 接收`}{message.disposition === "redirected" ? " · 已明确改投" : ""}</span>{message.createdAt && <time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</time>}</div>
+        <span className={`timeline-avatar ${message.senderParticipantId === conversation.primaryParticipantId ? "is-primary" : ""}`} aria-hidden="true">{message.senderParticipantId ? name.slice(0, 1) : "你"}</span>
+        <div className="timeline-message-header"><strong title={name}>{name}</strong><span className="timeline-message-role" title={message.senderParticipantId ? undefined : recipients}>{message.senderParticipantId ? message.senderParticipantId === conversation.primaryParticipantId ? "主 Agent" : "会话成员" : `发到本会话 · ${recipients} 接收`}{message.disposition === "redirected" ? " · 已明确改投" : ""}</span>{message.createdAt && <time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</time>}</div>
         <div className="timeline-message-content">
           <div className="timeline-message-text">{message.internal ? `历史工作步骤已派发给 ${recipients}，实际结果见成员回复与执行证据。` : message.text}</div>
           {(message.attachmentIds ?? []).map(id => { const attachment = conversation.attachments?.find(a => a.id === id); return <button key={id} className="timeline-file-reference" onClick={() => onAttachment(id)}>▱ {attachment?.name ?? "附件不可用"}{attachment ? ` · ${attachment.size} 字节` : ""}</button>; })}
@@ -52,13 +53,17 @@ export function ConversationTimeline({ conversation, messages, entries, hasMore,
 }
 
 function SystemNotice({ entry }: { entry: Extract<ConversationTimelineEntry, { type: "system" }> }) {
+  const [opened, setOpened] = useState(false);
   const event = entry.event, notice = event.notice;
   if (!notice) return null;
   const actor = { desktop: "桌面客户端", sdk: "SDK", cli: "CLI", runtime: "后台服务", client: "客户端" }[notice.actor];
   return <div className={`timeline-system is-${notice.category}`} data-system-event={event.sequence}>
-    <span className="timeline-system-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 10v6m0-10v1"/></svg></span>
-    <details><summary><span>{notice.title}</span>{event.createdAt && !entry.legacy && <time dateTime={event.createdAt} title={new Date(event.createdAt).toLocaleString("zh-CN")}>{new Date(event.createdAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</time>}<span className="timeline-system-chevron" aria-hidden="true">⌄</span></summary>
-      <div className="timeline-system-details"><span className="timeline-system-source">{entry.legacy ? "旧版记录 · 时间和详情未完整记录" : `操作来源：${actor}`}</span>{notice.details.map((detail, index) => <p key={index}>{detail}</p>)}</div>
-    </details>
+    <Popover opened={opened} onChange={setOpened} position="top" width={360} shadow="md" radius="md" withinPortal returnFocus>
+      <Popover.Target><button type="button" className="timeline-system-trigger" aria-label={`查看系统记录：${notice.title}`} title={notice.title} onClick={() => setOpened(value => !value)} onKeyDown={event => { if (event.key === "Escape") setOpened(false); }}>
+        <span className="timeline-system-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 10v6m0-10v1"/></svg></span>
+        <span className="timeline-system-title">{notice.title}</span>{event.createdAt && !entry.legacy && <time dateTime={event.createdAt} title={new Date(event.createdAt).toLocaleString("zh-CN")}>{new Date(event.createdAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</time>}
+      </button></Popover.Target>
+      <Popover.Dropdown className="timeline-system-details" aria-label={`${notice.title}详情`}><strong>{notice.title}</strong><span className="timeline-system-source">{entry.legacy ? "旧版记录 · 时间和详情未完整记录" : `操作来源：${actor}`}</span>{notice.details.map((detail, index) => <p key={index}>{detail}</p>)}</Popover.Dropdown>
+    </Popover>
   </div>;
 }

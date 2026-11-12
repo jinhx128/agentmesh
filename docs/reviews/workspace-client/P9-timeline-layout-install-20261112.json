@@ -1,0 +1,101 @@
+{
+  "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+  "stage": "/Users/zz/.local/share/agentmesh/app-updates/timeline-layout-1794476515394",
+  "backup": "/Users/zz/.local/share/agentmesh/app-backups/timeline-layout-1794476515394",
+  "before": {
+    "status": {
+      "instanceId": "af12b4ec-6262-419e-9644-2ae792c99c86",
+      "epoch": 200,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "state": "running",
+      "url": "http://127.0.0.1:59849",
+      "pid": 92998,
+      "clients": 1,
+      "stopping": false
+    },
+    "impact": {
+      "instanceId": "af12b4ec-6262-419e-9644-2ae792c99c86",
+      "epoch": 200,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "clients": 1,
+      "stopping": false,
+      "activeCalls": 0,
+      "unknownCalls": 0,
+      "workspaces": []
+    }
+  },
+  "changes": [
+    {
+      "relative": "dist-node/apps/studio-web/frontend",
+      "sourceHash": "e6922b396a1357f39046c4807fa0652f57584c6a9c22cf8ca03d2d30b3254519",
+      "oldHash": "63dd44b2730578f234cc20442c2dc37fc15a88b44edd5019bb1e74bf3d493fc5",
+      "installedHash": "e6922b396a1357f39046c4807fa0652f57584c6a9c22cf8ca03d2d30b3254519"
+    }
+  ],
+  "otherHash": "7f6b0bc662e05010faa50a50846df2b5317b936d4de4aa4c3ff9b4d8c4022002",
+  "preparedAt": "2026-11-12T09:41:56.823Z",
+  "installed": true,
+  "installedAt": "2026-11-12T09:53:05.286Z",
+  "signatureVerified": true,
+  "otherResourcesUnchanged": true,
+  "after": {
+    "at": "2026-11-12T10:06:23.168Z",
+    "instanceId": "074681d1-7ebb-47cb-8cd9-57a74dab6dfd",
+    "epoch": 202,
+    "checks": {
+      "status": {
+        "status": 200,
+        "identityMatches": true
+      },
+      "impact": {
+        "status": 200,
+        "identityMatches": true
+      },
+      "conversations": {
+        "status": 200,
+        "identityMatches": true
+      },
+      "conversation": {
+        "status": 200,
+        "identityMatches": true
+      },
+      "messages": {
+        "status": 200,
+        "identityMatches": true
+      },
+      "timeline": {
+        "status": 200,
+        "identityMatches": true
+      },
+      "filesRoot": {
+        "status": 200,
+        "identityMatches": true
+      },
+      "filesList": {
+        "status": 200,
+        "identityMatches": true
+      }
+    },
+    "clients": 1,
+    "activeCalls": 0,
+    "unknownCalls": 0,
+    "memberCount": 3,
+    "messageCount": 5,
+    "timelineCount": 16,
+    "fileCount": 22,
+    "passed": true
+  },
+  "installPreflight": {
+    "restoredEpoch": 202,
+    "failures": [
+      "native app had not quit; no resources replaced",
+      "OWNER.json missing after app exit; no resources replaced"
+    ],
+    "restoredWithInstalledRuntime": true
+  },
+  "stageCleaned": true,
+  "backupPreserved": true,
+  "fixtureCleaned": true
+}

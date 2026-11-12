@@ -15,7 +15,7 @@ test("system entries render between messages with details, source and real time;
     { type: "system", position: 4, legacy: true, event: { ...event, sequence: 3, createdAt: undefined } }], onEarlier() {}, onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {} };
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, props)));
   assert.match(html, /timeline-system/); assert.match(html, /<svg/); assert.match(html, /<details/);
-  assert.match(html, /datetime="2026-11-12T01:02:03.000Z"/i); assert.match(html, /桌面客户端/);
+  assert.match(html, /datetime="2026-11-12T01:02:03.000Z"/i); assert.match(html, /查看系统记录：创建了会话/);
   assert.ok(html.indexOf("创建了会话") < html.indexOf("正文")); assert.ok(html.indexOf("正文") < html.indexOf("切换了主 Agent"));
   assert.match(html, /早期操作记录（未记录时间）/);
   assert.equal((html.match(/data-message-id=/g) ?? []).length, 1);

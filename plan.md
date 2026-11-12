@@ -679,3 +679,5 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
   - [x] Verified.app五目录隔离更新、备份/摘要/严格签名与原生复验。退出后OWNER缺失使首次安装在替换前拒绝；原包恢复epoch199后认证空闲并受控停止，重开epoch200身份匹配、active/unknown0、3成员/4消息/22文件；原生真实恢复提示及旧记录标记可读，空输入，无用户消息/邀请/模型调用。暂存清理，备份保留。见[P9-system-events-20261112.md](docs/reviews/workspace-client/P9-system-events-20261112.md)及安装JSON。
   - [ ] 有效独立外审：AgentMesh优先Opus5的workflow-20261112163247及缩小范围Sol的workflow-20261112164117均180秒超时，无结论、不计通过；失败证据保留，缺口并入P7.Z，未使用Opus5.5替代身份门禁。
 - 当前唯一下一步：P7.Z，补有效独立外审（含P9.SYSTEM）并核对既有deleted数据残留；整体仍not_ready。
+
+- [x] ~~P9.SYSTEM.UI 系统单行居中与左右头像（2026-11-12用户新增）。~~系统提示去掉整块卡片，居中显示图标/标题/时间，28px单行，长标题省略；点击用浮层查看完整来源/详情，消息流行高保持。用户头像在左、成员头像在右，正文共用居中阅读列，长名称/收件人省略并保留完整提示。相关3文件33/33；最终补键盘Escape关闭后system-events-ui 3/3、Node/Studio类型及前端构建通过，重叠不累加。真实React默认/960/520宽度无横向溢出，左右头像、系统居中/固定行高、详情点击/外点/键盘验证通过。Verified.app仅更新前端，备份/摘要/严格签名及原生复验通过；初次未完全退出、随后OWNER缺失均在替换前拒绝，原安装runtime恢复epoch202后安装，最终同epoch202身份匹配、active/unknown0、3成员/5消息/22文件。未发用户消息/调用模型、未全量或重复外审；本轮临时资源清理，备份保留。见[布局验证记录](docs/reviews/workspace-client/P9-timeline-layout-20261112.md)及安装JSON。中文提交后回P7.Z，整体not_ready和P9.SYSTEM外审缺口保持。

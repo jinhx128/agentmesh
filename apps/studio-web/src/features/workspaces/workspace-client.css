@@ -134,5 +134,27 @@
 
 .composer-attachment-feedback{display:flex;flex-direction:column;gap:8px;max-height:120px;overflow:auto}
 
-/* Durable client activity stays distinct from member messages. */
-.timeline-system{display:flex;align-items:flex-start;gap:9px;margin:14px 30px 22px;padding:10px 12px;border:1px solid #e1e6ee;border-radius:9px;background:#f8fafc;color:#657184;font-size:12px}.timeline-system-icon{display:flex;flex:none;padding-top:1px;color:#73849b}.timeline-system>details{flex:1;min-width:0}.timeline-system summary{display:flex;align-items:center;gap:10px;list-style:none;cursor:pointer;min-height:18px}.timeline-system summary::-webkit-details-marker{display:none}.timeline-system summary>span:first-child{overflow-wrap:anywhere;flex:1}.timeline-system time{white-space:nowrap;font-size:10px;color:#7d899b}.timeline-system-chevron{color:#8995a6;transition:transform .15s}.timeline-system details[open] .timeline-system-chevron{transform:rotate(180deg)}.timeline-system-details{padding-top:9px;border-top:1px solid #e2e7ef;margin-top:9px;font-size:11px;line-height:1.7;overflow-wrap:anywhere}.timeline-system-details p{margin:4px 0;white-space:pre-wrap}.timeline-system-source{display:block;font-size:10px;color:#8a95a5;margin-bottom:5px}.timeline-system.is-interruption{background:#fffaf1;border-color:#efdfbc;color:#866835}.timeline-system.is-interruption .timeline-system-icon{color:#ac8137}.timeline-early-events{margin:8px 30px 22px;border:1px dashed #d8dee8;border-radius:9px;padding:10px 12px;color:#778294;font-size:11px}.timeline-early-events>summary{cursor:pointer}.timeline-early-events .timeline-system{margin:10px 0 0}.timeline-system:focus-within{outline:2px solid #c7d5e7;outline-offset:2px}@media(max-width:600px){.timeline-system,.timeline-early-events{margin-left:0;margin-right:0}.timeline-system summary{flex-wrap:wrap}.timeline-system summary>span:first-child{flex-basis:100%}}
+/* Avatars flank the shared reading column; system activity stays on one centered line. */
+.timeline-message{display:grid;grid-template-columns:23px minmax(0,1fr) 23px;column-gap:8px;align-items:start}
+.timeline-message>.timeline-avatar{grid-column:1;grid-row:1}
+.timeline-message-header{grid-column:2;grid-row:1;min-width:0;min-height:23px}
+.timeline-message-header strong{min-width:0;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.timeline-message-role{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.timeline-message-header time{flex-shrink:0}
+.timeline-message-content{grid-column:2;grid-row:2;min-width:0;margin-left:0}
+.timeline-message.is-agent>.timeline-avatar{grid-column:3}
+.timeline-message.is-agent .timeline-message-header{flex-direction:row-reverse}
+.timeline-message.is-agent .timeline-message-header time{margin-left:0;margin-right:auto}
+.timeline-system{display:flex;justify-content:center;min-width:0;margin:8px 30px 16px;color:#768297;font-size:11px}
+.timeline-system-trigger{display:flex;align-items:center;gap:7px;min-width:0;max-width:100%;min-height:28px;padding:4px 9px;border:0;border-radius:7px;background:transparent;color:inherit;font:inherit;line-height:20px;cursor:pointer}
+.timeline-system-trigger:hover,.timeline-system-trigger[aria-expanded="true"]{background:#f2f5f9;color:#4d5e76}
+.timeline-system-icon{display:flex;flex:none;color:#8291a7}
+.timeline-system-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.timeline-system time{flex:none;white-space:nowrap;font-size:10px;color:#8793a5}
+.timeline-system-details{max-width:calc(100vw - 32px);max-height:min(360px,50dvh);overflow:auto;padding:12px 14px;border-color:#dfe5ef;background:#fff;color:#58677d;font-size:12px;line-height:1.7;overflow-wrap:anywhere}
+.timeline-system-details>strong{display:block;color:#3c4b61;font-weight:600;margin-bottom:5px}
+.timeline-system-details p{margin:5px 0;white-space:pre-wrap}
+.timeline-system-source{display:block;font-size:11px;color:#8994a5;margin-bottom:7px}
+.timeline-system.is-interruption{color:#90703b}.timeline-system.is-interruption .timeline-system-icon{color:#ac8137}.timeline-system.is-interruption .timeline-system-trigger:hover,.timeline-system.is-interruption .timeline-system-trigger[aria-expanded="true"]{background:#fff7e9;color:#85622d}
+.timeline-early-events{margin:8px 30px 16px;color:#778294;font-size:11px}.timeline-early-events>summary{width:fit-content;max-width:100%;margin:auto;padding:4px 9px;line-height:20px;cursor:pointer}.timeline-early-events .timeline-system{margin:4px 0}
+@media(max-width:600px){.timeline-message{padding:0}.timeline-system,.timeline-early-events{margin-left:0;margin-right:0}}
