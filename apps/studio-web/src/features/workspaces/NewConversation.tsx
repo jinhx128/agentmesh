@@ -1,5 +1,6 @@
+import { AttachmentPreview } from "./AttachmentPreview.js";
 import { Alert, Button, Group, Select, Stack, Text, Textarea, TextInput, Title, type ComboboxItem, type SelectProps } from "@mantine/core";
-import { draftFileError } from "./AttachmentComposer.js";
+import { attachmentMimeType, draftFileError } from "./AttachmentComposer.js";
 import { useEffect, useRef, useState } from "react";
 import type { StudioApiClient } from "../../api/client.js";
 import { WorkspacePicker } from "./WorkspacePicker.js";
@@ -163,13 +164,13 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
     </div>
     <div className="new-conversation-input-wrap" onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onDrop={event => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); addFiles(Array.from(event.dataTransfer.files)); } }}>
       <input ref={fileInput} type="file" multiple hidden onChange={event => { if (event.currentTarget.files) addFiles(Array.from(event.currentTarget.files)); event.currentTarget.value = ""; }}/>
+      {!!files.length && <div className="composer-attachment-row" aria-label="待发送的图片和文件">{files.map((file, index) => <AttachmentPreview key={index} name={file.name} size={file.size} mimeType={attachmentMimeType(file.name, file.type)} source={file} disabled={busy} onRemove={() => { const next = filesRef.current.filter((_, item) => item !== index); filesRef.current = next; setFiles(next); }}/>)}</div>}
       {localError && <Alert color="orange" title="发送前需要补充信息"><Group justify="space-between" align="center" wrap="wrap"><Text size="sm">{localError}</Text>{!membersReady && <Button size="compact-xs" variant="light" onClick={openConfig}>配置成员</Button>}</Group></Alert>}
       <div className="new-conversation-context">
         <WorkspacePicker workspaces={workspaces} workspaceId={workspaceId} busy={busy} onWorkspace={onWorkspace} onOpenWorkspace={onOpenWorkspace} onError={setLocalError}/>
         <button type="button" className={`new-conversation-context-chip ${membersReady ? "" : "is-missing"}`} onClick={openConfig}><span>◉</span>{members.length ? members.map((member, index) => member.name || `成员 ${index + 1}`).join("、") : "添加成员"}<span>⌄</span></button>
       </div>
       <Textarea aria-label="新会话输入" placeholder="随心输入要交办的内容…" autosize minRows={2} maxRows={8} value={prompt} onChange={event => { setPrompt(event.currentTarget.value); setLocalError(undefined); }} onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); addFiles(Array.from(event.clipboardData.files)); } }} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !composing && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); void send(); } }}/>
-      {!!files.length && <div className="draft-attachment-list">{files.map((file, index) => <div key={index}><span title={file.name}>{file.name}</span><Button variant="subtle" size="compact-xs" aria-label={`移除附件 ${file.name}`} disabled={busy} onClick={() => setFiles(current => current.filter((_, item) => item !== index))}>×</Button></div>)}</div>}
       {readingFiles > 0 && <Text size="xs" c="dimmed">正在读取拖入的文件…</Text>}
       <Group className="new-conversation-actions" justify="space-between" align="center"><Button variant="subtle" size="compact-sm" aria-label="添加图片或文件" disabled={busy || readingFiles > 0} onClick={() => fileInput.current?.click()}>＋ 图片 / 文件</Button><Button leftSection="↑" loading={busy} disabled={(!prompt.trim() && !files.length) || busy || readingFiles > 0} onClick={() => void send()}>发送</Button></Group>
       {showConfig && <div ref={configRef} className="new-conversation-config">

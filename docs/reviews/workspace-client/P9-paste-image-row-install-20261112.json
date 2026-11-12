@@ -1,0 +1,43 @@
+{
+  "date": "2026-11-12",
+  "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+  "backup": "/Users/zz/.local/share/agentmesh/app-backups/image-row-1794467734141",
+  "changes": [
+    {
+      "relative": "dist-node/apps/studio-web/frontend",
+      "sourceHash": "ab220ed7d721374d405c9cb522ca0d525291d64633756de494ce13fd20fee49e",
+      "oldHash": "1695a98582e12247b5d28ab38043f6c71ab2a3ed0067e1638b55830cd0c3cb23",
+      "installedHash": "ab220ed7d721374d405c9cb522ca0d525291d64633756de494ce13fd20fee49e"
+    }
+  ],
+  "signatureVerified": true,
+  "otherResourcesUnchanged": true,
+  "initialEpoch": 197,
+  "initialInstall": {
+    "exitCode": 1,
+    "reason": "OWNER_MISSING_BEFORE_RESOURCE_REPLACEMENT"
+  },
+  "after": {
+    "epoch": 198,
+    "instanceId": "a481fed6-0ee9-41d0-b69b-f5833698bdb8",
+    "identityMatched": true,
+    "clients": 1,
+    "active": 0,
+    "unknown": 0
+  },
+  "tests": {
+    "files": 3,
+    "pass": 29,
+    "fail": 0,
+    "skipped": 0,
+    "exitCode": 0
+  },
+  "native": {
+    "paste": true,
+    "preview": true,
+    "remove": true,
+    "messagesSent": 0,
+    "originalConversationRestored": true
+  },
+  "fullSuiteRun": false
+}
