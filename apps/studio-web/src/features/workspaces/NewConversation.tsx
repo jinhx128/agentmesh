@@ -48,6 +48,7 @@ export function MemberTabs({ members, active, onSelect, onAdd, onRemove }: {
 }) {
   const addDisabled = members.length >= MAX_DRAFT_MEMBERS || members.length > 0 && !!draftMemberIssue(members);
   return <div className="new-conversation-member-tabs">
+    <span className="new-conversation-member-label">成员：</span>
     <div className="new-conversation-member-tab-list" role="tablist" aria-label="会话成员">
       {members.map((member, index) => <div key={index} className="new-conversation-member-tab-item" role="presentation">
         <button type="button" role="tab" aria-selected={active === index}
@@ -240,9 +241,14 @@ export function MemberEditor({ member, tools, client, onChange, fixedTool = fals
     <div className="conversation-member-profile-row">
       <MemberSelect className="conversation-member-tool" label="CLI 工具" comboboxProps={memberComboboxProps} disabled={fixedTool} value={member.toolId || null} data={tools.map(tool => ({ value: tool.id, label: `${tool.name}${!tool.found ? "（未安装）" : !tool.supported ? "（当前不可用于会话）" : ""}`, disabled: !tool.found || !tool.supported }))} onChange={value => updateProfile({ ...member, toolId: value ?? "", model: "", reasoningEffort: "none" })} />
       <MemberSelect className="conversation-member-model" label="模型" comboboxProps={modelComboboxProps} searchable value={member.model || null} title={member.model || undefined} data={catalog?.models ?? []} placeholder={catalog ? "选择已发现的模型" : directory.loading ? "读取模型目录…" : "暂无模型，请刷新工具"} disabled={!catalog?.models.length} onChange={value => updateProfile({ ...member, model: value ?? "", reasoningEffort: memberReasoningEfforts(catalog, value ?? "").includes(member.reasoningEffort) ? member.reasoningEffort : "none" })} />
-      <MemberSelect className="conversation-member-reasoning" label="思考强度" comboboxProps={memberComboboxProps} value={member.reasoningEffort} data={reasoningEfforts.map(value => ({ value, label: value === "none" ? "工具默认" : value }))} onChange={value => updateProfile({ ...member, reasoningEffort: value ?? "none" })} />
     </div>
-    <TextInput label="成员名称" placeholder="选择模型后自动命名" disabled={fixedTool} value={member.name} onChange={event => onChange({ ...member, name: event.currentTarget.value, nameCustomized: true })} />
+    <div className="conversation-member-details-row">
+      <MemberSelect className="conversation-member-reasoning" label="思考强度" comboboxProps={memberComboboxProps} value={member.reasoningEffort} data={reasoningEfforts.map(value => ({ value, label: value === "none" ? "工具默认" : value }))} onChange={value => updateProfile({ ...member, reasoningEffort: value ?? "none" })} />
+      <TextInput className="conversation-member-name" label="成员名称（可选）" placeholder="默认使用模型自动命名" disabled={fixedTool} value={member.nameCustomized === false ? "" : member.name} onChange={event => {
+        const name = event.currentTarget.value;
+        onChange({ ...member, name: name.trim() ? name : defaultMemberName(member.model), nameCustomized: !!name.trim() });
+      }} />
+    </div>
     {(error || catalog?.diagnostic) && <Alert color="orange">{error ?? catalog?.diagnostic}<Button ml="xs" size="compact-xs" variant="subtle" loading={directory.loading} onClick={() => void getToolCatalog(client).refresh()}>刷新工具</Button></Alert>}
     {!plain && member.model && reasoningEfforts.length === 1 && <Text size="xs" c="dimmed">该模型当前未提供可验证的强度选项，使用工具默认。</Text>}
     {showHistoryIsolation && <MemberHistoryIsolation member={member} client={client} onCapability={onCapability}/>}

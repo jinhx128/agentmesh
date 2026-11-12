@@ -1,0 +1,75 @@
+{
+  "date": "2026-11-12",
+  "baseline": "a652d11",
+  "tests": {
+    "passed": 41,
+    "total": 41,
+    "exitCode": 0
+  },
+  "checks": {
+    "nodeTypes": 0,
+    "studioTypes": 0,
+    "frontendBuild": 0,
+    "boundaries": 0,
+    "diffCheck": 0
+  },
+  "responsive": [
+    {
+      "viewport": 1280,
+      "panel": 680,
+      "layout": "two rows with aligned columns"
+    },
+    {
+      "viewport": 520,
+      "panel": 492,
+      "noHorizontalOverflow": true
+    },
+    {
+      "viewport": 380,
+      "panel": 352,
+      "layout": "single column",
+      "noHorizontalOverflow": true
+    }
+  ],
+  "naming": {
+    "automatic": true,
+    "customPreservedAcrossModels": true,
+    "clearRestoresAutomatic": true,
+    "modelChangeFollowsAfterClear": true
+  },
+  "install": {
+    "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+    "backup": "/Users/zz/.local/share/agentmesh/app-backups/member-layout-1794492582729",
+    "sourceHash": "73b49fa4c26273336f955b6c9ae62a0f1695abd568956281a9f893b95dcac42b",
+    "installedHash": "73b49fa4c26273336f955b6c9ae62a0f1695abd568956281a9f893b95dcac42b",
+    "otherResourcesUnchanged": true,
+    "signing": "deep strict passed",
+    "sameInstance": true,
+    "before": {
+      "epoch": 207,
+      "clients": 1,
+      "active": 0,
+      "unknown": 0,
+      "identityMatches": true
+    },
+    "final": {
+      "epoch": 207,
+      "clients": 1,
+      "active": 0,
+      "unknown": 0,
+      "identityMatches": true
+    },
+    "refusedAttempts": 2,
+    "refusedReason": "native quit confirmation not completed; no resources replaced"
+  },
+  "native": {
+    "screenshot": "/tmp/am-member-layout-native.png",
+    "draft": "two members restored; primary first; selected second; empty title/input",
+    "modelCalls": 0,
+    "messages": 0,
+    "invites": 0
+  },
+  "fullSuite": "not_run",
+  "physicalTap": "pending_from_previous_slice",
+  "overall": "not_ready"
+}
