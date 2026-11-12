@@ -1,0 +1,693 @@
+{
+  "date": "2026-11-12",
+  "scope": "P9.SELECT",
+  "baseCommit": "e107372",
+  "validation": {
+    "nodeCompile": {
+      "exitCode": 0,
+      "command": "npx tsc -p tsconfig.json && node scripts/rewrite-package-imports.mjs"
+    },
+    "studioTypes": {
+      "exitCode": 0,
+      "command": "npx tsc -p apps/studio-web/tsconfig.json --noEmit"
+    },
+    "frontend": {
+      "exitCode": 0,
+      "command": "npm run build:studio-frontend",
+      "log": "P9-select-hit-area-build-20261112.log"
+    },
+    "tests": {
+      "exitCode": 0,
+      "passed": 39,
+      "command": "node --test dist-node/tests-node/workspace-conversation-ui.test.js dist-node/tests-node/conversation-invite-ui.test.js dist-node/tests-node/conversation-tool-catalog.test.js",
+      "log": "P9-select-hit-area-tests-20261112.log"
+    },
+    "theme": {
+      "exitCode": 0,
+      "passed": 2,
+      "command": "node --test --test-name-pattern='Studio silver theme exposes canonical tokens|Studio silver responsive rules preserve accessibility' dist-node/tests-node/studio-ui.test.js",
+      "log": "P9-select-hit-area-theme-20261112.log"
+    },
+    "boundaries": {
+      "exitCode": 0,
+      "command": "npm run check:boundaries"
+    },
+    "fullSuite": {
+      "status": "not_run",
+      "reason": "User requires targeted checks for local changes; existing full-suite evidence not repeated."
+    }
+  },
+  "gui": {
+    "oldLeftEdge": {
+      "x": 618,
+      "y": 493,
+      "selected": false,
+      "hit": "Select-dropdown"
+    },
+    "newLeftEdge": {
+      "x": 618,
+      "y": 493,
+      "selected": "gamma",
+      "hit": "option"
+    },
+    "checks": [
+      {
+        "disabled": false,
+        "hit": true,
+        "label": "Codex CLI",
+        "width": 187.2890625,
+        "x": 601.2890625,
+        "y": 459.39453125,
+        "zone": "right",
+        "field": "CLI 工具",
+        "values": [
+          {
+            "label": "主 Agent",
+            "value": "成员 1"
+          },
+          {
+            "label": "CLI 工具",
+            "value": "Codex CLI"
+          },
+          {
+            "label": "模型",
+            "value": ""
+          },
+          {
+            "label": "思考强度",
+            "value": "工具默认"
+          }
+        ]
+      },
+      {
+        "disabled": false,
+        "hit": true,
+        "label": "OpenCode CLI",
+        "width": 187.2890625,
+        "x": 417,
+        "y": 493.08984375,
+        "zone": "left",
+        "field": "CLI 工具",
+        "values": [
+          {
+            "label": "主 Agent",
+            "value": "成员 1"
+          },
+          {
+            "label": "CLI 工具",
+            "value": "OpenCode CLI"
+          },
+          {
+            "label": "模型",
+            "value": ""
+          },
+          {
+            "label": "思考强度",
+            "value": "工具默认"
+          }
+        ]
+      },
+      {
+        "disabled": false,
+        "hit": true,
+        "label": "Claude Code CLI",
+        "width": 187.2890625,
+        "x": 426,
+        "y": 425.69921875,
+        "zone": "icon",
+        "field": "CLI 工具",
+        "values": [
+          {
+            "label": "主 Agent",
+            "value": "成员 1"
+          },
+          {
+            "label": "CLI 工具",
+            "value": "Claude Code CLI"
+          },
+          {
+            "label": "模型",
+            "value": ""
+          },
+          {
+            "label": "思考强度",
+            "value": "工具默认"
+          }
+        ]
+      },
+      {
+        "disabled": false,
+        "hit": true,
+        "label": "gamma",
+        "width": 514,
+        "x": 618.2890625,
+        "y": 493.08984375,
+        "zone": "left",
+        "field": "模型",
+        "values": [
+          {
+            "label": "主 Agent",
+            "value": "gamma"
+          },
+          {
+            "label": "CLI 工具",
+            "value": "Claude Code CLI"
+          },
+          {
+            "label": "模型",
+            "value": "gamma"
+          },
+          {
+            "label": "思考强度",
+            "value": "工具默认"
+          }
+        ]
+      },
+      {
+        "disabled": false,
+        "hit": true,
+        "label": "high",
+        "width": 139.9765625,
+        "x": 1107.9921875,
+        "y": 526.78515625,
+        "zone": "right",
+        "field": "思考强度",
+        "values": [
+          {
+            "label": "主 Agent",
+            "value": "gamma"
+          },
+          {
+            "label": "CLI 工具",
+            "value": "Claude Code CLI"
+          },
+          {
+            "label": "模型",
+            "value": "gamma"
+          },
+          {
+            "label": "思考强度",
+            "value": "high"
+          }
+        ]
+      },
+      {
+        "disabled": false,
+        "hit": true,
+        "label": "alpha",
+        "width": 514,
+        "x": 1129.2890625,
+        "y": 425.69921875,
+        "zone": "right",
+        "field": "模型",
+        "values": [
+          {
+            "label": "主 Agent",
+            "value": "beta"
+          },
+          {
+            "label": "CLI 工具",
+            "value": "Claude Code CLI"
+          },
+          {
+            "label": "模型",
+            "value": "alpha"
+          },
+          {
+            "label": "思考强度",
+            "value": "工具默认"
+          }
+        ]
+      },
+      {
+        "disabled": false,
+        "hit": true,
+        "label": "alpha",
+        "width": 299.75,
+        "x": 700.75,
+        "y": 305.65234375,
+        "zone": "right",
+        "field": "主 Agent",
+        "values": [
+          {
+            "label": "主 Agent",
+            "value": "alpha"
+          },
+          {
+            "label": "CLI 工具",
+            "value": "Claude Code CLI"
+          },
+          {
+            "label": "模型",
+            "value": "alpha"
+          },
+          {
+            "label": "思考强度",
+            "value": "工具默认"
+          }
+        ]
+      },
+      {
+        "disabled": false,
+        "hit": true,
+        "label": "alpha",
+        "width": 514,
+        "x": 1129.2890625,
+        "y": 425.69921875,
+        "zone": "right",
+        "field": "模型",
+        "values": [
+          {
+            "label": "主 Agent",
+            "value": "alpha"
+          },
+          {
+            "label": "CLI 工具",
+            "value": "Claude Code CLI"
+          },
+          {
+            "label": "模型",
+            "value": "alpha"
+          },
+          {
+            "label": "思考强度",
+            "value": "工具默认"
+          }
+        ]
+      },
+      {
+        "disabled": false,
+        "hit": true,
+        "label": "high",
+        "width": 139.9765625,
+        "x": 1107.9921875,
+        "y": 526.78515625,
+        "zone": "right",
+        "field": "思考强度",
+        "values": [
+          {
+            "label": "主 Agent",
+            "value": "alpha"
+          },
+          {
+            "label": "CLI 工具",
+            "value": "Claude Code CLI"
+          },
+          {
+            "label": "模型",
+            "value": "alpha"
+          },
+          {
+            "label": "思考强度",
+            "value": "high"
+          }
+        ]
+      },
+      {
+        "disabled": false,
+        "hit": true,
+        "label": "alpha",
+        "width": 514,
+        "x": 1129.2890625,
+        "y": 425.69921875,
+        "zone": "right",
+        "field": "模型",
+        "values": [
+          {
+            "label": "主 Agent",
+            "value": "alpha"
+          },
+          {
+            "label": "CLI 工具",
+            "value": "Claude Code CLI"
+          },
+          {
+            "label": "模型",
+            "value": "alpha"
+          },
+          {
+            "label": "思考强度",
+            "value": "工具默认"
+          }
+        ]
+      },
+      {
+        "disabled": false,
+        "hit": true,
+        "label": "alpha",
+        "width": 514,
+        "x": 618.2890625,
+        "y": 425.69921875,
+        "zone": "left",
+        "field": "模型",
+        "values": [
+          {
+            "label": "主 Agent",
+            "value": "beta"
+          },
+          {
+            "label": "CLI 工具",
+            "value": "Claude Code CLI"
+          },
+          {
+            "label": "模型",
+            "value": "alpha"
+          },
+          {
+            "label": "思考强度",
+            "value": "工具默认"
+          }
+        ]
+      },
+      {
+        "disabled": false,
+        "hit": true,
+        "label": "alpha",
+        "width": 299.75,
+        "x": 700.75,
+        "y": 305.65234375,
+        "zone": "right",
+        "field": "主 Agent",
+        "values": [
+          {
+            "label": "主 Agent",
+            "value": "alpha"
+          },
+          {
+            "label": "CLI 工具",
+            "value": "Claude Code CLI"
+          },
+          {
+            "label": "模型",
+            "value": "alpha"
+          },
+          {
+            "label": "思考强度",
+            "value": "工具默认"
+          }
+        ]
+      },
+      {
+        "disabled": false,
+        "hit": true,
+        "label": "Codex CLI",
+        "width": 247.5703125,
+        "x": 431.5703125,
+        "y": 226.63671875,
+        "zone": "right",
+        "field": "CLI 工具",
+        "values": [
+          {
+            "label": "接收成员（留空默认主 Agent）",
+            "value": ""
+          },
+          {
+            "label": "CLI 工具",
+            "value": "Codex CLI"
+          },
+          {
+            "label": "模型",
+            "value": ""
+          },
+          {
+            "label": "思考强度",
+            "value": "工具默认"
+          }
+        ]
+      },
+      {
+        "disabled": false,
+        "hit": true,
+        "label": "gamma",
+        "width": 514,
+        "x": 448.5703125,
+        "y": 260.33203125,
+        "zone": "left",
+        "field": "模型",
+        "values": [
+          {
+            "label": "接收成员（留空默认主 Agent）",
+            "value": ""
+          },
+          {
+            "label": "CLI 工具",
+            "value": "Codex CLI"
+          },
+          {
+            "label": "模型",
+            "value": "gamma"
+          },
+          {
+            "label": "思考强度",
+            "value": "工具默认"
+          }
+        ]
+      },
+      {
+        "disabled": false,
+        "hit": true,
+        "label": "high",
+        "width": 185.1875,
+        "x": 1091.9921875,
+        "y": 294.02734375,
+        "zone": "right",
+        "field": "思考强度",
+        "values": [
+          {
+            "label": "接收成员（留空默认主 Agent）",
+            "value": ""
+          },
+          {
+            "label": "CLI 工具",
+            "value": "Codex CLI"
+          },
+          {
+            "label": "模型",
+            "value": "gamma"
+          },
+          {
+            "label": "思考强度",
+            "value": "high"
+          }
+        ]
+      },
+      {
+        "disabled": false,
+        "hit": true,
+        "label": "alpha",
+        "width": 514,
+        "x": 965.25,
+        "y": 213.64453125,
+        "zone": "right",
+        "field": "模型",
+        "values": [
+          {
+            "label": "接收成员（留空默认主 Agent）",
+            "value": ""
+          },
+          {
+            "label": "CLI 工具",
+            "value": "Claude Code CLI"
+          },
+          {
+            "label": "模型",
+            "value": "alpha"
+          },
+          {
+            "label": "思考强度",
+            "value": "工具默认"
+          }
+        ]
+      },
+      {
+        "disabled": false,
+        "hit": true,
+        "label": "high",
+        "width": 179.6953125,
+        "x": 902.3046875,
+        "y": 314.73046875,
+        "zone": "left",
+        "field": "思考强度",
+        "values": [
+          {
+            "label": "接收成员（留空默认主 Agent）",
+            "value": ""
+          },
+          {
+            "label": "CLI 工具",
+            "value": "Claude Code CLI"
+          },
+          {
+            "label": "模型",
+            "value": "alpha"
+          },
+          {
+            "label": "思考强度",
+            "value": "high"
+          }
+        ]
+      },
+      {
+        "disabled": false,
+        "hit": true,
+        "label": "low",
+        "width": 307,
+        "x": 952,
+        "y": 426.74609375,
+        "zone": "right",
+        "field": "推理等级",
+        "values": [
+          {
+            "label": "工具",
+            "value": "Claude Code CLI"
+          },
+          {
+            "label": "模型",
+            "value": "Beta"
+          },
+          {
+            "label": "推理等级",
+            "value": "low"
+          }
+        ]
+      },
+      {
+        "disabled": false,
+        "hit": true,
+        "label": "成员一",
+        "width": 456,
+        "x": 754,
+        "y": 447.43359375,
+        "zone": "right",
+        "field": "plan 默认 Agent",
+        "values": [
+          {
+            "label": "plan 默认 Agent",
+            "value": ""
+          },
+          {
+            "label": "execute 默认 Agent",
+            "value": ""
+          },
+          {
+            "label": "verify 默认 Agent",
+            "value": ""
+          },
+          {
+            "label": "review 默认 Agent",
+            "value": ""
+          },
+          {
+            "label": "decide 默认 Agent",
+            "value": ""
+          }
+        ]
+      },
+      {
+        "disabled": false,
+        "hit": true,
+        "label": "成员二",
+        "width": 926,
+        "x": 301,
+        "y": 413.73828125,
+        "zone": "left",
+        "field": "Fallback Agent",
+        "values": [
+          {
+            "label": "Fallback Agent",
+            "value": ""
+          }
+        ]
+      }
+    ],
+    "multiSelect": {
+      "selectedBoth": true,
+      "iconDeselect": true
+    },
+    "settings": {
+      "createAgent": [
+        "tool right blank",
+        "model left edge",
+        "reasoning right blank"
+      ],
+      "advanced": [
+        "default agents multiple selection",
+        "plan agent right blank",
+        "fallback agent left edge"
+      ],
+      "saved": false
+    },
+    "native": {
+      "toolRightBlank": "Codex CLI",
+      "modelRightBlank": "gpt-6-astra",
+      "reasoningLeftEdge": "high",
+      "restored": "single empty member / Claude Code CLI / none / empty prompt and title",
+      "sentMessages": 0,
+      "submittedInvites": 0
+    }
+  },
+  "installation": {
+    "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+    "backup": "/Users/zz/.local/share/agentmesh/app-backups/option-hit-1794464249549",
+    "changes": [
+      {
+        "relative": "dist-node/apps/studio-web/frontend",
+        "sourceHash": "1695a98582e12247b5d28ab38043f6c71ab2a3ed0067e1638b55830cd0c3cb23",
+        "oldHash": "826f6da4330bd78abe2b085662abfa0d6022250256722513b2eefd1b59751978",
+        "installedHash": "1695a98582e12247b5d28ab38043f6c71ab2a3ed0067e1638b55830cd0c3cb23"
+      }
+    ],
+    "installed": true,
+    "signatureVerified": true,
+    "otherResourcesUnchanged": true,
+    "preparedAt": "2026-11-12T06:17:30.969Z",
+    "installedAt": "2026-11-12T06:31:05.465Z",
+    "initialEpoch": 195,
+    "final": {
+      "status": {
+        "instanceId": "37b64aa9-eaa7-4c50-ad4b-b9be91a1766b",
+        "epoch": 197,
+        "protocolVersion": 1,
+        "dataVersion": 1,
+        "state": "running",
+        "url": "http://127.0.0.1:50236",
+        "pid": 78477,
+        "clients": 1,
+        "stopping": false
+      },
+      "impact": {
+        "instanceId": "37b64aa9-eaa7-4c50-ad4b-b9be91a1766b",
+        "epoch": 197,
+        "protocolVersion": 1,
+        "dataVersion": 1,
+        "clients": 1,
+        "stopping": false,
+        "activeCalls": 0,
+        "unknownCalls": 0,
+        "workspaces": []
+      }
+    },
+    "attempts": [
+      {
+        "status": "blocked",
+        "reason": "native app still running; no replacement",
+        "exitCode": 1
+      },
+      {
+        "status": "blocked",
+        "reason": "OWNER absent after native exit; no replacement",
+        "exitCode": 1
+      },
+      {
+        "status": "installed",
+        "exitCode": 0,
+        "reason": "Started same bundled runtime via ensureAppRuntime, rechecked authenticated status/impact with zero clients, active/unknown0; installed frontend only"
+      }
+    ]
+  },
+  "review": {
+    "kind": "self_review",
+    "scope": "shared theme and CSS only",
+    "overallP7Gate": "not_ready"
+  }
+}

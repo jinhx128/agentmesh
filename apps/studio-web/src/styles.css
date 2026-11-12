@@ -420,6 +420,28 @@ button:not(:disabled),
   font-weight: 800;
 }
 
+/* Keep the visible row and its hit area identical, including either edge.
+ * Preserve --combobox-padding: Mantine also uses it for scrollbar width. */
+.mantine-Select-dropdown,
+.mantine-MultiSelect-dropdown,
+.mantine-Autocomplete-dropdown,
+.mantine-Combobox-dropdown,
+.mantine-Menu-dropdown {
+  padding-inline: 0;
+}
+
+[data-combobox-option],
+.mantine-Menu-item {
+  width: 100%;
+  border-radius: 0;
+}
+
+/* Mantine expands the thumb hit area beyond its track for touch input.
+ * Keep that area inside the scrollbar so it cannot intercept option clicks. */
+:is(.mantine-Select-dropdown, .mantine-MultiSelect-dropdown, .mantine-Autocomplete-dropdown, .mantine-Combobox-dropdown) .mantine-ScrollArea-scrollbar {
+  overflow: hidden;
+}
+
 .event-field-badge .mantine-Badge-label {
   text-transform: none;
 }

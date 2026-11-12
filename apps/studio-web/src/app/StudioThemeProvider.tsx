@@ -49,6 +49,7 @@ export const studioTheme = createTheme({
     Select: Select.extend({
       defaultProps: {
         searchable: true,
+        scrollAreaProps: { offsetScrollbars: "present", type: "auto" },
       },
     }),
     MultiSelect: MultiSelect.extend({
@@ -56,6 +57,7 @@ export const studioTheme = createTheme({
         checkIconPosition: "left",
         hidePickedOptions: false,
         searchable: true,
+        scrollAreaProps: { offsetScrollbars: "present", type: "auto" },
         withCheckIcon: true,
       },
     }),

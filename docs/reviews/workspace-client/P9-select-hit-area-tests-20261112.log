@@ -1,0 +1,47 @@
+✔ invitation refresh requests only the latest 30 records within the refreshed history boundary (92.2375ms)
+✔ invitation refresh excludes messages newer than its conversation snapshot and supports empty history (0.564042ms)
+✔ invitation errors explain conflicts and refresh failures in Chinese without exposing internal errors (0.28475ms)
+✔ history support reports configuration failures without a manual probe or paid-call prompt (0.487583ms)
+✔ all-history invitation resolves every message within the approved boundary, beyond the visible 30 (1.146458ms)
+✔ all-history invitation rejects missing pages and the existing 1000-message grant limit (2.815458ms)
+✔ history grants require automatic support for zero or partial history and preserve explicit full selection (0.575ms)
+✔ deselecting one record revokes full-history eligibility and duplicate IDs cannot fake all-selected (0.233583ms)
+✔ startup discovers every tool and model-specific effort once across concurrent and later consumers (76.834666ms)
+✔ catalog refresh keeps options visible and merges simultaneous refresh requests (8.575375ms)
+✔ a failed tool does not discard other catalogs or retry on member reopen; explicit refresh recovers (1.463166ms)
+✔ list discovery failure is retained for explicit retry and refresh removes tools no longer discovered (0.883666ms)
+✔ separate API clients keep separate catalogs and subscribers can unsubscribe (1.640458ms)
+✔ initial discovery failure does not loop on reopening and explicit refresh can recover (0.503041ms)
+✔ supported but uninstalled tools are read once and obsolete unsupported tools are not probed (0.178083ms)
+✔ reopened member editors synchronously show cached models and effort without requests (48.583667ms)
+✔ queued user messages expose edit and cancel, while started or cancelled messages do not (57.661708ms)
+✔ legacy undelivered messages offer direct delivery without classification or a type choice (7.931958ms)
+✔ message execution status exposes bounded controls and hides internal continuation prompts (6.252958ms)
+✔ new navigation is workspace first and explains missing provider without the old Room entry (6.090292ms)
+✔ one connection notice keeps an unconfirmed operation visible while reconnecting (8.403709ms)
+✔ new conversation config uses member tabs instead of an explicit team mode and count (1.216625ms)
+✔ draft member removal keeps the selected members and replaces a removed primary (0.423ms)
+✔ member profiles never offer paid manual history probes, including existing isolated bindings (108.725667ms)
+✔ draft member addition requires complete profiles and distinct names (0.597041ms)
+✔ draft member addition is disabled for incomplete profiles or five members and recovers when ready (1.61075ms)
+✔ draft member removal protects the final member in state and the tab controls (0.592792ms)
+✔ zero-history invitation can submit after a valid profile is selected (0.084833ms)
+✔ workspace CLI and SDK share new UUID registration for ordinary directories (1968.834833ms)
+✔ direct tool profiles create independent participants without global registration and unsupported selection refuses (689.493ms)
+✔ approved navigation groups conversations by workspace and retains the original AgentMesh brand (2.341834ms)
+✔ member default name uses only the selected model (0.039833ms)
+✔ new members keep Claude as the established default while Codex and OpenCode remain selectable (0.0505ms)
+✔ workspace uses bounded draggable dividers instead of width sliders (1.096584ms)
+✔ file preview renders multiple tabs and each tab can be closed (2.921042ms)
+✔ workspace settings restores the full resource and platform sections (2.807084ms)
+✔ activity records use a compact master list and expose call/run filters (2.817333ms)
+✔ new conversation is an inline page and composer suggestions render as an overlay list (7.407ms)
+✔ team timeline interleaves all senders and member controls never become private chat tabs (2.760583ms)
+ℹ tests 39
+ℹ suites 0
+ℹ pass 39
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3481.471334

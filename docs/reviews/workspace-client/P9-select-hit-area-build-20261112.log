@@ -1,0 +1,17 @@
+
+> @jinhx128/agentmesh@0.3.5 build:studio-frontend
+> vite build --config apps/studio-web/vite.config.ts
+
+vite v8.1.4 building client environment for production...
+[2Ktransforming...✓ 870 modules transformed.
+rendering chunks...
+computing gzip size...
+dist-node/apps/studio-web/frontend/index.html                             0.71 kB │ gzip:  0.34 kB
+dist-node/apps/studio-web/frontend/assets/index-DfrtYsNi.css             86.35 kB │ gzip: 17.03 kB
+dist-node/apps/studio-web/frontend/assets/mantine-C4jhUQtW.css          214.43 kB │ gzip: 31.57 kB
+dist-node/apps/studio-web/frontend/assets/rolldown-runtime-QTnfLwEv.js    0.69 kB │ gzip:  0.42 kB
+dist-node/apps/studio-web/frontend/assets/vendor-B-vmWU9X.js            183.46 kB │ gzip: 58.10 kB
+dist-node/apps/studio-web/frontend/assets/index-DOozN47M.js             238.95 kB │ gzip: 73.05 kB
+dist-node/apps/studio-web/frontend/assets/mantine-Bqf2oK88.js           302.39 kB │ gzip: 90.93 kB
+
+✓ built in 234ms
