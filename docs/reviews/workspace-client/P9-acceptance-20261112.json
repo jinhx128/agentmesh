@@ -1,0 +1,168 @@
+{
+  "date": "2026-11-12",
+  "scope": "P9 incremental context, invitation history, attachments",
+  "fullRegressionRerun": false,
+  "checks": [
+    {
+      "source": "/tmp/am-p9-acceptance.log",
+      "scope": "13 related files, before external review fixes",
+      "pass": 92,
+      "fail": 0,
+      "exitCode": 0
+    },
+    {
+      "command": "node --test dist-node/tests-node/conversation-images.test.js dist-node/tests-node/conversation-context-delivery.test.js dist-node/tests-node/conversation-message-executions.test.js",
+      "source": "/tmp/am-p9-review-fixes.log",
+      "pass": 24,
+      "fail": 0,
+      "exitCode": 0
+    },
+    {
+      "command": "node --test dist-node/tests-node/conversation-images.test.js dist-node/tests-node/conversation-context-delivery.test.js dist-node/tests-node/conversation-opencode2.test.js",
+      "source": "/tmp/am-p9-recovery-final.log",
+      "pass": 18,
+      "fail": 0,
+      "exitCode": 0
+    }
+  ],
+  "overlappingCountsNotAdded": true,
+  "native": {
+    "passed": true,
+    "serviceClosed": true,
+    "lifecycle": {
+      "invocations": 5,
+      "allProcessesReleased": true
+    },
+    "nativeOpenCodeRemoved": true,
+    "temporaryResourcesRemoved": true,
+    "cases": [
+      {
+        "toolId": "claude-code-cli",
+        "model": "claude-sonnet-5-5[1M]",
+        "version": "2.1.319 (Claude Code)",
+        "first": {
+          "state": "succeeded",
+          "reply": "附图的大面积主色是红色(纯红,略偏鲜艳的正红)。"
+        },
+        "passed": true
+      },
+      {
+        "toolId": "codex-cli",
+        "model": "gpt-6.1-sol",
+        "version": "codex-cli 0.167.0",
+        "first": {
+          "state": "succeeded",
+          "reply": "附图的大面积主色是红色。"
+        },
+        "resume": {
+          "state": "succeeded",
+          "reply": "红色",
+          "sameBinding": true
+        },
+        "passed": true
+      },
+      {
+        "toolId": "opencode-cli",
+        "model": "zz-tokenhub/deepseek-flash",
+        "version": "opencode v2.2.6",
+        "first": {
+          "state": "succeeded",
+          "reply": "附图的主色是红色（正红），整幅图几乎被红色铺满。\n\n```json\n{\"text\":\"附图的主色是红色（正红），整幅图几乎被红色铺满。\",\"disposition\":\"done\",\"actions\":[]}\n```"
+        },
+        "passed": true
+      },
+      {
+        "toolId": "antigravity-cli",
+        "model": "gemini-3.8-flash-low",
+        "version": "1.5.5",
+        "first": {
+          "state": "succeeded",
+          "reply": "附图的大面积主色为红色。"
+        },
+        "passed": true
+      }
+    ],
+    "source": "/tmp/am-p9-native.json"
+  },
+  "gui": {
+    "fixtureOnly": true,
+    "executorStarted": false,
+    "existingImageUploadPreviewRemoveSendClear": true,
+    "newFirstMessageFileAndClipboardImage": true,
+    "inviteDescendingRecent30AndRefreshSelection": true,
+    "nativePickerPreviewAndRemoval": true,
+    "nativeDrag": "attempted, no reliable drop result; not counted as passed",
+    "userMessagesSent": 0,
+    "userInvitesSubmitted": 0,
+    "originalConversationRestored": true,
+    "filesVisible": 22,
+    "fixtureRemoved": true
+  },
+  "review": {
+    "timedOut": {
+      "run": "workflow-20261112022019",
+      "timeoutSeconds": 240,
+      "passed": false,
+      "decideAttach": "rejected: predecessor review not completed; failed workflow retained"
+    },
+    "initial": {
+      "run": "workflow-20261112022636",
+      "must": 1,
+      "should": 1,
+      "allAcceptedAndFixed": true
+    },
+    "closure": {
+      "run": "workflow-20261112023652",
+      "status": "completed",
+      "stageStatus": {
+        "review": "completed",
+        "decide": "completed"
+      },
+      "reviewer": "a-43b80078",
+      "result": "LGTM",
+      "fresh": true,
+      "hermetic": true,
+      "exitCode": 0
+    }
+  },
+  "install": {
+    "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+    "backup": "/Users/zz/.local/share/agentmesh/app-backups/p9-inputs-1794422265282",
+    "preparedEpoch": 163,
+    "stopped": {
+      "stopped": true,
+      "instanceId": "e5d692ec-0b83-4550-a94b-d785fb1f0483",
+      "epoch": 191
+    },
+    "after": {
+      "instanceId": "f9bb2a8b-574c-4942-9419-8b40e07c9f9a",
+      "epoch": 192,
+      "clients": 1,
+      "activeCalls": 0,
+      "unknownCalls": 0,
+      "authenticatedIdentityMatched": true
+    },
+    "changes": [
+      {
+        "relative": "dist-node/packages/runtime",
+        "sourceHash": "729f7aeec1dbe100c2264c07427e2914516d67737b80d83635c81a719b1bf0ce",
+        "oldHash": "ef3a982ea5f4dc43db11065ba803356bd11dc6f55b114794502bb68ab378fd7a",
+        "installedHash": "729f7aeec1dbe100c2264c07427e2914516d67737b80d83635c81a719b1bf0ce",
+        "finalSourceHash": "729f7aeec1dbe100c2264c07427e2914516d67737b80d83635c81a719b1bf0ce",
+        "verifiedHash": "729f7aeec1dbe100c2264c07427e2914516d67737b80d83635c81a719b1bf0ce"
+      },
+      {
+        "relative": "dist-node/apps/studio-web/frontend",
+        "sourceHash": "d752846e0cd4aaa30b0f491a7a06f58c350eb835ea00806d28290879c94a078e",
+        "oldHash": "2395246cc55eb435ac0934aafb05530aeca56a677f00f2ea5ecb32a0b0a1ce82",
+        "installedHash": "d752846e0cd4aaa30b0f491a7a06f58c350eb835ea00806d28290879c94a078e",
+        "finalSourceHash": "d752846e0cd4aaa30b0f491a7a06f58c350eb835ea00806d28290879c94a078e",
+        "verifiedHash": "d752846e0cd4aaa30b0f491a7a06f58c350eb835ea00806d28290879c94a078e"
+      }
+    ],
+    "signatureVerified": true,
+    "otherResourcesUnchanged": true,
+    "verifiedAt": "2026-11-12T02:02:52.276Z"
+  },
+  "limitation": "P7 overall external review remains not_ready. Native provider context processing and billing remain provider-dependent."
+}

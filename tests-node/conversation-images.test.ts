@@ -5,10 +5,36 @@ import os from "node:os";
 import path from "node:path";
 import { ConversationAttachmentStore } from "../packages/runtime/src/conversations/attachment-store.js";
 import { conversationMaterials } from "../packages/runtime/src/conversations/materials.js";
-import { attachConversationImages } from "../packages/runtime/src/conversations/image-input.js";
+import { attachConversationImages, conversationImageBatch, reapConversationImageInputs } from "../packages/runtime/src/conversations/image-input.js";
 import { fileDigest } from "../packages/runtime/src/workspaces/files.js";
+import { InvocationResourcePermits } from "../packages/runtime/src/invocations/resource-permits.js";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/rZkAAAAASUVORK5CYII=", "base64");
+test("nine historical images are delivered in bounded batches with the current request first", () => {
+  const pending = Array.from({ length: 9 }, (_, index) => ({ id: String(index), name: `${index}.png`, status: "IMAGE_PROVIDED", image: { mimeType: "image/png" as const, data: png.toString("base64") } }));
+  const first = conversationImageBatch(pending, ["8"]);
+  assert.equal(first.materials.length, 8); assert.ok(first.materials.some(item => item.id === "8"));
+  assert.equal(first.deferred.length, 1); assert.equal("image" in first.deferred[0], false);
+  const delivered = new Set(first.materials.map(item => item.id)), next = conversationImageBatch(pending.filter(item => !delivered.has(item.id)), []);
+  assert.equal(next.materials.length, 1); assert.equal(next.deferred.length, 0);
+  assert.equal(new Set([...first.materials, ...next.materials].map(item => item.id)).size, 9);
+});
+
+test("durable image staging survives unknown spawn and is reaped after confirmed permit release", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-image-reap-"))), activity = path.join(root, "activity"), binding = path.join(activity, "w", "conversation-sessions", "a".repeat(64));
+  mkdirSync(binding, { recursive: true, mode: 0o700 }); mkdirSync(path.join(activity, "control-permits"), { mode: 0o700 });
+  const original: any = { adapterId: "codex-cli", command: ["codex", "exec", "-"], stdin: "describe" };
+  const media = attachConversationImages("codex-cli", original, [{ mimeType: "image/png", data: png.toString("base64") }], binding);
+  const staged = media.invocation.command[media.invocation.command.indexOf("--image") + 1];
+  try {
+    const permits = new InvocationResourcePermits({ directory: path.join(activity, "control-permits") }), permit = await permits.acquire([root]);
+    media.registerPermit(permit.id); await permit.prepareSpawn();
+    assert.equal(await reapConversationImageInputs(activity), 0); assert.equal(existsSync(staged), true, "unknown startup cannot delete image bytes");
+    await permit.releaseUnspawned(); // This test launcher knows it never spawned.
+    assert.equal(await reapConversationImageInputs(activity), 1); assert.equal(existsSync(staged), false);
+    assert.equal(await reapConversationImageInputs(activity), 0, "restarted collector is idempotent");
+  } finally { media.cleanup(); rmSync(root, { recursive: true, force: true }); }
+});
 test("workspace image references provide complete bytes beyond the text preview limit", async () => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-image-reference-"))), workspace = path.join(root, "workspace");
   mkdirSync(workspace); const bytes = Buffer.concat([png, Buffer.alloc(96 * 1024)]); writeFileSync(path.join(workspace, "image.png"), bytes);
@@ -67,5 +93,22 @@ for (const toolId of ["claude-code-cli", "codex-cli", "opencode-cli", "antigravi
     prepared.cleanup(); if (file) assert.equal(existsSync(file), false);
     assert.throws(() => attachConversationImages(toolId, original, [{ ...image, data: Buffer.from("fake image").toString("base64") }], root), /IMAGE_INPUT_INVALID/);
     assert.throws(() => attachConversationImages(toolId, original, Array(9).fill(image), root), /IMAGE_INPUT_TOO_LARGE/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("already delivered text materials do not consume the next turn's new-file budget", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-material-budget-"))), authority = path.join(root, "authority");
+  mkdirSync(authority, { mode: 0o700 }); const store = new ConversationAttachmentStore(authority);
+  try {
+    const attachments: any[] = [];
+    for (const [index, content] of [Buffer.alloc(64 * 1024, 65), Buffer.from("new-file-body")].entries()) {
+      const upload = await store.begin("w", "c", { requestId: `text-${index}`, name: `${index}.txt`, mimeType: "text/plain", size: content.length });
+      await store.chunk("w", "c", upload.id, 0, content); const completed = await store.complete("w", "c", upload.id);
+      attachments.push({ ...completed, id: upload.id, conversationId: "c", source: { kind: "upload" }, permissions: [{ participantId: "a", epoch: 1, access: "read" }] });
+    }
+    const value: any = { id: "c", workspaceId: "w", participants: [{ id: "a", enabled: true, sessionEpoch: 1 }], attachments };
+    const prior = await conversationMaterials({ root: authority } as any, value, "a", { messages: [{ attachmentIds: [attachments[0].id] }] } as any);
+    const next = await conversationMaterials({ root: authority } as any, value, "a", { messages: [{ attachmentIds: attachments.map(a => a.id) }] } as any, material => JSON.stringify(material) === JSON.stringify(prior[0]));
+    assert.equal(next.length, 1); assert.equal(next[0].text, "new-file-body"); assert.equal(next[0].truncated, false);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

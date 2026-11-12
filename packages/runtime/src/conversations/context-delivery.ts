@@ -43,7 +43,8 @@ export class ConversationContextDelivery {
       }
     }
   }
-  pendingMaterials<T>(materials: T[]): T[] { return materials.filter(material => !this.materialHashes.has(hash(material))); }
+  isKnownMaterial(material: unknown): boolean { return this.materialHashes.has(hash(material)); }
+  pendingMaterials<T>(materials: T[]): T[] { return materials.filter(material => !this.isKnownMaterial(material)); }
   async acknowledge(sessions: RoomMemberSessionStore, settledClaim: RoomMemberSessionClaim, turnId: string, context: ReturnType<typeof conversationContext>, materials: unknown[]): Promise<void> {
     if (settledClaim.key !== this.claim.key || settledClaim.epoch !== this.claim.epoch || settledClaim.token !== this.claim.token) throw new Error("CONTEXT_DELIVERY_OWNERSHIP_CHANGED");
     const receipt = Receipt.parse({ schemaVersion: 1, bindingHash: hash([settledClaim.key, settledClaim.epoch, settledClaim.sessionId, this.identityHash]), lastTurnId: turnId,

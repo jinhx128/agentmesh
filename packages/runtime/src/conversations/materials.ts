@@ -9,7 +9,7 @@ export interface ConversationMaterial {
     id: string; name: string; status: string; size?: number; access?: "read" | "edit" | null; hash?: string;
     text?: string | null; truncated?: boolean; image?: ConversationImage;
 }
-export async function conversationMaterials(store: ConversationStorage, value: Conversation, participantId: string, context: ReturnType<typeof conversationContext>) { const ids = [...new Set(context.messages.flatMap(m => m.attachmentIds ?? []))], result: ConversationMaterial[] = []; let budget = 64 * 1024; for (const id of ids) {
+export async function conversationMaterials(store: ConversationStorage, value: Conversation, participantId: string, context: ReturnType<typeof conversationContext>, isKnown: (material: ConversationMaterial) => boolean = () => false) { const ids = [...new Set(context.messages.flatMap(m => m.attachmentIds ?? []))], result: ConversationMaterial[] = []; const add = (material: ConversationMaterial) => { if (isKnown(material)) return false; result.push(material); return true; }; let budget = 64 * 1024; for (const id of ids) {
     if (!attachmentAccess(value, id, participantId))
         continue;
     const attachment = value.attachments?.find(a => a.id === id)!;
@@ -23,23 +23,22 @@ export async function conversationMaterials(store: ConversationStorage, value: C
             bytes = conversationImageMime(preview.bytes) && preview.size > preview.bytes.length
                 ? files.read(value.workspaceId, attachment.source.relativePath, MAX_CONVERSATION_IMAGE_BYTES).bytes : preview.bytes;
         } catch (error) {
-            result.push({ id, name: attachment.name, status: /FILE_REFERENCE_STALE/.test(String(error)) ? 'REFERENCE_STALE' : 'REFERENCE_UNAVAILABLE' });
+            add({ id, name: attachment.name, status: /FILE_REFERENCE_STALE/.test(String(error)) ? 'REFERENCE_STALE' : 'REFERENCE_UNAVAILABLE' });
             continue;
         }
     }
     else {
-        result.push({ id, name: attachment.name, status: 'CONTENT_NOT_AVAILABLE' });
+        add({ id, name: attachment.name, status: 'CONTENT_NOT_AVAILABLE' });
         continue;
     }
     const imageMime = conversationImageMime(bytes);
     if (imageMime) {
         if (bytes.length > MAX_CONVERSATION_IMAGE_BYTES) throw new Error('IMAGE_INPUT_TOO_LARGE');
-        result.push({ id, name: attachment.name, size: attachment.size, access: attachmentAccess(value, id, participantId), hash: attachment.contentHash,
+        add({ id, name: attachment.name, size: attachment.size, access: attachmentAccess(value, id, participantId), hash: attachment.contentHash,
             status: 'IMAGE_PROVIDED', image: { mimeType: imageMime, data: bytes.toString('base64') } });
         continue;
     }
     const count = Math.min(bytes.length, budget), limited = bytes.subarray(0, count), binary = limited.includes(0) || /^(image|audio|video)\//.test(attachment.mimeType)
         || /^(application\/(pdf|zip|gzip|octet-stream))$/.test(attachment.mimeType) && !Buffer.from(limited.toString('utf8')).equals(limited);
-    result.push({ id, name: attachment.name, size: attachment.size, access: attachmentAccess(value, id, participantId), hash: attachment.contentHash, text: binary ? null : limited.toString('utf8'), status: binary ? 'BINARY_METADATA_ONLY' : 'TEXT_PROVIDED', truncated: attachment.size > count });
-    budget -= count;
+    if (add({ id, name: attachment.name, size: attachment.size, access: attachmentAccess(value, id, participantId), hash: attachment.contentHash, text: binary ? null : limited.toString('utf8'), status: binary ? 'BINARY_METADATA_ONLY' : 'TEXT_PROVIDED', truncated: attachment.size > count }) && !binary) budget -= count;
 } return result; }

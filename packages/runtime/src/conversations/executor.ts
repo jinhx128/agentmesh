@@ -15,7 +15,7 @@ export type { ConversationIntentClassifierLike } from "./intent-dispatch.js";
 
 export type ConversationTurn = NonNullable<Conversation["turns"]>[number];
 export interface ConversationTurnResult { state: "succeeded" | "failed" | "cancelled" | "unknown"; code: string | null; text: string; unspawned: boolean; startedAt: string | null; endedAt: string | null; workOutput?: ConversationWorkOutput & {fileActions?:ConversationFileAction[]};toolResults?:unknown[];fileSources?:NonNullable<Conversation['turns']>[number]['fileSources'] }
-export interface ConversationTurnRunner { run(input: { conversation: Conversation; turn: ConversationTurn; context: ReturnType<typeof conversationContext>; signal: AbortSignal }): Promise<ConversationTurnResult> }
+export interface ConversationTurnRunner { reconcile?(): Promise<void>; run(input: { conversation: Conversation; turn: ConversationTurn; context: ReturnType<typeof conversationContext>; signal: AbortSignal }): Promise<ConversationTurnResult> }
 export class ConversationExecutor {
   private readonly active = new Map<string, { participant: string; controller: AbortController; promise: Promise<void> }>();
   private readonly unresolved = new Set<string>();
@@ -42,6 +42,7 @@ export class ConversationExecutor {
   }
   private async dispatch(): Promise<void> {
     if (this.closed) return;
+    await this.runner.reconcile?.().catch(() => {});
     let all = await this.api.snapshot(); if (!all.length) return;
     for (const value of all) if (scheduleConversationTasks(value)) await this.api.update(value.workspaceId, value.id, current => scheduleConversationTasks(current), "work.scheduled");
     for (const value of all) if (scheduleMessageExecutions(value)) await this.api.update(value.workspaceId, value.id, current => scheduleMessageExecutions(current), "execution.scheduled");
