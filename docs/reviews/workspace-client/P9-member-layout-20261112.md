@@ -25,3 +25,13 @@
 `npx tsc -p apps/studio-web/tsconfig.json --noEmit`、`npm run build:studio-frontend`：退出0，日志 `/tmp/am-member-label-{types,build}.log`；局部纯样式复用既有关联行为证据，不重复41项/全量/外审。构建前端预览及原生两成员实际效果已核对。Verified.app仅更新前端，备份 `member-label-1794493527937`，源/暂存/安装摘要一致、其他Resources不变，deep/strict签名退出0。正常选择“后台继续并退出”后安装，最终认证身份匹配、同实例/epoch207、clients1、active/unknown0。
 
 恢复原两位Codex/gpt-6.1-sol与Claude Code/claude-3-5-haiku-20241022草稿，均工具默认强度、自动名称，主第一位/当前第二位、空标题输入。截图 `/tmp/am-member-label-native.png`；无真实消息/邀请/模型调用，无权限弹窗。临时预览标签已关闭、夹具服务主动停止（退出130）、暂存精确清理，备份保留；正式App/全局CLI不变，不发布推送。中文提交后唯一下一步仍为物理触控板轻触复核，通过后回P7.Z，整体not_ready保持。
+
+## 顶部字段横排（2026-11-12）
+
+基线 `06e24a2`。按用户截图将“主 Agent”与选择框、“会话名称（可选）”与输入框各自横排，默认680px配置框时两组同一行、垂直居中，顶栏61px。窄窗口按字段组换行，标签仍在输入框前。仅修改顶部CSS，无状态或业务行为变化。
+
+`npm run build:studio-frontend`退出0（`/tmp/am-inline-details-build.log`），类型与成员行为沿用上一轮证据，不重复无变化检查、全量或外审。构建前端GUI测量1280/520/380宽度：配置框680/492/352px，均无横向溢出，所有标签/输入中心对齐；默认宽度两组同高，窄窗口两组分行。原生实际两位成员横排截图 `/tmp/am-inline-details-native.png`。
+
+Verified.app仅换前端，备份 `inline-details-1794494606646`；源/暂存/安装摘要一致、其他Resources不变、deep/strict签名退出0。正常后台继续退出后OWNER消失，首次安装在替换前退出1；原安装包CLI `service start --json`退出0恢复服务，核对clients/active/unknown为0后安装成功。最终认证身份匹配、epoch208、clients1、active/unknown0；本轮不声称保持原epoch207实例。
+
+已恢复原两位Codex/gpt-6.1-sol与Claude Code/claude-3-5-haiku-20241022草稿，均默认强度/自动名、主第一位/当前第二位、空标题输入。无真实消息/邀请/模型调用，无系统权限弹窗。临时视口已恢复，预览标签关闭、夹具主动停止（退出130）、本轮暂存精确清理，备份保留。正式App/全局CLI不变，不发布推送；中文提交后唯一下一步仍真实触控板轻触复核，通过后回P7.Z，整体not_ready保持。

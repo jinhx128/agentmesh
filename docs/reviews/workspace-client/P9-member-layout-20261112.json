@@ -104,5 +104,73 @@
     "fullSuite": "not_run",
     "physicalTap": "pending_from_previous_slice",
     "overall": "not_ready"
+  },
+  "inlineHeader": {
+    "date": "2026-11-12",
+    "baseline": "06e24a2",
+    "scope": "顶部两组字段标签与输入横排，窄窗口按字段组换行",
+    "checks": {
+      "frontendBuild": 0,
+      "diffCheck": 0,
+      "studioTypes": "reused; TypeScript unchanged",
+      "behaviorTests": "reused; CSS only"
+    },
+    "responsive": [
+      {
+        "viewport": 1280,
+        "panelWidth": 680,
+        "rowHeight": 61,
+        "groupsSameRow": true,
+        "labelsBeforeInputs": true,
+        "centersAligned": true,
+        "horizontalOverflow": false
+      },
+      {
+        "viewport": 520,
+        "panelWidth": 492,
+        "rowHeight": 109,
+        "groupsSameRow": false,
+        "labelsBeforeInputs": true,
+        "centersAligned": true,
+        "horizontalOverflow": false
+      },
+      {
+        "viewport": 380,
+        "panelWidth": 352,
+        "rowHeight": 109,
+        "groupsSameRow": false,
+        "labelsBeforeInputs": true,
+        "centersAligned": true,
+        "horizontalOverflow": false
+      }
+    ],
+    "install": {
+      "backup": "/Users/zz/.local/share/agentmesh/app-backups/inline-details-1794494606646",
+      "sourceHash": "31ac4159a3ba0029a48012caa3d371aff34651294025c421040a1f3ebe98a23d",
+      "installedHash": "31ac4159a3ba0029a48012caa3d371aff34651294025c421040a1f3ebe98a23d",
+      "otherResourcesUnchanged": true,
+      "signing": "deep strict passed",
+      "sameInstance": false,
+      "beforeEpoch": 207,
+      "finalEpoch": 208,
+      "clients": 1,
+      "active": 0,
+      "unknown": 0,
+      "identityMatches": true,
+      "refusedAttempts": 1,
+      "refusedReason": "OWNER absent after normal native quit; no resources replaced",
+      "recovery": "original installed CLI service start --json; exit 0; epoch 208"
+    },
+    "native": {
+      "screenshot": "/tmp/am-inline-details-native.png",
+      "draft": "two members restored; primary first; selected second; empty title/input",
+      "modelCalls": 0,
+      "messages": 0,
+      "invites": 0
+    },
+    "fullSuite": "not_run",
+    "physicalTap": "pending_from_previous_slice",
+    "overall": "not_ready",
+    "layoutEvidenceLog": "/tmp/am-inline-details-layout.json"
   }
 }
