@@ -10,6 +10,14 @@ export function memberProfileErrorMessage(error: unknown): string | undefined {
   return undefined;
 }
 export function deliveryExplanation(kind: string, code?: string | null): string {
+  if (code === "NATIVE_BINDING_CONFIG_CHANGED") return "本次未启动：工具配置或启动环境与原会话不一致。恢复原配置后可继续，或在成员设置中明确新建会话绑定。";
+  if (code === "NATIVE_BINDING_BLOCKED") return "本次未启动：成员会话绑定被阻止，旧版记录未细分原因。请在成员设置中核对原调用与绑定状态。";
+  if (code === "NATIVE_BINDING_MISSING") return "本次未启动：原成员会话绑定丢失，请核对备份；不会自动新建或重复发送。";
+  if (code === "NATIVE_BINDING_IDENTITY_CHANGED") return "本次未启动：成员会话或工作目录身份已变化，请在成员设置中核对绑定。";
+  if (code === "NATIVE_BINDING_PERMISSIONS_CHANGED") return "本次未启动：成员会话私有目录权限发生变化，请核对目录权限。";
+  if (code === "PROVIDER_PROTOCOL_INVALID") return "工具已运行，但回复格式、会话身份或原生工具活动未通过校验。请先核对调用证据，避免重复执行。";
+  if (code === "PROVIDER_PREPARE_FAILED") return "本次未启动：工具准备失败，请检查工具安装、配置及已有登录。";
+  if (code === "PROVIDER_FAILED") return "工具执行失败，请核对退出记录及模型服务状态。";
   if (code === "IMAGE_INPUT_TOO_LARGE") return "图片未发送：单张图片最多 5 MiB，每条消息最多 8 张、合计 16 MiB。请减少图片或压缩后重新发送。";
   if (code === "IMAGE_INPUT_INVALID") return "图片内容无法识别，请重新选择 PNG、JPEG、GIF 或 WebP 图片。";
   if (code === "IMAGE_INPUT_UNSUPPORTED") return "当前工具无法接收图片，请更换支持图片的工具或模型。";

@@ -57,6 +57,9 @@ test("client persists receipts, replays events, freezes restart queues and hard 
     const activity = path.join(root, "activity", workspace.id), sessionDir = path.join(activity, "conversation-sessions", "session-test"), invocationDir = path.join(activity, "conversation-invocations"), attachmentDir = path.join(root, "activity", "attachments", workspace.id, created.conversationId), requestDir = path.join(activity, "requests");
     mkdirSync(sessionDir, { recursive: true, mode: 0o700 }); mkdirSync(invocationDir, { recursive: true, mode: 0o700 }); mkdirSync(attachmentDir, { recursive: true, mode: 0o700 }); mkdirSync(requestDir, { recursive: true, mode: 0o700 });
     writeFileSync(path.join(sessionDir, "binding.json"), JSON.stringify({ roomId: created.conversationId, workspace: workspacePath }), { mode: 0o600 });
+    const failureDir = path.join(activity, "conversation-failures"); mkdirSync(failureDir, { mode: 0o700 });
+    writeFileSync(path.join(failureDir, "failed-turn.json"), JSON.stringify({ conversationId: created.conversationId, stage: "binding.claim" }), { mode: 0o600 });
+    writeFileSync(path.join(failureDir, "other-turn.json"), JSON.stringify({ conversationId: "another-conversation" }), { mode: 0o600 });
     writeFileSync(path.join(attachmentDir, "blob"), "attachment copy", { mode: 0o600 });
     writeFileSync(path.join(invocationDir, "turn-test.json"), JSON.stringify({ conversationId: created.conversationId }), { mode: 0o600 });
     writeFileSync(path.join(requestDir, "a".repeat(64) + ".json"), JSON.stringify({ schemaVersion: 1, requestId: "linked-call", digest: "0".repeat(64), state: "completed", result: { stdout: "", stderr: "", exitCode: 0, truncated: false, status: "completed" }, record: { id: "call-linked", kind: "call", workspaceId: workspace.id, conversationId: created.conversationId, workItemId: null, status: "completed", artifactRef: `agentmesh-artifact:${workspace.id}/calls/call-linked` } }), { mode: 0o600 });
@@ -68,6 +71,8 @@ test("client persists receipts, replays events, freezes restart queues and hard 
     await assert.rejects(client.show(workspace.id, created.conversationId), /NOT_FOUND/);
     assert.equal(existsSync(path.join(root, "workspaces", workspace.id, "conversations", `${created.conversationId}.json`)), false);
     assert.equal(existsSync(sessionDir), false); assert.equal(existsSync(attachmentDir), false); assert.equal(existsSync(path.join(invocationDir, "turn-test.json")), false);
+    assert.equal(existsSync(path.join(failureDir, "failed-turn.json")), false);
+    assert.equal(existsSync(path.join(failureDir, "other-turn.json")), true);
     assert.equal(existsSync(path.join(requestDir, "a".repeat(64) + ".json")), false); assert.equal(existsSync(orphanRunDir), false); assert.deepEqual(initial.store.listActivity(), []);
     assert.equal(readFileSync(sourceFile, "utf8"), "user source");
     await assert.rejects(client.show("another-workspace", created.conversationId), /NOT_FOUND/);

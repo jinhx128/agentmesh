@@ -37,17 +37,18 @@ else {
   try { await body(root); } finally { process.env.PATH = oldPath; rmSync(root, { recursive: true, force: true }); }
 }
 
-test("OpenCode isolated preparation excludes ambient instruction sources without changing legacy bindings", async () => fixture(async () => {
+test("OpenCode isolated preparation excludes ambient sources and both profiles disable the native skill entry", async () => fixture(async () => {
   const legacy = await prepareConversationProvider(profile);
   const isolated = await (prepareConversationProvider as any)(profile, { historyIsolation: true });
   const config = JSON.parse(isolated.execution.env.OPENCODE_CONFIG_CONTENT);
   assert.ok(config.plugins.includes("-opencode.config.instruction"));
   assert.ok(config.plugins.includes("-opencode.config.reference"));
   assert.ok(config.plugins.includes("-opencode.config.skill"));
+  assert.ok(config.plugins.includes("-opencode.tool.skill"));
   assert.equal(config.warming, false);
   assert.equal(typeof config.agents.agentmesh.system, "string");
   assert.notEqual(isolated.identityHash, legacy.identityHash);
-  assert.equal(JSON.parse(legacy.execution.env.OPENCODE_CONFIG_CONTENT).plugins, undefined);
+  assert.deepEqual(JSON.parse(legacy.execution.env.OPENCODE_CONFIG_CONTENT).plugins, ["-opencode.tool.skill"]);
 }));
 
 test("isolated evidence and bindings are invalidated when an alternate config source appears", async () => fixture(async root => {

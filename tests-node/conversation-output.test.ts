@@ -15,6 +15,17 @@ test("a complete JSON fence accepts the same visibility footer", () => {
   assert.deepEqual(readConversationWorkOutput("```json\n" + json + "\n```" + footer, false), { ...output, text: output.text + footer });
 });
 
+test("the terminal visibility footer also accepts OpenCode's observed form without a divider", () => {
+  const bare = "\n\n_used_: skills=无 · tools=无";
+  for (const required of [false, true]) {
+    assert.deepEqual(readConversationWorkOutput(json + bare, required), { ...output, text: output.text + bare });
+    assert.deepEqual(readConversationWorkOutput("```json\n" + json + "\n```" + bare, required), { ...output, text: output.text + bare });
+  }
+  assert.throws(() => readConversationWorkOutput(json + bare + "\nextra", false));
+  assert.throws(() => readConversationWorkOutput(json + "\n\n_used_: skills=无", false));
+  assert.throws(() => readConversationWorkOutput(JSON.stringify({ ...output, actions: [{ kind: "shell" }] }) + bare, false));
+});
+
 test("the visibility footer accepts CRLF while leaving JSON string content untouched", () => {
   const crlf = footer.replaceAll("\n", "\r\n");
   assert.equal(readConversationWorkOutput(json + crlf, false).text, output.text + crlf);

@@ -59,11 +59,13 @@ export async function purgeConversationData(store: ConversationStorage, workspac
       removeDirectoryWithin(store.root, directory);
     }
   }
-  const invocations = path.join(activity, "conversation-invocations");
-  if (existsSync(invocations)) for (const name of readdirSync(invocations)) {
-    if (!name.endsWith(".json")) continue;
-    const file = path.join(invocations, name);
-    if (privateJson(file)?.conversationId === conversationId) removeFileWithin(store.root, file);
+  for (const kind of ["conversation-invocations", "conversation-failures"]) {
+    const directory = path.join(activity, kind);
+    if (existsSync(directory)) for (const name of readdirSync(directory)) {
+      if (!name.endsWith(".json")) continue;
+      const file = path.join(directory, name);
+      if (privateJson(file)?.conversationId === conversationId) removeFileWithin(store.root, file);
+    }
   }
   const requests = path.join(activity, "requests");
   if (existsSync(requests)) for (const name of readdirSync(requests)) {

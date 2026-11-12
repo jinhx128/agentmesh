@@ -67,7 +67,8 @@ test("OpenCode 2 without its private-server protocol and unknown major versions 
   await assert.rejects(withProvider("opencode v3.0.0", help2, () => {}), /CONTROL_PROVIDER_UNVERIFIED/);
 });
 
-for (const lookup of ["valid", "missing", "other-directory"] as const) test(`OpenCode 2 native runner ${lookup} lookup preserves the owned binding before a second prompt`, async () => {
+for (const lookup of ["valid", "missing", "other-directory", "native-skill"] as const) test(`OpenCode 2 native runner ${lookup} lookup preserves the owned binding before a second prompt`, async () => {
+  const canResume = lookup === "valid" || lookup === "native-skill";
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-opencode2-runner-"))), oldPath = process.env.PATH;
   const bin = path.join(root, "bin"), workspace = path.join(root, "workspace"), calls = path.join(root, "calls.json");
   mkdirSync(bin); mkdirSync(workspace); writeFileSync(calls, "[]");
@@ -78,6 +79,7 @@ else if(a.includes('--help'))console.log(${JSON.stringify(help2)});
 else if(a[0]==='api'){if(${JSON.stringify(lookup)}==='missing'){console.error('HTTP 404 Not Found');process.exitCode=1;}else console.log(JSON.stringify({data:{id,location:{directory:${JSON.stringify(lookup)}==='other-directory'?'/other':process.cwd()}}}));}
 else{const file=${JSON.stringify(calls)},calls=JSON.parse(fs.readFileSync(file));calls.push(a);fs.writeFileSync(file,JSON.stringify(calls));
 const text=JSON.stringify({text:'reply',disposition:'done',actions:[]})+'\\n\\n---\\n_used_: skills=无 · tools=无';
+if(${JSON.stringify(lookup)}==='native-skill'&&!JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).plugins?.includes('-opencode.tool.skill')){console.log(JSON.stringify({type:'tool_use',sessionID:id,part:{type:'tool',tool:'skill',state:{status:'error',error:'Unable to load skill task.delegate'}}}));}
 for(const value of [{type:'step_start',sessionID:id,part:{}},{type:'text',sessionID:id,part:{type:'text',text}},{type:'step_finish',sessionID:id,part:{reason:'stop'}}])console.log(JSON.stringify(value));}
 `, { mode: 0o700 });
   process.env.PATH = bin + path.delimiter + oldPath;
@@ -94,11 +96,11 @@ for(const value of [{type:'step_start',sessionID:id,part:{}},{type:'text',sessio
     assert.equal(api.store.read(ws.id, c).transport!.messages.filter(message => message.senderParticipantId).at(-1)!.text, "reply\n\n---\n_used_: skills=无 · tools=无");
     await client.send(ws.id, c, "second"); await executor.tick(); await executor.idle();
     const result = api.store.read(ws.id, c), last = result.turns!.at(-1)!;
-    assert.equal(last.state, lookup === "valid" ? "succeeded" : "failed");
-    if (lookup !== "valid") assert.equal(result.transport!.messages.filter(message => !message.senderParticipantId).at(-1)!.attempts?.at(-1)?.code, "NATIVE_SESSION_UNAVAILABLE");
+    assert.equal(last.state, canResume ? "succeeded" : "failed");
+    if (!canResume) assert.equal(result.transport!.messages.filter(message => !message.senderParticipantId).at(-1)!.attempts?.at(-1)?.code, "NATIVE_SESSION_UNAVAILABLE");
     const prompts = JSON.parse(readFileSync(calls, "utf8")) as string[][];
-    assert.equal(prompts.length, lookup === "valid" ? 2 : 1, "a missing or moved native session must never receive a new prompt");
-    if (lookup === "valid") assert.equal(prompts[1][prompts[1].indexOf("--session") + 1], "ses_owned_12345678");
+    assert.equal(prompts.length, canResume ? 2 : 1, "a missing or moved native session must never receive a new prompt");
+    if (canResume) assert.equal(prompts[1][prompts[1].indexOf("--session") + 1], "ses_owned_12345678");
     assert.equal(result.providerSessionBindings.length, 1);
   } finally { await executor.stop(); await service.close(); process.env.PATH = oldPath; rmSync(root, { recursive: true, force: true }); }
 });

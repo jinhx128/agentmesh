@@ -300,6 +300,42 @@ async function until(check: () => boolean) {
   while (!check() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
   assert.ok(check(), "native fixture did not reach the expected boundary");
 }
+
+test("agy configuration drift records a specific unspawned failure and restoring it resumes the same native session", async () => fixture(async root => {
+  await nativeConversation(root, ["A"], async ({ api, client, executor, workspaceId: w, conversationId: c }) => {
+    const send = async (text: string) => { await client.send(w, c, text); await executor.tick(); await executor.idle(); return api.store.read(w, c); };
+    assert.equal((await send("first")).turns!.at(-1)!.state, "succeeded");
+    const before = process.env.SSL_CERT_FILE;
+    try {
+      process.env.SSL_CERT_FILE = "AGY_DIAGNOSTIC_CANARY";
+      const failed = await send("second"), attempt = failed.transport!.messages.filter(m => !m.senderParticipantId).at(-1)!.attempts!.at(-1)!;
+      assert.equal(attempt.code, "NATIVE_BINDING_CONFIG_CHANGED");
+      assert.equal(attempt.unspawned, true); assert.equal(attempt.startedAt, null);
+      const diagnostic = JSON.parse(readFileSync(root + "/client-v1/activity/" + w + "/conversation-failures/" + failed.turns!.at(-1)!.id + ".json", "utf8"));
+      assert.equal(diagnostic.stage, "binding.claim"); assert.equal(diagnostic.code, attempt.code);
+      assert.equal(JSON.stringify(diagnostic).includes("AGY_DIAGNOSTIC_CANARY"), false);
+      assert.equal(JSON.stringify(diagnostic).includes("second"), false);
+    } finally { if (before === undefined) delete process.env.SSL_CERT_FILE; else process.env.SSL_CERT_FILE = before; }
+    assert.equal((await send("third")).turns!.at(-1)!.state, "succeeded");
+    const prompts = readFileSync(root + "/rpc.jsonl", "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(v => v.method === "session/prompt");
+    assert.equal(prompts.length, 2); assert.equal(prompts[0].params.sessionId, prompts[1].params.sessionId);
+  });
+}));
+test("agy desktop and terminal presentation environments resume the same native session", async () => fixture(async root => {
+  await nativeConversation(root, ["A"], async ({ api, client, executor, workspaceId: w, conversationId: c }) => {
+    const send = async (text: string) => { await client.send(w, c, text); await executor.tick(); await executor.idle(); return api.store.read(w, c); };
+    assert.equal((await send("first")).turns!.at(-1)!.state, "succeeded");
+    const values = { PATH: process.env.PATH + path.delimiter + "/synthetic-unused-bin", LANG: "zh_CN.UTF-8", LC_ALL: "C", LC_CTYPE: "C", TERM: "xterm-256color", COLORTERM: "truecolor" };
+    const before = Object.fromEntries(Object.keys(values).map(key => [key, process.env[key]]));
+    try {
+      Object.assign(process.env, values);
+      const resumed = await send("second"), attempt = resumed.transport!.messages.filter(m => !m.senderParticipantId).at(-1)!.attempts!.at(-1)!;
+      assert.equal(attempt.state, "succeeded"); assert.equal(attempt.code, null);
+      const prompts = rpc(root).filter(value => value.method === "session/prompt");
+      assert.equal(prompts.length, 2); assert.equal(prompts[0].params.sessionId, prompts[1].params.sessionId);
+    } finally { for (const [key, value] of Object.entries(before)) if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+  });
+}));
 function rpc(root: string): any[] {
   return existsSync(root + "/rpc.jsonl") ? readFileSync(root + "/rpc.jsonl", "utf8").trim().split("\n").map(line => JSON.parse(line)) : [];
 }

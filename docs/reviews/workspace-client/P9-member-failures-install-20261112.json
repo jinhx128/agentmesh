@@ -1,0 +1,348 @@
+{
+  "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+  "stage": "/Users/zz/.local/share/agentmesh/app-updates/member-failure-1794484732549",
+  "backup": "/Users/zz/.local/share/agentmesh/app-backups/member-failure-1794484732549",
+  "before": {
+    "status": {
+      "instanceId": "074681d1-7ebb-47cb-8cd9-57a74dab6dfd",
+      "epoch": 202,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "state": "running",
+      "url": "http://127.0.0.1:56648",
+      "pid": 43090,
+      "clients": 1,
+      "stopping": false
+    },
+    "impact": {
+      "instanceId": "074681d1-7ebb-47cb-8cd9-57a74dab6dfd",
+      "epoch": 202,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "clients": 1,
+      "stopping": false,
+      "activeCalls": 0,
+      "unknownCalls": 0,
+      "workspaces": []
+    }
+  },
+  "changes": [
+    {
+      "relative": "dist-node/apps/studio-web/frontend",
+      "sourceHash": "131a80b30490ebf1712c807b616cd8042acedf8f5f07dc3d3b2f254634fac1b4",
+      "oldHash": "e6922b396a1357f39046c4807fa0652f57584c6a9c22cf8ca03d2d30b3254519",
+      "installedHash": "131a80b30490ebf1712c807b616cd8042acedf8f5f07dc3d3b2f254634fac1b4"
+    },
+    {
+      "relative": "dist-node/packages/core",
+      "sourceHash": "c82f4e17dac6ff35312dab9fa7ffc825ab83556d7ac8b6c1c011d0a34e405e4e",
+      "oldHash": "8189e8d73a84c9ddf15c7f7989a4926f1bd1359d3c825208058c579d1bb9dec2",
+      "installedHash": "c82f4e17dac6ff35312dab9fa7ffc825ab83556d7ac8b6c1c011d0a34e405e4e"
+    },
+    {
+      "relative": "dist-node/packages/runtime",
+      "sourceHash": "dcba8ca9e8fde2081c8efb201553ce06045b42b1da368caabb0f507eb7143953",
+      "oldHash": "b0fedcaead5147df2160e1e40d97b036708bf1b6a757f8357d712456eed277ea",
+      "installedHash": "dcba8ca9e8fde2081c8efb201553ce06045b42b1da368caabb0f507eb7143953"
+    }
+  ],
+  "otherHash": "bdfb4a17b4664882ce9792ade5295f891cb174ba829ff35d665b3c11eb5c0c4b",
+  "preparedAt": "2026-11-12T11:58:54.191Z",
+  "stop": {
+    "stopped": true,
+    "instanceId": "b273df6c-d177-4e91-a46b-3a3c41e6ffc4",
+    "epoch": 204
+  },
+  "installed": true,
+  "installedAt": "2026-11-12T12:01:41.892Z",
+  "signatureVerified": true,
+  "otherResourcesUnchanged": true,
+  "after": {
+    "status": {
+      "instanceId": "ac2e0f0e-d586-4324-b166-5d115fd5ed40",
+      "epoch": 206,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "state": "running",
+      "url": "http://127.0.0.1:53485",
+      "pid": 60726,
+      "clients": 1,
+      "stopping": false
+    },
+    "impact": {
+      "instanceId": "ac2e0f0e-d586-4324-b166-5d115fd5ed40",
+      "epoch": 206,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "clients": 1,
+      "stopping": false,
+      "activeCalls": 0,
+      "unknownCalls": 0,
+      "workspaces": []
+    },
+    "identityMatched": true,
+    "messages": 5,
+    "members": 3,
+    "verifiedAt": "2026-11-12T12:29:40.587Z"
+  },
+  "repair": {
+    "recordedAt": "2026-11-12T12:29:40.571Z",
+    "requestId": "d0077b4f-2dff-40f8-8911-587e356261d1",
+    "command": "member.config",
+    "expectedEpoch": 1,
+    "replaceSession": true,
+    "oldBindingInitialized": false,
+    "pendingReplacementSaved": true,
+    "appliesOnNextUserSend": true,
+    "modelCalls": 0,
+    "originalMessageRetried": false,
+    "oldFailureEvidenceUnchanged": true,
+    "oldBindingPreserved": true,
+    "geminiBindingReady": true,
+    "passed": true,
+    "initialVerificationFailure": "Post-commit verification incorrectly expected Receipt.state; verified the existing committed event without resubmitting."
+  },
+  "geminiLoad": {
+    "recordedAt": "2026-11-12T11:56:56.486Z",
+    "modelCalls": 0,
+    "promptSent": false,
+    "bindingReady": true,
+    "identityMatches": true,
+    "existingSessionLoaded": true,
+    "healthyExit": true,
+    "bindingUnchanged": true,
+    "passed": true
+  },
+  "native": {
+    "root": "/private/var/folders/z7/5qhdvww90052dvmch53l7_lm0000ks/T/am-member-failure-native-GWDU4X",
+    "startedAt": "2026-11-12T11:51:02.277Z",
+    "priorFirstAttempt": {
+      "root": "/private/var/folders/z7/5qhdvww90052dvmch53l7_lm0000ks/T/am-member-failure-native-GWDU4X",
+      "startedAt": "2026-11-12T11:42:16.146Z",
+      "userConversationUntouched": true,
+      "rounds": [
+        {
+          "index": 0,
+          "deliveries": [
+            {
+              "tool": "antigravity-cli",
+              "state": "succeeded",
+              "code": null,
+              "unspawned": false,
+              "markerKnown": true,
+              "nativeSkillAbsent": true
+            }
+          ]
+        }
+      ],
+      "sessions": [],
+      "passed": false,
+      "error": "TypeError: Cannot read properties of undefined (reading 'map')",
+      "serviceClosed": true
+    },
+    "stages": [
+      {
+        "name": "existing-gemini-resume-and-replaced-opencode-fresh",
+        "replies": [
+          {
+            "tool": "antigravity-cli",
+            "state": "succeeded",
+            "code": null,
+            "markerKnown": true
+          },
+          {
+            "tool": "opencode-cli",
+            "state": "succeeded",
+            "code": null,
+            "markerKnown": true
+          }
+        ]
+      },
+      {
+        "name": "opencode-same-session-resume",
+        "replies": [
+          {
+            "tool": "opencode-cli",
+            "state": "succeeded",
+            "code": null,
+            "markerKnown": true
+          }
+        ]
+      }
+    ],
+    "userConversationUntouched": true,
+    "reparsedOriginalReply": true,
+    "openCodeNativeToolEvents": 0,
+    "processesClosed": true,
+    "modelCalls": 5,
+    "previousProtocolFailureRetained": true,
+    "openCodeTestSessionsRemoved": 2,
+    "temporaryConversationDeleted": true,
+    "passed": true,
+    "serviceClosed": true,
+    "testDirectoryRemoved": true
+  },
+  "followupInstall": {
+    "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+    "stage": "/Users/zz/.local/share/agentmesh/app-updates/member-failure-env-1794486064662",
+    "backup": "/Users/zz/.local/share/agentmesh/app-backups/member-failure-env-1794486064662",
+    "before": {
+      "status": {
+        "instanceId": "084bee92-3434-4967-834c-0285649ae8e2",
+        "epoch": 205,
+        "protocolVersion": 1,
+        "dataVersion": 1,
+        "state": "running",
+        "url": "http://127.0.0.1:64581",
+        "pid": 43892,
+        "clients": 1,
+        "stopping": false
+      },
+      "impact": {
+        "instanceId": "084bee92-3434-4967-834c-0285649ae8e2",
+        "epoch": 205,
+        "protocolVersion": 1,
+        "dataVersion": 1,
+        "clients": 1,
+        "stopping": false,
+        "activeCalls": 0,
+        "unknownCalls": 0,
+        "workspaces": []
+      }
+    },
+    "changes": [
+      {
+        "relative": "dist-node/packages/runtime",
+        "sourceHash": "b9c913291b0cd8df7e886b57d0a27365aeb249c50115acc8458c2e7b3b20cca5",
+        "oldHash": "dcba8ca9e8fde2081c8efb201553ce06045b42b1da368caabb0f507eb7143953",
+        "installedHash": "b9c913291b0cd8df7e886b57d0a27365aeb249c50115acc8458c2e7b3b20cca5"
+      }
+    ],
+    "otherHash": "f09b503ddc7185f8a322e387b76370194192de9c4e9e84d25fc9b3a933286407",
+    "preparedAt": "2026-11-12T12:21:06.291Z",
+    "stop": {
+      "stopped": true,
+      "instanceId": "084bee92-3434-4967-834c-0285649ae8e2",
+      "epoch": 205
+    },
+    "installed": true,
+    "installedAt": "2026-11-12T12:23:07.070Z",
+    "signatureVerified": true,
+    "otherResourcesUnchanged": true,
+    "after": {
+      "status": {
+        "instanceId": "ac2e0f0e-d586-4324-b166-5d115fd5ed40",
+        "epoch": 206,
+        "protocolVersion": 1,
+        "dataVersion": 1,
+        "state": "running",
+        "url": "http://127.0.0.1:53485",
+        "pid": 60726,
+        "clients": 1,
+        "stopping": false
+      },
+      "impact": {
+        "instanceId": "ac2e0f0e-d586-4324-b166-5d115fd5ed40",
+        "epoch": 206,
+        "protocolVersion": 1,
+        "dataVersion": 1,
+        "clients": 1,
+        "stopping": false,
+        "activeCalls": 0,
+        "unknownCalls": 0,
+        "workspaces": []
+      },
+      "identityMatched": true,
+      "messages": 5,
+      "members": 3,
+      "verifiedAt": "2026-11-12T12:29:40.587Z"
+    }
+  },
+  "geminiRepair": {
+    "requestId": "17d5dd66-b6bf-4014-85cf-e9c7196f91f4",
+    "recordedAt": "2026-11-12T12:25:21.066Z",
+    "reason": "Explicit one-time replacement after removing GUI/terminal presentation variables from agy configuration identity; old private memory is retained only in the old binding.",
+    "command": "member.config",
+    "expectedEpoch": 1,
+    "replaceSession": true,
+    "oldBindingHash": "1d103c0e0cf27bf385acfb976e549411a3b43a6d2a432cbd585820b357af94d2",
+    "modelCalls": 0,
+    "originalMessageRetried": false,
+    "pendingReplacementSaved": true,
+    "appliesOnNextUserSend": true,
+    "originalMessagesUnchanged": true,
+    "oldBindingPreserved": true,
+    "otherMembersUnchanged": true,
+    "passed": true,
+    "receipt": {
+      "conversationId": "c-0f59031885bfb0118504d3b30ae5f70c8a8808bc",
+      "revision": 33,
+      "sequence": 31
+    }
+  },
+  "semanticIdentity": {
+    "epoch": 206,
+    "semanticIdentityMatchesAcrossOldAndCurrentRuntime": true,
+    "observedLaunchDifferences": [
+      "PATH",
+      "TERM",
+      "COLORTERM",
+      "LC_ALL",
+      "LC_CTYPE"
+    ],
+    "originalRawIdentityDiffers": true,
+    "stableIdentityHash": "b7803c6ff2744918b1cf5f181e374185b0ad7684063654f2f636e1f66d73682b",
+    "modelCalls": 0,
+    "passed": true
+  },
+  "verification": {
+    "scope": "targeted_only",
+    "fullSuiteRun": false,
+    "independentReviewRun": false,
+    "groups": [
+      {
+        "log": "/tmp/am-member-failure-related.log",
+        "passed": 74,
+        "exitCode": 0
+      },
+      {
+        "log": "/tmp/am-member-failure-ui-tests.log",
+        "passed": 33,
+        "exitCode": 0
+      },
+      {
+        "log": "/tmp/am-member-failure-footer-tests.log",
+        "passed": 13,
+        "exitCode": 0
+      },
+      {
+        "log": "/tmp/am-member-failure-environment-tests.log",
+        "passed": 32,
+        "exitCode": 0
+      }
+    ],
+    "overlappingGroupsNotSummed": true,
+    "nodeBuildExitCode": 0,
+    "studioTypesExitCode": 0,
+    "frontendBuildExitCode": 0,
+    "boundariesExitCode": 0,
+    "nativeScreenshot": "/tmp/am-member-failure-verified.png",
+    "nativeFileEntries": 22
+  },
+  "installAttemptsBeforeMutation": [
+    {
+      "result": "rejected",
+      "reason": "native app still running"
+    },
+    {
+      "result": "rejected",
+      "reason": "OWNER missing; restored original installed runtime before retry"
+    }
+  ],
+  "cleanup": {
+    "installStagesRemoved": true,
+    "privateRuntimeEnvironmentFileRemoved": true,
+    "backupsRetained": true,
+    "modelTestResourcesRemoved": true
+  }
+}

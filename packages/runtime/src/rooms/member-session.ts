@@ -27,6 +27,9 @@ export interface RoomMemberSessionClaim extends RoomMemberSessionBinding {
 }
 const hash = (input: unknown) => createHash("sha256").update(JSON.stringify(input)).digest("hex");
 export const MemberSessionRecoveryInput = z.strictObject({ expectedHash: z.string().regex(/^[a-f0-9]{64}$/), requestId: z.uuid(), evidence: z.string().trim().min(1).max(2000) });
+export class MemberSessionBindingError extends RoomCommandError {
+  constructor(readonly code: "NATIVE_BINDING_MISSING" | "NATIVE_BINDING_BLOCKED" | "NATIVE_BINDING_CONFIG_CHANGED" | "NATIVE_BINDING_IDENTITY_CHANGED" | "NATIVE_BINDING_PERMISSIONS_CHANGED", message: string) { super(message); }
+}
 
 /** Native IDs stay in this private registry, never in Room snapshots or blobs.
  * A pending record is a durable fence, not a lease that expires with time. */
@@ -45,26 +48,26 @@ export class RoomMemberSessionStore {
       const file = path.join(directory, "binding.json");
       let record: Record;
       if (!existsSync(file)) {
-        if (priorBinding) throw new RoomCommandError("成员会话绑定丢失；请核对会话记录；当前不能自动继续或新建会话");
+        if (priorBinding) throw new MemberSessionBindingError("NATIVE_BINDING_MISSING", "成员会话绑定丢失；请核对会话记录；当前不能自动继续或新建会话");
         const identity = lstatSync(executionCwd ? realpathSync(executionCwd) : roomDirectory(directory,["cwd"],true));
         record = { cwdIdentity: { dev: identity.dev, ino: identity.ino }, schemaVersion: 1, key, workspace: this.workspace, roomId, memberId, agentId, sessionId: randomUUID(), epoch: 1, configHash: null, state: "new", initialized: false, pending: null, lastAttemptId: null, updatedAt: new Date().toISOString() };
         if(executionCwd)record.executionCwd=realpathSync(executionCwd);
         writeRoomFile(file, JSON.stringify(record));
       } else record = this.read(directory);
-      if (record.key !== key || record.workspace !== this.workspace || record.roomId !== roomId || record.memberId !== memberId || record.agentId !== agentId) throw new RoomCommandError("成员 Agent 或会话绑定配置不匹配；请核对会话记录；当前不能自动继续");
-      if (record.state === "pending" || record.state === "blocked") throw new RoomCommandError("成员会话上次调用结果未确认或已阻塞；请核对会话记录；当前不能自动继续");
-      if(record.executionCwd!==executionCwd)throw new RoomCommandError("执行根绑定已变化");
+      if (record.key !== key || record.workspace !== this.workspace || record.roomId !== roomId || record.memberId !== memberId || record.agentId !== agentId) throw new MemberSessionBindingError("NATIVE_BINDING_IDENTITY_CHANGED", "成员 Agent 或会话绑定配置不匹配；请核对会话记录；当前不能自动继续");
+      if (record.state === "pending" || record.state === "blocked") throw new MemberSessionBindingError("NATIVE_BINDING_BLOCKED", "成员会话上次调用结果未确认或已阻塞；请核对会话记录；当前不能自动继续");
+      if(record.executionCwd!==executionCwd)throw new MemberSessionBindingError("NATIVE_BINDING_IDENTITY_CHANGED", "执行根绑定已变化");
       const cwd = record.executionCwd ?? roomDirectory(directory, [record.cwdName ?? "cwd"]), identity = lstatSync(cwd);
-      if (identity.dev !== record.cwdIdentity.dev || identity.ino !== record.cwdIdentity.ino) throw new RoomCommandError("成员会话目录身份已变化，当前不能自动继续");
+      if (identity.dev !== record.cwdIdentity.dev || identity.ino !== record.cwdIdentity.ino) throw new MemberSessionBindingError("NATIVE_BINDING_IDENTITY_CHANGED", "成员会话目录身份已变化，当前不能自动继续");
       return { directory, cwd: realpathSync(cwd), key, sessionId: record.sessionId, epoch: record.epoch };
     });
   }
   async claim(binding: RoomMemberSessionBinding, attemptId: string, configHash: string): Promise<RoomMemberSessionClaim> {
     return withRoomTransaction(binding.directory, () => {
       const record = this.bound(binding);
-      if (record.state === "pending") throw new RoomCommandError("成员会话已有占用，结果未确认；不能重复调用");
-      if (record.state === "blocked") throw new RoomCommandError("成员会话已阻塞，请核对会话记录；当前不能自动继续");
-      if (record.configHash && record.configHash !== configHash) throw new RoomCommandError("成员会话配置已变化；请重新验证并明确处理已有会话");
+      if (record.state === "pending") throw new MemberSessionBindingError("NATIVE_BINDING_BLOCKED", "成员会话已有占用，结果未确认；不能重复调用");
+      if (record.state === "blocked") throw new MemberSessionBindingError("NATIVE_BINDING_BLOCKED", "成员会话已阻塞，请核对会话记录；当前不能自动继续");
+      if (record.configHash && record.configHash !== configHash) throw new MemberSessionBindingError("NATIVE_BINDING_CONFIG_CHANGED", "成员会话配置已变化；请重新验证并明确处理已有会话");
       if (record.lastAttemptId === attemptId) throw new RoomCommandError("该成员会话 attempt 已消费，不能重复调用");
       const token = randomUUID(), mode = record.initialized ? "resume" : "fresh";
       record.configHash = configHash; record.state = "pending"; record.pending = { attemptId, token, owner: roomProcessOwner() };
@@ -148,7 +151,7 @@ export class RoomMemberSessionStore {
   }
   private assertPrivateDirectory(directory: string) {
     const stat = lstatSync(directory);
-    if (!stat.isDirectory() || stat.isSymbolicLink() || (stat.mode & 0o077) !== 0 || (process.getuid && stat.uid !== process.getuid())) throw new RoomCommandError("成员会话私有目录权限无效");
+    if (!stat.isDirectory() || stat.isSymbolicLink() || (stat.mode & 0o077) !== 0 || (process.getuid && stat.uid !== process.getuid())) throw new MemberSessionBindingError("NATIVE_BINDING_PERMISSIONS_CHANGED", "成员会话私有目录权限无效");
   }
   assertOwned(claim: RoomMemberSessionClaim): void {
     const record = this.bound(claim);

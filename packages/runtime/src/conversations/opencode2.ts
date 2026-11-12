@@ -11,6 +11,9 @@ export const openCode2Environment = {
   OPENCODE_DISABLE_FILEWATCHER: "1",
   OPENCODE_CONFIG_CONTENT: JSON.stringify({
     autoupdate: false, share: "disabled", snapshots: false,
+    // V2 keeps the skill meta-tool visible even when every skill is denied.
+    // Disable its plugin too, otherwise models can loop on failed skill loads.
+    plugins: ["-opencode.tool.skill"],
     permissions: denied,
     agents: { agentmesh: { mode: "primary", permissions: denied } },
     policies: ["tool.use", "mcp.use", "skill.use", "plugin.use", "websearch.use"].map(action => ({ action, resource: "*", effect: "deny" })),
@@ -23,7 +26,7 @@ export const openCode2IsolatedEnvironment = {
   OPENCODE_CONFIG_CONTENT: JSON.stringify({
     ...JSON.parse(openCode2Environment.OPENCODE_CONFIG_CONTENT),
     warming: false,
-    plugins: ["-opencode.config.instruction", "-opencode.config.reference", "-opencode.config.skill", "-opencode.warming"],
+    plugins: ["-opencode.tool.skill", "-opencode.config.instruction", "-opencode.config.reference", "-opencode.config.skill", "-opencode.warming"],
     agents: { agentmesh: { mode: "primary", permissions: denied,
       system: "You are an AgentMesh conversation member. Use only this session and the context explicitly supplied by the runtime. Native tools are unavailable." } },
   }),

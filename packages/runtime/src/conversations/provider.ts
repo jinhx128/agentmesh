@@ -133,8 +133,13 @@ async function prepareAntigravityProvider(profile: ConversationProfile) {
   const executableIdentity = () => { const stat = statSync(resolution.path!); return [stat.dev, stat.ino, stat.size, stat.mtimeMs]; };
   const binary = executableIdentity();
   const assertCurrent = () => { if (JSON.stringify(executableIdentity()) !== JSON.stringify(binary)) throw new Error("PROVIDER_SETTINGS_CHANGED"); };
+  // ACP has no native tools. PATH is used to resolve the executable above;
+  // bind that resolved binary, not unrelated entries from a GUI/terminal launch.
+  // Locale/terminal presentation does not select credentials or session config.
+  // Home, proxy, certificate and all other allowed environment remain bound.
+  const identityEnv = Object.entries(env).filter(([name]) => !/^(?:PATH|TERM|COLORTERM|LANG|LC_[A-Z_]+)$/.test(name));
   const identityHash = createHash("sha256").update(JSON.stringify({ adapter: profile.toolId, model: profile.model, effort: profile.reasoningEffort,
-    version: version.stdout.trim(), executable: resolution.path, binary, profile: ANTIGRAVITY_PROFILE_HASH, env: Object.entries(env).sort(([a], [b]) => a.localeCompare(b)) })).digest("hex");
+    version: version.stdout.trim(), executable: resolution.path, binary, profile: ANTIGRAVITY_PROFILE_HASH, env: identityEnv.sort(([a], [b]) => a.localeCompare(b)) })).digest("hex");
   return {
     agent: { id: "direct", adapter: profile.toolId, command: resolution.path, args: [], model: profile.model, reasoning_effort: profile.reasoningEffort },
     execution: { resolvedCommand: process.execPath, env }, identityHash, version: version.stdout.trim(),
