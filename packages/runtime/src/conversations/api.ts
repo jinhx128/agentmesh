@@ -20,6 +20,7 @@ import {handleWorkspaceGit}from"../workspaces/git-api.js";
 import { purgeConversationData } from "./purge.js";
 import { changeQueuedMessage } from "./message-queue.js";
 import { conversationProfileFailure } from "./profile-validation.js";
+import { activityActor, activityNotice, activitySnapshot, conversationTimeline } from "./activity.js";
 
 function json(response: ServerResponse, status: number, value: unknown) {
   response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify(value));
@@ -36,8 +37,9 @@ async function body(request: IncomingMessage): Promise<unknown> {
 }
 const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const id = (value: unknown): value is string => typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}$/.test(value);
-function append(transport: ConversationTransport, kind: string, requestId: string | null, payload: Record<string, unknown>): ConversationEvent {
-  const event = { sequence: transport.events.length + 1, kind, requestId, payload };
+function append(transport: ConversationTransport, kind: string, requestId: string | null, payload: Record<string, unknown>, notice?: ConversationEvent["notice"]): ConversationEvent {
+  const event = { sequence: transport.events.length + 1, kind, requestId, payload,
+    createdAt: new Date().toISOString(), messageSequence: transport.messages.length, ...(notice ? { notice } : {}) };
   transport.events.push(event); return event;
 }
 
@@ -73,6 +75,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     const transport = value.transport;
     if (!transport || transport.queue.ownerInstanceId === instanceId) return value;
     const revision = value.revision;
+    const before = activitySnapshot(value);
     const wasFrozen = transport.queue.frozen;
     transport.queue = { frozen: true, reason: "service_restart", ownerInstanceId: instanceId };
     for (const message of transport.messages) {
@@ -86,7 +89,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     }
     for (const turn of value.turns ?? []) if (["starting", "running"].includes(turn.state)) turn.state = "unknown";
     if (value.pendingControl) value.pendingControl.state = "waiting_reconcile";
-    if (!wasFrozen) append(transport, "queue.frozen", null, { reason: "service_restart" });
+    if (!wasFrozen) append(transport, "queue.frozen", null, { reason: "service_restart" }, activityNotice(value, before, "queue.frozen", "runtime"));
     // Recovery metadata has an independent bounded allowance. Already frozen
     // queues do not accumulate another event on every restart.
     value.revision++; assertBound(value, false, recoveryBytes); await store.save(value, revision); return value;
@@ -98,20 +101,15 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     return { events: page, nextCursor: page.at(-1)?.sequence ?? cursor, hasMore: cursor + page.length < all.length };
   };
   const update = <T>(workspaceId: string, conversationId: string, operation: (value: Conversation) => T, kind: string, payload: Record<string, unknown> = {}): Promise<T> => serialize(async () => {
-    const value=read(workspaceId,conversationId),revision=value.revision,result=operation(value);
-    if(value.transport)append(value.transport,kind,null,payload);value.revision++;assertBound(value,false,recoveryBytes);await store.save(value,revision);return result;
+    const value = read(workspaceId, conversationId), revision = value.revision, before = activitySnapshot(value), result = operation(value);
+    if (value.transport) append(value.transport, kind, null, { ...payload, conversationState: value.state, controlState: value.pendingControl?.state ?? null }, activityNotice(value, before, kind, "runtime"));
+    value.revision++; assertBound(value, false, recoveryBytes); await store.save(value, revision); return result;
   });
   return {
     store,
     snapshot: () => serialize(async () => store.list()),
     update<T>(workspaceId: string, conversationId: string, operation: (value: Conversation) => T, kind: string, payload: Record<string, unknown> = {}): Promise<T> {
-      return serialize(async () => {
-        const value = read(workspaceId, conversationId), revision = value.revision;
-        const result = operation(value);
-        if (value.transport) append(value.transport, kind, null, { ...payload, conversationState: value.state, controlState: value.pendingControl?.state ?? null });
-        value.revision++; assertBound(value, false, recoveryBytes); await store.save(value, revision);
-        return result;
-      });
+      return update(workspaceId, conversationId, operation, kind, payload);
     },
     purgeConversation(workspaceId: string, conversationId: string): Promise<void> {
       return serialize(() => purgeConversationData(store, workspaceId, conversationId));
@@ -185,12 +183,12 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
                 joinedSequence: 0, leftSequence: null, sessionEpoch: 1, configHash: profile ? digest(profile) : null };
             }));
             const transport: ConversationTransport = { queue: { frozen: false, reason: "none", ownerInstanceId: context.instanceId }, messages: [], events: [], receipts: [] };
-            append(transport, "conversation.created", input.requestId, { conversationId });
             const receipt = { conversationId, revision: 0, sequence: 1 };
             transport.receipts.push({ requestId: input.requestId, digest: hash, result: receipt });
             const value: Conversation = { schemaVersion: 1, id: conversationId, workspaceId: parsed.workspaceId, title: parsed.title,
               state: "active", primaryParticipantId: participants[parsed.primaryParticipantIndex].id, primaryRevision: 0,
               participants, historyGrants: [], providerSessionBindings: [], executionRootId: null, executionEpoch: 1, revision: 0, transport };
+            append(transport, "conversation.created", input.requestId, { conversationId }, activityNotice(value, undefined, "conversation.created", activityActor(input.clientId as string)));
             assertBound(value, true); await store.save(value);
             return receipt;
           }
@@ -218,7 +216,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (participantId && !attachmentAccess(conversation, attachment.id, participantId)) throw new ApiError(403, "ATTACHMENT_SCOPE_DENIED");
             return { attachment, availability: "metadata_only" };
           }
-          const match = /^\/api\/v1\/conversations\/([a-zA-Z0-9_.:-]+)(?:\/(commands|events|messages))?$/.exec(url.pathname);
+          const match = /^\/api\/v1\/conversations\/([a-zA-Z0-9_.:-]+)(?:\/(commands|events|messages|timeline))?$/.exec(url.pathname);
           if (!match) throw new ApiError(404, "NOT_FOUND");
           const workspaceId = url.searchParams.get("workspaceId");
           if (!id(workspaceId)) throw new ApiError(400, "WORKSPACE_REQUIRED");
@@ -231,6 +229,13 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
               providerSessionBindings: value.providerSessionBindings.filter(binding => binding.participantId === participantId),
               attachments: value.attachments?.filter(attachment => attachmentAccess(value, attachment.id, participantId)), work: undefined, turns: undefined, executions: undefined,
               transport: value.transport ? { ...value.transport, messages: visibleConversationMessages(value, participantId) } : undefined });
+          }
+          if (match[2] === "timeline" && request.method === "GET") {
+            const before = Number(url.searchParams.get("before") ?? Number.MAX_SAFE_INTEGER), limit = Number(url.searchParams.get("limit") ?? 20);
+            if (!Number.isSafeInteger(before) || before < 1 || !Number.isSafeInteger(limit) || limit < 1 || limit > 50) throw new ApiError(400, "INVALID_CURSOR");
+            // This is the local client audit view. Member context remains on the scoped /messages API.
+            if (url.searchParams.has("participantId")) throw new ApiError(400, "TIMELINE_CLIENT_ONLY");
+            return conversationTimeline(value, before, limit);
           }
           if (match[2] === "messages" && request.method === "GET") {
             const before = Number(url.searchParams.get("before") ?? Number.MAX_SAFE_INTEGER), limit = Number(url.searchParams.get("limit") ?? 20);
@@ -275,6 +280,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           if (value.state === "deleted" && envelope.command.kind !== "delete") throw new ApiError(409, "CONVERSATION_DELETED");
           if(value.executionPending)throw new ApiError(409,"EXECUTION_CHANGE_PENDING");
           const revision = value.revision, command = envelope.command;
+          const before = activitySnapshot(value, command);
           let messageId: string | undefined;
           let controlState: "stopping" | "paused" | "deleted" | undefined;
           if (command.kind === "send" || command.kind === "intent.submit" || command.kind === "work.create") {
@@ -462,7 +468,8 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           const event = append(transport, command.kind === "send" ? "message.accepted" : `conversation.${command.kind}`, envelope.requestId,
             { ...(messageId ? { messageId } : {}), state: value.state, ...(command.kind === "primary.set" ? { primaryParticipantId: value.primaryParticipantId, primaryRevision: value.primaryRevision } : {}),
               ...(command.kind === "member.remove" ? { participantId: command.participantId, pendingMessages: command.pendingMessages ?? null } : {}),
-              ...(command.kind === "work.handoff" ? { workItemId: command.workItemId, targetParticipantId: command.targetParticipantId, authorityRevision: command.expectedAuthorityRevision + 1, reason: command.reason } : {}) });
+              ...(command.kind === "work.handoff" ? { workItemId: command.workItemId, targetParticipantId: command.targetParticipantId, authorityRevision: command.expectedAuthorityRevision + 1, reason: command.reason } : {}) },
+            activityNotice(value, before, `conversation.${command.kind}`, activityActor(envelope.clientId), command));
           value.revision++;
           const receipt = { conversationId: value.id, revision: value.revision, sequence: event.sequence, ...(messageId ? { messageId } : {}), ...(controlState ? { controlState } : {}) };
           transport.receipts.push({ requestId: envelope.requestId, digest: hash, result: receipt });

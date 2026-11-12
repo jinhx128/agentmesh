@@ -34,6 +34,12 @@ export const ConversationMessageSchema = z.strictObject({
 export const ConversationEventSchema = z.strictObject({
   sequence: z.number().int().positive(), kind: z.string().min(1),
   requestId: Id.nullable(), payload: z.record(z.string(), z.unknown()),
+  createdAt: z.string().datetime().optional(), messageSequence: Revision.optional(),
+  notice: z.strictObject({
+    category: z.enum(["membership", "configuration", "history", "permissions", "control", "interruption", "queue"]),
+    title: z.string().min(1).max(500), details: z.array(z.string().max(2000)).max(300),
+    actor: z.enum(["desktop", "sdk", "cli", "runtime", "client"]),
+  }).optional(),
 });
 export const ConversationTransportSchema = z.strictObject({
   queue: z.strictObject({ frozen: z.boolean(), reason: z.enum(["none", "service_restart", "user", "deleted"]), ownerInstanceId: Id }),

@@ -10,7 +10,7 @@ export async function workspaceClientCommand(args: string[]): Promise<number> {
     || rest.some((arg, index) => arg.startsWith("--") && arg !== "--json" && !(arg === "--label" && operation === "add") && rest[index - 1] !== "--label")) {
     console.error("usage: agentmesh workspaces list|add <path>|enable <workspace-id>|disable <workspace-id> [--json]"); return 2;
   }
-  const endpoint = await ensureAppRuntime({ directory: process.env.AGENTMESH_RUNTIME_DIRECTORY }), client = new ConversationClient(endpoint);
+  const endpoint = await ensureAppRuntime({ directory: process.env.AGENTMESH_RUNTIME_DIRECTORY }), client = new ConversationClient(endpoint, "cli");
   let result: unknown;
   if (operation === "list") result = await client.workspaces();
   else if (operation === "add") {

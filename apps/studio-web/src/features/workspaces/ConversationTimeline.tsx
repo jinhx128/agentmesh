@@ -1,14 +1,14 @@
 import { useState } from "react";
 import { Alert, Button } from "@mantine/core";
-import type { ConversationView, ConversationCommand, MessageEvidence } from "@agentmesh/sdk";
+import type { ConversationView, ConversationCommand, MessageEvidence, ConversationTimelineEntry } from "@agentmesh/sdk";
 import { deliveryExplanation } from "./model.js";
 import { QueuedMessageActions } from "./QueuedMessageActions.js";
 import { IntentMessageActions } from "./IntentMessageActions.js";
 import { MessageExecutionStatus } from "./MessageExecutionStatus.js";
 type Message = NonNullable<ConversationView["transport"]>["messages"][number];
 const statusName = (s: string) => ({ queued: "已保存 · 排队中", running: "处理中", succeeded: "已送达", failed: "未完成", cancelled: "已取消", unknown: "结果待核对", needs_user_choice: "尚未投递", pending: "尚未投递", classifying: "旧版进程待核对", classified: "已确定", completed: "已完成", active: "执行中", paused: "已暂停", waiting_user: "等待你的补充", ready_for_user: "等待采纳" } as Record<string, string>)[s] ?? s;
-export function ConversationTimeline({ conversation, messages, hasMore, onEarlier, onCommand, onEvidence, evidence, onRecovery, onAttachment }: {
-  conversation: ConversationView; messages: Message[]; hasMore?: boolean; onEarlier: () => void;
+export function ConversationTimeline({ conversation, messages, entries, hasMore, onEarlier, onCommand, onEvidence, evidence, onRecovery, onAttachment }: {
+  conversation: ConversationView; messages: Message[]; entries?: ConversationTimelineEntry[]; hasMore?: boolean; onEarlier: () => void;
   onCommand: (command: ConversationCommand, revision?: number) => Promise<void>;
   onChoice?: (message: Message) => void; onEvidence: (id: string) => void; evidence?: MessageEvidence;
   onRecovery: () => void; onAttachment: (id: string) => void;
@@ -16,10 +16,16 @@ export function ConversationTimeline({ conversation, messages, hasMore, onEarlie
   const [commandError, setCommandError] = useState<string>();
   const member = (id: string) => conversation.participants.find(p => p.id === id)?.name ?? "已退出成员";
   const visible = messages.filter(message => !message.internal || !message.executionId);
+  const timeline: ConversationTimelineEntry[] = entries ?? visible.map(message => ({ type: "message", message, position: message.sequence }));
+  const legacy = timeline.filter((entry): entry is Extract<ConversationTimelineEntry, { type: "system" }> => entry.type === "system" && !!entry.legacy);
   return <div className="conversation-timeline" role="log" aria-label="当前会话全部成员的统一消息记录">
     {commandError && <Alert color="orange">{commandError}</Alert>}
     {hasMore && <button className="timeline-load-more" onClick={onEarlier}>读取更早消息</button>}
-    {visible.map(message => {
+    {!!legacy.length && <details className="timeline-early-events"><summary>早期操作记录（未记录时间）</summary>{legacy.map(entry => <SystemNotice key={entry.event.sequence} entry={entry}/>)}</details>}
+    {timeline.filter(entry => entry.type !== "system" || !entry.legacy).map(entry => {
+      if (entry.type === "system") return <SystemNotice key={`system:${entry.event.sequence}`} entry={entry}/>;
+      const message = entry.message;
+      if (message.internal && message.executionId) return null;
       const failureCode = message.attempts?.at(-1)?.code, name = message.senderParticipantId ? member(message.senderParticipantId) : "你";
       const recipients = (message.effectiveParticipantIds ?? message.addressedParticipantIds).map(member).join("、");
       const work = conversation.work?.find(w => w.authority.originMessageId === message.id);
@@ -42,5 +48,17 @@ export function ConversationTimeline({ conversation, messages, hasMore, onEarlie
       </article>;
     })}
     {!visible.length && <div className="timeline-empty"><h2>从一个问题开始</h2><p>你和所有成员的消息会出现在这里。未 @ 时由主 Agent 接收。</p></div>}
+  </div>;
+}
+
+function SystemNotice({ entry }: { entry: Extract<ConversationTimelineEntry, { type: "system" }> }) {
+  const event = entry.event, notice = event.notice;
+  if (!notice) return null;
+  const actor = { desktop: "桌面客户端", sdk: "SDK", cli: "CLI", runtime: "后台服务", client: "客户端" }[notice.actor];
+  return <div className={`timeline-system is-${notice.category}`} data-system-event={event.sequence}>
+    <span className="timeline-system-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 10v6m0-10v1"/></svg></span>
+    <details><summary><span>{notice.title}</span>{event.createdAt && !entry.legacy && <time dateTime={event.createdAt} title={new Date(event.createdAt).toLocaleString("zh-CN")}>{new Date(event.createdAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</time>}<span className="timeline-system-chevron" aria-hidden="true">⌄</span></summary>
+      <div className="timeline-system-details"><span className="timeline-system-source">{entry.legacy ? "旧版记录 · 时间和详情未完整记录" : `操作来源：${actor}`}</span>{notice.details.map((detail, index) => <p key={index}>{detail}</p>)}</div>
+    </details>
   </div>;
 }

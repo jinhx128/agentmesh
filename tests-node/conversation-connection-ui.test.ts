@@ -12,7 +12,7 @@ function fixture() {
   const requests: any[] = [];
   let fail = true;
   const client = {
-    getJson: async (route: string) => route.includes("/messages?") ? { messages: [], hasMore: false, nextBefore: 1 } : structuredClone(conversation),
+    getJson: async (route: string) => route.includes("/timeline?") ? { entries: [], messages: [], hasMore: false, nextBefore: 1 } : structuredClone(conversation),
     postJson: async (_route: string, body: any) => {
       requests.push(body);
       if (fail) { fail = false; throw new StudioApiError({ kind: "network", message: "无法连接本地 AgentMesh 服务", url: "" }); }

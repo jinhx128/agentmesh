@@ -6,7 +6,7 @@ import { WorkspaceNavigation } from "./WorkspaceNavigation.js";
 import { FilesPanelIcon } from "./WorkspaceIcons.js";
 import { ConversationTimeline } from "./ConversationTimeline.js";
 import { ConversationQueueNotice } from "./ConversationQueueNotice.js";
-import { errorAfterRuntimeRecovery, isRuntimeConnectionError, refreshConversationConnection, type ConversationMessagePage as MessagePage } from "./connection.js";
+import { errorAfterRuntimeRecovery, isRuntimeConnectionError, refreshConversationConnection, mergeTimelinePages, type ConversationMessagePage as MessagePage } from "./connection.js";
 import { ConversationScrollArea } from "./ConversationScrollArea.js";
 import { WorkspaceFilesPanel } from "./WorkspaceFilesPanel.js";
 import { WorkspaceFilePreview, type WorkspaceFilePreviewTab } from "./WorkspaceFilePreview.js";
@@ -57,6 +57,7 @@ export function WorkspaceClient() {
     const [composerOptions, setComposerOptions] = useState<Record<string, ComposerOptions>>({}), [localProgress, setLocalProgress] = useState<string>();
     const [connectionVersion, setConnectionVersion] = useState(0);
     const interrupted = useRef(false);
+    const timelinePosition = useRef<number | undefined>(undefined);
     const requestIds = useRef(new Map<string, {
         digest: string;
         requestId: string;
@@ -98,6 +99,7 @@ export function WorkspaceClient() {
         // Refresh the selected conversation in place; only a selection change resets its UI.
         setCurrent(undefined);
         setPage(undefined);
+        timelinePosition.current = undefined;
         setError(undefined);
         setEvidence(undefined);
         setLocalProgress(undefined);
@@ -110,16 +112,14 @@ export function WorkspaceClient() {
             refreshing = true;
             const round = ++generation;
             try {
-                const snapshot = await refreshConversationConnection(client, workspaceId, selected, () => active && round === generation && selectedRef.current === conversationDraftKey(workspaceId, selected));
+                const snapshot = await refreshConversationConnection(client, workspaceId, selected, () => active && round === generation && selectedRef.current === conversationDraftKey(workspaceId, selected), timelinePosition.current);
                 if (snapshot) {
                     const { conversation: value, history } = snapshot;
                     setCurrent(value);
                     setError(errorAfterRuntimeRecovery);
                     if (interrupted.current) { interrupted.current = false; setConnectionVersion(v => v + 1); }
-                    setPage(previous => {
-                        const older = previous?.messages.filter(message => message.sequence < (history.messages[0]?.sequence ?? Number.MAX_SAFE_INTEGER)) ?? [];
-                        return older.length ? { messages: [...older, ...history.messages], hasMore: previous!.hasMore, nextBefore: previous!.nextBefore } : history;
-                    });
+                    timelinePosition.current = history.entries.at(-1)?.position;
+                    setPage(previous => mergeTimelinePages(previous, history));
                 }
             }
             catch (failure) {
@@ -296,8 +296,8 @@ export function WorkspaceClient() {
                             void perform({ kind: kind as "pause" | "resume" | "delete" }).catch(failure => setError(errorText(failure)));
                         }}>{({ pause: "暂停", resume: "明确继续", delete: "删除会话" } as Record<string, string>)[kind]}</Button>)}</Group></div></details></header><div className="conversation-members-row" aria-label="本会话成员列表">{current.state !== "deleted" && <><MemberActions conversation={current} client={client} onCommand={perform}/><Button size="compact-xs" variant="subtle" onClick={() => setInvite(true)}>＋ 添加成员</Button></>}</div>
         <ConversationQueueNotice conversation={current} reconnecting={reconnecting} onResume={() => void perform({ kind: "resume" }).catch(failure => setError(errorText(failure)))}/>
-        <ConversationScrollArea key={`messages:${draftKey}`} messageIds={(page?.messages ?? []).map(message => message.id)} followVersion={messageScrollVersion}><ConversationTimeline conversation={current} messages={page?.messages ?? []} hasMore={page?.hasMore} onEarlier={() => { const key = draftKey; void client.getJson<MessagePage>(route(workspaceId, selected, "/messages") + "&before=" + page?.nextBefore).then(older => { if (selectedRef.current === key)
-                    setPage(value => ({ ...older, messages: [...older.messages, ...(value?.messages ?? [])] })); }).catch(failure => setError(errorText(failure))); }} onCommand={perform} onChoice={message => { const work = current.work?.find(w => w.goal.id === message.intentProposal?.targetWorkItemId); if (!work)
+        <ConversationScrollArea key={`messages:${draftKey}`} messageIds={(page?.entries ?? []).map(entry => entry.type === "message" ? entry.message.id : `system:${entry.event.sequence}`)} followVersion={messageScrollVersion}><ConversationTimeline conversation={current} messages={page?.messages ?? []} entries={page?.entries} hasMore={page?.hasMore} onEarlier={() => { const key = draftKey; void client.getJson<MessagePage>(route(workspaceId, selected, "/timeline") + "&before=" + page?.nextBefore).then(older => { if (selectedRef.current === key)
+                    setPage(value => value ? mergeTimelinePages(older, value) : older); }).catch(failure => setError(errorText(failure))); }} onCommand={perform} onChoice={message => { const work = current.work?.find(w => w.goal.id === message.intentProposal?.targetWorkItemId); if (!work)
                     return; setControlTarget({ workspaceId, conversationId: selected, revision: current.revision, title: work.goal.title, action: message.intentProposal?.action === "work.accept" ? "accept" : "cancel", resultText: page?.messages.find(m => m.id === work.resultMessageId)?.text, command: { kind: "intent.resolve", messageId: message.id, decision: "confirm_control", expectedWorkRevision: work.goal.revision, expectedAuthorityRevision: work.authority.authorityRevision, ...(message.intentProposal?.action === "work.accept" ? { expectedResultRevision: work.resultRevision } : {}) } }); }} onEvidence={id => { const key = draftKey; void client.getJson<MessageEvidence>(route(workspaceId, selected, "/messages/" + id + "/evidence")).then(value => { if (selectedRef.current === key)
                     setEvidence(value); }).catch(failure => setError(errorText(failure))); }} evidence={evidence} onRecovery={() => setSettings(true)} onAttachment={id => setAttachmentFocus(id)}/></ConversationScrollArea>
         {localProgress && <Alert color="blue">{localProgress}</Alert>}

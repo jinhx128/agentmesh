@@ -1,0 +1,158 @@
+{
+  "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+  "stage": "/Users/zz/.local/share/agentmesh/app-updates/system-events-1794472914115",
+  "backup": "/Users/zz/.local/share/agentmesh/app-backups/system-events-1794472914115",
+  "before": {
+    "status": {
+      "instanceId": "a481fed6-0ee9-41d0-b69b-f5833698bdb8",
+      "epoch": 198,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "state": "running",
+      "url": "http://127.0.0.1:64119",
+      "pid": 16723,
+      "clients": 1,
+      "stopping": false
+    },
+    "impact": {
+      "instanceId": "a481fed6-0ee9-41d0-b69b-f5833698bdb8",
+      "epoch": 198,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "clients": 1,
+      "stopping": false,
+      "activeCalls": 0,
+      "unknownCalls": 0,
+      "workspaces": []
+    }
+  },
+  "changes": [
+    {
+      "relative": "dist-node/apps/studio-web/frontend",
+      "sourceHash": "63dd44b2730578f234cc20442c2dc37fc15a88b44edd5019bb1e74bf3d493fc5",
+      "oldHash": "ab220ed7d721374d405c9cb522ca0d525291d64633756de494ce13fd20fee49e",
+      "installedHash": "63dd44b2730578f234cc20442c2dc37fc15a88b44edd5019bb1e74bf3d493fc5"
+    },
+    {
+      "relative": "dist-node/packages/core",
+      "sourceHash": "8189e8d73a84c9ddf15c7f7989a4926f1bd1359d3c825208058c579d1bb9dec2",
+      "oldHash": "e98582dfbdd686b7369db1200e64719d010dbc9965460eaa9b8e8d4b689966fd",
+      "installedHash": "8189e8d73a84c9ddf15c7f7989a4926f1bd1359d3c825208058c579d1bb9dec2"
+    },
+    {
+      "relative": "dist-node/packages/runtime",
+      "sourceHash": "b0fedcaead5147df2160e1e40d97b036708bf1b6a757f8357d712456eed277ea",
+      "oldHash": "729f7aeec1dbe100c2264c07427e2914516d67737b80d83635c81a719b1bf0ce",
+      "installedHash": "b0fedcaead5147df2160e1e40d97b036708bf1b6a757f8357d712456eed277ea"
+    },
+    {
+      "relative": "dist-node/packages/sdk",
+      "sourceHash": "e7aca6e2ad53cc8a09bf63d2fb4b6aea9070a27e7a4e157736c40d7cfdf7af7c",
+      "oldHash": "e63dc2fa6751c65685ef7f7de3021be3609f9c2b57116fb6a23541407c1a5ae6",
+      "installedHash": "e7aca6e2ad53cc8a09bf63d2fb4b6aea9070a27e7a4e157736c40d7cfdf7af7c"
+    },
+    {
+      "relative": "dist-node/packages/cli",
+      "sourceHash": "74048ad22a1008e2f34296baef82d56babecc635b674355310e16fd604396035",
+      "oldHash": "3c22495197359e5af83993d80f96ec01dfebcd96ed359540dc1869c1433c693d",
+      "installedHash": "74048ad22a1008e2f34296baef82d56babecc635b674355310e16fd604396035"
+    }
+  ],
+  "otherHash": "891cef3f47b03606f3fc27d057f92b9ece21c1e9f342dd39501a9f8f2c552669",
+  "preparedAt": "2026-11-12T08:41:55.595Z",
+  "stop": {
+    "stopped": true,
+    "instanceId": "cf977fae-835d-488b-aeeb-766ebeb2cb3c",
+    "epoch": 199
+  },
+  "installed": true,
+  "installedAt": "2026-11-12T08:48:05.877Z",
+  "signatureVerified": true,
+  "otherResourcesUnchanged": true,
+  "after": {
+    "status": {
+      "instanceId": "af12b4ec-6262-419e-9644-2ae792c99c86",
+      "epoch": 200,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "state": "running",
+      "url": "http://127.0.0.1:59849",
+      "pid": 92998,
+      "clients": 1,
+      "stopping": false
+    },
+    "impact": {
+      "instanceId": "af12b4ec-6262-419e-9644-2ae792c99c86",
+      "epoch": 200,
+      "protocolVersion": 1,
+      "dataVersion": 1,
+      "clients": 1,
+      "stopping": false,
+      "activeCalls": 0,
+      "unknownCalls": 0,
+      "workspaces": []
+    },
+    "timeline": {
+      "entries": 11,
+      "systems": 7,
+      "legacy": 6,
+      "hasMore": false
+    },
+    "messages": {
+      "count": 4,
+      "fingerprint": "b88924e6600f457d9b28bd7ae7249bf997d8bac4bcbcc1dbff1d32a00eeadf80"
+    },
+    "enabledMembers": 3,
+    "fileEntries": 22,
+    "checkedAt": "2026-11-12T08:57:15.009Z"
+  },
+  "verification": {
+    "related": {
+      "files": 11,
+      "tests": 103,
+      "passed": 103,
+      "log": "/tmp/am-system-events-related.log"
+    },
+    "finalFocused": {
+      "files": 2,
+      "tests": 12,
+      "passed": 12,
+      "log": "/tmp/am-system-events-focused-final.log"
+    },
+    "finalSdk": {
+      "tests": 1,
+      "passed": 1,
+      "log": "/tmp/am-system-events-sdk-final.log"
+    },
+    "fullSuite": "not_run",
+    "externalReview": [
+      {
+        "run": "workflow-20261112163247",
+        "agent": "claude-opus-5",
+        "status": "timed_out",
+        "seconds": 180
+      },
+      {
+        "run": "workflow-20261112164117",
+        "agent": "gpt-6.1-sol",
+        "status": "timed_out",
+        "seconds": 180
+      }
+    ],
+    "gui": {
+      "synthetic": true,
+      "loadedMessages": 20,
+      "systemEntriesAfterSwitch": 11,
+      "duplicates": 0,
+      "nativeRestoredOriginalConversation": true,
+      "nativeInputEmpty": true,
+      "userMessagesSent": 0,
+      "userInvitations": 0,
+      "providerCallsInFixtures": 0,
+      "screenshots": [
+        "/tmp/am-system-events-ui.png",
+        "/tmp/am-system-events-native.png"
+      ]
+    }
+  }
+}

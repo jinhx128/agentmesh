@@ -1,0 +1,121 @@
+import type { Conversation, ConversationCommand, ConversationEvent } from "@agentmesh/core";
+
+type Notice = NonNullable<ConversationEvent["notice"]>;
+type Message = NonNullable<Conversation["transport"]>["messages"][number];
+const short = (text: string) => text.length > 600 ? `${text.slice(0, 599)}…` : text;
+const effort = (value?: string) => value === "default" || !value ? "工具默认" : value;
+const name = (value: Conversation, id: string) => value.participants.find(p => p.id === id)?.name ?? "已退出成员";
+export function activityActor(clientId: string): Notice["actor"] {
+  if (clientId === "desktop" || clientId.startsWith("desktop:")) return "desktop";
+  if (clientId === "cli" || clientId.startsWith("cli:")) return "cli";
+  if (clientId.startsWith("sdk:") || /^[a-f0-9-]{36}$/.test(clientId)) return "sdk";
+  return "client";
+}
+
+/** Copy only bounded metadata needed for audit, never the full chat or provider bindings. */
+export function activitySnapshot(value: Conversation, command?: ConversationCommand) {
+  const target = command && "messageId" in command ? value.transport?.messages.find(m => m.id === command.messageId) : undefined;
+  const attachment = command?.kind === "attachment.permissions" ? value.attachments?.find(a => a.id === command.attachmentId) : undefined;
+  return {
+    state: value.state, frozen: value.transport?.queue.frozen ?? false,
+    pending: value.pendingControl?.kind, primary: value.primaryParticipantId,
+    members: value.participants.map(p => ({ id: p.id, name: p.name, enabled: p.enabled, profile: p.profile ? { ...p.profile } : undefined, configRevision: p.configRevision })),
+    message: target ? { sequence: target.sequence, text: short(target.text), recipients: [...(target.effectiveParticipantIds ?? target.addressedParticipantIds)] } : undefined,
+    attachment: attachment ? { name: attachment.name, permissions: attachment.permissions.map(p => ({ participantId: p.participantId, access: p.access })) } : undefined,
+    grants: command?.kind === "files.configure" ? value.fileScope?.grants.map(g => ({ ...g })) ?? [] : [],
+    history: command?.kind === "history.grant" ? [...new Set(value.historyGrants.filter(g => g.recipientParticipantId === command.participantId && g.epoch === command.expectedEpoch).flatMap(g => g.selectedMessageIds))] : [],
+    executions: (value.executions ?? []).filter(e => e.pendingControl).map(e => ({ id: e.id, pending: e.pendingControl, messageId: e.rootMessageId })),
+  };
+}
+type Snapshot = ReturnType<typeof activitySnapshot>;
+
+export function activityNotice(value: Conversation, before: Snapshot | undefined, kind: string, actor: Notice["actor"], command?: ConversationCommand): Notice | undefined {
+  const notice = (category: Notice["category"], title: string, details: string[] = []): Notice => ({ category, title: short(title), details: details.map(short).slice(0, 300), actor });
+  if (!before) return notice("membership", "创建了会话", [
+    ...value.participants.filter(p => p.enabled).map(p => `初始成员：${p.name}`),
+    `主 Agent：${name(value, value.primaryParticipantId)}`,
+  ]);
+  if (command?.kind === "invite") {
+    const added = value.participants.find(p => !before.members.some(old => old.id === p.id));
+    if (added) return notice("membership", `添加了成员 ${added.name}`, [
+      `工具：${added.profile?.toolId ?? added.profileId}；模型：${added.profile?.model ?? "未记录"}；思考强度：${effort(added.profile?.reasoningEffort)}`,
+      command.grant.selectedMessageIds.length ? `选择向该成员提供 ${command.grant.selectedMessageIds.length} 条旧记录（后续调用时投递，此处不表示已送达）。` : "不提供旧记录。",
+      "添加成员不会自动授予已有附件或工作空间文件的访问权限。",
+    ]);
+  }
+  if (command?.kind === "member.remove") return notice("membership", `移除了成员 ${name(value, command.participantId)}`, [
+    command.pendingMessages?.kind === "redirect" ? `待处理消息改投给 ${name(value, command.pendingMessages.participantId)}。`
+      : command.pendingMessages?.kind === "cancel" ? "已取消该成员尚未投递的待处理消息。" : "没有需要改投或取消的待处理消息。",
+    ...(before.primary !== value.primaryParticipantId ? [`主 Agent：${name(value, before.primary)} → ${name(value, value.primaryParticipantId)}`] : []),
+  ]);
+  if (command?.kind === "primary.set" && before.primary !== value.primaryParticipantId)
+    return notice("membership", "切换了主 Agent", [`${name(value, before.primary)} → ${name(value, value.primaryParticipantId)}`, "后续未指定接收成员的新消息由新主 Agent 接收；已有消息不改投。"]);
+  if (command?.kind === "history.grant") {
+    const added = command.grant.selectedMessageIds.filter(id => !before.history.includes(id)).length;
+    return notice("history", `更新了 ${name(value, command.participantId)} 的旧记录选择`, [`新增选择 ${added} 条旧记录；当前选择 ${command.grant.selectedMessageIds.length} 条。`, "这些记录在后续调用中按增量提供，此处不表示已送达。"]);
+  }
+  const permission = (items: Array<{ participantId: string; access: string }>) => items.length ? items.map(p => `${name(value, p.participantId)}：${p.access === "edit" ? "可编辑" : "只读"}`).join("；") : "无成员可访问";
+  if (command?.kind === "attachment.permissions") return notice("permissions", `更新了附件“${short(before.attachment?.name ?? "附件")}”的访问权限`, [
+    `变更前：${permission(before.attachment?.permissions ?? [])}`, `变更后：${permission(command.permissions)}`,
+  ]);
+  if (command?.kind === "files.configure") {
+    const describe = (grants: typeof before.grants) => grants.length ? grants.map(g => `${name(value, g.participantId)} · ${g.path || "工作空间根目录"} · ${g.access === "edit" ? "可编辑" : "只读"}`) : ["无成员可访问"];
+    return notice("permissions", "更新了工作空间文件访问权限", ["变更前：", ...describe(before.grants), "变更后：", ...describe(value.fileScope?.grants ?? [])]);
+  }
+  if (command && ["message.edit", "message.cancel", "message.deliver", "retry"].includes(command.kind) && before.message) {
+    const target = before.message, number = `第 ${target.sequence} 条消息`;
+    if (command.kind === "message.edit") return notice("queue", `修改了排队中的${number}`, [`变更前：${target.text}`, `变更后：${short(command.text)}`]);
+    if (command.kind === "message.cancel") return notice("queue", `取消了排队中的${number}`, [`接收成员：${target.recipients.map(id => name(value, id)).join("、")}`]);
+    return notice("queue", `${command.kind === "retry" ? "明确重试了" : "明确投递了"}${number}`, ["请求已重新入队，实际结果以成员回复和投递状态为准。"]);
+  }
+  if (command?.kind === "execution.control") {
+    const execution = value.executions?.find(e => e.id === command.executionId), message = value.transport?.messages.find(m => m.id === execution?.rootMessageId);
+    return notice("control", `${execution?.pendingControl ? "正在停止" : command.action === "pause" ? "已暂停" : command.action === "cancel" ? "已取消" : "已继续"}第 ${message?.sequence ?? "未知"} 条消息的执行`,
+      execution?.pendingControl ? [`已请求${command.action === "cancel" ? "取消" : "暂停"}，等待活动调用停止并核对。`] : []);
+  }
+  if (command?.kind === "pause" && value.pendingControl) return notice("control", "正在停止会话", ["已请求暂停，等待活动调用停止并核对；尚未完成暂停。"]);
+  if (before.state !== value.state && value.state === "paused") return notice("control", "会话已暂停", ["新消息保留在队列中，继续会话后再投递。"]);
+  if ((before.frozen || before.state === "paused") && value.state === "active" && !value.transport?.queue.frozen) return notice("control", "会话已恢复", ["队列已恢复，消息按接收成员分别依次投递。"]);
+  if (!before.frozen && value.transport?.queue.frozen && !value.pendingControl && value.state === "active") return notice("interruption", "后台工作中断，队列已冻结", [kind === "queue.frozen" ? "后台服务重启；需要核对后恢复，未知结果不会自动重试。" : "调用结果需要核对，队列已停止自动投递。"]);
+  const configured = value.participants.flatMap(p => {
+    const old = before.members.find(m => m.id === p.id);
+    if (!old || old.configRevision === p.configRevision || !p.profile || !old.profile) return [];
+    return [`${p.name}：模型 ${old.profile.model} → ${p.profile.model}；思考强度 ${effort(old.profile.reasoningEffort)} → ${effort(p.profile.reasoningEffort)}`];
+  });
+  if (configured.length) return notice("configuration", "成员配置已生效", configured);
+  const settled = before.executions.flatMap(old => {
+    const next = value.executions?.find(e => e.id === old.id);
+    return next && !next.pendingControl && ["paused", "cancelled"].includes(next.state) ? [`第 ${value.transport?.messages.find(m => m.id === old.messageId)?.sequence ?? "未知"} 条消息的执行${next.state === "paused" ? "已暂停" : "已取消"}`] : [];
+  });
+  if (settled.length) return notice("control", "消息执行控制已完成", settled);
+  return undefined;
+}
+
+const legacyTitles: Record<string, string> = {
+  "conversation.created": "创建了会话", "conversation.invite": "添加了成员", "conversation.member.remove": "移除了成员",
+  "conversation.primary.set": "设置了主 Agent", "conversation.history.grant": "更新了旧记录选择",
+  "conversation.attachment.permissions": "更新了附件访问权限", "conversation.files.configure": "更新了工作空间文件访问权限",
+  "conversation.pause": "请求暂停会话", "conversation.resume": "请求恢复会话", "queue.frozen": "队列已冻结",
+  "conversation.message.edit": "修改了排队消息", "conversation.message.cancel": "取消了排队消息", "conversation.retry": "请求重试消息",
+};
+export type TimelineEntry = { type: "message"; position: number; message: Message } | { type: "system"; position: number; event: ConversationEvent; legacy?: boolean };
+export function conversationTimeline(value: Conversation, before: number, limit: number) {
+  const entries: TimelineEntry[] = [], buckets = new Map<number, ConversationEvent[]>();
+  const push = (entry: Omit<Extract<TimelineEntry, { type: "system" }>, "position"> | Omit<Extract<TimelineEntry, { type: "message" }>, "position">) => entries.push({ ...entry, position: entries.length + 1 } as TimelineEntry);
+  for (const event of value.transport?.events ?? []) {
+    if (event.notice && event.messageSequence !== undefined) {
+      const bucket = buckets.get(event.messageSequence) ?? []; bucket.push(event); buckets.set(event.messageSequence, bucket);
+    } else if (!event.createdAt && legacyTitles[event.kind]) {
+      push({ type: "system", legacy: true, event: { ...event, notice: { category: "control", title: legacyTitles[event.kind], details: ["旧版记录未保存操作时间或完整详情。"], actor: "client" } } });
+    }
+  }
+  for (const event of buckets.get(0) ?? []) push({ type: "system", event });
+  for (const message of value.transport?.messages ?? []) {
+    push({ type: "message", message });
+    for (const event of buckets.get(message.sequence) ?? []) push({ type: "system", event });
+  }
+  const end = Math.min(entries.length, before - 1), start = Math.max(0, end - limit), page = entries.slice(start, end);
+  const changedIds = new Set(page.flatMap(entry => entry.type === "system" && typeof entry.event.payload.messageId === "string" ? [entry.event.payload.messageId] : []));
+  return { revision: value.revision, entries: page, messages: page.flatMap(entry => entry.type === "message" ? [entry.message] : []),
+    updates: (value.transport?.messages ?? []).filter(message => changedIds.has(message.id)), hasMore: start > 0, nextBefore: page[0]?.position ?? before };
+}

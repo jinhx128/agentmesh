@@ -11,8 +11,17 @@ export interface CreateConversation {
   participants: Array<{ profileId: string; name: string; responsibility?: string; profile?: { toolId: string; model: string; reasoningEffort: string } }>;
 }
 export interface Receipt { conversationId: string; revision: number; sequence: number; messageId?: string; controlState?: "stopping" | "paused" | "deleted" | "waiting_reconcile" }
-export interface ConversationEvent { sequence: number; kind: string; requestId: string | null; payload: Record<string, unknown> }
+export interface ConversationNotice {
+  category: "membership" | "configuration" | "history" | "permissions" | "control" | "interruption" | "queue";
+  title: string; details: string[]; actor: "desktop" | "sdk" | "cli" | "runtime" | "client";
+}
+export interface ConversationEvent { sequence: number; kind: string; requestId: string | null; payload: Record<string, unknown>;
+  createdAt?: string; messageSequence?: number; notice?: ConversationNotice }
 export interface EventPage { events: ConversationEvent[]; nextCursor: number; hasMore: boolean }
+export type ConversationTimelineEntry = { type: "message"; position: number; message: NonNullable<ConversationView["transport"]>["messages"][number] }
+  | { type: "system"; position: number; event: ConversationEvent; legacy?: boolean };
+export interface ConversationTimelinePage { revision?: number; entries: ConversationTimelineEntry[]; messages: NonNullable<ConversationView["transport"]>["messages"];
+  updates?: NonNullable<ConversationView["transport"]>["messages"]; hasMore: boolean; nextBefore: number }
 export interface ExecutionResult { stdout: string; stderr: string; exitCode: number | null; truncated: boolean; status?: "completed" | "cancelled" | "unknown"; code?: string }
 export interface ActivityRecord { id: string; kind: "call" | "run"; workspaceId: string; conversationId: string | null; workItemId: string | null; status: string; artifactRef: string; result?: ExecutionResult }
 export type ExecutionCommand = "call" | "run" | "flow.run" | "flow.dispatch" | "flow.retry" | "flow.resume" | "flow.attach" | "flow.prompt" | "flow.status" | "flow.events" | "calls.mark" | "calls.select" | "packet.validate" | "packet.status" | "packet.events" | "packet.artifacts" | "release-check.summary";
@@ -87,8 +96,9 @@ const safeId = (value: string) => { if (!/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}$/.t
 /** Node ESM client. Only explicit writes; reconnecting never replays a command. */
 export class ConversationClient {
   readonly #endpoint: ServiceEndpoint;
-  private readonly clientId = randomUUID();
-  constructor(endpoint: ServiceEndpoint) {
+  private readonly clientId: string;
+  constructor(endpoint: ServiceEndpoint, source: "sdk" | "cli" = "sdk") {
+    this.clientId = `${source}:${randomUUID()}`;
     if (!/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(endpoint.url) || new URL(endpoint.url).origin !== endpoint.url) throw new Error("AgentMesh requires a literal loopback origin.");
     if (endpoint.protocolVersion !== PROTOCOL_VERSION || endpoint.dataVersion !== DATA_VERSION) throw new Error("AgentMesh service version is incompatible.");
     if (!endpoint.token || !endpoint.instanceId || !Number.isSafeInteger(endpoint.epoch) || endpoint.epoch < 1) throw new Error("Invalid AgentMesh service identity.");
@@ -173,6 +183,10 @@ export class ConversationClient {
   }
   messageEvidence(workspaceId: string, conversationId: string, messageId: string): Promise<MessageEvidence> {
     return this.request(this.route(workspaceId, conversationId, `/messages/${safeId(messageId)}/evidence`));
+  }
+  /** Unified client audit history. System entries never become member input. */
+  timeline(workspaceId: string, conversationId: string, before?: number, limit = 20): Promise<ConversationTimelinePage> {
+    return this.request(`${this.route(workspaceId, conversationId, "/timeline")}&limit=${limit}${before === undefined ? "" : `&before=${before}`}`);
   }
   command(workspaceId: string, conversationId: string, command: ConversationCommand | WorkControlCommand, requestId: string = randomUUID(), expectedRevision?: number): Promise<Receipt> {
     return this.request(this.route(workspaceId, conversationId, "/commands"), { schemaVersion: 1, clientId: this.clientId,

@@ -1,11 +1,21 @@
-import type { ConversationView, Receipt } from "@agentmesh/sdk";
+import type { ConversationView, ConversationTimelinePage, Receipt } from "@agentmesh/sdk";
 import { StudioApiError, type StudioApiClient } from "../../api/client.js";
 import { shouldAutoResumeOnOpen } from "./model.js";
 
-export interface ConversationMessagePage {
-  messages: NonNullable<ConversationView["transport"]>["messages"];
-  hasMore: boolean;
-  nextBefore: number;
+export type ConversationMessagePage = ConversationTimelinePage;
+
+/** The first page keeps the pagination boundary; the second wins overlapping snapshots. */
+export function mergeTimelinePages(first: ConversationTimelinePage | undefined, second: ConversationTimelinePage): ConversationTimelinePage {
+  if (!first) return second;
+  const ordered = (first.revision ?? 0) > (second.revision ?? 0) ? [second, first] : [first, second];
+  const changed = new Set(ordered.flatMap(page => page.updates ?? []).map(message => message.id));
+  const updated = new Map(ordered.flatMap(page => [...page.entries.flatMap(entry => entry.type === "message" ? [entry.message] : []), ...(page.updates ?? [])]).map(message => [message.id, message]));
+  const updates = [...updated.values()].filter(message => changed.has(message.id));
+  const entries = [...new Map(ordered.flatMap(page => page.entries).map(entry => [entry.position, entry])).values()].sort((a, b) => a.position - b.position)
+    .map(entry => entry.type === "message" && updated.has(entry.message.id) ? { ...entry, message: updated.get(entry.message.id)! } : entry);
+  const boundary = first.nextBefore < second.nextBefore ? first : second;
+  return { revision: Math.max(first.revision ?? 0, second.revision ?? 0), entries, updates,
+    messages: entries.flatMap(entry => entry.type === "message" ? [entry.message] : []), hasMore: boundary.hasMore, nextBefore: boundary.nextBefore };
 }
 
 export function isRuntimeConnectionError(error: unknown): boolean {
@@ -20,11 +30,18 @@ export function errorAfterRuntimeRecovery(error: string | undefined): string | u
 }
 
 /** Reading the selected conversation expresses intent to resume a safe restart freeze. */
-export async function refreshConversationConnection(client: StudioApiClient, workspaceId: string, conversationId: string, isCurrent: () => boolean) {
+export async function refreshConversationConnection(client: StudioApiClient, workspaceId: string, conversationId: string, isCurrent: () => boolean, afterPosition?: number) {
   const route = `/api/v1/conversations/${encodeURIComponent(conversationId)}?workspaceId=${encodeURIComponent(workspaceId)}`;
-  const messages = `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages?workspaceId=${encodeURIComponent(workspaceId)}`;
+  const messages = `/api/v1/conversations/${encodeURIComponent(conversationId)}/timeline?workspaceId=${encodeURIComponent(workspaceId)}`;
   const read = async () => {
-    const [conversation, history] = await Promise.all([client.getJson<ConversationView>(route), client.getJson<ConversationMessagePage>(messages)]);
+    const [conversation, latest] = await Promise.all([client.getJson<ConversationView>(route), client.getJson<ConversationMessagePage>(messages)]);
+    let history = latest;
+    // Backfill only when more than a page arrived since the previous poll.
+    while (isCurrent() && afterPosition !== undefined && history.hasMore && history.nextBefore > afterPosition + 1) {
+      const older = await client.getJson<ConversationMessagePage>(`${messages}&before=${history.nextBefore}`);
+      if (older.nextBefore >= history.nextBefore) throw new Error("历史分页未前进，请刷新重试。");
+      history = mergeTimelinePages(older, history);
+    }
     return { conversation, history };
   };
   let snapshot = await read();

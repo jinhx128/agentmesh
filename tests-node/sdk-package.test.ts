@@ -42,6 +42,9 @@ test("SDK tarball installs alone with JS/types, private discovery and real HTTP/
     assert.equal(current.transport.messages[0].text, "tarball edit");
     await client.command(w.id, c.conversationId, { kind: "message.cancel", messageId: sent.messageId }, "tarball-cancel", current.revision);
     assert.equal((await client.show(w.id, c.conversationId)).transport.messages[0].status, "cancelled");
+    const timeline = await client.timeline(w.id, c.conversationId, undefined, 50);
+    assert.deepEqual(timeline.entries.map((entry: any) => entry.type), ["system", "message", "system", "system"]);
+    assert.equal(timeline.entries[0].event.notice.actor, "sdk");
     await client.send(w.id, c.conversationId, "bounded request", "sdk-execution");
     const executor = new ConversationExecutor(api, { async run() { return { state: "succeeded", text: "tool receipt", code: null, unspawned: false, startedAt: null, endedAt: null, toolResults: [{ ok: true }] }; } });
     try {
@@ -54,7 +57,7 @@ test("SDK tarball installs alone with JS/types, private discovery and real HTTP/
     } finally { await executor.stop(); }
     const reader = await module.discoverService({ directory });
     await assert.rejects(reader.send(w.id, c.conversationId, "read cannot write"), /403/);
-    writeFileSync(path.join(project, "index.ts"), 'import { ConversationClient, type Receipt } from "@jinhx128/agentmesh-sdk";\ndeclare const c: ConversationClient;\nconst receipt: Promise<Receipt> = c.send("workspace", "conversation", "text", "request");\nvoid receipt;\n');
+    writeFileSync(path.join(project, "index.ts"), 'import { ConversationClient, type Receipt, type ConversationTimelinePage, type ConversationNotice } from "@jinhx128/agentmesh-sdk";\ndeclare const c: ConversationClient;\nconst receipt: Promise<Receipt> = c.send("workspace", "conversation", "text", "request");\nconst timeline: Promise<ConversationTimelinePage> = c.timeline("workspace", "conversation");\ndeclare const notice: ConversationNotice;\nvoid receipt;void timeline;void notice.actor;\n');
     writeFileSync(path.join(project, "queue.ts"), 'import { type ConversationCommand, type MessageExecution } from "@jinhx128/agentmesh-sdk";\nconst commands: ConversationCommand[] = [{kind:"message.edit",messageId:"m",text:"updated"},{kind:"message.cancel",messageId:"m"},{kind:"message.deliver",messageId:"old"},{kind:"execution.control",executionId:"x",expectedExecutionRevision:0,action:"resume",allowance:{calls:8,durationMs:300000}}];\ndeclare const execution: MessageExecution;\nvoid execution.budget.calls;void commands;\n');
     const types = spawnSync(process.execPath, [path.join(process.cwd(), "node_modules/typescript/bin/tsc"), "--noEmit", "--strict", "--module", "nodenext", "--target", "es2022", "--skipLibCheck", "index.ts", "queue.ts"], { cwd: project, encoding: "utf8" });
     assert.equal(types.status, 0, types.stdout + types.stderr);

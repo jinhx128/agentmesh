@@ -43,7 +43,7 @@ export async function conversationsCommand(args: string[]): Promise<number> {
     || (addCalls !== undefined || addDuration !== undefined) && (action !== "resume" || !Number.isSafeInteger(Number(addCalls)) || Number(addCalls) < 1 || Number(addCalls) > 32 || !Number.isSafeInteger(Number(addDuration)) || Number(addDuration) < 1000 || Number(addDuration) > 1800000))) {
     console.error("execution requires --execution-id, --execution-revision and --action pause|resume|cancel; a resume allowance requires --add-calls 1..32 and --add-duration-ms 1000..1800000"); return 2;
   }
-  const client = new ConversationClient(await ensureAppRuntime({ directory: process.env.AGENTMESH_RUNTIME_DIRECTORY }));
+  const client = new ConversationClient(await ensureAppRuntime({ directory: process.env.AGENTMESH_RUNTIME_DIRECTORY }), "cli");
   let result: unknown;
   if (operation === "upload") {
     const file=path.resolve(optionValue(rest,"--file")!),stat=statSync(file);
@@ -75,7 +75,7 @@ export async function conversationsCommand(args: string[]): Promise<number> {
 export async function openWorkspaceCommand(args: string[]): Promise<number> {
   const positional = positionalArgs(args);
   if (positional.length !== 1 || args.some(a => a.startsWith("--") && a !== "--json")) { console.error("usage: agentmesh workspaces open <path> [--json]"); return 2; }
-  const client = new ConversationClient(await ensureAppRuntime({ directory: process.env.AGENTMESH_RUNTIME_DIRECTORY }));
+  const client = new ConversationClient(await ensureAppRuntime({ directory: process.env.AGENTMESH_RUNTIME_DIRECTORY }), "cli");
   console.log(JSON.stringify(await client.openWorkspace(positional[0]))); return 0;
 }
 export async function readArtifactCommand(args: string[]): Promise<number> {
@@ -86,7 +86,7 @@ export async function readArtifactCommand(args: string[]): Promise<number> {
   }
   const runId = positionalArgs(args)[0], workspaceId = optionValue(args, "--workspace-id"), relative = optionValue(args, "--path");
   if (!runId || positionalArgs(args).length !== 1 || !workspaceId || !relative) { console.error("usage: agentmesh packet read <run> --workspace-id <id> --path <relative-artifact> [--json]"); return 2; }
-  const client = new ConversationClient(await ensureAppRuntime({ directory: process.env.AGENTMESH_RUNTIME_DIRECTORY, scope: "read" }));
+  const client = new ConversationClient(await ensureAppRuntime({ directory: process.env.AGENTMESH_RUNTIME_DIRECTORY, scope: "read" }), "cli");
   const result = await client.artifact("runs", workspaceId, runId, relative);
   if (args.includes("--json")) console.log(JSON.stringify(result)); else { process.stdout.write(result.text); if (result.truncated) console.error("Artifact preview truncated; request a bounded artifact for further inspection."); }
   return 0;

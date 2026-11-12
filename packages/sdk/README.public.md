@@ -89,6 +89,13 @@ CLI users can read workflow artifacts with `agentmesh packet read <runId>
 Ordinary conversation writes have an explicit 32 MiB budget, with headroom for
 control and a separate bounded recovery/deletion allowance. Overflow rejects a
 write with `CONVERSATION_LIMIT_REACHED`; history and request receipts are retained.
-`show` returns the latest 20 messages and `list` returns summaries; use event pages
-or SSE for the full timeline. A known `NOT_SPAWNED` attempt can be explicitly retried
+`show` returns the latest 20 messages and `list` returns summaries. `timeline(workspaceId,
+conversationId, before?, limit?)` pages through messages and durable system notices
+together (default 20, maximum 50), using the returned `nextBefore` cursor. Entries
+have a stable `position`; merge overlapping pages by position. Notices record the
+operation source and committed state, not an authenticated human identity. Legacy
+operations without timestamps are marked `legacy` and carry no invented time or
+member snapshots. Notices never enter member queues or model context. `messages`
+retains its message-sequence pagination; event pages and SSE retain event-sequence
+ordering for protocol consumers. A known `NOT_SPAWNED` attempt can be explicitly retried
 with its original request ID; an unknown outcome cannot.
