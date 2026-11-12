@@ -1,4 +1,5 @@
 import {
+  ComboboxOption,
   Drawer,
   MantineProvider,
   Modal,
@@ -8,6 +9,7 @@ import {
   type MantineColorsTuple,
 } from "@mantine/core";
 import type { ReactElement, ReactNode } from "react";
+import { comboboxOptionClickCapture, comboboxOptionMouseDown } from "./combobox-pointer.js";
 
 const agentmeshCyan: MantineColorsTuple = [
   "#e9fbfc",
@@ -32,6 +34,12 @@ export const studioTheme = createTheme({
     workspace: ["#f7f5fb","#efebf6","#e1d9ee","#c9bddd","#b1a0cc","#9580b8","#7c659f","#695589","#584674","#46365e"],
   },
   components: {
+    ComboboxOption: ComboboxOption.extend({
+      defaultProps: {
+        onMouseDown: comboboxOptionMouseDown,
+        onClickCapture: comboboxOptionClickCapture,
+      },
+    }),
     Modal: Modal.extend({
       defaultProps: {
         closeButtonProps: { "aria-label": "关闭" },

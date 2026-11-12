@@ -1,0 +1,185 @@
+{
+  "date": "2026-11-12",
+  "baseline": "0d22e76",
+  "status": "implemented_and_installed_physical_tap_pending",
+  "red": {
+    "tests": 9,
+    "passed": 3,
+    "failed": 6,
+    "exitCode": 1
+  },
+  "verification": {
+    "tests": {
+      "total": 49,
+      "passed": 49,
+      "exitCode": 0
+    },
+    "nodeTypes": 0,
+    "studioTypes": 0,
+    "frontendBuild": 0,
+    "boundaries": 0,
+    "diffCheck": 0,
+    "fullSuite": "not_run"
+  },
+  "gui": {
+    "checks": [
+      {
+        "name": "工具首次乱序轻触提交并保留勾选",
+        "passed": true
+      },
+      {
+        "name": "正常按压不重复提交或关菜单",
+        "passed": true
+      },
+      {
+        "name": "乱序后迟到click去重",
+        "passed": true
+      },
+      {
+        "name": "重选仅关闭",
+        "passed": true
+      },
+      {
+        "name": "模型轻触首选",
+        "passed": true
+      },
+      {
+        "name": "强度轻触首选",
+        "passed": true
+      },
+      {
+        "name": "外点回显",
+        "passed": true
+      },
+      {
+        "name": "普通单选轻触",
+        "passed": true
+      },
+      {
+        "name": "禁用项不提交",
+        "passed": true
+      },
+      {
+        "name": "右键不提交",
+        "passed": true
+      },
+      {
+        "name": "Ctrl点击不提交",
+        "passed": true
+      },
+      {
+        "name": "辅助点击提交",
+        "passed": true
+      },
+      {
+        "name": "多选按压只切换一次",
+        "passed": true
+      },
+      {
+        "name": "多选乱序轻触",
+        "passed": true
+      },
+      {
+        "name": "多选去重不反选",
+        "passed": true
+      }
+    ],
+    "state": {
+      "counts": {
+        "member": 7,
+        "multi": 3,
+        "single": 2
+      },
+      "member": {
+        "model": "model-29",
+        "name": "model-29",
+        "nameCustomized": false,
+        "reasoningEffort": "none",
+        "toolId": "antigravity-cli"
+      },
+      "multi": [
+        "two"
+      ],
+      "single": "two"
+    },
+    "status": "passed",
+    "keyboardSearchVerified": true,
+    "searchPhysicalClickVerified": true
+  },
+  "native": {
+    "pressureClickFirstSelection": true,
+    "reselectCloses": true,
+    "modelSearchSelection": true,
+    "reasoningSelection": true,
+    "physicalTrackpadTap": "not_verified",
+    "screenshot": "/tmp/am-trackpad-native.png",
+    "draftRestored": "one empty Claude Code member; no model/name/title/input; default effort; config open",
+    "realMessagesSent": 0,
+    "realInvites": 0,
+    "modelCalls": 0
+  },
+  "install": {
+    "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+    "backup": "/Users/zz/.local/share/agentmesh/app-backups/trackpad-1794490194721",
+    "sourceHash": "49769412c473d8c620b6733a8485199777cbd38b8b5fd1b0efde66c3a6a41f14",
+    "stagedHash": "49769412c473d8c620b6733a8485199777cbd38b8b5fd1b0efde66c3a6a41f14",
+    "installedHash": "49769412c473d8c620b6733a8485199777cbd38b8b5fd1b0efde66c3a6a41f14",
+    "resourcesBeforeHash": "be33bb50eb48c35717847e087bbc5e5aecd622401aef12fb95d450b806963b95",
+    "resourcesFinalHash": "be33bb50eb48c35717847e087bbc5e5aecd622401aef12fb95d450b806963b95",
+    "installed": true,
+    "before": {
+      "epoch": 206,
+      "checks": {
+        "status": {
+          "status": 200,
+          "identityMatches": true
+        },
+        "impact": {
+          "status": 200,
+          "identityMatches": true
+        }
+      },
+      "clients": 1,
+      "activeCalls": 0,
+      "unknownCalls": 0
+    },
+    "beforeInstall": {
+      "epoch": 207,
+      "checks": {
+        "status": {
+          "status": 200,
+          "identityMatches": true
+        },
+        "impact": {
+          "status": 200,
+          "identityMatches": true
+        }
+      },
+      "clients": 0,
+      "activeCalls": 0,
+      "unknownCalls": 0
+    },
+    "final": {
+      "epoch": 207,
+      "checks": {
+        "status": {
+          "status": 200,
+          "identityMatches": true
+        },
+        "impact": {
+          "status": 200,
+          "identityMatches": true
+        }
+      },
+      "clients": 1,
+      "activeCalls": 0,
+      "unknownCalls": 0
+    },
+    "firstAttempt": {
+      "exitCode": 1,
+      "reason": "OWNER missing after app quit; refused before replacing resources"
+    },
+    "recovery": "service start from original installed trial CLI"
+  },
+  "overall": "P7.Z not_ready"
+}
