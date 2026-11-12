@@ -1,3 +1,7 @@
+# 2026-11-12 成员下拉首击勾选与回显完成
+
+MemberSelect按新交互显式控制：首击异值立即更新/打勾并保留菜单，重选或外点才关闭、保留标签，不重复重置模型/强度；新建/邀请/管理共用。原偶发首击丢失本轮未复现，不虚构根因；红灯捕获旧版首击自动关菜单。关联40/40、类型/前端构建/边界/diff通过，真实GUI17组及原生工具/模型/搜索/强度通过。Verified.app仅更新frontend，备份/摘要/严格签名通过，runtime同实例/epoch206、active/unknown0。恢复一位空Codex成员/空输入与标题，未发消息/邀请/调用模型，无权限弹窗。临时标签/fixture/暂存清理，备份保留。见[P9-dropdown-first-click-20261112.md](P9-dropdown-first-click-20261112.md)及脱敏JSON；中文提交后唯一下一步P7.Z，整体not_ready及既有门禁保持。
+
 # 2026-11-12 Gemini/OpenCode失败定位、修复及试用更新完成
 
 OpenCode2已禁用deny仍暴露的skill元工具，修复真实返回的裸`_used_`尾注兼容；严格原生事件/动作校验保留。Gemini旧失败发生在启动前，旧码未细分，历史具体原因未知；原epoch202绑定/指纹一致、零prompt加载及健康退出通过；安装后真实桌面环境复现PATH/终端/locale指纹误判，已修复agy语义指纹，工具本体/模型/配置/代理/证书仍绑定。精确绑定错误码、脱敏分阶段诊断、按成员匹配中文原因及诊断精确删除已实现。关联74/74、33/33、最后13/13及环境修复后32/32（重叠不累加），Node/Studio类型/前端/边界通过；临时两工具首轮/同ID续聊共5次调用通过并清理。Verified.app三目录更新/备份/摘要/严格签名通过，补环境修复再仅更新runtime，最终epoch206身份匹配、active/unknown0、3成员/5消息/22文件、独立失败详情可读，无权限弹窗。OpenCode旧绑定blocked/未初始化，经正式member.config同profile/expectedEpoch1/replaceSession保存下一次发送启用新代际的pendingConfig，尚未真正创建新代际；原绑定/失败证据保留，不自动重发。Gemini亦经同一正式流程安排旧指纹的一次代际过渡，已明确旧工具内部记忆不继承；原生绑定文件/公开历史保留、Codex未变。两位当前均pending，正式消息未重发；新语义指纹在原/最终runtime实际环境一致，证书漂移仍拒绝。私有环境文件/暂存清理，备份保留；未全量/新增外审。见[P9-member-failures-20261112.md](P9-member-failures-20261112.md)和脱敏JSON。中文提交后唯一下一步P7.Z，P9.SYSTEM外审/既有deleted残留及整体not_ready不变。

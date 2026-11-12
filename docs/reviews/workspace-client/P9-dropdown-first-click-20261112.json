@@ -1,0 +1,191 @@
+{
+  "baseline": "57bc953",
+  "date": "2026-11-12",
+  "red": {
+    "expectation": "首击切换后菜单保留并立即显示勾选",
+    "actual": {
+      "selected": "OpenCode CLI",
+      "menuVisible": false
+    },
+    "pass": false
+  },
+  "gui": [
+    {
+      "field": "CLI 工具",
+      "next": "Codex CLI",
+      "firstClickCheck": true,
+      "closedBy": "repeat",
+      "retained": true
+    },
+    {
+      "field": "CLI 工具",
+      "next": "Claude Code CLI",
+      "firstClickCheck": true,
+      "closedBy": "outside",
+      "retained": true
+    },
+    {
+      "field": "CLI 工具",
+      "next": "Antigravity CLI",
+      "firstClickCheck": true,
+      "closedBy": "repeat",
+      "retained": true
+    },
+    {
+      "field": "CLI 工具",
+      "next": "OpenCode CLI",
+      "firstClickCheck": true,
+      "closedBy": "outside",
+      "retained": true
+    },
+    {
+      "field": "模型",
+      "next": "alpha",
+      "firstClickCheck": true,
+      "closedBy": "repeat",
+      "retained": true
+    },
+    {
+      "field": "思考强度",
+      "next": "high",
+      "firstClickCheck": true,
+      "closedBy": "outside",
+      "retained": true
+    },
+    {
+      "sameToolDoesNotResetModel": true
+    },
+    {
+      "searchSelectionAndEscape": true,
+      "noMatchBlurRetainsSelected": true
+    },
+    {
+      "keyboardSelectedGamma": true,
+      "visibleCheck": true
+    },
+    {
+      "field": "主 Agent",
+      "next": "成员 2",
+      "firstClickCheck": true,
+      "closedBy": "repeat",
+      "retained": true
+    },
+    {
+      "field": "模型",
+      "next": "delta",
+      "firstClickCheck": true,
+      "closedBy": "outside",
+      "retained": true
+    },
+    {
+      "primaryLabelTracksMemberName": true
+    },
+    {
+      "field": "CLI 工具",
+      "next": "Codex CLI",
+      "firstClickCheck": true,
+      "closedBy": "repeat",
+      "retained": true
+    },
+    {
+      "field": "模型",
+      "next": "beta",
+      "firstClickCheck": true,
+      "closedBy": "repeat",
+      "retained": true
+    },
+    {
+      "field": "思考强度",
+      "next": "medium",
+      "firstClickCheck": true,
+      "closedBy": "repeat",
+      "retained": true
+    },
+    {
+      "field": "模型",
+      "next": "delta",
+      "firstClickCheck": true,
+      "closedBy": "repeat",
+      "retained": true
+    },
+    {
+      "field": "思考强度",
+      "next": "xhigh",
+      "firstClickCheck": true,
+      "closedBy": "repeat",
+      "retained": true
+    }
+  ],
+  "native": {
+    "toolFirstClickChecked": true,
+    "secondClickCloses": true,
+    "modelFirstClickChecked": true,
+    "searchFirstClickChecked": true,
+    "reasoningSelectionAndOutsideRetained": true,
+    "restored": {
+      "members": 1,
+      "tool": "codex-cli",
+      "model": "",
+      "name": "",
+      "reasoningEffort": "none",
+      "prompt": "",
+      "title": "",
+      "configOpen": true
+    },
+    "screenshot": "/tmp/am-dropdown-first-click-native.png",
+    "messagesSent": 0,
+    "invitesSubmitted": 0,
+    "modelCalls": 0
+  },
+  "install": {
+    "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+    "backup": "/Users/zz/.local/share/agentmesh/app-backups/dropdown-first-click-1794488257755",
+    "changed": [
+      "frontend"
+    ],
+    "sourceHash": "9abf8a5a7b47afea3d944e1a4a0ed304fb6ca22ce5ec8c6b2134e09553f88346",
+    "stagedHash": "9abf8a5a7b47afea3d944e1a4a0ed304fb6ca22ce5ec8c6b2134e09553f88346",
+    "installed": true,
+    "resourcesUnchanged": true,
+    "signatureVerified": true,
+    "beforeEpoch": 206,
+    "final": {
+      "epoch": 206,
+      "sameInstance": true,
+      "sameEpoch": true,
+      "checks": {
+        "status": {
+          "httpStatus": 200,
+          "identityMatches": true,
+          "clients": 1
+        },
+        "impact": {
+          "httpStatus": 200,
+          "identityMatches": true,
+          "active": 0,
+          "unknown": 0
+        }
+      }
+    }
+  },
+  "validation": {
+    "targeted": {
+      "tests": 40,
+      "pass": 40,
+      "fail": 0,
+      "exitCode": 0,
+      "log": "/tmp/am-dropdown-first-click-tests.log"
+    },
+    "nodeTypes": 0,
+    "studioTypes": 0,
+    "frontendBuild": 0,
+    "boundaries": 0,
+    "diff": 0,
+    "fullSuite": "not_run",
+    "externalReview": "not_run"
+  },
+  "limitations": [
+    "原反馈的偶发首击丢失本轮未复现；修正已复现的首击自动关闭及缺少持续勾选反馈，按新交互验收",
+    "既有 P7.Z 整体外审与 deleted 残留门禁仍 not_ready"
+  ]
+}
