@@ -17,3 +17,11 @@
 安装前逐项读取并恢复两位草稿：主成员Codex/gpt-6.1-sol、第二位Claude Code/claude-3-5-haiku-20241022，均工具默认强度与自动名称，主成员保持第一位、当前第二位，空标题/输入、配置展开。原生新排版和占位核对通过，截图 `/tmp/am-member-layout-native.png`。无消息/邀请/模型调用或权限弹窗。
 
 日志 `/tmp/am-member-layout-{node,web-types,build,tests}.log`，脱敏安装摘要见同名JSON。小范围前端自审，未跑全量/新增外审。fixture已停止，暂存精确清理，备份与证据保留；正式App/全局CLI未改，不发布推送。唯一下一步保持真实触控板轻触复核，通过后回P7.Z；本轮布局不关闭既有not_ready门禁。
+
+## 成员标签视觉补充（2026-11-12）
+
+基线 `f46d8c7`，按用户最新截图将“成员：”改为轻量“成员”标签，与上方字段统一10px字号和灰色，细分隔线拉开与成员项的距离并垂直居中；成员选择/增删行为保持。仅两处前端修改。
+
+`npx tsc -p apps/studio-web/tsconfig.json --noEmit`、`npm run build:studio-frontend`：退出0，日志 `/tmp/am-member-label-{types,build}.log`；局部纯样式复用既有关联行为证据，不重复41项/全量/外审。构建前端预览及原生两成员实际效果已核对。Verified.app仅更新前端，备份 `member-label-1794493527937`，源/暂存/安装摘要一致、其他Resources不变，deep/strict签名退出0。正常选择“后台继续并退出”后安装，最终认证身份匹配、同实例/epoch207、clients1、active/unknown0。
+
+恢复原两位Codex/gpt-6.1-sol与Claude Code/claude-3-5-haiku-20241022草稿，均工具默认强度、自动名称，主第一位/当前第二位、空标题输入。截图 `/tmp/am-member-label-native.png`；无真实消息/邀请/模型调用，无权限弹窗。临时预览标签已关闭、夹具服务主动停止（退出130）、暂存精确清理，备份保留；正式App/全局CLI不变，不发布推送。中文提交后唯一下一步仍为物理触控板轻触复核，通过后回P7.Z，整体not_ready保持。

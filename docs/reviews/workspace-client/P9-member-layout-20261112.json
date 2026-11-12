@@ -71,5 +71,38 @@
   },
   "fullSuite": "not_run",
   "physicalTap": "pending_from_previous_slice",
-  "overall": "not_ready"
+  "overall": "not_ready",
+  "labelPolish": {
+    "date": "2026-11-12",
+    "baseline": "f46d8c7",
+    "scope": "成员标签视觉调整；去冒号、统一字段标签字号颜色、细分隔及垂直居中",
+    "checks": {
+      "studioTypes": 0,
+      "frontendBuild": 0,
+      "diffCheck": 0
+    },
+    "install": {
+      "backup": "/Users/zz/.local/share/agentmesh/app-backups/member-label-1794493527937",
+      "sourceHash": "50013e402d827030baa7f46be5aefa1b2742c732c3daafdd0e3ff5f77c87d4c4",
+      "installedHash": "50013e402d827030baa7f46be5aefa1b2742c732c3daafdd0e3ff5f77c87d4c4",
+      "otherResourcesUnchanged": true,
+      "signing": "deep strict passed",
+      "sameInstance": true,
+      "epoch": 207,
+      "clients": 1,
+      "active": 0,
+      "unknown": 0,
+      "identityMatches": true
+    },
+    "native": {
+      "screenshot": "/tmp/am-member-label-native.png",
+      "draft": "two members restored; primary first; selected second; empty title/input",
+      "modelCalls": 0,
+      "messages": 0,
+      "invites": 0
+    },
+    "fullSuite": "not_run",
+    "physicalTap": "pending_from_previous_slice",
+    "overall": "not_ready"
+  }
 }

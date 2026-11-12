@@ -48,7 +48,7 @@ export function MemberTabs({ members, active, onSelect, onAdd, onRemove }: {
 }) {
   const addDisabled = members.length >= MAX_DRAFT_MEMBERS || members.length > 0 && !!draftMemberIssue(members);
   return <div className="new-conversation-member-tabs">
-    <span className="new-conversation-member-label">成员：</span>
+    <span className="new-conversation-member-label">成员</span>
     <div className="new-conversation-member-tab-list" role="tablist" aria-label="会话成员">
       {members.map((member, index) => <div key={index} className="new-conversation-member-tab-item" role="presentation">
         <button type="button" role="tab" aria-selected={active === index}
