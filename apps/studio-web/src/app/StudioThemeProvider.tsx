@@ -36,7 +36,7 @@ export const studioTheme = createTheme({
       defaultProps: {
         closeButtonProps: { "aria-label": "关闭" },
         centered: true,
-        size: "var(--studio-dialog-width)",
+        size: "var(--studio-dialog-form)",
         xOffset: 24,
         yOffset: 24,
       },

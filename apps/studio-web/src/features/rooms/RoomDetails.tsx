@@ -13,7 +13,7 @@ import { DeliveryRecovery } from "./DeliveryRecovery.js";
 type Props = { data: RoomOverviewPayload; controller: RoomWorkspaceController; focus: RoomFocus; onOpen: RoomNavigate };
 export function RoomDetails({ onClose, onEditMember, ...props }: Props & { onClose: () => void; onEditMember: (id: string) => void }) {
   const { focus, data, controller, onOpen } = props;
-  return <Modal opened onClose={onClose} title="协作记录详情" size="xl">{controller.error && <Alert color="red" mb="sm">{controller.error}</Alert>}<div key={JSON.stringify(focus)}>
+  return <Modal opened onClose={onClose} title="协作记录详情" size="var(--studio-dialog-detail)" classNames={{ content: "studio-dialog-detail" }}>{controller.error && <Alert color="red" mb="sm">{controller.error}</Alert>}<div key={JSON.stringify(focus)}>
     {focus.kind === "artifact" ? <ArtifactDetail data={data} controller={controller} versionId={focus.artifactVersionId} onOpen={onOpen} />
       : focus.kind === "member" ? <MemberDetail data={data} controller={controller} memberId={focus.id} onOpen={onOpen} onEdit={() => onEditMember(focus.id)} />
       : focus.kind === "turn" ? <TurnDetail data={data} controller={controller} turnId={focus.id} onOpen={onOpen} />

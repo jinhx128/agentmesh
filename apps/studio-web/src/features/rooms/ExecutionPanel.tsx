@@ -246,7 +246,7 @@ function ExecutionEvidenceButton({ executionId, controller }: { executionId: str
     return () => { active = false; };
   }, [controller.api, executionId, opened, version]);
   return <><Button size="xs" variant="subtle" onClick={() => setOpened(true)}>查看执行证据</Button>
-    <Modal opened={opened} onClose={() => setOpened(false)} title="执行证据" size="xl"><Stack gap="sm">
+    <Modal opened={opened} onClose={() => setOpened(false)} title="执行证据" size="var(--studio-dialog-detail)" classNames={{ content: "studio-dialog-detail" }}><Stack gap="sm">
       {error ? <Alert color="red">{error}<Button size="compact-xs" variant="subtle" onClick={() => setVersion(previous => previous + 1)}>重试读取</Button></Alert> : value ? <ExecutionEvidenceView value={value} /> : <Loader size="sm" />}
     </Stack></Modal></>;
 }

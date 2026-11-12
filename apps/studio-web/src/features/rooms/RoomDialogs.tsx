@@ -12,7 +12,7 @@ const lines = (text: string) => text.split("\n").map(line => line.trim()).filter
 export function RoomActionDialog(props: Props) {
   const { mode, onClose } = props;
   const title = mode === "delete-room" ? "删除团队（可恢复）" : mode === "restore-room" ? "恢复团队" : mode === "cancel-goal" ? "取消当前目标" : mode === "goal" ? "创建协作目标" : mode === "budget" ? "扩充目标预算" : mode === "settings" ? "团队设置" : mode.startsWith("member:") ? "成员职责与管理" : mode === "add-member" ? "邀请成员" : mode.startsWith("reconcile:") ? "核对中断回合" : mode === "add-task" ? "新增任务" : "调整任务";
-  return <Modal opened onClose={onClose} title={title} size="lg"><Stack gap="md">
+  return <Modal opened onClose={onClose} title={title} size="var(--studio-dialog-form)"><Stack gap="md">
     {props.controller.error && <Alert color="red">{props.controller.error}</Alert>}
     {mode === "delete-room" || mode === "restore-room" ? <TeamLifecycleForm {...props} /> : mode === "cancel-goal" ? <CancelGoalForm {...props} /> : mode === "goal" ? <GoalForm {...props} /> : mode === "budget" ? <BudgetForm {...props} /> : mode === "settings" ? <SettingsForm {...props} /> : mode.startsWith("reconcile:") ? <ReconcileForm {...props} /> : mode.startsWith("member:") || mode === "add-member" ? <MemberForm {...props} /> : <TaskForm {...props} />}
   </Stack></Modal>;

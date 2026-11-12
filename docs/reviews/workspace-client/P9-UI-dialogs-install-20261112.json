@@ -1,0 +1,54 @@
+{
+  "date": "2026-11-12",
+  "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+  "backup": "/Users/zz/.local/share/agentmesh/app-backups/dialogs-1794454658774",
+  "changes": [
+    {
+      "relative": "dist-node/apps/studio-web/frontend",
+      "sourceHash": "725fe6fcbb2657b66657e34f40887cbe6b075b957ef7868dcf95a477e26acf61",
+      "oldHash": "d752846e0cd4aaa30b0f491a7a06f58c350eb835ea00806d28290879c94a078e",
+      "installedHash": "725fe6fcbb2657b66657e34f40887cbe6b075b957ef7868dcf95a477e26acf61"
+    }
+  ],
+  "signatureVerified": true,
+  "otherResourcesUnchanged": true,
+  "runtime": {
+    "instanceId": "efbb89a2-28b3-46c4-b6e8-53bfd8a7ca17",
+    "epoch": 194,
+    "activeCalls": 0,
+    "unknownCalls": 0,
+    "unchanged": true
+  },
+  "screenshots": [
+    "/tmp/am-dialog-confirm.png",
+    "/tmp/am-dialog-form.png",
+    "/tmp/am-dialog-detail-narrow.png",
+    "/tmp/am-dialog-native-confirm.png"
+  ],
+  "validation": {
+    "relatedTests": {
+      "passed": 43,
+      "source": "/tmp/am-dialog-tests.log",
+      "note": "首次47项中的其他43项通过；新夹具握手失败后已修复并单独复验4项。"
+    },
+    "deletionTests": {
+      "passed": 4,
+      "source": "/tmp/am-dialog-delete-tests.log"
+    },
+    "controlTests": {
+      "passed": 2,
+      "source": "/tmp/am-dialog-control-tests.log"
+    },
+    "themeTests": {
+      "passed": 1,
+      "source": "/tmp/am-dialog-theme-tests.log"
+    },
+    "frontendBuild": "/tmp/am-dialog-build.log",
+    "boundaries": "/tmp/am-dialog-boundaries.log"
+  },
+  "limitations": [
+    "未跑全量、未发布推送",
+    "既有一条state=deleted磁盘残留待核对；真实用户数据未删除，私有副本清理通过，不能据此证明现场清理已完成。",
+    "停止回执GUI为受控夹具；真实后端停止/unknown沿用定向测试。"
+  ]
+}

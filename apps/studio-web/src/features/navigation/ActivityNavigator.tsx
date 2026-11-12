@@ -533,7 +533,7 @@ export function ActivityDeleteDialog({
       onClose={onCancel}
       title="删除活动记录"
       centered
-      size="sm"
+      size="var(--studio-dialog-confirm)"
       closeOnClickOutside={!pending}
       closeOnEscape={!pending}
       withCloseButton={!pending}

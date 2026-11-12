@@ -16,6 +16,7 @@ import { ManualView } from "../manual/ManualView.js";
 import { NewConversation } from "./NewConversation.js";
 import { MemberActions } from "./MemberActions.js";
 import { InviteMember } from "./InviteMember.js";
+import { DeleteConversationDialog } from "./DeleteConversationDialog.js";
 import { WorkspaceSettingsView } from "./WorkspaceSettingsView.js";
 import { ConversationComposer, type ComposerOptions } from "./ConversationComposer.js";
 import { uploadDraftAttachments } from "./AttachmentComposer.js";
@@ -36,7 +37,6 @@ export function WorkspaceClient() {
     const [deleteTarget, setDeleteTarget] = useState<{
         workspaceId: string;
         conversationId: string;
-        revision: number;
         title: string;
     }>();
     const [controlTarget, setControlTarget] = useState<{
@@ -283,7 +283,7 @@ export function WorkspaceClient() {
     };
     const resumeAfterOpen = () => setRefreshVersion(value => value + 1);
     const reconnecting = isRuntimeConnectionError(error);
-    return <><DesktopQuitDialog /><WorkspaceView workspaces={workspaces} workspaceId={workspaceId} conversations={conversations} tools={tools} selected={selected} onWorkspace={id => { setWorkspaceId(id); setCreating(false); }} onDeleteConversation={target => setDeleteTarget({ workspaceId: target.workspaceId, conversationId: target.id, revision: target.revision, title: target.title })} onSelect={(id, scope) => { resumeAfterOpen(); if (scope)
+    return <><DesktopQuitDialog /><WorkspaceView workspaces={workspaces} workspaceId={workspaceId} conversations={conversations} tools={tools} selected={selected} onWorkspace={id => { setWorkspaceId(id); setCreating(false); }} onDeleteConversation={target => setDeleteTarget({ workspaceId: target.workspaceId, conversationId: target.id, title: target.title })} onSelect={(id, scope) => { resumeAfterOpen(); if (scope)
         setWorkspaceId(scope); setSelected(id); setCreating(false); setManual(false); setSettings(false); setRecords(undefined); }} onCreate={scope => void startCreate(scope)} onRecords={() => { setManual(false); setSettings(false); void showRecords(); }} onManual={() => { setManual(value => !value); setSettings(false); setRecords(undefined); }} onSettings={() => { setSettings(value => !value); setManual(false); setRecords(undefined); }} busy={busy} error={error} panelFocus={attachmentFocus} panelKey={current ? JSON.stringify([current.workspaceId, current.id, current.executionRootId]) : undefined} panel={!records && !creating && current ? onOpenFile => <WorkspaceFilesPanel client={client} conversation={current} connectionVersion={connectionVersion} onConnectionError={failure => { interrupted.current = true; setError(errorText(failure)); }} focusAttachmentId={attachmentFocus} onOpenFile={onOpenFile} onReference={id => { setComposerOptions(value => { const before = value[draftKey] ?? { participantIds: [], attachmentIds: [] }; return { ...value, [draftKey]: { ...before, attachmentIds: [...new Set([...before.attachmentIds, id])] } }; }); setRefreshVersion(v => v + 1); }}/> : undefined}>
     {settings ? <WorkspaceSettingsView client={client}/>
             : manual ? <ManualView /> : records ? recordsLoading && !records.length ? <Group><Loader size="sm"/><Text>读取本机运行记录…</Text></Group> : <WorkspaceActivityRecords client={client} records={records} workspaces={workspaces} onOpenConversation={(workspaceId, conversationId) => { resumeAfterOpen(); setWorkspaceId(workspaceId); setSelected(conversationId); setRecords(undefined); }}/>
@@ -294,7 +294,7 @@ export function WorkspaceClient() {
         {current.pendingControl && <Alert color="yellow">{current.pendingControl.state === "waiting_reconcile" ? "调用结果尚未核对，操作未完成" : `正在停止本轮调用，尚未${current.pendingControl.kind === "delete" ? "删除" : "暂停"}会话`}。</Alert>}
         <Group>{(current.pendingControl ? [] : current.state === "deleted" ? ["delete"] : [current.state === "paused" || current.transport?.queue.frozen ? "resume" : "pause", "delete"]).map(kind => <Button key={kind} size="xs" color={kind === "delete" ? "red" : "blue"} variant="light" onClick={() => {
                             if (kind === "delete") {
-                                setDeleteTarget({ workspaceId, conversationId: selected, revision: current.revision, title: current.title });
+                                setDeleteTarget({ workspaceId, conversationId: selected, title: current.title });
                                 return;
                             }
                             void perform({ kind: kind as "pause" | "resume" | "delete" }).catch(failure => setError(errorText(failure)));
@@ -309,33 +309,20 @@ export function WorkspaceClient() {
       </Stack> : <Stack align="center" justify="center" h="100%"><Title order={2}>为一项需求开始会话</Title><Text c="dimmed">选择工作空间，再添加成员开始会话。</Text></Stack>}
   </WorkspaceView>
     <InviteMember opened={invite && !!current} client={client} workspaceId={workspaceId} conversation={current} onClose={() => setInvite(false)} onDone={() => { setInvite(false); setRefreshVersion(value => value + 1); }}/>
-    <Modal centered opened={!!deleteTarget} onClose={() => setDeleteTarget(undefined)} title="永久删除会话"><Stack>
-      <Text>永久删除会话、消息、附件副本、调用证据和成员绑定。活动或未知调用会先被阻止；用户项目源文件不会删除。</Text>
-      <Group justify="flex-end"><Button variant="default" onClick={() => setDeleteTarget(undefined)}>取消</Button><Button color="red" disabled={busy} onClick={() => {
-            if (!deleteTarget)
-                return;
-            const target = deleteTarget;
-            setBusy(true);
-            setError(undefined);
-            void client.postJson<Receipt>(route(target.workspaceId, target.conversationId, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId: crypto.randomUUID(), workspaceId: target.workspaceId, conversationId: target.conversationId, expectedRevision: target.revision, command: { kind: "delete" } })
-                .then(async () => {
-                setDeleteTarget(undefined);
-                if (selectedRef.current === conversationDraftKey(target.workspaceId, target.conversationId)) {
+    {deleteTarget && <DeleteConversationDialog key={conversationDraftKey(deleteTarget.workspaceId, deleteTarget.conversationId)} client={client} target={deleteTarget} onClose={() => setDeleteTarget(undefined)} onResult={receipt => {
+                const target = deleteTarget;
+                if (receipt.controlState === "deleted") {
+                  setConversations(values => values.filter(value => value.id !== target.conversationId || value.workspaceId !== target.workspaceId));
+                  if (selectedRef.current === conversationDraftKey(target.workspaceId, target.conversationId)) {
                     setSelected("");
                     setCurrent(undefined);
                     setPage(undefined);
                     setAttachmentFocus(undefined);
+                  }
                 }
-                const list = await client.getJson<{
-                    conversations: ConversationView[];
-                }>("/api/v1/conversations");
-                if (workspaceRef.current === target.workspaceId)
-                    setConversations(list.conversations);
-            })
-                .catch(failure => { setDeleteTarget(undefined); setError(errorText(failure)); }).finally(() => setBusy(false));
-        }}>永久删除</Button></Group>
-    </Stack></Modal>
-    <Modal centered opened={!!controlTarget} onClose={() => setControlTarget(undefined)} title={controlTarget?.action === "accept" ? "确认采纳成果" : "确认取消工作"}><Stack><Text>{controlTarget?.action === "accept" ? `采纳“${controlTarget.title}”的以下已提交成果；版本变化会拒绝本次确认。` : `取消“${controlTarget?.title}”。活动回合停止并核对后才记为取消，已有成果和文件保留。`}</Text>{controlTarget?.action === "accept" && <Text style={{ whiteSpace: "pre-wrap", maxHeight: 300, overflow: "auto" }}>{controlTarget.resultText ?? "成果消息尚未载入，请先读取对应历史消息再采纳。"}</Text>}<Group justify="flex-end"><Button variant="default" onClick={() => setControlTarget(undefined)}>保留工作</Button><Button color={controlTarget?.action === "accept" ? "blue" : "red"} disabled={busy || controlTarget?.action === "accept" && !controlTarget.resultText} onClick={() => {
+                setRefreshVersion(value => value + 1);
+            }}/>}
+    <Modal centered size={controlTarget?.action === "accept" ? "var(--studio-dialog-form)" : "var(--studio-dialog-confirm)"} opened={!!controlTarget} onClose={() => setControlTarget(undefined)} title={controlTarget?.action === "accept" ? "确认采纳成果" : "确认取消工作"}><Stack><Text>{controlTarget?.action === "accept" ? `采纳“${controlTarget.title}”的以下已提交成果；版本变化会拒绝本次确认。` : `取消“${controlTarget?.title}”。活动回合停止并核对后才记为取消，已有成果和文件保留。`}</Text>{controlTarget?.action === "accept" && <Text style={{ whiteSpace: "pre-wrap", maxHeight: 300, overflow: "auto" }}>{controlTarget.resultText ?? "成果消息尚未载入，请先读取对应历史消息再采纳。"}</Text>}<Group justify="flex-end"><Button variant="default" onClick={() => setControlTarget(undefined)}>保留工作</Button><Button color={controlTarget?.action === "accept" ? "blue" : "red"} disabled={busy || controlTarget?.action === "accept" && !controlTarget.resultText} onClick={() => {
             if (!controlTarget)
                 return;
             const target = controlTarget;

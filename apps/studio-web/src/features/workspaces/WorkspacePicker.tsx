@@ -56,7 +56,7 @@ export function WorkspacePicker({ workspaces, workspaceId, busy, onWorkspace, on
         <Menu.Item leftSection={<FolderIcon size={17} open/>} onClick={browse}>选择电脑上的文件夹…</Menu.Item>
       </Menu.Dropdown>
     </Menu>
-    <Modal centered opened={manual} onClose={() => { if (!picking) { request.current++; setManual(false); } }} title="打开工作空间" size="sm" closeOnClickOutside={!picking} closeOnEscape={!picking} withCloseButton={!picking}>
+    <Modal centered opened={manual} onClose={() => { if (!picking) { request.current++; setManual(false); } }} title="打开工作空间" size="var(--studio-dialog-form)" closeOnClickOutside={!picking} closeOnEscape={!picking} withCloseButton={!picking}>
       <Stack><Text size="sm" c="dimmed">浏览器中请输入本机目录的完整路径。桌面客户端可直接选择文件夹。</Text><TextInput label="本地目录路径" placeholder="/Users/…/project" value={path} disabled={picking} onChange={event => setPath(event.currentTarget.value)}/>
         {error && <Text size="sm" c="red" role="alert">{error}</Text>}
         <Group justify="flex-end"><Button variant="default" disabled={picking} onClick={() => setManual(false)}>取消</Button><Button disabled={!path.trim() || busy} loading={picking} onClick={() => void open(async () => path.trim())}>打开</Button></Group></Stack>

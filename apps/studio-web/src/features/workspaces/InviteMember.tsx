@@ -112,7 +112,7 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
     } catch (failure) { if (request === generation.current) { setError(inviteErrorMessage(failure)); if (String(failure).includes("REVISION_CONFLICT")) setNeedsRefresh(true); } }
     finally { if (request === generation.current) setOperation(undefined); }
   };
-  return <Modal opened={opened} onClose={onClose} title="邀请成员" classNames={{ content: "invite-member-modal", header: "invite-member-header", body: "invite-member-body" }}>
+  return <Modal opened={opened} onClose={onClose} title="邀请成员" size="var(--studio-dialog-detail)" classNames={{ content: "studio-dialog-detail invite-member-modal", header: "invite-member-header", body: "invite-member-body" }}>
     <div className="invite-member-scroll">
       <MemberEditor member={member} tools={tools} client={client} plain showHistoryIsolation={false} onChange={next => { if (next.toolId !== member.toolId || next.model !== member.model || next.reasoningEffort !== member.reasoningEffort) setCapability(undefined); setMember(next); }} />
       <section className="invite-history-section" aria-label="提供给新成员的历史记录">

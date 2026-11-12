@@ -80,7 +80,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
   </div>
   <AttachmentComposer key={JSON.stringify([conversation.workspaceId, conversation.id])} client={client} conversation={conversation} selectedIds={options.attachmentIds} onSelected={attachmentIds => onOptions({ attachmentIds })} onBusy={setUploading} handleRef={attachments} recipientIds={options.participantIds}/>
   <Group justify="space-between" className="composer-toolbar"><Button variant="subtle" aria-label="添加图片或文件" title="添加图片或文件，也可拖入或粘贴图片" disabled={busy} onClick={() => attachments.current?.openPicker()} leftSection={<PaperclipIcon/>}>图片 / 文件</Button><Button disabled={!canSend} loading={busy} onClick={() => void send()}>发送</Button></Group>
-  <Modal opened={!!confirm} onClose={() => setConfirm(undefined)} title="确认命令影响"><Stack><Text>{confirm?.confirm}</Text><Group justify="flex-end"><Button variant="default" onClick={() => setConfirm(undefined)}>保留草稿</Button><Button color="orange" disabled={busy} onClick={() => {
+  <Modal opened={!!confirm} onClose={() => setConfirm(undefined)} title="确认命令影响" size="var(--studio-dialog-confirm)"><Stack><Text>{confirm?.confirm}</Text><Group justify="flex-end"><Button variant="default" onClick={() => setConfirm(undefined)}>保留草稿</Button><Button color="orange" disabled={busy} onClick={() => {
             if (confirm)
                 void onSubmit(confirm).then(() => setConfirm(undefined)).catch(failure => { setConfirm(undefined); setError(String(failure)); });
         }}>确认执行</Button></Group></Stack></Modal>

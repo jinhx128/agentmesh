@@ -461,7 +461,7 @@ function ReleaseNotes({ notes, version }: { notes: string; version: string }): R
         opened={opened}
         onClose={() => setOpened(false)}
         title={`AgentMesh ${version} 更新说明`}
-        size="lg"
+        size="var(--studio-dialog-form)"
         data-studio-section="settings-release-notes-modal"
       >
         <Box className="artifact-markdown">

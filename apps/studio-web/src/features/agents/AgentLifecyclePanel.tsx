@@ -297,7 +297,7 @@ export function AgentLifecyclePanel({
         }}
         title={t("createAgent")}
         centered
-        size="lg"
+        size="var(--studio-dialog-form)"
         data-studio-section="agent-create-modal"
       >
         <Stack gap="sm">
@@ -479,6 +479,7 @@ function AgentDeleteConfirmationModal({
       }}
       title={t("confirmDelete")}
       centered
+      size="var(--studio-dialog-confirm)"
       data-studio-section="agent-delete-confirmation-modal"
     >
       <Stack gap="md">
@@ -527,7 +528,7 @@ export function AgentEditModal({
       onClose={onClose}
       title={t("editAgent")}
       centered
-      size="lg"
+      size="var(--studio-dialog-form)"
       data-studio-section="agent-edit-modal"
     >
       <AgentEditForm

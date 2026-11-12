@@ -641,7 +641,7 @@ function WorkflowLifecyclePanel({
         }}
         title={t("createWorkflow")}
         centered
-        size="lg"
+        size="var(--studio-dialog-form)"
         data-studio-section="workflow-create-modal"
       >
         <Stack gap="sm">
@@ -779,7 +779,7 @@ function PresetLifecyclePanel({
         }}
         title={t("createPreset")}
         centered
-        size="lg"
+        size="var(--studio-dialog-form)"
         data-studio-section="preset-create-modal"
       >
         <Stack gap="sm">
@@ -909,7 +909,7 @@ function WorkflowEditModal({
       }}
       title={t("editWorkflow")}
       centered
-      size="lg"
+      size="var(--studio-dialog-form)"
       data-studio-section="workflow-edit-modal"
     >
       <Stack gap="sm">
@@ -1040,7 +1040,7 @@ function PresetEditModal({
       }}
       title={t("editPreset")}
       centered
-      size="lg"
+      size="var(--studio-dialog-form)"
       data-studio-section="preset-edit-modal"
     >
       <Stack gap="sm">
@@ -1846,6 +1846,7 @@ function DeleteConfirmationModal({
       }}
       title={t("confirmDelete")}
       centered
+      size="var(--studio-dialog-confirm)"
       data-studio-section="delete-confirmation-modal"
     >
       <Stack gap="md">

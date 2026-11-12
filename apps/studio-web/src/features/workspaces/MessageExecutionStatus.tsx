@@ -37,6 +37,6 @@ export function MessageExecutionStatus({ execution, conversation, onCommand }: {
     {!!execution.delegations.length && <details><summary>成员协作 · {execution.delegations.filter(d => d.state === "done").length}/{execution.delegations.length} 已回复</summary><ul>{execution.delegations.map(d => <li key={d.id}>{member(d.ownerParticipantId)} · {({ queued: "排队中", running: "处理中", waiting: "等待成员回复", reviewing: "复核中", changes_requested: "待修改", done: "已回复", failed: "未完成", cancelled: "已取消" })[d.state]}</li>)}</ul></details>}
     <details><summary>执行回执</summary><Text size="xs">已调用 {execution.budget.calls}/{execution.budget.maxCalls} 次 · 累计耗时 {Math.ceil(execution.budget.elapsedMs / 1000)} 秒 · {execution.id}</Text></details>
     {error && <Alert color="orange">{error}</Alert>}
-    <Modal opened={confirm} onClose={() => setConfirm(false)} title="取消这条请求？" centered><Stack><Text>同时停止这条请求的成员子调用。已经产生的文件变更和执行证据会保留。</Text><Group justify="flex-end"><Button variant="default" onClick={() => setConfirm(false)}>保留</Button><Button color="orange" loading={busy} onClick={() => void execute("cancel")}>取消请求</Button></Group></Stack></Modal>
+    <Modal opened={confirm} onClose={() => setConfirm(false)} title="取消这条请求？" size="var(--studio-dialog-confirm)" centered><Stack><Text>同时停止这条请求的成员子调用。已经产生的文件变更和执行证据会保留。</Text><Group justify="flex-end"><Button variant="default" onClick={() => setConfirm(false)}>保留</Button><Button color="orange" loading={busy} onClick={() => void execute("cancel")}>取消请求</Button></Group></Stack></Modal>
   </div>;
 }

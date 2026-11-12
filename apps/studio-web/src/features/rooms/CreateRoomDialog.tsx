@@ -41,7 +41,7 @@ export function CreateRoomDialog({ client, agents, workspaces, onCreated, onClos
     finally { setBusy(false); }
   };
   const disabled = busy || uncertain || !!stored.error;
-  return <Modal opened onClose={onClose} title="创建团队" size="xl"><Stack gap="sm">
+  return <Modal opened onClose={onClose} title="创建团队" size="var(--studio-dialog-detail)" classNames={{ content: "studio-dialog-detail" }}><Stack gap="sm">
     {error && <Alert color="red">{error}</Alert>}{uncertain && <Alert color="orange">创建团队结果尚未确认。重试会沿用同一请求，不重复创建团队。</Alert>}
     <TextInput label="团队名称" required value={draft.title} disabled={disabled} onChange={e => setDraft({ ...draft, title: e.currentTarget.value })} />
     <Select label="工作区" value={draft.workspaceId ?? "managed"} disabled={disabled} allowDeselect={false} data={[{ value: "managed", label: "新建受管空间（不需要 Git）" }, ...workspaces.map(w => ({ value: w.id, label: w.label || w.path }))]} onChange={value => setDraft({ ...draft, workspaceId: value && value !== "managed" ? value : undefined })} />
