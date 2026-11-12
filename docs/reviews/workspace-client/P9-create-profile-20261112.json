@@ -1,0 +1,170 @@
+{
+  "date": "2026-11-12",
+  "baseline": "15e148f",
+  "scope": "P9.CREATE",
+  "implementation": {
+    "orderedProfileValidation": true,
+    "allMembersValidatedBeforeSave": true,
+    "executionConcurrencyUnchanged": true,
+    "localChineseError": true
+  },
+  "validation": {
+    "red": {
+      "passed": 0,
+      "failed": 2,
+      "expectedFailure": "PROFILE_UNAVAILABLE (503)",
+      "log": "/tmp/am-profile-create-red.log"
+    },
+    "initial": {
+      "passed": 45,
+      "failed": 1,
+      "reason": "baseline stale antigravity unsupported / Cursor catalog expectation",
+      "log": "/tmp/am-profile-tests.log"
+    },
+    "corrected": {
+      "passed": 26,
+      "failed": 0,
+      "scope": [
+        "conversation-create-validation",
+        "conversation-provider-validation",
+        "conversation-member-queues"
+      ],
+      "exitCode": 0,
+      "log": "/tmp/am-profile-retest.log"
+    },
+    "compile": {
+      "node": {
+        "exitCode": 0,
+        "log": "/tmp/am-profile-node.log"
+      },
+      "studio": {
+        "exitCode": 0,
+        "log": "/tmp/am-profile-web-types.log",
+        "reusedAfterTestOnlyChanges": true
+      }
+    },
+    "frontend": {
+      "exitCode": 0,
+      "log": "/tmp/am-profile-build.log"
+    },
+    "boundaries": {
+      "exitCode": 0,
+      "log": "/tmp/am-profile-boundaries.log"
+    },
+    "ui": {
+      "before": {
+        "globalAlert": true,
+        "mainClientHeight": 674,
+        "mainScrollHeight": 754,
+        "pageHeight": 674,
+        "prompt": "保留草稿的失败复现",
+        "rawError": true
+      },
+      "after": {
+        "alertIcon": true,
+        "alertText": "工具配置暂时无法读取，请稍后重试。",
+        "globalAlert": false,
+        "mainClientHeight": 674,
+        "mainScrollHeight": 674,
+        "pageHeight": 674,
+        "prompt": "保留草稿的失败复现",
+        "rawError": false
+      }
+    },
+    "installedHarnessFailure": {
+      "exitCode": 1,
+      "cause": "ERR_INPUT_TYPE_NOT_ALLOWED",
+      "detail": "stdin --input-type=module inherited by discovery workers; rerun as .mjs without product changes",
+      "modelCalls": 0,
+      "temporaryAuthorityRemoved": true
+    },
+    "installedCreate": {
+      "source": "installed Verified.app",
+      "members": 5,
+      "maxDiscoveryWorkers": 2,
+      "executorStarted": false,
+      "modelCalls": 0,
+      "passed": true,
+      "validations": 5,
+      "orderPreserved": true,
+      "profilesPreserved": true,
+      "primaryPreserved": true,
+      "idempotent": true,
+      "messages": 0,
+      "temporaryAuthorityRemoved": true
+    },
+    "fullSuiteRun": false,
+    "externalReviewRun": false,
+    "overlappingCountsNotAdded": true
+  },
+  "installation": {
+    "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+    "backup": "/Users/zz/.local/share/agentmesh/app-backups/profile-create-1794495942764",
+    "directories": [
+      "dist-node/packages/runtime",
+      "dist-node/apps/studio-web/frontend"
+    ],
+    "frontendSourceHash": "ab4a3ecceb630b0c171b60aac112645f1fe22ff9ab0965fb17e3f899092ba25e",
+    "frontendInstalledHash": "ab4a3ecceb630b0c171b60aac112645f1fe22ff9ab0965fb17e3f899092ba25e",
+    "runtimeSourceHash": "1bec94db4f946464b899e62b4174cf56fb469fb65a2735647f4a7a7a25a4a15c",
+    "runtimeInstalledHash": "1bec94db4f946464b899e62b4174cf56fb469fb65a2735647f4a7a7a25a4a15c",
+    "otherResourcesUnchanged": true,
+    "before": {
+      "epoch": 208,
+      "active": 0,
+      "unknown": 0
+    },
+    "beforeStop": {
+      "epoch": 208,
+      "clients": 0,
+      "active": 0,
+      "unknown": 0
+    },
+    "final": {
+      "epoch": 209,
+      "clients": 1,
+      "active": 0,
+      "unknown": 0,
+      "identityMatches": true
+    },
+    "codesign": {
+      "signExitCode": 0,
+      "verifyDeepStrictExitCode": 0,
+      "log": "/tmp/am-profile-create-sign-verify-error.log"
+    },
+    "cleanup": {
+      "stageRemoved": true,
+      "backupRetained": true,
+      "fixtureStopped": true
+    }
+  },
+  "native": {
+    "draftMembers": 5,
+    "primaryIndex": 0,
+    "activeIndex": 4,
+    "originalPromptRestored": true,
+    "emptyTitle": true,
+    "attachments": 0,
+    "automaticNamesPreserved": true,
+    "customNamesPreserved": true,
+    "originalProfilesPreserved": true,
+    "configurationExpanded": true,
+    "fiveMemberLimitDisabled": true,
+    "messagesSent": 0,
+    "modelCalls": 0,
+    "permissionPrompt": false,
+    "screenshot": "/tmp/am-profile-create-native.png",
+    "ax": "/tmp/am-profile-create-native.ax.txt"
+  },
+  "status": "slice_complete_overall_not_ready",
+  "next": "物理触控板轻触复核，通过后回 P7.Z",
+  "remaining": [
+    "物理触控板轻触验收",
+    "P9.SYSTEM有效独立外审",
+    "P7.Z有效独立外审及既有deleted数据残留"
+  ],
+  "formalAppChanged": false,
+  "globalCliChanged": false,
+  "published": false,
+  "pushed": false
+}

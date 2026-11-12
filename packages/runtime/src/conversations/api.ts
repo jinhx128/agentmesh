@@ -172,16 +172,19 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
               if (receipt?.digest !== hash) throw new ApiError(409, "REQUEST_ID_CONFLICT");
               return receipt.result;
             }
-            const participants = await Promise.all(parsed.participants.map(async p => {
+            // Profile discovery has a bounded worker pool. Validate in order so
+            // one team cannot exhaust it just by containing several tools.
+            const participants: Conversation["participants"] = [];
+            for (const p of parsed.participants) {
               let profile: ConversationProfile | undefined;
               if (p.profile) {
                 if (!options.validateProfile) throw new ApiError(503, "PROFILE_UNAVAILABLE");
                 try { profile = await options.validateProfile(p.profile); }
                 catch (error) { const failure = conversationProfileFailure(error); throw new ApiError(failure.status, failure.code); }
               }
-              return { profileId: p.profileId, name: p.name, ...(profile ? { profile, toolId: profile.toolId, configRevision: 0 } : {}), id: randomUUID(), enabled: true,
-                joinedSequence: 0, leftSequence: null, sessionEpoch: 1, configHash: profile ? digest(profile) : null };
-            }));
+              participants.push({ profileId: p.profileId, name: p.name, ...(profile ? { profile, toolId: profile.toolId, configRevision: 0 } : {}), id: randomUUID(), enabled: true,
+                joinedSequence: 0, leftSequence: null, sessionEpoch: 1, configHash: profile ? digest(profile) : null });
+            }
             const transport: ConversationTransport = { queue: { frozen: false, reason: "none", ownerInstanceId: context.instanceId }, messages: [], events: [], receipts: [] };
             const receipt = { conversationId, revision: 0, sequence: 1 };
             transport.receipts.push({ requestId: input.requestId, digest: hash, result: receipt });

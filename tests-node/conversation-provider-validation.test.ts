@@ -57,10 +57,11 @@ test("conversation tool catalog exposes detected providers and marks unsupported
   assert.equal(supportsConversationControlTool("codex-cli"), true);
   assert.equal(supportsConversationControlTool("opencode-cli"), true);
   assert.equal(supportsConversationControlTool("cursor-agent"), false);
-  assert.equal(supportsConversationControlTool("antigravity-cli"), false);
+  assert.equal(supportsConversationControlTool("antigravity-cli"), true);
   const tools = conversationTools().tools;
   assert.ok(tools.some(tool => tool.id === "claude-code-cli" && tool.supported));
   assert.ok(tools.some(tool => tool.id === "codex-cli" && tool.supported));
   assert.ok(tools.some(tool => tool.id === "opencode-cli" && tool.supported));
-  assert.ok(tools.filter(tool => ["cursor-agent", "antigravity-cli"].includes(tool.id)).every(tool => !tool.supported));
+  assert.ok(tools.some(tool => tool.id === "antigravity-cli" && tool.supported));
+  assert.ok(!tools.some(tool => tool.id === "cursor-agent"));
 });

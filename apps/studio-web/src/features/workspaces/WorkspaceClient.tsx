@@ -206,9 +206,6 @@ export function WorkspaceClient() {
             }
             createRequest.current = undefined;
         }
-        catch (failure) {
-            setError(errorText(failure));
-        }
         finally {
             setBusy(false);
         }
