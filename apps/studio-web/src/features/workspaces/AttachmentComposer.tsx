@@ -52,7 +52,7 @@ export async function uploadDraftAttachments(client: StudioApiClient, conversati
             if (next.offset !== offset + bytes.length) throw new Error("附件上传进度异常，请重试。");
             offset = next.offset;
         }
-        const completed = await client.postJson<{ attachment: Attachment }>(`${route}/uploads/${encodeURIComponent(upload.id)}/complete${scope}`, { permissions: [{ participantId: conversation.primaryParticipantId, access: "read" }] });
+        const completed = await client.postJson<{ attachment: Attachment }>(`${route}/uploads/${encodeURIComponent(upload.id)}/complete${scope}`, { permissions: conversation.participants.filter(member => member.enabled).map(member => ({ participantId: member.id, access: "read" })) });
         ids.push(completed.attachment.id);
     }
     return ids;

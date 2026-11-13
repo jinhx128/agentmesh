@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MantineProvider } from "@mantine/core";
 import { ConversationComposer } from "../apps/studio-web/src/features/workspaces/ConversationComposer.js";
 import { draftFileError, uploadDraftAttachments } from "../apps/studio-web/src/features/workspaces/AttachmentComposer.js";
+import { initialConversationCommand } from "../apps/studio-web/src/features/workspaces/composer.js";
 import { createStudioApiClient } from "../apps/studio-web/src/api/client.js";
 import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
 import { createConversationAttachmentApi } from "../packages/runtime/src/conversations/attachment-api.js";
@@ -24,7 +25,29 @@ test("composer exposes a direct image and file attachment button instead of a hi
   assert.doesNotMatch(html, /<details class="composer-attachments"/);
 });
 
-test("first-message file uploads preserve bytes, authorize only the primary member and resume with stable IDs", async () => {
+for (const names of [["A"], ["A", "B", "C"]]) test(`first text message addresses all ${names.length} members and keeps the selected primary`, async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-first-message-"))), workspace = path.join(root, "workspace"); mkdirSync(workspace);
+  const api = createConversationApi({ root: path.join(root, "authority"), validateProfile: async p => p });
+  const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
+  try {
+    const sdk = new ConversationClient(service.endpoint), ws = await sdk.openWorkspace(workspace);
+    const id = (await sdk.create({ workspaceId: ws.id, title: "draft", mode: names.length === 1 ? "single" : "team", primaryParticipantIndex: names.length - 1, participants: names.map(name => ({ profileId: "p", name })) })).conversationId;
+    const conversation = await sdk.show(ws.id, id), command = initialConversationCommand(conversation, "开始协作");
+    const receipt = await sdk.command(ws.id, id, command, "first-text");
+    assert.deepEqual(await sdk.command(ws.id, id, command, "first-text"), receipt);
+    const messages = (await sdk.show(ws.id, id)).transport!.messages;
+    assert.equal(messages.length, 1);
+    assert.deepEqual(messages[0].addressedParticipantIds, conversation.participants.map(member => member.id));
+    assert.deepEqual(messages[0].effectiveParticipantIds, [conversation.primaryParticipantId]);
+    assert.equal(messages[0].routing?.mode, names.length === 1 ? "direct" : "coordinated");
+    if (names.length > 1) {
+      assert.equal(messages[0].routing?.mode, "coordinated");
+      if (messages[0].routing?.mode === "coordinated") assert.equal(messages[0].routing.coordinatorParticipantId, conversation.primaryParticipantId);
+    }
+  } finally { await service.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("first-message file uploads preserve bytes, authorize all enabled members and resume with stable IDs", async () => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-draft-uploads-"))), workspace = path.join(root, "workspace"); mkdirSync(workspace);
   const api = createConversationApi({ root: path.join(root, "authority"), validateProfile: async p => p }), attachments = createConversationAttachmentApi(api);
   const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: async (req, res, context) => await attachments.handle(req, res) || await api.handle(req, res, context), onStart: api.start, onStop: api.stop });
@@ -41,9 +64,18 @@ test("first-message file uploads preserve bytes, authorize only the primary memb
     const ids = await uploadDraftAttachments(client, conversation, [file], "same-request");
     assert.deepEqual(await uploadDraftAttachments(client, conversation, [file], "same-request"), ids);
     const after = await sdk.show(ws.id, id); assert.equal(after.attachments?.length, 1);
-    assert.equal(Buffer.from(await sdk.downloadAttachment(ws.id, id, ids[0], conversation.primaryParticipantId)).toString(), "完整的中文文件内容");
-    await assert.rejects(sdk.downloadAttachment(ws.id, id, ids[0], conversation.participants[0].id), /SCOPE_DENIED/);
+    for (const member of conversation.participants) assert.equal(Buffer.from(await sdk.downloadAttachment(ws.id, id, ids[0], member.id)).toString(), "完整的中文文件内容");
+    assert.deepEqual(after.attachments![0].permissions, conversation.participants.map(member => ({ participantId: member.id, epoch: member.sessionEpoch, access: "read", revision: 0 })));
     assert.equal(after.transport?.messages.length, 0, "uploads must complete before the initial message can reference them");
+    const command = initialConversationCommand(conversation, "请一起查看文件", ids);
+    const receipt = await sdk.command(ws.id, id, command, "first-file");
+    assert.deepEqual(await sdk.command(ws.id, id, command, "first-file"), receipt);
+    const messages = (await sdk.show(ws.id, id)).transport!.messages;
+    assert.equal(messages.length, 1);
+    assert.deepEqual(messages[0].addressedParticipantIds, conversation.participants.map(member => member.id));
+    assert.deepEqual(messages[0].effectiveParticipantIds, [conversation.primaryParticipantId]);
+    assert.equal(messages[0].routing?.mode, "coordinated");
+    assert.deepEqual(messages[0].attachmentIds, ids);
   } finally { await service.close(); rmSync(root, { recursive: true, force: true }); }
 });
 

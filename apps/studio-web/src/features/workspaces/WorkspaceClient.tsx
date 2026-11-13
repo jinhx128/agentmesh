@@ -24,7 +24,7 @@ import { getToolCatalog } from "./tool-catalog.js";
 import { useToolCatalog } from "./useToolCatalog.js";
 import { ConversationComposer, type ComposerOptions } from "./ConversationComposer.js";
 import { uploadDraftAttachments } from "./AttachmentComposer.js";
-import type { ComposerResult } from "./composer.js";
+import { initialConversationCommand, type ComposerResult } from "./composer.js";
 import { conversationDraftKey, deliveryExplanation, shouldAutoResumeOnOpen, type MemberChoice, type ToolOption, type WorkspaceMeta } from "./model.js";
 import { clampFilePreviewWidth, clampFilesPanelWidth, clampNavigationWidth, fitWorkspacePaneWidths, FILES_PANEL_DEFAULT_WIDTH, FILES_PANEL_MAX_WIDTH, FILES_PANEL_MIN_WIDTH, FILE_PREVIEW_DEFAULT_WIDTH, FILE_PREVIEW_MAX_WIDTH, FILE_PREVIEW_MIN_WIDTH, NAVIGATION_DEFAULT_WIDTH, NAVIGATION_MAX_WIDTH, NAVIGATION_MIN_WIDTH, readWorkspaceLayoutPreferences, WORKSPACE_RESIZER_WIDTH, writeWorkspaceLayoutPreferences } from "./storage.js";
 const route = (workspace: string, conversation: string, suffix = "") => `/api/v1/conversations/${encodeURIComponent(conversation)}${suffix}?workspaceId=${encodeURIComponent(workspace)}`;
@@ -198,7 +198,7 @@ export function WorkspaceClient() {
             const receipt = await client.postJson<Receipt>("/api/v1/conversations", { schemaVersion: 1, clientId: "desktop", requestId: request.requestId, input });
             const created = await client.getJson<ConversationView>(route(scope, receipt.conversationId));
             const attachmentIds = files.length ? await uploadDraftAttachments(client, created, files, request.initialRequestId) : [];
-            await client.postJson<Receipt>(route(scope, receipt.conversationId, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId: request.initialRequestId, workspaceId: scope, conversationId: receipt.conversationId, command: { kind: "intent.submit", text: initialText, attachmentIds, routingVersion: 1, expectedPrimaryRevision: created.primaryRevision } });
+            await client.postJson<Receipt>(route(scope, receipt.conversationId, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId: request.initialRequestId, workspaceId: scope, conversationId: receipt.conversationId, command: initialConversationCommand(created, initialText, attachmentIds) });
             const list = await client.getJson<{
                 conversations: ConversationView[];
             }>("/api/v1/conversations");

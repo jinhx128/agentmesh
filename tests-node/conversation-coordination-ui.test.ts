@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MantineProvider } from "@mantine/core";
 import type { ConversationView } from "../packages/sdk/src/client.js";
 import { ConversationComposer } from "../apps/studio-web/src/features/workspaces/ConversationComposer.js";
-import { parseConversationComposer } from "../apps/studio-web/src/features/workspaces/composer.js";
+import { initialConversationCommand, parseConversationComposer } from "../apps/studio-web/src/features/workspaces/composer.js";
 import { ConversationTimeline } from "../apps/studio-web/src/features/workspaces/ConversationTimeline.js";
 import { MessageExecutionStatus } from "../apps/studio-web/src/features/workspaces/MessageExecutionStatus.js";
 import { conversationErrorMessage } from "../apps/studio-web/src/features/workspaces/errors.js";
@@ -17,6 +17,17 @@ const value = { id: "c", workspaceId: "w", title: "team", state: "active", revis
 } as unknown as ConversationView;
 const render = (element: React.ReactElement) => renderToStaticMarkup(React.createElement(MantineProvider, {}, element));
 const composer = (text: string, participantIds: string[]) => render(React.createElement(ConversationComposer, { client: {} as any, conversation: value, text, options: { participantIds, attachmentIds: [] }, busy: false, onText() {}, onOptions() {}, async onSubmit() {} }));
+
+test("the initial message selects every enabled member while later messages keep the primary default", () => {
+  const created = { ...value, primaryParticipantId: "c", participants: value.participants.map(member => ({ ...member, enabled: member.id !== "b" })) };
+  assert.deepEqual(initialConversationCommand(created, "start", ["file"]), {
+    kind: "intent.submit", text: "start", participantIds: ["a", "c"], attachmentIds: ["file"], routingVersion: 1, expectedPrimaryRevision: 2,
+  });
+  const later = parseConversationComposer("continue", created);
+  assert.equal(later.type, "command");
+  if (later.type === "command" && later.command.kind === "send") assert.equal(later.command.participantIds, undefined);
+  else assert.fail("expected send");
+});
 
 test("composer previews the unselected frozen primary for multiple recipients, including typed mentions", () => {
   for (const html of [composer("work", ["b", "c"]), composer("@B @C work", [])]) assert.match(html, /由 A 协调，B、C 参与/);

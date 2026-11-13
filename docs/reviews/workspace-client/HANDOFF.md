@@ -1,3 +1,7 @@
+# 2026-11-13 新会话首条消息默认全员已修复
+
+P10.NEW按用户反馈完成：首条intent.submit显式选择全部启用成员，首条附件同步给全部启用成员只读；多人仍由接收事务冻结的主Agent先协调，不直接广播调用全部工具。已有会话不@默认主、CLI/SDK缺省和权限守卫不变。旧行为定向1通过/3失败；实现修复首轮19/20仅新增断言遗漏权限epoch/revision，补齐精确断言后最终20/20，Node/Studio类型/前端/边界/diff退出0。详见[P10-first-message-all-20261113.md](P10-first-message-all-20261113.md)。未全量/外审/模型调用/安装更新，无用户数据修改。中文提交后唯一下一步仍真实触控板轻触复核，然后P7.Z集中有效外审（含P9.SYSTEM、取消续聊、既有deleted残留），独立门禁及整体not_ready保持。
+
 # 2026-11-13 P10.Z与P10阶段已完成
 
 根plan.md仍是唯一状态来源。P10.0–P10.5及P10.Z均已闭合，范围内ready。唯一一次全量1903通过/6旧断言失败/1平台跳过，校准后只定向，原失败日志保留，未称最终树重新全量通过。Opus5.5 independent初审8项全接受；首次复审关闭7项并发现补充路径3项，复现后修复；最后workflow-20261113192105退出0/fresh/hermetic，LGTM、0 Must/Should/Nit，已attach current decide ready。关联98/98及后续受影响53/53、类型/前端/边界、SDK独立安装、CLI隔离安装、sidecar与Rust11项证据均记录，范围重叠不累加。真实Codex8项通过，最后context修复仅补跑110条历史waiting/user原根补充，仍复用原native，2项通过；其余3工具本轮没有真实模型演练。React补充→继续→公开记录→完成及隐藏侧栏宽度已验证。服务/标签/临时HOME已精确清理；未覆盖正式App/全局CLI、未发布推送或删用户旧数据。详细命令/退出/hash/原始外审见P10.Z.md及validation JSON。

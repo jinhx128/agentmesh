@@ -4,6 +4,8 @@
 
 多选提交缺版本返回 409 `COORDINATION_CLIENT_UPGRADE_REQUIRED`，缺预期主修订返回 400 `PRIMARY_REVISION_REQUIRED`，主修订变化返回 409 `PRIMARY_REVISION_CONFLICT`。相同 requestId 和相同命令先重放原回执；不产生第二条请求。
 
+桌面新建会话的首条消息显式选择全部启用成员，首条附件默认给这些成员只读权限；多人时仍由主 Agent 唯一协调。已有会话未指定接收人时仍默认主 Agent，CLI/SDK 省略 participantIds 的合同不变。
+
 持久消息 `routing.version=1`，`mode=direct|coordinated`；协调模式还存冻结的 `coordinatorParticipantId`。`addressedParticipantIds` 是用户选择，`effectiveParticipantIds` 是首轮实际接收人。多选首轮只交主 Agent。没有 routing 的旧消息保持原寻址、队列和读取语义，不重新解释。
 
 附件与显式 `inputMessageIds` 在接受前校验协调者和所有选中成员的权限，包含附件父来源和递归消息来源；不能借多选扩大授权。编辑未执行消息保留冻结路由及显式来源。
