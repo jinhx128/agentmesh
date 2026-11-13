@@ -89,11 +89,11 @@ export class ConversationIntentDispatch {
             attempt.state = "failed"; attempt.code = "INTENT_CLASSIFIER_SUPERSEDED"; attempt.endedAt = new Date(this.now()).toISOString(); return;
           }
           if (current.state === "deleted" || current.pendingControl?.kind === "delete" || message.status === "cancelled") { attempt.state = "failed"; attempt.code = "INTENT_CLASSIFIER_CANCELLED"; }
-          else { commitConversationIntent(current, { ...proposal, messageId: head.id, request: head.text }); attempt.state = "succeeded"; }
+          else { attempt.state = "succeeded"; commitConversationIntent(current, { ...proposal, messageId: head.id, request: head.text }); }
           attempt.endedAt = new Date(this.now()).toISOString(); delete message.intentClaim;
         }, "intent.committed", { messageId: head.id, claimId }))
         .catch(async error => {
-          const code = error instanceof Error && /^INTENT_[A-Z_]+$/.test(error.message) ? error.message : "INTENT_CLASSIFIER_FAILED";
+          const code = error instanceof Error && (/^INTENT_[A-Z_]+$/.test(error.message) || ["PRIMARY_CHANGE_BUSY", "PRIMARY_REVISION_CONFLICT"].includes(error.message)) ? error.message : "INTENT_CLASSIFIER_FAILED";
           if (code === "INTENT_CLASSIFIER_EXECUTION_UNKNOWN") this.unresolved = true;
           const group = error instanceof Error && "processGroup" in error ? (error as { processGroup?: { pid?: unknown; host?: unknown } }).processGroup : undefined;
           const processGroup = group && Number.isSafeInteger(group.pid) && (group.pid as number) > 0 && typeof group.host === "string" && group.host.length <= 255 ? { pid: group.pid as number, host: group.host } : undefined;

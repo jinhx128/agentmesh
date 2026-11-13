@@ -8,6 +8,7 @@ import { ConversationIntentDispatch, type ConversationIntentClassifierLike } fro
 import { prepareWorkMessage, settleExhaustedWorkBudget, settleWorkTurn } from "./work-state.js";
 import { workTerminal } from "./work-status.js";
 import { isMemberQueueHead } from "./member-queue.js";
+import { manuallyClosedTurn } from "./primary-idle.js";
 import { applyConversationWorkActions, assertConversationTaskTurn, scheduleConversationTasks, settleConversationTask } from "./delegation.js";
 import { messageExecution, prepareMessageExecution, scheduleMessageExecutions, settleMessageExecution, rejectMessageExecutionActions, failMessageExecutionStep } from "./message-executions.js";
 import type { ConversationWorkOutput, ConversationFileAction, ConversationContextReadSchema } from "@agentmesh/core";
@@ -31,7 +32,7 @@ export class ConversationExecutor {
     if (this.starting) return this.starting;
     if (this.timer) return Promise.resolve();
     const operation = this.api.snapshot().then(values => {
-      for (const value of values) if (value.turns?.some(turn => turn.state === "unknown") || value.transport?.messages.some(message => message.status === "unknown")) this.unresolved.add(`${value.workspaceId}:${value.id}`);
+      for (const value of values) if (value.turns?.some(turn => turn.state === "unknown" && !manuallyClosedTurn(value, turn)) || value.transport?.messages.some(message => message.status === "unknown")) this.unresolved.add(`${value.workspaceId}:${value.id}`);
       if (!this.closed) this.timer = setInterval(() => { void this.tick().catch(() => {}); }, 200);
     }).finally(() => { this.starting = undefined; });
     this.starting = operation; return operation;
@@ -45,6 +46,7 @@ export class ConversationExecutor {
     if (this.closed) return;
     await this.runner.reconcile?.().catch(() => {});
     let all = await this.api.snapshot(); if (!all.length) return;
+    for (const value of all) if (!value.turns?.some(t => t.state === "unknown" && !manuallyClosedTurn(value, t)) && !value.transport?.messages.some(m => m.status === "unknown")) this.unresolved.delete(`${value.workspaceId}:${value.id}`);
     for (const value of all) if (scheduleConversationTasks(value)) await this.api.update(value.workspaceId, value.id, current => scheduleConversationTasks(current), "work.scheduled");
     for (const value of all) if (scheduleMessageExecutions(value)) await this.api.update(value.workspaceId, value.id, current => scheduleMessageExecutions(current), "execution.scheduled");
     all = await this.api.snapshot();
@@ -144,6 +146,7 @@ export class ConversationExecutor {
   private async finish(workspaceId: string, conversationId: string, turnId: string, result: ConversationTurnResult): Promise<void> {
     const deletedAfterSettlement = await this.api.update(workspaceId, conversationId, value => {
       const turn = value.turns?.find(turn => turn.id === turnId);
+      if (turn && manuallyClosedTurn(value, turn)) return false;
       if (!turn || !["starting", "running"].includes(turn.state)) throw new Error("TURN_OWNERSHIP_CONFLICT");
       const message = value.transport!.messages.find(message => message.id === turn.messageId)!, delivery = message.deliveries!.find(delivery => delivery.turnId === turnId)!, attempt = message.attempts!.find(attempt => attempt.id === turnId)!;
       let state = result.state === "succeeded" && !result.text.trim() ? "failed" : result.state;
@@ -214,10 +217,10 @@ export class ConversationExecutor {
   async inspectImpact() {
     const values = await this.api.snapshot(), workspaces = this.api.store.listClientWorkspaces();
     const items = workspaces.map(workspace => {
-      const turns = values.filter(value => value.workspaceId === workspace.id).flatMap(value => value.turns ?? []);
+      const turns = values.filter(value => value.workspaceId === workspace.id).flatMap(value => (value.turns ?? []).filter(t => !manuallyClosedTurn(value, t)));
       return { path: workspace.path, activeCalls: turns.filter(turn => ["starting", "running"].includes(turn.state)).length, unknownCalls: turns.filter(turn => turn.state === "unknown").length };
     }).filter(item => item.activeCalls || item.unknownCalls);
-    const uncommitted = [...this.unresolved].filter(key => !values.some(value => `${value.workspaceId}:${value.id}` === key && value.turns?.some(turn => turn.state === "unknown"))).length;
+    const uncommitted = [...this.unresolved].filter(key => !values.some(value => `${value.workspaceId}:${value.id}` === key && value.turns?.some(turn => turn.state === "unknown" && !manuallyClosedTurn(value, turn)))).length;
     return { workspaces: items, activeCalls: items.reduce((total, item) => total + item.activeCalls, 0), unknownCalls: items.reduce((total, item) => total + item.unknownCalls, 0) + uncommitted };
   }
   async idle(): Promise<void> { await this.intents?.idle(); await Promise.allSettled([...this.active.values()].map(active => active.promise)); }
@@ -227,6 +230,8 @@ export class ConversationExecutor {
     for (const active of this.active.values()) active.controller.abort();
     await this.intents?.stop();
     await this.idle();
-    if (this.unresolved.size || (await this.api.snapshot()).some(value => value.turns?.some(turn => turn.state === "unknown"))) { this.closed = false; if (wasRunning) void this.start().catch(() => {}); throw new Error("WAITING_RECONCILE"); }
+    const values = await this.api.snapshot();
+    for (const value of values) if (!value.turns?.some(t => t.state === "unknown" && !manuallyClosedTurn(value, t)) && !value.transport?.messages.some(m => m.status === "unknown")) this.unresolved.delete(`${value.workspaceId}:${value.id}`);
+    if (this.unresolved.size || values.some(value => value.turns?.some(turn => turn.state === "unknown" && !manuallyClosedTurn(value, turn)))) { this.closed = false; if (wasRunning) void this.start().catch(() => {}); throw new Error("WAITING_RECONCILE"); }
   }
 }

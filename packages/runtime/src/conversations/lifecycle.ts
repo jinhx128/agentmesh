@@ -3,6 +3,7 @@ import { assertWorkAuthorityChange, type Conversation, type ConversationCommand,
 import { isMemberQueueHead, queueSequence } from "./member-queue.js";
 import { claimMessageExecution, suspendMessageExecutions } from "./message-executions.js";
 import { ConversationControlError } from "./control-error.js";
+import { assertPrimaryChangeIdle, manuallyClosedTurn, manuallyClosedMessage } from "./primary-idle.js";
 export { ConversationControlError } from "./control-error.js";
 function conflict(code: string): never { throw new ConversationControlError(409, code); }
 export const profileHash = (profile: ConversationProfile): string => createHash("sha256").update(JSON.stringify(profile)).digest("hex");
@@ -10,9 +11,9 @@ const active = (state: string) => ["starting", "running", "unknown"].includes(st
 const terminal = (state: string) => ["completed", "cancelled", "failed"].includes(state);
 
 export function assertParticipantIdle(value: Conversation, participantId: string, workItemId?: string): void {
-  if ((value.turns ?? []).some(turn => turn.participantId === participantId && active(turn.state) && (!workItemId || turn.workItemId === workItemId))
+  if ((value.turns ?? []).some(turn => turn.participantId === participantId && active(turn.state) && !manuallyClosedTurn(value, turn) && (!workItemId || turn.workItemId === workItemId))
     || value.transport?.messages.some(message => (!workItemId || message.workItemId === workItemId) && (message.effectiveParticipantIds ?? message.addressedParticipantIds).includes(participantId)
-      && (message.deliveries ? message.deliveries.some(delivery => delivery.participantId === participantId && active(delivery.state))
+      && !manuallyClosedMessage(value, message) && (message.deliveries ? message.deliveries.some(delivery => delivery.participantId === participantId && active(delivery.state))
         : active(message.status) || message.attempts?.some(attempt => active(attempt.state))))) conflict("WAITING_RECONCILE");
 }
 
@@ -84,6 +85,8 @@ export function applyMemberControl(value: Conversation, command: Extract<Convers
     if (command.expectedPrimaryRevision !== undefined && command.expectedPrimaryRevision !== value.primaryRevision) conflict("PRIMARY_REVISION_CONFLICT");
     const target = value.participants.find(p => p.id === command.targetParticipantId && p.enabled);
     if (!target) throw new ConversationControlError(400, "PRIMARY_TARGET_INVALID");
+    if (value.primaryParticipantId === target.id) return;
+    assertPrimaryChangeIdle(value);
     value.primaryParticipantId = target.id; value.primaryRevision++; return;
   }
   if (command.kind === "work.handoff") {
@@ -102,13 +105,14 @@ export function applyMemberControl(value: Conversation, command: Extract<Convers
   if (!target) throw new ConversationControlError(404, "PARTICIPANT_NOT_FOUND");
   const remaining = value.participants.filter(p => p.enabled && p.id !== target.id);
   if (!remaining.length) conflict("LAST_PARTICIPANT");
+  if (value.primaryParticipantId === target.id) assertPrimaryChangeIdle(value);
   assertParticipantIdle(value, target.id);
   if (memberRemovalImpact(value, target.id).executionIds.length) conflict("MEMBER_EXECUTION_ACTIVE");
   if ((value.work ?? []).some(work => !terminal(work.goal.state) && (work.authority.coordinatorParticipantId === target.id
     || work.authority.ownerParticipantId === target.id || work.tasks.some(task => !["done", "failed", "cancelled"].includes(task.state) && (task.ownerId === target.id || task.reviewerId === target.id))))) conflict("MEMBER_WORK_HANDOFF_REQUIRED");
   const pending = value.transport?.messages.filter(message => {
     const recipients = message.effectiveParticipantIds ?? message.addressedParticipantIds;
-    return recipients.includes(target.id) && !message.deliveries?.some(delivery => delivery.participantId === target.id && ["succeeded", "failed", "cancelled", "unknown"].includes(delivery.state));
+    return ["queued", "running", "needs_user_choice"].includes(message.status) && recipients.includes(target.id) && !message.deliveries?.some(delivery => delivery.participantId === target.id && ["succeeded", "failed", "cancelled", "unknown"].includes(delivery.state));
   }) ?? [];
   if (pending.length && !command.pendingMessages) conflict("PENDING_MESSAGE_DECISION_REQUIRED");
   const disposition = command.pendingMessages;
@@ -119,6 +123,10 @@ export function applyMemberControl(value: Conversation, command: Extract<Convers
     if (!remaining.some(p => p.id === replacement)) conflict("PRIMARY_REPLACEMENT_REQUIRED");
   }
   for (const message of pending) {
+    if (message.routing) {
+      if (disposition?.kind === "redirect") conflict("FROZEN_ROUTING_IMMUTABLE");
+      message.status = "cancelled"; message.disposition = "cancelled"; continue;
+    }
     if (disposition?.kind === "cancel") {
       const remainingRecipients = (message.effectiveParticipantIds ?? message.addressedParticipantIds).filter(id => id !== target.id);
       if (remainingRecipients.length) message.effectiveParticipantIds = remainingRecipients;
@@ -141,10 +149,10 @@ export function assertConversationQuiescent(value: Conversation): void {
 }
 
 function hasUnknownExecution(value: Conversation): boolean {
-  return !!value.turns?.some(turn => turn.state === "unknown") || !!value.transport?.messages.some(message => message.status === "unknown" || message.attempts?.some(attempt => attempt.state === "unknown") || message.classificationAttempts?.some(attempt => attempt.state === "unknown"));
+  return !!value.turns?.some(turn => turn.state === "unknown" && !manuallyClosedTurn(value, turn)) || !!value.transport?.messages.some(message => !manuallyClosedMessage(value, message) && (message.status === "unknown" || message.attempts?.some(attempt => attempt.state === "unknown") || message.classificationAttempts?.some(attempt => attempt.state === "unknown")));
 }
 function hasActiveExecution(value: Conversation): boolean {
-  return !!value.turns?.some(turn => ["starting", "running"].includes(turn.state)) || !!value.transport?.messages.some(message => message.status === "running" && (!message.deliveries || message.deliveries.some(delivery => ["starting", "running"].includes(delivery.state))));
+  return !!value.turns?.some(turn => ["starting", "running"].includes(turn.state) && !manuallyClosedTurn(value, turn)) || !!value.transport?.messages.some(message => !manuallyClosedMessage(value, message) && message.status === "running" && (!message.deliveries || message.deliveries.some(delivery => ["starting", "running"].includes(delivery.state))));
 }
 function cancelQueuedMessages(value: Conversation): void {
   for (const message of value.transport?.messages ?? []) if (message.status === "queued") {
@@ -187,7 +195,7 @@ export function requestConversationControl(value: Conversation, kind: "pause" | 
 }
 
 export function memberRemovalImpact(value: Conversation, participantId: string) {
-  const pendingMessageIds = (value.transport?.messages ?? []).filter(message => (message.effectiveParticipantIds ?? message.addressedParticipantIds).includes(participantId)
+  const pendingMessageIds = (value.transport?.messages ?? []).filter(message => ["queued", "running", "needs_user_choice"].includes(message.status) && (message.effectiveParticipantIds ?? message.addressedParticipantIds).includes(participantId)
     && !message.deliveries?.some(delivery => delivery.participantId === participantId && ["succeeded", "failed", "cancelled", "unknown"].includes(delivery.state))).map(message => message.id);
   const workItemIds = (value.work ?? []).filter(work => !terminal(work.goal.state) && (work.authority.ownerParticipantId === participantId || work.authority.coordinatorParticipantId === participantId
     || work.tasks.some(t => !["done", "failed", "cancelled"].includes(t.state) && (t.ownerId === participantId || t.reviewerId === participantId)))).map(work => work.goal.id);

@@ -33,8 +33,12 @@ export function commitConversationIntent(value: Conversation, input: Conversatio
   }
   if (proposal.kind === "control" && proposal.action === "primary.set") {
     if (!proposal.targetParticipantId) { choose(); return; }
-    applyMemberControl(value, { kind: "primary.set", targetParticipantId: proposal.targetParticipantId, expectedPrimaryRevision: value.primaryRevision }, message.id);
-    message.status = "succeeded"; return;
+    // The control request itself is consumed atomically; every other unfinished
+    // request still participates in the same idle guard.
+    const previousStatus = message.status; message.status = "succeeded";
+    try { applyMemberControl(value, { kind: "primary.set", targetParticipantId: proposal.targetParticipantId, expectedPrimaryRevision: value.primaryRevision }, message.id); }
+    catch (error) { message.status = previousStatus; throw error; }
+    return;
   }
   const work = value.work?.find(work => work.goal.id === proposal.targetWorkItemId);
   if (!work) { choose(); return; }

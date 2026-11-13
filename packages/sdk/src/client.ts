@@ -33,6 +33,7 @@ export type ConversationCommand = {kind:"files.configure";expectedScopeRevision:
   | { kind: "execution.control"; executionId: string; action: "pause" | "resume" | "cancel"; expectedExecutionRevision: number; allowance?: { calls: number; durationMs: number } }
   | { kind: "message.edit"; messageId: string; text: string } | { kind: "message.cancel"; messageId: string }
   | { kind: "message.deliver"; messageId: string }
+  | ({ kind: "request.close"; expectedRequestRevision: number } & ({ executionId: string; workItemId?: never } | { workItemId: string; executionId?: never }))
   | { kind: "invite"; participant: { profileId: string; name: string; responsibility?: string; profile?: { toolId: string; model: string; reasoningEffort: string } }; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }
   | { kind: "history.grant"; participantId: string; expectedEpoch: number; expectedScopeRevision: number; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }
   | { kind: "attachment.add"; attachment: { id: string; name: string; mimeType: string; size: number; contentHash: string; source: unknown; permissions: Array<{ participantId: string; access: "read" | "edit" }> } }
@@ -55,6 +56,8 @@ export interface ConversationView {
   executionRootId?:string|null; executionRoot?:{id:string;path:string;kind:"source"|"worktree"}; fileScope?:{revision:number;grants:FileGrant[]};
   primaryParticipantId: string; primaryRevision: number;
   capabilities?: { routingVersions: number[] };
+  primaryChange?: { allowed: boolean; reasons: Array<{ code: string; messageId?: string }> };
+  requestClosures?: Array<{ executionId?: string; workItemId?: string; expectedRequestRevision: number; messageId: string | null; allowed: boolean; participantIds: string[] }>;
   attachments?: Array<{ id: string; conversationId: string; name: string; mimeType: string; size: number; contentHash: string; permissionRevision: number; permissions: Array<{ participantId: string; access: "read" | "edit"; revision: number }> }>;
   work?: Array<{ goal: { id: string; title: string; state: string; revision: number }; authority: { originMessageId?:string|null; coordinatorParticipantId: string; authorityRevision: number }; tasks: Array<{ id: string; title: string; state: string; ownerId: string | null; revision: number }>; resultRevision?: number; resultMessageId?: string | null }>;
   executions?: MessageExecution[];
@@ -82,6 +85,7 @@ export interface MessageExecution {
   budget: { calls: number; maxCalls: number; elapsedMs: number; maxDurationMs: number };
   resultMessageId: string | null; closingMessageId: string | null;
   nonParticipation?: Array<{ participantId: string; reason: string; sourceMessageId: string }>;
+  manualClose?: { requestId: string; closedAt: string; resultUnverified: true; turnProofs: Array<{ turnId: string; evidenceHash: string }> };
   delegations: Array<{ id: string; parentId: string | null; ownerParticipantId: string; reviewerParticipantId: string | null; request: string; dependsOn: string[]; depth: number; revision: number;
     state: "queued" | "running" | "waiting" | "reviewing" | "changes_requested" | "done" | "failed" | "cancelled"; inputMessageIds: string[]; dispatchMessageId: string | null; resultMessageId: string | null; reviewMessageId?: string | null; failureCode?: string }>;
 }
@@ -93,7 +97,7 @@ export type ExecutionRootCommand=ExecutionConfigure|{operation:"preview"}|{opera
 export interface ExecutionRootResults {configure:{root:ConversationExecutionRoot;permissionsReset:true;executionEpoch:number};preview:ExecutionPreview;apply:ExecutionApplied}
 export interface ExecutionRootStatus {root:ConversationExecutionRoot|null;pending:{requestId:string;reason:"configure"|"apply";requestHash:string;wasFrozen:boolean}|null;executionEpoch:number;scopeRevision:number}
 export class AgentMeshClientError extends Error {
-  constructor(readonly code: string, readonly status?: number) { super(status ? `${code} (${status})` : code); this.name = "AgentMeshClientError"; }
+  constructor(readonly code: string, readonly status?: number, readonly details?: Record<string, unknown>) { super(status ? `${code} (${status})` : code); this.name = "AgentMeshClientError"; }
 }
 const safeId = (value: string) => { if (!/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}$/.test(value)) throw new AgentMeshClientError("INVALID_ID"); return encodeURIComponent(value); };
 
@@ -135,7 +139,7 @@ export class ConversationClient {
     try { value = JSON.parse(Buffer.concat(chunks).toString("utf8")); }
     catch { throw new AgentMeshClientError("INVALID_RESPONSE", response.status); }
     if (value === null || typeof value !== "object") throw new AgentMeshClientError("INVALID_RESPONSE", response.status);
-    if (!response.ok) throw new AgentMeshClientError(typeof value.code === "string" ? value.code : "REQUEST_REJECTED", response.status);
+    if (!response.ok) throw new AgentMeshClientError(typeof value.code === "string" ? value.code : "REQUEST_REJECTED", response.status, value);
     return value as T;
   }
   openWorkspace(path: string, requestId: string = randomUUID()): Promise<Workspace> { return this.request("/api/v1/workspaces", { path, requestId }); }

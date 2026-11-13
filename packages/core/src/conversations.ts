@@ -4,7 +4,7 @@ import { ConversationAttachmentSchema } from "./conversation-attachments.js";
 import { WorkItemSchema } from "./work-items.js";
 import { RoomGoalSchema, RoomTaskSchema } from "./rooms.js";
 import { ExecutionRootSchema, FileScopeSchema, FileSourceSchema } from "./conversation-files.js";
-import { ConversationExecutionSchema } from "./conversation-executions.js";
+import { ConversationExecutionSchema, ConversationManualCloseSchema } from "./conversation-executions.js";
 
 const Id = z.string().min(1).max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/);
 const Text = z.string().min(1);
@@ -64,6 +64,7 @@ export const ConversationTurnSchema = z.strictObject({
   state: z.enum(["starting", "running", "succeeded", "failed", "cancelled", "unknown"]),
 });
 export const ConversationWorkSchema = z.strictObject({ goal: RoomGoalSchema, authority: WorkItemSchema, tasks: z.array(RoomTaskSchema),
+  manualClose: ConversationManualCloseSchema.optional(),
   execution: z.strictObject({rootId:Id,scopeRevision:Revision,evidence:z.array(z.strictObject({operation:z.string().max(16),path:z.string().max(4096),hash:Hash,passed:z.boolean().optional()})).max(512).optional()}).optional(),
   pendingControl: z.strictObject({ kind: z.enum(["pause", "cancel", "fail"]), requestedAt: z.string().datetime() }).optional(),
   supplements: z.array(z.strictObject({ id: Id, messageId: Id, deliveryId: Id, state: z.enum(["pending", "consumed", "undelivered"]), authorityRevision: Revision, consumedTurnId: Id.nullable() })).optional(),

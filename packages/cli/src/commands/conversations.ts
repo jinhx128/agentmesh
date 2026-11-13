@@ -11,6 +11,7 @@ export async function conversationsCommand(args: string[]): Promise<number> {
     send: ["--workspace-id", "--text", "--request-id", "--participant-id", "--expected-primary-revision", "--intent"], events: ["--workspace-id", "--after", "--limit", "--follow"],
     pause: ["--workspace-id", "--request-id", "--expected-revision"], resume: ["--workspace-id", "--request-id", "--expected-revision"],
     execution: ["--workspace-id", "--request-id", "--expected-revision", "--execution-id", "--execution-revision", "--action", "--add-calls", "--add-duration-ms"],
+    close: ["--workspace-id", "--request-id", "--expected-revision", "--execution-id", "--work-item-id", "--request-revision"],
     delete: ["--workspace-id", "--request-id", "--expected-revision"] };
   let invalid = !Object.hasOwn(flags, operation);
   if (invalid) { console.error("usage: agentmesh conversations create|list|show|send|events|pause|resume|delete"); return 2; }
@@ -38,11 +39,13 @@ export async function conversationsCommand(args: string[]): Promise<number> {
   if (operation === "send" && (primaryRevision !== undefined && (!Number.isSafeInteger(primaryRevision) || primaryRevision < 0) || selected.length > 1 && primaryRevision === undefined)) {
     console.error("多成员请求由主 Agent 协调；请先查看会话，再提供 --expected-primary-revision <revision>。"); return 2;
   }
-  if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 0) || ["pause", "resume", "delete", "invite", "command", "execution"].includes(operation) && revision === undefined) {
+  if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 0) || ["pause", "resume", "delete", "invite", "command", "execution", "close"].includes(operation) && revision === undefined) {
     console.error("controls require --expected-revision <nonnegative integer>"); return 2;
   }
   const executionId = optionValue(rest, "--execution-id"), action = optionValue(rest, "--action"), executionRevision = Number(optionValue(rest, "--execution-revision"));
   const addCalls = optionValue(rest, "--add-calls"), addDuration = optionValue(rest, "--add-duration-ms");
+  const workItemId = optionValue(rest, "--work-item-id"), requestRevision = Number(optionValue(rest, "--request-revision"));
+  if (operation === "close" && (!!executionId === !!workItemId || !Number.isSafeInteger(requestRevision) || requestRevision < 0)) { console.error("close requires one --execution-id or --work-item-id, --request-revision and --expected-revision; it ends the whole request with unverified results"); return 2; }
   if (operation === "execution" && (!executionId || !["pause", "resume", "cancel"].includes(action ?? "") || !Number.isSafeInteger(executionRevision) || executionRevision < 0
     || (addCalls !== undefined || addDuration !== undefined) && (action !== "resume" || !Number.isSafeInteger(Number(addCalls)) || Number(addCalls) < 1 || Number(addCalls) > 32 || !Number.isSafeInteger(Number(addDuration)) || Number(addDuration) < 1000 || Number(addDuration) > 1800000))) {
     console.error("execution requires --execution-id, --execution-revision and --action pause|resume|cancel; a resume allowance requires --add-calls 1..32 and --add-duration-ms 1000..1800000"); return 2;
@@ -60,6 +63,7 @@ export async function conversationsCommand(args: string[]): Promise<number> {
   else if (operation === "invite") result = await client.command(workspaceId!, conversationId, { kind: "invite", ...(JSON.parse(readFileSync(optionValue(rest, "--file")!, "utf8"))) }, requestId, revision);
   else if (operation === "list") result = await client.list(workspaceId);
   else if (operation === "show" || operation === "status") result = await client.show(workspaceId!, conversationId);
+  else if (operation === "close") result = await client.command(workspaceId!, conversationId, { kind: "request.close", expectedRequestRevision: requestRevision, ...(executionId ? { executionId } : { workItemId: workItemId! }) }, requestId, revision);
   else if (operation === "execution") result = await client.controlExecution(workspaceId!, conversationId, { executionId: executionId!, action: action as "pause" | "resume" | "cancel", expectedExecutionRevision: executionRevision,
     ...(addCalls !== undefined ? { allowance: { calls: Number(addCalls), durationMs: Number(addDuration) } } : {}) }, requestId, revision!);
   else if (operation === "send") result = rest.includes("--intent")

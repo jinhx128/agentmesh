@@ -1,6 +1,7 @@
 import type { Conversation } from "@agentmesh/core";
 import { ConversationControlError } from "./control-error.js";
 import { coordinatedQueueHolders, queueRecipients, queueSequence } from "./member-queue.js";
+import { manuallyClosedTurn } from "./primary-idle.js";
 
 /** A root waits on another root only through an owned member or an earlier
  * member FIFO entry. Never expose this graph: hidden roots may participate. */
@@ -22,7 +23,7 @@ export function assertDelegationWaitGraph(value: Conversation): void {
   };
   for (const op of operations) {
     for (const holder of holders) if (holder.participantId === op.member) add(op.root, holder.root.id);
-    for (const turn of value.turns ?? []) if (turn.participantId === op.member && ["starting", "running", "unknown"].includes(turn.state)) {
+    for (const turn of value.turns ?? []) if (turn.participantId === op.member && ["starting", "running", "unknown"].includes(turn.state) && !manuallyClosedTurn(value, turn)) {
       const source = byId.get(turn.messageId); if (source) add(op.root, rootOf(source));
     }
     for (const earlier of operations) if (earlier.member === op.member && earlier.position < op.position) add(op.root, earlier.root);

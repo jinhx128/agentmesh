@@ -49,7 +49,8 @@ export function activityNotice(value: Conversation, before: Snapshot | undefined
     ...(before.primary !== value.primaryParticipantId ? [`主 Agent：${name(value, before.primary)} → ${name(value, value.primaryParticipantId)}`] : []),
   ]);
   if (command?.kind === "primary.set" && before.primary !== value.primaryParticipantId)
-    return notice("membership", "切换了主 Agent", [`${name(value, before.primary)} → ${name(value, value.primaryParticipantId)}`, "后续未指定接收成员的新消息由新主 Agent 接收；已有消息不改投。"]);
+    return notice("membership", "切换了主 Agent", [`${name(value, before.primary)} → ${name(value, value.primaryParticipantId)}`, "下次回复时补齐可见记录；已有消息不改投。"]);
+  if (command?.kind === "request.close") return notice("control", "已结束此请求（结果未核实）", ["已核实相关进程退出；保留原结果和未知证据，不再生成主 Agent 汇总。"]);
   if (command?.kind === "history.grant") {
     const added = command.grant.selectedMessageIds.filter(id => !before.history.includes(id)).length;
     return notice("history", `更新了 ${name(value, command.participantId)} 的旧记录选择`, [`新增选择 ${added} 条旧记录；当前选择 ${command.grant.selectedMessageIds.length} 条。`, "这些记录在后续调用中按增量提供，此处不表示已送达。"]);

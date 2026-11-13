@@ -2,7 +2,7 @@ import type { Conversation, ConversationTransport } from "@agentmesh/core";
 
 type Message = ConversationTransport["messages"][number];
 export function coordinatedQueueHolders(value: Conversation) {
-  return (value.executions ?? []).filter(e => !["completed", "failed", "cancelled"].includes(e.state) || value.turns?.some(t => t.executionId === e.id && ["starting", "running", "unknown"].includes(t.state)))
+  return (value.executions ?? []).filter(e => !e.manualClose && (!["completed", "failed", "cancelled"].includes(e.state) || value.turns?.some(t => t.executionId === e.id && ["starting", "running", "unknown"].includes(t.state))))
     .flatMap(e => {
       const root = value.transport?.messages.find(m => m.id === e.rootMessageId);
       return root?.routing?.mode === "coordinated" ? [{ root, execution: e, participantId: root.routing.coordinatorParticipantId }] : [];

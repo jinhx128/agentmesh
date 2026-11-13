@@ -79,12 +79,16 @@ test("restart freezes are timestamped once and retained across subsequent owners
   assert.deepEqual(api.store.read(w, c).transport!.events.filter(e => e.kind === "queue.frozen"), freezes);
 }));
 
-test("removing a member records explicit redirect and primary succession without rewriting prior notices", () => fixture(async ({ api, client, w, c }) => {
+test("removing a non-primary member records a legacy redirect without rewriting prior notices", () => fixture(async ({ api, client, w, c }) => {
   const initial = await client.show(w, c), [a, b] = initial.participants;
-  const sent = await client.send(w, c, "for A"); const value = await client.show(w, c);
+  await client.command(w, c, { kind: "primary.set", targetParticipantId: b.id }, "switch-before", initial.revision);
+  // Legacy unversioned queued messages retain their explicit redirect contract.
+  const sent = await client.send(w, c, "for A", "send", [a.id]);
+  await api.update(w, c, v => { delete v.transport!.messages[0].routing; }, "fixture.legacy");
+  const value = await client.show(w, c);
   await client.command(w, c, { kind: "member.remove", participantId: a.id, pendingMessages: { kind: "redirect", participantId: b.id } }, "redirect", value.revision);
   const events = (await client.events(w, c)).events;
-  assert.match(events.at(-1)!.notice!.details.join(" "), /改投给 B.*A → B/);
+  assert.match(events.at(-1)!.notice!.details.join(" "), /改投给 B/);
   assert.deepEqual(api.store.read(w, c).transport!.messages.find(m => m.id === sent.messageId)?.effectiveParticipantIds, [b.id]);
   const stored = api.store.read(w, c); stored.participants[1].name = "renamed"; stored.revision++; await api.store.save(stored, stored.revision - 1);
   assert.deepEqual((await client.events(w, c)).events, events, "snapshot must not use current member names");
@@ -119,7 +123,7 @@ test("queue edits and cancellations are deduplicated by receipt and never become
   await client.command(w, c, command, "edit-once", original.revision);
   await client.command(w, c, command, "edit-once", original.revision);
   const edited = await client.show(w, c);
-  await assert.rejects(client.command(w, c, { kind: "member.remove", participantId: original.primaryParticipantId }, "refused", edited.revision), /PENDING_MESSAGE_DECISION_REQUIRED/);
+  await assert.rejects(client.command(w, c, { kind: "member.remove", participantId: original.primaryParticipantId }, "refused", edited.revision), /PRIMARY_CHANGE_BUSY/);
   const events: any[] = (await client.events(w, c)).events;
   assert.equal(events.filter(e => e.notice && e.kind === "conversation.message.edit").length, 1);
   assert.equal(events.some(e => e.requestId === "refused"), false);
@@ -148,7 +152,9 @@ test("configuration is announced only when applied at the next safe turn, preser
 }));
 
 test("timeline pages interleave notices and messages with stable positions, bounded event-only pages and old records labelled without fabricated times", () => fixture(async ({ api, client, w, c, timeline }) => {
-  await client.send(w, c, "one"); let value = await client.show(w, c);
+  await client.send(w, c, "one");
+  await api.update(w, c, v => { v.transport!.messages[0].status = "succeeded"; }, "fixture.completed");
+  let value = await client.show(w, c);
   await client.command(w, c, { kind: "primary.set", targetParticipantId: value.participants[1].id }, "switch", value.revision);
   await client.send(w, c, "two");
   const latest = await timeline(undefined, 2), earlier = await timeline(latest.nextBefore, 2);
@@ -158,6 +164,8 @@ test("timeline pages interleave notices and messages with stable positions, boun
   assert.deepEqual(all.map(e => e.position), [1, 2, 3, 4]);
   assert.equal(earlier.hasMore, false);
   assert.deepEqual((await timeline()).entries, all);
+  value = await client.show(w, c);
+  await api.update(w, c, v => { v.transport!.messages.at(-1)!.status = "succeeded"; }, "fixture.completed");
   value = await client.show(w, c);
   for (let i = 0; i < 6; i++) {
     await client.command(w, c, { kind: "primary.set", targetParticipantId: value.participants[i % 2].id }, `switch-${i}`, value.revision);

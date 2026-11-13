@@ -51,6 +51,7 @@ export function positionalArgs(args: string[]): string[] {
   const optionsWithValues = new Set([
     "--workspace-id", "--request-id", "--expected-revision", "--expected-primary-revision", "--after", "--limit", "--participant-id", "--permissions-file", "--mime-type",
     "--execution-id", "--execution-revision", "--action", "--add-calls", "--add-duration-ms",
+    "--work-item-id", "--request-revision",
     "--agent",
     "--prompt",
     "--prompt-file",

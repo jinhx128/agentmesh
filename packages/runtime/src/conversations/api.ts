@@ -11,6 +11,8 @@ import { attachmentAccess } from "./attachments.js";
 import { freezeMessageRouting } from "./routing.js";
 import { assertDelegationWaitGraph } from "./wait-graph.js";
 import { executionStateSnapshot, executionStateChanges } from "./context-state.js";
+import { primaryChangeStatus } from "./primary-idle.js";
+import { closeConversationRequest, requestCloseStatus } from "./request-close.js";
 import { expandHistoryGrant, validateHistorySelection } from "./grants.js";
 import { commitConversationIntent } from "./intent-routing.js";
 import { applyWorkControl, queueWorkContinuation, acceptWorkResult } from "./work-controls.js";
@@ -58,7 +60,9 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     const limit = maxBytes + extraBytes - (reserveControlSpace ? Math.min(64 * 1024, Math.floor(maxBytes / 4)) : 0);
     if (Buffer.byteLength(JSON.stringify(conversation)) > limit) throw new ApiError(413, "CONVERSATION_LIMIT_REACHED");
   };
-  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, capabilities: { routingVersions: [1] },
+  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, capabilities: { routingVersions: [1] }, primaryChange: primaryChangeStatus(conversation),
+    requestClosures: [...(conversation.executions ?? []).filter(e => !e.manualClose && !["completed", "cancelled"].includes(e.state)).map(e => ({ executionId: e.id, expectedRequestRevision: e.revision, messageId: e.rootMessageId, ...requestCloseStatus(conversation, { executionId: e.id }, store.root) })),
+      ...(conversation.work ?? []).filter(w => !w.manualClose && !["completed", "cancelled"].includes(w.goal.state)).map(w => ({ workItemId: w.goal.id, expectedRequestRevision: w.goal.revision, messageId: w.authority.originMessageId, ...requestCloseStatus(conversation, { workItemId: w.goal.id }, store.root) }))].map(({ turnProofs: _proofs, ...safe }) => safe),
     ...(conversation.transport ? { transport: { queue: conversation.transport.queue,
       messages: conversation.transport.messages.slice(-messages), events: [],
       messageCount: conversation.transport.messages.length, eventCount: conversation.transport.events.length } } : {}),
@@ -292,6 +296,12 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           const states = executionStateSnapshot(value);
           let messageId: string | undefined;
           let controlState: "stopping" | "paused" | "deleted" | undefined;
+          if (command.kind === "primary.set" && command.targetParticipantId === value.primaryParticipantId) {
+            if (command.expectedPrimaryRevision !== undefined && command.expectedPrimaryRevision !== value.primaryRevision) throw new ApiError(409, "PRIMARY_REVISION_CONFLICT");
+            value.revision++;
+            const result = { conversationId: value.id, revision: value.revision, sequence: transport.events.length };
+            transport.receipts.push({ requestId: envelope.requestId, digest: hash, result }); assertBound(value, true); await store.save(value, revision); return result;
+          }
           if (command.kind === "send" || command.kind === "intent.submit" || command.kind === "work.create") {
             if(command.attachmentIds?.length&&!value.executionRoot){const w=store.listClientWorkspaces().find(w=>w.id===workspaceId)!;value.executionRoot={id:`source:${workspaceId}`,workspaceId,path:w.path,dev:w.dev,ino:w.ino,kind:"source"};value.executionRootId=value.executionRoot.id;value.fileScope??={revision:0,grants:[]};}
             for (const attachmentId of command.attachmentIds ?? []) {
@@ -315,6 +325,8 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (value.pendingControl || value.state !== "active" || transport.queue.frozen) throw new ApiError(409, "CONVERSATION_NOT_ACTIVE");
             if (command.allowance && command.action !== "resume") throw new ApiError(400, "EXECUTION_ALLOWANCE_INVALID");
             controlMessageExecution(value, command.executionId, command.action, command.expectedExecutionRevision, command.allowance);
+          } else if (command.kind === "request.close") {
+            closeConversationRequest(value, command, envelope.requestId, store.root);
           } else if (command.kind === "work.create") {
             if (value.pendingControl?.kind === "delete") throw new ApiError(409, "CONVERSATION_DELETING");
             messageId = randomUUID(); const participants = command.participantIds ?? [value.primaryParticipantId];
@@ -488,7 +500,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
         });
         if (!response.headersSent) json(response, 200, result);
       } catch (error) {
-        if (error instanceof ApiError) json(response, error.status, { code: error.code });
+        if (error instanceof ApiError) json(response, error.status, { code: error.code, ...error.details });
         else if ((error as Error).name === "ZodError") json(response, 400, { code: "INVALID_ENVELOPE" });
         else json(response, 503, { code: "AUTHORITY_UNAVAILABLE" });
       }

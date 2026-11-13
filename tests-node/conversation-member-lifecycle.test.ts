@@ -23,9 +23,10 @@ async function fixture(run: (value: { api: ReturnType<typeof createConversationA
 }
 
 test("member removal requires an explicit disposition for pending messages", () => fixture(async ({ client, workspaceId: w, conversationId: c }) => {
-  await client.send(w, c, "retain this request");
+  const initial = await client.show(w, c);
+  await client.send(w, c, "retain this request", "request", [initial.participants[1].id]);
   const before = await client.show(w, c);
-  await assert.rejects(client.command(w, c, { kind: "member.remove", participantId: before.primaryParticipantId }, "remove", before.revision), /PENDING_MESSAGE_DECISION_REQUIRED/);
+  await assert.rejects(client.command(w, c, { kind: "member.remove", participantId: before.participants[1].id }, "remove", before.revision), /PENDING_MESSAGE_DECISION_REQUIRED/);
   assert.equal((await client.show(w, c)).participants[0].enabled, true);
 }));
 
@@ -42,15 +43,18 @@ test("unknown active ownership blocks removal and deletion without losing eviden
   stored.transport!.messages[0].status = "unknown";
   stored.transport!.messages[0].attempts = [{ id: "attempt", epoch: 1, state: "unknown", code: "lost", unspawned: false, startedAt: new Date().toISOString(), endedAt: null }];
   stored.revision++; await api.store.save(stored, revision);
-  await assert.rejects(client.command(w, c, { kind: "member.remove", participantId: stored.primaryParticipantId }, "remove", stored.revision), /WAITING_RECONCILE/);
+  await assert.rejects(client.command(w, c, { kind: "member.remove", participantId: stored.primaryParticipantId }, "remove", stored.revision), /PRIMARY_CHANGE_BUSY/);
   await assert.rejects(client.command(w, c, { kind: "delete" }, "delete", stored.revision), /WAITING_RECONCILE/);
   assert.equal((await client.show(w, c)).transport?.messages[0].status, "unknown");
 }));
 
-test("redirect preserves original recipients and removing a primary requires a replacement", () => fixture(async ({ client, workspaceId: w, conversationId: c }) => {
+test("legacy redirect preserves recipients, while busy primary removal is rejected", () => fixture(async ({ api, client, workspaceId: w, conversationId: c }) => {
   await client.send(w, c, "for A"); const before = await client.show(w, c), [a, b] = before.participants;
-  await assert.rejects(client.command(w, c, { kind: "member.remove", participantId: a.id, pendingMessages: { kind: "redirect", participantId: b.id } }, "missing-replacement", before.revision), /PRIMARY_REPLACEMENT_REQUIRED/);
-  await client.command(w, c, { kind: "member.remove", participantId: a.id, replacementParticipantId: b.id, pendingMessages: { kind: "redirect", participantId: b.id } }, "redirect", before.revision);
+  await assert.rejects(client.command(w, c, { kind: "member.remove", participantId: a.id, pendingMessages: { kind: "redirect", participantId: b.id } }, "missing-replacement", before.revision), /PRIMARY_CHANGE_BUSY/);
+  // Persist a pre-routing broadcast fixture; new sends must retain frozen routing.
+  await api.update(w, c, v => { v.primaryParticipantId = b.id; v.primaryRevision++; delete v.transport!.messages[0].routing; }, "fixture.legacy");
+  const legacy = await client.show(w, c);
+  await client.command(w, c, { kind: "member.remove", participantId: a.id, pendingMessages: { kind: "redirect", participantId: b.id } }, "redirect", legacy.revision);
   const after = await client.show(w, c), message = after.transport!.messages[0];
   assert.deepEqual(message.addressedParticipantIds, [a.id]); assert.deepEqual(message.effectiveParticipantIds, [b.id]); assert.equal(message.status, "queued");
   await client.command(w, c, { kind: "delete" }, "delete", after.revision);
@@ -59,8 +63,10 @@ test("redirect preserves original recipients and removing a primary requires a r
 
 test("cancelling one recipient of a multi-recipient message preserves the other recipient", () => fixture(async ({ api, client, workspaceId: w, conversationId: c }) => {
   const value = await client.show(w, c), [a, b, next] = value.participants;
-  await client.send(w, c, "shared", "shared", [a.id, b.id]);
-  const queued = api.store.read(w, c); queued.transport!.messages[0].deliveries = [{ participantId: a.id, turnId: "turn-a", state: "succeeded", outputMessageId: null }]; queued.transport!.messages[0].status = "running"; queued.revision++; await api.store.save(queued, queued.revision - 1);
+  await client.send(w, c, "shared", "shared", [a.id]);
+  const queued = api.store.read(w, c); delete queued.transport!.messages[0].routing;
+  queued.transport!.messages[0].addressedParticipantIds = [a.id, b.id]; queued.transport!.messages[0].effectiveParticipantIds = [a.id, b.id];
+  queued.transport!.messages[0].deliveries = [{ participantId: a.id, turnId: "turn-a", state: "succeeded", outputMessageId: null }]; queued.transport!.messages[0].status = "running"; queued.revision++; await api.store.save(queued, queued.revision - 1);
   await client.command(w, c, { kind: "member.remove", participantId: b.id, replacementParticipantId: next.id, pendingMessages: { kind: "cancel" } }, "cancel-one", queued.revision);
   const after = api.store.read(w, c); assert.deepEqual(after.transport!.messages[0].effectiveParticipantIds, [a.id]); assert.equal(after.transport!.messages[0].status, "running"); assert.equal(after.participants.find(p => p.id === b.id)?.enabled, false);
 }));
@@ -72,7 +78,7 @@ test("model changes freeze the old turn and require explicit replacement before 
   await assert.rejects(client.command(w, c, { kind: "member.config", participantId: a.id, profile }, "implicit", value.revision), /SESSION_REPLACEMENT_CONFIRMATION_REQUIRED/);
   const changed = await client.command(w, c, { kind: "member.config", participantId: a.id, profile, expectedEpoch: 1, replaceSession: true }, "explicit", value.revision);
   const frozen = api.store.read(w, c); assert.equal(frozen.participants[0].profile!.model, "test"); assert.equal(frozen.turns![0].profile.model, "test"); assert.equal(frozen.participants[0].pendingConfig!.revision, 1);
-  await client.command(w, c, { kind: "primary.set", targetParticipantId: frozen.participants[1].id }, "switch", changed.revision);
+  await assert.rejects(client.command(w, c, { kind: "primary.set", targetParticipantId: frozen.participants[1].id }, "switch", changed.revision), /PRIMARY_CHANGE_BUSY/);
   const next = await client.send(w, c, "next A", "next-a", [a.id]);
   const ready = api.store.read(w, c); ready.turns![0].state = "succeeded"; ready.transport!.messages[0].status = "succeeded";
   ready.transport!.messages[0].attempts![0].state = "succeeded";
@@ -91,7 +97,7 @@ test("work handoff fences late coordinator actions and retains unrelated executi
   value.work = [{ goal, authority: { id: goal.id, conversationId: c, originMessageId: null, presentation: "lightweight", ownerParticipantId: a.id, coordinatorParticipantId: a.id, authorityRevision: 0, budgetRevision: 0 },
     tasks: [{ id: "t", goalId: goal.id, revision: 0, title: "B continues", ownerId: b.id, reviewerId: null, reviewBaselineRevision: 0, stale: false, criteria: ["done"], required: true, waiver: null, acceptance: null, state: "running", suspended: false, dependsOn: [], waitingOn: [], priority: 0, nextStep: null }] }];
   value.revision++; await api.store.save(value, value.revision - 1);
-  await assert.rejects(client.command(w, c, { kind: "member.remove", participantId: a.id }, "unsafe-remove", value.revision), /MEMBER_WORK_HANDOFF_REQUIRED/);
+  await assert.rejects(client.command(w, c, { kind: "member.remove", participantId: a.id }, "unsafe-remove", value.revision), /PRIMARY_CHANGE_BUSY/);
   const result = await client.command(w, c, { kind: "work.handoff", workItemId: goal.id, targetParticipantId: next.id, expectedAuthorityRevision: 0, reason: "user transfer" }, "handoff", value.revision);
   const after = api.store.read(w, c); assert.equal(after.work![0].goal.state, "active"); assert.equal(after.work![0].tasks[0].ownerId, b.id); assert.equal(after.work![0].authority.ownerParticipantId, next.id);
   assert.throws(() => assertWorkCoordinator(after, goal.id, a.id, 0), /WORK_AUTHORITY_CONFLICT/);
