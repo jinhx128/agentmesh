@@ -6,6 +6,16 @@ import { conversationTools } from "../packages/runtime/src/conversations/tools.j
 
 const catalog = async () => ({ models: ["gpt-5.5", "claude-sonnet-5"], reasoningEfforts: ["none"] });
 
+test("an unreadable model catalog is unavailable rather than an unsupported profile", async () => {
+  for (const diagnosticCode of ["PROFILE_UNAVAILABLE", "PROVIDER_AUTH_REQUIRED"]) {
+    let prepared = false;
+    await assert.rejects(validateConversationProfile({ toolId: "antigravity-cli", model: "gemini-3.8-flash-medium", reasoningEffort: "medium" },
+      async () => ({ models: [], reasoningEfforts: ["none"], diagnostic: "读取失败", diagnosticCode }), async () => { prepared = true; }),
+      new RegExp(`^Error: ${diagnosticCode}$`));
+    assert.equal(prepared, false);
+  }
+});
+
 test("conversation creation rejects providers without a verified session protocol", async () => {
   await assert.rejects(
     validateConversationProfile({ toolId: "cursor-agent", model: "gpt-5.5", reasoningEffort: "none" }, catalog, async () => {}),

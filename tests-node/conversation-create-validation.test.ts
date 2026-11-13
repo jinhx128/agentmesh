@@ -9,6 +9,7 @@ import { createConversationApi } from "../packages/runtime/src/conversations/api
 import { validateConversationProfile } from "../packages/runtime/src/conversations/profile-validation.js";
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
+import { createStudioApiClient, StudioApiError } from "../apps/studio-web/src/api/client.js";
 
 for (const count of [3, 5]) {
   test(`creation validates ${count} members without exhausting the two discovery workers`, async t => {
@@ -40,5 +41,16 @@ parentPort.close();`);
     const invalid = { ...input, participants: input.participants.map((p, index) => index === 2 ? { ...p, profile: { ...p.profile, model: "missing" } } : p) };
     await assert.rejects(client.create(invalid, "invalid-team"), /UNSUPPORTED_PROFILE/);
     assert.equal(api.store.list().length, 1, "a rejected member must not leave a partial conversation");
+    const desktop = createStudioApiClient({ baseUrl: service.endpoint.url, token: service.endpoint.token, fetch: (url, init) => {
+      const headers = new Headers(init?.headers);
+      headers.set("x-agentmesh-instance-id", service.endpoint.instanceId); headers.set("x-agentmesh-epoch", String(service.endpoint.epoch));
+      headers.set("x-agentmesh-protocol-version", "1"); headers.set("x-agentmesh-data-version", "1");
+      return fetch(url, { ...init, headers });
+    } });
+    await assert.rejects(desktop.postJson("/api/v1/conversations", { schemaVersion: 1, clientId: "desktop", requestId: "invalid-desktop", input: invalid }), error => {
+      assert.ok(error instanceof StudioApiError);
+      assert.equal((error as any).details?.participantIndex, 2);
+      return true;
+    });
   });
 }

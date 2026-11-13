@@ -74,7 +74,8 @@ export class AntigravityAcp {
       }
       if (!Number.isSafeInteger(message.id) || !this.pending.has(message.id)) throw new Error();
       const pending = this.pending.get(message.id)!; this.pending.delete(message.id);
-      if (message.error) pending.reject(new Error(pending.method === "session/load" ? "AGY_ACP_SESSION_UNAVAILABLE" : "AGY_ACP_PROVIDER_ERROR"));
+      if (message.error) pending.reject(new Error(message.error.code === -32000 && message.error.message === "Authentication required"
+        ? "PROVIDER_AUTH_REQUIRED" : pending.method === "session/load" ? "AGY_ACP_SESSION_UNAVAILABLE" : "AGY_ACP_PROVIDER_ERROR"));
       else if (record(message.result)) pending.resolve(message.result);
       else pending.reject(new Error("AGY_ACP_INVALID_RESULT"));
     } catch { this.fail("AGY_ACP_PROTOCOL_INVALID"); }

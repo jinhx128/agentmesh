@@ -56,7 +56,7 @@ function send(v){process.stdout.write(JSON.stringify({jsonrpc:'2.0',...v})+'\\n'
 function config(){return [{id:'model',type:'select',currentValue:model,options:['gemini-fixture','claude-fixture'].map(value=>({value,name:value}))},...(model.startsWith('gemini')?[{id:'thought_level',type:'select',currentValue:effort,options:['low','medium','high'].map(value=>({value,name:value}))}]:[])];}
 rl.createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line),p=m.params||{};fs.appendFileSync(root+'/rpc.jsonl',JSON.stringify({method:m.method,params:p,home,cwd:process.cwd()})+'\\n');
 if(m.method==='initialize')return send({id:m.id,result:{protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.5'},agentCapabilities:{loadSession:true,promptCapabilities:{image:scenario!=='no-image'}}}});
-if(m.method==='session/new'){session='agy-'+crypto.randomUUID();fs.writeFileSync(path.join(dir,session+'.json'),JSON.stringify({secret:''}));return send({id:m.id,result:{sessionId:session,models:{availableModels:[{modelId:'gemini-fixture-low',name:'Gemini Fixture'},{modelId:'claude-fixture',name:'Claude Fixture'}]},configOptions:config()}});}
+if(m.method==='session/new'){if(scenario==='auth-required')return send({id:m.id,error:{code:-32000,message:'Authentication required'}});session='agy-'+crypto.randomUUID();fs.writeFileSync(path.join(dir,session+'.json'),JSON.stringify({secret:''}));return send({id:m.id,result:{sessionId:session,models:{availableModels:[{modelId:'gemini-fixture-low',name:'Gemini Fixture'},{modelId:'claude-fixture',name:'Claude Fixture'}]},configOptions:config()}});}
 if(m.method==='session/load'){session=p.sessionId;const file=path.join(dir,session+'.json');return fs.existsSync(file)?send({id:m.id,result:{configOptions:config(),models:{availableModels:[{modelId:'gemini-fixture-low'},{modelId:'claude-fixture'}]}}}):send({id:m.id,error:{code:-32001,message:'missing session'}});}
 if(m.method==='session/set_model')return send({id:m.id,error:{code:-32602,message:'use config receipt'}});
 if(m.method==='session/set_config_option'){
@@ -181,6 +181,14 @@ test("agy metadata reads each model's ACP options without any prompt or label in
   const calls = readFileSync(root + "/rpc.jsonl", "utf8").trim().split("\n").map(line => JSON.parse(line));
   assert.ok(calls.every(c => c.method !== "session/prompt"));
 }));
+
+test("agy catalog authentication failures remain explicit without exposing provider errors or invoking a model", async () => fixture(async root => {
+  const catalog = conversationToolModels(profile.toolId);
+  assert.equal((catalog as any).diagnosticCode, "PROVIDER_AUTH_REQUIRED");
+  assert.deepEqual(catalog.models, []);
+  assert.match(catalog.diagnostic!, /登录.*刷新/);
+  assert.doesNotMatch(readFileSync(root + "/rpc.jsonl", "utf8"), /session\/prompt/);
+}, "auth-required"));
 
 test("agy missing native session fails without fresh fallback or prompt", async () => fixture(async root => {
   const output = await invoke(root, "recall", "resume", "missing-session-12345678");

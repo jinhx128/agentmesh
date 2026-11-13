@@ -188,7 +188,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
               if (p.profile) {
                 if (!options.validateProfile) throw new ApiError(503, "PROFILE_UNAVAILABLE");
                 try { profile = await options.validateProfile(p.profile); }
-                catch (error) { const failure = conversationProfileFailure(error); throw new ApiError(failure.status, failure.code); }
+                catch (error) { const failure = conversationProfileFailure(error); throw new ApiError(failure.status, failure.code, { participantIndex: participants.length }); }
               }
               participants.push({ profileId: p.profileId, name: p.name, ...(profile ? { profile, toolId: profile.toolId, configRevision: 0 } : {}), id: randomUUID(), enabled: true,
                 joinedSequence: 0, leftSequence: null, sessionEpoch: 1, configHash: profile ? digest(profile) : null });

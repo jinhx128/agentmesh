@@ -3,11 +3,12 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MantineProvider } from "@mantine/core";
-import { StudioApiError } from "../apps/studio-web/src/api/client.js";
+import { createStudioApiClient, StudioApiError } from "../apps/studio-web/src/api/client.js";
 import { WorkspaceView } from "../apps/studio-web/src/features/workspaces/WorkspaceClient.js";
 import { inviteErrorMessage } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
 import { memberProfileErrorMessage } from "../apps/studio-web/src/features/workspaces/model.js";
-import { conversationErrorMessage } from "../apps/studio-web/src/features/workspaces/errors.js";
+import * as errors from "../apps/studio-web/src/features/workspaces/errors.js";
+const { conversationErrorMessage } = errors;
 import { errorAfterRuntimeRecovery, isRuntimeConnectionError } from "../apps/studio-web/src/features/workspaces/connection.js";
 
 function renderError(error: string) {
@@ -58,6 +59,37 @@ test("profile configuration errors fit both creation and invitation and include 
   const message = memberProfileErrorMessage(new Error("UNSUPPORTED_PROFILE"));
   assert.match(message!, /模型.*思考强度.*重新选择/);
   assert.doesNotMatch(message!, /邀请|UNSUPPORTED_PROFILE/);
+});
+
+test("provider authentication errors ask for CLI login instead of a different model", () => {
+  const message = conversationErrorMessage(new StudioApiError({ kind: "http", message: "PROVIDER_AUTH_REQUIRED", status: 503, url: "" }));
+  assert.match(message, /CLI.*登录.*刷新/);
+  assert.doesNotMatch(message, /重新选择|模型.*不可用/);
+});
+
+test("creation feedback identifies the rejected member using only the local draft", () => {
+  const explain = (errors as any).conversationCreationFailure;
+  assert.equal(typeof explain, "function");
+  const failure = new StudioApiError({ kind: "http", message: "PROFILE_UNAVAILABLE", status: 503, url: "", details: { participantIndex: 1 } } as any);
+  const result = explain(failure, [{ name: "A" }, { name: "Gemini" }]);
+  assert.match(result.message, /Gemini.*读取.*重试/);
+  assert.equal(result.participantIndex, 1); assert.equal(result.refreshTools, true);
+  const unknown = explain(new Error("PRIVATE_ERROR"), [{ name: "A" }]);
+  assert.equal(unknown.participantIndex, undefined); assert.equal(unknown.refreshTools, false);
+  const outside = explain(new StudioApiError({ kind: "http", message: "PROFILE_UNAVAILABLE", url: "", details: { participantIndex: 20 } }), [{ name: "A" }]);
+  assert.equal(outside.participantIndex, undefined);
+});
+
+test("API errors retain only a bounded member index and discard arbitrary response details", async () => {
+  for (const index of [1, -1, 32, "1", null]) {
+    const client = createStudioApiClient({ fetch: async () => Response.json({ code: "PROFILE_UNAVAILABLE", participantIndex: index, privateConfig: "PRIVATE", details: { token: "PRIVATE" } }, { status: 503 }) });
+    await assert.rejects(client.postJson("/api/v1/conversations", {}), error => {
+      assert.ok(error instanceof StudioApiError);
+      assert.deepEqual(error.details, index === 1 ? { participantIndex: 1 } : undefined);
+      assert.doesNotMatch(JSON.stringify(error), /PRIVATE/);
+      return true;
+    });
+  }
 });
 
 test("read failures clear on reconnect while unconfirmed operations remain visible", () => {

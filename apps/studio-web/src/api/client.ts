@@ -7,12 +7,14 @@ export interface StudioApiErrorOptions {
   message: string;
   url: string;
   status?: number;
+  details?: { participantIndex: number };
 }
 
 export class StudioApiError extends Error {
   readonly kind: StudioApiErrorKind;
   readonly url: string;
   readonly status?: number;
+  readonly details?: { participantIndex: number };
 
   constructor(options: StudioApiErrorOptions) {
     super(options.message);
@@ -20,6 +22,7 @@ export class StudioApiError extends Error {
     this.kind = options.kind;
     this.url = options.url;
     this.status = options.status;
+    this.details = options.details;
   }
 }
 
@@ -221,27 +224,31 @@ async function errorFromResponse(
       status: response.status,
     });
   }
+  const failure = await responseErrorMessage(response);
   return new StudioApiError({
     kind: "http",
-    message: redactSensitiveText(await responseErrorMessage(response), token),
+    message: redactSensitiveText(failure.message, token),
     url: redactedUrl,
     status: response.status,
+    details: failure.details,
   });
 }
 
-async function responseErrorMessage(response: Response): Promise<string> {
+async function responseErrorMessage(response: Response): Promise<{ message: string; details?: { participantIndex: number } }> {
   const fallback = `HTTP ${response.status}`;
   const text = await response.text();
   if (text.trim().length === 0) {
-    return fallback;
+    return { message: fallback };
   }
   try {
-    const parsed = JSON.parse(text) as { error?: unknown; code?: unknown };
-    return typeof parsed.error === "string" && parsed.error.trim().length > 0
+    const parsed = JSON.parse(text) as { error?: unknown; code?: unknown; participantIndex?: unknown };
+    const message = typeof parsed.error === "string" && parsed.error.trim().length > 0
       ? parsed.error
       : typeof parsed.code === "string" ? parsed.code : fallback;
+    return { message, ...(Number.isInteger(parsed.participantIndex) && (parsed.participantIndex as number) >= 0 && (parsed.participantIndex as number) < 32
+      ? { details: { participantIndex: parsed.participantIndex as number } } : {}) };
   } catch {
-    return fallback;
+    return { message: fallback };
   }
 }
 

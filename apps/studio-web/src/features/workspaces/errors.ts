@@ -1,6 +1,6 @@
 import { StudioApiError } from "../../api/client.js";
 import { isRuntimeConnectionError } from "./connection.js";
-import { memberProfileErrorMessage } from "./model.js";
+import { memberProfileErrorMessage, type MemberChoice } from "./model.js";
 
 const messages: Record<string, string> = {
   PRIMARY_CHANGE_BUSY: "请先完成或取消当前请求，再切换主 Agent；结果待核对时请到原请求查看。",
@@ -61,4 +61,12 @@ export function conversationErrorMessage(error: unknown, options: { reading?: bo
   // use a known translation or fallback, even if a server includes Chinese.
   if (!(error instanceof StudioApiError) && /^[\u3400-\u9fff]/u.test(message) && message.length <= 180 && !/[\r\n]/.test(message)) return message;
   return fallback;
+}
+
+export function conversationCreationFailure(error: unknown, members: Pick<MemberChoice, "name">[]) {
+  const index = error instanceof StudioApiError ? error.details?.participantIndex : undefined;
+  const participantIndex = typeof index === "number" && Number.isInteger(index) && index >= 0 && index < members.length ? index : undefined;
+  const message = conversationErrorMessage(error);
+  return { message: participantIndex === undefined ? message : `成员“${members[participantIndex].name || `成员 ${participantIndex + 1}`}”：${message}`,
+    participantIndex, refreshTools: !!memberProfileErrorMessage(error) };
 }

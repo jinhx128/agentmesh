@@ -7,8 +7,14 @@ import { memberReasoningEfforts } from "../apps/studio-web/src/features/workspac
 function discover(toolId: string, models: string[], output: unknown, status = 0) {
   const read = (tools as any).conversationReasoningEfforts;
   assert.equal(typeof read, "function");
-  return read(toolId, "/fixture/tool", models, (args: string[]) => ({ status, stdout: args[0] === "--version" ? "opencode v2.2.6" : typeof output === "string" ? output : JSON.stringify(output) }));
+  return read(toolId, "/fixture/tool", models, (args: string[]) => ({ status, stdout: args[0] === "--version" ? "opencode v2.2.6" : typeof output === "string" ? output : JSON.stringify(output) })).modelReasoningEfforts;
 }
+
+test("failed OpenCode reasoning metadata is distinguished from a model without variants", () => {
+  const read = tools.conversationReasoningEfforts as any;
+  const failed = read("opencode-cli", "/fixture/tool", ["p/a"], (args: string[]) => ({ status: args[0] === "--version" ? 0 : 1, stdout: args[0] === "--version" ? "opencode v2.2.6" : "" }));
+  assert.match(failed.diagnostic ?? "", /强度.*读取失败.*刷新/);
+});
 
 test("Codex reasoning comes from each visible model instead of a fixed tool-wide list", () => {
   const value = discover("codex-cli", ["new", "old", "custom"], { models: [

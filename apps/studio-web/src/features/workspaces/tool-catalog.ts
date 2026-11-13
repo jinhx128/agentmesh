@@ -51,7 +51,9 @@ class ToolCatalog {
       // rejecting later tools as busy while keeping the UI responsive.
       for (const tool of tools.filter(tool => tool.supported)) {
         try {
-          models[tool.id] = await this.client.getJson<ToolModels>(`/api/v1/agents/tools/${encodeURIComponent(tool.id)}`);
+          const next = await this.client.getJson<ToolModels>(`/api/v1/agents/tools/${encodeURIComponent(tool.id)}`);
+          if (next.diagnostic && models[tool.id]?.models.length) modelErrors[tool.id] = next.diagnostic;
+          else models[tool.id] = next;
         } catch { modelErrors[tool.id] = `${tool.name} 模型目录读取失败，可重试或在设置中刷新。`; }
         this.publish({ tools, models: { ...models }, modelErrors: { ...modelErrors }, loading: true });
       }

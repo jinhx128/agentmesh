@@ -109,7 +109,7 @@ export function antigravityConversationCatalog(command: string, env: Record<stri
   const result = spawnSync(process.execPath, [antigravityWorker], { cwd, env: antigravityEnvironment(env),
     input: JSON.stringify({ mode: "catalog", command, home, cwd }), encoding: "utf8", timeout: 12000, maxBuffer: 1024 * 1024 });
   try {
-    if (result.error || result.status !== 0) throw new Error("AGY_CATALOG_UNAVAILABLE");
+    if (result.error || result.status !== 0) throw new Error(result.status !== 0 && result.stderr.trim() === "PROVIDER_AUTH_REQUIRED" ? "PROVIDER_AUTH_REQUIRED" : "AGY_CATALOG_UNAVAILABLE");
     const value = JSON.parse(result.stdout);
     if (!Array.isArray(value.models) || !value.models.length || value.models.length > 500 || !value.modelReasoningEfforts
       || value.models.some((model: unknown) => typeof model !== "string" || !Array.isArray(value.modelReasoningEfforts[model])

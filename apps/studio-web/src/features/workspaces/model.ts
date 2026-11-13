@@ -4,6 +4,7 @@ export const conversationDraftKey = (workspaceId: string, conversationId: string
 export function memberProfileErrorMessage(error: unknown): string | undefined {
   const message = error instanceof Error ? error.message : String(error);
   if (message.includes("CONTROL_PROVIDER_UNVERIFIED")) return "当前 CLI 版本与 AgentMesh 的会话执行协议不兼容，请改用其他受支持的工具。";
+  if (message.includes("PROVIDER_AUTH_REQUIRED")) return "该 CLI 需要重新登录，请完成登录后刷新工具目录并重试。";
   if (message.includes("PROVIDER_UNAVAILABLE")) return "未找到可执行的 CLI 工具，请检查工具安装后重试。";
   if (message.includes("PROFILE_UNAVAILABLE")) return "工具配置暂时无法读取，请稍后重试。";
   if (message.includes("UNSUPPORTED_PROFILE")) return "所选模型或思考强度当前不可用，请重新选择工具配置。";
@@ -45,7 +46,7 @@ export function shouldAutoResumeOnOpen(conversation: ConversationView): boolean 
 
 export interface WorkspaceMeta { id: string; path: string; label: string; dev: number; ino: number; enabled?: boolean }
 export interface ToolOption { id: string; name: string; found: boolean; supported: boolean; version: string; diagnostic?: string; unsupportedReason?: string }
-export interface ToolModels { toolId: string; models: string[]; reasoningEfforts: string[]; modelReasoningEfforts?: Record<string, string[]>; diagnostic?: string }
+export interface ToolModels { toolId: string; models: string[]; reasoningEfforts: string[]; modelReasoningEfforts?: Record<string, string[]>; diagnostic?: string; diagnosticCode?: string }
 
 export function memberReasoningEfforts(catalog: ToolModels | undefined, model: string): string[] {
   if (!model) return ["none"];

@@ -8,7 +8,7 @@ import { defaultConversationToolId, defaultMemberName, draftMemberIssue, MAX_DRA
 import { getToolCatalog } from "./tool-catalog.js";
 import { useToolCatalog } from "./useToolCatalog.js";
 import { ConversationErrorNotice } from "./ConversationErrorNotice.js";
-import { conversationErrorMessage } from "./errors.js";
+import { conversationCreationFailure, conversationErrorMessage } from "./errors.js";
 
 
 const memberComboboxProps = { attributes: { dropdown: { "data-member-config-dropdown": true } } };
@@ -74,8 +74,10 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
   onOpenWorkspace: (path: string) => Promise<WorkspaceMeta>;
   onCreate: (title: string, members: MemberChoice[], primary: number, initialText: string, files?: File[]) => Promise<void>;
 }) {
+  const directory = useToolCatalog(client);
   const [title, setTitle] = useState(""), [primary, setPrimary] = useState("0"), [members, setMembers] = useState<MemberChoice[]>([]), [activeMember, setActiveMember] = useState(0);
   const [prompt, setPrompt] = useState(""), [showConfig, setShowConfig] = useState(false), [localError, setLocalError] = useState<string>(), [composing, setComposing] = useState(false);
+  const [creationFailure, setCreationFailure] = useState<ReturnType<typeof conversationCreationFailure>>();
   const configRef = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null), [files, setFiles] = useState<File[]>([]);
   const [readingFiles, setReadingFiles] = useState(0), readingFilesRef = useRef(0);
@@ -165,12 +167,17 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
   const send = async () => {
     if (busy || readingFilesRef.current) return;
     setLocalError(undefined);
+    setCreationFailure(undefined);
     if (!workspaceId) { setLocalError("发送前请先选择工作空间。"); return; }
     if (!membersReady) { setLocalError("发送前请先添加成员，并选择可用的工具与模型。"); setShowConfig(true); return; }
     if (!prompt.trim() && !files.length) { setLocalError("请输入消息或选择图片、文件。"); return; }
     const generatedTitle = title.trim() || prompt.trim().split(/\r?\n/, 1)[0].slice(0, 60) || "新会话";
     try { await onCreate(generatedTitle, members, Number(primary), prompt.trim() || "请查看已发送的附件", files); }
-    catch (failure) { setLocalError(conversationErrorMessage(failure)); }
+    catch (failure) {
+      const feedback = conversationCreationFailure(failure, members);
+      setCreationFailure(feedback); setLocalError(feedback.message);
+      if (feedback.participantIndex !== undefined) { setActiveMember(feedback.participantIndex); setShowConfig(true); }
+    }
   };
   return <section className="new-conversation-page">
     <header className="new-conversation-page-header"><div><Title order={2}>新会话</Title><Text size="xs" c="dimmed">{workspaces.find(workspace => workspace.id === workspaceId)?.label ?? "未选择工作空间"} / 等待输入</Text></div></header>
@@ -181,7 +188,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
     <div className="new-conversation-input-wrap" onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onDrop={event => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); addFiles(Array.from(event.dataTransfer.files)); } }}>
       <input ref={fileInput} type="file" multiple hidden onChange={event => { if (event.currentTarget.files) addFiles(Array.from(event.currentTarget.files)); event.currentTarget.value = ""; }}/>
       {!!files.length && <div className="composer-attachment-row" aria-label="待发送的图片和文件">{files.map((file, index) => <AttachmentPreview key={index} name={file.name} size={file.size} mimeType={attachmentMimeType(file.name, file.type)} source={file} disabled={busy} onRemove={() => { const next = filesRef.current.filter((_, item) => item !== index); filesRef.current = next; setFiles(next); }}/>)}</div>}
-      {localError && <ConversationErrorNotice message={localError}>{!membersReady && <Button size="compact-xs" variant="subtle" onClick={openConfig}>配置成员</Button>}</ConversationErrorNotice>}
+      {localError && <ConversationErrorNotice message={localError}>{!membersReady && <Button size="compact-xs" variant="subtle" onClick={openConfig}>配置成员</Button>}{creationFailure?.message === localError && creationFailure.refreshTools && <Button size="compact-xs" variant="subtle" loading={directory.loading} onClick={() => void getToolCatalog(client).refresh()}>刷新工具</Button>}</ConversationErrorNotice>}
       <div className="new-conversation-context">
         <WorkspacePicker workspaces={workspaces} workspaceId={workspaceId} busy={busy} onWorkspace={onWorkspace} onOpenWorkspace={onOpenWorkspace} onError={setLocalError}/>
         <button type="button" className={`new-conversation-context-chip ${membersReady ? "" : "is-missing"}`} onClick={openConfig}><span>◉</span>{members.length ? members.map((member, index) => member.name || `成员 ${index + 1}`).join("、") : "添加成员"}<span>⌄</span></button>
@@ -252,7 +259,7 @@ export function MemberEditor({ member, tools, client, onChange, fixedTool = fals
       }} />
     </div>
     {(error || catalog?.diagnostic) && <Alert color="orange">{error ?? catalog?.diagnostic}<Button ml="xs" size="compact-xs" variant="subtle" loading={directory.loading} onClick={() => void getToolCatalog(client).refresh()}>刷新工具</Button></Alert>}
-    {!plain && member.model && reasoningEfforts.length === 1 && <Text size="xs" c="dimmed">该模型当前未提供可验证的强度选项，使用工具默认。</Text>}
+    {!plain && member.model && reasoningEfforts.length === 1 && !error && !catalog?.diagnostic && <Text size="xs" c="dimmed">该模型当前未提供可验证的强度选项，使用工具默认。</Text>}
     {showHistoryIsolation && <MemberHistoryIsolation member={member} client={client} onCapability={onCapability}/>}
   </Stack>;
 }

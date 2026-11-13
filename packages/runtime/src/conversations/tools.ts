@@ -10,7 +10,7 @@ import { antigravityConversationCatalog } from "./antigravity.js";
 export interface ConversationTool {
   id: string; name: string; found: boolean; supported: boolean; version: string; diagnostic?: string; unsupportedReason?: string;
 }
-export interface ConversationToolModels { toolId: string; models: string[]; reasoningEfforts: string[]; modelReasoningEfforts?: Record<string, string[]>; diagnostic?: string }
+export interface ConversationToolModels { toolId: string; models: string[]; reasoningEfforts: string[]; modelReasoningEfforts?: Record<string, string[]>; diagnostic?: string; diagnosticCode?: "PROFILE_UNAVAILABLE" | "PROVIDER_AUTH_REQUIRED" }
 /** Called only in the bounded discovery worker, never in the HTTP event loop. */
 export function conversationTools(): { tools: ConversationTool[] } {
   return { tools: detectSupportedProviderClis({ enabled: true, versionTimeoutMs: 2000, probeTimeoutMs: 1000 }).tools.map(tool => {
@@ -31,22 +31,28 @@ export function conversationToolModels(toolId: string): ConversationToolModels {
     try {
       const catalog = antigravityConversationCatalog(tool.path, Object.fromEntries(Object.entries(buildAgentProcessEnv(undefined, { adapterId: toolId })).filter((entry): entry is [string, string] => entry[1] !== undefined)));
       return { toolId, ...catalog, reasoningEfforts: [...new Set(Object.values(catalog.modelReasoningEfforts).flat())] };
-    } catch { return { toolId, models: [], reasoningEfforts: ["none"], diagnostic: "无法读取 Antigravity 会话模型目录，请确认已登录并使用受支持的 CLI 版本。" }; }
+    } catch (error) {
+      const auth = error instanceof Error && error.message === "PROVIDER_AUTH_REQUIRED";
+      return { toolId, models: [], reasoningEfforts: ["none"], diagnosticCode: auth ? "PROVIDER_AUTH_REQUIRED" : "PROFILE_UNAVAILABLE",
+        diagnostic: auth ? "Antigravity CLI 需要重新登录，完成后请刷新工具目录。" : "Antigravity 模型目录读取失败，请检查 CLI 登录与网络后刷新。" };
+    }
   }
   const result = discoverAdapterModels(toolId, { runCli: true, timeoutMs: 4000, providerToolDiscovery: { enabled: true } });
   const models = result.status === "discovered" ? result.models.slice(0, 500) : [];
-  const modelReasoningEfforts = conversationReasoningEfforts(toolId, tool.path, models);
+  const { modelReasoningEfforts, diagnostic } = conversationReasoningEfforts(toolId, tool.path, models);
   const reasoningEfforts = [...new Set(["none", ...Object.values(modelReasoningEfforts).flat()])];
   return { toolId, models, reasoningEfforts, modelReasoningEfforts,
-    ...(result.status === "unsupported" ? { diagnostic: result.reason } : {}) };
+    ...(result.status === "unsupported" ? { diagnostic: "模型目录读取失败，请检查 CLI 登录与网络后刷新。", diagnosticCode: "PROFILE_UNAVAILABLE" as const }
+      : diagnostic ? { diagnostic, diagnosticCode: "PROFILE_UNAVAILABLE" as const } : {}) };
 }
 
 /** Read metadata only. Never invoke a model or infer support from another model. */
 export function conversationReasoningEfforts(toolId: string, command: string, models: string[], run = (args: string[]) => {
   const result = spawnSync(command, args, { encoding: "utf8", timeout: 4000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: buildAgentProcessEnv(undefined, { adapterId: toolId }) });
   return { status: result.status, stdout: result.stdout ?? "" };
-}): Record<string, string[]> {
+}): { modelReasoningEfforts: Record<string, string[]>; diagnostic?: string } {
   const efforts = Object.fromEntries(models.map(model => [model, ["none"]]));
+  const unavailable = () => ({ modelReasoningEfforts: efforts, diagnostic: "思考强度目录读取失败，请刷新工具目录后重试。" });
   const add = (model: string, values: unknown[]) => {
     if (!Object.hasOwn(efforts, model)) return;
     efforts[model] = [...new Set(["none", ...values.filter((value): value is string => typeof value === "string" && /^[a-z][a-z0-9_-]{0,31}$/.test(value)).slice(0, 32)])];
@@ -55,24 +61,30 @@ export function conversationReasoningEfforts(toolId: string, command: string, mo
     if (toolId === "claude-code-cli") {
       const help = run(["--help"]);
       const match = help.status === 0 ? help.stdout.match(/--effort\b[\s\S]{0,200}?\(([^)]+)\)/) : null;
+      if (!match) return unavailable();
       if (match) for (const model of models) add(model, match[1].split(/[,\s]+/).filter(value => ["low", "medium", "high", "xhigh", "max"].includes(value)));
     } else if (toolId === "codex-cli") {
       const result = run(["debug", "models", "--bundled"]);
+      if (result.status !== 0) return unavailable();
       const catalog = result.status === 0 ? JSON.parse(result.stdout) : {};
+      if (!Array.isArray(catalog.models)) return unavailable();
       for (const model of Array.isArray(catalog.models) ? catalog.models : []) {
         if (!model || ["hide", "hidden"].includes(model.visibility)) continue;
         if (Array.isArray(model.supported_reasoning_levels)) add(model.slug ?? model.id, model.supported_reasoning_levels.map((level: { effort?: unknown } | null) => level?.effort));
       }
     } else if (toolId === "opencode-cli") {
       const version = run(["--version"]);
-      if (version.status !== 0 || !/^(?:opencode\s+v?)?2\./i.test(version.stdout.trim())) return efforts;
+      if (version.status !== 0) return unavailable();
+      if (!/^(?:opencode\s+v?)?2\./i.test(version.stdout.trim())) return { modelReasoningEfforts: efforts };
       const result = run(["api", "--standalone", "GET", "/api/model"]);
+      if (result.status !== 0) return unavailable();
       const catalog = result.status === 0 ? JSON.parse(result.stdout) : {};
+      if (!Array.isArray(catalog.data)) return unavailable();
       for (const model of Array.isArray(catalog.data) ? catalog.data : []) {
         if (!model || model.enabled !== true || !Array.isArray(model.variants)) continue;
         add(`${model.providerID}/${model.id}`, model.variants.map((variant: { id?: unknown } | null) => variant?.id));
       }
     }
-  } catch { /* Missing/invalid metadata keeps the provider's default. */ }
-  return efforts;
+  } catch { return unavailable(); }
+  return { modelReasoningEfforts: efforts };
 }

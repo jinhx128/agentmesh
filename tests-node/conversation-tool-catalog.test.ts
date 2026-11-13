@@ -39,6 +39,31 @@ test("catalog refresh keeps options visible and merges simultaneous refresh requ
   assert.deepEqual(store.getSnapshot().models[tools[0].id], models(tools[0].id, 2));
 });
 
+test("a degraded metadata response preserves the last verified options and can recover by explicit refresh", async () => {
+  let fail = false;
+  const client = createStudioApiClient({ fetch: async input => Response.json(input === route ? { tools } : fail && input.endsWith("/opencode-cli")
+    ? { ...models("opencode-cli"), reasoningEfforts: ["none"], modelReasoningEfforts: { "opencode-cli-1": ["none"] }, diagnostic: "思考强度目录读取失败，请刷新工具目录后重试。" }
+    : models(input.split("/").pop()!)) });
+  const store = getToolCatalog(client); await store.load();
+  fail = true; await store.refresh();
+  assert.deepEqual(store.getSnapshot().models["opencode-cli"], models("opencode-cli"));
+  assert.match(store.getSnapshot().modelErrors["opencode-cli"], /强度.*读取失败/);
+  fail = false; await store.refresh();
+  assert.equal(store.getSnapshot().modelErrors["opencode-cli"], undefined);
+  assert.deepEqual(store.getSnapshot().models["opencode-cli"], models("opencode-cli"));
+});
+
+test("an initial reasoning read failure offers refresh without claiming the model has no options", async () => {
+  const selected = tools[2], c = models(selected.id);
+  const client = createStudioApiClient({ fetch: async input => Response.json(input === route ? { tools: [selected] }
+    : { ...c, reasoningEfforts: ["none"], modelReasoningEfforts: { [c.models[0]]: ["none"] }, diagnostic: "思考强度目录读取失败，请刷新工具目录后重试。" }) });
+  await getToolCatalog(client).load();
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MemberEditor, { tools: [selected], client,
+    member: { name: "A", toolId: selected.id, model: c.models[0], reasoningEffort: "none" }, onChange() {} })));
+  assert.match(html, /强度目录读取失败/); assert.match(html, />刷新工具</);
+  assert.doesNotMatch(html, /该模型当前未提供可验证的强度选项/);
+});
+
 test("a failed tool does not discard other catalogs or retry on member reopen; explicit refresh recovers", async () => {
   let fail = true;
   const requests: string[] = [];
