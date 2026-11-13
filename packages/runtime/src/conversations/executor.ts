@@ -9,7 +9,7 @@ import { prepareWorkMessage, settleExhaustedWorkBudget, settleWorkTurn } from ".
 import { workTerminal } from "./work-status.js";
 import { isMemberQueueHead } from "./member-queue.js";
 import { applyConversationWorkActions, assertConversationTaskTurn, scheduleConversationTasks, settleConversationTask } from "./delegation.js";
-import { messageExecution, prepareMessageExecution, scheduleMessageExecutions, settleMessageExecution } from "./message-executions.js";
+import { messageExecution, prepareMessageExecution, scheduleMessageExecutions, settleMessageExecution, rejectMessageExecutionActions, failMessageExecutionStep } from "./message-executions.js";
 import type { ConversationWorkOutput, ConversationFileAction } from "@agentmesh/core";
 export type { ConversationIntentClassifierLike } from "./intent-dispatch.js";
 
@@ -125,7 +125,10 @@ export class ConversationExecutor {
           if (!source.deliveries?.some(delivery => delivery.participantId === participantId)) (source.deliveries ??= []).push({ participantId, turnId: attemptId, state: "failed", outputMessageId: null });
           const pending = (source.effectiveParticipantIds ?? source.addressedParticipantIds).some(id => !source.deliveries!.some(delivery => delivery.participantId === id));
           source.status = source.deliveries!.some(delivery => ["starting", "running"].includes(delivery.state)) ? "running" : pending ? "queued" : "failed";
-          if (source.executionId) { const execution = messageExecution(value, source); if (execution && !execution.pendingControl) execution.state = "failed"; }
+          if (source.executionId) {
+            const execution = messageExecution(value, source);
+            if (execution && !execution.pendingControl) failMessageExecutionStep(value, { ...value.turns?.find(t => t.messageId === source.id), executionId: execution.id, delegationId: source.delegationId } as ConversationTurn, code);
+          }
         }, "turn.preflight_failed", { messageId, participantId });
         continue;
       }
@@ -176,7 +179,7 @@ export class ConversationExecutor {
         catch (error) {
           turn.state = delivery.state = attempt.state = "failed";
           attempt.code = error instanceof Error ? error.message.slice(0, 80) : "EXECUTION_ACTION_INVALID";
-          message.status = "failed"; const execution = messageExecution(value, turn); if (execution) execution.state = "failed";
+          message.status = "failed"; rejectMessageExecutionActions(value, turn, attempt.code!, outputMessageId);
         }
       }
       if (state === 'succeeded' && result.toolResults && turn.workItemId) {

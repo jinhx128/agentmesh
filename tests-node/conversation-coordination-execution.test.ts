@@ -1,0 +1,134 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { coordinationFixture } from "./fixtures/coordination.js";
+import { ConversationExecutor, type ConversationTurnRunner } from "../packages/runtime/src/conversations/executor.js";
+import { controlMessageExecution } from "../packages/runtime/src/conversations/message-executions.js";
+
+const done = (text: string, actions: any[] = []) => ({ state: "succeeded" as const, text, code: null, unspawned: false, startedAt: null, endedAt: null, workOutput: { text, disposition: "done" as const, actions } });
+const delegate = (id: string, ownerParticipantId = id, dependsOn: string[] = []) => ({ kind: "task.delegate", id, ownerParticipantId, title: id, request: `work-${id}`, dependsOn });
+const held = () => { let release!: () => void; const promise = new Promise<void>(resolve => release = resolve); return { promise, release }; };
+const send = (client: Parameters<Parameters<typeof coordinationFixture>[0]>[0]["client"], workspace: string, members = ["b", "c"]) => client.send(workspace, "conversation", "coordinate", "root", members, { routingVersion: 1, expectedPrimaryRevision: 0 });
+
+test("one coordinated root runs B/C concurrently, reserves A's FIFO through waiting, then summarizes before the later A request", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId), wait = held(), calls: Parameters<ConversationTurnRunner["run"]>[0][] = [];
+  const executor = new ConversationExecutor(api, { async run(input) {
+    calls.push(input);
+    if (input.turn.messageId === root.messageId) return done("plan", [delegate("b"), delegate("c")]);
+    if (input.turn.delegationId) await wait.promise;
+    return done(`reply-${input.turn.participantId}`);
+  } });
+  try {
+    await executor.tick(); await executor.idle();
+    await client.send(value.workspaceId, value.id, "later-a", "later", ["a"]);
+    await executor.tick(); await executor.tick(); await executor.tick();
+    assert.deepEqual(calls.map(c => c.turn.participantId), ["a", "b", "c"]);
+    assert.equal(api.store.read(value.workspaceId, value.id).executions!.length, 1);
+    wait.release(); await executor.idle();
+    for (let i = 0; i < 5; i++) { await executor.tick(); await executor.idle(); }
+    assert.deepEqual(calls.map(c => c.turn.participantId), ["a", "b", "c", "a", "a"]);
+    assert.ok(!calls[3].context.messages.some(m => m.text === "later-a"));
+    const current = api.store.read(value.workspaceId, value.id); assert.equal(current.executions![0].state, "completed"); assert.equal(current.executions![0].budget.calls, 4);
+  } finally { wait.release(); await executor.stop(); }
+}));
+
+for (const target of ["a", "d"]) test(`coordinator rejects delegation outside the selected children (${target}) atomically`, () => coordinationFixture(async ({ api, value, client }) => {
+  await send(client, value.workspaceId); let calls = 0;
+  const executor = new ConversationExecutor(api, { async run() { calls++; return done("bad", [delegate("valid", "b"), delegate("invalid", target)]); } });
+  try { await executor.tick(); await executor.idle(); const e = api.store.read(value.workspaceId, value.id).executions![0]; assert.equal(e.delegations.length, 0); assert.equal(e.state, "failed"); assert.equal(calls, 1); }
+  finally { await executor.stop(); }
+}));
+
+test("a coordinated child cannot delegate, while an independent sibling completes and A reports the partial failure", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId); const calls: string[] = [];
+  const executor = new ConversationExecutor(api, { async run({ turn }) {
+    calls.push(turn.participantId);
+    if (turn.messageId === root.messageId) return done("plan", [delegate("b"), delegate("c")]);
+    if (turn.participantId === "b") return done("bad child", [delegate("nested", "c")]);
+    return done("result");
+  } });
+  try { for (let i = 0; i < 6; i++) { await executor.tick(); await executor.idle(); }
+    const e = api.store.read(value.workspaceId, value.id).executions![0];
+    assert.deepEqual(calls, ["a", "b", "c", "a"]); assert.equal(e.state, "failed"); assert.deepEqual(e.delegations.map(d => d.state), ["failed", "done"]);
+  } finally { await executor.stop(); }
+}));
+
+test("a failed child only cancels dependent branches, and the reserved last call summarizes actual outcomes", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId, ["b", "c", "d"]), calls: string[] = [];
+  const executor = new ConversationExecutor(api, { async run({ turn }) {
+    calls.push(turn.participantId);
+    if (turn.messageId === root.messageId) return done("plan", [delegate("b"), delegate("c"), delegate("d", "d", ["b"])]);
+    if (turn.participantId === "b") return { ...done(""), state: "failed", code: "PROVIDER_FAILED" };
+    return done("result");
+  } });
+  try { for (let i = 0; i < 7; i++) { await executor.tick(); await executor.idle(); }
+    const e = api.store.read(value.workspaceId, value.id).executions![0];
+    assert.deepEqual(calls, ["a", "b", "c", "a"]); assert.equal(e.state, "failed"); assert.deepEqual(e.delegations.map(d => d.state), ["failed", "done", "cancelled"]);
+  } finally { await executor.stop(); }
+}));
+
+test("cross-root waiting cycles are rejected before the new delegation batch starts", () => coordinationFixture(async ({ api, value, client }) => {
+  // Simulate an existing snapshot with two frozen coordinators. Both started
+  // before either issued its delegation; changing primary now will be guarded in P10.4.
+  const root = await send(client, value.workspaceId), wait = held(), bWait = held(); let aCalls = 0, bCalls = 0;
+  const executor = new ConversationExecutor(api, { async run({ turn }) {
+    if (turn.messageId === root.messageId) { aCalls++; await wait.promise; return done("plan", [delegate("to-b", "b")]); }
+    if (turn.participantId === "b") { bCalls++; await bWait.promise; return done("need-a", [delegate("to-a", "a")]); }
+    return done("result");
+  } });
+  try {
+    await executor.tick();
+    await api.update(value.workspaceId, value.id, v => { v.primaryParticipantId = "b"; v.primaryRevision = 1; }, "fixture.old-primary-change");
+    await client.send(value.workspaceId, value.id, "independent-b", "independent", ["a", "d"], { routingVersion: 1, expectedPrimaryRevision: 1 }); await executor.tick();
+    bWait.release(); await new Promise(resolve => setTimeout(resolve, 50)); wait.release(); await executor.idle();
+    const current = api.store.read(value.workspaceId, value.id);
+    assert.ok(current.transport!.messages.flatMap(m => m.attempts ?? []).some(a => a.code === "DELEGATION_WAIT_CYCLE"));
+    assert.equal(aCalls, 1); assert.equal(bCalls, 1);
+  } finally { wait.release(); bWait.release(); await executor.stop(); }
+}));
+
+test("paused and budget-waiting coordinated roots retain A's queue until explicit cancellation", () => coordinationFixture(async ({ api, value, client }) => {
+  await send(client, value.workspaceId); let calls = 0;
+  const executor = new ConversationExecutor(api, { async run() { calls++; return { ...done("needs user"), workOutput: { text: "needs user", disposition: "wait", actions: [] } }; } });
+  try {
+    await executor.tick(); await executor.idle();
+    await client.send(value.workspaceId, value.id, "future", "future", ["a"]);
+    await executor.tick(); await executor.idle(); assert.equal(calls, 1);
+    await api.update(value.workspaceId, value.id, v => controlMessageExecution(v, v.executions![0].id, "cancel", v.executions![0].revision), "fixture.cancel");
+    await executor.tick(); await executor.idle(); assert.equal(calls, 2);
+  } finally { await executor.stop(); }
+}));
+
+test("reserved summary budget waits without failing undispatched children and resumes only after an explicit allowance", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId); const calls: string[] = [];
+  const executor = new ConversationExecutor(api, { async run({ turn }) {
+    calls.push(turn.participantId);
+    if (turn.messageId === root.messageId) { await api.update(value.workspaceId, value.id, v => { v.executions![0].budget.maxCalls = 3; }, "fixture.budget"); return done("plan", [delegate("b"), delegate("c")]); }
+    return done("result");
+  } });
+  try {
+    for (let i = 0; i < 5; i++) { await executor.tick(); await executor.idle(); }
+    let e = api.store.read(value.workspaceId, value.id).executions![0];
+    assert.deepEqual(calls, ["a", "b"]); assert.equal(e.state, "waiting"); assert.equal(e.waitingReason, "budget"); assert.equal(e.delegations[1].state, "queued");
+    await api.update(value.workspaceId, value.id, v => controlMessageExecution(v, e.id, "resume", e.revision, { calls: 1, durationMs: 1000 }), "fixture.allowance");
+    for (let i = 0; i < 4; i++) { await executor.tick(); await executor.idle(); }
+    e = api.store.read(value.workspaceId, value.id).executions![0]; assert.deepEqual(calls, ["a", "b", "c", "a"]); assert.equal(e.state, "completed"); assert.equal(e.budget.calls, 4);
+  } finally { await executor.stop(); }
+}));
+
+test("cancel waits for all child exits, preserves unknown, and never accepts a late delegation", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId), wait = held();
+  const executor = new ConversationExecutor(api, { async run({ turn, signal }) {
+    if (turn.messageId === root.messageId) return done("plan", [delegate("b"), delegate("c")]);
+    await wait.promise;
+    assert.equal(signal.aborted, true);
+    return turn.participantId === "b" ? { ...done(""), state: "unknown", code: "EXIT_UNCONFIRMED" } : done("late", [delegate("forbidden", "b")]);
+  } });
+  try {
+    await executor.tick(); await executor.idle(); await executor.tick(); await executor.tick();
+    await api.update(value.workspaceId, value.id, v => controlMessageExecution(v, v.executions![0].id, "cancel", v.executions![0].revision), "fixture.cancel");
+    await executor.tick(); let e = api.store.read(value.workspaceId, value.id).executions![0]; assert.equal(e.pendingControl, "cancel"); assert.equal(e.state, "active");
+    wait.release(); await executor.idle();
+    const current = api.store.read(value.workspaceId, value.id); e = current.executions![0];
+    assert.equal(e.pendingControl, "cancel"); assert.notEqual(e.state, "completed"); assert.equal(e.delegations.length, 2); assert.equal(current.turns!.filter(t => t.state === "unknown").length, 1); assert.equal(current.transport!.queue.frozen, true);
+  } finally { wait.release(); await assert.rejects(executor.stop(), /WAITING_RECONCILE/); }
+}));

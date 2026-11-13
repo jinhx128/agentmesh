@@ -1,6 +1,13 @@
 import type { Conversation, ConversationTransport } from "@agentmesh/core";
 
 type Message = ConversationTransport["messages"][number];
+export function coordinatedQueueHolders(value: Conversation) {
+  return (value.executions ?? []).filter(e => !["completed", "failed", "cancelled"].includes(e.state) || value.turns?.some(t => t.executionId === e.id && ["starting", "running", "unknown"].includes(t.state)))
+    .flatMap(e => {
+      const root = value.transport?.messages.find(m => m.id === e.rootMessageId);
+      return root?.routing?.mode === "coordinated" ? [{ root, execution: e, participantId: root.routing.coordinatorParticipantId }] : [];
+    });
+}
 /** Tool continuations and delegated steps remain part of the original request's place in the queue. */
 export function queueSequence(value: Conversation, message: Message): number {
   if (message.internal && message.executionId) {
@@ -22,6 +29,7 @@ export function queueRecipients(value: Conversation, message: Message): string[]
 /** A delivery is ordered only against earlier messages for this member, including unresolved routing. */
 export function isMemberQueueHead(value: Conversation, message: Message, participantId: string): boolean {
   const sequence = queueSequence(value, message);
+  if (coordinatedQueueHolders(value).some(holder => holder.participantId === participantId && holder.root.id !== (message.executionId ? value.executions?.find(e => e.id === message.executionId)?.rootMessageId : message.id))) return false;
   return !(value.transport?.messages ?? []).some(previous => {
     if (previous.senderParticipantId || previous.status === "cancelled") return false;
     const earlier = queueSequence(value, previous);

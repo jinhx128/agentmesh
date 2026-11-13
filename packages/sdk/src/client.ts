@@ -81,8 +81,9 @@ export interface MessageExecution {
   waitingReason?: "user" | "budget"; pendingControl?: "pause" | "cancel";
   budget: { calls: number; maxCalls: number; elapsedMs: number; maxDurationMs: number };
   resultMessageId: string | null; closingMessageId: string | null;
+  nonParticipation?: Array<{ participantId: string; reason: string; sourceMessageId: string }>;
   delegations: Array<{ id: string; parentId: string | null; ownerParticipantId: string; reviewerParticipantId: string | null; request: string; dependsOn: string[]; depth: number; revision: number;
-    state: "queued" | "running" | "waiting" | "reviewing" | "changes_requested" | "done" | "failed" | "cancelled"; inputMessageIds: string[]; dispatchMessageId: string | null; resultMessageId: string | null; reviewMessageId?: string | null }>;
+    state: "queued" | "running" | "waiting" | "reviewing" | "changes_requested" | "done" | "failed" | "cancelled"; inputMessageIds: string[]; dispatchMessageId: string | null; resultMessageId: string | null; reviewMessageId?: string | null; failureCode?: string }>;
 }
 export interface ConversationExecutionRoot {id:string;path:string;kind:"source"|"worktree";workspaceId:string;dev:number;ino:number}
 export interface ExecutionConfigure {operation:"configure";mode:"source"|"worktree";requestId:string;expectedRevision:number;repositoryId:string;expectedBase:string;includeDirtyPaths?:string[]}

@@ -9,6 +9,7 @@ import { ConversationControlError as ApiError, applyMemberControl, assertConvers
 import { visibleConversationMessages } from "./context.js";
 import { attachmentAccess } from "./attachments.js";
 import { freezeMessageRouting } from "./routing.js";
+import { assertDelegationWaitGraph } from "./wait-graph.js";
 import { expandHistoryGrant, validateHistorySelection } from "./grants.js";
 import { commitConversationIntent } from "./intent-routing.js";
 import { applyWorkControl, queueWorkContinuation, acceptWorkResult } from "./work-controls.js";
@@ -466,6 +467,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
               }
             }
           }
+          if (routing?.routing?.mode === "coordinated") assertDelegationWaitGraph(value);
           const event = append(transport, command.kind === "send" ? "message.accepted" : `conversation.${command.kind}`, envelope.requestId,
             { ...(messageId ? { messageId } : {}), state: value.state, ...(command.kind === "primary.set" ? { primaryParticipantId: value.primaryParticipantId, primaryRevision: value.primaryRevision } : {}),
               ...(command.kind === "member.remove" ? { participantId: command.participantId, pendingMessages: command.pendingMessages ?? null } : {}),

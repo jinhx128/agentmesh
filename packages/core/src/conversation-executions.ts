@@ -17,8 +17,10 @@ export const ConversationExecutionSchema = z.strictObject({
     request: z.string().min(1).max(16000), dependsOn: z.array(Id).max(32), depth: z.number().int().min(1).max(3), revision: Revision,
     state: z.enum(["queued", "running", "waiting", "reviewing", "changes_requested", "done", "failed", "cancelled"]),
     inputMessageIds: z.array(Id).max(1000), dispatchMessageId: Id.nullable(), resultMessageId: Id.nullable(), reviewMessageId: Id.nullable().optional(),
+    failureCode: z.string().max(80).optional(),
   })).max(32),
   resultMessageId: Id.nullable(), closingMessageId: Id.nullable(),
+  nonParticipation: z.array(z.strictObject({ participantId: Id, reason: z.string().min(1).max(500), sourceMessageId: Id })).max(32).optional(),
   pendingControl: z.enum(["pause", "cancel"]).optional(),
   suspendedState: z.enum(["active", "waiting"]).optional(),
 });
