@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Alert, Button, Group, Modal, Stack, Text } from "@mantine/core";
 import type { ConversationCommand, ConversationView, MessageExecution } from "@agentmesh/sdk";
 import { deliveryExplanation } from "./model.js";
+import { conversationErrorMessage } from "./errors.js";
 
 export function executionStatusLabel(execution: MessageExecution): string {
   if (execution.pendingControl) return "正在停止并核对";
@@ -13,6 +14,7 @@ export function MessageExecutionStatus({ execution, conversation, onCommand }: {
   execution: MessageExecution; conversation: ConversationView; onCommand: (command: ConversationCommand) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false), [confirm, setConfirm] = useState(false), [error, setError] = useState<string>();
+  const [replaceConfirm, setReplaceConfirm] = useState(false), [replacementScheduled, setReplacementScheduled] = useState(false);
   const terminal = ["completed", "failed", "cancelled"].includes(execution.state);
   const frozen = !!conversation.pendingControl || conversation.state !== "active" || !!conversation.transport?.queue.frozen;
   const member = (id: string) => conversation.participants.find(p => p.id === id)?.name ?? "已退出成员";
@@ -20,6 +22,15 @@ export function MessageExecutionStatus({ execution, conversation, onCommand }: {
   const delivery = source?.deliveries?.find(item => item.participantId === execution.ownerParticipantId);
   const attempt = source?.attempts?.find(item => item.id === delivery?.turnId);
   const failureCode = execution.state === "failed" ? attempt?.code : undefined;
+  const target = conversation.participants.find(p => p.id === execution.ownerParticipantId);
+  const unavailable = failureCode === "NATIVE_SESSION_UNAVAILABLE" || failureCode === "NATIVE_BINDING_MISSING";
+  const replacementPending = replacementScheduled || !!target?.pendingConfig?.replaceSession || !!attempt && !!target && target.sessionEpoch > attempt.epoch;
+  const canReplace = unavailable && !!target?.enabled && !!target.profile && target.sessionEpoch === attempt?.epoch && !target.pendingConfig && !replacementPending;
+  const cancellationCode = execution.state === "cancelled" ? attempt?.code : undefined;
+  const notice = unavailable && replacementPending ? "已确认下次发送时启用新工具会话；当前消息不会自动重发。"
+    : failureCode ? deliveryExplanation("failed", failureCode)
+    : cancellationCode === "CANCELLED_SESSION_REUSABLE" ? "当前执行已取消；下条消息将继续原工具会话，保留上下文。"
+    : cancellationCode === "CANCELLED_SESSION_UNCONFIRMED" ? "当前执行已取消；原工具会话的状态尚未确认，请先核对执行回执。" : undefined;
   const label = failureCode?.startsWith("NATIVE_BINDING_") ? "未启动，绑定需核对"
     : failureCode === "PROVIDER_PROTOCOL_INVALID" ? "回复校验未通过" : executionStatusLabel(execution);
   const execute = async (action: "pause" | "resume" | "cancel") => {
@@ -33,6 +44,15 @@ export function MessageExecutionStatus({ execution, conversation, onCommand }: {
       setError(code.includes("WAITING_RECONCILE") ? "调用结果尚未确认，请先查看执行证据。" : "状态已更新或操作未完成，请刷新后核对。");
     } finally { setBusy(false); }
   };
+  const replace = async () => {
+    if (!canReplace || !target?.profile) return;
+    setBusy(true); setError(undefined);
+    try {
+      await onCommand({ kind: "member.config", participantId: target.id, expectedEpoch: target.sessionEpoch, replaceSession: true, profile: target.profile });
+      setReplacementScheduled(true); setReplaceConfirm(false);
+    } catch (failure) { setError(conversationErrorMessage(failure)); }
+    finally { setBusy(false); }
+  };
   return <div className="message-execution-status" data-execution-id={execution.id}>
     <Group gap="xs"><span>{member(execution.ownerParticipantId)} · {label}</span>
       {!terminal && <>
@@ -41,9 +61,11 @@ export function MessageExecutionStatus({ execution, conversation, onCommand }: {
         <Button size="compact-xs" variant="subtle" color="gray" disabled={frozen || !!execution.pendingControl || busy} onClick={() => setConfirm(true)}>取消</Button>
       </>}
     </Group>
+    {notice && <div className="message-session-notice"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg><span>{notice}</span>{canReplace && <Button size="compact-xs" variant="subtle" disabled={frozen || busy} onClick={() => setReplaceConfirm(true)}>新建工具会话</Button>}</div>}
     {!!execution.delegations.length && <details><summary>成员协作 · {execution.delegations.filter(d => d.state === "done").length}/{execution.delegations.length} 已回复</summary><ul>{execution.delegations.map(d => <li key={d.id}>{member(d.ownerParticipantId)} · {({ queued: "排队中", running: "处理中", waiting: "等待成员回复", reviewing: "复核中", changes_requested: "待修改", done: "已回复", failed: "未完成", cancelled: "已取消" })[d.state]}</li>)}</ul></details>}
-    <details><summary>执行回执</summary>{failureCode && <Text size="sm">{deliveryExplanation("failed", failureCode)}</Text>}<Text size="xs">已调用 {execution.budget.calls}/{execution.budget.maxCalls} 次 · 累计耗时 {Math.ceil(execution.budget.elapsedMs / 1000)} 秒 · {execution.id}</Text></details>
+    <details><summary>执行回执</summary><Text size="xs">已调用 {execution.budget.calls}/{execution.budget.maxCalls} 次 · 累计耗时 {Math.ceil(execution.budget.elapsedMs / 1000)} 秒 · {execution.id}</Text></details>
     {error && <Alert color="orange">{error}</Alert>}
     <Modal opened={confirm} onClose={() => setConfirm(false)} title="取消这条请求？" size="var(--studio-dialog-confirm)" centered><Stack><Text>同时停止这条请求的成员子调用。已经产生的文件变更和执行证据会保留。</Text><Group justify="flex-end"><Button variant="default" onClick={() => setConfirm(false)}>保留</Button><Button color="orange" loading={busy} onClick={() => void execute("cancel")}>取消请求</Button></Group></Stack></Modal>
+    <Modal opened={replaceConfirm} onClose={() => { if (!busy) setReplaceConfirm(false); }} title={`为 ${target?.name ?? "该成员"} 新建工具会话？`} size="var(--studio-dialog-confirm)" centered><Stack><Text size="sm">原工具会话当前无法读取。新会话将在下次发送时启用，旧工具内部的记忆可能无法保留；公开聊天记录与已授权的内容范围保留。当前消息不会自动重发。</Text><Group justify="flex-end"><Button variant="default" disabled={busy} onClick={() => setReplaceConfirm(false)}>保留原会话</Button><Button loading={busy} disabled={!canReplace || frozen} onClick={() => void replace()}>确认新建</Button></Group></Stack></Modal>
   </div>;
 }

@@ -59,6 +59,29 @@ test("lost or foreign bindings fail without creating replacement native IDs", as
   assert.equal(record.sessionId, b.sessionId);
 });
 
+test("cancelled recovery preserves identity and refuses pending ownership, config drift and incomplete first launch", async t => {
+  const f = fixture(t), binding = await f.store.open("room", "one", "agent", false);
+  const verify = () => true;
+  const recover = (identity = f.identity) => f.store.recoverCancelled("room", "one", "agent", identity, undefined, verify);
+  const fresh = await f.store.claim(binding, "first", f.identity);
+  assert.equal(await recover(), false);
+  await f.store.settle(fresh, "blocked");
+  assert.equal(await recover(), false, "first launch has no verified provider identity");
+  const second = await f.store.open("room", "two", "agent", false);
+  await f.store.settle(await f.store.claim(second, "success", f.identity), "ready");
+  const pending = await f.store.claim(second, "cancel", f.identity);
+  await f.store.settle(pending, "blocked");
+  assert.equal(await f.store.recoverCancelled("room", "two", "agent", "b".repeat(64), undefined, verify), false);
+  assert.equal(await f.store.recoverCancelled("room", "two", "other", f.identity, undefined, verify), false);
+  assert.equal(await f.store.recoverCancelled("room", "two", "agent", f.identity, undefined, () => false), false);
+  assert.equal(await f.store.recoverCancelled("room", "two", "agent", f.identity, undefined, (attempt: string, current: any) => {
+    assert.equal(attempt, "cancel"); assert.equal(current.sessionId, second.sessionId); return true;
+  }), true);
+  const reopened = await f.store.open("room", "two", "agent", true);
+  assert.equal(reopened.sessionId, second.sessionId); assert.equal(reopened.epoch, second.epoch);
+  assert.equal((await f.store.claim(reopened, "next", f.identity)).mode, "resume");
+});
+
 test("persistent profile pins explicit session identity and cannot use legacy evidence", async () => {
   const capability = await import("../packages/runtime/src/adapters/room-capabilities.js");
   const agent = { id: "a", adapter: "claude-code-cli", command: "claude", args: ["-p"], env: [], model: "test" };

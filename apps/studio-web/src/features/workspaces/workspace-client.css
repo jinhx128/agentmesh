@@ -64,6 +64,9 @@
 .message-delivery-note{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-top:10px;font-size:12px;line-height:1.5;color:#7a8392}.message-delivery-state{display:inline-flex;align-items:center;gap:6px;cursor:help}.message-delivery-send{display:inline-flex;align-items:center;gap:5px;border:0;border-radius:6px;padding:4px 7px;background:transparent;color:#5866aa;font:inherit;font-weight:550;cursor:pointer}.message-delivery-send:hover{background:#edf0fa;color:#35459c}.message-delivery-send:disabled{cursor:wait;opacity:.65}.message-delivery-send:focus-visible{outline:2px solid #6575d6;outline-offset:2px}.message-delivery-error{flex-basis:100%;color:#b43c42}
 
 .message-execution-status { margin-top: 10px; color: #526078; font-size: 12px; }
+.message-session-notice { display: flex; align-items: flex-start; gap: 6px; margin-top: 5px; color: #526078; line-height: 1.6; }
+.message-session-notice > svg { width: 15px; height: 15px; margin-top: 2px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.7; }
+.message-session-notice > span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .message-execution-status details, .timeline-legacy-work { margin-top: 5px; }
 .message-execution-status summary, .timeline-legacy-work summary { cursor: pointer; color: #526078; }
 .message-execution-status ul, .timeline-legacy-work ul { margin: 6px 0; padding-left: 20px; line-height: 1.8; }

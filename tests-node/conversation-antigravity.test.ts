@@ -301,6 +301,27 @@ async function until(check: () => boolean) {
   assert.ok(check(), "native fixture did not reach the expected boundary");
 }
 
+for (const first of [false, true]) test(`agy ${first ? "first" : "resumed"} cancelled prompt continues the original session`, async () => fixture(async root => {
+  await nativeConversation(root, ["A"], async ({ api, client, executor, workspaceId: w, conversationId: c }) => {
+    if (!first) { await client.send(w, c, "CONTINUITY_BEFORE_CANCEL"); await executor.tick(); await executor.idle(); }
+    await client.send(w, c, "A1"); await executor.tick();
+    await until(() => rpc(root).some(call => call.method === "session/prompt" && call.params.prompt[0].text.includes("Current user request:\nA1")));
+    let value = api.store.read(w, c); const execution = value.executions!.at(-1)!;
+    await client.command(w, c, { kind: "execution.control", executionId: execution.id, action: "cancel", expectedExecutionRevision: execution.revision }, "cancel", value.revision);
+    await executor.tick(); await executor.idle();
+    assert.equal(api.store.read(w, c).turns!.at(-1)!.state, "cancelled");
+    await client.send(w, c, "recall"); await executor.tick(); await executor.idle();
+    value = api.store.read(w, c);
+    assert.equal(value.turns!.at(-1)!.state, "succeeded");
+    const prompts = rpc(root).filter(call => call.method === "session/prompt");
+    assert.equal(prompts.length, first ? 2 : 3);
+    assert.equal(new Set(prompts.map(call => call.params.sessionId)).size, 1);
+    assert.equal(rpc(root).filter(call => call.method === "session/new").length, 1);
+    if (!first) assert.equal(value.transport!.messages.at(-1)!.text, "CONTINUITY_BEFORE_CANCEL");
+    assert.equal(value.participants[0].sessionEpoch, 1);
+  });
+}, "gated"));
+
 test("agy configuration drift records a specific unspawned failure and restoring it resumes the same native session", async () => fixture(async root => {
   await nativeConversation(root, ["A"], async ({ api, client, executor, workspaceId: w, conversationId: c }) => {
     const send = async (text: string) => { await client.send(w, c, text); await executor.tick(); await executor.idle(); return api.store.read(w, c); };
@@ -348,6 +369,7 @@ test("agy members run concurrently and keep independent native IDs while one mem
     await client.send(ws, c, "B1", undefined, [b.id]);
     await executor.tick(); await executor.tick();
     await until(() => api.store.read(ws, c).turns?.some(t => t.participantId === b.id && t.state === "succeeded") === true);
+    await until(() => rpc(root).filter(call => call.method === "session/prompt").length === 2);
     assert.equal(rpc(root).filter(call => call.method === "session/prompt").length, 2);
     assert.equal(executor.activeCount(), 1);
     writeFileSync(root + "/release", "yes"); await executor.idle(); await executor.tick(); await executor.idle();

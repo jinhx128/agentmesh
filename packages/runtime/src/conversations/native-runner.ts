@@ -1,6 +1,7 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
+import os from "node:os";
 import { type ConversationProfile } from "@agentmesh/core";
 import type { createConversationApi } from "./api.js";
 import type { ConversationTurnRunner, ConversationTurnResult } from "./executor.js";
@@ -8,8 +9,11 @@ import { prepareConversationProvider } from "./provider.js";
 import { assertCodexIsolatedOutput, codexStateDirectory } from "./codex-isolation.js";
 import { antigravityStateDirectory, assertAntigravityCwd, prepareAntigravityHome } from "./antigravity.js";
 import { readRoomProviderFinal } from "../adapters/room-capabilities.js";
+import { parseAdapterStructuredSessionResult } from "../adapters/invocation.js";
 import { MemberSessionBindingError, RoomMemberSessionStore, type RoomMemberSessionClaim } from "../rooms/member-session.js";
-import { publishRoomFile, roomDirectory, writeRoomFile } from "../rooms/transactions.js";
+import { publishRoomFile, readRoomFile, roomDirectory, writeRoomFile } from "../rooms/transactions.js";
+import { invocationProcessGroupGone } from "../invocations/process.js";
+import { cancelledConversationSession, confirmedConversationCancellation } from "./cancel-session.js";
 import { InvocationResourcePermits } from "../invocations/resource-permits.js";
 import { startResourceInvocation, InvocationNotStartedError } from "../invocations/resource-invocation.js";
 import {conversationMaterials}from"./materials.js";
@@ -74,7 +78,21 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       // project's local config or inspect the user's execution directory itself.
       const executionCwd=turn.channel==='execution' && historyIsolation !== 'codex-v1' && turn.profile.toolId !== 'antigravity-cli'?workspaceFileService(this.api.store,conversation).root(conversation.workspaceId).path:undefined;
       stage = "binding.open";
-      const binding = await sessions.open(conversation.id, `${turn.participantId}.${turn.channel}.${turn.epoch}${turn.channel==="execution"?"."+turn.executionEpoch:""}`, turn.profile.toolId, !!prior,executionCwd);
+      const memberKey = `${turn.participantId}.${turn.channel}.${turn.epoch}${turn.channel === "execution" ? "." + turn.executionEpoch : ""}`;
+      if (prior) await sessions.recoverCancelled(conversation.id, memberKey, turn.profile.toolId, provider.identityHash, executionCwd, (attemptId, binding) => {
+        const previous = conversation.turns?.find(item => item.id === attemptId);
+        if (!previous || previous.state !== "cancelled" || previous.participantId !== turn.participantId || previous.channel !== turn.channel
+          || previous.epoch !== turn.epoch || previous.executionEpoch !== turn.executionEpoch || previous.profileHash !== turn.profileHash
+          || prior.cwdPath !== binding.cwd || prior.profileHash !== turn.profileHash) return false;
+        try {
+          const proof = JSON.parse(readRoomFile(path.join(roomDirectory(activity, ["conversation-invocations"]), `${attemptId}.json`)).toString("utf8"));
+          return proof.schemaVersion === 1 && proof.conversationId === conversation.id && proof.participantId === turn.participantId
+            && proof.epoch === turn.epoch && proof.mode === "resume" && proof.identityHash === provider.identityHash && proof.cwd === binding.cwd
+            && proof.sessionReusable !== false && (proof.host === undefined || proof.host === os.hostname()) && confirmedConversationCancellation(proof)
+            && Number.isSafeInteger(proof.pid) && proof.pid > 0 && invocationProcessGroupGone(proof.pid);
+        } catch { return false; }
+      });
+      const binding = await sessions.open(conversation.id, memberKey, turn.profile.toolId, !!prior, executionCwd);
       const identity = lstatSync(binding.cwd);
       if (prior && (prior.cwdPath !== binding.cwd || prior.cwdDev !== identity.dev || prior.cwdIno !== identity.ino || prior.profileHash !== turn.profileHash || turn.channel==='execution'&&prior.executionRootId!==conversation.executionRootId)) return failure("NATIVE_BINDING_IDENTITY_CHANGED");
       stage = "binding.claim";
@@ -120,9 +138,25 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const output = await handle.result;
       const { stdout, stderr, ...facts } = output;
       const evidenceRoot = roomDirectory(activity, ["conversation-invocations"], true);
-      writeRoomFile(path.join(evidenceRoot, `${turn.id}.json`), JSON.stringify({ schemaVersion: 1, conversationId: conversation.id, participantId: turn.participantId, epoch: turn.epoch, mode: claim.mode, identityHash: provider.identityHash, ...facts }));
+      const evidenceFile = path.join(evidenceRoot, `${turn.id}.json`);
+      const evidence = { schemaVersion: 1, conversationId: conversation.id, participantId: turn.participantId, epoch: turn.epoch, mode: claim.mode, identityHash: provider.identityHash, host: os.hostname(), ...facts };
       let text = "", code: string | null = null, workOutput: ConversationTurnResult["workOutput"],toolResults:unknown[]|undefined,fileSources:ConversationTurnResult['fileSources'];
       let state: ConversationTurnResult["state"] = !output.processGroupGone || !output.closeConfirmed ? "unknown" : output.cancelled ? "cancelled" : output.exitCode === 0 && !output.timedOut && !output.overflow && !output.observerFailed ? "succeeded" : "failed";
+      let reusableCancellation = false;
+      if (state === "cancelled" && confirmedConversationCancellation(output)) {
+        try {
+          stage = "provider.cancelled_identity";
+          if (historyIsolation === "codex-v1") assertCodexIsolatedOutput(output.stdout);
+          if (turn.profile.toolId === "antigravity-cli" && stderr.trim() && stderr.trim() !== "AGY_ACP_CANCELLED") throw new Error("CANCEL_SESSION_WORKER_FAILED");
+          const nativeId = cancelledConversationSession(turn.profile.toolId, output.stdout, {
+            cwd: binding.cwd, expectedSessionId: claim.mode === "resume" || turn.profile.toolId === "claude-code-cli" ? claim.sessionId : undefined,
+          });
+          if (nativeId !== claim.sessionId) claim = await sessions.bindProviderSessionId(claim, nativeId);
+          reusableCancellation = true;
+          code = "CANCELLED_SESSION_REUSABLE";
+        } catch (error) { code = "CANCELLED_SESSION_UNCONFIRMED"; await recordFailure(code, error); }
+      } else if (state === "cancelled") code = "CANCELLED_SESSION_UNCONFIRMED";
+      writeRoomFile(evidenceFile, JSON.stringify({ ...evidence, sessionReusable: reusableCancellation }));
       if (state === "succeeded") {
         try {
           stage = "provider.lifecycle";
@@ -158,11 +192,13 @@ export class NativeConversationRunner implements ConversationTurnRunner {
         toolResults=executed.results;fileSources=executed.sources;
         workOutput={...workOutput,disposition:'continue'};
       }
+      if (!code && state === "failed" && claim.mode === "resume"
+        && parseAdapterStructuredSessionResult(turn.profile.toolId, { ...output, exitCode: output.exitCode ?? 1 }).failure?.classification === "session_not_found") code = "NATIVE_SESSION_UNAVAILABLE";
       if (!code && state !== "succeeded") code = state === "unknown" ? "WAITING_RECONCILE" : output.timedOut ? "timeout" : output.cancelled ? "cancelled" : /safeguards flagged/.test(stdout) ? "PROVIDER_POLICY_REJECTED" : "PROVIDER_FAILED";
       stage = "context.acknowledge";
       if (state === "succeeded") await delivery.acknowledge(sessions, claim, turn.id, context, materials);
       stage = "binding.settle";
-      await sessions.settle(claim, state === "succeeded" ? "ready" : output.spawned ? "blocked" : "unspawned"); claim = undefined;
+      await sessions.settle(claim, state === "succeeded" || reusableCancellation ? "ready" : output.spawned ? "blocked" : "unspawned"); claim = undefined;
       return { state, code, text, unspawned: !output.spawned, startedAt: output.startedAt, endedAt: output.closeConfirmed ? output.settledAt : null, ...(workOutput ? { workOutput } : {}),...(toolResults?{toolResults,fileSources}:{}) };
     } catch (error) {
       const message = error instanceof Error ? error.message : "";

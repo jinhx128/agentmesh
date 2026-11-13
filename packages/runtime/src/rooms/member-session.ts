@@ -75,6 +75,26 @@ export class RoomMemberSessionStore {
       return { ...binding, mode, attemptId, token };
     });
   }
+  /** Compatibility for a previously settled cancellation. Never releases a pending
+   * owner, changes native identity, or recovers a first turn without its native ID. */
+  async recoverCancelled(roomId: string, memberId: string, agentId: string, configHash: string, executionCwd: string | undefined,
+    verify: (attemptId: string, binding: RoomMemberSessionBinding) => boolean): Promise<boolean> {
+    const key = hash([this.workspace, roomId, memberId]), directory = path.join(this.root, key);
+    if (!existsSync(directory)) return false;
+    this.assertPrivateDirectory(roomDirectory(this.root, [key]));
+    return withRoomTransaction(directory, () => {
+      const record = this.read(directory);
+      if (record.key !== key || record.workspace !== this.workspace || record.roomId !== roomId || record.memberId !== memberId || record.agentId !== agentId
+        || record.state !== "blocked" || !record.initialized || record.pending || !record.lastAttemptId || record.configHash !== configHash || record.executionCwd !== executionCwd) return false;
+      const cwd = record.executionCwd ?? roomDirectory(directory, [record.cwdName ?? "cwd"]);
+      const binding = { key, directory, cwd: realpathSync(cwd), epoch: record.epoch, sessionId: record.sessionId };
+      this.bound(binding);
+      if (!verify(record.lastAttemptId, binding)) return false;
+      record.state = "ready";
+      this.write(directory, record);
+      return true;
+    });
+  }
   async settle(claim: RoomMemberSessionClaim, outcome: "ready" | "blocked" | "unspawned"): Promise<void> {
     await withRoomTransaction(claim.directory, () => {
       const record = this.bound(claim);

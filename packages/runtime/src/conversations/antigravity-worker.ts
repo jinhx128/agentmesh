@@ -92,7 +92,7 @@ export class AntigravityAcp {
     if (result.protocolVersion !== 1 || result.agentCapabilities?.loadSession !== true || result.agentInfo?.version !== "1.5.5") throw new Error("AGY_ACP_UNSUPPORTED");
     this.imageInput = result.agentCapabilities?.promptCapabilities?.image === true;
   }
-  async open(session?: { mode: "fresh" | "resume"; sessionId: string }) {
+  async open(session?: { mode: "fresh" | "resume"; sessionId: string }): Promise<RecordValue & { sessionId: string }> {
     if (session && (!["fresh", "resume"].includes(session.mode) || !/^[A-Za-z0-9_-]{8,200}$/.test(session.sessionId))) throw new Error("AGY_ACP_SESSION_INVALID");
     const resume = session?.mode === "resume";
     if (resume) this.sessionId = session.sessionId;
@@ -105,7 +105,7 @@ export class AntigravityAcp {
     this.options = value.configOptions;
     this.models = value.models.availableModels.map((entry: RecordValue) => entry?.modelId);
     if (!this.models.length || this.models.length > 500 || this.models.some(id => typeof id !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,255}$/.test(id))) throw new Error("AGY_ACP_CATALOG_INVALID");
-    return value;
+    return { ...value, sessionId: this.sessionId };
   }
   async configure(model: string, effort: string) {
     if (!this.models.includes(model)) throw new Error("AGY_MODEL_UNSUPPORTED");
@@ -192,12 +192,13 @@ async function main() {
     const available = session.models?.availableModels;
     if (Array.isArray(available) && !available.some((entry: RecordValue) => entry.modelId === options.model)) throw new Error("AGY_MODEL_UNSUPPORTED");
     await client.configure(options.model, options.effort);
+    // Preserve the verified native identity even when the first prompt is cancelled.
+    process.stdout.write(JSON.stringify({ event: "init", conversation_id: session.sessionId, init: { cwd: options.cwd, tools: [], model: options.model } }) + "\n");
     const final = await client.prompt(options.prompt, options.images);
     await client.close(); client.assertHealthy();
     if (cancelled) throw new Error("AGY_ACP_CANCELLED");
-    // One normalized, successful lifecycle. No final is emitted for RPC errors,
+    // Complete the normalized lifecycle. No final is emitted for RPC errors,
     // denied tools, incomplete turns, mismatched IDs or cancelled invocations.
-    process.stdout.write(JSON.stringify({ event: "init", conversation_id: final.sessionId, init: { cwd: options.cwd, tools: [], model: options.model } }) + "\n");
     process.stdout.write(JSON.stringify({ event: "result", result: { conversation_id: final.sessionId, status: "SUCCESS", response: final.text } }) + "\n");
   } finally {
     clearTimeout(deadline); await client.close(); process.off("SIGTERM", cancel); process.off("SIGINT", cancel);

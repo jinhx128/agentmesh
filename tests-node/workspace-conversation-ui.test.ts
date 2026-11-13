@@ -19,6 +19,7 @@ import { ConversationTimeline } from "../apps/studio-web/src/features/workspaces
 import { inviteCanSubmit } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
 import { conversationDraftKey, defaultConversationToolId, defaultMemberName, deliveryExplanation, draftMemberIssue, removeDraftMember, shouldAutoResumeOnOpen } from "../apps/studio-web/src/features/workspaces/model.js";
 import { spawn } from "node:child_process";
+import { MessageExecutionStatus } from "../apps/studio-web/src/features/workspaces/MessageExecutionStatus.js";
 import { discoverService } from "../packages/sdk/src/discovery.js";
 
 test("queued user messages expose edit and cancel, while started or cancelled messages do not", () => {
@@ -65,6 +66,23 @@ test("failed team deliveries display each member's own startup or protocol cause
   assert.match(html, /OpenCode · 回复校验未通过/);
   assert.match(html, /工具配置或启动环境/); assert.match(html, /原生工具活动/);
   assert.doesNotMatch(html, /请查看该消息的实际调用证据和恢复状态/);
+});
+
+test("native recovery explains each failed or cancelled delivery beside that member", () => {
+  const render = (code: string, state = "failed", pending = false) => {
+    const execution: any = { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 1, state, budget: { calls: 1, maxCalls: 8, elapsedMs: 0 }, delegations: [] };
+    const conversation: any = { state: "active", participants: [{ id: "a", name: "A", enabled: true, sessionEpoch: 1, profile: { toolId: "codex-cli", model: "test", reasoningEffort: "none" }, ...(pending ? { pendingConfig: { replaceSession: true, expectedEpoch: 1 } } : {}) }],
+      transport: { queue: { frozen: false }, messages: [{ id: "m", deliveries: [{ participantId: "a", turnId: "ta" }], attempts: [{ id: "ta", epoch: 1, code, state }] }] } };
+    return renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MessageExecutionStatus, { execution, conversation, onCommand: async () => {} })));
+  };
+  const missing = render("NATIVE_SESSION_UNAVAILABLE");
+  assert.match(missing, /class="message-session-notice"/);
+  assert.ok(missing.indexOf("原工具会话") < missing.indexOf("<details>"), "cause must be visible without opening receipts");
+  assert.match(missing, /新建工具会话/);
+  assert.doesNotMatch(render("NATIVE_BINDING_BLOCKED"), /旧版记录未细分原因|新建工具会话<\/span>|新建工具会话<\/button>/);
+  assert.match(render("CANCELLED_SESSION_REUSABLE", "cancelled"), /下条消息.*原工具会话/);
+  assert.match(render("CANCELLED_SESSION_UNCONFIRMED", "cancelled"), /尚未确认/);
+  assert.match(render("NATIVE_SESSION_UNAVAILABLE", "failed", true), /下次发送.*新工具会话/);
 });
 
 test("new navigation is workspace first and explains missing provider without the old Room entry", () => {

@@ -11,7 +11,7 @@ export function memberProfileErrorMessage(error: unknown): string | undefined {
 }
 export function deliveryExplanation(kind: string, code?: string | null): string {
   if (code === "NATIVE_BINDING_CONFIG_CHANGED") return "本次未启动：工具配置或启动环境与原会话不一致。恢复原配置后可继续，或在成员设置中明确新建会话绑定。";
-  if (code === "NATIVE_BINDING_BLOCKED") return "本次未启动：成员会话绑定被阻止，旧版记录未细分原因。请在成员设置中核对原调用与绑定状态。";
+  if (code === "NATIVE_BINDING_BLOCKED") return "本次未启动：原工具会话的上次调用尚未完成安全核对。请查看本条消息的执行回执，确认退出后优先继续原会话。";
   if (code === "NATIVE_BINDING_MISSING") return "本次未启动：原成员会话绑定丢失，请核对备份；不会自动新建或重复发送。";
   if (code === "NATIVE_BINDING_IDENTITY_CHANGED") return "本次未启动：成员会话或工作目录身份已变化，请在成员设置中核对绑定。";
   if (code === "NATIVE_BINDING_PERMISSIONS_CHANGED") return "本次未启动：成员会话私有目录权限发生变化，请核对目录权限。";
@@ -21,7 +21,7 @@ export function deliveryExplanation(kind: string, code?: string | null): string 
   if (code === "IMAGE_INPUT_TOO_LARGE") return "图片未发送：单张图片最多 5 MiB，每条消息最多 8 张、合计 16 MiB。请减少图片或压缩后重新发送。";
   if (code === "IMAGE_INPUT_INVALID") return "图片内容无法识别，请重新选择 PNG、JPEG、GIF 或 WebP 图片。";
   if (code === "IMAGE_INPUT_UNSUPPORTED") return "当前工具无法接收图片，请更换支持图片的工具或模型。";
-  if (code === "NATIVE_SESSION_UNAVAILABLE") return "该成员原有的工具会话无法读取或目录已变化，消息未发送。请在成员管理中核对并明确重新建立会话。";
+  if (code === "NATIVE_SESSION_UNAVAILABLE") return "原工具会话无法读取或目录不匹配，本次未取得回复。可先恢复原会话；确实无法恢复时，再确认新建工具会话。";
   if (code === "CONTROL_PROVIDER_UNVERIFIED") return "该成员的工具配置未通过受控会话验证。请重新选择受支持的工具与模型并完成验证；旧尝试已保留。";
   if (code === "UNSUPPORTED_PROFILE") return "该工具或模型不能执行会话任务。请更换为受支持的工具与模型。";
   const descriptions: Record<string, string> = {
