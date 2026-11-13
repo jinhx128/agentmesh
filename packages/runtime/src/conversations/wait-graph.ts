@@ -26,7 +26,14 @@ export function assertDelegationWaitGraph(value: Conversation): void {
     for (const turn of value.turns ?? []) if (turn.participantId === op.member && ["starting", "running", "unknown"].includes(turn.state) && !manuallyClosedTurn(value, turn)) {
       const source = byId.get(turn.messageId); if (source) add(op.root, rootOf(source));
     }
-    for (const earlier of operations) if (earlier.member === op.member && earlier.position < op.position) add(op.root, earlier.root);
+  }
+  // Adjacent FIFO predecessors have the same transitive reachability as all
+  // earlier entries, without quadratic edges for ordinary message backlogs.
+  const members = new Map<string, typeof operations>();
+  for (const op of operations) { if (!members.has(op.member)) members.set(op.member, []); members.get(op.member)!.push(op); }
+  for (const queue of members.values()) {
+    queue.sort((a, b) => a.position - b.position);
+    for (let i = 1; i < queue.length; i++) if (queue[i - 1].position < queue[i].position) add(queue[i].root, queue[i - 1].root);
   }
   const visiting = new Set<string>(), visited = new Set<string>();
   const visit = (root: string) => {

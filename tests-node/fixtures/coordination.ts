@@ -7,10 +7,10 @@ import { createConversationAttachmentApi } from "../../packages/runtime/src/conv
 import { runRuntimeService } from "../../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../../packages/sdk/src/client.js";
 
-export async function coordinationFixture(run: (f: { api: ReturnType<typeof createConversationApi>; value: Conversation; client: ConversationClient; root: string }) => Promise<void>) {
+export async function coordinationFixture(run: (f: { api: ReturnType<typeof createConversationApi>; value: Conversation; client: ConversationClient; root: string }) => Promise<void>, options: { classifyMessages?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-coordination-")));
   mkdirSync(path.join(root, "workspace"));
-  const api = createConversationApi({ root: path.join(root, "client-v1") });
+  const api = createConversationApi({ root: path.join(root, "client-v1"), ...options });
   const attachments = createConversationAttachmentApi(api);
   const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: async (req, res, ctx) => await attachments.handle(req, res) || await api.handle(req, res, ctx), onStart: api.start, onStop: api.stop });
   try {

@@ -21,7 +21,7 @@ export function primaryChangeStatus(value: Conversation) {
     if (["queued", "running", "unknown", "needs_user_choice"].includes(m.status) || ["pending", "classifying", "needs_user_choice"].includes(m.intentStatus ?? "")) add(m.status === "unknown" ? "RESULT_UNKNOWN" : "REQUEST_PENDING", m.id);
     if (m.deliveries?.some(d => ["starting", "running", "unknown"].includes(d.state)) || m.attempts?.some(a => ["starting", "running", "unknown"].includes(a.state)) || m.classificationAttempts?.some(a => ["running", "unknown"].includes(a.state))) add("RESULT_UNKNOWN", m.id);
   }
-  for (const e of value.executions ?? []) if (!e.manualClose && (!["completed", "failed", "cancelled"].includes(e.state) || e.pendingControl || e.delegations.some(d => !["done", "failed", "cancelled"].includes(d.state)))) add(e.pendingControl ? "STOP_PENDING" : e.state === "paused" ? "REQUEST_PAUSED" : e.waitingReason === "budget" ? "BUDGET_WAITING" : "REQUEST_PENDING", e.rootMessageId);
+  for (const e of value.executions ?? []) if (!e.manualClose && (!["completed", "failed", "cancelled"].includes(e.state) || e.pendingControl || e.delegations.some(d => ["running", "reviewing"].includes(d.state)))) add(e.pendingControl ? "STOP_PENDING" : e.state === "paused" ? "REQUEST_PAUSED" : e.waitingReason === "budget" ? "BUDGET_WAITING" : "REQUEST_PENDING", e.rootMessageId);
   for (const w of value.work ?? []) if (!w.manualClose && (!["completed", "failed", "cancelled"].includes(w.goal.state) || w.pendingControl || w.tasks.some(t => ["running", "in_review"].includes(t.state)))) add("LEGACY_REQUEST_PENDING", w.authority.originMessageId ?? undefined);
   return { allowed: reasons.length === 0, reasons };
 }

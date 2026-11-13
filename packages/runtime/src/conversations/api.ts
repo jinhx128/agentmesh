@@ -292,6 +292,9 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           if(value.executionPending)throw new ApiError(409,"EXECUTION_CHANGE_PENDING");
           const revision = value.revision, command = envelope.command;
           const routing = command.kind === "send" || command.kind === "intent.submit" ? freezeMessageRouting(value, command) : undefined;
+          // Explicitly enabled legacy classification retains its mutable legacy
+          // addressing contract. Versioned writes always bypass classification.
+          if (routing && options.classifyMessages && (command.kind === "send" || command.kind === "intent.submit") && command.routingVersion !== 1) delete (routing as { routing?: unknown }).routing;
           const before = activitySnapshot(value, command);
           const states = executionStateSnapshot(value);
           let messageId: string | undefined;
@@ -324,7 +327,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           } else if (command.kind === "execution.control") {
             if (value.pendingControl || value.state !== "active" || transport.queue.frozen) throw new ApiError(409, "CONVERSATION_NOT_ACTIVE");
             if (command.allowance && command.action !== "resume") throw new ApiError(400, "EXECUTION_ALLOWANCE_INVALID");
-            controlMessageExecution(value, command.executionId, command.action, command.expectedExecutionRevision, command.allowance);
+            controlMessageExecution(value, command.executionId, command.action, command.expectedExecutionRevision, command.allowance, command.text);
           } else if (command.kind === "request.close") {
             closeConversationRequest(value, command, envelope.requestId, store.root);
           } else if (command.kind === "work.create") {

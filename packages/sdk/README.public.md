@@ -99,3 +99,34 @@ member snapshots. Notices never enter member queues or model context. `messages`
 retains its message-sequence pagination; event pages and SSE retain event-sequence
 ordering for protocol consumers. A known `NOT_SPAWNED` attempt can be explicitly retried
 with its original request ID; an unknown outcome cannot.
+
+
+Multiple explicit recipients use one frozen primary coordinator. Read the primary
+revision shown to the caller, then pass the routing options explicitly:
+
+```js
+await client.send(workspaceId, conversationId, text, requestId, [b, c], {
+  routingVersion: 1, expectedPrimaryRevision: current.primaryRevision,
+});
+```
+
+A single recipient goes directly to that member. Multiple recipients require the
+version and primary revision; a stale primary returns PRIMARY_REVISION_CONFLICT.
+Attachments and explicit sources must be readable by both the coordinator and
+all selected members. Old unversioned stored messages keep their original route.
+The primary changes only after every request in this conversation has ended;
+primaryChange exposes the runtime guard. PRIMARY_CHANGE_BUSY includes queued,
+paused, budget-waiting and unresolved calls. A frozen empty queue is idle.
+
+When waitingReason is user, controlExecution with action:resume may include text.
+The reply is public and stays in the original execution, FIFO position, permissions
+and native session. It cannot bring later requests into that root's context.
+
+requestClosures exposes whole-root manual closure when trustworthy evidence
+confirms all processes have exited. Use client.command with request.close, one
+of executionId/workItemId, expectedRequestRevision, a stable requestId and the
+conversation revision. It keeps unknown evidence and existing results, produces
+no further summary, and never replays a request or recovers a native binding.
+See docs/contracts/conversation-coordination.md in the repository for limits,
+contextRead, FIFO and permission/causal boundaries. This package remains locally
+built and tested; no public release is implied.

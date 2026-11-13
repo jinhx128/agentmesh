@@ -24,10 +24,11 @@ test("ordinary send and intent aliases reach their addressed member without clas
     const c = created.conversationId, [a, b] = (await client.show(ws.id, c)).participants;
     const first = await client.submitIntent(ws.id, c, "你是什么模型？", "first", [a.id]);
     let current = await client.show(ws.id, c);
+    await client.command(ws.id, c, { kind: "message.edit", messageId: first.messageId!, text: "修改后的问题" }, "edit", current.revision);
+    await executor.tick(); await executor.idle();
+    current = await client.show(ws.id, c);
     await client.command(ws.id, c, { kind: "primary.set", targetParticipantId: b.id }, "primary", current.revision);
     const second = await client.send(ws.id, c, "现在由你回复", "second");
-    current = await client.show(ws.id, c);
-    await client.command(ws.id, c, { kind: "message.edit", messageId: first.messageId!, text: "修改后的问题" }, "edit", current.revision);
     for (let i = 0; i < 3; i++) { await executor.tick(); await executor.idle(); }
     assert.equal(classifications, 0);
     assert.deepEqual(calls.map(x => [x.turn.messageId, x.turn.participantId]), [[first.messageId, a.id], [second.messageId, b.id]]);
@@ -37,7 +38,7 @@ test("ordinary send and intent aliases reach their addressed member without clas
     assert.ok(result.transport!.messages.filter(m => !m.senderParticipantId).every(m => !m.intentStatus && !m.classificationAttempts));
   } finally { await executor.stop(); await service.close(); rmSync(root, { recursive: true, force: true }); }
 });
-test("dispatch serializes each participant while switching primary preserves queued recipients", async () => {
+test("dispatch serializes each participant, blocks a busy primary switch and permits explicit parallel recipients", async () => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-dispatch-"))), workspace = path.join(root, "workspace"); mkdirSync(workspace);
   const api = createConversationApi({ root: path.join(root, "client-v1"), validateProfile: async profile => profile });
   const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
@@ -50,12 +51,14 @@ test("dispatch serializes each participant while switching primary preserves que
     const c = created.conversationId, first = await client.send(ws.id, c, "A first"), second = await client.send(ws.id, c, "A queued");
     await executor.tick(); assert.equal(calls.length, 1); assert.equal(calls[0].turn.messageId, first.messageId);
     const before = await client.show(ws.id, c), [a, b] = before.participants;
-    await client.command(ws.id, c, { kind: "primary.set", targetParticipantId: b.id }, "switch", before.revision);
-    await client.send(ws.id, c, "B new"); await executor.tick(); assert.equal(calls.length, 2); assert.equal(calls[1].turn.participantId, b.id);
+    await assert.rejects(client.command(ws.id, c, { kind: "primary.set", targetParticipantId: b.id }, "switch", before.revision), /PRIMARY_CHANGE_BUSY/);
+    await client.send(ws.id, c, "B new", "explicit-b", [b.id]); await executor.tick(); assert.equal(calls.length, 2); assert.equal(calls[1].turn.participantId, b.id);
     release(); await executor.idle(); await executor.tick(); await executor.idle();
     assert.equal(calls.length, 3); assert.equal(calls[2].turn.messageId, second.messageId); assert.equal(calls[2].turn.participantId, a.id);
     const value = api.store.read(ws.id, c); assert.equal(value.transport!.messages.filter(m => m.senderParticipantId).length, 3);
     assert.ok(value.turns!.every(turn => turn.inputMessageIds?.length));
+    await client.command(ws.id, c, { kind: "primary.set", targetParticipantId: b.id }, "idle-switch", value.revision);
+    assert.deepEqual(api.store.read(ws.id, c).transport!.messages.find(m => m.id === second.messageId)?.addressedParticipantIds, [a.id]);
   } finally { release(); await executor.stop(); await service.close(); rmSync(root, { recursive: true, force: true }); }
 });
 

@@ -44,6 +44,8 @@ export async function conversationsCommand(args: string[]): Promise<number> {
   }
   const executionId = optionValue(rest, "--execution-id"), action = optionValue(rest, "--action"), executionRevision = Number(optionValue(rest, "--execution-revision"));
   const addCalls = optionValue(rest, "--add-calls"), addDuration = optionValue(rest, "--add-duration-ms");
+  const replyText = operation === "execution" ? optionValue(rest, "--text") : undefined;
+  if (replyText !== undefined && (action !== "resume" || !replyText.trim())) { console.error("execution --text requires resume and a nonempty reply to a request waiting for the user"); return 2; }
   const workItemId = optionValue(rest, "--work-item-id"), requestRevision = Number(optionValue(rest, "--request-revision"));
   if (operation === "close" && (!!executionId === !!workItemId || !Number.isSafeInteger(requestRevision) || requestRevision < 0)) { console.error("close requires one --execution-id or --work-item-id, --request-revision and --expected-revision; it ends the whole request with unverified results"); return 2; }
   if (operation === "execution" && (!executionId || !["pause", "resume", "cancel"].includes(action ?? "") || !Number.isSafeInteger(executionRevision) || executionRevision < 0
@@ -65,6 +67,7 @@ export async function conversationsCommand(args: string[]): Promise<number> {
   else if (operation === "show" || operation === "status") result = await client.show(workspaceId!, conversationId);
   else if (operation === "close") result = await client.command(workspaceId!, conversationId, { kind: "request.close", expectedRequestRevision: requestRevision, ...(executionId ? { executionId } : { workItemId: workItemId! }) }, requestId, revision);
   else if (operation === "execution") result = await client.controlExecution(workspaceId!, conversationId, { executionId: executionId!, action: action as "pause" | "resume" | "cancel", expectedExecutionRevision: executionRevision,
+    ...(replyText !== undefined ? { text: replyText } : {}),
     ...(addCalls !== undefined ? { allowance: { calls: Number(addCalls), durationMs: Number(addDuration) } } : {}) }, requestId, revision!);
   else if (operation === "send") result = rest.includes("--intent")
     ? await client.submitIntent(workspaceId!, conversationId, optionValue(rest, "--text")!, requestId, selected.length ? selected : undefined, (await client.show(workspaceId!, conversationId)).revision, { routingVersion: 1, expectedPrimaryRevision: primaryRevision })

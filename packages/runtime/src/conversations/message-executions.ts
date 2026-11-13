@@ -64,10 +64,10 @@ export function assertMessageExecutionTurn(value: Conversation, turn: Turn): Con
   return execution;
 }
 
-function enqueue(value: Conversation, execution: ConversationExecution, text: string, participantId: string, inputs: string[], edge?: ConversationExecution["delegations"][number], review = false): string {
+function enqueue(value: Conversation, execution: ConversationExecution, text: string, participantId: string, inputs: string[], edge?: ConversationExecution["delegations"][number], review = false, userReply = false): string {
   const id = randomUUID();
   value.transport!.messages.push({ id, sequence: value.transport!.messages.length + 1, text, addressedParticipantIds: [participantId], primaryRevision: value.primaryRevision,
-    executionId: execution.id, ...(edge ? { delegationId: edge.id, reviewTask: review } : {}), internal: true, status: "queued", createdAt: new Date().toISOString(), inputMessageIds: [...new Set(inputs)] });
+    executionId: execution.id, ...(edge ? { delegationId: edge.id, reviewTask: review } : {}), internal: !userReply, status: "queued", createdAt: new Date().toISOString(), inputMessageIds: [...new Set(inputs)] });
   return id;
 }
 
@@ -166,7 +166,14 @@ export function settleMessageExecution(value: Conversation, turn: Turn, state: T
     }
     settleExecutionControl(value, execution); return;
   }
-  if (state !== "succeeded" || !resultId) { failMessageExecutionStep(value, turn, state === "cancelled" ? "DELEGATION_CANCELLED" : "DELEGATION_FAILED"); return; }
+  if (state === "cancelled") {
+    const edge = execution.delegations.find(d => d.id === turn.delegationId);
+    const id = enqueue(value, execution, "运行时已停止本步骤。明确恢复后先核对已提交结果和副作用，再继续原请求。", turn.participantId, [...(turn.inputMessageIds ?? []), ...(resultId ? [resultId] : [])], edge, !!turn.reviewTask);
+    if (edge) { edge.state = turn.reviewTask ? "reviewing" : "queued"; edge.dispatchMessageId = id; }
+    if (execution.state === "active" || execution.state === "waiting") execution.suspendedState ??= execution.state;
+    execution.state = "paused"; return;
+  }
+  if (state !== "succeeded" || !resultId) { failMessageExecutionStep(value, turn, "DELEGATION_FAILED"); return; }
   if (output) applyActions(value, execution, turn, output, resultId);
   const edge = turn.delegationId ? execution.delegations.find(d => d.id === turn.delegationId) : undefined;
   if (toolResults) {
@@ -256,11 +263,12 @@ function settleExecutionControl(value: Conversation, execution: ConversationExec
   delete execution.pendingControl;
 }
 
-export function controlMessageExecution(value: Conversation, executionId: string, action: "pause" | "resume" | "cancel", expectedRevision: number, allowance?: { calls: number; durationMs: number }): void {
+export function controlMessageExecution(value: Conversation, executionId: string, action: "pause" | "resume" | "cancel", expectedRevision: number, allowance?: { calls: number; durationMs: number }, reply?: string): void {
   const execution = value.executions?.find(e => e.id === executionId); if (!execution) reject("EXECUTION_NOT_FOUND");
   if (execution.revision !== expectedRevision) reject("EXECUTION_REVISION_CONFLICT");
   if (value.turns?.some(t => t.executionId === executionId && t.state === "unknown")) reject("WAITING_RECONCILE");
   if (terminal(execution.state)) reject("EXECUTION_TERMINAL");
+  if (reply !== undefined && (action !== "resume" || execution.state !== "waiting" || execution.waitingReason !== "user")) reject("EXECUTION_REPLY_NOT_WAITING");
   if (execution.pendingControl === "cancel" && action !== "cancel") reject("CONTROL_PENDING");
   if (action === "resume") {
     if (execution.pendingControl) reject("CONTROL_PENDING");
@@ -268,14 +276,18 @@ export function controlMessageExecution(value: Conversation, executionId: string
     if (execution.state !== "paused" && execution.state !== "waiting") reject("EXECUTION_NOT_PAUSED");
     if (allowance) { execution.budget.maxCalls += allowance.calls; execution.budget.maxDurationMs += allowance.durationMs; }
     if (execution.budget.calls >= execution.budget.maxCalls || execution.budget.elapsedMs >= execution.budget.maxDurationMs) reject("EXECUTION_BUDGET_EXHAUSTED");
-    execution.state = "active"; execution.revision++; delete execution.waitingReason;
+    if (execution.state === "paused" && execution.suspendedState === "waiting" && execution.waitingReason === "user") {
+      execution.state = "waiting"; execution.revision++; delete execution.suspendedState; return;
+    }
+    execution.state = "active"; execution.revision++; delete execution.waitingReason; delete execution.suspendedState;
     const pending = value.transport?.messages.some(m => m.executionId === execution.id && m.status === "queued");
-    if (!pending && !execution.delegations.some(e => ["queued", "waiting", "reviewing"].includes(e.state))) {
+    if (reply !== undefined || !pending && !execution.delegations.some(e => ["queued", "waiting", "reviewing"].includes(e.state))) {
       const inputs = [execution.rootMessageId, ...(execution.resultMessageId ? [execution.resultMessageId] : [])];
-      enqueue(value, execution, "用户已明确继续此请求。根据已提交的结果继续；先核对已发生的副作用。", execution.ownerParticipantId, inputs);
+      enqueue(value, execution, reply ?? "用户已明确继续此请求。根据已提交的结果继续；先核对已发生的副作用。", execution.ownerParticipantId, inputs, undefined, false, reply !== undefined);
     }
     return;
   }
+  if (action === "pause" && (execution.state === "active" || execution.state === "waiting")) execution.suspendedState ??= execution.state;
   execution.pendingControl = action;
   settleExecutionControl(value, execution);
 }

@@ -2486,7 +2486,7 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
   assert.doesNotMatch(agentLifecycleSource, /ANTIGRAVITY_CURRENT_MODEL/);
   assert.doesNotMatch(agentLifecycleSource, /payload\.adapter_id === "antigravity-cli"[\s\S]*\["current"\]/);
   assert.doesNotMatch(agentLifecycleSource, /agent-create-model-help|agent-create-name-help|agent-edit-model-help|agent-edit-name-help/);
-  assert.match(agentLifecycleSource, /selectedTool\.supportsReasoning[\s\S]*reasoningEffort\.trim\(\) \|\| "high"[\s\S]*: "none"/);
+  assert.match(agentLifecycleSource, /reasoning_effort: selectedTool\.supportsReasoning\s*\? effectiveReasoning\s*: "none"/);
   assert.match(agentLifecycleSource, /label: "Claude Code CLI"/);
   assert.doesNotMatch(agentLifecycleSource, /label: "Claude Code",/);
   const agentApiSource = readFileSync(path.resolve("apps/studio-web/src/api/agents.ts"), "utf-8");
@@ -2564,8 +2564,8 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
   assert.match(editModalWithoutModels, /data-studio-section="agent-edit-model-select"/);
   assert.match(editModalWithoutModels, /未发现可选模型/);
   assert.match(editModalWithoutModels, /disabled=""/);
-  assert.doesNotMatch(editModalWithoutModels, /data-studio-section="agent-edit-reasoning-select"/);
-  assert.doesNotMatch(editModalWithoutModels, />推理等级</);
+  assert.match(editModalWithoutModels, /<input[^>]*data-studio-section="agent-edit-reasoning-select"[^>]*disabled=""/);
+  assert.match(editModalWithoutModels, />推理等级</);
   assert.equal(
     suggestAgentLabel("antigravity-cli", "gemini-3.5-flash"),
     "Antigravity Gemini 3.5 Flash",
@@ -2670,7 +2670,7 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
   const rooms = MANUAL_SECTIONS.find(section => section.id === "rooms");
   assert.ok(rooms);
   assert.deepEqual(rooms.items.map(item => item.title), ["成员协作", "文件与 Git"]);
-  assert.match(rooms.items.flatMap(item => [item.body, ...item.details]).join("\n"), /A→B→C→A[\s\S]*worktree[\s\S]*显式确认/);
+  assert.match(rooms.items.flatMap(item => [item.body, ...item.details]).join("\n"), /冻结的主 Agent 先分工、成员并行、主 Agent 汇总[\s\S]*worktree[\s\S]*显式确认/);
   const concepts = MANUAL_SECTIONS.find(section => section.id === "concepts");
   assert.ok(concepts);
   assert.deepEqual(concepts.items.map(item => item.title), ["Workspace、Conversation、Participant", "消息执行、Run 与 Call"]);

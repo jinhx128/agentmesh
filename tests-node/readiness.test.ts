@@ -111,13 +111,11 @@ test("provider CLI detection projects only matrix-verified session capabilities"
       supportsStructuredSessionId: true,
       version: "missing",
     });
-    for (const adapter of ["antigravity-cli"]) {
-      assert.deepEqual(capabilityByAdapter[adapter], {
-        supportsResume: false,
-        supportsStructuredSessionId: false,
-        version: "missing",
-      });
-    }
+    assert.deepEqual(capabilityByAdapter["antigravity-cli"], {
+      supportsResume: true,
+      supportsStructuredSessionId: true,
+      version: "missing",
+    });
   } finally {
     if (previousPath === undefined) {
       delete process.env.PATH;

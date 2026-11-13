@@ -32,6 +32,10 @@ agentmesh conversations events <conversation-id> --workspace-id <workspace-uuid>
 
 `show`的`executions`是消息执行回执，关联`rootMessageId`与接收成员。它保存累计预算（默认8次调用/300000ms）、工具证据和有界委派关系；不自动创建Goal、Task或Deliverable。成员在本轮授权上下文内请求受控工具/委派/复核，子成员必须有自己的文件和历史权限。`state`为active/waiting/paused/completed/failed/cancelled，等待原因是user或budget。
 
+多选必须传 routingVersion:1 和 expectedPrimaryRevision；首轮只交冻结主 Agent，主分工→所选成员并行→主汇总。单 @ 不额外唤醒主。附件与显式引用在提交前验证协调主和所选成员的权限并集；不扩大授权。旧无routing消息保持原义。完整合同与CLI/SDK示例见 [会话协调协议](../contracts/conversation-coordination.md)。
+
+主 Agent 切换需当前会话无未结束请求；primaryChange提供禁用原因。结果未知但可信证据确认全部进程已退出时，request.close 可结束整条请求（结果未核实），保留unknown原证据且不再汇总，不恢复绑定或自动重发；控制必带会话/请求双修订及稳定requestId。CLI为 conversations close，参数 --execution-id 或 --work-item-id、--request-revision、--expected-revision。
+
 单条请求的控制走`execution.control`，包含executionId、action（pause/resume/cancel）、expectedExecutionRevision，并携带会话expectedRevision及稳定requestId。resume不自动增加预算；额度用尽后必须显式传`allowance:{calls:8,durationMs:300000}`，调用和耗时累计值不重置。取消会停止关联子调用并保留已发生的文件变更和证据；unknown必须先核对。CLI示例：
 
 ```sh

@@ -14,7 +14,7 @@ test("slash controls act on the conversation or an explicit message execution wi
 });
 test("ordinary text, mentions and old draft shortcuts send directly without creating WorkItems", () => {
   for (const text of ["@B write a report", "/交办 @B write a report", "/补充 @B write a report"]) {
-    assert.deepEqual(parseConversationComposer(text, view), { type: "command", command: { kind: "send", text: "write a report", participantIds: ["b"], attachmentIds: [] } });
+    assert.deepEqual(parseConversationComposer(text, view), { type: "command", command: { kind: "send", text: "write a report", participantIds: ["b"], attachmentIds: [], routingVersion: 1, expectedPrimaryRevision: 2 } });
   }
   assert.equal(view.primaryParticipantId, "a");
   assert.deepEqual(parseConversationComposer("/主 @B", view), { type: "command", command: { kind: "primary.set", targetParticipantId: "b", expectedPrimaryRevision: 2 } });

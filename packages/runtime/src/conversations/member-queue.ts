@@ -10,7 +10,7 @@ export function coordinatedQueueHolders(value: Conversation) {
 }
 /** Tool continuations and delegated steps remain part of the original request's place in the queue. */
 export function queueSequence(value: Conversation, message: Message): number {
-  if (message.internal && message.executionId) {
+  if (message.executionId) {
     const execution = value.executions?.find(e => e.id === message.executionId);
     return value.transport?.messages.find(source => source.id === execution?.rootMessageId)?.sequence ?? message.sequence;
   }

@@ -406,8 +406,7 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, selected
     const treeOpen = !!panelContent && right, previewVisible = !!panelContent && previewOpen && !!activePreview;
     const fitted = fitWorkspacePaneWidths({ navigationWidth, previewWidth, filesWidth: width }, { navigation: left, preview: previewVisible, files: treeOpen }, paneViewportWidth);
     const columns = [
-        `${left ? fitted.navigationWidth : 0}px`,
-        ...(left ? [`${WORKSPACE_RESIZER_WIDTH}px`] : []),
+        ...(left ? [`${fitted.navigationWidth}px`, `${WORKSPACE_RESIZER_WIDTH}px`] : []),
         'minmax(0,1fr)',
         ...(previewVisible ? [`${WORKSPACE_RESIZER_WIDTH}px`, `${fitted.previewWidth}px`] : []),
         ...(treeOpen ? [`${WORKSPACE_RESIZER_WIDTH}px`, `${fitted.filesWidth}px`] : []),

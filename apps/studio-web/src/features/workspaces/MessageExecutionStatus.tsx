@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Button, Group, Modal, Stack, Text } from "@mantine/core";
+import { Alert, Button, Group, Modal, Stack, Text, Textarea } from "@mantine/core";
 import type { ConversationCommand, ConversationView, MessageExecution } from "@agentmesh/sdk";
 import { deliveryExplanation } from "./model.js";
 import { conversationErrorMessage } from "./errors.js";
@@ -17,8 +17,10 @@ export function MessageExecutionStatus({ execution, conversation, onCommand }: {
 }) {
   const [busy, setBusy] = useState(false), [confirm, setConfirm] = useState(false), [error, setError] = useState<string>();
   const [replaceConfirm, setReplaceConfirm] = useState(false), [replacementScheduled, setReplacementScheduled] = useState(false);
+  const [reply, setReply] = useState("");
   const terminal = ["completed", "failed", "cancelled"].includes(execution.state);
   const frozen = !!conversation.pendingControl || conversation.state !== "active" || !!conversation.transport?.queue.frozen;
+  const needsReply = execution.state === "waiting" && execution.waitingReason === "user";
   const member = (id: string) => conversation.participants.find(p => p.id === id)?.name ?? "已退出成员";
   const source = conversation.transport?.messages.find(message => message.id === execution.rootMessageId);
   const delivery = source?.deliveries?.find(item => item.participantId === execution.ownerParticipantId);
@@ -40,11 +42,13 @@ export function MessageExecutionStatus({ execution, conversation, onCommand }: {
     setBusy(true); setError(undefined);
     try {
       await onCommand({ kind: "execution.control", executionId: execution.id, action, expectedExecutionRevision: execution.revision,
+        ...(action === "resume" && needsReply && reply.trim() ? { text: reply.trim() } : {}),
         ...(action === "resume" && execution.waitingReason === "budget" ? { allowance: { calls: 8, durationMs: 300000 } } : {}) });
       setConfirm(false);
+      if (action === "resume") setReply("");
     } catch (failure) {
       const code = failure instanceof Error ? failure.message : "";
-      setError(code.includes("WAITING_RECONCILE") ? "调用结果尚未确认，请先查看执行证据。" : "状态已更新或操作未完成，请刷新后核对。");
+      setError(code.includes("WAITING_RECONCILE") ? "调用结果尚未确认，请先查看执行证据。" : conversationErrorMessage(failure));
     } finally { setBusy(false); }
   };
   const replace = async () => {
@@ -60,10 +64,11 @@ export function MessageExecutionStatus({ execution, conversation, onCommand }: {
     <Group gap="xs"><span>{member(execution.ownerParticipantId)} · {label}</span>
       {!terminal && <>
         {execution.state === "active" ? <Button size="compact-xs" variant="subtle" disabled={frozen || !!execution.pendingControl || busy} onClick={() => void execute("pause")}>暂停</Button>
-          : <Button size="compact-xs" variant="subtle" disabled={frozen || !!execution.pendingControl || busy} onClick={() => void execute("resume")}>{execution.waitingReason === "budget" ? "增加8次调用/5分钟额度并继续" : "继续"}</Button>}
+          : <Button size="compact-xs" variant="subtle" disabled={frozen || !!execution.pendingControl || busy} onClick={() => void execute("resume")}>{execution.waitingReason === "budget" ? "增加8次调用/5分钟额度并继续" : needsReply && reply.trim() ? "补充并继续" : "继续"}</Button>}
         <Button size="compact-xs" variant="subtle" color="gray" disabled={frozen || !!execution.pendingControl || busy} onClick={() => setConfirm(true)}>取消</Button>
       </>}
     </Group>
+    {needsReply && <Textarea aria-label="补充这条请求" placeholder="补充这条请求，继续原会话上下文" value={reply} onChange={event => setReply(event.currentTarget.value)} autosize minRows={1} maxRows={4} maxLength={65536} disabled={frozen || busy || !!execution.pendingControl}/>}
     {notice && <div className="message-session-notice"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg><span>{notice}</span>{canReplace && <Button size="compact-xs" variant="subtle" disabled={frozen || busy} onClick={() => setReplaceConfirm(true)}>新建工具会话</Button>}</div>}
     {!!execution.delegations.length && <details><summary>成员协作 · {execution.delegations.filter(d => d.state === "done").length}/{execution.delegations.length} 已回复{execution.delegations.some(d => d.state === "failed") ? " · 存在未完成分工" : ""}</summary><ul>{execution.delegations.map(d => <li key={d.id}>{member(d.ownerParticipantId)} · {({ queued: "排队中", running: "处理中", waiting: "等待成员回复", reviewing: "复核中", changes_requested: "待修改", done: "已回复", failed: "未完成", cancelled: "已取消" })[d.state]}{d.failureCode === "DELEGATION_DEPENDENCY_FAILED" ? "（前置分工未完成）" : ""}</li>)}{execution.nonParticipation?.map(item => <li key={item.participantId}>{member(item.participantId)} · 未参与：{item.reason}</li>)}</ul></details>}
     <RequestCloseAction closure={conversation.requestClosures?.find(item => item.executionId === execution.id)} conversation={conversation} onCommand={onCommand}/>

@@ -7,7 +7,7 @@ export function changeQueuedMessage(value: Conversation, command: Extract<Conver
   const message = value.transport?.messages.find(message => message.id === command.messageId);
   if (!message) throw new ConversationControlError(404, "MESSAGE_NOT_FOUND");
   if (value.pendingControl) throw new ConversationControlError(409, "CONTROL_PENDING");
-  if (message.senderParticipantId || message.internal || !["queued", "needs_user_choice", "failed"].includes(message.status)
+  if (message.senderParticipantId || message.internal || message.executionId || !["queued", "needs_user_choice", "failed"].includes(message.status)
     || message.status === "failed" && message.intentStatus !== "failed"
     || message.deliveries?.length || message.attempts?.length
     || message.classificationAttempts?.some(attempt => attempt.state === "unknown")

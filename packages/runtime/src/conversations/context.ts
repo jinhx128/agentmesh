@@ -29,12 +29,13 @@ export function visibleConversationMessages(value: Conversation, participantId: 
 export function causalConversationMessages(value: Conversation, participantId: string, requiredMessageId?: string) {
   const messages = value.transport?.messages ?? [], byId = new Map(messages.map(message => [message.id, message]));
   const source = requiredMessageId ? byId.get(requiredMessageId) : undefined;
+  const execution = source?.executionId ? value.executions?.find(e => e.id === source.executionId && !["completed", "failed", "cancelled"].includes(e.state)) : undefined;
   const cutoff = source ? queueSequence(value, source) : Infinity;
   const origins = new Map(messages.flatMap(message => (message.deliveries ?? []).flatMap(delivery => delivery.outputMessageId ? [[delivery.outputMessageId, message] as const] : [])));
   const causalMemo = new Map<string, boolean>();
   const causal = (message: Message, seen = new Set<string>()): boolean => {
     if (!source || message.id === source.id || message.sequence <= Math.min(source.sequence, cutoff)) return true;
-    if (message.internal && message.sequence <= source.sequence && queueSequence(value, message) <= cutoff) return true;
+    if ((message.internal || message.executionId && !message.senderParticipantId) && message.sequence <= source.sequence && queueSequence(value, message) <= cutoff) return true;
     if (causalMemo.has(message.id)) return causalMemo.get(message.id)!;
     const origin = origins.get(message.id);
     if (!message.senderParticipantId || !origin || seen.has(message.id)) return false;
@@ -43,7 +44,7 @@ export function causalConversationMessages(value: Conversation, participantId: s
     causalMemo.set(message.id, allowed); return allowed;
   };
   // A reply may be appended after an already queued request. Include prior replies, never future requests.
-  return visibleConversationMessages(value, participantId).filter(message => message.status !== "cancelled"
+  return visibleConversationMessages(value, participantId).filter(message => (message.status !== "cancelled" || execution && (message.id === execution.rootMessageId || message.executionId === execution.id))
     && (!message.intentStatus || message.intentStatus === "classified" || message.id === requiredMessageId) && causal(message));
 }
 
@@ -65,7 +66,9 @@ export function conversationContext(value: Conversation, participantId: string, 
     const include = (id: string) => {
       if (seen.has(id)) return; seen.add(id);
       const m = byId.get(id); if (!m) throw new Error("HISTORY_SCOPE_DENIED");
-      if (required.internal) { if (!knownMessages.has(id)) add(m); return; }
+      // Runtime-owned continuations can be public user replies. Their ancestry
+      // remains an access constraint, not an instruction to resend all history.
+      if (required.internal || required.executionId) { if (!knownMessages.has(id)) add(m); return; }
       for (const source of m.inputMessageIds ?? []) include(source); add(m, true);
     };
     for (const id of required.inputMessageIds ?? []) include(id);

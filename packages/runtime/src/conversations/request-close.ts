@@ -7,6 +7,9 @@ import { invocationProcessGroupGone } from "../invocations/process.js";
 import { ConversationControlError } from "./control-error.js";
 
 function exitProof(value: Conversation, turn: NonNullable<Conversation["turns"]>[number], root: string): string | null {
+  // Provider exit precedes runtime file actions, delivery ack and binding settlement.
+  // Only a settled/unknown turn is safe to close; a dead child is insufficient.
+  if (["starting", "running"].includes(turn.state)) return null;
   const m = value.transport?.messages.find(m => m.id === turn.messageId), attempt = m?.attempts?.find(a => a.id === turn.id);
   if (!["starting", "running", "unknown"].includes(turn.state) && attempt && attempt.state === turn.state && attempt.endedAt) return createHash("sha256").update(JSON.stringify(attempt)).digest("hex");
   try {

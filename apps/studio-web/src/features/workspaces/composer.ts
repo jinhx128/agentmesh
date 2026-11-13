@@ -43,11 +43,12 @@ export function parseConversationComposer(text: string, value: ConversationView,
   if (command === "暂停" || command === "继续" || command === "取消") {
     const candidates = (value.executions ?? []).filter(e => !["completed", "failed", "cancelled"].includes(e.state)
       && (!mentioned.length || mentioned.includes(e.ownerParticipantId)) && (!options.executionId || e.id === options.executionId));
-    if (command !== "取消" && !options.executionId && !mentioned.length) return { type: "command", command: { kind: command === "暂停" ? "pause" : "resume" } };
+    if (command !== "取消" && !options.executionId && !mentioned.length && !rest) return { type: "command", command: { kind: command === "暂停" ? "pause" : "resume" } };
     if (candidates.length !== 1) throw new Error("请在原消息旁选择要操作的执行记录，避免影响其他请求。");
     const execution = candidates[0], action = command === "暂停" ? "pause" : command === "继续" ? "resume" : "cancel";
     if (action === "resume" && execution.waitingReason === "budget") throw new Error("执行额度已用尽，请在原消息旁明确增加额度后继续。");
-    return { type: "command", command: { kind: "execution.control", executionId: execution.id, action, expectedExecutionRevision: execution.revision },
+    if (action === "resume" && rest && attachmentIds.length) throw new Error("补充这条请求暂只支持文字，请在原消息旁补充后继续。");
+    return { type: "command", command: { kind: "execution.control", executionId: execution.id, action, expectedExecutionRevision: execution.revision, ...(action === "resume" && rest ? { text: rest } : {}) },
       ...(action === "cancel" ? { confirm: "取消这条请求及其子调用，已产生的文件变更和执行证据会保留。" } : {}) };
   }
   // Older draft prefixes remain message shortcuts; they never create a product work object.

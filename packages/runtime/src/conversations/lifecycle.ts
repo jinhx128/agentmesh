@@ -107,7 +107,8 @@ export function applyMemberControl(value: Conversation, command: Extract<Convers
   if (!remaining.length) conflict("LAST_PARTICIPANT");
   if (value.primaryParticipantId === target.id) assertPrimaryChangeIdle(value);
   assertParticipantIdle(value, target.id);
-  if (memberRemovalImpact(value, target.id).executionIds.length) conflict("MEMBER_EXECUTION_ACTIVE");
+  const impact = memberRemovalImpact(value, target.id);
+  if (impact.executionIds.length || impact.coordinationMessageIds.length) conflict("MEMBER_EXECUTION_ACTIVE");
   if ((value.work ?? []).some(work => !terminal(work.goal.state) && (work.authority.coordinatorParticipantId === target.id
     || work.authority.ownerParticipantId === target.id || work.tasks.some(task => !["done", "failed", "cancelled"].includes(task.state) && (task.ownerId === target.id || task.reviewerId === target.id))))) conflict("MEMBER_WORK_HANDOFF_REQUIRED");
   const pending = value.transport?.messages.filter(message => {
@@ -195,12 +196,15 @@ export function requestConversationControl(value: Conversation, kind: "pause" | 
 }
 
 export function memberRemovalImpact(value: Conversation, participantId: string) {
+  const selectedRoots = (value.transport?.messages ?? []).filter(message => message.routing?.mode === "coordinated" && message.addressedParticipantIds.includes(participantId));
+  const coordinationMessageIds = selectedRoots.filter(message => !value.executions?.some(e => e.rootMessageId === message.id) && ["queued", "running", "unknown", "needs_user_choice"].includes(message.status)).map(message => message.id);
   const pendingMessageIds = (value.transport?.messages ?? []).filter(message => ["queued", "running", "needs_user_choice"].includes(message.status) && (message.effectiveParticipantIds ?? message.addressedParticipantIds).includes(participantId)
     && !message.deliveries?.some(delivery => delivery.participantId === participantId && ["succeeded", "failed", "cancelled", "unknown"].includes(delivery.state))).map(message => message.id);
   const workItemIds = (value.work ?? []).filter(work => !terminal(work.goal.state) && (work.authority.ownerParticipantId === participantId || work.authority.coordinatorParticipantId === participantId
     || work.tasks.some(t => !["done", "failed", "cancelled"].includes(t.state) && (t.ownerId === participantId || t.reviewerId === participantId)))).map(work => work.goal.id);
   let activeOrUnknown = false; try { assertParticipantIdle(value, participantId); } catch { activeOrUnknown = true; }
   const executionIds = (value.executions ?? []).filter(execution => !terminal(execution.state) && (execution.ownerParticipantId === participantId
+    || selectedRoots.some(message => message.id === execution.rootMessageId)
     || execution.delegations.some(edge => !["done", "failed", "cancelled"].includes(edge.state) && (edge.ownerParticipantId === participantId || edge.reviewerParticipantId === participantId)))).map(execution => execution.id);
-  return { revision: value.revision, participantId, pendingMessageIds, workItemIds, executionIds, activeOrUnknown };
+  return { revision: value.revision, participantId, pendingMessageIds, workItemIds, executionIds, coordinationMessageIds, activeOrUnknown };
 }

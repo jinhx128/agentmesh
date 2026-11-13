@@ -12,6 +12,11 @@ export function RequestCloseAction({ closure, conversation, onCommand }: {
   // Freeze the target revision while the user reviews the consequences.
   const snapshot = useRef<Closure | undefined>(undefined);
   if (!closure) return null;
+  const stopping = !!conversation.pendingControl || !!conversation.executions?.find(e => e.id === closure.executionId)?.pendingControl;
+  const unknown = conversation.transport?.messages.some(m => (m.id === closure.messageId || closure.executionId && m.executionId === closure.executionId || closure.workItemId && m.workItemId === closure.workItemId)
+    && (m.status === "unknown" || m.attempts?.some(a => a.state === "unknown")))
+    || conversation.primaryChange?.reasons.some(r => r.code === "RESULT_UNKNOWN" && r.messageId === closure.messageId);
+  if (!closure.allowed && !stopping && !unknown) return null;
   const names = (snapshot.current ?? closure).participantIds.map(id => conversation.participants.find(p => p.id === id)?.name ?? "已退出成员").join("、");
   const close = async () => {
     const target = snapshot.current; if (!target?.allowed) return;

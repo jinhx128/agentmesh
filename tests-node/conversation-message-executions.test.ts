@@ -206,7 +206,7 @@ test("HTTP execution controls retain CAS and idempotency; restart freezes queued
     assert.deepEqual(await client.command(v.workspaceId, v.id, command, "pause-once", current.revision), receipt);
     current = api.store.read(v.workspaceId, v.id);
     await assert.rejects(client.command(v.workspaceId, v.id, { ...command, action: "resume" }, "stale", current.revision), /EXECUTION_REVISION_CONFLICT/);
-    await assert.rejects(client.command(v.workspaceId, v.id, { kind: "member.remove", participantId: "a", replacementParticipantId: "b", pendingMessages: { kind: "cancel" } }, "remove", current.revision), /MEMBER_EXECUTION_ACTIVE/);
+    await assert.rejects(client.command(v.workspaceId, v.id, { kind: "member.remove", participantId: "a", replacementParticipantId: "b", pendingMessages: { kind: "cancel" } }, "remove", current.revision), /PRIMARY_CHANGE_BUSY/);
     execution = current.executions![0];
     await client.command(v.workspaceId, v.id, { ...command, action: "resume", expectedExecutionRevision: execution.revision }, "resume-once", current.revision);
     await executor.stop(); await service.close();

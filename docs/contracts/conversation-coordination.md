@@ -1,4 +1,4 @@
-# 会话协调协议（P10，实施中）
+# 会话协调协议（P10）
 
 会话 GET 的 `capabilities.routingVersions` 声明支持的消息路由版本。新消息可提供 `routingVersion: 1` 和 `expectedPrimaryRevision`。单成员直达；多成员必须显式提供这两个字段，由接收事务冻结当时主 Agent。CLI/SDK 不自动读取一个新的主修订来替代调用者已经看到的主 Agent。
 
@@ -26,4 +26,18 @@ client.submitIntent(workspaceId, conversationId, text, requestId, [b, c], conver
 });
 ```
 
-当前仅 P10.1 路由合同已实现；协调执行、上下文读取、空闲切主及客户端展示依根 plan.md 继续实施。SDK 仅本地独立打包安装验证，不表示公开发布。
+多选根只有冻结主 Agent 可以分工/返工/汇总，子成员及复核者限选中成员，禁止自委派、子再委派或跨根等待环。每个成员独立 FIFO 与原生 session 互斥；主等子/用户/预算或暂停时保留本根逻辑队首，不占活动进程槽。独立子失败不提前结束其他分支；全部确认退出后主总结，部分失败根记 failed。主失败/用户取消则停止关联子，unknown 保留、终态 fence 旧动作。默认总预算8次/累计5分钟含读取续跑与汇总，额度不足显式追加或取消。
+
+等待用户补充时，可在原请求旁输入文字后继续，或通过 execution.control 的 action:resume 与可选 text 提交。文字作为公开消息加入原 execution，仍排在原根位置、保留因果及历史授权，不另建根或读取后发请求；requestId/双修订避免重复提交。CLI execution --action resume --text '补充内容' 与 SDK 同合同；非等待用户状态拒绝附带 text。runtime停止引起的取消保留暂停与续跑步骤，重启仍冻结，显式恢复后继续原请求，不记为成员失败。
+
+主实际运行时按 native session/epoch 账本补未读获准消息和来源可证明的状态，成功才 ack；失败/取消/unknown 不 ack。消息及状态共用128KiB/100条，状态最多32根/16KiB。当前根限制因果上界，允许先前请求迟到回复，不穿越后发请求/控制；无法重建旧状态标记不可确定，不泄露隐藏数量/全局序号。contextRead 是现有 JSON 动作中的只读工具：messageIds 或 latest/cursor，由 runtime 绑定成员/turn/session/epoch/root，opaque 游标每页最多50条、保守48KiB（低于64KiB上限），仍计入回合总限和1000来源限制。
+
+primary.set 与入队/冻结共享会话事务，expectedPrimaryRevision 校验后同主 no-op，不重复事件。primaryChange 投影给出 allowed 和受控 reasons/messageId；409 PRIMARY_CHANGE_BUSY 表示当前会话有未结束请求，包括队列、待选择、活/unknown回执、execution暂停/预算等待/pending及旧work。只冻结空队列、已确认终态失败或其他会话忙不阻塞。移除主接替、slash、SDK/CLI、旧分类控制共用守卫。
+
+request.close 结束整条根请求，字段为 executionId 或 workItemId（二选一）、expectedRequestRevision，外层必须 expectedRevision 和稳定 requestId。只在可信证据确认全部关联进程退出时允许；缺失/活进程/身份不匹配/孤立unknown均409 REQUEST_EXIT_UNCONFIRMED。保留原 turn/delivery/attempt 未知事实、已有结果和副作用，取消未启动项及edge/task，fence迟到动作，不 ack、不解冻、不重发、不恢复native绑定，也不再汇总。requestClosures 给出客户端可操作投影。例：
+
+```sh
+agentmesh conversations close CONVERSATION --workspace-id WORKSPACE --execution-id EXECUTION --request-revision 3 --expected-revision 12 --request-id end-unverified-1 --json
+```
+
+SDK 同样通过 client.command 使用 request.close。实现与片内证据见 P10.1–P10.5；集中外审、最终全量及独立残余门禁以根 plan.md 为准。SDK 仅本地独立打包安装验证，不表示公开发布。

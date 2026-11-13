@@ -5,7 +5,7 @@ import type { ConversationCommand, ConversationView } from "@agentmesh/sdk";
 type Message = NonNullable<ConversationView["transport"]>["messages"][number];
 
 export function canChangeQueuedMessage(message: Message): boolean {
-  return !message.senderParticipantId && !message.internal
+  return !message.senderParticipantId && !message.internal && !message.executionId
     && ["queued", "needs_user_choice", "failed"].includes(message.status)
     && (message.status !== "failed" || message.intentStatus === "failed")
     && !message.deliveries?.length && !message.attempts?.length

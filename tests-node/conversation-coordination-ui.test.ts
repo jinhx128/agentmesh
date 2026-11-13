@@ -57,3 +57,15 @@ test("coordination failures give actionable Chinese feedback", () => {
     ["REQUEST_REVISION_CONFLICT", /请求状态.*更新/], ["DELEGATION_WAIT_CYCLE", /等待.*循环/],
   ] as const) assert.match(conversationErrorMessage(new Error(code)), expected, code);
 });
+
+test("normal active requests do not show an unconfirmed-exit warning, and waiting roots offer a reply field", () => {
+  const execution: any = { id: "e", rootMessageId: "m", ownerParticipantId: "a", state: "active", revision: 3, delegations: [], budget: { calls: 1, maxCalls: 8, elapsedMs: 0 } };
+  const v: ConversationView = { ...value, primaryChange: undefined, requestClosures: [{ executionId: "e", expectedRequestRevision: 3, messageId: "m", allowed: false, participantIds: ["a"] }] };
+  const active = render(React.createElement(MessageExecutionStatus, { execution, conversation: v, async onCommand() {} }));
+  assert.doesNotMatch(active, /退出尚未确认/);
+  const waiting = render(React.createElement(MessageExecutionStatus, { execution: { ...execution, state: "waiting", waitingReason: "user" }, conversation: v, async onCommand() {} }));
+  assert.match(waiting, /补充这条请求/);
+  const parsed = parseConversationComposer("/继续 @A use violet", { ...v, executions: [{ ...execution, state: "waiting", waitingReason: "user" }] });
+  assert.equal(parsed.type, "command");
+  if (parsed.type === "command") assert.deepEqual(parsed.command, { kind: "execution.control", executionId: "e", action: "resume", expectedExecutionRevision: 3, text: "use violet" });
+});
