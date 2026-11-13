@@ -1,0 +1,52 @@
+import { StudioApiError } from "../../api/client.js";
+import { isRuntimeConnectionError } from "./connection.js";
+import { memberProfileErrorMessage } from "./model.js";
+
+const messages: Record<string, string> = {
+  TOOL_DISCOVERY_UNAVAILABLE: "工具列表暂时无法读取，请稍后刷新工具配置。",
+  REVISION_CONFLICT: "会话内容或状态已更新，请核对最新状态后再操作。",
+  DUPLICATE_MEMBER_NAME: "成员名称重复，请修改名称后再试。",
+  WORKSPACE_UNAVAILABLE: "工作空间目录无法访问，请检查目录是否存在及系统文件访问权限。",
+  WORKSPACE_NOT_FOUND: "工作空间已不可用，请重新选择工作空间。",
+  WORKSPACE_IDENTITY_INVALID: "目录未通过工作空间校验，请重新选择目录并核对。",
+  SERVICE_DRAINING: "本地服务正在停止，请等待重新连接后再重试。",
+  CONVERSATION_DELETED: "此会话已删除，请切换到其他会话。",
+  CONVERSATION_DELETING: "此会话正在删除，请等待完成后再操作。",
+  CONVERSATION_NOT_ACTIVE: "此会话当前不能接收新消息，请先核对会话状态。",
+  CONTROL_PENDING: "上一项会话操作尚未完成，请等待状态更新。",
+  WAITING_RECONCILE: "上次调用的结果尚未确认，请先在消息详情中核对。",
+  INVALID_RECIPIENT: "所选成员已不可用，请重新选择接收成员。",
+  PARTICIPANT_NOT_FOUND: "成员已被移除，请核对当前成员后再操作。",
+  REQUEST_ID_CONFLICT: "原请求与当前内容不一致，请先核对会话中的消息和状态。",
+  ATTACHMENT_PERMISSION_SCOPE: "接收成员没有附件访问权限，请在附件设置中授权后再发送。",
+  ATTACHMENT_SCOPE_DENIED: "无法访问此附件，请核对附件权限及所属会话。",
+  ATTACHMENT_PERMISSION_CONFLICT: "附件权限已更新，请刷新并核对后再操作。",
+  ATTACHMENT_NOT_READY: "附件尚未上传完成，请等待上传完成后再发送。",
+  ATTACHMENT_NOT_FOUND: "附件已不存在，请移除后重新添加。",
+  UPLOAD_SOURCE_CHANGED: "附件内容已变化，请移除后重新添加。",
+  UPLOAD_CANCELLED: "附件上传已取消。",
+  REQUEST_TOO_LARGE: "内容或附件过大，请减少内容或附件后再发送。",
+  SESSION_EPOCH_CONFLICT: "成员配置已更新，请重新打开成员设置，核对后再保存。",
+  PARTICIPANT_TOOL_FIXED: "已有成员的 CLI 工具不能直接更换，请添加新成员。",
+  SESSION_REPLACEMENT_REQUIRED: "此配置需要新建成员会话绑定，请在成员设置中确认后保存。",
+  SESSION_REPLACEMENT_CONFIRMATION_REQUIRED: "请在成员设置中确认新建会话绑定后再保存。",
+  HISTORY_ISOLATION_UNVERIFIED: "当前 CLI 版本或配置无法保留所选历史范围，请检查工具设置后再试。",
+};
+
+/** Translate expected failures without exposing arbitrary server output. */
+export function conversationErrorMessage(error: unknown, options: { reading?: boolean; fallback?: string } = {}): string {
+  const fallback = options.fallback ?? "请求未完成，请核对消息与会话状态后再试。";
+  if (isRuntimeConnectionError(error)) return options.reading && !String(error).includes("操作未收到确认")
+    ? "正在重新连接本地服务，请稍候。" : "正在重新连接本地服务。刚才的操作未收到确认，恢复后请核对消息与会话状态。";
+  if (error instanceof StudioApiError && error.kind === "auth") return "应用与本地服务的连接凭据已失效，请重新打开应用连接。";
+  if (error instanceof StudioApiError && error.kind === "parse") return options.reading ? "本地服务返回的数据无法读取，请刷新后再试。" : "操作未收到确认，本地服务返回了无法识别的结果，请先核对状态。";
+  const profile = memberProfileErrorMessage(error);
+  if (profile) return profile;
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  const code = message.match(/\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/)?.[0];
+  if (code) return messages[code] ?? fallback;
+  // Only already-localized UI messages may pass through. HTTP failures always
+  // use a known translation or fallback, even if a server includes Chinese.
+  if (!(error instanceof StudioApiError) && /^[\u3400-\u9fff]/u.test(message) && message.length <= 180 && !/[\r\n]/.test(message)) return message;
+  return fallback;
+}

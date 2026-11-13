@@ -1,10 +1,12 @@
-import { Alert, Badge, Button, Checkbox, Group, Modal, Select, Stack, Text } from "@mantine/core";
+import { Alert, Button, Checkbox, Modal, Select } from "@mantine/core";
 import { useEffect, useState } from "react";
 import type { ConversationCommand, ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
 import type { MemberChoice } from "./model.js";
 import { useToolCatalog } from "./useToolCatalog.js";
 import { MemberEditor, type HistoryCapability } from "./NewConversation.js";
+import { conversationErrorMessage } from "./errors.js";
+import { ConversationErrorNotice } from "./ConversationErrorNotice.js";
 interface Impact {
     revision: number;
     pendingMessageIds: string[];
@@ -38,7 +40,7 @@ export function MemberActions({ conversation, client, onCommand }: {
             void client.getJson<Impact>(`/api/v1/conversations/${encodeURIComponent(conversation.id)}/members/${encodeURIComponent(selected)}/impact?workspaceId=${encodeURIComponent(conversation.workspaceId)}`)
                 .then(value => { if (live)
                 setImpact(value); }).catch(failure => { if (live)
-                setError(String(failure)); });
+                setError(conversationErrorMessage(failure, { reading: true })); });
         }
         return () => { live = false; };
     }, [selected, conversation.id]);
@@ -50,29 +52,39 @@ export function MemberActions({ conversation, client, onCommand }: {
             setSelected(undefined);
         }
         catch (failure) {
-            setError(String(failure).includes("HISTORY_ISOLATION_UNVERIFIED") ? "当前 CLI 版本或配置无法保留原历史权限，请检查工具设置后重试。" : String(failure));
+            setError(conversationErrorMessage(failure));
         }
         finally {
             setBusy(false);
         }
     };
     const choices = enabled.filter(p => p.id !== selected).map(p => ({ value: p.id, label: p.name }));
-    return <><div className="member-roster" aria-label="会话成员（点击管理，不切换消息）">{enabled.map(member => <button key={member.id} className="member-chip" aria-haspopup="dialog" title={member.name + " · " + (member.profile?.model ?? "成员配置")} onClick={() => setSelected(member.id)}><span className={member.id === conversation.primaryParticipantId ? "member-chip-icon is-primary" : "member-chip-icon"}>{member.name.slice(0, 1)}</span><span>{member.name}</span>{member.id === conversation.primaryParticipantId && <small>主 Agent</small>}</button>)}</div>{error && !selected && <Alert color="red">{error}</Alert>}
-    <Modal opened={!!target} onClose={() => setSelected(undefined)} title={`管理成员 ${target?.name ?? ""}`} size="var(--studio-dialog-detail)" classNames={{ content: "studio-dialog-detail" }}><Stack>
-      {error && <Alert color="red">{error}</Alert>}
-      {target?.id !== conversation.primaryParticipantId && <Button variant="light" onClick={() => void execute({ kind: "primary.set", targetParticipantId: target!.id, expectedPrimaryRevision: conversation.primaryRevision })}>设为主 Agent</Button>}
-      {profile && <><MemberEditor fixedTool member={profile} tools={tools.length ? tools : [{ id: profile.toolId, name: profile.toolId, found: true, supported: true, version: "" }]} client={client} onChange={next => { if (next.model !== profile.model || next.reasoningEffort !== profile.reasoningEffort) setCapability(undefined); setProfile(next); }} showHistoryIsolation={!!target?.historyIsolation} onCapability={setCapability}/>
-        <Checkbox checked={replaceSession} onChange={event => setReplaceSession(event.currentTarget.checked)} label="允许在当前回合结束后创建新会话绑定；旧工具私有记忆可能不保留，授权范围不扩大"/>
-        <Button loading={busy} disabled={!impact || !profile.model || !!target?.historyIsolation && capability?.state !== "verified"} onClick={() => void execute({ kind: "member.config", participantId: target!.id, expectedEpoch: target!.sessionEpoch, replaceSession, profile: { toolId: profile.toolId, model: profile.model, reasoningEffort: profile.reasoningEffort } })}>保存下一回合配置</Button></>}
-      <Text size="sm">待处理消息 {impact?.pendingMessageIds.length ?? "…"} 条；未结束请求 {impact?.executionIds?.length ?? 0} 条。</Text>
+    return <><div className="member-roster" aria-label="会话成员（点击管理，不切换消息）">{enabled.map(member => <button key={member.id} className="member-chip" aria-haspopup="dialog" title={member.name + " · " + (member.profile?.model ?? "成员配置")} onClick={() => setSelected(member.id)}><span className={member.id === conversation.primaryParticipantId ? "member-chip-icon is-primary" : "member-chip-icon"}>{member.name.slice(0, 1)}</span><span>{member.name}</span>{member.id === conversation.primaryParticipantId && <small>主 Agent</small>}</button>)}</div>{error && !selected && <ConversationErrorNotice message={error}/>}
+    <Modal opened={!!target} onClose={() => setSelected(undefined)} title="成员设置" size="var(--studio-dialog-form)" classNames={{ content: "member-settings-modal", header: "member-settings-header", body: "member-settings-body" }}>
+      <div className="member-settings-scroll">
+      <div className="member-settings-identity">
+        <span className="member-settings-avatar" aria-hidden="true">{target?.name.slice(0, 1)}</span>
+        <strong title={target?.name}>{target?.name}</strong>
+        {target?.id === conversation.primaryParticipantId ? <span className="member-settings-primary">主 Agent</span> : <Button size="compact-sm" variant="light" loading={busy} onClick={() => void execute({ kind: "primary.set", targetParticipantId: target!.id, expectedPrimaryRevision: conversation.primaryRevision })}>设为主 Agent</Button>}
+      </div>
+      {error && <ConversationErrorNotice message={error}/>}
+      {profile && <><MemberEditor plain fixedTool member={profile} tools={tools.length ? tools : [{ id: profile.toolId, name: profile.toolId, found: true, supported: true, version: "" }]} client={client} onChange={next => { if (next.model !== profile.model || next.reasoningEffort !== profile.reasoningEffort) setCapability(undefined); setProfile(next); }} showHistoryIsolation={!!target?.historyIsolation} onCapability={setCapability}/>
+        <div className="member-settings-session"><Checkbox checked={replaceSession} onChange={event => setReplaceSession(event.currentTarget.checked)} label="允许在当前回合结束后启用新的工具会话" description="旧工具中的记忆可能不保留，聊天记录与访问范围不变。"/></div></>}
+      <div className="member-settings-removal">
+      <p className="member-settings-status">待处理消息 {impact?.pendingMessageIds.length ?? "…"} 条 <span aria-hidden="true">·</span> 未结束请求 {impact?.executionIds?.length ?? 0} 条</p>
       {impact?.activeOrUnknown && <Alert color="yellow">活动调用或结果尚未核对，暂不能移除。</Alert>}
       {!!impact?.workItemIds.length && <Alert color="yellow">先转交或取消承担的工作，再移除成员。</Alert>}
       {!!impact?.executionIds?.length && <Alert color="yellow">先在原消息旁取消或完成该成员参与的请求，再移除成员。</Alert>}
       {target?.id === conversation.primaryParticipantId && choices.length > 1 && <Select label="接替主 Agent" value={replacement} onChange={setReplacement} data={choices}/>}
       {!!impact?.pendingMessageIds.length && <><Select label="如何处理待处理消息" value={disposition} onChange={setDisposition} data={[{ value: "cancel", label: "取消并保留记录" }, { value: "redirect", label: "明确改投其他成员" }]}/>
         {disposition === "redirect" && <Select label="改投成员" value={redirect} onChange={setRedirect} data={choices}/>}</>}
-      <Button color="red" loading={busy} disabled={!impact || impact.activeOrUnknown || !!impact.workItemIds.length || !!impact.executionIds?.length || choices.length === 0 || (!!impact.pendingMessageIds.length && (!disposition || disposition === "redirect" && !redirect)) || (target?.id === conversation.primaryParticipantId && choices.length > 1 && !replacement)} onClick={() => void execute({ kind: "member.remove", participantId: target!.id,
+      </div>
+      </div>
+      <footer className="member-settings-footer">
+      <Button color="red" variant="subtle" size="sm" title={choices.length === 0 ? "至少保留一位成员" : "移除成员，保留历史"} leftSection={<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"/></svg>} loading={busy} disabled={!impact || impact.activeOrUnknown || !!impact.workItemIds.length || !!impact.executionIds?.length || choices.length === 0 || (!!impact.pendingMessageIds.length && (!disposition || disposition === "redirect" && !redirect)) || (target?.id === conversation.primaryParticipantId && choices.length > 1 && !replacement)} onClick={() => void execute({ kind: "member.remove", participantId: target!.id,
             ...(replacement ? { replacementParticipantId: replacement } : {}), ...(disposition === "cancel" ? { pendingMessages: { kind: "cancel" } } : disposition === "redirect" && redirect ? { pendingMessages: { kind: "redirect", participantId: redirect } } : {}) })}>移除成员，保留历史</Button>
-    </Stack></Modal>
+      <div className="member-settings-save"><Button variant="default" size="sm" disabled={busy} onClick={() => setSelected(undefined)}>取消</Button>{profile && <Button size="sm" loading={busy} disabled={!impact || !profile.model || !!target?.historyIsolation && capability?.state !== "verified"} onClick={() => void execute({ kind: "member.config", participantId: target!.id, expectedEpoch: target!.sessionEpoch, replaceSession, profile: { toolId: profile.toolId, model: profile.model, reasoningEffort: profile.reasoningEffort } })}>保存配置</Button>}</div>
+      </footer>
+    </Modal>
   </>;
 }

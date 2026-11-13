@@ -6,6 +6,9 @@ import { formatLocalDateTime } from "../../app/time.js";
 import { MemberEditor, MemberHistoryIsolation, type HistoryCapability } from "./NewConversation.js";
 import { defaultConversationToolId, memberProfileErrorMessage, type MemberChoice } from "./model.js";
 import { useToolCatalog } from "./useToolCatalog.js";
+import { isRuntimeConnectionError } from "./connection.js";
+import { conversationErrorMessage } from "./errors.js";
+import { ConversationErrorNotice } from "./ConversationErrorNotice.js";
 
 type Messages = NonNullable<ConversationView["transport"]>["messages"];
 const historyLimit = 30;
@@ -47,6 +50,7 @@ export async function loadInviteHistory(client: StudioApiClient, workspaceId: st
 }
 
 export function inviteErrorMessage(failure: unknown, refreshing = false): string {
+  if (isRuntimeConnectionError(failure)) return refreshing ? "刷新失败，成员配置和原有勾选已保留，请连接恢复后再刷新。" : conversationErrorMessage(failure);
   const message = failure instanceof Error ? failure.message : String(failure);
   if (message.includes("REVISION_CONFLICT")) return "会话内容或状态已更新，本次邀请未提交。请点击刷新，核对历史后再邀请。";
   if (message.includes("HISTORY_ISOLATION_UNVERIFIED")) return "本次邀请未提交：当前 CLI 版本或配置无法隐藏旧历史，请检查工具设置后重试。";
@@ -55,7 +59,7 @@ export function inviteErrorMessage(failure: unknown, refreshing = false): string
   if (message.includes("INVITE_HISTORY_INCOMPLETE")) return "旧历史未完整读取，本次邀请未提交。请刷新后再试。";
   const profileError = memberProfileErrorMessage(failure);
   if (profileError) return profileError;
-  return refreshing ? "刷新失败，成员配置和原有勾选已保留，请稍后再刷新。" : "邀请未完成，请检查连接或工具配置后再试。";
+  return conversationErrorMessage(failure, { reading: refreshing, fallback: refreshing ? "刷新失败，成员配置和原有勾选已保留，请稍后再刷新。" : "邀请结果尚未确认，请先核对成员列表，再检查连接或工具配置。" });
 }
 export function inviteCanSubmit(snapshot: ConversationView | undefined, member: MemberChoice, busy: boolean): boolean {
   return Boolean(snapshot && !busy && member.name.trim() && member.model && member.toolId);
@@ -142,7 +146,7 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
         </div>
         <MemberHistoryIsolation member={member} client={client} onCapability={setCapability} compact needed={needsIsolation} reason={historyBlockReason}/>
         {!needsIsolation && historyBlockReason && <div className="invite-history-status" role="status"><span className="invite-status-icon" aria-hidden="true">i</span><span>{historyBlockReason}</span></div>}
-        {(error || notice) && <div className={`invite-feedback ${error ? "is-error" : ""}`} role={error ? "alert" : "status"}><span className="invite-status-icon" aria-hidden="true">!</span><span>{error ?? notice}</span></div>}
+        {error ? <ConversationErrorNotice message={error}/> : notice && <div className="invite-feedback" role="status"><span className="invite-status-icon" aria-hidden="true">!</span><span>{notice}</span></div>}
       </section>
     </div>
     <footer className="invite-member-footer"><Button variant="default" onClick={onClose} disabled={operation === "invite"}>取消</Button><Button loading={operation === "invite"} aria-disabled={busy} disabled={needsRefresh || !inviteCanSubmit(snapshot, member, operation === "selectAll" || operation === "invite") || !!historyBlockReason} onClick={() => void submit()}>邀请成员</Button></footer>

@@ -6,6 +6,8 @@ import { WorkspaceNavigation } from "./WorkspaceNavigation.js";
 import { FilesPanelIcon } from "./WorkspaceIcons.js";
 import { ConversationTimeline } from "./ConversationTimeline.js";
 import { ConversationQueueNotice } from "./ConversationQueueNotice.js";
+import { ConversationErrorNotice } from "./ConversationErrorNotice.js";
+import { conversationErrorMessage } from "./errors.js";
 import { errorAfterRuntimeRecovery, isRuntimeConnectionError, refreshConversationConnection, mergeTimelinePages, type ConversationMessagePage as MessagePage } from "./connection.js";
 import { ConversationScrollArea } from "./ConversationScrollArea.js";
 import { WorkspaceFilesPanel } from "./WorkspaceFilesPanel.js";
@@ -26,7 +28,7 @@ import type { ComposerResult } from "./composer.js";
 import { conversationDraftKey, deliveryExplanation, shouldAutoResumeOnOpen, type MemberChoice, type ToolOption, type WorkspaceMeta } from "./model.js";
 import { clampFilePreviewWidth, clampFilesPanelWidth, clampNavigationWidth, fitWorkspacePaneWidths, FILES_PANEL_DEFAULT_WIDTH, FILES_PANEL_MAX_WIDTH, FILES_PANEL_MIN_WIDTH, FILE_PREVIEW_DEFAULT_WIDTH, FILE_PREVIEW_MAX_WIDTH, FILE_PREVIEW_MIN_WIDTH, NAVIGATION_DEFAULT_WIDTH, NAVIGATION_MAX_WIDTH, NAVIGATION_MIN_WIDTH, readWorkspaceLayoutPreferences, WORKSPACE_RESIZER_WIDTH, writeWorkspaceLayoutPreferences } from "./storage.js";
 const route = (workspace: string, conversation: string, suffix = "") => `/api/v1/conversations/${encodeURIComponent(conversation)}${suffix}?workspaceId=${encodeURIComponent(workspace)}`;
-const errorText = (error: unknown) => error instanceof Error ? error.message : "请求未完成，请核对后重试。";
+const errorText = (error: unknown) => conversationErrorMessage(error, { reading: true });
 export function WorkspaceClient() {
     const client = useMemo(() => createStudioApiClient(), []);
     const [workspaces, setWorkspaces] = useState<WorkspaceMeta[]>([]), [workspaceId, setWorkspaceId] = useState("");
@@ -242,7 +244,7 @@ export function WorkspaceClient() {
         }
         catch (failure) {
             if (selectedRef.current === key)
-                setError(errorText(failure));
+                setError(conversationErrorMessage(failure));
         }
         finally {
             setBusy(false);
@@ -290,9 +292,9 @@ export function WorkspaceClient() {
                                 setDeleteTarget({ workspaceId, conversationId: selected, title: current.title });
                                 return;
                             }
-                            void perform({ kind: kind as "pause" | "resume" | "delete" }).catch(failure => setError(errorText(failure)));
+                            void perform({ kind: kind as "pause" | "resume" | "delete" }).catch(failure => setError(conversationErrorMessage(failure)));
                         }}>{({ pause: "暂停", resume: "明确继续", delete: "删除会话" } as Record<string, string>)[kind]}</Button>)}</Group></div></details></header><div className="conversation-members-row" aria-label="本会话成员列表">{current.state !== "deleted" && <><MemberActions conversation={current} client={client} onCommand={perform}/><Button size="compact-xs" variant="subtle" onClick={() => setInvite(true)}>＋ 添加成员</Button></>}</div>
-        <ConversationQueueNotice conversation={current} reconnecting={reconnecting} onResume={() => void perform({ kind: "resume" }).catch(failure => setError(errorText(failure)))}/>
+        <ConversationQueueNotice conversation={current} reconnecting={reconnecting} onResume={() => void perform({ kind: "resume" }).catch(failure => setError(conversationErrorMessage(failure)))}/>
         <ConversationScrollArea key={`messages:${draftKey}`} messageIds={(page?.entries ?? []).map(entry => entry.type === "message" ? entry.message.id : `system:${entry.event.sequence}`)} followVersion={messageScrollVersion}><ConversationTimeline conversation={current} messages={page?.messages ?? []} entries={page?.entries} hasMore={page?.hasMore} onEarlier={() => { const key = draftKey; void client.getJson<MessagePage>(route(workspaceId, selected, "/timeline") + "&before=" + page?.nextBefore).then(older => { if (selectedRef.current === key)
                     setPage(value => value ? mergeTimelinePages(older, value) : older); }).catch(failure => setError(errorText(failure))); }} onCommand={perform} onChoice={message => { const work = current.work?.find(w => w.goal.id === message.intentProposal?.targetWorkItemId); if (!work)
                     return; setControlTarget({ workspaceId, conversationId: selected, revision: current.revision, title: work.goal.title, action: message.intentProposal?.action === "work.accept" ? "accept" : "cancel", resultText: page?.messages.find(m => m.id === work.resultMessageId)?.text, command: { kind: "intent.resolve", messageId: message.id, decision: "confirm_control", expectedWorkRevision: work.goal.revision, expectedAuthorityRevision: work.authority.authorityRevision, ...(message.intentProposal?.action === "work.accept" ? { expectedResultRevision: work.resultRevision } : {}) } }); }} onEvidence={id => { const key = draftKey; void client.getJson<MessageEvidence>(route(workspaceId, selected, "/messages/" + id + "/evidence")).then(value => { if (selectedRef.current === key)
@@ -324,7 +326,7 @@ export function WorkspaceClient() {
             void client.postJson<Receipt>(route(target.workspaceId, target.conversationId, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId: crypto.randomUUID(), workspaceId: target.workspaceId, conversationId: target.conversationId, expectedRevision: target.revision, command: target.command })
                 .then(() => { setControlTarget(undefined); if (selectedRef.current === conversationDraftKey(target.workspaceId, target.conversationId))
                 setRefreshVersion(value => value + 1); })
-                .catch(failure => { setControlTarget(undefined); setError(errorText(failure)); }).finally(() => setBusy(false));
+                .catch(failure => { setControlTarget(undefined); setError(conversationErrorMessage(failure)); }).finally(() => setBusy(false));
         }}>{controlTarget?.action === "accept" ? "确认采纳此成果" : "确认取消此工作"}</Button></Group></Stack></Modal>
   </>;
 }
@@ -452,7 +454,7 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, selected
         <main ref={clientRef} className={`workspace-client${resizingNavigation || resizingFiles || resizingPreview ? ' is-resizing-files' : ''}`} style={{ gridTemplateColumns: columns }} data-studio-section="workspace-client">
             <aside className="workspace-navigation" hidden={!left}><WorkspaceNavigation workspaces={workspaces} conversations={conversations} selected={selected} workspaceId={workspaceId} busy={busy} onDeleteConversation={onDeleteConversation} onSelect={(id, scope) => { onSelect(id, scope); if (window.matchMedia('(max-width: 999px)').matches) { setLeft(false); navTrigger.current?.focus(); } }} onCreate={onCreate} onRecords={onRecords} onSettings={onSettings} onManual={onManual}/></aside>
             {left && <div className="workspace-file-resizer" role="separator" tabIndex={0} aria-label="拖动调整工作空间导航宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={NAVIGATION_MIN_WIDTH} aria-valuemax={NAVIGATION_MAX_WIDTH} aria-valuenow={fitted.navigationWidth} title={`拖动调整导航宽度，双击恢复 ${NAVIGATION_DEFAULT_WIDTH}px`} onPointerDown={event => beginResize(event, 'navigation')} onPointerMove={resizeNavigation} onPointerUp={event => stopResize(event, 'navigation')} onPointerCancel={event => stopResize(event, 'navigation')} onDoubleClick={() => setNavigationWidth(NAVIGATION_DEFAULT_WIDTH)} onKeyDown={resizeNavigationWithKeyboard}/>}
-            <section className="workspace-main" aria-label="统一会话">{error && (isRuntimeConnectionError(error) ? <div className="conversation-connection-note" role="status"><Loader size={14}/><span>正在重新连接本地服务…{error.includes("操作未收到确认") && "刚才的操作未收到确认，恢复后请核对状态。"}</span></div> : <Alert color="red">{error}</Alert>)}{children}</section>
+            <section className="workspace-main" aria-label="统一会话">{error && (isRuntimeConnectionError(error) ? <div className="conversation-connection-note" role="status"><Loader size={14}/><span>正在重新连接本地服务…{error.includes("操作未收到确认") && "刚才的操作未收到确认，恢复后请核对状态。"}</span></div> : <ConversationErrorNotice message={conversationErrorMessage(error)}/>)}{children}</section>
             {previewVisible && <div className="workspace-file-resizer" role="separator" tabIndex={0} aria-label="拖动调整文件预览宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={FILE_PREVIEW_MIN_WIDTH} aria-valuemax={FILE_PREVIEW_MAX_WIDTH} aria-valuenow={fitted.previewWidth} title={`拖动调整预览宽度，双击恢复 ${FILE_PREVIEW_DEFAULT_WIDTH}px`} onPointerDown={event => beginResize(event, 'preview')} onPointerMove={resizePreview} onPointerUp={event => stopResize(event, 'preview')} onPointerCancel={event => stopResize(event, 'preview')} onDoubleClick={() => setPreviewWidth(FILE_PREVIEW_DEFAULT_WIDTH)} onKeyDown={resizePreviewWithKeyboard}/>}
             {previewVisible && <WorkspaceFilePreview tabs={previewTabs} activeKey={activePreview?.key} onActivate={setActivePreviewKey} onClose={closePreviewTab} onCollapse={() => setPreviewOpen(false)}/>}
             {treeOpen && <div className="workspace-file-resizer" role="separator" tabIndex={0} aria-label="拖动调整文件面板宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={FILES_PANEL_MIN_WIDTH} aria-valuemax={FILES_PANEL_MAX_WIDTH} aria-valuenow={fitted.filesWidth} title={`拖动调整文件树宽度，双击恢复 ${FILES_PANEL_DEFAULT_WIDTH}px`} onPointerDown={event => beginResize(event, 'files')} onPointerMove={resizeFiles} onPointerUp={event => stopResize(event, 'files')} onPointerCancel={event => stopResize(event, 'files')} onDoubleClick={() => setWidth(FILES_PANEL_DEFAULT_WIDTH)} onKeyDown={resizeFilesWithKeyboard}/>}

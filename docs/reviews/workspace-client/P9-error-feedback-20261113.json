@@ -1,0 +1,253 @@
+{
+  "date": "2026-11-13",
+  "baseline": "087ee7d",
+  "scope": [
+    "P9.ERROR",
+    "P9.MEMBER.DIALOG"
+  ],
+  "implementation": {
+    "sharedChineseErrors": true,
+    "unknownServerDetailsHidden": true,
+    "readAndUnconfirmedWriteDistinguished": true,
+    "retainsDraftAndProfile": true,
+    "dialogWidth": 680,
+    "naturalDialogHeight": true,
+    "scrollContentAndFixedFooter": true,
+    "commandPayloadsAndRemovalConstraintsUnchanged": true
+  },
+  "validation": {
+    "red": {
+      "passed": 0,
+      "failed": 4,
+      "log": "/tmp/am-error-copy-red.log"
+    },
+    "initial": {
+      "passed": 44,
+      "failed": 1,
+      "cause": "new attachment permission assertion word order",
+      "log": "/tmp/am-error-copy-tests.log"
+    },
+    "errorRetest": {
+      "passed": 6,
+      "failed": 0,
+      "exitCode": 0,
+      "log": "/tmp/am-error-copy-final-tests.log"
+    },
+    "final": {
+      "passed": 30,
+      "failed": 0,
+      "exitCode": 0,
+      "files": [
+        "conversation-errors-ui",
+        "workspace-conversation-ui"
+      ],
+      "log": "/tmp/am-error-dialog-tests.log"
+    },
+    "reusedUnchanged": [
+      "conversation-invite-ui",
+      "conversation-connection-ui"
+    ],
+    "overlappingCountsNotAdded": true,
+    "node": {
+      "exitCode": 0,
+      "log": "/tmp/am-error-dialog-node.log"
+    },
+    "studio": {
+      "exitCode": 0,
+      "log": "/tmp/am-error-dialog-types.log"
+    },
+    "frontend": {
+      "exitCode": 0,
+      "log": "/tmp/am-error-dialog-build.log"
+    },
+    "boundaries": {
+      "exitCode": 0,
+      "log": "/tmp/am-error-dialog-boundaries.log"
+    },
+    "errorUi": {
+      "creation": {
+        "horizontalOverflow": false,
+        "icon": true,
+        "mainClientHeight": 674,
+        "mainScrollHeight": 674,
+        "message": "工具配置暂时无法读取，请稍后重试。",
+        "prompt": "错误提示验证草稿"
+      },
+      "sending": {
+        "icon": true,
+        "mainClientHeight": 674,
+        "mainScrollHeight": 674,
+        "message": "成员名称重复，请修改名称后再试。",
+        "prompt": "发送错误提示验证"
+      },
+      "member": "成员名称重复，请修改名称后再试。",
+      "invite": "已有同名成员，请修改成员名称后再邀请。",
+      "narrow": {
+        "horizontalOverflow": false,
+        "mainClientHeight": 734,
+        "mainScrollHeight": 734,
+        "message": "成员名称重复，请修改名称后再试。",
+        "width": 520
+      }
+    },
+    "memberDialogUi": {
+      "before": {
+        "width": 960,
+        "height": 672,
+        "viewport": {
+          "width": 1280,
+          "height": 720
+        }
+      },
+      "after": {
+        "body": {
+          "client": 353,
+          "scroll": 353
+        },
+        "height": 482.5703125,
+        "horizontalOverflow": false,
+        "viewport": {
+          "height": 720,
+          "width": 1280
+        },
+        "width": 680
+      },
+      "narrow": {
+        "footerBottom": 630.28125,
+        "height": 482.5703125,
+        "horizontalOverflow": false,
+        "scroll": {
+          "client": 353,
+          "height": 353
+        },
+        "viewport": {
+          "height": 780,
+          "width": 520
+        },
+        "width": 472,
+        "x": 24,
+        "y": 148.7109375
+      },
+      "small": {
+        "footerBottom": 595,
+        "height": 572,
+        "horizontalOverflow": false,
+        "scroll": {
+          "client": 401,
+          "height": 518
+        },
+        "viewport": {
+          "height": 620,
+          "width": 380
+        },
+        "width": 332,
+        "x": 24,
+        "y": 24
+      },
+      "active": {
+        "text": "成员设置\nB\nB\n设为主 Agent\nCLI 工具\n模型\n思考强度\n成员名称（可选）\n允许在当前回合结束后启用新的工具会话\n\n旧工具中的记忆可能不保留，聊天记录与访问范围不变。\n\n待处理消息 0 条 · 未结束请求 1 条\n\n活动调用或结果尚未核对，暂不能移除。\n先在原消息旁取消或完成该成员参与的请求，再移除成员。\n移除成员，保留历史\n取消\n保存配置",
+        "removeDisabled": true
+      },
+      "pending": {
+        "beforeDisabled": true,
+        "afterDisabled": false
+      },
+      "error": {
+        "message": "此配置需要新建成员会话绑定，请在成员设置中确认后保存。",
+        "icon": 1,
+        "open": 1,
+        "model": "alpha"
+      }
+    },
+    "fixtureFailures": [
+      {
+        "cause": "only A impact route implemented, B returned empty object; temporary route corrected",
+        "productChangedForHarness": false
+      },
+      {
+        "cause": "readonly comparison assumed optional attachments array; script corrected",
+        "productChangedForHarness": false
+      }
+    ],
+    "fullSuiteRun": false,
+    "externalReviewRun": false
+  },
+  "installation": {
+    "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+    "backup": "/Users/zz/.local/share/agentmesh/app-backups/error-copy-1794541591715",
+    "directories": [
+      "dist-node/apps/studio-web/frontend"
+    ],
+    "sourceHash": "cb120ab7b503301476ea74c1c356e0071df6f82d11e1176a61a381163f791aff",
+    "installedHash": "cb120ab7b503301476ea74c1c356e0071df6f82d11e1176a61a381163f791aff",
+    "resourcesUnchanged": true,
+    "sameRuntimeAcrossFinalInstall": true,
+    "before": {
+      "epoch": 244,
+      "active": 0,
+      "unknown": 0,
+      "clients": 0
+    },
+    "final": {
+      "epoch": 244,
+      "active": 0,
+      "unknown": 0,
+      "clients": 1,
+      "identityMatches": true
+    },
+    "codesign": {
+      "signExitCode": 0,
+      "verifyDeepStrictExitCode": 0,
+      "log": "/tmp/am-error-copy-sign-verify-error.log"
+    },
+    "earlierInstallRefusedBeforeMutation": true,
+    "cleanup": {
+      "stageRemoved": true,
+      "earlierStageRemoved": true,
+      "backupRetained": true,
+      "fixtureStopped": true,
+      "browserTabClosed": true,
+      "viewportReset": true
+    }
+  },
+  "native": {
+    "readonlyConversations": [
+      {
+        "members": 5,
+        "messages": 3,
+        "attachments": 0,
+        "profilesAndEpochsUnchanged": true,
+        "revisionBefore": 10,
+        "revisionAfter": 13
+      },
+      {
+        "members": 3,
+        "messages": 2,
+        "attachments": 0,
+        "profilesAndEpochsUnchanged": true,
+        "revisionBefore": 245,
+        "revisionAfter": 247
+      }
+    ],
+    "existingConversationRestored": true,
+    "memberDialogOpened": true,
+    "configurationSaved": false,
+    "messagesSent": 0,
+    "invitesSubmitted": 0,
+    "modelCalls": 0,
+    "permissionPrompt": false,
+    "screenshot": "/tmp/am-error-dialog-native.png",
+    "ax": "/tmp/am-error-dialog-native.ax.txt"
+  },
+  "status": "slice_complete_overall_not_ready",
+  "next": "真实触控板轻触复核，通过后回 P7.Z",
+  "remaining": [
+    "物理触控板轻触验收",
+    "P9.SYSTEM有效独立外审",
+    "P7.Z有效独立外审及既有deleted数据残留"
+  ],
+  "formalAppChanged": false,
+  "globalCliChanged": false,
+  "published": false,
+  "pushed": false
+}

@@ -7,6 +7,8 @@ import { WorkspacePicker } from "./WorkspacePicker.js";
 import { defaultConversationToolId, defaultMemberName, draftMemberIssue, MAX_DRAFT_MEMBERS, memberProfileErrorMessage, memberReasoningEfforts, removeDraftMember, type MemberChoice, type ToolOption, type WorkspaceMeta } from "./model.js";
 import { getToolCatalog } from "./tool-catalog.js";
 import { useToolCatalog } from "./useToolCatalog.js";
+import { ConversationErrorNotice } from "./ConversationErrorNotice.js";
+import { conversationErrorMessage } from "./errors.js";
 
 
 const memberComboboxProps = { attributes: { dropdown: { "data-member-config-dropdown": true } } };
@@ -108,7 +110,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
                 bytes.set(chunk, offset);
               }
               if (!disposed) added.push(new File([bytes], file.name));
-            } catch (error) { if (!disposed) setLocalError(String(error)); }
+            } catch (error) { if (!disposed) setLocalError(conversationErrorMessage(error)); }
             finally { await invoke("desktop_drop_file_release", { id: file.id }).catch(() => {}); }
           }
           if (!disposed && added.length) addFilesRef.current(added);
@@ -168,7 +170,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
     if (!prompt.trim() && !files.length) { setLocalError("请输入消息或选择图片、文件。"); return; }
     const generatedTitle = title.trim() || prompt.trim().split(/\r?\n/, 1)[0].slice(0, 60) || "新会话";
     try { await onCreate(generatedTitle, members, Number(primary), prompt.trim() || "请查看已发送的附件", files); }
-    catch (failure) { setLocalError(memberProfileErrorMessage(failure) ?? (failure instanceof Error ? failure.message : String(failure))); }
+    catch (failure) { setLocalError(conversationErrorMessage(failure)); }
   };
   return <section className="new-conversation-page">
     <header className="new-conversation-page-header"><div><Title order={2}>新会话</Title><Text size="xs" c="dimmed">{workspaces.find(workspace => workspace.id === workspaceId)?.label ?? "未选择工作空间"} / 等待输入</Text></div></header>
@@ -179,7 +181,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
     <div className="new-conversation-input-wrap" onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onDrop={event => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); addFiles(Array.from(event.dataTransfer.files)); } }}>
       <input ref={fileInput} type="file" multiple hidden onChange={event => { if (event.currentTarget.files) addFiles(Array.from(event.currentTarget.files)); event.currentTarget.value = ""; }}/>
       {!!files.length && <div className="composer-attachment-row" aria-label="待发送的图片和文件">{files.map((file, index) => <AttachmentPreview key={index} name={file.name} size={file.size} mimeType={attachmentMimeType(file.name, file.type)} source={file} disabled={busy} onRemove={() => { const next = filesRef.current.filter((_, item) => item !== index); filesRef.current = next; setFiles(next); }}/>)}</div>}
-      {localError && <Alert color="orange" py={6} icon={<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3v1"/></svg>}><Group justify="space-between" align="center" wrap="wrap"><Text size="sm">{localError}</Text>{!membersReady && <Button size="compact-xs" variant="light" onClick={openConfig}>配置成员</Button>}</Group></Alert>}
+      {localError && <ConversationErrorNotice message={localError}>{!membersReady && <Button size="compact-xs" variant="subtle" onClick={openConfig}>配置成员</Button>}</ConversationErrorNotice>}
       <div className="new-conversation-context">
         <WorkspacePicker workspaces={workspaces} workspaceId={workspaceId} busy={busy} onWorkspace={onWorkspace} onOpenWorkspace={onOpenWorkspace} onError={setLocalError}/>
         <button type="button" className={`new-conversation-context-chip ${membersReady ? "" : "is-missing"}`} onClick={openConfig}><span>◉</span>{members.length ? members.map((member, index) => member.name || `成员 ${index + 1}`).join("、") : "添加成员"}<span>⌄</span></button>

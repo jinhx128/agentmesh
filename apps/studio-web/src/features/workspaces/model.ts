@@ -6,7 +6,7 @@ export function memberProfileErrorMessage(error: unknown): string | undefined {
   if (message.includes("CONTROL_PROVIDER_UNVERIFIED")) return "当前 CLI 版本与 AgentMesh 的会话执行协议不兼容，请改用其他受支持的工具。";
   if (message.includes("PROVIDER_UNAVAILABLE")) return "未找到可执行的 CLI 工具，请检查工具安装后重试。";
   if (message.includes("PROFILE_UNAVAILABLE")) return "工具配置暂时无法读取，请稍后重试。";
-  if (message.includes("UNSUPPORTED_PROFILE")) return "工具配置暂不可用，请核对工具和模型后再邀请。";
+  if (message.includes("UNSUPPORTED_PROFILE")) return "所选模型或思考强度当前不可用，请重新选择工具配置。";
   return undefined;
 }
 export function deliveryExplanation(kind: string, code?: string | null): string {
