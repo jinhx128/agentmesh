@@ -23,7 +23,7 @@ export function visibleConversationMessages(value: Conversation, participantId: 
     const next = new Set(seen).add(id);
     const allowed = (message.inputMessageIds ?? []).every(source => visible(source, next)); memo.set(id, allowed); return allowed;
   };
-  return messages.filter(message => visible(message.id));
+  return messages.filter(message => visible(message.id)).map(({ previousVersions: _versions, revisionOf: _previous, supersededBy: _next, ...safe }) => safe);
 }
 
 export function causalConversationMessages(value: Conversation, participantId: string, requiredMessageId?: string) {
@@ -44,7 +44,9 @@ export function causalConversationMessages(value: Conversation, participantId: s
     causalMemo.set(message.id, allowed); return allowed;
   };
   // A reply may be appended after an already queued request. Include prior replies, never future requests.
-  return visibleConversationMessages(value, participantId).filter(message => (message.status !== "cancelled" || execution && (message.id === execution.rootMessageId || message.executionId === execution.id))
+  const replaced = new Set(messages.filter(m => m.supersededBy).map(m => m.id));
+  const replacedExecutions = new Set(value.executions?.filter(e => replaced.has(e.rootMessageId)).map(e => e.id));
+  return visibleConversationMessages(value, participantId).filter(message => !replaced.has(message.id) && !(message.executionId && replacedExecutions.has(message.executionId)) && (message.status !== "cancelled" || execution && (message.id === execution.rootMessageId || message.executionId === execution.id))
     && (!message.intentStatus || message.intentStatus === "classified" || message.id === requiredMessageId) && causal(message));
 }
 

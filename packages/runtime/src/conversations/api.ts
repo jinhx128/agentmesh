@@ -24,6 +24,7 @@ import {handleExecutionApi}from"../workspaces/execution-api.js";
 import {handleWorkspaceGit}from"../workspaces/git-api.js";
 import { purgeConversationData } from "./purge.js";
 import { changeQueuedMessage } from "./message-queue.js";
+import { lastUserMessage, reviseMessage } from "./message-revisions.js";
 import { conversationProfileFailure } from "./profile-validation.js";
 import { activityActor, activityNotice, activitySnapshot, conversationTimeline } from "./activity.js";
 
@@ -60,7 +61,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     const limit = maxBytes + extraBytes - (reserveControlSpace ? Math.min(64 * 1024, Math.floor(maxBytes / 4)) : 0);
     if (Buffer.byteLength(JSON.stringify(conversation)) > limit) throw new ApiError(413, "CONVERSATION_LIMIT_REACHED");
   };
-  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, capabilities: { routingVersions: [1] }, primaryChange: primaryChangeStatus(conversation),
+  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, lastUserMessageId: lastUserMessage(conversation)?.id ?? null, capabilities: { routingVersions: [1], messageRevisions: true }, primaryChange: primaryChangeStatus(conversation),
     requestClosures: [...(conversation.executions ?? []).filter(e => !e.manualClose && !["completed", "cancelled"].includes(e.state)).map(e => ({ executionId: e.id, expectedRequestRevision: e.revision, messageId: e.rootMessageId, ...requestCloseStatus(conversation, { executionId: e.id }, store.root) })),
       ...(conversation.work ?? []).filter(w => !w.manualClose && !["completed", "cancelled"].includes(w.goal.state)).map(w => ({ workItemId: w.goal.id, expectedRequestRevision: w.goal.revision, messageId: w.authority.originMessageId, ...requestCloseStatus(conversation, { workItemId: w.goal.id }, store.root) }))].map(({ turnProofs: _proofs, ...safe }) => safe),
     ...(conversation.transport ? { transport: { queue: conversation.transport.queue,
@@ -291,7 +292,8 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           if (value.state === "deleted" && envelope.command.kind !== "delete") throw new ApiError(409, "CONVERSATION_DELETED");
           if(value.executionPending)throw new ApiError(409,"EXECUTION_CHANGE_PENDING");
           const revision = value.revision, command = envelope.command;
-          const routing = command.kind === "send" || command.kind === "intent.submit" ? freezeMessageRouting(value, command) : undefined;
+          const routing = command.kind === "send" || command.kind === "intent.submit" || command.kind === "message.revise" ? freezeMessageRouting(value, { ...command, kind: "send" }) : undefined;
+          if ("messageId" in command && command.kind !== "message.revise" && transport.messages.find(m => m.id === command.messageId)?.supersededBy) throw new ApiError(409, "MESSAGE_SUPERSEDED");
           // Explicitly enabled legacy classification retains its mutable legacy
           // addressing contract. Versioned writes always bypass classification.
           if (routing && options.classifyMessages && (command.kind === "send" || command.kind === "intent.submit") && command.routingVersion !== 1) delete (routing as { routing?: unknown }).routing;
@@ -305,7 +307,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             const result = { conversationId: value.id, revision: value.revision, sequence: transport.events.length };
             transport.receipts.push({ requestId: envelope.requestId, digest: hash, result }); assertBound(value, true); await store.save(value, revision); return result;
           }
-          if (command.kind === "send" || command.kind === "intent.submit" || command.kind === "work.create") {
+          if (command.kind === "send" || command.kind === "intent.submit" || command.kind === "work.create" || command.kind === "message.revise") {
             if(command.attachmentIds?.length&&!value.executionRoot){const w=store.listClientWorkspaces().find(w=>w.id===workspaceId)!;value.executionRoot={id:`source:${workspaceId}`,workspaceId,path:w.path,dev:w.dev,ino:w.ino,kind:"source"};value.executionRootId=value.executionRoot.id;value.fileScope??={revision:0,grants:[]};}
             for (const attachmentId of command.attachmentIds ?? []) {
               try {validateWorkspaceReference(store,value,attachmentId);}catch{throw new ApiError(409,"FILE_REFERENCE_STALE");}
@@ -360,6 +362,8 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if ((target.effectiveParticipantIds ?? target.addressedParticipantIds).some(id => !value.participants.some(p => p.id === id && p.enabled))) throw new ApiError(409, "INVALID_RECIPIENT");
             target.status = "queued"; delete target.intentStatus; delete target.intentKind; delete target.intentProposal; delete target.intentClaim; delete target.intentFailureCode;
             messageId = target.id;
+          } else if (command.kind === "message.revise") {
+            messageId = reviseMessage(value, command);
           } else if (command.kind === "message.edit" || command.kind === "message.cancel") {
             changeQueuedMessage(value, command);
             messageId = command.messageId;
@@ -488,6 +492,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           if (routing?.routing?.mode === "coordinated") assertDelegationWaitGraph(value);
           const event = append(transport, command.kind === "send" ? "message.accepted" : `conversation.${command.kind}`, envelope.requestId,
             { ...(messageId ? { messageId } : {}), state: value.state, ...(command.kind === "primary.set" ? { primaryParticipantId: value.primaryParticipantId, primaryRevision: value.primaryRevision } : {}),
+              ...(command.kind === "message.revise" ? { revisedMessageId: command.messageId } : {}),
               ...(command.kind === "member.remove" ? { participantId: command.participantId, pendingMessages: command.pendingMessages ?? null } : {}),
               ...(command.kind === "work.handoff" ? { workItemId: command.workItemId, targetParticipantId: command.targetParticipantId, authorityRevision: command.expectedAuthorityRevision + 1, reason: command.reason } : {}) },
             activityNotice(value, before, `conversation.${command.kind}`, activityActor(envelope.clientId), command));

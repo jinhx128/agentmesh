@@ -3,6 +3,7 @@ import { ConversationExecutionSchema, ConversationWorkActionSchema, type Convers
 import { ConversationControlError } from "./control-error.js";
 import { attachmentAccess } from "./attachments.js";
 import { assertDelegationWaitGraph } from "./wait-graph.js";
+import { messageRevisionReady } from "./message-revisions.js";
 
 type Turn = NonNullable<Conversation["turns"]>[number];
 type Message = NonNullable<Conversation["transport"]>["messages"][number];
@@ -13,6 +14,7 @@ export const coordinatedExecutionRoot = (value: Conversation, execution: Convers
 const edgeTerminal = (state: string) => ["done", "failed", "cancelled"].includes(state);
 
 export function prepareMessageExecution(value: Conversation, message: Message): boolean {
+  if (!messageRevisionReady(value, message)) return false;
   if (!message.executionId) return true;
   const execution = messageExecution(value, message);
   if (!execution || execution.state !== "active" || execution.pendingControl) return false;
@@ -261,6 +263,13 @@ function settleExecutionControl(value: Conversation, execution: ConversationExec
   if (cancel) for (const message of value.transport?.messages ?? []) if (message.executionId === execution.id && message.status === "queued") message.status = "cancelled";
   execution.revision++;
   delete execution.pendingControl;
+}
+
+export function cancelMessageExecutionForRevision(value: Conversation, execution: ConversationExecution): void {
+  if (terminal(execution.state) && !execution.pendingControl && !value.turns?.some(t => t.executionId === execution.id && ["starting", "running", "unknown"].includes(t.state))) return;
+  delete execution.suspendedState;
+  execution.pendingControl = "cancel";
+  settleExecutionControl(value, execution);
 }
 
 export function controlMessageExecution(value: Conversation, executionId: string, action: "pause" | "resume" | "cancel", expectedRevision: number, allowance?: { calls: number; durationMs: number }, reply?: string): void {

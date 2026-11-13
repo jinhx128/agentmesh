@@ -24,6 +24,11 @@ export function changeQueuedMessage(value: Conversation, command: Extract<Conver
       || Object.keys(work.taskInputs ?? {}).length))
     throw new ConversationControlError(409, "MESSAGE_ALREADY_STARTED");
   const structured = message.intentSource === "structured" || !message.intentSource && value.transport?.events.some(event => event.kind === "conversation.work.create" && event.payload.messageId === message.id);
+  if (command.kind === "message.edit") {
+    if ((message.previousVersions?.length ?? 0) >= 32) throw new ConversationControlError(409, "MESSAGE_REVISION_LIMIT");
+    (message.previousVersions ??= []).push({ revision: message.messageRevision ?? 0, text: message.text, addressedParticipantIds: [...message.addressedParticipantIds], attachmentIds: [...(message.attachmentIds ?? [])], revisedAt: new Date().toISOString() });
+    message.messageRevision = (message.messageRevision ?? 0) + 1;
+  }
   if (work && isOrigin) {
     if (command.kind === "message.cancel" || !structured) {
       applyWorkControl(value, { kind: "work.control", workItemId: work.goal.id, action: "cancel", expectedWorkRevision: work.goal.revision, expectedAuthorityRevision: work.authority.authorityRevision });

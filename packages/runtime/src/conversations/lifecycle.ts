@@ -4,6 +4,7 @@ import { isMemberQueueHead, queueSequence } from "./member-queue.js";
 import { claimMessageExecution, suspendMessageExecutions } from "./message-executions.js";
 import { ConversationControlError } from "./control-error.js";
 import { assertPrimaryChangeIdle, manuallyClosedTurn, manuallyClosedMessage } from "./primary-idle.js";
+import { messageRevisionReady } from "./message-revisions.js";
 export { ConversationControlError } from "./control-error.js";
 function conflict(code: string): never { throw new ConversationControlError(409, code); }
 export const profileHash = (profile: ConversationProfile): string => createHash("sha256").update(JSON.stringify(profile)).digest("hex");
@@ -48,6 +49,7 @@ export function replaceParticipantEpoch(value: Conversation, participantId: stri
 export function freezeConversationTurn(value: Conversation, messageId: string, participantId: string, workItemId?: string | null) {
   if (value.state !== "active" || !value.transport || value.transport.queue.frozen) conflict("QUEUE_FROZEN");
   const message = value.transport.messages.find(m => m.id === messageId);
+  if (message && !messageRevisionReady(value, message)) conflict("MESSAGE_REVISION_WAITING");
   if (!message || message.senderParticipantId || !["queued", "running"].includes(message.status) || (message.intentStatus && message.intentStatus !== "classified") || !(message.effectiveParticipantIds ?? message.addressedParticipantIds).includes(participantId)
     || message.deliveries?.some(delivery => delivery.participantId === participantId)) conflict("MESSAGE_NOT_DELIVERABLE");
   if (!isMemberQueueHead(value, message, participantId)) conflict("MEMBER_QUEUE_WAITING");
