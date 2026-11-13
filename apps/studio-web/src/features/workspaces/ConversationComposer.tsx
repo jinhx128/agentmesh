@@ -1,5 +1,5 @@
 import { Alert, Button, Group, Modal, MultiSelect, Stack, Text, Textarea } from "@mantine/core";
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
 import { AttachmentComposer, type AttachmentComposerHandle } from "./AttachmentComposer.js";
@@ -25,12 +25,17 @@ export function ConversationComposer({ client, conversation, text, onText, optio
         type: "command";
     }>>();
     const members = conversation.participants.filter(member => member.enabled), primary = members.find(member => member.id === conversation.primaryParticipantId), slash = /^\/([^\s]*)$/.exec(text), items = conversationSlashCommands.filter(command => !slash || command.startsWith(slash[1]));
+    const participantIds = useMemo(() => options.participantIds.filter(id => conversation.participants.some(member => member.enabled && member.id === id)), [conversation.participants, options.participantIds]);
+    useEffect(() => {
+        // Keep the per-conversation draft selection in sync with roster changes.
+        if (participantIds.length !== options.participantIds.length) onOptions({ participantIds });
+    }, [participantIds, options.participantIds, onOptions]);
     const showCommands = !composing && !dismissed && !!slash, tail = !composing && !dismissed && !text.includes("```") ? /@([^\s@]*)$/.exec(text) : null, candidates = tail ? members.filter(member => member.name.toLowerCase().includes(tail[1].toLowerCase())) : [];
     const canSend = !busy && !uploading && conversation.state !== "deleted" && (!text.trim() && !options.attachmentIds.length ? false : true);
     const send = async () => {
         setError(undefined);
         try {
-            const result = parseConversationComposer(text, conversation, { ...options, retryMessageId });
+            const result = parseConversationComposer(text, conversation, { ...options, participantIds, retryMessageId });
             if (result.type === "command" && result.confirm) {
                 setConfirm(result);
                 return;
@@ -42,11 +47,11 @@ export function ConversationComposer({ client, conversation, text, onText, optio
         }
     };
     const pickCommand = (command: string) => { onText(insertConversationSlash(command, text)); setDismissed(true); setMenuIndex(0); };
-    const pickMember = (id: string) => { onOptions({ participantIds: [...new Set([...options.participantIds, id])] }); onText(text.replace(/@[^\s@]*$/, "")); setMenuIndex(0); };
+    const pickMember = (id: string) => { onOptions({ participantIds: [...new Set([...participantIds, id])] }); onText(text.replace(/@[^\s@]*$/, "")); setMenuIndex(0); };
     return <Stack gap="xs" className={`conversation-composer${dragging ? " is-file-dragging" : ""}`} onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }} onDragLeave={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false); }} onDrop={event => { setDragging(false); if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); attachments.current?.addFiles(Array.from(event.dataTransfer.files)); } }}>
-  <AttachmentComposer key={JSON.stringify([conversation.workspaceId, conversation.id])} client={client} conversation={conversation} selectedIds={options.attachmentIds} onSelected={attachmentIds => onOptions({ attachmentIds })} onBusy={setUploading} handleRef={attachments} recipientIds={options.participantIds}/>
+  <AttachmentComposer key={JSON.stringify([conversation.workspaceId, conversation.id])} client={client} conversation={conversation} selectedIds={options.attachmentIds} onSelected={attachmentIds => onOptions({ attachmentIds })} onBusy={setUploading} handleRef={attachments} recipientIds={participantIds}/>
   {error && <Alert color="red">{error}</Alert>}
-  <details className="composer-routing"><summary>本会话 · {options.participantIds.length ? options.participantIds.map(id => members.find(m => m.id === id)?.name).join("、") : primary?.name ?? "主 Agent"} 接收 <span>选择成员 ⌄</span></summary><MultiSelect label="接收成员（留空默认主 Agent）" value={options.participantIds} data={members.map(member => ({ value: member.id, label: `@${member.name}` }))} onChange={participantIds => onOptions({ participantIds })}/></details>
+  <details className="composer-routing"><summary>本会话 · {participantIds.length ? participantIds.map(id => members.find(m => m.id === id)?.name).join("、") : primary?.name ?? "主 Agent"} 接收 <span>选择成员 ⌄</span></summary><MultiSelect label="接收成员（留空默认主 Agent）" value={participantIds} data={members.map(member => ({ value: member.id, label: `@${member.name}` }))} onChange={participantIds => onOptions({ participantIds })}/></details>
   <div className="composer-input-shell"><Textarea aria-label={`消息 · 默认给 ${primary?.name ?? "主 Agent"}`} placeholder={dragging ? "松开发送图片或文件…" : "发送消息，输入 @ 选择成员，/ 查看操作…"} value={text} onChange={event => { onText(event.currentTarget.value); setDismissed(false); setMenuIndex(0); }} onPaste={event => { const files = Array.from(event.clipboardData.files); if (files.length) { event.preventDefault(); attachments.current?.addFiles(files); } }} minRows={3} maxRows={8} autosize onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => {
             if (composing || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
                 return;

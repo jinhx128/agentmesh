@@ -1,0 +1,196 @@
+{
+  "date": "2026-11-13",
+  "slice": "P9.RECIPIENT",
+  "baseline": "cfbabd9",
+  "scope": "移除成员后同步清理接收人选择，保留有效顺序、文字及附件草稿",
+  "verification": {
+    "red": {
+      "passed": 1,
+      "failed": 2,
+      "exitCode": 1,
+      "log": "/tmp/am-recipient-red.log"
+    },
+    "initialHarnessImport": {
+      "exitCode": 2,
+      "reason": "测试误用不存在的sdk/src/types.js；改为client.js",
+      "log": "/tmp/am-recipient-node-red.log"
+    },
+    "checks": [
+      {
+        "command": "npx tsc -p tsconfig.json && node scripts/rewrite-package-imports.mjs",
+        "exitCode": 0,
+        "log": "/tmp/am-recipient-node.log"
+      },
+      {
+        "command": "node --test dist-node/tests-node/conversation-recipient-selection-ui.test.js dist-node/tests-node/workspace-conversation-ui.test.js dist-node/tests-node/conversation-attachment-composer.test.js",
+        "exitCode": 0,
+        "passed": 30,
+        "failed": 0,
+        "log": "/tmp/am-recipient-tests.log"
+      },
+      {
+        "command": "npx tsc -p apps/studio-web/tsconfig.json --noEmit",
+        "exitCode": 0,
+        "log": "/tmp/am-recipient-types.log"
+      },
+      {
+        "command": "npm run build:studio-frontend",
+        "exitCode": 0,
+        "log": "/tmp/am-recipient-build.log"
+      },
+      {
+        "command": "npm run check:boundaries",
+        "exitCode": 0,
+        "log": "/tmp/am-recipient-boundaries.log"
+      },
+      {
+        "command": "git diff --check",
+        "exitCode": 0,
+        "source": "收尾工具输出"
+      }
+    ],
+    "fullSuiteRun": false,
+    "externalReviewRun": false,
+    "realModelCalls": 0
+  },
+  "fixture": {
+    "ui": {
+      "before": {
+        "draft": "保留的未发送草稿",
+        "pills": [
+          "@A",
+          "@B"
+        ],
+        "recipientText": "本会话 · A、 接收 选择成员 ⌄接收成员（留空默认主 Agent）@A@B",
+        "roster": "AA主 Agent"
+      },
+      "after": {
+        "draft": "保留的未发送草稿",
+        "pills": [
+          "@A"
+        ],
+        "recipientText": "本会话 · A 接收 选择成员 ⌄接收成员（留空默认主 Agent）@A",
+        "roster": "AA主 Agent"
+      },
+      "return": {
+        "draft": "保留的未发送草稿",
+        "pills": [
+          "@A"
+        ],
+        "recipientText": "本会话 · A 接收 选择成员 ⌄接收成员（留空默认主 Agent）@A"
+      },
+      "reenabled": {
+        "pills": [
+          "@A"
+        ],
+        "summary": "本会话 · A 接收 选择成员 ⌄"
+      },
+      "allRemoved": {
+        "draft": "全部接收人移除后的草稿",
+        "pills": [],
+        "summary": "本会话 · A 接收 选择成员 ⌄"
+      }
+    },
+    "mixedSend": {
+      "command": {
+        "kind": "send",
+        "text": "保留的未发送草稿",
+        "participantIds": [
+          "a"
+        ],
+        "attachmentIds": []
+      },
+      "passed": true
+    },
+    "defaultSend": {
+      "command": {
+        "kind": "send",
+        "text": "全部接收人移除后的草稿",
+        "attachmentIds": []
+      },
+      "passed": true
+    },
+    "realDataOrModels": false,
+    "cleaned": true
+  },
+  "installation": {
+    "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+    "changedResources": [
+      "dist-node/apps/studio-web/frontend"
+    ],
+    "backup": "/Users/zz/.local/share/agentmesh/app-backups/recipient-1794544740200",
+    "stage": "/Users/zz/.local/share/agentmesh/app-updates/recipient-1794544740200",
+    "stageRemoved": true,
+    "backupRetained": true,
+    "sourceHash": "e8852aadba02789b59b9f70ea7ec66aba2b8b8ccf4d77b55410328fb345c6746",
+    "stagedHash": "e8852aadba02789b59b9f70ea7ec66aba2b8b8ccf4d77b55410328fb345c6746",
+    "installedHash": "e8852aadba02789b59b9f70ea7ec66aba2b8b8ccf4d77b55410328fb345c6746",
+    "otherResourcesUnchanged": true,
+    "codeSignature": {
+      "adHocExitCode": 0,
+      "deepStrictExitCode": 0
+    },
+    "sameRuntimeInstance": true,
+    "before": {
+      "epoch": 244,
+      "clients": 1,
+      "active": 0,
+      "unknown": 0,
+      "identityMatches": true
+    },
+    "beforeInstall": {
+      "epoch": 244,
+      "clients": 0,
+      "active": 0,
+      "unknown": 0,
+      "identityMatches": true
+    },
+    "final": {
+      "epoch": 244,
+      "clients": 1,
+      "active": 0,
+      "unknown": 0,
+      "identityMatches": true
+    },
+    "permissionPrompt": false,
+    "sourceLog": "/tmp/am-recipient-install.json"
+  },
+  "preservation": {
+    "readOnly": true,
+    "messagesAndProfilesUnchanged": true,
+    "conversations": [
+      {
+        "members": 5,
+        "enabled": 3,
+        "messages": 3,
+        "attachments": 0
+      },
+      {
+        "members": 3,
+        "enabled": 3,
+        "messages": 2,
+        "attachments": 0
+      }
+    ]
+  },
+  "native": {
+    "screenshot": "/tmp/am-recipient-native.png",
+    "accessibility": "/tmp/am-recipient-native.ax.txt",
+    "selectedRecipientOrder": [
+      "gpt-6.1-sol",
+      "gemini-3.8-flash",
+      "deepseek-flash"
+    ],
+    "removedPillsAbsent": true,
+    "blankSummarySegmentsAbsent": true,
+    "recipientPanelOpen": true,
+    "dropdownClosed": true,
+    "inputEmpty": true,
+    "realMessagesSent": 0,
+    "memberConfigSaved": false,
+    "invitationSent": false
+  },
+  "next": "真实触控板轻触复核；通过后回P7.Z有效外审与既有deleted残留核对",
+  "overall": "not_ready",
+  "systemExternalReview": "pending"
+}
