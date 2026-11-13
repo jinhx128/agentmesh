@@ -1,3 +1,9 @@
+# 2026-11-14 已按授权更新隔离试用App，agy暂缓
+
+用户要求先不处理agy并安装。源码`5db3151`及此前P10协作/首条全员能力已装入Verified.app，六个变化资源目录源/暂存/安装摘要一致，其他资源保持、备份保留、严格签名通过。安装前试用App和默认runtime均未运行；重开后认证连接身份匹配，epoch259/clients1/active0/unknown0，1份既有会话的成员/消息/附件摘要保持。原生新会话页面正常，OpenCode deepseek-flash目录含五档及默认、无诊断；无发送/创建/配置保存、权限弹窗、模型调用或全量。详见[P10-catalog-feedback-20261113.md](P10-catalog-feedback-20261113.md)末节和`/tmp/am-catalog-update-20261114.json`。正式App/全局CLI未改，无发布推送。
+
+唯一下一步为用户试用新版并核对真实触控板轻触，之后回P7.Z既有集中验收链；agy认证与三成员真实创建按用户要求暂缓，不计通过。整体not_ready保持。下面下一步均为历史时点。
+
 # 2026-11-13 工具目录与创建错误反馈已修正
 
 P10.CATALOG源码修复完成：OpenCode实际目录有deepseek-flash五档强度；旧界面缓存仅默认，原逻辑读取失败静默降级，初次失败触发无日志不能断言。目录失败现带诊断和刷新入口，刷新失败保留最后成功选项；不在打开成员时重复读取。三成员创建失败另外关联Antigravity目录不可读；独立ACP及原生`agy models`均出现需认证证据，空目录曾被误报为不支持模型。现使用受控的PROFILE_UNAVAILABLE/PROVIDER_AUTH_REQUIRED，保留真实UNSUPPORTED_PROFILE，创建接口只增加成员索引，前端本地命名定位并允许刷新，草稿保留且不自动重发。7项与缓存1项红灯；修复关联64/64，最终受影响21/21及既有Studio客户端2/2，类型/前端/Node/边界/diff退出0，重叠不累加。详见[P10-catalog-feedback-20261113.md](P10-catalog-feedback-20261113.md)。原生只读核对三成员与原输入，无发送/删除/配置保存；没有更新试用App或全局CLI，无模型调用、全量、外审、发布推送。

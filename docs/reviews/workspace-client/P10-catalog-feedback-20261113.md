@@ -42,3 +42,12 @@ Node构建严格串行。全部测试夹具使用本次临时目录/服务并清
 核对受控错误码不会被误认为AgentMesh本地服务401；成员索引不包含provider原始输出或凭据。刷新只发起GET，不重发创建/首条消息；无效配置仍拒绝且不保存半个会话。缓存保留不绕过后端实时验证。
 
 本次源码修复完成，按中文提交保存。实际Antigravity登录恢复、三成员创建与原生更新没有验收，不算通过；用户需要先完成CLI登录再刷新核对。试用App与正式App均未更新，无全量/付费外审/发布推送。回到原P7.Z等独立门禁前先核对该实际试用阻碍，不能以本次定向通过覆盖整体not_ready。
+
+## 2026-11-14 用户授权的试用安装
+
+用户明确暂缓agy，并要求安装。已把源码提交`5db3151`对应的既有通过构建产物更新到`/Users/zz/Applications/AgentMesh Workspace Client Verified.app`；包含此前尚未安装的P10协作与首条默认全员能力。Rust、依赖锁与app-server资源未变，复用既有验证，未重新构建或跑全量。
+
+- 执行`node /tmp/am-catalog-update-20261114.mjs prepare`、`install`，均退出0；按资源摘要只更新frontend、desktop/src、cli、core、runtime、sdk六个目录。备份`/Users/zz/.local/share/agentmesh/app-backups/catalog-20261114-1794586685177`保留；暂存验证后清理。源/暂存/安装摘要一致，其他Resources保持，ad-hoc重签及严格签名校验通过。脚本在替换失败时恢复备份，不触及用户数据。
+- 安装前试用App及默认runtime均未运行，OWNER不存在，没有停止其他运行实例。重开后`verify`退出0，认证status/impact响应身份匹配，epoch259、clients1、active0、unknown0；1份既有持久会话记录的成员、消息、附件摘要前后一致。安装证据`/tmp/am-catalog-update-20261114.json`。
+- 原生窗口已打开，新会话页面正常加载；未发送消息、创建会话或保存成员配置，未遇系统权限弹窗。安装后认证GET复验OpenCode目录HTTP200，`zz-tokenhub/deepseek-flash`包含`none/low/medium/high/xhigh/max`且无读取失败诊断；退出0，证据`/tmp/am-catalog-update-opencode-20261114.json`。
+- 正式App、全局CLI未修改，无发布、推送、外审或模型调用。agy认证恢复和真实三成员创建按用户要求暂缓，不计通过；P7.Z、P9.SYSTEM及真实触控板轻触等独立门禁仍保留。

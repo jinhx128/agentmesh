@@ -782,4 +782,7 @@ Git可选原目录串行或独立受管worktree（默认建议独立，展示分
   - OpenCode本机/API复验确认`zz-tokenhub/deepseek-flash`具备low/medium/high/xhigh/max；原生界面保留启动目录的仅默认结果，代码在读取失败后静默回退并缓存。具体初次触发是超时还是其他读取错误无原始日志，不能断言。现目录/强度失败带明确诊断与刷新入口，手动刷新失败保留上次成功选项、不虚构档位；启动读取一次及打开成员不重复扫描保持。
   - 本次三成员创建问题另有原因：Antigravity目录读取失败，独立ACP返回`Authentication required`，原生`agy models`也退出1且要求认证；原空目录却被当作`UNSUPPORTED_PROFILE`。现区分目录不可读/CLI需认证/确实不支持的配置，创建错误带受限成员索引、定位草稿成员并提供刷新，未绕过授权/配置校验或自动重发。7项初轮红灯、缓存1项红灯；修后关联64/64，最后UI/API补充后受影响21/21及既有Studio客户端2/2，重叠不累加。最终Node/Studio类型/前端构建/边界/diff退出0，未全量/外审/安装更新或调用模型。[证据](docs/reviews/workspace-client/P10-catalog-feedback-20261113.md)。源码修复完成；实际Antigravity认证恢复与三成员创建尚待验证。
 
-当前唯一下一步：用户完成Antigravity CLI登录后，刷新工具目录并核对三成员创建；不自动重发用户草稿，试用App更新仍需明确安排。然后回真实触控板轻触复核，通过后进入P7.Z集中有效外审（包含P9.SYSTEM、取消续聊及既有deleted残留核对）。P10.0–P10.5、P10.Z、P10.NEW与P10.CATALOG源码修复已完成，不再重复全量；独立门禁及整个客户端not_ready保持。不自动更新试用/正式App或全局CLI、不发布推送。
+- [x] ~~P10.INSTALL 隔离试用App安装更新（2026-11-14 用户明确授权）。~~
+  - 用户暂缓agy，要求安装。`5db3151`对应已通过构建产物及此前P10能力更新至Verified.app六个变化目录，备份/摘要/严格签名通过，未重跑构建或全量。安装前App及默认runtime未运行；重开epoch259、clients1、active/unknown0，认证身份匹配，既有成员/消息/附件摘要保持。原生新会话页正常，OpenCode deepseek-flash目录五档与默认复验通过，无诊断。无发送/创建/成员配置保存/模型调用或权限弹窗，正式App与全局CLI未改。安装细节及命令退出码见[记录末节](docs/reviews/workspace-client/P10-catalog-feedback-20261113.md)。agy实际认证与三成员创建暂缓、不计通过。
+
+当前唯一下一步：用户试用已更新的Verified.app并核对真实触控板轻触，通过后进入P7.Z集中有效外审（包含P9.SYSTEM、取消续聊及既有deleted残留核对）；agy认证恢复与三成员真实创建按用户要求暂缓。P10.0–P10.5、P10.Z、P10.NEW、P10.CATALOG与本次安装已完成，不再重复全量；独立门禁及整个客户端not_ready保持。不自动覆盖正式App或全局CLI、不发布推送。
