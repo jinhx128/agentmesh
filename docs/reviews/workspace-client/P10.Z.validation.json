@@ -1,0 +1,730 @@
+{
+  "schemaVersion": 1,
+  "scope": "P10.Z",
+  "date": "2026-11-13",
+  "base": "3751951",
+  "implementationHead": "f8462313c1f4f493482e9faf0a788f03d023eaf7",
+  "verdict": "ready",
+  "full": {
+    "command": "npm test",
+    "path": "/tmp/am-p10-full.log",
+    "exitCode": 1,
+    "sha256": "2a1dd11ab4dcfadc1caa03d304fdf3a818650f9e679e952c5937422ae8c01adb",
+    "tests": 1910,
+    "pass": 1903,
+    "fail": 6,
+    "skipped": 1,
+    "durationMs": 686615.982375,
+    "skipReason": "Linux-only undecodable raw directory names on macOS",
+    "rerunFull": false
+  },
+  "targeted": [
+    {
+      "command": "npm run build:node && npm run build:studio-frontend && node scripts/run-node-tests.mjs <seven affected files>",
+      "path": "/tmp/am-p10-targeted.log",
+      "exitCode": 1,
+      "sha256": "e12b391cf79c8ab3d7978e8bb8d3397f85f33e60d5ebbcc7feadb18b07fd696b",
+      "tests": 128,
+      "pass": 127,
+      "fail": 1
+    },
+    {
+      "command": "node scripts/run-node-tests.mjs --test-name-pattern=\"Safe actions, settings\" dist-node/tests-node/studio-ui.test.js",
+      "path": "/tmp/am-p10-targeted2.log",
+      "exitCode": 1,
+      "sha256": "422bcfa785ebdc41cf8ec81accb2a48aebaa4939b09347beff93e9e83ae1abfe",
+      "tests": 1,
+      "pass": 0,
+      "fail": 1
+    },
+    {
+      "command": "node scripts/run-node-tests.mjs --test-name-pattern=\"Safe actions, settings\" dist-node/tests-node/studio-ui.test.js",
+      "path": "/tmp/am-p10-targeted3.log",
+      "exitCode": 0,
+      "sha256": "40d786832e9101d10fbd45d210282048bea223c9787d24010f8e67442c49d118",
+      "tests": 1,
+      "pass": 1,
+      "fail": 0
+    },
+    {
+      "command": "npm run build:node; node scripts/run-node-tests.mjs <13 files listed in finalTargetedFiles>",
+      "path": "/tmp/am-p10-review-final.log",
+      "exitCode": 0,
+      "sha256": "6b23e3802467dc45cbdb14c011a7bd8f3e40469eaad920baed780a8c2c207cbb",
+      "tests": 98,
+      "pass": 98,
+      "fail": 0
+    },
+    {
+      "command": "node scripts/run-node-tests.mjs --test-name-pattern='public execution replies|execution replies cannot|single execution resume' dist-node/tests-node/conversation-coordination-review.test.js",
+      "path": "/tmp/am-p10-review2-red.log",
+      "exitCode": 1,
+      "sha256": "224a8d0bc2ab028857fdf2497c64cb83e5e5209b2881161368e95fffd25aa285",
+      "tests": 3,
+      "pass": 0,
+      "fail": 3,
+      "purpose": "reproduce final review findings before fixes"
+    },
+    {
+      "command": "node scripts/run-node-tests.mjs dist-node/tests-node/conversation-coordination-review.test.js dist-node/tests-node/conversation-context-delivery.test.js dist-node/tests-node/conversation-context-read.test.js dist-node/tests-node/conversation-message-executions.test.js dist-node/tests-node/conversation-message-queue.test.js dist-node/tests-node/conversation-coordination-execution.test.js",
+      "path": "/tmp/am-p10-review2-green.log",
+      "exitCode": 0,
+      "sha256": "9e5bc1ebbc3babb9bdb93c520aec082355733c155cc1225eac3570df795a6176",
+      "tests": 53,
+      "pass": 53,
+      "fail": 0
+    }
+  ],
+  "checks": [
+    {
+      "command": "npm run build:node",
+      "path": "/tmp/am-p10-targeted-build3.log",
+      "exitCode": 0,
+      "sha256": "d59dbbf0d1238f968b7f148a8b2107f36a1ea3b8884ec4f94be36c01d67950a8"
+    },
+    {
+      "command": "npm run build:studio-frontend",
+      "path": "/tmp/am-p10-final-frontend.log",
+      "exitCode": 0,
+      "sha256": "cc3515bc1eac9cd398af047b248818a3bbdc51ab934234170d495a3280314040"
+    },
+    {
+      "command": "npx tsc -p apps/studio-web/tsconfig.json --noEmit",
+      "path": "/tmp/am-p10-types.log",
+      "exitCode": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "npm run check:boundaries",
+      "path": "/tmp/am-p10-boundaries.log",
+      "exitCode": 0,
+      "sha256": "f99ac870402352c922f337c250817e3da4cec45428658bb9ad207b0ade035647"
+    },
+    {
+      "command": "cargo test --manifest-path apps/studio-desktop/src-tauri/Cargo.toml",
+      "path": "/tmp/am-p10-rust.log",
+      "exitCode": 101,
+      "sha256": "567bf5fe4f6ee0ab9ff1c1a9d156233913827aca6307aeb80c1b232f3267d05f",
+      "reason": "sidecar resource absent before bundle preparation"
+    },
+    {
+      "command": "node dist-node/apps/studio-desktop/src/sidecar-bundle.js --verify",
+      "path": "/tmp/am-p10-sidecar.log",
+      "exitCode": 0,
+      "sha256": "11c62eb628ea2c2f60c497556974f68acfdc605fa85932eecad1b2206d7bb75a"
+    },
+    {
+      "command": "cargo test --manifest-path apps/studio-desktop/src-tauri/Cargo.toml",
+      "path": "/tmp/am-p10-rust-ready.log",
+      "exitCode": 0,
+      "sha256": "3a72de67fdfb1cfbb87921853ad5fc18e1f71218efbef42ce662e38781da45b5",
+      "tests": 11,
+      "pass": 11
+    },
+    {
+      "command": "npm run build:node",
+      "path": "/tmp/am-p10-review-final-build.log",
+      "exitCode": 0,
+      "sha256": "d59dbbf0d1238f968b7f148a8b2107f36a1ea3b8884ec4f94be36c01d67950a8"
+    },
+    {
+      "command": "npm run build:node",
+      "path": "/tmp/am-p10-review2-build.log",
+      "exitCode": 0,
+      "sha256": "d59dbbf0d1238f968b7f148a8b2107f36a1ea3b8884ec4f94be36c01d67950a8",
+      "scopeNote": "Covers final runtime/core/CLI/SDK and tests; subsequent one-line WorkspaceClient layout change covered by Studio tsc, frontend build and GUI."
+    },
+    {
+      "command": "npx tsc -p apps/studio-web/tsconfig.json --noEmit",
+      "path": "/tmp/am-p10-review2-types.log",
+      "exitCode": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "npm run build:studio-frontend",
+      "path": "/tmp/am-p10-review2-frontend.log",
+      "exitCode": 0,
+      "sha256": "1fc37f1014f6359527f2454833840587102c23d45584989d4eb2774dfff39843"
+    },
+    {
+      "command": "npm run check:boundaries",
+      "path": "/tmp/am-p10-review2-boundaries.log",
+      "exitCode": 0,
+      "sha256": "f99ac870402352c922f337c250817e3da4cec45428658bb9ad207b0ade035647"
+    },
+    {
+      "command": "node dist-node/apps/studio-desktop/src/sidecar-bundle.js --verify",
+      "path": "/tmp/am-p10-sidecar-final.log",
+      "exitCode": 0,
+      "sha256": "11c62eb628ea2c2f60c497556974f68acfdc605fa85932eecad1b2206d7bb75a"
+    }
+  ],
+  "native": {
+    "command": "node scripts/test-conversation-coordination-native.mjs /tmp/am-p10-native-final.json",
+    "path": "/tmp/am-p10-native-final.log",
+    "exitCode": 0,
+    "sha256": "7b1c463ea2dace9060a4ce475eea0fabee03b5685d5ea9eb458ae833c182152a",
+    "jsonPath": "/tmp/am-p10-native-final.json",
+    "jsonSha256": "7eb52ff860e573432afc714e4e84416f12da125f0ad0e6c3f70cd70184799f8a",
+    "startedAt": "2026-11-13T11:05:32.331Z",
+    "tool": "codex-cli",
+    "model": "gpt-6.1-sol",
+    "stages": [
+      {
+        "name": "single-beta",
+        "at": "2026-11-13T11:05:48.991Z"
+      },
+      {
+        "name": "primary-unread",
+        "at": "2026-11-13T11:06:02.733Z"
+      },
+      {
+        "name": "replied-primary",
+        "at": "2026-11-13T11:06:29.839Z"
+      },
+      {
+        "name": "coordinated",
+        "at": "2026-11-13T11:07:17.052Z",
+        "calls": 4,
+        "children": 2,
+        "nativeBindingsReused": true,
+        "realChildrenOverlap": true
+      },
+      {
+        "name": "cancelled",
+        "at": "2026-11-13T11:07:19.551Z"
+      },
+      {
+        "name": "idle-switch",
+        "at": "2026-11-13T11:07:26.683Z"
+      }
+    ],
+    "passed": {
+      "singleMentionDoesNotWakePrimary": true,
+      "primaryReceivesUnread": true,
+      "waitingRootReceivesReply": true,
+      "coordinatedParallelAndSummary": true,
+      "nativeBindingsReused": true,
+      "realCancellation": true,
+      "cancelledNativeReused": true,
+      "idlePrimarySwitch": true
+    },
+    "verdict": "ready",
+    "unresolved": false,
+    "endedAt": "2026-11-13T11:07:26.706Z",
+    "cleaned": true
+  },
+  "review": {
+    "runId": "workflow-20261113182700",
+    "agent": "a-4fe00e0b",
+    "model": "claude-opus-5-5[1M]",
+    "mode": "independent",
+    "attempts": [
+      {
+        "lane_id": "review:a-4fe00e0b",
+        "primary_agent": "a-4fe00e0b",
+        "requested_agent": "a-4fe00e0b",
+        "actual_agent": "a-4fe00e0b",
+        "lane_attempt": 1,
+        "attempt": 1,
+        "timeout_seconds": 300,
+        "status": "timed_out",
+        "started_at": "2026-11-13T10:27:14.749Z",
+        "completed_at": "2026-11-13T10:32:14.829Z",
+        "error_kind": "timeout",
+        "error": "agent invocation timed out after 300s"
+      },
+      {
+        "lane_id": "review:a-4fe00e0b",
+        "primary_agent": "a-4fe00e0b",
+        "requested_agent": "a-4fe00e0b",
+        "actual_agent": "a-4fe00e0b",
+        "lane_attempt": 2,
+        "attempt": 2,
+        "timeout_seconds": 900,
+        "status": "completed",
+        "started_at": "2026-11-13T10:34:38.027Z",
+        "completed_at": "2026-11-13T10:47:55.383Z",
+        "exit_code": 0,
+        "session_mode": "fresh",
+        "hermetic": true,
+        "registry_write": false
+      }
+    ],
+    "stageStatus": {
+      "review": "completed",
+      "decide": "completed"
+    },
+    "runStatus": "completed",
+    "outcome": "1 Must / 5 Should / 2 Nit accepted and fixed; first timeout not counted"
+  },
+  "reusedFromFull": [
+    "SDK independent build, tarball installation, JS/types and HTTP/SSE",
+    "Root CLI isolated pack/install/run",
+    "Desktop distribution tests"
+  ],
+  "cleanup": [
+    {
+      "log": "/tmp/am-p10-full.log",
+      "cleaned": true,
+      "claims": 0
+    },
+    {
+      "log": "/tmp/am-p10-targeted.log",
+      "cleaned": true,
+      "claims": 0
+    },
+    {
+      "log": "/tmp/am-p10-targeted2.log",
+      "cleaned": true,
+      "claims": 0
+    },
+    {
+      "log": "/tmp/am-p10-review-red.log",
+      "claims": 0,
+      "cleaned": true
+    },
+    {
+      "log": "/tmp/am-p10-review-green.log",
+      "claims": 0,
+      "cleaned": true
+    },
+    {
+      "log": "/tmp/am-p10-review-ui-red.log",
+      "claims": 0,
+      "cleaned": true
+    },
+    {
+      "log": "/tmp/am-p10-review2-red.log",
+      "claims": 0,
+      "cleaned": true
+    }
+  ],
+  "independentOpenGates": [
+    "P7.Z",
+    "P9.SYSTEM",
+    "real trackpad tap",
+    "existing deleted residuals"
+  ],
+  "boundaries": {
+    "published": false,
+    "pushed": false,
+    "formalAppUpdated": false,
+    "globalCLIUpdated": false,
+    "oldUserDataDeleted": false
+  },
+  "clientReleaseVerdict": "not_ready",
+  "finalDecision": "P10.Z-final-decision.md",
+  "sourceFiles": [
+    {
+      "path": "apps/studio-web/src/features/manual/ManualView.tsx",
+      "sha256": "ea214b33529973965c00b0373e98e1c95b68752063d78b13ee88f7700be935a1"
+    },
+    {
+      "path": "apps/studio-web/src/features/workspaces/ConversationComposer.tsx",
+      "sha256": "b712193c8fb339cb7851c3d183f713a119f2e669bf284ae33e17c4aeac8a6b06"
+    },
+    {
+      "path": "apps/studio-web/src/features/workspaces/ConversationTimeline.tsx",
+      "sha256": "019c79d8a57d4011a34c76fb6780dd0c9a25dee4bbe6a5439b5dedcc99e35ccd"
+    },
+    {
+      "path": "apps/studio-web/src/features/workspaces/MemberActions.tsx",
+      "sha256": "cddb9c94cf86e5c29b25980b5afec7967616c2e25f0df82969caaabe93c15c89"
+    },
+    {
+      "path": "apps/studio-web/src/features/workspaces/MessageExecutionStatus.tsx",
+      "sha256": "e871a1da8c86b26578f0547601e3b415ba73f7d824a6d96b4eb13fc37cf1a165"
+    },
+    {
+      "path": "apps/studio-web/src/features/workspaces/QueuedMessageActions.tsx",
+      "sha256": "9a083dd77c60cb6ac00f32ba0514daa24bf67e70003830ac3862ef81f65c3364"
+    },
+    {
+      "path": "apps/studio-web/src/features/workspaces/RequestCloseAction.tsx",
+      "sha256": "61a11a1d4eea25409d864e15f531039af9559c169fd44d68c0878473e1d7c3cd"
+    },
+    {
+      "path": "apps/studio-web/src/features/workspaces/WorkspaceClient.tsx",
+      "sha256": "12c1afad4a5c3b52fd31facd42eaa043e87ea95eb475db9252275d60ce948373"
+    },
+    {
+      "path": "apps/studio-web/src/features/workspaces/composer.ts",
+      "sha256": "6473196b9e79eb820af4480ad0d479d258ac6bda8924803854c4d26a59356c28"
+    },
+    {
+      "path": "apps/studio-web/src/features/workspaces/errors.ts",
+      "sha256": "58f3dad694de46e16e388a68c1e3b529fba18dc665e24d6fb7475db3455e6ab3"
+    },
+    {
+      "path": "packages/cli/src/cli.ts",
+      "sha256": "776cd1a09afeff9f0b7ada7e2e0259dba934ee2111d0a705c7e8feaeeff15e11"
+    },
+    {
+      "path": "packages/cli/src/commands/conversations.ts",
+      "sha256": "9109b2053b798a89fc74eae26ee4bec3ffdb811b336199492a5a00e0b2cf73db"
+    },
+    {
+      "path": "packages/cli/src/flags.ts",
+      "sha256": "34b60fb223cd78e8b9408f3cdad473cc4e3a4dee6884e0d0a46db1bdbec55a5b"
+    },
+    {
+      "path": "packages/core/src/conversation-executions.ts",
+      "sha256": "60827e71eba4c5927dc1b1833cfdd7565043caa4949aa8af2205b6cd0d5015e7"
+    },
+    {
+      "path": "packages/core/src/conversation-transport.ts",
+      "sha256": "5458171079a78180a2b2c2144420f21879c1f1d0c29d6bc3343f6dbfdb4bb36c"
+    },
+    {
+      "path": "packages/core/src/conversation-work-actions.ts",
+      "sha256": "4bc01d0d0d06a5348ccad2463a725b7a338e9834602efeda4c188ae983fee593"
+    },
+    {
+      "path": "packages/core/src/conversations.ts",
+      "sha256": "fcc99ce24fe36a4d3c27bd74f25dac45864d43185f8e38f9d280dd1a57270fc2"
+    },
+    {
+      "path": "packages/runtime/src/conversations/activity.ts",
+      "sha256": "6e4110ee2251c87f0c7f5af72e22effe26633a3539148795ab2ed14214c3ddf3"
+    },
+    {
+      "path": "packages/runtime/src/conversations/api.ts",
+      "sha256": "ad3d7b8b492d716a3d814287ed31cce975821645bea7a79b3ebc9dcef9e4f0ce"
+    },
+    {
+      "path": "packages/runtime/src/conversations/context-delivery.ts",
+      "sha256": "c4fc623da7ee95851b9252609d5f4afc2e35338b78ed8c697d5dd4c0c60d54c4"
+    },
+    {
+      "path": "packages/runtime/src/conversations/context-read.ts",
+      "sha256": "21f0b69501b76773c79db18f51a6277e1031b74fbd951645cbfe64c296226bd6"
+    },
+    {
+      "path": "packages/runtime/src/conversations/context-state.ts",
+      "sha256": "7580ee737047e4ff2e8760672351c322fdca21a239263dbc5db518d75dd06d9e"
+    },
+    {
+      "path": "packages/runtime/src/conversations/context.ts",
+      "sha256": "f4ea31269fda47ef447f3e62093e8540c83fd4b81d0a504d81bcd08e0d84e065"
+    },
+    {
+      "path": "packages/runtime/src/conversations/control-error.ts",
+      "sha256": "b4024bdd0b388b615e20a2fad0886b11e661ed54f83e8c9ef59974b8c070066c"
+    },
+    {
+      "path": "packages/runtime/src/conversations/executor.ts",
+      "sha256": "2ac6f92b91077a602c1853c054f16f38f91562bba98655170996f34a8b92b767"
+    },
+    {
+      "path": "packages/runtime/src/conversations/intent-dispatch.ts",
+      "sha256": "3b1bd89165d3d17a6a8bda419769ee806a80a6020d62f8358606f4f501e08b7f"
+    },
+    {
+      "path": "packages/runtime/src/conversations/intent-routing.ts",
+      "sha256": "5d684d0553404b6e6470918e3be9fa2704fbb9354513d6ba2649792514c16d4b"
+    },
+    {
+      "path": "packages/runtime/src/conversations/lifecycle.ts",
+      "sha256": "42112c60eb67b17749394560dd1f09d327528682ed9f6ce9659dd2c8bed7028a"
+    },
+    {
+      "path": "packages/runtime/src/conversations/member-queue.ts",
+      "sha256": "705ec9d918e25feb38bc1d70ba4dbc705086ab22130056426d4c7e6d0f45f418"
+    },
+    {
+      "path": "packages/runtime/src/conversations/message-executions.ts",
+      "sha256": "888a8273bb12f105aa848afe6c160c4bfa47c6e6d6facc6d891c5cee531468a3"
+    },
+    {
+      "path": "packages/runtime/src/conversations/message-queue.ts",
+      "sha256": "c819f963b94a4d78eaac88883f6291e78b53a1ad966cbc2e2cf3de3d8edbb875"
+    },
+    {
+      "path": "packages/runtime/src/conversations/native-runner.ts",
+      "sha256": "35e3dcefd19098ec08484c6ba581ff27be4046a79bdc8b41f01bfb802d944560"
+    },
+    {
+      "path": "packages/runtime/src/conversations/output.ts",
+      "sha256": "cb6c84e8f4427c4b9fdbdf2cd8acf6f447cbf686017a5da7160bf362e2668c47"
+    },
+    {
+      "path": "packages/runtime/src/conversations/primary-idle.ts",
+      "sha256": "721c428fb793a47ad29f892d5b41a595ae7ac11ddaba5eee0fb1a76e895867ed"
+    },
+    {
+      "path": "packages/runtime/src/conversations/prompt.ts",
+      "sha256": "4888bdfe21ace7677700da7b2527735b94ad171a695a1c555fc32bc953dd6095"
+    },
+    {
+      "path": "packages/runtime/src/conversations/request-close.ts",
+      "sha256": "ec7a99a103f29f8a37efb2d9a60b020e225c35e07bbfadb2082728eafdf153a0"
+    },
+    {
+      "path": "packages/runtime/src/conversations/routing.ts",
+      "sha256": "b8714a24ac547eef258dfbd26e5cb01c3f067523e87826056309476930668755"
+    },
+    {
+      "path": "packages/runtime/src/conversations/wait-graph.ts",
+      "sha256": "a7472268e304e33292a95775c1970e5b42ad92c7b0f00daafbaa7d00eeffd40c"
+    },
+    {
+      "path": "packages/sdk/src/client.ts",
+      "sha256": "552434380084895048fa303f9e22001044ddec36a0ec5ab3713fe92bc01abb09"
+    },
+    {
+      "path": "scripts/test-conversation-coordination-native.mjs",
+      "sha256": "5fb89dc3e929436905487fcc2090d0626238cde71b754c1faaf33188027b326e"
+    },
+    {
+      "path": "tests-node/conversation-context-read.test.ts",
+      "sha256": "9ab782b97b5611380180c7017b94065acf63c1d7266d859af19b77ae1b595400"
+    },
+    {
+      "path": "tests-node/conversation-coordination-execution.test.ts",
+      "sha256": "7c6cd2ccf6768edbc60dad545f9dde00f9438df3aa1dc63f8aa2d9b84cb4c249"
+    },
+    {
+      "path": "tests-node/conversation-coordination-review.test.ts",
+      "sha256": "7a26909197c7b53ca74a9fadcd4e30ebbd5d0a6004aad70c277aac3b3a594518"
+    },
+    {
+      "path": "tests-node/conversation-coordination-routing.test.ts",
+      "sha256": "9bf2cded41c558c6c5c59af5c8620bca37d16b98817e2dfa2a1af8c733fc6952"
+    },
+    {
+      "path": "tests-node/conversation-coordination-ui.test.ts",
+      "sha256": "95e21d1e59d6d2aaad65295dad28b67d620c99e06ea346ec7fb08cdac596468b"
+    },
+    {
+      "path": "tests-node/conversation-dispatch.test.ts",
+      "sha256": "428859f7392986e3b3682dcd21e745c42575341adec4cd91a0a025afddfb21ce"
+    },
+    {
+      "path": "tests-node/conversation-member-lifecycle.test.ts",
+      "sha256": "edfe1c3be3914d28bd7b192b7d6bafa91186aa2319a03cdc2d1075425f8bc19f"
+    },
+    {
+      "path": "tests-node/conversation-message-executions.test.ts",
+      "sha256": "3ee8b1800128162ceb9f63e6c4d1bd71f079f348791a8ff2f31f558ae343dd39"
+    },
+    {
+      "path": "tests-node/conversation-primary-idle.test.ts",
+      "sha256": "fbb5d18e87403dfcda088b9c2db19880dc6b9ee8b06331423913f3fa34be6283"
+    },
+    {
+      "path": "tests-node/conversation-primary.test.ts",
+      "sha256": "07e80c22cd0afdad253a722a5b74e82f62dbfdb86852d2a93355c49530dee123"
+    },
+    {
+      "path": "tests-node/conversation-recipient-selection-ui.test.ts",
+      "sha256": "492a68fffba579681e17bf11c3b958845cb7e50657c57b1f0ad3fafb4c4ff0e3"
+    },
+    {
+      "path": "tests-node/conversation-slash.test.ts",
+      "sha256": "6f71fd9410cff7073d9c3be898e763552934ae9d640a830c62bfb9fbcca25b64"
+    },
+    {
+      "path": "tests-node/conversation-system-events.test.ts",
+      "sha256": "dc9346efdc8a6d3b77e9e486c2b7a25f991bbca1652848491026b7ef71e456e2"
+    },
+    {
+      "path": "tests-node/fixtures/coordination.ts",
+      "sha256": "6db54f46e9d88036da44003bc4e688a9bb4275819b290eaffaf399e72b5931f5"
+    },
+    {
+      "path": "tests-node/readiness.test.ts",
+      "sha256": "306d123f77ca150861aed9492e46519cbe1f537e8f252b14f7ca4e13dd157733"
+    },
+    {
+      "path": "tests-node/studio-ui.test.ts",
+      "sha256": "c0f5b8b8af5c946aed20dd823599fd3eea7820a9cfcbb2fdfcbfb066673778b8"
+    }
+  ],
+  "sourceFingerprint": "19da3d4926b9a7dc80c2bb986a57c63351134b61f22d3c5bc45ba24d16a3bc9e",
+  "finalTargetedFiles": [
+    "dist-node/tests-node/conversation-coordination-review.test.js",
+    "dist-node/tests-node/conversation-coordination-execution.test.js",
+    "dist-node/tests-node/conversation-primary-idle.test.js",
+    "dist-node/tests-node/conversation-coordination-ui.test.js",
+    "dist-node/tests-node/conversation-context-read.test.js",
+    "dist-node/tests-node/conversation-context-delivery.test.js",
+    "dist-node/tests-node/conversation-message-executions.test.js",
+    "dist-node/tests-node/conversation-delegation-dispatch.test.js",
+    "dist-node/tests-node/conversation-dispatch.test.js",
+    "dist-node/tests-node/conversation-intent-scheduler.test.js",
+    "dist-node/tests-node/conversation-slash.test.js",
+    "dist-node/tests-node/cli-surface.test.js",
+    "dist-node/tests-node/sdk-package.test.js"
+  ],
+  "targetedPolicy": "Overlapping 98/53 and earlier checks are not added together. Final changes only received affected checks. Original full result remains exit 1; no second full suite.",
+  "nativeOriginal": {
+    "command": "node scripts/test-conversation-coordination-native.mjs /tmp/am-p10-native.json",
+    "path": "/tmp/am-p10-native.log",
+    "exitCode": 0,
+    "sha256": "178890eefcbed7d64217195f3f093b7cc8e0be14c92e1ee95fdf178a226e7744",
+    "startedAt": "2026-11-13T10:35:29.675Z",
+    "tool": "codex-cli",
+    "model": "gpt-6.1-sol",
+    "stages": [
+      {
+        "name": "single-beta",
+        "at": "2026-11-13T10:35:46.204Z"
+      },
+      {
+        "name": "primary-unread",
+        "at": "2026-11-13T10:36:01.071Z"
+      },
+      {
+        "name": "coordinated",
+        "at": "2026-11-13T10:36:51.507Z",
+        "calls": 4,
+        "children": 2,
+        "nativeBindingsReused": true,
+        "realChildrenOverlap": true
+      },
+      {
+        "name": "cancelled",
+        "at": "2026-11-13T10:36:54.566Z"
+      },
+      {
+        "name": "idle-switch",
+        "at": "2026-11-13T10:37:12.801Z"
+      }
+    ],
+    "passed": {
+      "singleMentionDoesNotWakePrimary": true,
+      "primaryReceivesUnread": true,
+      "coordinatedParallelAndSummary": true,
+      "nativeBindingsReused": true,
+      "realCancellation": true,
+      "cancelledNativeReused": true,
+      "idlePrimarySwitch": true
+    },
+    "verdict": "ready",
+    "unresolved": false,
+    "endedAt": "2026-11-13T10:37:12.865Z",
+    "cleaned": true
+  },
+  "nativeFollowup": {
+    "command": "node scripts/test-conversation-coordination-native.mjs /tmp/am-p10-native-reply.json --reply-only",
+    "path": "/tmp/am-p10-native-reply.log",
+    "exitCode": 0,
+    "sha256": "d7e09adc4e2bb26d0fefa7002c9c7039ec97d23f46220a5ab9fd7448ea4bf64d",
+    "jsonPath": "/tmp/am-p10-native-reply.json",
+    "jsonSha256": "9eda9d6e4794246d5f660325566f5a7da4fb5f37f3a2f1ebfad6e5d521a9eefc",
+    "startedAt": "2026-11-13T11:22:02.283Z",
+    "tool": "codex-cli",
+    "model": "gpt-6.1-sol",
+    "mode": "long-history-reply",
+    "stages": [
+      {
+        "name": "replied-primary",
+        "at": "2026-11-13T11:22:34.434Z"
+      }
+    ],
+    "passed": {
+      "waitingRootReceivesReply": true,
+      "longHistoryReplyReusesNative": true
+    },
+    "verdict": "ready",
+    "unresolved": false,
+    "endedAt": "2026-11-13T11:22:34.463Z",
+    "cleaned": true
+  },
+  "reviewFollowup": {
+    "runId": "workflow-20261113190729",
+    "agent": "a-4fe00e0b",
+    "model": "claude-opus-5-5[1M]",
+    "mode": "independent",
+    "attempts": [
+      {
+        "lane_id": "review:a-4fe00e0b",
+        "primary_agent": "a-4fe00e0b",
+        "requested_agent": "a-4fe00e0b",
+        "actual_agent": "a-4fe00e0b",
+        "lane_attempt": 1,
+        "attempt": 1,
+        "timeout_seconds": 600,
+        "status": "completed",
+        "started_at": "2026-11-13T11:07:45.700Z",
+        "completed_at": "2026-11-13T11:14:50.465Z",
+        "exit_code": 0,
+        "session_mode": "fresh",
+        "hermetic": true,
+        "registry_write": false
+      }
+    ],
+    "stageStatus": {
+      "review": "completed",
+      "decide": "completed"
+    },
+    "runStatus": "completed",
+    "outcome": "7 original findings closed; 1 Must / 1 Should / 1 Nit accepted and fixed"
+  },
+  "reviewFinal": {
+    "runId": "workflow-20261113192105",
+    "agent": "a-4fe00e0b",
+    "model": "claude-opus-5-5[1M]",
+    "mode": "independent",
+    "attempts": [
+      {
+        "lane_id": "review:a-4fe00e0b",
+        "primary_agent": "a-4fe00e0b",
+        "requested_agent": "a-4fe00e0b",
+        "actual_agent": "a-4fe00e0b",
+        "lane_attempt": 1,
+        "attempt": 1,
+        "timeout_seconds": 600,
+        "status": "completed",
+        "started_at": "2026-11-13T11:21:22.904Z",
+        "completed_at": "2026-11-13T11:22:44.103Z",
+        "exit_code": 0,
+        "session_mode": "fresh",
+        "hermetic": true,
+        "registry_write": false
+      }
+    ],
+    "stageStatus": {
+      "review": "completed",
+      "decide": "completed"
+    },
+    "runStatus": "completed",
+    "outcome": "LGTM; all remaining 3 findings closed; 0 Must / 0 Should / 0 Nit",
+    "artifact": "P10.Z-opus-final-review.md",
+    "sha256": "823261ccfc3fc91d6997637961953ad2944283f41fe95ce4914aeb8b5d1bd888"
+  },
+  "gui": {
+    "kind": "real React UI / controlled runner",
+    "modelInvoked": false,
+    "checks": [
+      "public reply submitted and root resumed",
+      "completion and reply visible",
+      "reply has no independent edit/cancel controls",
+      "hidden navigation and file panel leave usable full content width"
+    ],
+    "screenshot": "P10.Z-gui.png",
+    "sha256": "72c1d332d7d9a32d928abe1045f9751d77a65ab823df0b4ec5e61d191d7e6052",
+    "tabsClosed": true,
+    "serviceStopped": true,
+    "temporaryRootCleaned": true
+  },
+  "coverageLimits": [
+    "Only Codex received real model invocations in P10.Z. Claude Code/OpenCode/agy coverage is fixtures, not real model acceptance.",
+    "Rust source/toolchain unchanged after 11/11; evidence reused. First missing-sidecar exit 101 preserved.",
+    "Final code was not subjected to another full suite.",
+    "No formal application or global CLI update; independent old gates remain open."
+  ],
+  "initialImplementationHead": "ac3639e",
+  "lightweightChecks": [
+    {
+      "command": "git diff --check",
+      "exitCode": 0,
+      "scope": "final implementation and documentation"
+    },
+    {
+      "command": "node --check scripts/test-conversation-coordination-native.mjs",
+      "exitCode": 0
+    }
+  ]
+}
