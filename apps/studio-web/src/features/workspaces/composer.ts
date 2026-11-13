@@ -7,6 +7,13 @@ export function insertConversationSlash(command: string, draft = ""): string {
   return `/${command} ${rest}`;
 }
 export type ComposerResult = { type: "command"; command: ConversationCommand; confirm?: string } | { type: "invite" } | { type: "progress" };
+export function routingRecipients(value: ConversationView, selected: string[]): string[] {
+  return [...new Set(selected.length > 1 ? [value.primaryParticipantId, ...selected] : selected.length ? selected : [value.primaryParticipantId])];
+}
+export function coordinatedLabel(value: ConversationView, selected: string[], coordinator = value.primaryParticipantId): string {
+  const name = (id: string) => value.participants.find(member => member.id === id)?.name ?? "已退出成员";
+  return `由 ${name(coordinator)} 协调，${selected.map(name).join("、")} 参与`;
+}
 export function parseConversationComposer(text: string, value: ConversationView, options: {
   participantIds?: string[]; retryMessageId?: string; attachmentIds?: string[]; executionId?: string;
 } = {}): ComposerResult {
@@ -46,5 +53,5 @@ export function parseConversationComposer(text: string, value: ConversationView,
   // Older draft prefixes remain message shortcuts; they never create a product work object.
   const legacyText = command === "总结" ? `请总结当前消息中已验证的进展和未完成项。${rest}` : rest;
   const body = command && !["交办", "补充", "总结"].includes(command) ? input : legacyText || "请查看已发送的附件";
-  return { type: "command", command: { kind: "send", text: body, ...(mentioned.length ? { participantIds: mentioned } : {}), attachmentIds } };
+  return { type: "command", command: { kind: "send", text: body, ...(mentioned.length ? { participantIds: mentioned } : {}), attachmentIds, routingVersion: 1, expectedPrimaryRevision: value.primaryRevision } };
 }

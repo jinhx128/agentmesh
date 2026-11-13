@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MantineProvider } from "@mantine/core";
+import type { ConversationView } from "../packages/sdk/src/client.js";
+import { ConversationComposer } from "../apps/studio-web/src/features/workspaces/ConversationComposer.js";
+import { parseConversationComposer } from "../apps/studio-web/src/features/workspaces/composer.js";
+import { ConversationTimeline } from "../apps/studio-web/src/features/workspaces/ConversationTimeline.js";
+import { MessageExecutionStatus } from "../apps/studio-web/src/features/workspaces/MessageExecutionStatus.js";
+import { conversationErrorMessage } from "../apps/studio-web/src/features/workspaces/errors.js";
+
+const value = { id: "c", workspaceId: "w", title: "team", state: "active", revision: 4, primaryParticipantId: "a", primaryRevision: 2,
+  participants: ["a", "b", "c"].map(id => ({ id, name: id.toUpperCase(), enabled: true, sessionEpoch: 1, profileId: "p" })),
+  primaryChange: { allowed: false, reasons: [{ code: "RESULT_UNKNOWN", messageId: "m" }] },
+  transport: { queue: { frozen: false, reason: "none", ownerInstanceId: "owner" }, messages: [], events: [] },
+} as unknown as ConversationView;
+const render = (element: React.ReactElement) => renderToStaticMarkup(React.createElement(MantineProvider, {}, element));
+const composer = (text: string, participantIds: string[]) => render(React.createElement(ConversationComposer, { client: {} as any, conversation: value, text, options: { participantIds, attachmentIds: [] }, busy: false, onText() {}, onOptions() {}, async onSubmit() {} }));
+
+test("composer previews the unselected frozen primary for multiple recipients, including typed mentions", () => {
+  for (const html of [composer("work", ["b", "c"]), composer("@B @C work", [])]) assert.match(html, /由 A 协调，B、C 参与/);
+  assert.doesNotMatch(composer("work", ["b"]), /由 A 协调/);
+  assert.doesNotMatch(composer("work", []), /协调/);
+  assert.match(composer("work", ["b", "c"]), /附件需授权给：A、B、C/);
+});
+
+test("composer sends the displayed primary revision and routing contract without silently refreshing authority", () => {
+  const result = parseConversationComposer("@B @C work", value);
+  assert.equal(result.type, "command");
+  if (result.type !== "command" || result.command.kind !== "send") throw new Error("expected send");
+  assert.equal(result.command.routingVersion, 1); assert.equal(result.command.expectedPrimaryRevision, 2);
+  assert.deepEqual(result.command.participantIds, ["b", "c"]);
+});
+
+test("timeline renders the coordinator accepted for the message even after the current primary changes", () => {
+  const m: any = { id: "m", text: "work", sequence: 1, primaryRevision: 2, addressedParticipantIds: ["b", "c"], effectiveParticipantIds: ["a"], routing: { version: 1, mode: "coordinated", primaryRevision: 2, coordinatorParticipantId: "a" }, status: "succeeded" };
+  const html = render(React.createElement(ConversationTimeline, { conversation: { ...value, primaryParticipantId: "b" }, messages: [m], onEarlier() {}, async onCommand() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} }));
+  assert.match(html, /由 A 协调，B、C 参与/);
+});
+
+test("unknown request offers whole-root manual close only when runtime exit evidence allows it", () => {
+  const execution: any = { id: "e", rootMessageId: "m", ownerParticipantId: "a", state: "failed", revision: 3, delegations: [], budget: { calls: 1, maxCalls: 8, elapsedMs: 0 } };
+  const v: ConversationView = { ...value, requestClosures: [{ executionId: "e", expectedRequestRevision: 3, messageId: "m", allowed: true, participantIds: ["a", "b"] }], transport: { ...value.transport!, messages: [{ id: "m", text: "work", sequence: 1, addressedParticipantIds: ["a"], primaryRevision: 2, status: "unknown" }] } };
+  const html = render(React.createElement(MessageExecutionStatus, { execution, conversation: v, async onCommand() {} }));
+  assert.match(html, /结束此请求（结果未核实）/);
+  const blocked = render(React.createElement(MessageExecutionStatus, { execution, conversation: { ...v, requestClosures: [{ ...v.requestClosures![0], allowed: false }] }, async onCommand() {} }));
+  assert.match(blocked, /退出尚未确认/);
+  const closed = render(React.createElement(MessageExecutionStatus, { execution: { ...execution, state: "cancelled", manualClose: { requestId: "closed", closedAt: new Date().toISOString(), resultUnverified: true, turnProofs: [] } }, conversation: value, async onCommand() {} }));
+  assert.match(closed, /已结束 · 结果未核实/); assert.doesNotMatch(closed, />继续<|>暂停<|新建工具会话/);
+});
+
+test("coordination failures give actionable Chinese feedback", () => {
+  for (const [code, expected] of [
+    ["PRIMARY_CHANGE_BUSY", /完成或取消.*请求/], ["PRIMARY_REVISION_CONFLICT", /主 Agent.*变化.*草稿/],
+    ["HISTORY_SCOPE_DENIED", /授权.*协调.*成员/], ["REQUEST_EXIT_UNCONFIRMED", /进程.*退出.*核对/],
+    ["REQUEST_REVISION_CONFLICT", /请求状态.*更新/], ["DELEGATION_WAIT_CYCLE", /等待.*循环/],
+  ] as const) assert.match(conversationErrorMessage(new Error(code)), expected, code);
+});

@@ -25,6 +25,10 @@ export function MemberActions({ conversation, client, onCommand }: {
     const [profile, setProfile] = useState<MemberChoice>(), [replaceSession, setReplaceSession] = useState(false), [busy, setBusy] = useState(false);
     const [capability, setCapability] = useState<HistoryCapability>();
     const enabled = conversation.participants.filter(p => p.enabled), target = enabled.find(p => p.id === selected);
+    const primaryBusy = conversation.primaryChange?.allowed === false;
+    const primaryReason = conversation.primaryChange?.reasons[0];
+    const primaryReasonText = primaryReason?.code === "RESULT_UNKNOWN" ? "结果尚待核对，请先到原请求查看执行证据。"
+        : primaryReason?.code === "STOP_PENDING" ? "正在停止并核对，请等待关联调用退出。" : "请先完成或取消当前请求，再切换主 Agent。";
     useEffect(() => {
         let live = true;
         setImpact(undefined);
@@ -36,6 +40,10 @@ export function MemberActions({ conversation, client, onCommand }: {
         setCapability(undefined);
         const member = conversation.participants.find(p => p.id === selected);
         setProfile(member?.profile ? { ...member.profile, name: member.name } : undefined);
+        return () => { live = false; };
+    }, [selected, conversation.id]);
+    useEffect(() => {
+        let live = true;
         if (selected) {
             void client.getJson<Impact>(`/api/v1/conversations/${encodeURIComponent(conversation.id)}/members/${encodeURIComponent(selected)}/impact?workspaceId=${encodeURIComponent(conversation.workspaceId)}`)
                 .then(value => { if (live)
@@ -43,7 +51,7 @@ export function MemberActions({ conversation, client, onCommand }: {
                 setError(conversationErrorMessage(failure, { reading: true })); });
         }
         return () => { live = false; };
-    }, [selected, conversation.id]);
+    }, [selected, conversation.id, conversation.revision]);
     const execute = async (command: ConversationCommand) => {
         setBusy(true);
         setError(undefined);
@@ -65,8 +73,9 @@ export function MemberActions({ conversation, client, onCommand }: {
       <div className="member-settings-identity">
         <span className="member-settings-avatar" aria-hidden="true">{target?.name.slice(0, 1)}</span>
         <strong title={target?.name}>{target?.name}</strong>
-        {target?.id === conversation.primaryParticipantId ? <span className="member-settings-primary">主 Agent</span> : <Button size="compact-sm" variant="light" loading={busy} onClick={() => void execute({ kind: "primary.set", targetParticipantId: target!.id, expectedPrimaryRevision: conversation.primaryRevision })}>设为主 Agent</Button>}
+        {target?.id === conversation.primaryParticipantId ? <span className="member-settings-primary">主 Agent</span> : <Button size="compact-sm" variant="light" disabled={primaryBusy} loading={busy} onClick={() => void execute({ kind: "primary.set", targetParticipantId: target!.id, expectedPrimaryRevision: conversation.primaryRevision })}>设为主 Agent</Button>}
       </div>
+      {primaryBusy && <div className="member-primary-busy" role="status"><span>{primaryReasonText}</span>{primaryReason?.messageId && <button type="button" onClick={() => { setSelected(undefined); requestAnimationFrame(() => { const node = [...document.querySelectorAll<HTMLElement>("[data-message-id]")].find(node => node.dataset.messageId === primaryReason.messageId); if (node) node.scrollIntoView({ block: "center", behavior: "smooth" }); else setError("原请求在更早消息中，请读取更早消息后查看。"); }); }}>查看原请求</button>}</div>}
       {error && <ConversationErrorNotice message={error}/>}
       {profile && <><MemberEditor plain fixedTool member={profile} tools={tools.length ? tools : [{ id: profile.toolId, name: profile.toolId, found: true, supported: true, version: "" }]} client={client} onChange={next => { if (next.model !== profile.model || next.reasoningEffort !== profile.reasoningEffort) setCapability(undefined); setProfile(next); }} showHistoryIsolation={!!target?.historyIsolation} onCapability={setCapability}/>
         <div className="member-settings-session"><Checkbox checked={replaceSession} onChange={event => setReplaceSession(event.currentTarget.checked)} label="允许在当前回合结束后启用新的工具会话" description="旧工具中的记忆可能不保留，聊天记录与访问范围不变。"/></div></>}
@@ -81,7 +90,7 @@ export function MemberActions({ conversation, client, onCommand }: {
       </div>
       </div>
       <footer className="member-settings-footer">
-      <Button color="red" variant="subtle" size="sm" title={choices.length === 0 ? "至少保留一位成员" : "移除成员，保留历史"} leftSection={<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"/></svg>} loading={busy} disabled={!impact || impact.activeOrUnknown || !!impact.workItemIds.length || !!impact.executionIds?.length || choices.length === 0 || (!!impact.pendingMessageIds.length && (!disposition || disposition === "redirect" && !redirect)) || (target?.id === conversation.primaryParticipantId && choices.length > 1 && !replacement)} onClick={() => void execute({ kind: "member.remove", participantId: target!.id,
+      <Button color="red" variant="subtle" size="sm" title={choices.length === 0 ? "至少保留一位成员" : "移除成员，保留历史"} leftSection={<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"/></svg>} loading={busy} disabled={!impact || impact.activeOrUnknown || !!impact.workItemIds.length || !!impact.executionIds?.length || choices.length === 0 || (!!impact.pendingMessageIds.length && (!disposition || disposition === "redirect" && !redirect)) || (target?.id === conversation.primaryParticipantId && (primaryBusy || choices.length > 1 && !replacement))} onClick={() => void execute({ kind: "member.remove", participantId: target!.id,
             ...(replacement ? { replacementParticipantId: replacement } : {}), ...(disposition === "cancel" ? { pendingMessages: { kind: "cancel" } } : disposition === "redirect" && redirect ? { pendingMessages: { kind: "redirect", participantId: redirect } } : {}) })}>移除成员，保留历史</Button>
       <div className="member-settings-save"><Button variant="default" size="sm" disabled={busy} onClick={() => setSelected(undefined)}>取消</Button>{profile && <Button size="sm" loading={busy} disabled={!impact || !profile.model || !!target?.historyIsolation && capability?.state !== "verified"} onClick={() => void execute({ kind: "member.config", participantId: target!.id, expectedEpoch: target!.sessionEpoch, replaceSession, profile: { toolId: profile.toolId, model: profile.model, reasoningEffort: profile.reasoningEffort } })}>保存配置</Button>}</div>
       </footer>

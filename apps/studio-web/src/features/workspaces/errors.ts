@@ -3,6 +3,17 @@ import { isRuntimeConnectionError } from "./connection.js";
 import { memberProfileErrorMessage } from "./model.js";
 
 const messages: Record<string, string> = {
+  PRIMARY_CHANGE_BUSY: "请先完成或取消当前请求，再切换主 Agent；结果待核对时请到原请求查看。",
+  PRIMARY_REVISION_CONFLICT: "主 Agent 已变化，草稿已保留。请核对新的协调者和附件授权后再发送。",
+  COORDINATION_CLIENT_UPGRADE_REQUIRED: "请更新客户端后再发送多成员请求。",
+  PRIMARY_REVISION_REQUIRED: "请刷新会话，核对主 Agent 后再发送。",
+  HISTORY_SCOPE_DENIED: "请核对历史授权，确保协调者和所选成员均可读取此次引用的内容。",
+  REQUEST_EXIT_UNCONFIRMED: "关联进程的退出尚未确认，请先在原请求旁核对执行证据。",
+  REQUEST_REVISION_CONFLICT: "请求状态已更新，请核对最新结果后再操作。",
+  REQUEST_TERMINAL: "请求已结束，请核对现有结果。",
+  REQUEST_ALREADY_CLOSED: "此请求已人工结束，已有结果和执行证据已保留。",
+  DELEGATION_WAIT_CYCLE: "成员队列出现等待循环，请调整分工或取消相关请求后再继续。",
+  FROZEN_ROUTING_IMMUTABLE: "这条消息的接收关系已确定，请取消后重新选择成员发送。",
   TOOL_DISCOVERY_UNAVAILABLE: "工具列表暂时无法读取，请稍后刷新工具配置。",
   REVISION_CONFLICT: "会话内容或状态已更新，请核对最新状态后再操作。",
   DUPLICATE_MEMBER_NAME: "成员名称重复，请修改名称后再试。",

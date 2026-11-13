@@ -196,8 +196,9 @@ export function WorkspaceClient() {
             const digest = JSON.stringify({ input, initialText, files: files.map(file => [file.name, file.size, file.type, file.lastModified]) }), request = createRequest.current?.digest === digest ? createRequest.current : { digest, requestId: crypto.randomUUID(), initialRequestId: crypto.randomUUID() };
             createRequest.current = request;
             const receipt = await client.postJson<Receipt>("/api/v1/conversations", { schemaVersion: 1, clientId: "desktop", requestId: request.requestId, input });
-            const attachmentIds = files.length ? await uploadDraftAttachments(client, await client.getJson<ConversationView>(route(scope, receipt.conversationId)), files, request.initialRequestId) : [];
-            await client.postJson<Receipt>(route(scope, receipt.conversationId, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId: request.initialRequestId, workspaceId: scope, conversationId: receipt.conversationId, command: { kind: "intent.submit", text: initialText, attachmentIds } });
+            const created = await client.getJson<ConversationView>(route(scope, receipt.conversationId));
+            const attachmentIds = files.length ? await uploadDraftAttachments(client, created, files, request.initialRequestId) : [];
+            await client.postJson<Receipt>(route(scope, receipt.conversationId, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId: request.initialRequestId, workspaceId: scope, conversationId: receipt.conversationId, command: { kind: "intent.submit", text: initialText, attachmentIds, routingVersion: 1, expectedPrimaryRevision: created.primaryRevision } });
             const list = await client.getJson<{
                 conversations: ConversationView[];
             }>("/api/v1/conversations");
@@ -243,8 +244,10 @@ export function WorkspaceClient() {
             }
         }
         catch (failure) {
-            if (selectedRef.current === key)
+            if (selectedRef.current === key) {
                 setError(conversationErrorMessage(failure));
+                setRefreshVersion(value => value + 1);
+            }
         }
         finally {
             setBusy(false);
