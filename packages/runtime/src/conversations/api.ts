@@ -8,6 +8,7 @@ import { conversationMessageEvidence } from "./evidence.js";
 import { ConversationControlError as ApiError, applyMemberControl, assertConversationQuiescent, profileHash, memberRemovalImpact, replaceParticipantEpoch, requestConversationControl } from "./lifecycle.js";
 import { visibleConversationMessages } from "./context.js";
 import { attachmentAccess } from "./attachments.js";
+import { freezeMessageRouting } from "./routing.js";
 import { expandHistoryGrant, validateHistorySelection } from "./grants.js";
 import { commitConversationIntent } from "./intent-routing.js";
 import { applyWorkControl, queueWorkContinuation, acceptWorkResult } from "./work-controls.js";
@@ -55,7 +56,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     const limit = maxBytes + extraBytes - (reserveControlSpace ? Math.min(64 * 1024, Math.floor(maxBytes / 4)) : 0);
     if (Buffer.byteLength(JSON.stringify(conversation)) > limit) throw new ApiError(413, "CONVERSATION_LIMIT_REACHED");
   };
-  const view = (conversation: Conversation, messages = 20) => ({ ...conversation,
+  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, capabilities: { routingVersions: [1] },
     ...(conversation.transport ? { transport: { queue: conversation.transport.queue,
       messages: conversation.transport.messages.slice(-messages), events: [],
       messageCount: conversation.transport.messages.length, eventCount: conversation.transport.events.length } } : {}),
@@ -283,6 +284,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           if (value.state === "deleted" && envelope.command.kind !== "delete") throw new ApiError(409, "CONVERSATION_DELETED");
           if(value.executionPending)throw new ApiError(409,"EXECUTION_CHANGE_PENDING");
           const revision = value.revision, command = envelope.command;
+          const routing = command.kind === "send" || command.kind === "intent.submit" ? freezeMessageRouting(value, command) : undefined;
           const before = activitySnapshot(value, command);
           let messageId: string | undefined;
           let controlState: "stopping" | "paused" | "deleted" | undefined;
@@ -291,7 +293,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             for (const attachmentId of command.attachmentIds ?? []) {
               try {validateWorkspaceReference(store,value,attachmentId);}catch{throw new ApiError(409,"FILE_REFERENCE_STALE");}
               const attachment = value.attachments?.find(item => item.id === attachmentId);
-              if (!attachment || (command.participantIds ?? [value.primaryParticipantId]).some(id => !attachmentAccess(value, attachmentId, id))) throw new ApiError(403, "ATTACHMENT_SCOPE_DENIED");
+              if (!attachment || [...new Set([...(routing?.effectiveParticipantIds ?? []), ...(command.participantIds ?? [value.primaryParticipantId])])].some(id => !attachmentAccess(value, attachmentId, id))) throw new ApiError(403, "ATTACHMENT_SCOPE_DENIED");
               if (attachment.source.kind === "upload" && (await uploads.status(value.workspaceId, value.id, attachmentId)).state !== "ready") throw new ApiError(409, "ATTACHMENT_NOT_READY");
             }
           }
@@ -331,9 +333,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           } else if (command.kind === "intent.submit") {
             if (value.pendingControl?.kind === "delete") throw new ApiError(409, "CONVERSATION_DELETING");
             messageId = randomUUID();
-            const recipients = command.participantIds ?? [value.primaryParticipantId];
-            if (new Set(recipients).size !== recipients.length || recipients.some(id => !value.participants.some(p => p.id === id && p.enabled))) throw new ApiError(400, "INVALID_RECIPIENT");
-            transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text, addressedParticipantIds: recipients, recipientSource: command.participantIds ? "explicit" : "primary", primaryRevision: value.primaryRevision, createdAt: new Date().toISOString(), status: "queued", ...(options.classifyMessages ? { intentStatus: "pending" as const, intentSource: "natural" as const } : {}), attachmentIds: command.attachmentIds ?? [] });
+            transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text, ...routing!, createdAt: new Date().toISOString(), status: "queued", ...(options.classifyMessages && command.routingVersion !== 1 ? { intentStatus: "pending" as const, intentSource: "natural" as const } : {}), attachmentIds: command.attachmentIds ?? [] });
           } else if (command.kind === "message.deliver") {
             const target = transport.messages.find(message => message.id === command.messageId);
             if (!target || target.internal || target.senderParticipantId || target.workItemId || !["queued", "needs_user_choice", "failed"].includes(target.status) || !["pending", "needs_user_choice", "failed"].includes(target.intentStatus ?? "")) throw new ApiError(409, "MESSAGE_NOT_AWAITING_DELIVERY");
@@ -439,11 +439,9 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             value.historyGrants.push(grant);
           } else if (command.kind === "send") {
             if (value.pendingControl?.kind === "delete") throw new ApiError(409, "CONVERSATION_DELETING");
-            const recipients = command.participantIds ?? [value.primaryParticipantId];
-            if (new Set(recipients).size !== recipients.length || recipients.some(p => !value.participants.some(member => member.id === p && member.enabled))) throw new ApiError(400, "INVALID_RECIPIENT");
             messageId = randomUUID();
             transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text,
-              addressedParticipantIds: recipients, recipientSource: command.participantIds ? "explicit" : "primary", primaryRevision: value.primaryRevision, createdAt: new Date().toISOString(), status: "queued", attachmentIds: command.attachmentIds ?? [], ...(options.classifyMessages ? { intentStatus: "pending" as const, intentSource: "natural" as const } : {}) });
+              ...routing!, createdAt: new Date().toISOString(), status: "queued", attachmentIds: command.attachmentIds ?? [], ...(options.classifyMessages && command.routingVersion !== 1 ? { intentStatus: "pending" as const, intentSource: "natural" as const } : {}) });
           } else if (command.kind === "retry") {
             const message = transport.messages.find(message => message.id === command.messageId);
             if (!message) throw new ApiError(404, "NOT_FOUND");

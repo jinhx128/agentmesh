@@ -5,11 +5,17 @@ import { FileGrantInput, FileSourceSchema } from "./conversation-files.js";
 
 const Id = z.string().min(1).max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/);
 const Revision = z.number().int().nonnegative();
+export const ConversationRoutingSchema = z.discriminatedUnion("mode", [
+  z.strictObject({ version: z.literal(1), mode: z.literal("direct"), primaryRevision: Revision }),
+  z.strictObject({ version: z.literal(1), mode: z.literal("coordinated"), coordinatorParticipantId: Id, primaryRevision: Revision }),
+]);
+const RoutingInput = { routingVersion: z.literal(1).optional(), expectedPrimaryRevision: Revision.optional(), inputMessageIds: z.array(Id).max(1000).optional() };
 const GrantInput = z.strictObject({ boundarySequence: Revision, selectedMessageIds: z.array(Id).max(1000), summaryRef: Id.nullable().optional(), sourceRefs: z.array(Id).max(1000).optional() });
 export const ConversationMessageSchema = z.strictObject({
   id: Id, sequence: Revision, text: z.string().min(1).max(65536),
   addressedParticipantIds: z.array(Id).min(1).max(32), primaryRevision: Revision,
   recipientSource: z.enum(["primary", "explicit"]).optional(),
+  routing: ConversationRoutingSchema.optional(),
   effectiveParticipantIds: z.array(Id).min(1).max(32).optional(), disposition: z.enum(["redirected", "cancelled"]).optional(),
   senderParticipantId: Id.optional(), inputMessageIds: z.array(Id).max(1000).optional(), attachmentIds: z.array(Id).max(100).optional(),
   workItemId: Id.nullable().optional(),
@@ -49,8 +55,8 @@ export const ConversationTransportSchema = z.strictObject({
 });
 export const ConversationCommandSchema = z.discriminatedUnion("kind", [
   z.strictObject({kind:z.literal("files.configure"),expectedScopeRevision:Revision,grants:z.array(FileGrantInput).max(128),replaceSessions:z.array(z.strictObject({participantId:Id,expectedEpoch:z.number().int().positive()})).max(32).optional()}),
-  z.strictObject({ kind: z.literal("send"), text: z.string().trim().min(1).max(65536), participantIds: z.array(Id).min(1).max(32).optional(), attachmentIds: z.array(Id).max(100).optional() }),
-  z.strictObject({ kind: z.literal("intent.submit"), text: z.string().trim().min(1).max(65536), participantIds: z.array(Id).min(1).max(32).optional(), attachmentIds: z.array(Id).max(100).optional() }),
+  z.strictObject({ kind: z.literal("send"), text: z.string().trim().min(1).max(65536), participantIds: z.array(Id).min(1).max(32).optional(), attachmentIds: z.array(Id).max(100).optional(), ...RoutingInput }),
+  z.strictObject({ kind: z.literal("intent.submit"), text: z.string().trim().min(1).max(65536), participantIds: z.array(Id).min(1).max(32).optional(), attachmentIds: z.array(Id).max(100).optional(), ...RoutingInput }),
   z.strictObject({ kind: z.literal("intent.resolve"), messageId: Id, decision: z.enum(["chat", "work.create", "retry_classification", "confirm_control"]), participantIds: z.array(Id).min(1).max(32).optional(), expectedWorkRevision: Revision.optional(), expectedAuthorityRevision: Revision.optional(), expectedResultRevision: Revision.optional() }),
   z.strictObject({ kind: z.literal("message.edit"), messageId: Id, text: z.string().trim().min(1).max(65536) }),
   z.strictObject({ kind: z.literal("message.cancel"), messageId: Id }),

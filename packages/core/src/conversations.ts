@@ -143,9 +143,12 @@ export const ConversationSchema = z.strictObject({
       if (![...edge.dependsOn, ...children].every(valid)) return false;
       visiting.delete(id); visited.add(id); return true;
     };
-    const rootKey = `${execution.rootMessageId}:${execution.ownerParticipantId}`;
+    const coordinated = root?.routing?.mode === "coordinated" ? root.routing : undefined;
+    const rootKey = coordinated ? execution.rootMessageId : `${execution.rootMessageId}:${execution.ownerParticipantId}`;
     const hasMessage = (id: string | null | undefined) => !id || !!conversation.transport?.messages.some(m => m.id === id);
     if (executionIds.has(execution.id) || executionRoots.has(rootKey) || !root || !(root.effectiveParticipantIds ?? root.addressedParticipantIds).includes(execution.ownerParticipantId) || !members.has(execution.ownerParticipantId) || edges.size !== execution.delegations.length
+      || coordinated && (execution.ownerParticipantId !== coordinated.coordinatorParticipantId || execution.delegations.some(edge => edge.parentId || edge.depth !== 1 || edge.ownerParticipantId === coordinated.coordinatorParticipantId
+        || !root!.addressedParticipantIds.includes(edge.ownerParticipantId) || edge.reviewerParticipantId && edge.reviewerParticipantId !== coordinated.coordinatorParticipantId && !root!.addressedParticipantIds.includes(edge.reviewerParticipantId)))
       || ![execution.resultMessageId, execution.closingMessageId].every(hasMessage)
       || execution.delegations.some(edge => !members.has(edge.ownerParticipantId) || edge.reviewerParticipantId && !members.has(edge.reviewerParticipantId)
         || edge.parentId && !edges.has(edge.parentId) || edge.depth !== (edge.parentId ? (edges.get(edge.parentId)?.depth ?? -1) + 1 : 1)
@@ -185,6 +188,18 @@ export const ConversationSchema = z.strictObject({
   }
   const messages = new Map((conversation.transport?.messages ?? []).map(message => [message.id, message]));
   for (const message of messages.values()) {
+    if (message.routing) {
+      const route = message.routing, effective = message.effectiveParticipantIds;
+      const expected = route.mode === "coordinated" ? [route.coordinatorParticipantId] : message.addressedParticipantIds;
+      if (message.senderParticipantId || message.internal || route.primaryRevision !== message.primaryRevision || route.primaryRevision > conversation.primaryRevision
+        || new Set(message.addressedParticipantIds).size !== message.addressedParticipantIds.length
+        || message.addressedParticipantIds.some(id => !conversation.participants.some(p => p.id === id))
+        || route.mode === "coordinated" && (message.addressedParticipantIds.length < 2 || !conversation.participants.some(p => p.id === route.coordinatorParticipantId))
+        || route.mode === "direct" && message.addressedParticipantIds.length !== 1
+        || !effective || effective.length !== expected.length || effective.some((id, i) => id !== expected[i])
+        || message.deliveries?.some(delivery => !expected.includes(delivery.participantId)))
+        ctx.addIssue({ code: "custom", path: ["transport", "messages"], message: "frozen routing or delivery scope mismatch" });
+    }
     const execution = message.executionId ? conversation.executions?.find(e => e.id === message.executionId) : undefined;
     if (message.executionId && (!execution || message.workItemId || message.delegationId && !execution.delegations.some(d => d.id === message.delegationId))
       || message.delegationId && !message.executionId) ctx.addIssue({ code: "custom", path: ["transport", "messages"], message: "message execution scope mismatch" });

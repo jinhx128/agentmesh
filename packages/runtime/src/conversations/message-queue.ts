@@ -59,6 +59,7 @@ export function changeQueuedMessage(value: Conversation, command: Extract<Conver
     if (work) work.supplements = work.supplements?.filter(supplement => supplement.messageId !== message.id);
     if (message.intentStatus) message.intentStatus = "pending";
     delete message.intentKind; delete message.intentProposal; delete message.workItemId;
-    delete message.effectiveParticipantIds; delete message.effectiveAuthorityRevision; delete message.inputMessageIds;
+    if (!message.routing) { delete message.effectiveParticipantIds; delete message.inputMessageIds; }
+    delete message.effectiveAuthorityRevision;
   }
 }

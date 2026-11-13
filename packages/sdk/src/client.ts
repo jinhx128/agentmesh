@@ -5,6 +5,8 @@ export const DATA_VERSION = 1;
 export interface ServiceEndpoint { url: string; token: string; instanceId: string; epoch: number; protocolVersion: number; dataVersion: number }
 export interface Workspace { id: string; path: string; dev: number; ino: number; label: string; enabled?: boolean }
 export interface ConversationProfile { toolId: string; model: string; reasoningEffort: string }
+export interface MessageRoutingOptions { routingVersion?: 1; expectedPrimaryRevision?: number; inputMessageIds?: string[]; attachmentIds?: string[] }
+export type MessageRouting = { version: 1; mode: "direct"; primaryRevision: number } | { version: 1; mode: "coordinated"; coordinatorParticipantId: string; primaryRevision: number };
 export interface ControlCapabilityStatus { state: "unverified" | "running" | "verified" | "failed"; code?: string }
 export interface CreateConversation {
   workspaceId: string; title: string; mode: "single" | "team"; primaryParticipantIndex: number;
@@ -26,7 +28,7 @@ export interface ExecutionResult { stdout: string; stderr: string; exitCode: num
 export interface ActivityRecord { id: string; kind: "call" | "run"; workspaceId: string; conversationId: string | null; workItemId: string | null; status: string; artifactRef: string; result?: ExecutionResult }
 export type ExecutionCommand = "call" | "run" | "flow.run" | "flow.dispatch" | "flow.retry" | "flow.resume" | "flow.attach" | "flow.prompt" | "flow.status" | "flow.events" | "calls.mark" | "calls.select" | "packet.validate" | "packet.status" | "packet.events" | "packet.artifacts" | "release-check.summary";
 export interface FileGrant {participantId:string;path:string;kind:"file"|"directory";access:"read"|"edit";epoch?:number}
-export type ConversationCommand = {kind:"files.configure";expectedScopeRevision:number;grants:FileGrant[];replaceSessions?:Array<{participantId:string;expectedEpoch:number}>} | { kind: "send"; text: string; participantIds?: string[]; attachmentIds?: string[] } | { kind: "intent.submit"; text: string; participantIds?: string[]; attachmentIds?: string[] } | { kind: "intent.resolve"; messageId: string; decision: "chat" | "work.create" | "retry_classification" | "confirm_control"; participantIds?: string[]; expectedWorkRevision?: number; expectedAuthorityRevision?: number; expectedResultRevision?: number }
+export type ConversationCommand = {kind:"files.configure";expectedScopeRevision:number;grants:FileGrant[];replaceSessions?:Array<{participantId:string;expectedEpoch:number}>} | ({ kind: "send" | "intent.submit"; text: string; participantIds?: string[] } & MessageRoutingOptions) | { kind: "intent.resolve"; messageId: string; decision: "chat" | "work.create" | "retry_classification" | "confirm_control"; participantIds?: string[]; expectedWorkRevision?: number; expectedAuthorityRevision?: number; expectedResultRevision?: number }
   | { kind: "pause" | "resume" | "delete" } | { kind: "retry"; messageId: string }
   | { kind: "execution.control"; executionId: string; action: "pause" | "resume" | "cancel"; expectedExecutionRevision: number; allowance?: { calls: number; durationMs: number } }
   | { kind: "message.edit"; messageId: string; text: string } | { kind: "message.cancel"; messageId: string }
@@ -52,6 +54,7 @@ export interface ConversationView {
   pendingControl?: { kind: "pause" | "delete"; requestId: string; requestedAt: string; state: "stopping" | "waiting_reconcile" };
   executionRootId?:string|null; executionRoot?:{id:string;path:string;kind:"source"|"worktree"}; fileScope?:{revision:number;grants:FileGrant[]};
   primaryParticipantId: string; primaryRevision: number;
+  capabilities?: { routingVersions: number[] };
   attachments?: Array<{ id: string; conversationId: string; name: string; mimeType: string; size: number; contentHash: string; permissionRevision: number; permissions: Array<{ participantId: string; access: "read" | "edit"; revision: number }> }>;
   work?: Array<{ goal: { id: string; title: string; state: string; revision: number }; authority: { originMessageId?:string|null; coordinatorParticipantId: string; authorityRevision: number }; tasks: Array<{ id: string; title: string; state: string; ownerId: string | null; revision: number }>; resultRevision?: number; resultMessageId?: string | null }>;
   executions?: MessageExecution[];
@@ -62,7 +65,7 @@ export interface ConversationView {
     queue: { frozen: boolean; reason: "none" | "service_restart" | "user" | "deleted"; ownerInstanceId: string };
     messages: Array<{ id: string; sequence: number; text: string; addressedParticipantIds: string[]; effectiveParticipantIds?: string[]; disposition?: "redirected" | "cancelled"; primaryRevision: number;
       senderParticipantId?: string; inputMessageIds?: string[]; createdAt?: string; workItemId?: string | null; attachmentIds?: string[]; internal?: boolean;
-      executionId?: string; delegationId?: string;
+      executionId?: string; delegationId?: string; routing?: MessageRouting;
       intentSource?: "natural" | "structured"; intentFailureCode?: string;
       deliveries?: Array<{ participantId: string; turnId: string; state: "starting" | "running" | "succeeded" | "failed" | "cancelled" | "unknown"; outputMessageId: string | null }>;
       attempts?: Array<{ id: string; epoch: number; state: "queued" | "starting" | "running" | "succeeded" | "failed" | "cancelled" | "unknown"; code: string | null; unspawned: boolean; startedAt: string | null; endedAt: string | null }>;
@@ -192,8 +195,8 @@ export class ConversationClient {
     return this.request(this.route(workspaceId, conversationId, "/commands"), { schemaVersion: 1, clientId: this.clientId,
       requestId, workspaceId, conversationId, ...(expectedRevision === undefined ? {} : { expectedRevision }), command });
   }
-  send(workspaceId: string, conversationId: string, text: string, requestId: string = randomUUID(), participantIds?: string[]): Promise<Receipt> {
-    return this.command(workspaceId, conversationId, { kind: "send", text, ...(participantIds ? { participantIds } : {}) }, requestId);
+  send(workspaceId: string, conversationId: string, text: string, requestId: string = randomUUID(), participantIds?: string[], options: MessageRoutingOptions = {}): Promise<Receipt> {
+    return this.command(workspaceId, conversationId, { kind: "send", text, ...(participantIds ? { participantIds } : {}), ...options }, requestId);
   }
   controlExecution(workspaceId: string, conversationId: string, command: Omit<Extract<ConversationCommand, { kind: "execution.control" }>, "kind">, requestId: string, expectedRevision: number): Promise<Receipt> {
     return this.command(workspaceId, conversationId, { kind: "execution.control", ...command }, requestId, expectedRevision);
@@ -201,8 +204,8 @@ export class ConversationClient {
   deliverMessage(workspaceId: string, conversationId: string, messageId: string, requestId: string, expectedRevision: number): Promise<Receipt> {
     return this.command(workspaceId, conversationId, { kind: "message.deliver", messageId }, requestId, expectedRevision);
   }
-  submitIntent(workspaceId: string, conversationId: string, text: string, requestId: string = randomUUID(), participantIds?: string[], expectedRevision?: number): Promise<Receipt> {
-    return this.command(workspaceId, conversationId, { kind: "intent.submit", text, ...(participantIds ? { participantIds } : {}) }, requestId, expectedRevision);
+  submitIntent(workspaceId: string, conversationId: string, text: string, requestId: string = randomUUID(), participantIds?: string[], expectedRevision?: number, options: MessageRoutingOptions = {}): Promise<Receipt> {
+    return this.command(workspaceId, conversationId, { kind: "intent.submit", text, ...(participantIds ? { participantIds } : {}), ...options }, requestId, expectedRevision);
   }
   events(workspaceId: string, conversationId: string, after = 0, limit = 100): Promise<EventPage> {
     return this.request(`${this.route(workspaceId, conversationId, "/events")}&after=${after}&limit=${limit}`);

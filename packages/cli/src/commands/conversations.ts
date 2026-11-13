@@ -3,12 +3,12 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { ensureAppRuntime } from "@agentmesh/app-server/src/runtime-host.js";
 import { ConversationClient } from "@agentmesh/sdk/src/client.js";
-import { optionValue, positionalArgs } from "../flags.js";
+import { optionValue, optionValues, positionalArgs } from "../flags.js";
 
 export async function conversationsCommand(args: string[]): Promise<number> {
   const [operation, ...rest] = args;
   const flags: Record<string, string[]> = { upload: ["--file", "--workspace-id", "--permissions-file", "--request-id", "--mime-type"], probe: ["--file"], capability: ["--file"], create: ["--file", "--request-id"], list: ["--workspace-id"], show: ["--workspace-id"], status: ["--workspace-id"], command: ["--file", "--workspace-id", "--request-id", "--expected-revision"], invite: ["--file", "--workspace-id", "--request-id", "--expected-revision"],
-    send: ["--workspace-id", "--text", "--request-id", "--participant-id", "--intent"], events: ["--workspace-id", "--after", "--limit", "--follow"],
+    send: ["--workspace-id", "--text", "--request-id", "--participant-id", "--expected-primary-revision", "--intent"], events: ["--workspace-id", "--after", "--limit", "--follow"],
     pause: ["--workspace-id", "--request-id", "--expected-revision"], resume: ["--workspace-id", "--request-id", "--expected-revision"],
     execution: ["--workspace-id", "--request-id", "--expected-revision", "--execution-id", "--execution-revision", "--action", "--add-calls", "--add-duration-ms"],
     delete: ["--workspace-id", "--request-id", "--expected-revision"] };
@@ -18,7 +18,7 @@ export async function conversationsCommand(args: string[]): Promise<number> {
   for (let i = 0; i < rest.length; i++) {
     if (!rest[i].startsWith("--")) continue;
     const option = rest[i];
-    if (seen.has(option) || option !== "--json" && !flags[operation]?.includes(option)) invalid = true;
+    if (seen.has(option) && !(operation === "send" && option === "--participant-id") || option !== "--json" && !flags[operation]?.includes(option)) invalid = true;
     seen.add(option);
     if (!["--json", "--follow", "--intent"].includes(option) && (rest[++i] === undefined || rest[i].startsWith("--"))) invalid = true;
   }
@@ -34,6 +34,10 @@ export async function conversationsCommand(args: string[]): Promise<number> {
     console.error("create requires --file <input.json>; other operations require <conversation-id> --workspace-id <id>; send requires --text <text>"); return 2;
   }
   const revisionText = optionValue(rest, "--expected-revision"), revision = revisionText === undefined ? undefined : Number(revisionText);
+  const selected = optionValues(rest, "--participant-id"), primaryText = optionValue(rest, "--expected-primary-revision"), primaryRevision = primaryText === undefined ? undefined : Number(primaryText);
+  if (operation === "send" && (primaryRevision !== undefined && (!Number.isSafeInteger(primaryRevision) || primaryRevision < 0) || selected.length > 1 && primaryRevision === undefined)) {
+    console.error("多成员请求由主 Agent 协调；请先查看会话，再提供 --expected-primary-revision <revision>。"); return 2;
+  }
   if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 0) || ["pause", "resume", "delete", "invite", "command", "execution"].includes(operation) && revision === undefined) {
     console.error("controls require --expected-revision <nonnegative integer>"); return 2;
   }
@@ -59,8 +63,8 @@ export async function conversationsCommand(args: string[]): Promise<number> {
   else if (operation === "execution") result = await client.controlExecution(workspaceId!, conversationId, { executionId: executionId!, action: action as "pause" | "resume" | "cancel", expectedExecutionRevision: executionRevision,
     ...(addCalls !== undefined ? { allowance: { calls: Number(addCalls), durationMs: Number(addDuration) } } : {}) }, requestId, revision!);
   else if (operation === "send") result = rest.includes("--intent")
-    ? await client.submitIntent(workspaceId!, conversationId, optionValue(rest, "--text")!, requestId, optionValue(rest, "--participant-id") ? [optionValue(rest, "--participant-id")!] : undefined, (await client.show(workspaceId!, conversationId)).revision)
-    : await client.send(workspaceId!, conversationId, optionValue(rest, "--text")!, requestId, optionValue(rest, "--participant-id") ? [optionValue(rest, "--participant-id")!] : undefined);
+    ? await client.submitIntent(workspaceId!, conversationId, optionValue(rest, "--text")!, requestId, selected.length ? selected : undefined, (await client.show(workspaceId!, conversationId)).revision, { routingVersion: 1, expectedPrimaryRevision: primaryRevision })
+    : await client.send(workspaceId!, conversationId, optionValue(rest, "--text")!, requestId, selected.length ? selected : undefined, { routingVersion: 1, expectedPrimaryRevision: primaryRevision });
   else if (operation === "events") {
     const after = Number(optionValue(rest, "--after") ?? 0), limit = Number(optionValue(rest, "--limit") ?? 100);
     if (rest.includes("--follow")) {
