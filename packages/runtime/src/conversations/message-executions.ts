@@ -121,6 +121,10 @@ function applyActions(value: Conversation, execution: ConversationExecution, tur
   assertDelegationWaitGraph(preview);
   execution.delegations = next.delegations; execution.closingMessageId = next.closingMessageId;
 }
+export function validateMessageExecutionActions(value: Conversation, turn: Turn, output: ConversationWorkOutput): void {
+  const preview = structuredClone(value), execution = assertMessageExecutionTurn(preview, turn);
+  applyActions(preview, execution, turn, output, "validation-output");
+}
 
 export function failMessageExecutionStep(value: Conversation, turn: Turn, code: string): void {
   const execution = messageExecution(value, turn); if (!execution || terminal(execution.state)) return;

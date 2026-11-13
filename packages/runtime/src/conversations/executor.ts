@@ -10,11 +10,12 @@ import { workTerminal } from "./work-status.js";
 import { isMemberQueueHead } from "./member-queue.js";
 import { applyConversationWorkActions, assertConversationTaskTurn, scheduleConversationTasks, settleConversationTask } from "./delegation.js";
 import { messageExecution, prepareMessageExecution, scheduleMessageExecutions, settleMessageExecution, rejectMessageExecutionActions, failMessageExecutionStep } from "./message-executions.js";
-import type { ConversationWorkOutput, ConversationFileAction } from "@agentmesh/core";
+import type { ConversationWorkOutput, ConversationFileAction, ConversationContextReadSchema } from "@agentmesh/core";
+import type { z } from "zod";
 export type { ConversationIntentClassifierLike } from "./intent-dispatch.js";
 
 export type ConversationTurn = NonNullable<Conversation["turns"]>[number];
-export interface ConversationTurnResult { state: "succeeded" | "failed" | "cancelled" | "unknown"; code: string | null; text: string; unspawned: boolean; startedAt: string | null; endedAt: string | null; workOutput?: ConversationWorkOutput & {fileActions?:ConversationFileAction[]};toolResults?:unknown[];fileSources?:NonNullable<Conversation['turns']>[number]['fileSources'] }
+export interface ConversationTurnResult { state: "succeeded" | "failed" | "cancelled" | "unknown"; code: string | null; text: string; unspawned: boolean; startedAt: string | null; endedAt: string | null; workOutput?: ConversationWorkOutput & {fileActions?:ConversationFileAction[];contextRead?:z.infer<typeof ConversationContextReadSchema>};toolResults?:unknown[];fileSources?:NonNullable<Conversation['turns']>[number]['fileSources'] }
 export interface ConversationTurnRunner { reconcile?(): Promise<void>; run(input: { conversation: Conversation; turn: ConversationTurn; context: ReturnType<typeof conversationContext>; signal: AbortSignal }): Promise<ConversationTurnResult> }
 export class ConversationExecutor {
   private readonly active = new Map<string, { participant: string; controller: AbortController; promise: Promise<void> }>();
@@ -100,9 +101,8 @@ export class ConversationExecutor {
             }
             turn.supplementIds = turn.taskId ? [] : (work?.supplements ?? []).filter(item => turn.supplementIds?.includes(item.id) && context.messages.some(message => message.id === item.messageId)).map(item => item.id);
           }
-          context.inputMessageIds = context.messages.map(message => message.id);
-          context.bytes = context.messages.reduce((sum, message) => sum + Buffer.byteLength(message.text) + 256, 0);
-          context.omittedCount = visibleConversationMessages(value, participantId).length - context.messages.length;
+          context.inputMessageIds = [...new Set([...context.inputMessageIds, ...context.messages.map(message => message.id)])];
+          context.bytes = context.messages.reduce((sum, message) => sum + Buffer.byteLength(message.text) + 256, 0) + Buffer.byteLength(JSON.stringify(context.requestStates));
           const sameSession = (previous: ConversationTurn) => previous.participantId === participantId && previous.epoch === turn.epoch
             && previous.channel === turn.channel && (turn.channel !== 'execution' || previous.executionEpoch === turn.executionEpoch);
           const inherited = (value.turns ?? []).filter(previous => previous.id !== turn.id && sameSession(previous)).flatMap(previous => previous.inputMessageIds ?? []);

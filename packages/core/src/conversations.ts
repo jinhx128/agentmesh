@@ -56,6 +56,7 @@ export const ConversationTurnSchema = z.strictObject({
   channel: z.enum(["control", "execution"]), epoch: z.number().int().positive(),
   configRevision: Revision, profileHash: Hash, profile: ConversationProfileSchema,
   inputMessageIds: z.array(Id).max(1000).optional(),
+  contextBoundarySequence: Revision.optional(),
   supplementIds: z.array(Id).max(1000).optional(), authorityRevision: Revision.optional(),
   executionId: Id.optional(), executionRevision: Revision.optional(), delegationId: Id.optional(), delegationRevision: Revision.optional(),
   taskId: Id.nullable().optional(), taskRevision: Revision.optional(), reviewTask: z.boolean().optional(),

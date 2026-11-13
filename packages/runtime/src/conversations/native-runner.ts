@@ -24,6 +24,9 @@ import {workspaceFileService}from'../workspaces/file-api.js';
 import {GitWorktreeService}from'../workspaces/git-worktree.js';
 import { readConversationWorkOutput } from "./output.js";
 import { ConversationContextDelivery } from "./context-delivery.js";
+import { conversationContext } from "./context.js";
+import { ConversationContextReader } from "./context-read.js";
+import { validateMessageExecutionActions } from "./message-executions.js";
 import { attachConversationImages, conversationImageBatch, reapConversationImageInputs } from "./image-input.js";
 
 export function executionBindingEpochGuard(conversation:{providerSessionBindings?:Array<{participantId:string;channel:"control"|"execution";epoch:number;executionEpoch?:number}>},turn:{participantId:string;channel:"control"|"execution";epoch:number;executionEpoch?:number}):string|null{
@@ -32,6 +35,7 @@ export function executionBindingEpochGuard(conversation:{providerSessionBindings
 }
 
 export class NativeConversationRunner implements ConversationTurnRunner {
+  private readonly contextReader = new ConversationContextReader();
   private nextImageReap = 0;
   // Partial-history isolation is enforced by command validation. Ordinary turns still need the
   // provider preparation checks below, but must work before an optional history probe is run.
@@ -99,6 +103,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       claim = await sessions.claim(binding, turn.id, provider.identityHash);
       stage = "context.prepare";
       const delivery = new ConversationContextDelivery(conversation, turn, claim, provider.identityHash);
+      Object.assign(context, conversationContext(conversation, turn.participantId, 128 * 1024, turn.messageId, delivery.knownMessageIds, delivery.knownStateKeys));
       const batch = conversationImageBatch(await conversationMaterials(this.api.store, conversation, turn.participantId, context, material => delivery.isKnownMaterial(material)), context.messages.find(message => message.id === turn.messageId)?.attachmentIds ?? []);
       const materials = batch.materials;
       const prompt = conversationPrompt(conversation, turn, context, delivery.knownMessageIds)
@@ -192,11 +197,32 @@ export class NativeConversationRunner implements ConversationTurnRunner {
         toolResults=executed.results;fileSources=executed.sources;
         workOutput={...workOutput,disposition:'continue'};
       }
+      if (state === "succeeded" && workOutput?.contextRead) {
+        try {
+          const latest = this.api.store.read(conversation.workspaceId, conversation.id);
+          const page = this.contextReader.read(latest, turn, claim, workOutput.contextRead, context);
+          await this.api.update(conversation.workspaceId, conversation.id, v => {
+            const current = v.turns!.find(t => t.id === turn.id)!;
+            // Revalidate both permission and ownership in the persistence transaction.
+            const checked = this.contextReader.read(v, turn, claim!, workOutput!.contextRead, context);
+            current.inputMessageIds = checked.inputMessageIds;
+          }, "context.read", { turnId: turn.id });
+          context.inputMessageIds = [...new Set([...context.inputMessageIds, ...page.messages.map(m => m.id)])];
+          context.bytes += page.bytes;
+          const { inputMessageIds: _sources, bytes: _bytes, ...result } = page;
+          toolResults = [result];
+        } catch (error) { toolResults = [{ error: error instanceof Error ? error.message : "CONTEXT_READ_FAILED" }]; }
+        workOutput = { ...workOutput, disposition: "continue" };
+      }
       if (!code && state === "failed" && claim.mode === "resume"
         && parseAdapterStructuredSessionResult(turn.profile.toolId, { ...output, exitCode: output.exitCode ?? 1 }).failure?.classification === "session_not_found") code = "NATIVE_SESSION_UNAVAILABLE";
       if (!code && state !== "succeeded") code = state === "unknown" ? "WAITING_RECONCILE" : output.timedOut ? "timeout" : output.cancelled ? "cancelled" : /safeguards flagged/.test(stdout) ? "PROVIDER_POLICY_REJECTED" : "PROVIDER_FAILED";
       stage = "context.acknowledge";
-      if (state === "succeeded") await delivery.acknowledge(sessions, claim, turn.id, context, materials);
+      if (state === "succeeded" && !signal.aborted) {
+        let accepted = true;
+        if (turn.executionId && workOutput) { try { validateMessageExecutionActions(this.api.store.read(conversation.workspaceId, conversation.id), turn, workOutput); } catch { accepted = false; } }
+        if (accepted) await delivery.acknowledge(sessions, claim, turn.id, context, materials);
+      }
       stage = "binding.settle";
       await sessions.settle(claim, state === "succeeded" || reusableCancellation ? "ready" : output.spawned ? "blocked" : "unspawned"); claim = undefined;
       return { state, code, text, unspawned: !output.spawned, startedAt: output.startedAt, endedAt: output.closeConfirmed ? output.settledAt : null, ...(workOutput ? { workOutput } : {}),...(toolResults?{toolResults,fileSources}:{}) };

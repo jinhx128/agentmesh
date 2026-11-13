@@ -2,6 +2,7 @@ import type { Conversation, ConversationTransport } from "@agentmesh/core";
 import { fileAccess } from "../workspaces/file-scope.js";
 import { attachmentAccess } from "./attachments.js";
 import { queueSequence } from "./member-queue.js";
+import { requestStateCandidates, type RequestState } from "./context-state.js";
 
 type Message = ConversationTransport["messages"][number];
 /** The runtime supplies participant identity from its frozen turn, never from model text. */
@@ -25,7 +26,7 @@ export function visibleConversationMessages(value: Conversation, participantId: 
   return messages.filter(message => visible(message.id));
 }
 
-export function conversationContext(value: Conversation, participantId: string, maxBytes = 128 * 1024, requiredMessageId?: string) {
+export function causalConversationMessages(value: Conversation, participantId: string, requiredMessageId?: string) {
   const messages = value.transport?.messages ?? [], byId = new Map(messages.map(message => [message.id, message]));
   const source = requiredMessageId ? byId.get(requiredMessageId) : undefined;
   const cutoff = source ? queueSequence(value, source) : Infinity;
@@ -42,17 +43,46 @@ export function conversationContext(value: Conversation, participantId: string, 
     causalMemo.set(message.id, allowed); return allowed;
   };
   // A reply may be appended after an already queued request. Include prior replies, never future requests.
-  const visible = visibleConversationMessages(value, participantId).filter(message => message.status !== "cancelled"
-    && (!message.intentStatus || message.intentStatus === "classified" || message.id === requiredMessageId) && causal(message)), selected: Message[] = [];
+  return visibleConversationMessages(value, participantId).filter(message => message.status !== "cancelled"
+    && (!message.intentStatus || message.intentStatus === "classified" || message.id === requiredMessageId) && causal(message));
+}
+
+export function conversationContext(value: Conversation, participantId: string, maxBytes = 128 * 1024, requiredMessageId?: string, knownMessages: ReadonlySet<string> = new Set(), knownStates: ReadonlySet<string> = new Set()) {
+  const allVisible = causalConversationMessages(value, participantId, requiredMessageId);
+  const visible = allVisible.filter(m => m.id === requiredMessageId || !knownMessages.has(m.id)), selected: Message[] = [];
   const required = requiredMessageId ? visible.find(message => message.id === requiredMessageId) : undefined;
   let bytes = 0;
-  if (required) { selected.push(required); bytes = Buffer.byteLength(required.text) + 256; }
+  const add = (message: Message, necessary = false) => {
+    if (selected.some(m => m.id === message.id)) return;
+    const size = Buffer.byteLength(message.text) + 256;
+    if (bytes + size > maxBytes || selected.length >= 100) { if (necessary) throw new Error("CONTEXT_LIMIT_REQUIRES_NEW_EPOCH"); return; }
+    selected.push(message); bytes += size;
+  };
+  if (required) {
+    add(required, true);
+    const byId = new Map(allVisible.map(m => [m.id, m]));
+    const seen = new Set<string>();
+    const include = (id: string) => {
+      if (seen.has(id)) return; seen.add(id);
+      const m = byId.get(id); if (!m) throw new Error("HISTORY_SCOPE_DENIED");
+      if (required.internal) { if (!knownMessages.has(id)) add(m); return; }
+      for (const source of m.inputMessageIds ?? []) include(source); add(m, true);
+    };
+    for (const id of required.inputMessageIds ?? []) include(id);
+  }
+  const cutoff = required ? queueSequence(value, required) : Infinity;
+  const requestStates: RequestState[] = []; let stateBytes = 0;
+  const candidates = requestStateCandidates(value, new Set(allVisible.map(m => m.id)), cutoff).filter(s => !knownStates.has(`${s.executionId}:${s.stateRevision}`));
+  for (const state of candidates.reverse()) {
+    const size = Buffer.byteLength(JSON.stringify(state));
+    if (requestStates.length >= 32 || stateBytes + size > 16 * 1024 || bytes + size > maxBytes || selected.length + requestStates.length >= 100) continue;
+    requestStates.unshift(state); stateBytes += size; bytes += size;
+  }
   for (const message of [...visible].reverse()) {
     if (message.id === requiredMessageId) continue;
-    const size = Buffer.byteLength(message.text) + 256;
-    if (bytes + size > maxBytes || selected.length >= 100) continue;
-    selected.unshift(message); bytes += size;
+    if (selected.length + requestStates.length < 100) add(message);
   }
   selected.sort((a, b) => a.sequence - b.sequence);
-  return { messages: selected, inputMessageIds: selected.map(m => m.id), bytes, omittedCount: visible.length - selected.length };
+  return { messages: selected, inputMessageIds: [...new Set([...selected.map(m => m.id), ...requestStates.flatMap(s => s.sourceMessageIds)])], bytes,
+    omittedCount: visible.filter(m => !selected.some(s => s.id === m.id)).length, requestStates, omittedStateCount: candidates.length - requestStates.length };
 }

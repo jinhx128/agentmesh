@@ -10,6 +10,7 @@ import { visibleConversationMessages } from "./context.js";
 import { attachmentAccess } from "./attachments.js";
 import { freezeMessageRouting } from "./routing.js";
 import { assertDelegationWaitGraph } from "./wait-graph.js";
+import { executionStateSnapshot, executionStateChanges } from "./context-state.js";
 import { expandHistoryGrant, validateHistorySelection } from "./grants.js";
 import { commitConversationIntent } from "./intent-routing.js";
 import { applyWorkControl, queueWorkContinuation, acceptWorkResult } from "./work-controls.js";
@@ -103,8 +104,9 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     return { events: page, nextCursor: page.at(-1)?.sequence ?? cursor, hasMore: cursor + page.length < all.length };
   };
   const update = <T>(workspaceId: string, conversationId: string, operation: (value: Conversation) => T, kind: string, payload: Record<string, unknown> = {}): Promise<T> => serialize(async () => {
-    const value = read(workspaceId, conversationId), revision = value.revision, before = activitySnapshot(value), result = operation(value);
-    if (value.transport) append(value.transport, kind, null, { ...payload, conversationState: value.state, controlState: value.pendingControl?.state ?? null }, activityNotice(value, before, kind, "runtime"));
+    const value = read(workspaceId, conversationId), revision = value.revision, before = activitySnapshot(value), states = executionStateSnapshot(value), result = operation(value);
+    const cause = typeof payload.messageId === "string" ? payload.messageId : typeof payload.turnId === "string" ? value.turns?.find(t => t.id === payload.turnId)?.messageId : undefined;
+    if (value.transport) append(value.transport, kind, null, { ...payload, conversationState: value.state, controlState: value.pendingControl?.state ?? null, executionStates: executionStateChanges(value, states, cause) }, activityNotice(value, before, kind, "runtime"));
     value.revision++; assertBound(value, false, recoveryBytes); await store.save(value, revision); return result;
   });
   return {
@@ -287,6 +289,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           const revision = value.revision, command = envelope.command;
           const routing = command.kind === "send" || command.kind === "intent.submit" ? freezeMessageRouting(value, command) : undefined;
           const before = activitySnapshot(value, command);
+          const states = executionStateSnapshot(value);
           let messageId: string | undefined;
           let controlState: "stopping" | "paused" | "deleted" | undefined;
           if (command.kind === "send" || command.kind === "intent.submit" || command.kind === "work.create") {
@@ -473,6 +476,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
               ...(command.kind === "member.remove" ? { participantId: command.participantId, pendingMessages: command.pendingMessages ?? null } : {}),
               ...(command.kind === "work.handoff" ? { workItemId: command.workItemId, targetParticipantId: command.targetParticipantId, authorityRevision: command.expectedAuthorityRevision + 1, reason: command.reason } : {}) },
             activityNotice(value, before, `conversation.${command.kind}`, activityActor(envelope.clientId), command));
+          event.payload.executionStates = executionStateChanges(value, states);
           value.revision++;
           const receipt = { conversationId: value.id, revision: value.revision, sequence: event.sequence, ...(messageId ? { messageId } : {}), ...(controlState ? { controlState } : {}) };
           transport.receipts.push({ requestId: envelope.requestId, digest: hash, result: receipt });

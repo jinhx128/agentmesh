@@ -14,6 +14,11 @@ export const ConversationFileActionSchema = z.discriminatedUnion("operation", [
   z.strictObject({ operation: z.literal("delete"), path: z.string().min(1).max(4096), expectedHash: z.string().regex(/^[a-f0-9]{64}$/) }),
 ]);
 export type ConversationFileAction = z.infer<typeof ConversationFileActionSchema>;
-export const ConversationWorkOutputWithFilesSchema = ConversationWorkOutputSchema.extend({ fileActions: z.array(ConversationFileActionSchema).max(16).optional() });
+export const ConversationContextReadSchema = z.union([
+  z.strictObject({ messageIds: z.array(Id).min(1).max(50) }),
+  z.strictObject({ cursor: z.string().min(1).max(4096) }),
+  z.strictObject({ latest: z.literal(true) }),
+]);
+export const ConversationWorkOutputWithFilesSchema = ConversationWorkOutputSchema.extend({ fileActions: z.array(ConversationFileActionSchema).max(16).optional(), contextRead: ConversationContextReadSchema.optional() });
 export type ConversationWorkAction = z.infer<typeof ConversationWorkActionSchema>;
 export type ConversationWorkOutput = z.infer<typeof ConversationWorkOutputSchema>;
