@@ -40,10 +40,18 @@ test("SDK tarball installs alone with JS/types, private discovery and real HTTP/
     await client.command(w.id, c.conversationId, { kind: "message.edit", messageId: sent.messageId, text: "tarball edit" }, "tarball-edit", current.revision);
     current = await client.show(w.id, c.conversationId);
     assert.equal(current.transport.messages[0].text, "tarball edit");
+    const correction = { kind: "message.revise", messageId: sent.messageId, expectedMessageRevision: 1, text: "tarball revision", participantIds: [current.primaryParticipantId], attachmentIds: [], routingVersion: 1, expectedPrimaryRevision: current.primaryRevision };
+    const revised = await client.command(w.id, c.conversationId, correction, "tarball-revision", current.revision);
+    assert.deepEqual(await client.command(w.id, c.conversationId, correction, "tarball-revision", current.revision), revised);
+    current = await client.show(w.id, c.conversationId);
+    assert.equal(current.lastUserMessageId, sent.messageId);
+    assert.equal(current.transport.messages[0].text, "tarball revision");
+    assert.equal(current.transport.messages[0].previousVersions.length, 2);
+    assert.deepEqual(current.messageRevisionStatus.waitingMessageIds, []);
     await client.command(w.id, c.conversationId, { kind: "message.cancel", messageId: sent.messageId }, "tarball-cancel", current.revision);
     assert.equal((await client.show(w.id, c.conversationId)).transport.messages[0].status, "cancelled");
     const timeline = await client.timeline(w.id, c.conversationId, undefined, 50);
-    assert.deepEqual(timeline.entries.map((entry: any) => entry.type), ["system", "message", "system", "system"]);
+    assert.deepEqual(timeline.entries.map((entry: any) => entry.type), ["system", "message", "system", "system", "system"]);
     assert.equal(timeline.entries[0].event.notice.actor, "sdk");
     await client.send(w.id, c.conversationId, "bounded request", "sdk-execution");
     const executor = new ConversationExecutor(api, { async run() { return { state: "succeeded", text: "tool receipt", code: null, unspawned: false, startedAt: null, endedAt: null, toolResults: [{ ok: true }] }; } });
@@ -58,7 +66,7 @@ test("SDK tarball installs alone with JS/types, private discovery and real HTTP/
     const reader = await module.discoverService({ directory });
     await assert.rejects(reader.send(w.id, c.conversationId, "read cannot write"), /403/);
     writeFileSync(path.join(project, "index.ts"), 'import { ConversationClient, type Receipt, type ConversationTimelinePage, type ConversationNotice } from "@jinhx128/agentmesh-sdk";\ndeclare const c: ConversationClient;\nconst receipt: Promise<Receipt> = c.send("workspace", "conversation", "text", "request");\nconst timeline: Promise<ConversationTimelinePage> = c.timeline("workspace", "conversation");\ndeclare const notice: ConversationNotice;\nvoid receipt;void timeline;void notice.actor;\n');
-    writeFileSync(path.join(project, "queue.ts"), 'import { type ConversationCommand, type MessageExecution } from "@jinhx128/agentmesh-sdk";\nconst commands: ConversationCommand[] = [{kind:"message.edit",messageId:"m",text:"updated"},{kind:"message.cancel",messageId:"m"},{kind:"message.deliver",messageId:"old"},{kind:"execution.control",executionId:"x",expectedExecutionRevision:0,action:"resume",allowance:{calls:8,durationMs:300000}}];\ndeclare const execution: MessageExecution;\nvoid execution.budget.calls;void commands;\n');
+    writeFileSync(path.join(project, "queue.ts"), 'import { type ConversationCommand, type MessageExecution } from "@jinhx128/agentmesh-sdk";\nconst commands: ConversationCommand[] = [{kind:"message.revise",messageId:"m",expectedMessageRevision:0,text:"corrected",participantIds:["a"],attachmentIds:[],routingVersion:1,expectedPrimaryRevision:0},{kind:"message.edit",messageId:"m",text:"updated"},{kind:"message.cancel",messageId:"m"},{kind:"message.deliver",messageId:"old"},{kind:"execution.control",executionId:"x",expectedExecutionRevision:0,action:"resume",allowance:{calls:8,durationMs:300000}}];\ndeclare const execution: MessageExecution;\nvoid execution.budget.calls;void commands;\n');
     const types = spawnSync(process.execPath, [path.join(process.cwd(), "node_modules/typescript/bin/tsc"), "--noEmit", "--strict", "--module", "nodenext", "--target", "es2022", "--skipLibCheck", "index.ts", "queue.ts"], { cwd: project, encoding: "utf8" });
     assert.equal(types.status, 0, types.stdout + types.stderr);
   } finally { await service?.close(); rmSync(root, { recursive: true, force: true }); }

@@ -24,7 +24,9 @@ agentmesh conversations events <conversation-id> --workspace-id <workspace-uuid>
 `conversations command --file <command.json> --expected-revision <revision>`，SDK 使用
 `client.command(workspaceId, conversationId, command, requestId, revision)`。
 修改保留原消息身份、队列位置、接收成员和附件；取消保留记录并不再阻挡后续消息。
-已派发或结果未知时拒绝修改/取消。旧版尚未投递的消息可用`message.deliver`明确投递给原成员；旧分类进程运行中或unknown时拒绝，不自动重试。新消息不再做独立模型分类。
+以上旧命令在已派发或结果未知时拒绝修改/取消。最后一条公开用户消息另外支持 `message.revise`：各状态均可进入编辑，提交才停止原请求及关联分工，确认退出后优先复用原工具会话发送修正版；unknown先核对。支持正文/接收人/附件，普通草稿独立保留，旧版本和回复可折叠回看；修改不回退文件或原生上下文。完整字段、CLI示例、CAS和回执丢失核对见 [消息修订协议](../contracts/message-revisions.md)。
+
+旧版尚未投递的消息可用`message.deliver`明确投递给原成员；旧分类进程运行中或unknown时拒绝，不自动重试。新消息不再做独立模型分类。
 
 ## 消息执行与成员协作
 

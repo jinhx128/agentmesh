@@ -3,10 +3,26 @@ import { test } from "node:test";
 import { coordinationFixture } from "./fixtures/coordination.js";
 import { ConversationExecutor } from "../packages/runtime/src/conversations/executor.js";
 import { freezeConversationTurn } from "../packages/runtime/src/conversations/lifecycle.js";
-import { visibleConversationMessages } from "../packages/runtime/src/conversations/context.js";
+import { conversationContext, visibleConversationMessages } from "../packages/runtime/src/conversations/context.js";
 import { conversationTimeline } from "../packages/runtime/src/conversations/activity.js";
+import { messageRevisionStatus } from "../packages/runtime/src/conversations/message-revisions.js";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { writeFileSync } from "node:fs";
+import path from "node:path";
 
 const done = (text: string) => ({ state: "succeeded" as const, text, code: null, unspawned: false, startedAt: null, endedAt: null, workOutput: { text, disposition: "done" as const, actions: [] } });
+
+test("CLI generic command submits and replays a revision against an isolated runtime", () => coordinationFixture(async f => {
+  const sent = await f.client.send(f.value.workspaceId, f.value.id, "before", "cli-send");
+  const current = await f.client.show(f.value.workspaceId, f.value.id), file = path.join(f.root, "revise.json");
+  writeFileSync(file, JSON.stringify({ kind: "message.revise", messageId: sent.messageId, expectedMessageRevision: 0, text: "CLI correction", participantIds: ["b"], attachmentIds: [], routingVersion: 1, expectedPrimaryRevision: current.primaryRevision }));
+  const args = [path.join(process.cwd(), "dist-node/packages/cli/src/cli.js"), "conversations", "command", f.value.id, "--workspace-id", f.value.workspaceId, "--file", file, "--expected-revision", String(current.revision), "--request-id", "cli-revise", "--json"];
+  const options = { cwd: path.join(f.root, "workspace"), env: { ...process.env, AGENTMESH_HOME: path.join(f.root, "home"), AGENTMESH_RUNTIME_DIRECTORY: path.join(f.root, "runtime") } };
+  const first = await promisify(execFile)(process.execPath, args, options), replay = await promisify(execFile)(process.execPath, args, options);
+  assert.deepEqual(JSON.parse(first.stdout), JSON.parse(replay.stdout));
+  assert.equal(f.api.store.read(f.value.workspaceId, f.value.id).transport!.messages[0].text, "CLI correction");
+}));
 const revise = async (f: Parameters<Parameters<typeof coordinationFixture>[0]>[0], messageId: string, text: string, participantIds = ["a"], requestId = "revision") => {
   const v = await f.client.show(f.value.workspaceId, f.value.id);
   return f.client.command(f.value.workspaceId, f.value.id, { kind: "message.revise", messageId, text, participantIds, attachmentIds: [], routingVersion: 1, expectedPrimaryRevision: v.primaryRevision, expectedMessageRevision: 0 } as any, requestId, v.revision);
@@ -63,12 +79,27 @@ test("running revision waits for the old process even when addressed to an idle 
     assert.ok(waiting.messageRevisionStatus.supersededMessageIds.includes(sent.messageId));
     const snapshot = f.api.store.read(f.value.workspaceId, f.value.id);
     assert.throws(() => freezeConversationTurn(snapshot, result.messageId!, "b"), /MESSAGE_REVISION_WAITING/);
+    const cancelledCopy = structuredClone(snapshot);
+    cancelledCopy.transport!.messages.find(m => m.id === result.messageId)!.status = "cancelled";
+    assert.deepEqual(messageRevisionStatus(cancelledCopy).waitingMessageIds, [], "a cancelled replacement no longer advertises pending delivery");
     release(); await executor.idle(); await executor.tick(); await executor.idle();
     assert.deepEqual(calls, ["a", "b"]);
     assert.deepEqual((await f.client.show(f.value.workspaceId, f.value.id) as any).messageRevisionStatus.waitingMessageIds, []);
     const v = f.api.store.read(f.value.workspaceId, f.value.id);
     assert.equal(v.executions![0].delegations.length, 0); assert.equal(v.executions![0].state, "cancelled");
   } finally { release(); await executor.stop(); }
+}));
+
+test("an in-place correction does not retain hidden source references that its new recipient cannot read", () => coordinationFixture(async f => {
+  const secret = await f.client.send(f.value.workspaceId, f.value.id, "private old source", "source");
+  await f.api.update(f.value.workspaceId, f.value.id, v => { v.participants.find(p => p.id === "b")!.joinedSequence = 1; v.transport!.messages[0].status = "cancelled"; }, "fixture.join");
+  const before = await f.client.show(f.value.workspaceId, f.value.id);
+  const sent = await f.client.command(f.value.workspaceId, f.value.id, { kind: "send", text: "original", participantIds: ["a"], inputMessageIds: [secret.messageId!], routingVersion: 1, expectedPrimaryRevision: before.primaryRevision }, "with-source", before.revision);
+  const result = await revise(f, sent.messageId!, "replacement text", ["b"]);
+  assert.equal(result.messageId, sent.messageId);
+  const value = f.api.store.read(f.value.workspaceId, f.value.id), replacement = value.transport!.messages.find(m => m.id === result.messageId)!;
+  assert.equal(replacement.inputMessageIds, undefined);
+  assert.deepEqual(conversationContext(value, "b", undefined, replacement.id).messages.map(m => m.text), ["replacement text"]);
 }));
 
 test("unknown execution rejects resend atomically, while conversation pause and restart freeze remain intact", () => coordinationFixture(async f => {

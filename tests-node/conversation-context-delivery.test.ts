@@ -71,6 +71,14 @@ else { let input=''; process.stdin.on('data',c=>input+=c); process.stdin.on('end
     prompts = readFileSync(capture, "utf8").trim().split("\n").map(line => JSON.parse(line));
     assert.notEqual(prompts[4].id, prompts[0].id);
     assert.match(prompts[4].input, /FIRST_UNIQUE_REQUEST|SECOND_UNIQUE_REQUEST/, "a replacement session must bootstrap authorized history again");
+    const current = await client.show(ws.id, id), last = current.transport!.messages.filter(m => !m.senderParticipantId && !m.internal).at(-1)!;
+    await client.command(ws.id, id, { kind: "message.revise", messageId: last.id, expectedMessageRevision: last.messageRevision ?? 0, text: "REVISION_UNIQUE_REQUEST", participantIds: [participants[0].id], attachmentIds: [], routingVersion: 1, expectedPrimaryRevision: current.primaryRevision }, "revision-native", current.revision);
+    await executor.tick(); await executor.idle();
+    prompts = readFileSync(capture, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    assert.equal(prompts[5].id, prompts[4].id, "a correction resumes the same provider identity");
+    assert.ok(prompts[5].args.includes("--resume"));
+    assert.match(prompts[5].input, /REVISION_UNIQUE_REQUEST/);
+    assert.doesNotMatch(prompts[5].input, /NEW_EPOCH_REQUEST|FIRST_UNIQUE_REQUEST|native reply/);
   } finally {
     await executor.stop(); await service.close(); process.env.PATH = oldPath; rmSync(root, { recursive: true, force: true });
   }

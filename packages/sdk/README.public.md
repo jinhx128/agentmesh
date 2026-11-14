@@ -80,6 +80,31 @@ Editing retains queue position, recipients and attachments. Cancellation retains
 the record and prevents dispatch. Started or unknown execution rejects changes
 with `MESSAGE_ALREADY_STARTED`; stale revisions return `REVISION_CONFLICT`.
 
+The last public user message also supports `message.revise`, including after
+execution, completion or cancellation. Capture its message version when editing:
+
+```js
+const current = await client.show(workspaceId, conversationId);
+const message = current.transport.messages.find(m => m.id === current.lastUserMessageId);
+await client.command(workspaceId, conversationId, {
+  kind: "message.revise", messageId: message.id,
+  expectedMessageRevision: message.messageRevision ?? 0,
+  text: "Corrected request", participantIds: [current.primaryParticipantId],
+  attachmentIds: [], routingVersion: 1, expectedPrimaryRevision: current.primaryRevision,
+}, "stable-revision-request", current.revision);
+```
+
+`show` contains only the latest 20 messages; page through `messages` or `timeline`
+if the target is absent. Preserve the original message version and displayed
+primary revision when refreshing the conversation CAS. Submission cancels the old
+request and its children; the correction waits for confirmed process exits and
+reuses the original native session. Unknown execution blocks resending. Queued
+corrections retain position where safe; consumed messages receive a new ID, with
+`revisionOf`/`supersededBy` audit links. Existing replies and file changes remain.
+For a lost response, retry the exact saved envelope rather than a new request ID.
+See [the revision contract](../../docs/contracts/message-revisions.md) for limits,
+permission boundaries and pagination display fields. This feature is not published.
+
 Independent calls and workflows use `execute(command, args, cwd, { requestId,
 configPath, conversationId })`; omit conversationId to keep the record independent.
 Use `records("runs" | "calls", workspaceId)` to inspect records and

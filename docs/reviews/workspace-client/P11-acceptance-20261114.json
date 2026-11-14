@@ -1,0 +1,125 @@
+{
+  "date": "2026-11-14",
+  "scope": "P11最后用户消息修订，局部源码验收",
+  "status": "implementation_complete_external_review_pending",
+  "checks": [
+    {
+      "command": "node --test --test-concurrency=2 dist-node/tests-node/{conversation-message-revision,conversation-context-delivery,conversation-context-read,conversation-message-revision-ui,conversation-coordination-routing,sdk-package}.test.js",
+      "exitCode": 0,
+      "tests": 37,
+      "passed": 37,
+      "failed": 0,
+      "skipped": 0,
+      "log": "/tmp/am-p11-final-safety.log"
+    },
+    {
+      "command": "P11.2 four-file targeted suite",
+      "exitCode": 0,
+      "tests": 53,
+      "passed": 53,
+      "log": "/tmp/am-p11-ui-final.log",
+      "note": "P11.2提交时证据，与37项重叠，不累加"
+    },
+    {
+      "command": "P11.Z seven-file targeted suite",
+      "exitCode": 0,
+      "tests": 40,
+      "passed": 40,
+      "log": "/tmp/am-p11-acceptance.log",
+      "note": "末次两项修复前通过，受影响部分由37项覆盖，其余未变证据复用"
+    },
+    {
+      "command": "npm run build:node",
+      "exitCode": 0,
+      "log": "/tmp/am-p11-final-safety-build.log"
+    },
+    {
+      "command": "npx tsc -p apps/studio-web/tsconfig.json --noEmit",
+      "exitCode": 0,
+      "log": "/tmp/am-p11-acceptance-types.log"
+    },
+    {
+      "command": "npm run build:studio-frontend",
+      "exitCode": 0,
+      "log": "/tmp/am-p11-acceptance-frontend.log"
+    },
+    {
+      "command": "npm run check:boundaries",
+      "exitCode": 0,
+      "log": "/tmp/am-p11-acceptance-boundaries.log"
+    },
+    {
+      "command": "git diff --check",
+      "exitCode": 0
+    }
+  ],
+  "redEvidence": [
+    {
+      "tests": 19,
+      "passed": 17,
+      "failed": 2,
+      "log": "/tmp/am-p11-ui-extra-red.log",
+      "reason": "完整会话旧回复/停止屏障展示缺失"
+    },
+    {
+      "tests": 16,
+      "passed": 14,
+      "failed": 2,
+      "log": "/tmp/am-p11-final-safety-red.log",
+      "reason": "取消修正版仍显示等待、原位修订残留旧显式来源"
+    }
+  ],
+  "gui": {
+    "syntheticDataOnly": true,
+    "realModelCalls": 0,
+    "receiptReconciliation": {
+      "revisionEvents": 1,
+      "responses": [
+        {
+          "conversationId": "c-3d743f42b9ea4536571507e8135cdcd2793d70c2",
+          "revision": 4,
+          "sequence": 5,
+          "messageId": "271d1040-f882-457c-9daa-dd27629ae650"
+        },
+        {
+          "conversationId": "c-3d743f42b9ea4536571507e8135cdcd2793d70c2",
+          "revision": 4,
+          "messageId": "271d1040-f882-457c-9daa-dd27629ae650",
+          "sequence": 5
+        }
+      ],
+      "rawLog": "/tmp/am-p11-gui-evidence.json"
+    },
+    "passed": [
+      "普通草稿与修改分离",
+      "成员、附件与slash正文修改",
+      "提交后丢响应，同envelope核对不重复修订",
+      "未消费修正版原位更新和旧版本展开",
+      "旧请求及回复折叠",
+      "上传中新增文字修复前复现覆盖，修复后保留",
+      "消息版本冲突保持正文及附件",
+      "1280x820/520x820无横向溢出"
+    ],
+    "screenshots": [
+      "screenshots/P11-edit-conflict-1280.jpg",
+      "screenshots/P11-edit-conflict-520.jpg",
+      "screenshots/P11-revised-1280.jpg",
+      "screenshots/P11-revised-520.jpg"
+    ],
+    "temporaryServerAndTabCleaned": true
+  },
+  "packageValidation": {
+    "sdk": "tarball独立构建、pack、干净consumer安装、消费方tsc及真实HTTP修订/原envelope重放通过",
+    "cli": "隔离runtime使用源码CLI通用command提交/重放通过，未改全局CLI",
+    "native": "合成CLI受控进程同provider ID且--resume，无真实模型调用"
+  },
+  "limitations": [
+    "未重跑全量",
+    "未更新试用App或正式App",
+    "未推送/发布",
+    "独立外审并入P7.Z，未计通过",
+    "P9.SYSTEM/真实触控板轻触/deleted残留等独立门禁仍not_ready",
+    "agy按用户要求暂缓",
+    "未提交编辑草稿不保证跨App重启保存"
+  ]
+}

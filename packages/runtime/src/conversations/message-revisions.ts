@@ -56,7 +56,7 @@ export function messageRevisionStatus(value: Conversation) {
     }
   }
   return { supersededMessageIds: [...superseded], waitingMessageIds: (value.transport?.messages ?? [])
-    .filter(message => message.revisionOf && !message.supersededBy && !messageRevisionReady(value, message)).map(message => message.id) };
+    .filter(message => message.status === "queued" && message.revisionOf && !message.supersededBy && !messageRevisionReady(value, message)).map(message => message.id) };
 }
 function cancelRequest(value: Conversation, source: Message): void {
   const scope = requestScope(value, source);
@@ -88,6 +88,9 @@ export function reviseMessage(value: Conversation, command: Extract<Conversation
   if (unconsumed && recipientsCanSeeSequence && ["queued", "needs_user_choice", "failed"].includes(message.status) && (message.status !== "failed" || message.intentStatus === "failed")) {
     changeQueuedMessage(value, { kind: "message.edit", messageId: message.id, text: command.text });
     Object.assign(message, routing, { attachmentIds: command.attachmentIds });
+    // A full replacement carries only its newly submitted text/recipients/files.
+    // Match the new-ID path: never inherit hidden ancestry from the old request.
+    delete message.inputMessageIds;
     delete message.intentStatus; delete message.intentSource;
     return message.id;
   }
