@@ -58,10 +58,14 @@ test("running revision waits for the old process even when addressed to an idle 
   try {
     await executor.tick(); const result = await revise(f, sent.messageId!, "new", ["b"]);
     await executor.tick(); assert.deepEqual(calls, ["a"]);
+    const waiting = await f.client.show(f.value.workspaceId, f.value.id) as any;
+    assert.deepEqual(waiting.messageRevisionStatus.waitingMessageIds, [result.messageId]);
+    assert.ok(waiting.messageRevisionStatus.supersededMessageIds.includes(sent.messageId));
     const snapshot = f.api.store.read(f.value.workspaceId, f.value.id);
     assert.throws(() => freezeConversationTurn(snapshot, result.messageId!, "b"), /MESSAGE_REVISION_WAITING/);
     release(); await executor.idle(); await executor.tick(); await executor.idle();
     assert.deepEqual(calls, ["a", "b"]);
+    assert.deepEqual((await f.client.show(f.value.workspaceId, f.value.id) as any).messageRevisionStatus.waitingMessageIds, []);
     const v = f.api.store.read(f.value.workspaceId, f.value.id);
     assert.equal(v.executions![0].delegations.length, 0); assert.equal(v.executions![0].state, "cancelled");
   } finally { release(); await executor.stop(); }

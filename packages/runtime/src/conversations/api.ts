@@ -24,7 +24,7 @@ import {handleExecutionApi}from"../workspaces/execution-api.js";
 import {handleWorkspaceGit}from"../workspaces/git-api.js";
 import { purgeConversationData } from "./purge.js";
 import { changeQueuedMessage } from "./message-queue.js";
-import { lastUserMessage, reviseMessage } from "./message-revisions.js";
+import { lastUserMessage, messageRevisionStatus, reviseMessage } from "./message-revisions.js";
 import { conversationProfileFailure } from "./profile-validation.js";
 import { activityActor, activityNotice, activitySnapshot, conversationTimeline } from "./activity.js";
 
@@ -61,7 +61,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     const limit = maxBytes + extraBytes - (reserveControlSpace ? Math.min(64 * 1024, Math.floor(maxBytes / 4)) : 0);
     if (Buffer.byteLength(JSON.stringify(conversation)) > limit) throw new ApiError(413, "CONVERSATION_LIMIT_REACHED");
   };
-  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, lastUserMessageId: lastUserMessage(conversation)?.id ?? null, capabilities: { routingVersions: [1], messageRevisions: true }, primaryChange: primaryChangeStatus(conversation),
+  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, lastUserMessageId: lastUserMessage(conversation)?.id ?? null, messageRevisionStatus: messageRevisionStatus(conversation), capabilities: { routingVersions: [1], messageRevisions: true }, primaryChange: primaryChangeStatus(conversation),
     requestClosures: [...(conversation.executions ?? []).filter(e => !e.manualClose && !["completed", "cancelled"].includes(e.state)).map(e => ({ executionId: e.id, expectedRequestRevision: e.revision, messageId: e.rootMessageId, ...requestCloseStatus(conversation, { executionId: e.id }, store.root) })),
       ...(conversation.work ?? []).filter(w => !w.manualClose && !["completed", "cancelled"].includes(w.goal.state)).map(w => ({ workItemId: w.goal.id, expectedRequestRevision: w.goal.revision, messageId: w.authority.originMessageId, ...requestCloseStatus(conversation, { workItemId: w.goal.id }, store.root) }))].map(({ turnProofs: _proofs, ...safe }) => safe),
     ...(conversation.transport ? { transport: { queue: conversation.transport.queue,

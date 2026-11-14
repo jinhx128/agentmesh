@@ -9,7 +9,7 @@ export interface ComposerOptions {
     participantIds: string[];
     attachmentIds: string[];
 }
-export function ConversationComposer({ client, conversation, text, onText, options, onOptions, busy, retryMessageId, onSubmit }: {
+export function ConversationComposer({ client, conversation, text, onText, options, onOptions, busy, retryMessageId, onSubmit, messageOnly, submitLabel, draftScope, onUploadBusy }: {
     client: StudioApiClient;
     conversation: ConversationView;
     text: string;
@@ -19,6 +19,10 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     busy: boolean;
     retryMessageId?: string;
     onSubmit: (result: ComposerResult) => Promise<void>;
+    messageOnly?: boolean;
+    submitLabel?: string;
+    draftScope?: string;
+    onUploadBusy?: (busy: boolean) => void;
 }) {
     const attachments = useRef<AttachmentComposerHandle>(null);
     const [dragging, setDragging] = useState(false);
@@ -26,23 +30,24 @@ export function ConversationComposer({ client, conversation, text, onText, optio
         type: "command";
     }>>();
     const members = conversation.participants.filter(member => member.enabled), primary = members.find(member => member.id === conversation.primaryParticipantId), slash = /^\/([^\s]*)$/.exec(text), items = conversationSlashCommands.filter(command => !slash || command.startsWith(slash[1]));
-    const participantIds = useMemo(() => options.participantIds.filter(id => conversation.participants.some(member => member.enabled && member.id === id)), [conversation.participants, options.participantIds]);
+    const participantIds = useMemo(() => messageOnly ? options.participantIds : options.participantIds.filter(id => conversation.participants.some(member => member.enabled && member.id === id)), [conversation.participants, options.participantIds, messageOnly]);
     const previewIds = useMemo(() => {
-        try { const result = parseConversationComposer(text, conversation, { ...options, participantIds }); return result.type === "command" && result.command.kind === "send" ? result.command.participantIds ?? [] : participantIds; }
+        try { const result = parseConversationComposer(text, conversation, { ...options, participantIds, messageOnly }); return result.type === "command" && result.command.kind === "send" ? result.command.participantIds ?? [] : participantIds; }
         catch { return participantIds; }
-    }, [text, conversation, participantIds, options]);
+    }, [text, conversation, participantIds, options, messageOnly]);
     const attachmentRecipients = routingRecipients(conversation, previewIds);
     const routingLabel = previewIds.length > 1 ? coordinatedLabel(conversation, previewIds) : `本会话 · ${previewIds.length ? members.find(m => m.id === previewIds[0])?.name : primary?.name ?? "主 Agent"} 接收`;
     useEffect(() => {
         // Keep the per-conversation draft selection in sync with roster changes.
         if (participantIds.length !== options.participantIds.length) onOptions({ participantIds });
     }, [participantIds, options.participantIds, onOptions]);
-    const showCommands = !composing && !dismissed && !!slash, tail = !composing && !dismissed && !text.includes("```") ? /@([^\s@]*)$/.exec(text) : null, candidates = tail ? members.filter(member => member.name.toLowerCase().includes(tail[1].toLowerCase())) : [];
+    useEffect(() => { onUploadBusy?.(uploading); return () => onUploadBusy?.(false); }, [uploading, onUploadBusy]);
+    const showCommands = !messageOnly && !composing && !dismissed && !!slash, tail = !composing && !dismissed && !text.includes("```") ? /@([^\s@]*)$/.exec(text) : null, candidates = tail ? members.filter(member => member.name.toLowerCase().includes(tail[1].toLowerCase())) : [];
     const canSend = !busy && !uploading && conversation.state !== "deleted" && (!text.trim() && !options.attachmentIds.length ? false : true);
     const send = async () => {
         setError(undefined);
         try {
-            const result = parseConversationComposer(text, conversation, { ...options, participantIds, retryMessageId });
+            const result = parseConversationComposer(text, conversation, { ...options, participantIds, retryMessageId, messageOnly });
             if (result.type === "command" && result.confirm) {
                 setConfirm(result);
                 return;
@@ -56,9 +61,9 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     const pickCommand = (command: string) => { onText(insertConversationSlash(command, text)); setDismissed(true); setMenuIndex(0); };
     const pickMember = (id: string) => { onOptions({ participantIds: [...new Set([...participantIds, id])] }); onText(text.replace(/@[^\s@]*$/, "")); setMenuIndex(0); };
     return <Stack gap="xs" className={`conversation-composer${dragging ? " is-file-dragging" : ""}`} onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }} onDragLeave={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false); }} onDrop={event => { setDragging(false); if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); attachments.current?.addFiles(Array.from(event.dataTransfer.files)); } }}>
-  <AttachmentComposer key={JSON.stringify([conversation.workspaceId, conversation.id])} client={client} conversation={conversation} selectedIds={options.attachmentIds} onSelected={attachmentIds => onOptions({ attachmentIds })} onBusy={setUploading} handleRef={attachments} recipientIds={attachmentRecipients}/>
+  <AttachmentComposer key={JSON.stringify([conversation.workspaceId, conversation.id])} client={client} conversation={conversation} selectedIds={options.attachmentIds} onSelected={attachmentIds => onOptions({ attachmentIds })} onBusy={setUploading} handleRef={attachments} recipientIds={attachmentRecipients} draftScope={draftScope}/>
   {error && <Alert color="red">{error}</Alert>}
-  <details className="composer-routing"><summary>{routingLabel} <span>选择成员 ⌄</span></summary><MultiSelect label="参与成员（留空默认主 Agent）" value={participantIds} data={members.map(member => ({ value: member.id, label: `@${member.name}` }))} onChange={participantIds => onOptions({ participantIds })}/></details>
+  <details className="composer-routing"><summary>{routingLabel} <span>选择成员 ⌄</span></summary><MultiSelect label="参与成员（留空默认主 Agent）" value={participantIds} data={[...members.map(member => ({ value: member.id, label: `@${member.name}` })), ...participantIds.filter(id => !members.some(m => m.id === id)).map(id => ({ value: id, label: "已退出成员（请移除或改选）" }))]} onChange={participantIds => onOptions({ participantIds })}/></details>
   {previewIds.length > 1 && <div className="composer-coordination-note">附件需授权给：{attachmentRecipients.map(id => members.find(m => m.id === id)?.name).join("、")}；可在附件图标中核对。</div>}
   <div className="composer-input-shell"><Textarea aria-label={`消息 · 默认给 ${primary?.name ?? "主 Agent"}`} placeholder={dragging ? "松开发送图片或文件…" : "发送消息，输入 @ 选择成员，/ 查看操作…"} value={text} onChange={event => { onText(event.currentTarget.value); setDismissed(false); setMenuIndex(0); }} onPaste={event => { const files = Array.from(event.clipboardData.files); if (files.length) { event.preventDefault(); attachments.current?.addFiles(files); } }} minRows={3} maxRows={8} autosize onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => {
             if (composing || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
@@ -92,7 +97,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
       {showCommands ? items.map((command, index) => <button type="button" key={command} className={menuIndex % Math.max(items.length, 1) === index ? "is-active" : ""} onClick={() => pickCommand(command)}><span className="composer-suggestion-icon">/</span><span><strong>/{command}</strong><small>{commandDescription(command)}</small></span><span aria-hidden="true">›</span></button>) : candidates.map((member, index) => <button type="button" key={member.id} className={index === menuIndex % candidates.length ? "is-active" : ""} onClick={() => pickMember(member.id)}><span className="composer-suggestion-icon member">@</span><span><strong>{member.name}</strong><small>{member.profile?.model ?? "会话成员"}</small></span><span aria-hidden="true">›</span></button>)}
     </div>}
   </div>
-  <Group justify="space-between" className="composer-toolbar"><Button variant="subtle" aria-label="添加图片或文件" title="添加图片或文件，也可拖入或粘贴图片" disabled={busy} onClick={() => attachments.current?.openPicker()} leftSection={<PaperclipIcon/>}>图片 / 文件</Button><Button disabled={!canSend} loading={busy} onClick={() => void send()}>发送</Button></Group>
+  <Group justify="space-between" className="composer-toolbar"><Button variant="subtle" aria-label="添加图片或文件" title="添加图片或文件，也可拖入或粘贴图片" disabled={busy} onClick={() => attachments.current?.openPicker()} leftSection={<PaperclipIcon/>}>图片 / 文件</Button><Button disabled={!canSend} loading={busy} onClick={() => void send()}>{submitLabel ?? "发送"}</Button></Group>
   <Modal opened={!!confirm} onClose={() => setConfirm(undefined)} title="确认命令影响" size="var(--studio-dialog-confirm)"><Stack><Text>{confirm?.confirm}</Text><Group justify="flex-end"><Button variant="default" onClick={() => setConfirm(undefined)}>保留草稿</Button><Button color="orange" disabled={busy} onClick={() => {
             if (confirm)
                 void onSubmit(confirm).then(() => setConfirm(undefined)).catch(failure => { setConfirm(undefined); setError(String(failure)); });

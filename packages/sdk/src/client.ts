@@ -58,6 +58,7 @@ export interface ConversationView {
   primaryParticipantId: string; primaryRevision: number;
   capabilities?: { routingVersions: number[]; messageRevisions?: boolean };
   lastUserMessageId?: string | null;
+  messageRevisionStatus?: { supersededMessageIds: string[]; waitingMessageIds: string[] };
   primaryChange?: { allowed: boolean; reasons: Array<{ code: string; messageId?: string }> };
   requestClosures?: Array<{ executionId?: string; workItemId?: string; expectedRequestRevision: number; messageId: string | null; allowed: boolean; participantIds: string[] }>;
   attachments?: Array<{ id: string; conversationId: string; name: string; mimeType: string; size: number; contentHash: string; permissionRevision: number; permissions: Array<{ participantId: string; access: "read" | "edit"; revision: number }> }>;

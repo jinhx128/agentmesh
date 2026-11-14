@@ -3,6 +3,11 @@ import { isRuntimeConnectionError } from "./connection.js";
 import { memberProfileErrorMessage, type MemberChoice } from "./model.js";
 
 const messages: Record<string, string> = {
+  MESSAGE_NOT_LAST_USER: "现在已有更新的用户消息，只能修改最后一条。编辑草稿已保留，请核对后处理。",
+  MESSAGE_REVISION_CONFLICT: "这条消息已被修改，编辑草稿已保留。请对照最新版本后重新打开修改。",
+  MESSAGE_REVISION_WAITING: "原请求仍在停止，请等待退出确认后再提交修改，草稿已保留。",
+  MESSAGE_REVISION_LIMIT: "这条消息的版本数量已达上限，请保留草稿并另发消息。",
+  MESSAGE_SUPERSEDED: "这条消息已有修正版，请到最新版本继续操作。",
   PRIMARY_CHANGE_BUSY: "请先完成或取消当前请求，再切换主 Agent；结果待核对时请到原请求查看。",
   PRIMARY_REVISION_CONFLICT: "主 Agent 已变化，草稿已保留。请核对新的协调者和附件授权后再发送。",
   COORDINATION_CLIENT_UPGRADE_REQUIRED: "请更新客户端后再发送多成员请求。",

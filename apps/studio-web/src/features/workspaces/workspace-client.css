@@ -200,3 +200,17 @@
 .member-primary-busy>span{min-width:0;flex:1}.member-primary-busy>button{flex:none;padding:0;border:0;background:transparent;color:#526a94;font:inherit;cursor:pointer}
 .request-close-action{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:4px;color:#687489;font-size:11px;line-height:1.5}
 @media(max-width:520px){.member-primary-busy{flex-wrap:wrap}.composer-coordination-note{font-size:10px}}
+.message-revision-composer { margin: 0 20px 16px; border: 1px solid var(--mantine-color-blue-3); border-radius: 14px; background: var(--mantine-color-body); overflow: hidden; }
+.message-revision-composer fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.message-revision-composer .conversation-composer { margin: 0; border: 0; }
+.message-revision-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 12px 16px 0; }
+.message-revision-heading span { min-width: 0; }
+.message-revision-heading strong { display: block; font-size: 13px; }
+.message-revision-heading small { display: block; margin-top: 4px; color: var(--mantine-color-dimmed); font-size: 12px; }
+.message-revision-error { margin: 10px 16px; color: var(--mantine-color-orange-8); font-size: 13px; }
+.message-revision-composer > button { margin: 12px 16px; }
+.message-revision-label { display: inline-block; margin-bottom: 6px; color: var(--mantine-color-blue-8); font-size: 11px; font-weight: 600; }
+.timeline-message-version { margin: 8px auto; width: 100%; max-width: 920px; min-width: 0; color: var(--mantine-color-dimmed); font-size: 12px; }
+.timeline-message-version > summary { cursor: pointer; padding: 8px 12px; border-radius: 8px; background: var(--mantine-color-gray-0); }
+.timeline-message-version > div { padding: 8px 12px; }
+.timeline-message-version .timeline-message { margin-top: 8px; }

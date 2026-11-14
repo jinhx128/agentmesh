@@ -18,11 +18,11 @@ export function coordinatedLabel(value: ConversationView, selected: string[], co
   return `由 ${name(coordinator)} 协调，${selected.map(name).join("、")} 参与`;
 }
 export function parseConversationComposer(text: string, value: ConversationView, options: {
-  participantIds?: string[]; retryMessageId?: string; attachmentIds?: string[]; executionId?: string;
+  participantIds?: string[]; retryMessageId?: string; attachmentIds?: string[]; executionId?: string; messageOnly?: boolean;
 } = {}): ComposerResult {
   const input = text.trim(), attachmentIds = options.attachmentIds ?? [];
   if (!input && !attachmentIds.length) throw new Error("请输入消息或选择附件");
-  const match = /^\/([^\s]+)(?:\s+|$)/.exec(input), command = match?.[1];
+  const match = options.messageOnly ? null : /^\/([^\s]+)(?:\s+|$)/.exec(input), command = match?.[1];
   let rest = match ? input.slice(match[0].length).trim() : input;
   const mentioned = [...(options.participantIds ?? [])];
   while (rest.startsWith("@")) {
@@ -58,4 +58,11 @@ export function parseConversationComposer(text: string, value: ConversationView,
   const legacyText = command === "总结" ? `请总结当前消息中已验证的进展和未完成项。${rest}` : rest;
   const body = command && !["交办", "补充", "总结"].includes(command) ? input : legacyText || "请查看已发送的附件";
   return { type: "command", command: { kind: "send", text: body, ...(mentioned.length ? { participantIds: mentioned } : {}), attachmentIds, routingVersion: 1, expectedPrimaryRevision: value.primaryRevision } };
+}
+
+export function messageRevisionCommand(value: ConversationView, message: NonNullable<ConversationView["transport"]>["messages"][number], text: string, options: { participantIds?: string[]; attachmentIds?: string[] }): Extract<ConversationCommand, { kind: "message.revise" }> {
+  const result = parseConversationComposer(text, value, { ...options, messageOnly: true });
+  if (result.type !== "command" || result.command.kind !== "send") throw new Error("请修改消息内容后重新发送。");
+  return { kind: "message.revise", messageId: message.id, expectedMessageRevision: message.messageRevision ?? 0, text: result.command.text,
+    participantIds: result.command.participantIds ?? [value.primaryParticipantId], attachmentIds: options.attachmentIds ?? [], routingVersion: 1, expectedPrimaryRevision: value.primaryRevision };
 }

@@ -57,7 +57,7 @@ export async function uploadDraftAttachments(client: StudioApiClient, conversati
     }
     return ids;
 }
-export function AttachmentComposer({ client, conversation, selectedIds, onSelected, onBusy, handleRef, recipientIds }: {
+export function AttachmentComposer({ client, conversation, selectedIds, onSelected, onBusy, handleRef, recipientIds, draftScope }: {
     client: StudioApiClient;
     conversation: ConversationView;
     selectedIds: string[];
@@ -65,8 +65,9 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
     onBusy: (busy: boolean) => void;
     handleRef?: Ref<AttachmentComposerHandle>;
     recipientIds?: string[];
+    draftScope?: string;
 }) {
-    const storageKey = uploadStorageKey(conversation.workspaceId, conversation.id);
+    const storageKey = uploadStorageKey(conversation.workspaceId, conversation.id) + (draftScope ? `:${draftScope}` : "");
     const [uploads, setUploads] = useState<PendingUpload[]>(() => readPendingUploads(storageKey));
     const [fresh, setFresh] = useState<Record<string, Attachment>>({}), [error, setError] = useState<string>();
     const [preparing, setPreparing] = useState(0), pendingSources = useRef(Promise.resolve());

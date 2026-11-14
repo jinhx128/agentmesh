@@ -45,6 +45,19 @@ export function messageRevisionReady(value: Conversation, message: Message): boo
   }
   return true;
 }
+/** Whole-conversation UI projection: reply folding and stop feedback must not
+ * depend on the replaced source being present in the current timeline page. */
+export function messageRevisionStatus(value: Conversation) {
+  const superseded = new Set<string>();
+  for (const source of value.transport?.messages ?? []) if (source.supersededBy) {
+    for (const message of requestScope(value, source).messages) {
+      superseded.add(message.id);
+      for (const delivery of message.deliveries ?? []) if (delivery.outputMessageId) superseded.add(delivery.outputMessageId);
+    }
+  }
+  return { supersededMessageIds: [...superseded], waitingMessageIds: (value.transport?.messages ?? [])
+    .filter(message => message.revisionOf && !message.supersededBy && !messageRevisionReady(value, message)).map(message => message.id) };
+}
 function cancelRequest(value: Conversation, source: Message): void {
   const scope = requestScope(value, source);
   for (const execution of scope.executions) cancelMessageExecutionForRevision(value, execution);
