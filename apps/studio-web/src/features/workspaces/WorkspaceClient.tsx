@@ -1,9 +1,9 @@
 import { Alert, Badge, Button, Checkbox, Group, Loader, Modal, Select, Stack, Text, Textarea, TextInput, Title } from "@mantine/core";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { ConversationView, Receipt, MessageEvidence, ConversationCommand } from "@agentmesh/sdk";
 import { createStudioApiClient } from "../../api/client.js";
 import { WorkspaceNavigation } from "./WorkspaceNavigation.js";
-import { FilesPanelIcon } from "./WorkspaceIcons.js";
+import { FilesPanelIcon, NavigationPanelIcon } from "./WorkspaceIcons.js";
 import { ConversationTimeline } from "./ConversationTimeline.js";
 import { ConversationQueueNotice } from "./ConversationQueueNotice.js";
 import { ConversationErrorNotice } from "./ConversationErrorNotice.js";
@@ -357,6 +357,7 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, selected
     panelFocus?: string;
 }) {
     const [preferences] = useState(readWorkspaceLayoutPreferences);
+    const navigationId = useId();
     const [left, setLeft] = useState(!preferences.navigationClosed), [right, setRight] = useState(!preferences.filesClosed);
     const [navigationWidth, setNavigationWidth] = useState(preferences.navigationWidth);
     const [width, setWidth] = useState(preferences.filesWidth), [previewWidth, setPreviewWidth] = useState(preferences.previewWidth);
@@ -455,9 +456,9 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, selected
         event.preventDefault(); setPreviewWidth(clampFilePreviewWidth(next));
     };
     return <div className="workspace-app">
-        <div className="workspace-toolbar"><Button ref={navTrigger} size="compact-xs" variant="subtle" aria-label="折叠工作空间栏" aria-expanded={left} onClick={() => setLeft(v => !v)}>▥</Button><span>AgentMesh</span><Button ref={fileTrigger} className="workspace-toolbar-panel" size="compact-xs" variant="subtle" aria-label={treeOpen ? "收起文件面板" : "展开文件面板"} title={treeOpen ? "收起文件面板" : "展开文件面板"} aria-expanded={treeOpen} onClick={() => setRight(v => !v)}><FilesPanelIcon size={23}/></Button></div>
+        <div className="workspace-toolbar"><Button ref={navTrigger} className="workspace-toolbar-panel" size="compact-xs" variant="subtle" aria-label={left ? "收起会话栏" : "展开会话栏"} title={left ? "收起会话栏" : "展开会话栏"} aria-controls={navigationId} aria-expanded={left} onClick={() => setLeft(v => !v)}><NavigationPanelIcon open={left}/></Button><span>AgentMesh</span><Button ref={fileTrigger} className="workspace-toolbar-panel" size="compact-xs" variant="subtle" aria-label={treeOpen ? "收起文件面板" : "展开文件面板"} title={treeOpen ? "收起文件面板" : "展开文件面板"} aria-expanded={treeOpen} onClick={() => setRight(v => !v)}><FilesPanelIcon size={23}/></Button></div>
         <main ref={clientRef} className={`workspace-client${resizingNavigation || resizingFiles || resizingPreview ? ' is-resizing-files' : ''}`} style={{ gridTemplateColumns: columns }} data-studio-section="workspace-client">
-            <aside className="workspace-navigation" hidden={!left}><WorkspaceNavigation workspaces={workspaces} conversations={conversations} selected={selected} workspaceId={workspaceId} busy={busy} onDeleteConversation={onDeleteConversation} onSelect={(id, scope) => { onSelect(id, scope); if (window.matchMedia('(max-width: 999px)').matches) { setLeft(false); navTrigger.current?.focus(); } }} onCreate={onCreate} onRecords={onRecords} onSettings={onSettings} onManual={onManual}/></aside>
+            <aside id={navigationId} className="workspace-navigation" aria-label="会话栏" hidden={!left}><WorkspaceNavigation workspaces={workspaces} conversations={conversations} selected={selected} workspaceId={workspaceId} busy={busy} onDeleteConversation={onDeleteConversation} onSelect={(id, scope) => { onSelect(id, scope); if (window.matchMedia('(max-width: 999px)').matches) { setLeft(false); navTrigger.current?.focus(); } }} onCreate={onCreate} onRecords={onRecords} onSettings={onSettings} onManual={onManual}/></aside>
             {left && <div className="workspace-file-resizer" role="separator" tabIndex={0} aria-label="拖动调整工作空间导航宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={NAVIGATION_MIN_WIDTH} aria-valuemax={NAVIGATION_MAX_WIDTH} aria-valuenow={fitted.navigationWidth} title={`拖动调整导航宽度，双击恢复 ${NAVIGATION_DEFAULT_WIDTH}px`} onPointerDown={event => beginResize(event, 'navigation')} onPointerMove={resizeNavigation} onPointerUp={event => stopResize(event, 'navigation')} onPointerCancel={event => stopResize(event, 'navigation')} onDoubleClick={() => setNavigationWidth(NAVIGATION_DEFAULT_WIDTH)} onKeyDown={resizeNavigationWithKeyboard}/>}
             <section className="workspace-main" aria-label="统一会话">{error && (isRuntimeConnectionError(error) ? <div className="conversation-connection-note" role="status"><Loader size={14}/><span>正在重新连接本地服务…{error.includes("操作未收到确认") && "刚才的操作未收到确认，恢复后请核对状态。"}</span></div> : <ConversationErrorNotice message={conversationErrorMessage(error)}/>)}{children}</section>
             {previewVisible && <div className="workspace-file-resizer" role="separator" tabIndex={0} aria-label="拖动调整文件预览宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={FILE_PREVIEW_MIN_WIDTH} aria-valuemax={FILE_PREVIEW_MAX_WIDTH} aria-valuenow={fitted.previewWidth} title={`拖动调整预览宽度，双击恢复 ${FILE_PREVIEW_DEFAULT_WIDTH}px`} onPointerDown={event => beginResize(event, 'preview')} onPointerMove={resizePreview} onPointerUp={event => stopResize(event, 'preview')} onPointerCancel={event => stopResize(event, 'preview')} onDoubleClick={() => setPreviewWidth(FILE_PREVIEW_DEFAULT_WIDTH)} onKeyDown={resizePreviewWithKeyboard}/>}
