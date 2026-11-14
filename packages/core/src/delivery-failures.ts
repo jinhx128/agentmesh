@@ -25,6 +25,7 @@ export function deliveryFailureReason(code: string): string {
     CANCELLED_SESSION_REUSABLE: "当前执行已取消，下条消息将继续原工具会话，保留上下文",
     CANCELLED_SESSION_UNCONFIRMED: "当前执行已取消，原工具会话的状态尚未确认，请先核对执行回执",
     PROVIDER_PROTOCOL_INVALID: "工具已运行，但回复格式、会话身份或原生工具活动未通过校验；请先核对调用证据，避免重复执行",
+    PROVIDER_RESPONSE_INVALID: "成员回复格式不符合要求，其中的操作未执行。原工具会话已保留，可修改消息后重新发送",
     PROVIDER_PREPARE_FAILED: "本次未启动：工具准备失败，请检查工具安装、配置及已有登录",
     PROVIDER_FAILED: "工具执行失败，请核对退出记录及模型服务状态",
     WAITING_RECONCILE: "调用退出或提交结果尚未确认，请先核对调用证据，避免重复执行",

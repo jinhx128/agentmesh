@@ -75,9 +75,9 @@ export class RoomMemberSessionStore {
       return { ...binding, mode, attemptId, token };
     });
   }
-  /** Compatibility for a previously settled cancellation. Never releases a pending
+  /** Recovery of a settled call with caller-verified exit and identity. Never releases a pending
    * owner, changes native identity, or recovers a first turn without its native ID. */
-  async recoverCancelled(roomId: string, memberId: string, agentId: string, configHash: string, executionCwd: string | undefined,
+  async recoverVerifiedStopped(roomId: string, memberId: string, agentId: string, configHash: string, executionCwd: string | undefined,
     verify: (attemptId: string, binding: RoomMemberSessionBinding) => boolean): Promise<boolean> {
     const key = hash([this.workspace, roomId, memberId]), directory = path.join(this.root, key);
     if (!existsSync(directory)) return false;

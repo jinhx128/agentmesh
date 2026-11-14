@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { coordinationFixture } from "./fixtures/coordination.js";
 import { ConversationExecutor, type ConversationTurnRunner } from "../packages/runtime/src/conversations/executor.js";
 import { controlMessageExecution } from "../packages/runtime/src/conversations/message-executions.js";
+import { readConversationWorkOutput } from "../packages/runtime/src/conversations/output.js";
 
 const done = (text: string, actions: any[] = []) => ({ state: "succeeded" as const, text, code: null, unspawned: false, startedAt: null, endedAt: null, workOutput: { text, disposition: "done" as const, actions } });
 const delegate = (id: string, ownerParticipantId = id, dependsOn: string[] = []) => ({ kind: "task.delegate", id, ownerParticipantId, title: id, request: `work-${id}`, dependsOn });
@@ -13,7 +14,11 @@ test("one coordinated root runs B/C concurrently, reserves A's FIFO through wait
   const root = await send(client, value.workspaceId), wait = held(), calls: Parameters<ConversationTurnRunner["run"]>[0][] = [];
   const executor = new ConversationExecutor(api, { async run(input) {
     calls.push(input);
-    if (input.turn.messageId === root.messageId) return done("plan", [delegate("b"), delegate("c")]);
+    if (input.turn.messageId === root.messageId) {
+      const actions = [delegate("b"), delegate("c")].map(({ dependsOn: _empty, ...action }) => action);
+      const workOutput = readConversationWorkOutput(JSON.stringify({ text: "plan", disposition: "done", actions }), true);
+      return { ...done(workOutput.text), workOutput };
+    }
     if (input.turn.delegationId) await wait.promise;
     return done(`reply-${input.turn.participantId}`);
   } });

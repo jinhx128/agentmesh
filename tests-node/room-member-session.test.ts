@@ -62,7 +62,7 @@ test("lost or foreign bindings fail without creating replacement native IDs", as
 test("cancelled recovery preserves identity and refuses pending ownership, config drift and incomplete first launch", async t => {
   const f = fixture(t), binding = await f.store.open("room", "one", "agent", false);
   const verify = () => true;
-  const recover = (identity = f.identity) => f.store.recoverCancelled("room", "one", "agent", identity, undefined, verify);
+  const recover = (identity = f.identity) => f.store.recoverVerifiedStopped("room", "one", "agent", identity, undefined, verify);
   const fresh = await f.store.claim(binding, "first", f.identity);
   assert.equal(await recover(), false);
   await f.store.settle(fresh, "blocked");
@@ -71,10 +71,10 @@ test("cancelled recovery preserves identity and refuses pending ownership, confi
   await f.store.settle(await f.store.claim(second, "success", f.identity), "ready");
   const pending = await f.store.claim(second, "cancel", f.identity);
   await f.store.settle(pending, "blocked");
-  assert.equal(await f.store.recoverCancelled("room", "two", "agent", "b".repeat(64), undefined, verify), false);
-  assert.equal(await f.store.recoverCancelled("room", "two", "other", f.identity, undefined, verify), false);
-  assert.equal(await f.store.recoverCancelled("room", "two", "agent", f.identity, undefined, () => false), false);
-  assert.equal(await f.store.recoverCancelled("room", "two", "agent", f.identity, undefined, (attempt: string, current: any) => {
+  assert.equal(await f.store.recoverVerifiedStopped("room", "two", "agent", "b".repeat(64), undefined, verify), false);
+  assert.equal(await f.store.recoverVerifiedStopped("room", "two", "other", f.identity, undefined, verify), false);
+  assert.equal(await f.store.recoverVerifiedStopped("room", "two", "agent", f.identity, undefined, () => false), false);
+  assert.equal(await f.store.recoverVerifiedStopped("room", "two", "agent", f.identity, undefined, (attempt: string, current: any) => {
     assert.equal(attempt, "cancel"); assert.equal(current.sessionId, second.sessionId); return true;
   }), true);
   const reopened = await f.store.open("room", "two", "agent", true);

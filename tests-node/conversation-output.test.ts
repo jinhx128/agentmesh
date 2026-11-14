@@ -1,10 +1,34 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { ConversationWorkOutputWithFilesSchema } from "../packages/core/src/conversation-work-actions.js";
 import { readConversationWorkOutput } from "../packages/runtime/src/conversations/output.js";
 
 const output = { text: "模型已经回复", disposition: "done", actions: [] };
 const json = JSON.stringify(output);
 const footer = "\n\n---\n_used_: skills=无 · tools=无";
+
+test("provider delegations may omit an empty dependency list without changing explicit dependencies", () => {
+  const actions = [
+    { kind: "task.delegate", id: "first", ownerParticipantId: "b", title: "check", request: "check" },
+    { kind: "task.delegate", id: "second", ownerParticipantId: "c", title: "verify", request: "verify", dependsOn: ["first"] },
+  ];
+  for (const required of [false, true]) {
+    const expected = { ...output, actions: [{ ...actions[0], dependsOn: [] }, actions[1]] };
+    assert.deepEqual(readConversationWorkOutput(JSON.stringify({ ...output, actions }), required), expected);
+    assert.deepEqual(readConversationWorkOutput("```json\n" + JSON.stringify({ ...output, actions }) + "\n```" + footer, required), { ...expected, text: output.text + footer });
+  }
+  assert.equal(ConversationWorkOutputWithFilesSchema.safeParse({ ...output, actions }).success, false, "public action contract must remain strict");
+});
+
+test("only omitted delegation dependencies are defaulted; malformed fields and unknown actions remain invalid", () => {
+  const delegate = { kind: "task.delegate", id: "first", ownerParticipantId: "b", title: "check", request: "check" };
+  for (const action of [
+    ...[null, "", {}, [1]].map(dependsOn => ({ ...delegate, dependsOn })),
+    { ...delegate, extra: true }, { ...delegate, ownerParticipantId: "" },
+    { kind: "task.rework", taskId: "first", request: "again", dependsOn: [] },
+    { kind: "shell", command: "touch file" },
+  ]) assert.throws(() => readConversationWorkOutput(JSON.stringify({ ...output, actions: [action] }), true));
+});
 
 test("structured replies retain the terminal visibility footer as public text", () => {
   assert.deepEqual(readConversationWorkOutput(json + footer, false), { ...output, text: output.text + footer });

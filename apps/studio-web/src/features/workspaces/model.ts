@@ -17,6 +17,7 @@ export function deliveryExplanation(kind: string, code?: string | null): string 
   if (code === "NATIVE_BINDING_IDENTITY_CHANGED") return "本次未启动：成员会话或工作目录身份已变化，请在成员设置中核对绑定。";
   if (code === "NATIVE_BINDING_PERMISSIONS_CHANGED") return "本次未启动：成员会话私有目录权限发生变化，请核对目录权限。";
   if (code === "PROVIDER_PROTOCOL_INVALID") return "工具已运行，但回复格式、会话身份或原生工具活动未通过校验。请先核对调用证据，避免重复执行。";
+  if (code === "PROVIDER_RESPONSE_INVALID") return "成员回复格式不符合要求，其中的操作未执行。原工具会话已保留，可修改消息后重新发送。";
   if (code === "PROVIDER_PREPARE_FAILED") return "本次未启动：工具准备失败，请检查工具安装、配置及已有登录。";
   if (code === "PROVIDER_FAILED") return "工具执行失败，请核对退出记录及模型服务状态。";
   if (code === "IMAGE_INPUT_TOO_LARGE") return "图片未发送：单张图片最多 5 MiB，每条消息最多 8 张、合计 16 MiB。请减少图片或压缩后重新发送。";

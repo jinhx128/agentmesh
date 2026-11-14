@@ -26,7 +26,7 @@ for(const mode of ['work', 'message'] as const) for(const channel of ['control',
   await client.command(ws.id,c,{kind:mode === 'work' ? 'work.create' : 'send',text:'produce a result'},'work',v.revision);
   const turn=await api.update(ws.id,c,current=>freezeConversationTurn(current,current.transport!.messages[0].id,current.primaryParticipantId),'test.freeze');
   v=api.store.read(ws.id,c);const result=await new NativeConversationRunner(api).run({conversation:v,turn,context:conversationContext(v,v.primaryParticipantId),signal:new AbortController().signal});
-  assert.equal(result.state,'failed');assert.equal(result.code,'PROVIDER_PROTOCOL_INVALID');assert.ok(result.endedAt);assert.equal(result.unspawned,false);
+  assert.equal(result.state,'failed');assert.equal(result.code,'PROVIDER_RESPONSE_INVALID');assert.ok(result.endedAt);assert.equal(result.unspawned,false);
   const diagnostic=JSON.parse(readFileSync(path.join(root,'client-v1','activity',ws.id,'conversation-failures',turn.id+'.json'),'utf8'));
   assert.equal(diagnostic.stage,'response.validate');assert.equal(diagnostic.code,result.code);
   assert.equal(diagnostic.conversationId,c);assert.match(diagnostic.causeHash,/^[a-f0-9]{64}$/);

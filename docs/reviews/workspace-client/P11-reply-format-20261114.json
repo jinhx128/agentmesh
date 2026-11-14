@@ -1,0 +1,115 @@
+{
+  "date": "2026-11-14",
+  "baseCommit": "ceb4323",
+  "scope": "P11.REPLY",
+  "diagnosis": {
+    "stage": "response.parse",
+    "nativeExitCode": 0,
+    "nativeLifecycleVerified": true,
+    "omittedField": "actions.*.dependsOn",
+    "affectedActions": 2,
+    "originalErrorHashMatched": true,
+    "causeHash": "412421dc8398340b7c6e9e60fc83a1fea948c0818d105925c2aa490e586e63c3",
+    "laterRestartEventsAreIndependent": true
+  },
+  "offlineReplay": {
+    "parsePassed": true,
+    "actionCount": 2,
+    "dependencies": [
+      [],
+      []
+    ],
+    "terminalGuardPassed": true,
+    "preSettlementAuthorityValidation": "passed in memory",
+    "effectsExecuted": false,
+    "userDataModified": false
+  },
+  "checks": [
+    {
+      "command": "npm run build:node",
+      "phase": "red",
+      "exitCode": 0,
+      "log": "/tmp/am-response-red-build.log"
+    },
+    {
+      "command": "node --test dist-node/tests-node/{conversation-output,conversation-response-recovery}.test.js",
+      "phase": "red",
+      "exitCode": 1,
+      "tests": 27,
+      "passed": 19,
+      "failed": 8,
+      "log": "/tmp/am-response-red.log"
+    },
+    {
+      "command": "npm run build:node",
+      "phase": "green",
+      "exitCode": 0,
+      "log": "/tmp/am-response-green-build.log"
+    },
+    {
+      "command": "node --test --test-concurrency=2 dist-node/tests-node/{conversation-output,conversation-response-recovery,conversation-native-protocol,conversation-cancel-resume,room-member-session,conversation-opencode2,workspace-conversation-ui}.test.js",
+      "phase": "green",
+      "exitCode": 0,
+      "tests": 102,
+      "passed": 102,
+      "failed": 0,
+      "log": "/tmp/am-response-green.log"
+    },
+    {
+      "command": "npm run build:node",
+      "phase": "final",
+      "exitCode": 0,
+      "log": "/tmp/am-response-final-build.log"
+    },
+    {
+      "command": "node --test dist-node/tests-node/conversation-coordination-execution.test.js",
+      "phase": "final",
+      "exitCode": 0,
+      "tests": 9,
+      "passed": 9,
+      "failed": 0,
+      "log": "/tmp/am-response-coordination.log"
+    },
+    {
+      "command": "npm run build --workspace @agentmesh/studio-web",
+      "exitCode": 0,
+      "log": "/tmp/am-response-frontend.log"
+    },
+    {
+      "command": "npm run check:boundaries",
+      "exitCode": 0,
+      "log": "/tmp/am-response-boundaries.log"
+    }
+  ],
+  "testedSourceHashes": {
+    "packages/runtime/src/conversations/output.ts": "a6f8176b0d2507594d6ee6da2848ec369562ad0793f29ca2d27de5c289560c11",
+    "packages/runtime/src/conversations/native-runner.ts": "55396416dc8196e482127f836fa2396c6ef5dd2d5a963a0a52ad8eb660fe376b",
+    "packages/runtime/src/conversations/prompt.ts": "c192fd42c934c4fb3b48368cfa9c8ba56492c72793b24f343b455160b6de6529",
+    "packages/runtime/src/rooms/member-session.ts": "237a5448749f32459aaff242f3c37b2dbaaa792ef1ea8b3cdc040c09f513d4c7",
+    "packages/core/src/delivery-failures.ts": "866b8b64e5b6efdb1f5a8c92668b63d0ac67545d6c5c097a28aacf5bc2ee2868",
+    "apps/studio-web/src/features/workspaces/model.ts": "0f8aa38ecad22d87cd2e2ae63fe86ad5a983859b2580ececcc14913da24d4440",
+    "apps/studio-web/src/features/workspaces/MessageExecutionStatus.tsx": "d707adc40b8e94e18f42cde3f56dacfb3e8fb0339e4e6186987e6e1d7d8dc03f",
+    "tests-node/conversation-output.test.ts": "8304d8e100079ae1aa660a173bb7533b848073e0216c7b01993f99f760756ee3",
+    "tests-node/conversation-response-recovery.test.ts": "85e2937598df3d75c9aaee3ba473ef46067ad9938c79845d2b235ccef6936885",
+    "tests-node/conversation-native-protocol.test.ts": "7644babf0ad6336db17998d55b968cdfe7df0e288d3d4dbb8d7969d2ed91286c",
+    "tests-node/conversation-cancel-resume.test.ts": "68d9dd4ee1d04f15ea4e1b7f81465d95c6e5908793b4d2f2d378cd9381d52d06",
+    "tests-node/room-member-session.test.ts": "e812aeb0eba4c4d069d1c848cb323c880ae1bb1a3ff1982de53b3322629eaa81",
+    "tests-node/conversation-opencode2.test.ts": "181b62e5ce167e823af2e701a0083c132ae93a3853211528b949ee04c1467f22",
+    "tests-node/workspace-conversation-ui.test.ts": "5a3ddadd1835408a0317781bc9b766e4edd125302b89f935fc1ad7a2c8170557",
+    "tests-node/conversation-coordination-execution.test.ts": "9dac12d3632f92d05fe0d1f886428f1e567087fc3fec5a0d4845d48b0d3090d7"
+  },
+  "boundaries": {
+    "publicSchemaUnchanged": true,
+    "noAutomaticReplay": true,
+    "userDataReadOnly": true,
+    "sameSessionPreferred": true,
+    "unknownAndPendingRemainBlocked": true
+  },
+  "fullSuiteExecuted": false,
+  "realProviderCalls": 0,
+  "independentReview": "deferred to existing P7.Z",
+  "appUpdated": false,
+  "published": false,
+  "pushed": false,
+  "nextStep": "P7.Z; existing not_ready gates and agy deferral retained"
+}

@@ -37,7 +37,8 @@ export function MessageExecutionStatus({ execution, conversation, onCommand }: {
     : cancellationCode === "CANCELLED_SESSION_REUSABLE" ? "当前执行已取消；下条消息将继续原工具会话，保留上下文。"
     : cancellationCode === "CANCELLED_SESSION_UNCONFIRMED" ? "当前执行已取消；原工具会话的状态尚未确认，请先核对执行回执。" : undefined;
   const label = failureCode?.startsWith("NATIVE_BINDING_") ? "未启动，绑定需核对"
-    : failureCode === "PROVIDER_PROTOCOL_INVALID" ? "回复校验未通过" : executionStatusLabel(execution);
+    : failureCode === "PROVIDER_PROTOCOL_INVALID" ? "回复校验未通过"
+    : failureCode === "PROVIDER_RESPONSE_INVALID" ? "成员回复格式有误" : executionStatusLabel(execution);
   const execute = async (action: "pause" | "resume" | "cancel") => {
     setBusy(true); setError(undefined);
     try {

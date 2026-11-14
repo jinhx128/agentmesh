@@ -83,17 +83,28 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const executionCwd=turn.channel==='execution' && historyIsolation !== 'codex-v1' && turn.profile.toolId !== 'antigravity-cli'?workspaceFileService(this.api.store,conversation).root(conversation.workspaceId).path:undefined;
       stage = "binding.open";
       const memberKey = `${turn.participantId}.${turn.channel}.${turn.epoch}${turn.channel === "execution" ? "." + turn.executionEpoch : ""}`;
-      if (prior) await sessions.recoverCancelled(conversation.id, memberKey, turn.profile.toolId, provider.identityHash, executionCwd, (attemptId, binding) => {
+      if (prior) await sessions.recoverVerifiedStopped(conversation.id, memberKey, turn.profile.toolId, provider.identityHash, executionCwd, (attemptId, binding) => {
         const previous = conversation.turns?.find(item => item.id === attemptId);
-        if (!previous || previous.state !== "cancelled" || previous.participantId !== turn.participantId || previous.channel !== turn.channel
+        if (!previous || !["cancelled", "failed"].includes(previous.state) || previous.participantId !== turn.participantId || previous.channel !== turn.channel
           || previous.epoch !== turn.epoch || previous.executionEpoch !== turn.executionEpoch || previous.profileHash !== turn.profileHash
           || prior.cwdPath !== binding.cwd || prior.profileHash !== turn.profileHash) return false;
         try {
           const proof = JSON.parse(readRoomFile(path.join(roomDirectory(activity, ["conversation-invocations"]), `${attemptId}.json`)).toString("utf8"));
-          return proof.schemaVersion === 1 && proof.conversationId === conversation.id && proof.participantId === turn.participantId
-            && proof.epoch === turn.epoch && proof.mode === "resume" && proof.identityHash === provider.identityHash && proof.cwd === binding.cwd
-            && proof.sessionReusable !== false && (proof.host === undefined || proof.host === os.hostname()) && confirmedConversationCancellation(proof)
-            && Number.isSafeInteger(proof.pid) && proof.pid > 0 && invocationProcessGroupGone(proof.pid);
+          if (proof.schemaVersion !== 1 || proof.conversationId !== conversation.id || proof.participantId !== turn.participantId
+            || proof.epoch !== turn.epoch || proof.mode !== "resume" || proof.identityHash !== provider.identityHash || proof.cwd !== binding.cwd
+            || !Number.isSafeInteger(proof.pid) || proof.pid <= 0 || !invocationProcessGroupGone(proof.pid)) return false;
+          if (previous.state === "cancelled") return proof.sessionReusable !== false
+            && (proof.host === undefined || proof.host === os.hostname()) && confirmedConversationCancellation(proof);
+          // In older releases a response-only error blocked an otherwise verified
+          // native session. Parse/validation precede all runtime effects. Never use
+          // lifecycle failures or absent diagnostics as evidence of safe reuse.
+          const diagnostic = JSON.parse(readRoomFile(path.join(roomDirectory(activity, ["conversation-failures"]), `${attemptId}.json`)).toString("utf8"));
+          return diagnostic.schemaVersion === 1 && diagnostic.conversationId === conversation.id && diagnostic.turnId === attemptId
+            && diagnostic.participantId === turn.participantId && ["PROVIDER_PROTOCOL_INVALID", "PROVIDER_RESPONSE_INVALID"].includes(diagnostic.code)
+            && ["response.parse", "response.validate"].includes(diagnostic.stage) && proof.host === os.hostname()
+            && proof.spawned === true && proof.exitCode === 0 && proof.cancelled === false && proof.timedOut === false
+            && proof.overflow === false && proof.observerFailed === false && proof.closeConfirmed === true && proof.processGroupGone === true
+            && proof.stopReason === null && proof.diagnostics?.error === null;
         } catch { return false; }
       });
       const binding = await sessions.open(conversation.id, memberKey, turn.profile.toolId, !!prior, executionCwd);
@@ -147,7 +158,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const evidence = { schemaVersion: 1, conversationId: conversation.id, participantId: turn.participantId, epoch: turn.epoch, mode: claim.mode, identityHash: provider.identityHash, host: os.hostname(), ...facts };
       let text = "", code: string | null = null, workOutput: ConversationTurnResult["workOutput"],toolResults:unknown[]|undefined,fileSources:ConversationTurnResult['fileSources'];
       let state: ConversationTurnResult["state"] = !output.processGroupGone || !output.closeConfirmed ? "unknown" : output.cancelled ? "cancelled" : output.exitCode === 0 && !output.timedOut && !output.overflow && !output.observerFailed ? "succeeded" : "failed";
-      let reusableCancellation = false;
+      let reusableCancellation = false, reusableResponseFailure = false;
       if (state === "cancelled" && confirmedConversationCancellation(output)) {
         try {
           stage = "provider.cancelled_identity";
@@ -189,7 +200,12 @@ export class NativeConversationRunner implements ConversationTurnRunner {
             if (workOutput.fileActions?.length && (turn.channel !== 'execution' || workOutput.actions.length)) throw new Error('FILE_ACTION_INVALID');
           }
         }
-        catch (error) { state = "failed"; code = "PROVIDER_PROTOCOL_INVALID"; await recordFailure(code, error); }
+        catch (error) {
+          state = "failed";
+          reusableResponseFailure = stage === "response.parse" || stage === "response.validate";
+          code = reusableResponseFailure ? "PROVIDER_RESPONSE_INVALID" : "PROVIDER_PROTOCOL_INVALID";
+          await recordFailure(code, error);
+        }
       }
       if(state==='succeeded'&&turn.channel==='execution'&&workOutput?.disposition==='done'&&!workOutput.fileActions?.length){const latest=this.api.store.read(conversation.workspaceId,conversation.id);try{assertFileCompletion(latest,(turn.workItemId ?? turn.executionId)!,workspaceFileService(this.api.store,latest));}catch(e){toolResults=[{error:e instanceof Error?e.message:'FILE_CHECK_REQUIRED'}];workOutput={...workOutput,disposition:'continue'};}}
       if(state==='succeeded'&&workOutput?.fileActions?.length){
@@ -224,7 +240,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
         if (accepted) await delivery.acknowledge(sessions, claim, turn.id, context, materials);
       }
       stage = "binding.settle";
-      await sessions.settle(claim, state === "succeeded" || reusableCancellation ? "ready" : output.spawned ? "blocked" : "unspawned"); claim = undefined;
+      await sessions.settle(claim, state === "succeeded" || reusableCancellation || reusableResponseFailure ? "ready" : output.spawned ? "blocked" : "unspawned"); claim = undefined;
       return { state, code, text, unspawned: !output.spawned, startedAt: output.startedAt, endedAt: output.closeConfirmed ? output.settledAt : null, ...(workOutput ? { workOutput } : {}),...(toolResults?{toolResults,fileSources}:{}) };
     } catch (error) {
       const message = error instanceof Error ? error.message : "";

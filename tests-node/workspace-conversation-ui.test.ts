@@ -82,6 +82,10 @@ test("native recovery explains each failed or cancelled delivery beside that mem
   assert.doesNotMatch(render("NATIVE_BINDING_BLOCKED"), /旧版记录未细分原因|新建工具会话<\/span>|新建工具会话<\/button>/);
   assert.match(render("CANCELLED_SESSION_REUSABLE", "cancelled"), /下条消息.*原工具会话/);
   assert.match(render("CANCELLED_SESSION_UNCONFIRMED", "cancelled"), /尚未确认/);
+  const format = render("PROVIDER_RESPONSE_INVALID");
+  assert.match(format, /A · 成员回复格式有误/);
+  assert.match(format, /其中的操作未执行.*原工具会话已保留.*修改消息后重新发送/);
+  assert.doesNotMatch(format, /会话身份或原生工具活动|新建工具会话<\/button>/);
   assert.match(render("NATIVE_SESSION_UNAVAILABLE", "failed", true), /下次发送.*新工具会话/);
 });
 
