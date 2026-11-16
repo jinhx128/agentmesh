@@ -1,0 +1,94 @@
+{
+  "date": "2026-11-16",
+  "sourceCommit": "70e1159da4c94fee07c03ccb1a56affa7966ba0b",
+  "app": "/Users/zz/Applications/AgentMesh Workspace Client Verified.app",
+  "backup": "/Users/zz/.local/share/agentmesh/app-backups/p11-20261116-1794805706626",
+  "changedResources": [
+    {
+      "relative": "dist-node/apps/studio-web/frontend",
+      "sourceHash": "eb1d9c949efa431922c52d3f4f8b8bad021aaa8bedede057831c3e7fbc258db7",
+      "oldHash": "d28c70f0cd4ac5b68ac355d8f0fb21be67ca8a0e526630d6932cc3b4a17edd6a"
+    },
+    {
+      "relative": "dist-node/packages/core",
+      "sourceHash": "fbc353104f43e8e33b2f9102331c6e7496982851e3fbdb9747f9bded9510f6be",
+      "oldHash": "a7f3a35a442c58c3a7ff920c1cdd744d7e5961ed49e83348fb72a288147776e8"
+    },
+    {
+      "relative": "dist-node/packages/runtime",
+      "sourceHash": "098d1fa69286d10cf86c17de10bad8654f879ca56b2fa52eb60f7609281e6abb",
+      "oldHash": "15f06905d7a0bbbfe53976c20f69f8f88eb230ef46c581750dd4cc03b79a785a"
+    },
+    {
+      "relative": "dist-node/packages/sdk",
+      "sourceHash": "c185d5533b9024d8942680899ee49469d784fc88ccdbbdea29e8df181534c27b",
+      "oldHash": "e74073fa2167f3b0ba96b2a5a557195d2a30afedae56ef53f80633071901bfa4"
+    }
+  ],
+  "sourceStageInstalledHashesMatched": true,
+  "otherResourcesHash": "5e014bb82697b08cbf98b09c73a27a5c0ce1266b38d3260ed71fa8fee77b4e72",
+  "signatureVerified": true,
+  "userConversationCount": 2,
+  "userBusinessDataUnchanged": true,
+  "stopped": {
+    "alreadyStopped": true
+  },
+  "initial": {
+    "epoch": 458,
+    "clients": 1,
+    "active": 0,
+    "unknown": 0
+  },
+  "final": {
+    "epoch": 460,
+    "clients": 1,
+    "active": 0,
+    "unknown": 0,
+    "authenticatedIdentityMatched": true
+  },
+  "nativeUi": {
+    "conversationConnected": true,
+    "existingMembers": 3,
+    "editMessageVisible": true,
+    "sidebarHidesOnlyNavigation": true,
+    "conversationAndFilesRetained": true,
+    "sidebarRestored": true,
+    "emptyComposer": true,
+    "earlierPagesRead": 16,
+    "permissionPromptObserved": false,
+    "userMessageSent": false
+  },
+  "commands": [
+    {
+      "command": "node /tmp/am-p11-update-20261116.mjs prepare",
+      "exitCode": 0
+    },
+    {
+      "command": "node /tmp/am-p11-update-20261116.mjs install",
+      "exitCode": 0
+    },
+    {
+      "command": "node /tmp/am-p11-update-20261116.mjs verify",
+      "exitCode": 0
+    }
+  ],
+  "initialInstallAttempt": {
+    "exitCode": 1,
+    "reason": "trial app must be closed",
+    "resourcesChanged": false
+  },
+  "stopHelperAttempt": {
+    "reason": "OWNER already absent after app exit",
+    "signalSent": false,
+    "resourcesChanged": false
+  },
+  "stageRemoved": true,
+  "backupRetained": true,
+  "fullSuiteRerun": false,
+  "realModelCalls": 0,
+  "formalAppChanged": false,
+  "globalCliChanged": false,
+  "published": false,
+  "pushed": false,
+  "gateStatus": "existing P7.Z not_ready unchanged"
+}
