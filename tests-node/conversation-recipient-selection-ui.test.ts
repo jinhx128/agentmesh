@@ -23,12 +23,13 @@ function renderRecipients(participantIds: string[]) {
   })));
 }
 
-test("recipient pills and summary omit removed and missing members while keeping active selection order", () => {
+test("collapsed recipient picker preserves selection order and draft without rendering an inline list", () => {
   const html = renderRecipients(["b", "retired-agent", "missing-agent", "a"]);
   assert.doesNotMatch(html, /retired-agent|missing-agent|@Retired/);
   assert.match(html, /由 Alpha 协调，Beta、Alpha 参与/);
-  assert.match(html, /@Beta/);
-  assert.match(html, /@Alpha/);
+  assert.match(html, /aria-haspopup="dialog"/);
+  assert.match(html, /选择成员/);
+  assert.doesNotMatch(html, /<details[^>]*composer-routing|type="checkbox"/);
   assert.match(html, /保留的草稿/);
 });
 

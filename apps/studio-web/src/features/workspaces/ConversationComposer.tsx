@@ -1,9 +1,10 @@
-import { Alert, Button, Group, Modal, MultiSelect, Stack, Text, Textarea } from "@mantine/core";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Alert, Button, Group, Modal, Popover, Stack, Text, Textarea } from "@mantine/core";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
 import { AttachmentComposer, type AttachmentComposerHandle } from "./AttachmentComposer.js";
 import { conversationSlashCommands, insertConversationSlash, parseConversationComposer, coordinatedLabel, routingRecipients, type ComposerResult } from "./composer.js";
+import { ChevronIcon } from "./WorkspaceIcons.js";
 import { conversationErrorMessage } from "./errors.js";
 export interface ComposerOptions {
     participantIds: string[];
@@ -24,20 +25,6 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     draftScope?: string;
     onUploadBusy?: (busy: boolean) => void;
 }) {
-    const routingPanel = useRef<HTMLDetailsElement>(null);
-    const routingId = useId();
-    useEffect(() => {
-        const closeOutside = (event: MouseEvent) => {
-            const panel = routingPanel.current;
-            if (!panel?.open) return;
-            // Mantine renders the options in a portal outside the disclosure.
-            const inside = event.composedPath().some(node => node === panel ||
-                (node instanceof HTMLElement && node.dataset.routingDropdown === routingId));
-            if (!inside) panel.open = false;
-        };
-        document.addEventListener("click", closeOutside, true);
-        return () => document.removeEventListener("click", closeOutside, true);
-    }, [routingId]);
     const attachments = useRef<AttachmentComposerHandle>(null);
     const [dragging, setDragging] = useState(false);
     const [dismissed, setDismissed] = useState(false), [composing, setComposing] = useState(false), [menuIndex, setMenuIndex] = useState(0), [uploading, setUploading] = useState(false), [error, setError] = useState<string>(), [confirm, setConfirm] = useState<Extract<ComposerResult, {
@@ -45,11 +32,17 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     }>>();
     const members = conversation.participants.filter(member => member.enabled), primary = members.find(member => member.id === conversation.primaryParticipantId), slash = /^\/([^\s]*)$/.exec(text), items = conversationSlashCommands.filter(command => !slash || command.startsWith(slash[1]));
     const participantIds = useMemo(() => messageOnly ? options.participantIds : options.participantIds.filter(id => conversation.participants.some(member => member.enabled && member.id === id)), [conversation.participants, options.participantIds, messageOnly]);
+    // Revisions can retain an unavailable recipient until the user explicitly removes it.
+    const recipientChoices = [...members, ...participantIds.filter(id => !members.some(member => member.id === id))
+        .map(id => ({ id, name: "已退出成员（请移除或改选）" }))];
     const previewIds = useMemo(() => {
         try { const result = parseConversationComposer(text, conversation, { ...options, participantIds, messageOnly }); return result.type === "command" && result.command.kind === "send" ? result.command.participantIds ?? [] : participantIds; }
         catch { return participantIds; }
     }, [text, conversation, participantIds, options, messageOnly]);
     const attachmentRecipients = routingRecipients(conversation, previewIds);
+    const attachmentHint = previewIds.length > 1
+        ? `附件需授权给：${attachmentRecipients.map(id => members.find(member => member.id === id)?.name).join("、")}；可在附件图标中核对。`
+        : "添加图片或文件，也可拖入或粘贴图片";
     const routingLabel = previewIds.length > 1 ? coordinatedLabel(conversation, previewIds) : `本会话 · ${previewIds.length ? members.find(m => m.id === previewIds[0])?.name : primary?.name ?? "主 Agent"} 接收`;
     useEffect(() => {
         // Keep the per-conversation draft selection in sync with roster changes.
@@ -77,8 +70,24 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     return <Stack gap="xs" className={`conversation-composer${dragging ? " is-file-dragging" : ""}`} onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }} onDragLeave={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false); }} onDrop={event => { setDragging(false); if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); attachments.current?.addFiles(Array.from(event.dataTransfer.files)); } }}>
   <AttachmentComposer key={JSON.stringify([conversation.workspaceId, conversation.id])} client={client} conversation={conversation} selectedIds={options.attachmentIds} onSelected={attachmentIds => onOptions({ attachmentIds })} onBusy={setUploading} handleRef={attachments} recipientIds={attachmentRecipients} draftScope={draftScope}/>
   {error && <Alert color="red">{error}</Alert>}
-  <details ref={routingPanel} className="composer-routing"><summary>{routingLabel} <span>选择成员 ⌄</span></summary><MultiSelect attributes={{ dropdown: { "data-routing-dropdown": routingId } }} label="参与成员（留空默认主 Agent）" value={participantIds} data={[...members.map(member => ({ value: member.id, label: `@${member.name}` })), ...participantIds.filter(id => !members.some(m => m.id === id)).map(id => ({ value: id, label: "已退出成员（请移除或改选）" }))]} onChange={participantIds => onOptions({ participantIds })}/></details>
-  {previewIds.length > 1 && <div className="composer-coordination-note">附件需授权给：{attachmentRecipients.map(id => members.find(m => m.id === id)?.name).join("、")}；可在附件图标中核对。</div>}
+  <div className="composer-routing">
+    <span className="composer-routing-summary" title={routingLabel}>{routingLabel}</span>
+    <Popover position="top-end" offset={6} width="min(288px, calc(100vw - 24px))" withinPortal trapFocus>
+      <Popover.Target><button type="button" className="composer-routing-trigger">选择成员<ChevronIcon open size={14}/></button></Popover.Target>
+      <Popover.Dropdown className="composer-recipient-menu">
+        <div className="composer-recipient-heading">参与成员<small>留空时发给主 Agent</small></div>
+        <div className="composer-recipient-list">
+          {recipientChoices.map(({ id, name }) => {
+            const selected = participantIds.includes(id);
+            return <label key={id} className="composer-recipient-row" title={name}>
+              <input type="checkbox" checked={selected} onChange={() => onOptions({ participantIds: selected ? participantIds.filter(value => value !== id) : [...participantIds, id] })}/>
+              <span>{name}</span><i aria-hidden="true"/>
+            </label>;
+          })}
+        </div>
+      </Popover.Dropdown>
+    </Popover>
+  </div>
   <div className="composer-input-shell"><Textarea aria-label={`消息 · 默认给 ${primary?.name ?? "主 Agent"}`} placeholder={dragging ? "松开发送图片或文件…" : "发送消息，输入 @ 选择成员，/ 查看操作…"} value={text} onChange={event => { onText(event.currentTarget.value); setDismissed(false); setMenuIndex(0); }} onPaste={event => { const files = Array.from(event.clipboardData.files); if (files.length) { event.preventDefault(); attachments.current?.addFiles(files); } }} minRows={3} maxRows={8} autosize onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => {
             if (composing || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
                 return;
@@ -111,7 +120,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
       {showCommands ? items.map((command, index) => <button type="button" key={command} className={menuIndex % Math.max(items.length, 1) === index ? "is-active" : ""} onClick={() => pickCommand(command)}><span className="composer-suggestion-icon">/</span><span><strong>/{command}</strong><small>{commandDescription(command)}</small></span><span aria-hidden="true">›</span></button>) : candidates.map((member, index) => <button type="button" key={member.id} className={index === menuIndex % candidates.length ? "is-active" : ""} onClick={() => pickMember(member.id)}><span className="composer-suggestion-icon member">@</span><span><strong>{member.name}</strong><small>{member.profile?.model ?? "会话成员"}</small></span><span aria-hidden="true">›</span></button>)}
     </div>}
   </div>
-  <Group justify="space-between" className="composer-toolbar"><Button variant="subtle" aria-label="添加图片或文件" title="添加图片或文件，也可拖入或粘贴图片" disabled={busy} onClick={() => attachments.current?.openPicker()} leftSection={<PaperclipIcon/>}>图片 / 文件</Button><Button disabled={!canSend} loading={busy} onClick={() => void send()}>{submitLabel ?? "发送"}</Button></Group>
+  <Group justify="space-between" className="composer-toolbar"><Button variant="subtle" aria-label="添加图片或文件" title={attachmentHint} disabled={busy} onClick={() => attachments.current?.openPicker()} leftSection={<PaperclipIcon/>}>图片 / 文件</Button><Button disabled={!canSend} loading={busy} onClick={() => void send()}>{submitLabel ?? "发送"}</Button></Group>
   <Modal opened={!!confirm} onClose={() => setConfirm(undefined)} title="确认命令影响" size="var(--studio-dialog-confirm)"><Stack><Text>{confirm?.confirm}</Text><Group justify="flex-end"><Button variant="default" onClick={() => setConfirm(undefined)}>保留草稿</Button><Button color="orange" disabled={busy} onClick={() => {
             if (confirm)
                 void onSubmit(confirm).then(() => setConfirm(undefined)).catch(failure => { setConfirm(undefined); setError(String(failure)); });
