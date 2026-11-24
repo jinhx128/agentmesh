@@ -7,8 +7,16 @@ import { fileAccess } from './file-scope.js';
 import { ConversationAttachmentStore } from '../conversations/attachment-store.js';
 import { attachmentAccess } from '../conversations/attachments.js';
 const send = (r: ServerResponse, status: number, data: unknown) => { r.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); r.end(JSON.stringify(data)); };
-export function workspaceFileService(store: ConversationStorage, value: Conversation) { return new WorkspaceFileService(id => { const w = store.listClientWorkspaces().find(w => w.id === id); if (!w)
-    return; return value.executionRoot ? { ...w, ...value.executionRoot, id: w.id } : w; }, [store.root]); }
+import { matchesConfirmedLegacy } from './identity.js';
+export function workspaceFileService(store: ConversationStorage, value: Conversation) {
+    return new WorkspaceFileService(id => {
+        const workspace = store.listClientWorkspaces().find(w => w.id === id), root = value.executionRoot;
+        if (!workspace || !root) return workspace;
+        // A legacy source-root snapshot can use the confirmation for that exact workspace.
+        if (root.kind === 'source' && root.workspaceId === id && root.path === workspace.path && matchesConfirmedLegacy(root, workspace, workspace)) return workspace;
+        return { ...root, id, label: workspace.label, enabled: workspace.enabled };
+    }, [store.root]);
+}
 export function validateWorkspaceReference(store: ConversationStorage, value: Conversation, attachmentId: string): void {
     const a = value.attachments?.find(a => a.id === attachmentId);
     if (a?.source.kind !== 'workspace')

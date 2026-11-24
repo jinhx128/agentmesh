@@ -8,13 +8,14 @@ import type { RoomService } from "./service.js";
 import { RoomInvocationIntentSchema, RoomInvocationResultSchema, RoomInvocationStartedSchema } from "../invocations/room.js";
 import { invocationProcessGroupGone } from "../invocations/process.js";
 import { publishRoomFile, readRoomFile, replaceRoomFile, roomDirectory, roomProcessOwner, roomProcessOwnerIsLive, withRoomTransaction, writeRoomFile } from "./transactions.js";
+import { readDirectoryIdentity, sameDirectoryIdentity, type DirectoryIdentity } from '../workspaces/identity.js';
 
 const RecordSchema = z.strictObject({
   schemaVersion: z.literal(1), key: z.string(), workspace: z.string(), roomId: z.string(), memberId: z.string(), agentId: z.string(),
   sessionId: z.string().trim().min(8).max(200), epoch: z.number().int().positive(), configHash: z.string().nullable(),
   state: z.enum(["new", "ready", "pending", "blocked"]), initialized: z.boolean(),
   pending: z.strictObject({ attemptId: z.string(), token: z.string().uuid(), owner: z.object({ pid: z.number().int(), host: z.string(), start: z.string().nullable() }) }).nullable(),
-  cwdIdentity: z.strictObject({ dev: z.number(), ino: z.number() }), lastAttemptId: z.string().nullable(), updatedAt: z.iso.datetime(),
+  cwdIdentity: z.strictObject({ dev: z.number(), ino: z.number(), volumeId: z.string().uuid().optional(), birthtimeMs: z.number().positive().optional() }), lastAttemptId: z.string().nullable(), updatedAt: z.iso.datetime(),
   cwdName: z.string().regex(/^cwd(?:-[1-9][0-9]*)?$/).optional(),
   executionCwd: z.string().optional(),
 });
@@ -41,7 +42,7 @@ export class RoomMemberSessionStore {
     this.root = options.directory ? realpathSync(options.directory) : roomDirectory(realpathSync(os.homedir()), [".local", "share", "agentmesh", "room-member-sessions"], true);
     this.assertPrivateDirectory(this.root);
   }
-  async open(roomId: string, memberId: string, agentId: string, priorBinding: boolean, executionCwd?: string): Promise<RoomMemberSessionBinding> {
+  async open(roomId: string, memberId: string, agentId: string, priorBinding: boolean, executionCwd?: string, confirmLegacy?: (cwd: string, expected: DirectoryIdentity, actual: DirectoryIdentity) => boolean): Promise<RoomMemberSessionBinding> {
     const key = hash([this.workspace, roomId, memberId]), directory = roomDirectory(this.root, [key], true);
     this.assertPrivateDirectory(directory);
     return withRoomTransaction(directory, () => {
@@ -49,16 +50,17 @@ export class RoomMemberSessionStore {
       let record: Record;
       if (!existsSync(file)) {
         if (priorBinding) throw new MemberSessionBindingError("NATIVE_BINDING_MISSING", "成员会话绑定丢失；请核对会话记录；当前不能自动继续或新建会话");
-        const identity = lstatSync(executionCwd ? realpathSync(executionCwd) : roomDirectory(directory,["cwd"],true));
-        record = { cwdIdentity: { dev: identity.dev, ino: identity.ino }, schemaVersion: 1, key, workspace: this.workspace, roomId, memberId, agentId, sessionId: randomUUID(), epoch: 1, configHash: null, state: "new", initialized: false, pending: null, lastAttemptId: null, updatedAt: new Date().toISOString() };
+        const identity = readDirectoryIdentity(executionCwd ? realpathSync(executionCwd) : roomDirectory(directory,["cwd"],true));
+        record = { cwdIdentity: identity, schemaVersion: 1, key, workspace: this.workspace, roomId, memberId, agentId, sessionId: randomUUID(), epoch: 1, configHash: null, state: "new", initialized: false, pending: null, lastAttemptId: null, updatedAt: new Date().toISOString() };
         if(executionCwd)record.executionCwd=realpathSync(executionCwd);
         writeRoomFile(file, JSON.stringify(record));
       } else record = this.read(directory);
       if (record.key !== key || record.workspace !== this.workspace || record.roomId !== roomId || record.memberId !== memberId || record.agentId !== agentId) throw new MemberSessionBindingError("NATIVE_BINDING_IDENTITY_CHANGED", "成员 Agent 或会话绑定配置不匹配；请核对会话记录；当前不能自动继续");
       if (record.state === "pending" || record.state === "blocked") throw new MemberSessionBindingError("NATIVE_BINDING_BLOCKED", "成员会话上次调用结果未确认或已阻塞；请核对会话记录；当前不能自动继续");
       if(record.executionCwd!==executionCwd)throw new MemberSessionBindingError("NATIVE_BINDING_IDENTITY_CHANGED", "执行根绑定已变化");
-      const cwd = record.executionCwd ?? roomDirectory(directory, [record.cwdName ?? "cwd"]), identity = lstatSync(cwd);
-      if (identity.dev !== record.cwdIdentity.dev || identity.ino !== record.cwdIdentity.ino) throw new MemberSessionBindingError("NATIVE_BINDING_IDENTITY_CHANGED", "成员会话目录身份已变化，当前不能自动继续");
+      const cwd = record.executionCwd ?? roomDirectory(directory, [record.cwdName ?? "cwd"]), identity = readDirectoryIdentity(cwd);
+      if (!sameDirectoryIdentity(record.cwdIdentity, identity) && !(priorBinding && identity.birthtimeMs !== undefined && identity.birthtimeMs <= Date.parse(record.updatedAt) + 1 && confirmLegacy?.(cwd, record.cwdIdentity, identity))) throw new MemberSessionBindingError("NATIVE_BINDING_IDENTITY_CHANGED", "成员会话目录身份已变化，当前不能自动继续");
+      if (!record.cwdIdentity.volumeId && identity.volumeId) { record.cwdIdentity = identity; this.write(directory, record); }
       return { directory, cwd: realpathSync(cwd), key, sessionId: record.sessionId, epoch: record.epoch };
     });
   }
@@ -160,9 +162,9 @@ export class RoomMemberSessionStore {
       if (!["pending", "blocked", "ready"].includes(record.state)) throw new RoomCommandError("仅已有绑定且完成执行核对的成员可新建替代会话");
       if (record.pending && roomProcessOwnerIsLive(record.pending.owner)) throw new RoomCommandError("原会话持有者仍活动，不能覆盖占用");
       verifyStopped(record.pending?.attemptId ?? record.lastAttemptId);
-      const epoch = record.epoch + 1, cwdName = `cwd-${epoch}`, cwd = record.executionCwd ?? roomDirectory(directory, [cwdName], true), identity = lstatSync(cwd);
-      const after: Record = audit?.after ?? { ...record, epoch, sessionId: randomUUID(), cwdName, cwdIdentity: { dev: identity.dev, ino: identity.ino }, state: "new", initialized: false, configHash: null, pending: null, lastAttemptId: null, updatedAt: new Date().toISOString() };
-      if (identity.dev !== after.cwdIdentity.dev || identity.ino !== after.cwdIdentity.ino) throw new RoomCommandError("替代会话目录身份已变化");
+      const epoch = record.epoch + 1, cwdName = `cwd-${epoch}`, cwd = record.executionCwd ?? roomDirectory(directory, [cwdName], true), identity = readDirectoryIdentity(cwd);
+      const after: Record = audit?.after ?? { ...record, epoch, sessionId: randomUUID(), cwdName, cwdIdentity: identity, state: "new", initialized: false, configHash: null, pending: null, lastAttemptId: null, updatedAt: new Date().toISOString() };
+      if (!sameDirectoryIdentity(after.cwdIdentity, identity)) throw new RoomCommandError("替代会话目录身份已变化");
       const result = audit?.result ?? { epoch, requestId: input.requestId };
       if (!audit && !publishRoomFile(auditFile, JSON.stringify({ requestHash, before: record, after, evidence: input.evidence, result }))) throw new RoomCommandError("恢复记录冲突");
       this.write(directory, after);
@@ -188,8 +190,8 @@ export class RoomMemberSessionStore {
     this.assertPrivateDirectory(roomDirectory(this.root, [binding.key]));
     const record = this.read(binding.directory);
     if (record.key !== binding.key || record.epoch !== binding.epoch || record.sessionId !== binding.sessionId) throw new RoomCommandError("成员会话绑定已变化");
-    const cwd = record.executionCwd ?? roomDirectory(binding.directory, [record.cwdName ?? "cwd"]), stat = lstatSync(cwd);
-    if (stat.dev !== record.cwdIdentity.dev || stat.ino !== record.cwdIdentity.ino || realpathSync(cwd) !== binding.cwd) throw new RoomCommandError("成员会话目录已变化");
+    const cwd = record.executionCwd ?? roomDirectory(binding.directory, [record.cwdName ?? "cwd"]);
+    if (!sameDirectoryIdentity(record.cwdIdentity, readDirectoryIdentity(cwd)) || realpathSync(cwd) !== binding.cwd) throw new RoomCommandError("成员会话目录已变化");
     return record;
   }
   private write(directory: string, record: Record) {

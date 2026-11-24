@@ -1,12 +1,12 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
-import { lstatSync } from 'node:fs';
 import type { Conversation } from '@agentmesh/core';
 import type { ConversationStorage } from '../conversations/storage.js';
 import { assertConversationQuiescent } from '../conversations/lifecycle.js';
 import { GitWorktreeService } from './git-worktree.js';
 import { WorkspaceGitService } from './git.js';
 import { fileDigest } from './files.js';
+import { readDirectoryIdentity } from './identity.js';
 const Id = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}$/);
 const Input = z.discriminatedUnion('operation', [
     z.strictObject({ operation: z.literal('configure'), mode: z.enum(['source', 'worktree']), requestId: Id,
@@ -140,8 +140,8 @@ export async function handleExecutionApi(req: IncomingMessage, res: ServerRespon
                 const repo = wt ? undefined : (await git.discover(workspaceId)).find(r => r.id === input.repositoryId);
                 if (!wt && (!repo || repo.error || repo.head !== input.expectedBase))
                     throw Error('GIT_BASE_STALE');
-                const rootPath = wt?.path ?? repo!.root, stat = lstatSync(rootPath);
-                const root = { id: wt?.id ?? `source:${workspaceId}:${repo!.id}`, path: rootPath, dev: stat.dev, ino: stat.ino,
+                const rootPath = wt?.path ?? repo!.root;
+                const root = { id: wt?.id ?? `source:${workspaceId}:${repo!.id}`, path: rootPath, ...readDirectoryIdentity(rootPath),
                     kind: input.mode === 'worktree' ? 'worktree' as const : 'source' as const, workspaceId };
                 await finish({ root, permissionsReset: true, executionEpoch: read().executionEpoch + 1 }, root);
             }

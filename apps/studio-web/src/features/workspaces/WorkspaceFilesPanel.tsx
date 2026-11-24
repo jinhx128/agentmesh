@@ -6,6 +6,7 @@ import { clearWorkspaceFilePath, readWorkspaceFilePath, writeWorkspaceFilePath }
 import type { WorkspaceFilePreviewData, WorkspaceFilePreviewTab } from "./WorkspaceFilePreview.js";
 import { ChevronIcon, FileIcon, FolderIcon } from "./WorkspaceIcons.js";
 import { isRuntimeConnectionError } from "./connection.js";
+import { conversationErrorMessage } from './errors.js';
 
 type Entry = { path: string; name: string; kind: "file" | "directory"; size: number };
 type Root = { rootId: string; path: string; kind: string; scopeRevision: number };
@@ -50,12 +51,31 @@ export function WorkspaceFilesPanel({ client, conversation, onOpenFile, onRefere
   const key = JSON.stringify([conversation.workspaceId, conversation.id, conversation.executionRootId]);
   const [query, setQuery] = useState(""), [root, setRoot] = useState<Root>(), [tree, setTree] = useState<Record<string, Entry[]>>({}), [expanded, setExpanded] = useState<Set<string>>(() => new Set()), [searchResults, setSearchResults] = useState<Entry[]>(), [loading, setLoading] = useState<Set<string>>(() => new Set()), [error, setError] = useState<string>();
   const route = `/api/v1/conversations/${encodeURIComponent(conversation.id)}/files?workspaceId=${encodeURIComponent(conversation.workspaceId)}`;
+  const [needsConfirmation, setNeedsConfirmation] = useState(false), [confirming, setConfirming] = useState(false);
+  const [manualPath, setManualPath] = useState<string>(), [reload, setReload] = useState(0);
   const generation = useRef(0), current = useRef(key), onOpenFileRef = useRef(onOpenFile);
   current.current = key; onOpenFileRef.current = onOpenFile;
   const loadedKey = useRef<string | undefined>(undefined);
   const reportFailure = (failure: unknown) => {
     if (isRuntimeConnectionError(failure) && onConnectionError) { onConnectionError(failure); return; }
-    setError(failure instanceof Error ? failure.message : String(failure));
+    if (/\bWORKSPACE_IDENTITY_CHANGED\b/.test(String(failure))) setNeedsConfirmation(true);
+    setError(conversationErrorMessage(failure, { reading: true, fallback: '工作空间文件暂时无法读取，请检查目录及访问权限后重试。' }));
+  };
+
+  const confirmDirectory = async () => {
+    const scope = key;
+    setConfirming(true);
+    try {
+      const directory = manualPath ?? await (async () => {
+        if (!("__TAURI_INTERNALS__" in window)) { setManualPath(""); return null; }
+        const { invoke } = await import("@tauri-apps/api/core");
+        return invoke<string | null>("desktop_choose_workspace_directory");
+      })();
+      if (!directory || scope !== current.current) return;
+      await client.postJson("/api/v1/workspaces", { path: directory, requestId: crypto.randomUUID(), confirmLegacyWorkspaceId: conversation.workspaceId });
+      if (scope === current.current) { setManualPath(undefined); setReload(v => v + 1); }
+    } catch (failure) { if (scope === current.current) reportFailure(failure); }
+    finally { if (scope === current.current) setConfirming(false); }
   };
 
   const loadDirectory = async (path: string) => {
@@ -79,8 +99,8 @@ export function WorkspaceFilesPanel({ client, conversation, onOpenFile, onRefere
   useEffect(() => {
     let live = true; const scope = key;
     const changed = loadedKey.current !== key; loadedKey.current = key;
-    if (changed) { setQuery(""); setTree({}); setExpanded(new Set()); setSearchResults(undefined); setRoot(undefined); }
-    setError(undefined);
+    if (changed) { setManualPath(undefined); setConfirming(false); setQuery(""); setTree({}); setExpanded(new Set()); setSearchResults(undefined); setRoot(undefined); }
+    setError(undefined); setNeedsConfirmation(false);
     void client.getJson<Root>(route + "&operation=root").then(async value => {
       if (!live || current.current !== scope) return;
       setRoot(value);
@@ -100,7 +120,7 @@ export function WorkspaceFilesPanel({ client, conversation, onOpenFile, onRefere
       catch { clearWorkspaceFilePath(key); }
     }).catch(failure => { if (live) reportFailure(failure); });
     return () => { live = false; };
-  }, [key, connectionVersion]);
+  }, [key, connectionVersion, reload]);
 
   useEffect(() => {
     if (!query.trim()) { setSearchResults(undefined); return; }
@@ -159,5 +179,7 @@ export function WorkspaceFilesPanel({ client, conversation, onOpenFile, onRefere
     </div>;
   };
   const visible = searchResults ?? tree[""] ?? [];
-  return <Stack gap="xs" className="workspace-file-tree"><TextInput className="workspace-file-search" aria-label="搜索文件名" placeholder="搜索文件名" leftSection="⌕" value={query} onChange={event => { setError(undefined); setQuery(event.currentTarget.value); }}/>{error && <Alert color="red">{error}</Alert>}<div className="workspace-file-tree-list" aria-label="工作空间文件树">{visible.map(entry => searchResults ? <div key={entry.path} className="workspace-file-search-result"><button className="workspace-file-tree-row is-file" title={entry.path} onClick={() => entry.kind === "directory" ? void revealDirectory(entry) : void openFile(entry)}>{entry.kind === "directory" ? <span className="workspace-file-tree-folder"><FolderIcon size={18}/></span> : <span className="workspace-file-tree-file"><FileIcon size={17}/></span>}<span>{entry.path}</span></button></div> : renderEntry(entry, 0))}{!visible.length && !loading.size && <Text size="xs" c="dimmed" className="workspace-file-tree-empty">{query ? "没有匹配文件" : "目录为空"}</Text>}</div></Stack>;
+  return <Stack gap="xs" className="workspace-file-tree"><TextInput className="workspace-file-search" aria-label="搜索文件名" placeholder="搜索文件名" leftSection="⌕" value={query} onChange={event => { if (!needsConfirmation) setError(undefined); setQuery(event.currentTarget.value); }}/>{error && <Alert color="red">{error}
+    {needsConfirmation && <Stack gap={4} mt="xs">{manualPath !== undefined && <TextInput aria-label="原工作空间完整路径" placeholder="输入原工作空间完整路径" value={manualPath} onChange={event => setManualPath(event.currentTarget.value)}/>}<Button size="compact-xs" variant="light" loading={confirming} disabled={manualPath !== undefined && !manualPath.trim()} onClick={() => void confirmDirectory()}>{manualPath === undefined ? "重新选择原目录…" : "确认原目录"}</Button></Stack>}
+  </Alert>}<div className="workspace-file-tree-list" aria-label="工作空间文件树">{visible.map(entry => searchResults ? <div key={entry.path} className="workspace-file-search-result"><button className="workspace-file-tree-row is-file" title={entry.path} onClick={() => entry.kind === "directory" ? void revealDirectory(entry) : void openFile(entry)}>{entry.kind === "directory" ? <span className="workspace-file-tree-folder"><FolderIcon size={18}/></span> : <span className="workspace-file-tree-file"><FileIcon size={17}/></span>}<span>{entry.path}</span></button></div> : renderEntry(entry, 0))}{!error && !!root && !visible.length && !loading.size && <Text size="xs" c="dimmed" className="workspace-file-tree-empty">{query ? "没有匹配文件" : "目录为空"}</Text>}</div></Stack>;
 }

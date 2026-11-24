@@ -1,4 +1,3 @@
-import { lstatSync, realpathSync } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import os from "node:os";
@@ -28,6 +27,7 @@ import { conversationContext } from "./context.js";
 import { ConversationContextReader } from "./context-read.js";
 import { validateMessageExecutionActions } from "./message-executions.js";
 import { attachConversationImages, conversationImageBatch, reapConversationImageInputs } from "./image-input.js";
+import { assertDirectoryIdentity, readDirectoryIdentity, sameDirectoryIdentity, matchesConfirmedLegacy, type DirectoryIdentity } from '../workspaces/identity.js';
 
 export function executionBindingEpochGuard(conversation:{providerSessionBindings?:Array<{participantId:string;channel:"control"|"execution";epoch:number;executionEpoch?:number}>},turn:{participantId:string;channel:"control"|"execution";epoch:number;executionEpoch?:number}):string|null{
   if(turn.channel!=="execution")return null;
@@ -69,8 +69,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const workspace = this.api.store.listClientWorkspaces().find(w => w.id === conversation.workspaceId && w.enabled !== false);
       if (!workspace) return failure("WORKSPACE_UNAVAILABLE");
       const assertWorkspace = () => {
-        const stat = lstatSync(workspace.path);
-        if (realpathSync(workspace.path) !== workspace.path || !stat.isDirectory() || stat.dev !== workspace.dev || stat.ino !== workspace.ino) throw new Error("WORKSPACE_IDENTITY_CHANGED");
+        assertDirectoryIdentity(workspace.path, workspace);
       };
       const assertExecutionRoot=()=>{assertWorkspace();if(turn.channel==='execution'){workspaceFileService(this.api.store,conversation).root(conversation.workspaceId);if(conversation.executionRoot?.kind==='worktree')new GitWorktreeService(id=>this.api.store.listClientWorkspaces().find(w=>w.id===id),this.api.store.root).read(conversation.executionRoot.id);}};
       assertExecutionRoot();
@@ -107,9 +106,14 @@ export class NativeConversationRunner implements ConversationTurnRunner {
             && proof.stopReason === null && proof.diagnostics?.error === null;
         } catch { return false; }
       });
-      const binding = await sessions.open(conversation.id, memberKey, turn.profile.toolId, !!prior, executionCwd);
-      const identity = lstatSync(binding.cwd);
-      if (prior && (prior.cwdPath !== binding.cwd || prior.cwdDev !== identity.dev || prior.cwdIno !== identity.ino || prior.profileHash !== turn.profileHash || turn.channel==='execution'&&prior.executionRootId!==conversation.executionRootId)) return failure("NATIVE_BINDING_IDENTITY_CHANGED");
+      const priorIdentity = prior && { dev: prior.cwdDev, ino: prior.cwdIno, volumeId: prior.cwdVolumeId, birthtimeMs: prior.cwdBirthtimeMs };
+      const confirmLegacy = (cwd: string, expected: DirectoryIdentity, actual: DirectoryIdentity) => !!prior && !!priorIdentity
+        && prior.cwdPath === cwd && prior.profileHash === turn.profileHash && (!executionCwd || cwd === workspace.path)
+        && (turn.channel !== 'execution' || prior.executionRootId === conversation.executionRootId)
+        && matchesConfirmedLegacy(expected, actual, workspace) && matchesConfirmedLegacy(priorIdentity, actual, workspace);
+      const binding = await sessions.open(conversation.id, memberKey, turn.profile.toolId, !!prior, executionCwd, confirmLegacy);
+      const identity = readDirectoryIdentity(binding.cwd);
+      if (prior && (prior.cwdPath !== binding.cwd || !(sameDirectoryIdentity(priorIdentity!, identity) || confirmLegacy(binding.cwd, priorIdentity!, identity)) || prior.profileHash !== turn.profileHash || turn.channel==='execution'&&prior.executionRootId!==conversation.executionRootId)) return failure("NATIVE_BINDING_IDENTITY_CHANGED");
       stage = "binding.claim";
       claim = await sessions.claim(binding, turn.id, provider.identityHash);
       stage = "context.prepare";
@@ -123,10 +127,12 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       await this.api.update(conversation.workspaceId, conversation.id, value => {
         const current = value.turns?.find(current => current.id === turn.id);
         if (!current || current.state !== "starting") throw new Error("TURN_OWNERSHIP_CONFLICT");
-        if (!value.providerSessionBindings.some(binding => binding.participantId === turn.participantId && binding.channel === turn.channel && binding.epoch === turn.epoch && (turn.channel!=="execution"||binding.executionEpoch===turn.executionEpoch))) value.providerSessionBindings.push({
+        const published = value.providerSessionBindings.find(binding => binding.participantId === turn.participantId && binding.channel === turn.channel && binding.epoch === turn.epoch && (turn.channel!=="execution"||binding.executionEpoch===turn.executionEpoch));
+        if (!published) value.providerSessionBindings.push({
           workspaceId: conversation.workspaceId, conversationId: conversation.id, participantId: turn.participantId, channel: turn.channel,
-          epoch: turn.epoch, ...(turn.channel==="execution"?{executionEpoch:turn.executionEpoch}:{}),profileHash: turn.profileHash, cwdPath: binding.cwd, cwdDev: identity.dev, cwdIno: identity.ino, executionRootId: turn.channel==='execution'?conversation.executionRootId:null,
+          epoch: turn.epoch, ...(turn.channel==="execution"?{executionEpoch:turn.executionEpoch}:{}),profileHash: turn.profileHash, cwdPath: binding.cwd, cwdDev: identity.dev, cwdIno: identity.ino, ...(identity.volumeId ? { cwdVolumeId: identity.volumeId, cwdBirthtimeMs: identity.birthtimeMs } : {}), executionRootId: turn.channel==='execution'?conversation.executionRootId:null,
         });
+        else if (identity.volumeId && !published.cwdVolumeId) Object.assign(published, { cwdDev: identity.dev, cwdVolumeId: identity.volumeId, cwdBirthtimeMs: identity.birthtimeMs });
       }, "binding.ready", { participantId: turn.participantId, epoch: turn.epoch });
       stage = "provider.invocation";
       const stateDirectory = historyIsolation === "codex-v1" ? codexStateDirectory(this.api.store.root, binding.key) : turn.profile.toolId === "antigravity-cli" ? antigravityStateDirectory(this.api.store.root, binding.key) : binding.directory;
@@ -244,7 +250,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       return { state, code, text, unspawned: !output.spawned, startedAt: output.startedAt, endedAt: output.closeConfirmed ? output.settledAt : null, ...(workOutput ? { workOutput } : {}),...(toolResults?{toolResults,fileSources}:{}) };
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
-      const code = error instanceof MemberSessionBindingError ? error.code : error instanceof InvocationNotStartedError ? "resource" : /^IMAGE_INPUT_/.test(message) ? message : /HISTORY_SCOPE/.test(message) ? "HISTORY_SCOPE_DENIED" : /WORKSPACE/.test(message) ? "WORKSPACE_UNAVAILABLE" : /CONTROL_PROVIDER/.test(message) ? "CONTROL_PROVIDER_UNVERIFIED" : /会话|绑定/.test(message) ? "NATIVE_BINDING_BLOCKED" : "PROVIDER_PREPARE_FAILED";
+      const code = error instanceof MemberSessionBindingError ? error.code : error instanceof InvocationNotStartedError ? "resource" : /^IMAGE_INPUT_/.test(message) ? message : /HISTORY_SCOPE/.test(message) ? "HISTORY_SCOPE_DENIED" : message === "WORKSPACE_IDENTITY_CHANGED" ? message : /WORKSPACE/.test(message) ? "WORKSPACE_UNAVAILABLE" : /CONTROL_PROVIDER/.test(message) ? "CONTROL_PROVIDER_UNVERIFIED" : /会话|绑定/.test(message) ? "NATIVE_BINDING_BLOCKED" : "PROVIDER_PREPARE_FAILED";
       await recordFailure(handle ? "WAITING_RECONCILE" : code, error);
       if (claim && sessions) { try { await sessions.settle(claim, handle ? "blocked" : "unspawned"); } catch { return { ...failure("WAITING_RECONCILE", false), state: "unknown", endedAt: null }; } }
       if (handle) return { ...failure("WAITING_RECONCILE", false), state: "unknown", endedAt: null };

@@ -24,6 +24,8 @@ const messages: Record<string, string> = {
   REVISION_CONFLICT: "会话内容或状态已更新，请核对最新状态后再操作。",
   DUPLICATE_MEMBER_NAME: "成员名称重复，请修改名称后再试。",
   WORKSPACE_UNAVAILABLE: "工作空间目录无法访问，请检查目录是否存在及系统文件访问权限。",
+  WORKSPACE_RECONFIRM_MISMATCH: "所选文件夹与原工作空间不一致，请选择原来的文件夹。",
+  WORKSPACE_IDENTITY_CHANGED: "工作空间目录身份与登记记录不一致，请重新选择原目录并核对。消息未自动重发。",
   WORKSPACE_NOT_FOUND: "工作空间已不可用，请重新选择工作空间。",
   WORKSPACE_IDENTITY_INVALID: "目录未通过工作空间校验，请重新选择目录并核对。",
   SERVICE_DRAINING: "本地服务正在停止，请等待重新连接后再重试。",

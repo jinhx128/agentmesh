@@ -4,6 +4,7 @@ import type { Stats } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ClientWorkspace } from "../conversations/storage.js";
+import { assertDirectoryIdentity } from './identity.js';
 const MAX_PREVIEW = 256 * 1024, MAX_EDIT = 4 * 1024 * 1024;
 const privateNames = new Set([".agentmesh", ".git", ".claude", ".codex", ".agents", ".ssh", ".gnupg"]);
 export const fileDigest = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
@@ -32,9 +33,7 @@ export class WorkspaceFileService {
         const w = this.resolveWorkspace(id);
         if (!w || w.enabled === false)
             throw new Error("WORKSPACE_NOT_FOUND");
-        const s = lstatSync(w.path);
-        if (!s.isDirectory() || s.isSymbolicLink() || s.dev !== w.dev || s.ino !== w.ino || realpathSync(w.path) !== w.path)
-            throw new Error("WORKSPACE_IDENTITY_CHANGED");
+        assertDirectoryIdentity(w.path, w);
         const blocked = [os.homedir(), ...this.protectedPaths];
         for (const p of blocked)
             if (p === w.path || p === os.homedir() && p.startsWith(w.path + path.sep) || this.protectedPaths.includes(p) && (p.startsWith(w.path + path.sep) || w.path.startsWith(p + path.sep)))

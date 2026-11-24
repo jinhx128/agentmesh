@@ -10,6 +10,7 @@ import { memberProfileErrorMessage } from "../apps/studio-web/src/features/works
 import * as errors from "../apps/studio-web/src/features/workspaces/errors.js";
 const { conversationErrorMessage } = errors;
 import { errorAfterRuntimeRecovery, isRuntimeConnectionError } from "../apps/studio-web/src/features/workspaces/connection.js";
+import { deliveryExplanation } from '../apps/studio-web/src/features/workspaces/model.js';
 
 function renderError(error: string) {
   return renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(WorkspaceView, {
@@ -25,6 +26,7 @@ test("conversation errors show a Chinese cause and action rather than a raw API 
     ["DUPLICATE_MEMBER_NAME", /成员名称.*重复.*修改/],
     ["WORKSPACE_UNAVAILABLE", /工作空间.*目录.*权限/],
     ["WORKSPACE_IDENTITY_INVALID", /目录.*工作空间校验.*核对/],
+    ["WORKSPACE_IDENTITY_CHANGED", /工作空间.*身份.*重新选择/],
     ["CONVERSATION_NOT_ACTIVE", /当前不能.*核对会话状态/],
     ["SERVICE_DRAINING", /本地服务.*停止.*重试/],
     ["ATTACHMENT_PERMISSION_SCOPE", /成员.*附件.*权限/],
@@ -36,6 +38,11 @@ test("conversation errors show a Chinese cause and action rather than a raw API 
     assert.match(html, /class="conversation-error-note"/);
     assert.match(html, /<svg class="conversation-error-icon" aria-hidden="true"/);
   }
+});
+
+test('unstarted workspace failures explain the cause next to the failed message', () => {
+  assert.match(deliveryExplanation('failed', 'WORKSPACE_UNAVAILABLE'), /未启动.*工作空间.*权限/);
+  assert.match(deliveryExplanation('failed', 'WORKSPACE_IDENTITY_CHANGED'), /未启动.*目录.*重新选择/);
 });
 
 test("unknown errors hide server details while existing user-facing Chinese instructions remain readable", () => {

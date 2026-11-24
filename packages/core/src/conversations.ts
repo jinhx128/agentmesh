@@ -44,7 +44,7 @@ export const ProviderSessionBindingSchema = z.strictObject({
   executionEpoch: z.number().int().positive().optional(),
   channel: z.enum(["control", "execution"]), epoch: z.number().int().positive(), profileHash: Hash,
   cwdPath: z.string().min(1).refine(value => value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value) || value.startsWith("\\\\"), "cwd path must be absolute"),
-  cwdDev: Revision, cwdIno: Revision, executionRootId: Id.nullable(),
+  cwdDev: Revision, cwdIno: Revision, cwdVolumeId: z.string().uuid().optional(), cwdBirthtimeMs: z.number().positive().optional(), executionRootId: Id.nullable(),
 }).superRefine((binding, ctx) => {
   if (binding.channel === "control" && binding.executionRootId !== null) ctx.addIssue({ code: "custom", path: ["executionRootId"], message: "control binding cannot use an execution root" });
   if (binding.channel === "execution" && binding.executionRootId === null) ctx.addIssue({ code: "custom", path: ["executionRootId"], message: "execution binding requires an execution root" });

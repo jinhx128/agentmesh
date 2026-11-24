@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
@@ -50,6 +50,22 @@ else { let input=''; process.stdin.on('data',c=>input+=c); process.stdin.on('end
     const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/rZkAAAAASUVORK5CYII=", "base64");
     const uploaded = await client.uploadAttachment(ws.id, id, { name: "image.png", mimeType: "image/png", bytes }, participants.map(member => ({ participantId: member.id, access: "read" })));
     await send("FIRST_UNIQUE_REQUEST", participants[0].id, [uploaded.attachment.id]);
+    if (process.platform === "darwin" && ws.volumeId) {
+      // Recreate the pre-upgrade index and both binding records after a mount renumbering.
+      const indexFile = path.join(api.store.root, "call-run-index.json"), index = JSON.parse(readFileSync(indexFile, "utf8"));
+      const legacy = index.workspaces.find((w: { id: string }) => w.id === ws.id);
+      delete legacy.volumeId; delete legacy.birthtimeMs; legacy.dev += 2;
+      writeFileSync(indexFile, JSON.stringify(index));
+      const conversation = api.store.read(ws.id, id), prior = conversation.providerSessionBindings[0];
+      delete prior.cwdVolumeId; delete prior.cwdBirthtimeMs; prior.cwdDev = legacy.dev;
+      const sessions = path.join(api.store.root, "activity", ws.id, "conversation-sessions");
+      const [directory] = readdirSync(sessions);
+      const file = path.join(sessions, directory, "binding.json"), binding = JSON.parse(readFileSync(file, "utf8"));
+      binding.cwdIdentity = { dev: legacy.dev, ino: prior.cwdIno }; writeFileSync(file, JSON.stringify(binding));
+      const revision = conversation.revision++; await api.store.save(conversation, revision);
+      await assert.rejects(client.openWorkspace(workspace), /WORKSPACE_IDENTITY_CHANGED/);
+      await client.confirmWorkspaceDirectory(ws.id, workspace);
+    }
     await send("SECOND_UNIQUE_REQUEST");
     let prompts = readFileSync(capture, "utf8").trim().split("\n").map(line => JSON.parse(line));
     assert.equal(prompts[0].id, prompts[1].id);

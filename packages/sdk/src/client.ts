@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 export const PROTOCOL_VERSION = 1;
 export const DATA_VERSION = 1;
 export interface ServiceEndpoint { url: string; token: string; instanceId: string; epoch: number; protocolVersion: number; dataVersion: number }
-export interface Workspace { id: string; path: string; dev: number; ino: number; label: string; enabled?: boolean }
+export interface Workspace { id: string; path: string; dev: number; ino: number; volumeId?: string; birthtimeMs?: number; label: string; enabled?: boolean }
 export interface ConversationProfile { toolId: string; model: string; reasoningEffort: string }
 export interface MessageRoutingOptions { routingVersion?: 1; expectedPrimaryRevision?: number; inputMessageIds?: string[]; attachmentIds?: string[] }
 export type MessageRouting = { version: 1; mode: "direct"; primaryRevision: number } | { version: 1; mode: "coordinated"; coordinatorParticipantId: string; primaryRevision: number };
@@ -94,7 +94,7 @@ export interface MessageExecution {
   delegations: Array<{ id: string; parentId: string | null; ownerParticipantId: string; reviewerParticipantId: string | null; request: string; dependsOn: string[]; depth: number; revision: number;
     state: "queued" | "running" | "waiting" | "reviewing" | "changes_requested" | "done" | "failed" | "cancelled"; inputMessageIds: string[]; dispatchMessageId: string | null; resultMessageId: string | null; reviewMessageId?: string | null; failureCode?: string }>;
 }
-export interface ConversationExecutionRoot {id:string;path:string;kind:"source"|"worktree";workspaceId:string;dev:number;ino:number}
+export interface ConversationExecutionRoot {id:string;path:string;kind:"source"|"worktree";workspaceId:string;dev:number;ino:number;volumeId?:string;birthtimeMs?:number}
 export interface ExecutionConfigure {operation:"configure";mode:"source"|"worktree";requestId:string;expectedRevision:number;repositoryId:string;expectedBase:string;includeDirtyPaths?:string[]}
 export interface ExecutionPreview {rootId:string;token:string;patch:string;resultTree:string;targetTree:string;targetHead:string}
 export interface ExecutionApplied {rootId:string;token:string;requestId:string;applied:true;sourceIndexUnchanged:true}
@@ -148,6 +148,7 @@ export class ConversationClient {
     return value as T;
   }
   openWorkspace(path: string, requestId: string = randomUUID()): Promise<Workspace> { return this.request("/api/v1/workspaces", { path, requestId }); }
+  confirmWorkspaceDirectory(workspaceId: string, path: string): Promise<Workspace> { return this.request("/api/v1/workspaces", { path, requestId: randomUUID(), confirmLegacyWorkspaceId: workspaceId }); }
   serviceStatus(): Promise<{ state: string; instanceId: string; epoch: number; pid: number; stopping: boolean }> { return this.request("/api/v1/service/status"); }
   execute(command: ExecutionCommand, args: string[], cwd: string, options: { requestId?: string; configPath?: string; conversationId?: string; workItemId?: string } = {}): Promise<ExecutionResult> {
     return this.request(`/api/v1/${command === "call" || command.startsWith("calls.") ? "calls" : "runs"}/execute`, {

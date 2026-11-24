@@ -5,18 +5,20 @@ import path from "node:path";
 import { ConversationSchema, type Conversation } from "@agentmesh/core";
 import { roomDirectory, syncRoomDirectory as trySyncRoomDirectory, withRoomTransaction } from "../rooms/transactions.js";
 
+import { readDirectoryIdentity, sameDirectoryIdentity, type DirectoryIdentity } from '../workspaces/identity.js';
+
 export const CLIENT_DATA_SCHEMA_VERSION = 1 as const;
 export type ConversationStorageOptions = { root?: string };
 export type ClientManifest = { schemaVersion: 1; clientId: string; createdAt: string; updatedAt: string };
 export type ActivityLink = { kind: "call" | "run"; id: string; workspaceId: string; conversationId: string | null; workItemId: string | null; createdAt: string };
-export type ClientWorkspace = { id: string; path: string; dev: number; ino: number; label: string; enabled?: boolean };
+export type ClientWorkspace = DirectoryIdentity & { id: string; path: string; label: string; enabled?: boolean; confirmedLegacyDev?: number };
 const ManifestKeys = ["schemaVersion", "clientId", "createdAt", "updatedAt"];
 const ActivityIndex = {
   parse(value: unknown): { schemaVersion: 1; entries: ActivityLink[]; workspaces?: ClientWorkspace[] } {
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("invalid Call/Run index");
     const v=value as Record<string,unknown>;
     if(v.schemaVersion!==1||!Array.isArray(v.entries)||Object.keys(v).some(k=>!['schemaVersion','entries','workspaces'].includes(k))) throw new Error("unsupported Call/Run index");
-    if(v.workspaces!==undefined && (!Array.isArray(v.workspaces)||v.workspaces.some(w=>!w||typeof w!=="object"||typeof w.id!=="string"||typeof w.path!=="string"||!path.isAbsolute(w.path)||typeof w.label!=="string"||!Number.isSafeInteger(w.dev)||!Number.isSafeInteger(w.ino)||(w.enabled!==undefined&&typeof w.enabled!=="boolean")||Object.keys(w).some(k=>!["id","path","dev","ino","label","enabled"].includes(k)))))throw new Error("invalid client workspaces");
+    if(v.workspaces!==undefined && (!Array.isArray(v.workspaces)||v.workspaces.some(w=>!w||typeof w!=="object"||typeof w.id!=="string"||typeof w.path!=="string"||!path.isAbsolute(w.path)||typeof w.label!=="string"||!Number.isSafeInteger(w.dev)||!Number.isSafeInteger(w.ino)||(w.enabled!==undefined&&typeof w.enabled!=="boolean")||(w.volumeId!==undefined&&(typeof w.volumeId!=="string"||!/^[0-9A-F-]{36}$/.test(w.volumeId)))||(w.birthtimeMs!==undefined&&(!Number.isFinite(w.birthtimeMs)||w.birthtimeMs<=0))||(w.volumeId===undefined)!==(w.birthtimeMs===undefined)||(w.confirmedLegacyDev!==undefined&&(!Number.isSafeInteger(w.confirmedLegacyDev)||!w.volumeId))||Object.keys(w).some(k=>!["id","path","dev","ino","volumeId","birthtimeMs","confirmedLegacyDev","label","enabled"].includes(k)))))throw new Error("invalid client workspaces");
     const workspaces=v.workspaces as ClientWorkspace[]|undefined;
     for(const w of workspaces??[])assertId(w.id,"workspace id");
     if(workspaces&&(new Set(workspaces.map(w=>w.id)).size!==workspaces.length||new Set(workspaces.map(w=>w.path)).size!==workspaces.length))throw new Error("duplicate client workspace");
@@ -123,14 +125,27 @@ export class ConversationStorage {
   listClientWorkspaces():ClientWorkspace[]{this.readManifest();return this.parseIndex().workspaces??[];}
   async updateClientWorkspace(id:string,patch:{enabled?:boolean;label?:string}):Promise<ClientWorkspace>{assertId(id,"workspace id");if(patch.label!==undefined&&(!patch.label.trim()||patch.label.length>160))throw new Error("invalid workspace label");await this.initialize();return this.locked(()=>{const index=this.parseIndex(),workspace=index.workspaces?.find(w=>w.id===id);if(!workspace)throw new Error("workspace not found");if(patch.enabled!==undefined)workspace.enabled=patch.enabled;if(patch.label!==undefined)workspace.label=patch.label.trim();writeSecure(this.indexPath(),JSON.stringify(index));return workspace;});}
   async activityRoot(workspaceId:string):Promise<string>{assertId(workspaceId,"workspace id");await this.initialize();return this.locked(()=>{const directory=path.join(this.root,"activity",workspaceId);mkdirDurably(directory,0o700);secureDir(path.dirname(directory));secureDir(directory);syncDirectoryChain(this.root,directory);return directory;});}
-  async openWorkspace(directory:string):Promise<ClientWorkspace>{
+  async openWorkspace(directory:string, confirmLegacyWorkspaceId?: string):Promise<ClientWorkspace>{
     await this.initialize();return this.locked(()=>{
-      const canonical=realpathSync(directory),stat=lstatSync(canonical);
-      if(!stat.isDirectory())throw new Error("workspace must be a directory");
+      const canonical=realpathSync(directory),identity=readDirectoryIdentity(canonical);
       if(isWithin(this.root,canonical)||isWithin(canonical,this.root))throw new Error("workspace cannot overlap client authority");
       const index=this.parseIndex(),workspaces=index.workspaces??[],existing=workspaces.find(w=>w.path===canonical);
-      if(existing){if(existing.dev!==stat.dev||existing.ino!==stat.ino)throw new Error("workspace identity changed");if(existing.enabled===false){existing.enabled=true;writeSecure(this.indexPath(),JSON.stringify(index));}return existing;}
-      const entry:ClientWorkspace={id:randomUUID(),path:canonical,dev:stat.dev,ino:stat.ino,label:path.basename(canonical)};
+      if (confirmLegacyWorkspaceId !== undefined && (existing?.id !== confirmLegacyWorkspaceId || directory !== canonical)) throw Error("WORKSPACE_RECONFIRM_MISMATCH");
+      if (existing) {
+        const matches = sameDirectoryIdentity(existing, identity);
+        if (!matches) {
+          if (!confirmLegacyWorkspaceId) throw Error("WORKSPACE_IDENTITY_CHANGED");
+          if (existing.volumeId || existing.birthtimeMs !== undefined || existing.ino !== identity.ino || !identity.volumeId || !identity.birthtimeMs) throw Error("WORKSPACE_RECONFIRM_MISMATCH");
+          existing.confirmedLegacyDev = existing.dev;
+        }
+        if (!matches || existing.enabled === false || !existing.volumeId && identity.volumeId) {
+          Object.assign(existing, identity);
+          if (existing.enabled === false) existing.enabled = true;
+          writeSecure(this.indexPath(), JSON.stringify(index));
+        }
+        return existing;
+      }
+      const entry:ClientWorkspace={id:randomUUID(),path:canonical,...identity,label:path.basename(canonical)};
       workspaces.push(entry);writeSecure(this.indexPath(),JSON.stringify({...index,workspaces}));return entry;
     });
   }

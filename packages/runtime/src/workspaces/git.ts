@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, opendirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import type { ClientWorkspace } from '../conversations/storage.js';
+import { assertDirectoryIdentity } from './identity.js';
 const LIMIT = 1024 * 1024;
 export type GitStatusEntry = {
     index: string;
@@ -78,8 +79,7 @@ export function parseGitStatus(raw: string): GitStatusEntry[] { const parts = ra
 export class WorkspaceGitService {
     constructor(private resolveWorkspace: (id: string) => ClientWorkspace | undefined) { }
     workspace(id: string): ClientWorkspace { const w = this.resolveWorkspace(id); if (!w || w.enabled === false)
-        throw Error('WORKSPACE_NOT_FOUND'); const s = lstatSync(w.path); if (s.isSymbolicLink() || !s.isDirectory() || realpathSync(w.path) !== w.path || s.dev !== w.dev || s.ino !== w.ino)
-        throw Error('WORKSPACE_IDENTITY_CHANGED'); return w; }
+        throw Error('WORKSPACE_NOT_FOUND'); assertDirectoryIdentity(w.path, w); return w; }
     async discover(id: string, signal?: AbortSignal): Promise<GitRepository[]> {
         const w = this.workspace(id), candidates = [w.path], d = opendirSync(w.path);
         let count = 0;

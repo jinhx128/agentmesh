@@ -7,8 +7,9 @@ import { WorkspaceFileService, fileDigest } from './files.js';
 import type { ClientWorkspace } from '../conversations/storage.js';
 import { InvocationResourcePermits } from '../invocations/resource-permits.js';
 import { roomDirectory, writeRoomFile } from '../rooms/transactions.js';
+import { readDirectoryIdentity, sameDirectoryIdentity } from './identity.js';
 const Id = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}$/), Hash = z.string().regex(/^[a-f0-9]{40,64}$/);
-const RecordSchema = z.strictObject({ schemaVersion: z.literal(1), id: Id, requestHash: z.string(), workspaceId: Id, conversationId: Id, repositoryId: Id, repositoryRoot: z.string(), sourceDev: z.number(), sourceIno: z.number(), path: z.string(), dev: z.number(), ino: z.number(), base: Hash, baselineTree: Hash, includeDirtyPaths: z.array(z.string()).max(200), state: z.literal('active') });
+const RecordSchema = z.strictObject({ schemaVersion: z.literal(1), id: Id, requestHash: z.string(), workspaceId: Id, conversationId: Id, repositoryId: Id, repositoryRoot: z.string(), sourceDev: z.number(), sourceIno: z.number(), sourceVolumeId: z.string().uuid().optional(), sourceBirthtimeMs: z.number().positive().optional(), path: z.string(), dev: z.number(), ino: z.number(), volumeId: z.string().uuid().optional(), birthtimeMs: z.number().positive().optional(), base: Hash, baselineTree: Hash, includeDirtyPaths: z.array(z.string()).max(200), state: z.literal('active') });
 export type GitWorktree = z.infer<typeof RecordSchema>;
 export class GitWorktreeService {
     private git: WorkspaceGitService;
@@ -27,7 +28,7 @@ export class GitWorktreeService {
     read(id: string): GitWorktree { const file = this.file(id), stat = lstatSync(file); if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 0o077) !== 0)
         throw Error('GIT_ROOT_RECORD_INVALID'); const r = RecordSchema.parse(JSON.parse(readFileSync(file, 'utf8'))); if (r.id !== id)
         throw Error('GIT_ROOT_RECORD_INVALID'); this.assertCurrent(r); return r; }
-    private files(root: string, workspaceId: string) { const s = lstatSync(root); return new WorkspaceFileService(() => ({ id: workspaceId, path: root, label: 'execution', dev: s.dev, ino: s.ino }), [this.authorityRoot]); }
+    private files(root: string, workspaceId: string) { const identity = readDirectoryIdentity(root); return new WorkspaceFileService(() => ({ id: workspaceId, path: root, label: 'execution', ...identity }), [this.authorityRoot]); }
     private targetPath(root: string, workspaceId: string, relative: string, createParents = false) {
         const files = this.files(root, workspaceId);
         let absolute: string;
@@ -56,8 +57,8 @@ export class GitWorktreeService {
     }
     private assertCurrent(r: GitWorktree) { try {
         this.git.workspace(r.workspaceId);
-        const current = lstatSync(r.path), source = lstatSync(r.repositoryRoot);
-        if (!current.isDirectory() || current.isSymbolicLink() || current.dev !== r.dev || current.ino !== r.ino || realpathSync(r.path) !== r.path || source.dev !== r.sourceDev || source.ino !== r.sourceIno || realpathSync(r.repositoryRoot) !== r.repositoryRoot)
+        const current = readDirectoryIdentity(r.path), source = readDirectoryIdentity(r.repositoryRoot);
+        if (!sameDirectoryIdentity(r, current) || !sameDirectoryIdentity({ dev: r.sourceDev, ino: r.sourceIno, volumeId: r.sourceVolumeId, birthtimeMs: r.sourceBirthtimeMs }, source))
             throw Error('GIT_ROOT_IDENTITY_CHANGED');
     }
     catch {
@@ -223,7 +224,7 @@ export class GitWorktreeService {
             }
             if ((await this.state(repo.root)).head !== fresh.head || await this.tree(repo.root, workspaceId, fresh.head, selected) !== sourceTree)
                 throw Error('GIT_SOURCE_CHANGED_DURING_PREPARATION');
-            const baselineTree = await this.tree(target, workspaceId, fresh.head!, selected), identity = lstatSync(target), source = lstatSync(repo.root), record: GitWorktree = { schemaVersion: 1, id, requestHash, workspaceId, conversationId: options.conversationId, repositoryId, repositoryRoot: repo.root, sourceDev: source.dev, sourceIno: source.ino, path: target, dev: identity.dev, ino: identity.ino, base: fresh.head!, baselineTree, includeDirtyPaths: selected, state: 'active' };
+            const baselineTree = await this.tree(target, workspaceId, fresh.head!, selected), identity = readDirectoryIdentity(target), source = readDirectoryIdentity(repo.root), record: GitWorktree = { schemaVersion: 1, id, requestHash, workspaceId, conversationId: options.conversationId, repositoryId, repositoryRoot: repo.root, sourceDev: source.dev, sourceIno: source.ino, ...(source.volumeId ? { sourceVolumeId: source.volumeId, sourceBirthtimeMs: source.birthtimeMs } : {}), path: target, ...identity, base: fresh.head!, baselineTree, includeDirtyPaths: selected, state: 'active' };
             writeRoomFile(this.file(id), JSON.stringify(record));
             return record;
         });

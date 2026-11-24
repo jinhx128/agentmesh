@@ -26,6 +26,7 @@ import { purgeConversationData } from "./purge.js";
 import { changeQueuedMessage } from "./message-queue.js";
 import { lastUserMessage, messageRevisionStatus, reviseMessage } from "./message-revisions.js";
 import { conversationProfileFailure } from "./profile-validation.js";
+import { assertDirectoryIdentity } from '../workspaces/identity.js';
 import { activityActor, activityNotice, activitySnapshot, conversationTimeline } from "./activity.js";
 
 function json(response: ServerResponse, status: number, value: unknown) {
@@ -145,10 +146,11 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (request.method === "GET") return { workspaces: store.listClientWorkspaces() };
             if (request.method !== "POST") throw new ApiError(405, "METHOD_NOT_ALLOWED");
             const input = await body(request) as Record<string, unknown>;
-            if (!input || typeof input.path !== "string" || !id(input.requestId) || Object.keys(input).some(k => !["path", "requestId"].includes(k))) throw new ApiError(400, "INVALID_WORKSPACE");
-            try { return await store.openWorkspace(input.path); }
+            if (!input || typeof input.path !== "string" || !id(input.requestId) || (input.confirmLegacyWorkspaceId !== undefined && !id(input.confirmLegacyWorkspaceId)) || Object.keys(input).some(k => !["path", "requestId", "confirmLegacyWorkspaceId"].includes(k))) throw new ApiError(400, "INVALID_WORKSPACE");
+            try { return await store.openWorkspace(input.path, input.confirmLegacyWorkspaceId as string | undefined); }
             catch (error) {
               if (["ENOENT", "ENOTDIR", "EACCES", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) throw new ApiError(400, "WORKSPACE_UNAVAILABLE");
+              if (["WORKSPACE_RECONFIRM_MISMATCH", "WORKSPACE_IDENTITY_CHANGED"].includes((error as Error).message)) throw new ApiError(409, (error as Error).message);
               if (/workspace.*(overlap|directory|identity)/i.test((error as Error).message)) throw new ApiError(409, "WORKSPACE_IDENTITY_INVALID");
               throw error;
             }
@@ -308,7 +310,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             transport.receipts.push({ requestId: envelope.requestId, digest: hash, result }); assertBound(value, true); await store.save(value, revision); return result;
           }
           if (command.kind === "send" || command.kind === "intent.submit" || command.kind === "work.create" || command.kind === "message.revise") {
-            if(command.attachmentIds?.length&&!value.executionRoot){const w=store.listClientWorkspaces().find(w=>w.id===workspaceId)!;value.executionRoot={id:`source:${workspaceId}`,workspaceId,path:w.path,dev:w.dev,ino:w.ino,kind:"source"};value.executionRootId=value.executionRoot.id;value.fileScope??={revision:0,grants:[]};}
+            if(command.attachmentIds?.length&&!value.executionRoot){const w=store.listClientWorkspaces().find(w=>w.id===workspaceId)!;value.executionRoot={id:`source:${workspaceId}`,workspaceId,path:w.path,...assertDirectoryIdentity(w.path,w),kind:"source"};value.executionRootId=value.executionRoot.id;value.fileScope??={revision:0,grants:[]};}
             for (const attachmentId of command.attachmentIds ?? []) {
               try {validateWorkspaceReference(store,value,attachmentId);}catch{throw new ApiError(409,"FILE_REFERENCE_STALE");}
               const attachment = value.attachments?.find(item => item.id === attachmentId);
@@ -320,7 +322,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             const workspace=store.listClientWorkspaces().find(w=>w.id===workspaceId)!;
             const files=workspaceFileService(store,value);
             for(const grant of command.grants)files.target(workspaceId,grant.path,grant.kind==='file');
-            if(!value.executionRoot){value.executionRoot={id:`source:${workspaceId}`,workspaceId,path:workspace.path,dev:workspace.dev,ino:workspace.ino,kind:'source'};value.executionRootId=value.executionRoot.id;}
+            if(!value.executionRoot){value.executionRoot={id:`source:${workspaceId}`,workspaceId,path:workspace.path,...assertDirectoryIdentity(workspace.path,workspace),kind:'source'};value.executionRootId=value.executionRoot.id;}
             configureFileScope(value,command);
           } else if (command.kind === "primary.set" || command.kind === "member.remove" || command.kind === "work.handoff") {
             applyMemberControl(value, command, envelope.requestId);
