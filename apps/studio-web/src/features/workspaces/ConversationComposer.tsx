@@ -1,5 +1,5 @@
 import { Alert, Button, Group, Modal, MultiSelect, Stack, Text, Textarea } from "@mantine/core";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
 import { AttachmentComposer, type AttachmentComposerHandle } from "./AttachmentComposer.js";
@@ -24,6 +24,20 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     draftScope?: string;
     onUploadBusy?: (busy: boolean) => void;
 }) {
+    const routingPanel = useRef<HTMLDetailsElement>(null);
+    const routingId = useId();
+    useEffect(() => {
+        const closeOutside = (event: MouseEvent) => {
+            const panel = routingPanel.current;
+            if (!panel?.open) return;
+            // Mantine renders the options in a portal outside the disclosure.
+            const inside = event.composedPath().some(node => node === panel ||
+                (node instanceof HTMLElement && node.dataset.routingDropdown === routingId));
+            if (!inside) panel.open = false;
+        };
+        document.addEventListener("click", closeOutside, true);
+        return () => document.removeEventListener("click", closeOutside, true);
+    }, [routingId]);
     const attachments = useRef<AttachmentComposerHandle>(null);
     const [dragging, setDragging] = useState(false);
     const [dismissed, setDismissed] = useState(false), [composing, setComposing] = useState(false), [menuIndex, setMenuIndex] = useState(0), [uploading, setUploading] = useState(false), [error, setError] = useState<string>(), [confirm, setConfirm] = useState<Extract<ComposerResult, {
@@ -63,7 +77,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     return <Stack gap="xs" className={`conversation-composer${dragging ? " is-file-dragging" : ""}`} onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }} onDragLeave={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false); }} onDrop={event => { setDragging(false); if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); attachments.current?.addFiles(Array.from(event.dataTransfer.files)); } }}>
   <AttachmentComposer key={JSON.stringify([conversation.workspaceId, conversation.id])} client={client} conversation={conversation} selectedIds={options.attachmentIds} onSelected={attachmentIds => onOptions({ attachmentIds })} onBusy={setUploading} handleRef={attachments} recipientIds={attachmentRecipients} draftScope={draftScope}/>
   {error && <Alert color="red">{error}</Alert>}
-  <details className="composer-routing"><summary>{routingLabel} <span>选择成员 ⌄</span></summary><MultiSelect label="参与成员（留空默认主 Agent）" value={participantIds} data={[...members.map(member => ({ value: member.id, label: `@${member.name}` })), ...participantIds.filter(id => !members.some(m => m.id === id)).map(id => ({ value: id, label: "已退出成员（请移除或改选）" }))]} onChange={participantIds => onOptions({ participantIds })}/></details>
+  <details ref={routingPanel} className="composer-routing"><summary>{routingLabel} <span>选择成员 ⌄</span></summary><MultiSelect attributes={{ dropdown: { "data-routing-dropdown": routingId } }} label="参与成员（留空默认主 Agent）" value={participantIds} data={[...members.map(member => ({ value: member.id, label: `@${member.name}` })), ...participantIds.filter(id => !members.some(m => m.id === id)).map(id => ({ value: id, label: "已退出成员（请移除或改选）" }))]} onChange={participantIds => onOptions({ participantIds })}/></details>
   {previewIds.length > 1 && <div className="composer-coordination-note">附件需授权给：{attachmentRecipients.map(id => members.find(m => m.id === id)?.name).join("、")}；可在附件图标中核对。</div>}
   <div className="composer-input-shell"><Textarea aria-label={`消息 · 默认给 ${primary?.name ?? "主 Agent"}`} placeholder={dragging ? "松开发送图片或文件…" : "发送消息，输入 @ 选择成员，/ 查看操作…"} value={text} onChange={event => { onText(event.currentTarget.value); setDismissed(false); setMenuIndex(0); }} onPaste={event => { const files = Array.from(event.clipboardData.files); if (files.length) { event.preventDefault(); attachments.current?.addFiles(files); } }} minRows={3} maxRows={8} autosize onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => {
             if (composing || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
