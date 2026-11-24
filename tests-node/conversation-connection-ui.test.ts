@@ -83,13 +83,13 @@ test("successful reads clear offline notices but retain unconfirmed operations a
   assert.equal(isRuntimeConnectionError(message), false, "a recovered connection must not hide the unconfirmed result");
 });
 
-test("queue notices show one reconnect state and retain actionable user pause and reconciliation", () => {
+test("queue notices show one reconnect state and report pause and reconciliation without duplicating composer controls", () => {
   const f = fixture();
-  const render = (reconnecting: boolean) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationQueueNotice, { conversation: f.conversation, reconnecting, onResume() {} })));
+  const render = (reconnecting: boolean) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationQueueNotice, { conversation: f.conversation, reconnecting })));
   assert.doesNotMatch(render(true), /正在恢复|继续会话|会话已暂停/);
   assert.match(render(false), /正在恢复会话/); assert.doesNotMatch(render(false), /继续会话|mantine-Alert-root/);
   f.conversation.transport.queue.reason = "user";
-  assert.match(render(false), /会话已暂停/); assert.match(render(false), /继续会话/);
+  assert.match(render(false), /会话已暂停/); assert.doesNotMatch(render(false), /<button/);
   f.conversation.transport.messages = [{ status: "unknown" }];
   assert.match(render(false), /有执行结果待核对/); assert.doesNotMatch(render(false), /继续会话/);
 });

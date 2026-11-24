@@ -5,12 +5,15 @@ import type { StudioApiClient } from "../../api/client.js";
 import { AttachmentComposer, type AttachmentComposerHandle } from "./AttachmentComposer.js";
 import { conversationSlashCommands, insertConversationSlash, parseConversationComposer, coordinatedLabel, routingRecipients, type ComposerResult } from "./composer.js";
 import { ChevronIcon } from "./WorkspaceIcons.js";
+import { composerControl } from "./composer-control.js";
 import { conversationErrorMessage } from "./errors.js";
+const controlLabels = { pause: "暂停", resume: "继续", stopping: "停止中", reconcile: "待核对", restoring: "恢复中", deleted: "已删除" };
+
 export interface ComposerOptions {
     participantIds: string[];
     attachmentIds: string[];
 }
-export function ConversationComposer({ client, conversation, text, onText, options, onOptions, busy, retryMessageId, onSubmit, messageOnly, submitLabel, draftScope, onUploadBusy }: {
+export function ConversationComposer({ client, conversation, text, onText, options, onOptions, busy, retryMessageId, onSubmit, onControl, reconnecting, messageOnly, submitLabel, draftScope, onUploadBusy }: {
     client: StudioApiClient;
     conversation: ConversationView;
     text: string;
@@ -19,6 +22,8 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     onOptions: (options: Partial<ComposerOptions>) => void;
     busy: boolean;
     retryMessageId?: string;
+    onControl?: (action: "pause" | "resume") => Promise<void>;
+    reconnecting?: boolean;
     onSubmit: (result: ComposerResult) => Promise<void>;
     messageOnly?: boolean;
     submitLabel?: string;
@@ -50,7 +55,23 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     }, [participantIds, options.participantIds, onOptions]);
     useEffect(() => { onUploadBusy?.(uploading); return () => onUploadBusy?.(false); }, [uploading, onUploadBusy]);
     const showCommands = !messageOnly && !composing && !dismissed && !!slash, tail = !composing && !dismissed && !text.includes("```") ? /@([^\s@]*)$/.exec(text) : null, candidates = tail ? members.filter(member => member.name.toLowerCase().includes(tail[1].toLowerCase())) : [];
-    const canSend = !busy && !uploading && conversation.state !== "deleted" && (!text.trim() && !options.attachmentIds.length ? false : true);
+    const [submittingControl, setSubmittingControl] = useState(false);
+    const [acknowledgedRevision, setAcknowledgedRevision] = useState<number>();
+    const controlBusy = submittingControl || (acknowledgedRevision !== undefined && acknowledgedRevision === conversation.revision);
+    const control = onControl && !messageOnly ? composerControl(conversation) : "send";
+    const hasDraft = !!text.trim() || options.attachmentIds.length > 0;
+    const canSend = hasDraft && !busy && !uploading && !controlBusy && !reconnecting && conversation.state !== "deleted" && (control === "send" || control === "pause");
+    const toggleControl = async () => {
+        if (!onControl || controlBusy || (control !== "pause" && control !== "resume")) return;
+        setSubmittingControl(true);
+        setError(undefined);
+        try {
+            await onControl(control);
+            setAcknowledgedRevision(conversation.revision);
+        }
+        catch (failure) { setError(conversationErrorMessage(failure)); }
+        finally { setSubmittingControl(false); }
+    };
     const send = async () => {
         setError(undefined);
         try {
@@ -120,7 +141,17 @@ export function ConversationComposer({ client, conversation, text, onText, optio
       {showCommands ? items.map((command, index) => <button type="button" key={command} className={menuIndex % Math.max(items.length, 1) === index ? "is-active" : ""} onClick={() => pickCommand(command)}><span className="composer-suggestion-icon">/</span><span><strong>/{command}</strong><small>{commandDescription(command)}</small></span><span aria-hidden="true">›</span></button>) : candidates.map((member, index) => <button type="button" key={member.id} className={index === menuIndex % candidates.length ? "is-active" : ""} onClick={() => pickMember(member.id)}><span className="composer-suggestion-icon member">@</span><span><strong>{member.name}</strong><small>{member.profile?.model ?? "会话成员"}</small></span><span aria-hidden="true">›</span></button>)}
     </div>}
   </div>
-  <Group justify="space-between" className="composer-toolbar"><Button variant="subtle" aria-label="添加图片或文件" title={attachmentHint} disabled={busy} onClick={() => attachments.current?.openPicker()} leftSection={<PaperclipIcon/>}>图片 / 文件</Button><Button disabled={!canSend} loading={busy} onClick={() => void send()}>{submitLabel ?? "发送"}</Button></Group>
+  <Group justify="space-between" className="composer-toolbar">
+    <Button variant="subtle" aria-label="添加图片或文件" title={attachmentHint} disabled={busy} onClick={() => attachments.current?.openPicker()} leftSection={<PaperclipIcon/>}>图片 / 文件</Button>
+    <Group gap="xs">
+      {control === "pause" && hasDraft && <Button variant="subtle" disabled={!canSend} onClick={() => void send()}>发送消息</Button>}
+      {control === "send"
+        ? <Button disabled={!canSend} loading={busy} onClick={() => void send()}>{submitLabel ?? "发送"}</Button>
+        : <Button disabled={busy || reconnecting || (control !== "pause" && control !== "resume")} loading={controlBusy}
+            title={control === "pause" ? "暂停当前会话的全部成员" : control === "resume" ? "继续当前会话" : undefined}
+            onClick={() => void toggleControl()}>{controlLabels[control]}</Button>}
+    </Group>
+  </Group>
   <Modal opened={!!confirm} onClose={() => setConfirm(undefined)} title="确认命令影响" size="var(--studio-dialog-confirm)"><Stack><Text>{confirm?.confirm}</Text><Group justify="flex-end"><Button variant="default" onClick={() => setConfirm(undefined)}>保留草稿</Button><Button color="orange" disabled={busy} onClick={() => {
             if (confirm)
                 void onSubmit(confirm).then(() => setConfirm(undefined)).catch(failure => { setConfirm(undefined); setError(String(failure)); });
