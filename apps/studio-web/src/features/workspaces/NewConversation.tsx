@@ -184,10 +184,8 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
     }
   };
   return <section className="new-conversation-page">
-    <header className="new-conversation-page-header"><div><Title order={2}>新会话</Title><Text size="xs" c="dimmed">{workspaces.find(workspace => workspace.id === workspaceId)?.label ?? "未选择工作空间"} / 等待输入</Text></div></header>
     <div className="new-conversation-center">
       <Title order={1}>你想让成员做什么？</Title>
-      <Text c="dimmed">直接描述需求。发送前再确认工作空间、成员与模型。</Text>
     </div>
     <div className="new-conversation-input-wrap" onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onDrop={event => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); addFiles(Array.from(event.dataTransfer.files)); } }}>
       <input ref={fileInput} type="file" multiple hidden onChange={event => { if (event.currentTarget.files) addFiles(Array.from(event.currentTarget.files)); event.currentTarget.value = ""; }}/>

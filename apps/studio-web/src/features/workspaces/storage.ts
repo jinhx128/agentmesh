@@ -22,7 +22,7 @@ export interface WorkspaceLayoutPreferences {
 export const NAVIGATION_DEFAULT_WIDTH = 238;
 export const NAVIGATION_MIN_WIDTH = 180;
 export const NAVIGATION_MAX_WIDTH = 360;
-export const FILES_PANEL_DEFAULT_WIDTH = 300;
+export const FILES_PANEL_DEFAULT_WIDTH = 260;
 export const FILES_PANEL_MIN_WIDTH = 240;
 export const FILES_PANEL_MAX_WIDTH = 600;
 export const FILE_PREVIEW_DEFAULT_WIDTH = 480;
@@ -108,7 +108,10 @@ export function writeWorkspaceLayoutPreferences(preferences: WorkspaceLayoutPref
         storage?.setItem("agentmesh.nav.closed", String(preferences.navigationClosed));
         storage?.setItem("agentmesh.nav.width", String(preferences.navigationWidth));
         storage?.setItem("agentmesh.files.closed", String(preferences.filesClosed));
-        storage?.setItem("agentmesh.files.width", String(preferences.filesWidth));
+        if (preferences.filesWidth === FILES_PANEL_DEFAULT_WIDTH)
+            storage?.removeItem("agentmesh.files.width");
+        else
+            storage?.setItem("agentmesh.files.width", String(preferences.filesWidth));
         storage?.setItem("agentmesh.preview.width", String(preferences.previewWidth));
     }
     catch {

@@ -291,7 +291,7 @@ export function WorkspaceClient() {
                 : creating ? <NewConversation onOpenWorkspace={registerWorkspace} tools={tools} client={client} busy={busy} workspaces={workspaces} workspaceId={workspaceId} onWorkspace={id => { setWorkspaceId(id); setSelected(""); }} onCreate={create}/>
                 : current ? <Stack className="workspace-conversation">
         <header className="conversation-topbar">
-          <div className="conversation-heading"><Title order={2} title={current.title}>{current.title}</Title><Text size="xs" c="dimmed">{current.participants.filter(p => p.enabled).length === 1 ? "持续会话" : "团队会话 · 全员消息流"}</Text></div>
+          <div className="conversation-heading"><Title order={2} title={current.title}>{current.title}</Title><Text size="xs" c="dimmed">{current.participants.filter(p => p.enabled).length === 1 ? "单人会话" : "团队会话"}</Text></div>
           {current.state !== "deleted" && <div className="conversation-members-row" aria-label="本会话成员列表"><MemberActions conversation={current} client={client} onCommand={perform}/><Button size="compact-xs" variant="subtle" onClick={() => setInvite(true)}>＋ 添加成员</Button></div>}
           <span className="conversation-state-label">{reconnecting ? "正在重连" : current.pendingControl ? "正在停止并核对" : shouldAutoResumeOnOpen(current) ? "正在恢复" : current.transport?.queue.frozen ? "已暂停" : current.state === "deleted" ? "已删除" : "会话已连接"}</span>
         </header>
