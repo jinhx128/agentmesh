@@ -56,9 +56,9 @@ function withBrowserStorage(run: () => void): void {
 }
 
 test("workspace storage restores bounded layout and per-conversation file selection", () => withBrowserStorage(() => {
-  assert.deepEqual(readWorkspaceLayoutPreferences(), { navigationClosed: false, navigationWidth: NAVIGATION_DEFAULT_WIDTH, filesClosed: false, filesWidth: 260, previewWidth: FILE_PREVIEW_DEFAULT_WIDTH });
-  writeWorkspaceLayoutPreferences({ navigationClosed: true, navigationWidth: 999, filesClosed: false, filesWidth: 999, previewWidth: 9999 });
-  assert.deepEqual(readWorkspaceLayoutPreferences(), { navigationClosed: true, navigationWidth: NAVIGATION_MAX_WIDTH, filesClosed: false, filesWidth: 600, previewWidth: FILE_PREVIEW_MAX_WIDTH });
+  assert.deepEqual(readWorkspaceLayoutPreferences(), { navigationClosed: false, navigationWidth: NAVIGATION_DEFAULT_WIDTH, filesWidth: 260, previewWidth: FILE_PREVIEW_DEFAULT_WIDTH });
+  writeWorkspaceLayoutPreferences({ navigationClosed: true, navigationWidth: 999, filesWidth: 999, previewWidth: 9999 });
+  assert.deepEqual(readWorkspaceLayoutPreferences(), { navigationClosed: true, navigationWidth: NAVIGATION_MAX_WIDTH, filesWidth: 600, previewWidth: FILE_PREVIEW_MAX_WIDTH });
   window.localStorage.setItem("agentmesh.files.width", "not-a-number");
   assert.equal(readWorkspaceLayoutPreferences().filesWidth, FILES_PANEL_DEFAULT_WIDTH);
   window.localStorage.setItem("agentmesh.files.width", "");

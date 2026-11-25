@@ -367,7 +367,7 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, selected
 }) {
     const [preferences] = useState(readWorkspaceLayoutPreferences);
     const navigationId = useId();
-    const [left, setLeft] = useState(!preferences.navigationClosed), [right, setRight] = useState(!preferences.filesClosed);
+    const [left, setLeft] = useState(!preferences.navigationClosed), [right, setRight] = useState(false);
     const [navigationWidth, setNavigationWidth] = useState(preferences.navigationWidth);
     const [width, setWidth] = useState(preferences.filesWidth), [previewWidth, setPreviewWidth] = useState(preferences.previewWidth);
     const [paneViewportWidth, setPaneViewportWidth] = useState(1600);
@@ -376,8 +376,8 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, selected
     const clientRef = useRef<HTMLElement>(null), fileTrigger = useRef<HTMLButtonElement>(null), navTrigger = useRef<HTMLButtonElement>(null);
     const navigationResizeOrigin = useRef<{ x: number; width: number } | undefined>(undefined), fileResizeOrigin = useRef<{ x: number; width: number } | undefined>(undefined), previewResizeOrigin = useRef<{ x: number; width: number } | undefined>(undefined);
     useEffect(() => {
-        writeWorkspaceLayoutPreferences({ navigationClosed: !left, navigationWidth, filesClosed: !right, filesWidth: width, previewWidth });
-    }, [left, navigationWidth, right, width, previewWidth]);
+        writeWorkspaceLayoutPreferences({ navigationClosed: !left, navigationWidth, filesWidth: width, previewWidth });
+    }, [left, navigationWidth, width, previewWidth]);
     useEffect(() => {
         const element = clientRef.current;
         if (!element)

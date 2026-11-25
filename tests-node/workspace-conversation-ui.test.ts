@@ -284,10 +284,16 @@ test("new members keep Claude as the established default while Codex and OpenCod
  assert.equal(defaultConversationToolId(tools.filter(tool=>!tool.supported)),'');
 });
 
-test("workspace uses bounded draggable dividers instead of width sliders",()=>{
+test("workspace starts with a collapsible folder group and the file pane closed",()=>{
  const props:any={workspaces:[{id:'w',path:'/projects/alpha',label:'alpha'}],workspaceId:'w',selected:'c',conversations:[{id:'c',workspaceId:'w',title:'Conversation',state:'active',participants:[]}],tools:[],onSelect:()=>{},onCreate:()=>{},panel:React.createElement('div',{},'panel content')};
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceView,props)));
- assert.match(html,/拖动调整工作空间导航宽度/);assert.match(html,/拖动调整文件面板宽度/);assert.match(html,/aria-valuemin="180"/);assert.match(html,/aria-valuemax="600"/);assert.match(html,/aria-valuenow="330"/);assert.doesNotMatch(html,/aria-label="文件面板宽度"/);
+ assert.match(html,/拖动调整工作空间导航宽度/);
+ assert.match(html,/aria-valuemin="180"/);
+ assert.match(html,/aria-label="展开文件面板"/);
+ assert.doesNotMatch(html,/拖动调整文件面板宽度|工作空间文件树|panel content/);
+ assert.match(html,/aria-controls="workspace-w"/);
+ assert.match(html,/class="workspace-folder-icon"/);
+ assert.doesNotMatch(html,/class="workspace-chevron"/);
 });
 
 test("file preview renders multiple tabs and each tab can be closed",()=>{

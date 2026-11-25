@@ -14,7 +14,6 @@ export interface PendingUpload {
 export interface WorkspaceLayoutPreferences {
     navigationClosed: boolean;
     navigationWidth: number;
-    filesClosed: boolean;
     filesWidth: number;
     previewWidth: number;
 }
@@ -96,7 +95,6 @@ export function readWorkspaceLayoutPreferences(): WorkspaceLayoutPreferences {
     return {
         navigationClosed: read("agentmesh.nav.closed", "false") === "true",
         navigationWidth: boundedNavigationWidth(read("agentmesh.nav.width", String(NAVIGATION_DEFAULT_WIDTH))),
-        filesClosed: read("agentmesh.files.closed", "false") === "true",
         filesWidth: boundedWidth(read("agentmesh.files.width", String(FILES_PANEL_DEFAULT_WIDTH))),
         previewWidth: boundedPreviewWidth(read("agentmesh.preview.width", String(FILE_PREVIEW_DEFAULT_WIDTH))),
     };
@@ -107,7 +105,6 @@ export function writeWorkspaceLayoutPreferences(preferences: WorkspaceLayoutPref
         const storage = browserStorage();
         storage?.setItem("agentmesh.nav.closed", String(preferences.navigationClosed));
         storage?.setItem("agentmesh.nav.width", String(preferences.navigationWidth));
-        storage?.setItem("agentmesh.files.closed", String(preferences.filesClosed));
         if (preferences.filesWidth === FILES_PANEL_DEFAULT_WIDTH)
             storage?.removeItem("agentmesh.files.width");
         else

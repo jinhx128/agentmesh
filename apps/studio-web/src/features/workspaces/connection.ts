@@ -29,13 +29,14 @@ export function errorAfterRuntimeRecovery(error: string | undefined): string | u
   return error?.includes("操作未收到确认") ? "刚才的操作未收到确认，请核对消息与会话状态后再试。" : undefined;
 }
 
-/** Hide transport bookkeeping only in the chat projection; keep original audit events and cursor positions. */
+/** Filter quiet events from chat while preserving the original events and pagination cursors. */
 export async function readChatHistory(client: StudioApiClient, workspaceId: string, conversationId: string, isCurrent: () => boolean, { before, afterPosition }: { before?: number; afterPosition?: number } = {}) {
   const route = `/api/v1/conversations/${encodeURIComponent(conversationId)}/timeline?workspaceId=${encodeURIComponent(workspaceId)}`;
   const read = (cursor?: number) => client.getJson<ConversationMessagePage>(route + (cursor === undefined ? "" : "&before=" + cursor));
   const project = (page: ConversationMessagePage): ConversationMessagePage => ({ ...page, entries: page.entries.filter(entry => {
     if (entry.type !== "system") return true;
     const e = entry.event;
+    if (e.kind === "conversation.coordination.set") return false;
     if (e.kind === "queue.frozen" && e.payload?.reason === "service_restart") return false;
     const prefix = `auto-resume:${conversationId}:`;
     return !(e.kind === "conversation.resume" && e.notice?.actor === "desktop" && e.requestId?.startsWith(prefix) && /^\d+$/.test(e.requestId.slice(prefix.length)));
