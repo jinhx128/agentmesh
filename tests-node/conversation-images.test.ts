@@ -5,11 +5,41 @@ import os from "node:os";
 import path from "node:path";
 import { ConversationAttachmentStore } from "../packages/runtime/src/conversations/attachment-store.js";
 import { conversationMaterials } from "../packages/runtime/src/conversations/materials.js";
-import { attachConversationImages, conversationImageBatch, reapConversationImageInputs } from "../packages/runtime/src/conversations/image-input.js";
+import { attachConversationImages, conversationImageBatch, prepareImagePreview, reapConversationImageInputs } from "../packages/runtime/src/conversations/image-input.js";
 import { fileDigest } from "../packages/runtime/src/workspaces/files.js";
 import { InvocationResourcePermits } from "../packages/runtime/src/invocations/resource-permits.js";
+import sharp from "sharp";
+import { randomBytes } from "node:crypto";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/rZkAAAAASUVORK5CYII=", "base64");
+test("invalid or oversized originals fail explicitly; an optimized animation is identified as a first-frame preview", async () => {
+  await assert.rejects(prepareImagePreview(Buffer.alloc(32 * 1024 * 1024 + 1), 'image/png'), /IMAGE_INPUT_ORIGINAL_TOO_LARGE/);
+  await assert.rejects(prepareImagePreview(Buffer.from('not decodable'), 'image/png'), /IMAGE_INPUT_PREVIEW_FAILED/);
+  const animated = await sharp(Buffer.from([255, 0, 0, 0, 0, 255]), { raw: { width: 1, height: 2, channels: 3, pageHeight: 1 } }).gif({ delay: [100, 100] }).toBuffer();
+  const preview = await prepareImagePreview(animated, 'image/gif');
+  assert.equal(preview.firstFrameOnly, true);
+  assert.equal((await sharp(Buffer.from(preview.image.data, 'base64')).metadata()).height, 1);
+});
+test("a large original survives upload unchanged while all eight bounded copies fit the same model turn", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-large-image-")));
+  try {
+    const store = new ConversationAttachmentStore(root), size = 1600;
+    const bytes = await sharp(randomBytes(size * size * 3), { raw: { width: size, height: size, channels: 3 } }).png().toBuffer();
+    assert.ok(bytes.length > 5 * 1024 * 1024);
+    const upload = await store.begin("w", "c", { requestId: "large", name: "desktop.png", mimeType: "image/png", size: bytes.length });
+    for (let at = 0; at < bytes.length; at += 128 * 1024) await store.chunk("w", "c", upload.id, at, bytes.subarray(at, at + 128 * 1024));
+    const completed = await store.complete("w", "c", upload.id);
+    const value: any = { id: "c", workspaceId: "w", participants: [{ id: "a", enabled: true, sessionEpoch: 1 }], attachments: [{ ...completed, conversationId: "c", source: { kind: "upload" }, permissions: [{ participantId: "a", epoch: 1, access: "read" }] }] };
+    const context: any = { messages: [{ attachmentIds: [upload.id] }] };
+    assert.deepEqual(await conversationMaterials({ root } as any, value, "b", context), []);
+    const [material] = await conversationMaterials({ root } as any, value, "a", context);
+    const preview = Buffer.from(material.image!.data, "base64"), meta = await sharp(preview).metadata();
+    assert.equal(material.image!.mimeType, `image/${meta.format}`);
+    assert.equal(meta.width, size); assert.equal(meta.height, size);
+    assert.ok(preview.length <= 2 * 1024 * 1024); assert.deepEqual(await store.read("w", "c", upload.id), bytes);
+    assert.equal(conversationImageBatch(Array.from({ length: 8 }, (_, i) => ({ ...material, id: String(i) })), []).materials.length, 8);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
 test("nine historical images are delivered in bounded batches with the current request first", () => {
   const pending = Array.from({ length: 9 }, (_, index) => ({ id: String(index), name: `${index}.png`, status: "IMAGE_PROVIDED", image: { mimeType: "image/png" as const, data: png.toString("base64") } }));
   const first = conversationImageBatch(pending, ["8"]);

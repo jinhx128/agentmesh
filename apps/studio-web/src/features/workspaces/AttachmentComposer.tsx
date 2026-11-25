@@ -30,9 +30,10 @@ function base64(bytes: Uint8Array) { let text = ""; for (let offset = 0; offset 
 export function draftFileError(files: Array<Pick<File, "name" | "size" | "type">>): string | undefined {
     if (files.length > 16) return "每条消息最多选择 16 个附件。";
     if (files.some(file => file.size > 128 * 1024 * 1024)) return "单个附件不能超过 128 MiB。";
-    if (files.some(file => /^image\/(png|jpeg|gif|webp)$/.test(attachmentMimeType(file.name, file.type)) && file.size > 5 * 1024 * 1024)) return "单张图片不能超过 5 MiB，请压缩后再发送。";
     const images = files.filter(file => /^image\/(png|jpeg|gif|webp)$/.test(attachmentMimeType(file.name, file.type)));
-    if (images.length > 8 || images.reduce((sum, file) => sum + file.size, 0) > 16 * 1024 * 1024) return "每条消息最多发送 8 张图片，图片合计不能超过 16 MiB。";
+    if (images.some(file => file.size > 32 * 1024 * 1024)) return "单张原图最多 32 MiB，请缩小图片后再添加。";
+    if (images.length > 8) return "每条消息最多发送 8 张图片，请分条发送。";
+    if (images.reduce((sum, file) => sum + file.size, 0) > 64 * 1024 * 1024) return "本条消息的原图合计超过 64 MiB，请分条发送。";
     return undefined;
 }
 /** First-message uploads use the same server-owned byte protocol and stable
@@ -92,11 +93,6 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
         if ((attachments.get(attachment.id)?.permissionRevision ?? -1) <= attachment.permissionRevision)
             attachments.set(attachment.id, attachment);
     const uploadFile = async (file: UploadSource) => {
-        if (file.size > 128 * 1024 * 1024) {
-            setError("单个附件不能超过128 MiB。");
-            return;
-        }
-        if (/^image\/(png|jpeg|gif|webp)$/.test(file.type) && file.size > 5 * 1024 * 1024) { setError("单张图片不能超过 5 MiB，请压缩后再发送。"); return; }
         const contentHash = await hashUploadSource(file);
         if (!alive.current) return;
         const prior = uploadsRef.current.find(upload => upload.name === file.name && upload.size === file.size && upload.contentHash === contentHash && ["waiting_file", "failed"].includes(upload.state));
@@ -152,6 +148,7 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
     const enqueueFile = (file: UploadSource) => {
         const error = draftFileError([...selectedFiles.current, ...pendingFiles.current, file]);
         if (error || !alive.current) { if (alive.current && error) setError(error); void file.release?.().catch(() => {}); return; }
+        setError(undefined);
         pendingFiles.current.push(file);
         setPreparing(count => count + 1);
         pendingSources.current = pendingSources.current.then(() => alive.current ? uploadRef.current(file) : undefined).catch(failure => { if (alive.current) setError(String(failure)); }).finally(async () => {

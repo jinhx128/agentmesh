@@ -12,6 +12,7 @@
     "./src/*": "./src/*"
   },
   "dependencies": {
-    "@agentmesh/core": "0.3.5"
+    "@agentmesh/core": "0.3.5",
+    "sharp": "0.35.5"
   }
 }

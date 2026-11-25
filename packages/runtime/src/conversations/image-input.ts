@@ -7,6 +7,36 @@ import type { ConversationMaterial } from "./materials.js";
 
 export interface ConversationImage { mimeType: "image/png" | "image/jpeg" | "image/gif" | "image/webp"; data: string }
 export const MAX_CONVERSATION_IMAGE_BYTES = 5 * 1024 * 1024;
+export const MAX_IMAGE_ORIGINAL_BYTES = 32 * 1024 * 1024;
+const MAX_IMAGE_COUNT = 8, MAX_TURN_IMAGE_BYTES = 16 * 1024 * 1024;
+export const MODEL_IMAGE_TARGET = MAX_TURN_IMAGE_BYTES / MAX_IMAGE_COUNT;
+
+/** Called only for large originals. Decode the first frame with bounded resources;
+ * never transcode the stored attachment or rely on an external executable. */
+export async function prepareImagePreview(bytes: Buffer, mimeType: ConversationImage["mimeType"]) {
+  if (bytes.length > MAX_IMAGE_ORIGINAL_BYTES) throw new Error("IMAGE_INPUT_ORIGINAL_TOO_LARGE");
+  const { default: sharp } = await import("sharp").catch(() => { throw new Error("IMAGE_INPUT_PROCESSOR_UNAVAILABLE"); });
+  try {
+    const source = sharp(bytes, { pages: 1, limitInputPixels: 64 * 1024 * 1024, failOn: "error" });
+    const metadata = await source.metadata();
+    const firstFrameOnly = (metadata.pages ?? 1) > 1;
+    let edge = Math.min(4096, Math.max(metadata.width, metadata.pageHeight ?? metadata.height));
+    for (let pass = 0; pass < 4; pass++) {
+      const resized = source.clone().autoOrient().resize({ width: edge, height: edge, fit: "inside", withoutEnlargement: true }).timeout({ seconds: 15 });
+      if (mimeType === "image/png" && pass === 0) {
+        const png = await resized.clone().png().toBuffer();
+        if (png.length <= MODEL_IMAGE_TARGET) return { image: { mimeType, data: png.toString("base64") }, firstFrameOnly };
+      }
+      const format = metadata.hasAlpha ? "image/webp" : "image/jpeg";
+      const copy = await (metadata.hasAlpha ? resized.webp({ quality: 85, effort: 2 }) : resized.jpeg({ quality: 85 })).toBuffer();
+      if (copy.length <= MODEL_IMAGE_TARGET) return { image: { mimeType: format as ConversationImage['mimeType'], data: copy.toString("base64") }, firstFrameOnly };
+      edge = Math.max(1, Math.floor(edge * Math.sqrt(MODEL_IMAGE_TARGET / copy.length) * 0.9));
+    }
+  } catch (error) {
+    throw new Error("IMAGE_INPUT_PREVIEW_FAILED", { cause: error });
+  }
+  throw new Error("IMAGE_INPUT_PREVIEW_FAILED");
+}
 /** Prioritize attachments on the current request. Remaining authorized history
  * is supplied in bounded batches on later turns, never acknowledged in advance. */
 export function conversationImageBatch(materials: ConversationMaterial[], preferredIds: string[]) {
@@ -15,7 +45,7 @@ export function conversationImageBatch(materials: ConversationMaterial[], prefer
   for (const material of [...materials.filter(item => preferred.has(item.id)), ...materials.filter(item => !preferred.has(item.id))]) {
     if (!material.image) continue;
     const size = Buffer.byteLength(material.image.data, "base64");
-    if (count < 8 && bytes + size <= 16 * 1024 * 1024) { selected.add(material); count++; bytes += size; }
+    if (count < MAX_IMAGE_COUNT && bytes + size <= MAX_TURN_IMAGE_BYTES) { selected.add(material); count++; bytes += size; }
   }
   return { materials: materials.filter(item => !item.image || selected.has(item)),
     deferred: materials.filter(item => item.image && !selected.has(item)).map(({ image, ...metadata }) => ({ ...metadata, status: "IMAGE_DEFERRED", reason: "本轮图片容量已满，尚未提供图像；后续回合分批补充，不得声称已看过。" })) };
@@ -74,7 +104,7 @@ export function attachConversationImages(toolId: string, invocation: PreparedAda
   const registerPermit = (permitId: string) => { if (staging) writeRoomFile(path.join(staging, "permit.json"), JSON.stringify({ schemaVersion: 1, permitId })); };
   if (!images.length) return { invocation, cleanup, registerPermit };
   const bytes = images.map(image => Buffer.from(image.data, "base64"));
-  if (images.length > 8 || bytes.some(content => content.length > MAX_CONVERSATION_IMAGE_BYTES) || bytes.reduce((sum, content) => sum + content.length, 0) > 16 * 1024 * 1024) throw new Error("IMAGE_INPUT_TOO_LARGE");
+  if (images.length > MAX_IMAGE_COUNT || bytes.some(content => content.length > MAX_CONVERSATION_IMAGE_BYTES) || bytes.reduce((sum, content) => sum + content.length, 0) > MAX_TURN_IMAGE_BYTES) throw new Error("IMAGE_INPUT_TOO_LARGE");
   if (bytes.some((content, index) => conversationImageMime(content) !== images[index].mimeType)) throw new Error("IMAGE_INPUT_INVALID");
   const prepared = { ...invocation, command: [...invocation.command] };
   if (toolId === "claude-code-cli") {

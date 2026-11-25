@@ -23,7 +23,10 @@ export function deliveryExplanation(kind: string, code?: string | null): string 
   if (code === "PROVIDER_RESPONSE_INVALID") return "成员回复格式不符合要求，其中的操作未执行。原工具会话已保留，可修改消息后重新发送。";
   if (code === "PROVIDER_PREPARE_FAILED") return "本次未启动：工具准备失败，请检查工具安装、配置及已有登录。";
   if (code === "PROVIDER_FAILED") return "工具执行失败，请核对退出记录及模型服务状态。";
-  if (code === "IMAGE_INPUT_TOO_LARGE") return "图片未发送：单张图片最多 5 MiB，每条消息最多 8 张、合计 16 MiB。请减少图片或压缩后重新发送。";
+  if (code === "IMAGE_INPUT_ORIGINAL_TOO_LARGE") return "原图超过 32 MiB，请缩小后重新添加。";
+  if (code === "IMAGE_INPUT_TOO_LARGE") return "图片未发送：本轮图片超出模型输入预算，请分条发送。";
+  if (code === "IMAGE_INPUT_PREVIEW_FAILED") return "原图已保留，但无法生成模型可读的预览。请缩小图片尺寸或重新导出后再发送。";
+  if (code === "IMAGE_INPUT_PROCESSOR_UNAVAILABLE") return "原图已保留，但本机图片处理组件无法加载。请修复安装后重试。";
   if (code === "IMAGE_INPUT_INVALID") return "图片内容无法识别，请重新选择 PNG、JPEG、GIF 或 WebP 图片。";
   if (code === "IMAGE_INPUT_UNSUPPORTED") return "当前工具无法接收图片，请更换支持图片的工具或模型。";
   if (code === "NATIVE_SESSION_UNAVAILABLE") return "原工具会话无法读取或目录不匹配，本次未取得回复。可先恢复原会话；确实无法恢复时，再确认新建工具会话。";

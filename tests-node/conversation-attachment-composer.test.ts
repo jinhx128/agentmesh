@@ -80,8 +80,13 @@ test("first-message file uploads preserve bytes, authorize all enabled members a
 });
 
 test("draft attachment limits reject oversized images and excess files before any upload", () => {
-  assert.match(draftFileError([{ name: "image.png", type: "", size: 6 * 1024 * 1024 }])!, /5 MiB/);
+  const image = (size: number) => ({ name: "image.png", type: "", size });
+  const mib = 1024 * 1024;
+  assert.equal(draftFileError([image(6 * mib)]), undefined);
+  assert.equal(draftFileError([image(32 * mib), image(32 * mib)]), undefined);
+  assert.match(draftFileError([image(32 * mib + 1)])!, /32 MiB/);
+  assert.match(draftFileError([image(32 * mib), image(32 * mib), image(1)])!, /64 MiB/);
+  assert.match(draftFileError(Array(9).fill(image(1)))!, /8 张/);
   assert.match(draftFileError(Array.from({ length: 17 }, () => ({ name: "x.txt", type: "text/plain", size: 1 })))!, /16/);
-  assert.match(draftFileError(Array.from({ length: 5 }, () => ({ name: "x.jpg", type: "image/jpeg", size: 4 * 1024 * 1024 })))!, /16 MiB/);
   assert.equal(draftFileError([{ name: "x.txt", type: "text/plain", size: 1 }]), undefined);
 });
