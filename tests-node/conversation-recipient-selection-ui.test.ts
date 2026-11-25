@@ -46,3 +46,12 @@ test("the command parser still rejects stale explicit IDs and unknown textual me
     type: "command", command: { kind: "send", text: "你好", participantIds: ["b", "a"], attachmentIds: [], routingVersion: 1, expectedPrimaryRevision: 0 },
   });
 });
+
+test("@所有人 addresses exactly the enabled team, including when replacing recipients of a revision", () => {
+  for (const messageOnly of [true, false]) {
+    const parsed = parseConversationComposer("@Beta @所有人 @Alpha 一起看看", conversation, { participantIds: ["b"], messageOnly });
+    assert.deepEqual(parsed, { type: "command", command: { kind: "send", text: "一起看看", participantIds: ["a", "b"], attachmentIds: [], routingVersion: 1, expectedPrimaryRevision: 0 } });
+  }
+  assert.throws(() => parseConversationComposer("@所有人", conversation), /请输入消息或选择附件/);
+  assert.throws(() => parseConversationComposer("/主 @所有人", conversation), /不存在或已退出/);
+});

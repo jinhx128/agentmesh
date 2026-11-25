@@ -1,6 +1,11 @@
 import type { ConversationCommand, ConversationView } from "@agentmesh/sdk";
 
 export const conversationSlashCommands = ["进度", "暂停", "继续", "取消", "重试", "邀请", "主"] as const;
+export const everyoneMention = "所有人";
+export function allowsEveryoneMention(text: string, messageOnly = false): boolean {
+  const command = /^\/(\S+)/.exec(text.trimStart())?.[1];
+  return messageOnly || !conversationSlashCommands.some(item => item === command);
+}
 export function insertConversationSlash(command: string, draft = ""): string {
   const prefix = /^\/([^\s]*)(?:\s+|$)/.exec(draft);
   const rest = prefix && conversationSlashCommands.some(item => item.startsWith(prefix[1])) ? draft.slice(prefix[0].length) : draft;
@@ -24,12 +29,17 @@ export function parseConversationComposer(text: string, value: ConversationView,
   if (!input && !attachmentIds.length) throw new Error("请输入消息或选择附件");
   const match = options.messageOnly ? null : /^\/([^\s]+)(?:\s+|$)/.exec(input), command = match?.[1];
   let rest = match ? input.slice(match[0].length).trim() : input;
-  const mentioned = [...(options.participantIds ?? [])];
+  let mentioned = [...(options.participantIds ?? [])];
+  const members = value.participants.filter(member => member.enabled);
   while (rest.startsWith("@")) {
     const token = /^@([^\s]+)(?:\s+|$)/.exec(rest); if (!token) break;
-    const member = value.participants.find(member => member.enabled && (member.name === token[1] || member.id === token[1]));
-    if (!member) throw new Error(`成员 ${token[1]} 不存在或已退出`);
-    if (!mentioned.includes(member.id)) mentioned.push(member.id);
+    if (token[1] === everyoneMention && members.length > 1 && allowsEveryoneMention(input, options.messageOnly)) {
+      mentioned = members.map(member => member.id);
+    } else {
+      const member = members.find(member => member.name === token[1] || member.id === token[1]);
+      if (!member) throw new Error(`成员 ${token[1]} 不存在或已退出`);
+      if (!mentioned.includes(member.id)) mentioned.push(member.id);
+    }
     rest = rest.slice(token[0].length).trim();
   }
   if (mentioned.some(id => !value.participants.some(member => member.id === id && member.enabled))) throw new Error("寻址成员已变化，请重新选择");
@@ -56,6 +66,7 @@ export function parseConversationComposer(text: string, value: ConversationView,
   }
   // Older draft prefixes remain message shortcuts; they never create a product work object.
   const legacyText = command === "总结" ? `请总结当前消息中已验证的进展和未完成项。${rest}` : rest;
+  if (!legacyText && !command && !attachmentIds.length) throw new Error("请输入消息或选择附件");
   const body = command && !["交办", "补充", "总结"].includes(command) ? input : legacyText || "请查看已发送的附件";
   return { type: "command", command: { kind: "send", text: body, ...(mentioned.length ? { participantIds: mentioned } : {}), attachmentIds, routingVersion: 1, expectedPrimaryRevision: value.primaryRevision } };
 }
