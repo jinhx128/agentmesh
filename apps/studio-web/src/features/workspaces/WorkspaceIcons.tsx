@@ -24,6 +24,13 @@ export function FolderIcon({ size = 17, className, open = false }: IconProps & {
   </svg>;
 }
 
+export function SearchIcon({ size = 20 }: IconProps) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+    <circle cx="10.5" cy="10.5" r="7"/>
+    <path d="m16 16 5 5" strokeLinecap="round"/>
+  </svg>;
+}
+
 export function FileIcon({ size = 17, className }: IconProps) {
   return <svg className={className} width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true">
     <path d="M5.1 2.6h6.15l3.65 3.7v10.05c0 .58-.47 1.05-1.05 1.05H5.1c-.58 0-1.05-.47-1.05-1.05V3.65c0-.58.47-1.05 1.05-1.05Z" fill="currentColor" opacity=".12"/>

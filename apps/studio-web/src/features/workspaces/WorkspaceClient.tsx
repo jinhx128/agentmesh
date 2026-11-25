@@ -85,7 +85,6 @@ export function WorkspaceClient() {
             if (active) {
                 const available = value.workspaces.filter(w => w.enabled !== false);
                 setWorkspaces(available);
-                setWorkspaceId(previous => previous || available[0]?.id || "");
                 setError(errorAfterRuntimeRecovery);
             }
         }).catch(failure => { if (active) {
@@ -180,10 +179,8 @@ export function WorkspaceClient() {
         }
     };
     const startCreate = (scope?: string) => {
-        if (scope && scope !== workspaceId) {
-            setWorkspaceId(scope);
-            setSelected("");
-        }
+        setWorkspaceId(scope ?? "");
+        setSelected("");
         setCreating(true); setManual(false); setSettings(false); setRecords(undefined);
         setError(undefined);
     };

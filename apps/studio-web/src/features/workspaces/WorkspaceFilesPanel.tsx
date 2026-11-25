@@ -4,7 +4,7 @@ import type { ConversationView, ConversationCommand } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
 import { clearWorkspaceFilePath, readWorkspaceFilePath, writeWorkspaceFilePath } from "./storage.js";
 import type { WorkspaceFilePreviewData, WorkspaceFilePreviewTab } from "./WorkspaceFilePreview.js";
-import { ChevronIcon, FileIcon, FolderIcon } from "./WorkspaceIcons.js";
+import { ChevronIcon, FileIcon, FolderIcon, SearchIcon } from "./WorkspaceIcons.js";
 import { isRuntimeConnectionError } from "./connection.js";
 import { conversationErrorMessage } from './errors.js';
 
@@ -179,7 +179,7 @@ export function WorkspaceFilesPanel({ client, conversation, onOpenFile, onRefere
     </div>;
   };
   const visible = searchResults ?? tree[""] ?? [];
-  return <Stack gap="xs" className="workspace-file-tree"><TextInput className="workspace-file-search" aria-label="搜索文件名" placeholder="搜索文件名" leftSection="⌕" value={query} onChange={event => { if (!needsConfirmation) setError(undefined); setQuery(event.currentTarget.value); }}/>{error && <Alert color="red">{error}
+  return <Stack gap="xs" className="workspace-file-tree"><TextInput className="workspace-file-search" aria-label="搜索文件名" placeholder="搜索文件名" leftSection={<SearchIcon/>} leftSectionPointerEvents="none" value={query} onChange={event => { if (!needsConfirmation) setError(undefined); setQuery(event.currentTarget.value); }}/>{error && <Alert color="red">{error}
     {needsConfirmation && <Stack gap={4} mt="xs">{manualPath !== undefined && <TextInput aria-label="原工作空间完整路径" placeholder="输入原工作空间完整路径" value={manualPath} onChange={event => setManualPath(event.currentTarget.value)}/>}<Button size="compact-xs" variant="light" loading={confirming} disabled={manualPath !== undefined && !manualPath.trim()} onClick={() => void confirmDirectory()}>{manualPath === undefined ? "重新选择原目录…" : "确认原目录"}</Button></Stack>}
   </Alert>}<div className="workspace-file-tree-list" aria-label="工作空间文件树">{visible.map(entry => searchResults ? <div key={entry.path} className="workspace-file-search-result"><button className="workspace-file-tree-row is-file" title={entry.path} onClick={() => entry.kind === "directory" ? void revealDirectory(entry) : void openFile(entry)}>{entry.kind === "directory" ? <span className="workspace-file-tree-folder"><FolderIcon size={18}/></span> : <span className="workspace-file-tree-file"><FileIcon size={17}/></span>}<span>{entry.path}</span></button></div> : renderEntry(entry, 0))}{!error && !!root && !visible.length && !loading.size && <Text size="xs" c="dimmed" className="workspace-file-tree-empty">{query ? "没有匹配文件" : "目录为空"}</Text>}</div></Stack>;
 }
