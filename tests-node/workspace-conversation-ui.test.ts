@@ -62,7 +62,7 @@ test("failed team deliveries display each member's own startup or protocol cause
     attempts: [{ id: "tb", state: "failed", code: "PROVIDER_PROTOCOL_INVALID" }, { id: "ta", state: "failed", code: "NATIVE_BINDING_CONFIG_CHANGED" }] };
   const c: any = { id: "c", workspaceId: "w", state: "active", revision: 1, participants: [{ id: "a", name: "Gemini" }, { id: "b", name: "OpenCode" }], executions: [execution("xa", "a"), execution("xb", "b")], transport: { queue: { frozen: false }, messages: [message] } };
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: c, messages: [message], onEarlier() {}, onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
-  assert.match(html, /Gemini · 未启动，绑定需核对/);
+  assert.match(html, /Gemini · 原工具会话的配置已变化，本次未启动/);
   assert.match(html, /OpenCode · 回复校验未通过/);
   assert.match(html, /工具配置或启动环境/); assert.match(html, /原生工具活动/);
   assert.doesNotMatch(html, /请查看该消息的实际调用证据和恢复状态/);

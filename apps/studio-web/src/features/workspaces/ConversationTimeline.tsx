@@ -1,7 +1,7 @@
 import { memo, useState } from "react";
 import { renderMarkdownBlocks } from "../../app/markdown.js";
 import { Alert, Button, Popover } from "@mantine/core";
-import type { ConversationView, ConversationCommand, MessageEvidence, ConversationTimelineEntry } from "@agentmesh/sdk";
+import type { ConversationView, ConversationCommand, MessageExecution, MessageEvidence, ConversationTimelineEntry } from "@agentmesh/sdk";
 import { deliveryExplanation } from "./model.js";
 import { QueuedMessageActions } from "./QueuedMessageActions.js";
 import { IntentMessageActions } from "./IntentMessageActions.js";
@@ -20,6 +20,27 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
   const [commandError, setCommandError] = useState<string>();
   const member = (id: string) => conversation.participants.find(p => p.id === id)?.name ?? "已退出成员";
   const visible = messages.filter(message => !message.internal || !message.executionId);
+  const lookup = new Map([...(conversation.transport?.messages ?? []), ...messages].map(m => [m.id, m]));
+  const anchors = new Map<string, MessageExecution[]>();
+  const roots = new Set<string>();
+  const visibleIds = new Set(visible.map(m => m.id));
+  const lastReply = new Map<string, Message>();
+  const lastOwnerReply = new Map<string, Message>();
+  const owners = new Map(conversation.executions?.map(e => [e.id, e.ownerParticipantId]));
+  for (const message of visible) {
+    if (!message.executionId || !message.senderParticipantId) continue;
+    lastReply.set(message.executionId, message);
+    if (message.senderParticipantId === owners.get(message.executionId) && !message.delegationId) lastOwnerReply.set(message.executionId, message);
+  }
+  for (const execution of conversation.executions ?? []) {
+    roots.add(execution.rootMessageId);
+    const anchor = lastOwnerReply.get(execution.id)?.id ?? lastReply.get(execution.id)?.id ?? execution.rootMessageId;
+    if (!visibleIds.has(anchor)) continue;
+    const attached = anchors.get(anchor) ?? [];
+    attached.push(execution);
+    anchors.set(anchor, attached);
+  }
+  const renderEvidence = (id: string) => evidence?.messageId === id ? <div className="timeline-evidence"><p>{evidence.reason}</p>{lookup.get(id)?.classificationAttempts?.map(attempt => <p key={attempt.id}>旧版判断 · {statusName(attempt.state)}{attempt.code ? ` · ${attempt.code}` : ""}{attempt.processGroup ? ` · 进程组 ${attempt.processGroup.pid}` : ""}</p>)}{evidence.attempts.map(a => <p key={a.id}>epoch {a.epoch} · {statusName(a.state)} · {a.unspawned ? "确认未启动" : "可能已执行"}</p>)}{evidence.nextAction === "permit_recovery" && <Button size="compact-xs" onClick={onRecovery}>打开恢复中心</Button>}{evidence.canRetry && <Button size="compact-xs" onClick={() => void onCommand({ kind: "retry", messageId: id }).catch(failure => setCommandError(failure instanceof Error ? failure.message : "重试未完成，请核对后再试。"))}>明确重试未启动的尝试</Button>}</div> : <span>读取证据中…</span>;
   const timeline: ConversationTimelineEntry[] = entries ?? visible.map(message => ({ type: "message", message, position: message.sequence }));
   const legacy = timeline.filter((entry): entry is Extract<ConversationTimelineEntry, { type: "system" }> => entry.type === "system" && !!entry.legacy);
   return <div className="conversation-timeline" role="log" aria-label="当前会话全部成员的统一消息记录">
@@ -33,8 +54,10 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
       const failureCode = message.attempts?.at(-1)?.code, name = message.senderParticipantId ? member(message.senderParticipantId) : "你";
       const recipients = (message.effectiveParticipantIds ?? message.addressedParticipantIds).map(member).join("、");
       const work = conversation.work?.find(w => w.authority.originMessageId === message.id);
-      const executions = (conversation.executions ?? []).filter(e => e.rootMessageId === message.id || e.id === message.executionId
-        && !visible.some(m => m.id === e.rootMessageId) && visible.filter(m => m.executionId === e.id).at(-1)?.id === message.id);
+      const executions = anchors.get(message.id) ?? [];
+      const hasExecution = roots.has(message.id) || executions.length > 0;
+      const deliveryProblem = !message.senderParticipantId && ["failed", "unknown"].includes(message.status) && !hasExecution;
+      const deliveryPending = !message.senderParticipantId && (message.status === "queued" || !hasExecution && message.status === "running");
       const recipientLabel = message.routing?.mode === "coordinated" ? coordinatedLabel(conversation, message.addressedParticipantIds, message.routing.coordinatorParticipantId) : `发到本会话 · ${recipients} 接收`;
       const isLast = !!onEdit && conversation.capabilities?.messageRevisions && message.id === conversation.lastUserMessageId && !message.senderParticipantId && !message.internal && conversation.state !== "deleted";
       const source = message.executionId ? visible.find(m => m.supersededBy && (m.executionId === message.executionId || conversation.executions?.some(e => e.id === message.executionId && e.rootMessageId === m.id))) : undefined;
@@ -48,16 +71,17 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
           {message.senderParticipantId && !message.internal ? <MemberReply text={message.text}/> :
             <div className="timeline-message-text">{message.internal ? `历史工作步骤已派发给 ${recipients}，实际结果见成员回复与执行证据。` : message.text}</div>}
           {(message.attachmentIds ?? []).map(id => { const attachment = conversation.attachments?.find(a => a.id === id); return <button key={id} className="timeline-file-reference" onClick={() => onAttachment(id)}>▱ {attachment?.name ?? "附件不可用"}{attachment ? ` · ${attachment.size} 字节` : ""}</button>; })}
-          {executions.map(execution => <MessageExecutionStatus key={execution.id} execution={execution} conversation={conversation} onCommand={onCommand}/>)}
+          {executions.map(execution => <MessageExecutionStatus key={execution.id} execution={execution} conversation={conversation} messages={lookup} onCommand={onCommand} onDetails={onEvidence} renderEvidence={renderEvidence}/>)}
           {work && <><details className="timeline-legacy-work"><summary>历史工作 · {work.goal.title} · {statusName(work.goal.state)}</summary><ul>{work.tasks.map(t => <li key={t.id}>{statusName(t.state)} · {t.title}{t.ownerId ? ` · ${member(t.ownerId)}` : ""}</li>)}</ul></details><RequestCloseAction closure={conversation.requestClosures?.find(item => item.workItemId === work.goal.id)} conversation={conversation} onCommand={onCommand}/></>}
           {message.previousVersions?.length ? <details className="timeline-message-version"><summary>修改前的版本（{message.previousVersions.length}）</summary>{message.previousVersions.map(v => <div key={v.revision}><small>版本 {v.revision + 1} · {v.addressedParticipantIds.map(member).join("、")} · {new Date(v.revisedAt).toLocaleString("zh-CN")}</small><p className="timeline-message-text">{v.text}</p>{v.attachmentIds.map(id => <button key={id} onClick={() => onAttachment(id)}>{conversation.attachments?.find(a => a.id === id)?.name ?? "旧附件"}</button>)}</div>)}</details> : null}
           {!old && <><IntentMessageActions message={message} onCommand={onCommand}/>
           <QueuedMessageActions message={message} revision={conversation.revision} disabled={!!conversation.pendingControl || conversation.state === "deleted"} hideEdit={!!isLast} onCommand={onCommand}/></>}
           {isLast && <Button size="compact-xs" variant="subtle" onClick={() => onEdit?.(message)}>修改消息</Button>}
-          {(!executions.length || message.status === "unknown") && ["unknown", "failed"].includes(message.status) && message.intentStatus !== "failed" && <Alert color="orange" mt="xs">{deliveryExplanation(message.status, failureCode)}</Alert>}
-          <div className="timeline-message-footer"><span>{waitingForStop ? "等待原请求停止 · 暂未发送修正版" : message.senderParticipantId && message.status === "succeeded" ? "已回复" : message.status === "queued" && (reconnecting || conversation.transport?.queue.frozen && conversation.transport.queue.reason === "service_restart") ? "已排队 · 等待重连" : statusName(message.status)}</span><details onToggle={event => { if (event.currentTarget.open) onEvidence(message.id); }}><summary>投递证据与恢复</summary>
-            {evidence?.messageId === message.id ? <div className="timeline-evidence"><p>{evidence.reason}</p>{message.classificationAttempts?.map(attempt => <p key={attempt.id}>旧版判断 · {statusName(attempt.state)}{attempt.code ? ` · ${attempt.code}` : ""}{attempt.processGroup ? ` · 进程组 ${attempt.processGroup.pid}` : ""}</p>)}{evidence.attempts.map(a => <p key={a.id}>epoch {a.epoch} · {statusName(a.state)} · {a.unspawned ? "确认未启动" : "可能已执行"}</p>)}{evidence.nextAction === "permit_recovery" && <Button size="compact-xs" onClick={onRecovery}>打开恢复中心</Button>}{evidence.canRetry && <Button size="compact-xs" onClick={() => void onCommand({ kind: "retry", messageId: message.id }).catch(failure => setCommandError(failure instanceof Error ? failure.message : "重试未完成，请核对后再试。"))}>明确重试未启动的尝试</Button>}</div> : <span>读取证据中…</span>}
-          </details></div>
+          {deliveryProblem && message.intentStatus !== "failed" && <Alert color="orange" mt="xs">{deliveryExplanation(message.status, failureCode)}</Alert>}
+          {(waitingForStop || deliveryPending || deliveryProblem) && <div className="timeline-message-footer">
+            {(waitingForStop || deliveryPending) && <span>{waitingForStop ? "等待原请求停止 · 暂未发送修正版" : message.status === "queued" && (reconnecting || conversation.transport?.queue.reason === "service_restart" && conversation.transport.queue.frozen) ? "已排队 · 等待重连" : statusName(message.status)}</span>}
+            {deliveryProblem && <details onToggle={event => { if (event.currentTarget.open) onEvidence(message.id); }}><summary>查看详情</summary>{renderEvidence(message.id)}</details>}
+          </div>}
         </div>
       </article>;
       return old ? <details key={message.id} className="timeline-message-version"><summary>旧版本 · {name}{message.supersededBy ? "的请求" : "的回复"}</summary>{article}</details> : article;

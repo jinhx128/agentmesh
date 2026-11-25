@@ -80,3 +80,24 @@ test("normal active requests do not show an unconfirmed-exit warning, and waitin
   assert.equal(parsed.type, "command");
   if (parsed.type === "command") assert.deepEqual(parsed.command, { kind: "execution.control", executionId: "e", action: "resume", expectedExecutionRevision: 3, text: "use violet" });
 });
+
+test("partial team failures stay with their final summary across overlapping requests", () => {
+  const make = (id: string, sequence: number, fields = {}): any => ({ id, sequence, text: id, addressedParticipantIds: ["a"], status: "succeeded", ...fields });
+  const root = make("question", 1), interim = make("interim", 2, { senderParticipantId: "a", executionId: "e" });
+  const failed = make("assigned", 3, { internal: true, executionId: "e", status: "failed", deliveries: [{ participantId: "b", turnId: "turn" }], attempts: [{ id: "turn", code: "PROVIDER_RESPONSE_INVALID" }] });
+  const other = make("unrelated", 4), closing = make("closing", 5, { internal: true, executionId: "e", deliveries: [{ outputMessageId: "summary" }] });
+  const final = make("summary", 6, { senderParticipantId: "a", executionId: "e", inputMessageIds: [closing.id] });
+  const show = (summarized: boolean) => {
+    const messages = [root, interim, failed, other, ...(summarized ? [closing, final] : [])];
+    const execution: any = { id: "e", rootMessageId: root.id, state: "failed", ownerParticipantId: "a", resultMessageId: summarized ? final.id : interim.id, closingMessageId: closing.id,
+      delegations: [{ id: "work", ownerParticipantId: "b", state: "failed", dispatchMessageId: failed.id }], budget: { calls: 3, elapsedMs: 120, maxCalls: 8 } };
+    return render(React.createElement(ConversationTimeline, { conversation: { ...value, executions: [execution] }, messages, onEarlier() {}, async onCommand() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} }));
+  };
+  const html = show(true), articles = html.split('<article ').slice(1);
+  assert.equal(articles.length, 4);
+  assert.doesNotMatch(articles.slice(0,3).join(''), /查看详情|未能解析|执行回执|投递证据与恢复/);
+  assert.match(articles[3], /B 的回复未能解析，本次汇总未包含它的结果/);
+  const interrupted = show(false).split('<article ').slice(1);
+  assert.match(interrupted[1], /未生成最终汇总/);
+  assert.doesNotMatch(interrupted[2], /未生成最终汇总/);
+});
