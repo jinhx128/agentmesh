@@ -146,7 +146,12 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     <Popover position="top-end" offset={6} width="min(288px, calc(100vw - 24px))" withinPortal trapFocus>
       <Popover.Target><button type="button" className="composer-routing-trigger" title={routingLabel}>选择成员<ChevronIcon open size={14}/></button></Popover.Target>
       <Popover.Dropdown className="composer-recipient-menu">
-        <div className="composer-recipient-heading">参与成员<small>留空时发给主 Agent</small></div>
+        <div className="composer-recipient-heading">
+          <span>参与成员</span>
+          {members.length > 1 && conversation.primaryCoordination !== undefined
+            ? <PrimaryCoordinationSwitch checked={conversation.primaryCoordination} disabled={busy || reconnecting || !onCoordinationChange} onChange={enabled => onCoordinationChange?.(enabled)}/>
+            : <small>留空时发给主 Agent</small>}
+        </div>
         <div className="composer-recipient-list">
           {recipientChoices.map(({ id, name }) => {
             const locked = lockPrimary && id === primary?.id;
@@ -159,7 +164,6 @@ export function ConversationComposer({ client, conversation, text, onText, optio
         </div>
       </Popover.Dropdown>
     </Popover>
-    {members.length > 1 && conversation.primaryCoordination !== undefined && <PrimaryCoordinationSwitch checked={conversation.primaryCoordination === true} disabled={busy || reconnecting || !onCoordinationChange} onChange={enabled => onCoordinationChange?.(enabled)}/>}
     <span className="composer-routing-summary" title={routingLabel}>{routingLabel}</span>
   </div>
     <Group gap="xs" className="composer-send-actions">
