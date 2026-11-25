@@ -1,6 +1,7 @@
 import type { Conversation, ConversationTransport } from "@agentmesh/core";
 import { fileAccess } from "../workspaces/file-scope.js";
 import { attachmentAccess } from "./attachments.js";
+import { ConversationControlError } from "./control-error.js";
 import { queueSequence } from "./member-queue.js";
 import { requestStateCandidates, type RequestState } from "./context-state.js";
 
@@ -26,7 +27,16 @@ export function visibleConversationMessages(value: Conversation, participantId: 
   return messages.filter(message => visible(message.id)).map(({ previousVersions: _versions, revisionOf: _previous, supersededBy: _next, ...safe }) => safe);
 }
 
-export function causalConversationMessages(value: Conversation, participantId: string, requiredMessageId?: string) {
+/** Revisions remain provenance for visibility checks, but their text is no longer an input. */
+export function supersededContextIds(value: Conversation) {
+  const messages = value.transport?.messages ?? [];
+  const replaced = new Set(messages.filter(m => m.supersededBy).map(m => m.id));
+  const executions = new Set(value.executions?.filter(e => replaced.has(e.rootMessageId)).map(e => e.id));
+  for (const message of messages) if (message.executionId && executions.has(message.executionId)) replaced.add(message.id);
+  return replaced;
+}
+
+export function causalConversationMessages(value: Conversation, participantId: string, requiredMessageId?: string, replaced = supersededContextIds(value)) {
   const messages = value.transport?.messages ?? [], byId = new Map(messages.map(message => [message.id, message]));
   const source = requiredMessageId ? byId.get(requiredMessageId) : undefined;
   const execution = source?.executionId ? value.executions?.find(e => e.id === source.executionId && !["completed", "failed", "cancelled"].includes(e.state)) : undefined;
@@ -44,16 +54,16 @@ export function causalConversationMessages(value: Conversation, participantId: s
     causalMemo.set(message.id, allowed); return allowed;
   };
   // A reply may be appended after an already queued request. Include prior replies, never future requests.
-  const replaced = new Set(messages.filter(m => m.supersededBy).map(m => m.id));
-  const replacedExecutions = new Set(value.executions?.filter(e => replaced.has(e.rootMessageId)).map(e => e.id));
-  return visibleConversationMessages(value, participantId).filter(message => !replaced.has(message.id) && !(message.executionId && replacedExecutions.has(message.executionId)) && (message.status !== "cancelled" || execution && (message.id === execution.rootMessageId || message.executionId === execution.id))
+  return visibleConversationMessages(value, participantId).filter(message => !replaced.has(message.id) && (message.status !== "cancelled" || execution && (message.id === execution.rootMessageId || message.executionId === execution.id))
     && (!message.intentStatus || message.intentStatus === "classified" || message.id === requiredMessageId) && causal(message));
 }
 
 export function conversationContext(value: Conversation, participantId: string, maxBytes = 128 * 1024, requiredMessageId?: string, knownMessages: ReadonlySet<string> = new Set(), knownStates: ReadonlySet<string> = new Set()) {
-  const allVisible = causalConversationMessages(value, participantId, requiredMessageId);
+  const replaced = supersededContextIds(value);
+  const allVisible = causalConversationMessages(value, participantId, requiredMessageId, replaced);
   const visible = allVisible.filter(m => m.id === requiredMessageId || !knownMessages.has(m.id)), selected: Message[] = [];
   const required = requiredMessageId ? visible.find(message => message.id === requiredMessageId) : undefined;
+  if (requiredMessageId && !required) throw new ConversationControlError(409, "HISTORY_SCOPE_DENIED");
   let bytes = 0;
   const add = (message: Message, necessary = false) => {
     if (selected.some(m => m.id === message.id)) return;
@@ -67,7 +77,9 @@ export function conversationContext(value: Conversation, participantId: string, 
     const seen = new Set<string>();
     const include = (id: string) => {
       if (seen.has(id)) return; seen.add(id);
-      const m = byId.get(id); if (!m) throw new Error("HISTORY_SCOPE_DENIED");
+      // Visibility of the required message already checked every ancestor.
+      if ((required.internal || required.executionId) && replaced.has(id)) return;
+      const m = byId.get(id); if (!m) throw new ConversationControlError(409, "HISTORY_SCOPE_DENIED");
       // Runtime-owned continuations can be public user replies. Their ancestry
       // remains an access constraint, not an instruction to resend all history.
       if (required.internal || required.executionId) { if (!knownMessages.has(id)) add(m); return; }

@@ -1,7 +1,8 @@
+import { ConversationControlError } from "./control-error.js";
 import type { Conversation } from "@agentmesh/core";
 import type { createConversationApi } from "./api.js";
 import type { conversationContext } from "./context.js";
-import { conversationContext as buildContext, visibleConversationMessages } from "./context.js";
+import { conversationContext as buildContext, supersededContextIds, visibleConversationMessages } from "./context.js";
 import { freezeConversationTurn, assertParticipantIdle, settleConversationControl } from "./lifecycle.js";
 import { randomUUID } from "node:crypto";
 import { ConversationIntentDispatch, type ConversationIntentClassifierLike } from "./intent-dispatch.js";
@@ -90,10 +91,12 @@ export class ConversationExecutor {
             const work = value.work?.find(work => work.goal.id === turn.workItemId);
             const execution = messageExecution(value, turn);
             const visible = visibleConversationMessages(value, participantId);
+            const superseded = supersededContextIds(value);
             const needed = [execution?.rootMessageId, work?.authority.originMessageId, ...(source.inputMessageIds ?? []), ...(turn.taskId ? [] : (work?.supplements ?? []).filter(item => turn.supplementIds?.includes(item.id)).map(item => item.messageId))].filter((id): id is string => !!id);
             for (const id of needed) {
               const item = visible.find(item => item.id === id);
-              if (!item) throw new Error("HISTORY_SCOPE_DENIED");
+              if (!item) throw new ConversationControlError(409, "HISTORY_SCOPE_DENIED");
+              if (superseded.has(id)) continue;
               if (!context.messages.some(message => message.id === id)) {
                 const size = Buffer.byteLength(item.text) + 256;
                 const used = context.messages.reduce((sum, message) => sum + Buffer.byteLength(message.text) + 256, 0);

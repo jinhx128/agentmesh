@@ -317,8 +317,20 @@ export function resumeMessageExecutions(value: Conversation): void {
 
 export function retryMessageExecution(value: Conversation, message: Message): void {
   for (const execution of value.executions ?? []) if (execution.rootMessageId === message.id || execution.id === message.executionId) {
-    if (execution.state !== "failed" || execution.pendingControl) reject("EXECUTION_RETRY_UNSAFE");
+    const edge = message.delegationId && execution.delegations.find(d => d.id === message.delegationId && d.dispatchMessageId === message.id);
+    const retryChild = !!edge && edge.state === "failed" && !!coordinatedExecutionRoot(value, execution);
+    if (execution.pendingControl || (execution.state !== "failed" && !(retryChild && execution.state === "active"))) reject("EXECUTION_RETRY_UNSAFE");
     if (execution.budget.calls >= execution.budget.maxCalls || execution.budget.elapsedMs >= execution.budget.maxDurationMs) reject("EXECUTION_BUDGET_EXHAUSTED");
-    execution.state = "active"; execution.revision++;
+    if (retryChild && edge) {
+      if (execution.closingMessageId) {
+        const closing = value.transport?.messages.find(m => m.id === execution.closingMessageId);
+        const attempt = closing?.attempts?.at(-1);
+        if (closing?.status !== "failed" || attempt?.state !== "failed" || !attempt.unspawned || attempt.startedAt !== null) reject("EXECUTION_RETRY_UNSAFE");
+        execution.closingMessageId = null; // Generate a summary from the new child receipts.
+      }
+      edge.state = message.reviewTask ? "reviewing" : "queued";
+      edge.revision++; delete edge.failureCode;
+    }
+    if (execution.state === "failed") { execution.state = "active"; execution.revision++; }
   }
 }

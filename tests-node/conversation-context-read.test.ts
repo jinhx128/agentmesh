@@ -92,3 +92,15 @@ test("incremental state material shares the 100-record/128KiB budget and source 
     assert.equal(denied.requestStates.length, 0); assert.equal(denied.omittedCount, 0);
   } finally { await executor.stop(); }
 }));
+
+test('a delegated revision retains provenance but never reinserts replaced text into the prompt', () => coordinationFixture(async ({ value }) => {
+  const message = (id: string, sequence: number) => ({ id, text: id, sequence, primaryRevision: 0, addressedParticipantIds: ['b'], status: 'queued' as const, createdAt: new Date().toISOString() });
+  const old = { ...message('old', 1), supersededBy: 'current' };
+  const current = { ...message('current', 2), revisionOf: 'old' };
+  const job = { ...message('delegation', 3), internal: true, inputMessageIds: ['old', 'current'] };
+  value.transport!.messages = [old, current, job];
+  const ctx = conversationContext(value, 'b', 128 * 1024, job.id);
+  assert.deepEqual(ctx.messages.map(m => m.id), ['current', 'delegation']);
+  value.participants.find(p => p.id === 'b')!.joinedSequence = 1;
+  assert.throws(() => conversationContext(value, 'b', 128 * 1024, job.id), /HISTORY_SCOPE_DENIED/);
+}));

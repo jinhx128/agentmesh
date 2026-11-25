@@ -137,3 +137,25 @@ test("cancel waits for all child exits, preserves unknown, and never accepts a l
     assert.equal(e.pendingControl, "cancel"); assert.notEqual(e.state, "completed"); assert.equal(e.delegations.length, 2); assert.equal(current.turns!.filter(t => t.state === "unknown").length, 1); assert.equal(current.transport!.queue.frozen, true);
   } finally { wait.release(); await assert.rejects(executor.stop(), /WAITING_RECONCILE/); }
 }));
+
+test('two unstarted child steps can retry after an unstarted summary without replaying the coordinator plan', () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId);
+  let repaired = false, plans = 0;
+  const replies: string[] = [];
+  const executor = new ConversationExecutor(api, { async run({ turn }) {
+    if (turn.messageId === root.messageId) { plans++; return done('plan', [delegate('b'), delegate('c')]); }
+    if (!repaired) return { state: 'failed', code: 'preflight', text: '', unspawned: true, startedAt: null, endedAt: new Date().toISOString() };
+    replies.push(turn.participantId); return done('result');
+  } });
+  try {
+    for (let i = 0; i < 6; i++) { await executor.tick(); await executor.idle(); }
+    const previous = api.store.read(value.workspaceId, value.id).executions![0];
+    assert.equal(previous.state, 'failed');
+    repaired = true;
+    for (const edge of previous.delegations) await client.command(value.workspaceId, value.id, { kind: 'retry', messageId: edge.dispatchMessageId! }, undefined, api.store.read(value.workspaceId, value.id).revision);
+    for (let i = 0; i < 6; i++) { await executor.tick(); await executor.idle(); }
+    const after = api.store.read(value.workspaceId, value.id).executions![0];
+    assert.equal(after.state, 'completed'); assert.notEqual(after.closingMessageId, previous.closingMessageId);
+    assert.equal(plans, 1); assert.deepEqual(replies.sort(), ['a', 'b', 'c']);
+  } finally { await executor.stop(); }
+}));
