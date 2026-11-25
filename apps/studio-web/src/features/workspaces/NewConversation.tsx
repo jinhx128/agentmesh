@@ -164,6 +164,10 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
     setLocalError(undefined);
   };
   const membersReady = members.length <= MAX_DRAFT_MEMBERS && !draftMemberIssue(members);
+  const memberNames = members.map((member, index) => member.name || `成员 ${index + 1}`);
+  const primaryIndex = Number(primary);
+  const primaryName = memberNames[primaryIndex];
+  const otherNames = memberNames.filter((_, index) => index !== primaryIndex).join("、");
   const send = async () => {
     if (busy || readingFilesRef.current) return;
     setLocalError(undefined);
@@ -191,7 +195,12 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
       {localError && <ConversationErrorNotice message={localError}>{!membersReady && <Button size="compact-xs" variant="subtle" onClick={openConfig}>配置成员</Button>}{creationFailure?.message === localError && creationFailure.refreshTools && <Button size="compact-xs" variant="subtle" loading={directory.loading} onClick={() => void getToolCatalog(client).refresh()}>刷新工具</Button>}</ConversationErrorNotice>}
       <div className="new-conversation-context">
         <WorkspacePicker workspaces={workspaces} workspaceId={workspaceId} busy={busy} onWorkspace={onWorkspace} onOpenWorkspace={onOpenWorkspace} onError={setLocalError}/>
-        <button type="button" className={`new-conversation-context-chip ${membersReady ? "" : "is-missing"}`} onClick={openConfig}><span>◉</span>{members.length ? members.map((member, index) => member.name || `成员 ${index + 1}`).join("、") : "添加成员"}<span>⌄</span></button>
+        <button type="button" className={`new-conversation-context-chip ${membersReady ? "" : "is-missing"}`} onClick={openConfig}
+          title={primaryName ? `主 Agent：${primaryName}${otherNames ? `；其他成员：${otherNames}` : ""}` : undefined}>
+          {primaryName ? <><span className="draft-primary-badge">主 Agent</span>
+            <span className="draft-member-names"><strong>{primaryName}</strong>{otherNames && ` · ${otherNames}`}</span></>
+            : "添加成员"}<span aria-hidden="true">⌄</span>
+        </button>
       </div>
       <Textarea aria-label="新会话输入" placeholder="随心输入要交办的内容…" autosize minRows={2} maxRows={5} value={prompt} onChange={event => { setPrompt(event.currentTarget.value); setLocalError(undefined); }} onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); addFiles(Array.from(event.clipboardData.files)); } }} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !composing && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); void send(); } }}/>
       {readingFiles > 0 && <Text size="xs" c="dimmed">正在读取拖入的文件…</Text>}

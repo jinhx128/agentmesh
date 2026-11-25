@@ -279,6 +279,9 @@
 .member-chip:hover, .member-chip:focus-visible { border-color: currentColor; }
 .member-chip:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
 .member-name-tooltip { max-width: min(28rem, calc(100vw - 24px)); overflow-wrap: anywhere; }
+.new-conversation-context-chip { min-width: 0; max-width: 100%; }
+.draft-primary-badge { flex: none; padding: 1px 5px; border-radius: 4px; background: #fff0e3; color: #934e20; font-size: 10px; white-space: nowrap; }
+.draft-member-names { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-toolbar { gap: 6px; flex-wrap: nowrap; }
 .composer-toolbar > button, .composer-send-actions { flex: none; }
 .composer-send-actions { flex-wrap: nowrap; }
