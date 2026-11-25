@@ -11,8 +11,8 @@ import { coordinatedLabel } from "./composer.js";
 import { RequestCloseAction } from "./RequestCloseAction.js";
 type Message = NonNullable<ConversationView["transport"]>["messages"][number];
 const statusName = (s: string) => ({ queued: "已保存 · 排队中", running: "处理中", succeeded: "已送达", failed: "未完成", cancelled: "已取消", unknown: "结果待核对", needs_user_choice: "尚未投递", pending: "尚未投递", classifying: "旧版进程待核对", classified: "已确定", completed: "已完成", active: "执行中", paused: "已暂停", waiting_user: "等待你的补充", ready_for_user: "等待采纳" } as Record<string, string>)[s] ?? s;
-export function ConversationTimeline({ conversation, reconnecting, messages, entries, hasMore, onEarlier, onCommand, onEvidence, evidence, onRecovery, onAttachment, onEdit }: {
-  conversation: ConversationView; reconnecting?: boolean; messages: Message[]; entries?: ConversationTimelineEntry[]; hasMore?: boolean; onEarlier: () => void;
+export function ConversationTimeline({ conversation, reconnecting, messages, entries, onCommand, onEvidence, evidence, onRecovery, onAttachment, onEdit }: {
+  conversation: ConversationView; reconnecting?: boolean; messages: Message[]; entries?: ConversationTimelineEntry[];
   onCommand: (command: ConversationCommand, revision?: number) => Promise<void>;
   onChoice?: (message: Message) => void; onEvidence: (id: string) => void; evidence?: MessageEvidence;
   onRecovery: () => void; onAttachment: (id: string) => void;
@@ -46,7 +46,6 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
   const legacy = timeline.filter((entry): entry is Extract<ConversationTimelineEntry, { type: "system" }> => entry.type === "system" && !!entry.legacy);
   return <div className="conversation-timeline" role="log" aria-label="当前会话全部成员的统一消息记录">
     {commandError && <Alert color="orange">{commandError}</Alert>}
-    {hasMore && <button className="timeline-load-more" onClick={onEarlier}>读取更早消息</button>}
     {!!legacy.length && <details className="timeline-early-events"><summary>早期操作记录（未记录时间）</summary>{legacy.map(entry => <SystemNotice key={entry.event.sequence} entry={entry}/>)}</details>}
     {timeline.filter(entry => entry.type !== "system" || !entry.legacy).map(entry => {
       if (entry.type === "system") return <SystemNotice key={`system:${entry.event.sequence}`} entry={entry}/>;

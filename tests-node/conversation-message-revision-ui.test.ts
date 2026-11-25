@@ -9,7 +9,7 @@ import { conversationErrorMessage } from "../apps/studio-web/src/features/worksp
 
 const message: any = { id: "m", sequence: 1, text: "original", addressedParticipantIds: ["a"], status: "succeeded" };
 const conversation: any = { id: "c", workspaceId: "w", revision: 4, primaryRevision: 2, primaryParticipantId: "a", state: "active", lastUserMessageId: "m", capabilities: { messageRevisions: true }, participants: [{ id: "a", name: "Alpha", enabled: true }, { id: "b", name: "Beta", enabled: true }] };
-const render = (c: any, messages = [message]) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: c, messages, onEarlier() {}, onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {}, onEdit() {} } as any)));
+const render = (c: any, messages = [message]) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: c, messages, onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {}, onEdit() {} } as any)));
 
 test("the last user message has one edit entry in every outcome, including unknown and paused conversation", () => {
   for (const status of ["queued", "running", "succeeded", "failed", "cancelled", "unknown", "needs_user_choice"]) {

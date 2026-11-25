@@ -63,6 +63,8 @@ export function WorkspaceClient() {
     const [composerUploading, setComposerUploading] = useState(false);
     const [connectionVersion, setConnectionVersion] = useState(0);
     const interrupted = useRef(false);
+    const [historyError, setHistoryError] = useState<string>();
+    const earlierRequest = useRef<{ before: number } | undefined>(undefined);
     const timelinePosition = useRef<number | undefined>(undefined);
     const requestIds = useRef(new Map<string, {
         digest: string;
@@ -104,6 +106,8 @@ export function WorkspaceClient() {
         // Refresh the selected conversation in place; only a selection change resets its UI.
         setCurrent(undefined);
         setPage(undefined);
+        earlierRequest.current = undefined;
+        setHistoryError(undefined);
         timelinePosition.current = undefined;
         setError(undefined);
         setEvidence(undefined);
@@ -281,17 +285,37 @@ export function WorkspaceClient() {
             setConversations(list.conversations);
     };
     const changeCoordination = async (enabled: boolean) => {
-        if (!current || busy) return;
+        if (!current || busy) return false;
         const key = draftKey;
         setBusy(true);
         try {
             const receipt = await client.postJson<Receipt>(route(workspaceId, selected, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId: crypto.randomUUID(), workspaceId, conversationId: selected, expectedRevision: current.revision, command: { kind: "coordination.set", enabled } });
             if (selectedRef.current === key) setCurrent(value => value && value.id === selected && value.revision <= receipt.revision ? { ...value, revision: receipt.revision, primaryCoordination: enabled } : value);
+            return true;
         } catch (failure) {
             if (selectedRef.current === key) setError(conversationErrorMessage(failure));
+            return false;
         } finally {
             setBusy(false);
             if (selectedRef.current === key) setRefreshVersion(value => value + 1);
+        }
+    };
+    const loadEarlier = async () => {
+        if (!page?.hasMore || earlierRequest.current?.before === page.nextBefore) return;
+        const request = { before: page.nextBefore };
+        earlierRequest.current = request;
+        const isCurrent = () => selectedRef.current === draftKey && earlierRequest.current === request;
+        try {
+            const { history } = await readChatHistory(client, workspaceId, selected, isCurrent, request);
+            if (isCurrent()) {
+                setPage(value => value ? mergeTimelinePages(history, value) : history);
+                setHistoryError(undefined);
+            }
+        } catch (failure) {
+            if (isCurrent()) {
+                earlierRequest.current = undefined;
+                setHistoryError(`较早消息加载失败，请再向上滚动重试。${conversationErrorMessage(failure)}`);
+            }
         }
     };
     const resumeAfterOpen = () => setRefreshVersion(value => value + 1);
@@ -308,14 +332,14 @@ export function WorkspaceClient() {
           <span className="conversation-state-label">{reconnecting ? "正在重连" : current.pendingControl ? "正在停止并核对" : shouldAutoResumeOnOpen(current) ? "正在恢复" : current.transport?.queue.frozen ? "已暂停" : current.state === "deleted" ? "已删除" : "会话已连接"}</span>
         </header>
         <ConversationQueueNotice conversation={current} reconnecting={reconnecting}/>
-        <ConversationScrollArea key={`messages:${draftKey}`} messageIds={(page?.entries ?? []).map(entry => entry.type === "message" ? entry.message.id : `system:${entry.event.sequence}`)} followVersion={messageScrollVersion}><ConversationTimeline reconnecting={reconnecting} conversation={current} messages={page?.messages ?? []} onEdit={message => { if (busy || composerUploading) { setError("请先等待当前发送或附件上传完成，再修改消息。"); return; } setRevisionDrafts(value => ({ ...value, [draftKey]: value[draftKey] ?? { message, text: message.text, options: { participantIds: [...message.addressedParticipantIds], attachmentIds: [...(message.attachmentIds ?? [])] } } })); }} entries={page?.entries} hasMore={page?.hasMore} onEarlier={() => { const key = draftKey; void readChatHistory(client, workspaceId, selected, () => selectedRef.current === key, { before: page?.nextBefore }).then(({ history: older }) => { if (selectedRef.current === key)
-                    setPage(value => value ? mergeTimelinePages(older, value) : older); }).catch(failure => setError(errorText(failure))); }} onCommand={perform} onChoice={message => { const work = current.work?.find(w => w.goal.id === message.intentProposal?.targetWorkItemId); if (!work)
+        {historyError && <ConversationErrorNotice message={historyError}/>}
+        <ConversationScrollArea key={`messages:${draftKey}`} messageIds={(page?.entries ?? []).map(entry => entry.type === "message" ? entry.message.id : `system:${entry.event.sequence}`)} followVersion={messageScrollVersion} onEarlier={page?.hasMore ? loadEarlier : undefined}><ConversationTimeline reconnecting={reconnecting} conversation={current} messages={page?.messages ?? []} onEdit={message => { if (busy || composerUploading) { setError("请先等待当前发送或附件上传完成，再修改消息。"); return; } setRevisionDrafts(value => ({ ...value, [draftKey]: value[draftKey] ?? { message, text: message.text, options: { participantIds: [...message.addressedParticipantIds], attachmentIds: [...(message.attachmentIds ?? [])] } } })); }} entries={page?.entries} onCommand={perform} onChoice={message => { const work = current.work?.find(w => w.goal.id === message.intentProposal?.targetWorkItemId); if (!work)
                     return; setControlTarget({ workspaceId, conversationId: selected, revision: current.revision, title: work.goal.title, action: message.intentProposal?.action === "work.accept" ? "accept" : "cancel", resultText: page?.messages.find(m => m.id === work.resultMessageId)?.text, command: { kind: "intent.resolve", messageId: message.id, decision: "confirm_control", expectedWorkRevision: work.goal.revision, expectedAuthorityRevision: work.authority.authorityRevision, ...(message.intentProposal?.action === "work.accept" ? { expectedResultRevision: work.resultRevision } : {}) } }); }} onEvidence={id => { const key = draftKey; void client.getJson<MessageEvidence>(route(workspaceId, selected, "/messages/" + id + "/evidence")).then(value => { if (selectedRef.current === key)
                     setEvidence(value); }).catch(failure => setError(errorText(failure))); }} evidence={evidence} onRecovery={() => setSettings(true)} onAttachment={id => setAttachmentFocus(id)}/>
             {page && current.workspaceId === workspaceId && current.id === selected && <ConversationReadMarker key={conversationDraftKey(workspaceId, selected)} client={client} workspaceId={workspaceId} conversationId={selected} sequence={page.messages.at(-1)?.sequence ?? 0}/>}
         </ConversationScrollArea>
         {localProgress && <Alert color="blue">{localProgress}</Alert>}
-        {revisionDrafts[draftKey] ? <MessageRevisionComposer onCoordinationChange={changeCoordination} updatingCoordination={busy} key={`revision:${draftKey}:${revisionDrafts[draftKey]!.message.id}`} client={client} conversation={current} draft={revisionDrafts[draftKey]!} onDraft={draft => setRevisionDrafts(value => ({ ...value, [draftKey]: draft }))} onCancel={() => setRevisionDrafts(value => ({ ...value, [draftKey]: undefined }))} onDone={() => { setRevisionDrafts(value => ({ ...value, [draftKey]: undefined })); setRefreshVersion(value => value + 1); setMessageScrollVersion(value => value + 1); }} onRefresh={() => setRefreshVersion(value => value + 1)}/> : <ConversationComposer key={draftKey} client={client} conversation={current} text={drafts[draftKey] ?? ""} onText={text => setDrafts(value => ({ ...value, [draftKey]: text }))} options={composerOptions[draftKey] ?? { participantIds: [], attachmentIds: [] }} onOptions={options => setComposerOptions(value => ({ ...value, [draftKey]: { ...(value[draftKey] ?? { participantIds: [], attachmentIds: [] }), ...options } }))} busy={busy} onUploadBusy={setComposerUploading} onCoordinationChange={changeCoordination} onControl={kind => perform({ kind })} reconnecting={reconnecting} retryMessageId={evidence?.canRetry ? evidence.messageId : undefined} onSubmit={send}/>}
+        {revisionDrafts[draftKey] ? <MessageRevisionComposer onCoordinationChange={changeCoordination} updatingCoordination={busy} key={`revision:${draftKey}:${revisionDrafts[draftKey]!.message.id}`} client={client} conversation={current} draft={revisionDrafts[draftKey]!} onDraft={draft => setRevisionDrafts(value => value[draftKey]?.message.id === draft.message.id ? { ...value, [draftKey]: draft } : value)} onCancel={() => setRevisionDrafts(value => ({ ...value, [draftKey]: undefined }))} onDone={() => { setRevisionDrafts(value => ({ ...value, [draftKey]: undefined })); setRefreshVersion(value => value + 1); setMessageScrollVersion(value => value + 1); }} onRefresh={() => setRefreshVersion(value => value + 1)}/> : <ConversationComposer key={draftKey} client={client} conversation={current} text={drafts[draftKey] ?? ""} onText={text => setDrafts(value => ({ ...value, [draftKey]: text }))} options={composerOptions[draftKey] ?? { participantIds: [], attachmentIds: [] }} onOptions={options => setComposerOptions(value => ({ ...value, [draftKey]: { ...(value[draftKey] ?? { participantIds: [], attachmentIds: [] }), ...options } }))} busy={busy} onUploadBusy={setComposerUploading} onCoordinationChange={changeCoordination} onControl={kind => perform({ kind })} reconnecting={reconnecting} retryMessageId={evidence?.canRetry ? evidence.messageId : undefined} onSubmit={send}/>}
       </Stack> : <Stack align="center" justify="center" h="100%"><Title order={2}>为一项需求开始会话</Title><Text c="dimmed">选择工作空间，再添加成员开始会话。</Text></Stack>}
   </WorkspaceView>
     <InviteMember opened={invite && !!current} client={client} workspaceId={workspaceId} conversation={current} onClose={() => setInvite(false)} onDone={() => { setInvite(false); setRefreshVersion(value => value + 1); }}/>

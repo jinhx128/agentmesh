@@ -11,7 +11,7 @@ interface PendingRevision { schemaVersion: 1; clientId: string; requestId: strin
 export interface MessageRevisionDraft { message: Message; text: string; options: ComposerOptions; pending?: PendingRevision }
 
 export function MessageRevisionComposer({ client, conversation, draft, onDraft, onCancel, onDone, onRefresh, onCoordinationChange, updatingCoordination }: {
-  onCoordinationChange?: (enabled: boolean) => void; updatingCoordination?: boolean;
+  onCoordinationChange?: (enabled: boolean) => Promise<boolean>; updatingCoordination?: boolean;
   client: StudioApiClient; conversation: ConversationView; draft: MessageRevisionDraft;
   onDraft: (draft: MessageRevisionDraft) => void; onCancel: () => void; onDone: (receipt: Receipt) => void; onRefresh: () => void;
 }) {

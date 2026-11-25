@@ -25,7 +25,7 @@ import { discoverService } from "../packages/sdk/src/discovery.js";
 test("queued user messages expose edit and cancel, while started or cancelled messages do not", () => {
   const c: any = { id: "c", workspaceId: "w", title: "queue", state: "active", revision: 1, primaryParticipantId: "a", participants: [{ id: "a", name: "A" }], work: [] };
   const message: any = { id: "m", text: "queued text", sequence: 1, primaryRevision: 0, addressedParticipantIds: ["a"], status: "queued", intentStatus: "pending" };
-  const render = (m: any) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: c, messages: [m], onEarlier() {}, onCommand: async () => {}, onChoice() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
+  const render = (m: any) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: c, messages: [m], onCommand: async () => {}, onChoice() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
   for (const m of [message, { ...message, intentStatus: "classifying" }, { ...message, status: "needs_user_choice", intentStatus: "needs_user_choice" }, { ...message, status: "failed", intentStatus: "failed" }]) {
     assert.match(render(m), /修改消息/); assert.match(render(m), /取消排队/);
   }
@@ -37,7 +37,7 @@ test("queued user messages expose edit and cancel, while started or cancelled me
 test("legacy undelivered messages offer direct delivery without classification or a type choice", () => {
   const c: any = { id: "c", workspaceId: "w", title: "queue", state: "active", revision: 1, primaryParticipantId: "a", participants: [{ id: "a", name: "A" }], work: [] };
   const m: any = { id: "m", text: "1", sequence: 1, primaryRevision: 0, addressedParticipantIds: ["a"], status: "failed", intentStatus: "failed", classificationAttempts: [{ id: "a", state: "failed", code: "INTENT_CLASSIFIER_QUEUE_TIMEOUT", startedAt: new Date().toISOString(), endedAt: new Date().toISOString() }] };
-  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: c, messages: [m], onEarlier() {}, onCommand: async () => {}, onChoice() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: c, messages: [m], onCommand: async () => {}, onChoice() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
   assert.match(html, /发送给原成员/);
   assert.match(html, /无需选择消息类型/);
   assert.match(html, /class="message-delivery-note/);
@@ -50,7 +50,7 @@ test("message execution status exposes bounded controls and hides internal conti
   const execution: any = { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 2, state: "waiting", waitingReason: "budget", budget: { calls: 8, maxCalls: 8, elapsedMs: 1000, maxDurationMs: 300000 }, delegations: [] };
   const c: any = { id: "c", workspaceId: "w", state: "active", revision: 2, participants: [{ id: "a", name: "A" }], executions: [execution] };
   const messages: any[] = [{ id: "m", text: "ordinary request", sequence: 1, addressedParticipantIds: ["a"], status: "succeeded" }, { id: "internal", text: "PRIVATE_RUNTIME_CONTINUATION", internal: true, executionId: "x", addressedParticipantIds: ["a"], status: "queued" }];
-  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: c, messages, onEarlier() {}, onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: c, messages, onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
   assert.match(html, /本次执行额度已用尽/); assert.match(html, /增加8次调用\/5分钟额度并继续/); assert.match(html, /取消/);
   assert.doesNotMatch(html, /PRIVATE_RUNTIME_CONTINUATION|选择工作|等待分类/);
 });
@@ -61,7 +61,7 @@ test("failed team deliveries display each member's own startup or protocol cause
     deliveries: [{ participantId: "a", turnId: "ta", state: "failed" }, { participantId: "b", turnId: "tb", state: "failed" }],
     attempts: [{ id: "tb", state: "failed", code: "PROVIDER_PROTOCOL_INVALID" }, { id: "ta", state: "failed", code: "NATIVE_BINDING_CONFIG_CHANGED" }] };
   const c: any = { id: "c", workspaceId: "w", state: "active", revision: 1, participants: [{ id: "a", name: "Gemini" }, { id: "b", name: "OpenCode" }], executions: [execution("xa", "a"), execution("xb", "b")], transport: { queue: { frozen: false }, messages: [message] } };
-  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: c, messages: [message], onEarlier() {}, onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: c, messages: [message], onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
   assert.match(html, /Gemini · 原工具会话的配置已变化，本次未启动/);
   assert.match(html, /OpenCode · 回复校验未通过/);
   assert.match(html, /工具配置或启动环境/); assert.match(html, /原生工具活动/);
@@ -328,7 +328,7 @@ test("new conversation is an inline page and composer suggestions render as an o
 test("team timeline interleaves all senders and member controls never become private chat tabs",async()=>{
  const {ConversationTimeline}=await import('../apps/studio-web/src/features/workspaces/ConversationTimeline.js'),{MemberActions}=await import('../apps/studio-web/src/features/workspaces/MemberActions.js');const c:any={id:'c',workspaceId:'w',title:'team',state:'active',revision:0,primaryParticipantId:'a',primaryRevision:0,participants:['a','b','c'].map(id=>({id,name:id.toUpperCase(),enabled:true})),work:[]};
  const messages:any[]=[{id:'u',sequence:1,text:'User request',status:'succeeded',addressedParticipantIds:['a']},...['a','b','c'].map((id,i)=>({id:'m-'+id,sequence:i+2,text:`Public result from ${id}`,senderParticipantId:id,addressedParticipantIds:[id],status:'succeeded'}))];
- const timeline=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ConversationTimeline,{conversation:c,messages,onEarlier:()=>{},onCommand:async()=>{},onChoice:()=>{},onEvidence:()=>{},onRecovery:()=>{},onAttachment:()=>{}})));assert.match(timeline,/全部成员的统一消息记录/);assert.ok(timeline.indexOf('User request')<timeline.indexOf('Public result from a'));assert.ok(timeline.indexOf('Public result from a')<timeline.indexOf('Public result from b'));assert.ok(timeline.indexOf('Public result from b')<timeline.indexOf('Public result from c'));
+ const timeline=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ConversationTimeline,{conversation:c,messages,onCommand:async()=>{},onChoice:()=>{},onEvidence:()=>{},onRecovery:()=>{},onAttachment:()=>{}})));assert.match(timeline,/全部成员的统一消息记录/);assert.ok(timeline.indexOf('User request')<timeline.indexOf('Public result from a'));assert.ok(timeline.indexOf('Public result from a')<timeline.indexOf('Public result from b'));assert.ok(timeline.indexOf('Public result from b')<timeline.indexOf('Public result from c'));
  const roster=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(MemberActions,{conversation:c,client:{} as any,onCommand:async()=>{}})));assert.match(roster,/点击管理，不切换消息/);assert.doesNotMatch(roster,/role="tab|role="tablist/);
  const{readFileSync}=await import('node:fs');assert.deepEqual(readFileSync('apps/studio-web/src/public/brand/agentmesh.svg'),readFileSync('apps/studio-desktop/src-tauri/icons/agentmesh.svg'));
 });
@@ -344,7 +344,7 @@ test("member replies render Markdown in the conversation while user input stays 
     ].join("\n") },
   ];
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, {
-    conversation, messages, onEarlier() {}, onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {},
+    conversation, messages, onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {},
   })));
   assert.ok(html.includes("<strong>接下来</strong>"), "agent bold markers should render as emphasis");
   assert.match(html, /<ul><li>待核实<\/li><li>已复核<\/li><\/ul>/);
@@ -362,7 +362,7 @@ test("message links keep citation labels, URL parameters, code and surrounding p
   const conversation: any = { participants: [{ id: "a", name: "成员" }], primaryParticipantId: "a", state: "active" };
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, {
     conversation, messages: [{ ...message, senderParticipantId: "a" }, { ...message, id: "mine", text: "原文 **保留** https://example.org/mine。" }] as any,
-    onEarlier() {}, onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {},
+    onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {},
   })));
   assert.equal((html.match(/<a\b/g) ?? []).length, 3);
   assert.match(html, /href="https:\/\/apps\.apple\.com\/cn\/app\/%E7%8E%8B\/id989673964\?utm_source=openai&amp;lang=zh"[^>]*>apps\.apple\.com<\/a>）。/);

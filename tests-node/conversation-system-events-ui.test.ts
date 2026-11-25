@@ -12,7 +12,7 @@ test("system entries render between messages with details, source and real time;
   const event = { sequence: 1, kind: "conversation.created", createdAt: "2026-11-12T01:02:03.000Z", notice: { title: "创建了会话", details: ["初始成员 A"], actor: "desktop", category: "membership" } };
   const props: any = { conversation, messages: [message], entries: [{ type: "system", position: 1, event }, { type: "message", position: 2, message },
     { type: "system", position: 3, event: { ...event, sequence: 2, notice: { ...event.notice, title: "切换了主 Agent" } } },
-    { type: "system", position: 4, legacy: true, event: { ...event, sequence: 3, createdAt: undefined } }], onEarlier() {}, onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {} };
+    { type: "system", position: 4, legacy: true, event: { ...event, sequence: 3, createdAt: undefined } }], onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {} };
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, props)));
   assert.match(html, /timeline-system/); assert.match(html, /<svg/); assert.match(html, /<details/);
   assert.match(html, /datetime="2026-11-12T01:02:03.000Z"/i); assert.match(html, /查看系统记录：创建了会话/);
@@ -78,7 +78,7 @@ test("restart impact is shown on the affected message without claiming a queued 
   const transport = { queue: { frozen: true, reason: 'service_restart' }, messages: [] };
   const conversation: any = { participants: [], state: 'active', transport };
   const message = { id: 'm', sequence: 1, text: '正文', status: 'queued', addressedParticipantIds: [] };
-  const render = (m: any) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation, messages: [m], onEarlier() {}, async onCommand() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
+  const render = (m: any) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation, messages: [m], async onCommand() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
   assert.match(render(message), /已排队 · 等待重连/);
   assert.match(render({ ...message, status: 'unknown', attempts: [{ code: 'SERVICE_RESTART' }] }), /执行中断，结果待确认/);
   transport.queue.frozen = false;

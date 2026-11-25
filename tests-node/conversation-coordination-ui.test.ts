@@ -46,7 +46,7 @@ test("composer sends the displayed primary revision and routing contract without
 
 test("timeline renders the coordinator accepted for the message even after the current primary changes", () => {
   const m: any = { id: "m", text: "work", sequence: 1, primaryRevision: 2, addressedParticipantIds: ["b", "c"], effectiveParticipantIds: ["a"], routing: { version: 1, mode: "coordinated", primaryRevision: 2, coordinatorParticipantId: "a" }, status: "succeeded" };
-  const html = render(React.createElement(ConversationTimeline, { conversation: { ...value, primaryParticipantId: "b" }, messages: [m], onEarlier() {}, async onCommand() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} }));
+  const html = render(React.createElement(ConversationTimeline, { conversation: { ...value, primaryParticipantId: "b" }, messages: [m], async onCommand() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} }));
   assert.match(html, /由 A 协调，B、C 参与/);
 });
 
@@ -91,7 +91,7 @@ test("partial team failures stay with their final summary across overlapping req
     const messages = [root, interim, failed, other, ...(summarized ? [closing, final] : [])];
     const execution: any = { id: "e", rootMessageId: root.id, state: "failed", ownerParticipantId: "a", resultMessageId: summarized ? final.id : interim.id, closingMessageId: closing.id,
       delegations: [{ id: "work", ownerParticipantId: "b", state: "failed", dispatchMessageId: failed.id }], budget: { calls: 3, elapsedMs: 120, maxCalls: 8 } };
-    return render(React.createElement(ConversationTimeline, { conversation: { ...value, executions: [execution] }, messages, onEarlier() {}, async onCommand() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} }));
+    return render(React.createElement(ConversationTimeline, { conversation: { ...value, executions: [execution] }, messages, async onCommand() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} }));
   };
   const html = show(true), articles = html.split('<article ').slice(1);
   assert.equal(articles.length, 4);
