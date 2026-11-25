@@ -29,6 +29,7 @@ const studioFontFamily =
 
 export const studioTheme = createTheme({
   autoContrast: true,
+  cursorType: "pointer",
   colors: {
     agentmesh: agentmeshCyan,
     workspace: ["#f7f5fb","#efebf6","#e1d9ee","#c9bddd","#b1a0cc","#9580b8","#7c659f","#695589","#584674","#46365e"],

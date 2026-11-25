@@ -197,8 +197,8 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
         <WorkspacePicker workspaces={workspaces} workspaceId={workspaceId} busy={busy} onWorkspace={onWorkspace} onOpenWorkspace={onOpenWorkspace} onError={setLocalError}/>
         <button type="button" className={`new-conversation-context-chip ${membersReady ? "" : "is-missing"}`} onClick={openConfig}
           title={primaryName ? `主 Agent：${primaryName}${otherNames ? `；其他成员：${otherNames}` : ""}` : undefined}>
-          {primaryName ? <><span className="draft-primary-badge">主 Agent</span>
-            <span className="draft-member-names"><strong>{primaryName}</strong>{otherNames && ` · ${otherNames}`}</span></>
+          {primaryName ? <><span className="draft-primary-badge">主</span>
+            <span className="draft-member-names"><strong>{primaryName}</strong>{otherNames && `、${otherNames}`}</span></>
             : "添加成员"}<span aria-hidden="true">⌄</span>
         </button>
       </div>

@@ -89,12 +89,14 @@ body {
   background-clip: padding-box;
 }
 
-button:not(:disabled),
-.mantine-Button-root:not(:disabled),
-.mantine-ActionIcon-root:not(:disabled),
-.mantine-SegmentedControl-control:not(:disabled),
-.mantine-Tabs-tab:not(:disabled) {
+:is(button, a[href], summary, select, input[type="checkbox"], input[type="radio"],
+    [role="button"], [role="tab"], [role="option"], [role="menuitem"]):not(:disabled, [aria-disabled="true"], [data-disabled]),
+input[role="combobox"]:not(:focus, :disabled, [readonly], [aria-disabled="true"]) {
   cursor: pointer;
+}
+
+:is(button, input, select, [role="option"], [role="tab"], [role="menuitem"]):is([aria-disabled="true"], [data-disabled]) {
+  cursor: not-allowed;
 }
 
 .mantine-Button-root,
@@ -1062,10 +1064,6 @@ button:not(:disabled),
 .mantine-Switch-input:disabled + .mantine-Switch-track,
 .mantine-Switch-input:disabled + .mantine-Switch-track .mantine-Switch-thumb {
   cursor: not-allowed;
-}
-
-.mantine-ActionIcon-root:not(:disabled) {
-  cursor: pointer;
 }
 
 .studio-release-notes-summary {
