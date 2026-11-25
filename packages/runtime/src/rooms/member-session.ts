@@ -23,9 +23,9 @@ const RecordSchema = z.strictObject({
 type Record = z.infer<typeof RecordSchema>;
 // The original digest scopes delivery receipts and invocation evidence. Once a
 // legacy digest is verified, future claims need only the stable digest.
-function matchesConfig(record: Record, current: string, matchesLegacy?: (hash: string) => boolean) {
-  if (record.stableConfigHash) return record.stableConfigHash === current;
-  return record.configHash === null || record.configHash === current || matchesLegacy?.(record.configHash) === true;
+function matchesConfig(record: Record, current: string, matchesLegacy?: (hash: string) => boolean, matchesRefresh?: (hash: string) => boolean) {
+  if (record.stableConfigHash) return record.stableConfigHash === current || matchesRefresh?.(record.stableConfigHash) === true;
+  return record.configHash === null || record.configHash === current || matchesLegacy?.(record.configHash) === true || matchesRefresh?.(record.configHash) === true;
 }
 export interface RoomMemberSessionBinding {
   directory: string; cwd: string; key: string; sessionId: string; epoch: number;
@@ -72,16 +72,17 @@ export class RoomMemberSessionStore {
       return { directory, cwd: realpathSync(cwd), key, sessionId: record.sessionId, epoch: record.epoch };
     });
   }
-  async claim(binding: RoomMemberSessionBinding, attemptId: string, configHash: string, matchesLegacy?: (hash: string) => boolean): Promise<RoomMemberSessionClaim> {
+  async claim(binding: RoomMemberSessionBinding, attemptId: string, configHash: string, matchesLegacy?: (hash: string) => boolean, matchesRefresh?: (hash: string) => boolean): Promise<RoomMemberSessionClaim> {
     return withRoomTransaction(binding.directory, () => {
       const record = this.bound(binding);
       if (record.state === "pending") throw new MemberSessionBindingError("NATIVE_BINDING_BLOCKED", "成员会话已有占用，结果未确认；不能重复调用");
       if (record.state === "blocked") throw new MemberSessionBindingError("NATIVE_BINDING_BLOCKED", "成员会话已阻塞，请核对会话记录；当前不能自动继续");
-      if (!matchesConfig(record, configHash, matchesLegacy)) throw new MemberSessionBindingError("NATIVE_BINDING_CONFIG_CHANGED", "成员会话配置已变化；请重新验证并明确处理已有会话");
+      if (!matchesConfig(record, configHash, matchesLegacy, matchesRefresh)) throw new MemberSessionBindingError("NATIVE_BINDING_CONFIG_CHANGED", "成员会话配置已变化；请重新验证并明确处理已有会话");
       if (record.lastAttemptId === attemptId) throw new RoomCommandError("该成员会话 attempt 已消费，不能重复调用");
       const token = randomUUID(), mode = record.initialized ? "resume" : "fresh";
       record.configHash ??= configHash;
       if (record.configHash !== configHash) record.stableConfigHash = configHash;
+      else delete record.stableConfigHash;
       record.state = "pending"; record.pending = { attemptId, token, owner: roomProcessOwner() };
       this.write(binding.directory, record);
       return { ...binding, mode, attemptId, token, receiptConfigHash: record.configHash };
@@ -90,14 +91,14 @@ export class RoomMemberSessionStore {
   /** Recovery of a settled call with caller-verified exit and identity. Never releases a pending
    * owner, changes native identity, or recovers a first turn without its native ID. */
   async recoverVerifiedStopped(roomId: string, memberId: string, agentId: string, configHash: string, executionCwd: string | undefined,
-    verify: (attemptId: string, binding: RoomMemberSessionBinding, receiptConfigHash: string) => boolean, matchesLegacy?: (hash: string) => boolean): Promise<boolean> {
+    verify: (attemptId: string, binding: RoomMemberSessionBinding, receiptConfigHash: string) => boolean, matchesLegacy?: (hash: string) => boolean, matchesRefresh?: (hash: string) => boolean): Promise<boolean> {
     const key = hash([this.workspace, roomId, memberId]), directory = path.join(this.root, key);
     if (!existsSync(directory)) return false;
     this.assertPrivateDirectory(roomDirectory(this.root, [key]));
     return withRoomTransaction(directory, () => {
       const record = this.read(directory);
       if (record.key !== key || record.workspace !== this.workspace || record.roomId !== roomId || record.memberId !== memberId || record.agentId !== agentId
-        || record.state !== "blocked" || !record.initialized || record.pending || !record.lastAttemptId || !record.configHash || !matchesConfig(record, configHash, matchesLegacy) || record.executionCwd !== executionCwd) return false;
+        || record.state !== "blocked" || !record.initialized || record.pending || !record.lastAttemptId || !record.configHash || !matchesConfig(record, configHash, matchesLegacy, matchesRefresh) || record.executionCwd !== executionCwd) return false;
       const cwd = record.executionCwd ?? roomDirectory(directory, [record.cwdName ?? "cwd"]);
       const binding = { key, directory, cwd: realpathSync(cwd), epoch: record.epoch, sessionId: record.sessionId };
       this.bound(binding);

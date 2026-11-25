@@ -105,7 +105,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
             && proof.overflow === false && proof.observerFailed === false && proof.closeConfirmed === true && proof.processGroupGone === true
             && proof.stopReason === null && proof.diagnostics?.error === null;
         } catch { return false; }
-      }, provider.matchesLegacyIdentity);
+      }, provider.matchesLegacyIdentity, provider.matchesSettingsRefresh);
       const priorIdentity = prior && { dev: prior.cwdDev, ino: prior.cwdIno, volumeId: prior.cwdVolumeId, birthtimeMs: prior.cwdBirthtimeMs };
       const confirmLegacy = (cwd: string, expected: DirectoryIdentity, actual: DirectoryIdentity) => !!prior && !!priorIdentity
         && prior.cwdPath === cwd && prior.profileHash === turn.profileHash && (!executionCwd || cwd === workspace.path)
@@ -115,7 +115,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const identity = readDirectoryIdentity(binding.cwd);
       if (prior && (prior.cwdPath !== binding.cwd || !(sameDirectoryIdentity(priorIdentity!, identity) || confirmLegacy(binding.cwd, priorIdentity!, identity)) || prior.profileHash !== turn.profileHash || turn.channel==='execution'&&prior.executionRootId!==conversation.executionRootId)) return failure("NATIVE_BINDING_IDENTITY_CHANGED");
       stage = "binding.claim";
-      claim = await sessions.claim(binding, turn.id, provider.identityHash, provider.matchesLegacyIdentity);
+      claim = await sessions.claim(binding, turn.id, provider.identityHash, provider.matchesLegacyIdentity, provider.matchesSettingsRefresh);
       const receiptConfigHash = claim.receiptConfigHash ?? provider.identityHash;
       stage = "context.prepare";
       const delivery = new ConversationContextDelivery(conversation, turn, claim, receiptConfigHash);
