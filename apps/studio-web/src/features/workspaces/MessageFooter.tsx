@@ -22,11 +22,12 @@ function queueError(error: unknown): string {
   return text || "操作未完成，请稍后重试。";
 }
 
-export function QueuedMessageActions({ message, revision, disabled, onCommand, hideEdit }: {
+export function MessageFooter({ message, revision, disabled, onCommand, onRevise, superseded }: {
   message: Message;
   revision: number;
   disabled?: boolean;
-  hideEdit?: boolean;
+  onRevise?: () => void;
+  superseded: boolean;
   onCommand: (command: ConversationCommand, revision?: number) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false), [text, setText] = useState(message.text);
@@ -38,16 +39,25 @@ export function QueuedMessageActions({ message, revision, disabled, onCommand, h
     catch (failure) { setError(queueError(failure)); if (failure instanceof Error && failure.message.includes("REVISION_CONFLICT")) setConflicted(true); }
     finally { setBusy(false); }
   };
-  const changeable = canChangeQueuedMessage(message);
-  if (!changeable && !editing) return null;
-  return <Stack gap="xs" className="queued-message-actions">
-    {editing ? <>
+  const changeable = !superseded && canChangeQueuedMessage(message);
+  const onEdit = onRevise ?? (changeable && !editing ? () => {
+    setText(message.text); setEditRevision(revision); setConflicted(false); setError(undefined); setEditing(true);
+  } : undefined);
+  const sentAt = message.createdAt && new Date(message.createdAt);
+  return <>
+    {editing && <Stack gap="xs" className="queued-message-actions">
       <Textarea aria-label="修改排队消息" value={text} onChange={event => setText(event.currentTarget.value)} autosize minRows={2} maxRows={8} maxLength={65536} disabled={busy || disabled} autoFocus />
       {!changeable && <Text size="sm" c="dimmed">消息已开始处理或结果待核对，不能再保存修改。修改内容保留在此，可复制后另发。</Text>}
       <Group gap="xs"><Button size="compact-xs" disabled={busy || disabled || !changeable || !text.trim()} loading={busy} onClick={() => void execute({ kind: "message.edit", messageId: message.id, text: text.trim() })}>{conflicted ? "重试保存" : "保存修改"}</Button>
         <Button size="compact-xs" variant="subtle" disabled={busy} onClick={() => { setEditing(false); setError(undefined); }}>放弃修改</Button></Group>
-    </> : <Group gap="xs">{!hideEdit && <MessageActionButton action="edit" disabled={busy || disabled} onClick={() => { setText(message.text); setEditRevision(revision); setConflicted(false); setError(undefined); setEditing(true); }}/>}
-      <Button size="compact-xs" variant="subtle" color="gray" disabled={busy || disabled} loading={busy} onClick={() => void execute({ kind: "message.cancel", messageId: message.id })}>取消排队</Button></Group>}
+    </Stack>}
     {error && <Alert color="orange" role="alert">{error}</Alert>}
-  </Stack>;
+    {(onEdit || sentAt) && <div className="timeline-message-tools">
+      <div className="timeline-message-meta">
+        {onEdit && <MessageActionButton action="edit" disabled={!onRevise && (busy || disabled)} onClick={onEdit}/>}
+        {sentAt && <time dateTime={message.createdAt} title={sentAt.toLocaleString("zh-CN")}>{sentAt.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</time>}
+      </div>
+      {changeable && !editing && <Button size="compact-xs" variant="subtle" color="gray" disabled={busy || disabled} loading={busy} onClick={() => void execute({ kind: "message.cancel", messageId: message.id })}>取消排队</Button>}
+    </div>}
+  </>;
 }
