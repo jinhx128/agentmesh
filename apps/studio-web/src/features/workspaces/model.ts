@@ -11,6 +11,7 @@ export function memberProfileErrorMessage(error: unknown): string | undefined {
   return undefined;
 }
 export function deliveryExplanation(kind: string, code?: string | null): string {
+  if (kind === "unknown" && code === "SERVICE_RESTART") return "执行中断，结果待确认。可展开本条消息的投递证据查看，不会自动重发。";
   if (code === "WORKSPACE_UNAVAILABLE") return "本次未启动：工作空间目录无法访问，请检查目录是否存在及系统文件访问权限。修复后可修改消息重新发送。";
   if (code === "WORKSPACE_IDENTITY_CHANGED") return "本次未启动：工作空间目录身份与登记记录不一致，请重新选择原目录并核对，再修改消息重新发送。";
   if (code === "NATIVE_BINDING_CONFIG_CHANGED") return "本次未启动：工具配置或启动环境与原会话不一致。恢复原配置后可继续，或在成员设置中明确新建会话绑定。";

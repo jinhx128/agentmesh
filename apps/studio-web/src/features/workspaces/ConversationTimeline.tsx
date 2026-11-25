@@ -9,8 +9,8 @@ import { coordinatedLabel } from "./composer.js";
 import { RequestCloseAction } from "./RequestCloseAction.js";
 type Message = NonNullable<ConversationView["transport"]>["messages"][number];
 const statusName = (s: string) => ({ queued: "已保存 · 排队中", running: "处理中", succeeded: "已送达", failed: "未完成", cancelled: "已取消", unknown: "结果待核对", needs_user_choice: "尚未投递", pending: "尚未投递", classifying: "旧版进程待核对", classified: "已确定", completed: "已完成", active: "执行中", paused: "已暂停", waiting_user: "等待你的补充", ready_for_user: "等待采纳" } as Record<string, string>)[s] ?? s;
-export function ConversationTimeline({ conversation, messages, entries, hasMore, onEarlier, onCommand, onEvidence, evidence, onRecovery, onAttachment, onEdit }: {
-  conversation: ConversationView; messages: Message[]; entries?: ConversationTimelineEntry[]; hasMore?: boolean; onEarlier: () => void;
+export function ConversationTimeline({ conversation, reconnecting, messages, entries, hasMore, onEarlier, onCommand, onEvidence, evidence, onRecovery, onAttachment, onEdit }: {
+  conversation: ConversationView; reconnecting?: boolean; messages: Message[]; entries?: ConversationTimelineEntry[]; hasMore?: boolean; onEarlier: () => void;
   onCommand: (command: ConversationCommand, revision?: number) => Promise<void>;
   onChoice?: (message: Message) => void; onEvidence: (id: string) => void; evidence?: MessageEvidence;
   onRecovery: () => void; onAttachment: (id: string) => void;
@@ -53,7 +53,7 @@ export function ConversationTimeline({ conversation, messages, entries, hasMore,
           <QueuedMessageActions message={message} revision={conversation.revision} disabled={!!conversation.pendingControl || conversation.state === "deleted"} hideEdit={!!isLast} onCommand={onCommand}/></>}
           {isLast && <Button size="compact-xs" variant="subtle" onClick={() => onEdit?.(message)}>修改消息</Button>}
           {(!executions.length || message.status === "unknown") && ["unknown", "failed"].includes(message.status) && message.intentStatus !== "failed" && <Alert color="orange" mt="xs">{deliveryExplanation(message.status, failureCode)}</Alert>}
-          <div className="timeline-message-footer"><span>{waitingForStop ? "等待原请求停止 · 暂未发送修正版" : message.senderParticipantId && message.status === "succeeded" ? "已回复" : statusName(message.status)}</span><details onToggle={event => { if (event.currentTarget.open) onEvidence(message.id); }}><summary>投递证据与恢复</summary>
+          <div className="timeline-message-footer"><span>{waitingForStop ? "等待原请求停止 · 暂未发送修正版" : message.senderParticipantId && message.status === "succeeded" ? "已回复" : message.status === "queued" && (reconnecting || conversation.transport?.queue.frozen && conversation.transport.queue.reason === "service_restart") ? "已排队 · 等待重连" : statusName(message.status)}</span><details onToggle={event => { if (event.currentTarget.open) onEvidence(message.id); }}><summary>投递证据与恢复</summary>
             {evidence?.messageId === message.id ? <div className="timeline-evidence"><p>{evidence.reason}</p>{message.classificationAttempts?.map(attempt => <p key={attempt.id}>旧版判断 · {statusName(attempt.state)}{attempt.code ? ` · ${attempt.code}` : ""}{attempt.processGroup ? ` · 进程组 ${attempt.processGroup.pid}` : ""}</p>)}{evidence.attempts.map(a => <p key={a.id}>epoch {a.epoch} · {statusName(a.state)} · {a.unspawned ? "确认未启动" : "可能已执行"}</p>)}{evidence.nextAction === "permit_recovery" && <Button size="compact-xs" onClick={onRecovery}>打开恢复中心</Button>}{evidence.canRetry && <Button size="compact-xs" onClick={() => void onCommand({ kind: "retry", messageId: message.id }).catch(failure => setCommandError(failure instanceof Error ? failure.message : "重试未完成，请核对后再试。"))}>明确重试未启动的尝试</Button>}</div> : <span>读取证据中…</span>}
           </details></div>
         </div>

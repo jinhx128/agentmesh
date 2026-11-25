@@ -29,20 +29,34 @@ export function errorAfterRuntimeRecovery(error: string | undefined): string | u
   return error?.includes("操作未收到确认") ? "刚才的操作未收到确认，请核对消息与会话状态后再试。" : undefined;
 }
 
+/** Hide transport bookkeeping only in the chat projection; keep original audit events and cursor positions. */
+export async function readChatHistory(client: StudioApiClient, workspaceId: string, conversationId: string, isCurrent: () => boolean, { before, afterPosition }: { before?: number; afterPosition?: number } = {}) {
+  const route = `/api/v1/conversations/${encodeURIComponent(conversationId)}/timeline?workspaceId=${encodeURIComponent(workspaceId)}`;
+  const read = (cursor?: number) => client.getJson<ConversationMessagePage>(route + (cursor === undefined ? "" : "&before=" + cursor));
+  const project = (page: ConversationMessagePage): ConversationMessagePage => ({ ...page, entries: page.entries.filter(entry => {
+    if (entry.type !== "system") return true;
+    const e = entry.event;
+    if (e.kind === "queue.frozen" && e.payload?.reason === "service_restart") return false;
+    const prefix = `auto-resume:${conversationId}:`;
+    return !(e.kind === "conversation.resume" && e.notice?.actor === "desktop" && e.requestId?.startsWith(prefix) && /^\d+$/.test(e.requestId.slice(prefix.length)));
+  }) });
+  const raw = await read(before), lastPosition = raw.entries.at(-1)?.position;
+  let history = project(raw);
+  // A page full of housekeeping should not hide the last real message on open or “load earlier”.
+  while (isCurrent() && history.hasMore && (afterPosition === undefined ? !history.entries.some(e => e.type === 'system' || !e.message.internal || !e.message.executionId) : history.nextBefore > afterPosition + 1)) {
+    const older = await read(history.nextBefore);
+    if (older.nextBefore >= history.nextBefore) throw new Error("历史分页未前进，请刷新重试。");
+    history = mergeTimelinePages(project(older), history);
+  }
+  return { history, lastPosition };
+}
+
 /** Reading the selected conversation expresses intent to resume a safe restart freeze. */
 export async function refreshConversationConnection(client: StudioApiClient, workspaceId: string, conversationId: string, isCurrent: () => boolean, afterPosition?: number) {
   const route = `/api/v1/conversations/${encodeURIComponent(conversationId)}?workspaceId=${encodeURIComponent(workspaceId)}`;
-  const messages = `/api/v1/conversations/${encodeURIComponent(conversationId)}/timeline?workspaceId=${encodeURIComponent(workspaceId)}`;
   const read = async () => {
-    const [conversation, latest] = await Promise.all([client.getJson<ConversationView>(route), client.getJson<ConversationMessagePage>(messages)]);
-    let history = latest;
-    // Backfill only when more than a page arrived since the previous poll.
-    while (isCurrent() && afterPosition !== undefined && history.hasMore && history.nextBefore > afterPosition + 1) {
-      const older = await client.getJson<ConversationMessagePage>(`${messages}&before=${history.nextBefore}`);
-      if (older.nextBefore >= history.nextBefore) throw new Error("历史分页未前进，请刷新重试。");
-      history = mergeTimelinePages(older, history);
-    }
-    return { conversation, history };
+    const [conversation, { history, lastPosition }] = await Promise.all([client.getJson<ConversationView>(route), readChatHistory(client, workspaceId, conversationId, isCurrent, { afterPosition })]);
+    return { conversation, history, lastPosition };
   };
   let snapshot = await read();
   if (!isCurrent()) return undefined;

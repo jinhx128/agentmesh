@@ -53,3 +53,34 @@ test("polls backfill a burst of system-only pages without skipping events or res
   assert.equal(await refreshConversationConnection(client, "w", "c", () => false, 1), undefined);
   assert.equal(requests.length, 2, "a stale read must not backfill");
 });
+
+test("quiet reconnect history backfills across invisible pages, preserving manual controls, unknown interruptions and raw poll cursors", async () => {
+  const event = (position: number, kind: string, requestId?: string, reason?: string) => ({ position, type: 'system', event: { sequence: position, kind, requestId, payload: { reason }, notice: { actor: 'desktop' } } });
+  const rows = [event(1, 'conversation.pause'), event(2, 'conversation.resume', 'human'), event(3, 'turn.settled'), event(4, 'queue.frozen', undefined, 'user'), event(5, 'queue.frozen', undefined, 'service_restart'), event(6, 'conversation.resume', 'auto-resume:c:27'), event(7, 'queue.frozen', undefined, 'service_restart'), event(8, 'conversation.resume', 'auto-resume:c:29')];
+  const cursors: number[] = [];
+  const client: any = { getJson: async (url: string) => {
+    if (!url.includes('/timeline?')) return { state: 'active' };
+    const before = Number(new URL(url, 'http://test').searchParams.get('before') ?? 9); cursors.push(before);
+    const entries = rows.filter(r => r.position < before).slice(-2);
+    return { entries, messages: [], nextBefore: entries[0].position, hasMore: entries[0].position > 1 };
+  } };
+  const initial = await refreshConversationConnection(client, 'w', 'c', () => true);
+  assert.deepEqual(initial?.history.entries.map(e => e.position), [3,4]); assert.equal(initial?.lastPosition, 8);
+  assert.deepEqual(cursors, [9,7,5]); cursors.length = 0;
+  const poll = await refreshConversationConnection(client, 'w', 'c', () => true, 8);
+  assert.deepEqual(cursors, [9]); assert.deepEqual(poll?.history.entries, []);
+  const { readChatHistory } = await import('../apps/studio-web/src/features/workspaces/connection.js');
+  const earlier = await readChatHistory(client, 'w', 'c', () => true, { before: initial!.history.nextBefore });
+  assert.deepEqual(earlier.history.entries.map(e => e.position), [1,2]);
+});
+
+test("restart impact is shown on the affected message without claiming a queued message ran", () => {
+  const transport = { queue: { frozen: true, reason: 'service_restart' }, messages: [] };
+  const conversation: any = { participants: [], state: 'active', transport };
+  const message = { id: 'm', sequence: 1, text: '正文', status: 'queued', addressedParticipantIds: [] };
+  const render = (m: any) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation, messages: [m], onEarlier() {}, async onCommand() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
+  assert.match(render(message), /已排队 · 等待重连/);
+  assert.match(render({ ...message, status: 'unknown', attempts: [{ code: 'SERVICE_RESTART' }] }), /执行中断，结果待确认/);
+  transport.queue.frozen = false;
+  assert.doesNotMatch(render(message), /等待重连/);
+});
