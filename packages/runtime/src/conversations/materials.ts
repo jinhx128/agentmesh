@@ -2,12 +2,13 @@ import type { Conversation } from '@agentmesh/core';
 import type { conversationContext } from './context.js';
 import { ConversationAttachmentStore } from './attachment-store.js';
 import { attachmentAccess } from './attachments.js';
-import { workspaceFileService, validateWorkspaceReference } from '../workspaces/file-api.js';
+import { validateWorkspaceReference } from '../workspaces/file-api.js';
 import type { ConversationStorage } from './storage.js';
-import { conversationImageMime, MAX_CONVERSATION_IMAGE_BYTES, MAX_IMAGE_ORIGINAL_BYTES, MODEL_IMAGE_TARGET, prepareImagePreview, type ConversationImage } from './image-input.js';
+import { conversationImageMime, MAX_CONVERSATION_IMAGE_BYTES, MODEL_IMAGE_TARGET, prepareImagePreview, type ConversationImage } from './image-input.js';
+import { documentKind, readFileContent } from '../file-content/content.js';
 export interface ConversationMaterial {
     id: string; name: string; status: string; size?: number; access?: "read" | "edit" | null; hash?: string;
-    text?: string | null; truncated?: boolean; image?: ConversationImage; imagePreview?: 'optimized' | 'first_frame_only';
+    text?: string | null; reason?: string; truncated?: boolean; image?: ConversationImage; imagePreview?: 'optimized' | 'first_frame_only';
 }
 export async function conversationMaterials(store: ConversationStorage, value: Conversation, participantId: string, context: ReturnType<typeof conversationContext>, isKnown: (material: ConversationMaterial) => boolean = () => false) { const ids = [...new Set(context.messages.flatMap(m => m.attachmentIds ?? []))], result: ConversationMaterial[] = []; const add = (material: ConversationMaterial) => { if (isKnown(material)) return false; result.push(material); return true; }; let budget = 64 * 1024; for (const id of ids) {
     if (!attachmentAccess(value, id, participantId))
@@ -18,10 +19,7 @@ export async function conversationMaterials(store: ConversationStorage, value: C
         bytes = await new ConversationAttachmentStore(store.root).read(value.workspaceId, value.id, id);
     else if (attachment.source.kind === 'workspace') {
         try {
-            validateWorkspaceReference(store, value, id);
-            const files = workspaceFileService(store, value), preview = files.read(value.workspaceId, attachment.source.relativePath, 64 * 1024);
-            bytes = conversationImageMime(preview.bytes) && preview.size > preview.bytes.length
-                ? files.read(value.workspaceId, attachment.source.relativePath, MAX_IMAGE_ORIGINAL_BYTES).bytes : preview.bytes;
+            bytes = validateWorkspaceReference(store, value, id)!;
         } catch (error) {
             add({ id, name: attachment.name, status: /FILE_REFERENCE_STALE/.test(String(error)) ? 'REFERENCE_STALE' : 'REFERENCE_UNAVAILABLE' });
             continue;
@@ -43,7 +41,14 @@ export async function conversationMaterials(store: ConversationStorage, value: C
         }
         continue;
     }
-    const count = Math.min(bytes.length, budget), limited = bytes.subarray(0, count), binary = limited.includes(0) || /^(image|audio|video)\//.test(attachment.mimeType)
-        || /^(application\/(pdf|zip|gzip|octet-stream))$/.test(attachment.mimeType) && !Buffer.from(limited.toString('utf8')).equals(limited);
-    if (add({ id, name: attachment.name, size: attachment.size, access: attachmentAccess(value, id, participantId), hash: attachment.contentHash, text: binary ? null : limited.toString('utf8'), status: binary ? 'BINARY_METADATA_ONLY' : 'TEXT_PROVIDED', truncated: attachment.size > count }) && !binary) budget -= count;
+    const metadata = { id, name: attachment.name, size: attachment.size, access: attachmentAccess(value, id, participantId), hash: attachment.contentHash };
+    if (documentKind(attachment.name, attachment.mimeType, bytes) && isKnown({ ...metadata, status: 'DOCUMENT_TEXT_PROVIDED', truncated: false })) continue;
+    if (!budget && attachment.size) {
+        add({ ...metadata, status: 'TEXT_BUDGET_EXHAUSTED', truncated: true });
+        continue;
+    }
+    const body = await readFileContent(attachment.name, attachment.mimeType, bytes, attachment.size, budget);
+    const status = body.text === null ? (body.reason ? 'DOCUMENT_TEXT_UNAVAILABLE' : 'BINARY_METADATA_ONLY') : (body.binary ? 'DOCUMENT_TEXT_PROVIDED' : 'TEXT_PROVIDED');
+    if (add({ ...metadata, text: body.text, status, truncated: body.truncated, ...(body.reason ? { reason: body.reason } : {}) }) && body.text !== null)
+        budget -= Buffer.byteLength(body.text);
 } return result; }

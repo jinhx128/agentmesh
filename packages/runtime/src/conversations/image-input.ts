@@ -3,6 +3,8 @@ import path from "node:path";
 import type { PreparedAdapterInvocation } from "../adapters/invocation.js";
 import { readRoomFile, roomDirectory, roomProcessOwner, roomProcessOwnerIsLive, writeRoomFile } from "../rooms/transactions.js";
 import { InvocationResourcePermits } from "../invocations/resource-permits.js";
+import { conversationImageMime } from '../file-content/image-type.js';
+export { conversationImageMime } from '../file-content/image-type.js';
 import type { ConversationMaterial } from "./materials.js";
 
 export interface ConversationImage { mimeType: "image/png" | "image/jpeg" | "image/gif" | "image/webp"; data: string }
@@ -88,13 +90,7 @@ export async function reapConversationImageInputs(activityRoot: string): Promise
       }
   return removed;
 }
-export function conversationImageMime(bytes: Buffer): ConversationImage["mimeType"] | undefined {
-  if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return "image/png";
-  if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return "image/jpeg";
-  if (["GIF87a", "GIF89a"].includes(bytes.subarray(0, 6).toString("ascii"))) return "image/gif";
-  if (bytes.subarray(0, 4).toString("ascii") === "RIFF" && bytes.subarray(8, 12).toString("ascii") === "WEBP") return "image/webp";
-  return undefined;
-}
+
 
 /** Structured image inputs, never base64 embedded in the text prompt. Only the
  * already-authorized bytes are staged; provider tools remain disabled. */

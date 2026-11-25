@@ -27,7 +27,7 @@ function previewTab(client: StudioApiClient, conversation: ConversationView, roo
   const route = `/api/v1/conversations/${encodeURIComponent(conversation.id)}/files?workspaceId=${encodeURIComponent(conversation.workspaceId)}`;
   return {
     key, title, preview,
-    ...(preview.truncated ? {} : { reference: async () => {
+    ...(preview.size > 4 * 1024 * 1024 ? {} : { reference: async () => {
       const result = await client.postJson<{ attachment: { id: string } }>(route, {
         operation: "reference", requestId: crypto.randomUUID(), expectedRevision: conversation.revision,
         rootId: root.rootId, path: preview.path, expectedVersion: preview.version,

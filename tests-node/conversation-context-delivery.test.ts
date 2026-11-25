@@ -119,7 +119,8 @@ test("delivery acknowledgements survive restart, follow the actual provider ID, 
     assert.deepEqual(first.pendingMaterials([material]), [material]);
     const bound = await sessions.bindProviderSessionId(claim, "provider-real-session-123");
     const image = { id: 'i', name: 'large.png', hash: 'original', size: 8000000, access: 'read', status: 'IMAGE_PROVIDED', imagePreview: 'first_frame_only' };
-    await first.acknowledge(sessions, bound, turn.id, context, [material, { ...image, image: { mimeType: 'image/webp', data: 'encoded' } }]);
+    const doc = { id: 'd', name: 'notes.pdf', hash: 'original', size: 9000, access: 'read', status: 'DOCUMENT_TEXT_PROVIDED', truncated: false };
+    await first.acknowledge(sessions, bound, turn.id, context, [material, { ...doc, text: 'full extracted text' }, { ...image, image: { mimeType: 'image/webp', data: 'encoded' } }]);
     await sessions.settle(bound, "ready");
     const restarted = new RoomMemberSessionStore(root, { directory: root });
     binding = await restarted.open("c", "a.control.1", "claude-code-cli", true);
@@ -128,6 +129,9 @@ test("delivery acknowledgements survive restart, follow the actual provider ID, 
     const second = new ConversationContextDelivery(value, turn, claim, "profile");
     assert.equal(second.isKnownMaterial({ ...image, imagePreview: 'optimized' }), true, 'identify the original before encoding another preview');
     assert.equal(second.isKnownMaterial({ ...image, hash: 'replaced' }), false);
+    assert.equal(second.isKnownMaterial(doc), true);
+    assert.equal(second.isKnownMaterial({ ...doc, truncated: true }), false);
+    assert.equal(second.isKnownMaterial({ ...doc, hash: 'updated' }), false);
     assert.equal(second.knownMessageIds.has("m1"), true);
     assert.deepEqual(second.pendingMaterials([material]), []);
     assert.equal(second.pendingMaterials([{ ...material, hash: "changed", text: "updated" }]).length, 1);

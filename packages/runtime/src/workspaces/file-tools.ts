@@ -1,3 +1,4 @@
+import { readFileContent } from '../file-content/content.js';
 import { z } from 'zod';
 import { fileDigest, WorkspaceFileService } from './files.js';
 const Input = z.strictObject({ operation: z.enum(['read', 'write', 'delete', 'list', 'check']), path: z.string().max(4096), content: z.string().max(4 * 1024 * 1024).optional(), expectedHash: z.string().nullable().optional(), contains: z.string().max(1000).optional() });
@@ -19,8 +20,9 @@ export class ConversationFileTools {
         return { entries: entries.filter(e => !!this.access(e.path)) };
     } if (input.operation === 'read') {
         const value = this.files.read(this.workspaceId, input.path);
+        const content = await readFileContent(input.path, '', value.bytes, value.size, 4 * 1024 * 1024);
         await this.receipt({ operation: 'read', path: input.path, access: level, hash: fileDigest(value.bytes) });
-        return { text: value.bytes.toString('utf8'), truncated: value.size > value.bytes.length, hash: fileDigest(value.bytes), version: value.version, size: value.size };
+        return { ...content, hash: fileDigest(value.bytes), version: value.version, size: value.size };
     } if (['write', 'delete'].includes(input.operation) && level !== 'edit')
         throw Error('FILE_SCOPE_DENIED'); if (input.operation === 'write') {
         const result = this.files.write(this.workspaceId, input.path, input.content ?? '', input.expectedHash ?? null);
@@ -30,5 +32,10 @@ export class ConversationFileTools {
         this.files.delete(this.workspaceId, input.path, input.expectedHash ?? '');
         await this.receipt({ operation: 'delete', path: input.path, access: level, hash: input.expectedHash ?? '' });
         return { deleted: true, path: input.path };
-    } const value = this.files.read(this.workspaceId, input.path), text = value.bytes.toString('utf8'), passed = input.contains === undefined || text.includes(input.contains); await this.receipt({ operation: 'check', path: input.path, access: level, hash: fileDigest(value.bytes), passed }); return { passed, hash: fileDigest(value.bytes), version: value.version }; }
+    }
+        const value = this.files.read(this.workspaceId, input.path), hash = fileDigest(value.bytes);
+        const passed = input.contains === undefined || (await readFileContent(input.path, '', value.bytes, value.size, 4 * 1024 * 1024)).text?.includes(input.contains) === true;
+        await this.receipt({ operation: 'check', path: input.path, access: level, hash, passed });
+        return { passed, hash, version: value.version };
+    }
 }

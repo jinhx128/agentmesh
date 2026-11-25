@@ -21,6 +21,10 @@ function materialHash(material: unknown) {
     const { id, name, size, access, hash: original } = material as import("./materials.js").ConversationMaterial;
     return hash(["image-preview-v1", id, name, size, access, original]);
   }
+  if (material && typeof material === 'object' && 'status' in material && material.status === 'DOCUMENT_TEXT_PROVIDED' && 'truncated' in material && material.truncated === false) {
+    const { id, name, size, access, hash: original } = material as import('./materials.js').ConversationMaterial;
+    return hash(['document-body-v1', id, name, size, access, original]);
+  }
   return hash(material);
 }
 

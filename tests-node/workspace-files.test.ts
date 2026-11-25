@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { WorkspaceFileService } from "../packages/runtime/src/workspaces/files.js";
-test("workspace files list, preview, search and stale-write protection stay inside the registered root", () => {
+test("workspace files list, preview, search and stale-write protection stay inside the registered root", async () => {
     const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-files-"))), project = path.join(root, "project");
     mkdirSync(path.join(project, "src"), { recursive: true });
     writeFileSync(path.join(project, "src", "main.ts"), "export const value = 1;\n");
@@ -12,24 +12,24 @@ test("workspace files list, preview, search and stale-write protection stay insi
     try {
         assert.deepEqual(service.list("w").map(item => item.path), ["src"]);
         assert.equal(service.search("w", "main").entries[0].path, "src/main.ts");
-        const preview = service.preview("w", "src/main.ts");
+        const preview = await service.preview("w", "src/main.ts");
         assert.equal(preview.text, "export const value = 1;\n");
         assert.equal(preview.binary, false);
-        assert.throws(() => service.preview("w", "../outside"), /FILE_PATH_DENIED/);
+        await assert.rejects(() => service.preview("w", "../outside"), /FILE_PATH_DENIED/);
         assert.throws(() => service.write("w", "src/main.ts", "bad", "0"), /FILE_VERSION_CONFLICT/);
-        assert.throws(() => service.preview("w", "/src/main.ts"), /FILE_PATH_DENIED/);
+        await assert.rejects(() => service.preview("w", "/src/main.ts"), /FILE_PATH_DENIED/);
         assert.equal(service.write("w", "new.txt", "new", null).size, 3);
         assert.throws(() => service.write("w", "new.txt", "overwrite", null), /FILE_VERSION_CONFLICT/);
         const saved = service.write("w", "src/main.ts", "export const value = 2;\n", preview.hash);
-        assert.equal(service.preview("w", saved.path).hash, saved.hash);
+        assert.equal((await service.preview("w", saved.path)).hash, saved.hash);
         symlinkSync(path.join(project, "src", "main.ts"), path.join(project, "link.ts"));
-        assert.throws(() => service.preview("w", "link.ts"), /FILE_SYMLINK_DENIED/);
+        await assert.rejects(() => service.preview("w", "link.ts"), /FILE_SYMLINK_DENIED/);
     }
     finally {
         rmSync(root, { recursive: true, force: true });
     }
 });
-test("file browsing is bounded and excludes private metadata, nested links and hardlink aliases", () => {
+test("file browsing is bounded and excludes private metadata, nested links and hardlink aliases", async () => {
     const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-files-bounds-"))), project = path.join(root, "project");
     mkdirSync(project);
     mkdirSync(path.join(project, ".agentmesh"));
@@ -39,9 +39,9 @@ test("file browsing is bounded and excludes private metadata, nested links and h
         writeFileSync(path.join(project, "large.txt"), "x".repeat(1024 * 1024));
         writeFileSync(path.join(project, ".agentmesh", "secret"), "secret");
         symlinkSync(root, path.join(project, "dir", "escape"));
-        assert.equal(service.preview("w", "large.txt").text!.length, 256 * 1024);
-        assert.equal(service.preview("w", "large.txt").truncated, true);
-        assert.throws(() => service.preview("w", ".agentmesh/secret"), /DENIED/);
+        assert.equal((await service.preview("w", "large.txt")).text!.length, 256 * 1024);
+        assert.equal((await service.preview("w", "large.txt")).truncated, true);
+        await assert.rejects(() => service.preview("w", ".agentmesh/secret"), /DENIED/);
         assert.throws(() => service.write("w", "dir/escape/anything", "bad", null), /DENIED/);
         assert.ok(!service.search("w", "secret").entries.length);
     }

@@ -879,4 +879,7 @@ P11.Z进度（2026-11-14）：协议/README/SDK/内置手册同步；SDK独立ta
 
 - [x] P11.REPLY.STATUS（2026-11-25）按请求把状态挂到对应回复，已汇总时只提示缺失的成员结果；无回复仍可看到失败，结果待核对时才展示人工结束操作。截图中 Codex 在 binding.claim 因配置指纹不符而未启动，成员配置与上次成功调用相同，差异字段未得到证明。Verified.app 已更新，原生确认原会话、收件人和文件面板，持久消息及绑定摘要一致。`npm run build`、前端类型、包边界及严格签名通过；8 个 Node 定向文件 74/76 通过，另外两项为旧分栏宽度及旧成员按钮文案断言，已在修改前 98d19d8 的独立副本复现。不计全量验收。本轮证据目录 `/private/tmp/am-inbox-results.es4bGd`（final-tests.log、baseline-ui.log、smoke-result.log、installed-ui.log、install.log）。后续回到下述既有门禁。
 
+- [x] P11.ATTACHMENT.FORMATS（2026-11-25）附件预览、工作空间文件读取和成员投递统一识别正文。支持 UTF-8、带 BOM 的 UTF-16 LE/BE、常见中文文本的 GBK/GB18030，包括 TXT/TEXT、Markdown、CSV/TSV、JSON/JSONL、YAML、XML、日志、配置和源码。PDF 提取文字层，DOCX 提取主文档正文。损坏、加密、无可读正文或超过上限时提供原因。保留原件、权限与每轮 64 KiB 文本预算。文档解析最多读取 16 MiB 原件、PDF 前 80 页，未做 OCR 或 Excel 工作簿提取。
+- 定向验证通过。Node 构建、Studio 前端类型和构建、包边界及 sidecar 分发均通过，12 个测试文件 51/51。SDK 实际上传、工作空间及附件 HTTP 预览、授权成员投递和未授权拒绝均覆盖。用同一份 UTF-16 中文、GBK CSV、双页 PDF 和 DOCX 对照原试用版，旧版只给元数据，新安装包的自带 Node 读出四份正文；另验无文字层、密码 PDF 和字符边界。更新现有 Verified.app，签名和资源摘要一致，原生会话重连、收件人及文件面板恢复。证据在 /private/tmp/am-file-content.HQ36TT（baseline.log、final-test.log、installed-replay.log、install.log）。本片未跑全量，下一步回到既有 P7.Z 门禁。
+
 当前唯一下一步：P7.Z整体独立门禁（包括P11及回复解析/续聊修复集中外审）。agy暂缓；真实轻触、P7.Z/P9.SYSTEM及deleted残留等既有独立门禁保持，整体not_ready。用户已批准本节行为，直接实施；每片先定向验证/提交，再进入下一片，不重跑既有全量。

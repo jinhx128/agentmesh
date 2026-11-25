@@ -5,6 +5,7 @@ import type { ConversationStorage } from '../conversations/storage.js';
 import { WorkspaceFileService, fileDigest } from './files.js';
 import { fileAccess } from './file-scope.js';
 import { ConversationAttachmentStore } from '../conversations/attachment-store.js';
+import { readFileContent } from '../file-content/content.js';
 import { attachmentAccess } from '../conversations/attachments.js';
 const send = (r: ServerResponse, status: number, data: unknown) => { r.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); r.end(JSON.stringify(data)); };
 import { matchesConfirmedLegacy } from './identity.js';
@@ -17,7 +18,7 @@ export function workspaceFileService(store: ConversationStorage, value: Conversa
         return { ...root, id, label: workspace.label, enabled: workspace.enabled };
     }, [store.root]);
 }
-export function validateWorkspaceReference(store: ConversationStorage, value: Conversation, attachmentId: string): void {
+export function validateWorkspaceReference(store: ConversationStorage, value: Conversation, attachmentId: string): Buffer | undefined {
     const a = value.attachments?.find(a => a.id === attachmentId);
     if (a?.source.kind !== 'workspace')
         return;
@@ -27,6 +28,7 @@ export function validateWorkspaceReference(store: ConversationStorage, value: Co
     const file = workspaceFileService(store, value).read(value.workspaceId, a.source.relativePath);
     if (file.size > 4 * 1024 * 1024 || fileDigest(file.bytes) !== a.contentHash)
         throw Error('FILE_REFERENCE_STALE');
+    return file.bytes;
 }
 export async function handleWorkspaceFiles(req: IncomingMessage, res: ServerResponse, store: ConversationStorage, update: <T>(w: string, c: string, op: (v: Conversation) => T, kind: string, payload?: Record<string, unknown>) => Promise<T>): Promise<boolean> {
     const url = new URL(req.url ?? '/', 'http://localhost'), route = /^\/api\/v1\/conversations\/([a-zA-Z0-9_.:-]+)\/files$/.exec(url.pathname);
@@ -50,21 +52,18 @@ export async function handleWorkspaceFiles(req: IncomingMessage, res: ServerResp
                 if (attachment.source.kind === 'upload' || attachment.source.kind === 'derived')
                     bytes = await new ConversationAttachmentStore(store.root).read(workspaceId, c, id);
                 else if (attachment.source.kind === 'workspace') {
-                    validateWorkspaceReference(store, value, id);
-                    bytes = files.read(workspaceId, attachment.source.relativePath, 256 * 1024).bytes;
+                    bytes = validateWorkspaceReference(store, value, id)!;
                 }
                 else
                     throw Error('ATTACHMENT_CONTENT_UNAVAILABLE');
-                const truncated = size > 256 * 1024;
-                bytes = bytes.subarray(0, 256 * 1024);
-                const image = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(attachment.mimeType);
-                send(res, 200, { path: attachment.name, size, hash: attachment.contentHash, version: attachment.contentHash, mimeType: attachment.mimeType, binary: bytes.includes(0) || image, text: bytes.includes(0) || image ? null : bytes.toString('utf8'), ...(image && !truncated ? { data: bytes.toString('base64') } : {}), truncated });
+                const content = await readFileContent(attachment.name, attachment.mimeType, bytes, size, 256 * 1024, true);
+                send(res, 200, { path: attachment.name, size, hash: attachment.contentHash, version: attachment.contentHash, ...content });
                 return true;
             }
             if (member && !fileAccess(value, member, rootId, relative) && operation === 'preview')
                 throw Error('FILE_SCOPE_DENIED');
             if (operation === 'preview') {
-                send(res, 200, files.preview(workspaceId, relative));
+                send(res, 200, await files.preview(workspaceId, relative));
                 return true;
             }
             const visible = (p: string) => !member || !!fileAccess(value, member, rootId, p) || (value.fileScope?.grants.some(g => g.participantId === member && g.epoch === value.participants.find(p => p.id === member)?.sessionEpoch && g.path.startsWith(p + '/')) ?? false);
@@ -115,7 +114,7 @@ export async function handleWorkspaceFiles(req: IncomingMessage, res: ServerResp
                     throw Error('FILE_REFERENCE_CONFLICT');
                 return existing;
             }
-            const a = { id, conversationId: c, uploaderParticipantId: 'user' as const, name: input.path.split('/').at(-1), mimeType: 'text/plain', size: source.size, contentHash: hash, source: { kind: 'workspace' as const, workspaceId, executionRootId: rootId, relativePath: input.path, contentHash: hash }, permissionRevision: 0, permissions: input.permissions.map((p: any) => ({ ...p, epoch: current.participants.find(m => m.id === p.participantId)!.sessionEpoch, revision: 0 })), createdAt: new Date().toISOString() };
+            const a = { id, conversationId: c, uploaderParticipantId: 'user' as const, name: input.path.split('/').at(-1), mimeType: 'application/octet-stream', size: source.size, contentHash: hash, source: { kind: 'workspace' as const, workspaceId, executionRootId: rootId, relativePath: input.path, contentHash: hash }, permissionRevision: 0, permissions: input.permissions.map((p: any) => ({ ...p, epoch: current.participants.find(m => m.id === p.participantId)!.sessionEpoch, revision: 0 })), createdAt: new Date().toISOString() };
             (current.attachments ??= []).push(a);
             return a;
         }, 'file.referenced', { rootId, path: input.path });

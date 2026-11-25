@@ -29,9 +29,16 @@ export function AttachmentPickerButton({ onClick, disabled, title = "添加图�
 }
 
 export interface AttachmentComposerHandle { addFiles: (files: File[]) => void; openPicker: () => void }
+const fileTypes: Record<string, string> = {
+    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+    txt: 'text/plain', text: 'text/plain', log: 'text/plain', md: 'text/markdown', markdown: 'text/markdown',
+    csv: 'text/csv', tsv: 'text/tab-separated-values', json: 'application/json', xml: 'application/xml',
+    yml: 'application/yaml', yaml: 'application/yaml', pdf: 'application/pdf',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+};
 export function attachmentMimeType(name: string, type: string) {
     if (type && type !== "application/octet-stream") return type;
-    return ({ png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" } as Record<string, string>)[name.split(".").at(-1)?.toLowerCase() ?? ""] ?? (type || "application/octet-stream");
+    return fileTypes[name.split(".").at(-1)?.toLowerCase() ?? ""] ?? (type || "application/octet-stream");
 }
 function base64(bytes: Uint8Array) { let text = ""; for (let offset = 0; offset < bytes.length; offset += 32768)
     text += String.fromCharCode(...bytes.subarray(offset, offset + 32768)); return btoa(text); }

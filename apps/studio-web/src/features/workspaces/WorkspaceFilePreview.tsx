@@ -9,6 +9,7 @@ export interface WorkspaceFilePreviewData {
   mimeType: string;
   text: string | null;
   data?: string;
+  reason?: string;
   truncated: boolean;
   binary: boolean;
 }
@@ -62,9 +63,9 @@ export function WorkspaceFilePreview({ tabs, activeKey, onActivate, onClose, onC
     </header>
     <div className="workspace-file-preview-meta"><Text size="xs" truncate title={active.preview.path}>{active.preview.path}</Text><Text size="xs">{active.preview.size.toLocaleString()} 字节{active.preview.truncated ? " · 已截断" : ""}</Text></div>
     <div className="workspace-file-preview-body">
-      {active.preview.data ? <img alt={active.preview.path} src={`data:${active.preview.mimeType};base64,${active.preview.data}`}/> : active.preview.text !== null ? <pre tabIndex={0}>{active.preview.text}</pre> : <Text size="sm" c="dimmed">二进制文件，仅显示元数据。</Text>}
+      {active.preview.data ? <img alt={active.preview.path} src={`data:${active.preview.mimeType};base64,${active.preview.data}`}/> : active.preview.text !== null ? <pre tabIndex={0}>{active.preview.text}</pre> : <Text size="sm" c="dimmed">{active.preview.reason ?? '暂不支持预览此文件格式。'}</Text>}
     </div>
     {error && <Alert color="red">{error}</Alert>}
-    <Group className="workspace-file-preview-actions" gap="xs"><Button size="xs" variant="light" loading={busy === "reference"} disabled={!active.reference || !!busy || active.preview.truncated || referenced} onClick={() => void run("reference")}>{referenced ? "已引用" : "引用到消息"}</Button><Button size="xs" variant="subtle" loading={busy === "external"} disabled={!active.openExternal || !!busy} onClick={() => void run("external")}>外部打开</Button></Group>
+    <Group className="workspace-file-preview-actions" gap="xs"><Button size="xs" variant="light" loading={busy === "reference"} disabled={!active.reference || !!busy || referenced} onClick={() => void run("reference")}>{referenced ? "已引用" : "引用到消息"}</Button><Button size="xs" variant="subtle" loading={busy === "external"} disabled={!active.openExternal || !!busy} onClick={() => void run("external")}>外部打开</Button></Group>
   </section>;
 }
