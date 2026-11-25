@@ -87,6 +87,14 @@ async function handshake(record: RuntimeOwnerRecord, timeoutMs?: number): Promis
   return { state: "running", instanceId: record.instanceId, epoch: record.epoch, protocolVersion: record.protocolVersion,
     dataVersion: record.dataVersion, url: endpoint.url, pid: record.owner.pid, clients: status.clients, stopping: status.stopping === true };
 }
+/** Observe an existing owner without starting a runtime or registering a lease. */
+export async function readRuntimeInbox(options: RuntimeServiceLocation = {}) {
+  const record = discovery(options);
+  if (!record) return undefined;
+  compatible(record);
+  const { conversations } = await requestRuntimeService<{ conversations: { workspaceId: string; conversationId: string; sequence: number }[] }>(endpointFor(record, "read"), { path: "/api/v1/service/inbox" });
+  return conversations;
+}
 export async function statusRuntimeService(options: RuntimeServiceLocation = {}): Promise<RuntimeServiceStatus> {
   let record: RuntimeOwnerRecord | null;
   try { record = discovery(options); }

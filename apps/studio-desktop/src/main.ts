@@ -14,7 +14,9 @@ try {
   // handshake in the same pipe chunk cannot be lost.
   const input = launchJson ? desktopInput() : undefined;
   const launchToken = await input?.token;
-  const started = await startStudioDesktopHost({ ...options, ...(launchToken ? { token: launchToken } : {}) });
+  const cursorFile = launchJson && process.platform === "darwin" && process.env.AGENTMESH_DOCK_CURSOR_FILE;
+  const dockBadge = cursorFile ? { cursorFile, display: (unread: boolean) => console.log(JSON.stringify({ event: "agentmesh_dock_badge", unread })) } : undefined;
+  const started = await startStudioDesktopHost({ ...options, dockBadge, ...(launchToken ? { token: launchToken } : {}) });
   if (input) {
     console.log(serializeStudioDesktopLaunchEvent(started));
     input.attach(started);

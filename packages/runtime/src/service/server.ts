@@ -126,6 +126,10 @@ export async function runRuntimeService(options: RunRuntimeServiceOptions = {}):
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     const route = url.pathname, method = request.method ?? "GET";
     if (route === `${PREFIX}/status` && method === "GET") { reply(response, 200, status()); return; }
+    // Observing delivered messages must not acquire a lease or reset the idle clock.
+    if (route === `${PREFIX}/inbox` && method === "GET" && options.inboxHeads) {
+      reply(response, 200, { conversations: options.inboxHeads() }); return;
+    }
     if (route === `${PREFIX}/impact` && method === "GET") {
       if (scope === "read") { reply(response, 403, { code: "SERVICE_SCOPE_REQUIRED" }); return; }
       try {

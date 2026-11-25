@@ -1,3 +1,5 @@
+import { DesktopInbox, isInboxHead } from "./desktop-inbox.js";
+import { readRuntimeInbox } from "@agentmesh/runtime/src/service/index.js";
 import { timingSafeEqual } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
@@ -17,6 +19,7 @@ export interface DesktopRuntimeProxyOptions {
   host?: "127.0.0.1";
   port?: number;
   runtimeDirectory?: string;
+  dockBadge?: { cursorFile: string; display: (unread: boolean) => void };
 }
 const MAX_BODY = 1024 * 1024;
 const MAX_ASSET = 16 * 1024 * 1024;
@@ -88,6 +91,16 @@ export async function startDesktopRuntimeProxy(options: DesktopRuntimeProxyOptio
   const active = new Map<http.ClientRequest, ServerResponse>();
   let url = "", visible = true, closed = false;
   let closing: Promise<void> | undefined;
+  const inbox = options.dockBadge && new DesktopInbox(options.dockBadge.cursorFile, options.dockBadge.display);
+  let poll: NodeJS.Timeout | undefined;
+  const pollInbox = async () => {
+    if (!inbox || closed) return;
+    try {
+      const rows = await readRuntimeInbox({ directory: options.runtimeDirectory ?? process.env.AGENTMESH_RUNTIME_DIRECTORY });
+      if (rows && !closed) inbox.observe(rows);
+    } catch { /* Keep the last badge across runtime restarts. */ }
+    if (!closed) poll = setTimeout(() => void pollInbox(), 2500).unref();
+  };
   const endConnections = () => {
     for (const [upstream, downstream] of active) { upstream.destroy(); downstream.end(); }
     active.clear();
@@ -165,6 +178,11 @@ export async function startDesktopRuntimeProxy(options: DesktopRuntimeProxyOptio
     if (pathname === "/api/v1/service" || pathname.startsWith("/api/v1/service/")) {
       json(response, 403, { error: "Raw runtime management is not exposed to the Desktop UI." }); return;
     }
+    if (inbox && pathname === "/api/desktop/inbox/read" && method === "POST") {
+      const cursor: unknown = JSON.parse((await body(request)).toString("utf8"));
+      if (!isInboxHead(cursor)) { json(response, 400, { error: "Invalid read cursor." }); return; }
+      inbox.read(cursor); json(response, 200, { ok: true }); return;
+    }
     if (pathname === "/api/health" && method === "GET") { json(response, 200, { ok: true }); return; }
     if (pathname === "/api/bootstrap" && method === "GET") {
       json(response, 200, { schema_version: 1, authenticated: true, workspace, api_base_url: "" }); return;
@@ -211,6 +229,7 @@ export async function startDesktopRuntimeProxy(options: DesktopRuntimeProxyOptio
     if (!address || typeof address === "string") throw new Error("Desktop proxy did not bind loopback.");
     url = `http://127.0.0.1:${address.port}`;
   } catch (error) { await runtime.detach(); throw error; }
+  if (inbox) poll = setTimeout(() => void pollInbox(), 0).unref();
   return {
     server, url, identity: runtime.identity,
     inspectImpact: (): Promise<DesktopRuntimeImpact> => runtime.inspectImpact(),
@@ -223,7 +242,7 @@ export async function startDesktopRuntimeProxy(options: DesktopRuntimeProxyOptio
     },
     close(): Promise<void> {
       if (closing) return closing;
-      closed = true; visible = false; endConnections();
+      closed = true; clearTimeout(poll); visible = false; endConnections();
       closing = (async () => {
         await runtime.detach();
         if (!server.listening) return;

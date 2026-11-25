@@ -54,6 +54,25 @@ function append(transport: ConversationTransport, kind: string, requestId: strin
 export function createConversationApi(options: ConversationStorageOptions & { maxConversationBytes?: number; classifyMessages?: boolean; validateProfile?: (profile: ConversationProfile) => Promise<ConversationProfile>;
   validateHistoryIsolation?: (profile: ConversationProfile) => Promise<boolean> } = {}) {
   const store = new ConversationStorage(options);
+  const inbox = new Map<string, { workspaceId: string; conversationId: string; sequence: number }>();
+  const indexIncoming = (value: Conversation) => {
+    const key = JSON.stringify([value.workspaceId, value.id]);
+    if (value.state === "deleted") { inbox.delete(key); return; }
+    const messages = value.transport?.messages ?? [], events = value.transport?.events ?? [];
+    let sequence = 0;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].senderParticipantId && !messages[i].internal) { sequence = messages[i].sequence; break; }
+    }
+    for (let i = events.length - 1; i >= 0; i--) {
+      const incoming = events[i].payload.incomingMessageSequence;
+      if (typeof incoming === "number") { sequence = Math.max(sequence, incoming); break; }
+    }
+    inbox.set(key, { workspaceId: value.workspaceId, conversationId: value.id, sequence });
+  };
+  const save = async (value: Conversation, revision?: number) => {
+    await store.save(value, revision);
+    indexIncoming(value);
+  };
   const uploads = new ConversationAttachmentStore(store.root);
   const maxBytes = options.maxConversationBytes ?? 32 * 1024 * 1024;
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1024 || maxBytes > 32 * 1024 * 1024) throw new Error("Invalid conversation size limit.");
@@ -101,7 +120,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     if (!wasFrozen) append(transport, "queue.frozen", null, { reason: "service_restart" }, activityNotice(value, before, "queue.frozen", "runtime"));
     // Recovery metadata has an independent bounded allowance. Already frozen
     // queues do not accumulate another event on every restart.
-    value.revision++; assertBound(value, false, recoveryBytes); await store.save(value, revision); return value;
+    value.revision++; assertBound(value, false, recoveryBytes); await save(value, revision); return value;
   };
   const events = (conversation: Conversation, cursor: number, limit: number) => {
     const all = conversation.transport?.events ?? [];
@@ -113,10 +132,11 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     const value = read(workspaceId, conversationId), revision = value.revision, before = activitySnapshot(value), states = executionStateSnapshot(value), result = operation(value);
     const cause = typeof payload.messageId === "string" ? payload.messageId : typeof payload.turnId === "string" ? value.turns?.find(t => t.id === payload.turnId)?.messageId : undefined;
     if (value.transport) append(value.transport, kind, null, { ...payload, conversationState: value.state, controlState: value.pendingControl?.state ?? null, executionStates: executionStateChanges(value, states, cause) }, activityNotice(value, before, kind, "runtime"));
-    value.revision++; assertBound(value, false, recoveryBytes); await store.save(value, revision); return result;
+    value.revision++; assertBound(value, false, recoveryBytes); await save(value, revision); return result;
   });
   return {
     store,
+    inboxHeads: () => [...inbox.values()],
     snapshot: () => serialize(async () => store.list()),
     update<T>(workspaceId: string, conversationId: string, operation: (value: Conversation) => T, kind: string, payload: Record<string, unknown> = {}): Promise<T> {
       return update(workspaceId, conversationId, operation, kind, payload);
@@ -125,7 +145,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
       return serialize(() => purgeConversationData(store, workspaceId, conversationId));
     },
     async start(context: { instanceId: string }) {
-      await serialize(async () => { await initialize(); for (const value of store.list()) await recover(value, context.instanceId); });
+      await serialize(async () => { await initialize(); for (const value of store.list()) indexIncoming(await recover(value, context.instanceId)); });
     },
     async stop() {
       stopping = true;
@@ -203,7 +223,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
               state: "active", primaryParticipantId: participants[parsed.primaryParticipantIndex].id, primaryRevision: 0,
               participants, historyGrants: [], providerSessionBindings: [], executionRootId: null, executionEpoch: 1, revision: 0, transport };
             append(transport, "conversation.created", input.requestId, { conversationId }, activityNotice(value, undefined, "conversation.created", activityActor(input.clientId as string)));
-            assertBound(value, true); await store.save(value);
+            assertBound(value, true); await save(value);
             return receipt;
           }
           const impactRoute = /^\/api\/v1\/conversations\/([a-zA-Z0-9_.:-]+)\/members\/([a-zA-Z0-9_.:-]+)\/impact$/.exec(url.pathname);
@@ -307,7 +327,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (command.expectedPrimaryRevision !== undefined && command.expectedPrimaryRevision !== value.primaryRevision) throw new ApiError(409, "PRIMARY_REVISION_CONFLICT");
             value.revision++;
             const result = { conversationId: value.id, revision: value.revision, sequence: transport.events.length };
-            transport.receipts.push({ requestId: envelope.requestId, digest: hash, result }); assertBound(value, true); await store.save(value, revision); return result;
+            transport.receipts.push({ requestId: envelope.requestId, digest: hash, result }); assertBound(value, true); await save(value, revision); return result;
           }
           if (command.kind === "send" || command.kind === "intent.submit" || command.kind === "work.create" || command.kind === "message.revise") {
             if(command.attachmentIds?.length&&!value.executionRoot){const w=store.listClientWorkspaces().find(w=>w.id===workspaceId)!;value.executionRoot={id:`source:${workspaceId}`,workspaceId,path:w.path,...assertDirectoryIdentity(w.path,w),kind:"source"};value.executionRootId=value.executionRoot.id;value.fileScope??={revision:0,grants:[]};}
@@ -498,12 +518,16 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
               ...(command.kind === "member.remove" ? { participantId: command.participantId, pendingMessages: command.pendingMessages ?? null } : {}),
               ...(command.kind === "work.handoff" ? { workItemId: command.workItemId, targetParticipantId: command.targetParticipantId, authorityRevision: command.expectedAuthorityRevision + 1, reason: command.reason } : {}) },
             activityNotice(value, before, `conversation.${command.kind}`, activityActor(envelope.clientId), command));
+          if (messageId && routing && activityActor(envelope.clientId) !== "desktop") {
+            const incoming = transport.messages.find(message => message.id === messageId);
+            if (incoming) event.payload.incomingMessageSequence = incoming.sequence;
+          }
           event.payload.executionStates = executionStateChanges(value, states);
           value.revision++;
           const receipt = { conversationId: value.id, revision: value.revision, sequence: event.sequence, ...(messageId ? { messageId } : {}), ...(controlState ? { controlState } : {}) };
           transport.receipts.push({ requestId: envelope.requestId, digest: hash, result: receipt });
           assertBound(value, command.kind !== "delete", command.kind === "delete" ? recoveryBytes : 0);
-          await store.save(value, revision);
+          await save(value, revision);
           if (command.kind === "delete" && controlState === "deleted")
             await purgeConversationData(store, value.workspaceId, value.id);
           return receipt;

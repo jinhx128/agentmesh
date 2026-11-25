@@ -16,6 +16,7 @@ export interface StartStudioDesktopHostOptions {
   assetDir?: string;
   token?: string;
   runtimeDirectory?: string;
+  dockBadge?: { cursorFile: string; display: (unread: boolean) => void };
 }
 
 export interface StartedStudioDesktopHost {
@@ -55,6 +56,7 @@ export async function startStudioDesktopHost(
       authToken: token,
       assetDir,
       runtimeDirectory: options.runtimeDirectory,
+      dockBadge: options.dockBadge,
     });
   } catch (error) {
     throw new Error(

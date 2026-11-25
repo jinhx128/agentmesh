@@ -361,12 +361,16 @@ fn start_app_server_sidecar(app: &mut tauri::App) -> Result<(), Box<dyn std::err
             format!("failed to generate AgentMesh launch token: {error}"),
         )
     })?;
+    #[cfg(target_os = "macos")]
+    let read_cursor_path = app.path().app_config_dir()?.join("dock-read-cursors.json");
     let sidecar_config = sidecar_launch_config_from_args(std::env::args());
 
     tauri::async_runtime::spawn(async move {
         let command = match app_handle.shell().sidecar("agentmesh-studio-sidecar") {
             Ok(command) => {
                 let command = command.args(sidecar_config.args);
+                #[cfg(target_os = "macos")]
+                let command = command.env("AGENTMESH_DOCK_CURSOR_FILE", read_cursor_path);
                 // Node's global fetch ignores system/env proxies unless NODE_USE_ENV_PROXY is set
                 // before the process starts, so pass the macOS system proxy through here.
                 match sidecar_proxy_envs() {
@@ -615,6 +619,18 @@ fn handle_stdout_chunk(
     while let Some(newline) = buffer.find('\n') {
         let line = buffer[..newline].trim().to_string();
         buffer.drain(..=newline);
+        #[cfg(target_os = "macos")]
+        {
+            #[derive(Deserialize)]
+            struct BadgeEvent { event: String, unread: bool }
+            if let Ok(message) = serde_json::from_str::<BadgeEvent>(&line) {
+                if message.event == "agentmesh_dock_badge" {
+                    if let Err(error) = window.set_badge_label(message.unread.then(|| "•".to_string())) {
+                        eprintln!("failed to update Dock badge: {error}");
+                    }
+                }
+            }
+        }
         try_navigate_ready_line(&line, window, launch_token, navigated);
     }
 }

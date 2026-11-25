@@ -58,6 +58,7 @@ export interface RunRuntimeServiceOptions {
   canIdle?: () => boolean | Promise<boolean>;
   /** Freeze dispatch and stop/reconcile work before releasing this owner. */
   onStop?: () => void | Promise<void>;
+  inboxHeads?: () => { workspaceId: string; conversationId: string; sequence: number }[];
   inspectImpact?: () => RuntimeWorkImpact | Promise<RuntimeWorkImpact>;
 }
 export interface RuntimeOwnerRecord extends RuntimeServiceIdentity {
