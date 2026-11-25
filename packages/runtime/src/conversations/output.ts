@@ -14,6 +14,16 @@ export function readConversationWorkOutput(text: string, required: boolean) {
     input.actions = input.actions.map((action: unknown) => action && typeof action === "object" && !Array.isArray(action)
       && "kind" in action && action.kind === "task.delegate" && !Object.hasOwn(action, "dependsOn") ? { ...action, dependsOn: [] } : action);
   }
+  // A text-only object in a conversational turn has the same effect as plain text.
+  if (!required && input && Object.keys(input).length === 1 && typeof input.text === "string") {
+    input.disposition = "done";
+    input.actions = [];
+  }
+  // Earlier prompts advertised the read-only envelope without a text field.
+  if (input?.contextRead && input.disposition === "continue" && !Object.hasOwn(input, "text")
+      && Array.isArray(input.actions) && input.actions.length === 0 && !input.fileActions && !input.review) {
+    input.text = "正在读取已分享的聊天记录";
+  }
   const output = ConversationWorkOutputWithFilesSchema.parse(input);
   if (output.contextRead && (output.actions.length || output.fileActions?.length)) throw new Error("CONTEXT_READ_ACTION_CONFLICT");
   // Validate the combined public text too, including its existing length limit.

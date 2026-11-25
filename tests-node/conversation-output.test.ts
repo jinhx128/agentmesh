@@ -86,3 +86,13 @@ test("validated file and delegation actions are unchanged by public visibility m
 test("appending a footer cannot exceed the public text size limit", () => {
   assert.throws(() => readConversationWorkOutput(JSON.stringify({ ...output, text: "a".repeat(65536) }) + footer, false));
 });
+
+test("ordinary members can send only text or request the advertised read-only history operation", () => {
+  assert.deepEqual(readConversationWorkOutput('{"text":"answer"}', false), { text: "answer", disposition: "done", actions: [] });
+  const read = { contextRead: { latest: true }, actions: [], disposition: "continue" };
+  assert.deepEqual(readConversationWorkOutput(JSON.stringify(read), false).contextRead, read.contextRead);
+  for (const invalid of [{ text: "answer", fileActions: [] }, { ...read, contextRead: { unrestricted: true } }, { ...read, disposition: "done" }]) {
+    assert.throws(() => readConversationWorkOutput(JSON.stringify(invalid), false));
+  }
+  assert.throws(() => readConversationWorkOutput('{"text":"answer"}', true));
+});
