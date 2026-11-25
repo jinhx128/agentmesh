@@ -17,7 +17,7 @@ function actions(conversation: ConversationView, text = "", extra: Partial<React
     onText() {}, onOptions() {}, async onSubmit() {}, async onControl() {}, ...extra,
   })));
   return Array.from(html.slice(html.indexOf('composer-send-actions')).matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g),
-    ([, attributes, content]) => ({ label: content.replace(/<[^>]+>/g, ""), disabled: /\bdisabled(?:\s|=|$)/.test(attributes) }));
+    ([, attributes, content]) => ({ label: /aria-label="([^"]+)"/.exec(attributes)?.[1] ?? content.replace(/<[^>]+>/g, ""), disabled: /\bdisabled(?:\s|=|$)/.test(attributes) }));
 }
 const enabled = (label: string) => ({ label, disabled: false });
 const disabled = (label: string) => ({ label, disabled: true });
@@ -25,9 +25,9 @@ const disabled = (label: string) => ({ label, disabled: true });
 test("the primary button follows actual activity, and queued input can still be sent to another member", () => {
   assert.deepEqual(actions(idle), [disabled("发送")]);
   assert.deepEqual(actions(idle, "草稿"), [enabled("发送")]);
-  assert.deepEqual(actions(active), [enabled("暂停")]);
+  assert.deepEqual(actions(active), [enabled("暂停当前会话的全部成员")]);
   const queued: ConversationView = { ...idle, transport: { ...idle.transport!, messages: [{ id: "next", sequence: 1, text: "任务", addressedParticipantIds: ["b"], primaryRevision: 0, status: "queued" }] } };
-  assert.deepEqual(actions(queued, "给另一位成员"), [enabled("发送消息"), enabled("暂停")]);
+  assert.deepEqual(actions(queued, "给另一位成员"), [enabled("发送消息"), enabled("暂停当前会话的全部成员")]);
   queued.transport!.messages[0].status = "succeeded";
   assert.deepEqual(actions(queued), [disabled("发送")]);
 });

@@ -14,11 +14,11 @@ const render = (c: any, messages = [message]) => renderToStaticMarkup(React.crea
 test("the last user message has one edit entry in every outcome, including unknown and paused conversation", () => {
   for (const status of ["queued", "running", "succeeded", "failed", "cancelled", "unknown", "needs_user_choice"]) {
     const html = render(conversation, [{ ...message, status }]);
-    assert.equal((html.match(/>修改消息</g) ?? []).length, 1, status);
+    assert.equal((html.match(/aria-label="修改消息"/g) ?? []).length, 1, status);
   }
-  assert.match(render({ ...conversation, state: "paused" }), />修改消息</);
-  assert.doesNotMatch(render({ ...conversation, state: "deleted" }), />修改消息</);
-  assert.doesNotMatch(render({ ...conversation, lastUserMessageId: "new" }), />修改消息</);
+  assert.match(render({ ...conversation, state: "paused" }), /aria-label="修改消息"/);
+  assert.doesNotMatch(render({ ...conversation, state: "deleted" }), /aria-label="修改消息"/);
+  assert.doesNotMatch(render({ ...conversation, lastUserMessageId: "new" }), /aria-label="修改消息"/);
 });
 
 test("old request and old agent replies render as collapsed versions while the correction stays current", () => {

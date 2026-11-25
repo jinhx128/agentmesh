@@ -1,3 +1,4 @@
+import { MessageActionButton } from "./MessageActionButton.js";
 import { Alert, Button, Group, Modal, Popover, Stack, Text, Textarea } from "@mantine/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ConversationView } from "@agentmesh/sdk";
@@ -7,7 +8,7 @@ import { allowsEveryoneMention, everyoneMention, conversationSlashCommands, inse
 import { ChevronIcon } from "./WorkspaceIcons.js";
 import { composerControl } from "./composer-control.js";
 import { conversationErrorMessage } from "./errors.js";
-const controlLabels = { pause: "暂停", resume: "继续", stopping: "停止中", reconcile: "待核对", restoring: "恢复中", deleted: "已删除" };
+const controlLabels = { resume: "继续", stopping: "停止中", reconcile: "待核对", restoring: "恢复中", deleted: "已删除" };
 
 export interface ComposerOptions {
     participantIds: string[];
@@ -156,11 +157,12 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     <span className="composer-routing-summary" title={routingLabel}>{routingLabel}</span>
   </div>
     <Group gap="xs" className="composer-send-actions">
-      {control === "pause" && hasDraft && <Button variant="subtle" disabled={!canSend} onClick={() => void send()}>发送消息</Button>}
+      {control === "pause" && hasDraft && <MessageActionButton action="send" label="发送消息" disabled={!canSend} onClick={() => void send()}/>}
       {control === "send"
-        ? <Button disabled={!canSend} loading={busy} onClick={() => void send()}>{submitLabel ?? "发送"}</Button>
-        : <Button disabled={busy || reconnecting || (control !== "pause" && control !== "resume")} loading={controlBusy}
-            title={control === "pause" ? "暂停当前会话的全部成员" : control === "resume" ? "继续当前会话" : undefined}
+        ? <MessageActionButton action="send" label={submitLabel} primary disabled={!canSend} loading={busy} onClick={() => void send()}/>
+        : control === "pause" ? <MessageActionButton action="pause" label="暂停当前会话的全部成员" primary disabled={busy || reconnecting} loading={controlBusy} onClick={() => void toggleControl()}/>
+        : <Button disabled={busy || reconnecting || control !== "resume"} loading={controlBusy}
+            title={control === "resume" ? "继续当前会话" : undefined}
             onClick={() => void toggleControl()}>{controlLabels[control]}</Button>}
     </Group>
   </Group>

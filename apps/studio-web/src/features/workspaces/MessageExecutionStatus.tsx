@@ -1,3 +1,4 @@
+import { MessageActionButton } from "./MessageActionButton.js";
 import { useState, type ReactNode } from "react";
 import { Alert, Button, Group, Modal, Stack, Text, Textarea } from "@mantine/core";
 import type { ConversationCommand, ConversationView, MessageExecution } from "@agentmesh/sdk";
@@ -91,7 +92,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
   return <div className={`message-execution-status${terminal ? " is-terminal" : ""}`} data-execution-id={execution.id}>
     {(headline || !terminal) && <Group gap="xs">{headline && <span>{headline}</span>}
       {!terminal && <>
-        {execution.state === "active" ? <Button size="compact-xs" variant="subtle" disabled={frozen || !!execution.pendingControl || busy} onClick={() => void execute("pause")}>暂停</Button>
+        {execution.state === "active" ? <MessageActionButton action="pause" label="暂停这条请求" disabled={frozen || !!execution.pendingControl || busy} onClick={() => void execute("pause")}/>
           : <Button size="compact-xs" variant="subtle" disabled={frozen || !!execution.pendingControl || busy} onClick={() => void execute("resume")}>{execution.waitingReason === "budget" ? "增加8次调用/5分钟额度并继续" : needsReply && reply.trim() ? "补充并继续" : "继续"}</Button>}
         <Button size="compact-xs" variant="subtle" color="gray" disabled={frozen || !!execution.pendingControl || busy} onClick={() => setConfirm(true)}>取消</Button>
       </>}

@@ -1,3 +1,4 @@
+import { MessageActionButton } from "./MessageActionButton.js";
 import { memo, useState } from "react";
 import { renderMarkdownBlocks } from "../../app/markdown.js";
 import { Alert, Button, Popover } from "@mantine/core";
@@ -76,7 +77,7 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
           {message.previousVersions?.length ? <details className="timeline-message-version"><summary>修改前的版本（{message.previousVersions.length}）</summary>{message.previousVersions.map(v => <div key={v.revision}><small>版本 {v.revision + 1} · {v.addressedParticipantIds.map(member).join("、")} · {new Date(v.revisedAt).toLocaleString("zh-CN")}</small><p className="timeline-message-text">{v.text}</p>{v.attachmentIds.map(id => <button key={id} onClick={() => onAttachment(id)}>{conversation.attachments?.find(a => a.id === id)?.name ?? "旧附件"}</button>)}</div>)}</details> : null}
           {!old && <><IntentMessageActions message={message} onCommand={onCommand}/>
           <QueuedMessageActions message={message} revision={conversation.revision} disabled={!!conversation.pendingControl || conversation.state === "deleted"} hideEdit={!!isLast} onCommand={onCommand}/></>}
-          {isLast && <Button size="compact-xs" variant="subtle" onClick={() => onEdit?.(message)}>修改消息</Button>}
+          {isLast && <MessageActionButton action="edit" onClick={() => onEdit?.(message)}/>}
           {deliveryProblem && message.intentStatus !== "failed" && <Alert color="orange" mt="xs">{deliveryExplanation(message.status, failureCode)}</Alert>}
           {(waitingForStop || deliveryPending || deliveryProblem) && <div className="timeline-message-footer">
             {(waitingForStop || deliveryPending) && <span>{waitingForStop ? "等待原请求停止 · 暂未发送修正版" : message.status === "queued" && (reconnecting || conversation.transport?.queue.reason === "service_restart" && conversation.transport.queue.frozen) ? "已排队 · 等待重连" : statusName(message.status)}</span>}

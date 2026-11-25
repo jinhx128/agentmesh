@@ -58,7 +58,7 @@ test("unknown request offers whole-root manual close only when runtime exit evid
   const blocked = render(React.createElement(MessageExecutionStatus, { execution, conversation: { ...v, requestClosures: [{ ...v.requestClosures![0], allowed: false }] }, async onCommand() {} }));
   assert.match(blocked, /退出尚未确认/);
   const closed = render(React.createElement(MessageExecutionStatus, { execution: { ...execution, state: "cancelled", manualClose: { requestId: "closed", closedAt: new Date().toISOString(), resultUnverified: true, turnProofs: [] } }, conversation: value, async onCommand() {} }));
-  assert.match(closed, /已结束 · 结果未核实/); assert.doesNotMatch(closed, />继续<|>暂停<|新建工具会话/);
+  assert.match(closed, /已结束 · 结果未核实/); assert.doesNotMatch(closed, />继续<|aria-label="暂停这条请求"|新建工具会话/);
 });
 
 test("coordination failures give actionable Chinese feedback", () => {

@@ -1,3 +1,4 @@
+import { MessageActionButton } from "./MessageActionButton.js";
 import { useState } from "react";
 import { Alert, Button, Group, Stack, Text, Textarea } from "@mantine/core";
 import type { ConversationCommand, ConversationView } from "@agentmesh/sdk";
@@ -45,7 +46,7 @@ export function QueuedMessageActions({ message, revision, disabled, onCommand, h
       {!changeable && <Text size="sm" c="dimmed">消息已开始处理或结果待核对，不能再保存修改。修改内容保留在此，可复制后另发。</Text>}
       <Group gap="xs"><Button size="compact-xs" disabled={busy || disabled || !changeable || !text.trim()} loading={busy} onClick={() => void execute({ kind: "message.edit", messageId: message.id, text: text.trim() })}>{conflicted ? "重试保存" : "保存修改"}</Button>
         <Button size="compact-xs" variant="subtle" disabled={busy} onClick={() => { setEditing(false); setError(undefined); }}>放弃修改</Button></Group>
-    </> : <Group gap="xs">{!hideEdit && <Button size="compact-xs" variant="subtle" disabled={busy || disabled} onClick={() => { setText(message.text); setEditRevision(revision); setConflicted(false); setError(undefined); setEditing(true); }}>修改消息</Button>}
+    </> : <Group gap="xs">{!hideEdit && <MessageActionButton action="edit" disabled={busy || disabled} onClick={() => { setText(message.text); setEditRevision(revision); setConflicted(false); setError(undefined); setEditing(true); }}/>}
       <Button size="compact-xs" variant="subtle" color="gray" disabled={busy || disabled} loading={busy} onClick={() => void execute({ kind: "message.cancel", messageId: message.id })}>取消排队</Button></Group>}
     {error && <Alert color="orange" role="alert">{error}</Alert>}
   </Stack>;
