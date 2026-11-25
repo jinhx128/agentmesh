@@ -1,6 +1,16 @@
 import type { Conversation, ConversationTransport } from "@agentmesh/core";
 
 type Message = ConversationTransport["messages"][number];
+export function deliveryStatus(message: Message): Message["status"] {
+  const deliveries = message.deliveries ?? [];
+  if (deliveries.some(item => item.state === "unknown")) return "unknown";
+  if (deliveries.some(item => item.state === "starting" || item.state === "running")) return "running";
+  const recipients = message.effectiveParticipantIds ?? message.addressedParticipantIds;
+  if (recipients.some(id => !deliveries.some(item => item.participantId === id))) return "queued";
+  if (deliveries.some(item => item.state === "failed")) return "failed";
+  return deliveries.every(item => item.state === "succeeded") ? "succeeded" : "cancelled";
+}
+
 export function coordinatedQueueHolders(value: Conversation) {
   return (value.executions ?? []).filter(e => !e.manualClose && (!["completed", "failed", "cancelled"].includes(e.state) || value.turns?.some(t => t.executionId === e.id && ["starting", "running", "unknown"].includes(t.state))))
     .flatMap(e => {

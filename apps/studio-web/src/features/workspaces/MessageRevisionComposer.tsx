@@ -10,7 +10,8 @@ type Message = NonNullable<ConversationView["transport"]>["messages"][number];
 interface PendingRevision { schemaVersion: 1; clientId: string; requestId: string; workspaceId: string; conversationId: string; expectedRevision: number; command: ConversationCommand }
 export interface MessageRevisionDraft { message: Message; text: string; options: ComposerOptions; pending?: PendingRevision }
 
-export function MessageRevisionComposer({ client, conversation, draft, onDraft, onCancel, onDone, onRefresh }: {
+export function MessageRevisionComposer({ client, conversation, draft, onDraft, onCancel, onDone, onRefresh, onCoordinationChange, updatingCoordination }: {
+  onCoordinationChange?: (enabled: boolean) => void; updatingCoordination?: boolean;
   client: StudioApiClient; conversation: ConversationView; draft: MessageRevisionDraft;
   onDraft: (draft: MessageRevisionDraft) => void; onCancel: () => void; onDone: (receipt: Receipt) => void; onRefresh: () => void;
 }) {
@@ -54,7 +55,7 @@ export function MessageRevisionComposer({ client, conversation, draft, onDraft, 
     {(error || stale && !draft.pending) && <p className="message-revision-error" role="alert">{error ?? "已有更新的用户消息，当前草稿已保留，无法再修改这一条。"}</p>}
     {draft.pending && !busy && <p className="message-revision-error" role="status">提交结果尚待核对，请使用同一请求核对结果。</p>}
     {draft.pending ? <Button size="xs" loading={busy} onClick={() => void submit()}>核对提交结果</Button> : <fieldset disabled={busy}>
-      <ConversationComposer client={client} conversation={conversation} text={draft.text} onText={text => changeDraft({ text })} options={draft.options} onOptions={options => changeDraft({ options })} busy={busy || stale} messageOnly draftScope={`revision:${draft.message.id}`} onUploadBusy={setUploading} submitLabel="修改并重新发送" onSubmit={submit}/>
+      <ConversationComposer client={client} conversation={conversation} text={draft.text} onText={text => changeDraft({ text })} options={draft.options} onOptions={options => changeDraft({ options })} busy={busy || stale || !!updatingCoordination} onCoordinationChange={onCoordinationChange} messageOnly draftScope={`revision:${draft.message.id}`} onUploadBusy={setUploading} submitLabel="修改并重新发送" onSubmit={submit}/>
     </fieldset>}
   </div>;
 }

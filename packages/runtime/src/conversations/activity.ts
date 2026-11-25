@@ -18,6 +18,7 @@ export function activitySnapshot(value: Conversation, command?: ConversationComm
   const attachment = command?.kind === "attachment.permissions" ? value.attachments?.find(a => a.id === command.attachmentId) : undefined;
   return {
     state: value.state, frozen: value.transport?.queue.frozen ?? false,
+    primaryCoordination: value.primaryCoordination ?? false,
     pending: value.pendingControl?.kind, primary: value.primaryParticipantId,
     members: value.participants.map(p => ({ id: p.id, name: p.name, enabled: p.enabled, profile: p.profile ? { ...p.profile } : undefined, configRevision: p.configRevision })),
     message: target ? { sequence: target.sequence, text: short(target.text), recipients: [...(target.effectiveParticipantIds ?? target.addressedParticipantIds)] } : undefined,
@@ -48,6 +49,8 @@ export function activityNotice(value: Conversation, before: Snapshot | undefined
       : command.pendingMessages?.kind === "cancel" ? "已取消该成员尚未投递的待处理消息。" : "没有需要改投或取消的待处理消息。",
     ...(before.primary !== value.primaryParticipantId ? [`主 Agent：${name(value, before.primary)} → ${name(value, value.primaryParticipantId)}`] : []),
   ]);
+  if (command?.kind === "coordination.set" && before.primaryCoordination !== command.enabled)
+    return notice("configuration", `${command.enabled ? "开启" : "关闭"}了主 Agent 全程协调`, []);
   if (command?.kind === "primary.set" && before.primary !== value.primaryParticipantId)
     return notice("membership", "切换了主 Agent", [`${name(value, before.primary)} → ${name(value, value.primaryParticipantId)}`, "下次回复时补齐可见记录；已有消息不改投。"]);
   if (command?.kind === "request.close") return notice("control", "已结束此请求（结果未核实）", ["已核实相关进程退出；保留原结果和未知证据，不再生成主 Agent 汇总。"]);

@@ -185,13 +185,13 @@ export function WorkspaceClient() {
         setCreating(true); setManual(false); setSettings(false); setRecords(undefined);
         setError(undefined);
     };
-    const create = async (title: string, members: MemberChoice[], primary: number, initialText: string, files: File[] = []) => {
+    const create = async (title: string, members: MemberChoice[], primary: number, initialText: string, files: File[], primaryCoordination: boolean) => {
         setBusy(true);
         setError(undefined);
         const scope = workspaceId;
         try {
             const input = {
-                workspaceId: scope, title, mode: members.length === 1 ? "single" : "team", primaryParticipantIndex: primary,
+                workspaceId: scope, title, mode: members.length === 1 ? "single" : "team", primaryParticipantIndex: primary, primaryCoordination,
                 participants: members.map(member => ({ profileId: "direct", name: member.name.trim(), profile: { toolId: member.toolId, model: member.model, reasoningEffort: member.reasoningEffort } })),
             };
             const digest = JSON.stringify({ input, initialText, files: files.map(file => [file.name, file.size, file.type, file.lastModified]) }), request = createRequest.current?.digest === digest ? createRequest.current : { digest, requestId: crypto.randomUUID(), initialRequestId: crypto.randomUUID() };
@@ -280,6 +280,20 @@ export function WorkspaceClient() {
         if (workspaceRef.current === workspaceId)
             setConversations(list.conversations);
     };
+    const changeCoordination = async (enabled: boolean) => {
+        if (!current || busy) return;
+        const key = draftKey;
+        setBusy(true);
+        try {
+            const receipt = await client.postJson<Receipt>(route(workspaceId, selected, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId: crypto.randomUUID(), workspaceId, conversationId: selected, expectedRevision: current.revision, command: { kind: "coordination.set", enabled } });
+            if (selectedRef.current === key) setCurrent(value => value && value.id === selected && value.revision <= receipt.revision ? { ...value, revision: receipt.revision, primaryCoordination: enabled } : value);
+        } catch (failure) {
+            if (selectedRef.current === key) setError(conversationErrorMessage(failure));
+        } finally {
+            setBusy(false);
+            if (selectedRef.current === key) setRefreshVersion(value => value + 1);
+        }
+    };
     const resumeAfterOpen = () => setRefreshVersion(value => value + 1);
     const reconnecting = isRuntimeConnectionError(error);
     return <><DesktopQuitDialog /><WorkspaceView workspaces={workspaces} workspaceId={workspaceId} conversations={conversations} tools={tools} selected={selected} onWorkspace={id => { setWorkspaceId(id); setCreating(false); }} onDeleteConversation={target => setDeleteTarget({ workspaceId: target.workspaceId, conversationId: target.id, title: target.title })} onSelect={(id, scope) => { resumeAfterOpen(); if (scope)
@@ -301,7 +315,7 @@ export function WorkspaceClient() {
             {page && current.workspaceId === workspaceId && current.id === selected && <ConversationReadMarker key={conversationDraftKey(workspaceId, selected)} client={client} workspaceId={workspaceId} conversationId={selected} sequence={page.messages.at(-1)?.sequence ?? 0}/>}
         </ConversationScrollArea>
         {localProgress && <Alert color="blue">{localProgress}</Alert>}
-        {revisionDrafts[draftKey] ? <MessageRevisionComposer key={`revision:${draftKey}:${revisionDrafts[draftKey]!.message.id}`} client={client} conversation={current} draft={revisionDrafts[draftKey]!} onDraft={draft => setRevisionDrafts(value => ({ ...value, [draftKey]: draft }))} onCancel={() => setRevisionDrafts(value => ({ ...value, [draftKey]: undefined }))} onDone={() => { setRevisionDrafts(value => ({ ...value, [draftKey]: undefined })); setRefreshVersion(value => value + 1); setMessageScrollVersion(value => value + 1); }} onRefresh={() => setRefreshVersion(value => value + 1)}/> : <ConversationComposer key={draftKey} client={client} conversation={current} text={drafts[draftKey] ?? ""} onText={text => setDrafts(value => ({ ...value, [draftKey]: text }))} options={composerOptions[draftKey] ?? { participantIds: [], attachmentIds: [] }} onOptions={options => setComposerOptions(value => ({ ...value, [draftKey]: { ...(value[draftKey] ?? { participantIds: [], attachmentIds: [] }), ...options } }))} busy={busy} onUploadBusy={setComposerUploading} onControl={kind => perform({ kind })} reconnecting={reconnecting} retryMessageId={evidence?.canRetry ? evidence.messageId : undefined} onSubmit={send}/>}
+        {revisionDrafts[draftKey] ? <MessageRevisionComposer onCoordinationChange={changeCoordination} updatingCoordination={busy} key={`revision:${draftKey}:${revisionDrafts[draftKey]!.message.id}`} client={client} conversation={current} draft={revisionDrafts[draftKey]!} onDraft={draft => setRevisionDrafts(value => ({ ...value, [draftKey]: draft }))} onCancel={() => setRevisionDrafts(value => ({ ...value, [draftKey]: undefined }))} onDone={() => { setRevisionDrafts(value => ({ ...value, [draftKey]: undefined })); setRefreshVersion(value => value + 1); setMessageScrollVersion(value => value + 1); }} onRefresh={() => setRefreshVersion(value => value + 1)}/> : <ConversationComposer key={draftKey} client={client} conversation={current} text={drafts[draftKey] ?? ""} onText={text => setDrafts(value => ({ ...value, [draftKey]: text }))} options={composerOptions[draftKey] ?? { participantIds: [], attachmentIds: [] }} onOptions={options => setComposerOptions(value => ({ ...value, [draftKey]: { ...(value[draftKey] ?? { participantIds: [], attachmentIds: [] }), ...options } }))} busy={busy} onUploadBusy={setComposerUploading} onCoordinationChange={changeCoordination} onControl={kind => perform({ kind })} reconnecting={reconnecting} retryMessageId={evidence?.canRetry ? evidence.messageId : undefined} onSubmit={send}/>}
       </Stack> : <Stack align="center" justify="center" h="100%"><Title order={2}>为一项需求开始会话</Title><Text c="dimmed">选择工作空间，再添加成员开始会话。</Text></Stack>}
   </WorkspaceView>
     <InviteMember opened={invite && !!current} client={client} workspaceId={workspaceId} conversation={current} onClose={() => setInvite(false)} onDone={() => { setInvite(false); setRefreshVersion(value => value + 1); }}/>

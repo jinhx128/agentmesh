@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { ConversationIntentDispatch, type ConversationIntentClassifierLike } from "./intent-dispatch.js";
 import { prepareWorkMessage, settleExhaustedWorkBudget, settleWorkTurn } from "./work-state.js";
 import { workTerminal } from "./work-status.js";
-import { isMemberQueueHead } from "./member-queue.js";
+import { deliveryStatus, isMemberQueueHead } from "./member-queue.js";
 import { manuallyClosedTurn } from "./primary-idle.js";
 import { applyConversationWorkActions, assertConversationTaskTurn, scheduleConversationTasks, settleConversationTask } from "./delegation.js";
 import { messageExecution, prepareMessageExecution, scheduleMessageExecutions, settleMessageExecution, rejectMessageExecutionActions, failMessageExecutionStep } from "./message-executions.js";
@@ -128,8 +128,7 @@ export class ConversationExecutor {
           const attemptId = randomUUID();
           (source.attempts ??= []).push({ id: attemptId, epoch: value.participants.find(participant => participant.id === participantId)?.sessionEpoch ?? 1, state: "failed", code, unspawned: true, startedAt: null, endedAt: new Date().toISOString() });
           if (!source.deliveries?.some(delivery => delivery.participantId === participantId)) (source.deliveries ??= []).push({ participantId, turnId: attemptId, state: "failed", outputMessageId: null });
-          const pending = (source.effectiveParticipantIds ?? source.addressedParticipantIds).some(id => !source.deliveries!.some(delivery => delivery.participantId === id));
-          source.status = source.deliveries!.some(delivery => ["starting", "running"].includes(delivery.state)) ? "running" : pending ? "queued" : "failed";
+          source.status = deliveryStatus(source);
           if (source.executionId) {
             const execution = messageExecution(value, source);
             if (execution && !execution.pendingControl) failMessageExecutionStep(value, { ...value.turns?.find(t => t.messageId === source.id), executionId: execution.id, delegationId: source.delegationId } as ConversationTurn, code);
@@ -173,11 +172,8 @@ export class ConversationExecutor {
           state = "failed"; turn.state = state; delivery.state = state; attempt.state = state; attempt.code = error instanceof Error ? error.message.slice(0, 80) : "WORK_ACTION_INVALID";
         }
       }
-      const recipients = message.effectiveParticipantIds ?? message.addressedParticipantIds;
-      if (message.deliveries!.some(item => item.state === "unknown")) { message.status = "unknown"; value.transport!.queue.frozen = true; value.transport!.queue.reason = "user"; }
-      else if (recipients.every(id => message.deliveries!.some(item => item.participantId === id && !["starting", "running"].includes(item.state)))) {
-        message.status = message.deliveries!.every(item => item.state === "succeeded") ? "succeeded" : message.deliveries!.some(item => item.state === "failed") ? "failed" : "cancelled";
-      } else message.status = message.deliveries!.some(item => ["starting", "running"].includes(item.state)) ? "running" : "queued";
+      message.status = deliveryStatus(message);
+      if (message.status === "unknown") { value.transport!.queue.frozen = true; value.transport!.queue.reason = "user"; }
       settleWorkTurn(value, turn, state, outputMessageId, result.startedAt, result.endedAt, result.workOutput, !!result.toolResults);
       if (turn.executionId) {
         try { settleMessageExecution(value, turn, state, outputMessageId, result.workOutput, result.toolResults,
@@ -185,7 +181,7 @@ export class ConversationExecutor {
         catch (error) {
           turn.state = delivery.state = attempt.state = "failed";
           attempt.code = error instanceof Error ? error.message.slice(0, 80) : "EXECUTION_ACTION_INVALID";
-          message.status = "failed"; rejectMessageExecutionActions(value, turn, attempt.code!, outputMessageId);
+          message.status = deliveryStatus(message); rejectMessageExecutionActions(value, turn, attempt.code!, outputMessageId);
         }
       }
       if (state === 'succeeded' && result.toolResults && turn.workItemId) {

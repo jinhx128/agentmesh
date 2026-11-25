@@ -9,7 +9,7 @@ export const ConversationRoutingSchema = z.discriminatedUnion("mode", [
   z.strictObject({ version: z.literal(1), mode: z.literal("direct"), primaryRevision: Revision }),
   z.strictObject({ version: z.literal(1), mode: z.literal("coordinated"), coordinatorParticipantId: Id, primaryRevision: Revision }),
 ]);
-const RoutingInput = { routingVersion: z.literal(1).optional(), expectedPrimaryRevision: Revision.optional(), inputMessageIds: z.array(Id).max(1000).optional() };
+const RoutingInput = { expectedPrimaryCoordination: z.boolean().optional(), routingVersion: z.literal(1).optional(), expectedPrimaryRevision: Revision.optional(), inputMessageIds: z.array(Id).max(1000).optional() };
 const GrantInput = z.strictObject({ boundarySequence: Revision, selectedMessageIds: z.array(Id).max(1000), summaryRef: Id.nullable().optional(), sourceRefs: z.array(Id).max(1000).optional() });
 export const ConversationMessageSchema = z.strictObject({
   id: Id, sequence: Revision, text: z.string().min(1).max(65536),
@@ -61,7 +61,7 @@ export const ConversationCommandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("intent.submit"), text: z.string().trim().min(1).max(65536), participantIds: z.array(Id).min(1).max(32).optional(), attachmentIds: z.array(Id).max(100).optional(), ...RoutingInput }),
   z.strictObject({ kind: z.literal("intent.resolve"), messageId: Id, decision: z.enum(["chat", "work.create", "retry_classification", "confirm_control"]), participantIds: z.array(Id).min(1).max(32).optional(), expectedWorkRevision: Revision.optional(), expectedAuthorityRevision: Revision.optional(), expectedResultRevision: Revision.optional() }),
   z.strictObject({ kind: z.literal("message.edit"), messageId: Id, text: z.string().trim().min(1).max(65536) }),
-  z.strictObject({ kind: z.literal("message.revise"), messageId: Id, expectedMessageRevision: Revision, text: z.string().trim().min(1).max(65536), participantIds: z.array(Id).min(1).max(32), attachmentIds: z.array(Id).max(100), routingVersion: z.literal(1), expectedPrimaryRevision: Revision }),
+  z.strictObject({ kind: z.literal("message.revise"), messageId: Id, expectedMessageRevision: Revision, text: z.string().trim().min(1).max(65536), participantIds: z.array(Id).min(1).max(32), attachmentIds: z.array(Id).max(100), routingVersion: z.literal(1), expectedPrimaryRevision: Revision, expectedPrimaryCoordination: z.boolean().optional() }),
   z.strictObject({ kind: z.literal("message.cancel"), messageId: Id }),
   z.strictObject({ kind: z.literal("message.deliver"), messageId: Id }),
   z.strictObject({ kind: z.literal("request.close"), executionId: Id.optional(), workItemId: Id.optional(), expectedRequestRevision: Revision }).refine(v => !!v.executionId !== !!v.workItemId, "exactly one root request is required"),
@@ -75,6 +75,7 @@ export const ConversationCommandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("history.grant"), participantId: Id, expectedEpoch: z.number().int().positive(), expectedScopeRevision: Revision, grant: GrantInput }),
   z.strictObject({ kind: z.literal("attachment.add"), attachment: z.object({ id: Id, name: z.string().min(1).max(255), mimeType: z.string().min(1).max(160), size: z.number().int().nonnegative().max(128 * 1024 * 1024), contentHash: z.string().regex(/^[a-f0-9]{64}$/), source: z.unknown(), permissions: z.array(z.object({ participantId: Id, access: z.enum(["read", "edit"]) })).max(32) }) }),
   z.strictObject({ kind: z.literal("attachment.permissions"), attachmentId: Id, expectedPermissionRevision: Revision, permissions: z.array(z.object({ participantId: Id, access: z.enum(["read", "edit"]) })).max(32), replaceSessions: z.array(z.strictObject({ participantId: Id, expectedEpoch: z.number().int().positive() })).max(32).optional() }),
+  z.strictObject({ kind: z.literal("coordination.set"), enabled: z.boolean() }),
   z.strictObject({ kind: z.literal("primary.set"), targetParticipantId: Id, expectedPrimaryRevision: Revision.optional() }),
   z.strictObject({ kind: z.literal("member.remove"), participantId: Id, replacementParticipantId: Id.optional(), pendingMessages: z.discriminatedUnion("kind", [z.strictObject({ kind: z.literal("cancel") }), z.strictObject({ kind: z.literal("redirect"), participantId: Id })]).optional() }),
   z.strictObject({ kind: z.literal("member.config"), participantId: Id, expectedEpoch: z.number().int().positive().optional(), replaceSession: z.boolean().optional(), profile: z.object({ toolId: Id, model: z.string().min(1).max(256), reasoningEffort: z.string().min(1).max(32) }) }),

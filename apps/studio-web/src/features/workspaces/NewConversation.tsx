@@ -1,3 +1,4 @@
+import { PrimaryCoordinationSwitch } from "./PrimaryCoordinationSwitch.js";
 import { MessageActionButton } from "./MessageActionButton.js";
 import { AttachmentPreview } from "./AttachmentPreview.js";
 import { Alert, Button, Group, Select, Stack, Text, Textarea, TextInput, Title, type ComboboxItem, type SelectProps } from "@mantine/core";
@@ -73,8 +74,9 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
   workspaceId?: string;
   onWorkspace: (workspaceId: string) => void;
   onOpenWorkspace: (path: string) => Promise<WorkspaceMeta>;
-  onCreate: (title: string, members: MemberChoice[], primary: number, initialText: string, files?: File[]) => Promise<void>;
+  onCreate: (title: string, members: MemberChoice[], primary: number, initialText: string, files: File[], primaryCoordination: boolean) => Promise<void>;
 }) {
+  const [primaryCoordination, setPrimaryCoordination] = useState(true);
   const directory = useToolCatalog(client);
   const [title, setTitle] = useState(""), [primary, setPrimary] = useState("0"), [members, setMembers] = useState<MemberChoice[]>([]), [activeMember, setActiveMember] = useState(0);
   const [prompt, setPrompt] = useState(""), [showConfig, setShowConfig] = useState(false), [localError, setLocalError] = useState<string>(), [composing, setComposing] = useState(false);
@@ -177,7 +179,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
     if (!membersReady) { setLocalError("发送前请先添加成员，并选择可用的工具与模型。"); setShowConfig(true); return; }
     if (!prompt.trim() && !files.length) { setLocalError("请输入消息或选择图片、文件。"); return; }
     const generatedTitle = title.trim() || prompt.trim().split(/\r?\n/, 1)[0].slice(0, 60) || "新会话";
-    try { await onCreate(generatedTitle, members, Number(primary), prompt.trim() || "请查看已发送的附件", files); }
+    try { await onCreate(generatedTitle, members, Number(primary), prompt.trim() || "请查看已发送的附件", files, primaryCoordination); }
     catch (failure) {
       const feedback = conversationCreationFailure(failure, members);
       setCreationFailure(feedback); setLocalError(feedback.message);
@@ -203,7 +205,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
       </div>
       <Textarea aria-label="新会话输入" placeholder="随心输入要交办的内容…" autosize minRows={2} maxRows={5} value={prompt} onChange={event => { setPrompt(event.currentTarget.value); setLocalError(undefined); }} onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); addFiles(Array.from(event.clipboardData.files)); } }} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !composing && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); void send(); } }}/>
       {readingFiles > 0 && <Text size="xs" c="dimmed">正在读取拖入的文件…</Text>}
-      <Group className="new-conversation-actions" justify="space-between" align="center"><AttachmentPickerButton disabled={busy || readingFiles > 0} onClick={() => fileInput.current?.click()}/><MessageActionButton action="send" primary loading={busy} disabled={(!prompt.trim() && !files.length) || busy || readingFiles > 0} onClick={() => void send()}/></Group>
+      <Group className="new-conversation-actions" justify="space-between" align="center"><AttachmentPickerButton disabled={busy || readingFiles > 0} onClick={() => fileInput.current?.click()}/>{members.length > 1 && <PrimaryCoordinationSwitch checked={primaryCoordination} disabled={busy} onChange={setPrimaryCoordination}/>}<MessageActionButton action="send" primary loading={busy} disabled={(!prompt.trim() && !files.length) || busy || readingFiles > 0} onClick={() => void send()}/></Group>
       {showConfig && <div ref={configRef} className="new-conversation-config">
         <div className="new-conversation-details-row">
           <MemberSelect className="new-conversation-primary" comboboxProps={memberComboboxProps} label="主 Agent" value={primary} data={members.map((member, index) => ({ value: String(index), label: member.name || `成员 ${index + 1}` }))} onChange={value => setPrimary(value ?? "0")}/>

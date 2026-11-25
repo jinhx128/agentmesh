@@ -24,7 +24,7 @@ test("direct defaults and a single explicit member never add a coordinator", () 
   const messages = api.store.read(value.workspaceId, value.id).transport!.messages as any[];
   assert.deepEqual(messages.map(m => m.effectiveParticipantIds), [["a"], ["b"]]);
   assert.ok(messages.every(m => m.routing.mode === "direct" && !m.routing.coordinatorParticipantId));
-}));
+}, { primaryCoordination: false }));
 
 test("mixed clients fail closed for multi-address and stale primary revisions without accepting a message", () => coordinationFixture(async ({ api, value, client }) => {
   await assert.rejects(client.send(value.workspaceId, value.id, "old", "old", ["b", "c"]), /COORDINATION_CLIENT_UPGRADE_REQUIRED/);
@@ -84,4 +84,16 @@ test("coordinated attachments require permission for the unselected primary and 
   await client.command(value.workspaceId, value.id, { kind: "attachment.permissions", attachmentId: uploaded.attachment.id, expectedPermissionRevision: 0, permissions: ["a", "b", "c"].map(participantId => ({ participantId, access: "read" })) }, "grant", current.revision);
   await client.send(value.workspaceId, value.id, "read", "allowed", ["b", "c"], options);
   assert.deepEqual(api.store.read(value.workspaceId, value.id).transport!.messages[0].effectiveParticipantIds, ["a"]);
+}));
+
+test("old conversations start off; addressing the primary or everyone still coordinates while new direct messages are sent to exactly the selected members", () => coordinationFixture(async ({ api, value, client }) => {
+  await api.update(value.workspaceId, value.id, stored => { delete stored.primaryCoordination; }, "fixture.legacy");
+  assert.equal((await client.show(value.workspaceId, value.id)).primaryCoordination, false);
+  for (const ids of [undefined, ["a"], ["b"], ["b", "c"], ["a", "b"], ["a", "b", "c", "d"]]) {
+    await client.send(value.workspaceId, value.id, "route", `route-${ids?.join("") ?? "default"}`, ids, { routingVersion: 1, expectedPrimaryRevision: 0, expectedPrimaryCoordination: false });
+  }
+  const messages = api.store.read(value.workspaceId, value.id).transport!.messages;
+  assert.deepEqual(messages.map(message => [message.routing?.mode, message.effectiveParticipantIds]), [
+    ["direct", ["a"]], ["direct", ["a"]], ["direct", ["b"]], ["direct", ["b", "c"]], ["coordinated", ["a"]], ["coordinated", ["a"]],
+  ]);
 }));

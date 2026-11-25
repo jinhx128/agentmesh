@@ -85,7 +85,7 @@ export function assertHistoryGrantExpansion(previous: HistoryGrant, next: Histor
 }
 export const ConversationSchema = z.strictObject({
   schemaVersion: z.literal(CONVERSATION_SCHEMA_VERSION), id: Id, workspaceId: Id, title: Text,
-  state: z.enum(["active", "paused", "deleted"]), primaryParticipantId: Id, primaryRevision: Revision,
+  state: z.enum(["active", "paused", "deleted"]), primaryParticipantId: Id, primaryRevision: Revision, primaryCoordination: z.boolean().optional(),
   pendingControl: z.strictObject({ kind: z.enum(["pause", "delete"]), requestId: Id, requestedAt: z.string().datetime(), state: z.enum(["stopping", "waiting_reconcile"]) }).optional(),
   participants: z.array(ConversationParticipantSchema).min(1), historyGrants: z.array(HistoryGrantSchema),
   providerSessionBindings: z.array(ProviderSessionBindingSchema),
@@ -196,8 +196,7 @@ export const ConversationSchema = z.strictObject({
       if (message.senderParticipantId || message.internal || route.primaryRevision !== message.primaryRevision || route.primaryRevision > conversation.primaryRevision
         || new Set(message.addressedParticipantIds).size !== message.addressedParticipantIds.length
         || message.addressedParticipantIds.some(id => !conversation.participants.some(p => p.id === id))
-        || route.mode === "coordinated" && (message.addressedParticipantIds.length < 2 || !conversation.participants.some(p => p.id === route.coordinatorParticipantId))
-        || route.mode === "direct" && message.addressedParticipantIds.length !== 1
+        || route.mode === "coordinated" && (!message.addressedParticipantIds.some(id => id !== route.coordinatorParticipantId) || !conversation.participants.some(p => p.id === route.coordinatorParticipantId))
         || !effective || effective.length !== expected.length || effective.some((id, i) => id !== expected[i])
         || message.deliveries?.some(delivery => !expected.includes(delivery.participantId)))
         ctx.addIssue({ code: "custom", path: ["transport", "messages"], message: "frozen routing or delivery scope mismatch" });
@@ -212,7 +211,7 @@ export const ConversationSchema = z.strictObject({
 });
 export type Conversation = z.infer<typeof ConversationSchema>;
 export const CreateConversationInputSchema = z.strictObject({
-  workspaceId: Id, title: Text, mode: z.enum(["single", "team"]), primaryParticipantIndex: z.number().int().nonnegative(),
+  workspaceId: Id, title: Text, mode: z.enum(["single", "team"]), primaryParticipantIndex: z.number().int().nonnegative(), primaryCoordination: z.boolean().optional(),
   participants: z.array(z.strictObject({ profileId: Id, name: Text, responsibility: Text.optional(), profile: ConversationProfileSchema.optional() })).min(1).max(32),
 }).superRefine((input, ctx) => {
   if (input.primaryParticipantIndex >= input.participants.length) ctx.addIssue({ code: "custom", path: ["primaryParticipantIndex"], message: "primary participant index is out of range" });

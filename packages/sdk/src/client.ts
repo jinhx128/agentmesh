@@ -5,11 +5,11 @@ export const DATA_VERSION = 1;
 export interface ServiceEndpoint { url: string; token: string; instanceId: string; epoch: number; protocolVersion: number; dataVersion: number }
 export interface Workspace { id: string; path: string; dev: number; ino: number; volumeId?: string; birthtimeMs?: number; label: string; enabled?: boolean }
 export interface ConversationProfile { toolId: string; model: string; reasoningEffort: string }
-export interface MessageRoutingOptions { routingVersion?: 1; expectedPrimaryRevision?: number; inputMessageIds?: string[]; attachmentIds?: string[] }
+export interface MessageRoutingOptions { expectedPrimaryCoordination?: boolean; routingVersion?: 1; expectedPrimaryRevision?: number; inputMessageIds?: string[]; attachmentIds?: string[] }
 export type MessageRouting = { version: 1; mode: "direct"; primaryRevision: number } | { version: 1; mode: "coordinated"; coordinatorParticipantId: string; primaryRevision: number };
 export interface ControlCapabilityStatus { state: "unverified" | "running" | "verified" | "failed"; code?: string }
 export interface CreateConversation {
-  workspaceId: string; title: string; mode: "single" | "team"; primaryParticipantIndex: number;
+  workspaceId: string; title: string; mode: "single" | "team"; primaryParticipantIndex: number; primaryCoordination?: boolean;
   participants: Array<{ profileId: string; name: string; responsibility?: string; profile?: { toolId: string; model: string; reasoningEffort: string } }>;
 }
 export interface Receipt { conversationId: string; revision: number; sequence: number; messageId?: string; controlState?: "stopping" | "paused" | "deleted" | "waiting_reconcile" }
@@ -32,13 +32,14 @@ export type ConversationCommand = {kind:"files.configure";expectedScopeRevision:
   | { kind: "pause" | "resume" | "delete" } | { kind: "retry"; messageId: string }
   | { kind: "execution.control"; executionId: string; action: "pause" | "resume" | "cancel"; expectedExecutionRevision: number; text?: string; allowance?: { calls: number; durationMs: number } }
   | { kind: "message.edit"; messageId: string; text: string } | { kind: "message.cancel"; messageId: string }
-  | { kind: "message.revise"; messageId: string; expectedMessageRevision: number; text: string; participantIds: string[]; attachmentIds: string[]; routingVersion: 1; expectedPrimaryRevision: number }
+  | { kind: "message.revise"; messageId: string; expectedMessageRevision: number; text: string; participantIds: string[]; attachmentIds: string[]; routingVersion: 1; expectedPrimaryRevision: number; expectedPrimaryCoordination?: boolean }
   | { kind: "message.deliver"; messageId: string }
   | ({ kind: "request.close"; expectedRequestRevision: number } & ({ executionId: string; workItemId?: never } | { workItemId: string; executionId?: never }))
   | { kind: "invite"; participant: { profileId: string; name: string; responsibility?: string; profile?: { toolId: string; model: string; reasoningEffort: string } }; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }
   | { kind: "history.grant"; participantId: string; expectedEpoch: number; expectedScopeRevision: number; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }
   | { kind: "attachment.add"; attachment: { id: string; name: string; mimeType: string; size: number; contentHash: string; source: unknown; permissions: Array<{ participantId: string; access: "read" | "edit" }> } }
   | { kind: "attachment.permissions"; attachmentId: string; expectedPermissionRevision: number; permissions: Array<{ participantId: string; access: "read" | "edit" }>; replaceSessions?: Array<{ participantId: string; expectedEpoch: number }> }
+  | { kind: "coordination.set"; enabled: boolean }
   | { kind: "primary.set"; targetParticipantId: string; expectedPrimaryRevision?: number }
   | { kind: "member.remove"; participantId: string; replacementParticipantId?: string; pendingMessages?: { kind: "cancel" } | { kind: "redirect"; participantId: string } }
   | { kind: "member.config"; participantId: string; expectedEpoch?: number; replaceSession?: boolean; profile: { toolId: string; model: string; reasoningEffort: string } }
@@ -55,7 +56,7 @@ export interface ConversationView {
   id: string; workspaceId: string; title: string; state: "active" | "paused" | "deleted"; revision: number;
   pendingControl?: { kind: "pause" | "delete"; requestId: string; requestedAt: string; state: "stopping" | "waiting_reconcile" };
   executionRootId?:string|null; executionRoot?:{id:string;path:string;kind:"source"|"worktree"}; fileScope?:{revision:number;grants:FileGrant[]};
-  primaryParticipantId: string; primaryRevision: number;
+  primaryParticipantId: string; primaryRevision: number; primaryCoordination?: boolean;
   capabilities?: { routingVersions: number[]; messageRevisions?: boolean };
   lastUserMessageId?: string | null;
   messageRevisionStatus?: { supersededMessageIds: string[]; waitingMessageIds: string[] };

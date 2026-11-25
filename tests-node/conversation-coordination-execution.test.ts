@@ -159,3 +159,54 @@ test('two unstarted child steps can retry after an unstarted summary without rep
     assert.equal(plans, 1); assert.deepEqual(replies.sort(), ['a', 'b', 'c']);
   } finally { await executor.stop(); }
 }));
+
+test("with coordination off B and C receive the same message concurrently even after the switch is turned back on", () => coordinationFixture(async ({ api, value, client }) => {
+  const command = (enabled: boolean, revision: number) => client.command(value.workspaceId, value.id, { kind: "coordination.set", enabled }, `set-${enabled}`, revision);
+  const off = await command(false, value.revision);
+  const root = await client.send(value.workspaceId, value.id, "answer independently", "both", ["b", "c"], { routingVersion: 1, expectedPrimaryRevision: 0, expectedPrimaryCoordination: false });
+  await command(true, root.revision);
+  assert.equal((await client.show(value.workspaceId, value.id)).primaryCoordination, true);
+  await assert.rejects(client.send(value.workspaceId, value.id, "stale preview", "stale", ["b"], { expectedPrimaryCoordination: false }), /COORDINATION_SETTING_CHANGED/);
+  assert.ok(off.revision < root.revision);
+  const barrier = held(), calls: string[] = [];
+  const executor = new ConversationExecutor(api, { async run({ turn }) { calls.push(turn.participantId); await barrier.promise; return done(`reply-${turn.participantId}`); } });
+  try {
+    await executor.tick(); await executor.tick();
+    assert.deepEqual([...calls].sort(), ["b", "c"]);
+    barrier.release(); await executor.idle(); await executor.tick(); await executor.idle();
+    const stored = api.store.read(value.workspaceId, value.id);
+    const message = stored.transport!.messages.find(item => item.id === root.messageId)!;
+    assert.equal(message.routing?.mode, "direct");
+    assert.equal(message.status, "succeeded");
+    assert.deepEqual(message.effectiveParticipantIds, ["b", "c"]);
+    assert.deepEqual(stored.transport!.messages.filter(item => item.senderParticipantId).map(item => item.text).sort(), ["reply-b", "reply-c"]);
+    assert.deepEqual(stored.executions!.map(item => [item.ownerParticipantId, item.state]).sort(), [["b", "completed"], ["c", "completed"]]);
+  } finally { barrier.release(); await executor.stop(); }
+}));
+
+test("with coordination on a single @B delegates only to B and returns to the primary for the summary", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId, ["b"]), calls: string[] = [];
+  const executor = new ConversationExecutor(api, { async run({ turn }) {
+    calls.push(turn.participantId);
+    return turn.messageId === root.messageId ? done("assign B", [delegate("b")]) : done(`reply-${turn.participantId}`);
+  } });
+  try {
+    for (let i = 0; i < 3; i++) { await executor.tick(); await executor.idle(); }
+    assert.deepEqual(calls, ["a", "b", "a"]);
+    const stored = api.store.read(value.workspaceId, value.id);
+    assert.deepEqual(stored.transport!.messages[0].addressedParticipantIds, ["b"]);
+    assert.equal(stored.executions![0].state, "completed");
+  } finally { await executor.stop(); }
+}));
+
+test("removing B from a queued direct message cancels only its B delivery", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId, ["b", "c"]);
+  await client.command(value.workspaceId, value.id, { kind: "member.remove", participantId: "b", pendingMessages: { kind: "cancel" } }, "remove", root.revision);
+  const calls: string[] = [];
+  const executor = new ConversationExecutor(api, { async run({ turn }) { calls.push(turn.participantId); return done("reply C"); } });
+  try {
+    await executor.tick(); await executor.idle();
+    assert.deepEqual(calls, ["c"]);
+    assert.deepEqual(api.store.read(value.workspaceId, value.id).transport!.messages[0].deliveries!.map(d => [d.participantId, d.state]), [["b", "cancelled"], ["c", "succeeded"]]);
+  } finally { await executor.stop(); }
+}, { primaryCoordination: false }));

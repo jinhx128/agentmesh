@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { assertWorkAuthorityChange, type Conversation, type ConversationCommand, type ConversationProfile } from "@agentmesh/core";
-import { isMemberQueueHead, queueSequence } from "./member-queue.js";
+import { deliveryStatus, isMemberQueueHead, queueSequence } from "./member-queue.js";
 import { claimMessageExecution, suspendMessageExecutions } from "./message-executions.js";
 import { ConversationControlError } from "./control-error.js";
 import { assertPrimaryChangeIdle, manuallyClosedTurn, manuallyClosedMessage } from "./primary-idle.js";
@@ -128,7 +128,13 @@ export function applyMemberControl(value: Conversation, command: Extract<Convers
   for (const message of pending) {
     if (message.routing) {
       if (disposition?.kind === "redirect") conflict("FROZEN_ROUTING_IMMUTABLE");
-      message.status = "cancelled"; message.disposition = "cancelled"; continue;
+      if (message.routing.mode === "direct" && message.addressedParticipantIds.length > 1) {
+        (message.deliveries ??= []).push({ participantId: target.id, turnId: randomUUID(), state: "cancelled", outputMessageId: null });
+        message.status = deliveryStatus(message);
+      } else {
+        message.status = "cancelled"; message.disposition = "cancelled";
+      }
+      continue;
     }
     if (disposition?.kind === "cancel") {
       const remainingRecipients = (message.effectiveParticipantIds ?? message.addressedParticipantIds).filter(id => id !== target.id);

@@ -19,6 +19,7 @@ const messages: Record<string, string> = {
   REQUEST_ALREADY_CLOSED: "此请求已人工结束，已有结果和执行证据已保留。",
   EXECUTION_REPLY_NOT_WAITING: "这条请求当前不在等待补充，请核对最新状态后再操作。",
   DELEGATION_WAIT_CYCLE: "成员队列出现等待循环，请调整分工或取消相关请求后再继续。",
+  COORDINATION_SETTING_CHANGED: "主 Agent 协调设置已变化，请核对收件人后重新发送。",
   FROZEN_ROUTING_IMMUTABLE: "这条消息的接收关系已确定，请取消后重新选择成员发送。",
   TOOL_DISCOVERY_UNAVAILABLE: "工具列表暂时无法读取，请稍后刷新工具配置。",
   REVISION_CONFLICT: "会话内容或状态已更新，请核对最新状态后再操作。",

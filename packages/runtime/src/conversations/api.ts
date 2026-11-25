@@ -75,7 +75,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     const limit = maxBytes + extraBytes - (reserveControlSpace ? Math.min(64 * 1024, Math.floor(maxBytes / 4)) : 0);
     if (Buffer.byteLength(JSON.stringify(conversation)) > limit) throw new ApiError(413, "CONVERSATION_LIMIT_REACHED");
   };
-  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, lastUserMessageId: lastUserMessage(conversation)?.id ?? null, messageRevisionStatus: messageRevisionStatus(conversation), capabilities: { routingVersions: [1], messageRevisions: true }, primaryChange: primaryChangeStatus(conversation),
+  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, primaryCoordination: conversation.primaryCoordination ?? false, lastUserMessageId: lastUserMessage(conversation)?.id ?? null, messageRevisionStatus: messageRevisionStatus(conversation), capabilities: { routingVersions: [1], messageRevisions: true }, primaryChange: primaryChangeStatus(conversation),
     requestClosures: [...(conversation.executions ?? []).filter(e => !e.manualClose && !["completed", "cancelled"].includes(e.state)).map(e => ({ executionId: e.id, expectedRequestRevision: e.revision, messageId: e.rootMessageId, ...requestCloseStatus(conversation, { executionId: e.id }, store.root) })),
       ...(conversation.work ?? []).filter(w => !w.manualClose && !["completed", "cancelled"].includes(w.goal.state)).map(w => ({ workItemId: w.goal.id, expectedRequestRevision: w.goal.revision, messageId: w.authority.originMessageId, ...requestCloseStatus(conversation, { workItemId: w.goal.id }, store.root) }))].map(({ turnProofs: _proofs, ...safe }) => safe),
     ...(conversation.transport ? { transport: { queue: conversation.transport.queue,
@@ -216,7 +216,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             const receipt = { conversationId, revision: 0, sequence: 1 };
             transport.receipts.push({ requestId: input.requestId, digest: hash, result: receipt });
             const value: Conversation = { schemaVersion: 1, id: conversationId, workspaceId: parsed.workspaceId, title: parsed.title,
-              state: "active", primaryParticipantId: participants[parsed.primaryParticipantIndex].id, primaryRevision: 0,
+              state: "active", primaryParticipantId: participants[parsed.primaryParticipantIndex].id, primaryRevision: 0, primaryCoordination: parsed.primaryCoordination ?? true,
               participants, historyGrants: [], providerSessionBindings: [], executionRootId: null, executionEpoch: 1, revision: 0, transport };
             append(transport, "conversation.created", input.requestId, { conversationId }, activityNotice(value, undefined, "conversation.created", activityActor(input.clientId as string)));
             assertBound(value, true); await save(value);
@@ -340,6 +340,8 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             for(const grant of command.grants)files.target(workspaceId,grant.path,grant.kind==='file');
             if(!value.executionRoot){value.executionRoot={id:`source:${workspaceId}`,workspaceId,path:workspace.path,...assertDirectoryIdentity(workspace.path,workspace),kind:'source'};value.executionRootId=value.executionRoot.id;}
             configureFileScope(value,command);
+          } else if (command.kind === "coordination.set") {
+            value.primaryCoordination = command.enabled;
           } else if (command.kind === "primary.set" || command.kind === "member.remove" || command.kind === "work.handoff") {
             applyMemberControl(value, command, envelope.requestId);
           } else if (command.kind === "work.control") {

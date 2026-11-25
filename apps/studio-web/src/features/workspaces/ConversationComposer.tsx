@@ -1,10 +1,11 @@
+import { PrimaryCoordinationSwitch } from "./PrimaryCoordinationSwitch.js";
 import { MessageActionButton } from "./MessageActionButton.js";
 import { Alert, Button, Group, Modal, Popover, Stack, Text, Textarea } from "@mantine/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
 import { AttachmentComposer, AttachmentPickerButton, type AttachmentComposerHandle } from "./AttachmentComposer.js";
-import { allowsEveryoneMention, everyoneMention, conversationSlashCommands, insertConversationSlash, parseConversationComposer, coordinatedLabel, routingRecipients, type ComposerResult } from "./composer.js";
+import { allowsEveryoneMention, everyoneMention, conversationSlashCommands, insertConversationSlash, parseConversationComposer, coordinatedLabel, needsCoordinator, routingRecipients, type ComposerResult } from "./composer.js";
 import { ChevronIcon } from "./WorkspaceIcons.js";
 import { composerControl } from "./composer-control.js";
 import { conversationErrorMessage } from "./errors.js";
@@ -14,7 +15,7 @@ export interface ComposerOptions {
     participantIds: string[];
     attachmentIds: string[];
 }
-export function ConversationComposer({ client, conversation, text, onText, options, onOptions, busy, retryMessageId, onSubmit, onControl, reconnecting, messageOnly, submitLabel, draftScope, onUploadBusy }: {
+export function ConversationComposer({ client, conversation, text, onText, options, onOptions, busy, retryMessageId, onSubmit, onControl, onCoordinationChange, reconnecting, messageOnly, submitLabel, draftScope, onUploadBusy }: {
     client: StudioApiClient;
     conversation: ConversationView;
     text: string;
@@ -24,6 +25,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     busy: boolean;
     retryMessageId?: string;
     onControl?: (action: "pause" | "resume") => Promise<void>;
+    onCoordinationChange?: (enabled: boolean) => void;
     reconnecting?: boolean;
     onSubmit: (result: ComposerResult) => Promise<void>;
     messageOnly?: boolean;
@@ -47,10 +49,12 @@ export function ConversationComposer({ client, conversation, text, onText, optio
         catch { return participantIds; }
     }, [text, conversation, participantIds, options, messageOnly]);
     const attachmentRecipients = routingRecipients(conversation, previewIds);
-    const attachmentHint = previewIds.length > 1
+    const attachmentHint = attachmentRecipients.length > 1
         ? `附件需授权给：${attachmentRecipients.map(id => members.find(member => member.id === id)?.name).join("、")}；可在附件图标中核对。`
         : "添加图片或文件，也可拖入或粘贴图片";
-    const routingLabel = previewIds.length > 1 ? coordinatedLabel(conversation, previewIds) : `本会话 · ${previewIds.length ? members.find(m => m.id === previewIds[0])?.name : primary?.name ?? "主 Agent"} 接收`;
+    const routingLabel = needsCoordinator(conversation, previewIds) ? coordinatedLabel(conversation, previewIds)
+        : `本会话 · ${attachmentRecipients.map(id => members.find(member => member.id === id)?.name ?? "已退出成员").join("、")} 接收`;
+    const lockPrimary = conversation.primaryCoordination === true && (messageOnly || !/^\/(?:主|暂停|继续|取消)(?:\s|$)/.test(text.trimStart()));
     useEffect(() => {
         // Keep the per-conversation draft selection in sync with roster changes.
         if (participantIds.length !== options.participantIds.length) onOptions({ participantIds });
@@ -133,7 +137,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
             }
         }}/>
     {(showCommands && !!items.length || !!candidates.length) && <div className="composer-suggestion-popover" role="listbox" aria-label={showCommands ? "会话命令" : "成员候选"}>
-      {showCommands ? items.map((command, index) => <button type="button" key={command} className={menuIndex % Math.max(items.length, 1) === index ? "is-active" : ""} onClick={() => pickCommand(command)}><span className="composer-suggestion-icon">/</span><span><strong>/{command}</strong><small>{commandDescription(command)}</small></span><span aria-hidden="true">›</span></button>) : candidates.map((member, index) => <button type="button" key={member.id === null ? "everyone" : `member:${member.id}`} className={index === menuIndex % candidates.length ? "is-active" : ""} onClick={() => pickMention(member.id)}><span className="composer-suggestion-icon member">@</span><span><strong>{member.name}</strong><small>{member.detail}</small></span><span aria-hidden="true">›</span></button>)}
+      {showCommands ? items.map((command, index) => <button type="button" key={command} className={menuIndex % Math.max(items.length, 1) === index ? "is-active" : ""} onClick={() => pickCommand(command)}><span className="composer-suggestion-icon">/</span><span><strong>/{command}</strong><small>{commandDescription(command)}</small></span><span aria-hidden="true">›</span></button>) : candidates.map((member, index) => <button type="button" key={member.id === null ? "everyone" : `member:${member.id}`} className={index === menuIndex % candidates.length ? "is-active" : ""} onClick={() => pickMention(member.id)}><span className="composer-suggestion-icon member">@</span><span><strong>{member.name}</strong><small>{member.detail}</small></span><span aria-hidden="true">{member.id && (participantIds.includes(member.id) || lockPrimary && member.id === primary?.id) ? "✓" : "›"}</span></button>)}
     </div>}
   </div>
   <Group justify="space-between" className="composer-toolbar">
@@ -145,15 +149,17 @@ export function ConversationComposer({ client, conversation, text, onText, optio
         <div className="composer-recipient-heading">参与成员<small>留空时发给主 Agent</small></div>
         <div className="composer-recipient-list">
           {recipientChoices.map(({ id, name }) => {
-            const selected = participantIds.includes(id);
-            return <label key={id} className="composer-recipient-row" title={name}>
-              <input type="checkbox" checked={selected} onChange={() => onOptions({ participantIds: selected ? participantIds.filter(value => value !== id) : [...participantIds, id] })}/>
-              <span>{name}</span><i aria-hidden="true"/>
+            const locked = lockPrimary && id === primary?.id;
+            const selected = locked || participantIds.includes(id);
+            return <label key={id} className="composer-recipient-row" title={locked ? "主 Agent 全程协调已开启" : name}>
+              <input type="checkbox" checked={selected} disabled={locked} onChange={() => onOptions({ participantIds: selected ? participantIds.filter(value => value !== id) : [...participantIds, id] })}/>
+              <span>{name}{id === primary?.id && <small>主</small>}</span><i aria-hidden="true"/>
             </label>;
           })}
         </div>
       </Popover.Dropdown>
     </Popover>
+    {members.length > 1 && conversation.primaryCoordination !== undefined && <PrimaryCoordinationSwitch checked={conversation.primaryCoordination === true} disabled={busy || reconnecting || !onCoordinationChange} onChange={enabled => onCoordinationChange?.(enabled)}/>}
     <span className="composer-routing-summary" title={routingLabel}>{routingLabel}</span>
   </div>
     <Group gap="xs" className="composer-send-actions">

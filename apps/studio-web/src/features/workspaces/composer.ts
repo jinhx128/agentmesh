@@ -12,11 +12,19 @@ export function insertConversationSlash(command: string, draft = ""): string {
   return `/${command} ${rest}`;
 }
 export type ComposerResult = { type: "command"; command: ConversationCommand; confirm?: string } | { type: "invite" } | { type: "progress" };
+function coordinationExpectation(value: ConversationView) {
+  return value.primaryCoordination === undefined ? {} : { expectedPrimaryCoordination: value.primaryCoordination };
+}
 export function initialConversationCommand(value: ConversationView, text: string, attachmentIds: string[] = []): ConversationCommand {
-  return { kind: "intent.submit", text, participantIds: value.participants.filter(member => member.enabled).map(member => member.id), attachmentIds, routingVersion: 1, expectedPrimaryRevision: value.primaryRevision };
+  return { kind: "intent.submit", text, participantIds: value.participants.filter(member => member.enabled).map(member => member.id), attachmentIds, routingVersion: 1, expectedPrimaryRevision: value.primaryRevision, ...coordinationExpectation(value) };
+}
+export function needsCoordinator(value: ConversationView, selected: string[]): boolean {
+  // Older runtimes have no switch and coordinate every multi-selection.
+  if (value.primaryCoordination === undefined) return selected.length > 1;
+  return selected.some(id => id !== value.primaryParticipantId) && (value.primaryCoordination === true || selected.includes(value.primaryParticipantId));
 }
 export function routingRecipients(value: ConversationView, selected: string[]): string[] {
-  return [...new Set(selected.length > 1 ? [value.primaryParticipantId, ...selected] : selected.length ? selected : [value.primaryParticipantId])];
+  return [...new Set(needsCoordinator(value, selected) ? [value.primaryParticipantId, ...selected] : selected.length ? selected : [value.primaryParticipantId])];
 }
 export function coordinatedLabel(value: ConversationView, selected: string[], coordinator = value.primaryParticipantId): string {
   const name = (id: string) => value.participants.find(member => member.id === id)?.name ?? "已退出成员";
@@ -68,12 +76,12 @@ export function parseConversationComposer(text: string, value: ConversationView,
   const legacyText = command === "总结" ? `请总结当前消息中已验证的进展和未完成项。${rest}` : rest;
   if (!legacyText && !command && !attachmentIds.length) throw new Error("请输入消息或选择附件");
   const body = command && !["交办", "补充", "总结"].includes(command) ? input : legacyText || "请查看已发送的附件";
-  return { type: "command", command: { kind: "send", text: body, ...(mentioned.length ? { participantIds: mentioned } : {}), attachmentIds, routingVersion: 1, expectedPrimaryRevision: value.primaryRevision } };
+  return { type: "command", command: { kind: "send", text: body, ...(mentioned.length ? { participantIds: mentioned } : {}), attachmentIds, routingVersion: 1, expectedPrimaryRevision: value.primaryRevision, ...coordinationExpectation(value) } };
 }
 
 export function messageRevisionCommand(value: ConversationView, message: NonNullable<ConversationView["transport"]>["messages"][number], text: string, options: { participantIds?: string[]; attachmentIds?: string[] }): Extract<ConversationCommand, { kind: "message.revise" }> {
   const result = parseConversationComposer(text, value, { ...options, messageOnly: true });
   if (result.type !== "command" || result.command.kind !== "send") throw new Error("请修改消息内容后重新发送。");
   return { kind: "message.revise", messageId: message.id, expectedMessageRevision: message.messageRevision ?? 0, text: result.command.text,
-    participantIds: result.command.participantIds ?? [value.primaryParticipantId], attachmentIds: options.attachmentIds ?? [], routingVersion: 1, expectedPrimaryRevision: value.primaryRevision };
+    participantIds: result.command.participantIds ?? [value.primaryParticipantId], attachmentIds: options.attachmentIds ?? [], routingVersion: 1, expectedPrimaryRevision: value.primaryRevision, ...coordinationExpectation(value) };
 }

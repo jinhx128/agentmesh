@@ -88,7 +88,7 @@ test("running revision waits for the old process even when addressed to an idle 
     const v = f.api.store.read(f.value.workspaceId, f.value.id);
     assert.equal(v.executions![0].delegations.length, 0); assert.equal(v.executions![0].state, "cancelled");
   } finally { release(); await executor.stop(); }
-}));
+}, { primaryCoordination: false }));
 
 test("an in-place correction does not retain hidden source references that its new recipient cannot read", () => coordinationFixture(async f => {
   const secret = await f.client.send(f.value.workspaceId, f.value.id, "private old source", "source");
@@ -151,7 +151,7 @@ test("unauthorized attachments reject revision without stopping the old request"
 test("revision waits for every child, preserves an unrelated paused root, and remains blocked by an unknown exit", () => coordinationFixture(async f => {
   const other = await f.client.send(f.value.workspaceId, f.value.id, "unrelated", "unrelated", ["d"]);
   await f.api.update(f.value.workspaceId, f.value.id, v => { const t = freezeConversationTurn(v, other.messageId!, "d"); t.state = "cancelled"; const m = v.transport!.messages[0]; m.status = "cancelled"; m.deliveries![0].state = "cancelled"; m.attempts![0].state = "cancelled"; v.executions![0].state = "paused"; }, "fixture.unrelated");
-  const sent = await f.client.send(f.value.workspaceId, f.value.id, "old team", "team", ["b", "c"], { routingVersion: 1, expectedPrimaryRevision: 0 });
+  const sent = await f.client.send(f.value.workspaceId, f.value.id, "old team", "team", ["a", "b", "c"], { routingVersion: 1, expectedPrimaryRevision: 0 });
   let releaseB!: () => void, releaseC!: () => void;
   const b = new Promise<void>(r => releaseB = r), c = new Promise<void>(r => releaseC = r); const calls: string[] = [];
   const executor = new ConversationExecutor(f.api, { async run({ turn }) {
@@ -169,4 +169,4 @@ test("revision waits for every child, preserves an unrelated paused root, and re
     assert.equal(v.executions![0].state, "paused"); assert.equal(v.transport!.queue.frozen, true);
     assert.deepEqual(calls, ["a", "b", "c"]);
   } finally { releaseB(); releaseC(); await assert.rejects(executor.stop(), /WAITING_RECONCILE/); }
-}));
+}, { primaryCoordination: false }));

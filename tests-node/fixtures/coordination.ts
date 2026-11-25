@@ -7,7 +7,7 @@ import { createConversationAttachmentApi } from "../../packages/runtime/src/conv
 import { runRuntimeService } from "../../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../../packages/sdk/src/client.js";
 
-export async function coordinationFixture(run: (f: { api: ReturnType<typeof createConversationApi>; value: Conversation; client: ConversationClient; root: string }) => Promise<void>, options: { classifyMessages?: boolean } = {}) {
+export async function coordinationFixture(run: (f: { api: ReturnType<typeof createConversationApi>; value: Conversation; client: ConversationClient; root: string }) => Promise<void>, { primaryCoordination = true, ...options }: { classifyMessages?: boolean; primaryCoordination?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-coordination-")));
   mkdirSync(path.join(root, "workspace"));
   const api = createConversationApi({ root: path.join(root, "client-v1"), ...options });
@@ -15,7 +15,7 @@ export async function coordinationFixture(run: (f: { api: ReturnType<typeof crea
   const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: async (req, res, ctx) => await attachments.handle(req, res) || await api.handle(req, res, ctx), onStart: api.start, onStop: api.stop });
   try {
     const workspace = await api.store.openWorkspace(path.join(root, "workspace"));
-    const value = ConversationSchema.parse({ schemaVersion: 1, id: "conversation", workspaceId: workspace.id, title: "coordination", state: "active", primaryParticipantId: "a", primaryRevision: 0,
+    const value = ConversationSchema.parse({ schemaVersion: 1, id: "conversation", workspaceId: workspace.id, title: "coordination", state: "active", primaryParticipantId: "a", primaryRevision: 0, primaryCoordination,
       participants: ["a", "b", "c", "d"].map(id => ({ id, name: id, profileId: "p", enabled: true, joinedSequence: 0, leftSequence: null, sessionEpoch: 1, configRevision: 0, configHash: "a".repeat(64), toolId: "claude-code-cli", profile: { toolId: "claude-code-cli", model: "test", reasoningEffort: "none" } })),
       historyGrants: [], providerSessionBindings: [], executionRootId: null, executionEpoch: 1, revision: 0,
       transport: { queue: { frozen: false, reason: "none", ownerInstanceId: service.endpoint.instanceId }, messages: [], events: [], receipts: [] } });

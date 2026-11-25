@@ -33,6 +33,7 @@ for (const names of [["A"], ["A", "B", "C"]]) test(`first text message addresses
     const sdk = new ConversationClient(service.endpoint), ws = await sdk.openWorkspace(workspace);
     const id = (await sdk.create({ workspaceId: ws.id, title: "draft", mode: names.length === 1 ? "single" : "team", primaryParticipantIndex: names.length - 1, participants: names.map(name => ({ profileId: "p", name })) })).conversationId;
     const conversation = await sdk.show(ws.id, id), command = initialConversationCommand(conversation, "开始协作");
+    assert.equal(conversation.primaryCoordination, true);
     const receipt = await sdk.command(ws.id, id, command, "first-text");
     assert.deepEqual(await sdk.command(ws.id, id, command, "first-text"), receipt);
     const messages = (await sdk.show(ws.id, id)).transport!.messages;
