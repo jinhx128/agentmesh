@@ -91,25 +91,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     return <Stack gap="xs" className={`conversation-composer${dragging ? " is-file-dragging" : ""}`} onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }} onDragLeave={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false); }} onDrop={event => { setDragging(false); if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); attachments.current?.addFiles(Array.from(event.dataTransfer.files)); } }}>
   <AttachmentComposer key={JSON.stringify([conversation.workspaceId, conversation.id])} client={client} conversation={conversation} selectedIds={options.attachmentIds} onSelected={attachmentIds => onOptions({ attachmentIds })} onBusy={setUploading} handleRef={attachments} recipientIds={attachmentRecipients} draftScope={draftScope}/>
   {error && <Alert color="red">{error}</Alert>}
-  <div className="composer-routing">
-    <span className="composer-routing-summary" title={routingLabel}>{routingLabel}</span>
-    <Popover position="top-end" offset={6} width="min(288px, calc(100vw - 24px))" withinPortal trapFocus>
-      <Popover.Target><button type="button" className="composer-routing-trigger">选择成员<ChevronIcon open size={14}/></button></Popover.Target>
-      <Popover.Dropdown className="composer-recipient-menu">
-        <div className="composer-recipient-heading">参与成员<small>留空时发给主 Agent</small></div>
-        <div className="composer-recipient-list">
-          {recipientChoices.map(({ id, name }) => {
-            const selected = participantIds.includes(id);
-            return <label key={id} className="composer-recipient-row" title={name}>
-              <input type="checkbox" checked={selected} onChange={() => onOptions({ participantIds: selected ? participantIds.filter(value => value !== id) : [...participantIds, id] })}/>
-              <span>{name}</span><i aria-hidden="true"/>
-            </label>;
-          })}
-        </div>
-      </Popover.Dropdown>
-    </Popover>
-  </div>
-  <div className="composer-input-shell"><Textarea aria-label={`消息 · 默认给 ${primary?.name ?? "主 Agent"}`} placeholder={dragging ? "松开发送图片或文件…" : "发送消息，输入 @ 选择成员，/ 查看操作…"} value={text} onChange={event => { onText(event.currentTarget.value); setDismissed(false); setMenuIndex(0); }} onPaste={event => { const files = Array.from(event.clipboardData.files); if (files.length) { event.preventDefault(); attachments.current?.addFiles(files); } }} minRows={3} maxRows={8} autosize onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => {
+  <div className="composer-input-shell"><Textarea aria-label={`消息 · 默认给 ${primary?.name ?? "主 Agent"}`} placeholder={dragging ? "松开发送图片或文件…" : "发送消息，输入 @ 选择成员，/ 查看操作…"} value={text} onChange={event => { onText(event.currentTarget.value); setDismissed(false); setMenuIndex(0); }} onPaste={event => { const files = Array.from(event.clipboardData.files); if (files.length) { event.preventDefault(); attachments.current?.addFiles(files); } }} minRows={1} maxRows={5} autosize onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => {
             if (composing || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
                 return;
             if (event.key === "Enter" && (event.metaKey || event.ctrlKey || !event.shiftKey)) {
@@ -143,7 +125,25 @@ export function ConversationComposer({ client, conversation, text, onText, optio
   </div>
   <Group justify="space-between" className="composer-toolbar">
     <Button variant="subtle" aria-label="添加图片或文件" title={attachmentHint} disabled={busy} onClick={() => attachments.current?.openPicker()} leftSection={<PaperclipIcon/>}>图片 / 文件</Button>
-    <Group gap="xs">
+  <div className="composer-routing">
+    <Popover position="top-end" offset={6} width="min(288px, calc(100vw - 24px))" withinPortal trapFocus>
+      <Popover.Target><button type="button" className="composer-routing-trigger" title={routingLabel}>选择成员<ChevronIcon open size={14}/></button></Popover.Target>
+      <Popover.Dropdown className="composer-recipient-menu">
+        <div className="composer-recipient-heading">参与成员<small>留空时发给主 Agent</small></div>
+        <div className="composer-recipient-list">
+          {recipientChoices.map(({ id, name }) => {
+            const selected = participantIds.includes(id);
+            return <label key={id} className="composer-recipient-row" title={name}>
+              <input type="checkbox" checked={selected} onChange={() => onOptions({ participantIds: selected ? participantIds.filter(value => value !== id) : [...participantIds, id] })}/>
+              <span>{name}</span><i aria-hidden="true"/>
+            </label>;
+          })}
+        </div>
+      </Popover.Dropdown>
+    </Popover>
+    <span className="composer-routing-summary" title={routingLabel}>{routingLabel}</span>
+  </div>
+    <Group gap="xs" className="composer-send-actions">
       {control === "pause" && hasDraft && <Button variant="subtle" disabled={!canSend} onClick={() => void send()}>发送消息</Button>}
       {control === "send"
         ? <Button disabled={!canSend} loading={busy} onClick={() => void send()}>{submitLabel ?? "发送"}</Button>

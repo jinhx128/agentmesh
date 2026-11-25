@@ -16,8 +16,8 @@ function actions(conversation: ConversationView, text = "", extra: Partial<React
     client: {} as StudioApiClient, conversation, text, busy: false, options: { participantIds: [], attachmentIds: [] },
     onText() {}, onOptions() {}, async onSubmit() {}, async onControl() {}, ...extra,
   })));
-  return Array.from(html.slice(html.indexOf('composer-toolbar')).matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g),
-    ([, attributes, content]) => ({ label: content.replace(/<[^>]+>/g, ""), disabled: /\bdisabled(?:\s|=|$)/.test(attributes) })).slice(1);
+  return Array.from(html.slice(html.indexOf('composer-send-actions')).matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g),
+    ([, attributes, content]) => ({ label: content.replace(/<[^>]+>/g, ""), disabled: /\bdisabled(?:\s|=|$)/.test(attributes) }));
 }
 const enabled = (label: string) => ({ label, disabled: false });
 const disabled = (label: string) => ({ label, disabled: true });
