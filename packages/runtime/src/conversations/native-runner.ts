@@ -82,7 +82,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const executionCwd=turn.channel==='execution' && historyIsolation !== 'codex-v1' && turn.profile.toolId !== 'antigravity-cli'?workspaceFileService(this.api.store,conversation).root(conversation.workspaceId).path:undefined;
       stage = "binding.open";
       const memberKey = `${turn.participantId}.${turn.channel}.${turn.epoch}${turn.channel === "execution" ? "." + turn.executionEpoch : ""}`;
-      if (prior) await sessions.recoverVerifiedStopped(conversation.id, memberKey, turn.profile.toolId, provider.identityHash, executionCwd, (attemptId, binding) => {
+      if (prior) await sessions.recoverVerifiedStopped(conversation.id, memberKey, turn.profile.toolId, provider.identityHash, executionCwd, (attemptId, binding, receiptConfigHash) => {
         const previous = conversation.turns?.find(item => item.id === attemptId);
         if (!previous || !["cancelled", "failed"].includes(previous.state) || previous.participantId !== turn.participantId || previous.channel !== turn.channel
           || previous.epoch !== turn.epoch || previous.executionEpoch !== turn.executionEpoch || previous.profileHash !== turn.profileHash
@@ -90,7 +90,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
         try {
           const proof = JSON.parse(readRoomFile(path.join(roomDirectory(activity, ["conversation-invocations"]), `${attemptId}.json`)).toString("utf8"));
           if (proof.schemaVersion !== 1 || proof.conversationId !== conversation.id || proof.participantId !== turn.participantId
-            || proof.epoch !== turn.epoch || proof.mode !== "resume" || proof.identityHash !== provider.identityHash || proof.cwd !== binding.cwd
+            || proof.epoch !== turn.epoch || proof.mode !== "resume" || proof.identityHash !== receiptConfigHash || proof.cwd !== binding.cwd
             || !Number.isSafeInteger(proof.pid) || proof.pid <= 0 || !invocationProcessGroupGone(proof.pid)) return false;
           if (previous.state === "cancelled") return proof.sessionReusable !== false
             && (proof.host === undefined || proof.host === os.hostname()) && confirmedConversationCancellation(proof);
@@ -105,7 +105,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
             && proof.overflow === false && proof.observerFailed === false && proof.closeConfirmed === true && proof.processGroupGone === true
             && proof.stopReason === null && proof.diagnostics?.error === null;
         } catch { return false; }
-      });
+      }, provider.matchesLegacyIdentity);
       const priorIdentity = prior && { dev: prior.cwdDev, ino: prior.cwdIno, volumeId: prior.cwdVolumeId, birthtimeMs: prior.cwdBirthtimeMs };
       const confirmLegacy = (cwd: string, expected: DirectoryIdentity, actual: DirectoryIdentity) => !!prior && !!priorIdentity
         && prior.cwdPath === cwd && prior.profileHash === turn.profileHash && (!executionCwd || cwd === workspace.path)
@@ -115,9 +115,10 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const identity = readDirectoryIdentity(binding.cwd);
       if (prior && (prior.cwdPath !== binding.cwd || !(sameDirectoryIdentity(priorIdentity!, identity) || confirmLegacy(binding.cwd, priorIdentity!, identity)) || prior.profileHash !== turn.profileHash || turn.channel==='execution'&&prior.executionRootId!==conversation.executionRootId)) return failure("NATIVE_BINDING_IDENTITY_CHANGED");
       stage = "binding.claim";
-      claim = await sessions.claim(binding, turn.id, provider.identityHash);
+      claim = await sessions.claim(binding, turn.id, provider.identityHash, provider.matchesLegacyIdentity);
+      const receiptConfigHash = claim.receiptConfigHash ?? provider.identityHash;
       stage = "context.prepare";
-      const delivery = new ConversationContextDelivery(conversation, turn, claim, provider.identityHash);
+      const delivery = new ConversationContextDelivery(conversation, turn, claim, receiptConfigHash);
       Object.assign(context, conversationContext(conversation, turn.participantId, 128 * 1024, turn.messageId, delivery.knownMessageIds, delivery.knownStateKeys));
       const batch = conversationImageBatch(await conversationMaterials(this.api.store, conversation, turn.participantId, context, material => delivery.isKnownMaterial(material)), context.messages.find(message => message.id === turn.messageId)?.attachmentIds ?? []);
       const materials = batch.materials;
@@ -161,7 +162,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const { stdout, stderr, ...facts } = output;
       const evidenceRoot = roomDirectory(activity, ["conversation-invocations"], true);
       const evidenceFile = path.join(evidenceRoot, `${turn.id}.json`);
-      const evidence = { schemaVersion: 1, conversationId: conversation.id, participantId: turn.participantId, epoch: turn.epoch, mode: claim.mode, identityHash: provider.identityHash, host: os.hostname(), ...facts };
+      const evidence = { schemaVersion: 1, conversationId: conversation.id, participantId: turn.participantId, epoch: turn.epoch, mode: claim.mode, identityHash: receiptConfigHash, host: os.hostname(), ...facts };
       let text = "", code: string | null = null, workOutput: ConversationTurnResult["workOutput"],toolResults:unknown[]|undefined,fileSources:ConversationTurnResult['fileSources'];
       let state: ConversationTurnResult["state"] = !output.processGroupGone || !output.closeConfirmed ? "unknown" : output.cancelled ? "cancelled" : output.exitCode === 0 && !output.timedOut && !output.overflow && !output.observerFailed ? "succeeded" : "failed";
       let reusableCancellation = false, reusableResponseFailure = false;

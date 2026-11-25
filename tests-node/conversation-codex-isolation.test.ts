@@ -144,3 +144,22 @@ test("isolated Codex permits transport diagnostics but rejects every native effe
     assert.throws(() => assertCodexIsolatedOutput(JSON.stringify({ type: "item.completed", item: { type } })), /CODEX_ISOLATION_NATIVE_ACTIVITY/);
   }
 });
+
+test('updating the macOS desktop bundle preserves the conversation provider identity', { skip: process.platform !== 'darwin' }, async () => fixture(async () => {
+  const bundle = 'dev.agentmesh.studio.workspaceclient.verified';
+  const old = { bundle: process.env.__CFBundleIdentifier, service: process.env.XPC_SERVICE_NAME };
+  try {
+    process.env.__CFBundleIdentifier = bundle;
+    process.env.XPC_SERVICE_NAME = `application.${bundle}.123.456`;
+    const before = await prepareConversationProvider(profile);
+    process.env.XPC_SERVICE_NAME = `application.${bundle}.789.234`;
+    const after = await prepareConversationProvider(profile);
+    assert.equal(after.identityHash, before.identityHash);
+    assert.equal(after.execution.env.XPC_SERVICE_NAME, undefined);
+    assert.notEqual((await prepareConversationProvider({ ...profile, model: 'fixture/other' })).identityHash, before.identityHash);
+  } finally {
+    for (const [key, value] of [['__CFBundleIdentifier', old.bundle], ['XPC_SERVICE_NAME', old.service]] as const) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+}));

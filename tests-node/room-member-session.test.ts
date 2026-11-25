@@ -278,3 +278,24 @@ for(const mode of ['auth','connection','cancel'])test(`delivery evidence reports
   const state=f.store.read(f.roomId),messageId=state.contextSnapshots.find(s=>s.id===state.turns[0].contextSnapshotId)!.triggerMessageIds[0];
   const view=readMessageDeliveryEvidence(f.store,f.roomId,messageId);assert.equal(view.code,mode==='auth'?'authentication':mode==='connection'?'connection':'timeout');assert.equal(view.canRetry,false);assert.equal(view.attempts[0].attemptId,actor.attemptId);
 });
+
+test('upgraded binding resumes the original ID and receipts, then enforces its stable configuration', async t => {
+  const { store, identity } = fixture(t);
+  const binding = await store.open('room', 'member', 'codex-cli', false);
+  const first = await store.claim(binding, 'before-upgrade', identity);
+  await store.settle(first, 'ready');
+  const stable = 'b'.repeat(64);
+  await assert.rejects(store.claim(binding, 'wrong-config', stable, () => false), { code: 'NATIVE_BINDING_CONFIG_CHANGED' });
+  const upgraded = await store.claim(binding, 'upgrade', stable, (previous: string) => previous === identity);
+  assert.equal(upgraded.mode, 'resume');
+  assert.equal(upgraded.sessionId, first.sessionId);
+  assert.equal(upgraded.receiptConfigHash, identity);
+  await store.settle(upgraded, 'blocked');
+  assert.equal(await store.recoverVerifiedStopped('room', 'member', 'codex-cli', stable, undefined,
+    (id: string, _binding: unknown, proofHash: string) => id === 'upgrade' && proofHash === identity), true);
+  await assert.rejects(store.claim(binding, 'different', 'c'.repeat(64), () => true), { code: 'NATIVE_BINDING_CONFIG_CHANGED' });
+  const later = await store.claim(binding, 'later', stable);
+  assert.equal(later.sessionId, first.sessionId);
+  assert.equal(later.receiptConfigHash, identity);
+  await store.settle(later, 'ready');
+});

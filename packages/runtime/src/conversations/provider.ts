@@ -14,6 +14,8 @@ import { openCode2Environment, openCode2IsolatedEnvironment, openCode2SessionChe
 import { codexIsolationSources, codexDisabledMcp, codexIsolationArguments, codexIsolationProfileIdentity, prepareCodexIsolatedInvocation } from "./codex-isolation.js";
 import { ANTIGRAVITY_VERSION, ANTIGRAVITY_PROFILE_HASH, ANTIGRAVITY_ISOLATION_CONTRACT, antigravityEnvironment, prepareAntigravityInvocation } from "./antigravity.js";
 
+import { detachDesktopLaunchLabel, matchesPreviousDesktopLaunch } from "./desktop-launch.js";
+
 const execute = promisify(execFile);
 const CONVERSATION_CONTROL_TOOL_IDS = new Set(["claude-code-cli", "codex-cli", "antigravity-cli", "opencode-cli"]);
 const FINGERPRINT_SESSION = "11111111-1111-4111-8111-111111111111";
@@ -33,6 +35,7 @@ export async function prepareConversationProvider(profile: ConversationProfile, 
   const resolution = resolveProviderTool({ id: "direct", label: "conversation", adapter: profile.toolId, command: defaults.command, args: defaults.args, env: [], capabilities: [] }, { enabled: true, probeTimeoutMs: 500 });
   if (!resolution.ok || !resolution.path) throw new Error("PROVIDER_UNAVAILABLE");
   const env = roomProcessEnv(buildAgentProcessEnv(profile.toolId === "claude-code-cli" ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } : undefined, { adapterId: profile.toolId }));
+  const launch = detachDesktopLaunchLabel(env);
   const probes = await providerProbes(profile.toolId, resolution.path, env);
   assertVerifiedHelp(profile.toolId, probes);
   const codexIsolated = options.historyIsolation && profile.toolId === "codex-cli";
@@ -67,13 +70,16 @@ export async function prepareConversationProvider(profile: ConversationProfile, 
   const fingerprintInvocation = openCode2
     ? prepareOpenCode2Invocation(agent, "__ROOM_CONFIG_FINGERPRINT__", { mode: "resume", sessionId: FINGERPRINT_SESSION })
     : controlInvocation(agent, "__ROOM_CONFIG_FINGERPRINT__", FINGERPRINT_CWD, { mode: "resume", sessionId: FINGERPRINT_SESSION });
-  const identityHash = createHash("sha256").update(JSON.stringify({
+  const fingerprint = (effectiveEnv: Record<string, string>) => createHash("sha256").update(JSON.stringify({
     version: probes.version.stdout.trim(),
-    fingerprint: roomInvocationFingerprint(agent, fingerprintInvocation, execution),
+    fingerprint: roomInvocationFingerprint(agent, fingerprintInvocation, { ...execution, env: effectiveEnv }),
     settings,
     ...(isolationSettings ? { isolationSettings } : {}),
     ...(codexSources ? { codexSources, codexProfile: codexIsolationArguments("/agentmesh/owned-codex-home", codexMcp), codexProfileIdentity: codexIsolationProfileIdentity(profile.model, codexSources) } : {}),
   })).digest("hex");
+  const identityHash = fingerprint(env);
+  const matchesLegacyIdentity = (expected: string) => matchesPreviousDesktopLaunch(launch, label =>
+    fingerprint({ ...env, XPC_SERVICE_NAME: label }) === expected);
   const assertSettingsCurrent = () => {
     if (settings && JSON.stringify(fingerprintSettings(settings.path)) !== JSON.stringify(settings)) throw new Error("PROVIDER_SETTINGS_CHANGED");
     if (isolationSettings && JSON.stringify(openCodeIsolationSettings(env)) !== JSON.stringify(isolationSettings)) throw new Error("PROVIDER_SETTINGS_CHANGED");
@@ -82,7 +88,7 @@ export async function prepareConversationProvider(profile: ConversationProfile, 
   return {
     agent,
     execution,
-    identityHash,
+    identityHash, matchesLegacyIdentity,
     version: probes.version.stdout.trim(),
     // These text-only profiles are integration-tested with the pinned CLI
     // protocols. Model/effort changes do not re-enable ambient context or tools.
@@ -142,7 +148,7 @@ async function prepareAntigravityProvider(profile: ConversationProfile) {
     version: version.stdout.trim(), executable: resolution.path, binary, profile: ANTIGRAVITY_PROFILE_HASH, env: identityEnv.sort(([a], [b]) => a.localeCompare(b)) })).digest("hex");
   return {
     agent: { id: "direct", adapter: profile.toolId, command: resolution.path, args: [], model: profile.model, reasoning_effort: profile.reasoningEffort },
-    execution: { resolvedCommand: process.execPath, env }, identityHash, version: version.stdout.trim(),
+    execution: { resolvedCommand: process.execPath, env }, identityHash, matchesLegacyIdentity: undefined, version: version.stdout.trim(),
     isolationContract: ANTIGRAVITY_ISOLATION_CONTRACT,
     sessionCheck: () => undefined,
     invocation: (prompt: string, cwd: string, session: RoomSessionDirective, stateDirectory = cwd) => {
