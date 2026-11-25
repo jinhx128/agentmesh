@@ -291,7 +291,7 @@ export function WorkspaceClient() {
                 : creating ? <NewConversation onOpenWorkspace={registerWorkspace} tools={tools} client={client} busy={busy} workspaces={workspaces} workspaceId={workspaceId} onWorkspace={id => { setWorkspaceId(id); setSelected(""); }} onCreate={create}/>
                 : current ? <Stack className="workspace-conversation">
         <header className="conversation-topbar">
-          <div className="conversation-heading"><Title order={2} title={current.title}>{current.title}</Title><Text size="xs" c="dimmed">{workspaces.find(w => w.id === workspaceId)?.label} / {current.participants.filter(p => p.enabled).length === 1 ? "持续会话" : "团队会话 · 全员消息流"}</Text></div>
+          <div className="conversation-heading"><Title order={2} title={current.title}>{current.title}</Title><Text size="xs" c="dimmed">{current.participants.filter(p => p.enabled).length === 1 ? "持续会话" : "团队会话 · 全员消息流"}</Text></div>
           {current.state !== "deleted" && <div className="conversation-members-row" aria-label="本会话成员列表"><MemberActions conversation={current} client={client} onCommand={perform}/><Button size="compact-xs" variant="subtle" onClick={() => setInvite(true)}>＋ 添加成员</Button></div>}
           <span className="conversation-state-label">{reconnecting ? "正在重连" : current.pendingControl ? "正在停止并核对" : shouldAutoResumeOnOpen(current) ? "正在恢复" : current.transport?.queue.frozen ? "已暂停" : current.state === "deleted" ? "已删除" : "会话已连接"}</span>
         </header>
@@ -455,7 +455,7 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, selected
         <div className="workspace-toolbar" data-mac-titlebar={macTitlebar || undefined} data-tauri-drag-region={macTitlebar || undefined}>
             <Button ref={navTrigger} className="workspace-toolbar-panel" size="compact-xs" variant="subtle" aria-label={left ? "收起会话栏" : "展开会话栏"} title={left ? "收起会话栏" : "展开会话栏"} aria-controls={navigationId} aria-expanded={left} onClick={() => setLeft(v => !v)}><NavigationPanelIcon open={left}/></Button>
             <span>AgentMesh</span>
-            <Button ref={fileTrigger} className="workspace-toolbar-panel" size="compact-xs" variant="subtle" aria-label={treeOpen ? "收起文件面板" : "展开文件面板"} title={treeOpen ? "收起文件面板" : "展开文件面板"} aria-expanded={treeOpen} onClick={() => setRight(v => !v)}><FilesPanelIcon size={23}/></Button>
+            <Button ref={fileTrigger} className="workspace-toolbar-panel" size="compact-xs" variant="subtle" aria-label={treeOpen ? "收起文件面板" : "展开文件面板"} title={treeOpen ? "收起文件面板" : "展开文件面板"} aria-expanded={treeOpen} onClick={() => setRight(v => !v)}><FilesPanelIcon/></Button>
         </div>
         <main ref={clientRef} className={`workspace-client${resizingNavigation || resizingFiles || resizingPreview ? ' is-resizing-files' : ''}`} style={{ gridTemplateColumns: columns }} data-studio-section="workspace-client">
             <aside id={navigationId} className="workspace-navigation" aria-label="会话栏" hidden={!left}><WorkspaceNavigation workspaces={workspaces} conversations={conversations} selected={selected} workspaceId={workspaceId} busy={busy} onDeleteConversation={onDeleteConversation} onSelect={(id, scope) => { onSelect(id, scope); if (window.matchMedia('(max-width: 999px)').matches) { setLeft(false); navTrigger.current?.focus(); } }} onCreate={onCreate} onRecords={onRecords} onSettings={onSettings} onManual={onManual}/></aside>

@@ -2,7 +2,7 @@ import { Alert, Button, Group, Modal, Popover, Stack, Text, Textarea } from "@ma
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
-import { AttachmentComposer, type AttachmentComposerHandle } from "./AttachmentComposer.js";
+import { AttachmentComposer, AttachmentPickerButton, type AttachmentComposerHandle } from "./AttachmentComposer.js";
 import { conversationSlashCommands, insertConversationSlash, parseConversationComposer, coordinatedLabel, routingRecipients, type ComposerResult } from "./composer.js";
 import { ChevronIcon } from "./WorkspaceIcons.js";
 import { composerControl } from "./composer-control.js";
@@ -124,7 +124,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     </div>}
   </div>
   <Group justify="space-between" className="composer-toolbar">
-    <Button variant="subtle" aria-label="添加图片或文件" title={attachmentHint} disabled={busy} onClick={() => attachments.current?.openPicker()} leftSection={<PaperclipIcon/>}>图片 / 文件</Button>
+    <AttachmentPickerButton title={attachmentHint} disabled={busy} onClick={() => attachments.current?.openPicker()}/>
   <div className="composer-routing">
     <Popover position="top-end" offset={6} width="min(288px, calc(100vw - 24px))" withinPortal trapFocus>
       <Popover.Target><button type="button" className="composer-routing-trigger" title={routingLabel}>选择成员<ChevronIcon open size={14}/></button></Popover.Target>
@@ -159,7 +159,6 @@ export function ConversationComposer({ client, conversation, text, onText, optio
  </Stack>;
 }
 
-function PaperclipIcon() { return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m8 12 6-6a3.5 3.5 0 0 1 5 5l-8 8a5 5 0 0 1-7-7l8-8M8 12l-1 1a2 2 0 0 0 3 3l7-7" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>; }
 
 function commandDescription(command: string): string {
     const descriptions: Record<string, string> = {

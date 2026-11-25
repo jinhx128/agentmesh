@@ -1,6 +1,6 @@
 import { AttachmentPreview } from "./AttachmentPreview.js";
 import { Alert, Button, Group, Select, Stack, Text, Textarea, TextInput, Title, type ComboboxItem, type SelectProps } from "@mantine/core";
-import { attachmentMimeType, draftFileError } from "./AttachmentComposer.js";
+import { AttachmentPickerButton, attachmentMimeType, draftFileError } from "./AttachmentComposer.js";
 import { useEffect, useRef, useState } from "react";
 import type { StudioApiClient } from "../../api/client.js";
 import { WorkspacePicker } from "./WorkspacePicker.js";
@@ -204,7 +204,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
       </div>
       <Textarea aria-label="新会话输入" placeholder="随心输入要交办的内容…" autosize minRows={2} maxRows={5} value={prompt} onChange={event => { setPrompt(event.currentTarget.value); setLocalError(undefined); }} onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); addFiles(Array.from(event.clipboardData.files)); } }} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !composing && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); void send(); } }}/>
       {readingFiles > 0 && <Text size="xs" c="dimmed">正在读取拖入的文件…</Text>}
-      <Group className="new-conversation-actions" justify="space-between" align="center"><Button variant="subtle" size="compact-sm" aria-label="添加图片或文件" disabled={busy || readingFiles > 0} onClick={() => fileInput.current?.click()}>＋ 图片 / 文件</Button><Button leftSection="↑" loading={busy} disabled={(!prompt.trim() && !files.length) || busy || readingFiles > 0} onClick={() => void send()}>发送</Button></Group>
+      <Group className="new-conversation-actions" justify="space-between" align="center"><AttachmentPickerButton disabled={busy || readingFiles > 0} onClick={() => fileInput.current?.click()}/><Button leftSection="↑" loading={busy} disabled={(!prompt.trim() && !files.length) || busy || readingFiles > 0} onClick={() => void send()}>发送</Button></Group>
       {showConfig && <div ref={configRef} className="new-conversation-config">
         <div className="new-conversation-details-row">
           <MemberSelect className="new-conversation-primary" comboboxProps={memberComboboxProps} label="主 Agent" value={primary} data={members.map((member, index) => ({ value: String(index), label: member.name || `成员 ${index + 1}` }))} onChange={value => setPrimary(value ?? "0")}/>

@@ -20,6 +20,14 @@ async function hashUploadSource(file: UploadSource): Promise<string> {
     return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 interface DroppedItems { files: Array<{ id: string; name: string; size: number }>; errors: string[] }
+export function AttachmentPickerButton({ onClick, disabled, title = "添加图片或文件" }: { onClick: () => void; disabled?: boolean; title?: string }) {
+  return <button type="button" className="composer-attach-button" aria-label="添加图片或文件" title={title} disabled={disabled} onClick={onClick}>
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="M10 4v12M4 10h12" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round"/>
+    </svg>
+  </button>;
+}
+
 export interface AttachmentComposerHandle { addFiles: (files: File[]) => void; openPicker: () => void }
 export function attachmentMimeType(name: string, type: string) {
     if (type && type !== "application/octet-stream") return type;
@@ -214,7 +222,7 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
         choose(event.dataTransfer.files);
     } }}>
     <input ref={input} type="file" multiple hidden onChange={event => { choose(event.currentTarget.files); event.currentTarget.value = ""; }}/>
-    {!handleRef && <Button size="xs" variant="light" onClick={() => input.current?.click()}>添加图片或文件</Button>}
+    {!handleRef && <AttachmentPickerButton onClick={() => input.current?.click()}/>}
     {!!selectedIds.length && <div className="composer-attachment-row" aria-label="待发送的图片和文件">{[...attachments.values()].filter(attachment => selectedIds.includes(attachment.id)).map(attachment => <AttachmentPreview key={attachment.id} name={attachment.name} size={attachment.size} mimeType={attachment.mimeType} source={route(`/${encodeURIComponent(attachment.id)}/content`)} onRemove={() => onSelected(selectedIds.filter(id => id !== attachment.id))}>
       <Popover position="top-start" width={320} withinPortal><Popover.Target><button type="button" className="composer-attachment-permission-trigger" aria-label={`${attachment.name} 的访问权限`} title="可见成员与访问方式"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3 4 6v6c0 4 8 9 8 9s8-5 8-9V6Zm-3 9 2 2 4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg></button></Popover.Target><Popover.Dropdown className="composer-attachment-permissions"><Text size="sm" fw={600} mb="xs">可见成员与访问方式</Text><Group gap="xs">{conversation.participants.filter(member => member.enabled).map(member => { const allowed = attachment.permissions.find(permission => permission.participantId === member.id); return <Group key={member.id} gap={4}><Checkbox label={member.name} checked={!!allowed} onChange={event => void permissions(attachment, event.currentTarget.checked ? [...attachment.permissions.map(({ participantId, access }) => ({ participantId, access })), { participantId: member.id, access: "read" }] : attachment.permissions.filter(permission => permission.participantId !== member.id).map(({ participantId, access }) => ({ participantId, access })))}/>{allowed && <Select aria-label={`${attachment.name} 对 ${member.name} 的访问权限`} size="xs" w={100} value={allowed.access} allowDeselect={false} data={[{ value: "read", label: "只读" }, { value: "edit", label: "可编辑" }]} onChange={access => { if (access === "read" || access === "edit")
             void permissions(attachment, attachment.permissions.map(permission => ({ participantId: permission.participantId, access: permission.participantId === member.id ? access : permission.access }))); }}/>}</Group>; })}</Group></Popover.Dropdown></Popover>

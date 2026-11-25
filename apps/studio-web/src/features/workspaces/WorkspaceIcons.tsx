@@ -39,7 +39,7 @@ export function FilesPanelIcon({ size = 18, className }: IconProps) {
   </svg>;
 }
 
-export function NavigationPanelIcon({ size = 24, className, open = false }: IconProps & { open?: boolean }) {
+export function NavigationPanelIcon({ size = 18, className, open = false }: IconProps & { open?: boolean }) {
   return <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
     <path d="M6 4h3v16H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Z" fill="currentColor" opacity={open ? ".16" : ".06"}/>
     <rect x="3" y="4" width="18" height="16" rx="3" stroke="currentColor" strokeWidth="1.7"/>
