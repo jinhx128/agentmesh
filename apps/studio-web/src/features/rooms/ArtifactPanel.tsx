@@ -5,7 +5,7 @@ import type { RoomWorkspaceController } from "./hooks.js";
 import { roomArtifactReadiness, roomStatusLabel, roomTextDifference } from "./model.js";
 import { SourceLinks, type RoomNavigate } from "./SourceLinks.js";
 import { useRoomRead } from "./read.js";
-import { renderMarkdownBlocks } from "../artifacts/ArtifactPreviewPanel.js";
+import { renderMarkdownBlocks } from "../../app/markdown.js";
 
 type Props = { data: RoomOverviewPayload; controller: RoomWorkspaceController; onOpen: RoomNavigate };
 export function ArtifactPanel({ data, controller: c, goalId, onOpen }: Props & { goalId: string | null }) {

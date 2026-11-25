@@ -25,7 +25,7 @@ import type {
   StudioCallSummary,
   StudioCallWarning,
 } from "../../api/calls.js";
-import { renderMarkdownBlocks } from "../artifacts/ArtifactPreviewPanel.js";
+import { renderMarkdownBlocks } from "../../app/markdown.js";
 
 export type CallDetailState =
   | { status: "empty" }

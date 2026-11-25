@@ -326,3 +326,24 @@ test("team timeline interleaves all senders and member controls never become pri
  const roster=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(MemberActions,{conversation:c,client:{} as any,onCommand:async()=>{}})));assert.match(roster,/点击管理，不切换消息/);assert.doesNotMatch(roster,/role="tab|role="tablist/);
  const{readFileSync}=await import('node:fs');assert.deepEqual(readFileSync('apps/studio-web/src/public/brand/agentmesh.svg'),readFileSync('apps/studio-desktop/src-tauri/icons/agentmesh.svg'));
 });
+
+test("member replies render Markdown in the conversation while user input stays literal", () => {
+  const conversation: any = { participants: [{ id: "a", name: "A" }], primaryParticipantId: "a", state: "active" };
+  const message = { id: "m1", sequence: 1, status: "succeeded", addressedParticipantIds: ["a"] };
+  const messages: any[] = [
+    { ...message, text: "请输出 **示例**" },
+    { ...message, id: "m2", sequence: 2, senderParticipantId: "a", text: [
+      "**保留意见**", "- 待核实", "- 已复核", "", "**接下来**", "请补充信息。", "",
+      "```html", "<b>**代码原样**</b>", "```", "", "<img src=example>",
+    ].join("\n") },
+  ];
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, {
+    conversation, messages, onEarlier() {}, onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {},
+  })));
+  assert.ok(html.includes("<strong>接下来</strong>"), "agent bold markers should render as emphasis");
+  assert.match(html, /<ul><li>待核实<\/li><li>已复核<\/li><\/ul>/);
+  assert.match(html, /<strong>接下来<\/strong>(?:\n|<br\s*\/?>)请补充信息。/);
+  assert.match(html, /<code[^>]*>&lt;b&gt;\*\*代码原样\*\*&lt;\/b&gt;<\/code>/);
+  assert.match(html, /&lt;img src=example&gt;/);
+  assert.match(html, /请输出 \*\*示例\*\*/);
+});

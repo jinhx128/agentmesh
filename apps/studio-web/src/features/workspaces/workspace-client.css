@@ -238,3 +238,19 @@
 .composer-recipient-row input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .composer-recipient-row i { flex: none; width: 7px; height: 12px; margin-right: 3px; }
 .composer-recipient-row input:checked ~ i { border: solid currentColor; border-width: 0 1.7px 1.7px 0; transform: translateY(-1px) rotate(42deg); }
+
+/* Reply typography stays inside the existing bubble, including on narrow panes. */
+.timeline-markdown { white-space: normal; overflow-x: auto; }
+.timeline-markdown > * { margin: 0; }
+.timeline-markdown > * + * { margin-top: .65em; }
+.timeline-markdown :is(h1,h2,h3,h4,h5,h6) { line-height: 1.4; }
+.timeline-markdown h1 { font-size: 1.4em; }
+.timeline-markdown h2 { font-size: 1.25em; }
+.timeline-markdown :is(h3,h4,h5,h6) { font-size: 1.1em; }
+.timeline-markdown p { white-space: pre-line; }
+.timeline-markdown :is(ul,ol) { padding-inline-start: 1.5em; }
+.timeline-markdown blockquote { border-inline-start: 3px solid #c3cddd; padding-inline-start: .8em; }
+.timeline-markdown :not(pre) > code { background: #edf0f5; border-radius: 4px; padding: .1em .3em; }
+.timeline-markdown pre { background: #edf0f5; }
+.timeline-markdown table { border-collapse: collapse; }
+.timeline-markdown :is(th,td) { border: 1px solid #d7deea; padding: .25em .6em; text-align: start; }

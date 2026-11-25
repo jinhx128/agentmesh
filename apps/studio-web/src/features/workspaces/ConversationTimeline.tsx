@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { memo, useState } from "react";
+import { renderMarkdownBlocks } from "../../app/markdown.js";
 import { Alert, Button, Popover } from "@mantine/core";
 import type { ConversationView, ConversationCommand, MessageEvidence, ConversationTimelineEntry } from "@agentmesh/sdk";
 import { deliveryExplanation } from "./model.js";
@@ -44,7 +45,8 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
         <div className="timeline-message-header"><strong title={name}>{name}</strong><span className="timeline-message-role" title={message.senderParticipantId ? undefined : recipientLabel}>{message.senderParticipantId ? message.senderParticipantId === conversation.primaryParticipantId ? "主 Agent" : "会话成员" : recipientLabel}{message.disposition === "redirected" ? " · 已明确改投" : ""}</span>{message.createdAt && <time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</time>}</div>
         <div className="timeline-message-content">
           {message.revisionOf && <span className="message-revision-label">修正版</span>}
-          <div className="timeline-message-text">{message.internal ? `历史工作步骤已派发给 ${recipients}，实际结果见成员回复与执行证据。` : message.text}</div>
+          {message.senderParticipantId && !message.internal ? <MemberReply text={message.text}/> :
+            <div className="timeline-message-text">{message.internal ? `历史工作步骤已派发给 ${recipients}，实际结果见成员回复与执行证据。` : message.text}</div>}
           {(message.attachmentIds ?? []).map(id => { const attachment = conversation.attachments?.find(a => a.id === id); return <button key={id} className="timeline-file-reference" onClick={() => onAttachment(id)}>▱ {attachment?.name ?? "附件不可用"}{attachment ? ` · ${attachment.size} 字节` : ""}</button>; })}
           {executions.map(execution => <MessageExecutionStatus key={execution.id} execution={execution} conversation={conversation} onCommand={onCommand}/>)}
           {work && <><details className="timeline-legacy-work"><summary>历史工作 · {work.goal.title} · {statusName(work.goal.state)}</summary><ul>{work.tasks.map(t => <li key={t.id}>{statusName(t.state)} · {t.title}{t.ownerId ? ` · ${member(t.ownerId)}` : ""}</li>)}</ul></details><RequestCloseAction closure={conversation.requestClosures?.find(item => item.workItemId === work.goal.id)} conversation={conversation} onCommand={onCommand}/></>}
@@ -63,6 +65,10 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     {!visible.length && <div className="timeline-empty"><h2>从一个问题开始</h2><p>你和所有成员的消息会出现在这里。未 @ 时由主 Agent 接收。</p></div>}
   </div>;
 }
+
+const MemberReply = memo(function MemberReply({ text }: { text: string }) {
+  return <div className="timeline-message-text timeline-markdown">{renderMarkdownBlocks(text, { preserveLineBreaks: true })}</div>;
+});
 
 function SystemNotice({ entry }: { entry: Extract<ConversationTimelineEntry, { type: "system" }> }) {
   const [opened, setOpened] = useState(false);

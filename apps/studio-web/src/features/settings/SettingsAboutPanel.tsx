@@ -17,7 +17,7 @@ import {
 import { useState, type ReactElement } from "react";
 import { useStudioCopy } from "../../app/copy.js";
 import { showStudioError, showStudioSuccess } from "../../app/mutation-feedback.js";
-import { renderMarkdownBlocks } from "../artifacts/ArtifactPreviewPanel.js";
+import { renderMarkdownBlocks } from "../../app/markdown.js";
 import type { StudioCompatibilityDiagnostics } from "../../api/compatibility.js";
 import type { DesktopAppUpdaterState } from "../../api/desktop-updater.js";
 import type { StudioIntegrationsReport } from "../../api/integrations.js";

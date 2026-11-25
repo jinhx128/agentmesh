@@ -15,7 +15,7 @@ test("artifact text comparison preserves lines without evaluating markup", () =>
 });
 
 test("Markdown artifact rendering always advances on code fence info strings", () => {
-  const renderer = new URL("../apps/studio-web/src/features/artifacts/ArtifactPreviewPanel.js", import.meta.url).href;
+  const renderer = new URL("../apps/studio-web/src/app/markdown.js", import.meta.url).href;
   const source = `import {renderMarkdownBlocks} from ${JSON.stringify(renderer)}; import {renderToStaticMarkup} from 'react-dom/server';
     for (const info of ['c++', 'text extra', 'objective-c', 'json']) { const input = '\x60\x60\x60' + info + '\\n<script>text</script>\\n\x60\x60\x60'; const out=renderToStaticMarkup(renderMarkdownBlocks(input)); if (!out.includes('&lt;script&gt;')) throw new Error(out); }`;
   const result = spawnSync(process.execPath, ["--input-type=module", "-e", source], { timeout: 5000, encoding: "utf8", maxBuffer: 1024 * 1024 });
