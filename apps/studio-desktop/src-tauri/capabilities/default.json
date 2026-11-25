@@ -12,6 +12,7 @@
     "allow-desktop-preferences",
     "allow-desktop-lifecycle",
     "allow-workspace-directory-picker",
+    "allow-desktop-open-web-url",
     "updater:default",
     "process:allow-restart"
   ]

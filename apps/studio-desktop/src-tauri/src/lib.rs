@@ -34,6 +34,22 @@ fn desktop_drop_file_chunk(state: State<'_, dropped_files::DroppedFiles>, id: St
 #[tauri::command]
 fn desktop_drop_file_release(state: State<'_, dropped_files::DroppedFiles>, id: String) { state.release(&id); }
 #[tauri::command]
+async fn desktop_open_web_url(url: String) -> Result<(), String> {
+    let url = url::Url::parse(&url).map_err(|_| "网址无效")?;
+    if !matches!(url.scheme(), "http" | "https") || url.host().is_none()
+        || !url.username().is_empty() || url.password().is_some() {
+        return Err("仅支持 HTTP 和 HTTPS 网页链接".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(windows)]
+        let result = open::that_detached(url.as_str());
+        #[cfg(not(windows))]
+        let result = open::that(url.as_str());
+        result.map_err(|_| "无法打开系统默认浏览器".to_string())
+    }).await.map_err(|_| "无法启动浏览器".to_string())?
+}
+
+#[tauri::command]
 fn desktop_open_workspace_file(path: String) -> Result<(), String> {
     let candidate = std::fs::canonicalize(&path).map_err(|_| "FILE_NOT_FOUND")?;
     let metadata = std::fs::symlink_metadata(&candidate).map_err(|_| "FILE_NOT_FOUND")?;
@@ -236,6 +252,7 @@ pub fn run() {
             desktop_drop_file_chunk,
             desktop_drop_file_release,
             desktop_open_workspace_file,
+            desktop_open_web_url,
         ])
         .setup(|app| {
             start_app_server_sidecar(app)?;
@@ -702,6 +719,13 @@ fn generate_launch_token() -> Result<String, getrandom::Error> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn desktop_web_links_reject_non_web_destinations_and_embedded_credentials() {
+        for url in ["file:///tmp/example", "javascript:void(0)", "mailto:user@example.org", "/relative", "https://user:password@example.org"] {
+            assert!(tauri::async_runtime::block_on(super::desktop_open_web_url(url.into())).is_err());
+        }
+    }
+
     use super::{
         parse_mac_system_proxy,
         read_desktop_preferences,

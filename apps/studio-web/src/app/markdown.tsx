@@ -1,4 +1,5 @@
 import type { ReactElement, ReactNode } from "react";
+import { renderWebLinks } from "./web-links.js";
 
 export function renderMarkdownBlocks(content: string, { preserveLineBreaks = false } = {}): ReactElement[] {
   const lines = content.replace(/\r\n?/g, "\n").split("\n");
@@ -194,23 +195,23 @@ function renderInlineMarkdown(text: string, keyPrefix: string): ReactNode[] {
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(text)) !== null) {
     if (match.index > cursor) {
-      nodes.push(text.slice(cursor, match.index));
+      nodes.push(...renderWebLinks(text.slice(cursor, match.index), true, `${keyPrefix}:${cursor}`));
     }
     const token = match[0];
     const key = `${keyPrefix}:${nodes.length}`;
     if (token.startsWith("`")) {
       nodes.push(<code key={key}>{token.slice(1, -1)}</code>);
     } else if (token.startsWith("**")) {
-      nodes.push(<strong key={key}>{token.slice(2, -2)}</strong>);
+      nodes.push(<strong key={key}>{renderWebLinks(token.slice(2, -2), true, key)}</strong>);
     } else if (token.startsWith("~~")) {
-      nodes.push(<del key={key}>{token.slice(2, -2)}</del>);
+      nodes.push(<del key={key}>{renderWebLinks(token.slice(2, -2), true, key)}</del>);
     } else {
-      nodes.push(<em key={key}>{token.slice(1, -1)}</em>);
+      nodes.push(<em key={key}>{renderWebLinks(token.slice(1, -1), true, key)}</em>);
     }
     cursor = match.index + token.length;
   }
   if (cursor < text.length) {
-    nodes.push(text.slice(cursor));
+    nodes.push(...renderWebLinks(text.slice(cursor), true, `${keyPrefix}:${cursor}`));
   }
   return nodes;
 }

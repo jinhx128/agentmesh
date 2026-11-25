@@ -347,3 +347,20 @@ test("member replies render Markdown in the conversation while user input stays 
   assert.match(html, /&lt;img src=example&gt;/);
   assert.match(html, /请输出 \*\*示例\*\*/);
 });
+
+test("message links keep citation labels, URL parameters, code and surrounding punctuation", () => {
+  const url = "https://apps.apple.com/cn/app/%E7%8E%8B/id989673964?utm_source=openai&lang=zh";
+  const text = `来源（[apps.apple.com](${url})）。另见 https://example.org/wiki/Title_(game)。\n\n` +
+    "- `[保留](https://code.example)`\n- [无效](javascript:alert)\n\n```txt\nhttps://code.example\n```";
+  const message = { id: "m", sequence: 1, text, status: "succeeded", addressedParticipantIds: ["a"] };
+  const conversation: any = { participants: [{ id: "a", name: "成员" }], primaryParticipantId: "a", state: "active" };
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, {
+    conversation, messages: [{ ...message, senderParticipantId: "a" }, { ...message, id: "mine", text: "原文 **保留** https://example.org/mine。" }] as any,
+    onEarlier() {}, onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {},
+  })));
+  assert.equal((html.match(/<a\b/g) ?? []).length, 3);
+  assert.match(html, /href="https:\/\/apps\.apple\.com\/cn\/app\/%E7%8E%8B\/id989673964\?utm_source=openai&amp;lang=zh"[^>]*>apps\.apple\.com<\/a>）。/);
+  assert.match(html, /href="https:\/\/example\.org\/wiki\/Title_\(game\)"/);
+  assert.match(html, /原文 \*\*保留\*\* <a\b/);
+  assert.equal((html.match(/aria-label="复制消息"/g) ?? []).length, 2);
+});

@@ -12,3 +12,8 @@ commands.allow = ["desktop_quit_cancel", "desktop_quit_confirm", "desktop_quit_p
 identifier = "allow-workspace-directory-picker"
 description = "Allows the trusted Desktop UI to ask the user to select one local workspace directory."
 commands.allow = ["desktop_choose_workspace_directory"]
+
+[[permission]]
+identifier = "allow-desktop-open-web-url"
+description = "Open an HTTP or HTTPS link in the system browser."
+commands.allow = ["desktop_open_web_url"]
