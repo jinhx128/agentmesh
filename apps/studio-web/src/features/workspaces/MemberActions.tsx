@@ -1,4 +1,4 @@
-import { Alert, Button, Checkbox, Modal, Select } from "@mantine/core";
+import { Alert, Button, Checkbox, Modal, Select, Tooltip } from "@mantine/core";
 import { useEffect, useState } from "react";
 import type { ConversationCommand, ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
@@ -68,7 +68,17 @@ export function MemberActions({ conversation, client, onCommand }: {
         }
     };
     const choices = enabled.filter(p => p.id !== selected).map(p => ({ value: p.id, label: p.name }));
-    return <><div className="member-roster" aria-label="会话成员（点击管理，不切换消息）">{enabled.map(member => <button key={member.id} className="member-chip" aria-haspopup="dialog" title={member.name + " · " + (member.profile?.model ?? "成员配置")} onClick={() => setSelected(member.id)}><span className={member.id === conversation.primaryParticipantId ? "member-chip-icon is-primary" : "member-chip-icon"}>{member.name.slice(0, 1)}</span><span>{member.name}</span>{member.id === conversation.primaryParticipantId && <small>主 Agent</small>}</button>)}</div>{error && !selected && <ConversationErrorNotice message={error}/>}
+    return <><div className="member-roster" role="group" aria-label="会话成员">{enabled.map(member => {
+        const isPrimary = member.id === conversation.primaryParticipantId;
+        const label = isPrimary ? member.name + " · 主 Agent" : member.name;
+        return <Tooltip key={member.id} label={label} position="bottom" withArrow multiline
+            classNames={{ tooltip: "member-name-tooltip" }} events={{ hover: true, focus: true, touch: false }} disabled={!!selected}>
+            <button type="button" className={isPrimary ? "member-chip is-primary" : "member-chip"}
+                aria-label={label} aria-haspopup="dialog" onClick={() => setSelected(member.id)}>
+                {Array.from(member.name)[0]}
+            </button>
+        </Tooltip>;
+    })}</div>{error && !selected && <ConversationErrorNotice message={error}/>}
     <Modal opened={!!target} onClose={() => setSelected(undefined)} title="成员设置" size="var(--studio-dialog-form)" classNames={{ content: "member-settings-modal", header: "member-settings-header", body: "member-settings-body" }}>
       <div className="member-settings-scroll">
       <div className="member-settings-identity">
