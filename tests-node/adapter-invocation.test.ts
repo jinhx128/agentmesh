@@ -679,7 +679,15 @@ test("Codex structured parser ignores diagnostics but requires one thread, final
     }),
     { providerSessionId: session, outputText: "final text" },
   );
+  const turn = JSON.stringify({ type: "turn.started" });
+  const progress = JSON.stringify({ type: "item.completed", item: { id: "item_0", type: "agent_message", text: "Checking…" } });
+  assert.deepEqual(parseAdapterStructuredSessionResult("codex-cli", {
+    exitCode: 0, stdout: [start, turn, progress, message, complete].join("\n"),
+  }), { providerSessionId: session, outputText: "final text" });
   for (const output of [
+    [start, turn, message, message, complete].join("\n"),
+    [start, turn, progress, turn, message, complete].join("\n"),
+    [start, turn, progress, message, diagnostic, complete].join("\n"),
     [diagnostic, JSON.stringify({ type: "turn.started" }), message, complete].join("\n"),
     [start, start, message, complete].join("\n"),
     [start, message, message, complete].join("\n"),

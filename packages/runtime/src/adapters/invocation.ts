@@ -370,15 +370,34 @@ function parseCodexStructuredSessionResult(records: Record<string, unknown>[]): 
     return record.type === "item.completed" && isRecord(item) && item.type === "agent_message";
   });
   const start = starts[0];
-  const message = messages[0];
+  const message = messages.at(-1);
+  // Codex exec emits commentary and the final answer as separate agent_message items.
+  // Only take the last one from a single completed turn, never a partial or replayed item.
+  if (messages.length > 1) {
+    const turns = records.filter(record => record.type === "turn.started");
+    const ids = new Set<string>();
+    if (turns.length !== 1 || records.indexOf(start!) >= records.indexOf(turns[0]!)
+      || records.indexOf(messages[0]!) <= records.indexOf(turns[0]!) || records.at(-2) !== message) {
+      return invalidStructuredOutput("provider produced an invalid structured session lifecycle");
+    }
+    for (const frame of messages) {
+      const item = frame.item;
+      if (!isRecord(item) || typeof item.id !== "string" || !item.id || ids.has(item.id)
+        || typeof item.text !== "string" || !item.text.trim()
+        || (item.phase != null && item.phase !== (frame === message ? "final_answer" : "commentary"))) {
+        return invalidStructuredOutput("provider produced an invalid structured session lifecycle");
+      }
+      ids.add(item.id);
+    }
+  }
   const completion = completions[0];
   const sessionId = start ? structuredSessionId(start, "thread_id") : undefined;
   if (
     starts.length !== 1
     || !sessionId
-    || messages.length !== 1
     || !message
     || !isRecord(message.item)
+    || (message.item.phase != null && message.item.phase !== "final_answer")
     || typeof message.item.text !== "string"
     || !message.item.text.trim()
     || completion === undefined
