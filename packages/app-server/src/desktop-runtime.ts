@@ -19,7 +19,7 @@ export interface DesktopRuntimeProxyOptions {
   host?: "127.0.0.1";
   port?: number;
   runtimeDirectory?: string;
-  dockBadge?: { cursorFile: string; display: (unread: boolean) => void };
+  dockBadge?: { cursorFile: string; display: (unread: number) => void };
 }
 const MAX_BODY = 1024 * 1024;
 const MAX_ASSET = 16 * 1024 * 1024;
@@ -96,7 +96,7 @@ export async function startDesktopRuntimeProxy(options: DesktopRuntimeProxyOptio
   const pollInbox = async () => {
     if (!inbox || closed) return;
     try {
-      const rows = await readRuntimeInbox({ directory: options.runtimeDirectory ?? process.env.AGENTMESH_RUNTIME_DIRECTORY });
+      const rows = await readRuntimeInbox({ directory: options.runtimeDirectory ?? process.env.AGENTMESH_RUNTIME_DIRECTORY }, head => inbox.after(head));
       if (rows && !closed) inbox.observe(rows);
     } catch { /* Keep the last badge across runtime restarts. */ }
     if (!closed) poll = setTimeout(() => void pollInbox(), 2500).unref();

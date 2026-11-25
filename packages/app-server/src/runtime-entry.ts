@@ -101,6 +101,7 @@ const service = await runRuntimeService({
   },
   canIdle: () => (worker?.activeCount() ?? 0) === 0 && capabilities.activeCount() === 0 && executor.activeCount() === 0,
   inboxHeads: conversations.inboxHeads,
+  inboxRange: conversations.inboxRange,
   inspectImpact: async () => {
     const [calls, conversations] = await Promise.all([worker?.inspectImpact() ?? { workspaces: [], activeCalls: 0, unknownCalls: 0 }, executor.inspectImpact()]);
     const workspaces = new Map<string, { path: string; activeCalls: number; unknownCalls: number }>();

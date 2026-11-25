@@ -622,10 +622,10 @@ fn handle_stdout_chunk(
         #[cfg(target_os = "macos")]
         {
             #[derive(Deserialize)]
-            struct BadgeEvent { event: String, unread: bool }
+            struct BadgeEvent { event: String, unread: u64 }
             if let Ok(message) = serde_json::from_str::<BadgeEvent>(&line) {
                 if message.event == "agentmesh_dock_badge" {
-                    if let Err(error) = window.set_badge_label(message.unread.then(|| "•".to_string())) {
+                    if let Err(error) = window.set_badge_label((message.unread > 0).then(|| message.unread.to_string())) {
                         eprintln!("failed to update Dock badge: {error}");
                     }
                 }

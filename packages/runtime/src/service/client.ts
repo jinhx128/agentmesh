@@ -88,12 +88,26 @@ async function handshake(record: RuntimeOwnerRecord, timeoutMs?: number): Promis
     dataVersion: record.dataVersion, url: endpoint.url, pid: record.owner.pid, clients: status.clients, stopping: status.stopping === true };
 }
 /** Observe an existing owner without starting a runtime or registering a lease. */
-export async function readRuntimeInbox(options: RuntimeServiceLocation = {}) {
+type InboxHead = { workspaceId: string; conversationId: string; sequence: number };
+export async function readRuntimeInbox(options: RuntimeServiceLocation = {}, after?: (head: InboxHead) => number): Promise<(InboxHead & { incoming?: number[] })[] | undefined> {
   const record = discovery(options);
   if (!record) return undefined;
   compatible(record);
   const { conversations } = await requestRuntimeService<{ conversations: { workspaceId: string; conversationId: string; sequence: number }[] }>(endpointFor(record, "read"), { path: "/api/v1/service/inbox" });
-  return conversations;
+  if (!after) return conversations;
+  const rows = [];
+  for (const head of conversations) {
+    const cursor = after(head);
+    let incoming: number[] = [];
+    if (head.sequence > cursor) {
+      const query = new URLSearchParams({ workspaceId: head.workspaceId, conversationId: head.conversationId, after: String(cursor), through: String(head.sequence) });
+      const range = await requestRuntimeService<{ sequences: number[] }>(endpointFor(record, "read"), { path: "/api/v1/service/inbox/range?" + query });
+      incoming = range.sequences;
+      if (!Array.isArray(incoming) || incoming.at(-1) !== head.sequence || !incoming.every((n, i) => Number.isSafeInteger(n) && n > (i ? incoming[i - 1] : cursor))) throw new Error("Invalid incoming message range.");
+    }
+    rows.push({ ...head, incoming });
+  }
+  return rows;
 }
 export async function statusRuntimeService(options: RuntimeServiceLocation = {}): Promise<RuntimeServiceStatus> {
   let record: RuntimeOwnerRecord | null;

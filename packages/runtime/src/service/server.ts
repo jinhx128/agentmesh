@@ -130,6 +130,13 @@ export async function runRuntimeService(options: RunRuntimeServiceOptions = {}):
     if (route === `${PREFIX}/inbox` && method === "GET" && options.inboxHeads) {
       reply(response, 200, { conversations: options.inboxHeads() }); return;
     }
+    if (route === `${PREFIX}/inbox/range` && method === "GET" && options.inboxRange) {
+      const after = Number(url.searchParams.get("after") ?? NaN), through = Number(url.searchParams.get("through") ?? NaN);
+      if (!Number.isSafeInteger(after) || !Number.isSafeInteger(through) || after < 0 || through < after) { reply(response, 400, { error: "Invalid inbox range." }); return; }
+      const sequences = options.inboxRange(url.searchParams.get("workspaceId") ?? "", url.searchParams.get("conversationId") ?? "", after, through);
+      if (!sequences) { reply(response, 404, { error: "Conversation not found." }); return; }
+      reply(response, 200, { sequences }); return;
+    }
     if (route === `${PREFIX}/impact` && method === "GET") {
       if (scope === "read") { reply(response, 403, { code: "SERVICE_SCOPE_REQUIRED" }); return; }
       try {

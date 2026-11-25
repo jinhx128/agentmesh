@@ -16,7 +16,7 @@ export interface StartStudioDesktopHostOptions {
   assetDir?: string;
   token?: string;
   runtimeDirectory?: string;
-  dockBadge?: { cursorFile: string; display: (unread: boolean) => void };
+  dockBadge?: { cursorFile: string; display: (unread: number) => void };
 }
 
 export interface StartedStudioDesktopHost {

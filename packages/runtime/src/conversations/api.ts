@@ -54,20 +54,14 @@ function append(transport: ConversationTransport, kind: string, requestId: strin
 export function createConversationApi(options: ConversationStorageOptions & { maxConversationBytes?: number; classifyMessages?: boolean; validateProfile?: (profile: ConversationProfile) => Promise<ConversationProfile>;
   validateHistoryIsolation?: (profile: ConversationProfile) => Promise<boolean> } = {}) {
   const store = new ConversationStorage(options);
-  const inbox = new Map<string, { workspaceId: string; conversationId: string; sequence: number }>();
+  const inbox = new Map<string, { workspaceId: string; conversationId: string; sequence: number; incoming: number[] }>();
   const indexIncoming = (value: Conversation) => {
     const key = JSON.stringify([value.workspaceId, value.id]);
     if (value.state === "deleted") { inbox.delete(key); return; }
     const messages = value.transport?.messages ?? [], events = value.transport?.events ?? [];
-    let sequence = 0;
-    for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].senderParticipantId && !messages[i].internal) { sequence = messages[i].sequence; break; }
-    }
-    for (let i = events.length - 1; i >= 0; i--) {
-      const incoming = events[i].payload.incomingMessageSequence;
-      if (typeof incoming === "number") { sequence = Math.max(sequence, incoming); break; }
-    }
-    inbox.set(key, { workspaceId: value.workspaceId, conversationId: value.id, sequence });
+    const external = new Set(events.map(e => e.payload.incomingMessageSequence).filter((n): n is number => typeof n === "number"));
+    const incoming = messages.filter(m => !m.internal && (m.senderParticipantId || external.has(m.sequence))).map(m => m.sequence);
+    inbox.set(key, { workspaceId: value.workspaceId, conversationId: value.id, sequence: incoming.at(-1) ?? 0, incoming });
   };
   const save = async (value: Conversation, revision?: number) => {
     await store.save(value, revision);
@@ -136,7 +130,9 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
   });
   return {
     store,
-    inboxHeads: () => [...inbox.values()],
+    inboxHeads: () => Array.from(inbox.values(), ({ workspaceId, conversationId, sequence }) => ({ workspaceId, conversationId, sequence })),
+    inboxRange: (workspaceId: string, conversationId: string, after: number, through: number) =>
+      inbox.get(JSON.stringify([workspaceId, conversationId]))?.incoming.filter(n => n > after && n <= through),
     snapshot: () => serialize(async () => store.list()),
     update<T>(workspaceId: string, conversationId: string, operation: (value: Conversation) => T, kind: string, payload: Record<string, unknown> = {}): Promise<T> {
       return update(workspaceId, conversationId, operation, kind, payload);

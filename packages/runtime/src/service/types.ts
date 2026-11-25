@@ -58,6 +58,7 @@ export interface RunRuntimeServiceOptions {
   canIdle?: () => boolean | Promise<boolean>;
   /** Freeze dispatch and stop/reconcile work before releasing this owner. */
   onStop?: () => void | Promise<void>;
+  inboxRange?: (workspaceId: string, conversationId: string, after: number, through: number) => number[] | undefined;
   inboxHeads?: () => { workspaceId: string; conversationId: string; sequence: number }[];
   inspectImpact?: () => RuntimeWorkImpact | Promise<RuntimeWorkImpact>;
 }
