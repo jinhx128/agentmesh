@@ -8,6 +8,7 @@
   },
   "permissions": [
     "core:default",
+    "core:window:allow-start-dragging",
     "allow-desktop-preferences",
     "allow-desktop-lifecycle",
     "allow-workspace-directory-picker",

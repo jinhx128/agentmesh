@@ -11,6 +11,9 @@
       {
         "label": "main",
         "title": "AgentMesh",
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 12, "y": 22 },
         "width": 1600,
         "height": 1000,
         "minWidth": 1100,
