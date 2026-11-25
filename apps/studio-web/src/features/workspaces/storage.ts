@@ -22,7 +22,7 @@ export interface WorkspaceLayoutPreferences {
 export const NAVIGATION_DEFAULT_WIDTH = 238;
 export const NAVIGATION_MIN_WIDTH = 180;
 export const NAVIGATION_MAX_WIDTH = 360;
-export const FILES_PANEL_DEFAULT_WIDTH = 330;
+export const FILES_PANEL_DEFAULT_WIDTH = 300;
 export const FILES_PANEL_MIN_WIDTH = 240;
 export const FILES_PANEL_MAX_WIDTH = 600;
 export const FILE_PREVIEW_DEFAULT_WIDTH = 480;
