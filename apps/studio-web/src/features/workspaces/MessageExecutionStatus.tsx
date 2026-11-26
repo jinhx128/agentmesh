@@ -1,4 +1,3 @@
-import { MessageActionButton } from "./MessageActionButton.js";
 import { useState, type ReactNode } from "react";
 import { Alert, Button, Group, Modal, Stack, Text, Textarea } from "@mantine/core";
 import type { ConversationCommand, ConversationView, MessageExecution } from "@agentmesh/sdk";
@@ -58,7 +57,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     : failureCode === "WORKSPACE_UNAVAILABLE" || failureCode === "WORKSPACE_IDENTITY_CHANGED" ? "未启动，工作空间需核对"
     : failureCode === "PROVIDER_PROTOCOL_INVALID" ? "回复校验未通过"
     : failureCode === "PROVIDER_RESPONSE_INVALID" ? "成员回复格式有误" : executionStatusLabel(execution);
-  const execute = async (action: "pause" | "resume" | "cancel") => {
+  const execute = async (action: "resume" | "cancel") => {
     setBusy(true); setError(undefined);
     try {
       await onCommand({ kind: "execution.control", executionId: execution.id, action, expectedExecutionRevision: execution.revision,
@@ -92,9 +91,8 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
   return <div className={`message-execution-status${terminal ? " is-terminal" : ""}`} data-execution-id={execution.id}>
     {(headline || !terminal) && <Group gap="xs" justify="center">{headline && <span>{headline}</span>}
       {!terminal && <>
-        {execution.state === "active" ? <MessageActionButton action="pause" label="暂停这条请求" disabled={frozen || !!execution.pendingControl || busy} onClick={() => void execute("pause")}/>
-          : <Button size="compact-xs" variant="subtle" disabled={frozen || !!execution.pendingControl || busy} onClick={() => void execute("resume")}>{execution.waitingReason === "budget" ? "增加8次调用/5分钟额度并继续" : needsReply && reply.trim() ? "补充并继续" : "继续"}</Button>}
-        <Button size="compact-xs" variant="subtle" color="gray" disabled={frozen || !!execution.pendingControl || busy} onClick={() => setConfirm(true)}>取消</Button>
+        {execution.state !== "active" && <Button size="compact-xs" variant="subtle" disabled={frozen || !!execution.pendingControl || busy} onClick={() => void execute("resume")}>{execution.waitingReason === "budget" ? "增加8次调用/5分钟额度并继续" : needsReply && reply.trim() ? "补充并继续" : "继续"}</Button>}
+        <Button size="compact-xs" variant="subtle" color="gray" disabled={frozen || !!execution.pendingControl || busy} onClick={() => setConfirm(true)}>取消本次请求</Button>
       </>}
     </Group>}
     {needsReply && <Textarea aria-label="补充这条请求" placeholder="补充这条请求，继续原会话上下文" value={reply} onChange={event => setReply(event.currentTarget.value)} autosize minRows={1} maxRows={4} maxLength={65536} disabled={frozen || busy || !!execution.pendingControl}/>}
@@ -107,7 +105,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     {renderEvidence?.(detailId)}
     <Text size="xs">已用执行额度 {execution.budget.calls}/{execution.budget.maxCalls} 次 · 累计耗时 {Math.ceil(execution.budget.elapsedMs / 1000)} 秒 · {execution.id}</Text></details>}
     {error && <Alert color="orange">{error}</Alert>}
-    <Modal opened={confirm} onClose={() => setConfirm(false)} title="取消这条请求？" size="var(--studio-dialog-confirm)" centered><Stack><Text>同时停止这条请求的成员子调用。已经产生的文件变更和执行证据会保留。</Text><Group justify="flex-end"><Button variant="default" onClick={() => setConfirm(false)}>保留</Button><Button color="orange" loading={busy} onClick={() => void execute("cancel")}>取消请求</Button></Group></Stack></Modal>
+    <Modal opened={confirm} onClose={() => setConfirm(false)} title="取消本次请求？" size="var(--studio-dialog-confirm)" centered><Stack><Text>参与这条请求的成员将停止处理它，其他请求可以继续。已产生的文件改动和执行记录会保留。</Text><Group justify="flex-end"><Button variant="default" onClick={() => setConfirm(false)}>保留请求</Button><Button color="orange" loading={busy} onClick={() => void execute("cancel")}>取消请求</Button></Group></Stack></Modal>
     <Modal opened={replaceConfirm} onClose={() => { if (!busy) setReplaceConfirm(false); }} title={`为 ${target?.name ?? "该成员"} 新建工具会话？`} size="var(--studio-dialog-confirm)" centered><Stack><Text size="sm">原工具会话当前无法读取。新会话将在下次发送时启用，旧工具内部的记忆可能无法保留；公开聊天记录与已授权的内容范围保留。当前消息不会自动重发。</Text><Group justify="flex-end"><Button variant="default" disabled={busy} onClick={() => setReplaceConfirm(false)}>保留原会话</Button><Button loading={busy} disabled={!canReplace || frozen} onClick={() => void replace()}>确认新建</Button></Group></Stack></Modal>
   </div>;
 }
