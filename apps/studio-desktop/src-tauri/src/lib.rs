@@ -86,10 +86,9 @@ impl DesktopQuitState {
         Some(self.generation)
     }
 
-    fn fallback(&mut self, generation: u64) -> bool {
+    fn expire_unpresented(&mut self, generation: u64) -> bool {
         if !self.pending || self.presented || self.generation != generation { return false; }
         self.pending = false;
-        self.authorized = true;
         true
     }
 }
@@ -124,12 +123,13 @@ fn request_desktop_quit(app: &AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        // The startup/error shell has no JS listener. A crashed webview must
-        // still allow a background-only exit without stopping runtime work.
+        // Release an unanswered request so the user can retry after the UI loads.
         std::thread::sleep(std::time::Duration::from_secs(3));
-        let should_exit = app.state::<DesktopRuntimeControl>().quit.lock()
-            .map(|mut quit| quit.fallback(generation)).unwrap_or(false);
-        if should_exit { app.exit(0); }
+        let expired = app.state::<DesktopRuntimeControl>().quit.lock()
+            .map(|mut quit| quit.expire_unpresented(generation)).unwrap_or(false);
+        if expired {
+            app.dialog().message("退出窗口未响应。请在界面就绪后重新选择退出。").title("退出 AgentMesh").show(|_| {});
+        }
     });
 }
 
@@ -149,12 +149,11 @@ fn desktop_quit_presented(state: State<'_, DesktopRuntimeControl>) {
 fn desktop_quit_confirm(app: AppHandle, state: State<'_, DesktopRuntimeControl>) -> Result<(), String> {
     {
         let mut quit = state.quit.lock().map_err(|_| "Desktop quit state unavailable.")?;
-        if !quit.pending { return Err("No Desktop quit request is pending.".into()); }
+        if !quit.pending || !quit.presented { return Err("No Desktop quit dialog is pending.".into()); }
         quit.pending = false;
         quit.authorized = true;
     }
-    // Runtime shutdown, if chosen, is authenticated and confirmed by the UI first.
-    // Exiting only drops the UI sidecar connection; the detached runtime owns work.
+    // The UI requests exit only after the inspected runtime acknowledges shutdown.
     app.exit(0);
     Ok(())
 }
@@ -750,28 +749,29 @@ mod tests {
     }
 
     #[test]
-    fn unavailable_quit_ui_falls_back_without_affecting_a_later_request() {
+    fn unanswered_quit_can_be_retried_but_never_authorizes_exit() {
         let mut quit = DesktopQuitState::default();
         let first = quit.begin().unwrap();
         assert_eq!(quit.begin(), None);
         quit.pending = false;
         let second = quit.begin().unwrap();
-        assert!(!quit.fallback(first));
+        assert!(!quit.expire_unpresented(first));
         assert!(quit.pending);
-        assert!(quit.fallback(second));
-        assert!(quit.authorized);
+        assert!(quit.expire_unpresented(second));
+        assert!(!quit.authorized);
         assert!(!quit.pending);
+        assert!(quit.begin().is_some());
     }
 
     #[test]
-    fn presented_or_cancelled_quit_never_uses_the_timeout_fallback() {
+    fn presented_or_cancelled_quit_is_not_expired() {
         let mut quit = DesktopQuitState::default();
         let first = quit.begin().unwrap();
         quit.presented = true;
-        assert!(!quit.fallback(first));
+        assert!(!quit.expire_unpresented(first));
         assert!(!quit.authorized);
         quit.pending = false;
-        assert!(!quit.fallback(first));
+        assert!(!quit.expire_unpresented(first));
     }
     use std::{
         fs::{create_dir_all, remove_dir_all, write},

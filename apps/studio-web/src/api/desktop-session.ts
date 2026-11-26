@@ -13,24 +13,21 @@ export async function inspectDesktopWork(client: StudioApiClient): Promise<Deskt
       || !Number.isSafeInteger(impact.unknownCalls) || impact.unknownCalls < 0
       || !Array.isArray(impact.workspaces) || impact.workspaces.some(w => typeof w.path !== "string"
         || !Number.isSafeInteger(w.activeCalls) || w.activeCalls < 0 || !Number.isSafeInteger(w.unknownCalls) || w.unknownCalls < 0)) {
-    throw new Error("无法确认后台工作的状态，请刷新后再决定是否停止。");
+    throw new Error("无法确认后台工作的状态，请重新打开退出窗口。");
   }
   return impact;
 }
 export async function finishDesktopQuit(
-  choice: "background" | "stop",
   client: StudioApiClient,
   impact: DesktopWorkImpact | undefined,
   confirm: () => Promise<void>,
 ): Promise<void> {
-  if (choice === "stop") {
-    if (!impact) throw new Error("请先查看受影响的后台工作。");
-    const result = await client.postJson<{ stopped: boolean; instanceId: string; epoch: number }>("/api/desktop/runtime/stop", {
-      instanceId: impact.instanceId, epoch: impact.epoch,
-    });
-    if (!result.stopped || result.instanceId !== impact.instanceId || result.epoch !== impact.epoch) {
-      throw new Error("后台服务尚未确认停止，请核对后重试。");
-    }
+  if (!impact) throw new Error("请先查看受影响的后台工作。");
+  const result = await client.postJson<{ stopped: boolean; instanceId: string; epoch: number }>("/api/desktop/runtime/stop", {
+    instanceId: impact.instanceId, epoch: impact.epoch,
+  });
+  if (result.stopped !== true || result.instanceId !== impact.instanceId || result.epoch !== impact.epoch) {
+    throw new Error("后台服务尚未确认停止，请核对后重试。");
   }
   await confirm();
 }

@@ -170,10 +170,10 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     items: [
       {
         title: "关闭、退出与停止",
-        body: "关闭窗口仅断开 UI lease；退出和停止 runtime 是不同动作。",
+        body: "在 macOS 上，关闭窗口可以稍后从 Dock 重新打开。退出应用时会先停止本机 AgentMesh 服务。",
         details: [
-          "Cmd+Q 先显示跨工作空间活动影响，可选择取消、后台继续并退出，或在安全停止后退出。",
-          "停止 runtime 会影响其他窗口和 CLI 工作；未知进程或结果不能被超时自动清除。",
+          "Cmd+Q 自动显示本机工作状态。点击「停止并退出」会停止共享服务，影响其他窗口和 CLI 正在执行的工作。",
+          "若无法确认服务已停止，应用会保持打开并提示核对后台状态。",
           "重新打开 Desktop 会重新发现可用 runtime；需要时先核对 owner、成员绑定和未完成调用。",
         ],
       },
