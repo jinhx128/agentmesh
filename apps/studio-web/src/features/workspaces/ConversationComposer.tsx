@@ -1,7 +1,7 @@
 import { ComposerRecipientPicker } from "./ComposerRecipientPicker.js";
 import { MessageActionButton } from "./MessageActionButton.js";
 import { Alert, Button, Group, Modal, Stack, Text, Textarea } from "@mantine/core";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
 import { AttachmentComposer, AttachmentPickerButton, type AttachmentComposerHandle } from "./AttachmentComposer.js";
@@ -9,6 +9,16 @@ import { allowsEveryoneMention, everyoneMention, conversationSlashCommands, inse
 import { composerControl } from "./composer-control.js";
 import { conversationErrorMessage } from "./errors.js";
 const controlLabels = { resume: "继续", stopping: "停止中", reconcile: "待核对", restoring: "恢复中", deleted: "已删除" };
+
+const commandOptions = {
+    进度: { description: "查看消息执行与队列状态", icon: "M3 13v-3m5 3V5m5 8V8m4 8H2" },
+    暂停: { description: "暂停会话或指定请求", icon: "M5.5 4h2.5v12H5.5zM12 4h2.5v12H12z" },
+    继续: { description: "恢复会话或指定请求", icon: "m6 3.5 10 6.5L6 16.5z" },
+    取消: { description: "取消指定请求及其子调用", icon: "M17.5 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0zM5 5l10 10" },
+    重试: { description: "重试尚未启动的失败请求", icon: "M3 4v4h4M3.4 8A7 7 0 1 1 4 14" },
+    邀请: { description: "添加成员并选择共享的旧记录", icon: "M12 6.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM2.5 16c.6-3 3-4.5 6.5-4.5 1.2 0 2.3.2 3.2.6M16 9v6m-3-3h6" },
+    主: { description: "指定一位成员负责协调", icon: "m2.5 6 4 3.2L10 4l3.5 5.2 4-3.2-1.7 8H4.2zM5 17h10" },
+} satisfies Record<(typeof conversationSlashCommands)[number], { description: string; icon: string }>;
 
 export interface ComposerOptions {
     participantIds: string[];
@@ -33,6 +43,8 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     onUploadBusy?: (busy: boolean) => void;
 }) {
     const inputRef = useRef<HTMLTextAreaElement>(null);
+    const commandMenuId = useId();
+    const commandList = useRef<HTMLDivElement>(null);
     const attachments = useRef<AttachmentComposerHandle>(null);
     const [dragging, setDragging] = useState(false);
     const [dismissed, setDismissed] = useState(false), [composing, setComposing] = useState(false), [menuIndex, setMenuIndex] = useState(0), [uploading, setUploading] = useState(false), [error, setError] = useState<string>(), [confirm, setConfirm] = useState<Extract<ComposerResult, {
@@ -61,6 +73,13 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     }, [participantIds, options.participantIds, onOptions]);
     useEffect(() => { onUploadBusy?.(uploading); return () => onUploadBusy?.(false); }, [uploading, onUploadBusy]);
     const showCommands = !messageOnly && !composing && !dismissed && !!slash, tail = !composing && !dismissed && !text.includes("```") ? /@([^\s@]*)$/.exec(text) : null;
+    const activeCommand = showCommands && items.length ? items[menuIndex % items.length] : undefined;
+    useEffect(() => {
+        const list = commandList.current;
+        if (list && list.scrollHeight > list.clientHeight) {
+            list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+        }
+    }, [activeCommand]);
     const candidates: { id: string | null; name: string; detail: string }[] = tail ? members
         .filter(member => member.name.toLowerCase().includes(tail[1].toLowerCase()))
         .map(member => ({ id: member.id, name: member.name, detail: member.profile?.model ?? "会话成员" })) : [];
@@ -98,7 +117,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
             setError(conversationErrorMessage(failure));
         }
     };
-    const pickCommand = (command: string) => { onText(insertConversationSlash(command, text)); setDismissed(true); setMenuIndex(0); };
+    const pickCommand = (command: string) => { onText(insertConversationSlash(command, text)); setDismissed(true); setMenuIndex(0); inputRef.current?.focus(); };
     const pickMention = (id: string | null) => {
         onOptions({ participantIds: id === null ? members.map(member => member.id) : [...new Set([...participantIds, id])] });
         onText(text.slice(0, tail?.index));
@@ -108,7 +127,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     return <Stack gap="xs" className={`conversation-composer${dragging ? " is-file-dragging" : ""}`} onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }} onDragLeave={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false); }} onDrop={event => { setDragging(false); if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); attachments.current?.addFiles(Array.from(event.dataTransfer.files)); } }}>
   <AttachmentComposer key={JSON.stringify([conversation.workspaceId, conversation.id])} client={client} conversation={conversation} selectedIds={options.attachmentIds} onSelected={attachmentIds => onOptions({ attachmentIds })} onBusy={setUploading} handleRef={attachments} recipientIds={attachmentRecipients} draftScope={draftScope}/>
   {error && <Alert color="red">{error}</Alert>}
-  <div className="composer-input-shell"><Textarea ref={inputRef} aria-label={`消息 · 默认给 ${primary?.name ?? "主 Agent"}`} placeholder={dragging ? "松开发送图片或文件…" : "发送消息，输入 @ 选择成员，/ 查看操作…"} value={text} onChange={event => { onText(event.currentTarget.value); setDismissed(false); setMenuIndex(0); }} onPaste={event => { const files = Array.from(event.clipboardData.files); if (files.length) { event.preventDefault(); attachments.current?.addFiles(files); } }} minRows={2} maxRows={5} autosize onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => {
+  <div className={activeCommand ? "composer-input-shell has-command-menu" : "composer-input-shell"}><Textarea ref={inputRef} aria-controls={activeCommand ? commandMenuId : undefined} aria-activedescendant={activeCommand ? `${commandMenuId}-${activeCommand}` : undefined} aria-label={`消息 · 默认给 ${primary?.name ?? "主 Agent"}`} placeholder={dragging ? "松开发送图片或文件…" : "发送消息，输入 @ 选择成员，/ 查看操作…"} value={text} onChange={event => { onText(event.currentTarget.value); setDismissed(false); setMenuIndex(0); }} onPaste={event => { const files = Array.from(event.clipboardData.files); if (files.length) { event.preventDefault(); attachments.current?.addFiles(files); } }} minRows={2} maxRows={5} autosize onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => {
             if (composing || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
                 return;
             if (event.key === "Enter" && (event.metaKey || event.ctrlKey || !event.shiftKey)) {
@@ -136,8 +155,17 @@ export function ConversationComposer({ client, conversation, text, onText, optio
                 return;
             }
         }}/>
-    {(showCommands && !!items.length || !!candidates.length) && <div className="composer-suggestion-popover" role="listbox" aria-label={showCommands ? "会话命令" : "成员候选"}>
-      {showCommands ? items.map((command, index) => <button type="button" key={command} className={menuIndex % Math.max(items.length, 1) === index ? "is-active" : ""} onClick={() => pickCommand(command)}><span className="composer-suggestion-icon">/</span><span><strong>/{command}</strong><small>{commandDescription(command)}</small></span><span aria-hidden="true">›</span></button>) : candidates.map((member, index) => <button type="button" key={member.id === null ? "everyone" : `member:${member.id}`} className={index === menuIndex % candidates.length ? "is-active" : ""} onClick={() => pickMention(member.id)}><span className="composer-suggestion-icon member">@</span><span><strong>{member.name}</strong><small>{member.detail}</small></span><span aria-hidden="true">{member.id && (participantIds.includes(member.id) || lockPrimary && member.id === primary?.id) ? "✓" : "›"}</span></button>)}
+    {activeCommand ? <div ref={commandList} id={commandMenuId} className="composer-suggestion-popover composer-command-menu" role="listbox" aria-label="会话命令">
+      {items.map((command, index) => {
+        const { description, icon } = commandOptions[command];
+        return <button key={command} type="button" role="option" id={`${commandMenuId}-${command}`} aria-selected={command === activeCommand} tabIndex={-1}
+          title={description} onPointerMove={() => setMenuIndex(index)} onClick={() => pickCommand(command)}>
+          <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={icon}/></svg>
+          <strong>{command === "主" ? "切换主 Agent" : command}</strong><small>{description}</small>
+        </button>;
+      })}
+    </div> : !!candidates.length && <div className="composer-suggestion-popover composer-member-menu" role="listbox" aria-label="成员候选">
+      {candidates.map((member, index) => <button type="button" key={member.id === null ? "everyone" : `member:${member.id}`} className={index === menuIndex % candidates.length ? "is-active" : ""} onClick={() => pickMention(member.id)}><span className="composer-suggestion-icon member">@</span><span><strong>{member.name}</strong><small>{member.detail}</small></span><span aria-hidden="true">{member.id && (participantIds.includes(member.id) || lockPrimary && member.id === primary?.id) ? "✓" : "›"}</span></button>)}
     </div>}
   </div>
   <Group justify="space-between" className="composer-toolbar">
@@ -166,12 +194,4 @@ export function ConversationComposer({ client, conversation, text, onText, optio
                 void onSubmit(confirm).then(() => setConfirm(undefined)).catch(failure => { setConfirm(undefined); setError(String(failure)); });
         }}>确认执行</Button></Group></Stack></Modal>
  </Stack>;
-}
-
-
-function commandDescription(command: string): string {
-    const descriptions: Record<string, string> = {
-        进度: "查看消息执行与队列状态", 暂停: "暂停会话，或 @ 成员定位一条请求", 继续: "明确恢复会话或指定请求", 重试: "重试尚未启动的失败请求", 取消: "取消明确指定的请求及其子调用", 邀请: "邀请成员并选择历史", 主: "切换当前会话的主 Agent",
-    };
-    return descriptions[command] ?? "执行会话命令";
 }
