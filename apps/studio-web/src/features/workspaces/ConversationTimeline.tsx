@@ -88,7 +88,7 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
       </article>;
       return old ? <details key={message.id} className="timeline-message-version"><summary>旧版本 · {name}{message.supersededBy ? "的请求" : "的回复"}</summary>{article}</details> : article;
     })}
-    {!visible.length && <div className="timeline-empty"><h2>从一个问题开始</h2><p>你和所有成员的消息会出现在这里。未 @ 时由主 Agent 接收。</p></div>}
+    {!visible.length && <div className="timeline-empty"><h2>从一个问题开始</h2><p>你和成员的消息会出现在这里。</p></div>}
   </div>;
 }
 

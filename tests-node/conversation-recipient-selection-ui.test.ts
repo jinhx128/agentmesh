@@ -16,7 +16,7 @@ const conversation = {
   ],
 } as ConversationView;
 
-function renderRecipients(participantIds: string[]) {
+function renderRecipients(participantIds?: string[]) {
   return renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationComposer, {
     conversation, client: {} as any, text: "保留的草稿", options: { participantIds, attachmentIds: [] },
     busy: false, onText() {}, onOptions() {}, async onSubmit() {},
@@ -31,6 +31,19 @@ test("collapsed recipient picker preserves selection order and draft without ren
   assert.match(html, /<button[^>]*class="composer-routing-trigger"[^>]*>成员<svg/);
   assert.doesNotMatch(html, /<details[^>]*composer-routing|type="checkbox"/);
   assert.match(html, /保留的草稿/);
+});
+
+test("fresh recipients include the enabled team, while explicit mentions, cleared selection and revisions stay scoped", () => {
+  assert.match(renderRecipients(), /由 Alpha 协调，Alpha、Beta 参与/);
+  const cases: [string, Parameters<typeof parseConversationComposer>[2], string[] | undefined][] = [
+    ["@Beta 你好", {}, ["b"]], ["你好", { participantIds: [] }, undefined],
+    ["你好", { messageOnly: true }, undefined], ["", { attachmentIds: ["file"] }, ["a", "b"]],
+  ];
+  for (const [text, options, expected] of cases) {
+    const result = parseConversationComposer(text, conversation, options);
+    assert(result.type === "command" && result.command.kind === "send");
+    assert.deepEqual(result.command.participantIds, expected);
+  }
 });
 
 test("when every explicit recipient leaves the composer displays the normal primary default", () => {

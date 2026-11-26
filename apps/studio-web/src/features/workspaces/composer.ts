@@ -76,6 +76,11 @@ export function parseConversationComposer(text: string, value: ConversationView,
   const legacyText = command === "总结" ? `请总结当前消息中已验证的进展和未完成项。${rest}` : rest;
   if (!legacyText && !command && !attachmentIds.length) throw new Error("请输入消息或选择附件");
   const body = command && !["交办", "补充", "总结"].includes(command) ? input : legacyText || "请查看已发送的附件";
+  // A fresh draft addresses the current team. Explicit mentions, cleared selections,
+  // revisions and slash controls keep their own recipients.
+  if (options.participantIds === undefined && !options.messageOnly && !mentioned.length) {
+    mentioned = members.map(member => member.id);
+  }
   return { type: "command", command: { kind: "send", text: body, ...(mentioned.length ? { participantIds: mentioned } : {}), attachmentIds, routingVersion: 1, expectedPrimaryRevision: value.primaryRevision, ...coordinationExpectation(value) } };
 }
 

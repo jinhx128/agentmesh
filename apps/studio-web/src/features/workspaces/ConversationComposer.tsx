@@ -21,7 +21,7 @@ const commandOptions = {
 } satisfies Record<(typeof conversationSlashCommands)[number], { description: string; icon: string }>;
 
 export interface ComposerOptions {
-    participantIds: string[];
+    participantIds?: string[];
     attachmentIds: string[];
 }
 export function ConversationComposer({ client, conversation, text, onText, options, onOptions, busy, retryMessageId, onSubmit, onControl, onCoordinationChange, reconnecting, messageOnly, submitLabel, draftScope, onUploadBusy }: {
@@ -50,15 +50,17 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     const [dismissed, setDismissed] = useState(false), [composing, setComposing] = useState(false), [menuIndex, setMenuIndex] = useState(0), [uploading, setUploading] = useState(false), [error, setError] = useState<string>(), [confirm, setConfirm] = useState<Extract<ComposerResult, {
         type: "command";
     }>>();
-    const members = conversation.participants.filter(member => member.enabled), primary = members.find(member => member.id === conversation.primaryParticipantId), slash = /^\/([^\s]*)$/.exec(text), items = conversationSlashCommands.filter(command => !slash || command.startsWith(slash[1]));
-    const participantIds = useMemo(() => messageOnly ? options.participantIds : options.participantIds.filter(id => conversation.participants.some(member => member.enabled && member.id === id)), [conversation.participants, options.participantIds, messageOnly]);
+    const members = useMemo(() => conversation.participants.filter(member => member.enabled), [conversation.participants]);
+    const primary = members.find(member => member.id === conversation.primaryParticipantId), slash = /^\/([^\s]*)$/.exec(text), items = conversationSlashCommands.filter(command => !slash || command.startsWith(slash[1]));
+    const explicitIds = useMemo(() => messageOnly ? options.participantIds : options.participantIds?.filter(id => members.some(member => member.id === id)), [members, options.participantIds, messageOnly]);
+    const participantIds = useMemo(() => explicitIds ?? (!messageOnly && allowsEveryoneMention(text) ? members.map(member => member.id) : []), [explicitIds, members, messageOnly, text]);
     // Revisions can retain an unavailable recipient until the user explicitly removes it.
     const recipientChoices = [...members, ...participantIds.filter(id => !members.some(member => member.id === id))
         .map(id => ({ id, name: "已退出成员（请移除或改选）" }))];
     const previewIds = useMemo(() => {
-        try { const result = parseConversationComposer(text, conversation, { ...options, participantIds, messageOnly }); return result.type === "command" && result.command.kind === "send" ? result.command.participantIds ?? [] : participantIds; }
+        try { const result = parseConversationComposer(text, conversation, { ...options, participantIds: explicitIds, messageOnly }); return result.type === "command" && result.command.kind === "send" ? result.command.participantIds ?? [] : participantIds; }
         catch { return participantIds; }
-    }, [text, conversation, participantIds, options, messageOnly]);
+    }, [text, conversation, participantIds, explicitIds, options, messageOnly]);
     const attachmentRecipients = routingRecipients(conversation, previewIds);
     const attachmentHint = attachmentRecipients.length > 1
         ? `附件需授权给：${attachmentRecipients.map(id => members.find(member => member.id === id)?.name).join("、")}；可在附件图标中核对。`
@@ -69,8 +71,8 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     const lockPrimary = conversation.primaryCoordination === true && lockWhenCoordinated;
     useEffect(() => {
         // Keep the per-conversation draft selection in sync with roster changes.
-        if (participantIds.length !== options.participantIds.length) onOptions({ participantIds });
-    }, [participantIds, options.participantIds, onOptions]);
+        if (explicitIds && options.participantIds && explicitIds.length !== options.participantIds.length) onOptions({ participantIds: explicitIds });
+    }, [explicitIds, options.participantIds, onOptions]);
     useEffect(() => { onUploadBusy?.(uploading); return () => onUploadBusy?.(false); }, [uploading, onUploadBusy]);
     const showCommands = !messageOnly && !composing && !dismissed && !!slash, tail = !composing && !dismissed && !text.includes("```") ? /@([^\s@]*)$/.exec(text) : null;
     const activeCommand = showCommands && items.length ? items[menuIndex % items.length] : undefined;
@@ -111,7 +113,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     const send = async () => {
         setError(undefined);
         try {
-            const result = parseConversationComposer(text, conversation, { ...options, participantIds, retryMessageId, messageOnly });
+            const result = parseConversationComposer(text, conversation, { ...options, participantIds: explicitIds, retryMessageId, messageOnly });
             if (result.type === "command" && result.confirm) {
                 setConfirm(result);
                 return;
@@ -124,7 +126,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     };
     const pickCommand = (command: string) => { onText(insertConversationSlash(command, text)); setDismissed(true); setMenuIndex(0); inputRef.current?.focus(); };
     const pickMention = (id: string | null) => {
-        onOptions({ participantIds: id === null ? members.map(member => member.id) : [...new Set([...participantIds, id])] });
+        onOptions({ participantIds: id === null ? members.map(member => member.id) : [...new Set([...(explicitIds ?? []), id])] });
         onText(text.slice(0, tail?.index));
         setMenuIndex(0);
         inputRef.current?.focus();
@@ -132,7 +134,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     return <Stack gap="xs" className={`conversation-composer${dragging ? " is-file-dragging" : ""}`} onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }} onDragLeave={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false); }} onDrop={event => { setDragging(false); if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); attachments.current?.addFiles(Array.from(event.dataTransfer.files)); } }}>
   <AttachmentComposer key={JSON.stringify([conversation.workspaceId, conversation.id])} client={client} conversation={conversation} selectedIds={options.attachmentIds} onSelected={attachmentIds => onOptions({ attachmentIds })} onBusy={setUploading} handleRef={attachments} recipientIds={attachmentRecipients} draftScope={draftScope}/>
   {error && <Alert color="red">{error}</Alert>}
-  <div className={activeOptionId ? "composer-input-shell has-suggestions" : "composer-input-shell"}><Textarea ref={inputRef} aria-controls={activeOptionId ? suggestionMenuId : undefined} aria-activedescendant={activeOptionId} aria-label={`消息 · 默认给 ${primary?.name ?? "主 Agent"}`} placeholder={dragging ? "松开发送图片或文件…" : "发送消息，输入 @ 选择成员，/ 查看操作…"} value={text} onChange={event => { onText(event.currentTarget.value); setDismissed(false); setMenuIndex(0); }} onPaste={event => { const files = Array.from(event.clipboardData.files); if (files.length) { event.preventDefault(); attachments.current?.addFiles(files); } }} minRows={2} maxRows={5} autosize onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => {
+  <div className={activeOptionId ? "composer-input-shell has-suggestions" : "composer-input-shell"}><Textarea ref={inputRef} aria-controls={activeOptionId ? suggestionMenuId : undefined} aria-activedescendant={activeOptionId} aria-label="消息" placeholder={dragging ? "松开发送图片或文件…" : "发送消息，输入 @ 选择成员，/ 查看操作…"} value={text} onChange={event => { onText(event.currentTarget.value); setDismissed(false); setMenuIndex(0); }} onPaste={event => { const files = Array.from(event.clipboardData.files); if (files.length) { event.preventDefault(); attachments.current?.addFiles(files); } }} minRows={2} maxRows={5} autosize onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => {
             if (composing || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
                 return;
             if (event.key === "Enter" && (event.metaKey || event.ctrlKey || !event.shiftKey)) {

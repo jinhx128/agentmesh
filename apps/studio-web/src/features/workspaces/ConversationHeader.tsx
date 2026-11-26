@@ -1,4 +1,4 @@
-import { Text, Title } from "@mantine/core";
+import { Title } from "@mantine/core";
 import { useState, type ReactNode } from "react";
 import { ConversationInfoDialog } from "./ConversationInfoDialog.js";
 import type { StudioApiClient } from "../../api/client.js";
@@ -18,11 +18,9 @@ export function ConversationHeader({ conversation, workspace, tools, reconnectin
   children: ReactNode;
 }) {
   const [infoOpen, setInfoOpen] = useState(false);
-  const members = conversation.participants.filter(member => member.enabled);
-  const kind = members.length === 1 ? "单人会话" : "团队会话";
   return <>
     <header className="conversation-topbar">
-      <div className="conversation-heading"><Title order={2} title={conversation.title}>{conversation.title}</Title><Text size="xs" c="dimmed">{kind}</Text></div>
+      <div className="conversation-heading"><Title order={2} title={conversation.title}>{conversation.title}</Title></div>
       {conversation.state !== "deleted" && <div className="conversation-members-row" aria-label="本会话成员列表">
         {children}
         <button type="button" className="conversation-invite" aria-label="添加成员" title="添加成员" onClick={onInvite}>

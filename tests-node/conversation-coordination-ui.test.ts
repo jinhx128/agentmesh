@@ -18,14 +18,14 @@ const value = { id: "c", workspaceId: "w", title: "team", state: "active", revis
 const render = (element: React.ReactElement) => renderToStaticMarkup(React.createElement(MantineProvider, {}, element));
 const composer = (text: string, participantIds: string[]) => render(React.createElement(ConversationComposer, { client: {} as any, conversation: value, text, options: { participantIds, attachmentIds: [] }, busy: false, onText() {}, onOptions() {}, async onSubmit() {} }));
 
-test("the initial message selects every enabled member while later messages keep the primary default", () => {
+test("new conversations and fresh chat drafts address all enabled members", () => {
   const created = { ...value, primaryParticipantId: "c", participants: value.participants.map(member => ({ ...member, enabled: member.id !== "b" })) };
   assert.deepEqual(initialConversationCommand(created, "start", ["file"]), {
     kind: "intent.submit", text: "start", participantIds: ["a", "c"], attachmentIds: ["file"], routingVersion: 1, expectedPrimaryRevision: 2,
   });
   const later = parseConversationComposer("continue", created);
   assert.equal(later.type, "command");
-  if (later.type === "command" && later.command.kind === "send") assert.equal(later.command.participantIds, undefined);
+  if (later.type === "command" && later.command.kind === "send") assert.deepEqual(later.command.participantIds, ["a", "c"]);
   else assert.fail("expected send");
 });
 

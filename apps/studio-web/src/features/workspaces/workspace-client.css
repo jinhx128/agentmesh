@@ -105,7 +105,7 @@
 .message-execution-status ul, .timeline-legacy-work ul { margin: 6px 0; padding-left: 20px; line-height: 1.8; }
 
 /* Invitation keeps member configuration and history permission in two clear sections. */
-.invite-member-modal{border-radius:16px}
+.mantine-Modal-content.invite-member-modal { height: min(560px, var(--studio-dialog-height)); border-radius: 16px; }
 .invite-member-header{flex-shrink:0;padding:20px 24px 16px;border-bottom:1px solid var(--studio-border);background:var(--studio-surface-muted,#f4f6f9)}
 .invite-member-header .mantine-Modal-title{font-size:18px;font-weight:700;letter-spacing:-.3px}
 .invite-member-header .mantine-Modal-close{width:30px;height:30px;color:#788292;border-radius:8px}
@@ -115,7 +115,7 @@
 .invite-member-modal .mantine-InputWrapper-label{margin-bottom:6px;font-size:12px;font-weight:600;color:#566174}
 .invite-member-modal .mantine-Input-input{height:38px;min-height:38px;border:1px solid #dce2eb;border-radius:9px;background:#fafbfc;color:#293444;font-size:13px}
 .invite-member-modal .mantine-Input-input:focus{background:#fff;border-color:#8d9bd5;box-shadow:0 0 0 3px #6574c610}
-.invite-history-section{display:flex;flex:1;flex-direction:column;min-height:260px;margin-top:22px;padding-top:18px;border-top:1px solid #e8ecf2}
+.invite-history-section{display:flex;flex:1;flex-direction:column;min-height:200px;margin-top:18px;padding-top:14px;border-top:1px solid #e8ecf2}
 .invite-history-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
 .invite-history-heading h3{margin:0;font-size:13px;font-weight:650;color:#3a4658}
 .invite-history-heading .mantine-Button-root{font-size:12px;font-weight:500;color:#6c7890;padding:4px 7px}
@@ -306,7 +306,6 @@
 .conversation-heading { grid-area: title; min-width: 0; }
 .conversation-heading > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .conversation-heading h2 { font-size: 16px; }
-.conversation-heading .mantine-Text-root { margin-top: 1px; }
 
 .conversation-members-row { grid-area: members; justify-self: center; max-width: 100%; min-width: 0; gap: 8px; padding: 0; background: transparent; }
 .conversation-invite, .conversation-info-trigger { display: inline-grid; place-items: center; font: inherit; cursor: pointer; }
@@ -427,11 +426,6 @@
 .conversation-composer .composer-attachment-tray:not(:has(> :not([hidden]))) { display: none; }
 @container chat (max-width: 760px) {
   .conversation-topbar { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title info" "members members"; }
-  .conversation-heading { display: flex; align-items: baseline; gap: 8px; }
-  .conversation-heading h2 { flex: 0 1 auto; }
-}
-@container chat (max-width: 480px) {
-  .conversation-heading .mantine-Text-root { display: none; }
 }
 
 .composer-coordination-switch { position: relative; display: inline-flex; flex: none; align-items: center; gap: 5px; min-height: 26px; color: #49566b; font-size: 11px; white-space: nowrap; cursor: pointer; }
