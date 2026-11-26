@@ -102,10 +102,10 @@
 .message-execution-status { margin-top: 10px; color: #526078; font-size: 12px; }
 .timeline-message-progress { grid-column: 1 / -1; justify-self: center; display: grid; place-items: center; min-height: 24px; }
 @media (prefers-reduced-motion: reduce) { .timeline-message-progress .mantine-Loader-root::after { animation: none; } }
-.message-execution-status.is-terminal { display: flex; flex-direction: column; align-items: center; gap: 4px; width: min(100%, 640px); text-align: center; }
+.message-execution-status.is-terminal { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: min(100%, 640px); text-align: start; }
 .message-execution-status.is-terminal > .message-session-notice { max-width: 100%; }
 .message-execution-status.is-terminal > details { width: 100%; min-width: 0; margin: 0; }
-.message-execution-status.is-terminal > details > summary { width: fit-content; margin-inline: auto; }
+.message-execution-status.is-terminal > details > summary { width: fit-content; }
 .execution-detail-body { margin-block: 6px; padding: 8px 14px; border: 1px solid #e1e6ee; border-radius: 10px; background: #fafbfc; text-align: start; }
 .execution-step-reason { margin-inline-start: .6em; }
 .execution-detail-body .info-inline-action[aria-pressed="true"] { text-decoration: underline; }
@@ -393,7 +393,8 @@
   border: 1px solid #dbe1eb; border-radius: 50%; background: #edf0f6; color: #525e73;
   font: inherit; font-size: 12px; font-weight: 650; cursor: pointer;
 }
-.member-chip.is-primary { border-color: #efd6bd; background: #fff0e3; color: #934e20; }
+.workspace-conversation { --member-primary-border: #efd6bd; --member-primary-fill: #fff0e3; --member-primary-ink: #934e20; }
+.member-chip.is-primary { border-color: var(--member-primary-border); background: var(--member-primary-fill); color: var(--member-primary-ink); }
 .member-chip:hover, .member-chip:focus-visible { border-color: currentColor; }
 .member-chip:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
 .member-name-tooltip { max-width: min(28rem, calc(100vw - 24px)); overflow-wrap: anywhere; }
@@ -482,7 +483,7 @@
 .timeline-round { min-width: 0; margin-block: 4px 12px; }
 .timeline-round:empty { display: none; }
 .timeline-round > .timeline-message-progress { display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%; color: #657086; font-size: 12px; padding-block: 3px; }
-.timeline-round > .message-execution-status { margin-inline: auto; max-width: 100%; overflow-wrap: anywhere; }
+.timeline-round > .message-execution-status { max-width: 100%; overflow-wrap: anywhere; }
 .reply-tabs .mantine-Tabs-list {
   flex-wrap: nowrap;
   gap: 6px;
@@ -515,9 +516,21 @@
   box-shadow: none;
 }
 .reply-tabs .mantine-Tabs-tab:focus-visible { outline: 2px solid #51609c; outline-offset: 1px; }
-.reply-tabs .mantine-Tabs-tab:has(.reply-primary) { margin-inline-end: 5px; }
+.reply-tabs .mantine-Tabs-tab.is-primary,
+.reply-tabs .mantine-Tabs-tab.is-primary:hover {
+  border-color: var(--member-primary-border) !important;
+  background: var(--member-primary-fill);
+  color: var(--member-primary-ink);
+}
+.reply-tabs .mantine-Tabs-tab.is-primary[data-active] { border-color: var(--member-primary-ink) !important; box-shadow: inset 0 0 0 1px var(--member-primary-ink); }
 .reply-tab-name { display: block; width: fit-content; margin-inline: auto; font-size: 13px; line-height: 1; font-weight: 650; }
-.reply-primary, .reply-tab-failure {
+.reply-tab-failure {
+  top: 0;
+  width: 12px;
+  height: 12px;
+  font-size: 9px;
+  color: #fff;
+  background: #ab4b46;
   position: absolute;
   right: -3px;
   display: grid;
@@ -528,9 +541,8 @@
   font-weight: 700;
   pointer-events: none;
 }
-.reply-primary { right: -8px; bottom: -1px; width: 15px; height: 15px; font-size: 10px; color: #85471b; background: #ffead3; }
-.reply-tab-failure { top: 0; width: 12px; height: 12px; font-size: 9px; color: #fff; background: #ab4b46; }
 .reply-tabs .mantine-Tabs-panel { padding-top: 4px; }
+.reply-member-name { margin: 0 0 5px; color: #485469; font-size: 13px; font-weight: 650; line-height: 1.4; overflow-wrap: anywhere; }
 .timeline-message.is-grouped { display: block; padding: 0; margin: 0; }
 .timeline-message.is-grouped > .timeline-message-content { margin: 0; }
-.reply-placeholder { text-align: center; font-size: 12px; color: #6a7485; margin: 6px 10px; }
+.reply-placeholder { text-align: start; font-size: 12px; color: #6a7485; margin: 6px 0; }

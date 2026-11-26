@@ -22,14 +22,18 @@ export function ConversationReplyRound({ round, member, renderMessage, phase, st
         const name = member(id), isPrimary = id === primaryId;
         const label = [name, isPrimary && "主 Agent", failed.has(id) && "执行未完成"].filter(Boolean).join(" · ");
         return <Tooltip key={id} label={label} position="top" withArrow multiline classNames={{ tooltip: "member-name-tooltip" }} events={{ hover: true, focus: true, touch: false }}>
-          <Tabs.Tab value={id} aria-label={label}>
+          <Tabs.Tab value={id} aria-label={label} className={isPrimary ? "is-primary" : undefined}>
             <span className="reply-tab-name">{memberInitial(name)}</span>
-            {isPrimary && <span className="reply-primary">主</span>}
             {failed.has(id) && <span className="reply-tab-failure" aria-hidden="true">!</span>}
           </Tabs.Tab>
         </Tooltip>;
       })}</Tabs.List>
-      {ids.map(id => <Tabs.Panel value={id} key={id}>{id === selected && (replies.length ? renderBody() : <p className="reply-placeholder">{emptyLabel(id, failed, round)}</p>)}</Tabs.Panel>)}
+      {ids.map(id => <Tabs.Panel value={id} key={id}>
+        {id === selected && <>
+          <p className="reply-member-name">{member(id)}</p>
+          {replies.length ? renderBody() : <p className="reply-placeholder">{emptyLabel(id, failed, round)}</p>}
+        </>}
+      </Tabs.Panel>)}
     </Tabs> : renderBody())}
     {statuses}
   </section>;
