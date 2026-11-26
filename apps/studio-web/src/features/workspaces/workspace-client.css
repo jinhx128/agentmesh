@@ -421,7 +421,11 @@
   outline: none;
   box-shadow: none;
 }
-.conversation-composer .mantine-Textarea-input { max-height: 18vh; overflow-y: auto !important; }
+.conversation-composer .mantine-Textarea-input {
+  min-height: min(62px, 18vh);
+  max-height: 18vh;
+  overflow-y: auto !important;
+}
 .conversation-composer .composer-attachment-tray { max-height: 18vh; overflow-y: auto; }
 .conversation-composer .composer-attachment-tray:not(:has(> :not([hidden]))) { display: none; }
 @container chat (max-width: 760px) {
