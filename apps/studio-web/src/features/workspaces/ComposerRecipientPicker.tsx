@@ -1,11 +1,13 @@
 import { Popover } from "@mantine/core";
 import { useState } from "react";
 import { PrimaryCoordinationSwitch } from "./PrimaryCoordinationSwitch.js";
+import { useReplyDisplay } from "./ReplyDisplayPreference.js";
 import { ChevronIcon } from "./WorkspaceIcons.js";
 
 interface Selection {
     participantIds: string[];
     coordination?: boolean;
+    folded: boolean;
 }
 
 export function ComposerRecipientPicker({ choices, participantIds, primaryId, coordination, lockWhenCoordinated, showSwitch, switchDisabled, routingLabel, onApply }: {
@@ -19,16 +21,18 @@ export function ComposerRecipientPicker({ choices, participantIds, primaryId, co
     routingLabel: string;
     onApply: (ids?: string[], coordination?: boolean) => Promise<void>;
 }) {
+    const { folded, setFolded } = useReplyDisplay();
     const [draft, setDraft] = useState<Selection & { original: Selection }>();
     const [applying, setApplying] = useState(false);
     const changeOpened = (opened: boolean) => {
         if (opened) {
-            const original = { participantIds, coordination };
+            const original = { participantIds, coordination, folded };
             setDraft({ ...original, original });
         } else if (draft) {
             const ids = draft.participantIds.filter(id => choices.some(choice => choice.id === id));
             const changed = ids.length !== draft.original.participantIds.length || ids.some(id => !draft.original.participantIds.includes(id));
             const changeCoordination = showSwitch && draft.coordination !== draft.original.coordination && draft.coordination !== coordination;
+            if (draft.folded !== draft.original.folded) setFolded?.(draft.folded);
             if (changed || changeCoordination) {
                 if (changeCoordination) setApplying(true);
                 void onApply(changed ? ids : undefined, changeCoordination ? draft.coordination : undefined).finally(() => setApplying(false));
@@ -41,8 +45,14 @@ export function ComposerRecipientPicker({ choices, participantIds, primaryId, co
             {draft && <>
                 <div className="composer-recipient-heading">
                     <span>参与成员</span>
+                    <div className="composer-recipient-switches">
+                    {setFolded && <label className="composer-coordination-switch">
+                        <input type="checkbox" role="switch" checked={draft.folded} onChange={event => setDraft({ ...draft, folded: event.currentTarget.checked })}/>
+                        <span className="composer-switch-track" aria-hidden="true"/>折叠成员回复
+                    </label>}
                     {showSwitch ? <PrimaryCoordinationSwitch checked={draft.coordination === true} disabled={switchDisabled} onChange={coordination => setDraft({ ...draft, coordination })}/>
                         : <small>留空时发给主 Agent</small>}
+                    </div>
                 </div>
                 <div className="composer-recipient-list">
                     {choices.map(({ id, name }) => {

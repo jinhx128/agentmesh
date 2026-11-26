@@ -77,7 +77,7 @@ test("native recovery explains each failed or cancelled delivery beside that mem
   };
   const missing = render("NATIVE_SESSION_UNAVAILABLE");
   assert.match(missing, /class="message-session-notice"/);
-  assert.ok(missing.indexOf("原工具会话") < missing.indexOf("<details>"), "cause must be visible without opening receipts");
+  assert.match(missing, /原工具会话[^]*?<details open=""><summary>查看详情<\/summary>/, "cause precedes the default-open receipt and remains visible when collapsed");
   assert.match(missing, /新建工具会话/);
   assert.doesNotMatch(render("NATIVE_BINDING_BLOCKED"), /旧版记录未细分原因|新建工具会话<\/span>|新建工具会话<\/button>/);
   assert.match(render("CANCELLED_SESSION_REUSABLE", "cancelled"), /下条消息.*原工具会话/);

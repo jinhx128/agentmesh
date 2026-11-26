@@ -1,5 +1,6 @@
 import type { ConversationView } from "@agentmesh/sdk";
 
+export const memberInitial = (name: string) => Array.from(name)[0];
 export const conversationDraftKey = (workspaceId: string, conversationId: string) => JSON.stringify([workspaceId, conversationId]);
 export function memberProfileErrorMessage(error: unknown): string | undefined {
   const message = error instanceof Error ? error.message : String(error);

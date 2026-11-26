@@ -146,7 +146,11 @@ test("direct executions share one round while overlapping requests and unrelated
   const executions = ["c", "b"].map(id => ({ id: `e${id}`, rootMessageId: first.id, ownerParticipantId: id, delegations: [], state: "active" }) as any);
   for (const loaded of [[b,c], [first,second,b,c,orphan]]) {
     const lookup = new Map(loaded.map(m => [m.id, m]));
-    const { rows } = replyRows(loaded.map(m => ({ type: "message", message: m, position: m.sequence })), lookup, executions);
+    const entries = loaded.map(m => ({ type: "message" as const, message: m, position: m.sequence }));
+    const { rows } = replyRows(entries, lookup, executions);
+    const flat = replyRows(entries, lookup, executions, false).rows;
+    assert.deepEqual(flat.map(row => row.type === "message" ? row.message.id : row.type), lookup.has(first.id)
+      ? ["first", "second", "answer-b", "answer-c", "round", "legacy"] : ["answer-b", "answer-c", "round"]);
     const groups = rows.filter(r => r.type === "round");
     assert.equal(groups.length, 1); const round = groups[0].round;
     assert.equal(round.id, first.id); assert.deepEqual(round.replies.map(m => m.id), [b.id,c.id]);

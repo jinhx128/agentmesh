@@ -2,7 +2,7 @@ import { Alert, Button, Checkbox, Modal, Select, Tooltip } from "@mantine/core";
 import { useEffect, useState } from "react";
 import type { ConversationCommand, ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
-import type { MemberChoice } from "./model.js";
+import { memberInitial, type MemberChoice } from "./model.js";
 import { useToolCatalog } from "./useToolCatalog.js";
 import { MemberEditor, type HistoryCapability } from "./NewConversation.js";
 import { conversationErrorMessage } from "./errors.js";
@@ -75,7 +75,7 @@ export function MemberActions({ conversation, client, onCommand }: {
             classNames={{ tooltip: "member-name-tooltip" }} events={{ hover: true, focus: true, touch: false }} disabled={!!selected}>
             <button type="button" className={isPrimary ? "member-chip is-primary" : "member-chip"}
                 aria-label={label} aria-haspopup="dialog" onClick={() => setSelected(member.id)}>
-                {Array.from(member.name)[0]}
+                {memberInitial(member.name)}
             </button>
         </Tooltip>;
     })}</div>{error && !selected && <ConversationErrorNotice message={error}/>}

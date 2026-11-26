@@ -10,7 +10,7 @@ export interface ReplyRound {
 type Row = ConversationTimelineEntry | { type: "round"; round: ReplyRound };
 
 /** Only an execution root or a delivery receipt establishes which request owns a reply. */
-export function replyRows(entries: ConversationTimelineEntry[], lookup: ReadonlyMap<string, TimelineMessage>, executions: MessageExecution[]) {
+export function replyRows(entries: ConversationTimelineEntry[], lookup: ReadonlyMap<string, TimelineMessage>, executions: MessageExecution[], folded = true) {
   const rounds = new Map<string, ReplyRound>();
   const byExecution = new Map<string, ReplyRound>();
   const byReceipt = new Map<string, string>();
@@ -47,14 +47,16 @@ export function replyRows(entries: ConversationTimelineEntry[], lookup: Readonly
     const m = entry.message;
     if (m.internal && m.executionId) continue;
     const reply = byReply.get(m.id);
-    if (!reply) rows.push(entry);
+    if (!reply || !folded) rows.push(entry);
     const round = rounds.get(m.id) ?? reply;
-    if (round && !placed.has(round.id) && (round.id === m.id || !visibleRoots.has(round.id))) {
+    if (!round || placed.has(round.id)) continue;
+    const position = folded ? round.id === m.id || !visibleRoots.has(round.id) : m.id === (round.replies.at(-1)?.id ?? round.id);
+    if (position) {
       placed.add(round.id);
       rows.push({ type: "round", round });
     }
   }
-  return { rows, rounds };
+  return { rows, rounds, byReply };
 }
 
 export function roundMembers(round: ReplyRound) {

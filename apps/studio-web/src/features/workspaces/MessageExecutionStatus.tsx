@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Alert, Button, Group, Modal, Stack, Text, Textarea } from "@mantine/core";
 import type { ConversationCommand, ConversationView, MessageExecution } from "@agentmesh/sdk";
 import { deliveryExplanation } from "./model.js";
@@ -20,13 +20,15 @@ export function isOrdinaryRun(e: MessageExecution, conversation: ConversationVie
     && !(unresolved && conversation.requestClosures?.some(c => c.executionId === e.id && c.allowed));
 }
 
-export function MessageExecutionStatus({ execution, conversation, messages, onCommand, onDetails, renderEvidence }: {
-  messages?: ReadonlyMap<string, Message>; onDetails?: (id: string, readOnly?: boolean) => void; renderEvidence?: (id: string) => ReactNode;
+export function MessageExecutionStatus({ execution, conversation, messages, onCommand, onDetails, renderEvidence, onSelectReceipt, superseded }: {
+  messages?: ReadonlyMap<string, Message>; onDetails?: (id: string) => void; renderEvidence?: (id: string, readOnly: boolean) => ReactNode;
+  onSelectReceipt?: (id?: string) => void; superseded?: boolean;
   execution: MessageExecution; conversation: ConversationView; onCommand: (command: ConversationCommand) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState<string>();
   const [replaceConfirm, setReplaceConfirm] = useState(false), [replacementScheduled, setReplacementScheduled] = useState(false);
   const [selectedReceipt, setSelectedReceipt] = useState<string>();
+  const [detailsOpen, setDetailsOpen] = useState(!superseded);
   const [reply, setReply] = useState("");
   const terminal = ["completed", "failed", "cancelled"].includes(execution.state);
   const frozen = !!conversation.pendingControl || conversation.state !== "active" || !!conversation.transport?.queue.frozen;
@@ -94,6 +96,11 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     } catch (failure) { setError(conversationErrorMessage(failure)); }
     finally { setBusy(false); }
   };
+  const hasDetails = terminal && (execution.state !== "completed" || !!missingNames);
+  const readOnly = !!superseded || !!summarized && failedSteps.some(step => step.dispatchMessageId === detailId);
+  useEffect(() => {
+    if (hasDetails && detailsOpen && detailId) onDetails?.(detailId);
+  }, [hasDetails, detailsOpen, detailId, onDetails]);
   if (execution.state === "completed" && !missingNames) return null;
   const detailCode = detailId === execution.rootMessageId ? failureCode ?? cancellationCode
     : failedSteps.length === 1 && detailId === failedSteps[0].dispatchMessageId ? failedAttempt?.code : undefined;
@@ -115,7 +122,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     {needsReply && <Textarea aria-label="补充这条请求" placeholder="补充这条请求，继续原会话上下文" value={reply} onChange={event => setReply(event.currentTarget.value)} autosize minRows={1} maxRows={4} maxLength={65536} disabled={frozen || busy || !!execution.pendingControl}/>}
     {notice && !compactFailure && <div className="message-session-notice"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg><span>{notice}</span>{canReplace && <Button size="compact-xs" variant="subtle" disabled={frozen || busy} onClick={() => setReplaceConfirm(true)}>新建工具会话</Button>}</div>}
     {unresolved && <RequestCloseAction closure={closure} conversation={conversation} onCommand={onCommand}/>}
-    {terminal && <details onToggle={e => { if (e.currentTarget.open && detailId) onDetails?.(detailId, summarized && failedSteps.some(step => step.dispatchMessageId === detailId)); }}><summary>查看详情</summary>
+    {terminal && <details open={detailsOpen} onToggle={event => setDetailsOpen(event.currentTarget.open)}><summary onClick={() => onSelectReceipt?.(readOnly ? undefined : detailId)}>查看详情</summary>
     <div className="execution-detail-body">
     {!!execution.delegations.length && <ul>{execution.delegations.map(step => {
       const dispatchId = step.dispatchMessageId;
@@ -126,12 +133,12 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
       return <li key={step.id}><strong>{member(step.ownerParticipantId)}</strong> · {state}{step.failureCode === "DELEGATION_DEPENDENCY_FAILED" && "（前置分工未完成）"}
         {reason && <span className="execution-step-reason">{reason}</span>}
         {failedSteps.length > 1 && dispatchId && step.state === "failed" && onDetails && <button type="button" className="info-inline-action" aria-pressed={detailId === dispatchId}
-          aria-label={`查看 ${member(step.ownerParticipantId)} 的回执`} onClick={() => { setSelectedReceipt(dispatchId); onDetails(dispatchId, summarized); }}>查看回执</button>}
+          aria-label={`查看 ${member(step.ownerParticipantId)} 的回执`} onClick={() => { setSelectedReceipt(dispatchId); onSelectReceipt?.(summarized || superseded ? undefined : dispatchId); }}>查看回执</button>}
       </li>;
     })}{execution.nonParticipation?.map(item => <li key={item.participantId}>{member(item.participantId)} · 未参与：{item.reason}</li>)}</ul>}
     {compactFailure && notice && <p>{notice}</p>}
     {detailCode && <code>{detailCode}</code>}
-    {detailId && renderEvidence?.(detailId)}
+    {detailId && renderEvidence?.(detailId, readOnly)}
     <Text size="xs">已用执行额度 {execution.budget.calls}/{execution.budget.maxCalls} 次 · 累计耗时 {Math.ceil(execution.budget.elapsedMs / 1000)} 秒 · {execution.id}</Text></div></details>}
     {error && <Alert color="orange">{error}</Alert>}
     <Modal opened={replaceConfirm} onClose={() => { if (!busy) setReplaceConfirm(false); }} title={`为 ${target?.name ?? "该成员"} 新建工具会话？`} size="var(--studio-dialog-confirm)" centered><Stack><Text size="sm">原工具会话当前无法读取。新会话将在下次发送时启用，旧工具内部的记忆可能无法保留；公开聊天记录与已授权的内容范围保留。当前消息不会自动重发。</Text><Group justify="flex-end"><Button variant="default" disabled={busy} onClick={() => setReplaceConfirm(false)}>保留原会话</Button><Button loading={busy} disabled={!canReplace || frozen} onClick={() => void replace()}>确认新建</Button></Group></Stack></Modal>

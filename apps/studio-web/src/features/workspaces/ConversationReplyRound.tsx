@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from "react";
-import { Tabs } from "@mantine/core";
+import { Tabs, Tooltip } from "@mantine/core";
+import { memberInitial } from "./model.js";
 import { MessageProgress } from "./MessageProgress.js";
 import { roundMembers, type ReplyRound, type TimelineMessage } from "./reply-rounds.js";
 
-export function ConversationReplyRound({ round, member, renderMessage, phase, statuses, superseded }: {
+export function ConversationReplyRound({ round, member, renderMessage, phase, statuses, superseded, folded, primaryId }: {
   round: ReplyRound; member: (id: string) => string; renderMessage: (m: TimelineMessage, compact: boolean, primaryId: string | null) => ReactNode;
-  phase?: string; statuses: ReactNode; superseded: boolean;
+  phase?: string; folded: boolean; primaryId: string | null; statuses: ReactNode; superseded: boolean;
 }) {
   const [choice, setChoice] = useState<string | null>(null);
   const { ids, primary, failed } = roundMembers(round);
@@ -13,16 +14,23 @@ export function ConversationReplyRound({ round, member, renderMessage, phase, st
   const multiple = ids.length > 1;
   const replies = round.replies.filter(m => m.senderParticipantId === selected);
   const progress = phase && <MessageProgress label={phase} showLabel/>;
-  const renderBody = () => replies.map(m => renderMessage(m, multiple, primary ?? null));
+  const renderBody = () => replies.map(m => renderMessage(m, multiple, primaryId));
   const body = <section className="timeline-round" data-round-id={round.id} aria-label="本轮成员回复">
     {progress}
-    {multiple ? <Tabs className="reply-tabs" value={selected} onChange={setChoice} keepMounted={false}>
-      <Tabs.List aria-label="切换本轮成员回复">{ids.map(id => <Tabs.Tab key={id} value={id} title={member(id)}>
-        <span className="reply-tab-name">{member(id)}</span>{primary === id && <span className="reply-primary">主</span>}
-        {failed.has(id) && <span className="reply-tab-failure" aria-label="执行失败">!</span>}
-      </Tabs.Tab>)}</Tabs.List>
+    {folded && (multiple ? <Tabs className="reply-tabs" value={selected} onChange={setChoice} keepMounted={false}>
+      <Tabs.List aria-label="切换本轮成员回复">{ids.map(id => {
+        const name = member(id), isPrimary = id === primaryId;
+        const label = [name, isPrimary && "主 Agent", failed.has(id) && "执行未完成"].filter(Boolean).join(" · ");
+        return <Tooltip key={id} label={label} position="top" withArrow multiline classNames={{ tooltip: "member-name-tooltip" }} events={{ hover: true, focus: true, touch: false }}>
+          <Tabs.Tab value={id} aria-label={label}>
+            <span className="reply-tab-name">{memberInitial(name)}</span>
+            {isPrimary && <span className="reply-primary">主</span>}
+            {failed.has(id) && <span className="reply-tab-failure" aria-hidden="true">!</span>}
+          </Tabs.Tab>
+        </Tooltip>;
+      })}</Tabs.List>
       {ids.map(id => <Tabs.Panel value={id} key={id}>{id === selected && (replies.length ? renderBody() : <p className="reply-placeholder">{emptyLabel(id, failed, round)}</p>)}</Tabs.Panel>)}
-    </Tabs> : renderBody()}
+    </Tabs> : renderBody())}
     {statuses}
   </section>;
   return superseded ? <details className="timeline-message-version"><summary>旧版本 · 成员回复</summary>{body}</details> : body;
