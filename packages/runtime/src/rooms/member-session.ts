@@ -132,6 +132,17 @@ export class RoomMemberSessionStore {
       return { ...claim, sessionId: providerSessionId };
     });
   }
+  /** Read-only preflight. The actual claim still checks the record under its lock. */
+  matchesResumeConfig(roomId: string, memberId: string, agentId: string, current: string,
+    legacy?: (hash: string) => boolean, refresh?: (hash: string) => boolean): boolean {
+    const key = hash([this.workspace, roomId, memberId]);
+    const directory = roomDirectory(this.root, [key]);
+    this.assertPrivateDirectory(directory);
+    const record = this.read(directory);
+    return record.key === key && record.roomId === roomId && record.workspace === this.workspace
+      && record.memberId === memberId && record.agentId === agentId && record.state === "ready" && record.initialized
+      && matchesConfig(record, current, legacy, refresh);
+  }
   status(roomId: string, memberId: string): Record["state"] | null {
     const key = hash([this.workspace,roomId,memberId]), directory = path.join(this.root,key);
     if (!existsSync(directory)) return null;

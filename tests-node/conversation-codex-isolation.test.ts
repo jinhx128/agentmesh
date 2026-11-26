@@ -91,6 +91,32 @@ test("Codex leaking ambient canaries cannot generate accepted isolation evidence
   await assert.rejects(probeConversationIsolation(profile, root), /ISOLATION_PROBE_FAILED/);
 }, true));
 
+test("Codex retry checks the current config before enqueue and restores the original native context", async () => fixture(async root => {
+  const api = createConversationApi({root: root + "/client-v1", validateProfile: async p => p});
+  const service = await runRuntimeService({directory: root + "/runtime", handler: api.handle, onStart: api.start, onStop: api.stop});
+  const executor = new ConversationExecutor(api, new NativeConversationRunner(api));
+  try {
+    const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(root + "/workspace");
+    const c = (await client.create({workspaceId: ws.id, title: "retry", mode: "single", primaryParticipantIndex: 0, participants: [{profileId: "direct", name: "A", profile}]})).conversationId;
+    await client.send(ws.id, c, "CONTINUITY_abcd"); await executor.tick(); await executor.idle();
+    const config = root + "/source-config/config.toml", previous = readFileSync(config, "utf8");
+    writeFileSync(config, previous + '\n[features]\nexample=true\n');
+    const messageId = (await client.send(ws.id, c, "recall")).messageId!;
+    await executor.tick(); await executor.idle();
+    const failed = api.store.read(ws.id, c), retry = {kind: "retry" as const, messageId};
+    assert.equal(failed.transport!.messages.find(m => m.id === messageId)?.attempts?.at(-1)?.code, "NATIVE_BINDING_CONFIG_CHANGED");
+    await assert.rejects(client.command(ws.id, c, retry, "still-changed", failed.revision), /RETRY_BINDING_CONFIG_CHANGED/);
+    assert.deepEqual(api.store.read(ws.id, c), failed);
+    writeFileSync(config, previous);
+    await client.command(ws.id, c, retry, "restored", failed.revision); await executor.tick(); await executor.idle();
+    const result = api.store.read(ws.id, c);
+    assert.equal(result.transport!.messages.at(-1)?.text, "CONTINUITY_abcd");
+    const calls = JSON.parse(readFileSync(root + "/calls.json", "utf8"));
+    assert.equal(calls.length, 2); assert.ok(calls[1].args.includes("resume"));
+    assert.equal(result.participants[0].sessionEpoch, 1);
+  } finally { await executor.stop(); await service.close(); }
+}));
+
 for (const partial of [false, true]) test(`${partial ? "partial" : "zero"}-history Codex invitation persists isolation and never sends hidden history on fresh or resume`, async () => fixture(async root => {
   let isolationAllowed = true;
   const capability = new ConversationCapabilities(root + "/client-v1");

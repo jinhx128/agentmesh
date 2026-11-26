@@ -334,22 +334,55 @@ test("agy configuration drift records a specific unspawned failure and restoring
   await nativeConversation(root, ["A"], async ({ api, client, executor, workspaceId: w, conversationId: c }) => {
     const send = async (text: string) => { await client.send(w, c, text); await executor.tick(); await executor.idle(); return api.store.read(w, c); };
     assert.equal((await send("first")).turns!.at(-1)!.state, "succeeded");
+    let failedMessageId = "";
     const before = process.env.SSL_CERT_FILE;
     try {
       process.env.SSL_CERT_FILE = "AGY_DIAGNOSTIC_CANARY";
       const failed = await send("second"), attempt = failed.transport!.messages.filter(m => !m.senderParticipantId).at(-1)!.attempts!.at(-1)!;
       assert.equal(attempt.code, "NATIVE_BINDING_CONFIG_CHANGED");
       assert.equal(attempt.unspawned, true); assert.equal(attempt.startedAt, null);
+      failedMessageId = failed.turns!.at(-1)!.messageId;
+      const retry = { kind: "retry" as const, messageId: failedMessageId };
+      const evidence = await client.messageEvidence(w, c, failedMessageId);
+      assert.equal(evidence.nextAction, "check_binding");
+      for (let i = 0; i < 2; i++) await assert.rejects(client.command(w, c, retry, "rejected-" + i, failed.revision), /RETRY_BINDING_CONFIG_CHANGED/);
+      assert.deepEqual(api.store.read(w, c), failed, "failed checks neither enqueue nor spend attempts or change the epoch");
       const diagnostic = JSON.parse(readFileSync(root + "/client-v1/activity/" + w + "/conversation-failures/" + failed.turns!.at(-1)!.id + ".json", "utf8"));
       assert.equal(diagnostic.stage, "binding.claim"); assert.equal(diagnostic.code, attempt.code);
       assert.equal(JSON.stringify(diagnostic).includes("AGY_DIAGNOSTIC_CANARY"), false);
       assert.equal(JSON.stringify(diagnostic).includes("second"), false);
     } finally { if (before === undefined) delete process.env.SSL_CERT_FILE; else process.env.SSL_CERT_FILE = before; }
-    assert.equal((await send("third")).turns!.at(-1)!.state, "succeeded");
+    await client.command(w, c, { kind: "retry", messageId: failedMessageId }, "repaired", api.store.read(w, c).revision);
+    await executor.tick(); await executor.idle();
+    assert.equal(api.store.read(w, c).turns!.at(-1)!.state, "succeeded");
     const prompts = readFileSync(root + "/rpc.jsonl", "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(v => v.method === "session/prompt");
     assert.equal(prompts.length, 2); assert.equal(prompts[0].params.sessionId, prompts[1].params.sessionId);
   });
 }));
+test("confirmed config-drift replacement retries exactly the original message in a new epoch", async () => fixture(async root => {
+  await nativeConversation(root, ["A"], async ({ api, client, executor, workspaceId: w, conversationId: c }) => {
+    await client.send(w, c, "first"); await executor.tick(); await executor.idle();
+    const before = process.env.SSL_CERT_FILE;
+    try {
+      process.env.SSL_CERT_FILE = "REPLACEMENT_TEST";
+      const sent = await client.send(w, c, "second"); await executor.tick(); await executor.idle();
+      const failed = api.store.read(w, c), member = failed.participants[0];
+      assert.equal(failed.turns!.at(-1)!.state, "failed");
+      const retry = {kind: "retry" as const, messageId: sent.messageId!, replacement: {participantId: member.id, expectedEpoch: member.sessionEpoch}};
+      await assert.rejects(client.command(w, c, {...retry, replacement: {...retry.replacement, expectedEpoch: 2}}, "stale", failed.revision), /RETRY_BINDING_STALE/);
+      assert.deepEqual(api.store.read(w, c), failed);
+      const receipt = await client.command(w, c, retry, "confirmed", failed.revision);
+      assert.deepEqual(await client.command(w, c, retry, "confirmed", failed.revision), receipt);
+      await executor.tick(); await executor.idle();
+      const final = api.store.read(w, c), turns = final.turns!.filter(t => t.messageId === sent.messageId);
+      assert.deepEqual(turns.map(t => [t.epoch, t.state]), [[1, "failed"], [2, "succeeded"]]);
+      assert.equal(final.transport!.messages.filter(m => !m.senderParticipantId).length, 2);
+      assert.equal(final.transport!.events.filter(e => e.kind === "conversation.retry").length, 1);
+      assert.equal(rpc(root).filter(call => call.method === "session/new").length, 2);
+    } finally { if (before === undefined) delete process.env.SSL_CERT_FILE; else process.env.SSL_CERT_FILE = before; }
+  });
+}));
+
 test("agy desktop and terminal presentation environments resume the same native session", async () => fixture(async root => {
   await nativeConversation(root, ["A"], async ({ api, client, executor, workspaceId: w, conversationId: c }) => {
     const send = async (text: string) => { await client.send(w, c, text); await executor.tick(); await executor.idle(); return api.store.read(w, c); };
