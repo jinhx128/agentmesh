@@ -192,7 +192,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
           if (coordination !== undefined && !(await onCoordinationChange?.(coordination))) return;
           if (ids) onOptions({ participantIds: ids });
       }}/>
-    <span className="composer-routing-summary" title={routingLabel}>{routingLabel}</span>
+    <span className="composer-routing-summary" tabIndex={0} title={routingLabel}>{routingLabel}</span>
   </div>
     <Group gap="xs" className="composer-send-actions">
       {control === "pause" && hasDraft && <MessageActionButton action="send" label="发送消息" disabled={!canSend} onClick={() => void send()}/>}

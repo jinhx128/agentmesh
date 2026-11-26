@@ -35,8 +35,8 @@ export function ComposerRecipientPicker({ choices, participantIds, primaryId, co
             }
         }
     };
-    return <Popover position="top-end" offset={6} width="min(288px, calc(100vw - 24px))" withinPortal trapFocus onChange={changeOpened}>
-        <Popover.Target><button type="button" className="composer-routing-trigger" disabled={applying} title={routingLabel}>选择成员<ChevronIcon open size={14}/></button></Popover.Target>
+    return <Popover position="top-start" offset={6} width="min(288px, calc(100vw - 24px))" withinPortal trapFocus onChange={changeOpened}>
+        <Popover.Target><button type="button" className="composer-routing-trigger" disabled={applying} title={routingLabel}>成员<ChevronIcon open size={14}/></button></Popover.Target>
         <Popover.Dropdown className="composer-recipient-menu">
             {draft && <>
                 <div className="composer-recipient-heading">

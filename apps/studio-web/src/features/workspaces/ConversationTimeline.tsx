@@ -58,7 +58,7 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
       const hasExecution = roots.has(message.id) || executions.length > 0;
       const deliveryProblem = !message.senderParticipantId && ["failed", "unknown"].includes(message.status) && !hasExecution;
       const deliveryPending = !message.senderParticipantId && (message.status === "queued" || !hasExecution && message.status === "running");
-      const recipientLabel = message.routing?.mode === "coordinated" ? coordinatedLabel(conversation, message.addressedParticipantIds, message.routing.coordinatorParticipantId) : `发到本会话 · ${recipients} 接收`;
+      const recipientLabel = message.routing?.mode === "coordinated" ? coordinatedLabel(conversation, message.addressedParticipantIds, message.routing.coordinatorParticipantId) : recipients ? `${recipients} 接收` : "";
       const isLast = !!onEdit && conversation.capabilities?.messageRevisions && message.id === conversation.lastUserMessageId && !message.senderParticipantId && !message.internal && conversation.state !== "deleted";
       const source = message.executionId ? visible.find(m => m.supersededBy && (m.executionId === message.executionId || conversation.executions?.some(e => e.id === message.executionId && e.rootMessageId === m.id))) : undefined;
       const old = !!message.supersededBy || !!source || !!conversation.messageRevisionStatus?.supersededMessageIds.includes(message.id) || visible.some(m => m.supersededBy && m.deliveries?.some(d => d.outputMessageId === message.id));
@@ -72,8 +72,7 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
           {message.senderParticipantId && !message.internal ? <MemberReply text={body}/> :
             <div className="timeline-message-text">{renderWebLinks(body, false, message.id)}</div>}
           {!!message.attachmentIds?.length && <div className="timeline-message-files">{message.attachmentIds.map(id => { const attachment = conversation.attachments?.find(a => a.id === id); return <button key={id} className="timeline-file-reference" onClick={() => onAttachment(id)}>▱ {attachment?.name ?? "附件不可用"}{attachment ? ` · ${attachment.size} 字节` : ""}</button>; })}</div>}
-          {executions.map(execution => <MessageExecutionStatus key={execution.id} execution={execution} conversation={conversation} messages={lookup} onCommand={onCommand} onDetails={onEvidence} renderEvidence={renderEvidence}/>)}
-          {work && <><details className="timeline-legacy-work"><summary>历史工作 · {work.goal.title} · {statusName(work.goal.state)}</summary><ul>{work.tasks.map(t => <li key={t.id}>{statusName(t.state)} · {t.title}{t.ownerId ? ` · ${member(t.ownerId)}` : ""}</li>)}</ul></details><RequestCloseAction closure={conversation.requestClosures?.find(item => item.workItemId === work.goal.id)} conversation={conversation} onCommand={onCommand}/></>}
+          {work && <details className="timeline-legacy-work"><summary>历史工作 · {work.goal.title} · {statusName(work.goal.state)}</summary><ul>{work.tasks.map(t => <li key={t.id}>{statusName(t.state)} · {t.title}{t.ownerId ? ` · ${member(t.ownerId)}` : ""}</li>)}</ul></details>}
           {message.previousVersions?.length ? <details className="timeline-message-version"><summary>修改前的版本（{message.previousVersions.length}）</summary>{message.previousVersions.map(v => <div key={v.revision}><small>版本 {v.revision + 1} · {v.addressedParticipantIds.map(member).join("、")} · {new Date(v.revisedAt).toLocaleString("zh-CN")}</small><p className="timeline-message-text">{renderWebLinks(v.text, false, `version:${v.revision}`)}</p>{v.attachmentIds.map(id => <button key={id} onClick={() => onAttachment(id)}>{conversation.attachments?.find(a => a.id === id)?.name ?? "旧附件"}</button>)}</div>)}</details> : null}
           {!old && <IntentMessageActions message={message} onCommand={onCommand}/>}
           {deliveryProblem && message.intentStatus !== "failed" && <Alert color="orange" mt="xs">{deliveryExplanation(message.status, failureCode)}</Alert>}
@@ -84,6 +83,8 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
           <MessageFooter message={message} body={body} revision={conversation.revision} superseded={old} disabled={!!conversation.pendingControl || conversation.state === "deleted"}
             onRevise={isLast ? () => onEdit(message) : undefined} onCommand={onCommand}/>
         </div>
+        {executions.map(execution => <MessageExecutionStatus key={execution.id} execution={execution} conversation={conversation} messages={lookup} onCommand={onCommand} onDetails={onEvidence} renderEvidence={renderEvidence}/>)}
+        {work && <RequestCloseAction closure={conversation.requestClosures?.find(item => item.workItemId === work.goal.id)} conversation={conversation} onCommand={onCommand}/>}
       </article>;
       return old ? <details key={message.id} className="timeline-message-version"><summary>旧版本 · {name}{message.supersededBy ? "的请求" : "的回复"}</summary>{article}</details> : article;
     })}
