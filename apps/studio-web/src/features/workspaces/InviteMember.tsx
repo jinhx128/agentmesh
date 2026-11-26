@@ -125,10 +125,10 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
     <div className="invite-member-scroll">
       <MemberEditor member={member} tools={tools} client={client} plain showHistoryIsolation={false} onChange={next => { if (next.toolId !== member.toolId || next.model !== member.model || next.reasoningEffort !== member.reasoningEffort) setCapability(undefined); setMember(next); }} />
       <section className="invite-history-section" aria-label="提供给新成员的历史记录">
-        <div className="invite-history-heading"><h3>加入前的聊天记录</h3>
+        <div className="invite-history-heading"><h3>提供给新成员的聊天记录</h3>
+          <span className="invite-history-description">已勾选 {selected.length} / {snapshot ? count : "…"} 条{count > historyLimit && ` · 显示最近 ${messages.length} 条`}</span>
           <Button size="compact-xs" variant="subtle" aria-busy={operation === "refresh"} aria-disabled={busy} disabled={!conversation} leftSection={<RefreshHistoryIcon/>} onClick={() => { if (conversation && !busy) void refresh(conversation.id, selected); }}>刷新</Button>
         </div>
-        <p className="invite-history-description">共 {snapshot ? count : "…"} 条 · 已勾选 {selected.length} 条{count > historyLimit && ` · 展示最近 ${messages.length} 条（最多 30 条）`}<span>勾选要提供给新成员的旧记录，不选则不提供。</span></p>
         <div className="invite-history-table-wrap">
           <table className="invite-history-table" aria-label="可选择的历史记录">
             <thead><tr><th scope="col" className="invite-history-sequence">序号</th><th scope="col" className="invite-history-check"><Checkbox size="xs" aria-label={`全选全部 ${count} 条旧记录`} title={count > 1000 ? "最多选择 1000 条，无法全选" : `全选全部 ${count} 条旧记录`} aria-disabled={busy} disabled={needsRefresh || !snapshot || !count || count > 1000} checked={allSelected} indeterminate={!allSelected && selected.length > 0} onChange={event => void selectAll(event.currentTarget.checked)}/></th><th scope="col" className="invite-history-sender">发送者</th><th scope="col">消息内容</th><th scope="col" className="invite-history-time">发送时间</th></tr></thead>

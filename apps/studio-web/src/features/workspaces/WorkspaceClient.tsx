@@ -77,6 +77,7 @@ export function WorkspaceClient() {
         requestId: string;
         initialRequestId: string;
     } | undefined>(undefined);
+    const evidenceRequest = useRef(0);
     const workspaceRef = useRef(workspaceId), openGeneration = useRef(0);
     workspaceRef.current = workspaceId;
     const draftKey = conversationDraftKey(workspaceId, selected);
@@ -273,6 +274,16 @@ export function WorkspaceClient() {
             setRecordsLoading(false);
         }
     };
+    const loadEvidence = async (id: string, readOnly = false) => {
+        const key = draftKey, request = ++evidenceRequest.current;
+        const stillSelected = () => selectedRef.current === key && request === evidenceRequest.current;
+        try {
+            const value = await client.getJson<MessageEvidence>(route(workspaceId, selected, "/messages/" + id + "/evidence"));
+            if (stillSelected()) setEvidence(readOnly ? { ...value, canRetry: false } : value);
+        } catch (failure) {
+            if (stillSelected()) setError(errorText(failure));
+        }
+    };
     const perform = async (command: ConversationCommand, revision = current?.revision) => {
         if (!current)
             return;
@@ -335,8 +346,7 @@ export function WorkspaceClient() {
         <ConversationQueueNotice conversation={current} reconnecting={reconnecting}/>
         {historyError && <ConversationErrorNotice message={historyError}/>}
         <ConversationScrollArea key={`messages:${draftKey}`} messageIds={(page?.entries ?? []).map(entry => entry.type === "message" ? entry.message.id : `system:${entry.event.sequence}`)} followVersion={messageScrollVersion} onEarlier={page?.hasMore ? loadEarlier : undefined}><ConversationTimeline reconnecting={reconnecting} conversation={current} messages={page?.messages ?? []} onEdit={message => { if (busy || composerUploading) { setError("请先等待当前发送或附件上传完成，再修改消息。"); return; } setRevisionDrafts(value => ({ ...value, [draftKey]: value[draftKey] ?? { message, text: message.text, options: { participantIds: [...message.addressedParticipantIds], attachmentIds: [...(message.attachmentIds ?? [])] } } })); }} entries={page?.entries} onCommand={perform} onChoice={message => { const work = current.work?.find(w => w.goal.id === message.intentProposal?.targetWorkItemId); if (!work)
-                    return; setControlTarget({ workspaceId, conversationId: selected, revision: current.revision, title: work.goal.title, action: message.intentProposal?.action === "work.accept" ? "accept" : "cancel", resultText: page?.messages.find(m => m.id === work.resultMessageId)?.text, command: { kind: "intent.resolve", messageId: message.id, decision: "confirm_control", expectedWorkRevision: work.goal.revision, expectedAuthorityRevision: work.authority.authorityRevision, ...(message.intentProposal?.action === "work.accept" ? { expectedResultRevision: work.resultRevision } : {}) } }); }} onEvidence={id => { const key = draftKey; void client.getJson<MessageEvidence>(route(workspaceId, selected, "/messages/" + id + "/evidence")).then(value => { if (selectedRef.current === key)
-                    setEvidence(value); }).catch(failure => setError(errorText(failure))); }} evidence={evidence} onRecovery={() => setSettings(true)} onAttachment={openAttachment}/>
+                    return; setControlTarget({ workspaceId, conversationId: selected, revision: current.revision, title: work.goal.title, action: message.intentProposal?.action === "work.accept" ? "accept" : "cancel", resultText: page?.messages.find(m => m.id === work.resultMessageId)?.text, command: { kind: "intent.resolve", messageId: message.id, decision: "confirm_control", expectedWorkRevision: work.goal.revision, expectedAuthorityRevision: work.authority.authorityRevision, ...(message.intentProposal?.action === "work.accept" ? { expectedResultRevision: work.resultRevision } : {}) } }); }} onEvidence={loadEvidence} evidence={evidence} onRecovery={() => setSettings(true)} onAttachment={openAttachment}/>
             {page && current.workspaceId === workspaceId && current.id === selected && <ConversationReadMarker key={conversationDraftKey(workspaceId, selected)} client={client} workspaceId={workspaceId} conversationId={selected} sequence={page.messages.at(-1)?.sequence ?? 0}/>}
         </ConversationScrollArea>
         {localProgress && <Alert color="blue">{localProgress}</Alert>}

@@ -15,7 +15,7 @@ const statusName = (s: string) => ({ queued: "已保存 · 排队中", running: 
 export function ConversationTimeline({ conversation, reconnecting, messages, entries, onCommand, onEvidence, evidence, onRecovery, onAttachment, onEdit }: {
   conversation: ConversationView; reconnecting?: boolean; messages: Message[]; entries?: ConversationTimelineEntry[];
   onCommand: (command: ConversationCommand, revision?: number) => Promise<void>;
-  onChoice?: (message: Message) => void; onEvidence: (id: string) => void; evidence?: MessageEvidence;
+  onChoice?: (message: Message) => void; onEvidence: (id: string, readOnly?: boolean) => void; evidence?: MessageEvidence;
   onRecovery: () => void; onAttachment: (id: string) => void;
   onEdit?: (message: Message) => void;
 }) {
@@ -42,7 +42,20 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     attached.push(execution);
     anchors.set(anchor, attached);
   }
-  const renderEvidence = (id: string) => evidence?.messageId === id ? <div className="timeline-evidence"><p>{evidence.reason}</p>{lookup.get(id)?.classificationAttempts?.map(attempt => <p key={attempt.id}>旧版判断 · {statusName(attempt.state)}{attempt.code ? ` · ${attempt.code}` : ""}{attempt.processGroup ? ` · 进程组 ${attempt.processGroup.pid}` : ""}</p>)}{evidence.attempts.map(a => <p key={a.id}>epoch {a.epoch} · {statusName(a.state)} · {a.unspawned ? "确认未启动" : "可能已执行"}</p>)}{evidence.nextAction === "permit_recovery" && <Button size="compact-xs" onClick={onRecovery}>打开恢复中心</Button>}{evidence.canRetry && lookup.get(id)?.status === "failed" && (evidence.nextAction === "check_binding" ? <BindingRetryActions key={id} messageId={id} member={conversation.participants.find(p => p.id === lookup.get(id)?.deliveries?.find(d => d.turnId === evidence.attempts.at(-1)?.id)?.participantId)} attemptEpoch={evidence.attempts.at(-1)!.epoch} onCommand={onCommand}/> : <Button size="compact-xs" onClick={() => void onCommand({ kind: "retry", messageId: id }).catch(failure => setCommandError(failure instanceof Error ? failure.message : "重试未完成，请核对后再试。"))}>重试这条消息</Button>)}</div> : <span>读取证据中…</span>;
+  const renderEvidence = (id: string) => {
+    if (evidence?.messageId !== id) return <span>读取证据中…</span>;
+    const message = lookup.get(id), latest = evidence.attempts.at(-1);
+    const reason = evidence.code === "succeeded" ? "这条消息已处理完成。"
+      : evidence.code === "NATIVE_BINDING_CONFIG_CHANGED" && !evidence.canRetry ? "工具配置或启动环境与原会话不匹配，本次未启动。" : evidence.reason;
+    return <div className="timeline-evidence"><p>{reason}</p>
+      {message?.classificationAttempts?.map(attempt => <p key={attempt.id}>旧版判断 · {statusName(attempt.state)}{attempt.code ? ` · ${attempt.code}` : ""}{attempt.processGroup ? ` · 进程组 ${attempt.processGroup.pid}` : ""}</p>)}
+      {evidence.attempts.map((attempt, index) => <p key={attempt.id}>第 {index + 1} 次 · {statusName(attempt.state)}{attempt.unspawned ? " · 确认未启动" : attempt.state === "succeeded" ? "" : attempt.startedAt ? " · 已启动" : " · 可能已执行"}</p>)}
+      {evidence.nextAction === "permit_recovery" && <Button size="compact-xs" onClick={onRecovery}>打开恢复中心</Button>}
+      {evidence.canRetry && message?.status === "failed" && (evidence.nextAction === "check_binding" && latest
+        ? <BindingRetryActions key={id} messageId={id} member={conversation.participants.find(p => p.id === message.deliveries?.find(d => d.turnId === latest.id)?.participantId)} attemptEpoch={latest.epoch} onCommand={onCommand}/>
+        : <Button size="compact-xs" onClick={() => void onCommand({ kind: "retry", messageId: id }).catch(failure => setCommandError(failure instanceof Error ? failure.message : "重试未完成，请核对后再试。"))}>重试这条消息</Button>)}
+    </div>;
+  };
   const timeline: ConversationTimelineEntry[] = entries ?? visible.map(message => ({ type: "message", message, position: message.sequence }));
   const legacy = timeline.filter((entry): entry is Extract<ConversationTimelineEntry, { type: "system" }> => entry.type === "system" && !!entry.legacy);
   return <div className="conversation-timeline" role="log" aria-label="当前会话全部成员的统一消息记录">

@@ -101,3 +101,18 @@ test("partial team failures stay with their final summary across overlapping req
   assert.match(interrupted[1], /未生成最终汇总/);
   assert.doesNotMatch(interrupted[2], /未生成最终汇总/);
 });
+
+test("multiple failed assignments show each dispatch receipt, independent of the coordinator's successful retry", () => {
+  const steps = ["b", "c"].map(id => ({ id, state: "failed", ownerParticipantId: id, dispatchMessageId: `dispatch-${id}` }));
+  const messages = steps.map((step, i) => ({ id: step.dispatchMessageId,
+    deliveries: [{ participantId: step.ownerParticipantId, turnId: step.id }],
+    attempts: [{ id: step.id, state: "failed", code: i ? "PROVIDER_PREPARE_FAILED" : "NATIVE_BINDING_CONFIG_CHANGED" }],
+  }));
+  const html = render(React.createElement(MessageExecutionStatus, {
+    execution: { id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "failed", delegations: steps, budget: { calls: 4, maxCalls: 8, elapsedMs: 0 } } as any,
+    messages: new Map(messages.map(m => [m.id, m as any])), conversation: value, async onCommand() {}, onDetails() {}, renderEvidence: id => `receipt:${id}`,
+  }));
+  assert.match(html, /B<\/strong>[^<]*未完成[^]*?工具配置与原会话不匹配/);
+  assert.match(html, /C<\/strong>[^<]*未完成[^]*?工具准备失败/);
+  assert.doesNotMatch(html, /receipt:root/);
+});
