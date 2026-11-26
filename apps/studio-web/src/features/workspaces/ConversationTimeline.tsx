@@ -40,7 +40,7 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
       {evidence.attempts.map((attempt, index) => <p key={attempt.id}>第 {index + 1} 次 · {statusName(attempt.state)}{attempt.unspawned ? " · 确认未启动" : attempt.state === "succeeded" ? "" : attempt.startedAt ? " · 已启动" : " · 可能已执行"}</p>)}
       {evidence.nextAction === "permit_recovery" && <Button size="compact-xs" onClick={onRecovery}>打开恢复中心</Button>}
       {!readOnly && evidence.canRetry && message?.status === "failed" && (evidence.nextAction === "check_binding" && latest
-        ? <BindingRetryActions key={id} messageId={id} member={conversation.participants.find(p => p.id === message.deliveries?.find(d => d.turnId === latest.id)?.participantId)} attemptEpoch={latest.epoch} onCommand={onCommand}/>
+        ? <BindingRetryActions checkOnly={evidence.code === "NATIVE_RESUME_CHECK_UNAVAILABLE"} key={id} messageId={id} member={conversation.participants.find(p => p.id === message.deliveries?.find(d => d.turnId === latest.id)?.participantId)} attemptEpoch={latest.epoch} onCommand={onCommand}/>
         : <Button size="compact-xs" onClick={() => void onCommand({ kind: "retry", messageId: id }).catch(failure => setCommandError(failure instanceof Error ? failure.message : "重试未完成，请核对后再试。"))}>重试这条消息</Button>)}
     </div>;
   };

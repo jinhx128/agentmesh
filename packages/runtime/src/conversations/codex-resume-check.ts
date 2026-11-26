@@ -11,22 +11,24 @@ const configResult = z.object({ config: z.looseObject({ model_provider: provider
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value, (_key, entry) => entry && typeof entry === "object" && !Array.isArray(entry)
   ? Object.fromEntries(Object.keys(entry).sort().map(key => [key, entry[key]])) : entry)).digest("hex");
-export function codexResumeConfirmation(recordToken: string, routeHash: string): string {
-  return createHash("sha256").update(JSON.stringify([recordToken, routeHash])).digest("hex");
+export function codexResumeConfirmation(recordToken: string, approvalHash: string): string {
+  return hash([recordToken, approvalHash]);
 }
 
 /** Ask the selected CLI for metadata only. Keep native IDs, credentials and the thread preview in memory. */
 export function checkCodexResume(command: string, env: NodeJS.ProcessEnv, cwd: string, sessionId?: string, policy?: Pick<CodexBindingProof, "invocationHash" | "settingsHash">) {
-  type Check = { provider: string; host?: string; routeHash: string; proof?: CodexBindingProof };
-  return new Promise<Check | null>(resolve => {
+  type Check = { provider: string; host?: string; routeHash: string; approvalHash: string; proof?: CodexBindingProof };
+  return new Promise<Check | "identity_mismatch" | null>(resolve => {
+    let mismatch = false;
     let result: Check | null = null;
     let previousProvider: string | undefined;
     const child = execFile(command, ["app-server", "--listen", "stdio://"], { cwd, env, timeout: 5000, maxBuffer: 512 * 1024, killSignal: "SIGKILL" },
-      error => resolve(error ? null : result));
+      error => resolve(mismatch ? "identity_mismatch" : error ? null : result));
     const send = (value: object) => child.stdin?.write(JSON.stringify(value) + "\n");
     const readConfig = () => send({ id: 3, method: "config/read", params: { cwd, includeLayers: false } });
     const stop = () => { result = null; child.kill("SIGKILL"); };
     child.stdin!.on("error", stop);
+    const rejectIdentity = () => { mismatch = true; stop(); };
     const lines = createInterface({ input: child.stdout! });
     lines.on("line", line => {
       try {
@@ -39,13 +41,13 @@ export function checkCodexResume(command: string, env: NodeJS.ProcessEnv, cwd: s
           else readConfig();
         } else if (rpc.id === 2) {
           const { thread } = threadResult.parse(rpc.result);
-          if (thread.id !== sessionId || thread.cwd !== cwd) return stop();
+          if (thread.id !== sessionId || thread.cwd !== cwd) return rejectIdentity();
           previousProvider = thread.modelProvider;
           readConfig();
         } else if (rpc.id === 3 && (!sessionId || previousProvider)) {
           const { config } = configResult.parse(rpc.result);
           const provider = config.model_provider ?? "openai";
-          if (sessionId && provider !== previousProvider) return stop();
+          if (sessionId && provider !== previousProvider) return rejectIdentity();
           const definition = config.model_providers?.[provider];
           const route = definition?.base_url;
           const url = route ? new URL(route) : null;
@@ -59,8 +61,9 @@ export function checkCodexResume(command: string, env: NodeJS.ProcessEnv, cwd: s
           const knownProviderKeys = ["name", "base_url", "wire_api", "env_key", "experimental_bearer_token", "requires_openai_auth", "supports_websockets", "supports_standalone_web_search"];
           const canProve = policy && url && definition?.requires_openai_auth === false && credential
             && !/redacted|^\*+$/i.test(credential) && Object.entries(definition).every(([key, value]) => value == null || knownProviderKeys.includes(key));
-          result = { provider, ...(url && { host: url.host }), routeHash,
-            ...(canProve && { proof: { ...policy, routeHash, effectiveHash: hash(config) } }) };
+          const effectiveHash = hash(config);
+          result = { provider, ...(url && { host: url.host }), routeHash, approvalHash: hash([routeHash, effectiveHash, policy ?? null]),
+            ...(canProve && { proof: { ...policy, routeHash, effectiveHash } }) };
           child.stdin?.end();
         } else stop();
       } catch { stop(); }

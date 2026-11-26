@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, realpathSync, readFileSync, writeFileSync, renameSync, rmSync, existsSync, readdirSync, readlinkSync as fsReadLink } from "node:fs";
 import os from "node:os";
+import type { Conversation } from "../packages/core/src/conversations.js";
 import path from "node:path";
 import test from "node:test";
 import { prepareConversationProvider } from "../packages/runtime/src/conversations/provider.js";
@@ -41,6 +42,7 @@ else {
  const file=path.join(process.env.CODEX_HOME,'fixture-session.json'),resume=a.includes('resume'),id=resume?a.find(v=>/^thread_/.test(v)):'thread_'+require('node:crypto').randomUUID();
  const secret=/CONTINUITY_[a-f0-9-]+/.exec(prompt)?.[0];
  if(!resume)fs.writeFileSync(file,JSON.stringify({id,secret}),{mode:0o600});
+ const switchFile=path.join(process.env.CODEX_HOME,'fixture-switch-once.json'); if(fs.existsSync(switchFile))fs.renameSync(switchFile,path.join(process.env.CODEX_HOME,'fixture-probe.json'));
  const isolated=options.project_doc_max_bytes==='0';
  const ambient=fs.existsSync(path.join(process.cwd(),'AGENTS.md'))?fs.readFileSync(path.join(process.cwd(),'AGENTS.md'),'utf8'):'';
  const text=secret?'ACK':resume?JSON.parse(fs.readFileSync(file)).secret||'UNKNOWN':(!isolated||${leak})?ambient||'UNKNOWN':'UNKNOWN';
@@ -115,9 +117,10 @@ test("Codex retry checks the current config before enqueue and restores the orig
     await executor.tick(); await executor.idle();
     const failed = api.store.read(ws.id, c), retry = {kind: "retry" as const, messageId};
     assert.equal(failed.transport!.messages.find(m => m.id === messageId)?.attempts?.at(-1)?.code, "NATIVE_BINDING_CONFIG_CHANGED");
-    await assert.rejects(client.command(ws.id, c, retry, "still-changed", failed.revision), /RETRY_BINDING_CONFIG_CHANGED/);
+    await assert.rejects(client.command(ws.id, c, retry, "still-changed", failed.revision), /RETRY_NATIVE_CHECK_UNAVAILABLE/);
     assert.deepEqual(api.store.read(ws.id, c), failed);
     writeFileSync(config, previous);
+    writeFileSync(root + "/source-config/fixture-probe.json", JSON.stringify({provider:"local"}));
     await client.command(ws.id, c, retry, "restored", failed.revision); await executor.tick(); await executor.idle();
     const result = api.store.read(ws.id, c);
     assert.equal(result.transport!.messages.at(-1)?.text, "CONTINUITY_abcd");
@@ -166,6 +169,72 @@ test("explicit Codex retry verifies the owned native context and pins consent to
     const calls = JSON.parse(readFileSync(root + "/calls.json", "utf8")); assert.equal(calls.length, 2);
     const original = JSON.parse(readFileSync(root + "/source-config/fixture-session.json", "utf8")); assert.ok(calls[1].args.includes(original.id));
   } finally { await executor.stop(); await service.close(); }
+}));
+
+async function withCodexEnrollment(run: (f: {
+  root: string; meta: string; client: ConversationClient; workspaceId: string; id: string;
+  snapshot: () => Conversation;
+  send: (text: string) => Promise<void>; tick: () => Promise<void>;
+}) => Promise<void>) {
+  await fixture(async root => {
+    const saved = process.env.AM_FIXTURE_KEY;
+    process.env.AM_FIXTURE_KEY = "fixture";
+    const api = createConversationApi({ root: root + "/client-v1", validateProfile: async p => p });
+    const service = await runRuntimeService({ directory: root + "/runtime", handler: api.handle, onStart: api.start, onStop: api.stop });
+    const executor = new ConversationExecutor(api, new NativeConversationRunner(api));
+    try {
+      const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(root + "/workspace");
+      const { conversationId: id } = await client.create({ workspaceId: ws.id, title: "enrollment", mode: "single", primaryParticipantIndex: 0,
+        participants: [{ profileId: "direct", name: "A", profile }] });
+      const tick = async () => { await executor.tick(); await executor.idle(); };
+      await run({ root, meta: root + "/source-config/fixture-probe.json", workspaceId: ws.id, id, client, tick,
+        snapshot: () => api.store.read(ws.id, id), send: async text => { await client.send(ws.id, id, text); await tick(); } });
+    } finally {
+      if (saved === undefined) delete process.env.AM_FIXTURE_KEY; else process.env.AM_FIXTURE_KEY = saved;
+      await executor.stop(); await service.close();
+    }
+  });
+}
+
+test("compatible legacy Codex thread enrolls on a normal resume and retains its context after another settings save", () => withCodexEnrollment(async f => {
+  // No metadata was available when this legacy binding was created.
+  await f.send("CONTINUITY_abcd");
+  const file = path.join(path.dirname(f.snapshot().providerSessionBindings[0].cwdPath), "binding.json");
+  const binding = () => JSON.parse(readFileSync(file, "utf8"));
+  const calls = (): {args: string[]}[] => JSON.parse(readFileSync(f.root + "/calls.json", "utf8"));
+  const old = binding(); assert.equal(old.codexProof, undefined);
+  writeFileSync(f.meta, JSON.stringify({ provider: "local" }));
+  await f.send("recall"); assert.ok(binding().codexProof);
+  const settings = f.root + "/source-config/config.toml";
+  writeFileSync(settings + ".new", readFileSync(settings, "utf8") + "\n# saved again\n"); renameSync(settings + ".new", settings);
+  await f.send("recall again");
+  assert.equal(f.snapshot().transport!.messages.at(-1)?.text, "CONTINUITY_abcd");
+  assert.equal(binding().epoch, old.epoch); assert.equal(calls().length, 3);
+  assert.ok(calls().slice(1).every(call => call.args.includes(old.sessionId)));
+
+  rmSync(f.meta); await f.send("temporary outage");
+  const failed = f.snapshot(), last = failed.transport!.messages.at(-1)!;
+  assert.equal(last.attempts!.at(-1)!.code, "NATIVE_RESUME_CHECK_UNAVAILABLE");
+  const retry = () => f.client.command(f.workspaceId, f.id, { kind: "retry", messageId: last.id }, crypto.randomUUID(), failed.revision);
+  for (let i = 0; i < 3; i++) await assert.rejects(retry(), /RETRY_NATIVE_CHECK_UNAVAILABLE/);
+  assert.deepEqual(f.snapshot(), failed); assert.equal(calls().length, 3);
+  writeFileSync(f.meta, JSON.stringify({ provider: "local" })); await retry(); await f.tick();
+  assert.equal(calls().length, 4); assert.equal(binding().sessionId, old.sessionId);
+}));
+
+test("a managed route change during Codex enrollment never blesses the new route or replays the first turn", () => withCodexEnrollment(async f => {
+  writeFileSync(f.meta, JSON.stringify({ provider: "local" }));
+  writeFileSync(f.root + "/source-config/fixture-switch-once.json", JSON.stringify({ provider: "local", url: "https://other.invalid/v1" }));
+  await f.send("CONTINUITY_abcd");
+  const file = path.join(path.dirname(f.snapshot().providerSessionBindings[0].cwdPath), "binding.json");
+  const binding = () => JSON.parse(readFileSync(file, "utf8")), first = binding();
+  assert.equal(f.snapshot().turns!.at(-1)!.state, "succeeded"); assert.equal(first.codexProof, undefined);
+  await f.send("wrong destination");
+  assert.equal(f.snapshot().transport!.messages.at(-1)!.attempts!.at(-1)!.code, "NATIVE_BINDING_CONFIG_CHANGED");
+  assert.equal(JSON.parse(readFileSync(f.root + "/calls.json", "utf8")).length, 1);
+  writeFileSync(f.meta, JSON.stringify({ provider: "local" })); await f.send("recall");
+  assert.equal(f.snapshot().transport!.messages.at(-1)!.text, "CONTINUITY_abcd");
+  assert.ok(binding().codexProof); assert.equal(binding().sessionId, first.sessionId);
 }));
 
 test("verified Codex control binding survives a harmless settings rewrite but fences a different effective endpoint", async () => fixture(async root => {

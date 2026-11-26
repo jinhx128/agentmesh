@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
@@ -74,6 +74,23 @@ else{emit({type:'text',sessionID:id,part:{type:'text',text}});emit({type:'step_f
     await body({ root, api, client, executor, workspaceId: ws.id, conversationId: c, send, cancel, bindingFile });
   } finally { await executor.stop(); await service.close(); process.env.PATH = oldPath; rmSync(root, { recursive: true, force: true }); }
 }
+
+for (const tool of ["claude-code-cli", "opencode-cli"]) test(tool + " preserves the original session across identical atomic config saves and refuses changed contents", () => fixture(tool, async f => {
+  const savedHome = process.env.HOME; process.env.HOME = f.root;
+  try {
+    const file = path.join(f.root, tool === "claude-code-cli" ? ".claude/settings.json" : ".config/opencode/opencode.json");
+    mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, "{}"); await f.send("SEED_MEMORY");
+    const prior = JSON.parse(readFileSync(f.bindingFile(), "utf8"));
+    writeFileSync(file + ".new", "{}"); renameSync(file + ".new", file); await f.send("FOLLOW_UP");
+    assert.equal(f.api.store.read(f.workspaceId, f.conversationId).turns!.at(-1)!.state, "succeeded");
+    const calls = readFileSync(f.root + "/calls.jsonl", "utf8").trim().split("\n").map(l => JSON.parse(l));
+    assert.equal(calls.length, 2); assert.equal(calls[1].id, prior.sessionId); assert.equal(calls[1].resumed, true); assert.equal(calls[1].seed, true);
+    writeFileSync(file, '{"model":"different"}'); await f.send("SHOULD_NOT_RUN");
+    const last = f.api.store.read(f.workspaceId, f.conversationId).transport!.messages.at(-1)!.attempts!.at(-1)!;
+    assert.equal(last.code, "NATIVE_BINDING_CONFIG_CHANGED"); assert.equal(last.unspawned, true);
+    assert.equal(readFileSync(f.root + "/calls.jsonl", "utf8").trim().split("\n").length, 2);
+  } finally { if(savedHome === undefined) delete process.env.HOME; else process.env.HOME = savedHome; }
+}));
 
 for (const tool of ["claude-code-cli", "codex-cli", "opencode-cli"]) for (const first of [false, true]) {
   test(`${tool} ${first ? "first" : "resumed"} cancelled turn keeps the same session for the next new message`, () => fixture(tool, async f => {

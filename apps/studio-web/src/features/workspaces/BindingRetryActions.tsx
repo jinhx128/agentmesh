@@ -5,15 +5,15 @@ import { StudioApiError } from "../../api/client.js";
 import { conversationErrorMessage } from "./errors.js";
 
 type Member = ConversationView["participants"][number];
-export function BindingRetryActions({ messageId, member, attemptEpoch, onCommand }: {
-  messageId: string; member?: Member; attemptEpoch: number;
+export function BindingRetryActions({ messageId, member, attemptEpoch, checkOnly = false, onCommand }: {
+  messageId: string; member?: Member; attemptEpoch: number; checkOnly?: boolean;
   onCommand: (command: ConversationCommand) => Promise<void>;
 }) {
   const [confirm, setConfirm] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [original, setOriginal] = useState<{ confirmation: string; provider: string; host?: string }>();
   const running = useRef(false);
   const alreadyReplaced = !!member && (member.sessionEpoch > attemptEpoch || !!member.pendingConfig?.replaceSession);
-  const canReplace = member?.enabled && member.profile && member.sessionEpoch === attemptEpoch && !member.pendingConfig;
+  const canReplace = !checkOnly && member?.enabled && member.profile && member.sessionEpoch === attemptEpoch && !member.pendingConfig;
   const retry = async (replace: boolean, confirmOriginal?: string) => {
     if (running.current || (replace && !canReplace)) return;
     running.current = true; setBusy(true); setError("");

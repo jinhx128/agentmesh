@@ -18,6 +18,7 @@ export function deliveryFailureReason(code: string): string {
     PROFILE_UNAVAILABLE: "成员配置未通过验证，不能启动本回合",
     WORKSPACE_IDENTITY_CHANGED: "工作空间目录与登记记录不一致。请在文件面板重新选择原目录，再修改消息重新发送",
     WORKSPACE_UNAVAILABLE: "工作空间目录无法访问，请检查原目录及文件访问权限，再修改消息重新发送",
+    NATIVE_RESUME_CHECK_UNAVAILABLE: "暂时无法核实原工具会话。这条消息尚未发送，稍后可以再次检查原会话。",
     NATIVE_BINDING_CONFIG_CHANGED: "本次未启动：工具配置或启动环境与原会话不一致。恢复原配置后可继续，或在成员设置中明确新建会话绑定",
     NATIVE_BINDING_BLOCKED: "本次未启动：原工具会话的上次调用尚未完成安全核对，请查看本条消息的执行回执；确认退出后优先继续原会话",
     NATIVE_BINDING_MISSING: "本次未启动：原成员会话绑定丢失，请核对备份；不会自动新建或重复发送",

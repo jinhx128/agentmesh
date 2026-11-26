@@ -20,13 +20,15 @@ export async function prepareBindingRetry(store: ConversationStorage, conversati
   checks: ProfileChecks, confirmOriginal?: string) {
   if (confirmOriginal && replacement) return reject("RETRY_BINDING_STALE");
   const attempt = message.attempts?.at(-1);
-  if (attempt?.code !== "NATIVE_BINDING_CONFIG_CHANGED") {
+  const probeUnavailable = attempt?.code === "NATIVE_RESUME_CHECK_UNAVAILABLE";
+  if (!attempt || (!probeUnavailable && attempt.code !== "NATIVE_BINDING_CONFIG_CHANGED")) {
     if (replacement || confirmOriginal) reject("RETRY_BINDING_STALE");
     return;
   }
   const turn = conversation.turns?.find(t => t.id === attempt.id && t.messageId === message.id);
   const member = conversation.participants.find(p => p.enabled && p.id === turn?.participantId);
   if (!turn || !member?.profile || !(message.effectiveParticipantIds ?? message.addressedParticipantIds).includes(member.id)) return reject("RETRY_BINDING_STALE");
+  if (replacement && probeUnavailable) return reject("RETRY_BINDING_STALE");
   if (replacement) {
     if (replacement.participantId !== member.id || replacement.expectedEpoch !== member.sessionEpoch || turn.epoch !== member.sessionEpoch
       || member.pendingConfig || member.configHash !== turn.profileHash) return reject("RETRY_BINDING_STALE");
@@ -55,6 +57,7 @@ export async function prepareBindingRetry(store: ConversationStorage, conversati
   const key = `${member.id}.${turn.channel}.${turn.epoch}${turn.channel === "execution" ? "." + turn.executionEpoch : ""}`;
   const activity = await store.activityRoot(workspace.id);
   let verified: { confirmation: string; provider: string; host?: string } | undefined;
+  let unavailable = false;
   try {
     const sessions = new RoomMemberSessionStore(workspace.path, { directory: roomDirectory(activity, ["conversation-sessions"]) });
     const codexControl = turn.channel === "control" && turn.profile.toolId === "codex-cli" && !member.historyIsolation && !member.pendingConfig;
@@ -62,19 +65,22 @@ export async function prepareBindingRetry(store: ConversationStorage, conversati
     const candidate = prior ? sessions.codexResumeCandidate(conversation.id, key, message.id, provider.identityHash) : null;
     const matches = (proof?: CodexBindingProof) => sessions.matchesResumeConfig(
       conversation.id, key, turn.profile.toolId, provider.identityHash, provider.matchesLegacyIdentity, provider.matchesSettingsRefresh, proof);
-    if (!candidate?.hasProof && matches()) {
+    if (!probeUnavailable && !candidate?.hasProof && matches()) {
       if (confirmOriginal) return reject("RETRY_BINDING_STALE");
       return;
     }
-    const native = prior && candidate && prior.cwdPath === candidate.cwd && prior.profileHash === turn.profileHash && sameDirectoryIdentity(candidate.identity,
-      { dev: prior.cwdDev, ino: prior.cwdIno, volumeId: prior.cwdVolumeId, birthtimeMs: prior.cwdBirthtimeMs })
-      ? await checkCodexResume(provider.agent.command, provider.execution.env, candidate.cwd, candidate.sessionId, provider.codexBindingPolicy) : null;
-    if (candidate?.hasProof && matches(native?.proof)) {
+    const ownsThread = prior && candidate && prior.cwdPath === candidate.cwd && prior.profileHash === turn.profileHash && sameDirectoryIdentity(candidate.identity,
+      { dev: prior.cwdDev, ino: prior.cwdIno, volumeId: prior.cwdVolumeId, birthtimeMs: prior.cwdBirthtimeMs });
+    const probe = ownsThread && candidate ? await checkCodexResume(provider.agent.command, provider.execution.env, candidate.cwd, candidate.sessionId, provider.codexBindingPolicy) : null;
+    unavailable = !!ownsThread && probe === null;
+    const native = probe === "identity_mismatch" ? null : probe;
+    if (native && matches(native.proof)) {
       if (!confirmOriginal) return;
     } else if (candidate && !candidate.hasProof && native) {
-      verified = { provider: native.provider, host: native.host, confirmation: codexResumeConfirmation(candidate.token, native.routeHash) };
+      verified = { provider: native.provider, host: native.host, confirmation: codexResumeConfirmation(candidate.token, native.approvalHash) };
     }
   } catch { /* Missing or unreadable private evidence cannot authorize a retry. */ }
+  if (unavailable) return reject("RETRY_NATIVE_CHECK_UNAVAILABLE");
   if (confirmOriginal) {
     if (!verified || verified.confirmation !== confirmOriginal) return reject("RETRY_BINDING_STALE");
     message.confirmedCodexResume = verified.confirmation;

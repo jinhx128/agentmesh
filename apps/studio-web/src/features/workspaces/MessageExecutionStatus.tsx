@@ -77,7 +77,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     : failureCode ? deliveryExplanation("failed", failureCode)
     : cancellationCode === "CANCELLED_SESSION_REUSABLE" ? "当前执行已取消；下条消息将继续原工具会话，保留上下文。"
     : cancellationCode === "CANCELLED_SESSION_UNCONFIRMED" ? "当前执行已取消；原工具会话的状态尚未确认，请先核对执行回执。" : undefined);
-  const label = failureCode === "NATIVE_BINDING_CONFIG_CHANGED" ? "原工具会话的配置已变化，本次未启动"
+  const label = failureCode === "NATIVE_RESUME_CHECK_UNAVAILABLE" ? "原会话暂时无法核实，消息未发送" : failureCode === "NATIVE_BINDING_CONFIG_CHANGED" ? "原工具会话的配置已变化，本次未启动"
     : failureCode?.startsWith("NATIVE_BINDING_") ? "未启动，绑定需核对"
     : failureCode === "WORKSPACE_UNAVAILABLE" || failureCode === "WORKSPACE_IDENTITY_CHANGED" ? "未启动，工作空间需核对"
     : failureCode === "PROVIDER_PROTOCOL_INVALID" ? "回复校验未通过"

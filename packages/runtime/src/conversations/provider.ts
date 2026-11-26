@@ -74,17 +74,21 @@ export async function prepareConversationProvider(profile: ConversationProfile, 
   const fingerprintInvocation = openCode2
     ? prepareOpenCode2Invocation(agent, "__ROOM_CONFIG_FINGERPRINT__", { mode: "resume", sessionId: FINGERPRINT_SESSION })
     : controlInvocation(agent, "__ROOM_CONFIG_FINGERPRINT__", FINGERPRINT_CWD, { mode: "resume", sessionId: FINGERPRINT_SESSION });
-  const fingerprint = (effectiveEnv: Record<string, string>, boundSettings = settings) => createHash("sha256").update(JSON.stringify({
+  // Ordinary Claude/OpenCode sessions bind a verified regular file at its canonical path. Editors
+  // often save by renaming a new inode over it. Isolation evidence keeps its original exact identity.
+  const contentBound = !!settings && !options.historyIsolation && (profile.toolId === "claude-code-cli" || profile.toolId === "opencode-cli");
+  const fingerprint = (effectiveEnv: Record<string, string>, boundSettings = settings, stableFile = contentBound) => createHash("sha256").update(JSON.stringify({
     version: probes.version.stdout.trim(),
     fingerprint: roomInvocationFingerprint(agent, fingerprintInvocation, { ...execution, env: effectiveEnv }),
-    settings: boundSettings,
+    settings: stableFile && boundSettings ? { path: boundSettings.path, dev: boundSettings.dev, hash: boundSettings.hash } : boundSettings,
     ...(isolationSettings ? { isolationSettings } : {}),
     ...(codexSources ? { codexSources, codexProfile: codexIsolationArguments("/agentmesh/owned-codex-home", codexMcp), codexProfileIdentity: codexIsolationProfileIdentity(profile.model, codexSources) } : {}),
   })).digest("hex");
   const identityHash = fingerprint(env);
   const matchesLegacyIdentity = (expected: string) => matchesPreviousDesktopLaunch(launch, label =>
-    fingerprint({ ...env, XPC_SERVICE_NAME: label }) === expected);
-  const matchesSettingsRefresh = process.platform === 'darwin' && profile.toolId === 'codex-cli' && settings && !codexIsolated
+    fingerprint({ ...env, XPC_SERVICE_NAME: label }, settings, false) === expected);
+  // A pre-upgrade digest is accepted only if reconstructed with today's original inode and bytes.
+  const matchesSettingsRefresh = contentBound ? (expected: string) => fingerprint(env, settings, false) === expected : process.platform === 'darwin' && profile.toolId === 'codex-cli' && settings && !codexIsolated
     ? (expected: string) => matchesCodexMarketplaceRefresh(settings, prior => fingerprint(env, prior) === expected)
     : undefined;
   const assertSettingsCurrent = () => {

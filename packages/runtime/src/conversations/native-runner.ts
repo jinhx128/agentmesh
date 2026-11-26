@@ -127,14 +127,20 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const confirmation = prior && codexControl ? conversation.transport?.messages.find(message => message.id === turn.messageId)?.confirmedCodexResume : undefined;
       const candidate = codexControl ? sessions.codexResumeCandidate(conversation.id, memberKey, turn.messageId, provider.identityHash) : null;
       if (candidate && !prior) return failure("NATIVE_BINDING_IDENTITY_CHANGED");
-      // Enroll on first use or explicit legacy consent. A previously proven binding must still check effective
-      // routing: managed settings can change while every local fingerprint input stays byte-for-byte identical.
-      const native = codexControl && (confirmation || provider.codexBindingPolicy && (!prior || candidate?.hasProof))
+      // Compatible legacy sessions can enroll on an ordinary resume. The locked claim still requires
+      // their original digest or consent, so observing today's route never authorizes unknown history.
+      const enrollLegacy = candidate && !candidate.hasProof && provider.codexBindingPolicy && sessions.matchesResumeConfig(
+        conversation.id, memberKey, turn.profile.toolId, provider.identityHash, provider.matchesLegacyIdentity, provider.matchesSettingsRefresh);
+      const requireNative = !!(confirmation || candidate?.hasProof || enrollLegacy);
+      const probe = codexControl && (requireNative || !prior && provider.codexBindingPolicy)
         ? await checkCodexResume(provider.agent.command, provider.execution.env, binding.cwd, candidate?.sessionId, provider.codexBindingPolicy) : null;
       signal.throwIfAborted();
+      if (probe === "identity_mismatch") throw new MemberSessionBindingError("NATIVE_BINDING_IDENTITY_CHANGED", "Codex 报告的原线程、服务或目录不匹配");
+      if (!probe && requireNative) throw new MemberSessionBindingError("NATIVE_RESUME_CHECK_UNAVAILABLE", "Codex 未能核实原线程，未投递");
+      const native = probe;
       let approvedRecord: { messageId: string; token: string } | undefined;
       if (confirmation) {
-        if (!candidate || candidate.hasProof || !native || codexResumeConfirmation(candidate.token, native.routeHash) !== confirmation) return failure("NATIVE_BINDING_CONFIG_CHANGED");
+        if (!candidate || candidate.hasProof || !native || codexResumeConfirmation(candidate.token, native.approvalHash) !== confirmation) return failure("NATIVE_BINDING_CONFIG_CHANGED");
         approvedRecord = { messageId: turn.messageId, token: candidate.token };
       }
       claim = await sessions.claim(binding, turn.id, provider.identityHash, provider.matchesLegacyIdentity, provider.matchesSettingsRefresh, approvedRecord, native?.proof);
@@ -277,7 +283,17 @@ export class NativeConversationRunner implements ConversationTurnRunner {
         if (accepted) await delivery.acknowledge(sessions, claim, turn.id, context, materials);
       }
       stage = "binding.settle";
-      await sessions.settle(claim, state === "succeeded" || reusableCancellation || reusableResponseFailure ? "ready" : output.spawned ? "blocked" : "unspawned"); claim = undefined;
+      let verifiedEnrollment: RoomMemberSessionClaim["codexProof"];
+      if (claim.verifyEnrollment && state === "succeeded") {
+        try {
+          // Re-read local invocation inputs and native managed configuration after the first verified
+          // use. A probe failure must not erase a delivered result or authorize a different route.
+          const current = await prepareConversationProvider(turn.profile);
+          const check = current.codexBindingPolicy && await checkCodexResume(current.agent.command, current.execution.env, claim.cwd, claim.sessionId, current.codexBindingPolicy);
+          if (check && check !== "identity_mismatch") verifiedEnrollment = check.proof;
+        } catch { /* Keep the pre-spawn guard for the next read-only check. */ }
+      }
+      await sessions.settle(claim, state === "succeeded" || reusableCancellation || reusableResponseFailure ? "ready" : output.spawned ? "blocked" : "unspawned", verifiedEnrollment); claim = undefined;
       return { state, code, text, unspawned: !output.spawned, startedAt: output.startedAt, endedAt: output.closeConfirmed ? output.settledAt : null, ...(workOutput ? { workOutput } : {}),...(toolResults?{toolResults,fileSources}:{}) };
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
