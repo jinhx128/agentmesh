@@ -79,7 +79,7 @@ test("model discovery exposes explicit hooks without returning default models", 
   assert.equal(opencodeHook.status, "supported");
   assert.equal(opencodeHook.adapterId, "opencode-cli");
   assert.equal(opencodeHook.strategy, "command");
-  assert.deepEqual(opencodeHook.command, ["opencode", "models"]);
+  assert.deepEqual(opencodeHook.command, ["opencode", "models", "--standalone"]);
 
   assert.equal(modelDiscoveryHook("cursor").status, "unsupported");
 
@@ -330,6 +330,7 @@ test("model discovery can hydrate supported adapters from their CLI output", () 
   const opencode = discoverAdapterModels("opencode", {
     runCli: true,
     commandRunner: (command) => {
+      if (command[1] === "--version") return { status: 0, stdout: "1.14.0", stderr: "" };
       assert.deepEqual(command, ["opencode", "models"]);
       return {
         status: 0,
@@ -351,6 +352,19 @@ test("model discovery can hydrate supported adapters from their CLI output", () 
   assert.ok(opencode.models.includes("openai/gpt-5.5-pro"));
   assert.equal(opencode.models.includes("openai/gpt-5.5"), false);
 
+});
+
+test("OpenCode model discovery never starts a shared 2.x service or falls back on an unknown version", () => {
+  for (const version of ["opencode v2.2.6", "", "unrecognized"]) {
+    const calls: string[][] = [];
+    const result = discoverAdapterModels("opencode", { runCli: true, commandRunner: command => {
+      calls.push(command);
+      return { status: 0, stdout: command[1] === "--version" ? version : "fixture/model", stderr: "" };
+    } });
+    assert.deepEqual(calls, [["opencode", "--version"], ["opencode", "models", "--standalone"]]);
+    assert.equal(result.status, "discovered");
+    assert.deepEqual(result.command, calls[1]);
+  }
 });
 
 test("model discovery covers every Studio agent tool explicitly", () => {
@@ -402,7 +416,7 @@ test("model discovery covers every Studio agent tool explicitly", () => {
       ["antigravity-cli", ["agy", "models"]],
       ["claude-code-cli", ["strings", "/tmp/fake-claude"]],
       ["codex-cli", ["codex", "debug", "models", "--bundled"]],
-      ["opencode-cli", ["opencode", "models"]],
+      ["opencode-cli", ["opencode", "models", "--standalone"]],
     ],
   );
 });
@@ -481,6 +495,7 @@ test("known adapter model resolution can use live adapter discovery", () => {
   const resolved = resolveKnownAdapterModelWithAliases("opencode", "openai/gpt-5.5", {}, {
     runCli: true,
     commandRunner: (command) => {
+      if (command[1] === "--version") return { status: 0, stdout: "1.14.0", stderr: "" };
       assert.deepEqual(command, ["opencode", "models"]);
       return {
         status: 0,

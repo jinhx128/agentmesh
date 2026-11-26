@@ -17,10 +17,9 @@ export async function inspectDesktopWork(client: StudioApiClient): Promise<Deskt
   }
   return impact;
 }
-export async function finishDesktopQuit(
+export async function stopInspectedDesktopRuntime(
   client: StudioApiClient,
   impact: DesktopWorkImpact | undefined,
-  confirm: () => Promise<void>,
 ): Promise<void> {
   if (!impact) throw new Error("请先查看受影响的后台工作。");
   const result = await client.postJson<{ stopped: boolean; instanceId: string; epoch: number }>("/api/desktop/runtime/stop", {
@@ -29,5 +28,4 @@ export async function finishDesktopQuit(
   if (result.stopped !== true || result.instanceId !== impact.instanceId || result.epoch !== impact.epoch) {
     throw new Error("后台服务尚未确认停止，请核对后重试。");
   }
-  await confirm();
 }

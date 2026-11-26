@@ -97,7 +97,8 @@ const service = await runRuntimeService({
   onStop: async () => {
     try { await executor.stop(); await worker?.stop(); await capabilities.stop(); }
     catch (error) { executor.resume(); throw error; }
-    discovery.close(); settingsDiscovery.close(); await conversations.stop();
+    await Promise.all([discovery.close(), settingsDiscovery.close()]);
+    await conversations.stop();
   },
   canIdle: () => (worker?.activeCount() ?? 0) === 0 && capabilities.activeCount() === 0 && executor.activeCount() === 0,
   inboxHeads: conversations.inboxHeads,

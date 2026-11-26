@@ -34,7 +34,7 @@ interface StudioDiscoveryResults {
 export class StudioDiscoveryError extends Error {
   constructor(message: string, readonly code = "io_failed") { super(message); }
 }
-type Pending = { worker: Worker; result: Promise<unknown>; reject: (error: Error) => void };
+type Pending = { worker: Worker; exited: Promise<void>; result: Promise<unknown>; reject: (error: Error) => void };
 
 /** Directory access can wait indefinitely for an OS permission dialog or a
  * disconnected volume. Keep those synchronous readers off the HTTP thread.
@@ -57,6 +57,7 @@ export class StudioDiscovery {
     let settled = false;
     let reply: { ok: boolean; value?: StudioDiscoveryResults[K]; error?: string; code?: string } | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const exited = new Promise<void>(resolve => worker.once("exit", () => resolve()));
     const result = new Promise<StudioDiscoveryResults[K]>((resolve, fail) => {
       reject = error => { if (settled) return; settled = true; clearTimeout(timer); fail(error); };
       worker.once("message", (message: { ok: boolean; value?: StudioDiscoveryResults[K]; error?: string; code?: string }) => {
@@ -74,7 +75,7 @@ export class StudioDiscovery {
         settled = true; clearTimeout(timer); resolve(reply.value!);
       });
     });
-    this.pending.set(key, { worker, result, reject });
+    this.pending.set(key, { worker, result, reject, exited });
     timer = setTimeout(() => {
       reject(new StudioDiscoveryError("目录读取超时，请检查系统权限提示或工作区可访问性", "io_timeout"));
       worker.unref(); void worker.terminate().catch(() => {});
@@ -84,11 +85,13 @@ export class StudioDiscovery {
     return result;
   }
 
-  close(): void {
+  async close(): Promise<void> {
     this.closed = true;
-    for (const { worker, reject } of this.pending.values()) {
+    const pending = [...this.pending.values()];
+    for (const { worker, reject } of pending) {
       reject(new StudioDiscoveryError("Studio discovery is closed", "io_closed"));
       worker.unref(); void worker.terminate().catch(() => {});
     }
+    await Promise.all(pending.map(scan => scan.exited));
   }
 }

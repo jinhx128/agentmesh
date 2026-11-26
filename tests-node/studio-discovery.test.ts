@@ -94,15 +94,23 @@ parentPort.close();
   await assert.rejects(discovery.read("rooms", { workspace: "denied" }), /EACCES/);
 });
 
-test("closing discovery rejects pending and future reads without awaiting blocked I/O", async t => {
+test("closing discovery rejects reads immediately but drains a running CLI before acknowledging stop", async t => {
   const workspace = mkdtempSync(path.join(tmpdir(), "studio-discovery-close-"));
   const entry = path.join(workspace, "reader.mjs");
-  writeFileSync(entry, "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000);\n");
+  const started = path.join(workspace, "started"), finished = path.join(workspace, "finished");
+  const cli = `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(started)}, '');
+    setTimeout(() => fs.writeFileSync(${JSON.stringify(finished)}, ''), 500);`;
+  writeFileSync(entry, `import { spawnSync } from 'node:child_process'; spawnSync(process.execPath, ['-e', ${JSON.stringify(cli)}]);`);
   const discovery = new StudioDiscovery({ timeoutMs: 60000, workerUrl: pathToFileURL(entry) });
   t.after(() => { discovery.close(); rmSync(workspace, { recursive: true, force: true }); });
   const pending = discovery.read("rooms", { workspace });
   const rejected = assert.rejects(pending, /discovery is closed/);
-  discovery.close();
+  const deadline = Date.now() + 5000;
+  while (!existsSync(started) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.ok(existsSync(started));
+  const drained = discovery.close();
   await rejected;
   await assert.rejects(discovery.read("rooms", { workspace }), /discovery is closed/);
+  await drained;
+  assert.ok(existsSync(finished), "shutdown must wait for the synchronous CLI to finish");
 });

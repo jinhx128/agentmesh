@@ -129,7 +129,7 @@ const CLI_MODEL_DISCOVERY_HOOKS: Record<string, AdapterModelDiscoveryHook> = {
     adapterId: "opencode-cli",
     source: "adapter-cli",
     strategy: "command",
-    command: ["opencode", "models"],
+    command: ["opencode", "models", "--standalone"],
     calibratedBy: ["opencode", "models", "--help"],
   },
 };
@@ -222,14 +222,14 @@ export function discoverAdapterModels(
   const adapterId = normalizeRuntimeAdapterId(adapterIdOrAlias);
   const hook = modelDiscoveryHook(adapterId);
   if (options.runCli && hook.status === "supported") {
-    const cliModels = discoverCliModels(hook, options);
-    if (cliModels.length > 0) {
+    const { models, command } = discoverCliModels(hook, options);
+    if (models.length > 0) {
       return {
         status: "discovered",
         adapterId,
         source: "adapter-cli",
-        models: uniqueSorted(cliModels),
-        ...(hook.strategy === "command" ? { command: modelDiscoveryCommand(hook, options) } : {}),
+        models: uniqueSorted(models),
+        ...(command ? { command } : {}),
       };
     }
   }
@@ -246,14 +246,20 @@ export function discoverAdapterModels(
 function discoverCliModels(
   hook: Extract<AdapterModelDiscoveryHook, { status: "supported"; source: "adapter-cli" }>,
   options: AdapterModelDiscoveryOptions,
-): string[] {
+): { models: string[]; command?: string[] } {
   if (hook.strategy === "executable-strings") {
-    return discoverExecutableStringModels(hook, options);
+    return { models: discoverExecutableStringModels(hook, options) };
   }
-  const command = modelDiscoveryCommand(hook, options);
-  const result = options.commandRunner
-    ? options.commandRunner(hook.command)
-    : spawnModelDiscoveryCommand(command, options.timeoutMs, hook.adapterId);
+  let command = modelDiscoveryCommand(hook, options);
+  const run = options.commandRunner ?? ((args: string[]) => spawnModelDiscoveryCommand(args, options.timeoutMs, hook.adapterId));
+  if (hook.adapterId === "opencode-cli") {
+    // Only 1.x lists models locally without --standalone. A bare 2.x command starts a persistent service.
+    const version = run([command[0], "--version"]);
+    if (version.status === 0 && /^(?:opencode\s+)?v?1\.\d+\.\d+(?:[-+][\w.-]+)?$/i.test(version.stdout.trim())) {
+      command = [command[0], "models"];
+    }
+  }
+  const result = run(command);
   const cliModels = result.status !== 0
     ? []
     : hook.parser === "codex-json"
@@ -261,7 +267,7 @@ function discoverCliModels(
       : hook.parser === "antigravity-lines"
         ? parseAntigravityModelCatalog(result.stdout)
         : parseModelDiscoveryOutput(result.stdout);
-  return uniqueSorted([...cliModels, ...discoverConfiguredModels(hook.adapterId, options)]);
+  return { command, models: [...cliModels, ...discoverConfiguredModels(hook.adapterId, options)] };
 }
 
 function spawnModelDiscoveryCommand(

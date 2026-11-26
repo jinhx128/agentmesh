@@ -5,14 +5,15 @@ use std::{
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{mpsc, Mutex},
+    time::Duration,
     process::Command,
 };
 use tauri::{
     webview::{cookie::SameSite, Cookie},
     AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, WindowEvent,
 };
-use tauri_plugin_shell::{process::CommandEvent, ShellExt};
+use tauri_plugin_shell::{process::{CommandChild, CommandEvent}, ShellExt};
 use tauri_plugin_dialog::DialogExt;
 mod dropped_files;
 #[cfg(target_os = "macos")]
@@ -134,15 +135,45 @@ fn desktop_quit_presented(state: State<'_, Mutex<DesktopQuitState>>) {
     }
 }
 
+struct DesktopSidecar {
+    input: Option<CommandChild>,
+    terminated: mpsc::Receiver<()>,
+    stopped: bool,
+}
+
+impl DesktopSidecar {
+    fn stop(&mut self, timeout: Duration) -> Result<(), String> {
+        if !self.stopped {
+            // EOF asks the proxy to detach, close its listeners and finish normally.
+            drop(self.input.take());
+            self.terminated.recv_timeout(timeout).map_err(|_| "尚未确认桌面代理退出，请重试。".to_string())?;
+            self.stopped = true;
+        }
+        Ok(())
+    }
+}
+
 #[tauri::command]
-fn desktop_quit_confirm(app: AppHandle, state: State<'_, Mutex<DesktopQuitState>>) -> Result<(), String> {
+async fn desktop_quit_confirm(app: AppHandle) -> Result<(), String> {
+    {
+        let state = app.state::<Mutex<DesktopQuitState>>();
+        let quit = state.lock().map_err(|_| "Desktop quit state unavailable.")?;
+        if !quit.pending || !quit.presented { return Err("No Desktop quit dialog is pending.".into()); }
+    }
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let sidecar = handle.try_state::<Mutex<DesktopSidecar>>().ok_or("桌面代理状态不可用。")?;
+        let mut proxy = sidecar.lock().map_err(|_| "桌面代理状态不可用。")?;
+        proxy.stop(Duration::from_secs(10))
+    }).await.map_err(|e| e.to_string())??;
+    let state = app.state::<Mutex<DesktopQuitState>>();
     {
         let mut quit = state.lock().map_err(|_| "Desktop quit state unavailable.")?;
         if !quit.pending || !quit.presented { return Err("No Desktop quit dialog is pending.".into()); }
         quit.pending = false;
         quit.authorized = true;
     }
-    // The UI requests exit only after the inspected runtime acknowledges shutdown.
+    // Both the inspected runtime and the local proxy have acknowledged shutdown.
     #[cfg(target_os = "macos")]
     {
         let handle = app.clone();
@@ -405,7 +436,8 @@ fn start_app_server_sidecar(app: &mut tauri::App) -> Result<(), Box<dyn std::err
             eprintln!("failed to send AgentMesh launch handshake: {error}");
             return;
         }
-        // Keep the sidecar input pipe open while consuming its events.
+        let (exited, terminated) = mpsc::channel();
+        app_handle.manage(Mutex::new(DesktopSidecar { input: Some(child), terminated, stopped: false }));
         let mut stdout_buffer = String::new();
         let mut navigated = false;
         while let Some(event) = events.recv().await {
@@ -423,6 +455,7 @@ fn start_app_server_sidecar(app: &mut tauri::App) -> Result<(), Box<dyn std::err
                     eprintln!("{}", String::from_utf8_lossy(&bytes).trim_end());
                 }
                 CommandEvent::Terminated(status) => {
+                    let _ = exited.send(());
                     if !navigated {
                         eprintln!("AgentMesh sidecar exited before readiness: {status:?}");
                     }
@@ -736,6 +769,17 @@ mod tests {
         assert!(!quit.authorized);
         assert!(!quit.pending);
         assert!(quit.begin().is_some());
+    }
+
+    #[test]
+    fn proxy_stop_requires_process_exit_and_can_retry_after_timeout() {
+        let (exited, terminated) = std::sync::mpsc::channel();
+        let mut proxy = super::DesktopSidecar { input: None, terminated, stopped: false };
+        assert!(proxy.stop(super::Duration::ZERO).is_err());
+        assert!(!proxy.stopped);
+        exited.send(()).unwrap();
+        proxy.stop(super::Duration::ZERO).unwrap();
+        proxy.stop(super::Duration::ZERO).unwrap();
     }
 
     #[test]

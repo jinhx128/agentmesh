@@ -3304,7 +3304,7 @@ test("Studio agent model endpoint discovers provider CLIs outside PATH", async (
     assert.equal(models.adapter_id, "opencode-cli");
     assert.equal(models.status, "discovered");
     assert.deepEqual(models.models, ["zhuanzhuan/deepseek-v4-pro"]);
-    assert.deepEqual(models.command, [opencodePath, "models"]);
+    assert.deepEqual(models.command, [opencodePath, "models", "--standalone"]);
   } finally {
     if (previousPath === undefined) {
       delete process.env.PATH;

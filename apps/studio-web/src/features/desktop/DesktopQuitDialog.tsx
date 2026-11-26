@@ -1,7 +1,7 @@
 import { Alert, Button, Group, Modal, Stack, Text } from "@mantine/core";
 import { useEffect, useMemo, useState } from "react";
 import { createStudioApiClient } from "../../api/client.js";
-import { finishDesktopQuit, inspectDesktopWork, type DesktopWorkImpact } from "../../api/desktop-session.js";
+import { stopInspectedDesktopRuntime, inspectDesktopWork, type DesktopWorkImpact } from "../../api/desktop-session.js";
 
 export function DesktopQuitDialog() {
   const client = useMemo(() => createStudioApiClient(), []);
@@ -9,6 +9,7 @@ export function DesktopQuitDialog() {
   const [impact, setImpact] = useState<DesktopWorkImpact>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [runtimeStopped, setRuntimeStopped] = useState(false);
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) return;
     let disposed = false;
@@ -42,25 +43,33 @@ export function DesktopQuitDialog() {
   const quit = async () => {
     setBusy(true); setError(undefined);
     try {
-      await finishDesktopQuit(client, impact, async () => {
-        const { invoke } = await import("@tauri-apps/api/core"); await invoke("desktop_quit_confirm");
-      });
+      if (!runtimeStopped) {
+        try { await stopInspectedDesktopRuntime(client, impact); }
+        catch {
+          setImpact(undefined);
+          setError("未能确认后台服务停止。请取消后重新打开退出窗口，核对后台状态。");
+          return;
+        }
+        setRuntimeStopped(true);
+      }
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("desktop_quit_confirm");
     } catch {
-      setImpact(undefined);
-      setError("未能确认退出。请取消后重新打开退出窗口，核对后台状态。");
+      setError("后台服务已停止，尚未确认桌面代理退出。请重试。");
     } finally { setBusy(false); }
   };
-  return <Modal opened={opened} onClose={() => { if (!busy) void cancel(); }} title="退出 AgentMesh" size="var(--studio-dialog-confirm)" closeOnClickOutside={!busy} closeOnEscape={!busy} withCloseButton={!busy}>
+  const canCancel = !busy && !runtimeStopped;
+  return <Modal opened={opened} onClose={() => { if (canCancel) void cancel(); }} title="退出 AgentMesh" size="var(--studio-dialog-confirm)" closeOnClickOutside={canCancel} closeOnEscape={canCancel} withCloseButton={canCancel}>
     <Stack>
       <Text size="sm">退出将停止本机 AgentMesh 服务，包括其他窗口和 CLI 正在执行的工作。</Text>
-      {impact ? <>
+      {runtimeStopped ? !error && <Text size="sm">正在等待桌面代理退出…</Text> : impact ? <>
         <Text size="sm">进行中 {impact.activeCalls} 项，待核对 {impact.unknownCalls} 项。</Text>
         {impact.workspaces.map(workspace => <Text key={workspace.path} size="xs">{workspace.path}：进行中 {workspace.activeCalls}，待核对 {workspace.unknownCalls}</Text>)}
       </> : !error && <Text size="sm">正在读取后台状态…</Text>}
       {error && <Alert color="red">{error}</Alert>}
       <Group justify="flex-end">
-        <Button variant="default" disabled={busy} onClick={() => void cancel()}>取消</Button>
-        <Button color="red" disabled={busy || !impact} loading={busy} onClick={() => void quit()}>停止并退出</Button>
+        <Button variant="default" disabled={!canCancel} onClick={() => void cancel()}>取消</Button>
+        <Button color="red" disabled={busy || (!runtimeStopped && !impact)} loading={busy} onClick={() => void quit()}>{runtimeStopped && error ? "重试退出" : "停止并退出"}</Button>
       </Group>
     </Stack>
   </Modal>;
