@@ -3,9 +3,9 @@ import { useState, type ReactNode } from "react";
 import { ConversationInfoDialog } from "./ConversationInfoDialog.js";
 import type { StudioApiClient } from "../../api/client.js";
 import type { ConversationView } from "@agentmesh/sdk";
-import { shouldAutoResumeOnOpen, type ToolOption, type WorkspaceMeta } from "./model.js";
+import { type ToolOption, type WorkspaceMeta } from "./model.js";
 
-export function ConversationHeader({ conversation, workspace, tools, reconnecting, onInvite, client, onAttachment, children }: {
+export function ConversationHeader({ conversation, workspace, tools, reconnecting, onInvite, client, onAttachment, onResume, busy, children }: {
   conversation: ConversationView;
   workspace?: WorkspaceMeta;
   tools: ToolOption[];
@@ -13,14 +13,13 @@ export function ConversationHeader({ conversation, workspace, tools, reconnectin
   onInvite: () => void;
   client: StudioApiClient;
   onAttachment: (id: string) => void;
+  busy: boolean;
+  onResume: () => Promise<void>;
   children: ReactNode;
 }) {
   const [infoOpen, setInfoOpen] = useState(false);
   const members = conversation.participants.filter(member => member.enabled);
   const kind = members.length === 1 ? "单人会话" : "团队会话";
-  const status = reconnecting ? "正在重连" : conversation.pendingControl ? "正在停止并核对" : shouldAutoResumeOnOpen(conversation) ? "正在恢复"
-    : conversation.state === "deleted" ? "已删除" : conversation.state === "paused" || conversation.transport?.queue.frozen ? "已暂停" : "会话已连接";
-
   return <>
     <header className="conversation-topbar">
       <div className="conversation-heading"><Title order={2} title={conversation.title}>{conversation.title}</Title><Text size="xs" c="dimmed">{kind}</Text></div>
@@ -32,6 +31,6 @@ export function ConversationHeader({ conversation, workspace, tools, reconnectin
       </div>}
       <button type="button" className="conversation-info-trigger" aria-haspopup="dialog" onClick={() => setInfoOpen(true)}>会话信息</button>
     </header>
-    <ConversationInfoDialog opened={infoOpen} conversation={conversation} workspace={workspace} tools={tools} client={client} status={status} onClose={() => setInfoOpen(false)} onAttachment={onAttachment}/>
+    <ConversationInfoDialog opened={infoOpen} conversation={conversation} workspace={workspace} tools={tools} client={client} reconnecting={reconnecting} busy={busy} onResume={onResume} onClose={() => setInfoOpen(false)} onAttachment={onAttachment}/>
   </>;
 }

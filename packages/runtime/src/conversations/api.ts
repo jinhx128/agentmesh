@@ -246,7 +246,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (participantId && !attachmentAccess(conversation, attachment.id, participantId)) throw new ApiError(403, "ATTACHMENT_SCOPE_DENIED");
             return { attachment, availability: "metadata_only" };
           }
-          const match = /^\/api\/v1\/conversations\/([a-zA-Z0-9_.:-]+)(?:\/(commands|events|messages|timeline|activity))?$/.exec(url.pathname);
+          const match = /^\/api\/v1\/conversations\/([a-zA-Z0-9_.:-]+)(?:\/(commands|events|messages|timeline|activity|attachment-access))?$/.exec(url.pathname);
           if (!match) throw new ApiError(404, "NOT_FOUND");
           const workspaceId = url.searchParams.get("workspaceId");
           if (!id(workspaceId)) throw new ApiError(400, "WORKSPACE_REQUIRED");
@@ -259,6 +259,16 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
               providerSessionBindings: value.providerSessionBindings.filter(binding => binding.participantId === participantId),
               attachments: value.attachments?.filter(attachment => attachmentAccess(value, attachment.id, participantId)), work: undefined, turns: undefined, executions: undefined,
               transport: value.transport ? { ...value.transport, messages: visibleConversationMessages(value, participantId) } : undefined });
+          }
+          if (match[2] === "attachment-access" && request.method === "GET") {
+            if (url.searchParams.has("participantId")) throw new ApiError(400, "ATTACHMENT_ACCESS_CLIENT_ONLY");
+            const members = value.participants.filter(member => member.enabled);
+            return { memberCount: members.length, files: (value.attachments ?? []).map(file => ({
+              id: file.id, readers: members.flatMap(member => {
+                const access = attachmentAccess(value, file.id, member.id);
+                return access ? [{ id: member.id, name: member.name, access }] : [];
+              }),
+            })) };
           }
           if (match[2] === "activity" && request.method === "GET") {
             if (url.searchParams.has("participantId")) throw new ApiError(400, "ACTIVITY_CLIENT_ONLY");

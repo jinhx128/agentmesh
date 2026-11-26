@@ -51,9 +51,13 @@ export function MemberTabs({ members, active, onSelect, onAdd, onRemove }: {
   onRemove: (index: number) => void;
 }) {
   const addDisabled = members.length >= MAX_DRAFT_MEMBERS || members.length > 0 && !!draftMemberIssue(members);
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [active, members.length]);
   return <div className="new-conversation-member-tabs">
     <span className="new-conversation-member-label">成员</span>
-    <div className="new-conversation-member-tab-list" role="tablist" aria-label="会话成员">
+    <div ref={list} className="new-conversation-member-tab-list" role="tablist" aria-label="会话成员">
       {members.map((member, index) => <div key={index} className="new-conversation-member-tab-item" role="presentation">
         <button type="button" role="tab" aria-selected={active === index}
           aria-controls={`conversation-member-panel-${index}`} className={`new-conversation-member-tab ${active === index ? "is-active" : ""}`}

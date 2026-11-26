@@ -43,8 +43,8 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     onUploadBusy?: (busy: boolean) => void;
 }) {
     const inputRef = useRef<HTMLTextAreaElement>(null);
-    const commandMenuId = useId();
-    const commandList = useRef<HTMLDivElement>(null);
+    const suggestionMenuId = useId();
+    const suggestionList = useRef<HTMLDivElement>(null);
     const attachments = useRef<AttachmentComposerHandle>(null);
     const [dragging, setDragging] = useState(false);
     const [dismissed, setDismissed] = useState(false), [composing, setComposing] = useState(false), [menuIndex, setMenuIndex] = useState(0), [uploading, setUploading] = useState(false), [error, setError] = useState<string>(), [confirm, setConfirm] = useState<Extract<ComposerResult, {
@@ -74,18 +74,23 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     useEffect(() => { onUploadBusy?.(uploading); return () => onUploadBusy?.(false); }, [uploading, onUploadBusy]);
     const showCommands = !messageOnly && !composing && !dismissed && !!slash, tail = !composing && !dismissed && !text.includes("```") ? /@([^\s@]*)$/.exec(text) : null;
     const activeCommand = showCommands && items.length ? items[menuIndex % items.length] : undefined;
-    useEffect(() => {
-        const list = commandList.current;
-        if (list && list.scrollHeight > list.clientHeight) {
-            list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
-        }
-    }, [activeCommand]);
     const candidates: { id: string | null; name: string; detail: string }[] = tail ? members
         .filter(member => member.name.toLowerCase().includes(tail[1].toLowerCase()))
-        .map(member => ({ id: member.id, name: member.name, detail: member.profile?.model ?? "会话成员" })) : [];
+        .map(member => ({ id: member.id, name: member.name, detail: member.profile?.model !== member.name ? member.profile?.model ?? "" : "" })) : [];
     if (tail && members.length > 1 && everyoneMention.includes(tail[1]) && allowsEveryoneMention(text, messageOnly)) {
         candidates.unshift({ id: null, name: everyoneMention, detail: `全部 ${members.length} 位成员` });
     }
+    const highlightedMember = candidates.length ? candidates[menuIndex % candidates.length] : undefined;
+    const recipientSelected = (id: string) => participantIds.includes(id) || (lockPrimary && id === primary?.id);
+    const optionId = (index: number) => `${suggestionMenuId}-option-${index}`;
+    const optionCount = activeCommand ? items.length : candidates.length;
+    const activeOptionId = optionCount ? optionId(menuIndex % optionCount) : undefined;
+    useEffect(() => {
+        const list = suggestionList.current;
+        if (list && list.scrollHeight > list.clientHeight) {
+            list.querySelector('[data-highlighted="true"]')?.scrollIntoView({ block: "nearest" });
+        }
+    }, [activeOptionId, activeCommand, highlightedMember?.id]);
     const [submittingControl, setSubmittingControl] = useState(false);
     const [acknowledgedRevision, setAcknowledgedRevision] = useState<number>();
     const controlBusy = submittingControl || (acknowledgedRevision !== undefined && acknowledgedRevision === conversation.revision);
@@ -127,7 +132,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     return <Stack gap="xs" className={`conversation-composer${dragging ? " is-file-dragging" : ""}`} onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }} onDragLeave={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false); }} onDrop={event => { setDragging(false); if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); attachments.current?.addFiles(Array.from(event.dataTransfer.files)); } }}>
   <AttachmentComposer key={JSON.stringify([conversation.workspaceId, conversation.id])} client={client} conversation={conversation} selectedIds={options.attachmentIds} onSelected={attachmentIds => onOptions({ attachmentIds })} onBusy={setUploading} handleRef={attachments} recipientIds={attachmentRecipients} draftScope={draftScope}/>
   {error && <Alert color="red">{error}</Alert>}
-  <div className={activeCommand ? "composer-input-shell has-command-menu" : "composer-input-shell"}><Textarea ref={inputRef} aria-controls={activeCommand ? commandMenuId : undefined} aria-activedescendant={activeCommand ? `${commandMenuId}-${activeCommand}` : undefined} aria-label={`消息 · 默认给 ${primary?.name ?? "主 Agent"}`} placeholder={dragging ? "松开发送图片或文件…" : "发送消息，输入 @ 选择成员，/ 查看操作…"} value={text} onChange={event => { onText(event.currentTarget.value); setDismissed(false); setMenuIndex(0); }} onPaste={event => { const files = Array.from(event.clipboardData.files); if (files.length) { event.preventDefault(); attachments.current?.addFiles(files); } }} minRows={2} maxRows={5} autosize onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => {
+  <div className={activeOptionId ? "composer-input-shell has-suggestions" : "composer-input-shell"}><Textarea ref={inputRef} aria-controls={activeOptionId ? suggestionMenuId : undefined} aria-activedescendant={activeOptionId} aria-label={`消息 · 默认给 ${primary?.name ?? "主 Agent"}`} placeholder={dragging ? "松开发送图片或文件…" : "发送消息，输入 @ 选择成员，/ 查看操作…"} value={text} onChange={event => { onText(event.currentTarget.value); setDismissed(false); setMenuIndex(0); }} onPaste={event => { const files = Array.from(event.clipboardData.files); if (files.length) { event.preventDefault(); attachments.current?.addFiles(files); } }} minRows={2} maxRows={5} autosize onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => {
             if (composing || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
                 return;
             if (event.key === "Enter" && (event.metaKey || event.ctrlKey || !event.shiftKey)) {
@@ -155,17 +160,27 @@ export function ConversationComposer({ client, conversation, text, onText, optio
                 return;
             }
         }}/>
-    {activeCommand ? <div ref={commandList} id={commandMenuId} className="composer-suggestion-popover composer-command-menu" role="listbox" aria-label="会话命令">
+    {activeCommand ? <div ref={suggestionList} id={suggestionMenuId} className="composer-suggestion-popover composer-compact-menu composer-command-menu" role="listbox" aria-label="会话命令">
       {items.map((command, index) => {
         const { description, icon } = commandOptions[command];
-        return <button key={command} type="button" role="option" id={`${commandMenuId}-${command}`} aria-selected={command === activeCommand} tabIndex={-1}
+        return <button key={command} type="button" role="option" id={optionId(index)} data-highlighted={command === activeCommand} aria-selected={command === activeCommand} tabIndex={-1}
           title={description} onPointerMove={() => setMenuIndex(index)} onClick={() => pickCommand(command)}>
           <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={icon}/></svg>
           <strong>{command === "主" ? "切换主 Agent" : command}</strong><small>{description}</small>
         </button>;
       })}
-    </div> : !!candidates.length && <div className="composer-suggestion-popover composer-member-menu" role="listbox" aria-label="成员候选">
-      {candidates.map((member, index) => <button type="button" key={member.id === null ? "everyone" : `member:${member.id}`} className={index === menuIndex % candidates.length ? "is-active" : ""} onClick={() => pickMention(member.id)}><span className="composer-suggestion-icon member">@</span><span><strong>{member.name}</strong><small>{member.detail}</small></span><span aria-hidden="true">{member.id && (participantIds.includes(member.id) || lockPrimary && member.id === primary?.id) ? "✓" : "›"}</span></button>)}
+    </div> : !!candidates.length && <div ref={suggestionList} id={suggestionMenuId} className="composer-suggestion-popover composer-compact-menu composer-mention-menu" role="listbox" aria-multiselectable="true" aria-label="成员候选">
+      {candidates.map((member, index) => {
+        const checked = member.id === null ? members.every(item => recipientSelected(item.id)) : recipientSelected(member.id);
+        return <button key={member.id ?? "@everyone"} type="button" role="option" tabIndex={-1} id={optionId(index)}
+          data-highlighted={member === highlightedMember} aria-selected={checked} title={member.name}
+          onPointerMove={() => setMenuIndex(index)} onClick={() => pickMention(member.id)}>
+          <span className="mention-symbol" aria-hidden="true">@</span><strong>{member.name}</strong>
+          {member.id !== null && member.id === primary?.id && <span className="draft-primary-badge">主</span>}
+          {member.detail && <small>{member.detail}</small>}
+          {checked && <span className="mention-check" aria-hidden="true">✓</span>}
+        </button>;
+      })}
     </div>}
   </div>
   <Group justify="space-between" className="composer-toolbar">

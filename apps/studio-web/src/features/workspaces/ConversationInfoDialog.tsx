@@ -3,12 +3,13 @@ import { useEffect, useState } from "react";
 import type { ConversationEvent, ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
 import { formatLocalDateTime } from "../../app/time.js";
-import { attachmentSizeLabel } from "./AttachmentPreview.js";
+import { ConversationInfoFiles } from "./ConversationInfoFiles.js";
+import { composerControl } from "./composer-control.js";
+import { conversationErrorMessage } from "./errors.js";
 import type { ToolOption, WorkspaceMeta } from "./model.js";
 import { ConversationRecentActivity } from "./ConversationRecentActivity.js";
-import { FileIcon } from "./WorkspaceIcons.js";
 
-type Info = { conversation: ConversationView; workspace?: WorkspaceMeta; tools: ToolOption[]; status: string };
+type Info = { conversation: ConversationView; workspace?: WorkspaceMeta; tools: ToolOption[]; reconnecting: boolean; busy: boolean; onResume: () => Promise<void> };
 
 function MemberList({ conversation, tools }: Pick<Info, "conversation" | "tools">) {
   const current = conversation.participants.filter(member => member.enabled);
@@ -36,17 +37,40 @@ function MemberList({ conversation, tools }: Pick<Info, "conversation" | "tools"
   </>;
 }
 
-function InfoTabs({ conversation, workspace, tools, status, client, createdAt, onAttachment }: Info & { client: StudioApiClient; createdAt?: string | null; onAttachment: (id: string) => void }) {
+function SessionStatus({ conversation, reconnecting, busy, onResume }: Pick<Info, "conversation" | "reconnecting" | "busy" | "onResume">) {
+  const [pending, setPending] = useState(false);
+  const [accepted, setAccepted] = useState<number>();
+  const [error, setError] = useState<string>();
+  if (reconnecting) return <>正在重新连接本地服务…</>;
+  const control = composerControl(conversation);
+  if (control === "resume") {
+    const resume = async () => {
+      setPending(true);
+      setError(undefined);
+      try { await onResume(); setAccepted(conversation.revision); }
+      catch (failure) { setError(conversationErrorMessage(failure)); }
+      finally { setPending(false); }
+    };
+    return <>{conversation.state === "paused" && conversation.transport?.queue.reason === "user" ? "会话已手动暂停" : "会话已暂停"}
+      <button className="info-inline-action" type="button" disabled={busy || pending || accepted === conversation.revision} onClick={resume}>恢复</button>
+      {error && <small role="alert">{error}</small>}</>;
+  }
+  if (control === "reconcile") return <>有执行结果待核对，请查看消息的投递证据。</>;
+  if (control === "stopping") return <>正在停止成员调用，等待执行结果。</>;
+  if (control === "restoring") return <>后台服务已重启，正在恢复会话…</>;
+  return <>{control === "deleted" ? "已删除" : "会话已连接"}</>;
+}
+
+function InfoTabs({ conversation, workspace, tools, reconnecting, busy, onResume, client, createdAt, onAttachment }: Info & { client: StudioApiClient; createdAt?: string | null; onAttachment: (id: string) => void }) {
   const primary = conversation.participants.find(member => member.id === conversation.primaryParticipantId);
   const isTeam = conversation.participants.filter(member => member.enabled).length > 1;
   const root = conversation.executionRoot;
-  const attachments = conversation.attachments ?? [];
   return <Tabs defaultValue="overview" keepMounted={false} className="conversation-info-tabs">
     <Tabs.List aria-label="会话信息分类"><Tabs.Tab value="overview">概览</Tabs.Tab><Tabs.Tab value="members">成员</Tabs.Tab><Tabs.Tab value="files">附件</Tabs.Tab><Tabs.Tab value="activity">最近动态</Tabs.Tab></Tabs.List>
     <Tabs.Panel value="overview">
       <div className="info-heading"><h3>{conversation.title}</h3></div>
       <dl className="info-facts">
-        <div><dt>会话状态</dt><dd>{status}</dd></div>
+        <div><dt>会话状态</dt><dd><SessionStatus conversation={conversation} reconnecting={reconnecting} busy={busy} onResume={onResume}/></dd></div>
         {createdAt && <div><dt>创建时间</dt><dd><time dateTime={createdAt}>{formatLocalDateTime(createdAt)}</time></dd></div>}
         {primary && <div><dt>主 Agent</dt><dd>{primary.name}</dd></div>}
         {isTeam && <div><dt>主 Agent 全程协调</dt><dd>{conversation.primaryCoordination ? "开启" : "关闭"}</dd></div>}
@@ -57,11 +81,7 @@ function InfoTabs({ conversation, workspace, tools, status, client, createdAt, o
       </dl>
     </Tabs.Panel>
     <Tabs.Panel value="members"><MemberList conversation={conversation} tools={tools}/></Tabs.Panel>
-    <Tabs.Panel value="files"><h3>会话附件 <small>{attachments.length}</small></h3>
-      {attachments.length ? <ul className="info-file-list">{attachments.slice().reverse().map(file => <li key={file.id}>
-        <button type="button" aria-label={`预览 ${file.name}`} onClick={() => onAttachment(file.id)}><FileIcon size={22}/><span><strong>{file.name}</strong><small>{attachmentSizeLabel(file.size)}{file.createdAt && <> · <time dateTime={file.createdAt}>{formatLocalDateTime(file.createdAt)}</time></>}</small></span><span aria-hidden="true">›</span></button>
-      </li>)}</ul> : <p className="info-empty">这个会话还没有附件。</p>}
-    </Tabs.Panel>
+    <Tabs.Panel value="files"><ConversationInfoFiles client={client} conversation={conversation} onAttachment={onAttachment}/></Tabs.Panel>
     <Tabs.Panel value="activity"><ConversationRecentActivity client={client} workspaceId={conversation.workspaceId} conversationId={conversation.id} version={conversation.transport?.eventCount ?? conversation.revision}/></Tabs.Panel>
   </Tabs>;
 }

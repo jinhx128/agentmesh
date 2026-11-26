@@ -1,0 +1,44 @@
+import { useEffect, useState } from "react";
+import type { ConversationView } from "@agentmesh/sdk";
+import type { StudioApiClient } from "../../api/client.js";
+import { formatLocalDateTime } from "../../app/time.js";
+import { attachmentSizeLabel } from "./AttachmentPreview.js";
+import { FileIcon } from "./WorkspaceIcons.js";
+
+type Reader = { id: string; name: string; access: "read" | "edit" };
+type FileAccess = { memberCount: number; files: Array<{ id: string; readers: Reader[] }> };
+
+export function ConversationInfoFiles({ client, conversation, onAttachment }: {
+  client: StudioApiClient; conversation: ConversationView; onAttachment: (id: string) => void;
+}) {
+  const files = conversation.attachments ?? [];
+  const route = `/api/v1/conversations/${encodeURIComponent(conversation.id)}/attachment-access?workspaceId=${encodeURIComponent(conversation.workspaceId)}`;
+  // Message deliveries do not change file access. A parent file or a member's session can.
+  const scope = JSON.stringify([files.map(f => [f.id, f.permissionRevision]), conversation.participants.map(p => [p.id, p.name, p.enabled, p.sessionEpoch])]);
+  const [result, setResult] = useState<{ scope: string; access?: FileAccess }>();
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    if (!files.length) return;
+    let current = true;
+    void client.getJson<FileAccess>(route).then(access => { if (current) setResult({ scope, access }); })
+      .catch(() => { if (current) setResult({ scope }); });
+    return () => { current = false; };
+  }, [client, route, files.length, scope, retry]);
+  const access = result?.scope === scope ? result.access : undefined;
+  const byId = new Map(access?.files.map(file => [file.id, file.readers]));
+  return <><h3>会话附件 <small>{files.length}</small></h3>
+    {!files.length ? <p className="info-empty">这个会话还没有附件。</p> : <>
+      {!access && <p role="status" className="info-scope-status">{result?.scope === scope ? <>暂时无法读取可见范围。<button className="info-inline-action" onClick={() => { setResult(undefined); setRetry(n => n + 1); }}>重试</button></> : "正在读取可见范围…"}</p>}
+      <ul className="info-file-list">{files.slice().reverse().map(file => {
+        const readers = byId.get(file.id);
+        return <li key={file.id}>
+          <button type="button" aria-label={`预览 ${file.name}`} onClick={() => onAttachment(file.id)}><FileIcon size={22}/><span><strong>{file.name}</strong><small>{attachmentSizeLabel(file.size)}{file.createdAt && <> · <time dateTime={file.createdAt}>{formatLocalDateTime(file.createdAt)}</time></>}</small></span><span aria-hidden="true">›</span></button>
+          {readers?.length === 0 ? <span className="info-scope-empty">暂无成员可见</span> : readers && access && readers.length < access.memberCount && <details className="info-file-scope">
+            <summary>仅 {readers.length} 人可见</summary>
+            <dl>{readers.map(reader => <div key={reader.id}><dt>{reader.name}</dt><dd>{reader.access === "edit" ? "可编辑" : "只读"}</dd></div>)}</dl>
+          </details>}
+        </li>;
+      })}</ul>
+    </>}
+  </>;
+}
