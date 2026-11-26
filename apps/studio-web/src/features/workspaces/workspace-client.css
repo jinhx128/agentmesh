@@ -315,7 +315,10 @@
 /* Use the width of the chat pane: dragging open a file column also changes this layout. */
 .workspace-conversation { container: chat / inline-size; }
 .new-conversation-page { container-type: inline-size; }
-.workspace-conversation, .new-conversation-page { --chat-gutter: clamp(14px, calc(2cqi + 4px), 30px); }
+.workspace-conversation, .new-conversation-page {
+  --chat-content-max: 1008px;
+  --chat-gutter: max(clamp(14px, calc(2cqi + 4px), 30px), calc((100cqi - var(--chat-content-max)) / 2));
+}
 .workspace-conversation > :is(.conversation-composer, .message-revision-composer),
 .new-conversation-page > .new-conversation-input-wrap {
   box-sizing: border-box;
