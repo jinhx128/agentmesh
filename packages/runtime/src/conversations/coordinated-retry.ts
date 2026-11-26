@@ -33,7 +33,7 @@ export function queueCoordinatedRetry(value: Conversation, executionId: string):
     expectedPrimaryRevision: value.primaryRevision, inputMessageIds: availableInputs });
   const id = randomUUID();
   transport.messages.push({ ...routing, id, sequence: transport.messages.length + 1, text, status: "queued", createdAt: new Date().toISOString(),
-    routing: { mode: "coordinated", version: 1, coordinatorParticipantId: primary, primaryRevision: value.primaryRevision }, retryOfExecutionId: execution.id });
+    retryOfExecutionId: execution.id });
   assertDelegationWaitGraph(value);
   execution.retryMessageId = id;
   return id;

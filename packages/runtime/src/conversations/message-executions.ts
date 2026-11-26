@@ -78,6 +78,8 @@ function applyActions(value: Conversation, execution: ConversationExecution, tur
   if (turn.reviewTask || execution.pendingControl) reject("EXECUTION_AUTHORITY_CONFLICT");
   if (execution.budget.calls >= execution.budget.maxCalls - 1) reject("EXECUTION_DELEGATION_BUDGET");
   const next = structuredClone(execution);
+  const source = value.transport?.messages.find(m => m.id === execution.rootMessageId);
+  if (source?.retryOfExecutionId && source.routing?.mode === "direct") reject("DELEGATION_PARTICIPANT_SCOPE");
   const root = coordinatedExecutionRoot(value, execution);
   if (root && (turn.delegationId || turn.participantId !== execution.ownerParticipantId)) reject("EXECUTION_AUTHORITY_CONFLICT");
   for (const raw of output.actions) {
@@ -247,7 +249,7 @@ export function scheduleMessageExecutions(value: Conversation): boolean {
     }
     if (execution.state === "active" && execution.delegations.length && execution.delegations.every(e => coordinatedExecutionRoot(value, execution) ? edgeTerminal(e.state) : e.state === "done") && !execution.closingMessageId
       && !value.turns?.some(t => t.executionId === execution.id && ["starting", "running", "unknown"].includes(t.state))) {
-      execution.closingMessageId = enqueue(value, execution, `根据这条请求的各成员已提交结果汇总回复；明确失败、取消、未参与及未验证内容，不能将部分失败说成全部成功。成员状态：${JSON.stringify(execution.delegations.map(d => ({ participantId: d.ownerParticipantId, state: d.state, code: d.failureCode ?? null })))}`, execution.ownerParticipantId,
+      execution.closingMessageId = enqueue(value, execution, `根据这条请求的各成员已提交结果汇总回复；明确失败、取消、未参与及未验证内容，不能将部分失败说成全部成功。成员状态：${JSON.stringify(execution.delegations.map(d => ({ participantId: d.ownerParticipantId, assignmentMessageId: d.dispatchMessageId, resultMessageId: d.resultMessageId, state: d.state, code: d.failureCode ?? null })))}`, execution.ownerParticipantId,
         [execution.rootMessageId, ...execution.delegations.flatMap(e => [e.resultMessageId, e.reviewMessageId].filter((id): id is string => !!id))]); changed = true;
     }
   }

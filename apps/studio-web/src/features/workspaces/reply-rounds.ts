@@ -6,6 +6,7 @@ export interface ReplyRound {
   root?: TimelineMessage;
   executions: MessageExecution[];
   replies: TimelineMessage[];
+  final?: { messageId: string; execution: MessageExecution };
 }
 type Row = ConversationTimelineEntry | { type: "round"; round: ReplyRound };
 
@@ -41,6 +42,15 @@ export function replyRows(entries: ConversationTimelineEntry[], lookup: Readonly
     const round = (m.executionId ? byExecution.get(m.executionId) : undefined) ?? (receipt ? forRoot(receipt) : undefined);
     if (round && !byReply.has(m.id)) { round.replies.push(m); byReply.set(m.id, round); }
   }
+  for (const round of rounds.values()) {
+    const owner = round.root?.routing?.mode === "coordinated" ? round.root.routing.coordinatorParticipantId : undefined;
+    const execution = round.executions.find(e => e.ownerParticipantId === owner && (e.state === "completed" || e.state === "failed") && e.closingMessageId && e.resultMessageId);
+    const final = execution && round.replies.find(m => m.id === execution.resultMessageId && m.senderParticipantId === owner);
+    if (final && execution?.closingMessageId && (final.inputMessageIds?.includes(execution.closingMessageId)
+      || lookup.get(execution.closingMessageId)?.deliveries?.some(d => d.outputMessageId === final.id))) {
+      round.final = { execution, messageId: final.id };
+    }
+  }
   const rows: Row[] = [], placed = new Set<string>();
   for (const entry of entries) {
     if (entry.type === "system") { if (!entry.legacy) rows.push(entry); continue; }
@@ -57,6 +67,17 @@ export function replyRows(entries: ConversationTimelineEntry[], lookup: Readonly
     }
   }
   return { rows, rounds, byReply };
+}
+
+/** Older replies contain no retrospective. Describe only what their receipts establish. */
+export function coordinatorReport(round: ReplyRound | undefined, message: TimelineMessage, member: (id: string) => string): string {
+  if (round?.final?.messageId !== message.id) return message.text;
+  if (message.text.startsWith("### 协作小结\n") && message.text.includes("\n### 详细结论\n")) return message.text;
+  const e = round.final.execution;
+  const names = (states: string[]) => [...new Set(e.delegations.filter(d => states.includes(d.state)).map(d => member(d.ownerParticipantId)))].join("、");
+  const done = names(["done"]), missing = names(["failed", "cancelled"]);
+  const facts = [`本轮由 ${member(e.ownerParticipantId)} 协调。`, done && `${done} 已交回结果。`, missing && `${missing} 有未完成的分工。`].filter(Boolean).join("");
+  return `### 协作小结\n\n${facts}\n\n### 详细结论\n\n${message.text}`;
 }
 
 export function roundMembers(round: ReplyRound) {

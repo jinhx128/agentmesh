@@ -12,7 +12,9 @@ export function ConversationReplyRound({ round, member, renderMessage, phase, st
   const { ids, primary, failed } = roundMembers(round);
   const selected = choice && ids.includes(choice) ? choice : primary ?? ids[0];
   const multiple = ids.length > 1;
-  const replies = round.replies.filter(m => m.senderParticipantId === selected);
+  const final = round.final;
+  const opening = final && round.root?.deliveries?.find(d => d.participantId === final.execution.ownerParticipantId)?.outputMessageId;
+  const replies = round.replies.filter(m => m.senderParticipantId === selected && (m.id !== opening || m.id === round.final?.messageId));
   const progress = phase && <MessageProgress label={phase} showLabel/>;
   const renderBody = () => replies.map(m => renderMessage(m, multiple, primaryId));
   const body = <section className="timeline-round" data-round-id={round.id} aria-label="本轮成员回复">

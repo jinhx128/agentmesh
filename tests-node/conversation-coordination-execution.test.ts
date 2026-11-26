@@ -237,3 +237,21 @@ test("retry of a partially summarized round goes to the current primary once and
     assert.equal(read().executions![0].resultMessageId, prior.resultMessageId);
   } finally { await executor.stop(); }
 }));
+
+test("if the missing contributor has since left, the primary can complete the retry alone", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId, ["c"]);
+  const executor = new ConversationExecutor(api, { async run({ turn }) {
+    if (turn.messageId === root.messageId) return done("plan", [delegate("c")]);
+    return turn.participantId === "c" ? { ...done(""), state: "failed", code: "timeout" } : done("answer");
+  } });
+  try {
+    for (let i = 0; i < 3; i++) { await executor.tick(); await executor.idle(); }
+    const read = () => api.store.read(value.workspaceId, value.id);
+    const removed = read().executions![0].id;
+    await client.command(value.workspaceId, value.id, { kind: "member.remove", participantId: "c", pendingMessages: { kind: "cancel" } }, "remove-c", read().revision);
+    const retry = await client.command(value.workspaceId, value.id, { kind: "execution.retryCoordinated", executionId: removed }, "retry", read().revision);
+    await executor.tick(); await executor.idle();
+    const e = read().executions!.find(e => e.rootMessageId === retry.messageId)!;
+    assert.equal(e.ownerParticipantId, "a"); assert.equal(e.state, "completed");
+  } finally { await executor.stop(); }
+}));

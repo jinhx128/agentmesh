@@ -175,7 +175,8 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       }
       const media = attachConversationImages(turn.profile.toolId, provider.invocation(prompt, binding.cwd, { mode: claim.mode, sessionId: claim.sessionId }, stateDirectory), materials.flatMap(material => material.image ? [material.image] : []), binding.directory);
       const prepared = media.invocation; cleanupImages = media.cleanup;
-      const budget = conversation.executions?.find(e => e.id === turn.executionId)?.budget;
+      const execution = conversation.executions?.find(e => e.id === turn.executionId);
+      const budget = execution?.budget;
       const timeoutMs = budget ? Math.max(1, Math.min(300000, budget.maxDurationMs - budget.elapsedMs)) : 150000;
       handle = await startResourceInvocation({ command: provider.execution.resolvedCommand, args: prepared.command.slice(1), stdin: prepared.stdin, cwd: binding.cwd,
         env: { ...provider.execution.env, ...prepared.env }, timeoutMs, signal, permits, waitTimeoutMs: 20000,
@@ -222,7 +223,8 @@ export class NativeConversationRunner implements ConversationTurnRunner {
           if (turn.workItemId || turn.executionId) {
             stage = "response.parse";
             // Plain replies remain compatible; only schema-validated JSON may request effects.
-            workOutput = readConversationWorkOutput(text, !!turn.workItemId);
+            const closing = execution?.closingMessageId === turn.messageId || !!conversation.transport?.messages.find(m => m.id === turn.messageId)?.retryOfExecutionId;
+            workOutput = readConversationWorkOutput(text, !!turn.workItemId, closing);
             text = workOutput.text;
             stage = "response.validate";
             if (turn.reviewTask && !workOutput.review) throw new Error("TASK_REVIEW_EVIDENCE_REQUIRED");

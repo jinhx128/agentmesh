@@ -96,3 +96,14 @@ test("ordinary members can send only text or request the advertised read-only hi
   }
   assert.throws(() => readConversationWorkOutput('{"text":"answer"}', true));
 });
+
+test("final coordinator recap and detailed Markdown remain one public reply; other turns do not accept the closing envelope", () => {
+  const recap = "主成员安排 B 比较成本、C 核对工期。B 建议甲，C 未交回结果。主成员因预算限制选甲。";
+  const detail = "| 方案 | 成本 |\n| --- | --- |\n| 甲 | 20 |";
+  const output = { coordinationSummary: recap, text: detail, disposition: "done", actions: [] };
+  const result = readConversationWorkOutput(JSON.stringify(output), false, true);
+  assert.equal(result.text, `### 协作小结\n\n${recap}\n\n### 详细结论\n\n${detail}`);
+  assert.throws(() => readConversationWorkOutput(JSON.stringify(output), false));
+  assert.equal(readConversationWorkOutput(detail, false, true).text, detail);
+  assert.equal(readConversationWorkOutput(JSON.stringify({ ...output, disposition: "wait" }), false, true).text, detail);
+});
