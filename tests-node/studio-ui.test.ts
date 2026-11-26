@@ -2656,7 +2656,7 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
   const overviewCopy = overview.items.flatMap(item => [item.body, ...item.details]).join("\n");
   assert.match(overviewCopy, /统一消息流/);
   assert.match(overviewCopy, /共享 runtime/);
-  assert.match(overviewCopy, /关闭窗口/);
+  assert.match(overviewCopy, /关闭桌面窗口[^\n]*取消[^\n]*停止并退出[^\n]*停止本机共享服务/);
   const setup = MANUAL_SECTIONS.find(section => section.id === "setup");
   assert.ok(setup);
   assert.deepEqual(setup.items.map(item => item.title), ["发布版与开发版", "数据位置"]);
@@ -2666,11 +2666,11 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
   assert.match(setupCopy, /client-v1/);
   const quickstart = MANUAL_SECTIONS.find(section => section.id === "quickstart");
   assert.ok(quickstart);
-  assert.deepEqual(quickstart.items.map(item => item.title), ["创建会话", "发送消息与定向成员", "发送文件"]);
+  assert.deepEqual(quickstart.items.map(item => item.title), ["创建会话", "发送消息与定向成员", "修改最后一条消息", "发送文件"]);
   const rooms = MANUAL_SECTIONS.find(section => section.id === "rooms");
   assert.ok(rooms);
   assert.deepEqual(rooms.items.map(item => item.title), ["成员协作", "文件与 Git"]);
-  assert.match(rooms.items.flatMap(item => [item.body, ...item.details]).join("\n"), /冻结的主 Agent 先分工、成员并行、主 Agent 汇总[\s\S]*worktree[\s\S]*显式确认/);
+  assert.match(rooms.items.flatMap(item => [item.body, ...item.details]).join("\n"), /首位或手动指定的成员分工和汇总[\s\S]*worktree[\s\S]*显式确认/);
   const concepts = MANUAL_SECTIONS.find(section => section.id === "concepts");
   assert.ok(concepts);
   assert.deepEqual(concepts.items.map(item => item.title), ["Workspace、Conversation、Participant", "消息执行、Run 与 Call"]);
@@ -2678,7 +2678,7 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
   assert.ok(operations);
   assert.deepEqual(operations.items.map(item => item.title), ["关闭、退出与停止", "旧数据与发布边界"]);
   const operationsCopy = operations.items.flatMap(item => [item.body, ...item.details]).join("\n");
-  assert.match(operationsCopy, /关闭窗口/);
+  assert.match(operationsCopy, /窗口关闭按钮[^\n]*退出确认/);
   assert.match(operationsCopy, /REMOVED_COMMAND/);
   assert.match(operationsCopy, /不会自动删除/);
   const architecture = MANUAL_SECTIONS.find(section => section.id === "architecture");

@@ -5,8 +5,9 @@ export const DATA_VERSION = 1;
 export interface ServiceEndpoint { url: string; token: string; instanceId: string; epoch: number; protocolVersion: number; dataVersion: number }
 export interface Workspace { id: string; path: string; dev: number; ino: number; volumeId?: string; birthtimeMs?: number; label: string; enabled?: boolean }
 export interface ConversationProfile { toolId: string; model: string; reasoningEffort: string }
-export interface MessageRoutingOptions { expectedPrimaryCoordination?: boolean; routingVersion?: 1; expectedPrimaryRevision?: number; inputMessageIds?: string[]; attachmentIds?: string[] }
-export type MessageRouting = { version: 1; mode: "direct"; primaryRevision: number } | { version: 1; mode: "coordinated"; coordinatorParticipantId: string; primaryRevision: number };
+export interface MessageRoutingOptions { expectedPrimaryCoordination?: boolean; coordinatorParticipantId?: string; routingVersion?: 1 | 2; expectedPrimaryRevision?: number; inputMessageIds?: string[]; attachmentIds?: string[] }
+export type MessageRouting = { version: 1 | 2; mode: "direct"; primaryRevision: number } | { version: 1; mode: "coordinated"; coordinatorParticipantId: string; primaryRevision: number }
+  | { version: 2; mode: "coordinated"; coordinatorParticipantId: string; coordinatorSource: "primary" | "first_selected" | "explicit"; primaryRevision: number };
 export interface ControlCapabilityStatus { state: "unverified" | "running" | "verified" | "failed"; code?: string }
 export interface CreateConversation {
   workspaceId: string; title: string; mode: "single" | "team"; primaryParticipantIndex: number; primaryCoordination?: boolean;
@@ -33,7 +34,7 @@ export type ConversationCommand = {kind:"files.configure";expectedScopeRevision:
   | { kind: "execution.retryCoordinated"; executionId: string }
   | { kind: "execution.control"; executionId: string; action: "pause" | "resume" | "cancel"; expectedExecutionRevision: number; text?: string; allowance?: { calls: number; durationMs: number } }
   | { kind: "message.edit"; messageId: string; text: string } | { kind: "message.cancel"; messageId: string }
-  | { kind: "message.revise"; messageId: string; expectedMessageRevision: number; text: string; participantIds: string[]; attachmentIds: string[]; routingVersion: 1; expectedPrimaryRevision: number; expectedPrimaryCoordination?: boolean }
+  | { kind: "message.revise"; messageId: string; expectedMessageRevision: number; text: string; participantIds: string[]; attachmentIds: string[]; coordinatorParticipantId?: string; routingVersion: 1 | 2; expectedPrimaryRevision: number; expectedPrimaryCoordination?: boolean }
   | { kind: "message.deliver"; messageId: string }
   | ({ kind: "request.close"; expectedRequestRevision: number } & ({ executionId: string; workItemId?: never } | { workItemId: string; executionId?: never }))
   | { kind: "invite"; participant: { profileId: string; name: string; responsibility?: string; profile?: { toolId: string; model: string; reasoningEffort: string } }; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }

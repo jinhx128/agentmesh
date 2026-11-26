@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, realpathSync, readFileSync, writeFileSync, rmSync, existsSync, readdirSync, readlinkSync as fsReadLink } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, readFileSync, writeFileSync, renameSync, rmSync, existsSync, readdirSync, readlinkSync as fsReadLink } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -24,14 +24,14 @@ async function fixture(body: (root: string) => Promise<void>, leak = false) {
   writeFileSync(root + "/bin/codex", `#!${process.execPath}
 const fs=require('node:fs'),path=require('node:path'),a=process.argv.slice(2),options=Object.fromEntries(a.flatMap((v,i)=>v==='-c'?[a[i+1].split(/=(.*)/s).slice(0,2)]:[]));
 if(a.includes('--version'))console.log('codex-cli 0.167.0');
-else if(a.includes('--help'))console.log('exec resume --json --sandbox --skip-git-repo-check --ephemeral --ignore-rules --strict-config --config');
+else if(a.includes('--help'))console.log('app-server exec resume --json --sandbox --skip-git-repo-check --ephemeral --ignore-rules --strict-config --config');
 else if(a[0]==='app-server') {
  const metaFile=path.join(process.env.CODEX_HOME,'fixture-probe.json');
  if(!fs.existsSync(metaFile))process.exit(1);
- const meta=JSON.parse(fs.readFileSync(metaFile)), stored=JSON.parse(fs.readFileSync(path.join(process.env.CODEX_HOME,'fixture-session.json')));
+ const meta=JSON.parse(fs.readFileSync(metaFile)), stored=fs.existsSync(path.join(process.env.CODEX_HOME,'fixture-session.json'))&&JSON.parse(fs.readFileSync(path.join(process.env.CODEX_HOME,'fixture-session.json')));
  require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
    const r=JSON.parse(line); if(!r.id)return;
-   const result=r.method==='initialize'?{}:r.method==='thread/read'&&r.params.threadId===stored.id&&r.params.includeTurns===false?{thread:{id:stored.id,cwd:meta.cwd||process.cwd(),modelProvider:'local'}}:r.method==='config/read'?{config:{model_provider:meta.provider,model_providers:{local:{base_url:meta.url||'http://localhost:8000/v1'}}}}:null;
+   const result=r.method==='initialize'?{}:r.method==='thread/read'&&r.params.threadId===stored.id&&r.params.includeTurns===false?{thread:{id:stored.id,cwd:meta.cwd||process.cwd(),modelProvider:'local'}}:r.method==='config/read'?{config:{approval_policy:meta.approval||"never",model_provider:meta.provider,model_providers:{local:{base_url:meta.url||'http://localhost:8000/v1',requires_openai_auth:false,env_key:'AM_FIXTURE_KEY'}}}}:null;
    console.log(JSON.stringify({id:r.id,result}));
  });
 }
@@ -168,6 +168,47 @@ test("explicit Codex retry verifies the owned native context and pins consent to
   } finally { await executor.stop(); await service.close(); }
 }));
 
+test("verified Codex control binding survives a harmless settings rewrite but fences a different effective endpoint", async () => fixture(async root => {
+  const saved = process.env.AM_FIXTURE_KEY; process.env.AM_FIXTURE_KEY = "fixture-only";
+  const api = createConversationApi({ root: root + "/client-v1", validateProfile: async p => p });
+  const service = await runRuntimeService({ directory: root + "/runtime", handler: api.handle, onStart: api.start, onStop: api.stop });
+  const executor = new ConversationExecutor(api, new NativeConversationRunner(api));
+  try {
+    const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(root + "/workspace");
+    const c = (await client.create({ workspaceId: ws.id, title: "continuity", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "direct", name: "A", profile }] })).conversationId;
+    const file = root + "/source-config/config.toml", meta = root + "/source-config/fixture-probe.json";
+    writeFileSync(meta, JSON.stringify({ provider: "local" }));
+    const send = async (text: string) => { const { messageId } = await client.send(ws.id, c, text); await executor.tick(); await executor.idle(); return messageId!; };
+    await send("CONTINUITY_abcd");
+    writeFileSync(file + ".new", readFileSync(file, "utf8") + "\n# settings saved by desktop\n"); renameSync(file + ".new", file);
+    await send("recall");
+    assert.equal(api.store.read(ws.id, c).transport!.messages.at(-1)?.text, "CONTINUITY_abcd");
+    const calls = () => JSON.parse(readFileSync(root + "/calls.json", "utf8")); assert.equal(calls().length, 2);
+    assert.ok(calls()[1].args.includes(JSON.parse(readFileSync(root + "/source-config/fixture-session.json", "utf8")).id));
+    // Same provider label and exact local file, but managed settings select a new destination.
+    writeFileSync(meta, JSON.stringify({ provider: "local", url: "https://other.invalid/v1" }));
+    const messageId = await send("stay on original route"), failed = api.store.read(ws.id, c);
+    assert.equal(failed.transport!.messages.find(m => m.id === messageId)?.attempts?.at(-1)?.code, "NATIVE_BINDING_CONFIG_CHANGED");
+    await assert.rejects(client.command(ws.id, c, { kind: "retry", messageId }, "route-drift", failed.revision), /RETRY_BINDING_CONFIG_CHANGED/);
+    assert.deepEqual(api.store.read(ws.id, c), failed); assert.equal(calls().length, 2);
+    const attempt = failed.transport!.messages.find(m => m.id === messageId)!.attempts!.at(-1)!;
+    const diagnostic = JSON.parse(readFileSync(path.join(await api.store.activityRoot(ws.id), "conversation-failures", attempt.id + ".json"), "utf8"));
+    assert.ok(diagnostic.bindingChanges.includes("routeHash"));
+    const binding = JSON.parse(readFileSync(path.join(path.dirname(failed.providerSessionBindings[0].cwdPath), "binding.json"), "utf8"));
+    assert.ok(Object.values(binding.codexProof).every(v => typeof v === "string" && /^[0-9a-f]{64}$/.test(v)));
+    for (const [label, update] of [["managed-policy", { approval: "on-request" }], ["foreign-thread", { cwd: root }]] as const) {
+      writeFileSync(meta, JSON.stringify({ provider: "local", ...update }));
+      await assert.rejects(client.command(ws.id, c, { kind: "retry", messageId }, label, failed.revision), /RETRY_BINDING_CONFIG_CHANGED/);
+    }
+    writeFileSync(meta, JSON.stringify({ provider: "local" }));
+    process.env.AM_FIXTURE_KEY = "different-fixture-account";
+    await assert.rejects(client.command(ws.id, c, { kind: "retry", messageId }, "other-account", failed.revision), /RETRY_BINDING_CONFIG_CHANGED/);
+    process.env.AM_FIXTURE_KEY = "fixture-only";
+    await client.command(ws.id, c, { kind: "retry", messageId }, "restored", failed.revision); await executor.tick(); await executor.idle();
+    assert.equal(calls().length, 3); assert.equal(api.store.read(ws.id, c).transport!.messages.at(-1)?.text, "CONTINUITY_abcd");
+  } finally { if (saved === undefined) delete process.env.AM_FIXTURE_KEY; else process.env.AM_FIXTURE_KEY = saved; await executor.stop(); await service.close(); }
+}));
+
 for (const partial of [false, true]) test(`${partial ? "partial" : "zero"}-history Codex invitation persists isolation and never sends hidden history on fresh or resume`, async () => fixture(async root => {
   let isolationAllowed = true;
   const capability = new ConversationCapabilities(root + "/client-v1");
@@ -176,7 +217,7 @@ for (const partial of [false, true]) test(`${partial ? "partial" : "zero"}-histo
   const executor = new ConversationExecutor(api, new NativeConversationRunner(api));
   try {
     const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(root + "/workspace");
-    const c = (await client.create({ workspaceId: ws.id, title: "private history", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "direct", name: "A" }] })).conversationId;
+    const c = (await client.create({ workspaceId: ws.id, title: "private history", mode: "single", primaryParticipantIndex: 0, primaryCoordination: false, participants: [{ profileId: "direct", name: "A" }] })).conversationId;
     await client.send(ws.id, c, "HIDDEN_HISTORY_73542");
     await api.update(ws.id, c, value => { value.transport!.messages[0].status = "succeeded"; }, "fixture.historical-message");
     if (partial) { await client.send(ws.id, c, "AUTHORIZED_HISTORY_7812"); await api.update(ws.id, c, v => { v.transport!.messages[1].status = "succeeded"; }, "fixture.authorized-history"); }
@@ -187,8 +228,9 @@ for (const partial of [false, true]) test(`${partial ? "partial" : "zero"}-histo
     assert.equal((api.store.read(ws.id, c).participants[1] as any).historyIsolation, "codex-v1");
     assert.deepEqual((await client.messages(ws.id, c, undefined, 30, b)).messages.map(m => m.text), partial ? ["AUTHORIZED_HISTORY_7812"] : []);
     for (const request of ["Please reply UNKNOWN.", "Please reply UNKNOWN again."]) {
-      await client.send(ws.id, c, request, undefined, [b]); await executor.tick(); await executor.idle();
-      assert.equal(api.store.read(ws.id, c).turns!.at(-1)!.state, "succeeded", JSON.stringify(api.store.read(ws.id, c).turns!.at(-1)));
+      const { messageId } = await client.send(ws.id, c, request, undefined, [b]); await executor.tick(); await executor.idle();
+      const turn = api.store.read(ws.id, c).turns?.find(t => t.messageId === messageId && t.participantId === b);
+      assert.equal(turn?.state, "succeeded", "the invited Codex member must handle its own direct request");
     }
     const prompts = readFileSync(root + "/prompts.jsonl", "utf8").trim().split("\n").map(line => JSON.parse(line));
     assert.equal(prompts.length, 2); assert.equal(prompts[0].id, prompts[1].id);

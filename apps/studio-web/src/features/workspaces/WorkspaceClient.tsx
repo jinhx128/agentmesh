@@ -28,7 +28,7 @@ import { useToolCatalog } from "./useToolCatalog.js";
 import { ConversationComposer, type ComposerOptions } from "./ConversationComposer.js";
 import { MessageRevisionComposer, type MessageRevisionDraft } from "./MessageRevisionComposer.js";
 import { uploadDraftAttachments } from "./AttachmentComposer.js";
-import { initialConversationCommand, type ComposerResult } from "./composer.js";
+import { initialConversationCommand, revisionDraftOptions, type ComposerResult } from "./composer.js";
 import { conversationDraftKey, deliveryExplanation, type MemberChoice, type ToolOption, type WorkspaceMeta } from "./model.js";
 import { clampFilePreviewWidth, clampFilesPanelWidth, clampNavigationWidth, fitWorkspacePaneWidths, FILES_PANEL_DEFAULT_WIDTH, FILES_PANEL_MAX_WIDTH, FILES_PANEL_MIN_WIDTH, FILE_PREVIEW_DEFAULT_WIDTH, FILE_PREVIEW_MAX_WIDTH, FILE_PREVIEW_MIN_WIDTH, NAVIGATION_DEFAULT_WIDTH, NAVIGATION_MAX_WIDTH, NAVIGATION_MIN_WIDTH, readWorkspaceLayoutPreferences, WORKSPACE_RESIZER_WIDTH, writeWorkspaceLayoutPreferences } from "./storage.js";
 const route = (workspace: string, conversation: string, suffix = "") => `/api/v1/conversations/${encodeURIComponent(conversation)}${suffix}?workspaceId=${encodeURIComponent(workspace)}`;
@@ -251,7 +251,13 @@ export function WorkspaceClient() {
             requestIds.current.delete(key);
             setDrafts(value => value[key]?.trim() === text ? { ...value, [key]: "" } : value);
             const attachmentIds = "attachmentIds" in result.command ? result.command.attachmentIds ?? [] : [];
-            setComposerOptions(value => { const before = value[key] ?? { attachmentIds: [] }; return { ...value, [key]: { ...before, attachmentIds: before.attachmentIds.filter(id => !attachmentIds.includes(id)) } }; });
+            const sentOptions = composerOptions[key];
+            setComposerOptions(value => {
+                const before = value[key] ?? { attachmentIds: [] };
+                return { ...value, [key]: { ...before, attachmentIds: before.attachmentIds.filter(id => !attachmentIds.includes(id)),
+                    ...(before.coordinatorParticipantId === sentOptions?.coordinatorParticipantId ? { coordinatorParticipantId: undefined } : {}),
+                    ...(before.mentionIds === sentOptions?.mentionIds ? { mentionIds: undefined } : {}) } };
+            });
             if (selectedRef.current === key) {
                 setMessageScrollVersion(value => value + 1);
                 setRefreshVersion(value => value + 1);
@@ -352,7 +358,7 @@ export function WorkspaceClient() {
         </ConversationHeader>
         <ConversationQueueNotice conversation={current} reconnecting={reconnecting}/>
         {historyError && <ConversationErrorNotice message={historyError}/>}
-        <ConversationScrollArea key={`messages:${draftKey}`} messageIds={(page?.entries ?? []).map(entry => entry.type === "message" ? entry.message.id : `system:${entry.event.sequence}`)} followVersion={messageScrollVersion} onEarlier={page?.hasMore ? loadEarlier : undefined}><ConversationTimeline reconnecting={reconnecting} conversation={current} messages={page?.messages ?? []} onEdit={message => { if (busy || composerUploading) { setError("请先等待当前发送或附件上传完成，再修改消息。"); return; } setRevisionDrafts(value => ({ ...value, [draftKey]: value[draftKey] ?? { message, text: message.text, options: { participantIds: [...message.addressedParticipantIds], attachmentIds: [...(message.attachmentIds ?? [])] } } })); }} entries={page?.entries} onCommand={perform} onChoice={message => { const work = current.work?.find(w => w.goal.id === message.intentProposal?.targetWorkItemId); if (!work)
+        <ConversationScrollArea key={`messages:${draftKey}`} messageIds={(page?.entries ?? []).map(entry => entry.type === "message" ? entry.message.id : `system:${entry.event.sequence}`)} followVersion={messageScrollVersion} onEarlier={page?.hasMore ? loadEarlier : undefined}><ConversationTimeline reconnecting={reconnecting} conversation={current} messages={page?.messages ?? []} onEdit={message => { if (busy || composerUploading) { setError("请先等待当前发送或附件上传完成，再修改消息。"); return; } setRevisionDrafts(value => ({ ...value, [draftKey]: value[draftKey] ?? { message, text: message.text, options: revisionDraftOptions(message) } })); }} entries={page?.entries} onCommand={perform} onChoice={message => { const work = current.work?.find(w => w.goal.id === message.intentProposal?.targetWorkItemId); if (!work)
                     return; setControlTarget({ workspaceId, conversationId: selected, revision: current.revision, title: work.goal.title, action: message.intentProposal?.action === "work.accept" ? "accept" : "cancel", resultText: page?.messages.find(m => m.id === work.resultMessageId)?.text, command: { kind: "intent.resolve", messageId: message.id, decision: "confirm_control", expectedWorkRevision: work.goal.revision, expectedAuthorityRevision: work.authority.authorityRevision, ...(message.intentProposal?.action === "work.accept" ? { expectedResultRevision: work.resultRevision } : {}) } }); }} onEvidence={loadEvidence} receipts={receipts} onSelectReceipt={setSelectedReceiptId} onRecovery={() => setSettings(true)} onAttachment={openAttachment}/>
             {page && current.workspaceId === workspaceId && current.id === selected && <ConversationReadMarker key={conversationDraftKey(workspaceId, selected)} client={client} workspaceId={workspaceId} conversationId={selected} sequence={page.messages.at(-1)?.sequence ?? 0}/>}
         </ConversationScrollArea>

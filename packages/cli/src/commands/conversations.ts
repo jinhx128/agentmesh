@@ -8,7 +8,7 @@ import { optionValue, optionValues, positionalArgs } from "../flags.js";
 export async function conversationsCommand(args: string[]): Promise<number> {
   const [operation, ...rest] = args;
   const flags: Record<string, string[]> = { upload: ["--file", "--workspace-id", "--permissions-file", "--request-id", "--mime-type"], probe: ["--file"], capability: ["--file"], create: ["--file", "--request-id"], list: ["--workspace-id"], show: ["--workspace-id"], status: ["--workspace-id"], command: ["--file", "--workspace-id", "--request-id", "--expected-revision"], invite: ["--file", "--workspace-id", "--request-id", "--expected-revision"],
-    send: ["--workspace-id", "--text", "--request-id", "--participant-id", "--expected-primary-revision", "--intent"], events: ["--workspace-id", "--after", "--limit", "--follow"],
+    send: ["--workspace-id", "--text", "--request-id", "--participant-id", "--coordinator-id", "--expected-primary-revision", "--intent"], events: ["--workspace-id", "--after", "--limit", "--follow"],
     pause: ["--workspace-id", "--request-id", "--expected-revision"], resume: ["--workspace-id", "--request-id", "--expected-revision"],
     execution: ["--workspace-id", "--request-id", "--expected-revision", "--execution-id", "--execution-revision", "--action", "--add-calls", "--add-duration-ms"],
     close: ["--workspace-id", "--request-id", "--expected-revision", "--execution-id", "--work-item-id", "--request-revision"],
@@ -37,7 +37,7 @@ export async function conversationsCommand(args: string[]): Promise<number> {
   const revisionText = optionValue(rest, "--expected-revision"), revision = revisionText === undefined ? undefined : Number(revisionText);
   const selected = optionValues(rest, "--participant-id"), primaryText = optionValue(rest, "--expected-primary-revision"), primaryRevision = primaryText === undefined ? undefined : Number(primaryText);
   if (operation === "send" && (primaryRevision !== undefined && (!Number.isSafeInteger(primaryRevision) || primaryRevision < 0) || selected.length > 1 && primaryRevision === undefined)) {
-    console.error("多成员请求由主 Agent 协调；请先查看会话，再提供 --expected-primary-revision <revision>。"); return 2;
+    console.error("请先查看会话的主成员和协调设置，再提供 --expected-primary-revision <revision>。"); return 2;
   }
   if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 0) || ["pause", "resume", "delete", "invite", "command", "execution", "close"].includes(operation) && revision === undefined) {
     console.error("controls require --expected-revision <nonnegative integer>"); return 2;
@@ -70,8 +70,8 @@ export async function conversationsCommand(args: string[]): Promise<number> {
     ...(replyText !== undefined ? { text: replyText } : {}),
     ...(addCalls !== undefined ? { allowance: { calls: Number(addCalls), durationMs: Number(addDuration) } } : {}) }, requestId, revision!);
   else if (operation === "send") result = rest.includes("--intent")
-    ? await client.submitIntent(workspaceId!, conversationId, optionValue(rest, "--text")!, requestId, selected.length ? selected : undefined, (await client.show(workspaceId!, conversationId)).revision, { routingVersion: 1, expectedPrimaryRevision: primaryRevision })
-    : await client.send(workspaceId!, conversationId, optionValue(rest, "--text")!, requestId, selected.length ? selected : undefined, { routingVersion: 1, expectedPrimaryRevision: primaryRevision });
+    ? await client.submitIntent(workspaceId!, conversationId, optionValue(rest, "--text")!, requestId, selected.length ? selected : undefined, (await client.show(workspaceId!, conversationId)).revision, { routingVersion: 2, coordinatorParticipantId: optionValue(rest, "--coordinator-id"), expectedPrimaryRevision: primaryRevision })
+    : await client.send(workspaceId!, conversationId, optionValue(rest, "--text")!, requestId, selected.length ? selected : undefined, { routingVersion: 2, coordinatorParticipantId: optionValue(rest, "--coordinator-id"), expectedPrimaryRevision: primaryRevision });
   else if (operation === "events") {
     const after = Number(optionValue(rest, "--after") ?? 0), limit = Number(optionValue(rest, "--limit") ?? 100);
     if (rest.includes("--follow")) {

@@ -59,6 +59,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
         const root = roomDirectory(activity, ["conversation-failures"], true);
         publishRoomFile(path.join(root, `${turn.id}.json`), JSON.stringify({ schemaVersion: 1, conversationId: conversation.id, turnId: turn.id,
           participantId: turn.participantId, stage, code, recordedAt: new Date().toISOString(),
+          ...(error instanceof MemberSessionBindingError && error.bindingChanges && { bindingChanges: error.bindingChanges }),
           causeHash: createHash("sha256").update(error instanceof Error ? error.message : String(error)).digest("hex") }));
       } catch { /* Diagnostic failure must never change invocation ownership or retry safety. */ }
     };
@@ -122,17 +123,21 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const identity = readDirectoryIdentity(binding.cwd);
       if (prior && (prior.cwdPath !== binding.cwd || !(sameDirectoryIdentity(priorIdentity!, identity) || confirmLegacy(binding.cwd, priorIdentity!, identity)) || prior.profileHash !== turn.profileHash || turn.channel==='execution'&&prior.executionRootId!==conversation.executionRootId)) return failure("NATIVE_BINDING_IDENTITY_CHANGED");
       stage = "binding.claim";
-      const confirmation = prior && turn.channel === "control" && turn.profile.toolId === "codex-cli" && !historyIsolation
-        ? conversation.transport?.messages.find(message => message.id === turn.messageId)?.confirmedCodexResume : undefined;
+      const codexControl = turn.channel === "control" && turn.profile.toolId === "codex-cli" && !historyIsolation;
+      const confirmation = prior && codexControl ? conversation.transport?.messages.find(message => message.id === turn.messageId)?.confirmedCodexResume : undefined;
+      const candidate = codexControl ? sessions.codexResumeCandidate(conversation.id, memberKey, turn.messageId, provider.identityHash) : null;
+      if (candidate && !prior) return failure("NATIVE_BINDING_IDENTITY_CHANGED");
+      // Enroll on first use or explicit legacy consent. A previously proven binding must still check effective
+      // routing: managed settings can change while every local fingerprint input stays byte-for-byte identical.
+      const native = codexControl && (confirmation || provider.codexBindingPolicy && (!prior || candidate?.hasProof))
+        ? await checkCodexResume(provider.agent.command, provider.execution.env, binding.cwd, candidate?.sessionId, provider.codexBindingPolicy) : null;
+      signal.throwIfAborted();
       let approvedRecord: { messageId: string; token: string } | undefined;
       if (confirmation) {
-        const candidate = sessions.codexResumeCandidate(conversation.id, memberKey, turn.messageId, provider.identityHash);
-        const native = candidate && await checkCodexResume(provider.agent.command, provider.execution.env, binding.cwd, binding.sessionId);
-        if (!candidate || !native || codexResumeConfirmation(candidate.token, native.routeHash) !== confirmation) return failure("NATIVE_BINDING_CONFIG_CHANGED");
-        signal.throwIfAborted();
+        if (!candidate || candidate.hasProof || !native || codexResumeConfirmation(candidate.token, native.routeHash) !== confirmation) return failure("NATIVE_BINDING_CONFIG_CHANGED");
         approvedRecord = { messageId: turn.messageId, token: candidate.token };
       }
-      claim = await sessions.claim(binding, turn.id, provider.identityHash, provider.matchesLegacyIdentity, provider.matchesSettingsRefresh, approvedRecord);
+      claim = await sessions.claim(binding, turn.id, provider.identityHash, provider.matchesLegacyIdentity, provider.matchesSettingsRefresh, approvedRecord, native?.proof);
       const receiptConfigHash = claim.receiptConfigHash ?? provider.identityHash;
       stage = "context.prepare";
       const delivery = new ConversationContextDelivery(conversation, turn, claim, receiptConfigHash);

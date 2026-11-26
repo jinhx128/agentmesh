@@ -14,6 +14,7 @@ import { openCode2Environment, openCode2IsolatedEnvironment, openCode2SessionChe
 import { codexIsolationSources, codexDisabledMcp, codexIsolationArguments, codexIsolationProfileIdentity, prepareCodexIsolatedInvocation } from "./codex-isolation.js";
 import { ANTIGRAVITY_VERSION, ANTIGRAVITY_PROFILE_HASH, ANTIGRAVITY_ISOLATION_CONTRACT, antigravityEnvironment, prepareAntigravityInvocation } from "./antigravity.js";
 
+import { codexBindingPolicy, codexSettingsContent } from "./codex-binding-policy.js";
 import { matchesCodexMarketplaceRefresh } from "./codex-marketplace.js";
 import { detachDesktopLaunchLabel, matchesPreviousDesktopLaunch } from "./desktop-launch.js";
 
@@ -64,7 +65,9 @@ export async function prepareConversationProvider(profile: ConversationProfile, 
     ...(profile.reasoningEffort !== "none" ? { reasoning_effort: profile.reasoningEffort } : {}),
   };
   const execution = { resolvedCommand: resolution.path, env };
-  const settings = providerSettings(profile.toolId, env);
+  const canCheckCodex = profile.toolId === "codex-cli" && !codexIsolated && /\bapp-server\b/.test(probes.help.stdout);
+  let settingsContent: string | undefined;
+  const settings = providerSettings(profile.toolId, env, canCheckCodex ? bytes => { settingsContent = codexSettingsContent(bytes); } : undefined);
   // Opt-in evidence also binds alternate and managed config sources. Missing files matter:
   // adding one after verification must invalidate the proof and any existing isolated binding.
   const isolationSettings = openCode2 && options.historyIsolation ? openCodeIsolationSettings(env) : undefined;
@@ -93,6 +96,8 @@ export async function prepareConversationProvider(profile: ConversationProfile, 
     agent,
     execution,
     identityHash, matchesLegacyIdentity, matchesSettingsRefresh,
+    codexBindingPolicy: canCheckCodex
+      ? codexBindingPolicy(probes.version.stdout.trim(), roomInvocationFingerprint(agent, fingerprintInvocation, execution), resolution.path, settings?.path, settingsContent) : undefined,
     version: probes.version.stdout.trim(),
     // These text-only profiles are integration-tested with the pinned CLI
     // protocols. Model/effort changes do not re-enable ambient context or tools.
@@ -152,7 +157,7 @@ async function prepareAntigravityProvider(profile: ConversationProfile) {
     version: version.stdout.trim(), executable: resolution.path, binary, profile: ANTIGRAVITY_PROFILE_HASH, env: identityEnv.sort(([a], [b]) => a.localeCompare(b)) })).digest("hex");
   return {
     agent: { id: "direct", adapter: profile.toolId, command: resolution.path, args: [], model: profile.model, reasoning_effort: profile.reasoningEffort },
-    execution: { resolvedCommand: process.execPath, env }, identityHash, matchesLegacyIdentity: undefined, matchesSettingsRefresh: undefined, version: version.stdout.trim(),
+    execution: { resolvedCommand: process.execPath, env }, identityHash, matchesLegacyIdentity: undefined, matchesSettingsRefresh: undefined, codexBindingPolicy: undefined, version: version.stdout.trim(),
     isolationContract: ANTIGRAVITY_ISOLATION_CONTRACT,
     sessionCheck: () => undefined,
     invocation: (prompt: string, cwd: string, session: RoomSessionDirective, stateDirectory = cwd) => {
@@ -219,13 +224,13 @@ function assertVerifiedHelp(toolId: string, probes: { detail: string; version: {
   if (!required.every((flag) => probes.detail.includes(flag))) throw new Error("CONTROL_PROVIDER_UNVERIFIED");
 }
 
-function providerSettings(toolId: string, env: Record<string, string>) {
+function providerSettings(toolId: string, env: Record<string, string>, inspect?: (verifiedBytes: Buffer) => void) {
   const file = toolId === "claude-code-cli"
     ? path.join(os.homedir(), ".claude", "settings.json")
     : toolId === "codex-cli"
       ? path.resolve(env.CODEX_HOME || path.join(os.homedir(), ".codex"), "config.toml")
       : path.join(os.homedir(), ".config", "opencode", "opencode.json");
-  return existsSync(file) ? fingerprintSettings(file) : null;
+  return existsSync(file) ? fingerprintSettings(file, inspect) : null;
 }
 
 function assertOwnedSessionDirective(session: RoomSessionDirective) {

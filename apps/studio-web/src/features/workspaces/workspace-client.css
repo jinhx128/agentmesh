@@ -524,13 +524,11 @@
 }
 .reply-tabs .mantine-Tabs-tab.is-primary[data-active] { border-color: var(--member-primary-ink) !important; box-shadow: inset 0 0 0 1px var(--member-primary-ink); }
 .reply-tab-name { display: block; width: fit-content; margin-inline: auto; font-size: 13px; line-height: 1; font-weight: 650; }
-.reply-tab-failure {
-  top: 0;
+.reply-tab-failure, .reply-tab-coordinator {
   width: 12px;
   height: 12px;
   font-size: 9px;
   color: #fff;
-  background: #ab4b46;
   position: absolute;
   right: -3px;
   display: grid;
@@ -541,6 +539,8 @@
   font-weight: 700;
   pointer-events: none;
 }
+.reply-tab-failure { top: 0; background: #ab4b46; }
+.reply-tab-coordinator { bottom: 0; background: #465888; }
 .reply-tabs .mantine-Tabs-panel { padding-top: 4px; }
 .reply-member-name { margin: 0 0 5px; color: #485469; font-size: 13px; font-weight: 650; line-height: 1.4; overflow-wrap: anywhere; }
 .timeline-message.is-grouped { display: block; padding: 0; margin: 0; }

@@ -10,7 +10,7 @@ import { MessageProgress } from "./MessageProgress.js";
 import { IntentMessageActions } from "./IntentMessageActions.js";
 import { ConversationReplyRound } from "./ConversationReplyRound.js";
 import { useReplyDisplay } from "./ReplyDisplayPreference.js";
-import { coordinatorReport, replyRows, roundPhase, type ReplyRound } from "./reply-rounds.js";
+import { coordinatorReport, historicalRoles, memberRole, replyRows, roundPhase } from "./reply-rounds.js";
 import { isOrdinaryRun, MessageExecutionStatus } from "./MessageExecutionStatus.js";
 import { coordinatedLabel } from "./composer.js";
 import { RequestCloseAction } from "./RequestCloseAction.js";
@@ -47,8 +47,6 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
   const timeline: ConversationTimelineEntry[] = entries ?? visible.map(message => ({ type: "message", message, position: message.sequence }));
   const legacy = timeline.filter((entry): entry is Extract<ConversationTimelineEntry, { type: "system" }> => entry.type === "system" && !!entry.legacy);
   const { rows, rounds, byReply } = replyRows(timeline, lookup, conversation.executions ?? [], folded);
-  const primaryFor = (round: ReplyRound) => round.root?.routing?.mode === "coordinated" ? round.root.routing.coordinatorParticipantId
-    : round.root?.primaryRevision === conversation.primaryRevision ? conversation.primaryParticipantId : null;
   const superseded = new Set(conversation.messageRevisionStatus?.supersededMessageIds);
   const unknownRoots = new Set(conversation.primaryChange?.reasons.filter(r => r.code === "RESULT_UNKNOWN").map(r => r.messageId));
   const unknownExecutions = new Set<string>();
@@ -60,7 +58,9 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     if (m.status === "unknown") unknownRoots.add(m.id);
     if (m.executionId && (m.status === "unknown" || m.attempts?.some(a => a.state === "unknown"))) unknownExecutions.add(m.executionId);
   }
-  const renderMessage = (message: Message, compact = false, primaryId: string | null = conversation.primaryParticipantId) => {
+  const renderMessage = (message: Message, compact = false) => {
+    const round = byReply.get(message.id);
+    const roles = historicalRoles(round ? round.root : message, conversation);
     const failureCode = message.attempts?.at(-1)?.code, name = message.senderParticipantId ? member(message.senderParticipantId) : "你";
     const recipients = (message.effectiveParticipantIds ?? message.addressedParticipantIds).map(member).join("、");
     const work = conversation.work?.find(w => w.authority.originMessageId === message.id);
@@ -76,10 +76,10 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     const waitingForConnection = reconnecting || queue?.frozen && queue.reason === "service_restart";
     const showProgress = deliveryPending && !old && !waitingForStop && conversation.state === "active"
       && !conversation.pendingControl && (!queue?.frozen || waitingForConnection);
-    const body = message.internal ? `历史工作步骤已派发给 ${recipients}，实际结果见成员回复与执行证据。` : coordinatorReport(byReply.get(message.id), message, member);
+    const body = message.internal ? `历史工作步骤已派发给 ${recipients}，实际结果见成员回复与执行证据。` : coordinatorReport(round, message, member);
     const article = <article key={message.id} className={`timeline-message${compact ? " is-grouped" : ""} ${message.senderParticipantId ? "is-agent" : "is-user"}`} data-message-id={message.id}>
-      {!compact && <><span className={`timeline-avatar ${message.senderParticipantId === primaryId ? "is-primary" : ""}`} aria-hidden="true">{message.senderParticipantId ? name.slice(0, 1) : "你"}</span>
-      <div className="timeline-message-header"><strong title={name}>{name}</strong><span className="timeline-message-role" title={message.senderParticipantId ? undefined : recipientLabel}>{message.senderParticipantId ? message.senderParticipantId === primaryId ? "主 Agent" : "会话成员" : recipientLabel}{message.disposition === "redirected" ? " · 已明确改投" : ""}</span></div></>}
+      {!compact && <><span className={`timeline-avatar ${message.senderParticipantId && message.senderParticipantId === roles.primary ? "is-primary" : ""}`} aria-hidden="true">{message.senderParticipantId ? name.slice(0, 1) : "你"}</span>
+      <div className="timeline-message-header"><strong title={name}>{name}</strong><span className="timeline-message-role" title={message.senderParticipantId ? undefined : recipientLabel}>{message.senderParticipantId ? memberRole(message.senderParticipantId, roles) || "会话成员" : recipientLabel}{message.disposition === "redirected" ? " · 已明确改投" : ""}</span></div></>}
       <div className="timeline-message-content">
         {message.revisionOf && <span className="message-revision-label">修正版</span>}
         {message.senderParticipantId && !message.internal ? <MemberReply text={body}/> :
@@ -106,14 +106,11 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     {!!legacy.length && <details className="timeline-early-events"><summary>早期操作记录（未记录时间）</summary>{legacy.map(entry => <SystemNotice key={entry.event.sequence} entry={entry}/>)}</details>}
     {rows.map(row => {
       if (row.type === "system") return <SystemNotice key={`system:${row.event.sequence}`} entry={row}/>;
-      if (row.type === "message") {
-        const round = byReply.get(row.message.id);
-        return round ? renderMessage(row.message, false, primaryFor(round)) : renderMessage(row.message);
-      }
+      if (row.type === "message") return renderMessage(row.message);
       const { round } = row;
       const active = round.executions.filter(e => isOrdinaryRun(e, conversation, unknownRoots.has(round.id) || unknownExecutions.has(e.id)));
       const statuses = round.executions.filter(e => !active.includes(e)).map(execution => <MessageExecutionStatus key={execution.id} execution={execution} conversation={conversation} messages={lookup} onCommand={onCommand} onDetails={onEvidence} onSelectReceipt={onSelectReceipt} superseded={superseded.has(round.id)} renderEvidence={renderEvidence}/>);
-      return <ConversationReplyRound key={`round:${round.id}`} round={round} folded={folded} primaryId={primaryFor(round)} member={member} renderMessage={renderMessage}
+      return <ConversationReplyRound key={`round:${round.id}`} round={round} folded={folded} roles={historicalRoles(round.root, conversation)} member={member} renderMessage={renderMessage}
         phase={conversation.state === "active" && !conversation.pendingControl && !conversation.transport?.queue.frozen && !superseded.has(round.id) ? roundPhase(round, active, lookup, member) : undefined} statuses={statuses} superseded={superseded.has(round.id)}/>;
     })}
     {!visible.length && <div className="timeline-empty"><h2>从一个问题开始</h2><p>你和成员的消息会出现在这里。</p></div>}

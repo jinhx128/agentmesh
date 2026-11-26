@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import type { Conversation } from "@agentmesh/core";
 import { visibleConversationMessages } from "./context.js";
 import { ConversationControlError } from "./control-error.js";
-import { freezeMessageRouting } from "./routing.js";
+import { assertRoutingInputsVisible, freezeMessageRouting } from "./routing.js";
 import { assertDelegationWaitGraph } from "./wait-graph.js";
 
-/** Start a new turn with the current primary. The original receipts stay final. */
+/** Retry the frozen v2 coordinator; retain the legacy v1 primary retry contract. The original receipts stay final. */
 export function queueCoordinatedRetry(value: Conversation, executionId: string): string {
   const transport = value.transport!;
   const execution = value.executions?.find(e => e.id === executionId);
@@ -21,16 +21,22 @@ export function queueCoordinatedRetry(value: Conversation, executionId: string):
   }
   const inputs = [...new Set([root.id, execution.resultMessageId, ...execution.delegations.flatMap(d => [d.dispatchMessageId, d.resultMessageId, d.reviewMessageId])].filter((id): id is string => !!id))];
   const availableInputs = inputs.filter(id => transport.messages.find(m => m.id === id)?.status !== "cancelled");
-  const primary = value.primaryParticipantId;
-  const candidates = [...new Set(missing.map(d => d.ownerParticipantId))].filter(id => id !== primary && value.participants.some(p => p.id === id && p.enabled));
+  const frozen = root.routing.version === 2 ? root.routing : undefined;
+  const coordinator = frozen?.coordinatorParticipantId ?? value.primaryParticipantId;
+  if (!value.participants.some(p => p.id === coordinator && p.enabled)) throw new ConversationControlError(409, "ROUND_COORDINATOR_UNAVAILABLE");
+  const candidates = [...new Set(missing.map(d => d.ownerParticipantId))].filter(id => id !== coordinator && value.participants.some(p => p.id === id && p.enabled));
   // A member whose history scope changed may no longer receive the linked turn.
   const eligible = candidates.filter(id => {
     const visible = new Set(visibleConversationMessages(value, id).map(m => m.id));
     return availableInputs.every(source => visible.has(source));
   });
-  const text = "请主 Agent 协调重试本轮未完成的分工，沿用已完成的结果。";
-  const routing = freezeMessageRouting(value, { kind: "send", text, participantIds: [primary, ...eligible], routingVersion: 1,
-    expectedPrimaryRevision: value.primaryRevision, inputMessageIds: availableInputs });
+  const text = frozen ? "请本轮协调成员重试未完成的分工，沿用已完成的结果。" : "请主 Agent 协调重试本轮未完成的分工，沿用已完成的结果。";
+  const selected = [coordinator, ...eligible];
+  assertRoutingInputsVisible(value, [coordinator], availableInputs);
+  const routing = frozen ? { addressedParticipantIds: selected, effectiveParticipantIds: [coordinator], recipientSource: "explicit" as const,
+    primaryRevision: frozen.primaryRevision, routing: frozen, inputMessageIds: availableInputs }
+    : freezeMessageRouting(value, { kind: "send", text, participantIds: selected, routingVersion: 1,
+      expectedPrimaryRevision: value.primaryRevision, inputMessageIds: availableInputs });
   const id = randomUUID();
   transport.messages.push({ ...routing, id, sequence: transport.messages.length + 1, text, status: "queued", createdAt: new Date().toISOString(),
     retryOfExecutionId: execution.id });

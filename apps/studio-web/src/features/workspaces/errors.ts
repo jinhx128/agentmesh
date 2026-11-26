@@ -39,6 +39,8 @@ const messages: Record<string, string> = {
   CONVERSATION_NOT_ACTIVE: "此会话当前不能接收新消息，请先核对会话状态。",
   CONTROL_PENDING: "上一项会话操作尚未完成，请等待状态更新。",
   WAITING_RECONCILE: "上次调用的结果尚未确认，请先在消息详情中核对。",
+  INVALID_ROUND_COORDINATOR: "本轮协调人必须在所选成员中。请核对成员和协调设置后再发送。",
+  ROUND_COORDINATOR_UNAVAILABLE: "本轮协调人已退出，无法沿用原分工重试。请另发一条消息并选择协调人。",
   INVALID_RECIPIENT: "所选成员已不可用，请重新选择接收成员。",
   PARTICIPANT_NOT_FOUND: "成员已被移除，请核对当前成员后再操作。",
   REQUEST_ID_CONFLICT: "原请求与当前内容不一致，请先核对会话中的消息和状态。",

@@ -255,3 +255,26 @@ test("if the missing contributor has since left, the primary can complete the re
     assert.equal(e.ownerParticipantId, "a"); assert.equal(e.state, "completed");
   } finally { await executor.stop(); }
 }));
+
+test("a peer coordinates its own round, delegates and summarizes, then keeps the retry after settings change", () => coordinationFixture(async ({ api, value, client }) => {
+  const read = () => api.store.read(value.workspaceId, value.id);
+  const root = await client.send(value.workspaceId, value.id, "compare", "peer", ["b", "c"], { routingVersion: 2, coordinatorParticipantId: "c", expectedPrimaryRevision: 0 });
+  const calls: string[] = [];
+  const executor = new ConversationExecutor(api, { async run({ turn }) {
+    calls.push(turn.participantId);
+    if (turn.messageId === root.messageId) return done("my analysis", [delegate("b")]);
+    if (turn.participantId === "b") return { ...done(""), state: "failed", code: "timeout" };
+    return done("my conclusion");
+  } });
+  try {
+    for (let i = 0; i < 3; i++) { await executor.tick(); await executor.idle(); }
+    assert.deepEqual(calls, ["c", "b", "c"]);
+    const execution = read().executions![0]; assert.equal(execution.state, "failed");
+    await client.command(value.workspaceId, value.id, { kind: "coordination.set", enabled: true }, "switch", read().revision);
+    const retry = await client.command(value.workspaceId, value.id, { kind: "execution.retryCoordinated", executionId: execution.id }, "retry", read().revision);
+    const msg = read().transport!.messages.find(m => m.id === retry.messageId)!;
+    assert.deepEqual(msg.addressedParticipantIds, ["c", "b"]); assert.deepEqual(msg.effectiveParticipantIds, ["c"]);
+    assert.deepEqual(msg.routing, read().transport!.messages[0].routing);
+    await executor.tick(); await executor.idle(); assert.deepEqual(calls, ["c", "b", "c", "c"]);
+  } finally { await executor.stop(); }
+}, { primaryCoordination: false }));

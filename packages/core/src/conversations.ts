@@ -196,7 +196,10 @@ export const ConversationSchema = z.strictObject({
       if (message.senderParticipantId || message.internal || route.primaryRevision !== message.primaryRevision || route.primaryRevision > conversation.primaryRevision
         || new Set(message.addressedParticipantIds).size !== message.addressedParticipantIds.length
         || message.addressedParticipantIds.some(id => !conversation.participants.some(p => p.id === id))
-        || route.mode === "coordinated" && (!message.addressedParticipantIds.some(id => id !== route.coordinatorParticipantId) || !conversation.participants.some(p => p.id === route.coordinatorParticipantId))
+        || route.mode === "coordinated" && (!message.addressedParticipantIds.some(id => id !== route.coordinatorParticipantId) && !(route.version === 2 && message.retryOfExecutionId)
+          || !conversation.participants.some(p => p.id === route.coordinatorParticipantId)
+          || route.version === 2 && route.coordinatorSource !== "primary" && (!message.addressedParticipantIds.includes(route.coordinatorParticipantId)
+            || route.coordinatorSource === "first_selected" && message.addressedParticipantIds[0] !== route.coordinatorParticipantId))
         || !effective || effective.length !== expected.length || effective.some((id, i) => id !== expected[i])
         || message.deliveries?.some(delivery => !expected.includes(delivery.participantId)))
         ctx.addIssue({ code: "custom", path: ["transport", "messages"], message: "frozen routing or delivery scope mismatch" });

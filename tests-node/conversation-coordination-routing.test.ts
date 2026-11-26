@@ -15,7 +15,7 @@ for (const kind of ["send", "intent.submit"] as const) test(`${kind} freezes one
   assert.deepEqual(message.effectiveParticipantIds, ["a"]);
   assert.deepEqual(message.routing, { version: 1, mode: "coordinated", coordinatorParticipantId: "a", primaryRevision: 0 });
   assert.equal(stored.transport!.messages.length, 1);
-  assert.deepEqual((await client.show(value.workspaceId, value.id) as any).capabilities.routingVersions, [1]);
+  assert.deepEqual((await client.show(value.workspaceId, value.id) as any).capabilities.routingVersions, [1, 2]);
 }));
 
 test("direct defaults and a single explicit member never add a coordinator", () => coordinationFixture(async ({ api, value, client }) => {
@@ -74,6 +74,13 @@ test("SDK and CLI use explicit primary revision, preserve routing through edits,
   assert.deepEqual(stored.transport!.messages[0].addressedParticipantIds, ["b", "c"]);
   assert.equal(stored.transport!.messages[0].routing, undefined);
   assert.equal(stored.transport!.messages[2].text, "edited");
+  await client.command(value.workspaceId, value.id, { kind: "coordination.set", enabled: false }, "off", stored.revision);
+  const peerArgs = args.map(arg => arg === "cli-route" ? "cli-peer" : arg).concat("--coordinator-id", "c");
+  const peer = await new Promise<number | null>((resolve, reject) => {
+    const child = spawn(process.execPath, peerArgs, { env: { ...process.env, AGENTMESH_RUNTIME_DIRECTORY: path.join(root, "runtime") }, stdio: "ignore" });
+    child.once("error", reject); child.once("close", resolve);
+  });
+  assert.equal(peer, 0); assert.deepEqual(api.store.read(value.workspaceId, value.id).transport!.messages.at(-1)?.effectiveParticipantIds, ["c"]);
 }));
 
 test("coordinated attachments require permission for the unselected primary and every participant", () => coordinationFixture(async ({ api, value, client }) => {
@@ -97,3 +104,24 @@ test("old conversations start off; addressing the primary or everyone still coor
     ["direct", ["a"]], ["direct", ["a"]], ["direct", ["b"]], ["direct", ["b", "c"]], ["coordinated", ["a"]], ["coordinated", ["a"]],
   ]);
 }));
+
+for (const kind of ["send", "intent.submit"] as const) test(`v2 ${kind} freezes ordered or explicitly selected peer and rejects an ineligible lead`, () => coordinationFixture(async ({ api, value, client }) => {
+  const send = (ids: string[], lead?: string, key = ids.join("") + (lead ?? "")) => client.command(value.workspaceId, value.id,
+    { kind, text: "collaborate", participantIds: ids, routingVersion: 2, expectedPrimaryRevision: 0, expectedPrimaryCoordination: false, ...(lead && { coordinatorParticipantId: lead }) }, key);
+  for (const [ids, lead, expected, source] of [
+    [["b", "c"], undefined, "b", "first_selected"], [["c", "b"], undefined, "c", "first_selected"],
+    [["c", "b"], "b", "b", "explicit"], [["b", "a"], undefined, "a", "primary"],
+    [["b"], undefined, "b", undefined], [["c"], undefined, "c", undefined],
+  ] as const) {
+    const receipt = await send([...ids], lead); const stored = api.store.read(value.workspaceId, value.id);
+    const msg = stored.transport!.messages.find(m => m.id === receipt.messageId)!;
+    assert.deepEqual(msg.addressedParticipantIds, ids); assert.deepEqual(msg.effectiveParticipantIds, [expected]);
+    assert.deepEqual(msg.routing, source ? { version: 2, mode: "coordinated", coordinatorParticipantId: expected, coordinatorSource: source, primaryRevision: 0 }
+      : { version: 2, mode: "direct", primaryRevision: 0 });
+    assert.equal(stored.primaryParticipantId, "a"); assert.equal(msg.intentStatus, undefined);
+  }
+  await assert.rejects(send(["b", "c"], "d"), /INVALID_ROUND_COORDINATOR/);
+  await assert.rejects(send(["b", "a"], "b"), /INVALID_ROUND_COORDINATOR/);
+  await assert.rejects(send(["c", "gone"], "c"), /INVALID_RECIPIENT/);
+  assert.equal(api.store.read(value.workspaceId, value.id).transport!.messages.length, 6);
+}, { primaryCoordination: false, classifyMessages: true }));

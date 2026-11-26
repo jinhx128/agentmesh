@@ -2,25 +2,29 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createInterface } from "node:readline";
 import { z } from "zod";
+import type { CodexBindingProof } from "../rooms/member-session.js";
 
 const providerName = z.string().regex(/^[a-zA-Z0-9_.-]{1,100}$/);
 const threadResult = z.object({ thread: z.object({ id: z.string(), cwd: z.string(), modelProvider: providerName }) });
-const configResult = z.object({ config: z.object({ model_provider: providerName.nullish(),
-  model_providers: z.record(z.string(), z.object({ base_url: z.string().nullish() })).nullish() }) });
+const configResult = z.object({ config: z.looseObject({ model_provider: providerName.nullish(),
+  model_providers: z.record(z.string(), z.looseObject({ base_url: z.string().nullish(), env_key: z.string().nullish(), experimental_bearer_token: z.string().nullish(), requires_openai_auth: z.boolean().nullish() })).nullish() }) });
 
+const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value, (_key, entry) => entry && typeof entry === "object" && !Array.isArray(entry)
+  ? Object.fromEntries(Object.keys(entry).sort().map(key => [key, entry[key]])) : entry)).digest("hex");
 export function codexResumeConfirmation(recordToken: string, routeHash: string): string {
   return createHash("sha256").update(JSON.stringify([recordToken, routeHash])).digest("hex");
 }
 
 /** Ask the selected CLI for metadata only. Keep native IDs, credentials and the thread preview in memory. */
-export function checkCodexResume(command: string, env: NodeJS.ProcessEnv, cwd: string, sessionId: string) {
-  type Check = { provider: string; host?: string; routeHash: string };
+export function checkCodexResume(command: string, env: NodeJS.ProcessEnv, cwd: string, sessionId?: string, policy?: Pick<CodexBindingProof, "invocationHash" | "settingsHash">) {
+  type Check = { provider: string; host?: string; routeHash: string; proof?: CodexBindingProof };
   return new Promise<Check | null>(resolve => {
     let result: Check | null = null;
     let previousProvider: string | undefined;
     const child = execFile(command, ["app-server", "--listen", "stdio://"], { cwd, env, timeout: 5000, maxBuffer: 512 * 1024, killSignal: "SIGKILL" },
       error => resolve(error ? null : result));
     const send = (value: object) => child.stdin?.write(JSON.stringify(value) + "\n");
+    const readConfig = () => send({ id: 3, method: "config/read", params: { cwd, includeLayers: false } });
     const stop = () => { result = null; child.kill("SIGKILL"); };
     child.stdin!.on("error", stop);
     const lines = createInterface({ input: child.stdout! });
@@ -31,19 +35,32 @@ export function checkCodexResume(command: string, env: NodeJS.ProcessEnv, cwd: s
         if (rpc.error) return stop();
         if (rpc.id === 1 && rpc.result) {
           send({ method: "initialized" });
-          send({ id: 2, method: "thread/read", params: { threadId: sessionId, includeTurns: false } });
+          if (sessionId) send({ id: 2, method: "thread/read", params: { threadId: sessionId, includeTurns: false } });
+          else readConfig();
         } else if (rpc.id === 2) {
           const { thread } = threadResult.parse(rpc.result);
           if (thread.id !== sessionId || thread.cwd !== cwd) return stop();
           previousProvider = thread.modelProvider;
-          send({ id: 3, method: "config/read", params: { cwd, includeLayers: false } });
-        } else if (rpc.id === 3 && previousProvider) {
+          readConfig();
+        } else if (rpc.id === 3 && (!sessionId || previousProvider)) {
           const { config } = configResult.parse(rpc.result);
-          if ((config.model_provider ?? "openai") !== previousProvider) return stop();
-          const route = config.model_providers?.[previousProvider]?.base_url;
+          const provider = config.model_provider ?? "openai";
+          if (sessionId && provider !== previousProvider) return stop();
+          const definition = config.model_providers?.[provider];
+          const route = definition?.base_url;
           const url = route ? new URL(route) : null;
           if (url && !["https:", "http:"].includes(url.protocol)) return stop();
-          result = { provider: previousProvider, ...(url && { host: url.host }), routeHash: createHash("sha256").update(JSON.stringify([previousProvider, route ?? null])).digest("hex") };
+          const routeHash = hash([provider, definition ?? null, config.openai_base_url, env.OPENAI_BASE_URL,
+            definition?.env_key ? env[definition.env_key] : null]);
+          // A provider label cannot establish the historical account. Automatic
+          // compatibility is limited to a custom fixed endpoint with a bound
+          // static credential; keep external/keychain auth on the legacy path.
+          const credential = definition?.experimental_bearer_token || (definition?.env_key && env[definition.env_key]);
+          const knownProviderKeys = ["name", "base_url", "wire_api", "env_key", "experimental_bearer_token", "requires_openai_auth", "supports_websockets", "supports_standalone_web_search"];
+          const canProve = policy && url && definition?.requires_openai_auth === false && credential
+            && !/redacted|^\*+$/i.test(credential) && Object.entries(definition).every(([key, value]) => value == null || knownProviderKeys.includes(key));
+          result = { provider, ...(url && { host: url.host }), routeHash,
+            ...(canProve && { proof: { ...policy, routeHash, effectiveHash: hash(config) } }) };
           child.stdin?.end();
         } else stop();
       } catch { stop(); }

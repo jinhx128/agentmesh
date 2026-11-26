@@ -12,44 +12,63 @@ export function insertConversationSlash(command: string, draft = ""): string {
   return `/${command} ${rest}`;
 }
 export type ComposerResult = { type: "command"; command: ConversationCommand; confirm?: string } | { type: "invite" } | { type: "progress" };
+export interface DraftAddressing {
+  participantIds?: string[];
+  // Autocompleted @ mentions keep their priority over checkbox selections.
+  mentionIds?: string[];
+  coordinatorParticipantId?: string;
+}
+export const composerRoutingVersion = (value: ConversationView) => value.capabilities?.routingVersions?.includes(2) ? 2 : 1;
 function coordinationExpectation(value: ConversationView) {
   return value.primaryCoordination === undefined ? {} : { expectedPrimaryCoordination: value.primaryCoordination };
 }
 export function initialConversationCommand(value: ConversationView, text: string, attachmentIds: string[] = []): ConversationCommand {
-  return { kind: "intent.submit", text, participantIds: value.participants.filter(member => member.enabled).map(member => member.id), attachmentIds, routingVersion: 1, expectedPrimaryRevision: value.primaryRevision, ...coordinationExpectation(value) };
+  return { kind: "intent.submit", text, participantIds: value.participants.filter(member => member.enabled).map(member => member.id), attachmentIds, routingVersion: composerRoutingVersion(value), expectedPrimaryRevision: value.primaryRevision, ...coordinationExpectation(value) };
 }
-export function needsCoordinator(value: ConversationView, selected: string[]): boolean {
-  // Older runtimes have no switch and coordinate every multi-selection.
-  if (value.primaryCoordination === undefined) return selected.length > 1;
-  return selected.some(id => id !== value.primaryParticipantId) && (value.primaryCoordination === true || selected.includes(value.primaryParticipantId));
+export function canChooseRoundCoordinator(version: 1 | 2, selected: string[], primary: string, coordination?: boolean): boolean {
+  return version === 2 && !coordination && selected.length > 1 && !selected.includes(primary);
 }
-export function routingRecipients(value: ConversationView, selected: string[]): string[] {
-  return [...new Set(needsCoordinator(value, selected) ? [value.primaryParticipantId, ...selected] : selected.length ? selected : [value.primaryParticipantId])];
+export function composerRoute(value: ConversationView, selected: string[], override?: string) {
+  const version = composerRoutingVersion(value), primary = value.primaryParticipantId;
+  const peerRound = canChooseRoundCoordinator(version, selected, primary, value.primaryCoordination);
+  const manual = peerRound && override && selected.includes(override) && value.participants.some(p => p.id === override && p.enabled) ? override : undefined;
+  const primaryRound = value.primaryCoordination === undefined && version === 1 ? selected.length > 1
+    : selected.some(id => id !== primary) && (value.primaryCoordination || selected.includes(primary));
+  const coordinator = peerRound ? manual ?? selected[0] : primaryRound ? primary : undefined;
+  return { coordinator, manual, attachmentRecipients: [...new Set(coordinator ? [coordinator, ...selected] : selected.length ? selected : [primary])] };
 }
 export function coordinatedLabel(value: ConversationView, selected: string[], coordinator = value.primaryParticipantId): string {
   const name = (id: string) => value.participants.find(member => member.id === id)?.name ?? "已退出成员";
   return `由 ${name(coordinator)} 协调，${selected.map(name).join("、")} 参与`;
 }
-export function parseConversationComposer(text: string, value: ConversationView, options: {
-  participantIds?: string[]; retryMessageId?: string; attachmentIds?: string[]; executionId?: string; messageOnly?: boolean;
-} = {}): ComposerResult {
-  const input = text.trim(), attachmentIds = options.attachmentIds ?? [];
-  if (!input && !attachmentIds.length) throw new Error("请输入消息或选择附件");
-  const match = options.messageOnly ? null : /^\/([^\s]+)(?:\s+|$)/.exec(input), command = match?.[1];
-  let rest = match ? input.slice(match[0].length).trim() : input;
-  let mentioned = [...(options.participantIds ?? [])];
+export function composerAddressing(text: string, value: ConversationView, options: DraftAddressing & { messageOnly?: boolean }, strict = false) {
+  const input = text.trimStart(), match = options.messageOnly ? null : /^\/([^\s]+)(?:\s+|$)/.exec(input), command = match?.[1];
+  let rest = input.slice(match?.[0].length ?? 0), everyone = false, consumed = false;
+  const selected = options.participantIds ?? [], typed: string[] = [];
   const members = value.participants.filter(member => member.enabled);
   while (rest.startsWith("@")) {
     const token = /^@([^\s]+)(?:\s+|$)/.exec(rest); if (!token) break;
     if (token[1] === everyoneMention && members.length > 1 && allowsEveryoneMention(input, options.messageOnly)) {
-      mentioned = members.map(member => member.id);
+      everyone = true;
     } else {
       const member = members.find(member => member.name === token[1] || member.id === token[1]);
-      if (!member) throw new Error(`成员 ${token[1]} 不存在或已退出`);
-      if (!mentioned.includes(member.id)) mentioned.push(member.id);
+      if (!member) { if (strict) throw new Error(`成员 ${token[1]} 不存在或已退出`); break; }
+      typed.push(member.id);
     }
-    rest = rest.slice(token[0].length).trim();
+    consumed = true; rest = rest.slice(token[0].length);
   }
+  const mentionIds = everyone ? [] : [...new Set([...(options.mentionIds ?? []).filter(id => selected.includes(id)), ...typed])];
+  const mentioned = everyone ? members.map(member => member.id) : [...new Set(composerRoutingVersion(value) === 2 ? [...mentionIds, ...selected] : [...selected, ...typed])];
+  const defaultsToTeam = !mentioned.length && options.participantIds === undefined && !options.messageOnly && allowsEveryoneMention(text);
+  return { command, rest: rest.trim(), mentioned, mentionIds, participantIds: defaultsToTeam ? members.map(member => member.id) : mentioned,
+    withoutMentions: consumed ? (match?.[0] ?? "") + rest : text };
+}
+export function parseConversationComposer(text: string, value: ConversationView, options: DraftAddressing & {
+  retryMessageId?: string; attachmentIds?: string[]; executionId?: string; messageOnly?: boolean;
+} = {}): ComposerResult {
+  const input = text.trim(), attachmentIds = options.attachmentIds ?? [];
+  if (!input && !attachmentIds.length) throw new Error("请输入消息或选择附件");
+  const { command, rest, mentioned, participantIds } = composerAddressing(text, value, options, true);
   if (mentioned.some(id => !value.participants.some(member => member.id === id && member.enabled))) throw new Error("寻址成员已变化，请重新选择");
   if (command === "邀请") return { type: "invite" };
   if (command === "进度") return { type: "progress" };
@@ -76,17 +95,19 @@ export function parseConversationComposer(text: string, value: ConversationView,
   const legacyText = command === "总结" ? `请总结当前消息中已验证的进展和未完成项。${rest}` : rest;
   if (!legacyText && !command && !attachmentIds.length) throw new Error("请输入消息或选择附件");
   const body = command && !["交办", "补充", "总结"].includes(command) ? input : legacyText || "请查看已发送的附件";
-  // A fresh draft addresses the current team. Explicit mentions, cleared selections,
-  // revisions and slash controls keep their own recipients.
-  if (options.participantIds === undefined && !options.messageOnly && !mentioned.length) {
-    mentioned = members.map(member => member.id);
-  }
-  return { type: "command", command: { kind: "send", text: body, ...(mentioned.length ? { participantIds: mentioned } : {}), attachmentIds, routingVersion: 1, expectedPrimaryRevision: value.primaryRevision, ...coordinationExpectation(value) } };
+  const { manual } = composerRoute(value, participantIds, options.coordinatorParticipantId);
+  return { type: "command", command: { kind: "send", text: body, ...(participantIds.length ? { participantIds } : {}), ...(manual ? { coordinatorParticipantId: manual } : {}), attachmentIds, routingVersion: composerRoutingVersion(value), expectedPrimaryRevision: value.primaryRevision, ...coordinationExpectation(value) } };
 }
 
-export function messageRevisionCommand(value: ConversationView, message: NonNullable<ConversationView["transport"]>["messages"][number], text: string, options: { participantIds?: string[]; attachmentIds?: string[] }): Extract<ConversationCommand, { kind: "message.revise" }> {
+type Message = NonNullable<ConversationView["transport"]>["messages"][number];
+export function revisionDraftOptions(message: Message) {
+  const route = message.routing;
+  return { participantIds: [...message.addressedParticipantIds], attachmentIds: [...(message.attachmentIds ?? [])],
+    ...(route?.version === 2 && route.mode === "coordinated" && route.coordinatorSource === "explicit" ? { coordinatorParticipantId: route.coordinatorParticipantId } : {}) };
+}
+export function messageRevisionCommand(value: ConversationView, message: Message, text: string, options: DraftAddressing & { attachmentIds?: string[] }): Extract<ConversationCommand, { kind: "message.revise" }> {
   const result = parseConversationComposer(text, value, { ...options, messageOnly: true });
   if (result.type !== "command" || result.command.kind !== "send") throw new Error("请修改消息内容后重新发送。");
   return { kind: "message.revise", messageId: message.id, expectedMessageRevision: message.messageRevision ?? 0, text: result.command.text,
-    participantIds: result.command.participantIds ?? [value.primaryParticipantId], attachmentIds: options.attachmentIds ?? [], routingVersion: 1, expectedPrimaryRevision: value.primaryRevision, ...coordinationExpectation(value) };
+    participantIds: result.command.participantIds ?? [value.primaryParticipantId], ...(result.command.coordinatorParticipantId ? { coordinatorParticipantId: result.command.coordinatorParticipantId } : {}), attachmentIds: options.attachmentIds ?? [], routingVersion: composerRoutingVersion(value), expectedPrimaryRevision: value.primaryRevision, ...coordinationExpectation(value) };
 }

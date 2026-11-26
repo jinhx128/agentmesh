@@ -5,8 +5,8 @@ import { ConversationErrorNotice } from "./ConversationErrorNotice.js";
 import { conversationErrorMessage } from "./errors.js";
 
 type Closure = NonNullable<ConversationView["requestClosures"]>[number];
-export function RequestCloseAction({ closure, conversation, onCommand }: {
-  closure?: Closure; conversation: ConversationView; onCommand: (command: ConversationCommand) => Promise<void>;
+export function RequestCloseAction({ closure, conversation, onCommand, summaryLabel = "最终汇总" }: {
+  closure?: Closure; conversation: ConversationView; onCommand: (command: ConversationCommand) => Promise<void>; summaryLabel?: string;
 }) {
   const [opened, setOpened] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState<string>();
   // Freeze the target revision while the user reviews the consequences.
@@ -31,7 +31,7 @@ export function RequestCloseAction({ closure, conversation, onCommand }: {
     <Button size="compact-xs" variant="subtle" color="gray" disabled={!closure.allowed} onClick={() => { snapshot.current = closure; setError(undefined); setOpened(true); }}>结束此请求（结果未核实）</Button>
     {!closure.allowed && <span>关联进程的退出尚未确认，请先核对执行证据。</span>}
     <Modal opened={opened} onClose={() => { if (!busy) setOpened(false); }} title="结束整条请求？" size="var(--studio-dialog-confirm)" centered>
-      <Stack gap="sm"><Text size="sm">结束整条请求，保留已有结果，不再生成主 Agent 汇总。结果与文件变更仍未核实，不会自动重发或恢复工具会话。</Text>
+      <Stack gap="sm"><Text size="sm">结束整条请求，保留已有结果，不再生成{summaryLabel}。结果与文件变更仍未核实，不会自动重发或恢复工具会话。</Text>
         {names && <Text size="sm" c="dimmed">关联成员：{names}</Text>}
         {error && <ConversationErrorNotice message={error}/>}
         <Group justify="flex-end"><Button variant="default" disabled={busy} onClick={() => setOpened(false)}>保留请求</Button><Button color="orange" loading={busy} onClick={() => void close()}>结束并保留证据</Button></Group>

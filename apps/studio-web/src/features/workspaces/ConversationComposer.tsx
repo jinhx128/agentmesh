@@ -5,7 +5,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
 import { AttachmentComposer, AttachmentPickerButton, type AttachmentComposerHandle } from "./AttachmentComposer.js";
-import { allowsEveryoneMention, everyoneMention, conversationSlashCommands, insertConversationSlash, parseConversationComposer, coordinatedLabel, needsCoordinator, routingRecipients, type ComposerResult } from "./composer.js";
+import { allowsEveryoneMention, everyoneMention, conversationSlashCommands, insertConversationSlash, parseConversationComposer, composerAddressing, composerRoute, composerRoutingVersion, coordinatedLabel, type ComposerResult, type DraftAddressing } from "./composer.js";
 import { composerControl } from "./composer-control.js";
 import { conversationErrorMessage } from "./errors.js";
 const controlLabels = { resume: "继续", stopping: "停止中", reconcile: "待核对", restoring: "恢复中", deleted: "已删除" };
@@ -20,8 +20,7 @@ const commandOptions = {
     主: { description: "指定一位成员负责协调", icon: "m2.5 6 4 3.2L10 4l3.5 5.2 4-3.2-1.7 8H4.2zM5 17h10" },
 } satisfies Record<(typeof conversationSlashCommands)[number], { description: string; icon: string }>;
 
-export interface ComposerOptions {
-    participantIds?: string[];
+export interface ComposerOptions extends DraftAddressing {
     attachmentIds: string[];
 }
 export function ConversationComposer({ client, conversation, text, onText, options, onOptions, busy, retryMessageId, onSubmit, onControl, onCoordinationChange, reconnecting, messageOnly, submitLabel, draftScope, onUploadBusy }: {
@@ -52,27 +51,29 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     }>>();
     const members = useMemo(() => conversation.participants.filter(member => member.enabled), [conversation.participants]);
     const primary = members.find(member => member.id === conversation.primaryParticipantId), slash = /^\/([^\s]*)$/.exec(text), items = conversationSlashCommands.filter(command => !slash || command.startsWith(slash[1]));
-    const explicitIds = useMemo(() => messageOnly ? options.participantIds : options.participantIds?.filter(id => members.some(member => member.id === id)), [members, options.participantIds, messageOnly]);
-    const participantIds = useMemo(() => explicitIds ?? (!messageOnly && allowsEveryoneMention(text) ? members.map(member => member.id) : []), [explicitIds, members, messageOnly, text]);
-    // Revisions can retain an unavailable recipient until the user explicitly removes it.
-    const recipientChoices = [...members, ...participantIds.filter(id => !members.some(member => member.id === id))
-        .map(id => ({ id, name: "已退出成员（请移除或改选）" }))];
-    const previewIds = useMemo(() => {
-        try { const result = parseConversationComposer(text, conversation, { ...options, participantIds: explicitIds, messageOnly }); return result.type === "command" && result.command.kind === "send" ? result.command.participantIds ?? [] : participantIds; }
-        catch { return participantIds; }
-    }, [text, conversation, participantIds, explicitIds, options, messageOnly]);
-    const attachmentRecipients = routingRecipients(conversation, previewIds);
-    const attachmentHint = attachmentRecipients.length > 1
+    const version = composerRoutingVersion(conversation);
+    // A disappeared v2 recipient may be the promised coordinator. Keep it until the user edits the draft.
+    const explicitIds = useMemo(() => messageOnly || version === 2 ? options.participantIds : options.participantIds?.filter(id => members.some(member => member.id === id)), [members, options.participantIds, messageOnly, version]);
+    const addressing = composerAddressing(text, conversation, { ...options, participantIds: explicitIds, messageOnly });
+    const { participantIds } = addressing;
+    const unavailable = participantIds.filter(id => !members.some(member => member.id === id));
+    const recipientChoices = [...members, ...unavailable.map(id => ({ id, enabled: false,
+        name: `${conversation.participants.find(p => p.id === id)?.name ?? "成员"}（已退出，请移除或改选）` }))];
+    const { coordinator, manual, attachmentRecipients } = composerRoute(conversation, participantIds, options.coordinatorParticipantId);
+    const staleSelection = unavailable.length > 0;
+    const staleNotice = "所选成员已退出，请在成员菜单中移除或改选后再发送。";
+    const attachmentHint = staleSelection ? staleNotice : attachmentRecipients.length > 1
         ? `附件需授权给：${attachmentRecipients.map(id => members.find(member => member.id === id)?.name).join("、")}；可在附件图标中核对。`
         : "添加图片或文件，也可拖入或粘贴图片";
-    const routingLabel = needsCoordinator(conversation, previewIds) ? coordinatedLabel(conversation, previewIds)
+    const routingLabel = staleSelection ? staleNotice : coordinator ? coordinatedLabel(conversation, participantIds, coordinator)
         : `本会话 · ${attachmentRecipients.map(id => members.find(member => member.id === id)?.name ?? "已退出成员").join("、")} 接收`;
     const lockWhenCoordinated = messageOnly === true || !/^\/(?:主|暂停|继续|取消)(?:\s|$)/.test(text.trimStart());
     const lockPrimary = conversation.primaryCoordination === true && lockWhenCoordinated;
     useEffect(() => {
-        // Keep the per-conversation draft selection in sync with roster changes.
-        if (explicitIds && options.participantIds && explicitIds.length !== options.participantIds.length) onOptions({ participantIds: explicitIds });
-    }, [explicitIds, options.participantIds, onOptions]);
+        const rosterChanged = explicitIds && options.participantIds && explicitIds.length !== options.participantIds.length;
+        if (rosterChanged || (!staleSelection && options.coordinatorParticipantId !== manual)) onOptions({
+            ...(rosterChanged ? { participantIds: explicitIds, mentionIds: options.mentionIds?.filter(id => explicitIds.includes(id)) } : {}), coordinatorParticipantId: manual });
+    }, [explicitIds, options.participantIds, options.mentionIds, options.coordinatorParticipantId, staleSelection, manual, onOptions]);
     useEffect(() => { onUploadBusy?.(uploading); return () => onUploadBusy?.(false); }, [uploading, onUploadBusy]);
     const showCommands = !messageOnly && !composing && !dismissed && !!slash, tail = !composing && !dismissed && !text.includes("```") ? /@([^\s@]*)$/.exec(text) : null;
     const activeCommand = showCommands && items.length ? items[menuIndex % items.length] : undefined;
@@ -98,7 +99,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     const controlBusy = submittingControl || (acknowledgedRevision !== undefined && acknowledgedRevision === conversation.revision);
     const control = onControl && !messageOnly ? composerControl(conversation) : "send";
     const hasDraft = !!text.trim() || options.attachmentIds.length > 0;
-    const canSend = hasDraft && !busy && !uploading && !controlBusy && !reconnecting && conversation.state !== "deleted" && (control === "send" || control === "pause");
+    const canSend = hasDraft && !staleSelection && !busy && !uploading && !controlBusy && !reconnecting && conversation.state !== "deleted" && (control === "send" || control === "pause");
     const toggleControl = async () => {
         if (!onControl || controlBusy || (control !== "pause" && control !== "resume")) return;
         setSubmittingControl(true);
@@ -126,8 +127,12 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     };
     const pickCommand = (command: string) => { onText(insertConversationSlash(command, text)); setDismissed(true); setMenuIndex(0); inputRef.current?.focus(); };
     const pickMention = (id: string | null) => {
-        onOptions({ participantIds: id === null ? members.map(member => member.id) : [...new Set([...(explicitIds ?? []), id])] });
-        onText(text.slice(0, tail?.index));
+        // Commit any preceding typed mentions first when completing the last @ token.
+        const before = composerAddressing(text.slice(0, tail?.index), conversation, { ...options, participantIds: explicitIds, messageOnly });
+        const mentionIds = id === null ? [] : [...new Set([...before.mentionIds, id])];
+        const ids = id === null ? members.map(member => member.id) : [...new Set([...(version === 2 ? mentionIds : []), ...before.mentioned, id])];
+        onOptions({ participantIds: ids, mentionIds });
+        onText(before.withoutMentions);
         setMenuIndex(0);
         inputRef.current?.focus();
     };
@@ -188,11 +193,12 @@ export function ConversationComposer({ client, conversation, text, onText, optio
   <Group justify="space-between" className="composer-toolbar">
     <AttachmentPickerButton title={attachmentHint} disabled={busy} onClick={() => attachments.current?.openPicker()}/>
   <div className="composer-routing">
-    <ComposerRecipientPicker choices={recipientChoices} participantIds={participantIds} primaryId={primary?.id} coordination={conversation.primaryCoordination}
+    <ComposerRecipientPicker choices={recipientChoices} participantIds={participantIds} mentionIds={addressing.mentionIds} coordinatorParticipantId={manual} routingVersion={version} primaryId={conversation.primaryParticipantId} coordination={conversation.primaryCoordination}
       lockWhenCoordinated={lockWhenCoordinated} showSwitch={members.length > 1 && conversation.primaryCoordination !== undefined}
-      switchDisabled={busy || reconnecting === true || !onCoordinationChange} routingLabel={routingLabel} onApply={async (ids, coordination) => {
+      switchDisabled={busy || reconnecting === true || !onCoordinationChange} routingLabel={routingLabel} onApply={async (changes, coordination) => {
           if (coordination !== undefined && !(await onCoordinationChange?.(coordination))) return;
-          if (ids) onOptions({ participantIds: ids });
+          if (changes.participantIds && addressing.withoutMentions !== text) onText(addressing.withoutMentions);
+          onOptions(changes);
       }}/>
     <span className="composer-routing-summary" tabIndex={0} title={routingLabel}>{routingLabel}</span>
   </div>

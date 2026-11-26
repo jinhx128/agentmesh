@@ -157,7 +157,7 @@ test("direct executions share one round while overlapping requests and unrelated
     if (lookup.has(first.id)) {
       assert.deepEqual(rows.map(r => r.type === "message" ? r.message.id : r.type), ["first","round","second","legacy"]);
       assert.deepEqual(roundMembers(round).ids, ["b", "c"]);
-      assert.equal(roundMembers(round).primary, undefined);
+      assert.equal(roundMembers(round).coordinator, undefined);
       assert.equal(roundPhase(round, executions, lookup, id => id), "c、b处理中");
     }
   }

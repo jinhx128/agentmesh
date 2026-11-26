@@ -77,7 +77,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     const limit = maxBytes + extraBytes - (reserveControlSpace ? Math.min(64 * 1024, Math.floor(maxBytes / 4)) : 0);
     if (Buffer.byteLength(JSON.stringify(conversation)) > limit) throw new ApiError(413, "CONVERSATION_LIMIT_REACHED");
   };
-  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, primaryCoordination: conversation.primaryCoordination ?? false, lastUserMessageId: lastUserMessage(conversation)?.id ?? null, messageRevisionStatus: messageRevisionStatus(conversation), capabilities: { routingVersions: [1], messageRevisions: true }, primaryChange: primaryChangeStatus(conversation),
+  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, primaryCoordination: conversation.primaryCoordination ?? false, lastUserMessageId: lastUserMessage(conversation)?.id ?? null, messageRevisionStatus: messageRevisionStatus(conversation), capabilities: { routingVersions: [1, 2], messageRevisions: true }, primaryChange: primaryChangeStatus(conversation),
     requestClosures: [...(conversation.executions ?? []).filter(e => !e.manualClose && !["completed", "cancelled"].includes(e.state)).map(e => ({ executionId: e.id, expectedRequestRevision: e.revision, messageId: e.rootMessageId, ...requestCloseStatus(conversation, { executionId: e.id }, store.root) })),
       ...(conversation.work ?? []).filter(w => !w.manualClose && !["completed", "cancelled"].includes(w.goal.state)).map(w => ({ workItemId: w.goal.id, expectedRequestRevision: w.goal.revision, messageId: w.authority.originMessageId, ...requestCloseStatus(conversation, { workItemId: w.goal.id }, store.root) }))].map(({ turnProofs: _proofs, ...safe }) => safe),
     ...(conversation.transport ? { transport: { queue: conversation.transport.queue,
@@ -330,7 +330,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           if ("messageId" in command && command.kind !== "message.revise" && transport.messages.find(m => m.id === command.messageId)?.supersededBy) throw new ApiError(409, "MESSAGE_SUPERSEDED");
           // Explicitly enabled legacy classification retains its mutable legacy
           // addressing contract. Versioned writes always bypass classification.
-          if (routing && options.classifyMessages && (command.kind === "send" || command.kind === "intent.submit") && command.routingVersion !== 1) delete (routing as { routing?: unknown }).routing;
+          if (routing && options.classifyMessages && (command.kind === "send" || command.kind === "intent.submit") && command.routingVersion === undefined) delete (routing as { routing?: unknown }).routing;
           const before = activitySnapshot(value, command);
           const states = executionStateSnapshot(value);
           let messageId: string | undefined;
@@ -392,7 +392,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           } else if (command.kind === "intent.submit") {
             if (value.pendingControl?.kind === "delete") throw new ApiError(409, "CONVERSATION_DELETING");
             messageId = randomUUID();
-            transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text, ...routing!, createdAt: new Date().toISOString(), status: "queued", ...(options.classifyMessages && command.routingVersion !== 1 ? { intentStatus: "pending" as const, intentSource: "natural" as const } : {}), attachmentIds: command.attachmentIds ?? [] });
+            transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text, ...routing!, createdAt: new Date().toISOString(), status: "queued", ...(options.classifyMessages && command.routingVersion === undefined ? { intentStatus: "pending" as const, intentSource: "natural" as const } : {}), attachmentIds: command.attachmentIds ?? [] });
           } else if (command.kind === "message.deliver") {
             const target = transport.messages.find(message => message.id === command.messageId);
             if (!target || target.internal || target.senderParticipantId || target.workItemId || !["queued", "needs_user_choice", "failed"].includes(target.status) || !["pending", "needs_user_choice", "failed"].includes(target.intentStatus ?? "")) throw new ApiError(409, "MESSAGE_NOT_AWAITING_DELIVERY");
@@ -502,7 +502,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (value.pendingControl?.kind === "delete") throw new ApiError(409, "CONVERSATION_DELETING");
             messageId = randomUUID();
             transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text,
-              ...routing!, createdAt: new Date().toISOString(), status: "queued", attachmentIds: command.attachmentIds ?? [], ...(options.classifyMessages && command.routingVersion !== 1 ? { intentStatus: "pending" as const, intentSource: "natural" as const } : {}) });
+              ...routing!, createdAt: new Date().toISOString(), status: "queued", attachmentIds: command.attachmentIds ?? [], ...(options.classifyMessages && command.routingVersion === undefined ? { intentStatus: "pending" as const, intentSource: "natural" as const } : {}) });
           } else if (command.kind === "retry") {
             const message = transport.messages.find(message => message.id === command.messageId);
             if (!message) throw new ApiError(404, "NOT_FOUND");

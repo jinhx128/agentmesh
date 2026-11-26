@@ -1,18 +1,20 @@
 # 会话协调协议（P10）
 
-会话 GET 的 `capabilities.routingVersions` 声明支持的消息路由版本。新消息可提供 `routingVersion: 1` 和 `expectedPrimaryRevision`。多成员必须显式提供这两个字段，由接收事务冻结当时主 Agent。CLI/SDK 不自动读取一个新的主修订来替代调用者已经看到的主 Agent。
+会话 GET 的 `capabilities.routingVersions` 声明支持的消息路由版本。新消息可提供 `routingVersion: 2` 和 `expectedPrimaryRevision`。多成员必须显式提供这两个字段，由接收事务冻结这一轮的协调者。CLI/SDK 不自动读取一个新的主修订来替代调用者已经看到的主 Agent。
 
-新会话的 `primaryCoordination` 默认为 true，创建时可关闭。已有会话缺少该设置时按关闭处理。`coordination.set` 命令带上 `enabled` 与会话预期修订，设置只影响之后提交的消息。开启时只选 B 也会由主 Agent 协调 B。关闭时只选 B、C 分别直达两人，选中主 Agent 及其他成员或 @所有人 则由主 Agent 协调。留空或只选主 Agent，均由主 Agent 接收。发送及修改重发可带 `expectedPrimaryCoordination`，预览与实际设置不同时返回 409 `COORDINATION_SETTING_CHANGED`。
+新会话的 `primaryCoordination` 默认为 true，创建时可关闭。已有会话缺少该设置时按关闭处理。`coordination.set` 命令带上 `enabled` 与会话预期修订，设置只影响之后提交的消息。开启时只选 B 也会由主 Agent 协调 B。关闭时，单条 `@B @C` 由第一个收件人 B 协调；也可传 `coordinatorParticipantId: C` 显式指定 C。协调者参与工作，只能向同轮已选成员分工，最后汇总。两条单独的 `@B` 和 `@C` 仍各自直达，可并行。选中主 Agent 及其他成员或 @所有人 则由主 Agent 协调。留空或只选主 Agent，均由主 Agent 接收。发送及修改重发可带 `expectedPrimaryCoordination`，预览与实际设置不同时返回 409 `COORDINATION_SETTING_CHANGED`。
 
 多选提交缺版本返回 409 `COORDINATION_CLIENT_UPGRADE_REQUIRED`，缺预期主修订返回 400 `PRIMARY_REVISION_REQUIRED`，主修订变化返回 409 `PRIMARY_REVISION_CONFLICT`。相同 requestId 和相同命令先重放原回执；不产生第二条请求。
 
 桌面新建会话的首条消息显式选择全部启用成员，首条附件默认给这些成员只读权限；多人时仍由主 Agent 唯一协调。已有会话未指定接收人时仍默认主 Agent，CLI/SDK 省略 participantIds 的合同不变。
 
-持久消息 `routing.version=1`，`mode=direct|coordinated`；协调模式还存冻结的 `coordinatorParticipantId`。`addressedParticipantIds` 是用户选择，`effectiveParticipantIds` 是首轮实际接收人。协调消息首轮只交主 Agent；直接发送时每位收件人各有一份投递和独立执行记录。没有 routing 的旧消息保持原寻址、队列和读取语义，不重新解释。
+持久消息 `routing.version=2`，`mode=direct|coordinated`；协调模式还存冻结的 `coordinatorParticipantId` 和来源 `primary | first_selected | explicit`。`addressedParticipantIds` 是用户选择，`effectiveParticipantIds` 是首轮实际接收人。协调消息首轮只交冻结的协调者；直接发送时每位收件人各有一份投递和独立执行记录。v1 客户端仍遵循 v1 合同（关闭全程协调且多选非主成员时各自直发），不静默改变已有调用方行为。没有 routing 的旧消息保持原寻址、队列和读取语义，不重新解释。
 
 附件与显式 `inputMessageIds` 在接受前校验协调者和所有选中成员的权限，包含附件父来源和递归消息来源；不能借多选扩大授权。编辑未执行消息保留冻结路由及显式来源。
 
-CLI 示例（成员参数可重复）：
+v2 部分失败后重试沿用原轮协调者和实际可见的未完成分工，不因会话设置变化改派；协调者已退出则提示重新选择并另发新消息。v1 保留原“让主 Agent 重试”的合同。
+
+CLI 示例（成员参数按顺序，可重复；关闭全程协调时可用 `--coordinator-id C` 指定已选协调者）：
 
 ```sh
 agentmesh conversations show CONVERSATION --workspace-id WORKSPACE --json
@@ -23,14 +25,14 @@ SDK 保留现有参数顺序，新增末尾 options：
 
 ```ts
 client.send(workspaceId, conversationId, text, requestId, [b, c], {
-  routingVersion: 1, expectedPrimaryRevision: 3,
+  routingVersion: 2, expectedPrimaryRevision: 3,
 });
 client.submitIntent(workspaceId, conversationId, text, requestId, [b, c], conversationRevision, {
-  routingVersion: 1, expectedPrimaryRevision: 3,
+  routingVersion: 2, expectedPrimaryRevision: 3,
 });
 ```
 
-协调消息只有冻结主 Agent 可以分工/返工/汇总，子成员及复核者限选中成员，禁止自委派、子再委派或跨根等待环。每个成员独立 FIFO 与原生 session 互斥；主等子/用户/预算或暂停时保留本根逻辑队首，不占活动进程槽。独立子失败不提前结束其他分支；全部确认退出后主总结，部分失败根记 failed。主失败/用户取消则停止关联子，unknown 保留、终态 fence 旧动作。默认总预算8次/累计5分钟含读取续跑与汇总，额度不足显式追加或取消。
+协调消息只有本轮冻结的协调者 可以分工/返工/汇总，子成员及复核者限选中成员，禁止自委派、子再委派或跨根等待环。每个成员独立 FIFO 与原生 session 互斥；协调者等子成员/用户/预算或暂停时保留本根逻辑队首，不占活动进程槽。独立子失败不提前结束其他分支；全部确认退出后主总结，部分失败根记 failed。主失败/用户取消则停止关联子，unknown 保留、终态 fence 旧动作。默认总预算8次/累计5分钟含读取续跑与汇总，额度不足显式追加或取消。
 
 等待用户补充时，可在原请求旁输入文字后继续，或通过 execution.control 的 action:resume 与可选 text 提交。文字作为公开消息加入原 execution，仍排在原根位置、保留因果及历史授权，不另建根或读取后发请求；requestId/双修订避免重复提交。CLI execution --action resume --text '补充内容' 与 SDK 同合同；非等待用户状态拒绝附带 text。runtime停止引起的取消保留暂停与续跑步骤，重启仍冻结，显式恢复后继续原请求，不记为成员失败。
 

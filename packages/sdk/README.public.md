@@ -90,7 +90,7 @@ await client.command(workspaceId, conversationId, {
   kind: "message.revise", messageId: message.id,
   expectedMessageRevision: message.messageRevision ?? 0,
   text: "Corrected request", participantIds: [current.primaryParticipantId],
-  attachmentIds: [], routingVersion: 1, expectedPrimaryRevision: current.primaryRevision,
+  attachmentIds: [], routingVersion: 2, expectedPrimaryRevision: current.primaryRevision,
 }, "stable-revision-request", current.revision);
 ```
 
@@ -126,16 +126,16 @@ ordering for protocol consumers. A known `NOT_SPAWNED` attempt can be explicitly
 with its original request ID; an unknown outcome cannot.
 
 
-Multiple explicit recipients use one frozen primary coordinator. Read the primary
+Routing v2 freezes one coordinator per request. Read the primary
 revision shown to the caller, then pass the routing options explicitly:
 
 ```js
 await client.send(workspaceId, conversationId, text, requestId, [b, c], {
-  routingVersion: 1, expectedPrimaryRevision: current.primaryRevision,
+  routingVersion: 2, expectedPrimaryRevision: current.primaryRevision,
 });
 ```
 
-A single recipient goes directly to that member. Multiple recipients require the
+With primary coordination disabled, a single recipient receives a direct request, while `[b,c]` uses B as the coordinator if neither is the primary. Pass `coordinatorParticipantId: c` to select C instead. Separate single-recipient messages remain independent. If primary coordination is enabled or the primary is among multiple recipients, the primary coordinates. V1 retains its original routing behavior. Multiple recipients require the
 version and primary revision; a stale primary returns PRIMARY_REVISION_CONFLICT.
 Attachments and explicit sources must be readable by both the coordinator and
 all selected members. Old unversioned stored messages keep their original route.

@@ -16,7 +16,7 @@
   "text": "修正后的请求",
   "participantIds": ["MEMBER"],
   "attachmentIds": [],
-  "routingVersion": 1,
+  "routingVersion": 2,
   "expectedPrimaryRevision": 3
 }
 ```

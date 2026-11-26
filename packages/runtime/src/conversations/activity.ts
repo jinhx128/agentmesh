@@ -53,7 +53,7 @@ export function activityNotice(value: Conversation, before: Snapshot | undefined
     return notice("configuration", `${command.enabled ? "开启" : "关闭"}了主 Agent 全程协调`, []);
   if (command?.kind === "primary.set" && before.primary !== value.primaryParticipantId)
     return notice("membership", "切换了主 Agent", [`${name(value, before.primary)} → ${name(value, value.primaryParticipantId)}`, "下次回复时补齐可见记录；已有消息不改投。"]);
-  if (command?.kind === "request.close") return notice("control", "已结束此请求（结果未核实）", ["已核实相关进程退出；保留原结果和未知证据，不再生成主 Agent 汇总。"]);
+  if (command?.kind === "request.close") return notice("control", "已结束此请求（结果未核实）", ["已核实相关进程退出；保留原结果和未知证据，不再生成最终汇总。"]);
   if (command?.kind === "message.revise" && before.message) return notice("queue", `修改了第 ${before.message.sequence} 条消息`, ["修正版已保存；如原请求仍在执行，确认停止后再投递。旧版本和已发生的文件变更保留。"]);
   if (command?.kind === "history.grant") {
     const added = command.grant.selectedMessageIds.filter(id => !before.history.includes(id)).length;

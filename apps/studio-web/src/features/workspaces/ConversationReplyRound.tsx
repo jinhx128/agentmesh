@@ -2,37 +2,38 @@ import { useState, type ReactNode } from "react";
 import { Tabs, Tooltip } from "@mantine/core";
 import { memberInitial } from "./model.js";
 import { MessageProgress } from "./MessageProgress.js";
-import { roundMembers, type ReplyRound, type TimelineMessage } from "./reply-rounds.js";
+import { memberRole, roundMembers, type HistoricalRoles, type ReplyRound, type TimelineMessage } from "./reply-rounds.js";
 
-export function ConversationReplyRound({ round, member, renderMessage, phase, statuses, superseded, folded, primaryId }: {
-  round: ReplyRound; member: (id: string) => string; renderMessage: (m: TimelineMessage, compact: boolean, primaryId: string | null) => ReactNode;
-  phase?: string; folded: boolean; primaryId: string | null; statuses: ReactNode; superseded: boolean;
+export function ConversationReplyRound({ round, member, renderMessage, phase, statuses, superseded, folded, roles }: {
+  round: ReplyRound; member: (id: string) => string; renderMessage: (m: TimelineMessage, compact: boolean) => ReactNode;
+  phase?: string; folded: boolean; roles: HistoricalRoles; statuses: ReactNode; superseded: boolean;
 }) {
   const [choice, setChoice] = useState<string | null>(null);
-  const { ids, primary, failed } = roundMembers(round);
-  const selected = choice && ids.includes(choice) ? choice : primary ?? ids[0];
+  const { ids, coordinator, failed } = roundMembers(round);
+  const selected = choice && ids.includes(choice) ? choice : coordinator ?? ids[0];
   const multiple = ids.length > 1;
   const final = round.final;
   const opening = final && round.root?.deliveries?.find(d => d.participantId === final.execution.ownerParticipantId)?.outputMessageId;
   const replies = round.replies.filter(m => m.senderParticipantId === selected && (m.id !== opening || m.id === round.final?.messageId));
   const progress = phase && <MessageProgress label={phase} showLabel/>;
-  const renderBody = () => replies.map(m => renderMessage(m, multiple, primaryId));
+  const renderBody = () => replies.map(m => renderMessage(m, multiple));
   const body = <section className="timeline-round" data-round-id={round.id} aria-label="本轮成员回复">
     {progress}
     {folded && (multiple ? <Tabs className="reply-tabs" value={selected} onChange={setChoice} keepMounted={false}>
       <Tabs.List aria-label="切换本轮成员回复">{ids.map(id => {
-        const name = member(id), isPrimary = id === primaryId;
-        const label = [name, isPrimary && "主 Agent", failed.has(id) && "执行未完成"].filter(Boolean).join(" · ");
+        const name = member(id), isPrimary = id === roles.primary;
+        const label = [name, memberRole(id, roles), failed.has(id) && "执行未完成"].filter(Boolean).join(" · ");
         return <Tooltip key={id} label={label} position="top" withArrow multiline classNames={{ tooltip: "member-name-tooltip" }} events={{ hover: true, focus: true, touch: false }}>
           <Tabs.Tab value={id} aria-label={label} className={isPrimary ? "is-primary" : undefined}>
             <span className="reply-tab-name">{memberInitial(name)}</span>
+            {id === roles.roundLead && <span className="reply-tab-coordinator" aria-hidden="true">协</span>}
             {failed.has(id) && <span className="reply-tab-failure" aria-hidden="true">!</span>}
           </Tabs.Tab>
         </Tooltip>;
       })}</Tabs.List>
       {ids.map(id => <Tabs.Panel value={id} key={id}>
         {id === selected && <>
-          <p className="reply-member-name">{member(id)}</p>
+          <p className="reply-member-name">{member(id)}{id === roles.roundLead && <small> · 本轮协调者</small>}</p>
           {replies.length ? renderBody() : <p className="reply-placeholder">{emptyLabel(id, failed, round)}</p>}
         </>}
       </Tabs.Panel>)}

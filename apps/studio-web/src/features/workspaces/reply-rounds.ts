@@ -10,6 +10,19 @@ export interface ReplyRound {
 }
 type Row = ConversationTimelineEntry | { type: "round"; round: ReplyRound };
 
+export type HistoricalRoles = { primary?: string; roundLead?: string };
+
+export function historicalRoles(root: TimelineMessage | undefined, conversation: Pick<ConversationView, "primaryRevision" | "primaryParticipantId">): HistoricalRoles {
+  const route = root?.routing?.mode === "coordinated" ? root.routing : undefined;
+  if (route?.version === 1) return { primary: route.coordinatorParticipantId };
+  if (route?.version === 2) return { roundLead: route.coordinatorParticipantId, primary: route.coordinatorSource === "primary" ? route.coordinatorParticipantId : undefined };
+  return { primary: root && root.primaryRevision === conversation.primaryRevision ? conversation.primaryParticipantId : undefined };
+}
+
+export function memberRole(id: string, roles: HistoricalRoles) {
+  return [id === roles.primary && "主 Agent", id === roles.roundLead && "本轮协调者"].filter(Boolean).join(" · ");
+}
+
 /** Only an execution root or a delivery receipt establishes which request owns a reply. */
 export function replyRows(entries: ConversationTimelineEntry[], lookup: ReadonlyMap<string, TimelineMessage>, executions: MessageExecution[], folded = true) {
   const rounds = new Map<string, ReplyRound>();
@@ -82,8 +95,8 @@ export function coordinatorReport(round: ReplyRound | undefined, message: Timeli
 
 export function roundMembers(round: ReplyRound) {
   const root = round.root;
-  const primary = root?.routing?.mode === "coordinated" ? root.routing.coordinatorParticipantId : undefined;
-  const ids = new Set<string>(primary ? [primary] : []);
+  const coordinator = root?.routing?.mode === "coordinated" ? root.routing.coordinatorParticipantId : undefined;
+  const ids = new Set<string>(coordinator ? [coordinator] : []);
   for (const id of (root?.disposition === "redirected" ? root.effectiveParticipantIds : root?.addressedParticipantIds) ?? []) ids.add(id);
   const failed = new Set<string>();
   for (const e of round.executions) {
@@ -96,7 +109,7 @@ export function roundMembers(round: ReplyRound) {
     }
   }
   for (const m of round.replies) if (m.senderParticipantId) ids.add(m.senderParticipantId);
-  return { ids: [...ids], primary, failed };
+  return { ids: [...ids], coordinator, failed };
 }
 
 export function roundPhase(round: ReplyRound, active: MessageExecution[], messages: ReadonlyMap<string, TimelineMessage>, member: (id: string) => string) {

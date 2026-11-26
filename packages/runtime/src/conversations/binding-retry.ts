@@ -1,7 +1,7 @@
 import { checkCodexResume, codexResumeConfirmation } from "./codex-resume-check.js";
 import type { Conversation, ConversationProfile, ConversationTransport } from "@agentmesh/core";
 import { roomDirectory } from "../rooms/transactions.js";
-import { RoomMemberSessionStore } from "../rooms/member-session.js";
+import { RoomMemberSessionStore, type CodexBindingProof } from "../rooms/member-session.js";
 import { assertDirectoryIdentity, sameDirectoryIdentity } from "../workspaces/identity.js";
 import { ConversationControlError, replaceParticipantEpoch } from "./lifecycle.js";
 import { prepareConversationProvider } from "./provider.js";
@@ -57,17 +57,22 @@ export async function prepareBindingRetry(store: ConversationStorage, conversati
   let verified: { confirmation: string; provider: string; host?: string } | undefined;
   try {
     const sessions = new RoomMemberSessionStore(workspace.path, { directory: roomDirectory(activity, ["conversation-sessions"]) });
-    if (sessions.matchesResumeConfig(conversation.id, key, turn.profile.toolId, provider.identityHash, provider.matchesLegacyIdentity, provider.matchesSettingsRefresh)) {
+    const codexControl = turn.channel === "control" && turn.profile.toolId === "codex-cli" && !member.historyIsolation && !member.pendingConfig;
+    const prior = codexControl && conversation.providerSessionBindings.find(b => b.participantId === member.id && b.channel === "control" && b.epoch === turn.epoch);
+    const candidate = prior ? sessions.codexResumeCandidate(conversation.id, key, message.id, provider.identityHash) : null;
+    const matches = (proof?: CodexBindingProof) => sessions.matchesResumeConfig(
+      conversation.id, key, turn.profile.toolId, provider.identityHash, provider.matchesLegacyIdentity, provider.matchesSettingsRefresh, proof);
+    if (!candidate?.hasProof && matches()) {
+      if (confirmOriginal) return reject("RETRY_BINDING_STALE");
+      return;
+    }
+    const native = prior && candidate && prior.cwdPath === candidate.cwd && prior.profileHash === turn.profileHash && sameDirectoryIdentity(candidate.identity,
+      { dev: prior.cwdDev, ino: prior.cwdIno, volumeId: prior.cwdVolumeId, birthtimeMs: prior.cwdBirthtimeMs })
+      ? await checkCodexResume(provider.agent.command, provider.execution.env, candidate.cwd, candidate.sessionId, provider.codexBindingPolicy) : null;
+    if (candidate?.hasProof && matches(native?.proof)) {
       if (!confirmOriginal) return;
-    } else if (turn.channel === "control" && turn.profile.toolId === "codex-cli" && !member.historyIsolation && !member.pendingConfig) {
-      const prior = conversation.providerSessionBindings.find(b => b.participantId === member.id && b.channel === "control" && b.epoch === turn.epoch);
-      const candidate = sessions.codexResumeCandidate(conversation.id, key, message.id, provider.identityHash);
-      if (candidate && prior && prior.cwdPath === candidate.cwd && prior.profileHash === turn.profileHash && sameDirectoryIdentity(candidate.identity,
-        { dev: prior.cwdDev, ino: prior.cwdIno, volumeId: prior.cwdVolumeId, birthtimeMs: prior.cwdBirthtimeMs })) {
-        const native = await checkCodexResume(provider.agent.command, provider.execution.env, candidate.cwd, candidate.sessionId);
-        if (native) verified = { provider: native.provider, host: native.host,
-          confirmation: codexResumeConfirmation(candidate.token, native.routeHash) };
-      }
+    } else if (candidate && !candidate.hasProof && native) {
+      verified = { provider: native.provider, host: native.host, confirmation: codexResumeConfirmation(candidate.token, native.routeHash) };
     }
   } catch { /* Missing or unreadable private evidence cannot authorize a retry. */ }
   if (confirmOriginal) {
