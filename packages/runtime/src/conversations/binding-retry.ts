@@ -1,7 +1,8 @@
+import { checkCodexResume, codexResumeConfirmation } from "./codex-resume-check.js";
 import type { Conversation, ConversationProfile, ConversationTransport } from "@agentmesh/core";
 import { roomDirectory } from "../rooms/transactions.js";
 import { RoomMemberSessionStore } from "../rooms/member-session.js";
-import { assertDirectoryIdentity } from "../workspaces/identity.js";
+import { assertDirectoryIdentity, sameDirectoryIdentity } from "../workspaces/identity.js";
 import { ConversationControlError, replaceParticipantEpoch } from "./lifecycle.js";
 import { prepareConversationProvider } from "./provider.js";
 import { conversationProfileFailure } from "./profile-validation.js";
@@ -16,10 +17,11 @@ const reject = (code: string): never => { throw new ConversationControlError(409
 /** Runs before a failed message or its execution is put back on the queue. */
 export async function prepareBindingRetry(store: ConversationStorage, conversation: Conversation,
   message: ConversationTransport["messages"][number], replacement: { participantId: string; expectedEpoch: number } | undefined,
-  checks: ProfileChecks) {
+  checks: ProfileChecks, confirmOriginal?: string) {
+  if (confirmOriginal && replacement) return reject("RETRY_BINDING_STALE");
   const attempt = message.attempts?.at(-1);
   if (attempt?.code !== "NATIVE_BINDING_CONFIG_CHANGED") {
-    if (replacement) reject("RETRY_BINDING_STALE");
+    if (replacement || confirmOriginal) reject("RETRY_BINDING_STALE");
     return;
   }
   const turn = conversation.turns?.find(t => t.id === attempt.id && t.messageId === message.id);
@@ -39,7 +41,10 @@ export async function prepareBindingRetry(store: ConversationStorage, conversati
     return;
   }
   // A separately confirmed replacement already applies to the next turn.
-  if (member.sessionEpoch > turn.epoch || member.pendingConfig?.replaceSession) return;
+  if (member.sessionEpoch > turn.epoch || member.pendingConfig?.replaceSession) {
+    if (confirmOriginal) reject("RETRY_BINDING_STALE");
+    return;
+  }
   if (member.sessionEpoch !== turn.epoch || member.configHash !== turn.profileHash) return reject("RETRY_BINDING_STALE");
   const workspace = store.listClientWorkspaces().find(w => w.enabled !== false && w.id === conversation.workspaceId);
   if (!workspace) return reject("WORKSPACE_UNAVAILABLE");
@@ -49,9 +54,27 @@ export async function prepareBindingRetry(store: ConversationStorage, conversati
   });
   const key = `${member.id}.${turn.channel}.${turn.epoch}${turn.channel === "execution" ? "." + turn.executionEpoch : ""}`;
   const activity = await store.activityRoot(workspace.id);
+  let verified: { confirmation: string; provider: string; host?: string } | undefined;
   try {
     const sessions = new RoomMemberSessionStore(workspace.path, { directory: roomDirectory(activity, ["conversation-sessions"]) });
-    if (sessions.matchesResumeConfig(conversation.id, key, turn.profile.toolId, provider.identityHash, provider.matchesLegacyIdentity, provider.matchesSettingsRefresh)) return;
+    if (sessions.matchesResumeConfig(conversation.id, key, turn.profile.toolId, provider.identityHash, provider.matchesLegacyIdentity, provider.matchesSettingsRefresh)) {
+      if (!confirmOriginal) return;
+    } else if (turn.channel === "control" && turn.profile.toolId === "codex-cli" && !member.historyIsolation && !member.pendingConfig) {
+      const prior = conversation.providerSessionBindings.find(b => b.participantId === member.id && b.channel === "control" && b.epoch === turn.epoch);
+      const candidate = sessions.codexResumeCandidate(conversation.id, key, message.id, provider.identityHash);
+      if (candidate && prior && prior.cwdPath === candidate.cwd && prior.profileHash === turn.profileHash && sameDirectoryIdentity(candidate.identity,
+        { dev: prior.cwdDev, ino: prior.cwdIno, volumeId: prior.cwdVolumeId, birthtimeMs: prior.cwdBirthtimeMs })) {
+        const native = await checkCodexResume(provider.agent.command, provider.execution.env, candidate.cwd, candidate.sessionId);
+        if (native) verified = { provider: native.provider, host: native.host,
+          confirmation: codexResumeConfirmation(candidate.token, native.routeHash) };
+      }
+    }
   } catch { /* Missing or unreadable private evidence cannot authorize a retry. */ }
+  if (confirmOriginal) {
+    if (!verified || verified.confirmation !== confirmOriginal) return reject("RETRY_BINDING_STALE");
+    message.confirmedCodexResume = verified.confirmation;
+    return;
+  }
+  if (verified) throw new ConversationControlError(409, "RETRY_CODEX_CONFIRM_ORIGINAL", { confirmation: verified.confirmation, provider: verified.provider, host: verified.host });
   return reject("RETRY_BINDING_CONFIG_CHANGED");
 }

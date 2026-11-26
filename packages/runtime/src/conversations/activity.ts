@@ -71,7 +71,7 @@ export function activityNotice(value: Conversation, before: Snapshot | undefined
     const target = before.message, number = `第 ${target.sequence} 条消息`;
     if (command.kind === "message.edit") return notice("queue", `修改了排队中的${number}`, [`变更前：${target.text}`, `变更后：${short(command.text)}`]);
     if (command.kind === "message.cancel") return notice("queue", `取消了排队中的${number}`, [`接收成员：${target.recipients.map(id => name(value, id)).join("、")}`]);
-    if (command.kind === "retry") return notice("queue", command.replacement ? `已为 ${name(value, command.replacement.participantId)} 启用新工具会话，${number}已重新排队` : `${number}已重新排队`, ["实际处理结果见该消息的执行状态。"]);
+    if (command.kind === "retry") return notice("queue", command.replacement ? `已为 ${name(value, command.replacement.participantId)} 启用新工具会话，${number}已重新排队` : command.confirmOriginal ? `已确认继续原 Codex 会话，${number}已重新排队` : `${number}已重新排队`, ["实际处理结果见该消息的执行状态。"]);
     return notice("queue", `明确投递了${number}`, ["请求已重新入队，实际结果以成员回复和投递状态为准。"]);
   }
   if (command?.kind === "execution.control") {

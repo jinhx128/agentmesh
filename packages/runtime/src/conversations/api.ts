@@ -504,7 +504,8 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             const message = transport.messages.find(message => message.id === command.messageId);
             if (!message) throw new ApiError(404, "NOT_FOUND");
             if (!conversationMessageEvidence(value, message).canRetry) throw new ApiError(409, "RETRY_REQUIRES_UNSPAWNED");
-            await prepareBindingRetry(store, value, message, command.replacement, options);
+            await prepareBindingRetry(store, value, message, command.replacement, options, command.confirmOriginal);
+            if (!command.confirmOriginal) delete message.confirmedCodexResume;
             retryMessageExecution(value, message);
             message.status = "queued";
             message.deliveries = [];

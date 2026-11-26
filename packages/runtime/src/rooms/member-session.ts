@@ -35,6 +35,11 @@ export interface RoomMemberSessionClaim extends RoomMemberSessionBinding {
   mode: "fresh" | "resume"; attemptId: string; token: string;
 }
 const hash = (input: unknown) => createHash("sha256").update(JSON.stringify(input)).digest("hex");
+// Consent covers one failed message, the last settled call, the original session and the current configuration.
+function codexResumeToken(record: Record, messageId: string, configHash: string) {
+  if (record.agentId !== "codex-cli" || record.executionCwd || record.state !== "ready" || !record.initialized || record.pending || !record.lastAttemptId || !record.configHash) return null;
+  return hash([record.key, record.sessionId, record.epoch, record.configHash, record.stableConfigHash, record.lastAttemptId, messageId, configHash]);
+}
 export const MemberSessionRecoveryInput = z.strictObject({ expectedHash: z.string().regex(/^[a-f0-9]{64}$/), requestId: z.uuid(), evidence: z.string().trim().min(1).max(2000) });
 export class MemberSessionBindingError extends RoomCommandError {
   constructor(readonly code: "NATIVE_BINDING_MISSING" | "NATIVE_BINDING_BLOCKED" | "NATIVE_BINDING_CONFIG_CHANGED" | "NATIVE_BINDING_IDENTITY_CHANGED" | "NATIVE_BINDING_PERMISSIONS_CHANGED", message: string) { super(message); }
@@ -72,12 +77,14 @@ export class RoomMemberSessionStore {
       return { directory, cwd: realpathSync(cwd), key, sessionId: record.sessionId, epoch: record.epoch };
     });
   }
-  async claim(binding: RoomMemberSessionBinding, attemptId: string, configHash: string, matchesLegacy?: (hash: string) => boolean, matchesRefresh?: (hash: string) => boolean): Promise<RoomMemberSessionClaim> {
+  async claim(binding: RoomMemberSessionBinding, attemptId: string, configHash: string, matchesLegacy?: (hash: string) => boolean, matchesRefresh?: (hash: string) => boolean, confirmation?: { messageId: string; token: string }): Promise<RoomMemberSessionClaim> {
     return withRoomTransaction(binding.directory, () => {
       const record = this.bound(binding);
       if (record.state === "pending") throw new MemberSessionBindingError("NATIVE_BINDING_BLOCKED", "成员会话已有占用，结果未确认；不能重复调用");
       if (record.state === "blocked") throw new MemberSessionBindingError("NATIVE_BINDING_BLOCKED", "成员会话已阻塞，请核对会话记录；当前不能自动继续");
-      if (!matchesConfig(record, configHash, matchesLegacy, matchesRefresh)) throw new MemberSessionBindingError("NATIVE_BINDING_CONFIG_CHANGED", "成员会话配置已变化；请重新验证并明确处理已有会话");
+      const configAccepted = confirmation ? codexResumeToken(record, confirmation.messageId, configHash) === confirmation.token
+        : matchesConfig(record, configHash, matchesLegacy, matchesRefresh);
+      if (!configAccepted) throw new MemberSessionBindingError("NATIVE_BINDING_CONFIG_CHANGED", "成员会话配置已变化；请重新验证并明确处理已有会话");
       if (record.lastAttemptId === attemptId) throw new RoomCommandError("该成员会话 attempt 已消费，不能重复调用");
       const token = randomUUID(), mode = record.initialized ? "resume" : "fresh";
       record.configHash ??= configHash;
@@ -131,6 +138,17 @@ export class RoomMemberSessionStore {
       this.write(claim.directory, record);
       return { ...claim, sessionId: providerSessionId };
     });
+  }
+  codexResumeCandidate(roomId: string, memberId: string, messageId: string, configHash: string) {
+    const key = hash([this.workspace, roomId, memberId]), directory = roomDirectory(this.root, [key]);
+    this.assertPrivateDirectory(directory);
+    const record = this.read(directory);
+    if (record.key !== key || record.workspace !== this.workspace || record.roomId !== roomId || record.memberId !== memberId) return null;
+    const token = codexResumeToken(record, messageId, configHash);
+    if (!token) return null;
+    const cwd = roomDirectory(directory, [record.cwdName ?? "cwd"]);
+    this.bound({ directory, key, cwd, sessionId: record.sessionId, epoch: record.epoch });
+    return { token, cwd, sessionId: record.sessionId, identity: record.cwdIdentity };
   }
   /** Read-only preflight. The actual claim still checks the record under its lock. */
   matchesResumeConfig(roomId: string, memberId: string, agentId: string, current: string,

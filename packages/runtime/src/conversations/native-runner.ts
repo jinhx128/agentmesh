@@ -1,3 +1,4 @@
+import { checkCodexResume, codexResumeConfirmation } from "./codex-resume-check.js";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import os from "node:os";
@@ -115,7 +116,17 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const identity = readDirectoryIdentity(binding.cwd);
       if (prior && (prior.cwdPath !== binding.cwd || !(sameDirectoryIdentity(priorIdentity!, identity) || confirmLegacy(binding.cwd, priorIdentity!, identity)) || prior.profileHash !== turn.profileHash || turn.channel==='execution'&&prior.executionRootId!==conversation.executionRootId)) return failure("NATIVE_BINDING_IDENTITY_CHANGED");
       stage = "binding.claim";
-      claim = await sessions.claim(binding, turn.id, provider.identityHash, provider.matchesLegacyIdentity, provider.matchesSettingsRefresh);
+      const confirmation = prior && turn.channel === "control" && turn.profile.toolId === "codex-cli" && !historyIsolation
+        ? conversation.transport?.messages.find(message => message.id === turn.messageId)?.confirmedCodexResume : undefined;
+      let approvedRecord: { messageId: string; token: string } | undefined;
+      if (confirmation) {
+        const candidate = sessions.codexResumeCandidate(conversation.id, memberKey, turn.messageId, provider.identityHash);
+        const native = candidate && await checkCodexResume(provider.agent.command, provider.execution.env, binding.cwd, binding.sessionId);
+        if (!candidate || !native || codexResumeConfirmation(candidate.token, native.routeHash) !== confirmation) return failure("NATIVE_BINDING_CONFIG_CHANGED");
+        signal.throwIfAborted();
+        approvedRecord = { messageId: turn.messageId, token: candidate.token };
+      }
+      claim = await sessions.claim(binding, turn.id, provider.identityHash, provider.matchesLegacyIdentity, provider.matchesSettingsRefresh, approvedRecord);
       const receiptConfigHash = claim.receiptConfigHash ?? provider.identityHash;
       stage = "context.prepare";
       const delivery = new ConversationContextDelivery(conversation, turn, claim, receiptConfigHash);
@@ -128,6 +139,10 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       await this.api.update(conversation.workspaceId, conversation.id, value => {
         const current = value.turns?.find(current => current.id === turn.id);
         if (!current || current.state !== "starting") throw new Error("TURN_OWNERSHIP_CONFLICT");
+        if (confirmation) {
+          const approved = value.transport?.messages.find(message => message.id === turn.messageId);
+          if (approved?.confirmedCodexResume === confirmation) delete approved.confirmedCodexResume;
+        }
         const published = value.providerSessionBindings.find(binding => binding.participantId === turn.participantId && binding.channel === turn.channel && binding.epoch === turn.epoch && (turn.channel!=="execution"||binding.executionEpoch===turn.executionEpoch));
         if (!published) value.providerSessionBindings.push({
           workspaceId: conversation.workspaceId, conversationId: conversation.id, participantId: turn.participantId, channel: turn.channel,

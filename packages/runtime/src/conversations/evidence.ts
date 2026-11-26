@@ -10,6 +10,6 @@ export function conversationMessageEvidence(conversation: Conversation, message:
     && (message.effectiveParticipantIds ?? message.addressedParticipantIds).length === 1
     && (message.effectiveParticipantIds ?? message.addressedParticipantIds).every(id => conversation.participants.some(p => p.id === id && p.enabled)
       && !conversation.turns?.some(turn => turn.participantId === id && ["starting", "running", "unknown"].includes(turn.state)));
-  return { messageId: message.id, code, attempts, reason: bindingCheck ? "工具未启动。可以先检查原工具会话，配置一致时会继续处理这条消息。" : deliveryFailureReason(code), canRetry: Boolean(canRetry),
+  return { messageId: message.id, code, attempts, reason: bindingCheck ? "工具尚未启动。检查原会话后，可以查看这条消息的恢复选项。" : deliveryFailureReason(code), canRetry: Boolean(canRetry),
     nextAction: canRetry && bindingCheck ? "check_binding" : canRetry ? "retry_unspawned" : code === "resource" ? "permit_recovery" : "inspect_evidence" };
 }

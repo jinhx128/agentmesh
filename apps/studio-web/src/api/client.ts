@@ -2,19 +2,21 @@ export type StudioFetch = (input: string, init?: RequestInit) => Promise<Respons
 
 export type StudioApiErrorKind = "auth" | "http" | "network" | "parse";
 
+interface ErrorDetails { participantIndex?: number; recovery?: { confirmation: string; provider: string; host?: string } }
+
 export interface StudioApiErrorOptions {
   kind: StudioApiErrorKind;
   message: string;
   url: string;
   status?: number;
-  details?: { participantIndex: number };
+  details?: ErrorDetails;
 }
 
 export class StudioApiError extends Error {
   readonly kind: StudioApiErrorKind;
   readonly url: string;
   readonly status?: number;
-  readonly details?: { participantIndex: number };
+  readonly details?: ErrorDetails;
 
   constructor(options: StudioApiErrorOptions) {
     super(options.message);
@@ -234,17 +236,22 @@ async function errorFromResponse(
   });
 }
 
-async function responseErrorMessage(response: Response): Promise<{ message: string; details?: { participantIndex: number } }> {
+async function responseErrorMessage(response: Response): Promise<{ message: string; details?: ErrorDetails }> {
   const fallback = `HTTP ${response.status}`;
   const text = await response.text();
   if (text.trim().length === 0) {
     return { message: fallback };
   }
   try {
-    const parsed = JSON.parse(text) as { error?: unknown; code?: unknown; participantIndex?: unknown };
+    const parsed = JSON.parse(text) as { error?: unknown; code?: unknown; participantIndex?: unknown; confirmation?: unknown; provider?: unknown; host?: unknown };
     const message = typeof parsed.error === "string" && parsed.error.trim().length > 0
       ? parsed.error
       : typeof parsed.code === "string" ? parsed.code : fallback;
+    if (message === "RETRY_CODEX_CONFIRM_ORIGINAL" && typeof parsed.confirmation === "string" && /^[0-9a-f]{64}$/.test(parsed.confirmation)
+      && typeof parsed.provider === "string" && /^[a-zA-Z0-9_.-]{1,100}$/.test(parsed.provider)) {
+      const host = typeof parsed.host === "string" && /^[a-zA-Z0-9.:\[\]-]{1,260}$/.test(parsed.host) ? parsed.host : undefined;
+      return { message, details: { recovery: { confirmation: parsed.confirmation, provider: parsed.provider, host } } };
+    }
     return { message, ...(Number.isInteger(parsed.participantIndex) && (parsed.participantIndex as number) >= 0 && (parsed.participantIndex as number) < 32
       ? { details: { participantIndex: parsed.participantIndex as number } } : {}) };
   } catch {
