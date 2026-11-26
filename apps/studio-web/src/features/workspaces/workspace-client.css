@@ -339,6 +339,18 @@
 .info-profile { margin: 8px 0 0; display: grid; grid-template-columns: minmax(85px,1fr) minmax(0,2fr) minmax(70px,1fr); gap: 12px; font-size: 13px; }
 .info-file-list button { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 12px; width: 100%; border: 0; border-radius: 6px; padding: 12px 8px; text-align: start; background: transparent; font: inherit; color: inherit; cursor: pointer; }
 .info-file-list button:hover,.info-file-list button:focus-visible { background: #f1f4fb; }
+.info-activity-list { list-style: none; padding: 0; margin: 0; }
+.info-activity-list > li + li { border-top: 1px solid #e6eaf0; }
+.info-activity-row, .info-activity-list summary { display: flex; align-items: baseline; gap: 10px; padding: 10px 6px; }
+.info-activity-list summary { cursor: pointer; list-style: none; border-radius: 5px; }
+.info-activity-list summary::-webkit-details-marker { display: none; }
+.info-activity-list summary:hover, .info-activity-list summary:focus-visible { background: #f1f4fb; }
+.info-activity-title { flex: 1; min-width: 0; }
+.info-activity-list summary .info-activity-title::after { display: inline-block; content: ""; width: 5px; height: 5px; margin: 0 0 2px 8px; border: solid #68768a; border-width: 1px 1px 0 0; transform: rotate(45deg); }
+.info-activity-list details[open] .info-activity-title::after { transform: rotate(135deg); }
+.info-activity-list time { color: #68768a; font-size: 12px; font-variant-numeric: tabular-nums; }
+.info-activity-list ul { margin: 0; padding: 0 6px 12px 24px; font-size: 13px; line-height: 1.55; color: #526074; }
+.info-activity-error button { margin-left: 6px; font: inherit; color: #4252a0; cursor: pointer; }
 .info-file-list small { color: #68768a; font-size: 12px; display: block; margin-top: 3px; }
 .info-empty { padding: 22px 16px; background: #f5f7fa; border-radius: 8px; color: #647083; text-align: center; }
 @media(max-width: 570px) {

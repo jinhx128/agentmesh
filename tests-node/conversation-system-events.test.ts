@@ -9,7 +9,7 @@ import { ConversationClient } from "../packages/sdk/src/client.js";
 import { freezeConversationTurn, settleConversationControl } from "../packages/runtime/src/conversations/lifecycle.js";
 import { conversationContext as buildContext } from "../packages/runtime/src/conversations/context.js";
 
-async function fixture(run: (f: { api: ReturnType<typeof createConversationApi>; client: ConversationClient; w: string; c: string; timeline: (before?: number, limit?: number) => Promise<any> }) => Promise<void>) {
+async function fixture(run: (f: { api: ReturnType<typeof createConversationApi>; client: ConversationClient; w: string; c: string; activity: (query?: string) => Promise<Response>; timeline: (before?: number, limit?: number) => Promise<any> }) => Promise<void>) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-system-events-")));
   const workspace = path.join(root, "workspace"); mkdirSync(workspace);
   const api = createConversationApi({ root: path.join(root, "authority"), validateProfile: async p => p, validateHistoryIsolation: async () => true });
@@ -18,13 +18,18 @@ async function fixture(run: (f: { api: ReturnType<typeof createConversationApi>;
     const client = new ConversationClient(service.endpoint), w = (await client.openWorkspace(workspace)).id;
     const c = (await client.create({ workspaceId: w, title: "系统消息", mode: "team", primaryParticipantIndex: 0,
       participants: ["A", "B"].map(name => ({ profileId: "direct", name, profile: { toolId: "claude-code-cli", model: "old-model", reasoningEffort: "high" } })) })).conversationId;
-    const timeline = async (before?: number, limit = 20) => {
-      const e = service.endpoint, response = await fetch(`${e.url}/api/v1/conversations/${c}/timeline?workspaceId=${w}&limit=${limit}${before ? `&before=${before}` : ""}`, { headers: {
+    const readView = (route: string) => {
+      const e = service.endpoint;
+      return fetch(`${e.url}/api/v1/conversations/${c}/${route}`, { headers: {
         authorization: `Bearer ${e.token}`, "x-agentmesh-instance-id": e.instanceId, "x-agentmesh-epoch": String(e.epoch), "x-agentmesh-protocol-version": "1", "x-agentmesh-data-version": "1",
       } });
+    };
+    const activity = (query = "") => readView(`activity?workspaceId=${w}${query}`);
+    const timeline = async (before?: number, limit = 20) => {
+      const response = await readView(`timeline?workspaceId=${w}&limit=${limit}${before ? `&before=${before}` : ""}`);
       assert.equal(response.status, 200); return response.json();
     };
-    await run({ api, client, w, c, timeline });
+    await run({ api, client, w, c, timeline, activity });
   } finally { await service.close(); rmSync(root, { recursive: true, force: true }); }
 }
 
@@ -190,4 +195,31 @@ test("pause, resume and unexpected freezes record transitions once with truthful
   assert.ok(notices.some(e => /会话已暂停/.test(e.notice.title)));
   assert.ok(notices.some(e => /会话已恢复/.test(e.notice.title)));
   assert.equal(notices.filter(e => e.notice.category === "interruption").length, 1);
+}));
+
+test("recent activity reads the newest 30 session changes across noisy history and keeps the client audit out of member queries", () => fixture(async ({ api, w, c, activity }) => {
+  const stored = api.store.read(w, c), events = stored.transport!.events;
+  const add = (kind: string, extra: Partial<typeof events[number]> = {}) => {
+    const sequence = events.length + 1;
+    events.push({ sequence, kind, requestId: null, payload: {}, ...extra });
+    return sequence;
+  };
+  const notice = (title: string, category: NonNullable<typeof events[number]["notice"]>["category"]) => ({ title, details: [], category, actor: "desktop" as const });
+  const expected = Array.from({ length: 31 }, () => add("conversation.invite")); // Legacy entries with no timestamp.
+  expected.push(add("conversation.coordination.set", { notice: notice("开启了主 Agent 全程协调", "configuration") }));
+  expected.push(add("conversation.resume", { requestId: "manual", notice: notice("会话已恢复", "control") }));
+  for (let i = 0; i < 120; i++) {
+    add("turn.heartbeat");
+    add("queue.frozen", { payload: { reason: "service_restart" } });
+    add("conversation.resume", { requestId: `auto-resume:${c}:${i}`, notice: notice("会话已恢复", "control") });
+    add("conversation.message.edit", { notice: notice("修改消息", "queue") });
+  }
+  const revision = stored.revision++; await api.store.save(stored, revision);
+  const response = await activity(); assert.equal(response.status, 200);
+  const { items } = await response.json() as { items: Array<{ sequence: number; title: string; details: string[]; createdAt?: string }> };
+  assert.deepEqual(items.map(item => item.sequence), expected.reverse().slice(0, 30));
+  assert.deepEqual(items.slice(0, 3).map(item => item.title), ["会话已恢复", "开启了主 Agent 全程协调", "添加了成员"]);
+  assert.deepEqual(Object.keys(items[2]).sort(), ["details", "sequence", "title"]);
+  assert.match(items[2].details.join(""), /旧版/);
+  assert.equal((await activity("&participantId=member")).status, 400);
 }));

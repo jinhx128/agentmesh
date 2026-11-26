@@ -27,7 +27,7 @@ import { changeQueuedMessage } from "./message-queue.js";
 import { lastUserMessage, messageRevisionStatus, reviseMessage } from "./message-revisions.js";
 import { conversationProfileFailure } from "./profile-validation.js";
 import { assertDirectoryIdentity } from '../workspaces/identity.js';
-import { activityActor, activityNotice, activitySnapshot, conversationTimeline } from "./activity.js";
+import { activityActor, activityNotice, activitySnapshot, conversationTimeline, recentConversationActivity } from "./activity.js";
 
 function json(response: ServerResponse, status: number, value: unknown) {
   response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify(value));
@@ -246,7 +246,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (participantId && !attachmentAccess(conversation, attachment.id, participantId)) throw new ApiError(403, "ATTACHMENT_SCOPE_DENIED");
             return { attachment, availability: "metadata_only" };
           }
-          const match = /^\/api\/v1\/conversations\/([a-zA-Z0-9_.:-]+)(?:\/(commands|events|messages|timeline))?$/.exec(url.pathname);
+          const match = /^\/api\/v1\/conversations\/([a-zA-Z0-9_.:-]+)(?:\/(commands|events|messages|timeline|activity))?$/.exec(url.pathname);
           if (!match) throw new ApiError(404, "NOT_FOUND");
           const workspaceId = url.searchParams.get("workspaceId");
           if (!id(workspaceId)) throw new ApiError(400, "WORKSPACE_REQUIRED");
@@ -259,6 +259,10 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
               providerSessionBindings: value.providerSessionBindings.filter(binding => binding.participantId === participantId),
               attachments: value.attachments?.filter(attachment => attachmentAccess(value, attachment.id, participantId)), work: undefined, turns: undefined, executions: undefined,
               transport: value.transport ? { ...value.transport, messages: visibleConversationMessages(value, participantId) } : undefined });
+          }
+          if (match[2] === "activity" && request.method === "GET") {
+            if (url.searchParams.has("participantId")) throw new ApiError(400, "ACTIVITY_CLIENT_ONLY");
+            return recentConversationActivity(value);
           }
           if (match[2] === "timeline" && request.method === "GET") {
             const before = Number(url.searchParams.get("before") ?? Number.MAX_SAFE_INTEGER), limit = Number(url.searchParams.get("limit") ?? 20);

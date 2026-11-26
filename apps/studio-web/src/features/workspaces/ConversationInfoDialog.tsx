@@ -5,6 +5,7 @@ import type { StudioApiClient } from "../../api/client.js";
 import { formatLocalDateTime } from "../../app/time.js";
 import { attachmentSizeLabel } from "./AttachmentPreview.js";
 import type { ToolOption, WorkspaceMeta } from "./model.js";
+import { ConversationRecentActivity } from "./ConversationRecentActivity.js";
 import { FileIcon } from "./WorkspaceIcons.js";
 
 type Info = { conversation: ConversationView; workspace?: WorkspaceMeta; tools: ToolOption[]; status: string };
@@ -35,13 +36,13 @@ function MemberList({ conversation, tools }: Pick<Info, "conversation" | "tools"
   </>;
 }
 
-function InfoTabs({ conversation, workspace, tools, status, createdAt, onAttachment }: Info & { createdAt?: string | null; onAttachment: (id: string) => void }) {
+function InfoTabs({ conversation, workspace, tools, status, client, createdAt, onAttachment }: Info & { client: StudioApiClient; createdAt?: string | null; onAttachment: (id: string) => void }) {
   const primary = conversation.participants.find(member => member.id === conversation.primaryParticipantId);
   const isTeam = conversation.participants.filter(member => member.enabled).length > 1;
   const root = conversation.executionRoot;
   const attachments = conversation.attachments ?? [];
   return <Tabs defaultValue="overview" keepMounted={false} className="conversation-info-tabs">
-    <Tabs.List aria-label="会话信息分类"><Tabs.Tab value="overview">概览</Tabs.Tab><Tabs.Tab value="members">成员</Tabs.Tab><Tabs.Tab value="files">附件</Tabs.Tab></Tabs.List>
+    <Tabs.List aria-label="会话信息分类"><Tabs.Tab value="overview">概览</Tabs.Tab><Tabs.Tab value="members">成员</Tabs.Tab><Tabs.Tab value="files">附件</Tabs.Tab><Tabs.Tab value="activity">最近动态</Tabs.Tab></Tabs.List>
     <Tabs.Panel value="overview">
       <div className="info-heading"><h3>{conversation.title}</h3></div>
       <dl className="info-facts">
@@ -61,6 +62,7 @@ function InfoTabs({ conversation, workspace, tools, status, createdAt, onAttachm
         <button type="button" aria-label={`预览 ${file.name}`} onClick={() => onAttachment(file.id)}><FileIcon size={22}/><span><strong>{file.name}</strong><small>{attachmentSizeLabel(file.size)}{file.createdAt && <> · <time dateTime={file.createdAt}>{formatLocalDateTime(file.createdAt)}</time></>}</small></span><span aria-hidden="true">›</span></button>
       </li>)}</ul> : <p className="info-empty">这个会话还没有附件。</p>}
     </Tabs.Panel>
+    <Tabs.Panel value="activity"><ConversationRecentActivity client={client} workspaceId={conversation.workspaceId} conversationId={conversation.id} version={conversation.transport?.eventCount ?? conversation.revision}/></Tabs.Panel>
   </Tabs>;
 }
 
@@ -80,6 +82,6 @@ export function ConversationInfoDialog({ opened, client, onClose, onAttachment, 
     return () => { current = false; };
   }, [opened, createdAt, client, id, workspaceId]);
   return <Modal opened={opened} onClose={onClose} title="会话信息" centered size={720} classNames={{ content: "conversation-info-dialog", body: "conversation-info-body" }} closeButtonProps={{ "aria-label": "关闭会话信息" }}>
-    <InfoTabs {...info} createdAt={createdAt} onAttachment={id => { onClose(); onAttachment(id); }}/>
+    <InfoTabs {...info} client={client} createdAt={createdAt} onAttachment={id => { onClose(); onAttachment(id); }}/>
   </Modal>;
 }

@@ -103,6 +103,33 @@ const legacyTitles: Record<string, string> = {
   "conversation.pause": "请求暂停会话", "conversation.resume": "请求恢复会话", "queue.frozen": "队列已冻结",
   "conversation.message.edit": "修改了排队消息", "conversation.message.cancel": "取消了排队消息", "conversation.retry": "请求重试消息",
 };
+function legacyNotice(event: ConversationEvent): Notice | undefined {
+  const title = !event.createdAt && Object.hasOwn(legacyTitles, event.kind) ? legacyTitles[event.kind] : undefined;
+  if (title) return { category: "control", title, details: ["旧版记录未保存操作时间或完整详情。"], actor: "client" };
+  return undefined;
+}
+
+/** Session changes for the local details dialog. Delivery and message-level controls stay in chat. */
+export function recentConversationActivity(value: Conversation) {
+  const items: Array<{ sequence: number; createdAt?: string; title: string; details: string[] }> = [];
+  const events = value.transport?.events ?? [];
+  for (let i = events.length - 1; i >= 0 && items.length < 30; i--) {
+    const event = events[i];
+    if (event.kind === "queue.frozen" && event.payload.reason === "service_restart") continue;
+    if (event.kind === "conversation.resume" && (event.notice?.actor === "desktop" || !event.notice)) {
+      const prefix = "auto-resume:" + value.id + ":";
+      if (event.requestId?.startsWith(prefix) && /^\d+$/.test(event.requestId.slice(prefix.length))) continue;
+    }
+    const notice = event.notice ?? legacyNotice(event);
+    if (!notice || notice.category === "queue") continue;
+    if (!event.notice && (event.kind.startsWith("conversation.message.") || event.kind === "conversation.retry")) continue;
+    if (event.notice?.category === "control" && event.kind !== "conversation.pause" && event.kind !== "conversation.resume"
+      && !(notice.actor === "runtime" && event.payload.conversationState === "paused")) continue;
+    items.push({ sequence: event.sequence, createdAt: event.createdAt, title: notice.title, details: notice.details });
+  }
+  return { items };
+}
+
 export type TimelineEntry = { type: "message"; position: number; message: Message } | { type: "system"; position: number; event: ConversationEvent; legacy?: boolean };
 export function conversationTimeline(value: Conversation, before: number, limit: number) {
   const entries: TimelineEntry[] = [], buckets = new Map<number, ConversationEvent[]>();
@@ -110,8 +137,9 @@ export function conversationTimeline(value: Conversation, before: number, limit:
   for (const event of value.transport?.events ?? []) {
     if (event.notice && event.messageSequence !== undefined) {
       const bucket = buckets.get(event.messageSequence) ?? []; bucket.push(event); buckets.set(event.messageSequence, bucket);
-    } else if (!event.createdAt && legacyTitles[event.kind]) {
-      push({ type: "system", legacy: true, event: { ...event, notice: { category: "control", title: legacyTitles[event.kind], details: ["旧版记录未保存操作时间或完整详情。"], actor: "client" } } });
+    } else {
+      const notice = legacyNotice(event);
+      if (notice) push({ type: "system", legacy: true, event: { ...event, notice } });
     }
   }
   for (const event of buckets.get(0) ?? []) push({ type: "system", event });
