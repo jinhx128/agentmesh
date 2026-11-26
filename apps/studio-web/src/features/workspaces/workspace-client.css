@@ -316,7 +316,7 @@
 .workspace-conversation { container: chat / inline-size; }
 .new-conversation-page { container-type: inline-size; }
 .workspace-conversation, .new-conversation-page {
-  --chat-content-max: 960px;
+  --chat-content-max: 912px;
   --chat-gutter: max(clamp(14px, calc(2cqi + 4px), 30px), calc((100cqi - var(--chat-content-max)) / 2));
 }
 .workspace-conversation > :is(.conversation-composer, .message-revision-composer),
