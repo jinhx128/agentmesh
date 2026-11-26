@@ -62,7 +62,7 @@ export interface ConversationView {
   messageRevisionStatus?: { supersededMessageIds: string[]; waitingMessageIds: string[] };
   primaryChange?: { allowed: boolean; reasons: Array<{ code: string; messageId?: string }> };
   requestClosures?: Array<{ executionId?: string; workItemId?: string; expectedRequestRevision: number; messageId: string | null; allowed: boolean; participantIds: string[] }>;
-  attachments?: Array<{ id: string; conversationId: string; name: string; mimeType: string; size: number; contentHash: string; permissionRevision: number; permissions: Array<{ participantId: string; access: "read" | "edit"; revision: number }> }>;
+  attachments?: Array<{ id: string; conversationId: string; createdAt?: string; name: string; mimeType: string; size: number; contentHash: string; permissionRevision: number; permissions: Array<{ participantId: string; access: "read" | "edit"; revision: number }> }>;
   work?: Array<{ goal: { id: string; title: string; state: string; revision: number }; authority: { originMessageId?:string|null; coordinatorParticipantId: string; authorityRevision: number }; tasks: Array<{ id: string; title: string; state: string; ownerId: string | null; revision: number }>; resultRevision?: number; resultMessageId?: string | null }>;
   executions?: MessageExecution[];
   historyGrants?: Array<{ id: string; recipientParticipantId: string; boundarySequence: number; selectedMessageIds: string[]; summaryRef: string | null; sourceRefs: string[]; scopeRevision: number; epoch: number }>;

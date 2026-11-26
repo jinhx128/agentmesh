@@ -56,7 +56,8 @@ export function WorkspaceClient() {
         resultText?: string;
         command: ConversationCommand;
     }>();
-    const [refreshVersion, setRefreshVersion] = useState(0), [attachmentFocus, setAttachmentFocus] = useState<string>();
+    const [refreshVersion, setRefreshVersion] = useState(0), [attachmentFocus, setAttachmentFocus] = useState<{ id: string }>();
+    const openAttachment = (id: string) => setAttachmentFocus({ id });
     const [evidence, setEvidence] = useState<MessageEvidence>();
     const [messageScrollVersion, setMessageScrollVersion] = useState(0);
     const [composerOptions, setComposerOptions] = useState<Record<string, ComposerOptions>>({}), [localProgress, setLocalProgress] = useState<string>();
@@ -107,6 +108,7 @@ export function WorkspaceClient() {
         // Refresh the selected conversation in place; only a selection change resets its UI.
         setCurrent(undefined);
         setPage(undefined);
+        setAttachmentFocus(undefined);
         earlierRequest.current = undefined;
         setHistoryError(undefined);
         timelinePosition.current = undefined;
@@ -322,19 +324,19 @@ export function WorkspaceClient() {
     const resumeAfterOpen = () => setRefreshVersion(value => value + 1);
     const reconnecting = isRuntimeConnectionError(error);
     return <><DesktopQuitDialog /><WorkspaceView workspaces={workspaces} workspaceId={workspaceId} conversations={conversations} tools={tools} selected={selected} onWorkspace={id => { setWorkspaceId(id); setCreating(false); }} onDeleteConversation={target => setDeleteTarget({ workspaceId: target.workspaceId, conversationId: target.id, title: target.title })} onSelect={(id, scope) => { resumeAfterOpen(); if (scope)
-        setWorkspaceId(scope); setSelected(id); setCreating(false); setManual(false); setSettings(false); setRecords(undefined); }} onCreate={scope => void startCreate(scope)} onRecords={() => { setManual(false); setSettings(false); void showRecords(); }} onManual={() => { setManual(value => !value); setSettings(false); setRecords(undefined); }} onSettings={() => { setSettings(value => !value); setManual(false); setRecords(undefined); }} busy={busy} error={error} panelFocus={attachmentFocus} panelKey={current ? JSON.stringify([current.workspaceId, current.id, current.executionRootId]) : undefined} panel={!records && !creating && current ? onOpenFile => <WorkspaceFilesPanel client={client} conversation={current} connectionVersion={connectionVersion} onConnectionError={failure => { interrupted.current = true; setError(errorText(failure)); }} focusAttachmentId={attachmentFocus} onOpenFile={onOpenFile} onReference={id => { setComposerOptions(value => { const before = value[draftKey] ?? { participantIds: [], attachmentIds: [] }; return { ...value, [draftKey]: { ...before, attachmentIds: [...new Set([...before.attachmentIds, id])] } }; }); setRefreshVersion(v => v + 1); }}/> : undefined}>
+        setWorkspaceId(scope); setSelected(id); setCreating(false); setManual(false); setSettings(false); setRecords(undefined); }} onCreate={scope => void startCreate(scope)} onRecords={() => { setManual(false); setSettings(false); void showRecords(); }} onManual={() => { setManual(value => !value); setSettings(false); setRecords(undefined); }} onSettings={() => { setSettings(value => !value); setManual(false); setRecords(undefined); }} busy={busy} error={error} panelFocus={attachmentFocus} panelKey={current ? JSON.stringify([current.workspaceId, current.id, current.executionRootId]) : undefined} panel={!records && !creating && current ? onOpenFile => <WorkspaceFilesPanel client={client} conversation={current} connectionVersion={connectionVersion} onConnectionError={failure => { interrupted.current = true; setError(errorText(failure)); }} focusAttachment={attachmentFocus} onAttachmentOpened={() => setAttachmentFocus(undefined)} onOpenFile={onOpenFile} onReference={id => { setComposerOptions(value => { const before = value[draftKey] ?? { participantIds: [], attachmentIds: [] }; return { ...value, [draftKey]: { ...before, attachmentIds: [...new Set([...before.attachmentIds, id])] } }; }); setRefreshVersion(v => v + 1); }}/> : undefined}>
     {settings ? <WorkspaceSettingsView client={client}/>
             : manual ? <ManualView /> : records ? recordsLoading && !records.length ? <Group><Loader size="sm"/><Text>读取本机运行记录…</Text></Group> : <WorkspaceActivityRecords client={client} records={records} workspaces={workspaces} onOpenConversation={(workspaceId, conversationId) => { resumeAfterOpen(); setWorkspaceId(workspaceId); setSelected(conversationId); setRecords(undefined); }}/>
                 : creating ? <NewConversation onOpenWorkspace={registerWorkspace} tools={tools} client={client} busy={busy} workspaces={workspaces} workspaceId={workspaceId} onWorkspace={id => { setWorkspaceId(id); setSelected(""); }} onCreate={create}/>
                 : current ? <Stack className="workspace-conversation">
-        <ConversationHeader key={draftKey} conversation={current} workspace={workspaces.find(w => w.id === current.workspaceId)} tools={tools} reconnecting={reconnecting} onInvite={() => setInvite(true)}>
+        <ConversationHeader key={draftKey} conversation={current} workspace={workspaces.find(w => w.id === current.workspaceId)} tools={tools} reconnecting={reconnecting} client={client} onAttachment={openAttachment} onInvite={() => setInvite(true)}>
           <MemberActions conversation={current} client={client} onCommand={perform}/>
         </ConversationHeader>
         <ConversationQueueNotice conversation={current} reconnecting={reconnecting}/>
         {historyError && <ConversationErrorNotice message={historyError}/>}
         <ConversationScrollArea key={`messages:${draftKey}`} messageIds={(page?.entries ?? []).map(entry => entry.type === "message" ? entry.message.id : `system:${entry.event.sequence}`)} followVersion={messageScrollVersion} onEarlier={page?.hasMore ? loadEarlier : undefined}><ConversationTimeline reconnecting={reconnecting} conversation={current} messages={page?.messages ?? []} onEdit={message => { if (busy || composerUploading) { setError("请先等待当前发送或附件上传完成，再修改消息。"); return; } setRevisionDrafts(value => ({ ...value, [draftKey]: value[draftKey] ?? { message, text: message.text, options: { participantIds: [...message.addressedParticipantIds], attachmentIds: [...(message.attachmentIds ?? [])] } } })); }} entries={page?.entries} onCommand={perform} onChoice={message => { const work = current.work?.find(w => w.goal.id === message.intentProposal?.targetWorkItemId); if (!work)
                     return; setControlTarget({ workspaceId, conversationId: selected, revision: current.revision, title: work.goal.title, action: message.intentProposal?.action === "work.accept" ? "accept" : "cancel", resultText: page?.messages.find(m => m.id === work.resultMessageId)?.text, command: { kind: "intent.resolve", messageId: message.id, decision: "confirm_control", expectedWorkRevision: work.goal.revision, expectedAuthorityRevision: work.authority.authorityRevision, ...(message.intentProposal?.action === "work.accept" ? { expectedResultRevision: work.resultRevision } : {}) } }); }} onEvidence={id => { const key = draftKey; void client.getJson<MessageEvidence>(route(workspaceId, selected, "/messages/" + id + "/evidence")).then(value => { if (selectedRef.current === key)
-                    setEvidence(value); }).catch(failure => setError(errorText(failure))); }} evidence={evidence} onRecovery={() => setSettings(true)} onAttachment={id => setAttachmentFocus(id)}/>
+                    setEvidence(value); }).catch(failure => setError(errorText(failure))); }} evidence={evidence} onRecovery={() => setSettings(true)} onAttachment={openAttachment}/>
             {page && current.workspaceId === workspaceId && current.id === selected && <ConversationReadMarker key={conversationDraftKey(workspaceId, selected)} client={client} workspaceId={workspaceId} conversationId={selected} sequence={page.messages.at(-1)?.sequence ?? 0}/>}
         </ConversationScrollArea>
         {localProgress && <Alert color="blue">{localProgress}</Alert>}
@@ -386,7 +388,7 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, selected
     children?: React.ReactNode;
     panel?: React.ReactNode | ((onOpenFile: (tab: WorkspaceFilePreviewTab) => void) => React.ReactNode);
     panelKey?: string;
-    panelFocus?: string;
+    panelFocus?: { id: string };
 }) {
     const [preferences] = useState(readWorkspaceLayoutPreferences);
     const navigationId = useId();

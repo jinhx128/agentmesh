@@ -39,12 +39,13 @@ function previewTab(client: StudioApiClient, conversation: ConversationView, roo
   };
 }
 
-export function WorkspaceFilesPanel({ client, conversation, onOpenFile, onReference, focusAttachmentId, connectionVersion = 0, onConnectionError }: {
+export function WorkspaceFilesPanel({ client, conversation, onOpenFile, onReference, focusAttachment, onAttachmentOpened, connectionVersion = 0, onConnectionError }: {
   client: StudioApiClient;
   conversation: ConversationView;
   onOpenFile: (tab: WorkspaceFilePreviewTab) => void;
   onReference: (id: string) => void;
-  focusAttachmentId?: string;
+  focusAttachment?: { id: string };
+  onAttachmentOpened?: () => void;
   connectionVersion?: number;
   onConnectionError?: (error: unknown) => void;
 }) {
@@ -108,7 +109,7 @@ export function WorkspaceFilesPanel({ client, conversation, onOpenFile, onRefere
       if (!live || current.current !== scope) return;
       setTree(previous => ({ ...previous, "": result.entries }));
       if (result.truncated) setError("目录内容已截断，请使用搜索缩小范围。");
-      const restoredPath = changed ? readWorkspaceFilePath(key) : undefined;
+      const restoredPath = changed && !focusAttachment ? readWorkspaceFilePath(key) : undefined;
       if (!restoredPath) return;
       try {
         const restored = await client.getJson<WorkspaceFilePreviewData>(route + "&operation=preview&path=" + encodeURIComponent(restoredPath));
@@ -136,13 +137,17 @@ export function WorkspaceFilesPanel({ client, conversation, onOpenFile, onRefere
   }, [key, query, connectionVersion]);
 
   useEffect(() => {
-    if (!focusAttachmentId || !root) return;
+    if (!focusAttachment) return;
+    const { id } = focusAttachment;
     let live = true; const scope = key;
-    void client.getJson<WorkspaceFilePreviewData>(route + "&operation=attachment&attachmentId=" + encodeURIComponent(focusAttachmentId)).then(preview => {
-      if (live && current.current === scope) onOpenFileRef.current({ key: `attachment:${focusAttachmentId}`, title: preview.path.split("/").pop() ?? "附件", preview });
+    void client.getJson<WorkspaceFilePreviewData>(route + "&operation=attachment&attachmentId=" + encodeURIComponent(id)).then(preview => {
+      if (live && current.current === scope) {
+        onOpenFileRef.current({ key: `attachment:${id}`, title: preview.path.split("/").pop() ?? "附件", preview });
+        onAttachmentOpened?.();
+      }
     }).catch(failure => { if (live) reportFailure(failure); });
     return () => { live = false; };
-  }, [key, focusAttachmentId, root]);
+  }, [key, focusAttachment]);
 
   const openFile = async (entry: Entry) => {
     if (!root) return;

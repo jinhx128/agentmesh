@@ -1,14 +1,18 @@
-import { Modal, Text, Title } from "@mantine/core";
+import { Text, Title } from "@mantine/core";
 import { useState, type ReactNode } from "react";
+import { ConversationInfoDialog } from "./ConversationInfoDialog.js";
+import type { StudioApiClient } from "../../api/client.js";
 import type { ConversationView } from "@agentmesh/sdk";
 import { shouldAutoResumeOnOpen, type ToolOption, type WorkspaceMeta } from "./model.js";
 
-export function ConversationHeader({ conversation, workspace, tools, reconnecting, onInvite, children }: {
+export function ConversationHeader({ conversation, workspace, tools, reconnecting, onInvite, client, onAttachment, children }: {
   conversation: ConversationView;
   workspace?: WorkspaceMeta;
   tools: ToolOption[];
   reconnecting: boolean;
   onInvite: () => void;
+  client: StudioApiClient;
+  onAttachment: (id: string) => void;
   children: ReactNode;
 }) {
   const [infoOpen, setInfoOpen] = useState(false);
@@ -28,23 +32,6 @@ export function ConversationHeader({ conversation, workspace, tools, reconnectin
       </div>}
       <button type="button" className="conversation-info-trigger" aria-haspopup="dialog" onClick={() => setInfoOpen(true)}>会话信息</button>
     </header>
-    <Modal opened={infoOpen} onClose={() => setInfoOpen(false)} title="会话信息" centered size="var(--studio-dialog-confirm)" closeButtonProps={{ "aria-label": "关闭会话信息" }}>
-      <div className="conversation-info-body">
-        <div className="conversation-info-title">{conversation.title}</div>
-        <dl className="conversation-info-fields">
-          <dt>工作空间</dt><dd>{workspace?.label ?? conversation.workspaceId}{workspace?.path && <small>{workspace.path}</small>}</dd>
-          <dt>会话状态</dt><dd>{status}</dd>
-          {members.length > 1 && <><dt>主 Agent 全程协调</dt><dd>{conversation.primaryCoordination ? "开启" : "关闭"}</dd></>}
-        </dl>
-        <h3>成员 <span>{members.length}</span></h3>
-        <ul className="conversation-info-members">{members.map(member => {
-          const profile = member.profile;
-          return <li key={member.id}>
-            <div><strong>{member.name}</strong>{member.id === conversation.primaryParticipantId && <span className="draft-primary-badge">主</span>}</div>
-            {profile && <small>{tools.find(tool => tool.id === profile.toolId)?.name ?? profile.toolId} · {profile.model} · 思考强度 {profile.reasoningEffort && profile.reasoningEffort !== "none" ? profile.reasoningEffort : "工具默认"}</small>}
-          </li>;
-        })}</ul>
-      </div>
-    </Modal>
+    <ConversationInfoDialog opened={infoOpen} conversation={conversation} workspace={workspace} tools={tools} client={client} status={status} onClose={() => setInfoOpen(false)} onAttachment={onAttachment}/>
   </>;
 }
