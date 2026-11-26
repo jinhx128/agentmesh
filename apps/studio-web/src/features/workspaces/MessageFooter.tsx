@@ -74,7 +74,6 @@ export function MessageFooter({ message, body, revision, disabled, onCommand, on
         {onEdit && <MessageActionButton action="edit" disabled={!onRevise && (busy || disabled)} onClick={onEdit}/>}
         {sentAt && <time dateTime={message.createdAt} title={sentAt.toLocaleString("zh-CN")}>{sentAt.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</time>}
       </div>
-      {changeable && !editing && <Button size="compact-xs" variant="subtle" color="gray" disabled={busy || disabled} loading={busy} onClick={() => void execute({ kind: "message.cancel", messageId: message.id })}>取消排队</Button>}
     </div>}
   </>;
 }

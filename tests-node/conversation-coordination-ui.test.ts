@@ -81,6 +81,22 @@ test("normal active requests do not show an unconfirmed-exit warning, and waitin
   if (parsed.type === "command") assert.deepEqual(parsed.command, { kind: "execution.control", executionId: "e", action: "resume", expectedExecutionRevision: 3, text: "use violet" });
 });
 
+test("a request uses one progress indicator from queue to team replies and clears it on completion", () => {
+  const root = { id: "m", text: "work", sequence: 1, addressedParticipantIds: ["a"], status: "queued" };
+  const reply = { ...root, id: "r", sequence: 2, senderParticipantId: "a", executionId: "e", status: "succeeded" };
+  const execution = { id: "e", state: "active", rootMessageId: root.id, ownerParticipantId: "a", revision: 1,
+    delegations: [{ id: "d", ownerParticipantId: "b", state: "running" }], budget: { calls: 1, maxCalls: 8, elapsedMs: 0 } };
+  const show = (state?: string, replies = false) => render(React.createElement(ConversationTimeline, {
+    conversation: { ...value, executions: state ? [{ ...execution, state } as any] : [], requestClosures: [{ executionId: "e", expectedRequestRevision: 1, messageId: "m", allowed: false, participantIds: ["a"] }] },
+    messages: (replies ? [root, reply] : [root]) as any, async onCommand() {}, onEvidence() {}, onRecovery() {}, onAttachment() {},
+  }));
+  for (const html of [show(), show("active"), show("active", true)]) {
+    assert.equal(html.match(/class="timeline-message-progress"/g)?.length, 1);
+    assert.doesNotMatch(html, /取消排队|取消本次请求|关联进程的退出尚未确认|已保存 · 排队中/);
+  }
+  assert.doesNotMatch(show("completed", true), /class="timeline-message-progress"/);
+});
+
 test("partial team failures stay with their final summary across overlapping requests", () => {
   const make = (id: string, sequence: number, fields = {}): any => ({ id, sequence, text: id, addressedParticipantIds: ["a"], status: "succeeded", ...fields });
   const root = make("question", 1), interim = make("interim", 2, { senderParticipantId: "a", executionId: "e" });

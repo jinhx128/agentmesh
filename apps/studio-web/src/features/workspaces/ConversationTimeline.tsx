@@ -6,6 +6,7 @@ import { Alert, Button, Popover } from "@mantine/core";
 import type { ConversationView, ConversationCommand, MessageExecution, MessageEvidence, ConversationTimelineEntry } from "@agentmesh/sdk";
 import { deliveryExplanation } from "./model.js";
 import { MessageFooter } from "./MessageFooter.js";
+import { MessageProgress } from "./MessageProgress.js";
 import { IntentMessageActions } from "./IntentMessageActions.js";
 import { MessageExecutionStatus } from "./MessageExecutionStatus.js";
 import { coordinatedLabel } from "./composer.js";
@@ -71,12 +72,17 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
       const executions = anchors.get(message.id) ?? [];
       const hasExecution = roots.has(message.id) || executions.length > 0;
       const deliveryProblem = !message.senderParticipantId && ["failed", "unknown"].includes(message.status) && !hasExecution;
-      const deliveryPending = !message.senderParticipantId && (message.status === "queued" || !hasExecution && message.status === "running");
+      const deliveryPending = !message.senderParticipantId && !hasExecution && (message.status === "queued" || message.status === "running")
+        && (!message.intentStatus || message.intentStatus === "classified");
       const recipientLabel = message.routing?.mode === "coordinated" ? coordinatedLabel(conversation, message.addressedParticipantIds, message.routing.coordinatorParticipantId) : recipients ? `${recipients} 接收` : "";
       const isLast = !!onEdit && conversation.capabilities?.messageRevisions && message.id === conversation.lastUserMessageId && !message.senderParticipantId && !message.internal && conversation.state !== "deleted";
       const source = message.executionId ? visible.find(m => m.supersededBy && (m.executionId === message.executionId || conversation.executions?.some(e => e.id === message.executionId && e.rootMessageId === m.id))) : undefined;
       const old = !!message.supersededBy || !!source || !!conversation.messageRevisionStatus?.supersededMessageIds.includes(message.id) || visible.some(m => m.supersededBy && m.deliveries?.some(d => d.outputMessageId === message.id));
       const waitingForStop = conversation.messageRevisionStatus?.waitingMessageIds.includes(message.id);
+      const queue = conversation.transport?.queue;
+      const waitingForConnection = reconnecting || queue?.frozen && queue.reason === "service_restart";
+      const showProgress = deliveryPending && !old && !waitingForStop && conversation.state === "active"
+        && !conversation.pendingControl && (!queue?.frozen || waitingForConnection);
       const body = message.internal ? `历史工作步骤已派发给 ${recipients}，实际结果见成员回复与执行证据。` : message.text;
       const article = <article key={message.id} className={`timeline-message ${message.senderParticipantId ? "is-agent" : "is-user"}`} data-message-id={message.id}>
         <span className={`timeline-avatar ${message.senderParticipantId === conversation.primaryParticipantId ? "is-primary" : ""}`} aria-hidden="true">{message.senderParticipantId ? name.slice(0, 1) : "你"}</span>
@@ -90,13 +96,14 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
           {message.previousVersions?.length ? <details className="timeline-message-version"><summary>修改前的版本（{message.previousVersions.length}）</summary>{message.previousVersions.map(v => <div key={v.revision}><small>版本 {v.revision + 1} · {v.addressedParticipantIds.map(member).join("、")} · {new Date(v.revisedAt).toLocaleString("zh-CN")}</small><p className="timeline-message-text">{renderWebLinks(v.text, false, `version:${v.revision}`)}</p>{v.attachmentIds.map(id => <button key={id} onClick={() => onAttachment(id)}>{conversation.attachments?.find(a => a.id === id)?.name ?? "旧附件"}</button>)}</div>)}</details> : null}
           {!old && <IntentMessageActions message={message} onCommand={onCommand}/>}
           {deliveryProblem && message.intentStatus !== "failed" && <Alert color="orange" mt="xs">{deliveryExplanation(message.status, failureCode)}</Alert>}
-          {(waitingForStop || deliveryPending || deliveryProblem) && <div className="timeline-message-footer">
-            {(waitingForStop || deliveryPending) && <span>{waitingForStop ? "等待原请求停止 · 暂未发送修正版" : message.status === "queued" && (reconnecting || conversation.transport?.queue.reason === "service_restart" && conversation.transport.queue.frozen) ? "已排队 · 等待重连" : statusName(message.status)}</span>}
+          {(waitingForStop || deliveryProblem) && <div className="timeline-message-footer">
+            {waitingForStop && <span>等待原请求停止 · 暂未发送修正版</span>}
             {deliveryProblem && <details onToggle={event => { if (event.currentTarget.open) onEvidence(message.id); }}><summary>查看详情</summary>{renderEvidence(message.id)}</details>}
           </div>}
           <MessageFooter message={message} body={body} revision={conversation.revision} superseded={old} disabled={!!conversation.pendingControl || conversation.state === "deleted"}
             onRevise={isLast ? () => onEdit(message) : undefined} onCommand={onCommand}/>
         </div>
+        {showProgress && <MessageProgress label={waitingForConnection ? "已排队 · 等待重连" : message.status === "queued" ? "排队中" : "处理中"}/>}
         {executions.map(execution => <MessageExecutionStatus key={execution.id} execution={execution} conversation={conversation} messages={lookup} onCommand={onCommand} onDetails={onEvidence} renderEvidence={renderEvidence}/>)}
         {work && <RequestCloseAction closure={conversation.requestClosures?.find(item => item.workItemId === work.goal.id)} conversation={conversation} onCommand={onCommand}/>}
       </article>;

@@ -22,12 +22,12 @@ import { spawn } from "node:child_process";
 import { MessageExecutionStatus } from "../apps/studio-web/src/features/workspaces/MessageExecutionStatus.js";
 import { discoverService } from "../packages/sdk/src/discovery.js";
 
-test("queued user messages expose edit and cancel, while started or cancelled messages do not", () => {
+test("queued user messages remain editable without an inline cancel action", () => {
   const c: any = { id: "c", workspaceId: "w", title: "queue", state: "active", revision: 1, primaryParticipantId: "a", participants: [{ id: "a", name: "A" }], work: [] };
   const message: any = { id: "m", text: "queued text", sequence: 1, primaryRevision: 0, addressedParticipantIds: ["a"], status: "queued", intentStatus: "pending" };
   const render = (m: any) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: c, messages: [m], onCommand: async () => {}, onChoice() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
   for (const m of [message, { ...message, intentStatus: "classifying" }, { ...message, status: "needs_user_choice", intentStatus: "needs_user_choice" }, { ...message, status: "failed", intentStatus: "failed" }]) {
-    assert.match(render(m), /修改消息/); assert.match(render(m), /取消排队/);
+    assert.match(render(m), /修改消息/); assert.doesNotMatch(render(m), /取消排队/);
   }
   for (const m of [{ ...message, status: "running" }, { ...message, status: "cancelled", intentStatus: "failed" }, { ...message, senderParticipantId: "a" }, { ...message, internal: true }, { ...message, deliveries: [{ state: "starting" }] }, { ...message, attempts: [{ state: "running" }] }, { ...message, classificationAttempts: [{ state: "unknown" }] }]) {
     assert.doesNotMatch(render(m), /修改消息|取消排队/);

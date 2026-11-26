@@ -100,6 +100,8 @@
 
 .timeline-message > .message-execution-status, .timeline-message > .request-close-action { grid-column: 1 / -1; justify-self: center; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .message-execution-status { margin-top: 10px; color: #526078; font-size: 12px; }
+.timeline-message-progress { grid-column: 1 / -1; justify-self: center; display: grid; place-items: center; min-height: 24px; }
+@media (prefers-reduced-motion: reduce) { .timeline-message-progress .mantine-Loader-root::after { animation: none; } }
 .message-execution-status.is-terminal { display: flex; justify-content: center; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
 .message-execution-status.is-terminal > details { margin: 0; }
 .message-execution-status.is-terminal:has(> details[open]) { width: min(100%, 640px); }

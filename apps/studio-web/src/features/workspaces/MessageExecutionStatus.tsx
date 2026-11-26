@@ -4,6 +4,7 @@ import type { ConversationCommand, ConversationView, MessageExecution } from "@a
 import { deliveryExplanation } from "./model.js";
 import { conversationErrorMessage } from "./errors.js";
 import { RequestCloseAction } from "./RequestCloseAction.js";
+import { MessageProgress } from "./MessageProgress.js";
 
 export function executionStatusLabel(execution: MessageExecution): string {
   if (execution.manualClose) return "已结束 · 结果未核实";
@@ -18,7 +19,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
   messages?: ReadonlyMap<string, Message>; onDetails?: (id: string, readOnly?: boolean) => void; renderEvidence?: (id: string) => ReactNode;
   execution: MessageExecution; conversation: ConversationView; onCommand: (command: ConversationCommand) => Promise<void>;
 }) {
-  const [busy, setBusy] = useState(false), [confirm, setConfirm] = useState(false), [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false), [error, setError] = useState<string>();
   const [replaceConfirm, setReplaceConfirm] = useState(false), [replacementScheduled, setReplacementScheduled] = useState(false);
   const [selectedReceipt, setSelectedReceipt] = useState<string>();
   const [reply, setReply] = useState("");
@@ -67,14 +68,13 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     : failureCode === "WORKSPACE_UNAVAILABLE" || failureCode === "WORKSPACE_IDENTITY_CHANGED" ? "未启动，工作空间需核对"
     : failureCode === "PROVIDER_PROTOCOL_INVALID" ? "回复校验未通过"
     : failureCode === "PROVIDER_RESPONSE_INVALID" ? "成员回复格式有误" : executionStatusLabel(execution);
-  const execute = async (action: "resume" | "cancel") => {
+  const resume = async () => {
     setBusy(true); setError(undefined);
     try {
-      await onCommand({ kind: "execution.control", executionId: execution.id, action, expectedExecutionRevision: execution.revision,
-        ...(action === "resume" && needsReply && reply.trim() ? { text: reply.trim() } : {}),
-        ...(action === "resume" && execution.waitingReason === "budget" ? { allowance: { calls: 8, durationMs: 300000 } } : {}) });
-      setConfirm(false);
-      if (action === "resume") setReply("");
+      await onCommand({ kind: "execution.control", executionId: execution.id, action: "resume", expectedExecutionRevision: execution.revision,
+        ...(needsReply && reply.trim() ? { text: reply.trim() } : {}),
+        ...(execution.waitingReason === "budget" ? { allowance: { calls: 8, durationMs: 300000 } } : {}) });
+      setReply("");
     } catch (failure) {
       const code = failure instanceof Error ? failure.message : "";
       setError(code.includes("WAITING_RECONCILE") ? "调用结果尚未确认，请先查看执行证据。" : conversationErrorMessage(failure));
@@ -95,20 +95,21 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
   const compactFailure = failureCode === "PROVIDER_RESPONSE_INVALID" || failureCode === "NATIVE_BINDING_CONFIG_CHANGED";
   const unresolved = source?.status === "unknown" || conversation.primaryChange?.reasons.some(r => r.code === "RESULT_UNKNOWN" && r.messageId === execution.rootMessageId)
     || [...(messages?.values() ?? conversation.transport?.messages ?? [])].some(m => m.executionId === execution.id && (m.status === "unknown" || m.attempts?.some(a => a.state === "unknown")));
-  const inProgress = execution.state === "active" && !execution.pendingControl && execution.delegations.length > 0;
+  const closure = conversation.requestClosures?.find(item => item.executionId === execution.id);
+  if (execution.state === "active" && !frozen && !execution.pendingControl && !(unresolved && closure?.allowed)) {
+    const progress = execution.delegations.length ? `成员协作 · ${execution.delegations.filter(d => d.state === "done").length}/${execution.delegations.length} 已回复` : "成员处理中";
+    return <MessageProgress executionId={execution.id} label={progress}/>;
+  }
   const headline = missingResult ? undefined : missingNames && execution.state === "completed" ? `未参与：${missingNames}`
     : execution.state === "failed" && !failureCode && execution.delegations.length ? `未生成最终汇总${failedNames ? ` · ${failedNames} 未完成` : ""}`
-    : inProgress ? `成员协作 · ${execution.delegations.filter(d => d.state === "done").length}/${execution.delegations.length} 已回复` : `${member(execution.ownerParticipantId)} · ${label}`;
+    : `${member(execution.ownerParticipantId)} · ${label}`;
   return <div className={`message-execution-status${terminal ? " is-terminal" : ""}`} data-execution-id={execution.id}>
     {(headline || !terminal) && <Group gap="xs" justify="center">{headline && <span>{headline}</span>}
-      {!terminal && <>
-        {execution.state !== "active" && <Button size="compact-xs" variant="subtle" disabled={frozen || !!execution.pendingControl || busy} onClick={() => void execute("resume")}>{execution.waitingReason === "budget" ? "增加8次调用/5分钟额度并继续" : needsReply && reply.trim() ? "补充并继续" : "继续"}</Button>}
-        <Button size="compact-xs" variant="subtle" color="gray" disabled={frozen || !!execution.pendingControl || busy} onClick={() => setConfirm(true)}>取消本次请求</Button>
-      </>}
+      {!terminal && execution.state !== "active" && <Button size="compact-xs" variant="subtle" disabled={frozen || !!execution.pendingControl || busy} onClick={() => void resume()}>{execution.waitingReason === "budget" ? "增加8次调用/5分钟额度并继续" : needsReply && reply.trim() ? "补充并继续" : "继续"}</Button>}
     </Group>}
     {needsReply && <Textarea aria-label="补充这条请求" placeholder="补充这条请求，继续原会话上下文" value={reply} onChange={event => setReply(event.currentTarget.value)} autosize minRows={1} maxRows={4} maxLength={65536} disabled={frozen || busy || !!execution.pendingControl}/>}
     {notice && !compactFailure && <div className="message-session-notice"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg><span>{notice}</span>{canReplace && <Button size="compact-xs" variant="subtle" disabled={frozen || busy} onClick={() => setReplaceConfirm(true)}>新建工具会话</Button>}</div>}
-    {unresolved && <RequestCloseAction closure={conversation.requestClosures?.find(item => item.executionId === execution.id)} conversation={conversation} onCommand={onCommand}/>}
+    {unresolved && <RequestCloseAction closure={closure} conversation={conversation} onCommand={onCommand}/>}
     {terminal && <details onToggle={e => { if (e.currentTarget.open && detailId) onDetails?.(detailId, summarized && failedSteps.some(step => step.dispatchMessageId === detailId)); }}><summary>查看详情</summary>
     <div className="execution-detail-body">
     {!!execution.delegations.length && <ul>{execution.delegations.map(step => {
@@ -128,7 +129,6 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     {detailId && renderEvidence?.(detailId)}
     <Text size="xs">已用执行额度 {execution.budget.calls}/{execution.budget.maxCalls} 次 · 累计耗时 {Math.ceil(execution.budget.elapsedMs / 1000)} 秒 · {execution.id}</Text></div></details>}
     {error && <Alert color="orange">{error}</Alert>}
-    <Modal opened={confirm} onClose={() => setConfirm(false)} title="取消本次请求？" size="var(--studio-dialog-confirm)" centered><Stack><Text>参与这条请求的成员将停止处理它，其他请求可以继续。已产生的文件改动和执行记录会保留。</Text><Group justify="flex-end"><Button variant="default" onClick={() => setConfirm(false)}>保留请求</Button><Button color="orange" loading={busy} onClick={() => void execute("cancel")}>取消请求</Button></Group></Stack></Modal>
     <Modal opened={replaceConfirm} onClose={() => { if (!busy) setReplaceConfirm(false); }} title={`为 ${target?.name ?? "该成员"} 新建工具会话？`} size="var(--studio-dialog-confirm)" centered><Stack><Text size="sm">原工具会话当前无法读取。新会话将在下次发送时启用，旧工具内部的记忆可能无法保留；公开聊天记录与已授权的内容范围保留。当前消息不会自动重发。</Text><Group justify="flex-end"><Button variant="default" disabled={busy} onClick={() => setReplaceConfirm(false)}>保留原会话</Button><Button loading={busy} disabled={!canReplace || frozen} onClick={() => void replace()}>确认新建</Button></Group></Stack></Modal>
   </div>;
 }
