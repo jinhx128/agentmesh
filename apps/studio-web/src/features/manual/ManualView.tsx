@@ -31,7 +31,7 @@ export const MANUAL_SECTIONS: ManualSection[] = [
         body: "Desktop、CLI、SDK 和外部客户端 Skill 是可选入口，它们通过认证代理连接共享 runtime。",
         details: [
           "Desktop 内置 app-managed runtime，不要求另装全局 AgentMesh CLI。",
-          "关闭窗口只断开界面，后台工作继续；Cmd+Q 会先展示影响，再允许取消、后台继续或安全停止。",
+          "关闭桌面窗口或选择「退出」会显示正在进行的工作。点「取消」可回到会话，点「停止并退出」会停止本机共享服务。",
           "CLI 和 SDK 可在没有 GUI 时打开工作空间、创建会话、发送消息、读取事件和检查 Call/Run。",
           "公共 SDK 目标 `@jinhx128/agentmesh-sdk` 只连接已运行服务，不启动服务或复制 provider 凭据。",
         ],
@@ -132,7 +132,7 @@ export const MANUAL_SECTIONS: ManualSection[] = [
         details: [
           "仅扫描工作空间根和直接子目录中的 Git 仓库，较深仓库需另选父目录。",
           "Git 可创建隔离 worktree，预览成果后由用户显式确认再应用到目标分支。",
-          "关闭窗口保留后台与文件；显式永久删除会话会清理其受管工作树和运行数据，源项目文件保留。non-Git 工作空间不提供内容快照或回滚。",
+          "退出应用会保留会话文件。永久删除会话会清理其受管工作树和运行数据，源项目文件保留。non-Git 工作空间不提供内容快照或回滚。",
         ],
       },
     ],
@@ -170,9 +170,9 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     items: [
       {
         title: "关闭、退出与停止",
-        body: "在 macOS 上，关闭窗口可以稍后从 Dock 重新打开。退出应用时会先停止本机 AgentMesh 服务。",
+        body: "点击窗口关闭按钮、按 ⌘Q 或从 Dock 选择「退出」，都会打开退出确认。",
         details: [
-          "Cmd+Q 自动显示本机工作状态。点击「停止并退出」会停止共享服务，影响其他窗口和 CLI 正在执行的工作。",
+          "退出确认会自动显示本机工作状态。点击「停止并退出」会停止共享服务，影响其他窗口和 CLI 正在执行的工作。",
           "若无法确认服务已停止，应用会保持打开并提示核对后台状态。",
           "重新打开 Desktop 会重新发现可用 runtime；需要时先核对 owner、成员绑定和未完成调用。",
         ],
