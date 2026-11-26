@@ -109,13 +109,15 @@ test("partial team failures stay with their final summary across overlapping req
       delegations: [{ id: "work", ownerParticipantId: "b", state: "failed", dispatchMessageId: failed.id }], budget: { calls: 3, elapsedMs: 120, maxCalls: 8 } };
     return render(React.createElement(ConversationTimeline, { conversation: { ...value, executions: [execution] }, messages, async onCommand() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} }));
   };
-  const html = show(true), articles = html.split('<article ').slice(1);
-  assert.equal(articles.length, 4);
-  assert.doesNotMatch(articles.slice(0,3).join(''), /查看详情|未能解析|执行回执|投递证据与恢复/);
-  assert.match(articles[3], /B 的回复未能解析，本次汇总未包含它的结果/);
-  const interrupted = show(false).split('<article ').slice(1);
-  assert.match(interrupted[1], /未生成最终汇总/);
-  assert.doesNotMatch(interrupted[2], /未生成最终汇总/);
+  for (const [summarized, expected] of [[true, /B 的回复未能解析，本次汇总未包含它的结果/], [false, /未生成最终汇总/]] as const) {
+    const html = show(summarized);
+    const [before, after] = html.split('data-message-id="unrelated"');
+    assert.ok(after);
+    assert.match(before, /data-round-id="question"/);
+    assert.match(before, expected);
+    assert.doesNotMatch(after, /查看详情|未生成最终汇总|未能解析/);
+    if (summarized) assert.match(before, /data-message-id="interim"[^]*data-message-id="summary"/);
+  }
 });
 
 test("multiple failed assignments show each dispatch receipt, independent of the coordinator's successful retry", () => {
@@ -131,4 +133,44 @@ test("multiple failed assignments show each dispatch receipt, independent of the
   assert.match(html, /B<\/strong>[^<]*未完成[^]*?工具配置与原会话不匹配/);
   assert.match(html, /C<\/strong>[^<]*未完成[^]*?工具准备失败/);
   assert.doesNotMatch(html, /receipt:root/);
+});
+
+test("direct executions share one round while overlapping requests and unrelated legacy replies stay distinct", async () => {
+  const { replyRows, roundMembers, roundPhase } = await import("../apps/studio-web/src/features/workspaces/reply-rounds.js");
+  const message = (id: string, sequence: number, fields = {}): any => ({ id, sequence, text: id, addressedParticipantIds: ["b", "c"], status: "succeeded", ...fields });
+  const first = message("first", 1, { routing: { mode: "direct" }, deliveries: ["b", "c"].map(participantId => ({ participantId, state: "running" })) });
+  const second = message("second", 2);
+  const b = message("answer-b", 3, { senderParticipantId: "b", executionId: "eb", inputMessageIds: [second.id] });
+  const c = message("answer-c", 4, { senderParticipantId: "c", executionId: "ec" });
+  const orphan = message("legacy", 5, { senderParticipantId: "a", inputMessageIds: [first.id] });
+  const executions = ["c", "b"].map(id => ({ id: `e${id}`, rootMessageId: first.id, ownerParticipantId: id, delegations: [], state: "active" }) as any);
+  for (const loaded of [[b,c], [first,second,b,c,orphan]]) {
+    const lookup = new Map(loaded.map(m => [m.id, m]));
+    const { rows } = replyRows(loaded.map(m => ({ type: "message", message: m, position: m.sequence })), lookup, executions);
+    const groups = rows.filter(r => r.type === "round");
+    assert.equal(groups.length, 1); const round = groups[0].round;
+    assert.equal(round.id, first.id); assert.deepEqual(round.replies.map(m => m.id), [b.id,c.id]);
+    if (lookup.has(first.id)) {
+      assert.deepEqual(rows.map(r => r.type === "message" ? r.message.id : r.type), ["first","round","second","legacy"]);
+      assert.deepEqual(roundMembers(round).ids, ["b", "c"]);
+      assert.equal(roundMembers(round).primary, undefined);
+      assert.equal(roundPhase(round, executions, lookup, id => id), "c、b处理中");
+    }
+  }
+});
+
+test("a delayed coordinator stays selected and queued, executing and summarizing stages use runtime evidence", async () => {
+  const { roundPhase } = await import("../apps/studio-web/src/features/workspaces/reply-rounds.js");
+  const root: any = { id: "root", text: "request", sequence: 1, addressedParticipantIds: ["b","c"], routing: { mode: "coordinated", coordinatorParticipantId: "a" }, status: "running", deliveries: [{participantId:"a",state:"running"}] };
+  const b: any = { ...root, text: "B is already done", sequence: 2, id: "b-reply", senderParticipantId: "b", executionId:"e" };
+  const e: any = { id: "e", rootMessageId: root.id, ownerParticipantId: "a", state: "active", delegations: [], budget: {calls: 1,maxCalls: 8} };
+  const round = { id:root.id, root, executions:[e], replies:[b] }, lookup = new Map([[root.id,root]]);
+  const phase = () => roundPhase(round,[e],lookup,id=>id.toUpperCase());
+  assert.equal(phase(), "A协调中");
+  e.delegations = [{ownerParticipantId:"c",state:"queued"}]; assert.equal(phase(), "C排队中");
+  e.delegations[0].state="running"; assert.equal(phase(), "C处理中");
+  e.delegations[0].state="done"; e.closingMessageId="closing"; assert.equal(phase(), "A等待汇总");
+  lookup.set("closing", {deliveries:[{participantId:"a",state:"running"}]}); assert.equal(phase(), "A汇总中");
+  const html = render(React.createElement(ConversationTimeline, { conversation:{...value,primaryParticipantId:"c",executions:[e]}, messages:[root,b], async onCommand(){},onEvidence(){},onRecovery(){},onAttachment(){} }));
+  assert.match(html, /暂无回复/); assert.doesNotMatch(html,/B is already done/);
 });

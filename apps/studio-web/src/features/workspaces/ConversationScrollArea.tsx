@@ -33,7 +33,7 @@ export function ConversationScrollArea({ messageIds, followVersion, onEarlier, c
             element.scrollTop += shift;
             lastTop.current = element.scrollTop;
         } else if (following.current) scrollToLatest();
-        const anchor = body.querySelector('.conversation-timeline > :is(.timeline-message, .timeline-system, .timeline-message-version)');
+        const anchor = body.querySelector('.conversation-timeline > :is(.timeline-message, .timeline-round, .timeline-system, .timeline-message-version)');
         previous.current = { first: messageIds[0], height: element.scrollHeight, anchor, offset: anchor ? offset(anchor) : 0 };
     }, [messageIds]);
     useLayoutEffect(() => {
@@ -55,9 +55,13 @@ export function ConversationScrollArea({ messageIds, followVersion, onEarlier, c
         return () => observer.disconnect();
     }, []);
     return <ScrollArea className="workspace-messages" viewportRef={viewport} viewportProps={{
+        onClickCapture: event => { if (event.target instanceof Element && event.target.closest('.reply-tabs [role="tab"]')) following.current = false; },
         tabIndex: 0, style: { overflowAnchor: "none" },
         onWheel: event => { if (event.deltaY < 0) readNearTop(); },
-        onKeyDown: event => { if (["ArrowUp", "PageUp", "Home"].includes(event.key)) readNearTop(); },
+        onKeyDown: event => {
+            if (event.target instanceof Element && event.target.closest('.reply-tabs [role="tab"]')) { following.current = false; return; }
+            if (["ArrowUp", "PageUp", "Home"].includes(event.key)) readNearTop();
+        },
         onTouchStart: event => { touchY.current = event.touches[0]?.clientY; },
         onTouchMove: event => {
             const y = event.touches[0]?.clientY;

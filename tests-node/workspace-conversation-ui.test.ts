@@ -51,7 +51,7 @@ test("message execution status exposes bounded controls and hides internal conti
   const c: any = { id: "c", workspaceId: "w", state: "active", revision: 2, participants: [{ id: "a", name: "A" }], executions: [execution] };
   const messages: any[] = [{ id: "m", text: "ordinary request", sequence: 1, addressedParticipantIds: ["a"], status: "succeeded" }, { id: "internal", text: "PRIVATE_RUNTIME_CONTINUATION", internal: true, executionId: "x", addressedParticipantIds: ["a"], status: "queued" }];
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: c, messages, onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
-  assert.match(html, /本次执行额度已用尽/); assert.match(html, /增加8次调用\/5分钟额度并继续/); assert.match(html, /取消/);
+  assert.match(html, /本次执行额度已用尽/); assert.match(html, /增加8次调用\/5分钟额度并继续/); assert.doesNotMatch(html, /取消本次请求|暂停本次请求/);
   assert.doesNotMatch(html, /PRIVATE_RUNTIME_CONTINUATION|选择工作|等待分类/);
 });
 
@@ -325,11 +325,11 @@ test("new conversation is an inline page and composer suggestions render as an o
  assert.match(composer,/composer-suggestion-popover/);assert.match(composer,/会话命令/);assert.match(composer,/查看消息执行与队列状态/);assert.doesNotMatch(composer,/>命令 \/|创建并分派一项明确工作|命令作用对象|确认采纳/);
 });
 
-test("team timeline interleaves all senders and member controls never become private chat tabs",async()=>{
+test("unattributed history retains sender order and the conversation roster opens member dialogs",async()=>{
  const {ConversationTimeline}=await import('../apps/studio-web/src/features/workspaces/ConversationTimeline.js'),{MemberActions}=await import('../apps/studio-web/src/features/workspaces/MemberActions.js');const c:any={id:'c',workspaceId:'w',title:'team',state:'active',revision:0,primaryParticipantId:'a',primaryRevision:0,participants:['a','b','c'].map(id=>({id,name:id.toUpperCase(),enabled:true})),work:[]};
  const messages:any[]=[{id:'u',sequence:1,text:'User request',status:'succeeded',addressedParticipantIds:['a']},...['a','b','c'].map((id,i)=>({id:'m-'+id,sequence:i+2,text:`Public result from ${id}`,senderParticipantId:id,addressedParticipantIds:[id],status:'succeeded'}))];
  const timeline=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ConversationTimeline,{conversation:c,messages,onCommand:async()=>{},onChoice:()=>{},onEvidence:()=>{},onRecovery:()=>{},onAttachment:()=>{}})));assert.match(timeline,/全部成员的统一消息记录/);assert.ok(timeline.indexOf('User request')<timeline.indexOf('Public result from a'));assert.ok(timeline.indexOf('Public result from a')<timeline.indexOf('Public result from b'));assert.ok(timeline.indexOf('Public result from b')<timeline.indexOf('Public result from c'));
- const roster=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(MemberActions,{conversation:c,client:{} as any,onCommand:async()=>{}})));assert.match(roster,/点击管理，不切换消息/);assert.doesNotMatch(roster,/role="tab|role="tablist/);
+ const roster=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(MemberActions,{conversation:c,client:{} as any,onCommand:async()=>{}})));assert.equal(roster.match(/aria-haspopup="dialog"/g)?.length, 3);assert.match(roster,/aria-label="A · 主 Agent"/);assert.doesNotMatch(roster,/role="tab|role="tablist/);
  const{readFileSync}=await import('node:fs');assert.deepEqual(readFileSync('apps/studio-web/src/public/brand/agentmesh.svg'),readFileSync('apps/studio-desktop/src-tauri/icons/agentmesh.svg'));
 });
 

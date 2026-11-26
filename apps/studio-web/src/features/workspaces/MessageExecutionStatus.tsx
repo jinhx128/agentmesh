@@ -15,6 +15,11 @@ export function executionStatusLabel(execution: MessageExecution): string {
 
 type Message = NonNullable<ConversationView["transport"]>["messages"][number];
 
+export function isOrdinaryRun(e: MessageExecution, conversation: ConversationView, unresolved: boolean) {
+  return e.state === "active" && !e.pendingControl && !conversation.pendingControl && conversation.state === "active" && !conversation.transport?.queue.frozen
+    && !(unresolved && conversation.requestClosures?.some(c => c.executionId === e.id && c.allowed));
+}
+
 export function MessageExecutionStatus({ execution, conversation, messages, onCommand, onDetails, renderEvidence }: {
   messages?: ReadonlyMap<string, Message>; onDetails?: (id: string, readOnly?: boolean) => void; renderEvidence?: (id: string) => ReactNode;
   execution: MessageExecution; conversation: ConversationView; onCommand: (command: ConversationCommand) => Promise<void>;
@@ -96,7 +101,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
   const unresolved = source?.status === "unknown" || conversation.primaryChange?.reasons.some(r => r.code === "RESULT_UNKNOWN" && r.messageId === execution.rootMessageId)
     || [...(messages?.values() ?? conversation.transport?.messages ?? [])].some(m => m.executionId === execution.id && (m.status === "unknown" || m.attempts?.some(a => a.state === "unknown")));
   const closure = conversation.requestClosures?.find(item => item.executionId === execution.id);
-  if (execution.state === "active" && !frozen && !execution.pendingControl && !(unresolved && closure?.allowed)) {
+  if (isOrdinaryRun(execution, conversation, unresolved ?? false)) {
     const progress = execution.delegations.length ? `成员协作 · ${execution.delegations.filter(d => d.state === "done").length}/${execution.delegations.length} 已回复` : "成员处理中";
     return <MessageProgress executionId={execution.id} label={progress}/>;
   }

@@ -477,3 +477,23 @@
 .info-file-scope dt { overflow-wrap: anywhere; }
 .info-file-scope dd { margin: 0; white-space: nowrap; }
 .info-scope-status { color: #677083; font-size: 12px; }
+
+/* One reply area per request, with independently selectable team members. */
+.timeline-round { min-width: 0; margin-block: 4px 12px; }
+.timeline-round > .timeline-message-progress { display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%; color: #657086; font-size: 12px; padding-block: 3px; }
+.timeline-round > .message-execution-status { margin-inline: auto; max-width: 100%; overflow-wrap: anywhere; }
+.reply-tabs .mantine-Tabs-list { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 3px; }
+.reply-tabs .mantine-Tabs-list::-webkit-scrollbar { display: none; }
+.reply-tabs .mantine-Tabs-list::before { border: 0; }
+.reply-tabs .mantine-Tabs-tab { flex: 0 0 auto; max-width: min(240px, 76%); min-width: 0; padding: 7px 10px; border: 0; border-radius: 8px; color: #606b7c; }
+.reply-tabs .mantine-Tabs-tab:hover { background: #f2f4f8; }
+.reply-tabs .mantine-Tabs-tab[data-active] { background: #e9edfc; color: #384d9a; }
+.reply-tabs .mantine-Tabs-tabLabel { display: flex; align-items: center; min-width: 0; gap: 5px; font-weight: 600; }
+.reply-tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reply-primary, .reply-tab-failure { flex: none; font-size: 11px; }
+.reply-primary { color: #91512a; }
+.reply-tab-failure { color: #b33c36; }
+.reply-tabs .mantine-Tabs-panel { padding-top: 5px; }
+.timeline-message.is-grouped { display: block; padding: 0; margin: 0; }
+.timeline-message.is-grouped > .timeline-message-content { margin: 0; }
+.reply-placeholder { font-size: 12px; color: #6a7485; margin: 6px 10px; }

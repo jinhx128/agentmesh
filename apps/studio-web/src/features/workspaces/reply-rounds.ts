@@ -1,0 +1,110 @@
+import type { ConversationTimelineEntry, ConversationView, MessageExecution } from "@agentmesh/sdk";
+
+export type TimelineMessage = NonNullable<ConversationView["transport"]>["messages"][number];
+export interface ReplyRound {
+  id: string;
+  root?: TimelineMessage;
+  executions: MessageExecution[];
+  replies: TimelineMessage[];
+}
+type Row = ConversationTimelineEntry | { type: "round"; round: ReplyRound };
+
+/** Only an execution root or a delivery receipt establishes which request owns a reply. */
+export function replyRows(entries: ConversationTimelineEntry[], lookup: ReadonlyMap<string, TimelineMessage>, executions: MessageExecution[]) {
+  const rounds = new Map<string, ReplyRound>();
+  const byExecution = new Map<string, ReplyRound>();
+  const byReceipt = new Map<string, string>();
+  const forRoot = (id: string) => {
+    let round = rounds.get(id);
+    if (!round) {
+      round = { id, root: lookup.get(id), executions: [], replies: [] };
+      rounds.set(id, round);
+    }
+    return round;
+  };
+  for (const execution of executions) {
+    const round = forRoot(execution.rootMessageId);
+    round.executions.push(execution);
+    byExecution.set(execution.id, round);
+  }
+  for (const message of lookup.values()) {
+    if (message.internal || message.senderParticipantId || message.executionId) continue;
+    for (const delivery of message.deliveries ?? []) if (delivery.outputMessageId) byReceipt.set(delivery.outputMessageId, message.id);
+  }
+  const byReply = new Map<string, ReplyRound>();
+  const visibleRoots = new Set<string>();
+  for (const entry of entries) {
+    if (entry.type !== "message" || entry.message.internal) continue;
+    const m = entry.message;
+    if (!m.senderParticipantId) { visibleRoots.add(m.id); continue; }
+    const receipt = byReceipt.get(m.id);
+    const round = (m.executionId ? byExecution.get(m.executionId) : undefined) ?? (receipt ? forRoot(receipt) : undefined);
+    if (round && !byReply.has(m.id)) { round.replies.push(m); byReply.set(m.id, round); }
+  }
+  const rows: Row[] = [], placed = new Set<string>();
+  for (const entry of entries) {
+    if (entry.type === "system") { if (!entry.legacy) rows.push(entry); continue; }
+    const m = entry.message;
+    if (m.internal && m.executionId) continue;
+    const reply = byReply.get(m.id);
+    if (!reply) rows.push(entry);
+    const round = rounds.get(m.id) ?? reply;
+    if (round && !placed.has(round.id) && (round.id === m.id || !visibleRoots.has(round.id))) {
+      placed.add(round.id);
+      rows.push({ type: "round", round });
+    }
+  }
+  return { rows, rounds };
+}
+
+export function roundMembers(round: ReplyRound) {
+  const root = round.root;
+  const primary = root?.routing?.mode === "coordinated" ? root.routing.coordinatorParticipantId : undefined;
+  const ids = new Set<string>(primary ? [primary] : []);
+  for (const id of (root?.disposition === "redirected" ? root.effectiveParticipantIds : root?.addressedParticipantIds) ?? []) ids.add(id);
+  const failed = new Set<string>();
+  for (const e of round.executions) {
+    if (e.ownerParticipantId) ids.add(e.ownerParticipantId);
+    if (e.state === "failed" && !e.delegations.some(step => step.state === "failed")) failed.add(e.ownerParticipantId);
+    for (const step of e.delegations) {
+      ids.add(step.ownerParticipantId);
+      if (step.reviewerParticipantId) ids.add(step.reviewerParticipantId);
+      if (step.state === "failed") failed.add(step.ownerParticipantId);
+    }
+  }
+  for (const m of round.replies) if (m.senderParticipantId) ids.add(m.senderParticipantId);
+  return { ids: [...ids], primary, failed };
+}
+
+export function roundPhase(round: ReplyRound, active: MessageExecution[], messages: ReadonlyMap<string, TimelineMessage>, member: (id: string) => string) {
+  const phases = new Map<string, Set<string>>();
+  const add = (phase: string, id: string) => {
+    const ids = phases.get(phase) ?? new Set<string>();
+    ids.add(id);
+    phases.set(phase, ids);
+  };
+  const working = (message: TimelineMessage | undefined, id: string) => message?.deliveries?.some(d => d.participantId === id && (d.state === "starting" || d.state === "running"));
+  if (round.root && round.root.routing?.mode === "direct" && ["queued", "running"].includes(round.root.status)) {
+    for (const id of round.root.effectiveParticipantIds ?? round.root.addressedParticipantIds) {
+      if (!round.root.deliveries?.some(d => d.participantId === id) && !round.executions.some(e => e.ownerParticipantId === id)) add("排队中", id);
+    }
+  }
+  for (const e of active) {
+    let assigned = false;
+    for (const step of e.delegations) {
+      if (step.state === "running") { add("处理中", step.ownerParticipantId); assigned = true; }
+      if (step.state === "reviewing" && step.reviewerParticipantId) {
+        const dispatch = step.dispatchMessageId ? messages.get(step.dispatchMessageId) : undefined;
+        add(working(dispatch, step.reviewerParticipantId) ? "复核中" : "等待复核", step.reviewerParticipantId);
+        assigned = true;
+      }
+      if (step.state === "queued") { add("排队中", step.ownerParticipantId); assigned = true; }
+    }
+    if (e.closingMessageId) {
+      add(working(messages.get(e.closingMessageId), e.ownerParticipantId) ? "汇总中" : "等待汇总", e.ownerParticipantId);
+    } else if (!assigned && working(round.root, e.ownerParticipantId)) {
+      add(round.root?.routing?.mode === "coordinated" ? "协调中" : "处理中", e.ownerParticipantId);
+    }
+  }
+  return [...phases].map(([phase, ids]) => `${[...ids].map(member).join("、")}${phase}`).join(" · ") || (active.length ? "处理中" : undefined);
+}
