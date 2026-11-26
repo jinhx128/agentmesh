@@ -95,6 +95,12 @@ export class NativeConversationRunner implements ConversationTurnRunner {
             || !Number.isSafeInteger(proof.pid) || proof.pid <= 0 || !invocationProcessGroupGone(proof.pid)) return false;
           if (previous.state === "cancelled") return proof.sessionReusable !== false
             && (proof.host === undefined || proof.host === os.hostname()) && confirmedConversationCancellation(proof);
+          // OpenCode 2 runs with native tools denied. The original binding also has to pass
+          // its provider ID + directory preflight below before another prompt can be sent.
+          if (proof.timedOut === true) return turn.profile.toolId === "opencode-cli" && proof.host === os.hostname()
+            && proof.spawned === true && proof.cancelled === false && proof.closeConfirmed === true && proof.processGroupGone === true
+            && proof.overflow === false && proof.observerFailed === false && proof.diagnostics?.error === null && proof.stopReason === "timeout"
+            && !!provider.sessionCheck(binding.cwd, { mode: "resume", sessionId: binding.sessionId });
           // In older releases a response-only error blocked an otherwise verified
           // native session. Parse/validation precede all runtime effects. Never use
           // lifecycle failures or absent diagnostics as evidence of safe reuse.
@@ -169,8 +175,10 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       }
       const media = attachConversationImages(turn.profile.toolId, provider.invocation(prompt, binding.cwd, { mode: claim.mode, sessionId: claim.sessionId }, stateDirectory), materials.flatMap(material => material.image ? [material.image] : []), binding.directory);
       const prepared = media.invocation; cleanupImages = media.cleanup;
+      const budget = conversation.executions?.find(e => e.id === turn.executionId)?.budget;
+      const timeoutMs = budget ? Math.max(1, Math.min(300000, budget.maxDurationMs - budget.elapsedMs)) : 150000;
       handle = await startResourceInvocation({ command: provider.execution.resolvedCommand, args: prepared.command.slice(1), stdin: prepared.stdin, cwd: binding.cwd,
-        env: { ...provider.execution.env, ...prepared.env }, timeoutMs: 150000, signal, permits, waitTimeoutMs: 20000,
+        env: { ...provider.execution.env, ...prepared.env }, timeoutMs, signal, permits, waitTimeoutMs: 20000,
         beforePrepare: async permit => { media.registerPermit(permit.id); },
         beforeSpawn: () => { sessions!.assertOwned(claim!); assertExecutionRoot(); if (turn.profile.toolId === "antigravity-cli") { assertAntigravityCwd(binding.cwd); prepareAntigravityHome(stateDirectory); } } });
       const output = await handle.result;

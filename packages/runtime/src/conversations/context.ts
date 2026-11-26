@@ -82,7 +82,7 @@ export function conversationContext(value: Conversation, participantId: string, 
       const m = byId.get(id); if (!m) throw new ConversationControlError(409, "HISTORY_SCOPE_DENIED");
       // Runtime-owned continuations can be public user replies. Their ancestry
       // remains an access constraint, not an instruction to resend all history.
-      if (required.internal || required.executionId) { if (!knownMessages.has(id)) add(m); return; }
+      if (required.internal || required.executionId || required.retryOfExecutionId) { if (!knownMessages.has(id)) add(m); return; }
       for (const source of m.inputMessageIds ?? []) include(source); add(m, true);
     };
     for (const id of required.inputMessageIds ?? []) include(id);

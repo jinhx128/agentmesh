@@ -171,3 +171,28 @@ test("Codex startup diagnostics do not erase a verified native identity on cance
     { type: "error", message: "reconnecting" }, { type: "turn.started" }].map(r => JSON.stringify(r)).join("\n");
   assert.equal(cancelledConversationSession("codex-cli", stream, { cwd: "/owned", expectedSessionId: id }), id);
 });
+
+for (const missing of [false, true]) test(`OpenCode 2 confirmed timeout ${missing ? "rejects a missing native session" : "resumes the exact previous session"} before sending another prompt`, () => fixture("opencode-cli", async f => {
+  await f.send("SEED_MEMORY");
+  const native = new NativeConversationRunner(f.api);
+  const short = new ConversationExecutor(f.api, { run(input) {
+    input.conversation.executions!.find(e => e.id === input.turn.executionId)!.budget.maxDurationMs = 350;
+    return native.run(input);
+  } });
+  try {
+    await f.client.send(f.workspaceId, f.conversationId, "CANCEL_CURRENT");
+    await short.tick(); await short.idle();
+    const read = () => f.api.store.read(f.workspaceId, f.conversationId);
+    const attempt = read().transport!.messages.find(m => m.text === "CANCEL_CURRENT")!.attempts!.at(-1)!;
+    assert.equal(attempt.code, "timeout"); assert.equal(attempt.unspawned, false);
+    const before = JSON.parse(readFileSync(f.bindingFile(), "utf8")); assert.equal(before.state, "blocked");
+    if (missing) writeFileSync(f.root + "/missing", "yes");
+    await f.send("FOLLOW_UP");
+    const last = read().transport!.messages.find(m => m.text === "FOLLOW_UP")!.attempts!.at(-1)!;
+    assert.equal(last.state, missing ? "failed" : "succeeded");
+    if (missing) assert.equal(last.code, "NATIVE_SESSION_UNAVAILABLE");
+    const calls = readFileSync(f.root + "/calls.jsonl", "utf8").trim().split("\n").map(line => JSON.parse(line));
+    assert.deepEqual(calls.map(c => c.current), missing ? ["SEED_MEMORY", "CANCEL_CURRENT"] : ["SEED_MEMORY", "CANCEL_CURRENT", "FOLLOW_UP"]);
+    assert.ok(calls.every(c => c.id === before.sessionId));
+  } finally { await short.stop(); }
+}));

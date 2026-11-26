@@ -9,6 +9,7 @@ import { conversationMessageEvidence } from "./evidence.js";
 import { ConversationControlError as ApiError, applyMemberControl, assertConversationQuiescent, profileHash, memberRemovalImpact, replaceParticipantEpoch, requestConversationControl } from "./lifecycle.js";
 import { visibleConversationMessages } from "./context.js";
 import { attachmentAccess } from "./attachments.js";
+import { queueCoordinatedRetry } from "./coordinated-retry.js";
 import { freezeMessageRouting } from "./routing.js";
 import { assertDelegationWaitGraph } from "./wait-graph.js";
 import { executionStateSnapshot, executionStateChanges } from "./context-state.js";
@@ -361,6 +362,8 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             applyMemberControl(value, command, envelope.requestId);
           } else if (command.kind === "work.control") {
             applyWorkControl(value, command);
+          } else if (command.kind === "execution.retryCoordinated") {
+            messageId = queueCoordinatedRetry(value, command.executionId);
           } else if (command.kind === "execution.control") {
             if (value.pendingControl || value.state !== "active" || transport.queue.frozen) throw new ApiError(409, "CONVERSATION_NOT_ACTIVE");
             if (command.allowance && command.action !== "resume") throw new ApiError(400, "EXECUTION_ALLOWANCE_INVALID");

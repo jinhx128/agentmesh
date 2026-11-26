@@ -64,7 +64,8 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
   const canReplace = unavailable && !!target?.enabled && !!target.profile && target.sessionEpoch === attempt?.epoch && !target.pendingConfig && !replacementPending;
   const cancellationCode = execution.state === "cancelled" ? attempt?.code : undefined;
   const missingResult = summarized && failedNames ? failedAttempt?.code === "PROVIDER_RESPONSE_INVALID"
-    ? `${failedNames} 的回复未能解析，本次汇总未包含它的结果。` : `本次汇总缺少 ${failedNames} 的结果。` : undefined;
+    ? `${failedNames} 的回复未能解析，本次汇总未包含它的结果。` : failedAttempt?.code === "timeout" ? `${failedNames} 超时，未交回最终回复。` : `本次汇总缺少 ${failedNames} 的结果。` : undefined;
+  const canCoordinateRetry = !superseded && !execution.manualClose && execution.state === "failed" && failedSteps.length > 0 && source?.routing?.mode === "coordinated";
   const notice = missingResult ?? (execution.manualClose ? "整条请求已人工结束，保留已有结果与原始执行证据，不再生成主 Agent 汇总。"
     : unavailable && replacementPending ? "已确认下次发送时启用新工具会话；当前消息不会自动重发。"
     : failureCode ? deliveryExplanation("failed", failureCode)
@@ -75,6 +76,12 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     : failureCode === "WORKSPACE_UNAVAILABLE" || failureCode === "WORKSPACE_IDENTITY_CHANGED" ? "未启动，工作空间需核对"
     : failureCode === "PROVIDER_PROTOCOL_INVALID" ? "回复校验未通过"
     : failureCode === "PROVIDER_RESPONSE_INVALID" ? "成员回复格式有误" : executionStatusLabel(execution);
+  const retryCoordinated = async () => {
+    setBusy(true); setError(undefined);
+    try { await onCommand({ kind: "execution.retryCoordinated", executionId: execution.id }); }
+    catch (failure) { setError(conversationErrorMessage(failure)); }
+    finally { setBusy(false); }
+  };
   const resume = async () => {
     setBusy(true); setError(undefined);
     try {
@@ -121,6 +128,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     </Group>}
     {needsReply && <Textarea aria-label="补充这条请求" placeholder="补充这条请求，继续原会话上下文" value={reply} onChange={event => setReply(event.currentTarget.value)} autosize minRows={1} maxRows={4} maxLength={65536} disabled={frozen || busy || !!execution.pendingControl}/>}
     {notice && !compactFailure && <div className="message-session-notice"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg><span>{notice}</span>{canReplace && <Button size="compact-xs" variant="subtle" disabled={frozen || busy} onClick={() => setReplaceConfirm(true)}>新建工具会话</Button>}</div>}
+    {canCoordinateRetry && <Button size="compact-xs" variant="subtle" title="由当前主 Agent 沿用已有回复，协调未完成的分工" disabled={frozen || busy || !!unresolved || !!execution.retryMessageId} onClick={() => void retryCoordinated()}>{execution.retryMessageId ? "已交给主 Agent" : "让主 Agent 重试"}</Button>}
     {unresolved && <RequestCloseAction closure={closure} conversation={conversation} onCommand={onCommand}/>}
     {terminal && <details open={detailsOpen} onToggle={event => setDetailsOpen(event.currentTarget.open)}><summary onClick={() => onSelectReceipt?.(readOnly ? undefined : detailId)}>查看详情</summary>
     <div className="execution-detail-body">

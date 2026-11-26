@@ -30,6 +30,7 @@ export type ExecutionCommand = "call" | "run" | "flow.run" | "flow.dispatch" | "
 export interface FileGrant {participantId:string;path:string;kind:"file"|"directory";access:"read"|"edit";epoch?:number}
 export type ConversationCommand = {kind:"files.configure";expectedScopeRevision:number;grants:FileGrant[];replaceSessions?:Array<{participantId:string;expectedEpoch:number}>} | ({ kind: "send" | "intent.submit"; text: string; participantIds?: string[] } & MessageRoutingOptions) | { kind: "intent.resolve"; messageId: string; decision: "chat" | "work.create" | "retry_classification" | "confirm_control"; participantIds?: string[]; expectedWorkRevision?: number; expectedAuthorityRevision?: number; expectedResultRevision?: number }
   | { kind: "pause" | "resume" | "delete" } | { kind: "retry"; messageId: string; confirmOriginal?: string; replacement?: { participantId: string; expectedEpoch: number } }
+  | { kind: "execution.retryCoordinated"; executionId: string }
   | { kind: "execution.control"; executionId: string; action: "pause" | "resume" | "cancel"; expectedExecutionRevision: number; text?: string; allowance?: { calls: number; durationMs: number } }
   | { kind: "message.edit"; messageId: string; text: string } | { kind: "message.cancel"; messageId: string }
   | { kind: "message.revise"; messageId: string; expectedMessageRevision: number; text: string; participantIds: string[]; attachmentIds: string[]; routingVersion: 1; expectedPrimaryRevision: number; expectedPrimaryCoordination?: boolean }
@@ -72,7 +73,7 @@ export interface ConversationView {
     queue: { frozen: boolean; reason: "none" | "service_restart" | "user" | "deleted"; ownerInstanceId: string };
     messages: Array<{ id: string; sequence: number; text: string; addressedParticipantIds: string[]; effectiveParticipantIds?: string[]; disposition?: "redirected" | "cancelled"; primaryRevision: number;
       senderParticipantId?: string; inputMessageIds?: string[]; createdAt?: string; workItemId?: string | null; attachmentIds?: string[]; internal?: boolean;
-      executionId?: string; delegationId?: string; routing?: MessageRouting;
+      retryOfExecutionId?: string; executionId?: string; delegationId?: string; routing?: MessageRouting;
       messageRevision?: number; revisionOf?: string; supersededBy?: string;
       previousVersions?: Array<{ revision: number; text: string; addressedParticipantIds: string[]; attachmentIds: string[]; revisedAt: string }>;
       intentSource?: "natural" | "structured"; intentFailureCode?: string;
@@ -89,7 +90,7 @@ export interface MessageExecution {
   state: "active" | "waiting" | "paused" | "completed" | "failed" | "cancelled";
   waitingReason?: "user" | "budget"; pendingControl?: "pause" | "cancel";
   budget: { calls: number; maxCalls: number; elapsedMs: number; maxDurationMs: number };
-  resultMessageId: string | null; closingMessageId: string | null;
+  retryMessageId?: string; resultMessageId: string | null; closingMessageId: string | null;
   nonParticipation?: Array<{ participantId: string; reason: string; sourceMessageId: string }>;
   manualClose?: { requestId: string; closedAt: string; resultUnverified: true; turnProofs: Array<{ turnId: string; evidenceHash: string }> };
   delegations: Array<{ id: string; parentId: string | null; ownerParticipantId: string; reviewerParticipantId: string | null; request: string; dependsOn: string[]; depth: number; revision: number;

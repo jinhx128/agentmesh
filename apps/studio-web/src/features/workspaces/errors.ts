@@ -15,6 +15,7 @@ const messages: Record<string, string> = {
   PRIMARY_REVISION_CONFLICT: "主 Agent 已变化，草稿已保留。请核对新的协调者和附件授权后再发送。",
   COORDINATION_CLIENT_UPGRADE_REQUIRED: "请更新客户端后再发送多成员请求。",
   PRIMARY_REVISION_REQUIRED: "请刷新会话，核对主 Agent 后再发送。",
+  EXECUTION_RETRY_UNSAFE: "这轮请求的状态已变化。请先核对执行详情。",
   HISTORY_SCOPE_DENIED: "请核对历史授权，确保协调者和所选成员均可读取此次引用的内容。",
   REQUEST_EXIT_UNCONFIRMED: "关联进程的退出尚未确认，请先在原请求旁核对执行证据。",
   REQUEST_REVISION_CONFLICT: "请求状态已更新，请核对最新结果后再操作。",

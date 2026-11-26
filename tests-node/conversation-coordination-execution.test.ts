@@ -210,3 +210,30 @@ test("removing B from a queued direct message cancels only its B delivery", () =
     assert.deepEqual(api.store.read(value.workspaceId, value.id).transport!.messages[0].deliveries!.map(d => [d.participantId, d.state]), [["b", "cancelled"], ["c", "succeeded"]]);
   } finally { await executor.stop(); }
 }, { primaryCoordination: false }));
+
+test("retry of a partially summarized round goes to the current primary once and only missing work can be delegated", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId);
+  const read = () => api.store.read(value.workspaceId, value.id);
+  const recipients: string[] = [];
+  const executor = new ConversationExecutor(api, { async run({ turn, context }) {
+    recipients.push(turn.participantId);
+    if (turn.messageId === root.messageId) return done("plan", [delegate("b"), delegate("c")]);
+    if (turn.participantId === "c") return { ...done(""), state: "failed", code: "timeout" };
+    if (turn.participantId === "d") {
+      assert.ok(context.messages.some(m => m.text === "b's finding"));
+      assert.ok(context.messages.some(m => m.text === "partial answer"));
+    }
+    return done(turn.participantId === "b" ? "b's finding" : "partial answer");
+  } });
+  try {
+    for (let i = 0; i < 4; i++) { await executor.tick(); await executor.idle(); }
+    const prior = read().executions![0]; assert.equal(prior.state, "failed");
+    await api.update(value.workspaceId, value.id, v => { v.primaryParticipantId = "d"; v.primaryRevision++; v.primaryCoordination = false; }, "fixture.primary");
+    const retry = (key: string) => client.command(value.workspaceId, value.id, { kind: "execution.retryCoordinated", executionId: prior.id }, key, read().revision);
+    const first = await retry("again"); assert.equal((await retry("double-click")).messageId, first.messageId);
+    const msg = read().transport!.messages.find(m => m.id === first.messageId)!;
+    assert.deepEqual(msg.effectiveParticipantIds, ["d"]); assert.deepEqual(msg.addressedParticipantIds, ["d", "c"]);
+    recipients.length = 0; await executor.tick(); await executor.idle(); assert.deepEqual(recipients, ["d"]);
+    assert.equal(read().executions![0].resultMessageId, prior.resultMessageId);
+  } finally { await executor.stop(); }
+}));
