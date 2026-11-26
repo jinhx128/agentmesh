@@ -6,7 +6,7 @@ export interface ReplyRound {
   root?: TimelineMessage;
   executions: MessageExecution[];
   replies: TimelineMessage[];
-  final?: { messageId: string; execution: MessageExecution };
+  final?: { messageId: string; execution: MessageExecution; previous?: MessageExecution };
 }
 type Row = ConversationTimelineEntry | { type: "round"; round: ReplyRound };
 
@@ -57,11 +57,13 @@ export function replyRows(entries: ConversationTimelineEntry[], lookup: Readonly
   }
   for (const round of rounds.values()) {
     const owner = round.root?.routing?.mode === "coordinated" ? round.root.routing.coordinatorParticipantId : undefined;
-    const execution = round.executions.find(e => e.ownerParticipantId === owner && (e.state === "completed" || e.state === "failed") && e.closingMessageId && e.resultMessageId);
+    const retryOf = round.root?.retryOfExecutionId;
+    const execution = round.executions.find(e => e.ownerParticipantId === owner && (e.state === "completed" || e.state === "failed") && (e.closingMessageId || retryOf) && e.resultMessageId);
     const final = execution && round.replies.find(m => m.id === execution.resultMessageId && m.senderParticipantId === owner);
-    if (final && execution?.closingMessageId && (final.inputMessageIds?.includes(execution.closingMessageId)
-      || lookup.get(execution.closingMessageId)?.deliveries?.some(d => d.outputMessageId === final.id))) {
-      round.final = { execution, messageId: final.id };
+    const closingId = execution?.closingMessageId ?? (retryOf ? round.id : undefined);
+    if (final && execution && closingId && (final.inputMessageIds?.includes(closingId)
+      || lookup.get(closingId)?.deliveries?.some(d => d.outputMessageId === final.id))) {
+      round.final = { execution, messageId: final.id, previous: retryOf ? executions.find(prior => prior.id === retryOf) : undefined };
     }
   }
   const rows: Row[] = [], placed = new Set<string>();
@@ -82,15 +84,50 @@ export function replyRows(entries: ConversationTimelineEntry[], lookup: Readonly
   return { rows, rounds, byReply };
 }
 
-/** Older replies contain no retrospective. Describe only what their receipts establish. */
-export function coordinatorReport(round: ReplyRound | undefined, message: TimelineMessage, member: (id: string) => string): string {
+/** Quote submitted prose verbatim (apart from Markdown decoration); never infer a position from a task or status. */
+function replyExcerpt(text: string): string | undefined {
+  const prose = text.split(/```|~~~/).filter((_, i) => i % 2 === 0).flatMap(chunk => chunk.split(/\r?\n/))
+    .map(line => line.trim().replace(/^(?:#{1,6}|[-+*])\s+/, "").replace(/\*\*/g, ""))
+    .filter(line => line && !/^(?:\||>|_used_:|---|https?:\/\/)/.test(line) && !/[:：]$/.test(line));
+  const labeled = prose.filter(line => /^[^：:。！？.!?]{1,24}[：:]\s*\S/.test(line));
+  const line = labeled.find(s => /^(?:我的)?(?:建议|推荐|观点|结论|判断|recommendation|conclusion|finding)/i.test(s)) ?? labeled[0] ?? prose[0];
+  if (!line) return;
+  const chars = Array.from(line);
+  return chars.length > 120 ? chars.slice(0, 119).join("") + "…" : line;
+}
+
+export function coordinatorReport(round: ReplyRound | undefined, message: TimelineMessage, member: (id: string) => string, lookup: ReadonlyMap<string, TimelineMessage>): string {
   if (round?.final?.messageId !== message.id) return message.text;
-  if (message.text.startsWith("### 协作小结\n") && message.text.includes("\n### 详细结论\n")) return message.text;
   const e = round.final.execution;
-  const names = (states: string[]) => [...new Set(e.delegations.filter(d => states.includes(d.state)).map(d => member(d.ownerParticipantId)))].join("、");
-  const done = names(["done"]), missing = names(["failed", "cancelled"]);
-  const facts = [`本轮由 ${member(e.ownerParticipantId)} 协调。`, done && `${done} 已交回结果。`, missing && `${missing} 有未完成的分工。`].filter(Boolean).join("");
-  return `### 协作小结\n\n${facts}\n\n### 详细结论\n\n${message.text}`;
+  const head = "### 协作小结\n", divider = "\n### 详细结论\n";
+  const split = message.text.startsWith(head) ? message.text.indexOf(divider, head.length) : -1;
+  const recap = split < 0 ? "" : message.text.slice(head.length, split).trim();
+  const rows = recap.split("\n").map(s => s.trim().replace(/^(?:[-*+]\s+|\d+[.)]\s+)/, "").replace(/\*\*/g, ""));
+  const excerpts = new Map<string, Set<string>>();
+  const add = (id: string | null | undefined, who: string | null, source: MessageExecution) => {
+    if (!id || !who) return;
+    const reused = source.id !== e.id;
+    if (reused && !round.root?.inputMessageIds?.includes(id)) return;
+    const m = lookup.get(id);
+    if (!m || m.internal || m.status !== "succeeded" || m.executionId !== source.id || m.senderParticipantId !== who || m.supersededBy) return;
+    const name = member(who);
+    if (rows.some(row => row.startsWith(name + "：") || row.startsWith(name + ":"))) return;
+    const quote = replyExcerpt(m.text);
+    if (quote) excerpts.set(who, (excerpts.get(who) ?? new Set<string>()).add(`${reused ? "沿用上轮 " : ""}「${quote}」`));
+  };
+  for (const source of [e, round.final.previous]) {
+    for (const d of source?.delegations ?? []) if (source && d.state === "done") {
+      add(d.resultMessageId, d.ownerParticipantId, source);
+      add(d.reviewMessageId, d.reviewerParticipantId, source);
+    }
+  }
+  if (split >= 0 && !excerpts.size) return message.text;
+  const names = (states: string[], withoutExcerpts = false) => [...new Set(e.delegations.filter(d => states.includes(d.state) && !(withoutExcerpts && excerpts.has(d.ownerParticipantId))).map(d => member(d.ownerParticipantId)))].join("、");
+  const done = names(["done"], true), missing = names(["failed", "cancelled"]);
+  const facts = recap || [`本轮由 ${member(e.ownerParticipantId)} 协调。`, done && `${done} 已交回结果。`, missing && `${missing} 有未完成的分工。`].filter(Boolean).join("");
+  const quotes = [...excerpts].map(([id, lines]) => `- ${member(id)}：${[...lines].join("；")}`);
+  const details = split < 0 ? "\n" + message.text : message.text.slice(split + divider.length);
+  return `${head}\n${facts}${quotes.length ? "\n\n成员回复摘录：\n\n" + quotes.join("\n") : ""}\n${divider}${details}`;
 }
 
 export function roundMembers(round: ReplyRound) {

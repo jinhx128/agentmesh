@@ -76,7 +76,7 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     const waitingForConnection = reconnecting || queue?.frozen && queue.reason === "service_restart";
     const showProgress = deliveryPending && !old && !waitingForStop && conversation.state === "active"
       && !conversation.pendingControl && (!queue?.frozen || waitingForConnection);
-    const body = message.internal ? `历史工作步骤已派发给 ${recipients}，实际结果见成员回复与执行证据。` : coordinatorReport(round, message, member);
+    const body = message.internal ? `历史工作步骤已派发给 ${recipients}，实际结果见成员回复与执行证据。` : coordinatorReport(round, message, member, lookup);
     const article = <article key={message.id} className={`timeline-message${compact ? " is-grouped" : ""} ${message.senderParticipantId ? "is-agent" : "is-user"}`} data-message-id={message.id}>
       {!compact && <><span className={`timeline-avatar ${message.senderParticipantId && message.senderParticipantId === roles.primary ? "is-primary" : ""}`} aria-hidden="true">{message.senderParticipantId ? name.slice(0, 1) : "你"}</span>
       <div className="timeline-message-header"><strong title={name}>{name}</strong><span className="timeline-message-role" title={message.senderParticipantId ? undefined : recipientLabel}>{message.senderParticipantId ? memberRole(message.senderParticipantId, roles) || "会话成员" : recipientLabel}{message.disposition === "redirected" ? " · 已明确改投" : ""}</span></div></>}

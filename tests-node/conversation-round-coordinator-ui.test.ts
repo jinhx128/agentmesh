@@ -79,3 +79,32 @@ test("unfolded replies show the peer's round role in the header, and cannot retr
     else Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("an older final shows each contributor’s own public finding even when the reply is off page", () => {
+  const root = peerRoot(), source: TimelineMessage = { ...answer, id: "child", senderParticipantId: "c", text: "背景信息。\n\n**建议：分批上线，先观察错误率。**" };
+  const done = { ...execution.delegations[0], state: "done" as const, resultMessageId: source.id };
+  const run = { ...execution, delegations: [done, { ...done, id: "d2", ownerParticipantId: "a", state: "failed" as const, resultMessageId: null }] };
+  const show = (m: TimelineMessage) => display([root, answer], { executions: [run], history: [root, m, answer] });
+  assert.match(show(source), /C：.*建议：分批上线，先观察错误率。/);
+  assert.match(show(source), /A.*未完成/);
+  for (const bad of [{ internal: true }, { senderParticipantId: "a" }, { executionId: "different" }, { status: "cancelled" as const }])
+    assert.doesNotMatch(show({ ...source, ...bad }), /分批上线/);
+});
+
+test("a structured recap keeps an existing member finding and fills a missing member without repeating the detailed answer", () => {
+  const root = peerRoot(), child = (id: string, text: string): TimelineMessage => ({ ...answer, id, senderParticipantId: id, text });
+  const a = child("a", "建议：先检查备份。"), c = child("c", "建议：先观察流量。");
+  const run = { ...execution, delegations: [a,c].map(m=>({ ...execution.delegations[0], ownerParticipantId: m.id, state: "done" as const, resultMessageId: m.id })) };
+  const final = { ...answer, text: "### 协作小结\n\n- A：优先验证备份可用。\n\n### 详细结论\n\n最终方案在这里。" };
+  const html = display([root, final], { executions: [run], history: [root, a, c, final] });
+  assert.match(html, /C：.*先观察流量。/); assert.match(html, /A：优先验证备份可用/); assert.doesNotMatch(html, /先检查备份/);
+  assert(html.indexOf("先观察流量") < html.indexOf("详细结论"));
+});
+
+test("a retry shows only explicitly linked completed findings and labels them as reused", () => {
+  const root = { ...peerRoot(), retryOfExecutionId: "prior", inputMessageIds: ["carried"] };
+  const previous = { ...execution, id: "prior", rootMessageId: "old-root", resultMessageId: "old-final", delegations: ["carried", "unrelated"].map((id, i) => ({ ...execution.delegations[0], id, ownerParticipantId: i ? "c" : "a", resultMessageId: id, state: "done" as const })) };
+  const history = [root, answer, ...previous.delegations.map(d => ({ ...answer, executionId: previous.id, senderParticipantId: d.ownerParticipantId, id: d.id, text: d.id === "carried" ? "已核对样本。" : "不应展示。" }))];
+  const html = display([root, answer], { history, executions: [previous, execution] });
+  assert.match(html, /A：.*沿用上轮.*已核对样本/); assert.doesNotMatch(html, /不应展示/);
+});
