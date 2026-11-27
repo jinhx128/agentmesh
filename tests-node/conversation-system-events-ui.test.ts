@@ -17,6 +17,7 @@ test("system entries render between messages with details, source and real time;
   assert.match(html, /timeline-system/); assert.match(html, /<svg/); assert.match(html, /<details/);
   assert.match(html, /datetime="2026-11-12T01:02:03.000Z"/i); assert.match(html, /查看系统记录：创建了会话/);
   assert.ok(html.indexOf("创建了会话") < html.indexOf("正文")); assert.ok(html.indexOf("正文") < html.indexOf("切换了主 Agent"));
+  assert.ok(html.indexOf('class="timeline-progress-footer"') > html.lastIndexOf("切换了主 Agent"));
   assert.match(html, /早期操作记录（未记录时间）/);
   assert.equal((html.match(/data-message-id=/g) ?? []).length, 1);
 });

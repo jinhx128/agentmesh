@@ -1,12 +1,11 @@
 import { useState, type ReactNode } from "react";
 import { Tabs, Tooltip } from "@mantine/core";
 import { memberInitial } from "./model.js";
-import { MessageProgress } from "./MessageProgress.js";
 import { memberRole, roundMembers, type HistoricalRoles, type ReplyRound, type TimelineMessage } from "./reply-rounds.js";
 
-export function ConversationReplyRound({ round, member, renderMessage, phase, statuses, superseded, folded, roles }: {
+export function ConversationReplyRound({ round, member, renderMessage, statuses, superseded, folded, roles }: {
   round: ReplyRound; member: (id: string) => string; renderMessage: (m: TimelineMessage, compact: boolean) => ReactNode;
-  phase?: string; folded: boolean; roles: HistoricalRoles; statuses: ReactNode; superseded: boolean;
+  folded: boolean; roles: HistoricalRoles; statuses: ReactNode; superseded: boolean;
 }) {
   const [choice, setChoice] = useState<string | null>(null);
   const { ids, coordinator, failed } = roundMembers(round);
@@ -15,10 +14,8 @@ export function ConversationReplyRound({ round, member, renderMessage, phase, st
   const final = round.final;
   const opening = final && round.root?.deliveries?.find(d => d.participantId === final.execution.ownerParticipantId)?.outputMessageId;
   const replies = round.replies.filter(m => m.senderParticipantId === selected && (m.id !== opening || m.id === round.final?.messageId));
-  const progress = phase && <MessageProgress label={phase} showLabel/>;
   const renderBody = () => replies.map(m => renderMessage(m, multiple));
   const body = <section className="timeline-round" data-round-id={round.id} aria-label="本轮成员回复">
-    {progress}
     {folded && (multiple ? <Tabs className="reply-tabs" value={selected} onChange={setChoice} keepMounted={false}>
       <Tabs.List aria-label="切换本轮成员回复">{ids.map(id => {
         const name = member(id), isPrimary = id === roles.primary;

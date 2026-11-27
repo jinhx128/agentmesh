@@ -67,16 +67,10 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     const work = conversation.work?.find(w => w.authority.originMessageId === message.id);
     const hasExecution = !!rounds.get(message.id)?.executions.length;
     const deliveryProblem = !message.senderParticipantId && ["failed", "unknown"].includes(message.status) && !hasExecution;
-    const deliveryPending = !message.senderParticipantId && !hasExecution && (message.status === "queued" || message.status === "running")
-      && (!message.intentStatus || message.intentStatus === "classified");
     const recipientLabel = message.routing?.mode === "coordinated" ? coordinatedLabel(conversation, message.addressedParticipantIds, message.routing.coordinatorParticipantId) : recipients ? `${recipients} 接收` : "";
     const isLast = !!onEdit && conversation.capabilities?.messageRevisions && message.id === conversation.lastUserMessageId && !message.senderParticipantId && !message.internal && conversation.state !== "deleted";
     const old = superseded.has(message.id) || superseded.has(byReply.get(message.id)?.id ?? "");
     const waitingForStop = conversation.messageRevisionStatus?.waitingMessageIds.includes(message.id);
-    const queue = conversation.transport?.queue;
-    const waitingForConnection = reconnecting || queue?.frozen && queue.reason === "service_restart";
-    const showProgress = deliveryPending && !old && !waitingForStop && conversation.state === "active"
-      && !conversation.pendingControl && (!queue?.frozen || waitingForConnection);
     const body = message.internal ? `历史工作步骤已派发给 ${recipients}，实际结果见成员回复与执行证据。` : coordinatorReport(round, message, member, lookup);
     const executePlan = !old && planExecutionCommand(conversation, message, rounds.get(message.id));
     const article = <article key={message.id} className={`timeline-message${compact ? " is-grouped" : ""} ${message.senderParticipantId ? "is-agent" : "is-user"}`} data-message-id={message.id}>
@@ -100,24 +94,43 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
         <MessageFooter message={message} body={body} revision={conversation.revision} superseded={old} disabled={!!conversation.pendingControl || conversation.state === "deleted"}
           onRevise={isLast ? () => onEdit(message) : undefined} onCommand={onCommand}/>
       </div>
-      {showProgress && <MessageProgress label={waitingForConnection ? "已排队 · 等待重连" : message.status === "queued" ? "排队中" : "处理中"}/>}
       {work && <RequestCloseAction closure={conversation.requestClosures?.find(item => item.workItemId === work.goal.id)} conversation={conversation} onCommand={onCommand}/>}
     </article>;
     return old ? <details key={message.id} className="timeline-message-version"><summary>旧版本 · {name}{message.supersededBy ? "的请求" : "的回复"}</summary>{article}</details> : article;
   };
+  const queue = conversation.transport?.queue;
+  const processing = conversation.state === "active" && !conversation.pendingControl;
+  const waitingForConnection = reconnecting || queue?.frozen && queue.reason === "service_restart";
+  const progress = new Map<string, { label: string; showLabel?: boolean }>();
+  const content = rows.map(row => {
+    if (row.type === "system") return <SystemNotice key={`system:${row.event.sequence}`} entry={row}/>;
+    if (row.type === "message") {
+      const message = row.message;
+      if (!message.senderParticipantId && !rounds.get(message.id)?.executions.length && ["queued", "running"].includes(message.status)
+        && (!message.intentStatus || message.intentStatus === "classified") && processing && (!queue?.frozen || waitingForConnection)
+        && !superseded.has(message.id) && !conversation.messageRevisionStatus?.waitingMessageIds.includes(message.id)) {
+        progress.set(message.id, { label: waitingForConnection ? "已排队 · 等待重连" : message.status === "queued" ? "排队中" : "处理中" });
+      }
+      return renderMessage(message);
+    }
+    const { round } = row;
+    const active = round.executions.filter(e => isOrdinaryRun(e, conversation, unknownRoots.has(round.id) || unknownExecutions.has(e.id)));
+    if (processing && !queue?.frozen && !superseded.has(round.id)) {
+      const phase = roundPhase(round, active, lookup, member);
+      if (phase) progress.set(round.id, { label: phase, showLabel: true });
+    }
+    const statuses = round.executions.filter(e => !active.includes(e)).map(execution => <MessageExecutionStatus key={execution.id} execution={execution} conversation={conversation} messages={lookup} onCommand={onCommand} onDetails={onEvidence} onSelectReceipt={onSelectReceipt} superseded={superseded.has(round.id)} renderEvidence={renderEvidence}/>);
+    return <ConversationReplyRound key={`round:${round.id}`} round={round} folded={folded} roles={historicalRoles(round.root, conversation)} member={member} renderMessage={renderMessage}
+      statuses={statuses} superseded={superseded.has(round.id)}/>;
+  });
   return <div className="conversation-timeline" role="log" aria-label="当前会话全部成员的统一消息记录">
     {commandError && <Alert color="orange">{commandError}</Alert>}
     {!!legacy.length && <details className="timeline-early-events"><summary>早期操作记录（未记录时间）</summary>{legacy.map(entry => <SystemNotice key={entry.event.sequence} entry={entry}/>)}</details>}
-    {rows.map(row => {
-      if (row.type === "system") return <SystemNotice key={`system:${row.event.sequence}`} entry={row}/>;
-      if (row.type === "message") return renderMessage(row.message);
-      const { round } = row;
-      const active = round.executions.filter(e => isOrdinaryRun(e, conversation, unknownRoots.has(round.id) || unknownExecutions.has(e.id)));
-      const statuses = round.executions.filter(e => !active.includes(e)).map(execution => <MessageExecutionStatus key={execution.id} execution={execution} conversation={conversation} messages={lookup} onCommand={onCommand} onDetails={onEvidence} onSelectReceipt={onSelectReceipt} superseded={superseded.has(round.id)} renderEvidence={renderEvidence}/>);
-      return <ConversationReplyRound key={`round:${round.id}`} round={round} folded={folded} roles={historicalRoles(round.root, conversation)} member={member} renderMessage={renderMessage}
-        phase={conversation.state === "active" && !conversation.pendingControl && !conversation.transport?.queue.frozen && !superseded.has(round.id) ? roundPhase(round, active, lookup, member) : undefined} statuses={statuses} superseded={superseded.has(round.id)}/>;
-    })}
+    {content}
     {!visible.length && <div className="timeline-empty"><h2>从一个问题开始</h2><p>你和成员的消息会出现在这里。</p></div>}
+    {progress.size > 0 && <div className="timeline-progress-footer">
+      {Array.from(progress, ([id, props]) => <MessageProgress key={id} {...props}/>)}
+    </div>}
   </div>;
 }
 

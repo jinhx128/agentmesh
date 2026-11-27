@@ -485,7 +485,8 @@
 /* One reply area per request, with independently selectable team members. */
 .timeline-round { min-width: 0; margin-block: 4px 12px; }
 .timeline-round:empty { display: none; }
-.timeline-round > .timeline-message-progress { display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%; color: #657086; font-size: 12px; padding-block: 3px; }
+.timeline-progress-footer { margin-block-start: 12px; }
+.timeline-progress-footer > .timeline-message-progress { display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%; text-align: center; overflow-wrap: anywhere; color: #657086; font-size: 12px; padding-block: 3px; }
 .timeline-round > .message-execution-status { max-width: 100%; overflow-wrap: anywhere; }
 .reply-tabs .mantine-Tabs-list {
   flex-wrap: nowrap;
