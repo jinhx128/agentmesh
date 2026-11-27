@@ -134,7 +134,7 @@ export function WorkspaceClient() {
                 const snapshot = await refreshConversationConnection(client, workspaceId, selected, () => active && round === generation && selectedRef.current === conversationDraftKey(workspaceId, selected), timelinePosition.current);
                 if (snapshot) {
                     const { conversation: value, history } = snapshot;
-                    setCurrent(value);
+                    setCurrent(previous => previous?.id === value.id && previous.revision > value.revision ? previous : value);
                     setError(errorAfterRuntimeRecovery);
                     if (interrupted.current) { interrupted.current = false; setConnectionVersion(v => v + 1); }
                     timelinePosition.current = snapshot.lastPosition;
@@ -302,7 +302,13 @@ export function WorkspaceClient() {
         if (!current)
             return;
         const key = draftKey;
-        try { await client.postJson<Receipt>(route(workspaceId, selected, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId, workspaceId, conversationId: selected, expectedRevision: revision, command }); }
+        try {
+            const receipt = await client.postJson<Receipt>(route(workspaceId, selected, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId, workspaceId, conversationId: selected, expectedRevision: revision, command });
+            if (command.kind === "permission.set" && selectedRef.current === key) {
+                setCurrent(value => value?.id === selected && value.workspaceId === workspaceId && value.revision <= receipt.revision
+                    ? { ...value, revision: receipt.revision, permissionMode: command.permissionMode } : value);
+            }
+        }
         catch (failure) { if (selectedRef.current === key) setRefreshVersion(value => value + 1); throw failure; }
         if (selectedRef.current === key)
             setRefreshVersion(value => value + 1);

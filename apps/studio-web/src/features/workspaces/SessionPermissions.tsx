@@ -6,7 +6,7 @@ import { conversationErrorMessage } from "./errors.js";
 export type SessionPermissionMode = NonNullable<ConversationView["permissionMode"]>;
 const modes = {
   "read-only": { label: "只读", description: "读取本机文件，分析和审查" },
-  "workspace-write": { label: "工作区内执行", description: "读取本机文件，只修改当前工作空间" },
+  "workspace-write": { label: "工作区执行", description: "读取本机文件，只修改当前工作空间" },
   "full-access": { label: "完全访问", description: "读取本机文件，也可修改工作区外文件" },
 } satisfies Record<SessionPermissionMode, { label: string; description: string }>;
 const choices = Object.keys(modes) as SessionPermissionMode[];
