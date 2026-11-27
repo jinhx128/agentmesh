@@ -1,3 +1,4 @@
+import { createLegacyConversation } from './helpers/legacy-conversation.js';
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, realpathSync, readFileSync, writeFileSync, renameSync, rmSync, existsSync, readdirSync, readlinkSync as fsReadLink } from "node:fs";
 import os from "node:os";
@@ -109,7 +110,7 @@ test("Codex retry checks the current config before enqueue and restores the orig
   const executor = new ConversationExecutor(api, new NativeConversationRunner(api));
   try {
     const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(root + "/workspace");
-    const c = (await client.create({workspaceId: ws.id, title: "retry", mode: "single", primaryParticipantIndex: 0, participants: [{profileId: "direct", name: "A", profile}]})).conversationId;
+    const c = (await createLegacyConversation(api, client, {workspaceId: ws.id, title: "retry", mode: "single", primaryParticipantIndex: 0, participants: [{profileId: "direct", name: "A", profile}]})).conversationId;
     await client.send(ws.id, c, "CONTINUITY_abcd"); await executor.tick(); await executor.idle();
     const config = root + "/source-config/config.toml", previous = readFileSync(config, "utf8");
     writeFileSync(config, previous + '\n[features]\nexample=true\n');
@@ -136,7 +137,7 @@ test("explicit Codex retry verifies the owned native context and pins consent to
   const executor = new ConversationExecutor(api, new NativeConversationRunner(api));
   try {
     const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(root + "/workspace");
-    const c = (await client.create({ workspaceId: ws.id, title: "resume", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "direct", name: "A", profile }] })).conversationId;
+    const c = (await createLegacyConversation(api, client, { workspaceId: ws.id, title: "resume", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "direct", name: "A", profile }] })).conversationId;
     await client.send(ws.id, c, "CONTINUITY_abcd"); await executor.tick(); await executor.idle();
     const file = root + "/source-config/config.toml", meta = root + "/source-config/fixture-probe.json";
     const first = readFileSync(file, "utf8"); writeFileSync(file, first + "\n# changed");
@@ -184,7 +185,7 @@ async function withCodexEnrollment(run: (f: {
     const executor = new ConversationExecutor(api, new NativeConversationRunner(api));
     try {
       const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(root + "/workspace");
-      const { conversationId: id } = await client.create({ workspaceId: ws.id, title: "enrollment", mode: "single", primaryParticipantIndex: 0,
+      const { conversationId: id } = await createLegacyConversation(api, client, { workspaceId: ws.id, title: "enrollment", mode: "single", primaryParticipantIndex: 0,
         participants: [{ profileId: "direct", name: "A", profile }] });
       const tick = async () => { await executor.tick(); await executor.idle(); };
       await run({ root, meta: root + "/source-config/fixture-probe.json", workspaceId: ws.id, id, client, tick,
@@ -244,7 +245,7 @@ test("verified Codex control binding survives a harmless settings rewrite but fe
   const executor = new ConversationExecutor(api, new NativeConversationRunner(api));
   try {
     const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(root + "/workspace");
-    const c = (await client.create({ workspaceId: ws.id, title: "continuity", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "direct", name: "A", profile }] })).conversationId;
+    const c = (await createLegacyConversation(api, client, { workspaceId: ws.id, title: "continuity", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "direct", name: "A", profile }] })).conversationId;
     const file = root + "/source-config/config.toml", meta = root + "/source-config/fixture-probe.json";
     writeFileSync(meta, JSON.stringify({ provider: "local" }));
     const send = async (text: string) => { const { messageId } = await client.send(ws.id, c, text); await executor.tick(); await executor.idle(); return messageId!; };
@@ -286,7 +287,7 @@ for (const partial of [false, true]) test(`${partial ? "partial" : "zero"}-histo
   const executor = new ConversationExecutor(api, new NativeConversationRunner(api));
   try {
     const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(root + "/workspace");
-    const c = (await client.create({ workspaceId: ws.id, title: "private history", mode: "single", primaryParticipantIndex: 0, primaryCoordination: false, participants: [{ profileId: "direct", name: "A" }] })).conversationId;
+    const c = (await createLegacyConversation(api, client, { workspaceId: ws.id, title: "private history", mode: "single", primaryParticipantIndex: 0, primaryCoordination: false, participants: [{ profileId: "direct", name: "A" }] })).conversationId;
     await client.send(ws.id, c, "HIDDEN_HISTORY_73542");
     await api.update(ws.id, c, value => { value.transport!.messages[0].status = "succeeded"; }, "fixture.historical-message");
     if (partial) { await client.send(ws.id, c, "AUTHORIZED_HISTORY_7812"); await api.update(ws.id, c, v => { v.transport!.messages[1].status = "succeeded"; }, "fixture.authorized-history"); }

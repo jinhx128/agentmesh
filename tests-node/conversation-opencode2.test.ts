@@ -1,3 +1,4 @@
+import { createLegacyConversation } from './helpers/legacy-conversation.js';
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, readFileSync, rmSync } from "node:fs";
@@ -88,7 +89,7 @@ for(const value of [{type:'step_start',sessionID:id,part:{}},{type:'text',sessio
   const executor = new ConversationExecutor(api, new NativeConversationRunner(api));
   try {
     const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace);
-    const created = await client.create({ workspaceId: ws.id, title: "owned native session", mode: "single", primaryParticipantIndex: 0,
+    const created = await createLegacyConversation(api, client, { workspaceId: ws.id, title: "owned native session", mode: "single", primaryParticipantIndex: 0,
       participants: [{ profileId: "direct", name: "A", profile: { toolId: "opencode-cli", model: "fixture/model", reasoningEffort: "none" } }] });
     const c = created.conversationId;
     await client.send(ws.id, c, "first"); await executor.tick(); await executor.idle();

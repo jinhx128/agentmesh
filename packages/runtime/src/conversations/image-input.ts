@@ -96,9 +96,10 @@ export async function reapConversationImageInputs(activityRoot: string): Promise
  * already-authorized bytes are staged; provider tools remain disabled. */
 export function attachConversationImages(toolId: string, invocation: PreparedAdapterInvocation, images: ConversationImage[], bindingDirectory: string) {
   let staging: string | undefined;
+  const imageFiles: string[] = [];
   const cleanup = () => { if (staging) { rmSync(staging, { recursive: true, force: true }); staging = undefined; } };
   const registerPermit = (permitId: string) => { if (staging) writeRoomFile(path.join(staging, "permit.json"), JSON.stringify({ schemaVersion: 1, permitId })); };
-  if (!images.length) return { invocation, cleanup, registerPermit };
+  if (!images.length) return { invocation, cleanup, registerPermit, imageFiles };
   const bytes = images.map(image => Buffer.from(image.data, "base64"));
   if (images.length > MAX_IMAGE_COUNT || bytes.some(content => content.length > MAX_CONVERSATION_IMAGE_BYTES) || bytes.reduce((sum, content) => sum + content.length, 0) > MAX_TURN_IMAGE_BYTES) throw new Error("IMAGE_INPUT_TOO_LARGE");
   if (bytes.some((content, index) => conversationImageMime(content) !== images[index].mimeType)) throw new Error("IMAGE_INPUT_INVALID");
@@ -119,10 +120,11 @@ export function attachConversationImages(toolId: string, invocation: PreparedAda
         const extension = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" }[image.mimeType];
         const file = path.join(staging!, `${index + 1}.${extension}`);
         writeRoomFile(file, bytes[index]);
+        imageFiles.push(file);
         return [toolId === "codex-cli" ? "--image" : "--file", file];
       });
       prepared.command.splice(prepared.command.length - 1, 0, ...flags);
     } catch (error) { cleanup(); throw error; }
   } else throw new Error("IMAGE_INPUT_UNSUPPORTED");
-  return { invocation: prepared, cleanup, registerPermit };
+  return { invocation: prepared, cleanup, registerPermit, imageFiles };
 }

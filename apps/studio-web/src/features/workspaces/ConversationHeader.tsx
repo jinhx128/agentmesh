@@ -2,10 +2,10 @@ import { Title } from "@mantine/core";
 import { useState, type ReactNode } from "react";
 import { ConversationInfoDialog } from "./ConversationInfoDialog.js";
 import type { StudioApiClient } from "../../api/client.js";
-import type { ConversationView } from "@agentmesh/sdk";
+import type { ConversationCommand, ConversationView } from "@agentmesh/sdk";
 import { type ToolOption, type WorkspaceMeta } from "./model.js";
 
-export function ConversationHeader({ conversation, workspace, tools, reconnecting, onInvite, client, onAttachment, onResume, busy, children }: {
+export function ConversationHeader({ conversation, workspace, tools, reconnecting, onInvite, client, onAttachment, onResume, onCommand, busy, children }: {
   conversation: ConversationView;
   workspace?: WorkspaceMeta;
   tools: ToolOption[];
@@ -15,6 +15,7 @@ export function ConversationHeader({ conversation, workspace, tools, reconnectin
   onAttachment: (id: string) => void;
   busy: boolean;
   onResume: () => Promise<void>;
+  onCommand: (command: ConversationCommand, revision?: number) => Promise<void>;
   children: ReactNode;
 }) {
   const [infoOpen, setInfoOpen] = useState(false);
@@ -29,6 +30,6 @@ export function ConversationHeader({ conversation, workspace, tools, reconnectin
       </div>}
       <button type="button" className="conversation-info-trigger" aria-haspopup="dialog" onClick={() => setInfoOpen(true)}>会话信息</button>
     </header>
-    <ConversationInfoDialog opened={infoOpen} conversation={conversation} workspace={workspace} tools={tools} client={client} reconnecting={reconnecting} busy={busy} onResume={onResume} onClose={() => setInfoOpen(false)} onAttachment={onAttachment}/>
+    <ConversationInfoDialog opened={infoOpen} conversation={conversation} workspace={workspace} tools={tools} client={client} reconnecting={reconnecting} busy={busy} onResume={onResume} onCommand={onCommand} onClose={() => setInfoOpen(false)} onAttachment={onAttachment}/>
   </>;
 }

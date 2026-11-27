@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import type { Conversation } from '@agentmesh/core';
+import type { Conversation, ConversationPermissionMode } from '@agentmesh/core';
 import type { ConversationStorage } from '../conversations/storage.js';
 import { WorkspaceFileService, fileDigest } from './files.js';
 import { fileAccess } from './file-scope.js';
@@ -9,14 +9,14 @@ import { readFileContent } from '../file-content/content.js';
 import { attachmentAccess } from '../conversations/attachments.js';
 const send = (r: ServerResponse, status: number, data: unknown) => { r.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); r.end(JSON.stringify(data)); };
 import { matchesConfirmedLegacy } from './identity.js';
-export function workspaceFileService(store: ConversationStorage, value: Conversation) {
+export function workspaceFileService(store: ConversationStorage, value: Conversation, permissionMode?: ConversationPermissionMode) {
     return new WorkspaceFileService(id => {
         const workspace = store.listClientWorkspaces().find(w => w.id === id), root = value.executionRoot;
         if (!workspace || !root) return workspace;
         // A legacy source-root snapshot can use the confirmation for that exact workspace.
         if (root.kind === 'source' && root.workspaceId === id && root.path === workspace.path && matchesConfirmedLegacy(root, workspace, workspace)) return workspace;
         return { ...root, id, label: workspace.label, enabled: workspace.enabled };
-    }, [store.root]);
+    }, [store.root], permissionMode);
 }
 export function validateWorkspaceReference(store: ConversationStorage, value: Conversation, attachmentId: string): Buffer | undefined {
     const a = value.attachments?.find(a => a.id === attachmentId);

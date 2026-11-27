@@ -63,6 +63,12 @@ export function activityNotice(value: Conversation, before: Snapshot | undefined
   if (command?.kind === "attachment.permissions") return notice("permissions", `更新了附件“${short(before.attachment?.name ?? "附件")}”的访问权限`, [
     `变更前：${permission(before.attachment?.permissions ?? [])}`, `变更后：${permission(command.permissions)}`,
   ]);
+  if (command?.kind === "registry.trust") return notice("permissions", command.trusted ? "已信任工作空间依赖源" : "已移除工作空间依赖源", [command.origin]);
+  if (command?.kind === "permission.set" || command?.kind === "member.permission.set") {
+    const mode = command.permissionMode;
+    const name = command.kind === "permission.set" ? "会话" : value.participants.find(p => p.id === command.participantId)?.name ?? '成员';
+    return notice("permissions", `${name}的操作权限已更新`, [mode === 'full-access' ? '完全访问' : mode === 'workspace-write' ? '工作区内执行' : mode === 'read-only' ? '只读' : '跟随会话']);
+  }
   if (command?.kind === "files.configure") {
     const describe = (grants: typeof before.grants) => grants.length ? grants.map(g => `${name(value, g.participantId)} · ${g.path || "工作空间根目录"} · ${g.access === "edit" ? "可编辑" : "只读"}`) : ["无成员可访问"];
     return notice("permissions", "更新了工作空间文件访问权限", ["变更前：", ...describe(before.grants), "变更后：", ...describe(value.fileScope?.grants ?? [])]);

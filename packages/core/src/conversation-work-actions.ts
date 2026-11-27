@@ -6,6 +6,15 @@ export const ConversationWorkActionSchema = z.discriminatedUnion("kind", [
 ]);
 export const ConversationWorkOutputSchema = z.strictObject({ text: z.string().min(1).max(65536), disposition: z.enum(["done", "wait", "continue"]), actions: z.array(ConversationWorkActionSchema).max(8), review: z.enum(["pass", "changes_requested"]).optional() });
 export const ConversationFileActionSchema = z.discriminatedUnion("operation", [
+  z.strictObject({
+    operation: z.literal("terminal.run"), command: z.string().min(1).max(4096),
+    args: z.array(z.string().max(32768)).max(128).optional(),
+    cwdPath: z.string().min(1).max(4096).optional(),
+    stdinPath: z.string().min(1).max(4096).optional(), stdoutPath: z.string().min(1).max(4096).optional(),
+    expectedHash: z.string().regex(/^[a-f0-9]{64}$/).nullable().optional(),
+  }),
+  z.strictObject({ operation: z.literal("dependencies.install") }),
+  z.strictObject({ operation: z.literal("web.read"), url: z.string().url().max(4096), find: z.string().min(1).max(256).optional() }),
   z.strictObject({operation:z.literal("attachment.write"),attachmentId:Id,content:z.string().max(4*1024*1024),expectedHash:z.string().regex(/^[a-f0-9]{64}$/)}),
   z.strictObject({ operation: z.literal("read"), path: z.string().min(1).max(4096) }),
   z.strictObject({ operation: z.literal("list"), path: z.string().max(4096) }),

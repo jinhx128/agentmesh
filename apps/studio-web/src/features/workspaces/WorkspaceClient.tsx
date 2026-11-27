@@ -25,6 +25,7 @@ import { DeleteConversationDialog } from "./DeleteConversationDialog.js";
 import { WorkspaceSettingsView } from "./WorkspaceSettingsView.js";
 import { getToolCatalog } from "./tool-catalog.js";
 import { useToolCatalog } from "./useToolCatalog.js";
+import { ActivePermissionNotice, type SessionPermissionMode } from "./SessionPermissions.js";
 import { ConversationComposer, type ComposerOptions } from "./ConversationComposer.js";
 import { MessageRevisionComposer, type MessageRevisionDraft } from "./MessageRevisionComposer.js";
 import { uploadDraftAttachments } from "./AttachmentComposer.js";
@@ -198,14 +199,14 @@ export function WorkspaceClient() {
         setCreating(true); setManual(false); setSettings(false); setRecords(undefined);
         setError(undefined);
     };
-    const create = async (title: string, members: MemberChoice[], primary: number, initialText: string, files: File[], primaryCoordination: boolean) => {
+    const create = async (title: string, members: MemberChoice[], primary: number, initialText: string, files: File[], primaryCoordination: boolean, permissionMode: SessionPermissionMode, confirmedFullAccess: boolean) => {
         setBusy(true);
         setError(undefined);
         const scope = workspaceId;
         try {
             const input = {
-                workspaceId: scope, title, mode: members.length === 1 ? "single" : "team", primaryParticipantIndex: primary, primaryCoordination,
-                participants: members.map(member => ({ profileId: "direct", name: member.name.trim(), profile: { toolId: member.toolId, model: member.model, reasoningEffort: member.reasoningEffort } })),
+                workspaceId: scope, title, permissionMode, ...(confirmedFullAccess ? { confirmedFullAccess } : {}), mode: members.length === 1 ? "single" : "team", primaryParticipantIndex: primary, primaryCoordination,
+                participants: members.map(member => ({ profileId: "direct", name: member.name.trim(), permissionMode: member.permissionMode, profile: { toolId: member.toolId, model: member.model, reasoningEffort: member.reasoningEffort } })),
             };
             const digest = JSON.stringify({ input, initialText, files: files.map(file => [file.name, file.size, file.type, file.lastModified]) }), request = createRequest.current?.digest === digest ? createRequest.current : { digest, requestId: crypto.randomUUID(), initialRequestId: crypto.randomUUID() };
             createRequest.current = request;
@@ -297,11 +298,11 @@ export function WorkspaceClient() {
         } finally { pending.delete(id); }
         if (pending === pendingReceipts.current && selectedRef.current === draftKey) setReceipts(previous => new Map(previous).set(id, result));
     }, [client, workspaceId, selected, draftKey]);
-    const perform = async (command: ConversationCommand, revision = current?.revision) => {
+    const perform = async (command: ConversationCommand, revision = current?.revision, requestId: string = crypto.randomUUID()) => {
         if (!current)
             return;
         const key = draftKey;
-        try { await client.postJson<Receipt>(route(workspaceId, selected, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId: crypto.randomUUID(), workspaceId, conversationId: selected, expectedRevision: revision, command }); }
+        try { await client.postJson<Receipt>(route(workspaceId, selected, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId, workspaceId, conversationId: selected, expectedRevision: revision, command }); }
         catch (failure) { if (selectedRef.current === key) setRefreshVersion(value => value + 1); throw failure; }
         if (selectedRef.current === key)
             setRefreshVersion(value => value + 1);
@@ -353,17 +354,18 @@ export function WorkspaceClient() {
             : manual ? <ManualView /> : records ? recordsLoading && !records.length ? <Group><Loader size="sm"/><Text>读取本机运行记录…</Text></Group> : <WorkspaceActivityRecords client={client} records={records} workspaces={workspaces} onOpenConversation={(workspaceId, conversationId) => { resumeAfterOpen(); setWorkspaceId(workspaceId); setSelected(conversationId); setRecords(undefined); }}/>
                 : creating ? <NewConversation onOpenWorkspace={registerWorkspace} tools={tools} client={client} busy={busy} workspaces={workspaces} workspaceId={workspaceId} onWorkspace={id => { setWorkspaceId(id); setSelected(""); }} onCreate={create}/>
                 : current ? <ReplyDisplayPreference key={draftKey} conversationKey={draftKey}><Stack className="workspace-conversation">
-        <ConversationHeader key={`header:${draftKey}`} conversation={current} workspace={workspaces.find(w => w.id === current.workspaceId)} tools={tools} reconnecting={reconnecting} client={client} onAttachment={openAttachment} busy={busy} onResume={() => perform({ kind: "resume" })} onInvite={() => setInvite(true)}>
+        <ConversationHeader onCommand={perform} key={`header:${draftKey}`} conversation={current} workspace={workspaces.find(w => w.id === current.workspaceId)} tools={tools} reconnecting={reconnecting} client={client} onAttachment={openAttachment} busy={busy} onResume={() => perform({ kind: "resume" })} onInvite={() => setInvite(true)}>
           <MemberActions conversation={current} client={client} onCommand={perform}/>
         </ConversationHeader>
         <ConversationQueueNotice conversation={current} reconnecting={reconnecting}/>
+        <ActivePermissionNotice conversation={current} disabled={reconnecting || busy} onCommand={perform}/>
         {historyError && <ConversationErrorNotice message={historyError}/>}
         <ConversationScrollArea key={`messages:${draftKey}`} messageIds={(page?.entries ?? []).map(entry => entry.type === "message" ? entry.message.id : `system:${entry.event.sequence}`)} followVersion={messageScrollVersion} onEarlier={page?.hasMore ? loadEarlier : undefined}><ConversationTimeline reconnecting={reconnecting} conversation={current} messages={page?.messages ?? []} onEdit={message => { if (busy || composerUploading) { setError("请先等待当前发送或附件上传完成，再修改消息。"); return; } setRevisionDrafts(value => ({ ...value, [draftKey]: value[draftKey] ?? { message, text: message.text, options: revisionDraftOptions(message) } })); }} entries={page?.entries} onCommand={perform} onChoice={message => { const work = current.work?.find(w => w.goal.id === message.intentProposal?.targetWorkItemId); if (!work)
                     return; setControlTarget({ workspaceId, conversationId: selected, revision: current.revision, title: work.goal.title, action: message.intentProposal?.action === "work.accept" ? "accept" : "cancel", resultText: page?.messages.find(m => m.id === work.resultMessageId)?.text, command: { kind: "intent.resolve", messageId: message.id, decision: "confirm_control", expectedWorkRevision: work.goal.revision, expectedAuthorityRevision: work.authority.authorityRevision, ...(message.intentProposal?.action === "work.accept" ? { expectedResultRevision: work.resultRevision } : {}) } }); }} onEvidence={loadEvidence} receipts={receipts} onSelectReceipt={setSelectedReceiptId} onRecovery={() => setSettings(true)} onAttachment={openAttachment}/>
             {page && current.workspaceId === workspaceId && current.id === selected && <ConversationReadMarker key={conversationDraftKey(workspaceId, selected)} client={client} workspaceId={workspaceId} conversationId={selected} sequence={page.messages.at(-1)?.sequence ?? 0}/>}
         </ConversationScrollArea>
         {localProgress && <Alert color="blue">{localProgress}</Alert>}
-        {revisionDrafts[draftKey] ? <MessageRevisionComposer onCoordinationChange={changeCoordination} updatingCoordination={busy} key={`revision:${draftKey}:${revisionDrafts[draftKey]!.message.id}`} client={client} conversation={current} draft={revisionDrafts[draftKey]!} onDraft={draft => setRevisionDrafts(value => value[draftKey]?.message.id === draft.message.id ? { ...value, [draftKey]: draft } : value)} onCancel={() => setRevisionDrafts(value => ({ ...value, [draftKey]: undefined }))} onDone={() => { setRevisionDrafts(value => ({ ...value, [draftKey]: undefined })); setRefreshVersion(value => value + 1); setMessageScrollVersion(value => value + 1); }} onRefresh={() => setRefreshVersion(value => value + 1)}/> : <ConversationComposer key={draftKey} client={client} conversation={current} text={drafts[draftKey] ?? ""} onText={text => setDrafts(value => ({ ...value, [draftKey]: text }))} options={composerOptions[draftKey] ?? { attachmentIds: [] }} onOptions={options => setComposerOptions(value => ({ ...value, [draftKey]: { ...(value[draftKey] ?? { attachmentIds: [] }), ...options } }))} busy={busy} onUploadBusy={setComposerUploading} onCoordinationChange={changeCoordination} onControl={kind => perform({ kind })} reconnecting={reconnecting} retryMessageId={selectedReceipt && typeof selectedReceipt !== "string" && selectedReceipt.canRetry && selectedReceipt.nextAction !== "check_binding" ? selectedReceipt.messageId : undefined} onSubmit={send}/>}
+        {revisionDrafts[draftKey] ? <MessageRevisionComposer onCoordinationChange={changeCoordination} updatingCoordination={busy} key={`revision:${draftKey}:${revisionDrafts[draftKey]!.message.id}`} client={client} conversation={current} draft={revisionDrafts[draftKey]!} onDraft={draft => setRevisionDrafts(value => value[draftKey]?.message.id === draft.message.id ? { ...value, [draftKey]: draft } : value)} onCancel={() => setRevisionDrafts(value => ({ ...value, [draftKey]: undefined }))} onDone={() => { setRevisionDrafts(value => ({ ...value, [draftKey]: undefined })); setRefreshVersion(value => value + 1); setMessageScrollVersion(value => value + 1); }} onRefresh={() => setRefreshVersion(value => value + 1)}/> : <ConversationComposer onPermissionCommand={perform} key={draftKey} client={client} conversation={current} text={drafts[draftKey] ?? ""} onText={text => setDrafts(value => ({ ...value, [draftKey]: text }))} options={composerOptions[draftKey] ?? { attachmentIds: [] }} onOptions={options => setComposerOptions(value => ({ ...value, [draftKey]: { ...(value[draftKey] ?? { attachmentIds: [] }), ...options } }))} busy={busy} onUploadBusy={setComposerUploading} onCoordinationChange={changeCoordination} onControl={kind => perform({ kind })} reconnecting={reconnecting} retryMessageId={selectedReceipt && typeof selectedReceipt !== "string" && selectedReceipt.canRetry && selectedReceipt.nextAction !== "check_binding" ? selectedReceipt.messageId : undefined} onSubmit={send}/>}
       </Stack></ReplyDisplayPreference> : <Stack align="center" justify="center" h="100%"><Title order={2}>为一项需求开始会话</Title><Text c="dimmed">选择工作空间，再添加成员开始会话。</Text></Stack>}
   </WorkspaceView>
     <InviteMember opened={invite && !!current} client={client} workspaceId={workspaceId} conversation={current} onClose={() => setInvite(false)} onDone={() => { setInvite(false); setRefreshVersion(value => value + 1); }}/>

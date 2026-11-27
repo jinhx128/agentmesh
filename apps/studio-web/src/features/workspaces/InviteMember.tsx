@@ -110,20 +110,21 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
     } catch (failure) { if (request === generation.current) setError(inviteErrorMessage(failure)); }
     finally { if (request === generation.current) setOperation(undefined); }
   };
+  const fullAccess = !!snapshot && (member.permissionMode ?? snapshot.permissionMode) === "full-access";
   const submit = async () => {
     if (!snapshot || !inviteCanSubmit(snapshot, member, busy) || needsRefresh || historyBlockReason) return;
     const request = generation.current; setOperation("invite"); setError(undefined);
     try {
       await client.postJson(`/api/v1/conversations/${encodeURIComponent(snapshot.id)}/commands?workspaceId=${encodeURIComponent(workspaceId)}`, { schemaVersion: 1, clientId: "desktop", requestId: crypto.randomUUID(), workspaceId, conversationId: snapshot.id, expectedRevision: snapshot.revision,
-        command: { kind: "invite", participant: { profileId: "direct", name: member.name.trim(), profile: { toolId: member.toolId, model: member.model, reasoningEffort: member.reasoningEffort } },
-          grant: { selectedMessageIds: selected, boundarySequence: historyBoundary(snapshot) } } });
+        command: { kind: "invite", participant: { profileId: "direct", name: member.name.trim(), permissionMode: member.permissionMode, profile: { toolId: member.toolId, model: member.model, reasoningEffort: member.reasoningEffort } },
+          ...(fullAccess ? { confirmedFullAccess: true } : {}), grant: { selectedMessageIds: selected, boundarySequence: historyBoundary(snapshot) } } });
       if (request === generation.current) onDone();
     } catch (failure) { if (request === generation.current) { setError(inviteErrorMessage(failure)); if (String(failure).includes("REVISION_CONFLICT")) setNeedsRefresh(true); } }
     finally { if (request === generation.current) setOperation(undefined); }
   };
   return <Modal opened={opened} onClose={onClose} title="邀请成员" size="var(--studio-dialog-form)" classNames={{ content: "invite-member-modal", header: "invite-member-header", body: "invite-member-body" }}>
     <div className="invite-member-scroll">
-      <MemberEditor member={member} tools={tools} client={client} plain showHistoryIsolation={false} onChange={next => { if (next.toolId !== member.toolId || next.model !== member.model || next.reasoningEffort !== member.reasoningEffort) setCapability(undefined); setMember(next); }} />
+      <MemberEditor sessionMode={snapshot?.permissionMode} member={member} tools={tools} client={client} plain showHistoryIsolation={false} onChange={next => { if (next.toolId !== member.toolId || next.model !== member.model || next.reasoningEffort !== member.reasoningEffort) setCapability(undefined); setMember(next); }} />
       <section className="invite-history-section" aria-label="提供给新成员的历史记录">
         <div className="invite-history-heading"><h3>提供给新成员的聊天记录</h3>
           <span className="invite-history-description">已勾选 {selected.length} / {snapshot ? count : "…"} 条{count > historyLimit && ` · 显示最近 ${messages.length} 条`}</span>
@@ -149,7 +150,7 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
         {error ? <ConversationErrorNotice message={error}/> : notice && <div className="invite-feedback" role="status"><span className="invite-status-icon" aria-hidden="true">!</span><span>{notice}</span></div>}
       </section>
     </div>
-    <footer className="invite-member-footer"><Button variant="default" onClick={onClose} disabled={operation === "invite"}>取消</Button><Button loading={operation === "invite"} aria-disabled={busy} disabled={needsRefresh || !inviteCanSubmit(snapshot, member, operation === "selectAll" || operation === "invite") || !!historyBlockReason} onClick={() => void submit()}>邀请成员</Button></footer>
+    <footer className="invite-member-footer">{fullAccess && <span className="permission-invite-notice">{member.name || "新成员"} 将获得完全访问，可修改工作区外文件。</span>}<Button variant="default" onClick={onClose} disabled={operation === "invite"}>取消</Button><Button loading={operation === "invite"} aria-disabled={busy} disabled={needsRefresh || !inviteCanSubmit(snapshot, member, operation === "selectAll" || operation === "invite") || !!historyBlockReason} onClick={() => void submit()}>{fullAccess ? "确认权限并邀请" : "邀请成员"}</Button></footer>
   </Modal>;
 }
 

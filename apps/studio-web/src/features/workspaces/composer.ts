@@ -1,10 +1,10 @@
 import type { ConversationCommand, ConversationView } from "@agentmesh/sdk";
 
-export const conversationSlashCommands = ["进度", "暂停", "继续", "取消", "重试", "邀请", "主"] as const;
+export const conversationSlashCommands = ["进度", "先出方案", "暂停", "继续", "取消", "重试", "邀请", "主"] as const;
 export const everyoneMention = "所有人";
 export function allowsEveryoneMention(text: string, messageOnly = false): boolean {
   const command = /^\/(\S+)/.exec(text.trimStart())?.[1];
-  return messageOnly || !conversationSlashCommands.some(item => item === command);
+  return messageOnly || command === "先出方案" || !conversationSlashCommands.some(item => item === command);
 }
 export function insertConversationSlash(command: string, draft = ""): string {
   const prefix = /^\/([^\s]*)(?:\s+|$)/.exec(draft);
@@ -23,7 +23,10 @@ function coordinationExpectation(value: ConversationView) {
   return value.primaryCoordination === undefined ? {} : { expectedPrimaryCoordination: value.primaryCoordination };
 }
 export function initialConversationCommand(value: ConversationView, text: string, attachmentIds: string[] = []): ConversationCommand {
-  return { kind: "intent.submit", text, participantIds: value.participants.filter(member => member.enabled).map(member => member.id), attachmentIds, routingVersion: composerRoutingVersion(value), expectedPrimaryRevision: value.primaryRevision, ...coordinationExpectation(value) };
+  const plan = /^\/先出方案(?:\s+|$)/.exec(text.trimStart());
+  const body = plan ? text.trimStart().slice(plan[0].length).trim() : text;
+  if (plan && !body && !attachmentIds.length) throw new Error("请输入要规划的任务或选择附件");
+  return { kind: "intent.submit", text: body || "请查看已发送的附件", ...(plan ? { planOnly: true } : {}), participantIds: value.participants.filter(member => member.enabled).map(member => member.id), attachmentIds, routingVersion: composerRoutingVersion(value), expectedPrimaryRevision: value.primaryRevision, ...coordinationExpectation(value) };
 }
 export function canChooseRoundCoordinator(version: 1 | 2, selected: string[], primary: string, coordination?: boolean): boolean {
   return version === 2 && !coordination && selected.length > 1 && !selected.includes(primary);
@@ -93,10 +96,11 @@ export function parseConversationComposer(text: string, value: ConversationView,
   }
   // Older draft prefixes remain message shortcuts; they never create a product work object.
   const legacyText = command === "总结" ? `请总结当前消息中已验证的进展和未完成项。${rest}` : rest;
+  if (!legacyText && command === "先出方案" && !attachmentIds.length) throw new Error("请输入要规划的任务或选择附件");
   if (!legacyText && !command && !attachmentIds.length) throw new Error("请输入消息或选择附件");
-  const body = command && !["交办", "补充", "总结"].includes(command) ? input : legacyText || "请查看已发送的附件";
+  const body = command && !["交办", "补充", "总结", "先出方案"].includes(command) ? input : legacyText || "请查看已发送的附件";
   const { manual } = composerRoute(value, participantIds, options.coordinatorParticipantId);
-  return { type: "command", command: { kind: "send", text: body, ...(participantIds.length ? { participantIds } : {}), ...(manual ? { coordinatorParticipantId: manual } : {}), attachmentIds, routingVersion: composerRoutingVersion(value), expectedPrimaryRevision: value.primaryRevision, ...coordinationExpectation(value) } };
+  return { type: "command", command: { kind: "send", text: body, ...(command === "先出方案" ? { planOnly: true } : {}), ...(participantIds.length ? { participantIds } : {}), ...(manual ? { coordinatorParticipantId: manual } : {}), attachmentIds, routingVersion: composerRoutingVersion(value), expectedPrimaryRevision: value.primaryRevision, ...coordinationExpectation(value) } };
 }
 
 type Message = NonNullable<ConversationView["transport"]>["messages"][number];
@@ -108,6 +112,6 @@ export function revisionDraftOptions(message: Message) {
 export function messageRevisionCommand(value: ConversationView, message: Message, text: string, options: DraftAddressing & { attachmentIds?: string[] }): Extract<ConversationCommand, { kind: "message.revise" }> {
   const result = parseConversationComposer(text, value, { ...options, messageOnly: true });
   if (result.type !== "command" || result.command.kind !== "send") throw new Error("请修改消息内容后重新发送。");
-  return { kind: "message.revise", messageId: message.id, expectedMessageRevision: message.messageRevision ?? 0, text: result.command.text,
+  return { kind: "message.revise", ...(message.planOnly ? { planOnly: true } : {}), messageId: message.id, expectedMessageRevision: message.messageRevision ?? 0, text: result.command.text,
     participantIds: result.command.participantIds ?? [value.primaryParticipantId], ...(result.command.coordinatorParticipantId ? { coordinatorParticipantId: result.command.coordinatorParticipantId } : {}), attachmentIds: options.attachmentIds ?? [], routingVersion: composerRoutingVersion(value), expectedPrimaryRevision: value.primaryRevision, ...coordinationExpectation(value) };
 }

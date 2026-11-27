@@ -159,3 +159,62 @@ test('file evidence capacity refuses writes before effects and a receipt commit 
         assert.equal(readFileSync(path.join(f.root, 'workspace', 'changed.txt'), 'utf8'), 'applied before receipt failed');
     } finally { f.api.update = originalUpdate; await f.service.close(); rmSync(f.root, { recursive: true, force: true }); }
 });
+
+test('a managed effect has one durable receipt and a claimed turn cannot apply it twice', {skip: process.platform !== 'darwin'}, async () => {
+    const f = await fixture();
+    try {
+        const { freezeConversationTurn } = await import('../packages/runtime/src/conversations/lifecycle.js');
+        const { executeConversationFileActions } = await import('../packages/runtime/src/conversations/file-actions.js');
+        const { readFileSync } = await import('node:fs');
+        const turn = await f.api.update(f.ws.id, f.c, v => freezeConversationTurn(v, v.transport!.messages[0].id, v.primaryParticipantId), 'test.freeze');
+        const actions = [{ operation: 'terminal.run' as const, command: '/bin/sh', args: ['-c','printf x >> count'] }];
+        const dispatch = () => executeConversationFileActions(f.api, f.read(), turn.id, actions);
+        const out = await dispatch(); assert.deepEqual((out.results[0] as {published: string[]}).published, ['count']);
+        await assert.rejects(dispatch(), /OUTCOME_UNKNOWN/);
+        assert.equal(readFileSync(path.join(f.root,'workspace','count'),'utf8'), 'x');
+        assert.equal(f.read().work![0].execution!.evidence?.filter(e => e.operation === 'terminal.run' && e.passed).length, 1);
+    } finally { await f.service.close(); rmSync(f.root, { recursive: true, force: true }); }
+});
+
+test('partial terminal writeback records changed files and stops before the next action', {skip: process.platform !== 'darwin'}, async () => {
+    const f = await fixture();
+    try {
+        const { freezeConversationTurn } = await import('../packages/runtime/src/conversations/lifecycle.js');
+        const { executeConversationFileActions } = await import('../packages/runtime/src/conversations/file-actions.js');
+        const { existsSync, readFileSync, writeFileSync } = await import('node:fs');
+        const workspace = path.join(f.root, 'workspace');
+        writeFileSync(path.join(workspace, 'existing'), 'original');
+        const turn = await f.api.update(f.ws.id, f.c, v => freezeConversationTurn(v, v.transport!.messages[0].id, v.primaryParticipantId), 'test.freeze');
+        await assert.rejects(executeConversationFileActions(f.api, f.read(), turn.id, [
+            { operation: 'terminal.run', command: '/bin/sh', args: ['-c','printf x > changed'], stdoutPath: 'existing' },
+            { operation: 'write', path: 'later', content: 'unexpected', expectedHash: null },
+        ]), /OUTCOME_UNKNOWN/);
+        const receipt = JSON.parse(readFileSync(path.join(await f.api.store.activityRoot(f.ws.id), 'file-actions', turn.id + '-0-result.json'), 'utf8'));
+        assert.deepEqual(receipt.result.published, ['changed']); assert.equal(receipt.result.error, 'COMMAND_PUBLISH_OUTCOME_UNKNOWN');
+        assert.equal(readFileSync(path.join(workspace,'existing'),'utf8'),'original'); assert.equal(existsSync(path.join(workspace,'later')),false);
+        assert.equal(f.read().work![0].execution!.evidence?.at(-1)?.operation, 'managed.unknown');
+    } finally { await f.service.close(); rmSync(f.root, { recursive: true, force: true }); }
+});
+
+test('workspace-only history grants exclude references read via an external cwd or a workspace link', {skip: process.platform !== 'darwin'}, async () => {
+    const f = await fixture();
+    try {
+        const { freezeConversationTurn } = await import('../packages/runtime/src/conversations/lifecycle.js');
+        const { executeConversationFileActions } = await import('../packages/runtime/src/conversations/file-actions.js');
+        const { fileAccess } = await import('../packages/runtime/src/workspaces/file-scope.js');
+        const { symlinkSync, writeFileSync } = await import('node:fs');
+        const projectB = path.join(f.root, 'projectB');
+        mkdirSync(projectB); writeFileSync(path.join(projectB, 'reference'), 'project B');
+        symlinkSync(projectB, path.join(f.ws.path, 'reference-project'));
+        const turn = await f.api.update(f.ws.id, f.c, v => freezeConversationTurn(v, v.transport!.messages[0].id, v.primaryParticipantId), 'test.freeze');
+        const out = await executeConversationFileActions(f.api, f.read(), turn.id, [
+            { operation: 'terminal.run', command: '/bin/cat', args: ['reference'], cwdPath: 'reference-project' },
+            { operation: 'read', path: 'reference-project/reference' },
+        ]);
+        assert.equal((out.results[0] as {stdout: string}).stdout, 'project B');
+        assert.deepEqual(out.sources.map(s => s.path), [projectB, path.join(projectB, 'reference')]);
+        const legacy = f.read(); delete legacy.permissionMode;
+        for (const source of out.sources) assert.equal(fileAccess(legacy, turn.participantId, source.rootId, source.path), null);
+        assert.equal(fileAccess(legacy, turn.participantId, legacy.executionRootId!, f.ws.path), 'edit');
+    } finally { await f.service.close(); rmSync(f.root, {recursive: true, force: true}); }
+});

@@ -4,6 +4,7 @@ import { deliveryStatus, isMemberQueueHead, queueSequence } from "./member-queue
 import { claimMessageExecution, suspendMessageExecutions } from "./message-executions.js";
 import { ConversationControlError } from "./control-error.js";
 import { assertPrimaryChangeIdle, manuallyClosedTurn, manuallyClosedMessage } from "./primary-idle.js";
+import { effectivePermissionMode, isPlanOnlyRequest } from "./permission-settings.js";
 import { messageRevisionReady } from "./message-revisions.js";
 export { ConversationControlError } from "./control-error.js";
 function conflict(code: string): never { throw new ConversationControlError(409, code); }
@@ -61,6 +62,7 @@ export function freezeConversationTurn(value: Conversation, messageId: string, p
   const task = work?.tasks.find(task => task.id === message.taskId);
   if (task && !message.reviewTask) task.state = "running";
   const turn: NonNullable<Conversation["turns"]>[number] = { id: randomUUID(), messageId, participantId, workItemId: goalId, channel: work?.execution ? "execution" as const : "control" as const,
+    permissionMode: effectivePermissionMode(value, participantId, isPlanOnlyRequest(value, message)),
     ...(work?.execution?{executionEpoch:value.executionEpoch}:{}),
     epoch: participant.sessionEpoch, configRevision: participant.configRevision ?? 0,
     profileHash: participant.configHash, profile: { ...participant.profile }, state: "starting" as const,

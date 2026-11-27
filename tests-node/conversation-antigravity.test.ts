@@ -1,3 +1,4 @@
+import { createLegacyConversation } from './helpers/legacy-conversation.js';
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -266,7 +267,7 @@ for (const partial of [false, true]) test(`agy ${partial ? "selected" : "zero"} 
   const executor = new ConversationExecutor(api, new NativeConversationRunner(api));
   try {
     const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(root + "/workspace");
-    const c = (await client.create({ workspaceId: ws.id, title: "agy history", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "direct", name: "A" }] })).conversationId;
+    const c = (await createLegacyConversation(api, client, { workspaceId: ws.id, title: "agy history", primaryCoordination: false, mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "direct", name: "A" }] })).conversationId;
     await client.send(ws.id, c, "HIDDEN_HISTORY_8483");
     await api.update(ws.id, c, v => { v.transport!.messages[0].status = "succeeded"; }, "fixture.history");
     if (partial) { await client.send(ws.id, c, "AUTHORIZED_HISTORY_5819"); await api.update(ws.id, c, v => { v.transport!.messages[1].status = "succeeded"; }, "fixture.history"); }
@@ -298,7 +299,7 @@ async function nativeConversation(root: string, names: string[], body: (f: {
   const executor = new ConversationExecutor(api, new NativeConversationRunner(api));
   try {
     const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(root + "/workspace");
-    const conversationId = (await client.create({ workspaceId: ws.id, title: "agy native", mode: names.length > 1 ? "team" : "single", primaryParticipantIndex: 0,
+    const conversationId = (await createLegacyConversation(api, client, { workspaceId: ws.id, title: "agy native", primaryCoordination: false, mode: names.length > 1 ? "team" : "single", primaryParticipantIndex: 0,
       participants: names.map(name => ({ profileId: "direct", name, profile })) })).conversationId;
     await body({ api, client, executor, workspaceId: ws.id, conversationId });
   } finally { await executor.stop(); await service.close(); }

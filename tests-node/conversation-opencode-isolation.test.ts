@@ -1,3 +1,4 @@
+import { createLegacyConversation } from './helpers/legacy-conversation.js';
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, realpathSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import os from "node:os";
@@ -112,7 +113,7 @@ test("zero-history OpenCode invitation persists isolation and never sends hidden
   const executor = new ConversationExecutor(api, new NativeConversationRunner(api));
   try {
     const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(root + "/workspace");
-    const c = (await client.create({ workspaceId: ws.id, title: "private history", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "direct", name: "A" }] })).conversationId;
+    const c = (await createLegacyConversation(api, client, { workspaceId: ws.id, title: "private history", primaryCoordination: false, mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "direct", name: "A" }] })).conversationId;
     await client.send(ws.id, c, "HIDDEN_HISTORY_73542");
     await api.update(ws.id, c, value => { value.transport!.messages[0].status = "succeeded"; }, "fixture.historical-message");
     let value = await client.show(ws.id, c);

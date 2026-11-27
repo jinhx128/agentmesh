@@ -34,7 +34,7 @@ export function claimMessageExecution(value: Conversation, message: Message, par
     if (message.internal || message.executionId) reject("EXECUTION_NOT_FOUND");
     execution = ConversationExecutionSchema.parse({ id: `x-${randomUUID()}`, rootMessageId: message.id, ownerParticipantId: participantId, revision: 0, state: "active",
       budget: { calls: 0, maxCalls: 8, elapsedMs: 0, maxDurationMs: 300000 }, delegations: [], resultMessageId: null, closingMessageId: null,
-      ...(value.executionRootId && (value.fileScope?.grants.some(g => g.participantId === participantId && g.epoch === turn.epoch) || message.attachmentIds?.length
+      ...(value.executionRootId && (turn.permissionMode || value.fileScope?.grants.some(g => g.participantId === participantId && g.epoch === turn.epoch) || message.attachmentIds?.length
         || value.attachments?.some(attachment => attachmentAccess(value, attachment.id, participantId)))
         ? { files: { rootId: value.executionRootId, scopeRevision: value.fileScope?.revision ?? 0, evidence: [] } } : {}) });
     (value.executions ??= []).push(execution);
@@ -49,7 +49,9 @@ export function claimMessageExecution(value: Conversation, message: Message, par
   if (recipient !== participantId || message.delegationId && !edge) reject("EXECUTION_AUTHORITY_CONFLICT");
   if (edge) { turn.delegationId = edge.id; turn.delegationRevision = edge.revision; if (!message.reviewTask) edge.state = "running"; }
   turn.executionId = execution.id; turn.executionRevision = execution.revision; turn.reviewTask = message.reviewTask ?? false;
-  if (execution.files && (value.fileScope?.grants.some(g => g.participantId === participantId && g.epoch === turn.epoch) || message.attachmentIds?.length
+  // A delegated member can be the only member of an older team with a new permission grant.
+  if (!execution.files && turn.permissionMode && value.executionRootId) execution.files = { rootId: value.executionRootId, scopeRevision: value.fileScope?.revision ?? 0, evidence: [] };
+  if (!turn.permissionMode && execution.files && (value.fileScope?.grants.some(g => g.participantId === participantId && g.epoch === turn.epoch) || message.attachmentIds?.length
     || value.attachments?.some(a => a.permissions.some(p => p.participantId === participantId && p.epoch === turn.epoch)))) {
     turn.channel = "execution"; turn.executionEpoch = value.executionEpoch;
   }

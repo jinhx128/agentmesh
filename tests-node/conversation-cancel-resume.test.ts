@@ -1,3 +1,4 @@
+import { createLegacyConversation } from './helpers/legacy-conversation.js';
 import assert from "node:assert/strict";
 import test from "node:test";
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -57,7 +58,7 @@ else{emit({type:'text',sessionID:id,part:{type:'text',text}});emit({type:'step_f
   const executor = new ConversationExecutor(api, new NativeConversationRunner(api));
   try {
     const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(root + "/workspace");
-    const c = (await client.create({ workspaceId: ws.id, title: "cancel", mode: "single", primaryParticipantIndex: 0,
+    const c = (await createLegacyConversation(api, client, { workspaceId: ws.id, title: "cancel", mode: "single", primaryParticipantIndex: 0,
       participants: [{ profileId: "direct", name: "A", profile: { toolId: tool, model: "test", reasoningEffort: "none" } }] })).conversationId;
     const send = async (text: string) => { await client.send(ws.id, c, text); await executor.tick(); if (text !== "CANCEL_CURRENT") await executor.idle(); };
     const cancel = async () => {

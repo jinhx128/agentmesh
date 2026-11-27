@@ -5,22 +5,26 @@ import path from "node:path";
 import { ConversationSchema, type Conversation } from "@agentmesh/core";
 import { roomDirectory, syncRoomDirectory as trySyncRoomDirectory, withRoomTransaction } from "../rooms/transactions.js";
 
+import { packageOrigin } from '../workspaces/package-origins.js';
 import { readDirectoryIdentity, sameDirectoryIdentity, type DirectoryIdentity } from '../workspaces/identity.js';
 
 export const CLIENT_DATA_SCHEMA_VERSION = 1 as const;
 export type ConversationStorageOptions = { root?: string };
 export type ClientManifest = { schemaVersion: 1; clientId: string; createdAt: string; updatedAt: string };
 export type ActivityLink = { kind: "call" | "run"; id: string; workspaceId: string; conversationId: string | null; workItemId: string | null; createdAt: string };
-export type ClientWorkspace = DirectoryIdentity & { id: string; path: string; label: string; enabled?: boolean; confirmedLegacyDev?: number };
+export type ClientWorkspace = DirectoryIdentity & { id: string; path: string; label: string; enabled?: boolean; confirmedLegacyDev?: number; trustedPackageOrigins?: string[] };
 const ManifestKeys = ["schemaVersion", "clientId", "createdAt", "updatedAt"];
 const ActivityIndex = {
   parse(value: unknown): { schemaVersion: 1; entries: ActivityLink[]; workspaces?: ClientWorkspace[] } {
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("invalid Call/Run index");
     const v=value as Record<string,unknown>;
     if(v.schemaVersion!==1||!Array.isArray(v.entries)||Object.keys(v).some(k=>!['schemaVersion','entries','workspaces'].includes(k))) throw new Error("unsupported Call/Run index");
-    if(v.workspaces!==undefined && (!Array.isArray(v.workspaces)||v.workspaces.some(w=>!w||typeof w!=="object"||typeof w.id!=="string"||typeof w.path!=="string"||!path.isAbsolute(w.path)||typeof w.label!=="string"||!Number.isSafeInteger(w.dev)||!Number.isSafeInteger(w.ino)||(w.enabled!==undefined&&typeof w.enabled!=="boolean")||(w.volumeId!==undefined&&(typeof w.volumeId!=="string"||!/^[0-9A-F-]{36}$/.test(w.volumeId)))||(w.birthtimeMs!==undefined&&(!Number.isFinite(w.birthtimeMs)||w.birthtimeMs<=0))||(w.volumeId===undefined)!==(w.birthtimeMs===undefined)||(w.confirmedLegacyDev!==undefined&&(!Number.isSafeInteger(w.confirmedLegacyDev)||!w.volumeId))||Object.keys(w).some(k=>!["id","path","dev","ino","volumeId","birthtimeMs","confirmedLegacyDev","label","enabled"].includes(k)))))throw new Error("invalid client workspaces");
+    if(v.workspaces!==undefined && (!Array.isArray(v.workspaces)||v.workspaces.some(w=>!w||typeof w!=="object"||typeof w.id!=="string"||typeof w.path!=="string"||!path.isAbsolute(w.path)||typeof w.label!=="string"||!Number.isSafeInteger(w.dev)||!Number.isSafeInteger(w.ino)||(w.enabled!==undefined&&typeof w.enabled!=="boolean")||(w.volumeId!==undefined&&(typeof w.volumeId!=="string"||!/^[0-9A-F-]{36}$/.test(w.volumeId)))||(w.birthtimeMs!==undefined&&(!Number.isFinite(w.birthtimeMs)||w.birthtimeMs<=0))||(w.volumeId===undefined)!==(w.birthtimeMs===undefined)||(w.confirmedLegacyDev!==undefined&&(!Number.isSafeInteger(w.confirmedLegacyDev)||!w.volumeId))||Object.keys(w).some(k=>!["id","path","dev","ino","volumeId","birthtimeMs","confirmedLegacyDev","label","enabled","trustedPackageOrigins"].includes(k)))))throw new Error("invalid client workspaces");
     const workspaces=v.workspaces as ClientWorkspace[]|undefined;
-    for(const w of workspaces??[])assertId(w.id,"workspace id");
+    for (const w of workspaces ?? []) {
+      assertId(w.id, "workspace id");
+      if (w.trustedPackageOrigins !== undefined && (!Array.isArray(w.trustedPackageOrigins) || w.trustedPackageOrigins.length > 32 || w.trustedPackageOrigins.some(origin => typeof origin !== 'string' || packageOrigin(origin) !== origin))) throw Error('invalid workspace package origins');
+    }
     if(workspaces&&(new Set(workspaces.map(w=>w.id)).size!==workspaces.length||new Set(workspaces.map(w=>w.path)).size!==workspaces.length))throw new Error("duplicate client workspace");
     const entries=v.entries.map(e=>{
       if(!e||typeof e!=="object")throw new Error("invalid Call/Run index entry");
@@ -124,6 +128,18 @@ export class ConversationStorage {
   listActivity():ActivityLink[]{this.readManifest();return this.parseIndex().entries;}
   listClientWorkspaces():ClientWorkspace[]{this.readManifest();return this.parseIndex().workspaces??[];}
   async updateClientWorkspace(id:string,patch:{enabled?:boolean;label?:string}):Promise<ClientWorkspace>{assertId(id,"workspace id");if(patch.label!==undefined&&(!patch.label.trim()||patch.label.length>160))throw new Error("invalid workspace label");await this.initialize();return this.locked(()=>{const index=this.parseIndex(),workspace=index.workspaces?.find(w=>w.id===id);if(!workspace)throw new Error("workspace not found");if(patch.enabled!==undefined)workspace.enabled=patch.enabled;if(patch.label!==undefined)workspace.label=patch.label.trim();writeSecure(this.indexPath(),JSON.stringify(index));return workspace;});}
+  async trustPackageOrigin(id: string, origin: string, trusted: boolean) {
+    const normalized = packageOrigin(origin);
+    return this.locked(() => {
+      const index = this.parseIndex(), workspace = index.workspaces?.find(w => w.id === id && w.enabled !== false);
+      if (!workspace || !sameDirectoryIdentity(workspace, readDirectoryIdentity(workspace.path))) throw Error('WORKSPACE_IDENTITY_CHANGED');
+      const origins = new Set(workspace.trustedPackageOrigins);
+      if (trusted) origins.add(normalized); else origins.delete(normalized);
+      if (origins.size > 32) throw Error('PACKAGE_ORIGIN_LIMIT');
+      workspace.trustedPackageOrigins = [...origins].sort();
+      writeSecure(this.indexPath(), JSON.stringify(index));
+    });
+  }
   async activityRoot(workspaceId:string):Promise<string>{assertId(workspaceId,"workspace id");await this.initialize();return this.locked(()=>{const directory=path.join(this.root,"activity",workspaceId);mkdirDurably(directory,0o700);secureDir(path.dirname(directory));secureDir(directory);syncDirectoryChain(this.root,directory);return directory;});}
   async openWorkspace(directory:string, confirmLegacyWorkspaceId?: string):Promise<ClientWorkspace>{
     await this.initialize();return this.locked(()=>{

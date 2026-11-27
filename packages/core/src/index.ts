@@ -6,6 +6,7 @@ export * from "./work-items.js";
 export * from "./conversation-intents.js";
 export * from "./conversation-work-actions.js";
 export * from "./conversation-transport.js";
+export * from "./conversation-permissions.js";
 export * from "./delivery-failures.js";
 export * from "./conversation-attachments.js";
 

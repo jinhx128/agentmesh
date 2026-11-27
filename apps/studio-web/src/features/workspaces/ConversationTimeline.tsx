@@ -1,3 +1,4 @@
+import { PlanExecutionAction, planExecutionCommand } from "./PlanExecutionAction.js";
 import { BindingRetryActions } from "./BindingRetryActions.js";
 import { memo, useState } from "react";
 import { renderWebLinks } from "../../app/web-links.js";
@@ -18,7 +19,7 @@ type Message = NonNullable<ConversationView["transport"]>["messages"][number];
 const statusName = (s: string) => ({ queued: "已保存 · 排队中", running: "处理中", succeeded: "已送达", failed: "未完成", cancelled: "已取消", unknown: "结果待核对", needs_user_choice: "尚未投递", pending: "尚未投递", classifying: "旧版进程待核对", classified: "已确定", completed: "已完成", active: "执行中", paused: "已暂停", waiting_user: "等待你的补充", ready_for_user: "等待采纳" } as Record<string, string>)[s] ?? s;
 export function ConversationTimeline({ conversation, reconnecting, messages, entries, onCommand, onEvidence, receipts, onSelectReceipt, onRecovery, onAttachment, onEdit }: {
   conversation: ConversationView; reconnecting?: boolean; messages: Message[]; entries?: ConversationTimelineEntry[];
-  onCommand: (command: ConversationCommand, revision?: number) => Promise<void>;
+  onCommand: (command: ConversationCommand, revision?: number, requestId?: string) => Promise<void>;
   onChoice?: (message: Message) => void; onEvidence: (id: string) => void; receipts?: ReadonlyMap<string, MessageEvidence | string>; onSelectReceipt?: (id?: string) => void;
   onRecovery: () => void; onAttachment: (id: string) => void;
   onEdit?: (message: Message) => void;
@@ -77,16 +78,19 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     const showProgress = deliveryPending && !old && !waitingForStop && conversation.state === "active"
       && !conversation.pendingControl && (!queue?.frozen || waitingForConnection);
     const body = message.internal ? `历史工作步骤已派发给 ${recipients}，实际结果见成员回复与执行证据。` : coordinatorReport(round, message, member, lookup);
+    const executePlan = !old && planExecutionCommand(conversation, message, rounds.get(message.id));
     const article = <article key={message.id} className={`timeline-message${compact ? " is-grouped" : ""} ${message.senderParticipantId ? "is-agent" : "is-user"}`} data-message-id={message.id}>
       {!compact && <><span className={`timeline-avatar ${message.senderParticipantId && message.senderParticipantId === roles.primary ? "is-primary" : ""}`} aria-hidden="true">{message.senderParticipantId ? name.slice(0, 1) : "你"}</span>
       <div className="timeline-message-header"><strong title={name}>{name}</strong><span className="timeline-message-role" title={message.senderParticipantId ? undefined : recipientLabel}>{message.senderParticipantId ? memberRole(message.senderParticipantId, roles) || "会话成员" : recipientLabel}{message.disposition === "redirected" ? " · 已明确改投" : ""}</span></div></>}
       <div className="timeline-message-content">
+        {message.planOnly && !message.senderParticipantId && <span className="message-revision-label">先出方案 · 本轮只读</span>}
         {message.revisionOf && <span className="message-revision-label">修正版</span>}
         {message.senderParticipantId && !message.internal ? <MemberReply text={body}/> :
           <div className="timeline-message-text">{renderWebLinks(body, false, message.id)}</div>}
         {!!message.attachmentIds?.length && <div className="timeline-message-files">{message.attachmentIds.map(id => { const attachment = conversation.attachments?.find(a => a.id === id); return <button key={id} className="timeline-file-reference" onClick={() => onAttachment(id)}>▱ {attachment?.name ?? "附件不可用"}{attachment ? ` · ${attachment.size} 字节` : ""}</button>; })}</div>}
         {work && <details className="timeline-legacy-work"><summary>历史工作 · {work.goal.title} · {statusName(work.goal.state)}</summary><ul>{work.tasks.map(t => <li key={t.id}>{statusName(t.state)} · {t.title}{t.ownerId ? ` · ${member(t.ownerId)}` : ""}</li>)}</ul></details>}
         {message.previousVersions?.length ? <details className="timeline-message-version"><summary>修改前的版本（{message.previousVersions.length}）</summary>{message.previousVersions.map(v => <div key={v.revision}><small>版本 {v.revision + 1} · {v.addressedParticipantIds.map(member).join("、")} · {new Date(v.revisedAt).toLocaleString("zh-CN")}</small><p className="timeline-message-text">{renderWebLinks(v.text, false, `version:${v.revision}`)}</p>{v.attachmentIds.map(id => <button key={id} onClick={() => onAttachment(id)}>{conversation.attachments?.find(a => a.id === id)?.name ?? "旧附件"}</button>)}</div>)}</details> : null}
+        {executePlan && <PlanExecutionAction revision={conversation.revision} command={executePlan} disabled={reconnecting || conversation.state !== "active" || !!conversation.pendingControl || conversation.transport?.queue.frozen} onCommand={onCommand}/>}
         {!old && <IntentMessageActions message={message} onCommand={onCommand}/>}
         {deliveryProblem && message.intentStatus !== "failed" && <Alert color="orange" mt="xs">{deliveryExplanation(message.status, failureCode)}</Alert>}
         {(waitingForStop || deliveryProblem) && <div className="timeline-message-footer">

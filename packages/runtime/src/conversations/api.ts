@@ -29,6 +29,7 @@ import { changeQueuedMessage } from "./message-queue.js";
 import { lastUserMessage, messageRevisionStatus, reviseMessage } from "./message-revisions.js";
 import { conversationProfileFailure } from "./profile-validation.js";
 import { assertDirectoryIdentity } from '../workspaces/identity.js';
+import { pinPermissionRoot, requireFullAccessConfirmation, resetPermissionModesForRoot, setPermissionMode } from "./permission-settings.js";
 import { activityActor, activityNotice, activitySnapshot, conversationTimeline, recentConversationActivity } from "./activity.js";
 
 function json(response: ServerResponse, status: number, value: unknown) {
@@ -77,7 +78,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     const limit = maxBytes + extraBytes - (reserveControlSpace ? Math.min(64 * 1024, Math.floor(maxBytes / 4)) : 0);
     if (Buffer.byteLength(JSON.stringify(conversation)) > limit) throw new ApiError(413, "CONVERSATION_LIMIT_REACHED");
   };
-  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, primaryCoordination: conversation.primaryCoordination ?? false, lastUserMessageId: lastUserMessage(conversation)?.id ?? null, messageRevisionStatus: messageRevisionStatus(conversation), capabilities: { routingVersions: [1, 2], messageRevisions: true }, primaryChange: primaryChangeStatus(conversation),
+  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, trustedPackageOrigins: store.listClientWorkspaces().find(w => w.id === conversation.workspaceId)?.trustedPackageOrigins ?? [], primaryCoordination: conversation.primaryCoordination ?? false, lastUserMessageId: lastUserMessage(conversation)?.id ?? null, messageRevisionStatus: messageRevisionStatus(conversation), capabilities: { routingVersions: [1, 2], messageRevisions: true }, primaryChange: primaryChangeStatus(conversation),
     requestClosures: [...(conversation.executions ?? []).filter(e => !e.manualClose && !["completed", "cancelled"].includes(e.state)).map(e => ({ executionId: e.id, expectedRequestRevision: e.revision, messageId: e.rootMessageId, ...requestCloseStatus(conversation, { executionId: e.id }, store.root) })),
       ...(conversation.work ?? []).filter(w => !w.manualClose && !["completed", "cancelled"].includes(w.goal.state)).map(w => ({ workItemId: w.goal.id, expectedRequestRevision: w.goal.revision, messageId: w.authority.originMessageId, ...requestCloseStatus(conversation, { workItemId: w.goal.id }, store.root) }))].map(({ turnProofs: _proofs, ...safe }) => safe),
     ...(conversation.transport ? { transport: { queue: conversation.transport.queue,
@@ -125,7 +126,10 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     return { events: page, nextCursor: page.at(-1)?.sequence ?? cursor, hasMore: cursor + page.length < all.length };
   };
   const update = <T>(workspaceId: string, conversationId: string, operation: (value: Conversation) => T, kind: string, payload: Record<string, unknown> = {}): Promise<T> => serialize(async () => {
-    const value = read(workspaceId, conversationId), revision = value.revision, before = activitySnapshot(value), states = executionStateSnapshot(value), result = operation(value);
+    const value = read(workspaceId, conversationId), revision = value.revision, before = activitySnapshot(value), states = executionStateSnapshot(value);
+    const previousRoot = value.executionRoot;
+    const result = operation(value);
+    if (previousRoot !== value.executionRoot) resetPermissionModesForRoot(value, previousRoot);
     const cause = typeof payload.messageId === "string" ? payload.messageId : typeof payload.turnId === "string" ? value.turns?.find(t => t.id === payload.turnId)?.messageId : undefined;
     if (value.transport) append(value.transport, kind, null, { ...payload, conversationState: value.state, controlState: value.pendingControl?.state ?? null, executionStates: executionStateChanges(value, states, cause) }, activityNotice(value, before, kind, "runtime"));
     value.revision++; assertBound(value, false, recoveryBytes); await save(value, revision); return result;
@@ -192,7 +196,8 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
               || Object.keys(input).some(k => !["schemaVersion", "clientId", "requestId", "input"].includes(k))) throw new ApiError(400, "INVALID_ENVELOPE");
             const parsed = CreateConversationInputSchema.parse(input.input); assertConversationCreation(parsed);
             if (new Set(parsed.participants.map(p => p.name.trim())).size !== parsed.participants.length) throw new ApiError(400, "DUPLICATE_MEMBER_NAME");
-            if (!store.listClientWorkspaces().some(w => w.id === parsed.workspaceId)) throw new ApiError(404, "WORKSPACE_NOT_FOUND");
+            const workspace = store.listClientWorkspaces().find(w => w.id === parsed.workspaceId);
+            if (!workspace) throw new ApiError(404, "WORKSPACE_NOT_FOUND");
             const conversationId = `c-${digest([parsed.workspaceId, input.requestId]).slice(0, 40)}`;
             const hash = digest(parsed);
             const existing = store.list().find(c => c.id === conversationId && c.workspaceId === parsed.workspaceId);
@@ -201,6 +206,9 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
               if (receipt?.digest !== hash) throw new ApiError(409, "REQUEST_ID_CONFLICT");
               return receipt.result;
             }
+            const permissionMode = parsed.permissionMode ?? "workspace-write";
+            const fullAccessMembers = parsed.participants.filter(p => (p.permissionMode ?? permissionMode) === "full-access");
+            if (permissionMode === "full-access" || fullAccessMembers.length) requireFullAccessConfirmation(parsed.confirmedFullAccess, fullAccessMembers);
             // Profile discovery has a bounded worker pool. Validate in order so
             // one team cannot exhaust it just by containing several tools.
             const participants: Conversation["participants"] = [];
@@ -211,15 +219,16 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
                 try { profile = await options.validateProfile(p.profile); }
                 catch (error) { const failure = conversationProfileFailure(error); throw new ApiError(failure.status, failure.code, { participantIndex: participants.length }); }
               }
-              participants.push({ profileId: p.profileId, name: p.name, ...(profile ? { profile, toolId: profile.toolId, configRevision: 0 } : {}), id: randomUUID(), enabled: true,
+              participants.push({ profileId: p.profileId, name: p.name, permissionMode: p.permissionMode, ...(profile ? { profile, toolId: profile.toolId, configRevision: 0 } : {}), id: randomUUID(), enabled: true,
                 joinedSequence: 0, leftSequence: null, sessionEpoch: 1, configHash: profile ? digest(profile) : null });
             }
             const transport: ConversationTransport = { queue: { frozen: false, reason: "none", ownerInstanceId: context.instanceId }, messages: [], events: [], receipts: [] };
             const receipt = { conversationId, revision: 0, sequence: 1 };
             transport.receipts.push({ requestId: input.requestId, digest: hash, result: receipt });
             const value: Conversation = { schemaVersion: 1, id: conversationId, workspaceId: parsed.workspaceId, title: parsed.title,
-              state: "active", primaryParticipantId: participants[parsed.primaryParticipantIndex].id, primaryRevision: 0, primaryCoordination: parsed.primaryCoordination ?? true,
+              state: "active", permissionMode, primaryParticipantId: participants[parsed.primaryParticipantIndex].id, primaryRevision: 0, primaryCoordination: parsed.primaryCoordination ?? true,
               participants, historyGrants: [], providerSessionBindings: [], executionRootId: null, executionEpoch: 1, revision: 0, transport };
+            pinPermissionRoot(value, workspace);
             append(transport, "conversation.created", input.requestId, { conversationId }, activityNotice(value, undefined, "conversation.created", activityActor(input.clientId as string)));
             assertBound(value, true); await save(value);
             return receipt;
@@ -342,6 +351,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             transport.receipts.push({ requestId: envelope.requestId, digest: hash, result }); assertBound(value, true); await save(value, revision); return result;
           }
           if (command.kind === "send" || command.kind === "intent.submit" || command.kind === "work.create" || command.kind === "message.revise") {
+            if ("planOnly" in command && command.planOnly) pinPermissionRoot(value, store.listClientWorkspaces().find(w => w.id === workspaceId));
             if(command.attachmentIds?.length&&!value.executionRoot){const w=store.listClientWorkspaces().find(w=>w.id===workspaceId)!;value.executionRoot={id:`source:${workspaceId}`,workspaceId,path:w.path,...assertDirectoryIdentity(w.path,w),kind:"source"};value.executionRootId=value.executionRoot.id;value.fileScope??={revision:0,grants:[]};}
             for (const attachmentId of command.attachmentIds ?? []) {
               try {validateWorkspaceReference(store,value,attachmentId);}catch{throw new ApiError(409,"FILE_REFERENCE_STALE");}
@@ -356,6 +366,11 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             for(const grant of command.grants)files.target(workspaceId,grant.path,grant.kind==='file');
             if(!value.executionRoot){value.executionRoot={id:`source:${workspaceId}`,workspaceId,path:workspace.path,...assertDirectoryIdentity(workspace.path,workspace),kind:'source'};value.executionRootId=value.executionRoot.id;}
             configureFileScope(value,command);
+          } else if (command.kind === "registry.trust") {
+            try { await store.trustPackageOrigin(workspaceId, command.origin, command.trusted); }
+            catch (error) { throw new ApiError(409, error instanceof Error ? error.message : 'INVALID_PACKAGE_ORIGIN'); }
+          } else if (command.kind === "permission.set" || command.kind === "member.permission.set") {
+            setPermissionMode(value, command, store.listClientWorkspaces().find(w => w.id === workspaceId));
           } else if (command.kind === "coordination.set") {
             value.primaryCoordination = command.enabled;
           } else if (command.kind === "primary.set" || command.kind === "member.remove" || command.kind === "work.handoff") {
@@ -392,7 +407,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           } else if (command.kind === "intent.submit") {
             if (value.pendingControl?.kind === "delete") throw new ApiError(409, "CONVERSATION_DELETING");
             messageId = randomUUID();
-            transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text, ...routing!, createdAt: new Date().toISOString(), status: "queued", ...(options.classifyMessages && command.routingVersion === undefined ? { intentStatus: "pending" as const, intentSource: "natural" as const } : {}), attachmentIds: command.attachmentIds ?? [] });
+            transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text, ...(command.planOnly ? { planOnly: true } : {}), ...routing!, createdAt: new Date().toISOString(), status: "queued", ...(options.classifyMessages && command.routingVersion === undefined ? { intentStatus: "pending" as const, intentSource: "natural" as const } : {}), attachmentIds: command.attachmentIds ?? [] });
           } else if (command.kind === "message.deliver") {
             const target = transport.messages.find(message => message.id === command.messageId);
             if (!target || target.internal || target.senderParticipantId || target.workItemId || !["queued", "needs_user_choice", "failed"].includes(target.status) || !["pending", "needs_user_choice", "failed"].includes(target.intentStatus ?? "")) throw new ApiError(409, "MESSAGE_NOT_AWAITING_DELIVERY");
@@ -477,6 +492,8 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             expandHistoryGrant(value, command);
           } else if (command.kind === "invite") {
             if (value.participants.some(participant => participant.name === command.participant.name)) throw new ApiError(409, "DUPLICATE_MEMBER_NAME");
+            if ((command.participant.permissionMode ?? value.permissionMode) === "full-access") requireFullAccessConfirmation(command.confirmedFullAccess, [command.participant]);
+            if (command.participant.permissionMode || value.permissionMode) pinPermissionRoot(value, store.listClientWorkspaces().find(w => w.id === workspaceId));
             validateHistorySelection(value, command.grant);
             const selected = new Set(command.grant.selectedMessageIds);
             const profile = command.participant.profile;
@@ -487,7 +504,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             }
             if (!validated) throw new ApiError(400, "PROFILE_REQUIRED");
             if (selected.size < transport.messages.length && !await options.validateHistoryIsolation?.(validated)) throw new ApiError(409, "HISTORY_ISOLATION_UNVERIFIED");
-            const participant = { profileId: command.participant.profileId, name: command.participant.name,
+            const participant = { profileId: command.participant.profileId, name: command.participant.name, permissionMode: command.participant.permissionMode,
               ...(selected.size < transport.messages.length && validated.toolId === "opencode-cli" ? { historyIsolation: "opencode2-v1" as const } : {}),
               ...(selected.size < transport.messages.length && validated.toolId === "codex-cli" ? { historyIsolation: "codex-v1" as const } : {}),
               ...(selected.size < transport.messages.length && validated.toolId === "antigravity-cli" ? { historyIsolation: "antigravity-v1" as const } : {}),
@@ -502,7 +519,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (value.pendingControl?.kind === "delete") throw new ApiError(409, "CONVERSATION_DELETING");
             messageId = randomUUID();
             transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text,
-              ...routing!, createdAt: new Date().toISOString(), status: "queued", attachmentIds: command.attachmentIds ?? [], ...(options.classifyMessages && command.routingVersion === undefined ? { intentStatus: "pending" as const, intentSource: "natural" as const } : {}) });
+              ...(command.planOnly ? { planOnly: true } : {}), ...routing!, createdAt: new Date().toISOString(), status: "queued", attachmentIds: command.attachmentIds ?? [], ...(options.classifyMessages && command.routingVersion === undefined ? { intentStatus: "pending" as const, intentSource: "natural" as const } : {}) });
           } else if (command.kind === "retry") {
             const message = transport.messages.find(message => message.id === command.messageId);
             if (!message) throw new ApiError(404, "NOT_FOUND");
@@ -532,6 +549,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           if (routing?.routing?.mode === "coordinated") assertDelegationWaitGraph(value);
           const event = append(transport, command.kind === "send" ? "message.accepted" : `conversation.${command.kind}`, envelope.requestId,
             { ...(messageId ? { messageId } : {}), state: value.state, ...(command.kind === "primary.set" ? { primaryParticipantId: value.primaryParticipantId, primaryRevision: value.primaryRevision } : {}),
+              ...(command.kind === "permission.set" || command.kind === "member.permission.set" ? { permissionMode: command.permissionMode, ...(command.kind === "member.permission.set" ? { participantId: command.participantId } : {}) } : {}),
               ...(command.kind === "message.revise" ? { revisedMessageId: command.messageId } : {}),
               ...(command.kind === "member.remove" ? { participantId: command.participantId, pendingMessages: command.pendingMessages ?? null } : {}),
               ...(command.kind === "work.handoff" ? { workItemId: command.workItemId, targetParticipantId: command.targetParticipantId, authorityRevision: command.expectedAuthorityRevision + 1, reason: command.reason } : {}) },

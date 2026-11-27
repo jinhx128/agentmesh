@@ -53,6 +53,7 @@ export function MessageRevisionComposer({ client, conversation, draft, onDraft, 
   return <div className="message-revision-composer">
     <div className="message-revision-heading"><span><strong>修改第 {draft.message.sequence} 条消息</strong><small>提交后停止原请求，确认退出后复用原会话；已发生的文件变更保留。</small></span><Button size="compact-xs" variant="subtle" disabled={busy || uploading || !!draft.pending} onClick={onCancel}>放弃修改</Button></div>
     {(error || stale && !draft.pending) && <p className="message-revision-error" role="alert">{error ?? "已有更新的用户消息，当前草稿已保留，无法再修改这一条。"}</p>}
+    {draft.message.planOnly && <p className="member-settings-status">先出方案 · 修改后的消息及其分工仍按只读运行。</p>}
     {draft.pending && !busy && <p className="message-revision-error" role="status">提交结果尚待核对，请使用同一请求核对结果。</p>}
     {draft.pending ? <Button size="xs" loading={busy} onClick={() => void submit()}>核对提交结果</Button> : <fieldset disabled={busy}>
       <ConversationComposer client={client} conversation={conversation} text={draft.text} onText={text => changeDraft({ text })} options={draft.options} onOptions={options => changeDraft({ options })} busy={busy || stale || !!updatingCoordination} onCoordinationChange={onCoordinationChange} messageOnly draftScope={`revision:${draft.message.id}`} onUploadBusy={setUploading} submitLabel="修改并重新发送" onSubmit={submit}/>

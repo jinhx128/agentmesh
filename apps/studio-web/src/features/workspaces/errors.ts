@@ -3,6 +3,10 @@ import { isRuntimeConnectionError } from "./connection.js";
 import { memberProfileErrorMessage, type MemberChoice } from "./model.js";
 
 const messages: Record<string, string> = {
+  INVALID_PACKAGE_ORIGIN: "请使用有效的 HTTPS 包源地址，仅含主机和可选端口。",
+  PACKAGE_ORIGIN_LIMIT: "当前工作空间最多信任 32 个自定义包源，请先移除不再使用的来源。",
+  FULL_ACCESS_CONFIRMATION_REQUIRED: "请重新核对将获得完全访问的成员并确认。",
+  PERMISSION_ROOT_CHANGED: "工作目录已变化。请重新选择并核对目录后设置权限。",
   MESSAGE_NOT_LAST_USER: "现在已有更新的用户消息，只能修改最后一条。编辑草稿已保留，请核对后处理。",
   MESSAGE_REVISION_CONFLICT: "这条消息已被修改，编辑草稿已保留。请对照最新版本后重新打开修改。",
   MESSAGE_REVISION_WAITING: "原请求仍在停止，请等待退出确认后再提交修改，草稿已保留。",

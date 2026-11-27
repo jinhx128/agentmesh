@@ -2,6 +2,7 @@ import { Alert, Button, Checkbox, Modal, Select, Tooltip } from "@mantine/core";
 import { useEffect, useState } from "react";
 import type { ConversationCommand, ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
+import { SessionPermissionControl } from "./SessionPermissions.js";
 import { memberInitial, type MemberChoice } from "./model.js";
 import { useToolCatalog } from "./useToolCatalog.js";
 import { MemberEditor, type HistoryCapability } from "./NewConversation.js";
@@ -88,6 +89,7 @@ export function MemberActions({ conversation, client, onCommand }: {
       </div>
       {primaryBusy && <div className="member-primary-busy" role="status"><span>{primaryReasonText}</span>{primaryReason?.messageId && <button type="button" onClick={() => { setSelected(undefined); requestAnimationFrame(() => { const node = [...document.querySelectorAll<HTMLElement>("[data-message-id]")].find(node => node.dataset.messageId === primaryReason.messageId); if (node) node.scrollIntoView({ block: "center", behavior: "smooth" }); else setError("原请求在更早消息中，请读取更早消息后查看。"); }); }}>查看原请求</button>}</div>}
       {error && <ConversationErrorNotice message={error}/>}
+      {target && <SessionPermissionControl key={target.id} conversation={conversation} member={target} disabled={busy} onCommand={onCommand}/>}
       {profile && <><MemberEditor plain fixedTool member={profile} tools={tools.length ? tools : [{ id: profile.toolId, name: profile.toolId, found: true, supported: true, version: "" }]} client={client} onChange={next => { if (next.model !== profile.model || next.reasoningEffort !== profile.reasoningEffort) setCapability(undefined); setProfile(next); }} showHistoryIsolation={!!target?.historyIsolation} onCapability={setCapability}/>
         <div className="member-settings-session"><Checkbox checked={replaceSession} onChange={event => setReplaceSession(event.currentTarget.checked)} label="允许在当前回合结束后启用新的工具会话" description="旧工具中的记忆可能不保留，聊天记录与访问范围不变。"/></div></>}
       <div className="member-settings-removal">

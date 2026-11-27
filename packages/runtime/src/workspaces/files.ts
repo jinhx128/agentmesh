@@ -1,3 +1,5 @@
+import type { ConversationPermissionMode } from '@agentmesh/core';
+import { ordinaryTarget } from './ordinary-files.js';
 import { createHash, randomUUID } from "node:crypto";
 import { constants, lstatSync, opendirSync, realpathSync, renameSync, writeFileSync, openSync, closeSync, fsyncSync, readSync, fstatSync, unlinkSync } from "node:fs";
 import type { Stats } from "node:fs";
@@ -29,7 +31,7 @@ export type WorkspaceFilePreview = {
     binary: boolean;
 };
 export class WorkspaceFileService {
-    constructor(private readonly resolveWorkspace: (id: string) => ClientWorkspace | undefined, private readonly protectedPaths: string[] = []) { }
+    constructor(private readonly resolveWorkspace: (id: string) => ClientWorkspace | undefined, private readonly protectedPaths: string[] = [], private readonly permissionMode?: ConversationPermissionMode) { }
     root(id: string): ClientWorkspace {
         const w = this.resolveWorkspace(id);
         if (!w || w.enabled === false)
@@ -41,8 +43,9 @@ export class WorkspaceFileService {
                 throw new Error("FILE_AUTHORITY_OVERLAP");
         return w;
     }
-    target(id: string, relative: string, allowMissing = false): string {
+    target(id: string, relative: string, allowMissing = false, write = false): string {
         const w = this.root(id);
+        if (this.permissionMode) return ordinaryTarget(w.path, relative, this.permissionMode, this.protectedPaths, write, allowMissing);
         if (typeof relative !== "string" || relative.length > 4096 || relative.includes("\\") || relative.includes("\0") || relative.includes("\uFFFD") || path.isAbsolute(relative) || /^[A-Za-z]:/.test(relative) || relative && relative.split("/").some(p => !p || p === "." || p === ".." || privateNames.has(p.toLowerCase())))
             throw new Error("FILE_PATH_DENIED");
         let current = w.path;
@@ -76,6 +79,9 @@ export class WorkspaceFileService {
                     throw new Error("FILE_LIST_LIMIT");
                 if (privateNames.has(item.name.toLowerCase()) || item.name.includes("\uFFFD"))
                     continue;
+                if (this.permissionMode) {
+                    try { this.target(id, path.join(relative, item.name)); } catch { continue; }
+                }
                 const entry = lstatSync(path.join(absolute, item.name));
                 if (entry.isSymbolicLink() || !entry.isFile() && !entry.isDirectory() || entry.isFile() && entry.nlink !== 1)
                     continue;
@@ -151,10 +157,10 @@ export class WorkspaceFileService {
         hash: string;
         size: number;
     } {
-        const absolute = this.target(id, relative, true);
+        const absolute = this.target(id, relative, true, true);
         if (!relative || Buffer.byteLength(content) > MAX_EDIT)
             throw new Error("FILE_WRITE_INVALID");
-        const verify = () => { this.target(id, relative, true); const s = lstatSync(absolute, { throwIfNoEntry: false }); if (!s) {
+        const verify = () => { if (this.target(id, relative, true, true) !== absolute) throw Error("FILE_VERSION_CONFLICT"); const s = lstatSync(absolute, { throwIfNoEntry: false }); if (!s) {
             if (expectedHash !== null)
                 throw new Error("FILE_VERSION_CONFLICT");
         }
@@ -173,9 +179,11 @@ export class WorkspaceFileService {
         finally {
             closeSync(fd);
         }
+        let renamed = false;
         try {
             verify();
             renameSync(temp, absolute);
+            renamed = true;
             const dir = openSync(path.dirname(absolute), constants.O_RDONLY);
             try {
                 fsyncSync(dir);
@@ -184,9 +192,13 @@ export class WorkspaceFileService {
                 closeSync(dir);
             }
         }
+        catch (error) {
+            if (renamed) throw Error('FILE_WRITE_OUTCOME_UNKNOWN', {cause: error});
+            throw error;
+        }
         finally {
             try {
-                unlinkSync(temp);
+                if (!renamed) unlinkSync(temp);
             }
             catch (e) {
                 if ((e as NodeJS.ErrnoException).code !== "ENOENT")
@@ -196,9 +208,10 @@ export class WorkspaceFileService {
         return { path: relative, hash: fileDigest(content), size: Buffer.byteLength(content) };
     }
     delete(id: string, relative: string, expectedHash: string): void {
+        this.target(id, relative, false, true);
         const file = this.read(id, relative);
         if (file.size > MAX_EDIT || fileDigest(file.bytes) !== expectedHash)
             throw new Error("FILE_VERSION_CONFLICT");
-        unlinkSync(this.target(id, relative));
+        unlinkSync(this.target(id, relative, false, true));
     }
 }

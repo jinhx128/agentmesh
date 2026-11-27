@@ -1,9 +1,17 @@
+import path from 'node:path';
 import type { Conversation, ConversationCommand } from '@agentmesh/core';
 import { assertParticipantIdle, replaceParticipantEpoch, ConversationControlError } from '../conversations/lifecycle.js';
 export function fileAccess(value: Conversation, memberId: string, rootId: string, relative: string): 'read' | 'edit' | null {
     const member = value.participants.find(p => p.id === memberId && p.enabled);
     if (!member || rootId !== (value.executionRootId ?? `source:${value.workspaceId}`))
         return null;
+    const mode = member.permissionMode ?? value.permissionMode;
+    if (mode) return mode === 'read-only' ? 'read' : 'edit'; // The filesystem checks the actual target and turn scope on every operation.
+    if (path.isAbsolute(relative)) {
+        if (!value.executionRoot) return null;
+        relative = path.relative(value.executionRoot.path, relative);
+        if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return null;
+    }
     const grants = value.fileScope?.grants.filter(g => g.participantId === memberId && g.epoch === member.sessionEpoch && (g.path === relative || g.kind === 'directory' && (!g.path || relative.startsWith(g.path + '/')))) ?? [];
     return grants.some(g => g.access === 'edit') ? 'edit' : grants.length ? 'read' : null;
 }

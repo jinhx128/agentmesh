@@ -2,6 +2,9 @@ import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "nod
 import os from "node:os";
 import path from "node:path";
 import { ConversationIntentProposalSchema, type Conversation, type ConversationIntentProposal, type ConversationProfile } from "@agentmesh/core";
+import { randomUUID } from "node:crypto";
+import { boundedProviderLaunch, supportsBoundedProvider } from "./native-boundary.js";
+import { isPlanOnlyRequest } from "./permission-settings.js";
 import { prepareConversationProvider } from "./provider.js";
 import { startInvocationProcess } from "../invocations/process.js";
 import { readRoomProviderFinal } from "../adapters/room-capabilities.js";
@@ -42,13 +45,14 @@ export class ConversationIntentClassifier {
   constructor(private readonly queueLimit = 64, private readonly maxQueueMs = 20_000, private readonly classificationProfile?: ConversationProfile) {}
   async classifyWithProfile(profile: ConversationProfile, conversationId: string, messageId: string, text: string,
     choices: Array<{ id: string; name: string }>, defaults: string[], signal?: AbortSignal,
-    workCandidates: Array<{ id: string; state: string }> = []): Promise<ConversationIntentProposal> {
+    workCandidates: Array<{ id: string; state: string }> = [], bounded = false): Promise<ConversationIntentProposal> {
     if (!choices.length || !defaults.length || defaults.some(id => !choices.some(choice => choice.id === id))) throw new Error("INTENT_RECIPIENT_INVALID");
     await this.acquire();
     let directory: string | undefined, processPending = false;
     try {
       signal?.throwIfAborted();
-      const provider = await prepareConversationProvider(profile);
+      const provider = await prepareConversationProvider(profile, { historyIsolation: bounded, bounded });
+      if (bounded && !supportsBoundedProvider(profile.toolId, provider.isolationContract)) throw Error("NATIVE_PERMISSION_CHANNEL_UNAVAILABLE");
       directory = realpathSync(mkdtempSync(path.join(os.tmpdir(), "agentmesh-intent-classifier-")));
       const cwd = path.join(directory, "cwd"); mkdirSync(cwd, { mode: 0o700 });
       const recovery = { schemaVersion: 1, kind: "intent-classifier", conversationId, messageId, owner: { pid: process.pid, host: os.hostname() }, createdAt: new Date().toISOString() };
@@ -57,10 +61,15 @@ export class ConversationIntentClassifier {
       const recoveryFile = path.join(directory, "recovery.json");
       writeFileSync(recoveryFile, JSON.stringify(recovery), { mode: 0o600, flag: "wx" });
       const prompt = intentClassifierPrompt(text, choices, defaults, workCandidates);
-      const invocation = provider.classifier(prompt, cwd);
+      const state = path.join(directory, "state");
+      if (bounded) mkdirSync(state, { mode: 0o700 });
+      const invocation = bounded ? provider.invocation(prompt, cwd, {mode:"fresh",sessionId:randomUUID()}, state) : provider.classifier(prompt, cwd);
+      const command = provider.execution.resolvedCommand, args = invocation.command.slice(1);
+      const launch = bounded ? boundedProviderLaunch({toolId: profile.toolId, contract: provider.isolationContract, command, args,
+        cwd, state, sourceEnv: provider.execution.env, env: {...provider.execution.env, ...invocation.env}}) : {command, args, env: provider.execution.env};
       processPending = true;
-      const output = await startInvocationProcess({ command: provider.execution.resolvedCommand, args: invocation.command.slice(1), stdin: invocation.stdin,
-        cwd, env: provider.execution.env, timeoutMs: 10_000, signal, maxOutputBytes: 512 * 1024,
+      const output = await startInvocationProcess({ ...launch, stdin: invocation.stdin,
+        cwd, timeoutMs: 10_000, signal, maxOutputBytes: 512 * 1024,
         onEvent: event => { if (event.type === "started") writeFileSync(recoveryFile, JSON.stringify({ ...recovery, state: "running", processGroup: { pid: event.pid, host: os.hostname() } }), { mode: 0o600 }); },
       }).result;
       processPending = !output.closeConfirmed || !output.processGroupGone;
@@ -88,9 +97,11 @@ export class ConversationIntentClassifier {
     const profile = value.participants.find(member => member.id === defaults[0] && member.enabled)?.profile;
     if (!profile) return Promise.reject(new Error("INTENT_CLASSIFIER_PROFILE_REQUIRED"));
     const classificationProfile = this.classificationProfile?.toolId === profile.toolId ? this.classificationProfile : profile;
+    const message = value.transport?.messages.find(item => item.id === messageId);
+    const bounded = !!(value.permissionMode || value.participants.some(member => member.enabled && member.permissionMode) || (message && isPlanOnlyRequest(value, message)));
     return this.classifyWithProfile(classificationProfile, value.id, messageId, text,
       value.participants.filter(p => p.enabled).map(p => ({ id: p.id, name: p.name })), defaults, signal,
-      (value.work ?? []).map(work => ({ id: work.goal.id, state: work.goal.state })));
+      (value.work ?? []).map(work => ({ id: work.goal.id, state: work.goal.state })), bounded);
   }
   private async acquire(): Promise<void> {
     if (!this.busy) { this.busy = true; return; }

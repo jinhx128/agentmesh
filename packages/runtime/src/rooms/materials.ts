@@ -108,10 +108,13 @@ const defaultIO: RoomMaterialIO = {
     request.on("error", reject); request.end();
   }),
 };
-async function acquireMaterial(workspace: string, initial: string, options: Required<RoomMaterialOptions>, authorize: (locator: string, hop: number, phase: "reserve" | "connect") => Promise<void>) {
+async function acquireMaterial(workspace: string, initial: string, options: Required<RoomMaterialOptions>, authorize: (locator: string, hop: number, phase: "reserve" | "connect") => Promise<void>, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const controller = new AbortController();
   const timeout = new Promise<never>((_resolve, reject) => controller.signal.addEventListener("abort", () => reject(new RoomCommandError("资料读取超时")), { once: true }));
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs);
+  const cancel = () => controller.abort();
+  signal?.addEventListener("abort", cancel, { once: true });
+  const timer = setTimeout(cancel, options.timeoutMs);
   try {
     return await Promise.race([timeout, (async () => {
       let locator = initial;
@@ -144,7 +147,16 @@ async function acquireMaterial(workspace: string, initial: string, options: Requ
       }
       throw new RoomCommandError("资料重定向超过上限");
     })()]);
-  } finally { clearTimeout(timer); controller.abort(); }
+  } finally { clearTimeout(timer); signal?.removeEventListener("abort", cancel); controller.abort(); }
+}
+/** Shares only the bounded public-HTTP reader; grants come from the calling conversation. */
+export async function readPublicText(url: string, allowed: ReadonlySet<string>, signal?: AbortSignal, io = defaultIO) {
+  const authorize = async (locator: string) => {
+    const target = new URL(locator);
+    if (target.protocol !== 'https:' || target.username || target.password || !allowed.has(target.href)) throw Error('PUBLIC_URL_APPROVAL_REQUIRED');
+  };
+  const result = await acquireMaterial('', url, { io, maxBytes: 256 * 1024, timeoutMs: 15000 }, authorize, signal);
+  return result.bytes.toString('utf8');
 }
 const provisionScope = { idempotencyKey: z.string().min(1).max(160), goalId: z.string().min(1), goalGeneration: z.number().int().positive(), memberId: z.string().min(1), maxUses: z.number().int().min(1).max(100) };
 export const RoomMaterialProvisionSchema = z.union([

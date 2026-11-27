@@ -56,6 +56,10 @@ export async function purgeConversationData(store: ConversationStorage, workspac
       if (/^[a-f0-9]{64}$/.test(name)) removeDirectoryWithin(nativeRoot, path.join(nativeRoot, name));
       const antigravityRoot = path.join(path.dirname(store.root), path.basename(store.root) + ".provider-sessions", "antigravity");
       if (/^[a-f0-9]{64}$/.test(name)) removeDirectoryWithin(antigravityRoot, path.join(antigravityRoot, name));
+      for (const toolId of ["claude-code-cli", "opencode-cli"]) {
+        const root = path.join(path.dirname(store.root), path.basename(store.root) + ".provider-sessions", toolId);
+        if (/^[a-f0-9]{64}$/.test(name)) removeDirectoryWithin(root, path.join(root, name));
+      }
       removeDirectoryWithin(store.root, directory);
     }
   }

@@ -1,15 +1,17 @@
 import { Modal, Tabs } from "@mantine/core";
 import { useEffect, useState } from "react";
-import type { ConversationEvent, ConversationView } from "@agentmesh/sdk";
+import type { ConversationCommand, ConversationEvent, ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
 import { formatLocalDateTime } from "../../app/time.js";
 import { ConversationInfoFiles } from "./ConversationInfoFiles.js";
+import { TrustedPackageSources } from "./TrustedPackageSources.js";
+import { MemberPermissionLimits, permissionLabel } from "./SessionPermissions.js";
 import { composerControl } from "./composer-control.js";
 import { conversationErrorMessage } from "./errors.js";
 import type { ToolOption, WorkspaceMeta } from "./model.js";
 import { ConversationRecentActivity } from "./ConversationRecentActivity.js";
 
-type Info = { conversation: ConversationView; workspace?: WorkspaceMeta; tools: ToolOption[]; reconnecting: boolean; busy: boolean; onResume: () => Promise<void> };
+type Info = { conversation: ConversationView; workspace?: WorkspaceMeta; tools: ToolOption[]; reconnecting: boolean; busy: boolean; onResume: () => Promise<void>; onCommand: (command: ConversationCommand, revision?: number) => Promise<void> };
 
 function MemberList({ conversation, tools }: Pick<Info, "conversation" | "tools">) {
   const current = conversation.participants.filter(member => member.enabled);
@@ -29,6 +31,8 @@ function MemberList({ conversation, tools }: Pick<Info, "conversation" | "tools"
             <div><dt>模型</dt><dd>{profile.model}</dd></div>
             <div><dt>思考强度</dt><dd>{profile.reasoningEffort && profile.reasoningEffort !== "none" ? profile.reasoningEffort : "工具默认"}</dd></div>
           </dl>}
+          <p>{member.permissionMode ? "成员权限" : "跟随会话"} · {permissionLabel(member.permissionMode ?? conversation.permissionMode)}</p>
+          <MemberPermissionLimits conversation={conversation} member={member}/>
           {!!grants?.length && <p>{selected.size ? `旧记录已选 ${selected.size} 条` : "未选择旧记录"}</p>}
         </div>
       </li>;
@@ -61,7 +65,7 @@ function SessionStatus({ conversation, reconnecting, busy, onResume }: Pick<Info
   return <>{control === "deleted" ? "已删除" : "会话已连接"}</>;
 }
 
-function InfoTabs({ conversation, workspace, tools, reconnecting, busy, onResume, client, createdAt, onAttachment }: Info & { client: StudioApiClient; createdAt?: string | null; onAttachment: (id: string) => void }) {
+function InfoTabs({ conversation, workspace, tools, reconnecting, busy, onResume, onCommand, client, createdAt, onAttachment }: Info & { client: StudioApiClient; createdAt?: string | null; onAttachment: (id: string) => void }) {
   const primary = conversation.participants.find(member => member.id === conversation.primaryParticipantId);
   const isTeam = conversation.participants.filter(member => member.enabled).length > 1;
   const root = conversation.executionRoot;
@@ -71,6 +75,7 @@ function InfoTabs({ conversation, workspace, tools, reconnecting, busy, onResume
       <div className="info-heading"><h3>{conversation.title}</h3></div>
       <dl className="info-facts">
         <div><dt>会话状态</dt><dd><SessionStatus conversation={conversation} reconnecting={reconnecting} busy={busy} onResume={onResume}/></dd></div>
+        <div><dt>会话操作权限</dt><dd>{permissionLabel(conversation.permissionMode)}</dd></div>
         {createdAt && <div><dt>创建时间</dt><dd><time dateTime={createdAt}>{formatLocalDateTime(createdAt)}</time></dd></div>}
         {primary && <div><dt>主 Agent</dt><dd>{primary.name}</dd></div>}
         {isTeam && <div><dt>主 Agent 全程协调</dt><dd>{conversation.primaryCoordination ? "开启" : "关闭"}</dd></div>}
@@ -79,6 +84,7 @@ function InfoTabs({ conversation, workspace, tools, reconnecting, busy, onResume
         {workspace?.path && <div><dt>目录</dt><dd>{workspace.path}</dd></div>}
         {root?.path && root.path !== workspace?.path && <div><dt>执行目录</dt><dd>{root.path}</dd></div>}
       </dl>
+      <TrustedPackageSources conversation={conversation} disabled={reconnecting || busy || conversation.state === "deleted"} onCommand={onCommand}/>
     </Tabs.Panel>
     <Tabs.Panel value="members"><MemberList conversation={conversation} tools={tools}/></Tabs.Panel>
     <Tabs.Panel value="files"><ConversationInfoFiles client={client} conversation={conversation} onAttachment={onAttachment}/></Tabs.Panel>

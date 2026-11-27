@@ -1,8 +1,9 @@
+import { SessionPermissionControl } from "./SessionPermissions.js";
 import { ComposerRecipientPicker } from "./ComposerRecipientPicker.js";
 import { MessageActionButton } from "./MessageActionButton.js";
 import { Alert, Button, Group, Modal, Stack, Text, Textarea } from "@mantine/core";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import type { ConversationView } from "@agentmesh/sdk";
+import type { ConversationView, ConversationCommand } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
 import { AttachmentComposer, AttachmentPickerButton, type AttachmentComposerHandle } from "./AttachmentComposer.js";
 import { allowsEveryoneMention, everyoneMention, conversationSlashCommands, insertConversationSlash, parseConversationComposer, composerAddressing, composerRoute, composerRoutingVersion, coordinatedLabel, type ComposerResult, type DraftAddressing } from "./composer.js";
@@ -11,6 +12,7 @@ import { conversationErrorMessage } from "./errors.js";
 const controlLabels = { resume: "继续", stopping: "停止中", reconcile: "待核对", restoring: "恢复中", deleted: "已删除" };
 
 const commandOptions = {
+    先出方案: { description: "本条消息及其分工只读，先提交方案", icon: "M4 3h12v14H4zM7 7h6M7 10h6M7 13h3" },
     进度: { description: "查看消息执行与队列状态", icon: "M3 13v-3m5 3V5m5 8V8m4 8H2" },
     暂停: { description: "暂停会话或指定请求", icon: "M5.5 4h2.5v12H5.5zM12 4h2.5v12H12z" },
     继续: { description: "恢复会话或指定请求", icon: "m6 3.5 10 6.5L6 16.5z" },
@@ -23,7 +25,7 @@ const commandOptions = {
 export interface ComposerOptions extends DraftAddressing {
     attachmentIds: string[];
 }
-export function ConversationComposer({ client, conversation, text, onText, options, onOptions, busy, retryMessageId, onSubmit, onControl, onCoordinationChange, reconnecting, messageOnly, submitLabel, draftScope, onUploadBusy }: {
+export function ConversationComposer({ client, conversation, text, onText, options, onOptions, busy, retryMessageId, onSubmit, onControl, onPermissionCommand, onCoordinationChange, reconnecting, messageOnly, submitLabel, draftScope, onUploadBusy }: {
     client: StudioApiClient;
     conversation: ConversationView;
     text: string;
@@ -32,6 +34,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     onOptions: (options: Partial<ComposerOptions>) => void;
     busy: boolean;
     retryMessageId?: string;
+    onPermissionCommand?: (command: ConversationCommand, revision?: number) => Promise<void>;
     onControl?: (action: "pause" | "resume") => Promise<void>;
     onCoordinationChange?: (enabled: boolean) => Promise<boolean>;
     reconnecting?: boolean;
@@ -192,6 +195,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
   </div>
   <Group justify="space-between" className="composer-toolbar">
     <AttachmentPickerButton title={attachmentHint} disabled={busy} onClick={() => attachments.current?.openPicker()}/>
+  {!messageOnly && onPermissionCommand && <SessionPermissionControl conversation={conversation} disabled={busy || reconnecting || conversation.state === "deleted"} onCommand={onPermissionCommand}/>}
   <div className="composer-routing">
     <ComposerRecipientPicker choices={recipientChoices} participantIds={participantIds} mentionIds={addressing.mentionIds} coordinatorParticipantId={manual} routingVersion={version} primaryId={conversation.primaryParticipantId} coordination={conversation.primaryCoordination}
       lockWhenCoordinated={lockWhenCoordinated} showSwitch={members.length > 1 && conversation.primaryCoordination !== undefined}

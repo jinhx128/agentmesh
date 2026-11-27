@@ -1,4 +1,5 @@
 import { checkCodexResume, codexResumeConfirmation } from "./codex-resume-check.js";
+import { boundedProviderDirectory, boundedProviderLaunch, supportsBoundedProvider } from "./native-boundary.js";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import os from "node:os";
@@ -66,7 +67,10 @@ export class NativeConversationRunner implements ConversationTurnRunner {
     const failure = (code: string, unspawned = true): ConversationTurnResult => ({ state: "failed", code, text: "", unspawned, startedAt: null, endedAt: new Date().toISOString() });
     try {
       const historyIsolation = conversation.participants.find(p => p.id === turn.participantId)?.historyIsolation;
-      const provider = await prepareConversationProvider(turn.profile, { historyIsolation: !!historyIsolation });
+      const bounded = turn.permissionMode !== undefined;
+      const isolatedCodex = turn.profile.toolId === "codex-cli" && (!!historyIsolation || bounded);
+      const provider = await prepareConversationProvider(turn.profile, { historyIsolation: !!historyIsolation || bounded, bounded });
+      if (bounded && !supportsBoundedProvider(turn.profile.toolId, provider.isolationContract)) return failure("NATIVE_PERMISSION_CHANNEL_UNAVAILABLE");
       signal.throwIfAborted();
       const workspace = this.api.store.listClientWorkspaces().find(w => w.id === conversation.workspaceId && w.enabled !== false);
       if (!workspace) return failure("WORKSPACE_UNAVAILABLE");
@@ -81,7 +85,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const prior = conversation.providerSessionBindings.find(binding => binding.participantId === turn.participantId && binding.channel === turn.channel && binding.epoch === turn.epoch && (turn.channel!=="execution"||binding.executionEpoch===turn.executionEpoch));
       // Isolated Codex uses mediated file actions, so it never needs to load a
       // project's local config or inspect the user's execution directory itself.
-      const executionCwd=turn.channel==='execution' && historyIsolation !== 'codex-v1' && turn.profile.toolId !== 'antigravity-cli'?workspaceFileService(this.api.store,conversation).root(conversation.workspaceId).path:undefined;
+      const executionCwd=turn.channel==='execution' && !bounded && historyIsolation !== 'codex-v1' && turn.profile.toolId !== 'antigravity-cli'?workspaceFileService(this.api.store,conversation).root(conversation.workspaceId).path:undefined;
       stage = "binding.open";
       const memberKey = `${turn.participantId}.${turn.channel}.${turn.epoch}${turn.channel === "execution" ? "." + turn.executionEpoch : ""}`;
       if (prior) await sessions.recoverVerifiedStopped(conversation.id, memberKey, turn.profile.toolId, provider.identityHash, executionCwd, (attemptId, binding, receiptConfigHash) => {
@@ -123,7 +127,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const identity = readDirectoryIdentity(binding.cwd);
       if (prior && (prior.cwdPath !== binding.cwd || !(sameDirectoryIdentity(priorIdentity!, identity) || confirmLegacy(binding.cwd, priorIdentity!, identity)) || prior.profileHash !== turn.profileHash || turn.channel==='execution'&&prior.executionRootId!==conversation.executionRootId)) return failure("NATIVE_BINDING_IDENTITY_CHANGED");
       stage = "binding.claim";
-      const codexControl = turn.channel === "control" && turn.profile.toolId === "codex-cli" && !historyIsolation;
+      const codexControl = turn.channel === "control" && turn.profile.toolId === "codex-cli" && !historyIsolation && !bounded;
       const confirmation = prior && codexControl ? conversation.transport?.messages.find(message => message.id === turn.messageId)?.confirmedCodexResume : undefined;
       const candidate = codexControl ? sessions.codexResumeCandidate(conversation.id, memberKey, turn.messageId, provider.identityHash) : null;
       if (candidate && !prior) return failure("NATIVE_BINDING_IDENTITY_CHANGED");
@@ -168,12 +172,16 @@ export class NativeConversationRunner implements ConversationTurnRunner {
         else if (identity.volumeId && !published.cwdVolumeId) Object.assign(published, { cwdDev: identity.dev, cwdVolumeId: identity.volumeId, cwdBirthtimeMs: identity.birthtimeMs });
       }, "binding.ready", { participantId: turn.participantId, epoch: turn.epoch });
       stage = "provider.invocation";
-      const stateDirectory = historyIsolation === "codex-v1" ? codexStateDirectory(this.api.store.root, binding.key) : turn.profile.toolId === "antigravity-cli" ? antigravityStateDirectory(this.api.store.root, binding.key) : binding.directory;
+      const stateDirectory = isolatedCodex ? codexStateDirectory(this.api.store.root, binding.key)
+        : bounded ? boundedProviderDirectory(this.api.store.root, turn.profile.toolId, binding.key) : turn.profile.toolId === "antigravity-cli" ? antigravityStateDirectory(this.api.store.root, binding.key) : binding.directory;
+      const launch = (command: string, args: string[], env: Record<string,string>, imageFiles?: string[]) => bounded
+        ? boundedProviderLaunch({ toolId: turn.profile.toolId, contract: provider.isolationContract, command, args, env,
+          cwd: binding.cwd, state: stateDirectory, imageFiles, sourceEnv: provider.execution.env })
+        : { command, args, env };
       const permits = new InvocationResourcePermits({ directory: roomDirectory(this.api.store.root, ["activity", "control-permits"], true) });
       const check = provider.sessionCheck(binding.cwd, { mode: claim.mode, sessionId: claim.sessionId });
       if (check) {
-        handle = await startResourceInvocation({ command: check.command[0], args: check.command.slice(1), cwd: binding.cwd,
-          env: provider.execution.env, timeoutMs: 15000, signal, permits, waitTimeoutMs: 20000,
+        handle = await startResourceInvocation({ ...launch(check.command[0], check.command.slice(1), provider.execution.env), cwd: binding.cwd, timeoutMs: 15000, signal, permits, waitTimeoutMs: 20000,
           beforeSpawn: () => { sessions!.assertOwned(claim!); assertExecutionRoot(); } });
         const checked = await handle.result;
         if (!checked.processGroupGone || !checked.closeConfirmed || !await handle.release()) throw new Error("WAITING_RECONCILE");
@@ -189,8 +197,8 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const execution = conversation.executions?.find(e => e.id === turn.executionId);
       const budget = execution?.budget;
       const timeoutMs = budget ? Math.max(1, Math.min(300000, budget.maxDurationMs - budget.elapsedMs)) : 150000;
-      handle = await startResourceInvocation({ command: provider.execution.resolvedCommand, args: prepared.command.slice(1), stdin: prepared.stdin, cwd: binding.cwd,
-        env: { ...provider.execution.env, ...prepared.env }, timeoutMs, signal, permits, waitTimeoutMs: 20000,
+      handle = await startResourceInvocation({ ...launch(provider.execution.resolvedCommand, prepared.command.slice(1),
+        { ...provider.execution.env, ...prepared.env }, media.imageFiles), stdin: prepared.stdin, cwd: binding.cwd, timeoutMs, signal, permits, waitTimeoutMs: 20000,
         beforePrepare: async permit => { media.registerPermit(permit.id); },
         beforeSpawn: () => { sessions!.assertOwned(claim!); assertExecutionRoot(); if (turn.profile.toolId === "antigravity-cli") { assertAntigravityCwd(binding.cwd); prepareAntigravityHome(stateDirectory); } } });
       const output = await handle.result;
@@ -204,7 +212,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       if (state === "cancelled" && confirmedConversationCancellation(output)) {
         try {
           stage = "provider.cancelled_identity";
-          if (historyIsolation === "codex-v1") assertCodexIsolatedOutput(output.stdout);
+          if (isolatedCodex) assertCodexIsolatedOutput(output.stdout);
           if (turn.profile.toolId === "antigravity-cli" && stderr.trim() && stderr.trim() !== "AGY_ACP_CANCELLED") throw new Error("CANCEL_SESSION_WORKER_FAILED");
           const nativeId = cancelledConversationSession(turn.profile.toolId, output.stdout, {
             cwd: binding.cwd, expectedSessionId: claim.mode === "resume" || turn.profile.toolId === "claude-code-cli" ? claim.sessionId : undefined,
@@ -218,7 +226,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       if (state === "succeeded") {
         try {
           stage = "provider.lifecycle";
-          if (historyIsolation === "codex-v1") assertCodexIsolatedOutput(output.stdout);
+          if (isolatedCodex) assertCodexIsolatedOutput(output.stdout);
           const providerFinal = readRoomProviderFinal(turn.profile.toolId, output, {
             cwd: binding.cwd,
             expectedSessionId: claim.mode === "resume" ? claim.sessionId : undefined,
@@ -240,7 +248,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
             stage = "response.validate";
             if (turn.reviewTask && !workOutput.review) throw new Error("TASK_REVIEW_EVIDENCE_REQUIRED");
             // Reject the protocol before any runtime file action can have an effect.
-            if (workOutput.fileActions?.length && (turn.channel !== 'execution' || workOutput.actions.length)) throw new Error('FILE_ACTION_INVALID');
+            if (workOutput.fileActions?.length && ((turn.channel !== 'execution' && !turn.permissionMode) || workOutput.actions.length)) throw new Error('FILE_ACTION_INVALID');
           }
         }
         catch (error) {
@@ -250,9 +258,9 @@ export class NativeConversationRunner implements ConversationTurnRunner {
           await recordFailure(code, error);
         }
       }
-      if(state==='succeeded'&&turn.channel==='execution'&&workOutput?.disposition==='done'&&!workOutput.fileActions?.length){const latest=this.api.store.read(conversation.workspaceId,conversation.id);try{assertFileCompletion(latest,(turn.workItemId ?? turn.executionId)!,workspaceFileService(this.api.store,latest));}catch(e){toolResults=[{error:e instanceof Error?e.message:'FILE_CHECK_REQUIRED'}];workOutput={...workOutput,disposition:'continue'};}}
+      if(state==='succeeded'&&(turn.channel==='execution'||turn.permissionMode)&&workOutput?.disposition==='done'&&!workOutput.fileActions?.length){const latest=this.api.store.read(conversation.workspaceId,conversation.id);try{assertFileCompletion(latest,(turn.workItemId ?? turn.executionId)!,workspaceFileService(this.api.store,latest,turn.permissionMode));}catch(e){toolResults=[{error:e instanceof Error?e.message:'FILE_CHECK_REQUIRED'}];workOutput={...workOutput,disposition:'continue'};}}
       if(state==='succeeded'&&workOutput?.fileActions?.length){
-        const executed=await executeConversationFileActions(this.api,conversation,turn.id,workOutput.fileActions);
+        const executed=await executeConversationFileActions(this.api,conversation,turn.id,workOutput.fileActions,signal);
         toolResults=executed.results;fileSources=executed.sources;
         workOutput={...workOutput,disposition:'continue'};
       }
@@ -284,7 +292,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       }
       stage = "binding.settle";
       let verifiedEnrollment: RoomMemberSessionClaim["codexProof"];
-      if (claim.verifyEnrollment && state === "succeeded") {
+      if (!bounded && claim.verifyEnrollment && state === "succeeded") {
         try {
           // Re-read local invocation inputs and native managed configuration after the first verified
           // use. A probe failure must not erase a delivered result or authorize a different route.
@@ -297,7 +305,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       return { state, code, text, unspawned: !output.spawned, startedAt: output.startedAt, endedAt: output.closeConfirmed ? output.settledAt : null, ...(workOutput ? { workOutput } : {}),...(toolResults?{toolResults,fileSources}:{}) };
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
-      const code = error instanceof MemberSessionBindingError ? error.code : error instanceof InvocationNotStartedError ? "resource" : /^IMAGE_INPUT_/.test(message) ? message : /HISTORY_SCOPE/.test(message) ? "HISTORY_SCOPE_DENIED" : message === "WORKSPACE_IDENTITY_CHANGED" ? message : /WORKSPACE/.test(message) ? "WORKSPACE_UNAVAILABLE" : /CONTROL_PROVIDER/.test(message) ? "CONTROL_PROVIDER_UNVERIFIED" : /会话|绑定/.test(message) ? "NATIVE_BINDING_BLOCKED" : "PROVIDER_PREPARE_FAILED";
+      const code = error instanceof MemberSessionBindingError ? error.code : error instanceof InvocationNotStartedError ? "resource" : message === "NATIVE_PERMISSION_CHANNEL_UNAVAILABLE" ? message : /^IMAGE_INPUT_/.test(message) ? message : /HISTORY_SCOPE/.test(message) ? "HISTORY_SCOPE_DENIED" : message === "WORKSPACE_IDENTITY_CHANGED" ? message : /WORKSPACE/.test(message) ? "WORKSPACE_UNAVAILABLE" : /CONTROL_PROVIDER/.test(message) ? "CONTROL_PROVIDER_UNVERIFIED" : /会话|绑定/.test(message) ? "NATIVE_BINDING_BLOCKED" : "PROVIDER_PREPARE_FAILED";
       await recordFailure(handle ? "WAITING_RECONCILE" : code, error);
       if (claim && sessions) { try { await sessions.settle(claim, handle ? "blocked" : "unspawned"); } catch { return { ...failure("WAITING_RECONCILE", false), state: "unknown", endedAt: null }; } }
       if (handle) return { ...failure("WAITING_RECONCILE", false), state: "unknown", endedAt: null };

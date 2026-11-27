@@ -86,6 +86,7 @@ export function reviseMessage(value: Conversation, command: Extract<Conversation
   const unconsumed = !message.executionId && !message.workItemId && !scope.executions.length
     && !message.attempts?.length && !message.deliveries?.length && !value.turns?.some(t => t.messageId === message.id || t.inputMessageIds?.includes(message.id));
   if (unconsumed && recipientsCanSeeSequence && ["queued", "needs_user_choice", "failed"].includes(message.status) && (message.status !== "failed" || message.intentStatus === "failed")) {
+    message.planOnly = command.planOnly ?? message.planOnly;
     changeQueuedMessage(value, { kind: "message.edit", messageId: message.id, text: command.text });
     Object.assign(message, routing, { attachmentIds: command.attachmentIds });
     // A full replacement carries only its newly submitted text/recipients/files.
@@ -96,6 +97,6 @@ export function reviseMessage(value: Conversation, command: Extract<Conversation
   }
   cancelRequest(value, message);
   const id = randomUUID(); message.supersededBy = id;
-  value.transport!.messages.push({ id, sequence: value.transport!.messages.length + 1, text: command.text, ...routing, attachmentIds: command.attachmentIds, status: "queued", createdAt: new Date().toISOString(), revisionOf: message.id, messageRevision: 0 });
+  value.transport!.messages.push({ id, sequence: value.transport!.messages.length + 1, text: command.text, planOnly: command.planOnly ?? message.planOnly, ...routing, attachmentIds: command.attachmentIds, status: "queued", createdAt: new Date().toISOString(), revisionOf: message.id, messageRevision: 0 });
   return id;
 }

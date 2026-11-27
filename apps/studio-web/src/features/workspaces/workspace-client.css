@@ -549,3 +549,18 @@
 .timeline-message.is-grouped { display: block; padding: 0; margin: 0; }
 .timeline-message.is-grouped > .timeline-message-content { margin: 0; }
 .reply-placeholder { text-align: start; font-size: 12px; color: #6a7485; margin: 6px 0; }
+
+.active-permission-notice { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 5px 12px; color: #734818; background: #fff7ea; font-size: 12px; }
+.permission-invite-notice { flex: 1; font-size: 12px; color: #734818; }
+.plan-execution-action { margin-top: 6px; }
+.member-permission-form { display: flex; align-items: flex-end; gap: 8px; }
+.member-permission-form .mantine-NativeSelect-root { flex: 1; }
+.trusted-package-sources { margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--mantine-color-default-border); }
+.trusted-package-sources summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+.trusted-package-sources summary + p { margin-top: 6px; }
+.trusted-package-sources ul { list-style: none; margin: 8px 0; padding: 0; }
+.trusted-package-sources li, .trusted-package-sources form { display: flex; align-items: center; gap: 8px; }
+.trusted-package-sources li span { overflow-wrap: anywhere; }
+.trusted-package-sources li small { color: var(--mantine-color-dimmed); }
+.trusted-package-sources form { align-items: flex-end; }
+.trusted-package-sources form .mantine-TextInput-root { flex: 1; }

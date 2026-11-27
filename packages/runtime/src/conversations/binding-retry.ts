@@ -1,3 +1,4 @@
+import { effectivePermissionMode, isPlanOnlyRequest } from "./permission-settings.js";
 import { checkCodexResume, codexResumeConfirmation } from "./codex-resume-check.js";
 import type { Conversation, ConversationProfile, ConversationTransport } from "@agentmesh/core";
 import { roomDirectory } from "../rooms/transactions.js";
@@ -51,7 +52,8 @@ export async function prepareBindingRetry(store: ConversationStorage, conversati
   const workspace = store.listClientWorkspaces().find(w => w.enabled !== false && w.id === conversation.workspaceId);
   if (!workspace) return reject("WORKSPACE_UNAVAILABLE");
   assertDirectoryIdentity(workspace.path, workspace);
-  const provider = await prepareConversationProvider(turn.profile, { historyIsolation: !!member.historyIsolation }).catch(error => {
+  const bounded = effectivePermissionMode(conversation, member.id, isPlanOnlyRequest(conversation, message)) !== undefined;
+  const provider = await prepareConversationProvider(turn.profile, { historyIsolation: !!member.historyIsolation || bounded, bounded }).catch(error => {
     const failure = conversationProfileFailure(error); throw new ConversationControlError(failure.status, failure.code);
   });
   const key = `${member.id}.${turn.channel}.${turn.epoch}${turn.channel === "execution" ? "." + turn.executionEpoch : ""}`;
@@ -60,7 +62,7 @@ export async function prepareBindingRetry(store: ConversationStorage, conversati
   let unavailable = false;
   try {
     const sessions = new RoomMemberSessionStore(workspace.path, { directory: roomDirectory(activity, ["conversation-sessions"]) });
-    const codexControl = turn.channel === "control" && turn.profile.toolId === "codex-cli" && !member.historyIsolation && !member.pendingConfig;
+    const codexControl = turn.channel === "control" && turn.profile.toolId === "codex-cli" && !bounded && !member.historyIsolation && !member.pendingConfig;
     const prior = codexControl && conversation.providerSessionBindings.find(b => b.participantId === member.id && b.channel === "control" && b.epoch === turn.epoch);
     const candidate = prior ? sessions.codexResumeCandidate(conversation.id, key, message.id, provider.identityHash) : null;
     const matches = (proof?: CodexBindingProof) => sessions.matchesResumeConfig(

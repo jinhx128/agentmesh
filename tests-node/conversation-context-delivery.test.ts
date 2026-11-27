@@ -1,3 +1,4 @@
+import { createLegacyConversation } from './helpers/legacy-conversation.js';
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -37,7 +38,7 @@ else { let input=''; process.stdin.on('data',c=>input+=c); process.stdin.on('end
   try {
     const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace);
     const profile = { toolId: "claude-code-cli", model: "fixture", reasoningEffort: "none" };
-    const id = (await client.create({ workspaceId: ws.id, title: "incremental", mode: "team", primaryParticipantIndex: 0,
+    const id = (await createLegacyConversation(api, client, { workspaceId: ws.id, title: "incremental", primaryCoordination: false, mode: "team", primaryParticipantIndex: 0,
       participants: ["A", "B"].map(name => ({ profileId: "direct", name, profile })) })).conversationId;
     const participants = api.store.read(ws.id, id).participants;
     const send = async (text: string, member = participants[0].id, attachmentIds: string[] = []) => {

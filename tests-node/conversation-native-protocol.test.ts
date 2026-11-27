@@ -1,3 +1,4 @@
+import { createLegacyConversation } from './helpers/legacy-conversation.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {mkdtempSync,realpathSync,mkdirSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
@@ -20,7 +21,7 @@ for(const mode of ['work', 'message'] as const) for(const channel of ['control',
  const api=createConversationApi({root:path.join(root,'client-v1'),validateProfile:async p=>p}),service=await runRuntimeService({directory:path.join(root,'runtime'),handler:api.handle,onStart:api.start,onStop:api.stop});
  try{
   const client=new ConversationClient(service.endpoint),ws=await client.openWorkspace(workspace),profile={toolId:'claude-code-cli',model:'test',reasoningEffort:'none'};
-  const c=(await client.create({workspaceId:ws.id,title:'protocol fixture',mode:'single',primaryParticipantIndex:0,participants:[{profileId:'direct',name:'A',responsibility:'test',profile}]})).conversationId;
+  const c=(await createLegacyConversation(api, client, {workspaceId:ws.id,title:'protocol fixture',mode:'single',primaryParticipantIndex:0,participants:[{profileId:'direct',name:'A',responsibility:'test',profile}]})).conversationId;
   let v=api.store.read(ws.id,c);
   if(channel==='execution'){await client.command(ws.id,c,{kind:'files.configure',expectedScopeRevision:0,grants:[{participantId:v.primaryParticipantId,path:'output.txt',kind:'file',access:'edit'}]},'files',v.revision);v=api.store.read(ws.id,c);}
   await client.command(ws.id,c,{kind:mode === 'work' ? 'work.create' : 'send',text:'produce a result'},'work',v.revision);

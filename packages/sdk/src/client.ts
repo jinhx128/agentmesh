@@ -5,13 +5,15 @@ export const DATA_VERSION = 1;
 export interface ServiceEndpoint { url: string; token: string; instanceId: string; epoch: number; protocolVersion: number; dataVersion: number }
 export interface Workspace { id: string; path: string; dev: number; ino: number; volumeId?: string; birthtimeMs?: number; label: string; enabled?: boolean }
 export interface ConversationProfile { toolId: string; model: string; reasoningEffort: string }
-export interface MessageRoutingOptions { expectedPrimaryCoordination?: boolean; coordinatorParticipantId?: string; routingVersion?: 1 | 2; expectedPrimaryRevision?: number; inputMessageIds?: string[]; attachmentIds?: string[] }
+export type ConversationPermissionMode = "read-only" | "workspace-write" | "full-access";
+export interface MessageRoutingOptions { planOnly?: boolean; expectedPrimaryCoordination?: boolean; coordinatorParticipantId?: string; routingVersion?: 1 | 2; expectedPrimaryRevision?: number; inputMessageIds?: string[]; attachmentIds?: string[] }
 export type MessageRouting = { version: 1 | 2; mode: "direct"; primaryRevision: number } | { version: 1; mode: "coordinated"; coordinatorParticipantId: string; primaryRevision: number }
   | { version: 2; mode: "coordinated"; coordinatorParticipantId: string; coordinatorSource: "primary" | "first_selected" | "explicit"; primaryRevision: number };
 export interface ControlCapabilityStatus { state: "unverified" | "running" | "verified" | "failed"; code?: string }
 export interface CreateConversation {
+  permissionMode?: ConversationPermissionMode; confirmedFullAccess?: boolean;
   workspaceId: string; title: string; mode: "single" | "team"; primaryParticipantIndex: number; primaryCoordination?: boolean;
-  participants: Array<{ profileId: string; name: string; responsibility?: string; profile?: { toolId: string; model: string; reasoningEffort: string } }>;
+  participants: Array<{ profileId: string; name: string; permissionMode?: ConversationPermissionMode; responsibility?: string; profile?: { toolId: string; model: string; reasoningEffort: string } }>;
 }
 export interface Receipt { conversationId: string; revision: number; sequence: number; messageId?: string; controlState?: "stopping" | "paused" | "deleted" | "waiting_reconcile" }
 export interface ConversationNotice {
@@ -29,15 +31,16 @@ export interface ExecutionResult { stdout: string; stderr: string; exitCode: num
 export interface ActivityRecord { id: string; kind: "call" | "run"; workspaceId: string; conversationId: string | null; workItemId: string | null; status: string; artifactRef: string; result?: ExecutionResult }
 export type ExecutionCommand = "call" | "run" | "flow.run" | "flow.dispatch" | "flow.retry" | "flow.resume" | "flow.attach" | "flow.prompt" | "flow.status" | "flow.events" | "calls.mark" | "calls.select" | "packet.validate" | "packet.status" | "packet.events" | "packet.artifacts" | "release-check.summary";
 export interface FileGrant {participantId:string;path:string;kind:"file"|"directory";access:"read"|"edit";epoch?:number}
-export type ConversationCommand = {kind:"files.configure";expectedScopeRevision:number;grants:FileGrant[];replaceSessions?:Array<{participantId:string;expectedEpoch:number}>} | ({ kind: "send" | "intent.submit"; text: string; participantIds?: string[] } & MessageRoutingOptions) | { kind: "intent.resolve"; messageId: string; decision: "chat" | "work.create" | "retry_classification" | "confirm_control"; participantIds?: string[]; expectedWorkRevision?: number; expectedAuthorityRevision?: number; expectedResultRevision?: number }
+export type ConversationCommand = { kind: "registry.trust"; origin: string; trusted: boolean } | { kind: "permission.set"; permissionMode: ConversationPermissionMode; confirmedFullAccess?: boolean }
+  | { kind: "member.permission.set"; participantId: string; permissionMode: ConversationPermissionMode | null; confirmedFullAccess?: boolean } | {kind:"files.configure";expectedScopeRevision:number;grants:FileGrant[];replaceSessions?:Array<{participantId:string;expectedEpoch:number}>} | ({ kind: "send" | "intent.submit"; text: string; participantIds?: string[] } & MessageRoutingOptions) | { kind: "intent.resolve"; messageId: string; decision: "chat" | "work.create" | "retry_classification" | "confirm_control"; participantIds?: string[]; expectedWorkRevision?: number; expectedAuthorityRevision?: number; expectedResultRevision?: number }
   | { kind: "pause" | "resume" | "delete" } | { kind: "retry"; messageId: string; confirmOriginal?: string; replacement?: { participantId: string; expectedEpoch: number } }
   | { kind: "execution.retryCoordinated"; executionId: string }
   | { kind: "execution.control"; executionId: string; action: "pause" | "resume" | "cancel"; expectedExecutionRevision: number; text?: string; allowance?: { calls: number; durationMs: number } }
   | { kind: "message.edit"; messageId: string; text: string } | { kind: "message.cancel"; messageId: string }
-  | { kind: "message.revise"; messageId: string; expectedMessageRevision: number; text: string; participantIds: string[]; attachmentIds: string[]; coordinatorParticipantId?: string; routingVersion: 1 | 2; expectedPrimaryRevision: number; expectedPrimaryCoordination?: boolean }
+  | { kind: "message.revise"; planOnly?: boolean; messageId: string; expectedMessageRevision: number; text: string; participantIds: string[]; attachmentIds: string[]; coordinatorParticipantId?: string; routingVersion: 1 | 2; expectedPrimaryRevision: number; expectedPrimaryCoordination?: boolean }
   | { kind: "message.deliver"; messageId: string }
   | ({ kind: "request.close"; expectedRequestRevision: number } & ({ executionId: string; workItemId?: never } | { workItemId: string; executionId?: never }))
-  | { kind: "invite"; participant: { profileId: string; name: string; responsibility?: string; profile?: { toolId: string; model: string; reasoningEffort: string } }; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }
+  | { kind: "invite"; confirmedFullAccess?: boolean; participant: { profileId: string; name: string; permissionMode?: ConversationPermissionMode; responsibility?: string; profile?: { toolId: string; model: string; reasoningEffort: string } }; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }
   | { kind: "history.grant"; participantId: string; expectedEpoch: number; expectedScopeRevision: number; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }
   | { kind: "attachment.add"; attachment: { id: string; name: string; mimeType: string; size: number; contentHash: string; source: unknown; permissions: Array<{ participantId: string; access: "read" | "edit" }> } }
   | { kind: "attachment.permissions"; attachmentId: string; expectedPermissionRevision: number; permissions: Array<{ participantId: string; access: "read" | "edit" }>; replaceSessions?: Array<{ participantId: string; expectedEpoch: number }> }
@@ -55,6 +58,8 @@ export type WorkControlCommand = { kind: "work.control"; workItemId: string; act
 export interface MessageEvidence { messageId: string; code: string; reason: string; canRetry: boolean; nextAction: string;
   attempts: Array<{ id: string; epoch: number; state: string; code: string | null; unspawned: boolean; startedAt: string | null; endedAt: string | null }> }
 export interface ConversationView {
+  trustedPackageOrigins?: string[];
+  permissionMode?: ConversationPermissionMode;
   id: string; workspaceId: string; title: string; state: "active" | "paused" | "deleted"; revision: number;
   pendingControl?: { kind: "pause" | "delete"; requestId: string; requestedAt: string; state: "stopping" | "waiting_reconcile" };
   executionRootId?:string|null; executionRoot?:{id:string;path:string;kind:"source"|"worktree"}; fileScope?:{revision:number;grants:FileGrant[]};
@@ -68,11 +73,11 @@ export interface ConversationView {
   work?: Array<{ goal: { id: string; title: string; state: string; revision: number }; authority: { originMessageId?:string|null; coordinatorParticipantId: string; authorityRevision: number }; tasks: Array<{ id: string; title: string; state: string; ownerId: string | null; revision: number }>; resultRevision?: number; resultMessageId?: string | null }>;
   executions?: MessageExecution[];
   historyGrants?: Array<{ id: string; recipientParticipantId: string; boundarySequence: number; selectedMessageIds: string[]; summaryRef: string | null; sourceRefs: string[]; scopeRevision: number; epoch: number }>;
-  participants: Array<{ id: string; profileId: string; name: string; responsibility?: string; enabled: boolean; sessionEpoch: number; configRevision?: number; historyIsolation?: "opencode2-v1" | "codex-v1"; profile?: { toolId: string; model: string; reasoningEffort: string };
+  participants: Array<{ id: string; profileId: string; name: string; permissionMode?: ConversationPermissionMode; responsibility?: string; enabled: boolean; sessionEpoch: number; configRevision?: number; historyIsolation?: "opencode2-v1" | "codex-v1"; profile?: { toolId: string; model: string; reasoningEffort: string };
     pendingConfig?: { profile: { toolId: string; model: string; reasoningEffort: string }; revision: number; expectedEpoch: number; replaceSession: boolean } }>;
   transport?: {
     queue: { frozen: boolean; reason: "none" | "service_restart" | "user" | "deleted"; ownerInstanceId: string };
-    messages: Array<{ id: string; sequence: number; text: string; addressedParticipantIds: string[]; effectiveParticipantIds?: string[]; disposition?: "redirected" | "cancelled"; primaryRevision: number;
+    messages: Array<{ id: string; sequence: number; planOnly?: boolean; text: string; addressedParticipantIds: string[]; effectiveParticipantIds?: string[]; disposition?: "redirected" | "cancelled"; primaryRevision: number;
       senderParticipantId?: string; inputMessageIds?: string[]; createdAt?: string; workItemId?: string | null; attachmentIds?: string[]; internal?: boolean;
       retryOfExecutionId?: string; executionId?: string; delegationId?: string; routing?: MessageRouting;
       messageRevision?: number; revisionOf?: string; supersededBy?: string;

@@ -8,7 +8,7 @@ import { optionValue, optionValues, positionalArgs } from "../flags.js";
 export async function conversationsCommand(args: string[]): Promise<number> {
   const [operation, ...rest] = args;
   const flags: Record<string, string[]> = { upload: ["--file", "--workspace-id", "--permissions-file", "--request-id", "--mime-type"], probe: ["--file"], capability: ["--file"], create: ["--file", "--request-id"], list: ["--workspace-id"], show: ["--workspace-id"], status: ["--workspace-id"], command: ["--file", "--workspace-id", "--request-id", "--expected-revision"], invite: ["--file", "--workspace-id", "--request-id", "--expected-revision"],
-    send: ["--workspace-id", "--text", "--request-id", "--participant-id", "--coordinator-id", "--expected-primary-revision", "--intent"], events: ["--workspace-id", "--after", "--limit", "--follow"],
+    send: ["--workspace-id", "--text", "--request-id", "--participant-id", "--coordinator-id", "--expected-primary-revision", "--intent", "--plan-only"], events: ["--workspace-id", "--after", "--limit", "--follow"],
     pause: ["--workspace-id", "--request-id", "--expected-revision"], resume: ["--workspace-id", "--request-id", "--expected-revision"],
     execution: ["--workspace-id", "--request-id", "--expected-revision", "--execution-id", "--execution-revision", "--action", "--add-calls", "--add-duration-ms"],
     close: ["--workspace-id", "--request-id", "--expected-revision", "--execution-id", "--work-item-id", "--request-revision"],
@@ -21,7 +21,7 @@ export async function conversationsCommand(args: string[]): Promise<number> {
     const option = rest[i];
     if (seen.has(option) && !(operation === "send" && option === "--participant-id") || option !== "--json" && !flags[operation]?.includes(option)) invalid = true;
     seen.add(option);
-    if (!["--json", "--follow", "--intent"].includes(option) && (rest[++i] === undefined || rest[i].startsWith("--"))) invalid = true;
+    if (!["--json", "--follow", "--intent", "--plan-only"].includes(option) && (rest[++i] === undefined || rest[i].startsWith("--"))) invalid = true;
   }
   if (invalid) {
     console.error("usage: agentmesh conversations create|list|show|send|events|pause|resume|delete|invite|command"); return 2;
@@ -70,8 +70,8 @@ export async function conversationsCommand(args: string[]): Promise<number> {
     ...(replyText !== undefined ? { text: replyText } : {}),
     ...(addCalls !== undefined ? { allowance: { calls: Number(addCalls), durationMs: Number(addDuration) } } : {}) }, requestId, revision!);
   else if (operation === "send") result = rest.includes("--intent")
-    ? await client.submitIntent(workspaceId!, conversationId, optionValue(rest, "--text")!, requestId, selected.length ? selected : undefined, (await client.show(workspaceId!, conversationId)).revision, { routingVersion: 2, coordinatorParticipantId: optionValue(rest, "--coordinator-id"), expectedPrimaryRevision: primaryRevision })
-    : await client.send(workspaceId!, conversationId, optionValue(rest, "--text")!, requestId, selected.length ? selected : undefined, { routingVersion: 2, coordinatorParticipantId: optionValue(rest, "--coordinator-id"), expectedPrimaryRevision: primaryRevision });
+    ? await client.submitIntent(workspaceId!, conversationId, optionValue(rest, "--text")!, requestId, selected.length ? selected : undefined, (await client.show(workspaceId!, conversationId)).revision, { ...(rest.includes("--plan-only") ? { planOnly: true } : {}), routingVersion: 2, coordinatorParticipantId: optionValue(rest, "--coordinator-id"), expectedPrimaryRevision: primaryRevision })
+    : await client.send(workspaceId!, conversationId, optionValue(rest, "--text")!, requestId, selected.length ? selected : undefined, { ...(rest.includes("--plan-only") ? { planOnly: true } : {}), routingVersion: 2, coordinatorParticipantId: optionValue(rest, "--coordinator-id"), expectedPrimaryRevision: primaryRevision });
   else if (operation === "events") {
     const after = Number(optionValue(rest, "--after") ?? 0), limit = Number(optionValue(rest, "--limit") ?? 100);
     if (rest.includes("--follow")) {

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ConversationPermissionModeSchema } from "./conversation-permissions.js";
 import { ConversationTransportSchema } from "./conversation-transport.js";
 import { ConversationAttachmentSchema } from "./conversation-attachments.js";
 import { WorkItemSchema } from "./work-items.js";
@@ -17,6 +18,7 @@ export const ConversationProfileSchema = z.strictObject({
 export type ConversationProfile = z.infer<typeof ConversationProfileSchema>;
 export const ConversationParticipantSchema = z.strictObject({
   id: Id, profileId: Id, name: Text, responsibility: Text.optional(),
+  permissionMode: ConversationPermissionModeSchema.optional(),
   enabled: z.boolean(), joinedSequence: Revision, leftSequence: Revision.nullable(),
   sessionEpoch: z.number().int().positive(), configHash: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
   toolId: Id.optional(), profile: ConversationProfileSchema.optional(), configRevision: Revision.optional(),
@@ -52,6 +54,7 @@ export const ProviderSessionBindingSchema = z.strictObject({
 export type ProviderSessionBinding = z.infer<typeof ProviderSessionBindingSchema>;
 export const ConversationTurnSchema = z.strictObject({
   id: Id, messageId: Id, participantId: Id, workItemId: Id.nullable(),
+  permissionMode: ConversationPermissionModeSchema.optional(),
   executionEpoch: z.number().int().positive().optional(),
   channel: z.enum(["control", "execution"]), epoch: z.number().int().positive(),
   configRevision: Revision, profileHash: Hash, profile: ConversationProfileSchema,
@@ -85,6 +88,7 @@ export function assertHistoryGrantExpansion(previous: HistoryGrant, next: Histor
 }
 export const ConversationSchema = z.strictObject({
   schemaVersion: z.literal(CONVERSATION_SCHEMA_VERSION), id: Id, workspaceId: Id, title: Text,
+  permissionMode: ConversationPermissionModeSchema.optional(),
   state: z.enum(["active", "paused", "deleted"]), primaryParticipantId: Id, primaryRevision: Revision, primaryCoordination: z.boolean().optional(),
   pendingControl: z.strictObject({ kind: z.enum(["pause", "delete"]), requestId: Id, requestedAt: z.string().datetime(), state: z.enum(["stopping", "waiting_reconcile"]) }).optional(),
   participants: z.array(ConversationParticipantSchema).min(1), historyGrants: z.array(HistoryGrantSchema),
@@ -215,7 +219,8 @@ export const ConversationSchema = z.strictObject({
 export type Conversation = z.infer<typeof ConversationSchema>;
 export const CreateConversationInputSchema = z.strictObject({
   workspaceId: Id, title: Text, mode: z.enum(["single", "team"]), primaryParticipantIndex: z.number().int().nonnegative(), primaryCoordination: z.boolean().optional(),
-  participants: z.array(z.strictObject({ profileId: Id, name: Text, responsibility: Text.optional(), profile: ConversationProfileSchema.optional() })).min(1).max(32),
+  permissionMode: ConversationPermissionModeSchema.optional(), confirmedFullAccess: z.boolean().optional(),
+  participants: z.array(z.strictObject({ profileId: Id, name: Text, responsibility: Text.optional(), profile: ConversationProfileSchema.optional(), permissionMode: ConversationPermissionModeSchema.optional() })).min(1).max(32),
 }).superRefine((input, ctx) => {
   if (input.primaryParticipantIndex >= input.participants.length) ctx.addIssue({ code: "custom", path: ["primaryParticipantIndex"], message: "primary participant index is out of range" });
 });

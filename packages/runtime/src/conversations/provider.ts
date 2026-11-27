@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, statSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ConversationProfile } from "@agentmesh/core";
@@ -10,6 +10,7 @@ import { prepareAdapterInvocation } from "../adapters/invocation.js";
 import { prepareRoomInvocation, roomInvocationFingerprint, roomProcessEnv, type RoomSessionDirective } from "../adapters/room-capabilities.js";
 import { buildAgentProcessEnv } from "../process-env.js";
 import { fingerprintSettings } from "../adapters/restricted-profile.js";
+import { boundedProviderLaunch } from "./native-boundary.js";
 import { openCode2Environment, openCode2IsolatedEnvironment, openCode2SessionCheck, prepareOpenCode2Invocation } from "./opencode2.js";
 import { codexIsolationSources, codexDisabledMcp, codexIsolationArguments, codexIsolationProfileIdentity, prepareCodexIsolatedInvocation } from "./codex-isolation.js";
 import { ANTIGRAVITY_VERSION, ANTIGRAVITY_PROFILE_HASH, ANTIGRAVITY_ISOLATION_CONTRACT, antigravityEnvironment, prepareAntigravityInvocation } from "./antigravity.js";
@@ -29,7 +30,8 @@ export function supportsConversationControlTool(toolId: string): boolean {
 }
 
 /** Uses each CLI's verified non-interactive session protocol without starting a Room. */
-export async function prepareConversationProvider(profile: ConversationProfile, options: { historyIsolation?: boolean } = {}) {
+export async function prepareConversationProvider(profile: ConversationProfile, options: { historyIsolation?: boolean; bounded?: boolean } = {}) {
+  if (options.bounded && (process.platform !== "darwin" || !["claude-code-cli", "codex-cli", "opencode-cli"].includes(profile.toolId))) throw Error("NATIVE_PERMISSION_CHANNEL_UNAVAILABLE");
   if (profile.toolId === "antigravity-cli") return prepareAntigravityProvider(profile);
   if (options.historyIsolation && !CONVERSATION_CONTROL_TOOL_IDS.has(profile.toolId)) throw new Error("ISOLATION_PROBE_UNSUPPORTED");
   if (!supportsConversationControlTool(profile.toolId)) throw new Error("CONTROL_PROVIDER_UNVERIFIED");
@@ -38,7 +40,7 @@ export async function prepareConversationProvider(profile: ConversationProfile, 
   if (!resolution.ok || !resolution.path) throw new Error("PROVIDER_UNAVAILABLE");
   const env = roomProcessEnv(buildAgentProcessEnv(profile.toolId === "claude-code-cli" ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } : undefined, { adapterId: profile.toolId }));
   const launch = detachDesktopLaunchLabel(env);
-  const probes = await providerProbes(profile.toolId, resolution.path, env);
+  const probes = await providerProbes(profile.toolId, resolution.path, env, options.bounded);
   assertVerifiedHelp(profile.toolId, probes);
   const codexIsolated = options.historyIsolation && profile.toolId === "codex-cli";
   // Do not make old user config warnings fatal. The isolation profile itself is
@@ -79,6 +81,7 @@ export async function prepareConversationProvider(profile: ConversationProfile, 
   const contentBound = !!settings && !options.historyIsolation && (profile.toolId === "claude-code-cli" || profile.toolId === "opencode-cli");
   const fingerprint = (effectiveEnv: Record<string, string>, boundSettings = settings, stableFile = contentBound) => createHash("sha256").update(JSON.stringify({
     version: probes.version.stdout.trim(),
+    ...(options.bounded && { transport: "owned-seatbelt-v1" }),
     fingerprint: roomInvocationFingerprint(agent, fingerprintInvocation, { ...execution, env: effectiveEnv }),
     settings: stableFile && boundSettings ? { path: boundSettings.path, dev: boundSettings.dev, hash: boundSettings.hash } : boundSettings,
     ...(isolationSettings ? { isolationSettings } : {}),
@@ -194,26 +197,34 @@ function providerDefaults(toolId: string): { command: string; args: string[] } {
   throw new Error("CONTROL_PROVIDER_UNVERIFIED");
 }
 
-function providerProbes(toolId: string, command: string, env: Record<string, string>) {
+function providerProbes(toolId: string, command: string, env: Record<string, string>, bounded = false) {
+  async function probe(args: string[]) {
+    if (!bounded) return execute(command, args, base);
+    const state = realpathSync(mkdtempSync(path.join(os.tmpdir(), "agentmesh-provider-probe-")));
+    try {
+      const launch = boundedProviderLaunch({ toolId, metadataOnly: true, command, args, cwd: state, state, env: {PATH:"/usr/bin:/bin"} });
+      return await execute(launch.command, launch.args, {...base, cwd: state, env:launch.env});
+    } finally { rmSync(state, {recursive:true,force:true}); }
+  }
   const base = { env, timeout: 3000, maxBuffer: 128 * 1024, encoding: "utf8" as const };
   if (toolId === "codex-cli") {
     return Promise.all([
-      execute(command, ["--version"], base),
-      execute(command, ["--help"], base),
-      execute(command, ["exec", "--help"], base),
-      execute(command, ["exec", "resume", "--help"], base),
+      probe(["--version"]),
+      probe(["--help"]),
+      probe(["exec", "--help"]),
+      probe(["exec", "resume", "--help"]),
     ]).then(([version, help, execHelp, resumeHelp]) => ({ version, help, detail: [help, execHelp, resumeHelp].map((probe) => `${probe.stdout}\n${probe.stderr}`).join("\n") }));
   }
   if (toolId === "opencode-cli") {
     return Promise.all([
-      execute(command, ["--version"], base),
-      execute(command, ["--help"], base),
-      execute(command, ["run", "--help"], base),
+      probe(["--version"]),
+      probe(["--help"]),
+      probe(["run", "--help"]),
     ]).then(([version, help, runHelp]) => ({ version, help, detail: [help, runHelp].map((probe) => `${probe.stdout}\n${probe.stderr}`).join("\n") }));
   }
   return Promise.all([
-    execute(command, ["--version"], base),
-    execute(command, ["--help"], base),
+    probe(["--version"]),
+    probe(["--help"]),
   ]).then(([version, help]) => ({ version, help, detail: `${help.stdout}\n${help.stderr}` }));
 }
 

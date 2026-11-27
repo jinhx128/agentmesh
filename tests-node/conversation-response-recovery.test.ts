@@ -1,3 +1,4 @@
+import { createLegacyConversation } from './helpers/legacy-conversation.js';
 import assert from "node:assert/strict";
 import test from "node:test";
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -42,7 +43,7 @@ else{emit({type:'step_start',sessionID:wire,part:{type:'step-start'}});emit({typ
   const executor = new ConversationExecutor(api, new NativeConversationRunner(api));
   try {
     const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(root + "/workspace");
-    const c = (await client.create({ workspaceId: ws.id, title: "response fixture", mode: "single", primaryParticipantIndex: 0,
+    const c = (await createLegacyConversation(api, client, { workspaceId: ws.id, title: "response fixture", mode: "single", primaryParticipantIndex: 0,
       participants: [{ profileId: "direct", name: "A", profile: { toolId: tool, model: "test", reasoningEffort: "none" } }] })).conversationId;
     const activity = root + "/client-v1/activity/" + ws.id;
     const bindingFile = () => { const dir = activity + "/conversation-sessions"; return path.join(dir, readdirSync(dir)[0], "binding.json"); };
