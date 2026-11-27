@@ -46,6 +46,14 @@ test("a waiting coordinator receives an explicit reply in its original root befo
     assert.equal(calls.length, 2); assert.equal(calls[1].turn.executionId, e.id);
     assert.ok(calls[1].context.messages.some((m: any) => m.text.includes("use violet")));
     assert.ok(!calls[1].context.messages.some((m: any) => m.text.includes("future must stay hidden")));
+    // Now that the user has clarified the request, the selected members receive it before the next root.
+    for (let i = 0; i < 6 && f.api.store.read(v.workspaceId, v.id).executions![0].state === "active"; i++) { await executor.tick(); await executor.idle(); }
+    assert.deepEqual(calls.slice(2, 4).map(call => call.turn.participantId).sort(), ["b", "c"]);
+    for (const call of calls.slice(2, 4)) {
+      assert.ok(call.context.messages.some((m: any) => m.text === "use violet"));
+      assert.ok(!call.context.messages.some((m: any) => m.text === "future must stay hidden"));
+    }
+    assert.equal(calls[4].turn.participantId, "a"); assert.equal(calls[4].turn.executionId, e.id);
     v = await f.client.show(v.workspaceId, v.id); assert.equal(v.executions![0].state, "completed");
     assert.equal(v.transport!.messages.filter(m => m.text === "use violet" && !m.internal && m.executionId === e.id).length, 1);
   } finally { await executor.stop(); }

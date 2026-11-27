@@ -75,16 +75,32 @@ function enqueue(value: Conversation, execution: ConversationExecution, text: st
   return id;
 }
 
-function applyActions(value: Conversation, execution: ConversationExecution, turn: Turn, output: ConversationWorkOutput, outputMessageId: string): void {
-  if (!output.actions.length) return;
+/** A coordinated reply cannot silently finish on behalf of the other selected members. */
+function missingContributors(value: Conversation, execution: ConversationExecution, turn: Turn, root: Message | undefined, output?: ConversationWorkOutput) {
+  if (!root || root.retryOfExecutionId || turn.delegationId || turn.reviewTask || execution.closingMessageId) return [];
+  if (output && output.disposition !== "done" && !(output.disposition === "continue" && output.actions.length)) return [];
+  const assigned = new Set([execution.ownerParticipantId]);
+  for (const step of [...execution.delegations, ...(output?.actions ?? []).filter(a => a.kind === "task.delegate")]) {
+    assigned.add(step.ownerParticipantId);
+    if (step.reviewerParticipantId) assigned.add(step.reviewerParticipantId);
+  }
+  return root.addressedParticipantIds.filter(id => !assigned.has(id) && value.participants.some(p => p.enabled && p.id === id))
+    .map(ownerParticipantId => ({ kind: "task.delegate" as const, id: `selected-${randomUUID()}`, ownerParticipantId,
+      title: "回应原消息", dependsOn: [], request: `请回应用户的原消息（${root.id}），给出你自己的答复。简单问候请简短回应。涉及操作时只提供意见，避免重复执行其他成员的操作。` }));
+}
+
+function applyActions(value: Conversation, execution: ConversationExecution, turn: Turn, output: ConversationWorkOutput | undefined, outputMessageId: string): void {
+  const root = coordinatedExecutionRoot(value, execution);
+  const missing = missingContributors(value, execution, turn, root, output);
+  const actions = [...(output?.actions ?? []), ...missing];
+  if (!actions.length) return;
   if (turn.reviewTask || execution.pendingControl) reject("EXECUTION_AUTHORITY_CONFLICT");
   if (execution.budget.calls >= execution.budget.maxCalls - 1) reject("EXECUTION_DELEGATION_BUDGET");
   const next = structuredClone(execution);
   const source = value.transport?.messages.find(m => m.id === execution.rootMessageId);
   if (source?.retryOfExecutionId && source.routing?.mode === "direct") reject("DELEGATION_PARTICIPANT_SCOPE");
-  const root = coordinatedExecutionRoot(value, execution);
   if (root && (turn.delegationId || turn.participantId !== execution.ownerParticipantId)) reject("EXECUTION_AUTHORITY_CONFLICT");
-  for (const raw of output.actions) {
+  for (const raw of actions) {
     const action = ConversationWorkActionSchema.parse(raw);
     if (action.kind === "task.rework") {
       if (turn.participantId !== execution.ownerParticipantId || turn.delegationId) reject("EXECUTION_AUTHORITY_CONFLICT");
@@ -110,7 +126,9 @@ function applyActions(value: Conversation, execution: ConversationExecution, tur
     const parent = turn.delegationId ? next.delegations.find(e => e.id === turn.delegationId) : undefined, depth = (parent?.depth ?? 0) + 1;
     if (depth > 3) reject("DELEGATION_DEPTH");
     next.delegations.push({ id: action.id, parentId: parent?.id ?? null, ownerParticipantId: action.ownerParticipantId, reviewerParticipantId: action.reviewerParticipantId ?? null,
-      request: action.request, dependsOn: action.dependsOn, depth, revision: 0, state: "queued", inputMessageIds: [...new Set([...(turn.inputMessageIds ?? []), outputMessageId])], dispatchMessageId: null, resultMessageId: null });
+      request: action.request, dependsOn: action.dependsOn, depth, revision: 0, state: "queued", inputMessageIds: missing.some(d => d.id === action.id)
+        ? [...new Set([execution.rootMessageId, turn.messageId])] : [...new Set([...(turn.inputMessageIds ?? []), outputMessageId])],
+      dispatchMessageId: null, resultMessageId: null });
   }
   // Parent waits and explicit dependencies form one graph. Reject cycles before any edge is committed.
   try { ConversationExecutionSchema.parse(next); } catch { reject("DELEGATION_INVALID"); }
@@ -180,7 +198,7 @@ export function settleMessageExecution(value: Conversation, turn: Turn, state: T
     execution.state = "paused"; return;
   }
   if (state !== "succeeded" || !resultId) { failMessageExecutionStep(value, turn, "DELEGATION_FAILED"); return; }
-  if (output) applyActions(value, execution, turn, output, resultId);
+  if (!toolResults || output?.actions.length) applyActions(value, execution, turn, output, resultId);
   const edge = turn.delegationId ? execution.delegations.find(d => d.id === turn.delegationId) : undefined;
   if (toolResults) {
     if (edge) edge.state = turn.reviewTask ? "reviewing" : "queued";
@@ -202,7 +220,7 @@ export function settleMessageExecution(value: Conversation, turn: Turn, state: T
     }
   } else {
     execution.resultMessageId = resultId;
-    if (rootCoordinated) execution.nonParticipation = rootCoordinated.addressedParticipantIds.filter(id => id !== execution.ownerParticipantId && !execution.delegations.some(d => d.ownerParticipantId === id))
+    if (rootCoordinated) execution.nonParticipation = rootCoordinated.addressedParticipantIds.filter(id => id !== execution.ownerParticipantId && !execution.delegations.some(d => d.ownerParticipantId === id || d.reviewerParticipantId === id && d.reviewMessageId))
       .map(participantId => ({ participantId, reason: "协调者未分派该成员；没有该成员的执行结果。", sourceMessageId: resultId }));
     if (execution.delegations.length) {
       if (execution.delegations.every(e => rootCoordinated ? edgeTerminal(e.state) : e.state === "done") && execution.closingMessageId === turn.messageId && !output?.actions.length) execution.state = output?.disposition === "wait" ? "waiting" : execution.delegations.some(e => e.state !== "done") ? "failed" : "completed";

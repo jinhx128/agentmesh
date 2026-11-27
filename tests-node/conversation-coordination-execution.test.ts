@@ -278,3 +278,28 @@ test("a peer coordinates its own round, delegates and summarizes, then keeps the
     await executor.tick(); await executor.idle(); assert.deepEqual(calls, ["c", "b", "c", "c"]);
   } finally { await executor.stop(); }
 }, { primaryCoordination: false }));
+
+for (const partial of [false, true]) test(`selected members each contribute once when a v2 coordinator ${partial ? "assigns only one member" : "answers hello without assignments"}`, () => coordinationFixture(async ({ api, value, client }) => {
+  const selected = partial ? ["a", "b", "c"] : ["a", "b", "c", "d"];
+  const root = await client.send(value.workspaceId, value.id, "hello", "group-hello", selected, { routingVersion: 2, expectedPrimaryRevision: 0 });
+  const calls: string[] = [];
+  const executor = new ConversationExecutor(api, { async run({ turn, context }) {
+    calls.push(turn.participantId);
+    if (turn.messageId === root.messageId) return done("Hello!", partial ? [delegate("custom", "b")] : []);
+    if (turn.delegationId) {
+      assert.ok(context.messages.some(m => m.id === root.messageId && m.text === "hello"));
+      return done(`reply-${turn.participantId}`);
+    }
+    for (const id of selected.slice(1)) assert.ok(context.messages.some(m => m.text === `reply-${id}`));
+    return done("summary");
+  } });
+  try {
+    for (let i = 0; i < 5; i++) { await executor.tick(); await executor.idle(); }
+    const execution = api.store.read(value.workspaceId, value.id).executions![0];
+    assert.deepEqual(calls.slice(1, -1).sort(), selected.slice(1));
+    assert.deepEqual([calls[0], calls.at(-1)], ["a", "a"]);
+    assert.equal(execution.state, "completed"); assert.ok(execution.closingMessageId);
+    assert.deepEqual(execution.nonParticipation, []);
+    if (partial) assert.equal(execution.delegations.find(d => d.ownerParticipantId === "b")?.request, "work-custom");
+  } finally { await executor.stop(); }
+}));
