@@ -201,6 +201,16 @@ export class RoomMemberSessionStore {
       && record.memberId === memberId && record.agentId === agentId && record.state === "ready" && record.initialized
       && matchesConfig(record, current, legacy, refresh, proof);
   }
+  /** Read-only route selection. The actual claim and recovery recheck the binding under its lock. */
+  matchesSettledConfig(roomId: string, memberId: string, agentId: string, current: string, legacy?: (hash: string) => boolean, refresh?: (hash: string) => boolean): boolean {
+    const key = hash([this.workspace, roomId, memberId]), directory = path.join(this.root, key);
+    if (!existsSync(directory)) return false;
+    this.assertPrivateDirectory(roomDirectory(this.root, [key]));
+    const record = this.read(directory);
+    return record.key === key && record.workspace === this.workspace && record.roomId === roomId && record.memberId === memberId && record.agentId === agentId
+      && (record.state === "ready" || record.state === "blocked") && record.initialized && !record.pending && !!record.configHash
+      && matchesStrictConfig(record, current, legacy, refresh);
+  }
   status(roomId: string, memberId: string): Record["state"] | null {
     const key = hash([this.workspace,roomId,memberId]), directory = path.join(this.root,key);
     if (!existsSync(directory)) return null;

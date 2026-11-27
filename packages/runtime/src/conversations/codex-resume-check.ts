@@ -17,7 +17,7 @@ export function codexResumeConfirmation(recordToken: string, approvalHash: strin
 
 /** Ask the selected CLI for metadata only. Keep native IDs, credentials and the thread preview in memory. */
 export function checkCodexResume(command: string, env: NodeJS.ProcessEnv, cwd: string, sessionId?: string, policy?: Pick<CodexBindingProof, "invocationHash" | "settingsHash">) {
-  type Check = { provider: string; rolloutPath?: string; host?: string; routeHash: string; approvalHash: string; proof?: CodexBindingProof };
+  type Check = { provider: string; rolloutPath?: string; host?: string; routeHash: string; approvalHash: string; missingConfiguredCredential: boolean; proof?: CodexBindingProof };
   return new Promise<Check | "identity_mismatch" | null>(resolve => {
     let mismatch = false;
     let result: Check | null = null;
@@ -60,11 +60,12 @@ export function checkCodexResume(command: string, env: NodeJS.ProcessEnv, cwd: s
           // compatibility is limited to a custom fixed endpoint with a bound
           // static credential; keep external/keychain auth on the legacy path.
           const credential = definition?.experimental_bearer_token || (definition?.env_key && env[definition.env_key]);
+          const usableCredential = !!credential?.trim() && !/redacted|^\*+$/i.test(credential.trim());
+          const missingConfiguredCredential = !!definition && (definition.env_key != null || definition.experimental_bearer_token != null) && !usableCredential;
           const knownProviderKeys = ["name", "base_url", "wire_api", "env_key", "experimental_bearer_token", "requires_openai_auth", "supports_websockets", "supports_standalone_web_search"];
-          const canProve = policy && url && definition?.requires_openai_auth === false && credential
-            && !/redacted|^\*+$/i.test(credential) && Object.entries(definition).every(([key, value]) => value == null || knownProviderKeys.includes(key));
+          const canProve = policy && url && definition?.requires_openai_auth === false && usableCredential && Object.entries(definition).every(([key, value]) => value == null || knownProviderKeys.includes(key));
           const effectiveHash = hash(config);
-          result = { provider, rolloutPath, ...(url && { host: url.host }), routeHash, approvalHash: hash([routeHash, effectiveHash, policy ?? null]),
+          result = { provider, rolloutPath, missingConfiguredCredential, ...(url && { host: url.host }), routeHash, approvalHash: hash([routeHash, effectiveHash, policy ?? null]),
             ...(canProve && { proof: { ...policy, routeHash, effectiveHash } }) };
           child.stdin?.end();
         } else stop();

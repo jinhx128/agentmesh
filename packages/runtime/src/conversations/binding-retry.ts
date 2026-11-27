@@ -1,3 +1,4 @@
+import { resolveNativeThread } from "./native-thread-continuity.js";
 import { hasOrdinaryCodexHistory, verifyOriginalCodex } from "./codex-thread-continuity.js";
 import { effectivePermissionMode, isPlanOnlyRequest } from "./permission-settings.js";
 import { checkCodexResume, codexResumeConfirmation } from "./codex-resume-check.js";
@@ -55,7 +56,7 @@ export async function prepareBindingRetry(store: ConversationStorage, conversati
   assertDirectoryIdentity(workspace.path, workspace);
   const mode = effectivePermissionMode(conversation, member.id, isPlanOnlyRequest(conversation, message));
   const bounded = mode !== undefined;
-  const provider = await prepareConversationProvider(turn.profile, { historyIsolation: !!member.historyIsolation || bounded, bounded }).catch(error => {
+  const currentProvider = await prepareConversationProvider(turn.profile, { historyIsolation: !!member.historyIsolation || bounded, bounded }).catch(error => {
     const failure = conversationProfileFailure(error); throw new ConversationControlError(failure.status, failure.code);
   });
   const key = `${member.id}.${turn.channel}.${turn.epoch}${turn.channel === "execution" ? "." + turn.executionEpoch : ""}`;
@@ -64,6 +65,10 @@ export async function prepareBindingRetry(store: ConversationStorage, conversati
   let unavailable = false;
   try {
     const sessions = new RoomMemberSessionStore(workspace.path, { directory: roomDirectory(activity, ["conversation-sessions"]) });
+    const { provider, original } = member.pendingConfig ? { provider: currentProvider, original: undefined }
+      : await resolveNativeThread(conversation, turn, key, bounded, sessions, currentProvider);
+    if (original && !confirmOriginal && sessions.matchesResumeConfig(conversation.id, key, turn.profile.toolId, provider.identityHash,
+      provider.matchesLegacyIdentity, original.matchesOriginal)) return;
     if (bounded && hasOrdinaryCodexHistory(conversation, turn) && !member.pendingConfig) {
       const bridge = await verifyOriginalCodex(sessions, conversation, turn, key, turn.profile, provider.identityHash, mode);
       if (bridge.confirmation !== confirmOriginal) {
@@ -78,7 +83,7 @@ export async function prepareBindingRetry(store: ConversationStorage, conversati
     const candidate = prior ? sessions.codexResumeCandidate(conversation.id, key, message.id, provider.identityHash) : null;
     const matches = (proof?: CodexBindingProof) => sessions.matchesResumeConfig(
       conversation.id, key, turn.profile.toolId, provider.identityHash, provider.matchesLegacyIdentity, provider.matchesSettingsRefresh, proof);
-    if (!probeUnavailable && !candidate?.hasProof && matches()) {
+    if ((!probeUnavailable || (turn.profile.toolId !== "codex-cli" && !member.pendingConfig)) && !candidate?.hasProof && matches()) {
       if (confirmOriginal) return reject("RETRY_BINDING_STALE");
       return;
     }

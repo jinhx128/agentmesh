@@ -1,3 +1,4 @@
+import { resolveNativeThread } from "./native-thread-continuity.js";
 import { attachOwnedCodexRollout, hasOrdinaryCodexHistory, verifyOriginalCodex } from "./codex-thread-continuity.js";
 import { checkCodexResume, codexResumeConfirmation } from "./codex-resume-check.js";
 import { boundedProviderDirectory, boundedProviderLaunch, supportsBoundedProvider } from "./native-boundary.js";
@@ -70,8 +71,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const historyIsolation = conversation.participants.find(p => p.id === turn.participantId)?.historyIsolation;
       const bounded = turn.permissionMode !== undefined;
       const isolatedCodex = turn.profile.toolId === "codex-cli" && (!!historyIsolation || bounded);
-      const provider = await prepareConversationProvider(turn.profile, { historyIsolation: !!historyIsolation || bounded, bounded });
-      if (bounded && !supportsBoundedProvider(turn.profile.toolId, provider.isolationContract)) return failure("NATIVE_PERMISSION_CHANNEL_UNAVAILABLE");
+      const currentProvider = await prepareConversationProvider(turn.profile, { historyIsolation: !!historyIsolation || bounded, bounded });
       signal.throwIfAborted();
       const workspace = this.api.store.listClientWorkspaces().find(w => w.id === conversation.workspaceId && w.enabled !== false);
       if (!workspace) return failure("WORKSPACE_UNAVAILABLE");
@@ -89,6 +89,9 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const executionCwd=turn.channel==='execution' && !bounded && historyIsolation !== 'codex-v1' && turn.profile.toolId !== 'antigravity-cli'?workspaceFileService(this.api.store,conversation).root(conversation.workspaceId).path:undefined;
       stage = "binding.open";
       const memberKey = `${turn.participantId}.${turn.channel}.${turn.epoch}${turn.channel === "execution" ? "." + turn.executionEpoch : ""}`;
+      const { provider, original } = await resolveNativeThread(conversation, turn, memberKey, bounded, sessions, currentProvider);
+      if (bounded && !supportsBoundedProvider(turn.profile.toolId, provider.isolationContract)) return failure("NATIVE_PERMISSION_CHANNEL_UNAVAILABLE");
+      const acceptsPriorConfig = original?.matchesOriginal ?? provider.matchesSettingsRefresh;
       if (prior) await sessions.recoverVerifiedStopped(conversation.id, memberKey, turn.profile.toolId, provider.identityHash, executionCwd, (attemptId, binding, receiptConfigHash) => {
         const previous = conversation.turns?.find(item => item.id === attemptId);
         if (!previous || !["cancelled", "failed"].includes(previous.state) || previous.participantId !== turn.participantId || previous.channel !== turn.channel
@@ -96,7 +99,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
           || prior.cwdPath !== binding.cwd || prior.profileHash !== turn.profileHash) return false;
         try {
           const proof = JSON.parse(readRoomFile(path.join(roomDirectory(activity, ["conversation-invocations"]), `${attemptId}.json`)).toString("utf8"));
-          if (proof.schemaVersion !== 1 || proof.conversationId !== conversation.id || proof.participantId !== turn.participantId
+          if (proof.schemaVersion !== 1 || (proof.turnId !== undefined && proof.turnId !== attemptId) || proof.conversationId !== conversation.id || proof.participantId !== turn.participantId
             || proof.epoch !== turn.epoch || proof.mode !== "resume" || proof.identityHash !== receiptConfigHash || proof.cwd !== binding.cwd
             || !Number.isSafeInteger(proof.pid) || proof.pid <= 0 || !invocationProcessGroupGone(proof.pid)) return false;
           if (previous.state === "cancelled") return proof.sessionReusable !== false
@@ -118,7 +121,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
             && proof.overflow === false && proof.observerFailed === false && proof.closeConfirmed === true && proof.processGroupGone === true
             && proof.stopReason === null && proof.diagnostics?.error === null;
         } catch { return false; }
-      }, provider.matchesLegacyIdentity, provider.matchesSettingsRefresh);
+      }, provider.matchesLegacyIdentity, acceptsPriorConfig);
       const priorIdentity = prior && { dev: prior.cwdDev, ino: prior.cwdIno, volumeId: prior.cwdVolumeId, birthtimeMs: prior.cwdBirthtimeMs };
       const confirmLegacy = (cwd: string, expected: DirectoryIdentity, actual: DirectoryIdentity) => !!prior && !!priorIdentity
         && prior.cwdPath === cwd && prior.profileHash === turn.profileHash && (!executionCwd || cwd === workspace.path)
@@ -156,8 +159,13 @@ export class NativeConversationRunner implements ConversationTurnRunner {
         approvedRecord = { messageId: turn.messageId, token: bridge.recordToken };
       }
       const bindingProvider = bridge?.provider ?? provider;
-      claim = await sessions.claim(binding, turn.id, bindingProvider.identityHash, bindingProvider.matchesLegacyIdentity, bindingProvider.matchesSettingsRefresh, approvedRecord, bridge?.native.proof ?? native?.proof, bridge && provider.identityHash);
+      claim = await sessions.claim(binding, turn.id, bindingProvider.identityHash, bindingProvider.matchesLegacyIdentity, original?.matchesOriginal ?? bindingProvider.matchesSettingsRefresh, approvedRecord, bridge?.native.proof ?? native?.proof, bridge && provider.identityHash);
       if (bridge) attachOwnedCodexRollout(codexStateDirectory(this.api.store.root, binding.key), bridge.rollout);
+      if (original && claim.mode === "resume") {
+        stage = "binding.restore";
+        await original.attach(this.api.store.root, binding, signal);
+        signal.throwIfAborted();
+      }
       const receiptConfigHash = claim.receiptConfigHash ?? provider.identityHash;
       stage = "context.prepare";
       const delivery = new ConversationContextDelivery(conversation, turn, claim, receiptConfigHash);
@@ -198,7 +206,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
         handle = undefined;
         if (signal.aborted) { await sessions.settle(claim, "unspawned"); claim = undefined; return { ...failure("cancelled"), state: "cancelled" }; }
         if (checked.exitCode !== 0 || checked.timedOut || checked.overflow || checked.observerFailed || !check.acceptsOutput(checked.stdout)) {
-          await sessions.settle(claim, "blocked"); claim = undefined;
+          await sessions.settle(claim, "unspawned"); claim = undefined;
           return failure("NATIVE_SESSION_UNAVAILABLE");
         }
       }

@@ -5,6 +5,8 @@ import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpath
 import os from "node:os";
 import path from "node:path";
 import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
+import { desktopGuiEnvironment } from "../packages/runtime/src/conversations/desktop-launch.js";
+import { prepareConversationProvider } from "../packages/runtime/src/conversations/provider.js";
 import { ConversationExecutor } from "../packages/runtime/src/conversations/executor.js";
 import { NativeConversationRunner } from "../packages/runtime/src/conversations/native-runner.js";
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
@@ -39,7 +41,7 @@ let input='';process.stdin.on('data',d=>input+=d);process.stdin.on('end',()=>{
 if(tool==='opencode-cli')input=a.at(-1);
 const current=input.split('Current user request:\\n').at(-1).split('\\nAuthorized material payloads')[0];
 fs.writeFileSync(file,JSON.stringify({id,seed:saved?.seed||current.includes('SEED_MEMORY')}));
-fs.appendFileSync(root+'/calls.jsonl',JSON.stringify({id,resumed,current,cwd:process.cwd(),seed:saved?.seed||false})+'\\n');
+fs.appendFileSync(root+'/calls.jsonl',JSON.stringify({id,resumed,current,cwd:process.cwd(),shellRoute:!!process.env.TEST_AGENTMESH_TERMINAL_ROUTE,seed:saved?.seed||false})+'\\n');
 function emit(v){console.log(JSON.stringify(v));}
 const wireId=fs.existsSync(root+'/wrong-id')?'foreign-session-12345678':id;
 if(!fs.existsSync(root+'/no-init')){
@@ -212,5 +214,36 @@ for (const missing of [false, true]) test(`OpenCode 2 confirmed timeout ${missin
     const calls = readFileSync(f.root + "/calls.jsonl", "utf8").trim().split("\n").map(line => JSON.parse(line));
     assert.deepEqual(calls.map(c => c.current), missing ? ["SEED_MEMORY", "CANCEL_CURRENT"] : ["SEED_MEMORY", "CANCEL_CURRENT", "FOLLOW_UP"]);
     assert.ok(calls.every(c => c.id === before.sessionId));
+    if (missing) {
+      assert.equal(JSON.parse(readFileSync(f.bindingFile(), "utf8")).lastAttemptId, before.lastAttemptId);
+      rmSync(f.root + "/missing");
+      const v = read(), message = v.transport!.messages.find(m => m.text === "FOLLOW_UP")!;
+      await f.client.command(f.workspaceId, f.conversationId, { kind: "retry", messageId: message.id }, "retry-restored-session", v.revision);
+      await f.executor.tick(); await f.executor.idle();
+      const retried = readFileSync(f.root + "/calls.jsonl", "utf8").trim().split("\n").map(line => JSON.parse(line));
+      assert.deepEqual(retried.map(c => c.current), ["SEED_MEMORY", "CANCEL_CURRENT", "FOLLOW_UP"]);
+      assert.equal(retried.at(-1).id, before.sessionId); assert.equal(retried.at(-1).resumed, true);
+    }
   } finally { await short.stop(); }
+}));
+
+
+test("desktop uses the verified GUI launch environment for an old Claude ID without forwarding the terminal route", { skip: process.platform !== "darwin" }, () => fixture("claude-code-cli", async f => {
+  const saved = { ...process.env };
+  try {
+    process.env.HOME = f.root;
+    process.env.__CFBundleIdentifier = "dev.agentmesh.studio.workspaceclient.verified";
+    await f.send("SEED_MEMORY");
+    const file = f.bindingFile(), binding = JSON.parse(readFileSync(file, "utf8"));
+    const profile = f.api.store.read(f.workspaceId, f.conversationId).turns!.at(-1)!.profile;
+    // Seed the exact digest this native ID would have recorded under a Finder launch.
+    const original = await prepareConversationProvider(profile, { baseEnv: desktopGuiEnvironment(process.env) });
+    binding.configHash = original.identityHash; writeFileSync(file, JSON.stringify(binding));
+    process.env.TEST_AGENTMESH_TERMINAL_ROUTE = "fixture";
+    await f.send("FOLLOW_UP");
+    const calls = readFileSync(f.root + "/calls.jsonl", "utf8").trim().split("\n").map(line => JSON.parse(line));
+    assert.equal(calls.length, 2); assert.equal(calls[1].id, binding.sessionId); assert.equal(calls[1].resumed, true);
+    assert.equal(calls[1].shellRoute, false);
+    assert.equal(process.env.TEST_AGENTMESH_TERMINAL_ROUTE, "fixture");
+  } finally { process.env = saved; }
 }));

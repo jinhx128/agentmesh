@@ -30,7 +30,7 @@ export function supportsConversationControlTool(toolId: string): boolean {
 }
 
 /** Uses each CLI's verified non-interactive session protocol without starting a Room. */
-export async function prepareConversationProvider(profile: ConversationProfile, options: { historyIsolation?: boolean; bounded?: boolean } = {}) {
+export async function prepareConversationProvider(profile: ConversationProfile, options: { historyIsolation?: boolean; bounded?: boolean; boundedProbes?: boolean; baseEnv?: NodeJS.ProcessEnv } = {}) {
   if (options.bounded && (process.platform !== "darwin" || !["claude-code-cli", "codex-cli", "opencode-cli"].includes(profile.toolId))) throw Error("NATIVE_PERMISSION_CHANNEL_UNAVAILABLE");
   if (profile.toolId === "antigravity-cli") return prepareAntigravityProvider(profile);
   if (options.historyIsolation && !CONVERSATION_CONTROL_TOOL_IDS.has(profile.toolId)) throw new Error("ISOLATION_PROBE_UNSUPPORTED");
@@ -38,9 +38,9 @@ export async function prepareConversationProvider(profile: ConversationProfile, 
   const defaults = providerDefaults(profile.toolId);
   const resolution = resolveProviderTool({ id: "direct", label: "conversation", adapter: profile.toolId, command: defaults.command, args: defaults.args, env: [], capabilities: [] }, { enabled: true, probeTimeoutMs: 500 });
   if (!resolution.ok || !resolution.path) throw new Error("PROVIDER_UNAVAILABLE");
-  const env = roomProcessEnv(buildAgentProcessEnv(profile.toolId === "claude-code-cli" ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } : undefined, { adapterId: profile.toolId }));
+  const env = roomProcessEnv(buildAgentProcessEnv(profile.toolId === "claude-code-cli" ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } : undefined, { adapterId: profile.toolId, baseEnv: options.baseEnv }));
   const launch = detachDesktopLaunchLabel(env);
-  const probes = await providerProbes(profile.toolId, resolution.path, env, options.bounded);
+  const probes = await providerProbes(profile.toolId, resolution.path, env, options.bounded || options.boundedProbes);
   assertVerifiedHelp(profile.toolId, probes);
   const codexIsolated = options.historyIsolation && profile.toolId === "codex-cli";
   // Do not make old user config warnings fatal. The isolation profile itself is

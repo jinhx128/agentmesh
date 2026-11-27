@@ -39,3 +39,14 @@ export function matchesPreviousDesktopLaunch(launch: ReturnType<typeof detachDes
   } catch { /* Absence of a matching installation cannot authorize a resume. */ }
   return false;
 }
+
+/** A Finder launch has a small environment. An App reopened from a terminal can
+ * inherit that terminal's provider credentials and a different PATH. Recreate
+ * the Finder candidate only for a desktop App; the caller must verify its full
+ * historical digest and use this same environment for the resumed provider. */
+export function desktopGuiEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv | undefined {
+  if (process.platform !== "darwin" || !["dev.agentmesh.studio", "dev.agentmesh.studio.workspaceclient.verified"].includes(env.__CFBundleIdentifier ?? "")) return;
+  const keys = ["HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "SSH_AUTH_SOCK", "__CFBundleIdentifier", "__CF_USER_TEXT_ENCODING",
+    "AGENTMESH_RUNTIME_DIRECTORY", "AGENTMESH_DOCK_CURSOR_FILE", "XPC_FLAGS", "OSLogRateLimit", "COMMAND_MODE", "XPC_SERVICE_NAME"];
+  return { ...Object.fromEntries(keys.filter(key => env[key] !== undefined).map(key => [key, env[key]])), PATH: "/usr/bin:/bin:/usr/sbin:/sbin" };
+}

@@ -56,10 +56,17 @@ export function attachOwnedCodexRollout(state: string, rollout: ReturnType<typeo
 }
 
 export function hasOrdinaryCodexHistory(value: Conversation, turn: Turn) {
-  return turn.channel === "control" && turn.profile?.toolId === "codex-cli"
-    && !value.participants.find(m => m.id === turn.participantId)?.historyIsolation
-    && value.turns?.some(t => t.participantId === turn.participantId && t.epoch === turn.epoch && t.channel === "control"
-      && !t.permissionMode && (t.state === "succeeded" || (t.state === "cancelled" && value.transport?.messages.find(m => m.id === t.messageId)?.attempts?.some(a => a.id === t.id && a.code === "CANCELLED_SESSION_REUSABLE"))) && t.profileHash === turn.profileHash);
+  if (turn.channel !== "control" || turn.profile?.toolId !== "codex-cli"
+    || value.participants.find(m => m.id === turn.participantId)?.historyIsolation) return false;
+  return value.turns?.some(t => {
+    if (t.participantId !== turn.participantId || t.epoch !== turn.epoch || t.profileHash !== turn.profileHash
+      || t.channel !== "control" || t.permissionMode) return false;
+    if (t.state === "succeeded") return true;
+    const code = value.transport?.messages.find(m => m.id === t.messageId)?.attempts?.find(a => a.id === t.id)?.code;
+    // Both outcomes are recorded only after the runner verifies the native ID.
+    return (t.state === "cancelled" && code === "CANCELLED_SESSION_REUSABLE")
+      || (t.state === "failed" && code === "PROVIDER_RESPONSE_INVALID");
+  });
 }
 
 export async function verifyOriginalCodex(sessions: RoomMemberSessionStore, value: Conversation, turn: Turn,
@@ -72,6 +79,7 @@ export async function verifyOriginalCodex(sessions: RoomMemberSessionStore, valu
   const native = await checkCodexResume(provider.agent.command, provider.execution.env, candidate.cwd, candidate.sessionId, provider.codexBindingPolicy);
   if (native === "identity_mismatch") throw mismatch();
   if (!native?.rolloutPath) throw unavailable();
+  if (native.missingConfiguredCredential) throw new MemberSessionBindingError("NATIVE_BINDING_CONFIG_CHANGED", "原 Codex 服务配置的凭证不可用");
   const compatible = (!candidate.boundedHash || candidate.boundedHash === boundedHash) && sessions.matchesResumeConfig(value.id,
     memberKey, "codex-cli", provider.identityHash, provider.matchesLegacyIdentity, provider.matchesSettingsRefresh, native.proof);
   if (!compatible && candidate.previousProof && (!native.proof || !sameCodexRoute(candidate.previousProof, native.proof))) {
