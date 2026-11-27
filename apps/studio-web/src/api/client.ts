@@ -247,7 +247,7 @@ async function responseErrorMessage(response: Response): Promise<{ message: stri
     const message = typeof parsed.error === "string" && parsed.error.trim().length > 0
       ? parsed.error
       : typeof parsed.code === "string" ? parsed.code : fallback;
-    if (message === "RETRY_CODEX_CONFIRM_ORIGINAL" && typeof parsed.confirmation === "string" && /^[0-9a-f]{64}$/.test(parsed.confirmation)
+    if ((message === "RETRY_CODEX_CONFIRM_ORIGINAL" || message === "RETRY_BINDING_STALE") && typeof parsed.confirmation === "string" && /^[0-9a-f]{64}$/.test(parsed.confirmation)
       && typeof parsed.provider === "string" && /^[a-zA-Z0-9_.-]{1,100}$/.test(parsed.provider)) {
       const host = typeof parsed.host === "string" && /^[a-zA-Z0-9.:\[\]-]{1,260}$/.test(parsed.host) ? parsed.host : undefined;
       return { message, details: { recovery: { confirmation: parsed.confirmation, provider: parsed.provider, host } } };

@@ -1,3 +1,4 @@
+import { attachOwnedCodexRollout, hasOrdinaryCodexHistory, verifyOriginalCodex } from "./codex-thread-continuity.js";
 import { checkCodexResume, codexResumeConfirmation } from "./codex-resume-check.js";
 import { boundedProviderDirectory, boundedProviderLaunch, supportsBoundedProvider } from "./native-boundary.js";
 import { createHash } from "node:crypto";
@@ -128,14 +129,14 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       if (prior && (prior.cwdPath !== binding.cwd || !(sameDirectoryIdentity(priorIdentity!, identity) || confirmLegacy(binding.cwd, priorIdentity!, identity)) || prior.profileHash !== turn.profileHash || turn.channel==='execution'&&prior.executionRootId!==conversation.executionRootId)) return failure("NATIVE_BINDING_IDENTITY_CHANGED");
       stage = "binding.claim";
       const codexControl = turn.channel === "control" && turn.profile.toolId === "codex-cli" && !historyIsolation && !bounded;
-      const confirmation = prior && codexControl ? conversation.transport?.messages.find(message => message.id === turn.messageId)?.confirmedCodexResume : undefined;
+      const confirmation = prior && turn.channel === "control" && turn.profile.toolId === "codex-cli" && !historyIsolation ? conversation.transport?.messages.find(message => message.id === turn.messageId)?.confirmedCodexResume : undefined;
       const candidate = codexControl ? sessions.codexResumeCandidate(conversation.id, memberKey, turn.messageId, provider.identityHash) : null;
       if (candidate && !prior) return failure("NATIVE_BINDING_IDENTITY_CHANGED");
       // Compatible legacy sessions can enroll on an ordinary resume. The locked claim still requires
       // their original digest or consent, so observing today's route never authorizes unknown history.
       const enrollLegacy = candidate && !candidate.hasProof && provider.codexBindingPolicy && sessions.matchesResumeConfig(
         conversation.id, memberKey, turn.profile.toolId, provider.identityHash, provider.matchesLegacyIdentity, provider.matchesSettingsRefresh);
-      const requireNative = !!(confirmation || candidate?.hasProof || enrollLegacy);
+      const requireNative = codexControl && !!(confirmation || candidate?.hasProof || enrollLegacy);
       const probe = codexControl && (requireNative || !prior && provider.codexBindingPolicy)
         ? await checkCodexResume(provider.agent.command, provider.execution.env, binding.cwd, candidate?.sessionId, provider.codexBindingPolicy) : null;
       signal.throwIfAborted();
@@ -143,11 +144,20 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       if (!probe && requireNative) throw new MemberSessionBindingError("NATIVE_RESUME_CHECK_UNAVAILABLE", "Codex 未能核实原线程，未投递");
       const native = probe;
       let approvedRecord: { messageId: string; token: string } | undefined;
-      if (confirmation) {
+      if (codexControl && confirmation) {
         if (!candidate || candidate.hasProof || !native || codexResumeConfirmation(candidate.token, native.approvalHash) !== confirmation) return failure("NATIVE_BINDING_CONFIG_CHANGED");
         approvedRecord = { messageId: turn.messageId, token: candidate.token };
       }
-      claim = await sessions.claim(binding, turn.id, provider.identityHash, provider.matchesLegacyIdentity, provider.matchesSettingsRefresh, approvedRecord, native?.proof);
+      const bridge = bounded && prior && hasOrdinaryCodexHistory(conversation, turn)
+        ? await verifyOriginalCodex(sessions, conversation, turn, memberKey, turn.profile, provider.identityHash, turn.permissionMode!) : undefined;
+      if (bridge && bridge.sessionId !== binding.sessionId) return failure("NATIVE_BINDING_IDENTITY_CHANGED");
+      if (bounded && (bridge?.confirmation || confirmation)) {
+        if (!bridge || !confirmation || confirmation !== bridge.confirmation) return failure("NATIVE_BINDING_CONFIG_CHANGED");
+        approvedRecord = { messageId: turn.messageId, token: bridge.recordToken };
+      }
+      const bindingProvider = bridge?.provider ?? provider;
+      claim = await sessions.claim(binding, turn.id, bindingProvider.identityHash, bindingProvider.matchesLegacyIdentity, bindingProvider.matchesSettingsRefresh, approvedRecord, bridge?.native.proof ?? native?.proof, bridge && provider.identityHash);
+      if (bridge) attachOwnedCodexRollout(codexStateDirectory(this.api.store.root, binding.key), bridge.rollout);
       const receiptConfigHash = claim.receiptConfigHash ?? provider.identityHash;
       stage = "context.prepare";
       const delivery = new ConversationContextDelivery(conversation, turn, claim, receiptConfigHash);
@@ -292,7 +302,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       }
       stage = "binding.settle";
       let verifiedEnrollment: RoomMemberSessionClaim["codexProof"];
-      if (!bounded && claim.verifyEnrollment && state === "succeeded") {
+      if ((!bounded || bridge) && claim.verifyEnrollment && state === "succeeded") {
         try {
           // Re-read local invocation inputs and native managed configuration after the first verified
           // use. A probe failure must not erase a delivered result or authorize a different route.

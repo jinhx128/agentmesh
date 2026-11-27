@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { CodexBindingProof } from "../rooms/member-session.js";
 
 const providerName = z.string().regex(/^[a-zA-Z0-9_.-]{1,100}$/);
-const threadResult = z.object({ thread: z.object({ id: z.string(), cwd: z.string(), modelProvider: providerName }) });
+const threadResult = z.object({ thread: z.object({ id: z.string(), cwd: z.string(), path: z.string().nullish(), modelProvider: providerName }) });
 const configResult = z.object({ config: z.looseObject({ model_provider: providerName.nullish(),
   model_providers: z.record(z.string(), z.looseObject({ base_url: z.string().nullish(), env_key: z.string().nullish(), experimental_bearer_token: z.string().nullish(), requires_openai_auth: z.boolean().nullish() })).nullish() }) });
 
@@ -17,10 +17,11 @@ export function codexResumeConfirmation(recordToken: string, approvalHash: strin
 
 /** Ask the selected CLI for metadata only. Keep native IDs, credentials and the thread preview in memory. */
 export function checkCodexResume(command: string, env: NodeJS.ProcessEnv, cwd: string, sessionId?: string, policy?: Pick<CodexBindingProof, "invocationHash" | "settingsHash">) {
-  type Check = { provider: string; host?: string; routeHash: string; approvalHash: string; proof?: CodexBindingProof };
+  type Check = { provider: string; rolloutPath?: string; host?: string; routeHash: string; approvalHash: string; proof?: CodexBindingProof };
   return new Promise<Check | "identity_mismatch" | null>(resolve => {
     let mismatch = false;
     let result: Check | null = null;
+    let rolloutPath: string | undefined;
     let previousProvider: string | undefined;
     const child = execFile(command, ["app-server", "--listen", "stdio://"], { cwd, env, timeout: 5000, maxBuffer: 512 * 1024, killSignal: "SIGKILL" },
       error => resolve(mismatch ? "identity_mismatch" : error ? null : result));
@@ -43,6 +44,7 @@ export function checkCodexResume(command: string, env: NodeJS.ProcessEnv, cwd: s
           const { thread } = threadResult.parse(rpc.result);
           if (thread.id !== sessionId || thread.cwd !== cwd) return rejectIdentity();
           previousProvider = thread.modelProvider;
+          rolloutPath = thread.path ?? undefined;
           readConfig();
         } else if (rpc.id === 3 && (!sessionId || previousProvider)) {
           const { config } = configResult.parse(rpc.result);
@@ -62,7 +64,7 @@ export function checkCodexResume(command: string, env: NodeJS.ProcessEnv, cwd: s
           const canProve = policy && url && definition?.requires_openai_auth === false && credential
             && !/redacted|^\*+$/i.test(credential) && Object.entries(definition).every(([key, value]) => value == null || knownProviderKeys.includes(key));
           const effectiveHash = hash(config);
-          result = { provider, ...(url && { host: url.host }), routeHash, approvalHash: hash([routeHash, effectiveHash, policy ?? null]),
+          result = { provider, rolloutPath, ...(url && { host: url.host }), routeHash, approvalHash: hash([routeHash, effectiveHash, policy ?? null]),
             ...(canProve && { proof: { ...policy, routeHash, effectiveHash } }) };
           child.stdin?.end();
         } else stop();

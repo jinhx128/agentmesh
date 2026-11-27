@@ -36,7 +36,7 @@ export function BindingRetryActions({ messageId, member, attemptEpoch, checkOnly
     </Group>
     <Modal opened={!!original} onClose={() => { if (!busy) setOriginal(undefined); }} title="继续原 Codex 会话？" size="var(--studio-dialog-confirm)" centered>
       {original && <Stack>
-        <Text size="sm">已找到该成员的原会话。确认后，这条消息会带着原会话的上下文，发给当前配置的服务 {original.provider}{original.host ? "（" + original.host + "）" : ""}。旧绑定没有记录上次的服务地址和账号。请核对当前服务和账号是否可以接收原会话历史。</Text>
+        <Text size="sm">已找到该成员的原线程。Codex 配置有变化，请核对当前服务 {original.provider}{original.host ? "（" + original.host + "）" : ""} 和账号。确认后，这条消息会按当前权限发送，并沿用原线程的上下文。</Text>
         <Group justify="flex-end"><Button variant="default" disabled={busy} onClick={() => setOriginal(undefined)}>取消</Button><Button loading={busy} onClick={() => void retry(false, original.confirmation)}>继续原会话并重试</Button></Group>
       </Stack>}
     </Modal>
