@@ -56,19 +56,20 @@ test("polls backfill a burst of system-only pages without skipping events or res
 
 test("quiet reconnect history backfills across invisible pages, preserving manual controls, unknown interruptions and raw poll cursors", async () => {
   const event = (position: number, kind: string, requestId?: string, reason?: string) => ({ position, type: 'system', event: { sequence: position, kind, requestId, payload: { reason }, notice: { actor: 'desktop' } } });
-  const rows = [event(1, 'conversation.pause'), event(2, 'conversation.resume', 'human'), event(3, 'turn.settled'), event(4, 'queue.frozen', undefined, 'user'), event(5, 'queue.frozen', undefined, 'service_restart'), event(6, 'conversation.resume', 'auto-resume:c:27'), event(7, 'queue.frozen', undefined, 'service_restart'), event(8, 'conversation.resume', 'auto-resume:c:29'), event(9, 'conversation.coordination.set'), event(10, 'conversation.coordination.set')];
+  const rows = [event(1, 'conversation.pause'), event(2, 'conversation.resume', 'human'), event(3, 'turn.settled'), event(4, 'queue.frozen', undefined, 'user'), event(5, 'queue.frozen', undefined, 'service_restart'), event(6, 'conversation.resume', 'auto-resume:c:27'), event(7, 'queue.frozen', undefined, 'service_restart'), event(8, 'conversation.resume', 'auto-resume:c:29'), event(9, 'conversation.coordination.set'), event(10, 'conversation.coordination.set'),
+    event(11, 'conversation.permission.set'), event(12, 'conversation.member.permission.set')];
   const cursors: number[] = [];
   const client: any = { getJson: async (url: string) => {
     if (!url.includes('/timeline?')) return { state: 'active' };
-    const before = Number(new URL(url, 'http://test').searchParams.get('before') ?? 11); cursors.push(before);
+    const before = Number(new URL(url, 'http://test').searchParams.get('before') ?? 13); cursors.push(before);
     const entries = rows.filter(r => r.position < before).slice(-2);
     return { entries, messages: [], nextBefore: entries[0].position, hasMore: entries[0].position > 1 };
   } };
   const initial = await refreshConversationConnection(client, 'w', 'c', () => true);
-  assert.deepEqual(initial?.history.entries.map(e => e.position), [3,4]); assert.equal(initial?.lastPosition, 10);
-  assert.deepEqual(cursors, [11,9,7,5]); cursors.length = 0;
-  const poll = await refreshConversationConnection(client, 'w', 'c', () => true, 10);
-  assert.deepEqual(cursors, [11]); assert.deepEqual(poll?.history.entries, []);
+  assert.deepEqual(initial?.history.entries.map(e => e.position), [3,4]); assert.equal(initial?.lastPosition, 12);
+  assert.deepEqual(cursors, [13,11,9,7,5]); cursors.length = 0;
+  const poll = await refreshConversationConnection(client, 'w', 'c', () => true, 12);
+  assert.deepEqual(cursors, [13]); assert.deepEqual(poll?.history.entries, []);
   const { readChatHistory } = await import('../apps/studio-web/src/features/workspaces/connection.js');
   const earlier = await readChatHistory(client, 'w', 'c', () => true, { before: initial!.history.nextBefore });
   assert.deepEqual(earlier.history.entries.map(e => e.position), [1,2]);
