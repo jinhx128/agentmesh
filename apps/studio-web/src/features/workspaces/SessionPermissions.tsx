@@ -1,4 +1,4 @@
-import { Button, Group, Menu, Modal, NativeSelect, Stack, Text } from "@mantine/core";
+import { Button, CheckIcon, Group, Menu, Modal, NativeSelect, Stack, Text } from "@mantine/core";
 import { useState } from "react";
 import type { ConversationCommand, ConversationView } from "@agentmesh/sdk";
 import { conversationErrorMessage } from "./errors.js";
@@ -17,9 +17,17 @@ export function PermissionMenu({ value, disabled, onChange }: {
 }) {
   return <Menu position="top-start" shadow="md" width={298} withinPortal>
     <Menu.Target><button type="button" className="composer-routing-trigger" disabled={disabled} aria-label={`会话操作权限：${permissionLabel(value)}`}>{permissionLabel(value)} <span aria-hidden="true">⌄</span></button></Menu.Target>
-    <Menu.Dropdown><Menu.Label>会话操作权限</Menu.Label>{choices.map(mode => <Menu.Item key={mode} disabled={mode === value} onClick={() => onChange(mode)} rightSection={mode === value ? "✓" : undefined}>
-      <strong>{modes[mode].label}</strong><Text size="xs" c="dimmed">{modes[mode].description}</Text>
-    </Menu.Item>)}</Menu.Dropdown>
+    <Menu.Dropdown>
+      <Menu.Label>会话操作权限</Menu.Label>
+      {choices.map(mode => {
+        const selected = mode === value;
+        return <Menu.Item key={mode} className="session-permission-option" aria-current={selected || undefined}
+          onClick={() => { if (!selected) onChange(mode); }} rightSection={selected && <CheckIcon size={14}/>}>
+          <strong>{modes[mode].label}</strong>
+          <Text size="xs" c={selected ? "workspace.8" : "dimmed"}>{modes[mode].description}</Text>
+        </Menu.Item>;
+      })}
+    </Menu.Dropdown>
   </Menu>;
 }
 

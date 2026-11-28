@@ -124,3 +124,15 @@ test('partial publication carries confirmed paths for reconciliation after a lat
   assert.equal(readFileSync(path.join(root, 'report'), 'utf8'), 'original');
   assert.equal(readFileSync(path.join(root, 'build/output'), 'utf8'), 'updated\n');
 });
+
+test('only a live provider can connect to the macOS DNS resolver socket', darwin, t => {
+  const { b, state } = fixture(t);
+  const probe = (metadataOnly: boolean) => {
+    const launch = boundedProviderLaunch({ toolId: 'opencode-cli', contract: 'opencode-instructions-2.2.6-v1',
+      command: '/usr/bin/nc', args: ['-U', '-w', '1', '/private/var/run/mDNSResponder'], cwd: b, state, env: {}, metadataOnly });
+    return spawnSync(launch.command, launch.args, {cwd:b, env:launch.env, input:'', encoding:'utf8', timeout:3000});
+  };
+  const live = probe(false);
+  assert.equal(live.status, 0, live.stderr);
+  assert.notEqual(probe(true).status, 0);
+});

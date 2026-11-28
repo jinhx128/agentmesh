@@ -299,3 +299,23 @@ test('upgraded binding resumes the original ID and receipts, then enforces its s
   assert.equal(later.receiptConfigHash, identity);
   await store.settle(later, 'ready');
 });
+
+test('a timed-out bridged Codex binding can resume with its verified bounded configuration and original receipt identity', async t => {
+  const { store, identity } = fixture(t);
+  const bounded = 'b'.repeat(64);
+  const binding = await store.open('room', 'member', 'codex-cli', false);
+  await store.settle(await store.claim(binding, 'seed', identity), 'ready');
+  const proof = { invocationHash: identity, settingsHash: identity, effectiveHash: identity, routeHash: identity };
+  const bridge = await store.claim(binding, 'summary', identity, undefined, undefined, undefined, proof, bounded);
+  await store.settle(bridge, 'blocked');
+  const verify = (id: string, current: typeof binding, receipt: string) =>
+    id === 'summary' && current.sessionId === binding.sessionId && receipt === identity;
+  const recover = (hash: string, check = verify) => store.recoverVerifiedStopped('room', 'member', 'codex-cli', hash, undefined, check);
+  assert.equal(await recover('c'.repeat(64)), false);
+  assert.equal(await recover(bounded, () => false), false);
+  assert.equal(await recover(bounded), true);
+  await assert.rejects(store.claim(binding, 'changed-route', identity, undefined, undefined, undefined, { ...proof, routeHash: bounded }, bounded), { code: 'NATIVE_BINDING_CONFIG_CHANGED' });
+  const next = await store.claim(binding, 'next', identity, undefined, undefined, undefined, proof, bounded);
+  assert.equal(next.mode, 'resume');
+  assert.equal(next.sessionId, binding.sessionId);
+});

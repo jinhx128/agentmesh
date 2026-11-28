@@ -10,6 +10,21 @@ const delegate = (id: string, ownerParticipantId = id, dependsOn: string[] = [])
 const held = () => { let release!: () => void; const promise = new Promise<void>(resolve => release = resolve); return { promise, release }; };
 const send = (client: Parameters<Parameters<typeof coordinationFixture>[0]>[0]["client"], workspace: string, members = ["b", "c"]) => client.send(workspace, "conversation", "coordinate", "root", members, { routingVersion: 1, expectedPrimaryRevision: 0 });
 
+test("a coordinator's blank progress line still dispatches both greetings and returns to the coordinator once", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId), calls: string[] = [];
+  const executor = new ConversationExecutor(api, { async run({ turn }) {
+    calls.push(turn.participantId);
+    if (turn.messageId !== root.messageId) return done(`reply-${turn.participantId}`);
+    const workOutput = readConversationWorkOutput(JSON.stringify({ text: "", disposition: "continue", actions: [delegate("b"), delegate("c")] }), false);
+    return { ...done(workOutput.text), workOutput };
+  } });
+  try {
+    for (let i = 0; i < 6; i++) { await executor.tick(); await executor.idle(); }
+    assert.deepEqual(calls, ["a", "b", "c", "a"]);
+    assert.equal(api.store.read(value.workspaceId, value.id).executions![0].state, "completed");
+  } finally { await executor.stop(); }
+}));
+
 test("one coordinated root runs B/C concurrently, reserves A's FIFO through waiting, then summarizes before the later A request", () => coordinationFixture(async ({ api, value, client }) => {
   const root = await send(client, value.workspaceId), wait = held(), calls: Parameters<ConversationTurnRunner["run"]>[0][] = [];
   const executor = new ConversationExecutor(api, { async run(input) {
@@ -301,5 +316,45 @@ for (const partial of [false, true]) test(`selected members each contribute once
     assert.equal(execution.state, "completed"); assert.ok(execution.closingMessageId);
     assert.deepEqual(execution.nonParticipation, []);
     if (partial) assert.equal(execution.delegations.find(d => d.ownerParticipantId === "b")?.request, "work-custom");
+  } finally { await executor.stop(); }
+}));
+
+test("parallel members share the remaining duration and leave time for the coordinator's summary", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId), gate = held();
+  const members: Array<{ id: string; limit: number }> = [];
+  const executor = new ConversationExecutor(api, { async run({ turn }) {
+    if (turn.messageId === root.messageId) return { ...done("plan", [delegate("b"), delegate("c")]), startedAt: "2026-01-01T00:00:00Z", endedAt: "2026-01-01T00:00:13Z" };
+    if (turn.delegationId) {
+      members.push({ id: turn.participantId, limit: turn.durationLimitMs! });
+      await gate.promise;
+    }
+    return done("result");
+  } });
+  try {
+    await executor.tick(); await executor.idle();
+    await executor.tick(); await executor.tick();
+    assert.deepEqual(members.map(m => m.id), ["b", "c"]);
+    assert.ok(members.every(m => m.limit > 0));
+    assert.ok(members.reduce((sum, m) => sum + m.limit, 0) < 287000, "concurrently allocated time must leave a summary allowance");
+  } finally { gate.release(); await executor.stop(); }
+}));
+
+test("granting more time after children settle dispatches only the actual summary", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId), calls: string[] = [];
+  const executor = new ConversationExecutor(api, { async run({ turn }) {
+    calls.push(turn.messageId);
+    if (turn.messageId === root.messageId) return done("plan", [delegate("b"), delegate("c")]);
+    if (turn.participantId === "c") await api.update(value.workspaceId, value.id, v => { v.executions![0].budget.elapsedMs = 300000; }, "fixture.exhausted");
+    return done("result");
+  } });
+  try {
+    for (let i = 0; i < 5; i++) { await executor.tick(); await executor.idle(); }
+    const waiting = api.store.read(value.workspaceId, value.id).executions![0];
+    assert.equal(waiting.waitingReason, "budget");
+    await api.update(value.workspaceId, value.id, v => controlMessageExecution(v, waiting.id, "resume", waiting.revision, { calls: 8, durationMs: 300000 }), "fixture.allowance");
+    for (let i = 0; i < 3; i++) { await executor.tick(); await executor.idle(); }
+    const result = api.store.read(value.workspaceId, value.id).executions![0];
+    assert.equal(result.state, "completed");
+    assert.deepEqual(calls.slice(3), [result.closingMessageId]);
   } finally { await executor.stop(); }
 }));

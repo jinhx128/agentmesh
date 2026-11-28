@@ -56,7 +56,7 @@ export type ConversationCommand = { kind: "registry.trust"; origin: string; trus
   | { kind: "work.handoff"; workItemId: string; targetParticipantId: string; expectedAuthorityRevision: number; reason: string };
 export type WorkControlCommand = { kind: "work.control"; workItemId: string; action: "pause" | "resume" | "cancel" | "progress"; expectedWorkRevision: number; expectedAuthorityRevision: number };
 export interface MessageEvidence { messageId: string; code: string; reason: string; canRetry: boolean; nextAction: string;
-  attempts: Array<{ id: string; epoch: number; state: string; code: string | null; unspawned: boolean; startedAt: string | null; endedAt: string | null }> }
+  attempts: Array<{ id: string; epoch: number; state: string; code: string | null; cliError?: string; unspawned: boolean; startedAt: string | null; endedAt: string | null }> }
 export interface ConversationView {
   trustedPackageOrigins?: string[];
   permissionMode?: ConversationPermissionMode;
@@ -66,6 +66,7 @@ export interface ConversationView {
   primaryParticipantId: string; primaryRevision: number; primaryCoordination?: boolean;
   capabilities?: { routingVersions: number[]; messageRevisions?: boolean };
   lastUserMessageId?: string | null;
+  editableMessageId?: string | null;
   messageRevisionStatus?: { supersededMessageIds: string[]; waitingMessageIds: string[] };
   primaryChange?: { allowed: boolean; reasons: Array<{ code: string; messageId?: string }> };
   requestClosures?: Array<{ executionId?: string; workItemId?: string; expectedRequestRevision: number; messageId: string | null; allowed: boolean; participantIds: string[] }>;
@@ -84,7 +85,7 @@ export interface ConversationView {
       previousVersions?: Array<{ revision: number; text: string; addressedParticipantIds: string[]; attachmentIds: string[]; revisedAt: string }>;
       intentSource?: "natural" | "structured"; intentFailureCode?: string;
       deliveries?: Array<{ participantId: string; turnId: string; state: "starting" | "running" | "succeeded" | "failed" | "cancelled" | "unknown"; outputMessageId: string | null }>;
-      attempts?: Array<{ id: string; epoch: number; state: "queued" | "starting" | "running" | "succeeded" | "failed" | "cancelled" | "unknown"; code: string | null; unspawned: boolean; startedAt: string | null; endedAt: string | null }>;
+      attempts?: Array<{ id: string; epoch: number; state: "queued" | "starting" | "running" | "succeeded" | "failed" | "cancelled" | "unknown"; code: string | null; cliError?: string; unspawned: boolean; startedAt: string | null; endedAt: string | null }>;
       status: "queued" | "running" | "needs_user_choice" | "succeeded" | "failed" | "cancelled" | "unknown"; intentStatus?: "pending" | "classifying" | "classified" | "needs_user_choice" | "failed"; intentKind?: "chat" | "work.create" | "work.update" | "control" | "clarify"; intentProposal?: { kind?: "chat" | "work.create" | "work.update" | "control" | "clarify"; action?: string; targetWorkItemId?: string | null; explanation: string; ambiguity: "none" | "needs_user_choice"; proposedSteps: string[] };
       classificationAttempts?: Array<{ id: string; state: "running" | "succeeded" | "failed" | "unknown"; code: string | null; startedAt: string; endedAt: string | null; processGroup?: { pid: number; host: string } }> }>;
     events: ConversationEvent[];

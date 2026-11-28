@@ -98,7 +98,7 @@ export class RoomMemberSessionStore {
       return { directory, cwd: realpathSync(cwd), key, sessionId: record.sessionId, epoch: record.epoch };
     });
   }
-  async claim(binding: RoomMemberSessionBinding, attemptId: string, configHash: string, matchesLegacy?: (hash: string) => boolean, matchesRefresh?: (hash: string) => boolean, confirmation?: { messageId: string; token: string }, proof?: CodexBindingProof, boundedHash?: string): Promise<RoomMemberSessionClaim> {
+  async claim(binding: RoomMemberSessionBinding, attemptId: string, configHash: string, matchesLegacy?: (hash: string) => boolean, matchesRefresh?: (hash: string) => boolean, confirmation?: { messageId: string; token: string }, proof?: CodexBindingProof, boundedHash?: string, matchesOldBounded?: (hash: string) => boolean): Promise<RoomMemberSessionClaim> {
     return withRoomTransaction(binding.directory, () => {
       const record = this.bound(binding);
       if (record.state === "pending") throw new MemberSessionBindingError("NATIVE_BINDING_BLOCKED", "成员会话已有占用，结果未确认；不能重复调用");
@@ -107,7 +107,7 @@ export class RoomMemberSessionStore {
       const mayConfirm = !previous || (boundedHash && proof && sameCodexRoute(previous, proof));
       const configAccepted = confirmation ? mayConfirm && codexResumeToken(record, confirmation.messageId, configHash) === confirmation.token
         : matchesConfig(record, configHash, matchesLegacy, matchesRefresh, proof);
-      if (boundedHash && record.codexBoundedHash && record.codexBoundedHash !== boundedHash && !confirmation) throw new MemberSessionBindingError("NATIVE_BINDING_CONFIG_CHANGED", "受管 Codex 配置已变化");
+      if (boundedHash && record.codexBoundedHash && record.codexBoundedHash !== boundedHash && !matchesOldBounded?.(record.codexBoundedHash) && !confirmation) throw new MemberSessionBindingError("NATIVE_BINDING_CONFIG_CHANGED", "受管 Codex 配置已变化");
       if (!configAccepted) {
         const expected = record.codexEnrollmentGuard ?? record.codexProof;
         const changes = expected && (proof ? (Object.keys(expected) as (keyof CodexBindingProof)[])
@@ -134,8 +134,13 @@ export class RoomMemberSessionStore {
     this.assertPrivateDirectory(roomDirectory(this.root, [key]));
     return withRoomTransaction(directory, () => {
       const record = this.read(directory);
+      // A bridged Codex call keeps its ordinary digest for receipts and a separate
+      // verified digest for the bounded launch. Never replace the receipt identity.
+      const matchesBounded = agentId === "codex-cli" && !record.executionCwd && !!(record.codexProof ?? record.codexEnrollmentGuard)
+        && !!record.codexBoundedHash && (record.codexBoundedHash === configHash || matchesLegacy?.(record.codexBoundedHash) === true);
       if (record.key !== key || record.workspace !== this.workspace || record.roomId !== roomId || record.memberId !== memberId || record.agentId !== agentId
-        || record.state !== "blocked" || !record.initialized || record.pending || !record.lastAttemptId || !record.configHash || !matchesStrictConfig(record, configHash, matchesLegacy, matchesRefresh) || record.executionCwd !== executionCwd) return false;
+        || record.state !== "blocked" || !record.initialized || record.pending || !record.lastAttemptId || !record.configHash || record.executionCwd !== executionCwd
+        || !(matchesBounded || matchesStrictConfig(record, configHash, matchesLegacy, matchesRefresh))) return false;
       const cwd = record.executionCwd ?? roomDirectory(directory, [record.cwdName ?? "cwd"]);
       const binding = { key, directory, cwd: realpathSync(cwd), epoch: record.epoch, sessionId: record.sessionId };
       this.bound(binding);

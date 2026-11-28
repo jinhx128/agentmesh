@@ -24,7 +24,7 @@ interface Resolution {
 export async function resolveNativeThread(value: Conversation, turn: Turn, key: string, bounded: boolean,
   sessions: RoomMemberSessionStore, current: Provider): Promise<Resolution> {
   const { toolId } = turn.profile;
-  if (toolId !== "opencode-cli" && toolId !== "claude-code-cli") return { provider: current };
+  if (!(bounded && toolId === "codex-cli") && toolId !== "opencode-cli" && toolId !== "claude-code-cli") return { provider: current };
   const prior = value.providerSessionBindings.find(b => b.participantId === turn.participantId && b.channel === turn.channel && b.epoch === turn.epoch
     && (turn.channel !== "execution" || b.executionEpoch === turn.executionEpoch));
   if (!prior) return { provider: current };
@@ -32,6 +32,7 @@ export async function resolveNativeThread(value: Conversation, turn: Turn, key: 
   if (!record.attemptId || !["ready", "blocked"].includes(record.state) || record.owner) return { provider: current };
   const last = value.turns?.find(t => t.id === record.attemptId);
   const migrating = bounded && turn.channel === "control" && last && !last.permissionMode;
+  if (migrating && toolId === "codex-cli") return { provider: current }; // The ordinary-to-managed rollout bridge owns this transition.
   const matches = (p: Provider) => sessions.matchesSettledConfig(value.id, key, toolId, p.identityHash, p.matchesLegacyIdentity, p.matchesSettingsRefresh);
   const historyIsolation = !!value.participants.find(p => p.id === turn.participantId)?.historyIsolation;
   const options = { historyIsolation: historyIsolation || bounded, bounded };

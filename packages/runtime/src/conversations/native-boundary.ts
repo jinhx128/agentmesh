@@ -41,7 +41,7 @@ function inputFile(file: string): string[] {
  * conversation store, including when full access is selected for managed effects. */
 export function boundedProviderLaunch(input: {
   toolId: string; contract?: string; command: string; args: string[]; cwd: string; state: string;
-  env: Record<string, string>; metadataOnly?: boolean; imageFiles?: string[]; sourceEnv?: Record<string, string>;
+  env: Record<string, string>; metadataOnly?: boolean; offline?: boolean; imageFiles?: string[]; sourceEnv?: Record<string, string>;
 }) {
   if (!supportsBoundedProvider(input.toolId, input.metadataOnly ? contracts[input.toolId] : input.contract)) throw unavailable();
   const {toolId, args} = input;
@@ -85,7 +85,7 @@ export function boundedProviderLaunch(input: {
 (allow file-read* file-map-executable ${literals} (subpath "/System/Library") (subpath "/usr/lib") (subpath "/usr/share") (subpath "/private/etc/ssl") (subpath "/private/var/db/timezone") (literal "/private/etc/hosts") (literal "/private/etc/resolv.conf") (literal "/Library/Preferences/com.apple.security.plist") (literal "/dev/random") (literal "/dev/urandom"))
 (allow file-read* file-write* (subpath ${sbString(state)}))
 (allow file-read* file-write-data (literal "/dev/null"))
-${input.metadataOnly ? "" : "(allow network-outbound (remote tcp) (remote udp))"}
+${input.metadataOnly || input.offline ? "" : '(allow network-outbound (remote tcp) (remote udp) (literal "/private/var/run/mDNSResponder"))'}
 ${!input.metadataOnly && toolId === "opencode-cli" ? '(allow network-bind network-inbound (local tcp "localhost:*"))' : ""}
 (allow mach-lookup (global-name "com.apple.SystemConfiguration.DNSConfiguration") (global-name "com.apple.SystemConfiguration.configd") (global-name "com.apple.mDNSResponder") (global-name "com.apple.trustd.agent") (global-name "com.apple.cfprefsd.agent") (global-name "com.apple.cfprefsd.daemon") (local-name "com.apple.cfprefsd.agent"))
 (deny file-link)

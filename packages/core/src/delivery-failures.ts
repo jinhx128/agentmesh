@@ -30,6 +30,8 @@ export function deliveryFailureReason(code: string): string {
     PROVIDER_PROTOCOL_INVALID: "工具已运行，但回复格式、会话身份或原生工具活动未通过校验；请先核对调用证据，避免重复执行",
     PROVIDER_RESPONSE_INVALID: "成员回复格式不符合要求，其中的操作未执行。原工具会话已保留，可修改消息后重新发送",
     PROVIDER_PREPARE_FAILED: "本次未启动：工具准备失败，请检查工具安装、配置及已有登录",
+    PROVIDER_QUOTA_EXHAUSTED: "模型服务的本周期配额已用完。配额恢复后，可在原会话重试。",
+    PROVIDER_ACCESS_DENIED: "模型服务拒绝访问。请检查供应商登录及模型访问权限，然后在原会话重试。",
     PROVIDER_FAILED: "工具执行失败，请核对退出记录及模型服务状态",
     WAITING_RECONCILE: "调用退出或提交结果尚未确认，请先核对调用证据，避免重复执行",
     INTENT_CLASSIFIER_TIMEOUT: "意图分类超时；请求已保留，可明确重试或选择处理方式",

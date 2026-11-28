@@ -16,14 +16,14 @@ export function codexResumeConfirmation(recordToken: string, approvalHash: strin
 }
 
 /** Ask the selected CLI for metadata only. Keep native IDs, credentials and the thread preview in memory. */
-export function checkCodexResume(command: string, env: NodeJS.ProcessEnv, cwd: string, sessionId?: string, policy?: Pick<CodexBindingProof, "invocationHash" | "settingsHash">) {
+export function checkCodexResume(command: string, env: NodeJS.ProcessEnv, cwd: string, sessionId?: string, policy?: Pick<CodexBindingProof, "invocationHash" | "settingsHash">, args = ["app-server", "--listen", "stdio://"]) {
   type Check = { provider: string; rolloutPath?: string; host?: string; routeHash: string; approvalHash: string; missingConfiguredCredential: boolean; proof?: CodexBindingProof };
   return new Promise<Check | "identity_mismatch" | null>(resolve => {
     let mismatch = false;
     let result: Check | null = null;
     let rolloutPath: string | undefined;
     let previousProvider: string | undefined;
-    const child = execFile(command, ["app-server", "--listen", "stdio://"], { cwd, env, timeout: 5000, maxBuffer: 512 * 1024, killSignal: "SIGKILL" },
+    const child = execFile(command, args, { cwd, env, timeout: 5000, maxBuffer: 512 * 1024, killSignal: "SIGKILL" },
       error => resolve(mismatch ? "identity_mismatch" : error ? null : result));
     const send = (value: object) => child.stdin?.write(JSON.stringify(value) + "\n");
     const readConfig = () => send({ id: 3, method: "config/read", params: { cwd, includeLayers: false } });

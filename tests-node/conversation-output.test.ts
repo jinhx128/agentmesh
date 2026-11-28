@@ -7,6 +7,19 @@ const output = { text: "模型已经回复", disposition: "done", actions: [] };
 const json = JSON.stringify(output);
 const footer = "\n\n---\n_used_: skills=无 · tools=无";
 
+test("a delegation-only turn may leave its public update blank without losing either assignment", () => {
+  const actions = ["b", "c"].map(id => ({ kind: "task.delegate", id, ownerParticipantId: id, title: "问候", request: "请打个招呼", dependsOn: [] }));
+  const dispatch = { text: "", disposition: "continue", actions };
+  for (const required of [false, true]) {
+    const parsed = readConversationWorkOutput(JSON.stringify(dispatch), required);
+    assert.match(parsed.text, /分工/);
+    assert.deepEqual(parsed.actions, actions);
+    for (const invalid of [{ ...dispatch, actions: [] }, { ...dispatch, disposition: "done" }, { ...dispatch, actions: [{ ...actions[0], ownerParticipantId: "" }] }, { ...dispatch, fileActions: [{ operation: "read", path: "file" }] }]) {
+      assert.throws(() => readConversationWorkOutput(JSON.stringify(invalid), required));
+    }
+  }
+});
+
 test("provider delegations may omit an empty dependency list without changing explicit dependencies", () => {
   const actions = [
     { kind: "task.delegate", id: "first", ownerParticipantId: "b", title: "check", request: "check" },

@@ -1,0 +1,78 @@
+import { deliveryExplanation } from "./model.js";
+import type { MessageExecution } from "@agentmesh/sdk";
+import type { TimelineMessage } from "./reply-rounds.js";
+
+export interface RoundActivityEntry {
+  id: string;
+  at?: string;
+  participantId?: string;
+  action: string;
+  assignment?: string;
+}
+
+const stepStates = { queued: "分工排队中", running: "正在处理分工", waiting: "等待补充", reviewing: "正在复核", changes_requested: "分工待修改", done: "已完成分工", failed: "分工未完成", cancelled: "分工已取消" } as const;
+
+type Attempt = NonNullable<TimelineMessage["attempts"]>[number];
+function outcome(state: Attempt["state"], code?: string | null, replied = false, cliError?: string) {
+  if (cliError && (state === "failed" || state === "unknown")) return deliveryExplanation(state, code, cliError);
+  switch (state) {
+    case "succeeded": return replied ? "已提交回复" : "处理完成";
+    case "failed":
+      if (code === "PROVIDER_QUOTA_EXHAUSTED") return "模型服务的本周期配额已用完";
+      if (code === "PROVIDER_ACCESS_DENIED") return "模型服务拒绝访问";
+      return code === "timeout" ? "调用超时，未提交回复" : "处理失败";
+    case "cancelled": return "已取消";
+    case "unknown": return "结果待核对";
+    default: return undefined;
+  }
+}
+
+/** Rebuild a round from persisted dispatches and turn receipts, even after reopening the app. */
+export function roundActivity(rootId: string, executions: MessageExecution[], messages: ReadonlyMap<string, TimelineMessage>): RoundActivityEntry[] {
+  const byExecution = new Map(executions.map(e => [e.id, e]));
+  const inputs = [...messages.values()].filter(m => !m.senderParticipantId && (m.id === rootId || byExecution.has(m.executionId ?? ""))).sort((a, b) => a.sequence - b.sequence);
+  const entries: RoundActivityEntry[] = [], coveredReplies = new Set<string>(), coveredSteps = new Set<string>();
+  for (const msg of inputs) {
+    const execution = byExecution.get(msg.executionId ?? "");
+    const step = execution?.delegations.find(d => d.id === msg.delegationId || d.dispatchMessageId === msg.id);
+    const closing = execution?.closingMessageId === msg.id;
+    if (step && execution) coveredSteps.add(`${execution.id}:${step.id}`);
+    const recipients = msg.effectiveParticipantIds ?? msg.addressedParticipantIds;
+    const actionFor = (id: string) => {
+      if (closing) return "汇总";
+      if (step?.reviewerParticipantId === id) return "复核";
+      if (msg.routing?.mode === "coordinated" && msg.routing.coordinatorParticipantId === id) return "协调";
+      return "处理";
+    };
+    if (msg.id === rootId) entries.push({ id: msg.id, at: msg.createdAt, action: "消息已发送" });
+    else for (const id of recipients) {
+      const action = actionFor(id);
+      entries.push({ id: `${msg.id}:${id}`, at: msg.createdAt, participantId: id, action: action === "复核" ? "复核已排队" : closing ? "汇总已排队" : step ? "分工已排队" : "后续请求已排队", assignment: step?.request });
+    }
+    for (const d of msg.deliveries ?? []) {
+      const a = msg.attempts?.find(a => a.id === d.turnId), reply = d.outputMessageId && messages.get(d.outputMessageId);
+      if (reply) coveredReplies.add(reply.id);
+      const action = actionFor(d.participantId);
+      if (a?.startedAt || d.state === "starting" || d.state === "running") entries.push({ id: `${d.turnId}:start`, at: a?.startedAt ?? undefined, participantId: d.participantId,
+        action: a?.startedAt ? `开始${action}` : d.state === "starting" ? `准备${action}` : `正在${action}` });
+      const result = outcome(d.state, a?.code, !!d.outputMessageId, a?.cliError);
+      if (result) entries.push({ id: `${d.turnId}:end`, at: a?.endedAt ?? (reply ? reply.createdAt : undefined), participantId: d.participantId, action: result });
+    }
+    // Retrying clears the deliveries, but earlier attempt receipts remain on the message.
+    const currentTurns = new Set(msg.deliveries?.map(d => d.turnId));
+    for (const attempt of msg.attempts ?? []) {
+      const result = outcome(attempt.state, attempt.code, false, attempt.cliError);
+      if (result && !currentTurns.has(attempt.id)) entries.push({ id: `${attempt.id}:end`, at: attempt.endedAt ?? undefined,
+        participantId: recipients.length === 1 ? recipients[0] : undefined, action: result });
+    }
+  }
+  // Older pages may contain a reply or a delegation snapshot without its original dispatch.
+  for (const msg of messages.values()) if (msg.senderParticipantId && byExecution.has(msg.executionId ?? "") && !coveredReplies.has(msg.id)) {
+    entries.push({ id: msg.id, at: msg.createdAt, participantId: msg.senderParticipantId, action: "已提交回复" });
+  }
+  for (const e of executions) for (const step of e.delegations) if (!coveredSteps.has(`${e.id}:${step.id}`)) {
+    entries.push({ id: `${e.id}:${step.id}`, participantId: (step.state === "reviewing" && step.reviewerParticipantId) || step.ownerParticipantId, action: stepStates[step.state], assignment: step.request });
+  }
+  const timestamp = (entry: RoundActivityEntry) => entry.at ? Date.parse(entry.at) : Infinity;
+  return entries.sort((a, b) => timestamp(a) - timestamp(b));
+}

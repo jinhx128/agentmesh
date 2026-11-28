@@ -70,7 +70,7 @@ export function hasOrdinaryCodexHistory(value: Conversation, turn: Turn) {
 }
 
 export async function verifyOriginalCodex(sessions: RoomMemberSessionStore, value: Conversation, turn: Turn,
-  memberKey: string, profile: ConversationProfile, boundedHash: string, mode: ConversationPermissionMode) {
+  memberKey: string, profile: ConversationProfile, boundedHash: string, mode: ConversationPermissionMode, matchesOldBounded?: (hash: string) => boolean) {
   const provider = await prepareConversationProvider(profile);
   const candidate = sessions.codexResumeCandidate(value.id, memberKey, turn.messageId, provider.identityHash);
   const prior = value.providerSessionBindings.find(b => b.participantId === turn.participantId && b.channel === "control" && b.epoch === turn.epoch);
@@ -80,7 +80,7 @@ export async function verifyOriginalCodex(sessions: RoomMemberSessionStore, valu
   if (native === "identity_mismatch") throw mismatch();
   if (!native?.rolloutPath) throw unavailable();
   if (native.missingConfiguredCredential) throw new MemberSessionBindingError("NATIVE_BINDING_CONFIG_CHANGED", "原 Codex 服务配置的凭证不可用");
-  const compatible = (!candidate.boundedHash || candidate.boundedHash === boundedHash) && sessions.matchesResumeConfig(value.id,
+  const compatible = (!candidate.boundedHash || candidate.boundedHash === boundedHash || matchesOldBounded?.(candidate.boundedHash)) && sessions.matchesResumeConfig(value.id,
     memberKey, "codex-cli", provider.identityHash, provider.matchesLegacyIdentity, provider.matchesSettingsRefresh, native.proof);
   if (!compatible && candidate.previousProof && (!native.proof || !sameCodexRoute(candidate.previousProof, native.proof))) {
     throw new MemberSessionBindingError("NATIVE_BINDING_CONFIG_CHANGED", "原 Codex 服务或启动配置已变化");

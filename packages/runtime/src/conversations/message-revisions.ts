@@ -34,6 +34,34 @@ function pendingState(value: Conversation, source: Message): "unknown" | "waitin
     || value.work?.some(w => scope.workIds.has(w.goal.id) && (!terminal(w.goal.state) || w.pendingControl))) return "waiting";
   return undefined;
 }
+
+/** A durable turn claim owns a snapshot of the old prompt before the CLI is
+ * called. Release that claim for editing only on confirmed failure to start. */
+function revisionLocked(value: Conversation, source: Message): boolean {
+  if (["running", "succeeded", "unknown"].includes(source.status)) return true;
+  const scope = requestScope(value, source);
+  type Attempt = NonNullable<Message["attempts"]>[number];
+  const neverStarted = (attempt?: Attempt) => attempt?.unspawned === true && attempt.startedAt === null
+    && ["failed", "cancelled"].includes(attempt.state);
+  const attempts = new Map(scope.messages.flatMap(message => message.attempts ?? []).map(attempt => [attempt.id, attempt]));
+  if ([...attempts.values()].some(attempt => !neverStarted(attempt))) return true;
+  if (scope.messages.some(message => message.fileActions?.length || message.deliveries?.some(delivery => !!delivery.outputMessageId
+    || !["failed", "cancelled"].includes(delivery.state) || !neverStarted(attempts.get(delivery.turnId))))) return true;
+  const scopedTurns = new Set(scope.turns.map(turn => turn.id));
+  if (value.turns?.some(turn => (scopedTurns.has(turn.id) || turn.inputMessageIds?.includes(source.id))
+    && (!["failed", "cancelled"].includes(turn.state) || !neverStarted(attempts.get(turn.id))))) return true;
+  if (scope.executions.some(execution => execution.delegations.length || execution.resultMessageId || execution.closingMessageId || execution.files?.evidence.length)) return true;
+  if (value.work?.some(work => scope.workIds.has(work.goal.id) && (work.resultMessageId || work.closingMessageId
+    || work.execution?.evidence?.length || Object.keys(work.taskInputs ?? {}).length))) return true;
+  return source.status === "failed" && !attempts.size && source.intentStatus !== "failed";
+}
+
+export function editableMessageId(value: Conversation): string | null {
+  const message = lastUserMessage(value);
+  if (!message || value.state === "deleted" || value.pendingControl || message.supersededBy || revisionLocked(value, message)
+    || pendingState(value, message) === "unknown" || !messageRevisionReady(value, message)) return null;
+  return message.id;
+}
 export function messageRevisionReady(value: Conversation, message: Message): boolean {
   if (message.supersededBy) return false;
   const visited = new Set<string>(); let id = message.revisionOf;
@@ -76,6 +104,7 @@ export function reviseMessage(value: Conversation, command: Extract<Conversation
   if (lastUserMessage(value)?.id !== message.id || message.supersededBy) reject("MESSAGE_NOT_LAST_USER");
   if ((message.messageRevision ?? 0) !== command.expectedMessageRevision) reject("MESSAGE_REVISION_CONFLICT");
   if (value.pendingControl) reject("CONTROL_PENDING");
+  if (revisionLocked(value, message)) reject("MESSAGE_REVISION_LOCKED");
   if (pendingState(value, message) === "unknown" || !messageRevisionReady(value, message)) reject("WAITING_RECONCILE");
   const routing = freezeMessageRouting(value, { ...command, kind: "send" });
   const scope = requestScope(value, message);

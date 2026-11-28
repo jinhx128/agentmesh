@@ -54,7 +54,7 @@ export function activityNotice(value: Conversation, before: Snapshot | undefined
   if (command?.kind === "primary.set" && before.primary !== value.primaryParticipantId)
     return notice("membership", "切换了主 Agent", [`${name(value, before.primary)} → ${name(value, value.primaryParticipantId)}`, "下次回复时补齐可见记录；已有消息不改投。"]);
   if (command?.kind === "request.close") return notice("control", "已结束此请求（结果未核实）", ["已核实相关进程退出；保留原结果和未知证据，不再生成最终汇总。"]);
-  if (command?.kind === "message.revise" && before.message) return notice("queue", `修改了第 ${before.message.sequence} 条消息`, ["修正版已保存；如原请求仍在执行，确认停止后再投递。旧版本和已发生的文件变更保留。"]);
+  if (command?.kind === "message.revise" && before.message) return notice("queue", `修改了第 ${before.message.sequence} 条消息`, ["修正版已保存，旧版本可在会话中查看。"]);
   if (command?.kind === "history.grant") {
     const added = command.grant.selectedMessageIds.filter(id => !before.history.includes(id)).length;
     return notice("history", `更新了 ${name(value, command.participantId)} 的旧记录选择`, [`新增选择 ${added} 条旧记录；当前选择 ${command.grant.selectedMessageIds.length} 条。`, "这些记录在后续调用中按增量提供，此处不表示已送达。"]);

@@ -9,6 +9,7 @@ const messages: Record<string, string> = {
   PERMISSION_ROOT_CHANGED: "工作目录已变化。请重新选择并核对目录后设置权限。",
   MESSAGE_NOT_LAST_USER: "现在已有更新的用户消息，只能修改最后一条。编辑草稿已保留，请核对后处理。",
   MESSAGE_REVISION_CONFLICT: "这条消息已被修改，编辑草稿已保留。请对照最新版本后重新打开修改。",
+  MESSAGE_REVISION_LOCKED: "这条消息已开始处理，无法再修改。草稿已保留，可复制后另发。",
   MESSAGE_REVISION_WAITING: "原请求仍在停止，请等待退出确认后再提交修改，草稿已保留。",
   MESSAGE_REVISION_LIMIT: "这条消息的版本数量已达上限，请保留草稿并另发消息。",
   MESSAGE_SUPERSEDED: "这条消息已有修正版，请到最新版本继续操作。",

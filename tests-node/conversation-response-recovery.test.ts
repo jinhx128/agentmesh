@@ -69,6 +69,7 @@ for (const tool of ["claude-code-cli", "codex-cli", "opencode-cli"] as const) fo
     const diagnostic = JSON.parse(readFileSync(f.activity + "/conversation-failures/" + turn.id + ".json", "utf8"));
     assert.equal(diagnostic.stage, "response.parse");
     assert.equal(diagnostic.code, "PROVIDER_RESPONSE_INVALID");
+    assert.equal(diagnostic.reason, "disposition");
     await f.send("FOLLOW_UP");
     assert.equal(f.value().turns!.at(-1)!.state, "succeeded");
     const calls = readFileSync(f.root + "/calls.jsonl", "utf8").trim().split("\n").map(line => JSON.parse(line));

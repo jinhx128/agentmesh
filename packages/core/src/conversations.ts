@@ -62,6 +62,7 @@ export const ConversationTurnSchema = z.strictObject({
   contextBoundarySequence: Revision.optional(),
   supplementIds: z.array(Id).max(1000).optional(), authorityRevision: Revision.optional(),
   executionId: Id.optional(), executionRevision: Revision.optional(), delegationId: Id.optional(), delegationRevision: Revision.optional(),
+  durationLimitMs: z.number().int().positive().optional(),
   taskId: Id.nullable().optional(), taskRevision: Revision.optional(), reviewTask: z.boolean().optional(),
   fileSources: z.array(FileSourceSchema).max(128).optional(),
   state: z.enum(["starting", "running", "succeeded", "failed", "cancelled", "unknown"]),

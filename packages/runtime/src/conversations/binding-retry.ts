@@ -1,3 +1,4 @@
+import { checkManagedCodexRetry } from "./codex-managed-resume.js";
 import { resolveNativeThread } from "./native-thread-continuity.js";
 import { hasOrdinaryCodexHistory, verifyOriginalCodex } from "./codex-thread-continuity.js";
 import { effectivePermissionMode, isPlanOnlyRequest } from "./permission-settings.js";
@@ -70,7 +71,7 @@ export async function prepareBindingRetry(store: ConversationStorage, conversati
     if (original && !confirmOriginal && sessions.matchesResumeConfig(conversation.id, key, turn.profile.toolId, provider.identityHash,
       provider.matchesLegacyIdentity, original.matchesOriginal)) return;
     if (bounded && hasOrdinaryCodexHistory(conversation, turn) && !member.pendingConfig) {
-      const bridge = await verifyOriginalCodex(sessions, conversation, turn, key, turn.profile, provider.identityHash, mode);
+      const bridge = await verifyOriginalCodex(sessions, conversation, turn, key, turn.profile, provider.identityHash, mode, provider.matchesLegacyIdentity);
       if (bridge.confirmation !== confirmOriginal) {
         const details = bridge.confirmation && { confirmation: bridge.confirmation, provider: bridge.native.provider, host: bridge.native.host };
         throw new ConversationControlError(409, confirmOriginal ? "RETRY_BINDING_STALE" : "RETRY_CODEX_CONFIRM_ORIGINAL", details || undefined);
@@ -85,6 +86,13 @@ export async function prepareBindingRetry(store: ConversationStorage, conversati
       conversation.id, key, turn.profile.toolId, provider.identityHash, provider.matchesLegacyIdentity, provider.matchesSettingsRefresh, proof);
     if ((!probeUnavailable || (turn.profile.toolId !== "codex-cli" && !member.pendingConfig)) && !candidate?.hasProof && matches()) {
       if (confirmOriginal) return reject("RETRY_BINDING_STALE");
+      return;
+    }
+    if (bounded && turn.profile.toolId === "codex-cli" && !member.pendingConfig) {
+      const managed = await checkManagedCodexRetry(sessions, conversation, turn, key, store.root, provider, mode);
+      if (managed.confirmation !== confirmOriginal) throw new ConversationControlError(409, confirmOriginal ? "RETRY_BINDING_STALE" : "RETRY_CODEX_CONFIRM_ORIGINAL",
+        { confirmation: managed.confirmation, provider: managed.provider, host: managed.host });
+      message.confirmedCodexResume = confirmOriginal;
       return;
     }
     const ownsThread = prior && candidate && prior.cwdPath === candidate.cwd && prior.profileHash === turn.profileHash && sameDirectoryIdentity(candidate.identity,

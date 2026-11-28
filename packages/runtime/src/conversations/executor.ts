@@ -17,7 +17,7 @@ import type { z } from "zod";
 export type { ConversationIntentClassifierLike } from "./intent-dispatch.js";
 
 export type ConversationTurn = NonNullable<Conversation["turns"]>[number];
-export interface ConversationTurnResult { state: "succeeded" | "failed" | "cancelled" | "unknown"; code: string | null; text: string; unspawned: boolean; startedAt: string | null; endedAt: string | null; workOutput?: ConversationWorkOutput & {fileActions?:ConversationFileAction[];contextRead?:z.infer<typeof ConversationContextReadSchema>};toolResults?:unknown[];fileSources?:NonNullable<Conversation['turns']>[number]['fileSources'] }
+export interface ConversationTurnResult { state: "succeeded" | "failed" | "cancelled" | "unknown"; code: string | null; cliError?: string; text: string; unspawned: boolean; startedAt: string | null; endedAt: string | null; workOutput?: ConversationWorkOutput & {fileActions?:ConversationFileAction[];contextRead?:z.infer<typeof ConversationContextReadSchema>};toolResults?:unknown[];fileSources?:NonNullable<Conversation['turns']>[number]['fileSources'] }
 export interface ConversationTurnRunner { reconcile?(): Promise<void>; run(input: { conversation: Conversation; turn: ConversationTurn; context: ReturnType<typeof conversationContext>; signal: AbortSignal }): Promise<ConversationTurnResult> }
 export class ConversationExecutor {
   private readonly active = new Map<string, { participant: string; controller: AbortController; promise: Promise<void> }>();
@@ -59,7 +59,7 @@ export class ConversationExecutor {
     for (const conversation of conversations) {
       if (this.closed) break;
       if (conversation.state !== "active" || !conversation.transport || conversation.transport.queue.frozen) continue;
-      let candidate: { messageId: string; participantId: string } | undefined;
+      let candidate: { messageId: string; participantId: string; messageRevision: number } | undefined;
       for (const message of conversation.transport.messages) {
         if (message.status === "cancelled") continue;
         if (message.senderParticipantId || message.intentStatus && message.intentStatus !== "classified" || !["queued", "running"].includes(message.status)) continue;
@@ -74,18 +74,20 @@ export class ConversationExecutor {
           const key = `${conversation.workspaceId}:${conversation.id}:${participantId}`;
           if (!conversation.participants.some(participant => participant.id === participantId && participant.enabled)) continue;
           if (message.deliveries?.some(delivery => delivery.participantId === participantId) || [...this.active.values()].some(active => active.participant === key)) continue;
-          try { assertParticipantIdle(conversation, participantId); candidate = { messageId: message.id, participantId }; break; } catch { /* preserve the busy/unknown member's queue */ }
+          try { assertParticipantIdle(conversation, participantId); candidate = { messageId: message.id, participantId, messageRevision: message.messageRevision ?? 0 }; break; } catch { /* preserve the busy/unknown member's queue */ }
         }
         if (candidate) break;
       }
       if (!candidate) continue;
-      const { messageId, participantId } = candidate;
+      const { messageId, participantId, messageRevision } = candidate;
       let prepared: { conversation: Conversation; turn: ConversationTurn; context: ReturnType<typeof buildContext>; blocked: boolean };
       try {
         prepared = await this.api.update(conversation.workspaceId, conversation.id, value => {
-          if (!prepareWorkMessage(value, value.transport!.messages.find(message => message.id === messageId)!)) throw new Error("WORK_NOT_READY");
-          if (!prepareMessageExecution(value, value.transport!.messages.find(message => message.id === messageId)!)) throw new Error("EXECUTION_NOT_READY");
-          const turn = freezeConversationTurn(value, messageId, participantId), source = value.transport!.messages.find(message => message.id === messageId)!;
+          const source = value.transport?.messages.find(message => message.id === messageId);
+          if (!source || source.supersededBy || (source.messageRevision ?? 0) !== messageRevision) throw new Error("DISPATCH_CANDIDATE_STALE");
+          if (!prepareWorkMessage(value, source)) throw new Error("WORK_NOT_READY");
+          if (!prepareMessageExecution(value, source)) throw new Error("EXECUTION_NOT_READY");
+          const turn = freezeConversationTurn(value, messageId, participantId);
           const context = buildContext(value, participantId, 128 * 1024, messageId);
           if (turn.workItemId || turn.executionId) {
             const work = value.work?.find(work => work.goal.id === turn.workItemId);
@@ -118,10 +120,10 @@ export class ConversationExecutor {
           return { conversation: structuredClone(value), turn: structuredClone(value.turns!.find(current => current.id === turn.id)!), context, blocked };
         }, "turn.prepared", { messageId, participantId });
       } catch (error) {
-        if (error instanceof Error && ["MEMBER_QUEUE_WAITING", "EXECUTION_NOT_READY"].includes(error.message)) continue;
+        if (error instanceof Error && ["MEMBER_QUEUE_WAITING", "EXECUTION_NOT_READY", "DISPATCH_CANDIDATE_STALE"].includes(error.message)) continue;
         await this.api.update(conversation.workspaceId, conversation.id, value => {
           const source = value.transport?.messages.find(message => message.id === messageId);
-          if (!source || source.senderParticipantId || ["succeeded", "cancelled"].includes(source.status) || (source.intentStatus && source.intentStatus !== "classified")) return;
+          if (!source || source.supersededBy || (source.messageRevision ?? 0) !== messageRevision || source.senderParticipantId || ["succeeded", "cancelled"].includes(source.status) || (source.intentStatus && source.intentStatus !== "classified")) return;
           if (error instanceof Error && error.message === 'WORK_BUDGET_EXHAUSTED' && source.workItemId)
             settleExhaustedWorkBudget(value, source.workItemId);
           const code = error instanceof Error && "code" in error && typeof (error as { code?: unknown }).code === "string" ? (error as { code: string }).code : "preflight";
@@ -153,7 +155,7 @@ export class ConversationExecutor {
       const message = value.transport!.messages.find(message => message.id === turn.messageId)!, delivery = message.deliveries!.find(delivery => delivery.turnId === turnId)!, attempt = message.attempts!.find(attempt => attempt.id === turnId)!;
       let state = result.state === "succeeded" && !result.text.trim() ? "failed" : result.state;
       turn.state = state; delivery.state = state;
-      Object.assign(attempt, { state, code: state === "failed" && result.state === "succeeded" ? "EMPTY_PROVIDER_OUTPUT" : result.code, unspawned: result.unspawned, startedAt: result.startedAt, endedAt: result.endedAt });
+      Object.assign(attempt, { state, code: state === "failed" && result.state === "succeeded" ? "EMPTY_PROVIDER_OUTPUT" : result.code, ...(result.cliError && (state === "failed" || state === "unknown") ? { cliError: result.cliError } : {}), unspawned: result.unspawned, startedAt: result.startedAt, endedAt: result.endedAt });
       let outputMessageId: string | null = null;
       if (state === "succeeded") {
         turn.fileSources=[...new Map([...(turn.fileSources??[]),...(result.fileSources??[])].map(s=>[s.rootId+':'+s.path,s])).values()];

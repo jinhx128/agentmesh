@@ -178,3 +178,15 @@ test("a delayed coordinator stays selected and queued, executing and summarizing
   const html = render(React.createElement(ConversationTimeline, { conversation:{...value,primaryParticipantId:"c",executions:[e]}, messages:[root,b], async onCommand(){},onEvidence(){},onRecovery(){},onAttachment(){} }));
   assert.match(html, /暂无回复/); assert.doesNotMatch(html,/B is already done/);
 });
+
+test("failed members show the CLI's exact reason without opening receipts, grouped only when the messages match", () => {
+  const steps = ["b", "c"].map(id => ({ id, state: "failed", ownerParticipantId: id, dispatchMessageId: `dispatch-${id}` }));
+  const renderErrors = (reasons: string[]) => render(React.createElement(MessageExecutionStatus, {
+    execution: { id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "failed", delegations: steps, budget: {calls:3, maxCalls:8, elapsedMs:0} } as any,
+    messages: new Map(steps.map((s, i) => [s.dispatchMessageId, { deliveries: [{participantId:s.id, turnId:s.id}], attempts: [{id:s.id, state:"failed", code:"PROVIDER_FAILED", cliError:reasons[i]}] } as any])), conversation: value, async onCommand() {},
+  })).split("<details")[0];
+  const quota = "HTTP 403 · 本周期配额已用完";
+  assert.match(renderErrors([quota,quota]), /B、C<\/strong> · CLI 报错：HTTP 403 · 本周期配额已用完/);
+  const distinct = renderErrors([quota,"getaddrinfo ENOTFOUND"]);
+  assert.match(distinct, /B<\/strong> · CLI 报错：HTTP 403/); assert.match(distinct, /C<\/strong> · CLI 报错：getaddrinfo ENOTFOUND/);
+});

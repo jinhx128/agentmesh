@@ -1,3 +1,4 @@
+import { checkManagedCodexRetry } from "./codex-managed-resume.js";
 import { resolveNativeThread } from "./native-thread-continuity.js";
 import { attachOwnedCodexRollout, hasOrdinaryCodexHistory, verifyOriginalCodex } from "./codex-thread-continuity.js";
 import { checkCodexResume, codexResumeConfirmation } from "./codex-resume-check.js";
@@ -14,8 +15,10 @@ import { antigravityStateDirectory, assertAntigravityCwd, prepareAntigravityHome
 import { readRoomProviderFinal } from "../adapters/room-capabilities.js";
 import { parseAdapterStructuredSessionResult } from "../adapters/invocation.js";
 import { MemberSessionBindingError, RoomMemberSessionStore, type RoomMemberSessionClaim } from "../rooms/member-session.js";
-import { publishRoomFile, readRoomFile, roomDirectory, writeRoomFile } from "../rooms/transactions.js";
-import { invocationProcessGroupGone } from "../invocations/process.js";
+import { publishRoomFile, roomDirectory, writeRoomFile } from "../rooms/transactions.js";
+import { recoverStoppedNativeTurn } from "./recover-stopped-turn.js";
+import { cliFailureDetail } from "./cli-error.js";
+import { openCodeProviderRejection } from "./opencode2.js";
 import { cancelledConversationSession, confirmedConversationCancellation } from "./cancel-session.js";
 import { InvocationResourcePermits } from "../invocations/resource-permits.js";
 import { startResourceInvocation, InvocationNotStartedError } from "../invocations/resource-invocation.js";
@@ -26,6 +29,7 @@ import {executeConversationFileActions}from'./file-actions.js';
 import {workspaceFileService}from'../workspaces/file-api.js';
 import {GitWorktreeService}from'../workspaces/git-worktree.js';
 import { readConversationWorkOutput } from "./output.js";
+import { responseDiagnostic } from "./response-diagnostic.js";
 import { ConversationContextDelivery } from "./context-delivery.js";
 import { conversationContext } from "./context.js";
 import { ConversationContextReader } from "./context-read.js";
@@ -62,6 +66,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
         const root = roomDirectory(activity, ["conversation-failures"], true);
         publishRoomFile(path.join(root, `${turn.id}.json`), JSON.stringify({ schemaVersion: 1, conversationId: conversation.id, turnId: turn.id,
           participantId: turn.participantId, stage, code, recordedAt: new Date().toISOString(),
+          reason: code === "PROVIDER_RESPONSE_INVALID" ? responseDiagnostic(error) : undefined,
           ...(error instanceof MemberSessionBindingError && error.bindingChanges && { bindingChanges: error.bindingChanges }),
           causeHash: createHash("sha256").update(error instanceof Error ? error.message : String(error)).digest("hex") }));
       } catch { /* Diagnostic failure must never change invocation ownership or retry safety. */ }
@@ -91,37 +96,8 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const memberKey = `${turn.participantId}.${turn.channel}.${turn.epoch}${turn.channel === "execution" ? "." + turn.executionEpoch : ""}`;
       const { provider, original } = await resolveNativeThread(conversation, turn, memberKey, bounded, sessions, currentProvider);
       if (bounded && !supportsBoundedProvider(turn.profile.toolId, provider.isolationContract)) return failure("NATIVE_PERMISSION_CHANNEL_UNAVAILABLE");
-      const acceptsPriorConfig = original?.matchesOriginal ?? provider.matchesSettingsRefresh;
-      if (prior) await sessions.recoverVerifiedStopped(conversation.id, memberKey, turn.profile.toolId, provider.identityHash, executionCwd, (attemptId, binding, receiptConfigHash) => {
-        const previous = conversation.turns?.find(item => item.id === attemptId);
-        if (!previous || !["cancelled", "failed"].includes(previous.state) || previous.participantId !== turn.participantId || previous.channel !== turn.channel
-          || previous.epoch !== turn.epoch || previous.executionEpoch !== turn.executionEpoch || previous.profileHash !== turn.profileHash
-          || prior.cwdPath !== binding.cwd || prior.profileHash !== turn.profileHash) return false;
-        try {
-          const proof = JSON.parse(readRoomFile(path.join(roomDirectory(activity, ["conversation-invocations"]), `${attemptId}.json`)).toString("utf8"));
-          if (proof.schemaVersion !== 1 || (proof.turnId !== undefined && proof.turnId !== attemptId) || proof.conversationId !== conversation.id || proof.participantId !== turn.participantId
-            || proof.epoch !== turn.epoch || proof.mode !== "resume" || proof.identityHash !== receiptConfigHash || proof.cwd !== binding.cwd
-            || !Number.isSafeInteger(proof.pid) || proof.pid <= 0 || !invocationProcessGroupGone(proof.pid)) return false;
-          if (previous.state === "cancelled") return proof.sessionReusable !== false
-            && (proof.host === undefined || proof.host === os.hostname()) && confirmedConversationCancellation(proof);
-          // OpenCode 2 runs with native tools denied. The original binding also has to pass
-          // its provider ID + directory preflight below before another prompt can be sent.
-          if (proof.timedOut === true) return turn.profile.toolId === "opencode-cli" && proof.host === os.hostname()
-            && proof.spawned === true && proof.cancelled === false && proof.closeConfirmed === true && proof.processGroupGone === true
-            && proof.overflow === false && proof.observerFailed === false && proof.diagnostics?.error === null && proof.stopReason === "timeout"
-            && !!provider.sessionCheck(binding.cwd, { mode: "resume", sessionId: binding.sessionId });
-          // In older releases a response-only error blocked an otherwise verified
-          // native session. Parse/validation precede all runtime effects. Never use
-          // lifecycle failures or absent diagnostics as evidence of safe reuse.
-          const diagnostic = JSON.parse(readRoomFile(path.join(roomDirectory(activity, ["conversation-failures"]), `${attemptId}.json`)).toString("utf8"));
-          return diagnostic.schemaVersion === 1 && diagnostic.conversationId === conversation.id && diagnostic.turnId === attemptId
-            && diagnostic.participantId === turn.participantId && ["PROVIDER_PROTOCOL_INVALID", "PROVIDER_RESPONSE_INVALID"].includes(diagnostic.code)
-            && ["response.parse", "response.validate"].includes(diagnostic.stage) && proof.host === os.hostname()
-            && proof.spawned === true && proof.exitCode === 0 && proof.cancelled === false && proof.timedOut === false
-            && proof.overflow === false && proof.observerFailed === false && proof.closeConfirmed === true && proof.processGroupGone === true
-            && proof.stopReason === null && proof.diagnostics?.error === null;
-        } catch { return false; }
-      }, provider.matchesLegacyIdentity, acceptsPriorConfig);
+      if (prior) await recoverStoppedNativeTurn(sessions, activity, conversation, turn, memberKey, prior, provider, executionCwd,
+        original?.matchesOriginal ?? provider.matchesSettingsRefresh);
       const priorIdentity = prior && { dev: prior.cwdDev, ino: prior.cwdIno, volumeId: prior.cwdVolumeId, birthtimeMs: prior.cwdBirthtimeMs };
       const confirmLegacy = (cwd: string, expected: DirectoryIdentity, actual: DirectoryIdentity) => !!prior && !!priorIdentity
         && prior.cwdPath === cwd && prior.profileHash === turn.profileHash && (!executionCwd || cwd === workspace.path)
@@ -132,7 +108,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       if (prior && (prior.cwdPath !== binding.cwd || !(sameDirectoryIdentity(priorIdentity!, identity) || confirmLegacy(binding.cwd, priorIdentity!, identity)) || prior.profileHash !== turn.profileHash || turn.channel==='execution'&&prior.executionRootId!==conversation.executionRootId)) return failure("NATIVE_BINDING_IDENTITY_CHANGED");
       stage = "binding.claim";
       const codexControl = turn.channel === "control" && turn.profile.toolId === "codex-cli" && !historyIsolation && !bounded;
-      const confirmation = prior && turn.channel === "control" && turn.profile.toolId === "codex-cli" && !historyIsolation ? conversation.transport?.messages.find(message => message.id === turn.messageId)?.confirmedCodexResume : undefined;
+      const confirmation = prior && turn.profile.toolId === "codex-cli" && (bounded || (turn.channel === "control" && !historyIsolation)) ? conversation.transport?.messages.find(message => message.id === turn.messageId)?.confirmedCodexResume : undefined;
       const candidate = codexControl ? sessions.codexResumeCandidate(conversation.id, memberKey, turn.messageId, provider.identityHash) : null;
       if (candidate && !prior) return failure("NATIVE_BINDING_IDENTITY_CHANGED");
       // Compatible legacy sessions can enroll on an ordinary resume. The locked claim still requires
@@ -152,14 +128,18 @@ export class NativeConversationRunner implements ConversationTurnRunner {
         approvedRecord = { messageId: turn.messageId, token: candidate.token };
       }
       const bridge = bounded && prior && hasOrdinaryCodexHistory(conversation, turn)
-        ? await verifyOriginalCodex(sessions, conversation, turn, memberKey, turn.profile, provider.identityHash, turn.permissionMode!) : undefined;
+        ? await verifyOriginalCodex(sessions, conversation, turn, memberKey, turn.profile, provider.identityHash, turn.permissionMode!, provider.matchesLegacyIdentity) : undefined;
       if (bridge && bridge.sessionId !== binding.sessionId) return failure("NATIVE_BINDING_IDENTITY_CHANGED");
-      if (bounded && (bridge?.confirmation || confirmation)) {
+      if (bounded && !bridge && confirmation) {
+        const managed = await checkManagedCodexRetry(sessions, conversation, turn, memberKey, this.api.store.root, provider, turn.permissionMode!);
+        if (managed.confirmation !== confirmation) return failure("NATIVE_BINDING_CONFIG_CHANGED");
+        approvedRecord = { messageId: turn.messageId, token: managed.token };
+      } else if (bridge && (bridge.confirmation || confirmation)) {
         if (!bridge || !confirmation || confirmation !== bridge.confirmation) return failure("NATIVE_BINDING_CONFIG_CHANGED");
         approvedRecord = { messageId: turn.messageId, token: bridge.recordToken };
       }
       const bindingProvider = bridge?.provider ?? provider;
-      claim = await sessions.claim(binding, turn.id, bindingProvider.identityHash, bindingProvider.matchesLegacyIdentity, original?.matchesOriginal ?? bindingProvider.matchesSettingsRefresh, approvedRecord, bridge?.native.proof ?? native?.proof, bridge && provider.identityHash);
+      claim = await sessions.claim(binding, turn.id, bindingProvider.identityHash, bindingProvider.matchesLegacyIdentity, original?.matchesOriginal ?? bindingProvider.matchesSettingsRefresh, approvedRecord, bridge?.native.proof ?? native?.proof, bridge && provider.identityHash, bridge && provider.matchesLegacyIdentity);
       if (bridge) attachOwnedCodexRollout(codexStateDirectory(this.api.store.root, binding.key), bridge.rollout);
       if (original && claim.mode === "resume") {
         stage = "binding.restore";
@@ -207,14 +187,14 @@ export class NativeConversationRunner implements ConversationTurnRunner {
         if (signal.aborted) { await sessions.settle(claim, "unspawned"); claim = undefined; return { ...failure("cancelled"), state: "cancelled" }; }
         if (checked.exitCode !== 0 || checked.timedOut || checked.overflow || checked.observerFailed || !check.acceptsOutput(checked.stdout)) {
           await sessions.settle(claim, "unspawned"); claim = undefined;
-          return failure("NATIVE_SESSION_UNAVAILABLE");
+          return { ...failure("NATIVE_SESSION_UNAVAILABLE"), cliError: cliFailureDetail(turn.profile.toolId, checked, provider.execution.env) };
         }
       }
       const media = attachConversationImages(turn.profile.toolId, provider.invocation(prompt, binding.cwd, { mode: claim.mode, sessionId: claim.sessionId }, stateDirectory), materials.flatMap(material => material.image ? [material.image] : []), binding.directory);
       const prepared = media.invocation; cleanupImages = media.cleanup;
       const execution = conversation.executions?.find(e => e.id === turn.executionId);
       const budget = execution?.budget;
-      const timeoutMs = budget ? Math.max(1, Math.min(300000, budget.maxDurationMs - budget.elapsedMs)) : 150000;
+      const timeoutMs = budget ? Math.max(1, Math.min(turn.durationLimitMs ?? 300000, budget.maxDurationMs - budget.elapsedMs)) : 150000;
       handle = await startResourceInvocation({ ...launch(provider.execution.resolvedCommand, prepared.command.slice(1),
         { ...provider.execution.env, ...prepared.env }, media.imageFiles), stdin: prepared.stdin, cwd: binding.cwd, timeoutMs, signal, permits, waitTimeoutMs: 20000,
         beforePrepare: async permit => { media.registerPermit(permit.id); },
@@ -299,6 +279,17 @@ export class NativeConversationRunner implements ConversationTurnRunner {
         } catch (error) { toolResults = [{ error: error instanceof Error ? error.message : "CONTEXT_READ_FAILED" }]; }
         workOutput = { ...workOutput, disposition: "continue" };
       }
+      // A verified native rejection produced no reply or managed operation. Keep the same
+      // session available for an explicit retry after the provider restores access.
+      if (!code && state === "failed" && turn.profile.toolId === "opencode-cli" && output.spawned && output.exitCode === 1
+        && !output.timedOut && !output.cancelled && !output.overflow && !output.observerFailed && output.stopReason === null && output.diagnostics.error === null) {
+        const rejection = openCodeProviderRejection(stdout, claim.mode === "resume" ? claim.sessionId : undefined);
+        if (rejection) {
+          if (claim.mode === "fresh" && claim.sessionId !== rejection.sessionId) claim = await sessions.bindProviderSessionId(claim, rejection.sessionId);
+          code = rejection.code;
+          reusableResponseFailure = true;
+        }
+      }
       if (!code && state === "failed" && claim.mode === "resume"
         && parseAdapterStructuredSessionResult(turn.profile.toolId, { ...output, exitCode: output.exitCode ?? 1 }).failure?.classification === "session_not_found") code = "NATIVE_SESSION_UNAVAILABLE";
       if (!code && state !== "succeeded") code = state === "unknown" ? "WAITING_RECONCILE" : output.timedOut ? "timeout" : output.cancelled ? "cancelled" : /safeguards flagged/.test(stdout) ? "PROVIDER_POLICY_REJECTED" : "PROVIDER_FAILED";
@@ -320,7 +311,11 @@ export class NativeConversationRunner implements ConversationTurnRunner {
         } catch { /* Keep the pre-spawn guard for the next read-only check. */ }
       }
       await sessions.settle(claim, state === "succeeded" || reusableCancellation || reusableResponseFailure ? "ready" : output.spawned ? "blocked" : "unspawned", verifiedEnrollment); claim = undefined;
-      return { state, code, text, unspawned: !output.spawned, startedAt: output.startedAt, endedAt: output.closeConfirmed ? output.settledAt : null, ...(workOutput ? { workOutput } : {}),...(toolResults?{toolResults,fileSources}:{}) };
+      const cliError = (state === "failed" || state === "unknown") && output.spawned
+        ? cliFailureDetail(turn.profile.toolId, output, provider.execution.env)
+          ?? (code === "PROVIDER_FAILED" ? output.signal ? `进程收到 ${output.signal} 信号后退出（未取得可展示的错误文本）` : output.exitCode !== null ? `进程以退出码 ${output.exitCode} 结束（未取得可展示的错误文本）` : undefined : undefined)
+        : undefined;
+      return { state, code, text, ...(cliError && { cliError }), unspawned: !output.spawned, startedAt: output.startedAt, endedAt: output.closeConfirmed ? output.settledAt : null, ...(workOutput ? { workOutput } : {}),...(toolResults?{toolResults,fileSources}:{}) };
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
       const code = error instanceof MemberSessionBindingError ? error.code : error instanceof InvocationNotStartedError ? "resource" : message === "NATIVE_PERMISSION_CHANNEL_UNAVAILABLE" ? message : /^IMAGE_INPUT_/.test(message) ? message : /HISTORY_SCOPE/.test(message) ? "HISTORY_SCOPE_DENIED" : message === "WORKSPACE_IDENTITY_CHANGED" ? message : /WORKSPACE/.test(message) ? "WORKSPACE_UNAVAILABLE" : /CONTROL_PROVIDER/.test(message) ? "CONTROL_PROVIDER_UNVERIFIED" : /会话|绑定/.test(message) ? "NATIVE_BINDING_BLOCKED" : "PROVIDER_PREPARE_FAILED";

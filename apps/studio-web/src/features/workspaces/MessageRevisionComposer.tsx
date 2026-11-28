@@ -5,6 +5,7 @@ import { StudioApiError, type StudioApiClient } from "../../api/client.js";
 import { ConversationComposer, type ComposerOptions } from "./ConversationComposer.js";
 import { messageRevisionCommand } from "./composer.js";
 import { conversationErrorMessage } from "./errors.js";
+import { showStudioError } from "../../app/mutation-feedback.js";
 
 type Message = NonNullable<ConversationView["transport"]>["messages"][number];
 interface PendingRevision { schemaVersion: 1; clientId: string; requestId: string; workspaceId: string; conversationId: string; expectedRevision: number; command: ConversationCommand }
@@ -24,8 +25,10 @@ export function MessageRevisionComposer({ client, conversation, draft, onDraft, 
     onDraft(latest.current);
   };
   const route = `/api/v1/conversations/${encodeURIComponent(conversation.id)}?workspaceId=${encodeURIComponent(conversation.workspaceId)}`;
+  const stale = conversation.lastUserMessageId !== draft.message.id;
+  const locked = conversation.editableMessageId !== draft.message.id;
   const submit = async () => {
-    if (submitting.current) return;
+    if (submitting.current || (stale || locked) && !latest.current.pending) return;
     submitting.current = true; setBusy(true); setError(undefined);
     let pending = latest.current.pending;
     try {
@@ -34,6 +37,9 @@ export function MessageRevisionComposer({ client, conversation, draft, onDraft, 
         // Uploads may advance the conversation CAS. The captured message version
         // still guards against overwriting someone else's text or recipients.
         const snapshot = await client.getJson<ConversationView>(route);
+        if (snapshot.lastUserMessageId !== editing.message.id) throw new Error("MESSAGE_NOT_LAST_USER");
+        if (snapshot.pendingControl) throw new Error("CONTROL_PENDING");
+        if (snapshot.editableMessageId !== editing.message.id) throw new Error("MESSAGE_REVISION_LOCKED");
         const command = messageRevisionCommand(conversation, editing.message, editing.text, editing.options);
         pending = { schemaVersion: 1, clientId: "desktop", requestId: crypto.randomUUID(), workspaceId: conversation.workspaceId, conversationId: conversation.id, expectedRevision: snapshot.revision, command };
         latest.current = { ...latest.current, pending }; onDraft(latest.current);
@@ -49,14 +55,22 @@ export function MessageRevisionComposer({ client, conversation, draft, onDraft, 
       setError(conversationErrorMessage(failure)); onRefresh();
     } finally { submitting.current = false; setBusy(false); }
   };
-  const stale = conversation.lastUserMessageId !== draft.message.id;
+  const unavailableCode = stale ? "MESSAGE_NOT_LAST_USER" : conversation.pendingControl ? "CONTROL_PENDING" : locked ? "MESSAGE_REVISION_LOCKED" : undefined;
+  const unavailable = unavailableCode ? conversationErrorMessage(new Error(unavailableCode)) : undefined;
+  const copyDraft = async () => {
+    try { await navigator.clipboard.writeText(draft.text); }
+    catch { showStudioError("未能复制草稿", "请选中输入框里的正文后复制。"); }
+  };
   return <div className="message-revision-composer">
-    <div className="message-revision-heading"><span><strong>修改第 {draft.message.sequence} 条消息</strong><small>提交后停止原请求，确认退出后复用原会话；已发生的文件变更保留。</small></span><Button size="compact-xs" variant="subtle" disabled={busy || uploading || !!draft.pending} onClick={onCancel}>放弃修改</Button></div>
-    {(error || stale && !draft.pending) && <p className="message-revision-error" role="alert">{error ?? "已有更新的用户消息，当前草稿已保留，无法再修改这一条。"}</p>}
+    <div className="message-revision-heading"><strong>修改第 {draft.message.sequence} 条消息</strong><span>
+      {unavailable && !draft.pending && draft.text.trim() && <Button size="compact-xs" variant="subtle" onClick={() => void copyDraft()}>复制草稿</Button>}
+      <Button size="compact-xs" variant="subtle" disabled={busy || uploading || !!draft.pending} onClick={onCancel}>放弃修改</Button>
+    </span></div>
+    {(error || unavailable && !draft.pending) && <p className="message-revision-error" role="alert">{draft.pending ? error : unavailable ?? error}</p>}
     {draft.message.planOnly && <p className="member-settings-status">先出方案 · 修改后的消息及其分工仍按只读运行。</p>}
     {draft.pending && !busy && <p className="message-revision-error" role="status">提交结果尚待核对，请使用同一请求核对结果。</p>}
     {draft.pending ? <Button size="xs" loading={busy} onClick={() => void submit()}>核对提交结果</Button> : <fieldset disabled={busy}>
-      <ConversationComposer client={client} conversation={conversation} text={draft.text} onText={text => changeDraft({ text })} options={draft.options} onOptions={options => changeDraft({ options })} busy={busy || stale || !!updatingCoordination} onCoordinationChange={onCoordinationChange} messageOnly draftScope={`revision:${draft.message.id}`} onUploadBusy={setUploading} submitLabel="修改并重新发送" onSubmit={submit}/>
+      <ConversationComposer client={client} conversation={conversation} text={draft.text} onText={text => changeDraft({ text })} options={draft.options} onOptions={options => changeDraft({ options })} busy={busy || !!unavailable || !!updatingCoordination} onCoordinationChange={onCoordinationChange} messageOnly draftScope={`revision:${draft.message.id}`} onUploadBusy={setUploading} submitLabel="保存修改" onSubmit={submit}/>
     </fieldset>}
   </div>;
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Alert, Button, Group, Modal, Stack, Text, Textarea } from "@mantine/core";
 import type { ConversationCommand, ConversationView, MessageExecution } from "@agentmesh/sdk";
-import { deliveryExplanation } from "./model.js";
+import { attemptCliReason, deliveryExplanation } from "./model.js";
 import { conversationErrorMessage } from "./errors.js";
 import { RequestCloseAction } from "./RequestCloseAction.js";
 import { MessageProgress } from "./MessageProgress.js";
@@ -46,6 +46,16 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     const delivery = dispatch?.deliveries?.find(item => item.participantId === step.ownerParticipantId || item.participantId === step.reviewerParticipantId);
     return dispatch?.attempts?.find(item => item.id === delivery?.turnId);
   };
+  const cliFailures = new Map<string, Set<string>>();
+  for (const step of failedSteps) {
+    const receipt = stepAttempt(step);
+    const reason = attemptCliReason(receipt);
+    if (!reason || !receipt) continue;
+    const dispatch = findMessage(step.dispatchMessageId);
+    const id = dispatch?.deliveries?.find(d => d.turnId === receipt.id)?.participantId ?? step.ownerParticipantId;
+    const ids = cliFailures.get(reason) ?? new Set<string>();
+    ids.add(id); cliFailures.set(reason, ids);
+  }
   const failedAttempt = failedSteps.length === 1 ? stepAttempt(failedSteps[0]) : undefined;
   const failedNames = [...new Set(failedSteps.map(d => member(d.ownerParticipantId)))].join("、");
   const missingNames = execution.nonParticipation?.map(p => member(p.participantId)).join("、");
@@ -56,7 +66,8 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
   else if (failedSteps.length > 1 && source?.status !== "failed" && source?.status !== "unknown") detailId = undefined;
   if (selectedReceipt && failedSteps.some(step => step.dispatchMessageId === selectedReceipt)) detailId = selectedReceipt;
   const delivery = source?.deliveries?.find(item => item.participantId === execution.ownerParticipantId);
-  const attempt = source?.attempts?.find(item => item.id === delivery?.turnId);
+  const closingDelivery = closing?.deliveries?.find(item => item.participantId === execution.ownerParticipantId);
+  const attempt = (closing?.status === "failed" && closing.attempts?.find(item => item.id === closingDelivery?.turnId)) || source?.attempts?.find(item => item.id === delivery?.turnId);
   const failureCode = execution.state === "failed" ? attempt?.code : undefined;
   const target = conversation.participants.find(p => p.id === execution.ownerParticipantId);
   const unavailable = failureCode === "NATIVE_SESSION_UNAVAILABLE" || failureCode === "NATIVE_BINDING_MISSING";
@@ -74,7 +85,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
   const summaryLabel = route?.version === 1 ? "主 Agent 汇总" : "最终汇总";
   const notice = missingResult ?? (execution.manualClose ? `整条请求已人工结束，保留已有结果与原始执行证据，不再生成${summaryLabel}。`
     : unavailable && replacementPending ? "已确认下次发送时启用新工具会话；当前消息不会自动重发。"
-    : failureCode ? deliveryExplanation("failed", failureCode)
+    : failureCode ? deliveryExplanation("failed", failureCode, attempt?.cliError)
     : cancellationCode === "CANCELLED_SESSION_REUSABLE" ? "当前执行已取消；下条消息将继续原工具会话，保留上下文。"
     : cancellationCode === "CANCELLED_SESSION_UNCONFIRMED" ? "当前执行已取消；原工具会话的状态尚未确认，请先核对执行回执。" : undefined);
   const label = failureCode === "NATIVE_RESUME_CHECK_UNAVAILABLE" ? "原会话暂时无法核实，消息未发送" : failureCode === "NATIVE_BINDING_CONFIG_CHANGED" ? "原工具会话的配置已变化，本次未启动"
@@ -109,15 +120,15 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     } catch (failure) { setError(conversationErrorMessage(failure)); }
     finally { setBusy(false); }
   };
-  const hasDetails = terminal && (execution.state !== "completed" || !!missingNames);
+  const hasDetails = terminal && (execution.state !== "completed" || !!missingNames || cliFailures.size > 0);
   const readOnly = !!superseded || !!summarized && failedSteps.some(step => step.dispatchMessageId === detailId);
   useEffect(() => {
     if (hasDetails && detailsOpen && detailId) onDetails?.(detailId);
   }, [hasDetails, detailsOpen, detailId, onDetails]);
-  if (execution.state === "completed" && !missingNames) return null;
+  if (execution.state === "completed" && !missingNames && !cliFailures.size) return null;
   const detailCode = detailId === execution.rootMessageId ? failureCode ?? cancellationCode
     : failedSteps.length === 1 && detailId === failedSteps[0].dispatchMessageId ? failedAttempt?.code : undefined;
-  const compactFailure = failureCode === "PROVIDER_RESPONSE_INVALID" || failureCode === "NATIVE_BINDING_CONFIG_CHANGED";
+  const compactFailure = !attempt?.cliError && (failureCode === "PROVIDER_RESPONSE_INVALID" || failureCode === "NATIVE_BINDING_CONFIG_CHANGED");
   const unresolved = source?.status === "unknown" || conversation.primaryChange?.reasons.some(r => r.code === "RESULT_UNKNOWN" && r.messageId === execution.rootMessageId)
     || [...(messages?.values() ?? conversation.transport?.messages ?? [])].some(m => m.executionId === execution.id && (m.status === "unknown" || m.attempts?.some(a => a.state === "unknown")));
   const closure = conversation.requestClosures?.find(item => item.executionId === execution.id);
@@ -134,6 +145,8 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     </Group>}
     {needsReply && <Textarea aria-label="补充这条请求" placeholder="补充这条请求，继续原会话上下文" value={reply} onChange={event => setReply(event.currentTarget.value)} autosize minRows={1} maxRows={4} maxLength={65536} disabled={frozen || busy || !!execution.pendingControl}/>}
     {notice && !compactFailure && <div className="message-session-notice"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg><span>{notice}</span>{canReplace && <Button size="compact-xs" variant="subtle" disabled={frozen || busy} onClick={() => setReplaceConfirm(true)}>新建工具会话</Button>}</div>}
+    {cliFailures.size > 0 && <ul className="execution-cli-errors" aria-label="成员报错">{[...cliFailures].map(([reason, ids]) =>
+      <li key={reason}><strong>{[...ids].map(member).join("、")}</strong> · {reason}</li>)}</ul>}
     {canCoordinateRetry && <Button size="compact-xs" variant="subtle" title={retryHelp} disabled={frozen || busy || !!unresolved || !!execution.retryMessageId || retryUnavailable} onClick={() => void retryCoordinated()}>{execution.retryMessageId ? `已交给${retryName}` : `让${retryName} 重试`}</Button>}
     {unresolved && <RequestCloseAction closure={closure} conversation={conversation} onCommand={onCommand} summaryLabel={summaryLabel}/>}
     {terminal && <details open={detailsOpen} onToggle={event => setDetailsOpen(event.currentTarget.open)}><summary onClick={() => onSelectReceipt?.(readOnly ? undefined : detailId)}>查看详情</summary>
@@ -141,8 +154,8 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     {!!execution.delegations.length && <ul>{execution.delegations.map(step => {
       const dispatchId = step.dispatchMessageId;
       const receipt = step.state === "failed" ? stepAttempt(step) : undefined;
-      const reason = receipt?.code === "NATIVE_BINDING_CONFIG_CHANGED" ? "工具配置与原会话不匹配，本次未启动"
-        : receipt?.code ? deliveryExplanation(receipt.state, receipt.code) : undefined;
+      const reason = attemptCliReason(receipt) ?? (receipt?.code === "NATIVE_BINDING_CONFIG_CHANGED" ? "工具配置与原会话不匹配，本次未启动"
+        : receipt?.code ? deliveryExplanation(receipt.state, receipt.code) : undefined);
       const state = ({ queued: "排队中", running: "处理中", waiting: "等待成员回复", reviewing: "复核中", changes_requested: "待修改", done: "已回复", failed: "未完成", cancelled: "已取消" })[step.state];
       return <li key={step.id}><strong>{member(step.ownerParticipantId)}</strong> · {state}{step.failureCode === "DELEGATION_DEPENDENCY_FAILED" && "（前置分工未完成）"}
         {reason && <span className="execution-step-reason">{reason}</span>}
@@ -150,7 +163,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
           aria-label={`查看 ${member(step.ownerParticipantId)} 的回执`} onClick={() => { setSelectedReceipt(dispatchId); onSelectReceipt?.(summarized || superseded ? undefined : dispatchId); }}>查看回执</button>}
       </li>;
     })}{execution.nonParticipation?.map(item => <li key={item.participantId}>{member(item.participantId)} · 未参与：{item.reason}</li>)}</ul>}
-    {compactFailure && notice && <p>{notice}</p>}
+    {compactFailure && notice && !(failureCode === "PROVIDER_RESPONSE_INVALID" && detailId && renderEvidence) && <p>{notice}</p>}
     {detailCode && <code>{detailCode}</code>}
     {detailId && renderEvidence?.(detailId, readOnly)}
     <Text size="xs">已用执行额度 {execution.budget.calls}/{execution.budget.maxCalls} 次 · 累计耗时 {Math.ceil(execution.budget.elapsedMs / 1000)} 秒 · {execution.id}</Text></div></details>}

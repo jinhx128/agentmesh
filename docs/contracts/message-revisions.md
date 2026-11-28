@@ -2,8 +2,12 @@
 
 会话 GET 的 `capabilities.messageRevisions` 为 true 时支持 `message.revise`。
 `lastUserMessageId` 从完整存储计算，表示最后一条公开用户消息；成员回复和内部步骤不改变它。
-桌面在该消息旁提供“修改消息”，编辑区使用底部输入位置，普通草稿单独保留。
-点击修改不停止工作；提交成功后才停止旧请求。正文、接收成员和附件均可更改。
+`editableMessageId` 表示此刻可修改的最后一条公开用户消息，锁定时为 `null`。桌面据此展示“修改消息”。
+编辑区使用底部输入位置，普通草稿单独保留。正文、接收成员和附件均可更改。
+任一成员在持久化事务中领取回合时锁定整条消息。CLI 收到正文时就可能写入会话历史或开始执行。
+已回复、已有分工、已被其他回合作为上下文、以及启动后暂停、取消、失败或状态不明时，均不能修改。
+派发前的排队或暂停仍可编辑。已领取但所有相关尝试均确认未启动且未留下结果或副作用时，也可编辑。
+编辑和领取共用会话事务。若编辑先提交，派发器重新检查接收人与正文。若领取先提交，编辑会被拒绝，草稿可复制后另发。
 修改模式中的 `/` 是正文，`@` 仍可选择接收成员。
 
 命令 JSON：
@@ -41,14 +45,11 @@ SDK 同样使用 `client.command(workspaceId, conversationId, command, requestId
 `messageRevision` 增加，`previousVersions` 保存完整旧正文、接收成员、附件和修改时间，最多32份。
 超限拒绝，不裁剪旧版本。旧 `message.edit` 仍只编辑未消费消息的正文，也推进版本。
 
-已消费、已取消等情形建立新消息ID，回执的 `messageId` 指向修正版；原消息存 `supersededBy`，
-新消息存 `revisionOf`。原消息、回复、已发生的文件变更保留。旧请求及所有关联分工进入取消流程，
-全部确认退出前修正版不能被领取，即使新接收人空闲。迟到旧动作不得继续应用。
-优先复用原成员的原生会话，不重置epoch、不静默新建；修改不回退原生上下文或文件。
+派发前已取消、确认未启动的失败、或新接收人无法读取原序列等仍可修改的情形建立新消息ID。
+回执的 `messageId` 指向修正版，原消息存 `supersededBy`，新消息存 `revisionOf`。修改不重置原生会话。
 其他请求、会话级暂停及重启冻结不因修改恢复。
 
-原请求已有unknown时拒绝提交，允许先编辑草稿；提交后若旧进程退出变成unknown，修正版继续等待核对。
-`messageRevisionStatus.waitingMessageIds` 表示退出屏障尚未满足，
+已有修订关系的记录继续按历史协议处理。`messageRevisionStatus.waitingMessageIds` 表示退出屏障尚未满足，
 `supersededMessageIds` 供分页客户端折叠旧消息及回复。展示投影不替代runtime调度校验。
 审计关系和完整旧版本不作为模型上下文或新的历史授权；旧原生会话中已经消费过的内容无法撤回。
 
@@ -57,6 +58,6 @@ SDK 同样使用 `client.command(workspaceId, conversationId, command, requestId
 桌面编辑草稿在当前客户端内存中按会话分离，未承诺跨App重启保存。
 
 常见拒绝：`MESSAGE_NOT_LAST_USER`（已有更新的用户消息）、`MESSAGE_REVISION_CONFLICT`
-（消息版本变化）、`PRIMARY_REVISION_CONFLICT`、`REVISION_CONFLICT`、`WAITING_RECONCILE`
+（消息版本变化）、`MESSAGE_REVISION_LOCKED`（已开始处理）、`PRIMARY_REVISION_CONFLICT`、`REVISION_CONFLICT`、`WAITING_RECONCILE`
 （原执行结果未知）、`MESSAGE_REVISION_WAITING`（领取尚未满足退出屏障）、
 `MESSAGE_REVISION_LIMIT`（原位版本上限）。拒绝时保留草稿供对照，不静默覆盖或重发。

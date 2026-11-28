@@ -13,6 +13,20 @@ export const messageExecution = (value: Conversation, turn: Pick<Turn, "executio
 export const coordinatedExecutionRoot = (value: Conversation, execution: ConversationExecution) => value.transport?.messages.find(m => m.id === execution.rootMessageId && m.routing?.mode === "coordinated");
 const edgeTerminal = (state: string) => ["done", "failed", "cancelled"].includes(state);
 
+/** Reserve from the shared duration while other members are still running. A coordinator
+ * gets one share for its summary, and completed calls release their unused reservation. */
+function durationForTurn(value: Conversation, execution: ConversationExecution, message: Message): number {
+  const remaining = execution.budget.maxDurationMs - execution.budget.elapsedMs;
+  if (!coordinatedExecutionRoot(value, execution)) return Math.max(0, Math.min(300000, remaining));
+  const live = (value.turns ?? []).filter(t => t.executionId === execution.id && ["starting", "running", "unknown"].includes(t.state));
+  const reserved = live.reduce((total, turn) => total + (turn.durationLimitMs ?? remaining), 0);
+  const available = Math.max(0, remaining - reserved);
+  if (!message.delegationId) return Math.min(300000, available);
+  const occupied = new Set(live.map(t => t.delegationId));
+  const children = execution.delegations.filter(edge => !edgeTerminal(edge.state) && !occupied.has(edge.id));
+  return Math.min(300000, Math.floor(available / (children.length + 1)));
+}
+
 export function prepareMessageExecution(value: Conversation, message: Message): boolean {
   if (!messageRevisionReady(value, message)) return false;
   if (!message.executionId) return true;
@@ -21,6 +35,7 @@ export function prepareMessageExecution(value: Conversation, message: Message): 
   if (execution.budget.calls >= execution.budget.maxCalls || execution.budget.elapsedMs >= execution.budget.maxDurationMs) {
     return false;
   }
+  if (!durationForTurn(value, execution, message)) return false;
   if (message.delegationId && coordinatedExecutionRoot(value, execution) && execution.budget.calls >= execution.budget.maxCalls - 1) return false;
   return true;
 }
@@ -43,6 +58,9 @@ export function claimMessageExecution(value: Conversation, message: Message, par
   if (execution.files && execution.files.rootId !== value.executionRootId) reject("EXECUTION_ROOT_CHANGED");
   if (execution.budget.calls >= execution.budget.maxCalls || execution.budget.elapsedMs >= execution.budget.maxDurationMs) reject("EXECUTION_BUDGET_EXHAUSTED");
   if (message.delegationId && coordinatedExecutionRoot(value, execution) && execution.budget.calls >= execution.budget.maxCalls - 1) reject("EXECUTION_DELEGATION_BUDGET");
+  const durationLimitMs = durationForTurn(value, execution, message);
+  if (!durationLimitMs) reject("EXECUTION_BUDGET_EXHAUSTED");
+  turn.durationLimitMs = durationLimitMs;
   assertDelegationWaitGraph(value);
   const edge = message.delegationId ? execution.delegations.find(d => d.id === message.delegationId) : undefined;
   const recipient = edge ? message.reviewTask ? edge.reviewerParticipantId : edge.ownerParticipantId : execution.ownerParticipantId;
@@ -235,7 +253,9 @@ export function scheduleMessageExecutions(value: Conversation): boolean {
   let changed = false;
   for (const execution of value.executions ?? []) {
     if (execution.state !== "active" || execution.pendingControl) continue;
-    if (coordinatedExecutionRoot(value, execution) && execution.budget.calls >= execution.budget.maxCalls - 1 && execution.delegations.some(d => !edgeTerminal(d.state))) {
+    const unfinished = execution.delegations.filter(d => !edgeTerminal(d.state));
+    if (coordinatedExecutionRoot(value, execution) && unfinished.length && (execution.budget.calls >= execution.budget.maxCalls - 1
+      || execution.budget.maxDurationMs - execution.budget.elapsedMs < unfinished.length + 1)) {
       if (!value.turns?.some(t => t.executionId === execution.id && ["starting", "running", "unknown"].includes(t.state))) {
         execution.state = "waiting"; execution.waitingReason = "budget"; changed = true;
       }
@@ -312,7 +332,9 @@ export function controlMessageExecution(value: Conversation, executionId: string
     }
     execution.state = "active"; execution.revision++; delete execution.waitingReason; delete execution.suspendedState;
     const pending = value.transport?.messages.some(m => m.executionId === execution.id && m.status === "queued");
-    if (reply !== undefined || !pending && !execution.delegations.some(e => ["queued", "waiting", "reviewing"].includes(e.state))) {
+    // The scheduler owns the closing message and includes the actual member results.
+    const awaitingSummary = !execution.closingMessageId && execution.delegations.length > 0 && execution.delegations.every(edge => edgeTerminal(edge.state));
+    if (reply !== undefined || !pending && !awaitingSummary && !execution.delegations.some(e => ["queued", "waiting", "reviewing"].includes(e.state))) {
       const inputs = [execution.rootMessageId, ...(execution.resultMessageId ? [execution.resultMessageId] : [])];
       enqueue(value, execution, reply ?? "用户已明确继续此请求。根据已提交的结果继续；先核对已发生的副作用。", execution.ownerParticipantId, inputs, undefined, false, reply !== undefined);
     }

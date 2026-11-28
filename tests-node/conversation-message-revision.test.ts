@@ -5,7 +5,6 @@ import { ConversationExecutor } from "../packages/runtime/src/conversations/exec
 import { freezeConversationTurn } from "../packages/runtime/src/conversations/lifecycle.js";
 import { conversationContext, visibleConversationMessages } from "../packages/runtime/src/conversations/context.js";
 import { conversationTimeline } from "../packages/runtime/src/conversations/activity.js";
-import { messageRevisionStatus } from "../packages/runtime/src/conversations/message-revisions.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { writeFileSync } from "node:fs";
@@ -51,44 +50,82 @@ test("only the actual last public user message is revisable, and stale message v
   await assert.rejects(revise(f, last.messageId!, "stale", ["a"], "stale"), /MESSAGE_REVISION_CONFLICT/);
 }));
 
-for (const state of ["completed", "failed", "cancelled", "paused", "waiting"] as const) test(`revision of ${state} request creates a new identity without replacing native epoch or resuming other requests`, () => coordinationFixture(async f => {
+test("final replies lock the original message and stay visible", () => coordinationFixture(async f => {
   const sent = await f.client.send(f.value.workspaceId, f.value.id, "old", "send");
-  await f.api.update(f.value.workspaceId, f.value.id, v => { const t = freezeConversationTurn(v, sent.messageId!, "a"); t.state = "succeeded"; const m = v.transport!.messages[0]; m.status = "succeeded"; m.deliveries![0].state = "succeeded"; m.attempts![0].state = "succeeded"; v.executions![0].state = state; }, "fixture.terminal");
-  const result = await revise(f, sent.messageId!, "new");
-  assert.notEqual(result.messageId, sent.messageId);
-  const v = f.api.store.read(f.value.workspaceId, f.value.id), messages = v.transport!.messages as any[];
-  assert.equal(messages[0].text, "old"); assert.equal(messages[0].supersededBy, result.messageId);
-  assert.equal(messages[1].revisionOf, sent.messageId); assert.equal(messages[1].text, "new");
-  assert.equal(v.participants[0].sessionEpoch, 1);
-  if (state === "paused" || state === "waiting") assert.equal(v.executions![0].state, "cancelled");
+  const executor = new ConversationExecutor(f.api, { async run() { return done("member reply"); } });
+  try {
+    await executor.tick(); await executor.idle();
+    const before = f.api.store.read(f.value.workspaceId, f.value.id);
+    assert.ok(before.transport!.messages.some(m => m.text === "member reply"));
+    assert.equal((await f.client.show(f.value.workspaceId, f.value.id) as any).editableMessageId, null);
+    await assert.rejects(revise(f, sent.messageId!, "new"), /MESSAGE_REVISION_LOCKED/);
+    assert.deepEqual(f.api.store.read(f.value.workspaceId, f.value.id), before);
+  } finally { await executor.stop(); }
 }));
 
-test("running revision waits for the old process even when addressed to an idle member, and fences late actions", () => coordinationFixture(async f => {
+test("a member claim wins the edit race before any response and does not stop the original", () => coordinationFixture(async f => {
   const sent = await f.client.send(f.value.workspaceId, f.value.id, "old", "send");
-  let release!: () => void; const held = new Promise<void>(r => release = r); const calls: string[] = [];
-  const executor = new ConversationExecutor(f.api, { async run({ turn, signal }) {
-    calls.push(turn.participantId);
-    if (turn.messageId === sent.messageId) { await held; assert.equal(signal.aborted, true); return { ...done("late"), workOutput: { text: "late", disposition: "done", actions: [{ kind: "task.delegate", id: "late", ownerParticipantId: "c", title: "late", request: "late", dependsOn: [] }] } }; }
-    return done("new reply");
+  assert.equal((await f.client.show(f.value.workspaceId, f.value.id) as any).editableMessageId, sent.messageId);
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const executor = new ConversationExecutor(f.api, { async run({ context, signal }) {
+    assert.ok(context.messages.some(message => message.text === "old"));
+    await held;
+    assert.equal(signal.aborted, false);
+    return done("original reply");
   } });
   try {
-    await executor.tick(); const result = await revise(f, sent.messageId!, "new", ["b"]);
-    await executor.tick(); assert.deepEqual(calls, ["a"]);
-    const waiting = await f.client.show(f.value.workspaceId, f.value.id) as any;
-    assert.deepEqual(waiting.messageRevisionStatus.waitingMessageIds, [result.messageId]);
-    assert.ok(waiting.messageRevisionStatus.supersededMessageIds.includes(sent.messageId));
-    const snapshot = f.api.store.read(f.value.workspaceId, f.value.id);
-    assert.throws(() => freezeConversationTurn(snapshot, result.messageId!, "b"), /MESSAGE_REVISION_WAITING/);
-    const cancelledCopy = structuredClone(snapshot);
-    cancelledCopy.transport!.messages.find(m => m.id === result.messageId)!.status = "cancelled";
-    assert.deepEqual(messageRevisionStatus(cancelledCopy).waitingMessageIds, [], "a cancelled replacement no longer advertises pending delivery");
-    release(); await executor.idle(); await executor.tick(); await executor.idle();
-    assert.deepEqual(calls, ["a", "b"]);
-    assert.deepEqual((await f.client.show(f.value.workspaceId, f.value.id) as any).messageRevisionStatus.waitingMessageIds, []);
-    const v = f.api.store.read(f.value.workspaceId, f.value.id);
-    assert.equal(v.executions![0].delegations.length, 0); assert.equal(v.executions![0].state, "cancelled");
+    await executor.tick();
+    assert.equal((await f.client.show(f.value.workspaceId, f.value.id) as any).editableMessageId, null);
+    await assert.rejects(revise(f, sent.messageId!, "new", ["b"]), /MESSAGE_REVISION_LOCKED/);
+    release(); await executor.idle();
+    const after = f.api.store.read(f.value.workspaceId, f.value.id);
+    assert.deepEqual(after.transport!.messages.map(m => m.text), ["old", "original reply"]);
   } finally { release(); await executor.stop(); }
+}));
+
+test("when a queued revision wins the race, the old recipient does not claim it", () => coordinationFixture(async f => {
+  const sent = await f.client.send(f.value.workspaceId, f.value.id, "before", "send", ["a"]);
+  const update = f.api.update;
+  let edited = false;
+  f.api.update = async (workspaceId, conversationId, operation, kind, payload) => {
+    if (kind === "turn.prepared" && !edited) {
+      edited = true;
+      await revise(f, sent.messageId!, "after", ["b"]);
+    }
+    return update(workspaceId, conversationId, operation, kind, payload);
+  };
+  const calls: Array<[string, string | undefined]> = [];
+  const executor = new ConversationExecutor(f.api, { async run({ turn, context }) {
+    calls.push([turn.participantId, context.messages.find(m => m.id === sent.messageId)?.text]);
+    return done("ok");
+  } });
+  try {
+    await executor.tick();
+    assert.deepEqual(calls, []);
+    const message = f.api.store.read(f.value.workspaceId, f.value.id).transport!.messages[0];
+    assert.equal(message.status, "queued");
+    assert.equal(message.attempts, undefined);
+    await executor.tick(); await executor.idle();
+    assert.deepEqual(calls, [["b", "after"]]);
+  } finally { await executor.stop(); }
 }, { primaryCoordination: false }));
+
+for (const unspawned of [true, false]) test("prelaunch failure edit eligibility: unspawned=" + unspawned, () => coordinationFixture(async f => {
+  const sent = await f.client.send(f.value.workspaceId, f.value.id, "before", "send");
+  const executor = new ConversationExecutor(f.api, { async run() {
+    return { ...done(""), state: "failed", code: "TEST_FAILURE", unspawned, startedAt: unspawned ? null : new Date().toISOString() };
+  } });
+  try {
+    await executor.tick(); await executor.idle();
+    assert.equal((await f.client.show(f.value.workspaceId, f.value.id) as any).editableMessageId, unspawned ? sent.messageId : null);
+    if (unspawned) {
+      const replacement = await revise(f, sent.messageId!, "after");
+      assert.notEqual(replacement.messageId, sent.messageId);
+      assert.equal(f.api.store.read(f.value.workspaceId, f.value.id).transport!.messages.at(-1)?.text, "after");
+    } else await assert.rejects(revise(f, sent.messageId!, "after"), /MESSAGE_REVISION_LOCKED/);
+  } finally { await executor.stop(); }
+}));
 
 test("an in-place correction does not retain hidden source references that its new recipient cannot read", () => coordinationFixture(async f => {
   const secret = await f.client.send(f.value.workspaceId, f.value.id, "private old source", "source");
@@ -106,7 +143,7 @@ test("unknown execution rejects resend atomically, while conversation pause and 
   const sent = await f.client.send(f.value.workspaceId, f.value.id, "old", "send");
   await f.api.update(f.value.workspaceId, f.value.id, v => { const t = freezeConversationTurn(v, sent.messageId!, "a"); t.state = "unknown"; }, "fixture.unknown");
   const before = f.api.store.read(f.value.workspaceId, f.value.id);
-  await assert.rejects(revise(f, sent.messageId!, "new"), /WAITING_RECONCILE/);
+  await assert.rejects(revise(f, sent.messageId!, "new"), /MESSAGE_REVISION_LOCKED/);
   assert.deepEqual(f.api.store.read(f.value.workspaceId, f.value.id), before);
   for (const reason of ["user", "service_restart"] as const) {
     await f.api.update(f.value.workspaceId, f.value.id, v => { v.turns![0].state = "cancelled"; v.transport!.messages[0].deliveries![0].state = "cancelled"; v.transport!.messages[0].attempts![0].state = "cancelled"; v.transport!.messages[0].status = "cancelled"; v.executions![0].state = "cancelled"; v.state = "paused"; v.transport!.queue.frozen = true; v.transport!.queue.reason = reason; }, "fixture.pause");
@@ -140,15 +177,14 @@ test("revision event updates the old source even when only the newest timeline p
   assert.ok(page.updates.some(m => m.id === sent.messageId && m.supersededBy));
 }));
 
-test("unauthorized attachments reject revision without stopping the old request", () => coordinationFixture(async f => {
+test("unauthorized attachments reject a queued revision without changing the original", () => coordinationFixture(async f => {
   const sent = await f.client.send(f.value.workspaceId, f.value.id, "old", "send");
-  await f.api.update(f.value.workspaceId, f.value.id, v => { freezeConversationTurn(v, sent.messageId!, "a"); }, "fixture.running");
   const v = await f.client.show(f.value.workspaceId, f.value.id);
   await assert.rejects(f.client.command(f.value.workspaceId, f.value.id, { kind: "message.revise", messageId: sent.messageId!, expectedMessageRevision: 0, text: "new", participantIds: ["a"], attachmentIds: ["missing"], routingVersion: 1, expectedPrimaryRevision: 0 }, "attachment", v.revision), /ATTACHMENT_SCOPE_DENIED/);
-  assert.equal(f.api.store.read(f.value.workspaceId, f.value.id).executions![0].pendingControl, undefined);
+  assert.equal(f.api.store.read(f.value.workspaceId, f.value.id).transport!.messages[0].text, "old");
 }));
 
-test("revision waits for every child, preserves an unrelated paused root, and remains blocked by an unknown exit", () => coordinationFixture(async f => {
+test("a coordinated request with child calls rejects revision without cancelling either child", () => coordinationFixture(async f => {
   const other = await f.client.send(f.value.workspaceId, f.value.id, "unrelated", "unrelated", ["d"]);
   await f.api.update(f.value.workspaceId, f.value.id, v => { const t = freezeConversationTurn(v, other.messageId!, "d"); t.state = "cancelled"; const m = v.transport!.messages[0]; m.status = "cancelled"; m.deliveries![0].state = "cancelled"; m.attempts![0].state = "cancelled"; v.executions![0].state = "paused"; }, "fixture.unrelated");
   const sent = await f.client.send(f.value.workspaceId, f.value.id, "old team", "team", ["a", "b", "c"], { routingVersion: 1, expectedPrimaryRevision: 0 });
@@ -162,7 +198,7 @@ test("revision waits for every child, preserves an unrelated paused root, and re
   } });
   try {
     await executor.tick(); await executor.idle(); await executor.tick(); await executor.tick();
-    await revise(f, sent.messageId!, "new", ["a"]); await executor.tick();
+    await assert.rejects(revise(f, sent.messageId!, "new", ["a"]), /MESSAGE_REVISION_LOCKED/); await executor.tick();
     releaseB(); await new Promise(r => setTimeout(r, 30)); await executor.tick(); assert.deepEqual(calls, ["a", "b", "c"]);
     releaseC(); await executor.idle(); await executor.tick();
     const v = f.api.store.read(f.value.workspaceId, f.value.id);

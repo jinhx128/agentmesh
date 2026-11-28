@@ -20,6 +20,13 @@ export function readConversationWorkOutput(text: string, required: boolean, coor
   if (input && typeof input === "object" && !Array.isArray(input) && Array.isArray(input.actions)) {
     input.actions = input.actions.map((action: unknown) => action && typeof action === "object" && !Array.isArray(action)
       && "kind" in action && action.kind === "task.delegate" && !Object.hasOwn(action, "dependsOn") ? { ...action, dependsOn: [] } : action);
+    // A coordinator may return only assignments. Supply a public progress line;
+    // the schema and execution authority still validate every original action.
+    if (input.disposition === "continue" && typeof input.text === "string" && !input.text.trim()
+        && input.actions.length && input.actions.every((a: { kind?: string } | null) => a?.kind === "task.delegate")
+        && !Object.hasOwn(input, "fileActions") && !Object.hasOwn(input, "contextRead") && !Object.hasOwn(input, "review")) {
+      input.text = `正在安排 ${input.actions.length} 项分工。`;
+    }
   }
   // A text-only object in a conversational turn has the same effect as plain text.
   if (!required && input && Object.keys(input).length === 1 && typeof input.text === "string") {

@@ -74,8 +74,11 @@ export class AntigravityAcp {
       }
       if (!Number.isSafeInteger(message.id) || !this.pending.has(message.id)) throw new Error();
       const pending = this.pending.get(message.id)!; this.pending.delete(message.id);
-      if (message.error) pending.reject(new Error(message.error.code === -32000 && message.error.message === "Authentication required"
-        ? "PROVIDER_AUTH_REQUIRED" : pending.method === "session/load" ? "AGY_ACP_SESSION_UNAVAILABLE" : "AGY_ACP_PROVIDER_ERROR"));
+      if (message.error) {
+        const code = message.error.code === -32000 && message.error.message === "Authentication required"
+          ? "PROVIDER_AUTH_REQUIRED" : pending.method === "session/load" ? "AGY_ACP_SESSION_UNAVAILABLE" : "AGY_ACP_PROVIDER_ERROR";
+        pending.reject(Object.assign(new Error(code), { rpcMessage: typeof message.error.message === "string" ? message.error.message : undefined }));
+      }
       else if (record(message.result)) pending.resolve(message.result);
       else pending.reject(new Error("AGY_ACP_INVALID_RESULT"));
     } catch { this.fail("AGY_ACP_PROTOCOL_INVALID"); }
@@ -201,6 +204,11 @@ async function main() {
     // Complete the normalized lifecycle. No final is emitted for RPC errors,
     // denied tools, incomplete turns, mismatched IDs or cancelled invocations.
     process.stdout.write(JSON.stringify({ event: "result", result: { conversation_id: final.sessionId, status: "SUCCESS", response: final.text } }) + "\n");
+  } catch (error) {
+    if (options.mode !== "catalog" && error instanceof Error && "rpcMessage" in error && typeof error.rpcMessage === "string" && error.rpcMessage.length <= 65536) {
+      process.stdout.write(JSON.stringify({ event: "rpc_error", message: error.rpcMessage }) + "\n");
+    }
+    throw error;
   } finally {
     clearTimeout(deadline); await client.close(); process.off("SIGTERM", cancel); process.off("SIGINT", cancel);
   }

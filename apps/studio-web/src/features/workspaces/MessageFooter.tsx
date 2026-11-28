@@ -23,13 +23,14 @@ function queueError(error: unknown): string {
   return text || "操作未完成，请稍后重试。";
 }
 
-export function MessageFooter({ message, body, revision, disabled, onCommand, onRevise, superseded }: {
+export function MessageFooter({ message, body, revision, disabled, onCommand, onRevise, superseded, allowQueueEdit = true }: {
   message: Message;
   body: string;
   revision: number;
   disabled?: boolean;
   onRevise?: () => void;
   superseded: boolean;
+  allowQueueEdit?: boolean;
   onCommand: (command: ConversationCommand, revision?: number) => Promise<void>;
 }) {
   const [copied, setCopied] = useState(false);
@@ -55,7 +56,7 @@ export function MessageFooter({ message, body, revision, disabled, onCommand, on
     catch (failure) { setError(queueError(failure)); if (failure instanceof Error && failure.message.includes("REVISION_CONFLICT")) setConflicted(true); }
     finally { setBusy(false); }
   };
-  const changeable = !superseded && canChangeQueuedMessage(message);
+  const changeable = allowQueueEdit && !superseded && canChangeQueuedMessage(message);
   const onEdit = onRevise ?? (changeable && !editing ? () => {
     setText(message.text); setEditRevision(revision); setConflicted(false); setError(undefined); setEditing(true);
   } : undefined);

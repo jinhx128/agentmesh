@@ -1,12 +1,14 @@
 import { PlanExecutionAction, planExecutionCommand } from "./PlanExecutionAction.js";
 import { BindingRetryActions } from "./BindingRetryActions.js";
-import { memo, useState } from "react";
+import { memo, useState, type ReactNode } from "react";
 import { renderWebLinks } from "../../app/web-links.js";
 import { renderMarkdownBlocks } from "../../app/markdown.js";
 import { Alert, Button, Popover } from "@mantine/core";
 import type { ConversationView, ConversationCommand, MessageEvidence, ConversationTimelineEntry } from "@agentmesh/sdk";
 import { deliveryExplanation } from "./model.js";
 import { MessageFooter } from "./MessageFooter.js";
+import { RoundActivity } from "./RoundActivity.js";
+import { roundActivity } from "./round-activity.js";
 import { MessageProgress } from "./MessageProgress.js";
 import { IntentMessageActions } from "./IntentMessageActions.js";
 import { ConversationReplyRound } from "./ConversationReplyRound.js";
@@ -38,7 +40,7 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
       : evidence.code === "NATIVE_BINDING_CONFIG_CHANGED" && (readOnly || !evidence.canRetry) ? "工具配置或启动环境与原会话不匹配，本次未启动。" : evidence.reason;
     return <div className="timeline-evidence"><p>{reason}</p>
       {message?.classificationAttempts?.map(attempt => <p key={attempt.id}>旧版判断 · {statusName(attempt.state)}{attempt.code ? ` · ${attempt.code}` : ""}{attempt.processGroup ? ` · 进程组 ${attempt.processGroup.pid}` : ""}</p>)}
-      {evidence.attempts.map((attempt, index) => <p key={attempt.id}>第 {index + 1} 次 · {statusName(attempt.state)}{attempt.unspawned ? " · 确认未启动" : attempt.state === "succeeded" ? "" : attempt.startedAt ? " · 已启动" : " · 可能已执行"}</p>)}
+      {evidence.attempts.map((attempt, index) => <p key={attempt.id}>第 {index + 1} 次 · {statusName(attempt.state)}{attempt.unspawned ? " · 确认未启动" : attempt.state === "succeeded" ? "" : attempt.startedAt ? " · 已启动" : " · 可能已执行"}{attempt.cliError && <span className="execution-step-reason">{deliveryExplanation(attempt.state, attempt.code, attempt.cliError)}</span>}</p>)}
       {evidence.nextAction === "permit_recovery" && <Button size="compact-xs" onClick={onRecovery}>打开恢复中心</Button>}
       {!readOnly && evidence.canRetry && message?.status === "failed" && (evidence.nextAction === "check_binding" && latest
         ? <BindingRetryActions checkOnly={evidence.code === "NATIVE_RESUME_CHECK_UNAVAILABLE"} key={id} messageId={id} member={conversation.participants.find(p => p.id === message.deliveries?.find(d => d.turnId === latest.id)?.participantId)} attemptEpoch={latest.epoch} onCommand={onCommand}/>
@@ -48,6 +50,15 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
   const timeline: ConversationTimelineEntry[] = entries ?? visible.map(message => ({ type: "message", message, position: message.sequence }));
   const legacy = timeline.filter((entry): entry is Extract<ConversationTimelineEntry, { type: "system" }> => entry.type === "system" && !!entry.legacy);
   const { rows, rounds, byReply } = replyRows(timeline, lookup, conversation.executions ?? [], folded);
+  const [openRecords, setOpenRecords] = useState<ReadonlySet<string>>(() => new Set());
+  const activity = (rootId: string, status?: ReactNode) => {
+    const key = conversation.id + ":" + rootId;
+    return <RoundActivity key={key} open={openRecords.has(key)} onToggle={() => setOpenRecords(current => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key); else next.add(key);
+      return next;
+    })} records={() => roundActivity(rootId, rounds.get(rootId)?.executions ?? [], lookup)} member={member}>{status}</RoundActivity>;
+  };
   const superseded = new Set(conversation.messageRevisionStatus?.supersededMessageIds);
   const unknownRoots = new Set(conversation.primaryChange?.reasons.filter(r => r.code === "RESULT_UNKNOWN").map(r => r.messageId));
   const unknownExecutions = new Set<string>();
@@ -68,7 +79,7 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     const hasExecution = !!rounds.get(message.id)?.executions.length;
     const deliveryProblem = !message.senderParticipantId && ["failed", "unknown"].includes(message.status) && !hasExecution;
     const recipientLabel = message.routing?.mode === "coordinated" ? coordinatedLabel(conversation, message.addressedParticipantIds, message.routing.coordinatorParticipantId) : recipients ? `${recipients} 接收` : "";
-    const isLast = !!onEdit && conversation.capabilities?.messageRevisions && message.id === conversation.lastUserMessageId && !message.senderParticipantId && !message.internal && conversation.state !== "deleted";
+    const canRevise = !!onEdit && conversation.capabilities?.messageRevisions && message.id === conversation.editableMessageId;
     const old = superseded.has(message.id) || superseded.has(byReply.get(message.id)?.id ?? "");
     const waitingForStop = conversation.messageRevisionStatus?.waitingMessageIds.includes(message.id);
     const body = message.internal ? `历史工作步骤已派发给 ${recipients}，实际结果见成员回复与执行证据。` : coordinatorReport(round, message, member, lookup);
@@ -86,13 +97,13 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
         {message.previousVersions?.length ? <details className="timeline-message-version"><summary>修改前的版本（{message.previousVersions.length}）</summary>{message.previousVersions.map(v => <div key={v.revision}><small>版本 {v.revision + 1} · {v.addressedParticipantIds.map(member).join("、")} · {new Date(v.revisedAt).toLocaleString("zh-CN")}</small><p className="timeline-message-text">{renderWebLinks(v.text, false, `version:${v.revision}`)}</p>{v.attachmentIds.map(id => <button key={id} onClick={() => onAttachment(id)}>{conversation.attachments?.find(a => a.id === id)?.name ?? "旧附件"}</button>)}</div>)}</details> : null}
         {executePlan && <PlanExecutionAction revision={conversation.revision} command={executePlan} disabled={reconnecting || conversation.state !== "active" || !!conversation.pendingControl || conversation.transport?.queue.frozen} onCommand={onCommand}/>}
         {!old && <IntentMessageActions message={message} onCommand={onCommand}/>}
-        {deliveryProblem && message.intentStatus !== "failed" && <Alert color="orange" mt="xs">{deliveryExplanation(message.status, failureCode)}</Alert>}
+        {deliveryProblem && message.intentStatus !== "failed" && <Alert color="orange" mt="xs">{deliveryExplanation(message.status, failureCode, message.attempts?.at(-1)?.cliError)}</Alert>}
         {(waitingForStop || deliveryProblem) && <div className="timeline-message-footer">
           {waitingForStop && <span>等待原请求停止 · 暂未发送修正版</span>}
           {deliveryProblem && <details onToggle={event => { if (event.currentTarget.open) { onSelectReceipt?.(old ? undefined : message.id); onEvidence(message.id); } }}><summary>查看详情</summary>{renderEvidence(message.id, old)}</details>}
         </div>}
         <MessageFooter message={message} body={body} revision={conversation.revision} superseded={old} disabled={!!conversation.pendingControl || conversation.state === "deleted"}
-          onRevise={isLast ? () => onEdit(message) : undefined} onCommand={onCommand}/>
+          allowQueueEdit={!conversation.capabilities?.messageRevisions} onRevise={canRevise ? () => onEdit(message) : undefined} onCommand={onCommand}/>
       </div>
       {work && <RequestCloseAction closure={conversation.requestClosures?.find(item => item.workItemId === work.goal.id)} conversation={conversation} onCommand={onCommand}/>}
     </article>;
@@ -111,6 +122,9 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
         && !superseded.has(message.id) && !conversation.messageRevisionStatus?.waitingMessageIds.includes(message.id)) {
         progress.set(message.id, { label: waitingForConnection ? "已排队 · 等待重连" : message.status === "queued" ? "排队中" : "处理中" });
       }
+      if (!rounds.has(message.id) && !message.internal && !message.senderParticipantId && message.deliveries?.length && !progress.has(message.id)) {
+        return <div key={message.id}>{renderMessage(message)}{activity(message.id)}</div>;
+      }
       return renderMessage(message);
     }
     const { round } = row;
@@ -120,8 +134,8 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
       if (phase) progress.set(round.id, { label: phase, showLabel: true });
     }
     const statuses = round.executions.filter(e => !active.includes(e)).map(execution => <MessageExecutionStatus key={execution.id} execution={execution} conversation={conversation} messages={lookup} onCommand={onCommand} onDetails={onEvidence} onSelectReceipt={onSelectReceipt} superseded={superseded.has(round.id)} renderEvidence={renderEvidence}/>);
-    return <ConversationReplyRound key={`round:${round.id}`} round={round} folded={folded} roles={historicalRoles(round.root, conversation)} member={member} renderMessage={renderMessage}
-      statuses={statuses} superseded={superseded.has(round.id)}/>;
+    return <ConversationReplyRound key={`round:${round.id}`} round={round} messages={lookup} folded={folded} roles={historicalRoles(round.root, conversation)} member={member} renderMessage={renderMessage}
+      statuses={<>{statuses}{!progress.has(round.id) && activity(round.id)}</>} superseded={superseded.has(round.id)}/>;
   });
   return <div className="conversation-timeline" role="log" aria-label="当前会话全部成员的统一消息记录">
     {commandError && <Alert color="orange">{commandError}</Alert>}
@@ -129,7 +143,7 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     {content}
     {!visible.length && <div className="timeline-empty"><h2>从一个问题开始</h2><p>你和成员的消息会出现在这里。</p></div>}
     {progress.size > 0 && <div className="timeline-progress-footer">
-      {Array.from(progress, ([id, props]) => <MessageProgress key={id} {...props}/>)}
+      {Array.from(progress, ([id, props]) => activity(id, <MessageProgress {...props}/>))}
     </div>}
   </div>;
 }

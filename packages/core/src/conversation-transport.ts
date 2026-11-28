@@ -40,7 +40,7 @@ export const ConversationMessageSchema = z.strictObject({
   status: z.enum(["queued", "running", "needs_user_choice", "succeeded", "failed", "cancelled", "unknown"]),
   attempts: z.array(z.strictObject({ id: Id, epoch: z.number().int().positive(),
     state: z.enum(["queued", "starting", "running", "succeeded", "failed", "cancelled", "unknown"]),
-    code: z.string().max(80).nullable(), unspawned: z.boolean(), startedAt: z.string().nullable(), endedAt: z.string().nullable(),
+    code: z.string().max(80).nullable(), cliError: z.string().min(1).max(500).optional(), unspawned: z.boolean(), startedAt: z.string().nullable(), endedAt: z.string().nullable(),
   })).optional(),
 });
 export const ConversationEventSchema = z.strictObject({

@@ -2,7 +2,7 @@ import { Alert, Badge, Button, Checkbox, Group, Loader, Modal, Select, Stack, Te
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { ConversationView, Receipt, MessageEvidence, ConversationCommand } from "@agentmesh/sdk";
 import { createStudioApiClient } from "../../api/client.js";
-import { WorkspaceNavigation } from "./WorkspaceNavigation.js";
+import { WorkspaceNavigation, type SidebarConversation } from "./WorkspaceNavigation.js";
 import { FilesPanelIcon, NavigationPanelIcon } from "./WorkspaceIcons.js";
 import { ReplyDisplayPreference } from "./ReplyDisplayPreference.js";
 import { ConversationTimeline } from "./ConversationTimeline.js";
@@ -37,7 +37,7 @@ const errorText = (error: unknown) => conversationErrorMessage(error, { reading:
 export function WorkspaceClient() {
     const client = useMemo(() => createStudioApiClient(), []);
     const [workspaces, setWorkspaces] = useState<WorkspaceMeta[]>([]), [workspaceId, setWorkspaceId] = useState("");
-    const [conversations, setConversations] = useState<ConversationView[]>([]), [selected, setSelected] = useState("");
+    const [conversations, setConversations] = useState<SidebarConversation[]>([]), [selected, setSelected] = useState("");
     const [current, setCurrent] = useState<ConversationView>(), [page, setPage] = useState<MessagePage>();
     const { tools } = useToolCatalog(client);
     const [creating, setCreating] = useState(false), [busy, setBusy] = useState(false);
@@ -104,11 +104,30 @@ export function WorkspaceClient() {
         void load();
         return () => { active = false; clearTimeout(retry); };
     }, [client]);
-    useEffect(() => { let active = true, retry: ReturnType<typeof setTimeout> | undefined; const load = () => client.getJson<{
-        conversations: ConversationView[];
-    }>("/api/v1/conversations").then(value => { if (active) {
-        setConversations(value.conversations); setError(errorAfterRuntimeRecovery); } }).catch(failure => { if (active)
-        { setError(errorText(failure)); if (isRuntimeConnectionError(failure)) retry = setTimeout(() => void load(), 2500); } }); void load(); return () => { active = false; clearTimeout(retry); }; }, [client, workspaces, refreshVersion]);
+    useEffect(() => {
+        let active = true, timer: ReturnType<typeof setTimeout>;
+        let lastReadError: string | undefined;
+        const load = async () => {
+            let delay = 5000;
+            try {
+                const { conversations } = await client.getJson<{ conversations: SidebarConversation[] }>("/api/v1/conversations?view=sidebar");
+                if (active) {
+                    setConversations(conversations);
+                    const recovered = lastReadError;
+                    if (recovered) setError(previous => previous === recovered ? undefined : previous);
+                    lastReadError = undefined;
+                }
+            } catch (failure) {
+                lastReadError = errorText(failure);
+                if (active) setError(lastReadError);
+                if (isRuntimeConnectionError(failure)) delay = 2500;
+            } finally {
+                if (active) timer = setTimeout(load, delay);
+            }
+        };
+        void load();
+        return () => { active = false; clearTimeout(timer); };
+    }, [client, workspaces, refreshVersion]);
     useEffect(() => {
         // Refresh the selected conversation in place; only a selection change resets its UI.
         setCurrent(undefined);
@@ -214,11 +233,8 @@ export function WorkspaceClient() {
             const created = await client.getJson<ConversationView>(route(scope, receipt.conversationId));
             const attachmentIds = files.length ? await uploadDraftAttachments(client, created, files, request.initialRequestId) : [];
             await client.postJson<Receipt>(route(scope, receipt.conversationId, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId: request.initialRequestId, workspaceId: scope, conversationId: receipt.conversationId, command: initialConversationCommand(created, initialText, attachmentIds) });
-            const list = await client.getJson<{
-                conversations: ConversationView[];
-            }>("/api/v1/conversations");
+            setRefreshVersion(value => value + 1);
             if (scope === workspaceRef.current) {
-                setConversations(list.conversations.filter(c => c.state !== "deleted"));
                 setSelected(receipt.conversationId);
                 setCreating(false);
             }
@@ -312,11 +328,6 @@ export function WorkspaceClient() {
         catch (failure) { if (selectedRef.current === key) setRefreshVersion(value => value + 1); throw failure; }
         if (selectedRef.current === key)
             setRefreshVersion(value => value + 1);
-        const list = await client.getJson<{
-            conversations: ConversationView[];
-        }>("/api/v1/conversations");
-        if (workspaceRef.current === workspaceId)
-            setConversations(list.conversations);
     };
     const changeCoordination = async (enabled: boolean) => {
         if (!current || busy) return false;
@@ -404,12 +415,12 @@ export function WorkspaceClient() {
 export function WorkspaceView({ workspaces, workspaceId, conversations, selected, onSelect, onDeleteConversation, onCreate, onRecords, onManual, onSettings, busy, error, children, panel, panelKey, panelFocus }: {
     workspaces: WorkspaceMeta[];
     workspaceId?: string;
-    conversations: ConversationView[];
+    conversations: SidebarConversation[];
     tools: ToolOption[];
     selected?: string;
     onWorkspace?: (id: string) => void;
     onSelect: (id: string, workspaceId?: string) => void;
-    onDeleteConversation?: (conversation: ConversationView) => void;
+    onDeleteConversation?: (conversation: SidebarConversation) => void;
     onCreate: (workspaceId?: string) => void;
     onRecords?: () => void;
     onManual?: () => void;

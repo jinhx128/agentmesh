@@ -79,17 +79,21 @@ export async function prepareConversationProvider(profile: ConversationProfile, 
   // Ordinary Claude/OpenCode sessions bind a verified regular file at its canonical path. Editors
   // often save by renaming a new inode over it. Isolation evidence keeps its original exact identity.
   const contentBound = !!settings && !options.historyIsolation && (profile.toolId === "claude-code-cli" || profile.toolId === "opencode-cli");
-  const fingerprint = (effectiveEnv: Record<string, string>, boundSettings = settings, stableFile = contentBound) => createHash("sha256").update(JSON.stringify({
+  const stableManaged = !!codexSources && !!options.bounded;
+  const fileContents = (file: typeof settings) => file && ({ path: file.path, dev: file.dev, hash: file.hash });
+  const managedSources = codexSources && { ...codexSources,
+    files: codexSources.files.map(file => ({ ...file, fingerprint: fileContents(file.fingerprint) })), catalog: fileContents(codexSources.catalog) };
+  const fingerprint = (effectiveEnv: Record<string, string>, boundSettings = settings, stableFile = contentBound, managed = stableManaged) => createHash("sha256").update(JSON.stringify({
     version: probes.version.stdout.trim(),
     ...(options.bounded && { transport: "owned-seatbelt-v1" }),
     fingerprint: roomInvocationFingerprint(agent, fingerprintInvocation, { ...execution, env: effectiveEnv }),
-    settings: stableFile && boundSettings ? { path: boundSettings.path, dev: boundSettings.dev, hash: boundSettings.hash } : boundSettings,
+    settings: stableFile || managed ? fileContents(boundSettings) : boundSettings,
     ...(isolationSettings ? { isolationSettings } : {}),
-    ...(codexSources ? { codexSources, codexProfile: codexIsolationArguments("/agentmesh/owned-codex-home", codexMcp), codexProfileIdentity: codexIsolationProfileIdentity(profile.model, codexSources) } : {}),
+    ...(codexSources ? { codexSources: managed ? managedSources : codexSources, codexProfile: codexIsolationArguments("/agentmesh/owned-codex-home", codexMcp), codexProfileIdentity: codexIsolationProfileIdentity(profile.model, codexSources) } : {}),
   })).digest("hex");
   const identityHash = fingerprint(env);
-  const matchesLegacyIdentity = (expected: string) => matchesPreviousDesktopLaunch(launch, label =>
-    fingerprint({ ...env, XPC_SERVICE_NAME: label }, settings, false) === expected);
+  const matchesLegacyIdentity = (expected: string) => (stableManaged && fingerprint(env, settings, false, false) === expected) || matchesPreviousDesktopLaunch(launch, label =>
+    fingerprint({ ...env, XPC_SERVICE_NAME: label }, settings, false, false) === expected);
   // A pre-upgrade digest is accepted only if reconstructed with today's original inode and bytes.
   const matchesSettingsRefresh = contentBound ? (expected: string) => fingerprint(env, settings, false) === expected : process.platform === 'darwin' && profile.toolId === 'codex-cli' && settings && !codexIsolated
     ? (expected: string) => matchesCodexMarketplaceRefresh(settings, prior => fingerprint(env, prior) === expected)

@@ -8,7 +8,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MantineProvider } from "@mantine/core";
 import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
-import { ConversationClient } from "../packages/sdk/src/client.js";
+import { ConversationClient, type Workspace } from "../packages/sdk/src/client.js";
+import { requestRuntimeService } from "../packages/runtime/src/service/client.js";
+import { WorkspaceNavigation, type SidebarConversation } from "../apps/studio-web/src/features/workspaces/WorkspaceNavigation.js";
 import { WorkspaceView } from "../apps/studio-web/src/features/workspaces/WorkspaceClient.js";
 import { allActivityRecordRoutes, loadAllActivityRecords, WorkspaceActivityRecords } from "../apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.js";
 import { WorkspaceFilePreview } from "../apps/studio-web/src/features/workspaces/WorkspaceFilePreview.js";
@@ -268,6 +270,52 @@ test("approved navigation groups conversations by workspace and retains the orig
  const props:any={workspaces:[{id:'w-a',path:'/projects/alpha',label:'alpha'},{id:'w-b',path:'/projects/beta',label:'beta'}],workspaceId:'w-a',selected:'a',conversations:[{id:'a',workspaceId:'w-a',title:'Alpha conversation',state:'active',participants:[]},{id:'b',workspaceId:'w-b',title:'Beta conversation',state:'active',participants:[]},{id:'deleted',workspaceId:'w-b',title:'Deleted conversation',state:'deleted',participants:[]}],tools:[],onSelect:()=>{},onDeleteConversation:()=>{},onCreate:()=>{}};
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceView,props)));
  assert.match(html,/aria-label="工作空间 alpha"/);assert.match(html,/aria-label="工作空间 beta"/);assert.match(html,/Alpha conversation/);assert.match(html,/Beta conversation/);assert.match(html,/aria-label="删除会话 Alpha conversation"/);assert.match(html,/brand\/agentmesh.svg/);assert.doesNotMatch(html,/Deleted conversation|\[已删除\]|今天|昨天|当前工作空间/);
+});
+
+test("sidebar orders chats within each workspace by user messages and member replies, including after restart", async () => {
+  const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'am-chat-order-')));
+  const start = async () => {
+    const api = createConversationApi({ root: path.join(dir, 'client-v1') });
+    const service = await runRuntimeService({ directory: path.join(dir, 'runtime'), handler: api.handle, onStart: api.start, onStop: api.stop });
+    return { api, service };
+  };
+  let runtime = await start();
+  try {
+    const sdk = new ConversationClient(runtime.service.endpoint);
+    const workspaces: Workspace[] = [];
+    for (const label of ['first', 'second']) {
+      const folder = path.join(dir, label); mkdirSync(folder);
+      workspaces.push(await sdk.openWorkspace(folder));
+    }
+    const [w, other] = workspaces;
+    const create = async (workspaceId: string, title: string) => (await sdk.create({ workspaceId, title, mode: 'single', primaryParticipantIndex: 0, participants: [{ name: 'A', profileId: 'p' }] })).conversationId;
+    const a = await create(w.id, 'Older chat'), b = await create(w.id, 'Newer chat');
+    await create(other.id, 'Another workspace');
+    const rows = async () => (await requestRuntimeService<{ conversations: SidebarConversation[] }>(runtime.service.endpoint, { path: '/api/v1/conversations?view=sidebar' })).conversations;
+    const order = async () => {
+      const html = renderToStaticMarkup(React.createElement(WorkspaceNavigation, { workspaces, conversations: await rows(), selected: b, workspaceId: w.id, onSelect() {}, onCreate() {} }));
+      return [...html.matchAll(/class="workspace-conversation-link"[^>]*><span>([^<]+)<\/span>/g)].map(match => match[1]);
+    };
+    assert.deepEqual(await order(), ['Newer chat', 'Older chat', 'Another workspace']);
+    const sent = await sdk.send(w.id, a, 'user message');
+    assert.deepEqual(await order(), ['Older chat', 'Newer chat', 'Another workspace']);
+    await sdk.send(w.id, b, 'other message');
+    await runtime.api.update(w.id, a, value => {
+      const messages = value.transport!.messages;
+      messages.push({ id: 'internal-task', sequence: messages.length + 1, text: 'delegate', status: 'queued', internal: true, addressedParticipantIds: [value.primaryParticipantId], primaryRevision: value.primaryRevision, createdAt: new Date().toISOString() });
+    }, 'internal.dispatched');
+    assert.deepEqual(await order(), ['Newer chat', 'Older chat', 'Another workspace']);
+    await runtime.api.update(w.id, a, value => {
+      const messages = value.transport!.messages;
+      messages.push({ id: 'member-reply', sequence: messages.length + 1, text: 'answer', status: 'succeeded', createdAt: new Date().toISOString(), senderParticipantId: value.primaryParticipantId, primaryRevision: value.primaryRevision, addressedParticipantIds: [value.primaryParticipantId], inputMessageIds: [sent.messageId!] });
+    }, 'turn.settled');
+    assert.deepEqual(await order(), ['Older chat', 'Newer chat', 'Another workspace']);
+    const beforeRestart = await rows();
+    assert.ok(beforeRestart.every(row => !('transport' in row)));
+    await runtime.service.close(); runtime = await start();
+    assert.deepEqual(await order(), ['Older chat', 'Newer chat', 'Another workspace']);
+    assert.equal((await rows()).find(row => row.id === a)?.lastChatAt, beforeRestart.find(row => row.id === a)?.lastChatAt);
+  } finally { await runtime.service.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("member default name uses only the selected model",()=>{

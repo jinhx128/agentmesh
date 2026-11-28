@@ -54,3 +54,20 @@ export function openCode2SessionCheck(command: string, cwd: string, session: Roo
     },
   };
 }
+
+/** Only recognize the native, tool-free rejected step. Model text and stderr are never used as authority. */
+export function openCodeProviderRejection(stdout: string, expectedSessionId?: string):
+  { code: 'PROVIDER_QUOTA_EXHAUSTED' | 'PROVIDER_ACCESS_DENIED'; sessionId: string } | undefined {
+  const lines = stdout.trim().split(/\r?\n/);
+  if (lines.length !== 2) return;
+  try {
+    const start = JSON.parse(lines[0]), end = JSON.parse(lines[1]);
+    const sessionId = start?.sessionID;
+    if (typeof sessionId !== 'string' || !/^ses_[A-Za-z0-9]{1,128}$/.test(sessionId) || expectedSessionId !== undefined && sessionId !== expectedSessionId
+        || start.type !== 'step_start' || start.part?.type !== 'step-start' || start.part.sessionID !== sessionId
+        || end?.type !== 'error' || end.sessionID !== sessionId || end.error?.type !== 'provider.auth' || ![401, 403].includes(end.error.status)) return;
+    const body = end.error.response?.body;
+    const exhausted = typeof body === 'string' && /本周期的配额已用完/.test(body);
+    return { sessionId, code: exhausted ? 'PROVIDER_QUOTA_EXHAUSTED' : 'PROVIDER_ACCESS_DENIED' };
+  } catch { return; }
+}

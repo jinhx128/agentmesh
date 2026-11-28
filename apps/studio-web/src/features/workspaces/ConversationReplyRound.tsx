@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from "react";
 import { Tabs, Tooltip } from "@mantine/core";
-import { memberInitial } from "./model.js";
+import { attemptCliReason, memberInitial } from "./model.js";
 import { memberRole, roundMembers, type HistoricalRoles, type ReplyRound, type TimelineMessage } from "./reply-rounds.js";
 
-export function ConversationReplyRound({ round, member, renderMessage, statuses, superseded, folded, roles }: {
+export function ConversationReplyRound({ round, member, renderMessage, statuses, superseded, folded, roles, messages }: {
   round: ReplyRound; member: (id: string) => string; renderMessage: (m: TimelineMessage, compact: boolean) => ReactNode;
-  folded: boolean; roles: HistoricalRoles; statuses: ReactNode; superseded: boolean;
+  messages: ReadonlyMap<string, TimelineMessage>; folded: boolean; roles: HistoricalRoles; statuses: ReactNode; superseded: boolean;
 }) {
   const [choice, setChoice] = useState<string | null>(null);
   const { ids, coordinator, failed } = roundMembers(round);
@@ -31,7 +31,7 @@ export function ConversationReplyRound({ round, member, renderMessage, statuses,
       {ids.map(id => <Tabs.Panel value={id} key={id}>
         {id === selected && <>
           <p className="reply-member-name">{member(id)}{id === roles.roundLead && <small> · 本轮协调者</small>}</p>
-          {replies.length ? renderBody() : <p className="reply-placeholder">{emptyLabel(id, failed, round)}</p>}
+          {replies.length ? renderBody() : <p className="reply-placeholder">{emptyLabel(id, failed, round, messages)}</p>}
         </>}
       </Tabs.Panel>)}
     </Tabs> : renderBody())}
@@ -40,7 +40,16 @@ export function ConversationReplyRound({ round, member, renderMessage, statuses,
   return superseded ? <details className="timeline-message-version"><summary>旧版本 · 成员回复</summary>{body}</details> : body;
 }
 
-function emptyLabel(id: string, failed: ReadonlySet<string>, round: ReplyRound) {
+function emptyLabel(id: string, failed: ReadonlySet<string>, round: ReplyRound, messages: ReadonlyMap<string, TimelineMessage>) {
+  const dispatches = [round.root, ...round.executions.flatMap(e => [...e.delegations.map(d => d.dispatchMessageId), e.closingMessageId].map(key => key ? messages.get(key) : undefined))];
+  for (const msg of dispatches.reverse()) {
+    const delivery = msg?.deliveries?.find(d => d.participantId === id);
+    const attempt = msg?.attempts?.find(a => a.id === delivery?.turnId);
+    if (!attempt) continue;
+    const reason = attemptCliReason(attempt);
+    if (reason) return reason;
+    break;
+  }
   if (failed.has(id)) return "该成员的执行未完成。";
   const skipped = round.executions.flatMap(e => e.nonParticipation ?? []).find(p => p.participantId === id);
   if (skipped) return `本轮未参与：${skipped.reason}`;

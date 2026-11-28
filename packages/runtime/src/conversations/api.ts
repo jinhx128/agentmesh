@@ -26,7 +26,7 @@ import {handleExecutionApi}from"../workspaces/execution-api.js";
 import {handleWorkspaceGit}from"../workspaces/git-api.js";
 import { purgeConversationData } from "./purge.js";
 import { changeQueuedMessage } from "./message-queue.js";
-import { lastUserMessage, messageRevisionStatus, reviseMessage } from "./message-revisions.js";
+import { editableMessageId, lastUserMessage, messageRevisionStatus, reviseMessage } from "./message-revisions.js";
 import { conversationProfileFailure } from "./profile-validation.js";
 import { assertDirectoryIdentity } from '../workspaces/identity.js';
 import { pinPermissionRoot, requireFullAccessConfirmation, resetPermissionModesForRoot, setPermissionMode } from "./permission-settings.js";
@@ -57,18 +57,23 @@ function append(transport: ConversationTransport, kind: string, requestId: strin
 export function createConversationApi(options: ConversationStorageOptions & { maxConversationBytes?: number; classifyMessages?: boolean; validateProfile?: (profile: ConversationProfile) => Promise<ConversationProfile>;
   validateHistoryIsolation?: (profile: ConversationProfile) => Promise<boolean> } = {}) {
   const store = new ConversationStorage(options);
-  const inbox = new Map<string, { workspaceId: string; conversationId: string; sequence: number; incoming: number[] }>();
-  const indexIncoming = (value: Conversation) => {
+  const inbox = new Map<string, { workspaceId: string; conversationId: string; title: string; state: Conversation['state']; lastChatAt: string | null; sequence: number; incoming: number[] }>();
+  const indexConversation = (value: Conversation) => {
     const key = JSON.stringify([value.workspaceId, value.id]);
     if (value.state === "deleted") { inbox.delete(key); return; }
     const messages = value.transport?.messages ?? [], events = value.transport?.events ?? [];
     const external = new Set(events.map(e => e.payload.incomingMessageSequence).filter((n): n is number => typeof n === "number"));
     const incoming = messages.filter(m => !m.internal && (m.senderParticipantId || external.has(m.sequence))).map(m => m.sequence);
-    inbox.set(key, { workspaceId: value.workspaceId, conversationId: value.id, sequence: incoming.at(-1) ?? 0, incoming });
+    let lastChatAt = events.find(event => event.kind === 'conversation.created')?.createdAt ?? null;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const message = messages[i];
+      if (!message.internal && message.createdAt) { lastChatAt = message.createdAt; break; }
+    }
+    inbox.set(key, { workspaceId: value.workspaceId, conversationId: value.id, title: value.title, state: value.state, lastChatAt, sequence: incoming.at(-1) ?? 0, incoming });
   };
   const save = async (value: Conversation, revision?: number) => {
     await store.save(value, revision);
-    indexIncoming(value);
+    indexConversation(value);
   };
   const uploads = new ConversationAttachmentStore(store.root);
   const maxBytes = options.maxConversationBytes ?? 32 * 1024 * 1024;
@@ -78,7 +83,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     const limit = maxBytes + extraBytes - (reserveControlSpace ? Math.min(64 * 1024, Math.floor(maxBytes / 4)) : 0);
     if (Buffer.byteLength(JSON.stringify(conversation)) > limit) throw new ApiError(413, "CONVERSATION_LIMIT_REACHED");
   };
-  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, trustedPackageOrigins: store.listClientWorkspaces().find(w => w.id === conversation.workspaceId)?.trustedPackageOrigins ?? [], primaryCoordination: conversation.primaryCoordination ?? false, lastUserMessageId: lastUserMessage(conversation)?.id ?? null, messageRevisionStatus: messageRevisionStatus(conversation), capabilities: { routingVersions: [1, 2], messageRevisions: true }, primaryChange: primaryChangeStatus(conversation),
+  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, trustedPackageOrigins: store.listClientWorkspaces().find(w => w.id === conversation.workspaceId)?.trustedPackageOrigins ?? [], primaryCoordination: conversation.primaryCoordination ?? false, lastUserMessageId: lastUserMessage(conversation)?.id ?? null, editableMessageId: editableMessageId(conversation), messageRevisionStatus: messageRevisionStatus(conversation), capabilities: { routingVersions: [1, 2], messageRevisions: true }, primaryChange: primaryChangeStatus(conversation),
     requestClosures: [...(conversation.executions ?? []).filter(e => !e.manualClose && !["completed", "cancelled"].includes(e.state)).map(e => ({ executionId: e.id, expectedRequestRevision: e.revision, messageId: e.rootMessageId, ...requestCloseStatus(conversation, { executionId: e.id }, store.root) })),
       ...(conversation.work ?? []).filter(w => !w.manualClose && !["completed", "cancelled"].includes(w.goal.state)).map(w => ({ workItemId: w.goal.id, expectedRequestRevision: w.goal.revision, messageId: w.authority.originMessageId, ...requestCloseStatus(conversation, { workItemId: w.goal.id }, store.root) }))].map(({ turnProofs: _proofs, ...safe }) => safe),
     ...(conversation.transport ? { transport: { queue: conversation.transport.queue,
@@ -147,7 +152,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
       return serialize(() => purgeConversationData(store, workspaceId, conversationId));
     },
     async start(context: { instanceId: string }) {
-      await serialize(async () => { await initialize(); for (const value of store.list()) indexIncoming(await recover(value, context.instanceId)); });
+      await serialize(async () => { await initialize(); for (const value of store.list()) indexConversation(await recover(value, context.instanceId)); });
     },
     async stop() {
       stopping = true;
@@ -163,6 +168,11 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
       try {
         if (stopping) throw new ApiError(503, "SERVICE_DRAINING");
         const result = await serialize(async () => {
+          if (request.method === 'GET' && url.pathname === '/api/v1/conversations' && url.searchParams.get('view') === 'sidebar') {
+            const workspaceId = url.searchParams.get('workspaceId');
+            const rows = Array.from(inbox.values()).filter(row => workspaceId === null || row.workspaceId === workspaceId);
+            return { conversations: rows.map(({ workspaceId, conversationId: id, title, state, lastChatAt }) => ({ workspaceId, id, title, state, lastChatAt })) };
+          }
           await initialize();
           if (url.pathname === "/api/v1/workspaces") {
             if (request.method === "GET") return { workspaces: store.listClientWorkspaces() };
@@ -246,7 +256,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             const conversation = read(workspace, evidenceRoute[1]), message = conversation.transport?.messages.find(m => m.id === evidenceRoute[2]);
             const participantId = url.searchParams.get("participantId");
             if (participantId && !visibleConversationMessages(conversation, participantId).some(m => m.id === evidenceRoute[2])) throw new ApiError(403, "HISTORY_SCOPE_DENIED");
-            if (!message) throw new ApiError(404, "NOT_FOUND"); return conversationMessageEvidence(conversation, message);
+            if (!message) throw new ApiError(404, "NOT_FOUND"); return conversationMessageEvidence(conversation, message, store.root);
           }
           const attachmentRoute = /^\/api\/v1\/conversations\/([a-zA-Z0-9_.:-]+)\/attachments\/([a-zA-Z0-9_.:-]+)$/.exec(url.pathname);
           if (attachmentRoute && request.method === "GET") {
