@@ -2,6 +2,7 @@ import { Button, CheckIcon, Group, Menu, Modal, NativeSelect, Stack, Text } from
 import { useState } from "react";
 import type { ConversationCommand, ConversationView } from "@agentmesh/sdk";
 import { conversationErrorMessage } from "./errors.js";
+import { ChevronIcon } from "./WorkspaceIcons.js";
 
 export type SessionPermissionMode = NonNullable<ConversationView["permissionMode"]>;
 const modes = {
@@ -16,7 +17,7 @@ export function PermissionMenu({ value, disabled, onChange }: {
   value?: SessionPermissionMode; disabled?: boolean; onChange: (mode: SessionPermissionMode) => void;
 }) {
   return <Menu position="top-start" shadow="md" width={298} withinPortal>
-    <Menu.Target><button type="button" className="composer-routing-trigger" disabled={disabled} aria-label={`会话操作权限：${permissionLabel(value)}`}>{permissionLabel(value)} <span aria-hidden="true">⌄</span></button></Menu.Target>
+    <Menu.Target><button type="button" className="composer-routing-trigger" disabled={disabled} aria-label={`会话操作权限：${permissionLabel(value)}`}>{permissionLabel(value)}<ChevronIcon open size={14}/></button></Menu.Target>
     <Menu.Dropdown>
       <Menu.Label>会话操作权限</Menu.Label>
       {choices.map(mode => {

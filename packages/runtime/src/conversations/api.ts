@@ -58,12 +58,23 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
   validateHistoryIsolation?: (profile: ConversationProfile) => Promise<boolean> } = {}) {
   const store = new ConversationStorage(options);
   const inbox = new Map<string, { workspaceId: string; conversationId: string; title: string; state: Conversation['state']; lastChatAt: string | null; sequence: number; incoming: number[] }>();
+  /** One notification per request: a coordinated round's progress notes and member replies are
+   * parts of its result. Nothing notifies while it is still running: its resultMessageId moves with
+   * every coordinator turn, and a notified sequence must never be withdrawn. It notifies once it
+   * completes, or once it stops and needs the user. */
+  const notifiesReply = (value: Conversation, message: NonNullable<Conversation["transport"]>["messages"][number]) => {
+    const execution = message.executionId ? value.executions?.find(e => e.id === message.executionId) : undefined;
+    if (!execution) return true;
+    if (!["completed", "waiting", "failed", "cancelled", "paused"].includes(execution.state)) return false;
+    const last = (value.transport?.messages ?? []).filter(m => m.senderParticipantId && !m.internal && m.executionId === execution.id).at(-1);
+    return ((execution.state === "completed" && execution.resultMessageId) || last?.id) === message.id;
+  };
   const indexConversation = (value: Conversation) => {
     const key = JSON.stringify([value.workspaceId, value.id]);
     if (value.state === "deleted") { inbox.delete(key); return; }
     const messages = value.transport?.messages ?? [], events = value.transport?.events ?? [];
     const external = new Set(events.map(e => e.payload.incomingMessageSequence).filter((n): n is number => typeof n === "number"));
-    const incoming = messages.filter(m => !m.internal && (m.senderParticipantId || external.has(m.sequence))).map(m => m.sequence);
+    const incoming = messages.filter(m => !m.internal && (m.senderParticipantId ? notifiesReply(value, m) : external.has(m.sequence))).map(m => m.sequence);
     let lastChatAt = events.find(event => event.kind === 'conversation.created')?.createdAt ?? null;
     for (let i = messages.length - 1; i >= 0; i--) {
       const message = messages[i];
@@ -142,6 +153,8 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
   return {
     store,
     inboxHeads: () => Array.from(inbox.values(), ({ workspaceId, conversationId, sequence }) => ({ workspaceId, conversationId, sequence })),
+    /** Tests only: the notification sequences an indexed conversation would report. */
+    __incomingForTest: (value: Conversation) => { indexConversation(value); return inbox.get(JSON.stringify([value.workspaceId, value.id]))?.incoming ?? []; },
     inboxRange: (workspaceId: string, conversationId: string, after: number, through: number) =>
       inbox.get(JSON.stringify([workspaceId, conversationId]))?.incoming.filter(n => n > after && n <= through),
     snapshot: () => serialize(async () => store.list()),
@@ -534,8 +547,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             const message = transport.messages.find(message => message.id === command.messageId);
             if (!message) throw new ApiError(404, "NOT_FOUND");
             if (!conversationMessageEvidence(value, message).canRetry) throw new ApiError(409, "RETRY_REQUIRES_UNSPAWNED");
-            await prepareBindingRetry(store, value, message, command.replacement, options, command.confirmOriginal);
-            if (!command.confirmOriginal) delete message.confirmedCodexResume;
+            await prepareBindingRetry(store, value, message, command.replacement, options);
             retryMessageExecution(value, message);
             message.status = "queued";
             message.deliveries = [];

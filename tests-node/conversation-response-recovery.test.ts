@@ -80,36 +80,6 @@ for (const tool of ["claude-code-cli", "codex-cli", "opencode-cli"] as const) fo
   }));
 }
 
-for (const mode of ["valid", "missing-diagnostic", "lifecycle-failure", "wrong-turn", "wrong-host", "unconfirmed-exit", "observer-failed", "config-drift", "pending"] as const) {
-  test(`legacy response-only blocked binding: ${mode}`, () => fixture("opencode-cli", async f => {
-    await f.send("SEED"); await f.send("INVALID");
-    const file = f.bindingFile(), binding = JSON.parse(readFileSync(file, "utf8"));
-    binding.state = "blocked";
-    if (mode === "pending") binding.state = "pending";
-    if (mode === "config-drift") binding.configHash = "b".repeat(64);
-    writeFileSync(file, JSON.stringify(binding));
-    const diagnosticFile = f.activity + "/conversation-failures/" + binding.lastAttemptId + ".json";
-    const diagnostic = JSON.parse(readFileSync(diagnosticFile, "utf8"));
-    diagnostic.code = "PROVIDER_PROTOCOL_INVALID";
-    if (mode === "lifecycle-failure") diagnostic.stage = "provider.lifecycle";
-    if (mode === "wrong-turn") diagnostic.turnId = "another-turn";
-    if (mode === "missing-diagnostic") rmSync(diagnosticFile); else writeFileSync(diagnosticFile, JSON.stringify(diagnostic));
-    const evidenceFile = f.activity + "/conversation-invocations/" + binding.lastAttemptId + ".json";
-    const proof = JSON.parse(readFileSync(evidenceFile, "utf8"));
-    proof.sessionReusable = false; // Old releases only used this flag for cancellations.
-    if (mode === "wrong-host") proof.host = "another-host";
-    if (mode === "unconfirmed-exit") proof.closeConfirmed = false;
-    if (mode === "observer-failed") proof.observerFailed = true;
-    writeFileSync(evidenceFile, JSON.stringify(proof));
-    await f.send("FOLLOW_UP");
-    assert.equal(f.value().turns!.at(-1)!.state, mode === "valid" ? "succeeded" : "failed");
-    const calls = readFileSync(f.root + "/calls.jsonl", "utf8").trim().split("\n").map(line => JSON.parse(line));
-    assert.equal(calls.length, mode === "valid" ? 3 : 2);
-    assert.equal(new Set(calls.map(c => c.id)).size, 1);
-    assert.equal(JSON.parse(readFileSync(file, "utf8")).sessionId, binding.sessionId);
-  }));
-}
-
 test("a mismatched native session remains blocked even if its public reply has a format error", () => fixture("opencode-cli", async f => {
   await f.send("SEED"); writeFileSync(f.root + "/wrong-id", "yes");
   await f.send("INVALID");

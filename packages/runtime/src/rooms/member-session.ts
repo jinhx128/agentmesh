@@ -8,24 +8,27 @@ import type { RoomService } from "./service.js";
 import { RoomInvocationIntentSchema, RoomInvocationResultSchema, RoomInvocationStartedSchema } from "../invocations/room.js";
 import { invocationProcessGroupGone } from "../invocations/process.js";
 import { publishRoomFile, readRoomFile, replaceRoomFile, roomDirectory, roomProcessOwner, roomProcessOwnerIsLive, withRoomTransaction, writeRoomFile } from "./transactions.js";
-import { readDirectoryIdentity, sameDirectoryIdentity, type DirectoryIdentity } from '../workspaces/identity.js';
+import { readDirectoryIdentity, sameDirectoryIdentity } from '../workspaces/identity.js';
 
-const CodexBindingProof = z.strictObject({ invocationHash: z.hash("sha256"), settingsHash: z.hash("sha256"), routeHash: z.hash("sha256"), effectiveHash: z.hash("sha256") });
-export type CodexBindingProof = z.infer<typeof CodexBindingProof>;
-export function sameCodexRoute(a: CodexBindingProof, b: CodexBindingProof) {
-  return a.invocationHash === b.invocationHash && a.routeHash === b.routeHash;
+/** Readable name of a route-identity part (see the provider's routeParts()), for change reports. */
+export function describeConfigPart(key: string): string {
+  if (key.startsWith("env:")) return `环境变量 ${key.slice(4)}`;
+  if (key.startsWith("file:")) return `配置文件 ${path.basename(key.slice(5))}`;
+  return ({ tool: "工具", model: "模型" } as { [key: string]: string })[key] ?? key;
 }
-export function sameCodexProof(a: CodexBindingProof | undefined, b: CodexBindingProof | undefined) {
-  return !!a && !!b && a.routeHash === b.routeHash && a.effectiveHash === b.effectiveHash && a.invocationHash === b.invocationHash && a.settingsHash === b.settingsHash;
+/** Parts whose hashes differ, including added and removed ones. */
+export function changedConfigParts(before: { [key: string]: string } | undefined, after: { [key: string]: string } | undefined): string[] | undefined {
+  if (!before || !after) return undefined;
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(key => before[key] !== after[key]).sort()
+    .map(key => describeConfigPart(key) + (before[key] === undefined ? "（新增）" : after[key] === undefined ? "（移除）" : ""));
 }
 const RecordSchema = z.strictObject({
   schemaVersion: z.literal(1), key: z.string(), workspace: z.string(), roomId: z.string(), memberId: z.string(), agentId: z.string(),
-  sessionId: z.string().trim().min(8).max(200), epoch: z.number().int().positive(), configHash: z.string().nullable(),
-  codexBoundedHash: z.hash("sha256").optional(),
-  stableConfigHash: z.string().length(64).optional(),
-  codexProof: CodexBindingProof.optional(),
-  // Never promoted until the same route is observed on both sides of a successful turn.
-  codexEnrollmentGuard: CodexBindingProof.optional(),
+  sessionId: z.string().trim().min(8).max(200), epoch: z.number().int().positive(),
+  /** Route identity the native session is bound to; null until its first spawned call. */
+  configHash: z.string().nullable(),
+  /** Hashes of each route-identity part behind configHash, so a mismatch can name what changed. Never values. */
+  configParts: z.record(z.string(), z.string().regex(/^[0-9a-f]{16}$/)).optional(),
   state: z.enum(["new", "ready", "pending", "blocked"]), initialized: z.boolean(),
   pending: z.strictObject({ attemptId: z.string(), token: z.string().uuid(), owner: z.object({ pid: z.number().int(), host: z.string(), start: z.string().nullable() }) }).nullable(),
   cwdIdentity: z.strictObject({ dev: z.number(), ino: z.number(), volumeId: z.string().uuid().optional(), birthtimeMs: z.number().positive().optional() }), lastAttemptId: z.string().nullable(), updatedAt: z.iso.datetime(),
@@ -33,37 +36,22 @@ const RecordSchema = z.strictObject({
   executionCwd: z.string().optional(),
 });
 type Record = z.infer<typeof RecordSchema>;
-// The original digest scopes delivery receipts and invocation evidence. Once a
-// legacy digest is verified, future claims need only the stable digest.
-function matchesConfig(record: Record, current: string, matchesLegacy?: (hash: string) => boolean, matchesRefresh?: (hash: string) => boolean, proof?: CodexBindingProof) {
-  const expected = record.codexEnrollmentGuard ?? record.codexProof;
-  if (expected) {
-    const previous = record.stableConfigHash ?? record.configHash;
-    return !!proof && expected.invocationHash === proof.invocationHash && expected.routeHash === proof.routeHash && expected.effectiveHash === proof.effectiveHash
-      && (expected.settingsHash === proof.settingsHash || previous !== null && matchesRefresh?.(previous) === true);
-  }
-  return matchesStrictConfig(record, current, matchesLegacy, matchesRefresh);
-}
-function matchesStrictConfig(record: Record, current: string, matchesLegacy?: (hash: string) => boolean, matchesRefresh?: (hash: string) => boolean) {
-  if (record.stableConfigHash) return record.stableConfigHash === current || matchesRefresh?.(record.stableConfigHash) === true;
-  return record.configHash === null || record.configHash === current || matchesLegacy?.(record.configHash) === true || matchesRefresh?.(record.configHash) === true;
+/** A native session keeps exactly the route it was first used with. */
+function matchesConfig(record: Record, current: string) {
+  return record.configHash === null || record.configHash === current;
 }
 export interface RoomMemberSessionBinding {
   directory: string; cwd: string; key: string; sessionId: string; epoch: number;
 }
 export interface RoomMemberSessionClaim extends RoomMemberSessionBinding {
-  boundedHash?: string; receiptConfigHash?: string; verifyEnrollment?: boolean; codexProof?: CodexBindingProof; previousStableHash?: string;
+  /** The route identity delivery receipts and invocation evidence are scoped to. */
+  receiptConfigHash: string;
   mode: "fresh" | "resume"; attemptId: string; token: string;
 }
 const hash = (input: unknown) => createHash("sha256").update(JSON.stringify(input)).digest("hex");
-// Consent covers one failed message, the last settled call, the original session and the current configuration.
-function codexResumeToken(record: Record, messageId: string, configHash: string) {
-  if (record.agentId !== "codex-cli" || record.executionCwd || record.state !== "ready" || !record.initialized || record.pending || !record.lastAttemptId || !record.configHash) return null;
-  return hash([record.key, record.sessionId, record.epoch, record.configHash, record.stableConfigHash, record.lastAttemptId, messageId, configHash, ...(record.codexBoundedHash ? [record.codexBoundedHash] : [])]);
-}
 export const MemberSessionRecoveryInput = z.strictObject({ expectedHash: z.string().regex(/^[a-f0-9]{64}$/), requestId: z.uuid(), evidence: z.string().trim().min(1).max(2000) });
 export class MemberSessionBindingError extends RoomCommandError {
-  constructor(readonly code: "NATIVE_RESUME_CHECK_UNAVAILABLE" | "NATIVE_BINDING_MISSING" | "NATIVE_BINDING_BLOCKED" | "NATIVE_BINDING_CONFIG_CHANGED" | "NATIVE_BINDING_IDENTITY_CHANGED" | "NATIVE_BINDING_PERMISSIONS_CHANGED", message: string, readonly bindingChanges?: string[]) { super(message); }
+  constructor(readonly code: "NATIVE_BINDING_MISSING" | "NATIVE_BINDING_BLOCKED" | "NATIVE_BINDING_CONFIG_CHANGED" | "NATIVE_BINDING_IDENTITY_CHANGED" | "NATIVE_BINDING_PERMISSIONS_CHANGED", message: string, readonly bindingChanges?: string[]) { super(message); }
 }
 
 /** Native IDs stay in this private registry, never in Room snapshots or blobs.
@@ -76,7 +64,7 @@ export class RoomMemberSessionStore {
     this.root = options.directory ? realpathSync(options.directory) : roomDirectory(realpathSync(os.homedir()), [".local", "share", "agentmesh", "room-member-sessions"], true);
     this.assertPrivateDirectory(this.root);
   }
-  async open(roomId: string, memberId: string, agentId: string, priorBinding: boolean, executionCwd?: string, confirmLegacy?: (cwd: string, expected: DirectoryIdentity, actual: DirectoryIdentity) => boolean): Promise<RoomMemberSessionBinding> {
+  async open(roomId: string, memberId: string, agentId: string, priorBinding: boolean, executionCwd?: string): Promise<RoomMemberSessionBinding> {
     const key = hash([this.workspace, roomId, memberId]), directory = roomDirectory(this.root, [key], true);
     this.assertPrivateDirectory(directory);
     return withRoomTransaction(directory, () => {
@@ -93,54 +81,39 @@ export class RoomMemberSessionStore {
       if (record.state === "pending" || record.state === "blocked") throw new MemberSessionBindingError("NATIVE_BINDING_BLOCKED", "成员会话上次调用结果未确认或已阻塞；请核对会话记录；当前不能自动继续");
       if(record.executionCwd!==executionCwd)throw new MemberSessionBindingError("NATIVE_BINDING_IDENTITY_CHANGED", "执行根绑定已变化");
       const cwd = record.executionCwd ?? roomDirectory(directory, [record.cwdName ?? "cwd"]), identity = readDirectoryIdentity(cwd);
-      if (!sameDirectoryIdentity(record.cwdIdentity, identity) && !(priorBinding && identity.birthtimeMs !== undefined && identity.birthtimeMs <= Date.parse(record.updatedAt) + 1 && confirmLegacy?.(cwd, record.cwdIdentity, identity))) throw new MemberSessionBindingError("NATIVE_BINDING_IDENTITY_CHANGED", "成员会话目录身份已变化，当前不能自动继续");
-      if (!record.cwdIdentity.volumeId && identity.volumeId) { record.cwdIdentity = identity; this.write(directory, record); }
+      if (!sameDirectoryIdentity(record.cwdIdentity, identity)) throw new MemberSessionBindingError("NATIVE_BINDING_IDENTITY_CHANGED", "成员会话目录身份已变化，当前不能自动继续");
       return { directory, cwd: realpathSync(cwd), key, sessionId: record.sessionId, epoch: record.epoch };
     });
   }
-  async claim(binding: RoomMemberSessionBinding, attemptId: string, configHash: string, matchesLegacy?: (hash: string) => boolean, matchesRefresh?: (hash: string) => boolean, confirmation?: { messageId: string; token: string }, proof?: CodexBindingProof, boundedHash?: string, matchesOldBounded?: (hash: string) => boolean): Promise<RoomMemberSessionClaim> {
+  /** Reserves the native session for one call. A session bound to another route is refused, never rebound:
+   * starting a replacement is an explicit, separate member epoch. */
+  async claim(binding: RoomMemberSessionBinding, attemptId: string, configHash: string, configParts?: { [key: string]: string }): Promise<RoomMemberSessionClaim> {
     return withRoomTransaction(binding.directory, () => {
       const record = this.bound(binding);
       if (record.state === "pending") throw new MemberSessionBindingError("NATIVE_BINDING_BLOCKED", "成员会话已有占用，结果未确认；不能重复调用");
       if (record.state === "blocked") throw new MemberSessionBindingError("NATIVE_BINDING_BLOCKED", "成员会话已阻塞，请核对会话记录；当前不能自动继续");
-      const previous = record.codexEnrollmentGuard ?? record.codexProof;
-      const mayConfirm = !previous || (boundedHash && proof && sameCodexRoute(previous, proof));
-      const configAccepted = confirmation ? mayConfirm && codexResumeToken(record, confirmation.messageId, configHash) === confirmation.token
-        : matchesConfig(record, configHash, matchesLegacy, matchesRefresh, proof);
-      if (boundedHash && record.codexBoundedHash && record.codexBoundedHash !== boundedHash && !matchesOldBounded?.(record.codexBoundedHash) && !confirmation) throw new MemberSessionBindingError("NATIVE_BINDING_CONFIG_CHANGED", "受管 Codex 配置已变化");
-      if (!configAccepted) {
-        const expected = record.codexEnrollmentGuard ?? record.codexProof;
-        const changes = expected && (proof ? (Object.keys(expected) as (keyof CodexBindingProof)[])
-          .filter(key => expected[key] !== proof[key]) : ["nativeProofUnavailable"]);
-        throw new MemberSessionBindingError("NATIVE_BINDING_CONFIG_CHANGED", "成员会话配置已变化；请重新验证并明确处理已有会话", changes);
-      }
+      if (!matchesConfig(record, configHash)) throw new MemberSessionBindingError("NATIVE_BINDING_CONFIG_CHANGED", "成员会话的服务配置已变化", changedConfigParts(record.configParts, configParts));
       if (record.lastAttemptId === attemptId) throw new RoomCommandError("该成员会话 attempt 已消费，不能重复调用");
       const token = randomUUID(), mode = record.initialized ? "resume" : "fresh";
-      record.configHash ??= configHash;
-      const previousStableHash = record.stableConfigHash;
-      if (record.configHash !== configHash) record.stableConfigHash = configHash;
-      else delete record.stableConfigHash;
+      record.configHash = configHash;
+      if (configParts) record.configParts = configParts;
       record.state = "pending"; record.pending = { attemptId, token, owner: roomProcessOwner() };
       this.write(binding.directory, record);
-      return { ...binding, mode, attemptId, token, boundedHash, receiptConfigHash: record.configHash, previousStableHash, ...(proof && { codexProof: proof, verifyEnrollment: !sameCodexProof(record.codexProof, proof) || !!record.codexEnrollmentGuard }) };
+      return { ...binding, mode, attemptId, token, receiptConfigHash: configHash };
     });
   }
   /** Recovery of a settled call with caller-verified exit and identity. Never releases a pending
    * owner, changes native identity, or recovers a first turn without its native ID. */
   async recoverVerifiedStopped(roomId: string, memberId: string, agentId: string, configHash: string, executionCwd: string | undefined,
-    verify: (attemptId: string, binding: RoomMemberSessionBinding, receiptConfigHash: string) => boolean, matchesLegacy?: (hash: string) => boolean, matchesRefresh?: (hash: string) => boolean): Promise<boolean> {
+    verify: (attemptId: string, binding: RoomMemberSessionBinding, receiptConfigHash: string) => boolean): Promise<boolean> {
     const key = hash([this.workspace, roomId, memberId]), directory = path.join(this.root, key);
     if (!existsSync(directory)) return false;
     this.assertPrivateDirectory(roomDirectory(this.root, [key]));
     return withRoomTransaction(directory, () => {
       const record = this.read(directory);
-      // A bridged Codex call keeps its ordinary digest for receipts and a separate
-      // verified digest for the bounded launch. Never replace the receipt identity.
-      const matchesBounded = agentId === "codex-cli" && !record.executionCwd && !!(record.codexProof ?? record.codexEnrollmentGuard)
-        && !!record.codexBoundedHash && (record.codexBoundedHash === configHash || matchesLegacy?.(record.codexBoundedHash) === true);
       if (record.key !== key || record.workspace !== this.workspace || record.roomId !== roomId || record.memberId !== memberId || record.agentId !== agentId
         || record.state !== "blocked" || !record.initialized || record.pending || !record.lastAttemptId || !record.configHash || record.executionCwd !== executionCwd
-        || !(matchesBounded || matchesStrictConfig(record, configHash, matchesLegacy, matchesRefresh))) return false;
+        || record.configHash !== configHash) return false;
       const cwd = record.executionCwd ?? roomDirectory(directory, [record.cwdName ?? "cwd"]);
       const binding = { key, directory, cwd: realpathSync(cwd), epoch: record.epoch, sessionId: record.sessionId };
       this.bound(binding);
@@ -150,23 +123,14 @@ export class RoomMemberSessionStore {
       return true;
     });
   }
-  async settle(claim: RoomMemberSessionClaim, outcome: "ready" | "blocked" | "unspawned", verifiedEnrollment?: CodexBindingProof): Promise<void> {
+  async settle(claim: RoomMemberSessionClaim, outcome: "ready" | "blocked" | "unspawned"): Promise<void> {
     await withRoomTransaction(claim.directory, () => {
       const record = this.bound(claim);
       if (record.state !== "pending" || record.pending?.token !== claim.token || record.pending.attemptId !== claim.attemptId) throw new RoomCommandError("成员会话提交 epoch 或所有权已变化");
       record.state = outcome === "unspawned" ? record.initialized ? "ready" : "new" : outcome;
-      if (outcome === "unspawned") {
-        if (!record.initialized) record.configHash = null;
-        record.stableConfigHash = claim.previousStableHash;
-      }
+      // Nothing reached the provider: an unused session is not bound to this route yet.
+      if (outcome === "unspawned" && !record.initialized) { record.configHash = null; delete record.configParts; }
       if (outcome === "ready") record.initialized = true;
-      if (outcome !== "unspawned" && claim.boundedHash) record.codexBoundedHash = claim.boundedHash;
-      if (outcome !== "unspawned" && claim.verifyEnrollment && claim.codexProof) {
-        if (outcome === "ready" && sameCodexProof(claim.codexProof, verifiedEnrollment)) {
-          record.codexProof = claim.codexProof;
-          delete record.codexEnrollmentGuard;
-        } else record.codexEnrollmentGuard = claim.codexProof; // Keep the pre-spawn fence, including across blocked-call recovery.
-      }
       if (outcome !== "unspawned") record.lastAttemptId = claim.attemptId;
       record.pending = null; this.write(claim.directory, record);
     });
@@ -184,37 +148,15 @@ export class RoomMemberSessionStore {
       return { ...claim, sessionId: providerSessionId };
     });
   }
-  codexResumeCandidate(roomId: string, memberId: string, messageId: string, configHash: string) {
-    const key = hash([this.workspace, roomId, memberId]), directory = roomDirectory(this.root, [key]);
-    this.assertPrivateDirectory(directory);
-    const record = this.read(directory);
-    if (record.key !== key || record.workspace !== this.workspace || record.roomId !== roomId || record.memberId !== memberId) return null;
-    const token = codexResumeToken(record, messageId, configHash);
-    if (!token) return null;
-    const cwd = roomDirectory(directory, [record.cwdName ?? "cwd"]);
-    this.bound({ directory, key, cwd, sessionId: record.sessionId, epoch: record.epoch });
-    return { token, cwd, boundedHash: record.codexBoundedHash, previousProof: record.codexEnrollmentGuard ?? record.codexProof, sessionId: record.sessionId, identity: record.cwdIdentity, hasProof: !!(record.codexProof || record.codexEnrollmentGuard) };
-  }
-  /** Read-only preflight. The actual claim still checks the record under its lock. */
-  matchesResumeConfig(roomId: string, memberId: string, agentId: string, current: string,
-    legacy?: (hash: string) => boolean, refresh?: (hash: string) => boolean, proof?: CodexBindingProof): boolean {
-    const key = hash([this.workspace, roomId, memberId]);
-    const directory = roomDirectory(this.root, [key]);
-    this.assertPrivateDirectory(directory);
-    const record = this.read(directory);
-    return record.key === key && record.roomId === roomId && record.workspace === this.workspace
-      && record.memberId === memberId && record.agentId === agentId && record.state === "ready" && record.initialized
-      && matchesConfig(record, current, legacy, refresh, proof);
-  }
-  /** Read-only route selection. The actual claim and recovery recheck the binding under its lock. */
-  matchesSettledConfig(roomId: string, memberId: string, agentId: string, current: string, legacy?: (hash: string) => boolean, refresh?: (hash: string) => boolean): boolean {
+  /** Read-only preflight: whether a call with this route would be accepted, and if not what differs.
+   * The claim rechecks under its lock. */
+  inspectConfig(roomId: string, memberId: string, agentId: string, route: { hash: string; parts: { [key: string]: string } }): { accepted: boolean; changes?: string[] } {
     const key = hash([this.workspace, roomId, memberId]), directory = path.join(this.root, key);
-    if (!existsSync(directory)) return false;
+    if (!existsSync(directory)) return { accepted: true };
     this.assertPrivateDirectory(roomDirectory(this.root, [key]));
     const record = this.read(directory);
-    return record.key === key && record.workspace === this.workspace && record.roomId === roomId && record.memberId === memberId && record.agentId === agentId
-      && (record.state === "ready" || record.state === "blocked") && record.initialized && !record.pending && !!record.configHash
-      && matchesStrictConfig(record, current, legacy, refresh);
+    if (record.key !== key || record.workspace !== this.workspace || record.roomId !== roomId || record.memberId !== memberId || record.agentId !== agentId) return { accepted: false };
+    return matchesConfig(record, route.hash) ? { accepted: true } : { accepted: false, changes: changedConfigParts(record.configParts, route.parts) };
   }
   status(roomId: string, memberId: string): Record["state"] | null {
     const key = hash([this.workspace,roomId,memberId]), directory = path.join(this.root,key);
@@ -258,7 +200,7 @@ export class RoomMemberSessionStore {
       if (record.pending && roomProcessOwnerIsLive(record.pending.owner)) throw new RoomCommandError("原会话持有者仍活动，不能覆盖占用");
       verifyStopped(record.pending?.attemptId ?? record.lastAttemptId);
       const epoch = record.epoch + 1, cwdName = `cwd-${epoch}`, cwd = record.executionCwd ?? roomDirectory(directory, [cwdName], true), identity = readDirectoryIdentity(cwd);
-      const after: Record = audit?.after ?? { ...record, epoch, sessionId: randomUUID(), cwdName, cwdIdentity: identity, state: "new", initialized: false, configHash: null, codexBoundedHash: undefined, stableConfigHash: undefined, pending: null, lastAttemptId: null, codexProof: undefined, codexEnrollmentGuard: undefined, updatedAt: new Date().toISOString() };
+      const after: Record = audit?.after ?? { ...record, epoch, sessionId: randomUUID(), cwdName, cwdIdentity: identity, state: "new", initialized: false, configHash: null, configParts: undefined, pending: null, lastAttemptId: null, updatedAt: new Date().toISOString() };
       if (!sameDirectoryIdentity(after.cwdIdentity, identity)) throw new RoomCommandError("替代会话目录身份已变化");
       const result = audit?.result ?? { epoch, requestId: input.requestId };
       if (!audit && !publishRoomFile(auditFile, JSON.stringify({ requestHash, before: record, after, evidence: input.evidence, result }))) throw new RoomCommandError("恢复记录冲突");

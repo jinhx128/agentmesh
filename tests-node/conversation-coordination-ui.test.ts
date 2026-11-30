@@ -176,7 +176,8 @@ test("a delayed coordinator stays selected and queued, executing and summarizing
   e.delegations[0].state="done"; e.closingMessageId="closing"; assert.equal(phase(), "A等待汇总");
   lookup.set("closing", {deliveries:[{participantId:"a",state:"running"}]}); assert.equal(phase(), "A汇总中");
   const html = render(React.createElement(ConversationTimeline, { conversation:{...value,primaryParticipantId:"c",executions:[e]}, messages:[root,b], async onCommand(){},onEvidence(){},onRecovery(){},onAttachment(){} }));
-  assert.match(html, /暂无回复/); assert.doesNotMatch(html,/B is already done/);
+  // A coordinator still working shows no placeholder text, and never another member's reply.
+  assert.doesNotMatch(html, /暂无回复|reply-placeholder/); assert.doesNotMatch(html,/B is already done/);
 });
 
 test("failed members show the CLI's exact reason without opening receipts, grouped only when the messages match", () => {

@@ -445,3 +445,16 @@ test("session fixture maps documented failures without provider-specific public 
     assert.doesNotMatch(JSON.stringify(parsed), /session-test-123/);
   }
 });
+
+test("Codex 0.172 whitespace-only commentary before the answer is ignored, but a blank final answer is still rejected", async () => {
+  const { parseAdapterStructuredSessionResult } = await import("../packages/runtime/src/adapters/invocation.js");
+  const lines = (items: object[]) => [{ type: "thread.started", thread_id: "thread-1" }, { type: "turn.started" }, ...items, { type: "turn.completed" }].map(e => JSON.stringify(e)).join("\n");
+  const ok = parseAdapterStructuredSessionResult("codex-cli", { exitCode: 0, stdout: lines([
+    { type: "item.completed", item: { id: "a", type: "agent_message", text: " " } },
+    { type: "item.completed", item: { id: "b", type: "agent_message", text: "UNKNOWN" } }]) });
+  assert.equal(ok.failure, undefined); assert.equal(ok.outputText, "UNKNOWN"); assert.equal(ok.providerSessionId, "thread-1");
+  const blank = parseAdapterStructuredSessionResult("codex-cli", { exitCode: 0, stdout: lines([
+    { type: "item.completed", item: { id: "a", type: "agent_message", text: "draft" } },
+    { type: "item.completed", item: { id: "b", type: "agent_message", text: "  " } }]) });
+  assert.ok(blank.failure, "a blank final answer must not be accepted");
+});

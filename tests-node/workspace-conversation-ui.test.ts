@@ -64,9 +64,9 @@ test("failed team deliveries display each member's own startup or protocol cause
     attempts: [{ id: "tb", state: "failed", code: "PROVIDER_PROTOCOL_INVALID" }, { id: "ta", state: "failed", code: "NATIVE_BINDING_CONFIG_CHANGED" }] };
   const c: any = { id: "c", workspaceId: "w", state: "active", revision: 1, participants: [{ id: "a", name: "Gemini" }, { id: "b", name: "OpenCode" }], executions: [execution("xa", "a"), execution("xb", "b")], transport: { queue: { frozen: false }, messages: [message] } };
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: c, messages: [message], onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
-  assert.match(html, /Gemini · 原工具会话的配置已变化，本次未启动/);
+  assert.match(html, /Gemini · 服务配置与原会话不同，本次未发送/);
   assert.match(html, /OpenCode · 回复校验未通过/);
-  assert.match(html, /工具配置或启动环境/); assert.match(html, /原生工具活动/);
+  assert.match(html, /服务配置与该成员原会话不同/); assert.match(html, /原生工具活动/);
   assert.doesNotMatch(html, /请查看该消息的实际调用证据和恢复状态/);
 });
 
@@ -88,7 +88,7 @@ test("native recovery explains each failed or cancelled delivery beside that mem
   assert.match(format, /A · 成员回复格式有误/);
   assert.match(format, /其中的操作未执行.*原工具会话已保留.*修改消息后重新发送/);
   assert.doesNotMatch(format, /会话身份或原生工具活动|新建工具会话<\/button>/);
-  assert.match(render("NATIVE_SESSION_UNAVAILABLE", "failed", true), /下次发送.*新工具会话/);
+  assert.match(render("NATIVE_SESSION_UNAVAILABLE", "failed", true), /下次发送.*新会话/);
 });
 
 test("new navigation is workspace first and explains missing provider without the old Room entry", () => {
@@ -118,6 +118,26 @@ test("one connection notice keeps an unconfirmed operation visible while reconne
   assert.match(html, /刚才的操作未收到确认/);
   assert.match(html, /role="status"/);
   assert.doesNotMatch(html, /mantine-Alert-root/);
+});
+
+test("an open conversation moves the reconnect notice from the page top into its own timeline", async () => {
+  const { ConversationPending, TimelineConnectionNote } = await import("../apps/studio-web/src/features/workspaces/ConversationConnectionNote.js");
+  const error = "正在重新连接本地服务。刚才的操作未收到确认，请连接恢复后核对状态。";
+  const render = (element: React.ReactElement) => renderToStaticMarkup(React.createElement(MantineProvider, {}, element));
+  const page = render(React.createElement(WorkspaceView, { workspaces: [], conversations: [], tools: [], selected: "c", onSelect() {}, onCreate() {}, error, inlineConnection: true }, React.createElement("div", { id: "body" })));
+  assert.doesNotMatch(page, /conversation-connection-note/);
+  assert.match(page, /id="body"/);
+  const business = render(React.createElement(WorkspaceView, { workspaces: [], conversations: [], tools: [], selected: "c", onSelect() {}, onCreate() {}, error: "REVISION_CONFLICT", inlineConnection: true }));
+  assert.doesNotMatch(business, /正在重新连接/);
+  const note = render(React.createElement(TimelineConnectionNote, { error }));
+  assert.match(note, /class="timeline-connection-note" role="status"/); assert.match(note, /断开前读取的记录/); assert.match(note, /刚才的操作未收到确认/);
+  const pending = render(React.createElement(ConversationPending, { title: "你们好呀，兄弟们", reconnecting: true, error }));
+  assert.match(pending, /class="conversation-topbar"[\s\S]*你们好呀，兄弟们/); assert.match(pending, /恢复后自动加载这段会话的历史/); assert.doesNotMatch(pending, /为一项需求开始会话/);
+  // The note sits at the end of the timeline area, above a composer-shaped placeholder.
+  assert.match(pending, /conversation-loading-body[\s\S]*timeline-connection-note[\s\S]*conversation-composer-placeholder/);
+  const reading = render(React.createElement(ConversationPending, { title: "t", reconnecting: false }));
+  // A normal read shows no loading text: history is preloaded and the gap is momentary.
+  assert.doesNotMatch(reading, /正在|读取|role="status"/); assert.match(reading, /class="conversation-topbar"/);
 });
 
 test("new conversation config uses member tabs instead of an explicit team mode and count", async () => {
@@ -417,4 +437,17 @@ test("message links keep citation labels, URL parameters, code and surrounding p
   assert.match(html, /href="https:\/\/example\.org\/wiki\/Title_\(game\)"/);
   assert.match(html, /原文 \*\*保留\*\* <a\b/);
   assert.equal((html.match(/aria-label="复制消息"/g) ?? []).length, 2);
+});
+
+test("the sidebar marks each conversation with unread replies by a dot, and a collapsed workspace by one dot", async () => {
+  const { WorkspaceNavigation, unreadKey } = await import("../apps/studio-web/src/features/workspaces/WorkspaceNavigation.js");
+  const workspaces = [{ id: "w", label: "study", path: "/study" }] as any;
+  const conversations = [{ id: "a", workspaceId: "w", title: "你们好呀，好兄弟", state: "active", lastChatAt: null }, { id: "b", workspaceId: "w", title: "安静的会话", state: "active", lastChatAt: null }] as any;
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(WorkspaceNavigation, { workspaces, conversations, onSelect() {}, onCreate() {}, onDeleteConversation() {},
+    unread: new Map([[unreadKey("w", "a"), 120], [unreadKey("w", "b"), 0]]) })));
+  assert.match(html, /你们好呀，好兄弟<\/span><span class="workspace-unread-dot" role="img" aria-label="有未读回复"><\/span>/);
+  assert.doesNotMatch(html, /安静的会话<\/span><span class="workspace-unread-dot"/);
+  assert.doesNotMatch(html, /120|99\+/, "no count is shown, only a dot");
+  assert.doesNotMatch(html, /workspace-group-toggle[^>]*>(?:(?!<\/button>)[\s\S])*workspace-unread-dot/, "an open workspace marks its rows, not its heading");
+  assert.match(html, /aria-label="删除会话 你们好呀，好兄弟"/, "delete stays in the DOM; CSS shows it on hover or focus");
 });

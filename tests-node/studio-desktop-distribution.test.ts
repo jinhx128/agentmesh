@@ -204,7 +204,11 @@ test("Tauri shell loads a bundled bootstrap page and owns only sidecar lifecycle
   assert.match(libRs, /\.sidecar\("agentmesh-studio-sidecar"\)/);
   assert.match(libRs, /sidecar_launch_config_from_args\(std::env::args\(\)\)/);
   assert.doesNotMatch(libRs, /command\.current_dir\(/);
-  assert.match(libRs, /command\.args\(sidecar_config\.args\)/);
+  assert.match(libRs, /let mut args = sidecar_config\.args\.clone\(\);/);
+  assert.match(libRs, /\.sidecar\("agentmesh-studio-sidecar"\)[\s\S]{0,160}\.args\(args\)/);
+  // An unexpected proxy exit relaunches on the same port and token unless the user is quitting.
+  assert.match(libRs, /if sidecar\.quitting \{ return; \}/);
+  assert.match(libRs, /args\.push\("--port"\.to_string\(\)\)/);
   assert.match(libRs, /"--workspace"/);
   assert.match(libRs, /strip_prefix\("--workspace="\)/);
   assert.doesNotMatch(libRs, /\.args\(\["--launch-json"\]\)/);

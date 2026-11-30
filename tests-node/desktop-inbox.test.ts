@@ -59,3 +59,46 @@ test("runtime publishes only incoming chat messages, including a member reply an
     assert.deepEqual(api.inboxRange(value.workspaceId, value.id, 1, 4), [4]);
   });
 });
+
+test("a coordinated round notifies once for its result, not for each progress note or member reply", async () => {
+  const { createConversationApi } = await import("../packages/runtime/src/conversations/api.js");
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "dock-round-")));
+  try {
+    const api = createConversationApi({ root: path.join(root, "client-v1") });
+    const msg = (sequence: number, extra: Record<string, unknown> = {}) => ({ id: `m${sequence}`, sequence, text: "t", addressedParticipantIds: ["a"], primaryRevision: 0, status: "succeeded", ...extra });
+    const reply = (sequence: number, executionId?: string) => msg(sequence, { senderParticipantId: "a", ...(executionId ? { executionId } : {}) });
+    const execution = (id: string, state: string, resultMessageId: string | null) => ({ id, rootMessageId: "m1", ownerParticipantId: "a", revision: 0, state, delegations: [], resultMessageId, closingMessageId: null,
+      budget: { calls: 1, maxCalls: 8, elapsedMs: 0, maxDurationMs: 300000 } });
+    const indexed = (messages: unknown[], executions: unknown[]) =>
+      api.__incomingForTest({ id: "c", workspaceId: "w", state: "active", executions, transport: { messages, events: [] } } as any);
+    assert.deepEqual(indexed([msg(1), reply(2, "e"), reply(3, "e"), reply(4, "e")], [execution("e", "completed", "m4")]), [4]);
+    assert.deepEqual(indexed([msg(1), reply(2, "e"), reply(3, "e")], [execution("e", "active", null)]), [], "a round still working notifies nothing yet");
+    assert.deepEqual(indexed([msg(1), reply(2, "e")], [execution("e", "active", "m2")]), [], "the coordinator's opening note is not the result yet");
+    assert.deepEqual(indexed([msg(1), reply(2, "e"), reply(3, "e")], [execution("e", "waiting", null)]), [3], "a round that needs the user notifies its latest reply");
+    assert.deepEqual(indexed([msg(1), reply(2, "e")], [execution("e", "failed", null)]), [2]);
+    assert.deepEqual(indexed([msg(1), reply(2), msg(3), reply(4)], []), [2, 4], "direct replies still notify each");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("Dock drops an unread reply the runtime no longer counts, so one request shows one badge", t => {
+  const dir = mkdtempSync(path.join(tmpdir(), "dock-retract-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const events: number[] = [], inbox = new DesktopInbox(path.join(dir, "read.json"), state => events.push(state));
+  const observe = (sequence: number, counted: number[]) => { const head = row("w", sequence); inbox.observe([{ ...head, incoming: counted.filter(n => n > inbox.after(head)) }]); };
+  observe(33, [32, 33]); inbox.read(row("w", 33)); observe(33, [32, 33]);
+  observe(34, [32, 33, 34]);
+  observe(42, [32, 33, 42]);
+  assert.deepEqual(events, [0, 1]);
+});
+
+test("the Dock's unread total is reported per conversation for the sidebar", t => {
+  const dir = mkdtempSync(path.join(tmpdir(), "dock-counts-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const inbox = new DesktopInbox(path.join(dir, "read.json"), () => {});
+  const head = (conversationId: string, sequence: number) => ({ workspaceId: "w", conversationId, sequence });
+  inbox.observe([{ ...head("a", 4), incoming: [] }, { ...head("b", 2), incoming: [] }]);
+  inbox.observe([{ ...head("a", 9), incoming: [6, 9] }, { ...head("b", 3), incoming: [3] }]);
+  assert.deepEqual(inbox.counts(), [{ workspaceId: "w", conversationId: "a", unread: 2 }, { workspaceId: "w", conversationId: "b", unread: 1 }]);
+  inbox.read(head("a", 9));
+  assert.deepEqual(inbox.counts(), [{ workspaceId: "w", conversationId: "b", unread: 1 }], "reading a conversation clears only its count");
+});

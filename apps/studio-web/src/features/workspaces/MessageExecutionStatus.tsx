@@ -20,8 +20,8 @@ export function isOrdinaryRun(e: MessageExecution, conversation: ConversationVie
     && !(unresolved && conversation.requestClosures?.some(c => c.executionId === e.id && c.allowed));
 }
 
-export function MessageExecutionStatus({ execution, conversation, messages, onCommand, onDetails, renderEvidence, onSelectReceipt, superseded }: {
-  messages?: ReadonlyMap<string, Message>; onDetails?: (id: string) => void; renderEvidence?: (id: string, readOnly: boolean) => ReactNode;
+export function MessageExecutionStatus({ execution, conversation, messages, onCommand, onDetails, renderEvidence, renderRetry, onSelectReceipt, superseded }: {
+  messages?: ReadonlyMap<string, Message>; onDetails?: (id: string) => void; renderEvidence?: (id: string, readOnly: boolean) => ReactNode; renderRetry?: (id: string, readOnly: boolean) => ReactNode;
   onSelectReceipt?: (id?: string) => void; superseded?: boolean;
   execution: MessageExecution; conversation: ConversationView; onCommand: (command: ConversationCommand) => Promise<void>;
 }) {
@@ -84,11 +84,11 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
   const retryHelp = retryUnavailable ? "本轮协调者已退出，不能重试此轮分工。" : `由${route?.version === 2 ? `本轮协调者${retryName}` : "当前主 Agent"} 沿用已有回复，协调未完成的分工`;
   const summaryLabel = route?.version === 1 ? "主 Agent 汇总" : "最终汇总";
   const notice = missingResult ?? (execution.manualClose ? `整条请求已人工结束，保留已有结果与原始执行证据，不再生成${summaryLabel}。`
-    : unavailable && replacementPending ? "已确认下次发送时启用新工具会话；当前消息不会自动重发。"
+    : unavailable && replacementPending ? "已确认下次发送时换用新会话；当前消息不会自动重发。"
     : failureCode ? deliveryExplanation("failed", failureCode, attempt?.cliError)
     : cancellationCode === "CANCELLED_SESSION_REUSABLE" ? "当前执行已取消；下条消息将继续原工具会话，保留上下文。"
     : cancellationCode === "CANCELLED_SESSION_UNCONFIRMED" ? "当前执行已取消；原工具会话的状态尚未确认，请先核对执行回执。" : undefined);
-  const label = failureCode === "NATIVE_RESUME_CHECK_UNAVAILABLE" ? "原会话暂时无法核实，消息未发送" : failureCode === "NATIVE_BINDING_CONFIG_CHANGED" ? "原工具会话的配置已变化，本次未启动"
+  const label = failureCode === "NATIVE_BINDING_CONFIG_CHANGED" ? "服务配置与原会话不同，本次未发送"
     : failureCode?.startsWith("NATIVE_BINDING_") ? "未启动，绑定需核对"
     : failureCode === "WORKSPACE_UNAVAILABLE" || failureCode === "WORKSPACE_IDENTITY_CHANGED" ? "未启动，工作空间需核对"
     : failureCode === "PROVIDER_PROTOCOL_INVALID" ? "回复校验未通过"
@@ -123,8 +123,9 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
   const hasDetails = terminal && (execution.state !== "completed" || !!missingNames || cliFailures.size > 0);
   const readOnly = !!superseded || !!summarized && failedSteps.some(step => step.dispatchMessageId === detailId);
   useEffect(() => {
-    if (hasDetails && detailsOpen && detailId) onDetails?.(detailId);
-  }, [hasDetails, detailsOpen, detailId, onDetails]);
+    // A failed request reads its receipt up front so a safe retry is offered without opening details.
+    if (hasDetails && detailId && (detailsOpen || (execution.state === "failed" && !readOnly && renderRetry))) onDetails?.(detailId);
+  }, [hasDetails, detailsOpen, detailId, onDetails, execution.state, readOnly, renderRetry]);
   if (execution.state === "completed" && !missingNames && !cliFailures.size) return null;
   const detailCode = detailId === execution.rootMessageId ? failureCode ?? cancellationCode
     : failedSteps.length === 1 && detailId === failedSteps[0].dispatchMessageId ? failedAttempt?.code : undefined;
@@ -147,6 +148,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     {notice && !compactFailure && <div className="message-session-notice"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg><span>{notice}</span>{canReplace && <Button size="compact-xs" variant="subtle" disabled={frozen || busy} onClick={() => setReplaceConfirm(true)}>新建工具会话</Button>}</div>}
     {cliFailures.size > 0 && <ul className="execution-cli-errors" aria-label="成员报错">{[...cliFailures].map(([reason, ids]) =>
       <li key={reason}><strong>{[...ids].map(member).join("、")}</strong> · {reason}</li>)}</ul>}
+    {terminal && detailId && renderRetry && <div className="message-execution-retry">{renderRetry(detailId, readOnly)}</div>}
     {canCoordinateRetry && <Button size="compact-xs" variant="subtle" title={retryHelp} disabled={frozen || busy || !!unresolved || !!execution.retryMessageId || retryUnavailable} onClick={() => void retryCoordinated()}>{execution.retryMessageId ? `已交给${retryName}` : `让${retryName} 重试`}</Button>}
     {unresolved && <RequestCloseAction closure={closure} conversation={conversation} onCommand={onCommand} summaryLabel={summaryLabel}/>}
     {terminal && <details open={detailsOpen} onToggle={event => setDetailsOpen(event.currentTarget.open)}><summary onClick={() => onSelectReceipt?.(readOnly ? undefined : detailId)}>查看详情</summary>

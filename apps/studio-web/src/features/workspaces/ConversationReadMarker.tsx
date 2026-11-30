@@ -15,6 +15,7 @@ export function ConversationReadMarker({ client, workspaceId, conversationId, se
       pending = true;
       void client.postJson("/api/desktop/inbox/read", { workspaceId, conversationId, sequence }).then(() => {
         acknowledged.current = Math.max(acknowledged.current, sequence);
+        window.dispatchEvent(new Event("agentmesh:inbox-read"));
       }).catch(() => { if (!disposed) retry = setTimeout(read, 2500); }).finally(() => { pending = false; });
     };
     const observer = new IntersectionObserver(entries => { visible = entries[entries.length - 1].isIntersecting; read(); });

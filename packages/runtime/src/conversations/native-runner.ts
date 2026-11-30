@@ -1,15 +1,11 @@
-import { checkManagedCodexRetry } from "./codex-managed-resume.js";
-import { resolveNativeThread } from "./native-thread-continuity.js";
-import { attachOwnedCodexRollout, hasOrdinaryCodexHistory, verifyOriginalCodex } from "./codex-thread-continuity.js";
-import { checkCodexResume, codexResumeConfirmation } from "./codex-resume-check.js";
-import { boundedProviderDirectory, boundedProviderLaunch, supportsBoundedProvider } from "./native-boundary.js";
+import { boundedProviderDirectory, boundedProviderLaunch, selfCheckContract, supportsBoundedProvider } from "./native-boundary.js";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import os from "node:os";
-import { type ConversationProfile } from "@agentmesh/core";
 import type { createConversationApi } from "./api.js";
 import type { ConversationTurnRunner, ConversationTurnResult } from "./executor.js";
-import { prepareConversationProvider } from "./provider.js";
+import { prepareConversationProvider, ToolVersionUnverifiedError } from "./provider.js";
+import { ensureToolSelfCheck, ToolSelfCheckFailedError } from "./compat-selfcheck.js";
 import { assertCodexIsolatedOutput, codexStateDirectory } from "./codex-isolation.js";
 import { antigravityStateDirectory, assertAntigravityCwd, prepareAntigravityHome } from "./antigravity.js";
 import { readRoomProviderFinal } from "../adapters/room-capabilities.js";
@@ -35,12 +31,14 @@ import { conversationContext } from "./context.js";
 import { ConversationContextReader } from "./context-read.js";
 import { validateMessageExecutionActions } from "./message-executions.js";
 import { attachConversationImages, conversationImageBatch, reapConversationImageInputs } from "./image-input.js";
-import { assertDirectoryIdentity, readDirectoryIdentity, sameDirectoryIdentity, matchesConfirmedLegacy, type DirectoryIdentity } from '../workspaces/identity.js';
+import { assertDirectoryIdentity, readDirectoryIdentity, sameDirectoryIdentity } from '../workspaces/identity.js';
 
 export function executionBindingEpochGuard(conversation:{providerSessionBindings?:Array<{participantId:string;channel:"control"|"execution";epoch:number;executionEpoch?:number}>},turn:{participantId:string;channel:"control"|"execution";epoch:number;executionEpoch?:number}):string|null{
   if(turn.channel!=="execution")return null;
   return (conversation.providerSessionBindings??[]).some(binding=>binding.participantId===turn.participantId&&binding.channel==="execution"&&binding.epoch===turn.epoch&&binding.executionEpoch===undefined)?"EXECUTION_BINDING_EPOCH_REQUIRED":null;
 }
+
+const toolLabel = (toolId: string) => ({ "codex-cli": "Codex", "claude-code-cli": "Claude Code", "opencode-cli": "OpenCode", "antigravity-cli": "Antigravity" } as Record<string, string>)[toolId] ?? toolId;
 
 export class NativeConversationRunner implements ConversationTurnRunner {
   private readonly contextReader = new ConversationContextReader();
@@ -76,7 +74,20 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const historyIsolation = conversation.participants.find(p => p.id === turn.participantId)?.historyIsolation;
       const bounded = turn.permissionMode !== undefined;
       const isolatedCodex = turn.profile.toolId === "codex-cli" && (!!historyIsolation || bounded);
-      const currentProvider = await prepareConversationProvider(turn.profile, { historyIsolation: !!historyIsolation || bounded, bounded });
+      const prepareCurrent = () => prepareConversationProvider(turn.profile, { historyIsolation: !!historyIsolation || bounded, bounded });
+      let currentProvider: Awaited<ReturnType<typeof prepareCurrent>> | undefined;
+      try {
+        currentProvider = await prepareCurrent();
+        if (bounded && !supportsBoundedProvider(turn.profile.toolId, currentProvider.isolationContract) && selfCheckContract(turn.profile.toolId)) currentProvider = undefined;
+      } catch (error) { if (!(error instanceof ToolVersionUnverifiedError)) throw error; }
+      if (!currentProvider) {
+        // A CLI update without a pinned integration: verify this exact binary offline, then continue.
+        stage = "provider.selfcheck";
+        const check = await ensureToolSelfCheck(turn.profile, signal);
+        if (!check.verified) throw new ToolSelfCheckFailedError(turn.profile.toolId, check.version, check.reason ?? "自检未通过");
+        stage = "provider.prepare";
+        currentProvider = await prepareCurrent();
+      }
       signal.throwIfAborted();
       const workspace = this.api.store.listClientWorkspaces().find(w => w.id === conversation.workspaceId && w.enabled !== false);
       if (!workspace) return failure("WORKSPACE_UNAVAILABLE");
@@ -94,59 +105,18 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const executionCwd=turn.channel==='execution' && !bounded && historyIsolation !== 'codex-v1' && turn.profile.toolId !== 'antigravity-cli'?workspaceFileService(this.api.store,conversation).root(conversation.workspaceId).path:undefined;
       stage = "binding.open";
       const memberKey = `${turn.participantId}.${turn.channel}.${turn.epoch}${turn.channel === "execution" ? "." + turn.executionEpoch : ""}`;
-      const { provider, original } = await resolveNativeThread(conversation, turn, memberKey, bounded, sessions, currentProvider);
+      const provider = currentProvider;
       if (bounded && !supportsBoundedProvider(turn.profile.toolId, provider.isolationContract)) return failure("NATIVE_PERMISSION_CHANNEL_UNAVAILABLE");
-      if (prior) await recoverStoppedNativeTurn(sessions, activity, conversation, turn, memberKey, prior, provider, executionCwd,
-        original?.matchesOriginal ?? provider.matchesSettingsRefresh);
+      const route = provider.route();
+      if (prior) await recoverStoppedNativeTurn(sessions, activity, conversation, turn, memberKey, prior, provider, route.hash, executionCwd);
       const priorIdentity = prior && { dev: prior.cwdDev, ino: prior.cwdIno, volumeId: prior.cwdVolumeId, birthtimeMs: prior.cwdBirthtimeMs };
-      const confirmLegacy = (cwd: string, expected: DirectoryIdentity, actual: DirectoryIdentity) => !!prior && !!priorIdentity
-        && prior.cwdPath === cwd && prior.profileHash === turn.profileHash && (!executionCwd || cwd === workspace.path)
-        && (turn.channel !== 'execution' || prior.executionRootId === conversation.executionRootId)
-        && matchesConfirmedLegacy(expected, actual, workspace) && matchesConfirmedLegacy(priorIdentity, actual, workspace);
-      const binding = await sessions.open(conversation.id, memberKey, turn.profile.toolId, !!prior, executionCwd, confirmLegacy);
+      const binding = await sessions.open(conversation.id, memberKey, turn.profile.toolId, !!prior, executionCwd);
       const identity = readDirectoryIdentity(binding.cwd);
-      if (prior && (prior.cwdPath !== binding.cwd || !(sameDirectoryIdentity(priorIdentity!, identity) || confirmLegacy(binding.cwd, priorIdentity!, identity)) || prior.profileHash !== turn.profileHash || turn.channel==='execution'&&prior.executionRootId!==conversation.executionRootId)) return failure("NATIVE_BINDING_IDENTITY_CHANGED");
+      if (prior && (prior.cwdPath !== binding.cwd || !sameDirectoryIdentity(priorIdentity!, identity) || prior.profileHash !== turn.profileHash || turn.channel==='execution'&&prior.executionRootId!==conversation.executionRootId)) return failure("NATIVE_BINDING_IDENTITY_CHANGED");
       stage = "binding.claim";
-      const codexControl = turn.channel === "control" && turn.profile.toolId === "codex-cli" && !historyIsolation && !bounded;
-      const confirmation = prior && turn.profile.toolId === "codex-cli" && (bounded || (turn.channel === "control" && !historyIsolation)) ? conversation.transport?.messages.find(message => message.id === turn.messageId)?.confirmedCodexResume : undefined;
-      const candidate = codexControl ? sessions.codexResumeCandidate(conversation.id, memberKey, turn.messageId, provider.identityHash) : null;
-      if (candidate && !prior) return failure("NATIVE_BINDING_IDENTITY_CHANGED");
-      // Compatible legacy sessions can enroll on an ordinary resume. The locked claim still requires
-      // their original digest or consent, so observing today's route never authorizes unknown history.
-      const enrollLegacy = candidate && !candidate.hasProof && provider.codexBindingPolicy && sessions.matchesResumeConfig(
-        conversation.id, memberKey, turn.profile.toolId, provider.identityHash, provider.matchesLegacyIdentity, provider.matchesSettingsRefresh);
-      const requireNative = codexControl && !!(confirmation || candidate?.hasProof || enrollLegacy);
-      const probe = codexControl && (requireNative || !prior && provider.codexBindingPolicy)
-        ? await checkCodexResume(provider.agent.command, provider.execution.env, binding.cwd, candidate?.sessionId, provider.codexBindingPolicy) : null;
-      signal.throwIfAborted();
-      if (probe === "identity_mismatch") throw new MemberSessionBindingError("NATIVE_BINDING_IDENTITY_CHANGED", "Codex 报告的原线程、服务或目录不匹配");
-      if (!probe && requireNative) throw new MemberSessionBindingError("NATIVE_RESUME_CHECK_UNAVAILABLE", "Codex 未能核实原线程，未投递");
-      const native = probe;
-      let approvedRecord: { messageId: string; token: string } | undefined;
-      if (codexControl && confirmation) {
-        if (!candidate || candidate.hasProof || !native || codexResumeConfirmation(candidate.token, native.approvalHash) !== confirmation) return failure("NATIVE_BINDING_CONFIG_CHANGED");
-        approvedRecord = { messageId: turn.messageId, token: candidate.token };
-      }
-      const bridge = bounded && prior && hasOrdinaryCodexHistory(conversation, turn)
-        ? await verifyOriginalCodex(sessions, conversation, turn, memberKey, turn.profile, provider.identityHash, turn.permissionMode!, provider.matchesLegacyIdentity) : undefined;
-      if (bridge && bridge.sessionId !== binding.sessionId) return failure("NATIVE_BINDING_IDENTITY_CHANGED");
-      if (bounded && !bridge && confirmation) {
-        const managed = await checkManagedCodexRetry(sessions, conversation, turn, memberKey, this.api.store.root, provider, turn.permissionMode!);
-        if (managed.confirmation !== confirmation) return failure("NATIVE_BINDING_CONFIG_CHANGED");
-        approvedRecord = { messageId: turn.messageId, token: managed.token };
-      } else if (bridge && (bridge.confirmation || confirmation)) {
-        if (!bridge || !confirmation || confirmation !== bridge.confirmation) return failure("NATIVE_BINDING_CONFIG_CHANGED");
-        approvedRecord = { messageId: turn.messageId, token: bridge.recordToken };
-      }
-      const bindingProvider = bridge?.provider ?? provider;
-      claim = await sessions.claim(binding, turn.id, bindingProvider.identityHash, bindingProvider.matchesLegacyIdentity, original?.matchesOriginal ?? bindingProvider.matchesSettingsRefresh, approvedRecord, bridge?.native.proof ?? native?.proof, bridge && provider.identityHash, bridge && provider.matchesLegacyIdentity);
-      if (bridge) attachOwnedCodexRollout(codexStateDirectory(this.api.store.root, binding.key), bridge.rollout);
-      if (original && claim.mode === "resume") {
-        stage = "binding.restore";
-        await original.attach(this.api.store.root, binding, signal);
-        signal.throwIfAborted();
-      }
-      const receiptConfigHash = claim.receiptConfigHash ?? provider.identityHash;
+      // A session bound to another service route is refused here; replacing it is the user's call.
+      claim = await sessions.claim(binding, turn.id, route.hash, route.parts);
+      const receiptConfigHash = claim.receiptConfigHash;
       stage = "context.prepare";
       const delivery = new ConversationContextDelivery(conversation, turn, claim, receiptConfigHash);
       Object.assign(context, conversationContext(conversation, turn.participantId, 128 * 1024, turn.messageId, delivery.knownMessageIds, delivery.knownStateKeys));
@@ -158,10 +128,6 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       await this.api.update(conversation.workspaceId, conversation.id, value => {
         const current = value.turns?.find(current => current.id === turn.id);
         if (!current || current.state !== "starting") throw new Error("TURN_OWNERSHIP_CONFLICT");
-        if (confirmation) {
-          const approved = value.transport?.messages.find(message => message.id === turn.messageId);
-          if (approved?.confirmedCodexResume === confirmation) delete approved.confirmedCodexResume;
-        }
         const published = value.providerSessionBindings.find(binding => binding.participantId === turn.participantId && binding.channel === turn.channel && binding.epoch === turn.epoch && (turn.channel!=="execution"||binding.executionEpoch===turn.executionEpoch));
         if (!published) value.providerSessionBindings.push({
           workspaceId: conversation.workspaceId, conversationId: conversation.id, participantId: turn.participantId, channel: turn.channel,
@@ -300,17 +266,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
         if (accepted) await delivery.acknowledge(sessions, claim, turn.id, context, materials);
       }
       stage = "binding.settle";
-      let verifiedEnrollment: RoomMemberSessionClaim["codexProof"];
-      if ((!bounded || bridge) && claim.verifyEnrollment && state === "succeeded") {
-        try {
-          // Re-read local invocation inputs and native managed configuration after the first verified
-          // use. A probe failure must not erase a delivered result or authorize a different route.
-          const current = await prepareConversationProvider(turn.profile);
-          const check = current.codexBindingPolicy && await checkCodexResume(current.agent.command, current.execution.env, claim.cwd, claim.sessionId, current.codexBindingPolicy);
-          if (check && check !== "identity_mismatch") verifiedEnrollment = check.proof;
-        } catch { /* Keep the pre-spawn guard for the next read-only check. */ }
-      }
-      await sessions.settle(claim, state === "succeeded" || reusableCancellation || reusableResponseFailure ? "ready" : output.spawned ? "blocked" : "unspawned", verifiedEnrollment); claim = undefined;
+      await sessions.settle(claim, state === "succeeded" || reusableCancellation || reusableResponseFailure ? "ready" : output.spawned ? "blocked" : "unspawned"); claim = undefined;
       const cliError = (state === "failed" || state === "unknown") && output.spawned
         ? cliFailureDetail(turn.profile.toolId, output, provider.execution.env)
           ?? (code === "PROVIDER_FAILED" ? output.signal ? `进程收到 ${output.signal} 信号后退出（未取得可展示的错误文本）` : output.exitCode !== null ? `进程以退出码 ${output.exitCode} 结束（未取得可展示的错误文本）` : undefined : undefined)
@@ -318,11 +274,15 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       return { state, code, text, ...(cliError && { cliError }), unspawned: !output.spawned, startedAt: output.startedAt, endedAt: output.closeConfirmed ? output.settledAt : null, ...(workOutput ? { workOutput } : {}),...(toolResults?{toolResults,fileSources}:{}) };
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
-      const code = error instanceof MemberSessionBindingError ? error.code : error instanceof InvocationNotStartedError ? "resource" : message === "NATIVE_PERMISSION_CHANNEL_UNAVAILABLE" ? message : /^IMAGE_INPUT_/.test(message) ? message : /HISTORY_SCOPE/.test(message) ? "HISTORY_SCOPE_DENIED" : message === "WORKSPACE_IDENTITY_CHANGED" ? message : /WORKSPACE/.test(message) ? "WORKSPACE_UNAVAILABLE" : /CONTROL_PROVIDER/.test(message) ? "CONTROL_PROVIDER_UNVERIFIED" : /会话|绑定/.test(message) ? "NATIVE_BINDING_BLOCKED" : "PROVIDER_PREPARE_FAILED";
+      const code = error instanceof MemberSessionBindingError ? error.code : error instanceof InvocationNotStartedError ? "resource" : message === "NATIVE_PERMISSION_CHANNEL_UNAVAILABLE" ? message : message === "ISOLATION_PROBE_UNSUPPORTED" || message === "TOOL_SELF_CHECK_FAILED" ? "TOOL_VERSION_UNVERIFIED" : /^IMAGE_INPUT_/.test(message) ? message : /HISTORY_SCOPE/.test(message) ? "HISTORY_SCOPE_DENIED" : message === "WORKSPACE_IDENTITY_CHANGED" ? message : /WORKSPACE/.test(message) ? "WORKSPACE_UNAVAILABLE" : /CONTROL_PROVIDER/.test(message) ? "CONTROL_PROVIDER_UNVERIFIED" : /会话|绑定/.test(message) ? "NATIVE_BINDING_BLOCKED" : "PROVIDER_PREPARE_FAILED";
       await recordFailure(handle ? "WAITING_RECONCILE" : code, error);
       if (claim && sessions) { try { await sessions.settle(claim, handle ? "blocked" : "unspawned"); } catch { return { ...failure("WAITING_RECONCILE", false), state: "unknown", endedAt: null }; } }
       if (handle) return { ...failure("WAITING_RECONCILE", false), state: "unknown", endedAt: null };
       if (signal.aborted) return { ...failure("cancelled"), state: "cancelled" };
+      if (error instanceof ToolVersionUnverifiedError) return { ...failure(code), cliError: `本机检测到 ${error.detected || "未知版本"}，受管权限目前只验证过 ${error.verified}。` };
+      if (error instanceof MemberSessionBindingError && error.code === "NATIVE_BINDING_CONFIG_CHANGED")
+        return { ...failure(error.code), cliError: `${toolLabel(turn.profile.toolId)} 的服务配置与该成员原会话不同${error.bindingChanges?.length ? `（${(error.bindingChanges as string[]).slice(0, 4).join("、")}${error.bindingChanges.length > 4 ? ` 等 ${error.bindingChanges.length} 项` : ""}）` : "（例如模型、服务地址或密钥）"}，原会话不会发往新的服务。改回原配置后可直接重试，或确认换新会话后重试。`.slice(0, 480) };
+      if (error instanceof ToolSelfCheckFailedError) return { ...failure("TOOL_VERSION_UNVERIFIED"), cliError: `本机 ${error.version.split(/\r?\n/)[0] || "该工具"} 未通过兼容自检：${error.reason}。` };
       return failure(code);
     } finally {
       if (handle && !await handle.release()) throw new Error("WAITING_RECONCILE");

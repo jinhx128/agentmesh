@@ -21,6 +21,9 @@ export function attemptCliReason(attempt?: { state: string; code?: string | null
   return undefined;
 }
 export function deliveryExplanation(kind: string, code?: string | null, cliError?: string): string {
+  // The runtime's own version check, not CLI output.
+  if (code === "TOOL_VERSION_UNVERIFIED" && cliError) return `本次未启动：${cliError}请安装已验证的版本，或改用其他成员。`;
+  if (code === "NATIVE_BINDING_CONFIG_CHANGED" && cliError) return `本次未发送：${cliError}`;
   if (cliError) {
     const context = code === "timeout" ? "调用超时。最后的 CLI 报错：" : kind === "unknown" ? "执行结果待核对。CLI 报错：" : "CLI 报错：";
     return context + cliError;
@@ -30,14 +33,14 @@ export function deliveryExplanation(kind: string, code?: string | null, cliError
   if (code === "WORKSPACE_UNAVAILABLE") return "本次未启动：工作空间目录无法访问，请检查目录是否存在及系统文件访问权限。修复后可修改消息重新发送。";
   if (code === "WORKSPACE_IDENTITY_CHANGED") return "本次未启动：工作空间目录身份与登记记录不一致，请重新选择原目录并核对，再修改消息重新发送。";
   if (code === "NATIVE_PERMISSION_CHANNEL_UNAVAILABLE") return "本次未启动：该成员的工具无法在所选权限下运行。请检查版本或更换支持的工具。";
-  if (code === "NATIVE_RESUME_CHECK_UNAVAILABLE") return "暂时无法核实原工具会话。这条消息尚未发送，稍后可以再次检查原会话。";
-  if (code === "NATIVE_BINDING_CONFIG_CHANGED") return "工具配置或启动环境未通过原会话校验，这条消息还没有发送。点击「检查并继续原会话」可核对并重试。";
+  if (code === "NATIVE_BINDING_CONFIG_CHANGED") return "工具的服务配置与该成员原会话不同，这条消息还没有发送。改回原配置后点「重试」即可；也可以确认换新会话后重试。";
   if (code === "NATIVE_BINDING_BLOCKED") return "本次未启动：原工具会话的上次调用尚未完成安全核对。请查看本条消息的执行回执，确认退出后优先继续原会话。";
   if (code === "NATIVE_BINDING_MISSING") return "本次未启动：原成员会话绑定丢失，请核对备份；不会自动新建或重复发送。";
   if (code === "NATIVE_BINDING_IDENTITY_CHANGED") return "本次未启动：成员会话或工作目录身份已变化，请在成员设置中核对绑定。";
   if (code === "NATIVE_BINDING_PERMISSIONS_CHANGED") return "本次未启动：成员会话私有目录权限发生变化，请核对目录权限。";
   if (code === "PROVIDER_PROTOCOL_INVALID") return "工具已运行，但回复格式、会话身份或原生工具活动未通过校验。请先核对调用证据，避免重复执行。";
   if (code === "PROVIDER_RESPONSE_INVALID") return "成员回复格式不符合要求，其中的操作未执行。原工具会话已保留，可修改消息后重新发送。";
+  if (code === "TOOL_VERSION_UNVERIFIED") return "本次未启动：该成员的工具版本还没有通过受管权限验证。请安装已验证的版本，或改用其他成员。";
   if (code === "PROVIDER_PREPARE_FAILED") return "本次未启动：工具准备失败，请检查工具安装、配置及已有登录。";
   if (code === "PROVIDER_QUOTA_EXHAUSTED") return "模型服务的本周期配额已用完。配额恢复后，可在原会话重试。";
   if (code === "PROVIDER_ACCESS_DENIED") return "模型服务拒绝访问。请检查供应商登录及模型访问权限，然后在原会话重试。";

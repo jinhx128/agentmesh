@@ -52,16 +52,29 @@ export async function readChatHistory(client: StudioApiClient, workspaceId: stri
   return { history, lastPosition };
 }
 
-/** Reading the selected conversation expresses intent to resume a safe restart freeze. */
-export async function refreshConversationConnection(client: StudioApiClient, workspaceId: string, conversationId: string, isCurrent: () => boolean, afterPosition?: number) {
+/** Background read for a conversation the user has not opened yet. It never resumes a freeze:
+ * only opening a conversation expresses that intent. */
+export async function prefetchConversation(client: StudioApiClient, workspaceId: string, conversationId: string) {
+  const route = `/api/v1/conversations/${encodeURIComponent(conversationId)}?workspaceId=${encodeURIComponent(workspaceId)}`;
+  const [conversation, { history, lastPosition }] = await Promise.all([client.getJson<ConversationView>(route), readChatHistory(client, workspaceId, conversationId, () => true)]);
+  return { conversation, history, lastPosition };
+}
+
+/** Reading the selected conversation expresses intent to resume a safe restart freeze.
+ * onConversation receives the header/member view as soon as it arrives, before the history pages. */
+export async function refreshConversationConnection(client: StudioApiClient, workspaceId: string, conversationId: string, isCurrent: () => boolean, afterPosition?: number, onConversation?: (conversation: ConversationView) => void,
+  onFirstRead?: (snapshot: { conversation: ConversationView; history: ConversationTimelinePage; lastPosition?: number }) => void) {
   const route = `/api/v1/conversations/${encodeURIComponent(conversationId)}?workspaceId=${encodeURIComponent(workspaceId)}`;
   const read = async () => {
-    const [conversation, { history, lastPosition }] = await Promise.all([client.getJson<ConversationView>(route), readChatHistory(client, workspaceId, conversationId, isCurrent, { afterPosition })]);
+    const view = client.getJson<ConversationView>(route).then(value => { if (isCurrent()) onConversation?.(value); return value; });
+    const [conversation, { history, lastPosition }] = await Promise.all([view, readChatHistory(client, workspaceId, conversationId, isCurrent, { afterPosition })]);
     return { conversation, history, lastPosition };
   };
   let snapshot = await read();
   if (!isCurrent()) return undefined;
   if (shouldAutoResumeOnOpen(snapshot.conversation)) {
+    // Show the history now; the resume and its re-read only update state.
+    onFirstRead?.(snapshot);
     const revision = snapshot.conversation.revision;
     try {
       await client.postJson<Receipt>(`/api/v1/conversations/${encodeURIComponent(conversationId)}/commands?workspaceId=${encodeURIComponent(workspaceId)}`, {

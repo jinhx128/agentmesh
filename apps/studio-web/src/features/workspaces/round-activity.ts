@@ -28,7 +28,10 @@ function outcome(state: Attempt["state"], code?: string | null, replied = false,
 }
 
 /** Rebuild a round from persisted dispatches and turn receipts, even after reopening the app. */
-export function roundActivity(rootId: string, executions: MessageExecution[], messages: ReadonlyMap<string, TimelineMessage>): RoundActivityEntry[] {
+/** A requeue of the round's request, shown in the round log instead of the chat. */
+export interface RoundRequeue { id: string; at?: string; title: string }
+
+export function roundActivity(rootId: string, executions: MessageExecution[], messages: ReadonlyMap<string, TimelineMessage>, requeues: readonly RoundRequeue[] = []): RoundActivityEntry[] {
   const byExecution = new Map(executions.map(e => [e.id, e]));
   const inputs = [...messages.values()].filter(m => !m.senderParticipantId && (m.id === rootId || byExecution.has(m.executionId ?? ""))).sort((a, b) => a.sequence - b.sequence);
   const entries: RoundActivityEntry[] = [], coveredReplies = new Set<string>(), coveredSteps = new Set<string>();
@@ -73,6 +76,7 @@ export function roundActivity(rootId: string, executions: MessageExecution[], me
   for (const e of executions) for (const step of e.delegations) if (!coveredSteps.has(`${e.id}:${step.id}`)) {
     entries.push({ id: `${e.id}:${step.id}`, participantId: (step.state === "reviewing" && step.reviewerParticipantId) || step.ownerParticipantId, action: stepStates[step.state], assignment: step.request });
   }
+  for (const requeue of requeues) entries.push({ id: `requeue:${requeue.id}`, at: requeue.at, action: requeue.title.replace(/第 \d+ 条消息/, "消息") });
   const timestamp = (entry: RoundActivityEntry) => entry.at ? Date.parse(entry.at) : Infinity;
   return entries.sort((a, b) => timestamp(a) - timestamp(b));
 }

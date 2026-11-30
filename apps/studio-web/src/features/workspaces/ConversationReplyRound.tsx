@@ -1,11 +1,16 @@
 import { useState, type ReactNode } from "react";
 import { Tabs, Tooltip } from "@mantine/core";
 import { attemptCliReason, memberInitial } from "./model.js";
+import { formatElapsed } from "./elapsed.js";
 import { memberRole, roundMembers, type HistoricalRoles, type ReplyRound, type TimelineMessage } from "./reply-rounds.js";
 
-export function ConversationReplyRound({ round, member, renderMessage, statuses, superseded, folded, roles, messages }: {
-  round: ReplyRound; member: (id: string) => string; renderMessage: (m: TimelineMessage, compact: boolean) => ReactNode;
+export function ConversationReplyRound({ round, member, renderMessage, statuses, activity, duration, superseded, folded, roles, messages }: {
+  round: ReplyRound; member: (id: string) => string; renderMessage: (m: TimelineMessage, compact: boolean, duration?: number) => ReactNode;
   messages: ReadonlyMap<string, TimelineMessage>; folded: boolean; roles: HistoricalRoles; statuses: ReactNode; superseded: boolean;
+  /** The round's activity log, shown right below the replies and above their status. */
+  activity?: ReactNode;
+  /** Total time of a finished round, shown after its replies. */
+  duration?: number;
 }) {
   const [choice, setChoice] = useState<string | null>(null);
   const { ids, coordinator, failed } = roundMembers(round);
@@ -14,7 +19,10 @@ export function ConversationReplyRound({ round, member, renderMessage, statuses,
   const final = round.final;
   const opening = final && round.root?.deliveries?.find(d => d.participantId === final.execution.ownerParticipantId)?.outputMessageId;
   const replies = round.replies.filter(m => m.senderParticipantId === selected && (m.id !== opening || m.id === round.final?.messageId));
-  const renderBody = () => replies.map(m => renderMessage(m, multiple));
+  // The round's total time sits in the footer of the reply that finished it.
+  const finishing = round.final?.messageId ?? round.replies.at(-1)?.id;
+  const timedInline = duration !== undefined && replies.some(m => m.id === finishing);
+  const renderBody = () => replies.map(m => renderMessage(m, multiple, m.id === finishing ? duration : undefined));
   const body = <section className="timeline-round" data-round-id={round.id} aria-label="本轮成员回复">
     {folded && (multiple ? <Tabs className="reply-tabs" value={selected} onChange={setChoice} keepMounted={false}>
       <Tabs.List aria-label="切换本轮成员回复">{ids.map(id => {
@@ -31,16 +39,19 @@ export function ConversationReplyRound({ round, member, renderMessage, statuses,
       {ids.map(id => <Tabs.Panel value={id} key={id}>
         {id === selected && <>
           <p className="reply-member-name">{member(id)}{id === roles.roundLead && <small> · 本轮协调者</small>}</p>
-          {replies.length ? renderBody() : <p className="reply-placeholder">{emptyLabel(id, failed, round, messages)}</p>}
+          {replies.length ? renderBody() : (() => { const label = emptyLabel(id, failed, round, messages); return label && <p className="reply-placeholder">{label}</p>; })()}
+          {activity}
         </>}
       </Tabs.Panel>)}
-    </Tabs> : renderBody())}
+    </Tabs> : <>{renderBody()}{activity}</>)}
     {statuses}
+    {duration !== undefined && !timedInline && <p className="round-duration" title="从发送到最后一条回复的总耗时">用时 {formatElapsed(duration)}</p>}
   </section>;
   return superseded ? <details className="timeline-message-version"><summary>旧版本 · 成员回复</summary>{body}</details> : body;
 }
 
-function emptyLabel(id: string, failed: ReadonlySet<string>, round: ReplyRound, messages: ReadonlyMap<string, TimelineMessage>) {
+/** A reason to show where a member has no reply yet; undefined when there is nothing to explain. */
+function emptyLabel(id: string, failed: ReadonlySet<string>, round: ReplyRound, messages: ReadonlyMap<string, TimelineMessage>): string | undefined {
   const dispatches = [round.root, ...round.executions.flatMap(e => [...e.delegations.map(d => d.dispatchMessageId), e.closingMessageId].map(key => key ? messages.get(key) : undefined))];
   for (const msg of dispatches.reverse()) {
     const delivery = msg?.deliveries?.find(d => d.participantId === id);
@@ -54,5 +65,5 @@ function emptyLabel(id: string, failed: ReadonlySet<string>, round: ReplyRound, 
   const skipped = round.executions.flatMap(e => e.nonParticipation ?? []).find(p => p.participantId === id);
   if (skipped) return `本轮未参与：${skipped.reason}`;
   if (!round.root) return "当前记录中没有该成员的回复，可向上滚动查看更早记录。";
-  return "暂无回复";
+  return undefined;
 }

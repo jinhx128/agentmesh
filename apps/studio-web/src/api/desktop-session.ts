@@ -17,6 +17,19 @@ export async function inspectDesktopWork(client: StudioApiClient): Promise<Deskt
   }
   return impact;
 }
+/** Keeps reading until the local service answers, so a quit dialog opened while the proxy restarts recovers by itself. */
+export function watchDesktopWork(client: StudioApiClient, onImpact: (impact: DesktopWorkImpact) => void, onRetry: () => void, intervalMs = 2000): () => void {
+  let active = true, timer: ReturnType<typeof setTimeout> | undefined;
+  const read = () => {
+    void inspectDesktopWork(client).then(impact => { if (active) onImpact(impact); }).catch(() => {
+      if (!active) return;
+      onRetry();
+      timer = setTimeout(read, intervalMs);
+    });
+  };
+  read();
+  return () => { active = false; clearTimeout(timer); };
+}
 export async function stopInspectedDesktopRuntime(
   client: StudioApiClient,
   impact: DesktopWorkImpact | undefined,

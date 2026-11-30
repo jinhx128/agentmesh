@@ -13,7 +13,9 @@ import { MessageProgress } from "./MessageProgress.js";
 import { IntentMessageActions } from "./IntentMessageActions.js";
 import { ConversationReplyRound } from "./ConversationReplyRound.js";
 import { useReplyDisplay } from "./ReplyDisplayPreference.js";
-import { coordinatorReport, historicalRoles, memberRole, replyRows, roundPhase } from "./reply-rounds.js";
+import { coordinatorReport, historicalRoles, memberRole, replyRows, roundPhase, type ReplyRound } from "./reply-rounds.js";
+import type { RoundRequeue } from "./round-activity.js";
+import { timeOf } from "./elapsed.js";
 import { isOrdinaryRun, MessageExecutionStatus } from "./MessageExecutionStatus.js";
 import { coordinatedLabel } from "./composer.js";
 import { RequestCloseAction } from "./RequestCloseAction.js";
@@ -31,7 +33,17 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
   const member = (id: string) => conversation.participants.find(p => p.id === id)?.name ?? "已退出成员";
   const visible = messages.filter(message => !message.internal || !message.executionId);
   const lookup = new Map([...(conversation.transport?.messages ?? []), ...messages].map(m => [m.id, m]));
-  const renderEvidence = (id: string, readOnly = false) => {
+  /** Retry is offered only while the server confirms every attempt never started. */
+  const retryControls = (id: string, readOnly = false) => {
+    const evidence = receipts?.get(id);
+    if (!evidence || typeof evidence === "string") return null;
+    const message = lookup.get(id), latest = evidence.attempts.at(-1);
+    if (readOnly || !evidence.canRetry || message?.status !== "failed") return null;
+    return evidence.nextAction === "check_binding" && latest
+      ? <BindingRetryActions key={id} messageId={id} member={conversation.participants.find(p => p.id === message.deliveries?.find(d => d.turnId === latest.id)?.participantId)} attemptEpoch={latest.epoch} onCommand={onCommand}/>
+      : <Button size="compact-xs" onClick={() => void onCommand({ kind: "retry", messageId: id }).catch(failure => setCommandError(failure instanceof Error ? failure.message : "重试未完成，请核对后再试。"))}>重试这条消息</Button>;
+  };
+  const renderEvidence = (id: string, readOnly = false, includeRetry = true) => {
     const evidence = receipts?.get(id);
     if (typeof evidence === "string") return <span role="alert">{evidence}</span>;
     if (!evidence) return <span>读取证据中…</span>;
@@ -42,22 +54,29 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
       {message?.classificationAttempts?.map(attempt => <p key={attempt.id}>旧版判断 · {statusName(attempt.state)}{attempt.code ? ` · ${attempt.code}` : ""}{attempt.processGroup ? ` · 进程组 ${attempt.processGroup.pid}` : ""}</p>)}
       {evidence.attempts.map((attempt, index) => <p key={attempt.id}>第 {index + 1} 次 · {statusName(attempt.state)}{attempt.unspawned ? " · 确认未启动" : attempt.state === "succeeded" ? "" : attempt.startedAt ? " · 已启动" : " · 可能已执行"}{attempt.cliError && <span className="execution-step-reason">{deliveryExplanation(attempt.state, attempt.code, attempt.cliError)}</span>}</p>)}
       {evidence.nextAction === "permit_recovery" && <Button size="compact-xs" onClick={onRecovery}>打开恢复中心</Button>}
-      {!readOnly && evidence.canRetry && message?.status === "failed" && (evidence.nextAction === "check_binding" && latest
-        ? <BindingRetryActions checkOnly={evidence.code === "NATIVE_RESUME_CHECK_UNAVAILABLE"} key={id} messageId={id} member={conversation.participants.find(p => p.id === message.deliveries?.find(d => d.turnId === latest.id)?.participantId)} attemptEpoch={latest.epoch} onCommand={onCommand}/>
-        : <Button size="compact-xs" onClick={() => void onCommand({ kind: "retry", messageId: id }).catch(failure => setCommandError(failure instanceof Error ? failure.message : "重试未完成，请核对后再试。"))}>重试这条消息</Button>)}
+      {includeRetry && retryControls(id, readOnly)}
     </div>;
   };
   const timeline: ConversationTimelineEntry[] = entries ?? visible.map(message => ({ type: "message", message, position: message.sequence }));
   const legacy = timeline.filter((entry): entry is Extract<ConversationTimelineEntry, { type: "system" }> => entry.type === "system" && !!entry.legacy);
   const { rows, rounds, byReply } = replyRows(timeline, lookup, conversation.executions ?? [], folded);
   const [openRecords, setOpenRecords] = useState<ReadonlySet<string>>(() => new Set());
-  const activity = (rootId: string, status?: ReactNode) => {
+  // Requeues are bookkeeping: keep them in their request's log, not as chat rows.
+  const requeues = new Map<string, RoundRequeue[]>();
+  for (const entry of timeline) if (entry.type === "system" && entry.event.kind === "conversation.retry" && typeof entry.event.payload?.messageId === "string") {
+    const list = requeues.get(entry.event.payload.messageId) ?? [];
+    list.push({ id: String(entry.event.sequence), at: entry.event.createdAt, title: entry.event.notice?.title ?? "消息已重新排队" });
+    requeues.set(entry.event.payload.messageId, list);
+  }
+  /** The current wait starts at the latest requeue, not at the original send. */
+  const waitStart = (rootId: string, sent?: string | null) => requeues.get(rootId)?.map(item => item.at).filter((at): at is string => !!at).sort().at(-1) ?? sent;
+  const activity = (rootId: string, status?: ReactNode, toggle = true) => {
     const key = conversation.id + ":" + rootId;
     return <RoundActivity key={key} open={openRecords.has(key)} onToggle={() => setOpenRecords(current => {
       const next = new Set(current);
       if (next.has(key)) next.delete(key); else next.add(key);
       return next;
-    })} records={() => roundActivity(rootId, rounds.get(rootId)?.executions ?? [], lookup)} member={member}>{status}</RoundActivity>;
+    })} records={() => roundActivity(rootId, rounds.get(rootId)?.executions ?? [], lookup, requeues.get(rootId))} member={member} toggle={toggle}>{status}</RoundActivity>;
   };
   const superseded = new Set(conversation.messageRevisionStatus?.supersededMessageIds);
   const unknownRoots = new Set(conversation.primaryChange?.reasons.filter(r => r.code === "RESULT_UNKNOWN").map(r => r.messageId));
@@ -70,7 +89,7 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     if (m.status === "unknown") unknownRoots.add(m.id);
     if (m.executionId && (m.status === "unknown" || m.attempts?.some(a => a.state === "unknown"))) unknownExecutions.add(m.executionId);
   }
-  const renderMessage = (message: Message, compact = false) => {
+  const renderMessage = (message: Message, compact = false, duration?: number) => {
     const round = byReply.get(message.id);
     const roles = historicalRoles(round ? round.root : message, conversation);
     const failureCode = message.attempts?.at(-1)?.code, name = message.senderParticipantId ? member(message.senderParticipantId) : "你";
@@ -102,7 +121,7 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
           {waitingForStop && <span>等待原请求停止 · 暂未发送修正版</span>}
           {deliveryProblem && <details onToggle={event => { if (event.currentTarget.open) { onSelectReceipt?.(old ? undefined : message.id); onEvidence(message.id); } }}><summary>查看详情</summary>{renderEvidence(message.id, old)}</details>}
         </div>}
-        <MessageFooter message={message} body={body} revision={conversation.revision} superseded={old} disabled={!!conversation.pendingControl || conversation.state === "deleted"}
+        <MessageFooter message={message} body={body} duration={duration} revision={conversation.revision} superseded={old} disabled={!!conversation.pendingControl || conversation.state === "deleted"}
           allowQueueEdit={!conversation.capabilities?.messageRevisions} onRevise={canRevise ? () => onEdit(message) : undefined} onCommand={onCommand}/>
       </div>
       {work && <RequestCloseAction closure={conversation.requestClosures?.find(item => item.workItemId === work.goal.id)} conversation={conversation} onCommand={onCommand}/>}
@@ -112,15 +131,15 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
   const queue = conversation.transport?.queue;
   const processing = conversation.state === "active" && !conversation.pendingControl;
   const waitingForConnection = reconnecting || queue?.frozen && queue.reason === "service_restart";
-  const progress = new Map<string, { label: string; showLabel?: boolean }>();
+  const progress = new Map<string, { label: string; showLabel?: boolean; since?: string | null }>();
   const content = rows.map(row => {
-    if (row.type === "system") return <SystemNotice key={`system:${row.event.sequence}`} entry={row}/>;
+    if (row.type === "system") return row.event.kind === "conversation.retry" ? null : <SystemNotice key={`system:${row.event.sequence}`} entry={row}/>;
     if (row.type === "message") {
       const message = row.message;
       if (!message.senderParticipantId && !rounds.get(message.id)?.executions.length && ["queued", "running"].includes(message.status)
         && (!message.intentStatus || message.intentStatus === "classified") && processing && (!queue?.frozen || waitingForConnection)
         && !superseded.has(message.id) && !conversation.messageRevisionStatus?.waitingMessageIds.includes(message.id)) {
-        progress.set(message.id, { label: waitingForConnection ? "已排队 · 等待重连" : message.status === "queued" ? "排队中" : "处理中" });
+        progress.set(message.id, { label: waitingForConnection ? "已排队 · 等待重连" : message.status === "queued" ? "排队中" : "处理中", since: waitStart(message.id, message.createdAt) });
       }
       if (!rounds.has(message.id) && !message.internal && !message.senderParticipantId && message.deliveries?.length && !progress.has(message.id)) {
         return <div key={message.id}>{renderMessage(message)}{activity(message.id)}</div>;
@@ -131,19 +150,20 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     const active = round.executions.filter(e => isOrdinaryRun(e, conversation, unknownRoots.has(round.id) || unknownExecutions.has(e.id)));
     if (processing && !queue?.frozen && !superseded.has(round.id)) {
       const phase = roundPhase(round, active, lookup, member);
-      if (phase) progress.set(round.id, { label: phase, showLabel: true });
+      if (phase) progress.set(round.id, { label: phase, showLabel: true, since: waitStart(round.id, round.root?.createdAt) });
     }
-    const statuses = round.executions.filter(e => !active.includes(e)).map(execution => <MessageExecutionStatus key={execution.id} execution={execution} conversation={conversation} messages={lookup} onCommand={onCommand} onDetails={onEvidence} onSelectReceipt={onSelectReceipt} superseded={superseded.has(round.id)} renderEvidence={renderEvidence}/>);
+    const statuses = round.executions.filter(e => !active.includes(e)).map(execution => <MessageExecutionStatus key={execution.id} execution={execution} conversation={conversation} messages={lookup} onCommand={onCommand} onDetails={onEvidence} onSelectReceipt={onSelectReceipt} superseded={superseded.has(round.id)} renderEvidence={(id, readOnly) => renderEvidence(id, readOnly, false)} renderRetry={retryControls}/>);
     return <ConversationReplyRound key={`round:${round.id}`} round={round} messages={lookup} folded={folded} roles={historicalRoles(round.root, conversation)} member={member} renderMessage={renderMessage}
-      statuses={<>{statuses}{!progress.has(round.id) && activity(round.id)}</>} superseded={superseded.has(round.id)}/>;
+      statuses={statuses} activity={activity(round.id, progress.has(round.id) ? <MessageProgress {...progress.get(round.id)!}/> : undefined)} duration={progress.has(round.id) ? undefined : roundDuration(round, lookup, waitStart(round.id, round.root?.createdAt))} superseded={superseded.has(round.id)}/>;
   });
   return <div className="conversation-timeline" role="log" aria-label="当前会话全部成员的统一消息记录">
     {commandError && <Alert color="orange">{commandError}</Alert>}
     {!!legacy.length && <details className="timeline-early-events"><summary>早期操作记录（未记录时间）</summary>{legacy.map(entry => <SystemNotice key={entry.event.sequence} entry={entry}/>)}</details>}
     {content}
     {!visible.length && <div className="timeline-empty"><h2>从一个问题开始</h2><p>你和成员的消息会出现在这里。</p></div>}
-    {progress.size > 0 && <div className="timeline-progress-footer">
-      {Array.from(progress, ([id, props]) => activity(id, <MessageProgress {...props}/>))}
+    {/* A request with a reply round shows its progress on that round's 详细记录 line. */}
+    {[...progress.keys()].some(id => !rounds.has(id)) && <div className="timeline-progress-footer">
+      {Array.from(progress).filter(([id]) => !rounds.has(id)).map(([id, props]) => activity(id, <MessageProgress {...props}/>, false))}
     </div>}
   </div>;
 }
@@ -166,4 +186,14 @@ function SystemNotice({ entry }: { entry: Extract<ConversationTimelineEntry, { t
       <Popover.Dropdown className="timeline-system-details" aria-label={`${notice.title}详情`}><strong>{notice.title}</strong><span className="timeline-system-source">{entry.legacy ? "旧版记录 · 时间和详情未完整记录" : `操作来源：${actor}`}</span>{notice.details.map((detail, index) => <p key={index}>{detail}</p>)}</Popover.Dropdown>
     </Popover>
   </div>;
+}
+
+/** From sending the request to the last reply or attempt that ended; undefined while unknown. */
+export function roundDuration(round: ReplyRound, lookup: ReadonlyMap<string, Message>, since: string | null | undefined = round.root?.createdAt): number | undefined {
+  const start = timeOf(since);
+  if (start === undefined || !round.replies.length) return undefined;
+  const sources = [round.root, ...[...lookup.values()].filter(message => round.executions.some(execution => execution.id === message.executionId))];
+  const ends = [...round.replies.map(reply => timeOf(reply.createdAt)), ...sources.flatMap(message => (message?.attempts ?? []).map(attempt => timeOf(attempt.endedAt)))]
+    .filter((value): value is number => value !== undefined && value >= start);
+  return ends.length ? Math.max(...ends) - start : undefined;
 }

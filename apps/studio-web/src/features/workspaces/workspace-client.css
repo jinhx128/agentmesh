@@ -584,3 +584,31 @@
 
 .execution-cli-errors { margin: 4px 0; padding: 0; list-style: none; color: var(--mantine-color-red-8); font-size: 13px; line-height: 1.5; text-align: left; overflow-wrap: anywhere; }
 .execution-cli-errors li + li { margin-top: 3px; }
+.timeline-connection-note{display:flex;align-items:center;justify-content:center;gap:8px;margin:8px 30px 16px;color:#64718a;font-size:12px;line-height:1.5;text-align:center}.timeline-connection-note svg{flex-shrink:0}.conversation-pending{display:flex;flex-direction:column}.conversation-loading-body{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:flex-end;padding-bottom:8px}.conversation-composer-placeholder{color:#9aa3b2;font-size:13px;padding:14px 16px}
+/* Workspace rows get a hover too, one step lighter than a conversation row (#e8ebf2). */
+.workspace-group-heading{border-radius:8px;transition:background-color .12s}
+.workspace-group-heading:hover,.workspace-group-heading:has(.workspace-group-toggle:focus-visible){background:#eef0f6}
+.workspace-group-toggle{cursor:pointer}
+.workspace-group-toggle:focus-visible{outline:none}
+.message-execution-status.is-terminal > .message-execution-retry{margin:2px 0}
+.message-execution-retry:empty{display:none}
+.timeline-round .reply-member-name + .round-activity{margin:2px 0 8px}
+.timeline-elapsed{font-variant-numeric:tabular-nums;font-size:12px;color:var(--mantine-color-dimmed);letter-spacing:.02em}
+.round-duration{margin:6px 0 0;font-size:11px;color:#8b95a5;font-variant-numeric:tabular-nums}
+/* A single-member round shows its reply beside an avatar (27px + 8px gap). Its log, status,
+   retry and total time line up with the reply bubble rather than the avatar. Multi-member
+   rounds use compact replies without an avatar column and need no indent. */
+.timeline-round{--reply-indent:35px}
+.timeline-round:not(:has(> .reply-tabs)) > :not(.timeline-message):not(.timeline-message-version){margin-inline-start:var(--reply-indent);max-width:calc(100% - var(--reply-indent))}
+.timeline-round:not(:has(> .reply-tabs)) > .message-execution-status.is-terminal{width:min(calc(100% - var(--reply-indent)),640px);justify-self:start}
+/* Unread replies: a small dot where the delete button appears on hover. */
+.workspace-unread-dot{flex:none;width:7px;height:7px;border-radius:50%;background:#3b6fe0}
+.workspace-conversation-link>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.workspace-conversation-link .workspace-unread-dot{position:absolute;right:15px;top:50%;transform:translateY(-50%)}
+.workspace-group-toggle .workspace-unread-dot{margin-left:auto}
+.workspace-group-toggle .workspace-unread-dot + small{margin-left:8px}
+/* The delete button only shows on the row being pointed at or focused. */
+.workspace-conversation-delete{opacity:0;pointer-events:none;transition:opacity .12s}
+.workspace-conversation-row:hover .workspace-conversation-delete,.workspace-conversation-row:focus-within .workspace-conversation-delete{opacity:1;pointer-events:auto}
+.workspace-conversation-row:hover .workspace-unread-dot,.workspace-conversation-row:focus-within .workspace-unread-dot{opacity:0}
+.timeline-message-meta .round-duration{margin:0;font-size:inherit;color:inherit}

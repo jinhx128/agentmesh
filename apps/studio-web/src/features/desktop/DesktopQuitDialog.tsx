@@ -1,7 +1,7 @@
 import { Alert, Button, Group, Modal, Stack, Text } from "@mantine/core";
 import { useEffect, useMemo, useState } from "react";
 import { createStudioApiClient } from "../../api/client.js";
-import { stopInspectedDesktopRuntime, inspectDesktopWork, type DesktopWorkImpact } from "../../api/desktop-session.js";
+import { stopInspectedDesktopRuntime, watchDesktopWork, type DesktopWorkImpact } from "../../api/desktop-session.js";
 
 export function DesktopQuitDialog() {
   const client = useMemo(() => createStudioApiClient(), []);
@@ -10,6 +10,7 @@ export function DesktopQuitDialog() {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [runtimeStopped, setRuntimeStopped] = useState(false);
+  const [inspectRetrying, setInspectRetrying] = useState(false);
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) return;
     let disposed = false;
@@ -19,6 +20,7 @@ export function DesktopQuitDialog() {
         if (disposed) return;
         setImpact(undefined);
         setError(undefined);
+        setInspectRetrying(false);
         setOpened(true);
       });
       if (disposed) release(); else unlisten = release;
@@ -27,12 +29,8 @@ export function DesktopQuitDialog() {
   }, []);
   useEffect(() => {
     if (!opened) return;
-    let active = true;
     void import("@tauri-apps/api/core").then(({ invoke }) => invoke("desktop_quit_presented")).catch(() => {});
-    void inspectDesktopWork(client).then(value => { if (active) setImpact(value); }).catch(() => {
-      if (active) setError("无法读取后台状态。请取消后重新打开退出窗口。");
-    });
-    return () => { active = false; };
+    return watchDesktopWork(client, value => { setImpact(value); setInspectRetrying(false); }, () => setInspectRetrying(true));
   }, [opened, client]);
   const cancel = async () => {
     try {
@@ -65,7 +63,7 @@ export function DesktopQuitDialog() {
       {runtimeStopped ? !error && <Text size="sm">正在等待桌面代理退出…</Text> : impact ? <>
         <Text size="sm">进行中 {impact.activeCalls} 项，待核对 {impact.unknownCalls} 项。</Text>
         {impact.workspaces.map(workspace => <Text key={workspace.path} size="xs">{workspace.path}：进行中 {workspace.activeCalls}，待核对 {workspace.unknownCalls}</Text>)}
-      </> : !error && <Text size="sm">正在读取后台状态…</Text>}
+      </> : !error && <Text size="sm">{inspectRetrying ? "暂时无法读取后台状态，本地服务恢复后会自动继续…" : "正在读取后台状态…"}</Text>}
       {error && <Alert color="red">{error}</Alert>}
       <Group justify="flex-end">
         <Button variant="default" disabled={!canCancel} onClick={() => void cancel()}>取消</Button>

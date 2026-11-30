@@ -5,7 +5,6 @@ import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpath
 import os from "node:os";
 import path from "node:path";
 import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
-import { desktopGuiEnvironment } from "../packages/runtime/src/conversations/desktop-launch.js";
 import { prepareConversationProvider } from "../packages/runtime/src/conversations/provider.js";
 import { ConversationExecutor } from "../packages/runtime/src/conversations/executor.js";
 import { NativeConversationRunner } from "../packages/runtime/src/conversations/native-runner.js";
@@ -78,7 +77,7 @@ else{emit({type:'text',sessionID:id,part:{type:'text',text}});emit({type:'step_f
   } finally { await executor.stop(); await service.close(); process.env.PATH = oldPath; rmSync(root, { recursive: true, force: true }); }
 }
 
-for (const tool of ["claude-code-cli", "opencode-cli"]) test(tool + " preserves the original session across identical atomic config saves and refuses changed contents", () => fixture(tool, async f => {
+for (const tool of ["claude-code-cli", "opencode-cli"]) test(tool + " preserves the original session across identical atomic config saves and refuses a changed service route", () => fixture(tool, async f => {
   const savedHome = process.env.HOME; process.env.HOME = f.root;
   try {
     const file = path.join(f.root, tool === "claude-code-cli" ? ".claude/settings.json" : ".config/opencode/opencode.json");
@@ -88,7 +87,7 @@ for (const tool of ["claude-code-cli", "opencode-cli"]) test(tool + " preserves 
     assert.equal(f.api.store.read(f.workspaceId, f.conversationId).turns!.at(-1)!.state, "succeeded");
     const calls = readFileSync(f.root + "/calls.jsonl", "utf8").trim().split("\n").map(l => JSON.parse(l));
     assert.equal(calls.length, 2); assert.equal(calls[1].id, prior.sessionId); assert.equal(calls[1].resumed, true); assert.equal(calls[1].seed, true);
-    writeFileSync(file, '{"model":"different"}'); await f.send("SHOULD_NOT_RUN");
+    writeFileSync(file, tool === "claude-code-cli" ? '{"env":{"ANTHROPIC_BASE_URL":"https://other.invalid"}}' : '{"provider":{"other":{}}}'); await f.send("SHOULD_NOT_RUN");
     const last = f.api.store.read(f.workspaceId, f.conversationId).transport!.messages.at(-1)!.attempts!.at(-1)!;
     assert.equal(last.code, "NATIVE_BINDING_CONFIG_CHANGED"); assert.equal(last.unspawned, true);
     assert.equal(readFileSync(f.root + "/calls.jsonl", "utf8").trim().split("\n").length, 2);
@@ -225,25 +224,4 @@ for (const missing of [false, true]) test(`OpenCode 2 confirmed timeout ${missin
       assert.equal(retried.at(-1).id, before.sessionId); assert.equal(retried.at(-1).resumed, true);
     }
   } finally { await short.stop(); }
-}));
-
-
-test("desktop uses the verified GUI launch environment for an old Claude ID without forwarding the terminal route", { skip: process.platform !== "darwin" }, () => fixture("claude-code-cli", async f => {
-  const saved = { ...process.env };
-  try {
-    process.env.HOME = f.root;
-    process.env.__CFBundleIdentifier = "dev.agentmesh.studio.workspaceclient.verified";
-    await f.send("SEED_MEMORY");
-    const file = f.bindingFile(), binding = JSON.parse(readFileSync(file, "utf8"));
-    const profile = f.api.store.read(f.workspaceId, f.conversationId).turns!.at(-1)!.profile;
-    // Seed the exact digest this native ID would have recorded under a Finder launch.
-    const original = await prepareConversationProvider(profile, { baseEnv: desktopGuiEnvironment(process.env) });
-    binding.configHash = original.identityHash; writeFileSync(file, JSON.stringify(binding));
-    process.env.TEST_AGENTMESH_TERMINAL_ROUTE = "fixture";
-    await f.send("FOLLOW_UP");
-    const calls = readFileSync(f.root + "/calls.jsonl", "utf8").trim().split("\n").map(line => JSON.parse(line));
-    assert.equal(calls.length, 2); assert.equal(calls[1].id, binding.sessionId); assert.equal(calls[1].resumed, true);
-    assert.equal(calls[1].shellRoute, false);
-    assert.equal(process.env.TEST_AGENTMESH_TERMINAL_ROUTE, "fixture");
-  } finally { process.env = saved; }
 }));

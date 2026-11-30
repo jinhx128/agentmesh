@@ -33,3 +33,10 @@ test("retry preserves the previous attempt without attributing it to an unverifi
   const root = message(1, { createdAt: at(1), addressedParticipantIds: ["alpha", "beta"], deliveries: [], attempts: [{ id: "old", epoch: 1, state: "failed", code: "PROVIDER_PREPARE_FAILED", unspawned: true, startedAt: null, endedAt: at(2) }] });
   assert.deepEqual(roundActivity(root.id, [], new Map([[root.id, root]])).at(-1), { id: "old:end", at: at(2), participantId: undefined, action: "处理失败" });
 });
+
+test("a requeue is listed in the request's log in time order, without the chat-level message number", () => {
+  const root = { id: "root", sequence: 1, text: "hi", addressedParticipantIds: ["a"], status: "running", createdAt: "2026-11-29T00:34:00.000Z", deliveries: [] } as unknown as TimelineMessage;
+  const entries = roundActivity("root", [], new Map([["root", root]]), [{ id: "9", at: "2026-11-29T02:01:33.000Z", title: "第 1 条消息已重新排队" }]);
+  assert.deepEqual(entries.map(entry => entry.action), ["消息已发送", "消息已重新排队"]);
+  assert.equal(entries[1].at, "2026-11-29T02:01:33.000Z");
+});

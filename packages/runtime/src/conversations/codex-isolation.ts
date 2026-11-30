@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parse } from "smol-toml";
@@ -7,7 +7,17 @@ import type { PreparedAdapterInvocation } from "../adapters/invocation.js";
 import { roomDirectory } from "../rooms/transactions.js";
 
 // These keys are verified against Codex 0.167's strict config schema and a native
-// positive/negative probe. Authentication and routing remain provider-owned.
+// positive/negative probe, and re-verified on 0.172 (which ignores the removed
+// features.collab). Authentication and routing remain provider-owned.
+/** Each verified version keeps its own contract so evidence never carries across versions. */
+export const CODEX_ISOLATION_CONTRACTS: Readonly<Record<string, string>> = {
+  "0.167.0": "codex-text-only-0.167.0-v1",
+  "0.172.0": "codex-text-only-0.172.0-v1",
+};
+export function codexIsolationContract(versionOutput: string): string | undefined {
+  const version = /^codex-cli (\d+\.\d+\.\d+)(?:\s|$)/.exec(versionOutput.trim())?.[1];
+  return version ? CODEX_ISOLATION_CONTRACTS[version] : undefined;
+}
 export const CODEX_ISOLATION_OVERRIDES = [
   "project_doc_max_bytes=0", "skills.include_instructions=false", "skills.bundled.enabled=false",
   "memories.use_memories=false", "memories.generate_memories=false", "notify=[]", "web_search=\"disabled\"",
@@ -88,6 +98,20 @@ export function codexIsolationArguments(home: string, disabledMcp: string[]): st
   ].flatMap(value => ["-c", value])];
 }
 
+/** A file AgentMesh generates in the member's private home: rewritten when a newer release or the
+ * user's catalog produces different content, but never followed through a link. */
+function ownedFile(file: string, content: string, code: string) {
+  if (existsSync(file) || isLink(file)) {
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(code);
+    if (readFileSync(file, "utf8") === content) return;
+  }
+  const temporary = `${file}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(temporary, content, { mode: 0o600, flag: "wx" });
+  renameSync(temporary, file);
+}
+function isLink(file: string) { try { return lstatSync(file).isSymbolicLink(); } catch { return false; } }
+
 function reference(file: string, target: string) {
   try {
     const stat = lstatSync(file);
@@ -111,19 +135,10 @@ export function prepareCodexIsolatedInvocation(invocation: PreparedAdapterInvoca
     // become available later without AgentMesh opening the credential file.
     reference(path.join(home, name), target);
   }
-  const instructions = path.join(home, "agentmesh-instructions.md");
-  if (existsSync(instructions)) {
-    const stat = lstatSync(instructions);
-    if (!stat.isFile() || stat.isSymbolicLink() || readFileSync(instructions, "utf8") !== INSTRUCTIONS) throw new Error("CODEX_ISOLATION_INSTRUCTIONS_CHANGED");
-  } else writeFileSync(instructions, INSTRUCTIONS, { mode: 0o600, flag: "wx" });
+  ownedFile(path.join(home, "agentmesh-instructions.md"), INSTRUCTIONS, "CODEX_ISOLATION_INSTRUCTIONS_CHANGED");
   // apply_patch and model-advertised tools can bypass feature toggles. Use an
   // explicit text-only catalog rather than inheriting those model defaults.
-  const catalog = codexIsolationCatalog(model, sources);
-  const catalogFile = path.join(home, "agentmesh-models.json");
-  if (existsSync(catalogFile)) {
-    const stat = lstatSync(catalogFile);
-    if (!stat.isFile() || stat.isSymbolicLink() || readFileSync(catalogFile, "utf8") !== catalog) throw new Error("CODEX_ISOLATION_CATALOG_CHANGED");
-  } else writeFileSync(catalogFile, catalog, { mode: 0o600, flag: "wx" });
+  ownedFile(path.join(home, "agentmesh-models.json"), codexIsolationCatalog(model, sources), "CODEX_ISOLATION_CATALOG_CHANGED");
   invocation.command.splice(2, 0, ...codexIsolationArguments(home, disabledMcp));
   invocation.env = { ...invocation.env, CODEX_HOME: home, CODEX_SQLITE_HOME: home };
   return invocation;

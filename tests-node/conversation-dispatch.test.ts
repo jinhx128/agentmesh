@@ -46,7 +46,7 @@ test("dispatch serializes each participant, blocks a busy primary switch and per
   const calls: Parameters<ConversationTurnRunner["run"]>[0][] = [];
   const executor = new ConversationExecutor(api, { async run(input) { calls.push(input); if (calls.length === 1) await held; return done(`reply ${input.turn.participantId}`); } });
   try {
-    const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace), created = await client.create({ workspaceId: ws.id, title: "dispatch", mode: "team", primaryParticipantIndex: 0,
+    const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace), created = await client.create({ workspaceId: ws.id, title: "dispatch", mode: "team", primaryParticipantIndex: 0, primaryCoordination: false,
       participants: ["A", "B"].map(name => ({ profileId: "direct", name, responsibility: "work", profile: { toolId: "claude-code-cli", model: "test", reasoningEffort: "none" } })) });
     const c = created.conversationId, first = await client.send(ws.id, c, "A first"), second = await client.send(ws.id, c, "A queued");
     await executor.tick(); assert.equal(calls.length, 1); assert.equal(calls[0].turn.messageId, first.messageId);
@@ -84,7 +84,7 @@ test("pause bypasses occupied slots and only reports paused after active process
     if (input.signal.aborted) cancelled(); else input.signal.addEventListener("abort", cancelled, { once: true });
   }); } });
   try {
-    const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace), created = await client.create({ workspaceId: ws.id, title: "pause", mode: "team", primaryParticipantIndex: 0,
+    const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace), created = await client.create({ workspaceId: ws.id, title: "pause", mode: "team", primaryParticipantIndex: 0, primaryCoordination: false,
       participants: ["A", "B"].map(name => ({ profileId: "direct", name, responsibility: "work", profile: { toolId: "claude-code-cli", model: "test", reasoningEffort: "none" } })) });
     const c = created.conversationId;
     const b = (await client.show(ws.id, c)).participants[1].id;
@@ -95,8 +95,49 @@ test("pause bypasses occupied slots and only reports paused after active process
     value = await client.show(ws.id, c); assert.equal(value.state, "active"); assert.equal(value.transport!.queue.frozen, true);
     await executor.tick(); await executor.idle(); value = await client.show(ws.id, c);
     assert.equal(value.state, "paused"); assert.equal(value.transport!.messages[0].status, "cancelled"); assert.equal(value.transport!.messages[1].status, "queued"); assert.equal(value.transport!.messages[2].status, "cancelled"); assert.equal(calls, 2);
+    // B's CLI had started before the pause, so the stopped request stays locked.
+    assert.equal(value.editableMessageId, null);
+    await assert.rejects(client.command(ws.id, c, { kind: "message.revise", messageId: value.transport!.messages[2].id, expectedMessageRevision: 0, text: "changed", participantIds: [b], attachmentIds: [], routingVersion: 1, expectedPrimaryRevision: value.primaryRevision }, "locked-edit", value.revision), /MESSAGE_REVISION_LOCKED/);
+    value = await client.show(ws.id, c);
     await client.command(ws.id, c, { kind: "delete" }, "delete", value.revision);
     await assert.rejects(client.show(ws.id, c), /NOT_FOUND/);
     await executor.tick(); assert.equal(calls, 2);
+  } finally { await executor.stop(); await service.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("with default coordination a lone @B waits behind the busy primary and stays editable when paused before it is claimed", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-dispatch-default-"))), workspace = path.join(root, "workspace"); mkdirSync(workspace);
+  const api = createConversationApi({ root: path.join(root, "client-v1"), validateProfile: async profile => profile });
+  const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
+  const calls: string[] = [];
+  const executor = new ConversationExecutor(api, { run(input) { calls.push(input.turn.messageId); return new Promise(resolve => {
+    const cancelled = () => resolve({ state: "cancelled", code: "cancelled", text: "", unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() });
+    if (input.signal.aborted) cancelled(); else input.signal.addEventListener("abort", cancelled, { once: true });
+  }); } });
+  try {
+    const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace), created = await client.create({ workspaceId: ws.id, title: "default", mode: "team", primaryParticipantIndex: 0,
+      participants: ["A", "B"].map(name => ({ profileId: "direct", name, responsibility: "work", profile: { toolId: "claude-code-cli", model: "test", reasoningEffort: "none" } })) });
+    const c = created.conversationId, [a, b] = (await client.show(ws.id, c)).participants;
+    const first = await client.send(ws.id, c, "A running"), lone = await client.send(ws.id, c, "B waits", "lone-b", [b.id]);
+    for (let i = 0; i < 3; i++) await executor.tick();
+    let value = await client.show(ws.id, c);
+    assert.equal(value.primaryCoordination, true);
+    const waiting = value.transport!.messages.find(m => m.id === lone.messageId)!;
+    assert.deepEqual(calls, [first.messageId]);
+    assert.deepEqual([waiting.status, waiting.addressedParticipantIds, waiting.effectiveParticipantIds, waiting.deliveries ?? []], ["queued", [b.id], [a.id], []]);
+    assert.equal(value.editableMessageId, lone.messageId);
+    const accepted = await client.command(ws.id, c, { kind: "pause" }, "pause", value.revision);
+    assert.equal((accepted as typeof accepted & { controlState: string }).controlState, "stopping");
+    assert.equal((await client.show(ws.id, c)).state, "active");
+    await executor.tick(); await executor.idle(); value = await client.show(ws.id, c);
+    assert.equal(value.state, "paused");
+    assert.equal(value.transport!.messages.find(m => m.id === first.messageId)!.status, "cancelled");
+    assert.equal(value.transport!.messages.find(m => m.id === lone.messageId)!.status, "queued");
+    assert.equal(value.editableMessageId, lone.messageId);
+    await client.command(ws.id, c, { kind: "message.revise", messageId: lone.messageId!, expectedMessageRevision: 0, text: "B waits, corrected", participantIds: [b.id], attachmentIds: [], routingVersion: 1, expectedPrimaryRevision: value.primaryRevision }, "paused-edit", value.revision);
+    for (let i = 0; i < 2; i++) { await executor.tick(); await executor.idle(); }
+    value = await client.show(ws.id, c);
+    const revised = value.transport!.messages.find(m => !m.senderParticipantId && !m.internal && m.text === "B waits, corrected")!;
+    assert.equal(value.state, "paused"); assert.equal(revised.status, "queued"); assert.deepEqual(calls, [first.messageId]);
   } finally { await executor.stop(); await service.close(); rmSync(root, { recursive: true, force: true }); }
 });

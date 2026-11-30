@@ -365,10 +365,14 @@ function parseAntigravityStructuredSessionResult(records: Record<string, unknown
 function parseCodexStructuredSessionResult(records: Record<string, unknown>[]): AdapterStructuredResult {
   const starts = records.filter((record) => record.type === "thread.started");
   const completions = records.filter((record) => record.type === "turn.completed");
-  const messages = records.filter((record) => {
+  const allMessages = records.filter((record) => {
     const item = record.item;
     return record.type === "item.completed" && isRecord(item) && item.type === "agent_message";
   });
+  // Codex 0.172 can emit a whitespace-only commentary item before the answer. It carries
+  // no content; drop it unless it is the last message, which must stay a real answer.
+  const messages = allMessages.filter((record, index) => index === allMessages.length - 1
+    || !isRecord(record.item) || typeof record.item.text !== "string" || record.item.text.trim() !== "" || record.item.phase === "final_answer");
   const start = starts[0];
   const message = messages.at(-1);
   // Codex exec emits commentary and the final answer as separate agent_message items.

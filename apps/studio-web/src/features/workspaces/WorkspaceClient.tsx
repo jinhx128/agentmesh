@@ -2,14 +2,17 @@ import { Alert, Badge, Button, Checkbox, Group, Loader, Modal, Select, Stack, Te
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { ConversationView, Receipt, MessageEvidence, ConversationCommand } from "@agentmesh/sdk";
 import { createStudioApiClient } from "../../api/client.js";
-import { WorkspaceNavigation, type SidebarConversation } from "./WorkspaceNavigation.js";
+import { unreadKey, WorkspaceNavigation, type SidebarConversation } from "./WorkspaceNavigation.js";
 import { FilesPanelIcon, NavigationPanelIcon } from "./WorkspaceIcons.js";
 import { ReplyDisplayPreference } from "./ReplyDisplayPreference.js";
 import { ConversationTimeline } from "./ConversationTimeline.js";
 import { ConversationQueueNotice } from "./ConversationQueueNotice.js";
 import { ConversationErrorNotice } from "./ConversationErrorNotice.js";
+import { ConversationConnectionNote, ConversationLoadingBody, ConversationPending, TimelineConnectionNote } from "./ConversationConnectionNote.js";
+
+const SNAPSHOT_LIMIT = 100, PREFETCH_LIMIT = 50, PREFETCH_CONCURRENCY = 2;
 import { conversationErrorMessage } from "./errors.js";
-import { errorAfterRuntimeRecovery, isRuntimeConnectionError, refreshConversationConnection, readChatHistory, mergeTimelinePages, type ConversationMessagePage as MessagePage } from "./connection.js";
+import { errorAfterRuntimeRecovery, isRuntimeConnectionError, prefetchConversation, refreshConversationConnection, readChatHistory, mergeTimelinePages, type ConversationMessagePage as MessagePage } from "./connection.js";
 import { ConversationReadMarker } from "./ConversationReadMarker.js";
 import { ConversationScrollArea } from "./ConversationScrollArea.js";
 import { WorkspaceFilesPanel } from "./WorkspaceFilesPanel.js";
@@ -38,6 +41,7 @@ export function WorkspaceClient() {
     const client = useMemo(() => createStudioApiClient(), []);
     const [workspaces, setWorkspaces] = useState<WorkspaceMeta[]>([]), [workspaceId, setWorkspaceId] = useState("");
     const [conversations, setConversations] = useState<SidebarConversation[]>([]), [selected, setSelected] = useState("");
+    const [unread, setUnread] = useState<ReadonlyMap<string, number>>(() => new Map());
     const [current, setCurrent] = useState<ConversationView>(), [page, setPage] = useState<MessagePage>();
     const { tools } = useToolCatalog(client);
     const [creating, setCreating] = useState(false), [busy, setBusy] = useState(false);
@@ -82,6 +86,9 @@ export function WorkspaceClient() {
         initialRequestId: string;
     } | undefined>(undefined);
     const pendingReceipts = useRef(new Set<string>());
+    // Last successful read per conversation, so switching while the local service is away still shows history.
+    const snapshots = useRef(new Map<string, { conversation: ConversationView; page?: MessagePage; position?: number; lastChatAt?: string | null }>());
+    const prefetching = useRef(new Set<string>());
     const workspaceRef = useRef(workspaceId), openGeneration = useRef(0);
     workspaceRef.current = workspaceId;
     const draftKey = conversationDraftKey(workspaceId, selected);
@@ -129,19 +136,81 @@ export function WorkspaceClient() {
         return () => { active = false; clearTimeout(timer); };
     }, [client, workspaces, refreshVersion]);
     useEffect(() => {
+        // Per-conversation unread counts come from the desktop proxy that drives the Dock badge.
+        if (!("__TAURI_INTERNALS__" in window)) return;
+        let active = true, timer: ReturnType<typeof setTimeout> | undefined;
+        const load = async () => {
+            clearTimeout(timer);
+            try {
+                const { conversations: rows } = await client.getJson<{ conversations: { workspaceId: string; conversationId: string; unread: number }[] }>("/api/desktop/inbox");
+                if (active) setUnread(new Map(rows.filter(row => row.unread > 0).map(row => [unreadKey(row.workspaceId, row.conversationId), row.unread])));
+            } catch { /* Keep the last counts while the local service reconnects. */ }
+            finally { if (active) timer = setTimeout(load, 2500); }
+        };
+        const onRead = () => { timer = setTimeout(load, 300); };
+        void load();
+        window.addEventListener("agentmesh:inbox-read", onRead);
+        return () => { active = false; clearTimeout(timer); window.removeEventListener("agentmesh:inbox-read", onRead); };
+    }, [client]);
+    useEffect(() => {
         // Refresh the selected conversation in place; only a selection change resets its UI.
-        setCurrent(undefined);
-        setPage(undefined);
+        const cached = selected ? snapshots.current.get(conversationDraftKey(workspaceId, selected)) : undefined;
+        setCurrent(cached?.conversation);
+        setPage(cached?.page);
         setAttachmentFocus(undefined);
         earlierRequest.current = undefined;
         setHistoryError(undefined);
-        timelinePosition.current = undefined;
+        timelinePosition.current = cached?.position;
         setError(undefined);
         pendingReceipts.current = new Set();
         setReceipts(new Map());
         setSelectedReceiptId(undefined);
         setLocalProgress(undefined);
     }, [client, workspaceId, selected]);
+    useEffect(() => {
+        if (!current || current.workspaceId !== workspaceId || current.id !== selected) return;
+        const key = conversationDraftKey(workspaceId, selected);
+        const previous = snapshots.current.get(key);
+        snapshots.current.delete(key);
+        snapshots.current.set(key, { conversation: current, page, position: timelinePosition.current, lastChatAt: page ? previous?.lastChatAt : undefined });
+        for (const old of snapshots.current.keys()) { if (snapshots.current.size <= SNAPSHOT_LIMIT) break; snapshots.current.delete(old); }
+    }, [current, page, workspaceId, selected]);
+    useEffect(() => {
+        // Read every listed conversation in the background, newest first, so opening one shows its
+        // history at once. A conversation is read again only when its last chat time changes.
+        const queue = conversations.slice(0, PREFETCH_LIMIT).filter(item => {
+            const key = conversationDraftKey(item.workspaceId, item.id), cached = snapshots.current.get(key);
+            return !prefetching.current.has(key) && (!cached?.page || cached.lastChatAt !== item.lastChatAt);
+        });
+        if (!queue.length) return;
+        let active = true;
+        const next = async (): Promise<void> => {
+            const item = queue.shift();
+            if (!item || !active) return;
+            const key = conversationDraftKey(item.workspaceId, item.id);
+            const open = snapshots.current.get(key);
+            if (selectedRef.current === key && open?.page) { open.lastChatAt = item.lastChatAt; return next(); }
+            prefetching.current.add(key);
+            try {
+                const { conversation, history, lastPosition } = await prefetchConversation(client, item.workspaceId, item.id);
+                if (selectedRef.current === key) {
+                    // The open conversation's own refresh is authoritative; only fill what it has not shown yet.
+                    setCurrent(previous => previous?.id === conversation.id ? previous : conversation);
+                    setPage(previous => previous ?? history);
+                    timelinePosition.current ??= lastPosition;
+                } else {
+                    snapshots.current.delete(key);
+                    snapshots.current.set(key, { conversation, page: history, position: lastPosition, lastChatAt: item.lastChatAt });
+                }
+                const saved = snapshots.current.get(key);
+                if (saved) saved.lastChatAt = item.lastChatAt;
+            } catch { /* The next sidebar poll retries; the open conversation keeps its own refresh. */ }
+            finally { prefetching.current.delete(key); }
+            return next();
+        };
+        for (let i = 0; i < PREFETCH_CONCURRENCY; i++) void next();
+        return () => { active = false; };
+    }, [client, conversations]);
     useEffect(() => {
         let active = true, generation = 0, refreshing = false;
         const refresh = async () => {
@@ -150,7 +219,9 @@ export function WorkspaceClient() {
             refreshing = true;
             const round = ++generation;
             try {
-                const snapshot = await refreshConversationConnection(client, workspaceId, selected, () => active && round === generation && selectedRef.current === conversationDraftKey(workspaceId, selected), timelinePosition.current);
+                const snapshot = await refreshConversationConnection(client, workspaceId, selected, () => active && round === generation && selectedRef.current === conversationDraftKey(workspaceId, selected), timelinePosition.current,
+                    value => setCurrent(previous => previous?.id === value.id ? previous : value),
+                    first => { setCurrent(previous => previous?.id === first.conversation.id ? previous : first.conversation); setPage(previous => previous ?? first.history); timelinePosition.current ??= first.lastPosition; });
                 if (snapshot) {
                     const { conversation: value, history } = snapshot;
                     setCurrent(previous => previous?.id === value.id && previous.revision > value.revision ? previous : value);
@@ -365,8 +436,8 @@ export function WorkspaceClient() {
     };
     const resumeAfterOpen = () => setRefreshVersion(value => value + 1);
     const reconnecting = isRuntimeConnectionError(error);
-    return <><DesktopQuitDialog /><WorkspaceView workspaces={workspaces} workspaceId={workspaceId} conversations={conversations} tools={tools} selected={selected} onWorkspace={id => { setWorkspaceId(id); setCreating(false); }} onDeleteConversation={target => setDeleteTarget({ workspaceId: target.workspaceId, conversationId: target.id, title: target.title })} onSelect={(id, scope) => { resumeAfterOpen(); if (scope)
-        setWorkspaceId(scope); setSelected(id); setCreating(false); setManual(false); setSettings(false); setRecords(undefined); }} onCreate={scope => void startCreate(scope)} onRecords={() => { setManual(false); setSettings(false); void showRecords(); }} onManual={() => { setManual(value => !value); setSettings(false); setRecords(undefined); }} onSettings={() => { setSettings(value => !value); setManual(false); setRecords(undefined); }} busy={busy} error={error} panelFocus={attachmentFocus} panelKey={current && !creating ? JSON.stringify([current.workspaceId, current.id, current.executionRootId]) : undefined} panel={!records && !creating && current ? onOpenFile => <WorkspaceFilesPanel client={client} conversation={current} connectionVersion={connectionVersion} onConnectionError={failure => { interrupted.current = true; setError(errorText(failure)); }} focusAttachment={attachmentFocus} onAttachmentOpened={() => setAttachmentFocus(undefined)} onOpenFile={onOpenFile} onReference={id => { setComposerOptions(value => { const before = value[draftKey] ?? { attachmentIds: [] }; return { ...value, [draftKey]: { ...before, attachmentIds: [...new Set([...before.attachmentIds, id])] } }; }); setRefreshVersion(v => v + 1); }}/> : undefined}>
+    return <><DesktopQuitDialog /><WorkspaceView workspaces={workspaces} workspaceId={workspaceId} conversations={conversations} unread={unread} tools={tools} selected={selected} onWorkspace={id => { setWorkspaceId(id); setCreating(false); }} onDeleteConversation={target => setDeleteTarget({ workspaceId: target.workspaceId, conversationId: target.id, title: target.title })} onSelect={(id, scope) => { resumeAfterOpen(); if (scope)
+        setWorkspaceId(scope); setSelected(id); setCreating(false); setManual(false); setSettings(false); setRecords(undefined); }} onCreate={scope => void startCreate(scope)} onRecords={() => { setManual(false); setSettings(false); void showRecords(); }} onManual={() => { setManual(value => !value); setSettings(false); setRecords(undefined); }} onSettings={() => { setSettings(value => !value); setManual(false); setRecords(undefined); }} busy={busy} error={error} inlineConnection={!settings && !manual && !records && !creating && !!selected} panelFocus={attachmentFocus} panelKey={current && !creating ? JSON.stringify([current.workspaceId, current.id, current.executionRootId]) : undefined} panel={!records && !creating && current ? onOpenFile => <WorkspaceFilesPanel client={client} conversation={current} connectionVersion={connectionVersion} onConnectionError={failure => { interrupted.current = true; setError(errorText(failure)); }} focusAttachment={attachmentFocus} onAttachmentOpened={() => setAttachmentFocus(undefined)} onOpenFile={onOpenFile} onReference={id => { setComposerOptions(value => { const before = value[draftKey] ?? { attachmentIds: [] }; return { ...value, [draftKey]: { ...before, attachmentIds: [...new Set([...before.attachmentIds, id])] } }; }); setRefreshVersion(v => v + 1); }}/> : undefined}>
     {settings ? <WorkspaceSettingsView client={client}/>
             : manual ? <ManualView /> : records ? recordsLoading && !records.length ? <Group><Loader size="sm"/><Text>读取本机运行记录…</Text></Group> : <WorkspaceActivityRecords client={client} records={records} workspaces={workspaces} onOpenConversation={(workspaceId, conversationId) => { resumeAfterOpen(); setWorkspaceId(workspaceId); setSelected(conversationId); setRecords(undefined); }}/>
                 : creating ? <NewConversation onOpenWorkspace={registerWorkspace} tools={tools} client={client} busy={busy} workspaces={workspaces} workspaceId={workspaceId} onWorkspace={id => { setWorkspaceId(id); setSelected(""); }} onCreate={create}/>
@@ -377,19 +448,21 @@ export function WorkspaceClient() {
         <ConversationQueueNotice conversation={current} reconnecting={reconnecting}/>
         <ActivePermissionNotice conversation={current} disabled={reconnecting || busy} onCommand={perform}/>
         {historyError && <ConversationErrorNotice message={historyError}/>}
-        <ConversationScrollArea key={`messages:${draftKey}`} messageIds={(page?.entries ?? []).map(entry => entry.type === "message" ? entry.message.id : `system:${entry.event.sequence}`)} followVersion={messageScrollVersion} onEarlier={page?.hasMore ? loadEarlier : undefined}><ConversationTimeline reconnecting={reconnecting} conversation={current} messages={page?.messages ?? []} onEdit={message => { if (busy || composerUploading) { setError("请先等待当前发送或附件上传完成，再修改消息。"); return; } setRevisionDrafts(value => ({ ...value, [draftKey]: value[draftKey] ?? { message, text: message.text, options: revisionDraftOptions(message) } })); }} entries={page?.entries} onCommand={perform} onChoice={message => { const work = current.work?.find(w => w.goal.id === message.intentProposal?.targetWorkItemId); if (!work)
+        {!page ? <ConversationLoadingBody reconnecting={reconnecting} error={error}/> : <ConversationScrollArea key={`messages:${draftKey}`} messageIds={[...(page?.entries ?? []).map(entry => entry.type === "message" ? entry.message.id : `system:${entry.event.sequence}`), ...(reconnecting ? ["connection-note"] : [])]} followVersion={messageScrollVersion} onEarlier={page?.hasMore ? loadEarlier : undefined}><ConversationTimeline reconnecting={reconnecting} conversation={current} messages={page?.messages ?? []} onEdit={message => { if (busy || composerUploading) { setError("请先等待当前发送或附件上传完成，再修改消息。"); return; } setRevisionDrafts(value => ({ ...value, [draftKey]: value[draftKey] ?? { message, text: message.text, options: revisionDraftOptions(message) } })); }} entries={page?.entries} onCommand={perform} onChoice={message => { const work = current.work?.find(w => w.goal.id === message.intentProposal?.targetWorkItemId); if (!work)
                     return; setControlTarget({ workspaceId, conversationId: selected, revision: current.revision, title: work.goal.title, action: message.intentProposal?.action === "work.accept" ? "accept" : "cancel", resultText: page?.messages.find(m => m.id === work.resultMessageId)?.text, command: { kind: "intent.resolve", messageId: message.id, decision: "confirm_control", expectedWorkRevision: work.goal.revision, expectedAuthorityRevision: work.authority.authorityRevision, ...(message.intentProposal?.action === "work.accept" ? { expectedResultRevision: work.resultRevision } : {}) } }); }} onEvidence={loadEvidence} receipts={receipts} onSelectReceipt={setSelectedReceiptId} onRecovery={() => setSettings(true)} onAttachment={openAttachment}/>
-            {page && current.workspaceId === workspaceId && current.id === selected && <ConversationReadMarker key={conversationDraftKey(workspaceId, selected)} client={client} workspaceId={workspaceId} conversationId={selected} sequence={page.messages.at(-1)?.sequence ?? 0}/>}
-        </ConversationScrollArea>
+            {reconnecting && <TimelineConnectionNote error={error}/>}
+            {current.workspaceId === workspaceId && current.id === selected && <ConversationReadMarker key={conversationDraftKey(workspaceId, selected)} client={client} workspaceId={workspaceId} conversationId={selected} sequence={page.messages.at(-1)?.sequence ?? 0}/>}
+        </ConversationScrollArea>}
         {localProgress && <Alert color="blue">{localProgress}</Alert>}
         {revisionDrafts[draftKey] ? <MessageRevisionComposer onCoordinationChange={changeCoordination} updatingCoordination={busy} key={`revision:${draftKey}:${revisionDrafts[draftKey]!.message.id}`} client={client} conversation={current} draft={revisionDrafts[draftKey]!} onDraft={draft => setRevisionDrafts(value => value[draftKey]?.message.id === draft.message.id ? { ...value, [draftKey]: draft } : value)} onCancel={() => setRevisionDrafts(value => ({ ...value, [draftKey]: undefined }))} onDone={() => { setRevisionDrafts(value => ({ ...value, [draftKey]: undefined })); setRefreshVersion(value => value + 1); setMessageScrollVersion(value => value + 1); }} onRefresh={() => setRefreshVersion(value => value + 1)}/> : <ConversationComposer onPermissionCommand={perform} key={draftKey} client={client} conversation={current} text={drafts[draftKey] ?? ""} onText={text => setDrafts(value => ({ ...value, [draftKey]: text }))} options={composerOptions[draftKey] ?? { attachmentIds: [] }} onOptions={options => setComposerOptions(value => ({ ...value, [draftKey]: { ...(value[draftKey] ?? { attachmentIds: [] }), ...options } }))} busy={busy} onUploadBusy={setComposerUploading} onCoordinationChange={changeCoordination} onControl={kind => perform({ kind })} reconnecting={reconnecting} retryMessageId={selectedReceipt && typeof selectedReceipt !== "string" && selectedReceipt.canRetry && selectedReceipt.nextAction !== "check_binding" ? selectedReceipt.messageId : undefined} onSubmit={send}/>}
-      </Stack></ReplyDisplayPreference> : <Stack align="center" justify="center" h="100%"><Title order={2}>为一项需求开始会话</Title><Text c="dimmed">选择工作空间，再添加成员开始会话。</Text></Stack>}
+      </Stack></ReplyDisplayPreference> : selected ? <ConversationPending title={conversations.find(item => item.id === selected && item.workspaceId === workspaceId)?.title} reconnecting={reconnecting} error={error}/> : <Stack align="center" justify="center" h="100%"><Title order={2}>为一项需求开始会话</Title><Text c="dimmed">选择工作空间，再添加成员开始会话。</Text></Stack>}
   </WorkspaceView>
     <InviteMember opened={invite && !!current} client={client} workspaceId={workspaceId} conversation={current} onClose={() => setInvite(false)} onDone={() => { setInvite(false); setRefreshVersion(value => value + 1); }}/>
     {deleteTarget && <DeleteConversationDialog key={conversationDraftKey(deleteTarget.workspaceId, deleteTarget.conversationId)} client={client} target={deleteTarget} onClose={() => setDeleteTarget(undefined)} onResult={receipt => {
                 const target = deleteTarget;
                 if (receipt.controlState === "deleted") {
                   setConversations(values => values.filter(value => value.id !== target.conversationId || value.workspaceId !== target.workspaceId));
+                  snapshots.current.delete(conversationDraftKey(target.workspaceId, target.conversationId));
                   if (selectedRef.current === conversationDraftKey(target.workspaceId, target.conversationId)) {
                     setSelected("");
                     setCurrent(undefined);
@@ -412,7 +485,10 @@ export function WorkspaceClient() {
         }}>{controlTarget?.action === "accept" ? "确认采纳此成果" : "确认取消此工作"}</Button></Group></Stack></Modal>
   </>;
 }
-export function WorkspaceView({ workspaces, workspaceId, conversations, selected, onSelect, onDeleteConversation, onCreate, onRecords, onManual, onSettings, busy, error, children, panel, panelKey, panelFocus }: {
+export function WorkspaceView({ workspaces, workspaceId, conversations, unread, selected, onSelect, onDeleteConversation, onCreate, onRecords, onManual, onSettings, busy, error, inlineConnection, children, panel, panelKey, panelFocus }: {
+    /** The conversation pane shows the reconnect notice in its own timeline. */
+    inlineConnection?: boolean;
+    unread?: ReadonlyMap<string, number>;
     workspaces: WorkspaceMeta[];
     workspaceId?: string;
     conversations: SidebarConversation[];
@@ -538,9 +614,9 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, selected
             <Button ref={fileTrigger} className="workspace-toolbar-panel" size="compact-xs" variant="subtle" aria-label={treeOpen ? "收起文件面板" : "展开文件面板"} title={treeOpen ? "收起文件面板" : "展开文件面板"} aria-expanded={treeOpen} onClick={() => setRight(v => !v)}><FilesPanelIcon/></Button>
         </div>
         <main ref={clientRef} className={`workspace-client${resizingNavigation || resizingFiles || resizingPreview ? ' is-resizing-files' : ''}`} style={{ gridTemplateColumns: columns }} data-studio-section="workspace-client">
-            <aside id={navigationId} className="workspace-navigation" aria-label="会话栏" hidden={!left}><WorkspaceNavigation workspaces={workspaces} conversations={conversations} selected={selected} workspaceId={workspaceId} busy={busy} onDeleteConversation={onDeleteConversation} onSelect={(id, scope) => { onSelect(id, scope); if (window.matchMedia('(max-width: 999px)').matches) { setLeft(false); navTrigger.current?.focus(); } }} onCreate={onCreate} onRecords={onRecords} onSettings={onSettings} onManual={onManual}/></aside>
+            <aside id={navigationId} className="workspace-navigation" aria-label="会话栏" hidden={!left}><WorkspaceNavigation workspaces={workspaces} conversations={conversations} unread={unread} selected={selected} workspaceId={workspaceId} busy={busy} onDeleteConversation={onDeleteConversation} onSelect={(id, scope) => { onSelect(id, scope); if (window.matchMedia('(max-width: 999px)').matches) { setLeft(false); navTrigger.current?.focus(); } }} onCreate={onCreate} onRecords={onRecords} onSettings={onSettings} onManual={onManual}/></aside>
             {left && <div className="workspace-file-resizer" role="separator" tabIndex={0} aria-label="拖动调整工作空间导航宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={NAVIGATION_MIN_WIDTH} aria-valuemax={NAVIGATION_MAX_WIDTH} aria-valuenow={fitted.navigationWidth} title={`拖动调整导航宽度，双击恢复 ${NAVIGATION_DEFAULT_WIDTH}px`} onPointerDown={event => beginResize(event, 'navigation')} onPointerMove={resizeNavigation} onPointerUp={event => stopResize(event, 'navigation')} onPointerCancel={event => stopResize(event, 'navigation')} onDoubleClick={() => setNavigationWidth(NAVIGATION_DEFAULT_WIDTH)} onKeyDown={resizeNavigationWithKeyboard}/>}
-            <section className="workspace-main" aria-label="统一会话">{error && (isRuntimeConnectionError(error) ? <div className="conversation-connection-note" role="status"><Loader size={14}/><span>正在重新连接本地服务…{error.includes("操作未收到确认") && "刚才的操作未收到确认，恢复后请核对状态。"}</span></div> : <ConversationErrorNotice message={conversationErrorMessage(error)}/>)}{children}</section>
+            <section className="workspace-main" aria-label="统一会话">{error && (isRuntimeConnectionError(error) ? !inlineConnection && <ConversationConnectionNote error={error}/> : <ConversationErrorNotice message={conversationErrorMessage(error)}/>)}{children}</section>
             {previewVisible && <div className="workspace-file-resizer" role="separator" tabIndex={0} aria-label="拖动调整文件预览宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={FILE_PREVIEW_MIN_WIDTH} aria-valuemax={FILE_PREVIEW_MAX_WIDTH} aria-valuenow={fitted.previewWidth} title={`拖动调整预览宽度，双击恢复 ${FILE_PREVIEW_DEFAULT_WIDTH}px`} onPointerDown={event => beginResize(event, 'preview')} onPointerMove={resizePreview} onPointerUp={event => stopResize(event, 'preview')} onPointerCancel={event => stopResize(event, 'preview')} onDoubleClick={() => setPreviewWidth(FILE_PREVIEW_DEFAULT_WIDTH)} onKeyDown={resizePreviewWithKeyboard}/>}
             {previewVisible && <WorkspaceFilePreview tabs={previewTabs} activeKey={activePreview?.key} onActivate={setActivePreviewKey} onClose={closePreviewTab} onCollapse={() => setPreviewOpen(false)}/>}
             {treeOpen && <div className="workspace-file-resizer" role="separator" tabIndex={0} aria-label="拖动调整文件面板宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={FILES_PANEL_MIN_WIDTH} aria-valuemax={FILES_PANEL_MAX_WIDTH} aria-valuenow={fitted.filesWidth} title={`拖动调整文件树宽度，双击恢复 ${FILES_PANEL_DEFAULT_WIDTH}px`} onPointerDown={event => beginResize(event, 'files')} onPointerMove={resizeFiles} onPointerUp={event => stopResize(event, 'files')} onPointerCancel={event => stopResize(event, 'files')} onDoubleClick={() => setWidth(FILES_PANEL_DEFAULT_WIDTH)} onKeyDown={resizeFilesWithKeyboard}/>}

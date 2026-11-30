@@ -178,6 +178,7 @@ export async function startDesktopRuntimeProxy(options: DesktopRuntimeProxyOptio
     if (pathname === "/api/v1/service" || pathname.startsWith("/api/v1/service/")) {
       json(response, 403, { error: "Raw runtime management is not exposed to the Desktop UI." }); return;
     }
+    if (pathname === "/api/desktop/inbox" && method === "GET") { json(response, 200, { conversations: inbox?.counts() ?? [] }); return; }
     if (inbox && pathname === "/api/desktop/inbox/read" && method === "POST") {
       const cursor: unknown = JSON.parse((await body(request)).toString("utf8"));
       if (!isInboxHead(cursor)) { json(response, 400, { error: "Invalid read cursor." }); return; }

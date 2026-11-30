@@ -23,9 +23,10 @@ export class DesktopInbox {
       if (Array.isArray(entries) && entries.every(isInboxHead)) this.seen = new Map(entries.map(row => [key(row), row.sequence]));
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn("Desktop read cursors could not be loaded."); }
   }
+  /** Asks for everything after the read cursor, so each snapshot carries the runtime's whole unread list. */
   after(head: InboxHead) {
     const id = key(head);
-    return Math.max(this.heads.get(id) ?? 0, this.seen ? this.seen.get(id) ?? 0 : head.sequence, this.pending.get(id) ?? 0);
+    return Math.max(this.seen ? this.seen.get(id) ?? 0 : head.sequence, this.pending.get(id) ?? 0);
   }
   read(head: InboxHead) {
     const id = key(head);
@@ -34,12 +35,18 @@ export class DesktopInbox {
   }
   observe(rows: (InboxHead & { incoming?: number[] })[]) {
     if (!rows.every(isInboxHead)) throw new Error("Invalid desktop inbox snapshot.");
-    for (const row of rows) {
-      const id = key(row), entries = this.unread.get(id) ?? new Set<number>();
-      for (const n of row.incoming ?? []) entries.add(n);
-      this.unread.set(id, entries);
-    }
+    // The runtime may stop counting an earlier reply once the request settles; mirror its list.
+    for (const row of rows) this.unread.set(key(row), new Set(row.incoming ?? []));
     this.refresh(new Map(rows.map(row => [key(row), row.sequence])));
+  }
+  /** Unread replies per conversation, the same numbers the Dock badge sums. */
+  counts(): (Omit<InboxHead, "sequence"> & { unread: number })[] {
+    return [...this.heads.keys()].flatMap(id => {
+      const unread = this.unread.get(id)?.size ?? 0;
+      if (!unread) return [];
+      const [workspaceId, conversationId] = JSON.parse(id) as [string, string];
+      return [{ workspaceId, conversationId, unread }];
+    });
   }
   private refresh(heads: Map<string, number>) {
     const seen = new Map<string, number>();

@@ -33,7 +33,7 @@ export type ExecutionCommand = "call" | "run" | "flow.run" | "flow.dispatch" | "
 export interface FileGrant {participantId:string;path:string;kind:"file"|"directory";access:"read"|"edit";epoch?:number}
 export type ConversationCommand = { kind: "registry.trust"; origin: string; trusted: boolean } | { kind: "permission.set"; permissionMode: ConversationPermissionMode; confirmedFullAccess?: boolean }
   | { kind: "member.permission.set"; participantId: string; permissionMode: ConversationPermissionMode | null; confirmedFullAccess?: boolean } | {kind:"files.configure";expectedScopeRevision:number;grants:FileGrant[];replaceSessions?:Array<{participantId:string;expectedEpoch:number}>} | ({ kind: "send" | "intent.submit"; text: string; participantIds?: string[] } & MessageRoutingOptions) | { kind: "intent.resolve"; messageId: string; decision: "chat" | "work.create" | "retry_classification" | "confirm_control"; participantIds?: string[]; expectedWorkRevision?: number; expectedAuthorityRevision?: number; expectedResultRevision?: number }
-  | { kind: "pause" | "resume" | "delete" } | { kind: "retry"; messageId: string; confirmOriginal?: string; replacement?: { participantId: string; expectedEpoch: number } }
+  | { kind: "pause" | "resume" | "delete" } | { kind: "retry"; messageId: string; replacement?: { participantId: string; expectedEpoch: number } }
   | { kind: "execution.retryCoordinated"; executionId: string }
   | { kind: "execution.control"; executionId: string; action: "pause" | "resume" | "cancel"; expectedExecutionRevision: number; text?: string; allowance?: { calls: number; durationMs: number } }
   | { kind: "message.edit"; messageId: string; text: string } | { kind: "message.cancel"; messageId: string }

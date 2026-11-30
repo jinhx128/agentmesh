@@ -6,17 +6,17 @@ import test from "node:test";
 import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
-import { freezeConversationTurn, assertWorkCoordinator } from "../packages/runtime/src/conversations/lifecycle.js";
+import { freezeConversationTurn, assertWorkCoordinator, memberRemovalImpact } from "../packages/runtime/src/conversations/lifecycle.js";
 import { RoomGoalSchema } from "@agentmesh/core";
 
-async function fixture(run: (value: { api: ReturnType<typeof createConversationApi>; client: ConversationClient; workspaceId: string; conversationId: string }) => Promise<void>) {
+async function fixture(run: (value: { api: ReturnType<typeof createConversationApi>; client: ConversationClient; workspaceId: string; conversationId: string }) => Promise<void>, primaryCoordination?: boolean) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-member-lifecycle-")));
   const workspace = path.join(root, "workspace"); mkdirSync(workspace);
   const api = createConversationApi({ root: path.join(root, "client-v1"), validateProfile: async profile => profile });
   const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
   try {
     const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace);
-    const created = await client.create({ workspaceId: ws.id, title: "lifecycle", mode: "team", primaryParticipantIndex: 0,
+    const created = await client.create({ workspaceId: ws.id, title: "lifecycle", mode: "team", primaryParticipantIndex: 0, ...(primaryCoordination === undefined ? {} : { primaryCoordination }),
       participants: ["A", "B", "C"].map(name => ({ profileId: "direct", name, responsibility: "work", profile: { toolId: "claude-code-cli", model: "test", reasoningEffort: "high" } })) });
     await run({ api, client, workspaceId: ws.id, conversationId: created.conversationId });
   } finally { await service.close(); rmSync(root, { recursive: true, force: true }); }
@@ -28,6 +28,18 @@ test("member removal requires an explicit disposition for pending messages", () 
   const before = await client.show(w, c);
   await assert.rejects(client.command(w, c, { kind: "member.remove", participantId: before.participants[1].id }, "remove", before.revision), /PENDING_MESSAGE_DECISION_REQUIRED/);
   assert.equal((await client.show(w, c)).participants[0].enabled, true);
+}, false));
+
+test("with default coordination a queued lone @B is an open request, so B cannot be removed until it ends", () => fixture(async ({ api, client, workspaceId: w, conversationId: c }) => {
+  const initial = await client.show(w, c), b = initial.participants[1].id;
+  assert.equal(initial.primaryCoordination, true);
+  const sent = await client.send(w, c, "retain this request", "request", [b]);
+  const before = await client.show(w, c);
+  assert.deepEqual(memberRemovalImpact(api.store.read(w, c), b).coordinationMessageIds, [sent.messageId]);
+  await assert.rejects(client.command(w, c, { kind: "member.remove", participantId: b, pendingMessages: { kind: "cancel" } }, "remove", before.revision), /MEMBER_EXECUTION_ACTIVE/);
+  const after = await client.show(w, c);
+  assert.equal(after.participants.find(p => p.id === b)?.enabled, true);
+  assert.equal(after.transport!.messages.find(m => m.id === sent.messageId)?.status, "queued");
 }));
 
 test("member tool is immutable even when the replacement tool validates", () => fixture(async ({ client, workspaceId: w, conversationId: c }) => {

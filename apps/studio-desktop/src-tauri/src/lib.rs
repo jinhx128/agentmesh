@@ -139,10 +139,18 @@ struct DesktopSidecar {
     input: Option<CommandChild>,
     terminated: mpsc::Receiver<()>,
     stopped: bool,
+    /// Set before the quit path closes stdin, so the supervisor never relaunches a proxy the user is stopping.
+    quitting: bool,
 }
 
 impl DesktopSidecar {
+    fn idle() -> Self {
+        let (_, terminated) = mpsc::channel();
+        Self { input: None, terminated, stopped: false, quitting: false }
+    }
+
     fn stop(&mut self, timeout: Duration) -> Result<(), String> {
+        self.quitting = true;
         if !self.stopped {
             // EOF asks the proxy to detach, close its listeners and finish normally.
             drop(self.input.take());
@@ -150,6 +158,35 @@ impl DesktopSidecar {
             self.stopped = true;
         }
         Ok(())
+    }
+}
+
+/// A proxy that stayed up this long is treated as healthy again.
+const SIDECAR_STABLE_RUN: Duration = Duration::from_secs(60);
+
+/// 1s, 2s, 4s ... capped at 30s between consecutive unexpected proxy exits.
+fn sidecar_restart_delay(consecutive_failures: u32) -> Duration {
+    let exponent = consecutive_failures.saturating_sub(1).min(5);
+    Duration::from_secs(1u64 << exponent).min(Duration::from_secs(30))
+}
+
+/// Appends proxy lifecycle and stderr lines; a GUI launch otherwise discards them.
+struct SidecarLog(Option<PathBuf>);
+
+impl SidecarLog {
+    fn write(&self, message: &str) {
+        use std::io::Write;
+        let Some(path) = &self.0 else { return };
+        if let Some(parent) = path.parent() { let _ = fs::create_dir_all(parent); }
+        if fs::metadata(path).map(|meta| meta.len() > 1 << 20).unwrap_or(false) {
+            let _ = fs::rename(path, path.with_extension("log.1"));
+        }
+        let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let mut end = message.len().min(4096);
+        while !message.is_char_boundary(end) { end -= 1; }
+        if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(file, "{seconds} {}", &message[..end]);
+        }
     }
 }
 
@@ -399,74 +436,122 @@ fn start_app_server_sidecar(app: &mut tauri::App) -> Result<(), Box<dyn std::err
         )
     })?;
     #[cfg(target_os = "macos")]
-    let read_cursor_path = app.path().app_config_dir()?.join("dock-read-cursors.json");
+    let dock_cursor = Some(app.path().app_config_dir()?.join("dock-read-cursors.json"));
+    #[cfg(not(target_os = "macos"))]
+    let dock_cursor: Option<PathBuf> = None;
+    let log = SidecarLog(app.path().app_log_dir().ok().map(|dir| dir.join("sidecar.log")));
     let sidecar_config = sidecar_launch_config_from_args(std::env::args());
+    app.manage(Mutex::new(DesktopSidecar::idle()));
 
     tauri::async_runtime::spawn(async move {
-        let command = match app_handle.shell().sidecar("agentmesh-studio-sidecar") {
-            Ok(command) => {
-                let command = command.args(sidecar_config.args);
-                #[cfg(target_os = "macos")]
-                let command = command.env("AGENTMESH_DOCK_CURSOR_FILE", read_cursor_path);
-                // Node's global fetch ignores system/env proxies unless NODE_USE_ENV_PROXY is set
-                // before the process starts, so pass the macOS system proxy through here.
-                match sidecar_proxy_envs() {
-                    Some(envs) => command.envs(envs),
-                    None => command,
-                }
+        // The page keeps its origin and cookie when a restarted proxy binds the same port with the
+        // same token, so it reconnects in place instead of reloading and dropping drafts.
+        let mut current_url: Option<String> = None;
+        let mut preferred_port: Option<u16> = None;
+        let mut failures = 0u32;
+        loop {
+            let mut args = sidecar_config.args.clone();
+            if let Some(port) = preferred_port {
+                args.push("--port".to_string());
+                args.push(port.to_string());
             }
-            Err(error) => {
-                eprintln!("failed to create AgentMesh sidecar command: {error}");
-                return;
-            }
-        };
-        let (mut events, mut child) = match command.spawn() {
-            Ok(spawned) => spawned,
-            Err(error) => {
-                eprintln!("failed to start AgentMesh sidecar: {error}");
-                return;
-            }
-        };
-        let handshake = serde_json::json!({
-            "schema_version": 1,
-            "studio_token": launch_token.as_str(),
-        })
-        .to_string();
-        if let Err(error) = child.write(format!("{handshake}\n").as_bytes()) {
-            eprintln!("failed to send AgentMesh launch handshake: {error}");
-            return;
-        }
-        let (exited, terminated) = mpsc::channel();
-        app_handle.manage(Mutex::new(DesktopSidecar { input: Some(child), terminated, stopped: false }));
-        let mut stdout_buffer = String::new();
-        let mut navigated = false;
-        while let Some(event) = events.recv().await {
-            match event {
-                CommandEvent::Stdout(bytes) => {
-                    handle_stdout_chunk(
-                        &mut stdout_buffer,
-                        &bytes,
-                        &window,
-                        &launch_token,
-                        &mut navigated,
-                    );
-                }
-                CommandEvent::Stderr(bytes) => {
-                    eprintln!("{}", String::from_utf8_lossy(&bytes).trim_end());
-                }
-                CommandEvent::Terminated(status) => {
-                    let _ = exited.send(());
-                    if !navigated {
-                        eprintln!("AgentMesh sidecar exited before readiness: {status:?}");
+            let (exited, terminated) = mpsc::channel();
+            let spawned = {
+                let state = app_handle.state::<Mutex<DesktopSidecar>>();
+                let Ok(mut sidecar) = state.lock() else { return };
+                if sidecar.quitting { return; }
+                match spawn_sidecar(&app_handle, args, dock_cursor.as_deref(), &launch_token) {
+                    Ok((events, child)) => {
+                        log.write(&format!("proxy launched (port {})", preferred_port.map(|p| p.to_string()).unwrap_or_else(|| "auto".into())));
+                        sidecar.input = Some(child);
+                        sidecar.terminated = terminated;
+                        sidecar.stopped = false;
+                        Some(events)
                     }
-                    break;
+                    Err(error) => {
+                        eprintln!("{error}");
+                        log.write(&error);
+                        None
+                    }
                 }
-                _ => {}
+            };
+            let started = std::time::Instant::now();
+            let mut ready = false;
+            if let Some(mut events) = spawned {
+                let mut stdout_buffer = String::new();
+                while let Some(event) = events.recv().await {
+                    match event {
+                        CommandEvent::Stdout(bytes) => {
+                            let was_ready = ready;
+                            handle_stdout_chunk(&mut stdout_buffer, &bytes, &window, &launch_token, &mut current_url, &mut ready);
+                            if ready && !was_ready { log.write(&format!("proxy ready at {}", current_url.as_deref().unwrap_or("?"))); }
+                        }
+                        CommandEvent::Stderr(bytes) => {
+                            let text = String::from_utf8_lossy(&bytes);
+                            eprintln!("{}", text.trim_end());
+                            for line in text.lines().filter(|line| !line.trim().is_empty()) { log.write(&format!("stderr: {line}")); }
+                        }
+                        CommandEvent::Terminated(status) => {
+                            let _ = exited.send(());
+                            if !ready { eprintln!("AgentMesh sidecar exited before readiness: {status:?}"); }
+                            log.write(&format!("proxy exited code={:?} signal={:?} ready={ready} after {}s", status.code, status.signal, started.elapsed().as_secs()));
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
             }
+            drop(exited);
+            {
+                let state = app_handle.state::<Mutex<DesktopSidecar>>();
+                let Ok(sidecar) = state.lock() else { return };
+                if sidecar.quitting { return; }
+            }
+            if ready && started.elapsed() >= SIDECAR_STABLE_RUN { failures = 0; }
+            failures = failures.saturating_add(1);
+            // A proxy that never became ready may have lost its port; let the next one pick a new one.
+            preferred_port = if ready { current_url.as_deref().and_then(|url| url::Url::parse(url).ok()).and_then(|url| url.port()) } else { None };
+            let delay = sidecar_restart_delay(failures);
+            log.write(&format!("restarting proxy in {}s (attempt {failures})", delay.as_secs()));
+            let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(delay)).await;
         }
     });
 
     Ok(())
+}
+
+fn spawn_sidecar(
+    app_handle: &AppHandle,
+    args: Vec<String>,
+    dock_cursor: Option<&Path>,
+    launch_token: &str,
+) -> Result<(tauri::async_runtime::Receiver<CommandEvent>, CommandChild), String> {
+    let command = app_handle
+        .shell()
+        .sidecar("agentmesh-studio-sidecar")
+        .map_err(|error| format!("failed to create AgentMesh sidecar command: {error}"))?
+        .args(args);
+    let command = match dock_cursor {
+        Some(path) => command.env("AGENTMESH_DOCK_CURSOR_FILE", path),
+        None => command,
+    };
+    // Node's global fetch ignores system/env proxies unless NODE_USE_ENV_PROXY is set
+    // before the process starts, so pass the macOS system proxy through here.
+    let command = match sidecar_proxy_envs() {
+        Some(envs) => command.envs(envs),
+        None => command,
+    };
+    let (events, mut child) = command.spawn().map_err(|error| format!("failed to start AgentMesh sidecar: {error}"))?;
+    let handshake = serde_json::json!({
+        "schema_version": 1,
+        "studio_token": launch_token,
+    })
+    .to_string();
+    if let Err(error) = child.write(format!("{handshake}\n").as_bytes()) {
+        let _ = child.kill();
+        return Err(format!("failed to send AgentMesh launch handshake: {error}"));
+    }
+    Ok((events, child))
 }
 
 struct SidecarLaunchConfig {
@@ -644,7 +729,8 @@ fn handle_stdout_chunk(
     bytes: &[u8],
     window: &WebviewWindow,
     launch_token: &str,
-    navigated: &mut bool,
+    current_url: &mut Option<String>,
+    ready: &mut bool,
 ) {
     buffer.push_str(&String::from_utf8_lossy(bytes));
     while let Some(newline) = buffer.find('\n') {
@@ -662,41 +748,46 @@ fn handle_stdout_chunk(
                 }
             }
         }
-        try_navigate_ready_line(&line, window, launch_token, navigated);
+        if !*ready { *ready = try_navigate_ready_line(&line, window, launch_token, current_url); }
     }
 }
 
+/// Returns true for this launch's ready event. The window only navigates when the proxy URL changed.
 fn try_navigate_ready_line(
     line: &str,
     window: &WebviewWindow,
     launch_token: &str,
-    navigated: &mut bool,
-) {
-    if *navigated || line.is_empty() {
-        return;
+    current_url: &mut Option<String>,
+) -> bool {
+    if line.is_empty() {
+        return false;
     }
     let Ok(event) = serde_json::from_str::<StudioReadyEvent>(line) else {
-        return;
+        return false;
     };
     if event.event != "agentmesh_studio_ready" {
-        return;
+        return false;
     }
     let Ok(url) = url::Url::parse(&event.webview_url) else {
         eprintln!("AgentMesh sidecar reported an invalid launch URL");
-        return;
+        return false;
     };
+    if current_url.as_deref() == Some(url.as_str()) {
+        return true;
+    }
     if let Err(error) = set_studio_auth_cookie(window, &url, launch_token) {
             eprintln!("failed to prepare AgentMesh auth cookie, using launch URL token fallback: {error}");
     }
-    let mut navigate_url = url;
+    let mut navigate_url = url.clone();
     navigate_url
         .query_pairs_mut()
         .append_pair("token", launch_token);
     if let Err(error) = window.navigate(navigate_url) {
         eprintln!("failed to navigate AgentMesh window: {error}");
-        return;
+        return false;
     }
-    *navigated = true;
+    *current_url = Some(url.to_string());
+    true
 }
 
 fn set_studio_auth_cookie(
@@ -774,12 +865,45 @@ mod tests {
     #[test]
     fn proxy_stop_requires_process_exit_and_can_retry_after_timeout() {
         let (exited, terminated) = std::sync::mpsc::channel();
-        let mut proxy = super::DesktopSidecar { input: None, terminated, stopped: false };
+        let mut proxy = super::DesktopSidecar { input: None, terminated, stopped: false, quitting: false };
         assert!(proxy.stop(super::Duration::ZERO).is_err());
         assert!(!proxy.stopped);
         exited.send(()).unwrap();
         proxy.stop(super::Duration::ZERO).unwrap();
         proxy.stop(super::Duration::ZERO).unwrap();
+    }
+
+    #[test]
+    fn stopping_the_proxy_marks_quitting_even_before_its_exit_is_confirmed() {
+        let (_exited, terminated) = std::sync::mpsc::channel();
+        let mut proxy = super::DesktopSidecar { input: None, terminated, stopped: false, quitting: false };
+        assert!(proxy.stop(super::Duration::ZERO).is_err());
+        assert!(proxy.quitting, "a timed-out stop must still block the supervisor from relaunching");
+        assert!(!super::DesktopSidecar::idle().quitting);
+    }
+
+    #[test]
+    fn unexpected_proxy_exits_back_off_up_to_thirty_seconds() {
+        let secs: Vec<u64> = (1..=8).map(|n| super::sidecar_restart_delay(n).as_secs()).collect();
+        assert_eq!(secs, vec![1, 2, 4, 8, 16, 30, 30, 30]);
+        assert_eq!(super::sidecar_restart_delay(0).as_secs(), 1);
+        assert_eq!(super::sidecar_restart_delay(u32::MAX).as_secs(), 30);
+    }
+
+    #[test]
+    fn sidecar_log_rotates_and_truncates_on_a_character_boundary() {
+        let dir = std::env::temp_dir().join(format!("agentmesh-sidecar-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let log = super::SidecarLog(Some(dir.join("logs").join("sidecar.log")));
+        log.write(&"界".repeat(2000));
+        let written = std::fs::read_to_string(dir.join("logs/sidecar.log")).unwrap();
+        assert!(written.trim_end().len() <= 4096 + 21);
+        std::fs::write(dir.join("logs/sidecar.log"), vec![b'x'; (1 << 20) + 1]).unwrap();
+        log.write("after rotation");
+        assert!(dir.join("logs/sidecar.log.1").exists());
+        assert!(std::fs::read_to_string(dir.join("logs/sidecar.log")).unwrap().ends_with("after rotation\n"));
+        super::SidecarLog(None).write("ignored without a log directory");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

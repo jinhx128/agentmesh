@@ -11,13 +11,11 @@ import { prepareRoomInvocation, roomInvocationFingerprint, roomProcessEnv, type 
 import { buildAgentProcessEnv } from "../process-env.js";
 import { fingerprintSettings } from "../adapters/restricted-profile.js";
 import { boundedProviderLaunch } from "./native-boundary.js";
+import { selfCheckedContract } from "./compat-evidence.js";
 import { openCode2Environment, openCode2IsolatedEnvironment, openCode2SessionCheck, prepareOpenCode2Invocation } from "./opencode2.js";
-import { codexIsolationSources, codexDisabledMcp, codexIsolationArguments, codexIsolationProfileIdentity, prepareCodexIsolatedInvocation } from "./codex-isolation.js";
+import { codexIsolationSources, codexDisabledMcp, codexIsolationArguments, codexIsolationProfileIdentity, prepareCodexIsolatedInvocation, CODEX_ISOLATION_CONTRACTS, codexIsolationContract } from "./codex-isolation.js";
 import { ANTIGRAVITY_VERSION, ANTIGRAVITY_PROFILE_HASH, ANTIGRAVITY_ISOLATION_CONTRACT, antigravityEnvironment, prepareAntigravityInvocation } from "./antigravity.js";
-
-import { codexBindingPolicy, codexSettingsContent } from "./codex-binding-policy.js";
-import { matchesCodexMarketplaceRefresh } from "./codex-marketplace.js";
-import { detachDesktopLaunchLabel, matchesPreviousDesktopLaunch } from "./desktop-launch.js";
+import { routeIdentity } from "./route-identity.js";
 
 const execute = promisify(execFile);
 const CONVERSATION_CONTROL_TOOL_IDS = new Set(["claude-code-cli", "codex-cli", "antigravity-cli", "opencode-cli"]);
@@ -30,7 +28,16 @@ export function supportsConversationControlTool(toolId: string): boolean {
 }
 
 /** Uses each CLI's verified non-interactive session protocol without starting a Room. */
-export async function prepareConversationProvider(profile: ConversationProfile, options: { historyIsolation?: boolean; bounded?: boolean; boundedProbes?: boolean; baseEnv?: NodeJS.ProcessEnv } = {}) {
+/** Controlled permissions run through a configuration verified for one exact CLI version. The message
+ * stays ISOLATION_PROBE_UNSUPPORTED for existing capability checks; the fields say what was found. */
+export class ToolVersionUnverifiedError extends Error {
+  constructor(readonly toolId: string, readonly detected: string, readonly verified: string) { super("ISOLATION_PROBE_UNSUPPORTED"); }
+}
+const versionText = (stdout: string) => stdout.trim().split(/\r?\n/)[0]?.slice(0, 80) ?? "";
+
+export async function prepareConversationProvider(profile: ConversationProfile, options: { historyIsolation?: boolean; bounded?: boolean; boundedProbes?: boolean; baseEnv?: NodeJS.ProcessEnv;
+  /** Only the compatibility self-check prepares a version that has neither a pinned contract nor evidence. */
+  allowUnverified?: boolean } = {}) {
   if (options.bounded && (process.platform !== "darwin" || !["claude-code-cli", "codex-cli", "opencode-cli"].includes(profile.toolId))) throw Error("NATIVE_PERMISSION_CHANNEL_UNAVAILABLE");
   if (profile.toolId === "antigravity-cli") return prepareAntigravityProvider(profile);
   if (options.historyIsolation && !CONVERSATION_CONTROL_TOOL_IDS.has(profile.toolId)) throw new Error("ISOLATION_PROBE_UNSUPPORTED");
@@ -39,17 +46,19 @@ export async function prepareConversationProvider(profile: ConversationProfile, 
   const resolution = resolveProviderTool({ id: "direct", label: "conversation", adapter: profile.toolId, command: defaults.command, args: defaults.args, env: [], capabilities: [] }, { enabled: true, probeTimeoutMs: 500 });
   if (!resolution.ok || !resolution.path) throw new Error("PROVIDER_UNAVAILABLE");
   const env = roomProcessEnv(buildAgentProcessEnv(profile.toolId === "claude-code-cli" ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } : undefined, { adapterId: profile.toolId, baseEnv: options.baseEnv }));
-  const launch = detachDesktopLaunchLabel(env);
   const probes = await providerProbes(profile.toolId, resolution.path, env, options.bounded || options.boundedProbes);
   assertVerifiedHelp(profile.toolId, probes);
   const codexIsolated = options.historyIsolation && profile.toolId === "codex-cli";
   // Do not make old user config warnings fatal. The isolation profile itself is
   // schema-checked against this CLI version; other versions need new verification.
-  if (codexIsolated && !/^codex-cli 0\.167\.0(?:\s|$)/.test(probes.version.stdout.trim())) throw new Error("ISOLATION_PROBE_UNSUPPORTED");
+  // A version without a pinned integration contract can still pass the offline self-check.
+  const selfChecked = options.historyIsolation ? selfCheckedContract(profile.toolId, probes.version.stdout, resolution.path) : undefined;
+  const codexContract = codexIsolated ? codexIsolationContract(probes.version.stdout) ?? selfChecked : undefined;
+  if (codexIsolated && !codexContract && !options.allowUnverified) throw new ToolVersionUnverifiedError(profile.toolId, versionText(probes.version.stdout), Object.keys(CODEX_ISOLATION_CONTRACTS).map(v => "codex-cli " + v).join("、"));
   const codexSources = codexIsolated ? codexIsolationSources(env) : undefined;
   const codexMcp = codexSources ? codexDisabledMcp(codexSources) : [];
   const openCode2 = profile.toolId === "opencode-cli" && /^(?:opencode\s+)?v?2\./.test(probes.version.stdout.trim());
-  if (options.historyIsolation && profile.toolId === "opencode-cli" && !openCode2) throw new Error("ISOLATION_PROBE_UNSUPPORTED");
+  if (options.historyIsolation && profile.toolId === "opencode-cli" && !openCode2) throw new ToolVersionUnverifiedError(profile.toolId, versionText(probes.version.stdout), "opencode 2.x");
   if (openCode2) {
     Object.assign(env, options.historyIsolation ? openCode2IsolatedEnvironment : openCode2Environment);
     // Native calls use private per-member cwd values. Resolve configuration before
@@ -67,57 +76,52 @@ export async function prepareConversationProvider(profile: ConversationProfile, 
     ...(profile.reasoningEffort !== "none" ? { reasoning_effort: profile.reasoningEffort } : {}),
   };
   const execution = { resolvedCommand: resolution.path, env };
-  const canCheckCodex = profile.toolId === "codex-cli" && !codexIsolated && /\bapp-server\b/.test(probes.help.stdout);
-  let settingsContent: string | undefined;
-  const settings = providerSettings(profile.toolId, env, canCheckCodex ? bytes => { settingsContent = codexSettingsContent(bytes); } : undefined);
+  const settingsPath = providerSettingsPath(profile.toolId, env);
+  const settings = existsSync(settingsPath) ? fingerprintSettings(settingsPath) : null;
   // Opt-in evidence also binds alternate and managed config sources. Missing files matter:
   // adding one after verification must invalidate the proof and any existing isolated binding.
   const isolationSettings = openCode2 && options.historyIsolation ? openCodeIsolationSettings(env) : undefined;
   const fingerprintInvocation = openCode2
     ? prepareOpenCode2Invocation(agent, "__ROOM_CONFIG_FINGERPRINT__", { mode: "resume", sessionId: FINGERPRINT_SESSION })
     : controlInvocation(agent, "__ROOM_CONFIG_FINGERPRINT__", FINGERPRINT_CWD, { mode: "resume", sessionId: FINGERPRINT_SESSION });
-  // Ordinary Claude/OpenCode sessions bind a verified regular file at its canonical path. Editors
-  // often save by renaming a new inode over it. Isolation evidence keeps its original exact identity.
-  const contentBound = !!settings && !options.historyIsolation && (profile.toolId === "claude-code-cli" || profile.toolId === "opencode-cli");
-  const stableManaged = !!codexSources && !!options.bounded;
-  const fileContents = (file: typeof settings) => file && ({ path: file.path, dev: file.dev, hash: file.hash });
-  const managedSources = codexSources && { ...codexSources,
-    files: codexSources.files.map(file => ({ ...file, fingerprint: fileContents(file.fingerprint) })), catalog: fileContents(codexSources.catalog) };
-  const fingerprint = (effectiveEnv: Record<string, string>, boundSettings = settings, stableFile = contentBound, managed = stableManaged) => createHash("sha256").update(JSON.stringify({
+  // Files are bound by content only: editors that save by renaming, and CLIs that rewrite their own
+  // config, produce a new inode with the same bytes.
+  const contents = (file: typeof settings) => file && { path: file.path, hash: file.hash };
+  const sourceContents = (sources: typeof codexSources) => sources && { ...sources,
+    files: sources.files.map(file => ({ ...file, fingerprint: contents(file.fingerprint) })), catalog: contents(sources.catalog) };
+  const isolationContents = (files: typeof isolationSettings) => files?.map(file => ({ path: file.path, fingerprint: contents(file.fingerprint) }));
+  /** Everything that shapes the launch; keys cached isolation evidence. Not what a session is bound to. */
+  const identityHash = createHash("sha256").update(JSON.stringify({
     version: probes.version.stdout.trim(),
     ...(options.bounded && { transport: "owned-seatbelt-v1" }),
-    fingerprint: roomInvocationFingerprint(agent, fingerprintInvocation, { ...execution, env: effectiveEnv }),
-    settings: stableFile || managed ? fileContents(boundSettings) : boundSettings,
-    ...(isolationSettings ? { isolationSettings } : {}),
-    ...(codexSources ? { codexSources: managed ? managedSources : codexSources, codexProfile: codexIsolationArguments("/agentmesh/owned-codex-home", codexMcp), codexProfileIdentity: codexIsolationProfileIdentity(profile.model, codexSources) } : {}),
+    fingerprint: roomInvocationFingerprint(agent, fingerprintInvocation, execution),
+    settings: contents(settings),
+    ...(isolationSettings ? { isolationSettings: isolationContents(isolationSettings) } : {}),
+    ...(codexSources ? { codexSources: sourceContents(codexSources), codexProfile: codexIsolationArguments("/agentmesh/owned-codex-home", codexMcp), codexProfileIdentity: codexIsolationProfileIdentity(profile.model, codexSources) } : {}),
   })).digest("hex");
-  const identityHash = fingerprint(env);
-  const matchesLegacyIdentity = (expected: string) => (stableManaged && fingerprint(env, settings, false, false) === expected) || matchesPreviousDesktopLaunch(launch, label =>
-    fingerprint({ ...env, XPC_SERVICE_NAME: label }, settings, false, false) === expected);
-  // A pre-upgrade digest is accepted only if reconstructed with today's original inode and bytes.
-  const matchesSettingsRefresh = contentBound ? (expected: string) => fingerprint(env, settings, false) === expected : process.platform === 'darwin' && profile.toolId === 'codex-cli' && settings && !codexIsolated
-    ? (expected: string) => matchesCodexMarketplaceRefresh(settings, prior => fingerprint(env, prior) === expected)
-    : undefined;
+  const routeFiles = codexSources ? codexSources.files.map(file => file.path) : isolationSettings ? isolationSettings.map(file => file.path) : [settingsPath];
+  /** What a member session is bound to: tool, model and the service route. Read fresh on every call. */
+  const route = () => routeIdentity({ toolId: profile.toolId, model: profile.model, env, files: routeFiles });
   const assertSettingsCurrent = () => {
-    if (settings && JSON.stringify(fingerprintSettings(settings.path)) !== JSON.stringify(settings)) throw new Error("PROVIDER_SETTINGS_CHANGED");
-    if (isolationSettings && JSON.stringify(openCodeIsolationSettings(env)) !== JSON.stringify(isolationSettings)) throw new Error("PROVIDER_SETTINGS_CHANGED");
-    if (codexSources && JSON.stringify(codexIsolationSources(env)) !== JSON.stringify(codexSources)) throw new Error("PROVIDER_SETTINGS_CHANGED");
+    const current = existsSync(settingsPath) ? fingerprintSettings(settingsPath) : null;
+    if (JSON.stringify(contents(current)) !== JSON.stringify(contents(settings))) throw new Error("PROVIDER_SETTINGS_CHANGED");
+    if (isolationSettings && JSON.stringify(isolationContents(openCodeIsolationSettings(env))) !== JSON.stringify(isolationContents(isolationSettings))) throw new Error("PROVIDER_SETTINGS_CHANGED");
+    if (codexSources && JSON.stringify(sourceContents(codexIsolationSources(env))) !== JSON.stringify(sourceContents(codexSources))) throw new Error("PROVIDER_SETTINGS_CHANGED");
   };
   return {
     agent,
     execution,
-    identityHash, matchesLegacyIdentity, matchesSettingsRefresh,
-    codexBindingPolicy: canCheckCodex
-      ? codexBindingPolicy(probes.version.stdout.trim(), roomInvocationFingerprint(agent, fingerprintInvocation, execution), resolution.path, settings?.path, settingsContent) : undefined,
+    identityHash, route,
     version: probes.version.stdout.trim(),
     // These text-only profiles are integration-tested with the pinned CLI
     // protocols. Model/effort changes do not re-enable ambient context or tools.
     // Unrecognized versions still require separate integration/evidence.
     isolationContract: profile.toolId === "claude-code-cli" && probes.version.stdout.trim() === "2.1.319 (Claude Code)"
       ? "claude-safe-mode-2.1.319-v1"
-      : codexIsolated ? "codex-text-only-0.167.0-v1"
+      : codexIsolated ? codexContract
       : options.historyIsolation && openCode2 && /^(?:opencode\s+)?v?2\.2\.6$/.test(probes.version.stdout.trim())
-        ? "opencode-instructions-2.2.6-v1" : undefined,
+        ? "opencode-instructions-2.2.6-v1"
+      : profile.toolId === "claude-code-cli" || openCode2 ? selfChecked : undefined,
     sessionCheck: (cwd: string, session: RoomSessionDirective) => {
       assertSettingsCurrent(); assertOwnedSessionDirective(session);
       return openCode2 ? openCode2SessionCheck(agent.command, cwd, session) : undefined;
@@ -168,7 +172,8 @@ async function prepareAntigravityProvider(profile: ConversationProfile) {
     version: version.stdout.trim(), executable: resolution.path, binary, profile: ANTIGRAVITY_PROFILE_HASH, env: identityEnv.sort(([a], [b]) => a.localeCompare(b)) })).digest("hex");
   return {
     agent: { id: "direct", adapter: profile.toolId, command: resolution.path, args: [], model: profile.model, reasoning_effort: profile.reasoningEffort },
-    execution: { resolvedCommand: process.execPath, env }, identityHash, matchesLegacyIdentity: undefined, matchesSettingsRefresh: undefined, codexBindingPolicy: undefined, version: version.stdout.trim(),
+    execution: { resolvedCommand: process.execPath, env }, identityHash,
+    route: () => routeIdentity({ toolId: profile.toolId, model: profile.model, env, files: [] }), version: version.stdout.trim(),
     isolationContract: ANTIGRAVITY_ISOLATION_CONTRACT,
     sessionCheck: () => undefined,
     invocation: (prompt: string, cwd: string, session: RoomSessionDirective, stateDirectory = cwd) => {
@@ -243,13 +248,12 @@ function assertVerifiedHelp(toolId: string, probes: { detail: string; version: {
   if (!required.every((flag) => probes.detail.includes(flag))) throw new Error("CONTROL_PROVIDER_UNVERIFIED");
 }
 
-function providerSettings(toolId: string, env: Record<string, string>, inspect?: (verifiedBytes: Buffer) => void) {
-  const file = toolId === "claude-code-cli"
+function providerSettingsPath(toolId: string, env: Record<string, string>) {
+  return toolId === "claude-code-cli"
     ? path.join(os.homedir(), ".claude", "settings.json")
     : toolId === "codex-cli"
       ? path.resolve(env.CODEX_HOME || path.join(os.homedir(), ".codex"), "config.toml")
       : path.join(os.homedir(), ".config", "opencode", "opencode.json");
-  return existsSync(file) ? fingerprintSettings(file, inspect) : null;
 }
 
 function assertOwnedSessionDirective(session: RoomSessionDirective) {

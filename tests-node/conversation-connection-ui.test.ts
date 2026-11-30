@@ -4,7 +4,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MantineProvider } from "@mantine/core";
 import { StudioApiError, type StudioApiClient } from "../apps/studio-web/src/api/client.js";
-import { errorAfterRuntimeRecovery, isRuntimeConnectionError, refreshConversationConnection } from "../apps/studio-web/src/features/workspaces/connection.js";
+import { errorAfterRuntimeRecovery, isRuntimeConnectionError, prefetchConversation, refreshConversationConnection } from "../apps/studio-web/src/features/workspaces/connection.js";
 import { ConversationQueueNotice } from "../apps/studio-web/src/features/workspaces/ConversationQueueNotice.js";
 
 function fixture() {
@@ -92,4 +92,22 @@ test("queue notices show one reconnect state and report pause and reconciliation
   assert.match(render(false), /会话已暂停/); assert.doesNotMatch(render(false), /<button/);
   f.conversation.transport.messages = [{ status: "unknown" }];
   assert.match(render(false), /有执行结果待核对/); assert.doesNotMatch(render(false), /继续会话/);
+});
+
+test("background preload reads a restart-frozen conversation without resuming it", async () => {
+  const f = fixture();
+  const snapshot = await prefetchConversation(f.client, "w", "c");
+  assert.equal(snapshot.conversation.transport?.queue.frozen, true);
+  assert.equal(f.requests.length, 0, "only opening a conversation may resume its queue");
+});
+
+test("opening shows the first read's history before the automatic resume finishes", async () => {
+  const f = fixture(); const order: string[] = [];
+  const original = f.client.postJson;
+  // The fixture fails its first resume once; retry so this test measures ordering, not failure handling.
+  f.client.postJson = (async (route: string, body: unknown) => { order.push("resume"); return original(route, body).catch(() => original(route, body)); }) as typeof original;
+  const result = await refreshConversationConnection(f.client, "w", "c", () => true, undefined, () => order.push("view"), first => { order.push("history"); assert.equal(first.conversation.transport?.queue.frozen, true); });
+  assert.deepEqual(order.slice(0, 2).sort(), ["history", "view"].sort());
+  assert.ok(order.indexOf("history") < order.indexOf("resume"));
+  assert.equal(result?.conversation.transport?.queue.frozen, false);
 });

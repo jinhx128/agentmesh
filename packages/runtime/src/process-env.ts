@@ -32,6 +32,7 @@ export function buildAgentProcessEnv(
   const env = cloneDefinedEnv(options.baseEnv ?? process.env);
   const platform = options.platform ?? process.platform;
   isolateHostAuthentication(env, options.adapterId, platform);
+  stripHostSessionEnv(env, platform);
   applyMacSystemProxyEnv(env, options);
   if (overrides) {
     for (const [key, value] of Object.entries(overrides)) {
@@ -49,6 +50,22 @@ export function buildAgentProcessEnv(
   for (const key of Object.keys(env)) if (internal.has(platform === "win32" ? key.toUpperCase() : key)) delete env[key];
   mirrorProxyAliases(env);
   return env;
+}
+
+// Per-session plumbing a host agent (Claude Code, Codex, the desktop launcher) sets for its own
+// children. Values change with every host session and none of them selects a model service, so
+// they are never passed to a member CLI. Routing variables such as CLAUDE_CODE_USE_BEDROCK stay.
+const HOST_SESSION_ENV = new Set(["CLAUDECODE", "CLAUDE_PID", "AI_AGENT", "BAGGAGE", "SENTRY_TRACE", "XPC_SERVICE_NAME",
+  "CODEX_TOOL_CALL_ID", "CODEX_THREAD_ID", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_HOST_SESSION_ID",
+  "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_DIAGNOSTICS_FILE", "CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH"]);
+const HOST_SESSION_PREFIXES = ["CLAUDE_AGENT_SDK_", "CLAUDE_CODE_CHILD_", "CLAUDE_CODE_MESSAGING_", "CLAUDE_CODE_DESKTOP_"];
+
+export function isHostSessionEnv(name: string): boolean {
+  return HOST_SESSION_ENV.has(name) || HOST_SESSION_PREFIXES.some(prefix => name.startsWith(prefix));
+}
+
+function stripHostSessionEnv(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): void {
+  for (const key of Object.keys(env)) if (isHostSessionEnv(platform === "win32" ? key.toUpperCase() : key)) delete env[key];
 }
 
 function isolateHostAuthentication(

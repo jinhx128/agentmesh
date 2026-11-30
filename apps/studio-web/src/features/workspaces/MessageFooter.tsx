@@ -1,4 +1,5 @@
 import { MessageActionButton } from "./MessageActionButton.js";
+import { formatElapsed } from "./elapsed.js";
 import { showStudioError } from "../../app/mutation-feedback.js";
 import { useEffect, useState } from "react";
 import { Alert, Button, Group, Stack, Text, Textarea } from "@mantine/core";
@@ -23,8 +24,10 @@ function queueError(error: unknown): string {
   return text || "操作未完成，请稍后重试。";
 }
 
-export function MessageFooter({ message, body, revision, disabled, onCommand, onRevise, superseded, allowQueueEdit = true }: {
+export function MessageFooter({ message, body, revision, disabled, onCommand, onRevise, superseded, allowQueueEdit = true, duration }: {
   message: Message;
+  /** Total time of the round this reply finished, shown after its time. */
+  duration?: number;
   body: string;
   revision: number;
   disabled?: boolean;
@@ -74,6 +77,7 @@ export function MessageFooter({ message, body, revision, disabled, onCommand, on
         {!!body && <MessageActionButton action={copied ? "copied" : "copy"} onClick={() => void copyBody()}/>}
         {onEdit && <MessageActionButton action="edit" disabled={!onRevise && (busy || disabled)} onClick={onEdit}/>}
         {sentAt && <time dateTime={message.createdAt} title={sentAt.toLocaleString("zh-CN")}>{sentAt.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</time>}
+        {duration !== undefined && <span className="round-duration" title="从发送到最后一条回复的总耗时">用时 {formatElapsed(duration)}</span>}
       </div>
     </div>}
   </>;

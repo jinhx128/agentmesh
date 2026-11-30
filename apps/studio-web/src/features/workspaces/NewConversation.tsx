@@ -7,6 +7,7 @@ import { AttachmentPickerButton, attachmentMimeType, draftFileError } from "./At
 import { useEffect, useRef, useState } from "react";
 import type { StudioApiClient } from "../../api/client.js";
 import { WorkspacePicker } from "./WorkspacePicker.js";
+import { ChevronIcon } from "./WorkspaceIcons.js";
 import { defaultConversationToolId, defaultMemberName, draftMemberIssue, MAX_DRAFT_MEMBERS, memberProfileErrorMessage, memberReasoningEfforts, removeDraftMember, type MemberChoice, type ToolOption, type WorkspaceMeta } from "./model.js";
 import { getToolCatalog } from "./tool-catalog.js";
 import { useToolCatalog } from "./useToolCatalog.js";
@@ -216,7 +217,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
           title={primaryName ? `主 Agent：${primaryName}${otherNames ? `；其他成员：${otherNames}` : ""}` : undefined}>
           {primaryName ? <><span className="draft-primary-badge">主</span>
             <span className="draft-member-names"><strong>{primaryName}</strong>{otherNames && `、${otherNames}`}</span></>
-            : "添加成员"}<span aria-hidden="true">⌄</span>
+            : "添加成员"}<ChevronIcon open size={14}/>
         </button>
       </div>
       <Textarea ref={promptInput} aria-label="新会话输入" placeholder="随心输入要交办的内容…" autosize minRows={2} maxRows={5} value={prompt} onChange={event => { setPrompt(event.currentTarget.value); setLocalError(undefined); }} onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); addFiles(Array.from(event.clipboardData.files)); } }} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => { if (suggestPlan && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && (event.key === "Enter" || event.key === "Tab")) { event.preventDefault(); pickPlan(); return; } if (event.key === "Enter" && !event.shiftKey && !composing && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); void send(); } }}/>

@@ -2,7 +2,7 @@ export type StudioFetch = (input: string, init?: RequestInit) => Promise<Respons
 
 export type StudioApiErrorKind = "auth" | "http" | "network" | "parse";
 
-interface ErrorDetails { participantIndex?: number; recovery?: { confirmation: string; provider: string; host?: string } }
+interface ErrorDetails { participantIndex?: number; /** What differs from the member session's original service route, by name only. */ configChanges?: string[] }
 
 export interface StudioApiErrorOptions {
   kind: StudioApiErrorKind;
@@ -243,14 +243,13 @@ async function responseErrorMessage(response: Response): Promise<{ message: stri
     return { message: fallback };
   }
   try {
-    const parsed = JSON.parse(text) as { error?: unknown; code?: unknown; participantIndex?: unknown; confirmation?: unknown; provider?: unknown; host?: unknown };
+    const parsed = JSON.parse(text) as { error?: unknown; code?: unknown; participantIndex?: unknown; changes?: unknown };
     const message = typeof parsed.error === "string" && parsed.error.trim().length > 0
       ? parsed.error
       : typeof parsed.code === "string" ? parsed.code : fallback;
-    if ((message === "RETRY_CODEX_CONFIRM_ORIGINAL" || message === "RETRY_BINDING_STALE") && typeof parsed.confirmation === "string" && /^[0-9a-f]{64}$/.test(parsed.confirmation)
-      && typeof parsed.provider === "string" && /^[a-zA-Z0-9_.-]{1,100}$/.test(parsed.provider)) {
-      const host = typeof parsed.host === "string" && /^[a-zA-Z0-9.:\[\]-]{1,260}$/.test(parsed.host) ? parsed.host : undefined;
-      return { message, details: { recovery: { confirmation: parsed.confirmation, provider: parsed.provider, host } } };
+    if (message === "RETRY_BINDING_CONFIG_CHANGED") {
+      const changes = Array.isArray(parsed.changes) ? parsed.changes.filter((item): item is string => typeof item === "string").slice(0, 20).map(item => item.slice(0, 200)) : [];
+      return { message, details: { configChanges: changes } };
     }
     return { message, ...(Number.isInteger(parsed.participantIndex) && (parsed.participantIndex as number) >= 0 && (parsed.participantIndex as number) < 32
       ? { details: { participantIndex: parsed.participantIndex as number } } : {}) };

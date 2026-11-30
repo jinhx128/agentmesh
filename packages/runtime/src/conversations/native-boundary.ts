@@ -2,18 +2,25 @@ import { existsSync, lstatSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { roomDirectory } from "../rooms/transactions.js";
+import { CODEX_ISOLATION_CONTRACTS } from "./codex-isolation.js";
 
 const sandbox = "/usr/bin/sandbox-exec";
 const unavailable = () => new Error("NATIVE_PERMISSION_CHANNEL_UNAVAILABLE");
 
 export function supportsBoundedProvider(toolId: string, contract?: string): boolean {
-  return process.platform === "darwin" && !!contract && contracts[toolId] === contract && existsSync(sandbox);
+  return process.platform === "darwin" && !!contract && (!!contracts[toolId]?.includes(contract) || contract === selfCheckContract(toolId)) && existsSync(sandbox);
 }
 
-const contracts: Record<string, string> = {
-    "claude-code-cli": "claude-safe-mode-2.1.319-v1",
-    "codex-cli": "codex-text-only-0.167.0-v1",
-    "opencode-cli": "opencode-instructions-2.2.6-v1",
+/** A CLI version without a pinned integration contract qualifies after it passes the offline
+ * compatibility self-check (compat-selfcheck.ts) for its exact binary. */
+export function selfCheckContract(toolId: string): string | undefined {
+  return contracts[toolId] ? `${toolId}-selfcheck-v1` : undefined;
+}
+
+const contracts: Record<string, readonly string[]> = {
+    "claude-code-cli": ["claude-safe-mode-2.1.319-v1"],
+    "codex-cli": Object.values(CODEX_ISOLATION_CONTRACTS),
+    "opencode-cli": ["opencode-instructions-2.2.6-v1"],
 };
 
 export function boundedProviderDirectory(authority: string, toolId: string, key: string): string {
@@ -42,8 +49,11 @@ function inputFile(file: string): string[] {
 export function boundedProviderLaunch(input: {
   toolId: string; contract?: string; command: string; args: string[]; cwd: string; state: string;
   env: Record<string, string>; metadataOnly?: boolean; offline?: boolean; imageFiles?: string[]; sourceEnv?: Record<string, string>;
+  /** Compatibility self-check: no contract yet, and the network is limited to this machine. */
+  selfCheck?: boolean;
 }) {
-  if (!supportsBoundedProvider(input.toolId, input.metadataOnly ? contracts[input.toolId] : input.contract)) throw unavailable();
+  // Metadata-only launches read no conversation content, so any verified contract of the tool qualifies.
+  if (!supportsBoundedProvider(input.toolId, input.selfCheck ? selfCheckContract(input.toolId) : input.metadataOnly ? contracts[input.toolId]?.[0] : input.contract)) throw unavailable();
   const {toolId, args} = input;
   const source = input.sourceEnv ?? input.env;
   const state = realpathSync(input.state), command = realpathSync(input.command), cwd = realpathSync(input.cwd);
@@ -85,7 +95,7 @@ export function boundedProviderLaunch(input: {
 (allow file-read* file-map-executable ${literals} (subpath "/System/Library") (subpath "/usr/lib") (subpath "/usr/share") (subpath "/private/etc/ssl") (subpath "/private/var/db/timezone") (literal "/private/etc/hosts") (literal "/private/etc/resolv.conf") (literal "/Library/Preferences/com.apple.security.plist") (literal "/dev/random") (literal "/dev/urandom"))
 (allow file-read* file-write* (subpath ${sbString(state)}))
 (allow file-read* file-write-data (literal "/dev/null"))
-${input.metadataOnly || input.offline ? "" : '(allow network-outbound (remote tcp) (remote udp) (literal "/private/var/run/mDNSResponder"))'}
+${input.metadataOnly || input.offline ? "" : input.selfCheck ? '(allow network-outbound (remote tcp "localhost:*"))' : '(allow network-outbound (remote tcp) (remote udp) (literal "/private/var/run/mDNSResponder"))'}
 ${!input.metadataOnly && toolId === "opencode-cli" ? '(allow network-bind network-inbound (local tcp "localhost:*"))' : ""}
 (allow mach-lookup (global-name "com.apple.SystemConfiguration.DNSConfiguration") (global-name "com.apple.SystemConfiguration.configd") (global-name "com.apple.mDNSResponder") (global-name "com.apple.trustd.agent") (global-name "com.apple.cfprefsd.agent") (global-name "com.apple.cfprefsd.daemon") (local-name "com.apple.cfprefsd.agent"))
 (deny file-link)

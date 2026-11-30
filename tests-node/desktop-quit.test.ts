@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createStudioApiClient } from '../apps/studio-web/src/api/client.js';
-import { stopInspectedDesktopRuntime, inspectDesktopWork } from '../apps/studio-web/src/api/desktop-session.js';
+import { stopInspectedDesktopRuntime, inspectDesktopWork, watchDesktopWork } from '../apps/studio-web/src/api/desktop-session.js';
 const impact={instanceId:'instance-a',epoch:1,activeCalls:2,unknownCalls:1,workspaces:[{path:'/workspace',activeCalls:2,unknownCalls:1}]};
 test('stop exit uses inspected identity and requires exact acknowledgement',async()=>{
  const requests:Array<unknown>=[];
@@ -19,4 +19,17 @@ test('unknown or replaced service cannot be reported as stopped or close the app
 test('invalid impact does not claim there are zero active or unknown calls',async()=>{
  const client=createStudioApiClient({fetch:async()=>new Response(JSON.stringify({instanceId:'a',epoch:1,workspaces:[]}),{headers:{'content-type':'application/json'}})});
  await assert.rejects(inspectDesktopWork(client),/无法确认/);
+});
+test('quit status keeps retrying while the local service restarts, then stops once read',async()=>{
+ let calls=0;const retries:number[]=[];
+ const client=createStudioApiClient({fetch:async()=>{calls++;if(calls<3)throw new TypeError('Failed to fetch');return new Response(JSON.stringify(impact),{headers:{'content-type':'application/json'}});}});
+ const read=await new Promise<typeof impact>(resolve=>{watchDesktopWork(client,resolve,()=>retries.push(calls),5);});
+ assert.deepEqual(read,impact);assert.deepEqual(retries,[1,2]);
+ await new Promise(resolve=>setTimeout(resolve,30));assert.equal(calls,3,'a successful read must not keep polling');
+});
+test('closing the quit dialog cancels a pending status retry',async()=>{
+ let calls=0;
+ const client=createStudioApiClient({fetch:async()=>{calls++;throw new TypeError('Failed to fetch');}});
+ let cancel!:()=>void;await new Promise<void>(resolve=>{cancel=watchDesktopWork(client,()=>assert.fail('no impact'),()=>resolve(),5);});
+ cancel();const seen=calls;await new Promise(resolve=>setTimeout(resolve,40));assert.equal(calls,seen);
 });

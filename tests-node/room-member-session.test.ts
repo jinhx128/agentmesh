@@ -279,43 +279,22 @@ for(const mode of ['auth','connection','cancel'])test(`delivery evidence reports
   const view=readMessageDeliveryEvidence(f.store,f.roomId,messageId);assert.equal(view.code,mode==='auth'?'authentication':mode==='connection'?'connection':'timeout');assert.equal(view.canRetry,false);assert.equal(view.attempts[0].attemptId,actor.attemptId);
 });
 
-test('upgraded binding resumes the original ID and receipts, then enforces its stable configuration', async t => {
-  const { store, identity } = fixture(t);
-  const binding = await store.open('room', 'member', 'codex-cli', false);
-  const first = await store.claim(binding, 'before-upgrade', identity);
-  await store.settle(first, 'ready');
-  const stable = 'b'.repeat(64);
-  await assert.rejects(store.claim(binding, 'wrong-config', stable, () => false), { code: 'NATIVE_BINDING_CONFIG_CHANGED' });
-  const upgraded = await store.claim(binding, 'upgrade', stable, (previous: string) => previous === identity);
-  assert.equal(upgraded.mode, 'resume');
-  assert.equal(upgraded.sessionId, first.sessionId);
-  assert.equal(upgraded.receiptConfigHash, identity);
-  await store.settle(upgraded, 'blocked');
-  assert.equal(await store.recoverVerifiedStopped('room', 'member', 'codex-cli', stable, undefined,
-    (id: string, _binding: unknown, proofHash: string) => id === 'upgrade' && proofHash === identity), true);
-  await assert.rejects(store.claim(binding, 'different', 'c'.repeat(64), () => true), { code: 'NATIVE_BINDING_CONFIG_CHANGED' });
-  const later = await store.claim(binding, 'later', stable);
-  assert.equal(later.sessionId, first.sessionId);
-  assert.equal(later.receiptConfigHash, identity);
-  await store.settle(later, 'ready');
-});
-
-test('a timed-out bridged Codex binding can resume with its verified bounded configuration and original receipt identity', async t => {
-  const { store, identity } = fixture(t);
-  const bounded = 'b'.repeat(64);
-  const binding = await store.open('room', 'member', 'codex-cli', false);
-  await store.settle(await store.claim(binding, 'seed', identity), 'ready');
-  const proof = { invocationHash: identity, settingsHash: identity, effectiveHash: identity, routeHash: identity };
-  const bridge = await store.claim(binding, 'summary', identity, undefined, undefined, undefined, proof, bounded);
-  await store.settle(bridge, 'blocked');
-  const verify = (id: string, current: typeof binding, receipt: string) =>
-    id === 'summary' && current.sessionId === binding.sessionId && receipt === identity;
-  const recover = (hash: string, check = verify) => store.recoverVerifiedStopped('room', 'member', 'codex-cli', hash, undefined, check);
-  assert.equal(await recover('c'.repeat(64)), false);
-  assert.equal(await recover(bounded, () => false), false);
-  assert.equal(await recover(bounded), true);
-  await assert.rejects(store.claim(binding, 'changed-route', identity, undefined, undefined, undefined, { ...proof, routeHash: bounded }, bounded), { code: 'NATIVE_BINDING_CONFIG_CHANGED' });
-  const next = await store.claim(binding, 'next', identity, undefined, undefined, undefined, proof, bounded);
-  assert.equal(next.mode, 'resume');
-  assert.equal(next.sessionId, binding.sessionId);
+test("a session keeps the route it was first used with and names what differs", async t => {
+  const f = fixture(t), binding = await f.store.open("room", "member", "codex-cli", false);
+  const parts = { tool: "0".repeat(16), model: "1".repeat(16), "env:OPENAI_BASE_URL": "2".repeat(16) };
+  // Nothing reached the provider: the session is not bound to a route yet.
+  await f.store.settle(await f.store.claim(binding, "unspawned", "c".repeat(64), { ...parts, model: "9".repeat(16) }), "unspawned");
+  const first = await f.store.claim(binding, "attempt-1", f.identity, parts); await f.store.settle(first, "ready");
+  const changed = { ...parts, "env:OPENAI_BASE_URL": "3".repeat(16), "env:OPENAI_API_KEY": "4".repeat(16) };
+  assert.deepEqual(f.store.inspectConfig("room", "member", "codex-cli", { hash: "b".repeat(64), parts: changed }),
+    { accepted: false, changes: ["环境变量 OPENAI_API_KEY（新增）", "环境变量 OPENAI_BASE_URL"] });
+  await assert.rejects(f.store.claim(binding, "attempt-2", "b".repeat(64), changed),
+    (error: any) => error.code === "NATIVE_BINDING_CONFIG_CHANGED" && error.bindingChanges.length === 2);
+  assert.deepEqual(f.store.inspectConfig("room", "member", "codex-cli", { hash: f.identity, parts }), { accepted: true });
+  const resumed = await f.store.claim(binding, "attempt-2", f.identity, parts);
+  assert.equal(resumed.mode, "resume"); assert.equal(resumed.sessionId, first.sessionId); assert.equal(resumed.receiptConfigHash, f.identity);
+  await f.store.settle(resumed, "blocked");
+  const verify = (id: string, _binding: unknown, receipt: string) => id === "attempt-2" && receipt === f.identity;
+  assert.equal(await f.store.recoverVerifiedStopped("room", "member", "codex-cli", "b".repeat(64), undefined, verify), false, "recovery needs the same route");
+  assert.equal(await f.store.recoverVerifiedStopped("room", "member", "codex-cli", f.identity, undefined, verify), true);
 });

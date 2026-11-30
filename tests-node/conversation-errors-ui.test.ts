@@ -119,3 +119,10 @@ test("app authentication and malformed responses have distinct Chinese recovery 
   assert.match(conversationErrorMessage(parse, { reading: true }), /数据.*无法读取.*刷新/);
   assert.equal(conversationErrorMessage(new StudioApiError({ kind: "http", message: "内部错误 /private/config", status: 500, url: "" }), { fallback: "请核对状态。" }), "请核对状态。");
 });
+
+test("an unverified tool version names the detected and verified versions instead of a CLI error", async () => {
+  const { deliveryExplanation } = await import("../apps/studio-web/src/features/workspaces/model.js");
+  const text = deliveryExplanation("failed", "TOOL_VERSION_UNVERIFIED", "本机检测到 codex-cli 0.173.0，受管权限目前只验证过 codex-cli 0.167.0、codex-cli 0.172.0。");
+  assert.match(text, /^本次未启动：本机检测到 codex-cli 0\.173\.0/); assert.doesNotMatch(text, /CLI 报错/); assert.match(text, /改用其他成员/);
+  assert.match(deliveryExplanation("failed", "TOOL_VERSION_UNVERIFIED"), /工具版本还没有通过受管权限验证/);
+});
