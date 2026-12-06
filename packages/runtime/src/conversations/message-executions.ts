@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { ConversationExecutionSchema, ConversationWorkActionSchema, type Conversation, type ConversationExecution, type ConversationWorkOutput } from "@agentmesh/core";
+import { ConversationExecutionSchema, DEFAULT_REQUEST_DURATION_MS, ConversationWorkActionSchema, type Conversation, type ConversationExecution, type ConversationWorkOutput } from "@agentmesh/core";
 import { ConversationControlError } from "./control-error.js";
 import { attachmentAccess } from "./attachments.js";
 import { assertDelegationWaitGraph } from "./wait-graph.js";
 import { messageRevisionReady } from "./message-revisions.js";
+import { visibleConversationMessages } from "./context.js";
 
 type Turn = NonNullable<Conversation["turns"]>[number];
 type Message = NonNullable<Conversation["transport"]>["messages"][number];
@@ -13,18 +14,33 @@ export const messageExecution = (value: Conversation, turn: Pick<Turn, "executio
 export const coordinatedExecutionRoot = (value: Conversation, execution: ConversationExecution) => value.transport?.messages.find(m => m.id === execution.rootMessageId && m.routing?.mode === "coordinated");
 const edgeTerminal = (state: string) => ["done", "failed", "cancelled"].includes(state);
 
-/** Reserve from the shared duration while other members are still running. A coordinator
- * gets one share for its summary, and completed calls release their unused reservation. */
-function durationForTurn(value: Conversation, execution: ConversationExecution, message: Message): number {
-  const remaining = execution.budget.maxDurationMs - execution.budget.elapsedMs;
-  if (!coordinatedExecutionRoot(value, execution)) return Math.max(0, Math.min(300000, remaining));
-  const live = (value.turns ?? []).filter(t => t.executionId === execution.id && ["starting", "running", "unknown"].includes(t.state));
-  const reserved = live.reduce((total, turn) => total + (turn.durationLimitMs ?? remaining), 0);
-  const available = Math.max(0, remaining - reserved);
-  if (!message.delegationId) return Math.min(300000, available);
-  const occupied = new Set(live.map(t => t.delegationId));
-  const children = execution.delegations.filter(edge => !edgeTerminal(edge.state) && !occupied.has(edge.id));
-  return Math.min(300000, Math.floor(available / (children.length + 1)));
+/** The request's duration is wall-clock time: members running side by side spend it together. */
+/** A single call never runs longer than this, whatever the request's budget. */
+const DEFAULT_REQUEST_MS = DEFAULT_REQUEST_DURATION_MS, MAX_CALL_MS = 600000, SUMMARY_MIN_MS = 45000, SUMMARY_MAX_MS = 120000;
+/** Time the running calls of this request have used but not yet been charged for. */
+function unchargedMs(value: Conversation, execution: ConversationExecution, now: number): number {
+  const live = new Set((value.turns ?? []).filter(t => t.executionId === execution.id && ["starting", "running", "unknown"].includes(t.state)).map(t => t.id));
+  if (!live.size) return 0;
+  const charged = execution.budget.chargedThrough ? Date.parse(execution.budget.chargedThrough) : 0;
+  const starts = (value.transport?.messages ?? []).flatMap(m => (m.attempts ?? []).filter(a => live.has(a.id) && a.startedAt).map(a => Date.parse(a.startedAt!)));
+  return starts.length ? Math.max(0, now - Math.max(charged, Math.min(...starts))) : 0;
+}
+/** A coordinated request keeps time for its summary; every member call may use the rest. */
+function durationForTurn(value: Conversation, execution: ConversationExecution, message: Pick<Message, "delegationId">, now = Date.now()): number {
+  const remaining = execution.budget.maxDurationMs - execution.budget.elapsedMs - unchargedMs(value, execution, now);
+  if (!coordinatedExecutionRoot(value, execution) || !message.delegationId) return Math.max(0, Math.min(MAX_CALL_MS, remaining));
+  const summary = Math.min(SUMMARY_MAX_MS, Math.max(SUMMARY_MIN_MS, Math.floor(remaining * 0.35)));
+  return Math.max(0, Math.min(MAX_CALL_MS, remaining - summary));
+}
+
+/** Charges a finished call only for wall-clock time not already charged to a parallel call. */
+function chargeDuration(execution: ConversationExecution, elapsedMs: number, startedAt?: string | null, endedAt?: string | null, pausedMs = 0) {
+  const start = startedAt ? Date.parse(startedAt) : NaN, end = endedAt ? Date.parse(endedAt) : NaN;
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) { execution.budget.elapsedMs += Math.max(0, elapsedMs - pausedMs); return; }
+  const charged = execution.budget.chargedThrough ? Date.parse(execution.budget.chargedThrough) : 0;
+  // Waiting for the person's confirmation is not the request's time.
+  execution.budget.elapsedMs += Math.max(0, end - Math.max(start, charged) - pausedMs);
+  if (end > charged) execution.budget.chargedThrough = new Date(end).toISOString();
 }
 
 export function prepareMessageExecution(value: Conversation, message: Message): boolean {
@@ -48,10 +64,7 @@ export function claimMessageExecution(value: Conversation, message: Message, par
   if (!execution) {
     if (message.internal || message.executionId) reject("EXECUTION_NOT_FOUND");
     execution = ConversationExecutionSchema.parse({ id: `x-${randomUUID()}`, rootMessageId: message.id, ownerParticipantId: participantId, revision: 0, state: "active",
-      budget: { calls: 0, maxCalls: 8, elapsedMs: 0, maxDurationMs: 300000 }, delegations: [], resultMessageId: null, closingMessageId: null,
-      ...(value.executionRootId && (turn.permissionMode || value.fileScope?.grants.some(g => g.participantId === participantId && g.epoch === turn.epoch) || message.attachmentIds?.length
-        || value.attachments?.some(attachment => attachmentAccess(value, attachment.id, participantId)))
-        ? { files: { rootId: value.executionRootId, scopeRevision: value.fileScope?.revision ?? 0, evidence: [] } } : {}) });
+      budget: { calls: 0, maxCalls: 8, elapsedMs: 0, maxDurationMs: value.requestDurationMs ?? DEFAULT_REQUEST_MS }, delegations: [], resultMessageId: null, closingMessageId: null });
     (value.executions ??= []).push(execution);
   }
   if (execution.state !== "active" || execution.pendingControl) reject("EXECUTION_NOT_ACTIVE");
@@ -67,12 +80,6 @@ export function claimMessageExecution(value: Conversation, message: Message, par
   if (recipient !== participantId || message.delegationId && !edge) reject("EXECUTION_AUTHORITY_CONFLICT");
   if (edge) { turn.delegationId = edge.id; turn.delegationRevision = edge.revision; if (!message.reviewTask) edge.state = "running"; }
   turn.executionId = execution.id; turn.executionRevision = execution.revision; turn.reviewTask = message.reviewTask ?? false;
-  // A delegated member can be the only member of an older team with a new permission grant.
-  if (!execution.files && turn.permissionMode && value.executionRootId) execution.files = { rootId: value.executionRootId, scopeRevision: value.fileScope?.revision ?? 0, evidence: [] };
-  if (!turn.permissionMode && execution.files && (value.fileScope?.grants.some(g => g.participantId === participantId && g.epoch === turn.epoch) || message.attachmentIds?.length
-    || value.attachments?.some(a => a.permissions.some(p => p.participantId === participantId && p.epoch === turn.epoch)))) {
-    turn.channel = "execution"; turn.executionEpoch = value.executionEpoch;
-  }
   execution.budget.calls++;
 }
 
@@ -107,6 +114,15 @@ function missingContributors(value: Conversation, execution: ConversationExecuti
       title: "回应原消息", dependsOn: [], request: `请回应用户的原消息（${root.id}），给出你自己的答复。简单问候请简短回应。涉及操作时只提供意见，避免重复执行其他成员的操作。` }));
 }
 
+/** Inputs a delegated member can actually receive: visible, not cancelled, and at or before the request root. */
+function delegationInputs(value: Conversation, participantId: string, ids: readonly string[], rootMessageId: string, keepLater = false): string[] {
+  const messages = value.transport?.messages ?? [], byId = new Map(messages.map(message => [message.id, message]));
+  const rootSequence = messages.find(message => message.id === rootMessageId)?.sequence ?? Infinity;
+  const visible = new Set(visibleConversationMessages(value, participantId).map(message => message.id));
+  return [...new Set(ids)].filter(id => { const message = byId.get(id);
+    return !!message && visible.has(id) && message.status !== "cancelled" && (keepLater || message.sequence <= rootSequence); });
+}
+
 function applyActions(value: Conversation, execution: ConversationExecution, turn: Turn, output: ConversationWorkOutput | undefined, outputMessageId: string): void {
   const root = coordinatedExecutionRoot(value, execution);
   const missing = missingContributors(value, execution, turn, root, output);
@@ -134,7 +150,7 @@ function applyActions(value: Conversation, execution: ConversationExecution, tur
         candidate.state = "queued"; candidate.revision++; candidate.resultMessageId = null; candidate.reviewMessageId = null; candidate.dispatchMessageId = null;
       }
       edge.request = action.request; edge.state = "queued"; edge.revision++; edge.resultMessageId = null; edge.dispatchMessageId = null;
-      edge.inputMessageIds = [...new Set([...edge.inputMessageIds, outputMessageId])];
+      edge.inputMessageIds = delegationInputs(value, edge.ownerParticipantId, [...edge.inputMessageIds, outputMessageId], execution.rootMessageId);
       edge.reviewMessageId = null; next.closingMessageId = null; continue;
     }
     if (next.delegations.length >= 32 || next.delegations.some(e => e.id === action.id)) reject("DELEGATION_LIMIT_OR_DUPLICATE");
@@ -143,9 +159,11 @@ function applyActions(value: Conversation, execution: ConversationExecution, tur
     if (![action.ownerParticipantId, ...(action.reviewerParticipantId ? [action.reviewerParticipantId] : [])].every(id => value.participants.some(p => p.id === id && p.enabled))) reject("DELEGATION_PARTICIPANT_INVALID");
     const parent = turn.delegationId ? next.delegations.find(e => e.id === turn.delegationId) : undefined, depth = (parent?.depth ?? 0) + 1;
     if (depth > 3) reject("DELEGATION_DEPTH");
-    next.delegations.push({ id: action.id, parentId: parent?.id ?? null, ownerParticipantId: action.ownerParticipantId, reviewerParticipantId: action.reviewerParticipantId ?? null,
-      request: action.request, dependsOn: action.dependsOn, depth, revision: 0, state: "queued", inputMessageIds: missing.some(d => d.id === action.id)
-        ? [...new Set([execution.rootMessageId, turn.messageId])] : [...new Set([...(turn.inputMessageIds ?? []), outputMessageId])],
+    // A delegated step reasons from the request root plus its own assignment; inheriting the
+    // coordinator's whole reading list would drag in other members' private messages and blow up
+    // the child's context. Its visible history still comes from the ordinary context builder.
+    next.delegations.push({ ...(action.writes === false ? { writes: false } : {}), id: action.id, parentId: parent?.id ?? null, ownerParticipantId: action.ownerParticipantId, reviewerParticipantId: action.reviewerParticipantId ?? null,
+      request: action.request, dependsOn: action.dependsOn, depth, revision: 0, state: "queued", inputMessageIds: delegationInputs(value, action.ownerParticipantId, [execution.rootMessageId], execution.rootMessageId),
       dispatchMessageId: null, resultMessageId: null });
   }
   // Parent waits and explicit dependencies form one graph. Reject cycles before any edge is committed.
@@ -189,10 +207,11 @@ export function rejectMessageExecutionActions(value: Conversation, turn: Turn, c
   failMessageExecutionStep(value, turn, code);
 }
 
-export function settleMessageExecution(value: Conversation, turn: Turn, state: Turn["state"], resultId: string | null, output?: ConversationWorkOutput, toolResults?: unknown[], elapsedMs = 0): void {
+export function settleMessageExecution(value: Conversation, turn: Turn, state: Turn["state"], resultId: string | null, output?: ConversationWorkOutput, toolResults?: unknown[], elapsedMs = 0,
+  interval?: { startedAt?: string | null; endedAt?: string | null; pausedMs?: number }): void {
   const execution = messageExecution(value, turn); if (!execution) return;
   const rootCoordinated = coordinatedExecutionRoot(value, execution);
-  execution.budget.elapsedMs += Math.max(0, elapsedMs);
+  chargeDuration(execution, elapsedMs, interval?.startedAt, interval?.endedAt, interval?.pausedMs);
   if (state === "unknown") return;
   // A sibling may already have failed. Persist this call's receipt without accepting late actions.
   if (terminal(execution.state)) { if (execution.pendingControl) settleExecutionControl(value, execution); return; }
@@ -254,8 +273,9 @@ export function scheduleMessageExecutions(value: Conversation): boolean {
   for (const execution of value.executions ?? []) {
     if (execution.state !== "active" || execution.pendingControl) continue;
     const unfinished = execution.delegations.filter(d => !edgeTerminal(d.state));
+    // Same test the claim uses: a member step that cannot get any time after the summary's share waits for more.
     if (coordinatedExecutionRoot(value, execution) && unfinished.length && (execution.budget.calls >= execution.budget.maxCalls - 1
-      || execution.budget.maxDurationMs - execution.budget.elapsedMs < unfinished.length + 1)) {
+      || !durationForTurn(value, execution, { delegationId: unfinished[0].id }))) {
       if (!value.turns?.some(t => t.executionId === execution.id && ["starting", "running", "unknown"].includes(t.state))) {
         execution.state = "waiting"; execution.waitingReason = "budget"; changed = true;
       }
@@ -281,10 +301,11 @@ export function scheduleMessageExecutions(value: Conversation): boolean {
       if (edge.state === "queued" && previous) continue;
       if (execution.budget.calls >= execution.budget.maxCalls - 1) { execution.state = "waiting"; execution.waitingReason = "budget"; changed = true; break; }
       const review = edge.state === "reviewing";
-      const inputs = [...edge.inputMessageIds, ...(edge.resultMessageId ? [edge.resultMessageId] : []), ...dependencies.flatMap(id => {
+      const recipient = review ? edge.reviewerParticipantId! : edge.ownerParticipantId;
+      const inputs = delegationInputs(value, recipient, [...edge.inputMessageIds, ...(edge.resultMessageId ? [edge.resultMessageId] : []), ...dependencies.flatMap(id => {
         const dependency = execution.delegations.find(e => e.id === id)!; return [dependency.resultMessageId, dependency.reviewMessageId].filter((id): id is string => !!id);
-      })];
-      edge.dispatchMessageId = enqueue(value, execution, review ? `复核以下请求的已提交结果：${edge.request}` : edge.request, review ? edge.reviewerParticipantId! : edge.ownerParticipantId, inputs, edge, review);
+      })], execution.rootMessageId, true);
+      edge.dispatchMessageId = enqueue(value, execution, review ? `复核以下请求的已提交结果：${edge.request}` : edge.request, recipient, inputs, edge, review);
       if (!review) edge.state = "queued"; changed = true;
     }
     if (execution.state === "active" && execution.delegations.length && execution.delegations.every(e => coordinatedExecutionRoot(value, execution) ? edgeTerminal(e.state) : e.state === "done") && !execution.closingMessageId

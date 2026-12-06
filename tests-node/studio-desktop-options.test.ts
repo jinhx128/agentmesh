@@ -1,3 +1,4 @@
+import { PROJECT_VERSION } from "./helpers/project-version.js";
 import assert from "node:assert/strict";
 import { createServer, request as httpRequest } from "node:http";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -949,7 +950,7 @@ test("standalone desktop integration installs skills only to selected targets", 
     );
     assert.doesNotMatch(installedSkill, /Wrong Workspace Skill/);
     assert.match(installedSkill, /# AgentMesh Skill/);
-    assert.match(installedSkill, /AgentMesh CLI version: 0\.3\.5/);
+    assert.match(installedSkill, new RegExp(`AgentMesh CLI version: ${PROJECT_VERSION.replace(/\./g, "\\.")}`));
     assert.equal(
       payload.skills.targets.find((target) => target.target === "codex")?.status,
       "ok",

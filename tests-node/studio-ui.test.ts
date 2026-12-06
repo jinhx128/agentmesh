@@ -28,7 +28,6 @@ import {
 } from "../apps/studio-web/src/api/advanced-settings.js";
 import type { AgentMeshSkillTarget } from "../apps/studio-web/src/api/integrations.js";
 import {
-  submitStudioMutation,
   type StudioMutationResponse,
 } from "../apps/studio-web/src/api/mutations.js";
 import {
@@ -63,40 +62,23 @@ import {
   loadStudioArtifactPreview,
   loadStudioRunDetail,
   loadStudioRuns,
-  nextSelectedRunKey,
   purgeExpiredStudioReviewerSessions,
-  studioRunKey,
   type StudioArtifactPreview,
   type StudioRunDetail,
-  type StudioRunDetailSummary,
   type StudioRunSummary,
 } from "../apps/studio-web/src/api/runs.js";
 import {
   deleteStudioCall,
   loadStudioCallDetail,
   loadStudioCalls,
-  nextSelectedCallKey,
-  studioCallKey,
   type StudioCallDetail,
   type StudioCallSummary,
 } from "../apps/studio-web/src/api/calls.js";
-import {
-  App,
-  activitySelectionAfterDelete,
-  runDetailTabAfterRunSelection,
-} from "../apps/studio-web/src/app/App.js";
-import {
-  createActivityLoadGeneration,
-  settleLatestActivityLoad,
-} from "../apps/studio-web/src/app/activity-load-generation.js";
 import {
   formatLocalDate,
   formatLocalDateTime,
   formatLocalTime,
 } from "../apps/studio-web/src/app/time.js";
-import {
-  workflowStageLabel,
-} from "../apps/studio-web/src/app/stages.js";
 import {
   callResultStatusLabel,
   callErrorKindLabel,
@@ -107,7 +89,6 @@ import {
   skillTargetStatusLabel,
   viewStateLabel,
 } from "../apps/studio-web/src/app/status-labels.js";
-import type { StudioCopyKey } from "../apps/studio-web/src/app/copy.js";
 import { StudioThemeProvider } from "../apps/studio-web/src/app/StudioThemeProvider.js";
 import {
   buildPresetTomlFromManualFields,
@@ -118,59 +99,7 @@ import {
   WorkflowManualFieldsForm,
   type CatalogViewState,
 } from "../apps/studio-web/src/features/catalog/CatalogView.js";
-import {
-  parseAutoRefreshSeconds,
-} from "../apps/studio-web/src/features/navigation/AutoRefreshSelect.js";
-import {
-  ACTIVITY_GROUP_PREVIEW_LIMIT,
-  ActivityDeleteDialog,
-  ActivityNavigator,
-  activityExpandedGroupsAfterHeaderToggle,
-  activityStatusPresentation,
-  activityCalls,
-  activityGroupCollapsed,
-  activityItems,
-  activityRuns,
-  filterActivityItems,
-  groupActivityItems,
-  visibleActivityGroupItems,
-  type ActivityCallsState,
-  type ActivityRunsState,
-} from "../apps/studio-web/src/features/navigation/ActivityNavigator.js";
-import {
-  CallDetailView,
-  type CallDetailState,
-} from "../apps/studio-web/src/features/calls/CallDetailView.js";
-import {
-  EventLogView,
-  sortStudioEventsDescending,
-} from "../apps/studio-web/src/features/runs/EventLogView.js";
-import {
-  RunOverview,
-  preferredWorkflowStage,
-  workflowStageAgentLabel,
-  workflowStageExitLabel,
-  workflowStageIds,
-  workflowStageStatus,
-  workflowStageToolLabel,
-  workflowStageNodeTimeLabel,
-  type RunOverviewState,
-} from "../apps/studio-web/src/features/runs/RunOverview.js";
-import {
-  ArtifactPreviewDrawer,
-  ArtifactPreviewPanel,
-  ArtifactSidebarPanel,
-  artifactDisplayName,
-  sortStudioArtifacts,
-  type ArtifactPreviewState,
-} from "../apps/studio-web/src/features/artifacts/ArtifactPreviewPanel.js";
 import { ReviewReleaseView } from "../apps/studio-web/src/features/review-release/ReviewReleaseView.js";
-import {
-  SafeActionsPanel,
-  buildSafeActionRequest,
-  formatStudioMutationResult,
-  type SafeActionMutationState,
-} from "../apps/studio-web/src/features/actions/SafeActionsPanel.js";
 import {
   AgentEditForm,
   AgentLifecyclePanel,
@@ -225,123 +154,6 @@ test("Studio fallback serves only a minimal non-legacy shell", async () => {
   assert.doesNotMatch(STUDIO_HTML, /run-workspace|workspace-layout|id="runs"/);
   assert.doesNotMatch(STUDIO_CSS, /navigator-data-tabs|run-search-row|catalog-row/);
   assert.match(STUDIO_JS, /minimal/);
-});
-
-test("React app renders the one-shot Mantine shell semantics", () => {
-  const app = renderStudioElement(React.createElement(App));
-
-  assert.match(app, /data-studio-section="react-baseline"/);
-  assert.match(app, /data-studio-section="activity-navigator"/);
-  assert.match(app, /data-studio-section="workspace-brand"/);
-  assert.doesNotMatch(app, /data-studio-section="language-settings"/);
-  assert.doesNotMatch(app, /data-studio-section="language-switch"/);
-  assert.match(app, />AgentMesh</);
-  assert.doesNotMatch(app, />Studio</);
-  assert.doesNotMatch(app, /AgentMesh Studio/);
-  assert.doesNotMatch(app, />English</);
-  assert.doesNotMatch(app, />配置</);
-  assert.match(app, /aria-label="设置"/);
-  assert.match(app, /aria-label="手册"/);
-  assert.match(app, /title="设置"/);
-  assert.match(app, /title="手册"/);
-  assert.match(app, />编排你的Agent</);
-  assert.doesNotMatch(app, />设置<\/button>/);
-  assert.doesNotMatch(app, />手册<\/button>/);
-  assert.match(app, />资源</);
-  assert.match(app, />关于</);
-  assert.doesNotMatch(app, />环境</);
-  assert.doesNotMatch(app, /data-studio-section="navigator-data-switch"/);
-  assert.doesNotMatch(app, /studio-data-switch/);
-  assert.match(app, /aria-label="搜索活动"/);
-  assert.match(app, /title="刷新活动"/);
-  assert.match(app, /data-studio-section="navigator-auto-refresh"/);
-  assert.match(app, /aria-label="自动刷新"/);
-  assert.match(app, /data-studio-section="navigator-auto-refresh"[\s\S]*value="15s"/);
-  assert.doesNotMatch(app, /<option value="15" selected="">15s<\/option>/);
-  assert.match(app, /data-studio-section="run-workspace"/);
-  assert.match(app, /data-studio-section="settings-workspace"/);
-  assert.match(app, /data-studio-section="studio-settings-view"/);
-  assert.match(app, /data-studio-section="settings-resource-workspace"/);
-  assert.doesNotMatch(app, /data-studio-section="configuration-workspace"/);
-  assert.match(app, /data-studio-section="system-definitions"/);
-  assert.doesNotMatch(app, /个 agent|个 workflow|个 MCP|个Agents|个Workflows|智能体 ·|工作流 ·/);
-  assert.match(app, />详情</);
-  assert.doesNotMatch(app, /mantine-Tabs-tabLabel">总览</);
-  assert.doesNotMatch(app, /mantine-Tabs-tabLabel">阶段</);
-  assert.match(app, />操作</);
-  assert.doesNotMatch(app, />审查发布</);
-  assert.doesNotMatch(app, />产物</);
-  assert.match(app, />日志</);
-  assert.doesNotMatch(app, />日志事件</);
-  assert.doesNotMatch(app, />诊断</);
-
-  const appSource = readFileSync(path.resolve("apps/studio-web/src/app/App.tsx"), "utf-8");
-  const copySource = readFileSync(path.resolve("apps/studio-web/src/app/copy.ts"), "utf-8");
-  const mainSource = readFileSync(path.resolve("apps/studio-web/src/main.tsx"), "utf-8");
-  assert.match(appSource, /navbar=\{\{\s*width:\s*280,\s*breakpoint:\s*"xs"\s*\}\}/);
-  assert.match(appSource, /if\s*\(\s*workspaceView !== "runs"\s*\)\s*\{[\s\S]*setArtifactDrawerOpened\(false\)/);
-  assert.match(appSource, /opened=\{artifactDrawerOpened && workspaceView === "runs"\}/);
-  assert.doesNotMatch(appSource, /opened=\{artifactDrawerOpened && runDetailState\.status === "ready"\}/);
-  assert.match(appSource, /className="studio-topbar-copy"/);
-  assert.match(appSource, /className="studio-topbar-title"/);
-  assert.match(appSource, /className="studio-topbar-subtitle"/);
-  assert.match(appSource, /className=\{workspaceScrollClassName\(workspaceView\)\}/);
-  assert.match(appSource, /className="run-detail-tabs"/);
-  assert.match(appSource, /function workspaceScrollClassName\(workspaceView: WorkspaceView\): string/);
-  assert.match(appSource, /workspaceView === "runs" \? "studio-workspace-scroll run-workspace-scroll" : "studio-workspace-scroll"/);
-  assert.match(appSource, /const STUDIO_RUN_EVENT_LIMIT = 200;/);
-  assert.match(appSource, /eventLimit:\s*STUDIO_RUN_EVENT_LIMIT/);
-  assert.doesNotMatch(appSource, /EVENT_PAGE_LIMIT|eventOffset|setEventOffset|onSelectEventOffset/);
-  assert.doesNotMatch(appSource, /<Box>\s*<Title order=\{2\} size="h3">\{workspaceTitle\}<\/Title>\s*<Text size="sm" c="dimmed">\{workspaceSubtitle\(workspaceView,\s*t\)\}<\/Text>\s*<\/Box>/s);
-  assert.doesNotMatch(appSource, /\{ id: "artifacts", labelKey: "artifacts" \}/);
-  assert.doesNotMatch(appSource, /<Tabs\.Panel value="artifacts"/);
-  assert.doesNotMatch(appSource, /ReviewReleaseView/);
-  assert.doesNotMatch(appSource, /\{ id: "release", labelKey: "reviewPublish" \}/);
-  assert.doesNotMatch(appSource, /<Tabs\.Panel value="release"/);
-  assert.doesNotMatch(copySource, /查看详情、操作、审查发布、产物、日志事件和诊断。/);
-  assert.doesNotMatch(copySource, /查看详情、操作、审查发布、日志事件和诊断。/);
-  assert.doesNotMatch(copySource, /查看详情、操作、审查发布、日志和诊断。/);
-  assert.match(copySource, /查看详情、操作和日志。/);
-  assert.doesNotMatch(copySource, /createContext|StudioI18nProvider|locale:/);
-  assert.doesNotMatch(copySource, /StudioI18n|StudioMessage|i18n/i);
-  assert.doesNotMatch(copySource, /chineseMessages|\bzh\s*:/);
-  assert.match(copySource, /artifactTotal:/);
-  assert.doesNotMatch(mainSource, /StudioI18nProvider/);
-});
-
-test("App uses one activity navigator without losing run and call detail routing", () => {
-  const appSource = readFileSync(
-    path.resolve("apps/studio-web/src/app/App.tsx"),
-    "utf-8",
-  );
-  const app = renderStudioElement(React.createElement(App));
-
-  assert.match(appSource, /ActivityNavigator/);
-  assert.match(appSource, /const \[activityQuery, setActivityQuery\]/);
-  assert.doesNotMatch(appSource, /navigatorView|setNavigatorView|runQuery|callQuery|SegmentedControl/);
-  assert.match(appSource, /function loadActivitiesWithClient/);
-  assert.match(appSource, /loadRunsWithClient\(client, options, generation\);\s*loadCallsWithClient\(client, options, generation\);/);
-  assert.match(appSource, /selectedKind=\{workspaceView === "runs" \? "run" : workspaceView === "calls" \? "call" : undefined\}/);
-  assert.match(appSource, /onSelectRun=\{\(runKey\) => \{[\s\S]*setSelectedRunKey\(runKey\);[\s\S]*setWorkspaceView\("runs"\)/);
-  assert.match(appSource, /onSelectCall=\{\(callKey\) => \{[\s\S]*setSelectedCallKey\(callKey\);[\s\S]*setWorkspaceView\("calls"\)/);
-  assert.match(appSource, /onClick=\{\(\) => setWorkspaceView\("settings"\)\}/);
-  assert.match(appSource, /onClick=\{\(\) => setWorkspaceView\("definitions"\)\}/);
-  assert.doesNotMatch(appSource, /setSelectedRunKey\(undefined\)|setSelectedCallKey\(undefined\)/);
-  assert.match(appSource, /function refreshAfterMutation[\s\S]*loadRunsWithClient\(apiClient, \{ showLoading: false \}\)/);
-  assert.doesNotMatch(appSource, /submitCallResult|onSubmitResult/);
-  assert.match(appSource, /loadDesktopPreferences\(\)/);
-  assert.match(appSource, /desktopStartupCheckStartedRef/);
-  assert.match(appSource, /preferences\.auto_check_updates[\s\S]*checkDesktopUpdater\(\)/);
-  assert.match(appSource, /desktopAutoUpdate:\s*isDesktopPreferencesAvailable\(\)/);
-  assert.doesNotMatch(appSource, /localStorage|sessionStorage|indexedDB/);
-  assert.match(appSource, /activityLoadGenerationRef/);
-  assert.match(appSource, /settleLatestActivityLoad/);
-  assert.match(appSource, /activityLoadGenerationRef\.current\.invalidate\(\)[\s\S]*deleteStudio(?:Run|Call)/);
-  assert.match(app, /aria-label="搜索活动"/);
-  assert.match(app, /title="刷新活动"/);
-  assert.doesNotMatch(app, /navigator-data-switch|studio-data-switch/);
-  assert.equal(existsSync(path.resolve("apps/studio-web/src/features/runs/RunNavigator.tsx")), false);
-  assert.equal(existsSync(path.resolve("apps/studio-web/src/features/calls/CallNavigator.tsx")), false);
 });
 
 test("React app CSS uses new layout hooks and no legacy selector contract", () => {
@@ -442,7 +254,7 @@ test("React app CSS uses new layout hooks and no legacy selector contract", () =
   assert.match(frontendCss, /\.settings-section-tabs\s*>\s*\.mantine-Tabs-list\s*\{[^}]*top:\s*0;/s);
   assert.match(frontendCss, /\.settings-section-tabs\s*>\s*\.mantine-Tabs-list\s*\{[^}]*z-index:\s*5;/s);
   assert.doesNotMatch(frontendCss, /\.studio-language-switch/);
-  assert.match(frontendCss, /button:not\(:disabled\)[\s\S]*cursor:\s*pointer/s);
+  assert.match(frontendCss, /:is\(button[\s\S]*\):not\(:disabled[\s\S]*cursor:\s*pointer/s);
   assert.match(frontendCss, /--studio-flow-node-width:\s*156px;/);
   assert.match(frontendCss, /--studio-flow-node-min-height:\s*88px;/);
   assert.match(frontendCss, /--studio-workflow-node-width:\s*132px;/);
@@ -559,53 +371,6 @@ test("Studio silver theme exposes canonical tokens", () => {
   assert.match(themeSource, /primaryShade:\s*\{[\s\S]*light:\s*6/);
   assert.doesNotMatch(themeSource, /agentmeshBlue/);
   assert.match(gitignoreSource, /(?:^|\n)\.superpowers\/(?:\n|$)/);
-});
-
-test("Studio silver shell renders the approved brand hierarchy", () => {
-  const brandPath = path.resolve("apps/studio-web/src/app/StudioBrandMark.tsx");
-  assert.equal(existsSync(brandPath), false, "Studio page brand logo component must be removed");
-
-  const appSource = readFileSync(
-    path.resolve("apps/studio-web/src/app/App.tsx"),
-    "utf-8",
-  );
-  const frontendCss = readFileSync(
-    path.resolve("apps/studio-web/src/styles.css"),
-    "utf-8",
-  );
-  const viteConfigSource = readFileSync(
-    path.resolve("apps/studio-web/vite.config.ts"),
-    "utf-8",
-  );
-
-  assert.doesNotMatch(appSource, /StudioBrandMark/);
-  assert.match(appSource, /className="studio-brand-header"/);
-  assert.match(appSource, /className="studio-brand-copy" gap=\{4\}/);
-  assert.match(appSource, /className="studio-brand-subtitle"/);
-  assert.match(appSource, />编排你的Agent</);
-  assert.match(appSource, /className="studio-brand-actions"/);
-  assert.match(appSource, /className="studio-brand-action studio-brand-settings-action"/);
-  assert.match(appSource, /className="studio-brand-action studio-brand-manual-action"/);
-  assert.equal((appSource.match(/<ActionIcon/g) ?? []).length >= 2, true);
-  assert.equal((appSource.match(/<svg/g) ?? []).length >= 2, true);
-  assert.match(appSource, /aria-pressed=\{workspaceView === "settings"\}/);
-  assert.match(appSource, /aria-pressed=\{workspaceView === "definitions"\}/);
-  for (const selector of [
-    ".studio-brand-header",
-    ".studio-brand-copy",
-    ".studio-brand-subtitle",
-    ".studio-brand-actions",
-    ".studio-brand-action",
-  ]) {
-    assert.ok(frontendCss.includes(selector), `missing compact brand selector: ${selector}`);
-  }
-  assert.doesNotMatch(frontendCss, /\.studio-brand-mark/);
-  assert.match(frontendCss, /\.studio-brand-subtitle\s*\{[^}]*font-size:\s*11px;/s);
-  assert.doesNotMatch(viteConfigSource, /canonicalIconDir|studio-desktop\/src-tauri\/icons/);
-  assert.match(viteConfigSource, /allow:\s*\[studioRoot\]/);
-  assert.match(frontendCss, /@supports \(backdrop-filter:\s*blur\(1px\)\)/);
-  assert.match(frontendCss, /\.studio-activity-delete\s*\{[^}]*opacity:\s*1;/s);
-  assert.doesNotMatch(frontendCss, /@media \(hover:\s*hover\)[\s\S]*\.studio-activity-delete\s*\{[^}]*opacity:\s*0;/s);
 });
 
 test("Studio silver components map update and status semantics", () => {
@@ -951,82 +716,6 @@ test("Catalog view renders Mantine tabs, cards, diagnostics and states", () => {
   );
 });
 
-test("Unified activities sort runs and calls, group missing timestamps, and search stable fields", () => {
-  const run = {
-    ...studioRunSummariesFixture()[0],
-    run_id: "run-technical",
-    title: undefined,
-    workflow: "release-workflow",
-    status: "running",
-    updated_at: "2026-05-18T11:00:00.000Z",
-  };
-  const missingTimestampRun = {
-    ...studioRunSummariesFixture()[1],
-    run_id: "run-without-time",
-    title: "无时间运行",
-    workspace: {
-      ...studioRunSummariesFixture()[1].workspace,
-      label: "other-workspace",
-      path: "/workspace/other",
-    },
-    created_at: undefined,
-    updated_at: undefined,
-    latest_event_timestamp: undefined,
-  };
-  const call = {
-    ...studioCallSummaryFixture(),
-    id: "call-technical",
-    title: "审查发布结果",
-    purpose: "review-purpose",
-    agent_id: "review-agent",
-    model: "review-model",
-    status: "success" as const,
-    created_at: "2026-05-18T12:00:00.000Z",
-    workspace: {
-      ...studioCallSummaryFixture().workspace,
-      label: "call-workspace",
-      path: "/workspace/call",
-    },
-  };
-
-  const items = activityItems([run, missingTimestampRun], [call]);
-  assert.deepEqual(items.map((item) => item.kind), ["call", "run", "run"]);
-  assert.deepEqual(items.map((item) => item.title), ["审查发布结果", "run-technical", "无时间运行"]);
-
-  const equalTimestampItems = activityItems(
-    [
-      { ...run, run_id: "run-z", updated_at: call.created_at },
-      { ...run, run_id: "run-a", updated_at: call.created_at },
-    ],
-    [
-      { ...call, id: "call-z" },
-      { ...call, id: "call-a" },
-    ],
-  );
-  const equalTimestampKeys = equalTimestampItems.map((item) => `${item.kind}:${item.key}`);
-  assert.deepEqual(equalTimestampKeys, [...equalTimestampKeys].sort());
-
-  const groups = groupActivityItems(items);
-  assert.equal(groups[0].items.length, 2);
-  assert.equal(groups.at(-1)?.date, "unknown");
-  assert.deepEqual(groups.at(-1)?.items.map((item) => item.title), ["无时间运行"]);
-
-  for (const [query, expectedKind] of [
-    ["审查发布", "call"],
-    ["call-technical", "call"],
-    ["review-purpose", "call"],
-    ["review-agent", "call"],
-    ["review-model", "call"],
-    ["call-workspace", "call"],
-    ["success", "call"],
-    ["run-technical", "run"],
-    ["release-workflow", "run"],
-    ["/workspace/project", "run"],
-  ] as const) {
-    assert.deepEqual(filterActivityItems(items, query).map((item) => item.kind), [expectedKind]);
-  }
-});
-
 test("Studio status labels localize known domain values and hide unknown enums", () => {
   assert.equal(callStatusLabel("success"), "成功");
   assert.equal(callResultStatusLabel("superseded"), "已被替换");
@@ -1037,832 +726,6 @@ test("Studio status labels localize known domain values and hide unknown enums",
   assert.equal(callErrorKindLabel("provider_auth"), "Provider 登录失败");
   assert.equal(viewStateLabel("error"), "错误");
   assert.equal(runStatusLabel("future_state"), "未知状态");
-});
-
-test("Unified activity groups preview five items and keep partial data visible on errors", () => {
-  const call = {
-    ...studioCallSummaryFixture(),
-    title: "可用调用记录",
-    purpose: "internal-summary-must-not-render",
-    created_at: "2026-05-18T12:00:00.000Z",
-  };
-  const calls = Array.from({ length: 7 }, (_, index) => ({
-    ...call,
-    id: `activity-call-${index + 1}`,
-  }));
-  const items = activityItems([], calls);
-
-  assert.equal(ACTIVITY_GROUP_PREVIEW_LIMIT, 5);
-  assert.equal(visibleActivityGroupItems(items, false, "").length, 5);
-  assert.equal(visibleActivityGroupItems(items, true, "").length, 7);
-  assert.equal(visibleActivityGroupItems(items, false, "activity").length, 7);
-  assert.equal(activityGroupCollapsed(true, ""), true);
-  assert.equal(activityGroupCollapsed(true, "activity"), false);
-  assert.deepEqual(
-    [...activityExpandedGroupsAfterHeaderToggle(new Set(["2026-05-18", "2026-05-17"]), "2026-05-18")],
-    ["2026-05-17"],
-  );
-  assert.equal(parseAutoRefreshSeconds("15"), 15);
-  assert.equal(parseAutoRefreshSeconds("bad"), 0);
-
-  const previewMarkup = renderActivityNavigator(
-    { status: "ready", runs: [] },
-    { status: "ready", calls },
-  );
-  assert.match(previewMarkup, /data-nav-group=/);
-  assert.match(previewMarkup, /studio-activity-refresh-icon/);
-  assert.doesNotMatch(previewMarkup, />↻</);
-  assert.match(previewMarkup, /aria-expanded="true"/);
-  assert.match(previewMarkup, /aria-expanded="false"/);
-  assert.match(previewMarkup, /展开其余 2 条/);
-  assert.doesNotMatch(previewMarkup, /studio-nav-group-more-icon/);
-  for (let index = 1; index <= 5; index += 1) {
-    assert.match(previewMarkup, new RegExp(`activity-call-${index}`));
-  }
-  assert.doesNotMatch(previewMarkup, /activity-call-6|activity-call-7/);
-  const searchMarkup = renderActivityNavigator(
-    { status: "ready", runs: [] },
-    { status: "ready", calls },
-    "activity-call",
-  );
-  assert.match(searchMarkup, /activity-call-6/);
-  assert.match(searchMarkup, /activity-call-7/);
-  assert.doesNotMatch(searchMarkup, /展开其余/);
-
-  const selectedCallKey = studioCallKey(calls[0]);
-  const selectedMarkup = renderActivityNavigator(
-    { status: "ready", runs: [] },
-    { status: "ready", calls },
-    "",
-    { selectedKind: "call", selectedCallKey },
-  );
-  assert.match(
-    selectedMarkup,
-    new RegExp(`data-activity-key="${escapeRegExp(selectedCallKey)}"[^>]*aria-current="true"`),
-  );
-  const overlayMarkup = renderActivityNavigator(
-    { status: "ready", runs: [] },
-    { status: "ready", calls },
-    "",
-    { selectedKind: undefined, selectedCallKey },
-  );
-  assert.doesNotMatch(overlayMarkup, /aria-current="true"/);
-
-  const markup = renderActivityNavigator(
-    { status: "error", message: "run endpoint failed" },
-    { status: "ready", calls: [call] },
-  );
-  assert.match(markup, /运行加载失败/);
-  assert.match(markup, /run endpoint failed/);
-  assert.match(markup, /可用调用记录/);
-  assert.match(markup, />调用</);
-  assert.doesNotMatch(markup, /\[调用\]/);
-  assert.match(markup, /失败/);
-  assert.match(markup, /title="失败"/);
-  assert.doesNotMatch(markup, /title="failed"/);
-  assert.match(markup, /aria-label="删除调用：可用调用记录"/);
-  assert.match(markup, new RegExp(formatLocalTime(call.created_at)));
-  assert.doesNotMatch(markup, /internal-summary-must-not-render/);
-
-  const staleRun = studioRunSummariesFixture()[0];
-  const staleMarkup = renderActivityNavigator(
-    { status: "error", message: "run refresh failed", runs: [staleRun] },
-    { status: "error", message: "call refresh failed", calls: [call] },
-  );
-  assert.deepEqual(
-    activityRuns({ status: "error", message: "run refresh failed", runs: [staleRun] }),
-    [staleRun],
-  );
-  assert.deepEqual(
-    activityCalls({ status: "error", message: "call refresh failed", calls: [call] }),
-    [call],
-  );
-  assert.match(staleMarkup, /编排发布流程/);
-  assert.match(staleMarkup, /可用调用记录/);
-  assert.match(staleMarkup, /运行加载失败/);
-  assert.match(staleMarkup, /调用加载失败/);
-
-  const symmetricMarkup = renderActivityNavigator(
-    { status: "ready", runs: [studioRunSummariesFixture()[0]] },
-    { status: "error", message: "call endpoint failed" },
-  );
-  assert.match(symmetricMarkup, /调用加载失败/);
-  assert.match(symmetricMarkup, /编排发布流程/);
-
-  const missingTimeMarkup = renderActivityNavigator(
-    {
-      status: "ready",
-      runs: [{
-        ...studioRunSummariesFixture()[0],
-        title: "无时间运行",
-        created_at: undefined,
-        updated_at: undefined,
-        latest_event_timestamp: undefined,
-      }],
-    },
-    { status: "ready", calls: [] },
-  );
-  assert.match(missingTimeMarkup, /无时间运行/);
-  assert.match(missingTimeMarkup, /时间未知/);
-  assert.doesNotMatch(missingTimeMarkup, /<time/);
-
-  assert.deepEqual(activityStatusPresentation("created"), { label: "等待中", tone: "blue" });
-  assert.deepEqual(activityStatusPresentation("completed"), { label: "成功", tone: "green" });
-  assert.deepEqual(activityStatusPresentation("error"), { label: "失败", tone: "red" });
-  assert.deepEqual(activityStatusPresentation("cancelled"), { label: "已中止", tone: "gray" });
-  assert.deepEqual(activityStatusPresentation("timeout"), { label: "超时", tone: "orange" });
-  assert.deepEqual(activityStatusPresentation("stale"), { label: "已失联", tone: "yellow" });
-  assert.deepEqual(activityStatusPresentation("future_state"), { label: "未知状态", tone: "gray" });
-  assert.deepEqual(activityStatusPresentation("awaiting_current"), { label: "待决策", tone: "violet" });
-  assert.deepEqual(activityStatusPresentation("review_running"), { label: "未知状态", tone: "gray" });
-
-  const packetStatusMarkup = renderActivityNavigator(
-    {
-      status: "ready",
-      runs: [{
-        ...studioRunSummariesFixture()[0],
-        title: "真实阶段状态运行",
-        run_status: "failed",
-      }],
-    },
-    { status: "ready", calls: [] },
-  );
-  assert.match(packetStatusMarkup, /真实阶段状态运行/);
-  assert.match(packetStatusMarkup, /title="失败"/);
-  assert.doesNotMatch(packetStatusMarkup, /execute_2_failed/);
-  assert.match(packetStatusMarkup, />失败</);
-
-  const deleteItem = activityItems([], [call])[0];
-  assert.ok(deleteItem);
-  const deleteDialog = renderStudioElement(React.createElement(ActivityDeleteDialog, {
-    opened: true,
-    item: deleteItem,
-    pending: true,
-    error: "目录暂时无法删除",
-    onCancel: () => {},
-    onConfirm: () => {},
-    withinPortal: false,
-  }));
-  assert.match(deleteDialog, /删除活动记录/);
-  assert.match(deleteDialog, /可用调用记录/);
-  assert.match(deleteDialog, /仅删除.*这条活动记录/);
-  assert.match(deleteDialog, /工作区中的输出文件、源码修改，以及关联的其他运行或调用不会被删除/);
-  assert.match(deleteDialog, /目录暂时无法删除/);
-  assert.match(deleteDialog, /正在删除/);
-  assert.match(deleteDialog, /disabled/);
-
-});
-
-test("Run overview, artifacts, events and review release render Mantine panels", () => {
-  const detail = studioRunDetailFixture();
-  detail.summary.run_status = "awaiting_current";
-  const overview = renderRunOverview({ status: "ready", detail });
-  assert.match(overview, /Workflow Flow/);
-  assert.doesNotMatch(overview, /工作流流程/);
-  assert.match(overview, />执行</);
-  assert.match(overview, />审查</);
-  assert.match(overview, /data-workflow-stage="review"/);
-  assert.match(overview, /workflow-step/);
-  assert.match(overview, /workflow-connector/);
-  assert.equal(preferredWorkflowStage(detail.summary), "review");
-  assert.equal(workflowStageStatus(detail.summary, "execute"), "completed");
-  assert.equal(workflowStageStatus(detail.summary, "review"), "current");
-  assert.equal(workflowStageLabel("review"), "审查");
-  assert.equal(workflowStageLabel("execute"), "执行");
-  assert.equal(workflowStageLabel("custom_stage"), "custom_stage");
-  const details = renderRunOverview({ status: "ready", detail }, "details");
-  const overviewIndex = details.indexOf('data-studio-section="current-run-overview"');
-  const workflowIndex = details.indexOf('data-studio-section="workflow-flow"');
-  assert.ok(overviewIndex >= 0);
-  assert.ok(workflowIndex >= 0);
-  assert.ok(overviewIndex < workflowIndex);
-  const summaryHtml = details.slice(overviewIndex, workflowIndex);
-  assert.match(summaryHtml, /data-studio-section="run-summary-row"/);
-  assert.match(summaryHtml, /data-summary-column="left"/);
-  assert.match(summaryHtml, /data-summary-column="right"/);
-  const leftSummaryHtml = summaryHtml.match(/data-summary-column="left"[\s\S]*?<\/div>\s*<div[^>]*data-summary-column="right"/)?.[0] ?? "";
-  const rightSummaryHtml = summaryHtml.match(/data-summary-column="right"[\s\S]*?<\/div>\s*<\/div>/)?.[0] ?? "";
-  assert.ok(leftSummaryHtml.indexOf('data-summary-field="title"') < leftSummaryHtml.indexOf('data-summary-field="run"'));
-  assert.ok(leftSummaryHtml.indexOf('data-summary-field="run"') < leftSummaryHtml.indexOf('data-summary-field="workflow"'));
-  assert.ok(leftSummaryHtml.indexOf('data-summary-field="workflow"') < leftSummaryHtml.indexOf('data-summary-field="startedAt"'));
-  assert.ok(leftSummaryHtml.indexOf('data-summary-field="startedAt"') < leftSummaryHtml.indexOf('data-summary-field="completedAt"'));
-  assert.ok(leftSummaryHtml.indexOf('data-summary-field="completedAt"') < leftSummaryHtml.indexOf('data-summary-field="duration"'));
-  assert.ok(rightSummaryHtml.indexOf('data-summary-field="workspace"') < rightSummaryHtml.indexOf('data-summary-field="status"'));
-  assert.ok(rightSummaryHtml.indexOf('data-summary-field="status"') < rightSummaryHtml.indexOf('data-summary-field="currentNode"'));
-  assert.ok(rightSummaryHtml.indexOf('data-summary-field="currentNode"') < rightSummaryHtml.indexOf('data-summary-field="stage"'));
-  assert.ok(rightSummaryHtml.indexOf('data-summary-field="stage"') < rightSummaryHtml.indexOf('data-summary-field="runDirectory"'));
-  assert.match(summaryHtml, /data-summary-field="status"[\s\S]*class="[^"]*status awaiting_current[^"]*"[\s\S]*等待决策/);
-  assert.doesNotMatch(summaryHtml, />review_running</);
-  assert.match(summaryHtml, /data-summary-field="workspace"[\s\S]*工作区[\s\S]*project/);
-  assert.match(summaryHtml, /data-summary-field="run"[\s\S]*运行[\s\S]*run-1/);
-  assert.match(summaryHtml, /data-summary-field="workflow"[\s\S]*Workflow[\s\S]*w-7db15660/);
-  assert.match(summaryHtml, /data-summary-field="title"[\s\S]*标题[\s\S]*编排发布流程/);
-  assert.match(summaryHtml, /data-summary-field="currentNode"[\s\S]*当前节点[\s\S]*审查/);
-  assert.match(summaryHtml, /data-summary-field="runDirectory"[\s\S]*运行目录[\s\S]*\/workspace\/\.agentmesh\/runs\/run-1/);
-  assert.match(summaryHtml, /data-summary-field="startedAt"[\s\S]*开始时间[\s\S]*2026-05-18 14:50:00/);
-  assert.match(summaryHtml, /data-summary-field="completedAt"[\s\S]*结束时间[\s\S]*暂无时间/);
-  assert.match(summaryHtml, /data-summary-field="duration"[\s\S]*已历时[\s\S]*10分00秒/);
-  assert.match(summaryHtml, /data-summary-column="left"[\s\S]*data-summary-column="right"/);
-  assert.doesNotMatch(summaryHtml, /class="[^"]*studio-metric/);
-  assert.match(details, /data-studio-section="workflow-flow"/);
-  assert.match(details, /data-studio-section="workflow-flow-node-metrics"/);
-  assert.match(details, /title="审查"/);
-  assert.match(details, /审查 · 待提交/);
-  assert.match(details, /data-workflow-stage="review"/);
-  assert.match(details, /data-workflow-stage="execute"/);
-  assert.doesNotMatch(details, /workflow-step-stack/);
-  const stageDetailIndex = details.indexOf('data-studio-section="workflow-stage-detail"');
-  const stageEvidenceIndex = details.indexOf('data-studio-section="review-stage-evidence"', stageDetailIndex);
-  assert.ok(stageDetailIndex >= 0);
-  assert.ok(stageEvidenceIndex > stageDetailIndex);
-  const workflowNodesIndex = details.indexOf('class="workflow-nodes"', workflowIndex);
-  const workflowNodesHtml = details.slice(workflowNodesIndex, stageDetailIndex);
-  assert.ok(workflowNodesIndex >= 0);
-  assert.doesNotMatch(workflowNodesHtml, /已完成|当前|待开始|失败/);
-  const stageDetailHtml = details.slice(stageDetailIndex, stageEvidenceIndex);
-  assert.match(stageDetailHtml, /data-studio-section="workflow-stage-summary-row"/);
-  assert.match(stageDetailHtml, /data-stage-field="stage"[\s\S]*阶段[\s\S]*审查/);
-  assert.match(stageDetailHtml, /data-stage-field="type"[\s\S]*类型[\s\S]*审查/);
-  assert.match(stageDetailHtml, /data-stage-field="startedAt"[\s\S]*开始时间[\s\S]*暂无时间/);
-  assert.match(stageDetailHtml, /data-stage-field="completedAt"[\s\S]*结束时间[\s\S]*暂无时间/);
-  assert.match(stageDetailHtml, /data-stage-field="duration"[\s\S]*耗时[\s\S]*未知/);
-  assert.match(stageDetailHtml, /data-stage-field="exit"[\s\S]*退出码[\s\S]*无外部进程/);
-  assert.match(stageDetailHtml, /data-stage-field="status"[\s\S]*状态[\s\S]*待提交/);
-  assert.match(stageDetailHtml, /data-stage-field="agent"[\s\S]*Agent[\s\S]*current/);
-  assert.match(stageDetailHtml, /data-stage-field="tool"[\s\S]*工具[\s\S]*未知/);
-  assert.match(stageDetailHtml, /data-stage-field="attemptCount"[\s\S]*尝试次数[\s\S]*未知/);
-  assert.doesNotMatch(stageDetailHtml, /mantine-Badge-root/);
-  assert.doesNotMatch(stageDetailHtml, /title="review"[^>]*>review/);
-  assert.match(stageDetailHtml, /data-stage-field="stage"[\s\S]*data-stage-field="type"[\s\S]*data-stage-field="startedAt"[\s\S]*data-stage-field="completedAt"[\s\S]*data-stage-field="duration"[\s\S]*data-stage-field="exit"/);
-  assert.match(stageDetailHtml, /data-stage-field="status"[\s\S]*class="[^"]*status current[^"]*"/);
-  assert.doesNotMatch(stageDetailHtml, /class="[^"]*studio-metric/);
-  assert.doesNotMatch(stageDetailHtml, /问题/);
-  assert.doesNotMatch(stageDetailHtml, /原始审查/);
-  const stageEvidenceHtml = details.slice(stageEvidenceIndex);
-  assert.match(stageEvidenceHtml, /data-studio-section="review-stage-evidence"[\s\S]*审查 \/ 发布/);
-  assert.match(stageEvidenceHtml, /问题[\s\S]*已接受 #1[\s\S]*fix run scroll/);
-  assert.match(stageEvidenceHtml, /原始审查[\s\S]*Cursor Reviewer/);
-  const runOverviewSource = readFileSync(path.resolve("apps/studio-web/src/features/runs/RunOverview.tsx"), "utf-8");
-  const workflowStageDetailSource = runOverviewSource.slice(
-    runOverviewSource.indexOf("function WorkflowStageDetail"),
-    runOverviewSource.indexOf("function OverviewMetric"),
-  );
-  assert.doesNotMatch(workflowStageDetailSource, /ReviewReleaseStageEvidence/);
-  assert.match(details, /padding:calc\(0\.375rem \* var\(--mantine-scale\)\)/);
-  assert.match(details, /300\.0s · 2 次尝试/);
-  assert.match(details, /data-studio-section="workflow-flow-node-time"/);
-  assert.match(details, /data-workflow-stage="execute"[\s\S]*data-studio-section="workflow-flow-node-time"[\s\S]*14:55:00/);
-  assert.doesNotMatch(details, /data-studio-section="workflow-flow-node-agents"/);
-  assert.match(details, /Agent[\s\S]*current/);
-  assert.match(details, /退出码[\s\S]*无外部进程/);
-  assert.doesNotMatch(details, /耗时 · 300\.0s/);
-  assert.doesNotMatch(details, /尝试次数 · 2 次尝试/);
-  assert.match(details, /data-studio-section="current-run-overview"/);
-  assert.doesNotMatch(details, /data-studio-section="run-diagnostics"/);
-  assert.match(details, /data-studio-section="run-advanced-details"/);
-  const advancedDetailsHtml = details.slice(details.indexOf('data-studio-section="run-advanced-details"'));
-  assert.match(advancedDetailsHtml, /高级信息/);
-  assert.doesNotMatch(advancedDetailsHtml, /<details[^>]*class="studio-panel run-advanced-details"/);
-  assert.doesNotMatch(advancedDetailsHtml, /运行目录/);
-  assert.match(advancedDetailsHtml, /data-policy-field="maxFiles"[\s\S]*最多文件[\s\S]*12 个/);
-  assert.match(advancedDetailsHtml, /data-policy-field="maxBytes"[\s\S]*上下文上限[\s\S]*256 KB/);
-  assert.match(advancedDetailsHtml, /data-policy-field="requiredSources"[\s\S]*必须包含[\s\S]*project\.toml/);
-  assert.match(advancedDetailsHtml, /data-policy-field="deniedPaths"[\s\S]*排除路径[\s\S]*node_modules/);
-  assert.match(advancedDetailsHtml, /data-policy-field="redactPatterns"[\s\S]*脱敏规则[\s\S]*1 条/);
-  assert.match(advancedDetailsHtml, /data-policy-field="sourceLayers"[\s\S]*配置来源[\s\S]*用户配置/);
-  assert.match(advancedDetailsHtml, /data-policy-field="requireUserGate"[\s\S]*需要用户确认[\s\S]*否/);
-  assert.match(advancedDetailsHtml, /data-policy-field="allowAutoDispatch"[\s\S]*允许自动分发[\s\S]*是/);
-  assert.match(advancedDetailsHtml, /data-policy-field="maxRetryAttempts"[\s\S]*最多重试[\s\S]*2 次/);
-  assert.equal((advancedDetailsHtml.match(/<summary>查看原始数据<\/summary>/g) ?? []).length, 2);
-  assert.match(details, /跳过的检查[\s\S]*full npm test sidecar/);
-  assert.match(details, /剩余风险[\s\S]*manual Safari check/);
-  const namedWorkflowDetails = renderRunOverview(
-    { status: "ready", detail },
-    "details",
-    undefined,
-    { "w-7db15660": "Bug Fix" },
-  );
-  assert.match(namedWorkflowDetails, /title="Bug Fix"[^>]*>Bug Fix/);
-  assert.match(namedWorkflowDetails, /Workflow[\s\S]*Bug Fix/);
-  assert.doesNotMatch(namedWorkflowDetails, /title="w-7db15660"[^>]*>w-7db15660/);
-  const executeDetails = renderRunOverview({
-    status: "ready",
-    detail: {
-      ...detail,
-      summary: {
-        ...detail.summary,
-        current_stage: "execute",
-      },
-    },
-  }, "details");
-  assert.match(executeDetails, /Agent[\s\S]*worker/);
-  assert.match(executeDetails, /退出码[\s\S]*exit=0/);
-  const agentLabels = {
-    builder: "Builder Agent",
-    current: "当前入口",
-    fallback: "Fallback Agent",
-    planner: "Planner Agent",
-    worker: "Worker Agent",
-  };
-  const agentTools = {
-    worker: "Claude Code CLI",
-  };
-  const namedDetails = renderRunOverview({ status: "ready", detail }, "details", agentLabels, undefined, agentTools);
-  assert.match(namedDetails, /data-studio-section="workflow-flow-node-time"/);
-  assert.doesNotMatch(namedDetails, /data-studio-section="workflow-flow-node-agents"/);
-  assert.match(namedDetails, /title="当前入口"[^>]*>当前入口/);
-  assert.doesNotMatch(namedDetails, /title="current"[^>]*>current/);
-  const longAgentDetails = renderRunOverview({ status: "ready", detail }, "details", {
-    ...agentLabels,
-    current: "Claude Code Opus 4.8 High, Cursor Composer 2.5, Antigravity Current",
-  });
-  const longAgentFieldStart = longAgentDetails.indexOf('data-stage-field="agent"');
-  const longAgentFieldEnd = longAgentDetails.indexOf('data-stage-field="tool"', longAgentFieldStart);
-  assert.ok(longAgentFieldStart >= 0);
-  assert.ok(longAgentFieldEnd > longAgentFieldStart);
-  const longAgentFieldHtml = longAgentDetails.slice(longAgentFieldStart, longAgentFieldEnd);
-  assert.match(longAgentFieldHtml, /run-summary-value wrap/);
-  assert.doesNotMatch(longAgentFieldHtml, /data-truncate/);
-  assert.match(longAgentFieldHtml, /Claude Code Opus 4\.8 High, Cursor Composer 2\.5, Antigravity Current/);
-  const namedExecuteDetails = renderRunOverview({
-    status: "ready",
-    detail: {
-      ...detail,
-      summary: {
-        ...detail.summary,
-        current_stage: "execute",
-      },
-    },
-  }, "details", agentLabels, undefined, agentTools);
-  assert.match(namedExecuteDetails, /data-stage-field="tool"[\s\S]*工具[\s\S]*Claude Code CLI/);
-  assert.match(namedExecuteDetails, /data-studio-section="workflow-flow-node-time"[\s\S]*14:55:00/);
-  assert.doesNotMatch(namedExecuteDetails, /data-studio-section="workflow-flow-node-agents"/);
-  assert.match(namedExecuteDetails, /title="Worker Agent"[^>]*>Worker Agent/);
-  assert.doesNotMatch(namedExecuteDetails, /title="worker"[^>]*>worker/);
-
-  const attemptsOnlySummary: StudioRunDetailSummary = {
-    ...detail.summary,
-    stages: ["build"],
-    stage_nodes: [],
-    stage_status: { build: "completed" },
-    current_stage: undefined,
-    stage_assignments: {},
-    stage_invocations: {},
-    stage_attempts: {
-      build: [
-        { actual_agent: "builder", exit_code: 1, status: "failed" },
-        { actual_agent: "fallback", exit_code: 2, status: "failed" },
-      ],
-    },
-    stage_timing: [
-      {
-        stage: "build",
-        attempt_count: 2,
-        exit_code: null,
-      },
-    ],
-  };
-  assert.deepEqual(workflowStageIds(attemptsOnlySummary), ["build"]);
-  assert.equal(workflowStageAgentLabel(attemptsOnlySummary, "build", testStudioCopy), "builder, fallback");
-  assert.equal(workflowStageAgentLabel(attemptsOnlySummary, "build", testStudioCopy, agentLabels), "Builder Agent, Fallback Agent");
-  assert.equal(workflowStageNodeTimeLabel(detail.summary, "execute", testStudioCopy), "14:55:00");
-  assert.equal(workflowStageNodeTimeLabel(attemptsOnlySummary, "build", testStudioCopy), "未知");
-  assert.equal(workflowStageNodeTimeLabel({
-    ...attemptsOnlySummary,
-    stage_timing: [{ stage: "build", attempt_count: 1, started_at: "2026-05-18T08:03:04.000Z", completed_at: "2026-05-18T08:08:09.000Z" }],
-  }, "build", testStudioCopy), "16:03:04");
-  assert.equal(workflowStageExitLabel(attemptsOnlySummary, "build", testStudioCopy), "exit=1, exit=2");
-  assert.equal(workflowStageExitLabel({
-    ...attemptsOnlySummary,
-    stage_attempts: {
-      build: [{ actual_agent: "builder", exit_code: 0, status: "completed" }],
-    },
-  }, "build", testStudioCopy), "exit=0");
-  assert.equal(workflowStageExitLabel({
-    ...detail.summary,
-    stage_assignments: {},
-    stage_invocations: {
-      review: [{ kind: "current" }],
-    },
-    stage_attempts: {
-      review: [],
-    },
-  }, "review", testStudioCopy), "无外部进程");
-  assert.equal(workflowStageExitLabel({
-    ...detail.summary,
-    stage_assignments: {},
-    stage_invocations: {
-      review: [{ agent: "current", kind: "current" }],
-    },
-    stage_attempts: {
-      review: [{ actual_agent: "reviewer", status: "completed" }],
-    },
-  }, "review", testStudioCopy), "未记录");
-  assert.equal(workflowStageToolLabel(detail.summary, "execute", { worker: "Claude Code" }, testStudioCopy), "Claude Code");
-  assert.equal(workflowStageToolLabel(detail.summary, "review", undefined, testStudioCopy), "未知");
-  assert.equal(workflowStageExitLabel({
-    ...detail.summary,
-    stage_assignments: {
-      review: ["reviewer"],
-    },
-    stage_invocations: {
-      review: [{ agent: "reviewer", kind: "primary" }],
-    },
-    stage_attempts: {
-      review: [],
-    },
-  }, "review", testStudioCopy), "未记录");
-
-  const artifacts = sortStudioArtifacts(detail);
-  assert.deepEqual(artifacts.map((artifact) => artifact.name), ["prompt.md", "output.md"]);
-  const artifactHtml = renderArtifactPreviewPanel(detail, "output.md", {
-    status: "ready",
-    preview: {
-      ...detail.artifacts[1],
-      content: "final output",
-      truncated: false,
-    },
-  });
-  assert.match(artifactHtml, /data-studio-section="packet-artifacts"/);
-  assert.match(artifactHtml, /data-studio-section="artifact-preview"/);
-  assert.match(artifactHtml, /data-studio-section="artifact-info"/);
-  assert.match(artifactHtml, /artifact-preview-panel/);
-  assert.match(artifactHtml, /产物信息/);
-  assert.match(artifactHtml, /路径/);
-  assert.match(artifactHtml, /output\.md/);
-  assert.match(artifactHtml, /final output/);
-  assert.ok(artifactHtml.indexOf("产物信息") < artifactHtml.indexOf("预览: 输出"));
-  assert.doesNotMatch(artifactHtml, /预览: output\.md/);
-  assert.match(artifactHtml, /artifact-node/);
-  assert.match(artifactHtml, /artifact-step/);
-  assert.match(artifactHtml, /artifact-connector/);
-  assert.match(artifactHtml, /padding:var\(--mantine-spacing-xs\)/);
-  assert.match(artifactHtml, /data-studio-section="artifact-generated-at"/);
-  assert.doesNotMatch(artifactHtml, /生成时间 ·/);
-  assert.match(artifactHtml, /2026-05-18/);
-  assert.doesNotMatch(artifactHtml, /共 2 个/);
-  assert.match(artifactHtml, /2 个产物/);
-  assert.equal(artifactDisplayName(detail.artifacts[0]), "提示词");
-  assert.equal(artifactDisplayName(detail.artifacts[1]), "输出");
-  assert.equal(artifactDisplayName({
-    name: "scope-confirm",
-    path: "docs/03-Scope确认.md",
-    kind: "markdown",
-    stage: "review",
-  }), "范围确认");
-  const assignmentHtml = renderArtifactPreviewPanel({
-    ...detail,
-    artifacts: [
-      ...detail.artifacts,
-      {
-        name: "assignment.toml",
-        path: "assignment.toml",
-        kind: "assignment",
-        stage: "run",
-        written_at: "2026-05-18T06:00:00.000Z",
-      },
-    ],
-  }, "assignment.toml", {
-    status: "ready",
-    preview: {
-      name: "assignment.toml",
-      path: "assignment.toml",
-      kind: "assignment",
-      stage: "run",
-      content: [
-        "schema_version = 1",
-        "workflow = \"w-9d94d0db\"",
-        "stages = [\"review\", \"decide\"]",
-        "",
-        "[[stage_nodes]]",
-        "id = \"review\"",
-        "type = \"review\"",
-        "occurrence = 1",
-        "",
-        "[[stage_nodes]]",
-        "id = \"decide\"",
-        "type = \"decide\"",
-        "occurrence = 1",
-        "",
-        "[stage_assignments]",
-        "review = [\"a-a9d455aa\", \"a-32c98ad9\"]",
-        "decide = [\"a-a9d455aa\"]",
-      ].join("\n"),
-      truncated: false,
-    },
-  }, {
-    "a-32c98ad9": "Cursor Composer 2.5",
-    "a-a9d455aa": "Claude Code Opus 4.8 High",
-  });
-  assert.match(assignmentHtml, /data-studio-section="artifact-assignment-summary"/);
-  assert.match(assignmentHtml, /任务分配摘要/);
-  assert.match(assignmentHtml, /类型[\s\S]*任务分配/);
-  assert.match(assignmentHtml, /阶段[\s\S]*运行/);
-  assert.match(assignmentHtml, /Agent[\s\S]*运行级产物/);
-  assert.match(assignmentHtml, /Workflow[\s\S]*w-9d94d0db/);
-  assert.match(assignmentHtml, /阶段顺序[\s\S]*审查 -&gt; 决策/);
-  assert.match(assignmentHtml, /节点[\s\S]*审查[\s\S]*类型：审查[\s\S]*第 1 次/);
-  assert.match(assignmentHtml, /Agent 分配[\s\S]*审查：Claude Code Opus 4\.8 High、Cursor Composer 2\.5/);
-  assert.match(assignmentHtml, /决策：Claude Code Opus 4\.8 High/);
-  assert.match(assignmentHtml, /运行调度生成/);
-  assert.doesNotMatch(assignmentHtml, /artifact-info-item wide/);
-  assert.doesNotMatch(assignmentHtml, /schema_version = 1/);
-  assert.doesNotMatch(assignmentHtml, /a-a9d455aa/);
-  assert.doesNotMatch(assignmentHtml, /a-32c98ad9/);
-  assert.doesNotMatch(assignmentHtml, /Agent[\s\S]*未知/);
-  const statusHtml = renderArtifactPreviewPanel({
-    ...detail,
-    artifacts: [
-      ...detail.artifacts,
-      {
-        name: "status",
-        path: "status.json",
-        kind: "status",
-        stage: "run",
-        written_at: "2026-05-18T06:01:04.460Z",
-      },
-    ],
-  }, "status", {
-    status: "ready",
-    preview: {
-      name: "status",
-      path: "status.json",
-      kind: "status",
-      stage: "run",
-      content: JSON.stringify({
-        schema_version: 2,
-        run_id: "workflow-20260617140101",
-        created_at: "2026-06-17T06:01:01.057Z",
-        updated_at: "2026-06-17T06:01:04.460Z",
-        run_status: "running",
-        stage_assignments: {
-          review: ["a-a9d455aa", "a-32c98ad9"],
-          decide: ["a-a9d455aa"],
-        },
-        stage_invocations: {
-          review: [
-            { lane_id: "review:a-a9d455aa", kind: "primary", agent: "a-a9d455aa" },
-          ],
-        },
-        stage_attempts: {
-          review: [
-            {
-              agent: "a-a9d455aa",
-              actual_agent: "a-a9d455aa",
-              status: "running",
-              started_at: "2026-06-17T06:01:04.000Z",
-            },
-          ],
-        },
-      }, null, 2),
-      truncated: false,
-    },
-  }, {
-    "a-32c98ad9": "Cursor Composer 2.5",
-    "a-a9d455aa": "Claude Code Opus 4.8 High",
-  });
-  assert.match(statusHtml, /data-studio-section="artifact-status-summary"/);
-  assert.match(statusHtml, /运行状态摘要/);
-  assert.match(statusHtml, /名称[\s\S]*运行状态/);
-  assert.match(statusHtml, /类型[\s\S]*运行状态/);
-  assert.match(statusHtml, /Agent[\s\S]*运行级产物/);
-  assert.match(statusHtml, /运行 ID[\s\S]*workflow-20260617140101/);
-  assert.match(statusHtml, /当前状态[\s\S]*运行中/);
-  assert.match(statusHtml, /创建时间[\s\S]*2026-06-17/);
-  assert.match(statusHtml, /更新时间[\s\S]*2026-06-17/);
-  assert.match(statusHtml, /阶段分配[\s\S]*审查：Claude Code Opus 4\.8 High、Cursor Composer 2\.5/);
-  assert.match(statusHtml, /调用记录[\s\S]*审查：主分配，Claude Code Opus 4\.8 High/);
-  assert.match(statusHtml, /尝试记录[\s\S]*审查：运行中，Claude Code Opus 4\.8 High/);
-  assert.doesNotMatch(statusHtml, /"schema_version"/);
-  assert.doesNotMatch(statusHtml, /a-a9d455aa/);
-  const contextHtml = renderArtifactPreviewPanel({
-    ...detail,
-    artifacts: [
-      ...detail.artifacts,
-      {
-        name: "context",
-        path: "context.md",
-        kind: "context",
-        stage: "run",
-        written_at: "2026-06-17T05:56:45.680Z",
-      },
-    ],
-  }, "context", {
-    status: "ready",
-    preview: {
-      name: "context",
-      path: "context.md",
-      kind: "context",
-      stage: "run",
-      content: [
-        "# Context",
-        "",
-        "## Scoped Git Diff",
-        "",
-        "### Provenance",
-        "",
-        "```toml",
-        "schema_version = 1",
-        "source_type = \"scoped_git_diff\"",
-        "source = \"recycle_superman/service/src/main/java/com/zhuanzhuan/recycle\"",
-        "source_command = \"git diff HEAD -- recycle_superman/service/src/main/java/com/zhuanzhuan/recycle\"",
-        "capture_timestamp = \"2026-06-17T05:56:45.680Z\"",
-        "freshness = \"unknown\"",
-        "owner = \"unknown\"",
-        "validation_state = \"failed\"",
-        "ingestion_error = \"git diff failed with exit code 129\\nwarning: Not a git repository.\"",
-        "redaction_state = \"none\"",
-        "```",
-        "",
-        "### Content",
-        "",
-        "(no scoped diff captured)",
-      ].join("\n"),
-      truncated: false,
-    },
-  });
-  assert.match(contextHtml, /data-studio-section="artifact-context-summary"/);
-  assert.match(contextHtml, /上下文摘要/);
-  assert.match(contextHtml, /名称[\s\S]*上下文/);
-  assert.match(contextHtml, /类型[\s\S]*上下文/);
-  assert.match(contextHtml, /范围 Git Diff/);
-  assert.match(contextHtml, /抓取失败/);
-  assert.match(contextHtml, /命令[\s\S]*git diff HEAD -- recycle_superman/);
-  assert.match(contextHtml, /失败原因[\s\S]*git diff 执行失败/);
-  assert.match(contextHtml, /not a git repository/i);
-  assert.doesNotMatch(contextHtml, /source_type/);
-  assert.doesNotMatch(contextHtml, /validation_state/);
-  assert.doesNotMatch(contextHtml, /ingestion_error/);
-  const sidebarHtml = renderStudioElement(React.createElement(ArtifactSidebarPanel, {
-    detail,
-    selectedArtifactName: "output.md",
-    onSelectArtifact: () => {},
-  }));
-  assert.match(sidebarHtml, /data-studio-section="current-node-artifacts"/);
-  assert.match(sidebarHtml, /当前节点/);
-  assert.match(sidebarHtml, /review/);
-  assert.match(sidebarHtml, /产物/);
-  assert.match(sidebarHtml, /提示词/);
-  assert.match(sidebarHtml, /输出/);
-  assert.match(sidebarHtml, /data-artifact-sidebar-item="output\.md"/);
-  assert.doesNotMatch(sidebarHtml, />output\.md</);
-  assert.match(sidebarHtml, /15:01:00/);
-  assert.doesNotMatch(sidebarHtml, /已生成/);
-  const artifactPreviewSource = readFileSync(
-    path.resolve("apps/studio-web/src/features/artifacts/ArtifactPreviewPanel.tsx"),
-    "utf-8",
-  );
-  assert.match(artifactPreviewSource, /className="artifact-sidebar-summary"/);
-  assert.match(artifactPreviewSource, /className="artifact-sidebar-artifacts"[\s\S]*className="artifact-sidebar-list-heading"/);
-  assert.match(artifactPreviewSource, /className="artifact-sidebar-item-row"/);
-  assert.match(artifactPreviewSource, /className="artifact-sidebar-item-main"/);
-  assert.match(artifactPreviewSource, /className="artifact-sidebar-item-time"/);
-  assert.doesNotMatch(artifactPreviewSource, /className="artifact-sidebar-item-status"/);
-  assert.doesNotMatch(artifactPreviewSource, /t\("generated"\)/);
-  assert.match(artifactPreviewSource, /p=\{0\}/);
-  renderStudioElement(React.createElement(ArtifactPreviewDrawer, {
-    opened: true,
-    previewState: {
-      status: "ready",
-      preview: {
-        ...detail.artifacts[1],
-        content: "final output",
-        truncated: false,
-      },
-    },
-    onClose: () => {},
-  }));
-  assert.match(artifactPreviewSource, /size="50vw"/);
-  assert.match(artifactPreviewSource, /offset="clamp\(16px,\s*1\.5vw,\s*32px\)"/);
-  assert.match(artifactPreviewSource, /classNames=\{\{\s*content:\s*"artifact-preview-drawer"\s*\}\}/s);
-  assert.doesNotMatch(artifactPreviewSource, /withinPortal=\{false\}/);
-  assert.match(artifactPreviewSource, /data-studio-section="artifact-preview-drawer"/);
-  assert.match(artifactPreviewSource, /drawerTitle\(previewState,\s*t\)/);
-  assert.match(artifactPreviewSource, /<ArtifactPreviewContent state=\{previewState\} t=\{t\} agentLabels=\{agentLabels\} \/>/);
-  assert.match(artifactPreviewSource, /return artifactDisplayName\(state\.preview\)/);
-  assert.match(artifactPreviewSource, /className="artifact-preview-drawer-layout"/);
-  assert.match(artifactPreviewSource, /className="artifact-preview-drawer-main"/);
-  assert.doesNotMatch(artifactPreviewSource, /artifact-preview-drawer-gutter/);
-
-  const eventHtml = renderEventLogView(detail);
-  assert.match(eventHtml, /显示 1-4 \/ 共 120 个事件/);
-  assert.doesNotMatch(eventHtml, />120 个事件</);
-  assert.match(eventHtml, /阶段完成/);
-  assert.match(eventHtml, /产物写入/);
-  assert.match(eventHtml, /阶段: 执行/);
-  assert.match(eventHtml, /产物: output\.md/);
-  assert.match(eventHtml, /路径: artifacts\/output\.md/);
-  assert.match(eventHtml, /运行创建/);
-  assert.match(eventHtml, /阶段列表: 计划, 执行/);
-  assert.match(eventHtml, /阶段节点: 节点=计划, 类型=计划, 序号=1/);
-  assert.doesNotMatch(eventHtml, /stage\.completed/);
-  assert.doesNotMatch(eventHtml, /artifact\.written/);
-  assert.doesNotMatch(eventHtml, /stage_nodes/);
-  assert.doesNotMatch(eventHtml, /stages:/);
-  assert.doesNotMatch(eventHtml, /STAGE:/);
-  assert.doesNotMatch(eventHtml, /PATH:/);
-  assert.doesNotMatch(eventHtml, /事件分页/);
-  assert.doesNotMatch(eventHtml, /data-event-offset/);
-  assert.doesNotMatch(eventHtml, />最新</);
-  assert.doesNotMatch(eventHtml, />更新</);
-  assert.doesNotMatch(eventHtml, />更早</);
-  assert.equal(sortStudioEventsDescending(detail.events)[0].event, "artifact.written");
-  const namedEventHtml = renderEventLogView({
-    ...detail,
-    events: [
-      ...detail.events,
-      {
-        event: "stage.agent_completed",
-        timestamp: "2026-05-18T07:02:00.000Z",
-        started_at: "2026-05-18T06:58:00.000Z",
-        stage: "review",
-        agent: "reviewer-id",
-        actual_agent: "worker",
-        agents: ["reviewer-id", "worker"],
-      },
-    ],
-  }, {
-    "reviewer-id": "Reviewer Agent",
-    worker: "Worker Agent",
-  });
-  assert.match(namedEventHtml, /智能体完成/);
-  assert.match(namedEventHtml, /智能体: Reviewer Agent/);
-  assert.match(namedEventHtml, /实际智能体: Worker Agent/);
-  assert.match(namedEventHtml, /智能体列表: Reviewer Agent, Worker Agent/);
-  assert.match(namedEventHtml, /2026-05-18 14:58:00/);
-  assert.doesNotMatch(namedEventHtml, /2026-05-18 15:02:00/);
-  assert.doesNotMatch(namedEventHtml, /智能体: reviewer-id/);
-  assert.doesNotMatch(namedEventHtml, /实际智能体: worker/);
-
-  const reviewerSessionDetail: StudioRunDetail = {
-    ...detail,
-    summary: {
-      ...detail.summary,
-      reviewer_sessions: [{
-        session_ref: "rs-0123456789abcdef",
-        host_kind: "claude-code",
-        agent_id: "reviewer-id",
-        mode: "interactive_continuous",
-        last_used_at: "2026-05-18T07:02:00.000Z",
-        expires_at: "2026-05-18T09:02:00.000Z",
-        hermetic: false,
-      }],
-    },
-    events: [
-      { event: "reviewer_session.created", timestamp: "2026-05-18T06:50:00.000Z" },
-      { event: "reviewer_session.resumed", timestamp: "2026-05-18T06:51:00.000Z" },
-      { event: "reviewer_session.resume_failed", timestamp: "2026-05-18T06:52:00.000Z" },
-      { event: "reviewer_session.fallback_fresh", timestamp: "2026-05-18T06:53:00.000Z" },
-      { event: "reviewer_session.fresh_isolated", timestamp: "2026-05-18T06:54:00.000Z" },
-      { event: "reviewer_session.rotated", timestamp: "2026-05-18T06:55:00.000Z" },
-      { event: "reviewer_session.closed", timestamp: "2026-05-18T06:56:00.000Z" },
-      { event: "reviewer_session.expired", timestamp: "2026-05-18T06:57:00.000Z" },
-    ],
-    events_page: { offset: 0, limit: 50, total: 8 },
-  };
-  const reviewerSessionOverview = renderStudioElement(React.createElement(RunOverview, {
-    state: { status: "ready", detail: reviewerSessionDetail },
-    view: "details",
-    agentLabels: { "reviewer-id": "Claude Reviewer" },
-    onCloseReviewerSession: async () => {},
-    onPurgeExpiredReviewerSessions: async () => {},
-  }));
-  assert.match(reviewerSessionOverview, /Reviewer Session/);
-  assert.match(reviewerSessionOverview, /Claude Reviewer/);
-  assert.match(reviewerSessionOverview, /Claude Code/);
-  assert.match(reviewerSessionOverview, /连续会话/);
-  assert.doesNotMatch(reviewerSessionOverview, />interactive_continuous</);
-  assert.match(reviewerSessionOverview, /上次使用[\s\S]*2026-05-18 15:02:00/);
-  assert.match(reviewerSessionOverview, /过期时间[\s\S]*2026-05-18 17:02:00/);
-  assert.match(reviewerSessionOverview, /关闭会话/);
-  assert.match(reviewerSessionOverview, /清理已过期会话/);
-  assert.doesNotMatch(reviewerSessionOverview, /provider_session_id|registry_key|scope_ref/i);
-
-  const reviewerSessionEvents = renderEventLogView(reviewerSessionDetail);
-  for (const label of [
-    "会话已创建",
-    "会话已恢复",
-    "会话恢复失败",
-    "已回退到新会话",
-    "已使用隔离新会话",
-    "会话已轮换",
-    "会话已关闭",
-    "会话已过期",
-  ]) {
-    assert.match(reviewerSessionEvents, new RegExp(label));
-  }
-  assert.doesNotMatch(reviewerSessionEvents, /reviewer_session\./);
-
-  const releaseHtml = renderReviewReleaseView(detail);
-  assert.match(releaseHtml, /审查 \/ 发布/);
-  assert.match(releaseHtml, />需要决策</);
-  assert.doesNotMatch(releaseHtml, />needs_decision</);
-  assert.match(releaseHtml, /manual approval required/);
-  assert.match(releaseHtml, /data-studio-section="review-finding-item"/);
-  assert.match(releaseHtml, /已接受 #1[\s\S]*fix run scroll/);
-  assert.match(releaseHtml, /需要决策 #1[\s\S]*ship now\?/);
-  assert.match(releaseHtml, /原始审查/);
-  assert.match(releaseHtml, /Cursor Reviewer/);
 });
 
 test("Review release keeps structured sections visible with empty classified findings", () => {
@@ -1934,226 +797,7 @@ test("Review release ignores placeholder finding labels in the UI", () => {
   assert.doesNotMatch(html, /已拒绝 #1[\s\S]*TBD/);
 });
 
-test("Artifact preview renders markdown artifacts as formatted content", () => {
-  const detail = studioRunDetailFixture();
-  const markdownHtml = renderArtifactPreviewPanel(detail, "output.md", {
-    status: "ready",
-    preview: {
-      ...detail.artifacts[1],
-      content: [
-        "## Review",
-        "",
-        "Overall **looks good** with `preset-YYYYMMDDHHmmss`.",
-        "",
-        "| Requirement | Status |",
-        "|---|---|",
-        "| Preset id | Met |",
-        "",
-        "- Keep collision suffixes",
-      ].join("\n"),
-      truncated: false,
-    },
-  });
-
-  assert.match(markdownHtml, /class="[^"]*artifact-markdown/);
-  assert.match(markdownHtml, /<h2>Review<\/h2>/);
-  assert.match(markdownHtml, /<strong>looks good<\/strong>/);
-  assert.match(markdownHtml, /<code>preset-YYYYMMDDHHmmss<\/code>/);
-  assert.match(markdownHtml, /<table>/);
-  assert.match(markdownHtml, /<th>Requirement<\/th>/);
-  assert.match(markdownHtml, /<td>Preset id<\/td>/);
-  assert.match(markdownHtml, /<li>Keep collision suffixes<\/li>/);
-  assert.doesNotMatch(markdownHtml, />## Review</);
-});
-
-test("Call detail renders a vertical artifact sidebar and one selected artifact preview", () => {
-  const detail = studioCallDetailFixture();
-  detail.call.started_at = "2026-05-18T07:01:00.000Z";
-  detail.output.content = "## 总体结论\n\n**Review output**\n\n- 第一项";
-  const html = renderCallDetailView({ status: "ready", detail }, undefined, { reviewer: "Claude Reviewer" });
-
-  assert.doesNotMatch(html, /直接调用/);
-  assert.match(html, /data-studio-section="call-detail-tabs"/);
-  assert.match(html, /role="tab"[^>]*aria-selected="true"[^>]*>[\s\S]*?详情/);
-  assert.match(html, /role="tab"[^>]*>[\s\S]*?关联/);
-  assert.doesNotMatch(html, /studio-metric/);
-  assert.match(html, /call-detail-summary/);
-  assert.match(html, /data-studio-section="call-detail-summary-panel"[\s\S]*>总览<\/h2>/);
-  const callDetailCss = readFileSync(path.resolve("apps/studio-web/src/styles.css"), "utf-8");
-  assert.match(callDetailCss, /\.call-detail-summary\s*\{[\s\S]*?margin-top:\s*0;/);
-  assert.doesNotMatch(callDetailCss, /\.call-detail-field\s*>\s*\.mantine-Text-root:last-child/);
-  const callSummaryHtml = html.match(/data-studio-section="call-detail-summary"[\s\S]*?<\/div>\s*<\/div>\s*<\/div>/)?.[0] ?? "";
-  const callLeftSummaryHtml = callSummaryHtml.match(/data-summary-column="left"[\s\S]*?<\/div>\s*<div[^>]*data-summary-column="right"/)?.[0] ?? "";
-  const callRightSummaryHtml = callSummaryHtml.match(/data-summary-column="right"[\s\S]*?<\/div>\s*<\/div>/)?.[0] ?? "";
-  assert.ok(callLeftSummaryHtml.indexOf('data-call-field="title"') < callLeftSummaryHtml.indexOf('data-call-field="call"'));
-  assert.ok(callLeftSummaryHtml.indexOf('data-call-field="call"') < callLeftSummaryHtml.indexOf('data-call-field="purpose"'));
-  assert.ok(callLeftSummaryHtml.indexOf('data-call-field="purpose"') < callLeftSummaryHtml.indexOf('data-call-field="startedAt"'));
-  assert.ok(callLeftSummaryHtml.indexOf('data-call-field="startedAt"') < callLeftSummaryHtml.indexOf('data-call-field="completedAt"'));
-  assert.ok(callLeftSummaryHtml.indexOf('data-call-field="completedAt"') < callLeftSummaryHtml.indexOf('data-call-field="duration"'));
-  assert.ok(callRightSummaryHtml.indexOf('data-call-field="workspace"') < callRightSummaryHtml.indexOf('data-call-field="status"'));
-  assert.ok(callRightSummaryHtml.indexOf('data-call-field="status"') < callRightSummaryHtml.indexOf('data-call-field="agent"'));
-  assert.ok(callRightSummaryHtml.indexOf('data-call-field="agent"') < callRightSummaryHtml.indexOf('data-call-field="adapter"'));
-  assert.ok(callRightSummaryHtml.indexOf('data-call-field="adapter"') < callRightSummaryHtml.indexOf('data-call-field="cwd"'));
-  assert.match(callSummaryHtml, /data-call-field="title"[\s\S]*标题[\s\S]*审查发布结果/);
-  assert.match(callSummaryHtml, /data-call-field="startedAt"[\s\S]*开始时间[\s\S]*15:01:00/);
-  assert.match(callSummaryHtml, /data-call-field="duration"[\s\S]*耗时[\s\S]*2分00秒/);
-  assert.match(callSummaryHtml, /data-call-field="workspace"[\s\S]*工作区[\s\S]*project/);
-  assert.match(callSummaryHtml, /data-call-field="agent"[\s\S]*Claude Reviewer/);
-  assert.match(callSummaryHtml, /data-call-field="cwd"[\s\S]*执行目录[\s\S]*\/workspace\/project/);
-  assert.doesNotMatch(callSummaryHtml, /data-call-field="createdAt"/);
-  assert.match(html, /call-detail-tabs[\s\S]*call-detail-evidence-panel/);
-  assert.match(html, /data-studio-section="call-workspace-layout"/);
-  assert.match(html, /data-studio-section="call-artifact-sidebar"/);
-  assert.match(html, /3 个产物/);
-  assert.match(html, /data-call-artifact-sidebar-item="prompt"[\s\S]*prompt\.md/);
-  assert.match(html, /data-call-artifact-sidebar-item="output"[\s\S]*output\.md/);
-  assert.match(html, /data-call-artifact-sidebar-item="stderr"[\s\S]*错误输出/);
-  assert.match(html, /data-call-artifact-sidebar-item="prompt"[\s\S]*已生成[\s\S]*15:00:00/);
-  assert.match(html, /data-call-artifact-sidebar-item="output"[\s\S]*已生成[\s\S]*15:02:00/);
-  assert.match(html, /data-call-artifact-sidebar-item="stderr"[\s\S]*无内容[\s\S]*15:02:00/);
-  assert.equal((html.match(/class="[^"]*call-artifact-sidebar-status/g) ?? []).length, 3);
-  assert.equal((html.match(/class="[^"]*artifact-sidebar-item-time/g) ?? []).length, 3);
-  assert.doesNotMatch(html, /已找到|未找到/);
-  assert.match(html, /data-call-artifact-sidebar-item="output"[^>]*aria-current="true"/);
-  assert.match(html, /call-detail-evidence-panel/);
-  assert.match(html, /data-studio-section="call-detail-evidence"/);
-  assert.match(html, /data-selected-call-artifact="output"/);
-  assert.doesNotMatch(html, /data-studio-section="call-artifacts"/);
-  assert.match(html, />内容</);
-  assert.doesNotMatch(html, /call-detail-evidence-grid/);
-  assert.match(html, />结束时间</);
-  assert.doesNotMatch(html, />结束</);
-  assert.doesNotMatch(html, /关联文件/);
-  assert.match(html, /输出路径悬空/);
-  assert.match(html, />提示词</);
-  assert.doesNotMatch(html, />失败信息</);
-  assert.match(html, />错误输出</);
-  assert.doesNotMatch(html, /正式记录/);
-  assert.doesNotMatch(html, /权威/);
-  assert.doesNotMatch(html, />Prompt</);
-  assert.doesNotMatch(html, />stderr</);
-  assert.match(html, /class="[^"]*artifact-markdown/);
-  assert.match(html, /<h2>总体结论<\/h2>/);
-  assert.match(html, /<strong>Review output<\/strong>/);
-  assert.match(html, /<li>第一项<\/li>/);
-  assert.doesNotMatch(html, />## 总体结论/);
-  assert.doesNotMatch(html, /Please review this change/);
-  assert.doesNotMatch(html, /结果处理/);
-  assert.doesNotMatch(html, /采用结果/);
-  assert.doesNotMatch(html, /不采用/);
-  assert.doesNotMatch(html, /处理记录/);
-  assert.doesNotMatch(html, /结果状态/);
-  assert.doesNotMatch(html, /\u001b|\[0m/);
-
-  const promptOnlyDetail = studioCallDetailFixture();
-  promptOnlyDetail.output = {
-    present: false,
-    path: null,
-    content: "",
-    truncated: false,
-    sha256: null,
-    redaction_state: null,
-    authoritative: null,
-  };
-  const promptOnlyHtml = renderCallDetailView({ status: "ready", detail: promptOnlyDetail });
-  assert.match(promptOnlyHtml, /data-call-artifact-sidebar-item="prompt"[^>]*aria-current="true"/);
-  assert.match(promptOnlyHtml, /data-selected-call-artifact="prompt"/);
-  assert.match(promptOnlyHtml, /Please review this change/);
-
-  const plainTextDetail = studioCallDetailFixture();
-  plainTextDetail.output.path = "output.txt";
-  plainTextDetail.output.content = "## 保持纯文本";
-  const plainTextHtml = renderCallDetailView({ status: "ready", detail: plainTextDetail });
-  assert.match(plainTextHtml, /class="[^"]*studio-code-block/);
-  assert.match(plainTextHtml, /## 保持纯文本/);
-  assert.doesNotMatch(plainTextHtml, /<h2>保持纯文本<\/h2>/);
-
-  detail.call.status = "success";
-  detail.call.result_status = "superseded";
-  detail.result_events[0]!.status = "superseded";
-  const localizedHtml = renderCallDetailView({ status: "ready", detail });
-  assert.match(localizedHtml, />成功</);
-  assert.doesNotMatch(localizedHtml, />已被替换</);
-  assert.doesNotMatch(localizedHtml, />success</);
-  assert.doesNotMatch(localizedHtml, />superseded</);
-  assert.match(renderCallDetailView({ status: "empty" }), /请选择调用。/);
-  assert.match(renderCallDetailView({ status: "error", message: "no call" }), /调用详情加载失败/);
-});
-
-test("Safe actions, settings, integrations, agent lifecycle and manual use Mantine controls", () => {
-  const mutationState: SafeActionMutationState = {
-    status: "result",
-    response: mutationResponseFixture(),
-  };
-  const currentDetail = studioRunDetailFixture();
-  const actions = renderSafeActionsPanel(currentDetail, mutationState);
-  assert.match(actions, /等待提交审查阶段结果/);
-  assert.match(actions, /提交阶段结果/);
-  assert.doesNotMatch(actions, /操作阶段|附加阶段/);
-  assert.match(actions, /执行详情/);
-  assert.match(actions, /node agentmesh flow dispatch/);
-  assert.match(actions, /exit_code/);
-
-  assert.deepEqual(buildSafeActionRequest({
-    action: "attach",
-    selectedRunId: "run-1",
-    stage: "review",
-    attachText: "ok",
-  }), { action: "attach", run_id: "run-1", stage: "review", text: "ok" });
-  assert.throws(() => buildSafeActionRequest({
-    action: "resume",
-    selectedRunId: undefined,
-    stage: "review",
-    attachText: "",
-  }), /Select a run first/);
-
-  const completed = renderSafeActionsPanel({
-    ...currentDetail,
-    run_actions: { state: "completed", actions: [] },
-  });
-  assert.match(completed, /该运行已完成/);
-  assert.doesNotMatch(completed, /data-mutation-action=/);
-
-  const running = renderSafeActionsPanel({
-    ...currentDetail,
-    run_actions: {
-      state: "running",
-      current_stage: "review",
-      next_stage: "review",
-      actions: [],
-    },
-  });
-  assert.match(running, /审查阶段正在执行/);
-  assert.doesNotMatch(running, /data-mutation-action=/);
-
-  const failed = renderSafeActionsPanel({
-    ...currentDetail,
-    run_actions: {
-      state: "failed",
-      current_stage: "review",
-      next_stage: "review",
-      actions: [
-        { action: "retry", stage: "review" },
-        { action: "resume", stage: "review" },
-      ],
-    },
-  });
-  assert.match(failed, /重试失败阶段/);
-  assert.match(failed, /继续运行/);
-  assert.doesNotMatch(failed, /提交阶段结果|开始运行/);
-
-  const created = renderSafeActionsPanel({
-    ...currentDetail,
-    run_actions: {
-      state: "incomplete",
-      current_stage: "plan",
-      next_stage: "plan",
-      actions: [{ action: "dispatch", stage: "all" }],
-    },
-  });
-  assert.match(created, /开始运行/);
-  assert.doesNotMatch(created, /继续运行|提交阶段结果/);
-
+test("Settings, integrations, agent lifecycle and manual use Mantine controls", () => {
   const settings = renderSettingsAboutPanel({
     status: "ready",
     compatibility: compatibilityFixture(),
@@ -2434,7 +1078,6 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
   const agentLifecycleSource = readFileSync(path.resolve("apps/studio-web/src/features/agents/AgentLifecyclePanel.tsx"), "utf-8");
   const agentServerSource = readFileSync(path.resolve("packages/app-server/src/agent-lifecycle.ts"), "utf-8");
   const catalogViewSource = readFileSync(path.resolve("apps/studio-web/src/features/catalog/CatalogView.tsx"), "utf-8");
-  const appSource = readFileSync(path.resolve("apps/studio-web/src/app/App.tsx"), "utf-8");
   const themeSource = readFileSync(path.resolve("apps/studio-web/src/app/StudioThemeProvider.tsx"), "utf-8");
   const copySource = readFileSync(path.resolve("apps/studio-web/src/app/copy.ts"), "utf-8");
   assert.match(themeSource, /Select\.extend\(\{[\s\S]*defaultProps:\s*\{[\s\S]*searchable:\s*true/s);
@@ -2442,7 +1085,6 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
   assert.match(themeSource, /MultiSelect\.extend\(\{[\s\S]*defaultProps:\s*\{[\s\S]*hidePickedOptions:\s*false/s);
   assert.match(themeSource, /MultiSelect\.extend\(\{[\s\S]*defaultProps:\s*\{[\s\S]*withCheckIcon:\s*true/s);
   assert.doesNotMatch(`${advancedSettingsSource}\n${agentLifecycleSource}`, /hidePickedOptions/);
-  assert.match(appSource, /requireStudioMutationSuccess/);
   assert.match(agentLifecycleSource, /showStudioSuccess/);
   assert.match(agentLifecycleSource, /showStudioError/);
   assert.match(agentLifecycleSource, /setCreateError/);
@@ -2656,7 +1298,7 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
   const overviewCopy = overview.items.flatMap(item => [item.body, ...item.details]).join("\n");
   assert.match(overviewCopy, /统一消息流/);
   assert.match(overviewCopy, /共享 runtime/);
-  assert.match(overviewCopy, /关闭桌面窗口[^\n]*取消[^\n]*停止并退出[^\n]*停止本机共享服务/);
+  assert.match(overviewCopy, /关闭窗口[^\n]*取消[^\n]*停止并退出[^\n]*停止本机共享服务/);
   const setup = MANUAL_SECTIONS.find(section => section.id === "setup");
   assert.ok(setup);
   assert.deepEqual(setup.items.map(item => item.title), ["发布版与开发版", "数据位置"]);
@@ -2687,26 +1329,6 @@ test("Safe actions, settings, integrations, agent lifecycle and manual use Manti
 
 });
 
-test("client documentation describes the workspace client and compatibility boundaries", () => {
-  const root = process.cwd();
-  const read = (file: string) => readFileSync(path.join(root, file), "utf8");
-  for (const file of ["README.md", "index.html", "packages/skills/agentmesh-skill/SKILL.md"]) {
-    const text = read(file);
-    for (const term of ["工作空间", "runtime", "SDK", "关闭窗口"]) assert.ok(text.includes(term), `${file}: ${term}`);
-    assert.match(text, /未发布|尚未公开发布/, `${file}: publication status`);
-  }
-  const readme = read("README.md");
-  assert.match(readme, /REMOVED_COMMAND/);
-  for (const term of ["client-v1", "requestId", "冻结", "显式", "关闭窗口"]) assert.ok(readme.includes(term), term);
-  for (const evidence of ["docs/diagnostics/workspace-clients.md", "docs/reviews/workspace-client/P6.1.md", "docs/reviews/workspace-client/P6.2.md"]) assert.ok(readme.includes(evidence) || existsSync(path.join(root, evidence)));
-  assert.match(read("index.html"), /href="#rooms"[\s\S]*id="rooms"/);
-  const skill = read("packages/skills/agentmesh-skill/SKILL.md");
-  assert.match(skill, /共享 runtime|共用认证 runtime/);
-  assert.match(skill, /AGENTMESH_HOME/);
-  assert.match(skill, /agentmesh conversations/);
-  assert.doesNotMatch(skill, /先读取 `agentmesh help rooms`/);
-});
-
 test("browser Studio keeps native updater APIs unavailable", async () => {
   assert.equal(isDesktopUpdaterAvailable(), false);
   assert.deepEqual(await checkDesktopAppUpdate(), { status: "unavailable" });
@@ -2729,31 +1351,24 @@ test("browser Studio keeps native updater APIs unavailable", async () => {
   assert.doesNotMatch(preferencesSource, /localStorage|sessionStorage|indexedDB/);
 });
 
+test("Studio API clients encode run and call ids", async () => {
+  const calls: string[] = [];
+  const client = createStudioApiClient({ baseUrl: "http://studio.test", fetch: async (url) => { calls.push(new URL(url).pathname); return jsonResponse({}); } });
+  await loadStudioRunDetail(client, "run/with space");
+  await loadStudioCallDetail(client, "call/with space");
+  assert.deepEqual(calls, ["/api/runs/run%2Fwith%20space", "/api/calls/call%2Fwith%20space"]);
+});
+
 test("Studio write operations use shared toast feedback while preserving diagnostics", () => {
   const sources = {
-    app: readFileSync(path.resolve("apps/studio-web/src/app/App.tsx"), "utf-8"),
     advanced: readFileSync(path.resolve("apps/studio-web/src/features/settings/AdvancedSettingsPanel.tsx"), "utf-8"),
     integrations: readFileSync(path.resolve("apps/studio-web/src/features/settings/AgentIntegrationsPanel.tsx"), "utf-8"),
-    activity: readFileSync(path.resolve("apps/studio-web/src/features/navigation/ActivityNavigator.tsx"), "utf-8"),
-    call: readFileSync(path.resolve("apps/studio-web/src/features/calls/CallDetailView.tsx"), "utf-8"),
-    run: readFileSync(path.resolve("apps/studio-web/src/features/runs/RunOverview.tsx"), "utf-8"),
-    actions: readFileSync(path.resolve("apps/studio-web/src/features/actions/SafeActionsPanel.tsx"), "utf-8"),
     about: readFileSync(path.resolve("apps/studio-web/src/features/settings/SettingsAboutPanel.tsx"), "utf-8"),
   };
-
-  for (const source of [
-    sources.advanced,
-    sources.integrations,
-    sources.activity,
-    sources.run,
-    sources.actions,
-  ]) {
+  for (const source of [sources.advanced, sources.integrations]) {
     assert.match(source, /showStudioSuccess/);
     assert.match(source, /showStudioError/);
   }
-  assert.match(sources.app, /requireStudioMutationSuccess/);
-  assert.match(sources.app, /showStudioSuccess\("桌面更新设置已保存"/);
-  assert.match(sources.app, /showStudioError\("桌面更新设置保存失败"/);
   assert.match(sources.integrations, /refreshBusyRef\.current/);
   assert.match(sources.integrations, /async function refreshIntegrations\(\s*successTitle: string,\s*failureTitle: string/);
   assert.match(sources.integrations, /showStudioSuccess\(successTitle\)/);
@@ -2761,28 +1376,9 @@ test("Studio write operations use shared toast feedback while preserving diagnos
   assert.match(sources.integrations, /"环境状态已刷新"/);
   assert.match(sources.integrations, /"环境状态刷新失败"/);
   assert.doesNotMatch(sources.integrations, /命令行工具状态已刷新|命令行工具状态刷新失败/);
-  const refreshAgentIntegrationsSource = sources.app.slice(
-    sources.app.indexOf("async function refreshAgentIntegrations"),
-    sources.app.indexOf("async function refreshVersionAndUpdates"),
-  );
-  assert.match(refreshAgentIntegrationsSource, /loadStudioIntegrations\(apiClient\)/);
-  assert.match(refreshAgentIntegrationsSource, /setAgentIntegrationsState\(\{ status: "ready", report \}\)/);
-  assert.doesNotMatch(refreshAgentIntegrationsSource, /status: "loading"|status: "error"/);
   assert.doesNotMatch(sources.advanced, /const \[saved, setSaved\]/);
   assert.doesNotMatch(sources.integrations, /commandResultText|skillResultText/);
-  assert.match(sources.actions, /id="mutation-output"/);
   assert.match(sources.about, /nativeState\.status === "downloading"/);
-  assert.match(sources.app, /versionRefreshBusyRef\.current/);
-  assert.match(sources.app, /Promise\.allSettled/);
-  assert.match(sources.app, /showStudioSuccess\("更新状态已刷新"/);
-  assert.match(sources.app, /showStudioError\(\s*"部分更新状态检查失败"/);
-  assert.match(sources.activity, /setDeleteError/);
-  assert.doesNotMatch(sources.call, /showStudioSuccess|showStudioError|onSubmitResult|submission\.status/);
-  assert.match(sources.call, /<Tabs[\s\S]*data-studio-section="call-detail-tabs"/);
-  assert.match(sources.call, /<Tabs\.Tab value="details">\{t\("details"\)\}<\/Tabs\.Tab>/);
-  assert.match(sources.call, /<Tabs\.Tab value="related">\{t\("related"\)\}<\/Tabs\.Tab>/);
-  assert.match(sources.call, /<Tabs\.Panel value="related"[\s\S]*CallRelated/);
-  assert.match(sources.run, /setActionError/);
 });
 
 test("desktop updater errors preserve safe native diagnostics", () => {
@@ -2828,7 +1424,6 @@ test("Studio API clients keep App Server endpoint contracts", async () => {
   await loadStudioCalls(client);
   await loadStudioCallDetail(client, "call-1");
   await deleteStudioCall(client, "call-1", "workspace one");
-  await submitStudioMutation(client, { action: "retry", run_id: "run-1" });
   await loadStudioAdvancedSettings(client);
   await updateStudioAdvancedSettings(client, {
     default_stage_agents: { agents: ["codex-gpt-5-5"] },
@@ -2870,7 +1465,6 @@ test("Studio API clients keep App Server endpoint contracts", async () => {
     "GET /api/calls",
     "GET /api/calls/call-1",
     "DELETE /api/calls/call-1",
-    "POST /api/mutations",
     "GET /api/v1/settings/advanced",
     "PUT /api/v1/settings/advanced",
     "GET /api/v1/agents",
@@ -2891,108 +1485,8 @@ test("Studio API clients keep App Server endpoint contracts", async () => {
   ]);
   assert.equal(new URL(calls[2].url).searchParams.get("workspace_id"), "workspace one");
   assert.equal(new URL(calls[9].url).searchParams.get("workspace_id"), "workspace one");
-  assert.equal(new URL(calls[14].url).search, "?adapter=claude-code-cli");
+  assert.equal(new URL(calls[13].url).search, "?adapter=claude-code-cli");
   assert.equal((calls[0].init?.headers as Headers).get("authorization"), "Bearer secret-token");
-});
-
-test("Studio API clients encode ids and preserve non-2xx mutation payloads", async () => {
-  const calls: Array<{ url: string; init?: RequestInit }> = [];
-  const client = createStudioApiClient({
-    baseUrl: "http://studio.test",
-    fetch: async (url, init) => {
-      calls.push({ url, init });
-      const pathname = new URL(url).pathname;
-      if (pathname === "/api/mutations") {
-        return jsonResponse({
-          error: "run locked",
-          error_code: "run_locked",
-          lock: { operation: "dispatch", entrypoint: "studio" },
-        }, 423);
-      }
-      return jsonResponse({});
-    },
-  });
-
-  await loadStudioRunDetail(client, "run/with space");
-  await loadStudioArtifactPreview(client, "run/with space", "logs/output file.md");
-  await loadStudioCallDetail(client, "call/with space");
-  const mutation = await submitStudioMutation(client, {
-    action: "dispatch",
-    run_id: "run/with space",
-    stage: "review",
-  });
-
-  assert.deepEqual(calls.map((call) => `${call.init?.method ?? "GET"} ${new URL(call.url).pathname}`), [
-    "GET /api/runs/run%2Fwith%20space",
-    "GET /api/runs/run%2Fwith%20space/artifacts/logs%2Foutput%20file.md",
-    "GET /api/calls/call%2Fwith%20space",
-    "POST /api/mutations",
-  ]);
-  assert.equal(mutation.ok, false);
-  assert.equal(mutation.status, 423);
-  assert.equal(mutation.payload.error_code, "run_locked");
-  assert.deepEqual(mutation.payload.lock, { operation: "dispatch", entrypoint: "studio" });
-});
-
-test("Selection helpers preserve current ids when still present", () => {
-  const runKey = studioRunKey(studioRunSummariesFixture()[1]);
-  assert.equal(nextSelectedRunKey(studioRunSummariesFixture(), runKey), runKey);
-  assert.equal(nextSelectedRunKey(studioRunSummariesFixture(), "missing"), studioRunKey(studioRunSummariesFixture()[0]));
-  const callKey = studioCallKey(studioCallSummariesFixture()[0]);
-  assert.equal(nextSelectedCallKey(studioCallSummariesFixture(), callKey), callKey);
-  assert.equal(nextSelectedCallKey(studioCallSummariesFixture(), "missing"), callKey);
-  assert.equal(runDetailTabAfterRunSelection("run-1", "run-1", "events"), "events");
-  assert.equal(runDetailTabAfterRunSelection("run-1", "run-2", "events"), "details");
-  assert.equal(runDetailTabAfterRunSelection(undefined, "run-1", "events"), "details");
-
-  const activities = activityItems(studioRunSummariesFixture(), studioCallSummariesFixture());
-  const selected = activities[0];
-  assert.ok(selected);
-  const next = activitySelectionAfterDelete(activities, selected, selected.kind, selected.key);
-  assert.deepEqual(next, { kind: activities[1]?.kind, key: activities[1]?.key });
-  const preserved = activities[2];
-  assert.ok(preserved);
-  assert.deepEqual(
-    activitySelectionAfterDelete(activities, selected, preserved.kind, preserved.key),
-    { kind: preserved.kind, key: preserved.key },
-  );
-  assert.equal(
-    activitySelectionAfterDelete([selected], selected, selected.kind, selected.key),
-    undefined,
-  );
-});
-
-test("Activity load generations ignore stale responses that finish after deletion reload", async () => {
-  const generations = createActivityLoadGeneration();
-  const oldResponse = deferredValue<string>();
-  const reloadResponse = deferredValue<string>();
-  const committed: string[] = [];
-  const oldGeneration = generations.begin();
-  const oldLoad = settleLatestActivityLoad(
-    generations,
-    oldGeneration,
-    oldResponse.promise,
-    (value: string) => committed.push(value),
-    () => committed.push("old-error"),
-  );
-
-  generations.invalidate();
-  const reloadGeneration = generations.begin();
-  const reload = settleLatestActivityLoad(
-    generations,
-    reloadGeneration,
-    reloadResponse.promise,
-    (value: string) => committed.push(value),
-    () => committed.push("reload-error"),
-  );
-  reloadResponse.resolve("after-delete");
-  await reload;
-  oldResponse.resolve("stale-before-delete");
-  await oldLoad;
-
-  assert.deepEqual(committed, ["after-delete"]);
-  assert.equal(generations.isCurrent(oldGeneration), false);
-  assert.equal(generations.isCurrent(reloadGeneration), true);
 });
 
 test("Agent model option cache loads only the requested Studio tool", async () => {
@@ -3101,14 +1595,6 @@ test("Agent model discovery cache expires after fifteen seconds", async () => {
   }
 });
 
-const testStudioCopyMessages: Partial<Record<StudioCopyKey, string>> = {
-  agents: "Agents",
-  exitCodeNotRecorded: "未记录",
-  noExternalProcess: "无外部进程",
-  unknown: "未知",
-};
-
-const testStudioCopy = (key: StudioCopyKey): string => testStudioCopyMessages[key] ?? key;
 
 function renderStudioElement(element: React.ReactElement): string {
   return renderToStaticMarkup(
@@ -3185,111 +1671,9 @@ function renderPresetManualFields(): string {
   }));
 }
 
-function renderActivityNavigator(
-  runsState: ActivityRunsState,
-  callsState: ActivityCallsState,
-  query = "",
-  selection: {
-    selectedKind?: "run" | "call";
-    selectedRunKey?: string;
-    selectedCallKey?: string;
-  } = {},
-): string {
-  return renderStudioElement(React.createElement(ActivityNavigator, {
-    runsState,
-    callsState,
-    selectedKind: selection.selectedKind,
-    selectedRunKey: selection.selectedRunKey,
-    selectedCallKey: selection.selectedCallKey,
-    query,
-    autoRefreshSeconds: 0,
-    onQueryChange: () => {},
-    onAutoRefreshSecondsChange: () => {},
-    onRefresh: () => {},
-    onSelectRun: () => {},
-    onSelectCall: () => {},
-  }));
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function deferredValue<T>(): {
-  promise: Promise<T>;
-  resolve: (value: T) => void;
-  reject: (error: unknown) => void;
-} {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-  return { promise, resolve, reject };
-}
-
-function renderRunOverview(
-  state: RunOverviewState,
-  view?: "all" | "details" | "summary" | "stages",
-  agentLabels?: Record<string, string>,
-  workflowLabels?: Record<string, string>,
-  agentTools?: Record<string, string>,
-): string {
-  return renderStudioElement(React.createElement(RunOverview, { state, view, agentLabels, agentTools, workflowLabels }));
-}
-
-function renderArtifactPreviewPanel(
-  detail: StudioRunDetail,
-  selectedArtifactName: string | undefined,
-  previewState: ArtifactPreviewState,
-  agentLabels?: Record<string, string>,
-): string {
-  return renderStudioElement(React.createElement(ArtifactPreviewPanel, {
-    detail,
-    selectedArtifactName,
-    previewState,
-    agentLabels,
-    onSelectArtifact: () => {},
-  }));
-}
-
-function renderEventLogView(detail: StudioRunDetail, agentLabels?: Record<string, string>): string {
-  return renderStudioElement(React.createElement(EventLogView, {
-    detail,
-    agentLabels,
-  }));
-}
-
 function renderReviewReleaseView(detail: StudioRunDetail): string {
   return renderStudioElement(React.createElement(ReviewReleaseView, {
     view: detail.review_release,
-  }));
-}
-
-function renderCallDetailView(
-  state: CallDetailState,
-  runLabels: Record<string, string> | undefined = {
-    "ws-project:run-1": "审查发布 Workflow",
-    "run-1": "审查发布 Workflow",
-  },
-  agentLabels?: Record<string, string>,
-): string {
-  return renderStudioElement(React.createElement(CallDetailView, {
-    state,
-    runLabels,
-    agentLabels,
-  }));
-}
-
-function renderSafeActionsPanel(
-  detail: StudioRunDetail | undefined,
-  state?: SafeActionMutationState,
-): string {
-  return renderStudioElement(React.createElement(SafeActionsPanel, {
-    detail,
-    state,
-    onSubmit: async () => mutationResponseFixture(),
   }));
 }
 

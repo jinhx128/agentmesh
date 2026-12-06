@@ -13,6 +13,8 @@ export type InvocationEvent =
   | { type: "closed" | "stop_unconfirmed"; at: string };
 export interface InvocationProcessOptions {
   command: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; stdin?: string;
+  /** Keep stdin open after the initial input so the caller can send more lines during the call. */
+  interactive?: boolean;
   timeoutMs: number | null; maxOutputBytes?: number; killGraceMs?: number; signal?: AbortSignal;
   /** Legacy CLI streams may be inherited; Room calls always use bounded pipes. */
   stdio?: { stdin?: "inherit" | "pipe" | number; stdout?: "inherit" | "pipe"; stderr?: "inherit" | "pipe" };
@@ -53,6 +55,8 @@ export function startInvocationProcess(options: InvocationProcessOptions) {
   let exitCode: number | null = null, exitSignal: NodeJS.Signals | null = null, closeConfirmed = false;
   let cancelled = false, timedOut = false, overflow = false, observerFailed = false, stopReason: string | null = null;
   let stopSignal: "SIGTERM" | "SIGKILL" | null = null, escalated = false, finished = false;
+  // The timeout can be held (e.g. while a person decides on an approval); held time is not counted.
+  let timeoutLeft = options.timeoutMs, timeoutStarted = 0, holds = 0;
   let timeout: ReturnType<typeof setTimeout> | undefined, escalation: ReturnType<typeof setTimeout> | undefined, deadline: ReturnType<typeof setTimeout> | undefined;
   let resolveResult!: (result: InvocationProcessResult) => void;
   const result = new Promise<InvocationProcessResult>(resolve => { resolveResult = resolve; });
@@ -63,7 +67,19 @@ export function startInvocationProcess(options: InvocationProcessOptions) {
     catch (error) { observerFailed = true; rememberError(error); stop("observer_error"); }
   };
   const abort = () => stop("cancelled");
-  const handle = () => ({ pid, stop: () => stop("cancelled"), result,
+  const armTimeout = () => {
+    if (timeoutLeft === null || finished || holds > 0) return;
+    timeoutStarted = Date.now(); timeout = setTimeout(() => stop("timeout"), Math.max(1, timeoutLeft));
+  };
+  const holdTimeout = () => {
+    let released = false;
+    if (holds++ === 0 && timeout !== undefined && timeoutLeft !== null) { clearTimeout(timeout); timeout = undefined; timeoutLeft = Math.max(1, timeoutLeft - (Date.now() - timeoutStarted)); }
+    return () => { if (released) return; released = true; if (--holds === 0) armTimeout(); };
+  };
+  const handle = () => ({ pid, stop: () => stop("cancelled"), result, holdTimeout,
+    /** Sends more input to an interactive process; false once its input is closed. */
+    send: (data: string) => { if (finished || !options.interactive || !child?.stdin?.writable) return false; child.stdin.write(data); return true; },
+    endInput: () => { if (options.interactive) child?.stdin?.end(); },
     write: (data: string | Buffer) => { if (!finished && terminal) terminal.write(data); },
     resize: (columns: number, rows: number) => { if (!finished && terminal && Number.isInteger(columns) && columns > 0 && Number.isInteger(rows) && rows > 0) terminal.resize(columns, rows); },
   });
@@ -154,7 +170,7 @@ export function startInvocationProcess(options: InvocationProcessOptions) {
     }
     options.signal?.addEventListener("abort", abort, { once: true });
     if (options.signal?.aborted) abort();
-    if (options.timeoutMs !== null) timeout = setTimeout(() => stop("timeout"), options.timeoutMs);
+    armTimeout();
     return handle();
   }
   try {
@@ -179,9 +195,10 @@ export function startInvocationProcess(options: InvocationProcessOptions) {
     output(channel, chunk);
   });
   child.stdin?.on("error", error => { if ((error as NodeJS.ErrnoException).code !== "EPIPE") { rememberError(error); stop("stdin_error"); } });
-  child.stdin?.end(options.stdin ?? "");
+  if (options.interactive) { if (options.stdin) child.stdin?.write(options.stdin); }
+  else child.stdin?.end(options.stdin ?? "");
   options.signal?.addEventListener("abort", abort, { once: true });
   if (options.signal?.aborted) abort();
-  if (options.timeoutMs !== null) timeout = setTimeout(() => stop("timeout"), options.timeoutMs);
+  armTimeout();
   return handle();
 }

@@ -10,6 +10,8 @@ export async function createLegacyConversation(api: ReturnType<typeof createConv
     delete value.permissionMode;
     delete value.executionRoot;
     value.executionRootId = null;
+    // Read-only teams keep commands offline unless allowed; OpenCode and Antigravity fixtures need it allowed to run at all.
+    value.commandNetwork ??= true;
   }, 'fixture.legacy-conversation');
   return receipt;
 }

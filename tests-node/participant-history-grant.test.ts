@@ -28,7 +28,7 @@ test("invite adds an independent participant and only grants selected public his
 
 test("participant history API and context exclude hidden sources and every derived paraphrase", async () => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-history-sources-"))), workspacePath = path.join(root, "workspace"); mkdirSync(workspacePath);
-  const api = createConversationApi({ root: path.join(root, "client-v1"), validateProfile: async profile => profile, validateHistoryIsolation: async () => true });
+  const api = createConversationApi({ root: path.join(root, "client-v1"), validateProfile: async profile => profile });
   const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
   try {
     const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspacePath);
@@ -47,18 +47,6 @@ test("participant history API and context exclude hidden sources and every deriv
     await assert.rejects(client.command(ws.id, c, { kind: "history.grant", participantId: b, expectedEpoch: 1, expectedScopeRevision: scopeRevision, grant: { selectedMessageIds: [], boundarySequence: 4 } }, "shrink", value.revision), /HISTORY_GRANT_CANNOT_SHRINK/);
     await client.command(ws.id, c, { kind: "history.grant", participantId: b, expectedEpoch: 1, expectedScopeRevision: scopeRevision, grant: { selectedMessageIds: [hidden.messageId!, shared.messageId!], boundarySequence: 4 } }, "expand", value.revision);
     assert.equal((await client.messages(ws.id, c, undefined, 50, b)).messages.length, 4);
-  } finally { await service.close(); rmSync(root, { recursive: true, force: true }); }
-});
-
-test("partial history invitation stays disabled without runtime isolation evidence", async () => {
-  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-history-gate-"))), workspacePath = path.join(root, "workspace"); mkdirSync(workspacePath);
-  const api = createConversationApi({ root: path.join(root, "client-v1"), validateProfile: async profile => profile });
-  const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
-  try {
-    const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspacePath), created = await client.create({ workspaceId: ws.id, title: "gate", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "direct", name: "A", responsibility: "lead" }] });
-    await client.send(ws.id, created.conversationId, "not shared");
-    await assert.rejects(client.command(ws.id, created.conversationId, { kind: "invite", participant: { profileId: "direct", name: "B", responsibility: "review", profile: { toolId: "claude-code-cli", model: "test", reasoningEffort: "none" } }, grant: { selectedMessageIds: [], boundarySequence: 1 } }, "invite", 1), /HISTORY_ISOLATION_UNVERIFIED/);
-    assert.equal((await client.show(ws.id, created.conversationId)).participants.length, 1);
   } finally { await service.close(); rmSync(root, { recursive: true, force: true }); }
 });
 

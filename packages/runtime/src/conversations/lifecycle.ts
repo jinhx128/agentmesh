@@ -4,7 +4,7 @@ import { deliveryStatus, isMemberQueueHead, queueSequence } from "./member-queue
 import { claimMessageExecution, suspendMessageExecutions } from "./message-executions.js";
 import { ConversationControlError } from "./control-error.js";
 import { assertPrimaryChangeIdle, manuallyClosedTurn, manuallyClosedMessage } from "./primary-idle.js";
-import { effectivePermissionMode, isPlanOnlyRequest } from "./permission-settings.js";
+import { effectivePermissionMode, isPlanOnlyRequest, stepCommandNetwork, effectiveConfirmChanges, readOnlyStep } from "./permission-settings.js";
 import { messageRevisionReady } from "./message-revisions.js";
 export { ConversationControlError } from "./control-error.js";
 function conflict(code: string): never { throw new ConversationControlError(409, code); }
@@ -41,7 +41,6 @@ export function replaceParticipantEpoch(value: Conversation, participantId: stri
   const previousEpoch = participant.sessionEpoch++;
   value.historyGrants.push(...value.historyGrants.filter(grant => grant.recipientParticipantId === participantId && grant.epoch === previousEpoch)
     .map(grant => ({ ...grant, id: randomUUID(), epoch: participant.sessionEpoch })));
-  for(const grant of value.fileScope?.grants??[])if(grant.participantId===participantId&&grant.epoch===previousEpoch)grant.epoch=participant.sessionEpoch;
   for (const attachment of value.attachments ?? []) for (const permission of attachment.permissions) if (permission.participantId === participantId && permission.epoch === previousEpoch) permission.epoch = participant.sessionEpoch;
   if (participant.pendingConfig) { participant.pendingConfig.expectedEpoch = participant.sessionEpoch; participant.pendingConfig.replaceSession = false; }
 }
@@ -62,7 +61,11 @@ export function freezeConversationTurn(value: Conversation, messageId: string, p
   const task = work?.tasks.find(task => task.id === message.taskId);
   if (task && !message.reviewTask) task.state = "running";
   const turn: NonNullable<Conversation["turns"]>[number] = { id: randomUUID(), messageId, participantId, workItemId: goalId, channel: work?.execution ? "execution" as const : "control" as const,
-    permissionMode: effectivePermissionMode(value, participantId, isPlanOnlyRequest(value, message)),
+    permissionMode: effectivePermissionMode(value, participantId, isPlanOnlyRequest(value, message) || readOnlyStep(value, message)),
+    ...(() => { const mode = effectivePermissionMode(value, participantId, isPlanOnlyRequest(value, message) || readOnlyStep(value, message));
+      const network = stepCommandNetwork(value, participantId, mode);
+      return { ...(network !== undefined ? { commandNetwork: network } : {}), ...(effectiveConfirmChanges(value, participantId, mode) ? { confirmChanges: true } : {}),
+        ...(participant.userExtensions ? { userExtensions: true } : {}) }; })(),
     ...(work?.execution?{executionEpoch:value.executionEpoch}:{}),
     epoch: participant.sessionEpoch, configRevision: participant.configRevision ?? 0,
     profileHash: participant.configHash, profile: { ...participant.profile }, state: "starting" as const,

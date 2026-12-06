@@ -1,3 +1,4 @@
+import { PROJECT_VERSION } from "./helpers/project-version.js";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -252,7 +253,7 @@ test("packages and apps are explicit workspace build units", () => {
       assert.equal(unitPackageJson.dependencies["react-dom"], "^19.2.6");
     } else if (unitPath === "apps/studio-desktop") {
       assert.equal(unitPackageJson.exports, undefined);
-      assert.equal(unitPackageJson.dependencies["@agentmesh/app-server"], "0.3.5");
+      assert.equal(unitPackageJson.dependencies["@agentmesh/app-server"], PROJECT_VERSION);
     } else {
       assert.equal(typeof unitPackageJson.exports, "object");
       assert.ok(unitPackageJson.exports["."].startsWith("./src/"));
@@ -518,7 +519,7 @@ test("skills package owns skill templates and install verification", () => {
   });
 
   assert.equal(skillsPackage.name, "@agentmesh/skills");
-  assert.equal(skillsPackage.dependencies["@agentmesh/core"], "0.3.5");
+  assert.equal(skillsPackage.dependencies["@agentmesh/core"], PROJECT_VERSION);
   assert.equal(existsSync(path.join(root, "packages", "skills", "agentmesh-skill", "SKILL.md")), true);
   assert.equal(existsSync(path.join(root, "agentmesh-skill", "SKILL.md")), false);
   assert.match(cliSkillCommand, /@agentmesh\/skills/);
@@ -560,7 +561,7 @@ test("public read SDK is promoted with read-only boundaries and real consumers",
   assert.equal(sdkPackageJson.type, "module");
   assert.equal(sdkPackageJson.exports["."], "./src/index.ts");
   assert.equal(sdkPackageJson.dependencies["@agentmesh/runtime"], undefined);
-  assert.equal(sdkPackageJson.dependencies["@agentmesh/core"], "0.3.5");
+  assert.equal(sdkPackageJson.dependencies["@agentmesh/core"], PROJECT_VERSION);
   assert.equal(typeof sdkPackageJson.dependencies["smol-toml"], "string");
 
   for (const apiName of [
@@ -696,7 +697,7 @@ test("Studio React frontend has Vite build wiring and stays behind App Server AP
       content,
       /\b(runStudioMutation|studioMutationCommand|writeFileSync|appendFileSync|spawn|spawnSync)\b/,
     );
-    if (!["features/rooms/storage.ts", "features/workspaces/storage.ts"].includes(file)) assert.doesNotMatch(content, /\b(localStorage|sessionStorage|indexedDB)\b/);
+    if (!["features/rooms/storage.ts", "features/workspaces/storage.ts", "features/workspaces/ReplyDisplayPreference.tsx"].includes(file)) assert.doesNotMatch(content, /\b(localStorage|sessionStorage|indexedDB)\b/);
     assert.doesNotMatch(content, /\b(127\.0\.0\.1|localhost):\d+\b|:4777\b/);
   }
 });

@@ -1,9 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
 import { formatLocalDateTime } from "../../app/time.js";
 import { attachmentSizeLabel } from "./AttachmentPreview.js";
 import { FileIcon } from "./WorkspaceIcons.js";
+import { isPreviewableImage, useThumbnail, type ThumbnailLoader } from "./AttachmentThumbnail.js";
+
+/** A square preview for an image attachment; other files and failed previews keep the file icon. */
+function FileThumb({ id, mimeType, cacheKey, load }: { id: string; mimeType: string; cacheKey: string; load: ThumbnailLoader }) {
+  const image = isPreviewableImage(mimeType), thumbnail = useThumbnail(id, cacheKey, load, image);
+  if (!image || thumbnail?.failed) return <span className="info-file-icon"><FileIcon size={22}/></span>;
+  return <span className="info-file-thumb">{thumbnail?.url && <img src={thumbnail.url} alt=""/>}</span>;
+}
 
 type Reader = { id: string; name: string; access: "read" | "edit" };
 type FileAccess = { memberCount: number; files: Array<{ id: string; readers: Reader[] }> };
@@ -25,6 +33,8 @@ export function ConversationInfoFiles({ client, conversation, onAttachment }: {
     return () => { current = false; };
   }, [client, route, files.length, scope, retry]);
   const access = result?.scope === scope ? result.access : undefined;
+  const thumbnails = useMemo<ThumbnailLoader>(() => id => client.getJson<{ mimeType: string; data: string }>(
+    `/api/v1/conversations/${encodeURIComponent(conversation.id)}/files?workspaceId=${encodeURIComponent(conversation.workspaceId)}&operation=thumbnail&attachmentId=${encodeURIComponent(id)}`), [client, conversation.id, conversation.workspaceId]);
   const byId = new Map(access?.files.map(file => [file.id, file.readers]));
   return <><h3>会话附件 <small>{files.length}</small></h3>
     {!files.length ? <p className="info-empty">这个会话还没有附件。</p> : <>
@@ -32,7 +42,7 @@ export function ConversationInfoFiles({ client, conversation, onAttachment }: {
       <ul className="info-file-list">{files.slice().reverse().map(file => {
         const readers = byId.get(file.id);
         return <li key={file.id}>
-          <button type="button" aria-label={`预览 ${file.name}`} onClick={() => onAttachment(file.id)}><FileIcon size={22}/><span><strong>{file.name}</strong><small>{attachmentSizeLabel(file.size)}{file.createdAt && <> · <time dateTime={file.createdAt}>{formatLocalDateTime(file.createdAt)}</time></>}</small></span><span aria-hidden="true">›</span></button>
+          <button type="button" aria-label={`预览 ${file.name}`} onClick={() => onAttachment(file.id)}><FileThumb id={file.id} mimeType={file.mimeType} cacheKey={conversation.id} load={thumbnails}/><span><strong>{file.name}</strong><small>{attachmentSizeLabel(file.size)}{file.createdAt && <> · <time dateTime={file.createdAt}>{formatLocalDateTime(file.createdAt)}</time></>}</small></span><span aria-hidden="true">›</span></button>
           {readers?.length === 0 ? <span className="info-scope-empty">暂无成员可见</span> : readers && access && readers.length < access.memberCount && <details className="info-file-scope">
             <summary>仅 {readers.length} 人可见</summary>
             <dl>{readers.map(reader => <div key={reader.id}><dt>{reader.name}</dt><dd>{reader.access === "edit" ? "可编辑" : "只读"}</dd></div>)}</dl>

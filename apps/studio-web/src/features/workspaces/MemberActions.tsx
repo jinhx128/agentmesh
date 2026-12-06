@@ -5,7 +5,7 @@ import type { StudioApiClient } from "../../api/client.js";
 import { SessionPermissionControl } from "./SessionPermissions.js";
 import { memberInitial, type MemberChoice } from "./model.js";
 import { useToolCatalog } from "./useToolCatalog.js";
-import { MemberEditor, type HistoryCapability } from "./NewConversation.js";
+import { MemberEditor } from "./NewConversation.js";
 import { conversationErrorMessage } from "./errors.js";
 import { ConversationErrorNotice } from "./ConversationErrorNotice.js";
 interface Impact {
@@ -25,7 +25,6 @@ export function MemberActions({ conversation, client, onCommand }: {
     const [replacement, setReplacement] = useState<string | null>(null), [disposition, setDisposition] = useState<string | null>(null), [redirect, setRedirect] = useState<string | null>(null);
     const { tools } = useToolCatalog(client);
     const [profile, setProfile] = useState<MemberChoice>(), [replaceSession, setReplaceSession] = useState(false), [busy, setBusy] = useState(false);
-    const [capability, setCapability] = useState<HistoryCapability>();
     const enabled = conversation.participants.filter(p => p.enabled), target = enabled.find(p => p.id === selected);
     const primaryBusy = conversation.primaryChange?.allowed === false;
     const primaryReason = conversation.primaryChange?.reasons[0];
@@ -39,7 +38,6 @@ export function MemberActions({ conversation, client, onCommand }: {
         setDisposition(null);
         setRedirect(null);
         setReplaceSession(false);
-        setCapability(undefined);
         const member = conversation.participants.find(p => p.id === selected);
         setProfile(member?.profile ? { ...member.profile, name: member.name } : undefined);
         return () => { live = false; };
@@ -90,8 +88,8 @@ export function MemberActions({ conversation, client, onCommand }: {
       {primaryBusy && <div className="member-primary-busy" role="status"><span>{primaryReasonText}</span>{primaryReason?.messageId && <button type="button" onClick={() => { setSelected(undefined); requestAnimationFrame(() => { const node = [...document.querySelectorAll<HTMLElement>("[data-message-id]")].find(node => node.dataset.messageId === primaryReason.messageId); if (node) node.scrollIntoView({ block: "center", behavior: "smooth" }); else setError("原请求在更早消息中，请读取更早消息后查看。"); }); }}>查看原请求</button>}</div>}
       {error && <ConversationErrorNotice message={error}/>}
       {target && <SessionPermissionControl key={target.id} conversation={conversation} member={target} disabled={busy} onCommand={onCommand}/>}
-      {profile && <><MemberEditor plain fixedTool member={profile} tools={tools.length ? tools : [{ id: profile.toolId, name: profile.toolId, found: true, supported: true, version: "" }]} client={client} onChange={next => { if (next.model !== profile.model || next.reasoningEffort !== profile.reasoningEffort) setCapability(undefined); setProfile(next); }} showHistoryIsolation={!!target?.historyIsolation} onCapability={setCapability}/>
-        <div className="member-settings-session"><Checkbox checked={replaceSession} onChange={event => setReplaceSession(event.currentTarget.checked)} label="允许在当前回合结束后启用新的工具会话" description="旧工具中的记忆可能不保留，聊天记录与访问范围不变。"/></div></>}
+      {profile && <><MemberEditor plain fixedTool member={profile} tools={tools.length ? tools : [{ id: profile.toolId, name: profile.toolId, found: true, supported: true, version: "" }]} client={client} onChange={setProfile}/>
+        <div className="member-settings-session"><Checkbox checked={replaceSession} onChange={event => setReplaceSession(event.currentTarget.checked)} label="允许在当前回合结束后启用新的工具会话" description="旧会话里的记忆不会带过去，聊天记录不变。"/></div></>}
       <div className="member-settings-removal">
       <p className="member-settings-status">待处理消息 {impact?.pendingMessageIds.length ?? "…"} 条 <span aria-hidden="true">·</span> 未结束请求 {(impact?.executionIds?.length ?? 0) + (impact?.coordinationMessageIds?.length ?? 0)} 条</p>
       {impact?.activeOrUnknown && <Alert color="yellow">活动调用或结果尚未核对，暂不能移除。</Alert>}
@@ -105,7 +103,7 @@ export function MemberActions({ conversation, client, onCommand }: {
       <footer className="member-settings-footer">
       <Button color="red" variant="subtle" size="sm" title={choices.length === 0 ? "至少保留一位成员" : "移除成员，保留历史"} leftSection={<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"/></svg>} loading={busy} disabled={!impact || impact.activeOrUnknown || !!impact.workItemIds.length || !!impact.executionIds?.length || !!impact.coordinationMessageIds?.length || choices.length === 0 || (!!impact.pendingMessageIds.length && (!disposition || disposition === "redirect" && !redirect)) || (target?.id === conversation.primaryParticipantId && (primaryBusy || choices.length > 1 && !replacement))} onClick={() => void execute({ kind: "member.remove", participantId: target!.id,
             ...(replacement ? { replacementParticipantId: replacement } : {}), ...(disposition === "cancel" ? { pendingMessages: { kind: "cancel" } } : disposition === "redirect" && redirect ? { pendingMessages: { kind: "redirect", participantId: redirect } } : {}) })}>移除成员，保留历史</Button>
-      <div className="member-settings-save"><Button variant="default" size="sm" disabled={busy} onClick={() => setSelected(undefined)}>取消</Button>{profile && <Button size="sm" loading={busy} disabled={!impact || !profile.model || !!target?.historyIsolation && capability?.state !== "verified"} onClick={() => void execute({ kind: "member.config", participantId: target!.id, expectedEpoch: target!.sessionEpoch, replaceSession, profile: { toolId: profile.toolId, model: profile.model, reasoningEffort: profile.reasoningEffort } })}>保存配置</Button>}</div>
+      <div className="member-settings-save"><Button variant="default" size="sm" disabled={busy} onClick={() => setSelected(undefined)}>取消</Button>{profile && <Button size="sm" loading={busy} disabled={!impact || !profile.model} onClick={() => void execute({ kind: "member.config", participantId: target!.id, expectedEpoch: target!.sessionEpoch, replaceSession, profile: { toolId: profile.toolId, model: profile.model, reasoningEffort: profile.reasoningEffort } })}>保存配置</Button>}</div>
       </footer>
     </Modal>
   </>;

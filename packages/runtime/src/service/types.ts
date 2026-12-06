@@ -59,7 +59,7 @@ export interface RunRuntimeServiceOptions {
   /** Freeze dispatch and stop/reconcile work before releasing this owner. */
   onStop?: () => void | Promise<void>;
   inboxRange?: (workspaceId: string, conversationId: string, after: number, through: number) => number[] | undefined;
-  inboxHeads?: () => { workspaceId: string; conversationId: string; sequence: number }[];
+  inboxHeads?: () => { workspaceId: string; conversationId: string; sequence: number; title?: string; approvals?: { id: string; member: string; kind: string; title: string }[] }[];
   inspectImpact?: () => RuntimeWorkImpact | Promise<RuntimeWorkImpact>;
 }
 export interface RuntimeOwnerRecord extends RuntimeServiceIdentity {

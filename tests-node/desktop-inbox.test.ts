@@ -102,3 +102,34 @@ test("the Dock's unread total is reported per conversation for the sidebar", t =
   inbox.read(head("a", 9));
   assert.deepEqual(inbox.counts(), [{ workspaceId: "w", conversationId: "b", unread: 1 }], "reading a conversation clears only its count");
 });
+
+test("a finished reply asks for attention once, and existing history at launch does not", t => {
+  const dir = mkdtempSync(path.join(tmpdir(), "dock-reply-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const notices: { id: string; title: string; body: string }[] = [];
+  const inbox = new DesktopInbox(path.join(dir, "read.json"), () => {}, notice => notices.push(notice));
+  const head = (sequence: number, incoming: number[]) => ({ workspaceId: "w", conversationId: "c", sequence, title: "修登录", incoming });
+  inbox.observe([head(4, [4])]);
+  assert.equal(notices.length, 0, "history present at launch is not announced");
+  inbox.observe([head(5, [5])]);
+  inbox.observe([head(5, [5])]);
+  assert.deepEqual(notices.map(n => [n.id, n.title, n.body]), [["reply:" + JSON.stringify(["w", "c"]) + ":5", "会话有新回复", "「修登录」的回复已完成"]]);
+  inbox.observe([head(6, [5, 6])]);
+  assert.equal(notices.length, 2, "the next finished reply asks again");
+});
+
+test("waiting confirmations count on the Dock and each new one asks for attention once", t => {
+  const dir = mkdtempSync(path.join(tmpdir(), "dock-approvals-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const badges: number[] = [], notices: { id: string; title: string; body: string }[] = [];
+  const inbox = new DesktopInbox(path.join(dir, "read.json"), state => badges.push(state), notice => notices.push(notice));
+  const head = { workspaceId: "w", conversationId: "c", sequence: 0, title: "修登录", incoming: [] as number[] };
+  const ask = { id: "p1", member: "Claude", kind: "command", title: "npm install" };
+  inbox.observe([{ ...head, approvals: [] }]);
+  inbox.observe([{ ...head, approvals: [ask] }]);
+  inbox.observe([{ ...head, approvals: [ask] }]);
+  inbox.observe([{ ...head, approvals: [ask, { id: "p2", member: "Codex", kind: "edit", title: "src/a.ts" }] }]);
+  inbox.observe([{ ...head, approvals: [] }]);
+  assert.deepEqual(badges, [0, 1, 2, 0]);
+  assert.deepEqual(notices.map(n => [n.id, n.title, n.body]), [["p1", "Claude 等你确认", "想运行：npm install（修登录）"], ["p2", "Codex 等你确认", "想修改：src/a.ts（修登录）"]]);
+});

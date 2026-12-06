@@ -9,6 +9,10 @@ import { ConversationExecutor } from "../packages/runtime/src/conversations/exec
 import { NativeConversationRunner } from "../packages/runtime/src/conversations/native-runner.js";
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
+import { allowFixtureWrites } from "../packages/runtime/src/conversations/native/boundary.js";
+import { installFakeNativeCli } from "./fixtures/fake-native-cli.js";
+// Fake CLIs record their calls in fixture directories under the system temporary directory.
+allowFixtureWrites(os.tmpdir());
 
 async function fixture(tool: "claude-code-cli" | "codex-cli" | "opencode-cli", body: (f: {
   root: string; send: (text: string) => Promise<void>; value: () => ReturnType<ReturnType<typeof createConversationApi>["store"]["read"]>;
@@ -16,27 +20,7 @@ async function fixture(tool: "claude-code-cli" | "codex-cli" | "opencode-cli", b
 }) => Promise<void>) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-response-recovery-"))), oldPath = process.env.PATH;
   mkdirSync(root + "/bin"); mkdirSync(root + "/workspace");
-  const command = { "codex-cli": "codex", "claude-code-cli": "claude", "opencode-cli": "opencode" }[tool];
-  writeFileSync(root + "/bin/" + command, `#!${process.execPath}
-const fs=require('node:fs'),crypto=require('node:crypto'),a=process.argv.slice(2),root=${JSON.stringify(root)},tool=${JSON.stringify(tool)};
-if(a.includes('--version')){console.log(tool==='opencode-cli'?'2.2.6':'fixture-1');process.exit(0);}
-if(a.includes('--help')){console.log('--bare auto-memory --safe-mode --tools --session-id --resume resume --json --sandbox --skip-git-repo-check --ephemeral --ignore-rules run api --format --session --agent --model --standalone --archived');process.exit(0);}
-if(a[0]==='api'){const id=decodeURIComponent(a.at(-1).split('/').at(-1));console.log(JSON.stringify({data:{id,location:{directory:process.cwd()}}}));process.exit(0);}
-const file=root+'/native.json',saved=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):null;
-const resumed=tool==='codex-cli'?a.includes('resume'):tool==='claude-code-cli'?a.includes('--resume'):a.includes('--session');
-if(resumed&&(!saved||!a.includes(saved.id)))process.exit(3);
-const id=resumed?saved.id:tool==='claude-code-cli'?a[a.indexOf('--session-id')+1]:crypto.randomUUID();
-let input='';process.stdin.on('data',d=>input+=d);process.stdin.on('end',()=>{
-if(tool==='opencode-cli')input=a.at(-1);
-const current=input.split('Current user request:\\n').at(-1).split('\\nAuthorized material payloads')[0];
-fs.writeFileSync(file,JSON.stringify({id}));fs.appendFileSync(root+'/calls.jsonl',JSON.stringify({id,resumed,current})+'\\n');
-const text=JSON.stringify({text:'synthetic response',disposition:current==='INVALID'?'INVALID':'done',actions:[]});
-const wire=fs.existsSync(root+'/wrong-id')?'foreign-session-12345678':id;
-const emit=v=>console.log(JSON.stringify(v));
-if(tool==='claude-code-cli'){emit({type:'system',subtype:'init',cwd:process.cwd(),tools:[],mcp_servers:[],session_id:wire});emit({type:'result',subtype:'success',is_error:false,session_id:wire,result:text});}
-else if(tool==='codex-cli'){emit({type:'thread.started',thread_id:wire});emit({type:'item.completed',item:{type:'agent_message',text}});emit({type:'turn.completed'});}
-else{emit({type:'step_start',sessionID:wire,part:{type:'step-start'}});emit({type:'text',sessionID:wire,part:{type:'text',text}});emit({type:'step_finish',sessionID:wire,part:{reason:'stop'}});}
-});`, { mode: 0o700 });
+  installFakeNativeCli(root + "/bin", tool as "codex-cli" | "claude-code-cli" | "opencode-cli", root, { reply: "({TYPO_KEY:'{\"text\":\"正常回答，含“引号”\",\" disposition\":\"done\",\"actions\":[]}',TYPO_COMMA:'{\"text\":\"正常回答，含“引号”\"\uff0c\"disposition\":\"done\",\"actions\":[]}'})[current]??JSON.stringify({text:'synthetic response',disposition:current==='INVALID'?'INVALID':'done',actions:[]})" });
   process.env.PATH = root + "/bin" + path.delimiter + oldPath;
   const api = createConversationApi({ root: root + "/client-v1", validateProfile: async p => p });
   const service = await runRuntimeService({ directory: root + "/runtime", handler: api.handle, onStart: api.start, onStop: api.stop });
@@ -80,7 +64,7 @@ for (const tool of ["claude-code-cli", "codex-cli", "opencode-cli"] as const) fo
   }));
 }
 
-test("a mismatched native session remains blocked even if its public reply has a format error", () => fixture("opencode-cli", async f => {
+test("a mismatched native session remains blocked even if its public reply has a format error", () => fixture("claude-code-cli", async f => {
   await f.send("SEED"); writeFileSync(f.root + "/wrong-id", "yes");
   await f.send("INVALID");
   assert.equal(f.value().transport!.messages.filter(m => !m.senderParticipantId).at(-1)!.attempts!.at(-1)!.code, "PROVIDER_PROTOCOL_INVALID");
@@ -89,3 +73,13 @@ test("a mismatched native session remains blocked even if its public reply has a
   assert.equal(f.value().turns!.at(-1)!.state, "failed");
   assert.equal(readFileSync(f.root + "/calls.jsonl", "utf8").trim().split("\n").length, 2);
 }));
+
+for (const tool of ["claude-code-cli", "opencode-cli"] as const) for (const typo of ["TYPO_KEY", "TYPO_COMMA"]) {
+  test(`${tool} reply with an observed ${typo === "TYPO_KEY" ? "padded key" : "full-width comma"} is delivered as its text`, () => fixture(tool, async f => {
+    await f.send(typo);
+    const value = f.value(), turn = value.turns!.at(-1)!;
+    assert.equal(turn.state, "succeeded");
+    assert.equal(value.transport!.messages.at(-1)!.text, "正常回答，含“引号”");
+    assert.equal(existsSync(f.activity + "/conversation-failures/" + turn.id + ".json"), false);
+  }));
+}

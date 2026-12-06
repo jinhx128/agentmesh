@@ -1,3 +1,4 @@
+import { PROJECT_VERSION } from "./helpers/project-version.js";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -2508,7 +2509,7 @@ test("run mutation lock writes owner metadata and refreshes heartbeat", async ()
       assert.equal(firstLease.workspace, workspace);
       assert.equal(firstLease.scope, "run:owner-lock-flow");
       assert.equal(firstLease.entrypoint, "desktop");
-      assert.equal(firstLease.runtime_version, "0.3.5");
+      assert.equal(firstLease.runtime_version, PROJECT_VERSION);
       assert.equal(firstLease.operation, "owner-metadata");
       assert.equal(firstLease.operation_id, "operation-123");
       assert.equal(firstLease.command, "flow.dispatch:plan");
@@ -2528,7 +2529,7 @@ test("run mutation lock writes owner metadata and refreshes heartbeat", async ()
       ]);
       assert.equal(attach.status, 1);
       assert.match(attach.stderr, /entrypoint desktop/);
-      assert.match(attach.stderr, /runtime 0\.3\.5/);
+      assert.match(attach.stderr, new RegExp(`runtime ${PROJECT_VERSION.replace(/\./g, "\\.")}`));
       assert.match(attach.stderr, /operation_id operation-123/);
       assert.match(attach.stderr, /command flow\.dispatch:plan/);
 
@@ -2539,7 +2540,7 @@ test("run mutation lock writes owner metadata and refreshes heartbeat", async ()
     },
     {
       entrypoint: "desktop",
-      runtimeVersion: "0.3.5",
+      runtimeVersion: PROJECT_VERSION,
       operationId: "operation-123",
       command: "flow.dispatch:plan",
       heartbeatIntervalMs: 5,

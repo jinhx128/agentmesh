@@ -1,5 +1,6 @@
 import { deliveryExplanation } from "./model.js";
-import type { MessageExecution } from "@agentmesh/sdk";
+import { formatElapsed, timeOf } from "./elapsed.js";
+import type { ConversationToolCall, MessageExecution } from "@agentmesh/sdk";
 import type { TimelineMessage } from "./reply-rounds.js";
 
 export interface RoundActivityEntry {
@@ -8,6 +9,16 @@ export interface RoundActivityEntry {
   participantId?: string;
   action: string;
   assignment?: string;
+  /** How long this step waited or ran, e.g. "排队 00:00:03" or "用时 00:00:12". */
+  timing?: string;
+  /** Tools the member used in this call, as its CLI reported them. */
+  tools?: ConversationToolCall[];
+}
+
+/** The span between two recorded times, or undefined when either is missing or out of order. */
+function span(label: string, from?: string | null, to?: string | null) {
+  const start = timeOf(from), end = timeOf(to);
+  return start !== undefined && end !== undefined && end >= start ? `${label} ${formatElapsed(end - start)}` : undefined;
 }
 
 const stepStates = { queued: "分工排队中", running: "正在处理分工", waiting: "等待补充", reviewing: "正在复核", changes_requested: "分工待修改", done: "已完成分工", failed: "分工未完成", cancelled: "分工已取消" } as const;
@@ -35,6 +46,11 @@ export function roundActivity(rootId: string, executions: MessageExecution[], me
   const byExecution = new Map(executions.map(e => [e.id, e]));
   const inputs = [...messages.values()].filter(m => !m.senderParticipantId && (m.id === rootId || byExecution.has(m.executionId ?? ""))).sort((a, b) => a.sequence - b.sequence);
   const entries: RoundActivityEntry[] = [], coveredReplies = new Set<string>(), coveredSteps = new Set<string>();
+  /** A coordinator update that is folded out of the replies once its final answer exists. */
+  const progressText = (reply: TimelineMessage) => {
+    const e = executions.find(x => x.id === reply.executionId) ?? executions.find(x => x.rootMessageId === rootId && x.ownerParticipantId === reply.senderParticipantId);
+    return e?.resultMessageId && reply.id !== e.resultMessageId && reply.senderParticipantId === e.ownerParticipantId && reply.text.trim() ? reply.text.trim() : undefined;
+  };
   for (const msg of inputs) {
     const execution = byExecution.get(msg.executionId ?? "");
     const step = execution?.delegations.find(d => d.id === msg.delegationId || d.dispatchMessageId === msg.id);
@@ -57,16 +73,17 @@ export function roundActivity(rootId: string, executions: MessageExecution[], me
       if (reply) coveredReplies.add(reply.id);
       const action = actionFor(d.participantId);
       if (a?.startedAt || d.state === "starting" || d.state === "running") entries.push({ id: `${d.turnId}:start`, at: a?.startedAt ?? undefined, participantId: d.participantId,
-        action: a?.startedAt ? `开始${action}` : d.state === "starting" ? `准备${action}` : `正在${action}` });
+        action: a?.startedAt ? `开始${action}` : d.state === "starting" ? `准备${action}` : `正在${action}`, timing: span("排队", msg.createdAt, a?.startedAt) });
       const result = outcome(d.state, a?.code, !!d.outputMessageId, a?.cliError);
-      if (result) entries.push({ id: `${d.turnId}:end`, at: a?.endedAt ?? (reply ? reply.createdAt : undefined), participantId: d.participantId, action: result });
+      if (result) entries.push({ id: `${d.turnId}:end`, at: a?.endedAt ?? (reply ? reply.createdAt : undefined), participantId: d.participantId, action: result,
+        timing: span("用时", a?.startedAt, a?.endedAt ?? (reply ? reply.createdAt : undefined)), ...(reply && progressText(reply) ? { assignment: progressText(reply) } : {}), ...(a?.tools?.length ? { tools: a.tools } : {}) });
     }
     // Retrying clears the deliveries, but earlier attempt receipts remain on the message.
     const currentTurns = new Set(msg.deliveries?.map(d => d.turnId));
     for (const attempt of msg.attempts ?? []) {
       const result = outcome(attempt.state, attempt.code, false, attempt.cliError);
       if (result && !currentTurns.has(attempt.id)) entries.push({ id: `${attempt.id}:end`, at: attempt.endedAt ?? undefined,
-        participantId: recipients.length === 1 ? recipients[0] : undefined, action: result });
+        participantId: recipients.length === 1 ? recipients[0] : undefined, action: result, ...(attempt.tools?.length ? { tools: attempt.tools } : {}) });
     }
   }
   // Older pages may contain a reply or a delegation snapshot without its original dispatch.

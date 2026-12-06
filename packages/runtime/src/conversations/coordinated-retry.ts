@@ -25,11 +25,9 @@ export function queueCoordinatedRetry(value: Conversation, executionId: string):
   const coordinator = frozen?.coordinatorParticipantId ?? value.primaryParticipantId;
   if (!value.participants.some(p => p.id === coordinator && p.enabled)) throw new ConversationControlError(409, "ROUND_COORDINATOR_UNAVAILABLE");
   const candidates = [...new Set(missing.map(d => d.ownerParticipantId))].filter(id => id !== coordinator && value.participants.some(p => p.id === id && p.enabled));
-  // A member whose history scope changed may no longer receive the linked turn.
-  const eligible = candidates.filter(id => {
-    const visible = new Set(visibleConversationMessages(value, id).map(m => m.id));
-    return availableInputs.every(source => visible.has(source));
-  });
+  // Every still-enabled member is addressed again: the retry message becomes their new root, and a
+  // delegated child only carries the history it may read, so an old scope mismatch must not exclude it.
+  const eligible = candidates;
   const text = frozen ? "请本轮协调成员重试未完成的分工，沿用已完成的结果。" : "请主 Agent 协调重试本轮未完成的分工，沿用已完成的结果。";
   const selected = [coordinator, ...eligible];
   assertRoutingInputsVisible(value, [coordinator], availableInputs);

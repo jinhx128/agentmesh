@@ -2,15 +2,13 @@ import { NativeSelect, Popover } from "@mantine/core";
 import { useState } from "react";
 import { canChooseRoundCoordinator, type DraftAddressing } from "./composer.js";
 import { PrimaryCoordinationSwitch } from "./PrimaryCoordinationSwitch.js";
-import { useReplyDisplay } from "./ReplyDisplayPreference.js";
-import { ChevronIcon } from "./WorkspaceIcons.js";
+import { HelpHint } from "./HelpHint.js";
 
 interface Selection {
     participantIds: string[];
     mentionIds: string[];
     coordinatorParticipantId?: string;
     coordination?: boolean;
-    folded: boolean;
 }
 
 export function ComposerRecipientPicker({ choices, participantIds, mentionIds, coordinatorParticipantId, routingVersion, primaryId, coordination, lockWhenCoordinated, showSwitch, switchDisabled, routingLabel, onApply }: {
@@ -27,7 +25,6 @@ export function ComposerRecipientPicker({ choices, participantIds, mentionIds, c
     routingLabel: string;
     onApply: (options: DraftAddressing, coordination?: boolean) => Promise<void>;
 }) {
-    const { folded, setFolded } = useReplyDisplay();
     const [draft, setDraft] = useState<Selection & { original: Selection }>();
     const [applying, setApplying] = useState(false);
     const canChoose = (next: Selection) => lockWhenCoordinated && canChooseRoundCoordinator(routingVersion, next.participantIds, primaryId, next.coordination)
@@ -40,7 +37,7 @@ export function ComposerRecipientPicker({ choices, participantIds, mentionIds, c
     };
     const changeOpened = (opened: boolean) => {
         if (opened) {
-            const original = { participantIds, mentionIds, coordinatorParticipantId, coordination, folded };
+            const original = { participantIds, mentionIds, coordinatorParticipantId, coordination };
             setDraft({ ...original, original });
         } else if (draft) {
             // If the roster changed while the menu was open, preserve v2 IDs so the composer can show the conflict.
@@ -49,7 +46,6 @@ export function ComposerRecipientPicker({ choices, participantIds, mentionIds, c
                 || draft.mentionIds.length !== draft.original.mentionIds.length;
             const changeLead = draft.coordinatorParticipantId !== draft.original.coordinatorParticipantId;
             const changeCoordination = showSwitch && draft.coordination !== draft.original.coordination && draft.coordination !== coordination;
-            if (draft.folded !== draft.original.folded) setFolded?.(draft.folded);
             if (changed || changeCoordination || changeLead) {
                 if (changeCoordination) setApplying(true);
                 void onApply({ ...(changed ? { participantIds: ids, mentionIds: draft.mentionIds.filter(id => ids.includes(id)) } : {}),
@@ -58,19 +54,18 @@ export function ComposerRecipientPicker({ choices, participantIds, mentionIds, c
         }
     };
     return <Popover position="top-start" offset={6} width="min(288px, calc(100vw - 24px))" withinPortal trapFocus onChange={changeOpened}>
-        <Popover.Target><button type="button" className="composer-routing-trigger" disabled={applying} title={routingLabel}>成员<ChevronIcon open size={14}/></button></Popover.Target>
+        <Popover.Target><button type="button" className="composer-routing-trigger" disabled={applying} title={routingLabel}>成员</button></Popover.Target>
         <Popover.Dropdown className="composer-recipient-menu">
             {draft && <>
                 <div className="composer-recipient-heading">
                     <span>参与成员</span>
-                    <div className="composer-recipient-switches">
-                    {setFolded && <label className="composer-coordination-switch">
-                        <input type="checkbox" role="switch" checked={draft.folded} onChange={event => setDraft({ ...draft, folded: event.currentTarget.checked })}/>
-                        <span className="composer-switch-track" aria-hidden="true"/>折叠成员回复
-                    </label>}
-                    {showSwitch ? <PrimaryCoordinationSwitch checked={draft.coordination === true} routingVersion={routingVersion} disabled={switchDisabled} onChange={coordination => edit({ coordination })}/>
-                        : <small>留空时发给主 Agent</small>}
-                    </div>
+                    <small>{draft.participantIds.filter(id => choices.some(member => member.id === id && member.enabled)).length}/{choices.filter(member => member.enabled).length}</small>
+                </div>
+                <div className="composer-recipient-coordination">
+                    {showSwitch ? <>
+                        <PrimaryCoordinationSwitch checked={draft.coordination === true} routingVersion={routingVersion} disabled={switchDisabled} onChange={coordination => edit({ coordination })}/>
+                        <HelpHint label="开启后本轮由主 Agent 统一协调，成员勾选会被锁定。"/>
+                    </> : <small>留空时发给主 Agent</small>}
                 </div>
                 <div className="composer-recipient-list">
                     {choices.map(({ id, name, enabled }) => {

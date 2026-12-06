@@ -89,9 +89,7 @@ test("visibility metadata cannot bypass strict envelope or action validation", (
   }
 });
 
-test("validated file and delegation actions are unchanged by public visibility metadata", () => {
-  const fileActions = [{ operation: "read", path: "note.txt" }];
-  assert.deepEqual(readConversationWorkOutput(JSON.stringify({ ...output, fileActions }) + footer, false).fileActions, fileActions);
+test("validated delegation actions are unchanged by public visibility metadata", () => {
   const actions = [{ kind: "task.delegate", id: "d", ownerParticipantId: "p", title: "check", request: "check", dependsOn: [] }];
   assert.deepEqual(readConversationWorkOutput(JSON.stringify({ ...output, actions }) + footer, false).actions, actions);
 });
@@ -119,4 +117,58 @@ test("final coordinator recap and detailed Markdown remain one public reply; oth
   assert.throws(() => readConversationWorkOutput(JSON.stringify(output), false));
   assert.equal(readConversationWorkOutput(detail, false, true).text, detail);
   assert.equal(readConversationWorkOutput(JSON.stringify({ ...output, disposition: "wait" }), false, true).text, detail);
+});
+
+test("observed provider typos in a text-only reply are repaired without changing its text", async () => {
+  const answer = "以下是经验判断，未核验当前版本：\n\n1. 澜——适合“节奏型”对局，劣势：怕控制。\n\"引号\"、全角逗号，和冒号：都留在正文里";
+  const claude = `{"text":${JSON.stringify(answer)}," disposition":"done","actions":[]}`;
+  const opencode = `{"text":${JSON.stringify(answer)}，"disposition"："done"，"actions":[]}`;
+  for (const raw of [claude, opencode, opencode.replace("{", "{　"), "```json\n" + opencode + "\n```"]) for (const required of [false, true]) {
+    assert.deepEqual(readConversationWorkOutput(raw, required), { text: answer, disposition: "done", actions: [] }, raw.slice(-40));
+  }
+  // An explicit wait or continue is kept as written.
+  assert.equal(readConversationWorkOutput(`{"text":"等你确认"，" disposition":"wait","actions":[]}`, true).disposition, "wait");
+});
+
+test("a repaired reply never carries actions, history reads or a review verdict", async () => {
+  const { ResponseRepairRefusedError } = await import("../packages/runtime/src/conversations/output.js");
+  const { responseDiagnostic } = await import("../packages/runtime/src/conversations/response-diagnostic.js");
+  const delegate = { kind: "task.delegate", id: "d", ownerParticipantId: "p", title: "t", request: "r", dependsOn: [] };
+  for (const extra of [`"actions":[${JSON.stringify(delegate)}]`, `"actions":[],"contextRead":{"latest":true}`, `"actions":[],"review":"pass"`]) {
+    for (const raw of [`{"text":"x"，"disposition":"continue",${extra}}`, `{"text":"x"," disposition":"continue",${extra}}`]) {
+      assert.throws(() => readConversationWorkOutput(raw, true), (error: unknown) => error instanceof ResponseRepairRefusedError && responseDiagnostic(error) === "repairRefused", raw);
+    }
+  }
+  // The same fields in a correct envelope are unaffected.
+  assert.deepEqual(readConversationWorkOutput(JSON.stringify({ text: "x", disposition: "continue", actions: [delegate] }), true).actions, [delegate]);
+});
+
+test("repairs refuse to merge fields and keep every other schema rule", () => {
+  for (const raw of [
+    `{"text":"a"," text":"b","disposition":"done","actions":[]}`,
+    `{"text":"a"，"disposition":"done"，"disposition":"wait","actions":[]}`,
+    `{"text":"a"，"disposition":"finished","actions":[]}`,
+    `{"text":"a"，"disposition":"done","actions":[]，"extra":true}`,
+    `{"text":""，"disposition":"done","actions":[]}`,
+    `{"text":"a"，"disposition":"done","actions":[]`,
+    `{"text":"a"，"disposition":"done","actions":[]}\nmore prose`,
+  ]) assert.throws(() => readConversationWorkOutput(raw, true), raw);
+});
+
+test("a delegated contributor may answer in plain Markdown; coordinators and reviewers keep the envelope", async () => {
+  const { conversationPrompt } = await import("../packages/runtime/src/conversations/prompt.js");
+  const execution = { id: "x", rootMessageId: "root", ownerParticipantId: "lead", revision: 1, state: "running", budget: { calls: 1, maxCalls: 8, elapsedMs: 0, maxDurationMs: 300000 },
+    delegations: [{ id: "d", ownerParticipantId: "child", state: "running", dependsOn: [] }] };
+  const value: any = { participants: [{ id: "lead", name: "L", enabled: true }, { id: "child", name: "C", enabled: true }], executions: [execution],
+    transport: { messages: [{ id: "root", text: "q", addressedParticipantIds: ["lead", "child"], routing: { mode: "coordinated", version: 2, coordinatorParticipantId: "lead" } }] } };
+  const prompt = (turn: any) => {
+    const messageId = turn.messageId ?? "dispatch";
+    const context: any = { messages: [{ id: messageId, text: "q" }], inputMessageIds: [messageId], bytes: 1, omittedCount: 0 };
+    return conversationPrompt(value, { participantId: "child", channel: "control", epoch: 1, messageId, executionId: "x", ...turn }, context);
+  };
+  assert.match(prompt({ delegationId: "d" }), /Reply with your result as plain Markdown, without JSON/);
+  assert.doesNotMatch(prompt({ delegationId: "d", reviewTask: true }), /plain Markdown, without JSON/);
+  assert.match(prompt({ participantId: "lead", messageId: "root" }), /Reply JSON \{"text":"your public reply"/);
+  // Plain text from a contributor settles exactly like the text-only envelope.
+  assert.deepEqual(readConversationWorkOutput("结论：选澜。", false), readConversationWorkOutput(JSON.stringify({ text: "结论：选澜。", disposition: "done", actions: [] }), false));
 });

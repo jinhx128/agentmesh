@@ -57,14 +57,25 @@ export async function inspectLegacyWriters(options: LegacyWriterOptions): Promis
     if (!file.endsWith(".json")) return;
     try {
       const claim = Permit.parse(readMetadata(file));
-      const resources = claim.resources.map(resource => {
+      const resources: string[] = [];
+      let gone = false;
+      for (const resource of claim.resources) {
         if (!path.isAbsolute(resource.path)) throw new Error("Invalid resource.");
-        const resolved = realpathSync(resource.path), stat = lstatSync(resolved);
-        if (resolved !== resource.path || !stat.isDirectory() || stat.dev !== resource.dev || stat.ino !== resource.ino) throw new Error("Resource identity changed.");
-        return resolved;
-      });
-      if (!resources.some(resource => within(resource, workspace) || within(workspace, resource))) return;
+        try {
+          const resolved = realpathSync(resource.path), stat = lstatSync(resolved);
+          if (resolved !== resource.path || !stat.isDirectory() || stat.dev !== resource.dev || stat.ino !== resource.ino) throw new Error("Resource identity changed.");
+          resources.push(resolved);
+        } catch (error) {
+          // A path that no longer exists cannot conflict by itself; the owner state decides whether it is safe to drop.
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+          gone = true;
+        }
+      }
       const owner = processState(claim.owner);
+      // Leftover from a finished run whose scratch paths are gone: nothing to reconcile, and it must not block every workspace.
+      if (gone && !resources.length && owner === "dead") return;
+      if (gone) { add("permit", "unknown", "旧写许可的部分资源已不存在，无法确认它是否影响此工作空间。"); return; }
+      if (!resources.some(resource => within(resource, workspace) || within(workspace, resource))) return;
       if (claim.phase === "reserved" && claim.process === null && owner === "dead") return;
       if (claim.process && claim.process.host === os.hostname() && process.platform !== "win32"
           && (owner === "dead" || claim.phase === "releasing") && invocationProcessGroupGone(claim.process.pid)) return;

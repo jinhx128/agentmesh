@@ -5,14 +5,13 @@ import path from "node:path";
 import { ConversationSchema, type Conversation } from "@agentmesh/core";
 import { roomDirectory, syncRoomDirectory as trySyncRoomDirectory, withRoomTransaction } from "../rooms/transactions.js";
 
-import { packageOrigin } from '../workspaces/package-origins.js';
 import { readDirectoryIdentity, sameDirectoryIdentity, type DirectoryIdentity } from '../workspaces/identity.js';
 
 export const CLIENT_DATA_SCHEMA_VERSION = 1 as const;
 export type ConversationStorageOptions = { root?: string };
 export type ClientManifest = { schemaVersion: 1; clientId: string; createdAt: string; updatedAt: string };
 export type ActivityLink = { kind: "call" | "run"; id: string; workspaceId: string; conversationId: string | null; workItemId: string | null; createdAt: string };
-export type ClientWorkspace = DirectoryIdentity & { id: string; path: string; label: string; enabled?: boolean; confirmedLegacyDev?: number; trustedPackageOrigins?: string[] };
+export type ClientWorkspace = DirectoryIdentity & { id: string; path: string; label: string; enabled?: boolean; confirmedLegacyDev?: number };
 const ManifestKeys = ["schemaVersion", "clientId", "createdAt", "updatedAt"];
 const ActivityIndex = {
   parse(value: unknown): { schemaVersion: 1; entries: ActivityLink[]; workspaces?: ClientWorkspace[] } {
@@ -23,7 +22,6 @@ const ActivityIndex = {
     const workspaces=v.workspaces as ClientWorkspace[]|undefined;
     for (const w of workspaces ?? []) {
       assertId(w.id, "workspace id");
-      if (w.trustedPackageOrigins !== undefined && (!Array.isArray(w.trustedPackageOrigins) || w.trustedPackageOrigins.length > 32 || w.trustedPackageOrigins.some(origin => typeof origin !== 'string' || packageOrigin(origin) !== origin))) throw Error('invalid workspace package origins');
     }
     if(workspaces&&(new Set(workspaces.map(w=>w.id)).size!==workspaces.length||new Set(workspaces.map(w=>w.path)).size!==workspaces.length))throw new Error("duplicate client workspace");
     const entries=v.entries.map(e=>{
@@ -128,18 +126,9 @@ export class ConversationStorage {
   listActivity():ActivityLink[]{this.readManifest();return this.parseIndex().entries;}
   listClientWorkspaces():ClientWorkspace[]{this.readManifest();return this.parseIndex().workspaces??[];}
   async updateClientWorkspace(id:string,patch:{enabled?:boolean;label?:string}):Promise<ClientWorkspace>{assertId(id,"workspace id");if(patch.label!==undefined&&(!patch.label.trim()||patch.label.length>160))throw new Error("invalid workspace label");await this.initialize();return this.locked(()=>{const index=this.parseIndex(),workspace=index.workspaces?.find(w=>w.id===id);if(!workspace)throw new Error("workspace not found");if(patch.enabled!==undefined)workspace.enabled=patch.enabled;if(patch.label!==undefined)workspace.label=patch.label.trim();writeSecure(this.indexPath(),JSON.stringify(index));return workspace;});}
-  async trustPackageOrigin(id: string, origin: string, trusted: boolean) {
-    const normalized = packageOrigin(origin);
-    return this.locked(() => {
-      const index = this.parseIndex(), workspace = index.workspaces?.find(w => w.id === id && w.enabled !== false);
-      if (!workspace || !sameDirectoryIdentity(workspace, readDirectoryIdentity(workspace.path))) throw Error('WORKSPACE_IDENTITY_CHANGED');
-      const origins = new Set(workspace.trustedPackageOrigins);
-      if (trusted) origins.add(normalized); else origins.delete(normalized);
-      if (origins.size > 32) throw Error('PACKAGE_ORIGIN_LIMIT');
-      workspace.trustedPackageOrigins = [...origins].sort();
-      writeSecure(this.indexPath(), JSON.stringify(index));
-    });
-  }
+  /** Removes the workspace from the sidebar list. The workspace directory and its conversations stay on disk. */
+  async removeClientWorkspace(id:string):Promise<void>{assertId(id,"workspace id");await this.initialize();return this.locked(()=>{const index=this.parseIndex(),wsIdx=index.workspaces?.findIndex(w=>w.id===id)??-1;if(wsIdx<0)return;index.workspaces!.splice(wsIdx,1);writeSecure(this.indexPath(),JSON.stringify(index));syncAuthorityDirectory(this.root);});}
+
   async activityRoot(workspaceId:string):Promise<string>{assertId(workspaceId,"workspace id");await this.initialize();return this.locked(()=>{const directory=path.join(this.root,"activity",workspaceId);mkdirDurably(directory,0o700);secureDir(path.dirname(directory));secureDir(directory);syncDirectoryChain(this.root,directory);return directory;});}
   async openWorkspace(directory:string, confirmLegacyWorkspaceId?: string):Promise<ClientWorkspace>{
     await this.initialize();return this.locked(()=>{

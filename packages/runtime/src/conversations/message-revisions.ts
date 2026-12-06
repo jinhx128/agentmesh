@@ -45,7 +45,7 @@ function revisionLocked(value: Conversation, source: Message): boolean {
     && ["failed", "cancelled"].includes(attempt.state);
   const attempts = new Map(scope.messages.flatMap(message => message.attempts ?? []).map(attempt => [attempt.id, attempt]));
   if ([...attempts.values()].some(attempt => !neverStarted(attempt))) return true;
-  if (scope.messages.some(message => message.fileActions?.length || message.deliveries?.some(delivery => !!delivery.outputMessageId
+  if (scope.messages.some(message => message.deliveries?.some(delivery => !!delivery.outputMessageId
     || !["failed", "cancelled"].includes(delivery.state) || !neverStarted(attempts.get(delivery.turnId))))) return true;
   const scopedTurns = new Set(scope.turns.map(turn => turn.id));
   if (value.turns?.some(turn => (scopedTurns.has(turn.id) || turn.inputMessageIds?.includes(source.id))

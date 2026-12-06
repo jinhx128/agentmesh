@@ -5,6 +5,9 @@ import { attemptCliReason, deliveryExplanation } from "./model.js";
 import { conversationErrorMessage } from "./errors.js";
 import { RequestCloseAction } from "./RequestCloseAction.js";
 import { MessageProgress } from "./MessageProgress.js";
+import { ChevronIcon } from "./WorkspaceIcons.js";
+import { formatElapsed } from "./elapsed.js";
+import { RoundActivity, RoundActivityList, type RoundLog } from "./RoundActivity.js";
 
 export function executionStatusLabel(execution: MessageExecution): string {
   if (execution.manualClose) return "已结束 · 结果未核实";
@@ -20,15 +23,18 @@ export function isOrdinaryRun(e: MessageExecution, conversation: ConversationVie
     && !(unresolved && conversation.requestClosures?.some(c => c.executionId === e.id && c.allowed));
 }
 
-export function MessageExecutionStatus({ execution, conversation, messages, onCommand, onDetails, renderEvidence, renderRetry, onSelectReceipt, superseded }: {
-  messages?: ReadonlyMap<string, Message>; onDetails?: (id: string) => void; renderEvidence?: (id: string, readOnly: boolean) => ReactNode; renderRetry?: (id: string, readOnly: boolean) => ReactNode;
+export function MessageExecutionStatus({ execution, conversation, messages, onCommand, onDetails, renderEvidence, renderRetry, onSelectReceipt, superseded, log }: {
+  messages?: ReadonlyMap<string, Message>; onDetails?: (id: string) => void; renderEvidence?: (id: string, readOnly: boolean, reasonShown?: boolean) => ReactNode; renderRetry?: (id: string, readOnly: boolean) => ReactNode;
   onSelectReceipt?: (id?: string) => void; superseded?: boolean;
+  /** The round's 详细记录: when given, it is the only details toggle and holds these details too. */
+  log?: RoundLog;
   execution: MessageExecution; conversation: ConversationView; onCommand: (command: ConversationCommand) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState<string>();
   const [replaceConfirm, setReplaceConfirm] = useState(false), [replacementScheduled, setReplacementScheduled] = useState(false);
   const [selectedReceipt, setSelectedReceipt] = useState<string>();
-  const [detailsOpen, setDetailsOpen] = useState(!superseded);
+  /** undefined: the default, open only when nothing above explains the failure. */
+  const [detailsOpen, setDetailsOpen] = useState<boolean>();
   const [reply, setReply] = useState("");
   const terminal = ["completed", "failed", "cancelled"].includes(execution.state);
   const frozen = !!conversation.pendingControl || conversation.state !== "active" || !!conversation.transport?.queue.frozen;
@@ -99,12 +105,17 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     catch (failure) { setError(conversationErrorMessage(failure)); }
     finally { setBusy(false); }
   };
+  // What a budget wait ran out of; a coordinated request also keeps one call and some time for its summary.
+  const shortOf = (() => {
+    const calls = execution.budget.calls >= execution.budget.maxCalls - 1, time = execution.budget.maxDurationMs - execution.budget.elapsedMs < 60000;
+    return calls || time ? { calls, time } : { calls: true, time: true };
+  })();
   const resume = async () => {
     setBusy(true); setError(undefined);
     try {
       await onCommand({ kind: "execution.control", executionId: execution.id, action: "resume", expectedExecutionRevision: execution.revision,
         ...(needsReply && reply.trim() ? { text: reply.trim() } : {}),
-        ...(execution.waitingReason === "budget" ? { allowance: { calls: 8, durationMs: 300000 } } : {}) });
+        ...(execution.waitingReason === "budget" ? { allowance: { calls: shortOf.calls ? 8 : 0, durationMs: shortOf.time ? 300000 : 0 } } : {}) });
       setReply("");
     } catch (failure) {
       const code = failure instanceof Error ? failure.message : "";
@@ -121,15 +132,21 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     finally { setBusy(false); }
   };
   const hasDetails = terminal && (execution.state !== "completed" || !!missingNames || cliFailures.size > 0);
+  const compactFailure = !attempt?.cliError && (failureCode === "PROVIDER_RESPONSE_INVALID" || failureCode === "NATIVE_BINDING_CONFIG_CHANGED");
+  // Members whose reason is already printed above the details.
+  const cliShown = new Set([...cliFailures.values()].flatMap(ids => [...ids]));
+  const coveredByCli = failedSteps.length > 0 && failedSteps.every(step => cliShown.has(step.ownerParticipantId));
+  const showNotice = !!notice && !compactFailure && !(missingResult && coveredByCli);
+  const open = log ? log.open : detailsOpen ?? (!superseded && !showNotice && cliFailures.size === 0);
   const readOnly = !!superseded || !!summarized && failedSteps.some(step => step.dispatchMessageId === detailId);
   useEffect(() => {
     // A failed request reads its receipt up front so a safe retry is offered without opening details.
-    if (hasDetails && detailId && (detailsOpen || (execution.state === "failed" && !readOnly && renderRetry))) onDetails?.(detailId);
-  }, [hasDetails, detailsOpen, detailId, onDetails, execution.state, readOnly, renderRetry]);
-  if (execution.state === "completed" && !missingNames && !cliFailures.size) return null;
-  const detailCode = detailId === execution.rootMessageId ? failureCode ?? cancellationCode
-    : failedSteps.length === 1 && detailId === failedSteps[0].dispatchMessageId ? failedAttempt?.code : undefined;
-  const compactFailure = !attempt?.cliError && (failureCode === "PROVIDER_RESPONSE_INVALID" || failureCode === "NATIVE_BINDING_CONFIG_CHANGED");
+    if (hasDetails && detailId && (open || (execution.state === "failed" && !readOnly && renderRetry))) onDetails?.(detailId);
+  }, [hasDetails, open, detailId, onDetails, execution.state, readOnly, renderRetry]);
+  if (execution.state === "completed" && !missingNames && !cliFailures.size) return log ? <RoundActivity {...log}/> : null;
+  // Whether the receipt's own explanation would only repeat a reason already on screen.
+  const detailStep = failedSteps.find(step => step.dispatchMessageId === detailId);
+  const reasonShown = detailStep ? true : detailId === execution.rootMessageId && !!notice && !(compactFailure && failureCode === "PROVIDER_RESPONSE_INVALID");
   const unresolved = source?.status === "unknown" || conversation.primaryChange?.reasons.some(r => r.code === "RESULT_UNKNOWN" && r.messageId === execution.rootMessageId)
     || [...(messages?.values() ?? conversation.transport?.messages ?? [])].some(m => m.executionId === execution.id && (m.status === "unknown" || m.attempts?.some(a => a.state === "unknown")));
   const closure = conversation.requestClosures?.find(item => item.executionId === execution.id);
@@ -142,21 +159,27 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     : `${member(execution.ownerParticipantId)} · ${label}`;
   return <div className={`message-execution-status${terminal ? " is-terminal" : ""}`} data-execution-id={execution.id}>
     {(headline || !terminal) && <Group gap="xs" justify="center">{headline && <span>{headline}</span>}
-      {!terminal && execution.state !== "active" && <Button size="compact-xs" variant="subtle" disabled={frozen || !!execution.pendingControl || busy} onClick={() => void resume()}>{execution.waitingReason === "budget" ? "增加8次调用/5分钟额度并继续" : needsReply && reply.trim() ? "补充并继续" : "继续"}</Button>}
+      {!terminal && execution.state !== "active" && <button type="button" className="text-action" disabled={frozen || !!execution.pendingControl || busy} onClick={() => void resume()}>{execution.waitingReason === "budget" ? `再加${[shortOf.calls && " 8 次调用", shortOf.time && " 5 分钟"].filter(Boolean).join(" 和")}并继续` : needsReply && reply.trim() ? "补充并继续" : "继续"}</button>}
     </Group>}
     {needsReply && <Textarea aria-label="补充这条请求" placeholder="补充这条请求，继续原会话上下文" value={reply} onChange={event => setReply(event.currentTarget.value)} autosize minRows={1} maxRows={4} maxLength={65536} disabled={frozen || busy || !!execution.pendingControl}/>}
-    {notice && !compactFailure && <div className="message-session-notice"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg><span>{notice}</span>{canReplace && <Button size="compact-xs" variant="subtle" disabled={frozen || busy} onClick={() => setReplaceConfirm(true)}>新建工具会话</Button>}</div>}
+    {showNotice && <div className="message-session-notice"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg><span>{notice}</span>{canReplace && <button type="button" className="text-action" disabled={frozen || busy} onClick={() => setReplaceConfirm(true)}>新建工具会话</button>}</div>}
     {cliFailures.size > 0 && <ul className="execution-cli-errors" aria-label="成员报错">{[...cliFailures].map(([reason, ids]) =>
       <li key={reason}><strong>{[...ids].map(member).join("、")}</strong> · {reason}</li>)}</ul>}
-    {terminal && detailId && renderRetry && <div className="message-execution-retry">{renderRetry(detailId, readOnly)}</div>}
-    {canCoordinateRetry && <Button size="compact-xs" variant="subtle" title={retryHelp} disabled={frozen || busy || !!unresolved || !!execution.retryMessageId || retryUnavailable} onClick={() => void retryCoordinated()}>{execution.retryMessageId ? `已交给${retryName}` : `让${retryName} 重试`}</Button>}
-    {unresolved && <RequestCloseAction closure={closure} conversation={conversation} onCommand={onCommand} summaryLabel={summaryLabel}/>}
-    {terminal && <details open={detailsOpen} onToggle={event => setDetailsOpen(event.currentTarget.open)}><summary onClick={() => onSelectReceipt?.(readOnly ? undefined : detailId)}>查看详情</summary>
-    <div className="execution-detail-body">
-    {!!execution.delegations.length && <ul>{execution.delegations.map(step => {
+    {terminal && <div className="message-execution-actions">
+      <button type="button" className="text-action message-execution-details-toggle" aria-expanded={open} aria-controls={`execution-details-${execution.id}`}
+        onClick={() => { if (!open) onSelectReceipt?.(readOnly ? undefined : detailId); if (log) log.onToggle(); else setDetailsOpen(!open); }}>{log ? "详细记录" : "查看详情"}<ChevronIcon size={13} open={open}/></button>
+      {detailId && renderRetry && renderRetry(detailId, readOnly)}
+      {canCoordinateRetry && <button type="button" className="text-action" title={retryHelp} disabled={frozen || busy || !!unresolved || !!execution.retryMessageId || retryUnavailable} onClick={() => void retryCoordinated()}>{execution.retryMessageId ? `已交给${retryName}` : `让${retryName} 重试`}</button>}
+      {unresolved && <RequestCloseAction closure={closure} conversation={conversation} onCommand={onCommand} summaryLabel={summaryLabel}/>}
+    </div>}
+    {terminal && <div id={`execution-details-${execution.id}`} className={`execution-detail-body${log ? " is-log" : ""}`} hidden={!open}>
+    {log && open && <RoundActivityList records={log.records} member={log.member}/>}
+    {/* The log already lists each member's steps; keep the member list only for what it adds. */}
+    {!!execution.delegations.length && (!log || failedSteps.length > 1 || !!execution.nonParticipation?.length) && <ul>{execution.delegations.map(step => {
       const dispatchId = step.dispatchMessageId;
       const receipt = step.state === "failed" ? stepAttempt(step) : undefined;
-      const reason = attemptCliReason(receipt) ?? (receipt?.code === "NATIVE_BINDING_CONFIG_CHANGED" ? "工具配置与原会话不匹配，本次未启动"
+      // A reason printed above is not repeated here.
+      const reason = cliShown.has(step.ownerParticipantId) ? undefined : attemptCliReason(receipt) ?? (receipt?.code === "NATIVE_BINDING_CONFIG_CHANGED" ? "工具配置与原会话不匹配，本次未启动"
         : receipt?.code ? deliveryExplanation(receipt.state, receipt.code) : undefined);
       const state = ({ queued: "排队中", running: "处理中", waiting: "等待成员回复", reviewing: "复核中", changes_requested: "待修改", done: "已回复", failed: "未完成", cancelled: "已取消" })[step.state];
       return <li key={step.id}><strong>{member(step.ownerParticipantId)}</strong> · {state}{step.failureCode === "DELEGATION_DEPENDENCY_FAILED" && "（前置分工未完成）"}
@@ -166,9 +189,8 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
       </li>;
     })}{execution.nonParticipation?.map(item => <li key={item.participantId}>{member(item.participantId)} · 未参与：{item.reason}</li>)}</ul>}
     {compactFailure && notice && !(failureCode === "PROVIDER_RESPONSE_INVALID" && detailId && renderEvidence) && <p>{notice}</p>}
-    {detailCode && <code>{detailCode}</code>}
-    {detailId && renderEvidence?.(detailId, readOnly)}
-    <Text size="xs">已用执行额度 {execution.budget.calls}/{execution.budget.maxCalls} 次 · 累计耗时 {Math.ceil(execution.budget.elapsedMs / 1000)} 秒 · {execution.id}</Text></div></details>}
+    {detailId && renderEvidence?.(detailId, readOnly, reasonShown)}
+    <Text size="xs" title={execution.id}>已用 {execution.budget.calls}/{execution.budget.maxCalls} 次调用 · 本轮用时 {formatElapsed(execution.budget.elapsedMs)}</Text></div>}
     {error && <Alert color="orange">{error}</Alert>}
     <Modal opened={replaceConfirm} onClose={() => { if (!busy) setReplaceConfirm(false); }} title={`为 ${target?.name ?? "该成员"} 新建工具会话？`} size="var(--studio-dialog-confirm)" centered><Stack><Text size="sm">原工具会话当前无法读取。新会话将在下次发送时启用，旧工具内部的记忆可能无法保留；公开聊天记录与已授权的内容范围保留。当前消息不会自动重发。</Text><Group justify="flex-end"><Button variant="default" disabled={busy} onClick={() => setReplaceConfirm(false)}>保留原会话</Button><Button loading={busy} disabled={!canReplace || frozen} onClick={() => void replace()}>确认新建</Button></Group></Stack></Modal>
   </div>;

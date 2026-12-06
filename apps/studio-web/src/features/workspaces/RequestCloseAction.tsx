@@ -28,7 +28,7 @@ export function RequestCloseAction({ closure, conversation, onCommand, summaryLa
     finally { setBusy(false); }
   };
   return <div className="request-close-action">
-    <Button size="compact-xs" variant="subtle" color="gray" disabled={!closure.allowed} onClick={() => { snapshot.current = closure; setError(undefined); setOpened(true); }}>结束此请求（结果未核实）</Button>
+    <button type="button" className="text-action is-quiet" disabled={!closure.allowed} onClick={() => { snapshot.current = closure; setError(undefined); setOpened(true); }}>结束此请求（结果未核实）</button>
     {!closure.allowed && <span>关联进程的退出尚未确认，请先核对执行证据。</span>}
     <Modal opened={opened} onClose={() => { if (!busy) setOpened(false); }} title="结束整条请求？" size="var(--studio-dialog-confirm)" centered>
       <Stack gap="sm"><Text size="sm">结束整条请求，保留已有结果，不再生成{summaryLabel}。结果与文件变更仍未核实，不会自动重发或恢复工具会话。</Text>

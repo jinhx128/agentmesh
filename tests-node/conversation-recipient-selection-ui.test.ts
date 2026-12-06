@@ -28,7 +28,7 @@ test("collapsed recipient picker preserves selection order and draft without ren
   assert.doesNotMatch(html, /retired-agent|missing-agent|@Retired/);
   assert.match(html, /由 Alpha 协调，Beta、Alpha 参与/);
   assert.match(html, /aria-haspopup="dialog"/);
-  assert.match(html, /<button[^>]*class="composer-routing-trigger"[^>]*>成员<svg/);
+  assert.match(html, /<button[^>]*class="composer-routing-trigger"[^>]*>成员<\/button>/);
   assert.doesNotMatch(html, /<details[^>]*composer-routing|type="checkbox"/);
   assert.match(html, /保留的草稿/);
 });

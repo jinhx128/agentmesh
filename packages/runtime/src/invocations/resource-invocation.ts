@@ -4,12 +4,14 @@ import { lstatSync, realpathSync } from "node:fs";
 export class InvocationNotStartedError extends Error {}
 /** The caller must release after all protected output/checkpoint work. The
  * process result alone never releases the directory for another writer. */
-export async function startResourceInvocation(options: InvocationProcessOptions & { resources?: string[]; permits?: InvocationResourcePermits; waitTimeoutMs?: number; beforePrepare?: (permit: InvocationResourcePermit) => Promise<void>; beforeSpawn?: () => void; onUnspawned?: () => void }) {
+export async function startResourceInvocation(options: InvocationProcessOptions & { resources?: string[];
+  /** The exclusive resource this call holds; defaults to its working directory. */
+  permitResource?: string; permits?: InvocationResourcePermits; waitTimeoutMs?: number; beforePrepare?: (permit: InvocationResourcePermit) => Promise<void>; beforeSpawn?: () => void; onUnspawned?: () => void }) {
   let permit: InvocationResourcePermit, cwd: string, before: { dev: number; ino: number };
   try {
     const permits = options.permits ?? new InvocationResourcePermits();
     cwd = realpathSync(options.cwd); before = lstatSync(cwd);
-    permit = await permits.acquire([options.cwd, ...(options.resources ?? [])], { timeoutMs: options.waitTimeoutMs, signal: options.signal });
+    permit = await permits.acquire([options.permitResource ?? options.cwd, ...(options.resources ?? [])], { timeoutMs: options.waitTimeoutMs, signal: options.signal });
   }
   catch (error) { throw new InvocationNotStartedError(String(error), { cause: error }); }
   let process: ReturnType<typeof startInvocationProcess>;

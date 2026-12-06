@@ -1,3 +1,4 @@
+import { PROJECT_VERSION } from "./helpers/project-version.js";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -42,7 +43,6 @@ import {
 } from "../packages/runtime/src/reviewer-sessions/registry.js";
 import { readStudioCatalog } from "../packages/app-server/src/catalog.js";
 import {
-  bootstrapStudio,
 } from "../apps/studio-web/src/api/bootstrap.js";
 import {
   createStudioApiClient,
@@ -407,127 +407,6 @@ test("Studio packet browser lists runs and reads packet details", () => {
   assert.equal(preview.truncated, false);
 });
 
-test("Studio packet browser derives state-driven run actions", () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-
-  writeRun(workspace, "completed-run", {
-    run_status: "completed",
-    current_stage: undefined,
-    stage_status: { plan: "completed", decide: "completed" },
-  }, []);
-  writeRun(workspace, "running-run", {
-    run_status: "running",
-    current_stage: "plan",
-    stage_status: { plan: "running", decide: "planned" },
-  }, []);
-  writeRun(workspace, "failed-run", {
-    run_status: "failed",
-    current_stage: "plan",
-    stage_status: { plan: "failed", decide: "planned" },
-    stage_assignments: {
-      plan: ["worker"],
-      decide: ["current"],
-    },
-    stage_timing: { plan: { attempt_count: 0 }, decide: { attempt_count: 0 } },
-  }, []);
-  writeRun(workspace, "current-run", {
-    run_status: "awaiting_current",
-    current_stage: "decide",
-    stage_status: { plan: "completed", decide: "planned" },
-    stage_assignments: {
-      plan: ["current"],
-      decide: ["current"],
-    },
-  }, []);
-  writeRun(workspace, "new-run", {
-    run_status: "pending",
-    current_stage: "plan",
-    stage_status: { plan: "planned", decide: "planned" },
-    stage_assignments: {
-      plan: ["worker"],
-      decide: ["current"],
-    },
-    stage_timing: { plan: { attempt_count: 0 }, decide: { attempt_count: 0 } },
-  }, []);
-  writeRun(workspace, "partial-run", {
-    run_status: "pending",
-    current_stage: "decide",
-    stage_status: { plan: "completed", decide: "planned" },
-    stage_assignments: {
-      plan: ["current"],
-      decide: ["worker"],
-    },
-  }, []);
-  writeRun(workspace, "retry-exhausted-run", {
-    run_status: "failed",
-    current_stage: "plan",
-    stage_status: { plan: "failed", decide: "planned" },
-    stage_assignments: {
-      plan: ["worker"],
-      decide: ["current"],
-    },
-    stage_timing: {
-      plan: { attempt_count: 2 },
-      decide: { attempt_count: 0 },
-    },
-    resolved_execution_policy: {
-      max_retry_attempts: 1,
-    },
-  }, []);
-
-  assert.deepEqual(readStudioRun("completed-run", { cwd: workspace }).run_actions, {
-    state: "completed",
-    actions: [],
-  });
-  assert.deepEqual(readStudioRun("running-run", { cwd: workspace }).run_actions, {
-    state: "running",
-    current_stage: "plan",
-    next_stage: "plan",
-    actions: [],
-  });
-  assert.deepEqual(readStudioRun("failed-run", { cwd: workspace }).run_actions, {
-    state: "failed",
-    current_stage: "plan",
-    next_stage: "plan",
-    actions: [
-      { action: "retry", stage: "plan" },
-      { action: "resume", stage: "plan" },
-    ],
-  });
-  assert.deepEqual(readStudioRun("current-run", { cwd: workspace }).run_actions, {
-    state: "awaiting_current",
-    current_stage: "decide",
-    next_stage: "decide",
-    actions: [
-      { action: "attach", stage: "decide" },
-    ],
-  });
-  assert.deepEqual(readStudioRun("new-run", { cwd: workspace }).run_actions, {
-    state: "incomplete",
-    current_stage: "plan",
-    next_stage: "plan",
-    actions: [
-      { action: "dispatch", stage: "all" },
-    ],
-  });
-  assert.deepEqual(readStudioRun("partial-run", { cwd: workspace }).run_actions, {
-    state: "incomplete",
-    current_stage: "decide",
-    next_stage: "decide",
-    actions: [
-      { action: "resume", stage: "decide" },
-    ],
-  });
-  assert.deepEqual(readStudioRun("retry-exhausted-run", { cwd: workspace }).run_actions, {
-    state: "failed",
-    current_stage: "plan",
-    next_stage: "plan",
-    blocked_reason: "retry_limit_reached",
-    actions: [],
-  });
-});
-
 test("Studio packet browser paginates events while preserving latest summary", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
@@ -890,109 +769,6 @@ test("Studio packet browser exposes verify stage timing and verification artifac
 
   const preview = readStudioArtifactPreview("verify-run", "verification", { cwd: workspace });
   assert.match(preview.content, /Tests passed/);
-});
-
-test("Studio mutations describe runtime actions without accepting unsafe tokens", () => {
-  const cwd = "/tmp/workspace";
-
-  assert.deepEqual(
-    studioMutationCommand(
-      { action: "dispatch", run_id: "run-1", stage: "all" },
-      { cwd },
-    ),
-    ["runtime", "flow", "dispatch", "run-1", "--stage", "all"],
-  );
-  assert.deepEqual(
-    studioMutationCommand(
-      { action: "retry", run_id: "run-1", stage: "review" },
-      { cwd },
-    ),
-    ["runtime", "flow", "retry", "run-1", "--stage", "review"],
-  );
-  assert.deepEqual(
-    studioMutationCommand(
-      { action: "resume", run_id: "run-1" },
-      { cwd },
-    ),
-    ["runtime", "flow", "resume", "run-1"],
-  );
-  assert.deepEqual(
-    studioMutationCommand(
-      {
-        action: "attach",
-        run_id: "run-1",
-        stage: "decide",
-        agent: "current",
-        text: "ship it",
-      },
-      { cwd },
-    ),
-    [
-      "runtime",
-      "flow",
-      "attach",
-      "run-1",
-      "--stage",
-      "decide",
-      "--agent",
-      "current",
-      "--text",
-      "ship it",
-    ],
-  );
-  assert.throws(
-    () =>
-      studioMutationCommand(
-        { action: "dispatch", run_id: "../run", stage: "all" },
-        { cwd },
-      ),
-    /run_id contains unsupported characters/,
-  );
-  assert.throws(
-    () =>
-      studioMutationCommand(
-        { action: "dispatch", run_id: "run-1", stage: undefined } as never,
-        { cwd },
-      ),
-    /stage must be a string/,
-  );
-  assert.throws(
-    () =>
-      studioMutationCommand(
-        { action: "attach", run_id: "run-1", stage: "decide" },
-        { cwd },
-      ),
-    /attach requires text or file/,
-  );
-});
-
-test("Studio mutations execute through runtime APIs without a CLI subprocess", async () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  writeRun(workspace, "run-1", {
-    stage_assignments: {
-      plan: ["current"],
-    },
-  }, []);
-
-  const result = await runStudioMutation(
-    { action: "attach", run_id: "run-1", stage: "plan", text: "ship it" },
-    { cwd: workspace },
-  );
-
-  assert.equal(result.exit_code, 0);
-  assert.match(result.stdout, /Attached:/);
-  assert.deepEqual(result.command, [
-    "runtime",
-    "flow",
-    "attach",
-    "run-1",
-    "--stage",
-    "plan",
-    "--text",
-    "ship it",
-  ]);
-  assert.equal(readFileSync(path.join(workspace, ".agentmesh", "runs", "run-1", "plan.md"), "utf-8"), "ship it\n");
 });
 
 test("Studio server exposes read-only packet browser endpoints", async () => {
@@ -1964,103 +1740,6 @@ test("Studio frontend API client owns token headers cookie fallback and redacted
   );
 });
 
-test("Studio frontend bootstrap uses launch URL bearer token with cookie fallback", async () => {
-  const calls: Array<{ url: string; init: RequestInit }> = [];
-  const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    calls.push({ url: String(input), init: init ?? {} });
-    return new Response(
-      JSON.stringify({
-        schema_version: 1,
-        authenticated: true,
-        workspace: "/tmp/project",
-        api_base_url: "",
-      }),
-      {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      },
-    );
-  };
-
-  const tokenUrlBootstrap = await bootstrapStudio({
-    location: new URL("http://127.0.0.1:6123/?token=launch-token"),
-    fetch: fetchImpl,
-  });
-  assert.equal(calls[0].url, "http://127.0.0.1:6123/api/bootstrap");
-  assert.equal(new Headers(calls[0].init.headers).get("authorization"), "Bearer launch-token");
-  assert.equal(calls[0].init.credentials, "same-origin");
-  assert.equal(tokenUrlBootstrap.bootstrap.workspace, "/tmp/project");
-  assert.doesNotMatch(JSON.stringify(tokenUrlBootstrap), /launch-token/);
-  await tokenUrlBootstrap.client.getJson("/api/health");
-  assert.equal(calls[1].url, "http://127.0.0.1:6123/api/health");
-  assert.equal(new Headers(calls[1].init.headers).get("authorization"), "Bearer launch-token");
-
-  const cleanedUrls: string[] = [];
-  await bootstrapStudio({
-    location: new URL("http://127.0.0.1:6123/?token=launch-token&view=runs#top"),
-    history: {
-      replaceState: (_data: unknown, _title: string, url?: string | URL | null) => {
-        cleanedUrls.push(String(url));
-      },
-    },
-    fetch: fetchImpl,
-  });
-  assert.equal(calls[2].url, "http://127.0.0.1:6123/api/bootstrap");
-  assert.equal(new Headers(calls[2].init.headers).get("authorization"), "Bearer launch-token");
-  assert.deepEqual(cleanedUrls, ["http://127.0.0.1:6123/?view=runs#top"]);
-
-  const cookieBootstrap = await bootstrapStudio({
-    location: new URL("http://127.0.0.1:7345/"),
-    fetch: fetchImpl,
-  });
-  assert.equal(calls[3].url, "http://127.0.0.1:7345/api/bootstrap");
-  assert.equal(new Headers(calls[3].init.headers).has("authorization"), false);
-  assert.equal(calls[3].init.credentials, "same-origin");
-  assert.equal(cookieBootstrap.bootstrap.authenticated, true);
-});
-
-test("Studio frontend API client performs health and bootstrap smoke against App Server", async () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const { server, url } = await listen(createStudioServer({
-    cwd: workspace,
-    authToken: "client-token",
-  }));
-  test.after(() => server.close());
-
-  const client = createStudioApiClient({ baseUrl: url, token: "client-token" });
-  assert.deepEqual(await client.getJson("/api/health"), { ok: true });
-
-  const cookieFetch: typeof fetch = (input, init) => {
-    const headers = new Headers(init?.headers);
-    headers.set("cookie", "agentmesh_studio_token=client-token");
-    return fetch(input, {
-      ...init,
-      headers,
-    });
-  };
-  const bootstrapped = await bootstrapStudio({
-    baseUrl: url,
-    location: new URL(`${url}/`),
-    fetch: cookieFetch,
-  });
-  assert.equal(bootstrapped.bootstrap.authenticated, true);
-  assert.equal(bootstrapped.bootstrap.workspace, workspace);
-
-  const cookieOnlyClient = createStudioApiClient({ baseUrl: url });
-  await assert.rejects(
-    () => cookieOnlyClient.getJson("/api/bootstrap"),
-    (error) => {
-      assert.equal(error instanceof StudioApiError, true);
-      const apiError = error as StudioApiError;
-      assert.equal(apiError.kind, "auth");
-      assert.equal(apiError.status, 401);
-      assert.doesNotMatch(apiError.message, /client-token/);
-      return true;
-    },
-  );
-});
-
 test("Studio browser bootstrap can be explicitly served without launch auth", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
@@ -2152,7 +1831,7 @@ test("Studio server exposes workspace compatibility diagnostics", async () => {
 
   assert.equal(compatibility.decision, "read_only");
   assert.equal(compatibility.metadata_state, "ok");
-  assert.equal(compatibility.current_runtime_version, "0.3.5");
+  assert.equal(compatibility.current_runtime_version, PROJECT_VERSION);
   assert.equal(compatibility.current_entrypoint, "cli");
   assert.equal(compatibility.metadata.last_writer_entrypoint, "desktop");
   assert.match(compatibility.reasons.join("\n"), /min_write_runtime_version 99\.0\.0/);
@@ -2161,7 +1840,7 @@ test("Studio server exposes workspace compatibility diagnostics", async () => {
 test("Studio server exposes AgentMesh update diagnostics", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  await withReleaseServer(releasePayload("0.3.6"), async (releaseUrl) => {
+  await withReleaseServer(releasePayload("9.9.9"), async (releaseUrl) => {
     const previousReleaseUrl = process.env.AGENTMESH_UPDATE_RELEASE_URL;
     process.env.AGENTMESH_UPDATE_RELEASE_URL = releaseUrl;
     const { server, url } = await listen(createStudioServer({ cwd: workspace }));
@@ -2176,18 +1855,18 @@ test("Studio server exposes AgentMesh update diagnostics", async () => {
       };
 
       assert.equal(update.schema_version, 1);
-      assert.equal(update.current_version, "0.3.5");
-      assert.equal(update.latest_version, "0.3.6");
+      assert.equal(update.current_version, PROJECT_VERSION);
+      assert.equal(update.latest_version, "9.9.9");
       assert.equal(update.update_available, true);
       assert.equal(update.cli.status, "update_available");
       assert.deepEqual(update.cli.install_command, [
         "npm",
         "install",
         "-g",
-        "https://example.invalid/agentmesh-0.3.6.tgz",
+        "https://example.invalid/agentmesh-9.9.9.tgz",
       ]);
       assert.equal(update.desktop.status, "manual_update_available");
-      assert.equal(update.desktop.asset_url, "https://example.invalid/AgentMesh_0.3.6_aarch64.dmg");
+      assert.equal(update.desktop.asset_url, "https://example.invalid/AgentMesh_9.9.9_aarch64.dmg");
     } finally {
       if (previousReleaseUrl === undefined) {
         delete process.env.AGENTMESH_UPDATE_RELEASE_URL;
@@ -2197,84 +1876,6 @@ test("Studio server exposes AgentMesh update diagnostics", async () => {
       server.close();
     }
   });
-});
-
-test("Studio mutation endpoint surfaces read-only compatibility as a stable UI error", async () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  writeRun(workspace, "readonly-run", {}, []);
-  writeWorkspaceCompatibilityMetadata(workspace, {
-    schema_version: 1,
-    packet_schema_version: 2,
-    min_read_runtime_version: "0.1.8",
-    min_write_runtime_version: "99.0.0",
-    last_writer_runtime_version: "99.0.0",
-    last_writer_entrypoint: "desktop",
-    updated_at: "2026-05-17T00:00:00.000Z",
-  });
-  const { server, url } = await listen(createStudioServer({ cwd: workspace }));
-  test.after(() => server.close());
-
-  const response = await fetch(`${url}/api/mutations`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      action: "attach",
-      run_id: "readonly-run",
-      stage: "plan",
-      text: "must not write",
-    }),
-  });
-
-  assert.equal(response.status, 409);
-  const payload = await response.json() as {
-    error_code?: string;
-    retryable?: boolean;
-    stderr?: string;
-  };
-  assert.equal(payload.error_code, "workspace_read_only");
-  assert.equal(payload.retryable, false);
-  assert.match(payload.stderr ?? "", /workspace compatibility is read-only/);
-  assert.match(payload.stderr ?? "", /last writer/i);
-});
-
-test("Studio mutation endpoint surfaces refused compatibility as a stable UI error", async () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  writeRun(workspace, "refused-run", {}, []);
-  writeWorkspaceCompatibilityMetadata(workspace, {
-    schema_version: 1,
-    packet_schema_version: 1,
-    min_read_runtime_version: "99.0.0",
-    min_write_runtime_version: "99.0.0",
-    last_writer_runtime_version: "99.0.0",
-    last_writer_entrypoint: "desktop",
-    updated_at: "2026-05-17T00:00:00.000Z",
-  });
-  const { server, url } = await listen(createStudioServer({ cwd: workspace }));
-  test.after(() => server.close());
-
-  const response = await fetch(`${url}/api/mutations`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      action: "attach",
-      run_id: "refused-run",
-      stage: "plan",
-      text: "must not write",
-    }),
-  });
-
-  assert.equal(response.status, 409);
-  const payload = await response.json() as {
-    error_code?: string;
-    retryable?: boolean;
-    stderr?: string;
-  };
-  assert.equal(payload.error_code, "workspace_refused");
-  assert.equal(payload.retryable, false);
-  assert.match(payload.stderr ?? "", /workspace compatibility refused write/);
-  assert.match(payload.stderr ?? "", /last writer desktop 99\.0\.0/);
 });
 
 test("Studio server keeps a narrow API boundary without generic command routes", async () => {
@@ -2453,101 +2054,6 @@ test("Studio catalog surfaces missing explicit config overlays", () => {
     diagnostic.target === "agents" && diagnostic.message.includes("missing.toml")), true);
   assert.equal(catalog.diagnostics.some((diagnostic) =>
     diagnostic.target === "mcp" && diagnostic.message.includes("missing.toml")), true);
-});
-
-test("Studio server exposes runtime-backed mutation endpoint", async () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  writeRun(
-    workspace,
-    "server-run",
-    { run_status: "awaiting_current" },
-    [
-      {
-        schema_version: 1,
-        timestamp: "2026-05-14T00:00:00.000Z",
-        event: "run.created",
-      },
-    ],
-  );
-  const { server, url } = await listen(createStudioServer({ cwd: workspace }));
-  test.after(() => server.close());
-
-  const mutation = await postJson(`${url}/api/mutations`, {
-    action: "attach",
-    run_id: "server-run",
-    stage: "plan",
-    text: "server attach",
-  }) as {
-    command: string[];
-    exit_code: number;
-    stdout: string;
-  };
-
-  assert.equal(mutation.exit_code, 0);
-  assert.deepEqual(mutation.command, [
-    "runtime",
-    "flow",
-    "attach",
-    "server-run",
-    "--stage",
-    "plan",
-    "--text",
-    "server attach",
-  ]);
-  assert.match(mutation.stdout, /Attached:/);
-
-  const invalid = await fetch(`${url}/api/mutations`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      action: "dispatch",
-      run_id: "../server-run",
-      stage: "all",
-    }),
-  });
-  assert.equal(invalid.status, 400);
-});
-
-test("Studio server preserves failed mutation stdout stderr and exit code", async () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  writeRun(workspace, "failed-run", {
-    run_status: "failed",
-    current_stage: "plan",
-    stage_status: { plan: "failed", decide: "planned" },
-  }, []);
-  const { server, url } = await listen(createStudioServer({ cwd: workspace }));
-  test.after(() => server.close());
-
-  const response = await fetch(`${url}/api/mutations`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      action: "retry",
-      run_id: "failed-run",
-      stage: "review",
-    }),
-  });
-  const payload = await response.json() as {
-    command: string[];
-    exit_code: number;
-    stdout: string;
-    stderr: string;
-  };
-
-  assert.equal(response.status, 409);
-  assert.deepEqual(payload.command, [
-    "runtime",
-    "flow",
-    "retry",
-    "failed-run",
-    "--stage",
-    "review",
-  ]);
-  assert.equal(payload.exit_code, 1);
-  assert.equal(payload.stdout, "");
-  assert.match(payload.stderr, /cannot retry completed stage|stage failed|no failed stage|is not part of run/);
 });
 
 test("Studio server exposes runtime-backed agent lifecycle endpoints", async () => {

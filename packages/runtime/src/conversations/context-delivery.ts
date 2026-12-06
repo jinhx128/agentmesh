@@ -13,6 +13,9 @@ const Receipt = z.strictObject({
   messageIds: z.array(z.string().min(1)).max(10000), materialHashes: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(10000),
   lastTurnId: z.string().min(1),
   stateKeys: z.array(z.string().max(256)).max(10000).optional(),
+  /** Delivered turns in this native session, and the turn at which each fixed instruction block was sent. */
+  turns: z.number().int().nonnegative().optional(),
+  protocol: z.record(z.string().max(200), z.number().int().nonnegative()).optional(),
 });
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 // Optimized image receipts identify the authorized original, independent of encoder output.
@@ -34,6 +37,10 @@ function materialHash(material: unknown) {
 export class ConversationContextDelivery {
   readonly knownMessageIds = new Set<string>();
   readonly knownStateKeys = new Set<string>();
+  /** Fixed instruction blocks this native session already received, with the delivered turn they were sent at. */
+  readonly protocol = new Map<string, number>();
+  /** Turns already delivered to this native session. */
+  turns = 0;
   private readonly materialHashes = new Set<string>();
   private readonly bindingHash: string;
   private readonly file: string;
@@ -48,6 +55,8 @@ export class ConversationContextDelivery {
     for (const id of receipt.messageIds) this.knownMessageIds.add(id);
     for (const digest of receipt.materialHashes) this.materialHashes.add(digest);
     for (const key of receipt.stateKeys ?? []) this.knownStateKeys.add(key);
+    this.turns = receipt.turns ?? 0;
+    for (const [key, at] of Object.entries(receipt.protocol ?? {})) this.protocol.set(key, at);
     // The provider has already generated its own last reply. Its public ID only
     // exists after executor.finish, so resolve it on the next turn.
     const previous = value.turns?.find(item => item.id === receipt.lastTurnId);
@@ -60,12 +69,16 @@ export class ConversationContextDelivery {
   }
   isKnownMaterial(material: unknown): boolean { return this.materialHashes.has(materialHash(material)); }
   pendingMaterials<T>(materials: T[]): T[] { return materials.filter(material => !this.isKnownMaterial(material)); }
-  async acknowledge(sessions: RoomMemberSessionStore, settledClaim: RoomMemberSessionClaim, turnId: string, context: ReturnType<typeof conversationContext>, materials: unknown[]): Promise<void> {
+  /** sections: fixed instruction blocks this turn actually sent. */
+  async acknowledge(sessions: RoomMemberSessionStore, settledClaim: RoomMemberSessionClaim, turnId: string, context: ReturnType<typeof conversationContext>, materials: unknown[], sections: readonly string[] = []): Promise<void> {
     if (settledClaim.key !== this.claim.key || settledClaim.epoch !== this.claim.epoch || settledClaim.token !== this.claim.token) throw new Error("CONTEXT_DELIVERY_OWNERSHIP_CHANGED");
     const receipt = Receipt.parse({ schemaVersion: 1, bindingHash: hash([settledClaim.key, settledClaim.epoch, settledClaim.sessionId, this.identityHash]), lastTurnId: turnId,
       messageIds: [...new Set([...this.knownMessageIds, ...context.messages.map(m => m.id)])],
       stateKeys: [...new Set([...this.knownStateKeys, ...(context.requestStates ?? []).map(s => `${s.executionId}:${s.stateRevision}`)])],
-      materialHashes: [...new Set([...this.materialHashes, ...materials.map(materialHash)])] });
+      materialHashes: [...new Set([...this.materialHashes, ...materials.map(materialHash)])],
+      turns: this.turns + 1,
+      // Keep only blocks still in use: a renamed or retired block drops out after its refresh window.
+      protocol: Object.fromEntries([...[...this.protocol].filter(([, at]) => this.turns - at < 64), ...sections.map(key => [key, this.turns] as const)]) });
     await withRoomTransaction(this.claim.directory, () => {
       sessions.assertOwned(settledClaim);
       const temporary = path.join(this.claim.directory, `.context-${randomUUID()}`);

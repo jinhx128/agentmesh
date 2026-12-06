@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
+import { nativeConfirmed, nativeWorkerLaunch, type NativeLaunch, type NativeLaunchInput } from "./native/launch.js";
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { PreparedAdapterInvocation } from "../adapters/invocation.js";
 import type { RoomSessionDirective } from "../adapters/room-capabilities.js";
 import { roomDirectory } from "../rooms/transactions.js";
 
@@ -22,44 +22,39 @@ name: agentmesh
 description: AgentMesh conversation member
 mainAgent: true
 subagent: false
-tools: []
 mcpServers: []
 skills: []
 plugins: []
 ---
-Use only the supplied messages and authorized material payloads. Return text or the requested AgentMesh JSON protocol. Native tools are unavailable; request actions through that protocol.
+You are an AgentMesh conversation member working in the user's project. Use your own tools for files and commands within the permission you were given.
 `;
-export const ANTIGRAVITY_SETTINGS = JSON.stringify({ enableTelemetry: false, disableSlashCommands: true, allowNonWorkspaceAccess: false, toolPermission: "strict",
-  permissions: { deny: ["command(*)", "read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)", "unsandboxed(*)"] } });
+/** Per-level settings: AgentMesh answers each tool permission question; MCP is always off. */
+export function antigravitySettings(level: string, confirm = false) {
+  return JSON.stringify({ enableTelemetry: false, disableSlashCommands: true, allowNonWorkspaceAccess: level === "full-access",
+    toolPermission: level === "full-access" && !confirm ? "auto" : "strict", permissions: { deny: ["mcp(*)", ...(level === "read-only" ? ["write_file(*)"] : [])] } });
+}
 const ANTIGRAVITY_CONFIG = JSON.stringify({ plugins: { swarm: { enabled: false } } });
 const ANTIGRAVITY_MCP = JSON.stringify({ mcpServers: {} });
-export const ANTIGRAVITY_PROFILE_HASH = createHash("sha256").update(ANTIGRAVITY_AGENT + ANTIGRAVITY_SETTINGS + ANTIGRAVITY_CONFIG + ANTIGRAVITY_MCP + "acp-v1-default-customizations-false-empty-private-cwd-outside-repository-filtered-env").digest("hex");
-export const antigravityWorker = fileURLToPath(new URL("./antigravity-worker.js", import.meta.url));
+export const ANTIGRAVITY_PROFILE_HASH = createHash("sha256").update(ANTIGRAVITY_AGENT + ANTIGRAVITY_CONFIG + ANTIGRAVITY_MCP + "acp-v2-native-tools").digest("hex");
+const nativeWorker = fileURLToPath(new URL("./native/worker.js", import.meta.url));
 
 function privateDirectory(directory: string) {
   const stat = lstatSync(directory);
   if (!stat.isDirectory() || stat.isSymbolicLink() || (stat.mode & 0o077) || process.getuid && stat.uid !== process.getuid()) throw new Error("AGY_PRIVATE_DIRECTORY_CHANGED");
 }
+/** A private config file AgentMesh owns: written when missing or different, never followed through a link. */
 function fixedFile(file: string, content: string) {
-  if (!existsSync(file)) writeFileSync(file, content, { mode: 0o600, flag: "wx" });
-  const stat = lstatSync(file);
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.mode & 0o077 || process.getuid && stat.uid !== process.getuid() || readFileSync(file, "utf8") !== content) throw new Error("AGY_PRIVATE_CONFIG_CHANGED");
-}
-
-/** agy 1.5.5 still loads cwd rules with default customizations disabled.
- * Every managed channel therefore uses an empty private cwd outside any repo. */
-export function assertAntigravityCwd(cwd: string) {
-  privateDirectory(cwd);
-  if (realpathSync(cwd) !== cwd || readdirSync(cwd).length) throw new Error("AGY_PRIVATE_CWD_CHANGED");
-  for (let current = cwd; ; current = path.dirname(current)) {
-    if (existsSync(path.join(current, ".git"))) throw new Error("AGY_PRIVATE_CWD_IN_REPOSITORY");
-    if (current === path.dirname(current)) break;
+  if (existsSync(file)) {
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || process.getuid && stat.uid !== process.getuid()) throw new Error("AGY_PRIVATE_CONFIG_CHANGED");
+    if (readFileSync(file, "utf8") === content) return;
   }
+  writeFileSync(file, content, { mode: 0o600 });
 }
 
 /** Authentication is referenced, never copied into authority snapshots. No user
  * rules, hooks, plugins, MCP config or provider conversations are inherited. */
-export function prepareAntigravityHome(stateDirectory: string, sourceHome = path.join(os.homedir(), ".gemini")) {
+export function prepareAntigravityHome(stateDirectory: string, level = "read-only", sourceHome = path.join(os.homedir(), ".gemini"), confirm = false) {
   privateDirectory(stateDirectory);
   const root = realpathSync(stateDirectory); privateDirectory(root);
   const home = roomDirectory(root, ["gemini"], true), config = roomDirectory(home, ["config"], true);
@@ -72,7 +67,7 @@ export function prepareAntigravityHome(stateDirectory: string, sourceHome = path
   fixedFile(path.join(agents, "agentmesh.md"), ANTIGRAVITY_AGENT);
   fixedFile(path.join(config, "config.json"), ANTIGRAVITY_CONFIG);
   fixedFile(path.join(config, "mcp_config.json"), ANTIGRAVITY_MCP);
-  fixedFile(path.join(app, "settings.json"), ANTIGRAVITY_SETTINGS);
+  fixedFile(path.join(app, "settings.json"), antigravitySettings(level, confirm));
   for (const name of ["jetski-standalone-oauth-token", "oauth_creds.json", "google_accounts.json"]) {
     const target = path.join(sourceHome, name), reference = path.join(home, name);
     try {
@@ -86,19 +81,15 @@ export function prepareAntigravityHome(stateDirectory: string, sourceHome = path
   return home;
 }
 
-export function antigravityStateDirectory(authority: string, bindingKey: string): string {
-  if (!/^[a-f0-9]{64}$/.test(bindingKey)) throw new Error("AGY_INVALID_BINDING_KEY");
-  const root = roomDirectory(realpathSync(path.dirname(authority)), [path.basename(authority) + ".provider-sessions", "antigravity", bindingKey], true);
-  privateDirectory(root); return root;
-}
+const acpArgs = (home: string, skipPermissions = false) => ["acp", "--gemini-dir", home, "--app-data-dir", "agentmesh", "--agent", "agentmesh",
+  "--include-default-customizations=false", "--disable-telemetry", ...(skipPermissions ? ["--dangerously-skip-permissions"] : [])];
 
-export function prepareAntigravityInvocation(command: string, model: string, effort: string, prompt: string,
-  cwd: string, session: RoomSessionDirective, stateDirectory: string): PreparedAdapterInvocation {
-  assertAntigravityCwd(cwd);
-  const home = prepareAntigravityHome(stateDirectory);
-  return { adapterId: "antigravity-cli", command: [process.execPath, antigravityWorker],
-    stdin: JSON.stringify({ command, model, effort, prompt, cwd, session, home }),
-    captureStdout: true, nonInteractive: true };
+/** The worker drives `agy acp` in the member's real workspace; restricted levels run inside the outer write boundary. */
+export function antigravityLaunch(input: NativeLaunchInput): NativeLaunch {
+  const confirm = nativeConfirmed(input);
+  const home = prepareAntigravityHome(input.state, input.level, undefined, confirm);
+  return nativeWorkerLaunch(input, { env: antigravityEnvironment(input.baseEnv),
+    spec: { args: acpArgs(home, input.level === "full-access" && !confirm), autoAllow: "level", version: ANTIGRAVITY_VERSION } }, true, input.level !== "full-access");
 }
 
 /** Bounded metadata-only ACP exchange; never calls session/prompt. */
@@ -106,8 +97,10 @@ export function antigravityConversationCatalog(command: string, env: Record<stri
   const directory = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-agy-catalog-")));
   const cwd = path.join(directory, "cwd"); mkdirSync(cwd, { mode: 0o700 });
   const home = prepareAntigravityHome(directory);
-  const result = spawnSync(process.execPath, [antigravityWorker], { cwd, env: antigravityEnvironment(env),
-    input: JSON.stringify({ mode: "catalog", command, home, cwd }), encoding: "utf8", timeout: 12000, maxBuffer: 1024 * 1024 });
+  const environment = antigravityEnvironment(env);
+  const start = { tool: "antigravity-cli", command, model: "", effort: "none", cwd, session: { mode: "fresh", sessionId: "catalog-session" }, level: "read-only",
+    confirm: false, prompt: "", env: environment, spec: { mode: "catalog", args: acpArgs(home) } };
+  const result = spawnSync(process.execPath, [nativeWorker], { cwd, env: environment, input: JSON.stringify(start) + "\n", encoding: "utf8", timeout: 12000, maxBuffer: 1024 * 1024 });
   try {
     if (result.error || result.status !== 0) throw new Error(result.status !== 0 && result.stderr.trim() === "PROVIDER_AUTH_REQUIRED" ? "PROVIDER_AUTH_REQUIRED" : "AGY_CATALOG_UNAVAILABLE");
     const value = JSON.parse(result.stdout);

@@ -4,6 +4,7 @@ import { coordinationFixture } from "./fixtures/coordination.js";
 import { ConversationExecutor, type ConversationTurnRunner } from "../packages/runtime/src/conversations/executor.js";
 import { controlMessageExecution } from "../packages/runtime/src/conversations/message-executions.js";
 import { readConversationWorkOutput } from "../packages/runtime/src/conversations/output.js";
+import { DEFAULT_REQUEST_DURATION_MS } from "../packages/core/src/conversations.js";
 
 const done = (text: string, actions: any[] = []) => ({ state: "succeeded" as const, text, code: null, unspawned: false, startedAt: null, endedAt: null, workOutput: { text, disposition: "done" as const, actions } });
 const delegate = (id: string, ownerParticipantId = id, dependsOn: string[] = []) => ({ kind: "task.delegate", id, ownerParticipantId, title: id, request: `work-${id}`, dependsOn });
@@ -319,7 +320,9 @@ for (const partial of [false, true]) test(`selected members each contribute once
   } finally { await executor.stop(); }
 }));
 
-test("parallel members share the remaining duration and leave time for the coordinator's summary", () => coordinationFixture(async ({ api, value, client }) => {
+test("parallel members each get the remaining duration and leave time for the coordinator's summary", () => coordinationFixture(async ({ api, value, client }) => {
+  // A short request, so the summary's share decides the members' limit rather than the 10-minute call cap.
+  await client.command(value.workspaceId, value.id, { kind: "request.duration.set", durationMs: 300000 }, "short", api.store.read(value.workspaceId, value.id).revision);
   const root = await send(client, value.workspaceId), gate = held();
   const members: Array<{ id: string; limit: number }> = [];
   const executor = new ConversationExecutor(api, { async run({ turn }) {
@@ -334,8 +337,9 @@ test("parallel members share the remaining duration and leave time for the coord
     await executor.tick(); await executor.idle();
     await executor.tick(); await executor.tick();
     assert.deepEqual(members.map(m => m.id), ["b", "c"]);
-    assert.ok(members.every(m => m.limit > 0));
-    assert.ok(members.reduce((sum, m) => sum + m.limit, 0) < 287000, "concurrently allocated time must leave a summary allowance");
+    // Members run side by side, so each may use the rest of the request's time, minus the summary's share.
+    assert.equal(members[0].limit, members[1].limit);
+    assert.ok(members[0].limit > 140000 && members[0].limit <= 287000 - 45000, String(members[0].limit));
   } finally { gate.release(); await executor.stop(); }
 }));
 
@@ -344,7 +348,7 @@ test("granting more time after children settle dispatches only the actual summar
   const executor = new ConversationExecutor(api, { async run({ turn }) {
     calls.push(turn.messageId);
     if (turn.messageId === root.messageId) return done("plan", [delegate("b"), delegate("c")]);
-    if (turn.participantId === "c") await api.update(value.workspaceId, value.id, v => { v.executions![0].budget.elapsedMs = 300000; }, "fixture.exhausted");
+    if (turn.participantId === "c") await api.update(value.workspaceId, value.id, v => { v.executions![0].budget.elapsedMs = DEFAULT_REQUEST_DURATION_MS; }, "fixture.exhausted");
     return done("result");
   } });
   try {
@@ -356,5 +360,67 @@ test("granting more time after children settle dispatches only the actual summar
     const result = api.store.read(value.workspaceId, value.id).executions![0];
     assert.equal(result.state, "completed");
     assert.deepEqual(calls.slice(3), [result.closingMessageId]);
+  } finally { await executor.stop(); }
+}));
+
+test("calls running side by side are charged once against the request's time", async () => {
+  const { settleMessageExecution } = await import("../packages/runtime/src/conversations/message-executions.js");
+  const at = (s: number) => new Date(Date.UTC(2026, 10, 30, 6, 0, s)).toISOString();
+  const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "a", revision: 1, state: "failed", budget: { calls: 0, maxCalls: 8, elapsedMs: 0, maxDurationMs: 300000 }, delegations: [] };
+  const value: any = { executions: [execution], turns: [], transport: { messages: [] } };
+  const settle = (start: number, end: number) => settleMessageExecution(value, { executionId: "x" } as any, "succeeded", null, undefined, undefined, (end - start) * 1000, { startedAt: at(start), endedAt: at(end) });
+  settle(0, 57);                 // coordinator opening
+  settle(58, 90); settle(58, 97); settle(58, 119);   // three members in parallel
+  assert.equal(execution.budget.elapsedMs, (57 + 61) * 1000, "wall-clock time, not the sum of the three members");
+  settle(120, 188);              // summary
+  assert.equal(execution.budget.elapsedMs, (57 + 61 + 68) * 1000);
+  // A call without timestamps is charged its own duration, as before.
+  settleMessageExecution(value, { executionId: "x" } as any, "succeeded", null, undefined, undefined, 5000);
+  assert.equal(execution.budget.elapsedMs, (57 + 61 + 68 + 5) * 1000);
+});
+
+test("requests run up to 30 minutes by default, a new setting applies to later requests, and each call is capped at 10 minutes", () => coordinationFixture(async ({ api, value, client }) => {
+  assert.equal(api.store.read(value.workspaceId, value.id).requestDurationMs, undefined, "nothing chosen: the default applies");
+  const root = await send(client, value.workspaceId), limits: number[] = [];
+  const executor = new ConversationExecutor(api, { async run({ turn }) {
+    limits.push(turn.durationLimitMs!);
+    return turn.messageId === root.messageId ? done("plan", [delegate("b")]) : done("result");
+  } });
+  try {
+    await executor.tick(); await executor.idle(); await executor.tick(); await executor.idle();
+    const execution = api.store.read(value.workspaceId, value.id).executions![0];
+    assert.equal(execution.budget.maxDurationMs, 1800000);
+    assert.deepEqual(limits.slice(0, 2), [600000, 600000], "a single call never exceeds 10 minutes");
+    // Changing the setting does not touch a request that already started.
+    await client.command(value.workspaceId, value.id, { kind: "request.duration.set", durationMs: 300000 }, "shorter", api.store.read(value.workspaceId, value.id).revision);
+    assert.equal(api.store.read(value.workspaceId, value.id).executions![0].budget.maxDurationMs, 1800000);
+    assert.equal(api.store.read(value.workspaceId, value.id).requestDurationMs, 300000);
+    await client.command(value.workspaceId, value.id, { kind: "request.duration.set", durationMs: 1800000 }, "reset", api.store.read(value.workspaceId, value.id).revision);
+    assert.equal(api.store.read(value.workspaceId, value.id).requestDurationMs, undefined, "back to the default");
+  } finally { await executor.stop(); }
+}));
+
+test("when no member step can get time after the summary's share, the request waits for more time instead of hanging", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId, ["b"]), calls: string[] = [];
+  const executor = new ConversationExecutor(api, { async run({ turn }) {
+    calls.push(turn.participantId);
+    if (turn.messageId === root.messageId) {
+      await api.update(value.workspaceId, value.id, v => { v.executions![0].budget.elapsedMs = DEFAULT_REQUEST_DURATION_MS - 40000; }, "fixture.nearly-spent");
+      return done("plan", [delegate("b")]);
+    }
+    return done("result");
+  } });
+  try {
+    for (let i = 0; i < 3; i++) { await executor.tick(); await executor.idle(); }
+    const execution = api.store.read(value.workspaceId, value.id).executions![0];
+    assert.deepEqual(calls, ["a"]);
+    assert.equal(execution.state, "waiting"); assert.equal(execution.waitingReason, "budget");
+    // Only time ran out: adding time alone is accepted; adding nothing is not.
+    await assert.rejects(client.command(value.workspaceId, value.id, { kind: "execution.control", executionId: execution.id, action: "resume", expectedExecutionRevision: execution.revision, allowance: { calls: 0, durationMs: 0 } }, "nothing", api.store.read(value.workspaceId, value.id).revision));
+    await client.command(value.workspaceId, value.id, { kind: "execution.control", executionId: execution.id, action: "resume", expectedExecutionRevision: execution.revision, allowance: { calls: 0, durationMs: 300000 } }, "time", api.store.read(value.workspaceId, value.id).revision);
+    for (let i = 0; i < 3; i++) { await executor.tick(); await executor.idle(); }
+    const resumed = api.store.read(value.workspaceId, value.id).executions![0];
+    assert.equal(resumed.budget.maxCalls, 8); assert.equal(resumed.budget.maxDurationMs, DEFAULT_REQUEST_DURATION_MS + 300000);
+    assert.deepEqual(calls, ["a", "b", "a"]); assert.equal(resumed.state, "completed");
   } finally { await executor.stop(); }
 }));

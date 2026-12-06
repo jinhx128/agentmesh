@@ -295,97 +295,17 @@ test("loadConfig rejects malformed MCP server configs", () => {
   });
 });
 
-test("loadConfig rejects non-string MCP args", () => {
+for (const [name, section, field, error] of [
+  ["non-string args", "docs", 'args = ["ok", 7]', /mcp_servers\.docs\.args must be a list of strings/],
+  ["non-string resource hints", "docs", 'resource_hints = ["memory://ok", 42]', /mcp_servers\.docs\.resource_hints must be a list of strings/],
+  ["secret-bearing fields", "docs", 'env = ["TOKEN=secret"]', /mcp_servers\.docs\.env is not supported/],
+  ["ids with spaces", '"bad id"', "", /mcp_servers id must contain only letters, numbers, dot, underscore, and dash: bad id/],
+  ["ids with colons", '"bad:colon"', "", /mcp_servers id must contain only letters, numbers, dot, underscore, and dash: bad:colon/],
+] as const) test(`loadConfig rejects MCP server ${name}`, () => {
   const sandbox = makeSandbox();
   test.after(() => rmSync(sandbox.root, { recursive: true, force: true }));
-  writeConfig(userConfig(sandbox.home), [
-    "schema_version = 1",
-    "",
-    "[mcp_servers.docs]",
-    'command = "mcp-server"',
-    'args = ["ok", 7]',
-  ]);
-
-  withAgentmeshEnv(sandbox.home, undefined, () => {
-    assert.throws(
-      () => loadConfig(undefined, sandbox.workspace),
-      /mcp_servers\.docs\.args must be a list of strings/,
-    );
-  });
-});
-
-test("loadConfig rejects non-string MCP resource hints", () => {
-  const sandbox = makeSandbox();
-  test.after(() => rmSync(sandbox.root, { recursive: true, force: true }));
-  writeConfig(userConfig(sandbox.home), [
-    "schema_version = 1",
-    "",
-    "[mcp_servers.docs]",
-    'command = "mcp-server"',
-    'resource_hints = ["memory://ok", 42]',
-  ]);
-
-  withAgentmeshEnv(sandbox.home, undefined, () => {
-    assert.throws(
-      () => loadConfig(undefined, sandbox.workspace),
-      /mcp_servers\.docs\.resource_hints must be a list of strings/,
-    );
-  });
-});
-
-test("loadConfig rejects secret-bearing MCP server fields", () => {
-  const sandbox = makeSandbox();
-  test.after(() => rmSync(sandbox.root, { recursive: true, force: true }));
-  writeConfig(userConfig(sandbox.home), [
-    "schema_version = 1",
-    "",
-    "[mcp_servers.docs]",
-    'command = "mcp-server"',
-    'env = ["TOKEN=secret"]',
-  ]);
-
-  withAgentmeshEnv(sandbox.home, undefined, () => {
-    assert.throws(
-      () => loadConfig(undefined, sandbox.workspace),
-      /mcp_servers\.docs\.env is not supported/,
-    );
-  });
-});
-
-test("loadConfig rejects invalid MCP server ids", () => {
-  const sandbox = makeSandbox();
-  test.after(() => rmSync(sandbox.root, { recursive: true, force: true }));
-  writeConfig(userConfig(sandbox.home), [
-    "schema_version = 1",
-    "",
-    '[mcp_servers."bad id"]',
-    'command = "mcp-server"',
-  ]);
-
-  withAgentmeshEnv(sandbox.home, undefined, () => {
-    assert.throws(
-      () => loadConfig(undefined, sandbox.workspace),
-      /mcp_servers id must contain only letters, numbers, dot, underscore, and dash: bad id/,
-    );
-  });
-});
-
-test("loadConfig rejects MCP server ids that contain colons", () => {
-  const sandbox = makeSandbox();
-  test.after(() => rmSync(sandbox.root, { recursive: true, force: true }));
-  writeConfig(userConfig(sandbox.home), [
-    "schema_version = 1",
-    "",
-    '[mcp_servers."bad:colon"]',
-    'command = "mcp-server"',
-  ]);
-
-  withAgentmeshEnv(sandbox.home, undefined, () => {
-    assert.throws(
-      () => loadConfig(undefined, sandbox.workspace),
-      /mcp_servers id must contain only letters, numbers, dot, underscore, and dash: bad:colon/,
-    );
-  });
+  writeConfig(userConfig(sandbox.home), ["schema_version = 1", "", `[mcp_servers.${section}]`, 'command = "mcp-server"', ...(field ? [field] : [])]);
+  withAgentmeshEnv(sandbox.home, undefined, () => assert.throws(() => loadConfig(undefined, sandbox.workspace), error));
 });
 
 test("loadConfig accepts project workflow defaults that reference user agent ids", () => {

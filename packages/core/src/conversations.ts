@@ -4,7 +4,7 @@ import { ConversationTransportSchema } from "./conversation-transport.js";
 import { ConversationAttachmentSchema } from "./conversation-attachments.js";
 import { WorkItemSchema } from "./work-items.js";
 import { RoomGoalSchema, RoomTaskSchema } from "./rooms.js";
-import { ExecutionRootSchema, FileScopeSchema, FileSourceSchema } from "./conversation-files.js";
+import { ExecutionRootSchema } from "./conversation-files.js";
 import { ConversationExecutionSchema, ConversationManualCloseSchema } from "./conversation-executions.js";
 
 const Id = z.string().min(1).max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/);
@@ -12,6 +12,8 @@ const Text = z.string().min(1);
 const Revision = z.number().int().nonnegative();
 const Hash = z.string().regex(/^[a-f0-9]{64}$/);
 export const CONVERSATION_SCHEMA_VERSION = 1 as const;
+/** How long one request may run, all its calls together, unless the conversation chose otherwise. */
+export const DEFAULT_REQUEST_DURATION_MS = 1800000;
 export const ConversationProfileSchema = z.strictObject({
   toolId: Id, model: z.string().min(1).max(256), reasoningEffort: z.string().min(1).max(32),
 });
@@ -19,20 +21,50 @@ export type ConversationProfile = z.infer<typeof ConversationProfileSchema>;
 export const ConversationParticipantSchema = z.strictObject({
   id: Id, profileId: Id, name: Text, responsibility: Text.optional(),
   permissionMode: ConversationPermissionModeSchema.optional(),
+  /** Member override of the team's command network setting; absent follows the team. */
+  commandNetwork: z.boolean().optional(),
+  confirmChanges: z.boolean().optional(),
+  /** Load this member's own CLI skills and user-level rules (plugins, MCP and hooks stay off). */
+  userExtensions: z.boolean().optional(),
   enabled: z.boolean(), joinedSequence: Revision, leftSequence: Revision.nullable(),
   sessionEpoch: z.number().int().positive(), configHash: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
   toolId: Id.optional(), profile: ConversationProfileSchema.optional(), configRevision: Revision.optional(),
-  historyIsolation: z.enum(["opencode2-v1", "codex-v1", "antigravity-v1"]).optional(),
   pendingConfig: z.strictObject({ profile: ConversationProfileSchema, revision: Revision, hash: Hash,
     expectedEpoch: z.number().int().positive(), replaceSession: z.boolean() }).optional(),
 }).superRefine((participant, ctx) => {
-  if (participant.historyIsolation && participant.toolId !== (participant.historyIsolation === "codex-v1" ? "codex-cli" : participant.historyIsolation === "antigravity-v1" ? "antigravity-cli" : "opencode-cli")) ctx.addIssue({ code: "custom", path: ["historyIsolation"], message: "History isolation requires its fixed tool" });
   if (participant.profile && (participant.toolId !== participant.profile.toolId || participant.configRevision === undefined || participant.configHash === null)) ctx.addIssue({ code: "custom", path: ["profile"], message: "direct profile requires its fixed tool, configuration revision and hash" });
   if (participant.leftSequence !== null && participant.leftSequence < participant.joinedSequence) ctx.addIssue({ code: "custom", path: ["leftSequence"], message: "left sequence cannot precede join" });
   if (participant.enabled && participant.leftSequence !== null) ctx.addIssue({ code: "custom", path: ["enabled"], message: "enabled participant cannot have left sequence" });
   if (!participant.enabled && participant.leftSequence === null) ctx.addIssue({ code: "custom", path: ["leftSequence"], message: "disabled participant requires left sequence" });
 });
 export type ConversationParticipant = z.infer<typeof ConversationParticipantSchema>;
+/** A member's question to the person before a change or command, and what they decided. */
+export const ConversationApprovalSchema = z.strictObject({
+  id: Id, turnId: Id, participantId: Id, messageId: Id, executionId: Id.optional(),
+  kind: z.enum(["command", "edit", "other"]), title: z.string().min(1).max(2000), detail: z.string().max(4000).optional(),
+  state: z.enum(["pending", "allowed", "denied", "expired", "cancelled"]),
+  /** "request": same kind of step is allowed without asking until this request ends. */
+  scope: z.enum(["once", "request"]).optional(), message: z.string().max(2000).optional(),
+  createdAt: z.string().datetime(), decidedAt: z.string().datetime().optional(),
+});
+export type ConversationApproval = z.infer<typeof ConversationApprovalSchema>;
+/** A member's questions to the person through its tool's own ask feature, and the answers. */
+export const ConversationQuestionItemSchema = z.strictObject({
+  id: z.string().min(1).max(200), header: z.string().max(200), question: z.string().min(1).max(4000),
+  options: z.array(z.strictObject({ label: z.string().min(1).max(500), description: z.string().max(2000).optional() })).max(20),
+  multiple: z.boolean(), other: z.boolean(),
+  /** Asks for a value that must not be stored; the first version only lets the person skip it. */
+  secret: z.boolean(),
+});
+export const ConversationQuestionSchema = z.strictObject({
+  id: Id, turnId: Id, participantId: Id, messageId: Id, executionId: Id.optional(),
+  questions: z.array(ConversationQuestionItemSchema).min(1).max(10),
+  state: z.enum(["pending", "answered", "skipped", "expired", "cancelled"]),
+  /** By question id; never holds an answer to a secret question. */
+  answers: z.record(z.string(), z.array(z.string().max(4000)).max(20)).optional(),
+  createdAt: z.string().datetime(), decidedAt: z.string().datetime().optional(),
+});
+export type ConversationQuestion = z.infer<typeof ConversationQuestionSchema>;
 export const HistoryGrantSchema = z.strictObject({
   id: Id, conversationId: Id, recipientParticipantId: Id, boundarySequence: Revision,
   selectedMessageIds: z.array(Id).max(1000), summaryRef: Id.nullable(), sourceRefs: z.array(Id).max(1000),
@@ -55,6 +87,12 @@ export type ProviderSessionBinding = z.infer<typeof ProviderSessionBindingSchema
 export const ConversationTurnSchema = z.strictObject({
   id: Id, messageId: Id, participantId: Id, workItemId: Id.nullable(),
   permissionMode: ConversationPermissionModeSchema.optional(),
+  /** While the member waits for another writer in its workspace: who that is, for the person to see. */
+  waitingFor: z.string().max(300).optional(),
+  /** Frozen with the turn: whether commands the member runs may reach the network. */
+  commandNetwork: z.boolean().optional(),
+  confirmChanges: z.boolean().optional(),
+  userExtensions: z.boolean().optional(),
   executionEpoch: z.number().int().positive().optional(),
   channel: z.enum(["control", "execution"]), epoch: z.number().int().positive(),
   configRevision: Revision, profileHash: Hash, profile: ConversationProfileSchema,
@@ -64,7 +102,9 @@ export const ConversationTurnSchema = z.strictObject({
   executionId: Id.optional(), executionRevision: Revision.optional(), delegationId: Id.optional(), delegationRevision: Revision.optional(),
   durationLimitMs: z.number().int().positive().optional(),
   taskId: Id.nullable().optional(), taskRevision: Revision.optional(), reviewTask: z.boolean().optional(),
-  fileSources: z.array(FileSourceSchema).max(128).optional(),
+  /** Tokens the provider reported for this call, and its context window when the tool knows it. */
+  usage: z.strictObject({ inputTokens: z.number().int().nonnegative(), cachedTokens: z.number().int().nonnegative().optional(),
+    outputTokens: z.number().int().nonnegative().optional(), contextWindow: z.number().int().positive().optional() }).optional(),
   state: z.enum(["starting", "running", "succeeded", "failed", "cancelled", "unknown"]),
 });
 export const ConversationWorkSchema = z.strictObject({ goal: RoomGoalSchema, authority: WorkItemSchema, tasks: z.array(RoomTaskSchema),
@@ -90,6 +130,14 @@ export function assertHistoryGrantExpansion(previous: HistoryGrant, next: Histor
 export const ConversationSchema = z.strictObject({
   schemaVersion: z.literal(CONVERSATION_SCHEMA_VERSION), id: Id, workspaceId: Id, title: Text,
   permissionMode: ConversationPermissionModeSchema.optional(),
+  /** Whether commands members run may reach the network. Absent: on for workspace write, off for read-only; full access is always on. */
+  commandNetwork: z.boolean().optional(),
+  /** Ask the person before each change or command; members may override. */
+  confirmChanges: z.boolean().optional(),
+  approvals: z.array(ConversationApprovalSchema).max(200).optional(),
+  questions: z.array(ConversationQuestionSchema).max(200).optional(),
+  /** How long each new request may run, all its calls together. Absent: the 5-minute default. */
+  requestDurationMs: z.number().int().min(300000).max(1800000).optional(),
   state: z.enum(["active", "paused", "deleted"]), primaryParticipantId: Id, primaryRevision: Revision, primaryCoordination: z.boolean().optional(),
   pendingControl: z.strictObject({ kind: z.enum(["pause", "delete"]), requestId: Id, requestedAt: z.string().datetime(), state: z.enum(["stopping", "waiting_reconcile"]) }).optional(),
   participants: z.array(ConversationParticipantSchema).min(1), historyGrants: z.array(HistoryGrantSchema),
@@ -100,7 +148,7 @@ export const ConversationSchema = z.strictObject({
     z.strictObject({root:ExecutionRootSchema,permissionsReset:z.literal(true),executionEpoch:z.number().int().positive()}),
     z.strictObject({rootId:Id,token:Hash,requestId:Id,applied:z.literal(true),sourceIndexUnchanged:z.literal(true)})
   ])})).max(1000).optional(),
-  executionRoot: ExecutionRootSchema.optional(), fileScope: FileScopeSchema.optional(),
+  executionRoot: ExecutionRootSchema.optional(),
   transport: ConversationTransportSchema.optional(),
   attachments: z.array(ConversationAttachmentSchema).optional(),
   turns: z.array(ConversationTurnSchema).optional(), work: z.array(ConversationWorkSchema).optional(),
@@ -220,7 +268,7 @@ export const ConversationSchema = z.strictObject({
 export type Conversation = z.infer<typeof ConversationSchema>;
 export const CreateConversationInputSchema = z.strictObject({
   workspaceId: Id, title: Text, mode: z.enum(["single", "team"]), primaryParticipantIndex: z.number().int().nonnegative(), primaryCoordination: z.boolean().optional(),
-  permissionMode: ConversationPermissionModeSchema.optional(), confirmedFullAccess: z.boolean().optional(),
+  permissionMode: ConversationPermissionModeSchema.optional(), confirmedFullAccess: z.boolean().optional(), commandNetwork: z.boolean().optional(), confirmChanges: z.boolean().optional(),
   participants: z.array(z.strictObject({ profileId: Id, name: Text, responsibility: Text.optional(), profile: ConversationProfileSchema.optional(), permissionMode: ConversationPermissionModeSchema.optional() })).min(1).max(32),
 }).superRefine((input, ctx) => {
   if (input.primaryParticipantIndex >= input.participants.length) ctx.addIssue({ code: "custom", path: ["primaryParticipantIndex"], message: "primary participant index is out of range" });

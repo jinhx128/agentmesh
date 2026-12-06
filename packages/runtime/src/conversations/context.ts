@@ -1,5 +1,4 @@
 import type { Conversation, ConversationTransport } from "@agentmesh/core";
-import { fileAccess } from "../workspaces/file-scope.js";
 import { attachmentAccess } from "./attachments.js";
 import { ConversationControlError } from "./control-error.js";
 import { queueSequence } from "./member-queue.js";
@@ -19,7 +18,6 @@ export function visibleConversationMessages(value: Conversation, participantId: 
     const message = byId.get(id);
     if (!message || seen.has(id) || message.sequence <= participant.joinedSequence && !approved.has(id)
       || participant.leftSequence !== null && message.sequence > participant.leftSequence
-      || (message.fileSources ?? []).some(source => !fileAccess(value,participantId,source.rootId,source.path))
       || (message.attachmentIds ?? []).some(attachmentId => !attachmentAccess(value, attachmentId, participantId))) return false;
     const next = new Set(seen).add(id);
     const allowed = (message.inputMessageIds ?? []).every(source => visible(source, next)); memo.set(id, allowed); return allowed;
@@ -57,6 +55,10 @@ export function causalConversationMessages(value: Conversation, participantId: s
   return visibleConversationMessages(value, participantId).filter(message => !replaced.has(message.id) && (message.status !== "cancelled" || execution && (message.id === execution.rootMessageId || message.executionId === execution.id))
     && (!message.intentStatus || message.intentStatus === "classified" || message.id === requiredMessageId) && causal(message));
 }
+
+export interface OmittedEntry { id: string; sender: string; excerpt: string }
+const OMITTED_INDEX_ENTRIES = 40, OMITTED_INDEX_BYTES = 6 * 1024, EXCERPT_CHARS = 80;
+const excerpt = (text: string) => { const line = text.replace(/\s+/g, " ").trim(); return line.length > EXCERPT_CHARS ? line.slice(0, EXCERPT_CHARS) + "…" : line; };
 
 export function conversationContext(value: Conversation, participantId: string, maxBytes = 128 * 1024, requiredMessageId?: string, knownMessages: ReadonlySet<string> = new Set(), knownStates: ReadonlySet<string> = new Set()) {
   const replaced = supersededContextIds(value);
@@ -100,6 +102,15 @@ export function conversationContext(value: Conversation, participantId: string, 
     if (selected.length + requestStates.length < 100) add(message);
   }
   selected.sort((a, b) => a.sequence - b.sequence);
+  // Authorized records that did not fit: a short excerpt of each, newest first, so the member can
+  // read exactly the ones it needs. Drawn from the same visible set; nothing else is revealed.
+  const omitted = visible.filter(m => !selected.some(s => s.id === m.id));
+  const omittedIndex: OmittedEntry[] = []; let indexBytes = 0;
+  for (const m of [...omitted].reverse()) {
+    const entry = { id: m.id, sender: m.senderParticipantId ?? "user", excerpt: excerpt(m.text) }, size = Buffer.byteLength(JSON.stringify(entry)) + 1;
+    if (omittedIndex.length >= OMITTED_INDEX_ENTRIES || indexBytes + size > OMITTED_INDEX_BYTES || bytes + size > maxBytes) break;
+    omittedIndex.push(entry); indexBytes += size; bytes += size;
+  }
   return { messages: selected, inputMessageIds: [...new Set([...selected.map(m => m.id), ...requestStates.flatMap(s => s.sourceMessageIds)])], bytes,
-    omittedCount: visible.filter(m => !selected.some(s => s.id === m.id)).length, requestStates, omittedStateCount: candidates.length - requestStates.length };
+    omittedCount: omitted.length, requestStates, omittedStateCount: candidates.length - requestStates.length, ...({ omittedIndex } as { omittedIndex?: OmittedEntry[] }) };
 }

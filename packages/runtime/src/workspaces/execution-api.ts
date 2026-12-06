@@ -33,7 +33,7 @@ export async function handleExecutionApi(req: IncomingMessage, res: ServerRespon
         let value = read();
         if (req.method === 'GET') {
             send(res, 200, { root: value.executionRoot ?? null, pending: value.executionPending ?? null,
-                executionEpoch: value.executionEpoch, scopeRevision: value.fileScope?.revision ?? 0 });
+                executionEpoch: value.executionEpoch, scopeRevision: 0 });
             return true;
         }
         if (req.method !== 'POST')
@@ -119,7 +119,6 @@ export async function handleExecutionApi(req: IncomingMessage, res: ServerRespon
                     current.executionRoot = configure;
                     current.executionRootId = configure.id;
                     current.executionEpoch++;
-                    current.fileScope = { revision: (current.fileScope?.revision ?? 0) + 1, grants: [] };
                 }
                 (current.executionReceipts ??= []).push({ requestId: input.requestId, requestHash, result });
                 delete current.executionPending;

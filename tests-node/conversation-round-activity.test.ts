@@ -40,3 +40,104 @@ test("a requeue is listed in the request's log in time order, without the chat-l
   assert.deepEqual(entries.map(entry => entry.action), ["消息已发送", "消息已重新排队"]);
   assert.equal(entries[1].at, "2026-11-29T02:01:33.000Z");
 });
+
+test("after the final answer, every coordinator progress update moves from the replies into 详细记录", async () => {
+  const React = (await import("react")).default;
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { MantineProvider } = await import("@mantine/core");
+  const { ConversationReplyRound } = await import("../apps/studio-web/src/features/workspaces/ConversationReplyRound.js");
+  const { roundActivity } = await import("../apps/studio-web/src/features/workspaces/round-activity.js");
+  const at = (s: number) => new Date(Date.UTC(2026, 10, 30, 3, 0, s)).toISOString();
+  const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "g", state: "completed", resultMessageId: "final", closingMessageId: "close", delegations: [] };
+  const root: any = { id: "root", sequence: 1, createdAt: at(0), addressedParticipantIds: ["g"], deliveries: [{ participantId: "g", turnId: "t1", state: "succeeded", outputMessageId: "opening" }], attempts: [{ id: "t1", state: "succeeded", startedAt: at(1), endedAt: at(5) }] };
+  const read: any = { id: "read", sequence: 3, internal: true, executionId: "x", createdAt: at(6), addressedParticipantIds: ["g"], deliveries: [{ participantId: "g", turnId: "t2", state: "succeeded", outputMessageId: "replan" }], attempts: [{ id: "t2", state: "succeeded", startedAt: at(6), endedAt: at(9) }] };
+  const close: any = { id: "close", sequence: 6, executionId: "x", createdAt: at(20), addressedParticipantIds: ["g"], deliveries: [{ participantId: "g", turnId: "t3", state: "succeeded", outputMessageId: "final" }], attempts: [{ id: "t3", state: "succeeded", startedAt: at(20), endedAt: at(30) }] };
+  const reply = (id: string, text: string, s: number) => ({ id, sequence: s, senderParticipantId: "g", executionId: "x", createdAt: at(s), text });
+  const replies: any[] = [reply("opening", "我先核对原问题。", 5), reply("replan", "已核对：只请 DeepSeek 重试。", 9), reply("final", "最终结论", 30)];
+  const lookup = new Map<string, any>([["root", root], ["read", read], ["close", close], ...replies.map(m => [m.id, m] as [string, any])]);
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationReplyRound, {
+    round: { id: "root", root, replies, executions: [execution], final: { execution, messageId: "final" } } as any, member: () => "gpt",
+    renderMessage: (m: any) => React.createElement("p", { key: m.id }, m.text), messages: lookup, folded: true, roles: {}, statuses: null, superseded: false })));
+  assert.match(html, /<p>最终结论<\/p>/);
+  assert.doesNotMatch(html, /我先核对原问题|只请 DeepSeek 重试/);
+  const entries = roundActivity("root", [execution], lookup);
+  assert.equal(entries.find(e => e.id === "t1:end")?.assignment, "我先核对原问题。");
+  assert.equal(entries.find(e => e.id === "t2:end")?.assignment, "已核对：只请 DeepSeek 重试。");
+  assert.equal(entries.find(e => e.id === "t3:end")?.assignment, undefined, "the final answer stays in the replies");
+  // Before the final answer exists, progress stays where it is.
+  assert.equal(roundActivity("root", [{ ...execution, resultMessageId: null, state: "running" }], lookup).find(e => e.id === "t2:end")?.assignment, undefined);
+});
+
+test("when the summary did not finish, the coordinator's column lists what each member handed back and why one did not", async () => {
+  const React = (await import("react")).default;
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { MantineProvider } = await import("@mantine/core");
+  const { ConversationReplyRound } = await import("../apps/studio-web/src/features/workspaces/ConversationReplyRound.js");
+  const { unfinishedResults } = await import("../apps/studio-web/src/features/workspaces/reply-rounds.js");
+  const at = (s: number) => new Date(Date.UTC(2026, 11, 3, 3, 0, s)).toISOString();
+  const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "g", state: "failed", resultMessageId: null, closingMessageId: "close", delegations: [
+    { id: "a", ownerParticipantId: "c", state: "done", resultMessageId: "rc", dispatchMessageId: "dc" },
+    { id: "b", ownerParticipantId: "z", state: "failed", resultMessageId: null, dispatchMessageId: "dz" }] };
+  const root: any = { id: "root", sequence: 1, createdAt: at(0), addressedParticipantIds: ["g", "c", "z"], routing: { mode: "coordinated", version: 2, coordinatorParticipantId: "g" },
+    deliveries: [{ participantId: "g", turnId: "t0", state: "succeeded", outputMessageId: "opening" }], attempts: [{ id: "t0", state: "succeeded" }] };
+  const dz: any = { id: "dz", sequence: 3, executionId: "x", addressedParticipantIds: ["z"], deliveries: [{ participantId: "z", turnId: "tz", state: "failed", outputMessageId: null }],
+    attempts: [{ id: "tz", state: "failed", code: "timeout", cliError: "CANCELLED", startedAt: at(0), endedAt: at(113) }] };
+  const replies: any[] = [{ id: "opening", sequence: 2, senderParticipantId: "g", createdAt: at(1), text: "我先分一下工。" },
+    { id: "rc", sequence: 4, senderParticipantId: "c", executionId: "x", status: "succeeded", createdAt: at(14), text: "**结论：第一梯队。** 细节如下。" }];
+  const lookup = new Map<string, any>([["root", root], ["dz", dz], ...replies.map(m => [m.id, m] as [string, any])]);
+  const round: any = { id: "root", root, replies, executions: [execution] };
+  assert.deepEqual(unfinishedResults(round, lookup), [{ participantId: "c", done: true, excerpt: "结论：第一梯队。 细节如下。" }, { participantId: "z", done: false }]);
+  assert.equal(unfinishedResults({ ...round, executions: [{ ...execution, state: "active" }] }, lookup), undefined, "nothing while the round still runs");
+  const names: Record<string, string> = { g: "gpt", c: "claude", z: "glm" };
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationReplyRound, {
+    round, member: (id: string) => names[id], renderMessage: (m: any) => React.createElement("p", { key: m.id }, m.text), messages: lookup, folded: true, roles: { roundLead: "g" }, statuses: null, superseded: false })));
+  assert.match(html, /汇总没有完成，下面是各成员已经交回的结果/);
+  assert.match(html, />claude<\/button><span>「结论：第一梯队。 细节如下。」<\/span>/);
+  assert.match(html, />glm<\/button><span>用了 1 分 53 秒，这一步分到的时间用完了，还没交回结果。/);
+  assert.doesNotMatch(html, /CANCELLED/, "AgentMesh's own stop is not shown as the tool's error");
+});
+
+test("the round's log heads the replies, and the question card sits in the conversation, not in the input box", async () => {
+  const React = (await import("react")).default;
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { MantineProvider } = await import("@mantine/core");
+  const { ConversationReplyRound } = await import("../apps/studio-web/src/features/workspaces/ConversationReplyRound.js");
+  const { ConversationTimeline } = await import("../apps/studio-web/src/features/workspaces/ConversationTimeline.js");
+  const { ConversationComposer } = await import("../apps/studio-web/src/features/workspaces/ConversationComposer.js");
+  const reply: any = { id: "r", sequence: 2, senderParticipantId: "g", text: "答案", createdAt: new Date().toISOString() };
+  const root: any = { id: "root", sequence: 1, addressedParticipantIds: ["g"], deliveries: [{ participantId: "g", turnId: "t", state: "succeeded", outputMessageId: "r" }] };
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationReplyRound, {
+    round: { id: "root", root, replies: [reply], executions: [] } as any, member: () => "gpt", messages: new Map([["root", root], ["r", reply]]),
+    renderMessage: (m: any) => React.createElement("p", { key: m.id, className: "reply" }, m.text), folded: true, roles: {}, superseded: false,
+    statuses: React.createElement("div", { className: "status-line" }), activity: React.createElement("div", { className: "round-activity" }, "LOG") })));
+  assert.ok(html.indexOf("LOG") < html.indexOf("答案") && html.indexOf("status-line") < html.indexOf("答案"), "log and status come before the reply");
+
+  const question: any = { id: "q", turnId: "t", participantId: "g", messageId: "root", state: "pending", createdAt: new Date().toISOString(),
+    questions: [{ id: "a", header: "", question: "要联网吗？", options: [{ label: "要" }, { label: "不要" }], multiple: false, other: false, secret: false }] };
+  const conversation: any = { id: "c", workspaceId: "w", title: "t", state: "active", revision: 1, permissionMode: "read-only",
+    participants: [{ id: "g", name: "gpt", enabled: true, profile: { toolId: "codex-cli", model: "m", reasoningEffort: "none" } }], primaryParticipantId: "g",
+    questions: [question], approvals: [], executions: [], transport: { queue: { frozen: false }, messages: [], events: [] } };
+  const timeline = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, {
+    conversation, reconnecting: false, messages: [], onCommand: async () => {}, onEvidence: () => {}, receipts: new Map() } as any)));
+  assert.match(timeline, /class="conversation-timeline"[^]*class="approval-panel is-question"[^]*要联网吗？/);
+  const composer = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationComposer, {
+    client: {} as any, conversation, text: "", onText: () => {}, options: { attachmentIds: [] }, onOptions: () => {}, onSubmit: async () => {}, onPermissionCommand: async () => {} } as any)));
+  assert.doesNotMatch(composer, /approval-panel/);
+});
+
+test("a running request's log is open by default and closes by itself once the request ends", async () => {
+  const React = (await import("react")).default;
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { MantineProvider } = await import("@mantine/core");
+  const { ConversationTimeline } = await import("../apps/studio-web/src/features/workspaces/ConversationTimeline.js");
+  const at = new Date().toISOString();
+  const conversation = (status: string): any => ({ id: "c", workspaceId: "w", title: "t", state: "active", revision: 1, permissionMode: "read-only",
+    participants: [{ id: "g", name: "gpt", enabled: true }], primaryParticipantId: "g", executions: [],
+    transport: { queue: { frozen: false }, events: [], messages: [{ id: "m", sequence: 1, createdAt: at, text: "q", status, addressedParticipantIds: ["g"],
+      deliveries: [{ participantId: "g", turnId: "t", state: status === "running" ? "running" : "succeeded" }], attempts: [{ id: "t", state: status === "running" ? "running" : "succeeded", startedAt: at }] }] } });
+  const render = (status: string) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, {
+    conversation: conversation(status), messages: conversation(status).transport.messages, reconnecting: false, onCommand: async () => {}, onEvidence: () => {}, receipts: new Map() } as any)));
+  assert.match(render("running"), /round-activity-toggle" aria-expanded="true"[^]*<ol class="round-activity-list"/);
+  assert.match(render("succeeded"), /round-activity-toggle" aria-expanded="false"/);
+  assert.doesNotMatch(render("succeeded"), /<ol class="round-activity-list"/);
+});

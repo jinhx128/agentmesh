@@ -9,6 +9,11 @@ import { freezeConversationTurn } from "../packages/runtime/src/conversations/li
 import { NativeConversationRunner } from "../packages/runtime/src/conversations/native-runner.js";
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import path from "node:path";
+import os from "node:os";
+import { allowFixtureWrites } from "../packages/runtime/src/conversations/native/boundary.js";
+import { installFakeNativeCli } from "./fixtures/fake-native-cli.js";
+// Fake CLIs record their calls in fixture directories under the system temporary directory.
+allowFixtureWrites(os.tmpdir());
 
 test("context.read is a bounded read-only action and cannot combine delegation or file effects", () => {
   const parsed = readConversationWorkOutput(JSON.stringify({ text: "read", disposition: "continue", actions: [], contextRead: { messageIds: ["old"] } }), true) as any;
@@ -21,7 +26,8 @@ test("state projection uses sources and the request's causal boundary rather tha
   await client.send(value.workspaceId, value.id, "B first", "b", ["b"]);
   const executor = new ConversationExecutor(api, { async run() { return { state: "succeeded", text: "B result", code: null, unspawned: false, startedAt: null, endedAt: null }; } });
   try {
-    await executor.tick(); await executor.idle();
+    // The coordinator also dispatches the selected member and then summarizes; run the request to its end.
+    for (let i = 0; i < 6; i++) { await executor.tick(); await executor.idle(); }
     const root = await client.send(value.workspaceId, value.id, "A followup", "a", ["a"]);
     let current = api.store.read(value.workspaceId, value.id);
     const ctx = conversationContext(current, "a", 128 * 1024, root.messageId) as any;
@@ -34,12 +40,8 @@ test("state projection uses sources and the request's causal boundary rather tha
 }));
 
 test("native history reads deliver authorized text on the same session continuation and retain provenance", () => coordinationFixture(async ({ api, value, client, root }) => {
-  const bin = path.join(root, "bin"), capture = path.join(root, "prompts.jsonl"), previousPath = process.env.PATH; mkdirSync(bin);
-  writeFileSync(path.join(bin, "claude"), `#!${process.execPath}
-const fs=require('node:fs'),args=process.argv.slice(2);
-if(args.includes('--version')) console.log('fixture 1');
-else if(args.includes('--help')) console.log('--bare auto-memory --safe-mode --tools --session-id --resume');
-else { let input='';process.stdin.on('data',c=>input+=c);process.stdin.on('end',()=>{const id=args[args.indexOf(args.includes('--resume')?'--resume':'--session-id')+1];const prior=fs.existsSync(${JSON.stringify(capture)})?fs.readFileSync(${JSON.stringify(capture)},'utf8').trim().split('\\n').length:0;fs.appendFileSync(${JSON.stringify(capture)},JSON.stringify({id,input})+'\\n');console.log(JSON.stringify({type:'system',subtype:'init',cwd:process.cwd(),tools:[],mcp_servers:[],session_id:id}));console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,session_id:id,result:JSON.stringify(prior?{text:'read verified',disposition:'done',actions:[]}:{text:'need old',disposition:'continue',actions:[],contextRead:{messageIds:['m0']}})}));});}`, { mode: 0o700 });
+  const bin = path.join(root, "bin"), capture = path.join(root, "calls.jsonl"), previousPath = process.env.PATH; mkdirSync(bin);
+  installFakeNativeCli(bin, "claude-code-cli", root, { reply: "fs.readFileSync(root+'/calls.jsonl','utf8').trim().split('\\n').length>1?JSON.stringify({text:'read verified',disposition:'done',actions:[]}):JSON.stringify({text:'need old',disposition:'continue',actions:[],contextRead:{messageIds:['m0']}})" });
   process.env.PATH = bin + path.delimiter + previousPath;
   await api.update(value.workspaceId, value.id, v => { for (let i = 0; i < 20; i++) v.transport!.messages.push({ id: `m${i}`, text: `OLD_CONTENT_${i}`, sequence: i + 1, primaryRevision: 0, addressedParticipantIds: ["a"], status: "succeeded" }); }, "fixture");
   await client.send(value.workspaceId, value.id, "read m0", "read");

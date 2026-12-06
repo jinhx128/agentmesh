@@ -61,7 +61,6 @@ const messages: Record<string, string> = {
   PARTICIPANT_TOOL_FIXED: "已有成员的 CLI 工具不能直接更换，请添加新成员。",
   SESSION_REPLACEMENT_REQUIRED: "此配置需要新建成员会话绑定，请在成员设置中确认后保存。",
   SESSION_REPLACEMENT_CONFIRMATION_REQUIRED: "请在成员设置中确认新建会话绑定后再保存。",
-  HISTORY_ISOLATION_UNVERIFIED: "当前 CLI 版本或配置无法保留所选历史范围，请检查工具设置后再试。",
 };
 
 /** Translate expected failures without exposing arbitrary server output. */

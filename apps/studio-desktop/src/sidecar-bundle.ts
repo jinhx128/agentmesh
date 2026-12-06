@@ -174,6 +174,8 @@ function bundleRuntimeNodeModules(cwd: string, targetNodeModulesPath: string): n
       packagePath.startsWith("node_modules/")
       && info.dev !== true
       && info.link !== true
+      // The Agent SDK always runs the user's installed claude; its bundled per-platform CLI is not shipped.
+      && !/^node_modules\/@anthropic-ai\/claude-agent-sdk-[a-z0-9-]+$/.test(packagePath)
     ))
     .map(([packagePath]) => packagePath)
     .sort();

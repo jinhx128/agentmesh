@@ -15,7 +15,9 @@ try {
   const input = launchJson ? desktopInput() : undefined;
   const launchToken = await input?.token;
   const cursorFile = launchJson && process.platform === "darwin" && process.env.AGENTMESH_DOCK_CURSOR_FILE;
-  const dockBadge = cursorFile ? { cursorFile, display: (unread: number) => console.log(JSON.stringify({ event: "agentmesh_dock_badge", unread })) } : undefined;
+  const dockBadge = cursorFile ? { cursorFile, display: (unread: number) => console.log(JSON.stringify({ event: "agentmesh_dock_badge", unread })),
+    // The shell shows a system notification and bounces the Dock icon when its window is not in front.
+    attention: (notice: { id: string; title: string; body: string }) => console.log(JSON.stringify({ event: "agentmesh_attention", id: notice.id, title: notice.title, body: notice.body })) } : undefined;
   const started = await startStudioDesktopHost({ ...options, dockBadge, ...(launchToken ? { token: launchToken } : {}) });
   if (input) {
     console.log(serializeStudioDesktopLaunchEvent(started));

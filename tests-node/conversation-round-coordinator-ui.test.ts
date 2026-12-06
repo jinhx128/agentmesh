@@ -108,3 +108,12 @@ test("a retry shows only explicitly linked completed findings and labels them as
   const html = display([root, answer], { history, executions: [previous, execution] });
   assert.match(html, /A：.*沿用上轮.*已核对样本/); assert.doesNotMatch(html, /不应展示/);
 });
+
+test("a coordinator's public update while delegating is labelled as a progress note, never the answer", () => {
+  const root = peerRoot("explicit");
+  const progress: TimelineMessage = { id: "progress", sequence: 2, primaryRevision: 1, text: "先给个初步判断", status: "succeeded", addressedParticipantIds: ["b"], senderParticipantId: "b", executionId: "e" };
+  const running = display([root, progress], { executions: [{ ...execution, state: "active", resultMessageId: null } as MessageExecution], history: [root, progress] });
+  assert.match(running, /进度说明/);
+  const finished = display([root, answer], { executions: [execution], history: [root, answer] });
+  assert.doesNotMatch(finished, /进度说明/, "the final answer keeps its normal role");
+});

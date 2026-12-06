@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, readdirSync, realpathSync, unlinkSync } from "node:fs";
+import { lstatSync, readdirSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { agentMeshHome } from "../home.js";
@@ -147,6 +147,21 @@ export class InvocationResourcePermits {
     // Keep every declared identity, even when a parent already covers its path.
     // A child can be moved outside that parent while a provider still uses it.
     const scope = canonical;
+    // Which directories an existing claim could still refer to: the requested scope, any ancestor of it
+    // (a recorded directory may have been moved there), or a stored path that lexically contains or is
+    // contained by the scope. A record that touches none of these cannot affect this acquisition.
+    const ancestorIdentities = new Set<string>();
+    for (const resource of scope) {
+      let current = resource.path;
+      for (;;) {
+        try { const stat = statSync(current); ancestorIdentities.add(`${stat.dev}:${stat.ino}`); } catch { /* a missing ancestor proves nothing */ }
+        const parent = path.dirname(current);
+        if (parent === current) break;
+        current = parent;
+      }
+    }
+    const touchesScope = (resource: Resource) => ancestorIdentities.has(`${resource.dev}:${resource.ino}`)
+      || scope.some(entry => contains(resource.path, entry.path) || contains(entry.path, resource.path));
     const claim: Claim = { schemaVersion: 1, id: randomUUID(), owner: roomProcessOwner(), resources: scope, phase: "reserved", process: null, createdAt: new Date().toISOString() };
     const deadline = performance.now() + timeoutMs;
     let waitMs = 25;
@@ -170,15 +185,16 @@ export class InvocationResourcePermits {
           if ((!live && existing.phase === "reserved") || ((!live || existing.phase === "releasing") && existing.process?.host === os.hostname() && invocationProcessGroupGone(existing.process.pid))) {
             this.remove(existing.id); continue;
           }
+          // A record that cannot overlap this request must not freeze the registry: only a claim touching
+          // these resources needs its identity checked and reconciled.
+          if (!existing.resources.some(touchesScope)) continue;
           try { assertResources(existing.resources); }
           catch (error) { throw new Error(`${String(error)}; claim=${existing.id}; phase=${existing.phase}; owner=${existing.owner.pid}; resources=${JSON.stringify(existing.resources.map(resource => resource.path))}; see docs/diagnostics/invocation-permit-recovery.md`); }
-          if (existing.resources.some(a => scope.some(b => overlap(a, b)))) {
-            // A provider may call the CLI, but that cannot delegate its live
-            // write permit. Reject instead of waiting for the parent that waits
-            // for us. This hint only denies; it never grants or releases access.
-            if ((process.env.AGENTMESH_PARENT_RESOURCE_PERMIT ?? "").split(",").includes(existing.id)) throw new Error("nested invocation overlaps an ancestor resource; finish the parent before dispatching a child");
-            blocked = true;
-          }
+          // A provider may call the CLI, but that cannot delegate its live
+          // write permit. Reject instead of waiting for the parent that waits
+          // for us. This hint only denies; it never grants or releases access.
+          if ((process.env.AGENTMESH_PARENT_RESOURCE_PERMIT ?? "").split(",").includes(existing.id)) throw new Error("nested invocation overlaps an ancestor resource; finish the parent before dispatching a child");
+          blocked = true;
         }
         if (blocked) return false;
         checkDeadline();

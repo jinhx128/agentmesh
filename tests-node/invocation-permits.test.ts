@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { InvocationResourcePermits } from "../packages/runtime/src/invocations/resource-permits.js";
@@ -76,6 +77,18 @@ test("waiting acquisition can be aborted and never removes the active writer", a
   abort.abort(); await assert.rejects(waiting, /abort/i);
   await assert.rejects(f.permits.acquire([f.workspace], { timeoutMs: 0 }), /resource.*busy/);
   await first.releaseUnspawned();
+});
+
+test("a stale record for a vanished unrelated directory does not freeze other acquisitions", async t => {
+  const f = fixture(t), claims = path.join(f.registry, "claims");
+  mkdirSync(claims, { recursive: true });
+  const id = randomUUID(), gone = path.join(tmpdir(), `invocation-gone-${id}`, "output");
+  writeFileSync(path.join(claims, `${id}.json`), JSON.stringify({ schemaVersion: 1, id,
+    owner: { pid: 2147483647, host: hostname(), start: new Date().toISOString() },
+    resources: [{ path: gone, dev: 1, ino: 1 }], phase: "starting", process: null, createdAt: new Date().toISOString() }));
+  const permit = await f.permits.acquire([f.sibling], { timeoutMs: 0 });
+  await permit.releaseUnspawned();
+  assert.equal(existsSync(path.join(claims, `${id}.json`)), true, "the unknown record is kept for reconciliation");
 });
 
 test("directory rename or replacement is fail-closed, including acquisition through the new path", async t => {

@@ -1,6 +1,6 @@
 import { Alert, Button, Loader, Stack, Text, TextInput } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
-import type { ConversationView, ConversationCommand } from "@agentmesh/sdk";
+import type { ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
 import { clearWorkspaceFilePath, readWorkspaceFilePath, writeWorkspaceFilePath } from "./storage.js";
 import type { WorkspaceFilePreviewData, WorkspaceFilePreviewTab } from "./WorkspaceFilePreview.js";
@@ -10,18 +10,6 @@ import { conversationErrorMessage } from './errors.js';
 
 type Entry = { path: string; name: string; kind: "file" | "directory"; size: number };
 type Root = { rootId: string; path: string; kind: string; scopeRevision: number };
-
-export function fileScopeChange(conversation: ConversationView, members: string[], scopePath: string, scopeKind: 'file' | 'directory', scopeAccess: 'read' | 'edit' | 'none') {
-  const existing = conversation.fileScope?.grants ?? [];
-  const next = existing.filter(g => !members.includes(g.participantId) || g.path !== scopePath || g.kind !== scopeKind).map(({ participantId, path, kind, access }) => ({ participantId, path, kind, access }));
-  const shrinkingMembers = conversation.participants.filter(p => members.includes(p.id) && existing.some(g => g.participantId === p.id && g.path === scopePath && g.kind === scopeKind && (scopeAccess === 'none' || g.access === 'edit' && scopeAccess === 'read')));
-  const command: Extract<ConversationCommand, { kind: 'files.configure' }> = {
-    kind: 'files.configure', expectedScopeRevision: conversation.fileScope?.revision ?? 0,
-    grants: [...next, ...(scopeAccess === 'none' ? [] : members.map(participantId => ({ participantId, path: scopePath, kind: scopeKind, access: scopeAccess })))],
-    ...(shrinkingMembers.length ? { replaceSessions: shrinkingMembers.map(p => ({ participantId: p.id, expectedEpoch: p.sessionEpoch })) } : {}),
-  };
-  return { command, shrinkingMembers };
-}
 
 function previewTab(client: StudioApiClient, conversation: ConversationView, root: Root, preview: WorkspaceFilePreviewData, key: string, title: string, onReference: (id: string) => void): WorkspaceFilePreviewTab {
   const route = `/api/v1/conversations/${encodeURIComponent(conversation.id)}/files?workspaceId=${encodeURIComponent(conversation.workspaceId)}`;

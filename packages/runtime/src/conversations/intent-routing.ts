@@ -26,7 +26,6 @@ export function commitConversationIntent(value: Conversation, input: Conversatio
   if (proposal.kind === "work.create") {
     if (value.work?.some(work => work.authority.originMessageId === message.id)) return;
     const work = workGoalForProposal(proposal, value.id, proposal.participantIds[0], value.work?.some(work => work.authority.coordinatorParticipantId === proposal.participantIds[0] && (work.goal.state === "active" || !!work.pendingControl)) ? "queued" : "active");
-    if(value.executionRootId&&(value.fileScope?.grants.length||message.attachmentIds?.length))Object.assign(work,{execution:{rootId:value.executionRootId,scopeRevision:value.fileScope?.revision??0}});
     (value.work ??= []).push(work); message.workItemId = work.goal.id;
     message.effectiveParticipantIds = [work.authority.coordinatorParticipantId]; message.effectiveAuthorityRevision = work.authority.authorityRevision;
     return;

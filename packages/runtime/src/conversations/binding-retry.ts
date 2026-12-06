@@ -1,4 +1,3 @@
-import { effectivePermissionMode, isPlanOnlyRequest } from "./permission-settings.js";
 import type { Conversation, ConversationProfile, ConversationTransport } from "@agentmesh/core";
 import { roomDirectory } from "../rooms/transactions.js";
 import { RoomMemberSessionStore } from "../rooms/member-session.js";
@@ -39,7 +38,6 @@ export async function prepareBindingRetry(store: ConversationStorage, conversati
     try { profile = await checks.validateProfile(member.profile); }
     catch (error) { const failure = conversationProfileFailure(error); throw new ConversationControlError(failure.status, failure.code); }
     if (profile.toolId !== member.profile.toolId || profile.model !== member.profile.model || profile.reasoningEffort !== member.profile.reasoningEffort) return reject("RETRY_BINDING_STALE");
-    if (member.historyIsolation && !await checks.validateHistoryIsolation?.(profile)) return reject("HISTORY_ISOLATION_UNVERIFIED");
     // Epoch, grants and retry are committed together under the command's revision check.
     replaceParticipantEpoch(conversation, member.id, replacement.expectedEpoch);
     return;
@@ -52,9 +50,7 @@ export async function prepareBindingRetry(store: ConversationStorage, conversati
   const workspace = store.listClientWorkspaces().find(w => w.enabled !== false && w.id === conversation.workspaceId);
   if (!workspace) return reject("WORKSPACE_UNAVAILABLE");
   assertDirectoryIdentity(workspace.path, workspace);
-  const mode = effectivePermissionMode(conversation, member.id, isPlanOnlyRequest(conversation, message));
-  const bounded = mode !== undefined;
-  const provider = await prepareConversationProvider(turn.profile, { historyIsolation: !!member.historyIsolation || bounded, bounded }).catch(error => {
+  const provider = await prepareConversationProvider(turn.profile).catch(error => {
     const failure = conversationProfileFailure(error); throw new ConversationControlError(failure.status, failure.code);
   });
   const key = `${member.id}.${turn.channel}.${turn.epoch}${turn.channel === "execution" ? "." + turn.executionEpoch : ""}`;

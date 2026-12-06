@@ -1,7 +1,7 @@
 import { createLegacyConversation } from './helpers/legacy-conversation.js';
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
@@ -14,24 +14,18 @@ import { RoomMemberSessionStore } from "../packages/runtime/src/rooms/member-ses
 import { ConversationContextDelivery } from "../packages/runtime/src/conversations/context-delivery.js";
 import type { Conversation } from "@agentmesh/core";
 import type { ConversationTurn } from "../packages/runtime/src/conversations/executor.js";
+import { allowFixtureWrites } from "../packages/runtime/src/conversations/native/boundary.js";
+import { installFakeNativeCli } from "./fixtures/fake-native-cli.js";
+// Fake CLIs record their calls in fixture directories under the system temporary directory.
+allowFixtureWrites(os.tmpdir());
 
 test("native member resume supplies each prior message once and bootstraps each member independently", async () => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-context-delivery-")));
-  const workspace = path.join(root, "workspace"), bin = path.join(root, "bin"), capture = path.join(root, "prompts.jsonl"), oldPath = process.env.PATH;
+  const workspace = path.join(root, "workspace"), bin = path.join(root, "bin"), capture = path.join(root, "calls.jsonl"), oldPath = process.env.PATH;
   mkdirSync(workspace); mkdirSync(bin);
-  writeFileSync(path.join(bin, "claude"), `#!${process.execPath}
-import { appendFileSync } from 'node:fs';
-const args=process.argv.slice(2);
-if(args.includes('--version')) console.log('fixture 1');
-else if(args.includes('--help')) console.log('--bare auto-memory --safe-mode --tools --session-id --resume');
-else { let input=''; process.stdin.on('data',c=>input+=c); process.stdin.on('end',()=>{
-  const id=args[args.indexOf(args.includes('--resume')?'--resume':'--session-id')+1];
-  appendFileSync(${JSON.stringify(capture)},JSON.stringify({id,input,args})+'\\n');
-  console.log(JSON.stringify({type:'system',subtype:'init',cwd:process.cwd(),tools:[],mcp_servers:[],session_id:id}));
-  console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,session_id:id,result:JSON.stringify({text:'native reply '+id,disposition:'done',actions:[]})}));
-}); }`, { mode: 0o700 });
+  installFakeNativeCli(bin, "claude-code-cli", root, { reply: "JSON.stringify({text:'native reply '+id,disposition:'done',actions:[]})" });
   process.env.PATH = bin + path.delimiter + oldPath;
-  const api = createConversationApi({ root: path.join(root, "authority"), validateProfile: async p => p, validateHistoryIsolation: async () => true });
+  const api = createConversationApi({ root: path.join(root, "authority"), validateProfile: async p => p });
   const attachments = createConversationAttachmentApi(api);
   const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: async (req, res, context) => await attachments.handle(req, res) || await api.handle(req, res, context), onStart: api.start, onStop: api.stop });
   const executor = new ConversationExecutor(api, new NativeConversationRunner(api));
@@ -54,9 +48,9 @@ else { let input=''; process.stdin.on('data',c=>input+=c); process.stdin.on('end
     await send("SECOND_UNIQUE_REQUEST");
     let prompts = readFileSync(capture, "utf8").trim().split("\n").map(line => JSON.parse(line));
     assert.equal(prompts[0].id, prompts[1].id);
-    assert.ok(prompts[0].args.includes("--input-format"));
-    assert.deepEqual(Buffer.from(JSON.parse(prompts[0].input).message.content[1].source.data, "base64"), bytes);
-    assert.equal(prompts[1].args.includes("--input-format"), false, "the same image must not be resent on resume");
+    const contents = readFileSync(path.join(root, "contents.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+    assert.deepEqual(Buffer.from(contents[0].find((block: any) => block.type === "image").source.data, "base64"), bytes);
+    assert.equal(contents[1].some((block: any) => block.type === "image"), false, "the same image must not be resent on resume");
     assert.match(prompts[1].input, /SECOND_UNIQUE_REQUEST/);
     assert.doesNotMatch(prompts[1].input, /FIRST_UNIQUE_REQUEST|native reply/, "a native session already contains its prior user input and own reply");
     await send("B_FIRST_REQUEST", participants[1].id);
@@ -72,14 +66,6 @@ else { let input=''; process.stdin.on('data',c=>input+=c); process.stdin.on('end
     prompts = readFileSync(capture, "utf8").trim().split("\n").map(line => JSON.parse(line));
     assert.notEqual(prompts[4].id, prompts[0].id);
     assert.match(prompts[4].input, /FIRST_UNIQUE_REQUEST|SECOND_UNIQUE_REQUEST/, "a replacement session must bootstrap authorized history again");
-    const current = await client.show(ws.id, id), last = current.transport!.messages.filter(m => !m.senderParticipantId && !m.internal).at(-1)!;
-    await client.command(ws.id, id, { kind: "message.revise", messageId: last.id, expectedMessageRevision: last.messageRevision ?? 0, text: "REVISION_UNIQUE_REQUEST", participantIds: [participants[0].id], attachmentIds: [], routingVersion: 1, expectedPrimaryRevision: current.primaryRevision }, "revision-native", current.revision);
-    await executor.tick(); await executor.idle();
-    prompts = readFileSync(capture, "utf8").trim().split("\n").map(line => JSON.parse(line));
-    assert.equal(prompts[5].id, prompts[4].id, "a correction resumes the same provider identity");
-    assert.ok(prompts[5].args.includes("--resume"));
-    assert.match(prompts[5].input, /REVISION_UNIQUE_REQUEST/);
-    assert.doesNotMatch(prompts[5].input, /NEW_EPOCH_REQUEST|FIRST_UNIQUE_REQUEST|native reply/);
   } finally {
     await executor.stop(); await service.close(); process.env.PATH = oldPath; rmSync(root, { recursive: true, force: true });
   }

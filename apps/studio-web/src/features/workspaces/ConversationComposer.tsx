@@ -9,6 +9,9 @@ import { AttachmentComposer, AttachmentPickerButton, type AttachmentComposerHand
 import { allowsEveryoneMention, everyoneMention, conversationSlashCommands, insertConversationSlash, parseConversationComposer, composerAddressing, composerRoute, composerRoutingVersion, coordinatedLabel, type ComposerResult, type DraftAddressing } from "./composer.js";
 import { composerControl } from "./composer-control.js";
 import { conversationErrorMessage } from "./errors.js";
+import { contextLabel, activeContextUsage, allContextUsages } from "./context-usage.js";
+import { ContextRing } from "./ContextRing.js";
+import { useReplyFocus } from "./ReplyFocus.js";
 const controlLabels = { resume: "继续", stopping: "停止中", reconcile: "待核对", restoring: "恢复中", deleted: "已删除" };
 
 const commandOptions = {
@@ -70,6 +73,9 @@ export function ConversationComposer({ client, conversation, text, onText, optio
         : "添加图片或文件，也可拖入或粘贴图片";
     const routingLabel = staleSelection ? staleNotice : coordinator ? coordinatedLabel(conversation, participantIds, coordinator)
         : `本会话 · ${attachmentRecipients.map(id => members.find(member => member.id === id)?.name ?? "已退出成员").join("、")} 接收`;
+    const { participantId: focusedMember } = useReplyFocus();
+    const liveContext = activeContextUsage(conversation, participantIds, focusedMember);
+    const contextHint = liveContext ? `${liveContext.name ?? "成员"} · 上下文 ${contextLabel(liveContext.usage)}` : "";
     const lockWhenCoordinated = messageOnly === true || !/^\/(?:主|暂停|继续|取消)(?:\s|$)/.test(text.trimStart());
     const lockPrimary = conversation.primaryCoordination === true && lockWhenCoordinated;
     useEffect(() => {
@@ -207,10 +213,11 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     <span className="composer-routing-summary" tabIndex={0} title={routingLabel}>{routingLabel}</span>
   </div>
     <Group gap="xs" className="composer-send-actions">
+      {liveContext && <ContextRing entries={allContextUsages(conversation)} currentId={liveContext.participantId} label={contextHint}/>}
       {control === "pause" && hasDraft && <MessageActionButton action="send" label="发送消息" disabled={!canSend} onClick={() => void send()}/>}
       {control === "send"
         ? <MessageActionButton action="send" label={submitLabel} primary disabled={!canSend} loading={busy} onClick={() => void send()}/>
-        : control === "pause" ? <MessageActionButton action="pause" label="暂停当前会话的全部成员" primary disabled={busy || reconnecting} loading={controlBusy} onClick={() => void toggleControl()}/>
+        : control === "pause" ? <MessageActionButton action="pause" label="暂停当前会话的全部成员" primary size={26} disabled={busy || reconnecting} loading={controlBusy} onClick={() => void toggleControl()}/>
         : <Button disabled={busy || reconnecting || control !== "resume"} loading={controlBusy}
             title={control === "resume" ? "继续当前会话" : undefined}
             onClick={() => void toggleControl()}>{controlLabels[control]}</Button>}

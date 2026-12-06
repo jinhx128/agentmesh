@@ -23,7 +23,6 @@ export function activitySnapshot(value: Conversation, command?: ConversationComm
     members: value.participants.map(p => ({ id: p.id, name: p.name, enabled: p.enabled, profile: p.profile ? { ...p.profile } : undefined, configRevision: p.configRevision })),
     message: target ? { sequence: target.sequence, text: short(target.text), recipients: [...(target.effectiveParticipantIds ?? target.addressedParticipantIds)] } : undefined,
     attachment: attachment ? { name: attachment.name, permissions: attachment.permissions.map(p => ({ participantId: p.participantId, access: p.access })) } : undefined,
-    grants: command?.kind === "files.configure" ? value.fileScope?.grants.map(g => ({ ...g })) ?? [] : [],
     history: command?.kind === "history.grant" ? [...new Set(value.historyGrants.filter(g => g.recipientParticipantId === command.participantId && g.epoch === command.expectedEpoch).flatMap(g => g.selectedMessageIds))] : [],
     executions: (value.executions ?? []).filter(e => e.pendingControl).map(e => ({ id: e.id, pending: e.pendingControl, messageId: e.rootMessageId })),
   };
@@ -49,6 +48,33 @@ export function activityNotice(value: Conversation, before: Snapshot | undefined
       : command.pendingMessages?.kind === "cancel" ? "已取消该成员尚未投递的待处理消息。" : "没有需要改投或取消的待处理消息。",
     ...(before.primary !== value.primaryParticipantId ? [`主 Agent：${name(value, before.primary)} → ${name(value, value.primaryParticipantId)}`] : []),
   ]);
+  if (command?.kind === "confirm.set")
+    return notice("permissions", command.confirmChanges ? "改动前先问我：已打开" : "改动前先问我：已关闭", ["从下一次调用开始生效。只读的成员不会改动，不需要确认。"]);
+  if (command?.kind === "question.answer") {
+    const question = value.questions?.find(item => item.id === command.questionId);
+    const name = value.participants.find(p => p.id === question?.participantId)?.name ?? "成员";
+    const first = question?.questions[0]?.question.slice(0, 80) ?? "";
+    const verb = question?.state === "cancelled" ? "提问已失效" : command.action === "skip" ? "你跳过了" : "你回答了";
+    const details = command.action === "submit" && question ? question.questions.filter(q => question.answers?.[q.id]?.length).map(q => `${q.header || q.question.slice(0, 40)}：${question.answers![q.id].join("、").slice(0, 200)}`) : [];
+    return notice("permissions", `${verb}：${name} 的提问 ${first}`, details);
+  }
+  if (command?.kind === "approval.answer") {
+    const approval = value.approvals?.find(item => item.id === command.approvalId);
+    const name = value.participants.find(p => p.id === approval?.participantId)?.name ?? "成员";
+    const verb = approval?.state === "cancelled" ? "确认已失效" : command.decision === "deny" ? "你拒绝了" : command.decision === "allow_request" ? "你允许了（本次请求内都允许）" : "你允许了";
+    return notice("permissions", `${verb}：${name} ${approval?.kind === "edit" ? "修改" : approval?.kind === "command" ? "运行" : "操作"} ${approval?.title.slice(0, 80) ?? ""}`, command.message ? [`理由：${command.message}`] : []);
+  }
+  if (command?.kind === "network.set")
+    return notice("permissions", command.commandNetwork ? "允许成员的命令联网" : "禁止成员的命令联网", ["从下一次调用开始生效。完全访问的成员始终可以联网。"]);
+  if (command?.kind === "member.execution.set") {
+    const name = value.participants.find(p => p.id === command.participantId)?.name ?? "成员";
+    const details = [command.commandNetwork === null ? "命令联网：跟随团队" : command.commandNetwork !== undefined ? `命令联网：${command.commandNetwork ? "允许" : "禁止"}` : "",
+      command.confirmChanges === null ? "改动前先问我：跟随团队" : command.confirmChanges !== undefined ? `改动前先问我：${command.confirmChanges ? "打开" : "关闭"}` : "",
+      command.userExtensions !== undefined ? `个人扩展：${command.userExtensions ? "使用" : "不使用"}` : ""].filter(Boolean);
+    return notice("permissions", `${name}的执行设置已更新`, details);
+  }
+  if (command?.kind === "request.duration.set")
+    return notice("configuration", `每条请求最长运行改为 ${command.durationMs / 60000} 分钟`, ["从下一条请求开始生效；正在运行的请求不受影响。"]);
   if (command?.kind === "coordination.set" && before.primaryCoordination !== command.enabled)
     return notice("configuration", `${command.enabled ? "开启" : "关闭"}了主 Agent 全程协调`, []);
   if (command?.kind === "primary.set" && before.primary !== value.primaryParticipantId)
@@ -63,15 +89,10 @@ export function activityNotice(value: Conversation, before: Snapshot | undefined
   if (command?.kind === "attachment.permissions") return notice("permissions", `更新了附件“${short(before.attachment?.name ?? "附件")}”的访问权限`, [
     `变更前：${permission(before.attachment?.permissions ?? [])}`, `变更后：${permission(command.permissions)}`,
   ]);
-  if (command?.kind === "registry.trust") return notice("permissions", command.trusted ? "已信任工作空间依赖源" : "已移除工作空间依赖源", [command.origin]);
   if (command?.kind === "permission.set" || command?.kind === "member.permission.set") {
     const mode = command.permissionMode;
     const name = command.kind === "permission.set" ? "会话" : value.participants.find(p => p.id === command.participantId)?.name ?? '成员';
     return notice("permissions", `${name}的操作权限已更新`, [mode === 'full-access' ? '完全访问' : mode === 'workspace-write' ? '工作区执行' : mode === 'read-only' ? '只读' : '跟随会话']);
-  }
-  if (command?.kind === "files.configure") {
-    const describe = (grants: typeof before.grants) => grants.length ? grants.map(g => `${name(value, g.participantId)} · ${g.path || "工作空间根目录"} · ${g.access === "edit" ? "可编辑" : "只读"}`) : ["无成员可访问"];
-    return notice("permissions", "更新了工作空间文件访问权限", ["变更前：", ...describe(before.grants), "变更后：", ...describe(value.fileScope?.grants ?? [])]);
   }
   if (command && ["message.edit", "message.cancel", "message.deliver", "retry"].includes(command.kind) && before.message) {
     const target = before.message, number = `第 ${target.sequence} 条消息`;
@@ -106,7 +127,7 @@ export function activityNotice(value: Conversation, before: Snapshot | undefined
 const legacyTitles: Record<string, string> = {
   "conversation.created": "创建了会话", "conversation.invite": "添加了成员", "conversation.member.remove": "移除了成员",
   "conversation.primary.set": "设置了主 Agent", "conversation.history.grant": "更新了旧记录选择",
-  "conversation.attachment.permissions": "更新了附件访问权限", "conversation.files.configure": "更新了工作空间文件访问权限",
+  "conversation.attachment.permissions": "更新了附件访问权限",
   "conversation.pause": "请求暂停会话", "conversation.resume": "请求恢复会话", "queue.frozen": "队列已冻结",
   "conversation.message.edit": "修改了排队消息", "conversation.message.cancel": "取消了排队消息", "conversation.retry": "请求重试消息",
 };

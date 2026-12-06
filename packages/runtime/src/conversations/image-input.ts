@@ -1,7 +1,6 @@
-import { existsSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
-import type { PreparedAdapterInvocation } from "../adapters/invocation.js";
-import { readRoomFile, roomDirectory, roomProcessOwner, roomProcessOwnerIsLive, writeRoomFile } from "../rooms/transactions.js";
+import { readRoomFile, roomProcessOwnerIsLive } from "../rooms/transactions.js";
 import { InvocationResourcePermits } from "../invocations/resource-permits.js";
 import { conversationImageMime } from '../file-content/image-type.js';
 export { conversationImageMime } from '../file-content/image-type.js';
@@ -92,39 +91,10 @@ export async function reapConversationImageInputs(activityRoot: string): Promise
 }
 
 
-/** Structured image inputs, never base64 embedded in the text prompt. Only the
- * already-authorized bytes are staged; provider tools remain disabled. */
-export function attachConversationImages(toolId: string, invocation: PreparedAdapterInvocation, images: ConversationImage[], bindingDirectory: string) {
-  let staging: string | undefined;
-  const imageFiles: string[] = [];
-  const cleanup = () => { if (staging) { rmSync(staging, { recursive: true, force: true }); staging = undefined; } };
-  const registerPermit = (permitId: string) => { if (staging) writeRoomFile(path.join(staging, "permit.json"), JSON.stringify({ schemaVersion: 1, permitId })); };
-  if (!images.length) return { invocation, cleanup, registerPermit, imageFiles };
+/** Images go to the member's worker as structured inputs, never as base64 inside the text prompt. */
+export function validateConversationImages(images: ConversationImage[]) {
+  if (!images.length) return;
   const bytes = images.map(image => Buffer.from(image.data, "base64"));
   if (images.length > MAX_IMAGE_COUNT || bytes.some(content => content.length > MAX_CONVERSATION_IMAGE_BYTES) || bytes.reduce((sum, content) => sum + content.length, 0) > MAX_TURN_IMAGE_BYTES) throw new Error("IMAGE_INPUT_TOO_LARGE");
   if (bytes.some((content, index) => conversationImageMime(content) !== images[index].mimeType)) throw new Error("IMAGE_INPUT_INVALID");
-  const prepared = { ...invocation, command: [...invocation.command] };
-  if (toolId === "claude-code-cli") {
-    prepared.command.push("--input-format", "stream-json");
-    prepared.stdin = JSON.stringify({ type: "user", message: { role: "user", content: [
-      { type: "text", text: invocation.stdin ?? "" },
-      ...images.map(image => ({ type: "image", source: { type: "base64", media_type: image.mimeType, data: image.data } })),
-    ] } }) + "\n";
-  } else if (toolId === "antigravity-cli") {
-    prepared.stdin = JSON.stringify({ ...JSON.parse(invocation.stdin!), images });
-  } else if (toolId === "codex-cli" || toolId === "opencode-cli") {
-    try {
-      staging = mkdtempSync(path.join(roomDirectory(bindingDirectory, ["image-inputs"], true), "turn-"));
-      writeRoomFile(path.join(staging, "owner.json"), JSON.stringify({ schemaVersion: 1, owner: roomProcessOwner() }));
-      const flags = images.flatMap((image, index) => {
-        const extension = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" }[image.mimeType];
-        const file = path.join(staging!, `${index + 1}.${extension}`);
-        writeRoomFile(file, bytes[index]);
-        imageFiles.push(file);
-        return [toolId === "codex-cli" ? "--image" : "--file", file];
-      });
-      prepared.command.splice(prepared.command.length - 1, 0, ...flags);
-    } catch (error) { cleanup(); throw error; }
-  } else throw new Error("IMAGE_INPUT_UNSUPPORTED");
-  return { invocation: prepared, cleanup, registerPermit, imageFiles };
 }

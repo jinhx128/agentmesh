@@ -1,8 +1,10 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Tabs, Tooltip } from "@mantine/core";
 import { attemptCliReason, memberInitial } from "./model.js";
 import { formatElapsed } from "./elapsed.js";
-import { memberRole, roundMembers, type HistoricalRoles, type ReplyRound, type TimelineMessage } from "./reply-rounds.js";
+import { PendingReply } from "./PendingReply.js";
+import { useReplyFocus } from "./ReplyFocus.js";
+import { memberRole, roundMembers, unfinishedResults, type HistoricalRoles, type ReplyRound, type TimelineMessage } from "./reply-rounds.js";
 
 export function ConversationReplyRound({ round, member, renderMessage, statuses, activity, duration, superseded, folded, roles, messages }: {
   round: ReplyRound; member: (id: string) => string; renderMessage: (m: TimelineMessage, compact: boolean, duration?: number) => ReactNode;
@@ -16,9 +18,18 @@ export function ConversationReplyRound({ round, member, renderMessage, statuses,
   const { ids, coordinator, failed } = roundMembers(round);
   const selected = choice && ids.includes(choice) ? choice : coordinator ?? ids[0];
   const multiple = ids.length > 1;
+  // The context pill follows the member whose reply this round is showing; the newest round wins on mount.
+  const { setFocus } = useReplyFocus();
+  useEffect(() => { setFocus?.(selected); }, [selected, setFocus]);
   const final = round.final;
+  // Without the coordinator's summary, its column says what each member handed back.
+  const results = folded && multiple && coordinator ? unfinishedResults(round, messages) : undefined;
   const opening = final && round.root?.deliveries?.find(d => d.participantId === final.execution.ownerParticipantId)?.outputMessageId;
-  const replies = round.replies.filter(m => m.senderParticipantId === selected && (m.id !== opening || m.id === round.final?.messageId));
+  // Once the coordinator has given its final answer, its earlier progress updates (opening plan,
+  // later re-plans after reading history) live in 详细记录 instead of the reply list.
+  const progress = (m: TimelineMessage) => !!final && m.id !== final.messageId && m.senderParticipantId === final.execution.ownerParticipantId
+    && (m.id === opening || m.executionId === final.execution.id);
+  const replies = round.replies.filter(m => m.senderParticipantId === selected && !progress(m));
   // The round's total time sits in the footer of the reply that finished it.
   const finishing = round.final?.messageId ?? round.replies.at(-1)?.id;
   const timedInline = duration !== undefined && replies.some(m => m.id === finishing);
@@ -39,12 +50,22 @@ export function ConversationReplyRound({ round, member, renderMessage, statuses,
       {ids.map(id => <Tabs.Panel value={id} key={id}>
         {id === selected && <>
           <p className="reply-member-name">{member(id)}{id === roles.roundLead && <small> · 本轮协调者</small>}</p>
+          {/* The round's log and status head the replies: what happened comes before the answer. */}
+          {activity}{statuses}
           {replies.length ? renderBody() : (() => { const label = emptyLabel(id, failed, round, messages); return label && <p className="reply-placeholder">{label}</p>; })()}
-          {activity}
+          {id === coordinator && results && <div className="round-results" role="note">
+            <p className="round-results-title">汇总没有完成，下面是各成员已经交回的结果：</p>
+            <ul>{results.map(result => <li key={result.participantId} className={result.done ? undefined : "is-missing"}>
+              <button type="button" className="text-action" onClick={() => setChoice(result.participantId)}>{member(result.participantId)}</button>
+              <span>{result.excerpt ? `「${result.excerpt}」` : result.done ? "已交回结果" : emptyLabel(result.participantId, failed, round, messages) ?? "没有交回结果。"}</span>
+            </li>)}</ul>
+          </div>}
         </>}
       </Tabs.Panel>)}
-    </Tabs> : <>{renderBody()}{activity}</>)}
-    {statuses}
+    </Tabs> : replies.length || !selected ? <>{activity}{statuses}{renderBody()}</>
+      // No reply yet: the member's avatar and name, with what it is doing now.
+      : <><PendingReply name={member(selected)} role={memberRole(selected, roles) || "会话成员"} primary={selected === roles.primary}>{activity}</PendingReply>{statuses}</>)}
+    {!folded && statuses}
     {duration !== undefined && !timedInline && <p className="round-duration" title="从发送到最后一条回复的总耗时">用时 {formatElapsed(duration)}</p>}
   </section>;
   return superseded ? <details className="timeline-message-version"><summary>旧版本 · 成员回复</summary>{body}</details> : body;

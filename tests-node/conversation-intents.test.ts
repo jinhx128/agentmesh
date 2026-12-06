@@ -8,27 +8,8 @@ import os from "node:os"; import path from "node:path";
 import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
-import { parseIntentClassifierOutput } from "../packages/runtime/src/conversations/intent-classifier.js";
 const conversation = ConversationSchema.parse({ schemaVersion: 1, id: "c", workspaceId: "w", title: "t", state: "active", primaryParticipantId: "a", primaryRevision: 0, participants: [{ id: "a", profileId: "p", name: "A", responsibility: "lead", enabled: true, joinedSequence: 0, leftSequence: null, sessionEpoch: 1, configHash: null }], historyGrants: [], providerSessionBindings: [], executionRootId: null, executionEpoch: 1, revision: 0 });
 test("work creation preserves the canonical goal identity and origin", () => { const work: ConversationIntentProposal = { messageId: "m2", kind: "work.create", participantIds: ["a"], targetWorkItemId: null, title: "request", request: "request", explanation: "fixture", ambiguity: "none", proposedSteps: [] }; const overlay = workGoalForProposal(work, "c", "a"); assert.equal(overlay.goal.id, overlay.authority.id); assert.equal(overlay.authority.originMessageId, "m2"); });
-
-test("provider classifier output requires one successful structured final JSON result", () => {
-  assert.deepEqual(parseIntentClassifierOutput(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify({ kind: "chat" }) })), { kind: "chat" });
-  assert.throws(() => parseIntentClassifierOutput(JSON.stringify({ type: "result", subtype: "error", is_error: true, result: "{}" })), /CLASSIFIER/);
-  assert.throws(() => parseIntentClassifierOutput("not-json"), /CLASSIFIER/);
-  assert.deepEqual(parseIntentClassifierOutput(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: '```json\n{"kind":"chat"}\n```' })), { kind: "chat" });
-  assert.deepEqual(parseIntentClassifierOutput([
-    JSON.stringify({ type: "thread.started", thread_id: "thread-test-123" }),
-    JSON.stringify({ type: "item.completed", item: { type: "error", message: "configuration warning" } }),
-    JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: JSON.stringify({ kind: "work.create" }) } }),
-    JSON.stringify({ type: "turn.completed", usage: {} }),
-  ].join("\n")), { kind: "work.create" });
-  assert.deepEqual(parseIntentClassifierOutput([
-    JSON.stringify({ type: "step_start", sessionID: "ses_test_123", part: {} }),
-    JSON.stringify({ type: "text", sessionID: "ses_test_123", part: { type: "text", text: JSON.stringify({ kind: "work.update" }) } }),
-    JSON.stringify({ type: "step_finish", sessionID: "ses_test_123", part: { reason: "stop" } }),
-  ].join("\n")), { kind: "work.update" });
-});
 
 test("intent submit persists one canonical work item and ambiguity does not create work", async () => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-intent-api-"))), workspace = path.join(root, "workspace"); mkdirSync(workspace);

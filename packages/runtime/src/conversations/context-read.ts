@@ -3,6 +3,7 @@ import type { Conversation } from "@agentmesh/core";
 import { ConversationContextReadSchema } from "@agentmesh/core";
 import type { RoomMemberSessionClaim } from "../rooms/member-session.js";
 import { causalConversationMessages, type conversationContext } from "./context.js";
+import { CONTEXT_READ_PAGE_BYTES, CONTEXT_READ_PAGE_RECORDS } from "./prompt.js";
 
 type Turn = NonNullable<Conversation["turns"]>[number];
 /** Opaque cursors are scoped to an owned native session and frozen root, not a
@@ -36,7 +37,7 @@ export class ConversationContextReader {
     let bytes = 0;
     for (const m of available) {
       const item = { id: m.id, sender: m.senderParticipantId ?? "user", text: m.text }, size = Buffer.byteLength(JSON.stringify(item)) + 1;
-      if (messages.length >= 50 || bytes + size > 48 * 1024 || context.bytes + bytes + size + 1024 > 128 * 1024 || context.messages.length + context.requestStates.length + messages.length >= 100) {
+      if (messages.length >= CONTEXT_READ_PAGE_RECORDS || bytes + size > CONTEXT_READ_PAGE_BYTES || context.bytes + bytes + size + 1024 > 128 * 1024 || context.messages.length + context.requestStates.length + messages.length >= 100) {
         if (ids) throw new Error("CONTEXT_READ_LIMIT"); break;
       }
       messages.push(item); bytes += size;

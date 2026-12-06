@@ -1,3 +1,4 @@
+import { PROJECT_VERSION } from "./helpers/project-version.js";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -1516,7 +1517,7 @@ test("skill output declares AgentMesh protocol version metadata", () => {
   const markdown = agentmeshSkillMarkdown();
   for (const expected of [
     "## Version Metadata",
-    "AgentMesh CLI version: 0.3.5",
+    `AgentMesh CLI version: ${PROJECT_VERSION}`,
     "Packet schema version: 2",
     "Workflow recipe schema version: 1",
     "agentmesh version --json",
@@ -1542,7 +1543,7 @@ test("skill output declares AgentMesh protocol version metadata", () => {
     encoding: "utf-8",
   });
   assert.equal(showResult.status, 0, showResult.stderr);
-  assert.match(showResult.stdout, /AgentMesh CLI version: 0\.3\.5/);
+  assert.match(showResult.stdout, new RegExp(`AgentMesh CLI version: ${PROJECT_VERSION.replace(/\./g, "\\.")}`));
   assert.match(showResult.stdout, /Packet schema version: 2/);
   assert.match(showResult.stdout, /Workflow recipe schema version: 1/);
 
@@ -1552,7 +1553,7 @@ test("skill output declares AgentMesh protocol version metadata", () => {
     { cwd: workspace, encoding: "utf-8" },
   );
   assert.equal(exportResult.status, 0, exportResult.stderr);
-  assert.match(exportResult.stdout, /AgentMesh CLI version: 0\.3\.5/);
+  assert.match(exportResult.stdout, new RegExp(`AgentMesh CLI version: ${PROJECT_VERSION.replace(/\./g, "\\.")}`));
   assert.match(exportResult.stdout, /Packet schema version: 2/);
   assert.match(exportResult.stdout, /Workflow recipe schema version: 1/);
 
@@ -1566,7 +1567,7 @@ test("skill output declares AgentMesh protocol version metadata", () => {
     claudeGlobalSkillPath(home),
     "utf-8",
   );
-  assert.match(installedSkill, /AgentMesh CLI version: 0\.3\.5/);
+  assert.match(installedSkill, new RegExp(`AgentMesh CLI version: ${PROJECT_VERSION.replace(/\./g, "\\.")}`));
   assert.match(installedSkill, /Packet schema version: 2/);
   assert.match(installedSkill, /Workflow recipe schema version: 1/);
 });

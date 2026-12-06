@@ -3,10 +3,30 @@ import { randomUUID } from 'node:crypto';
 import type { Conversation, ConversationPermissionMode } from '@agentmesh/core';
 import type { ConversationStorage } from '../conversations/storage.js';
 import { WorkspaceFileService, fileDigest } from './files.js';
-import { fileAccess } from './file-scope.js';
 import { ConversationAttachmentStore } from '../conversations/attachment-store.js';
 import { readFileContent } from '../file-content/content.js';
+import { conversationImageMime } from '../file-content/image-type.js';
 import { attachmentAccess } from '../conversations/attachments.js';
+/** Small previews for the chat timeline, keyed by content hash so an image is shrunk once. */
+const thumbnails = new Map<string, Promise<{ mimeType: string; data: string } | undefined>>();
+const THUMBNAIL_EDGE = 360, THUMBNAIL_CACHE = 64;
+export function attachmentThumbnail(contentHash: string, read: () => Promise<Buffer>) {
+    let pending = thumbnails.get(contentHash);
+    if (!pending) {
+        pending = (async () => {
+            const bytes = await read();
+            if (!conversationImageMime(bytes)) return undefined;
+            const { default: sharp } = await import('sharp');
+            const source = sharp(bytes, { pages: 1, limitInputPixels: 64 * 1024 * 1024, failOn: 'error' }).autoOrient()
+                .resize({ width: THUMBNAIL_EDGE, height: THUMBNAIL_EDGE, fit: 'inside', withoutEnlargement: true }).timeout({ seconds: 15 });
+            const image = await source.webp({ quality: 72, effort: 2 }).toBuffer();
+            return { mimeType: 'image/webp', data: image.toString('base64') };
+        })().catch(() => undefined);
+        thumbnails.set(contentHash, pending);
+        if (thumbnails.size > THUMBNAIL_CACHE) thumbnails.delete(thumbnails.keys().next().value!);
+    }
+    return pending;
+}
 const send = (r: ServerResponse, status: number, data: unknown) => { r.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); r.end(JSON.stringify(data)); };
 import { matchesConfirmedLegacy } from './identity.js';
 export function workspaceFileService(store: ConversationStorage, value: Conversation, permissionMode?: ConversationPermissionMode) {
@@ -41,7 +61,7 @@ export async function handleWorkspaceFiles(req: IncomingMessage, res: ServerResp
         if (req.method === 'GET') {
             const operation = url.searchParams.get('operation') ?? 'list';
             if (operation === 'root') {
-                send(res, 200, { rootId, path: files.root(workspaceId).path, kind: value.executionRoot?.kind ?? 'source', scopeRevision: value.fileScope?.revision ?? 0 });
+                send(res, 200, { rootId, path: files.root(workspaceId).path, kind: value.executionRoot?.kind ?? 'source', scopeRevision: 0 });
                 return true;
             }
             if (operation === 'attachment') {
@@ -60,13 +80,23 @@ export async function handleWorkspaceFiles(req: IncomingMessage, res: ServerResp
                 send(res, 200, { path: attachment.name, size, hash: attachment.contentHash, version: attachment.contentHash, ...content });
                 return true;
             }
-            if (member && !fileAccess(value, member, rootId, relative) && operation === 'preview')
-                throw Error('FILE_SCOPE_DENIED');
+            if (operation === 'thumbnail') {
+                const id = url.searchParams.get('attachmentId') ?? '', attachment = value.attachments?.find(a => a.id === id);
+                if (!attachment || member && !attachmentAccess(value, id, member))
+                    throw Error('FILE_SCOPE_DENIED');
+                if (attachment.source.kind !== 'upload' && attachment.source.kind !== 'derived')
+                    throw Error('ATTACHMENT_CONTENT_UNAVAILABLE');
+                const thumbnail = await attachmentThumbnail(attachment.contentHash, () => new ConversationAttachmentStore(store.root).read(workspaceId, c, id));
+                if (!thumbnail)
+                    throw Error('THUMBNAIL_UNAVAILABLE');
+                send(res, 200, thumbnail);
+                return true;
+            }
             if (operation === 'preview') {
                 send(res, 200, await files.preview(workspaceId, relative));
                 return true;
             }
-            const visible = (p: string) => !member || !!fileAccess(value, member, rootId, p) || (value.fileScope?.grants.some(g => g.participantId === member && g.epoch === value.participants.find(p => p.id === member)?.sessionEpoch && g.path.startsWith(p + '/')) ?? false);
+            const visible = (_p: string) => true;
             if (operation === 'search') {
                 const page = files.search(workspaceId, url.searchParams.get('query') ?? '');
                 send(res, 200, { ...page, entries: page.entries.filter(e => visible(e.path)), rootId });
@@ -104,7 +134,7 @@ export async function handleWorkspaceFiles(req: IncomingMessage, res: ServerResp
             if (next.version !== source.version)
                 throw Error('FILE_REFERENCE_STALE');
             for (const p of input.permissions)
-                if (!['read', 'edit'].includes(p.access) || !fileAccess(current, p.participantId, rootId, input.path) || p.access === 'edit' && fileAccess(current, p.participantId, rootId, input.path) !== 'edit')
+                if (!['read', 'edit'].includes(p.access) || !current.participants.some(member => member.enabled && member.id === p.participantId))
                     throw Error('FILE_SCOPE_DENIED');
             if (new Set(input.permissions.map((p: any) => p.participantId)).size !== input.permissions.length)
                 throw Error('FILE_SCOPE_DENIED');

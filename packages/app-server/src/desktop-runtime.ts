@@ -1,4 +1,4 @@
-import { DesktopInbox, isInboxHead } from "./desktop-inbox.js";
+import { DesktopInbox, isInboxHead, type InboxAttention } from "./desktop-inbox.js";
 import { readRuntimeInbox } from "@agentmesh/runtime/src/service/index.js";
 import { timingSafeEqual } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
@@ -19,7 +19,7 @@ export interface DesktopRuntimeProxyOptions {
   host?: "127.0.0.1";
   port?: number;
   runtimeDirectory?: string;
-  dockBadge?: { cursorFile: string; display: (unread: number) => void };
+  dockBadge?: { cursorFile: string; display: (unread: number) => void; attention?: (notice: InboxAttention) => void };
 }
 const MAX_BODY = 1024 * 1024;
 const MAX_ASSET = 16 * 1024 * 1024;
@@ -91,7 +91,7 @@ export async function startDesktopRuntimeProxy(options: DesktopRuntimeProxyOptio
   const active = new Map<http.ClientRequest, ServerResponse>();
   let url = "", visible = true, closed = false;
   let closing: Promise<void> | undefined;
-  const inbox = options.dockBadge && new DesktopInbox(options.dockBadge.cursorFile, options.dockBadge.display);
+  const inbox = options.dockBadge && new DesktopInbox(options.dockBadge.cursorFile, options.dockBadge.display, options.dockBadge.attention);
   let poll: NodeJS.Timeout | undefined;
   const pollInbox = async () => {
     if (!inbox || closed) return;

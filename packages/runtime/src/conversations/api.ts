@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { CommandEnvelopeSchema, CreateConversationInputSchema, assertConversationCreation, ConversationAttachmentSchema,
-  type Conversation, type ConversationEvent, type ConversationTransport, type ConversationProfile, HistoryGrantSchema } from "@agentmesh/core";
+  type Conversation, type ConversationEvent, type ConversationTransport, type ConversationProfile, HistoryGrantSchema, DEFAULT_REQUEST_DURATION_MS } from "@agentmesh/core";
 import type { RuntimeServiceContext } from "../service/types.js";
 import { ConversationStorage, type ConversationStorageOptions } from "./storage.js";
 import { prepareBindingRetry } from "./binding-retry.js";
@@ -16,12 +16,12 @@ import { executionStateSnapshot, executionStateChanges } from "./context-state.j
 import { primaryChangeStatus } from "./primary-idle.js";
 import { closeConversationRequest, requestCloseStatus } from "./request-close.js";
 import { expandHistoryGrant, validateHistorySelection } from "./grants.js";
+import { approvalWaiting, deliverApproval, deliverQuestion, questionWaiting, type ApprovalDecision, type QuestionDecision } from "./approvals.js";
 import { commitConversationIntent } from "./intent-routing.js";
 import { applyWorkControl, queueWorkContinuation, acceptWorkResult } from "./work-controls.js";
 import { controlMessageExecution, resumeMessageExecutions, retryMessageExecution } from "./message-executions.js";
 import { ConversationAttachmentStore } from "./attachment-store.js";
 import {handleWorkspaceFiles,validateWorkspaceReference,workspaceFileService}from"../workspaces/file-api.js";
-import {configureFileScope}from"../workspaces/file-scope.js";
 import {handleExecutionApi}from"../workspaces/execution-api.js";
 import {handleWorkspaceGit}from"../workspaces/git-api.js";
 import { purgeConversationData } from "./purge.js";
@@ -55,9 +55,11 @@ function append(transport: ConversationTransport, kind: string, requestId: strin
 
 /** The HTTP transport owns no provider execution. P3/P4 consume the durable queue. */
 export function createConversationApi(options: ConversationStorageOptions & { maxConversationBytes?: number; classifyMessages?: boolean; validateProfile?: (profile: ConversationProfile) => Promise<ConversationProfile>;
-  validateHistoryIsolation?: (profile: ConversationProfile) => Promise<boolean> } = {}) {
+} = {}) {
   const store = new ConversationStorage(options);
-  const inbox = new Map<string, { workspaceId: string; conversationId: string; title: string; state: Conversation['state']; lastChatAt: string | null; sequence: number; incoming: number[] }>();
+  /** A confirmation a member is waiting on, as the desktop shell and sidebar show it. */
+  type PendingApproval = { id: string; member: string; kind: string; title: string };
+  const inbox = new Map<string, { workspaceId: string; conversationId: string; title: string; state: Conversation['state']; lastChatAt: string | null; sequence: number; incoming: number[]; approvals: PendingApproval[]; running: number }>();
   /** One notification per request: a coordinated round's progress notes and member replies are
    * parts of its result. Nothing notifies while it is still running: its resultMessageId moves with
    * every coordinator turn, and a notified sequence must never be withdrawn. It notifies once it
@@ -80,7 +82,11 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
       const message = messages[i];
       if (!message.internal && message.createdAt) { lastChatAt = message.createdAt; break; }
     }
-    inbox.set(key, { workspaceId: value.workspaceId, conversationId: value.id, title: value.title, state: value.state, lastChatAt, sequence: incoming.at(-1) ?? 0, incoming });
+    const member = (id: string) => value.participants.find(p => p.id === id)?.name ?? "成员";
+    const approvals = [...(value.approvals ?? []).filter(a => a.state === "pending").map(a => ({ id: a.id, member: member(a.participantId), kind: a.kind, title: a.title.slice(0, 200) })),
+      ...(value.questions ?? []).filter(q => q.state === "pending").map(q => ({ id: q.id, member: member(q.participantId), kind: "question", title: q.questions[0].question.slice(0, 200) }))].slice(-20);
+    const running = (value.turns ?? []).filter(turn => turn.state === "starting" || turn.state === "running").length;
+    inbox.set(key, { workspaceId: value.workspaceId, conversationId: value.id, title: value.title, state: value.state, lastChatAt, sequence: incoming.at(-1) ?? 0, incoming, approvals, running });
   };
   const save = async (value: Conversation, revision?: number) => {
     await store.save(value, revision);
@@ -94,7 +100,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     const limit = maxBytes + extraBytes - (reserveControlSpace ? Math.min(64 * 1024, Math.floor(maxBytes / 4)) : 0);
     if (Buffer.byteLength(JSON.stringify(conversation)) > limit) throw new ApiError(413, "CONVERSATION_LIMIT_REACHED");
   };
-  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, trustedPackageOrigins: store.listClientWorkspaces().find(w => w.id === conversation.workspaceId)?.trustedPackageOrigins ?? [], primaryCoordination: conversation.primaryCoordination ?? false, lastUserMessageId: lastUserMessage(conversation)?.id ?? null, editableMessageId: editableMessageId(conversation), messageRevisionStatus: messageRevisionStatus(conversation), capabilities: { routingVersions: [1, 2], messageRevisions: true }, primaryChange: primaryChangeStatus(conversation),
+  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, primaryCoordination: conversation.primaryCoordination ?? false, lastUserMessageId: lastUserMessage(conversation)?.id ?? null, editableMessageId: editableMessageId(conversation), messageRevisionStatus: messageRevisionStatus(conversation), capabilities: { routingVersions: [1, 2], messageRevisions: true }, primaryChange: primaryChangeStatus(conversation),
     requestClosures: [...(conversation.executions ?? []).filter(e => !e.manualClose && !["completed", "cancelled"].includes(e.state)).map(e => ({ executionId: e.id, expectedRequestRevision: e.revision, messageId: e.rootMessageId, ...requestCloseStatus(conversation, { executionId: e.id }, store.root) })),
       ...(conversation.work ?? []).filter(w => !w.manualClose && !["completed", "cancelled"].includes(w.goal.state)).map(w => ({ workItemId: w.goal.id, expectedRequestRevision: w.goal.revision, messageId: w.authority.originMessageId, ...requestCloseStatus(conversation, { workItemId: w.goal.id }, store.root) }))].map(({ turnProofs: _proofs, ...safe }) => safe),
     ...(conversation.transport ? { transport: { queue: conversation.transport.queue,
@@ -119,6 +125,8 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     const before = activitySnapshot(value);
     const wasFrozen = transport.queue.frozen;
     transport.queue = { frozen: true, reason: "service_restart", ownerInstanceId: instanceId };
+    // No call survives a restart, so nothing is waiting for these answers any more.
+    for (const item of [...(value.approvals ?? []), ...(value.questions ?? [])]) if (item.state === "pending") { item.state = "cancelled"; item.decidedAt = new Date().toISOString(); }
     for (const message of transport.messages) {
       if (message.status === "running") message.status = "unknown";
       for (const attempt of message.attempts ?? []) if (["starting", "running"].includes(attempt.state)) { attempt.state = "unknown"; attempt.code = "SERVICE_RESTART"; }
@@ -152,7 +160,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
   });
   return {
     store,
-    inboxHeads: () => Array.from(inbox.values(), ({ workspaceId, conversationId, sequence }) => ({ workspaceId, conversationId, sequence })),
+    inboxHeads: () => Array.from(inbox.values(), ({ workspaceId, conversationId, sequence, title, approvals }) => ({ workspaceId, conversationId, sequence, title, approvals })),
     /** Tests only: the notification sequences an indexed conversation would report. */
     __incomingForTest: (value: Conversation) => { indexConversation(value); return inbox.get(JSON.stringify([value.workspaceId, value.id]))?.incoming ?? []; },
     inboxRange: (workspaceId: string, conversationId: string, after: number, through: number) =>
@@ -184,7 +192,10 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           if (request.method === 'GET' && url.pathname === '/api/v1/conversations' && url.searchParams.get('view') === 'sidebar') {
             const workspaceId = url.searchParams.get('workspaceId');
             const rows = Array.from(inbox.values()).filter(row => workspaceId === null || row.workspaceId === workspaceId);
-            return { conversations: rows.map(({ workspaceId, conversationId: id, title, state, lastChatAt }) => ({ workspaceId, id, title, state, lastChatAt })) };
+            return { conversations: rows.map(({ workspaceId, conversationId: id, title, state, lastChatAt, approvals, running }) => {
+              const questions = approvals.filter(a => a.kind === "question").length, confirmations = approvals.length - questions;
+              return { workspaceId, id, title, state, lastChatAt, ...(running ? { running } : {}), ...(confirmations ? { pendingApprovals: confirmations } : {}), ...(questions ? { pendingQuestions: questions } : {}) };
+            }) };
           }
           await initialize();
           if (url.pathname === "/api/v1/workspaces") {
@@ -206,6 +217,14 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (!input || Object.keys(input).some(key => !["enabled", "label"].includes(key)) || input.enabled !== undefined && typeof input.enabled !== "boolean" || input.label !== undefined && typeof input.label !== "string") throw new ApiError(400, "INVALID_WORKSPACE");
             if (!store.listClientWorkspaces().some(w => w.id === workspaceRoute[1])) throw new ApiError(404, "WORKSPACE_NOT_FOUND");
             return store.updateClientWorkspace(workspaceRoute[1], input as { enabled?: boolean; label?: string });
+          }
+          if (workspaceRoute && request.method === "DELETE") {
+            const id = workspaceRoute[1];
+            if (!store.listClientWorkspaces().some(w => w.id === id)) throw new ApiError(404, "WORKSPACE_NOT_FOUND");
+            const conversations = store.list().filter(c => c.workspaceId === id && c.state !== "deleted");
+            if (conversations.length > 0) throw new ApiError(409, "WORKSPACE_HAS_CONVERSATIONS");
+            await store.removeClientWorkspace(id);
+            return { removed: true };
           }
           if (url.pathname === "/api/v1/conversations") {
             if (request.method === "GET") {
@@ -249,7 +268,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             const receipt = { conversationId, revision: 0, sequence: 1 };
             transport.receipts.push({ requestId: input.requestId, digest: hash, result: receipt });
             const value: Conversation = { schemaVersion: 1, id: conversationId, workspaceId: parsed.workspaceId, title: parsed.title,
-              state: "active", permissionMode, primaryParticipantId: participants[parsed.primaryParticipantIndex].id, primaryRevision: 0, primaryCoordination: parsed.primaryCoordination ?? true,
+              state: "active", permissionMode, ...(parsed.commandNetwork !== undefined ? { commandNetwork: parsed.commandNetwork } : {}), ...(parsed.confirmChanges ? { confirmChanges: true } : {}), primaryParticipantId: participants[parsed.primaryParticipantIndex].id, primaryRevision: 0, primaryCoordination: parsed.primaryCoordination ?? true,
               participants, historyGrants: [], providerSessionBindings: [], executionRootId: null, executionEpoch: 1, revision: 0, transport };
             pinPermissionRoot(value, workspace);
             append(transport, "conversation.created", input.requestId, { conversationId }, activityNotice(value, undefined, "conversation.created", activityActor(input.clientId as string)));
@@ -354,10 +373,12 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           const previous = transport.receipts.find(r => r.requestId === envelope.requestId);
           if (previous) { if (previous.digest !== hash) throw new ApiError(409, "REQUEST_ID_CONFLICT"); return previous.result; }
           if (envelope.expectedRevision !== undefined && value.revision !== envelope.expectedRevision) throw new ApiError(409, "REVISION_CONFLICT");
-          if (!["send", "intent.submit"].includes(envelope.command.kind) && envelope.expectedRevision === undefined) throw new ApiError(400, "REVISION_REQUIRED");
+          // An answer targets one pending confirmation by id; members keep changing the revision while it waits.
+          if (!["send", "intent.submit", "approval.answer", "question.answer"].includes(envelope.command.kind) && envelope.expectedRevision === undefined) throw new ApiError(400, "REVISION_REQUIRED");
           if (value.state === "deleted" && envelope.command.kind !== "delete") throw new ApiError(409, "CONVERSATION_DELETED");
           if(value.executionPending)throw new ApiError(409,"EXECUTION_CHANGE_PENDING");
           const revision = value.revision, command = envelope.command;
+          let answered: { id: string; decision: ApprovalDecision } | undefined, asked: { id: string; answer: QuestionDecision } | undefined;
           const routing = command.kind === "send" || command.kind === "intent.submit" || command.kind === "message.revise" ? freezeMessageRouting(value, { ...command, kind: "send" }) : undefined;
           if ("messageId" in command && command.kind !== "message.revise" && transport.messages.find(m => m.id === command.messageId)?.supersededBy) throw new ApiError(409, "MESSAGE_SUPERSEDED");
           // Explicitly enabled legacy classification retains its mutable legacy
@@ -375,7 +396,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           }
           if (command.kind === "send" || command.kind === "intent.submit" || command.kind === "work.create" || command.kind === "message.revise") {
             if ("planOnly" in command && command.planOnly) pinPermissionRoot(value, store.listClientWorkspaces().find(w => w.id === workspaceId));
-            if(command.attachmentIds?.length&&!value.executionRoot){const w=store.listClientWorkspaces().find(w=>w.id===workspaceId)!;value.executionRoot={id:`source:${workspaceId}`,workspaceId,path:w.path,...assertDirectoryIdentity(w.path,w),kind:"source"};value.executionRootId=value.executionRoot.id;value.fileScope??={revision:0,grants:[]};}
+            if(command.attachmentIds?.length&&!value.executionRoot){const w=store.listClientWorkspaces().find(w=>w.id===workspaceId)!;value.executionRoot={id:`source:${workspaceId}`,workspaceId,path:w.path,...assertDirectoryIdentity(w.path,w),kind:"source"};value.executionRootId=value.executionRoot.id;}
             for (const attachmentId of command.attachmentIds ?? []) {
               try {validateWorkspaceReference(store,value,attachmentId);}catch{throw new ApiError(409,"FILE_REFERENCE_STALE");}
               const attachment = value.attachments?.find(item => item.id === attachmentId);
@@ -383,19 +404,61 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
               if (attachment.source.kind === "upload" && (await uploads.status(value.workspaceId, value.id, attachmentId)).state !== "ready") throw new ApiError(409, "ATTACHMENT_NOT_READY");
             }
           }
-          if(command.kind==="files.configure"){
-            const workspace=store.listClientWorkspaces().find(w=>w.id===workspaceId)!;
-            const files=workspaceFileService(store,value);
-            for(const grant of command.grants)files.target(workspaceId,grant.path,grant.kind==='file');
-            if(!value.executionRoot){value.executionRoot={id:`source:${workspaceId}`,workspaceId,path:workspace.path,...assertDirectoryIdentity(workspace.path,workspace),kind:'source'};value.executionRootId=value.executionRoot.id;}
-            configureFileScope(value,command);
-          } else if (command.kind === "registry.trust") {
-            try { await store.trustPackageOrigin(workspaceId, command.origin, command.trusted); }
-            catch (error) { throw new ApiError(409, error instanceof Error ? error.message : 'INVALID_PACKAGE_ORIGIN'); }
-          } else if (command.kind === "permission.set" || command.kind === "member.permission.set") {
+          if (command.kind === "permission.set" || command.kind === "member.permission.set") {
             setPermissionMode(value, command, store.listClientWorkspaces().find(w => w.id === workspaceId));
           } else if (command.kind === "coordination.set") {
             value.primaryCoordination = command.enabled;
+          } else if (command.kind === "network.set") {
+            value.commandNetwork = command.commandNetwork;
+          } else if (command.kind === "confirm.set") {
+            if (command.confirmChanges) value.confirmChanges = true; else delete value.confirmChanges;
+          } else if (command.kind === "approval.answer") {
+            const approval = value.approvals?.find(item => item.id === command.approvalId);
+            if (!approval) throw new ApiError(404, "APPROVAL_NOT_FOUND");
+            if (approval.state !== "pending") throw new ApiError(409, "APPROVAL_NOT_PENDING");
+            // The call that asked must still be waiting; otherwise the answer would reach nothing.
+            if (!approvalWaiting(approval.id)) { approval.state = "cancelled"; approval.decidedAt = new Date().toISOString(); }
+            else {
+              approval.state = command.decision === "deny" ? "denied" : "allowed";
+              if (command.decision === "allow_request") approval.scope = "request";
+              if (command.message) approval.message = command.message;
+              approval.decidedAt = new Date().toISOString();
+              answered = { id: approval.id, decision: { allow: command.decision !== "deny", scope: command.decision === "allow_request" ? "request" : "once", ...(command.message ? { message: command.message } : {}), reason: "answered" } };
+            }
+          } else if (command.kind === "question.answer") {
+            const question = value.questions?.find(item => item.id === command.questionId);
+            if (!question) throw new ApiError(404, "QUESTION_NOT_FOUND");
+            if (question.state !== "pending") throw new ApiError(409, "QUESTION_NOT_PENDING");
+            if (!questionWaiting(question.id)) { question.state = "cancelled"; question.decidedAt = new Date().toISOString(); }
+            else {
+              const answers: Record<string, string[]> = {};
+              if (command.action === "submit") {
+                for (const [key, values] of Object.entries(command.answers ?? {})) {
+                  const item = question.questions.find(q => q.id === key);
+                  if (!item) throw new ApiError(400, "QUESTION_ANSWER_INVALID");
+                  // A secret answer is never accepted through the conversation; it can only be skipped.
+                  if (item.secret || !values.length) continue;
+                  const labels = new Set(item.options.map(option => option.label));
+                  if (!item.other && values.some(answer => !labels.has(answer))) throw new ApiError(400, "QUESTION_ANSWER_INVALID");
+                  if (!item.multiple && values.filter(answer => labels.has(answer)).length > 1) throw new ApiError(400, "QUESTION_ANSWER_INVALID");
+                  answers[key] = values;
+                }
+                if (!Object.keys(answers).length) throw new ApiError(400, "QUESTION_ANSWER_REQUIRED");
+              }
+              question.state = command.action === "submit" ? "answered" : "skipped";
+              if (command.action === "submit") question.answers = answers;
+              question.decidedAt = new Date().toISOString();
+              asked = { id: question.id, answer: { action: command.action, answers } };
+            }
+          } else if (command.kind === "member.execution.set") {
+            const member = value.participants.find(member => member.enabled && member.id === command.participantId);
+            if (!member) throw new ApiError(404, "PARTICIPANT_NOT_FOUND");
+            if (command.commandNetwork === null) delete member.commandNetwork; else if (command.commandNetwork !== undefined) member.commandNetwork = command.commandNetwork;
+            if (command.confirmChanges === null) delete member.confirmChanges; else if (command.confirmChanges !== undefined) member.confirmChanges = command.confirmChanges;
+            if (command.userExtensions !== undefined) { if (command.userExtensions) member.userExtensions = true; else delete member.userExtensions; }
+          } else if (command.kind === "request.duration.set") {
+            // Applies to requests started from now on; running ones keep their budget.
+            if (command.durationMs === DEFAULT_REQUEST_DURATION_MS) delete value.requestDurationMs; else value.requestDurationMs = command.durationMs;
           } else if (command.kind === "primary.set" || command.kind === "member.remove" || command.kind === "work.handoff") {
             applyMemberControl(value, command, envelope.requestId);
           } else if (command.kind === "work.control") {
@@ -481,7 +544,6 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             try { profile = await options.validateProfile(command.profile); }
             catch (error) { const failure = conversationProfileFailure(error); throw new ApiError(failure.status, failure.code); }
             if (profile.toolId !== target.toolId) throw new ApiError(409, "PARTICIPANT_TOOL_FIXED");
-            if (target.historyIsolation && !await options.validateHistoryIsolation?.(profile)) throw new ApiError(409, "HISTORY_ISOLATION_UNVERIFIED");
             target.pendingConfig = { profile, revision: (target.pendingConfig?.revision ?? target.configRevision ?? 0) + 1,
               hash: profileHash(profile), expectedEpoch: target.sessionEpoch, replaceSession: command.replaceSession === true };
           } else if (command.kind === "attachment.add") {
@@ -511,7 +573,6 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           } else if (command.kind === "history.grant") {
             const participant = value.participants.find(p => p.id === command.participantId && p.enabled);
             if (!participant?.profile) throw new ApiError(400, "PROFILE_REQUIRED");
-            if (new Set(command.grant.selectedMessageIds).size < transport.messages.length && (["opencode-cli", "codex-cli", "antigravity-cli"].includes(participant.profile.toolId) && !participant.historyIsolation || !await options.validateHistoryIsolation?.(participant.profile))) throw new ApiError(409, "HISTORY_ISOLATION_UNVERIFIED");
             expandHistoryGrant(value, command);
           } else if (command.kind === "invite") {
             if (value.participants.some(participant => participant.name === command.participant.name)) throw new ApiError(409, "DUPLICATE_MEMBER_NAME");
@@ -526,11 +587,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
               try { validated = await options.validateProfile(profile); } catch (error) { const failure = conversationProfileFailure(error); throw new ApiError(failure.status, failure.code); }
             }
             if (!validated) throw new ApiError(400, "PROFILE_REQUIRED");
-            if (selected.size < transport.messages.length && !await options.validateHistoryIsolation?.(validated)) throw new ApiError(409, "HISTORY_ISOLATION_UNVERIFIED");
             const participant = { profileId: command.participant.profileId, name: command.participant.name, permissionMode: command.participant.permissionMode,
-              ...(selected.size < transport.messages.length && validated.toolId === "opencode-cli" ? { historyIsolation: "opencode2-v1" as const } : {}),
-              ...(selected.size < transport.messages.length && validated.toolId === "codex-cli" ? { historyIsolation: "codex-v1" as const } : {}),
-              ...(selected.size < transport.messages.length && validated.toolId === "antigravity-cli" ? { historyIsolation: "antigravity-v1" as const } : {}),
               ...(validated ? { profile: validated, toolId: validated.toolId, configRevision: 0 } : {}), id: randomUUID(), enabled: true,
               joinedSequence: transport.messages.length, leftSequence: null, sessionEpoch: 1, configHash: validated ? digest(validated) : null };
             value.participants.push(participant);
@@ -586,6 +643,14 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           transport.receipts.push({ requestId: envelope.requestId, digest: hash, result: receipt });
           assertBound(value, command.kind !== "delete", command.kind === "delete" ? recoveryBytes : 0);
           await save(value, revision);
+          // Only a saved decision resumes the call that asked. If that call ended in between, the saved
+          // answer reached nothing, so it is marked as no longer pending.
+          const unreached = (answered && !deliverApproval(answered.id, answered.decision) ? { approval: answered.id } : undefined)
+            ?? (asked && !deliverQuestion(asked.id, asked.answer) ? { question: asked.id } : undefined);
+          if (unreached) void update(workspaceId, value.id, current => {
+            const item = unreached.approval ? current.approvals?.find(a => a.id === unreached.approval) : current.questions?.find(q => q.id === unreached.question);
+            if (item) item.state = "cancelled";
+          }, "answer.unreached", unreached).catch(() => undefined);
           if (command.kind === "delete" && controlState === "deleted")
             await purgeConversationData(store, value.workspaceId, value.id);
           return receipt;

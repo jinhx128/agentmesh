@@ -81,6 +81,30 @@ Do not use the quarantine command as the default release instruction. Published
 unsigned builds should first use right-click Open or approval in System Settings
 / Privacy & Security; quarantine removal is an explicit local troubleshooting step.
 
+## Re-signing a Locally Replaced Trial App
+
+When you replace the Rust binary inside an already installed development copy
+(for example `/Users/zz/Applications/AgentMesh Workspace Client Verified.app`)
+with a fresh `cargo build` output, sign the whole app again before launching:
+
+```sh
+cp apps/studio-desktop/src-tauri/target/debug/agentmesh-studio-desktop \
+  "/path/to/App.app/Contents/MacOS/agentmesh-studio-desktop"
+chmod +x "/path/to/App.app/Contents/MacOS/agentmesh-studio-desktop"
+codesign --force --deep --sign - \
+  --identifier dev.agentmesh.studio.workspaceclient.verified \
+  "/path/to/App.app"
+```
+
+`cargo build` produces a linker-signed executable whose `Info.plist` is not
+bound to the signature. macOS then refuses notification authorization for the
+bundle (`granted=0`, `UNErrorDomain error 1`, `auth=0`), which also disables the
+Dock badge: `setBadgeCount` and `NSDockTile.badgeLabel` both do nothing.
+Re-signing the bundle restores authorization; verify with `codesign -dv` that
+the identifier is the app's bundle id and that `Info.plist entries` is greater
+than zero. This only applies to local development/trial installs; packaged
+releases are signed by the release path.
+
 ## Updater-Signed Release Build
 
 Updater signing secrets must come from the environment or the macOS keychain.

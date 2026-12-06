@@ -48,7 +48,8 @@ function nativeLine(tool: string, line: string, env: Env): string | undefined {
       const messages = Array.isArray(r.errors) ? r.errors.map((e: unknown) => clean(e, env)).filter(Boolean) : [];
       return messages.join("；") || clean(r.result, env);
     }
-    if (tool === "antigravity-cli" && r.event === "rpc_error") return clean(r.message, env);
+    // Workers report the CLI's own error text this way for every tool.
+    if (r.event === "rpc_error") return clean(bodyMessage(r.message) ?? r.message, env);
   } catch { /* A partial event or normal chat output is not an error message. */ }
   return undefined;
 }

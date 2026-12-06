@@ -33,7 +33,7 @@ function pick(value: unknown, keys: string[]) {
 }
 
 /** JSON with comments and trailing commas, as opencode accepts it. */
-function parseJsonc(text: string): unknown {
+export function parseJsonc(text: string): unknown {
   let out = "", inString = false;
   for (let i = 0; i < text.length; i++) {
     const c = text[i];

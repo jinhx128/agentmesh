@@ -52,5 +52,96 @@ test("a working round shows its progress on the same line, after 详细记录", 
   const { RoundActivity } = await import("../apps/studio-web/src/features/workspaces/RoundActivity.js");
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(RoundActivity, { open: false, onToggle() {}, records: () => [], member: id => id },
     React.createElement(MessageProgress, { label: "gpt-6.2-sol协调中", showLabel: true, since: new Date(Date.now() - 16_000).toISOString() }))));
-  assert.match(html, /class="round-activity-heading"><button[^>]*class="round-activity-toggle"[\s\S]*?详细记录[\s\S]*?<\/button><div class="timeline-message-progress"[\s\S]*?协调中[\s\S]*?00:00:1[6-7]/);
+  assert.match(html, /class="round-activity-heading"><button[^>]*class="text-action round-activity-toggle"[\s\S]*?详细记录[\s\S]*?<\/button><div class="timeline-message-progress"[\s\S]*?协调中[\s\S]*?00:00:1[6-7]/);
+});
+
+test("before any reply, each member a request waits on shows its avatar, name and what it is doing", async () => {
+  const { ConversationTimeline } = await import("../apps/studio-web/src/features/workspaces/ConversationTimeline.js");
+  const sent = new Date(Date.now() - 5_000).toISOString();
+  const render = (message: any, participants = [{ id: "a", name: "gpt-6.2-sol" }, { id: "b", name: "claude" }]) => {
+    const conversation: any = { id: "c", participants, primaryParticipantId: "a", primaryRevision: 0, state: "active", revision: 1, transport: { queue: { frozen: false } } };
+    return renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation, messages: [message],
+      onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {} } as any)));
+  };
+  const base = { id: "m", sequence: 1, text: "hello", createdAt: sent, primaryRevision: 0, addressedParticipantIds: ["a"] };
+  const running = render({ ...base, status: "running", deliveries: [{ participantId: "a", turnId: "t", state: "running" }] });
+  assert.match(running, /class="timeline-message is-agent is-pending"[\s\S]*?<span class="timeline-avatar is-primary"[^>]*>g<\/span>[\s\S]*?<strong[^>]*>gpt-6.2-sol<\/strong><span class="timeline-message-role">主 Agent<\/span>/);
+  assert.match(running, /详细记录[\s\S]*?<span>处理中<\/span><time class="timeline-elapsed"[^>]*>00:00:0[5-6]<\/time>/);
+  assert.match(render({ ...base, status: "queued" }), /<span>排队中<\/span>/);
+  // A coordinated request waits on its coordinator only.
+  const coordinated = render({ ...base, addressedParticipantIds: ["a", "b"], status: "running", routing: { mode: "coordinated", version: 2, coordinatorParticipantId: "b", coordinatorSource: "selected" },
+    deliveries: [{ participantId: "b", turnId: "t", state: "starting" }] });
+  assert.equal((coordinated.match(/is-pending/g) ?? []).length, 1);
+  assert.match(coordinated, /<strong[^>]*>claude<\/strong><span class="timeline-message-role">本轮协调者<\/span>[\s\S]*?准备协调/);
+  // Several direct recipients each get their own row; only the first carries the log toggle.
+  const team = render({ ...base, addressedParticipantIds: ["a", "b"], status: "running", deliveries: [{ participantId: "a", turnId: "t", state: "running" }] });
+  assert.equal((team.match(/is-pending/g) ?? []).length, 2); assert.equal((team.match(/详细记录/g) ?? []).length, 1);
+  assert.match(team, /<strong[^>]*>claude<\/strong>[\s\S]*?排队中/);
+});
+
+test("a single-member round without a reply keeps the member's avatar and name above its progress", () => {
+  const root = { id: "root", createdAt: new Date().toISOString(), attempts: [], deliveries: [], addressedParticipantIds: ["a"] } as any;
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationReplyRound, {
+    round: { id: "root", root, replies: [], executions: [] }, member: () => "gpt-6.2-sol", renderMessage: () => null,
+    messages: new Map([["root", root]]), folded: true, roles: { primary: "a" }, statuses: null, superseded: false,
+    activity: React.createElement("div", { className: "round-activity" }, "PROGRESS") })));
+  assert.match(html, /is-pending[\s\S]*?>g<\/span>[\s\S]*?gpt-6.2-sol[\s\S]*?主 Agent[\s\S]*?<div class="timeline-message-content"><div class="round-activity">PROGRESS/);
+});
+
+test("multi-member round content is indented past the first member avatar, like a single reply", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8");
+  assert.match(css, /\.timeline-round:has\(> \.reply-tabs\)\{--reply-indent:44px\}/);
+  assert.match(css, /\.timeline-round > \.reply-tabs > \.mantine-Tabs-panel\{padding-inline-start:var\(--reply-indent\)\}/);
+  assert.match(css, /\.timeline-round > :not\(\.timeline-message\):not\(\.timeline-message-version\):not\(\.reply-tabs\)\{margin-inline-start:var\(--reply-indent\)/);
+});
+
+test("image attachments render as a thumbnail button; other files keep their name and a readable size", async () => {
+  const { AttachmentReference } = await import("../apps/studio-web/src/features/workspaces/AttachmentThumbnail.js");
+  const render = (props: any) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(AttachmentReference, { id: "a1", cacheKey: "c", onOpen() {}, ...props })));
+  const load = async () => ({ mimeType: "image/webp", data: "AAAA" });
+  const image = render({ name: "b489d16a.jpg", size: 5499076, mimeType: "image/jpeg", load });
+  assert.match(image, /class="timeline-image-reference"[^>]*title="b489d16a.jpg · 5.2 MB"[^>]*aria-label="查看图片 b489d16a.jpg"/);
+  assert.match(image, /timeline-image-placeholder/, "placeholder until the thumbnail arrives");
+  assert.doesNotMatch(image, /字节/);
+  assert.match(render({ name: "notes.pdf", size: 9000, mimeType: "application/pdf", load }), /class="timeline-file-reference"[^>]*>▱ notes.pdf · 9 KB</);
+  assert.match(render({ name: "photo.png", size: 10, mimeType: "image/png" }), /timeline-file-reference/, "no loader: shown as a file");
+});
+
+test("the attachment thumbnail is a small WebP of the image and nothing for other files", async () => {
+  const { attachmentThumbnail } = await import("../packages/runtime/src/workspaces/file-api.js");
+  const { default: sharp } = await import("sharp");
+  const big = await sharp({ create: { width: 2400, height: 1200, channels: 3, background: { r: 200, g: 80, b: 40 } } }).jpeg().toBuffer();
+  const thumb = await attachmentThumbnail("hash-big-" + Date.now(), async () => big);
+  assert.equal(thumb?.mimeType, "image/webp");
+  const meta = await sharp(Buffer.from(thumb!.data, "base64")).metadata();
+  assert.equal(meta.width, 360); assert.equal(meta.height, 180);
+  assert.ok(thumb!.data.length < big.length);
+  assert.equal(await attachmentThumbnail("hash-text-" + Date.now(), async () => Buffer.from("not an image")), undefined);
+});
+
+test("a user message header shows only its recipients; the avatar already says 你", async () => {
+  const { ConversationTimeline } = await import("../apps/studio-web/src/features/workspaces/ConversationTimeline.js");
+  const conversation: any = { id: "c", participants: [{ id: "a", name: "gpt" }], primaryParticipantId: "a", primaryRevision: 0, state: "active", revision: 1, transport: { queue: { frozen: false } } };
+  const message: any = { id: "m", sequence: 1, text: "hello", status: "succeeded", addressedParticipantIds: ["a"], primaryRevision: 0 };
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation, messages: [message], onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {} } as any)));
+  assert.match(html, /<span class="timeline-avatar[^"]*"[^>]*>你<\/span><div class="timeline-message-header"><span class="timeline-message-role"[^>]*>gpt 接收<\/span>/);
+  assert.doesNotMatch(html, /<strong[^>]*>你<\/strong>/);
+});
+
+test("in a multi-member round the member name sits under the avatars while the reply stays indented", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8");
+  assert.match(css, /\.timeline-round > \.reply-tabs > \.mantine-Tabs-panel > \.reply-member-name\{margin-inline-start:calc\(4px - var\(--reply-indent\)\)\}/);
+});
+
+test("the attachments list shows image thumbnails and keeps the file icon for other files", async () => {
+  const { ConversationInfoFiles } = await import("../apps/studio-web/src/features/workspaces/ConversationInfoFiles.js");
+  const conversation: any = { id: "c", workspaceId: "w", participants: [], attachments: [
+    { id: "i", name: "photo.jpg", mimeType: "image/jpeg", size: 5499076, permissionRevision: 0 }, { id: "p", name: "notes.pdf", mimeType: "application/pdf", size: 9000, permissionRevision: 0 }] };
+  const client: any = { getJson: async () => ({ memberCount: 0, files: [] }) };
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationInfoFiles, { client, conversation, onAttachment() {} })));
+  assert.equal((html.match(/class="info-file-thumb"/g) ?? []).length, 1);
+  assert.equal((html.match(/class="info-file-icon"/g) ?? []).length, 1);
+  assert.match(html, /5\.2 MB/);
 });

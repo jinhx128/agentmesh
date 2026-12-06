@@ -18,6 +18,8 @@ use tauri_plugin_dialog::DialogExt;
 mod dropped_files;
 #[cfg(target_os = "macos")]
 mod macos_quit;
+#[cfg(target_os = "macos")]
+mod macos_notify;
 
 #[tauri::command]
 async fn desktop_choose_workspace_directory(window: WebviewWindow) -> Result<Option<String>, String> {
@@ -724,6 +726,13 @@ fn sidecar_launch_config_from_args(
     }
 }
 
+/// Sets the Dock badge through the notification helper that already reaches this app.
+#[cfg(target_os = "macos")]
+fn set_dock_badge(label: Option<String>) {
+    let count = label.and_then(|value| value.parse::<i64>().ok()).unwrap_or(0);
+    macos_notify::set_badge_count(count);
+}
+
 fn handle_stdout_chunk(
     buffer: &mut String,
     bytes: &[u8],
@@ -742,9 +751,18 @@ fn handle_stdout_chunk(
             struct BadgeEvent { event: String, unread: u64 }
             if let Ok(message) = serde_json::from_str::<BadgeEvent>(&line) {
                 if message.event == "agentmesh_dock_badge" {
-                    if let Err(error) = window.set_badge_label((message.unread > 0).then(|| message.unread.to_string())) {
-                        eprintln!("failed to update Dock badge: {error}");
-                    }
+                    let label = (message.unread > 0).then(|| message.unread.to_string());
+                    let _ = window.run_on_main_thread(move || set_dock_badge(label));
+                }
+            }
+            // A member is waiting for the person's confirmation: tell them unless the window is in front.
+            #[derive(Deserialize)]
+            struct AttentionEvent { event: String, id: String, title: String, body: String }
+            if let Ok(message) = serde_json::from_str::<AttentionEvent>(&line) {
+                if message.event == "agentmesh_attention" && !window.is_focused().unwrap_or(false) {
+                    let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
+                    let (id, title, body) = (message.id, message.title, message.body);
+                    let _ = window.run_on_main_thread(move || { macos_notify::post(&id, &title, &body); });
                 }
             }
         }

@@ -11,7 +11,9 @@ export const ConversationExecutionSchema = z.strictObject({
   id: Id, rootMessageId: Id, ownerParticipantId: Id, revision: Revision,
   state: z.enum(["active", "waiting", "paused", "completed", "failed", "cancelled"]),
   waitingReason: z.enum(["user", "budget"]).optional(),
-  budget: z.strictObject({ calls: Revision, maxCalls: z.number().int().positive(), elapsedMs: Revision, maxDurationMs: z.number().int().positive() }),
+  budget: z.strictObject({ calls: Revision, maxCalls: z.number().int().positive(), elapsedMs: Revision, maxDurationMs: z.number().int().positive(),
+    /** Wall-clock time is charged up to here, so calls running side by side are charged once. */
+    chargedThrough: z.string().datetime().optional() }),
   files: z.strictObject({ rootId: Id, scopeRevision: Revision,
     evidence: z.array(z.strictObject({ operation: z.string().max(16), path: z.string().max(4096), hash: Hash, passed: z.boolean().optional() })).max(512) }).optional(),
   delegations: z.array(z.strictObject({
@@ -20,6 +22,8 @@ export const ConversationExecutionSchema = z.strictObject({
     state: z.enum(["queued", "running", "waiting", "reviewing", "changes_requested", "done", "failed", "cancelled"]),
     inputMessageIds: z.array(Id).max(1000), dispatchMessageId: Id.nullable(), resultMessageId: Id.nullable(), reviewMessageId: Id.nullable().optional(),
     failureCode: z.string().max(80).optional(),
+    /** false: a read-only step that may run alongside others; absent or true writes and takes the workspace in turn. */
+    writes: z.boolean().optional(),
   })).max(32),
   retryMessageId: Id.optional(), resultMessageId: Id.nullable(), closingMessageId: Id.nullable(),
   nonParticipation: z.array(z.strictObject({ participantId: Id, reason: z.string().min(1).max(500), sourceMessageId: Id })).max(32).optional(),

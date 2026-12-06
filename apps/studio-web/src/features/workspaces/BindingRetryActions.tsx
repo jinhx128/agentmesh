@@ -33,7 +33,7 @@ export function BindingRetryActions({ messageId, member, attemptEpoch, onCommand
   const name = member?.name ?? "该成员";
   return <Stack gap="xs">
     {error && <Alert color="orange" role="alert">{error}</Alert>}
-    <Group gap="xs"><Button size="compact-xs" loading={busy} onClick={() => void retry(false)}>重试</Button></Group>
+    <Group gap="xs"><button type="button" className="text-action" disabled={busy} aria-busy={busy} onClick={() => void retry(false)}>{busy ? "重试中…" : "重试"}</button></Group>
     <Modal opened={!!changes} onClose={() => { if (!busy) setChanges(undefined); }} title={`${name} 的服务配置已变化`} size="var(--studio-dialog-confirm)" centered>
       {changes && <Stack>
         <Text size="sm">当前配置与{name}原会话使用的不同，原会话不会发往新的服务。</Text>

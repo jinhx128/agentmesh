@@ -43,6 +43,12 @@ test("verified nonoverlapping permit does not prevent independent workspace use"
   const value = claim(other); put(path.join(options.permitDirectory, "claims", `${value.id}.json`), value);
   assert.deepEqual((await api.inspectLegacyWriters(options)).blockers, []);
 });
+test("a permit whose resources are gone and owner is dead does not freeze unrelated workspaces", async t => {
+  const { api, root, options } = await fixture(t), value = claim(options.workspace);
+  value.resources = [{ path: path.join(root, "gone-scratch"), dev: 1, ino: 1 }];
+  put(path.join(options.permitDirectory, "claims", `${value.id}.json`), value);
+  assert.deepEqual((await api.inspectLegacyWriters(options)).blockers, []);
+});
 test("a live old Room service blocks its workspace while credential stays private", async t => {
   const { api, options } = await fixture(t), id = randomUUID(), token = "DO_NOT_RETURN_PROVIDER_OR_DISCOVERY_SECRET";
   const file = path.join(options.roomServerDirectory, `${id}.json`);

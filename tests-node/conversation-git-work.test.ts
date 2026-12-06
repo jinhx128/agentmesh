@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, readFileSync, rmSync, statSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -13,7 +13,6 @@ test('conversation selects an isolated fixed root, clears old scopes and applies
     const configured = await client.execution(ws.id, c, { operation: 'configure', requestId: 'root', mode: 'worktree', expectedRevision: v.revision, repositoryId: repo.id, expectedBase: repo.head, includeDirtyPaths: [] });
     assert.notEqual(configured.root.path, source);
     v = api.store.read(ws.id, c);
-    assert.equal(v.fileScope!.grants.length, 0);
     assert.equal(v.executionEpoch, 2);
     await client.send(ws.id,c,'queued execution boundary','boundary-message');
     await api.update(ws.id,c,current=>{current.turns=[{id:'preparing',messageId:current.transport!.messages[0].id,participantId:current.primaryParticipantId,workItemId:null,channel:'execution',epoch:1,executionEpoch:current.executionEpoch,configRevision:0,profileHash:'a'.repeat(64),profile:{toolId:'claude-code-cli',model:'test',reasoningEffort:'none'},state:'starting'}];},'test.starting');

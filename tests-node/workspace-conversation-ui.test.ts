@@ -14,6 +14,7 @@ import { WorkspaceNavigation, type SidebarConversation } from "../apps/studio-we
 import { WorkspaceView } from "../apps/studio-web/src/features/workspaces/WorkspaceClient.js";
 import { allActivityRecordRoutes, loadAllActivityRecords, WorkspaceActivityRecords } from "../apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.js";
 import { WorkspaceFilePreview } from "../apps/studio-web/src/features/workspaces/WorkspaceFilePreview.js";
+import { AttachmentPreview } from "../apps/studio-web/src/features/workspaces/AttachmentPreview.js";
 import { WorkspaceSettingsView } from "../apps/studio-web/src/features/workspaces/WorkspaceSettingsView.js";
 import { MemberEditor, MemberTabs, NewConversation } from "../apps/studio-web/src/features/workspaces/NewConversation.js";
 import { ConversationComposer } from "../apps/studio-web/src/features/workspaces/ConversationComposer.js";
@@ -53,7 +54,7 @@ test("message execution status exposes bounded controls and hides internal conti
   const c: any = { id: "c", workspaceId: "w", state: "active", revision: 2, participants: [{ id: "a", name: "A" }], executions: [execution] };
   const messages: any[] = [{ id: "m", text: "ordinary request", sequence: 1, addressedParticipantIds: ["a"], status: "succeeded" }, { id: "internal", text: "PRIVATE_RUNTIME_CONTINUATION", internal: true, executionId: "x", addressedParticipantIds: ["a"], status: "queued" }];
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: c, messages, onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
-  assert.match(html, /本次执行额度已用尽/); assert.match(html, /增加8次调用\/5分钟额度并继续/); assert.doesNotMatch(html, /取消本次请求|暂停本次请求/);
+  assert.match(html, /本次执行额度已用尽/); assert.match(html, /再加[^<]*并继续/); assert.doesNotMatch(html, /取消本次请求|暂停本次请求/);
   assert.doesNotMatch(html, /PRIVATE_RUNTIME_CONTINUATION|选择工作|等待分类/);
 });
 
@@ -79,7 +80,8 @@ test("native recovery explains each failed or cancelled delivery beside that mem
   };
   const missing = render("NATIVE_SESSION_UNAVAILABLE");
   assert.match(missing, /class="message-session-notice"/);
-  assert.match(missing, /原工具会话[^]*?<details open=""><summary>查看详情<\/summary>/, "cause precedes the default-open receipt and remains visible when collapsed");
+  assert.match(missing, /原工具会话[^]*?class="message-execution-actions"[^]*?aria-expanded="false"[^>]*>查看详情/, "the cause is shown above, so the details start collapsed on the same row as the actions");
+  assert.match(missing, /class="execution-detail-body" hidden=""/);
   assert.match(missing, /新建工具会话/);
   assert.doesNotMatch(render("NATIVE_BINDING_BLOCKED"), /旧版记录未细分原因|新建工具会话<\/span>|新建工具会话<\/button>/);
   assert.match(render("CANCELLED_SESSION_REUSABLE", "cancelled"), /下条消息.*原工具会话/);
@@ -101,7 +103,7 @@ test("new navigation is workspace first and explains missing provider without th
   assert.notEqual(conversationDraftKey("workspace-a", "same"), conversationDraftKey("workspace-b", "same"));
   for (const kind of ["connection", "authentication", "permit", "capability", "timeout"]) assert.ok(deliveryExplanation(kind).length > 5);
   assert.match(deliveryExplanation("unknown"), /核对/);
-  assert.match(deliveryExplanation("failed", "CONTROL_PROVIDER_UNVERIFIED"), /重新选择受支持的工具与模型/);
+  assert.match(deliveryExplanation("failed", "CONTROL_PROVIDER_UNVERIFIED"), /该工具当前不能用于会话/);
   assert.match(deliveryExplanation("failed", "UNSUPPORTED_PROFILE"), /受支持的工具与模型/);
   const frozen = { id: "c", workspaceId: "w", title: "t", state: "active", revision: 1, primaryParticipantId: "a", primaryRevision: 0, participants: [],
     transport: { queue: { frozen: true, reason: "service_restart", ownerInstanceId: "i" }, messages: [{ id: "m", sequence: 1, text: "queued", addressedParticipantIds: ["a"], primaryRevision: 0, status: "queued" }], events: [] } } as any;
@@ -172,17 +174,15 @@ test("draft member removal keeps the selected members and replaces a removed pri
   assert.equal(members.length, 3);
 });
 
-test("member profiles never offer paid manual history probes, including existing isolated bindings", () => {
+test("member profiles never offer history isolation probes", () => {
   for (const toolId of ["claude-code-cli", "codex-cli", "opencode-cli", "antigravity-cli"]) {
     const props = {
       member: { name: "Member", toolId, model: "model", reasoningEffort: "none" },
       tools: [{ id: toolId, name: toolId, found: true, supported: true, version: "" }],
       client: {} as any, onChange: () => {},
     };
-    const render = (showHistoryIsolation?: boolean) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MemberEditor, { ...props, ...(showHistoryIsolation === undefined ? {} : { showHistoryIsolation }) })));
-    assert.doesNotMatch(render(), /隐藏旧历史需要|验证历史隔离|最多 5 次文本调用/);
-    assert.doesNotMatch(render(true), /验证隔离|验证历史隔离|最多 5 次/);
-    assert.match(render(true), /读取工具配置/);
+    const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MemberEditor, props)));
+    assert.doesNotMatch(html, /隐藏旧历史|验证历史隔离|验证隔离|最多 5 次|读取工具配置/);
   }
 });
 
@@ -370,6 +370,14 @@ test("file preview renders multiple tabs and each tab can be closed",()=>{
  assert.match(html,/role="tablist"/);assert.match(html,/index\.ts/);assert.match(html,/README\.md/);assert.match(html,/aria-label="关闭 README\.md"/);assert.match(html,/收起文件预览/);
 });
 
+test("composer images and the image preview can be opened full screen",()=>{
+ const composer=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(AttachmentPreview,{name:'pool.png',size:2048,mimeType:'image/png',source:'/api/v1/attachments/a/content',onRemove:()=>{}})));
+ assert.match(composer,/aria-label="放大查看 pool\.png"/);assert.match(composer,/class="composer-image-zoom"/);
+ const image={path:'shots/pool.png',size:4096,hash:'b'.repeat(64),version:'v',mimeType:'image/png',text:null,data:'eA==',truncated:false,binary:true};
+ const preview=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceFilePreview,{tabs:[{key:'attachment:a',title:'pool.png',preview:image}],activeKey:'attachment:a',onActivate:()=>{},onClose:()=>{},onCollapse:()=>{}})));
+ assert.match(preview,/aria-label="放大查看 shots\/pool\.png"/);assert.match(preview,/class="workspace-file-image-zoom"/);
+});
+
 test("workspace settings restores the full resource and platform sections",()=>{
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceSettingsView,{client:{} as any})));
  assert.match(html,/管理资源、环境集成和版本信息/);assert.match(html,/资源/);assert.match(html,/高级/);assert.match(html,/关于/);assert.doesNotMatch(html,/设置与恢复<\/h2>/);
@@ -450,4 +458,75 @@ test("the sidebar marks each conversation with unread replies by a dot, and a co
   assert.doesNotMatch(html, /120|99\+/, "no count is shown, only a dot");
   assert.doesNotMatch(html, /workspace-group-toggle[^>]*>(?:(?!<\/button>)[\s\S])*workspace-unread-dot/, "an open workspace marks its rows, not its heading");
   assert.match(html, /aria-label="删除会话 你们好呀，好兄弟"/, "delete stays in the DOM; CSS shows it on hover or focus");
+});
+
+test("a finished request puts retry and 查看详情 on one row and does not repeat the member's reason", async () => {
+  const { MessageExecutionStatus } = await import("../apps/studio-web/src/features/workspaces/MessageExecutionStatus.js");
+  const at = (s: number) => new Date(Date.UTC(2026, 10, 30, 6, 0, s)).toISOString();
+  const execution: any = { id: "x-7864ae91", rootMessageId: "root", ownerParticipantId: "g", revision: 3, state: "failed", budget: { calls: 5, maxCalls: 8, elapsedMs: 258000, maxDurationMs: 300000 },
+    closingMessageId: "close", resultMessageId: "final",
+    delegations: [{ id: "a", ownerParticipantId: "c", state: "done", dependsOn: [] }, { id: "b", ownerParticipantId: "z", state: "failed", dependsOn: [], dispatchMessageId: "dz", failureCode: "DELEGATION_FAILED" }] };
+  const conversation: any = { state: "active", participants: [{ id: "g", name: "gpt", enabled: true }, { id: "c", name: "claude", enabled: true }, { id: "z", name: "glm", enabled: true }],
+    transport: { queue: { frozen: false }, messages: [
+      { id: "root", text: "q", addressedParticipantIds: ["g", "c", "z"], routing: { mode: "coordinated", version: 2, coordinatorParticipantId: "g" }, deliveries: [{ participantId: "g", turnId: "t0" }], attempts: [{ id: "t0", state: "succeeded" }] },
+      { id: "dz", deliveries: [{ participantId: "z", turnId: "tz", state: "failed" }], attempts: [{ id: "tz", state: "failed", code: "timeout", startedAt: at(0), endedAt: at(61) }] },
+      { id: "close", deliveries: [{ participantId: "g", turnId: "tc", outputMessageId: "final" }] }, { id: "final", senderParticipantId: "g", inputMessageIds: ["close"] }] } };
+  const evidenceCalls: Array<[string, boolean, boolean | undefined]> = [];
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MessageExecutionStatus, { execution, conversation, onCommand: async () => {},
+    renderRetry: () => null, renderEvidence: (id: string, readOnly: boolean, reasonShown?: boolean) => { evidenceCalls.push([id, readOnly, reasonShown]); return null; } } as any)));
+  const row = html.slice(html.indexOf('class="message-execution-actions"'), html.indexOf('class="execution-detail-body"'));
+  assert.match(row, /class="text-action message-execution-details-toggle" aria-expanded="false"[^>]*>查看详情[^]*让 gpt 重试/, "both controls sit in the actions row, the toggle first");
+  assert.match(row, /<button type="button" class="text-action"[^>]*>让 gpt 重试<\/button>/, "plain clickable text, not a padded button");
+  assert.doesNotMatch(row, /mantine-Button-root/);
+  // The timeout reason appears once, above; not again as a separate notice or in the details list.
+  assert.equal((html.match(/用了 1 分 01 秒，这一步分到的时间用完了/g) ?? []).length, 1);
+  assert.doesNotMatch(html, /超时，未交回最终回复/);
+  assert.match(html, /<strong>glm<\/strong> · 未完成<\/li>/);
+  assert.doesNotMatch(html, /<code>timeout<\/code>|x-7864ae91<|累计耗时/);
+  assert.match(html, /title="x-7864ae91"[^>]*>已用 5\/8 次调用 · 本轮用时 00:04:18/);
+  assert.deepEqual(evidenceCalls.at(-1), ["dz", true, true], "the receipt is asked for only what it adds");
+});
+
+test("a finished round has one details toggle: 详细记录 holds the log, the extra details and the budget", async () => {
+  const { MessageExecutionStatus } = await import("../apps/studio-web/src/features/workspaces/MessageExecutionStatus.js");
+  const at = (s: number) => new Date(Date.UTC(2026, 10, 30, 7, 36, s)).toISOString();
+  const execution: any = { id: "x-1", rootMessageId: "root", ownerParticipantId: "g", revision: 3, state: "failed", budget: { calls: 3, maxCalls: 8, elapsedMs: 238000, maxDurationMs: 300000 },
+    delegations: [{ id: "b", ownerParticipantId: "z", state: "failed", dependsOn: [], dispatchMessageId: "dz" }] };
+  const conversation: any = { state: "active", participants: [{ id: "g", name: "gpt", enabled: true }, { id: "z", name: "glm", enabled: true }],
+    transport: { queue: { frozen: false }, messages: [{ id: "root", text: "q", addressedParticipantIds: ["g", "z"], routing: { mode: "coordinated", version: 2, coordinatorParticipantId: "g" }, deliveries: [{ participantId: "g", turnId: "t0" }], attempts: [{ id: "t0", state: "succeeded" }] },
+      { id: "dz", deliveries: [{ participantId: "z", turnId: "tz", state: "failed" }], attempts: [{ id: "tz", state: "failed", code: "timeout", startedAt: at(0), endedAt: at(58) }] }] } };
+  const render = (open: boolean, state = "failed") => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MessageExecutionStatus, { execution: { ...execution, state, ...(state === "completed" ? { delegations: [{ ...execution.delegations[0], state: "done" }] } : {}) }, conversation, onCommand: async () => {},
+    renderRetry: () => null, log: { open, onToggle() {}, member: (id: string) => id === "z" ? "glm" : "gpt", records: () => [{ id: "e", at: at(58), participantId: "z", action: "调用超时，未提交回复" }] } } as any)));
+  const closed = render(false);
+  assert.equal((closed.match(/详细记录/g) ?? []).length, 1); assert.doesNotMatch(closed, /查看详情/);
+  assert.ok(closed.indexOf("调用 58 秒后") < closed.indexOf("详细记录"), "reason first, then the single actions row");
+  const open = render(true);
+  assert.match(open, /class="execution-detail-body is-log"><ol class="round-activity-list"[^]*glm <\/strong>调用超时/);
+  assert.doesNotMatch(open, /<strong>glm<\/strong> · 未完成/, "the log already lists the member's step");
+  assert.match(open, /已用 3\/8 次调用 · 本轮用时 00:03:58/);
+  // A clean finish keeps just the log toggle.
+  assert.match(render(false, "completed"), /class="round-activity"><div class="round-activity-heading"><button[^>]*>详细记录/);
+});
+
+test("a budget wait offers to add only what ran out", async () => {
+  const { MessageExecutionStatus } = await import("../apps/studio-web/src/features/workspaces/MessageExecutionStatus.js");
+  const render = (budget: any) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MessageExecutionStatus, {
+    execution: { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 1, state: "waiting", waitingReason: "budget", budget, delegations: [] },
+    conversation: { state: "active", participants: [{ id: "a", name: "A", enabled: true }], transport: { queue: { frozen: false }, messages: [] } }, onCommand: async () => {} } as any)));
+  assert.match(render({ calls: 3, maxCalls: 8, elapsedMs: 280000, maxDurationMs: 300000 }), />再加 5 分钟并继续</);
+  assert.match(render({ calls: 7, maxCalls: 8, elapsedMs: 100000, maxDurationMs: 300000 }), />再加 8 次调用并继续</);
+  assert.match(render({ calls: 8, maxCalls: 8, elapsedMs: 300000, maxDurationMs: 300000 }), />再加 8 次调用 和 5 分钟并继续</);
+});
+
+test("an empty workspace in the sidebar offers 移除, and one with conversations does not", () => {
+  const workspaces: any[] = [{ id: "empty", path: "/tmp/empty", label: "am-web-demo", dev: 1, ino: 1 }, { id: "busy", path: "/tmp/busy", label: "agentmesh", dev: 1, ino: 2 }];
+  const conversations: any[] = [{ workspaceId: "busy", id: "c1", title: "兄弟们，你们好哇", state: "active", lastChatAt: null }];
+  const view = (onRemoveWorkspace?: () => void) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(WorkspaceView, {
+    workspaces, conversations, tools: [], onSelect: () => {}, onCreate: () => {}, ...(onRemoveWorkspace ? { onRemoveWorkspace } : {}) } as any)));
+  const html = view(() => {});
+  // Rendered through WorkspaceView, so the callback must reach the sidebar.
+  const empty = html.slice(html.indexOf('aria-label="工作空间 am-web-demo"'), html.indexOf('aria-label="工作空间 agentmesh"'));
+  assert.match(empty, /还没有会话<\/span><button type="button" class="workspace-remove-link"[^>]*>移除<\/button>/);
+  assert.doesNotMatch(html.slice(html.indexOf('aria-label="工作空间 agentmesh"')), /workspace-remove-link/);
+  assert.doesNotMatch(view(), /workspace-remove-link/, "no button without a handler");
 });

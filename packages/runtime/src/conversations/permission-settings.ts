@@ -13,6 +13,30 @@ export function effectivePermissionMode(value: Conversation, participantId: stri
   return planOnly ? "read-only" : member.permissionMode ?? value.permissionMode;
 }
 
+/** A delegated step the coordinator marked as analysis only runs read-only, so it can run alongside others. */
+export function readOnlyStep(value: Conversation, message: Message): boolean {
+  if (!message.delegationId || !message.executionId) return false;
+  return value.executions?.find(e => e.id === message.executionId)?.delegations.find(d => d.id === message.delegationId)?.writes === false;
+}
+
+/** Whether the member asks the person before each change or command: its own choice, else the team's.
+ * Read-only members never change anything, so they never ask. */
+export function effectiveConfirmChanges(value: Conversation, participantId: string, mode: ConversationPermissionMode | undefined): boolean {
+  if (!mode || mode === "read-only") return false;
+  const member = value.participants.find(member => member.enabled && member.id === participantId);
+  return member?.confirmChanges ?? value.confirmChanges ?? false;
+}
+
+/** Commands always ask for the network; each tool's own sandbox decides whether it can use it. */
+export function effectiveCommandNetwork(_value: Conversation, _participantId: string, _mode: ConversationPermissionMode | undefined): boolean {
+  return true;
+}
+
+/** Network is no longer a session setting: a read-only step runs exactly like the member's own level. */
+export function stepCommandNetwork(_value: Conversation, _participantId: string, _mode: ConversationPermissionMode | undefined): boolean {
+  return true;
+}
+
 /** An execution retry is a new root message; follow its original request, not arbitrary context references. */
 export function isPlanOnlyRequest(value: Conversation, message: Message): boolean {
   const seen = new Set<string>();
@@ -80,6 +104,9 @@ export function setPermissionMode(value: Conversation, command: PermissionComman
     }
     pinPermissionRoot(value, workspace);
     value.permissionMode = command.permissionMode;
+    if (command.permissionMode === "read-only") delete value.confirmChanges;
+    else if (command.confirmChanges === true) value.confirmChanges = true;
+    else if (command.confirmChanges === false) delete value.confirmChanges;
     return;
   }
   const member = value.participants.find(member => member.enabled && member.id === command.participantId);
@@ -91,4 +118,7 @@ export function setPermissionMode(value: Conversation, command: PermissionComman
   pinPermissionRoot(value, workspace);
   if (command.permissionMode) member.permissionMode = command.permissionMode;
   else delete member.permissionMode;
+  if (next === "read-only") delete member.confirmChanges;
+  else if (command.confirmChanges === null) delete member.confirmChanges;
+  else if (command.confirmChanges !== undefined) member.confirmChanges = command.confirmChanges;
 }

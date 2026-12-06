@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import type { ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
 import { formatLocalDateTime } from "../../app/time.js";
-import { MemberEditor, MemberHistoryIsolation, type HistoryCapability } from "./NewConversation.js";
+import { MemberEditor } from "./NewConversation.js";
+import { levelOf } from "./SessionPermissions.js";
 import { defaultConversationToolId, memberProfileErrorMessage, type MemberChoice } from "./model.js";
 import { useToolCatalog } from "./useToolCatalog.js";
 import { isRuntimeConnectionError } from "./connection.js";
@@ -29,13 +30,10 @@ export async function loadAllInviteHistory(client: StudioApiClient, snapshot: Co
   return ids;
 }
 
-export function inviteHistoryBlockReason(snapshot: ConversationView | undefined, selected: string[], capability?: HistoryCapability): string | undefined {
+export function inviteHistoryBlockReason(snapshot: ConversationView | undefined, selected: string[]): string | undefined {
   if (!snapshot) return undefined;
-  const count = historyBoundary(snapshot);
   if (selected.length > 1000) return "最多选择 1000 条记录，请只勾选需要的记录。";
-  if (count === 0 || selected.length === count && new Set(selected).size === count || capability?.state === "verified") return undefined;
-  if (!capability || capability.state === "running") return "正在读取工具配置…";
-  return capability.error ?? "当前 CLI 版本或配置无法隐藏旧历史，请检查工具设置。";
+  return undefined;
 }
 
 export async function loadInviteHistory(client: StudioApiClient, workspaceId: string, conversationId: string, selected: string[] = []) {
@@ -70,7 +68,6 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
   const [member, setMember] = useState<MemberChoice>({ name: "", toolId: "", model: "", reasoningEffort: "none", nameCustomized: false });
   const [operation, setOperation] = useState<"refresh" | "selectAll" | "invite">(), [error, setError] = useState<string>(), [notice, setNotice] = useState<string>(), [needsRefresh, setNeedsRefresh] = useState(false);
   const busy = operation !== undefined;
-  const [capability, setCapability] = useState<HistoryCapability>();
   const generation = useRef(0);
   const refresh = async (id: string, selection: string[]) => {
     const request = ++generation.current;
@@ -84,7 +81,7 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
     finally { if (request === generation.current) setOperation(undefined); }
   };
   useEffect(() => {
-    setSelected([]); setCapability(undefined); setMessages([]); setSnapshot(undefined); setError(undefined); setNotice(undefined); setOperation(undefined); setNeedsRefresh(false);
+    setSelected([]); setMessages([]); setSnapshot(undefined); setError(undefined); setNotice(undefined); setOperation(undefined); setNeedsRefresh(false);
     if (opened && conversation) {
       void refresh(conversation.id, []);
       setMember({ name: "", toolId: defaultConversationToolId(tools), model: "", reasoningEffort: "none", nameCustomized: false });
@@ -96,8 +93,7 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
   }, [opened, tools]);
   const count = snapshot ? historyBoundary(snapshot) : 0;
   const allSelected = count > 0 && selected.length === count && new Set(selected).size === count;
-  const needsIsolation = !!snapshot && count > 0 && !allSelected;
-  const historyBlockReason = inviteHistoryBlockReason(snapshot, selected, capability);
+  const historyBlockReason = inviteHistoryBlockReason(snapshot, selected);
   const selectAll = async (checked: boolean) => {
     if (!snapshot || busy) return;
     setError(undefined); setNotice(undefined);
@@ -124,7 +120,7 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
   };
   return <Modal opened={opened} onClose={onClose} title="邀请成员" size="var(--studio-dialog-form)" classNames={{ content: "invite-member-modal", header: "invite-member-header", body: "invite-member-body" }}>
     <div className="invite-member-scroll">
-      <MemberEditor sessionMode={snapshot?.permissionMode} member={member} tools={tools} client={client} plain showHistoryIsolation={false} onChange={next => { if (next.toolId !== member.toolId || next.model !== member.model || next.reasoningEffort !== member.reasoningEffort) setCapability(undefined); setMember(next); }} />
+      <MemberEditor sessionLevel={levelOf(snapshot?.permissionMode, snapshot?.confirmChanges)} member={member} tools={tools} client={client} plain onChange={setMember} />
       <section className="invite-history-section" aria-label="提供给新成员的历史记录">
         <div className="invite-history-heading"><h3>提供给新成员的聊天记录</h3>
           <span className="invite-history-description">已勾选 {selected.length} / {snapshot ? count : "…"} 条{count > historyLimit && ` · 显示最近 ${messages.length} 条`}</span>
@@ -145,8 +141,7 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
             </tr>; })}</tbody>
           </table>
         </div>
-        <MemberHistoryIsolation member={member} client={client} onCapability={setCapability} compact needed={needsIsolation} reason={historyBlockReason}/>
-        {!needsIsolation && historyBlockReason && <div className="invite-history-status" role="status"><span className="invite-status-icon" aria-hidden="true">i</span><span>{historyBlockReason}</span></div>}
+        {historyBlockReason && <div className="invite-history-status" role="status"><span className="invite-status-icon" aria-hidden="true">i</span><span>{historyBlockReason}</span></div>}
         {error ? <ConversationErrorNotice message={error}/> : notice && <div className="invite-feedback" role="status"><span className="invite-status-icon" aria-hidden="true">!</span><span>{notice}</span></div>}
       </section>
     </div>

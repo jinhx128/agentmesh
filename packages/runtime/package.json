@@ -1,6 +1,6 @@
 {
   "name": "@agentmesh/runtime",
-  "version": "0.3.5",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "Local AgentMesh runtime for packet IO, workflows, release gates, and readiness probes.",
@@ -12,7 +12,8 @@
     "./src/*": "./src/*"
   },
   "dependencies": {
-    "@agentmesh/core": "0.3.5",
+    "@agentmesh/core": "1.0.0",
+    "@anthropic-ai/claude-agent-sdk": "0.3.333",
     "sax": "1.6.1",
     "sharp": "0.35.5",
     "unpdf": "1.9.1",

@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { inviteErrorMessage, loadInviteHistory } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
 import { createStudioApiClient, StudioApiError } from "../apps/studio-web/src/api/client.js";
-import { historyCapabilityText } from "../apps/studio-web/src/features/workspaces/NewConversation.js";
 import * as invitation from "../apps/studio-web/src/features/workspaces/InviteMember.js";
 
 const messages = Array.from({ length: 40 }, (_, i) => ({ id: `m${i + 1}`, sequence: i + 1, text: `消息 ${i + 1}` }));
@@ -51,15 +50,6 @@ test("invitation errors explain conflicts and refresh failures in Chinese withou
   assert.doesNotMatch(inviteErrorMessage(new Error("CONTROL_PROVIDER_UNVERIFIED")), /历史隔离|核对工具和模型/);
 });
 
-test("history support reports configuration failures without a manual probe or paid-call prompt", () => {
-  assert.equal(historyCapabilityText({ state: "verified" }), "");
-  assert.match(historyCapabilityText({ state: "unverified" }), /CLI.*版本.*配置/);
-  assert.match(historyCapabilityText({ state: "running" }), /读取工具配置/);
-  const unsupported = historyCapabilityText({ state: "unverified", code: "ISOLATION_PROBE_UNSUPPORTED" });
-  assert.match(unsupported, /CLI.*版本.*配置/);
-  assert.doesNotMatch(unsupported, /ISOLATION_PROBE_UNSUPPORTED|先验证/);
-});
-
 test("all-history invitation resolves every message within the approved boundary, beyond the visible 30", async () => {
   const loadAll = (invitation as any).loadAllInviteHistory;
   assert.equal(typeof loadAll, "function");
@@ -90,31 +80,4 @@ test("all-history invitation rejects missing pages and the existing 1000-message
   assert.equal(requests, 1);
   assert.deepEqual(await loadAll(client, { ...snapshot, transport: { ...snapshot.transport, messageCount: 0 } }), []);
   assert.equal(requests, 1);
-});
-
-test("history grants require automatic support for zero or partial history and preserve explicit full selection", () => {
-  const reason = (invitation as any).inviteHistoryBlockReason;
-  assert.equal(typeof reason, "function");
-  const snapshot = { transport: { messageCount: 2, messages: [] } }, unsupported = { state: "unverified", code: "ISOLATION_PROBE_UNSUPPORTED" };
-  assert.match(reason(snapshot, [], unsupported), /工具设置/);
-  assert.match(reason(snapshot, ["m1"], unsupported), /工具设置/);
-  assert.equal(reason(snapshot, ["m1", "m2"], unsupported), undefined);
-  assert.equal(reason(snapshot, [], { state: "verified" }), undefined);
-  assert.match(reason(snapshot, [], { state: "unverified" }), /工具设置/);
-  assert.equal(reason({ transport: { messageCount: 0, messages: [] } }, [], unsupported), undefined);
-  assert.match(reason({ transport: { messageCount: 1001, messages: [] } }, Array.from({ length: 1001 }, (_, i) => `m${i}`), unsupported), /1000/);
-  assert.match(reason({ transport: { messageCount: 1001, messages: [] } }, [], unsupported), /工具设置/);
-  assert.match(reason({ transport: { messageCount: 1001, messages: [] } }, [], { state: "unverified" }), /工具设置/);
-  assert.equal(reason({ transport: { messageCount: 1001, messages: [] } }, ["m1001"], { state: "verified" }), undefined);
-});
-
-test("deselecting one record revokes full-history eligibility and duplicate IDs cannot fake all-selected", () => {
-  const reason = (invitation as any).inviteHistoryBlockReason;
-  const snapshot = { transport: { messageCount: 65, messages: [] } };
-  const ids = Array.from({ length: 65 }, (_, i) => `m${i + 1}`);
-  const unsupported = { state: "unverified", code: "ISOLATION_PROBE_UNSUPPORTED" };
-  assert.equal(reason(snapshot, ids, unsupported), undefined);
-  assert.match(reason(snapshot, ids.slice(1), unsupported), /工具设置/);
-  assert.match(reason(snapshot, Array(65).fill("m1"), unsupported), /工具设置/);
-  assert.equal(reason(snapshot, ids.slice(1), { state: "verified" }), undefined);
 });

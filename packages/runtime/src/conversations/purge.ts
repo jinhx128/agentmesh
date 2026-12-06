@@ -52,11 +52,8 @@ export async function purgeConversationData(store: ConversationStorage, workspac
   if (existsSync(sessions)) for (const name of readdirSync(sessions)) {
     const directory = path.join(sessions, name), binding = privateJson(path.join(directory, "binding.json"));
     if (binding?.roomId === conversationId && binding?.workspace === workspace.path) {
-      const nativeRoot = path.join(path.dirname(store.root), path.basename(store.root) + ".provider-sessions", "codex");
-      if (/^[a-f0-9]{64}$/.test(name)) removeDirectoryWithin(nativeRoot, path.join(nativeRoot, name));
-      const antigravityRoot = path.join(path.dirname(store.root), path.basename(store.root) + ".provider-sessions", "antigravity");
-      if (/^[a-f0-9]{64}$/.test(name)) removeDirectoryWithin(antigravityRoot, path.join(antigravityRoot, name));
-      for (const toolId of ["claude-code-cli", "opencode-cli"]) {
+      // Each member's private CLI home, caches and temporary files (see nativeStateDirectory).
+      for (const toolId of ["codex-cli", "claude-code-cli", "opencode-cli", "antigravity-cli"]) {
         const root = path.join(path.dirname(store.root), path.basename(store.root) + ".provider-sessions", toolId);
         if (/^[a-f0-9]{64}$/.test(name)) removeDirectoryWithin(root, path.join(root, name));
       }

@@ -1,6 +1,6 @@
 {
   "name": "@jinhx128/agentmesh",
-  "version": "0.3.5",
+  "version": "1.0.0",
   "private": false,
   "type": "module",
   "description": "CLI for orchestrating local AI coding agents through traceable run packets.",
@@ -60,6 +60,7 @@
     "vite": "^8.0.16"
   },
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.333",
     "@modelcontextprotocol/sdk": "1.29.0",
     "node-pty": "1.1.0",
     "sax": "1.6.1",
@@ -67,6 +68,6 @@
     "smol-toml": "^1.6.1",
     "unpdf": "1.9.1",
     "yauzl": "3.4.0",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   }
 }

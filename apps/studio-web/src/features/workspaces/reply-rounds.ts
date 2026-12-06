@@ -85,7 +85,7 @@ export function replyRows(entries: ConversationTimelineEntry[], lookup: Readonly
 }
 
 /** Quote submitted prose verbatim (apart from Markdown decoration); never infer a position from a task or status. */
-function replyExcerpt(text: string): string | undefined {
+export function replyExcerpt(text: string): string | undefined {
   const prose = text.split(/```|~~~/).filter((_, i) => i % 2 === 0).flatMap(chunk => chunk.split(/\r?\n/))
     .map(line => line.trim().replace(/^(?:#{1,6}|[-+*])\s+/, "").replace(/\*\*/g, ""))
     .filter(line => line && !/^(?:\||>|_used_:|---|https?:\/\/)/.test(line) && !/[:：]$/.test(line));
@@ -128,6 +128,26 @@ export function coordinatorReport(round: ReplyRound | undefined, message: Timeli
   const quotes = [...excerpts].map(([id, lines]) => `- ${member(id)}：${[...lines].join("；")}`);
   const details = split < 0 ? "\n" + message.text : message.text.slice(split + divider.length);
   return `${head}\n${facts}${quotes.length ? "\n\n成员回复摘录：\n\n" + quotes.join("\n") : ""}\n${divider}${details}`;
+}
+
+/** One assigned member's outcome in a coordinated round that ended without its summary. */
+export interface UnfinishedResult { participantId: string; done: boolean; excerpt?: string }
+
+/**
+ * What the members handed back when a coordinated round ended without the coordinator's summary,
+ * so their finished work is not hidden behind its failure. Undefined while the round still runs or once it has a summary.
+ */
+export function unfinishedResults(round: ReplyRound, lookup: ReadonlyMap<string, TimelineMessage>): UnfinishedResult[] | undefined {
+  const coordinator = round.root?.routing?.mode === "coordinated" ? round.root.routing.coordinatorParticipantId : undefined;
+  if (round.final || !coordinator || !round.executions.length) return;
+  if (round.executions.some(e => !["completed", "failed", "cancelled"].includes(e.state))) return;
+  const results = new Map<string, UnfinishedResult>();
+  for (const e of round.executions) for (const step of e.delegations) {
+    const reply = step.state === "done" && step.resultMessageId ? lookup.get(step.resultMessageId) : undefined;
+    const excerpt = reply && !reply.internal ? replyExcerpt(reply.text) : undefined;
+    results.set(step.ownerParticipantId, { participantId: step.ownerParticipantId, done: step.state === "done", ...(excerpt ? { excerpt } : {}) });
+  }
+  return results.size ? [...results.values()] : undefined;
 }
 
 export function roundMembers(round: ReplyRound) {

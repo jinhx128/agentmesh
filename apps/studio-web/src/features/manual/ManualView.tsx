@@ -31,7 +31,7 @@ export const MANUAL_SECTIONS: ManualSection[] = [
         body: "Desktop、CLI、SDK 和外部客户端 Skill 是可选入口，它们通过认证代理连接共享 runtime。",
         details: [
           "Desktop 内置 app-managed runtime，不要求另装全局 AgentMesh CLI。",
-          "关闭桌面窗口或选择「退出」会显示正在进行的工作。点「取消」可回到会话，点「停止并退出」会停止本机共享服务。",
+          "关闭窗口只断开界面，后台工作继续；关闭窗口或选择「退出」会显示正在进行的工作。点「取消」可回到会话，点「停止并退出」会停止本机共享服务。",
           "CLI 和 SDK 可在没有 GUI 时打开工作空间、创建会话、发送消息、读取事件和检查 Call/Run。",
           "公共 SDK 目标 `@jinhx128/agentmesh-sdk` 只连接已运行服务，不启动服务或复制 provider 凭据。",
         ],

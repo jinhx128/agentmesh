@@ -12,7 +12,7 @@ export type MessageRouting = { version: 1 | 2; mode: "direct"; primaryRevision: 
 export interface ControlCapabilityStatus { state: "unverified" | "running" | "verified" | "failed"; code?: string }
 export interface CreateConversation {
   permissionMode?: ConversationPermissionMode; confirmedFullAccess?: boolean;
-  workspaceId: string; title: string; mode: "single" | "team"; primaryParticipantIndex: number; primaryCoordination?: boolean;
+  workspaceId: string; title: string; mode: "single" | "team"; primaryParticipantIndex: number; primaryCoordination?: boolean; commandNetwork?: boolean; confirmChanges?: boolean;
   participants: Array<{ profileId: string; name: string; permissionMode?: ConversationPermissionMode; responsibility?: string; profile?: { toolId: string; model: string; reasoningEffort: string } }>;
 }
 export interface Receipt { conversationId: string; revision: number; sequence: number; messageId?: string; controlState?: "stopping" | "paused" | "deleted" | "waiting_reconcile" }
@@ -31,8 +31,8 @@ export interface ExecutionResult { stdout: string; stderr: string; exitCode: num
 export interface ActivityRecord { id: string; kind: "call" | "run"; workspaceId: string; conversationId: string | null; workItemId: string | null; status: string; artifactRef: string; result?: ExecutionResult }
 export type ExecutionCommand = "call" | "run" | "flow.run" | "flow.dispatch" | "flow.retry" | "flow.resume" | "flow.attach" | "flow.prompt" | "flow.status" | "flow.events" | "calls.mark" | "calls.select" | "packet.validate" | "packet.status" | "packet.events" | "packet.artifacts" | "release-check.summary";
 export interface FileGrant {participantId:string;path:string;kind:"file"|"directory";access:"read"|"edit";epoch?:number}
-export type ConversationCommand = { kind: "registry.trust"; origin: string; trusted: boolean } | { kind: "permission.set"; permissionMode: ConversationPermissionMode; confirmedFullAccess?: boolean }
-  | { kind: "member.permission.set"; participantId: string; permissionMode: ConversationPermissionMode | null; confirmedFullAccess?: boolean } | {kind:"files.configure";expectedScopeRevision:number;grants:FileGrant[];replaceSessions?:Array<{participantId:string;expectedEpoch:number}>} | ({ kind: "send" | "intent.submit"; text: string; participantIds?: string[] } & MessageRoutingOptions) | { kind: "intent.resolve"; messageId: string; decision: "chat" | "work.create" | "retry_classification" | "confirm_control"; participantIds?: string[]; expectedWorkRevision?: number; expectedAuthorityRevision?: number; expectedResultRevision?: number }
+export type ConversationCommand = { kind: "permission.set"; permissionMode: ConversationPermissionMode; confirmedFullAccess?: boolean; confirmChanges?: boolean }
+  | { kind: "member.permission.set"; participantId: string; permissionMode: ConversationPermissionMode | null; confirmedFullAccess?: boolean; confirmChanges?: boolean | null }| ({ kind: "send" | "intent.submit"; text: string; participantIds?: string[] } & MessageRoutingOptions) | { kind: "intent.resolve"; messageId: string; decision: "chat" | "work.create" | "retry_classification" | "confirm_control"; participantIds?: string[]; expectedWorkRevision?: number; expectedAuthorityRevision?: number; expectedResultRevision?: number }
   | { kind: "pause" | "resume" | "delete" } | { kind: "retry"; messageId: string; replacement?: { participantId: string; expectedEpoch: number } }
   | { kind: "execution.retryCoordinated"; executionId: string }
   | { kind: "execution.control"; executionId: string; action: "pause" | "resume" | "cancel"; expectedExecutionRevision: number; text?: string; allowance?: { calls: number; durationMs: number } }
@@ -45,6 +45,12 @@ export type ConversationCommand = { kind: "registry.trust"; origin: string; trus
   | { kind: "attachment.add"; attachment: { id: string; name: string; mimeType: string; size: number; contentHash: string; source: unknown; permissions: Array<{ participantId: string; access: "read" | "edit" }> } }
   | { kind: "attachment.permissions"; attachmentId: string; expectedPermissionRevision: number; permissions: Array<{ participantId: string; access: "read" | "edit" }>; replaceSessions?: Array<{ participantId: string; expectedEpoch: number }> }
   | { kind: "coordination.set"; enabled: boolean }
+  | { kind: "network.set"; commandNetwork: boolean }
+  | { kind: "member.execution.set"; participantId: string; commandNetwork?: boolean | null; confirmChanges?: boolean | null; userExtensions?: boolean }
+  | { kind: "confirm.set"; confirmChanges: boolean }
+  | { kind: "approval.answer"; approvalId: string; decision: "allow" | "allow_request" | "deny"; message?: string }
+  | { kind: "question.answer"; questionId: string; action: "submit" | "skip"; answers?: Record<string, string[]> }
+  | { kind: "request.duration.set"; durationMs: 300000 | 600000 | 900000 | 1800000 }
   | { kind: "primary.set"; targetParticipantId: string; expectedPrimaryRevision?: number }
   | { kind: "member.remove"; participantId: string; replacementParticipantId?: string; pendingMessages?: { kind: "cancel" } | { kind: "redirect"; participantId: string } }
   | { kind: "member.config"; participantId: string; expectedEpoch?: number; replaceSession?: boolean; profile: { toolId: string; model: string; reasoningEffort: string } }
@@ -57,13 +63,29 @@ export type ConversationCommand = { kind: "registry.trust"; origin: string; trus
 export type WorkControlCommand = { kind: "work.control"; workItemId: string; action: "pause" | "resume" | "cancel" | "progress"; expectedWorkRevision: number; expectedAuthorityRevision: number };
 export interface MessageEvidence { messageId: string; code: string; reason: string; canRetry: boolean; nextAction: string;
   attempts: Array<{ id: string; epoch: number; state: string; code: string | null; cliError?: string; unspawned: boolean; startedAt: string | null; endedAt: string | null }> }
+/** One native tool call a member made in an attempt. */
+/** A member's question before a change or command, and what the person decided. */
+export interface ConversationApproval { id: string; turnId: string; participantId: string; messageId: string; executionId?: string; kind: "command" | "edit" | "other";
+  title: string; detail?: string; state: "pending" | "allowed" | "denied" | "expired" | "cancelled"; scope?: "once" | "request"; message?: string; createdAt: string; decidedAt?: string }
+/** A member's questions through its tool's own ask feature, and the person's answers. */
+export interface ConversationQuestion { id: string; turnId: string; participantId: string; messageId: string; executionId?: string;
+  questions: { id: string; header: string; question: string; options: { label: string; description?: string }[]; multiple: boolean; other: boolean; secret: boolean }[];
+  state: "pending" | "answered" | "skipped" | "expired" | "cancelled"; answers?: Record<string, string[]>; createdAt: string; decidedAt?: string }
+export interface ConversationToolCall { kind: "command" | "edit" | "read" | "search" | "web" | "other"; title: string; status: "succeeded" | "failed" | "denied"; detail?: string }
+
 export interface ConversationView {
-  trustedPackageOrigins?: string[];
   permissionMode?: ConversationPermissionMode;
+  /** Whether commands members run may reach the network; absent follows the level's default. */
+  commandNetwork?: boolean;
+  confirmChanges?: boolean;
+  approvals?: ConversationApproval[];
+  questions?: ConversationQuestion[];
   id: string; workspaceId: string; title: string; state: "active" | "paused" | "deleted"; revision: number;
   pendingControl?: { kind: "pause" | "delete"; requestId: string; requestedAt: string; state: "stopping" | "waiting_reconcile" };
-  executionRootId?:string|null; executionRoot?:{id:string;path:string;kind:"source"|"worktree"}; fileScope?:{revision:number;grants:FileGrant[]};
+  executionRootId?:string|null; executionRoot?:{id:string;path:string;kind:"source"|"worktree"};
   primaryParticipantId: string; primaryRevision: number; primaryCoordination?: boolean;
+  /** Each new request's run time, all its calls together; absent means 5 minutes. */
+  requestDurationMs?: number;
   capabilities?: { routingVersions: number[]; messageRevisions?: boolean };
   lastUserMessageId?: string | null;
   editableMessageId?: string | null;
@@ -74,7 +96,7 @@ export interface ConversationView {
   work?: Array<{ goal: { id: string; title: string; state: string; revision: number }; authority: { originMessageId?:string|null; coordinatorParticipantId: string; authorityRevision: number }; tasks: Array<{ id: string; title: string; state: string; ownerId: string | null; revision: number }>; resultRevision?: number; resultMessageId?: string | null }>;
   executions?: MessageExecution[];
   historyGrants?: Array<{ id: string; recipientParticipantId: string; boundarySequence: number; selectedMessageIds: string[]; summaryRef: string | null; sourceRefs: string[]; scopeRevision: number; epoch: number }>;
-  participants: Array<{ id: string; profileId: string; name: string; permissionMode?: ConversationPermissionMode; responsibility?: string; enabled: boolean; sessionEpoch: number; configRevision?: number; historyIsolation?: "opencode2-v1" | "codex-v1"; profile?: { toolId: string; model: string; reasoningEffort: string };
+  participants: Array<{ id: string; profileId: string; name: string; permissionMode?: ConversationPermissionMode; commandNetwork?: boolean; confirmChanges?: boolean; userExtensions?: boolean; responsibility?: string; enabled: boolean; sessionEpoch: number; configRevision?: number; profile?: { toolId: string; model: string; reasoningEffort: string };
     pendingConfig?: { profile: { toolId: string; model: string; reasoningEffort: string }; revision: number; expectedEpoch: number; replaceSession: boolean } }>;
   transport?: {
     queue: { frozen: boolean; reason: "none" | "service_restart" | "user" | "deleted"; ownerInstanceId: string };
@@ -85,7 +107,7 @@ export interface ConversationView {
       previousVersions?: Array<{ revision: number; text: string; addressedParticipantIds: string[]; attachmentIds: string[]; revisedAt: string }>;
       intentSource?: "natural" | "structured"; intentFailureCode?: string;
       deliveries?: Array<{ participantId: string; turnId: string; state: "starting" | "running" | "succeeded" | "failed" | "cancelled" | "unknown"; outputMessageId: string | null }>;
-      attempts?: Array<{ id: string; epoch: number; state: "queued" | "starting" | "running" | "succeeded" | "failed" | "cancelled" | "unknown"; code: string | null; cliError?: string; unspawned: boolean; startedAt: string | null; endedAt: string | null }>;
+      attempts?: Array<{ id: string; epoch: number; state: "queued" | "starting" | "running" | "succeeded" | "failed" | "cancelled" | "unknown"; code: string | null; cliError?: string; unspawned: boolean; startedAt: string | null; endedAt: string | null; tools?: ConversationToolCall[] }>;
       status: "queued" | "running" | "needs_user_choice" | "succeeded" | "failed" | "cancelled" | "unknown"; intentStatus?: "pending" | "classifying" | "classified" | "needs_user_choice" | "failed"; intentKind?: "chat" | "work.create" | "work.update" | "control" | "clarify"; intentProposal?: { kind?: "chat" | "work.create" | "work.update" | "control" | "clarify"; action?: string; targetWorkItemId?: string | null; explanation: string; ambiguity: "none" | "needs_user_choice"; proposedSteps: string[] };
       classificationAttempts?: Array<{ id: string; state: "running" | "succeeded" | "failed" | "unknown"; code: string | null; startedAt: string; endedAt: string | null; processGroup?: { pid: number; host: string } }> }>;
     events: ConversationEvent[];
@@ -101,7 +123,7 @@ export interface MessageExecution {
   nonParticipation?: Array<{ participantId: string; reason: string; sourceMessageId: string }>;
   manualClose?: { requestId: string; closedAt: string; resultUnverified: true; turnProofs: Array<{ turnId: string; evidenceHash: string }> };
   delegations: Array<{ id: string; parentId: string | null; ownerParticipantId: string; reviewerParticipantId: string | null; request: string; dependsOn: string[]; depth: number; revision: number;
-    state: "queued" | "running" | "waiting" | "reviewing" | "changes_requested" | "done" | "failed" | "cancelled"; inputMessageIds: string[]; dispatchMessageId: string | null; resultMessageId: string | null; reviewMessageId?: string | null; failureCode?: string }>;
+    state: "queued" | "running" | "waiting" | "reviewing" | "changes_requested" | "done" | "failed" | "cancelled"; inputMessageIds: string[]; dispatchMessageId: string | null; resultMessageId: string | null; reviewMessageId?: string | null; /** false: a read-only step that runs alongside others. */ writes?: boolean; failureCode?: string }>;
 }
 export interface ConversationExecutionRoot {id:string;path:string;kind:"source"|"worktree";workspaceId:string;dev:number;ino:number;volumeId?:string;birthtimeMs?:number}
 export interface ExecutionConfigure {operation:"configure";mode:"source"|"worktree";requestId:string;expectedRevision:number;repositoryId:string;expectedBase:string;includeDirtyPaths?:string[]}

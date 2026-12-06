@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, readFileSync, writeFileSync, lstatSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -9,12 +9,13 @@ import { ConversationExecutor, type ConversationTurnRunner } from "../packages/r
 import { conversationPrompt } from "../packages/runtime/src/conversations/prompt.js";
 import { controlMessageExecution, assertMessageExecutionTurn } from "../packages/runtime/src/conversations/message-executions.js";
 import { requestConversationControl } from "../packages/runtime/src/conversations/lifecycle.js";
-import { executeConversationFileActions } from "../packages/runtime/src/conversations/file-actions.js";
-import { assertFileCompletion } from "../packages/runtime/src/conversations/file-completion.js";
 import { workspaceFileService } from "../packages/runtime/src/workspaces/file-api.js";
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
 import { NativeConversationRunner } from "../packages/runtime/src/conversations/native-runner.js";
+import { allowFixtureWrites } from "../packages/runtime/src/conversations/native/boundary.js";
+// Fake CLIs record their calls in fixture directories under the system temporary directory.
+allowFixtureWrites(os.tmpdir());
 
 const done = (text: string, actions: any[] = []) => ({ state: "succeeded" as const, text, code: null, unspawned: false, startedAt: null, endedAt: null, workOutput: { text, disposition: "done" as const, actions } });
 const held = () => { let release!: () => void; const promise = new Promise<void>(r => { release = r; }); return { promise, release }; };
@@ -39,43 +40,6 @@ test("a direct request uses a bounded execution receipt without a goal, delivera
     assert.equal(execution.state, "completed"); assert.equal(execution.budget.calls, 1);
     assert.equal(current.work?.length ?? 0, 0); assert.equal(execution.goal, undefined); assert.equal(execution.tasks, undefined);
     assert.match(conversationPrompt(calls[0].conversation, calls[0].turn, calls[0].context), /actions/);
-  } finally { await executor.stop(); }
-}));
-
-test("direct file read, write and check commit bounded receipts and reject unauthorized delegated access", () => fixture(async (api, v) => {
-  const workspace = api.store.listClientWorkspaces()[0], stat = lstatSync(workspace.path);
-  v.executionRootId = `source:${workspace.id}`;
-  v.executionRoot = { id: v.executionRootId, workspaceId: workspace.id, path: workspace.path, dev: stat.dev, ino: stat.ino, kind: "source" };
-  v.fileScope = { revision: 1, grants: [{ participantId: "a", path: "", kind: "directory", access: "edit", epoch: 1 }] };
-  writeFileSync(path.join(workspace.path, "note.txt"), "before"); add(v, "edit"); await api.store.save(v);
-  let calls = 0, hash = "";
-  const executor = new ConversationExecutor(api, { async run({ conversation, turn }) {
-    calls++; assert.equal(turn.channel, "execution");
-    const actions = calls === 1 ? [{ operation: "read" as const, path: "note.txt" }]
-      : calls === 2 ? [{ operation: "write" as const, path: "note.txt", content: "after", expectedHash: hash }]
-      : calls === 3 ? [{ operation: "check" as const, path: "note.txt", contains: "after" }] : [];
-    if (!actions.length) {
-      assertFileCompletion(conversation, turn.executionId!, workspaceFileService(api.store, conversation)); return done("verified");
-    }
-    const result = await executeConversationFileActions(api, conversation, turn.id, actions);
-    assert.ok(!(result.results[0] as any).error); hash = result.sources[0].hash;
-    if (calls === 2) assert.throws(() => assertFileCompletion(api.store.read(v.workspaceId, v.id), turn.executionId!, workspaceFileService(api.store, conversation)), /FILE_CHECK_REQUIRED/);
-    return { ...done("tool result"), toolResults: result.results, fileSources: result.sources };
-  } });
-  try {
-    for (let i = 0; i < 6; i++) { await executor.tick(); await executor.idle(); }
-    const current = api.store.read(v.workspaceId, v.id);
-    assert.equal(calls, 4); assert.equal(current.executions![0].state, "completed"); assert.equal(current.work?.length ?? 0, 0);
-    assert.deepEqual(current.executions![0].files!.evidence.map(e => e.operation), ["read", "write", "check"]);
-    assert.equal(readFileSync(path.join(workspace.path, "note.txt"), "utf8"), "after");
-    writeFileSync(path.join(workspace.path, "note.txt"), "changed externally");
-    assert.throws(() => assertFileCompletion(current, current.executions![0].id, workspaceFileService(api.store, current)), /FILE_DELIVERY_CHANGED/);
-    // The root's file permission cannot authorize a different participant.
-    await api.update(v.workspaceId, v.id, value => { add(value, "read-secret", "b"); }, "fixture");
-    const other = new ConversationExecutor(api, { async run({ conversation, turn }) {
-      assert.equal(turn.channel, "control"); await assert.rejects(executeConversationFileActions(api, conversation, turn.id, [{ operation: "read", path: "note.txt" }]), /FILE_EXECUTION_NOT_AUTHORIZED/); return done("no access");
-    } });
-    try { await other.tick(); await other.idle(); } finally { await other.stop(); }
   } finally { await executor.stop(); }
 }));
 
@@ -236,31 +200,6 @@ test("cyclic delegation is atomic and confirmed cancellation ignores late action
     await executor.tick(); await executor.idle(); await executor.tick(); await executor.idle();
     current = api.store.read(v.workspaceId, v.id); assert.equal(current.executions![1].state, "cancelled"); assert.equal(current.executions![1].delegations.length, 0);
   } finally { await executor.stop(); }
-}));
-
-test("the native provider protocol executes ordinary-message file tools and resumes to a verified reply", () => fixture(async (api, v) => {
-  const { createHash } = await import("node:crypto");
-  const workspace = api.store.listClientWorkspaces()[0], stat = lstatSync(workspace.path), root = path.dirname(api.store.root), bin = path.join(root, "bin"), originalPath = process.env.PATH;
-  mkdirSync(bin); writeFileSync(path.join(workspace.path, "note.txt"), "before");
-  v.executionRootId = `source:${workspace.id}`; v.executionRoot = { id: v.executionRootId, workspaceId: workspace.id, path: workspace.path, dev: stat.dev, ino: stat.ino, kind: "source" };
-  v.fileScope = { revision: 1, grants: [{ participantId: "a", path: "", kind: "directory", access: "edit", epoch: 1 }] };
-  const outputs = [
-    { text: "read", disposition: "continue", actions: [], fileActions: [{ operation: "read", path: "note.txt" }] },
-    { text: "write", disposition: "continue", actions: [], fileActions: [{ operation: "write", path: "note.txt", content: "after", expectedHash: createHash("sha256").update("before").digest("hex") }] },
-    { text: "check", disposition: "continue", actions: [], fileActions: [{ operation: "check", path: "note.txt", contains: "after" }] },
-    { text: "verified reply", disposition: "done", actions: [] },
-  ];
-  const counter = path.join(root, "provider-count");
-  writeFileSync(path.join(bin, "claude"), `#!${process.execPath}\nimport fs from 'node:fs';const args=process.argv.slice(2);if(args.includes('--version'))console.log('fixture 1');else if(args.includes('--help'))console.log('--bare auto-memory --safe-mode --tools --session-id --resume');else{process.stdin.resume();process.stdin.on('end',()=>{const key=args.includes('--resume')?'--resume':'--session-id',id=args[args.indexOf(key)+1],file=${JSON.stringify(counter)},n=fs.existsSync(file)?Number(fs.readFileSync(file,'utf8')):0;fs.writeFileSync(file,String(n+1));console.log(JSON.stringify({type:'system',subtype:'init',cwd:process.cwd(),tools:[],mcp_servers:[],session_id:id}));console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,session_id:id,result:JSON.stringify(${JSON.stringify(outputs)}[n])}));});}`, { mode: 0o700 });
-  process.env.PATH = bin + path.delimiter + originalPath; add(v, "native-edit"); await api.store.save(v);
-  const executor = new ConversationExecutor(api, new NativeConversationRunner(api));
-  try {
-    for (let i = 0; i < 6; i++) { await executor.tick(); await executor.idle(); }
-    const current = api.store.read(v.workspaceId, v.id);
-    assert.equal(current.executions![0].state, "completed"); assert.equal(current.executions![0].budget.calls, 4);
-    assert.equal(current.work?.length ?? 0, 0); assert.equal(current.transport!.messages.at(-1)!.text, "verified reply");
-    assert.equal(readFileSync(path.join(workspace.path, "note.txt"), "utf8"), "after");
-  } finally { await executor.stop(); process.env.PATH = originalPath; }
 }));
 
 test("a pause between selection and claim preserves the queue; a changed execution root settles a preflight failure", () => fixture(async (api, v) => {

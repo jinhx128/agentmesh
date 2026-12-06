@@ -10,11 +10,10 @@ const reasons = {
   emptyText: "回复中的公开说明（text）为空。",
   actions: "分工指令（actions）的格式不符合要求。",
   disposition: "回复状态（disposition）缺失或无效。",
-  fileActions: "文件操作（fileActions）的格式不符合要求。",
   contextRead: "历史读取请求（contextRead）的格式不符合要求。",
   missingReview: "复核回复缺少复核结论（review）。",
-  fileConflict: "这次回复包含当前回合不允许执行的文件操作。",
   contextConflict: "同一条回复同时请求了读取历史和执行操作。",
+  repairRefused: "回复的格式有小错误，且包含分工、文件操作或复核结论；为避免误执行，没有自动修正。",
 } as const;
 
 export function responseDiagnostic(error: unknown): keyof typeof reasons | undefined {
@@ -22,12 +21,12 @@ export function responseDiagnostic(error: unknown): keyof typeof reasons | undef
   if (error instanceof ZodError) {
     const issue = error.issues[0], field = issue?.path[0];
     if (field === "text" && issue.code === "too_small" && issue.minimum === 1) return "emptyText";
-    if (field === "text" || field === "actions" || field === "disposition" || field === "fileActions" || field === "contextRead") return field;
+    if (field === "text" || field === "actions" || field === "disposition" || field === "contextRead") return field;
   }
   if (error instanceof Error) {
     if (error.message === "TASK_REVIEW_EVIDENCE_REQUIRED") return "missingReview";
-    if (error.message === "FILE_ACTION_INVALID") return "fileConflict";
     if (error.message === "CONTEXT_READ_ACTION_CONFLICT") return "contextConflict";
+    if (error.message === "RESPONSE_REPAIR_REFUSED") return "repairRefused";
   }
   return undefined;
 }

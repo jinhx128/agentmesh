@@ -12,7 +12,7 @@ import { conversationContext as buildContext } from "../packages/runtime/src/con
 async function fixture(run: (f: { api: ReturnType<typeof createConversationApi>; client: ConversationClient; w: string; c: string; activity: (query?: string) => Promise<Response>; timeline: (before?: number, limit?: number) => Promise<any> }) => Promise<void>) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-system-events-")));
   const workspace = path.join(root, "workspace"); mkdirSync(workspace);
-  const api = createConversationApi({ root: path.join(root, "authority"), validateProfile: async p => p, validateHistoryIsolation: async () => true });
+  const api = createConversationApi({ root: path.join(root, "authority"), validateProfile: async p => p });
   const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
   try {
     const client = new ConversationClient(service.endpoint), w = (await client.openWorkspace(workspace)).id;
@@ -115,11 +115,12 @@ test("history and attachment permissions report selected scope rather than claim
   assert.match(permissions.title, /report.txt/); assert.match(permissions.details.join(" "), /变更前：A：只读.*变更后：C：可编辑/);
   assert.equal((await client.messages(w, c)).messages.length, 1);
   value = await client.show(w, c);
-  await client.command(w, c, { kind: "files.configure", expectedScopeRevision: 0, grants: [{ participantId: a.id, path: "", kind: "directory", access: "read" }] }, "scope-before", value.revision);
+  await client.command(w, c, { kind: "network.set", commandNetwork: false }, "network-off", value.revision);
+  assert.match((await client.events(w, c)).events.at(-1)!.notice!.title, /命令联网/);
   value = await client.show(w, c);
-  await client.command(w, c, { kind: "files.configure", expectedScopeRevision: 1, grants: [{ participantId: added.id, path: "", kind: "directory", access: "edit" }] }, "scope-after", value.revision);
-  const files = (await client.events(w, c)).events.at(-1)!.notice!;
-  assert.match(files.details.join(" "), /变更前：.*A · 工作空间根目录 · 只读.*变更后：.*C · 工作空间根目录 · 可编辑/);
+  await client.command(w, c, { kind: "member.execution.set", participantId: added.id, commandNetwork: true }, "member-network", value.revision);
+  assert.match((await client.events(w, c)).events.at(-1)!.notice!.title, /C/);
+  assert.equal((await client.messages(w, c)).messages.length, 1);
 }));
 
 test("queue edits and cancellations are deduplicated by receipt and never become provider input", () => fixture(async ({ api, client, w, c }) => {

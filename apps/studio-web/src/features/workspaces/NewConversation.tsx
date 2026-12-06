@@ -1,14 +1,15 @@
-import { FullAccessConfirmation, fullAccessNames, MemberPermissionSelect, PermissionMenu, type SessionPermissionMode } from "./SessionPermissions.js";
+import { MemberSelect } from "./MemberSelect.js";
+import { FullAccessConfirmation, fullAccessNames, MemberPermissionSelect, PermissionMenu, permissionLevels, levelOf, type PermissionLevel, type SessionPermissionMode } from "./SessionPermissions.js";
 import { PrimaryCoordinationSwitch } from "./PrimaryCoordinationSwitch.js";
 import { MessageActionButton } from "./MessageActionButton.js";
 import { AttachmentPreview } from "./AttachmentPreview.js";
-import { Alert, Button, Group, Select, Stack, Text, Textarea, TextInput, Title, type ComboboxItem, type SelectProps } from "@mantine/core";
+import { Alert, Button, Group, Stack, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { AttachmentPickerButton, attachmentMimeType, draftFileError } from "./AttachmentComposer.js";
 import { useEffect, useRef, useState } from "react";
 import type { StudioApiClient } from "../../api/client.js";
 import { WorkspacePicker } from "./WorkspacePicker.js";
 import { ChevronIcon } from "./WorkspaceIcons.js";
-import { defaultConversationToolId, defaultMemberName, draftMemberIssue, MAX_DRAFT_MEMBERS, memberProfileErrorMessage, memberReasoningEfforts, removeDraftMember, type MemberChoice, type ToolOption, type WorkspaceMeta } from "./model.js";
+import { defaultConversationToolId, defaultMemberName, draftMemberIssue, MAX_DRAFT_MEMBERS, memberReasoningEfforts, removeDraftMember, type MemberChoice, type ToolOption, type WorkspaceMeta } from "./model.js";
 import { getToolCatalog } from "./tool-catalog.js";
 import { useToolCatalog } from "./useToolCatalog.js";
 import { ConversationErrorNotice } from "./ConversationErrorNotice.js";
@@ -17,28 +18,6 @@ import { conversationCreationFailure, conversationErrorMessage } from "./errors.
 
 const memberComboboxProps = { attributes: { dropdown: { "data-member-config-dropdown": true } } };
 const modelComboboxProps = { ...memberComboboxProps, width: "min(520px, calc(100vw - 32px))", position: "bottom-start" as const };
-
-function MemberSelect({ data, value, onChange, comboboxProps, ...props }: Omit<SelectProps, "data" | "allowDeselect" | "searchValue" | "onSearchChange" | "onDropdownClose" | "onDropdownOpen" | "dropdownOpened"> & { data: (string | ComboboxItem)[] }) {
-  const [search, setSearch] = useState<string>();
-  const [opened, setOpened] = useState(false);
-  const selected = data.find(option => (typeof option === "string" ? option : option.value) === value);
-  const label = typeof selected === "string" ? selected : selected?.label ?? "";
-  const close = () => { setOpened(false); setSearch(undefined); };
-  const submit = (nextValue: string) => {
-    const item = data.find(option => (typeof option === "string" ? option : option.value) === nextValue);
-    const option = typeof item === "string" ? { value: item, label: item } : item;
-    if (!option || option.disabled || props.disabled || props.readOnly) return;
-    if (nextValue === value) { close(); return; }
-    // Commit once and keep the menu open so the selected check is visible.
-    // Handle submission here instead of Select's automatic close/search cycle.
-    setSearch(undefined);
-    onChange?.(nextValue, option);
-  };
-  return <Select {...props} data={data} value={value} allowDeselect={false}
-    dropdownOpened={opened} onDropdownOpen={() => setOpened(true)} onDropdownClose={close}
-    comboboxProps={{ ...comboboxProps, onOptionSubmit: submit }}
-    searchValue={search ?? label} onSearchChange={setSearch}/>;
-}
 
 const newMember = (tools: ToolOption[]): MemberChoice => ({
   name: "",
@@ -80,9 +59,9 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
   workspaceId?: string;
   onWorkspace: (workspaceId: string) => void;
   onOpenWorkspace: (path: string) => Promise<WorkspaceMeta>;
-  onCreate: (title: string, members: MemberChoice[], primary: number, initialText: string, files: File[], primaryCoordination: boolean, permissionMode: SessionPermissionMode, confirmedFullAccess: boolean) => Promise<void>;
+  onCreate: (title: string, members: MemberChoice[], primary: number, initialText: string, files: File[], primaryCoordination: boolean, permissionMode: SessionPermissionMode, confirmedFullAccess: boolean, confirmChanges?: boolean) => Promise<void>;
 }) {
-  const [permissionMode, setPermissionMode] = useState<SessionPermissionMode>("workspace-write");
+  const [level, setLevel] = useState<PermissionLevel>("workspace-write");
   const [confirmNames, setConfirmNames] = useState<string[]>();
   const [primaryCoordination, setPrimaryCoordination] = useState(true);
   const directory = useToolCatalog(client);
@@ -192,11 +171,11 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
     const plan = /^\/先出方案(?:\s+|$)/.exec(prompt.trim());
     const task = plan ? prompt.trim().slice(plan[0].length).trim() : prompt.trim();
     if (plan && !task && !files.length) { setLocalError("请输入要规划的任务或选择附件"); return; }
-    const names = fullAccessNames(members, permissionMode);
-    if (!confirmed && (names.length || permissionMode === "full-access")) { setConfirmNames(names); return; }
+    const names = fullAccessNames(members, permissionLevels[level].mode);
+    if (!confirmed && (names.length || permissionLevels[level].mode === "full-access")) { setConfirmNames(names); return; }
     setConfirmNames(undefined);
     const generatedTitle = title.trim() || task.split(/\r?\n/, 1)[0].slice(0, 60) || "新会话";
-    try { await onCreate(generatedTitle, members, Number(primary), prompt.trim() || "请查看已发送的附件", files, primaryCoordination, permissionMode, confirmed); }
+    try { await onCreate(generatedTitle, members, Number(primary), prompt.trim() || "请查看已发送的附件", files, primaryCoordination, permissionLevels[level].mode, confirmed, permissionLevels[level].confirmChanges); }
     catch (failure) {
       const feedback = conversationCreationFailure(failure, members);
       setCreationFailure(feedback); setLocalError(feedback.message);
@@ -223,7 +202,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
       <Textarea ref={promptInput} aria-label="新会话输入" placeholder="随心输入要交办的内容…" autosize minRows={2} maxRows={5} value={prompt} onChange={event => { setPrompt(event.currentTarget.value); setLocalError(undefined); }} onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); addFiles(Array.from(event.clipboardData.files)); } }} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => { if (suggestPlan && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && (event.key === "Enter" || event.key === "Tab")) { event.preventDefault(); pickPlan(); return; } if (event.key === "Enter" && !event.shiftKey && !composing && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); void send(); } }}/>
       {suggestPlan && <button type="button" className="composer-routing-trigger" onClick={pickPlan}>先出方案 · 本条消息及其分工只读</button>}
       {readingFiles > 0 && <Text size="xs" c="dimmed">正在读取拖入的文件…</Text>}
-      <Group className="new-conversation-actions" justify="space-between" align="center"><Group gap="xs"><AttachmentPickerButton disabled={busy || readingFiles > 0} onClick={() => fileInput.current?.click()}/><PermissionMenu value={permissionMode} disabled={busy} onChange={setPermissionMode}/></Group><MessageActionButton action="send" primary loading={busy} disabled={(!prompt.trim() && !files.length) || busy || readingFiles > 0} onClick={() => void send()}/></Group>
+      <Group className="new-conversation-actions" justify="space-between" align="center"><Group gap="xs"><AttachmentPickerButton disabled={busy || readingFiles > 0} onClick={() => fileInput.current?.click()}/><PermissionMenu value={level} disabled={busy} onChange={setLevel}/></Group><MessageActionButton action="send" primary loading={busy} disabled={(!prompt.trim() && !files.length) || busy || readingFiles > 0} onClick={() => void send()}/></Group>
       <FullAccessConfirmation names={confirmNames} onClose={() => setConfirmNames(undefined)} onConfirm={() => void send(true)}/>
       {showConfig && <div ref={configRef} className="new-conversation-config">
         <div className="new-conversation-details-row">
@@ -233,7 +212,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
         </div>
         <MemberTabs members={members} active={activeMember} onSelect={setActiveMember} onAdd={addMember} onRemove={removeMember}/>
         <div className="new-conversation-config-body">
-          {members[activeMember] ? <div id={`conversation-member-panel-${activeMember}`} role="tabpanel"><MemberEditor key={activeMember} sessionMode={permissionMode} member={members[activeMember]} tools={tools} client={client} onChange={next => { setMembers(current => current.map((value, memberIndex) => memberIndex === activeMember ? next : value)); }}/></div> : <Button variant="light" onClick={addMember}>＋ 添加第一位成员</Button>}
+          {members[activeMember] ? <div id={`conversation-member-panel-${activeMember}`} role="tabpanel"><MemberEditor key={activeMember} sessionLevel={level} member={members[activeMember]} tools={tools} client={client} onChange={next => { setMembers(current => current.map((value, memberIndex) => memberIndex === activeMember ? next : value)); }}/></div> : <Button variant="light" onClick={addMember}>＋ 添加第一位成员</Button>}
           {!tools.some(tool => tool.found && tool.supported) && <Alert color="orange">未检测到可用于会话的工具。请安装并登录受支持的 provider CLI。</Alert>}
         </div>
       </div>}
@@ -241,34 +220,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
   </section>;
 }
 
-export type HistoryCapability = { state: string; code?: string; error?: string };
-export function historyCapabilityText(capability?: HistoryCapability): string {
-  if (capability?.error) return capability.error;
-  if (capability?.state === "verified") return "";
-  if (!capability || capability.state === "running") return "正在读取工具配置…";
-  return "当前 CLI 版本或配置无法隐藏旧历史，请检查工具设置。";
-}
-
-export function MemberHistoryIsolation({ member, client, onCapability, compact = false, needed = true, reason }: { member: MemberChoice; client: StudioApiClient; onCapability?: (capability: HistoryCapability | undefined) => void; compact?: boolean; needed?: boolean; reason?: string }) {
-  const [capability, setCapability] = useState<HistoryCapability>();
-  useEffect(() => { onCapability?.(capability); }, [capability, onCapability]);
-  const profileRoute = `/api/v1/agents/tools/${encodeURIComponent(member.toolId)}`;
-  useEffect(() => {
-    let live = true, timer: ReturnType<typeof setTimeout> | undefined; setCapability(undefined);
-    const refresh = () => { if (member.toolId && member.model) void client.getJson<HistoryCapability>(`${profileRoute}/capability?model=${encodeURIComponent(member.model)}&reasoningEffort=${encodeURIComponent(member.reasoningEffort)}`).then(value => { if (live) { setCapability(value); if (value.state === "running") timer = setTimeout(refresh, 3000); } }).catch(failure => { if (live) setCapability({ state: "unavailable", error: memberProfileErrorMessage(failure) ?? "工具配置读取失败，请重新选择工具后再试。" }); }); };
-    refresh();
-    return () => { live = false; clearTimeout(timer); };
-  }, [client, member.toolId, member.model, member.reasoningEffort]);
-  if (!member.model || !needed || capability?.state === "verified") return null;
-  const unavailable = capability?.state === "unavailable";
-  if (compact) return <div className="invite-history-status" role={unavailable ? "alert" : "status"}>
-    <span className="invite-status-icon" aria-hidden="true">i</span>
-    <span>{unavailable || !capability || capability.state === "running" ? historyCapabilityText(capability) : reason ?? historyCapabilityText(capability)}</span>
-  </div>;
-  return unavailable ? <Alert color="orange">{historyCapabilityText(capability)}</Alert> : <Text size="xs" c="dimmed">{historyCapabilityText(capability)}</Text>;
-}
-
-export function MemberEditor({ member, tools, client, onChange, fixedTool = false, onCapability, plain = false, showHistoryIsolation = false, sessionMode }: { sessionMode?: SessionPermissionMode; member: MemberChoice; tools: ToolOption[]; client: StudioApiClient; onChange: (member: MemberChoice) => void; fixedTool?: boolean; onCapability?: (capability: HistoryCapability | undefined) => void; plain?: boolean; showHistoryIsolation?: boolean }) {
+export function MemberEditor({ member, tools, client, onChange, fixedTool = false, plain = false, sessionLevel }: { sessionLevel?: PermissionLevel; member: MemberChoice; tools: ToolOption[]; client: StudioApiClient; onChange: (member: MemberChoice) => void; fixedTool?: boolean; plain?: boolean }) {
   const directory = useToolCatalog(client);
   const catalog = directory.models[member.toolId], error = directory.error ?? directory.modelErrors[member.toolId];
   const reasoningEfforts = memberReasoningEfforts(catalog, member.model);
@@ -288,9 +240,8 @@ export function MemberEditor({ member, tools, client, onChange, fixedTool = fals
         onChange({ ...member, name: name.trim() ? name : defaultMemberName(member.model), nameCustomized: !!name.trim() });
       }} />
     </div>
-    {!fixedTool && <MemberPermissionSelect value={member.permissionMode} sessionMode={sessionMode} onChange={permissionMode => onChange({ ...member, permissionMode })}/>}
+    {!fixedTool && <MemberPermissionSelect value={levelOf(member.permissionMode, false)} sessionLevel={sessionLevel} levels={["read-only", "workspace-write", "full-access"]} toolId={member.toolId} onChange={level => onChange({ ...member, permissionMode: level ? permissionLevels[level].mode : undefined })}/>}
     {(error || catalog?.diagnostic) && <Alert color="orange">{error ?? catalog?.diagnostic}<Button ml="xs" size="compact-xs" variant="subtle" loading={directory.loading} onClick={() => void getToolCatalog(client).refresh()}>刷新工具</Button></Alert>}
     {!plain && member.model && reasoningEfforts.length === 1 && !error && !catalog?.diagnostic && <Text size="xs" c="dimmed">该模型当前未提供可验证的强度选项，使用工具默认。</Text>}
-    {showHistoryIsolation && <MemberHistoryIsolation member={member} client={client} onCapability={onCapability}/>}
   </Stack>;
 }

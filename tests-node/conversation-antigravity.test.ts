@@ -1,7 +1,7 @@
 import { createLegacyConversation } from './helpers/legacy-conversation.js';
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -9,22 +9,24 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MantineProvider } from "@mantine/core";
 import { discoverAdapterModels } from "../packages/runtime/src/adapters/models.js";
-import { prepareAdapterInvocation, prepareAdapterSessionInvocation, parseAdapterStructuredSessionResult } from "../packages/runtime/src/adapters/invocation.js";
+import { prepareAdapterInvocation, prepareAdapterSessionInvocation } from "../packages/runtime/src/adapters/invocation.js";
+import { nativeOutcome } from "../packages/runtime/src/conversations/native/events.js";
 import { supportsConversationControlTool, prepareConversationProvider } from "../packages/runtime/src/conversations/provider.js";
-import { ConversationCapabilities } from "../packages/runtime/src/conversations/capabilities.js";
 import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
 import { ConversationExecutor } from "../packages/runtime/src/conversations/executor.js";
 import { NativeConversationRunner } from "../packages/runtime/src/conversations/native-runner.js";
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
 import { conversationToolModels } from "../packages/runtime/src/conversations/tools.js";
-import { antigravityEnvironment, prepareAntigravityHome } from "../packages/runtime/src/conversations/antigravity.js";
+import { antigravityEnvironment } from "../packages/runtime/src/conversations/antigravity.js";
 import { AgentEditForm, agentReasoningOptions } from "../apps/studio-web/src/features/agents/AgentLifecyclePanel.js";
 import { createConversationAttachmentApi } from "../packages/runtime/src/conversations/attachment-api.js";
-import { ConversationIntentClassifier } from "../packages/runtime/src/conversations/intent-classifier.js";
 import { InvocationResourcePermits } from "../packages/runtime/src/invocations/resource-permits.js";
 import { startResourceInvocation } from "../packages/runtime/src/invocations/resource-invocation.js";
-import { attachConversationImages, type ConversationImage } from "../packages/runtime/src/conversations/image-input.js";
+import type { ConversationImage } from "../packages/runtime/src/conversations/image-input.js";
+import { allowFixtureWrites } from "../packages/runtime/src/conversations/native/boundary.js";
+// Fake CLIs record their calls in fixture directories under the system temporary directory.
+allowFixtureWrites(os.tmpdir());
 
 const profile = { toolId: "antigravity-cli", model: "gemini-fixture-low", reasoningEffort: "low" };
 const id = "agy-session-12345678";
@@ -50,7 +52,7 @@ async function fixture(body: (root: string) => Promise<void>, scenario = "normal
   writeFileSync(root + "/bin/agy", `#!${process.execPath}
 const fs=require('node:fs'),path=require('node:path'),rl=require('node:readline'),crypto=require('node:crypto'),a=process.argv.slice(2),root=${JSON.stringify(root)};
 if(a.includes('--version')){console.log(fs.readFileSync(root+'/scenario','utf8')==='unsupported-version'?'1.5.6':'1.5.5');process.exit(0);}
-if(a.includes('--help')){console.log('acp --gemini-dir --app-data-dir --agent --disable-telemetry --include-default-customizations --conversation --effort');process.exit(0);}
+if(a.includes('--help')){console.log('acp --gemini-dir --app-data-dir '+(fs.readFileSync(root+'/scenario','utf8')==='unsupported-version'?'':'--agent ')+'--disable-telemetry --include-default-customizations --dangerously-skip-permissions --conversation --effort');process.exit(0);}
 const home=a[a.indexOf('--gemini-dir')+1],app=a[a.indexOf('--app-data-dir')+1],dir=path.join(home,app),scenario=fs.readFileSync(root+'/scenario','utf8');let session,model='gemini-fixture',effort='high';
 fs.mkdirSync(dir,{recursive:true,mode:0o700});
 function send(v){process.stdout.write(JSON.stringify({jsonrpc:'2.0',...v})+'\\n');}
@@ -64,14 +66,15 @@ if(m.method==='session/set_config_option'){
 if(p.configId==='model'){if(!['gemini-fixture','claude-fixture'].includes(p.value))return send({id:m.id,error:{code:-32602,message:'base model only'}});model=p.value;}
 if(p.configId==='thought_level'&&scenario!=='ignored-config')effort=p.value;
 return send({id:m.id,result:{configOptions:config()}});}
+if(m.id===999&&!m.method){fs.writeFileSync(root+'/permission.json',JSON.stringify(m.result));return globalThis.pending();}
 if(m.method==='session/cancel'){fs.writeFileSync(root+'/cancelled','yes');return;}
 if(m.method==='session/prompt'){
 const prompt=p.prompt.map(x=>x.text||'').join(''),file=path.join(dir,session+'.json'),state=JSON.parse(fs.readFileSync(file));
 const secret=/CONTINUITY_[A-Za-z0-9_-]+/.exec(prompt)?.[0];if(secret){state.secret=secret;fs.writeFileSync(file,JSON.stringify(state));}
 fs.writeFileSync(root+'/prompt-started','yes');
 if(scenario==='hang')return;
-if(scenario==='permission'){send({id:999,method:'session/request_permission',params:{sessionId:session,options:[]}});return;}
-if(scenario==='tool'){send({method:'session/update',params:{sessionId:session,update:{sessionUpdate:'tool_call',toolCallId:'native',title:'read'}}});return;}
+if(scenario==='permission'||scenario==='permission-edit'){globalThis.pending=finish;send({id:999,method:'session/request_permission',params:{sessionId:session,toolCall:{toolCallId:'p1',title:'write a.txt',kind:scenario==='permission'?'execute':'edit'},options:[{optionId:'yes',kind:'allow_once',name:'Allow'},{optionId:'no',kind:'reject_once',name:'Reject'}]}});return;}
+if(scenario==='tool'){send({method:'session/update',params:{sessionId:session,update:{sessionUpdate:'tool_call',toolCallId:'native',title:'read a.txt',kind:'read',status:'pending'}}});send({method:'session/update',params:{sessionId:session,update:{sessionUpdate:'tool_call_update',toolCallId:'native',status:'completed'}}});return finish();}
 if(scenario==='malformed'){process.stdout.write('not json\\n');return;}
 function finish(){const responses=fs.existsSync(root+'/responses.json')?JSON.parse(fs.readFileSync(root+'/responses.json','utf8')):null;
 state.calls=(state.calls||0)+1;fs.writeFileSync(file,JSON.stringify(state));
@@ -88,9 +91,18 @@ if(m.id!==undefined&&m.method)send({id:m.id,error:{code:-32601,message:'unsuppor
   try { await body(root); } finally { process.env.PATH = oldPath; rmSync(root, { recursive: true, force: true }); }
 }
 
-async function invoke(root: string, prompt: string, mode: "fresh" | "resume" = "fresh", sessionId = id, signal?: AbortSignal, images: ConversationImage[] = []) {
-  const provider = await prepareConversationProvider(profile, { historyIsolation: true });
-  const prepared = attachConversationImages(profile.toolId, provider.invocation(prompt, root + "/private-cwd", { mode, sessionId }, root + "/owned"), images, root + "/owned").invocation;
+/** The member's launch in the shape the runner hands to image attachment and spawning. */
+function agyInvocation(provider: Awaited<ReturnType<typeof prepareConversationProvider>>, root: string, prompt: string, session: { mode: "fresh" | "resume"; sessionId: string }, level: "read-only" | "workspace-write" | "full-access" = "full-access", images: ConversationImage[] = []) {
+  mkdirSync(root + "/owned", { recursive: true, mode: 0o700 });
+  const launch = provider.launch({ cwd: realpathSync(root + "/private-cwd"), session, state: realpathSync(root + "/owned"), level, network: true, userExtensions: false, prompt, ...(images.length ? { images } : {}) });
+  return { adapterId: profile.toolId, command: [launch.command, ...launch.args], stdin: launch.stdin, env: launch.env, captureStdout: true, nonInteractive: true };
+}
+
+const outcome = (output: { stdout: string }) => nativeOutcome(profile.toolId, output.stdout);
+
+async function invoke(root: string, prompt: string, mode: "fresh" | "resume" = "fresh", sessionId = id, signal?: AbortSignal, images: ConversationImage[] = [], level: "read-only" | "workspace-write" | "full-access" = "full-access") {
+  const provider = await prepareConversationProvider(profile);
+  const prepared = agyInvocation(provider, root, prompt, { mode, sessionId }, level, images);
   const child = spawn(prepared.command[0], prepared.command.slice(1), { cwd: root + "/private-cwd", env: { ...provider.execution.env, ...prepared.env }, stdio: ["pipe", "pipe", "pipe"] });
   let stdout = "", stderr = "";
   child.stdout.on("data", data => stdout += data); child.stderr.on("data", data => stderr += data);
@@ -103,13 +115,12 @@ async function invoke(root: string, prompt: string, mode: "fresh" | "resume" = "
 }
 
 test("agy ACP fresh and resume keep a private native ID, model and effort without a paid capability probe", async () => fixture(async root => {
-  const capability = new ConversationCapabilities(root + "/client-v1");
-  assert.equal((await capability.status(profile)).state, "verified");
+
   assert.equal(existsSync(root + "/rpc.jsonl"), false);
-  const a = parseAdapterStructuredSessionResult(profile.toolId, await invoke(root, "CONTINUITY_2487"));
-  assert.equal(a.failure, undefined); assert.equal(a.outputText, "ACK"); assert.ok(a.providerSessionId);
-  const b = parseAdapterStructuredSessionResult(profile.toolId, await invoke(root, "recall", "resume", a.providerSessionId));
-  assert.equal(b.failure, undefined); assert.equal(b.providerSessionId, a.providerSessionId); assert.equal(b.outputText, "CONTINUITY_2487");
+  const a = outcome(await invoke(root, "CONTINUITY_2487"));
+  assert.equal(a.failure, undefined); assert.equal(a.text, "ACK"); assert.ok(a.sessionId);
+  const b = outcome(await invoke(root, "recall", "resume", a.sessionId!));
+  assert.equal(b.failure, undefined); assert.equal(b.sessionId, a.sessionId); assert.equal(b.text, "CONTINUITY_2487");
   const calls = readFileSync(root + "/rpc.jsonl", "utf8").trim().split("\n").map(line => JSON.parse(line));
   assert.equal(calls.filter(c => c.method === "session/new").length, 1);
   assert.equal(calls.filter(c => c.method === "session/load").length, 1);
@@ -124,24 +135,29 @@ for (const supported of [true, false]) test(`agy image prompt ${supported ? "inc
   else { assert.notEqual(result.exitCode, 0); assert.equal(prompts.length, 0); }
 }, supported ? "normal" : "no-image"));
 
-for (const scenario of ["wrong-id", "permission", "tool", "malformed", "unfinished", "ignored-config", "abnormal-exit"]) test(`agy ACP rejects ${scenario} without a successful final`, async () => fixture(async root => {
+for (const scenario of ["wrong-id", "malformed", "unfinished", "ignored-config", "abnormal-exit"]) test(`agy ACP rejects ${scenario} without a successful final`, async () => fixture(async root => {
   const output = await invoke(root, "hello");
   assert.notEqual(output.exitCode, 0);
-  assert.ok(parseAdapterStructuredSessionResult(profile.toolId, output).failure);
+  assert.ok(outcome(output).failure);
 }, scenario));
 
-test("agy classifier removes native transcripts after confirmed success and definite failure", async () => {
-  for (const scenario of ["normal", "malformed"]) await fixture(async root => {
-    writeFileSync(root + "/responses.json", JSON.stringify([{ kind: "chat" }]));
-    const classify = new ConversationIntentClassifier().classifyWithProfile(profile, "conversation", "message", "hello", [{ id: "a", name: "A" }], ["a"]);
-    if (scenario === "normal") assert.equal((await classify).kind, "chat");
-    else await assert.rejects(classify);
-    const home = rpc(root).find(call => call.method === "session/prompt")?.home;
-    assert.ok(home);
-    const temporaryDirectory = path.dirname(home);
-    try { assert.equal(existsSync(temporaryDirectory), false, "classification must not retain native message history"); }
-    finally { rmSync(temporaryDirectory, { recursive: true, force: true }); }
-  }, scenario);
+test("agy permission requests are answered by the member's level and native tools are reported", async () => {
+  await fixture(async root => {
+    const result = outcome(await invoke(root, "hello"));
+    assert.equal(result.failure, undefined);
+    assert.deepEqual(JSON.parse(readFileSync(root + "/permission.json", "utf8")), { outcome: { outcome: "selected", optionId: "yes" } });
+  }, "permission");
+  await fixture(async root => {
+    const output = await invoke(root, "hello", "fresh", id, undefined, [], "read-only");
+    assert.equal(outcome(output).failure, undefined);
+    assert.deepEqual(JSON.parse(readFileSync(root + "/permission.json", "utf8")), { outcome: { outcome: "selected", optionId: "no" } });
+    assert.deepEqual(outcome(output).tools.map(t => t.status), ["denied"]);
+  }, "permission-edit");
+  await fixture(async root => {
+    const result = outcome(await invoke(root, "hello"));
+    assert.equal(result.failure, undefined);
+    assert.deepEqual(result.tools, [{ kind: "read", title: "read a.txt", status: "succeeded" }]);
+  }, "tool");
 });
 
 test("agy editing retains saved effort and disables saving while its catalog is unavailable", () => {
@@ -155,34 +171,6 @@ test("agy editing retains saved effort and disables saving while its catalog is 
   assert.match(html, /value="high"/);
 });
 
-test("agy classifier records its running group and removes native state after cancellation", async () => fixture(async root => {
-  const controller = new AbortController();
-  const result = new ConversationIntentClassifier().classifyWithProfile(profile, "conversation", "message", "PRIVATE_INPUT_582", [{ id: "a", name: "A" }], ["a"], controller.signal)
-    .then(() => null, error => error);
-  try {
-    await until(() => existsSync(root + "/prompt-started"));
-    const temporaryDirectory = path.dirname(rpc(root).find(call => call.method === "session/prompt")!.home);
-    const markerText = readFileSync(temporaryDirectory + "/recovery.json", "utf8"), marker = JSON.parse(markerText);
-    assert.equal(marker.state, "running");
-    assert.equal(marker.conversationId, "conversation");
-    assert.equal(marker.messageId, "message");
-    assert.ok(marker.processGroup.pid > 0);
-    assert.equal(marker.processGroup.host, os.hostname());
-    assert.doesNotMatch(markerText, /PRIVATE_INPUT_582/);
-    controller.abort();
-    assert.match(String(await result), /INTENT_CLASSIFIER_CANCELLED/);
-    assert.equal(existsSync(temporaryDirectory), false);
-  } finally { controller.abort(); await result; }
-}, "hang"));
-
-test("agy metadata reads each model's ACP options without any prompt or label inference", async () => fixture(async root => {
-  const catalog = conversationToolModels(profile.toolId);
-  assert.deepEqual(catalog.models, ["gemini-fixture-low", "claude-fixture"]);
-  assert.deepEqual(catalog.modelReasoningEfforts, { "gemini-fixture-low": ["none", "low", "medium", "high"], "claude-fixture": ["none"] });
-  const calls = readFileSync(root + "/rpc.jsonl", "utf8").trim().split("\n").map(line => JSON.parse(line));
-  assert.ok(calls.every(c => c.method !== "session/prompt"));
-}));
-
 test("agy catalog authentication failures remain explicit without exposing provider errors or invoking a model", async () => fixture(async root => {
   const catalog = conversationToolModels(profile.toolId);
   assert.equal((catalog as any).diagnosticCode, "PROVIDER_AUTH_REQUIRED");
@@ -194,34 +182,15 @@ test("agy catalog authentication failures remain explicit without exposing provi
 test("agy missing native session fails without fresh fallback or prompt", async () => fixture(async root => {
   const output = await invoke(root, "recall", "resume", "missing-session-12345678");
   assert.notEqual(output.exitCode, 0);
-  assert.match(output.stderr, /AGY_ACP_SESSION_UNAVAILABLE/);
+  assert.equal(outcome(output).failure, "SESSION_NOT_FOUND");
   const calls = readFileSync(root + "/rpc.jsonl", "utf8");
   assert.doesNotMatch(calls, /session\/new|session\/prompt/);
 }));
 
 test("agy refuses an unverified CLI version before opening a session", async () => fixture(async root => {
-  await assert.rejects(prepareConversationProvider(profile), /CONTROL_PROVIDER_UNVERIFIED/);
+  await assert.rejects(prepareConversationProvider(profile), (error: any) => error.message === "TOOL_VERSION_UNVERIFIED" && error.missing.includes("--agent"));
   assert.equal(existsSync(root + "/rpc.jsonl"), false);
 }, "unsupported-version"));
-
-test("agy refuses injected cwd rules, repository ancestry and changed private configuration", async () => fixture(async root => {
-  const provider = await prepareConversationProvider(profile);
-  const invoke = (cwd: string) => provider.invocation("hello", cwd, { mode: "fresh", sessionId: id }, root + "/owned");
-  writeFileSync(root + "/private-cwd/AGENTS.md", "MUST_NOT_LOAD");
-  assert.throws(() => invoke(root + "/private-cwd"), /AGY_PRIVATE_CWD_CHANGED/);
-  rmSync(root + "/private-cwd/AGENTS.md"); mkdirSync(root + "/.git");
-  assert.throws(() => invoke(root + "/private-cwd"), /AGY_PRIVATE_CWD_IN_REPOSITORY/);
-  rmSync(root + "/.git", { recursive: true });
-  invoke(root + "/private-cwd");
-  writeFileSync(root + "/owned/gemini/config/hooks.json", "{}");
-  assert.throws(() => invoke(root + "/private-cwd"), /AGY_PRIVATE_CUSTOMIZATIONS_CHANGED/);
-  rmSync(root + "/owned/gemini/config/hooks.json");
-  writeFileSync(root + "/owned/gemini/agentmesh/settings.json", "{}");
-  assert.throws(() => invoke(root + "/private-cwd"), /AGY_PRIVATE_CONFIG_CHANGED/);
-  symlinkSync(root + "/owned", root + "/alias");
-  assert.throws(() => prepareAntigravityHome(root + "/alias"), /AGY_PRIVATE_DIRECTORY_CHANGED/);
-  assert.equal(existsSync(root + "/rpc.jsonl"), false);
-}));
 
 test("agy removes inherited configuration injection and the agent selector respects each model's choices", () => {
   assert.deepEqual(antigravityEnvironment({ HOME: "/owned", PATH: "/bin", HTTPS_PROXY: "proxy", GEMINI_API_KEY: "secret", AGY_CONFIG: "/outside", NODE_OPTIONS: "--import outside", AGENTMESH_PARENT_RESOURCE_PERMIT: "permit" }),
@@ -242,7 +211,7 @@ test("agy ACP cancellation stops an active prompt", async () => fixture(async ro
 
 test("agy managed cancellation confirms the worker and ACP process group exited before releasing its permit", async () => fixture(async root => {
   const provider = await prepareConversationProvider(profile);
-  const prepared = provider.invocation("hello", root + "/private-cwd", { mode: "fresh", sessionId: id }, root + "/owned");
+  const prepared = agyInvocation(provider, root, "hello", { mode: "fresh", sessionId: id });
   mkdirSync(root + "/permits", { mode: 0o700 });
   const controller = new AbortController();
   const handle = await startResourceInvocation({ command: prepared.command[0], args: prepared.command.slice(1), stdin: prepared.stdin,
@@ -255,14 +224,13 @@ test("agy managed cancellation confirms the worker and ACP process group exited 
     assert.equal(output.cancelled, true);
     assert.equal(output.processGroupGone, true);
     assert.equal(output.closeConfirmed, true);
-    assert.ok(parseAdapterStructuredSessionResult(profile.toolId, { ...output, exitCode: output.exitCode ?? 1 }).failure);
+    assert.ok(outcome({ stdout: output.stdout }).failure);
     assert.equal(await handle.release(), true);
   } finally { controller.abort(); await handle.result; await handle.release(); }
 }, "hang"));
 
 for (const partial of [false, true]) test(`agy ${partial ? "selected" : "zero"} history invitation never sends hidden messages and purges owned state`, async () => fixture(async root => {
-  const capability = new ConversationCapabilities(root + "/client-v1");
-  const api = createConversationApi({ root: root + "/client-v1", validateProfile: async p => p, validateHistoryIsolation: p => capability.verified(p) });
+  const api = createConversationApi({ root: root + "/client-v1", validateProfile: async p => p });
   const service = await runRuntimeService({ directory: root + "/runtime", handler: api.handle, onStart: api.start, onStop: api.stop });
   const executor = new ConversationExecutor(api, new NativeConversationRunner(api));
   try {
@@ -274,15 +242,14 @@ for (const partial of [false, true]) test(`agy ${partial ? "selected" : "zero"} 
     let value = await client.show(ws.id, c);
     await client.command(ws.id, c, { kind: "invite", participant: { profileId: "direct", name: "B", profile }, grant: { selectedMessageIds: partial ? [value.transport!.messages[1].id] : [], boundarySequence: value.transport!.messages.length } }, "invite", value.revision);
     value = await client.show(ws.id, c); const b = value.participants[1].id;
-    assert.equal(value.participants[1].historyIsolation, "antigravity-v1");
     for (const text of ["first", "second"]) { await client.send(ws.id, c, text, undefined, [b]); await executor.tick(); await executor.idle(); assert.equal(api.store.read(ws.id, c).turns!.at(-1)!.state, "succeeded", JSON.stringify(api.store.read(ws.id, c).turns!.at(-1))); }
     const calls = readFileSync(root + "/rpc.jsonl", "utf8").trim().split("\n").map(line => JSON.parse(line));
     const prompts = calls.filter(c => c.method === "session/prompt");
     assert.equal(prompts.length, 2); assert.equal(prompts[0].params.sessionId, prompts[1].params.sessionId);
     assert.ok(prompts.every(c => !JSON.stringify(c).includes("HIDDEN_HISTORY_8483")));
-    assert.ok(calls.every(c => !c.cwd.startsWith(root + "/workspace")));
+    assert.ok(calls.every(c => c.cwd === undefined || c.cwd === realpathSync(root + "/workspace")), "members work in the real workspace");
     if (partial) { assert.ok(JSON.stringify(prompts[0]).includes("AUTHORIZED_HISTORY_5819")); assert.equal(JSON.stringify(prompts[1]).includes("AUTHORIZED_HISTORY_5819"), false, "resume must reuse the native session's authorized history"); }
-    const nativeRoot = root + "/client-v1.provider-sessions/antigravity";
+    const nativeRoot = root + "/client-v1.provider-sessions/antigravity-cli";
     assert.equal(readdirSync(nativeRoot).length, 1);
     value = await client.show(ws.id, c); await client.command(ws.id, c, { kind: "delete" }, "delete", value.revision);
     assert.deepEqual(readdirSync(nativeRoot), []); assert.equal(existsSync(root + "/workspace/AGENTS.md"), true);
@@ -332,8 +299,9 @@ for (const first of [false, true]) test(`agy ${first ? "first" : "resumed"} canc
 }, "gated"));
 
 /** Point the member's session at another route, as if it had been bound under a different service. */
-function rebindRoute(conversation: { providerSessionBindings: Array<{ cwdPath: string }> }, configHash: string | null) {
-  const file = path.join(path.dirname(conversation.providerSessionBindings[0].cwdPath), "binding.json");
+function rebindRoute(root: string, configHash: string | null) {
+  const sessions = readdirSync(root + "/client-v1/activity").map(w => path.join(root, "client-v1/activity", w, "conversation-sessions")).filter(existsSync);
+  const file = sessions.flatMap(dir => readdirSync(dir).map(key => path.join(dir, key, "binding.json"))).filter(existsSync)[0];
   const record = JSON.parse(readFileSync(file, "utf8")), previous = record.configHash;
   record.configHash = configHash; writeFileSync(file, JSON.stringify(record), { mode: 0o600 });
   return previous as string;
@@ -357,7 +325,7 @@ test("agy route drift records a specific unspawned failure and restoring it resu
   await nativeConversation(root, ["A"], async ({ api, client, executor, workspaceId: w, conversationId: c }) => {
     const send = async (text: string) => { await client.send(w, c, text); await executor.tick(); await executor.idle(); return api.store.read(w, c); };
     const first = await send("first"); assert.equal(first.turns!.at(-1)!.state, "succeeded");
-    const original = rebindRoute(first, "f".repeat(64));
+    const original = rebindRoute(root, "f".repeat(64));
     const failed = await send("second"), attempt = failed.transport!.messages.filter(m => !m.senderParticipantId).at(-1)!.attempts!.at(-1)!;
     assert.equal(attempt.code, "NATIVE_BINDING_CONFIG_CHANGED");
     assert.equal(attempt.unspawned, true); assert.equal(attempt.startedAt, null);
@@ -368,7 +336,7 @@ test("agy route drift records a specific unspawned failure and restoring it resu
     const diagnostic = JSON.parse(readFileSync(root + "/client-v1/activity/" + w + "/conversation-failures/" + failed.turns!.at(-1)!.id + ".json", "utf8"));
     assert.equal(diagnostic.stage, "binding.claim"); assert.equal(diagnostic.code, attempt.code);
     assert.equal(JSON.stringify(diagnostic).includes("second"), false);
-    rebindRoute(failed, original);
+    rebindRoute(root, original);
     await client.command(w, c, retry, "repaired", api.store.read(w, c).revision);
     await executor.tick(); await executor.idle();
     assert.equal(api.store.read(w, c).turns!.at(-1)!.state, "succeeded");
@@ -380,7 +348,7 @@ test("agy route drift records a specific unspawned failure and restoring it resu
 test("confirmed route-drift replacement retries exactly the original message in a new epoch", async () => fixture(async root => {
   await nativeConversation(root, ["A"], async ({ api, client, executor, workspaceId: w, conversationId: c }) => {
     await client.send(w, c, "first"); await executor.tick(); await executor.idle();
-    rebindRoute(api.store.read(w, c), "f".repeat(64));
+    rebindRoute(root, "f".repeat(64));
     const sent = await client.send(w, c, "second"); await executor.tick(); await executor.idle();
     const failed = api.store.read(w, c), member = failed.participants[0];
     assert.equal(failed.turns!.at(-1)!.state, "failed");
@@ -417,13 +385,18 @@ function rpc(root: string): any[] {
   return existsSync(root + "/rpc.jsonl") ? readFileSync(root + "/rpc.jsonl", "utf8").trim().split("\n").map(line => JSON.parse(line)) : [];
 }
 
-test("agy members run concurrently and keep independent native IDs while one member's second message waits", async () => fixture(async root => {
+test("read-only agy members run concurrently and keep independent native IDs while one member's second message waits", async () => fixture(async root => {
   await nativeConversation(root, ["A", "B"], async ({ api, client, executor, workspaceId: ws, conversationId: c }) => {
+    // Members that can write take the workspace in turn; read-only members never wait for each other.
+    await api.update(ws, c, v => { v.permissionMode = "read-only"; v.commandNetwork = true; }, "fixture.permission");
     const [a, b] = api.store.read(ws, c).participants;
     await client.send(ws, c, "A1", undefined, [a.id]);
     await client.send(ws, c, "A2", undefined, [a.id]);
     await client.send(ws, c, "B1", undefined, [b.id]);
-    await executor.tick(); await executor.tick();
+    // Keep scheduling while waiting: under load the first tick may still be claiming A1 when the second runs.
+    for (const deadline = Date.now() + 15000; Date.now() < deadline && !api.store.read(ws, c).turns?.some(t => t.participantId === b.id && t.state === "succeeded");) {
+      await executor.tick(); await new Promise(resolve => setTimeout(resolve, 50));
+    }
     await until(() => api.store.read(ws, c).turns?.some(t => t.participantId === b.id && t.state === "succeeded") === true);
     await until(() => rpc(root).filter(call => call.method === "session/prompt").length === 2);
     assert.equal(rpc(root).filter(call => call.method === "session/prompt").length, 2);
@@ -441,29 +414,6 @@ test("agy members run concurrently and keep independent native IDs while one mem
     assert.ok(api.store.read(ws, c).turns!.every(t => t.state === "succeeded"));
   });
 }, "gated"));
-
-test("agy uses authorized runtime file actions and resumes the same execution session through read/write/check", async () => fixture(async root => {
-  writeFileSync(root + "/workspace/input.txt", "authorized input");
-  writeFileSync(root + "/responses.json", JSON.stringify([
-    { text: "read", disposition: "continue", actions: [], fileActions: [{ operation: "read", path: "input.txt" }] },
-    { text: "write", disposition: "continue", actions: [], fileActions: [{ operation: "write", path: "output.txt", content: "verified output", expectedHash: null }] },
-    { text: "check", disposition: "continue", actions: [], fileActions: [{ operation: "check", path: "output.txt", contains: "verified output" }] },
-    { text: "done", disposition: "done", actions: [] },
-  ]));
-  await nativeConversation(root, ["A"], async ({ api, client, executor, workspaceId: ws, conversationId: c }) => {
-    let value = api.store.read(ws, c);
-    await client.command(ws, c, { kind: "files.configure", expectedScopeRevision: 0, grants: [{ participantId: value.primaryParticipantId, path: "", kind: "directory", access: "edit" }] }, "scope", value.revision);
-    value = api.store.read(ws, c);
-    await client.command(ws, c, { kind: "work.create", text: "read input, create output, then verify" }, "work", value.revision);
-    for (let i = 0; i < 4; i++) { await executor.tick(); await executor.idle(); }
-    assert.equal(readFileSync(root + "/workspace/output.txt", "utf8"), "verified output");
-    const prompts = rpc(root).filter(p => p.method === "session/prompt");
-    assert.equal(prompts.length, 4); assert.equal(new Set(prompts.map(p => p.params.sessionId)).size, 1);
-    assert.ok(prompts.every(p => !p.cwd.startsWith(root + "/workspace") && !JSON.stringify(p.params).includes("HIDDEN_PROJECT_RULE_9284")));
-    assert.ok(JSON.stringify(prompts[1].params).includes("authorized input"));
-    assert.ok(api.store.read(ws, c).turns!.every(t => t.state === "succeeded"));
-  });
-}));
 
 test("agy receives attachment bytes only for their authorized member", async () => fixture(async root => {
   await nativeConversation(root, ["A", "B"], async ({ api, client, executor, workspaceId: ws, conversationId: c }) => {
