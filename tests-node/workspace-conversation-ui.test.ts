@@ -364,6 +364,16 @@ test("workspace starts with a collapsible folder group and the file pane closed"
  assert.doesNotMatch(html,/class="workspace-chevron"/);
 });
 
+test("full-page views collapse the file pane and its toolbar toggle",()=>{
+ const props:any={workspaces:[{id:'w',path:'/projects/alpha',label:'alpha'}],workspaceId:'w',selected:'c',conversations:[{id:'c',workspaceId:'w',title:'Conversation',state:'active',participants:[]}],tools:[],onSelect:()=>{},onCreate:()=>{},panel:React.createElement('div',{},'panel content')};
+ for (const flag of ["recordsOpen","settingsOpen","manualOpen"] as const) {
+  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceView,{...props,[flag]:true})));
+  assert.doesNotMatch(html,/工作空间文件树|panel content|aria-label="展开文件面板"/,flag);
+ }
+ const conversation=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceView,props)));
+ assert.match(conversation,/aria-label="展开文件面板"/,"回到会话后文件面板仍可展开");
+});
+
 test("file preview renders multiple tabs and each tab can be closed",()=>{
  const preview={path:'src/index.ts',size:12,hash:'a'.repeat(64),version:'v',mimeType:'text/plain',text:'console.log(1)',truncated:false,binary:false};
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceFilePreview,{tabs:[{key:'src/index.ts',title:'index.ts',preview},{key:'README.md',title:'README.md',preview:{...preview,path:'README.md',text:'# AgentMesh'}}],activeKey:'src/index.ts',onActivate:()=>{},onClose:()=>{},onCollapse:()=>{}})));

@@ -1,11 +1,11 @@
 {
-  "version": "1.0.1",
-  "notes": "AgentMesh Studio beta 1.0.1",
+  "version": "1.0.2",
+  "notes": "AgentMesh Studio beta 1.0.2",
   "pub_date": "2026-12-06T00:00:00Z",
   "platforms": {
     "darwin-aarch64": {
       "signature": "EXAMPLE_TAURI_UPDATE_SIGNATURE_REPLACE_AT_RELEASE",
-      "url": "https://github.com/jinhx128/agentmesh/releases/download/studio-beta/AgentMesh_1.0.1_aarch64.app.tar.gz"
+      "url": "https://github.com/jinhx128/agentmesh/releases/download/studio-beta/AgentMesh_1.0.2_aarch64.app.tar.gz"
     }
   }
 }

@@ -75,6 +75,30 @@ Commands that create a run or recorded call accept `--title <title>`.
 - Treat the title as display metadata only. Never replace run ids, call ids,
   packet paths, or relationship keys with it.
 
+## Ask A Registered Agent
+
+When the user wants one agent's opinion, review, or answer in this turn, use a
+recorded direct call:
+
+```bash
+agentmesh agents list --json
+agentmesh call --agent <agent-id> --prompt-file /absolute/question.md --title "接口评审" --json
+```
+
+- `agents list --json` returns an array. Pick the `id` whose `label`, `model`, or
+  adapter matches the agent the user named; never invent an id. If nothing
+  matches, say so instead of dispatching.
+- `call` runs that agent's own provider CLI in the current workspace and, when
+  it ends, returns `call_id`, `status`, `exit_code`, `output`, and `stderr`.
+  Use `--prompt` for short text, `--prompt-file` for a longer question,
+  `--timeout-secs` to bound the wait, and `--json` whenever the result will be
+  used. `stderr` is provider startup noise, not the answer.
+- Report `output` as that agent's answer and classify it with `calls mark` as
+  described below once you have actually used it.
+- A direct call is one question and one answer. For ongoing member work with
+  tools, files, and multiple turns, use the workspace conversation commands in
+  the boundary section above instead.
+
 ## Direct Call Result Ownership
 
 Only the entry agent or workflow that consumes a direct call result may classify it.
@@ -288,7 +312,7 @@ artifacts prove it.
 ## Cross-Host Reviewer Session Continuity
 
 Use the same propagated scope workflow for entry hosts `codex`,
-`claude`, `antigravity`, and `opencode`. When AgentMesh can consume a safe
+`claude-code`, `antigravity`, and `opencode`. When AgentMesh can consume a safe
 native host conversation identity, native host conversation identity takes precedence.
 Do not copy that native value into a command, packet, or propagated token.
 
@@ -316,7 +340,9 @@ example token; do not persist the raw token in a workspace file or packet.
 Keep the token in entry-agent conversation context only. For later ordinary
 reviews in that same host conversation, reuse the exact same opaque `amscope_v1` token
 and keep the same `--host-kind`. For another supported host, replace only
-`--host-kind` with `claude`, `antigravity`, or `opencode`.
+`--host-kind` with `claude-code`, `antigravity`, or `opencode` (the same value
+must be used for `sessions scope create --host`). Never use `claude`; the closed
+host enum spells it `claude-code`.
 Never copy a provider/native session ID.
 
 If the entry agent no longer has the token, omit `--conversation-scope` and run fresh;

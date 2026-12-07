@@ -584,7 +584,9 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, unread, 
             setPreviewOpen(false);
     };
     const panelContent = typeof panel === 'function' ? panel(openFile) : panel;
-    const treeOpen = !!panelContent && right, previewVisible = !!panelContent && previewOpen && !!activePreview;
+    /** 运行记录、设置和使用手册是整页视图，没有会话可对照，文件面板随之收起。 */
+    const fullPage = !!recordsOpen || !!settingsOpen || !!manualOpen;
+    const treeOpen = !!panelContent && !fullPage && right, previewVisible = !!panelContent && !fullPage && previewOpen && !!activePreview;
     const fitted = fitWorkspacePaneWidths({ navigationWidth, previewWidth, filesWidth: width }, { navigation: left, preview: previewVisible, files: treeOpen }, paneViewportWidth);
     const columns = [
         ...(left ? [`${fitted.navigationWidth}px`, `${WORKSPACE_RESIZER_WIDTH}px`] : []),
@@ -637,7 +639,7 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, unread, 
         <div className="workspace-toolbar" data-mac-titlebar={macTitlebar || undefined} data-tauri-drag-region={macTitlebar || undefined}>
             <Button ref={navTrigger} className="workspace-toolbar-panel" size="compact-xs" variant="subtle" aria-label={left ? "收起会话栏" : "展开会话栏"} title={left ? "收起会话栏" : "展开会话栏"} aria-controls={navigationId} aria-expanded={left} onClick={() => setLeft(v => !v)}><NavigationPanelIcon open={left}/></Button>
             <span>AgentMesh</span>
-            <Button ref={fileTrigger} className="workspace-toolbar-panel" size="compact-xs" variant="subtle" aria-label={treeOpen ? "收起文件面板" : "展开文件面板"} title={treeOpen ? "收起文件面板" : "展开文件面板"} aria-expanded={treeOpen} onClick={() => setRight(v => !v)}><FilesPanelIcon/></Button>
+            {!!panelContent && !fullPage && <Button ref={fileTrigger} className="workspace-toolbar-panel" size="compact-xs" variant="subtle" aria-label={treeOpen ? "收起文件面板" : "展开文件面板"} title={treeOpen ? "收起文件面板" : "展开文件面板"} aria-expanded={treeOpen} onClick={() => setRight(v => !v)}><FilesPanelIcon/></Button>}
         </div>
         <div className="workspace-body">
         <nav className="workspace-rail" aria-label="应用入口">
