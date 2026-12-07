@@ -76,7 +76,7 @@ export function freezeConversationTurn(value: Conversation, messageId: string, p
   turn.contextBoundarySequence = value.transport.messages.length;
   (value.turns ??= []).push(turn); message.status = "running";
   (message.deliveries ??= []).push({ participantId, turnId: turn.id, state: "starting", outputMessageId: null });
-  (message.attempts ??= []).push({ id: turn.id, epoch: turn.epoch, state: "starting", code: null, unspawned: true, startedAt: null, endedAt: null });
+  (message.attempts ??= []).push({ id: turn.id, epoch: turn.epoch, state: "starting", code: null, unspawned: true, startedAt: null, endedAt: null, claimedAt: new Date().toISOString() });
   return turn;
 }
 

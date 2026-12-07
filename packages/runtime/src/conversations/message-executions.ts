@@ -15,22 +15,25 @@ export const coordinatedExecutionRoot = (value: Conversation, execution: Convers
 const edgeTerminal = (state: string) => ["done", "failed", "cancelled"].includes(state);
 
 /** The request's duration is wall-clock time: members running side by side spend it together. */
-/** A single call never runs longer than this, whatever the request's budget. */
-const DEFAULT_REQUEST_MS = DEFAULT_REQUEST_DURATION_MS, MAX_CALL_MS = 600000, SUMMARY_MIN_MS = 45000, SUMMARY_MAX_MS = 120000;
+const DEFAULT_REQUEST_MS = DEFAULT_REQUEST_DURATION_MS, SUMMARY_MIN_MS = 45000, SUMMARY_MAX_MS = 120000;
 /** Time the running calls of this request have used but not yet been charged for. */
 function unchargedMs(value: Conversation, execution: ConversationExecution, now: number): number {
   const live = new Set((value.turns ?? []).filter(t => t.executionId === execution.id && ["starting", "running", "unknown"].includes(t.state)).map(t => t.id));
   if (!live.size) return 0;
   const charged = execution.budget.chargedThrough ? Date.parse(execution.budget.chargedThrough) : 0;
-  const starts = (value.transport?.messages ?? []).flatMap(m => (m.attempts ?? []).filter(a => live.has(a.id) && a.startedAt).map(a => Date.parse(a.startedAt!)));
+  const starts = (value.transport?.messages ?? []).flatMap(m => (m.attempts ?? []).filter(a => live.has(a.id))
+    .map(a => a.claimedAt ?? a.startedAt).filter((value): value is string => !!value).map(value => Date.parse(value)));
   return starts.length ? Math.max(0, now - Math.max(charged, Math.min(...starts))) : 0;
 }
 /** A coordinated request keeps time for its summary; every member call may use the rest. */
-function durationForTurn(value: Conversation, execution: ConversationExecution, message: Pick<Message, "delegationId">, now = Date.now()): number {
-  const remaining = execution.budget.maxDurationMs - execution.budget.elapsedMs - unchargedMs(value, execution, now);
-  if (!coordinatedExecutionRoot(value, execution) || !message.delegationId) return Math.max(0, Math.min(MAX_CALL_MS, remaining));
+export function requestRemainingMs(value: Conversation, execution: ConversationExecution, now = Date.now()): number {
+  return Math.max(0, execution.budget.maxDurationMs - execution.budget.elapsedMs - unchargedMs(value, execution, now));
+}
+export function durationForTurn(value: Conversation, execution: ConversationExecution, message: Pick<Message, "delegationId">, now = Date.now()): number {
+  const remaining = requestRemainingMs(value, execution, now);
+  if (!coordinatedExecutionRoot(value, execution) || !message.delegationId) return remaining;
   const summary = Math.min(SUMMARY_MAX_MS, Math.max(SUMMARY_MIN_MS, Math.floor(remaining * 0.35)));
-  return Math.max(0, Math.min(MAX_CALL_MS, remaining - summary));
+  return Math.max(0, remaining - summary);
 }
 
 /** Charges a finished call only for wall-clock time not already charged to a parallel call. */

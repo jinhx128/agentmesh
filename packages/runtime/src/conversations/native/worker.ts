@@ -138,7 +138,7 @@ async function runCodex(start: WorkerStart, channel: WorkerChannel, decide: (req
   const abort = () => { if (threadId && turnId) send({ id: ++serial, method: "turn/interrupt", params: { threadId, turnId } }); setTimeout(() => child.kill("SIGTERM"), 1500).unref(); };
   signal.addEventListener("abort", abort, { once: true });
   try {
-    await call("initialize", { clientInfo: { name: "agentmesh", title: "AgentMesh", version: "1.0.0" } });
+    await call("initialize", { clientInfo: { name: "agentmesh", title: "AgentMesh", version: "1.0.1" } });
     send({ method: "initialized" });
     const settings = { cwd: start.cwd, model: start.model, approvalPolicy: spec.approvalPolicy, sandbox: spec.sandbox };
     const opened = start.session.mode === "resume" ? await call("thread/resume", { threadId: start.session.sessionId, ...settings }) : await call("thread/start", settings);

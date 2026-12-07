@@ -46,6 +46,27 @@ export function FilesPanelIcon({ size = 18, className }: IconProps) {
   </svg>;
 }
 
+export function RecordsIcon({ size = 18, className }: IconProps) {
+  return <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="3.5" y="3.5" width="17" height="17" rx="3" stroke="currentColor" strokeWidth="1.6"/>
+    <path d="M7.5 8h9M7.5 12h9M7.5 16h6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/>
+  </svg>;
+}
+
+export function SettingsIcon({ size = 18, className }: IconProps) {
+  return <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.6"/>
+    <path d="M12 2.8l.7 2.1a7.6 7.6 0 0 1 1.8.7l2-1 1.9 1.9-1 2c.3.6.5 1.2.7 1.8l2.1.7v2.6l-2.1.7a7.6 7.6 0 0 1-.7 1.8l1 2-1.9 1.9-2-1a7.6 7.6 0 0 1-1.8.7l-.7 2.1h-2.6l-.7-2.1a7.6 7.6 0 0 1-1.8-.7l-2 1-1.9-1.9 1-2a7.6 7.6 0 0 1-.7-1.8l-2.1-.7v-2.6l2.1-.7c.2-.6.4-1.2.7-1.8l-1-2 1.9-1.9 2 1c.6-.3 1.2-.5 1.8-.7l.7-2.1h2.6z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"/>
+  </svg>;
+}
+
+export function ManualIcon({ size = 18, className }: IconProps) {
+  return <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <circle cx="12" cy="12" r="8.4" stroke="currentColor" strokeWidth="1.6"/>
+    <path d="M9.6 9.3a2.4 2.4 0 1 1 3.2 2.3c-.7.3-1.1.8-1.1 1.5v.4M12 16.9v.2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/>
+  </svg>;
+}
+
 export function NavigationPanelIcon({ size = 18, className, open = false }: IconProps & { open?: boolean }) {
   return <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
     <path d="M6 4h3v16H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Z" fill="currentColor" opacity={open ? ".16" : ".06"}/>

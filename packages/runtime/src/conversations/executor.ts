@@ -1,5 +1,9 @@
 import { ConversationControlError } from "./control-error.js";
 import type { Conversation } from "@agentmesh/core";
+import os from "node:os";
+import path from "node:path";
+import { readRoomFile } from "../rooms/transactions.js";
+import { invocationProcessGroupGone } from "../invocations/process.js";
 import type { createConversationApi } from "./api.js";
 import type { conversationContext } from "./context.js";
 import { conversationContext as buildContext, supersededContextIds, visibleConversationMessages } from "./context.js";
@@ -15,6 +19,9 @@ import { messageExecution, prepareMessageExecution, scheduleMessageExecutions, s
 import type { ConversationWorkOutput, ConversationContextReadSchema, ConversationToolCall } from "@agentmesh/core";
 import type { z } from "zod";
 export type { ConversationIntentClassifierLike } from "./intent-dispatch.js";
+
+/** A call whose runtime lost track of it is settled as unconfirmed after this long, once it is safe. */
+const UNKNOWN_SETTLE_MS = 10 * 60_000;
 
 export type ConversationTurn = NonNullable<Conversation["turns"]>[number];
 export interface ConversationTurnResult { state: "succeeded" | "failed" | "cancelled" | "unknown"; code: string | null; cliError?: string; text: string; unspawned: boolean; startedAt: string | null; endedAt: string | null; workOutput?: ConversationWorkOutput & { contextRead?: z.infer<typeof ConversationContextReadSchema> }; toolResults?: unknown[];
@@ -66,6 +73,8 @@ export class ConversationExecutor {
     const offset = this.offset++ % all.length, conversations = [...all.slice(offset), ...all.slice(0, offset)];
     for (const conversation of conversations) {
       if (this.closed) break;
+      // A lost call must not freeze its request forever; settle it only once its process is provably gone.
+      await this.settleStaleUnknown(conversation);
       if (conversation.state !== "active" || !conversation.transport || conversation.transport.queue.frozen) continue;
       let candidate: { messageId: string; participantId: string; messageRevision: number } | undefined;
       for (const message of conversation.transport.messages) {
@@ -154,6 +163,46 @@ export class ConversationExecutor {
       this.active.set(key, { participant: `${conversation.workspaceId}:${conversation.id}:${participantId}`, controller, promise });
     }
   }
+  /** A call the runtime could not confirm: after ten minutes, settle it as failed once no process can still be running. */
+  private async settleStaleUnknown(value: Conversation): Promise<void> {
+    const unknown = (value.turns ?? []).filter(turn => turn.state === "unknown" && !manuallyClosedTurn(value, turn));
+    if (!unknown.length) return;
+    const now = Date.now(), stale: ConversationTurn[] = [];
+    for (const turn of unknown) {
+      const message = value.transport?.messages.find(item => item.id === turn.messageId);
+      const attempt = message?.attempts?.find(item => item.id === turn.id);
+      const since = Date.parse(attempt?.claimedAt ?? attempt?.startedAt ?? "");
+      if (!Number.isFinite(since) || now - since < UNKNOWN_SETTLE_MS) continue;
+      // A call that demonstrably never started is safe; a spawned one needs proof its process group is gone.
+      if (attempt?.unspawned === true && attempt.startedAt === null) stale.push(turn);
+      else if (await this.turnProcessGone(value, turn)) stale.push(turn);
+    }
+    if (!stale.length) return;
+    await this.api.update(value.workspaceId, value.id, current => {
+      for (const original of stale) {
+        const turn = current.turns?.find(item => item.id === original.id);
+        if (!turn) continue;
+        const message = current.transport?.messages.find(item => item.id === turn.messageId);
+        const attempt = message?.attempts?.find(item => item.id === turn.id), delivery = message?.deliveries?.find(item => item.turnId === turn.id);
+        if (!message || !attempt || turn.state !== "unknown" || manuallyClosedTurn(current, turn)) continue;
+        turn.state = "failed"; attempt.state = "failed"; attempt.code = "RESULT_UNCONFIRMED"; attempt.endedAt = new Date().toISOString();
+        if (delivery) delivery.state = "failed";
+        message.status = deliveryStatus(message);
+        if (turn.executionId) failMessageExecutionStep(current, turn, "RESULT_UNCONFIRMED");
+      }
+    }, "turn.unknown_settled", {});
+  }
+
+  private async turnProcessGone(value: Conversation, turn: ConversationTurn): Promise<boolean> {
+    try {
+      const activity = await this.api.store.activityRoot(value.workspaceId);
+      const proof = JSON.parse(readRoomFile(path.join(activity, "conversation-invocations", `${turn.id}.json`)).toString("utf8")) as Record<string, unknown>;
+      return proof?.schemaVersion === 1 && proof.conversationId === value.id && proof.participantId === turn.participantId && proof.epoch === turn.epoch
+        && proof.host === os.hostname() && proof.spawned === true && Number.isSafeInteger(proof.pid) && (proof.pid as number) > 0
+        && typeof proof.settledAt === "string" && invocationProcessGroupGone(proof.pid as number);
+    } catch { return false; }
+  }
+
   private async finish(workspaceId: string, conversationId: string, turnId: string, result: ConversationTurnResult): Promise<void> {
     const deletedAfterSettlement = await this.api.update(workspaceId, conversationId, value => {
       const turn = value.turns?.find(turn => turn.id === turnId);

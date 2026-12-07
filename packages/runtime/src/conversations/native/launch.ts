@@ -217,6 +217,9 @@ function openCodeLaunch(input: NativeLaunchInput): NativeLaunch {
   const env = { ...input.baseEnv, ...cacheEnv(input.state), PWD: input.cwd, XDG_DATA_HOME: data, XDG_STATE_HOME: state,
     OPENCODE_CONFIG_PROJECT_DISABLE: "1", OPENCODE_DISABLE_AUTOUPDATE: "1", OPENCODE_DISABLE_CLAUDE_CODE: "1", OPENCODE_DISABLE_FILEWATCHER: "1",
     OPENCODE_CONFIG_CONTENT: JSON.stringify({ autoupdate: false, share: "disabled", snapshots: false, policies,
+      // OpenCode asks which web-search provider to use whenever none is selected, once per search.
+      // A member's sandbox cannot persist that choice, so keep the answer its own dialog offers.
+      websearch: "random",
       ...(input.userExtensions ? {} : { plugins: ["-opencode.tool.skill"] }),
       agents: { agentmesh: { mode: "primary", permissions: openCodePermissions(input.level, confirmed(input)) } } }) };
   // OpenCode has no switch for command network; the outer boundary limits writes at restricted levels.

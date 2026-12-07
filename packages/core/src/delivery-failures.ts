@@ -34,6 +34,7 @@ export function deliveryFailureReason(code: string): string {
     PROVIDER_ACCESS_DENIED: "模型服务拒绝访问。请检查供应商登录及模型访问权限，然后在原会话重试。",
     PROVIDER_FAILED: "工具执行失败，请核对退出记录及模型服务状态",
     WAITING_RECONCILE: "调用退出或提交结果尚未确认，请先核对调用证据，避免重复执行",
+    RESULT_UNCONFIRMED: "超过 10 分钟未能确认这次调用的结果，进程已结束；请先核对执行证据，再决定是否重试",
     INTENT_CLASSIFIER_TIMEOUT: "意图分类超时；请求已保留，可明确重试或选择处理方式",
     INTENT_CLASSIFIER_EXECUTION_UNKNOWN: "意图分类进程退出状态未知，不能自动重放；请先核对调用证据",
     INTENT_CLASSIFIER_PROVIDER_POLICY_REJECTED: "模型服务拒绝本次意图分类；原请求已保留，可明确选择普通讨论或重新尝试",

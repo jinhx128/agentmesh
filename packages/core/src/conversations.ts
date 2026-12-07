@@ -89,6 +89,8 @@ export const ConversationTurnSchema = z.strictObject({
   permissionMode: ConversationPermissionModeSchema.optional(),
   /** While the member waits for another writer in its workspace: who that is, for the person to see. */
   waitingFor: z.string().max(300).optional(),
+  /** When the running call last produced output, so a silent call can be shown as such. */
+  lastActivityAt: z.string().datetime().optional(),
   /** Frozen with the turn: whether commands the member runs may reach the network. */
   commandNetwork: z.boolean().optional(),
   confirmChanges: z.boolean().optional(),
@@ -136,7 +138,7 @@ export const ConversationSchema = z.strictObject({
   confirmChanges: z.boolean().optional(),
   approvals: z.array(ConversationApprovalSchema).max(200).optional(),
   questions: z.array(ConversationQuestionSchema).max(200).optional(),
-  /** How long each new request may run, all its calls together. Absent: the 5-minute default. */
+  /** How long each new request may run, all its calls together. Absent: the 30-minute default. */
   requestDurationMs: z.number().int().min(300000).max(1800000).optional(),
   state: z.enum(["active", "paused", "deleted"]), primaryParticipantId: Id, primaryRevision: Revision, primaryCoordination: z.boolean().optional(),
   pendingControl: z.strictObject({ kind: z.enum(["pause", "delete"]), requestId: Id, requestedAt: z.string().datetime(), state: z.enum(["stopping", "waiting_reconcile"]) }).optional(),

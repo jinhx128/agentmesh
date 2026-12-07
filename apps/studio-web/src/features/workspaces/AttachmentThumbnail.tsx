@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ImageZoom } from "./ImageZoom.js";
 import { attachmentSizeLabel } from "./AttachmentPreview.js";
 
 export type ThumbnailLoader = (attachmentId: string) => Promise<{ mimeType: string; data: string } | undefined>;
@@ -35,8 +36,7 @@ export function AttachmentReference({ id, name, size, mimeType, cacheKey, load, 
   const image = !!load && isPreviewableImage(mimeType);
   const thumbnail = useThumbnail(id, cacheKey, load, image), url = thumbnail?.url, failed = !!thumbnail?.failed;
   const label = name ?? "附件不可用", detail = size !== undefined ? attachmentSizeLabel(size) : "";
-  if (image && !failed) return <button type="button" className="timeline-image-reference" title={`${label}${detail ? " · " + detail : ""}`} aria-label={`查看图片 ${label}`} onClick={() => onOpen(id)}>
-    {url ? <img src={url} alt={label}/> : <span className="timeline-image-placeholder" aria-hidden="true"/>}
-  </button>;
+  if (image && !failed && url) return <ImageZoom src={url} alt={label} buttonClassName="timeline-image-reference" className="timeline-image-reference-img"/>;
+  if (image && !failed) return <span className="timeline-image-reference" title={label}><span className="timeline-image-placeholder" aria-hidden="true"/></span>;
   return <button type="button" className="timeline-file-reference" onClick={() => onOpen(id)}>▱ {label}{detail ? ` · ${detail}` : ""}</button>;
 }

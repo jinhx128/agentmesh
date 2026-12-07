@@ -64,10 +64,11 @@ function statusColor(status: string): string {
   return "gray";
 }
 
-export function WorkspaceActivityRecords({ client, records, workspaces, onOpenConversation }: {
+export function WorkspaceActivityRecords({ client, records, workspaces, loading = false, onOpenConversation }: {
   client: StudioApiClient;
   records: ActivityRecordView[];
   workspaces: WorkspaceMeta[];
+  loading?: boolean;
   onOpenConversation: (workspaceId: string, conversationId: string) => void;
 }) {
   const [query, setQuery] = useState(""), [kind, setKind] = useState<"all" | "call" | "run">("all");
@@ -126,13 +127,14 @@ export function WorkspaceActivityRecords({ client, records, workspaces, onOpenCo
           <Group gap="sm" align="baseline"><Text className="workspace-record-title">本机运行记录</Text><Badge variant="light">{records.length} 条</Badge></Group>
           <Text size="xs" c="dimmed">所有已登记工作空间的新版与历史 Call / Run；旧记录只读。</Text>
         </div>
-        <TextInput aria-label="搜索运行记录" placeholder="搜索标题、工作空间、Agent 或 ID" value={query} onChange={event => setQuery(event.currentTarget.value)}/>
+        <TextInput className="workspace-record-search" aria-label="搜索运行记录" placeholder="搜索标题、工作空间、Agent 或 ID" value={query} onChange={event => setQuery(event.currentTarget.value)}/>
       </header>
       <Group justify="space-between" className="workspace-record-tools">
         <SegmentedControl value={kind} onChange={value => setKind(value === "call" || value === "run" ? value : "all")} data={[{ value: "all", label: `全部 ${records.length}` }, { value: "call", label: `Call ${records.filter(record => record.kind === "call").length}` }, { value: "run", label: `Run ${records.filter(record => record.kind === "run").length}` }]} />
         <Text size="xs" c="dimmed">共 {filtered.length} 条匹配</Text>
       </Group>
       <Stack gap={0} className="workspace-record-list">
+        {loading && <Group className="workspace-record-loading" justify="center"><Loader size="sm"/><Text size="sm" c="dimmed">读取本机运行记录…</Text></Group>}
         {filtered.slice(0, recordLimit).map(record => {
           const workspace = workspaces.find(item => item.id === record.workspaceId), active = selected?.id === record.id && selected.kind === record.kind;
           return <button key={`${record.kind}:${record.workspaceId}:${record.id}`} className={`workspace-record-row ${active ? "is-selected" : ""}`} onClick={() => select(record)}>

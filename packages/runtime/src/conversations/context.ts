@@ -106,11 +106,16 @@ export function conversationContext(value: Conversation, participantId: string, 
   // read exactly the ones it needs. Drawn from the same visible set; nothing else is revealed.
   const omitted = visible.filter(m => !selected.some(s => s.id === m.id));
   const omittedIndex: OmittedEntry[] = []; let indexBytes = 0;
+  // The index is only useful for records a later read can actually return. A read page must fit
+  // beside what this turn already holds, inside the same 100-record and byte budget.
+  const readable = () => selected.length + requestStates.length + 1 < 100
+    && bytes + indexBytes + 1024 <= maxBytes;
   for (const m of [...omitted].reverse()) {
+    if (!readable()) break;
     const entry = { id: m.id, sender: m.senderParticipantId ?? "user", excerpt: excerpt(m.text) }, size = Buffer.byteLength(JSON.stringify(entry)) + 1;
     if (omittedIndex.length >= OMITTED_INDEX_ENTRIES || indexBytes + size > OMITTED_INDEX_BYTES || bytes + size > maxBytes) break;
     omittedIndex.push(entry); indexBytes += size; bytes += size;
   }
-  return { messages: selected, inputMessageIds: [...new Set([...selected.map(m => m.id), ...requestStates.flatMap(s => s.sourceMessageIds)])], bytes,
+  return { messages: selected, inputMessageIds: [...new Set([...selected.map(m => m.id), ...omittedIndex.map(entry => entry.id), ...requestStates.flatMap(s => s.sourceMessageIds)])], bytes,
     omittedCount: omitted.length, requestStates, omittedStateCount: candidates.length - requestStates.length, ...({ omittedIndex } as { omittedIndex?: OmittedEntry[] }) };
 }

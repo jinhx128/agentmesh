@@ -172,8 +172,12 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     // One finished request: its status line carries the 详细记录 toggle, so the round has one details entry.
     const merged = !progress.has(round.id) && finished.length === 1 && ["completed", "failed", "cancelled"].includes(finished[0].state);
     const statuses = finished.map(execution => <MessageExecutionStatus key={execution.id} log={merged ? roundLog(round.id) : undefined} execution={execution} conversation={conversation} messages={lookup} onCommand={onCommand} onDetails={onEvidence} onSelectReceipt={onSelectReceipt} superseded={superseded.has(round.id)} renderEvidence={(id, readOnly, reasonShown) => renderEvidence(id, readOnly, false, reasonShown)} renderRetry={retryControls}/>);
+    // Any member still producing output keeps the round alive; only total silence is called out.
+    const lastActivity = ((conversation as { turns?: { messageId?: string; state?: string; lastActivityAt?: string }[] }).turns ?? [])
+      .filter(turn => turn.messageId === round.id && ["starting", "running"].includes(turn.state ?? "") && turn.lastActivityAt)
+      .map(turn => turn.lastActivityAt!).sort().at(-1);
     return <ConversationReplyRound key={`round:${round.id}`} round={round} messages={lookup} folded={folded} roles={historicalRoles(round.root, conversation)} member={member} renderMessage={renderMessage}
-      statuses={statuses} activity={merged ? undefined : activity(round.id, progress.has(round.id) ? <MessageProgress {...progress.get(round.id)!}/> : undefined, true, progress.has(round.id))} duration={progress.has(round.id) ? undefined : roundDuration(round, lookup, waitStart(round.id, round.root?.createdAt))} superseded={superseded.has(round.id)}/>;
+      statuses={statuses} activity={merged ? undefined : activity(round.id, progress.has(round.id) ? <MessageProgress {...progress.get(round.id)!} lastActivity={lastActivity}/> : undefined, true, progress.has(round.id))} duration={progress.has(round.id) ? undefined : roundDuration(round, lookup, waitStart(round.id, round.root?.createdAt))} superseded={superseded.has(round.id)}/>;
   });
   return <div className="conversation-timeline" role="log" aria-label="当前会话全部成员的统一消息记录">
     {commandError && <Alert color="orange">{commandError}</Alert>}
@@ -190,10 +194,14 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
         // No member chosen yet (e.g. still routing): the progress alone, with its label.
         if (!message || !members.length) return [activity(id, <MessageProgress {...props} showLabel/>, false)];
         const roles = historicalRoles(message, conversation);
+        const turns = (conversation as { turns?: { id: string; messageId?: string; participantId?: string; waitingFor?: string; lastActivityAt?: string }[] }).turns ?? [];
         return members.map((participantId, index) => {
-          const label = waitingForConnection ? props.label : pendingPhase(message, participantId, (conversation as { turns?: { id: string; waitingFor?: string }[] }).turns);
+          const label = waitingForConnection ? props.label : pendingPhase(message, participantId, turns);
+          const turn = turns.find(item => item.messageId === message.id && item.participantId === participantId);
+          const attempt = message.attempts?.find(item => item.id === turn?.id) as { startedAt?: string | null; claimedAt?: string } | undefined;
+          const lastActivity = turn?.lastActivityAt ?? attempt?.startedAt ?? attempt?.claimedAt ?? null;
           return <PendingReply key={`${id}:${participantId}`} name={member(participantId)} role={memberRole(participantId, roles) || "会话成员"} primary={participantId === roles.primary}>
-            {activity(id, <MessageProgress label={label} showLabel since={props.since}/>, index === 0, true)}
+            {activity(id, <MessageProgress label={label} showLabel since={props.since} lastActivity={lastActivity}/>, index === 0, true)}
           </PendingReply>;
         });
       })}

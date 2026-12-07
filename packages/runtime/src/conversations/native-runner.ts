@@ -19,7 +19,7 @@ import { responseDiagnostic } from "./response-diagnostic.js";
 import { ConversationContextDelivery } from "./context-delivery.js";
 import { conversationContext } from "./context.js";
 import { ConversationContextReader } from "./context-read.js";
-import { validateMessageExecutionActions } from "./message-executions.js";
+import { durationForTurn, requestRemainingMs, validateMessageExecutionActions } from "./message-executions.js";
 import { conversationImageBatch, reapConversationImageInputs, validateConversationImages } from "./image-input.js";
 import { TurnApprovals } from "./turn-approvals.js";
 import { assertDirectoryIdentity, readDirectoryIdentity, sameDirectoryIdentity } from "../workspaces/identity.js";
@@ -105,6 +105,10 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       stage = "context.prepare";
       const delivery = new ConversationContextDelivery(conversation, turn, claim, claim.receiptConfigHash);
       Object.assign(context, conversationContext(conversation, turn.participantId, 128 * 1024, turn.messageId, delivery.knownMessageIds, delivery.knownStateKeys));
+      // The runner re-selects context from the delivery receipt, so the recorded sources must follow
+      // what is actually sent: full messages, excerpted records and request-state sources together.
+      const delivered = [...new Set([...context.inputMessageIds, ...context.messages.map(message => message.id), ...(context.omittedIndex ?? []).map(entry => entry.id)])];
+      if (delivered.length <= 1000) context.inputMessageIds = delivered;
       const batch = conversationImageBatch(await conversationMaterials(this.api.store, conversation, turn.participantId, context, material => delivery.isKnownMaterial(material)), context.messages.find(message => message.id === turn.messageId)?.attachmentIds ?? []);
       const materials = batch.materials;
       const built = buildConversationPrompt(conversation, turn, context, delivery.knownMessageIds,
@@ -115,6 +119,8 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       await this.api.update(conversation.workspaceId, conversation.id, value => {
         const current = value.turns?.find(current => current.id === turn.id);
         if (!current || current.state !== "starting") throw new Error("TURN_OWNERSHIP_CONFLICT");
+        // Record the sources the call will actually see, including excerpted records.
+        if (context.inputMessageIds.length <= 1000) current.inputMessageIds = [...new Set([...(current.inputMessageIds ?? []), ...context.inputMessageIds])];
         const published = value.providerSessionBindings.find(binding => binding.participantId === turn.participantId && binding.channel === turn.channel && binding.epoch === turn.epoch && (turn.channel !== "execution" || binding.executionEpoch === turn.executionEpoch));
         if (!published) value.providerSessionBindings.push({
           workspaceId: conversation.workspaceId, conversationId: conversation.id, participantId: turn.participantId, channel: turn.channel,
@@ -127,6 +133,14 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       // time (not the call's): it stops when the request runs out, and the call gets only what is left.
       const execution = conversation.executions?.find(e => e.id === turn.executionId);
       const budget = execution?.budget, requestLeft = budget ? budget.maxDurationMs - budget.elapsedMs : undefined;
+      /** The request as it stands now, including calls still running and this turn's own wait. */
+      const liveExecution = () => {
+        if (!turn.executionId) return undefined;
+        const current = this.api.store.read(conversation.workspaceId, conversation.id);
+        const target = current?.executions?.find(item => item.id === turn.executionId);
+        return current && target ? { current, execution: target } : undefined;
+      };
+      const liveRemaining = () => { const live = liveExecution(); return live ? requestRemainingMs(live.current, live.execution) : undefined; };
       const waitStarted = Date.now();
       const memberName = conversation.participants.find(p => p.id === turn.participantId)?.name ?? "成员";
       const writer: WorkspaceWriter = { label: `${memberName}（${conversation.title.slice(0, 40)}）` };
@@ -138,7 +152,8 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       }, "turn.waiting", { turnId: turn.id }).catch(() => undefined);
       let waitedFor = false;
       if (level !== "read-only") {
-        const deadline = requestLeft !== undefined ? AbortSignal.timeout(Math.max(1, requestLeft)) : undefined;
+        const waitLeft = liveRemaining() ?? requestLeft;
+        const deadline = waitLeft !== undefined ? AbortSignal.timeout(Math.max(1, waitLeft)) : undefined;
         try {
           releaseWorkspace = await acquireWorkspaceWrite(binding.cwd, deadline ? AbortSignal.any([signal, deadline]) : signal, writer,
             holders => { waitedFor = true; void showWaiting(`等${describe(holders)}同一工作区`); });
@@ -158,9 +173,31 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const images = materials.flatMap(material => material.image ? [material.image] : []);
       validateConversationImages(images);
       const launch = provider.launch({ ...request, ...(turn.confirmChanges ? { confirm: true } : {}), ...(images.length ? { images } : {}) });
-      const timeoutMs = requestLeft !== undefined ? Math.max(1, Math.min(turn.durationLimitMs ?? 600000, requestLeft - waited)) : 300000;
+      // Re-read the request after waiting: calls that ran meanwhile, and this turn's own wait, use the
+      // same budget, so the process must not be granted more time than the request has left.
+      const live = liveExecution();
+      const freshLimit = live ? durationForTurn(live.current, live.execution, { delegationId: turn.delegationId }) : undefined;
+      if (freshLimit !== undefined && freshLimit <= 0) {
+        if (waitedFor) await showWaiting(undefined);
+        await sessions.settle(claim, "unspawned"); claim = undefined;
+        return { ...failure("timeout", "这次请求的时长已经用完，还没开始执行。加时后点「重试这条消息」即可。"), waitedMs: Date.now() - waitStarted };
+      }
+      const timeoutMs = freshLimit !== undefined ? Math.max(1, Math.min(freshLimit, turn.durationLimitMs ?? freshLimit))
+        : requestLeft !== undefined ? Math.max(1, requestLeft - waited) : 300000;
       const approvals = new TurnApprovals(this.api, conversation, turn, this.allowances, signal, writer);
       let lines = "";
+      // A running provider's output is its heartbeat: publish it at a bounded rate so a silent call
+      // can be told apart from one that is still working.
+      let activityAt = 0;
+      const noteActivity = () => {
+        const now = Date.now();
+        if (now - activityAt < 30_000) return;
+        activityAt = now;
+        void this.api.update(conversation.workspaceId, conversation.id, value => {
+          const current = value.turns?.find(item => item.id === turn.id);
+          if (current && ["starting", "running"].includes(current.state)) current.lastActivityAt = new Date(now).toISOString();
+        }, "turn.activity", { turnId: turn.id }).catch(() => undefined);
+      };
       // A running provider reports its context use as messages arrive; publish it at a bounded rate so
       // the person sees it move without writing the conversation once per token report.
       let liveUsage: ConversationTurnResult["usage"], usageTimer: ReturnType<typeof setTimeout> | undefined;
@@ -187,7 +224,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       // Members share the workspace; each holds its own private directory, and writers take turns through the workspace lock above.
       handle = await startResourceInvocation({ command: launch.command, args: launch.args, env: launch.env, stdin: launch.stdin, interactive: true, cwd: binding.cwd, permitResource: stateDirectory,
         timeoutMs, signal, permits, waitTimeoutMs: 20000,
-        onStdout: chunk => { lines += chunk; let end; while ((end = lines.indexOf("\n")) >= 0) { const line = lines.slice(0, end); lines = lines.slice(end + 1); approvals.receive(line); acceptUsage(line); } },
+        onStdout: chunk => { noteActivity(); lines += chunk; let end; while ((end = lines.indexOf("\n")) >= 0) { const line = lines.slice(0, end); lines = lines.slice(end + 1); approvals.receive(line); acceptUsage(line); } },
         beforeSpawn: () => { sessions!.assertOwned(claim!); assertExecutionRoot(); } });
       approvals.attach(handle);
       const output = await handle.result;

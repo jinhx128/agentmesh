@@ -208,8 +208,9 @@ export const MANUAL_SECTIONS: ManualSection[] = [
 
 export function ManualView(): ReactElement {
   const [selectedSectionId, setSelectedSectionId] = useState<ManualSectionId>("overview");
-  return (
-    <Tabs className="manual-section-tabs" value={selectedSectionId} onChange={value => setSelectedSectionId(isManualSection(value) ? value : "overview")} keepMounted={false}>
+  return (<Stack className="workspace-settings-page" gap="md">
+    <div className="workspace-settings-heading"><Title order={1}>使用手册</Title><Text size="sm" c="dimmed">工作空间、会话、协作和交付的使用说明。</Text></div>
+    <Tabs className="manual-section-tabs settings-section-tabs" value={selectedSectionId} onChange={value => setSelectedSectionId(isManualSection(value) ? value : "overview")} keepMounted={false}>
       <Tabs.List aria-label="手册章节" grow>
         {MANUAL_SECTIONS.map(section => <Tabs.Tab value={section.id} id={`definition-tab-${section.id}`} key={section.id}>{section.label}</Tabs.Tab>)}
       </Tabs.List>
@@ -231,7 +232,7 @@ export function ManualView(): ReactElement {
         ))}
       </Paper>
     </Tabs>
-  );
+  </Stack>);
 }
 
 function ArchitectureDiagram(): ReactElement {
