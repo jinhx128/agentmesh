@@ -125,8 +125,13 @@ for (const tool of ["claude-code-cli", "codex-cli", "opencode-cli"]) test(`${too
 for (const missing of [false, true]) test(`OpenCode 2 confirmed timeout ${missing ? "rejects a missing native session" : "resumes the exact previous session"} before sending another prompt`, () => fixture("opencode-cli", async f => {
   await f.send("SEED_MEMORY");
   const native = new NativeConversationRunner(f.api);
-  const short = new ConversationExecutor(f.api, { run(input) {
-    input.conversation.executions!.find(e => e.id === input.turn.executionId)!.budget.maxDurationMs = 350;
+  const short = new ConversationExecutor(f.api, { async run(input) {
+    // The runner re-reads the request before spawning, so the short budget must be persisted, not
+    // only changed on this turn's snapshot.
+    await f.api.update(f.workspaceId, f.conversationId, value => {
+      const execution = value.executions!.find(e => e.id === input.turn.executionId);
+      if (execution) execution.budget.maxDurationMs = 1500;
+    }, "fixture.short-budget");
     return native.run(input);
   } });
   try {

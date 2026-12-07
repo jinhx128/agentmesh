@@ -321,7 +321,7 @@ for (const partial of [false, true]) test(`selected members each contribute once
 }));
 
 test("parallel members each get the remaining duration and leave time for the coordinator's summary", () => coordinationFixture(async ({ api, value, client }) => {
-  // A short request, so the summary's share decides the members' limit rather than the 10-minute call cap.
+  // A short request, so the summary's share decides the members' limit.
   await client.command(value.workspaceId, value.id, { kind: "request.duration.set", durationMs: 300000 }, "short", api.store.read(value.workspaceId, value.id).revision);
   const root = await send(client, value.workspaceId), gate = held();
   const members: Array<{ id: string; limit: number }> = [];
@@ -338,7 +338,9 @@ test("parallel members each get the remaining duration and leave time for the co
     await executor.tick(); await executor.tick();
     assert.deepEqual(members.map(m => m.id), ["b", "c"]);
     // Members run side by side, so each may use the rest of the request's time, minus the summary's share.
-    assert.equal(members[0].limit, members[1].limit);
+    // The second claim happens a little later, so it also gives up the first call's running milliseconds.
+    assert.ok(members[1].limit <= members[0].limit);
+    assert.ok(members[0].limit - members[1].limit < 2000, `${members[0].limit} vs ${members[1].limit}`);
     assert.ok(members[0].limit > 140000 && members[0].limit <= 287000 - 45000, String(members[0].limit));
   } finally { gate.release(); await executor.stop(); }
 }));
@@ -379,7 +381,7 @@ test("calls running side by side are charged once against the request's time", a
   assert.equal(execution.budget.elapsedMs, (57 + 61 + 68 + 5) * 1000);
 });
 
-test("requests run up to 30 minutes by default, a new setting applies to later requests, and each call is capped at 10 minutes", () => coordinationFixture(async ({ api, value, client }) => {
+test("requests run up to 30 minutes by default, a new setting applies to later requests, and each call may use the request's remaining time", () => coordinationFixture(async ({ api, value, client }) => {
   assert.equal(api.store.read(value.workspaceId, value.id).requestDurationMs, undefined, "nothing chosen: the default applies");
   const root = await send(client, value.workspaceId), limits: number[] = [];
   const executor = new ConversationExecutor(api, { async run({ turn }) {
@@ -390,7 +392,7 @@ test("requests run up to 30 minutes by default, a new setting applies to later r
     await executor.tick(); await executor.idle(); await executor.tick(); await executor.idle();
     const execution = api.store.read(value.workspaceId, value.id).executions![0];
     assert.equal(execution.budget.maxDurationMs, 1800000);
-    assert.deepEqual(limits.slice(0, 2), [600000, 600000], "a single call never exceeds 10 minutes");
+    assert.deepEqual(limits.slice(0, 2), [1800000, 1680000], "a call may use the request's remaining time; the summary keeps its share");
     // Changing the setting does not touch a request that already started.
     await client.command(value.workspaceId, value.id, { kind: "request.duration.set", durationMs: 300000 }, "shorter", api.store.read(value.workspaceId, value.id).revision);
     assert.equal(api.store.read(value.workspaceId, value.id).executions![0].budget.maxDurationMs, 1800000);

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -7,8 +7,8 @@ import { ConversationSchema, type Conversation } from "@agentmesh/core";
 import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
 import { ConversationExecutor, type ConversationTurnRunner } from "../packages/runtime/src/conversations/executor.js";
 import { conversationPrompt } from "../packages/runtime/src/conversations/prompt.js";
-import { controlMessageExecution, assertMessageExecutionTurn } from "../packages/runtime/src/conversations/message-executions.js";
-import { requestConversationControl } from "../packages/runtime/src/conversations/lifecycle.js";
+import { controlMessageExecution, assertMessageExecutionTurn, durationForTurn, requestRemainingMs } from "../packages/runtime/src/conversations/message-executions.js";
+import { freezeConversationTurn, requestConversationControl } from "../packages/runtime/src/conversations/lifecycle.js";
 import { workspaceFileService } from "../packages/runtime/src/workspaces/file-api.js";
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
@@ -29,6 +29,59 @@ async function fixture(run: (api: ReturnType<typeof createConversationApi>, v: C
     historyGrants: [], providerSessionBindings: [], executionRootId: null, executionEpoch: 1, revision: 0, transport: { queue: { frozen: false, reason: "none", ownerInstanceId: "owner" }, messages: [], events: [], receipts: [] } });
   try { await run(api, v); } finally { await api.stop(); rmSync(root, { recursive: true, force: true }); }
 }
+test("a frozen turn records when it was claimed so running calls are charged to the request", () => fixture(async (api, v) => {
+  add(v, "hello"); await api.store.save(v);
+  const turn = freezeConversationTurn(v, "hello", "a");
+  const attempt = v.transport!.messages[0].attempts!.find(item => item.id === turn.id)!;
+  assert.match(attempt.claimedAt ?? "", /^\d{4}-\d{2}-\d{2}T/);
+  assert.equal(attempt.startedAt, null, "the provider has not started yet");
+}));
+
+test("a running call's uncharged time is taken from the next call's budget", () => {
+  const claimedAt = new Date(Date.now() - 10 * 60_000).toISOString();
+  const value: any = { turns: [{ id: "live", executionId: "x", state: "running" }], transport: { messages: [
+    { id: "root", routing: { mode: "coordinated" }, attempts: [{ id: "live", state: "running", unspawned: false, startedAt: null, claimedAt }] },
+  ] } };
+  const execution: any = { id: "x", rootMessageId: "root", budget: { calls: 1, maxCalls: 8, elapsedMs: 0, maxDurationMs: 1_800_000 } };
+  const remaining = requestRemainingMs(value, execution);
+  assert.ok(remaining > 19.5 * 60_000 && remaining < 20.5 * 60_000, String(remaining));
+  // A delegated call still leaves the summary its share of what is left.
+  assert.equal(durationForTurn(value, execution, { delegationId: "d" }), Math.max(0, remaining - 120_000));
+  assert.equal(durationForTurn(value, execution, { delegationId: undefined }), remaining);
+});
+test("an unknown call is settled as failed after ten minutes once its process is gone", () => fixture(async (api, v) => {
+  add(v, "hello");
+  const turn = freezeConversationTurn(v, "hello", "a"), old = new Date(Date.now() - 11 * 60_000).toISOString();
+  const message = v.transport!.messages[0], attempt = message.attempts!.find(item => item.id === turn.id)!;
+  turn.state = "unknown"; attempt.state = "unknown"; attempt.unspawned = false; attempt.claimedAt = old; attempt.startedAt = old;
+  message.deliveries = [{ participantId: "a", turnId: turn.id, state: "unknown", outputMessageId: null }]; message.status = "unknown";
+  const directory = path.join(api.store.root, "activity", v.workspaceId, "conversation-invocations");
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(directory, `${turn.id}.json`), JSON.stringify({ schemaVersion: 1, conversationId: v.id, participantId: "a",
+    epoch: turn.epoch, host: os.hostname(), spawned: true, pid: 999_999, settledAt: new Date().toISOString() }), { mode: 0o600 });
+  await api.store.save(v);
+  const executor = new ConversationExecutor(api, { async run() { throw new Error("must not run"); } });
+  try {
+    await executor.tick(); await executor.idle();
+    const current = api.store.read(v.workspaceId, v.id), settled = current.turns!.find(item => item.id === turn.id)!;
+    assert.equal(settled.state, "failed");
+    assert.equal(current.transport!.messages[0].attempts!.find(item => item.id === turn.id)!.code, "RESULT_UNCONFIRMED");
+    assert.equal(current.transport!.messages[0].status, "failed");
+  } finally { await executor.stop(); }
+}));
+
+test("an unknown call younger than ten minutes is left for the person to reconcile", () => fixture(async (api, v) => {
+  add(v, "hello");
+  const turn = freezeConversationTurn(v, "hello", "a"), message = v.transport!.messages[0], attempt = message.attempts!.find(item => item.id === turn.id)!;
+  turn.state = "unknown"; attempt.state = "unknown"; attempt.unspawned = true; attempt.startedAt = null;
+  message.deliveries = [{ participantId: "a", turnId: turn.id, state: "unknown", outputMessageId: null }]; message.status = "unknown";
+  await api.store.save(v);
+  const executor = new ConversationExecutor(api, { async run() { throw new Error("must not run"); } });
+  try {
+    await executor.tick(); await executor.idle();
+    assert.equal(api.store.read(v.workspaceId, v.id).turns!.find(item => item.id === turn.id)!.state, "unknown");
+  } finally { await executor.stop().catch(() => undefined); }
+}));
 test("a direct request uses a bounded execution receipt without a goal, deliverable or task", () => fixture(async (api, v) => {
   add(v, "hello"); await api.store.save(v);
   const calls: Parameters<ConversationTurnRunner["run"]>[0][] = [];

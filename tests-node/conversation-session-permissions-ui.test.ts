@@ -65,7 +65,7 @@ test("the sidebar marks a conversation waiting for confirmation or running inste
   const workspaces = [{ id: "w", label: "proj", path: "/p" }] as any;
   const conversations = [{ id: "c1", workspaceId: "w", title: "修登录", state: "active" as const, lastChatAt: null, pendingApprovals: 2 }, { id: "c2", workspaceId: "w", title: "写文档", state: "active" as const, lastChatAt: null }, { id: "c3", workspaceId: "w", title: "跑测试", state: "active" as const, lastChatAt: null, running: 2 }];
   const unread = new Map([["w\u0000c1", 1], ["w\u0000c2", 1], ["w\u0000c3", 1]]);
-  const html = render(React.createElement(WorkspaceNavigation, { workspaces, conversations, unread, onSelect: noop, onCreate: noop, onRecords: noop, onSettings: noop, onManual: noop }));
+  const html = render(React.createElement(WorkspaceNavigation, { workspaces, conversations, unread, onSelect: noop, onCreate: noop }));
   assert.match(html, /aria-label="2 项操作待确认"[^>]*>待确认</);
   assert.match(html, /aria-label="2 个成员处理中"/, "a running conversation shows a spinner");
   assert.equal((html.match(/有未读回复/g) ?? []).length, 1, "pending confirmations and running calls replace the unread dot");
@@ -91,7 +91,7 @@ test("a member's questions show as their own card with options, free text and a 
   assert.deepEqual(questionAnswers(asking.questions[0], {}, { color: " green " }), { color: ["green"] });
   const workspaces = [{ id: "w", label: "proj", path: "/p" }] as any;
   const nav = render(React.createElement(WorkspaceNavigation, { workspaces, conversations: [{ id: "c1", workspaceId: "w", title: "修登录", state: "active" as const, lastChatAt: null, pendingQuestions: 1, pendingApprovals: 1 }],
-    onSelect: noop, onCreate: noop, onRecords: noop, onSettings: noop, onManual: noop }));
+    onSelect: noop, onCreate: noop }));
   assert.match(nav, /aria-label="1 个提问待回答，1 项操作待确认"[^>]*>待回答</);
 });
 

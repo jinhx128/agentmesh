@@ -96,12 +96,12 @@ test("multi-member round content is indented past the first member avatar, like 
   assert.match(css, /\.timeline-round > :not\(\.timeline-message\):not\(\.timeline-message-version\):not\(\.reply-tabs\)\{margin-inline-start:var\(--reply-indent\)/);
 });
 
-test("image attachments render as a thumbnail button; other files keep their name and a readable size", async () => {
+test("image attachments show a labeled thumbnail placeholder; other files keep their name and a readable size", async () => {
   const { AttachmentReference } = await import("../apps/studio-web/src/features/workspaces/AttachmentThumbnail.js");
   const render = (props: any) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(AttachmentReference, { id: "a1", cacheKey: "c", onOpen() {}, ...props })));
   const load = async () => ({ mimeType: "image/webp", data: "AAAA" });
   const image = render({ name: "b489d16a.jpg", size: 5499076, mimeType: "image/jpeg", load });
-  assert.match(image, /class="timeline-image-reference"[^>]*title="b489d16a.jpg · 5.2 MB"[^>]*aria-label="查看图片 b489d16a.jpg"/);
+  assert.match(image, /class="timeline-image-reference"[^>]*title="b489d16a.jpg · 5\.2 MB"[^>]*aria-label="图片 b489d16a.jpg 加载中"/);
   assert.match(image, /timeline-image-placeholder/, "placeholder until the thumbnail arrives");
   assert.doesNotMatch(image, /字节/);
   assert.match(render({ name: "notes.pdf", size: 9000, mimeType: "application/pdf", load }), /class="timeline-file-reference"[^>]*>▱ notes.pdf · 9 KB</);

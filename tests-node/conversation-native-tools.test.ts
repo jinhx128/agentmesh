@@ -134,6 +134,7 @@ test("OpenCode runs its own acp inside the write boundary with its working direc
   assert.deepEqual(start(launch).spec.contextWindows, { "zz-tokenhub/deepseek-flash": 1048576, "zz-tokenhub/glm-5.3-flash": 1000000, "legacy/m": 65536 });
   assert.equal(launch.env.PWD, cwd);
   const content = JSON.parse(launch.env.OPENCODE_CONFIG_CONTENT);
+  assert.equal(content.websearch, "random", "web search uses OpenCode's own 'allow' answer instead of asking again");
   assert.ok(content.agents.agentmesh.permissions.some((rule: any) => rule.action === "edit" && rule.effect === "deny"));
   assert.ok(content.policies.some((rule: any) => rule.action === "mcp.use" && rule.effect === "deny"));
   assert.equal(launch.network, true);

@@ -88,9 +88,23 @@ test("records that do not fit are listed by excerpt so they can be read by ID", 
   assert.equal(ctx.omittedIndex!.length, ctx.omittedCount);
   for (const entry of ctx.omittedIndex!) { assert.match(entry.id, /^m\d$/); assert.ok(entry.excerpt.length <= 81); assert.ok(!ctx.messages.some(m => m.id === entry.id)); }
   assert.ok(ctx.bytes <= 128 * 1024);
+  // An excerpt is part of what the member sees, so it counts as a source of the reply.
+  for (const entry of ctx.omittedIndex!) assert.ok(ctx.inputMessageIds.includes(entry.id));
   const text = buildConversationPrompt(value, { id: "t", participantId: "lead", channel: "control", epoch: 1, messageId: "now" } as any, ctx).text;
   assert.match(text, /Earlier history index .*"id":"m0".*"excerpt":"第0条 长+…"/);
   assert.match(text, /History read tool/);
+});
+
+test("the history index lists only records a later read can still return", () => {
+  const value: Conversation = { ...conversation(), participants: [{ id: "lead", name: "gpt", enabled: true, joinedSequence: 0, leftSequence: null, sessionEpoch: 1 }] as any,
+    historyGrants: [], executions: [], transport: { messages: [
+      ...Array.from({ length: 120 }, (_, i) => ({ id: `m${i}`, sequence: i + 1, text: `第${i}条`, addressedParticipantIds: ["lead"], primaryRevision: 0, status: "succeeded" })),
+      { id: "now", sequence: 121, text: "现在的问题", addressedParticipantIds: ["lead"], primaryRevision: 0, status: "queued" }], events: [] } as any } as any;
+  const ctx = conversationContext(value, "lead", 128 * 1024, "now");
+  assert.equal(ctx.messages.length + (ctx.requestStates?.length ?? 0), 100);
+  // The turn is full, so nothing listed could be read back; the index stays empty instead of promising it.
+  assert.equal(ctx.omittedIndex?.length ?? 0, 0);
+  assert.ok(ctx.omittedCount > 0);
 });
 
 test("the delivery receipt keeps which blocks the native session received, per session", async () => {

@@ -4,6 +4,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MantineProvider } from "@mantine/core";
 import { ConversationTimeline } from "../apps/studio-web/src/features/workspaces/ConversationTimeline.js";
+import { MessageProgress } from "../apps/studio-web/src/features/workspaces/MessageProgress.js";
 import { mergeTimelinePages, refreshConversationConnection } from "../apps/studio-web/src/features/workspaces/connection.js";
 
 test("system entries render between messages with details, source and real time; legacy records stay separate", () => {
@@ -74,6 +75,29 @@ test("quiet reconnect history backfills across invisible pages, preserving manua
   const { readChatHistory } = await import('../apps/studio-web/src/features/workspaces/connection.js');
   const earlier = await readChatHistory(client, 'w', 'c', () => true, { before: initial!.history.nextBefore });
   assert.deepEqual(earlier.history.entries.map(e => e.position), [1,2]);
+});
+
+test("question answers are not repeated in the conversation timeline", async () => {
+  const rows = [
+    { position: 1, type: 'system', event: { sequence: 1, kind: 'conversation.question.answer', notice: { actor: 'desktop' } } },
+    { position: 2, type: 'message', message: { id: 'm', sequence: 1, text: '正文', status: 'queued' } },
+  ];
+  const client: any = { getJson: async (url: string) => {
+    if (!url.includes('/timeline?')) return { state: 'active' };
+    const before = Number(new URL(url, 'http://test').searchParams.get('before') ?? 3), page = rows.filter(row => row.position < before);
+    return { entries: page, messages: [], nextBefore: page[0]?.position ?? before, hasMore: false };
+  } };
+  const { readChatHistory } = await import('../apps/studio-web/src/features/workspaces/connection.js');
+  const history = await readChatHistory(client, 'w', 'c', () => true);
+  assert.deepEqual(history.history.entries.map(entry => entry.type), ['message']);
+});
+
+test("a running call that has been silent for three minutes says so", () => {
+  const lastActivity = new Date(Date.now() - 4 * 60_000).toISOString();
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MessageProgress, { label: "处理中", showLabel: true, since: lastActivity, lastActivity })));
+  assert.match(html, /已 4 分钟无输出/);
+  const fresh = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MessageProgress, { label: "处理中", showLabel: true, since: lastActivity, lastActivity: new Date().toISOString() })));
+  assert.doesNotMatch(fresh, /无输出/);
 });
 
 test("restart impact is shown on the affected message without claiming a queued message ran", () => {
