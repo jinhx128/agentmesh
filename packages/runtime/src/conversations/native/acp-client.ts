@@ -176,7 +176,7 @@ export class AcpClient {
   }
   async initialize() {
     // Forms are offered only when someone can answer them.
-    const result = await this.call("initialize", { protocolVersion: 1, clientCapabilities: this.ask ? { elicitation: { form: {} } } : {}, clientInfo: { name: "AgentMesh", version: "1.0.2" } });
+    const result = await this.call("initialize", { protocolVersion: 1, clientCapabilities: this.ask ? { elicitation: { form: {} } } : {}, clientInfo: { name: "AgentMesh", version: "1.0.3" } });
     if (result.protocolVersion !== 1) throw new Error(`${this.failurePrefix}_ACP_UNSUPPORTED`);
     this.agentInfo = record(result.agentInfo) ? result.agentInfo : {};
     this.loadSession = result.agentCapabilities?.loadSession === true;

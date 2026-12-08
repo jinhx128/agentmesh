@@ -170,6 +170,44 @@ export function listPresets(
   return presets.sort(comparePresets);
 }
 
+export interface PresetLoadDiagnostic {
+  path: string;
+  message: string;
+}
+
+/**
+ * Reads every preset file independently so one stale preset (for example one
+ * that still references a deleted agent) cannot hide the remaining registry.
+ * Strict callers that must fail on bad presets keep using listPresets.
+ */
+export function listPresetsWithDiagnostics(
+  presetDirs = presetSearchDirs(),
+  cwd = process.cwd(),
+  configPath?: string,
+): { presets: Preset[]; diagnostics: PresetLoadDiagnostic[] } {
+  const seenIds = new Set<string>();
+  const presets: Preset[] = [];
+  const diagnostics: PresetLoadDiagnostic[] = [];
+  for (const directory of presetDirs) {
+    for (const presetPath of iterPresetFiles(directory.path)) {
+      let preset: Preset;
+      try {
+        preset = loadPresetToml(presetPath, directory.source, cwd, configPath);
+      } catch (error) {
+        diagnostics.push({ path: presetPath, message: error instanceof Error ? error.message : String(error) });
+        continue;
+      }
+      if (seenIds.has(preset.presetId)) {
+        diagnostics.push({ path: presetPath, message: `duplicate preset id '${preset.presetId}'` });
+        continue;
+      }
+      presets.push(preset);
+      seenIds.add(preset.presetId);
+    }
+  }
+  return { presets: presets.sort(comparePresets), diagnostics };
+}
+
 export function getPreset(
   presetId: string,
   presetDirs = presetSearchDirs(),

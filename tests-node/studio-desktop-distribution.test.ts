@@ -158,7 +158,8 @@ test("Tauri shell loads a bundled bootstrap page and owns only sidecar lifecycle
     path.join(root, "apps", "studio-desktop", "shell", "index.html"),
     { encoding: "utf-8" },
   );
-  assert.match(shellHtml, /Starting AgentMesh/);
+  assert.match(shellHtml, /正在启动 AgentMesh/);
+  assert.match(shellHtml, /lang="zh-CN"/);
   assert.doesNotMatch(shellHtml, /AgentMesh Studio|Studio workspace/);
 
   const cargoToml = readFileSync(

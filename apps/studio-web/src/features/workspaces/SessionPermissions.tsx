@@ -68,7 +68,7 @@ export function MemberPermissionSelect({ value, sessionLevel, toolId, disabled, 
   const follower = sessionLevel ? `跟随团队（${permissionLevels[sessionLevel].label}）` : "跟随团队";
   const data = [{ value: "follow", label: follower, note: sessionLevel && native?.[sessionLevel] },
     ...levels.map(level => ({ value: level, label: permissionLevels[level].label, note: native?.[level] ?? permissionLevels[level].description }))];
-  return <MemberSelect label="操作权限" comboboxProps={memberDropdown} disabled={disabled} value={value ?? "follow"} data={data}
+  return <MemberSelect label="权限模式" comboboxProps={memberDropdown} disabled={disabled} value={value ?? "follow"} data={data}
     renderOption={optionWithNote as never} onChange={next => onChange(levels.find(level => level === next))}/>;
 }
 

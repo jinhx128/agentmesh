@@ -46,6 +46,23 @@ export function FilesPanelIcon({ size = 18, className }: IconProps) {
   </svg>;
 }
 
+/** Collapses or restores the record detail column, mirroring the files panel toggle. */
+export function DetailPanelIcon({ size = 18, className, collapsed = false }: IconProps & { collapsed?: boolean }) {
+  return <svg className={className} width={size} height={size} viewBox="0 0 22 22" fill="none" aria-hidden="true">
+    <rect x="2.5" y="3.5" width="17" height="15" rx="2.6" stroke="currentColor" strokeWidth="1.55"/>
+    <path d="M13.4 3.5h3.5a2.6 2.6 0 0 1 2.6 2.6v9.8a2.6 2.6 0 0 1-2.6 2.6h-3.5z" fill="currentColor" opacity={collapsed ? 0 : ".14"}/>
+    <path d="M13.4 3.8v14.4" stroke="currentColor" strokeWidth="1.45"/>
+    <path d={collapsed ? "M10.6 8.4 8.2 11l2.4 2.6" : "m9.4 8.4 2.4 2.6-2.4 2.6"} stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round"/>
+  </svg>;
+}
+
+export function TrashIcon({ size = 16, className }: IconProps) {
+  return <svg className={className} width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+    <path d="M4.4 5.9h11.2M8.1 5.9V4.5c0-.5.4-.9.9-.9h1.9c.5 0 .9.4.9.9v1.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/>
+    <path d="m6.2 5.9.6 8.8c0 .6.5 1.1 1.1 1.1h3.9c.6 0 1.1-.5 1.1-1.1l.6-8.8M8.8 8.7v4.1M11.2 8.7v4.1" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/>
+  </svg>;
+}
+
 export function RecordsIcon({ size = 18, className }: IconProps) {
   return <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
     <rect x="3.5" y="3.5" width="17" height="17" rx="3" stroke="currentColor" strokeWidth="1.6"/>

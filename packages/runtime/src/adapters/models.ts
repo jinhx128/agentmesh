@@ -42,8 +42,7 @@ export type AdapterModelDiscoveryHook =
       status: "supported";
       adapterId: string;
       source: "adapter-cli";
-      strategy: "executable-strings";
-      commandName: string;
+      strategy: "configured";
       calibratedBy: string[];
     }
   | {
@@ -103,7 +102,10 @@ const CLI_MODEL_DISCOVERY_HOOKS: Record<string, AdapterModelDiscoveryHook> = {
     adapterId: "codex-cli",
     source: "adapter-cli",
     strategy: "command",
-    command: ["codex", "debug", "models", "--bundled"],
+    // Without --bundled the CLI refreshes the account-aware catalog. The bundled
+    // catalog ships every model the binary knows about, including ones this
+    // account cannot use, so it must not drive the picker.
+    command: ["codex", "debug", "models"],
     parser: "codex-json",
     calibratedBy: ["codex", "debug", "models", "--help"],
   },
@@ -111,8 +113,11 @@ const CLI_MODEL_DISCOVERY_HOOKS: Record<string, AdapterModelDiscoveryHook> = {
     status: "supported",
     adapterId: "claude-code-cli",
     source: "adapter-cli",
-    strategy: "executable-strings",
-    commandName: "claude",
+    // Claude Code has no model-list command. Its own configuration is the
+    // authoritative catalog: whatever models the CLI is configured with are
+    // exactly the ones it accepts, so the picker must not curate or filter
+    // them (and must not fall back to every model id embedded in the binary).
+    strategy: "configured",
     calibratedBy: ["claude", "--help"],
   },
   "antigravity-cli": {
@@ -247,8 +252,10 @@ function discoverCliModels(
   hook: Extract<AdapterModelDiscoveryHook, { status: "supported"; source: "adapter-cli" }>,
   options: AdapterModelDiscoveryOptions,
 ): { models: string[]; command?: string[] } {
-  if (hook.strategy === "executable-strings") {
-    return { models: discoverExecutableStringModels(hook, options) };
+  if (hook.strategy === "configured") {
+    // The adapter itself defines its catalog; never add or remove entries.
+    const configured = discoverConfiguredModels(hook.adapterId, options);
+    return { models: configured.length > 0 ? configured : [...CLAUDE_BUILTIN_MODEL_ALIASES] };
   }
   let command = modelDiscoveryCommand(hook, options);
   const run = options.commandRunner ?? ((args: string[]) => spawnModelDiscoveryCommand(args, options.timeoutMs, hook.adapterId));
@@ -347,32 +354,12 @@ function parseCodexModelCatalog(stdout: string): string[] {
   }
 }
 
-function discoverExecutableStringModels(
-  hook: Extract<AdapterModelDiscoveryHook, { strategy: "executable-strings" }>,
-  options: AdapterModelDiscoveryOptions,
-): string[] {
-  const commandPath = resolveCommandPath(hook.commandName, options, hook.adapterId);
-  if (!commandPath) {
-    return [];
-  }
-  const stringsCommand = ["strings", commandPath];
-  const result = options.commandRunner
-    ? options.commandRunner(stringsCommand)
-    : spawnModelDiscoveryCommand(stringsCommand, options.timeoutMs, hook.adapterId);
-  const executableText = result.status === 0 ? result.stdout : readTextFile(commandPath);
-  const executableModels = executableText ? extractExecutableModelIds(hook.adapterId, executableText) : [];
-  if (hook.adapterId === "claude-code-cli") {
-    return uniqueSorted([...executableModels, ...discoverConfiguredModels(hook.adapterId, options)]);
-  }
-  return executableModels;
-}
-
-const CLAUDE_MODEL_ENV_KEYS = [
-  "ANTHROPIC_MODEL",
-  "ANTHROPIC_DEFAULT_OPUS_MODEL",
-  "ANTHROPIC_DEFAULT_SONNET_MODEL",
-  "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-] as const;
+/** Claude Code ships no model-list command, so its own configured model slots
+ * are the catalog. Every value is shown verbatim, including provider
+ * prefixes and suffixes such as `[1m]`. */
+const CLAUDE_BUILTIN_MODEL_ALIASES = ["fable", "haiku", "opus", "sonnet"] as const;
+const CLAUDE_FIXED_MODEL_ENV_KEYS = ["ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL"] as const;
+const CLAUDE_DEFAULT_MODEL_ENV_KEY = /^ANTHROPIC_DEFAULT_[A-Z0-9_]+_MODEL$/;
 
 function discoverConfiguredModels(adapterId: string, options: AdapterModelDiscoveryOptions): string[] {
   // An injected runner represents a fully controlled discovery fixture. Only merge host
@@ -433,10 +420,15 @@ function discoverConfiguredClaudeModels(options: AdapterModelDiscoveryOptions): 
     if (!env || typeof env !== "object" || Array.isArray(env)) {
       return [];
     }
-    return CLAUDE_MODEL_ENV_KEYS.flatMap((key) => {
-      const value = (env as Record<string, unknown>)[key];
-      return typeof value === "string" && isConfiguredClaudeModelId(value) ? [value.trim()] : [];
-    });
+    return uniqueSorted(Object.entries(env as Record<string, unknown>).flatMap(([key, value]) => {
+      if (typeof value !== "string" || !value.trim()) {
+        return [];
+      }
+      if (!CLAUDE_FIXED_MODEL_ENV_KEYS.includes(key as typeof CLAUDE_FIXED_MODEL_ENV_KEYS[number]) && !CLAUDE_DEFAULT_MODEL_ENV_KEY.test(key)) {
+        return [];
+      }
+      return [value.trim()];
+    }));
   } catch {
     return [];
   }
@@ -469,17 +461,6 @@ function asStringArray(value: unknown): string[] {
 
 function isAntigravityConfiguredModel(value: string): boolean {
   return /^(?:Gemini|Claude|GPT-OSS)\s+[A-Za-z0-9 .-]+(?:\s+\((?:Current|High|Medium|Low|Thinking|None)\))?$/i.test(value.trim());
-}
-
-function isConfiguredClaudeModelId(value: string): boolean {
-  const withoutVariant = value.trim().replace(/\[[^\]]+\]$/, "");
-  return /^(?:[a-z0-9._-]+-)?claude-(?:opus|sonnet|haiku)-[a-z0-9._-]+$/i.test(withoutVariant);
-}
-
-function extractExecutableModelIds(adapterId: string, text: string): string[] {
-  return adapterId === "antigravity-cli"
-    ? extractAntigravityModelIds(text)
-    : extractClaudeModelIds(text);
 }
 
 function modelDiscoveryCommand(
@@ -549,79 +530,6 @@ function resolveProviderCommandPath(
     workspace: options.providerToolDiscovery?.workspace ?? process.cwd(),
   });
   return resolution.path;
-}
-
-function extractClaudeModelIds(text: string): string[] {
-  const matches = text.match(/\bclaude-[a-z0-9][a-z0-9._-]*\b/gi) ?? [];
-  return uniqueSorted(matches.map((value) => value.toLowerCase()).filter(isClaudeCliModelId));
-}
-
-function isClaudeCliModelId(value: string): boolean {
-  if (!/(opus|sonnet|haiku)/.test(value)) {
-    return false;
-  }
-  if (!/^claude-(?:3|opus|sonnet|haiku)-/.test(value)) {
-    return false;
-  }
-  return !/(?:code|cli|plugin|api|desktop|settings|prompt|context|agent|mcp|http|socks|folder|review|local|native|swift|dev|feedback|marketplace|directory|browser|chrome|token|releases|guide|daemon|hidden|channel)/.test(value);
-}
-
-function extractAntigravityModelIds(text: string): string[] {
-  return uniqueSorted([
-    ...matchesFor(text, /gemini-(?:2\.5-(?:flash-lite|flash|pro)|3(?:\.1|\.5)?-(?:flash-lite|flash|pro))(?:-(?:preview|image-preview|1p-thoughts|windsurf(?:-debug)?))?/gi),
-    ...matchesFor(text, /claude-(?:opus|sonnet|haiku)-[0-9](?:-[0-9])?/gi),
-    ...matchesFor(text, /gpt-oss-(?:20b|120b)-maas/gi),
-    ...extractAntigravityModelLabelIds(text),
-  ].map((value) => value.toLowerCase()).filter(isAntigravityCliModelId));
-}
-
-function matchesFor(text: string, pattern: RegExp): string[] {
-  return Array.from(text.matchAll(pattern), (match) => match[0]);
-}
-
-function extractAntigravityModelLabelIds(text: string): string[] {
-  const quotedLabels = Array.from(
-    text.matchAll(/\blabel="([^"]+)"/gi),
-    (match) => match[1],
-  );
-  const lineLabels = text.split(/\r?\n/).flatMap((line) => {
-    const match = line.match(/^\s*>?\s*((?:Gemini|Claude|GPT-OSS)\s+[A-Za-z0-9 .-]+(?:\s+\([^)]+\))?)/i);
-    return match ? [match[1]] : [];
-  });
-  return [...quotedLabels, ...lineLabels]
-    .map(antigravityModelIdFromLabel)
-    .filter((model): model is string => Boolean(model));
-}
-
-function antigravityModelIdFromLabel(label: string): string | undefined {
-  let value = label.trim();
-  for (;;) {
-    const next = value.replace(/\s+\((?:current|high|medium|low|thinking|none)\)\s*$/i, "").trim();
-    if (next === value) {
-      break;
-    }
-    value = next;
-  }
-  const gemini = value.match(/^gemini\s+([0-9]+(?:\.[0-9]+)?)\s+(pro|flash|flash\s+lite)$/i);
-  if (gemini) {
-    return `gemini-${gemini[1]}-${gemini[2].toLowerCase().replace(/\s+/g, "-")}`;
-  }
-  const claude = value.match(/^claude\s+(opus|sonnet|haiku)\s+([0-9]+(?:\.[0-9]+)?)$/i);
-  if (claude) {
-    return `claude-${claude[1].toLowerCase()}-${claude[2].replace(/\./g, "-")}`;
-  }
-  const gptOss = value.match(/^gpt-oss\s+([0-9]+b)$/i);
-  if (gptOss) {
-    return `gpt-oss-${gptOss[1].toLowerCase()}-maas`;
-  }
-  return undefined;
-}
-
-function isAntigravityCliModelId(value: string): boolean {
-  if (/(?:debug|windsurf|thoughts|image-preview)$/.test(value)) {
-    return false;
-  }
-  return /^(?:gemini-(?:2\.5-(?:pro|flash|flash-lite)|3(?:\.1|\.5)?-(?:pro|flash|flash-lite)(?:-preview)?)|claude-(?:opus|sonnet|haiku)-[0-9](?:-[0-9])?|gpt-oss-(?:20b|120b)-maas)$/.test(value);
 }
 
 function readTextFile(filePath: string): string | undefined {

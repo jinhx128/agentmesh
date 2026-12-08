@@ -80,6 +80,10 @@ export function shouldAutoResumeOnOpen(conversation: ConversationView): boolean 
 }
 
 export interface WorkspaceMeta { id: string; path: string; label: string; dev: number; ino: number; enabled?: boolean }
+/** The runtime lists workspaces most-recently-used first. */
+export function defaultWorkspaceId(workspaces: WorkspaceMeta[]): string {
+  return workspaces[0]?.id ?? "";
+}
 export interface ToolOption { id: string; name: string; found: boolean; supported: boolean; version: string; diagnostic?: string; unsupportedReason?: string }
 export interface ToolModels { toolId: string; models: string[]; reasoningEfforts: string[]; modelReasoningEfforts?: Record<string, string[]>; diagnostic?: string; diagnosticCode?: string }
 
@@ -102,15 +106,18 @@ export function defaultMemberName(model: string): string {
 
 export const MAX_DRAFT_MEMBERS = 5;
 
-export function draftMemberIssue(members: MemberChoice[]): { index: number; message: string } | undefined {
-  if (!members.length) return { index: 0, message: "请先添加一位成员。" };
+export type DraftMemberIssueField = "name" | "tool" | "model" | "duplicate";
+export interface DraftMemberIssue { index: number; field: DraftMemberIssueField; message: string }
+
+export function draftMemberIssue(members: MemberChoice[]): DraftMemberIssue | undefined {
+  if (!members.length) return { index: 0, field: "tool", message: "请先添加一位成员。" };
   const names = new Set<string>();
   for (const [index, member] of members.entries()) {
     const name = member.name.trim();
-    if (!name || !member.toolId.trim() || !member.model.trim()) {
-      return { index, message: `请先完成成员 ${index + 1} 的配置：填写名称并选择工具和模型。` };
-    }
-    if (names.has(name)) return { index, message: `成员 ${index + 1} 的名称与其他成员重复，请修改名称。` };
+    if (!member.toolId.trim()) return { index, field: "tool", message: `请先完成成员 ${index + 1} 的配置：选择工具和模型。` };
+    if (!member.model.trim()) return { index, field: "model", message: `请先完成成员 ${index + 1} 的配置：选择模型。` };
+    if (!name) return { index, field: "name", message: `请先完成成员 ${index + 1} 的配置：填写名称。` };
+    if (names.has(name)) return { index, field: "duplicate", message: `成员 ${index + 1} 的名称与其他成员重复，请修改名称。` };
     names.add(name);
   }
   return undefined;

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, realpathSync, rmSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { ConversationStorage } from "../conversations/storage.js";
 import { readRoomFile, replaceRoomFile, roomDirectory, withRoomTransaction, writeRoomFile } from "../rooms/transactions.js";
@@ -36,6 +36,8 @@ export function createActivityJournal(root: string) {
   const store = new ConversationStorage({ root });
   const inFlight = new Map<string, { digest: string; result: Promise<RuntimeCliWorkerResult> }>();
   const liveJournals = new Set<string>();
+  // Journal files may be reached through different path spellings; the basename is stable.
+  const liveNames = new Set<string>();
   return {
     async records(kind: "call" | "run", workspaceId?: string, recordId?: string): Promise<ActivityRecord[]> {
       await store.initialize(); const records: ActivityRecord[] = [];
@@ -47,10 +49,32 @@ export function createActivityJournal(root: string) {
           if (!/^[a-f0-9]{64}\.json$/.test(name)) continue;
           const journal = read(path.join(directory, name)), record = journal.record;
           if (record?.kind !== kind || recordId && record.id !== recordId) continue;
-          records.push({ ...record, status: journal.state === "not_spawned" ? "not_spawned" : journal.result?.status ?? (journal.state === "prepared" ? liveJournals.has(path.join(directory, name)) ? "running" : "unknown" : "completed"), ...(journal.result ? { result: journal.result } : {}) });
+          records.push({ ...record, status: journal.state === "not_spawned" ? "not_spawned" : journal.result?.status ?? (journal.state === "prepared" ? liveNames.has(name) ? "running" : "unknown" : "completed"), ...(journal.result ? { result: journal.result } : {}) });
         }
       }
       return records;
+    },
+    async remove(kind: "call" | "run", workspaceId: string, recordId: string): Promise<ActivityRecord> {
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/.test(recordId)) throw new ActivityError("INVALID_ACTIVITY_ID");
+      await store.initialize();
+      if (!store.listClientWorkspaces().some(workspace => workspace.id === workspaceId)) throw new ActivityError("ACTIVITY_NOT_FOUND");
+      const authority = path.join(root, "activity", workspaceId), directory = path.join(authority, "requests");
+      if (!existsSync(directory)) throw new ActivityError("ACTIVITY_NOT_FOUND");
+      for (const name of readdirSync(directory)) {
+        if (!/^[a-f0-9]{64}\.json$/.test(name)) continue;
+        const file = path.join(directory, name);
+        let journal: Journal;
+        try { journal = read(file); } catch { continue; }
+        const record = journal.record;
+        if (!record || record.kind !== kind || record.id !== recordId) continue;
+        // A live process still owns this record; removing it would drop its evidence.
+        if (liveNames.has(name)) throw new ActivityError("ACTIVITY_RUNNING");
+        removeRecordDirectory(authority, kind, recordId);
+        unlinkSync(file);
+        await store.unlinkActivity(kind, recordId);
+        return record;
+      }
+      throw new ActivityError("ACTIVITY_NOT_FOUND");
     },
     execute(request: ActivityRequest, dispatch: (request: ActivityRequest, authority: string, recordId?: string) => Promise<RuntimeCliWorkerResult>): Promise<RuntimeCliWorkerResult> {
       const identity = hash({ command: request.command, args: request.args, cwd: request.cwd, configPath: request.configPath,
@@ -89,13 +113,14 @@ export function createActivityJournal(root: string) {
           conversationId: record.conversationId, workItemId: record.workItemId });
         const dispatchRequest = kind === "run" && runIndex < 0 ? { ...request, args: [...request.args, "--run-id", recordId!] } : request;
         liveJournals.add(file);
+        liveNames.add(path.basename(file));
         let output: RuntimeCliWorkerResult;
         try { output = await dispatch(dispatchRequest, authority, kind === "call" ? recordId : undefined); }
         catch (error) {
           if (error instanceof ActivityError && error.code === "NOT_SPAWNED") await write(root, file, { ...journal, state: "not_spawned" });
           throw error;
         }
-        finally { liveJournals.delete(file); }
+        finally { liveJournals.delete(file); liveNames.delete(path.basename(file)); }
         // Expose controlled references, never an instruction to read authority paths.
         const ref = `agentmesh-artifact:${workspace.id}`, relative = path.relative(request.cwd, authority);
         const publicResult = { ...output, stdout: output.stdout.replaceAll(authority, ref).replaceAll(relative, ref), stderr: output.stderr.replaceAll(authority, ref).replaceAll(relative, ref) };
@@ -106,4 +131,17 @@ export function createActivityJournal(root: string) {
       return result;
     },
   };
+}
+
+/** Removes only the record's own artifact directory, never a path reached through a symlink. */
+function removeRecordDirectory(authority: string, kind: "call" | "run", id: string): void {
+  const target = path.join(authority, `${kind}s`, id);
+  if (!existsSync(target)) return;
+  if (lstatSync(target).isSymbolicLink()) throw new ActivityError("UNSAFE_ACTIVITY_PATH");
+  const actualRoot = realpathSync(authority), actual = realpathSync(target), stat = lstatSync(actual);
+  const relative = path.relative(actualRoot, actual);
+  if (!relative || relative.startsWith("..") || path.isAbsolute(relative) || !stat.isDirectory() || stat.isSymbolicLink()) {
+    throw new ActivityError("UNSAFE_ACTIVITY_PATH");
+  }
+  rmSync(actual, { recursive: true, force: false });
 }

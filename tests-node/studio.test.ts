@@ -2019,6 +2019,37 @@ test("Studio catalog uses runtime reads without requiring a CLI artifact", () =>
   assert.deepEqual(catalog.diagnostics, []);
 });
 
+test("Studio catalog keeps valid presets when another preset file is stale", () => {
+  const workspace = makeWorkspace();
+  const restoreHome = isolateHome(workspace);
+  test.after(() => {
+    restoreHome();
+    rmSync(workspace, { recursive: true, force: true });
+  });
+  const configPath = writeConfig(workspace);
+  writeUserWorkflow(workspace);
+  const validPreset = writeUserPreset(workspace);
+  writeFileSync(
+    path.join(path.dirname(validPreset), "stale.toml"),
+    [
+      "schema_version = 1",
+      'workflow = "w-9d94d0db"',
+      "",
+      "[stage_assignments]",
+      'review = ["missing-agent"]',
+      "",
+    ].join("\n"),
+  );
+
+  const catalog = readStudioCatalog({ cwd: workspace, configPath });
+
+  assert.equal(catalog.presets.some((preset) => preset.presetId === "studio-review"), true);
+  const diagnostic = catalog.diagnostics.find((entry) => entry.target === "presets");
+  assert.ok(diagnostic);
+  assert.match(diagnostic.message, /stale\.toml/);
+  assert.match(diagnostic.message, /unknown agent: missing-agent/);
+});
+
 test("Studio catalog treats a missing first-run config as an empty resource registry", () => {
   const workspace = makeWorkspace();
   const restoreHome = isolateHome(workspace);

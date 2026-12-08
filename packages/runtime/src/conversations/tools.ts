@@ -48,7 +48,7 @@ export function conversationToolModels(toolId: string): ConversationToolModels {
 
 /** Read metadata only. Never invoke a model or infer support from another model. */
 export function conversationReasoningEfforts(toolId: string, command: string, models: string[], run = (args: string[]) => {
-  const result = spawnSync(command, args, { encoding: "utf8", timeout: 4000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: buildAgentProcessEnv(undefined, { adapterId: toolId }) });
+  const result = spawnSync(command, args, { encoding: "utf8", timeout: 15000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: buildAgentProcessEnv(undefined, { adapterId: toolId }) });
   return { status: result.status, stdout: result.stdout ?? "" };
 }): { modelReasoningEfforts: Record<string, string[]>; diagnostic?: string } {
   const efforts = Object.fromEntries(models.map(model => [model, ["none"]]));
@@ -64,7 +64,7 @@ export function conversationReasoningEfforts(toolId: string, command: string, mo
       if (!match) return unavailable();
       if (match) for (const model of models) add(model, match[1].split(/[,\s]+/).filter(value => ["low", "medium", "high", "xhigh", "max"].includes(value)));
     } else if (toolId === "codex-cli") {
-      const result = run(["debug", "models", "--bundled"]);
+      const result = run(["debug", "models"]);
       if (result.status !== 0) return unavailable();
       const catalog = result.status === 0 ? JSON.parse(result.stdout) : {};
       if (!Array.isArray(catalog.models)) return unavailable();
@@ -76,11 +76,36 @@ export function conversationReasoningEfforts(toolId: string, command: string, mo
       const version = run(["--version"]);
       if (version.status !== 0) return unavailable();
       if (!/^(?:opencode\s+v?)?2\./i.test(version.stdout.trim())) return { modelReasoningEfforts: efforts };
-      const result = run(["api", "--standalone", "GET", "/api/model"]);
-      if (result.status !== 0) return unavailable();
-      const catalog = result.status === 0 ? JSON.parse(result.stdout) : {};
-      if (!Array.isArray(catalog.data)) return unavailable();
-      for (const model of Array.isArray(catalog.data) ? catalog.data : []) {
+      const readCatalog = (result: { status: number | null; stdout: string }) => {
+        if (result.status !== 0) return undefined;
+        try {
+          const catalog = JSON.parse(result.stdout) as { data?: unknown };
+          return Array.isArray(catalog.data) ? catalog.data as Array<Record<string, unknown>> : undefined;
+        } catch {
+          return undefined;
+        }
+      };
+      const hasVariants = (catalog: Array<Record<string, unknown>> | undefined) =>
+        Array.isArray(catalog) && catalog.some(model => model && Array.isArray(model.variants) && model.variants.length > 0);
+      let models = readCatalog(run(["api", "GET", "/api/model"]));
+      if (models && (models.length === 0 || !hasVariants(models))) {
+        // OpenCode only activates provider catalogs after a location has a session,
+        // so a fresh service reports no models or models without variants. Create
+        // a transient probe session, read the same catalog the CLI uses, then
+        // remove the probe.
+        const created = run(["api", "POST", "/api/session", "--data", JSON.stringify({ title: "agentmesh-model-catalog-probe" })]);
+        let probeId: string | undefined;
+        try {
+          const payload = created.status === 0 ? JSON.parse(created.stdout) as { data?: { id?: unknown } } : undefined;
+          probeId = typeof payload?.data?.id === "string" ? payload.data.id : undefined;
+        } catch { probeId = undefined; }
+        if (probeId) {
+          try { models = readCatalog(run(["api", "GET", "/api/model"])) ?? models; }
+          finally { run(["api", "DELETE", `/api/session/${encodeURIComponent(probeId)}`]); }
+        }
+      }
+      if (!models) return unavailable();
+      for (const model of models) {
         if (!model || model.enabled !== true || !Array.isArray(model.variants)) continue;
         add(`${model.providerID}/${model.id}`, model.variants.map((variant: { id?: unknown } | null) => variant?.id));
       }

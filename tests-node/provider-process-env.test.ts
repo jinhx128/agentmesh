@@ -63,17 +63,13 @@ test("global provider version probes isolate Claude routing without changing oth
 
 test("real model discovery subprocesses apply adapter-specific environment isolation", { skip: process.platform === "win32" }, () => {
   withHostEnvironment((directory) => {
-    writeFileSync(path.join(directory, "claude"), "placeholder", { mode: 0o755 });
-    writeProbe(path.join(directory, "strings"), true, "claude-opus-4-7");
     writeProbe(path.join(directory, "opencode"), false, "custom/model-a");
-    for (const [adapter, expected] of [["claude", "claude-opus-4-7"], ["opencode", "custom/model-a"]]) {
-      const result = discoverAdapterModels(adapter, {
-        runCli: true,
-        commandPathResolver: (command) => path.join(directory, command),
-        modelConfigPath: path.join(directory, "missing-config.json"),
-      });
-      assert.equal(result.status, "discovered", adapter);
-      assert.ok(result.models.includes(expected), `${adapter}: ${JSON.stringify(result.models)}`);
-    }
+    const result = discoverAdapterModels("opencode", {
+      runCli: true,
+      commandPathResolver: (command) => path.join(directory, command),
+      modelConfigPath: path.join(directory, "missing-config.json"),
+    });
+    assert.equal(result.status, "discovered", "opencode");
+    assert.ok(result.models.includes("custom/model-a"), `opencode: ${JSON.stringify(result.models)}`);
   });
 });
