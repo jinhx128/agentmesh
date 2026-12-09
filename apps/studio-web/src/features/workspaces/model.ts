@@ -106,7 +106,7 @@ export function defaultMemberName(model: string): string {
 
 export const MAX_DRAFT_MEMBERS = 5;
 
-export type DraftMemberIssueField = "name" | "tool" | "model" | "duplicate";
+export type DraftMemberIssueField = "name" | "tool" | "model" | "reasoning" | "duplicate";
 export interface DraftMemberIssue { index: number; field: DraftMemberIssueField; message: string }
 
 export function draftMemberIssue(members: MemberChoice[]): DraftMemberIssue | undefined {
@@ -119,6 +119,19 @@ export function draftMemberIssue(members: MemberChoice[]): DraftMemberIssue | un
     if (!name) return { index, field: "name", message: `请先完成成员 ${index + 1} 的配置：填写名称。` };
     if (names.has(name)) return { index, field: "duplicate", message: `成员 ${index + 1} 的名称与其他成员重复，请修改名称。` };
     names.add(name);
+  }
+  return undefined;
+}
+
+/** A selection that the refreshed tool catalog no longer offers must be fixed before sending, at the field itself. */
+export function catalogMemberIssue(members: MemberChoice[], models: Record<string, ToolModels>): DraftMemberIssue | undefined {
+  for (const [index, member] of members.entries()) {
+    const catalog = models[member.toolId];
+    if (!catalog?.models.length) continue;
+    if (member.model && !catalog.models.includes(member.model))
+      return { index, field: "model", message: `成员 ${index + 1} 的模型已不可用，请重新选择。` };
+    if (member.model && member.reasoningEffort !== "none" && !memberReasoningEfforts(catalog, member.model).includes(member.reasoningEffort))
+      return { index, field: "reasoning", message: `成员 ${index + 1} 的思考强度已不可用，请重新选择。` };
   }
   return undefined;
 }

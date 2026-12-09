@@ -100,7 +100,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     const limit = maxBytes + extraBytes - (reserveControlSpace ? Math.min(64 * 1024, Math.floor(maxBytes / 4)) : 0);
     if (Buffer.byteLength(JSON.stringify(conversation)) > limit) throw new ApiError(413, "CONVERSATION_LIMIT_REACHED");
   };
-  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, primaryCoordination: conversation.primaryCoordination ?? false, lastUserMessageId: lastUserMessage(conversation)?.id ?? null, editableMessageId: editableMessageId(conversation), messageRevisionStatus: messageRevisionStatus(conversation), capabilities: { routingVersions: [1, 2], messageRevisions: true }, primaryChange: primaryChangeStatus(conversation),
+  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, primaryCoordination: conversation.primaryCoordination ?? false, coordinatorAutoParticipation: conversation.coordinatorAutoParticipation ?? false, lastUserMessageId: lastUserMessage(conversation)?.id ?? null, editableMessageId: editableMessageId(conversation), messageRevisionStatus: messageRevisionStatus(conversation), capabilities: { routingVersions: [1, 2], messageRevisions: true }, primaryChange: primaryChangeStatus(conversation),
     requestClosures: [...(conversation.executions ?? []).filter(e => !e.manualClose && !["completed", "cancelled"].includes(e.state)).map(e => ({ executionId: e.id, expectedRequestRevision: e.revision, messageId: e.rootMessageId, ...requestCloseStatus(conversation, { executionId: e.id }, store.root) })),
       ...(conversation.work ?? []).filter(w => !w.manualClose && !["completed", "cancelled"].includes(w.goal.state)).map(w => ({ workItemId: w.goal.id, expectedRequestRevision: w.goal.revision, messageId: w.authority.originMessageId, ...requestCloseStatus(conversation, { workItemId: w.goal.id }, store.root) }))].map(({ turnProofs: _proofs, ...safe }) => safe),
     ...(conversation.transport ? { transport: { queue: conversation.transport.queue,
@@ -267,8 +267,8 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             const transport: ConversationTransport = { queue: { frozen: false, reason: "none", ownerInstanceId: context.instanceId }, messages: [], events: [], receipts: [] };
             const receipt = { conversationId, revision: 0, sequence: 1 };
             transport.receipts.push({ requestId: input.requestId, digest: hash, result: receipt });
-            const value: Conversation = { schemaVersion: 1, id: conversationId, workspaceId: parsed.workspaceId, title: parsed.title,
-              state: "active", permissionMode, ...(parsed.commandNetwork !== undefined ? { commandNetwork: parsed.commandNetwork } : {}), ...(parsed.confirmChanges ? { confirmChanges: true } : {}), primaryParticipantId: participants[parsed.primaryParticipantIndex].id, primaryRevision: 0, primaryCoordination: parsed.primaryCoordination ?? true,
+            const value: Conversation = { schemaVersion: 1, id: conversationId, workspaceId: parsed.workspaceId, title: parsed.title, ...(parsed.titleAuto ? { titleAuto: true } : {}),
+              state: "active", permissionMode, ...(parsed.commandNetwork !== undefined ? { commandNetwork: parsed.commandNetwork } : {}), ...(parsed.confirmChanges ? { confirmChanges: true } : {}), primaryParticipantId: participants[parsed.primaryParticipantIndex].id, primaryRevision: 0, primaryCoordination: parsed.primaryCoordination ?? true, ...(parsed.coordinatorAutoParticipation ? { coordinatorAutoParticipation: true } : {}),
               participants, historyGrants: [], providerSessionBindings: [], executionRootId: null, executionEpoch: 1, revision: 0, transport };
             pinPermissionRoot(value, workspace);
             append(transport, "conversation.created", input.requestId, { conversationId }, activityNotice(value, undefined, "conversation.created", activityActor(input.clientId as string)));
@@ -408,6 +408,11 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             setPermissionMode(value, command, store.listClientWorkspaces().find(w => w.id === workspaceId));
           } else if (command.kind === "coordination.set") {
             value.primaryCoordination = command.enabled;
+          } else if (command.kind === "participation.set") {
+            value.coordinatorAutoParticipation = command.enabled;
+          } else if (command.kind === "title.set") {
+            // A person-chosen title stays put; the coordinator no longer replaces it.
+            value.title = command.title; delete value.titleAuto;
           } else if (command.kind === "network.set") {
             value.commandNetwork = command.commandNetwork;
           } else if (command.kind === "confirm.set") {

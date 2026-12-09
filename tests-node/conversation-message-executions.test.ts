@@ -43,11 +43,13 @@ test("a running call's uncharged time is taken from the next call's budget", () 
     { id: "root", routing: { mode: "coordinated" }, attempts: [{ id: "live", state: "running", unspawned: false, startedAt: null, claimedAt }] },
   ] } };
   const execution: any = { id: "x", rootMessageId: "root", budget: { calls: 1, maxCalls: 8, elapsedMs: 0, maxDurationMs: 1_800_000 } };
-  const remaining = requestRemainingMs(value, execution);
+  // One clock reading for all three calls: separate Date.now() reads can drift 1ms and break strict equality.
+  const now = Date.now();
+  const remaining = requestRemainingMs(value, execution, now);
   assert.ok(remaining > 19.5 * 60_000 && remaining < 20.5 * 60_000, String(remaining));
   // A delegated call still leaves the summary its share of what is left.
-  assert.equal(durationForTurn(value, execution, { delegationId: "d" }), Math.max(0, remaining - 120_000));
-  assert.equal(durationForTurn(value, execution, { delegationId: undefined }), remaining);
+  assert.equal(durationForTurn(value, execution, { delegationId: "d" }, now), Math.max(0, remaining - 120_000));
+  assert.equal(durationForTurn(value, execution, { delegationId: undefined }, now), remaining);
 });
 test("an unknown call is settled as failed after ten minutes once its process is gone", () => fixture(async (api, v) => {
   add(v, "hello");
@@ -93,6 +95,26 @@ test("a direct request uses a bounded execution receipt without a goal, delivera
     assert.equal(execution.state, "completed"); assert.equal(execution.budget.calls, 1);
     assert.equal(current.work?.length ?? 0, 0); assert.equal(execution.goal, undefined); assert.equal(execution.tasks, undefined);
     assert.match(conversationPrompt(calls[0].conversation, calls[0].turn, calls[0].context), /actions/);
+  } finally { await executor.stop(); }
+}));
+
+test("the first coordinator answer replaces an automatic title once and later answers leave it alone", () => fixture(async (api, v) => {
+  v.titleAuto = true; v.title = "a much longer generated first-line title"; add(v, "hello"); await api.store.save(v);
+  const prompts: string[] = [];
+  const executor = new ConversationExecutor(api, { async run({ conversation, turn, context }) {
+    prompts.push(conversationPrompt(conversation, turn, context));
+    return { ...done("hello back"), workOutput: { text: "hello back", disposition: "done" as const, actions: [], title: "「问候与需求总结」。" } };
+  } });
+  try {
+    await executor.tick(); await executor.idle();
+    let current = api.store.read(v.workspaceId, v.id);
+    assert.equal(current.title, "问候与需求总结"); assert.equal(current.titleAuto, false);
+    assert.match(prompts[0], /"title"/);
+    await api.update(v.workspaceId, v.id, value => add(value, "second"), "test.auto-title");
+    await executor.tick(); await executor.idle();
+    current = api.store.read(v.workspaceId, v.id);
+    assert.equal(current.title, "问候与需求总结");
+    assert.doesNotMatch(prompts[1], /a short conversation name/);
   } finally { await executor.stop(); }
 }));
 
@@ -274,4 +296,41 @@ test("a pause between selection and claim preserves the queue; a changed executi
     await executor.tick(); await executor.idle(); current = api.store.read(v.workspaceId, v.id);
     assert.equal(current.executions![0].state, "failed"); assert.equal(current.transport!.messages.at(-1)!.status, "failed"); assert.equal(calls, 1);
   } finally { api.update = original; await executor.stop(); }
+}));
+
+function addAutoRoot(v: Conversation, auto: boolean, addressed: string[]) {
+  (v.transport!.messages as any[]).push({ id: "auto-root", sequence: 1, text: "hello", addressedParticipantIds: addressed, effectiveParticipantIds: ["a"], recipientSource: "explicit", primaryRevision: 0,
+    routing: { version: 2, mode: "coordinated", coordinatorParticipantId: "a", coordinatorSource: "primary", ...(auto ? { coordinatorAutoParticipation: true } : {}), primaryRevision: 0 }, status: "queued" });
+}
+
+for (const auto of [true, false]) test(`auto participation ${auto ? "lets the coordinator answer alone" : "keeps assigning every selected member"}`, () => fixture(async (api, v) => {
+  addAutoRoot(v, auto, ["b", "c"]); await api.store.save(v);
+  const members: string[] = [], prompts: string[] = [];
+  const executor = new ConversationExecutor(api, { async run({ conversation, turn, context }) { members.push(turn.participantId); prompts.push(conversationPrompt(conversation, turn, context)); return done("ok"); } });
+  try {
+    for (let i = 0; i < 5; i++) { await executor.tick(); await executor.idle(); }
+    const current = api.store.read(v.workspaceId, v.id), execution = current.executions![0];
+    assert.equal(execution.state, "completed");
+    assert.equal(members[0], "a");
+    assert.equal(members.at(-1), "a");
+    assert.deepEqual([...new Set(members.slice(1, -1))].sort(), auto ? [] : ["b", "c"]);
+    assert.equal(execution.delegations.length, auto ? 0 : 2);
+    assert.equal(execution.nonParticipation?.length ?? 0, auto ? 2 : 0);
+    if (auto) assert.match(execution.nonParticipation![0].reason, /协调者判断该成员无需参与/);
+    assert.match(prompts[0], auto ? /Candidate participants/ : /Selected participants/);
+    assert.match(prompts[0], auto ? /candidates, not obligations/ : /Give each other selected member an assignment/);
+  } finally { await executor.stop(); }
+}));
+
+test("auto participation never skips the only addressed member", () => fixture(async (api, v) => {
+  addAutoRoot(v, true, ["b"]); await api.store.save(v);
+  const members: string[] = [];
+  const executor = new ConversationExecutor(api, { async run({ turn }) { members.push(turn.participantId); return done("ok"); } });
+  try {
+    for (let i = 0; i < 5; i++) { await executor.tick(); await executor.idle(); }
+    assert.deepEqual(members, ["a", "b", "a"]);
+    const execution = api.store.read(v.workspaceId, v.id).executions![0];
+    assert.equal(execution.delegations.length, 1);
+    assert.equal(execution.state, "completed");
+  } finally { await executor.stop(); }
 }));

@@ -5,6 +5,8 @@ const Revision = z.number().int().nonnegative();
 const Hash = z.string().regex(/^[a-f0-9]{64}$/);
 export const ConversationManualCloseSchema = z.strictObject({ requestId: Id, closedAt: z.string().datetime(), resultUnverified: z.literal(true),
   turnProofs: z.array(z.strictObject({ turnId: Id, evidenceHash: Hash })).max(1000) });
+/** Auto-participation may involve at most this many distinct members besides the coordinator. */
+export const AUTO_PARTICIPATION_MAX_MEMBERS = 4;
 
 /** Runtime receipts for a message and its child calls, without a product task model. */
 export const ConversationExecutionSchema = z.strictObject({
@@ -27,6 +29,8 @@ export const ConversationExecutionSchema = z.strictObject({
   })).max(32),
   retryMessageId: Id.optional(), resultMessageId: Id.nullable(), closingMessageId: Id.nullable(),
   nonParticipation: z.array(z.strictObject({ participantId: Id, reason: z.string().min(1).max(500), sourceMessageId: Id })).max(32).optional(),
+  /** Auto-participation candidates dropped because the per-round member cap was reached. */
+  participationOmitted: z.array(Id).max(32).optional(),
   pendingControl: z.enum(["pause", "cancel"]).optional(),
   suspendedState: z.enum(["active", "waiting"]).optional(),
   manualClose: ConversationManualCloseSchema.optional(),

@@ -18,12 +18,14 @@ type Claim = z.infer<typeof Claim>;
 type Resource = z.infer<typeof Resource>;
 const Generations = z.strictObject({ schemaVersion: z.literal(1), epoch: z.uuid(), writes: z.array(z.strictObject({ id: z.uuid(), resources: z.array(Resource).min(1).max(32) })).max(4096) });
 export const PermitRecoveryInput = z.strictObject({ id: z.uuid(), expectedHash: z.string().regex(/^[a-f0-9]{64}$/), requestId: z.uuid(), evidence: z.string().trim().min(1).max(2000) });
+export const PermitStopInput = z.strictObject({ id: z.uuid(), expectedHash: z.string().regex(/^[a-f0-9]{64}$/) });
+export interface PermitStopResult { stopped: true; id: string; groupGone: boolean; signals: Array<"SIGTERM" | "SIGKILL"> }
 export class PermitRecoveryConflict extends Error {}
 export interface PermitRecoveryView {
   id: string; hash: string | null; phase: string; status: "active" | "releasable" | "unknown" | "invalid";
   owner: z.infer<typeof Owner> | null; process: z.infer<typeof Owner> | null;
   resources: Array<Resource & { identityMatches: boolean }>;
-  canRelease: boolean; reason: string;
+  canRelease: boolean; canStop: boolean; reason: string;
 }
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 function identity(directory: string): Resource {
@@ -81,7 +83,7 @@ export class InvocationResourcePermits {
       return { claims: names.map(name => {
         const id = name.slice(0, -5);
         try { if (!z.uuid().safeParse(id).success) throw new Error(); return this.recoveryView(this.read(id)); }
-        catch { return { id, hash: null, phase: "unknown", status: "invalid" as const, owner: null, process: null, resources: [], canRelease: false, reason: "记录无效，保留原文件并核对；不能自动释放" }; }
+        catch { return { id, hash: null, phase: "unknown", status: "invalid" as const, owner: null, process: null, resources: [], canRelease: false, canStop: false, reason: "记录无效，保留原文件并核对；不能自动释放" }; }
       }) };
     });
   }
@@ -93,12 +95,13 @@ export class InvocationResourcePermits {
     const unspawned = local && !ownerLive && claim.phase === "reserved";
     const exited = local && (!ownerLive || claim.phase === "releasing") && groupGone;
     const canRelease = process.platform !== "win32" && Boolean(unspawned || exited);
+    const canStop = process.platform !== "win32" && local && claim.process !== null && claim.process.host === os.hostname() && claim.process.start !== null && !groupGone && claim.process.pid !== process.pid;
     const unknown = !local || claim.phase === "starting" && !claim.process || claim.process?.host !== os.hostname() && claim.process !== null;
     return {
       id: claim.id, hash: digest(claim), phase: claim.phase, owner: claim.owner, process: claim.process,
       resources: claim.resources.map(resource => { let identityMatches = false; try { identityMatches = same(resource, identity(resource.path)) && realpathSync(resource.path) === resource.path; } catch {} return { ...resource, identityMatches }; }),
-      status: canRelease ? "releasable" : unknown ? "unknown" : "active", canRelease,
-      reason: unspawned ? "原持有者已退出，记录证明尚未进入启动阶段" : exited ? "原进程组已确认退出且持有者已退出或完成释放准备" : unknown ? "启动或进程身份未知，须核对原调用证据；不能强制释放" : "持有者或进程组仍可能活动，请先停止相关工作",
+      status: canRelease ? "releasable" : unknown ? "unknown" : "active", canRelease, canStop,
+      reason: unspawned ? "原持有者已退出，记录证明尚未进入启动阶段" : exited ? "原进程组已确认退出且持有者已退出或完成释放准备" : unknown ? "启动或进程身份未知，须核对原调用证据；不能强制释放" : canStop ? "持有者或进程组仍可能活动，可停止执行进程组后核对释放" : "持有者仍可能活动，但执行进程组已退出或无法安全定位；请等待其完成收尾",
     };
   }
 
@@ -135,6 +138,59 @@ export class InvocationResourcePermits {
       this.remove(claim.id);
       return prior?.result ?? result;
     });
+  }
+
+  /** User-initiated stop for a live claim. Only the recorded, still-identical
+   * provider process group is signalled; a permit record is never removed here. */
+  async stopClaim(raw: z.input<typeof PermitStopInput>): Promise<PermitStopResult> {
+    const input = PermitStopInput.parse(raw);
+    const claim = await this.mutate(() => {
+      let claim: Claim;
+      try { claim = this.read(input.id); }
+      catch (error) {
+        try { readRoomFile(this.file(input.id)); }
+        catch (missing) { if ((missing as NodeJS.ErrnoException).code === "ENOENT") throw new PermitRecoveryConflict("许可记录已不存在，请刷新证据"); }
+        throw error;
+      }
+      if (digest(claim) !== input.expectedHash) throw new PermitRecoveryConflict("许可记录已变化，请刷新后核对");
+      return claim;
+    });
+    if (process.platform === "win32") throw new PermitRecoveryConflict("当前平台不支持进程组停止");
+    if (claim.process === null || (claim.phase !== "running" && claim.phase !== "releasing")) throw new PermitRecoveryConflict("许可尚未绑定执行进程，无法停止；请等待启动完成或核对持有者");
+    const target = claim.process;
+    if (target.host !== os.hostname()) throw new PermitRecoveryConflict("执行进程不在本机，无法从这里停止");
+    if (target.start === null) throw new PermitRecoveryConflict("执行进程启动身份未知，不能安全停止");
+    if (target.pid === process.pid) throw new PermitRecoveryConflict("拒绝停止当前进程自身的进程组");
+    if (invocationProcessGroupGone(target.pid)) throw new PermitRecoveryConflict("执行进程组已不存在，请刷新后核对并释放");
+    const checkIdentity = () => {
+      const current = roomProcessOwner(target.pid);
+      if (current.host !== target.host || current.start === null || current.start !== target.start) throw new PermitRecoveryConflict("执行进程身份已变化，请刷新后核对");
+    };
+    checkIdentity();
+    const signals: PermitStopResult["signals"] = [];
+    const signal = (name: "SIGTERM" | "SIGKILL") => {
+      try { process.kill(-target.pid, name); signals.push(name); return true; }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+        throw new PermitRecoveryConflict(`无法停止执行进程组：${(error as NodeJS.ErrnoException).code ?? String(error)}`);
+      }
+    };
+    if (signal("SIGTERM") && !(await this.waitGroupGone(target.pid, 1500))) {
+      // Re-verify identity before escalating so a rapidly reused PID is never killed.
+      checkIdentity();
+      signal("SIGKILL");
+      await this.waitGroupGone(target.pid, 2000);
+    }
+    return { stopped: true, id: claim.id, groupGone: invocationProcessGroupGone(target.pid), signals };
+  }
+
+  private async waitGroupGone(pid: number, timeoutMs: number): Promise<boolean> {
+    const deadline = performance.now() + timeoutMs;
+    while (!invocationProcessGroupGone(pid)) {
+      if (performance.now() >= deadline) return false;
+      await delay(50);
+    }
+    return true;
   }
 
   async acquire(resources: string[], options: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<InvocationResourcePermit> {

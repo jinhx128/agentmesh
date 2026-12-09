@@ -1,4 +1,4 @@
-import { Modal, SegmentedControl, Switch, Tabs } from "@mantine/core";
+import { Modal, SegmentedControl, Switch, Tabs, TextInput } from "@mantine/core";
 import { useEffect, useState } from "react";
 import type { ConversationCommand, ConversationEvent, ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
@@ -82,6 +82,30 @@ function SessionStatus({ conversation, reconnecting, busy, onResume }: Pick<Info
   return <>{control === "deleted" ? "已删除" : "会话已连接"}</>;
 }
 
+/** A person-chosen title replaces the automatic one and is no longer rewritten by the coordinator. */
+function ConversationTitle({ conversation, busy, onCommand }: Pick<Info, "conversation" | "busy" | "onCommand">) {
+  const [editing, setEditing] = useState(false), [draft, setDraft] = useState(conversation.title), [saving, setSaving] = useState(false), [error, setError] = useState<string>();
+  useEffect(() => { if (!editing) setDraft(conversation.title); }, [conversation.title, editing]);
+  const save = async () => {
+    const title = draft.trim();
+    if (!title) { setError("会话名称不能为空。"); return; }
+    if (title === conversation.title) { setEditing(false); setError(undefined); return; }
+    setSaving(true); setError(undefined);
+    try { await onCommand({ kind: "title.set", title }); setEditing(false); }
+    catch (failure) { setError(conversationErrorMessage(failure)); }
+    finally { setSaving(false); }
+  };
+  if (!editing) return <div className="info-heading"><h3>{conversation.title}</h3>
+    <button type="button" className="info-inline-action" disabled={busy} onClick={() => setEditing(true)}>重命名</button></div>;
+  return <div className="info-heading info-heading-edit">
+    <TextInput size="xs" aria-label="会话名称" value={draft} maxLength={120} autoFocus disabled={saving} onChange={event => { setDraft(event.currentTarget.value); setError(undefined); }}
+      onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void save(); } else if (event.key === "Escape") { setEditing(false); setError(undefined); } }}/>
+    <button type="button" className="info-inline-action" disabled={saving} onClick={() => void save()}>保存</button>
+    <button type="button" className="info-inline-action" disabled={saving} onClick={() => { setEditing(false); setError(undefined); }}>取消</button>
+    {error && <small role="alert">{error}</small>}
+  </div>;
+}
+
 function InfoTabs({ conversation, workspace, tools, reconnecting, busy, onResume, onCommand, client, createdAt, onAttachment }: Info & { client: StudioApiClient; createdAt?: string | null; onAttachment: (id: string) => void }) {
   const { folded, setFolded } = useReplyDisplay();
   const primary = conversation.participants.find(member => member.id === conversation.primaryParticipantId);
@@ -90,14 +114,14 @@ function InfoTabs({ conversation, workspace, tools, reconnecting, busy, onResume
   return <Tabs defaultValue="overview" keepMounted={false} className="conversation-info-tabs">
     <Tabs.List aria-label="会话信息分类"><Tabs.Tab value="overview">概览</Tabs.Tab><Tabs.Tab value="members">成员</Tabs.Tab><Tabs.Tab value="files">附件</Tabs.Tab><Tabs.Tab value="activity">最近动态</Tabs.Tab></Tabs.List>
     <Tabs.Panel value="overview">
-      <div className="info-heading"><h3>{conversation.title}</h3></div>
+      <ConversationTitle conversation={conversation} busy={busy} onCommand={onCommand}/>
       <dl className="info-facts">
         <div><dt>会话状态</dt><dd><SessionStatus conversation={conversation} reconnecting={reconnecting} busy={busy} onResume={onResume}/></dd></div>
         <div><dt>会话操作权限</dt><dd>{permissionLabel(conversation.permissionMode, conversation.confirmChanges)}</dd></div>
         <div><dt>折叠成员回复</dt><dd><Switch size="xs" aria-label="折叠成员回复" checked={folded} disabled={!setFolded} onChange={event => setFolded?.(event.currentTarget.checked)}/></dd></div>
         {createdAt && <div><dt>创建时间</dt><dd><time dateTime={createdAt}>{formatLocalDateTime(createdAt)}</time></dd></div>}
         {primary && <div><dt>主 Agent</dt><dd>{primary.name}</dd></div>}
-        {isTeam && <div><dt>主 Agent 全程协调</dt><dd>{conversation.primaryCoordination ? "开启" : "关闭"}</dd></div>}
+        {isTeam && <div><dt>协调者自主组队</dt><dd>{conversation.coordinatorAutoParticipation ? "开启" : "关闭"}</dd></div>}
         <div className="info-facts-wide"><dt>每条请求最长运行 <HelpHint label="一条消息从发出到最终回复，协调、各成员和汇总合计最多用这么久；单个成员一次最长 10 分钟。改动从下一条消息开始生效。" width={300}/></dt><dd><RequestDuration conversation={conversation} disabled={reconnecting || busy || conversation.state === "deleted"} onCommand={onCommand}/></dd></div>
       </dl>
       <h3>工作空间</h3><dl className="info-facts info-workspace"><div><dt>名称</dt><dd>{workspace?.label ?? conversation.workspaceId}</dd></div>

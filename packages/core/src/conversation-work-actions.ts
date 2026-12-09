@@ -6,7 +6,9 @@ export const ConversationWorkActionSchema = z.discriminatedUnion("kind", [
     writes: z.boolean().optional() }),
   z.strictObject({ kind: z.literal("task.rework"), taskId: Id, request: z.string().min(1).max(16000) }),
 ]);
-export const ConversationWorkOutputSchema = z.strictObject({ text: z.string().min(1).max(65536), disposition: z.enum(["done", "wait", "continue"]), actions: z.array(ConversationWorkActionSchema).max(8), review: z.enum(["pass", "changes_requested"]).optional() });
+export const ConversationWorkOutputSchema = z.strictObject({ text: z.string().min(1).max(65536), disposition: z.enum(["done", "wait", "continue"]), actions: z.array(ConversationWorkActionSchema).max(8), review: z.enum(["pass", "changes_requested"]).optional(),
+  /** Only honored for the first user request of a conversation whose title was generated automatically. */
+  title: z.string().min(1).max(120).optional() });
 export const ConversationContextReadSchema = z.union([
   z.strictObject({ messageIds: z.array(Id).min(1).max(50) }),
   z.strictObject({ cursor: z.string().min(1).max(4096) }),

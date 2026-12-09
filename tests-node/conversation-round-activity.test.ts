@@ -97,7 +97,7 @@ test("when the summary did not finish, the coordinator's column lists what each 
   assert.doesNotMatch(html, /CANCELLED/, "AgentMesh's own stop is not shown as the tool's error");
 });
 
-test("the round's log heads the replies, and the question card sits in the conversation, not in the input box", async () => {
+test("the round's log follows the replies, and the question card sits in the conversation, not in the input box", async () => {
   const React = (await import("react")).default;
   const { renderToStaticMarkup } = await import("react-dom/server");
   const { MantineProvider } = await import("@mantine/core");
@@ -110,7 +110,7 @@ test("the round's log heads the replies, and the question card sits in the conve
     round: { id: "root", root, replies: [reply], executions: [] } as any, member: () => "gpt", messages: new Map([["root", root], ["r", reply]]),
     renderMessage: (m: any) => React.createElement("p", { key: m.id, className: "reply" }, m.text), folded: true, roles: {}, superseded: false,
     statuses: React.createElement("div", { className: "status-line" }), activity: React.createElement("div", { className: "round-activity" }, "LOG") })));
-  assert.ok(html.indexOf("LOG") < html.indexOf("答案") && html.indexOf("status-line") < html.indexOf("答案"), "log and status come before the reply");
+  assert.ok(html.indexOf("答案") < html.indexOf("LOG") && html.indexOf("答案") < html.indexOf("status-line"), "log and status follow the reply");
 
   const question: any = { id: "q", turnId: "t", participantId: "g", messageId: "root", state: "pending", createdAt: new Date().toISOString(),
     questions: [{ id: "a", header: "", question: "要联网吗？", options: [{ label: "要" }, { label: "不要" }], multiple: false, other: false, secret: false }] };

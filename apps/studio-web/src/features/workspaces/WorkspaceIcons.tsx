@@ -70,6 +70,13 @@ export function RecordsIcon({ size = 18, className }: IconProps) {
   </svg>;
 }
 
+export function HomeIcon({ size = 18, className }: IconProps) {
+  return <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path d="M4.5 10.5 12 4l7.5 6.5V20a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"/>
+    <path d="M9.5 21v-6h5v6" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"/>
+  </svg>;
+}
+
 export function SettingsIcon({ size = 18, className }: IconProps) {
   return <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
     <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.6"/>

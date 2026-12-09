@@ -200,18 +200,19 @@ test("with coordination off B and C receive the same message concurrently even a
   } finally { barrier.release(); await executor.stop(); }
 }));
 
-test("with coordination on a single @B delegates only to B and returns to the primary for the summary", () => coordinationFixture(async ({ api, value, client }) => {
+test("with coordination on a single @B is answered directly by B", () => coordinationFixture(async ({ api, value, client }) => {
   const root = await send(client, value.workspaceId, ["b"]), calls: string[] = [];
   const executor = new ConversationExecutor(api, { async run({ turn }) {
     calls.push(turn.participantId);
-    return turn.messageId === root.messageId ? done("assign B", [delegate("b")]) : done(`reply-${turn.participantId}`);
+    return done(`reply-${turn.participantId}`);
   } });
   try {
     for (let i = 0; i < 3; i++) { await executor.tick(); await executor.idle(); }
-    assert.deepEqual(calls, ["a", "b", "a"]);
+    assert.deepEqual(calls, ["b"]);
     const stored = api.store.read(value.workspaceId, value.id);
     assert.deepEqual(stored.transport!.messages[0].addressedParticipantIds, ["b"]);
-    assert.equal(stored.executions![0].state, "completed");
+    assert.equal(stored.transport!.messages[0].routing?.mode, "direct");
+    assert.deepEqual(stored.executions!.map(item => [item.ownerParticipantId, item.state]), [["b", "completed"]]);
   } finally { await executor.stop(); }
 }));
 
@@ -255,13 +256,13 @@ test("retry of a partially summarized round goes to the current primary once and
 }));
 
 test("if the missing contributor has since left, the primary can complete the retry alone", () => coordinationFixture(async ({ api, value, client }) => {
-  const root = await send(client, value.workspaceId, ["c"]);
+  const root = await send(client, value.workspaceId, ["c", "d"]);
   const executor = new ConversationExecutor(api, { async run({ turn }) {
-    if (turn.messageId === root.messageId) return done("plan", [delegate("c")]);
+    if (turn.messageId === root.messageId) return done("plan", [delegate("c"), delegate("d")]);
     return turn.participantId === "c" ? { ...done(""), state: "failed", code: "timeout" } : done("answer");
   } });
   try {
-    for (let i = 0; i < 3; i++) { await executor.tick(); await executor.idle(); }
+    for (let i = 0; i < 5; i++) { await executor.tick(); await executor.idle(); }
     const read = () => api.store.read(value.workspaceId, value.id);
     const removed = read().executions![0].id;
     await client.command(value.workspaceId, value.id, { kind: "member.remove", participantId: "c", pendingMessages: { kind: "cancel" } }, "remove-c", read().revision);
@@ -403,12 +404,12 @@ test("requests run up to 30 minutes by default, a new setting applies to later r
 }));
 
 test("when no member step can get time after the summary's share, the request waits for more time instead of hanging", () => coordinationFixture(async ({ api, value, client }) => {
-  const root = await send(client, value.workspaceId, ["b"]), calls: string[] = [];
+  const root = await send(client, value.workspaceId, ["b", "c"]), calls: string[] = [];
   const executor = new ConversationExecutor(api, { async run({ turn }) {
     calls.push(turn.participantId);
     if (turn.messageId === root.messageId) {
       await api.update(value.workspaceId, value.id, v => { v.executions![0].budget.elapsedMs = DEFAULT_REQUEST_DURATION_MS - 40000; }, "fixture.nearly-spent");
-      return done("plan", [delegate("b")]);
+      return done("plan", [delegate("b"), delegate("c")]);
     }
     return done("result");
   } });
@@ -420,9 +421,29 @@ test("when no member step can get time after the summary's share, the request wa
     // Only time ran out: adding time alone is accepted; adding nothing is not.
     await assert.rejects(client.command(value.workspaceId, value.id, { kind: "execution.control", executionId: execution.id, action: "resume", expectedExecutionRevision: execution.revision, allowance: { calls: 0, durationMs: 0 } }, "nothing", api.store.read(value.workspaceId, value.id).revision));
     await client.command(value.workspaceId, value.id, { kind: "execution.control", executionId: execution.id, action: "resume", expectedExecutionRevision: execution.revision, allowance: { calls: 0, durationMs: 300000 } }, "time", api.store.read(value.workspaceId, value.id).revision);
-    for (let i = 0; i < 3; i++) { await executor.tick(); await executor.idle(); }
+    for (let i = 0; i < 5; i++) { await executor.tick(); await executor.idle(); }
     const resumed = api.store.read(value.workspaceId, value.id).executions![0];
     assert.equal(resumed.budget.maxCalls, 8); assert.equal(resumed.budget.maxDurationMs, DEFAULT_REQUEST_DURATION_MS + 300000);
-    assert.deepEqual(calls, ["a", "b", "a"]); assert.equal(resumed.state, "completed");
+    assert.deepEqual(calls, ["a", "b", "c", "a"]); assert.equal(resumed.state, "completed");
+  } finally { await executor.stop(); }
+}));
+
+test("auto participation caps a round at four distinct members and records the dropped candidate", () => coordinationFixture(async ({ api, value, client }) => {
+  await api.update(value.workspaceId, value.id, (v: any) => {
+    for (const id of ["e", "f"]) v.participants.push({ ...structuredClone(v.participants[1]), id, name: id });
+  }, "fixture.more-members");
+  await client.command(value.workspaceId, value.id, { kind: "participation.set", enabled: true }, "auto", (await client.show(value.workspaceId, value.id)).revision);
+  const root = await client.command(value.workspaceId, value.id, { kind: "send", text: "compare", participantIds: ["b", "c", "d", "e", "f"], routingVersion: 2, expectedPrimaryRevision: 0, expectedPrimaryCoordination: true, expectedCoordinatorAutoParticipation: true } as any, "cap-root");
+  const executor = new ConversationExecutor(api, { async run({ turn }) {
+    if (turn.messageId === root.messageId) return done("plan", ["b", "c", "d", "e", "f"].map(id => delegate(id)));
+    return done(`reply-${turn.participantId}`);
+  } });
+  try {
+    for (let i = 0; i < 8; i++) { await executor.tick(); await executor.idle(); }
+    const execution = api.store.read(value.workspaceId, value.id).executions![0];
+    assert.deepEqual(execution.delegations.map(d => d.ownerParticipantId), ["b", "c", "d", "e"]);
+    assert.equal(execution.state, "completed");
+    assert.deepEqual(execution.nonParticipation?.map(p => p.participantId), ["f"]);
+    assert.match(execution.nonParticipation![0].reason, /上限/);
   } finally { await executor.stop(); }
 }));

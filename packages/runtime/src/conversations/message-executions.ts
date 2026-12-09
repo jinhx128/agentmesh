@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { ConversationExecutionSchema, DEFAULT_REQUEST_DURATION_MS, ConversationWorkActionSchema, type Conversation, type ConversationExecution, type ConversationWorkOutput } from "@agentmesh/core";
+import { AUTO_PARTICIPATION_MAX_MEMBERS, ConversationExecutionSchema, DEFAULT_REQUEST_DURATION_MS, ConversationWorkActionSchema, type Conversation, type ConversationExecution, type ConversationWorkOutput } from "@agentmesh/core";
 import { ConversationControlError } from "./control-error.js";
 import { attachmentAccess } from "./attachments.js";
 import { assertDelegationWaitGraph } from "./wait-graph.js";
@@ -103,9 +103,15 @@ function enqueue(value: Conversation, execution: ConversationExecution, text: st
   return id;
 }
 
+/** The coordinator may choose a subset only for a multi-member primary-led round that froze the setting. */
+function autoParticipation(root: Message | undefined): boolean {
+  return !!root && root.routing?.mode === "coordinated" && root.routing.coordinatorAutoParticipation === true && root.addressedParticipantIds.length > 1;
+}
+
 /** A coordinated reply cannot silently finish on behalf of the other selected members. */
 function missingContributors(value: Conversation, execution: ConversationExecution, turn: Turn, root: Message | undefined, output?: ConversationWorkOutput) {
   if (!root || root.retryOfExecutionId || turn.delegationId || turn.reviewTask || execution.closingMessageId) return [];
+  if (autoParticipation(root)) return [];
   if (output && output.disposition !== "done" && !(output.disposition === "continue" && output.actions.length)) return [];
   const assigned = new Set([execution.ownerParticipantId]);
   for (const step of [...execution.delegations, ...(output?.actions ?? []).filter(a => a.kind === "task.delegate")]) {
@@ -134,6 +140,10 @@ function applyActions(value: Conversation, execution: ConversationExecution, tur
   if (turn.reviewTask || execution.pendingControl) reject("EXECUTION_AUTHORITY_CONFLICT");
   if (execution.budget.calls >= execution.budget.maxCalls - 1) reject("EXECUTION_DELEGATION_BUDGET");
   const next = structuredClone(execution);
+  const autoRoot = root?.routing?.mode === "coordinated" && root.routing.coordinatorAutoParticipation === true;
+  const involved = new Set<string>();
+  for (const edge of next.delegations) for (const id of [edge.ownerParticipantId, ...(edge.reviewerParticipantId ? [edge.reviewerParticipantId] : [])]) if (id !== execution.ownerParticipantId) involved.add(id);
+  const omitted = new Set<string>(next.participationOmitted ?? []), dropped = new Set<string>();
   const source = value.transport?.messages.find(m => m.id === execution.rootMessageId);
   if (source?.retryOfExecutionId && source.routing?.mode === "direct") reject("DELEGATION_PARTICIPANT_SCOPE");
   if (root && (turn.delegationId || turn.participantId !== execution.ownerParticipantId)) reject("EXECUTION_AUTHORITY_CONFLICT");
@@ -157,9 +167,19 @@ function applyActions(value: Conversation, execution: ConversationExecution, tur
       edge.reviewMessageId = null; next.closingMessageId = null; continue;
     }
     if (next.delegations.length >= 32 || next.delegations.some(e => e.id === action.id)) reject("DELEGATION_LIMIT_OR_DUPLICATE");
+    if (action.dependsOn.some(id => dropped.has(id))) { dropped.add(action.id); continue; }
     if (root && (action.ownerParticipantId === execution.ownerParticipantId || !root.addressedParticipantIds.includes(action.ownerParticipantId)
       || action.reviewerParticipantId && action.reviewerParticipantId !== execution.ownerParticipantId && !root.addressedParticipantIds.includes(action.reviewerParticipantId))) reject("DELEGATION_PARTICIPANT_SCOPE");
     if (![action.ownerParticipantId, ...(action.reviewerParticipantId ? [action.reviewerParticipantId] : [])].every(id => value.participants.some(p => p.id === id && p.enabled))) reject("DELEGATION_PARTICIPANT_INVALID");
+    if (autoRoot) {
+      // The cap counts distinct members across every delegation layer, not delegation calls.
+      const members = [...new Set([action.ownerParticipantId, ...(action.reviewerParticipantId ? [action.reviewerParticipantId] : [])].filter(id => id !== execution.ownerParticipantId))];
+      const fresh = members.filter(id => !involved.has(id));
+      if (involved.size + fresh.length > AUTO_PARTICIPATION_MAX_MEMBERS) {
+        dropped.add(action.id); for (const id of fresh) omitted.add(id); continue;
+      }
+      for (const id of members) { involved.add(id); omitted.delete(id); }
+    }
     const parent = turn.delegationId ? next.delegations.find(e => e.id === turn.delegationId) : undefined, depth = (parent?.depth ?? 0) + 1;
     if (depth > 3) reject("DELEGATION_DEPTH");
     // A delegated step reasons from the request root plus its own assignment; inheriting the
@@ -170,6 +190,7 @@ function applyActions(value: Conversation, execution: ConversationExecution, tur
       dispatchMessageId: null, resultMessageId: null });
   }
   // Parent waits and explicit dependencies form one graph. Reject cycles before any edge is committed.
+  next.participationOmitted = omitted.size ? [...omitted] : undefined;
   try { ConversationExecutionSchema.parse(next); } catch { reject("DELEGATION_INVALID"); }
   const visiting = new Set<string>(), visited = new Set<string>();
   const visit = (id: string): void => {
@@ -182,7 +203,7 @@ function applyActions(value: Conversation, execution: ConversationExecution, tur
   for (const edge of next.delegations) visit(edge.id);
   const preview = { ...value, executions: value.executions!.map(e => e.id === execution.id ? next : e) };
   assertDelegationWaitGraph(preview);
-  execution.delegations = next.delegations; execution.closingMessageId = next.closingMessageId;
+  execution.delegations = next.delegations; execution.closingMessageId = next.closingMessageId; execution.participationOmitted = next.participationOmitted;
 }
 export function validateMessageExecutionActions(value: Conversation, turn: Turn, output: ConversationWorkOutput): void {
   const preview = structuredClone(value), execution = assertMessageExecutionTurn(preview, turn);
@@ -208,6 +229,17 @@ export function rejectMessageExecutionActions(value: Conversation, turn: Turn, c
     return;
   }
   failMessageExecutionStep(value, turn, code);
+}
+
+/** A coordinator's first-request title is display text only: one line, no quotes, bounded length. */
+export const AUTO_TITLE_MAX_CHARS = 24;
+function applyAutoTitle(value: Conversation, turn: Turn, execution: ConversationExecution, output?: ConversationWorkOutput): void {
+  if (!value.titleAuto || !output?.title || turn.delegationId || turn.reviewTask || execution.closingMessageId === turn.messageId) return;
+  const requests = (value.transport?.messages ?? []).filter(message => !message.senderParticipantId && !message.internal);
+  if (requests.length !== 1 || requests[0].id !== execution.rootMessageId) return;
+  const title = Array.from(output.title.replace(/\s+/g, " ").trim().replace(/^["'“”‘’《【「『]+|["'“”‘’》。.!！?？】」』]+$/g, "").trim()).slice(0, AUTO_TITLE_MAX_CHARS).join("").trim();
+  if (!title) return;
+  value.title = title; value.titleAuto = false;
 }
 
 export function settleMessageExecution(value: Conversation, turn: Turn, state: Turn["state"], resultId: string | null, output?: ConversationWorkOutput, toolResults?: unknown[], elapsedMs = 0,
@@ -238,6 +270,7 @@ export function settleMessageExecution(value: Conversation, turn: Turn, state: T
     execution.state = "paused"; return;
   }
   if (state !== "succeeded" || !resultId) { failMessageExecutionStep(value, turn, "DELEGATION_FAILED"); return; }
+  applyAutoTitle(value, turn, execution, output);
   if (!toolResults || output?.actions.length) applyActions(value, execution, turn, output, resultId);
   const edge = turn.delegationId ? execution.delegations.find(d => d.id === turn.delegationId) : undefined;
   if (toolResults) {
@@ -261,7 +294,7 @@ export function settleMessageExecution(value: Conversation, turn: Turn, state: T
   } else {
     execution.resultMessageId = resultId;
     if (rootCoordinated) execution.nonParticipation = rootCoordinated.addressedParticipantIds.filter(id => id !== execution.ownerParticipantId && !execution.delegations.some(d => d.ownerParticipantId === id || d.reviewerParticipantId === id && d.reviewMessageId))
-      .map(participantId => ({ participantId, reason: "协调者未分派该成员；没有该成员的执行结果。", sourceMessageId: resultId }));
+      .map(participantId => ({ participantId, reason: execution.participationOmitted?.includes(participantId) ? `超出单轮自主组队上限（最多 ${AUTO_PARTICIPATION_MAX_MEMBERS} 位），未参与本轮。` : autoParticipation(rootCoordinated) ? "协调者判断该成员无需参与；没有该成员的执行结果。" : "协调者未分派该成员；没有该成员的执行结果。", sourceMessageId: resultId }));
     if (execution.delegations.length) {
       if (execution.delegations.every(e => rootCoordinated ? edgeTerminal(e.state) : e.state === "done") && execution.closingMessageId === turn.messageId && !output?.actions.length) execution.state = output?.disposition === "wait" ? "waiting" : execution.delegations.some(e => e.state !== "done") ? "failed" : "completed";
     } else if (output?.disposition === "continue") enqueue(value, execution, "继续原请求，核对已提交结果后回复。", turn.participantId, [resultId]);
@@ -313,7 +346,11 @@ export function scheduleMessageExecutions(value: Conversation): boolean {
     }
     if (execution.state === "active" && execution.delegations.length && execution.delegations.every(e => coordinatedExecutionRoot(value, execution) ? edgeTerminal(e.state) : e.state === "done") && !execution.closingMessageId
       && !value.turns?.some(t => t.executionId === execution.id && ["starting", "running", "unknown"].includes(t.state))) {
-      execution.closingMessageId = enqueue(value, execution, `根据这条请求的各成员已提交结果汇总回复；明确失败、取消、未参与及未验证内容，不能将部分失败说成全部成功。成员状态：${JSON.stringify(execution.delegations.map(d => ({ participantId: d.ownerParticipantId, assignmentMessageId: d.dispatchMessageId, resultMessageId: d.resultMessageId, state: d.state, code: d.failureCode ?? null })))}`, execution.ownerParticipantId,
+      const memberStates = JSON.stringify(execution.delegations.map(d => ({ participantId: d.ownerParticipantId, assignmentMessageId: d.dispatchMessageId, resultMessageId: d.resultMessageId, state: d.state, code: d.failureCode ?? null })));
+      const closingPrompt = autoParticipation(coordinatedExecutionRoot(value, execution))
+        ? `根据这条请求的实际参与者已提交结果汇总回复；明确失败、取消及未验证内容，不必逐一列举未参与的候选成员，不能将部分失败说成全部成功。成员状态：${memberStates}`
+        : `根据这条请求的各成员已提交结果汇总回复；明确失败、取消、未参与及未验证内容，不能将部分失败说成全部成功。成员状态：${memberStates}`;
+      execution.closingMessageId = enqueue(value, execution, closingPrompt, execution.ownerParticipantId,
         [execution.rootMessageId, ...execution.delegations.flatMap(e => [e.resultMessageId, e.reviewMessageId].filter((id): id is string => !!id))]); changed = true;
     }
   }

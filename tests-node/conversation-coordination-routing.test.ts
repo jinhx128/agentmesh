@@ -50,6 +50,27 @@ test("versioned schema binds delivery and unique execution ownership but reads l
   assert.equal(ConversationSchema.safeParse(wrongOwner).success, false);
 }));
 
+test("auto participation is off by default and freezes only primary-led multi-member rounds", () => coordinationFixture(async ({ api, value, client }) => {
+  assert.equal((await client.show(value.workspaceId, value.id)).coordinatorAutoParticipation, false);
+  await client.command(value.workspaceId, value.id, { kind: "participation.set", enabled: true }, "auto-on", (await client.show(value.workspaceId, value.id)).revision);
+  assert.equal((await client.show(value.workspaceId, value.id)).coordinatorAutoParticipation, true);
+  const send = (ids: string[], key: string, extra: Record<string, unknown> = {}) => client.command(value.workspaceId, value.id,
+    { kind: "send", text: "hello", participantIds: ids, routingVersion: 2, expectedPrimaryRevision: 0, expectedPrimaryCoordination: true, expectedCoordinatorAutoParticipation: true, ...extra }, key);
+  const round = await send(["b", "c"], "auto-round");
+  let message = api.store.read(value.workspaceId, value.id).transport!.messages.find(m => m.id === round.messageId)!;
+  assert.deepEqual(message.routing, { version: 2, mode: "coordinated", coordinatorParticipantId: "a", coordinatorSource: "primary", coordinatorAutoParticipation: true, primaryRevision: 0 });
+  const single = await send(["b"], "auto-single");
+  message = api.store.read(value.workspaceId, value.id).transport!.messages.find(m => m.id === single.messageId)!;
+  assert.deepEqual(message.routing, { version: 2, mode: "direct", primaryRevision: 0 });
+  assert.deepEqual(message.effectiveParticipantIds, ["b"]);
+  await assert.rejects(send(["b", "c"], "auto-stale", { expectedCoordinatorAutoParticipation: false }), /COORDINATION_SETTING_CHANGED/);
+  await client.command(value.workspaceId, value.id, { kind: "coordination.set", enabled: false }, "coordination-off", (await client.show(value.workspaceId, value.id)).revision);
+  const peer = await client.command(value.workspaceId, value.id,
+    { kind: "send", text: "hello", participantIds: ["b", "c"], routingVersion: 2, expectedPrimaryRevision: 0, expectedPrimaryCoordination: false, expectedCoordinatorAutoParticipation: true }, "auto-peer");
+  message = api.store.read(value.workspaceId, value.id).transport!.messages.find(m => m.id === peer.messageId)!;
+  assert.deepEqual(message.routing, { version: 2, mode: "coordinated", coordinatorParticipantId: "b", coordinatorSource: "first_selected", primaryRevision: 0 });
+}));
+
 test("explicit source permissions include the coordinator and cannot be expanded by multi-address", () => coordinationFixture(async ({ api, value, client }) => {
   await api.update(value.workspaceId, value.id, v => {
     v.transport!.messages.push({ id: "old", text: "hidden from a", sequence: 1, primaryRevision: 0, addressedParticipantIds: ["b"], status: "succeeded" });

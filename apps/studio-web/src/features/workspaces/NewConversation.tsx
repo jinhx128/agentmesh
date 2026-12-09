@@ -1,6 +1,5 @@
 import { MemberSelect } from "./MemberSelect.js";
 import { FullAccessConfirmation, fullAccessNames, MemberPermissionSelect, PermissionMenu, permissionLevels, levelOf, type PermissionLevel, type SessionPermissionMode } from "./SessionPermissions.js";
-import { PrimaryCoordinationSwitch } from "./PrimaryCoordinationSwitch.js";
 import { MessageActionButton } from "./MessageActionButton.js";
 import { AttachmentPreview } from "./AttachmentPreview.js";
 import { Alert, Button, Group, Stack, Text, Textarea, TextInput, Title } from "@mantine/core";
@@ -9,11 +8,12 @@ import { useEffect, useRef, useState } from "react";
 import type { StudioApiClient } from "../../api/client.js";
 import { WorkspacePicker } from "./WorkspacePicker.js";
 import { ChevronIcon } from "./WorkspaceIcons.js";
-import { defaultConversationToolId, defaultMemberName, draftMemberIssue, MAX_DRAFT_MEMBERS, memberReasoningEfforts, removeDraftMember, type DraftMemberIssue, type MemberChoice, type ToolOption, type WorkspaceMeta } from "./model.js";
+import { catalogMemberIssue, defaultConversationToolId, defaultMemberName, draftMemberIssue, MAX_DRAFT_MEMBERS, memberReasoningEfforts, removeDraftMember, type DraftMemberIssue, type MemberChoice, type ToolOption, type WorkspaceMeta } from "./model.js";
 import { getToolCatalog } from "./tool-catalog.js";
 import { useToolCatalog } from "./useToolCatalog.js";
 import { ConversationErrorNotice } from "./ConversationErrorNotice.js";
 import { conversationCreationFailure, conversationErrorMessage } from "./errors.js";
+
 
 
 const memberComboboxProps = { attributes: { dropdown: { "data-member-config-dropdown": true } } };
@@ -24,30 +24,46 @@ const newMember = (tools: ToolOption[]): MemberChoice => ({
   toolId: defaultConversationToolId(tools), model: "", reasoningEffort: "none", nameCustomized: false,
 });
 
-export function MemberTabs({ members, active, onSelect, onAdd, onRemove }: {
+export function MemberRoster({ members, active, primary, tools, onSelect, onAdd }: {
   members: MemberChoice[];
   active: number;
+  primary: number;
+  tools: ToolOption[];
   onSelect: (index: number) => void;
   onAdd: () => void;
-  onRemove: (index: number) => void;
 }) {
   const addDisabled = members.length >= MAX_DRAFT_MEMBERS;
+  const issue = draftMemberIssue(members);
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [active, members.length]);
-  return <div className="new-conversation-member-tabs">
-    <span className="new-conversation-member-label">成员</span>
-    <div ref={list} className="new-conversation-member-tab-list" role="tablist" aria-label="会话成员">
-      {members.map((member, index) => <div key={index} className="new-conversation-member-tab-item" role="presentation">
-        <button type="button" role="tab" aria-selected={active === index}
-          aria-controls={`conversation-member-panel-${index}`} className={`new-conversation-member-tab ${active === index ? "is-active" : ""}`}
-          onClick={() => onSelect(index)}>{member.name || `成员 ${index + 1}`}</button>
-        <button type="button" className="new-conversation-member-remove" aria-label={`删除成员 ${member.name || `成员 ${index + 1}`}`}
-          title={members.length <= 1 ? "至少保留一位成员" : "删除成员"} disabled={members.length <= 1} onClick={() => onRemove(index)}>×</button>
-      </div>)}
+  return <div className="new-conversation-roster">
+    <div className="new-conversation-roster-head">
+      <span>成员 {members.length}/{MAX_DRAFT_MEMBERS}</span>
+      <button type="button" className="new-conversation-member-add" aria-label="添加成员" title={addDisabled ? `最多 ${MAX_DRAFT_MEMBERS} 位成员` : "添加成员"} disabled={addDisabled} onClick={onAdd}>＋</button>
     </div>
-    <button type="button" className="new-conversation-member-add" aria-label="添加成员" title={members.length >= MAX_DRAFT_MEMBERS ? `最多 ${MAX_DRAFT_MEMBERS} 位成员` : "添加成员"} disabled={addDisabled} onClick={onAdd}>＋</button>
+    <div ref={list} className="new-conversation-member-list" role="tablist" aria-label="会话成员">
+      {members.map((member, index) => {
+        const name = member.name || `成员 ${index + 1}`;
+        const initial = /^成员 \d+$/.test(name) ? String(index + 1) : name.slice(0, 1).toUpperCase();
+        const toolName = tools.find(tool => tool.id === member.toolId)?.name || member.toolId || "未选工具";
+        const summary = member.model ? `${toolName} · ${member.model}` : toolName;
+        return <button key={index} type="button" role="tab" aria-selected={active === index}
+          aria-controls={`conversation-member-panel-${index}`} className={`new-conversation-member-row ${active === index ? "is-active" : ""}`}
+          onClick={() => onSelect(index)}>
+          <span className="new-conversation-member-avatar" aria-hidden="true">{initial}</span>
+          <span className="new-conversation-member-copy">
+            <span className="new-conversation-member-name">{name}</span>
+            <span className="new-conversation-member-summary" title={summary}>{summary}</span>
+          </span>
+          <span className="new-conversation-member-flags">
+            {issue?.index === index && <span className="new-conversation-member-dot" title="需要完善配置" aria-label="需要完善配置"/>}
+            {primary === index && <span className="new-conversation-primary-badge">主</span>}
+          </span>
+        </button>;
+      })}
+    </div>
   </div>;
 }
 
@@ -59,13 +75,13 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
   workspaceId?: string;
   onWorkspace: (workspaceId: string) => void;
   onOpenWorkspace: (path: string) => Promise<WorkspaceMeta>;
-  onCreate: (title: string, members: MemberChoice[], primary: number, initialText: string, files: File[], primaryCoordination: boolean, permissionMode: SessionPermissionMode, confirmedFullAccess: boolean, confirmChanges?: boolean) => Promise<void>;
+  onCreate: (title: string, members: MemberChoice[], primary: number, initialText: string, files: File[], primaryCoordination: boolean, autoParticipation: boolean, permissionMode: SessionPermissionMode, confirmedFullAccess: boolean, confirmChanges?: boolean) => Promise<void>;
 }) {
   const [level, setLevel] = useState<PermissionLevel>("workspace-write");
   const [confirmNames, setConfirmNames] = useState<string[]>();
-  const [primaryCoordination, setPrimaryCoordination] = useState(true);
+  const [autoParticipation, setAutoParticipation] = useState(false);
   const directory = useToolCatalog(client);
-  const [title, setTitle] = useState(""), [primary, setPrimary] = useState("0"), [members, setMembers] = useState<MemberChoice[]>([]), [activeMember, setActiveMember] = useState(0);
+  const [primary, setPrimary] = useState("0"), [members, setMembers] = useState<MemberChoice[]>([]), [activeMember, setActiveMember] = useState(0);
   const [prompt, setPrompt] = useState(""), [showConfig, setShowConfig] = useState(false), [localError, setLocalError] = useState<string>(), [composing, setComposing] = useState(false);
   const [memberIssue, setMemberIssue] = useState<DraftMemberIssue>();
   // The summary chip keeps the last committed members until the config panel closes,
@@ -191,6 +207,8 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
     setCreationFailure(undefined);
     if (!workspaceId) { setLocalError("发送前请先选择工作空间。"); return; }
     if (!membersReady) { setLocalError("发送前请先添加成员，并选择可用的工具与模型。"); setShowConfig(true); return; }
+    const stale = catalogMemberIssue(members, getToolCatalog(client).getSnapshot().models);
+    if (stale) { setMemberIssue(stale); setActiveMember(stale.index); setShowConfig(true); setLocalError(stale.message); return; }
     if (!prompt.trim() && !files.length) { setLocalError("请输入消息或选择图片、文件。"); return; }
     const plan = /^\/先出方案(?:\s+|$)/.exec(prompt.trim());
     const task = plan ? prompt.trim().slice(plan[0].length).trim() : prompt.trim();
@@ -198,8 +216,8 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
     const names = fullAccessNames(members, permissionLevels[level].mode);
     if (!confirmed && (names.length || permissionLevels[level].mode === "full-access")) { setConfirmNames(names); return; }
     setConfirmNames(undefined);
-    const generatedTitle = title.trim() || task.split(/\r?\n/, 1)[0].slice(0, 60) || "新会话";
-    try { await onCreate(generatedTitle, members, Number(primary), prompt.trim() || "请查看已发送的附件", files, primaryCoordination, permissionLevels[level].mode, confirmed, permissionLevels[level].confirmChanges); }
+    const generatedTitle = task.split(/\r?\n/, 1)[0].slice(0, 60) || "新会话";
+    try { await onCreate(generatedTitle, members, Number(primary), prompt.trim() || "请查看已发送的附件", files, true, autoParticipation, permissionLevels[level].mode, confirmed, permissionLevels[level].confirmChanges); }
     catch (failure) {
       const feedback = conversationCreationFailure(failure, members);
       setCreationFailure(feedback); setLocalError(feedback.message);
@@ -229,22 +247,42 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
       <Group className="new-conversation-actions" justify="space-between" align="center"><Group gap="xs"><AttachmentPickerButton disabled={busy || readingFiles > 0} onClick={() => fileInput.current?.click()}/><PermissionMenu value={level} disabled={busy} onChange={setLevel}/></Group><MessageActionButton action="send" primary loading={busy} disabled={(!prompt.trim() && !files.length) || busy || readingFiles > 0} onClick={() => void send()}/></Group>
       <FullAccessConfirmation names={confirmNames} onClose={() => setConfirmNames(undefined)} onConfirm={() => void send(true)}/>
       {showConfig && <div ref={configRef} className="new-conversation-config">
-        <div className="new-conversation-details-row">
-          <MemberSelect className="new-conversation-primary" comboboxProps={memberComboboxProps} label="主 Agent" value={primary} data={members.map((member, index) => ({ value: String(index), label: member.name || `成员 ${index + 1}` }))} onChange={value => setPrimary(value ?? "0")}/>
-          <TextInput className="new-conversation-title-field" label="会话名称" placeholder="默认使用首行内容" value={title} onChange={event => setTitle(event.currentTarget.value)}/>
-          <PrimaryCoordinationSwitch checked={primaryCoordination} disabled={busy} onChange={setPrimaryCoordination}/>
+        <div className="new-conversation-auto">
+          <div className="new-conversation-auto-switch">
+            <label className="new-conversation-auto-toggle">
+              <input type="checkbox" role="switch" aria-label="主 Agent 自主组队" checked={autoParticipation} disabled={busy} onChange={event => setAutoParticipation(event.currentTarget.checked)}/>
+              <span className="new-conversation-auto-track" aria-hidden="true"/>
+            </label>
+            <span className="new-conversation-auto-copy">
+              <span className="new-conversation-auto-title">主 Agent 自主组队</span>
+              <span className="new-conversation-auto-desc">{autoParticipation ? "主 Agent 决定谁参与（单轮最多 4 位），简单问题可以自己回答。" : "所有被选成员都会参与，主 Agent 负责分工。"}</span>
+            </span>
+            {members.length <= 1 && <span className="new-conversation-auto-note">添加第二名成员后生效</span>}
+          </div>
         </div>
-        <MemberTabs members={members} active={activeMember} onSelect={setActiveMember} onAdd={addMember} onRemove={removeMember}/>
-        <div className="new-conversation-config-body">
-          {members[activeMember] ? <div id={`conversation-member-panel-${activeMember}`} role="tabpanel"><MemberEditor key={activeMember} sessionLevel={level} member={members[activeMember]} tools={tools} client={client} validation={memberIssue?.index === activeMember ? memberIssue : undefined} onChange={next => { setMemberIssue(undefined); setMembers(current => current.map((value, memberIndex) => memberIndex === activeMember ? next : value)); }}/></div> : <Button variant="light" onClick={addMember}>＋ 添加第一位成员</Button>}
-          {!tools.some(tool => tool.found && tool.supported) && <Alert color="orange">未检测到可用于会话的工具。请安装并登录受支持的 provider CLI。</Alert>}
+        <div className="new-conversation-body">
+          <MemberRoster members={members} active={activeMember} primary={primaryIndex} tools={tools} onSelect={setActiveMember} onAdd={addMember}/>
+          <div className="new-conversation-editor">
+            <div className="new-conversation-editor-head">
+              <span className="new-conversation-editor-title">编辑成员</span>
+              <div className="new-conversation-editor-actions">
+                {primaryIndex === activeMember
+                  ? <span className="new-conversation-primary-state">✓ 主 Agent</span>
+                  : <button type="button" className="new-conversation-set-primary" disabled={busy} onClick={() => setPrimary(String(activeMember))}>设为主 Agent</button>}
+                {primaryIndex !== activeMember && <button type="button" className="new-conversation-remove-member" disabled={busy || members.length <= 1}
+                  title={members.length <= 1 ? "至少保留一位成员" : "移除该成员"} onClick={() => removeMember(activeMember)}>移除</button>}
+              </div>
+            </div>
+            {members[activeMember] ? <div id={`conversation-member-panel-${activeMember}`} role="tabpanel" className="new-conversation-editor-panel"><MemberEditor key={activeMember} layout="panel" plain sessionLevel={level} member={members[activeMember]} tools={tools} client={client} validation={memberIssue?.index === activeMember ? memberIssue : undefined} onChange={next => { setMemberIssue(undefined); setMembers(current => current.map((value, memberIndex) => memberIndex === activeMember ? next : value)); }}/></div> : <Button variant="light" onClick={addMember}>＋ 添加第一位成员</Button>}
+            {!tools.some(tool => tool.found && tool.supported) && <Alert color="orange">未检测到可用于会话的工具。请安装并登录受支持的 provider CLI。</Alert>}
+          </div>
         </div>
       </div>}
     </div>
   </section>;
 }
 
-export function MemberEditor({ member, tools, client, onChange, fixedTool = false, plain = false, sessionLevel, validation }: { sessionLevel?: PermissionLevel; member: MemberChoice; tools: ToolOption[]; client: StudioApiClient; onChange: (member: MemberChoice) => void; fixedTool?: boolean; plain?: boolean; validation?: DraftMemberIssue }) {
+export function MemberEditor({ member, tools, client, onChange, fixedTool = false, plain = false, layout = "default", sessionLevel, validation }: { sessionLevel?: PermissionLevel; member: MemberChoice; tools: ToolOption[]; client: StudioApiClient; onChange: (member: MemberChoice) => void; fixedTool?: boolean; plain?: boolean; layout?: "default" | "panel"; validation?: DraftMemberIssue }) {
   const directory = useToolCatalog(client);
   const catalog = directory.models[member.toolId], error = directory.error ?? directory.modelErrors[member.toolId];
   const reasoningEfforts = memberReasoningEfforts(catalog, member.model);
@@ -252,22 +290,29 @@ export function MemberEditor({ member, tools, client, onChange, fixedTool = fals
     ? validation.field === "duplicate" ? "名称重复" : field === "name" ? "请填写" : "请选择"
     : undefined;
   const reasoningHint = !plain && member.model && reasoningEfforts.length === 1 && !error && !catalog?.diagnostic ? "仅默认" : undefined;
+  // A model or effort absent from the refreshed catalog is shown as unset at the field itself,
+  // instead of looking selectable and failing only when the message is sent.
+  const knownModels = catalog?.models ?? [];
+  const modelUnavailable = !directory.loading && knownModels.length > 0 && !!member.model && !knownModels.includes(member.model);
+  const effortUnavailable = !modelUnavailable && !!member.model && member.reasoningEffort !== "none" && !!catalog && !reasoningEfforts.includes(member.reasoningEffort);
   const updateProfile = (next: MemberChoice) => {
     if (!next.nameCustomized) next = { ...next, name: defaultMemberName(next.model) };
     onChange(next);
   };
-  return <Stack className="conversation-member-editor" gap="xs" p={plain ? 0 : "sm"} style={plain ? undefined : { border: "1px solid var(--mantine-color-gray-3)", borderRadius: 8 }}>
-    <div className="conversation-member-profile-row">
-      <MemberSelect className="conversation-member-tool" comboboxProps={memberComboboxProps} disabled={fixedTool} value={member.toolId || null} label={<span className="conversation-member-tool-label">CLI 工具{fieldHint("tool") && <span className="conversation-member-label-hint">{fieldHint("tool")}</span>}{(error || catalog?.diagnostic) && <button type="button" className="conversation-member-tool-retry" title={error ?? catalog?.diagnostic} onClick={event => { event.preventDefault(); event.stopPropagation(); void getToolCatalog(client).refresh(); }}>读取失败 · 重试</button>}</span>} data={tools.map(tool => ({ value: tool.id, label: `${tool.name}${!tool.found ? "（未安装）" : !tool.supported ? "（当前不可用于会话）" : ""}`, disabled: !tool.found || !tool.supported }))} onChange={value => updateProfile({ ...member, toolId: value ?? "", model: "", reasoningEffort: "none" })} />
-      <MemberSelect className="conversation-member-model" label={<span className="conversation-member-tool-label">模型{fieldHint("model") && <span className="conversation-member-label-hint">{fieldHint("model")}</span>}</span>} comboboxProps={modelComboboxProps} searchable value={member.model || null} title={member.model || undefined} data={catalog?.models ?? []} placeholder={catalog ? "选择已发现的模型" : directory.loading ? "读取模型目录…" : "暂无模型，请刷新工具"} disabled={!catalog?.models.length} onChange={value => updateProfile({ ...member, model: value ?? "", reasoningEffort: memberReasoningEfforts(catalog, value ?? "").includes(member.reasoningEffort) ? member.reasoningEffort : "none" })} />
-      <MemberSelect className="conversation-member-reasoning" label={<span className="conversation-member-tool-label">思考强度{reasoningHint && <span className="conversation-member-label-hint is-muted">{reasoningHint}</span>}</span>} comboboxProps={memberComboboxProps} value={member.model ? member.reasoningEffort : null} placeholder={member.model ? undefined : "先选择模型"} data={member.model ? reasoningEfforts.map(value => ({ value, label: value === "none" ? "工具默认" : value })) : []} disabled={!member.model} onChange={value => updateProfile({ ...member, reasoningEffort: value ?? "none" })} />
-    </div>
-    <div className={`conversation-member-details-row${fixedTool ? " is-single" : ""}`}>
-      {!fixedTool && <MemberPermissionSelect value={levelOf(member.permissionMode, false)} sessionLevel={sessionLevel} levels={["read-only", "workspace-write", "full-access"]} toolId={member.toolId} onChange={level => onChange({ ...member, permissionMode: level ? permissionLevels[level].mode : undefined })}/>}
-      <TextInput className="conversation-member-name" label={<span className="conversation-member-tool-label">成员名称{fieldHint("name") && <span className="conversation-member-label-hint">{fieldHint("name")}</span>}</span>} placeholder="默认使用模型自动命名" disabled={fixedTool} value={member.nameCustomized === false ? "" : member.name} onChange={event => {
-        const name = event.currentTarget.value;
-        onChange({ ...member, name: name.trim() ? name : defaultMemberName(member.model), nameCustomized: !!name.trim() });
-      }} />
-    </div>
+  const toolField = <MemberSelect className="conversation-member-tool" comboboxProps={memberComboboxProps} disabled={fixedTool} value={member.toolId || null} label={<span className="conversation-member-tool-label">CLI 工具{fieldHint("tool") && <span className="conversation-member-label-hint">{fieldHint("tool")}</span>}{(error || catalog?.diagnostic) && <button type="button" className="conversation-member-tool-retry" title={error ?? catalog?.diagnostic} onClick={event => { event.preventDefault(); event.stopPropagation(); void getToolCatalog(client).refresh(); }}>读取失败 · 重试</button>}</span>} data={tools.map(tool => ({ value: tool.id, label: `${tool.name}${!tool.found ? "（未安装）" : !tool.supported ? "（当前不可用于会话）" : ""}`, disabled: !tool.found || !tool.supported }))} onChange={value => updateProfile({ ...member, toolId: value ?? "", model: "", reasoningEffort: "none" })} />;
+  const modelField = <MemberSelect className="conversation-member-model" label={<span className="conversation-member-tool-label">模型{modelUnavailable ? <span className="conversation-member-label-hint">当前不可用，请重新选择</span> : fieldHint("model") && <span className="conversation-member-label-hint">{fieldHint("model")}</span>}</span>} comboboxProps={modelComboboxProps} searchable value={modelUnavailable ? null : member.model || null} title={modelUnavailable ? undefined : member.model || undefined} data={catalog?.models ?? []} placeholder={modelUnavailable ? "原模型已不可用，请重新选择" : catalog ? "选择已发现的模型" : directory.loading ? "读取模型目录…" : "暂无模型，请刷新工具"} disabled={!catalog?.models.length} onChange={value => updateProfile({ ...member, model: value ?? "", reasoningEffort: memberReasoningEfforts(catalog, value ?? "").includes(member.reasoningEffort) ? member.reasoningEffort : "none" })} />;
+  const reasoningField = <MemberSelect className="conversation-member-reasoning" label={<span className="conversation-member-tool-label">思考强度{effortUnavailable ? <span className="conversation-member-label-hint">当前不可用，请重新选择</span> : reasoningHint && <span className="conversation-member-label-hint is-muted">{reasoningHint}</span>}</span>} comboboxProps={memberComboboxProps} value={member.model && !modelUnavailable ? effortUnavailable ? null : member.reasoningEffort : null} placeholder={modelUnavailable ? "先重新选择模型" : effortUnavailable ? "原思考强度已不可用，请重新选择" : member.model ? undefined : "先选择模型"} data={member.model ? reasoningEfforts.map(value => ({ value, label: value === "none" ? "工具默认" : value })) : []} disabled={!member.model || modelUnavailable} onChange={value => updateProfile({ ...member, reasoningEffort: value ?? "none" })} />;
+  const permissionField = !fixedTool && <MemberPermissionSelect value={levelOf(member.permissionMode, false)} sessionLevel={sessionLevel} levels={["read-only", "workspace-write", "full-access"]} toolId={member.toolId} onChange={level => onChange({ ...member, permissionMode: level ? permissionLevels[level].mode : undefined })}/>;
+  const nameField = <TextInput className="conversation-member-name" label={<span className="conversation-member-tool-label">成员名称{fieldHint("name") && <span className="conversation-member-label-hint">{fieldHint("name")}</span>}</span>} placeholder="默认使用模型自动命名" disabled={fixedTool} value={member.nameCustomized === false ? "" : member.name} onChange={event => {
+    const name = event.currentTarget.value;
+    onChange({ ...member, name: name.trim() ? name : defaultMemberName(member.model), nameCustomized: !!name.trim() });
+  }} />;
+  const className = `conversation-member-editor${layout === "panel" ? " is-panel" : ""}`;
+  if (layout === "panel") return <Stack className={className} gap={0} p={0}>
+    <div className="conversation-member-panel-grid">{toolField}{modelField}{reasoningField}{nameField}{permissionField}</div>
+  </Stack>;
+  return <Stack className={className} gap="xs" p={plain ? 0 : "sm"} style={plain ? undefined : { border: "1px solid var(--mantine-color-gray-3)", borderRadius: 8 }}>
+    <div className="conversation-member-profile-row">{toolField}{modelField}{reasoningField}</div>
+    <div className={`conversation-member-details-row${fixedTool ? " is-single" : ""}`}>{permissionField}{nameField}</div>
   </Stack>;
 }

@@ -23,7 +23,7 @@ export interface DesktopRuntimeProxyOptions {
 }
 const MAX_BODY = 1024 * 1024;
 const MAX_ASSET = 16 * 1024 * 1024;
-const APPLICATION_ROUTE = /^\/api\/(?:v1\/(?:workspaces|conversations|calls|runs|agents|settings|workflows|presets|reviewer-sessions|update)(?:\/|$)|(?:runs|calls|catalog|compatibility|mutations)(?:\/|$)|recovery\/permits(?:\/release)?$|desktop\/integrations(?:\/|$))/;
+const APPLICATION_ROUTE = /^\/api\/(?:v1\/(?:workspaces|conversations|calls|runs|agents|settings|workflows|presets|reviewer-sessions|update)(?:\/|$)|(?:runs|calls|catalog|compatibility|mutations)(?:\/|$)|recovery\/permits(?:\/(?:release|stop))?$|desktop\/integrations(?:\/|$))/;
 function json(response: ServerResponse, status: number, value: unknown): void {
   response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
   response.end(JSON.stringify(value));

@@ -65,6 +65,8 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
   const failedAttempt = failedSteps.length === 1 ? stepAttempt(failedSteps[0]) : undefined;
   const failedNames = [...new Set(failedSteps.map(d => member(d.ownerParticipantId)))].join("、");
   const missingNames = execution.nonParticipation?.map(p => member(p.participantId)).join("、");
+  const involvedCount = new Set([execution.ownerParticipantId, ...execution.delegations.flatMap(step => [step.ownerParticipantId, ...(step.reviewerParticipantId ? [step.reviewerParticipantId] : [])])]).size;
+  const skippedCount = execution.nonParticipation?.length ?? 0;
   // When several assignments fail, the original message's receipt belongs to the coordinator.
   let detailId: string | undefined = execution.rootMessageId;
   if (closing?.status === "failed") detailId = closing.id;
@@ -190,7 +192,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     })}{execution.nonParticipation?.map(item => <li key={item.participantId}>{member(item.participantId)} · 未参与：{item.reason}</li>)}</ul>}
     {compactFailure && notice && !(failureCode === "PROVIDER_RESPONSE_INVALID" && detailId && renderEvidence) && <p>{notice}</p>}
     {detailId && renderEvidence?.(detailId, readOnly, reasonShown)}
-    <Text size="xs" title={execution.id}>已用 {execution.budget.calls}/{execution.budget.maxCalls} 次调用 · 本轮用时 {formatElapsed(execution.budget.elapsedMs)}</Text></div>}
+    <Text size="xs" title={execution.id}>已用 {execution.budget.calls}/{execution.budget.maxCalls} 次调用 · 本轮参与 {involvedCount} 人{skippedCount ? ` · 跳过 ${skippedCount} 人` : ""} · 本轮用时 {formatElapsed(execution.budget.elapsedMs)}</Text></div>}
     {error && <Alert color="orange">{error}</Alert>}
     <Modal opened={replaceConfirm} onClose={() => { if (!busy) setReplaceConfirm(false); }} title={`为 ${target?.name ?? "该成员"} 新建工具会话？`} size="var(--studio-dialog-confirm)" centered><Stack><Text size="sm">原工具会话当前无法读取。新会话将在下次发送时启用，旧工具内部的记忆可能无法保留；公开聊天记录与已授权的内容范围保留。当前消息不会自动重发。</Text><Group justify="flex-end"><Button variant="default" disabled={busy} onClick={() => setReplaceConfirm(false)}>保留原会话</Button><Button loading={busy} disabled={!canReplace || frozen} onClick={() => void replace()}>确认新建</Button></Group></Stack></Modal>
   </div>;

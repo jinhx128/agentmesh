@@ -1317,7 +1317,7 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.match(teamCopy, /添加成员/);
   assert.match(teamCopy, /移除成员/);
   assert.match(teamCopy, /8 次调用/);
-  assert.match(teamCopy, /最先 @ 或最先选中/);
+  assert.match(teamCopy, /仍由主 Agent 协调并分派/);
   const records = MANUAL_SECTIONS.find(section => section.id === "records");
   assert.ok(records);
   assert.deepEqual(records.items.map(item => item.title), ["打开、筛选与搜索", "查看 Call 详情", "查看 Run 详情与产物", "删除运行记录"]);

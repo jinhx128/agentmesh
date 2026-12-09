@@ -1,4 +1,4 @@
-import { Alert, Badge, Button, Checkbox, Group, Loader, Modal, SegmentedControl, Stack, Text, TextInput } from "@mantine/core";
+import { Alert, Badge, Button, Group, Loader, Modal, SegmentedControl, Stack, Text, TextInput } from "@mantine/core";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { StudioApiClient } from "../../api/client.js";
 import { normalizeStudioApiError } from "../../api/client.js";
@@ -8,10 +8,9 @@ import { renderMarkdownBlocks } from "../../app/markdown.js";
 import { parse as parseToml } from "smol-toml";
 import { workflowStageLabel } from "../../app/stages.js";
 import { callErrorKindLabel, callResultStatusLabel, callStatusLabel, runStatusLabel } from "../../app/status-labels.js";
-import { formatLocalDateTime } from "../../app/time.js";
-import type { WorkspaceMeta } from "./model.js";
+import { formatLocalDate, formatLocalDateTime, formatLocalTime } from "../../app/time.js";
 import { TrashIcon } from "./WorkspaceIcons.js";
-import { ACTIVITY_DETAIL_DEFAULT_WIDTH, ACTIVITY_DETAIL_MAX_WIDTH, ACTIVITY_DETAIL_MIN_WIDTH, clampActivityDetailWidth, readActivityDetailWidth, WORKSPACE_RESIZER_WIDTH, writeActivityDetailWidth } from "./storage.js";
+import { ACTIVITY_LIST_DEFAULT_WIDTH, ACTIVITY_LIST_MAX_WIDTH, ACTIVITY_LIST_MIN_WIDTH, clampActivityListWidth, readActivityListWidth, WORKSPACE_RESIZER_WIDTH, writeActivityListWidth } from "./storage.js";
 
 export interface ActivityRecordView {
   id: string;
@@ -92,9 +91,27 @@ function recordTitle(record: ActivityRecordView): string {
   return record.title?.trim() || (record.kind === "call" ? "独立调用" : "工作流运行");
 }
 
-function recordKey(record: ActivityRecordView): string {
-  return `${record.kind}:${record.workspaceId}:${record.id}`;
+const RECORD_GROUP_PREVIEW = 5;
+const WEEKDAY_LABELS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+
+/** Groups records by their local calendar day, newest day first; undated records go last. */
+function groupRecordsByDate(records: ActivityRecordView[]): Array<{ key: string; label: string; records: ActivityRecordView[] }> {
+  const groups = new Map<string, ActivityRecordView[]>();
+  for (const record of records) {
+    const key = record.createdAt ? formatLocalDate(record.createdAt) : "";
+    groups.set(key, [...(groups.get(key) ?? []), record]);
+  }
+  return [...groups.entries()]
+    .sort(([left], [right]) => (left && right ? right.localeCompare(left) : left ? -1 : right ? 1 : 0))
+    .map(([key, items]) => ({ key, label: recordDateLabel(key), records: [...items].sort((left, right) => (right.createdAt ?? "").localeCompare(left.createdAt ?? "")) }));
 }
+
+function recordDateLabel(key: string): string {
+  if (!key) return "未知日期";
+  const date = new Date(`${key}T00:00:00`);
+  return Number.isNaN(date.getTime()) ? key : `${key} ${WEEKDAY_LABELS[date.getDay()]}`;
+}
+
 
 /** Deletes one record through the route that matches its storage generation. */
 async function deleteActivityRecord(client: StudioApiClient, record: ActivityRecordView): Promise<void> {
@@ -205,10 +222,9 @@ async function loadModernDetail(client: StudioApiClient, record: ActivityRecordV
   return { runStatus: parseJsonArtifact<ModernRunStatus>(statusFile), events: parseEventLines(eventsFile), artifacts: parseArtifactManifest(artifactsFile) };
 }
 
-export function WorkspaceActivityRecords({ client, records, workspaces, loading = false, onOpenConversation, onDeleted, onDetailActionChange }: {
+export function WorkspaceActivityRecords({ client, records, loading = false, onOpenConversation, onDeleted, onDetailActionChange }: {
   client: StudioApiClient;
   records: ActivityRecordView[];
-  workspaces: WorkspaceMeta[];
   loading?: boolean;
   onOpenConversation: (workspaceId: string, conversationId: string) => void;
   /** Lets the owner drop record(s) from its list once the backend confirms deletion. */
@@ -216,29 +232,22 @@ export function WorkspaceActivityRecords({ client, records, workspaces, loading 
   /** Publishes the detail toggle so the workspace toolbar can host it. */
   onDetailActionChange?: (action: { collapsed: boolean; toggle: () => void } | null) => void;
 }) {
-  const [query, setQuery] = useState(""), [kind, setKind] = useState<"all" | "call" | "run">("all");
+  const [query, setQuery] = useState(""), [kind, setKind] = useState<"call" | "run">("call");
   const [selected, setSelected] = useState<ActivityRecordView>(), [detail, setDetail] = useState<DetailState>({ status: "idle" });
   const [pendingDelete, setPendingDelete] = useState<ActivityRecordView>(), [deleteBusy, setDeleteBusy] = useState(false), [deleteError, setDeleteError] = useState<string>();
-  const [checkedKeys, setCheckedKeys] = useState<Set<string>>(() => new Set()), [batchOpen, setBatchOpen] = useState(false);
-  const [batchBusy, setBatchBusy] = useState(false), [batchProgress, setBatchProgress] = useState<{ done: number; total: number }>(), [batchError, setBatchError] = useState<string>();
-  const [detailWidth, setDetailWidth] = useState(readActivityDetailWidth), [resizing, setResizing] = useState(false), [collapsed, setCollapsed] = useState(false);
-  const [page, setPage] = useState(1), [pageSize, setPageSize] = useState(50), [viewportWidth, setViewportWidth] = useState(1200);
+  const [listWidth, setListWidth] = useState(readActivityListWidth), [resizing, setResizing] = useState(false), [collapsed, setCollapsed] = useState(false);
+  const [expandedDates, setExpandedDates] = useState<string[]>([]), [viewportWidth, setViewportWidth] = useState(1200);
   const shell = useRef<HTMLDivElement>(null), resizeOrigin = useRef<{ x: number; width: number } | undefined>(undefined);
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return records.filter(record => (kind === "all" || record.kind === kind) && (!needle || [recordTitle(record), record.workspaceLabel, record.workspacePath, record.agentLabel, record.id].some(value => value?.toLowerCase().includes(needle))));
+    return records.filter(record => record.kind === kind && (!needle || [recordTitle(record), record.workspaceLabel, record.workspacePath, record.agentLabel, record.id].some(value => value?.toLowerCase().includes(needle))));
   }, [records, kind, query]);
-  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
-  const currentPage = Math.min(page, pageCount);
-  const pageRecords = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
-  const detailVisible = !!selected && !collapsed;
-  const checkedRecords = useMemo(() => records.filter(record => checkedKeys.has(recordKey(record))), [checkedKeys, records]);
-  const checkedInPage = pageRecords.filter(record => checkedKeys.has(recordKey(record))).length;
-  const allPageChecked = pageRecords.length > 0 && checkedInPage === pageRecords.length;
-  // Selection follows the visible result set: changing the filter or page size drops stale picks.
-  useEffect(() => { setCheckedKeys(new Set()); setPage(1); }, [kind, query, pageSize]);
-  useEffect(() => { if (page > pageCount) setPage(pageCount); }, [page, pageCount]);
-  const fittedDetailWidth = Math.max(ACTIVITY_DETAIL_MIN_WIDTH, Math.min(clampActivityDetailWidth(detailWidth), Math.max(ACTIVITY_DETAIL_MIN_WIDTH, viewportWidth - 360 - WORKSPACE_RESIZER_WIDTH)));
+  const groups = useMemo(() => groupRecordsByDate(filtered), [filtered]);
+  // The detail column stays beside the list, so the page reads as master-detail like a conversation.
+  const detailVisible = !collapsed && (!!selected || viewportWidth >= 900);
+  // A new search or filter starts from the first screenful again.
+  useEffect(() => setExpandedDates([]), [kind, query]);
+  const fittedListWidth = Math.max(ACTIVITY_LIST_MIN_WIDTH, Math.min(clampActivityListWidth(listWidth), Math.max(ACTIVITY_LIST_MIN_WIDTH, viewportWidth - 360 - WORKSPACE_RESIZER_WIDTH)));
   useEffect(() => {
     const element = shell.current;
     if (!element) return;
@@ -246,7 +255,7 @@ export function WorkspaceActivityRecords({ client, records, workspaces, loading 
     const observer = new ResizeObserver(update); observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  useEffect(() => writeActivityDetailWidth(detailWidth), [detailWidth]);
+  useEffect(() => writeActivityListWidth(listWidth), [listWidth]);
   useEffect(() => {
     if (!resizing) return;
     const cursor = document.body.style.cursor, select = document.body.style.userSelect;
@@ -266,28 +275,17 @@ export function WorkspaceActivityRecords({ client, records, workspaces, loading 
   }, [client, selected]);
   const resize = (event: ReactPointerEvent<HTMLDivElement>) => {
     const origin = resizeOrigin.current;
-    if (origin) setDetailWidth(clampActivityDetailWidth(origin.width + origin.x - event.clientX));
+    if (origin) setListWidth(clampActivityListWidth(origin.width + origin.x - event.clientX));
   };
   const stop = (event: ReactPointerEvent<HTMLDivElement>) => {
     resizeOrigin.current = undefined; setResizing(false);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   };
   const select = (record: ActivityRecordView) => { setSelected(record); setCollapsed(false); };
-  const toggleChecked = (record: ActivityRecordView) => setCheckedKeys(prev => {
-    const next = new Set(prev), key = recordKey(record);
-    if (next.has(key)) next.delete(key); else next.add(key);
-    return next;
-  });
-  const toggleAllPage = () => setCheckedKeys(prev => {
-    const next = new Set(prev);
-    if (allPageChecked) pageRecords.forEach(record => next.delete(recordKey(record)));
-    else pageRecords.forEach(record => next.add(recordKey(record)));
-    return next;
-  });
   const toggleDetail = useCallback(() => setCollapsed(value => !value), []);
   useEffect(() => {
-    onDetailActionChange?.(selected ? { collapsed, toggle: toggleDetail } : null);
-  }, [collapsed, onDetailActionChange, selected, toggleDetail]);
+    onDetailActionChange?.({ collapsed, toggle: toggleDetail });
+  }, [collapsed, onDetailActionChange, toggleDetail]);
   useEffect(() => () => onDetailActionChange?.(null), [onDetailActionChange]);
   const confirmDelete = async () => {
     if (!pendingDelete) return;
@@ -295,7 +293,6 @@ export function WorkspaceActivityRecords({ client, records, workspaces, loading 
     try {
       const record = pendingDelete;
       await deleteActivityRecord(client, record);
-      setCheckedKeys(prev => { const next = new Set(prev); next.delete(recordKey(record)); return next; });
       if (selected?.id === record.id && selected.kind === record.kind && selected.workspaceId === record.workspaceId) setSelected(undefined);
       onDeleted?.(record);
       setPendingDelete(undefined);
@@ -305,37 +302,10 @@ export function WorkspaceActivityRecords({ client, records, workspaces, loading 
       setDeleteBusy(false);
     }
   };
-  const runBatchDelete = async () => {
-    const targets = checkedRecords;
-    if (!targets.length) return;
-    setBatchBusy(true); setBatchProgress({ done: 0, total: targets.length }); setBatchError(undefined);
-    const queue = [...targets], succeeded: ActivityRecordView[] = [], failed: ActivityRecordView[] = [];
-    let done = 0;
-    // Bounded concurrency keeps the local service responsive while a large selection drains.
-    const worker = async () => {
-      for (;;) {
-        const record = queue.shift();
-        if (!record) return;
-        try { await deleteActivityRecord(client, record); succeeded.push(record); }
-        catch { failed.push(record); }
-        done += 1; setBatchProgress({ done, total: targets.length });
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(4, targets.length) }, worker));
-    if (succeeded.length) onDeleted?.(succeeded);
-    if (selected && succeeded.some(record => recordKey(record) === recordKey(selected))) setSelected(undefined);
-    setCheckedKeys(new Set(failed.map(recordKey)));
-    if (failed.length) {
-      setBatchError(`已删除 ${succeeded.length} 条，失败 ${failed.length} 条：${failed.slice(0, 3).map(recordTitle).join("、")}${failed.length > 3 ? " 等" : ""}。运行中的记录不能删除，可稍后重试。`);
-    } else {
-      setBatchOpen(false); setBatchProgress(undefined);
-    }
-    setBatchBusy(false);
-  };
   return <div
     ref={shell}
     className={`workspace-record-shell ${detailVisible ? "has-detail" : ""}`}
-    style={{ gridTemplateColumns: detailVisible ? `minmax(320px,1fr) ${WORKSPACE_RESIZER_WIDTH}px ${fittedDetailWidth}px` : "minmax(0,1fr)" }}
+    style={{ gridTemplateColumns: detailVisible ? `${fittedListWidth}px ${WORKSPACE_RESIZER_WIDTH}px minmax(0,1fr)` : "minmax(0,1fr)" }}
   >
     <section className="workspace-record-list-column" aria-label="本机运行记录列表">
       <header className="workspace-record-list-header">
@@ -346,77 +316,60 @@ export function WorkspaceActivityRecords({ client, records, workspaces, loading 
         </div>
         <TextInput className="workspace-record-search" aria-label="搜索运行记录" placeholder="搜索标题、工作空间、Agent 或 ID" value={query} onChange={event => setQuery(event.currentTarget.value)}/>
       </header>
-      <Group justify="space-between" className="workspace-record-tools">
-        <Group gap="md">
-          <SegmentedControl value={kind} onChange={value => setKind(value === "call" || value === "run" ? value : "all")} data={[{ value: "all", label: `全部 ${records.length}` }, { value: "call", label: `Call ${records.filter(record => record.kind === "call").length}` }, { value: "run", label: `Run ${records.filter(record => record.kind === "run").length}` }]} />
-          <Checkbox size="xs" label="全选本页" aria-label="全选本页" checked={allPageChecked} indeterminate={checkedInPage > 0 && !allPageChecked} disabled={!pageRecords.length} onChange={toggleAllPage}/>
-        </Group>
-        <Group gap="sm">
-          <Button size="compact-xs" variant="light" color="red" disabled={!checkedRecords.length} onClick={() => { setBatchError(undefined); setBatchProgress(undefined); setBatchOpen(true); }}>批量删除{checkedRecords.length ? ` (${checkedRecords.length})` : ""}</Button>
-          <Text size="xs" c="dimmed">共 {filtered.length} 条匹配</Text>
-        </Group>
+      <Group justify="space-between" className="workspace-record-tools" gap="sm">
+        <SegmentedControl value={kind} onChange={value => setKind(value === "run" ? "run" : "call")} data={[{ value: "call", label: `Call ${records.filter(record => record.kind === "call").length}` }, { value: "run", label: `Run ${records.filter(record => record.kind === "run").length}` }]} />
+        <Text size="xs" c="dimmed">共 {filtered.length} 条匹配</Text>
       </Group>
       <Stack gap={0} className="workspace-record-list">
         {loading && <Group className="workspace-record-loading" justify="center"><Loader size="sm"/><Text size="sm" c="dimmed">读取本机运行记录…</Text></Group>}
-        {pageRecords.map(record => {
-          const workspace = workspaces.find(item => item.id === record.workspaceId), active = selected?.id === record.id && selected.kind === record.kind;
-          return <div key={`${record.kind}:${record.workspaceId}:${record.id}`} className={`workspace-record-row-wrap ${active ? "is-selected" : ""}`}>
-            <Checkbox className="workspace-record-check" size="xs" aria-label={`选择运行记录 ${recordTitle(record)}`} checked={checkedKeys.has(recordKey(record))} onChange={() => toggleChecked(record)} onClick={event => event.stopPropagation()}/>
-            <button type="button" className={`workspace-record-row ${active ? "is-selected" : ""}`} onClick={() => select(record)}>
-              <span className="workspace-record-row-leading">
-                <Badge size="xs" variant="light">{record.kind === "call" ? "CALL" : "RUN"}</Badge>
-                <span className="workspace-record-row-main"><strong>{recordTitle(record)}</strong><small>{record.workspaceLabel ?? workspace?.label ?? record.workspaceId}{record.agentLabel ? ` · ${record.agentLabel}` : ""}</small></span>
-                <span className="workspace-record-row-trailing"><Badge size="xs" color={statusColor(record.status)}>{record.status}</Badge><small>{record.createdAt ? formatLocalDateTime(record.createdAt) : ""}</small></span>
-              </span>
-            </button>
-            <Button className="workspace-record-delete" size="compact-xs" variant="subtle" aria-label={`删除运行记录 ${recordTitle(record)}`} title="删除这条记录" onClick={() => { setDeleteError(undefined); setPendingDelete(record); }}><TrashIcon/></Button>
-          </div>;
+        {groups.map(group => {
+          const expanded = expandedDates.includes(group.key);
+          const rows = expanded ? group.records : group.records.slice(0, RECORD_GROUP_PREVIEW);
+          return <section key={group.key || "undated"} className="workspace-record-date-group">
+            <div className="workspace-record-date-header"><span>{group.label}</span><small>{group.records.length} 条</small></div>
+            {rows.map(record => {
+              const active = selected?.id === record.id && selected.kind === record.kind;
+              return <div key={`${record.kind}:${record.workspaceId}:${record.id}`} className={`workspace-record-row-wrap ${active ? "is-selected" : ""}`}>
+                <button type="button" className={`workspace-record-row ${active ? "is-selected" : ""}`} title={`${recordTitle(record)} · ${record.status}`} onClick={() => select(record)}>
+                  <span className="workspace-record-row-leading">
+                    <span className={`workspace-record-status-dot is-${statusColor(record.status)}`} aria-hidden="true"/>
+                    <span className="workspace-record-row-title">{recordTitle(record)}</span>
+                    <small className="workspace-record-row-time">{record.createdAt ? formatLocalTime(record.createdAt) : ""}</small>
+                  </span>
+                </button>
+                <Button className="workspace-record-delete" size="compact-xs" variant="subtle" aria-label={`删除运行记录 ${recordTitle(record)}`} title="删除这条记录" onClick={() => { setDeleteError(undefined); setPendingDelete(record); }}><TrashIcon/></Button>
+              </div>;
+            })}
+            {group.records.length > RECORD_GROUP_PREVIEW && <button type="button" className="workspace-record-date-more" aria-expanded={expanded} onClick={() => setExpandedDates(current => expanded ? current.filter(key => key !== group.key) : [...current, group.key])}>{expanded ? "收起" : `展开全部 ${group.records.length} 条`}</button>}
+          </section>;
         })}
         {!loading && !filtered.length && <Text c="dimmed" className="workspace-record-empty">没有匹配的运行记录。</Text>}
       </Stack>
-      {!!filtered.length && <Group className="workspace-record-pager" justify="space-between" gap="sm">
-        <Text size="xs" c="dimmed">第 {currentPage} / {pageCount} 页 · 每页 {pageSize} 条</Text>
-        <Group gap="xs">
-          <SegmentedControl size="xs" value={String(pageSize)} onChange={value => setPageSize(Number(value) || 50)} data={["50", "100", "200"]} aria-label="每页条数"/>
-          <Button size="compact-xs" variant="default" disabled={currentPage <= 1} onClick={() => setPage(value => Math.max(1, value - 1))}>上一页</Button>
-          <Button size="compact-xs" variant="default" disabled={currentPage >= pageCount} onClick={() => setPage(value => Math.min(pageCount, value + 1))}>下一页</Button>
-        </Group>
-      </Group>}
     </section>
     {detailVisible && <div
       className="workspace-file-resizer"
       role="separator"
       tabIndex={0}
-      aria-label="拖动调整运行记录详情宽度，双击恢复默认宽度"
+      aria-label="拖动调整运行记录列表宽度，双击恢复默认宽度"
       aria-orientation="vertical"
-      aria-valuemin={ACTIVITY_DETAIL_MIN_WIDTH}
-      aria-valuemax={ACTIVITY_DETAIL_MAX_WIDTH}
-      aria-valuenow={fittedDetailWidth}
-      title={`拖动调整详情宽度，双击恢复 ${ACTIVITY_DETAIL_DEFAULT_WIDTH}px`}
-      onPointerDown={event => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); resizeOrigin.current = { x: event.clientX, width: fittedDetailWidth }; setResizing(true); }}
+      aria-valuemin={ACTIVITY_LIST_MIN_WIDTH}
+      aria-valuemax={ACTIVITY_LIST_MAX_WIDTH}
+      aria-valuenow={fittedListWidth}
+      title={`拖动调整列表宽度，双击恢复 ${ACTIVITY_LIST_DEFAULT_WIDTH}px`}
+      onPointerDown={event => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); resizeOrigin.current = { x: event.clientX, width: fittedListWidth }; setResizing(true); }}
       onPointerMove={resize}
       onPointerUp={stop}
       onPointerCancel={stop}
-      onDoubleClick={() => setDetailWidth(ACTIVITY_DETAIL_DEFAULT_WIDTH)}
-      onKeyDown={event => { const next = event.key === "Home" ? ACTIVITY_DETAIL_MIN_WIDTH : event.key === "End" ? ACTIVITY_DETAIL_MAX_WIDTH : event.key === "ArrowLeft" ? fittedDetailWidth + 20 : event.key === "ArrowRight" ? fittedDetailWidth - 20 : undefined; if (next !== undefined) { event.preventDefault(); setDetailWidth(clampActivityDetailWidth(next)); } }}
+      onDoubleClick={() => setListWidth(ACTIVITY_LIST_DEFAULT_WIDTH)}
+      onKeyDown={event => { const next = event.key === "Home" ? ACTIVITY_LIST_MIN_WIDTH : event.key === "End" ? ACTIVITY_LIST_MAX_WIDTH : event.key === "ArrowLeft" ? fittedListWidth - 20 : event.key === "ArrowRight" ? fittedListWidth + 20 : undefined; if (next !== undefined) { event.preventDefault(); setListWidth(clampActivityListWidth(next)); } }}
     />}
-    {detailVisible && selected && <ActivityRecordDetail client={client} record={selected} state={detail} onOpenConversation={onOpenConversation}/>}
+    {detailVisible && (selected ? <ActivityRecordDetail client={client} record={selected} state={detail} onOpenConversation={onOpenConversation}/>
+      : <aside className="workspace-record-detail-column workspace-record-detail-empty" aria-label="记录详情面板"><Text c="dimmed" size="sm">从左侧选择一条记录查看详情。</Text></aside>)}
     <Modal opened={!!pendingDelete} onClose={() => { if (!deleteBusy) setPendingDelete(undefined); }} title="删除运行记录" centered size="sm">
       <Stack gap="md">
         <Text size="sm">确定删除「{pendingDelete ? recordTitle(pendingDelete) : ""}」？这条记录的执行状态、输出和相关产物会一并删除，无法恢复。</Text>
         {deleteError && <Alert color="red">{deleteError}</Alert>}
         <Group justify="flex-end"><Button variant="default" disabled={deleteBusy} onClick={() => setPendingDelete(undefined)}>取消</Button><Button color="red" loading={deleteBusy} onClick={() => void confirmDelete()}>删除</Button></Group>
-      </Stack>
-    </Modal>
-    <Modal opened={batchOpen} onClose={() => { if (!batchBusy) { setBatchOpen(false); setBatchProgress(undefined); } }} title="批量删除运行记录" centered size="sm">
-      <Stack gap="md">
-        <Text size="sm">确定删除选中的 {checkedRecords.length} 条记录？执行状态、输出和相关产物会一并删除，无法恢复。</Text>
-        {batchProgress && <Text size="sm" c="dimmed">已处理 {batchProgress.done}/{batchProgress.total} 条…</Text>}
-        {batchError && <Alert color="red">{batchError}</Alert>}
-        <Group justify="flex-end">
-          <Button variant="default" disabled={batchBusy} onClick={() => { setBatchOpen(false); setBatchProgress(undefined); }}>取消</Button>
-          <Button color="red" loading={batchBusy} disabled={!checkedRecords.length} onClick={() => void runBatchDelete()}>删除 {checkedRecords.length} 条</Button>
-        </Group>
       </Stack>
     </Modal>
   </div>;

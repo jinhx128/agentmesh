@@ -35,6 +35,40 @@ test("recovery archives confirmed unspawned records, rechecks fingerprints and r
   assert.ok(readFileSync(path.join(f.directory,"recovery",input.requestId+".json"),"utf8").includes(p.id));
   await assert.rejects(f.permits.recoverClaim({...input,evidence:"different"}),/请求|request/);
 });
+test("a user can stop a bound process group by exact claim fingerprint without releasing it",async t=>{
+  const f=fixture(t),{spawn}=await import('node:child_process');
+  const p=await f.permits.acquire([f.workspace]);await p.prepareSpawn();
+  const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{detached:true,stdio:'ignore'}),exited=once(child,'exit');
+  t.after(()=>{try{process.kill(-child.pid!,'SIGKILL');}catch{}});await p.bindProcess(child.pid!);
+  const view=(await f.permits.inspectRecovery()).claims[0];assert.equal(view.status,"active");assert.equal(view.canStop,true);
+  await assert.rejects(f.permits.stopClaim({id:p.id,expectedHash:"0".repeat(64)}),/变化|changed/);
+  const result=await f.permits.stopClaim({id:p.id,expectedHash:view.hash});
+  assert.equal(result.stopped,true);assert.equal(result.groupGone,true);assert.deepEqual(result.signals,["SIGTERM"]);
+  await exited;assert.equal(await p.releaseExited(),true);
+});
+test("stop refuses unbound permits, stale identities and its own process group",async t=>{
+  const f=fixture(t),{spawn}=await import('node:child_process');
+  const reserved=await f.permits.acquire([f.workspace]);
+  const view=(await f.permits.inspectRecovery()).claims[0];
+  await assert.rejects(f.permits.stopClaim({id:reserved.id,expectedHash:view.hash}),/未绑定|bind/);
+  await reserved.releaseUnspawned();
+  const p=await f.permits.acquire([f.workspace]);await p.prepareSpawn();
+  const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{detached:true,stdio:'ignore'});
+  t.after(()=>{try{process.kill(-child.pid!,'SIGKILL');}catch{}});await p.bindProcess(child.pid!);
+  const file=path.join(f.directory,"claims",p.id+".json"),claim=JSON.parse(readFileSync(file,"utf8"));
+  writeFileSync(file,JSON.stringify({...claim,process:{...claim.process,start:"not-this-process"}}));
+  const stale=(await f.permits.inspectRecovery()).claims[0];
+  await assert.rejects(f.permits.stopClaim({id:p.id,expectedHash:stale.hash}),/身份|identity/);
+  assert.doesNotThrow(()=>process.kill(-child.pid!,0),"identity mismatch must not signal an unrelated live process group");
+  process.kill(-child.pid!,"SIGKILL");
+  const deadline=Date.now()+3000;while(!(await p.releaseExited())&&Date.now()<deadline)await new Promise(r=>setTimeout(r,25));
+});
+test("stop refuses to signal the runtime's own process group",async t=>{
+  const f=fixture(t),p=await f.permits.acquire([f.workspace]);await p.prepareSpawn();await p.bindProcess(process.pid);
+  const view=(await f.permits.inspectRecovery()).claims[0];
+  await assert.rejects(f.permits.stopClaim({id:p.id,expectedHash:view.hash}),/自身|own/);
+  await p.releaseExited().catch(()=>false);
+});
 test("moved resources are diagnosed, corrupt claims remain visible, and neither can hide a writer",async t=>{
   const f=fixture(t),p=await f.permits.acquire([f.workspace]);assert.equal(typeof f.permits.inspectRecovery,"function");
   renameSync(f.workspace,f.workspace+"-moved");
@@ -53,6 +87,10 @@ test("recovery HTTP requires user authentication and rejects arbitrary registry 
   const response=await fetch(url,{headers:{authorization:'Bearer secret'}});assert.equal(response.status,200);assert.ok(Array.isArray((await response.json() as any).claims));
   const invalid=await fetch(url+'/release',{method:'POST',headers:{authorization:'Bearer secret','content-type':'application/json'},body:JSON.stringify({directory:f.directory,id:randomUUID(),expectedHash:'a'.repeat(64),requestId:randomUUID(),evidence:'test'})});
   assert.equal(invalid.status,400);
+  const stopInvalid=await fetch(url+'/stop',{method:'POST',headers:{authorization:'Bearer secret','content-type':'application/json'},body:JSON.stringify({directory:f.directory,id:randomUUID()})});
+  assert.equal(stopInvalid.status,400);
+  const stopUnknown=await fetch(url+'/stop',{method:'POST',headers:{authorization:'Bearer secret','content-type':'application/json'},body:JSON.stringify({id:randomUUID(),expectedHash:'a'.repeat(64)})});
+  assert.equal(stopUnknown.status,409);
 });
 
 test("recovery cannot release a live process group even after owner exit or PID reuse",async t=>{

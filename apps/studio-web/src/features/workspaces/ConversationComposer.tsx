@@ -28,7 +28,7 @@ const commandOptions = {
 export interface ComposerOptions extends DraftAddressing {
     attachmentIds: string[];
 }
-export function ConversationComposer({ client, conversation, text, onText, options, onOptions, busy, retryMessageId, onSubmit, onControl, onPermissionCommand, onCoordinationChange, reconnecting, messageOnly, submitLabel, draftScope, onUploadBusy }: {
+export function ConversationComposer({ client, conversation, text, onText, options, onOptions, busy, retryMessageId, onSubmit, onControl, onPermissionCommand, onCoordinationChange, onAutoParticipationChange, reconnecting, messageOnly, submitLabel, draftScope, onUploadBusy }: {
     client: StudioApiClient;
     conversation: ConversationView;
     text: string;
@@ -40,6 +40,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     onPermissionCommand?: (command: ConversationCommand, revision?: number) => Promise<void>;
     onControl?: (action: "pause" | "resume") => Promise<void>;
     onCoordinationChange?: (enabled: boolean) => Promise<boolean>;
+    onAutoParticipationChange?: (enabled: boolean) => Promise<boolean>;
     reconnecting?: boolean;
     onSubmit: (result: ComposerResult) => Promise<void>;
     messageOnly?: boolean;
@@ -77,7 +78,6 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     const liveContext = activeContextUsage(conversation, participantIds, focusedMember);
     const contextHint = liveContext ? `${liveContext.name ?? "成员"} · 上下文 ${contextLabel(liveContext.usage)}` : "";
     const lockWhenCoordinated = messageOnly === true || !/^\/(?:主|暂停|继续|取消)(?:\s|$)/.test(text.trimStart());
-    const lockPrimary = conversation.primaryCoordination === true && lockWhenCoordinated;
     useEffect(() => {
         const rosterChanged = explicitIds && options.participantIds && explicitIds.length !== options.participantIds.length;
         if (rosterChanged || (!staleSelection && options.coordinatorParticipantId !== manual)) onOptions({
@@ -93,7 +93,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
         candidates.unshift({ id: null, name: everyoneMention, detail: `全部 ${members.length} 位成员` });
     }
     const highlightedMember = candidates.length ? candidates[menuIndex % candidates.length] : undefined;
-    const recipientSelected = (id: string) => participantIds.includes(id) || (lockPrimary && id === primary?.id);
+    const recipientSelected = (id: string) => participantIds.includes(id);
     const optionId = (index: number) => `${suggestionMenuId}-option-${index}`;
     const optionCount = activeCommand ? items.length : candidates.length;
     const activeOptionId = optionCount ? optionId(menuIndex % optionCount) : undefined;
@@ -204,9 +204,12 @@ export function ConversationComposer({ client, conversation, text, onText, optio
   {!messageOnly && onPermissionCommand && <SessionPermissionControl conversation={conversation} disabled={busy || reconnecting || conversation.state === "deleted"} onCommand={onPermissionCommand}/>}
   <div className="composer-routing">
     <ComposerRecipientPicker choices={recipientChoices} participantIds={participantIds} mentionIds={addressing.mentionIds} coordinatorParticipantId={manual} routingVersion={version} primaryId={conversation.primaryParticipantId} coordination={conversation.primaryCoordination}
-      lockWhenCoordinated={lockWhenCoordinated} showSwitch={members.length > 1 && conversation.primaryCoordination !== undefined}
-      switchDisabled={busy || reconnecting === true || !onCoordinationChange} routingLabel={routingLabel} onApply={async (changes, coordination) => {
+      autoParticipation={conversation.coordinatorAutoParticipation === true}
+      lockWhenCoordinated={lockWhenCoordinated}
+      showParticipationSwitch={members.length > 1 && conversation.primaryCoordination === true}
+      participationSwitchDisabled={busy || reconnecting === true || !onAutoParticipationChange} routingLabel={routingLabel} onApply={async (changes, coordination, autoParticipation) => {
           if (coordination !== undefined && !(await onCoordinationChange?.(coordination))) return;
+          if (autoParticipation !== undefined && !(await onAutoParticipationChange?.(autoParticipation))) return;
           if (changes.participantIds && addressing.withoutMentions !== text) onText(addressing.withoutMentions);
           onOptions(changes);
       }}/>
