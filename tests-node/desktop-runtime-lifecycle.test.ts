@@ -307,3 +307,43 @@ test("a failed explicit drain leaves its exact runtime owner visible and inspect
     f.cleanup();
   }
 });
+
+test("Desktop quit detaches its window while an in-flight CLI worker keeps running and completes", async () => {
+  const api = await load(), f = fixture(); let child: ReturnType<typeof spawn> | undefined;
+  const workerEntrypoint = fileURLToPath(new URL("./fixtures/runtime-cli-worker-child.js", import.meta.url));
+  const worker = api.createRuntimeCliWorkerHandler({ entrypoint: workerEntrypoint, assertNoLegacyWriters: async () => {}, canReleaseWorkspace: async () => true, killGraceMs: 50 });
+  const runtime = await api.runRuntimeService({ directory: f.directory, handler: worker.handle, onStop: worker.stop, canIdle: () => worker.activeCount() === 0 });
+  let settled = false;
+  const releaseFile = path.join(f.workspace, ".release-worker");
+  const result = api.dispatchRuntimeCliCommand(runtime.endpoint, "run", ["--wait-for", releaseFile], f.workspace);
+  void result.then(() => { settled = true; }, () => { settled = true; });
+  let completed: Awaited<typeof result> | undefined;
+  try {
+    await until(() => worker.activeCount() === 1);
+    const entrypoint = fileURLToPath(new URL("../apps/studio-desktop/src/main.js", import.meta.url));
+    child = spawn(process.execPath, [entrypoint, "--launch-json", "--workspace", f.workspace, "--asset-dir", f.assetDir], {
+      env: { ...process.env, AGENTMESH_RUNTIME_DIRECTORY: f.directory }, stdio: ["pipe", "pipe", "pipe"],
+    });
+    let out = "", err = ""; child.stdout!.on("data", chunk => { out += String(chunk); }); child.stderr!.on("data", chunk => { err += String(chunk); });
+    child.stdin!.write(`${JSON.stringify({ schema_version: 1, studio_token: "sidecar-token" })}\n`);
+    await until(() => out.includes("agentmesh_studio_ready"));
+    await until(async () => (await api.statusRuntimeService({ directory: f.directory })).clients === 1);
+    const exit = new Promise<number | null>(resolve => child!.once("exit", resolve));
+    child.stdin!.end(); assert.equal(await exit, 0, err);
+    const status = await api.statusRuntimeService({ directory: f.directory });
+    assert.equal(status.state, "running");
+    assert.equal(status.clients, 0);
+    assert.equal(worker.activeCount(), 1, "the CLI worker must survive the Desktop window detaching");
+    assert.equal(settled, false, "the CLI caller must not receive SERVICE_STOPPED from a Desktop quit");
+    writeFileSync(releaseFile, "");
+    completed = await result;
+    assert.equal(completed.exitCode, 0, completed.stderr);
+    assert.match(completed.stdout, /--wait-for/, "the caller receives the worker's own result");
+    assert.equal((await api.statusRuntimeService({ directory: f.directory })).state, "running");
+  } finally {
+    child?.kill("SIGTERM");
+    await runtime.close();
+    if (!completed) await result.catch(() => undefined);
+    f.cleanup();
+  }
+});
