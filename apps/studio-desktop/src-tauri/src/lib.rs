@@ -5,8 +5,8 @@ use std::{
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
-    sync::{mpsc, Mutex},
-    time::Duration,
+    sync::{mpsc, Mutex, TryLockError},
+    time::{Duration, Instant},
     process::Command,
 };
 use tauri::{
@@ -69,21 +69,82 @@ fn desktop_open_workspace_file(path: String) -> Result<(), String> {
     { Command::new("cmd").args(["/C", "start", "", candidate.to_string_lossy().as_ref()]).status().map_err(|_| "EXTERNAL_OPEN_FAILED")?.success().then_some(()).ok_or_else(|| "EXTERNAL_OPEN_FAILED".into()) }
 }
 
+/// A plain quit only detaches this window's proxy; stopping the shared runtime
+/// is a separate, explicit request confirmed in the stop dialog.
 #[derive(Default)]
 struct DesktopQuitState {
     generation: u64,
+    /// A stop dialog was requested and is waiting for the user.
     pending: bool,
     presented: bool,
-    authorized: bool,
+    /// The app committed to exiting; it never goes back, so every later quit may terminate now.
+    exiting: bool,
+    /// The proxy is being closed before exit, by a plain quit or after a confirmed stop.
+    detaching: bool,
+    /// The user confirmed the stop and the UI may now stop the runtime; a later
+    /// plain quit waits for that stop instead of racing it.
+    stopping: bool,
+    /// Counts stop claims, so a late release or timeout only ends the claim it belongs to.
+    claim: u64,
+    /// A quit arrived during a claimed stop; it runs as a plain quit if the stop does not finish.
+    quit_deferred: bool,
 }
 
 impl DesktopQuitState {
-    fn begin(&mut self) -> Option<u64> {
-        if self.pending || self.authorized { return None; }
+    fn begin_stop(&mut self) -> Option<u64> {
+        if self.pending || self.exiting || self.detaching { return None; }
         self.generation += 1;
         self.pending = true;
         self.presented = false;
         Some(self.generation)
+    }
+
+    fn begin_detach(&mut self) -> bool {
+        if self.detaching || self.exiting { return false; }
+        if self.stopping { self.quit_deferred = true; return false; }
+        self.detaching = true;
+        self.pending = false;
+        true
+    }
+
+    /// Atomically claims the stop: from here a plain quit no longer starts its own detach.
+    fn authorize_stop(&mut self) -> Option<u64> {
+        if !self.pending || !self.presented || self.detaching || self.exiting || self.stopping { return None; }
+        self.stopping = true;
+        self.claim += 1;
+        Some(self.claim)
+    }
+
+    /// Ends a claimed stop that did not finish (any claim when `claim` is None); returns
+    /// whether a quit deferred by that stop must now run as a plain quit.
+    fn release_stop(&mut self, claim: Option<u64>) -> bool {
+        if !self.stopping || claim.is_some_and(|claim| claim != self.claim) { return false; }
+        self.stopping = false;
+        std::mem::take(&mut self.quit_deferred)
+    }
+
+    fn cancel_stop(&mut self) -> bool {
+        self.pending = false;
+        self.release_stop(None)
+    }
+
+    /// Ends the claim only if it is still the one the timeout was started for.
+    fn expire_claim(&mut self, claim: u64) -> Option<bool> {
+        (self.stopping && self.claim == claim).then(|| self.release_stop(None))
+    }
+
+    /// The runtime confirmed its stop: nothing may undo that, so the dialog, claim and
+    /// deferred quit all end here and the app only closes the proxy before exiting.
+    fn begin_final_exit(&mut self) {
+        self.pending = false;
+        self.stopping = false;
+        self.quit_deferred = false;
+        self.detaching = true;
+    }
+
+    /// The first caller wins; any later caller must neither reply nor exit again.
+    fn commit_exit(&mut self) -> bool {
+        !std::mem::replace(&mut self.exiting, true)
     }
 
     fn expire_unpresented(&mut self, generation: u64) -> bool {
@@ -93,43 +154,157 @@ impl DesktopQuitState {
     }
 }
 
-fn request_desktop_quit(app: &AppHandle) {
-    let state = app.state::<Mutex<DesktopQuitState>>();
-    let generation = match state.lock().ok().and_then(|mut quit| quit.begin()) {
-        Some(generation) => generation,
-        None => return,
-    };
+/// Upper bound, counted from the quit request, for the proxy to release its lease;
+/// an unreleased lease expires on its own.
+const DETACH_TIMEOUT: Duration = Duration::from_secs(5);
+/// After the runtime confirmed its stop, how long the proxy may take to exit before we quit anyway.
+const STOPPED_PROXY_TIMEOUT: Duration = Duration::from_secs(10);
+/// Longer than the runtime stop request and drain (about 20s) plus the proxy exit
+/// (`STOPPED_PROXY_TIMEOUT`), so only a lost or hung stop reaches it; a deferred quit then still completes.
+const STOP_CLAIM_TIMEOUT: Duration = Duration::from_secs(60);
+
+fn quit_log(app: &AppHandle, message: &str) {
+    SidecarLog(app.path().app_log_dir().ok().map(|dir| dir.join("sidecar.log"))).write(message);
+}
+
+/// Runs on the main thread once, for the caller that won `commit_exit`. The log lines
+/// around the native reply show where a slow exit spends its time.
+fn finish_exit(app: &AppHandle, started: Instant) {
+    #[cfg(target_os = "macos")]
+    {
+        quit_log(app, &format!("answering a waiting system quit after {}ms", started.elapsed().as_millis()));
+        let replied = macos_quit::reply(true);
+        quit_log(app, &format!("system quit answered={replied} after {}ms", started.elapsed().as_millis()));
+        if !replied { app.exit(0); }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = started;
+        app.exit(0);
+    }
+}
+
+fn commit_exit_on_main_thread(app: &AppHandle, started: Instant) -> tauri::Result<()> {
+    quit_log(app, &format!("exit queued for the main thread after {}ms", started.elapsed().as_millis()));
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        quit_log(&handle, &format!("exit task started on the main thread after {}ms", started.elapsed().as_millis()));
+        let first = handle.state::<Mutex<DesktopQuitState>>().lock().map(|mut quit| quit.commit_exit()).unwrap_or(true);
+        if first { finish_exit(&handle, started); }
+    })
+}
+
+/// Waits for the proxy lock and its exit against one deadline, so a stop that
+/// already holds the lock cannot stretch a plain quit beyond `DETACH_TIMEOUT`.
+fn detach_proxy(app: &AppHandle, deadline: Instant) -> Result<(), String> {
+    let sidecar = app.try_state::<Mutex<DesktopSidecar>>().ok_or("桌面代理状态不可用。")?;
+    loop {
+        match sidecar.try_lock() {
+            Ok(mut proxy) => return proxy.stop(deadline.saturating_duration_since(Instant::now())),
+            Err(TryLockError::WouldBlock) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            Err(TryLockError::WouldBlock) => return Err("桌面代理正被占用，未等到断开确认。".into()),
+            Err(TryLockError::Poisoned(_)) => return Err("桌面代理状态不可用。".into()),
+        }
+    }
+}
+
+/// Returns true when exit was already authorized, so a system quit may terminate now.
+/// It never replies to AppKit synchronously: a reply is only valid after
+/// `applicationShouldTerminate:` has returned `NSTerminateLater`.
+fn request_desktop_quit(app: &AppHandle) -> bool {
+    let (started, exiting) = app.state::<Mutex<DesktopQuitState>>().lock()
+        .map(|mut quit| (quit.begin_detach(), quit.exiting)).unwrap_or((false, false));
+    if !started { return exiting; }
+    let requested = Instant::now();
+    let deadline = requested + DETACH_TIMEOUT;
+    quit_log(app, "quit requested; detaching the proxy");
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        match detach_proxy(&app, deadline) {
+            Ok(()) => quit_log(&app, &format!("proxy detached after {}ms", requested.elapsed().as_millis())),
+            Err(reason) => quit_log(&app, &format!("quit continued before the proxy confirmed detach: {reason}")),
+        }
+        if let Err(error) = commit_exit_on_main_thread(&app, requested) {
+            quit_log(&app, &format!("quit could not reach the main thread: {error}"));
+        }
+    });
+    false
+}
+
+#[tauri::command]
+fn desktop_stop_request(app: AppHandle) -> Result<(), String> {
+    let generation = app.state::<Mutex<DesktopQuitState>>().lock().map_err(|_| "Desktop quit state unavailable.")?
+        .begin_stop().ok_or("停止或退出已在进行中。")?;
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
-        let _ = window.emit("agentmesh:quit-requested", ());
+        let _ = window.emit("agentmesh:stop-requested", ());
     }
-    let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // Release an unanswered request so the user can retry after the UI loads.
-        std::thread::sleep(std::time::Duration::from_secs(3));
+        std::thread::sleep(Duration::from_secs(3));
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
             let expired = handle.state::<Mutex<DesktopQuitState>>().lock()
                 .map(|mut quit| quit.expire_unpresented(generation)).unwrap_or(false);
             if expired {
-                #[cfg(target_os = "macos")]
-                macos_quit::reply(false);
-                handle.dialog().message("退出窗口未响应。请在界面就绪后重新选择退出。").title("退出 AgentMesh").show(|_| {});
+                handle.dialog().message("停止窗口未响应。请在界面就绪后重试。").title("停止后台服务").show(|_| {});
             }
         });
     });
+    Ok(())
+}
+
+/// Must succeed right before the UI sends the runtime stop request: a plain quit
+/// that already started detaching wins, and the shared runtime is left running.
+/// A claim the UI never finishes (lost page, hung request) ends after `STOP_CLAIM_TIMEOUT`.
+#[tauri::command]
+fn desktop_stop_authorize(app: AppHandle) -> Result<u64, String> {
+    let claim = app.state::<Mutex<DesktopQuitState>>().lock().map_err(|_| "Desktop quit state unavailable.")?
+        .authorize_stop().ok_or("应用正在退出，后台服务保持运行。")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        std::thread::sleep(STOP_CLAIM_TIMEOUT);
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let expired = handle.state::<Mutex<DesktopQuitState>>().lock().ok().and_then(|mut quit| quit.expire_claim(claim));
+            if let Some(run_deferred_quit) = expired {
+                quit_log(&handle, "runtime stop was not confirmed in time; plain quits work again");
+                if run_deferred_quit { request_desktop_quit(&handle); }
+            }
+        });
+    });
+    Ok(claim)
+}
+
+/// A quit that arrived during the claimed stop was only deferred; once the stop is
+/// given up it runs as a plain quit, so a waiting system quit is answered exactly once.
+fn finish_stop_attempt(app: AppHandle, release: Option<u64>) -> Result<(), String> {
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let run_deferred_quit = handle.state::<Mutex<DesktopQuitState>>().lock()
+            .map(|mut quit| match release { Some(claim) => quit.release_stop(Some(claim)), None => quit.cancel_stop() })
+            .unwrap_or(false);
+        if run_deferred_quit { request_desktop_quit(&handle); }
+    }).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn desktop_quit_cancel(app: AppHandle) -> Result<(), String> {
-    let handle = app.clone();
-    app.run_on_main_thread(move || {
-        if let Ok(mut quit) = handle.state::<Mutex<DesktopQuitState>>().lock() { quit.pending = false; }
-        #[cfg(target_os = "macos")]
-        macos_quit::reply(false);
-    }).map_err(|e| e.to_string())
+fn desktop_quit_cancel(app: AppHandle) -> Result<(), String> { finish_stop_attempt(app, None) }
+
+/// Called when the runtime stop failed or its outcome is unknown: the dialog stays
+/// open and plain quits work again. A release for an older claim does nothing.
+#[tauri::command]
+fn desktop_stop_release(app: AppHandle, claim: u64) -> Result<(), String> { finish_stop_attempt(app, Some(claim)) }
+
+#[derive(Serialize)]
+struct DesktopStopState { pending: bool, stopping: bool, claim: u64 }
+
+/// Lets a reloaded page reopen the stop dialog instead of losing it.
+#[tauri::command]
+fn desktop_stop_state(state: State<'_, Mutex<DesktopQuitState>>) -> Result<DesktopStopState, String> {
+    let quit = state.lock().map_err(|_| "Desktop quit state unavailable.")?;
+    Ok(DesktopStopState { pending: quit.pending, stopping: quit.stopping, claim: quit.claim })
 }
 
 #[tauri::command]
@@ -142,6 +317,11 @@ fn desktop_quit_presented(state: State<'_, Mutex<DesktopQuitState>>) {
 struct DesktopSidecar {
     input: Option<CommandChild>,
     terminated: mpsc::Receiver<()>,
+    /// A proxy was started at least once; its lost exit notice is then not proof that it exited.
+    launched: bool,
+    /// The current proxy's pid. Until its exit notice arrives the shell plugin has not reaped it,
+    /// so the pid still names this proxy and may be ended after a timed-out exit.
+    pid: Option<u32>,
     stopped: bool,
     /// Set before the quit path closes stdin, so the supervisor never relaunches a proxy the user is stopping.
     quitting: bool,
@@ -150,7 +330,7 @@ struct DesktopSidecar {
 impl DesktopSidecar {
     fn idle() -> Self {
         let (_, terminated) = mpsc::channel();
-        Self { input: None, terminated, stopped: false, quitting: false }
+        Self { input: None, terminated, launched: false, pid: None, stopped: false, quitting: false }
     }
 
     fn stop(&mut self, timeout: Duration) -> Result<(), String> {
@@ -158,10 +338,28 @@ impl DesktopSidecar {
         if !self.stopped {
             // EOF asks the proxy to detach, close its listeners and finish normally.
             drop(self.input.take());
-            self.terminated.recv_timeout(timeout).map_err(|_| "尚未确认桌面代理退出，请重试。".to_string())?;
+            match self.terminated.recv_timeout(timeout) {
+                Ok(()) => {}
+                // No proxy was ever started, so none can still be running.
+                Err(mpsc::RecvTimeoutError::Disconnected) if !self.launched => {}
+                // The supervisor lost the process events without seeing it terminate.
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Err("未收到桌面代理的退出通知，无法确认它已退出。".into()),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    // Only quit paths stop the proxy, and the app exits next; do not leave it behind.
+                    self.end_unresponsive_proxy();
+                    return Err("尚未确认桌面代理退出，已结束该进程。".into());
+                }
+            }
             self.stopped = true;
         }
         Ok(())
+    }
+
+    fn end_unresponsive_proxy(&mut self) {
+        #[cfg(unix)]
+        if let Some(pid) = self.pid.take() {
+            let _ = Command::new("kill").args(["-KILL", &pid.to_string()]).status();
+        }
     }
 }
 
@@ -194,36 +392,21 @@ impl SidecarLog {
     }
 }
 
+/// Exits after the runtime confirmed its stop, or when the user chooses to exit while
+/// the outcome is unknown. Exiting needs no dialog gate: a plain quit may exit at any time.
 #[tauri::command]
 async fn desktop_quit_confirm(app: AppHandle) -> Result<(), String> {
-    {
-        let state = app.state::<Mutex<DesktopQuitState>>();
-        let quit = state.lock().map_err(|_| "Desktop quit state unavailable.")?;
-        if !quit.pending || !quit.presented { return Err("No Desktop quit dialog is pending.".into()); }
-    }
+    let started = Instant::now();
+    app.state::<Mutex<DesktopQuitState>>().lock().map_err(|_| "Desktop quit state unavailable.")?.begin_final_exit();
+    quit_log(&app, "runtime stop confirmed; closing the proxy before exit");
     let handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let sidecar = handle.try_state::<Mutex<DesktopSidecar>>().ok_or("桌面代理状态不可用。")?;
-        let mut proxy = sidecar.lock().map_err(|_| "桌面代理状态不可用。")?;
-        proxy.stop(Duration::from_secs(10))
-    }).await.map_err(|e| e.to_string())??;
-    let state = app.state::<Mutex<DesktopQuitState>>();
-    {
-        let mut quit = state.lock().map_err(|_| "Desktop quit state unavailable.")?;
-        if !quit.pending || !quit.presented { return Err("No Desktop quit dialog is pending.".into()); }
-        quit.pending = false;
-        quit.authorized = true;
-    }
-    // Both the inspected runtime and the local proxy have acknowledged shutdown.
-    #[cfg(target_os = "macos")]
-    {
-        let handle = app.clone();
-        app.run_on_main_thread(move || { if !macos_quit::reply(true) { handle.exit(0); } })
-            .map_err(|e| e.to_string())?;
-    }
-    #[cfg(not(target_os = "macos"))]
-    app.exit(0);
-    Ok(())
+    let deadline = started + STOPPED_PROXY_TIMEOUT;
+    // The runtime already stopped, so the proxy has nothing left to keep; a proxy that
+    // does not confirm its exit in time must not hold the app, or a waiting system quit, open.
+    let detached = tauri::async_runtime::spawn_blocking(move || detach_proxy(&handle, deadline))
+        .await.map_err(|e| e.to_string())?;
+    if let Err(reason) = detached { quit_log(&app, &format!("stop continued before the proxy confirmed exit: {reason}")); }
+    commit_exit_on_main_thread(&app, started).map_err(|e| e.to_string())
 }
 
 fn desktop_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
@@ -313,6 +496,10 @@ pub fn run() {
             desktop_choose_workspace_directory,
             get_desktop_preferences,
             set_desktop_preferences,
+            desktop_stop_request,
+            desktop_stop_authorize,
+            desktop_stop_release,
+            desktop_stop_state,
             desktop_quit_cancel,
             desktop_quit_presented,
             desktop_quit_confirm,
@@ -349,19 +536,18 @@ pub fn run() {
         .expect("failed to build AgentMesh desktop shell")
         .run(|app, event| match event {
             RunEvent::ExitRequested { api, code, .. } => {
-                // Both a native Quit and a programmatic exit need the explicit
-                // UI decision. Updater relaunch detaches and preserves work.
-                let authorized = app.state::<Mutex<DesktopQuitState>>().lock().map(|mut quit| {
-                    let authorized = quit.authorized;
-                    quit.authorized = false;
-                    authorized
-                }).unwrap_or(false);
+                // An unauthorized exit first detaches the proxy so its lease is
+                // released; the shared runtime and CLI work keep running.
+                // Updater relaunch also detaches and preserves work.
+                let authorized = app.state::<Mutex<DesktopQuitState>>().lock().map(|quit| quit.exiting).unwrap_or(false);
+                quit_log(app, &format!("exit requested authorized={authorized} code={code:?}"));
                 if !authorized && code != Some(tauri::RESTART_EXIT_CODE) {
                     api.prevent_exit();
                     request_desktop_quit(app);
                 }
             }
-            // 点 Dock 图标重新唤出窗口。
+            // 点 Dock 图标重新唤出窗口；Tauri 只在 macOS 定义这个事件。
+            #[cfg(target_os = "macos")]
             RunEvent::Reopen { .. } => {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.show();
@@ -470,9 +656,11 @@ fn start_app_server_sidecar(app: &mut tauri::App) -> Result<(), Box<dyn std::err
                 if sidecar.quitting { return; }
                 match spawn_sidecar(&app_handle, args, dock_cursor.as_deref(), &launch_token) {
                     Ok((events, child)) => {
+                        sidecar.pid = Some(child.pid());
                         log.write(&format!("proxy launched (port {})", preferred_port.map(|p| p.to_string()).unwrap_or_else(|| "auto".into())));
                         sidecar.input = Some(child);
                         sidecar.terminated = terminated;
+                        sidecar.launched = true;
                         sidecar.stopped = false;
                         Some(events)
                     }
@@ -865,31 +1053,70 @@ mod tests {
     };
 
     #[test]
-    fn a_second_close_cannot_start_a_quit_after_confirmation() {
-        let mut quit = DesktopQuitState { authorized: true, ..Default::default() };
-        assert_eq!(quit.begin(), None);
+    fn nothing_new_starts_after_exit_was_authorized() {
+        let mut quit = DesktopQuitState { exiting: true, ..Default::default() };
+        assert_eq!(quit.begin_stop(), None);
+        assert!(!quit.begin_detach());
         assert!(!quit.pending);
     }
 
     #[test]
-    fn unanswered_quit_can_be_retried_but_never_authorizes_exit() {
+    fn plain_quit_detaches_once_without_a_presented_dialog() {
         let mut quit = DesktopQuitState::default();
-        let first = quit.begin().unwrap();
-        assert_eq!(quit.begin(), None);
+        assert!(quit.begin_detach());
+        assert!(!quit.begin_detach(), "a second close or Cmd+Q must not start another detach");
+        assert!(!quit.exiting, "exit is committed after the proxy detach, not on the request");
+    }
+
+    #[test]
+    fn plain_quit_before_the_stop_is_authorized_keeps_the_runtime_running() {
+        let mut quit = DesktopQuitState::default();
+        let stop = quit.begin_stop().unwrap();
+        quit.presented = true;
+        assert!(quit.begin_detach());
+        assert_eq!(quit.authorize_stop(), None, "the UI must not send the runtime stop once a plain quit started");
+        assert!(!quit.pending, "desktop_quit_confirm requires pending, so the stop can no longer run");
+        assert!(!quit.expire_unpresented(stop));
+        assert_eq!(quit.begin_stop(), None, "no stop dialog can open while detaching");
+    }
+
+    #[test]
+    fn an_authorized_stop_is_not_raced_by_a_later_plain_quit() {
+        let mut quit = DesktopQuitState::default();
+        assert_eq!(quit.authorize_stop(), None, "a stop needs an open and presented dialog");
+        quit.begin_stop().unwrap();
+        assert_eq!(quit.authorize_stop(), None, "a stop needs a presented dialog");
+        quit.presented = true;
+        assert!(quit.authorize_stop().is_some());
+        assert_eq!(quit.authorize_stop(), None, "a stop is claimed once");
+        assert!(!quit.begin_detach(), "a plain quit waits for the confirmed stop");
+        assert!(quit.quit_deferred);
+        quit.begin_final_exit();
+        assert!(!quit.quit_deferred && !quit.stopping && !quit.pending, "the stop's own exit answers the deferred quit");
+        assert!(!quit.begin_detach(), "nothing starts a second detach while the stop exits");
+        assert!(quit.commit_exit(), "the first exit commit replies or exits");
+        assert!(!quit.commit_exit(), "a second commit must neither reply nor exit");
+    }
+
+    #[test]
+    fn unanswered_stop_request_can_be_retried_but_never_authorizes_exit() {
+        let mut quit = DesktopQuitState::default();
+        let first = quit.begin_stop().unwrap();
+        assert_eq!(quit.begin_stop(), None);
         quit.pending = false;
-        let second = quit.begin().unwrap();
+        let second = quit.begin_stop().unwrap();
         assert!(!quit.expire_unpresented(first));
         assert!(quit.pending);
         assert!(quit.expire_unpresented(second));
-        assert!(!quit.authorized);
+        assert!(!quit.exiting);
         assert!(!quit.pending);
-        assert!(quit.begin().is_some());
+        assert!(quit.begin_stop().is_some());
     }
 
     #[test]
     fn proxy_stop_requires_process_exit_and_can_retry_after_timeout() {
         let (exited, terminated) = std::sync::mpsc::channel();
-        let mut proxy = super::DesktopSidecar { input: None, terminated, stopped: false, quitting: false };
+        let mut proxy = super::DesktopSidecar { input: None, terminated, launched: false, pid: None, stopped: false, quitting: false };
         assert!(proxy.stop(super::Duration::ZERO).is_err());
         assert!(!proxy.stopped);
         exited.send(()).unwrap();
@@ -898,9 +1125,78 @@ mod tests {
     }
 
     #[test]
+    fn a_proxy_that_is_already_gone_counts_as_stopped() {
+        let (exited, terminated) = std::sync::mpsc::channel::<()>();
+        drop(exited);
+        let mut proxy = super::DesktopSidecar { input: None, terminated, launched: false, pid: None, stopped: false, quitting: false };
+        proxy.stop(super::Duration::ZERO).unwrap();
+        assert!(proxy.stopped);
+        super::DesktopSidecar::idle().stop(super::Duration::ZERO).unwrap();
+    }
+
+    #[test]
+    fn a_launched_proxy_that_lost_its_exit_notice_is_not_counted_as_stopped() {
+        let (exited, terminated) = std::sync::mpsc::channel::<()>();
+        drop(exited);
+        let mut proxy = super::DesktopSidecar { input: None, terminated, launched: true, pid: None, stopped: false, quitting: false };
+        assert!(proxy.stop(super::Duration::ZERO).is_err());
+        assert!(!proxy.stopped);
+    }
+
+    #[test]
+    fn a_quit_during_a_failed_or_cancelled_stop_runs_as_a_plain_quit() {
+        for cancel in [false, true] {
+            let mut quit = super::DesktopQuitState::default();
+            quit.begin_stop().unwrap();
+            quit.presented = true;
+            quit.authorize_stop().unwrap();
+            assert!(!quit.begin_detach(), "the quit is deferred, not refused");
+            let claim = quit.claim;
+            let run_deferred = if cancel { quit.cancel_stop() } else { quit.release_stop(Some(claim)) };
+            assert!(run_deferred, "the deferred quit must still be answered");
+            assert!(quit.begin_detach(), "it then detaches like any plain quit");
+            assert!(!quit.release_stop(None) && !quit.cancel_stop(), "nothing is answered twice");
+        }
+        let mut quit = super::DesktopQuitState::default();
+        quit.begin_stop().unwrap();
+        quit.presented = true;
+        assert!(quit.begin_detach(), "a quit before the stop is claimed detaches at once");
+        assert!(!quit.cancel_stop(), "cancelling the dialog then has no quit of its own to answer");
+    }
+
+    #[test]
+    fn a_confirmed_stop_exits_even_after_its_claim_was_released() {
+        let mut quit = super::DesktopQuitState::default();
+        quit.begin_stop().unwrap();
+        quit.presented = true;
+        let claim = quit.authorize_stop().unwrap();
+        assert!(!quit.release_stop(Some(claim)), "a reload or timeout gave the claim up");
+        quit.begin_final_exit();
+        assert!(quit.detaching && !quit.pending);
+        assert!(quit.commit_exit(), "the runtime already stopped, so the app still exits");
+    }
+
+    #[test]
+    fn a_stop_claim_timeout_only_ends_its_own_claim() {
+        let mut quit = super::DesktopQuitState::default();
+        quit.begin_stop().unwrap();
+        quit.presented = true;
+        let first = quit.authorize_stop().unwrap();
+        assert!(!quit.release_stop(Some(first)));
+        let second = quit.authorize_stop().unwrap();
+        assert_eq!(quit.expire_claim(first), None, "a stale timeout leaves the retried stop alone");
+        assert!(!quit.release_stop(Some(first)), "a stale release from the reloaded page leaves it alone too");
+        assert!(quit.stopping);
+        assert!(!quit.begin_detach());
+        assert_eq!(quit.expire_claim(second), Some(true), "a hung stop frees plain quits and runs the deferred one");
+        assert_eq!(quit.expire_claim(second), None);
+        assert!(quit.pending && quit.presented, "the dialog can retry the stop");
+    }
+
+    #[test]
     fn stopping_the_proxy_marks_quitting_even_before_its_exit_is_confirmed() {
         let (_exited, terminated) = std::sync::mpsc::channel();
-        let mut proxy = super::DesktopSidecar { input: None, terminated, stopped: false, quitting: false };
+        let mut proxy = super::DesktopSidecar { input: None, terminated, launched: false, pid: None, stopped: false, quitting: false };
         assert!(proxy.stop(super::Duration::ZERO).is_err());
         assert!(proxy.quitting, "a timed-out stop must still block the supervisor from relaunching");
         assert!(!super::DesktopSidecar::idle().quitting);
@@ -931,12 +1227,12 @@ mod tests {
     }
 
     #[test]
-    fn presented_or_cancelled_quit_is_not_expired() {
+    fn presented_or_cancelled_stop_request_is_not_expired() {
         let mut quit = DesktopQuitState::default();
-        let first = quit.begin().unwrap();
+        let first = quit.begin_stop().unwrap();
         quit.presented = true;
         assert!(!quit.expire_unpresented(first));
-        assert!(!quit.authorized);
+        assert!(!quit.exiting);
         quit.pending = false;
         assert!(!quit.expire_unpresented(first));
     }

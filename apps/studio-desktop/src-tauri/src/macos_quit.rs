@@ -4,12 +4,13 @@ use tauri::AppHandle;
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
 extern "C" {
-    fn agentmesh_install_system_quit(callback: extern "C" fn()) -> bool;
+    fn agentmesh_install_system_quit(callback: extern "C" fn() -> bool) -> bool;
     fn agentmesh_reply_to_system_quit(allow: bool) -> bool;
 }
 
-extern "C" fn system_quit_requested() {
-    if let Some(app) = APP.get() { super::request_desktop_quit(app); }
+/// True lets AppKit terminate now; false makes it wait for a later reply.
+extern "C" fn system_quit_requested() -> bool {
+    APP.get().map_or(true, super::request_desktop_quit)
 }
 
 pub fn install(app: &AppHandle) -> Result<(), &'static str> {
