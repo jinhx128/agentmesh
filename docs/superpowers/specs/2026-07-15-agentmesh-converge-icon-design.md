@@ -1,5 +1,7 @@
 # AgentMesh Converge Icon Design
 
+> 已被 `2026-12-09-agentmesh-wedge-m-icon-design.md`（楔心 M）替代，以下仅作历史记录。
+
 ## Goal
 
 Replace the current dark list-like AgentMesh app icon with a distinctive,

@@ -20,6 +20,8 @@ mod dropped_files;
 mod macos_quit;
 #[cfg(target_os = "macos")]
 mod macos_notify;
+#[cfg(target_os = "macos")]
+mod macos_dock_icon;
 
 #[tauri::command]
 async fn desktop_choose_workspace_directory(window: WebviewWindow) -> Result<Option<String>, String> {
@@ -322,6 +324,10 @@ pub fn run() {
         .setup(|app| {
             #[cfg(target_os = "macos")]
             macos_quit::install(app.handle())?;
+            #[cfg(target_os = "macos")]
+            if let Err(reason) = macos_dock_icon::install(app.handle()) {
+                eprintln!("AgentMesh dock icon: {reason}");
+            }
             start_app_server_sidecar(app)?;
             Ok(())
         })
