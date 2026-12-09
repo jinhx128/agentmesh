@@ -32,6 +32,9 @@ export async function attachDesktopRuntime(options: { directory?: string }) {
   let visible = true, detached = false;
   let inspected: RuntimeServiceEndpoint | undefined;
   let draining = false;
+  // Set from the first stop request on: a late impact read must not reconnect, because
+  // reconnecting can launch a fresh runtime while the inspected one is stopping.
+  let stopping = false;
   let pending = Promise.resolve();
   let reconnecting: Promise<void> | undefined;
   const sequence = (operation: () => Promise<void>): Promise<void> => {
@@ -86,7 +89,8 @@ export async function attachDesktopRuntime(options: { directory?: string }) {
       if (detached) throw new Error("Desktop runtime client is detached.");
       let impact: RuntimeServiceImpact;
       try { impact = await requestRuntimeService<RuntimeServiceImpact>(endpoint, { path: "/api/v1/service/impact" }); }
-      catch {
+      catch (error) {
+        if (stopping || detached) throw error;
         await sequence(refresh);
         impact = await requestRuntimeService<RuntimeServiceImpact>(endpoint, { path: "/api/v1/service/impact" });
       }
@@ -95,6 +99,7 @@ export async function attachDesktopRuntime(options: { directory?: string }) {
       // though it correctly refuses new client registrations/capabilities.
       draining = impact.stopping;
       if (draining) return impact;
+      if (stopping || detached) throw new Error("Desktop runtime is stopping.");
       const control = await ensureAppRuntime({ directory, scope: "control" });
       if (impact.instanceId !== control.instanceId || impact.epoch !== control.epoch) throw new Error("Runtime instance changed during impact inspection.");
       inspected = control;
@@ -110,10 +115,10 @@ export async function attachDesktopRuntime(options: { directory?: string }) {
       }
       const control = inspected;
       const wasVisible = visible;
-      visible = false;
+      visible = false; stopping = true;
       await sequence(releaseLease);
       try { await stopRuntimeServiceInstance(control, { directory }); }
-      catch (error) { visible = wasVisible; throw error; }
+      catch (error) { visible = wasVisible; stopping = false; throw error; }
       clearInterval(heartbeat);
       detached = true; inspected = undefined;
       return { ...expected, stopped: true };
