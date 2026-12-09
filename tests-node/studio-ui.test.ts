@@ -1331,7 +1331,8 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.ok(operations);
   assert.deepEqual(operations.items.map(item => item.title), ["关闭窗口、退出与停止", "启动失败与自动重试", "重启或失败后继续", "三种删除的区别", "数据位置、备份与旧数据"]);
   const operationsCopy = operations.items.flatMap(item => [item.body, ...item.details]).join("\n");
-  assert.match(operationsCopy, /窗口关闭按钮[^\n]*退出确认/);
+  assert.match(operationsCopy, /窗口关闭按钮[^\n]*直接退出应用/);
+  assert.match(operationsCopy, /停止后台服务并退出/);
   assert.match(operationsCopy, /不会自动删除/);
   assert.match(operationsCopy, /历史 Call \/ Run 可在运行记录中查看/);
   assert.match(operationsCopy, /无法恢复/);

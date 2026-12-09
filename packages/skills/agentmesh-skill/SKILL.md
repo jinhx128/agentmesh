@@ -21,8 +21,9 @@ skill is not a second orchestration engine.
 ## Workspace client boundary
 
 AgentMesh Desktop 是以工作空间为核心的独立客户端。Desktop、CLI、SDK 与外部入口 agent
-共用认证 runtime。关闭窗口只断开 UI lease，后台工作继续；closing the window never stops runtime work. Visible Quit shows cross-workspace impact before cancel, background,
-or confirmed stop. Unknown owners or outcomes retain evidence and must never be replayed blindly.
+共用认证 runtime。关闭窗口或退出 Desktop 只断开 UI lease，后台工作继续；closing or quitting the window never stops runtime work.
+Stopping the runtime is an explicit action that cancels in-flight CLI work: Desktop 恢复中心 → 后台服务 shows cross-workspace
+impact and asks for confirmation; `agentmesh service stop` stops at once without a preview. Unknown owners or outcomes retain evidence and must never be replayed blindly.
 
 - Use `agentmesh workspaces open` to obtain an explicit workspace UUID. Use `agentmesh conversations`
   for create/list/show/status/send/events and revision-checked lifecycle commands. Create single or team

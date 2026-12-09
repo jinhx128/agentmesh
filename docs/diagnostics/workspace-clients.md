@@ -56,7 +56,7 @@ CONVERSATION_LIMIT_REACHED，保留已有历史，需另建会话。show默认�
 list返回摘要，完整事件通过分页/SSE读取；不会静默裁剪回执或授权历史。
 固定规模吞吐/内存由最终门禁记录；全文件事务实现不宣称无限历史或恒定写入开销。
 
-Desktop 和 `agentmesh studio` 均为认证代理。关闭 Desktop 窗口或退出应用时会先展示跨工作空间影响，确认后停止共享服务并退出。关闭浏览器中的 Studio 页面只断开界面。未知进程或结果保留 owner。已确认停止的 CLI 等待端返回
+Desktop 和 `agentmesh studio` 均为认证代理。关闭 Desktop 窗口或退出应用只断开该窗口的租约，不停止共享服务，CLI 与其他客户端的工作继续执行；停止共享服务需要在「运行记录 → 恢复中心 → 后台服务」显式确认（确认前展示跨工作空间影响），或运行 `agentmesh service stop`（直接停止，不预览影响）。关闭浏览器中的 Studio 页面只断开界面。未知进程或结果保留 owner。已确认停止的 CLI 等待端返回
 `{"status":"cancelled","code":"SERVICE_STOPPED"}`，退出码130。
 
 ## 独立调用与工作流
