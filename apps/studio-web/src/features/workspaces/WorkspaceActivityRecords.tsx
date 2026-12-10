@@ -1,4 +1,4 @@
-import { Alert, Badge, Button, Group, Loader, Modal, SegmentedControl, Stack, Text, TextInput } from "@mantine/core";
+import { Alert, Badge, Button, Checkbox, Group, Loader, Modal, SegmentedControl, Stack, Text, TextInput } from "@mantine/core";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { StudioApiClient } from "../../api/client.js";
 import { normalizeStudioApiError } from "../../api/client.js";
@@ -9,7 +9,7 @@ import { parse as parseToml } from "smol-toml";
 import { workflowStageLabel } from "../../app/stages.js";
 import { callErrorKindLabel, callResultStatusLabel, callStatusLabel, runStatusLabel } from "../../app/status-labels.js";
 import { formatLocalDate, formatLocalDateTime, formatLocalTime } from "../../app/time.js";
-import { TrashIcon } from "./WorkspaceIcons.js";
+import { ChevronIcon, TrashIcon } from "./WorkspaceIcons.js";
 import { ACTIVITY_LIST_DEFAULT_WIDTH, ACTIVITY_LIST_MAX_WIDTH, ACTIVITY_LIST_MIN_WIDTH, clampActivityListWidth, readActivityListWidth, WORKSPACE_RESIZER_WIDTH, writeActivityListWidth } from "./storage.js";
 
 export interface ActivityRecordView {
@@ -86,6 +86,8 @@ export type DetailState =
   | { status: "loading" }
   | { status: "ready"; call?: StudioCallDetail; run?: StudioRunDetail; modern?: ModernRecordDetail }
   | { status: "error"; message: string };
+
+const recordKey = (record: ActivityRecordView) => `${record.kind}:${record.workspaceId}:${record.id}`;
 
 function recordTitle(record: ActivityRecordView): string {
   return record.title?.trim() || (record.kind === "call" ? "独立调用" : "工作流运行");
@@ -237,6 +239,10 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onO
   const [pendingDelete, setPendingDelete] = useState<ActivityRecordView>(), [deleteBusy, setDeleteBusy] = useState(false), [deleteError, setDeleteError] = useState<string>();
   const [listWidth, setListWidth] = useState(readActivityListWidth), [resizing, setResizing] = useState(false), [collapsed, setCollapsed] = useState(false);
   const [expandedDates, setExpandedDates] = useState<string[]>([]), [viewportWidth, setViewportWidth] = useState(1200);
+  const [collapsedDates, setCollapsedDates] = useState<string[]>([]);
+  const [selecting, setSelecting] = useState(false), [checkedKeys, setCheckedKeys] = useState<Set<string>>(() => new Set());
+  const [batchOpen, setBatchOpen] = useState(false), [batchBusy, setBatchBusy] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number }>(), [batchError, setBatchError] = useState<string>();
   const shell = useRef<HTMLDivElement>(null), resizeOrigin = useRef<{ x: number; width: number } | undefined>(undefined);
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -245,8 +251,18 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onO
   const groups = useMemo(() => groupRecordsByDate(filtered), [filtered]);
   // The detail column stays beside the list, so the page reads as master-detail like a conversation.
   const detailVisible = !collapsed && (!!selected || viewportWidth >= 900);
-  // A new search or filter starts from the first screenful again.
-  useEffect(() => setExpandedDates([]), [kind, query]);
+  const checkedRecords = useMemo(() => filtered.filter(record => checkedKeys.has(recordKey(record))), [checkedKeys, filtered]);
+  const allChecked = filtered.length > 0 && checkedRecords.length === filtered.length;
+  const allCollapsed = groups.length > 0 && groups.every(group => collapsedDates.includes(group.key));
+  // A new search or filter starts from the first screenful again, and drops picks it no longer shows.
+  useEffect(() => { setExpandedDates([]); setCheckedKeys(new Set()); }, [kind, query]);
+  const toggleChecked = (records: ActivityRecordView[], checked: boolean) => setCheckedKeys(current => {
+    const next = new Set(current);
+    for (const record of records) { if (checked) next.add(recordKey(record)); else next.delete(recordKey(record)); }
+    return next;
+  });
+  const toggleDate = (key: string) => setCollapsedDates(current => current.includes(key) ? current.filter(item => item !== key) : [...current, key]);
+  const endSelecting = () => { setSelecting(false); setCheckedKeys(new Set()); };
   const fittedListWidth = Math.max(ACTIVITY_LIST_MIN_WIDTH, Math.min(clampActivityListWidth(listWidth), Math.max(ACTIVITY_LIST_MIN_WIDTH, viewportWidth - 360 - WORKSPACE_RESIZER_WIDTH)));
   useEffect(() => {
     const element = shell.current;
@@ -302,6 +318,31 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onO
       setDeleteBusy(false);
     }
   };
+  const runBatchDelete = async () => {
+    const targets = checkedRecords;
+    if (!targets.length) return;
+    setBatchBusy(true); setBatchProgress({ done: 0, total: targets.length }); setBatchError(undefined);
+    const queue = [...targets], succeeded: ActivityRecordView[] = [], failed: ActivityRecordView[] = [];
+    let done = 0;
+    // Bounded concurrency keeps the local service responsive while a large selection drains.
+    const worker = async () => {
+      for (let record = queue.shift(); record; record = queue.shift()) {
+        try { await deleteActivityRecord(client, record); succeeded.push(record); }
+        catch { failed.push(record); }
+        done += 1; setBatchProgress({ done, total: targets.length });
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, targets.length) }, worker));
+    if (succeeded.length) onDeleted?.(succeeded);
+    if (selected && succeeded.some(record => recordKey(record) === recordKey(selected))) setSelected(undefined);
+    setCheckedKeys(new Set(failed.map(recordKey)));
+    if (failed.length) {
+      setBatchError(`已删除 ${succeeded.length} 条，失败 ${failed.length} 条：${failed.slice(0, 3).map(recordTitle).join("、")}${failed.length > 3 ? " 等" : ""}。运行中的记录不能删除，可稍后重试。`);
+    } else {
+      setBatchOpen(false); setBatchProgress(undefined); setSelecting(false);
+    }
+    setBatchBusy(false);
+  };
   return <div
     ref={shell}
     className={`workspace-record-shell ${detailVisible ? "has-detail" : ""}`}
@@ -320,27 +361,48 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onO
         <SegmentedControl value={kind} onChange={value => setKind(value === "run" ? "run" : "call")} data={[{ value: "call", label: `Call ${records.filter(record => record.kind === "call").length}` }, { value: "run", label: `Run ${records.filter(record => record.kind === "run").length}` }]} />
         <Text size="xs" c="dimmed">共 {filtered.length} 条匹配</Text>
       </Group>
-      <Stack gap={0} className="workspace-record-list">
+      <Group justify="space-between" className="workspace-record-batchbar" gap="xs" wrap="nowrap">
+        {selecting ? <>
+          <Checkbox size="xs" label={checkedRecords.length ? `已选 ${checkedRecords.length} 条` : "全选"} aria-label="全选匹配的记录" checked={allChecked} indeterminate={checkedRecords.length > 0 && !allChecked} disabled={!filtered.length} onChange={() => toggleChecked(filtered, !allChecked)}/>
+          <Group gap={6} wrap="nowrap">
+            <Button size="compact-xs" variant="light" color="red" disabled={!checkedRecords.length} onClick={() => { setBatchError(undefined); setBatchProgress(undefined); setBatchOpen(true); }}>删除{checkedRecords.length ? ` ${checkedRecords.length} 条` : ""}</Button>
+            <Button size="compact-xs" variant="subtle" color="gray" onClick={endSelecting}>完成</Button>
+          </Group>
+        </> : <>
+          <Button size="compact-xs" variant="subtle" color="gray" disabled={!groups.length} onClick={() => setCollapsedDates(allCollapsed ? [] : groups.map(group => group.key))}>{allCollapsed ? "全部展开" : "全部收起"}</Button>
+          <Button size="compact-xs" variant="subtle" disabled={!filtered.length} onClick={() => setSelecting(true)}>批量删除</Button>
+        </>}
+      </Group>
+      <Stack gap={0} className={`workspace-record-list ${selecting ? "is-selecting" : ""}`}>
         {loading && <Group className="workspace-record-loading" justify="center"><Loader size="sm"/><Text size="sm" c="dimmed">读取本机运行记录…</Text></Group>}
         {groups.map(group => {
-          const expanded = expandedDates.includes(group.key);
+          const expanded = expandedDates.includes(group.key), folded = collapsedDates.includes(group.key);
           const rows = expanded ? group.records : group.records.slice(0, RECORD_GROUP_PREVIEW);
-          return <section key={group.key || "undated"} className="workspace-record-date-group">
-            <div className="workspace-record-date-header"><span>{group.label}</span><small>{group.records.length} 条</small></div>
-            {rows.map(record => {
-              const active = selected?.id === record.id && selected.kind === record.kind;
-              return <div key={`${record.kind}:${record.workspaceId}:${record.id}`} className={`workspace-record-row-wrap ${active ? "is-selected" : ""}`}>
-                <button type="button" className={`workspace-record-row ${active ? "is-selected" : ""}`} title={`${recordTitle(record)} · ${record.status}`} onClick={() => select(record)}>
-                  <span className="workspace-record-row-leading">
-                    <span className={`workspace-record-status-dot is-${statusColor(record.status)}`} aria-hidden="true"/>
-                    <span className="workspace-record-row-title">{recordTitle(record)}</span>
-                    <small className="workspace-record-row-time">{record.createdAt ? formatLocalTime(record.createdAt) : ""}</small>
-                  </span>
-                </button>
-                <Button className="workspace-record-delete" size="compact-xs" variant="subtle" aria-label={`删除运行记录 ${recordTitle(record)}`} title="删除这条记录" onClick={() => { setDeleteError(undefined); setPendingDelete(record); }}><TrashIcon/></Button>
-              </div>;
-            })}
-            {group.records.length > RECORD_GROUP_PREVIEW && <button type="button" className="workspace-record-date-more" aria-expanded={expanded} onClick={() => setExpandedDates(current => expanded ? current.filter(key => key !== group.key) : [...current, group.key])}>{expanded ? "收起" : `展开全部 ${group.records.length} 条`}</button>}
+          const groupChecked = group.records.filter(record => checkedKeys.has(recordKey(record))).length;
+          return <section key={group.key || "undated"} className={`workspace-record-date-group ${folded ? "is-folded" : ""}`}>
+            <div className="workspace-record-date-header">
+              {selecting && <Checkbox size="xs" aria-label={`选择 ${group.label} 的全部记录`} checked={groupChecked === group.records.length} indeterminate={groupChecked > 0 && groupChecked < group.records.length} onChange={() => toggleChecked(group.records, groupChecked < group.records.length)}/>}
+              <button type="button" className="workspace-record-date-toggle" aria-expanded={!folded} onClick={() => toggleDate(group.key)}>
+                <ChevronIcon size={14} open={!folded}/><span>{group.label}</span><small>{group.records.length} 条</small>
+              </button>
+            </div>
+            {!folded && <div className="workspace-record-date-rows">
+              {rows.map(record => {
+                const active = selected?.id === record.id && selected.kind === record.kind, checked = checkedKeys.has(recordKey(record));
+                return <div key={recordKey(record)} className={`workspace-record-row-wrap ${active ? "is-selected" : ""} ${checked ? "is-checked" : ""}`}>
+                  {selecting && <Checkbox className="workspace-record-check" size="xs" aria-label={`选择运行记录 ${recordTitle(record)}`} checked={checked} onChange={() => toggleChecked([record], !checked)}/>}
+                  <button type="button" className={`workspace-record-row ${active ? "is-selected" : ""}`} title={`${recordTitle(record)} · ${record.status}`} onClick={() => selecting ? toggleChecked([record], !checked) : select(record)}>
+                    <span className="workspace-record-row-leading">
+                      <span className={`workspace-record-status-dot is-${statusColor(record.status)}`} aria-hidden="true"/>
+                      <span className="workspace-record-row-title">{recordTitle(record)}</span>
+                      <small className="workspace-record-row-time">{record.createdAt ? formatLocalTime(record.createdAt) : ""}</small>
+                    </span>
+                  </button>
+                  {!selecting && <Button className="workspace-record-delete" size="compact-xs" variant="subtle" aria-label={`删除运行记录 ${recordTitle(record)}`} title="删除这条记录" onClick={() => { setDeleteError(undefined); setPendingDelete(record); }}><TrashIcon/></Button>}
+                </div>;
+              })}
+              {group.records.length > RECORD_GROUP_PREVIEW && <button type="button" className="workspace-record-date-more" aria-expanded={expanded} onClick={() => setExpandedDates(current => expanded ? current.filter(key => key !== group.key) : [...current, group.key])}>{expanded ? "只显示前 5 条" : `展开全部 ${group.records.length} 条`}</button>}
+            </div>}
           </section>;
         })}
         {!loading && !filtered.length && <Text c="dimmed" className="workspace-record-empty">没有匹配的运行记录。</Text>}
@@ -370,6 +432,17 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onO
         <Text size="sm">确定删除「{pendingDelete ? recordTitle(pendingDelete) : ""}」？这条记录的执行状态、输出和相关产物会一并删除，无法恢复。</Text>
         {deleteError && <Alert color="red">{deleteError}</Alert>}
         <Group justify="flex-end"><Button variant="default" disabled={deleteBusy} onClick={() => setPendingDelete(undefined)}>取消</Button><Button color="red" loading={deleteBusy} onClick={() => void confirmDelete()}>删除</Button></Group>
+      </Stack>
+    </Modal>
+    <Modal opened={batchOpen} onClose={() => { if (!batchBusy) { setBatchOpen(false); setBatchProgress(undefined); } }} title="批量删除运行记录" centered size="sm">
+      <Stack gap="md">
+        <Text size="sm">确定删除选中的 {checkedRecords.length} 条记录？执行状态、输出和相关产物会一并删除，无法恢复。</Text>
+        {batchProgress && batchBusy && <Text size="sm" c="dimmed">已处理 {batchProgress.done}/{batchProgress.total} 条…</Text>}
+        {batchError && <Alert color="red">{batchError}</Alert>}
+        <Group justify="flex-end">
+          <Button variant="default" disabled={batchBusy} onClick={() => { setBatchOpen(false); setBatchProgress(undefined); }}>取消</Button>
+          <Button color="red" loading={batchBusy} disabled={!checkedRecords.length} onClick={() => void runBatchDelete()}>删除 {checkedRecords.length} 条</Button>
+        </Group>
       </Stack>
     </Modal>
   </div>;

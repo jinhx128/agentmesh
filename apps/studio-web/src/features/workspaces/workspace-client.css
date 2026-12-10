@@ -802,7 +802,7 @@
 /* Record rows keep a delete action beside the row body; it appears on hover or focus. */
 .workspace-record-row-wrap{position:relative}
 .workspace-record-row-wrap .workspace-record-row-leading{padding-right:36px;padding-left:4px}
-.workspace-record-check{position:absolute;left:14px;top:50%;transform:translateY(-50%);z-index:1}
+.workspace-record-check{position:absolute;left:8px;top:50%;transform:translateY(-50%);z-index:1}
 .workspace-record-delete{position:absolute;right:6px;top:50%;transform:translateY(-50%);opacity:1;color:#aab0bc;transition:color 120ms ease,background 120ms ease}
 .workspace-record-delete:hover{color:#c04040;background:#fdf0f0}
 
@@ -956,9 +956,20 @@
 .workspace-record-row-wrap:hover .workspace-record-delete,.workspace-record-row-wrap:focus-within .workspace-record-delete{opacity:1;pointer-events:auto}
 .workspace-record-pager{flex-wrap:wrap;row-gap:8px;padding:10px 12px}
 .workspace-record-list-header>div .mantine-Group-root{flex-wrap:wrap;row-gap:4px}
-.workspace-record-date-group + .workspace-record-date-group{margin-top:14px}
-.workspace-record-date-header{position:sticky;top:0;z-index:1;display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:10px 8px 6px;background:#fff;border:0}
-.workspace-record-date-header span{font-size:13px;font-weight:650;color:#3f4756}
-.workspace-record-date-header small{font-size:10px;font-weight:600;color:#697385}
-.workspace-record-date-more{display:block;width:calc(100% - 16px);margin:2px 8px 4px;padding:6px 0;border:0;border-radius:6px;background:transparent;color:#6b76d6;font:inherit;font-size:10.5px;cursor:pointer}
+/* Each day is a header bar with its records indented beneath a guide line; a header folds its day. */
+.workspace-record-batchbar{padding:0 14px 8px;min-height:30px}
+.workspace-record-date-group + .workspace-record-date-group{margin-top:6px}
+.workspace-record-date-header{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:6px;padding:4px 0;background:#fff}
+.workspace-record-date-header .mantine-Checkbox-root{padding-left:8px}
+.workspace-record-date-toggle{flex:1;min-width:0;display:flex;align-items:center;gap:6px;padding:7px 10px 7px 6px;border:0;border-radius:8px;background:#f1f3f8;color:#2f3746;font:inherit;text-align:left;cursor:pointer;transition:background 120ms ease}
+.workspace-record-date-toggle:hover{background:#e7eaf2}
+.workspace-record-date-toggle:focus-visible{outline:2px solid #6b76d6;outline-offset:1px}
+.workspace-record-date-toggle svg{flex:none;color:#7a8394}
+.workspace-record-date-toggle span{flex:1;min-width:0;font-size:13px;font-weight:700;letter-spacing:.01em}
+.workspace-record-date-toggle small{flex:none;padding:1px 7px;border-radius:999px;background:#fff;color:#5d6676;font-size:10.5px;font-weight:650;font-variant-numeric:tabular-nums}
+.workspace-record-date-group.is-folded .workspace-record-date-toggle{background:#f7f8fb}
+.workspace-record-date-rows{margin:2px 0 4px 15px;padding-left:9px;border-left:1.5px solid #e3e7ef}
+.workspace-record-list.is-selecting .workspace-record-row-wrap .workspace-record-row-leading{padding-left:30px}
+.workspace-record-row-wrap.is-checked .workspace-record-row-leading{background:#eef1fb}
+.workspace-record-date-more{display:block;width:100%;margin:2px 0 4px;padding:6px 10px;border:0;border-radius:6px;background:transparent;color:#6b76d6;font:inherit;font-size:10.5px;text-align:left;cursor:pointer}
 .workspace-record-date-more:hover{background:#f2f4fc}

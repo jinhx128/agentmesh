@@ -450,7 +450,10 @@ test("activity records use a compact master list and expose call/run filters",()
  assert.doesNotMatch(html,/Release workflow/,"the run is behind its own tab");
  assert.match(html,/从左侧选择一条记录查看详情/,"the detail column stays beside the list before a record is picked");
  assert.match(html,/aria-label="删除运行记录 Review implementation"/,"every row keeps a delete action");
- assert.doesNotMatch(html,/全选本页|批量删除|上一页|下一页/,"the list scrolls and grows in place instead of paging");
+ assert.doesNotMatch(html,/全选本页|上一页|下一页/,"the list scrolls and grows in place instead of paging");
+ assert.match(html,/>批量删除</,"batch delete is one click away, behind a selection mode");
+ assert.match(html,/>全部收起</);
+ assert.doesNotMatch(html,/workspace-record-check/,"rows show no checkboxes until selection starts");
  const loadingHtml=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceActivityRecords,{client:{} as any,records:[],loading:true,onOpenConversation:()=>{}})));
  assert.match(loadingHtml,/读取本机运行记录/);assert.doesNotMatch(loadingHtml,/没有匹配的运行记录/,'the empty state waits for loading to finish');
  assert.equal(typeof loadAllActivityRecords,'function');
@@ -461,11 +464,13 @@ test("activity records group by day and keep each day to five rows until expande
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceActivityRecords,{client:{} as any,records:sameDay,onOpenConversation:()=>{}})));
  assert.equal((html.match(/aria-label="删除运行记录 /g)??[]).length,5,'each day previews five rows');
  assert.match(html,/workspace-record-date-header/);assert.match(html,/120 条/);
+ assert.match(html,/class="workspace-record-date-toggle" aria-expanded="true"/,"each day header folds its day");
+ assert.match(html,/workspace-record-date-rows/,"a day's rows sit indented under its header");
  assert.match(html,/aria-expanded="false"[^]*展开全部 120 条/);
  assert.doesNotMatch(html,/Record 119|再显示 100 条/);
  const mixed=[...sameDay.slice(0,1).map(record=>({...record,createdAt:'2026-11-09T01:02:03Z'})),...sameDay.slice(0,6).map(record=>({...record,id:`${record.id}-old`,createdAt:'2026-11-07T01:02:03Z'}))];
  const grouped=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceActivityRecords,{client:{} as any,records:mixed,onOpenConversation:()=>{}})));
- const headers=[...grouped.matchAll(/workspace-record-date-header"><span>(\d{4}-\d{2}-\d{2})/g)].map(match=>match[1]);
+ const headers=[...grouped.matchAll(/workspace-record-date-toggle"[^>]*>(?:<svg[^]*?<\/svg>)<span>(\d{4}-\d{2}-\d{2})/g)].map(match=>match[1]);
  assert.equal(headers.length,2,'one header per day');
  assert.ok(headers[0]>headers[1],'days are newest first');
  assert.equal((grouped.match(/展开全部 6 条/g)??[]).length,1,'only the day with more than five rows offers the rest');
