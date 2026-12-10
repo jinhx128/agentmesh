@@ -209,6 +209,13 @@
       - Should：手册措辞 → 影响预览只写在桌面入口下，并写明「无法确认服务已停止时」这条承诺的前提。
       - Nit：本条记录已更新。
     - 复审修复后验证：`cargo test` 24/24、`cargo build`、`npm run build`、`sidecar-bundle.js --verify`、`check:boundaries`、`git diff --check`、定向 Node 76/76（37 秒）都在最终代码上通过。本机 App 已同步并重签名。全量 `npm test` 未跑，App 内显式停服未手工验收。
+    - 2026-12-10 复验（HEAD `30edc02` 的构建，服务 epoch 1116；未跑全量，用户要求用例不超过 100）：
+      - 定向 Node 48/48 通过：`desktop-quit`、`conversation-desktop-quit`、`desktop-runtime-lifecycle`、`runtime-service-cli-worker`、`runtime-service-cli`、`runtime-service`。
+      - 标准 1 通过：Claude Opus 5.5 call 进行中 `osascript ... to quit` 退出，0.5 秒退出，call `call-d3df382312afac700dcb81dc5e82b68908781e81` 返回 `success`、exit 0，服务进程仍在运行。
+      - 标准 2 通过：重开 App 后 activity 下只有该 call 的 1 个目录，`call-run-index.json` 只有 1 条。
+      - 标准 3 通过（CLI 入口）：长 call 期间 `agentmesh service stop` 返回 `{"stopped":true}`，call exit 130、stdout `{"status":"cancelled","code":"SERVICE_STOPPED"}`，之后 `service status` 为 `absent`。App 内停服按钮仍未手工点击（osascript 无辅助功能权限，用户此前同意跳过）。
+      - 标准 4：`kill -STOP` 冻结服务后退出 App 用时 8.4 秒。`sidecar.log` 显示 3 秒页面确认超时（`the page did not answer the quit check in time`）+ 5 秒代理确认超时（`quit continued before the proxy confirmed detach`），是 `QUIT_ASK_TIMEOUT` 与代理等待两段上限的叠加，不是卡死。用户确认按设计上限算通过；文档原写的「5 秒上限」只覆盖代理等待。
+      - 空闲 5 分钟自动退出本轮未重测。
   - 提交：`记录：退出与停服解耦阶段收尾`
 
 ## 6. 整体验证
