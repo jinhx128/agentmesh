@@ -146,7 +146,7 @@ test("activity preflight distinguishes no spawn from unknown and rejects a missi
 });
 
 test("deleting an activity record removes its journal and artifacts, and refuses a running one", async () => {
-  const root = mkdtempSync(path.join(os.tmpdir(), "agentmesh-activity-remove-"));
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "agentmesh-activity-remove-")));
   try {
     const authority = path.join(root, "runtime"), workspace = path.join(root, "workspace");
     mkdirSync(workspace, { recursive: true });
@@ -156,9 +156,12 @@ test("deleting an activity record removes its journal and artifacts, and refuses
     const request = { command: "call" as const, args: ["--agent", "probe"], cwd: workspace, requestId: "remove-call" };
     await journal.execute(request, async () => result);
     const completed = (await journal.records("call", registered.id))[0];
+    assert.ok(completed.createdAt && !Number.isNaN(Date.parse(completed.createdAt)), "records expose a start time for day grouping");
     const artifactDir = path.join(await store.activityRoot(registered.id), "calls", completed.id);
     mkdirSync(artifactDir, { recursive: true, mode: 0o700 });
     writeFileSync(path.join(artifactDir, "stdout.txt"), "artifact", { mode: 0o600 });
+    writeFileSync(path.join(artifactDir, "call.json"), JSON.stringify({ created_at: "2026-01-02T03:04:05.000Z" }), { mode: 0o600 });
+    assert.equal((await journal.records("call", registered.id))[0].createdAt, "2026-01-02T03:04:05.000Z", "the artifact clock wins over the journal file time");
     await journal.remove("call", registered.id, completed.id);
     assert.equal((await journal.records("call", registered.id)).length, 0);
     assert.equal(existsSync(artifactDir), false);

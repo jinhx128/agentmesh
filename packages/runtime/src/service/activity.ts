@@ -3,6 +3,7 @@ import { existsSync, lstatSync, readdirSync, realpathSync, rmSync, unlinkSync } 
 import path from "node:path";
 import { ConversationStorage } from "../conversations/storage.js";
 import { readRoomFile, replaceRoomFile, roomDirectory, withRoomTransaction, writeRoomFile } from "../rooms/transactions.js";
+import { readActivityArtifact } from "./artifacts.js";
 import type { RuntimeCliWorkerCommand, RuntimeCliWorkerResult } from "./types.js";
 
 export interface ActivityRequest {
@@ -13,6 +14,8 @@ export interface ActivityRecord {
   id: string; kind: "call" | "run"; workspaceId: string; conversationId: string | null;
   workItemId: string | null; status: "completed" | "cancelled" | "unknown" | "running" | "not_spawned";
   artifactRef: string; result?: RuntimeCliWorkerResult;
+  /** Start time for list grouping; the journal keeps no clock, so it is derived when records are read. */
+  createdAt?: string;
 }
 interface Journal {
   schemaVersion: 1; requestId: string; digest: string; record: ActivityRecord | null;
@@ -49,7 +52,7 @@ export function createActivityJournal(root: string) {
           if (!/^[a-f0-9]{64}\.json$/.test(name)) continue;
           const journal = read(path.join(directory, name)), record = journal.record;
           if (record?.kind !== kind || recordId && record.id !== recordId) continue;
-          records.push({ ...record, status: journal.state === "not_spawned" ? "not_spawned" : journal.result?.status ?? (journal.state === "prepared" ? liveNames.has(name) ? "running" : "unknown" : "completed"), ...(journal.result ? { result: journal.result } : {}) });
+          records.push({ ...record, createdAt: record.createdAt ?? recordCreatedAt(path.join(root, "activity", workspace.id), kind, record.id, path.join(directory, name)), status: journal.state === "not_spawned" ? "not_spawned" : journal.result?.status ?? (journal.state === "prepared" ? liveNames.has(name) ? "running" : "unknown" : "completed"), ...(journal.result ? { result: journal.result } : {}) });
         }
       }
       return records;
@@ -131,6 +134,18 @@ export function createActivityJournal(root: string) {
       return result;
     },
   };
+}
+
+/** The artifact's own clock is authoritative; without a readable artifact the journal file time stands in. */
+function recordCreatedAt(authority: string, kind: "call" | "run", id: string, journalFile: string): string {
+  try {
+    const value = JSON.parse(readActivityArtifact(authority, kind, id, kind === "call" ? "call.json" : "status.json").text) as Record<string, unknown>;
+    for (const key of ["created_at", "createdAt", "started_at", "startedAt"]) {
+      const stamp = value[key];
+      if (typeof stamp === "string" && !Number.isNaN(Date.parse(stamp))) return stamp;
+    }
+  } catch { /* artifacts missing, unreadable or malformed */ }
+  return new Date(lstatSync(journalFile).mtimeMs).toISOString();
 }
 
 /** Removes only the record's own artifact directory, never a path reached through a symlink. */
