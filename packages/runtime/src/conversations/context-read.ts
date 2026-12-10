@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Conversation } from "@agentmesh/core";
 import { ConversationContextReadSchema } from "@agentmesh/core";
-import type { RoomMemberSessionClaim } from "../rooms/member-session.js";
+import type { RoomMemberSessionClaim } from "../member-sessions/member-session.js";
 import { causalConversationMessages, type conversationContext } from "./context.js";
 import { CONTEXT_READ_PAGE_BYTES, CONTEXT_READ_PAGE_RECORDS } from "./prompt.js";
 

@@ -1,6 +1,6 @@
 import type { Conversation, ConversationProfile, ConversationTransport } from "@agentmesh/core";
 import { storageDirectory } from "../fs/transactions.js";
-import { RoomMemberSessionStore } from "../rooms/member-session.js";
+import { RoomMemberSessionStore } from "../member-sessions/member-session.js";
 import { assertDirectoryIdentity } from "../workspaces/identity.js";
 import { ConversationControlError, replaceParticipantEpoch } from "./lifecycle.js";
 import { prepareConversationProvider } from "./provider.js";

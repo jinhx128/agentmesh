@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { Conversation } from "@agentmesh/core";
 import type { ConversationTurn } from "./executor.js";
 import type { conversationContext } from "./context.js";
-import type { RoomMemberSessionClaim, RoomMemberSessionStore } from "../rooms/member-session.js";
+import type { RoomMemberSessionClaim, RoomMemberSessionStore } from "../member-sessions/member-session.js";
 import { readStorageFile, replaceStorageFile, withStorageTransaction, writeStorageFile } from "../fs/transactions.js";
 
 const Receipt = z.strictObject({

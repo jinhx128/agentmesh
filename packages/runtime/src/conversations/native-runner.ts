@@ -5,7 +5,7 @@ import path from "node:path";
 import type { createConversationApi } from "./api.js";
 import type { ConversationTurnRunner, ConversationTurnResult } from "./executor.js";
 import { prepareConversationProvider, ToolVersionUnverifiedError, type NativeTurnLaunch } from "./provider.js";
-import { MemberSessionBindingError, RoomMemberSessionStore, type RoomMemberSessionClaim } from "../rooms/member-session.js";
+import { MemberSessionBindingError, RoomMemberSessionStore, type RoomMemberSessionClaim } from "../member-sessions/member-session.js";
 import { publishStorageFile, storageDirectory, writeStorageFile } from "../fs/transactions.js";
 import { cliFailureDetail } from "./cli-error.js";
 import { InvocationResourcePermits } from "../invocations/resource-permits.js";

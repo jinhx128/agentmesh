@@ -5,17 +5,17 @@ import { z } from "zod";
 import { roomControlBlocksWork } from "@agentmesh/core";
 import { prepareRegisteredRoomInvocation } from "../adapters.js";
 import { prepareRoomInvocation, assessRoomCapabilities, RoomCapabilityEvidenceSchema, readRoomProviderFinal, observeRoomProviderOutput, type RoomCapabilityIdentity } from "../adapters/room-capabilities.js";
-import { RoomService } from "../rooms/service.js";
+import { RoomService } from "../member-sessions/service.js";
 import { readStorageFile, storageDirectory, processOwner } from "../fs/transactions.js";
-import { RoomCommandError, roomTaskReadyState } from "../rooms/tasks.js";
+import { RoomCommandError, roomTaskReadyState } from "../member-sessions/tasks.js";
 import { invocationDiagnostic, type InvocationProcessResult } from "./process.js";
-import { RoomMemberSessionStore, type RoomMemberSessionClaim } from "../rooms/member-session.js";
+import { RoomMemberSessionStore, type RoomMemberSessionClaim } from "../member-sessions/member-session.js";
 import { InvocationNotStartedError, startResourceInvocation } from "./resource-invocation.js";
 import { InvocationResourcePermits } from "./resource-permits.js";
 import { applyRoomTurnResult, assertRoomTurnActor, type RoomProtocolResult, type RoomTurnActor } from "./protocol.js";
-import type { RoomEventDraft } from "../rooms/store.js";
+import type { RoomEventDraft } from "../member-sessions/store.js";
 import { reserveRoomRepair } from "./repair.js";
-import { roomWaitResolved } from "../rooms/wakeups.js";
+import { roomWaitResolved } from "../member-sessions/wakeups.js";
 
 const Hash = z.string().regex(/^[a-f0-9]{64}$/);
 export const RoomInvocationIntentSchema = z.strictObject({

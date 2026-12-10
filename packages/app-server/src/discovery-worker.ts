@@ -15,9 +15,9 @@ try {
   else if (workerData.kind === "integrations") value = await (await import("./integrations.js")).readStudioIntegrations({ ...workerData.input, checkCliRegistry: false });
   else if (workerData.kind === "permitRecovery") value = await new (await import("@agentmesh/runtime/src/invocations/resource-permits.js")).InvocationResourcePermits().inspectRecovery();
   else if (workerData.kind === "memberRecovery") {
-    const { RoomService } = await import("@agentmesh/runtime/src/rooms/service.js");
-    const { RoomStore } = await import("@agentmesh/runtime/src/rooms/store.js");
-    const { RoomMemberRecovery } = await import("@agentmesh/runtime/src/rooms/member-session.js");
+    const { RoomService } = await import("@agentmesh/runtime/src/member-sessions/service.js");
+    const { RoomStore } = await import("@agentmesh/runtime/src/member-sessions/store.js");
+    const { RoomMemberRecovery } = await import("@agentmesh/runtime/src/member-sessions/member-session.js");
     value = new RoomMemberRecovery(new RoomService(new RoomStore(workerData.input.workspace))).inspect(workerData.input.roomId, workerData.input.memberId);
   }
   else if (workerData.kind === "rooms") {
