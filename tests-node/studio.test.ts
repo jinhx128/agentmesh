@@ -1889,9 +1889,11 @@ test("Studio server keeps a narrow API boundary without generic command routes",
     assert.doesNotMatch(content, /packages\/runtime|@agentmesh\/runtime/);
   }
 
-  const serverSource = readFileSync(path.join(root, "packages", "app-server", "src", "server.ts"), {
-    encoding: "utf-8",
-  });
+  // Routes live in server.ts (dispatcher) and routes/*.ts (handlers); check them together.
+  const appServerSrc = path.join(root, "packages", "app-server", "src");
+  const serverSource = ["server.ts", ...readdirSync(path.join(appServerSrc, "routes")).map((file) => path.join("routes", file))]
+    .map((file) => readFileSync(path.join(appServerSrc, file), { encoding: "utf-8" }))
+    .join("\n");
   for (const route of ["/api/runs", "/api/catalog", "/api/mutations", "/api/compatibility"]) {
     assert.match(serverSource, new RegExp(route.replaceAll("/", "\\/")));
   }
