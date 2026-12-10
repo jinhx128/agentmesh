@@ -19,10 +19,12 @@ Claude Opus 5.5、DeepSeek、GLM 三方评审一致：不把 CLI call/run 整体
 
 ## 退出路径
 
-1. 把 `conversations` 依赖的 `member-session.ts`、`context.ts` 及其内部闭包抽到独立目录（如 `runtime/src/sessions/`）。
+**步骤 1 已完成（2026-12-10）：** `member-session.ts`、`context.ts` 及其闭包已迁移至 `runtime/src/member-sessions/`，包含 17 个模块。conversations 现在引用 `member-sessions/`，不再依赖 rooms。
+
+**剩余步骤：**
 2. 收敛 CLI 一次性调用与 conversations 的公共执行原语，去掉 `invocations` 对 rooms 的依赖。
 3. 整体删除本目录。
 
 在退出路径完成前，不要为整理而移动本目录内的文件——纯路径迁移已被否决（见 `changelog/2026-12-10.md`）。
 
-**2026-12-10 进展：** SDK RoomClient 与 `/api/rooms` HTTP 接口已删除（commit 待定），白名单从 16 项缩减至 11 项。
+**2026-12-10 进展：** SDK RoomClient 与 `/api/rooms` HTTP 接口已删除（3173917），白名单从 16 项缩减至 11 项。member-session 相关模块已迁移（3aa5b6b），剩余 10 个高层编排模块。
