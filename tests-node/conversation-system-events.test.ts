@@ -21,7 +21,7 @@ async function fixture(run: (f: { api: ReturnType<typeof createConversationApi>;
     const readView = (route: string) => {
       const e = service.endpoint;
       return fetch(`${e.url}/api/v1/conversations/${c}/${route}`, { headers: {
-        authorization: `Bearer ${e.token}`, "x-agentmesh-instance-id": e.instanceId, "x-agentmesh-epoch": String(e.epoch), "x-agentmesh-protocol-version": "1", "x-agentmesh-data-version": "1",
+        authorization: `Bearer ${e.token}`, "x-agentmesh-instance-id": e.instanceId, "x-agentmesh-epoch": String(e.epoch), "x-agentmesh-protocol-version": "1", "x-agentmesh-data-version": String(e.dataVersion),
       } });
     };
     const activity = (query = "") => readView(`activity?workspaceId=${w}${query}`);

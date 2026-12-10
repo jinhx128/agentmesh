@@ -47,7 +47,7 @@ async function fixture(tool: Tool, body: (f: { root: string; api: ReturnType<typ
       return api.store.read(ws.id, c).approvals!.find(a => a.state === "pending")!;
     };
     const answers = () => existsSync(root + "/approvals.jsonl") ? readFileSync(root + "/approvals.jsonl", "utf8").trim().split("\n").map(line => JSON.parse(line)) : [];
-    const headers = { authorization: `Bearer ${service.endpoint.token}`, "x-agentmesh-protocol-version": "1", "x-agentmesh-data-version": "1", "x-agentmesh-instance-id": service.endpoint.instanceId, "x-agentmesh-epoch": String(service.endpoint.epoch) };
+    const headers = { authorization: `Bearer ${service.endpoint.token}`, "x-agentmesh-protocol-version": "1", "x-agentmesh-data-version": String(service.endpoint.dataVersion), "x-agentmesh-instance-id": service.endpoint.instanceId, "x-agentmesh-epoch": String(service.endpoint.epoch) };
     const get = async (route: string) => (await fetch(service.endpoint.url + route, { headers })).json();
     await body({ root, api, client, executor, workspaceId: ws.id, conversationId: c, pending, answers, get });
   } finally { await executor.stop(); await service.close(); process.env.PATH = oldPath; rmSync(root, { recursive: true, force: true }); }

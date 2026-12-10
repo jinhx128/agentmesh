@@ -66,7 +66,7 @@ test("service publishes private discovery, authenticates exact identity, and sto
     assert.equal((await raw(handle.endpoint, "/api/v1/service/status", { "x-agentmesh-instance-id": "wrong" })).status, 409);
     assert.equal((await raw(handle.endpoint, "/api/v1/service/status", { "x-agentmesh-epoch": "0" })).status, 409);
     assert.equal((await raw(handle.endpoint, "/api/v1/service/status", { "x-agentmesh-protocol-version": "2" })).status, 409);
-    assert.equal((await raw(handle.endpoint, "/api/v1/service/status", { "x-agentmesh-data-version": "2" })).status, 409);
+    assert.equal((await raw(handle.endpoint, "/api/v1/service/status", { "x-agentmesh-data-version": String(handle.endpoint.dataVersion + 1) })).status, 409);
     assert.equal(await api.stopRuntimeService({ directory: f.directory }), true);
     await handle.closed;
     assert.equal(existsSync(path.join(f.directory, "OWNER.json")), false);
@@ -121,6 +121,10 @@ test("live and unknown owner records block takeover, while a proven dead owner c
     handle = await api.runRuntimeService({ directory: f.directory });
     const original = readFileSync(path.join(f.directory, "OWNER.json"), "utf8");
     mutate(f.directory, value => { value.protocolVersion = 2; });
+    await assert.rejects(api.ensureRuntimeService({ directory: f.directory, entrypoint: fixturePath }), /version/i);
+    assert.equal(record(f.directory).instanceId, handle.endpoint.instanceId);
+    writeFileSync(path.join(f.directory, "OWNER.json"), original);
+    mutate(f.directory, value => { value.dataVersion = handle.endpoint.dataVersion - 1; });
     await assert.rejects(api.ensureRuntimeService({ directory: f.directory, entrypoint: fixturePath }), /version/i);
     assert.equal(record(f.directory).instanceId, handle.endpoint.instanceId);
     writeFileSync(path.join(f.directory, "OWNER.json"), original);

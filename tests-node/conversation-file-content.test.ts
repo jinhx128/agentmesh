@@ -52,7 +52,7 @@ test('SDK upload, desktop preview and member delivery agree on actual Word and P
         const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace);
         const { conversationId: c } = await client.create({ workspaceId: ws.id, title: 'docs', mode: 'team', primaryParticipantIndex: 0, participants: ['A', 'B'].map(name => ({ profileId: 'p', name })) });
         const [allowed, other] = api.store.read(ws.id, c).participants;
-        const headers = { authorization: `Bearer ${service.endpoint.token}`, 'x-agentmesh-protocol-version': '1', 'x-agentmesh-data-version': '1', 'x-agentmesh-instance-id': service.endpoint.instanceId, 'x-agentmesh-epoch': String(service.endpoint.epoch) };
+        const headers = { authorization: `Bearer ${service.endpoint.token}`, 'x-agentmesh-protocol-version': '1', 'x-agentmesh-data-version': String(service.endpoint.dataVersion), 'x-agentmesh-instance-id': service.endpoint.instanceId, 'x-agentmesh-epoch': String(service.endpoint.epoch) };
         const preview = (params: URLSearchParams) => fetch(`${service.endpoint.url}/api/v1/conversations/${c}/files?workspaceId=${ws.id}&${params}`, { headers });
         for (const name of ['paragraphs.docx', 'two-pages.pdf']) {
             const bytes = fixture(name);

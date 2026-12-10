@@ -15,7 +15,7 @@ test("file HTTP browsing and versioned references reject stale roots and stale b
         const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace), c = (await client.create({ workspaceId: ws.id, title: 'files', mode: 'team', primaryParticipantIndex: 0, participants: ['A', 'B'].map(name => ({ profileId: 'p', name, responsibility: 'work' })) })).conversationId;
         let value = api.store.read(ws.id, c);
         const route = `/api/v1/conversations/${c}/files?workspaceId=${ws.id}`;
-        const headers = { authorization: `Bearer ${service.endpoint.token}`, "x-agentmesh-protocol-version": "1", "x-agentmesh-data-version": "1", "x-agentmesh-instance-id": service.endpoint.instanceId, "x-agentmesh-epoch": String(service.endpoint.epoch) };
+        const headers = { authorization: `Bearer ${service.endpoint.token}`, "x-agentmesh-protocol-version": "1", "x-agentmesh-data-version": String(service.endpoint.dataVersion), "x-agentmesh-instance-id": service.endpoint.instanceId, "x-agentmesh-epoch": String(service.endpoint.epoch) };
         const read = async (suffix: string) => { const response = await fetch(service.endpoint.url + route + suffix, { headers }); return { status: response.status, body: await response.json() as any }; };
         const file = await read('&operation=preview&path=notes.txt');
         assert.equal(file.status, 200, JSON.stringify(file.body));

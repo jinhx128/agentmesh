@@ -2,7 +2,10 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { roomProcessOwner } from "../rooms/transactions.js";
 
 export const RUNTIME_PROTOCOL_VERSION = 1;
-export const RUNTIME_DATA_VERSION = 1;
+// Bump whenever the persisted conversation/activity schema changes in a way earlier strict readers
+// reject (e.g. v1 added titleAuto and coordinatorAutoParticipation). A live owner of another data
+// version is never reused: clients stop with an explicit version mismatch instead of mixing writers.
+export const RUNTIME_DATA_VERSION = 2;
 export type RuntimeServiceScope = "service" | "control" | "read";
 export interface RuntimeServiceIdentity {
   instanceId: string;

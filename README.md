@@ -97,6 +97,10 @@ v1.0.2 是 1.0 的修复版本：桌面端在运行记录、设置与使用手�
 旧成员的原生会话绑定可能不再匹配，界面会提示替换会话。CLI 与 Desktop
 继续是两个独立安装渠道，两个渠道需使用同一版本。
 
+从 1.0.3 起运行时数据版本为 2。CLI 与 Desktop 版本不一致时会互相拒绝并提示
+「Runtime service version mismatch…」：先停掉旧后台服务（旧版 App 内「停止后台服务并退出」
+或用同版本 CLI `agentmesh service stop`），再升级并重开；旧服务空闲 5 分钟也会自行退出。
+
 CLI 也发布到公共 npm registry：
 
 ```bash

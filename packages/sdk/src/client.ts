@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 
 export const PROTOCOL_VERSION = 1;
-export const DATA_VERSION = 1;
+// Kept equal to RUNTIME_DATA_VERSION in packages/runtime/src/service/types.ts.
+export const DATA_VERSION = 2;
 export interface ServiceEndpoint { url: string; token: string; instanceId: string; epoch: number; protocolVersion: number; dataVersion: number }
 export interface Workspace { id: string; path: string; dev: number; ino: number; volumeId?: string; birthtimeMs?: number; label: string; enabled?: boolean }
 export interface ConversationProfile { toolId: string; model: string; reasoningEffort: string }

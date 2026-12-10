@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
 import { ConversationStorage } from "../packages/runtime/src/conversations/storage.js";
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
-import { AgentMeshClientError, ConversationClient } from "../packages/sdk/src/client.js";
+import { AgentMeshClientError, ConversationClient, DATA_VERSION, PROTOCOL_VERSION } from "../packages/sdk/src/client.js";
 import { startDesktopRuntimeProxy } from "../packages/app-server/src/desktop-runtime.js";
 
 test("client persists receipts, replays events, freezes restart queues and hard deletes conversation-owned data", async () => {
@@ -81,9 +81,10 @@ test("client persists receipts, replays events, freezes restart queues and hard 
 });
 
 test("SDK refuses remote endpoints and incompatible versions before sending credentials", () => {
-  const base = { token: "private", instanceId: "instance", epoch: 1, protocolVersion: 1, dataVersion: 1 };
+  const base = { token: "private", instanceId: "instance", epoch: 1, protocolVersion: PROTOCOL_VERSION, dataVersion: DATA_VERSION };
   assert.throws(() => new ConversationClient({ ...base, url: "https://example.com" }), /loopback/);
   assert.throws(() => new ConversationClient({ ...base, url: "http://127.0.0.1:1234", protocolVersion: 99 }), /version/i);
+  assert.throws(() => new ConversationClient({ ...base, url: "http://127.0.0.1:1234", dataVersion: DATA_VERSION - 1 }), /version/i);
   assert.equal(JSON.stringify(new ConversationClient({ ...base, url: "http://127.0.0.1:1234" })).includes("private"), false);
 });
 

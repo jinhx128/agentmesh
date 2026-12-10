@@ -90,7 +90,7 @@ agentmesh flow status <run-id> --json
 公共入口与安装方式见 `packages/sdk/README.public.md`。本地 tarball 名为
 `@jinhx128/agentmesh-sdk`，未公开发布；Node >=22 ESM，无内部私包依赖。
 发现默认 read scope；写操作显式申请 service scope。仅同用户、owner-only 元数据和 literal loopback；
-实例、epoch、协议与数据版本不合则拒绝，不另启 owner。
+实例、epoch、协议与数据版本不合则拒绝，不另启 owner。当前数据版本为 2（1.0.3 起）；1.0.2 及更早为 1。版本不一致时先停掉旧后台服务（旧版 App 或用同版本 CLI `agentmesh service stop`），再升级并重开；旧服务空闲 5 分钟也会自行退出。
 
 默认新 authority 为 client-v1，服务发现为 runtime-v1，审查会话为 review-v1。绝对路径 `AGENTMESH_HOME` 可统一隔离这些用户状态；显式 runtime/data 参数优先。
 不兼容或迁移旧数据，也不自动删除。备份覆盖新会话/索引/完成活动数据；prepared/unknown
