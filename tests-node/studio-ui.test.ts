@@ -839,7 +839,7 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.match(settings, /安装路径/);
   assert.match(settings, /\/usr\/local\/bin\/agentmesh/);
   // The action moved beside the status badge, so the label is short.
-  assert.match(settings, /mantine-Button-label">更新</);
+  assert.match(settings, /mantine-Button-label">安装 App 版本</);
   assert.doesNotMatch(settings, /更新命令行工具|重新安装命令行工具/);
   assert.doesNotMatch(settings, /npm install -g|agentmesh-0\.1\.9\.tgz|AgentMesh_0\.1\.9_aarch64\.dmg|桌面端下载/);
   assert.match(settings, /自动检测更新/);
@@ -2238,6 +2238,7 @@ function integrationsFixture(): Extract<AgentIntegrationsState, { status: "ready
       installed: true,
       path: "/usr/local/bin/agentmesh",
       source: "path",
+      app_managed: false,
       installed_version: "0.1.9",
       latest_version: "0.1.10",
       status: "update_available",
@@ -2515,11 +2516,9 @@ function apiPayloadFor(pathname: string): unknown {
     return {
       ...integrationsFixture(),
       operation: {
-        npm_path: "/usr/local/bin/npm",
-        args: ["install", "--global", "@jinhx128/agentmesh@latest", "--no-audit", "--no-fund"],
-        exit_code: 0,
-        stdout: "",
-        stderr: "",
+        tool: "app",
+        path: "/Users/test/.local/bin/agentmesh",
+        active: true,
       },
     };
   }

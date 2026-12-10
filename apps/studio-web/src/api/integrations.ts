@@ -20,6 +20,8 @@ export interface StudioIntegrationsReport {
     installed: boolean;
     path?: string;
     source: ProviderCliResolutionSource;
+    /** True when the PATH-visible command is the shim AgentMesh.app installed. */
+    app_managed: boolean;
     installed_version: string;
     latest_version: string;
     status: "missing" | "current" | "update_available" | "unknown";
@@ -57,11 +59,11 @@ export interface StudioSkillTargetReport {
 
 export interface InstallCommandLineToolResponse extends StudioIntegrationsReport {
   operation: {
-    npm_path: string;
-    args: string[];
-    exit_code: number;
-    stdout: string;
-    stderr: string;
+    tool: "app";
+    path: string;
+    active: boolean;
+    uninstalled?: boolean;
+    path_warning?: string;
   };
 }
 
@@ -74,7 +76,10 @@ export interface InstallAgentSkillsResponse extends StudioIntegrationsReport {
   }>;
 }
 
-export type InstallCommandLineToolRequest = Record<string, never>;
+export interface InstallCommandLineToolRequest {
+  /** "install" (default) writes the app shim; "uninstall" removes it when the app owns it. */
+  action?: "install" | "uninstall";
+}
 
 export interface InstallAgentSkillsRequest {
   targets: AgentMeshSkillTarget[];

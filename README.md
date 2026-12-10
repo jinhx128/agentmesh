@@ -114,6 +114,12 @@ agentmesh --help
 Release 资产是固定快照；Desktop Studio 修复需要安装包含该修复的新 DMG，不会因为
 更新 PATH-visible CLI 自动改变已经安装的 `AgentMesh.app`。
 
+桌面应用在「设置 → 关于 → AgentMesh CLI」可以安装 App 自带的命令行工具：它把包装脚本
+写到 `~/.local/bin/agentmesh`，运行 App 内置的 Node 与 CLI，不需要全局 npm 安装，也不依赖
+系统 Node。脚本只由 App 管理，不覆盖其他安装；PATH 顺序导致其他 `agentmesh` 仍优先时会
+直接提示。`agentmesh doctor` 会显示当前 CLI 的入口、来源（App 自带 / 本地构建）以及 PATH
+中实际生效的命令。
+
 ## 组件
 
 AgentMesh 由三层组成。

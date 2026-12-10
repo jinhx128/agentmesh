@@ -1206,6 +1206,9 @@ test("doctor and skill verify CLI emit JSON readiness reports", () => {
   assert.equal(doctorPayload.agents[0].readiness, "ready");
   assert.equal(doctorPayload.agents[0].source_layer, "explicit");
   assert.equal(doctorPayload.config_layers[0].source, "explicit");
+  assert.equal(doctorPayload.cli.source, "local");
+  assert.match(doctorPayload.cli.path, /packages\/cli\/src\/cli\.js$/);
+  assert.equal(doctorPayload.cli.version, PROJECT_VERSION);
 
   const skillResult = spawnSync(
     process.execPath,

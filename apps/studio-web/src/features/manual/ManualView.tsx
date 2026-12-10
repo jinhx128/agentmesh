@@ -28,10 +28,11 @@ export const MANUAL_SECTIONS: ManualSection[] = [
       },
       {
         title: "安装与升级",
-        body: "Desktop 从独立 App 渠道安装和更新，CLI 通过 npm 安装；两者版本不匹配时会拒绝连接，而不是猜测兼容。",
+        body: "Desktop 从独立 App 渠道安装和更新，CLI 可从 npm 安装，也可在「设置 → 关于 → AgentMesh CLI」安装 App 自带版本；两者版本不匹配时会拒绝连接，而不是猜测兼容。",
         details: [
           "Codex、Claude Code、Antigravity、OpenCode 等 provider CLI 需要单独安装并登录；登录态由各自 CLI 管理，AgentMesh 不保存。",
-          "应用内更新只更新 Desktop，PATH 中的 CLI 需要单独升级。",
+          "安装 App 自带 CLI 会在 ~/.local/bin 写一个包装脚本，使用 App 内置 Node；它随 App 更新，且不会覆盖其他安装，PATH 顺序导致未生效时会提示。",
+          "应用内更新只更新 Desktop；npm 安装的 CLI 仍需单独升级。",
           "Desktop 内置 app-managed runtime；Desktop、CLI、SDK 和外部客户端 Skill 通过认证接口连接同一份本机共享 runtime（共享服务）。",
           "工具权限是协作与文件访问边界，不等于完整 OS 沙箱；高敏感材料应另开会话。",
         ],

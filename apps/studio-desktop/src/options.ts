@@ -91,9 +91,19 @@ function optionValue(args: string[], name: string): string | undefined {
 }
 
 export function defaultBundledStudioAssetDir(): string {
-  return fileURLToPath(
+  const beside = fileURLToPath(
     new URL(["..", "..", "studio-web", "frontend", ""].join("/"), import.meta.url),
   );
+  // Source runs load this file from apps/studio-desktop/src; the built frontend lives in dist-node.
+  const projectRoot = fileURLToPath(new URL("../../../", import.meta.url));
+  for (const candidate of [
+    beside,
+    path.join(projectRoot, "dist-node", "apps", "studio-web", "frontend"),
+    path.join(projectRoot, "apps", "studio-web", "frontend"),
+  ]) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return beside;
 }
 
 function mostRecentRegisteredWorkspace(homeDir: string): string | undefined {

@@ -1,7 +1,21 @@
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import path from "node:path";
+import { AGENTMESH_CLI_SHIM_MARKER } from "@agentmesh/runtime/src/cli-management.js";
 import { buildDoctorReport } from "@agentmesh/runtime/src/doctor/readiness.js";
+import { currentRuntimeVersion } from "@agentmesh/runtime/src/packet/compatibility.js";
 import { loadConfigWithSources } from "@agentmesh/runtime/src/config.js";
 import { listMcpResourceHints, mcpIngestionError } from "@agentmesh/runtime/src/mcp/client.js";
 import { optionValues } from "../flags.js";
+
+export interface DoctorCliReport {
+  /** Entrypoint of the CLI process that produced this report. */
+  path: string;
+  source: "app" | "local" | "unknown";
+  version: string;
+  /** The `agentmesh` that PATH resolves from this shell, when one exists. */
+  path_command?: string;
+  path_command_app_managed?: boolean;
+}
 
 const USAGE = "usage: agentmesh doctor [--agent <agent-id>] [--skip-auth-probe] [--probe-timeout-secs <n>] [--json]";
 
@@ -50,17 +64,21 @@ export async function doctor(args: string[], configPath?: string): Promise<numbe
     console.error(USAGE);
     return 2;
   }
-  let report: ReturnType<typeof buildDoctorReport>;
+  const cli = cliSelfReport();
+  let report: ReturnType<typeof buildDoctorReport> & { cli: DoctorCliReport };
   try {
-    report = buildDoctorReport(configPath, {
-      probeAuth: !skipAuthProbe,
-      probeTimeoutSecs,
-      agents,
-      providerToolDiscovery: {
-        enabled: true,
-        workspace: process.cwd(),
-      },
-    });
+    report = {
+      ...buildDoctorReport(configPath, {
+        probeAuth: !skipAuthProbe,
+        probeTimeoutSecs,
+        agents,
+        providerToolDiscovery: {
+          enabled: true,
+          workspace: process.cwd(),
+        },
+      }),
+      cli,
+    };
     const mcpDiagnostics = await doctorMcpDiagnostics(configPath);
     report = {
       ...report,
@@ -78,6 +96,7 @@ export async function doctor(args: string[], configPath?: string): Promise<numbe
         ok: false,
         diagnostics: [diagnostic],
         agents: [],
+        cli,
       }, null, 2));
     } else {
       console.error(diagnostic.message);
@@ -89,6 +108,10 @@ export async function doctor(args: string[], configPath?: string): Promise<numbe
     console.log(JSON.stringify(report, null, 2));
   } else {
     console.log(`Config: ${report.config}`);
+    console.log(`CLI: ${report.cli.path || "unknown"} (${cliSourceLabel(report.cli.source)}, version ${report.cli.version})`);
+    if (report.cli.path_command) {
+      console.log(`PATH agentmesh: ${report.cli.path_command}${report.cli.path_command_app_managed ? " (AgentMesh.app)" : ""}`);
+    }
     for (const layer of report.config_layers) {
       console.log(`Config layer: ${layer.source}\t${layer.path}`);
     }
@@ -195,4 +218,54 @@ function doctorConfigDiagnostic(error: unknown): {
     hint = "Add the referenced agent to user config or update the workflow default assignment.";
   }
   return { classification, message, hint };
+}
+
+function cliSelfReport(): DoctorCliReport {
+  const entry = process.argv[1] ? realpathOrSelf(process.argv[1]) : "";
+  const appBundled = /\/Contents\/Resources\/dist-node\/packages\/cli\/src\/cli\.js$/.test(entry);
+  const pathCommand = findPathCommand("agentmesh");
+  return {
+    path: entry,
+    source: appBundled ? "app" : entry ? "local" : "unknown",
+    version: currentRuntimeVersion(),
+    ...(pathCommand
+      ? { path_command: pathCommand, path_command_app_managed: isAppCommandLineToolShim(pathCommand) }
+      : {}),
+  };
+}
+
+function cliSourceLabel(source: DoctorCliReport["source"]): string {
+  if (source === "app") return "AgentMesh.app";
+  if (source === "local") return "本地构建";
+  return "未知";
+}
+
+function findPathCommand(command: string): string | undefined {
+  for (const directory of (process.env.PATH ?? "").split(path.delimiter)) {
+    if (!directory) continue;
+    const candidate = path.join(directory, command);
+    try {
+      const stats = statSync(candidate);
+      if (stats.isFile() && (stats.mode & 0o111) !== 0) return candidate;
+    } catch {
+      // Not in this directory; keep searching PATH order.
+    }
+  }
+  return undefined;
+}
+
+function isAppCommandLineToolShim(filePath: string): boolean {
+  try {
+    return readFileSync(filePath, "utf-8").slice(0, 400).includes(`# ${AGENTMESH_CLI_SHIM_MARKER}`);
+  } catch {
+    return false;
+  }
+}
+
+function realpathOrSelf(filePath: string): string {
+  try {
+    return realpathSync(filePath);
+  } catch {
+    return filePath;
+  }
 }

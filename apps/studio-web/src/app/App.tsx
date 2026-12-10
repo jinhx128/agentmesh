@@ -118,6 +118,7 @@ import {
   type AgentLifecycleState,
 } from "../features/agents/AgentLifecyclePanel.js";
 import {
+  type CommandLineToolInstallFeedback,
   type DesktopAutoUpdatePreferenceState,
   type SettingsCommandLineToolState,
   type SettingsAboutState,
@@ -949,18 +950,36 @@ export function App(): ReactElement {
     return response;
   }
 
-  async function submitCommandLineToolInstall(): Promise<void> {
+  async function submitCommandLineToolInstall(): Promise<CommandLineToolInstallFeedback | void> {
     if (!apiClient) {
       throw new Error("AgentMesh API is not ready.");
     }
-    const response = await installCommandLineTool(apiClient, {});
+    const response = await installCommandLineTool(apiClient, { action: "install" });
     requireStudioMutationSuccess(response, "命令行工具安装失败");
     if (response.ok && "command_line_tool" in response.payload) {
       setAgentIntegrationsState({
         status: "ready",
         report: response.payload,
       });
+      const warning = response.payload.operation.path_warning;
+      if (warning) {
+        return { pathWarning: warning };
+      }
       return;
+    }
+  }
+
+  async function submitCommandLineToolUninstall(): Promise<void> {
+    if (!apiClient) {
+      throw new Error("AgentMesh API is not ready.");
+    }
+    const response = await installCommandLineTool(apiClient, { action: "uninstall" });
+    requireStudioMutationSuccess(response, "命令行工具卸载失败");
+    if (response.ok && "command_line_tool" in response.payload) {
+      setAgentIntegrationsState({
+        status: "ready",
+        report: response.payload,
+      });
     }
   }
 
@@ -1296,6 +1315,7 @@ export function App(): ReactElement {
                   commandLineTool: {
                     state: settingsCommandLineToolState,
                     onInstall: submitCommandLineToolInstall,
+                    onUninstall: submitCommandLineToolUninstall,
                   },
                   desktopUpdater: {
                     state: desktopUpdaterState,
