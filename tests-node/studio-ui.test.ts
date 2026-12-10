@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -90,15 +90,16 @@ import {
   viewStateLabel,
 } from "../apps/studio-web/src/app/status-labels.js";
 import { StudioThemeProvider } from "../apps/studio-web/src/app/StudioThemeProvider.js";
+import { CatalogView, type CatalogViewState } from "../apps/studio-web/src/features/catalog/CatalogView.js";
 import {
-  buildPresetTomlFromManualFields,
-  buildWorkflowTomlFromManualFields,
-  CatalogView,
   PresetManualFieldsForm,
   TomlRegistrationFields,
   WorkflowManualFieldsForm,
-  type CatalogViewState,
-} from "../apps/studio-web/src/features/catalog/CatalogView.js";
+} from "../apps/studio-web/src/features/catalog/ManualFieldsForms.js";
+import {
+  buildPresetTomlFromManualFields,
+  buildWorkflowTomlFromManualFields,
+} from "../apps/studio-web/src/features/catalog/manual-fields.js";
 import {
   AgentEditForm,
   AgentLifecyclePanel,
@@ -135,6 +136,16 @@ import {
 } from "../apps/studio-web/src/features/manual/ManualView.js";
 import { STUDIO_CSS, STUDIO_HTML, STUDIO_JS } from "../packages/app-server/src/assets.js";
 import { createStudioServer } from "../packages/app-server/src/server.js";
+
+/** CatalogView is split into sibling modules; source assertions must cover all of them. */
+function readCatalogSources(): string {
+  const dir = path.resolve("apps/studio-web/src/features/catalog");
+  return readdirSync(dir)
+    .filter((file) => /\.tsx?$/.test(file))
+    .sort()
+    .map((file) => readFileSync(path.join(dir, file), "utf-8"))
+    .join("\n");
+}
 
 test("Studio fallback serves only a minimal non-legacy shell", async () => {
   const { server, url } = await listen(createStudioServer());
@@ -621,7 +632,7 @@ test("Catalog view renders Mantine tabs, cards, diagnostics and states", () => {
   assert.match(workflowManualFields, /计划/);
   assert.match(workflowManualFields, /审查/);
   assert.match(workflowManualFields, /决策/);
-  const catalogSource = readFileSync(path.resolve("apps/studio-web/src/features/catalog/CatalogView.tsx"), "utf-8");
+  const catalogSource = readCatalogSources();
   const agentLifecyclePanelSource = readFileSync(path.resolve("apps/studio-web/src/features/agents/AgentLifecyclePanel.tsx"), "utf-8");
   assert.match(agentLifecyclePanelSource, /data-studio-section="agent-delete-confirmation-modal"/);
   assert.match(agentLifecyclePanelSource, /setDeleteConfirmationAgent\(agent\)/);
@@ -1005,7 +1016,7 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.doesNotMatch(advancedSettingsSource, /advancedSettingLabel|<Popover|variant="subtle"|label=\{advancedSettingLabel/);
   const agentLifecycleSource = readFileSync(path.resolve("apps/studio-web/src/features/agents/AgentLifecyclePanel.tsx"), "utf-8");
   const agentServerSource = readFileSync(path.resolve("packages/app-server/src/agent-lifecycle.ts"), "utf-8");
-  const catalogViewSource = readFileSync(path.resolve("apps/studio-web/src/features/catalog/CatalogView.tsx"), "utf-8");
+  const catalogViewSource = readCatalogSources();
   const themeSource = readFileSync(path.resolve("apps/studio-web/src/app/StudioThemeProvider.tsx"), "utf-8");
   const copySource = readFileSync(path.resolve("apps/studio-web/src/app/copy.ts"), "utf-8");
   assert.match(themeSource, /Select\.extend\(\{[\s\S]*defaultProps:\s*\{[\s\S]*searchable:\s*true/s);
