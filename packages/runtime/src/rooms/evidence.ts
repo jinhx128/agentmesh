@@ -1,10 +1,10 @@
 import { z } from "zod";
 import { deliveryFailureReason, type RoomState } from "@agentmesh/core";
-import type { RoomStore } from "./store.js";
+import type { RoomStore } from "../member-sessions/store.js";
 import { RoomInvocationIntentSchema, RoomInvocationResultSchema, RoomInvocationStartedSchema } from "../invocations/room.js";
 import { RoomProtocolResultSchema } from "../invocations/protocol.js";
-import { unspawnedRetryIssue } from "./retry.js";
-import { redactRoomContext } from "./context.js";
+import { unspawnedRetryIssue } from "../member-sessions/retry.js";
+import { redactRoomContext } from "../member-sessions/context.js";
 
 /** The view only exposes recorded evidence. A reservation or budget charge is
  * not a process start, and a configured model is not an observed model. */

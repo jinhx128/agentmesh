@@ -2,12 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { roomControlBlocksWork, roomExecutionIsUnresolved, type RoomState } from "@agentmesh/core";
 import { dispatchFlowStage } from "../flow/dispatch.js";
 import { loadStatus } from "../packet/io.js";
-import { reserveRoomCall, roomGoalElapsedMs } from "./budget.js";
-import { RoomService } from "./service.js";
-import { RoomCommandError, activeRoomTurn } from "./tasks.js";
+import { reserveRoomCall, roomGoalElapsedMs } from "../member-sessions/budget.js";
+import { RoomService } from "../member-sessions/service.js";
+import { RoomCommandError, activeRoomTurn } from "../member-sessions/tasks.js";
 import { storageDirectory } from "../fs/transactions.js";
-import { settleRoomControls } from "./controls.js";
-import type { RoomEventDraft } from "./store.js";
+import { settleRoomControls } from "../member-sessions/controls.js";
+import type { RoomEventDraft } from "../member-sessions/store.js";
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 type Input = { executionId: string; idempotencyKey: string; timeoutMs: number; configPath?: string };
 

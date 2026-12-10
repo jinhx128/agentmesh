@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import os from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { RoomInvocationStartedSchema } from "../invocations/room.js";
-import { RoomCommandError, activeRoomTurn } from "./tasks.js";
-import { RoomService } from "./service.js";
+import { RoomCommandError, activeRoomTurn } from "../member-sessions/tasks.js";
+import { RoomService } from "../member-sessions/service.js";
 import { processOwner, processOwnerIsLive } from "../fs/transactions.js";
 
 type Started = ReturnType<typeof RoomInvocationStartedSchema.parse>;
@@ -163,7 +163,7 @@ export class RoomRecoveryService {
         const task = state.tasks.find(item => item.id === turn.taskId);
         if (task && task.state === "running") { task.state = "interrupted"; task.nextStep = "旧回合结果未知，请用户核对后继续或放弃"; task.revision++; }
       }
-      const events: import("./store.js").RoomEventDraft[] = [{ id: randomUUID(), type: "turn.changed", actorId: "user", entityId: turn.id, goalId: turn.goalId, message: reason }];
+      const events: import("../member-sessions/store.js").RoomEventDraft[] = [{ id: randomUUID(), type: "turn.changed", actorId: "user", entityId: turn.id, goalId: turn.goalId, message: reason }];
       this.service.settleAfterTurn(state, (type, entityId, message, goalId = turn.goalId) => events.push({ id: randomUUID(), type, actorId: "user", entityId, goalId, message }));
       return { events, receipt: { status: "accepted", entityId: turn.id, entityRevision: null, reason } };
     });

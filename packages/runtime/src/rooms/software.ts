@@ -5,17 +5,17 @@ import { RoomArtifactVersionSchema, RoomExecutionRefSchema, roomControlBlocksWor
 import { runWorkspaceCheck, WorkspaceCheckRegistrationSchema, WorkspaceCheckResultSchema, type WorkspaceCheckRegistration } from "../invocations/workspace-check.js";
 import { WorkspaceCheckpointService, type WorkspaceCheckpoint } from "../invocations/workspace-checkpoint.js";
 import { captureExecutionBoundary } from "../invocations/execution-boundary.js";
-import { refreshRoomSourceImpacts } from "./context-sources.js";
+import { refreshRoomSourceImpacts } from "../member-sessions/context-sources.js";
 import { captureWorkspaceSnapshot } from "../invocations/workspace-snapshot.js";
 import { InvocationResourcePermits } from "../invocations/resource-permits.js";
-import { RoomService } from "./service.js";
+import { RoomService } from "../member-sessions/service.js";
 import { publishStorageFile, readStorageFile, storageDirectory } from "../fs/transactions.js";
-import { RoomCommandError, activeRoomTurn } from "./tasks.js";
-import { consumeRoomGrant } from "./decisions.js";
-import { settleRoomControls } from "./controls.js";
-import { redactRoomContext } from "./context.js";
-import { roomGoalElapsedMs } from "./budget.js";
-import type { RoomEventDraft } from "./store.js";
+import { RoomCommandError, activeRoomTurn } from "../member-sessions/tasks.js";
+import { consumeRoomGrant } from "../member-sessions/decisions.js";
+import { settleRoomControls } from "../member-sessions/controls.js";
+import { redactRoomContext } from "../member-sessions/context.js";
+import { roomGoalElapsedMs } from "../member-sessions/budget.js";
+import type { RoomEventDraft } from "../member-sessions/store.js";
 
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const bytesHash = (value: Buffer) => createHash("sha256").update(value).digest("hex");

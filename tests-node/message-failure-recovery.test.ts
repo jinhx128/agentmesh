@@ -4,8 +4,8 @@ import { mkdirSync,mkdtempSync,realpathSync,rmSync,writeFileSync } from 'node:fs
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { RoomStore } from '../packages/runtime/src/rooms/store.js';
-import { RoomService } from '../packages/runtime/src/rooms/service.js';
+import { RoomStore } from '../packages/runtime/src/member-sessions/store.js';
+import { RoomService } from '../packages/runtime/src/member-sessions/service.js';
 import { RoomScheduler } from '../packages/runtime/src/rooms/scheduler.js';
 import { RoomInvocationRunner } from '../packages/runtime/src/invocations/room.js';
 import * as evidence from '../packages/runtime/src/rooms/evidence.js';

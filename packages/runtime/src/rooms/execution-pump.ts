@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { RoomService } from "./service.js";
+import { RoomService } from "../member-sessions/service.js";
 import { RoomExecutionService } from "./executions.js";
 import { RoomSoftwareService } from "./software.js";
-import { activeRoomTurn, RoomCommandError } from "./tasks.js";
+import { activeRoomTurn, RoomCommandError } from "../member-sessions/tasks.js";
 import { captureExecutionBoundary } from "../invocations/execution-boundary.js";
 import { storageDirectory } from "../fs/transactions.js";
 const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');

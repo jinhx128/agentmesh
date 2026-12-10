@@ -4,12 +4,12 @@ import path from "node:path";
 import { z } from "zod";
 import { RoomInvocationRunner } from "../invocations/room.js";
 import type { RoomTurnActor } from "../invocations/protocol.js";
-import { RoomService } from "./service.js";
+import { RoomService } from "../member-sessions/service.js";
 import { RoomScheduler } from "./scheduler.js";
-import { RoomMaterialService } from "./materials.js";
+import { RoomMaterialService } from "../member-sessions/materials.js";
 import { RoomRecoveryService, type RoomRecoveryOptions } from "./recovery.js";
-import { pauseRoomForDisabledConfig, type RoomEmitter } from "./controls.js";
-import { activeRoomTurn, closedRoomGoal, pendingRoomControl } from "./tasks.js";
+import { pauseRoomForDisabledConfig, type RoomEmitter } from "../member-sessions/controls.js";
+import { activeRoomTurn, closedRoomGoal, pendingRoomControl } from "../member-sessions/tasks.js";
 import { readStorageFile, replaceStorageFile, storageDirectory, processOwner, processOwnerIsLive, syncStorageDirectory, withStorageTransaction, writeStorageFile } from "../fs/transactions.js";
 
 const OwnerSchema=z.strictObject({pid:z.number().int().positive(),host:z.string(),start:z.string().nullable(),token:z.string().uuid()});
@@ -162,7 +162,7 @@ export class RoomSupervisor {
     const state=this.service.store.read(roomId),goal=state.goals.find(g=>g.id===state.room.currentGoalId);
     if((!goal||closedRoomGoal(goal.state)||goal.state==="paused"||state.controlRequests.some(r=>r.operation.type==="goal.pause"&&r.operation.goalId===goal.id&&pendingRoomControl(r.state)))&&!state.turns.some(t=>["queued","starting","running"].includes(t.state)))return;
     await this.service.store.transact(roomId,{idempotencyKey:`sys.disabled:${state.room.revision}`,commandHash:"d".repeat(64)},s=>{
-      const events:import("./store.js").RoomEventDraft[]=[];
+      const events:import("../member-sessions/store.js").RoomEventDraft[]=[];
       const emit:RoomEmitter=(type,entityId,message,goalId=null)=>events.push({id:randomUUID(),type,actorId:"user",entityId,message,goalId});
       const current=s.goals.find(g=>g.id===s.room.currentGoalId);
       if(current&&!closedRoomGoal(current.state)&&current.state!=="paused"&&!s.controlRequests.some(r=>r.operation.type==="goal.pause"&&r.operation.goalId===current.id&&pendingRoomControl(r.state)))pauseRoomForDisabledConfig(s,current.id,emit);

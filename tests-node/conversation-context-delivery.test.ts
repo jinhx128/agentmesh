@@ -10,7 +10,7 @@ import { NativeConversationRunner } from "../packages/runtime/src/conversations/
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
 import { createConversationAttachmentApi } from "../packages/runtime/src/conversations/attachment-api.js";
-import { RoomMemberSessionStore } from "../packages/runtime/src/rooms/member-session.js";
+import { RoomMemberSessionStore } from "../packages/runtime/src/member-sessions/member-session.js";
 import { ConversationContextDelivery } from "../packages/runtime/src/conversations/context-delivery.js";
 import type { Conversation } from "@agentmesh/core";
 import type { ConversationTurn } from "../packages/runtime/src/conversations/executor.js";

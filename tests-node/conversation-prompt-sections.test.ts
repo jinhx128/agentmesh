@@ -7,7 +7,7 @@ import type { Conversation } from "@agentmesh/core";
 import { buildConversationPrompt, PROTOCOL_REFRESH_TURNS } from "../packages/runtime/src/conversations/prompt.js";
 import { conversationContext } from "../packages/runtime/src/conversations/context.js";
 import { ConversationContextDelivery } from "../packages/runtime/src/conversations/context-delivery.js";
-import { RoomMemberSessionStore } from "../packages/runtime/src/rooms/member-session.js";
+import { RoomMemberSessionStore } from "../packages/runtime/src/member-sessions/member-session.js";
 import type { ConversationTurn } from "../packages/runtime/src/conversations/executor.js";
 import { roundActivity } from "../apps/studio-web/src/features/workspaces/round-activity.js";
 

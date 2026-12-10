@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import type { RoomUserCommand } from "../../../packages/core/src/rooms.js";
-import { RoomStore, type RoomEventDraft } from "../../../packages/runtime/src/rooms/store.js";
-import { RoomService } from "../../../packages/runtime/src/rooms/service.js";
+import { RoomStore, type RoomEventDraft } from "../../../packages/runtime/src/member-sessions/store.js";
+import { RoomService } from "../../../packages/runtime/src/member-sessions/service.js";
 
 /** Synthetic persisted history, never provider-execution evidence. Batch size is
  * deliberately bounded so paging crosses real immutable transaction ancestors. */

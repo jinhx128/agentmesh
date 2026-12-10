@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { roomControlBlocksWork, roomExecutionIsUnresolved, roomTaskIsRunnable, type RoomState } from "@agentmesh/core";
-import { RoomService } from "./service.js";
-import { activeRoomTurn } from "./tasks.js";
-import { reserveRoomCall, roomGoalElapsedMs } from "./budget.js";
-import { roomWorkIsCurrent } from "./wakeups.js";
+import { RoomService } from "../member-sessions/service.js";
+import { activeRoomTurn } from "../member-sessions/tasks.js";
+import { reserveRoomCall, roomGoalElapsedMs } from "../member-sessions/budget.js";
+import { roomWorkIsCurrent } from "../member-sessions/wakeups.js";
 import type { RoomTurnActor } from "../invocations/protocol.js";
 
 type Selection = {
