@@ -8,6 +8,7 @@ import { MessageProgress } from "./MessageProgress.js";
 import { ChevronIcon } from "./WorkspaceIcons.js";
 import { formatElapsed } from "./elapsed.js";
 import { RoundActivity, RoundActivityList, type RoundLog } from "./RoundActivity.js";
+import { useReplyFocus } from "./ReplyFocus.js";
 
 export function executionStatusLabel(execution: MessageExecution): string {
   if (execution.manualClose) return "已结束 · 结果未核实";
@@ -135,8 +136,15 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
   };
   const hasDetails = terminal && (execution.state !== "completed" || !!missingNames || cliFailures.size > 0);
   const compactFailure = !attempt?.cliError && (failureCode === "PROVIDER_RESPONSE_INVALID" || failureCode === "NATIVE_BINDING_CONFIG_CHANGED");
+  // The reason belongs to the member it happened to: only that member's column shows it.
+  const focusedMember = useReplyFocus().participantId;
+  const shownFailures = new Map<string, Set<string>>();
+  for (const [reason, ids] of cliFailures) {
+    const own = focusedMember ? new Set([...ids].filter(id => id === focusedMember)) : ids;
+    if (own.size) shownFailures.set(reason, own);
+  }
   // Members whose reason is already printed above the details.
-  const cliShown = new Set([...cliFailures.values()].flatMap(ids => [...ids]));
+  const cliShown = new Set([...shownFailures.values()].flatMap(ids => [...ids]));
   const coveredByCli = failedSteps.length > 0 && failedSteps.every(step => cliShown.has(step.ownerParticipantId));
   const showNotice = !!notice && !compactFailure && !(missingResult && coveredByCli);
   const open = log ? log.open : detailsOpen ?? (!superseded && !showNotice && cliFailures.size === 0);
@@ -165,7 +173,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     </Group>}
     {needsReply && <Textarea aria-label="补充这条请求" placeholder="补充这条请求，继续原会话上下文" value={reply} onChange={event => setReply(event.currentTarget.value)} autosize minRows={1} maxRows={4} maxLength={65536} disabled={frozen || busy || !!execution.pendingControl}/>}
     {showNotice && <div className="message-session-notice"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg><span>{notice}</span>{canReplace && <button type="button" className="text-action" disabled={frozen || busy} onClick={() => setReplaceConfirm(true)}>新建工具会话</button>}</div>}
-    {cliFailures.size > 0 && <ul className="execution-cli-errors" aria-label="成员报错">{[...cliFailures].map(([reason, ids]) =>
+    {shownFailures.size > 0 && <ul className="execution-cli-errors" aria-label="成员报错">{[...shownFailures].map(([reason, ids]) =>
       <li key={reason}><strong>{[...ids].map(member).join("、")}</strong> · {reason}</li>)}</ul>}
     {terminal && <div className="message-execution-actions">
       <button type="button" className="text-action message-execution-details-toggle" aria-expanded={open} aria-controls={`execution-details-${execution.id}`}

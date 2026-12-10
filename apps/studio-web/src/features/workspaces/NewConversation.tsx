@@ -2,7 +2,7 @@ import { MemberSelect } from "./MemberSelect.js";
 import { FullAccessConfirmation, fullAccessNames, MemberPermissionSelect, PermissionMenu, permissionLevels, levelOf, type PermissionLevel, type SessionPermissionMode } from "./SessionPermissions.js";
 import { MessageActionButton } from "./MessageActionButton.js";
 import { AttachmentPreview } from "./AttachmentPreview.js";
-import { Alert, Button, Group, Stack, Text, Textarea, TextInput, Title } from "@mantine/core";
+import { Alert, Button, Group, Stack, Text, Textarea, Title } from "@mantine/core";
 import { AttachmentPickerButton, attachmentMimeType, draftFileError } from "./AttachmentComposer.js";
 import { useEffect, useRef, useState } from "react";
 import type { StudioApiClient } from "../../api/client.js";
@@ -303,16 +303,12 @@ export function MemberEditor({ member, tools, client, onChange, fixedTool = fals
   const modelField = <MemberSelect className="conversation-member-model" label={<span className="conversation-member-tool-label">模型{modelUnavailable ? <span className="conversation-member-label-hint">当前不可用，请重新选择</span> : fieldHint("model") && <span className="conversation-member-label-hint">{fieldHint("model")}</span>}</span>} comboboxProps={modelComboboxProps} searchable value={modelUnavailable ? null : member.model || null} title={modelUnavailable ? undefined : member.model || undefined} data={catalog?.models ?? []} placeholder={modelUnavailable ? "原模型已不可用，请重新选择" : catalog ? "选择已发现的模型" : directory.loading ? "读取模型目录…" : "暂无模型，请刷新工具"} disabled={!catalog?.models.length} onChange={value => updateProfile({ ...member, model: value ?? "", reasoningEffort: memberReasoningEfforts(catalog, value ?? "").includes(member.reasoningEffort) ? member.reasoningEffort : "none" })} />;
   const reasoningField = <MemberSelect className="conversation-member-reasoning" label={<span className="conversation-member-tool-label">思考强度{effortUnavailable ? <span className="conversation-member-label-hint">当前不可用，请重新选择</span> : reasoningHint && <span className="conversation-member-label-hint is-muted">{reasoningHint}</span>}</span>} comboboxProps={memberComboboxProps} value={member.model && !modelUnavailable ? effortUnavailable ? null : member.reasoningEffort : null} placeholder={modelUnavailable ? "先重新选择模型" : effortUnavailable ? "原思考强度已不可用，请重新选择" : member.model ? undefined : "先选择模型"} data={member.model ? reasoningEfforts.map(value => ({ value, label: value === "none" ? "工具默认" : value })) : []} disabled={!member.model || modelUnavailable} onChange={value => updateProfile({ ...member, reasoningEffort: value ?? "none" })} />;
   const permissionField = !fixedTool && <MemberPermissionSelect value={levelOf(member.permissionMode, false)} sessionLevel={sessionLevel} levels={["read-only", "workspace-write", "full-access"]} toolId={member.toolId} onChange={level => onChange({ ...member, permissionMode: level ? permissionLevels[level].mode : undefined })}/>;
-  const nameField = <TextInput className="conversation-member-name" label={<span className="conversation-member-tool-label">成员名称{fieldHint("name") && <span className="conversation-member-label-hint">{fieldHint("name")}</span>}</span>} placeholder="默认使用模型自动命名" disabled={fixedTool} value={member.nameCustomized === false ? "" : member.name} onChange={event => {
-    const name = event.currentTarget.value;
-    onChange({ ...member, name: name.trim() ? name : defaultMemberName(member.model), nameCustomized: !!name.trim() });
-  }} />;
   const className = `conversation-member-editor${layout === "panel" ? " is-panel" : ""}`;
   if (layout === "panel") return <Stack className={className} gap={0} p={0}>
-    <div className="conversation-member-panel-grid">{toolField}{modelField}{reasoningField}{nameField}{permissionField}</div>
+    <div className="conversation-member-panel-grid">{toolField}{modelField}{reasoningField}{permissionField}</div>
   </Stack>;
   return <Stack className={className} gap="xs" p={plain ? 0 : "sm"} style={plain ? undefined : { border: "1px solid var(--mantine-color-gray-3)", borderRadius: 8 }}>
     <div className="conversation-member-profile-row">{toolField}{modelField}{reasoningField}</div>
-    <div className={`conversation-member-details-row${fixedTool ? " is-single" : ""}`}>{permissionField}{nameField}</div>
+    <div className={`conversation-member-details-row${fixedTool ? " is-single" : ""}`}>{permissionField}</div>
   </Stack>;
 }

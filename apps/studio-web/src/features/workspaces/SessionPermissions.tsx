@@ -41,7 +41,7 @@ export function PermissionMenu({ value, disabled, onChange }: {
         return <Menu.Item key={level} className="session-permission-option" aria-current={selected || undefined}
           onClick={() => { if (!selected) onChange(level); }} rightSection={selected && <CheckIcon size={14}/>}>
           <strong>{permissionLevels[level].label}</strong>
-          <Text size="xs" c={selected ? "workspace.8" : "dimmed"}>{permissionLevels[level].description}</Text>
+          <Text size="xs" c={selected ? "agentmesh.8" : "dimmed"}>{permissionLevels[level].description}</Text>
         </Menu.Item>;
       })}
     </Menu.Dropdown>

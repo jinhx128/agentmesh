@@ -174,10 +174,10 @@ test("React app CSS uses new layout hooks and no legacy selector contract", () =
   assert.match(frontendCss, /\.studio-data-navigator\s*\{[^}]*overflow:\s*hidden/s);
   assert.match(frontendCss, /\.studio-nav-item\s+\.mantine-Button-label\s*\{[^}]*justify-content:\s*flex-start/s);
   assert.match(frontendCss, /\.studio-nav-item-title\s*\{[^}]*text-align:\s*left/s);
-  assert.match(frontendCss, /\.studio-activity-item-shell\s+\.studio-nav-item\s*\{[^}]*border:\s*1px solid var\(--studio-border\);[^}]*border-radius:\s*var\(--studio-radius-control\);[^}]*background:\s*#f8fafb;/s);
+  assert.match(frontendCss, /\.studio-activity-item-shell\s+\.studio-nav-item\s*\{[^}]*border:\s*1px solid var\(--studio-border\);[^}]*border-radius:\s*var\(--studio-radius-control\);[^}]*background:\s*var\(--studio-n-0\);/s);
   assert.match(frontendCss, /\.studio-activity-item-shell\s*\+\s*\.studio-activity-item-shell\s*\{[^}]*margin-top:\s*2px;/s);
-  assert.match(frontendCss, /\.studio-activity-item-shell\s+\.studio-nav-item:hover\s*\{[^}]*border-color:\s*var\(--studio-border-strong\);[^}]*background:\s*#f3f6f8;[^}]*box-shadow:\s*none;/s);
-  assert.match(frontendCss, /\.studio-activity-item-shell\s+\.studio-nav-item\[aria-current="true"\]\s*\{[^}]*border-color:\s*rgb\(62 184 200 \/ 38%\)\s*!important;[^}]*background:\s*var\(--studio-primary-soft\)\s*!important;/s);
+  assert.match(frontendCss, /\.studio-activity-item-shell\s+\.studio-nav-item:hover\s*\{[^}]*border-color:\s*var\(--studio-border-strong\);[^}]*background:\s*var\(--studio-n-1\);[^}]*box-shadow:\s*none;/s);
+  assert.match(frontendCss, /\.studio-activity-item-shell\s+\.studio-nav-item\[aria-current="true"\]\s*\{[^}]*border-color:\s*color-mix\(in srgb, var\(--studio-p-3\) 38%, transparent\)\s*!important;[^}]*background:\s*var\(--studio-primary-soft\)\s*!important;/s);
   assert.match(frontendCss, /\.studio-auto-refresh-select\s*\{[^}]*flex:\s*0 0 44px/s);
   assert.match(frontendCss, /\.studio-auto-refresh-select\s+\.mantine-Select-input\s*\{/);
   assert.match(frontendCss, /\.studio-auto-refresh-option\[data-combobox-selected\]\s*\{[^}]*background:\s*var\(--studio-primary-soft\);[^}]*color:\s*var\(--studio-primary-ink\);/s);
@@ -245,7 +245,7 @@ test("React app CSS uses new layout hooks and no legacy selector contract", () =
   assert.doesNotMatch(frontendCss, /\.run-workspace-side\s+\.artifact-sidebar-panel\s*\{[^}]*min-height:\s*calc\(100vh - 244px\);/s);
   assert.match(frontendCss, /\.mantine-Tabs-list\s*\{[^}]*width:\s*fit-content/s);
   assert.match(frontendCss, /\.mantine-Tabs-list::before\s*\{[^}]*display:\s*none/s);
-  assert.match(frontendCss, /\.mantine-Tabs-tab\[data-active\]\s*\{[^}]*background:\s*#ffffff/s);
+  assert.match(frontendCss, /\.mantine-Tabs-tab\[data-active\]\s*\{[^}]*background:\s*#fff/s);
   assert.match(frontendCss, /\.mantine-Tabs-tab\[data-active\]::after\s*\{[^}]*display:\s*none/s);
   assert.match(frontendCss, /\.manual-section-tabs\s*>\s*\.mantine-Tabs-list\s*\{[^}]*position:\s*sticky;/s);
   assert.match(frontendCss, /\.manual-section-tabs\s*>\s*\.mantine-Tabs-list\s*\{[^}]*top:\s*0;/s);
@@ -260,7 +260,7 @@ test("React app CSS uses new layout hooks and no legacy selector contract", () =
   assert.match(frontendCss, /--studio-workflow-node-width:\s*132px;/);
   assert.match(frontendCss, /--studio-workflow-node-min-height:\s*72px;/);
   assert.match(frontendCss, /--studio-flow-connector-width:\s*28px;/);
-  assert.match(frontendCss, /--studio-flow-connector-color:\s*#6f7f96;/);
+  assert.match(frontendCss, /--studio-flow-connector-color:\s*var\(--studio-n-6\);/);
   assert.match(frontendCss, /\.workflow-nodes,\s*\.artifact-flow\s*\{[^}]*display:\s*flex/s);
   assert.match(frontendCss, /\.workflow-nodes,\s*\.artifact-flow\s*\{[^}]*flex-wrap:\s*nowrap/s);
   assert.match(frontendCss, /\.workflow-nodes,\s*\.artifact-flow\s*\{[^}]*overflow-x:\s*auto/s);
@@ -306,7 +306,7 @@ test("React app CSS uses new layout hooks and no legacy selector contract", () =
   assert.match(frontendCss, /\.artifact-info-item\s*\{[^}]*align-items:\s*center;/s);
   assert.match(frontendCss, /\.artifact-info-label\s*\{[^}]*white-space:\s*nowrap;/s);
   assert.match(frontendCss, /\.artifact-preview-drawer-main\s+\.artifact-info-item\s*\{[^}]*padding:\s*4px 7px;/s);
-  assert.match(frontendCss, /\.artifact-preview-drawer-main\s+\.artifact-info-value\s*\{[^}]*font-size:\s*13px;/s);
+  assert.match(frontendCss, /\.artifact-preview-drawer-main\s+\.artifact-info-value\s*\{[^}]*font-size:\s*var\(--studio-fs-md\);/s);
   assert.match(frontendCss, /\.artifact-preview-drawer-main\s+\.artifact-info-panel,\s*\.artifact-preview-drawer-main\s+\.studio-code-block,\s*\.artifact-preview-drawer-main\s+\.artifact-markdown\s*\{[^}]*width:\s*100%;/s);
   assert.doesNotMatch(frontendCss, /\.artifact-preview-drawer-gutter/);
   assert.match(frontendCss, /\.artifact-sidebar-item\s*\{[^}]*min-height:\s*42px;/s);
@@ -349,23 +349,28 @@ test("Studio silver theme exposes canonical tokens", () => {
   const gitignoreSource = readFileSync(path.join(process.cwd(), ".gitignore"), "utf-8");
 
   for (const token of [
-    "--studio-canvas: #edf0f3",
+    "--studio-canvas: var(--studio-n-1)",
     "--studio-surface: #ffffff",
-    "--studio-ink: #1d2937",
-    "--studio-muted: #5e6b77",
-    "--studio-primary: #3eb8c8",
-    "--studio-primary-ink: #1f6570",
-    "--studio-success: #46b978",
-    "--studio-warning: #e4a63d",
-    "--studio-danger: #dc6666",
+    "--studio-ink: var(--studio-n-9)",
+    "--studio-muted: var(--studio-n-7)",
+    "--studio-primary: var(--studio-p-6)",
+    "--studio-primary-ink: var(--studio-p-7)",
+    "--studio-success: var(--studio-ok-7)",
+    "--studio-warning: var(--studio-warn-6)",
+    "--studio-danger: var(--studio-danger-6)",
+    "--studio-p-6: var(--mantine-color-agentmesh-6)",
+    "--studio-n-9: var(--mantine-color-gray-9)",
     "--studio-radius-shell: 18px",
     "--studio-motion-fast: 140ms",
   ]) {
     assert.ok(frontendCss.includes(token), `missing silver UI token: ${token}`);
   }
   assert.doesNotMatch(frontendCss, /#fbf7f4/i);
-  assert.match(themeSource, /const agentmeshCyan: MantineColorsTuple/);
-  assert.match(themeSource, /"#3eb8c8"/i);
+  assert.match(themeSource, /const agentmeshCoral: MantineColorsTuple/);
+  assert.match(themeSource, /"#c4403a"/i);
+  assert.match(themeSource, /primaryColor:\s*"agentmesh"/);
+  assert.doesNotMatch(themeSource, /primaryColor:\s*"workspace"/);
+  assert.doesNotMatch(frontendCss, /--studio-primary:\s*#/);
   assert.match(themeSource, /defaultRadius:\s*"md"/);
   assert.match(themeSource, /autoContrast:\s*true/);
   assert.match(themeSource, /primaryShade:\s*\{[\s\S]*light:\s*6/);

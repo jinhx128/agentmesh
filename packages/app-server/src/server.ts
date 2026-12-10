@@ -953,7 +953,7 @@ export function handleStudioRequest(
         });
       });
   }
-  if (options.assetDir && url.pathname.startsWith("/assets/")) {
+  if (options.assetDir && (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/brand/"))) {
     if (!requireMethod(request, response, "GET")) {
       return;
     }
