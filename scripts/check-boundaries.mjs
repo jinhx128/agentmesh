@@ -5,6 +5,27 @@ import ts from "typescript";
 const root = process.cwd();
 const failures = [];
 
+/** rooms/ is a frozen legacy domain (see its README). Only these existing callers
+ * may keep importing it; new code must not, so the domain can be deleted whole. */
+const LEGACY_ROOMS_IMPORTERS = new Set([
+  "packages/app-server/src/discovery-worker.ts",
+  "packages/app-server/src/discovery.ts",
+  "packages/app-server/src/room-commands.ts",
+  "packages/app-server/src/room-events.ts",
+  "packages/app-server/src/room-views.ts",
+  "packages/app-server/src/rooms.ts",
+  "packages/app-server/src/server.ts",
+  "packages/runtime/src/conversations/binding-retry.ts",
+  "packages/runtime/src/conversations/cli-error.ts",
+  "packages/runtime/src/conversations/context-delivery.ts",
+  "packages/runtime/src/conversations/context-read.ts",
+  "packages/runtime/src/conversations/native-runner.ts",
+  "packages/runtime/src/index.ts",
+  "packages/runtime/src/invocations/protocol.ts",
+  "packages/runtime/src/invocations/repair.ts",
+  "packages/runtime/src/invocations/room.ts",
+]);
+
 for (const filePath of sourceFiles(["packages", "apps"])) {
   const relativePath = path.relative(root, filePath).split(path.sep).join("/");
   const content = readFileSync(filePath, "utf-8");
@@ -55,6 +76,7 @@ for (const filePath of sourceFiles(["packages", "apps"])) {
       "apps and SDK must not import the runtime package surface",
     );
   }
+  assertRoomsBoundary(relativePath, content);
 }
 
 if (failures.length > 0) {
@@ -66,6 +88,18 @@ function assertNoMatch(filePath, content, pattern, message) {
   const match = content.match(pattern);
   if (match) {
     failures.push(`${filePath}: ${message}: ${match[0]}`);
+  }
+}
+
+function assertRoomsBoundary(filePath, content) {
+  if (LEGACY_ROOMS_IMPORTERS.has(filePath) || filePath.startsWith("packages/runtime/src/rooms/")) {
+    return;
+  }
+  const pattern = /(?:from\s+|import\(\s*)["']([^"']*\/rooms\/[^"']*)["']/g;
+  let match;
+  while ((match = pattern.exec(content)) !== null) {
+    failures.push(`${filePath}: new code must not import the frozen legacy rooms domain: ${match[1]}`);
+    return;
   }
 }
 
