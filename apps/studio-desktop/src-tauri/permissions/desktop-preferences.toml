@@ -5,8 +5,8 @@ commands.allow = ["get_desktop_preferences", "set_desktop_preferences"]
 
 [[permission]]
 identifier = "allow-desktop-lifecycle"
-description = "Allows the trusted Desktop UI to request, confirm or cancel an explicit stop of the shared runtime."
-commands.allow = ["desktop_stop_request", "desktop_stop_authorize", "desktop_stop_release", "desktop_stop_state", "desktop_quit_cancel", "desktop_quit_confirm", "desktop_quit_presented"]
+description = "Allows the trusted Desktop UI to request, confirm or cancel an explicit stop of the shared runtime, and to answer a quit while conversations run."
+commands.allow = ["desktop_stop_request", "desktop_stop_authorize", "desktop_stop_release", "desktop_stop_state", "desktop_quit_cancel", "desktop_quit_confirm", "desktop_quit_presented", "desktop_quit_hold", "desktop_quit_answer"]
 
 [[permission]]
 identifier = "allow-workspace-directory-picker"

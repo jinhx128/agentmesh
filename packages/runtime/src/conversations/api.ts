@@ -6,7 +6,7 @@ import type { RuntimeServiceContext } from "../service/types.js";
 import { ConversationStorage, type ConversationStorageOptions } from "./storage.js";
 import { prepareBindingRetry } from "./binding-retry.js";
 import { conversationMessageEvidence } from "./evidence.js";
-import { ConversationControlError as ApiError, applyMemberControl, assertConversationQuiescent, profileHash, memberRemovalImpact, replaceParticipantEpoch, requestConversationControl } from "./lifecycle.js";
+import { ConversationControlError as ApiError, applyMemberControl, assertConversationQuiescent, profileHash, memberRemovalImpact, replaceParticipantEpoch, requestConversationControl, conversationBusy } from "./lifecycle.js";
 import { visibleConversationMessages } from "./context.js";
 import { attachmentAccess } from "./attachments.js";
 import { queueCoordinatedRetry } from "./coordinated-retry.js";
@@ -186,6 +186,33 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
       if(await handleWorkspaceFiles(request,response,store,update))return true;
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
       if (!/^\/api\/v1\/(workspaces|conversations)(\/|$)/.test(url.pathname)) return false;
+      // Conversations that would keep calling members after the Desktop app quits. Pausing them is
+      // what quitting the app does; CLI calls, runs and flows are separate work and are not listed.
+      const busyList = url.pathname === "/api/v1/conversations" && request.method === "GET" && url.searchParams.get("view") === "busy";
+      if (busyList || url.pathname === "/api/v1/conversations/pause-busy") {
+        try {
+          if (stopping) throw new ApiError(503, "SERVICE_DRAINING");
+          if (!busyList && request.method !== "POST") throw new ApiError(405, "METHOD_NOT_ALLOWED");
+          const values = (await serialize(async () => { await initialize(); return store.list(); })).filter(conversationBusy);
+          const rows = values.map(value => ({ workspaceId: value.workspaceId, id: value.id, title: value.title }));
+          if (busyList) { json(response, 200, { busy: rows }); return true; }
+          const failed: typeof rows = [];
+          for (const row of rows) {
+            try {
+              await update(row.workspaceId, row.id, value => {
+                // Already stopping, or it finished since the list was read.
+                if (!conversationBusy(value) || value.pendingControl) return;
+                requestConversationControl(value, "pause", `desktop-quit-${randomUUID()}`);
+              }, "conversation.pause", { source: "desktop.quit" });
+            } catch { failed.push(row); }
+          }
+          json(response, 200, { paused: rows.length - failed.length, failed });
+        } catch (error) {
+          if (error instanceof ApiError) json(response, error.status, { code: error.code });
+          else json(response, 503, { code: "AUTHORITY_UNAVAILABLE" });
+        }
+        return true;
+      }
       try {
         if (stopping) throw new ApiError(503, "SERVICE_DRAINING");
         const result = await serialize(async () => {

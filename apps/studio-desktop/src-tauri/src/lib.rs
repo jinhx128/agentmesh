@@ -88,11 +88,58 @@ struct DesktopQuitState {
     claim: u64,
     /// A quit arrived during a claimed stop; it runs as a plain quit if the stop does not finish.
     quit_deferred: bool,
+    /// The page is checking for running conversations, or the user is deciding in its quit dialog.
+    asking: bool,
+    /// Bumped on every quit request, so only the page's answer to the latest one counts.
+    ask: u64,
+    /// The page showed its dialog; from then on only the user's answer ends the request.
+    held: bool,
+    /// The user (or the page, finding no running conversation) agreed to quit; quits detach now.
+    confirmed: bool,
 }
 
+/// What a quit request does next.
+#[derive(Debug, PartialEq)]
+enum QuitStep { Exiting, Wait, Detach, Ask(u64) }
+
 impl DesktopQuitState {
+    /// A quit first asks the page whether a conversation is running; a confirmed quit, or one
+    /// during a claimed stop, takes the plain detach path.
+    fn request_quit(&mut self) -> QuitStep {
+        if self.exiting { return QuitStep::Exiting; }
+        // The page is already checking or the user is deciding; the pending answer covers this quit too.
+        if self.asking { return QuitStep::Wait; }
+        if !self.confirmed && !self.detaching && !self.stopping {
+            self.asking = true;
+            self.held = false;
+            self.ask += 1;
+            return QuitStep::Ask(self.ask);
+        }
+        if self.begin_detach() { QuitStep::Detach } else { QuitStep::Wait }
+    }
+
+    fn hold_quit(&mut self, ask: u64) -> bool {
+        if !self.asking || self.ask != ask { return false; }
+        self.held = true;
+        true
+    }
+
+    fn answer_quit(&mut self, ask: u64, quit: bool) -> bool {
+        if !self.asking || self.ask != ask { return false; }
+        self.asking = false;
+        self.held = false;
+        self.confirmed = quit;
+        true
+    }
+
+    /// A page that neither answered nor showed its dialog in time must not keep the app open.
+    fn expire_quit(&mut self, ask: u64) -> bool {
+        if !self.asking || self.held || self.ask != ask { return false; }
+        self.answer_quit(ask, true)
+    }
+
     fn begin_stop(&mut self) -> Option<u64> {
-        if self.pending || self.exiting || self.detaching { return None; }
+        if self.pending || self.exiting || self.detaching || self.asking { return None; }
         self.generation += 1;
         self.pending = true;
         self.presented = false;
@@ -208,13 +255,77 @@ fn detach_proxy(app: &AppHandle, deadline: Instant) -> Result<(), String> {
     }
 }
 
+/// How long the page may take to check for running conversations before the quit goes ahead.
+const QUIT_ASK_TIMEOUT: Duration = Duration::from_secs(3);
+
 /// Returns true when exit was already authorized, so a system quit may terminate now.
 /// It never replies to AppKit synchronously: a reply is only valid after
 /// `applicationShouldTerminate:` has returned `NSTerminateLater`.
 fn request_desktop_quit(app: &AppHandle) -> bool {
-    let (started, exiting) = app.state::<Mutex<DesktopQuitState>>().lock()
-        .map(|mut quit| (quit.begin_detach(), quit.exiting)).unwrap_or((false, false));
-    if !started { return exiting; }
+    let step = app.state::<Mutex<DesktopQuitState>>().lock().map(|mut quit| quit.request_quit()).unwrap_or(QuitStep::Wait);
+    match step {
+        QuitStep::Exiting => true,
+        QuitStep::Wait => false,
+        QuitStep::Detach => { start_detach(app); false }
+        QuitStep::Ask(ask) => { ask_page_before_quit(app, ask); false }
+    }
+}
+
+/// Only running conversations need the user's answer; CLI calls, runs and flows keep going on
+/// their own. The page answers at once when nothing is running, and a page that cannot answer
+/// in time (still loading, local service unreachable) does not keep the app open.
+fn ask_page_before_quit(app: &AppHandle, ask: u64) {
+    quit_log(app, "quit requested; asking the page about running conversations");
+    let emitted = app.get_webview_window("main").map(|window| window.emit("agentmesh:quit-requested", ask).is_ok()).unwrap_or(false);
+    if !emitted {
+        let confirmed = app.state::<Mutex<DesktopQuitState>>().lock().map(|mut quit| quit.answer_quit(ask, true)).unwrap_or(false);
+        if confirmed { request_desktop_quit(app); }
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        std::thread::sleep(QUIT_ASK_TIMEOUT);
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let expired = handle.state::<Mutex<DesktopQuitState>>().lock().map(|mut quit| quit.expire_quit(ask)).unwrap_or(false);
+            if expired {
+                quit_log(&handle, "the page did not answer the quit check in time; quitting");
+                request_desktop_quit(&handle);
+            }
+        });
+    });
+}
+
+/// The page found running conversations and shows its dialog; the quit now waits for the user.
+#[tauri::command]
+fn desktop_quit_hold(app: AppHandle, ask: u64) -> bool {
+    let held = app.state::<Mutex<DesktopQuitState>>().lock().map(|mut quit| quit.hold_quit(ask)).unwrap_or(false);
+    if held {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    }
+    held
+}
+
+/// The page's answer: quit (after it paused the running conversations), or keep the app open.
+/// A cancelled system quit is answered so AppKit stops waiting.
+#[tauri::command]
+fn desktop_quit_answer(app: AppHandle, ask: u64, quit: bool) -> Result<(), String> {
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let answered = handle.state::<Mutex<DesktopQuitState>>().lock().map(|mut state| state.answer_quit(ask, quit)).unwrap_or(false);
+        if !answered { return; }
+        if quit { request_desktop_quit(&handle); return; }
+        quit_log(&handle, "quit cancelled in the page");
+        #[cfg(target_os = "macos")]
+        { macos_quit::reply(false); }
+    }).map_err(|e| e.to_string())
+}
+
+fn start_detach(app: &AppHandle) {
     let requested = Instant::now();
     let deadline = requested + DETACH_TIMEOUT;
     quit_log(app, "quit requested; detaching the proxy");
@@ -228,7 +339,6 @@ fn request_desktop_quit(app: &AppHandle) -> bool {
             quit_log(&app, &format!("quit could not reach the main thread: {error}"));
         }
     });
-    false
 }
 
 #[tauri::command]
@@ -503,6 +613,8 @@ pub fn run() {
             desktop_quit_cancel,
             desktop_quit_presented,
             desktop_quit_confirm,
+            desktop_quit_hold,
+            desktop_quit_answer,
             desktop_drop_file_chunk,
             desktop_drop_file_release,
             desktop_open_workspace_file,
@@ -1050,7 +1162,51 @@ mod tests {
         write_desktop_preferences,
         DesktopPreferences,
         DesktopQuitState,
+        QuitStep,
     };
+
+    #[test]
+    fn a_quit_asks_the_page_once_and_only_its_latest_answer_counts() {
+        let mut quit = DesktopQuitState::default();
+        assert_eq!(quit.request_quit(), QuitStep::Ask(1));
+        assert_eq!(quit.request_quit(), QuitStep::Wait, "a second Cmd+Q while the page checks does not ask again");
+        assert_eq!(quit.begin_stop(), None, "no stop dialog while the quit check is open");
+        assert!(!quit.answer_quit(0, true), "an answer to an older request is ignored");
+        assert!(quit.answer_quit(1, true));
+        assert_eq!(quit.request_quit(), QuitStep::Detach);
+        assert_eq!(quit.request_quit(), QuitStep::Wait);
+    }
+
+    #[test]
+    fn a_cancelled_quit_asks_again_next_time() {
+        let mut quit = DesktopQuitState::default();
+        assert_eq!(quit.request_quit(), QuitStep::Ask(1));
+        assert!(quit.hold_quit(1));
+        assert!(quit.answer_quit(1, false));
+        assert!(!quit.detaching);
+        assert_eq!(quit.request_quit(), QuitStep::Ask(2));
+    }
+
+    #[test]
+    fn only_an_unshown_quit_check_expires() {
+        let mut quit = DesktopQuitState::default();
+        assert_eq!(quit.request_quit(), QuitStep::Ask(1));
+        assert!(quit.hold_quit(1));
+        assert!(!quit.expire_quit(1), "the user is deciding; time does not decide for them");
+        assert!(quit.answer_quit(1, false));
+        assert_eq!(quit.request_quit(), QuitStep::Ask(2));
+        assert!(!quit.hold_quit(1), "a stale page cannot hold the newer request");
+        assert!(quit.expire_quit(2), "a page that never answered does not keep the app open");
+        assert_eq!(quit.request_quit(), QuitStep::Detach);
+    }
+
+    #[test]
+    fn a_quit_during_a_claimed_stop_skips_the_check_and_waits_for_the_stop() {
+        let mut quit = DesktopQuitState { pending: true, presented: true, ..Default::default() };
+        assert!(quit.authorize_stop().is_some());
+        assert_eq!(quit.request_quit(), QuitStep::Wait);
+        assert!(quit.quit_deferred);
+    }
 
     #[test]
     fn nothing_new_starts_after_exit_was_authorized() {

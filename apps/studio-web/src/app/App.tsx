@@ -16,6 +16,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactEle
 import { useStudioCopy, type StudioCopyKey } from "./copy.js";
 import { RoomPage } from "../features/rooms/RoomPage.js";
 import { DesktopQuitDialog } from "../features/desktop/DesktopQuitDialog.js";
+import { ConversationQuitDialog } from "../features/desktop/ConversationQuitDialog.js";
 import {
   requireStudioMutationSuccess,
   showStudioError,
@@ -1068,6 +1069,7 @@ export function App(): ReactElement {
       padding={0}
     >
       <DesktopQuitDialog />
+      <ConversationQuitDialog />
       <AppShell.Navbar className="studio-navbar" data-studio-section="activity-navigator">
         <Stack gap="sm" h="100%" p="md">
           <Paper className="studio-brand-panel" withBorder p="md" radius="md" data-studio-section="workspace-brand">
