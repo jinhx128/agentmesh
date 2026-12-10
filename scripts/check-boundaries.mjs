@@ -5,20 +5,22 @@ import ts from "typescript";
 const root = process.cwd();
 const failures = [];
 
-/** rooms/ is a frozen legacy domain (see its README). Only these existing callers
- * may keep importing it; new code must not, so the domain can be deleted whole. */
+/** rooms/ is a frozen legacy domain (see its README). It is now orphaned code
+ * with no external callers. The white list below is kept for reference only;
+ * those files no longer import from rooms/. */
 const LEGACY_ROOMS_IMPORTERS = new Set([
-  "packages/app-server/src/discovery-worker.ts",
-  "packages/app-server/src/discovery.ts",
-  "packages/runtime/src/conversations/binding-retry.ts",
-  "packages/runtime/src/conversations/cli-error.ts",
-  "packages/runtime/src/conversations/context-delivery.ts",
-  "packages/runtime/src/conversations/context-read.ts",
-  "packages/runtime/src/conversations/native-runner.ts",
-  "packages/runtime/src/index.ts",
-  "packages/runtime/src/invocations/protocol.ts",
-  "packages/runtime/src/invocations/repair.ts",
-  "packages/runtime/src/invocations/room.ts",
+  // Historical references - all migrated to member-sessions/
+  // "packages/app-server/src/discovery-worker.ts",
+  // "packages/app-server/src/discovery.ts",
+  // "packages/runtime/src/conversations/binding-retry.ts",
+  // "packages/runtime/src/conversations/cli-error.ts",
+  // "packages/runtime/src/conversations/context-delivery.ts",
+  // "packages/runtime/src/conversations/context-read.ts",
+  // "packages/runtime/src/conversations/native-runner.ts",
+  // "packages/runtime/src/index.ts", // exports removed
+  // "packages/runtime/src/invocations/protocol.ts",
+  // "packages/runtime/src/invocations/repair.ts",
+  // "packages/runtime/src/invocations/room.ts",
 ]);
 
 for (const filePath of sourceFiles(["packages", "apps"])) {
