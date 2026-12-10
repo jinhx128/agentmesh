@@ -133,3 +133,32 @@ test("restart freezes a full conversation without blocking runtime startup or gr
     await assert.rejects(finalClient.show(ws.id, c.conversationId), /NOT_FOUND/);
   } finally { await service.close().catch(() => {}); rmSync(root, { recursive: true, force: true }); }
 });
+
+test("a resident service from another data version opens the mismatch page instead of a blank window", async () => {
+  const temp = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-mismatch-")));
+  const workspacePath = path.join(temp, "workspace"); mkdirSync(workspacePath);
+  const assetDir = path.join(temp, "assets"); mkdirSync(assetDir);
+  writeFileSync(path.join(assetDir, "index.html"), "<!doctype html><title>Mismatch</title>");
+  const runtimeDirectory = path.join(temp, "runtime");
+  const api = createConversationApi({ root: path.join(temp, "client-v1") });
+  const service = await runRuntimeService({ directory: runtimeDirectory, handler: api.handle, onStart: api.start, onStop: api.stop });
+  let proxy: Awaited<ReturnType<typeof startDesktopRuntimeProxy>> | undefined;
+  try {
+    const ownerFile = path.join(runtimeDirectory, "OWNER.json");
+    const stale = JSON.parse(readFileSync(ownerFile, "utf8")); stale.dataVersion = 1;
+    writeFileSync(ownerFile, JSON.stringify(stale), { mode: 0o600 });
+    proxy = await startDesktopRuntimeProxy({ workspace: workspacePath, assetDir, authToken: "token", runtimeDirectory });
+    const headers = { cookie: "agentmesh_studio_token=token" };
+    const status = await fetch(`${proxy.url}/api/desktop/runtime-status`, { headers });
+    assert.equal(status.status, 200);
+    const body = await status.json() as { state: string; owner: { dataVersion: number } };
+    assert.equal(body.state, "mismatch");
+    assert.equal(body.owner.dataVersion, 1);
+    const blocked = await fetch(`${proxy.url}/api/v1/conversations`, { headers });
+    assert.equal(blocked.status, 503);
+    assert.equal((await blocked.json() as { code: string }).code, "RUNTIME_VERSION_MISMATCH");
+    const page = await fetch(`${proxy.url}/`);
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /Mismatch/);
+  } finally { await proxy?.close().catch(() => {}); await service.close().catch(() => {}); rmSync(temp, { recursive: true, force: true }); }
+});

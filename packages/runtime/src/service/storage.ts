@@ -3,6 +3,7 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSy
 import os from "node:os";
 import path from "node:path";
 import { agentMeshDataPath } from "../home.js";
+import { currentRuntimeVersion } from "../packet/compatibility.js";
 import { replaceRoomFile, roomProcessOwner, roomProcessOwnerIsLive, syncRoomDirectory, withRoomTransaction, writeRoomFile } from "../rooms/transactions.js";
 import { RUNTIME_DATA_VERSION, RUNTIME_PROTOCOL_VERSION, type RuntimeOwnerRecord, type RuntimeServiceEndpoint, type RuntimeServiceScope } from "./types.js";
 
@@ -69,7 +70,11 @@ export function readOwner(directory: string): RuntimeOwnerRecord | null {
       || !(value.owner.start === null || typeof value.owner.start === "string" && value.owner.start.length > 0)
       || !(value.url === null || typeof value.url === "string" && /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(value.url) && new URL(value.url).origin === value.url)
       || !value.tokens || !["service", "control", "read"].every(scope => typeof value.tokens[scope as RuntimeServiceScope] === "string" && /^[a-f0-9]{64}$/.test(value.tokens[scope as RuntimeServiceScope]))
-      || new Set(Object.values(value.tokens)).size !== 3) throw new Error("Invalid runtime owner metadata; ownership cannot be safely determined.");
+      || new Set(Object.values(value.tokens)).size !== 3
+      || !(value.build === undefined || (value.build && typeof value.build === "object"
+        && typeof value.build.version === "string" && value.build.version.length > 0 && value.build.version.length <= 64
+        && typeof value.build.entrypoint === "string" && value.build.entrypoint.length <= 4096
+        && Object.keys(value.build).length === 2 && Object.keys(value.build).every(key => key === "version" || key === "entrypoint")))) throw new Error("Invalid runtime owner metadata; ownership cannot be safely determined.");
   return value;
 }
 /** The writer fence is authoritative; OWNER.json is replaceable discovery.
@@ -124,6 +129,9 @@ function replacePrivate(directory: string, name: string, value: unknown): void {
     replaceRoomFile(temporary, path.join(directory, name)); created = false;
   } finally { if (created) unlinkSync(temporary); }
 }
+function buildVersion(): string {
+  try { return currentRuntimeVersion(); } catch { return "unknown"; }
+}
 export async function claimOwner(directory: string): Promise<RuntimeOwnerRecord> {
   return withRoomTransaction(directory, () => {
     const writer = readWriter(directory);
@@ -144,6 +152,7 @@ export async function claimOwner(directory: string): Promise<RuntimeOwnerRecord>
       protocolVersion: RUNTIME_PROTOCOL_VERSION, dataVersion: RUNTIME_DATA_VERSION,
       instanceId: randomUUID(), epoch, owner, url: null,
       tokens: { service: token(), control: token(), read: token() },
+      build: { version: buildVersion(), entrypoint: process.argv[1] ?? "" },
     };
     replacePrivate(directory, "EPOCH.json", { epoch });
     replacePrivate(directory, "WRITER.json", writerFor(record));

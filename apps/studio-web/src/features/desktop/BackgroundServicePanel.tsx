@@ -46,6 +46,9 @@ export function BackgroundServicePanel({ client }: { client: StudioApiClient }) 
       </Group>
       <Text size="sm">退出应用不会停止后台服务，CLI 和其他窗口的工作会继续执行。服务没有工作且空闲 5 分钟后自动退出。</Text>
       <Text size="sm" c="dimmed">{impact ? `当前进行中 ${impact.activeCalls} 项，待核对 ${impact.unknownCalls} 项。` : retrying ? "暂时无法读取后台状态，本地服务恢复后会自动继续…" : "正在读取后台状态…"}</Text>
+      {impact?.build && <Text size="xs" c="dimmed" data-testid="background-service-build" title={impact.build.entrypoint}>
+        {`服务版本 ${impact.build.version} · 数据版本 ${impact.dataVersion ?? "未知"} · 来源 ${impact.build.entrypoint.split("/").slice(-2).join("/")}`}
+      </Text>}
       {error && <Alert color="red">{error}</Alert>}
     </Stack>
   </Paper>;

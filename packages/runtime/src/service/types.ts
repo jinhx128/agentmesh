@@ -28,6 +28,7 @@ export interface RuntimeServiceStatus extends Partial<RuntimeServiceIdentity> {
   clients?: number;
   stopping?: boolean;
   reason?: string;
+  build?: RuntimeBuild;
 }
 export interface RuntimeServiceLocation { directory?: string; timeoutMs?: number }
 export interface RuntimeWorkImpact {
@@ -38,6 +39,7 @@ export interface RuntimeWorkImpact {
 export interface RuntimeServiceImpact extends RuntimeServiceIdentity, RuntimeWorkImpact {
   clients: number;
   stopping: boolean;
+  build?: RuntimeBuild;
 }
 export type RuntimeCliWorkerCommand = "call" | "run" | "flow.run" | "flow.dispatch" | "flow.retry" | "flow.resume" | "flow.attach" | "flow.prompt" | "flow.status" | "flow.events" | "calls.mark" | "calls.select" | "packet.validate" | "packet.status" | "packet.events" | "packet.artifacts" | "release-check.summary";
 export interface RuntimeCliWorkerResult { stdout: string; stderr: string; exitCode: number | null; truncated: boolean; status?: "completed" | "cancelled" | "unknown"; code?: string }
@@ -69,4 +71,11 @@ export interface RuntimeOwnerRecord extends RuntimeServiceIdentity {
   owner: ReturnType<typeof roomProcessOwner>;
   url: string | null;
   tokens: Record<RuntimeServiceScope, string>;
+  /** Which install started this owner. Absent on owners started before the field existed. */
+  build?: RuntimeBuild;
+}
+/** Identifies the code the owner runs, so an App upgrade can tell whether the resident service is stale. */
+export interface RuntimeBuild {
+  version: string;
+  entrypoint: string;
 }

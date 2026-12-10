@@ -100,6 +100,8 @@ v1.0.2 是 1.0 的修复版本：桌面端在运行记录、设置与使用手�
 从 1.0.3 起运行时数据版本为 2。CLI 与 Desktop 版本不一致时会互相拒绝并提示
 「Runtime service version mismatch…」：先停掉旧后台服务（旧版 App 内「停止后台服务并退出」
 或用同版本 CLI `agentmesh service stop`），再升级并重开；旧服务空闲 5 分钟也会自行退出。
+`agentmesh service stop` 可以停止版本不一致的后台服务；桌面端遇到旧版本服务时会打开提示页，
+显示旧服务的版本与来源，并可一键停止后重试。
 
 CLI 也发布到公共 npm registry：
 

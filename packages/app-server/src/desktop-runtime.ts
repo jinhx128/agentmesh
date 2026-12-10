@@ -1,5 +1,5 @@
 import { DesktopInbox, isInboxHead, type InboxAttention } from "./desktop-inbox.js";
-import { readRuntimeInbox } from "@agentmesh/runtime/src/service/index.js";
+import { readRuntimeInbox, statusRuntimeService, stopRuntimeService } from "@agentmesh/runtime/src/service/index.js";
 import { timingSafeEqual } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
@@ -19,6 +19,8 @@ export interface DesktopRuntimeProxyOptions {
   host?: "127.0.0.1";
   port?: number;
   runtimeDirectory?: string;
+  /** The desktop shell restarts the sidecar on exit; a mismatch page uses this after stopping the old service. */
+  exitOnRestart?: boolean;
   dockBadge?: { cursorFile: string; display: (unread: number) => void; attention?: (notice: InboxAttention) => void };
 }
 const MAX_BODY = 1024 * 1024;
@@ -87,7 +89,15 @@ export async function startDesktopRuntimeProxy(options: DesktopRuntimeProxyOptio
   if (!options.authToken || Buffer.byteLength(options.authToken) > 4096) throw new Error("A bounded Desktop launch token is required.");
   if (options.host !== undefined && options.host !== "127.0.0.1") throw new Error("Desktop UI proxy requires literal loopback.");
   const workspace = realpathSync(options.workspace), assetRoot = realpathSync(options.assetDir);
-  const runtime = await attachDesktopRuntime({ directory: options.runtimeDirectory });
+  let runtime: Awaited<ReturnType<typeof attachDesktopRuntime>>;
+  try {
+    runtime = await attachDesktopRuntime({ directory: options.runtimeDirectory });
+  } catch (error) {
+    // A resident service from another build must not leave the window blank: serve the UI alone,
+    // explain the mismatch and offer the explicit stop that lets a fresh service start.
+    if (error instanceof Error && /version mismatch/i.test(error.message)) return startVersionMismatchHost(options, error.message);
+    throw error;
+  }
   const active = new Map<http.ClientRequest, ServerResponse>();
   let url = "", visible = true, closed = false;
   let closing: Promise<void> | undefined;
@@ -255,4 +265,76 @@ export async function startDesktopRuntimeProxy(options: DesktopRuntimeProxyOptio
       return closing;
     },
   };
+}
+
+/** Serves the UI alone while a resident service from another build is running. */
+async function startVersionMismatchHost(options: DesktopRuntimeProxyOptions, reason: string) {
+  const assetRoot = realpathSync(options.assetDir);
+  const status = await statusRuntimeService({ directory: options.runtimeDirectory });
+  const owner = { instanceId: status.instanceId ?? null, epoch: status.epoch ?? null, dataVersion: status.dataVersion ?? null,
+    ...(status.build ? { build: status.build } : {}) };
+  let closed = false;
+  const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
+    const { pathname } = safePath(request.url ?? "/");
+    const method = request.method ?? "GET";
+    const authorized = equal(cookieToken(request), options.authToken)
+      || equal((request.headers.authorization ?? "").replace(/^Bearer /, ""), options.authToken);
+    if (pathname.startsWith("/api/") && !authorized) { json(response, 401, { error: "unauthorized" }); return; }
+    if (pathname === "/api/desktop/runtime-status" && method === "GET") {
+      json(response, 200, { state: "mismatch", reason, owner }); return;
+    }
+    if (pathname === "/api/desktop/runtime/stop-mismatch" && method === "POST") {
+      try {
+        const stopped = await stopRuntimeService({ directory: options.runtimeDirectory });
+        json(response, 200, { stopped });
+        // The desktop shell starts a fresh sidecar. A plain library user keeps the page.
+        if (stopped && options.exitOnRestart) setTimeout(() => process.exit(0), 300).unref();
+      } catch (error) { json(response, 503, { error: error instanceof Error ? error.message : "无法停止旧后台服务。" }); }
+      return;
+    }
+    if (pathname === "/api/health" && method === "GET") { json(response, 200, { ok: true }); return; }
+    if (pathname.startsWith("/api/")) { json(response, 503, { code: "RUNTIME_VERSION_MISMATCH", error: "后台服务版本不匹配，请先停止旧后台服务。" }); return; }
+    if (method !== "GET" && method !== "HEAD") { json(response, 405, { error: "Method not allowed." }); return; }
+    const file = asset(assetRoot, pathname);
+    if (!file) { json(response, 404, { error: "Built Desktop asset not found." }); return; }
+    response.writeHead(200, { "content-type": file.type, "cache-control": "no-store", "referrer-policy": "no-referrer",
+      "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+      "x-content-type-options": "nosniff",
+      ...(pathname === "/" ? { "set-cookie": `agentmesh_studio_token=${encodeURIComponent(options.authToken)}; Path=/; HttpOnly; SameSite=Strict` } : {}) });
+    response.end(method === "HEAD" ? undefined : file.bytes);
+  };
+  const server = http.createServer((request, response) => {
+    void handle(request, response).catch(() => {
+      if (!response.headersSent) json(response, 503, { code: "RUNTIME_VERSION_MISMATCH", error: "后台服务版本不匹配，请先停止旧后台服务。" });
+      else response.end();
+    });
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(options.port ?? 0, "127.0.0.1", () => { server.off("error", reject); resolve(); });
+    });
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Desktop proxy did not bind loopback.");
+    const url = `http://127.0.0.1:${address.port}`;
+    const refused = async (): Promise<never> => { throw new Error("后台服务版本不匹配，请先停止旧后台服务。"); };
+    return {
+      server, url,
+      identity: () => ({ instanceId: typeof owner.instanceId === "string" ? owner.instanceId : "", epoch: owner.epoch ?? 0 }),
+      inspectImpact: refused as () => Promise<DesktopRuntimeImpact>,
+      stopRuntime: refused as (identity: DesktopRuntimeIdentity) => Promise<DesktopRuntimeStopResult>,
+      async setVisible(): Promise<void> { /* the mismatch page stays visible */ },
+      async close(): Promise<void> {
+        if (closed) return;
+        closed = true;
+        await new Promise<void>((resolve, reject) => {
+          server.close(error => error ? reject(error) : resolve());
+          server.closeAllConnections();
+        });
+      },
+    };
+  } catch (error) {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    throw error;
+  }
 }

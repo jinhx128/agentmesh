@@ -5,6 +5,8 @@ export interface DesktopWorkImpact {
   activeCalls: number;
   unknownCalls: number;
   workspaces: Array<{ path: string; activeCalls: number; unknownCalls: number }>;
+  dataVersion?: number;
+  build?: { version: string; entrypoint: string };
 }
 export async function inspectDesktopWork(client: StudioApiClient): Promise<DesktopWorkImpact> {
   const impact = await client.getJson<DesktopWorkImpact>("/api/desktop/runtime");
