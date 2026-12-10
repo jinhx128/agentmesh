@@ -58,8 +58,6 @@ test("the terminal visibility footer also accepts OpenCode's observed form witho
     assert.deepEqual(readConversationWorkOutput(json + bare, required), { ...output, text: output.text + bare });
     assert.deepEqual(readConversationWorkOutput("```json\n" + json + "\n```" + bare, required), { ...output, text: output.text + bare });
   }
-  assert.throws(() => readConversationWorkOutput(json + bare + "\nextra", false));
-  assert.throws(() => readConversationWorkOutput(json + "\n\n_used_: skills=无", false));
   assert.throws(() => readConversationWorkOutput(JSON.stringify({ ...output, actions: [{ kind: "shell" }] }) + bare, false));
 });
 
@@ -75,11 +73,48 @@ test("plain and strict JSON replies keep their existing behavior", () => {
   assert.throws(() => readConversationWorkOutput("plain" + footer, true));
 });
 
-test("arbitrary trailing prose, extra envelopes and incomplete footers stay invalid", () => {
-  for (const suffix of ["\nexplanation", "\n" + json, footer + "\nextra", "\n\n---\n_used_: skills=无", "\n\n---\nother metadata"]) {
-    assert.throws(() => readConversationWorkOutput(json + suffix, false));
+test("prose or metadata around one envelope keeps only the envelope; two envelopes stay ambiguous", () => {
+  for (const suffix of ["\nexplanation", footer + "\nextra", "\n\n---\n_used_: skills=无", "\n\n---\nother metadata"]) {
+    for (const required of [false, true]) assert.deepEqual(readConversationWorkOutput(json + suffix, required), output, suffix);
   }
-  assert.throws(() => readConversationWorkOutput(json + "\nexplanation" + footer, false));
+  // A complete visibility footer stays public text after the envelope's own text.
+  assert.deepEqual(readConversationWorkOutput(json + "\nexplanation" + footer, false), { ...output, text: output.text + footer });
+  for (const required of [false, true]) assert.throws(() => readConversationWorkOutput(json + "\n" + json, required), /several envelopes/);
+});
+
+test("common provider formats are read as the reply they meant", () => {
+  const formats = [
+    json + "\n---\n_used_: skills=无 · tools=无",
+    json + "\n\n---\n\n_used_: skills=无 · tools=无",
+    json + "\n_used_: skills=无 · tools=无",
+    "```json " + json + " ```",
+    "好的，回复如下：\n```json\n" + json + "\n```",
+    "好的：\n" + json,
+    json + "\n以上。",
+    '{"text":"模型已经回复","disposition":"done","actions":[],}',
+    '{"text":"模型已经回复","disposition":"done"}',
+    '{"text":"模型已经回复","actions":[]}',
+  ];
+  for (const raw of formats) for (const required of [false, true]) {
+    if (required && raw.startsWith('{"text":"模型已经回复","actions"')) continue;
+    assert.equal(readConversationWorkOutput(raw, required).text.split("\n")[0], output.text, raw);
+  }
+  // A raw line break inside the text string keeps the line break.
+  assert.equal(readConversationWorkOutput('{"text":"第一行\n第二行","disposition":"done","actions":[]}', true).text, "第一行\n第二行");
+  // An ordinary turn that is not an envelope at all is its plain-text answer, even if it starts with "{".
+  for (const raw of ['{"text":"回复被截断', "{ 先说结论：选甲 }", "示例：\"actions\": [{...}] 表示分工"]) {
+    assert.deepEqual(readConversationWorkOutput(raw, false), { text: raw, disposition: "done", actions: [] }, raw);
+    assert.throws(() => readConversationWorkOutput(raw, true), raw);
+  }
+});
+
+test("an envelope that needed extraction or a broken envelope never runs work", async () => {
+  const { ResponseRepairRefusedError } = await import("../packages/runtime/src/conversations/output.js");
+  const delegate = { kind: "task.delegate", id: "d", ownerParticipantId: "p", title: "t", request: "r", dependsOn: [] };
+  const dispatch = JSON.stringify({ text: "安排", disposition: "continue", actions: [delegate] });
+  for (const raw of ["好的：\n" + dispatch, dispatch + "\n以上", dispatch.slice(0, -3), JSON.stringify({ text: "读", disposition: "continue", actions: [], contextRead: { latest: true } }).slice(0, -2)]) {
+    for (const required of [false, true]) assert.throws(() => readConversationWorkOutput(raw, required), (error: unknown) => required || error instanceof ResponseRepairRefusedError, raw);
+  }
 });
 
 test("visibility metadata cannot bypass strict envelope or action validation", () => {
@@ -151,7 +186,6 @@ test("repairs refuse to merge fields and keep every other schema rule", () => {
     `{"text":"a"，"disposition":"done","actions":[]，"extra":true}`,
     `{"text":""，"disposition":"done","actions":[]}`,
     `{"text":"a"，"disposition":"done","actions":[]`,
-    `{"text":"a"，"disposition":"done","actions":[]}\nmore prose`,
   ]) assert.throws(() => readConversationWorkOutput(raw, true), raw);
 });
 
