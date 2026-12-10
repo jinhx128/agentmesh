@@ -9,7 +9,7 @@
 - `packages/runtime/src/index.ts`：历史导出
 - `packages/runtime/src/invocations/{room,protocol,repair}.ts`：CLI call/run/flow 现有执行路径
 - `packages/runtime/src/conversations/{binding-retry,cli-error,context-delivery,context-read,native-runner}.ts`：复用 `member-session`、`context`
-- `packages/app-server/src/{server,rooms,room-commands,room-events,room-views,discovery,discovery-worker}.ts`：`/api/rooms` 历史接口
+- `packages/app-server/src/{discovery,discovery-worker}.ts`：历史集成点
 
 其它文件引用本目录会被 `npm run check:boundaries` 拒绝。
 
@@ -21,7 +21,8 @@ Claude Opus 5.5、DeepSeek、GLM 三方评审一致：不把 CLI call/run 整体
 
 1. 把 `conversations` 依赖的 `member-session.ts`、`context.ts` 及其内部闭包抽到独立目录（如 `runtime/src/sessions/`）。
 2. 收敛 CLI 一次性调用与 conversations 的公共执行原语，去掉 `invocations` 对 rooms 的依赖。
-3. 删除 `packages/app-server` 的 `/api/rooms` 历史接口与 SDK 的 RoomClient。
-4. 整体删除本目录。
+3. 整体删除本目录。
 
 在退出路径完成前，不要为整理而移动本目录内的文件——纯路径迁移已被否决（见 `changelog/2026-12-10.md`）。
+
+**2026-12-10 进展：** SDK RoomClient 与 `/api/rooms` HTTP 接口已删除（commit 待定），白名单从 16 项缩减至 11 项。

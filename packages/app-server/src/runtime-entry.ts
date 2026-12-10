@@ -72,7 +72,6 @@ const service = await runRuntimeService({
         authorized: true,
         entrypoint: "cli",
         discovery: settingsDiscovery,
-        roomServerId: () => null,
       });
       return true;
     }

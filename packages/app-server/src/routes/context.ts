@@ -1,7 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { StudioMutationOptions } from "../mutations.js";
 import type { StudioIntegrationOptions } from "../integrations.js";
-import type { StudioRooms } from "../rooms.js";
 import type { StudioDiscovery } from "../discovery.js";
 
 export interface StudioRequestHandlerOptions {
@@ -16,9 +15,7 @@ export interface StudioRequestHandlerOptions {
   entrypoint: string;
   integrations?: StudioIntegrationOptions;
   workspaceRegistryPath?: string;
-  rooms?: StudioRooms;
   discovery: StudioDiscovery;
-  roomServerId: () => string | null;
 }
 
 export interface RouteContext {

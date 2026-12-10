@@ -40,7 +40,7 @@ fs.readdirSync = function (directory, ...args) {
 syncBuiltinESMExports();
 `);
     writeFileSync(entry, `import { createStudioServer } from ${JSON.stringify(new URL("../packages/app-server/src/server.js", import.meta.url).href)};
-const server = createStudioServer({ cwd: ${JSON.stringify(workspace)}, rooms: { autoStart: ${kind === "rooms"}, registryPath: ${JSON.stringify(path.join(workspace, "registry.json"))} } });
+const server = createStudioServer({ cwd: ${JSON.stringify(workspace)} });
 server.prependOnceListener('listening', () => process.stdout.write('URL:http://127.0.0.1:' + server.address().port + '\\n'));
 server.listen(0, '127.0.0.1');
 `);

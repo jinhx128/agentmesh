@@ -79,7 +79,7 @@ test("moved resources are diagnosed, corrupt claims remain visible, and neither 
 
 test("recovery HTTP requires user authentication and rejects arbitrary registry paths",async t=>{
   const f=fixture(t),{createStudioServer}=await import('../packages/app-server/src/server.js');
-  const server=createStudioServer({cwd:f.workspace,authToken:'secret',rooms:{autoStart:false,registryPath:path.join(f.directory,'workspaces.json')}});
+  const server=createStudioServer({cwd:f.workspace,authToken:'secret',workspaceRegistryPath:path.join(f.directory,'workspaces.json')});
   await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(async()=>{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));});
   const url=`http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}/api/recovery/permits`;
@@ -119,7 +119,7 @@ test("a crash after recovery journal publication replays without discarding evid
 
 test("HTTP keeps recovery outcome unknown when durable release succeeds but response-side finalization fails",async t=>{
   const f=fixture(t),{createStudioServer}=await import('../packages/app-server/src/server.js');
-  const server=createStudioServer({cwd:f.workspace,authToken:'secret',rooms:{autoStart:false,registryPath:path.join(f.directory,'workspaces.json')}});
+  const server=createStudioServer({cwd:f.workspace,authToken:'secret',workspaceRegistryPath:path.join(f.directory,'workspaces.json')});
   await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(async()=>{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));});
   const original=InvocationResourcePermits.prototype.recoverClaim;

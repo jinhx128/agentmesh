@@ -10,11 +10,6 @@ const failures = [];
 const LEGACY_ROOMS_IMPORTERS = new Set([
   "packages/app-server/src/discovery-worker.ts",
   "packages/app-server/src/discovery.ts",
-  "packages/app-server/src/room-commands.ts",
-  "packages/app-server/src/room-events.ts",
-  "packages/app-server/src/room-views.ts",
-  "packages/app-server/src/rooms.ts",
-  "packages/app-server/src/server.ts",
   "packages/runtime/src/conversations/binding-retry.ts",
   "packages/runtime/src/conversations/cli-error.ts",
   "packages/runtime/src/conversations/context-delivery.ts",

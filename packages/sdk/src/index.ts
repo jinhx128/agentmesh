@@ -1790,5 +1790,4 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export * from "./rooms.js";
 export type { ConversationView, ConversationCommand, ConversationToolCall, ConversationApproval, ConversationQuestion, ConversationEvent, ConversationNotice, ConversationTimelineEntry, ConversationTimelinePage, Receipt, MessageEvidence, MessageExecution, ConversationExecutionRoot, ExecutionConfigure, ExecutionPreview, ExecutionApplied, ExecutionRootCommand, ExecutionRootResults, ExecutionRootStatus } from "./client.js";
