@@ -1,4 +1,4 @@
-import { roomBrowserStorage } from "../rooms/storage.js";
+import { roomBrowserStorage } from "../../app/browser-storage.js";
 import { StudioApiError } from "../../api/client.js";
 import { Alert, Badge, Button, Checkbox, Group, Loader, Modal, Paper, Stack, Text, Textarea, Title } from "@mantine/core";
 import { useCallback, useEffect, useMemo, useState } from "react";

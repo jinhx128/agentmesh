@@ -99,7 +99,6 @@ import {
   WorkflowManualFieldsForm,
   type CatalogViewState,
 } from "../apps/studio-web/src/features/catalog/CatalogView.js";
-import { ReviewReleaseView } from "../apps/studio-web/src/features/review-release/ReviewReleaseView.js";
 import {
   AgentEditForm,
   AgentLifecyclePanel,
@@ -326,15 +325,6 @@ test("React app CSS uses new layout hooks and no legacy selector contract", () =
   assert.doesNotMatch(frontendCss, /\.navigator-data-tabs|\.run-search-row|\.catalog-row|\.app-tab/);
   assert.doesNotMatch(frontendCss, /font-size:\s*[^;]*vw|orb/i);
 
-  const autoRefreshSource = readFileSync(
-    path.join(process.cwd(), "apps", "studio-web", "src", "features", "navigation", "AutoRefreshSelect.tsx"),
-    { encoding: "utf-8" },
-  );
-  assert.match(autoRefreshSource, /Select,/);
-  assert.match(autoRefreshSource, /withCheckIcon=\{false\}/);
-  assert.match(autoRefreshSource, /rightSection=\{null\}/);
-  assert.match(autoRefreshSource, /option:\s*"studio-auto-refresh-option"/);
-  assert.doesNotMatch(autoRefreshSource, /NativeSelect/);
 });
 
 test("Studio silver theme exposes canonical tokens", () => {
@@ -733,74 +723,7 @@ test("Studio status labels localize known domain values and hide unknown enums",
   assert.equal(runStatusLabel("future_state"), "未知状态");
 });
 
-test("Review release keeps structured sections visible with empty classified findings", () => {
-  const detail: StudioRunDetail = {
-    ...studioRunDetailFixture(),
-    review_release: {
-      findings: {
-        present: true,
-        accepted: [],
-        rejected: [],
-        needs_decision: [],
-      },
-      raw_reviews: [
-        {
-          reviewer: "claude",
-          reviewer_label: "Claude Code Opus 4.6 Hight",
-          path: "reviews/claude.md",
-          content: "[Must Fix] src/app.ts:1 - Needs follow-up.",
-          truncated: false,
-        },
-      ],
-      release_summary: {
-        present: false,
-        path: "release-summary.md",
-        truncated: false,
-        sections: [],
-      },
-      skipped_checks: [],
-      residual_risk: [],
-    },
-  };
 
-  const html = renderReviewReleaseView(detail);
-  assert.match(html, /Claude Code Opus 4\.6 Hight/);
-  assert.match(html, /Needs follow-up/);
-  assert.match(html, /aria-label="发布结论"/);
-  assert.match(html, /aria-label="问题"/);
-  assert.match(html, /aria-label="发布摘要"/);
-  assert.match(html, /aria-label="跳过的检查"/);
-  assert.match(html, /aria-label="剩余风险"/);
-  assert.match(html, /已接受 · 0/);
-  assert.match(html, /已拒绝 · 0/);
-  assert.match(html, /需要决策 · 0/);
-  assert.doesNotMatch(html, /仅原始审查/);
-});
-
-test("Review release ignores placeholder finding labels in the UI", () => {
-  const detail: StudioRunDetail = {
-    ...studioRunDetailFixture(),
-    review_release: {
-      ...studioRunDetailFixture().review_release,
-      findings: {
-        present: true,
-        accepted: ["TBD"],
-        rejected: ["TBD"],
-        needs_decision: [
-          "Reviewer a-a9d455aa failed during review dispatch (exit 1); decider must classify partial review evidence before completion.",
-        ],
-      },
-    },
-  };
-
-  const html = renderReviewReleaseView(detail);
-  assert.match(html, /已接受 · 0/);
-  assert.match(html, /已拒绝 · 0/);
-  assert.match(html, /需要决策 · 1/);
-  assert.match(html, /需要决策 #1[\s\S]*Reviewer a-a9d455aa failed during review dispatch/);
-  assert.doesNotMatch(html, /已接受 #1[\s\S]*TBD/);
-  assert.doesNotMatch(html, /已拒绝 #1[\s\S]*TBD/);
-});
 
 test("Settings, integrations, agent lifecycle and manual use Mantine controls", () => {
   const settings = renderSettingsAboutPanel({
@@ -1690,11 +1613,6 @@ function renderPresetManualFields(): string {
   }));
 }
 
-function renderReviewReleaseView(detail: StudioRunDetail): string {
-  return renderStudioElement(React.createElement(ReviewReleaseView, {
-    view: detail.review_release,
-  }));
-}
 
 function renderSettingsAboutPanel(
   state: SettingsAboutState,

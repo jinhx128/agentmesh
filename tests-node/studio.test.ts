@@ -43,8 +43,6 @@ import {
 } from "../packages/runtime/src/reviewer-sessions/registry.js";
 import { readStudioCatalog } from "../packages/app-server/src/catalog.js";
 import {
-} from "../apps/studio-web/src/api/bootstrap.js";
-import {
   createStudioApiClient,
   StudioApiError,
 } from "../apps/studio-web/src/api/client.js";

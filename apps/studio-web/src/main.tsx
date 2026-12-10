@@ -8,8 +8,6 @@ import { RuntimeMismatchNotice } from "./features/desktop/RuntimeMismatchNotice"
 import { StudioThemeProvider } from "./app/StudioThemeProvider";
 import "./styles.css";
 import "./features/workspaces/workspace-client.css";
-import "./features/rooms/rooms.css";
-import "./features/rooms/chat-timeline.css";
 
 const rootElement = document.getElementById("root");
 
