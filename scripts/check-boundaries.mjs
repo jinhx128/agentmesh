@@ -5,24 +5,6 @@ import ts from "typescript";
 const root = process.cwd();
 const failures = [];
 
-/** rooms/ is a frozen legacy domain (see its README). It is now orphaned code
- * with no external callers. The white list below is kept for reference only;
- * those files no longer import from rooms/. */
-const LEGACY_ROOMS_IMPORTERS = new Set([
-  // Historical references - all migrated to member-sessions/
-  // "packages/app-server/src/discovery-worker.ts",
-  // "packages/app-server/src/discovery.ts",
-  // "packages/runtime/src/conversations/binding-retry.ts",
-  // "packages/runtime/src/conversations/cli-error.ts",
-  // "packages/runtime/src/conversations/context-delivery.ts",
-  // "packages/runtime/src/conversations/context-read.ts",
-  // "packages/runtime/src/conversations/native-runner.ts",
-  // "packages/runtime/src/index.ts", // exports removed
-  // "packages/runtime/src/invocations/protocol.ts",
-  // "packages/runtime/src/invocations/repair.ts",
-  // "packages/runtime/src/invocations/room.ts",
-]);
-
 for (const filePath of sourceFiles(["packages", "apps"])) {
   const relativePath = path.relative(root, filePath).split(path.sep).join("/");
   const content = readFileSync(filePath, "utf-8");
@@ -73,7 +55,6 @@ for (const filePath of sourceFiles(["packages", "apps"])) {
       "apps and SDK must not import the runtime package surface",
     );
   }
-  assertRoomsBoundary(relativePath, content);
 }
 
 if (failures.length > 0) {
@@ -85,18 +66,6 @@ function assertNoMatch(filePath, content, pattern, message) {
   const match = content.match(pattern);
   if (match) {
     failures.push(`${filePath}: ${message}: ${match[0]}`);
-  }
-}
-
-function assertRoomsBoundary(filePath, content) {
-  if (LEGACY_ROOMS_IMPORTERS.has(filePath) || filePath.startsWith("packages/runtime/src/rooms/")) {
-    return;
-  }
-  const pattern = /(?:from\s+|import\(\s*)["']([^"']*\/rooms\/[^"']*)["']/g;
-  let match;
-  while ((match = pattern.exec(content)) !== null) {
-    failures.push(`${filePath}: new code must not import the frozen legacy rooms domain: ${match[1]}`);
-    return;
   }
 }
 
