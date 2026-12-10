@@ -310,4 +310,15 @@
 
 ## 10. 讨论与决策记录
 
+### 10.1 评审进度（2026-12-10）
+
+- 第一次发给 GPT 6.2 Astra（`a-43b80078`）：CLI 报 `fetch failed`，没有留下调用记录（`client-v1/call-run-index.json` 里无对应条目）。当时 `doctor` 为 ok，成员进程在跑约 7 分钟后退出。失败的确切原因当时未定，见下文 20:19 的核对。
+- 17:06 `agentmesh doctor` 对 Astra（`a-43b80078`）与 Sol（`a-2c34c556`）均为 `auth_failed`；`codex login status` 返回 `Not logged in`。
+- 20:10 用户称已登录后重新核对，**结论修正：阻塞原因不是登录**。`~/.codex/config.toml` 的 `model_provider = "custom"`，指向 CC Switch 本地代理 `http://127.0.0.1:15721/v1`，该路径不依赖官方登录，所以 `codex login status` 显示未登录是预期，不是故障。
+- 真实失败点（事实，来自 `codex exec` 直接探测与 `~/.cc-switch/logs/cc-switch.log`）：代理返回 `502 Bad Gateway`，日志 `FWD-003 Provider zz-tokenhub 请求失败: 上游连接失败 … connection closed via error`。当天 Codex 线路的首条失败在 13:56:48，20:19 仍在失败；同一时刻 Claude 线路（`/anthropic/v1/messages`）转发正常，说明 tokenhub 主机可达，问题限于 Codex 线路的上游连接。
+- 已排除：CC Switch 进程自己直连内网 `10.40.100.32:443`，不经系统代理，所以系统代理 `127.0.0.1:7897` 无进程监听不是此次 502 的原因。
+- 未查明：上游为什么在 Codex 线路上断开连接。再往下查需要用 provider 密钥直接请求上游，我没有读取或使用该密钥。
+- 本会话的 agentmesh skill 已用 `--force` 覆盖安装并通过 `skill verify`（此前内容不一致：旧版缺少「退出暂停会话、不停服」的新措辞）。
+- 状态：**阻塞，Astra 与 Sol 都不可用**（共用同一条 CC Switch → zz-tokenhub Codex 线路）。线路恢复后用 `.agentmesh/token-plan-review-prompt.md` 重发 Astra。不降级为自审，也不擅自换非 GPT 评审者。
+
 （待填：Astra 的意见、我的核对结论、采纳与拒绝的依据、用户的决策。）
