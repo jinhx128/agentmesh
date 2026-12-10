@@ -10,7 +10,7 @@ import { RoomMaterialService } from "./materials.js";
 import { RoomRecoveryService, type RoomRecoveryOptions } from "./recovery.js";
 import { pauseRoomForDisabledConfig, type RoomEmitter } from "./controls.js";
 import { activeRoomTurn, closedRoomGoal, pendingRoomControl } from "./tasks.js";
-import { readRoomFile, replaceRoomFile, roomDirectory, roomProcessOwner, roomProcessOwnerIsLive, syncRoomDirectory, withRoomTransaction, writeRoomFile } from "./transactions.js";
+import { readStorageFile, replaceStorageFile, storageDirectory, processOwner, processOwnerIsLive, syncStorageDirectory, withStorageTransaction, writeStorageFile } from "../fs/transactions.js";
 
 const OwnerSchema=z.strictObject({pid:z.number().int().positive(),host:z.string(),start:z.string().nullable(),token:z.string().uuid()});
 type Owner=z.infer<typeof OwnerSchema>;
@@ -29,7 +29,7 @@ export interface RoomSupervisorOptions {
 export class RoomSupervisor {
   private roomId:string|null=null;
   private leaseDirectory:string|null=null;
-  private readonly owner:Owner={...roomProcessOwner(),token:randomUUID()};
+  private readonly owner:Owner={...processOwner(),token:randomUUID()};
   private readonly scheduler:RoomScheduler;
   private readonly runner:NonNullable<RoomSupervisorOptions["runner"]>;
   private readonly materials:NonNullable<RoomSupervisorOptions["materials"]>;
@@ -57,11 +57,11 @@ export class RoomSupervisor {
   async start(roomId:string):Promise<boolean> {
     if(this.roomId)return this.roomId===roomId;
     this.service.store.readIndex(roomId);
-    const directory=roomDirectory(this.service.store.workspace,[".agentmesh","rooms",roomId,"supervisor"],true),file=path.join(directory,"OWNER.json");
-    const acquired=await withRoomTransaction(directory,()=>{
-      if(existsSync(file)&&roomProcessOwnerIsLive(OwnerSchema.parse(JSON.parse(readRoomFile(file).toString()))))return false;
+    const directory=storageDirectory(this.service.store.workspace,[".agentmesh","rooms",roomId,"supervisor"],true),file=path.join(directory,"OWNER.json");
+    const acquired=await withStorageTransaction(directory,()=>{
+      if(existsSync(file)&&processOwnerIsLive(OwnerSchema.parse(JSON.parse(readStorageFile(file).toString()))))return false;
       const temporary=path.join(directory,`.owner-${this.owner.token}`);
-      writeRoomFile(temporary,JSON.stringify(this.owner));replaceRoomFile(temporary,file);return true;
+      writeStorageFile(temporary,JSON.stringify(this.owner));replaceStorageFile(temporary,file);return true;
     });
     if(!acquired)return false;
     this.roomId=roomId;this.leaseDirectory=directory;this.closing=false;
@@ -74,7 +74,7 @@ export class RoomSupervisor {
     return true;
   }
   private ownsLease():boolean {
-    return !!this.leaseDirectory&&OwnerSchema.parse(JSON.parse(readRoomFile(path.join(this.leaseDirectory,"OWNER.json")).toString())).token===this.owner.token;
+    return !!this.leaseDirectory&&OwnerSchema.parse(JSON.parse(readStorageFile(path.join(this.leaseDirectory,"OWNER.json")).toString())).token===this.owner.token;
   }
   tick():Promise<number> {
     if(this.ticking)return this.ticking;
@@ -180,9 +180,9 @@ export class RoomSupervisor {
     await Promise.allSettled([...this.handles.values()].map(h=>h.result));
     await Promise.allSettled(this.readers.values());
     const directory=this.leaseDirectory;
-    if(directory)await withRoomTransaction(directory,()=>{
+    if(directory)await withStorageTransaction(directory,()=>{
       const file=path.join(directory,"OWNER.json");
-      if(existsSync(file)&&OwnerSchema.parse(JSON.parse(readRoomFile(file).toString())).token===this.owner.token){unlinkSync(file);syncRoomDirectory(directory);}
+      if(existsSync(file)&&OwnerSchema.parse(JSON.parse(readStorageFile(file).toString())).token===this.owner.token){unlinkSync(file);syncStorageDirectory(directory);}
     });
     this.roomId=null;this.leaseDirectory=null;
   }

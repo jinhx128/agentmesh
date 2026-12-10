@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, realpathSync, rmSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { ConversationStorage } from "../conversations/storage.js";
-import { readRoomFile, replaceRoomFile, roomDirectory, withRoomTransaction, writeRoomFile } from "../rooms/transactions.js";
+import { readStorageFile, replaceStorageFile, storageDirectory, withStorageTransaction, writeStorageFile } from "../fs/transactions.js";
 import { readActivityArtifact } from "./artifacts.js";
 import type { RuntimeCliWorkerCommand, RuntimeCliWorkerResult } from "./types.js";
 
@@ -24,13 +24,13 @@ interface Journal {
 export class ActivityError extends Error { constructor(readonly code: string) { super(code); } }
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 async function write(root: string, file: string, journal: Journal) {
-  await withRoomTransaction(path.dirname(root), () => {
+  await withStorageTransaction(path.dirname(root), () => {
     const temporary = `${file}.${randomUUID()}.tmp`;
-    writeRoomFile(temporary, JSON.stringify(journal)); replaceRoomFile(temporary, file);
+    writeStorageFile(temporary, JSON.stringify(journal)); replaceStorageFile(temporary, file);
   });
 }
 function read(file: string): Journal {
-  const bytes = readRoomFile(file); if (bytes.length > 2 * 1024 * 1024) throw new ActivityError("INVALID_REQUEST_JOURNAL");
+  const bytes = readStorageFile(file); if (bytes.length > 2 * 1024 * 1024) throw new ActivityError("INVALID_REQUEST_JOURNAL");
   const journal = JSON.parse(bytes.toString("utf8")) as Journal;
   if (journal.schemaVersion !== 1 || !["prepared", "completed", "not_spawned"].includes(journal.state) || typeof journal.digest !== "string") throw new ActivityError("INVALID_REQUEST_JOURNAL");
   return journal;
@@ -90,7 +90,7 @@ export function createActivityJournal(root: string) {
         if (request.conversationId && !store.list().some(c => c.workspaceId === workspace.id && c.id === request.conversationId && c.state !== "deleted")) throw new ActivityError("CONVERSATION_NOT_FOUND");
         // Work items are created by P4. An arbitrary caller supplied ID never grants linkage.
         if (request.workItemId) throw new ActivityError("WORK_ITEM_NOT_FOUND");
-        const authority = await store.activityRoot(workspace.id), directory = roomDirectory(authority, ["requests"], true);
+        const authority = await store.activityRoot(workspace.id), directory = storageDirectory(authority, ["requests"], true);
         const file = path.join(directory, `${hash(request.requestId)}.json`);
         let attempts = 0;
         if (existsSync(file)) {

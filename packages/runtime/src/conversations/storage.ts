@@ -3,7 +3,7 @@ import { constants, chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdi
 import os from "node:os";
 import path from "node:path";
 import { ConversationSchema, type Conversation } from "@agentmesh/core";
-import { roomDirectory, syncRoomDirectory as trySyncRoomDirectory, withRoomTransaction } from "../rooms/transactions.js";
+import { storageDirectory, syncStorageDirectory as trySyncRoomDirectory, withStorageTransaction } from "../fs/transactions.js";
 
 import { readDirectoryIdentity, sameDirectoryIdentity, type DirectoryIdentity } from '../workspaces/identity.js';
 
@@ -71,7 +71,7 @@ export class ConversationStorage {
   readonly root:string;readonly manifestPath:string;
   constructor(options:ConversationStorageOptions={}){const requested=path.resolve(options.root??path.join(os.homedir(),".local","share","agentmesh","client-v1"));if(pathEntryExists(requested)&&lstatSync(requested).isSymbolicLink())throw new Error("client authority root must not be a symlink");this.root=resolveFuturePath(requested);this.manifestPath=path.join(this.root,"manifest.json");}
   private get parent(){return path.dirname(this.root);}
-  private async locked<T>(fn:()=>T|Promise<T>):Promise<T>{mkdirDurably(this.parent,0o700);return withRoomTransaction(this.parent,fn);}
+  private async locked<T>(fn:()=>T|Promise<T>):Promise<T>{mkdirDurably(this.parent,0o700);return withStorageTransaction(this.parent,fn);}
   private indexPath(root=this.root){return path.join(root,"call-run-index.json");}
   private parseIndex(root=this.root){return ActivityIndex.parse(JSON.parse(readSecure(this.indexPath(root))));}
   private readManifestAt(root=this.root):ClientManifest{return parseManifest(JSON.parse(readSecure(path.join(root,"manifest.json"))));}

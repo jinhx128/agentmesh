@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
-import { readRoomFile, roomProcessOwnerIsLive } from "../rooms/transactions.js";
+import { readStorageFile, processOwnerIsLive } from "../fs/transactions.js";
 import { InvocationResourcePermits } from "../invocations/resource-permits.js";
 import { conversationImageMime } from '../file-content/image-type.js';
 export { conversationImageMime } from '../file-content/image-type.js';
@@ -70,11 +70,11 @@ export async function reapConversationImageInputs(activityRoot: string): Promise
       for (const staging of children(path.join(binding, "image-inputs"), /^turn-[a-zA-Z0-9]+$/)) {
         try {
           let lease;
-          try { lease = JSON.parse(readRoomFile(path.join(staging, "permit.json")).toString("utf8")); }
+          try { lease = JSON.parse(readStorageFile(path.join(staging, "permit.json")).toString("utf8")); }
           catch (error) {
             if ((error as NodeJS.ErrnoException).code !== "ENOENT") continue;
-            const marker = JSON.parse(readRoomFile(path.join(staging, "owner.json")).toString("utf8")), owner = marker.owner;
-            if (marker.schemaVersion === 1 && Number.isSafeInteger(owner?.pid) && owner.pid > 0 && typeof owner.host === "string" && (owner.start === null || typeof owner.start === "string") && !roomProcessOwnerIsLive(owner)) {
+            const marker = JSON.parse(readStorageFile(path.join(staging, "owner.json")).toString("utf8")), owner = marker.owner;
+            if (marker.schemaVersion === 1 && Number.isSafeInteger(owner?.pid) && owner.pid > 0 && typeof owner.host === "string" && (owner.start === null || typeof owner.start === "string") && !processOwnerIsLive(owner)) {
               rmSync(staging, { recursive: true, force: false }); removed++;
             }
             continue;

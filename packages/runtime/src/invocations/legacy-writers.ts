@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { agentMeshHome } from "../home.js";
 import { z } from "zod";
-import { roomProcessOwnerIsLive } from "../rooms/transactions.js";
+import { processOwnerIsLive } from "../fs/transactions.js";
 import { invocationProcessGroupGone } from "./process.js";
 
 const Owner = z.object({ pid: z.number().int().positive(), host: z.string().min(1), start: z.string().nullable() });
@@ -39,7 +39,7 @@ function readMetadata(file: string): unknown {
 }
 function processState(owner: z.infer<typeof Owner>): "dead" | "active" | "unknown" {
   if (owner.host !== os.hostname() || owner.start === null) return "unknown";
-  try { return roomProcessOwnerIsLive(owner) ? "active" : "dead"; } catch { return "unknown"; }
+  try { return processOwnerIsLive(owner) ? "active" : "dead"; } catch { return "unknown"; }
 }
 /** Strictly metadata-only. Never creates directories, deletes claims or opens room history. */
 export async function inspectLegacyWriters(options: LegacyWriterOptions): Promise<{ blockers: LegacyWriterBlocker[] }> {

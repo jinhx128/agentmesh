@@ -1,7 +1,7 @@
 import path from "node:path";
 import { ZodError } from "zod";
 import type { Conversation } from "@agentmesh/core";
-import { readRoomFile, roomDirectory } from "../rooms/transactions.js";
+import { readStorageFile, storageDirectory } from "../fs/transactions.js";
 
 // Store only known categories. Parser error messages can contain private model output.
 const reasons = {
@@ -35,8 +35,8 @@ export function responseFailureReason(root: string, conversation: Conversation, 
   const turn = conversation.turns?.find(t => t.id === attemptId && t.messageId === messageId);
   if (!turn) return;
   try {
-    const dir = roomDirectory(root, ["activity", conversation.workspaceId, "conversation-failures"]);
-    const record = JSON.parse(readRoomFile(path.join(dir, `${attemptId}.json`)).toString("utf8"));
+    const dir = storageDirectory(root, ["activity", conversation.workspaceId, "conversation-failures"]);
+    const record = JSON.parse(readStorageFile(path.join(dir, `${attemptId}.json`)).toString("utf8"));
     if (record.schemaVersion !== 1 || record.conversationId !== conversation.id || record.turnId !== attemptId
         || record.participantId !== turn.participantId || record.code !== "PROVIDER_RESPONSE_INVALID"
         || !["response.parse", "response.validate"].includes(record.stage)) return;

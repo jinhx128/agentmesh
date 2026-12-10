@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, unlinkSync, type Stats } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { roomDirectory, roomProcessOwner, roomProcessOwnerIsLive, syncRoomDirectory, writeRoomFile } from "./transactions.js";
+import { storageDirectory, processOwner, processOwnerIsLive, syncStorageDirectory, writeStorageFile } from "../fs/transactions.js";
 
 export interface RoomServerLocation { workspace: string; directory?: string }
 export interface RoomServerEndpoint { id: string; url: string; token: string }
@@ -10,7 +10,7 @@ export interface PublishedRoomServer { id: string; close(): void }
 interface ServerRecord extends RoomServerEndpoint {
   version: 1;
   workspace: string;
-  owner: ReturnType<typeof roomProcessOwner>;
+  owner: ReturnType<typeof processOwner>;
 }
 const MAX_RECORD_BYTES = 64 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -35,13 +35,13 @@ function registryDirectory(directory: string | undefined, create: boolean): stri
   let current = root;
   // Check every ancestor without realpath: resolving first would hide symlinks.
   for (const part of absolute.slice(root.length).split(path.sep).filter(Boolean)) {
-    if (/^[a-zA-Z0-9_.:-]+$/.test(part)) current = roomDirectory(current, [part], create);
+    if (/^[a-zA-Z0-9_.:-]+$/.test(part)) current = storageDirectory(current, [part], create);
     else {
-      // roomDirectory's internal storage names are intentionally narrower than
+      // storageDirectory's internal storage names are intentionally narrower than
       // user-selected paths, which may contain spaces or non-ASCII characters.
       current = path.join(current, part);
       if (create) {
-        try { mkdirSync(current, { mode: 0o700 }); syncRoomDirectory(path.dirname(current)); }
+        try { mkdirSync(current, { mode: 0o700 }); syncStorageDirectory(path.dirname(current)); }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
       }
       const stat = lstatSync(current);
@@ -90,10 +90,10 @@ function parseRecord(content: string, name: string, workspace: string): ServerRe
       || !UUID.test(value.id) || name !== `${value.id}.json` || typeof value.url !== "string" || !validToken(value.token)
       || !value.owner || !Number.isSafeInteger(value.owner.pid) || value.owner.pid <= 0
       || value.owner.host !== os.hostname() || typeof value.owner.start !== "string" || !value.owner.start) return null;
-    if (loopbackOrigin(value.url) !== value.url || !roomProcessOwnerIsLive(value.owner)) return null;
+    if (loopbackOrigin(value.url) !== value.url || !processOwnerIsLive(value.owner)) return null;
     // Lock recovery conservatively treats unavailable process identity as live.
     // Credential discovery instead fails closed when identity cannot be proven.
-    if (roomProcessOwner(value.owner.pid).start !== value.owner.start) return null;
+    if (processOwner(value.owner.pid).start !== value.owner.start) return null;
     return value as ServerRecord;
   } catch { return null; }
 }
@@ -102,16 +102,16 @@ function parseRecord(content: string, name: string, workspace: string): ServerRe
 export function publishRoomServer(options: RoomServerLocation & { url: string; token: string }): PublishedRoomServer {
   const workspace = workspacePath(options.workspace), url = loopbackOrigin(options.url);
   if (!validToken(options.token)) throw new Error("Room server token must be nonempty and at most 4096 characters.");
-  const owner = roomProcessOwner();
+  const owner = processOwner();
   if (!owner.start) throw new Error("Cannot publish Room server without a verified local process identity.");
   const directory = registryDirectory(options.directory, true), directoryIdentity = lstatSync(directory);
   const id = randomUUID(), file = path.join(directory, `${id}.json`);
   const value: ServerRecord = { version: 1, id, workspace, url, token: options.token, owner };
   const content = JSON.stringify(value);
   if (Buffer.byteLength(content) > MAX_RECORD_BYTES) throw new Error("Room server discovery record exceeds the size limit.");
-  writeRoomFile(file, content);
+  writeStorageFile(file, content);
   const identity = lstatSync(file);
-  syncRoomDirectory(directory);
+  syncStorageDirectory(directory);
   let closed = false;
   return {
     id,
@@ -126,7 +126,7 @@ export function publishRoomServer(options: RoomServerLocation & { url: string; t
         // same UUID/owner or edits to credentials in an existing inode.
         if (!actual || !sameFile(actual.stat, identity) || actual.content !== content) return;
         if (!sameFile(lstatSync(file), identity)) return;
-        unlinkSync(file); syncRoomDirectory(directory);
+        unlinkSync(file); syncStorageDirectory(directory);
       } catch { /* Missing, replaced or unsafe records are never removed. */ }
     },
   };

@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { existsSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import {
   ensureRuntimeService,
   registerRuntimeServiceClient,
@@ -11,22 +11,20 @@ import {
   type RuntimeServiceLocation,
   type RuntimeServiceScope,
 } from "@agentmesh/runtime/src/service/index.js";
+import {
+  desktopBundledCliEntrypoint,
+  desktopRuntimeEntrypoint,
+} from "@agentmesh/runtime/src/desktop-paths.js";
 
 export type DesktopRuntimeImpact = RuntimeServiceImpact;
 export interface DesktopRuntimeIdentity { instanceId: string; epoch: number }
 export interface DesktopRuntimeStopResult extends DesktopRuntimeIdentity { stopped: true }
 
-/** Built sibling of this module; source runs (tsx) have none, so fall back to the dist-node build. */
-function built(relative: string, distNodePath: string): string {
-  const beside = fileURLToPath(new URL(relative, import.meta.url));
-  return realpathSync(existsSync(beside) ? beside : fileURLToPath(new URL(distNodePath, import.meta.url)));
-}
-
 export function ensureAppRuntime(options: RuntimeServiceLocation & { scope?: RuntimeServiceScope } = {}) {
   return ensureRuntimeService({
     ...options,
-    entrypoint: built("./runtime-entry.js", "../../../dist-node/packages/app-server/src/runtime-entry.js"),
-    workerEntrypoint: built("../../cli/src/cli.js", "../../../dist-node/packages/cli/src/cli.js"),
+    entrypoint: desktopRuntimeEntrypoint(import.meta.url),
+    workerEntrypoint: desktopBundledCliEntrypoint(import.meta.url),
   });
 }
 

@@ -5,7 +5,7 @@ import { loadStatus } from "../packet/io.js";
 import { reserveRoomCall, roomGoalElapsedMs } from "./budget.js";
 import { RoomService } from "./service.js";
 import { RoomCommandError, activeRoomTurn } from "./tasks.js";
-import { roomDirectory } from "./transactions.js";
+import { storageDirectory } from "../fs/transactions.js";
 import { settleRoomControls } from "./controls.js";
 import type { RoomEventDraft } from "./store.js";
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -36,7 +36,7 @@ export class RoomWorkflowService {
     const reserved = await this.service.store.transact(roomId, { idempotencyKey: `workflow.dispatch:${input.idempotencyKey}`, commandHash: hash(input) }, state => {
       const { ref, task, goal } = this.scope(state, input.executionId);
       if (!["running", "awaiting_current"].includes(ref.state) || ref.dispatchId && ref.state !== "awaiting_current") throw new RoomCommandError("调度不能重放未知或已结束执行");
-      const raw = loadStatus(roomDirectory(this.service.store.workspace, [".agentmesh", "runs", ref.referenceId!]));
+      const raw = loadStatus(storageDirectory(this.service.store.workspace, [".agentmesh", "runs", ref.referenceId!]));
       if (["completed", "failed", "timed_out", "aborted"].includes(raw.run_status)) throw new RoomCommandError("原工作流已结束");
       // Grant must be specifically issued once for this member and packet.
       const grant = state.grants.find(g => g.goalId === goal.id && g.memberId === ref.memberId && g.capability === "workflow.dispatch" && g.object === ref.referenceId && g.maxUses === 1 && g.used === 0 && g.state === "active" && (g.expiresAt === null || Date.parse(g.expiresAt) > Date.now()));

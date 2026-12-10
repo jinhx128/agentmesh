@@ -6,7 +6,7 @@ import { roomControlBlocksWork } from "@agentmesh/core";
 import { prepareRegisteredRoomInvocation } from "../adapters.js";
 import { prepareRoomInvocation, assessRoomCapabilities, RoomCapabilityEvidenceSchema, readRoomProviderFinal, observeRoomProviderOutput, type RoomCapabilityIdentity } from "../adapters/room-capabilities.js";
 import { RoomService } from "../rooms/service.js";
-import { readRoomFile, roomDirectory, roomProcessOwner } from "../rooms/transactions.js";
+import { readStorageFile, storageDirectory, processOwner } from "../fs/transactions.js";
 import { RoomCommandError, roomTaskReadyState } from "../rooms/tasks.js";
 import { invocationDiagnostic, type InvocationProcessResult } from "./process.js";
 import { RoomMemberSessionStore, type RoomMemberSessionClaim } from "../rooms/member-session.js";
@@ -53,13 +53,13 @@ class PreflightNotOwned extends Error {}
  * registration and model replies cannot self-declare a capability certificate. */
 export function findRoomCapabilityEvidence(workspace: string, identity: RoomCapabilityIdentity) {
   let root:string;
-  try { root=roomDirectory(workspace,[".agentmesh","room-capability-probes"]); }
+  try { root=storageDirectory(workspace,[".agentmesh","room-capability-probes"]); }
   catch { throw new RoomCommandError("该成员尚无有效能力探针，不能启动自主调用"); }
   const candidates=[];
   for (const name of readdirSync(root)) {
     if(!/^probe-[a-zA-Z0-9_-]+$/.test(name)) continue;
     try {
-      const dir=roomDirectory(root,[name]), value=JSON.parse(readRoomFile(path.join(dir,"capability.json")).toString("utf8"));
+      const dir=storageDirectory(root,[name]), value=JSON.parse(readStorageFile(path.join(dir,"capability.json")).toString("utf8"));
       const parsed=RoomCapabilityEvidenceSchema.parse(value);
       if(parsed.probeId===name && assessRoomCapabilities(identity,parsed).eligible) candidates.push(parsed);
     } catch { /* Incomplete, stale or foreign probes cannot enable execution. */ }
@@ -107,7 +107,7 @@ export class RoomInvocationRunner {
       sessions = this.options.persistentMemberSessions ? new RoomMemberSessionStore(this.service.store.workspace, { directory: this.options.memberSessionDirectory }) : undefined;
       const priorBinding = state.turns.some(t => t.memberId === member.id && t.invocationRef && RoomInvocationIntentSchema.parse(JSON.parse(this.service.store.readBlob(roomId,t.invocationRef).toString("utf8"))).memberSession);
       const binding = sessions ? await sessions.open(roomId, member.id, member.agentId, priorBinding) : undefined;
-      const cwd=binding?.cwd ?? roomDirectory(this.service.store.workspace,[".agentmesh","rooms",roomId,"attempts",turn.attemptId],true);
+      const cwd=binding?.cwd ?? storageDirectory(this.service.store.workspace,[".agentmesh","rooms",roomId,"attempts",turn.attemptId],true);
       const input=this.service.store.readBlob(roomId,snapshot.bodyRef).toString("utf8");
       const call=await prepareRegisteredRoomInvocation({workspace:this.service.store.workspace,executionCwd:cwd,agentId:member.agentId,prompt:input,configPath:this.options.configPath,signal:controller.signal,permitDirectory:this.options.permits?.directory,persistentMemberSession:!!sessions});
       const probe=findRoomCapabilityEvidence(call.workspace,call.identity), probeRef=this.service.store.putBlob(roomId,JSON.stringify(probe));
@@ -139,7 +139,7 @@ export class RoomInvocationRunner {
         beforeSpawn: () => { if (sessions && sessionClaim) sessions.assertOwned(sessionClaim); },
         onEvent:event=>{
           if(event.type!=="started") return;
-          const started=RoomInvocationStartedSchema.parse({schemaVersion:1,intentRef,startedAt:event.at,owner:roomProcessOwner(event.pid)});
+          const started=RoomInvocationStartedSchema.parse({schemaVersion:1,intentRef,startedAt:event.at,owner:processOwner(event.pid)});
           const startedRef=this.service.store.putBlob(roomId,JSON.stringify(started));
           startWrite=this.service.store.transact(roomId,{attemptId:actor.attemptId,idempotencyKey:"sys.invocation.started",commandHash:hash({actor,intentRef,pid:event.pid,at:event.at})},s=>{
             const current=s.turns.find(t=>t.id===actor.turnId && t.attemptId===actor.attemptId && t.memberId===actor.memberId);

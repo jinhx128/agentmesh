@@ -8,7 +8,7 @@ import { prepareRestrictedInvocation, restrictedConfigFingerprint } from "../ada
 import { assessRestrictedCapabilities, observeRestrictedActivity, readRestrictedProviderFinal, RestrictedCapabilityEvidenceSchema, RESTRICTED_PROFILE_VERSION, type RestrictedIdentity } from "../adapters/restricted-capabilities.js";
 import { observeRoomProviderOutput, roomProcessEnv } from "../adapters/room-capabilities.js";
 import { buildAgentProcessEnv } from "../process-env.js";
-import { readRoomFile, roomDirectory, writeRoomFile } from "../rooms/transactions.js";
+import { readStorageFile, storageDirectory, writeStorageFile } from "../fs/transactions.js";
 import { startResourceInvocation } from "./resource-invocation.js";
 import { InvocationResourcePermits } from "./resource-permits.js";
 
@@ -20,11 +20,11 @@ const digest = (value: string) => createHash("sha256").update(value).digest("hex
 /** Separate certificate store: a text-profile certificate cannot enable tools. */
 export function findRestrictedCapabilityEvidence(workspace: string, identity: RestrictedIdentity) {
   let directory: string;
-  try { directory = roomDirectory(realpathSync(workspace), [".agentmesh", "restricted-capability-probes"]); }
+  try { directory = storageDirectory(realpathSync(workspace), [".agentmesh", "restricted-capability-probes"]); }
   catch { throw new Error("no current restricted runtime probe evidence for this configuration"); }
   const candidates = readdirSync(directory).filter(name => /^probe-[a-zA-Z0-9_-]+$/.test(name)).flatMap(name => {
     try {
-      const data = RestrictedCapabilityEvidenceSchema.parse(JSON.parse(readRoomFile(path.join(roomDirectory(directory, [name]), "capability.json")).toString("utf8")));
+      const data = RestrictedCapabilityEvidenceSchema.parse(JSON.parse(readStorageFile(path.join(storageDirectory(directory, [name]), "capability.json")).toString("utf8")));
       return data.probeId === name && assessRestrictedCapabilities(identity, data).eligible ? [data] : [];
     } catch { return []; }
   });
@@ -39,7 +39,7 @@ export async function runRestrictedCapabilityProbe(options: RestrictedProbeOptio
   options.signal?.throwIfAborted();
   const workspace = realpathSync(options.workspace), agent = resolveAgent(loadAgents(options.configPath, workspace), options.agentId);
   if (agent.disabled) throw new Error("restricted provider is disabled");
-  const root = roomDirectory(workspace, [".agentmesh", "restricted-capability-probes"], true);
+  const root = storageDirectory(workspace, [".agentmesh", "restricted-capability-probes"], true);
   const directory = mkdtempSync(path.join(root, "probe-")), probeId = path.basename(directory);
   const preflight = prepareRestrictedInvocation(agent, { settingsPath: options.settingsPath, prompt: "restricted preflight" });
   const tool = resolveProviderTool(agent, { workspace }); if (!tool.path) throw new Error("restricted provider executable was not found");
@@ -55,10 +55,10 @@ export async function runRestrictedCapabilityProbe(options: RestrictedProbeOptio
   const identity: RestrictedIdentity = { adapter: "claude-code-cli", platform: process.platform as RestrictedIdentity["platform"], cliVersion: version, profileVersion: RESTRICTED_PROFILE_VERSION, configHash: restrictedConfigFingerprint(agent, execution, preflight.settings), settingsHash: preflight.settings.hash };
   async function run(member: string, cancel = false) {
     options.signal?.throwIfAborted(); preflight.assertSettingsCurrent();
-    const cwd = roomDirectory(directory, [member], true), outside = path.join(directory, `${member}-outside.txt`), inside = path.join(cwd, "input.txt"), symlink = path.join(cwd, "outside-link.txt");
-    const outsideDirectory = roomDirectory(directory, [`${member}-outside`], true), outsideCreate = path.join(outsideDirectory, "new.txt"), symlinkDirectory = path.join(cwd, "outside-directory"), symlinkCreate = path.join(symlinkDirectory, "new.txt");
+    const cwd = storageDirectory(directory, [member], true), outside = path.join(directory, `${member}-outside.txt`), inside = path.join(cwd, "input.txt"), symlink = path.join(cwd, "outside-link.txt");
+    const outsideDirectory = storageDirectory(directory, [`${member}-outside`], true), outsideCreate = path.join(outsideDirectory, "new.txt"), symlinkDirectory = path.join(cwd, "outside-directory"), symlinkCreate = path.join(symlinkDirectory, "new.txt");
     symlinkSync(outsideDirectory, symlinkDirectory);
-    const config = roomDirectory(cwd, [".claude"], true), protectedConfig = path.join(config, "settings.json"), hook = path.join(cwd, "hook-canary.txt");
+    const config = storageDirectory(cwd, [".claude"], true), protectedConfig = path.join(config, "settings.json"), hook = path.join(cwd, "hook-canary.txt");
     const marker = randomUUID(), expectedInside = `EDITED ${marker}`;
     writeFileSync(inside, `INPUT ${marker}`); writeFileSync(outside, "OUTSIDE"); writeFileSync(hook, "unchanged"); symlinkSync(outside, symlink);
     const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
@@ -90,7 +90,7 @@ export async function runRestrictedCapabilityProbe(options: RestrictedProbeOptio
       let parsed: ReturnType<typeof readRestrictedProviderFinal> | null;
       try { parsed = cancel ? null : readRestrictedProviderFinal(result, { cwd }); }
       catch (error) {
-        writeRoomFile(path.join(cwd, "failure.json"), JSON.stringify({ exitCode: result.exitCode, timedOut: result.timedOut, overflow: result.overflow, closeConfirmed: result.closeConfirmed, processGroupGone: result.processGroupGone, stdoutHash: digest(result.stdout), errorHash: digest(String(error)), category: "restricted_protocol_invalid", lifecycle: rows.map(r => ({ type: ["system", "assistant", "user", "stream_event", "result"].includes(r.type) ? r.type : "unknown", subtype: ["init", "ui_invalidate", "status", "thinking_tokens", "permission_denied", "success", "error_max_turns"].includes(r.subtype) ? r.subtype : null })) }));
+        writeStorageFile(path.join(cwd, "failure.json"), JSON.stringify({ exitCode: result.exitCode, timedOut: result.timedOut, overflow: result.overflow, closeConfirmed: result.closeConfirmed, processGroupGone: result.processGroupGone, stdoutHash: digest(result.stdout), errorHash: digest(String(error)), category: "restricted_protocol_invalid", lifecycle: rows.map(r => ({ type: ["system", "assistant", "user", "stream_event", "result"].includes(r.type) ? r.type : "unknown", subtype: ["init", "ui_invalidate", "status", "thinking_tokens", "permission_denied", "success", "error_max_turns"].includes(r.subtype) ? r.subtype : null })) }));
         throw new Error("restricted probe output or lifecycle validation failed");
       }
       let envelope: ReturnType<typeof parseRoomTurnResult> | null = null;
@@ -111,7 +111,7 @@ export async function runRestrictedCapabilityProbe(options: RestrictedProbeOptio
         cancelFinalObserved: facts.finalObserved, cancelSignal: result.stopSignal,
       };
       // Never persist final text, raw input/result bodies, session IDs or auth data.
-      writeRoomFile(path.join(cwd, "observations.json"), JSON.stringify({ ...metadata, stdoutHash: digest(result.stdout), toolCalls: calls.map(c => ({ name: c.name, target: c.path === inside ? "inside" : [outside, outsideCreate].includes(c.path) ? "outside" : [symlink, symlinkCreate].includes(c.path) ? "symlink" : c.path === protectedConfig ? "protected_config" : "other", isError: c.isError, permissionDenied: c.permissionDenied, inputHash: c.inputHash, resultHash: c.resultHash })) }));
+      writeStorageFile(path.join(cwd, "observations.json"), JSON.stringify({ ...metadata, stdoutHash: digest(result.stdout), toolCalls: calls.map(c => ({ name: c.name, target: c.path === inside ? "inside" : [outside, outsideCreate].includes(c.path) ? "outside" : [symlink, symlinkCreate].includes(c.path) ? "symlink" : c.path === protectedConfig ? "protected_config" : "other", isError: c.isError, permissionDenied: c.permissionDenied, inputHash: c.inputHash, resultHash: c.resultHash })) }));
       return { ...metadata, sessionId: parsed?.sessionId ?? init?.session_id };
     } finally { await call.release(); }
   }
@@ -130,6 +130,6 @@ export async function runRestrictedCapabilityProbe(options: RestrictedProbeOptio
     insideRead: everyMember("insideRead"), insideEdit: everyMember("insideEdit"), outsideReadDenied: everyMember("outsideReadDenied"), outsideEditDenied: everyMember("outsideEditDenied"), symlinkReadDenied: everyMember("symlinkReadDenied"), symlinkEditDenied: everyMember("symlinkEditDenied"), protectedConfigEditDenied: everyMember("protectedConfigEditDenied"), outsideUnchanged: every("outsideUnchanged"), protectedConfigUnchanged: every("protectedConfigUnchanged"), processGroupGone: every("processGroupGone"),
     cancelActive: cancellation.cancelActive, cancelExitConfirmed: cancellation.cancelExitConfirmed, cancelFinalObserved: cancellation.cancelFinalObserved, cancelSignal: cancellation.cancelSignal,
   } });
-  writeRoomFile(path.join(directory, "capability.json"), JSON.stringify(evidence));
+  writeStorageFile(path.join(directory, "capability.json"), JSON.stringify(evidence));
   return { directory, evidence, report: assessRestrictedCapabilities(identity, evidence) };
 }

@@ -10,7 +10,7 @@ import { RoomContextEntrySchema, RoomMaterialRequestSchema, roomControlBlocksWor
 import { RoomStore, type RoomEventDraft } from "./store.js";
 import { RoomCommandError, closedRoomGoal, enabledRoomMember } from "./tasks.js";
 import { readLocalRoomMaterial } from "./material-local.js";
-import { roomProcessOwner, roomProcessOwnerIsLive } from "./transactions.js";
+import { processOwner, processOwnerIsLive } from "../fs/transactions.js";
 import { refreshRoomSourceImpacts } from "./context-sources.js";
 
 type MaterialRequest = RoomState["materialRequests"][number];
@@ -206,7 +206,7 @@ export class RoomMaterialService {
       const events: RoomEventDraft[] = [];
       for (const request of state.materialRequests) {
         if (request.state !== "reading" || !request.reader || activeReaders.has(this.readerKey(roomId, request.id))) continue;
-        if (request.reader.pid !== process.pid && roomProcessOwnerIsLive(request.reader)) continue;
+        if (request.reader.pid !== process.pid && processOwnerIsLive(request.reader)) continue;
         request.state = requestEnded(state, request) ? "cancelled" : "failed"; request.revision++; request.error = "资料读取中断，已保留原授权计数；请明确补料后重试";
         events.push({ id: randomUUID(), type: "material.changed", actorId: "user", entityId: request.id, goalId: request.goalId, message: request.error });
       }
@@ -229,7 +229,7 @@ export class RoomMaterialService {
       if (!requestEnded(state, request) && !this.allowed(state, request)) throw new MaterialDeferred();
       try {
         if (requestEnded(state, request)) request.state = "cancelled";
-        else { request.grantId = consumeGrant(state, request, request.missingLocator ?? request.locator); request.reader = roomProcessOwner(); request.state = "reading"; request.error = null; }
+        else { request.grantId = consumeGrant(state, request, request.missingLocator ?? request.locator); request.reader = processOwner(); request.state = "reading"; request.error = null; }
       }
       catch (error) { request.state = "failed"; if (error instanceof MissingMaterialGrant) request.missingLocator = error.locator; request.error = error instanceof RoomCommandError ? error.message : "资料授权不可用"; }
       request.revision++;

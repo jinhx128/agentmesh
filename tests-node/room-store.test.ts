@@ -44,7 +44,7 @@ function child(script: string, args: string[] = [], env?: NodeJS.ProcessEnv): Pr
   });
 }
 const storeModule = new URL("../packages/runtime/src/index.js", import.meta.url).href;
-const transactionModule = new URL("../packages/runtime/src/rooms/transactions.js", import.meta.url).href;
+const transactionModule = new URL("../packages/runtime/src/fs/transactions.js", import.meta.url).href;
 
 test("pre-control v1 room indexes load with empty added collections and remain writable", async(t)=>{
   const workspace=sandbox(t),store=makeStore(workspace);await store.create(seed());
@@ -174,13 +174,13 @@ test("invalid state and uncommitted orphan files cannot appear in current state 
 
 test("a different timezone cannot evict a live macOS room owner", { skip: process.platform !== "darwin" }, async (t) => {
   const workspace = sandbox(t);
-  const owner = child(`import{withRoomTransaction}from ${JSON.stringify(transactionModule)};import{writeFileSync}from'node:fs';
-    await withRoomTransaction(process.argv[1],()=>{writeFileSync(process.argv[1]+'/held','yes');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,1500)});`, [workspace], { ...process.env, TZ: "UTC" });
+  const owner = child(`import{withStorageTransaction}from ${JSON.stringify(transactionModule)};import{writeFileSync}from'node:fs';
+    await withStorageTransaction(process.argv[1],()=>{writeFileSync(process.argv[1]+'/held','yes');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,1500)});`, [workspace], { ...process.env, TZ: "UTC" });
   const deadline = Date.now() + 5000;
   while (!existsSync(path.join(workspace,"held")) && Date.now() < deadline) await delay(10);
   assert.ok(existsSync(path.join(workspace,"held")));
-  const contender = child(`import{withRoomTransaction}from ${JSON.stringify(transactionModule)};
-    try{await withRoomTransaction(process.argv[1],()=>{},30);process.exitCode=75}catch(error){if(!error.message.includes('busy'))throw error}`, [workspace], { ...process.env, TZ: "America/Los_Angeles" });
+  const contender = child(`import{withStorageTransaction}from ${JSON.stringify(transactionModule)};
+    try{await withStorageTransaction(process.argv[1],()=>{},30);process.exitCode=75}catch(error){if(!error.message.includes('busy'))throw error}`, [workspace], { ...process.env, TZ: "America/Los_Angeles" });
   const result = await contender; await owner;
   assert.equal(result, 0, "a live owner must remain exclusive across TZ settings");
 });
@@ -188,26 +188,26 @@ test("a different timezone cannot evict a live macOS room owner", { skip: proces
 test("a failure after claim publication leaves no claim belonging to a live process", async (t) => {
   const workspace = sandbox(t);
   await child(`import fs from'node:fs';import{syncBuiltinESMExports}from'node:module';
-    import{withRoomTransaction}from ${JSON.stringify(transactionModule)};
+    import{withStorageTransaction}from ${JSON.stringify(transactionModule)};
     fs.mkdirSync(process.argv[1]+'/locks');let injected=false;const original=fs.fsyncSync;
     fs.fsyncSync=fd=>{if(!injected&&fs.fstatSync(fd).isDirectory()){injected=true;throw new Error('injected directory sync failure')}return original(fd)};syncBuiltinESMExports();
-    try{await withRoomTransaction(process.argv[1],()=>{});throw new Error('fault was not reached')}catch(error){if(!error.message.includes('injected'))throw error}
+    try{await withStorageTransaction(process.argv[1],()=>{});throw new Error('fault was not reached')}catch(error){if(!error.message.includes('injected'))throw error}
     fs.fsyncSync=original;syncBuiltinESMExports();
     const claims=fs.readdirSync(process.argv[1]+'/locks').filter(x=>x.endsWith('.choosing')||x.endsWith('.candidate'));
     if(claims.length)throw new Error('published claim leaked after failure');
-    await withRoomTransaction(process.argv[1],()=>{});`, [workspace]);
+    await withStorageTransaction(process.argv[1],()=>{});`, [workspace]);
 });
 
 test("lock acquisition timeout includes claim publication and never starts a late transaction", async (t) => {
   const workspace = sandbox(t);
   await child(`import fs from'node:fs';import{syncBuiltinESMExports}from'node:module';
-    import{withRoomTransaction}from ${JSON.stringify(transactionModule)};
+    import{withStorageTransaction}from ${JSON.stringify(transactionModule)};
     fs.mkdirSync(process.argv[1]+'/locks');const original=fs.fsyncSync;
     fs.fsyncSync=fd=>{Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,30);return original(fd)};syncBuiltinESMExports();
     let entered=false,caught=false;
-    try{await withRoomTransaction(process.argv[1],()=>{entered=true},10)}catch(error){if(!error.message.includes('busy'))throw error;caught=true}
+    try{await withStorageTransaction(process.argv[1],()=>{entered=true},10)}catch(error){if(!error.message.includes('busy'))throw error;caught=true}
     if(entered||!caught)throw new Error('transaction entered after acquisition deadline');
-    fs.fsyncSync=original;syncBuiltinESMExports();await withRoomTransaction(process.argv[1],()=>{});`, [workspace]);
+    fs.fsyncSync=original;syncBuiltinESMExports();await withStorageTransaction(process.argv[1],()=>{});`, [workspace]);
 });
 
 test("member action deduplication is scoped to attempt while user command keys remain room scoped", async (t) => {

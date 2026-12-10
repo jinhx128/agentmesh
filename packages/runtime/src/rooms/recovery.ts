@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { RoomInvocationStartedSchema } from "../invocations/room.js";
 import { RoomCommandError, activeRoomTurn } from "./tasks.js";
 import { RoomService } from "./service.js";
-import { roomProcessOwner, roomProcessOwnerIsLive } from "./transactions.js";
+import { processOwner, processOwnerIsLive } from "../fs/transactions.js";
 
 type Started = ReturnType<typeof RoomInvocationStartedSchema.parse>;
 type ProcessGroupGone = (owner: Started["owner"]) => boolean | Promise<boolean>;
@@ -32,8 +32,8 @@ function defaultProcessGroupGone(owner: Started["owner"]): boolean {
 function defaultOwnerStatus(owner: Started["owner"]): "live" | "dead" | "unknown" {
   if (owner.host !== os.hostname() || owner.start === null) return "unknown";
   try {
-    if (!roomProcessOwnerIsLive(owner)) return "dead";
-    const actual = roomProcessOwner(owner.pid);
+    if (!processOwnerIsLive(owner)) return "dead";
+    const actual = processOwner(owner.pid);
     return actual.start === null ? "unknown" : actual.start === owner.start ? "live" : "dead";
   } catch {
     return "unknown";

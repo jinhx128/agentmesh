@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import * as runtime from "../packages/runtime/src/index.js";
-import { roomProcessOwner } from "../packages/runtime/src/rooms/transactions.js";
+import { processOwner } from "../packages/runtime/src/fs/transactions.js";
 import { invocationProcessGroupGone } from "../packages/runtime/src/invocations/process.js";
 import { RoomStateSchema } from "../packages/core/src/rooms.js";
 
@@ -245,7 +245,7 @@ test("recovery terminates a real stubborn local process group before freezing it
   const child=spawn(process.execPath,["-e","process.on('SIGTERM',()=>{}); process.stdout.write('ready'); setInterval(()=>{},1000)"],{detached:true,stdio:["ignore","pipe","ignore"]});
   const closed=once(child,"close");
   t.after(async()=>{if(child.pid&&!invocationProcessGroupGone(child.pid)){try{process.kill(-child.pid,"SIGKILL");}catch{}}await closed;});
-  await once(child.stdout!,"data");const owner=roomProcessOwner(child.pid!);assert.ok(owner.start);
+  await once(child.stdout!,"data");const owner=processOwner(child.pid!);assert.ok(owner.start);
   const ref=c.store.putBlob(c.roomId,JSON.stringify({schemaVersion:1,intentRef:"a".repeat(64),startedAt:new Date().toISOString(),owner}));
   await c.store.transact(c.roomId,{idempotencyKey:randomUUID(),commandHash:"a".repeat(64)},s=>{s.turns[0].invocationStartedRef=ref;return{events:[],receipt:{status:"accepted",entityId:c.turnId,entityRevision:null,reason:"real process evidence"}};});
   await c.recovery.recover(c.roomId);await closed;

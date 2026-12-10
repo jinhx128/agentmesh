@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { roomProcessOwner } from "../packages/runtime/src/rooms/transactions.js";
+import { processOwner } from "../packages/runtime/src/fs/transactions.js";
 const modulePath = "../packages/runtime/src/invocations/legacy-writers.js";
 async function fixture(t: any) {
   const api = await import(modulePath);
@@ -20,7 +20,7 @@ function put(file: string, value: unknown) {
 }
 function claim(workspace: string, phase = "starting") {
   const st = statSync(workspace);
-  return { schemaVersion: 1, id: randomUUID(), owner: { ...roomProcessOwner(), pid: 2147483647 },
+  return { schemaVersion: 1, id: randomUUID(), owner: { ...processOwner(), pid: 2147483647 },
     resources: [{ path: workspace, dev: st.dev, ino: st.ino }], phase, process: null, createdAt: new Date().toISOString() };
 }
 test("legacy discovery never creates missing registries or reads business history", async t => {
@@ -52,7 +52,7 @@ test("a permit whose resources are gone and owner is dead does not freeze unrela
 test("a live old Room service blocks its workspace while credential stays private", async t => {
   const { api, options } = await fixture(t), id = randomUUID(), token = "DO_NOT_RETURN_PROVIDER_OR_DISCOVERY_SECRET";
   const file = path.join(options.roomServerDirectory, `${id}.json`);
-  put(file, { version: 1, id, workspace: options.workspace, owner: roomProcessOwner(), url: "http://127.0.0.1:4999", token });
+  put(file, { version: 1, id, workspace: options.workspace, owner: processOwner(), url: "http://127.0.0.1:4999", token });
   const result = await api.inspectLegacyWriters(options);
   assert.equal(result.blockers[0].state, "active"); assert.equal(JSON.stringify(result).includes(token), false);
   assert.equal(readFileSync(file, "utf8").includes(token), true);
@@ -67,7 +67,7 @@ test("invalid or symlinked old metadata fails closed without consuming outside b
 });
 test("supervisor discovery inspects only OWNER metadata and never reads room messages", async t => {
   const { api, options } = await fixture(t), room = path.join(options.workspace, ".agentmesh", "rooms", "old-room");
-  put(path.join(room, "supervisor", "OWNER.json"), { ...roomProcessOwner(), token: randomUUID() });
+  put(path.join(room, "supervisor", "OWNER.json"), { ...processOwner(), token: randomUUID() });
   put(path.join(room, "state.json"), { messages: ["BUSINESS_PRIVATE_TEXT"] });
   const result = await api.inspectLegacyWriters(options);
   assert.equal(result.blockers.some((b: any) => b.source === "supervisor" && b.state === "active"), true);

@@ -3,14 +3,14 @@ import { mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync } fro
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { prepareRegisteredRoomInvocation } from "../adapters.js";
-import { roomDirectory, roomProcessOwner } from "../rooms/transactions.js";
+import { storageDirectory, processOwner } from "../fs/transactions.js";
 import { assessRoomCapabilities, observeRoomProviderOutput, parseRoomProviderResult, prepareRoomInvocation, RoomCapabilityEvidenceSchema } from "../adapters/room-capabilities.js";
 import { startInvocationProcess, invocationDiagnostic, type InvocationProcessOptions } from "./process.js";
 import { InvocationNotStartedError, startResourceInvocation } from "./resource-invocation.js";
 export interface RoomCapabilityProbeOptions {
   workspace: string; agentId: string; configPath?: string; signal?: AbortSignal; persistentMemberSessions?: boolean;
   onProgress?: (phase: "members" | "cancellation") => void;
-  onInvocation?: (call: { memberId: string; cwd: string; owner: ReturnType<typeof roomProcessOwner> | null; processGroupGone: boolean }) => void;
+  onInvocation?: (call: { memberId: string; cwd: string; owner: ReturnType<typeof processOwner> | null; processGroupGone: boolean }) => void;
 }
 type PreparedProbe = Pick<Awaited<ReturnType<typeof prepareRegisteredRoomInvocation>>, "agent" | "identity" | "execution">;
 type ProbeDependencies = {
@@ -21,7 +21,7 @@ export async function runRoomCapabilityProbe(options: RoomCapabilityProbeOptions
 const assertActive = () => { if (options.signal?.aborted) throw new Error("能力验证已取消"); }; assertActive();
 const workspace = realpathSync(options.workspace);
 const { agent, execution, identity } = await dependencies.prepare({ workspace, executionCwd: workspace, agentId: options.agentId, prompt: "validate profile", configPath: options.configPath, signal: options.signal, persistentMemberSession: options.persistentMemberSessions });
-const parent = roomDirectory(workspace, [".agentmesh", "room-capability-probes"], true);
+const parent = storageDirectory(workspace, [".agentmesh", "room-capability-probes"], true);
 const directory = mkdtempSync(path.join(parent, "probe-"));
 const probeId = path.basename(directory);
 const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
@@ -43,7 +43,7 @@ async function run(memberId: string, cancellation = false, resume = false) {
   const controller = new AbortController(); let observedText = "", cancelTrigger: ReturnType<typeof observeRoomProviderOutput>["activityTrigger"] | null = null;
   const abort = () => controller.abort(); options.signal?.addEventListener("abort", abort, { once: true });
   if (options.signal?.aborted) abort();
-  let owner: ReturnType<typeof roomProcessOwner> | null = null;
+  let owner: ReturnType<typeof processOwner> | null = null;
   let handle: Awaited<ReturnType<ProbeDependencies["start"]>> | undefined;
   try {
   try { options.onInvocation?.({ memberId: memberId + (resume ? cancellation ? "-resume-cancel" : "-resume" : ""), cwd, owner, processGroupGone: false }); }
@@ -55,7 +55,7 @@ async function run(memberId: string, cancellation = false, resume = false) {
   }
   handle = await dependencies.start({ command: execution.resolvedCommand, args: invocation.command.slice(1), cwd, env: execution.env, stdin: invocation.stdin, timeoutMs: 150000, signal: controller.signal,
     onEvent(event) {
-      if (event.type === "started") { owner = roomProcessOwner(event.pid); options.onInvocation?.({ memberId: memberId + (resume ? cancellation ? "-resume-cancel" : "-resume" : ""), cwd, owner, processGroupGone: false }); }
+      if (event.type === "started") { owner = processOwner(event.pid); options.onInvocation?.({ memberId: memberId + (resume ? cancellation ? "-resume-cancel" : "-resume" : ""), cwd, owner, processGroupGone: false }); }
     },
     onStdout(chunk) {
       if (!cancellation || controller.signal.aborted) return;

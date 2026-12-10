@@ -3,7 +3,7 @@ import { existsSync, realpathSync, renameSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { RoomActionReceiptSchema, RoomEventSchema, RoomMessageSchema, RoomStateSchema, type RoomState } from "@agentmesh/core";
-import { publishRoomFile, readRoomFile, replaceRoomFile, roomDirectory, syncRoomDirectory, withRoomTransaction, writeRoomFile } from "./transactions.js";
+import { publishStorageFile, readStorageFile, replaceStorageFile, storageDirectory, syncStorageDirectory, withStorageTransaction, writeStorageFile } from "../fs/transactions.js";
 import { enqueueRoomWakeups } from "./wakeups.js";
 import { accountRoomBudgets, settleRoomBudgets } from "./budget.js";
 
@@ -57,7 +57,7 @@ export class RoomRevisionConflict extends Error {
 function hash(content: string | Buffer): string { return createHash("sha256").update(content).digest("hex"); }
 function json(value: unknown): string { return `${JSON.stringify(value)}\n`; }
 function parseFile<T>(file: string, schema: z.ZodType<T>): T {
-  const value = JSON.parse(readRoomFile(file).toString("utf8"));
+  const value = JSON.parse(readStorageFile(file).toString("utf8"));
   if (value?.schemaVersion !== 1) throw new Error("unsupported room storage schema version");
   return schema.parse(value);
 }
@@ -73,7 +73,7 @@ export class RoomStore {
   now():number {return this.options.now?.()??Date.now();}
   private directory(roomId: string, create = false): string {
     RoomId.parse(roomId);
-    return roomDirectory(this.workspace, [".agentmesh", "rooms", roomId], create);
+    return storageDirectory(this.workspace, [".agentmesh", "rooms", roomId], create);
   }
   private pointer(roomId: string): Pointer | null {
     const directory = this.directory(roomId);
@@ -86,9 +86,9 @@ export class RoomStore {
   private batch(roomId: string, pointer: Pointer) {
     PointerSchema.parse(pointer);
     if (pointer.roomId !== roomId) throw new Error("cross-room transaction reference");
-    const directory = roomDirectory(this.directory(roomId), ["transactions", pointer.transactionId]);
+    const directory = storageDirectory(this.directory(roomId), ["transactions", pointer.transactionId]);
     const names = ["state.json", "events.json", "outbox.json", "manifest.json"];
-    const files = names.map((name) => readRoomFile(path.join(directory, name)));
+    const files = names.map((name) => readStorageFile(path.join(directory, name)));
     if (checksum(files) !== pointer.checksum) throw new Error("room transaction integrity mismatch");
     const [state, events, outbox, manifest] = files.map((content) => JSON.parse(content.toString("utf8")));
     for (const value of [state, events, outbox, manifest]) if (value?.schemaVersion !== 1) throw new Error("unsupported room transaction schema version");
@@ -113,8 +113,8 @@ export class RoomStore {
   private manifest(roomId: string, pointer: Pointer): z.infer<typeof ManifestSchema> {
     PointerSchema.parse(pointer);
     if (pointer.roomId !== roomId) throw new Error("cross-room history reference");
-    const directory = roomDirectory(this.directory(roomId), ["transactions", pointer.transactionId]);
-    const content = readRoomFile(path.join(directory, "manifest.json"));
+    const directory = storageDirectory(this.directory(roomId), ["transactions", pointer.transactionId]);
+    const content = readStorageFile(path.join(directory, "manifest.json"));
     if (hash(content) !== pointer.manifestHash) throw new Error("room history index integrity mismatch");
     const value = JSON.parse(content.toString("utf8"));
     if (value?.schemaVersion !== 1) throw new Error("unsupported room history schema version");
@@ -154,8 +154,8 @@ export class RoomStore {
   }
   readBlob(roomId: string, ref: string): Buffer {
     Hash.parse(ref);
-    const directory = roomDirectory(this.directory(roomId), ["blobs"]);
-    const content = readRoomFile(path.join(directory, ref));
+    const directory = storageDirectory(this.directory(roomId), ["blobs"]);
+    const content = readStorageFile(path.join(directory, ref));
     if (hash(content) !== ref) throw new Error("room blob hash integrity mismatch");
     return content;
   }
@@ -167,9 +167,9 @@ export class RoomStore {
   }
   private persistBlob(roomId: string, content: string | Buffer): string {
     const directory = this.directory(roomId);
-    const blobs = roomDirectory(directory, ["blobs"], true);
+    const blobs = storageDirectory(directory, ["blobs"], true);
     const ref = hash(content), file = path.join(blobs, ref);
-    if ((existsSync(file) || !publishRoomFile(file, content)) && !readRoomFile(file).equals(Buffer.from(content))) throw new Error("room blob hash integrity mismatch");
+    if ((existsSync(file) || !publishStorageFile(file, content)) && !readStorageFile(file).equals(Buffer.from(content))) throw new Error("room blob hash integrity mismatch");
     this.options.fault?.("after_blob");
     return ref;
   }
@@ -189,8 +189,8 @@ export class RoomStore {
         if (!ancestor) break;
         pointer = ancestor; meta = this.manifest(roomId, pointer);
       }
-      const directory = roomDirectory(this.directory(roomId), ["transactions", pointer.transactionId]);
-      const content = readRoomFile(path.join(directory, "events.json"));
+      const directory = storageDirectory(this.directory(roomId), ["transactions", pointer.transactionId]);
+      const content = readStorageFile(path.join(directory, "events.json"));
       if (hash(content) !== pointer.eventsHash) throw new Error("room events integrity mismatch");
       const batch = EventsSchema.parse(JSON.parse(content.toString("utf8"))).events;
       const previousSequence = meta.previous?.sequence ?? 0;
@@ -205,7 +205,7 @@ export class RoomStore {
     if (state.room.revision !== 0 || state.room.sequence !== 0 || state.receipts.length || state.outbox.length) throw new Error("new room must have empty commit history");
     const directory = this.directory(roomId, true);
     this.pointer(roomId);
-    return withRoomTransaction(directory, () => {
+    return withStorageTransaction(directory, () => {
       if (this.pointer(roomId)) throw new Error("room already exists");
       state.room.revision = 1; state.room.sequence = 1;
       const events: Event[] = [{ id: randomUUID(), type: "room.created", at: new Date().toISOString(), sequence: 1, revision: 1, goalId: null, actorId: "user", entityId: roomId, message: "协作群已创建" }];
@@ -217,7 +217,7 @@ export class RoomStore {
     const attemptId = request.attemptId ?? null;
     DedupSchema.omit({ receiptId: true }).parse({ key: request.idempotencyKey, attemptId, commandHash: request.commandHash });
     this.readIndex(roomId); // Reject unsupported/corrupt storage before creating claims.
-    return withRoomTransaction(this.directory(roomId), () => {
+    return withStorageTransaction(this.directory(roomId), () => {
       const previous = this.pointer(roomId)!;
       const index = this.batch(roomId, previous).index;
       const state = this.read(roomId);
@@ -276,9 +276,9 @@ export class RoomStore {
       if (!next) break;
       ancestors.push(next);
     }
-    const transactions = roomDirectory(directory, ["transactions"], true);
+    const transactions = storageDirectory(directory, ["transactions"], true);
     const id = `${state.room.revision}-${randomUUID()}`;
-    const stage = roomDirectory(transactions, [`.stage-${id}`], true);
+    const stage = storageDirectory(transactions, [`.stage-${id}`], true);
     const payloads = [
       json({ schemaVersion: 1, room: state.room, messageOrder: "sequence", collections: refs, commands, eventIds }),
       json({ schemaVersion: 1, events }), json({ schemaVersion: 1, items: outbox }),
@@ -286,17 +286,17 @@ export class RoomStore {
     ];
     const files = ["state.json", "events.json", "outbox.json", "manifest.json"];
     const faults = ["after_state", "after_events", "after_outbox", "after_manifest"] as const;
-    for (let i = 0; i < files.length; i++) { writeRoomFile(path.join(stage, files[i]), payloads[i]); this.options.fault?.(faults[i]); }
-    syncRoomDirectory(stage);
-    renameSync(stage, path.join(transactions, id)); syncRoomDirectory(transactions);
+    for (let i = 0; i < files.length; i++) { writeStorageFile(path.join(stage, files[i]), payloads[i]); this.options.fault?.(faults[i]); }
+    syncStorageDirectory(stage);
+    renameSync(stage, path.join(transactions, id)); syncStorageDirectory(transactions);
     this.options.fault?.("after_transaction_publish");
     const pointer: Pointer = { schemaVersion: 1, roomId, revision: state.room.revision, sequence: state.room.sequence, transactionId: id, checksum: checksum(payloads.map((value) => Buffer.from(value))), eventsHash: hash(payloads[1]), manifestHash: hash(payloads[3]) };
     const temporary = path.join(directory, `.CURRENT-${randomUUID()}`);
-    writeRoomFile(temporary, json(pointer)); this.options.fault?.("after_current_write");
+    writeStorageFile(temporary, json(pointer)); this.options.fault?.("after_current_write");
     // This internal revision check supplements the owner lock, rather than
     // imposing a room-wide optimistic precondition on user commands.
     if (JSON.stringify(this.pointer(roomId)) !== JSON.stringify(previous)) throw new Error("room commit pointer changed under owner lock");
-    replaceRoomFile(temporary, path.join(directory, "CURRENT.json"));
+    replaceStorageFile(temporary, path.join(directory, "CURRENT.json"));
     this.options.fault?.("after_current_publish");
   }
 }

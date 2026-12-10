@@ -7,7 +7,7 @@ import { RoomCommandError } from "./tasks.js";
 import type { RoomService } from "./service.js";
 import { RoomInvocationIntentSchema, RoomInvocationResultSchema, RoomInvocationStartedSchema } from "../invocations/room.js";
 import { invocationProcessGroupGone } from "../invocations/process.js";
-import { publishRoomFile, readRoomFile, replaceRoomFile, roomDirectory, roomProcessOwner, roomProcessOwnerIsLive, withRoomTransaction, writeRoomFile } from "./transactions.js";
+import { publishStorageFile, readStorageFile, replaceStorageFile, storageDirectory, processOwner, processOwnerIsLive, withStorageTransaction, writeStorageFile } from "../fs/transactions.js";
 import { readDirectoryIdentity, sameDirectoryIdentity } from '../workspaces/identity.js';
 
 /** Readable name of a route-identity part (see the provider's routeParts()), for change reports. */
@@ -61,26 +61,26 @@ export class RoomMemberSessionStore {
   readonly workspace: string;
   constructor(workspace: string, options: { directory?: string } = {}) {
     this.workspace = realpathSync(workspace);
-    this.root = options.directory ? realpathSync(options.directory) : roomDirectory(realpathSync(os.homedir()), [".local", "share", "agentmesh", "room-member-sessions"], true);
+    this.root = options.directory ? realpathSync(options.directory) : storageDirectory(realpathSync(os.homedir()), [".local", "share", "agentmesh", "room-member-sessions"], true);
     this.assertPrivateDirectory(this.root);
   }
   async open(roomId: string, memberId: string, agentId: string, priorBinding: boolean, executionCwd?: string): Promise<RoomMemberSessionBinding> {
-    const key = hash([this.workspace, roomId, memberId]), directory = roomDirectory(this.root, [key], true);
+    const key = hash([this.workspace, roomId, memberId]), directory = storageDirectory(this.root, [key], true);
     this.assertPrivateDirectory(directory);
-    return withRoomTransaction(directory, () => {
+    return withStorageTransaction(directory, () => {
       const file = path.join(directory, "binding.json");
       let record: Record;
       if (!existsSync(file)) {
         if (priorBinding) throw new MemberSessionBindingError("NATIVE_BINDING_MISSING", "成员会话绑定丢失；请核对会话记录；当前不能自动继续或新建会话");
-        const identity = readDirectoryIdentity(executionCwd ? realpathSync(executionCwd) : roomDirectory(directory,["cwd"],true));
+        const identity = readDirectoryIdentity(executionCwd ? realpathSync(executionCwd) : storageDirectory(directory,["cwd"],true));
         record = { cwdIdentity: identity, schemaVersion: 1, key, workspace: this.workspace, roomId, memberId, agentId, sessionId: randomUUID(), epoch: 1, configHash: null, state: "new", initialized: false, pending: null, lastAttemptId: null, updatedAt: new Date().toISOString() };
         if(executionCwd)record.executionCwd=realpathSync(executionCwd);
-        writeRoomFile(file, JSON.stringify(record));
+        writeStorageFile(file, JSON.stringify(record));
       } else record = this.read(directory);
       if (record.key !== key || record.workspace !== this.workspace || record.roomId !== roomId || record.memberId !== memberId || record.agentId !== agentId) throw new MemberSessionBindingError("NATIVE_BINDING_IDENTITY_CHANGED", "成员 Agent 或会话绑定配置不匹配；请核对会话记录；当前不能自动继续");
       if (record.state === "pending" || record.state === "blocked") throw new MemberSessionBindingError("NATIVE_BINDING_BLOCKED", "成员会话上次调用结果未确认或已阻塞；请核对会话记录；当前不能自动继续");
       if(record.executionCwd!==executionCwd)throw new MemberSessionBindingError("NATIVE_BINDING_IDENTITY_CHANGED", "执行根绑定已变化");
-      const cwd = record.executionCwd ?? roomDirectory(directory, [record.cwdName ?? "cwd"]), identity = readDirectoryIdentity(cwd);
+      const cwd = record.executionCwd ?? storageDirectory(directory, [record.cwdName ?? "cwd"]), identity = readDirectoryIdentity(cwd);
       if (!sameDirectoryIdentity(record.cwdIdentity, identity)) throw new MemberSessionBindingError("NATIVE_BINDING_IDENTITY_CHANGED", "成员会话目录身份已变化，当前不能自动继续");
       return { directory, cwd: realpathSync(cwd), key, sessionId: record.sessionId, epoch: record.epoch };
     });
@@ -88,7 +88,7 @@ export class RoomMemberSessionStore {
   /** Reserves the native session for one call. A session bound to another route is refused, never rebound:
    * starting a replacement is an explicit, separate member epoch. */
   async claim(binding: RoomMemberSessionBinding, attemptId: string, configHash: string, configParts?: { [key: string]: string }): Promise<RoomMemberSessionClaim> {
-    return withRoomTransaction(binding.directory, () => {
+    return withStorageTransaction(binding.directory, () => {
       const record = this.bound(binding);
       if (record.state === "pending") throw new MemberSessionBindingError("NATIVE_BINDING_BLOCKED", "成员会话已有占用，结果未确认；不能重复调用");
       if (record.state === "blocked") throw new MemberSessionBindingError("NATIVE_BINDING_BLOCKED", "成员会话已阻塞，请核对会话记录；当前不能自动继续");
@@ -97,7 +97,7 @@ export class RoomMemberSessionStore {
       const token = randomUUID(), mode = record.initialized ? "resume" : "fresh";
       record.configHash = configHash;
       if (configParts) record.configParts = configParts;
-      record.state = "pending"; record.pending = { attemptId, token, owner: roomProcessOwner() };
+      record.state = "pending"; record.pending = { attemptId, token, owner: processOwner() };
       this.write(binding.directory, record);
       return { ...binding, mode, attemptId, token, receiptConfigHash: configHash };
     });
@@ -108,13 +108,13 @@ export class RoomMemberSessionStore {
     verify: (attemptId: string, binding: RoomMemberSessionBinding, receiptConfigHash: string) => boolean): Promise<boolean> {
     const key = hash([this.workspace, roomId, memberId]), directory = path.join(this.root, key);
     if (!existsSync(directory)) return false;
-    this.assertPrivateDirectory(roomDirectory(this.root, [key]));
-    return withRoomTransaction(directory, () => {
+    this.assertPrivateDirectory(storageDirectory(this.root, [key]));
+    return withStorageTransaction(directory, () => {
       const record = this.read(directory);
       if (record.key !== key || record.workspace !== this.workspace || record.roomId !== roomId || record.memberId !== memberId || record.agentId !== agentId
         || record.state !== "blocked" || !record.initialized || record.pending || !record.lastAttemptId || !record.configHash || record.executionCwd !== executionCwd
         || record.configHash !== configHash) return false;
-      const cwd = record.executionCwd ?? roomDirectory(directory, [record.cwdName ?? "cwd"]);
+      const cwd = record.executionCwd ?? storageDirectory(directory, [record.cwdName ?? "cwd"]);
       const binding = { key, directory, cwd: realpathSync(cwd), epoch: record.epoch, sessionId: record.sessionId };
       this.bound(binding);
       if (!verify(record.lastAttemptId, binding, record.configHash)) return false;
@@ -124,7 +124,7 @@ export class RoomMemberSessionStore {
     });
   }
   async settle(claim: RoomMemberSessionClaim, outcome: "ready" | "blocked" | "unspawned"): Promise<void> {
-    await withRoomTransaction(claim.directory, () => {
+    await withStorageTransaction(claim.directory, () => {
       const record = this.bound(claim);
       if (record.state !== "pending" || record.pending?.token !== claim.token || record.pending.attemptId !== claim.attemptId) throw new RoomCommandError("成员会话提交 epoch 或所有权已变化");
       record.state = outcome === "unspawned" ? record.initialized ? "ready" : "new" : outcome;
@@ -139,7 +139,7 @@ export class RoomMemberSessionStore {
    * returns the exact ID from its structured lifecycle. Resume never rebinds. */
   async bindProviderSessionId(claim: RoomMemberSessionClaim, providerSessionId: string): Promise<RoomMemberSessionClaim> {
     if (!/^[A-Za-z0-9_-]{8,200}$/.test(providerSessionId)) throw new RoomCommandError("成员原生会话 ID 无效");
-    return withRoomTransaction(claim.directory, () => {
+    return withStorageTransaction(claim.directory, () => {
       const record = this.bound(claim);
       if (record.state !== "pending" || record.pending?.token !== claim.token || record.pending.attemptId !== claim.attemptId) throw new RoomCommandError("成员会话提交 epoch 或所有权已变化");
       if (claim.mode === "resume" && record.sessionId !== providerSessionId) throw new RoomCommandError("成员会话身份与原生会话不一致");
@@ -153,7 +153,7 @@ export class RoomMemberSessionStore {
   inspectConfig(roomId: string, memberId: string, agentId: string, route: { hash: string; parts: { [key: string]: string } }): { accepted: boolean; changes?: string[] } {
     const key = hash([this.workspace, roomId, memberId]), directory = path.join(this.root, key);
     if (!existsSync(directory)) return { accepted: true };
-    this.assertPrivateDirectory(roomDirectory(this.root, [key]));
+    this.assertPrivateDirectory(storageDirectory(this.root, [key]));
     const record = this.read(directory);
     if (record.key !== key || record.workspace !== this.workspace || record.roomId !== roomId || record.memberId !== memberId || record.agentId !== agentId) return { accepted: false };
     return matchesConfig(record, route.hash) ? { accepted: true } : { accepted: false, changes: changedConfigParts(record.configParts, route.parts) };
@@ -161,7 +161,7 @@ export class RoomMemberSessionStore {
   status(roomId: string, memberId: string): Record["state"] | null {
     const key = hash([this.workspace,roomId,memberId]), directory = path.join(this.root,key);
     if (!existsSync(directory)) return null;
-    this.assertPrivateDirectory(roomDirectory(this.root,[key]));
+    this.assertPrivateDirectory(storageDirectory(this.root,[key]));
     const record = this.read(directory);
     return record.state;
   }
@@ -172,20 +172,20 @@ export class RoomMemberSessionStore {
   inspectRecovery(roomId: string, memberId: string) {
     const key = hash([this.workspace, roomId, memberId]), directory = path.join(this.root, key);
     if (!existsSync(directory)) return { state: "missing" as const, hash: null, epoch: null, attemptId: null, owner: null };
-    this.assertPrivateDirectory(roomDirectory(this.root, [key]));
+    this.assertPrivateDirectory(storageDirectory(this.root, [key]));
     const record = this.read(directory);
     if (record.key !== key || record.workspace !== this.workspace || record.roomId !== roomId || record.memberId !== memberId) throw new RoomCommandError("成员恢复记录身份不匹配");
     return { state: record.state, hash: hash(record), epoch: record.epoch, attemptId: record.pending?.attemptId ?? record.lastAttemptId, owner: record.pending?.owner ?? null };
   }
   async replaceBlocked(roomId: string, memberId: string, raw: z.input<typeof MemberSessionRecoveryInput>, verifyStopped: (attemptId: string | null) => void) {
     const input = MemberSessionRecoveryInput.parse(raw), requestHash = hash({ roomId, memberId, ...input });
-    const key = hash([this.workspace, roomId, memberId]), directory = roomDirectory(this.root, [key]);
+    const key = hash([this.workspace, roomId, memberId]), directory = storageDirectory(this.root, [key]);
     this.assertPrivateDirectory(directory);
-    return withRoomTransaction(directory, () => {
-      const auditDirectory = roomDirectory(directory, ["recovery"], true), auditFile = path.join(auditDirectory, `${input.requestId}.json`);
+    return withStorageTransaction(directory, () => {
+      const auditDirectory = storageDirectory(directory, ["recovery"], true), auditFile = path.join(auditDirectory, `${input.requestId}.json`);
       const Audit = z.strictObject({ requestHash: z.string(), before: RecordSchema, after: RecordSchema, evidence: z.string(), result: z.strictObject({ epoch: z.number(), requestId: z.uuid() }) });
       let audit: z.infer<typeof Audit> | undefined;
-      if (existsSync(auditFile)) audit = Audit.parse(JSON.parse(readRoomFile(auditFile).toString("utf8")));
+      if (existsSync(auditFile)) audit = Audit.parse(JSON.parse(readStorageFile(auditFile).toString("utf8")));
       if (audit && audit.requestHash !== requestHash) throw new RoomCommandError("恢复请求已用于其他内容");
       const record = this.read(directory);
       if (record.key !== key || record.roomId !== roomId || record.memberId !== memberId || record.workspace !== this.workspace) throw new RoomCommandError("成员恢复记录身份不匹配");
@@ -197,13 +197,13 @@ export class RoomMemberSessionStore {
       }
       if (hash(record) !== input.expectedHash) throw new RoomCommandError("成员会话记录已变化，请刷新核对");
       if (!["pending", "blocked", "ready"].includes(record.state)) throw new RoomCommandError("仅已有绑定且完成执行核对的成员可新建替代会话");
-      if (record.pending && roomProcessOwnerIsLive(record.pending.owner)) throw new RoomCommandError("原会话持有者仍活动，不能覆盖占用");
+      if (record.pending && processOwnerIsLive(record.pending.owner)) throw new RoomCommandError("原会话持有者仍活动，不能覆盖占用");
       verifyStopped(record.pending?.attemptId ?? record.lastAttemptId);
-      const epoch = record.epoch + 1, cwdName = `cwd-${epoch}`, cwd = record.executionCwd ?? roomDirectory(directory, [cwdName], true), identity = readDirectoryIdentity(cwd);
+      const epoch = record.epoch + 1, cwdName = `cwd-${epoch}`, cwd = record.executionCwd ?? storageDirectory(directory, [cwdName], true), identity = readDirectoryIdentity(cwd);
       const after: Record = audit?.after ?? { ...record, epoch, sessionId: randomUUID(), cwdName, cwdIdentity: identity, state: "new", initialized: false, configHash: null, configParts: undefined, pending: null, lastAttemptId: null, updatedAt: new Date().toISOString() };
       if (!sameDirectoryIdentity(after.cwdIdentity, identity)) throw new RoomCommandError("替代会话目录身份已变化");
       const result = audit?.result ?? { epoch, requestId: input.requestId };
-      if (!audit && !publishRoomFile(auditFile, JSON.stringify({ requestHash, before: record, after, evidence: input.evidence, result }))) throw new RoomCommandError("恢复记录冲突");
+      if (!audit && !publishStorageFile(auditFile, JSON.stringify({ requestHash, before: record, after, evidence: input.evidence, result }))) throw new RoomCommandError("恢复记录冲突");
       this.write(directory, after);
       return result;
     });
@@ -219,21 +219,21 @@ export class RoomMemberSessionStore {
   private read(directory: string): Record {
     const file = path.join(directory, "binding.json"), stat = lstatSync(file);
     if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 0o077) !== 0 || (process.getuid && stat.uid !== process.getuid())) throw new RoomCommandError("成员会话私有记录权限无效");
-    return RecordSchema.parse(JSON.parse(readRoomFile(file).toString("utf8")));
+    return RecordSchema.parse(JSON.parse(readStorageFile(file).toString("utf8")));
   }
   private bound(binding: RoomMemberSessionBinding): Record {
     if (path.dirname(binding.directory) !== this.root || path.basename(binding.directory) !== binding.key) throw new RoomCommandError("成员会话记录越界");
     this.assertPrivateDirectory(this.root);
-    this.assertPrivateDirectory(roomDirectory(this.root, [binding.key]));
+    this.assertPrivateDirectory(storageDirectory(this.root, [binding.key]));
     const record = this.read(binding.directory);
     if (record.key !== binding.key || record.epoch !== binding.epoch || record.sessionId !== binding.sessionId) throw new RoomCommandError("成员会话绑定已变化");
-    const cwd = record.executionCwd ?? roomDirectory(binding.directory, [record.cwdName ?? "cwd"]);
+    const cwd = record.executionCwd ?? storageDirectory(binding.directory, [record.cwdName ?? "cwd"]);
     if (!sameDirectoryIdentity(record.cwdIdentity, readDirectoryIdentity(cwd)) || realpathSync(cwd) !== binding.cwd) throw new RoomCommandError("成员会话目录已变化");
     return record;
   }
   private write(directory: string, record: Record) {
     record.updatedAt = new Date().toISOString(); const temporary = path.join(directory, ".binding-" + randomUUID());
-    writeRoomFile(temporary, JSON.stringify(RecordSchema.parse(record))); replaceRoomFile(temporary, path.join(directory, "binding.json"));
+    writeStorageFile(temporary, JSON.stringify(RecordSchema.parse(record))); replaceStorageFile(temporary, path.join(directory, "binding.json"));
   }
 }
 
@@ -252,7 +252,7 @@ export class RoomMemberRecovery {
     if (view.state === "missing") reason = "尚无绑定或原绑定已丢失；不自动新建替代，请核对原始备份与调用证据";
     else if (["pending", "blocked", "ready"].includes(view.state)) {
       try {
-        if (view.owner && roomProcessOwnerIsLive(view.owner)) throw new RoomCommandError("原持有者仍活动，请先停止相关服务并核对");
+        if (view.owner && processOwnerIsLive(view.owner)) throw new RoomCommandError("原持有者仍活动，请先停止相关服务并核对");
         this.verifyStopped(roomId, memberId, view.attemptId);
         canReplace = true; reason = view.state === "ready" ? "原执行已退出；通常可继续复用。若配置变化或原生会话不可用，可明确创建替代会话，隐藏记忆不继承" : "已确认旧执行退出，可用本会话公开历史创建替代会话；原生隐藏记忆不会继承";
       } catch (error) { reason = error instanceof RoomCommandError ? error.message : "调用证据无法验证，暂不允许替代"; }

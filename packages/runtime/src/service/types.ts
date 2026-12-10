@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { roomProcessOwner } from "../rooms/transactions.js";
+import type { processOwner } from "../fs/transactions.js";
 
 export const RUNTIME_PROTOCOL_VERSION = 1;
 // Bump whenever the persisted conversation/activity schema changes in a way earlier strict readers
@@ -68,7 +68,7 @@ export interface RunRuntimeServiceOptions {
   inspectImpact?: () => RuntimeWorkImpact | Promise<RuntimeWorkImpact>;
 }
 export interface RuntimeOwnerRecord extends RuntimeServiceIdentity {
-  owner: ReturnType<typeof roomProcessOwner>;
+  owner: ReturnType<typeof processOwner>;
   url: string | null;
   tokens: Record<RuntimeServiceScope, string>;
   /** Which install started this owner. Absent on owners started before the field existed. */

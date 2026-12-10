@@ -5,7 +5,7 @@ import path from "node:path";
 import { agentMeshHome } from "../home.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
-import { publishRoomFile, readRoomFile, replaceRoomFile, roomDirectory, roomProcessOwner, roomProcessOwnerIsLive, syncRoomDirectory, withRoomTransaction, writeRoomFile } from "../rooms/transactions.js";
+import { publishStorageFile, readStorageFile, replaceStorageFile, storageDirectory, processOwner, processOwnerIsLive, syncStorageDirectory, withStorageTransaction, writeStorageFile } from "../fs/transactions.js";
 import { invocationProcessGroupGone } from "./process.js";
 
 const Owner = z.strictObject({ pid: z.number().int().positive(), host: z.string().min(1), start: z.string().nullable() });
@@ -69,9 +69,9 @@ export class InvocationResourcePermits {
   private readonly root: Resource;
   private readonly claims: Resource;
   constructor(options: { directory?: string } = {}) {
-    this.directory = options.directory ? realpathSync(options.directory) : roomDirectory(agentMeshHome(), [".local", "share", "agentmesh", "invocation-permits"], true);
+    this.directory = options.directory ? realpathSync(options.directory) : storageDirectory(agentMeshHome(), [".local", "share", "agentmesh", "invocation-permits"], true);
     this.root = identity(this.directory);
-    this.claims = identity(roomDirectory(this.directory, ["claims"], true));
+    this.claims = identity(storageDirectory(this.directory, ["claims"], true));
   }
 
   /** Observation never retires a record. A user confirmation cannot substitute
@@ -90,7 +90,7 @@ export class InvocationResourcePermits {
 
   private recoveryView(claim: Claim): PermitRecoveryView {
     let ownerLive = true, local = claim.owner.host === os.hostname();
-    if (local) ownerLive = roomProcessOwnerIsLive(claim.owner);
+    if (local) ownerLive = processOwnerIsLive(claim.owner);
     const groupGone = claim.process?.host === os.hostname() && process.platform !== "win32" && invocationProcessGroupGone(claim.process.pid);
     const unspawned = local && !ownerLive && claim.phase === "reserved";
     const exited = local && (!ownerLive || claim.phase === "releasing") && groupGone;
@@ -108,10 +108,10 @@ export class InvocationResourcePermits {
   async recoverClaim(raw: z.input<typeof PermitRecoveryInput>): Promise<{ released: true; id: string; requestId: string }> {
     const input = PermitRecoveryInput.parse(raw), requestHash = digest(input);
     return this.mutate(() => {
-      const directory = roomDirectory(this.directory, ["recovery"], true), file = path.join(directory, `${input.requestId}.json`);
+      const directory = storageDirectory(this.directory, ["recovery"], true), file = path.join(directory, `${input.requestId}.json`);
       const Audit = z.strictObject({ schemaVersion: z.literal(1), requestHash: z.string(), claim: Claim, evidence: z.string(), reason: z.string(), at: z.string(), result: z.strictObject({ released: z.literal(true), id: z.uuid(), requestId: z.uuid() }) });
       let prior: z.infer<typeof Audit> | undefined;
-      try { prior = Audit.parse(JSON.parse(readRoomFile(file).toString("utf8"))); }
+      try { prior = Audit.parse(JSON.parse(readStorageFile(file).toString("utf8"))); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
       if (prior && prior.requestHash !== requestHash) throw new PermitRecoveryConflict("恢复请求身份已用于其他内容");
       let claim: Claim;
@@ -119,7 +119,7 @@ export class InvocationResourcePermits {
       catch (error) {
         // read() deliberately hides parse errors, so distinguish true absence
         // with a no-follow read; an invalid replacement must never replay success.
-        try { readRoomFile(this.file(input.id)); }
+        try { readStorageFile(this.file(input.id)); }
         catch (missing) {
           if ((missing as NodeJS.ErrnoException).code === "ENOENT") {
             if (prior) return prior.result;
@@ -134,7 +134,7 @@ export class InvocationResourcePermits {
       const result = { released: true as const, id: input.id, requestId: input.requestId };
       // Journal before unlink; after a crash the same request rechecks the
       // record and completes the removal, or returns the durable receipt.
-      if (!prior && !publishRoomFile(file, JSON.stringify({ schemaVersion: 1, requestHash, claim, evidence: input.evidence, reason: view.reason, at: new Date().toISOString(), result }))) throw new Error("恢复请求记录冲突");
+      if (!prior && !publishStorageFile(file, JSON.stringify({ schemaVersion: 1, requestHash, claim, evidence: input.evidence, reason: view.reason, at: new Date().toISOString(), result }))) throw new Error("恢复请求记录冲突");
       this.remove(claim.id);
       return prior?.result ?? result;
     });
@@ -148,7 +148,7 @@ export class InvocationResourcePermits {
       let claim: Claim;
       try { claim = this.read(input.id); }
       catch (error) {
-        try { readRoomFile(this.file(input.id)); }
+        try { readStorageFile(this.file(input.id)); }
         catch (missing) { if ((missing as NodeJS.ErrnoException).code === "ENOENT") throw new PermitRecoveryConflict("许可记录已不存在，请刷新证据"); }
         throw error;
       }
@@ -163,7 +163,7 @@ export class InvocationResourcePermits {
     if (target.pid === process.pid) throw new PermitRecoveryConflict("拒绝停止当前进程自身的进程组");
     if (invocationProcessGroupGone(target.pid)) throw new PermitRecoveryConflict("执行进程组已不存在，请刷新后核对并释放");
     const checkIdentity = () => {
-      const current = roomProcessOwner(target.pid);
+      const current = processOwner(target.pid);
       if (current.host !== target.host || current.start === null || current.start !== target.start) throw new PermitRecoveryConflict("执行进程身份已变化，请刷新后核对");
     };
     checkIdentity();
@@ -218,7 +218,7 @@ export class InvocationResourcePermits {
     }
     const touchesScope = (resource: Resource) => ancestorIdentities.has(`${resource.dev}:${resource.ino}`)
       || scope.some(entry => contains(resource.path, entry.path) || contains(entry.path, resource.path));
-    const claim: Claim = { schemaVersion: 1, id: randomUUID(), owner: roomProcessOwner(), resources: scope, phase: "reserved", process: null, createdAt: new Date().toISOString() };
+    const claim: Claim = { schemaVersion: 1, id: randomUUID(), owner: processOwner(), resources: scope, phase: "reserved", process: null, createdAt: new Date().toISOString() };
     const deadline = performance.now() + timeoutMs;
     let waitMs = 25;
     const checkDeadline = () => { if (timeoutMs > 0 && performance.now() >= deadline) throw new Error("invocation resource is busy; acquisition deadline exceeded"); };
@@ -237,7 +237,7 @@ export class InvocationResourcePermits {
         const claims = this.readClaims();
         let blocked = false;
         for (const existing of claims) {
-          const live = roomProcessOwnerIsLive(existing.owner);
+          const live = processOwnerIsLive(existing.owner);
           if ((!live && existing.phase === "reserved") || ((!live || existing.phase === "releasing") && existing.process?.host === os.hostname() && invocationProcessGroupGone(existing.process.pid))) {
             this.remove(existing.id); continue;
           }
@@ -256,7 +256,7 @@ export class InvocationResourcePermits {
         checkDeadline();
         if (claims.length >= 1024) throw new Error("invocation permit registry requires reconciliation");
         this.generations(true);
-        if (!publishRoomFile(this.file(claim.id), JSON.stringify(claim))) throw new Error("invocation permit identity collision");
+        if (!publishStorageFile(this.file(claim.id), JSON.stringify(claim))) throw new Error("invocation permit identity collision");
         return true;
       }, timeoutMs === 0 ? 5000 : Math.max(50, Math.min(5000, deadline - performance.now())));
       if (acquired) return this.handle(claim, checkResources);
@@ -272,12 +272,12 @@ export class InvocationResourcePermits {
   }
   private async mutate<T>(operation: () => T, timeoutMs = 5000): Promise<T> {
     this.assertRegistry();
-    return withRoomTransaction(this.directory, () => { this.assertRegistry(); const result = operation(); this.assertRegistry(); return result; }, timeoutMs);
+    return withStorageTransaction(this.directory, () => { this.assertRegistry(); const result = operation(); this.assertRegistry(); return result; }, timeoutMs);
   }
   private file(id: string) { return path.join(this.claims.path, `${id}.json`); }
   private read(id: string): Claim {
     try {
-      const claim = Claim.parse(JSON.parse(readRoomFile(this.file(id)).toString("utf8")));
+      const claim = Claim.parse(JSON.parse(readStorageFile(this.file(id)).toString("utf8")));
       if (claim.id !== id) throw new Error();
       return claim;
     } catch { throw new Error("invalid invocation permit record; explicit reconciliation required"); }
@@ -291,18 +291,18 @@ export class InvocationResourcePermits {
   }
   private update(claim: Claim) {
     const temporary = path.join(this.claims.path, `.update-${randomUUID()}`);
-    writeRoomFile(temporary, JSON.stringify(Claim.parse(claim)));
-    try { replaceRoomFile(temporary, this.file(claim.id)); }
+    writeStorageFile(temporary, JSON.stringify(Claim.parse(claim)));
+    try { replaceStorageFile(temporary, this.file(claim.id)); }
     catch (error) { try { unlinkSync(temporary); } catch {} throw error; }
   }
-  private remove(id: string) { unlinkSync(this.file(id)); syncRoomDirectory(this.claims.path); }
+  private remove(id: string) { unlinkSync(this.file(id)); syncStorageDirectory(this.claims.path); }
   private generations(create = false): z.infer<typeof Generations> {
     const file = path.join(this.directory, "write-generations.json");
-    try { return Generations.parse(JSON.parse(readRoomFile(file).toString("utf8"))); }
+    try { return Generations.parse(JSON.parse(readStorageFile(file).toString("utf8"))); }
     catch (error) {
       if (create && (error as NodeJS.ErrnoException).code === "ENOENT") {
         const initial = { schemaVersion: 1 as const, epoch: randomUUID(), writes: [] };
-        publishRoomFile(file, JSON.stringify(initial)); return this.generations();
+        publishStorageFile(file, JSON.stringify(initial)); return this.generations();
       }
       throw new Error("invalid invocation write generations; checkpoint validity is unknown", { cause: error });
     }
@@ -314,8 +314,8 @@ export class InvocationResourcePermits {
     const next = prior.writes.length >= 4096 ? { schemaVersion: 1 as const, epoch: randomUUID(), writes: [] as z.infer<typeof Generations>["writes"] } : prior;
     next.writes.push({ id: randomUUID(), resources });
     const temporary = path.join(this.directory, `.generations-${randomUUID()}`);
-    writeRoomFile(temporary, JSON.stringify(next));
-    try { replaceRoomFile(temporary, path.join(this.directory, "write-generations.json")); }
+    writeStorageFile(temporary, JSON.stringify(next));
+    try { replaceStorageFile(temporary, path.join(this.directory, "write-generations.json")); }
     catch (error) { try { unlinkSync(temporary); } catch {} throw error; }
   }
   private handle(initial: Claim, checkResources: () => void): InvocationResourcePermit {
@@ -352,7 +352,7 @@ export class InvocationResourcePermits {
         if (released || !Number.isSafeInteger(pid) || pid <= 0) throw new Error("invalid invocation process binding");
         const current = owned();
         if (current.phase !== "starting") throw new Error("invocation permit is not awaiting process binding");
-        this.update({ ...current, phase: "running", process: roomProcessOwner(pid) });
+        this.update({ ...current, phase: "running", process: processOwner(pid) });
       }),
       releaseUnspawned: () => this.mutate(() => {
         if (released) return;
@@ -372,7 +372,7 @@ export class InvocationResourcePermits {
         if (released) return true;
         // Another acquire may already have retired an explicitly releasing
         // claim after a late group exit.
-        try { readRoomFile(this.file(initial.id)); }
+        try { readStorageFile(this.file(initial.id)); }
         catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") { released = true; return true; } throw error; }
         const current = owned();
         if (current.phase !== "running" && current.phase !== "releasing") throw new Error("invocation process exit is unknown");

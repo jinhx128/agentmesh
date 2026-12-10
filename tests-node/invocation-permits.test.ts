@@ -320,9 +320,9 @@ test("ordinary async and synchronous calls share the same workspace permit", { t
 });
 
 test("positive acquisition deadline cannot publish a permit after registry contention expires it", async t => {
-  const f = fixture(t), transactionModule = new URL("../packages/runtime/src/rooms/transactions.js", import.meta.url).href;
+  const f = fixture(t), transactionModule = new URL("../packages/runtime/src/fs/transactions.js", import.meta.url).href;
   const marker = path.join(f.root, "locked");
-  const code = `import fs from 'node:fs';import {withRoomTransaction} from ${JSON.stringify(transactionModule)};await withRoomTransaction(${JSON.stringify(f.registry)},()=>{fs.writeFileSync(${JSON.stringify(marker)},'yes');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,200)});`;
+  const code = `import fs from 'node:fs';import {withStorageTransaction} from ${JSON.stringify(transactionModule)};await withStorageTransaction(${JSON.stringify(f.registry)},()=>{fs.writeFileSync(${JSON.stringify(marker)},'yes');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,200)});`;
   const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: "ignore" }); const exited = once(child, "exit");
   const deadline = Date.now() + 3000; while (!existsSync(marker) && Date.now() < deadline) await new Promise(r => setTimeout(r, 10));
   assert.ok(existsSync(marker));

@@ -23,7 +23,7 @@ import { readRoomTurnEvidence, readMessageDeliveryEvidence } from "@agentmesh/ru
 import { RoomCapabilityProbeManager } from "@agentmesh/runtime/src/invocations/room-probe-operations.js";
 import { RoomSupervisor, type RoomSupervisorOptions } from "@agentmesh/runtime/src/rooms/supervisor.js";
 import { RoomMemberRecovery, MemberSessionRecoveryInput } from "@agentmesh/runtime/src/rooms/member-session.js";
-import { roomDirectory } from "@agentmesh/runtime/src/rooms/transactions.js";
+import { storageDirectory } from "@agentmesh/runtime/src/fs/transactions.js";
 import { currentWorkspaceRegistryEntry, listRegisteredWorkspaces, registerWorkspace, resolveRegisteredWorkspace } from "@agentmesh/runtime/src/workspaces/registry.js";
 import { readRoomHistory, roomInteger, RoomHttpError, streamRoomEvents } from "./room-events.js";
 import { serializeRoomView } from "./room-views.js";
@@ -215,7 +215,7 @@ export class StudioRooms {
         mkdirSync(directory, { recursive: true, mode: 0o700 });
         workspace = currentWorkspaceRegistryEntry(directory);
       }
-      const outputPath = input.outputPath ?? roomDirectory(workspace.path, ["outputs"], true);
+      const outputPath = input.outputPath ?? storageDirectory(workspace.path, ["outputs"], true);
       const service = new RoomService(new RoomStore(workspace.path), {}, { minimumMembers: 2 });
       const state = await service.createRoom({ title: input.title, members: input.members, outputPath, idempotencyKey: input.idempotencyKey });
       registerWorkspace(workspace.path, { registryPath: this.options.registryPath, label: input.title });

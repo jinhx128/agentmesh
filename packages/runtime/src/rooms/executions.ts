@@ -9,7 +9,7 @@ import { startRestrictedExecution, type RestrictedExecutionOptions } from "../in
 import { consumeRoomGrant } from "./decisions.js";
 import { reserveRoomCall, roomGoalElapsedMs } from "./budget.js";
 import { RoomService } from "./service.js";
-import { roomDirectory } from "./transactions.js";
+import { storageDirectory } from "../fs/transactions.js";
 import { RoomCommandError, activeRoomTurn } from "./tasks.js";
 import { InvocationResourcePermits } from "../invocations/resource-permits.js";
 import { settleRoomControls } from "./controls.js";
@@ -34,10 +34,10 @@ export class RoomExecutionService {
   private stored(workspace: string, kind: "workflow" | "run" | "call", referenceId: string): RoomExecutionRef["state"] {
     if (!idPattern.test(referenceId)) throw new RoomCommandError("执行引用无效");
     if (kind === "call") {
-      const call = readCallRecord(roomDirectory(workspace, [".agentmesh", "calls", referenceId]));
+      const call = readCallRecord(storageDirectory(workspace, [".agentmesh", "calls", referenceId]));
       return call.status === "success" ? "succeeded" : call.status === "running" ? "running" : call.status === "aborted" ? "cancelled" : call.status === "stale" ? "interrupted" : "failed";
     }
-    const status = loadStatus(roomDirectory(workspace, [".agentmesh", "runs", referenceId]));
+    const status = loadStatus(storageDirectory(workspace, [".agentmesh", "runs", referenceId]));
     return status.run_status === "completed" ? "succeeded" : ["failed", "timed_out"].includes(status.run_status) ? "failed" : status.run_status === "aborted" ? "cancelled" : status.run_status === "awaiting_current" ? "awaiting_current" : "running";
   }
   async link(roomId: string, input: { taskId: string; kind: "workflow" | "run" | "call"; referenceId: string; idempotencyKey: string }) {
@@ -58,7 +58,7 @@ export class RoomExecutionService {
     if (reconciled(prior)) return prior;
     if (prior.dispatchId) {
       if (prior.state !== "awaiting_current") return prior;
-      if (!runLocked) return withRunMutationLockAsync(roomDirectory(this.service.store.workspace, [".agentmesh", "runs", prior.referenceId!]), "room.workflow.refresh-current", () => this.refresh(roomId, executionId, true));
+      if (!runLocked) return withRunMutationLockAsync(storageDirectory(this.service.store.workspace, [".agentmesh", "runs", prior.referenceId!]), "room.workflow.refresh-current", () => this.refresh(roomId, executionId, true));
       // Only a host-completed current packet may release managed occupancy.
       // Pending/active/unknown packets remain managed until fresh admission.
       if (!["succeeded", "failed", "cancelled"].includes(this.stored(this.service.store.workspace, prior.kind as "workflow" | "run", prior.referenceId!))) return prior;
@@ -163,13 +163,13 @@ export class RoomExecutionService {
     if (!input.evidence.trim() || input.evidence.length > 8192) throw new RoomCommandError("需要明确的核对说明");
     const reference = this.list(roomId).find(e => e.id === input.executionId);
     if (!reference || !roomExecutionIsUnresolved(reference) || this.jobs.has(reference.id)) throw new RoomCommandError("执行当前不能人工核对");
-    if (reference.dispatchId && !runLocked) return withRunMutationLockAsync(roomDirectory(this.service.store.workspace, [".agentmesh", "runs", reference.referenceId!]), "room.workflow.reconcile", () => this.reconcile(roomId, input, permits, true));
+    if (reference.dispatchId && !runLocked) return withRunMutationLockAsync(storageDirectory(this.service.store.workspace, [".agentmesh", "runs", reference.referenceId!]), "room.workflow.reconcile", () => this.reconcile(roomId, input, permits, true));
     let resources = [reference.targetPath!];
     if (reference.kind !== "restricted" && reference.kind !== "check") {
       const observed = this.stored(this.service.store.workspace, reference.kind, reference.referenceId!);
       if (!reference.dispatchId && ["reserved", "running", "awaiting_current"].includes(observed)) throw new RoomCommandError("原执行仍在运行或等待宿主，不能通过关联记录取消它");
       resources = [this.service.store.workspace];
-      if (reference.kind === "call") resources.push(realpathSync(readCallRecord(roomDirectory(this.service.store.workspace, [".agentmesh", "calls", reference.referenceId!])).cwd));
+      if (reference.kind === "call") resources.push(realpathSync(readCallRecord(storageDirectory(this.service.store.workspace, [".agentmesh", "calls", reference.referenceId!])).cwd));
     }
     const permit = await permits.acquire(resources, { timeoutMs: 0 });
     try {

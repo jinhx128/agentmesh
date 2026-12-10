@@ -5,7 +5,7 @@ import { RoomExecutionService } from "./executions.js";
 import { RoomSoftwareService } from "./software.js";
 import { activeRoomTurn, RoomCommandError } from "./tasks.js";
 import { captureExecutionBoundary } from "../invocations/execution-boundary.js";
-import { roomDirectory } from "./transactions.js";
+import { storageDirectory } from "../fs/transactions.js";
 const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 /** Drives only an explicit member request for a user-configured target/check.
  * Every transition is persisted in the normal execution/check references. */
@@ -15,7 +15,7 @@ export class RoomExecutionPump {
   constructor(readonly service: RoomService, readonly executions: RoomExecutionService, readonly software: RoomSoftwareService, private readonly configPath?: string) {}
   async configure(roomId:string,input:{taskId:string;expectedRevision:number;target:string;settingsPath:string;registeredCheckId:string;idempotencyKey:string}) {
     const target=realpathSync(input.target),settingsPath=realpathSync(input.settingsPath);
-    captureExecutionBoundary({target,authorityPaths:[roomDirectory(this.service.store.workspace,['.agentmesh'],true),settingsPath]});
+    captureExecutionBoundary({target,authorityPaths:[storageDirectory(this.service.store.workspace,['.agentmesh'],true),settingsPath]});
     if(!this.software.list().some(c=>c.id===input.registeredCheckId))throw new RoomCommandError('先登记固定检查命令');
     const result=await this.service.store.transact(roomId,{idempotencyKey:`execution.configure:${input.idempotencyKey}`,commandHash:hash(input)},state=>{
       const task=state.tasks.find(t=>t.id===input.taskId),goal=state.goals.find(g=>g.id===task?.goalId);

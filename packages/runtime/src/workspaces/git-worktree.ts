@@ -6,7 +6,7 @@ import { gitCommand, parseGitStatus, WorkspaceGitService } from './git.js';
 import { WorkspaceFileService, fileDigest } from './files.js';
 import type { ClientWorkspace } from '../conversations/storage.js';
 import { InvocationResourcePermits } from '../invocations/resource-permits.js';
-import { roomDirectory, writeRoomFile } from '../rooms/transactions.js';
+import { storageDirectory, writeStorageFile } from '../fs/transactions.js';
 import { readDirectoryIdentity, sameDirectoryIdentity } from './identity.js';
 const Id = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}$/), Hash = z.string().regex(/^[a-f0-9]{40,64}$/);
 const RecordSchema = z.strictObject({ schemaVersion: z.literal(1), id: Id, requestHash: z.string(), workspaceId: Id, conversationId: Id, repositoryId: Id, repositoryRoot: z.string(), sourceDev: z.number(), sourceIno: z.number(), sourceVolumeId: z.string().uuid().optional(), sourceBirthtimeMs: z.number().positive().optional(), path: z.string(), dev: z.number(), ino: z.number(), volumeId: z.string().uuid().optional(), birthtimeMs: z.number().positive().optional(), base: Hash, baselineTree: Hash, includeDirtyPaths: z.array(z.string()).max(200), state: z.literal('active') });
@@ -14,7 +14,7 @@ export type GitWorktree = z.infer<typeof RecordSchema>;
 export class GitWorktreeService {
     private git: WorkspaceGitService;
     constructor(private readonly resolveWorkspace: (id: string) => ClientWorkspace | undefined, private readonly authorityRoot: string) { this.git = new WorkspaceGitService(resolveWorkspace); }
-    private records() { return roomDirectory(this.authorityRoot, ['activity', 'git-execution-roots'], true); }
+    private records() { return storageDirectory(this.authorityRoot, ['activity', 'git-execution-roots'], true); }
     private file(id: string) { Id.parse(id); return path.join(this.records(), id + '.json'); }
     hasMutationEvidence(workspaceId: string, conversationId: string, requestId: string, operation: 'configure' | 'apply', rootId?: string): boolean {
         if (operation === 'configure') {
@@ -65,7 +65,7 @@ export class GitWorktreeService {
         throw Error('GIT_ROOT_IDENTITY_CHANGED');
     } }
     private async withPermit<T>(roots:string[],operation:(mutate:(root:string,args:string[],input?:string)=>Promise<Awaited<ReturnType<typeof gitCommand>>>)=>Promise<T>):Promise<T>{
-        const directory=roomDirectory(this.authorityRoot,['activity','control-permits'],true);
+        const directory=storageDirectory(this.authorityRoot,['activity','control-permits'],true);
         const permit=await new InvocationResourcePermits({directory}).acquire(roots,{timeoutMs:20000});
         let prepared=false,bound=false,pid:number|undefined;
         const mutate=async(root:string,args:string[],input?:string)=>{
@@ -202,7 +202,7 @@ export class GitWorktreeService {
             const target = path.join(targetParent, id);
             if (existsSync(target))
                 throw Error('GIT_ROOT_PREPARATION_UNKNOWN');
-            writeRoomFile(intent, JSON.stringify({ id, workspaceId, repositoryId, requestHash, path: target, base: fresh.head }));
+            writeStorageFile(intent, JSON.stringify({ id, workspaceId, repositoryId, requestHash, path: target, base: fresh.head }));
             await mutate(repo.root, ['worktree', 'add', '--detach', target, fresh.head!]);
             const sourceFiles = this.files(repo.root, workspaceId), targetFiles = this.files(target, workspaceId);
             for (const p of selected) {
@@ -225,7 +225,7 @@ export class GitWorktreeService {
             if ((await this.state(repo.root)).head !== fresh.head || await this.tree(repo.root, workspaceId, fresh.head, selected) !== sourceTree)
                 throw Error('GIT_SOURCE_CHANGED_DURING_PREPARATION');
             const baselineTree = await this.tree(target, workspaceId, fresh.head!, selected), identity = readDirectoryIdentity(target), source = readDirectoryIdentity(repo.root), record: GitWorktree = { schemaVersion: 1, id, requestHash, workspaceId, conversationId: options.conversationId, repositoryId, repositoryRoot: repo.root, sourceDev: source.dev, sourceIno: source.ino, ...(source.volumeId ? { sourceVolumeId: source.volumeId, sourceBirthtimeMs: source.birthtimeMs } : {}), path: target, ...identity, base: fresh.head!, baselineTree, includeDirtyPaths: selected, state: 'active' };
-            writeRoomFile(this.file(id), JSON.stringify(record));
+            writeStorageFile(this.file(id), JSON.stringify(record));
             return record;
         });
     }
@@ -240,7 +240,7 @@ export class GitWorktreeService {
             const token = fileDigest(JSON.stringify([record.id, resultTree, targetTree, head, patch.text]));
             const value = { rootId: record.id, resultTree, targetTree, targetHead: head, token, patch: patch.text };
             const file = path.join(this.records(), 'preview-' + token + '.json');
-            if (!existsSync(file)) writeRoomFile(file, JSON.stringify(value));
+            if (!existsSync(file)) writeStorageFile(file, JSON.stringify(value));
             return value;
         });
     }
@@ -290,6 +290,6 @@ export class GitWorktreeService {
             throw Error('GIT_MERGE_OUTCOME_UNKNOWN'); this.assertCurrent(record); const p = JSON.parse(readFileSync(path.join(this.records(), 'preview-' + token + '.json'), 'utf8')); if (p.rootId !== record.id || p.token !== token)
             throw Error('GIT_PREVIEW_INVALID'); const resultTree = await this.tree(record.path, record.workspaceId, (await this.state(record.path)).head), target = await this.targetState(record, await this.deliveryPaths(record, resultTree)); if (resultTree !== p.resultTree || target.head !== p.targetHead || target.fingerprint !== p.targetTree)
             throw Error('GIT_MERGE_PREVIEW_STALE'); if (!p.patch.trim())
-            throw Error('GIT_NO_DELIVERY_CHANGES'); await gitCommand(record.repositoryRoot, ['apply', '--check', '--binary', '--whitespace=nowarn', '-'], { input: p.patch }); writeRoomFile(intent, JSON.stringify({ rootId: record.id, token, requestId })); await mutate(record.repositoryRoot, ['apply', '--binary', '--whitespace=nowarn', '-'], p.patch); const result = { rootId: record.id, token, requestId, applied: true, sourceIndexUnchanged: true }; writeRoomFile(receipt, JSON.stringify(result)); return result; });
+            throw Error('GIT_NO_DELIVERY_CHANGES'); await gitCommand(record.repositoryRoot, ['apply', '--check', '--binary', '--whitespace=nowarn', '-'], { input: p.patch }); writeStorageFile(intent, JSON.stringify({ rootId: record.id, token, requestId })); await mutate(record.repositoryRoot, ['apply', '--binary', '--whitespace=nowarn', '-'], p.patch); const result = { rootId: record.id, token, requestId, applied: true, sourceIndexUnchanged: true }; writeStorageFile(receipt, JSON.stringify(result)); return result; });
     }
 }

@@ -6,7 +6,7 @@ import type { Conversation } from "@agentmesh/core";
 import type { ConversationTurn } from "./executor.js";
 import type { conversationContext } from "./context.js";
 import type { RoomMemberSessionClaim, RoomMemberSessionStore } from "../rooms/member-session.js";
-import { readRoomFile, replaceRoomFile, withRoomTransaction, writeRoomFile } from "../rooms/transactions.js";
+import { readStorageFile, replaceStorageFile, withStorageTransaction, writeStorageFile } from "../fs/transactions.js";
 
 const Receipt = z.strictObject({
   schemaVersion: z.literal(1), bindingHash: z.string().regex(/^[a-f0-9]{64}$/),
@@ -49,7 +49,7 @@ export class ConversationContextDelivery {
     this.file = path.join(claim.directory, "context-delivery.json");
     if (claim.mode !== "resume") return;
     let receipt: z.infer<typeof Receipt>;
-    try { receipt = Receipt.parse(JSON.parse(readRoomFile(this.file).toString("utf8"))); }
+    try { receipt = Receipt.parse(JSON.parse(readStorageFile(this.file).toString("utf8"))); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return; throw error; }
     if (receipt.bindingHash !== this.bindingHash) return;
     for (const id of receipt.messageIds) this.knownMessageIds.add(id);
@@ -79,13 +79,13 @@ export class ConversationContextDelivery {
       turns: this.turns + 1,
       // Keep only blocks still in use: a renamed or retired block drops out after its refresh window.
       protocol: Object.fromEntries([...[...this.protocol].filter(([, at]) => this.turns - at < 64), ...sections.map(key => [key, this.turns] as const)]) });
-    await withRoomTransaction(this.claim.directory, () => {
+    await withStorageTransaction(this.claim.directory, () => {
       sessions.assertOwned(settledClaim);
       const temporary = path.join(this.claim.directory, `.context-${randomUUID()}`);
       let owned = false;
       try {
-        writeRoomFile(temporary, JSON.stringify(receipt), () => { owned = true; });
-        replaceRoomFile(temporary, this.file); owned = false;
+        writeStorageFile(temporary, JSON.stringify(receipt), () => { owned = true; });
+        replaceStorageFile(temporary, this.file); owned = false;
       } finally { if (owned) unlinkSync(temporary); }
     });
   }

@@ -1,5 +1,3 @@
-import { existsSync, realpathSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import {
   type SkillTarget,
   expectedSkillFilesForTarget,
@@ -14,6 +12,10 @@ import {
   type AgentMeshCliManagementOptions,
   type AgentMeshCliReport,
 } from "@agentmesh/runtime/src/cli-management.js";
+import {
+  desktopBundledCliEntrypoint,
+  desktopNodeExecutable,
+} from "@agentmesh/runtime/src/desktop-paths.js";
 import {
   detectSupportedProviderClis,
   type ProviderCliToolReport,
@@ -139,8 +141,8 @@ export async function installStudioCommandLineTool(
     workspace: options.cwd,
     ...options.integrations,
     ...(homeDir ? { homeDir } : {}),
-    cliEntrypoint: bundledCliEntrypoint(),
-    nodePath: process.execPath,
+    cliEntrypoint: desktopBundledCliEntrypoint(import.meta.url),
+    nodePath: desktopNodeExecutable(),
   });
   return {
     ...studioIntegrationsReport(options, installed.report),
@@ -151,13 +153,6 @@ export async function installStudioCommandLineTool(
       ...(installed.shim.path_warning ? { path_warning: installed.shim.path_warning } : {}),
     },
   };
-}
-
-/** The CLI ships beside this app-server build; during source runs only dist-node has it. */
-function bundledCliEntrypoint(): string {
-  const beside = fileURLToPath(new URL("../../cli/src/cli.js", import.meta.url));
-  const compiled = fileURLToPath(new URL("../../../dist-node/packages/cli/src/cli.js", import.meta.url));
-  return realpathSync(existsSync(beside) ? beside : compiled);
 }
 
 export async function installStudioAgentSkills(

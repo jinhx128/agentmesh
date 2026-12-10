@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { fstatSync } from "node:fs";
 import { isatty, ReadStream } from "node:tty";
 import type { LegacyInvocationRequest } from "./legacy-call.js";
-import { roomDirectory } from "../rooms/transactions.js";
+import { storageDirectory } from "../fs/transactions.js";
 
 type TerminalHandle = { write(data: string | Buffer): void; resize(columns: number, rows: number): void };
 /** One terminal stream is meaningful only for inherited, interactive stdio.
@@ -12,7 +12,7 @@ export function createTerminalBridge(request: LegacyInvocationRequest, registry:
   if (process.platform === "win32" || typeof fd !== "number" || request.stdin !== undefined || request.captureStdout
     || request.stdio.stdout !== "inherit" || request.stdio.stderr !== "inherit" || !isatty(fd) || !isatty(1) || !isatty(2)) return null;
   const stat = fstatSync(fd), key = createHash("sha256").update(`${stat.dev}:${stat.rdev}:${stat.ino}`).digest("hex");
-  const resource = roomDirectory(registry, ["terminals", key], true);
+  const resource = storageDirectory(registry, ["terminals", key], true);
   const controller = new AbortController();
   let input: ReadStream | undefined, handle: TerminalHandle | undefined, polling: ReturnType<typeof setInterval> | undefined;
   let wasRaw = false, wasPaused = true, pending: Buffer[] = [], pendingBytes = 0, size = "";

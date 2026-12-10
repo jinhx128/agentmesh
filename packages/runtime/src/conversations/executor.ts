@@ -2,7 +2,7 @@ import { ConversationControlError } from "./control-error.js";
 import type { Conversation } from "@agentmesh/core";
 import os from "node:os";
 import path from "node:path";
-import { readRoomFile } from "../rooms/transactions.js";
+import { readStorageFile } from "../fs/transactions.js";
 import { invocationProcessGroupGone } from "../invocations/process.js";
 import type { createConversationApi } from "./api.js";
 import type { conversationContext } from "./context.js";
@@ -196,7 +196,7 @@ export class ConversationExecutor {
   private async turnProcessGone(value: Conversation, turn: ConversationTurn): Promise<boolean> {
     try {
       const activity = await this.api.store.activityRoot(value.workspaceId);
-      const proof = JSON.parse(readRoomFile(path.join(activity, "conversation-invocations", `${turn.id}.json`)).toString("utf8")) as Record<string, unknown>;
+      const proof = JSON.parse(readStorageFile(path.join(activity, "conversation-invocations", `${turn.id}.json`)).toString("utf8")) as Record<string, unknown>;
       return proof?.schemaVersion === 1 && proof.conversationId === value.id && proof.participantId === turn.participantId && proof.epoch === turn.epoch
         && proof.host === os.hostname() && proof.spawned === true && Number.isSafeInteger(proof.pid) && (proof.pid as number) > 0
         && typeof proof.settledAt === "string" && invocationProcessGroupGone(proof.pid as number);

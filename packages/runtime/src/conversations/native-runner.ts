@@ -6,7 +6,7 @@ import type { createConversationApi } from "./api.js";
 import type { ConversationTurnRunner, ConversationTurnResult } from "./executor.js";
 import { prepareConversationProvider, ToolVersionUnverifiedError, type NativeTurnLaunch } from "./provider.js";
 import { MemberSessionBindingError, RoomMemberSessionStore, type RoomMemberSessionClaim } from "../rooms/member-session.js";
-import { publishRoomFile, roomDirectory, writeRoomFile } from "../rooms/transactions.js";
+import { publishStorageFile, storageDirectory, writeStorageFile } from "../fs/transactions.js";
 import { cliFailureDetail } from "./cli-error.js";
 import { InvocationResourcePermits } from "../invocations/resource-permits.js";
 import { startResourceInvocation, InvocationNotStartedError } from "../invocations/resource-invocation.js";
@@ -37,7 +37,7 @@ export const toolLabel = (toolId: string) => ({ "codex-cli": "Codex", "claude-co
 /** The member's private directory for its CLI home, sessions, caches and temporary files. */
 export function nativeStateDirectory(authority: string, toolId: string, bindingKey: string): string {
   if (!/^[a-f0-9]{64}$/.test(bindingKey) || !/^[a-z0-9-]+$/.test(toolId)) throw new Error("NATIVE_STATE_INVALID");
-  return roomDirectory(realpathSync(path.dirname(authority)), [path.basename(authority) + ".provider-sessions", toolId, bindingKey], true);
+  return storageDirectory(realpathSync(path.dirname(authority)), [path.basename(authority) + ".provider-sessions", toolId, bindingKey], true);
 }
 
 export class NativeConversationRunner implements ConversationTurnRunner {
@@ -61,8 +61,8 @@ export class NativeConversationRunner implements ConversationTurnRunner {
     const recordFailure = async (code: string, error: unknown) => {
       try {
         const activity = await this.api.store.activityRoot(conversation.workspaceId);
-        const root = roomDirectory(activity, ["conversation-failures"], true);
-        publishRoomFile(path.join(root, `${turn.id}.json`), JSON.stringify({ schemaVersion: 1, conversationId: conversation.id, turnId: turn.id,
+        const root = storageDirectory(activity, ["conversation-failures"], true);
+        publishStorageFile(path.join(root, `${turn.id}.json`), JSON.stringify({ schemaVersion: 1, conversationId: conversation.id, turnId: turn.id,
           participantId: turn.participantId, stage, code, recordedAt: new Date().toISOString(),
           reason: code === "PROVIDER_RESPONSE_INVALID" ? responseDiagnostic(error) : undefined,
           ...(error instanceof MemberSessionBindingError && error.bindingChanges && { bindingChanges: error.bindingChanges }),
@@ -87,7 +87,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       };
       assertExecutionRoot();
       const bindingGuard = executionBindingEpochGuard(conversation, turn); if (bindingGuard) return failure(bindingGuard);
-      const activity = await this.api.store.activityRoot(conversation.workspaceId), root = roomDirectory(activity, ["conversation-sessions"], true);
+      const activity = await this.api.store.activityRoot(conversation.workspaceId), root = storageDirectory(activity, ["conversation-sessions"], true);
       sessions = new RoomMemberSessionStore(workspace.path, { directory: root });
       const prior = conversation.providerSessionBindings.find(binding => binding.participantId === turn.participantId && binding.channel === turn.channel && binding.epoch === turn.epoch && (turn.channel !== "execution" || binding.executionEpoch === turn.executionEpoch));
       // Every member works in the conversation's real execution root, as it would when the CLI is run there.
@@ -169,7 +169,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       stage = "provider.invocation";
       const stateDirectory = nativeStateDirectory(this.api.store.root, turn.profile.toolId, binding.key);
       const request: NativeTurnLaunch = { cwd: binding.cwd, session: { mode: claim.mode, sessionId: claim.sessionId }, state: stateDirectory, level, network: plan.network, web, userExtensions: !!turn.userExtensions, prompt };
-      const permits = new InvocationResourcePermits({ directory: roomDirectory(this.api.store.root, ["activity", "control-permits"], true) });
+      const permits = new InvocationResourcePermits({ directory: storageDirectory(this.api.store.root, ["activity", "control-permits"], true) });
       const images = materials.flatMap(material => material.image ? [material.image] : []);
       validateConversationImages(images);
       const launch = provider.launch({ ...request, ...(turn.confirmChanges ? { confirm: true } : {}), ...(images.length ? { images } : {}) });
@@ -232,8 +232,8 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const pausedMs = await approvals.finish();
       const { stdout, stderr: _stderr, ...facts } = output;
       const outcome = nativeOutcome(turn.profile.toolId, stdout);
-      const evidenceRoot = roomDirectory(activity, ["conversation-invocations"], true);
-      writeRoomFile(path.join(evidenceRoot, `${turn.id}.json`), JSON.stringify({ schemaVersion: 1, conversationId: conversation.id, participantId: turn.participantId, epoch: turn.epoch,
+      const evidenceRoot = storageDirectory(activity, ["conversation-invocations"], true);
+      writeStorageFile(path.join(evidenceRoot, `${turn.id}.json`), JSON.stringify({ schemaVersion: 1, conversationId: conversation.id, participantId: turn.participantId, epoch: turn.epoch,
         mode: claim.mode, identityHash: claim.receiptConfigHash, host: os.hostname(), level, network: plan.network, tools: outcome.tools.length, ...facts }));
       const exited = output.closeConfirmed && output.processGroupGone;
       let state: ConversationTurnResult["state"] = !exited ? "unknown" : output.cancelled ? "cancelled" : output.exitCode === 0 && !output.timedOut && !output.overflow && !output.observerFailed && !outcome.failure ? "succeeded" : "failed";

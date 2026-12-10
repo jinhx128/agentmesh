@@ -9,7 +9,7 @@ import { refreshRoomSourceImpacts } from "./context-sources.js";
 import { captureWorkspaceSnapshot } from "../invocations/workspace-snapshot.js";
 import { InvocationResourcePermits } from "../invocations/resource-permits.js";
 import { RoomService } from "./service.js";
-import { publishRoomFile, readRoomFile, roomDirectory } from "./transactions.js";
+import { publishStorageFile, readStorageFile, storageDirectory } from "../fs/transactions.js";
 import { RoomCommandError, activeRoomTurn } from "./tasks.js";
 import { consumeRoomGrant } from "./decisions.js";
 import { settleRoomControls } from "./controls.js";
@@ -31,15 +31,15 @@ export class RoomSoftwareService {
   private closed = false;
   lastError: string | null = null;
   constructor(readonly service: RoomService, private readonly dependencies = { runCheck: runWorkspaceCheck }) {}
-  private directory() { return roomDirectory(this.service.store.workspace, [".agentmesh", "registered-checks"], true); }
+  private directory() { return storageDirectory(this.service.store.workspace, [".agentmesh", "registered-checks"], true); }
   register(input: WorkspaceCheckRegistration) {
     const registration = WorkspaceCheckRegistrationSchema.parse(input), file = path.join(this.directory(), safeId(registration.id) + ".json");
     const content = JSON.stringify({ registration, contentHash: digest(registration) });
-    if (!publishRoomFile(file, content) && JSON.stringify(this.registration(registration.id)) !== JSON.stringify(registration)) throw new RoomCommandError("检查注册不可替换，请使用新标识");
+    if (!publishStorageFile(file, content) && JSON.stringify(this.registration(registration.id)) !== JSON.stringify(registration)) throw new RoomCommandError("检查注册不可替换，请使用新标识");
     return registration;
   }
   private registration(id: string) {
-    const stored = JSON.parse(readRoomFile(path.join(this.directory(), safeId(id) + ".json")).toString("utf8"));
+    const stored = JSON.parse(readStorageFile(path.join(this.directory(), safeId(id) + ".json")).toString("utf8"));
     const registration = WorkspaceCheckRegistrationSchema.parse(stored.registration);
     if (registration.id !== id || stored.contentHash !== digest(registration)) throw new RoomCommandError("检查注册内容校验失败");
     return registration;
@@ -142,7 +142,7 @@ export class RoomSoftwareService {
     if (!original?.targetPath || !check?.afterCheckpointId) throw new RoomCommandError("缺少检查完成的文件检查点");
     const checkpoints = new WorkspaceCheckpointService(original.targetPath, { storageWorkspace: this.service.store.workspace, permits });
     return checkpoints.withCurrent(check.afterCheckpointId, async checkpoint => {
-      const boundary = captureExecutionBoundary({ target: original.targetPath!, authorityPaths: [roomDirectory(this.service.store.workspace, [".agentmesh"]), permits.directory] });
+      const boundary = captureExecutionBoundary({ target: original.targetPath!, authorityPaths: [storageDirectory(this.service.store.workspace, [".agentmesh"]), permits.directory] });
       const assertBoundary = () => { boundary.assertCurrent(); if (readdirSync(original.targetPath!).some(name => name.toLowerCase() === ".agentmesh")) throw new RoomCommandError("报告目录含保留运行时元数据"); };
       assertBoundary();
       const applied = await this.service.store.transact(roomId, { idempotencyKey: `software.report:${input.idempotencyKey}`, commandHash: digest(input) }, state => {

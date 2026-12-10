@@ -1,5 +1,5 @@
 import type { Conversation, ConversationProfile, ConversationTransport } from "@agentmesh/core";
-import { roomDirectory } from "../rooms/transactions.js";
+import { storageDirectory } from "../fs/transactions.js";
 import { RoomMemberSessionStore } from "../rooms/member-session.js";
 import { assertDirectoryIdentity } from "../workspaces/identity.js";
 import { ConversationControlError, replaceParticipantEpoch } from "./lifecycle.js";
@@ -55,7 +55,7 @@ export async function prepareBindingRetry(store: ConversationStorage, conversati
   });
   const key = `${member.id}.${turn.channel}.${turn.epoch}${turn.channel === "execution" ? "." + turn.executionEpoch : ""}`;
   const activity = await store.activityRoot(workspace.id);
-  const sessions = new RoomMemberSessionStore(workspace.path, { directory: roomDirectory(activity, ["conversation-sessions"]) });
+  const sessions = new RoomMemberSessionStore(workspace.path, { directory: storageDirectory(activity, ["conversation-sessions"]) });
   const check = sessions.inspectConfig(conversation.id, key, turn.profile.toolId, provider.route());
   if (!check.accepted) reject("RETRY_BINDING_CONFIG_CHANGED", check.changes?.length ? { changes: check.changes } : undefined);
 }
