@@ -17,7 +17,7 @@ import { GitWorktreeService } from "../workspaces/git-worktree.js";
 import { readConversationWorkOutput } from "./output.js";
 import { responseDiagnostic } from "./response-diagnostic.js";
 import { ConversationContextDelivery } from "./context-delivery.js";
-import { conversationContext, delegationContextScope, readResultRecordIds } from "./context.js";
+import { conversationContext, delegationContextScope, isReadResultCopy, readResultRecordIds } from "./context.js";
 import { ConversationContextReader } from "./context-read.js";
 import { durationForTurn, requestRemainingMs, validateMessageExecutionActions } from "./message-executions.js";
 import { conversationImageBatch, reapConversationImageInputs, validateConversationImages } from "./image-input.js";
@@ -104,6 +104,12 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       claim = await sessions.claim(binding, turn.id, route.hash, route.parts);
       stage = "context.prepare";
       const delivery = new ConversationContextDelivery(conversation, turn, claim, claim.receiptConfigHash);
+      // The current message may be a read result: its records are in hand now, so a second read in this same turn
+      // does not return them again, and the receipt records them once this turn succeeds.
+      const currentMessage = conversation.transport?.messages.find(message => message.id === turn.messageId);
+      const carriedRecords = currentMessage && isReadResultCopy(currentMessage) ? readResultRecordIds(currentMessage.text)
+        .filter(id => { const record = conversation.transport?.messages.find(message => message.id === id); return !!record && !record.attachmentIds?.length; }) : [];
+      for (const id of carriedRecords) delivery.knownMessageIds.add(id);
       Object.assign(context, conversationContext(conversation, turn.participantId, 128 * 1024, turn.messageId, delivery.knownMessageIds, delivery.knownStateKeys, delegationContextScope(conversation, turn)));
       // The runner re-selects context from the delivery receipt, so the recorded sources must follow
       // what is actually sent: full messages, excerpted records and request-state sources together.
@@ -284,6 +290,8 @@ export class NativeConversationRunner implements ConversationTurnRunner {
             const current = v.turns!.find(t => t.id === turn.id)!;
             // Revalidate both permission and ownership in the persistence transaction.
             const checked = this.contextReader.read(v, turn, claim!, workOutput!.contextRead, context, delivery.knownMessageIds);
+            // The page the caller will send must be the page this transaction accepted.
+            if (JSON.stringify(checked.messages) !== JSON.stringify(page.messages)) throw new Error("CONTEXT_READ_STALE");
             current.inputMessageIds = checked.inputMessageIds;
           }, "context.read", { turnId: turn.id });
           context.inputMessageIds = [...new Set([...context.inputMessageIds, ...page.messages.map(m => m.id)])];
@@ -303,11 +311,11 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       if (state === "succeeded" && !signal.aborted) {
         let accepted = true;
         if (turn.executionId && workOutput) { try { validateMessageExecutionActions(this.api.store.read(conversation.workspaceId, conversation.id), turn, workOutput); } catch { accepted = false; } }
-        // Only when the turn that carries the read result succeeds are its records known: a record with attachments is
-        // not, since the result named an image instead of sending it and the attachment loader works from the records.
-        const carried = readResultRecordIds(context.messages.find(message => message.id === turn.messageId)?.text ?? "")
-          .filter(id => !conversation.transport?.messages.find(message => message.id === id)?.attachmentIds?.length);
-        if (accepted) await delivery.acknowledge(sessions, claim, turn.id, context, materials, built.sections, carried);
+        // A record whose image was deferred this turn must stay unknown, so a later turn can select it again and
+        // deliver the attachment; the text is resent then, which is better than never showing the image.
+        const deferred = new Set(batch.deferred.map(item => item.id));
+        const deferredMessages = (conversation.transport?.messages ?? []).filter(message => message.attachmentIds?.some(id => deferred.has(id))).map(message => message.id);
+        if (accepted) await delivery.acknowledge(sessions, claim, turn.id, context, materials, built.sections, carriedRecords, deferredMessages);
       }
       stage = "binding.settle";
       const spawned = output.spawned;

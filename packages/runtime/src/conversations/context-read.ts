@@ -93,11 +93,12 @@ export class ConversationContextReader {
       // takes no page room and still advances the cursor.
       // A resumed record is being continued on purpose; being held does not cancel the rest of it.
       if (mode === "latest" && !(resume && m.id === resume.id) && (known.has(m.id) || context.messages.some(holding => holding.id === m.id))) { skipped++; last = m; continue; }
-      const from = resume?.at ?? 0, item = { id: m.id, sender: m.senderParticipantId ?? "user", text: m.text.slice(from) };
-      const size = Buffer.byteLength(JSON.stringify(item)) + 1, whole = !from;
+      const from = resume?.at ?? 0, item = { id: m.id, sender: m.senderParticipantId ?? "user", text: m.text.slice(from) }, whole = !from;
+      // A part always says so, also in its last part; the returned object (with that data) is what the page size counts.
+      const returned = whole ? item : { ...item, part: { from, to: m.text.length, total: m.text.length } };
+      const size = Buffer.byteLength(JSON.stringify(returned)) + 1;
       if (!(messages.length >= CONTEXT_READ_PAGE_RECORDS || bytes + size > CONTEXT_READ_PAGE_BYTES || context.bytes + bytes + size + 1024 > 128 * 1024 || held())) {
-        // A record read in parts always says so, also in its last part, so the reader knows it is looking at an excerpt.
-        messages.push(whole ? item : { ...item, part: { from, to: m.text.length, total: m.text.length } }); bytes += size; last = m; continue;
+        messages.push(returned); bytes += size; last = m; continue;
       }
       // The first record of a page that is longer than the page: return as much of it as fits and a cursor for the rest.
       // With several requested IDs the rest of the list would be lost, so that stays a limit error and the member asks again one at a time.
@@ -126,7 +127,11 @@ export class ConversationContextReader {
     if (sources.length > 1000) throw new Error("CONTEXT_LIMIT_REQUIRES_NEW_EPOCH");
     const position = last === undefined ? start - 1 : ordered.findIndex(m => m.id === last.id);
     // Records still left in `known` would only produce an empty page, so they do not count as more.
-    const more = !!unfinished || (mode === "latest" && ordered.slice(position + 1).some(m => !known.has(m.id) && !context.messages.some(holding => holding.id === m.id)));
+    let remaining = false;
+    if (!unfinished && mode === "latest") for (let i = position + 1; i < ordered.length; i++) {
+      if (!known.has(ordered[i].id) && !context.messages.some(holding => holding.id === ordered[i].id)) { remaining = true; break; }
+    }
+    const more = !!unfinished || remaining;
     // After the last part of a record, the next read goes on with the record after it; an ID read has nothing further.
     const next = unfinished ? { mode, part: unfinished } : { mode, after: last?.id, seq: last?.sequence };
     return { messages, inputMessageIds: sources, bytes, hasMore: more, ...(more ? { cursor: seal(next) } : {}) };

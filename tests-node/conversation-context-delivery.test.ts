@@ -138,9 +138,23 @@ test("a delivery receipt at the id cap still records a new read instead of faili
   await new ConversationContextDelivery(value, turn, claim as never, "identity").acknowledge(store, settled as never, "turn-1", context("copy-1"), [], [], Array.from({ length: 10000 }, (_, i) => `old-${i}`));
   const second = new ConversationContextDelivery(value, turn, { ...claim, mode: "resume" } as never, "identity");
   assert.equal(second.knownMessageIds.size, 10000, "the receipt is read back at its cap");
-  await second.acknowledge(store, settled as never, "turn-2", context("copy-2"), [], [], ["fresh-record"]);
+  await second.acknowledge(store, settled as never, "turn-2", { messages: [{ id: "copy-2" }, { id: "old-5000" }], inputMessageIds: ["copy-2", "old-5000"], bytes: 10, omittedCount: 0, requestStates: [], omittedStateCount: 0 } as never, [], [], ["fresh-record"]);
   const third = new ConversationContextDelivery(value, turn, { ...claim, mode: "resume" } as never, "identity");
   assert.ok(third.knownMessageIds.has("fresh-record") && third.knownMessageIds.has("copy-2"), "the newest ids survive the cap");
+  assert.ok(third.knownMessageIds.has("old-5000"), "a record re-sent this turn is refreshed to the newest end instead of evicted");
   assert.ok(third.knownMessageIds.size <= 10000);
+  rmSync(directory, { recursive: true, force: true });
+});
+
+test("a record whose image was deferred is not recorded as delivered", async () => {
+  const directory = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-delivery-deferred-")));
+  const value = { turns: [] } as unknown as Conversation, turn = { participantId: "b", epoch: 1, channel: "control" } as unknown as ConversationTurn;
+  const claim = { key: "owned-session", epoch: 1, sessionId: "native", token: "token", directory, mode: "fresh" as const };
+  const settled = { ...claim, mode: "ready" as const }, store = { assertOwned() {} } as unknown as RoomMemberSessionStore;
+  const context = { messages: [{ id: "with-image" }, { id: "plain" }], inputMessageIds: ["with-image", "plain"], bytes: 10, omittedCount: 0, requestStates: [], omittedStateCount: 0 } as never;
+  await new ConversationContextDelivery(value, turn, claim as never, "identity").acknowledge(store, settled as never, "turn-1", context, [], [], [], ["with-image"]);
+  const next = new ConversationContextDelivery(value, turn, { ...claim, mode: "resume" } as never, "identity");
+  assert.ok(next.knownMessageIds.has("plain"), "the ordinary record is delivered");
+  assert.ok(!next.knownMessageIds.has("with-image"), "the deferred record stays selectable, so its image can be sent later");
   rmSync(directory, { recursive: true, force: true });
 });

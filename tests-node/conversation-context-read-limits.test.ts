@@ -67,6 +67,7 @@ test("a record longer than one page is read back in parts that rebuild the origi
   let page: any = reader.read(stored, turn, claim, { messageIds: ["long"] }, context), text = "", parts = 0;
   for (;;) {
     assert.equal(page.messages.length, 1); assert.equal(page.messages[0].id, "long"); assert.ok(page.bytes <= 48 * 1024);
+    assert.equal(page.bytes, page.messages.reduce((sum: number, message: unknown) => sum + Buffer.byteLength(JSON.stringify(message)) + 1, 0), "the count is of the object actually returned");
     assert.equal(page.messages[0].part.from, text.length, "each part starts where the previous one ended");
     text += page.messages[0].text; parts++;
     if (!page.hasMore) break;

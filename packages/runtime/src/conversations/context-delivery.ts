@@ -70,11 +70,14 @@ export class ConversationContextDelivery {
   isKnownMaterial(material: unknown): boolean { return this.materialHashes.has(materialHash(material)); }
   pendingMaterials<T>(materials: T[]): T[] { return materials.filter(material => !this.isKnownMaterial(material)); }
   /** sections: fixed instruction blocks this turn actually sent. */
-  async acknowledge(sessions: RoomMemberSessionStore, settledClaim: RoomMemberSessionClaim, turnId: string, context: ReturnType<typeof conversationContext>, materials: unknown[], sections: readonly string[] = [], deliveredRecords: Iterable<string> = []): Promise<void> {
+  async acknowledge(sessions: RoomMemberSessionStore, settledClaim: RoomMemberSessionClaim, turnId: string, context: ReturnType<typeof conversationContext>, materials: unknown[], sections: readonly string[] = [], deliveredRecords: Iterable<string> = [], notDelivered: Iterable<string> = []): Promise<void> {
     if (settledClaim.key !== this.claim.key || settledClaim.epoch !== this.claim.epoch || settledClaim.token !== this.claim.token) throw new Error("CONTEXT_DELIVERY_OWNERSHIP_CHANGED");
     // A read result delivers its records inside one message; once that message is sent, those records are known too.
+    // A record whose image was deferred is NOT: its attachment must be reachable when the next turn has room.
+    const withheld = new Set(notDelivered), current = [...context.messages.map(m => m.id).filter(id => !withheld.has(id)), ...deliveredRecords];
     // Keep the newest ids when the old receipt already sits at the cap, so a successful call never fails the write.
-    const messageIds = [...new Set([...this.knownMessageIds, ...context.messages.map(m => m.id), ...deliveredRecords])];
+    // This turn's ids move to the tail: they are the most recent, and a re-sent old record is refreshed to the tail.
+    const messageIds = [...new Set([...[...this.knownMessageIds].filter(id => !current.includes(id)), ...current])];
     const receipt = Receipt.parse({ schemaVersion: 1, bindingHash: hash([settledClaim.key, settledClaim.epoch, settledClaim.sessionId, this.identityHash]), lastTurnId: turnId,
       messageIds: messageIds.slice(-10000),
       stateKeys: [...new Set([...this.knownStateKeys, ...(context.requestStates ?? []).map(s => `${s.executionId}:${s.stateRevision}`)])],
