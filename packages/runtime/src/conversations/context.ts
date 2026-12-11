@@ -3,6 +3,7 @@ import { attachmentAccess } from "./attachments.js";
 import { ConversationControlError } from "./control-error.js";
 import { queueSequence } from "./member-queue.js";
 import { requestStateCandidates, type RequestState } from "./context-state.js";
+import { CONTEXT_READ_MIN_PART_BYTES } from "./prompt.js";
 
 type Message = ConversationTransport["messages"][number];
 /** The runtime supplies participant identity from its frozen turn, never from model text. */
@@ -56,7 +57,7 @@ export function causalConversationMessages(value: Conversation, participantId: s
     && (!message.intentStatus || message.intentStatus === "classified" || message.id === requiredMessageId) && causal(message));
 }
 
-export interface OmittedEntry { id: string; sender: string; excerpt: string }
+export interface OmittedEntry { id: string; sender: string; excerpt: string; /** Number of attachments on the record; reading it returns their text. */ attachments?: number }
 const OMITTED_INDEX_ENTRIES = 40, OMITTED_INDEX_BYTES = 6 * 1024, EXCERPT_CHARS = 80;
 const excerpt = (text: string) => { const line = text.replace(/\s+/g, " ").trim(); return line.length > EXCERPT_CHARS ? line.slice(0, EXCERPT_CHARS) + "…" : line; };
 
@@ -105,16 +106,19 @@ export function conversationContext(value: Conversation, participantId: string, 
   // Authorized records that did not fit: a short excerpt of each, newest first, so the member can
   // read exactly the ones it needs. Drawn from the same visible set; nothing else is revealed.
   const omitted = visible.filter(m => !selected.some(s => s.id === m.id));
-  const omittedIndex: OmittedEntry[] = []; let indexBytes = 0;
-  // The index is only useful for records a later read can actually return. A read page must fit
-  // beside what this turn already holds, inside the same 100-record and byte budget.
-  const readable = () => selected.length + requestStates.length + 1 < 100
-    && bytes + indexBytes + 1024 <= maxBytes;
+  const omittedIndex: OmittedEntry[] = [], pageBytes = new Map<string, number>(); let indexBytes = 0;
+  // The index only lists records a later read can return, with the limits context-read.ts applies:
+  // a record longer than one page is read in parts, so it needs room for a first part, not for itself.
   for (const m of [...omitted].reverse()) {
-    if (!readable()) break;
-    const entry = { id: m.id, sender: m.senderParticipantId ?? "user", excerpt: excerpt(m.text) }, size = Buffer.byteLength(JSON.stringify(entry)) + 1;
+    if (selected.length + requestStates.length + 1 >= 100) break;
+    const entry: OmittedEntry = { id: m.id, sender: m.senderParticipantId ?? "user", excerpt: excerpt(m.text), ...(m.attachmentIds?.length ? { attachments: m.attachmentIds.length } : {}) }, size = Buffer.byteLength(JSON.stringify(entry)) + 1;
     if (omittedIndex.length >= OMITTED_INDEX_ENTRIES || indexBytes + size > OMITTED_INDEX_BYTES || bytes + size > maxBytes) break;
-    omittedIndex.push(entry); indexBytes += size; bytes += size;
+    omittedIndex.push(entry); pageBytes.set(m.id, Math.min(CONTEXT_READ_MIN_PART_BYTES, Buffer.byteLength(JSON.stringify({ id: m.id, sender: entry.sender, text: m.text })) + 1) + 128); indexBytes += size; bytes += size;
+  }
+  // Each entry added after an earlier one makes that earlier read tighter, so check against the final size and drop what no longer fits.
+  for (let i = omittedIndex.length - 1; i >= 0; i--) {
+    if (bytes + pageBytes.get(omittedIndex[i].id)! + 1024 <= maxBytes) continue;
+    bytes -= Buffer.byteLength(JSON.stringify(omittedIndex[i])) + 1; omittedIndex.splice(i, 1);
   }
   return { messages: selected, inputMessageIds: [...new Set([...selected.map(m => m.id), ...omittedIndex.map(entry => entry.id), ...requestStates.flatMap(s => s.sourceMessageIds)])], bytes,
     omittedCount: omitted.length, requestStates, omittedStateCount: candidates.length - requestStates.length, ...({ omittedIndex } as { omittedIndex?: OmittedEntry[] }) };

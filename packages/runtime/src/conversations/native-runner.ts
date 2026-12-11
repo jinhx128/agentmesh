@@ -265,7 +265,8 @@ export class NativeConversationRunner implements ConversationTurnRunner {
             workOutput = readConversationWorkOutput(text, !!turn.workItemId, closing);
             text = workOutput.text;
             stage = "response.validate";
-            if (turn.reviewTask && !workOutput.review) throw new Error("TASK_REVIEW_EVIDENCE_REQUIRED");
+            // A reviewer may read history first; the verdict is required on the continuation that follows the read.
+            if (turn.reviewTask && !workOutput.review && !workOutput.contextRead) throw new Error("TASK_REVIEW_EVIDENCE_REQUIRED");
           }
         } catch (error) {
           state = "failed";
@@ -278,7 +279,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       if (state === "succeeded" && workOutput?.contextRead) {
         try {
           const latest = this.api.store.read(conversation.workspaceId, conversation.id);
-          const page = this.contextReader.read(latest, turn, claim, workOutput.contextRead, context);
+          const page = await this.contextReader.readWithMaterials(this.api.store, latest, turn, claim, workOutput.contextRead, context);
           await this.api.update(conversation.workspaceId, conversation.id, v => {
             const current = v.turns!.find(t => t.id === turn.id)!;
             // Revalidate both permission and ownership in the persistence transaction.

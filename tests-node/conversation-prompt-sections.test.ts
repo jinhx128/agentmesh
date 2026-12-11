@@ -81,7 +81,7 @@ test("request states and history senders are compact and readable", () => {
 test("records that do not fit are listed by excerpt so they can be read by ID", () => {
   const value: Conversation = { ...conversation(), participants: [{ id: "lead", name: "gpt", enabled: true, joinedSequence: 0, leftSequence: null, sessionEpoch: 1 }] as any,
     historyGrants: [], executions: [], transport: { messages: [
-      ...Array.from({ length: 6 }, (_, i) => ({ id: `m${i}`, sequence: i + 1, text: `第${i}条 ` + "长".repeat(40 * 1024), addressedParticipantIds: ["lead"], primaryRevision: 0, status: "succeeded" })),
+      ...Array.from({ length: 6 }, (_, i) => ({ id: `m${i}`, sequence: i + 1, text: `第${i}条 ` + "长".repeat(30 * 1024), addressedParticipantIds: ["lead"], primaryRevision: 0, status: "succeeded" })),
       { id: "now", sequence: 7, text: "现在的问题", addressedParticipantIds: ["lead"], primaryRevision: 0, status: "queued" }], events: [] } as any } as any;
   const ctx = conversationContext(value, "lead", 128 * 1024, "now");
   assert.ok(ctx.omittedCount > 0);

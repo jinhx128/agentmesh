@@ -211,7 +211,18 @@
   - 外审失败策略：同 P1.2。
   - 证据：新增测试输出、审查记录。
   - 进度记录：
-  - 提交：`修复(会话)：历史读取支持超长记录、附件材料与复核成员`
+    - 2026-12-11：**三个缺口都已修，外审未做（只做了自查），未提交，未同步本机测试版**。本项保持 `[ ]`，外审通过并提交后再勾选。
+    - 缺口 1（超长记录）：`context-read.ts` 新增单条记录内分页。第一次读取返回能放下的前一段并带 `part:{from,to,total}` 与续读游标，游标新增 `mode`、`part`，续读到末段后，`latest` 模式回到下一条记录。一次请求多个 ID 且放不下时仍整体报 `CONTEXT_READ_LIMIT`，不做部分返回，避免丢掉后面的 ID。新增 `CONTEXT_READ_MIN_PART_BYTES = 8KiB`，且按 JSON 字节而不是原文字节度量（换行在 JSON 里占 2 字节）。
+    - 索引容量：**更正了 §10.3 的推断**，真实原因见 §10.3 索引场景。`context.ts` 的索引现在只列「读取一定能返回」的记录：用同一套上限预估，并在加完全部条目后按最终字节回查一遍。
+    - 缺口 3（复核成员）：`native-runner.ts` 的 `TASK_REVIEW_EVIDENCE_REQUIRED` 检查对「带 `contextRead` 的回复」放行，裁决要求落在读取之后的续轮。已验证续轮计入请求调用预算（`execution.budget.calls` 等于原生调用数）。**只验证了消息执行路径，`workItemId` 路径的复核成员读取未测**。
+    - 缺口 2（附件）：用户选「现在就做」。读取结果新增 `materials` 字段：`ConversationContextReader.readWithMaterials` 在原读取之后，用 `conversationMaterials` 装载该页记录的附件，文本与文档类按文本返回，**图片不返回**（JSON 结果放不下图片，已标 `IMAGE_NOT_RETURNED_BY_READ`，成员能知道有这个文件但看不到）。长记录只在第一段带附件。整个结果受 `native-runner` 对工具结果 50000 字符的截断约束：先按剩余空间限定文本预算，仍超出就从最后一个文件起去掉正文并标 `TEXT_BUDGET_EXHAUSTED`，保证 JSON 不被截断。索引条目对带附件的记录新增 `attachments` 计数，提示词说明了这一点。附件授权仍走 `attachmentAccess`，没有可见附件的记录本来就不可见（`context.ts:21`），所以越权仍报 `HISTORY_SCOPE_DENIED`。
+    - 已知限制：读取返回的图片需要再次发图时没有通道（`image-input.ts` 的批次机制只在新一轮提示词里送图）。若要补，要新增读取续轮的图片输入，本次**没做**，需要时单独评估。
+    - 新增 `tests-node/conversation-context-read-limits.test.ts`，17 个用例（含附件 8 个，其中 3 个是自查探针）：索引不列读不回的记录（2）、整段重建（1）、游标绑定可见性与越界拒绝（1）、`latest` 续到前一条（1）、多 ID 仍整体失败（1）、换行记录按 JSON 度量（1）、复核成员读取（1，已确认不带 `native-runner` 改动时失败）、附件文本返回、图片标注、无权限附件、索引带附件计数、附件使结果超 50000 字符时截断而不是破坏 JSON（2，其中一个已用「去掉空间限制」的反向修改确认会失败）。改了 `conversation-prompt-sections.test.ts` 一个既有用例的数据（记录由 40K 字符改为 30K 字符）：原数据下 6 条 120KiB 的记录放不进首个读取段，新规则正确地不再把它们列入索引，用例要验证的是「按摘录列出」，所以缩小数据而不是改断言。
+    - 验证：核心 8 个文件、基线、`conversation-images`、`conversation-file-content` 共 11 个文件 100 个用例通过（自查修复后在重新构建的 `dist-node` 上重跑）；`git diff --check` 无输出。共 33 个文件引用被改模块（约 250 个用例），经你确认只跑了核心 8 个文件，其余**没有跑**（附件相关又加了 2 个）。
+    - 外审尝试与自查：用户同意 GPT 6.2 不可用时改用 dsf/glm。已向 `OpenCode Deepseek Flash`（a-5b94498c）与 `OpenCode GLM 5.3 Flash`（a-8adebc73）各发一次只读评审（提示词 `.agentmesh/p2-0-review-prompt.md`），两次调用都在约 5 分钟后以 `fetch failed` 退出，**没有产出任何评审意见**；这两个模型与 Codex 走同一条 zz-tokenhub 线路。用户随后让我自查。自查逐条核对了 8 个检查点并加了 3 个探针用例，**这不是外审，不能代替 Astra 或 dsf/glm 的结论**。自查发现并修复两处：①某个附件文件损坏（如 `ATTACHMENT_CONTENT_CHANGED`）会让整次历史读取失败，连记录正文也读不到，现在只把该文件标 `ATTACHMENT_UNAVAILABLE` 并带原因，其余照常返回（`materials.ts` 新增 `tolerant` 选项，只有 `readWithMaterials` 使用，首次投递仍按原行为抛错）；②读取图片附件时仍然解码并缩放图片（大图要用 sharp，坏图直接抛 `IMAGE_INPUT_PREVIEW_FAILED` 让整次读取失败），而结果里本来就不返回图片，现在 `images:false` 直接标 `IMAGE_NOT_RETURNED_BY_READ`，不解码。`conversationMaterials` 第 6 个参数由 `textBudget` 数字改为选项对象 `{textBudget, images, tolerant}`，唯一的另一个调用方 `native-runner.ts:112` 不传该参数，行为不变。
+    - 自查结论（8 点）：分段游标含 scope 哈希、`boundary`、`mode`、`part`，由 HMAC 签名，续读时重新按 `causalConversationMessages` 查记录，可见性撤销后报 `HISTORY_SCOPE_DENIED`（已有用例）；二分按 JSON 字节度量，并避免从代理对中间切开（用例用汉字，**未用 emoji 做用例**）；索引预留 `min(8KiB, 记录JSON)+128` 并按最终大小回查，记录数上限与读取侧同为 `selected + requestStates + 1 >= 100`；复核放行不会无限读，因为每次读取续轮都计入 `maxCalls`，且续轮仍要求 `review`；`HISTORY_READ` 文案与行为相符。仍未解决的：`workItemId` 路径的复核读取、emoji 记录的分段、通过 `workItemId` 路径读到的附件结果大小（该路径把 `toolResults` 同样截断到 50000 字符，逻辑相同但未单测）。
+    - 副作用：`HISTORY_READ` 提示词多了一句，其内容哈希变化，已收到旧版的成员会在下一次被重发一次该段（约 0.7KB，每个成员会话一次）。
+  - 提交：`修复(会话)：历史读取支持超长记录与复核成员，索引只列读得回的记录`
 
 - [ ] P2.1 独立分派的历史范围筛选
   - Slice：`P2.1`
@@ -414,8 +425,9 @@
 - 目标文本在首个 work turn 出现两次，之后每个 work turn 一次（来自 `Current work request`，成员的原生会话早已见过）。是否算冗余取决于「每次重述目标」是不是刻意设计，目前未确认。
 
 **索引场景：150 条 × 2KB 历史，只给 b。** 1 次调用，提示词总计 120518 字节，历史正文 116951 字节含 57 条完整记录；省略了 93 条，但索引只列出 **1 条**（218 字节），远低于 40 条上限。
-- 原因（**推断，未单独验证；我先前写的「索引字节被算两次」算术有误，已更正**）：历史正文先按 128KB 预算装满，索引只能用剩下的空间，且 `context.ts:111-112` 的 `readable()` 先预留 1024 字节。按 `context.ts:96-117` 推算，装完历史后剩余空间只够放 1 到 2 条索引（单条约 125 字节；观察到的 218 字节是整段索引含标题，不是单条）。`:117` 里 `bytes` 与 `indexBytes` 同时累加同一份大小，`readable()` 因此把每条索引按两倍计，容量约减半；按这个算法我推出 2 到 3 条，观察到 1 条，**差一点没对上**，说明还有我没算进去的占用。要确认，需要在 P2.0 里直接对 `conversationContext` 做单元测试，给出历史装满后的剩余字节。
-- 影响：长对话把 128KB 用满后，成员几乎看不到省略记录的索引，D1 依赖的「其余走索引 + `contextRead`」会失效。**这不是 token 浪费，是读取能力缺口**，已并入 P2.0（B1 的缺口之一）。
+- **更正（P2.0 实测）**：上面对原因的两次推断都不对。用同一份数据直接调 `conversationContext`，原代码给出 3 条索引、剩余约 1162 字节；其中 `h92` 的读取实际报 `CONTEXT_READ_LIMIT`。真正的问题是：**索引会列出「自己读取时放不下」的记录**。`context-read.ts` 要求 `context.bytes + 该记录一页 + 1024 <= 128KiB`，而索引只预留了 1024 字节。被省略的记录各约 2KB，装满 128KiB 后剩余空间放不下任何一条，列出来的条目都读不回。（上面表里的「1 条」是整段索引在提示词里的长度，当时我误当成条目数。）
+- 修复后该场景的索引为 0 条（`recordsInIndex: 0`），这与既有测试 `the history index lists only records a later read can still return` 的设计意图一致：轮次已满，就不承诺读取。**这不是修好了读取，而是不再误导**：历史把 128KiB 用满时，`contextRead` 本来就读不回任何记录，因为读取与已有内容共用同一份预算。
+- 对 D1 的含义：修订后的甲让独立分派只带少量历史，预算有富余，读取才成立。所以缺口 1 的修复对 D1 有意义，满预算的场景不会因 P2 变好。上面的数字仍是改动前的基线，不改。
 
 **对计划的影响**
 - R5、R5b 已用测试固化为可复现，P3.1 的「先让对应测试改为失败断言再修」有了起点。
