@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import type { Conversation } from "@agentmesh/core";
+import type { Conversation, ConversationTransport } from "@agentmesh/core";
 import { ConversationContextReadSchema } from "@agentmesh/core";
 import type { RoomMemberSessionClaim } from "../member-sessions/member-session.js";
 import { causalConversationMessages, readCopyHidden, type conversationContext } from "./context.js";
@@ -11,6 +11,7 @@ import type { ConversationStorage } from "./storage.js";
 const TOOL_RESULT_CHARS = 50000;
 
 type Turn = NonNullable<Conversation["turns"]>[number];
+type Message = ConversationTransport["messages"][number];
 /** Opaque cursors are scoped to an owned native session and frozen root, not a
  * model-supplied identity or the unrestricted client timeline. */
 export class ConversationContextReader {
@@ -44,9 +45,12 @@ export class ConversationContextReader {
     const current = value.turns?.find(t => t.id === turn.id);
     if (!source || !current || !["starting", "running"].includes(current.state) || current.epoch !== turn.epoch || current.participantId !== turn.participantId
       || execution && (["completed", "failed", "cancelled"].includes(execution.state) || execution.pendingControl)) throw new Error("CONTEXT_READ_SCOPE_DENIED");
-    const scope = createHash("sha256").update(JSON.stringify([value.workspaceId, value.id, turn.participantId, turn.epoch, turn.executionEpoch, turn.channel, claim.key, claim.epoch, claim.sessionId, execution?.id ?? turn.workItemId, execution?.rootMessageId ?? turn.messageId])).digest("hex");
+    // A work path has no execution and its continuation is a new message; bind the cursor to the work item and the
+    // channel instead of that message, so one read can page across its own continuation.
+    const scope = createHash("sha256").update(JSON.stringify([value.workspaceId, value.id, turn.participantId, turn.epoch, turn.executionEpoch, turn.channel, claim.key, claim.epoch, claim.sessionId,
+      execution?.id ?? turn.workItemId ?? turn.channel, execution?.rootMessageId ?? turn.workItemId ?? turn.channel])).digest("hex");
     let boundary = turn.contextBoundarySequence ?? Math.max(0, ...context.messages.map(m => m.sequence));
-    let mode: "ids" | "latest" = "latest", resume: { id: string; at: number } | undefined, after: string | undefined;
+    let mode: "ids" | "latest" = "latest", resume: { id: string; at: number } | undefined, after: string | undefined, afterSequence: number | undefined;
     const signature = (payload: string) => createHmac("sha256", this.secret).update(payload).digest();
     const seal = (state: object) => { const payload = Buffer.from(JSON.stringify({ scope, boundary, ...state })).toString("base64url"); return `${payload}.${signature(payload).toString("base64url")}`; };
     if ("cursor" in action) {
@@ -57,8 +61,8 @@ export class ConversationContextReader {
         if (parsed.scope !== scope || !Number.isSafeInteger(parsed.boundary) || parsed.boundary > boundary) throw new Error();
         const part = parsed.part;
         if (parsed.mode !== "ids" && parsed.mode !== "latest" || part !== undefined && (typeof part?.id !== "string" || !Number.isSafeInteger(part.at) || part.at <= 0)
-          || parsed.after !== undefined && typeof parsed.after !== "string") throw new Error();
-        boundary = parsed.boundary; mode = parsed.mode; resume = part; after = parsed.after;
+          || parsed.after !== undefined && typeof parsed.after !== "string" || parsed.seq !== undefined && !Number.isSafeInteger(parsed.seq)) throw new Error();
+        boundary = parsed.boundary; mode = parsed.mode; resume = part; after = parsed.after; afterSequence = parsed.seq;
       } catch { throw new Error("CONTEXT_CURSOR_INVALID"); }
     }
     const allowed = causalConversationMessages(value, turn.participantId, turn.messageId)
@@ -73,25 +77,27 @@ export class ConversationContextReader {
     // considered rather than an offset, so a read that filters more records still resumes at the same place.
     const ordered = [...allowed].reverse();
     let start = 0;
-    if (after !== undefined && !ids && !resumed) {
-      const at = ordered.findIndex(m => m.id === after);
-      if (at < 0) throw new Error("CONTEXT_CURSOR_INVALID");
-      start = at + 1;
+    if ((after !== undefined || afterSequence !== undefined) && !ids && !resumed) {
+      const at = after === undefined ? -1 : ordered.findIndex(m => m.id === after);
+      // The anchor can be cancelled or replaced between pages; its frozen sequence still names the place.
+      if (at >= 0) start = at + 1;
+      else if (afterSequence !== undefined) { const next = ordered.findIndex(m => m.sequence < afterSequence!); start = next < 0 ? ordered.length : next; }
+      else throw new Error("CONTEXT_CURSOR_INVALID");
     }
     const available = resumed ? [resumed] : ids ? ids.map(id => allowed.find(m => m.id === id)!) : ordered.slice(start);
     const messages: Array<{ id: string; sender: string; text: string; part?: { from: number; to: number; total: number } }> = [];
-    let bytes = 0, unfinished: { id: string; at: number } | undefined, last: string | undefined, skipped = 0;
+    let bytes = 0, unfinished: { id: string; at: number } | undefined, last: Message | undefined, skipped = 0;
     const held = () => context.messages.length + context.requestStates.length + messages.length >= 100;
     for (const m of available) {
       // A latest read does not return what this turn or this native session already holds. A skipped record
       // takes no page room and still advances the cursor.
       // A resumed record is being continued on purpose; being held does not cancel the rest of it.
-      if (!ids && mode === "latest" && !(resume && m.id === resume.id) && (known.has(m.id) || context.messages.some(holding => holding.id === m.id))) { skipped++; last = m.id; continue; }
+      if (mode === "latest" && !(resume && m.id === resume.id) && (known.has(m.id) || context.messages.some(holding => holding.id === m.id))) { skipped++; last = m; continue; }
       const from = resume?.at ?? 0, item = { id: m.id, sender: m.senderParticipantId ?? "user", text: m.text.slice(from) };
       const size = Buffer.byteLength(JSON.stringify(item)) + 1, whole = !from;
       if (!(messages.length >= CONTEXT_READ_PAGE_RECORDS || bytes + size > CONTEXT_READ_PAGE_BYTES || context.bytes + bytes + size + 1024 > 128 * 1024 || held())) {
         // A record read in parts always says so, also in its last part, so the reader knows it is looking at an excerpt.
-        messages.push(whole ? item : { ...item, part: { from, to: m.text.length, total: m.text.length } }); bytes += size; last = m.id; continue;
+        messages.push(whole ? item : { ...item, part: { from, to: m.text.length, total: m.text.length } }); bytes += size; last = m; continue;
       }
       // The first record of a page that is longer than the page: return as much of it as fits and a cursor for the rest.
       // With several requested IDs the rest of the list would be lost, so that stays a limit error and the member asks again one at a time.
@@ -106,22 +112,23 @@ export class ConversationContextReader {
         // Measured in JSON bytes like the index estimate, so a record the index offers is never refused here.
         if (low > 0 && partSize >= Math.min(CONTEXT_READ_MIN_PART_BYTES, size)) {
           messages.push(part); bytes += partSize;
-          if (to < m.text.length) unfinished = { id: m.id, at: to }; else last = m.id;
+          if (to < m.text.length) unfinished = { id: m.id, at: to }; else last = m;
           break;
         }
       }
-      if (ids) throw new Error("CONTEXT_READ_LIMIT");
-      // It cannot fit even alone: consider it used up so the next page does not retry it forever.
-      last = m.id; break;
+      if (mode === "ids") throw new Error("CONTEXT_READ_LIMIT");
+      // It cannot fit even alone: stop before it, so the next page (with more room) can still return it.
+      break;
     }
     // Skipping records that are already held is not an empty result; an empty page that truly could fit nothing is.
     if (!messages.length && !skipped && available.length) throw new Error("CONTEXT_READ_LIMIT");
     const sources = [...new Set([...(current.inputMessageIds ?? []), ...messages.map(m => m.id)])];
     if (sources.length > 1000) throw new Error("CONTEXT_LIMIT_REQUIRES_NEW_EPOCH");
-    const position = last === undefined ? start - 1 : ordered.findIndex(m => m.id === last);
-    const more = !!unfinished || (!ids && position + 1 < ordered.length);
+    const position = last === undefined ? start - 1 : ordered.findIndex(m => m.id === last.id);
+    // Records still left in `known` would only produce an empty page, so they do not count as more.
+    const more = !!unfinished || (mode === "latest" && ordered.slice(position + 1).some(m => !known.has(m.id) && !context.messages.some(holding => holding.id === m.id)));
     // After the last part of a record, the next read goes on with the record after it; an ID read has nothing further.
-    const next = unfinished ? { mode, part: unfinished } : { mode, after: last };
+    const next = unfinished ? { mode, part: unfinished } : { mode, after: last?.id, seq: last?.sequence };
     return { messages, inputMessageIds: sources, bytes, hasMore: more, ...(more ? { cursor: seal(next) } : {}) };
   }
 }

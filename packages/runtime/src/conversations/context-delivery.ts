@@ -72,9 +72,11 @@ export class ConversationContextDelivery {
   /** sections: fixed instruction blocks this turn actually sent. */
   async acknowledge(sessions: RoomMemberSessionStore, settledClaim: RoomMemberSessionClaim, turnId: string, context: ReturnType<typeof conversationContext>, materials: unknown[], sections: readonly string[] = [], deliveredRecords: Iterable<string> = []): Promise<void> {
     if (settledClaim.key !== this.claim.key || settledClaim.epoch !== this.claim.epoch || settledClaim.token !== this.claim.token) throw new Error("CONTEXT_DELIVERY_OWNERSHIP_CHANGED");
+    // A read result delivers its records inside one message; once that message is sent, those records are known too.
+    // Keep the newest ids when the old receipt already sits at the cap, so a successful call never fails the write.
+    const messageIds = [...new Set([...this.knownMessageIds, ...context.messages.map(m => m.id), ...deliveredRecords])];
     const receipt = Receipt.parse({ schemaVersion: 1, bindingHash: hash([settledClaim.key, settledClaim.epoch, settledClaim.sessionId, this.identityHash]), lastTurnId: turnId,
-      // A read result delivers its records inside one message; once it is sent, those records are known too.
-      messageIds: [...new Set([...this.knownMessageIds, ...context.messages.map(m => m.id), ...deliveredRecords])],
+      messageIds: messageIds.slice(-10000),
       stateKeys: [...new Set([...this.knownStateKeys, ...(context.requestStates ?? []).map(s => `${s.executionId}:${s.stateRevision}`)])],
       materialHashes: [...new Set([...this.materialHashes, ...materials.map(materialHash)])],
       turns: this.turns + 1,

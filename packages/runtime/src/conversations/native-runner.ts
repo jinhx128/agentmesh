@@ -17,7 +17,7 @@ import { GitWorktreeService } from "../workspaces/git-worktree.js";
 import { readConversationWorkOutput } from "./output.js";
 import { responseDiagnostic } from "./response-diagnostic.js";
 import { ConversationContextDelivery } from "./context-delivery.js";
-import { conversationContext, delegationContextScope } from "./context.js";
+import { conversationContext, delegationContextScope, readResultRecordIds } from "./context.js";
 import { ConversationContextReader } from "./context-read.js";
 import { durationForTurn, requestRemainingMs, validateMessageExecutionActions } from "./message-executions.js";
 import { conversationImageBatch, reapConversationImageInputs, validateConversationImages } from "./image-input.js";
@@ -237,7 +237,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
         mode: claim.mode, identityHash: claim.receiptConfigHash, host: os.hostname(), level, network: plan.network, tools: outcome.tools.length, ...facts }));
       const exited = output.closeConfirmed && output.processGroupGone;
       let state: ConversationTurnResult["state"] = !exited ? "unknown" : output.cancelled ? "cancelled" : output.exitCode === 0 && !output.timedOut && !output.overflow && !output.observerFailed && !outcome.failure ? "succeeded" : "failed";
-      let text = "", code: string | null = null, workOutput: ConversationTurnResult["workOutput"], toolResults: unknown[] | undefined, readRecords: string[] = [];
+      let text = "", code: string | null = null, workOutput: ConversationTurnResult["workOutput"], toolResults: unknown[] | undefined;
       // A turn the CLI started under a native ID it reported can be resumed after a cancel or timeout once every process has exited.
       let reusable = false;
       const adopt = async (nativeId: string | undefined) => {
@@ -287,8 +287,6 @@ export class NativeConversationRunner implements ConversationTurnRunner {
             current.inputMessageIds = checked.inputMessageIds;
           }, "context.read", { turnId: turn.id });
           context.inputMessageIds = [...new Set([...context.inputMessageIds, ...page.messages.map(m => m.id)])];
-          // Fully delivered records are part of what the session now holds; a record still paging through parts is not.
-          readRecords = page.messages.filter(message => !message.part).map(message => message.id);
           context.bytes += page.bytes;
           const { inputMessageIds: _sources, bytes: _bytes, ...result } = page;
           toolResults = [result];
@@ -305,7 +303,11 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       if (state === "succeeded" && !signal.aborted) {
         let accepted = true;
         if (turn.executionId && workOutput) { try { validateMessageExecutionActions(this.api.store.read(conversation.workspaceId, conversation.id), turn, workOutput); } catch { accepted = false; } }
-        if (accepted) await delivery.acknowledge(sessions, claim, turn.id, context, materials, built.sections, readRecords);
+        // Only when the turn that carries the read result succeeds are its records known: a record with attachments is
+        // not, since the result named an image instead of sending it and the attachment loader works from the records.
+        const carried = readResultRecordIds(context.messages.find(message => message.id === turn.messageId)?.text ?? "")
+          .filter(id => !conversation.transport?.messages.find(message => message.id === id)?.attachmentIds?.length);
+        if (accepted) await delivery.acknowledge(sessions, claim, turn.id, context, materials, built.sections, carried);
       }
       stage = "binding.settle";
       const spawned = output.spawned;

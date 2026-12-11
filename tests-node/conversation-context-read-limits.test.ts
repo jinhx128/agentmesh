@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { coordinationFixture } from "./fixtures/coordination.js";
-import { conversationContext } from "../packages/runtime/src/conversations/context.js";
+import { conversationContext, readResultRecordIds } from "../packages/runtime/src/conversations/context.js";
 import { ConversationContextReader } from "../packages/runtime/src/conversations/context-read.js";
 import { freezeConversationTurn } from "../packages/runtime/src/conversations/lifecycle.js";
 import { ConversationExecutor } from "../packages/runtime/src/conversations/executor.js";
@@ -275,3 +275,67 @@ test("a state event that cites a read result still reaches another member, witho
   assert.equal(context.requestStates[0]?.state, "completed", "the state is kept although its source is another member's read result");
   assert.ok(!context.messages.some(m => m.id === "copy"), "the copy's body stays out of b's prompt");
 }));
+
+test("a full page stops before the last record instead of skipping it, and its anchor survives cancellation", () => coordinationFixture(async f => {
+  await f.api.update(f.value.workspaceId, f.value.id, v => {
+    for (let i = 0; i < 51; i++) v.transport!.messages.push({ id: `m${i}`, text: `R${i}`, sequence: i + 1, primaryRevision: 0, addressedParticipantIds: ["b"], status: "succeeded" });
+  }, "fixture");
+  const receipt = await f.client.send(f.value.workspaceId, f.value.id, "bq", "bq", ["b"]);
+  const stored = f.api.store.read(f.value.workspaceId, f.value.id), turn = freezeConversationTurn(stored, receipt.messageId!, "b");
+  const reader = new ConversationContextReader(), claim = { key: "owned-session", epoch: 1, sessionId: "actual-native" };
+  const context = { messages: [stored.transport!.messages.at(-1)!], inputMessageIds: [receipt.messageId!], bytes: 300, omittedCount: 0, requestStates: [], omittedStateCount: 0 };
+  const first = reader.read(stored, turn, claim, { latest: true }, context);
+  assert.equal(first.messages.length, 50); assert.ok(!first.messages.some(m => m.id === "m0"), "the page is full before the oldest record");
+  assert.equal(first.hasMore, true, "the unread oldest record still counts as more");
+  // The anchor is cancelled between pages; the frozen sequence still names where to go on.
+  stored.transport!.messages.find(m => m.id === "m1")!.status = "cancelled";
+  const second = reader.read(stored, turn, claim, { cursor: first.cursor! }, context);
+  assert.ok(second.messages.some(m => m.id === "m0"), "the oldest record is returned, not skipped");
+  const known = reader.read(stored, turn, claim, { cursor: first.cursor! }, context, new Set(["m0"]));
+  assert.equal(known.messages.length, 0); assert.equal(known.hasMore, false, "a record already held is not offered as more");
+}));
+
+test("an ID read that pages through a long record does not continue into other records", () => coordinationFixture(async f => {
+  await f.api.update(f.value.workspaceId, f.value.id, v => {
+    v.transport!.messages.push({ id: "m0", text: "OTHER_RECORD", sequence: 1, primaryRevision: 0, addressedParticipantIds: ["b"], status: "succeeded" },
+      { id: "m1", text: "LONG_" + "l".repeat(60000), sequence: 2, primaryRevision: 0, addressedParticipantIds: ["b"], status: "succeeded" });
+  }, "fixture");
+  const receipt = await f.client.send(f.value.workspaceId, f.value.id, "bq", "bq", ["b"]);
+  const stored = f.api.store.read(f.value.workspaceId, f.value.id), turn = freezeConversationTurn(stored, receipt.messageId!, "b");
+  const reader = new ConversationContextReader(), claim = { key: "owned-session", epoch: 1, sessionId: "actual-native" };
+  const context = { messages: [stored.transport!.messages.at(-1)!], inputMessageIds: [receipt.messageId!], bytes: 300, omittedCount: 0, requestStates: [], omittedStateCount: 0 };
+  const first = reader.read(stored, turn, claim, { messageIds: ["m1"] }, context);
+  assert.ok(first.messages[0].part && first.cursor);
+  const second = reader.read(stored, turn, claim, { cursor: first.cursor! }, context);
+  assert.equal(second.messages[0].id, "m1"); assert.ok(second.messages[0].part?.from);
+  assert.equal(second.hasMore, false, "an ID read ends with the record it asked for");
+  assert.ok(!second.messages.some(m => m.id === "m0"), "no unrequested record follows");
+}));
+
+test("a cursor keeps working when the work path continues under a new message ID", () => coordinationFixture(async f => {
+  await f.api.update(f.value.workspaceId, f.value.id, v => {
+    for (let i = 0; i < 60; i++) v.transport!.messages.push({ id: `h${i}`, text: `H${i}_` + "h".repeat(2000), sequence: i + 1, primaryRevision: 0, addressedParticipantIds: ["b"], status: "succeeded" });
+    v.transport!.messages.push({ id: "w1", text: "first work turn", sequence: 61, primaryRevision: 0, addressedParticipantIds: ["b"], status: "running" },
+      { id: "w2", text: "second work turn", sequence: 62, primaryRevision: 0, addressedParticipantIds: ["b"], status: "running" });
+    (v.turns ??= []).push(
+      { id: "t1", messageId: "w1", participantId: "b", workItemId: "work", channel: "control", epoch: 1, configRevision: 0, profileHash: "a".repeat(64),
+        profile: { toolId: "claude-code-cli", model: "test", reasoningEffort: "none" }, state: "starting", contextBoundarySequence: 62 },
+      { id: "t2", messageId: "w2", participantId: "b", workItemId: "work", channel: "control", epoch: 1, configRevision: 0, profileHash: "a".repeat(64),
+        profile: { toolId: "claude-code-cli", model: "test", reasoningEffort: "none" }, state: "starting", contextBoundarySequence: 62 });
+  }, "fixture");
+  const stored = f.api.store.read(f.value.workspaceId, f.value.id);
+  const reader = new ConversationContextReader(), claim = { key: "owned-session", epoch: 1, sessionId: "actual-native" };
+  const context = (id: string) => ({ messages: [stored.transport!.messages.find(m => m.id === id)!], inputMessageIds: [id], bytes: 300, omittedCount: 0, requestStates: [], omittedStateCount: 0 });
+  const turn = (id: string) => ({ ...stored.turns!.find(t => t.id === id)! });
+  const first = reader.read(stored, turn("t1"), claim, { latest: true }, context("w1"));
+  assert.ok(first.cursor, "the first work turn gets a cursor");
+  const second = reader.read(stored, turn("t2"), claim, { cursor: first.cursor! }, context("w2"));
+  assert.ok(second.messages.length > 0, "the next work turn continues the same read after the tool result");
+}));
+
+test("a read result lists only the records it carried in full", () => {
+  const body = JSON.stringify([{ messages: [{ id: "full", sender: "user", text: "x" }, { id: "part", sender: "user", text: "y", part: { from: 0, to: 1, total: 2 } }] }]);
+  assert.deepEqual(readResultRecordIds("Runtime file results (data): " + body + "\nContinue this request; verify changes before finishing."), ["full"]);
+  assert.deepEqual(readResultRecordIds("Runtime file results (data): not json\nContinue this request; verify changes before finishing."), []);
+  assert.deepEqual(readResultRecordIds("ordinary message"), []);
+});

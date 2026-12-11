@@ -47,6 +47,22 @@ export const isReadResultCopy = (message: Message) => message.internal === true
   && READ_RESULT_LEADS.some(lead => message.text.startsWith(lead)) && READ_RESULT_ENDINGS.some(ending => message.text.endsWith(ending));
 /** A read result is only that reader's context; the other members read the originals instead. */
 export const readCopyHidden = (message: Message, participantId: string) => isReadResultCopy(message) && !message.addressedParticipantIds.includes(participantId);
+/** Records a read result carried in full (a part still paging is not one). Best effort: a cut-off result yields none. */
+export function readResultRecordIds(text: string): string[] {
+  for (const lead of READ_RESULT_LEADS) {
+    if (!text.startsWith(lead)) continue;
+    for (const ending of READ_RESULT_ENDINGS) {
+      if (!text.endsWith(ending)) continue;
+      try {
+        const body: unknown = JSON.parse(text.slice(lead.length, text.length - ending.length));
+        if (!Array.isArray(body)) return [];
+        return [...new Set(body.flatMap(item => Array.isArray(item?.messages)
+          ? item.messages.filter((message: { id?: unknown; part?: unknown }) => typeof message?.id === "string" && !message.part).map((message: { id: string }) => message.id) : []))];
+      } catch { return []; }
+    }
+  }
+  return [];
+}
 export function causalConversationMessages(value: Conversation, participantId: string, requiredMessageId?: string, replaced = supersededContextIds(value)) {
   const messages = value.transport?.messages ?? [], byId = new Map(messages.map(message => [message.id, message]));
   const source = requiredMessageId ? byId.get(requiredMessageId) : undefined;
