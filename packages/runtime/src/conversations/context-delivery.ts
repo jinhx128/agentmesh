@@ -54,14 +54,10 @@ export class ConversationContextDelivery {
     try { receipt = Receipt.parse(JSON.parse(readStorageFile(this.file).toString("utf8"))); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return; throw error; }
     if (receipt.bindingHash !== this.bindingHash) return;
-    for (const id of receipt.messageIds) {
-      // Version 1 recorded records whose image could not be delivered: let them be selected again so the attachment
-      // is offered once. Version 2 could confirm records a text-shaped task merely named: distrust every id once,
-      // which resends that session's known history a single time rather than hiding records it never received.
-      if (receipt.schemaVersion === 2) continue;
-      if (receipt.schemaVersion === 1 && value.transport?.messages.find(message => message.id === id)?.attachmentIds?.length) continue;
-      this.knownMessageIds.add(id);
-    }
+    // Versions 1 and 2 recorded record ids a text-shaped task merely named (8c38b0a wrote version 1 with that rule),
+    // so no id in them proves delivery. Distrust the set once: that session resends its known history a single time
+    // rather than hiding records it never received. Materials, states and turn counters are unaffected.
+    if (receipt.schemaVersion === 3) for (const id of receipt.messageIds) this.knownMessageIds.add(id);
     for (const digest of receipt.materialHashes) this.materialHashes.add(digest);
     for (const key of receipt.stateKeys ?? []) this.knownStateKeys.add(key);
     this.turns = receipt.turns ?? 0;

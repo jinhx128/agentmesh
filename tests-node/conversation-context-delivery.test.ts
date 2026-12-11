@@ -160,16 +160,16 @@ test("a record whose image was deferred is not recorded as delivered", async () 
   rmSync(directory, { recursive: true, force: true });
 });
 
-test("a receipt written before deferred images were withheld lets those records be selected again", async () => {
+test("a receipt written before the delivery rule was fixed is distrusted, because it may name records never sent", async () => {
   const directory = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-delivery-v1-")));
   const claim = { key: "owned-session", epoch: 1, sessionId: "native", token: "token", directory, mode: "fresh" as const };
   writeFileSync(path.join(directory, "context-delivery.json"), JSON.stringify({ schemaVersion: 1,
     bindingHash: createHash("sha256").update(JSON.stringify([claim.key, claim.epoch, claim.sessionId, "identity"])).digest("hex"),
-    messageIds: ["with-image", "plain"], materialHashes: [], lastTurnId: "turn-0" }));
+    messageIds: ["with-image", "plain"], materialHashes: ["c".repeat(64)], stateKeys: ["s:1"], turns: 4, lastTurnId: "turn-0" }));
   const value = { turns: [], transport: { messages: [{ id: "with-image", attachmentIds: ["a1"] }, { id: "plain" }] } } as unknown as Conversation;
   const delivery = new ConversationContextDelivery(value, { participantId: "b", epoch: 1, channel: "control" } as unknown as ConversationTurn, { ...claim, mode: "resume" } as never, "identity");
-  assert.ok(delivery.knownMessageIds.has("plain"), "ordinary records from the old receipt stay known");
-  assert.ok(!delivery.knownMessageIds.has("with-image"), "a record with an attachment can be selected again, so its image is offered");
+  assert.equal(delivery.knownMessageIds.size, 0, "version 1 ids cannot prove delivery, so every record is offered once more");
+  assert.ok(delivery.knownStateKeys.has("s:1") && delivery.turns === 4 && delivery.isKnownMaterial !== undefined, "states and turn counters are unaffected");
   rmSync(directory, { recursive: true, force: true });
 });
 
