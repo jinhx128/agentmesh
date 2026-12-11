@@ -61,8 +61,10 @@ export function ComposerRecipientPicker({ choices, participantIds, mentionIds, c
         <Popover.Dropdown className="composer-recipient-menu">
             {draft && <>
                 <div className="composer-recipient-heading">
-                    <span>参与成员</span>
-                    <HelpHint label="默认由主 Agent 协调；只 @ 一位成员时由该成员直接回答。"/>
+                    <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                        <span>参与成员</span>
+                        <HelpHint label="默认由主 Agent 协调；只 @ 一位成员时由该成员直接回答。"/>
+                    </div>
                     <small>{draft.participantIds.filter(id => choices.some(member => member.id === id && member.enabled)).length}/{choices.filter(member => member.enabled).length}</small>
                 </div>
                 {showParticipationSwitch && draft.coordination === true && <div className="composer-recipient-coordination">
