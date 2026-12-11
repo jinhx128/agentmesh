@@ -1,8 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { roomProcessOwner } from "../rooms/transactions.js";
+import type { processOwner } from "../fs/transactions.js";
 
 export const RUNTIME_PROTOCOL_VERSION = 1;
-export const RUNTIME_DATA_VERSION = 1;
+// Bump whenever the persisted conversation/activity schema changes in a way earlier strict readers
+// reject (e.g. v1 added titleAuto and coordinatorAutoParticipation). A live owner of another data
+// version is never reused: clients stop with an explicit version mismatch instead of mixing writers.
+export const RUNTIME_DATA_VERSION = 2;
 export type RuntimeServiceScope = "service" | "control" | "read";
 export interface RuntimeServiceIdentity {
   instanceId: string;
@@ -25,6 +28,7 @@ export interface RuntimeServiceStatus extends Partial<RuntimeServiceIdentity> {
   clients?: number;
   stopping?: boolean;
   reason?: string;
+  build?: RuntimeBuild;
 }
 export interface RuntimeServiceLocation { directory?: string; timeoutMs?: number }
 export interface RuntimeWorkImpact {
@@ -35,6 +39,7 @@ export interface RuntimeWorkImpact {
 export interface RuntimeServiceImpact extends RuntimeServiceIdentity, RuntimeWorkImpact {
   clients: number;
   stopping: boolean;
+  build?: RuntimeBuild;
 }
 export type RuntimeCliWorkerCommand = "call" | "run" | "flow.run" | "flow.dispatch" | "flow.retry" | "flow.resume" | "flow.attach" | "flow.prompt" | "flow.status" | "flow.events" | "calls.mark" | "calls.select" | "packet.validate" | "packet.status" | "packet.events" | "packet.artifacts" | "release-check.summary";
 export interface RuntimeCliWorkerResult { stdout: string; stderr: string; exitCode: number | null; truncated: boolean; status?: "completed" | "cancelled" | "unknown"; code?: string }
@@ -63,7 +68,14 @@ export interface RunRuntimeServiceOptions {
   inspectImpact?: () => RuntimeWorkImpact | Promise<RuntimeWorkImpact>;
 }
 export interface RuntimeOwnerRecord extends RuntimeServiceIdentity {
-  owner: ReturnType<typeof roomProcessOwner>;
+  owner: ReturnType<typeof processOwner>;
   url: string | null;
   tokens: Record<RuntimeServiceScope, string>;
+  /** Which install started this owner. Absent on owners started before the field existed. */
+  build?: RuntimeBuild;
+}
+/** Identifies the code the owner runs, so an App upgrade can tell whether the resident service is stale. */
+export interface RuntimeBuild {
+  version: string;
+  entrypoint: string;
 }

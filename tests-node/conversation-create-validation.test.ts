@@ -44,7 +44,7 @@ parentPort.close();`);
     const desktop = createStudioApiClient({ baseUrl: service.endpoint.url, token: service.endpoint.token, fetch: (url, init) => {
       const headers = new Headers(init?.headers);
       headers.set("x-agentmesh-instance-id", service.endpoint.instanceId); headers.set("x-agentmesh-epoch", String(service.endpoint.epoch));
-      headers.set("x-agentmesh-protocol-version", "1"); headers.set("x-agentmesh-data-version", "1");
+      headers.set("x-agentmesh-protocol-version", "1"); headers.set("x-agentmesh-data-version", String(service.endpoint.dataVersion));
       return fetch(url, { ...init, headers });
     } });
     await assert.rejects(desktop.postJson("/api/v1/conversations", { schemaVersion: 1, clientId: "desktop", requestId: "invalid-desktop", input: invalid }), error => {

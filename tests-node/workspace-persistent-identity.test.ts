@@ -7,7 +7,7 @@ import path from 'node:path';
 import { ConversationStorage } from '../packages/runtime/src/conversations/storage.js';
 import { WorkspaceFileService } from '../packages/runtime/src/workspaces/files.js';
 import { WorkspaceGitService } from '../packages/runtime/src/workspaces/git.js';
-import { RoomMemberSessionStore } from '../packages/runtime/src/rooms/member-session.js';
+import { RoomMemberSessionStore } from '../packages/runtime/src/member-sessions/member-session.js';
 
 function fixture(t: TestContext) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'am-persistent-identity-'))), workspace = path.join(root, 'project');

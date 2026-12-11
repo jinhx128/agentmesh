@@ -88,7 +88,7 @@ if (output >= 0) fs.writeFileSync(process.argv[output+1], value); else process.s
   });
 }
 
-test("structured OpenCode fixes relative cwd before forwarding --dir to the child", async t => {
+test("structured OpenCode runs the child in the resolved caller cwd", async t => {
   const workspace = realpathSync(makeWorkspace());
   t.after(() => rmSync(workspace, { recursive: true, force: true }));
   const marker = path.join(workspace, "invocation.json"), script = path.join(workspace, "opencode.mjs");
@@ -101,7 +101,6 @@ for(const record of [{type:'step_start',sessionID:'fixture-session',part:{}},{ty
   assert.equal(result.exitCode, 0, result.stderr);
   const actual = JSON.parse(readFileSync(marker, "utf8"));
   assert.equal(actual.cwd, workspace);
-  assert.equal(actual.argv[actual.argv.indexOf("--dir") + 1], workspace);
 });
 
 test("prepares AI CLI invocations with prompt, model, reasoning, and stdout capture", () => {
@@ -131,7 +130,7 @@ test("prepares AI CLI invocations with prompt, model, reasoning, and stdout capt
     {
       adapter: "opencode-cli",
       effort: "xhigh",
-      command: ["agent", "run", "--model", "model-a", "--variant", "max", "hello"],
+      command: ["agent", "run", "--model", "model-a#max", "hello"],
     },
   ];
 
@@ -271,7 +270,7 @@ test("prepares AI CLI prompt-file invocations with file content rather than the 
     {
       adapter: "opencode-cli",
       effort: "xhigh",
-      command: ["agent", "run", "--model", "model-a", "--variant", "max", "file prompt for ai\n"],
+      command: ["agent", "run", "--model", "model-a#max", "file prompt for ai\n"],
     },
   ];
 
@@ -443,15 +442,10 @@ test("verified provider session builders preserve the observed fresh and resume 
     "run",
     "--format",
     "json",
-    "--pure",
     "--agent",
     "plan",
-    "--dir",
-    process.cwd(),
     "--model",
-    "model-a",
-    "--variant",
-    "high",
+    "model-a#high",
     "review this change",
   ]);
   assert.deepEqual(opencodeResume.command, [
@@ -459,15 +453,10 @@ test("verified provider session builders preserve the observed fresh and resume 
     "run",
     "--format",
     "json",
-    "--pure",
     "--agent",
     "plan",
-    "--dir",
-    process.cwd(),
     "--model",
-    "model-a",
-    "--variant",
-    "high",
+    "model-a#high",
     "--session",
     "session-test-123",
     "review the follow-up",
@@ -977,16 +966,17 @@ test("all built-in CLI calls and readiness probes isolate host auth and preserve
   }
 });
 
-test("async OpenCode session invocation uses the caller workspace for --dir", async () => {
+test("async OpenCode session invocation runs in the caller workspace", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const linkedWorktree = path.join(workspace, "linked-worktree");
   mkdirSync(linkedWorktree, { recursive: true });
   const agent = path.join(workspace, "fake-opencode.sh");
-  const argvFile = path.join(workspace, "opencode-argv.txt");
+  const argvFile = path.join(workspace, "opencode-argv.txt"), cwdFile = path.join(workspace, "opencode-cwd.txt");
   writeFileSync(agent, [
     "#!/usr/bin/env bash",
     `printf '%s\\n' \"$@\" > ${JSON.stringify(argvFile)}`,
+    `printf '%s\\n' \"$PWD\" > ${JSON.stringify(cwdFile)}`,
     "session='session-test-123'",
     "printf '%s\\n' \\",
     "  \"{\\\"type\\\":\\\"step_start\\\",\\\"sessionID\\\":\\\"$session\\\",\\\"part\\\":{}}\" \\",
@@ -1008,8 +998,7 @@ test("async OpenCode session invocation uses the caller workspace for --dir", as
     session: { mode: "fresh" },
   });
   assert.equal(result.exitCode, 0);
-  const argv = readFileSync(argvFile, "utf-8").trim().split("\n");
-  assert.deepEqual(argv.slice(argv.indexOf("--dir"), argv.indexOf("--dir") + 2), ["--dir", linkedWorktree]);
+  assert.equal(readFileSync(cwdFile, "utf-8").trim(), realpathSync(linkedWorktree));
   assert.notEqual(linkedWorktree, process.cwd());
 });
 

@@ -3,7 +3,7 @@ import { closeSync, constants, existsSync, fstatSync, fsyncSync, ftruncateSync, 
 import { createReadStream } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { roomDirectory, readRoomFile, writeRoomFile, replaceRoomFile, withRoomTransaction, syncRoomDirectory } from "../rooms/transactions.js";
+import { storageDirectory, readStorageFile, writeStorageFile, replaceStorageFile, withStorageTransaction, syncStorageDirectory } from "../fs/transactions.js";
 const Id = z.string().min(1).max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/);
 export const UploadInput = z.strictObject({ requestId: Id, name: z.string().min(1).max(255).refine(value => !value.includes("\0")), mimeType: z.string().min(1).max(160).refine(value => !/[\r\n\0]/.test(value)), size: z.number().int().nonnegative().max(128 * 1024 * 1024), contentHash: z.string().regex(/^[a-f0-9]{64}$/).optional() });
 const Metadata = z.strictObject({ schemaVersion: z.literal(1), id: Id, workspaceId: Id, conversationId: Id, input: UploadInput, digest: z.string(), offset: z.number().int().nonnegative(), state: z.enum(["open", "ready", "cancelled"]), contentHash: z.string().nullable(), chunks: z.array(z.strictObject({ offset: z.number(), size: z.number(), hash: z.string() })).max(1024) });
@@ -13,27 +13,27 @@ export class ConversationAttachmentStore {
     constructor(private readonly root: string) { }
     private directory(workspaceId: string, conversationId: string, id?: string, create = false) { Id.parse(workspaceId); Id.parse(conversationId); if (id)
         Id.parse(id); try {
-        return roomDirectory(this.root, ["activity", "attachments", workspaceId, conversationId, ...(id ? [id] : [])], create);
+        return storageDirectory(this.root, ["activity", "attachments", workspaceId, conversationId, ...(id ? [id] : [])], create);
     }
     catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT")
             throw new Error("UPLOAD_NOT_FOUND");
         throw error;
     } }
-    private locked<T>(operation: () => T): Promise<T> { return withRoomTransaction(path.dirname(this.root), operation); }
+    private locked<T>(operation: () => T): Promise<T> { return withStorageTransaction(path.dirname(this.root), operation); }
     private metadata(directory: string): Meta { try {
         const file = path.join(directory, "upload.json");
         this.assertFile(file);
         if (lstatSync(file).size > 512 * 1024)
             throw new Error("UPLOAD_METADATA_TOO_LARGE");
-        return Metadata.parse(JSON.parse(readRoomFile(file).toString("utf8")));
+        return Metadata.parse(JSON.parse(readStorageFile(file).toString("utf8")));
     }
     catch (error) {
         if (!existsSync(path.join(directory, "upload.json")))
             throw new Error("UPLOAD_NOT_FOUND");
         throw error;
     } }
-    private save(directory: string, meta: Meta) { const temp = path.join(directory, `.upload-${randomUUID()}.tmp`); writeRoomFile(temp, JSON.stringify(meta)); replaceRoomFile(temp, path.join(directory, "upload.json")); }
+    private save(directory: string, meta: Meta) { const temp = path.join(directory, `.upload-${randomUUID()}.tmp`); writeStorageFile(temp, JSON.stringify(meta)); replaceStorageFile(temp, path.join(directory, "upload.json")); }
     async begin(workspaceId: string, conversationId: string, input: z.infer<typeof UploadInput>) {
         const parsed = UploadInput.parse(input), digest = hash(JSON.stringify(parsed)), id = `att-${hash(JSON.stringify([workspaceId, conversationId, parsed.requestId])).slice(0, 40)}`;
         return this.locked(() => {
@@ -67,7 +67,7 @@ export class ConversationAttachmentStore {
             fsyncSync(fd);
             closeSync(fd);
             const meta: Meta = { schemaVersion: 1, id, workspaceId, conversationId, input: parsed, digest, offset: 0, state: "open", contentHash: null, chunks: [] };
-            writeRoomFile(file, JSON.stringify(meta));
+            writeStorageFile(file, JSON.stringify(meta));
             return { id, offset: 0, state: "open" };
         });
     }
@@ -146,7 +146,7 @@ export class ConversationAttachmentStore {
                 throw new Error("ATTACHMENT_CONTENT_CHANGED");
             if (source === part) {
                 renameSync(part, blob);
-                if (!syncRoomDirectory(prepared.dir))
+                if (!syncStorageDirectory(prepared.dir))
                     throw new Error("UPLOAD_SYNC_FAILED");
             }
             meta.state = "ready";
@@ -159,7 +159,7 @@ export class ConversationAttachmentStore {
         throw new Error("UPLOAD_ALREADY_READY"); meta.state = "cancelled"; this.save(dir, meta); const part = path.join(dir, "bytes.part"); if (existsSync(part)) {
         this.assertFile(part);
         unlinkSync(part);
-        syncRoomDirectory(dir);
+        syncStorageDirectory(dir);
     } return { id, state: "cancelled" }; }); }
     async removeConversationArtifacts(workspaceId: string, conversationId: string): Promise<void> { await this.locked(() => {
         let root: string;

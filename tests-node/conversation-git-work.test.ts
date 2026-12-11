@@ -22,7 +22,7 @@ test('conversation selects an isolated fixed root, clears old scopes and applies
     assert.equal(api.store.read(ws.id,c).executionEpoch,2);
     await api.update(ws.id,c,current=>{current.turns![0].state='cancelled';current.transport!.messages[0].status='cancelled';},'test.settled');
     writeFileSync(path.join(configured.root.path, 'a.txt'), 'after');
-    const response = await fetch(service.endpoint.url + '/api/v1/workspaces/' + ws.id + '/git?conversationId=' + c + '&rootId=' + configured.root.id, { headers: { authorization: 'Bearer ' + service.endpoint.token, 'x-agentmesh-instance-id': service.endpoint.instanceId, 'x-agentmesh-epoch': String(service.endpoint.epoch), 'x-agentmesh-protocol-version': '1', 'x-agentmesh-data-version': '1' } });
+    const response = await fetch(service.endpoint.url + '/api/v1/workspaces/' + ws.id + '/git?conversationId=' + c + '&rootId=' + configured.root.id, { headers: { authorization: 'Bearer ' + service.endpoint.token, 'x-agentmesh-instance-id': service.endpoint.instanceId, 'x-agentmesh-epoch': String(service.endpoint.epoch), 'x-agentmesh-protocol-version': '1', 'x-agentmesh-data-version': String(service.endpoint.dataVersion) } });
     assert.equal(response.status, 200);
     const scopedGit: any = await response.json();
     assert.equal(scopedGit.repositories[0].root, configured.root.path);

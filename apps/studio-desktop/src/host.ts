@@ -57,6 +57,7 @@ export async function startStudioDesktopHost(
       assetDir,
       runtimeDirectory: options.runtimeDirectory,
       dockBadge: options.dockBadge,
+      exitOnRestart: true,
     });
   } catch (error) {
     throw new Error(

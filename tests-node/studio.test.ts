@@ -43,8 +43,6 @@ import {
 } from "../packages/runtime/src/reviewer-sessions/registry.js";
 import { readStudioCatalog } from "../packages/app-server/src/catalog.js";
 import {
-} from "../apps/studio-web/src/api/bootstrap.js";
-import {
   createStudioApiClient,
   StudioApiError,
 } from "../apps/studio-web/src/api/client.js";
@@ -1891,9 +1889,11 @@ test("Studio server keeps a narrow API boundary without generic command routes",
     assert.doesNotMatch(content, /packages\/runtime|@agentmesh\/runtime/);
   }
 
-  const serverSource = readFileSync(path.join(root, "packages", "app-server", "src", "server.ts"), {
-    encoding: "utf-8",
-  });
+  // Routes live in server.ts (dispatcher) and routes/*.ts (handlers); check them together.
+  const appServerSrc = path.join(root, "packages", "app-server", "src");
+  const serverSource = ["server.ts", ...readdirSync(path.join(appServerSrc, "routes")).map((file) => path.join("routes", file))]
+    .map((file) => readFileSync(path.join(appServerSrc, file), { encoding: "utf-8" }))
+    .join("\n");
   for (const route of ["/api/runs", "/api/catalog", "/api/mutations", "/api/compatibility"]) {
     assert.match(serverSource, new RegExp(route.replaceAll("/", "\\/")));
   }
@@ -2017,6 +2017,37 @@ test("Studio catalog uses runtime reads without requiring a CLI artifact", () =>
   assert.equal(catalog.presets.some((preset) => preset.presetId === "studio-review"), true);
   assert.equal(catalog.mcpServers.some((server) => server.id === "docs"), true);
   assert.deepEqual(catalog.diagnostics, []);
+});
+
+test("Studio catalog keeps valid presets when another preset file is stale", () => {
+  const workspace = makeWorkspace();
+  const restoreHome = isolateHome(workspace);
+  test.after(() => {
+    restoreHome();
+    rmSync(workspace, { recursive: true, force: true });
+  });
+  const configPath = writeConfig(workspace);
+  writeUserWorkflow(workspace);
+  const validPreset = writeUserPreset(workspace);
+  writeFileSync(
+    path.join(path.dirname(validPreset), "stale.toml"),
+    [
+      "schema_version = 1",
+      'workflow = "w-9d94d0db"',
+      "",
+      "[stage_assignments]",
+      'review = ["missing-agent"]',
+      "",
+    ].join("\n"),
+  );
+
+  const catalog = readStudioCatalog({ cwd: workspace, configPath });
+
+  assert.equal(catalog.presets.some((preset) => preset.presetId === "studio-review"), true);
+  const diagnostic = catalog.diagnostics.find((entry) => entry.target === "presets");
+  assert.ok(diagnostic);
+  assert.match(diagnostic.message, /stale\.toml/);
+  assert.match(diagnostic.message, /unknown agent: missing-agent/);
 });
 
 test("Studio catalog treats a missing first-run config as an empty resource registry", () => {

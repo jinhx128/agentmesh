@@ -7,10 +7,15 @@ import {
 } from "@agentmesh/skills";
 import {
   detectAgentMeshCli,
-  installLatestAgentMeshCli,
+  installAppCommandLineTool,
+  uninstallAppCommandLineTool,
   type AgentMeshCliManagementOptions,
   type AgentMeshCliReport,
 } from "@agentmesh/runtime/src/cli-management.js";
+import {
+  desktopBundledCliEntrypoint,
+  desktopNodeExecutable,
+} from "@agentmesh/runtime/src/desktop-paths.js";
 import {
   detectSupportedProviderClis,
   type ProviderCliToolReport,
@@ -40,15 +45,18 @@ export interface StudioSkillTargetReport {
   hint?: string;
 }
 
-export type InstallCommandLineToolRequest = Record<string, never>;
+export interface InstallCommandLineToolRequest {
+  /** "install" (default) writes the app shim; "uninstall" removes it when the app owns it. */
+  action?: unknown;
+}
 
 export interface InstallCommandLineToolResult extends StudioIntegrationsReport {
   operation: {
-    npm_path: string;
-    args: string[];
-    exit_code: number;
-    stdout: string;
-    stderr: string;
+    tool: "app";
+    path: string;
+    active: boolean;
+    uninstalled?: boolean;
+    path_warning?: string;
   };
 }
 
@@ -107,7 +115,7 @@ function studioIntegrationsReport(
 }
 
 export async function installStudioCommandLineTool(
-  _request: InstallCommandLineToolRequest,
+  request: InstallCommandLineToolRequest,
   options: {
     cwd: string;
     entrypoint: string;
@@ -117,13 +125,33 @@ export async function installStudioCommandLineTool(
   if (options.entrypoint !== "desktop") {
     throw new Error("Install Command Line Tool is only available from AgentMesh.app");
   }
-  const installed = await installLatestAgentMeshCli({
+  const action = request.action ?? "install";
+  if (action !== "install" && action !== "uninstall") {
+    throw new Error(`unsupported command-line-tool action: ${String(action)}`);
+  }
+  const homeDir = options.integrations?.discovery?.homeDir;
+  if (action === "uninstall") {
+    const removed = uninstallAppCommandLineTool({ ...(homeDir ? { homeDir } : {}) });
+    return {
+      ...await readStudioIntegrations(options),
+      operation: { tool: "app", path: removed.path, active: false, uninstalled: removed.removed },
+    };
+  }
+  const installed = await installAppCommandLineTool({
     workspace: options.cwd,
     ...options.integrations,
+    ...(homeDir ? { homeDir } : {}),
+    cliEntrypoint: desktopBundledCliEntrypoint(import.meta.url),
+    nodePath: desktopNodeExecutable(),
   });
   return {
     ...studioIntegrationsReport(options, installed.report),
-    operation: installed.operation,
+    operation: {
+      tool: "app",
+      path: installed.shim.path,
+      active: installed.shim.active,
+      ...(installed.shim.path_warning ? { path_warning: installed.shim.path_warning } : {}),
+    },
   };
 }
 

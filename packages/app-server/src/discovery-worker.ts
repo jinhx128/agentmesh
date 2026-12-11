@@ -1,6 +1,6 @@
 import { readdirSync } from "node:fs";
 import { parentPort, workerData } from "node:worker_threads";
-import { roomDirectory } from "@agentmesh/runtime/src/rooms/transactions.js";
+import { storageDirectory } from "@agentmesh/runtime/src/fs/transactions.js";
 
 // A fixed, read-only task set. No user-supplied module or executable is loaded.
 try {
@@ -15,14 +15,14 @@ try {
   else if (workerData.kind === "integrations") value = await (await import("./integrations.js")).readStudioIntegrations({ ...workerData.input, checkCliRegistry: false });
   else if (workerData.kind === "permitRecovery") value = await new (await import("@agentmesh/runtime/src/invocations/resource-permits.js")).InvocationResourcePermits().inspectRecovery();
   else if (workerData.kind === "memberRecovery") {
-    const { RoomService } = await import("@agentmesh/runtime/src/rooms/service.js");
-    const { RoomStore } = await import("@agentmesh/runtime/src/rooms/store.js");
-    const { RoomMemberRecovery } = await import("@agentmesh/runtime/src/rooms/member-session.js");
+    const { RoomService } = await import("@agentmesh/runtime/src/member-sessions/service.js");
+    const { RoomStore } = await import("@agentmesh/runtime/src/member-sessions/store.js");
+    const { RoomMemberRecovery } = await import("@agentmesh/runtime/src/member-sessions/member-session.js");
     value = new RoomMemberRecovery(new RoomService(new RoomStore(workerData.input.workspace))).inspect(workerData.input.roomId, workerData.input.memberId);
   }
   else if (workerData.kind === "rooms") {
     try {
-      value = readdirSync(roomDirectory(workerData.input.workspace, [".agentmesh", "rooms"]))
+      value = readdirSync(storageDirectory(workerData.input.workspace, [".agentmesh", "rooms"]))
         .filter(id => id.length <= 160 && /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(id));
     } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") value = []; else throw error; }
   } else if (workerData.kind === "roomsEnabled") {

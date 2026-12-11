@@ -34,7 +34,7 @@ export function queueCoordinatedRetry(value: Conversation, executionId: string):
   const routing = frozen ? { addressedParticipantIds: selected, effectiveParticipantIds: [coordinator], recipientSource: "explicit" as const,
     primaryRevision: frozen.primaryRevision, routing: frozen, inputMessageIds: availableInputs }
     : freezeMessageRouting(value, { kind: "send", text, participantIds: selected, routingVersion: 1,
-      expectedPrimaryRevision: value.primaryRevision, inputMessageIds: availableInputs });
+      expectedPrimaryRevision: value.primaryRevision, inputMessageIds: availableInputs }, { coordinatorAutoParticipation: false });
   const id = randomUUID();
   transport.messages.push({ ...routing, id, sequence: transport.messages.length + 1, text, status: "queued", createdAt: new Date().toISOString(),
     retryOfExecutionId: execution.id });

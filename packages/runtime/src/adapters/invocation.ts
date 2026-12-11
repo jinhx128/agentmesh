@@ -248,16 +248,14 @@ function sessionCommand(
     ];
   }
   if (agent.adapter === "opencode-cli") {
+    // opencode 2.x has no --pure/--dir and starts in the process cwd; isolation comes from the environment.
     return [
       agent.command,
       "run",
       "--format",
       "json",
-      "--pure",
       "--agent",
       "plan",
-      "--dir",
-      workspace ?? process.cwd(),
       ...modelArgs(agent.adapter, agent),
       ...(session.mode === "resume" ? ["--session", session.providerSessionId] : []),
       prompt,
@@ -510,9 +508,9 @@ function modelArgs(adapterId: string, agent: AdapterInvocationAgent): string[] {
     return [...(model && model !== "current" ? ["--model", model] : []), ...(effort !== "none" ? ["--effort", effort] : [])];
   }
   if (adapterId === "opencode-cli") {
-    return effort === "none"
-      ? ["--model", model]
-      : ["--model", model, "--variant", effort === "xhigh" ? "max" : effort];
+    // opencode 2.x selects the variant inside the model id ("provider/model#variant"); it has no --variant flag.
+    const variant = effort === "none" || !model ? "" : `#${effort === "xhigh" ? "max" : effort}`;
+    return ["--model", `${model}${variant}`];
   }
   return [];
 }

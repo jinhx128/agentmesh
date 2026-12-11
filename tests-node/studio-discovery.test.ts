@@ -19,7 +19,7 @@ setTimeout(()=>parentPort.close(),50);`);
   for (let i = 0; i < 8; i++) assert.deepEqual(await discovery.read("rooms", { workspace: `directory-${i}` }), [`directory-${i}`]);
 });
 
-for (const kind of ["runs", "calls", "rooms"] as const) {
+for (const kind of ["runs", "calls"] as const) {
   test(`a synchronously blocked ${kind} discovery does not block HTTP health`, { timeout: 15000 }, async t => {
     const workspace = realpathSync(mkdtempSync(path.join(tmpdir(), "studio-discovery-")));
     const blocked = path.join(workspace, ".agentmesh", kind), marker = path.join(workspace, "blocked");
@@ -40,7 +40,7 @@ fs.readdirSync = function (directory, ...args) {
 syncBuiltinESMExports();
 `);
     writeFileSync(entry, `import { createStudioServer } from ${JSON.stringify(new URL("../packages/app-server/src/server.js", import.meta.url).href)};
-const server = createStudioServer({ cwd: ${JSON.stringify(workspace)}, rooms: { autoStart: ${kind === "rooms"}, registryPath: ${JSON.stringify(path.join(workspace, "registry.json"))} } });
+const server = createStudioServer({ cwd: ${JSON.stringify(workspace)} });
 server.prependOnceListener('listening', () => process.stdout.write('URL:http://127.0.0.1:' + server.address().port + '\\n'));
 server.listen(0, '127.0.0.1');
 `);
@@ -52,14 +52,14 @@ server.listen(0, '127.0.0.1');
       child.stdout.on("data", chunk => { output += String(chunk); const match = /URL:(http:\/\/[^\s]+)/.exec(output); if (match) { clearTimeout(deadline); resolve(match[1]); } });
       child.on("error", error => { clearTimeout(deadline); reject(error); });
     });
-    const request = kind === "rooms" ? null : fetch(`${url}/api/${kind}?scope=current`).then(r => r.status, () => 0);
+    const request = fetch(`${url}/api/${kind}?scope=current`).then(r => r.status, () => 0);
     const deadline = Date.now() + 5000;
     while (!existsSync(marker) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
     assert.ok(existsSync(marker), "the real filesystem reader must have entered the blocking call");
     const response = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(500) });
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { ok: true });
-    if (request) assert.equal(await request, 200);
+    assert.equal(await request, 200);
   });
 }
 

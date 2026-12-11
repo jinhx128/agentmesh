@@ -18,7 +18,7 @@ export function activitySnapshot(value: Conversation, command?: ConversationComm
   const attachment = command?.kind === "attachment.permissions" ? value.attachments?.find(a => a.id === command.attachmentId) : undefined;
   return {
     state: value.state, frozen: value.transport?.queue.frozen ?? false,
-    primaryCoordination: value.primaryCoordination ?? false,
+    primaryCoordination: value.primaryCoordination ?? false, coordinatorAutoParticipation: value.coordinatorAutoParticipation ?? false,
     pending: value.pendingControl?.kind, primary: value.primaryParticipantId,
     members: value.participants.map(p => ({ id: p.id, name: p.name, enabled: p.enabled, profile: p.profile ? { ...p.profile } : undefined, configRevision: p.configRevision })),
     message: target ? { sequence: target.sequence, text: short(target.text), recipients: [...(target.effectiveParticipantIds ?? target.addressedParticipantIds)] } : undefined,
@@ -77,6 +77,9 @@ export function activityNotice(value: Conversation, before: Snapshot | undefined
     return notice("configuration", `每条请求最长运行改为 ${command.durationMs / 60000} 分钟`, ["从下一条请求开始生效；正在运行的请求不受影响。"]);
   if (command?.kind === "coordination.set" && before.primaryCoordination !== command.enabled)
     return notice("configuration", `${command.enabled ? "开启" : "关闭"}了主 Agent 全程协调`, []);
+  if (command?.kind === "title.set") return notice("configuration", `会话名称改为“${command.title}”`, []);
+  if (command?.kind === "participation.set" && before.coordinatorAutoParticipation !== command.enabled)
+    return notice("configuration", `${command.enabled ? "开启" : "关闭"}了协调者自主组队`, command.enabled ? ["被选成员作为候选：简单问题可由主 Agent 直接回答或只邀请部分成员，从下一条消息开始生效。"] : []);
   if (command?.kind === "primary.set" && before.primary !== value.primaryParticipantId)
     return notice("membership", "切换了主 Agent", [`${name(value, before.primary)} → ${name(value, value.primaryParticipantId)}`, "下次回复时补齐可见记录；已有消息不改投。"]);
   if (command?.kind === "request.close") return notice("control", "已结束此请求（结果未核实）", ["已核实相关进程退出；保留原结果和未知证据，不再生成最终汇总。"]);

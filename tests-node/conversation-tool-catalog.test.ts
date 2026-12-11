@@ -60,7 +60,7 @@ test("an initial reasoning read failure offers refresh without claiming the mode
   await getToolCatalog(client).load();
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MemberEditor, { tools: [selected], client,
     member: { name: "A", toolId: selected.id, model: c.models[0], reasoningEffort: "none" }, onChange() {} })));
-  assert.match(html, /强度目录读取失败/); assert.match(html, />刷新工具</);
+  assert.match(html, /强度目录读取失败/); assert.match(html, />读取失败 · 重试</);
   assert.doesNotMatch(html, /该模型当前未提供可验证的强度选项/);
 });
 

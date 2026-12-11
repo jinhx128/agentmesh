@@ -680,7 +680,10 @@ test("Studio React frontend has Vite build wiring and stays behind App Server AP
   assert.equal(existsSync(path.join(root, "apps", "studio-web", "vite.config.ts")), true);
   assert.equal(existsSync(path.join(frontendRoot, "index.html")), true);
   assert.equal(existsSync(path.join(frontendRoot, "main.tsx")), true);
-  assert.equal(existsSync(path.join(frontendRoot, "app", "App.tsx")), true);
+  assert.match(
+    readFileSync(path.join(frontendRoot, "main.tsx"), { encoding: "utf-8" }),
+    /features\/workspaces\/WorkspaceClient/,
+  );
 
   const files = readdirSync(frontendRoot, { recursive: true })
     .map((file) => String(file))
@@ -697,7 +700,7 @@ test("Studio React frontend has Vite build wiring and stays behind App Server AP
       content,
       /\b(runStudioMutation|studioMutationCommand|writeFileSync|appendFileSync|spawn|spawnSync)\b/,
     );
-    if (!["features/rooms/storage.ts", "features/workspaces/storage.ts", "features/workspaces/ReplyDisplayPreference.tsx"].includes(file)) assert.doesNotMatch(content, /\b(localStorage|sessionStorage|indexedDB)\b/);
+    if (!["app/browser-storage.ts", "features/workspaces/storage.ts", "features/workspaces/ReplyDisplayPreference.tsx"].includes(file)) assert.doesNotMatch(content, /\b(localStorage|sessionStorage|indexedDB)\b/);
     assert.doesNotMatch(content, /\b(127\.0\.0\.1|localhost):\d+\b|:4777\b/);
   }
 });

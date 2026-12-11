@@ -26,24 +26,25 @@ import { currentPacketStatus } from "./helpers/current-packet-status.js";
 
 const root = process.cwd();
 
-test("canonical AgentMesh icon uses the approved Converge design", () => {
+test("canonical AgentMesh icon uses the approved Wedge M design", () => {
   const svg = readFileSync(
     path.join(root, "apps", "studio-desktop", "src-tauri", "icons", "agentmesh.svg"),
     "utf-8",
   );
 
   for (const fragment of [
-    '<rect x="32" y="32" width="960" height="960" rx="232" fill="#F4F5F2"',
-    'd="M512 488L272 272" stroke="#4AB7A6" stroke-width="112"',
-    'd="M536 496L752 280" stroke="#FFB23E" stroke-width="112"',
-    'd="M528 536L752 752" stroke="#F07258" stroke-width="112"',
-    'd="M488 536L272 752" stroke="#5A84D6" stroke-width="112"',
-    '<circle cx="512" cy="512" r="144" fill="#222925"',
-    '<circle cx="512" cy="512" r="56" fill="#F7F8F4"',
+    '<rect x="80" y="80" width="864" height="864" rx="198" fill="#141414"',
+    'd="M224 736V328Q224 288 264 288H320L512 480L704 288H760Q800 288 800 328V736H672V480L512 640L352 480V736Z" fill="#FFFCF2"',
+    'd="M416 384L512 480L608 384V544L512 640L416 544Z" fill="#FFB53E"',
   ]) {
     assert.ok(svg.includes(fragment), `missing approved icon fragment: ${fragment}`);
   }
-  assert.doesNotMatch(svg, /#141414|<linearGradient|<filter|<text/);
+  assert.doesNotMatch(svg, /<linearGradient|<radialGradient|<filter|<text|<image/);
+  const brand = readFileSync(
+    path.join(root, "apps", "studio-web", "src", "public", "brand", "agentmesh.svg"),
+    "utf-8",
+  );
+  assert.equal(brand, svg, "in-app brand mark must match the canonical app icon");
 });
 
 test("studio desktop distribution wires the macOS DMG app identity and icons", () => {
@@ -100,6 +101,7 @@ test("studio desktop distribution wires the macOS DMG app identity and icons", (
     "../../../dist-node/packages/skills",
     "../../../package.json",
     "../../../packages/skills/agentmesh-skill",
+    "icons/icon.png",
   ]);
   assert.equal(Object.keys(tauriConfig.bundle?.resources ?? {}).includes("../../../dist-node"), false);
 });
@@ -158,7 +160,8 @@ test("Tauri shell loads a bundled bootstrap page and owns only sidecar lifecycle
     path.join(root, "apps", "studio-desktop", "shell", "index.html"),
     { encoding: "utf-8" },
   );
-  assert.match(shellHtml, /Starting AgentMesh/);
+  assert.match(shellHtml, /正在启动 AgentMesh/);
+  assert.match(shellHtml, /lang="zh-CN"/);
   assert.doesNotMatch(shellHtml, /AgentMesh Studio|Studio workspace/);
 
   const cargoToml = readFileSync(

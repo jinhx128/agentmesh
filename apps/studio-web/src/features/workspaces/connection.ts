@@ -36,7 +36,7 @@ export async function readChatHistory(client: StudioApiClient, workspaceId: stri
   const project = (page: ConversationMessagePage): ConversationMessagePage => ({ ...page, entries: page.entries.filter(entry => {
     if (entry.type !== "system") return true;
     const e = entry.event;
-    if (e.kind === "conversation.coordination.set" || e.kind === "conversation.network.set" || e.kind === "conversation.member.execution.set" || e.kind === "conversation.request.duration.set" || e.kind === "conversation.permission.set" || e.kind === "conversation.member.permission.set") return false;
+    if (e.kind === "conversation.coordination.set" || e.kind === "conversation.participation.set" || e.kind === "conversation.network.set" || e.kind === "conversation.member.execution.set" || e.kind === "conversation.request.duration.set" || e.kind === "conversation.permission.set" || e.kind === "conversation.member.permission.set") return false;
     // Answer receipts repeat what the person just chose in the question card; the decision is still in 运行记录.
     if (e.kind === "conversation.question.answer") return false;
     if (e.kind === "queue.frozen" && e.payload?.reason === "service_restart") return false;

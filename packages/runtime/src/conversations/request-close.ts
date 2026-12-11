@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import os from "node:os";
 import type { Conversation, ConversationCommand } from "@agentmesh/core";
-import { readRoomFile } from "../rooms/transactions.js";
+import { readStorageFile } from "../fs/transactions.js";
 import { invocationProcessGroupGone } from "../invocations/process.js";
 import { ConversationControlError } from "./control-error.js";
 
@@ -13,7 +13,7 @@ function exitProof(value: Conversation, turn: NonNullable<Conversation["turns"]>
   const m = value.transport?.messages.find(m => m.id === turn.messageId), attempt = m?.attempts?.find(a => a.id === turn.id);
   if (!["starting", "running", "unknown"].includes(turn.state) && attempt && attempt.state === turn.state && attempt.endedAt) return createHash("sha256").update(JSON.stringify(attempt)).digest("hex");
   try {
-    const raw = readRoomFile(path.join(root, "activity", value.workspaceId, "conversation-invocations", `${turn.id}.json`));
+    const raw = readStorageFile(path.join(root, "activity", value.workspaceId, "conversation-invocations", `${turn.id}.json`));
     const proof = JSON.parse(raw.toString("utf8"));
     if (proof.schemaVersion !== 1 || proof.conversationId !== value.id || proof.participantId !== turn.participantId || proof.epoch !== turn.epoch
       || proof.host !== os.hostname() || proof.spawned !== true || !Number.isSafeInteger(proof.pid) || proof.pid <= 0

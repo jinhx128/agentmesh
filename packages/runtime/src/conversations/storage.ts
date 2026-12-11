@@ -3,7 +3,7 @@ import { constants, chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdi
 import os from "node:os";
 import path from "node:path";
 import { ConversationSchema, type Conversation } from "@agentmesh/core";
-import { roomDirectory, syncRoomDirectory as trySyncRoomDirectory, withRoomTransaction } from "../rooms/transactions.js";
+import { storageDirectory, syncStorageDirectory as trySyncRoomDirectory, withStorageTransaction } from "../fs/transactions.js";
 
 import { readDirectoryIdentity, sameDirectoryIdentity, type DirectoryIdentity } from '../workspaces/identity.js';
 
@@ -71,7 +71,7 @@ export class ConversationStorage {
   readonly root:string;readonly manifestPath:string;
   constructor(options:ConversationStorageOptions={}){const requested=path.resolve(options.root??path.join(os.homedir(),".local","share","agentmesh","client-v1"));if(pathEntryExists(requested)&&lstatSync(requested).isSymbolicLink())throw new Error("client authority root must not be a symlink");this.root=resolveFuturePath(requested);this.manifestPath=path.join(this.root,"manifest.json");}
   private get parent(){return path.dirname(this.root);}
-  private async locked<T>(fn:()=>T|Promise<T>):Promise<T>{mkdirDurably(this.parent,0o700);return withRoomTransaction(this.parent,fn);}
+  private async locked<T>(fn:()=>T|Promise<T>):Promise<T>{mkdirDurably(this.parent,0o700);return withStorageTransaction(this.parent,fn);}
   private indexPath(root=this.root){return path.join(root,"call-run-index.json");}
   private parseIndex(root=this.root){return ActivityIndex.parse(JSON.parse(readSecure(this.indexPath(root))));}
   private readManifestAt(root=this.root):ClientManifest{return parseManifest(JSON.parse(readSecure(path.join(root,"manifest.json"))));}
@@ -123,6 +123,7 @@ export class ConversationStorage {
   list():Conversation[]{this.readManifest();const result:Conversation[]=[];for(const workspace of this.listWorkspaceIds()){const workspaceDir=this.workspacePath(workspace),dir=path.join(workspaceDir,"conversations");secureDir(workspaceDir);if(!pathEntryExists(dir))continue;secureDir(dir);for(const name of readdirSync(dir)){if(!/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}\.json$/.test(name))throw new Error("invalid conversation file name");result.push(this.read(workspace,name.slice(0,-5)));}}return result;}
   private assertConversationFile(file:string):void{secureFile(file);}
   async linkActivity(link:Omit<ActivityLink,"createdAt">):Promise<void>{assertId(link.workspaceId,"workspace id");assertId(link.id,"activity id");if(link.conversationId!==null)assertId(link.conversationId,"conversation id");if(link.workItemId!==null)assertId(link.workItemId,"work item id");await this.initialize();await this.locked(()=>{const index=this.parseIndex(),prior=index.entries.find(e=>e.kind===link.kind&&e.id===link.id);if(prior){if(prior.workspaceId!==link.workspaceId||prior.conversationId!==link.conversationId||prior.workItemId!==link.workItemId)throw new Error("Call/Run identity already linked differently");return;}if(link.conversationId!==null&&!this.conversationExists(this.root,link.workspaceId,link.conversationId))throw new Error("linked conversation not found");index.entries.push({...link,createdAt:new Date().toISOString()});writeSecure(this.indexPath(),JSON.stringify(index));syncAuthorityDirectory(this.root);});}
+  async unlinkActivity(kind:string,id:string):Promise<void>{assertId(kind,"activity kind");assertId(id,"activity id");await this.initialize();await this.locked(()=>{const index=this.parseIndex(),entries=index.entries.filter(entry=>!(entry.kind===kind&&entry.id===id));if(entries.length!==index.entries.length){writeSecure(this.indexPath(),JSON.stringify({...index,entries}));syncAuthorityDirectory(this.root);}});}
   listActivity():ActivityLink[]{this.readManifest();return this.parseIndex().entries;}
   listClientWorkspaces():ClientWorkspace[]{this.readManifest();return this.parseIndex().workspaces??[];}
   async updateClientWorkspace(id:string,patch:{enabled?:boolean;label?:string}):Promise<ClientWorkspace>{assertId(id,"workspace id");if(patch.label!==undefined&&(!patch.label.trim()||patch.label.length>160))throw new Error("invalid workspace label");await this.initialize();return this.locked(()=>{const index=this.parseIndex(),workspace=index.workspaces?.find(w=>w.id===id);if(!workspace)throw new Error("workspace not found");if(patch.enabled!==undefined)workspace.enabled=patch.enabled;if(patch.label!==undefined)workspace.label=patch.label.trim();writeSecure(this.indexPath(),JSON.stringify(index));return workspace;});}

@@ -6,7 +6,7 @@ import type { RuntimeServiceContext } from "../service/types.js";
 import { ConversationStorage, type ConversationStorageOptions } from "./storage.js";
 import { prepareBindingRetry } from "./binding-retry.js";
 import { conversationMessageEvidence } from "./evidence.js";
-import { ConversationControlError as ApiError, applyMemberControl, assertConversationQuiescent, profileHash, memberRemovalImpact, replaceParticipantEpoch, requestConversationControl } from "./lifecycle.js";
+import { ConversationControlError as ApiError, applyMemberControl, assertConversationQuiescent, profileHash, memberRemovalImpact, replaceParticipantEpoch, requestConversationControl, conversationBusy } from "./lifecycle.js";
 import { visibleConversationMessages } from "./context.js";
 import { attachmentAccess } from "./attachments.js";
 import { queueCoordinatedRetry } from "./coordinated-retry.js";
@@ -100,7 +100,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     const limit = maxBytes + extraBytes - (reserveControlSpace ? Math.min(64 * 1024, Math.floor(maxBytes / 4)) : 0);
     if (Buffer.byteLength(JSON.stringify(conversation)) > limit) throw new ApiError(413, "CONVERSATION_LIMIT_REACHED");
   };
-  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, primaryCoordination: conversation.primaryCoordination ?? false, lastUserMessageId: lastUserMessage(conversation)?.id ?? null, editableMessageId: editableMessageId(conversation), messageRevisionStatus: messageRevisionStatus(conversation), capabilities: { routingVersions: [1, 2], messageRevisions: true }, primaryChange: primaryChangeStatus(conversation),
+  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, primaryCoordination: conversation.primaryCoordination ?? false, coordinatorAutoParticipation: conversation.coordinatorAutoParticipation ?? false, lastUserMessageId: lastUserMessage(conversation)?.id ?? null, editableMessageId: editableMessageId(conversation), messageRevisionStatus: messageRevisionStatus(conversation), capabilities: { routingVersions: [1, 2], messageRevisions: true }, primaryChange: primaryChangeStatus(conversation),
     requestClosures: [...(conversation.executions ?? []).filter(e => !e.manualClose && !["completed", "cancelled"].includes(e.state)).map(e => ({ executionId: e.id, expectedRequestRevision: e.revision, messageId: e.rootMessageId, ...requestCloseStatus(conversation, { executionId: e.id }, store.root) })),
       ...(conversation.work ?? []).filter(w => !w.manualClose && !["completed", "cancelled"].includes(w.goal.state)).map(w => ({ workItemId: w.goal.id, expectedRequestRevision: w.goal.revision, messageId: w.authority.originMessageId, ...requestCloseStatus(conversation, { workItemId: w.goal.id }, store.root) }))].map(({ turnProofs: _proofs, ...safe }) => safe),
     ...(conversation.transport ? { transport: { queue: conversation.transport.queue,
@@ -186,6 +186,33 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
       if(await handleWorkspaceFiles(request,response,store,update))return true;
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
       if (!/^\/api\/v1\/(workspaces|conversations)(\/|$)/.test(url.pathname)) return false;
+      // Conversations that would keep calling members after the Desktop app quits. Pausing them is
+      // what quitting the app does; CLI calls, runs and flows are separate work and are not listed.
+      const busyList = url.pathname === "/api/v1/conversations" && request.method === "GET" && url.searchParams.get("view") === "busy";
+      if (busyList || url.pathname === "/api/v1/conversations/pause-busy") {
+        try {
+          if (stopping) throw new ApiError(503, "SERVICE_DRAINING");
+          if (!busyList && request.method !== "POST") throw new ApiError(405, "METHOD_NOT_ALLOWED");
+          const values = (await serialize(async () => { await initialize(); return store.list(); })).filter(conversationBusy);
+          const rows = values.map(value => ({ workspaceId: value.workspaceId, id: value.id, title: value.title }));
+          if (busyList) { json(response, 200, { busy: rows }); return true; }
+          const failed: typeof rows = [];
+          for (const row of rows) {
+            try {
+              await update(row.workspaceId, row.id, value => {
+                // Already stopping, or it finished since the list was read.
+                if (!conversationBusy(value) || value.pendingControl) return;
+                requestConversationControl(value, "pause", `desktop-quit-${randomUUID()}`);
+              }, "conversation.pause", { source: "desktop.quit" });
+            } catch { failed.push(row); }
+          }
+          json(response, 200, { paused: rows.length - failed.length, failed });
+        } catch (error) {
+          if (error instanceof ApiError) json(response, error.status, { code: error.code });
+          else json(response, 503, { code: "AUTHORITY_UNAVAILABLE" });
+        }
+        return true;
+      }
       try {
         if (stopping) throw new ApiError(503, "SERVICE_DRAINING");
         const result = await serialize(async () => {
@@ -267,8 +294,8 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             const transport: ConversationTransport = { queue: { frozen: false, reason: "none", ownerInstanceId: context.instanceId }, messages: [], events: [], receipts: [] };
             const receipt = { conversationId, revision: 0, sequence: 1 };
             transport.receipts.push({ requestId: input.requestId, digest: hash, result: receipt });
-            const value: Conversation = { schemaVersion: 1, id: conversationId, workspaceId: parsed.workspaceId, title: parsed.title,
-              state: "active", permissionMode, ...(parsed.commandNetwork !== undefined ? { commandNetwork: parsed.commandNetwork } : {}), ...(parsed.confirmChanges ? { confirmChanges: true } : {}), primaryParticipantId: participants[parsed.primaryParticipantIndex].id, primaryRevision: 0, primaryCoordination: parsed.primaryCoordination ?? true,
+            const value: Conversation = { schemaVersion: 1, id: conversationId, workspaceId: parsed.workspaceId, title: parsed.title, ...(parsed.titleAuto ? { titleAuto: true } : {}),
+              state: "active", permissionMode, ...(parsed.commandNetwork !== undefined ? { commandNetwork: parsed.commandNetwork } : {}), ...(parsed.confirmChanges ? { confirmChanges: true } : {}), primaryParticipantId: participants[parsed.primaryParticipantIndex].id, primaryRevision: 0, primaryCoordination: parsed.primaryCoordination ?? true, ...(parsed.coordinatorAutoParticipation ? { coordinatorAutoParticipation: true } : {}),
               participants, historyGrants: [], providerSessionBindings: [], executionRootId: null, executionEpoch: 1, revision: 0, transport };
             pinPermissionRoot(value, workspace);
             append(transport, "conversation.created", input.requestId, { conversationId }, activityNotice(value, undefined, "conversation.created", activityActor(input.clientId as string)));
@@ -408,6 +435,11 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             setPermissionMode(value, command, store.listClientWorkspaces().find(w => w.id === workspaceId));
           } else if (command.kind === "coordination.set") {
             value.primaryCoordination = command.enabled;
+          } else if (command.kind === "participation.set") {
+            value.coordinatorAutoParticipation = command.enabled;
+          } else if (command.kind === "title.set") {
+            // A person-chosen title stays put; the coordinator no longer replaces it.
+            value.title = command.title; delete value.titleAuto;
           } else if (command.kind === "network.set") {
             value.commandNetwork = command.commandNetwork;
           } else if (command.kind === "confirm.set") {

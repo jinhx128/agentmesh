@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
-import { RoomService } from "../rooms/service.js";
-import { RoomCommandError } from "../rooms/tasks.js";
-import { reserveRoomCall } from "../rooms/budget.js";
+import { RoomService } from "../member-sessions/service.js";
+import { RoomCommandError } from "../member-sessions/tasks.js";
+import { reserveRoomCall } from "../member-sessions/budget.js";
 import { canRepairRoomTurn, RoomProtocolResultSchema, type RoomTurnActor } from "./protocol.js";
 
 /** One fresh attempt, with no committed business actions from the failed turn.

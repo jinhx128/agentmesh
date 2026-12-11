@@ -80,6 +80,10 @@ export function shouldAutoResumeOnOpen(conversation: ConversationView): boolean 
 }
 
 export interface WorkspaceMeta { id: string; path: string; label: string; dev: number; ino: number; enabled?: boolean }
+/** The runtime lists workspaces most-recently-used first. */
+export function defaultWorkspaceId(workspaces: WorkspaceMeta[]): string {
+  return workspaces[0]?.id ?? "";
+}
 export interface ToolOption { id: string; name: string; found: boolean; supported: boolean; version: string; diagnostic?: string; unsupportedReason?: string }
 export interface ToolModels { toolId: string; models: string[]; reasoningEfforts: string[]; modelReasoningEfforts?: Record<string, string[]>; diagnostic?: string; diagnosticCode?: string }
 
@@ -102,16 +106,32 @@ export function defaultMemberName(model: string): string {
 
 export const MAX_DRAFT_MEMBERS = 5;
 
-export function draftMemberIssue(members: MemberChoice[]): { index: number; message: string } | undefined {
-  if (!members.length) return { index: 0, message: "请先添加一位成员。" };
+export type DraftMemberIssueField = "name" | "tool" | "model" | "reasoning" | "duplicate";
+export interface DraftMemberIssue { index: number; field: DraftMemberIssueField; message: string }
+
+export function draftMemberIssue(members: MemberChoice[]): DraftMemberIssue | undefined {
+  if (!members.length) return { index: 0, field: "tool", message: "请先添加一位成员。" };
   const names = new Set<string>();
   for (const [index, member] of members.entries()) {
     const name = member.name.trim();
-    if (!name || !member.toolId.trim() || !member.model.trim()) {
-      return { index, message: `请先完成成员 ${index + 1} 的配置：填写名称并选择工具和模型。` };
-    }
-    if (names.has(name)) return { index, message: `成员 ${index + 1} 的名称与其他成员重复，请修改名称。` };
+    if (!member.toolId.trim()) return { index, field: "tool", message: `请先完成成员 ${index + 1} 的配置：选择工具和模型。` };
+    if (!member.model.trim()) return { index, field: "model", message: `请先完成成员 ${index + 1} 的配置：选择模型。` };
+    if (!name) return { index, field: "name", message: `请先完成成员 ${index + 1} 的配置：填写名称。` };
+    if (names.has(name)) return { index, field: "duplicate", message: `成员 ${index + 1} 的名称与其他成员重复，请修改名称。` };
     names.add(name);
+  }
+  return undefined;
+}
+
+/** A selection that the refreshed tool catalog no longer offers must be fixed before sending, at the field itself. */
+export function catalogMemberIssue(members: MemberChoice[], models: Record<string, ToolModels>): DraftMemberIssue | undefined {
+  for (const [index, member] of members.entries()) {
+    const catalog = models[member.toolId];
+    if (!catalog?.models.length) continue;
+    if (member.model && !catalog.models.includes(member.model))
+      return { index, field: "model", message: `成员 ${index + 1} 的模型已不可用，请重新选择。` };
+    if (member.model && member.reasoningEffort !== "none" && !memberReasoningEfforts(catalog, member.model).includes(member.reasoningEffort))
+      return { index, field: "reasoning", message: `成员 ${index + 1} 的思考强度已不可用，请重新选择。` };
   }
   return undefined;
 }

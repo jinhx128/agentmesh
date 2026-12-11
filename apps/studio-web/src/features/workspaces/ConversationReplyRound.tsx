@@ -50,7 +50,6 @@ export function ConversationReplyRound({ round, member, renderMessage, statuses,
       {ids.map(id => <Tabs.Panel value={id} key={id}>
         {id === selected && <>
           <p className="reply-member-name">{member(id)}{id === roles.roundLead && <small> · 本轮协调者</small>}</p>
-          {/* The round's log and status head the replies: what happened comes before the answer. */}
           {activity}{statuses}
           {replies.length ? renderBody() : (() => { const label = emptyLabel(id, failed, round, messages); return label && <p className="reply-placeholder">{label}</p>; })()}
           {id === coordinator && results && <div className="round-results" role="note">
@@ -62,10 +61,9 @@ export function ConversationReplyRound({ round, member, renderMessage, statuses,
           </div>}
         </>}
       </Tabs.Panel>)}
-    </Tabs> : replies.length || !selected ? <>{activity}{statuses}{renderBody()}</>
+    </Tabs> : replies.length || !selected ? <>{renderBody()}{activity}{statuses}</>
       // No reply yet: the member's avatar and name, with what it is doing now.
       : <><PendingReply name={member(selected)} role={memberRole(selected, roles) || "会话成员"} primary={selected === roles.primary}>{activity}</PendingReply>{statuses}</>)}
-    {!folded && statuses}
     {duration !== undefined && !timedInline && <p className="round-duration" title="从发送到最后一条回复的总耗时">用时 {formatElapsed(duration)}</p>}
   </section>;
   return superseded ? <details className="timeline-message-version"><summary>旧版本 · 成员回复</summary>{body}</details> : body;

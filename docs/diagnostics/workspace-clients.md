@@ -56,7 +56,7 @@ CONVERSATION_LIMIT_REACHED，保留已有历史，需另建会话。show默认�
 list返回摘要，完整事件通过分页/SSE读取；不会静默裁剪回执或授权历史。
 固定规模吞吐/内存由最终门禁记录；全文件事务实现不宣称无限历史或恒定写入开销。
 
-Desktop 和 `agentmesh studio` 均为认证代理。关闭 Desktop 窗口或退出应用时会先展示跨工作空间影响，确认后停止共享服务并退出。关闭浏览器中的 Studio 页面只断开界面。未知进程或结果保留 owner。已确认停止的 CLI 等待端返回
+Desktop 和 `agentmesh studio` 均为认证代理。关闭 Desktop 窗口或退出应用时，若有会话正在调用成员或排队待投递，先弹窗确认，确认后对这些会话执行暂停（`POST /api/v1/conversations/pause-busy`，列表为 `GET /api/v1/conversations?view=busy`），再断开该窗口的租约；不停止共享服务，CLI 的 call / run / flow 继续执行。页面 3 秒内未响应或服务无法回答时直接退出；停止共享服务需要在「运行记录 → 恢复中心 → 后台服务」显式确认（确认前展示跨工作空间影响），或运行 `agentmesh service stop`（直接停止，不预览影响）。关闭浏览器中的 Studio 页面只断开界面。未知进程或结果保留 owner。已确认停止的 CLI 等待端返回
 `{"status":"cancelled","code":"SERVICE_STOPPED"}`，退出码130。
 
 ## 独立调用与工作流
@@ -90,7 +90,7 @@ agentmesh flow status <run-id> --json
 公共入口与安装方式见 `packages/sdk/README.public.md`。本地 tarball 名为
 `@jinhx128/agentmesh-sdk`，未公开发布；Node >=22 ESM，无内部私包依赖。
 发现默认 read scope；写操作显式申请 service scope。仅同用户、owner-only 元数据和 literal loopback；
-实例、epoch、协议与数据版本不合则拒绝，不另启 owner。
+实例、epoch、协议与数据版本不合则拒绝，不另启 owner。当前数据版本为 2（1.0.3 起）；1.0.2 及更早为 1。版本不一致时先停掉旧后台服务（旧版 App 或用同版本 CLI `agentmesh service stop`），再升级并重开；旧服务空闲 5 分钟也会自行退出。`agentmesh service stop` 可以停止版本不一致的 owner（停止前仍校验进程身份）；桌面端遇到不一致的常驻服务时会打开提示页，而不是留一个空白窗口。
 
 默认新 authority 为 client-v1，服务发现为 runtime-v1，审查会话为 review-v1。绝对路径 `AGENTMESH_HOME` 可统一隔离这些用户状态；显式 runtime/data 参数优先。
 不兼容或迁移旧数据，也不自动删除。备份覆盖新会话/索引/完成活动数据；prepared/unknown

@@ -43,7 +43,8 @@ export interface SettingsAboutPanelProps {
   onRefreshUpdate?: () => Promise<void>;
   commandLineTool?: {
     state: SettingsCommandLineToolState;
-    onInstall: () => Promise<void>;
+    onInstall: () => Promise<CommandLineToolInstallFeedback | void>;
+    onUninstall?: () => Promise<void>;
   };
   desktopUpdater?: {
     state: DesktopAppUpdaterState;
@@ -68,6 +69,11 @@ export type SettingsCommandLineToolState =
       report: StudioIntegrationsReport["command_line_tool"];
       refreshError?: string;
     };
+
+export interface CommandLineToolInstallFeedback {
+  /** Set when the shim was written but another agentmesh still wins on PATH. */
+  pathWarning?: string;
+}
 
 export type DesktopAutoUpdatePreferenceState =
   | { status: "loading" }
@@ -313,35 +319,56 @@ function CommandLineToolSection({
 }): ReactElement {
   const { t } = useStudioCopy();
   const [busy, setBusy] = useState(false);
+  const [pathWarning, setPathWarning] = useState<string>();
   const state = integration?.state ?? { status: "loading" as const };
   const report = state.status === "ready" ? state.report : undefined;
   async function install(): Promise<void> {
     if (!integration) return;
     setBusy(true);
+    setPathWarning(undefined);
     try {
-      await integration.onInstall();
-      showStudioSuccess("命令行工具安装成功");
+      const feedback = await integration.onInstall();
+      setPathWarning(feedback?.pathWarning);
+      showStudioSuccess(feedback?.pathWarning ? "已安装，但 PATH 尚未生效" : "命令行工具安装成功");
     } catch (error) {
       showStudioError("命令行工具安装失败", readableError(error, "请稍后重试"));
     } finally {
       setBusy(false);
     }
   }
+  async function uninstall(): Promise<void> {
+    if (!integration?.onUninstall) return;
+    setBusy(true);
+    try {
+      await integration.onUninstall();
+      showStudioSuccess("命令行工具已卸载");
+    } catch (error) {
+      showStudioError("命令行工具卸载失败", readableError(error, "请稍后重试"));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const conflict = report?.installed && !report.app_managed ? report.path : undefined;
   return (
     <Card component="section" className="studio-subcard studio-version-component" withBorder radius="md" p="md" data-studio-section="settings-command-line-tool">
       <Group justify="space-between" align="flex-start" gap="md" mb="sm">
-        <SectionTitle title="AgentMesh CLI" help="终端中的 AgentMesh 命令行工具" />
+        <SectionTitle title="AgentMesh CLI" help="终端中的 AgentMesh 命令行工具，使用 App 自带版本" />
         <Group gap="xs" align="center" wrap="nowrap">
           <Badge color={commandLineStatusColor(state)}>{commandLineStateLabel(state)}</Badge>
           {report ? (
-            <Button
-              size="compact-xs"
-              loading={busy}
-              disabled={!report.supported || busy}
-              onClick={() => void install()}
-            >
-              {commandLineActionLabel(report.status)}
-            </Button>
+            <Group gap="xs" align="center" wrap="nowrap">
+              {report.app_managed && integration?.onUninstall ? (
+                <Button size="compact-xs" variant="subtle" color="gray" disabled={busy} onClick={() => void uninstall()}>卸载</Button>
+              ) : null}
+              <Button
+                size="compact-xs"
+                loading={busy}
+                disabled={!report.supported || busy}
+                onClick={() => void install()}
+              >
+                {commandLineActionLabel(report)}
+              </Button>
+            </Group>
           ) : null}
         </Group>
       </Group>
@@ -357,11 +384,18 @@ function CommandLineToolSection({
               errorPrefix="命令行工具更新偏好读取或保存失败"
             />
           ) : null}
+          {conflict ? (
+            <Alert color="yellow" variant="light">
+              当前 PATH 中的 agentmesh 来自 {conflict}，不是 AgentMesh.app。安装后由 App 自带 CLI 接管，前提是 ~/.local/bin 在 PATH 前部。
+            </Alert>
+          ) : null}
           <Stack gap="xs">
             <InfoItem label={t("installedVersion")} value={displayVersion(report.installed_version) || t("targetMissing")} />
             <InfoItem label={t("latestVersion")} value={displayVersion(report.latest_version) || t("targetMissing")} />
             <InfoItem label={t("commandLinePath")} value={report.path ?? t("targetMissing")} valueSize="xs" />
+            {report.app_managed ? <InfoItem label="来源" value="AgentMesh.app 自带 CLI" /> : null}
           </Stack>
+          {pathWarning ? <Alert color="orange" variant="light">{pathWarning}</Alert> : null}
           {state.refreshError ? <Alert color="yellow" variant="light">状态刷新失败：{state.refreshError}</Alert> : null}
           {visibleDiagnostics(report.diagnostics).map((diagnostic, index) => (
             <Alert key={`${diagnostic}-${index}`} color="yellow" variant="light">{diagnostic}</Alert>
@@ -495,10 +529,10 @@ function readableError(error: unknown, fallback: string): string {
 }
 
 /** Short labels because the button sits beside the status badge in the card header. */
-function commandLineActionLabel(status: StudioIntegrationsReport["command_line_tool"]["status"]): string {
-  if (status === "missing") return "安装";
-  if (status === "update_available") return "更新";
-  return "重装";
+function commandLineActionLabel(report: StudioIntegrationsReport["command_line_tool"]): string {
+  if (!report.installed) return "安装";
+  if (report.app_managed) return "重装";
+  return "安装 App 版本";
 }
 
 function commandLineStateLabel(state: SettingsCommandLineToolState): string {

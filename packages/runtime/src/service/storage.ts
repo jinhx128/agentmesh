@@ -3,7 +3,8 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSy
 import os from "node:os";
 import path from "node:path";
 import { agentMeshDataPath } from "../home.js";
-import { replaceRoomFile, roomProcessOwner, roomProcessOwnerIsLive, syncRoomDirectory, withRoomTransaction, writeRoomFile } from "../rooms/transactions.js";
+import { currentRuntimeVersion } from "../packet/compatibility.js";
+import { replaceStorageFile, processOwner, processOwnerIsLive, syncStorageDirectory, withStorageTransaction, writeStorageFile } from "../fs/transactions.js";
 import { RUNTIME_DATA_VERSION, RUNTIME_PROTOCOL_VERSION, type RuntimeOwnerRecord, type RuntimeServiceEndpoint, type RuntimeServiceScope } from "./types.js";
 
 const MAX_RECORD_BYTES = 64 * 1024;
@@ -22,7 +23,7 @@ export function runtimeDirectory(selected?: string, create = false): string {
   for (const part of absolute.slice(current.length).split(path.sep).filter(Boolean)) {
     current = path.join(current, part);
     if (create) {
-      try { mkdirSync(current, { mode: 0o700 }); syncRoomDirectory(path.dirname(current)); }
+      try { mkdirSync(current, { mode: 0o700 }); syncStorageDirectory(path.dirname(current)); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
     }
     const stat = lstatSync(current);
@@ -69,7 +70,11 @@ export function readOwner(directory: string): RuntimeOwnerRecord | null {
       || !(value.owner.start === null || typeof value.owner.start === "string" && value.owner.start.length > 0)
       || !(value.url === null || typeof value.url === "string" && /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(value.url) && new URL(value.url).origin === value.url)
       || !value.tokens || !["service", "control", "read"].every(scope => typeof value.tokens[scope as RuntimeServiceScope] === "string" && /^[a-f0-9]{64}$/.test(value.tokens[scope as RuntimeServiceScope]))
-      || new Set(Object.values(value.tokens)).size !== 3) throw new Error("Invalid runtime owner metadata; ownership cannot be safely determined.");
+      || new Set(Object.values(value.tokens)).size !== 3
+      || !(value.build === undefined || (value.build && typeof value.build === "object"
+        && typeof value.build.version === "string" && value.build.version.length > 0 && value.build.version.length <= 64
+        && typeof value.build.entrypoint === "string" && value.build.entrypoint.length <= 4096
+        && Object.keys(value.build).length === 2 && Object.keys(value.build).every(key => key === "version" || key === "entrypoint")))) throw new Error("Invalid runtime owner metadata; ownership cannot be safely determined.");
   return value;
 }
 /** The writer fence is authoritative; OWNER.json is replaceable discovery.
@@ -101,9 +106,9 @@ export function writerMatches(writer: RuntimeWriterRecord | null, record: Runtim
 export function ownerState(record: Pick<RuntimeOwnerRecord, "owner">): "live" | "dead" | "unknown" {
   if (record.owner.host !== os.hostname()) return "unknown";
   try {
-    if (!roomProcessOwnerIsLive(record.owner)) return "dead";
+    if (!processOwnerIsLive(record.owner)) return "dead";
     if (record.owner.start === null) return "unknown";
-    const actual = roomProcessOwner(record.owner.pid).start;
+    const actual = processOwner(record.owner.pid).start;
     return actual === null ? "unknown" : actual === record.owner.start ? "live" : "dead";
   } catch { return "unknown"; }
 }
@@ -120,17 +125,20 @@ function replacePrivate(directory: string, name: string, value: unknown): void {
   const temporary = path.join(directory, `.write-${randomUUID()}`);
   let created = false;
   try {
-    writeRoomFile(temporary, JSON.stringify(value), () => { created = true; });
-    replaceRoomFile(temporary, path.join(directory, name)); created = false;
+    writeStorageFile(temporary, JSON.stringify(value), () => { created = true; });
+    replaceStorageFile(temporary, path.join(directory, name)); created = false;
   } finally { if (created) unlinkSync(temporary); }
 }
+function buildVersion(): string {
+  try { return currentRuntimeVersion(); } catch { return "unknown"; }
+}
 export async function claimOwner(directory: string): Promise<RuntimeOwnerRecord> {
-  return withRoomTransaction(directory, () => {
+  return withStorageTransaction(directory, () => {
     const writer = readWriter(directory);
     if (writer && ownerState(writer) !== "dead") throw new Error("Runtime service already has a live or unknown writer owner.");
     const previous = readOwner(directory);
     if (previous && ownerState(previous) !== "dead") throw new Error("Runtime service already has a live or unknown owner.");
-    const owner = roomProcessOwner();
+    const owner = processOwner();
     if (!owner.start) throw new Error("Cannot start runtime service without verified process identity.");
     const content = readPrivateFile(path.join(directory, "EPOCH.json"));
     let epoch = 0;
@@ -144,13 +152,14 @@ export async function claimOwner(directory: string): Promise<RuntimeOwnerRecord>
       protocolVersion: RUNTIME_PROTOCOL_VERSION, dataVersion: RUNTIME_DATA_VERSION,
       instanceId: randomUUID(), epoch, owner, url: null,
       tokens: { service: token(), control: token(), read: token() },
+      build: { version: buildVersion(), entrypoint: process.argv[1] ?? "" },
     };
     replacePrivate(directory, "EPOCH.json", { epoch });
     replacePrivate(directory, "WRITER.json", writerFor(record));
     try { replacePrivate(directory, "OWNER.json", record); }
     catch (error) {
       if (writerMatches(readWriter(directory), record)) {
-        unlinkSync(path.join(directory, "WRITER.json")); syncRoomDirectory(directory);
+        unlinkSync(path.join(directory, "WRITER.json")); syncStorageDirectory(directory);
       }
       throw error;
     }
@@ -161,7 +170,7 @@ function owns(actual: RuntimeOwnerRecord | null, expected: RuntimeOwnerRecord): 
   return actual !== null && JSON.stringify(actual) === JSON.stringify(expected);
 }
 export async function publishOwner(directory: string, record: RuntimeOwnerRecord, url: string): Promise<void> {
-  await withRoomTransaction(directory, () => {
+  await withStorageTransaction(directory, () => {
     if (!writerMatches(readWriter(directory), record) || !owns(readOwner(directory), record)) throw new Error("Runtime owner changed during startup.");
     const ready = { ...record, url };
     replacePrivate(directory, "OWNER.json", ready);
@@ -171,10 +180,10 @@ export async function publishOwner(directory: string, record: RuntimeOwnerRecord
 export async function releaseOwner(directory: string, record: RuntimeOwnerRecord, identity: Stats): Promise<void> {
   // A changed directory, token or process identity is never ours to release.
   if (!sameFile(lstatSync(runtimeDirectory(directory)), identity)) return;
-  await withRoomTransaction(directory, () => {
+  await withStorageTransaction(directory, () => {
     if (!sameFile(lstatSync(directory), identity)) return;
     if (writerMatches(readWriter(directory), record)) unlinkSync(path.join(directory, "WRITER.json"));
     if (owns(readOwner(directory), record)) unlinkSync(path.join(directory, "OWNER.json"));
-    syncRoomDirectory(directory);
+    syncStorageDirectory(directory);
   });
 }

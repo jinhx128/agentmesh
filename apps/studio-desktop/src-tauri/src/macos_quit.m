@@ -4,16 +4,17 @@
 
 // AppKit sends Dock and system quit requests directly to the app delegate.
 // Keep Tauri's delegate and add the optional method it does not implement.
-static void (*requestQuit)(void);
+// Returns true when exit is already authorized and may proceed immediately.
+static bool (*requestQuit)(void);
 static bool waitingForReply;
 
 static NSApplicationTerminateReply shouldTerminate(__unused id receiver, __unused SEL selector, __unused NSApplication *app) {
+    if (requestQuit()) return NSTerminateNow;
     waitingForReply = true;
-    requestQuit();
     return NSTerminateLater;
 }
 
-bool agentmesh_install_system_quit(void (*callback)(void)) {
+bool agentmesh_install_system_quit(bool (*callback)(void)) {
     id<NSApplicationDelegate> delegate = NSApp.delegate;
     SEL selector = @selector(applicationShouldTerminate:);
     if (!delegate || [delegate respondsToSelector:selector]) return false;

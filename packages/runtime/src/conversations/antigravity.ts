@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { RoomSessionDirective } from "../adapters/room-capabilities.js";
-import { roomDirectory } from "../rooms/transactions.js";
+import { storageDirectory } from "../fs/transactions.js";
 
 export const ANTIGRAVITY_VERSION = "1.5.5";
 export const ANTIGRAVITY_ISOLATION_CONTRACT = "antigravity-acp-1.5.5-v1" as const;
@@ -57,8 +57,8 @@ function fixedFile(file: string, content: string) {
 export function prepareAntigravityHome(stateDirectory: string, level = "read-only", sourceHome = path.join(os.homedir(), ".gemini"), confirm = false) {
   privateDirectory(stateDirectory);
   const root = realpathSync(stateDirectory); privateDirectory(root);
-  const home = roomDirectory(root, ["gemini"], true), config = roomDirectory(home, ["config"], true);
-  const agents = roomDirectory(config, ["agents"], true), app = roomDirectory(home, ["agentmesh"], true);
+  const home = storageDirectory(root, ["gemini"], true), config = storageDirectory(home, ["config"], true);
+  const agents = storageDirectory(config, ["agents"], true), app = storageDirectory(home, ["agentmesh"], true);
   for (const directory of [home, config, agents, app]) privateDirectory(directory);
   const forbidden = ["AGENTS.md", "GEMINI.md", "config/AGENTS.md", "config/GEMINI.md", "config/rules", "config/rules.json", "config/skills", "config/skills.json",
     "config/plugins", "config/plugins.json", "config/agents.json", "config/hooks.json", "skills", "agentmesh/skills"];

@@ -14,7 +14,6 @@ import { submitStudioWorkflowCreate, submitStudioWorkflowDelete, submitStudioWor
 import { requireStudioMutationSuccess, showStudioError, showStudioSuccess } from "../../app/mutation-feedback.js";
 import { AgentLifecycleState } from "../agents/AgentLifecyclePanel.js";
 import { CatalogViewState } from "../catalog/CatalogView.js";
-import { RecoveryCenter } from "../recovery/RecoveryCenter.js";
 import { AdvancedSettingsState } from "../settings/AdvancedSettingsPanel.js";
 import { AgentIntegrationsState } from "../settings/AgentIntegrationsPanel.js";
 import { SettingsAboutState, SettingsCommandLineToolState, DesktopAutoUpdatePreferenceState } from "../settings/SettingsAboutPanel.js";
@@ -159,7 +158,6 @@ export function WorkspaceSettingsView({ client: providedClient }: { client?: Stu
       advanced={{ state: advancedState, agents: agentOptions, onSaveAdvancedSettings: saveAdvanced }}
       environment={{ state: integrationsState, onRefreshIntegrations: refreshIntegrations, onInstallAgentSkills: installSkills }}
       about={{ state: aboutState, refreshBusy: refreshingVersion, commandLineTool: { state: commandLineTool, onInstall: submitCliInstall }, desktopUpdater: { state: updaterState, ...(updaterRefreshError ? { refreshError: updaterRefreshError } : {}), onInstall: installUpdater }, desktopAutoUpdate: isDesktopPreferencesAvailable() ? { state: desktopAutoUpdate, onChange: saveDesktopUpdate } : undefined, cliAutoCheck: isDesktopPreferencesAvailable() ? { state: cliAutoCheck, onChange: saveCliCheck } : undefined, onRefreshUpdate: refreshVersions }}
-      recovery={<RecoveryCenter client={client}/>}
       updateAvailable={updateAvailable}
     />
   </Stack>;

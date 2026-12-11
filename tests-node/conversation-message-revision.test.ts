@@ -206,3 +206,16 @@ test("a coordinated request with child calls rejects revision without cancelling
     assert.deepEqual(calls, ["a", "b", "c"]);
   } finally { releaseB(); releaseC(); await assert.rejects(executor.stop(), /WAITING_RECONCILE/); }
 }, { primaryCoordination: false }));
+
+test("revising a last-user message refreezes the current auto participation setting", () => coordinationFixture(async f => {
+  const sent = await f.client.send(f.value.workspaceId, f.value.id, "original", "send", ["a"]);
+  let current = await f.client.show(f.value.workspaceId, f.value.id);
+  await f.client.command(f.value.workspaceId, f.value.id, { kind: "participation.set", enabled: true }, "auto", current.revision);
+  current = await f.client.show(f.value.workspaceId, f.value.id);
+  const command = { kind: "message.revise", messageId: sent.messageId!, text: "better", participantIds: ["b", "c"], attachmentIds: [], routingVersion: 2,
+    expectedPrimaryRevision: 0, expectedMessageRevision: 0, expectedPrimaryCoordination: true, expectedCoordinatorAutoParticipation: true } as any;
+  await assert.rejects(f.client.command(f.value.workspaceId, f.value.id, { ...command, expectedCoordinatorAutoParticipation: false }, "stale", current.revision), /COORDINATION_SETTING_CHANGED/);
+  await f.client.command(f.value.workspaceId, f.value.id, command, "revise", current.revision);
+  const message = f.api.store.read(f.value.workspaceId, f.value.id).transport!.messages[0] as any;
+  assert.deepEqual(message.routing, { version: 2, mode: "coordinated", coordinatorParticipantId: "a", coordinatorSource: "primary", coordinatorAutoParticipation: true, primaryRevision: 0 });
+}));

@@ -140,12 +140,17 @@ that host's file status without blocking other selected hosts.
 
 - resolve `agentmesh` through PATH, common install locations, and the login shell
 - execute the resolved command with `--version` and show its actual installed version
-- query the public npm latest version
-- run `npm install --global @jinhx128/agentmesh@latest --no-audit --no-fund`
-- re-detect the PATH-visible command after npm finishes
-- expose no bin path input and never edit shell profiles or request elevation
-- report permission, network, missing npm, and PATH-order failures directly
+- query the public npm latest version for reference; the npm channel stays independent
+- write a wrapper script at `~/.local/bin/agentmesh` that runs the app-bundled Node
+  runtime and CLI entrypoint, so no global npm install or system Node version is required
+- refuse to overwrite a file at that path that AgentMesh.app did not create
+- never edit shell profiles or request elevation
+- re-detect the PATH-visible command after writing, and report when another
+  `agentmesh` still wins because of PATH order
+- remove only its own wrapper on uninstall; if the app is moved or deleted the
+  wrapper exits with an actionable message instead of failing obscurely
 
 Desktop Studio itself continues to use its bundled App Server/runtime and does
-not call through the global CLI. Installing or updating the npm CLI therefore
-does not replace Desktop's internal runtime.
+not call through the global CLI. Installing the app command-line tool does not
+modify an npm-installed CLI, and updating the npm CLI does not replace Desktop's
+internal runtime.

@@ -4,7 +4,7 @@ import { readdirSync } from "node:fs";
 import { z } from "zod";
 import { prepareRegisteredRoomInvocation } from "../adapters.js";
 import { assessRoomCapabilities } from "../adapters/room-capabilities.js";
-import { readRoomFile, replaceRoomFile, roomDirectory, roomProcessOwner, roomProcessOwnerIsLive, withRoomTransaction, writeRoomFile } from "../rooms/transactions.js";
+import { readStorageFile, replaceStorageFile, storageDirectory, processOwner, processOwnerIsLive, withStorageTransaction, writeStorageFile } from "../fs/transactions.js";
 import { runRoomCapabilityProbe } from "./room-probe.js";
 import { findRoomCapabilityEvidence } from "./room.js";
 import { invocationProcessGroupGone } from "./process.js";
@@ -28,12 +28,12 @@ export class RoomCapabilityProbeManager {
   private jobs = new Map<string, { controller: AbortController; completion: Promise<void>; flush?: () => void }>();
   private admissions = new Set<Promise<ProbeOperation>>();
   private closed = false;
-  constructor(private readonly dependencies: { run: typeof runRoomCapabilityProbe; replace?: typeof replaceRoomFile } = { run: runRoomCapabilityProbe }, private readonly options: { persistentMemberSessions?: boolean } = {}) {}
-  private directory(workspace: string, agentId: string) { return roomDirectory(workspace, [".agentmesh", "room-capability-operations", digest(agentId)], true); }
+  constructor(private readonly dependencies: { run: typeof runRoomCapabilityProbe; replace?: typeof replaceStorageFile } = { run: runRoomCapabilityProbe }, private readonly options: { persistentMemberSessions?: boolean } = {}) {}
+  private directory(workspace: string, agentId: string) { return storageDirectory(workspace, [".agentmesh", "room-capability-operations", digest(agentId)], true); }
   private read(directory: string): ProbeOperation[] {
     return readdirSync(directory).filter(name => /^[a-f0-9]{64}\.json$/.test(name)).map(name => {
-      const operation = Operation.parse(JSON.parse(readRoomFile(path.join(directory, name)).toString("utf8")));
-      if (operation.status === "stop_unconfirmed" || operation.status === "running" && !roomProcessOwnerIsLive(operation.owner)) {
+      const operation = Operation.parse(JSON.parse(readStorageFile(path.join(directory, name)).toString("utf8")));
+      if (operation.status === "stop_unconfirmed" || operation.status === "running" && !processOwnerIsLive(operation.owner)) {
         const gone = operation.lifecycleTracked && (operation.invocations.length > 0 || operation.phase === "preparing") && operation.invocations.every(call => call.processGroupGone || call.owner?.host === hostname() && invocationProcessGroupGone(call.owner.pid));
         return { ...operation, status: gone ? "interrupted" as const : "stop_unconfirmed" as const, error: gone ? "旧验证已停止，需要重新验证" : "验证子进程退出尚未确认，保留占用；请核对退出状态后再试" };
       }
@@ -64,21 +64,21 @@ export class RoomCapabilityProbeManager {
   private async admit(input: ProbeRequest): Promise<ProbeOperation> {
     if (this.closed) throw new Error("验证服务正在关闭");
     const directory = this.directory(input.workspace, input.agentId), id = digest(input.idempotencyKey), file = path.join(directory, id + ".json");
-    const admitted = await withRoomTransaction(directory, () => {
+    const admitted = await withStorageTransaction(directory, () => {
       const operations = this.read(directory), repeated = operations.find(o => o.id === id);
       if (repeated) return { operation: repeated, created: false };
       if (operations.some(o => o.status === "running")) throw new Error("此 Agent 已有能力验证正在进行");
       if (operations.some(o => o.status === "stop_unconfirmed")) throw new Error("旧验证子进程退出尚未确认，请先核对退出状态");
       if (this.closed) throw new Error("验证服务正在关闭");
-      const operation: ProbeOperation = { id, agentId: input.agentId, status: "running", phase: "preparing", startedAt: new Date().toISOString(), endedAt: null, probeId: null, error: null, owner: roomProcessOwner(), lifecycleTracked: true, invocations: [] };
-      writeRoomFile(file, JSON.stringify(operation)); return { operation, created: true };
+      const operation: ProbeOperation = { id, agentId: input.agentId, status: "running", phase: "preparing", startedAt: new Date().toISOString(), endedAt: null, probeId: null, error: null, owner: processOwner(), lifecycleTracked: true, invocations: [] };
+      writeStorageFile(file, JSON.stringify(operation)); return { operation, created: true };
     });
     if (!admitted.created) return admitted.operation;
     const operation = admitted.operation, controller = new AbortController(), key = directory + ":" + id;
     if (this.closed) controller.abort();
     const persist = () => {
       const temporary = path.join(directory, ".update-" + randomUUID());
-      writeRoomFile(temporary, JSON.stringify(operation)); (this.dependencies.replace ?? replaceRoomFile)(temporary, file);
+      writeStorageFile(temporary, JSON.stringify(operation)); (this.dependencies.replace ?? replaceStorageFile)(temporary, file);
     };
     const completion = Promise.resolve().then(async () => {
       try {

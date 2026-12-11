@@ -4,9 +4,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { RoomStore } from "../packages/runtime/src/rooms/store.js";
-import { RoomService } from "../packages/runtime/src/rooms/service.js";
-import { RoomContextService, assertRoomContextCurrent, roomContextPolicyHash } from "../packages/runtime/src/rooms/context.js";
+import { RoomStore } from "../packages/runtime/src/member-sessions/store.js";
+import { RoomService } from "../packages/runtime/src/member-sessions/service.js";
+import { RoomContextService, assertRoomContextCurrent, roomContextPolicyHash } from "../packages/runtime/src/member-sessions/context.js";
 
 async function fixture(t: any) {
   const workspace = mkdtempSync(path.join(os.tmpdir(), "team-public-history-")); t.after(() => rmSync(workspace, { recursive: true, force: true }));

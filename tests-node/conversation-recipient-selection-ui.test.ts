@@ -107,7 +107,7 @@ test("when a chosen v2 coordinator leaves, the draft cannot silently submit to t
 
 test("the per-draft override is dropped when its recipient leaves or when the primary must lead", () => {
   for (const [ids, lead, on] of [
-    [["d", "b"], "d", false], [["b"], undefined, false], [["c", "a"], "a", false], [["d", "c"], "a", true], [["b"], "a", true], [[], undefined, false],
+    [["d", "b"], "d", false], [["b"], undefined, false], [["c", "a"], "a", false], [["d", "c"], "a", true], [["b"], undefined, true], [[], undefined, false],
   ] as const) {
     const view = { ...team, primaryCoordination: on }, selected = [...ids];
     assert.equal(composerRoute(view, selected, "c").coordinator, lead);

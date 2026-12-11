@@ -29,6 +29,9 @@ export const FILE_PREVIEW_MIN_WIDTH = 280;
 export const FILE_PREVIEW_MAX_WIDTH = 900;
 export const WORKSPACE_CONVERSATION_MIN_WIDTH = 280;
 export const WORKSPACE_RESIZER_WIDTH = 8;
+export const ACTIVITY_LIST_DEFAULT_WIDTH = 280;
+export const ACTIVITY_LIST_MIN_WIDTH = 240;
+export const ACTIVITY_LIST_MAX_WIDTH = 420;
 export const ACTIVITY_DETAIL_DEFAULT_WIDTH = 520;
 export const ACTIVITY_DETAIL_MIN_WIDTH = 320;
 export const ACTIVITY_DETAIL_MAX_WIDTH = 900;
@@ -189,6 +192,26 @@ export function writeActivityDetailWidth(value: number): void {
     }
     catch {
         // Detail width is optional and must not block browsing records.
+    }
+}
+
+export function clampActivityListWidth(value: number): number {
+    return Number.isFinite(value) ? Math.max(ACTIVITY_LIST_MIN_WIDTH, Math.min(ACTIVITY_LIST_MAX_WIDTH, value)) : ACTIVITY_LIST_DEFAULT_WIDTH;
+}
+export function readActivityListWidth(): number {
+    try {
+        const raw = browserStorage()?.getItem("agentmesh.activity.list.width");
+        return raw?.trim() ? clampActivityListWidth(Number(raw)) : ACTIVITY_LIST_DEFAULT_WIDTH;
+    }
+    catch {
+        return ACTIVITY_LIST_DEFAULT_WIDTH;
+    }
+}
+export function writeActivityListWidth(value: number): void {
+    try {
+        browserStorage()?.setItem("agentmesh.activity.list.width", String(clampActivityListWidth(value)));
+    }
+    catch {
     }
 }
 

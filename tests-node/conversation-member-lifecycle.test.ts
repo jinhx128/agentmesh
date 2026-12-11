@@ -30,16 +30,27 @@ test("member removal requires an explicit disposition for pending messages", () 
   assert.equal((await client.show(w, c)).participants[0].enabled, true);
 }, false));
 
-test("with default coordination a queued lone @B is an open request, so B cannot be removed until it ends", () => fixture(async ({ api, client, workspaceId: w, conversationId: c }) => {
+test("a queued lone @B is answered directly, so removing B cancels that pending request instead of leaving coordination open", () => fixture(async ({ api, client, workspaceId: w, conversationId: c }) => {
   const initial = await client.show(w, c), b = initial.participants[1].id;
   assert.equal(initial.primaryCoordination, true);
   const sent = await client.send(w, c, "retain this request", "request", [b]);
-  const before = await client.show(w, c);
-  assert.deepEqual(memberRemovalImpact(api.store.read(w, c), b).coordinationMessageIds, [sent.messageId]);
-  await assert.rejects(client.command(w, c, { kind: "member.remove", participantId: b, pendingMessages: { kind: "cancel" } }, "remove", before.revision), /MEMBER_EXECUTION_ACTIVE/);
+  const before = await client.show(w, c), message = before.transport!.messages.find(m => m.id === sent.messageId);
+  assert.equal(message?.routing?.mode, "direct");
+  assert.deepEqual(memberRemovalImpact(api.store.read(w, c), b).pendingMessageIds, [sent.messageId]);
+  await assert.rejects(client.command(w, c, { kind: "member.remove", participantId: b }, "remove", before.revision), /PENDING_MESSAGE_DECISION_REQUIRED/);
+  await client.command(w, c, { kind: "member.remove", participantId: b, pendingMessages: { kind: "cancel" } }, "remove", before.revision);
   const after = await client.show(w, c);
-  assert.equal(after.participants.find(p => p.id === b)?.enabled, true);
-  assert.equal(after.transport!.messages.find(m => m.id === sent.messageId)?.status, "queued");
+  assert.equal(after.participants.find(p => p.id === b)?.enabled, false);
+  assert.equal(after.transport!.messages.find(m => m.id === sent.messageId)?.status, "cancelled");
+}));
+
+test("a person can rename the conversation, and the rename stops automatic titles", () => fixture(async ({ api, client, workspaceId: w, conversationId: c }) => {
+  await api.update(w, c, value => { value.titleAuto = true; }, "fixture.title");
+  const before = await client.show(w, c);
+  await client.command(w, c, { kind: "title.set", title: "  新名称  " }, "rename", before.revision);
+  const after = await client.show(w, c);
+  assert.equal(after.title, "新名称");
+  assert.equal((after as typeof after & { titleAuto?: boolean }).titleAuto, undefined);
 }));
 
 test("member tool is immutable even when the replacement tool validates", () => fixture(async ({ client, workspaceId: w, conversationId: c }) => {

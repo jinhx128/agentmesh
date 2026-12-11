@@ -12,15 +12,16 @@ import { ConversationClient, type Workspace } from "../packages/sdk/src/client.j
 import { requestRuntimeService } from "../packages/runtime/src/service/client.js";
 import { WorkspaceNavigation, type SidebarConversation } from "../apps/studio-web/src/features/workspaces/WorkspaceNavigation.js";
 import { WorkspaceView } from "../apps/studio-web/src/features/workspaces/WorkspaceClient.js";
-import { allActivityRecordRoutes, loadAllActivityRecords, WorkspaceActivityRecords } from "../apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.js";
+import { ActivityRecordDetail, allActivityRecordRoutes, loadAllActivityRecords, WorkspaceActivityRecords } from "../apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.js";
 import { WorkspaceFilePreview } from "../apps/studio-web/src/features/workspaces/WorkspaceFilePreview.js";
 import { AttachmentPreview } from "../apps/studio-web/src/features/workspaces/AttachmentPreview.js";
 import { WorkspaceSettingsView } from "../apps/studio-web/src/features/workspaces/WorkspaceSettingsView.js";
-import { MemberEditor, MemberTabs, NewConversation } from "../apps/studio-web/src/features/workspaces/NewConversation.js";
+import { MemberEditor, MemberRoster, NewConversation } from "../apps/studio-web/src/features/workspaces/NewConversation.js";
 import { ConversationComposer } from "../apps/studio-web/src/features/workspaces/ConversationComposer.js";
 import { ConversationTimeline } from "../apps/studio-web/src/features/workspaces/ConversationTimeline.js";
 import { inviteCanSubmit } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
-import { conversationDraftKey, defaultConversationToolId, defaultMemberName, deliveryExplanation, draftMemberIssue, removeDraftMember, shouldAutoResumeOnOpen } from "../apps/studio-web/src/features/workspaces/model.js";
+import { DetailPanelIcon } from "../apps/studio-web/src/features/workspaces/WorkspaceIcons.js";
+import { conversationDraftKey, defaultConversationToolId, defaultMemberName, defaultWorkspaceId, deliveryExplanation, draftMemberIssue, removeDraftMember, shouldAutoResumeOnOpen } from "../apps/studio-web/src/features/workspaces/model.js";
 import { spawn } from "node:child_process";
 import { MessageExecutionStatus } from "../apps/studio-web/src/features/workspaces/MessageExecutionStatus.js";
 import { discoverService } from "../packages/sdk/src/discovery.js";
@@ -142,19 +143,21 @@ test("an open conversation moves the reconnect notice from the page top into its
   assert.doesNotMatch(reading, /正在|读取|role="status"/); assert.match(reading, /class="conversation-topbar"/);
 });
 
-test("new conversation config uses member tabs instead of an explicit team mode and count", async () => {
+test("new conversation config uses a member roster instead of an explicit team mode and count", async () => {
   const members = [
     { name: "成员 A", responsibility: "协作成员", toolId: "claude-code-cli", model: "claude-sonnet-5", reasoningEffort: "none" },
     { name: "成员 B", responsibility: "协作成员", toolId: "claude-code-cli", model: "claude-sonnet-5", reasoningEffort: "none" },
   ];
-  const html = renderToStaticMarkup(React.createElement(MemberTabs, { members, active: 0, onSelect: () => {}, onAdd: () => {}, onRemove: () => {} }));
+  const html = renderToStaticMarkup(React.createElement(MemberRoster, { members, active: 0, primary: 0, tools: [{ id: "claude-code-cli", name: "Claude Code", found: true, supported: true, version: "" }], onSelect: () => {}, onAdd: () => {} }));
   assert.match(html, /role="tablist"/); assert.match(html, /成员 A/); assert.match(html, /成员 B/); assert.match(html, /aria-label="添加成员"/);
   const { readFileSync } = await import("node:fs");
   const source = readFileSync("apps/studio-web/src/features/workspaces/NewConversation.tsx", "utf8");
   assert.doesNotMatch(source, /开始方式|成员人数/);
   assert.doesNotMatch(source, /label="职责"|responsibility/);
-  assert.ok(source.indexOf('className="new-conversation-title-field"') > source.indexOf('className="new-conversation-primary"'));
-  assert.ok(source.indexOf('className="new-conversation-title-field"') < source.indexOf('<MemberTabs members='));
+  assert.doesNotMatch(source, /new-conversation-title-input/);
+  assert.doesNotMatch(source, /主 Agent 全程协调/);
+  assert.ok(source.indexOf("主 Agent 自主组队") < source.indexOf("<MemberRoster members="));
+  assert.match(source, /files, true, autoParticipation/);
 });
 
 test("draft member removal keeps the selected members and replaces a removed primary", () => {
@@ -183,7 +186,16 @@ test("member profiles never offer history isolation probes", () => {
     };
     const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MemberEditor, props)));
     assert.doesNotMatch(html, /隐藏旧历史|验证历史隔离|验证隔离|最多 5 次|读取工具配置/);
+    assert.match(html, /权限模式/);
+    assert.doesNotMatch(html, /操作权限/);
+    const reasoning = html.indexOf("思考强度"), permission = html.indexOf("权限模式"), name = html.indexOf("成员名称");
+    assert.ok(reasoning >= 0 && permission > reasoning && name > permission, "成员名称不再独占一行，排在权限之后");
   }
+});
+
+test("model dropdown matches its field instead of spanning the card", () => {
+  const source = readFileSync("apps/studio-web/src/features/workspaces/NewConversation.tsx", "utf8");
+  assert.doesNotMatch(source, /min\(520px/);
 });
 
 test("draft member addition requires complete profiles and distinct names", () => {
@@ -193,40 +205,67 @@ test("draft member addition requires complete profiles and distinct names", () =
   for (const field of ["name", "toolId", "model"] as const) {
     const issue = draftMemberIssue([member, { ...member, name: "B", [field]: "  " }]);
     assert.equal(issue?.index, 1);
+    assert.equal(issue?.field, field === "name" ? "name" : field === "toolId" ? "tool" : "model");
     assert.match(issue?.message ?? "", /成员 2.*配置/);
   }
   const duplicate = draftMemberIssue([member, { ...member, name: " A " }]);
   assert.equal(duplicate?.index, 1);
+  assert.equal(duplicate?.field, "duplicate");
   assert.match(duplicate?.message ?? "", /名称.*重复/);
   assert.ok(draftMemberIssue([]));
 });
 
-test("draft member addition is disabled for incomplete profiles or five members and recovers when ready", () => {
-  const members = Array.from({ length: 5 }, (_, index) => ({ name: `Member ${index + 1}`, responsibility: "work", toolId: "codex-cli", model: "gpt-6-sol", reasoningEffort: "none" }));
-  const props = { members, active: 0, onSelect: () => {}, onAdd: () => {}, onRemove: () => {} };
-  const full = renderToStaticMarkup(React.createElement(MemberTabs, props));
-  assert.match(full, /aria-label="添加成员"[^>]*title="最多 5 位成员"[^>]*disabled/);
-  const belowLimit = renderToStaticMarkup(React.createElement(MemberTabs, { ...props, members: members.slice(0, 4) }));
-  assert.doesNotMatch(belowLimit, /aria-label="添加成员"[^>]*disabled/);
-  for (const field of ["name", "toolId", "model"] as const) {
-    const incomplete = renderToStaticMarkup(React.createElement(MemberTabs, { ...props, members: [{ ...members[0], [field]: " " }] }));
-    assert.match(incomplete, /aria-label="添加成员"[^>]*disabled/);
-  }
-  const duplicate = renderToStaticMarkup(React.createElement(MemberTabs, { ...props, members: [members[0], { ...members[1], name: members[0].name }] }));
-  assert.match(duplicate, /aria-label="添加成员"[^>]*disabled/);
+test("member summary stays frozen while the config panel is open", () => {
+  const source = readFileSync("apps/studio-web/src/features/workspaces/NewConversation.tsx", "utf8");
+  const addMember = source.slice(source.indexOf("const addMember"), source.indexOf("const removeMember"));
+  assert.doesNotMatch(addMember, /captureConfigSummary/, "adding a member must not refresh the frozen summary");
+  assert.match(source, /setShowConfig\(false\); setConfigSnapshot\(undefined\)/, "closing the panel releases the frozen summary");
 });
 
-test("draft member removal protects the final member in state and the tab controls", () => {
+test("new conversation defaults to the most recently used workspace", () => {
+  const list = [
+    { id: "ws-recent", path: "/tmp/recent", label: "recent", dev: 1, ino: 1 },
+    { id: "ws-older", path: "/tmp/older", label: "older", dev: 1, ino: 2 },
+  ];
+  assert.equal(defaultWorkspaceId(list), "ws-recent");
+  assert.equal(defaultWorkspaceId([]), "");
+});
+
+test("draft member addition stays clickable until the five-member limit", () => {
+  const members = Array.from({ length: 5 }, (_, index) => ({ name: `Member ${index + 1}`, responsibility: "work", toolId: "codex-cli", model: "gpt-6-sol", reasoningEffort: "none" }));
+  const props = { members, active: 0, primary: 0, tools: [], onSelect: () => {}, onAdd: () => {} };
+  const full = renderToStaticMarkup(React.createElement(MemberRoster, props));
+  assert.match(full, /aria-label="添加成员"[^>]*title="最多 5 位成员"[^>]*disabled/);
+  const belowLimit = renderToStaticMarkup(React.createElement(MemberRoster, { ...props, members: members.slice(0, 4) }));
+  assert.doesNotMatch(belowLimit, /aria-label="添加成员"[^>]*disabled/);
+  for (const field of ["name", "toolId", "model"] as const) {
+    const incomplete = renderToStaticMarkup(React.createElement(MemberRoster, { ...props, members: [{ ...members[0], [field]: " " }] }));
+    assert.doesNotMatch(incomplete, /aria-label="添加成员"[^>]*disabled/);
+  }
+  const duplicate = renderToStaticMarkup(React.createElement(MemberRoster, { ...props, members: [members[0], { ...members[1], name: members[0].name }] }));
+  assert.doesNotMatch(duplicate, /aria-label="添加成员"[^>]*disabled/);
+});
+
+test("add-member validation points at the unfinished field", () => {
+  const member = { name: "", toolId: "codex-cli", model: "", reasoningEffort: "none" };
+  const props = { member, tools: [{ id: "codex-cli", name: "Codex CLI", found: true, supported: true, version: "" }], client: {} as any, onChange: () => {} };
+  const render = (field: "name" | "tool" | "model" | "duplicate") => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MemberEditor, { ...props, validation: { index: 0, field, message: "请先完成成员 1 的配置。" } })));
+  assert.match(render("model"), /请选择/);
+  assert.match(render("tool"), /请选择/);
+  assert.match(render("name"), /请填写/);
+  assert.match(render("duplicate"), /名称重复/);
+  const withModel = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MemberEditor, { ...props, member: { ...member, name: "m", model: "m" } })));
+  assert.match(withModel, /思考强度.*仅默认/);
+  assert.doesNotMatch(withModel, /该模型当前未提供可验证的强度选项/);
+});
+
+test("draft member removal protects the final member in state and the editor control", () => {
   const members = [{ name: "A", responsibility: "work", toolId: "codex-cli", model: "gpt-6-sol", reasoningEffort: "none" }];
   const state = { members, active: 0, primary: 0 };
   assert.equal(removeDraftMember(state, 0), state);
-  const props = { members, active: 0, onSelect: () => {}, onAdd: () => {}, onRemove: () => {} };
-  const single = renderToStaticMarkup(React.createElement(MemberTabs, props));
-  assert.match(single, /aria-label="删除成员 A"[^>]*disabled/);
-  assert.match(single, /至少保留一位成员/);
-  const multiple = renderToStaticMarkup(React.createElement(MemberTabs, { ...props, members: [...members, { ...members[0], name: "B" }] }));
-  assert.match(multiple, /aria-label="删除成员 B"/);
-  assert.doesNotMatch(multiple, /disabled/);
+  const source = readFileSync("apps/studio-web/src/features/workspaces/NewConversation.tsx", "utf8");
+  assert.match(source, /className="new-conversation-remove-member" disabled=\{busy \|\| members\.length <= 1\}/);
+  assert.match(source, /至少保留一位成员/);
 });
 
 test("zero-history invitation can submit after a valid profile is selected", () => {
@@ -352,26 +391,35 @@ test("new members keep Claude as the established default while Codex and OpenCod
  assert.equal(defaultConversationToolId(tools.filter(tool=>!tool.supported)),'');
 });
 
-test("workspace starts with a collapsible folder group and the file pane closed",()=>{
+test("an empty workspace opens the new-conversation form instead of a placeholder page",()=>{
+ const source=readFileSync("apps/studio-web/src/features/workspaces/WorkspaceClient.tsx","utf8");
+ assert.doesNotMatch(source,/为一项需求开始会话/);
+ assert.match(source,/const createView = <NewConversation/);
+ assert.match(source,/selected \? <ConversationPending[\s\S]*?: createView\}/);
+});
+
+test("workspace starts with a collapsible folder group and the file pane open",()=>{
  const props:any={workspaces:[{id:'w',path:'/projects/alpha',label:'alpha'}],workspaceId:'w',selected:'c',conversations:[{id:'c',workspaceId:'w',title:'Conversation',state:'active',participants:[]}],tools:[],onSelect:()=>{},onCreate:()=>{},panel:React.createElement('div',{},'panel content')};
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceView,props)));
  assert.match(html,/拖动调整工作空间导航宽度/);
  assert.match(html,/aria-valuemin="180"/);
- assert.match(html,/aria-label="展开文件面板"/);
- assert.doesNotMatch(html,/拖动调整文件面板宽度|工作空间文件树|panel content/);
+ assert.match(html,/aria-label="收起文件面板"/);
+ assert.match(html,/拖动调整文件面板宽度|panel content/);
  assert.match(html,/aria-controls="workspace-w"/);
  assert.match(html,/class="workspace-folder-icon"/);
  assert.doesNotMatch(html,/class="workspace-chevron"/);
 });
 
-test("full-page views collapse the file pane and its toolbar toggle",()=>{
+test("full-page views collapse the file pane and clear the sidebar selection",()=>{
  const props:any={workspaces:[{id:'w',path:'/projects/alpha',label:'alpha'}],workspaceId:'w',selected:'c',conversations:[{id:'c',workspaceId:'w',title:'Conversation',state:'active',participants:[]}],tools:[],onSelect:()=>{},onCreate:()=>{},panel:React.createElement('div',{},'panel content')};
+ const conversation=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceView,props)));
+ assert.match(conversation,/aria-current="page"/);
  for (const flag of ["recordsOpen","settingsOpen","manualOpen"] as const) {
   const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceView,{...props,[flag]:true})));
-  assert.doesNotMatch(html,/工作空间文件树|panel content|aria-label="展开文件面板"/,flag);
+  assert.doesNotMatch(html,/工作空间文件树|panel content|aria-label="收起文件面板"/,flag);
+  assert.doesNotMatch(html,/aria-current="page"/,`${flag} keeps the previous conversation unhighlighted`);
  }
- const conversation=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceView,props)));
- assert.match(conversation,/aria-label="展开文件面板"/,"回到会话后文件面板仍可展开");
+ assert.match(conversation,/aria-label="收起文件面板"/,"回到会话后文件面板默认展开");
 });
 
 test("file preview renders multiple tabs and each tab can be closed",()=>{
@@ -395,9 +443,78 @@ test("workspace settings restores the full resource and platform sections",()=>{
 
 test("activity records use a compact master list and expose call/run filters",()=>{
  const records=[{id:'call-a',kind:'call' as const,workspaceId:'w',conversationId:null,status:'success',title:'Review implementation',workspaceLabel:'agentmesh',createdAt:'2026-11-08T01:02:03Z',agentLabel:'codex-cli · gpt-5.5',legacy:true},{id:'run-a',kind:'run' as const,workspaceId:'w',conversationId:null,status:'completed',title:'Release workflow',workspaceLabel:'agentmesh',createdAt:'2026-11-07T01:02:03Z',legacy:true}];
- const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceActivityRecords,{client:{} as any,records,workspaces:[{id:'w',path:'/workspace',label:'agentmesh',dev:1,ino:1}],onOpenConversation:()=>{}})));
- assert.match(html,/本机运行记录/);assert.match(html,/Review implementation/);assert.match(html,/Release workflow/);assert.match(html,/Call 1/);assert.match(html,/Run 1/);assert.doesNotMatch(html,/运行记录详情/);
+ const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceActivityRecords,{client:{} as any,records,onOpenConversation:()=>{}})));
+ assert.match(html,/本机运行记录/);assert.match(html,/Review implementation/);assert.match(html,/Call 1/);assert.match(html,/Run 1/);
+ assert.doesNotMatch(html,/全部 \d+/,"the list opens on one kind instead of an all-types tab");
+ assert.doesNotMatch(html,/>CALL<|>RUN</,"the row no longer repeats the type as a badge");
+ assert.doesNotMatch(html,/Release workflow/,"the run is behind its own tab");
+ assert.match(html,/从左侧选择一条记录查看详情/,"the detail column stays beside the list before a record is picked");
+ assert.match(html,/aria-label="删除运行记录 Review implementation"/,"every row keeps a delete action");
+ assert.doesNotMatch(html,/全选本页|上一页|下一页/,"the list scrolls and grows in place instead of paging");
+ assert.match(html,/>批量删除</,"batch delete is one click away, behind a selection mode");
+ assert.match(html,/>全部收起</);
+ assert.doesNotMatch(html,/workspace-record-check/,"rows show no checkboxes until selection starts");
+ const loadingHtml=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceActivityRecords,{client:{} as any,records:[],loading:true,onOpenConversation:()=>{}})));
+ assert.match(loadingHtml,/读取本机运行记录/);assert.doesNotMatch(loadingHtml,/没有匹配的运行记录/,'the empty state waits for loading to finish');
  assert.equal(typeof loadAllActivityRecords,'function');
+});
+
+test("activity records group by day and keep each day to five rows until expanded",()=>{
+ const sameDay=Array.from({length:120},(_,index)=>({id:`call-${index}`,kind:'call' as const,workspaceId:'w',conversationId:null,status:'success',title:`Record ${index}`,createdAt:'2026-11-08T01:02:03Z',legacy:true}));
+ const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceActivityRecords,{client:{} as any,records:sameDay,onOpenConversation:()=>{}})));
+ assert.equal((html.match(/aria-label="删除运行记录 /g)??[]).length,5,'each day previews five rows');
+ assert.match(html,/workspace-record-date-header/);assert.match(html,/120 条/);
+ assert.match(html,/class="workspace-record-date-toggle" aria-expanded="true"/,"each day header folds its day");
+ assert.match(html,/workspace-record-date-rows/,"a day's rows sit indented under its header");
+ assert.match(html,/aria-expanded="false"[^]*展开全部 120 条/);
+ assert.doesNotMatch(html,/Record 119|再显示 100 条/);
+ const mixed=[...sameDay.slice(0,1).map(record=>({...record,createdAt:'2026-11-09T01:02:03Z'})),...sameDay.slice(0,6).map(record=>({...record,id:`${record.id}-old`,createdAt:'2026-11-07T01:02:03Z'}))];
+ const grouped=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceActivityRecords,{client:{} as any,records:mixed,onOpenConversation:()=>{}})));
+ const headers=[...grouped.matchAll(/workspace-record-date-toggle"[^>]*>(?:<svg[^]*?<\/svg>)<span>(\d{4}-\d{2}-\d{2})/g)].map(match=>match[1]);
+ assert.equal(headers.length,2,'one header per day');
+ assert.ok(headers[0]>headers[1],'days are newest first');
+ assert.equal((grouped.match(/展开全部 6 条/g)??[]).length,1,'only the day with more than five rows offers the rest');
+});
+
+test("call detail restores the full 0.3.x metadata and renders prompt/output as Markdown",()=>{
+ const record={id:'call-1',kind:'call' as const,workspaceId:'w',conversationId:null,status:'success',title:'复核接口',workspaceLabel:'agentmesh',workspacePath:'/ws',createdAt:'2026-12-05T00:00:00Z',legacy:true};
+ const detail={schema_version:1,call:{id:'call-1',title:'复核接口',workspace:{id:'w',label:'agentmesh',path:'/ws',current:true},agent_id:'a-1',adapter:'claude-code',model:'opus-4.7',purpose:'review',status:'success',cwd:'/ws',created_at:'2026-12-05T00:00:00Z',started_at:'2026-12-05T00:00:00Z',completed_at:'2026-12-05T00:02:10Z',duration_ms:130000,heartbeat_at:null,prompt_source:'inline',prompt_ref:null,output_ref:null,output_path:null,exit_code:0,error_kind:'none',error_summary:null,redaction_state:'not_applied',redactions_applied:[],related_files:[],related_run_ids:['run-9'],related_call_ids:[],tokens_in:120,tokens_out:340,cost_estimate_usd:0.0123,result_status:'accepted',comparison_group_id:null,replaced_by_call_id:null,unsupported_schema:false,warnings:[]},
+  prompt:{present:true,path:'prompt.md',content:'# 需求\n\n- 第一项',truncated:false,sha256:null,redaction_state:null,authoritative:true},
+  output:{present:true,path:'output.md',content:'## 结论\n\n1. 通过',truncated:false,sha256:null,redaction_state:null,authoritative:true},
+  stderr:{present:false,path:null,content:'',truncated:false,sha256:null,redaction_state:null,authoritative:false},
+  result_events:[],warnings:[{code:'dangling_output_path',message:'输出路径不存在',path:'/ws/out.md'}]};
+ const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',call:detail as any},onOpenConversation:()=>{}})));
+ assert.match(html,/<h1>需求<\/h1>/,'prompt markdown renders as HTML headings');
+ assert.match(html,/<li>第一项<\/li>/,'prompt markdown renders lists');
+ assert.match(html,/<h2>结论<\/h2>/);assert.match(html,/<li>通过<\/li>/);
+ assert.match(html,/claude-code/);assert.match(html,/opus-4\.7/);assert.match(html,/用途/);assert.match(html,/2分10秒/);
+ assert.match(html,/输入 120 · 输出 340/);assert.match(html,/关联 Run/);assert.match(html,/run-9/);
+ assert.match(html,/dangling_output_path/);assert.match(html,/没有 stderr 记录/);
+});
+
+test("modern record detail reads status.json and events.jsonl artifacts for runs",()=>{
+ const record={id:'run-1',kind:'run' as const,workspaceId:'w',conversationId:'c-1',status:'completed',createdAt:'2026-12-05T00:00:00Z'};
+ const detail={runStatus:{run_status:'failed',title:'发版校验',current_stage:'review',stages:['plan','execute','review'],stage_status:{plan:'completed',execute:'completed',review:'failed'},stage_timing:{plan:{duration_ms:1200,attempt_count:1},review:{duration_ms:61000,attempt_count:2}},stage_assignments:{plan:['claude-code'],review:['codex-cli']},created_at:'2026-12-05T00:00:00Z',updated_at:'2026-12-05T00:01:00Z',user_gate:true},
+  artifacts:[{key:'plan-result',name:'plan-result',path:'plan-result.md',kind:'markdown',stage:'plan',agent:'claude-code'}],
+  events:[{event:'stage.failed',timestamp:'2026-12-05T00:01:00Z',stage:'review',agent:'codex-cli'},{event:'stage.completed',timestamp:'2026-12-05T00:00:30Z',stage:'execute',agent:'claude-code'}]};
+ const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:detail as any},onOpenConversation:()=>{}})));
+ assert.match(html,/关联会话/);assert.match(html,/运行状态/);assert.match(html,/失败/);assert.match(html,/审查/);
+ assert.match(html,/2 次尝试/);assert.match(html,/1分01秒/);assert.match(html,/用户门禁/);assert.match(html,/启用/);
+ assert.match(html,/产物（1）/);assert.match(html,/plan-result/);assert.match(html,/读取产物/);
+ assert.match(html,/stage\.failed/);assert.match(html,/codex-cli/);
+});
+
+test("record detail toggle icon distinguishes collapsed and expanded columns",()=>{
+ const expanded=renderToStaticMarkup(React.createElement(DetailPanelIcon));
+ const collapsed=renderToStaticMarkup(React.createElement(DetailPanelIcon,{collapsed:true}));
+ assert.notEqual(expanded,collapsed);
+ assert.match(expanded,/m9\.4 8\.4 2\.4 2\.6-2\.4 2\.6/,"expanded points right toward the column edge to collapse");
+ assert.match(collapsed,/M10\.6 8\.4 8\.2 11l2\.4 2\.6/,"collapsed points left to restore the column");
+});
+
+test("the workspace toolbar hosts a page-owned detail toggle",()=>{
+ const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceView,{workspaces:[],conversations:[],tools:[],onSelect:()=>{},onCreate:()=>{},toolbarAction:React.createElement('button',{'aria-label':'收起运行记录详情'},'x')})));
+ assert.match(html,/class="workspace-toolbar"[\s\S]*aria-label="收起运行记录详情"/);
 });
 
 test("new conversation is an inline page and composer suggestions render as an overlay list",()=>{
@@ -493,7 +610,7 @@ test("a finished request puts retry and 查看详情 on one row and does not rep
   assert.doesNotMatch(html, /超时，未交回最终回复/);
   assert.match(html, /<strong>glm<\/strong> · 未完成<\/li>/);
   assert.doesNotMatch(html, /<code>timeout<\/code>|x-7864ae91<|累计耗时/);
-  assert.match(html, /title="x-7864ae91"[^>]*>已用 5\/8 次调用 · 本轮用时 00:04:18/);
+  assert.match(html, /title="x-7864ae91"[^>]*>已用 5\/8 次调用 · 本轮参与 3 人 · 本轮用时 00:04:18/);
   assert.deepEqual(evidenceCalls.at(-1), ["dz", true, true], "the receipt is asked for only what it adds");
 });
 
@@ -513,7 +630,7 @@ test("a finished round has one details toggle: 详细记录 holds the log, the e
   const open = render(true);
   assert.match(open, /class="execution-detail-body is-log"><ol class="round-activity-list"[^]*glm <\/strong>调用超时/);
   assert.doesNotMatch(open, /<strong>glm<\/strong> · 未完成/, "the log already lists the member's step");
-  assert.match(open, /已用 3\/8 次调用 · 本轮用时 00:03:58/);
+  assert.match(open, /已用 3\/8 次调用 · 本轮参与 2 人 · 本轮用时 00:03:58/);
   // A clean finish keeps just the log toggle.
   assert.match(render(false, "completed"), /class="round-activity"><div class="round-activity-heading"><button[^>]*>详细记录/);
 });

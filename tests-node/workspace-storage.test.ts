@@ -12,6 +12,10 @@ import {
   ACTIVITY_DETAIL_DEFAULT_WIDTH,
   ACTIVITY_DETAIL_MAX_WIDTH,
   ACTIVITY_DETAIL_MIN_WIDTH,
+  ACTIVITY_LIST_DEFAULT_WIDTH,
+  ACTIVITY_LIST_MAX_WIDTH,
+  ACTIVITY_LIST_MIN_WIDTH,
+  clampActivityListWidth,
   NAVIGATION_DEFAULT_WIDTH,
   NAVIGATION_MAX_WIDTH,
   NAVIGATION_MIN_WIDTH,
@@ -84,6 +88,9 @@ test("file panel width clamps drag and keyboard input to the persisted bounds", 
   assert.equal(clampActivityDetailWidth(Number.NaN), ACTIVITY_DETAIL_DEFAULT_WIDTH);
   assert.equal(clampActivityDetailWidth(100), ACTIVITY_DETAIL_MIN_WIDTH);
   assert.equal(clampActivityDetailWidth(1200), ACTIVITY_DETAIL_MAX_WIDTH);
+ assert.equal(clampActivityListWidth(Number.NaN), ACTIVITY_LIST_DEFAULT_WIDTH);
+ assert.equal(clampActivityListWidth(100), ACTIVITY_LIST_MIN_WIDTH);
+ assert.equal(clampActivityListWidth(1200), ACTIVITY_LIST_MAX_WIDTH);
 });
 
 test("workspace panes preserve the conversation minimum without overlap",()=>{

@@ -72,7 +72,7 @@ test("model discovery exposes explicit hooks without returning default models", 
   assert.equal(codexHook.status, "supported");
   assert.equal(codexHook.adapterId, "codex-cli");
   assert.equal(codexHook.strategy, "command");
-  assert.deepEqual(codexHook.command, ["codex", "debug", "models", "--bundled"]);
+  assert.deepEqual(codexHook.command, ["codex", "debug", "models"]);
 
   const opencodeHook = modelDiscoveryHook("opencode");
   assert.equal(opencodeHook.status, "supported");
@@ -89,11 +89,11 @@ test("model discovery exposes explicit hooks without returning default models", 
   assert.deepEqual(antigravityHook.command, ["agy", "models"]);
 });
 
-test("model discovery hydrates codex from the bundled debug model catalog", () => {
+test("model discovery hydrates codex from the refreshed debug model catalog", () => {
   const codex = discoverAdapterModels("codex", {
     runCli: true,
     commandRunner: (command) => {
-      assert.deepEqual(command, ["codex", "debug", "models", "--bundled"]);
+      assert.deepEqual(command, ["codex", "debug", "models"]);
       return {
         status: 0,
         stdout: JSON.stringify({
@@ -123,63 +123,43 @@ test("model discovery does not return built-in model defaults as discovered mode
   assert.equal(discovered.status, "unsupported");
 });
 
-test("model discovery hydrates claude from the installed CLI binary catalog", () => {
-  const claude = discoverAdapterModels("claude", {
-    runCli: true,
-    commandPathResolver: (command) => command === "claude" ? "/tmp/fake-claude" : undefined,
-    commandRunner: (command) => {
-      assert.deepEqual(command, ["strings", "/tmp/fake-claude"]);
-      return {
-        status: 0,
-        stdout: [
-          "claude-code-cli",
-          "claude-opus-4-7",
-          "claude-sonnet-4-6",
-          "claude-haiku-4-5",
-          "claude-desktop-settings",
-        ].join("\n"),
-        stderr: "",
-      };
-    },
-  });
-
-  assert.equal(claude.status, "discovered");
-  assert.equal(claude.source, "adapter-cli");
-  assert.ok(claude.models.includes("claude-opus-4-7"));
-  assert.ok(claude.models.includes("claude-sonnet-4-6"));
-  assert.ok(claude.models.includes("claude-haiku-4-5"));
-  assert.equal(claude.models.includes("claude-code-cli"), false);
-  assert.equal(claude.models.includes("claude-desktop-settings"), false);
-});
-
-test("model discovery merges configured Claude models without rewriting their invocation IDs", () => {
-  const settingsDirectory = mkdtempSync(path.join(tmpdir(), "agentmesh-claude-models-"));
+test("model discovery returns exactly the models Claude is configured with", () => {
+  const settingsDirectory = mkdtempSync(path.join(tmpdir(), "agentmesh-claude-configured-"));
   const settingsPath = path.join(settingsDirectory, "settings.json");
   test.after(() => rmSync(settingsDirectory, { recursive: true, force: true }));
   writeFileSync(settingsPath, JSON.stringify({
     env: {
-      ANTHROPIC_DEFAULT_OPUS_MODEL: "zz-claude-opus-5-5[1M]",
-      ANTHROPIC_DEFAULT_OPUS_MODEL_NAME: "zz-claude-opus-5-5",
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5",
+      ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5-5[1m]",
+      ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-5[1m]",
+      ANTHROPIC_DEFAULT_FABLE_MODEL: "claude-fable-5[1m]",
+      ANTHROPIC_DEFAULT_OPUS_MODEL_NAME: "display-name-is-not-a-model",
       ANTHROPIC_AUTH_TOKEN: "not-a-model",
     },
   }));
 
-  const claude = discoverAdapterModels("claude", {
-    runCli: true,
-    modelConfigPath: settingsPath,
-    commandPathResolver: (command) => command === "claude" ? "/tmp/fake-claude" : undefined,
-    commandRunner: () => ({
-      status: 0,
-      stdout: "claude-opus-5",
-      stderr: "",
-    }),
-  });
+  const claude = discoverAdapterModels("claude", { runCli: true, modelConfigPath: settingsPath });
 
   assert.equal(claude.status, "discovered");
-  assert.ok(claude.models.includes("claude-opus-5"));
-  assert.ok(claude.models.includes("zz-claude-opus-5-5[1M]"));
-  assert.equal(claude.models.includes("zz-claude-opus-5-5"), false);
-  assert.equal(claude.models.includes("not-a-model"), false);
+  assert.equal(claude.source, "adapter-cli");
+  assert.deepEqual(claude.models, [
+    "claude-fable-5[1m]",
+    "claude-haiku-5-5",
+    "claude-opus-5-5[1m]",
+    "claude-sonnet-5-5[1m]",
+  ]);
+});
+
+test("model discovery for an unconfigured Claude falls back to its built-in aliases", () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "agentmesh-claude-empty-"));
+  test.after(() => rmSync(directory, { recursive: true, force: true }));
+  const settingsPath = path.join(directory, "settings.json");
+  writeFileSync(settingsPath, JSON.stringify({ env: {} }));
+
+  const claude = discoverAdapterModels("claude", { runCli: true, modelConfigPath: settingsPath });
+
+  assert.equal(claude.status, "discovered");
+  assert.deepEqual(claude.models, ["fable", "haiku", "opus", "sonnet"]);
 });
 
 test("model discovery merges local model settings for every CLI adapter", () => {
@@ -367,6 +347,10 @@ test("OpenCode model discovery never starts a shared 2.x service or falls back o
 });
 
 test("model discovery covers every Studio agent tool explicitly", () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "agentmesh-discovery-coverage-"));
+  test.after(() => rmSync(directory, { recursive: true, force: true }));
+  const claudeSettings = path.join(directory, "settings.json");
+  writeFileSync(claudeSettings, JSON.stringify({ env: { ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-5" } }));
   const adapters = [
     "codex-cli",
     "claude-code-cli",
@@ -379,7 +363,7 @@ test("model discovery covers every Studio agent tool explicitly", () => {
     const hook = modelDiscoveryHook(adapter);
     const discovery = discoverAdapterModels(adapter, {
       runCli: true,
-      commandPathResolver: (command) => command === "claude" ? "/tmp/fake-claude" : undefined,
+      ...(adapter === "claude-code-cli" ? { modelConfigPath: claudeSettings } : {}),
       commandRunner: (command) => {
         invokedCommands.set(adapter, command);
         if (adapter === "codex-cli") {
@@ -388,9 +372,6 @@ test("model discovery covers every Studio agent tool explicitly", () => {
             stdout: JSON.stringify({ models: [{ slug: "gpt-5.5", visibility: "list" }] }),
             stderr: "",
           };
-        }
-        if (adapter === "claude-code-cli") {
-          return { status: 0, stdout: "claude-opus-4-7\n", stderr: "" };
         }
         if (adapter === "antigravity-cli") {
           return { status: 0, stdout: "Claude Sonnet 4.6 (Thinking)\n", stderr: "" };
@@ -413,8 +394,7 @@ test("model discovery covers every Studio agent tool explicitly", () => {
     Array.from(invokedCommands.entries()).sort(),
     [
       ["antigravity-cli", ["agy", "models"]],
-      ["claude-code-cli", ["strings", "/tmp/fake-claude"]],
-      ["codex-cli", ["codex", "debug", "models", "--bundled"]],
+      ["codex-cli", ["codex", "debug", "models"]],
       ["opencode-cli", ["opencode", "models", "--standalone"]],
     ],
   );

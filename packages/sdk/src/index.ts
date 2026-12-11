@@ -952,7 +952,7 @@ function workspaceCompatibilityDiagnostics(
 ): WorkspaceCompatibilityDiagnostics {
   const compatibilityPath = path.join(path.resolve(workspace), WORKSPACE_COMPATIBILITY_RELATIVE_PATH);
   const base = {
-    current_runtime_version: options.runtimeVersion ?? "1.0.2",
+    current_runtime_version: options.runtimeVersion ?? "1.0.3",
     current_entrypoint: options.entrypoint ?? "cli",
     compatibility_path: compatibilityPath,
   };
@@ -1790,5 +1790,4 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export * from "./rooms.js";
 export type { ConversationView, ConversationCommand, ConversationToolCall, ConversationApproval, ConversationQuestion, ConversationEvent, ConversationNotice, ConversationTimelineEntry, ConversationTimelinePage, Receipt, MessageEvidence, MessageExecution, ConversationExecutionRoot, ExecutionConfigure, ExecutionPreview, ExecutionApplied, ExecutionRootCommand, ExecutionRootResults, ExecutionRootStatus } from "./client.js";

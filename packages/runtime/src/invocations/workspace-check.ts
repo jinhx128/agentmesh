@@ -3,7 +3,7 @@ import { accessSync, constants, lstatSync, readdirSync, realpathSync } from "nod
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { publishRoomFile, readRoomFile, roomDirectory } from "../rooms/transactions.js";
+import { publishStorageFile, readStorageFile, storageDirectory } from "../fs/transactions.js";
 import { captureExecutionBoundary } from "./execution-boundary.js";
 import { invocationDiagnostic } from "./process.js";
 import { startResourceInvocation } from "./resource-invocation.js";
@@ -66,10 +66,10 @@ export async function runWorkspaceCheck(options: WorkspaceCheckOptions): Promise
   // mutate an unauthorized target that contains the authority workspace.
   if (authorityRelative === "" || (authorityRelative !== ".." && !authorityRelative.startsWith(`..${path.sep}`) && !path.isAbsolute(authorityRelative))) throw new Error("execution boundary rejected: target overlaps authority workspace");
   const permits = options.permits ?? new InvocationResourcePermits();
-  const authority = roomDirectory(workspace, [".agentmesh"], true);
+  const authority = storageDirectory(workspace, [".agentmesh"], true);
   const executable = realpathSync(registration.command), initialStamp = stamp(executable);
   accessSync(executable, constants.X_OK);
-  const executableHash = hash(readRoomFile(executable));
+  const executableHash = hash(readStorageFile(executable));
   if (stamp(executable) !== initialStamp) throw new Error("registered executable changed during capture");
   const boundary = captureExecutionBoundary({ target: options.target, authorityPaths: [authority, permits.directory, registration.command, process.execPath, fileURLToPath(new URL("../../../../", import.meta.url)), ...(options.authorityPaths ?? [])] });
   const assertAuthority = () => {
@@ -122,8 +122,8 @@ export async function runWorkspaceCheck(options: WorkspaceCheckOptions): Promise
       diagnostics: processResult.diagnostics, failureHash, createdAt: new Date().toISOString(),
       lifecycle: { spawned: processResult.spawned, closeConfirmed: processResult.closeConfirmed, timedOut: processResult.timedOut, cancelled: processResult.cancelled, overflow: processResult.overflow, observerFailed: processResult.observerFailed, stopReason: processResult.stopReason },
     });
-    const directory = roomDirectory(workspace, [".agentmesh", "workspace-checks"], true);
-    if (!publishRoomFile(path.join(directory, result.id + ".json"), JSON.stringify(result))) throw new Error("workspace check result identity collision");
+    const directory = storageDirectory(workspace, [".agentmesh", "workspace-checks"], true);
+    if (!publishStorageFile(path.join(directory, result.id + ".json"), JSON.stringify(result))) throw new Error("workspace check result identity collision");
     return { ...result, beforeCheckpoint, afterCheckpoint };
   } finally {
     // release() retains claims whenever the real process group is still unknown.

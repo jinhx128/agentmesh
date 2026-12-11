@@ -131,6 +131,8 @@ export function assertHistoryGrantExpansion(previous: HistoryGrant, next: Histor
 }
 export const ConversationSchema = z.strictObject({
   schemaVersion: z.literal(CONVERSATION_SCHEMA_VERSION), id: Id, workspaceId: Id, title: Text,
+  /** The title was derived automatically; the coordinator may replace it with a short summary on the first request. */
+  titleAuto: z.boolean().optional(),
   permissionMode: ConversationPermissionModeSchema.optional(),
   /** Whether commands members run may reach the network. Absent: on for workspace write, off for read-only; full access is always on. */
   commandNetwork: z.boolean().optional(),
@@ -141,6 +143,8 @@ export const ConversationSchema = z.strictObject({
   /** How long each new request may run, all its calls together. Absent: the 30-minute default. */
   requestDurationMs: z.number().int().min(300000).max(1800000).optional(),
   state: z.enum(["active", "paused", "deleted"]), primaryParticipantId: Id, primaryRevision: Revision, primaryCoordination: z.boolean().optional(),
+  /** Let the primary coordinator decide which selected members actually take part. Absent: off. */
+  coordinatorAutoParticipation: z.boolean().optional(),
   pendingControl: z.strictObject({ kind: z.enum(["pause", "delete"]), requestId: Id, requestedAt: z.string().datetime(), state: z.enum(["stopping", "waiting_reconcile"]) }).optional(),
   participants: z.array(ConversationParticipantSchema).min(1), historyGrants: z.array(HistoryGrantSchema),
   providerSessionBindings: z.array(ProviderSessionBindingSchema),
@@ -254,7 +258,8 @@ export const ConversationSchema = z.strictObject({
         || route.mode === "coordinated" && (!message.addressedParticipantIds.some(id => id !== route.coordinatorParticipantId) && !(route.version === 2 && message.retryOfExecutionId)
           || !conversation.participants.some(p => p.id === route.coordinatorParticipantId)
           || route.version === 2 && route.coordinatorSource !== "primary" && (!message.addressedParticipantIds.includes(route.coordinatorParticipantId)
-            || route.coordinatorSource === "first_selected" && message.addressedParticipantIds[0] !== route.coordinatorParticipantId))
+            || route.coordinatorSource === "first_selected" && message.addressedParticipantIds[0] !== route.coordinatorParticipantId)
+          || route.coordinatorAutoParticipation && route.version === 2 && route.coordinatorSource !== "primary")
         || !effective || effective.length !== expected.length || effective.some((id, i) => id !== expected[i])
         || message.deliveries?.some(delivery => !expected.includes(delivery.participantId)))
         ctx.addIssue({ code: "custom", path: ["transport", "messages"], message: "frozen routing or delivery scope mismatch" });
@@ -269,7 +274,7 @@ export const ConversationSchema = z.strictObject({
 });
 export type Conversation = z.infer<typeof ConversationSchema>;
 export const CreateConversationInputSchema = z.strictObject({
-  workspaceId: Id, title: Text, mode: z.enum(["single", "team"]), primaryParticipantIndex: z.number().int().nonnegative(), primaryCoordination: z.boolean().optional(),
+  workspaceId: Id, title: Text, titleAuto: z.boolean().optional(), mode: z.enum(["single", "team"]), primaryParticipantIndex: z.number().int().nonnegative(), primaryCoordination: z.boolean().optional(), coordinatorAutoParticipation: z.boolean().optional(),
   permissionMode: ConversationPermissionModeSchema.optional(), confirmedFullAccess: z.boolean().optional(), commandNetwork: z.boolean().optional(), confirmChanges: z.boolean().optional(),
   participants: z.array(z.strictObject({ profileId: Id, name: Text, responsibility: Text.optional(), profile: ConversationProfileSchema.optional(), permissionMode: ConversationPermissionModeSchema.optional() })).min(1).max(32),
 }).superRefine((input, ctx) => {

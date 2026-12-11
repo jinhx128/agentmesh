@@ -4,16 +4,19 @@ export interface PermitRecoveryRecord {
   owner: { pid: number; host: string; start: string | null } | null;
   process: { pid: number; host: string; start: string | null } | null;
   resources: Array<{ path: string; dev: number; ino: number; identityMatches: boolean }>;
-  canRelease: boolean; reason: string;
+  canRelease: boolean; canStop: boolean; reason: string;
 }
 export interface MemberRecoveryView {
   state: "missing" | "new" | "ready" | "pending" | "blocked"; hash: string | null; epoch: number | null;
   attemptId: string | null; canReplace: boolean; reason: string; publicMessageCount: number;
 }
 export type PermitReleaseInput = { id: string; expectedHash: string; requestId: string; evidence: string };
+export type PermitStopInput = { id: string; expectedHash: string };
+export interface PermitStopResult { stopped: true; id: string; groupGone: boolean; signals: Array<"SIGTERM" | "SIGKILL"> }
 export const recoveryApi = (client: StudioApiClient) => ({
   permits: () => client.getJson<{ claims: PermitRecoveryRecord[] }>("/api/recovery/permits"),
   release: (input: PermitReleaseInput) => client.postJson<{ released: true; id: string; requestId: string }>("/api/recovery/permits/release", input),
+  stop: (input: PermitStopInput) => client.postJson<PermitStopResult>("/api/recovery/permits/stop", input),
 });
 
 type RecoveryStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;

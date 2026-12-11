@@ -6,7 +6,7 @@ import type { StudioAgentListPayload } from "./agent-lifecycle.js";
 import type { StudioAdvancedSettingsPayload } from "./advanced-settings.js";
 import type { StudioIntegrationsReport, StudioIntegrationOptions } from "./integrations.js";
 import type { InvocationResourcePermits } from "@agentmesh/runtime/src/invocations/resource-permits.js";
-import type { RoomMemberRecovery } from "@agentmesh/runtime/src/rooms/member-session.js";
+import type { RoomMemberRecovery } from "@agentmesh/runtime/src/member-sessions/member-session.js";
 import type { ConversationTool, ConversationToolModels } from "@agentmesh/runtime/src/conversations/tools.js";
 
 export interface StudioDiscoveryInputs {

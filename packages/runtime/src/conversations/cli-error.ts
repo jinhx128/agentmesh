@@ -1,5 +1,5 @@
 import { stripVTControlCharacters } from "node:util";
-import { redactRoomContext } from "../rooms/context.js";
+import { redactRoomContext } from "../member-sessions/context.js";
 
 // A diagnostic is display-only. It must never affect session ownership, retry or tool execution.
 const limit = 500;

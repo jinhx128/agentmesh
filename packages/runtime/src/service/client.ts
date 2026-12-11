@@ -25,14 +25,15 @@ function sameIdentity(value: Record<string, unknown>, endpoint: RuntimeServiceEn
     && value.protocolVersion === endpoint.protocolVersion && value.dataVersion === endpoint.dataVersion;
 }
 export async function requestRuntimeService<T = any>(endpoint: RuntimeServiceEndpoint, options: {
-  path: string; method?: string; body?: unknown; timeoutMs?: number;
+  path: string; method?: string; body?: unknown; timeoutMs?: number; foreignVersion?: boolean;
 }): Promise<T> {
   if (!/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(endpoint.url) || new URL(endpoint.url).origin !== endpoint.url
       || !options.path.startsWith("/") || options.path.startsWith("//") || options.path.includes("#") || options.path.includes("\\")
       || new URL(`${endpoint.url}${options.path}`).origin !== endpoint.url) {
     throw new Error("Runtime requests require a literal loopback origin and relative route.");
   }
-  if (endpoint.protocolVersion !== RUNTIME_PROTOCOL_VERSION || endpoint.dataVersion !== RUNTIME_DATA_VERSION) throw new Error("Runtime service version mismatch.");
+  // Only stopping an owner of another version may talk to it; the endpoint still mirrors its record.
+  if (!options.foreignVersion && (endpoint.protocolVersion !== RUNTIME_PROTOCOL_VERSION || endpoint.dataVersion !== RUNTIME_DATA_VERSION)) throw new Error("Runtime service version mismatch.");
   const response = await fetch(`${endpoint.url}${options.path}`, {
     method: options.method ?? "GET", headers: runtimeServiceHeaders(endpoint),
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -74,18 +75,19 @@ function discovery(options: RuntimeServiceLocation): RuntimeOwnerRecord | null {
   }
   catch (error) { if (missing(error)) return null; throw error; }
 }
-async function handshake(record: RuntimeOwnerRecord, timeoutMs?: number): Promise<RuntimeServiceStatus> {
-  compatible(record);
+async function handshake(record: RuntimeOwnerRecord, timeoutMs?: number, foreign = false): Promise<RuntimeServiceStatus> {
+  if (!foreign) compatible(record);
   if (ownerState(record) !== "live") throw new Error("Runtime owner process identity cannot be verified.");
   const endpoint = endpointFor(record, "read");
-  const status = await requestRuntimeService<RuntimeServiceStatus>(endpoint, { path: "/api/v1/service/status", timeoutMs });
+  const status = await requestRuntimeService<RuntimeServiceStatus>(endpoint, { path: "/api/v1/service/status", timeoutMs, foreignVersion: foreign });
   if (status.state !== "running" || !sameIdentity(status as unknown as Record<string, unknown>, endpoint)
       || status.pid !== record.owner.pid || status.url !== record.url || !Number.isSafeInteger(status.clients) || status.clients! < 0) {
     throw new Error("Runtime identity handshake mismatch.");
   }
   // Do not pass arbitrary server fields or credentials into public status.
   return { state: "running", instanceId: record.instanceId, epoch: record.epoch, protocolVersion: record.protocolVersion,
-    dataVersion: record.dataVersion, url: endpoint.url, pid: record.owner.pid, clients: status.clients, stopping: status.stopping === true };
+    dataVersion: record.dataVersion, url: endpoint.url, pid: record.owner.pid, clients: status.clients, stopping: status.stopping === true,
+    ...(record.build ? { build: record.build } : {}) };
 }
 /** Observe an existing owner without starting a runtime or registering a lease. */
 type InboxHead = { workspaceId: string; conversationId: string; sequence: number };
@@ -115,7 +117,9 @@ export async function statusRuntimeService(options: RuntimeServiceLocation = {})
   catch { return { state: "unavailable", reason: "Runtime owner discovery cannot be safely verified." }; }
   if (!record) return { state: "absent" };
   try { return await handshake(record, options.timeoutMs); }
-  catch { return { state: "unavailable", instanceId: record.instanceId, epoch: record.epoch, reason: "Runtime owner could not complete the authenticated identity/version handshake." }; }
+  catch { return { state: "unavailable", instanceId: record.instanceId, epoch: record.epoch, dataVersion: record.dataVersion,
+    reason: "Runtime owner could not complete the authenticated identity/version handshake.",
+    ...(record.build ? { build: record.build } : {}) }; }
 }
 function checkedEntrypoint(entrypoint: string, label: string): string {
   if (!path.isAbsolute(entrypoint)) throw new Error(`${label} must be an absolute path.`);
@@ -185,9 +189,12 @@ export async function dispatchRuntimeCliCommand(
 export async function stopRuntimeService(options: RuntimeServiceLocation = {}): Promise<boolean> {
   const record = discovery(options);
   if (!record) return false;
-  await handshake(record, options.timeoutMs);
+  // An explicit stop is the upgrade escape hatch: a version-mismatched owner is still stopped,
+  // because otherwise a detached old service would keep running the previous build.
+  const foreign = record.protocolVersion !== RUNTIME_PROTOCOL_VERSION || record.dataVersion !== RUNTIME_DATA_VERSION;
+  await handshake(record, options.timeoutMs, foreign);
   const result = await requestRuntimeService<{ stopped: boolean }>(endpointFor(record, "control"), {
-    path: "/api/v1/service/stop", method: "POST", timeoutMs: options.timeoutMs ?? 15_000,
+    path: "/api/v1/service/stop", method: "POST", timeoutMs: options.timeoutMs ?? 15_000, foreignVersion: foreign,
   });
   if (result.stopped !== true) throw new Error("Runtime stop handshake failed.");
   const deadline = performance.now() + duration(options.timeoutMs);

@@ -1,5 +1,15 @@
 import { execFile, spawnSync } from "node:child_process";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -27,6 +37,8 @@ export interface AgentMeshCliReport {
   installed: boolean;
   path?: string;
   source: ProviderToolResolutionSource;
+  /** True when the PATH-visible command is the shim AgentMesh.app installed. */
+  app_managed: boolean;
   installed_version: string;
   latest_version: string;
   status: "missing" | "current" | "update_available" | "unknown";
@@ -61,6 +73,7 @@ export async function detectAgentMeshCli(
     installed,
     ...(resolution.path ? { path: resolution.path } : {}),
     source: resolution.source,
+    app_managed: resolution.path ? isAppCommandLineToolShim(resolution.path) : false,
     installed_version: installedVersion,
     latest_version: latestVersion,
     status: cliStatus(installed, installedVersion, latestVersion),
@@ -109,6 +122,146 @@ export async function installLatestAgentMeshCli(
       stderr: operation.stderr,
     },
   };
+}
+
+/** Marker line every command-line-tool shim written by AgentMesh.app contains. */
+export const AGENTMESH_CLI_SHIM_MARKER = "AgentMesh.app command-line tool";
+
+export interface AppCommandLineToolOptions {
+  /** Absolute path of the CLI entrypoint bundled with the app. */
+  cliEntrypoint?: string;
+  /** Node runtime bundled with the app; without it the shim falls back to `node` from PATH. */
+  nodePath?: string;
+  /** Directory that receives the `agentmesh` shim. Defaults to ~/.local/bin. */
+  binDirectory?: string;
+  homeDir?: string;
+}
+
+export interface AppCommandLineToolPaths {
+  binDirectory: string;
+  shimPath: string;
+  cliEntrypoint?: string;
+  nodePath?: string;
+}
+
+export interface AppCommandLineToolShimResult {
+  path: string;
+  /** True when PATH resolves `agentmesh` to this shim. */
+  active: boolean;
+  resolved_path?: string;
+  path_warning?: string;
+}
+
+export interface AppCommandLineToolInstallResult {
+  report: AgentMeshCliReport;
+  shim: AppCommandLineToolShimResult;
+}
+
+export function appCommandLineToolPaths(options: AppCommandLineToolOptions): AppCommandLineToolPaths {
+  const binDirectory = options.binDirectory ?? path.join(options.homeDir ?? os.homedir(), ".local", "bin");
+  return {
+    binDirectory,
+    shimPath: path.join(binDirectory, "agentmesh"),
+    ...(options.cliEntrypoint ? { cliEntrypoint: options.cliEntrypoint } : {}),
+    ...(options.nodePath ? { nodePath: options.nodePath } : {}),
+  };
+}
+
+/** The shim runs the app-bundled Node and CLI, so it keeps working without a global npm install. */
+export async function installAppCommandLineTool(
+  options: AgentMeshCliManagementOptions & AppCommandLineToolOptions,
+): Promise<AppCommandLineToolInstallResult> {
+  if (!options.cliEntrypoint || !existsSync(options.cliEntrypoint)) {
+    throw new Error(`AgentMesh.app CLI entrypoint is missing: ${options.cliEntrypoint ?? "(not provided)"}`);
+  }
+  const paths = appCommandLineToolPaths(options);
+  if (existsSync(paths.shimPath) && !isAppCommandLineToolShim(paths.shimPath)) {
+    throw new Error(
+      `已有其他 agentmesh 命令占用 ${paths.shimPath}，它不是 AgentMesh.app 安装的。请先移除该文件再重试。`,
+    );
+  }
+  mkdirSync(paths.binDirectory, { recursive: true });
+  writeFileSync(paths.shimPath, appCommandLineToolShim(paths), { mode: 0o755 });
+  chmodSync(paths.shimPath, 0o755);
+  const report = await detectAgentMeshCli(options);
+  const shimReal = realpathOrSelf(paths.shimPath);
+  const resolvedReal = report.path ? realpathOrSelf(report.path) : undefined;
+  const active = resolvedReal === shimReal;
+  return {
+    report,
+    shim: {
+      path: paths.shimPath,
+      active,
+      ...(report.path ? { resolved_path: report.path } : {}),
+      ...(active ? {} : {
+        path_warning: `PATH 中的 agentmesh 仍解析到 ${report.path ?? "缺失"}；请把 ${paths.binDirectory} 放到 PATH 前面。`,
+      }),
+    },
+  };
+}
+
+export function uninstallAppCommandLineTool(
+  options: { binDirectory?: string; homeDir?: string },
+): { removed: boolean; path: string } {
+  const paths = appCommandLineToolPaths(options);
+  if (!existsSync(paths.shimPath)) {
+    return { removed: false, path: paths.shimPath };
+  }
+  if (!isAppCommandLineToolShim(paths.shimPath)) {
+    throw new Error(`${paths.shimPath} 不是 AgentMesh.app 安装的命令行工具，未删除。`);
+  }
+  rmSync(paths.shimPath, { force: true });
+  return { removed: true, path: paths.shimPath };
+}
+
+function isAppCommandLineToolShim(filePath: string): boolean {
+  try {
+    return readFileSync(filePath, "utf-8").slice(0, 400).includes(`# ${AGENTMESH_CLI_SHIM_MARKER}`);
+  } catch {
+    return false;
+  }
+}
+
+function appCommandLineToolShim(paths: AppCommandLineToolPaths): string {
+  const lines = [
+    "#!/bin/sh",
+    `# ${AGENTMESH_CLI_SHIM_MARKER}`,
+    "# Installed by AgentMesh.app. Delete this file to stop using the bundled CLI.",
+    `CLI=${shellSingleQuote(paths.cliEntrypoint ?? "")}`,
+  ];
+  if (paths.nodePath) lines.push(`NODE=${shellSingleQuote(paths.nodePath)}`);
+  lines.push(
+    'if [ ! -f "$CLI" ]; then',
+    '  echo "AgentMesh.app CLI 不存在：$CLI" >&2',
+    '  echo "请重新打开 AgentMesh.app 并再次安装命令行工具。" >&2',
+    "  exit 127",
+    "fi",
+  );
+  if (paths.nodePath) {
+    lines.push(
+      'if [ ! -x "$NODE" ]; then',
+      '  echo "AgentMesh.app 的 Node 运行时不存在：$NODE" >&2',
+      '  echo "请重新打开 AgentMesh.app 并再次安装命令行工具。" >&2',
+      "  exit 127",
+      "fi",
+      'exec "$NODE" "$CLI" "$@"',
+    );
+  } else {
+    lines.push('exec node "$CLI" "$@"');
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+function shellSingleQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+function realpathOrSelf(filePath: string): string {
+  try {
+    return realpathSync(filePath);
+  } catch {
+    return filePath;
+  }
 }
 
 function resolveDesktopCommand(command: string, options: AgentMeshCliManagementOptions) {

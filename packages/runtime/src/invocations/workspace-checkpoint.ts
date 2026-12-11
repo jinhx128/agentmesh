@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { publishRoomFile, readRoomFile, roomDirectory } from "../rooms/transactions.js";
+import { publishStorageFile, readStorageFile, storageDirectory } from "../fs/transactions.js";
 import { InvocationResourcePermits, type InvocationResourcePermit } from "./resource-permits.js";
 import { captureWorkspaceSnapshot, WorkspaceSnapshotSchema } from "./workspace-snapshot.js";
 
@@ -25,10 +25,10 @@ export class WorkspaceCheckpointService {
     this.storageWorkspace = realpathSync(options.storageWorkspace ?? workspace);
     this.permits = options.permits ?? new InvocationResourcePermits();
   }
-  private directory(create = false) { return roomDirectory(this.storageWorkspace, [".agentmesh", "workspace-checkpoints"], create); }
+  private directory(create = false) { return storageDirectory(this.storageWorkspace, [".agentmesh", "workspace-checkpoints"], create); }
   read(id: string): WorkspaceCheckpoint {
     Hash.parse(id);
-    const checkpoint = WorkspaceCheckpointSchema.parse(JSON.parse(readRoomFile(path.join(this.directory(), id + ".json")).toString("utf8")));
+    const checkpoint = WorkspaceCheckpointSchema.parse(JSON.parse(readStorageFile(path.join(this.directory(), id + ".json")).toString("utf8")));
     const { id: actual, ...evidence } = checkpoint;
     if (actual !== id || hash(evidence) !== id || checkpoint.snapshot.root.path !== this.workspace) throw new Error("invalid checkpoint hash or workspace identity");
     return checkpoint;
@@ -46,7 +46,7 @@ export class WorkspaceCheckpointService {
       const evidence = this.observe(permit, options);
       const checkpoint = { ...evidence, id: hash(evidence) };
       const file = path.join(directory, checkpoint.id + ".json");
-      if (!publishRoomFile(file, JSON.stringify(checkpoint))) {
+      if (!publishStorageFile(file, JSON.stringify(checkpoint))) {
         if (JSON.stringify(this.read(checkpoint.id)) !== JSON.stringify(checkpoint)) throw new Error("checkpoint identity collision");
       }
       return checkpoint;

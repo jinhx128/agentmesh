@@ -20,7 +20,8 @@ export interface DraftAddressing {
 }
 export const composerRoutingVersion = (value: ConversationView) => value.capabilities?.routingVersions?.includes(2) ? 2 : 1;
 function coordinationExpectation(value: ConversationView) {
-  return value.primaryCoordination === undefined ? {} : { expectedPrimaryCoordination: value.primaryCoordination };
+  return { ...(value.primaryCoordination === undefined ? {} : { expectedPrimaryCoordination: value.primaryCoordination }),
+    ...(value.coordinatorAutoParticipation === undefined ? {} : { expectedCoordinatorAutoParticipation: value.coordinatorAutoParticipation }) };
 }
 export function initialConversationCommand(value: ConversationView, text: string, attachmentIds: string[] = []): ConversationCommand {
   const plan = /^\/先出方案(?:\s+|$)/.exec(text.trimStart());
@@ -36,7 +37,7 @@ export function composerRoute(value: ConversationView, selected: string[], overr
   const peerRound = canChooseRoundCoordinator(version, selected, primary, value.primaryCoordination);
   const manual = peerRound && override && selected.includes(override) && value.participants.some(p => p.id === override && p.enabled) ? override : undefined;
   const primaryRound = value.primaryCoordination === undefined && version === 1 ? selected.length > 1
-    : selected.some(id => id !== primary) && (value.primaryCoordination || selected.includes(primary));
+    : selected.some(id => id !== primary) && (selected.includes(primary) || value.primaryCoordination === true && selected.length > 1);
   const coordinator = peerRound ? manual ?? selected[0] : primaryRound ? primary : undefined;
   return { coordinator, manual, attachmentRecipients: [...new Set(coordinator ? [coordinator, ...selected] : selected.length ? selected : [primary])] };
 }

@@ -191,6 +191,19 @@ export function createRuntimeCliWorkerHandler(options: RuntimeCliWorkerOptions):
         const records = await journal.records(recordsRoute[1] === "calls" ? "call" : "run", url.searchParams.get("workspaceId") ?? undefined, recordsRoute[2]);
         json(response, recordsRoute[2] && !records.length ? 404 : 200, recordsRoute[2] && !records.length ? { code: "NOT_FOUND" } : { records }); return true;
       }
+      if (recordsRoute && request.method === "DELETE" && journal) {
+        const workspaceId = url.searchParams.get("workspaceId"), recordId = recordsRoute[2];
+        if (!workspaceId || !recordId) { json(response, 400, { code: "INVALID_ACTIVITY" }); return true; }
+        const kind = recordsRoute[1] === "calls" ? "call" : "run";
+        try {
+          await journal.remove(kind, workspaceId, recordId);
+          json(response, 200, { deleted: true, kind, id: recordId, workspaceId });
+        } catch (error) {
+          const code = error instanceof ActivityError ? error.code : "DELETE_FAILED";
+          json(response, code === "ACTIVITY_NOT_FOUND" ? 404 : code === "ACTIVITY_RUNNING" ? 409 : 400, { code });
+        }
+        return true;
+      }
       if (![ROUTE, "/api/v1/calls/execute", "/api/v1/runs/execute"].includes(url.pathname)) return false;
       if (request.method !== "POST") { json(response, 405, { error: "Method not allowed." }); return true; }
       if (stopping) { json(response, 503, { error: "Runtime service is draining." }); return true; }

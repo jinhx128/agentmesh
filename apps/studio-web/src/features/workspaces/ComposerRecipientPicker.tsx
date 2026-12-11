@@ -1,7 +1,7 @@
 import { NativeSelect, Popover } from "@mantine/core";
 import { useState } from "react";
 import { canChooseRoundCoordinator, type DraftAddressing } from "./composer.js";
-import { PrimaryCoordinationSwitch } from "./PrimaryCoordinationSwitch.js";
+import { CoordinatorAutoParticipationSwitch } from "./CoordinatorAutoParticipationSwitch.js";
 import { HelpHint } from "./HelpHint.js";
 
 interface Selection {
@@ -9,9 +9,10 @@ interface Selection {
     mentionIds: string[];
     coordinatorParticipantId?: string;
     coordination?: boolean;
+    autoParticipation?: boolean;
 }
 
-export function ComposerRecipientPicker({ choices, participantIds, mentionIds, coordinatorParticipantId, routingVersion, primaryId, coordination, lockWhenCoordinated, showSwitch, switchDisabled, routingLabel, onApply }: {
+export function ComposerRecipientPicker({ choices, participantIds, mentionIds, coordinatorParticipantId, routingVersion, primaryId, coordination, autoParticipation, lockWhenCoordinated, showParticipationSwitch, participationSwitchDisabled, routingLabel, onApply }: {
     choices: { id: string; name: string; enabled: boolean }[];
     participantIds: string[];
     mentionIds: string[];
@@ -19,11 +20,12 @@ export function ComposerRecipientPicker({ choices, participantIds, mentionIds, c
     routingVersion: 1 | 2;
     primaryId: string;
     coordination?: boolean;
+    autoParticipation?: boolean;
     lockWhenCoordinated: boolean;
-    showSwitch: boolean;
-    switchDisabled: boolean;
+    showParticipationSwitch: boolean;
+    participationSwitchDisabled: boolean;
     routingLabel: string;
-    onApply: (options: DraftAddressing, coordination?: boolean) => Promise<void>;
+    onApply: (options: DraftAddressing, coordination?: boolean, autoParticipation?: boolean) => Promise<void>;
 }) {
     const [draft, setDraft] = useState<Selection & { original: Selection }>();
     const [applying, setApplying] = useState(false);
@@ -37,7 +39,7 @@ export function ComposerRecipientPicker({ choices, participantIds, mentionIds, c
     };
     const changeOpened = (opened: boolean) => {
         if (opened) {
-            const original = { participantIds, mentionIds, coordinatorParticipantId, coordination };
+            const original = { participantIds, mentionIds, coordinatorParticipantId, coordination, autoParticipation };
             setDraft({ ...original, original });
         } else if (draft) {
             // If the roster changed while the menu was open, preserve v2 IDs so the composer can show the conflict.
@@ -45,11 +47,12 @@ export function ComposerRecipientPicker({ choices, participantIds, mentionIds, c
             const changed = ids.length !== draft.original.participantIds.length || ids.some((id, index) => id !== draft.original.participantIds[index])
                 || draft.mentionIds.length !== draft.original.mentionIds.length;
             const changeLead = draft.coordinatorParticipantId !== draft.original.coordinatorParticipantId;
-            const changeCoordination = showSwitch && draft.coordination !== draft.original.coordination && draft.coordination !== coordination;
-            if (changed || changeCoordination || changeLead) {
-                if (changeCoordination) setApplying(true);
+            const changeAuto = showParticipationSwitch && draft.autoParticipation !== draft.original.autoParticipation && draft.autoParticipation !== autoParticipation;
+            if (changed || changeAuto || changeLead) {
+                if (changeAuto) setApplying(true);
                 void onApply({ ...(changed ? { participantIds: ids, mentionIds: draft.mentionIds.filter(id => ids.includes(id)) } : {}),
-                    ...(changeLead ? { coordinatorParticipantId: draft.coordinatorParticipantId } : {}) }, changeCoordination ? draft.coordination : undefined).finally(() => setApplying(false));
+                    ...(changeLead ? { coordinatorParticipantId: draft.coordinatorParticipantId } : {}) }, undefined,
+                    changeAuto ? draft.autoParticipation : undefined).finally(() => setApplying(false));
             }
         }
     };
@@ -62,17 +65,17 @@ export function ComposerRecipientPicker({ choices, participantIds, mentionIds, c
                     <small>{draft.participantIds.filter(id => choices.some(member => member.id === id && member.enabled)).length}/{choices.filter(member => member.enabled).length}</small>
                 </div>
                 <div className="composer-recipient-coordination">
-                    {showSwitch ? <>
-                        <PrimaryCoordinationSwitch checked={draft.coordination === true} routingVersion={routingVersion} disabled={switchDisabled} onChange={coordination => edit({ coordination })}/>
-                        <HelpHint label="开启后本轮由主 Agent 统一协调，成员勾选会被锁定。"/>
-                    </> : <small>留空时发给主 Agent</small>}
+                    <small>默认由主 Agent 协调；只 @ 一位成员时由该成员直接回答。</small>
                 </div>
+                {showParticipationSwitch && draft.coordination === true && <div className="composer-recipient-coordination">
+                    <CoordinatorAutoParticipationSwitch checked={draft.autoParticipation === true} disabled={participationSwitchDisabled} onChange={autoParticipation => edit({ autoParticipation })}/>
+                    <HelpHint label="被选成员是候选，由协调者决定谁真正参与；只 @ 一位成员时仍由该成员处理。"/>
+                </div>}
                 <div className="composer-recipient-list">
                     {choices.map(({ id, name, enabled }) => {
-                        const locked = draft.coordination && lockWhenCoordinated && id === primaryId;
                         const selected = draft.participantIds.includes(id);
-                        return <label key={id} className="composer-recipient-row" title={locked ? "主 Agent 全程协调已开启" : name}>
-                            <input type="checkbox" checked={locked || selected} disabled={locked || (!enabled && !selected)} onChange={() => edit({ participantIds: selected ? draft.participantIds.filter(value => value !== id) : [...draft.participantIds, id],
+                        return <label key={id} className="composer-recipient-row" title={name}>
+                            <input type="checkbox" checked={selected} disabled={!enabled && !selected} onChange={() => edit({ participantIds: selected ? draft.participantIds.filter(value => value !== id) : [...draft.participantIds, id],
                                 mentionIds: draft.mentionIds.filter(value => value !== id) })}/>
                             <span>{name}{id === primaryId && <small>主</small>}</span><i aria-hidden="true"/>
                         </label>;

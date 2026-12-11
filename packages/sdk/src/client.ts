@@ -1,18 +1,19 @@
 import { createHash, randomUUID } from "node:crypto";
 
 export const PROTOCOL_VERSION = 1;
-export const DATA_VERSION = 1;
+// Kept equal to RUNTIME_DATA_VERSION in packages/runtime/src/service/types.ts.
+export const DATA_VERSION = 2;
 export interface ServiceEndpoint { url: string; token: string; instanceId: string; epoch: number; protocolVersion: number; dataVersion: number }
 export interface Workspace { id: string; path: string; dev: number; ino: number; volumeId?: string; birthtimeMs?: number; label: string; enabled?: boolean }
 export interface ConversationProfile { toolId: string; model: string; reasoningEffort: string }
 export type ConversationPermissionMode = "read-only" | "workspace-write" | "full-access";
-export interface MessageRoutingOptions { planOnly?: boolean; expectedPrimaryCoordination?: boolean; coordinatorParticipantId?: string; routingVersion?: 1 | 2; expectedPrimaryRevision?: number; inputMessageIds?: string[]; attachmentIds?: string[] }
-export type MessageRouting = { version: 1 | 2; mode: "direct"; primaryRevision: number } | { version: 1; mode: "coordinated"; coordinatorParticipantId: string; primaryRevision: number }
-  | { version: 2; mode: "coordinated"; coordinatorParticipantId: string; coordinatorSource: "primary" | "first_selected" | "explicit"; primaryRevision: number };
+export interface MessageRoutingOptions { planOnly?: boolean; expectedPrimaryCoordination?: boolean; expectedCoordinatorAutoParticipation?: boolean; coordinatorParticipantId?: string; routingVersion?: 1 | 2; expectedPrimaryRevision?: number; inputMessageIds?: string[]; attachmentIds?: string[] }
+export type MessageRouting = { version: 1 | 2; mode: "direct"; primaryRevision: number } | { version: 1; mode: "coordinated"; coordinatorParticipantId: string; coordinatorAutoParticipation?: boolean; primaryRevision: number }
+  | { version: 2; mode: "coordinated"; coordinatorParticipantId: string; coordinatorSource: "primary" | "first_selected" | "explicit"; coordinatorAutoParticipation?: boolean; primaryRevision: number };
 export interface ControlCapabilityStatus { state: "unverified" | "running" | "verified" | "failed"; code?: string }
 export interface CreateConversation {
   permissionMode?: ConversationPermissionMode; confirmedFullAccess?: boolean;
-  workspaceId: string; title: string; mode: "single" | "team"; primaryParticipantIndex: number; primaryCoordination?: boolean; commandNetwork?: boolean; confirmChanges?: boolean;
+  workspaceId: string; title: string; titleAuto?: boolean; mode: "single" | "team"; primaryParticipantIndex: number; primaryCoordination?: boolean; coordinatorAutoParticipation?: boolean; commandNetwork?: boolean; confirmChanges?: boolean;
   participants: Array<{ profileId: string; name: string; permissionMode?: ConversationPermissionMode; responsibility?: string; profile?: { toolId: string; model: string; reasoningEffort: string } }>;
 }
 export interface Receipt { conversationId: string; revision: number; sequence: number; messageId?: string; controlState?: "stopping" | "paused" | "deleted" | "waiting_reconcile" }
@@ -33,11 +34,11 @@ export type ExecutionCommand = "call" | "run" | "flow.run" | "flow.dispatch" | "
 export interface FileGrant {participantId:string;path:string;kind:"file"|"directory";access:"read"|"edit";epoch?:number}
 export type ConversationCommand = { kind: "permission.set"; permissionMode: ConversationPermissionMode; confirmedFullAccess?: boolean; confirmChanges?: boolean }
   | { kind: "member.permission.set"; participantId: string; permissionMode: ConversationPermissionMode | null; confirmedFullAccess?: boolean; confirmChanges?: boolean | null }| ({ kind: "send" | "intent.submit"; text: string; participantIds?: string[] } & MessageRoutingOptions) | { kind: "intent.resolve"; messageId: string; decision: "chat" | "work.create" | "retry_classification" | "confirm_control"; participantIds?: string[]; expectedWorkRevision?: number; expectedAuthorityRevision?: number; expectedResultRevision?: number }
-  | { kind: "pause" | "resume" | "delete" } | { kind: "retry"; messageId: string; replacement?: { participantId: string; expectedEpoch: number } }
+  | { kind: "pause" | "resume" | "delete" } | { kind: "title.set"; title: string } | { kind: "retry"; messageId: string; replacement?: { participantId: string; expectedEpoch: number } }
   | { kind: "execution.retryCoordinated"; executionId: string }
   | { kind: "execution.control"; executionId: string; action: "pause" | "resume" | "cancel"; expectedExecutionRevision: number; text?: string; allowance?: { calls: number; durationMs: number } }
   | { kind: "message.edit"; messageId: string; text: string } | { kind: "message.cancel"; messageId: string }
-  | { kind: "message.revise"; planOnly?: boolean; messageId: string; expectedMessageRevision: number; text: string; participantIds: string[]; attachmentIds: string[]; coordinatorParticipantId?: string; routingVersion: 1 | 2; expectedPrimaryRevision: number; expectedPrimaryCoordination?: boolean }
+  | { kind: "message.revise"; planOnly?: boolean; messageId: string; expectedMessageRevision: number; text: string; participantIds: string[]; attachmentIds: string[]; coordinatorParticipantId?: string; routingVersion: 1 | 2; expectedPrimaryRevision: number; expectedPrimaryCoordination?: boolean; expectedCoordinatorAutoParticipation?: boolean }
   | { kind: "message.deliver"; messageId: string }
   | ({ kind: "request.close"; expectedRequestRevision: number } & ({ executionId: string; workItemId?: never } | { workItemId: string; executionId?: never }))
   | { kind: "invite"; confirmedFullAccess?: boolean; participant: { profileId: string; name: string; permissionMode?: ConversationPermissionMode; responsibility?: string; profile?: { toolId: string; model: string; reasoningEffort: string } }; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }
@@ -45,6 +46,7 @@ export type ConversationCommand = { kind: "permission.set"; permissionMode: Conv
   | { kind: "attachment.add"; attachment: { id: string; name: string; mimeType: string; size: number; contentHash: string; source: unknown; permissions: Array<{ participantId: string; access: "read" | "edit" }> } }
   | { kind: "attachment.permissions"; attachmentId: string; expectedPermissionRevision: number; permissions: Array<{ participantId: string; access: "read" | "edit" }>; replaceSessions?: Array<{ participantId: string; expectedEpoch: number }> }
   | { kind: "coordination.set"; enabled: boolean }
+  | { kind: "participation.set"; enabled: boolean }
   | { kind: "network.set"; commandNetwork: boolean }
   | { kind: "member.execution.set"; participantId: string; commandNetwork?: boolean | null; confirmChanges?: boolean | null; userExtensions?: boolean }
   | { kind: "confirm.set"; confirmChanges: boolean }
@@ -83,7 +85,7 @@ export interface ConversationView {
   id: string; workspaceId: string; title: string; state: "active" | "paused" | "deleted"; revision: number;
   pendingControl?: { kind: "pause" | "delete"; requestId: string; requestedAt: string; state: "stopping" | "waiting_reconcile" };
   executionRootId?:string|null; executionRoot?:{id:string;path:string;kind:"source"|"worktree"};
-  primaryParticipantId: string; primaryRevision: number; primaryCoordination?: boolean;
+  primaryParticipantId: string; primaryRevision: number; primaryCoordination?: boolean; coordinatorAutoParticipation?: boolean;
   /** Each new request's run time, all its calls together; absent means 5 minutes. */
   requestDurationMs?: number;
   capabilities?: { routingVersions: number[]; messageRevisions?: boolean };

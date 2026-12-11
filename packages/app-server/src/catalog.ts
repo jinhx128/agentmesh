@@ -5,7 +5,7 @@ import {
 } from "@agentmesh/sdk";
 import { loadConfigWithSources } from "@agentmesh/runtime/src/config.js";
 import {
-  listPresets,
+  listPresetsWithDiagnostics,
   presetSearchDirs,
 } from "@agentmesh/runtime/src/preset/registry.js";
 import { realpathSync } from "node:fs";
@@ -83,8 +83,7 @@ export function readStudioCatalog(options: StudioCatalogOptions = {}): StudioCat
   const agentResult = readSdkJsonArray("agents", () => listAgents(readOptions));
   const workflowResult = readSdkJsonArray("workflows", () =>
     listWorkflows(readOptions).map((workflow) => workflowDetailOrSummary(workflow.workflowId, workflow, readOptions)));
-  const presetResult = readSdkJsonArray("presets", () =>
-    listPresets(presetSearchDirs(cwd, options.configPath), cwd, options.configPath));
+  const presetResult = readPresetCatalog(presetSearchDirs(cwd, options.configPath), cwd, options.configPath);
   const mcpResult = readMcpConfig(readOptions);
   const agents = agentResult.items
     .map(catalogAgent)
@@ -181,6 +180,27 @@ function readSdkJsonArray(
       items: [],
       diagnostics: [{ target, message: error instanceof Error ? error.message : String(error) }],
     };
+  }
+}
+
+function readPresetCatalog(
+  presetDirs: ReturnType<typeof presetSearchDirs>,
+  cwd: string,
+  configPath?: string,
+): { items: unknown[]; diagnostics: StudioCatalogDiagnostic[] } {
+  try {
+    const result = listPresetsWithDiagnostics(presetDirs, cwd, configPath);
+    return {
+      items: result.presets,
+      diagnostics: result.diagnostics.map(diagnostic => ({
+        target: "presets" as const,
+        message: diagnostic.message.includes(diagnostic.path)
+          ? diagnostic.message
+          : `${path.basename(diagnostic.path)}: ${diagnostic.message}`,
+      })),
+    };
+  } catch (error) {
+    return { items: [], diagnostics: [{ target: "presets", message: error instanceof Error ? error.message : String(error) }] };
   }
 }
 

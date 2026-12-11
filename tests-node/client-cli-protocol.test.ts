@@ -144,3 +144,39 @@ test("activity preflight distinguishes no spawn from unknown and rejects a missi
     assert.equal(spawns, 1);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("deleting an activity record removes its journal and artifacts, and refuses a running one", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "agentmesh-activity-remove-")));
+  try {
+    const authority = path.join(root, "runtime"), workspace = path.join(root, "workspace");
+    mkdirSync(workspace, { recursive: true });
+    const journal = createActivityJournal(authority), store = new ConversationStorage({ root: authority });
+    const registered = await store.openWorkspace(workspace);
+    const result = { stdout: "ok", stderr: "", exitCode: 0, truncated: false, status: "completed" as const };
+    const request = { command: "call" as const, args: ["--agent", "probe"], cwd: workspace, requestId: "remove-call" };
+    await journal.execute(request, async () => result);
+    const completed = (await journal.records("call", registered.id))[0];
+    assert.ok(completed.createdAt && !Number.isNaN(Date.parse(completed.createdAt)), "records expose a start time for day grouping");
+    const artifactDir = path.join(await store.activityRoot(registered.id), "calls", completed.id);
+    mkdirSync(artifactDir, { recursive: true, mode: 0o700 });
+    writeFileSync(path.join(artifactDir, "stdout.txt"), "artifact", { mode: 0o600 });
+    writeFileSync(path.join(artifactDir, "call.json"), JSON.stringify({ created_at: "2026-01-02T03:04:05.000Z" }), { mode: 0o600 });
+    assert.equal((await journal.records("call", registered.id))[0].createdAt, "2026-01-02T03:04:05.000Z", "the artifact clock wins over the journal file time");
+    await journal.remove("call", registered.id, completed.id);
+    assert.equal((await journal.records("call", registered.id)).length, 0);
+    assert.equal(existsSync(artifactDir), false);
+    await assert.rejects(journal.remove("call", registered.id, completed.id), /ACTIVITY_NOT_FOUND/);
+
+    let release: (() => void) | undefined;
+    const running = journal.execute({ ...request, requestId: "remove-running" }, () => new Promise(resolve => { release = () => resolve(result); }));
+    let live: Awaited<ReturnType<typeof journal.records>> = [];
+    for (let attempt = 0; attempt < 40 && !live.length; attempt += 1) {
+      await new Promise(resolve => setTimeout(resolve, 25));
+      live = (await journal.records("call", registered.id)).filter(record => record.status === "running");
+    }
+    assert.equal(live.length, 1);
+    await assert.rejects(journal.remove("call", registered.id, live[0].id), /ACTIVITY_RUNNING/);
+    release?.();
+    await running;
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

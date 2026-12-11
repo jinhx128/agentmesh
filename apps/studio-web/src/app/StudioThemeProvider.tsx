@@ -1,4 +1,5 @@
 import {
+  Button,
   ComboboxOption,
   Drawer,
   MantineProvider,
@@ -11,30 +12,81 @@ import {
 import type { ReactElement, ReactNode } from "react";
 import { comboboxOptionClickCapture, comboboxOptionMouseDown } from "./combobox-pointer.js";
 
-const agentmeshCyan: MantineColorsTuple = [
-  "#e9fbfc",
-  "#d7f6f8",
-  "#adebf0",
-  "#7ddde5",
-  "#58cad6",
-  "#3eb8c8",
-  "#2699a8",
-  "#207b88",
-  "#1f6570",
-  "#1d535c",
+// 石墨珊瑚：全部色阶只在这里定义，styles.css 的 --studio-* 只引用 --mantine-color-*。
+// 中性色保持中性灰（不带米黄）；主色是偏红的珊瑚，白底对比度 5.07:1；危险色用玫紫与之拉开色相。
+const agentmeshCoral: MantineColorsTuple = [
+  "#fdf0ee",
+  "#fbe0dc",
+  "#f5c1b9",
+  "#ee9d92",
+  "#e57b6f",
+  "#d95b4f",
+  "#c4403a",
+  "#a2322d",
+  "#802723",
+  "#5f1c19",
+];
+
+const neutralGray: MantineColorsTuple = [
+  "#fafafa",
+  "#f4f4f5",
+  "#ececed",
+  "#e2e3e5",
+  "#d3d5d8",
+  "#b1b4b9",
+  "#868a91",
+  "#61656c",
+  "#3e4248",
+  "#1c1f23",
+];
+
+// 危险色偏玫红、警告色偏琥珀，和珊瑚主色拉开色相。
+const dangerRose: MantineColorsTuple = [
+  "#fdf1f5",
+  "#fbdfe9",
+  "#f5b9cd",
+  "#ee92b2",
+  "#e46b95",
+  "#d54a7c",
+  "#bb3266",
+  "#992850",
+  "#78203f",
+  "#57172e",
+];
+
+const warningAmber: MantineColorsTuple = [
+  "#fdf7e8",
+  "#fbecc8",
+  "#f6d690",
+  "#efbf57",
+  "#e6a830",
+  "#d4921c",
+  "#b0750f",
+  "#8c5c0d",
+  "#6b460c",
+  "#4e330a",
 ];
 
 const studioFontFamily =
-  "Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif";
+  "Inter, \"PingFang SC\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif";
 
 export const studioTheme = createTheme({
   autoContrast: true,
   cursorType: "pointer",
   colors: {
-    agentmesh: agentmeshCyan,
-    workspace: ["#f7f5fb","#efebf6","#e1d9ee","#c9bddd","#b1a0cc","#9580b8","#7c659f","#695589","#584674","#46365e"],
+    agentmesh: agentmeshCoral,
+    gray: neutralGray,
+    red: dangerRose,
+    orange: warningAmber,
+    yellow: warningAmber,
   },
   components: {
+    // 次要按钮（light 且未指定颜色）用暖灰，珊瑚只留给主要操作和当前位置。
+    Button: Button.extend({
+      vars: (theme, props) => props.variant === "light" && !props.color
+        ? { root: { "--button-bg": "var(--studio-n-2)", "--button-hover": "var(--studio-n-3)", "--button-color": "var(--studio-n-8)" } }
+        : { root: {} },
+    }),
     ComboboxOption: ComboboxOption.extend({
       defaultProps: {
         onMouseDown: comboboxOptionMouseDown,
@@ -78,7 +130,7 @@ export const studioTheme = createTheme({
     fontFamily: studioFontFamily,
     fontWeight: "700",
   },
-  primaryColor: "workspace",
+  primaryColor: "agentmesh",
   primaryShade: {
     light: 6,
     dark: 4,

@@ -7,7 +7,7 @@ import { ConversationProfileSchema, type ConversationProfile } from "@agentmesh/
 import { ConversationExecutor } from "@agentmesh/runtime/src/conversations/executor.js";
 import { NativeConversationRunner } from "@agentmesh/runtime/src/conversations/native-runner.js";
 import { createConversationAttachmentApi } from "@agentmesh/runtime/src/conversations/attachment-api.js";
-import { InvocationResourcePermits, PermitRecoveryInput, PermitRecoveryConflict } from "@agentmesh/runtime/src/invocations/resource-permits.js";
+import { InvocationResourcePermits, PermitRecoveryInput, PermitRecoveryConflict, PermitStopInput } from "@agentmesh/runtime/src/invocations/resource-permits.js";
 import { conversationProfileFailure, validateConversationProfile } from "@agentmesh/runtime/src/conversations/profile-validation.js";
 import { handleStudioRequest } from "./server.js";
 
@@ -17,7 +17,7 @@ const authorityRoot = path.join(path.dirname(runtimeDirectory(process.env.AGENTM
 const discovery = new StudioDiscovery({ maxWorkers: 2, kindTimeoutMs: { conversationTools: 20_000, conversationToolModels: 20_000 } });
 const settingsDiscovery = new StudioDiscovery({ maxWorkers: 8 });
 const settingsRoute = /^\/api\/(?:catalog|compatibility|(?:v1\/(?:agents|settings|workflows|presets|update)(?:\/|$))|desktop\/integrations(?:\/|$))/;
-const legacyActivityReadRoute = /^\/api\/(?:calls|runs)(?:\/[A-Za-z0-9._-]+)?$/;
+const legacyActivityReadRoute = /^\/api\/(?:calls|runs)(?:\/[A-Za-z0-9._-]+)?(?:\/artifacts\/[^/]+)?$/;
 const validateProfile = (profile: ConversationProfile): Promise<ConversationProfile> => validateConversationProfile(
   profile,
   toolId => discovery.read("conversationToolModels", { toolId }),
@@ -72,13 +72,23 @@ const service = await runRuntimeService({
         authorized: true,
         entrypoint: "cli",
         discovery: settingsDiscovery,
-        roomServerId: () => null,
       });
       return true;
     }
     if (route === "/api/recovery/permits" && request.method === "GET") {
       const result = await discovery.read("permitRecovery", {});
       response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify(result)); return true;
+    }
+    if (route === "/api/recovery/permits/stop" && request.method === "POST") {
+      const chunks: Buffer[] = []; let size = 0;
+      for await (const chunk of request) { size += Buffer.byteLength(chunk); if (size > 16 * 1024) { response.writeHead(413); response.end(); return true; } chunks.push(Buffer.from(chunk)); }
+      try {
+        const parsed = PermitStopInput.safeParse(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+        if (!parsed.success) { response.writeHead(400, { "content-type": "application/json" }); response.end(JSON.stringify({ code: "INVALID_RECOVERY_REQUEST" })); return true; }
+        const result = await new InvocationResourcePermits().stopClaim(parsed.data);
+        response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify(result));
+      } catch (error) { response.writeHead(error instanceof PermitRecoveryConflict ? 409 : 503, { "content-type": "application/json" }); response.end(JSON.stringify({ code: "RECOVERY_UNCONFIRMED" })); }
+      return true;
     }
     if (route === "/api/recovery/permits/release" && request.method === "POST") {
       const chunks: Buffer[] = []; let size = 0;

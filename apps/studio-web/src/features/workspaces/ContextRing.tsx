@@ -2,7 +2,7 @@ import { Tooltip } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
 import { formatTokens, type TurnUsage } from "./context-usage.js";
 
-const tone = (percent?: number) => percent === undefined ? "#aab3c2" : percent >= 85 ? "#d9534f" : percent >= 60 ? "#d98b2b" : "#4b74d8";
+const tone = (percent?: number) => percent === undefined ? "var(--studio-n-5)" : percent >= 85 ? "var(--studio-danger-6)" : percent >= 60 ? "var(--studio-warn-6)" : "var(--studio-p-6)";
 const percentOf = (usage: TurnUsage) => usage.contextWindow && usage.contextWindow > 0
   ? Math.min(100, Math.round(usage.inputTokens / usage.contextWindow * 100)) : undefined;
 
@@ -30,7 +30,7 @@ export function ContextRing({ entries, currentId, label }: {
     <Tooltip label={<span style={{ whiteSpace: "nowrap" }}>{label}</span>} position="top" withArrow disabled={open}>
       <button type="button" className="composer-context-ring" aria-label={label} aria-expanded={open} onClick={() => setOpen(value => !value)}>
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
-        <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="#e2e6ee" strokeWidth={stroke}/>
+        <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="var(--studio-n-3)" strokeWidth={stroke}/>
         {percent === undefined
           ? <circle cx={size / 2} cy={size / 2} r={1.6} fill={color}/>
           : <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke={color} strokeWidth={stroke} strokeLinecap="round"

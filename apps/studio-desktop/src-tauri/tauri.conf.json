@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "AgentMesh",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "identifier": "dev.agentmesh.studio",
   "build": {
     "frontendDist": "../shell"
@@ -49,7 +49,8 @@
       "../../../dist-node/packages/skills": "dist-node/packages/skills",
       "../../../dist-node/apps/studio-desktop/runtime-node_modules": "dist-node/node_modules",
       "../../../package.json": "package.json",
-      "../../../packages/skills/agentmesh-skill": "packages/skills/agentmesh-skill"
+      "../../../packages/skills/agentmesh-skill": "packages/skills/agentmesh-skill",
+      "icons/icon.png": "icons/icon.png"
     },
     "macOS": {
       "minimumSystemVersion": "12.0",

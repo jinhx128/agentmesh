@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { parseRoomTurnResult, roomControlBlocksWork, RoomActionReceiptSchema, RoomTurnResultSchema, type RoomState } from "@agentmesh/core";
-import { RoomService, type RoomActor } from "../rooms/service.js";
-import { redactRoomContext } from "../rooms/context.js";
-import { RoomCommandError } from "../rooms/tasks.js";
-import type { RoomEventDraft } from "../rooms/store.js";
-import { roomWaitTargetIsValid } from "../rooms/wakeups.js";
-import { decodeRoomReferences, RoomReferenceError } from "../rooms/references.js";
+import { RoomService, type RoomActor } from "../member-sessions/service.js";
+import { redactRoomContext } from "../member-sessions/context.js";
+import { RoomCommandError } from "../member-sessions/tasks.js";
+import type { RoomEventDraft } from "../member-sessions/store.js";
+import { roomWaitTargetIsValid } from "../member-sessions/wakeups.js";
+import { decodeRoomReferences, RoomReferenceError } from "../member-sessions/references.js";
 
 export type RoomTurnActor = Extract<RoomActor, {kind:"member"}>;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");

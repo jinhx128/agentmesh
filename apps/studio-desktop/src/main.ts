@@ -8,17 +8,27 @@ import {
 
 const rawArgs = process.argv.slice(2);
 const launchJson = rawArgs.includes("--launch-json");
+const STARTUP_TIMEOUT_MS = 30_000;
+let startupTimeout: NodeJS.Timeout | undefined;
 try {
   const options = parseStudioDesktopArgs(rawArgs.filter(arg => arg !== "--launch-json"));
   // The parser stays attached while startup runs so commands following the
   // handshake in the same pipe chunk cannot be lost.
   const input = launchJson ? desktopInput() : undefined;
+  // A hung host start must not leave the window on its splash forever; the Desktop
+  // supervisor only relaunches after this process exits.
+  startupTimeout = setTimeout(() => {
+    reportError(new Error("Timed out starting the AgentMesh App Server."));
+    exitAfterFailure();
+  }, STARTUP_TIMEOUT_MS);
+  startupTimeout.unref();
   const launchToken = await input?.token;
   const cursorFile = launchJson && process.platform === "darwin" && process.env.AGENTMESH_DOCK_CURSOR_FILE;
   const dockBadge = cursorFile ? { cursorFile, display: (unread: number) => console.log(JSON.stringify({ event: "agentmesh_dock_badge", unread })),
     // The shell shows a system notification and bounces the Dock icon when its window is not in front.
     attention: (notice: { id: string; title: string; body: string }) => console.log(JSON.stringify({ event: "agentmesh_attention", id: notice.id, title: notice.title, body: notice.body })) } : undefined;
   const started = await startStudioDesktopHost({ ...options, dockBadge, ...(launchToken ? { token: launchToken } : {}) });
+  clearTimeout(startupTimeout);
   if (input) {
     console.log(serializeStudioDesktopLaunchEvent(started));
     input.attach(started);
@@ -32,7 +42,15 @@ try {
     process.stdin.pause();
     void started.stop().then(() => process.stdin.destroy()).catch(reportError);
   });
-} catch (error) { reportError(error); }
+} catch (error) { clearTimeout(startupTimeout); reportError(error); exitAfterFailure(); }
+
+function exitAfterFailure(): void {
+  process.exitCode = 1;
+  // The launch handshake resumes stdin, which alone keeps the event loop alive.
+  process.stdin.destroy();
+  // A pending host start may still hold handles; a failed launch must exit.
+  setTimeout(() => process.exit(1), 250).unref();
+}
 
 function reportError(error: unknown): void {
   const message = error instanceof Error ? error.message : String(error);

@@ -168,6 +168,16 @@ function hasUnknownExecution(value: Conversation): boolean {
 function hasActiveExecution(value: Conversation): boolean {
   return !!value.turns?.some(turn => ["starting", "running"].includes(turn.state) && !manuallyClosedTurn(value, turn)) || !!value.transport?.messages.some(message => !manuallyClosedMessage(value, message) && message.status === "running" && (!message.deliveries || message.deliveries.some(delivery => ["starting", "running"].includes(delivery.state))));
 }
+/** A conversation that would keep running or start member calls on its own: what quitting the Desktop app stops. */
+export function conversationBusy(value: Conversation): boolean {
+  if (value.state !== "active") return false;
+  if (hasActiveExecution(value)) return true;
+  if (value.pendingControl || value.transport?.queue.frozen) return false;
+  return !!value.executions?.some(execution => execution.state === "active" && !execution.manualClose)
+    || !!value.transport?.messages.some(message => !message.supersededBy && !manuallyClosedMessage(value, message)
+      && (message.status === "queued" || message.status === "running" || message.intentStatus === "classifying"))
+    || !!value.work?.some(work => work.goal.state === "active");
+}
 function cancelQueuedMessages(value: Conversation): void {
   for (const message of value.transport?.messages ?? []) if (message.status === "queued") {
     message.status = "cancelled"; message.disposition = "cancelled";

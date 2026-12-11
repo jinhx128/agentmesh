@@ -69,7 +69,8 @@ export async function runRuntimeService(options: RunRuntimeServiceOptions = {}):
     const now = performance.now();
     for (const [id, lease] of clients) if (lease.expiresAt <= now) clients.delete(id);
   };
-  const identity = { instanceId: record.instanceId, epoch: record.epoch, protocolVersion: record.protocolVersion, dataVersion: record.dataVersion };
+  const identity = { instanceId: record.instanceId, epoch: record.epoch, protocolVersion: record.protocolVersion, dataVersion: record.dataVersion,
+    ...(record.build ? { build: record.build } : {}) };
   const status = () => {
     purgeLeases();
     return { ...identity, state: "running", url: record.url, pid: record.owner.pid, clients: clients.size, stopping };

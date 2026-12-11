@@ -33,7 +33,7 @@ export function PermissionMenu({ value, disabled, onChange }: {
 }) {
   const label = value ? permissionLevels[value].label : "沿用原设置";
   return <Menu position="top-start" shadow="md" width={320} withinPortal>
-    <Menu.Target><button type="button" className="composer-routing-trigger" disabled={disabled} aria-label={`模式：${label}`}>{label}</button></Menu.Target>
+    <Menu.Target><button type="button" className="composer-routing-trigger composer-permission-trigger" disabled={disabled} aria-label={`模式：${label}`}>{label}</button></Menu.Target>
     <Menu.Dropdown className="session-permission-menu">
       <Menu.Label>模式</Menu.Label>
       {levelChoices.map(level => {
@@ -41,7 +41,7 @@ export function PermissionMenu({ value, disabled, onChange }: {
         return <Menu.Item key={level} className="session-permission-option" aria-current={selected || undefined}
           onClick={() => { if (!selected) onChange(level); }} rightSection={selected && <CheckIcon size={14}/>}>
           <strong>{permissionLevels[level].label}</strong>
-          <Text size="xs" c={selected ? "workspace.8" : "dimmed"}>{permissionLevels[level].description}</Text>
+          <Text size="xs" c={selected ? "agentmesh.8" : "dimmed"}>{permissionLevels[level].description}</Text>
         </Menu.Item>;
       })}
     </Menu.Dropdown>
@@ -68,7 +68,7 @@ export function MemberPermissionSelect({ value, sessionLevel, toolId, disabled, 
   const follower = sessionLevel ? `跟随团队（${permissionLevels[sessionLevel].label}）` : "跟随团队";
   const data = [{ value: "follow", label: follower, note: sessionLevel && native?.[sessionLevel] },
     ...levels.map(level => ({ value: level, label: permissionLevels[level].label, note: native?.[level] ?? permissionLevels[level].description }))];
-  return <MemberSelect label="操作权限" comboboxProps={memberDropdown} disabled={disabled} value={value ?? "follow"} data={data}
+  return <MemberSelect label="权限模式" comboboxProps={memberDropdown} disabled={disabled} value={value ?? "follow"} data={data}
     renderOption={optionWithNote as never} onChange={next => onChange(levels.find(level => level === next))}/>;
 }
 

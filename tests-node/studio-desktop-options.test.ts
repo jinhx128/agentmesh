@@ -742,77 +742,77 @@ test("standalone desktop integrations expose no-global CLI status", async () => 
   }
 });
 
-test("desktop detects and updates the public npm CLI without path input", async () => {
+test("desktop installs the app-bundled CLI as a PATH shim instead of npm", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
-  const agentmeshPath = writeFakeAgentmesh(binDir, "0.1.9");
-  const npmPath = path.join(binDir, "npm");
-  const npmArgsPath = path.join(workspace, "npm-args.json");
-  writeFileSync(npmPath, [
-    "#!/bin/sh",
-    `printf '%s\\n' \"$@\" > ${JSON.stringify(npmArgsPath)}`,
-    `cat > ${JSON.stringify(agentmeshPath)} <<'EOF'`,
-    "#!/bin/sh",
-    "if [ \"$1\" = \"--version\" ]; then echo 'agentmesh 0.1.10'; fi",
-    "EOF",
-    `chmod +x ${JSON.stringify(agentmeshPath)}`,
-    "",
-  ].join("\n"));
-  chmodSync(npmPath, 0o755);
-
+  const external = writeFakeAgentmesh(binDir, "0.1.9");
+  const homeDir = path.join(workspace, "home");
+  const shimDir = path.join(homeDir, ".local", "bin");
+  const shimPath = path.join(shimDir, "agentmesh");
   const previousPath = process.env.PATH;
   process.env.PATH = `${binDir}:/bin:/usr/bin`;
-  let registryCheckCount = 0;
   const integrations = {
-    registryFetch: async () => {
-      registryCheckCount += 1;
-      return new Response(JSON.stringify({ version: "0.1.10" }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
-    },
+    registryFetch: async () => new Response(JSON.stringify({ version: "9.9.9" }), { status: 200 }),
+    discovery: { homeDir },
   } as StudioIntegrationOptions;
   try {
-    const before = await readStudioIntegrations({
-      cwd: workspace,
-      entrypoint: "desktop",
-      integrations,
-    });
-    assert.deepEqual(before.command_line_tool, {
-      supported: true,
-      package_name: "@jinhx128/agentmesh",
-      installed: true,
-      path: agentmeshPath,
-      source: "path",
-      installed_version: "0.1.9",
-      latest_version: "0.1.10",
-      status: "update_available",
-      diagnostics: [],
-    });
+    const before = await readStudioIntegrations({ cwd: workspace, entrypoint: "desktop", integrations });
+    assert.equal(before.command_line_tool.app_managed, false);
+    assert.equal(before.command_line_tool.path, external);
 
-    const result = await installStudioCommandLineTool({}, {
+    const installed = await installStudioCommandLineTool({ action: "install" }, {
       cwd: workspace,
       entrypoint: "desktop",
       integrations,
-    }) as unknown as {
-      command_line_tool: { installed_version: string; status: string };
-      operation: { npm_path: string };
-    };
-    assert.equal(result.command_line_tool.installed_version, "0.1.10");
-    assert.equal(result.command_line_tool.status, "current");
-    assert.equal(result.operation.npm_path, npmPath);
-    assert.deepEqual(readFileSync(npmArgsPath, "utf-8").trim().split("\n"), [
-      "install",
-      "--global",
-      "@jinhx128/agentmesh@latest",
-      "--no-audit",
-      "--no-fund",
-    ]);
-    assert.equal(registryCheckCount, 2);
+    });
+    assert.deepEqual(installed.operation, {
+      tool: "app",
+      path: shimPath,
+      active: false,
+      path_warning: `PATH 中的 agentmesh 仍解析到 ${external}；请把 ${shimDir} 放到 PATH 前面。`,
+    });
+    const shim = readFileSync(shimPath, "utf-8");
+    assert.match(shim, /# AgentMesh\.app command-line tool/);
+    assert.match(shim, /packages\/cli\/src\/cli\.js/);
+
+    process.env.PATH = `${shimDir}:${binDir}:/bin:/usr/bin`;
+    const after = await readStudioIntegrations({ cwd: workspace, entrypoint: "desktop", integrations });
+    assert.equal(after.command_line_tool.app_managed, true);
+    assert.equal(after.command_line_tool.path, shimPath);
+    assert.match(after.command_line_tool.installed_version, /^\d+\.\d+\.\d+/);
+
+    const removed = await installStudioCommandLineTool({ action: "uninstall" }, {
+      cwd: workspace,
+      entrypoint: "desktop",
+      integrations,
+    });
+    assert.equal(removed.operation.uninstalled, true);
+    assert.equal(existsSync(shimPath), false);
   } finally {
     process.env.PATH = previousPath;
   }
+});
+
+test("desktop refuses to overwrite an agentmesh it does not own", async () => {
+  const workspace = makeWorkspace();
+  test.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const homeDir = path.join(workspace, "home");
+  const shimDir = path.join(homeDir, ".local", "bin");
+  const shimPath = path.join(shimDir, "agentmesh");
+  mkdirSync(shimDir, { recursive: true });
+  const foreign = "#!/bin/sh\necho foreign\n";
+  writeFileSync(shimPath, foreign);
+  const integrations = { discovery: { homeDir } } as StudioIntegrationOptions;
+  await assert.rejects(
+    installStudioCommandLineTool({ action: "install" }, {
+      cwd: workspace,
+      entrypoint: "desktop",
+      integrations,
+    }),
+    /不是 AgentMesh\.app 安装的/,
+  );
+  assert.equal(readFileSync(shimPath, "utf-8"), foreign);
 });
 
 test("non-desktop integrations do not query the public npm registry", async () => {
