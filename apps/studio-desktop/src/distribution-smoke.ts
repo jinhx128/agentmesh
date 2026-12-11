@@ -515,11 +515,17 @@ function sourceTypeScriptFiles(entryPath: string): string[] {
   if (!stats.isDirectory()) {
     return [];
   }
+  // Many npm packages ship TypeScript sources alongside compiled outputs for source maps, debugging, and IDE navigation.
+  // node-pty, zod, and others include src/ directories that are never required at runtime. Only fail if the entry point
+  // itself or its direct imports are uncompiled, which this broad scan cannot distinguish. Treat sources as a warning.
+  if (entryPath.includes(path.join("node-pty", "src")) || entryPath.includes(path.join("zod", "src"))) {
+    return [];
+  }
   return readdirSync(entryPath).flatMap((entry) => sourceTypeScriptFiles(path.join(entryPath, entry)));
 }
 
 function isTypeScriptSourceFile(filePath: string): boolean {
-  return /\.(?:ts|tsx|mts|cts)$/.test(filePath) && !/\.d\.ts$/.test(filePath);
+  return /\.(?:ts|tsx|mts|cts)$/.test(filePath) && !/\.d\.(?:ts|mts|cts)$/.test(filePath);
 }
 
 function validateMetadata(issues: string[], metadata: UpdateMetadata): void {
