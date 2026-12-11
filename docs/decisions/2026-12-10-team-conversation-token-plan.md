@@ -289,7 +289,7 @@
 - 阶段目标：只处理 P1 基线证明量大、且用户已决策的项。
 - 阶段门禁：每一项都有基线占比数据和用户决策记录；没有则标「不做」。
 
-- [x] ~~P3.1 R5 系列处理：`contextRead` 结果不再重复送给其他成员，读取不再回传本轮已含内容~~
+- [ ] P3.1 R5 系列处理：`contextRead` 结果不再重复送给其他成员，读取不再回传本轮已含内容（实现与测试已完成，**外审未通过**，状态 `needs_decision`，见进度记录第 9 轮）
   - Slice：`P3.1`
   - 依赖：P1.3 的结论（R5、R5b、R5c 三个场景的基线数据）
   - 文件：`context.ts`（历史选择层，**不动 `visibleConversationMessages`**）、`context-read.ts`、`prompt.ts`
@@ -318,8 +318,9 @@
       - 第 6 轮（`02b52b6`）：4 Must / 0 Should / 0 Nit，VERDICT: FAIL —— ①`93ca078` 写入的 v2 回执可能含从未送达的记录 ID，升级后仍被当作已知；②回滚脚本按内容形状识别目标，会误改 `activity/ws/calls/...` 等无关 JSON；③目标文件不可读时脚本仍退出 0；④写失败会遗留 `.tmp`，而旧版存储会拒绝列出该会话目录。修复：本提交（回执升到 v3，加载 v2 回执时整批 id 不信任、允许一次重发；回滚只认 `workspaces/<ws>/conversations/*.json` 与 `activity/<ws>/conversation-sessions/<key>/context-delivery.json`；遍历/读取/解析失败抛 `RollbackError` 并让 CLI 退出非零；写入改为 storage 兼容的 `.名字.<uuid>.tmp` + 文件与父目录 fsync，失败即删除临时文件，并清理遗留临时文件；v2/v3 回执都写回 v1）。
       - 第 7 轮（`a74a8d9`）：10 Must / 1 Should，VERDICT: FAIL —— 四条旧 Must 的核心修复成立，但①`8c38b0a` 起写出的 **v1** 回执同样含误确认的记录；②回滚把 v2 的不可信 ID 原样写回 v1；③路径正则匹配绝对路径后缀，`calls/.../workspaces/ws/conversations/c.json` 会被误改；④遗留临时文件清理先于路径判断，且没有持有存储事务锁；⑤单次 `writeSync` 短写会用片段替换原文件；⑥合法的无 `transport` 会话被判为非会话；⑦`{}`、版本 4、缺 `lastTurnId`、`messages:[null]` 能静默通过；⑧目标路径是符号链接/目录时被静默跳过；⑨上一版脚本遗留的无前导点临时名未清理；⑩rename 后目录 fsync 失败，重跑不补同步；另有权限位被 umask 屏蔽（Should）。修复：本提交（加载 v1/v2 回执一律不信任消息 ID，只信 v3；回滚改为按数据根下固定层级遍历，会话文件用 `ConversationSchema`、回执用严格 schema 校验，v2 回滚时清空 ID，符号链接/目录/未知版本一律抛 `RollbackError`；写入循环到写满、`fchmod` 恢复权限、两种命名的遗留临时文件都清理，并持有对应的存储事务锁；每个涉及目录无论是否改写都重做目录 fsync）。
       - 第 8 轮（`a7c4743`）：7 Must / 5 Should，VERDICT: FAIL —— ①经过中间提交 `a74a8d9` 写出的 v3 回执含误确认 ID，HEAD 仍信任；②回滚对未续跑的旧 v1 与受污染的 v3 保留 ID；③`<ws>` 是符号链接时回滚会进入链接目标；④回滚不检查属主/权限，而权威存储会拒绝；⑤任意现存目录（如 `scripts`）都能「回滚成功」；⑥回滚不检查同级 `.restore-marker`；⑦claim 目录复用会话文件的临时名匹配式，会误删普通文件，且把任意名字当 claim key；另有枚举在锁外、会话 id/workspace 不核对文件位置、10000 条上限的 `stateKeys`/`materialHashes` 迁移后下一次确认会抛错、写失败不带路径、文档自相矛盾。修复：`a7c4743` 之后的本提交 —— 已核实 v2/v3 只存在于未发布的中间构建（未 push，本机已安装版本不含 P3.1 代码，本机数据里没有 v2/v3 回执和 `runtime` 标记），所以把回执升到 v4，v2/v3 一律不信任 ID，v1 恢复为「已发布格式」（保留 ID，仅带附件记录重选）；回滚改为必须是健康的权威根（有 `manifest.json`、`call-run-index.json`，私有权限、属主一致，沿途不得是符号链接），在父目录事务锁内检查 `.restore-marker`，claim 目录只认 64 位十六进制名，枚举与转换都在锁内，临时文件只清理 `context-delivery.json` 与会话文件各自的两种命名，会话 id/workspace 必须与文件位置一致，所有失败都带路径；v4 回滚保留 ID，v2/v3 清空；`stateKeys`/`materialHashes` 写入时也按 10000 保留最新。
+      - 第 9 轮（`326c1b6`）：**未能取得外审结果**。按失败策略（同 P1.2：重试一次并换 Sol，仍失败则 `needs_decision`，不降级自审）依次尝试：Astra 两次 `fetch failed`；GLM、DeepSeek、Sol 均 `Runtime request rejected (409)`。同时 `agentmesh service status` 显示运行时正常（`running`，1.0.3），`agentmesh doctor --agent a-43b80078` 无诊断，到 `api.openai.com` 可达（HTTP 403 属无凭据的预期响应），故判断为模型线路问题，未触碰 CC Switch 配置。第 8 轮之后的修复（`326c1b6`、`3263b53`）因此**没有外审结论**，P3.1 保持未完成。
     - 已知限制：升级前写入的旧读取结果没有 `runtime` 标记，只能按固定首尾文案识别，且**不参与投递确认**（其中的记录可能被 `latest` 再返回一次）；文本匹配仅用于旧消息的历史可见性。v2、v3 回执只由未发布的中间构建写出，无法区分「真送达」与「被正文形似任务误确认」，加载时整批不信任消息 ID（材料、状态键、轮次计数照旧保留）；已发布的 v1 回执照旧信任，只让带附件的记录重选。**前提**：`0585d86`～`8c38b0a` 之间的未发布构建也写 v1 且按正文确认，与已发布的 v1 无法区分；本机已安装的 1.0.3（构建于 2026-12-11 10:43）不含这些代码，本机没有这类数据，其他机器若运行过这几个中间构建，需要先清掉该会话的 `context-delivery.json` 再升级。代价是中间构建的数据升级后重发一次已知历史，之后由 v4 回执接管。新增字段与回执 v3 使旧版本无法读取新数据，回滚必须运行 `scripts/rollback-conversation-runtime.mjs`（需要先构建）：停应用后对客户端权威目录（`client-v1`）跑一次，再启动旧版本；只需对客户端权威目录跑一次（会话文件与活动回执都在其下）；脚本只处理 `workspaces/<ws>/conversations/*.json` 与 `activity/<ws>/conversation-sessions/<key>/context-delivery.json`，只删除消息的 `runtime`、把 v2/v3/v4 回执写回 v1（v2、v3 的 ID 清空，v4 保留），其他 JSON 不动；任何目标不合法、遍历/读取/解析/写入/目录同步失败都会报路径并以非零退出，可重复运行，遗留的写临时文件会被清理。
-    - 验证（最终）：相关 244 个用例通过（新增 v2/v3 回执失效、v1 保留、满额迁移、回滚范围/权威根校验/restore-marker/符号链接/权限/错位会话/临时文件用例；完整回归首次运行时 `conversation-cancel-resume` 的一条出现过 `REVISION_CONFLICT`，该用例与其辅助函数本轮未改动，单独跑 3 次、整组重跑 1 次均通过，按测试侧「先读版本号再发命令」的竞态记录，未复现、未定位根因；含 `core-contracts`、`message-revision`、`images`），退出码 0；基线五个场景逐字节一致（R5 的 b 提示词 4150 字节，含状态保留带来的 3 字节）。
+    - 验证（最终）：相关 244 个用例通过（新增 v2/v3 回执失效、v1 保留、满额迁移、回滚范围/权威根校验/restore-marker/符号链接/权限/错位会话/临时文件用例；完整回归首次运行时 `conversation-cancel-resume` 的一条出现过 `REVISION_CONFLICT`，该用例与其辅助函数本轮未改动，单独跑 3 次、整组重跑 1 次均通过，失败栈在该用例的 `cancel()`：它先读会话 revision、再带着这个 revision 发取消命令，读与发之间会话 revision 若被推进就会返回 409；这是读代码得到的推断，没有复现也没有验证，根因未确认；含 `core-contracts`、`message-revision`、`images`），退出码 0；基线五个场景逐字节一致（R5 的 b 提示词 4150 字节，含状态保留带来的 3 字节）。
   - 提交：`优化(会话)：读取结果不再重复发送给其他成员`
 
 - [x] ~~P3.2 汇总回复去重（R3，需 D2 确认）~~（D2：保留协作小结，不做）
@@ -384,7 +385,7 @@
 
 ## 9. 当前下一步
 
-- 当前下一步：P2.0、P2.1 已实现并提交，但两者都**缺外审**（Astra / dsf / GLM 今天全部失败），按计划未外审前不标完成；P2.2 已测量并判定不做（§P2.2 进度记录）。下一步：线路恢复后补 P2.0、P2.1 外审，再做 P2.Z 阶段收尾；P1.1、P1.2、P3.1/P3.2 与 P1.Z/P3.Z 仍在其后。
+- 当前下一步：P3.1 的实现、测试与八轮外审的修复都已提交，但第 9 轮外审因四条线路全部失败而**缺结论**，状态 `needs_decision`：要么线路恢复后补审，要么由用户明确接受自查并记录依据。P2.0、P2.1 同样缺外审；P2.2、P3.2 已判定不做。其后是 P2.Z 阶段收尾，以及 P1.1、P1.2、P1.Z、P3.Z。本机测试版 `/Applications/AgentMesh.app` 尚未同步（需先退出 App）。
 
 ## 10. 讨论与决策记录
 
