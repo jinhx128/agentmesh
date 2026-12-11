@@ -912,6 +912,10 @@
   .new-conversation-mode-desc{flex:1 1 auto;min-width:0;white-space:normal}
 }
 .new-conversation-member-flags{display:flex;align-items:center;gap:4px;flex:none}
+.new-conversation-member-remove{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border:0;border-radius:var(--studio-radius-sm);background:transparent;color:var(--studio-n-6);font-size:16px;line-height:1;cursor:pointer;transition:all .12s;padding:0}
+.new-conversation-member-remove:hover{background:var(--studio-n-2);color:var(--studio-n-8)}
+.new-conversation-member-remove:active{background:var(--studio-n-3)}
+.new-conversation-member-remove:focus-visible{outline:2px solid var(--studio-p-7);outline-offset:1px}
 .new-conversation-title-input:hover{background:var(--studio-n-0);border-radius:var(--studio-radius-sm)}
 .new-conversation-auto{flex:none;display:flex;flex-direction:column;padding:2px 16px 4px;border-bottom:1px solid var(--studio-n-2)}
 .new-conversation-auto-switch{position:relative;display:flex;align-items:center;gap:10px;min-width:0;min-height:42px;padding:6px 0;cursor:default}

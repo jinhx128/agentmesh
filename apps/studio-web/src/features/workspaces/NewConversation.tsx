@@ -25,13 +25,14 @@ const newMember = (tools: ToolOption[], permissionMode?: SessionPermissionMode):
   permissionMode,
 });
 
-export function MemberRoster({ members, active, primary, tools, onSelect, onAdd }: {
+export function MemberRoster({ members, active, primary, tools, onSelect, onAdd, onRemove }: {
   members: MemberChoice[];
   active: number;
   primary: number;
   tools: ToolOption[];
   onSelect: (index: number) => void;
   onAdd: () => void;
+  onRemove: (index: number) => void;
 }) {
   const addDisabled = members.length >= MAX_DRAFT_MEMBERS;
   const issue = draftMemberIssue(members);
@@ -61,6 +62,11 @@ export function MemberRoster({ members, active, primary, tools, onSelect, onAdd 
           <span className="new-conversation-member-flags">
             {issue?.index === index && <span className="new-conversation-member-dot" title="需要完善配置" aria-label="需要完善配置"/>}
             {primary === index && <span className="new-conversation-primary-badge">主</span>}
+            {primary !== index && members.length > 1 && (
+              <button type="button" className="new-conversation-member-remove"
+                aria-label="移除该成员" title="移除该成员"
+                onClick={(event) => { event.stopPropagation(); onRemove(index); }}>×</button>
+            )}
           </span>
         </button>;
       })}
@@ -262,7 +268,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
           </div>
         </div>
         <div className="new-conversation-body">
-          <MemberRoster members={members} active={activeMember} primary={primaryIndex} tools={tools} onSelect={setActiveMember} onAdd={addMember}/>
+          <MemberRoster members={members} active={activeMember} primary={primaryIndex} tools={tools} onSelect={setActiveMember} onAdd={addMember} onRemove={removeMember}/>
           <div className="new-conversation-editor">
             <div className="new-conversation-editor-head">
               <span className="new-conversation-editor-title">编辑成员</span>
@@ -270,8 +276,6 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
                 {primaryIndex === activeMember
                   ? <span className="new-conversation-primary-state">✓ 主 Agent</span>
                   : <button type="button" className="new-conversation-set-primary" disabled={busy} onClick={() => setPrimary(String(activeMember))}>设为主 Agent</button>}
-                {primaryIndex !== activeMember && <button type="button" className="new-conversation-remove-member" disabled={busy || members.length <= 1}
-                  title={members.length <= 1 ? "至少保留一位成员" : "移除该成员"} onClick={() => removeMember(activeMember)}>移除</button>}
               </div>
             </div>
             {members[activeMember] ? <div id={`conversation-member-panel-${activeMember}`} role="tabpanel" className="new-conversation-editor-panel"><MemberEditor key={activeMember} layout="panel" plain sessionLevel={level} member={members[activeMember]} tools={tools} client={client} validation={memberIssue?.index === activeMember ? memberIssue : undefined} onChange={next => { setMemberIssue(undefined); setMembers(current => current.map((value, memberIndex) => memberIndex === activeMember ? next : value)); }}/></div> : <Button variant="light" onClick={addMember}>＋ 添加第一位成员</Button>}

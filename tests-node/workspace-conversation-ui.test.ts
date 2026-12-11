@@ -148,7 +148,7 @@ test("new conversation config uses a member roster instead of an explicit team m
     { name: "成员 A", responsibility: "协作成员", toolId: "claude-code-cli", model: "claude-sonnet-5", reasoningEffort: "none" },
     { name: "成员 B", responsibility: "协作成员", toolId: "claude-code-cli", model: "claude-sonnet-5", reasoningEffort: "none" },
   ];
-  const html = renderToStaticMarkup(React.createElement(MemberRoster, { members, active: 0, primary: 0, tools: [{ id: "claude-code-cli", name: "Claude Code", found: true, supported: true, version: "" }], onSelect: () => {}, onAdd: () => {} }));
+  const html = renderToStaticMarkup(React.createElement(MemberRoster, { members, active: 0, primary: 0, tools: [{ id: "claude-code-cli", name: "Claude Code", found: true, supported: true, version: "" }], onSelect: () => {}, onAdd: () => {}, onRemove: () => {} }));
   assert.match(html, /role="tablist"/); assert.match(html, /成员 A/); assert.match(html, /成员 B/); assert.match(html, /aria-label="添加成员"/);
   const { readFileSync } = await import("node:fs");
   const source = readFileSync("apps/studio-web/src/features/workspaces/NewConversation.tsx", "utf8");
@@ -233,7 +233,7 @@ test("new conversation defaults to the most recently used workspace", () => {
 
 test("draft member addition stays clickable until the five-member limit", () => {
   const members = Array.from({ length: 5 }, (_, index) => ({ name: `Member ${index + 1}`, responsibility: "work", toolId: "codex-cli", model: "gpt-6-sol", reasoningEffort: "none" }));
-  const props = { members, active: 0, primary: 0, tools: [], onSelect: () => {}, onAdd: () => {} };
+  const props = { members, active: 0, primary: 0, tools: [], onSelect: () => {}, onAdd: () => {}, onRemove: () => {} };
   const full = renderToStaticMarkup(React.createElement(MemberRoster, props));
   assert.match(full, /aria-label="添加成员"[^>]*title="最多 5 位成员"[^>]*disabled/);
   const belowLimit = renderToStaticMarkup(React.createElement(MemberRoster, { ...props, members: members.slice(0, 4) }));
