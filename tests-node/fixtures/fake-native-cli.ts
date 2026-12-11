@@ -21,15 +21,17 @@ export interface FakeCliOptions {
   reply?: string;
   /** Models the fake OpenCode offers. */
   models?: string[];
+  /** Claude only: remember one native session per id (native-<id>.json), so several members can alternate and each resumes its own. */
+  perSession?: boolean;
 }
 
-const COMMON = (root: string, tool: string, reply: string) => `
+const COMMON = (root: string, tool: string, reply: string, perSession = false) => `
 const fs=require('node:fs'),crypto=require('node:crypto'),a=process.argv.slice(2),root=${JSON.stringify(root)},tool=${JSON.stringify(tool)};
 const has=f=>fs.existsSync(root+'/'+f);
-const file=root+'/native.json';const load=()=>fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):null;
+const fileOf=id=>${perSession} ? root+'/native-'+id+'.json' : root+'/native.json';const load=id=>fs.existsSync(fileOf(id))?JSON.parse(fs.readFileSync(fileOf(id),'utf8')):null;
 const currentOf=input=>input.split('Current user request:\\n').at(-1).split('\\nAuthorized material payloads')[0];
-function record(id,resumed,input){const saved=load(),current=currentOf(input);
-  fs.writeFileSync(file,JSON.stringify({id,seed:saved?.seed||current.includes('SEED_MEMORY')}));
+function record(id,resumed,input){const saved=load(id),current=currentOf(input);
+  fs.writeFileSync(fileOf(id),JSON.stringify({id,seed:saved?.seed||current.includes('SEED_MEMORY')}));
   fs.appendFileSync(root+'/calls.jsonl',JSON.stringify({id,resumed,current,input,cwd:process.cwd(),args:a,shellRoute:!!process.env.TEST_AGENTMESH_TERMINAL_ROUTE,seed:saved?.seed||false})+'\\n');
   return {current,saved};}
 function replyFor(current,input,saved,id){return (${reply});}
@@ -73,13 +75,13 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
 `;
 }
 
-function claude(root: string, reply: string) {
+function claude(root: string, reply: string, perSession = false) {
   return `#!${process.execPath}
-${COMMON(root, "claude-code-cli", reply)}
+${COMMON(root, "claude-code-cli", reply, perSession)}
 if(a.includes('--version')){console.log('2.1.332 (Claude Code)');process.exit(0);}
 if(a.includes('--help')){console.log('--input-format --output-format --permission-mode --permission-prompts --permission-prompt-tool --session-id --resume --settings --setting-sources --strict-mcp-config --disallowedTools --disable-slash-commands');process.exit(0);}
 const opt=n=>{const i=a.findIndex(x=>x===n||x.startsWith(n+'='));return i<0?undefined:a[i].includes('=')?a[i].slice(n.length+1):a[i+1];};
-const resumeId=opt('--resume'),saved0=load(),resumed=resumeId!==undefined;
+const resumeId=opt('--resume'),saved0=load(resumeId),resumed=resumeId!==undefined;
 if(resumed&&(has('missing')||!saved0||saved0.id!==resumeId)){process.stderr.write('No conversation found with session ID: '+resumeId+'\\n');process.exit(1);}
 const id=resumed?resumeId:opt('--session-id');const wire=has('wrong-id')?'foreign-session-12345678':id;
 const emit=v=>process.stdout.write(JSON.stringify(v)+'\\n');let serial=0;const waiting=new Map();
@@ -149,6 +151,6 @@ const NAMES: Record<string, string> = { "codex-cli": "codex", "claude-code-cli":
 export function installFakeNativeCli(bin: string, tool: "codex-cli" | "claude-code-cli" | "opencode-cli", root: string, options: FakeCliOptions = {}): string {
   const reply = options.reply ?? DEFAULT_REPLY;
   const file = path.join(bin, NAMES[tool]);
-  writeFileSync(file, tool === "codex-cli" ? codex(root, reply) : tool === "claude-code-cli" ? claude(root, reply) : opencode(root, reply, options.models ?? ["test", "fixture", "provider/model"]), { mode: 0o700 });
+  writeFileSync(file, tool === "codex-cli" ? codex(root, reply) : tool === "claude-code-cli" ? claude(root, reply, options.perSession) : opencode(root, reply, options.models ?? ["test", "fixture", "provider/model"]), { mode: 0o700 });
   return file;
 }
