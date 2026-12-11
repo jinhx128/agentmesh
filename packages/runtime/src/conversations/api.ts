@@ -619,7 +619,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
               try { validated = await options.validateProfile(profile); } catch (error) { const failure = conversationProfileFailure(error); throw new ApiError(failure.status, failure.code); }
             }
             if (!validated) throw new ApiError(400, "PROFILE_REQUIRED");
-            const participant = { profileId: command.participant.profileId, name: command.participant.name, permissionMode: command.participant.permissionMode,
+            const participant = { profileId: command.participant.profileId, name: command.participant.name, permissionMode: command.participant.permissionMode ?? value.permissionMode,
               ...(validated ? { profile: validated, toolId: validated.toolId, configRevision: 0 } : {}), id: randomUUID(), enabled: true,
               joinedSequence: transport.messages.length, leftSequence: null, sessionEpoch: 1, configHash: validated ? digest(validated) : null };
             value.participants.push(participant);
