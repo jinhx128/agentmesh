@@ -12,19 +12,20 @@ import {
 import type { ReactElement, ReactNode } from "react";
 import { comboboxOptionClickCapture, comboboxOptionMouseDown } from "./combobox-pointer.js";
 
-// 石墨珊瑚：全部色阶只在这里定义，styles.css 的 --studio-* 只引用 --mantine-color-*。
-// 中性色保持中性灰（不带米黄）；主色是偏红的珊瑚，白底对比度 5.07:1；危险色用玫紫与之拉开色相。
-const agentmeshCoral: MantineColorsTuple = [
-  "#fdf0ee",
-  "#fbe0dc",
-  "#f5c1b9",
-  "#ee9d92",
-  "#e57b6f",
-  "#d95b4f",
-  "#c4403a",
-  "#a2322d",
-  "#802723",
-  "#5f1c19",
+// 全部色阶只在这里定义，styles.css 的 --studio-* 只引用 --mantine-color-*。
+// 主色是石墨蓝灰：交互与选中态保持中性，红色只留给报错和删除这类真正的提醒。
+// 小字和白字按钮用第 6 档（白底 6.40:1），第 7 档 8.73:1。
+const agentmeshSlate: MantineColorsTuple = [
+  "#f3f5f8",
+  "#e7ebf1",
+  "#ccd5e0",
+  "#a9b6c7",
+  "#8697ad",
+  "#677c95",
+  "#4f6079",
+  "#3d4c61",
+  "#2c3849",
+  "#1d2633",
 ];
 
 const neutralGray: MantineColorsTuple = [
@@ -40,7 +41,7 @@ const neutralGray: MantineColorsTuple = [
   "#1c1f23",
 ];
 
-// 危险色偏玫红、警告色偏琥珀，和珊瑚主色拉开色相。
+// 危险色玫红、警告色琥珀：只在报错、待处理这类需要提醒的地方出现。
 const dangerRose: MantineColorsTuple = [
   "#fdf1f5",
   "#fbdfe9",
@@ -74,7 +75,7 @@ export const studioTheme = createTheme({
   autoContrast: true,
   cursorType: "pointer",
   colors: {
-    agentmesh: agentmeshCoral,
+    agentmesh: agentmeshSlate,
     gray: neutralGray,
     red: dangerRose,
     orange: warningAmber,

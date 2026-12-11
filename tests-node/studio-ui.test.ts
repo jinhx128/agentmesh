@@ -367,8 +367,8 @@ test("Studio silver theme exposes canonical tokens", () => {
     assert.ok(frontendCss.includes(token), `missing silver UI token: ${token}`);
   }
   assert.doesNotMatch(frontendCss, /#fbf7f4/i);
-  assert.match(themeSource, /const agentmeshCoral: MantineColorsTuple/);
-  assert.match(themeSource, /"#c4403a"/i);
+  assert.match(themeSource, /const agentmeshSlate: MantineColorsTuple/);
+  assert.match(themeSource, /"#4f6079"/i);
   assert.match(themeSource, /primaryColor:\s*"agentmesh"/);
   assert.doesNotMatch(themeSource, /primaryColor:\s*"workspace"/);
   assert.doesNotMatch(frontendCss, /--studio-primary:\s*#/);
