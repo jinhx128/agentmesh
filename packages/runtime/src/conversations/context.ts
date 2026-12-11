@@ -57,11 +57,34 @@ export function causalConversationMessages(value: Conversation, participantId: s
     && (!message.intentStatus || message.intentStatus === "classified" || message.id === requiredMessageId) && causal(message));
 }
 
+/**
+ * An independent delegated step (not a review, not the older work path) answers from its own request. Besides the inputs of
+ * that request, which the required message already brings, it still receives in full what only this scope can name:
+ *  - the request root and the records the user attached to it (a retried request carries the original question and results there);
+ *  - the user's own replies inside this request (a clarification given while the coordinator waited);
+ *  - the records of this very delegation: its earlier results and the review comments written about them (rework);
+ *  - every record with an attachment, because an image cannot be read back through contextRead.
+ * A record longer than one read page is not forced in: contextRead returns it in parts since P2.0.
+ * Everything else the member may read stays in the earlier-history index. undefined means the ordinary, complete selection.
+ * Both selections of a turn (the executor's and the runner's) must use this one function.
+ */
+export function delegationContextScope(value: Conversation, turn: NonNullable<Conversation["turns"]>[number]): ReadonlySet<string> | undefined {
+  if (!turn.delegationId || turn.reviewTask || turn.workItemId || !turn.executionId) return undefined;
+  const execution = value.executions?.find(e => e.id === turn.executionId), messages = value.transport?.messages ?? [];
+  const root = messages.find(m => m.id === execution?.rootMessageId);
+  if (!execution || !root) return undefined;
+  const keep = new Set<string>([root.id, ...(root.inputMessageIds ?? [])]);
+  for (const m of messages) {
+    if (m.attachmentIds?.length || m.executionId === execution.id && (m.delegationId === turn.delegationId || !m.internal && !m.senderParticipantId)) keep.add(m.id);
+  }
+  return keep;
+}
+
 export interface OmittedEntry { id: string; sender: string; excerpt: string; /** Number of attachments on the record; reading it returns their text. */ attachments?: number }
 const OMITTED_INDEX_ENTRIES = 40, OMITTED_INDEX_BYTES = 6 * 1024, EXCERPT_CHARS = 80;
 const excerpt = (text: string) => { const line = text.replace(/\s+/g, " ").trim(); return line.length > EXCERPT_CHARS ? line.slice(0, EXCERPT_CHARS) + "…" : line; };
 
-export function conversationContext(value: Conversation, participantId: string, maxBytes = 128 * 1024, requiredMessageId?: string, knownMessages: ReadonlySet<string> = new Set(), knownStates: ReadonlySet<string> = new Set()) {
+export function conversationContext(value: Conversation, participantId: string, maxBytes = 128 * 1024, requiredMessageId?: string, knownMessages: ReadonlySet<string> = new Set(), knownStates: ReadonlySet<string> = new Set(), scope?: ReadonlySet<string>) {
   const replaced = supersededContextIds(value);
   const allVisible = causalConversationMessages(value, participantId, requiredMessageId, replaced);
   const visible = allVisible.filter(m => m.id === requiredMessageId || !knownMessages.has(m.id)), selected: Message[] = [];
@@ -85,7 +108,7 @@ export function conversationContext(value: Conversation, participantId: string, 
       const m = byId.get(id); if (!m) throw new ConversationControlError(409, "HISTORY_SCOPE_DENIED");
       // Runtime-owned continuations can be public user replies. Their ancestry
       // remains an access constraint, not an instruction to resend all history.
-      if (required.internal || required.executionId || required.retryOfExecutionId) { if (!knownMessages.has(id)) add(m); return; }
+      if (required.internal || required.executionId || required.retryOfExecutionId) { if (!knownMessages.has(id) && (!scope || scope.has(id))) add(m); return; }
       for (const source of m.inputMessageIds ?? []) include(source); add(m, true);
     };
     for (const id of required.inputMessageIds ?? []) include(id);
@@ -99,7 +122,7 @@ export function conversationContext(value: Conversation, participantId: string, 
     requestStates.unshift(state); stateBytes += size; bytes += size;
   }
   for (const message of [...visible].reverse()) {
-    if (message.id === requiredMessageId) continue;
+    if (message.id === requiredMessageId || scope && !scope.has(message.id)) continue;
     if (selected.length + requestStates.length < 100) add(message);
   }
   selected.sort((a, b) => a.sequence - b.sequence);

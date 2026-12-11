@@ -244,6 +244,13 @@
   - 外审失败策略：同 P1.2。
   - 证据：基线对比表、测试输出。
   - 进度记录：
+    - 实现（2026-12-11）：`context.ts` 新增 `delegationContextScope`，对「有 `delegationId`、非复核、无 `workItemId`」的 turn 返回保留集：根请求及其输入、本次分派自己的记录（返工评语随返工分派消息的输入进入）、本次执行里用户自己的回复（等待中的澄清）、所有带附件的记录（图片无法经 `contextRead` 取回）。范围同时用于 `executor.ts` 的预选和 `native-runner.ts` 的重选；范围过滤在通用回填和 `include()` 的运行时消息分支两处生效，`undefined` 时行为完全不变。`visibleConversationMessages` 未动。
+    - 三类来源仍分开：送达回执只记完整正文（`context-delivery.ts` 未改），索引 ID 和状态来源只进提示词来源与 `turn.inputMessageIds`，未变成发送清单。
+    - 1000 条上限：核查后确认 `executor.ts` 的预检（`inherited ∪ context.inputMessageIds > 1000` 即拒绝）和 `native-runner.ts` 重选后的并集写入本就在检查最终并集，本片未改代码，补了两个用例：并集恰为 1000 正常运行且 turn 记满 1000；1001 时不发起调用、turn 失败为 `CONTEXT_LIMIT_REQUIRES_NEW_EPOCH`、记录不超过 1000。
+    - 行为（有测试）：独立成员只拿到根请求、依赖结果、返工评语、澄清与带附件记录，其他成员的完整回复降为索引；索引里的记录可用 `contextRead` 按 ID 读回（用例里直接调读取器验证）；协调重试重新分派的成员以重试消息为根，原问题与旧结果都在全文里（此前的用例匹配错了协调者文案，没测到真正的重新分派，已修正）；只看过摘录的记录在请求点名后首次以全文送达（假 CLI、同一原生会话两轮）；旧受限祖先仍阻断输出由既有用例 `conversation-context-read.test.ts` 的「delegated revision retains provenance…」覆盖（超出可见范围的历史仍报 `HISTORY_SCOPE_DENIED`）。
+    - 与计划文字的偏差：①带附件记录是「尽量全文送达」，若 128KiB 预算已被必需内容占满，仍会降为索引（沿用既有回填的尽力语义，没有新增失败路径）；②「协调重试的旧结果」不是靠额外保留重试消息的输入实现——重试消息本身就是新执行的根，根及其输入已覆盖原问题与旧结果；因此去掉了初版里「任意重试消息的输入都保留」的写法，避免多执行场景下的过度保留。③复核成员（`reviewTask`）与 `workItemId` 路径不套范围，维持全文。
+    - 验证：改前（HEAD = P2.0）与改后各跑一次 `conversation-token-baseline.test.ts`（`AGENTMESH_BASELINE_OUT`），对比见 §10.4。计划要求的 13 个文件 132 个用例全部通过（退出码 0）。去掉重试保留逻辑后定向重跑 `coordination-execution`、`coordination-review`、`message-executions`、`delegation-dispatch` 共 56 个用例通过。`git diff --check` 无输出。
+    - 外审：**未完成**。P2.0 那次改发 dsf/glm 的两次调用都以 `fetch failed` 退出，与 Codex 同一条 zz-tokenhub 线路；P2.1 尚未重试。按计划外审未过前 P2.1 不标 `[x]`。
   - 提交：`优化(会话)：独立分派的成员只带本次分派相关的历史`
 
 - [ ] P2.2 去掉重复的内部消息
@@ -357,7 +364,7 @@
 
 ## 9. 当前下一步
 
-- 当前下一步：D1、D2、D3 已按推荐决定（§10.3）。P1.3 已完成并提交（`547fd61`）。之后进 `P2.0`（先补 `contextRead` 的三个缺口，并处理 §10.3 记下的「索引在预算快用满时几乎为空」），P2.0 是 D1 的前置条件。
+- 当前下一步：P2.0、P2.1 已实现并提交，但两者都**缺外审**（Codex 与 dsf/glm 线路都 `fetch failed`），按计划未外审前不标完成。下一步：线路恢复后先补 P2.0、P2.1 外审，再做 P2.2（先用基线量 `requestStates` 与内部汇总的重复，量小于 3% 就标「不做」）。P1.1、P1.2、P3.1/P3.2 与 P1.Z/P2.Z/P3.Z 仍在其后。
 
 ## 10. 讨论与决策记录
 
@@ -438,5 +445,25 @@
 - 5 个共用 `fake-native-cli.ts` 的既有测试文件（`conversation-context-read`、`conversation-context-delivery`、`conversation-approvals`、`conversation-cancel-resume`、`conversation-response-recovery`）53 个用例全部通过，退出码 0。
 - 夹具改动只影响 Claude 分支且默认关闭；Codex、OpenCode 分支仍读 `native.json`。
 - 未验证：Antigravity 路径、真实 CLI 下的数值（所有数据来自假 CLI）、成员实际请求 `contextRead` 的频率。
+
+
+### 10.4 P2.1 改前改后基线（2026-12-11）
+
+**口径**：与 §10.3 相同（`tests-node/conversation-token-baseline.test.ts`、假 Claude CLI、单位 UTF-8 字节、合成定长回复）。「改前」是 `2fb1061`（P2.0 已提交状态），「改后」是本片改动，两次都重新 `npm run build:node` 后运行，5 个场景全部完成，`executionStates` 均为 `completed`。
+
+**五项一起看（R1/R2，两次协调请求共 8 次 CLI 调用）**
+
+| 指标 | 改前 | 改后 |
+|---|---|---|
+| 成员（b、c）独立调用正文 | 164 / 4419 / 5165 / 5165 字节 | 91 / 91 / 91 / 91 字节 |
+| 成员（b、c）索引 | 0 字节 | 169 / 407 / 886 / 1124 字节（1/3/6/8 条） |
+| 协调者计划、收尾调用 | 3904 / 11725 / 1746 / 10436 | 不变（收尾本来就需要两份回复） |
+| CLI 调用数 | 8 | 8 |
+| 按需读取续轮 | 0 | 0 |
+| 任务结果 | 两轮 `completed` | 两轮 `completed` |
+
+- 独立成员的正文从约 5.2KB 降到 91 字节，代价是索引从 0 增到最多 1124 字节；**净减少约 4KB/次**，且这些记录仍可按 ID 读取。调用数与任务结果不变。
+- R5、R5b、R5c 与「索引 150 条 × 2KB」四个场景改前改后逐字节一致：它们不经过委派，范围不生效，符合预期。
+- 局限：合成回复定长 4KB，比例不能外推到线上；协调者收尾不受本片影响；按需读取次数为 0 只说明该样本里成员没有请求读取，不能说明真实频率。
 
 （待填：第二轮评审结论。）

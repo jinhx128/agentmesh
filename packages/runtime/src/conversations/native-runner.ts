@@ -17,7 +17,7 @@ import { GitWorktreeService } from "../workspaces/git-worktree.js";
 import { readConversationWorkOutput } from "./output.js";
 import { responseDiagnostic } from "./response-diagnostic.js";
 import { ConversationContextDelivery } from "./context-delivery.js";
-import { conversationContext } from "./context.js";
+import { conversationContext, delegationContextScope } from "./context.js";
 import { ConversationContextReader } from "./context-read.js";
 import { durationForTurn, requestRemainingMs, validateMessageExecutionActions } from "./message-executions.js";
 import { conversationImageBatch, reapConversationImageInputs, validateConversationImages } from "./image-input.js";
@@ -104,7 +104,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       claim = await sessions.claim(binding, turn.id, route.hash, route.parts);
       stage = "context.prepare";
       const delivery = new ConversationContextDelivery(conversation, turn, claim, claim.receiptConfigHash);
-      Object.assign(context, conversationContext(conversation, turn.participantId, 128 * 1024, turn.messageId, delivery.knownMessageIds, delivery.knownStateKeys));
+      Object.assign(context, conversationContext(conversation, turn.participantId, 128 * 1024, turn.messageId, delivery.knownMessageIds, delivery.knownStateKeys, delegationContextScope(conversation, turn)));
       // The runner re-selects context from the delivery receipt, so the recorded sources must follow
       // what is actually sent: full messages, excerpted records and request-state sources together.
       const delivered = [...new Set([...context.inputMessageIds, ...context.messages.map(message => message.id), ...(context.omittedIndex ?? []).map(entry => entry.id)])];

@@ -6,7 +6,7 @@ import { readStorageFile } from "../fs/transactions.js";
 import { invocationProcessGroupGone } from "../invocations/process.js";
 import type { createConversationApi } from "./api.js";
 import type { conversationContext } from "./context.js";
-import { conversationContext as buildContext, supersededContextIds, visibleConversationMessages } from "./context.js";
+import { conversationContext as buildContext, delegationContextScope, supersededContextIds, visibleConversationMessages } from "./context.js";
 import { freezeConversationTurn, assertParticipantIdle, settleConversationControl } from "./lifecycle.js";
 import { randomUUID } from "node:crypto";
 import { ConversationIntentDispatch, type ConversationIntentClassifierLike } from "./intent-dispatch.js";
@@ -105,7 +105,7 @@ export class ConversationExecutor {
           if (!prepareWorkMessage(value, source)) throw new Error("WORK_NOT_READY");
           if (!prepareMessageExecution(value, source)) throw new Error("EXECUTION_NOT_READY");
           const turn = freezeConversationTurn(value, messageId, participantId);
-          const context = buildContext(value, participantId, 128 * 1024, messageId);
+          const context = buildContext(value, participantId, 128 * 1024, messageId, undefined, undefined, delegationContextScope(value, turn));
           if (turn.workItemId || turn.executionId) {
             const work = value.work?.find(work => work.goal.id === turn.workItemId);
             const execution = messageExecution(value, turn);
