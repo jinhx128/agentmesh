@@ -19,9 +19,10 @@ import { conversationCreationFailure, conversationErrorMessage } from "./errors.
 const memberComboboxProps = { attributes: { dropdown: { "data-member-config-dropdown": true } } };
 const modelComboboxProps = { ...memberComboboxProps, position: "bottom-start" as const };
 
-const newMember = (tools: ToolOption[]): MemberChoice => ({
+const newMember = (tools: ToolOption[], permissionMode?: SessionPermissionMode): MemberChoice => ({
   name: "",
   toolId: defaultConversationToolId(tools), model: "", reasoningEffort: "none", nameCustomized: false,
+  permissionMode,
 });
 
 export function MemberRoster({ members, active, primary, tools, onSelect, onAdd }: {
@@ -162,7 +163,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
   const openConfig = () => {
     captureConfigSummary();
     if (!members.length) {
-      setMembers([newMember(tools)]);
+      setMembers([newMember(tools, permissionLevels[level].mode)]);
       setActiveMember(0);
     }
     setShowConfig(true);
@@ -180,7 +181,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
       return;
     }
     const index = members.length;
-    setMembers(current => [...current, newMember(tools)]);
+    setMembers(current => [...current, newMember(tools, permissionLevels[level].mode)]);
     setActiveMember(index);
     setMemberIssue(undefined);
     setLocalError(undefined);
