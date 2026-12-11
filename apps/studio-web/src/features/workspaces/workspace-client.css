@@ -576,7 +576,7 @@
 /* Clickable text for actions next to a reply: no box or padding, so it lines up with the text
    around it; the colour and an underline show it can be clicked. */
 .text-action { display: inline-flex; align-items: center; gap: 2px; min-height: 24px; margin: 0; padding: 0; border: 0; border-radius: 2px; background: none; color: var(--mantine-color-agentmesh-8); font: inherit; font-size: var(--studio-fs-sm); font-weight: 550; line-height: 1.5; cursor: pointer; text-align: start; }
-.text-action:hover:not(:disabled) { color: var(--mantine-color-agentmesh-9); }
+.text-action:hover:not(:disabled) { color: var(--mantine-color-agentmesh-9); text-decoration: underline; text-underline-offset: 3px; }
 .text-action:focus-visible { outline: 2px solid var(--studio-p-7); outline-offset: 2px; }
 .text-action:disabled { color: var(--mantine-color-dimmed); cursor: default; }
 .text-action.is-quiet { color: var(--studio-n-7); font-weight: 500; }
@@ -992,3 +992,6 @@
 .workspace-record-detail-body pre.is-error{background:var(--studio-danger-0)}
 .workspace-toolbar .workspace-toolbar-panel[aria-expanded="true"]{background-color:var(--studio-n-4)}
 .session-permission-option[aria-current="true"]:hover{background:var(--studio-p-1)}
+
+/* 文字操作按钮：悬停给一个能看出来的可点击提示，而不是只做一档色差。 */
+.info-inline-action:hover:not(:disabled){color:var(--studio-p-9);text-decoration:underline;text-underline-offset:3px}
