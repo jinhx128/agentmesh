@@ -2,7 +2,7 @@
 
 ## 1. 背景
 
-- 当前现状（已核实，基于 HEAD `bc35fd7`，工作区干净，`dist-node` 与源码一致）：
+- 当前现状（已核实，行号以 2026-12-11 的 `main` HEAD `711e597` 为准，工作区干净，`dist-node` 与源码一致）。会话运行时相对原基线 `bc35fd7` 只有 rooms → member-sessions/fs 的改名，逻辑未变；`member-session.ts` 已搬到 `packages/runtime/src/member-sessions/member-session.ts`：
   - 团队会话里一条用户消息会触发多次原生 CLI 调用。协调模式至少是「协调者规划 → 每个被派成员 1 次 → 协调者汇总」。单条请求调用上限 8 次（`packages/runtime/src/conversations/message-executions.ts:70`）。
   - 每个成员续用自己的原生会话（`resume`），固定说明段落只首发一次、每 10 轮刷新（`prompt.ts:41`、`prompt.ts:65-69`），已送达的历史靠送达记录去重（`context-delivery.ts`）。这一层已经做得比较省。
   - 2026-12-10 用真实的 `conversationContext` 与 `buildConversationPrompt` 模拟「3 人协调、3 轮、每条成员回复 5.3KB」，结果见 §1.1。
@@ -27,7 +27,7 @@
 
 ### 1.2 对上一轮结论的修正（事实核对）
 
-- 上一轮写「历史读取结果最长 50000 字符，会再发给每个成员」是**推断，未实测**。核对代码后：`contextRead` 的结果走 `toolResults`，作为内部消息发回**发起读取的同一个成员**（`message-executions.ts:278`，`enqueue(..., turn.participantId, ...)`）。它只发给读取者本人，是否会进入其他成员的历史，取决于它能否通过可见性过滤，**未验证**。方案里把它列为「需要先验证」，不当作已确认的冗余。
+- 上一轮写「历史读取结果最长 50000 字符，会再发给每个成员」是**推断，未实测**。核对代码后：`contextRead` 的结果走 `toolResults`，作为内部消息发回**发起读取的同一个成员**（`message-executions.ts:278`，`enqueue(..., turn.participantId, ...)`）。Astra 评审后更正：该消息是否进入其他成员的历史，取决于可见性过滤，而 `visibleConversationMessages`（`context.ts:19-25`）只看加入时点、授权、附件和输入祖先，**不看收件人**。Astra 在内存里复现了「A 读取历史后，B 的下一条根请求同时带上原文和 `Runtime file results` 副本」，所以 R5 是**有条件成立的跨成员重复发送**，不是越权泄漏（B 本来就有权读原文）。我读了同一段代码，判断一致，复现本身留给 P1.3 固化。
 - 上一轮写「Claude 记录的 inputTokens 是单次调用最大值，所以显示偏低」是事实（`native-runner.ts:210`），但这是**界面展示**用的「上下文占用」口径，本来就是要显示当前上下文大小，不是计费口径。要回答「花了多少 token」，需要另一个**累计口径**，现在没有。这是缺口，不是 bug。
 
 ## 2. 目的
@@ -35,7 +35,7 @@
 - 要达成：去掉团队会话里确实重复、无用的 token 消耗，且不改变成员能力、权限边界和协调结果的正确性。
 - 成功标准：
   1. 有一个可复现的**基线**：同一份模拟脚本，在改动前后输出每次调用的提示词字节数，改动后总量下降，且下降来源可解释。
-  2. 子任务（被协调者分派的成员）的历史里，不再出现与本次分派无关的其他成员上一轮全文，除非它是该分派的显式输入。
+  2. 独立的被分派成员默认不再收到其他成员上一轮的**全文**（索引里仍有 80 字摘录；已有原生会话也保留它先前见过的内容）。必送项见 §4.3 D1：同请求内的用户澄清、待审结果、依赖结果与评语、返工评语、协调重试所需的原问题。体积超过单页读取上限的记录和带附件的记录不降为索引。
   3. 协调者汇总、重试、复核、`contextRead` 的行为不变：现有会话相关测试（`tests-node/conversation-*.test.ts`，67 个文件）通过。
   4. 用量统计能区分「当前上下文占用」与「本轮累计消耗」，并按请求汇总，能回答「一条消息花了多少」。
 - 入口门槛：
@@ -52,14 +52,21 @@
 - 影响范围：`context.ts`（历史选择）、`prompt.ts`（提示词拼装）、`message-executions.ts`（子任务输入）、`native-runner.ts`/`worker.ts`（用量）、`packages/core/src/conversations.ts`（用量 schema，`strictObject`，加字段需同步前后端）。
 - 技术约束：
   - `visibleConversationMessages` 是**授权边界**，被 `api.ts`、`routing.ts`、`executor.ts`、`context-read.ts` 等 7 处使用。**不得为了省 token 去改它的语义**；只在「构建提示词的历史」这一层做二次筛选。
-  - `inputMessageIds` 同时是授权证据和上下文来源（`executor.ts:132-135`，超过 1000 条会 `CONTEXT_LIMIT_REQUIRES_NEW_EPOCH`）。筛选后记录的来源必须与实际发送内容一致，不能多记也不能少记。
+  - `inputMessageIds` 同时是授权证据和上下文来源。**持久化的 `turn.inputMessageIds` 不能改成「本次发送清单」**（Astra 评审，已核对）：`executor.ts:130-135` 会继承同成员、同 epoch、同 channel 的旧来源，`executor.ts:218-221` 把它写到输出消息，`context.ts:19-25` 再递归校验输出的全部祖先。若只记录本次短提示词的来源，成员在已恢复的原生会话里引用上一轮受限材料时，输出的可见性校验会漏掉旧祖先（这一点是**推断**，P2.1 用测试证实）。要区分三类集合：本次提示词的来源（正文、索引摘录、状态来源）；输出证据（并上原生会话旧来源）；正文送达回执（只含完整送达的消息，`context-delivery.ts:73-79`，索引 ID 不得写入，否则以后真要全文时会被 `knownMessages` 跳过）。
+  - 1000 条上限要检查**最终并集**：`native-runner.ts:111` 与 `native-runner.ts:123` 现在检查的是新增集合的长度，之后再并入旧来源（`executor.ts:135` 的 `blocked` 也是同类判断）。schema 上限在 `packages/core/src/conversations.ts:101`（`max(1000)`）。
+  - 上下文要在**两处**选择：`executor.ts:108` 预选，`native-runner.ts:106-115` 取得真实会话回执后重选并覆盖。只改预选不生效，最终提示词以第二次为准。
   - `conversation-invocations/<turnId>.json` 是证据文件，读取方（`executor.ts:199`、`request-close.ts:16`）只校验固定字段；新增字段不影响，但不能改已有字段含义。
   - 提示词里每一句固定说明已经按内容哈希去重，改措辞会让所有存量会话的成员重新收一次该段（一次性成本，可接受，但要在日志里写明）。
 - 假设（待验证）：
-  - A1：子任务只需「本次分派 + 根请求 + 依赖结果」即可完成，不需要其他成员上一轮全文。依据是代码注释 `message-executions.ts:187-188` 已经按这个意图设计，但 `conversationContext` 之后又补入了通用历史。**需要看 Astra 和用户是否同意这个语义。**
-  - A2：Codex 的 `tokenUsage/updated` 事件含整轮累计字段（`total`）。**未验证**，当前代码只取了 `last`（`worker.ts:126-127`）。P1.1 先查真实事件再定。
+  - A1（Astra 评审后修订）：**普通独立分派**只需「本次分派 + 根请求 + 依赖结果」即可完成。代码注释 `message-executions.ts:185-188` 的意图如此，但 `context.ts:100-103` 之后又把所有可见且未知的消息倒序补满。**不适用于**四类场景，它们现在恰好靠通用历史送达：用户在等待后补充的澄清（`message-executions.ts:394-400`，现有测试 `conversation-coordination-review.test.ts:39-54` 要求被补派的 b、c 都收到原文）、`task.rework` 后的评审意见、协调重试的原问题与旧结果（`coordinated-retry.ts:22-40`，新根只引用 `inputMessageIds`，子任务只展开一层）、复核任务的待审结果。
+  - A2（已验证）：Codex 的 `token_count` 事件同时含 `total_token_usage`（累计）和 `last_token_usage`（单次）。用 Astra 第一次评审的真实会话（17 条事件，`~/.codex/sessions/2026/12/10/rollout-…01a25e1f-778b-….jsonl`）核对：逐条 `last.input_tokens` 相加 = 1488399 = 末条 `total.input_tokens`，相邻事件无完全重复。**只覆盖单个 turn 内的多次模型调用**；`resume` 第二轮 `total` 是否从零开始、是否含旧值，仍未验证，P1.1 必须取「同一 thread 首轮多次调用 → resume 第二轮」样本。当前适配器只取 `last`（`native/worker.ts:126-127`，终值是最后一次而非最大值，与 Claude 的 `native/events.ts:57` 口径不同）。
+  - A3（已核对，Astra 指出）：Claude 同一次 API 响应会按内容块发出多条 assistant 消息，共享 `message.id`，其 `usage` 尚未最终确定，最终总量在 `result` 消息里（`node_modules/@anthropic-ai/claude-agent-sdk/sdk.d.ts:4004`，SDK 0.3.333）。所以**不能按每条 assistant 消息的 `usage` 逐条相加**（`native/worker.ts:245-256` 现在逐条上报，只适合「上下文占用」口径）。`result.usage` 只含主循环、不含子代理与辅助调用，口径含这些时要用 `modelUsage`（`sdk.d.ts:6625-6631`）。空回复补问（`native/worker.ts:259`，`lines.length = 0`）会丢掉第一次原生 turn 的记录，要计入。
 - 阻塞问题：
-  - B1：子任务「不带通用历史」会不会损害用户依赖的场景（例如用户在第 3 轮说「按刚才 b 说的做」，而被派的是 c）？需要定规则：显式引用优先，还是一律只给分派输入。
+  - B1（Astra 评审后细化）：子任务降为索引前，必须先解决 `contextRead` 作为后备的三个缺口，否则「按需读取」不成立：
+    1. 单条记录超过一页读不回来：读取按整条记录装页，单页 48KiB（`prompt.ts:15-16`），`context-read.ts:35-45` 没有单条内分页；Astra 复现 49KiB 的消息能被 128KiB 提示词完整选中，降为索引后 `contextRead` 报 `CONTEXT_READ_LIMIT`。
+    2. 读取结果只有 `id/sender/text`（`context-read.ts:37`），原消息的图片或文档材料另由 `conversationMaterials` 从 `context.messages` 装载（`materials.ts:13`），降为索引会让附件消失。
+    3. 复核任务照 `HISTORY_READ` 的示例请求历史（`prompt.ts:29`，不含 `review` 字段），会在执行读取前因缺 `review` 被判无效（`native-runner.ts:268`），读取续轮还要有调用预算（`message-executions.ts:75-86`）。
+  - B2：Codex `resume` 后 `total` 的基线语义（见 A2），P1.1 取样后才能定 P1.2 的算法。
 
 ## 4. 怎么做
 
@@ -71,20 +78,24 @@
 
 | 编号 | 冗余点 | 证据 | 处理 | 风险 |
 |---|---|---|---|---|
-| R1 | 子任务收到其他成员上一轮全文（第 2 轮 b 收到 c 回复 5.3KB，c 收到 b 回复 5.3KB） | 模拟表 §1.1；`context.ts:100-102` 在 `required` 之外把所有可见且未知的消息补入 | 子任务（`turn.delegationId` 存在）只带：根请求、本分派请求、依赖的结果、显式 `inputMessageIds`；其余历史降级为 `omittedIndex`（80 字摘要 + ID），成员需要时用 `contextRead` 读 | 中：改变子任务可见历史，见 B1 |
-| R2 | 同一轮里先完成的成员回复，被后启动的并行成员收到（第 1 轮 c 收到 b 的 5.3KB） | 模拟表 §1.1；同时会削弱成员独立判断 | 并入 R1：无依赖关系的子任务互不可见 | 低，随 R1 |
-| R3 | 汇总回复里「协作小结」与「详细结论」重复引用成员观点，下一轮每个成员又各收一份 | `output.ts:161`；模拟中汇总回复进入下一轮所有成员的历史 | **不改生成逻辑**（需要用户定，见 §4.3 D2）；先在 P1 的统计里量出占比，再决定 | 高：影响用户可见输出 |
-| R4 | 内部运行时消息（分派指令、汇总指令内含成员状态 JSON）进入其他成员历史 | 模拟表中「内部」条目，单条 0 到 0.5KB | 随 R1：子任务不带无关内部消息；协调者汇总需要的状态已由 `requestStates` 提供，核对后可去掉重复 | 低，量小 |
-| R5 | `contextRead` 结果与 `Runtime file results`（最长 50000 字符）是否进入其他成员的历史 | `message-executions.ts:258,278`；**未验证** | P1.3 先写测试量化：触发一次读取，看其他成员下一轮的提示词是否含该内容。有则按 R1 同一机制过滤 | 待定 |
-| R6 | 统计口径缺失：没有「一轮累计」和「一条请求累计」 | `native-runner.ts:210` 只保留最大值，用于上下文占用显示 | P1.2 新增累计字段与请求级汇总，不改现有占用口径 | 低 |
+| R1 | 独立子任务收到其他成员上一轮全文（第 2 轮 b 收到 c 回复 5.3KB，c 收到 b 回复 5.3KB） | 模拟表 §1.1；`context.ts:100-103` 在 `required` 之外把所有可见且未知的消息倒序补满（Astra 核对同意此原因） | 独立分派的通用历史改为「根请求 + 本分派 + 依赖结果与评语 + 必送项」，其余降为 `omittedIndex`。**两处选择都要改**（`executor.ts:108` 预选、`native-runner.ts:106-115` 重选）。必送项见 D1。前置：补齐 B1 三个读取缺口 | 高：必送项漏一类就会答非所问，见 A1 |
+| R2 | 同一轮里先完成的成员回复，被后启动的并行成员收到（第 1 轮 c 收到 b 的 5.3KB） | 模拟表 §1.1；同时会削弱成员独立判断 | 并入 R1。验收措辞：「独立成员默认不收到对方全文」，索引摘录仍存在 | 低，随 R1 |
+| R3 | 汇总回复里「协作小结」与「详细结论」是否重复引用成员观点 | `output.ts:160-163` 只证明拼接了两段，**不能证明两段重复同一观点**（Astra）；P1.2 的整轮 token 也量不出段落重复率 | **不改生成逻辑**；见 D2，倾向保留 | 高：影响用户可见输出 |
+| R4 | 内部运行时消息（分派指令、汇总指令内含成员状态 JSON）进入其他成员历史 | 模拟表中「内部」条目，单条 0 到 0.5KB | 随 R1；P2.2 先量，小于总量 3% 则「不做」 | 低，量小 |
+| R5 | `contextRead` 结果的 `Runtime file results` 进入其他成员的历史 | **已证实，有条件成立**（§1.2，Astra 内存复现）。仅 `contextRead` 路径：`native-runner.ts:291-292` 是 `toolResults` 唯一赋值点，不能凭包装标题推定「原生文件工具」也走这条路径 | P1.3 固化复现：A 读取后 B 的下一条根请求同时带原文与副本。只收窄子任务**覆盖不到** B 的根请求，处理在 P3.1 | 中 |
+| R5b | `contextRead.latest` 从全部允许记录倒序取，会把当前请求及本轮已有正文再包装送回 | `context-read.ts:32-35`，Astra 内存复现读取当前根会被再送一遍 | P1.3 量化；确认后在读取时排除本轮已含的消息 | 低，可独立测量 |
+| R5c | `workItemId` 路径中，选中的用户补充既进入 `history`，又被提取全文写入 `User supplements included this turn`；工作目标每个 work turn 重发 | `prompt.ts:103-104,115-117`，Astra 指出，**我只读了 `prompt.ts:103`，未复现** | **P1.3 已复现，但形态与 Astra 描述不同**：补充重复的是「当前请求」与「User supplements」，不是 history 与 supplements；目标在首个 work turn 出现两次，之后每个 work turn 一次（§10.3）。确认后在提示词里只保留一份 | 低，可独立测量 |
+| R6 | 统计口径缺失：没有「一轮累计」和「一条请求累计」 | `native-runner.ts:204-219` 只保留最大值用于占用显示；终值由 `executor.ts:214` 用 `outcome.usage` 覆盖，Codex 返回最后一次 `last`、Claude 取最大输入，**两家终值口径本来就不同**（Astra） | P1.2 新增累计字段，算法见 A2/A3；不按事件逐条相加 | 中：算错比不统计更糟 |
 
 ### 4.3 需要用户决策的点
 
-- D1（关联 B1）：子任务的历史范围。
-  - 方案甲（推荐）：子任务只带根请求、分派请求、依赖结果和显式输入；其余走索引 + `contextRead`。省得最多，语义最清晰。
-  - 方案乙：保留通用历史，但把「其他成员的上一轮回复」降级成摘要。省得少一些，行为变化小。
-- D2：协调者最终回复是否去掉「协作小结」中对每个成员观点的复述，只保留详细结论。省 token，但改变用户看到的内容，我不会擅自改。
-- D3：自主组队默认值（目前默认关闭，所有被选成员都参与）。它决定「一条消息调用几次」，是比 R1 更大的杠杆，但属于产品行为变化，本方案**不改**，只在统计里量出差异供决策。
+- D1（关联 B1）：独立分派的历史范围。**Astra 评审后修订，推荐「修订后的甲」**。
+  - 修订后的甲（推荐）：独立分派默认只带根请求、本分派请求、依赖结果与评语；**必送项**照常送达：①同请求内等待后补充的用户澄清（现有测试要求）；②复核任务的待审结果；③`task.rework` 之后给执行成员的复核评语（现有测试只断言协调者见到评语，要补成员也见到）；④协调重试所需的原问题、旧分派与旧结果；⑤超过单页读取上限的记录与带附件的记录。其余走索引 + `contextRead`。前置条件：先补齐 B1 三个读取缺口。
+  - 原方案甲：只带根请求、分派请求、依赖结果和显式输入。**不采纳**：`task.delegate` 的严格 schema 没有传消息 ID 的字段（`conversation-work-actions.ts:3-8`），新建分派只存根 ID（`message-executions.ts:189`），「显式输入」覆盖不了澄清、返工和重试。
+  - 方案乙：保留通用历史，把其他成员的上一轮回复降级成摘要。省得少，行为变化小。
+- D2：协调者最终回复是否去掉「协作小结」对成员观点的复述。**Astra 倾向保留**：代码只证明拼接了两段，不能证明重复；成员归属和分歧是小结独有的产品价值。我核对 `output.ts:160-163` 后同意这个依据，**倾向不改**，P3.2 默认标「不做」，除非你要改。
+- D3：自主组队默认值（目前默认关闭，所有被选成员都参与）。**Astra 倾向保持默认关闭**：开关明确承诺「关闭时所有被选成员参与」（`NewConversation.tsx:252-258`、`prompt.ts:36`），改默认值要单独评估用户预期。我同意，本方案**不改**，只在统计里量出两种模式的调用数差异。
+- 另：Astra 查了三条自动调度路径，**没有确凿的无效调用**。`missingContributors`（`message-executions.ts:112-123`）会跳过已有 owner/reviewer、自主组队和协调重试，补派被选成员是界面明示行为；无分派、无工具结果的根返回 `continue` 会多排一次协调者调用且没有进展判定（`message-executions.ts:300`）；格式无效不会自动重跑同一 CLI；Claude 空回复补问只在同一 SDK 查询内发生一次（`native/worker.ts:259`）。建议统计里把补派、续轮、恢复调用分开记，不凭次数判定无用。
 
 ### 4.4 替代方案
 
@@ -95,7 +106,7 @@
 ### 4.5 文件 / 模块规划
 
 - 修改：`packages/runtime/src/conversations/context.ts`、`prompt.ts`、`native-runner.ts`、`executor.ts`、`native/worker.ts`、`packages/core/src/conversations.ts`、前端 `context-usage.ts`（仅读新字段，不改占用显示）。
-- 新增：`tests-node/conversation-token-baseline.test.ts`（模拟基线与回归断言）、`scripts/conversation-token-baseline.mjs`（可重复运行的基线脚本，复用 `tests-node/fixtures/coordination.js`）。
+- 新增：`tests-node/conversation-token-baseline.test.ts`（模拟基线与回归断言，复用 `tests-node/fixtures/coordination.js` 与 `fake-native-cli.ts`；不另做脚本，见 P1.3）。
 - 数据 / 配置 / 接口变化：`turns[].usage` 新增可选字段（累计输入、累计输出），向后兼容；旧数据缺字段时不显示累计。
 
 ## 5. 完整计划
@@ -104,15 +115,15 @@
 
 - [ ] P1 阶段完成门禁（仅在 `P1.Z` 完成审查、日志和 commit 后勾选）
 - 阶段目标：能回答「一条消息花了多少」，并有可复现的改前基线。
-- 阶段门禁：P1.1 到 P1.3 完成，P1.Z 审查通过。
+- 阶段门禁：P1.1 到 P1.3 完成，P1.Z 审查通过。**执行顺序（Astra 建议）**：P1.3 先做并作为 P2 的前置；P1.1、P1.2 与 P2 可以接续推进，P2 不等 P1.2。
 
 - [ ] P1.1 核实各 CLI 的累计用量字段
   - Slice：`P1.1`
   - 依赖：无
   - 文件：`packages/runtime/src/conversations/native/worker.ts`（只读）；`tests-node/fixtures/fake-native-cli.ts`（可能补事件）
-  - 目标：确认 Codex 的 `tokenUsage/updated` 是否含 `total`、Claude 的 `result` 消息是否带整轮 `usage`、OpenCode 与 Antigravity 是否上报用量。
-  - 动作：用本机真实 CLI 各跑一次最小请求，抓取原始事件，记录字段名。
-  - 产出：结论写回 §3 假设 A2；不改代码。
+  - 目标：确认 Codex 的 `total_token_usage` 在 `resume` 第二轮的基线语义（A2 仍缺这一项）、Claude `result.usage` 与 `modelUsage` 的口径与空回复补问时的两个原生 turn（A3）、OpenCode 与 Antigravity 是否上报用量。
+  - 动作：用本机真实 CLI 各取样：Codex 取「同一 thread 首轮多次模型调用 → `resume` 第二轮」；Claude 取一次含工具调用的请求和一次空回复补问；抓原始事件，记录字段名和数值关系。单次最小请求验证不了跨轮重复，不算数。
+  - 产出：结论写回 §3 A2、A3；不改代码。
   - 验证：贴出各 CLI 的原始事件片段（脱敏）。
   - 审查方式：自审
   - 审查判定依据：只读核实，不改行为，无副作用。
@@ -126,39 +137,45 @@
 
 - [ ] P1.2 新增累计用量并按请求汇总
   - Slice：`P1.2`
-  - 依赖：P1.1
-  - 文件：`packages/core/src/conversations.ts`、`native/worker.ts`、`native-runner.ts`、`executor.ts`、`apps/studio-web/src/features/workspaces/context-usage.ts`
-  - 目标：`turn.usage` 增加累计字段（累计输入、累计缓存读取、累计输出）；执行记录能按请求汇总。CLI 不上报累计值的，累计字段留空，不估算。
-  - 动作：worker 里对每次 API 调用累加；`native-runner` 发布时与现有「最大值」口径并存；`executor.ts:214` 写入；前端只在有值时显示。
+  - 依赖：P1.1。**不阻塞 P2**（Astra：全部用量统计不应阻塞 R1）
+  - 文件：`packages/core/src/conversations.ts`、`native/worker.ts`、`native/events.ts`（`workerOutcome` 按白名单重建 usage，只改 worker 和 schema 会丢新字段）、`native/protocol.ts`、`native-runner.ts`、`executor.ts`、`apps/studio-web/src/features/workspaces/context-usage.ts`
+  - 目标：`turn.usage` 增加累计字段（累计输入含缓存读写、累计输出；缓存读写作为子项展示，不再重复相加）；执行记录能按请求汇总。CLI 不上报累计的，累计字段留空，不估算。
+  - 动作：
+    - Claude：按唯一终结的 `result` 消息取一次 `result.usage`，不逐条累加 assistant 消息；口径含子代理或辅助调用时改用 `modelUsage` 累计快照取差，处理 `resume` 带旧值和计数重置；空回复补问计入两个原生 turn。
+    - Codex：按 P1.1 查明的 `total` 语义，用「当前 turn 结束累计值减可靠起始值」；重复通知只更新快照；基线缺失或计数回退时标「未知」。
+    - ACP 的拒绝续问循环只保留最后一次 `prompt` 结果，要核对并补齐。
+    - 请求级按唯一 AgentMesh turn 汇总，计入已有用量的失败尝试，缺报的成员显示「部分统计」。
+    - `native-runner` 发布时与现有「最大值」口径并存；`executor.ts:214` 写入；前端只在有值时显示。
   - 产出：schema、runtime、前端读取、单元测试。
-  - 验证：`tests-node/conversation-native-tools.test.ts` 补累计用例；旧数据（无累计字段）能正常解析和显示。
+  - 验证：`tests-node/conversation-native-tools.test.ts` 补三个固定样本断言准确总数：重复事件、空回复后补问、部分成员缺报；旧数据（无累计字段）能正常解析和显示；**新读旧、旧读新、写入后回滚三个方向分开验证**（旧 `usage` 是 `strictObject`，旧 reader 遇到已写入的新键会拒绝，回滚不能自动恢复可读性）。
   - 审查方式：外审
-  - 审查判定依据：改动公共 schema（`strictObject`）与 runtime，涉及前后端。
-  - 审查：需求一致性、旧数据兼容、占用口径未被改变。
+  - 审查判定依据：改动公共 schema（`strictObject`）与 runtime，涉及前后端和数据兼容。
+  - 审查：需求一致性、旧数据兼容、占用口径未被改变、累计无重复计数。
   - 外审执行：按 `agentmesh` skill，通过 `agentmesh call` 找 GPT 6.2 Astra。
   - 外审失败策略：外审不可用时重试一次并换 Sol；仍失败则 `needs_decision`，不降级自审。
   - 证据：测试输出、审查记录。
   - 进度记录：
-  - 收尾：同 P1.1，另需构建并同步本机测试版（见 §6）。
+  - 收尾：同 P1.1，另需构建并同步本机测试版（见 §6，**必须同步配套的 core**）。
   - 提交：`功能(会话)：记录成员调用的累计 token 并按请求汇总`
 
-- [ ] P1.3 基线脚本与 R5 验证
+- [x] ~~P1.3 基线脚本与 R5 系列验证~~
   - Slice：`P1.3`
-  - 依赖：无，可与 P1.1 并行，但按单主控默认顺序执行
-  - 文件：新增 `scripts/conversation-token-baseline.mjs`、`tests-node/conversation-token-baseline.test.ts`
-  - 目标：把本次的模拟固化为可重复脚本；增加触发 `contextRead` 与文件工具结果的场景，回答 R5。
-  - 动作：脚本输出每次调用的提示词字节数、历史条目构成；测试只断言「不报错 + 输出结构」，**不在改前断言具体数值**。
-  - 产出：脚本、测试、基线结果文件（写入本文件 §10）。
-  - 验证：`npm run build` 后运行脚本两次，结果一致。
+  - 依赖：无。**先做**，是 P2 的前置
+  - 文件：新增 `tests-node/conversation-token-baseline.test.ts`；改 `tests-node/fixtures/fake-native-cli.ts`（新增 `perSession` 选项，默认行为不变）；复用 `tests-node/conversation-context-read.test.ts:42-54` 的原生提示词捕获入口和 `tests-node/conversation-coordination-review.test.ts:39-54` 的澄清语义断言
+  - 目标：把本次的模拟固化为可重复脚本；**捕获最终原生提示词**（`native-runner.ts:114` 之后），不是预选结果；回答 R5、R5b、R5c。
+  - 动作：脚本每次调用输出：提示词正文字节、索引字节、CLI 调用数、按需读取次数、任务结果，因为只看字节下降会漏掉「为了省一段历史额外花一次调用」。增加三个场景：A 读取后 B 的下一条根请求（R5）、读取当前根（R5b）、`workItemId` 路径的用户补充（R5c）。测试只断言「不报错 + 输出结构」，**不在改前断言具体数值**。
+  - 产出：测试、基线结果（写入本文件 §10.3）。**不再单独做 `.mjs` 脚本**：第一版独立脚本靠手写假 CLI，名字与运行时按名查找的 `claude` 对不上而卡死，已删除；改为复用项目夹具，测试本身就是可重复入口，设 `AGENTMESH_BASELINE_OUT=<文件>` 即把每个场景一行 JSON 追加到该文件。
+  - 验证：`npm run build` 后运行该测试两次，结果一致。命令：`AGENTMESH_BASELINE_OUT=/tmp/x.txt node scripts/run-node-tests.mjs dist-node/tests-node/conversation-token-baseline.test.js`。
   - 审查方式：自审
   - 审查判定依据：只新增脚本与测试，不改运行行为。
   - 审查：脚本不依赖本机真实数据；临时目录会清理。
   - 外审执行：不适用
   - 外审失败策略：不适用
-  - 证据：基线输出
+  - 证据：基线输出（§10.3）
   - 进度记录：
-  - 收尾：同上。
-  - 提交：`测试(会话)：新增团队会话 token 基线脚本`
+    - 2026-12-11：测试与夹具改动完成并验证，已提交 `547fd61`。构建后基线测试 5/5 通过，跑两次输出逐行一致；共用该夹具的 5 个既有测试文件 53 个用例全部通过；`git diff --check` 无输出。运行行为未改（只动测试与夹具）。结果与口径见 §10.3。
+  - 收尾：同上。本 slice 不改运行代码，不需要同步本机测试版。
+  - 提交：`测试(会话)：新增团队会话 token 基线测试`
 
 - [ ] P1.Z 阶段收尾校准
   - Slice：`P1.Z`
@@ -173,20 +190,42 @@
   - 进度记录：
   - 提交：`记录：团队会话 token 统计与基线阶段收尾`
 
-### P2. 子任务历史收敛（R1、R2、R4，取决于 D1）
+### P2. 独立分派历史收敛（R1、R2、R4，取决于 D1）
 
 - [ ] P2 阶段完成门禁（仅在 `P2.Z` 完成审查、日志和 commit 后勾选）
-- 阶段目标：子任务只带与本次分派相关的内容。
-- 阶段门禁：D1 已由用户确认；P2.1、P2.2 完成；P2.Z 审查通过。
+- 阶段目标：独立的被分派成员默认只带与本次分派相关的内容，必送项照常送达。
+- 阶段门禁：D1 已由用户确认；P1.3 完成；P2.0、P2.1、P2.2 完成；P2.Z 审查通过。
 
-- [ ] P2.1 子任务历史范围筛选
+- [ ] P2.0 补齐 `contextRead` 作为后备的三个缺口（B1）
+  - Slice：`P2.0`
+  - 依赖：P1.3、D1 已确认
+  - 文件：`packages/runtime/src/conversations/context-read.ts`、`prompt.ts`（`HISTORY_READ`、`CONTEXT_READ_PAGE_*`）、`native-runner.ts`（读取续轮）、`materials.ts`
+  - 目标：①超过单页上限的记录必须能读回（单条内分页，或这类记录不降为索引）；②降为索引的记录若带附件，其材料仍按需可得；③复核任务照提示词示例读取历史不会因缺 `review` 被判无效，读取续轮有调用预算。
+  - 动作：先写失败测试再改：49KiB 单条记录读回、带附件记录的材料、复核成员读取历史并完成复核、读取续轮的预算计数。
+  - 产出：代码与测试。
+  - 验证：`tests-node/conversation-context-read.test.ts` 及上述新增用例通过。
+  - 审查方式：外审
+  - 审查判定依据：触及授权相关的读取路径与调用预算。
+  - 审查：读取范围仍受 `causalConversationMessages` 与冻结边界约束；`sources.length > 1000` 行为不变。
+  - 外审执行：按 `agentmesh` skill 找 Astra。
+  - 外审失败策略：同 P1.2。
+  - 证据：新增测试输出、审查记录。
+  - 进度记录：
+  - 提交：`修复(会话)：历史读取支持超长记录、附件材料与复核成员`
+
+- [ ] P2.1 独立分派的历史范围筛选
   - Slice：`P2.1`
-  - 依赖：P1.Z、D1 已确认
-  - 文件：`packages/runtime/src/conversations/context.ts`、`executor.ts`、`prompt.ts`
-  - 目标：`turn.delegationId` 存在时，通用历史改为「根请求 + 分派请求 + 依赖结果 + 显式输入」，其余降级为索引。
-  - 动作：在 `conversationContext` 增加「范围」参数，默认行为不变；`executor.ts:108` 对子任务传入范围；`inputMessageIds` 只记录实际发送的内容。不动 `visibleConversationMessages`。
+  - 依赖：P2.0、D1 已确认
+  - 文件：`packages/runtime/src/conversations/context.ts`、`executor.ts`、`native-runner.ts`、`prompt.ts`
+  - 目标：独立分派（有 `turn.delegationId`、非复核、无必送项缺失）的通用历史改为「根请求 + 本分派 + 依赖结果与评语 + 必送项」，其余降为索引。
+  - 动作：
+    - 在 `conversationContext` 增加「范围」参数，**默认行为不变**；`executor.ts:108` 预选与 `native-runner.ts:106-115` 重选两处都传同一范围，抽成同一个函数避免两处各写一份。
+    - 必送项（D1）：同请求澄清、复核待审结果、返工评语（对执行成员可见）、协调重试的原问题与旧结果、超单页或带附件的记录。
+    - 三类来源集合分开：提示词来源（正文+索引摘录+状态来源）、输出证据（并上原生会话旧来源，`executor.ts:130-135`）、送达回执（只含完整正文，索引 ID 不写入，`context-delivery.ts:73-79`）。**不得把持久化的 `turn.inputMessageIds` 改成本次发送清单**。
+    - 1000 条上限改为检查**最终并集**（`native-runner.ts:111,123`、`executor.ts:135`）。
+    - 不动 `visibleConversationMessages`。
   - 产出：代码、回归与新增测试。
-  - 验证：基线脚本改后对比；`tests-node/conversation-context-read.test.ts`、`conversation-delegation-dispatch.test.ts`、`conversation-coordination-*.test.ts`、`conversation-message-executions.test.ts` 通过；新增「子任务读不到无关成员回复，但可通过 `contextRead` 读取」测试；新增「依赖结果仍然送达」测试。
+  - 验证：基线脚本改后对比（正文字节、索引字节、CLI 调用数、按需读取次数、任务结果五项一起看）；`conversation-context-read`、`conversation-delegation-dispatch`、`conversation-coordination-*`、`conversation-message-executions` 通过；新增测试：独立成员读不到对方全文但可 `contextRead`；依赖结果仍送达；**澄清后补派的 b、c 都收到原文**（沿用 `conversation-coordination-review.test.ts:39-54`）；**返工成员也见到复核评语**（补 `conversation-message-executions.test.ts:183-193`，现只断言协调者）；协调重试后缺失成员在首次接收或换原生会话时仍拿到原问题与旧结果；只看过摘录后首次送全文；旧受限祖先仍阻断输出；并集恰好 1000 与 1001。
   - 审查方式：外审
   - 审查判定依据：改上下文选择，涉及授权证据与状态机。
   - 审查：授权证据一致性、重试与复核路径、`CONTEXT_LIMIT_REQUIRES_NEW_EPOCH` 行为。
@@ -194,7 +233,7 @@
   - 外审失败策略：同 P1.2。
   - 证据：基线对比表、测试输出。
   - 进度记录：
-  - 提交：`优化(会话)：被分派的成员只带本次分派相关的历史`
+  - 提交：`优化(会话)：独立分派的成员只带本次分派相关的历史`
 
 - [ ] P2.2 去掉重复的内部消息
   - Slice：`P2.2`
@@ -231,34 +270,34 @@
 - 阶段目标：只处理 P1 基线证明量大、且用户已决策的项。
 - 阶段门禁：每一项都有基线占比数据和用户决策记录；没有则标「不做」。
 
-- [ ] P3.1 R5 处理：`contextRead` 与文件工具结果不进入无关成员历史
+- [ ] P3.1 R5 系列处理：`contextRead` 结果不再重复送给其他成员，读取不再回传本轮已含内容
   - Slice：`P3.1`
-  - 依赖：P1.3 的结论
-  - 文件：视 P1.3 结论而定
-  - 目标：P1.3 证实有泄漏到其他成员历史时修复；证实没有则标「不需要」。
-  - 动作：不预设，等证据。
-  - 验证：P1.3 的对应测试由失败转为通过。
+  - 依赖：P1.3 的结论（R5、R5b、R5c 三个场景的基线数据）
+  - 文件：`context.ts`（历史选择层，**不动 `visibleConversationMessages`**）、`context-read.ts`、`prompt.ts`
+  - 目标：R5 已证实「有条件成立」（A 读取后 B 的下一条根请求同时带原文与 `Runtime file results` 副本）。按 P1.3 的量决定做哪几项：①对其他成员的历史，去掉已有原文可读的读取结果副本；②`contextRead.latest` 排除本轮已含的消息；③`workItemId` 路径的补充只保留一份。量小于总量 3% 的一项标「不做」并写明。
+  - 动作：先让 P1.3 的对应测试由「记录现状」改为失败断言，再修。
+  - 验证：P1.3 的对应测试转为通过；`conversation-context-read.test.ts` 通过。
   - 审查方式：外审
   - 审查判定依据：触及授权相关路径。
-  - 审查：同 P2.1。
+  - 审查：同 P2.1，另核对「B 无权读取原始祖先时，副本也不得出现」仍成立。
   - 外审执行：按 `agentmesh` skill。
-  - 外审失败策略：同 P2.1。
+  - 外审失败策略：同 P1.2。
   - 证据：测试、基线
   - 进度记录：
-  - 提交：`修复(会话)：历史读取与文件工具结果不再进入无关成员的上下文`
+  - 提交：`优化(会话)：读取结果不再重复发送给其他成员`
 
 - [ ] P3.2 汇总回复去重（R3，需 D2 确认）
   - Slice：`P3.2`
-  - 依赖：D2 已确认，P1.2 的占比数据
+  - 依赖：D2 已确认（我与 Astra 都倾向保留，默认「不做」）
   - 文件：`output.ts`、`prompt.ts`（`CLOSING` 段）
   - 目标：按 D2 的决定调整汇总格式，或不做。
-  - 动作：D2 为「不改」时本 slice 标记「不做」并写明。
+  - 动作：D2 为「不改」时本 slice 标记「不做」并写明依据：`output.ts:160-163` 只证明拼接两段，不证明重复同一观点。
   - 验证：`tests-node/conversation-output.test.ts` 与汇总相关用例。
   - 审查方式：外审
   - 审查判定依据：改变用户可见输出。
   - 审查：用户明确同意的范围内改动。
   - 外审执行：按 `agentmesh` skill。
-  - 外审失败策略：同上。
+  - 外审失败策略：同 P1.2。
   - 证据：测试、对比样例
   - 进度记录：
   - 提交：`优化(会话)：协调者最终回复不再重复成员观点`
@@ -281,20 +320,21 @@
 - 执行时机：全部阶段完成后的最终验收统一跑一次全量；开发中只跑受影响范围。
 - 自动化验证：
   - 受影响范围：`npm run build` 后 `node scripts/run-node-tests.mjs dist-node/tests-node/conversation-*.test.js`（67 个文件，**执行前先向用户确认数量与范围**）。
-  - 最终验收：`npm test`（195 个测试文件）。
-  - 基线对比：`node scripts/conversation-token-baseline.mjs` 改前改后各一次，输出写入 §10。
+  - 最终验收：`npm test`（`dist-node/tests-node` 下 161 个测试文件，2026-12-11 核对；旧文稿写的 195 不准确）。
+  - 基线对比：`node scripts/conversation-token-baseline.mjs` 改前改后各一次，输出写入 §10。**R1 的验收看五项一起**：正文字节、索引字节、CLI 调用数、按需读取次数、任务结果。只看字节下降，会漏掉「为了省一段历史额外花一次调用」。
 - 手工验证：本机测试版（`/Applications/AgentMesh.app`）开一个 3 人团队会话，连发 3 轮，看累计用量显示与子任务回复质量；重点看成员是否因为缺历史而答非所问。
 - 文档验证：`README.md` 的会话与上下文说明、`docs/contracts/` 中与历史、用量相关的合同文档是否需同步；`index.html` 不适用。
 - 发布门禁：待 P3.Z 后给出 `ready` / `not_ready` / `needs_decision`。
 - 验收标准：§2 四条成功标准全部满足，或对未满足项有用户确认的「不做」记录。
-- 本机测试版同步：按用户约定，每次构建后 rsync `dist-node/packages/runtime/` 与 `dist-node/apps/studio-web/frontend/` 到 `/Applications/AgentMesh.app/Contents/Resources/dist-node/`，重新签名，说明「需重开生效」；重开前先检查是否有 running/starting 回合。
+- 本机测试版同步：**按用户记忆 `keep-local-test-app-in-sync` 的完整步骤执行，不得只同步 runtime 与前端**。构建会把 runtime 的导入指向独立的 `dist-node/packages/core`（`scripts/rewrite-package-imports.mjs:6-14`），只同步 runtime 会出现「旧 core schema 验收新 runtime」（Astra 评审）。做法：先 quit App、`npm run build`，再 `rsync -a --delete --exclude 'apps/studio-desktop/runtime-node_modules' dist-node/ "$APP/dist-node/"`、映射 `runtime-node_modules`、`codesign --force --deep --sign - …` 并验证、看 `sidecar.log` 出现 `proxy ready`。**绝不能** `cp -R` 或 `rm -rf` App 包。需重开生效；重开前先检查是否有 running/starting 回合。
 
 ## 7. 风险与回滚
 
-- 风险：子任务缺历史导致答非所问；规避：D1 先定、保留索引与 `contextRead`、手工验证重点覆盖；回滚：每个 slice 独立 commit，可单独 revert。
-- 风险：`inputMessageIds` 与实际发送内容不一致，破坏授权证据；规避：P2.1 专项测试断言两者一致；回滚：同上。
+- 风险：独立分派缺历史导致答非所问；规避：D1 采用「修订后的甲」并保留必送项、P2.0 先补读取后备、手工验证重点覆盖澄清/返工/重试三类；回滚：每个 slice 独立 commit，可单独 revert。
+- 风险：`inputMessageIds` 的三类集合混用，破坏授权证据或回执去重；规避：P2.1 专项测试覆盖「只看过摘录后首次送全文」「旧受限祖先仍阻断输出」「并集恰好 1000 与 1001」；回滚：同上。
 - 风险：改措辞导致存量会话固定说明重复发送一次；规避：本方案不改固定说明文本；若 P3.2 要改 `CLOSING`，在日志中说明一次性成本。
-- 风险：新增 `usage` 字段后，旧版本客户端读取新数据报错（`strictObject`）；规避：字段全部可选，P1.2 测试覆盖「新数据被旧 schema 解析」的方向要先核对升级顺序；回滚：revert。
+- 风险：新增 `usage` 字段后，**旧 reader 遇到已写入的新键会拒绝**（`strictObject`，`packages/core/src/conversations.ts:87-109`）。字段可选只保证「新读旧」，不保证「旧读新」，**写入新数据后单独 revert 代码也不能恢复旧 reader 的可读性**；规避：P1.2 把「新读旧、旧读新、写入后回滚」分开验证，并核对升级顺序；回滚：不能只靠 revert，需要评估是否放宽 schema 或提供数据清理步骤，列入 P1.2 的审查项。
+- 风险：累计用量算错（重复计数、`resume` 基线、计数回退），比不统计更糟；规避：P1.1 先取跨轮真实样本，P1.2 三个固定样本断言准确总数；缺报显示「部分统计」，不估算。
 
 ## 8. 大任务收尾
 
@@ -306,7 +346,7 @@
 
 ## 9. 当前下一步
 
-- 当前下一步：与 GPT 6.2 Astra 讨论本方案（§10），根据结论修订后，等用户确认 D1、D2、D3，再开始 `P1.1`。
+- 当前下一步：D1、D2、D3 已按推荐决定（§10.3）。P1.3 已完成并提交（`547fd61`）。之后进 `P2.0`（先补 `contextRead` 的三个缺口，并处理 §10.3 记下的「索引在预算快用满时几乎为空」），P2.0 是 D1 的前置条件。
 
 ## 10. 讨论与决策记录
 
@@ -316,9 +356,75 @@
 - 17:06 `agentmesh doctor` 对 Astra（`a-43b80078`）与 Sol（`a-2c34c556`）均为 `auth_failed`；`codex login status` 返回 `Not logged in`。
 - 20:10 用户称已登录后重新核对，**结论修正：阻塞原因不是登录**。`~/.codex/config.toml` 的 `model_provider = "custom"`，指向 CC Switch 本地代理 `http://127.0.0.1:15721/v1`，该路径不依赖官方登录，所以 `codex login status` 显示未登录是预期，不是故障。
 - 真实失败点（事实，来自 `codex exec` 直接探测与 `~/.cc-switch/logs/cc-switch.log`）：代理返回 `502 Bad Gateway`，日志 `FWD-003 Provider zz-tokenhub 请求失败: 上游连接失败 … connection closed via error`。当天 Codex 线路的首条失败在 13:56:48，20:19 仍在失败；同一时刻 Claude 线路（`/anthropic/v1/messages`）转发正常，说明 tokenhub 主机可达，问题限于 Codex 线路的上游连接。
-- 已排除：CC Switch 进程自己直连内网 `10.40.100.32:443`，不经系统代理，所以系统代理 `127.0.0.1:7897` 无进程监听不是此次 502 的原因。
+- 已排除（2026-12-11 更正）：**系统代理**不是原因。12-11 关闭系统代理后重测仍是 502。CC Switch 的出站源地址 `192.168.255.10` 属于 `utun4`（Clash Verge 的 TUN 网卡），经 mihomo 规则 `IP-CIDR,10.0.0.0/8,DIRECT` 直连 `10.40.100.32:443`。TUN 这条路径本身尚未检查。我 12-10 写的「不经系统代理所以无关」只对系统代理成立，不能推出整条本机网络路径无关。
 - 未查明：上游为什么在 Codex 线路上断开连接。再往下查需要用 provider 密钥直接请求上游，我没有读取或使用该密钥。
 - 本会话的 agentmesh skill 已用 `--force` 覆盖安装并通过 `skill verify`（此前内容不一致：旧版缺少「退出暂停会话、不停服」的新措辞）。
-- 状态：**阻塞，Astra 与 Sol 都不可用**（共用同一条 CC Switch → zz-tokenhub Codex 线路）。线路恢复后用 `.agentmesh/token-plan-review-prompt.md` 重发 Astra。不降级为自审，也不擅自换非 GPT 评审者。
+- 状态：**线路仍不可用，但第一次评审的结论已找回**，见 §10.2。
 
-（待填：Astra 的意见、我的核对结论、采纳与拒绝的依据、用户的决策。）
+### 10.2 第一次评审结论（2026-12-11 找回）
+
+- 找回方式：`agentmesh call` 当时报 `fetch failed`，但 Codex 会话记录完整保留：`~/.codex/sessions/2026/12/10/rollout-2026-12-10T12-04-10-01a25e1f-778b-72c3-99d4-fdf5459bb93b.jsonl`（198 行，末事件 `task_complete`，12:11 结束）。CC Switch 请求日志显示该时段（12:00–12:15）Codex 线路 18 条请求全部 `200`，所以这次评审是**成功跑完**的，只是结果没回到 CLI。结论全文提取到 `.agentmesh/reviews/token-plan-astra-review-1.md`（6635 字符，该目录被 gitignore）。
+- 评审者看到的 HEAD 是 `30edc02`，它核对 `git diff bc35fd7 -- packages/runtime packages/core` 为空。我在 `711e597` 上复核：会话运行时相对 `bc35fd7` 只有 rooms → member-sessions/fs 的改名，逻辑未变，评审结论仍然适用。
+- 评审结论：`Summary: 6 Must, 3 Should, 0 Nit, 0 Question`。逐条核对后**全部采纳**，依据写在 §1.2、§3（A1–A3、B1、B2）、§4.2（R1–R6、R5b、R5c）、§4.3（D1–D3）。采纳要点：
+  - 同意 R1 的原因，但**不同意按原 P2.1 实施**。必送项要覆盖澄清、返工评语、协调重试的原问题与旧结果；`contextRead` 现在不是全文的等价后备（B1 三个缺口）。
+  - **不同意**把持久化的 `turn.inputMessageIds` 改成本次发送清单，要区分提示词来源、输出证据、送达回执三类集合；1000 条上限要检查最终并集。
+  - R5 从「未验证」改为「已证实，有条件成立」，且只收窄子任务覆盖不到「B 的下一条根请求」。
+  - 累计用量**不能按事件逐条相加**。我用同一份会话记录验证了 Codex：17 条 `token_count` 的 `last.input_tokens` 之和 = 末条 `total.input_tokens` = 1488399，相邻无重复。`resume` 第二轮的 `total` 基线仍未验证（B2）。
+  - 本机测试版同步必须包含 `dist-node/packages/core`，回滚要单独验证「旧读新」。
+- 拒绝：无。
+- 未验证项（已写入对应 slice 的验证）：Astra 的两处内存复现（49KiB 读取失败、A 读取后 B 带副本）我只核对了代码路径，复现本身留给 P1.3 固化；`workItemId` 补充重复（R5c）我只读了 `prompt.ts:103`，未复现。
+- 2026-12-11 10:45 重测：Codex 线路仍是 `502`（CC Switch `FWD-003`，上游连接被关闭）。今天该线路 0 条成功，最近一次成功是 12-10 17:07。所以**没有重发**，等线路恢复后再用修订后的方案做第二轮评审。
+- 上游断连的原因仍未查明。继续查需要 provider 密钥，我没有读取或使用它。网络路径的更正见 §10.1「已排除」条。
+
+### 10.3 用户决策与 P1.3 基线（2026-12-11）
+
+**用户决策**：「按推荐，开始P1.3」。即 D1 = 修订后的甲，D2 = 保留协作小结（P3.2 标「不做」），D3 = 自主组队保持默认关闭。第二轮评审待 Codex 线路恢复后再发。
+
+**口径**：`tests-node/conversation-token-baseline.test.ts`，假 Claude CLI，`perSession: true`（每个会话 ID 单独存会话文件，才能走 `--resume`）。数据取自 `calls.jsonl` 里最终发给原生 CLI 的提示词，单位是 UTF-8 字节。成员回复固定 4096 字节的 `X` 加一个 `REPLY_<成员>_<轮>_` 标记，所以「正文」里的数字只反映这个合成数据，**不是线上占比**。测试不断言具体数值，只断言能跑通和输出结构。两次运行逐行一致。
+
+**R1/R2：两轮协调，每轮 协调者计划 → b → c → 协调者收尾**，共 8 次 CLI 调用，无读取续轮，两个请求都完成。
+
+| # | 成员 | 提示词总字节 | 历史正文 | 当前请求 | 带有的其他成员完整回复 |
+|---|---|---|---|---|---|
+| 1 | a 计划 | 3904 | 2 | 18 | 无 |
+| 2 | b | 1869 | 164 | 8 | 无 |
+| 3 | c | 6124 | 4419 | 8 | b 第 1 轮 |
+| 4 | a 收尾 | 11725 | 8511 | 506 | b、c 第 1 轮 |
+| 5 | a 计划 | 1746 | 2 | 18 | 无 |
+| 6 | b | 6675 | 5165 | 8 | c 第 1 轮 |
+| 7 | c | 6675 | 5165 | 8 | b 第 2 轮 |
+| 8 | a 收尾 | 10436 | 8511 | 506 | b、c 第 2 轮 |
+
+- 结论：R2 成立（第 3 次调用，c 的独立分派带了同轮较早完成的 b 的完整回复）；R1 成立（第 6 次，b 的第 2 轮带了 c 的第 1 轮回复；第 7 次，c 带了同轮 b 的回复）。收尾调用（4、8）带两份回复是必要的，不算冗余。每个成员只收到「自己的原生会话还没见过」的内容，没有看到自己的旧回复，说明已知消息去重是生效的。
+- 量级：三次独立成员调用（3、6、7）合计 19474 字节，各含一份约 4.1KB 的他人回复。本数据里 8 次调用共 49154 字节，三份副本约占 12.3KB。**占比取决于回复长度**，这里回复为定长 4KB，不能直接套 P2.2 的 3% 门槛，要等 P1.2 的线上数据。
+- 8 次调用对应 2 个请求 × 4 步，**没有发现多余的 CLI 调用**。
+
+**R5：A 读取历史后，B 的下一条根请求。** 3 次 CLI 调用（a 读取、a 续轮、b 新请求），1 次读取续轮。b 的提示词里 `OLD_CONTENT_0` 出现 2 次，**都在 history 段**：原文一次，`Runtime file results` 内部消息里一次。已复现。这是跨成员重复发送，不是越权（b 本来有权读原文）。本样本里被读的记录只有 13 字节，所以多出的字节很小；上界是 `message-executions.ts:278` 的 `slice(0, 50000)`。
+
+**R5b：`contextRead.latest`。** 先给 20 条旧记录。首个提示词带了这 20 条（历史正文 1041 字节）；续轮的当前请求为 1240 字节，里面**又带了同样 20 条**，加上当前根请求原文（出现在 `current` 段）。已复现：`latest` 不排除成员已经收到的记录。限制：本样本里成员请求 `latest` 是脚本写死的，真实成员多久这样请求，要看线上数据。
+
+**R5c：工作目标与用户补充（各 1500 字符）。** 2 次 CLI 调用，工作项完成，补充状态 `consumed`。
+
+| 调用 | 目标出现位置 | 补充出现位置 |
+|---|---|---|
+| 1（目标） | 工作段 `Current work request`、当前请求，共 2 次 | 无 |
+| 2（补充） | 工作段，1 次 | 工作段 `User supplements included this turn`、当前请求，共 2 次 |
+
+- 与 Astra 的描述有差异：他说补充既进 `history` 又进 `User supplements`。本场景里 history 为空（必需消息放在「当前请求」里），重复发生在「当前请求」与 `User supplements` 之间。**同一个机制的另一种形态，不是同一条路径**，是否还存在 history 路径，要在补充不是必需消息的场景里再测（未测）。
+- 目标文本在首个 work turn 出现两次，之后每个 work turn 一次（来自 `Current work request`，成员的原生会话早已见过）。是否算冗余取决于「每次重述目标」是不是刻意设计，目前未确认。
+
+**索引场景：150 条 × 2KB 历史，只给 b。** 1 次调用，提示词总计 120518 字节，历史正文 116951 字节含 57 条完整记录；省略了 93 条，但索引只列出 **1 条**（218 字节），远低于 40 条上限。
+- 原因（**推断，未单独验证；我先前写的「索引字节被算两次」算术有误，已更正**）：历史正文先按 128KB 预算装满，索引只能用剩下的空间，且 `context.ts:111-112` 的 `readable()` 先预留 1024 字节。按 `context.ts:96-117` 推算，装完历史后剩余空间只够放 1 到 2 条索引（单条约 125 字节；观察到的 218 字节是整段索引含标题，不是单条）。`:117` 里 `bytes` 与 `indexBytes` 同时累加同一份大小，`readable()` 因此把每条索引按两倍计，容量约减半；按这个算法我推出 2 到 3 条，观察到 1 条，**差一点没对上**，说明还有我没算进去的占用。要确认，需要在 P2.0 里直接对 `conversationContext` 做单元测试，给出历史装满后的剩余字节。
+- 影响：长对话把 128KB 用满后，成员几乎看不到省略记录的索引，D1 依赖的「其余走索引 + `contextRead`」会失效。**这不是 token 浪费，是读取能力缺口**，已并入 P2.0（B1 的缺口之一）。
+
+**对计划的影响**
+- R5、R5b 已用测试固化为可复现，P3.1 的「先让对应测试改为失败断言再修」有了起点。
+- R5c 要按上表的实际形态改 P3.1 的子项③：只保留一份，位置是「当前请求」还是 `User supplements`，需要先看 `prompt.ts:103-104` 的设计意图。
+- 3% 门槛（P2.2、P3.1）不能用本数据判断，等 P1.2 的线上数据。
+
+**核对与未验证项**
+- 5 个共用 `fake-native-cli.ts` 的既有测试文件（`conversation-context-read`、`conversation-context-delivery`、`conversation-approvals`、`conversation-cancel-resume`、`conversation-response-recovery`）53 个用例全部通过，退出码 0。
+- 夹具改动只影响 Claude 分支且默认关闭；Codex、OpenCode 分支仍读 `native.json`。
+- 未验证：Antigravity 路径、真实 CLI 下的数值（所有数据来自假 CLI）、成员实际请求 `contextRead` 的频率。
+
+（待填：第二轮评审结论。）
