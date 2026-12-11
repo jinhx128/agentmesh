@@ -160,30 +160,48 @@ test("a record whose image was deferred is not recorded as delivered", async () 
   rmSync(directory, { recursive: true, force: true });
 });
 
-test("a receipt written before the delivery rule was fixed is distrusted, because it may name records never sent", async () => {
+test("a released version 1 receipt keeps its ids, except records whose image was never delivered", async () => {
   const directory = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-delivery-v1-")));
   const claim = { key: "owned-session", epoch: 1, sessionId: "native", token: "token", directory, mode: "fresh" as const };
   writeFileSync(path.join(directory, "context-delivery.json"), JSON.stringify({ schemaVersion: 1,
     bindingHash: createHash("sha256").update(JSON.stringify([claim.key, claim.epoch, claim.sessionId, "identity"])).digest("hex"),
-    messageIds: ["with-image", "plain"], materialHashes: ["c".repeat(64)], stateKeys: ["s:1"], turns: 4, lastTurnId: "turn-0" }));
+    messageIds: ["with-image", "plain"], materialHashes: [], lastTurnId: "turn-0" }));
   const value = { turns: [], transport: { messages: [{ id: "with-image", attachmentIds: ["a1"] }, { id: "plain" }] } } as unknown as Conversation;
   const delivery = new ConversationContextDelivery(value, { participantId: "b", epoch: 1, channel: "control" } as unknown as ConversationTurn, { ...claim, mode: "resume" } as never, "identity");
-  assert.equal(delivery.knownMessageIds.size, 0, "version 1 ids cannot prove delivery, so every record is offered once more");
-  assert.ok(delivery.knownStateKeys.has("s:1") && delivery.turns === 4 && delivery.isKnownMaterial !== undefined, "states and turn counters are unaffected");
+  assert.ok(delivery.knownMessageIds.has("plain"), "a released receipt only ever recorded records that were sent");
+  assert.ok(!delivery.knownMessageIds.has("with-image"), "a record whose image may not have been delivered is offered again");
   rmSync(directory, { recursive: true, force: true });
 });
 
-test("a version 2 receipt that may have confirmed records from a text-shaped task is distrusted on upgrade", async () => {
-  const directory = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-delivery-v2-")));
+for (const version of [2, 3]) test(`a version ${version} receipt from an unreleased build is distrusted, and the next write is version 4`, async () => {
+  const directory = realpathSync(mkdtempSync(path.join(os.tmpdir(), `am-delivery-v${version}-`)));
   const claim = { key: "owned-session", epoch: 1, sessionId: "native", token: "token", directory, mode: "fresh" as const };
   const bindingHash = createHash("sha256").update(JSON.stringify([claim.key, claim.epoch, claim.sessionId, "identity"])).digest("hex");
-  writeFileSync(path.join(directory, "context-delivery.json"), JSON.stringify({ schemaVersion: 2, bindingHash, messageIds: ["maybe-never-sent"], materialHashes: [], lastTurnId: "turn-0" }));
+  writeFileSync(path.join(directory, "context-delivery.json"), JSON.stringify({ schemaVersion: version, bindingHash, messageIds: ["maybe-never-sent"], materialHashes: ["c".repeat(64)], stateKeys: ["s:1"], turns: 4, lastTurnId: "turn-0" }));
   const value = { turns: [], transport: { messages: [{ id: "maybe-never-sent" }] } } as unknown as Conversation;
-  const delivery = new ConversationContextDelivery(value, { participantId: "b", epoch: 1, channel: "control" } as unknown as ConversationTurn, { ...claim, mode: "resume" } as never, "identity");
-  assert.ok(!delivery.knownMessageIds.has("maybe-never-sent"), "a version 2 id cannot prove delivery, so the record is offered once more");
+  const turn = { participantId: "b", epoch: 1, channel: "control" } as unknown as ConversationTurn;
+  const delivery = new ConversationContextDelivery(value, turn, { ...claim, mode: "resume" } as never, "identity");
+  assert.ok(!delivery.knownMessageIds.has("maybe-never-sent"), "the id cannot prove delivery, so the record is offered once more");
+  assert.ok(delivery.knownStateKeys.has("s:1") && delivery.turns === 4 && delivery.isKnownMaterial({ x: 1 }) === false, "states and turn counters are kept");
   await delivery.acknowledge({ assertOwned() {} } as unknown as RoomMemberSessionStore, { ...claim, mode: "ready" } as never, "turn-1", { messages: [{ id: "maybe-never-sent" }], inputMessageIds: ["maybe-never-sent"], bytes: 10, omittedCount: 0, requestStates: [], omittedStateCount: 0 } as never, []);
-  assert.equal(JSON.parse(readFileSync(path.join(directory, "context-delivery.json"), "utf8")).schemaVersion, 3, "new receipts record the rule that wrote them");
-  const next = new ConversationContextDelivery(value, { participantId: "b", epoch: 1, channel: "control" } as unknown as ConversationTurn, { ...claim, mode: "resume" } as never, "identity");
-  assert.ok(next.knownMessageIds.has("maybe-never-sent"), "once sent through the current code, the record stays known");
+  assert.equal(JSON.parse(readFileSync(path.join(directory, "context-delivery.json"), "utf8")).schemaVersion, 4);
+  assert.ok(new ConversationContextDelivery(value, turn, { ...claim, mode: "resume" } as never, "identity").knownMessageIds.has("maybe-never-sent"), "once sent through current code, the record stays known");
+  rmSync(directory, { recursive: true, force: true });
+});
+
+test("a receipt migrated at the state and material caps still accepts one more delivery", async () => {
+  const directory = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-delivery-caps-")));
+  const claim = { key: "owned-session", epoch: 1, sessionId: "native", token: "token", directory, mode: "fresh" as const };
+  const hex = (n: number) => n.toString(16).padStart(64, "0");
+  writeFileSync(path.join(directory, "context-delivery.json"), JSON.stringify({ schemaVersion: 1,
+    bindingHash: createHash("sha256").update(JSON.stringify([claim.key, claim.epoch, claim.sessionId, "identity"])).digest("hex"),
+    messageIds: [], materialHashes: Array.from({ length: 10000 }, (_, i) => hex(i)), stateKeys: Array.from({ length: 10000 }, (_, i) => `e:${i}`), lastTurnId: "turn-0" }));
+  const value = { turns: [], transport: { messages: [] } } as unknown as Conversation;
+  const delivery = new ConversationContextDelivery(value, { participantId: "b", epoch: 1, channel: "control" } as unknown as ConversationTurn, { ...claim, mode: "resume" } as never, "identity");
+  await delivery.acknowledge({ assertOwned() {} } as unknown as RoomMemberSessionStore, { ...claim, mode: "ready" } as never, "turn-1",
+    { messages: [], inputMessageIds: [], bytes: 0, omittedCount: 0, requestStates: [{ executionId: "new", stateRevision: 1 }], omittedStateCount: 0 } as never, [{ fresh: "material" }]);
+  const stored = JSON.parse(readFileSync(path.join(directory, "context-delivery.json"), "utf8"));
+  assert.equal(stored.stateKeys.length, 10000); assert.ok(stored.stateKeys.includes("new:1"), "the newest state is kept");
+  assert.equal(stored.materialHashes.length, 10000);
   rmSync(directory, { recursive: true, force: true });
 });
