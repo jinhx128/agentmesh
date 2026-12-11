@@ -35,6 +35,8 @@ export function supersededContextIds(value: Conversation) {
   return replaced;
 }
 
+/** Runtime tool results belong to the member that asked; the others read the originals instead. */
+const readResultCopy = (message: Message) => message.internal === true && /^Runtime file (?:tool )?results \(data/.test(message.text);
 export function causalConversationMessages(value: Conversation, participantId: string, requiredMessageId?: string, replaced = supersededContextIds(value)) {
   const messages = value.transport?.messages ?? [], byId = new Map(messages.map(message => [message.id, message]));
   const source = requiredMessageId ? byId.get(requiredMessageId) : undefined;
@@ -54,7 +56,9 @@ export function causalConversationMessages(value: Conversation, participantId: s
   };
   // A reply may be appended after an already queued request. Include prior replies, never future requests.
   return visibleConversationMessages(value, participantId).filter(message => !replaced.has(message.id) && (message.status !== "cancelled" || execution && (message.id === execution.rootMessageId || message.executionId === execution.id))
-    && (!message.intentStatus || message.intentStatus === "classified" || message.id === requiredMessageId) && causal(message));
+    && (!message.intentStatus || message.intentStatus === "classified" || message.id === requiredMessageId) && causal(message)
+    // A read result repeats records the reader may already open by ID; it is only that reader's own context.
+    && (message.id === requiredMessageId || !readResultCopy(message) || message.addressedParticipantIds.includes(participantId)));
 }
 
 /**

@@ -137,6 +137,8 @@ test("baseline R5: a history read by one member, then the next request addressed
     const calls = readCalls(f.root), next = calls.slice(afterRead).find(call => call.member === "b");
     report("R5 read by a, next root to b", calls, { executionStates: states(f), bCopiesOfOldContent0: next ? locate(next.input, "OLD_CONTENT_0") : null, bFileResults: next?.fileResults ?? null });
     assert.ok(next, "b must receive its own request");
+    assert.equal(next.fileResults, 0, "another member is not given the reader's tool result copy");
+    assert.deepEqual(locate(next.input, "OLD_CONTENT_0"), ["history"], "only the original record reaches b");
   });
 }));
 
@@ -150,6 +152,10 @@ test("baseline R5b: reading the latest history returns the current request again
     report("R5b contextRead latest", calls, { executionStates: states(f), rootTextCopiesInContinuation: continuation ? locate(continuation.input, "read latest") : null,
       seedCopiesInFirstPrompt: first ? locate(first.input, "OLD_CONTENT_").length : null, seedCopiesInContinuation: continuation ? locate(continuation.input, "OLD_CONTENT_").length : null });
     assert.ok(continuation, "the runtime must hand the read result back to the member");
+    assert.deepEqual(
+      (continuation.input.match(/OLD_CONTENT_\d+/g) ?? []).length, 0,
+      "a latest read does not return records this turn already holds");
+    assert.deepEqual(locate(continuation.input, "read latest"), [], "the current request is not echoed back by the read");
   });
 }));
 
@@ -164,9 +170,11 @@ test("baseline R5c: a work supplement and the work goal across work turns", () =
     }, "fixture.work");
     await drain(f, executor);
     const calls = readCalls(f.root), work = f.api.store.read(f.value.workspaceId, f.value.id).work?.[0];
+    const supplementWherePerCall = calls.map(call => locate(call.input, "SUPPLEMENT_TEXT_"));
     report("R5c work supplement", calls, { workState: work?.goal.state, supplementStates: work?.supplements?.map(item => item.state),
-      goalWherePerCall: calls.map(call => locate(call.input, "GOAL_TEXT_")), supplementWherePerCall: calls.map(call => locate(call.input, "SUPPLEMENT_TEXT_")) });
+      goalWherePerCall: calls.map(call => locate(call.input, "GOAL_TEXT_")), supplementWherePerCall });
     assert.ok(calls.length >= 1, "the work turn must reach the native CLI");
+    assert.deepEqual(supplementWherePerCall.at(-1), ["current"], "a supplement that is the current request is shown once");
   });
 }));
 

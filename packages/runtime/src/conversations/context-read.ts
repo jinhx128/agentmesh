@@ -20,8 +20,8 @@ export class ConversationContextReader {
    * Text and document attachments come back as text. An image cannot be placed in a JSON result: it is named, and the
    * member is told it was not returned. Only the first part of a long record carries its attachments.
    */
-  async readWithMaterials(store: ConversationStorage, value: Conversation, turn: Turn, claim: Pick<RoomMemberSessionClaim, "key" | "epoch" | "sessionId">, input: unknown, context: Parameters<ConversationContextReader["read"]>[4]) {
-    const page = this.read(value, turn, claim, input, context);
+  async readWithMaterials(store: ConversationStorage, value: Conversation, turn: Turn, claim: Pick<RoomMemberSessionClaim, "key" | "epoch" | "sessionId">, input: unknown, context: Parameters<ConversationContextReader["read"]>[4], known: ReadonlySet<string> = new Set()) {
+    const page = this.read(value, turn, claim, input, context, known);
     const sources = page.messages.filter(item => !(item.part && item.part.from > 0)).flatMap(item => value.transport?.messages.find(m => m.id === item.id) ?? []).filter(m => m.attachmentIds?.length);
     if (!sources.length) return page;
     const { inputMessageIds: _sources, bytes: _bytes, ...rest } = page;
@@ -37,7 +37,7 @@ export class ConversationContextReader {
     if (!fits(materials)) materials = materials.map(item => ({ id: item.id, name: "", status: "TEXT_BUDGET_EXHAUSTED" }));
     return fits(materials) ? { ...page, materials } : { ...page, materialsOmitted: materials.length };
   }
-  read(value: Conversation, turn: Turn, claim: Pick<RoomMemberSessionClaim, "key" | "epoch" | "sessionId">, input: unknown, context: ReturnType<typeof conversationContext>) {
+  read(value: Conversation, turn: Turn, claim: Pick<RoomMemberSessionClaim, "key" | "epoch" | "sessionId">, input: unknown, context: ReturnType<typeof conversationContext>, known: ReadonlySet<string> = new Set()) {
     const action = ConversationContextReadSchema.parse(input);
     const source = value.transport?.messages.find(m => m.id === turn.messageId);
     const execution = value.executions?.find(e => e.id === turn.executionId);
@@ -67,7 +67,9 @@ export class ConversationContextReader {
     const resumed = resume ? allowed.find(m => m.id === resume!.id) : undefined;
     if (resume && !resumed) throw new Error("HISTORY_SCOPE_DENIED");
     if (resume && resumed && resume.at >= resumed.text.length) throw new Error("CONTEXT_CURSOR_INVALID");
-    const available = resumed ? [resumed] : ids ? ids.map(id => allowed.find(m => m.id === id)!) : [...allowed].reverse().slice(offset);
+    // A latest read only answers with records this turn and this native session do not already hold.
+    const candidates = mode === "latest" ? allowed.filter(m => !known.has(m.id) && !context.messages.some(held => held.id === m.id)) : allowed;
+    const available = resumed ? [resumed] : ids ? ids.map(id => allowed.find(m => m.id === id)!) : [...candidates].reverse().slice(offset);
     const messages: Array<{ id: string; sender: string; text: string; part?: { from: number; to: number; total: number } }> = [];
     let bytes = 0, unfinished: { id: string; at: number } | undefined;
     const held = () => context.messages.length + context.requestStates.length + messages.length >= 100;
@@ -102,7 +104,7 @@ export class ConversationContextReader {
     if (sources.length > 1000) throw new Error("CONTEXT_LIMIT_REQUIRES_NEW_EPOCH");
     // After the last part of a record, a latest read goes on with the record before it; an ID read has nothing further.
     const next = unfinished ? { offset, mode, part: unfinished } : resumed ? { offset: offset + 1, mode } : { offset: offset + messages.length, mode };
-    const more = !!unfinished || (mode === "latest" && (resumed ? allowed.length > offset + 1 : !ids && available.length > messages.length));
+    const more = !!unfinished || (mode === "latest" && (resumed ? candidates.length > offset + 1 : !ids && available.length > messages.length));
     return { messages, inputMessageIds: sources, bytes, hasMore: more, ...(more ? { cursor: seal(next) } : {}) };
   }
 }
