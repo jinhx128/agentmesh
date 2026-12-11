@@ -9,8 +9,9 @@ import type { RoomMemberSessionClaim, RoomMemberSessionStore } from "../member-s
 import { readStorageFile, replaceStorageFile, withStorageTransaction, writeStorageFile } from "../fs/transactions.js";
 
 const Receipt = z.strictObject({
-  /** 1: before deferred images were withheld; 2: a record whose image was deferred is not recorded as delivered. */
-  schemaVersion: z.union([z.literal(1), z.literal(2)]), bindingHash: z.string().regex(/^[a-f0-9]{64}$/),
+  /** 1: before deferred images were withheld; 2: withheld deferred images, but text-shaped tasks could confirm records;
+   *  3: only a message the runtime marked as a read result confirms its records. */
+  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3)]), bindingHash: z.string().regex(/^[a-f0-9]{64}$/),
   messageIds: z.array(z.string().min(1)).max(10000), materialHashes: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(10000),
   lastTurnId: z.string().min(1),
   stateKeys: z.array(z.string().max(256)).max(10000).optional(),
@@ -54,8 +55,10 @@ export class ConversationContextDelivery {
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return; throw error; }
     if (receipt.bindingHash !== this.bindingHash) return;
     for (const id of receipt.messageIds) {
-      // A version 1 receipt recorded records whose image could not be delivered; let them be selected again so
-      // their attachment is offered once, even though their text may be sent one more time.
+      // Version 1 recorded records whose image could not be delivered: let them be selected again so the attachment
+      // is offered once. Version 2 could confirm records a text-shaped task merely named: distrust every id once,
+      // which resends that session's known history a single time rather than hiding records it never received.
+      if (receipt.schemaVersion === 2) continue;
       if (receipt.schemaVersion === 1 && value.transport?.messages.find(message => message.id === id)?.attachmentIds?.length) continue;
       this.knownMessageIds.add(id);
     }
@@ -84,7 +87,7 @@ export class ConversationContextDelivery {
     // Keep the newest ids when the old receipt already sits at the cap, so a successful call never fails the write.
     // This turn's ids move to the tail: they are the most recent, and a re-sent old record is refreshed to the tail.
     const messageIds = [...new Set([...[...this.knownMessageIds].filter(id => !current.includes(id)), ...current])];
-    const receipt = Receipt.parse({ schemaVersion: 2, bindingHash: hash([settledClaim.key, settledClaim.epoch, settledClaim.sessionId, this.identityHash]), lastTurnId: turnId,
+    const receipt = Receipt.parse({ schemaVersion: 3, bindingHash: hash([settledClaim.key, settledClaim.epoch, settledClaim.sessionId, this.identityHash]), lastTurnId: turnId,
       messageIds: messageIds.slice(-10000),
       stateKeys: [...new Set([...this.knownStateKeys, ...(context.requestStates ?? []).map(s => `${s.executionId}:${s.stateRevision}`)])],
       materialHashes: [...new Set([...this.materialHashes, ...materials.map(materialHash)])],

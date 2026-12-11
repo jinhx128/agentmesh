@@ -172,3 +172,18 @@ test("a receipt written before deferred images were withheld lets those records 
   assert.ok(!delivery.knownMessageIds.has("with-image"), "a record with an attachment can be selected again, so its image is offered");
   rmSync(directory, { recursive: true, force: true });
 });
+
+test("a version 2 receipt that may have confirmed records from a text-shaped task is distrusted on upgrade", async () => {
+  const directory = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-delivery-v2-")));
+  const claim = { key: "owned-session", epoch: 1, sessionId: "native", token: "token", directory, mode: "fresh" as const };
+  const bindingHash = createHash("sha256").update(JSON.stringify([claim.key, claim.epoch, claim.sessionId, "identity"])).digest("hex");
+  writeFileSync(path.join(directory, "context-delivery.json"), JSON.stringify({ schemaVersion: 2, bindingHash, messageIds: ["maybe-never-sent"], materialHashes: [], lastTurnId: "turn-0" }));
+  const value = { turns: [], transport: { messages: [{ id: "maybe-never-sent" }] } } as unknown as Conversation;
+  const delivery = new ConversationContextDelivery(value, { participantId: "b", epoch: 1, channel: "control" } as unknown as ConversationTurn, { ...claim, mode: "resume" } as never, "identity");
+  assert.ok(!delivery.knownMessageIds.has("maybe-never-sent"), "a version 2 id cannot prove delivery, so the record is offered once more");
+  await delivery.acknowledge({ assertOwned() {} } as unknown as RoomMemberSessionStore, { ...claim, mode: "ready" } as never, "turn-1", { messages: [{ id: "maybe-never-sent" }], inputMessageIds: ["maybe-never-sent"], bytes: 10, omittedCount: 0, requestStates: [], omittedStateCount: 0 } as never, []);
+  assert.equal(JSON.parse(readFileSync(path.join(directory, "context-delivery.json"), "utf8")).schemaVersion, 3, "new receipts record the rule that wrote them");
+  const next = new ConversationContextDelivery(value, { participantId: "b", epoch: 1, channel: "control" } as unknown as ConversationTurn, { ...claim, mode: "resume" } as never, "identity");
+  assert.ok(next.knownMessageIds.has("maybe-never-sent"), "once sent through the current code, the record stays known");
+  rmSync(directory, { recursive: true, force: true });
+});
