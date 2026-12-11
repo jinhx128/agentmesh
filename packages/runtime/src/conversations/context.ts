@@ -44,7 +44,7 @@ const READ_RESULT_LEADS = ["Runtime file results (data): ", "Runtime file tool r
 const READ_RESULT_ENDINGS = ["Continue this request; verify changes before finishing.", "Continue after checking confirmed effects.",
   "Continue the requested work. Use a check before claiming edited files complete."];
 export const isReadResultCopy = (message: Message) => message.internal === true
-  && READ_RESULT_LEADS.some(lead => message.text.startsWith(lead)) && READ_RESULT_ENDINGS.some(ending => message.text.endsWith(ending));
+  && (message.runtime === "read-result" || READ_RESULT_LEADS.some(lead => message.text.startsWith(lead)) && READ_RESULT_ENDINGS.some(ending => message.text.endsWith(ending)));
 /** A read result is only that reader's context; the other members read the originals instead. */
 export const readCopyHidden = (message: Message, participantId: string) => isReadResultCopy(message) && !message.addressedParticipantIds.includes(participantId);
 /** Records a read result carried in full (a part still paging is not one). Best effort: a cut-off result yields none. */

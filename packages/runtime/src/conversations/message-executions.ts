@@ -96,10 +96,10 @@ export function assertMessageExecutionTurn(value: Conversation, turn: Turn): Con
   return execution;
 }
 
-function enqueue(value: Conversation, execution: ConversationExecution, text: string, participantId: string, inputs: string[], edge?: ConversationExecution["delegations"][number], review = false, userReply = false): string {
+function enqueue(value: Conversation, execution: ConversationExecution, text: string, participantId: string, inputs: string[], edge?: ConversationExecution["delegations"][number], review = false, userReply = false, runtime?: "read-result"): string {
   const id = randomUUID();
   value.transport!.messages.push({ id, sequence: value.transport!.messages.length + 1, text, addressedParticipantIds: [participantId], primaryRevision: value.primaryRevision,
-    executionId: execution.id, ...(edge ? { delegationId: edge.id, reviewTask: review } : {}), internal: !userReply, status: "queued", createdAt: new Date().toISOString(), inputMessageIds: [...new Set(inputs)] });
+    executionId: execution.id, ...(edge ? { delegationId: edge.id, reviewTask: review } : {}), internal: !userReply, ...(runtime ? { runtime } : {}), status: "queued", createdAt: new Date().toISOString(), inputMessageIds: [...new Set(inputs)] });
   return id;
 }
 
@@ -257,7 +257,7 @@ export function settleMessageExecution(value: Conversation, turn: Turn, state: T
       const edge = execution.delegations.find(d => d.id === turn.delegationId);
       const text = toolResults ? `Runtime file results (data): ${JSON.stringify(toolResults).slice(0, 50000)}\nContinue after checking confirmed effects.`
         : "用户暂停后明确恢复了本步骤。先核对已提交结果和副作用，再继续原请求。";
-      const id = enqueue(value, execution, text, turn.participantId, [...(turn.inputMessageIds ?? []), ...(resultId ? [resultId] : [])], edge, !!turn.reviewTask);
+      const id = enqueue(value, execution, text, turn.participantId, [...(turn.inputMessageIds ?? []), ...(resultId ? [resultId] : [])], edge, !!turn.reviewTask, false, toolResults ? "read-result" : undefined);
       if (edge) { edge.state = turn.reviewTask ? "reviewing" : "queued"; edge.dispatchMessageId = id; }
     }
     settleExecutionControl(value, execution); return;
@@ -275,7 +275,7 @@ export function settleMessageExecution(value: Conversation, turn: Turn, state: T
   const edge = turn.delegationId ? execution.delegations.find(d => d.id === turn.delegationId) : undefined;
   if (toolResults) {
     if (edge) edge.state = turn.reviewTask ? "reviewing" : "queued";
-    const id = enqueue(value, execution, `Runtime file results (data): ${JSON.stringify(toolResults).slice(0, 50000)}\nContinue this request; verify changes before finishing.`, turn.participantId, [resultId], edge, !!turn.reviewTask);
+    const id = enqueue(value, execution, `Runtime file results (data): ${JSON.stringify(toolResults).slice(0, 50000)}\nContinue this request; verify changes before finishing.`, turn.participantId, [resultId], edge, !!turn.reviewTask, false, "read-result");
     if (edge) edge.dispatchMessageId = id;
     return;
   }

@@ -9,7 +9,8 @@ import type { RoomMemberSessionClaim, RoomMemberSessionStore } from "../member-s
 import { readStorageFile, replaceStorageFile, withStorageTransaction, writeStorageFile } from "../fs/transactions.js";
 
 const Receipt = z.strictObject({
-  schemaVersion: z.literal(1), bindingHash: z.string().regex(/^[a-f0-9]{64}$/),
+  /** 1: before deferred images were withheld; 2: a record whose image was deferred is not recorded as delivered. */
+  schemaVersion: z.union([z.literal(1), z.literal(2)]), bindingHash: z.string().regex(/^[a-f0-9]{64}$/),
   messageIds: z.array(z.string().min(1)).max(10000), materialHashes: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(10000),
   lastTurnId: z.string().min(1),
   stateKeys: z.array(z.string().max(256)).max(10000).optional(),
@@ -52,7 +53,12 @@ export class ConversationContextDelivery {
     try { receipt = Receipt.parse(JSON.parse(readStorageFile(this.file).toString("utf8"))); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return; throw error; }
     if (receipt.bindingHash !== this.bindingHash) return;
-    for (const id of receipt.messageIds) this.knownMessageIds.add(id);
+    for (const id of receipt.messageIds) {
+      // A version 1 receipt recorded records whose image could not be delivered; let them be selected again so
+      // their attachment is offered once, even though their text may be sent one more time.
+      if (receipt.schemaVersion === 1 && value.transport?.messages.find(message => message.id === id)?.attachmentIds?.length) continue;
+      this.knownMessageIds.add(id);
+    }
     for (const digest of receipt.materialHashes) this.materialHashes.add(digest);
     for (const key of receipt.stateKeys ?? []) this.knownStateKeys.add(key);
     this.turns = receipt.turns ?? 0;
@@ -78,7 +84,7 @@ export class ConversationContextDelivery {
     // Keep the newest ids when the old receipt already sits at the cap, so a successful call never fails the write.
     // This turn's ids move to the tail: they are the most recent, and a re-sent old record is refreshed to the tail.
     const messageIds = [...new Set([...[...this.knownMessageIds].filter(id => !current.includes(id)), ...current])];
-    const receipt = Receipt.parse({ schemaVersion: 1, bindingHash: hash([settledClaim.key, settledClaim.epoch, settledClaim.sessionId, this.identityHash]), lastTurnId: turnId,
+    const receipt = Receipt.parse({ schemaVersion: 2, bindingHash: hash([settledClaim.key, settledClaim.epoch, settledClaim.sessionId, this.identityHash]), lastTurnId: turnId,
       messageIds: messageIds.slice(-10000),
       stateKeys: [...new Set([...this.knownStateKeys, ...(context.requestStates ?? []).map(s => `${s.executionId}:${s.stateRevision}`)])],
       materialHashes: [...new Set([...this.materialHashes, ...materials.map(materialHash)])],
