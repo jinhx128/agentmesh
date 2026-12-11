@@ -17,7 +17,7 @@ import { GitWorktreeService } from "../workspaces/git-worktree.js";
 import { readConversationWorkOutput } from "./output.js";
 import { responseDiagnostic } from "./response-diagnostic.js";
 import { ConversationContextDelivery } from "./context-delivery.js";
-import { conversationContext, delegationContextScope, isReadResultCopy, readResultRecordIds } from "./context.js";
+import { conversationContext, delegationContextScope, readResultRecordIds } from "./context.js";
 import { ConversationContextReader } from "./context-read.js";
 import { durationForTurn, requestRemainingMs, validateMessageExecutionActions } from "./message-executions.js";
 import { conversationImageBatch, reapConversationImageInputs, validateConversationImages } from "./image-input.js";
@@ -107,7 +107,10 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       // The current message may be a read result: its records are in hand now, so a second read in this same turn
       // does not return them again, and the receipt records them once this turn succeeds.
       const currentMessage = conversation.transport?.messages.find(message => message.id === turn.messageId);
-      const carriedRecords = currentMessage && isReadResultCopy(currentMessage) ? readResultRecordIds(currentMessage.text)
+      // Only a message the runtime itself marked as a read result confirms delivery. A task whose text merely looks
+      // like one (a coordinator pasting runtime output) must not mark records as sent — text matching is for legacy
+      // visibility only, never for the receipt.
+      const carriedRecords = currentMessage?.runtime === "read-result" ? readResultRecordIds(currentMessage.text)
         .filter(id => { const record = conversation.transport?.messages.find(message => message.id === id); return !!record && !record.attachmentIds?.length; }) : [];
       for (const id of carriedRecords) delivery.knownMessageIds.add(id);
       Object.assign(context, conversationContext(conversation, turn.participantId, 128 * 1024, turn.messageId, delivery.knownMessageIds, delivery.knownStateKeys, delegationContextScope(conversation, turn)));

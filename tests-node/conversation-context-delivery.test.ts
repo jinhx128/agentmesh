@@ -139,10 +139,10 @@ test("a delivery receipt at the id cap still records a new read instead of faili
   await new ConversationContextDelivery(value, turn, claim as never, "identity").acknowledge(store, settled as never, "turn-1", context("copy-1"), [], [], Array.from({ length: 10000 }, (_, i) => `old-${i}`));
   const second = new ConversationContextDelivery(value, turn, { ...claim, mode: "resume" } as never, "identity");
   assert.equal(second.knownMessageIds.size, 10000, "the receipt is read back at its cap");
-  await second.acknowledge(store, settled as never, "turn-2", { messages: [{ id: "copy-2" }, { id: "old-5000" }], inputMessageIds: ["copy-2", "old-5000"], bytes: 10, omittedCount: 0, requestStates: [], omittedStateCount: 0 } as never, [], [], ["fresh-record"]);
+  await second.acknowledge(store, settled as never, "turn-2", { messages: [{ id: "copy-2" }, { id: "old-0" }], inputMessageIds: ["copy-2", "old-0"], bytes: 10, omittedCount: 0, requestStates: [], omittedStateCount: 0 } as never, [], [], ["fresh-record"]);
   const third = new ConversationContextDelivery(value, turn, { ...claim, mode: "resume" } as never, "identity");
   assert.ok(third.knownMessageIds.has("fresh-record") && third.knownMessageIds.has("copy-2"), "the newest ids survive the cap");
-  assert.ok(third.knownMessageIds.has("old-5000"), "a record re-sent this turn is refreshed to the newest end instead of evicted");
+  assert.ok(third.knownMessageIds.has("old-0"), "a record re-sent this turn is refreshed to the newest end instead of evicted");
   assert.ok(third.knownMessageIds.size <= 10000);
   rmSync(directory, { recursive: true, force: true });
 });
