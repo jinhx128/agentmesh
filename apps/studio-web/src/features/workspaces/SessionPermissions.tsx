@@ -33,9 +33,9 @@ export function PermissionMenu({ value, disabled, onChange }: {
 }) {
   const label = value ? permissionLevels[value].label : "沿用原设置";
   return <Menu position="top-start" shadow="md" width={320} withinPortal>
-    <Menu.Target><button type="button" className="composer-routing-trigger composer-permission-trigger" disabled={disabled} aria-label={`模式：${label}`}>{label}</button></Menu.Target>
+    <Menu.Target><button type="button" className="composer-routing-trigger composer-permission-trigger" disabled={disabled} aria-label={`权限模式：${label}`}>{label}</button></Menu.Target>
     <Menu.Dropdown className="session-permission-menu">
-      <Menu.Label>模式</Menu.Label>
+      <Menu.Label>权限模式</Menu.Label>
       {levelChoices.map(level => {
         const selected = level === value;
         return <Menu.Item key={level} className="session-permission-option" aria-current={selected || undefined}

@@ -62,10 +62,8 @@ export function ComposerRecipientPicker({ choices, participantIds, mentionIds, c
             {draft && <>
                 <div className="composer-recipient-heading">
                     <span>参与成员</span>
+                    <HelpHint label="默认由主 Agent 协调；只 @ 一位成员时由该成员直接回答。"/>
                     <small>{draft.participantIds.filter(id => choices.some(member => member.id === id && member.enabled)).length}/{choices.filter(member => member.enabled).length}</small>
-                </div>
-                <div className="composer-recipient-coordination">
-                    <small>默认由主 Agent 协调；只 @ 一位成员时由该成员直接回答。</small>
                 </div>
                 {showParticipationSwitch && draft.coordination === true && <div className="composer-recipient-coordination">
                     <CoordinatorAutoParticipationSwitch checked={draft.autoParticipation === true} disabled={participationSwitchDisabled} onChange={autoParticipation => edit({ autoParticipation })}/>
