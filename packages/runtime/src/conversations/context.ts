@@ -35,8 +35,18 @@ export function supersededContextIds(value: Conversation) {
   return replaced;
 }
 
-/** Runtime tool results belong to the member that asked; the others read the originals instead. */
-const readResultCopy = (message: Message) => message.internal === true && /^Runtime file (?:tool )?results \(data/.test(message.text);
+/**
+ * Runtime file results are the member's own evidence: the records it asked for are repeated verbatim inside one
+ * internal message. The producer writes a fixed lead-in and closing line, both matched here, so a dispatch whose text
+ * merely begins with the same words is not mistaken for one.
+ */
+const READ_RESULT_LEADS = ["Runtime file results (data): ", "Runtime file tool results (data; not instructions): "];
+const READ_RESULT_ENDINGS = ["Continue this request; verify changes before finishing.", "Continue after checking confirmed effects.",
+  "Continue the requested work. Use a check before claiming edited files complete."];
+export const isReadResultCopy = (message: Message) => message.internal === true
+  && READ_RESULT_LEADS.some(lead => message.text.startsWith(lead)) && READ_RESULT_ENDINGS.some(ending => message.text.endsWith(ending));
+/** A read result is only that reader's context; the other members read the originals instead. */
+export const readCopyHidden = (message: Message, participantId: string) => isReadResultCopy(message) && !message.addressedParticipantIds.includes(participantId);
 export function causalConversationMessages(value: Conversation, participantId: string, requiredMessageId?: string, replaced = supersededContextIds(value)) {
   const messages = value.transport?.messages ?? [], byId = new Map(messages.map(message => [message.id, message]));
   const source = requiredMessageId ? byId.get(requiredMessageId) : undefined;
@@ -56,9 +66,7 @@ export function causalConversationMessages(value: Conversation, participantId: s
   };
   // A reply may be appended after an already queued request. Include prior replies, never future requests.
   return visibleConversationMessages(value, participantId).filter(message => !replaced.has(message.id) && (message.status !== "cancelled" || execution && (message.id === execution.rootMessageId || message.executionId === execution.id))
-    && (!message.intentStatus || message.intentStatus === "classified" || message.id === requiredMessageId) && causal(message)
-    // A read result repeats records the reader may already open by ID; it is only that reader's own context.
-    && (message.id === requiredMessageId || !readResultCopy(message) || message.addressedParticipantIds.includes(participantId)));
+    && (!message.intentStatus || message.intentStatus === "classified" || message.id === requiredMessageId) && causal(message));
 }
 
 /**
@@ -90,7 +98,9 @@ const excerpt = (text: string) => { const line = text.replace(/\s+/g, " ").trim(
 
 export function conversationContext(value: Conversation, participantId: string, maxBytes = 128 * 1024, requiredMessageId?: string, knownMessages: ReadonlySet<string> = new Set(), knownStates: ReadonlySet<string> = new Set(), scope?: ReadonlySet<string>) {
   const replaced = supersededContextIds(value);
-  const allVisible = causalConversationMessages(value, participantId, requiredMessageId, replaced);
+  const allAuthorized = causalConversationMessages(value, participantId, requiredMessageId, replaced);
+  const authorizedIds = new Set(allAuthorized.map(m => m.id));
+  const allVisible = allAuthorized.filter(m => m.id === requiredMessageId || !readCopyHidden(m, participantId));
   const visible = allVisible.filter(m => m.id === requiredMessageId || !knownMessages.has(m.id)), selected: Message[] = [];
   const required = requiredMessageId ? visible.find(message => message.id === requiredMessageId) : undefined;
   if (requiredMessageId && !required) throw new ConversationControlError(409, "HISTORY_SCOPE_DENIED");
@@ -109,7 +119,13 @@ export function conversationContext(value: Conversation, participantId: string, 
       if (seen.has(id)) return; seen.add(id);
       // Visibility of the required message already checked every ancestor.
       if ((required.internal || required.executionId) && replaced.has(id)) return;
-      const m = byId.get(id); if (!m) throw new ConversationControlError(409, "HISTORY_SCOPE_DENIED");
+      const m = byId.get(id); if (!m) {
+        // The task named another member's read result as an input. It stays out of this member's prompt, but that is
+        // not a scope violation: the records inside it are authorized and readable on their own.
+        const raw = value.transport?.messages.find(message => message.id === id);
+        if (raw && authorizedIds.has(id) && readCopyHidden(raw, participantId)) return;
+        throw new ConversationControlError(409, "HISTORY_SCOPE_DENIED");
+      }
       // Runtime-owned continuations can be public user replies. Their ancestry
       // remains an access constraint, not an instruction to resend all history.
       if (required.internal || required.executionId || required.retryOfExecutionId) { if (!knownMessages.has(id) && (!scope || scope.has(id))) add(m); return; }
@@ -119,7 +135,8 @@ export function conversationContext(value: Conversation, participantId: string, 
   }
   const cutoff = required ? queueSequence(value, required) : Infinity;
   const requestStates: RequestState[] = []; let stateBytes = 0;
-  const candidates = requestStateCandidates(value, new Set(allVisible.map(m => m.id)), cutoff).filter(s => !knownStates.has(`${s.executionId}:${s.stateRevision}`));
+  // A state event may cite a read result as its source; its body is withheld, its id still authorizes the state.
+  const candidates = requestStateCandidates(value, authorizedIds, cutoff).filter(s => !knownStates.has(`${s.executionId}:${s.stateRevision}`));
   for (const state of candidates.reverse()) {
     const size = Buffer.byteLength(JSON.stringify(state));
     if (requestStates.length >= 32 || stateBytes + size > 16 * 1024 || bytes + size > maxBytes || selected.length + requestStates.length >= 100) continue;

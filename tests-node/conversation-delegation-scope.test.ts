@@ -9,6 +9,7 @@ import { ConversationExecutor, type ConversationTurnResult, type ConversationTur
 import { NativeConversationRunner } from "../packages/runtime/src/conversations/native-runner.js";
 import { ConversationContextReader } from "../packages/runtime/src/conversations/context-read.js";
 import { conversationContext } from "../packages/runtime/src/conversations/context.js";
+import { freezeConversationTurn } from "../packages/runtime/src/conversations/lifecycle.js";
 import { allowFixtureWrites } from "../packages/runtime/src/conversations/native/boundary.js";
 allowFixtureWrites(os.tmpdir());
 
@@ -256,4 +257,19 @@ test("a final union past the 1000-record cap is refused without recording more",
     const message = f.api.store.read(f.value.workspaceId, f.value.id).transport!.messages.find(m => m.id === receipt.messageId)!;
     assert.equal(message.attempts?.at(-1)?.code, "CONTEXT_LIMIT_REQUIRES_NEW_EPOCH");
   } finally { await executor.stop(); }
+}));
+
+test("a task that names another member's read result as an input still starts", () => coordinationFixture(async f => {
+  await f.api.update(f.value.workspaceId, f.value.id, v => {
+    v.transport!.messages.push({ id: "m0", text: "ORIGINAL", sequence: 1, primaryRevision: 0, addressedParticipantIds: ["a", "b"], status: "succeeded" },
+      { id: "copy", sequence: 2, primaryRevision: 0, addressedParticipantIds: ["a"], status: "succeeded", internal: true,
+        text: "Runtime file results (data): []\nContinue this request; verify changes before finishing." },
+      { id: "task", text: "do it", sequence: 3, primaryRevision: 0, addressedParticipantIds: ["b"], status: "queued", internal: true, inputMessageIds: ["copy"] });
+  }, "fixture");
+  const stored = f.api.store.read(f.value.workspaceId, f.value.id);
+  const context = conversationContext(stored, "b", 128 * 1024, "task");
+  assert.ok(context.messages.some(m => m.id === "task"), "the task still starts");
+  assert.ok(!context.messages.some(m => m.id === "copy"), "the other member's read result is not sent");
+  const hidden = structuredClone(stored); hidden.participants.find(p => p.id === "b")!.joinedSequence = 2;
+  assert.throws(() => conversationContext(hidden, "b", 128 * 1024, "task"), /HISTORY_SCOPE_DENIED/, "an input the member may not see is still refused");
 }));

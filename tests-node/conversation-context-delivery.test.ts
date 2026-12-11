@@ -114,3 +114,17 @@ test("delivery acknowledgements survive restart, follow the actual provider ID, 
     await restarted.settle(claim, "unspawned");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("records fully delivered inside a read result are remembered as delivered", async () => {
+  const directory = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-delivery-read-")));
+  const value = { turns: [] } as unknown as Conversation, turn = { participantId: "b", epoch: 1, channel: "control" } as unknown as ConversationTurn;
+  const claim = { key: "owned-session", epoch: 1, sessionId: "native", token: "token", directory, mode: "fresh" as const };
+  const settled = { ...claim, mode: "ready" as const };
+  const store = { assertOwned() {} } as unknown as RoomMemberSessionStore;
+  const delivery = new ConversationContextDelivery(value, turn, claim as never, "identity");
+  await delivery.acknowledge(store, settled as never, "turn-1", { messages: [{ id: "copy" }], inputMessageIds: ["copy"], bytes: 10, omittedCount: 0, requestStates: [], omittedStateCount: 0 } as never, [], [], ["r0", "r1"]);
+  const resumed = new ConversationContextDelivery(value, turn, { ...claim, mode: "resume" } as never, "identity");
+  assert.ok(resumed.knownMessageIds.has("copy"), "the ordinary message is known");
+  assert.ok(resumed.knownMessageIds.has("r0") && resumed.knownMessageIds.has("r1"), "the records the read delivered are known too");
+  rmSync(directory, { recursive: true, force: true });
+});

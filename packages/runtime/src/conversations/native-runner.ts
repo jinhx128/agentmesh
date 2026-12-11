@@ -237,7 +237,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
         mode: claim.mode, identityHash: claim.receiptConfigHash, host: os.hostname(), level, network: plan.network, tools: outcome.tools.length, ...facts }));
       const exited = output.closeConfirmed && output.processGroupGone;
       let state: ConversationTurnResult["state"] = !exited ? "unknown" : output.cancelled ? "cancelled" : output.exitCode === 0 && !output.timedOut && !output.overflow && !output.observerFailed && !outcome.failure ? "succeeded" : "failed";
-      let text = "", code: string | null = null, workOutput: ConversationTurnResult["workOutput"], toolResults: unknown[] | undefined;
+      let text = "", code: string | null = null, workOutput: ConversationTurnResult["workOutput"], toolResults: unknown[] | undefined, readRecords: string[] = [];
       // A turn the CLI started under a native ID it reported can be resumed after a cancel or timeout once every process has exited.
       let reusable = false;
       const adopt = async (nativeId: string | undefined) => {
@@ -287,6 +287,8 @@ export class NativeConversationRunner implements ConversationTurnRunner {
             current.inputMessageIds = checked.inputMessageIds;
           }, "context.read", { turnId: turn.id });
           context.inputMessageIds = [...new Set([...context.inputMessageIds, ...page.messages.map(m => m.id)])];
+          // Fully delivered records are part of what the session now holds; a record still paging through parts is not.
+          readRecords = page.messages.filter(message => !message.part).map(message => message.id);
           context.bytes += page.bytes;
           const { inputMessageIds: _sources, bytes: _bytes, ...result } = page;
           toolResults = [result];
@@ -303,7 +305,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       if (state === "succeeded" && !signal.aborted) {
         let accepted = true;
         if (turn.executionId && workOutput) { try { validateMessageExecutionActions(this.api.store.read(conversation.workspaceId, conversation.id), turn, workOutput); } catch { accepted = false; } }
-        if (accepted) await delivery.acknowledge(sessions, claim, turn.id, context, materials, built.sections);
+        if (accepted) await delivery.acknowledge(sessions, claim, turn.id, context, materials, built.sections, readRecords);
       }
       stage = "binding.settle";
       const spawned = output.spawned;

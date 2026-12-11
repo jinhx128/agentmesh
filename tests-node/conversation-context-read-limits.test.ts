@@ -241,3 +241,37 @@ test("the first part of a long record that fills the page still leaves a whole J
   assert.equal(page.hasMore, true, "the record needs more than one part");
   assert.ok(JSON.stringify([result]).length <= 50000, "the whole result stays inside the cut-off");
 }));
+
+test("a latest read resumes at the record it stopped on, not at an offset into a changing list", () => coordinationFixture(async f => {
+  await f.api.update(f.value.workspaceId, f.value.id, v => {
+    v.transport!.messages.push({ id: "m0", text: "OLDER_CONTENT", sequence: 1, primaryRevision: 0, addressedParticipantIds: ["b"], status: "succeeded" },
+      { id: "m1", text: "MIDDLE_" + "m".repeat(60000), sequence: 2, primaryRevision: 0, addressedParticipantIds: ["b"], status: "succeeded" });
+  }, "fixture");
+  const receipt = await f.client.send(f.value.workspaceId, f.value.id, "bq", "bq", ["b"]);
+  const stored = f.api.store.read(f.value.workspaceId, f.value.id), turn = freezeConversationTurn(stored, receipt.messageId!, "b");
+  const reader = new ConversationContextReader(), claim = { key: "owned-session", epoch: 1, sessionId: "actual-native" };
+  const context = { messages: [stored.transport!.messages.at(-1)!], inputMessageIds: [receipt.messageId!], bytes: 300, omittedCount: 0, requestStates: [], omittedStateCount: 0 };
+  const first = reader.read(stored, turn, claim, { latest: true }, context);
+  assert.equal(first.messages[0].id, "m1"); assert.ok(first.messages[0].part); assert.ok(first.cursor);
+  // The next page sees a further-filtered view (the continuation already holds the record it was reading):
+  // it must still finish that record and go on with the older one, not end early.
+  const second = reader.read(stored, turn, claim, { cursor: first.cursor! }, context, new Set(["m1"]));
+  assert.equal(second.messages[0].id, "m1"); assert.ok(second.messages[0].part?.from && second.cursor, "the tail of the long record follows");
+  const third = reader.read(stored, turn, claim, { cursor: second.cursor! }, context, new Set(["m1"]));
+  assert.ok(third.messages.some(m => m.id === "m0"), "the older record is not skipped because the filtered view shifted");
+}));
+
+test("a state event that cites a read result still reaches another member, without the copy's body", () => coordinationFixture(async f => {
+  await f.api.update(f.value.workspaceId, f.value.id, v => {
+    v.transport!.messages.push({ id: "m0", text: "ORIGINAL", sequence: 1, primaryRevision: 0, addressedParticipantIds: ["a", "b"], status: "succeeded" },
+      { id: "copy", sequence: 2, primaryRevision: 0, addressedParticipantIds: ["a"], status: "succeeded", internal: true,
+        text: "Runtime file results (data): []\nContinue this request; verify changes before finishing." });
+    v.transport!.events.push({ sequence: 1, kind: "execution", requestId: null, payload: { executionStates: [{ executionId: "x", rootMessageId: "m0", executionRevision: 1,
+      state: "completed", sourceMessageIds: ["m0", "copy"], members: [] }] } });
+  }, "fixture");
+  const receipt = await f.client.send(f.value.workspaceId, f.value.id, "ask b", "ask", ["b"]);
+  const stored = f.api.store.read(f.value.workspaceId, f.value.id);
+  const context = conversationContext(stored, "b", 128 * 1024, receipt.messageId!);
+  assert.equal(context.requestStates[0]?.state, "completed", "the state is kept although its source is another member's read result");
+  assert.ok(!context.messages.some(m => m.id === "copy"), "the copy's body stays out of b's prompt");
+}));
