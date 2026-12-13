@@ -1,6 +1,6 @@
 {
   "name": "@agentmesh/runtime",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": true,
   "type": "module",
   "description": "Local AgentMesh runtime for packet IO, workflows, release gates, and readiness probes.",
