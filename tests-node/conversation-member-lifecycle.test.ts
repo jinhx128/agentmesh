@@ -53,6 +53,29 @@ test("a person can rename the conversation, and the rename stops automatic title
   assert.equal((after as typeof after & { titleAuto?: boolean }).titleAuto, undefined);
 }));
 
+test("the info dialog saves several settings by expecting the revision each earlier command produced", () => fixture(async ({ client, workspaceId: w, conversationId: c }) => {
+  const before = await client.show(w, c), other = before.participants[1].id;
+  const steps = [
+    { kind: "title.set", title: "合并保存" },
+    { kind: "permission.set", permissionMode: "workspace-write", confirmChanges: false },
+    { kind: "primary.set", targetParticipantId: other, expectedPrimaryRevision: before.primaryRevision },
+    { kind: "participation.set", enabled: true },
+    { kind: "request.duration.set", durationMs: 300000 },
+  ] as const;
+  // Reusing the revision of the first read fails from the second command on.
+  await client.command(w, c, steps[0], "stale-1", before.revision);
+  await assert.rejects(client.command(w, c, steps[1], "stale-2", before.revision), /REVISION_CONFLICT/);
+  let revision = before.revision + 1;
+  for (const [index, step] of steps.slice(1).entries()) { await client.command(w, c, step, `chain-${index}`, revision); revision++; }
+  const after = await client.show(w, c);
+  assert.equal(after.revision, revision);
+  assert.equal(after.title, "合并保存");
+  assert.equal(after.permissionMode, "workspace-write");
+  assert.equal(after.primaryParticipantId, other);
+  assert.equal(after.coordinatorAutoParticipation, true);
+  assert.equal(after.requestDurationMs, 300000);
+}));
+
 test("member tool is immutable even when the replacement tool validates", () => fixture(async ({ client, workspaceId: w, conversationId: c }) => {
   const before = await client.show(w, c);
   await assert.rejects(client.command(w, c, { kind: "member.config", participantId: before.primaryParticipantId,

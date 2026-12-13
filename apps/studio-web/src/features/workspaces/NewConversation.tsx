@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import type { StudioApiClient } from "../../api/client.js";
 import { WorkspacePicker } from "./WorkspacePicker.js";
 import { ChevronIcon } from "./WorkspaceIcons.js";
-import { catalogMemberIssue, defaultConversationToolId, defaultMemberName, draftMemberIssue, MAX_DRAFT_MEMBERS, memberReasoningEfforts, removeDraftMember, type DraftMemberIssue, type MemberChoice, type ToolOption, type WorkspaceMeta } from "./model.js";
+import { catalogMemberIssue, defaultConversationToolId, defaultMemberName, draftMemberIssue, MAX_DRAFT_MEMBERS, memberReasoningEfforts, removeDraftMember, type DraftMemberIssue, type MemberChoice, type ToolOption, type WorkspaceMeta, withFirstModel } from "./model.js";
 import { getToolCatalog } from "./tool-catalog.js";
 import { useToolCatalog } from "./useToolCatalog.js";
 import { ConversationErrorNotice } from "./ConversationErrorNotice.js";
@@ -178,12 +178,16 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
   };
   const addMember = () => {
     setShowConfig(true);
-    if (members.length >= MAX_DRAFT_MEMBERS) return;
+    if (members.length >= MAX_DRAFT_MEMBERS) {
+      setLocalError(`最多添加 ${MAX_DRAFT_MEMBERS} 位成员`);
+      return;
+    }
     const issue = members.length ? draftMemberIssue(members) : undefined;
     if (issue) {
       // Keep adding available; point at the first unfinished member field instead.
       setActiveMember(issue.index);
       setMemberIssue(issue);
+      setLocalError(issue.message);
       return;
     }
     const index = members.length;
@@ -304,6 +308,12 @@ export function MemberEditor({ member, tools, client, onChange, fixedTool = fals
     if (!next.nameCustomized) next = { ...next, name: defaultMemberName(next.model) };
     onChange(next);
   };
+  // Picking a tool, or the catalog arriving later, leaves the model empty; start on the first one it offers.
+  useEffect(() => {
+    if (fixedTool) return;
+    const first = withFirstModel(member, catalog);
+    if (first) updateProfile(first);
+  }, [fixedTool, member.toolId, member.model, catalog]);
   const toolField = <MemberSelect className="conversation-member-tool" comboboxProps={memberComboboxProps} disabled={fixedTool} value={member.toolId || null} label={<span className="conversation-member-tool-label">CLI 工具{fieldHint("tool") && <span className="conversation-member-label-hint">{fieldHint("tool")}</span>}{(error || catalog?.diagnostic) && <button type="button" className="conversation-member-tool-retry" title={error ?? catalog?.diagnostic} onClick={event => { event.preventDefault(); event.stopPropagation(); void getToolCatalog(client).refresh(); }}>读取失败 · 重试</button>}</span>} data={tools.map(tool => ({ value: tool.id, label: `${tool.name}${!tool.found ? "（未安装）" : !tool.supported ? "（当前不可用于会话）" : ""}`, disabled: !tool.found || !tool.supported }))} onChange={value => updateProfile({ ...member, toolId: value ?? "", model: "", reasoningEffort: "none" })} />;
   const modelField = <MemberSelect className="conversation-member-model" label={<span className="conversation-member-tool-label">模型{modelUnavailable ? <span className="conversation-member-label-hint">当前不可用，请重新选择</span> : fieldHint("model") && <span className="conversation-member-label-hint">{fieldHint("model")}</span>}</span>} comboboxProps={modelComboboxProps} searchable value={modelUnavailable ? null : member.model || null} title={modelUnavailable ? undefined : member.model || undefined} data={catalog?.models ?? []} placeholder={modelUnavailable ? "原模型已不可用，请重新选择" : catalog ? "选择已发现的模型" : directory.loading ? "读取模型目录…" : "暂无模型，请刷新工具"} disabled={!catalog?.models.length} onChange={value => updateProfile({ ...member, model: value ?? "", reasoningEffort: memberReasoningEfforts(catalog, value ?? "").includes(member.reasoningEffort) ? member.reasoningEffort : "none" })} />;
   const reasoningField = <MemberSelect className="conversation-member-reasoning" label={<span className="conversation-member-tool-label">思考强度{effortUnavailable ? <span className="conversation-member-label-hint">当前不可用，请重新选择</span> : reasoningHint && <span className="conversation-member-label-hint is-muted">{reasoningHint}</span>}</span>} comboboxProps={memberComboboxProps} value={member.model && !modelUnavailable ? effortUnavailable ? null : member.reasoningEffort : null} placeholder={modelUnavailable ? "先重新选择模型" : effortUnavailable ? "原思考强度已不可用，请重新选择" : member.model ? undefined : "先选择模型"} data={member.model ? reasoningEfforts.map(value => ({ value, label: value === "none" ? "工具默认" : value })) : []} disabled={!member.model || modelUnavailable} onChange={value => updateProfile({ ...member, reasoningEffort: value ?? "none" })} />;

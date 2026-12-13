@@ -81,7 +81,7 @@ export class DesktopInbox {
     for (const marker of this.announcedReplies) if (!announced.has(marker)) this.announcedReplies.delete(marker);
     this.refresh(new Map(rows.map(row => [key(row), row.sequence])));
   }
-  /** Unread replies per conversation, the same numbers the Dock badge sums. */
+  /** Unread replies per conversation, for the sidebar. The Dock badge counts conversations instead. */
   counts(): (Omit<InboxHead, "sequence"> & { unread: number })[] {
     return [...this.heads.keys()].flatMap(id => {
       const unread = this.unread.get(id)?.size ?? 0;
@@ -92,17 +92,16 @@ export class DesktopInbox {
   }
   private refresh(heads: Map<string, number>) {
     const seen = new Map<string, number>();
-    let changed = !this.seen || this.seen.size !== heads.size, unread = 0;
+    let changed = !this.seen || this.seen.size !== heads.size, total = 0;
     for (const [id, latest] of heads) {
       const previous = this.seen ? this.seen.get(id) ?? 0 : latest;
       const through = Math.min(latest, Math.max(previous, this.pending.get(id) ?? 0));
       seen.set(id, through);
       changed ||= this.seen?.get(id) !== through;
       const entries = this.unread.get(id);
-      if (entries) {
-        for (const n of entries) if (n <= through) entries.delete(n);
-        unread += entries.size;
-      }
+      if (entries) for (const n of entries) if (n <= through) entries.delete(n);
+      // The Dock counts conversations: one with several replies or waiting members is still one badge.
+      if (entries?.size || this.approvals.get(id)) total++;
     }
     if (changed) {
       const rows = [...seen].map(([id, sequence]) => { const [workspaceId, conversationId] = JSON.parse(id); return { workspaceId, conversationId, sequence }; });
@@ -118,8 +117,6 @@ export class DesktopInbox {
     this.heads = heads;
     this.seen = seen;
     for (const [id, through] of this.pending) if (heads.has(id) && through <= heads.get(id)!) this.pending.delete(id);
-    // Waiting confirmations count too: the person has something to do there.
-    const total = unread + [...this.approvals].reduce((sum, [id, count]) => sum + (heads.has(id) ? count : 0), 0);
     if (this.badge !== total) { this.display(total); this.badge = total; }
   }
 }

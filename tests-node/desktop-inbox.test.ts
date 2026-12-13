@@ -22,7 +22,7 @@ test("Dock ignores existing history, retains unread from other workspaces across
   observe([1, 5]); observe([1, 5, 7, 10], [2]);
   inbox.read(row("a", 7)); inbox = open(); observe([1, 5, 7, 10], [2, 5]);
   inbox.read(row("b", 2)); inbox.read(row("b", 1)); observe([1, 5, 7, 10]);
-  assert.deepEqual(events, [0, 3, 2, 3, 2, 1]);
+  assert.deepEqual(events, [0, 2, 2, 1], "two conversations, reported again by the reopened inbox, then one after b is deleted");
   inbox.read(row("a", 12)); observe([1, 5, 7, 10, 12]); observe([1, 5, 7, 10, 12, 15]);
   assert.deepEqual(events.slice(-2), [0, 1]);
 });
@@ -103,6 +103,19 @@ test("the Dock's unread total is reported per conversation for the sidebar", t =
   assert.deepEqual(inbox.counts(), [{ workspaceId: "w", conversationId: "b", unread: 1 }], "reading a conversation clears only its count");
 });
 
+test("the Dock badge counts conversations, not the replies or waiting members inside them", t => {
+  const dir = mkdtempSync(path.join(tmpdir(), "dock-conversations-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const badges: number[] = [], inbox = new DesktopInbox(path.join(dir, "read.json"), state => badges.push(state));
+  const head = (conversationId: string, sequence: number) => ({ workspaceId: "w", conversationId, sequence, title: "t" });
+  const ask = (id: string) => ({ id, member: "OpenCode", kind: "question", title: "q" });
+  inbox.observe([{ ...head("a", 1), incoming: [], approvals: [] }, { ...head("b", 1), incoming: [], approvals: [] }]);
+  inbox.observe([{ ...head("a", 5), incoming: [4, 5], approvals: [ask("p1"), ask("p2"), ask("p3")] }, { ...head("b", 1), incoming: [], approvals: [] }]);
+  assert.deepEqual(badges, [0, 1], "two replies and three waiting members in one conversation make one badge");
+  inbox.observe([{ ...head("a", 5), incoming: [4, 5], approvals: [ask("p1")] }, { ...head("b", 2), incoming: [2], approvals: [] }]);
+  assert.deepEqual(badges, [0, 1, 2], "a second conversation with something waiting makes the second badge");
+});
+
 test("a finished reply asks for attention once, and existing history at launch does not", t => {
   const dir = mkdtempSync(path.join(tmpdir(), "dock-reply-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -130,6 +143,6 @@ test("waiting confirmations count on the Dock and each new one asks for attentio
   inbox.observe([{ ...head, approvals: [ask] }]);
   inbox.observe([{ ...head, approvals: [ask, { id: "p2", member: "Codex", kind: "edit", title: "src/a.ts" }] }]);
   inbox.observe([{ ...head, approvals: [] }]);
-  assert.deepEqual(badges, [0, 1, 2, 0]);
+  assert.deepEqual(badges, [0, 1, 0], "two members waiting in one conversation are still one badge");
   assert.deepEqual(notices.map(n => [n.id, n.title, n.body]), [["p1", "Claude 等你确认", "想运行：npm install（修登录）"], ["p2", "Codex 等你确认", "想修改：src/a.ts（修登录）"]]);
 });

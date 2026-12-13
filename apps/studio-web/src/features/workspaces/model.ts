@@ -92,6 +92,11 @@ export function memberReasoningEfforts(catalog: ToolModels | undefined, model: s
   if (catalog?.modelReasoningEfforts) return Object.hasOwn(catalog.modelReasoningEfforts, model) ? catalog.modelReasoningEfforts[model] : ["none"];
   return catalog?.reasoningEfforts ?? ["none"];
 }
+/** A member whose model is still empty takes the first one its tool reports, so the form starts out complete. */
+export function withFirstModel<T extends { model: string; reasoningEffort: string }>(member: T, catalog: ToolModels | undefined): T | undefined {
+  const model = catalog?.models[0];
+  return model && !member.model ? { ...member, model, reasoningEffort: "none" } : undefined;
+}
 export interface MemberChoice { permissionMode?: ConversationView["permissionMode"]; name: string; toolId: string; model: string; reasoningEffort: string; nameCustomized?: boolean; /** @deprecated legacy snapshots only */ responsibility?: string }
 
 export function defaultConversationToolId(tools: ToolOption[]): string {

@@ -21,7 +21,8 @@ import { ConversationComposer } from "../apps/studio-web/src/features/workspaces
 import { ConversationTimeline } from "../apps/studio-web/src/features/workspaces/ConversationTimeline.js";
 import { inviteCanSubmit } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
 import { DetailPanelIcon } from "../apps/studio-web/src/features/workspaces/WorkspaceIcons.js";
-import { conversationDraftKey, defaultConversationToolId, defaultMemberName, defaultWorkspaceId, deliveryExplanation, draftMemberIssue, removeDraftMember, shouldAutoResumeOnOpen } from "../apps/studio-web/src/features/workspaces/model.js";
+import { conversationDraftKey, defaultConversationToolId, defaultMemberName, defaultWorkspaceId, deliveryExplanation, draftMemberIssue, removeDraftMember, shouldAutoResumeOnOpen, withFirstModel } from "../apps/studio-web/src/features/workspaces/model.js";
+import { memberSpend, spendLabel, spendTotal } from "../apps/studio-web/src/features/workspaces/context-usage.js";
 import { spawn } from "node:child_process";
 import { MessageExecutionStatus } from "../apps/studio-web/src/features/workspaces/MessageExecutionStatus.js";
 import { discoverService } from "../packages/sdk/src/discovery.js";
@@ -264,8 +265,7 @@ test("draft member removal protects the final member in state and the editor con
   const state = { members, active: 0, primary: 0 };
   assert.equal(removeDraftMember(state, 0), state);
   const source = readFileSync("apps/studio-web/src/features/workspaces/NewConversation.tsx", "utf8");
-  assert.match(source, /className="new-conversation-remove-member" disabled=\{busy \|\| members\.length <= 1\}/);
-  assert.match(source, /至少保留一位成员/);
+  assert.match(source, /\{primary !== index && members\.length > 1 && \(\s*<button type="button" className="new-conversation-member-remove"/, "the roster offers removal only for non-primary members while more than one remains");
 });
 
 test("zero-history invitation can submit after a valid profile is selected", () => {
@@ -382,6 +382,17 @@ test("member default name uses only the selected model",()=>{
  assert.equal(defaultMemberName('gpt-6-sol'),'gpt-6-sol');
  assert.equal(defaultMemberName(' zz-tokenhub/deepseek-flash '),'zz-tokenhub/deepseek-flash');
  assert.equal(defaultMemberName(''),'');
+});
+
+test("an empty model starts on the first one the tool reports and never overrides a choice",()=>{
+ const catalog={toolId:'codex-cli',models:['gpt-6-sol','gpt-6-astra'],reasoningEfforts:['none','high']};
+ const empty={name:'',toolId:'codex-cli',model:'',reasoningEffort:'high',nameCustomized:false};
+ assert.deepEqual(withFirstModel(empty,catalog),{...empty,model:'gpt-6-sol',reasoningEffort:'none'});
+ assert.equal(withFirstModel({...empty,model:'gpt-6-astra'},catalog),undefined,'a model the person already chose stays');
+ assert.equal(withFirstModel(empty,undefined),undefined,'nothing to pick before the catalog arrives');
+ assert.equal(withFirstModel(empty,{...catalog,models:[]}),undefined,'a tool without models stays empty');
+ const source=readFileSync("apps/studio-web/src/features/workspaces/NewConversation.tsx","utf8");
+ assert.match(source,/const first = withFirstModel\(member, catalog\);\s*if \(first\) updateProfile\(first\);/,'the editor applies it when the tool changes or the catalog arrives');
 });
 
 test("new members keep Claude as the established default while Codex and OpenCode remain selectable",()=>{
@@ -656,4 +667,19 @@ test("an empty workspace in the sidebar offers 移除, and one with conversation
   assert.match(empty, /还没有会话<\/span><button type="button" class="workspace-remove-link"[^>]*>移除<\/button>/);
   assert.doesNotMatch(html.slice(html.indexOf('aria-label="工作空间 agentmesh"')), /workspace-remove-link/);
   assert.doesNotMatch(view(), /workspace-remove-link/, "no button without a handler");
+});
+
+test("consumption is only shown for reported spend and is marked partial when some finished turns reported none", () => {
+  const turn = (participantId: string, state: string, spent?: number, executionId = "x-1") => ({ participantId, state, executionId, ...(spent === undefined ? { usage: { inputTokens: 10 } } : { usage: { inputTokens: 10, spentInputTokens: spent, spentOutputTokens: 2 } }) });
+  const turns = [turn("a", "succeeded", 100), turn("a", "failed"), turn("a", "running", 50), turn("b", "succeeded", 7, "x-2")];
+  const conversation = { turns, participants: [] } as never;
+  assert.deepEqual(memberSpend(conversation, "a"), { input: 100, output: 2, reported: 1, missing: 1 }, "a running turn is not counted, a finished one without a report is missing");
+  assert.equal(spendLabel(memberSpend(conversation, "a")), "累计 100 输入 / 2 输出（部分统计）");
+  assert.equal(spendLabel(memberSpend(conversation, "b")), "累计 7 输入 / 2 输出");
+  assert.equal(spendLabel(memberSpend(conversation, "a", "x-9")), undefined, "a request with no reported spend shows nothing rather than zero");
+  assert.equal(spendLabel(spendTotal([turn("c", "failed")])), undefined);
+  // A known input with an unknown output is half a figure: it is counted but flagged as partial, so the 0 is never read as a complete figure.
+  const halfKnown = spendTotal([{ participantId: "d", state: "succeeded", usage: { inputTokens: 10, spentInputTokens: 500 } }]);
+  assert.deepEqual(halfKnown, { input: 500, output: 0, reported: 1, missing: 1 });
+  assert.equal(spendLabel(halfKnown), "累计 500 输入 / 0 输出（部分统计）");
 });

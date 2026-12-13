@@ -1,35 +1,26 @@
-import { Modal, SegmentedControl, Switch, Tabs, TextInput } from "@mantine/core";
+import { Modal, Switch, Tabs, TextInput } from "@mantine/core";
 import { useEffect, useState } from "react";
 import type { ConversationCommand, ConversationEvent, ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
 import { formatLocalDateTime } from "../../app/time.js";
 import { ConversationInfoFiles } from "./ConversationInfoFiles.js";
-import { MemberPermissionLimits, permissionLabel } from "./SessionPermissions.js";
+import { FullAccessConfirmation, levelOf, MemberPermissionLimits, MemberPermissionSelect, permissionLevels, type PermissionLevel } from "./SessionPermissions.js";
 import { composerControl } from "./composer-control.js";
 import { conversationErrorMessage } from "./errors.js";
 import type { ToolOption, WorkspaceMeta } from "./model.js";
 import { ConversationRecentActivity } from "./ConversationRecentActivity.js";
 import { HelpHint } from "./HelpHint.js";
-import { contextLabel, latestUsage } from "./context-usage.js";
+import { contextLabel, latestUsage, memberSpend, spendLabel } from "./context-usage.js";
 import { useReplyDisplay } from "./ReplyDisplayPreference.js";
+import { MemberSelect } from "./MemberSelect.js";
 
 type Info = { conversation: ConversationView; workspace?: WorkspaceMeta; tools: ToolOption[]; reconnecting: boolean; busy: boolean; onResume: () => Promise<void>; onCommand: (command: ConversationCommand, revision?: number) => Promise<void> };
 
 const DURATIONS = [300000, 600000, 900000, 1800000] as const;
+type Duration = typeof DURATIONS[number];
 /** Same as the runtime's default request duration, which the frontend does not bundle. */
-const DEFAULT_DURATION = 1800000;
-/** How long each new request may run, all its calls together. */
-function RequestDuration({ conversation, disabled, onCommand }: { conversation: ConversationView; disabled: boolean; onCommand: Info["onCommand"] }) {
-  const [busy, setBusy] = useState(false), [error, setError] = useState<string>();
-  const value = conversation.requestDurationMs ?? DEFAULT_DURATION;
-  return <div className="info-request-duration">
-    <SegmentedControl size="xs" radius="md" aria-label="每条请求最长运行" value={String(value)} disabled={disabled || busy}
-      data={DURATIONS.map(ms => ({ value: String(ms), label: `${ms / 60000} 分钟` }))}
-      onChange={next => { const durationMs = Number(next) as typeof DURATIONS[number]; if (durationMs === value) return; setBusy(true); setError(undefined);
-        void onCommand({ kind: "request.duration.set", durationMs }).catch(failure => setError(conversationErrorMessage(failure))).finally(() => setBusy(false)); }}/>
-    {error && <small role="alert" className="info-request-duration-error">{error}</small>}
-  </div>;
-}
+const DEFAULT_DURATION: Duration = 1800000;
+const durationOf = (conversation: ConversationView) => (conversation.requestDurationMs ?? DEFAULT_DURATION) as Duration;
 
 function MemberList({ conversation, tools }: Pick<Info, "conversation" | "tools">) {
   const current = conversation.participants.filter(member => member.enabled);
@@ -50,7 +41,8 @@ function MemberList({ conversation, tools }: Pick<Info, "conversation" | "tools"
             <div><dt>思考强度</dt><dd>{profile.reasoningEffort && profile.reasoningEffort !== "none" ? profile.reasoningEffort : "工具默认"}</dd></div>
           </dl>}
           <MemberPermissionLimits conversation={conversation} member={member}/>
-          {(() => { const usage = latestUsage(conversation, member.id); return usage && <p className="info-context-usage">上下文 {contextLabel(usage)}</p>; })()}          {!!grants?.length && <p>{selected.size ? `旧记录已选 ${selected.size} 条` : "未选择旧记录"}</p>}
+          {(() => { const usage = latestUsage(conversation, member.id), spend = spendLabel(memberSpend(conversation, member.id));
+            return <>{usage && <p className="info-context-usage">上下文 {contextLabel(usage)}</p>}{spend && <p className="info-context-usage">{spend}</p>}</>; })()}          {!!grants?.length && <p>{selected.size ? `旧记录已选 ${selected.size} 条` : "未选择旧记录"}</p>}
         </div>
       </li>;
     })}</ul>
@@ -82,52 +74,146 @@ function SessionStatus({ conversation, reconnecting, busy, onResume }: Pick<Info
   return <>{control === "deleted" ? "已删除" : "会话已连接"}</>;
 }
 
-/** A person-chosen title replaces the automatic one and is no longer rewritten by the coordinator. */
-function ConversationTitle({ conversation, busy, onCommand }: Pick<Info, "conversation" | "busy" | "onCommand">) {
-  const [editing, setEditing] = useState(false), [draft, setDraft] = useState(conversation.title), [saving, setSaving] = useState(false), [error, setError] = useState<string>();
-  useEffect(() => { if (!editing) setDraft(conversation.title); }, [conversation.title, editing]);
-  const save = async () => {
-    const title = draft.trim();
-    if (!title) { setError("会话名称不能为空。"); return; }
-    if (title === conversation.title) { setEditing(false); setError(undefined); return; }
-    setSaving(true); setError(undefined);
-    try { await onCommand({ kind: "title.set", title }); setEditing(false); }
-    catch (failure) { setError(conversationErrorMessage(failure)); }
-    finally { setSaving(false); }
+function ConversationOverviewPanel({ conversation, reconnecting, busy, createdAt, onResume, onCommand }: Pick<Info, "conversation" | "reconnecting" | "busy" | "onResume" | "onCommand"> & { createdAt?: string | null }) {
+  const { folded, setFolded } = useReplyDisplay();
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string>();
+  const [needsConfirm, setNeedsConfirm] = useState<string[] | undefined>();
+
+  const primary = conversation.participants.find(m => m.id === conversation.primaryParticipantId);
+  const enabled = conversation.participants.filter(m => m.enabled);
+  const isTeam = enabled.length > 1;
+  const level = levelOf(conversation.permissionMode, conversation.confirmChanges);
+  const autoParticipation = conversation.coordinatorAutoParticipation === true;
+  const duration = durationOf(conversation);
+  const primaryLocked = conversation.primaryChange?.allowed === false;
+  const locked = reconnecting || busy || conversation.state === "deleted";
+  // A connected conversation needs no status line; paused, reconciling or restoring ones keep theirs (and the resume button).
+  const showStatus = reconnecting || !["send", "pause"].includes(composerControl(conversation));
+
+  const [draftTitle, setDraftTitle] = useState(conversation.title);
+  const [draftFolded, setDraftFolded] = useState(folded);
+  const [draftPermission, setDraftPermission] = useState<PermissionLevel | undefined>(level);
+  const [draftPrimary, setDraftPrimary] = useState(conversation.primaryParticipantId);
+  const [draftAutoParticipation, setDraftAutoParticipation] = useState(autoParticipation);
+  const [draftDuration, setDraftDuration] = useState<Duration>(duration);
+
+  const startEdit = () => {
+    setDraftTitle(conversation.title);
+    setDraftFolded(folded);
+    setDraftPermission(level);
+    setDraftPrimary(conversation.primaryParticipantId);
+    setDraftAutoParticipation(autoParticipation);
+    setDraftDuration(duration);
+    setEditing(true);
+    setError(undefined);
   };
-  if (!editing) return <div className="info-heading"><h3>{conversation.title}</h3>
-    <button type="button" className="info-inline-action" disabled={busy} onClick={() => setEditing(true)}>重命名</button></div>;
-  return <div className="info-heading info-heading-edit">
-    <TextInput size="xs" aria-label="会话名称" value={draft} maxLength={120} autoFocus disabled={saving} onChange={event => { setDraft(event.currentTarget.value); setError(undefined); }}
-      onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void save(); } else if (event.key === "Escape") { setEditing(false); setError(undefined); } }}/>
-    <button type="button" className="info-inline-action" disabled={saving} onClick={() => void save()}>保存</button>
-    <button type="button" className="info-inline-action" disabled={saving} onClick={() => { setEditing(false); setError(undefined); }}>取消</button>
-    {error && <small role="alert">{error}</small>}
-  </div>;
+
+  const cancel = () => {
+    setEditing(false);
+    setError(undefined);
+    setNeedsConfirm(undefined);
+  };
+
+  // Each command advances the conversation revision by exactly one, so the next one has to expect the following number.
+  // Sending them with the revision of this render would fail the second command with REVISION_CONFLICT.
+  const save = async (confirmedFullAccess = false) => {
+    const title = draftTitle.trim();
+    if (!title) { setError("会话名称不能为空。"); return; }
+    const spec = draftPermission && draftPermission !== level ? permissionLevels[draftPermission] : undefined;
+    // Same rule as the permission menu: raising the conversation to full access asks first, before anything is sent.
+    if (spec?.mode === "full-access" && conversation.permissionMode !== "full-access" && !confirmedFullAccess) {
+      setNeedsConfirm(conversation.participants.filter(m => m.enabled && !m.permissionMode).map(m => m.name));
+      return;
+    }
+    setError(undefined);
+    setSaving(true);
+    let revision = conversation.revision;
+    const send = async (command: ConversationCommand) => { await onCommand(command, revision); revision++; };
+    try {
+      if (title !== conversation.title) await send({ kind: "title.set", title });
+      if (spec) await send({ kind: "permission.set", permissionMode: spec.mode, confirmedFullAccess, confirmChanges: spec.confirmChanges });
+      if (draftPrimary !== conversation.primaryParticipantId) await send({ kind: "primary.set", targetParticipantId: draftPrimary, expectedPrimaryRevision: conversation.primaryRevision });
+      if (isTeam && draftAutoParticipation !== autoParticipation) await send({ kind: "participation.set", enabled: draftAutoParticipation });
+      if (draftDuration !== duration) await send({ kind: "request.duration.set", durationMs: draftDuration });
+      if (draftFolded !== folded) setFolded?.(draftFolded);
+      setEditing(false);
+    } catch (failure) {
+      setError(conversationErrorMessage(failure));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const durationChoices = DURATIONS.map(ms => ({ value: String(ms), label: `${ms / 60000} 分钟` }));
+  const createdRow = createdAt && <div><dt>创建时间</dt><dd><time dateTime={createdAt}>{formatLocalDateTime(createdAt)}</time></dd></div>;
+  const statusRow = showStatus && <div className="info-facts-wide"><dt>会话状态</dt><dd><SessionStatus conversation={conversation} reconnecting={reconnecting} busy={busy} onResume={onResume}/></dd></div>;
+
+  return <section className="info-overview-section">
+    <div className="info-section-header">
+      <h3>会话信息</h3>
+      {!editing && <button type="button" className="info-edit-button" disabled={locked} onClick={startEdit}>修改</button>}
+    </div>
+
+    {!editing ? (
+      <dl className="info-facts">
+        <div className="info-facts-wide"><dt>名称</dt><dd>{conversation.title}</dd></div>
+        {statusRow}
+        <div><dt>权限模式</dt><dd>{level ? permissionLevels[level].label : "沿用原设置"}</dd></div>
+        <div><dt>折叠成员回复</dt><dd>{folded ? "开启" : "关闭"}</dd></div>
+        {primary && <div><dt>主 Agent</dt><dd>{primary.name}</dd></div>}
+        {isTeam && <div><dt>协调者自主组队</dt><dd>{autoParticipation ? "开启" : "关闭"}</dd></div>}
+        <div><dt>每条请求最长运行</dt><dd>{duration / 60000} 分钟</dd></div>
+        {createdRow}
+      </dl>
+    ) : (
+      <><dl className="info-facts">
+        <div className="info-facts-wide"><dt>名称</dt>
+          <dd><TextInput size="xs" aria-label="会话名称" value={draftTitle} maxLength={120} disabled={saving}
+            onChange={event => setDraftTitle(event.currentTarget.value)}/></dd></div>
+        {statusRow}
+        <div><dt>权限模式</dt><dd><MemberPermissionSelect session value={draftPermission} disabled={saving} onChange={setDraftPermission}/></dd></div>
+        <div><dt>折叠成员回复</dt><dd className="info-facts-switch">
+          <Switch size="xs" aria-label="折叠成员回复" checked={draftFolded} disabled={saving || !setFolded} onChange={event => setDraftFolded(event.currentTarget.checked)}/></dd></div>
+        {primary && <div><dt>主 Agent</dt><dd>{isTeam ? <>
+          <MemberSelect aria-label="主 Agent" disabled={saving || primaryLocked} value={draftPrimary} data={enabled.map(m => ({ value: m.id, label: m.name }))} onChange={next => setDraftPrimary(next ?? draftPrimary)}/>
+          {primaryLocked && <small className="info-field-note">请先完成或取消当前请求，再切换主 Agent。</small>}</> : primary.name}</dd></div>}
+        {isTeam && <div><dt>协调者自主组队</dt><dd className="info-facts-switch">
+          <Switch size="xs" aria-label="协调者自主组队" checked={draftAutoParticipation} disabled={saving} onChange={event => setDraftAutoParticipation(event.currentTarget.checked)}/></dd></div>}
+        <div><dt>每条请求最长运行 <HelpHint label="一条消息从发出到最终回复，协调、各成员和汇总合计最多用这么久；单个成员一次最长 10 分钟。改动从下一条消息开始生效。" width={300}/></dt>
+          <dd><MemberSelect aria-label="每条请求最长运行" disabled={saving} value={String(draftDuration)} data={durationChoices} onChange={next => { if (next) setDraftDuration(Number(next) as Duration); }}/></dd></div>
+        {createdRow}
+      </dl>
+      {error && <small role="alert" className="info-error">{error}</small>}
+      <div className="info-settings-actions">
+        <button type="button" className="info-action-button" disabled={saving} onClick={cancel}>取消</button>
+        <button type="button" className="info-action-button is-primary" disabled={saving} onClick={() => void save()}>确认</button>
+      </div></>
+    )}
+
+    <FullAccessConfirmation names={needsConfirm} onClose={() => setNeedsConfirm(undefined)} onConfirm={() => { setNeedsConfirm(undefined); void save(true); }}/>
+  </section>;
+}
+
+function WorkspaceSection({ workspace, root }: { workspace?: WorkspaceMeta; root?: { path: string } }) {
+  return <section className="info-workspace-section">
+    <h3>工作空间</h3>
+    <dl className="info-workspace">
+      <div><dt>类型</dt><dd>{workspace?.label ?? "未知"}</dd></div>
+      {workspace?.path && <div><dt>目录</dt><dd className="info-workspace-path">{workspace.path}</dd></div>}
+      {root?.path && root.path !== workspace?.path && <div><dt>执行目录</dt><dd className="info-workspace-path">{root.path}</dd></div>}
+    </dl>
+  </section>;
 }
 
 function InfoTabs({ conversation, workspace, tools, reconnecting, busy, onResume, onCommand, client, createdAt, onAttachment }: Info & { client: StudioApiClient; createdAt?: string | null; onAttachment: (id: string) => void }) {
-  const { folded, setFolded } = useReplyDisplay();
-  const primary = conversation.participants.find(member => member.id === conversation.primaryParticipantId);
-  const isTeam = conversation.participants.filter(member => member.enabled).length > 1;
   const root = conversation.executionRoot;
   return <Tabs defaultValue="overview" keepMounted={false} className="conversation-info-tabs">
     <Tabs.List aria-label="会话信息分类"><Tabs.Tab value="overview">概览</Tabs.Tab><Tabs.Tab value="members">成员</Tabs.Tab><Tabs.Tab value="files">附件</Tabs.Tab><Tabs.Tab value="activity">最近动态</Tabs.Tab></Tabs.List>
     <Tabs.Panel value="overview">
-      <ConversationTitle conversation={conversation} busy={busy} onCommand={onCommand}/>
-      <dl className="info-facts">
-        <div><dt>会话状态</dt><dd><SessionStatus conversation={conversation} reconnecting={reconnecting} busy={busy} onResume={onResume}/></dd></div>
-        <div><dt>会话操作权限</dt><dd>{permissionLabel(conversation.permissionMode, conversation.confirmChanges)}</dd></div>
-        <div><dt>折叠成员回复</dt><dd><Switch size="xs" aria-label="折叠成员回复" checked={folded} disabled={!setFolded} onChange={event => setFolded?.(event.currentTarget.checked)}/></dd></div>
-        {createdAt && <div><dt>创建时间</dt><dd><time dateTime={createdAt}>{formatLocalDateTime(createdAt)}</time></dd></div>}
-        {primary && <div><dt>主 Agent</dt><dd>{primary.name}</dd></div>}
-        {isTeam && <div><dt>协调者自主组队</dt><dd>{conversation.coordinatorAutoParticipation ? "开启" : "关闭"}</dd></div>}
-        <div className="info-facts-wide"><dt>每条请求最长运行 <HelpHint label="一条消息从发出到最终回复，协调、各成员和汇总合计最多用这么久；单个成员一次最长 10 分钟。改动从下一条消息开始生效。" width={300}/></dt><dd><RequestDuration conversation={conversation} disabled={reconnecting || busy || conversation.state === "deleted"} onCommand={onCommand}/></dd></div>
-      </dl>
-      <h3>工作空间</h3><dl className="info-facts info-workspace"><div><dt>名称</dt><dd>{workspace?.label ?? conversation.workspaceId}</dd></div>
-        {workspace?.path && <div><dt>目录</dt><dd>{workspace.path}</dd></div>}
-        {root?.path && root.path !== workspace?.path && <div><dt>执行目录</dt><dd>{root.path}</dd></div>}
-      </dl>
+      <ConversationOverviewPanel conversation={conversation} reconnecting={reconnecting} busy={busy} createdAt={createdAt} onResume={onResume} onCommand={onCommand}/>
+      <WorkspaceSection workspace={workspace} root={root}/>
     </Tabs.Panel>
     <Tabs.Panel value="members"><MemberList conversation={conversation} tools={tools}/></Tabs.Panel>
     <Tabs.Panel value="files"><ConversationInfoFiles client={client} conversation={conversation} onAttachment={onAttachment}/></Tabs.Panel>

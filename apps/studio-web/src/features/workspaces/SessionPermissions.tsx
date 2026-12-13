@@ -61,15 +61,16 @@ const memberDropdown = { attributes: { dropdown: { "data-member-config-dropdown"
 const optionWithNote = ({ option }: { option: { value: string; label: string; note?: string } }) =>
   <div className="permission-select-option"><span>{option.label}</span>{option.note && <small>{option.note}</small>}</div>;
 
-export function MemberPermissionSelect({ value, sessionLevel, toolId, disabled, levels = levelChoices, onChange }: {
-  value?: PermissionLevel; sessionLevel?: PermissionLevel; toolId?: string; disabled?: boolean; levels?: PermissionLevel[]; onChange: (level?: PermissionLevel) => void;
+/** `session` is the whole-conversation choice: no "follow team" option, and the caller shows the field label. */
+export function MemberPermissionSelect({ value, sessionLevel, toolId, disabled, session, levels = levelChoices, onChange }: {
+  value?: PermissionLevel; sessionLevel?: PermissionLevel; toolId?: string; disabled?: boolean; session?: boolean; levels?: PermissionLevel[]; onChange: (level?: PermissionLevel) => void;
 }) {
   const native = toolId ? nativeModes[toolId] : undefined;
   const follower = sessionLevel ? `跟随团队（${permissionLevels[sessionLevel].label}）` : "跟随团队";
-  const data = [{ value: "follow", label: follower, note: sessionLevel && native?.[sessionLevel] },
+  const data = [...(session ? [] : [{ value: "follow", label: follower, note: sessionLevel && native?.[sessionLevel] }]),
     ...levels.map(level => ({ value: level, label: permissionLevels[level].label, note: native?.[level] ?? permissionLevels[level].description }))];
-  return <MemberSelect label="权限模式" comboboxProps={memberDropdown} disabled={disabled} value={value ?? "follow"} data={data}
-    renderOption={optionWithNote as never} onChange={next => onChange(levels.find(level => level === next))}/>;
+  return <MemberSelect label={session ? undefined : "权限模式"} aria-label="权限模式" placeholder="沿用原设置" comboboxProps={memberDropdown} disabled={disabled}
+    value={value ?? (session ? null : "follow")} data={data} renderOption={optionWithNote as never} onChange={next => onChange(levels.find(level => level === next))}/>;
 }
 
 export function FullAccessConfirmation({ names, onClose, onConfirm }: { names?: string[]; onClose: () => void; onConfirm: () => void }) {
