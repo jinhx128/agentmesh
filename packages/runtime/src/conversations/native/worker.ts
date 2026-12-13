@@ -6,14 +6,14 @@ import { AcpClient } from "./acp-client.js";
 import { claudeOutcome } from "./events.js";
 import type { ApprovalRequest, QuestionItem, QuestionRequest, WorkerStart } from "./protocol.js";
 import { short, WorkerChannel } from "./worker-io.js";
-import { withContextWindow } from "./usage.js";
+import { addAcpPrompt, claudeCallUsage, claudeResultUsage, claudeTurnSpend, CodexMeter, noteClaudeCall, unknownSpend, withContextWindow, type ClaudeAttempt, type CodexUpdate, type NativeUsage } from "./usage.js";
 
 type RecordValue = Record<string, any>;
 /** Resuming failed because the CLI no longer has the member's session. */
 const SESSION_NOT_FOUND = "SESSION_NOT_FOUND";
 const record = (value: unknown): value is RecordValue => !!value && typeof value === "object" && !Array.isArray(value);
 interface Final { sessionId?: string; text: string; tools: ConversationToolCall[]; failure?: string; providerMessage?: string;
-  usage?: { inputTokens: number; cachedTokens?: number; outputTokens?: number; contextWindow?: number } }
+  usage?: NativeUsage }
 
 /** The member's process: drives the CLI's own embedding interface and reports in the runner's line protocol. */
 async function main() {
@@ -47,9 +47,17 @@ async function runCodex(start: WorkerStart, channel: WorkerChannel, decide: (req
   const spec = start.spec as { config: string[]; sandbox: string; approvalPolicy: string };
   const child = spawn(start.command, ["app-server", ...spec.config.flatMap(value => ["-c", value])], { cwd: start.cwd, env: start.env, stdio: ["pipe", "pipe", "pipe"] });
   const pending = new Map<number, { resolve: (value: RecordValue) => void; reject: (error: Error) => void }>();
-  let serial = 0, threadId = "", turnId = "", text = "", failure: string | undefined, providerMessage: string | undefined, usage: Final["usage"];
+  let serial = 0, threadId = "", turnId = "", turnRequest = 0, text = "", failure: string | undefined, providerMessage: string | undefined, usage: Final["usage"];
+  // A new thread starts at zero; a resumed one replays its previous snapshot before this turn begins, which becomes the baseline.
+  const meter = new CodexMeter(start.session.mode !== "resume");
   const tools: ConversationToolCall[] = [], changes = new Map<string, string[]>(), open = new Map<string, string>(), openQuestions = new Map<string, string>();
   let completed = false, finished!: () => void; const done = new Promise<void>(resolve => finished = resolve);
+  const publish = (updates: CodexUpdate[]) => {
+    for (const update of updates) {
+      usage = update.spendUnknown ? unknownSpend(update.usage) : update.usage;
+      channel.emit({ event: "agentmesh.usage", usage: update.spendUnknown ? { ...update.usage, spendUnknown: true } : update.usage });
+    }
+  };
   const send = (message: RecordValue) => { if (child.stdin.writable) child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n"); };
   const call = (method: string, params: RecordValue) => new Promise<RecordValue>((resolve, reject) => { const id = ++serial; pending.set(id, { resolve, reject }); send({ id, method, params }); });
   const closed = new Promise<void>(resolve => child.once("close", () => {
@@ -97,6 +105,8 @@ async function runCodex(start: WorkerStart, channel: WorkerChannel, decide: (req
     if (!record(message)) return;
     if (message.id !== undefined && message.method === undefined) {
       const request = pending.get(message.id); if (!request) return; pending.delete(message.id);
+      // The answer to `turn/start` names the turn this request started, so it is the id the meter and an interrupt both use.
+      if (message.id === turnRequest && record(message.result) && record(message.result.turn)) { const answered = String(message.result.turn.id ?? ""); if (answered) turnId = answered; publish(meter.identify(answered)); }
       if (message.error) request.reject(Object.assign(new Error("CODEX_APP_SERVER_ERROR"), { rpcMessage: String(message.error.message ?? "") }));
       else request.resolve(record(message.result) ? message.result : {});
       return;
@@ -121,15 +131,15 @@ async function runCodex(start: WorkerStart, channel: WorkerChannel, decide: (req
         else if (turn.status === "interrupted" && !signal.aborted) failure = "CODEX_TURN_INTERRUPTED";
         completed = true; finished(); break;
       }
+      case "turn/started": {
+        // Everything Codex reports from here on belongs to this turn; what came before is a replay of an earlier one.
+        { const started = String(params.turn?.id ?? ""); turnId ||= started; publish(meter.begin(started)); } break;
+      }
       case "thread/tokenUsage/updated": {
-        // Codex reports both the last call's tokens and the model's context window.
+        // Codex reports both the last call and a thread-wide total. Resuming a thread replays the previous
+        // turn's snapshot before this turn starts, so the spend is how far the total moves past that snapshot.
         const info = record(params.tokenUsage) ? params.tokenUsage : record(params.token_usage) ? params.token_usage : undefined;
-        const last = info && (record(info.last) ? info.last : record(info.last_token_usage) ? info.last_token_usage : undefined);
-        const input = Number(last?.input_tokens ?? last?.inputTokens), cached = Number(last?.cached_input_tokens ?? last?.cachedInputTokens);
-        const output = Number(last?.output_tokens ?? last?.outputTokens), window = Number(info?.model_context_window ?? info?.modelContextWindow);
-        if (Number.isSafeInteger(input) && input >= 0) { usage = { inputTokens: input, ...(Number.isSafeInteger(cached) && cached > 0 ? { cachedTokens: cached } : {}),
-          ...(Number.isSafeInteger(output) ? { outputTokens: output } : {}), ...(Number.isSafeInteger(window) && window > 0 ? { contextWindow: window } : {}) };
-          channel.emit({ event: "agentmesh.usage", usage }); }
+        publish(meter.report(typeof params.turnId === "string" ? params.turnId : undefined, info));
         break;
       }
       case "error": if (params.willRetry !== true && typeof params.error?.message === "string") providerMessage = params.error.message; break;
@@ -147,11 +157,13 @@ async function runCodex(start: WorkerStart, channel: WorkerChannel, decide: (req
     if (start.session.mode === "resume" && threadId !== start.session.sessionId) throw new Error("CODEX_THREAD_MISMATCH");
     channel.emit({ event: "agentmesh.session", sessionId: threadId });
     const input = [{ type: "text", text: start.prompt }, ...(start.images ?? []).map(image => ({ type: "image", url: `data:${image.mimeType};base64,${image.data}` }))];
-    const begun = await call("turn/start", { threadId, input, ...(start.effort !== "none" ? { effort: start.effort } : {}) });
-    turnId = String(begun.turn?.id ?? "");
+    turnRequest = serial + 1;
+    await call("turn/start", { threadId, input, ...(start.effort !== "none" ? { effort: start.effort } : {}) });
     await done;
   } catch (error) {
-    if (!signal.aborted) { failure ??= error instanceof Error ? error.message : "CODEX_FAILED"; if (error instanceof Error && "rpcMessage" in error) providerMessage ??= String(error.rpcMessage); }
+    if (!signal.aborted) {
+      failure ??= error instanceof Error ? error.message : "CODEX_FAILED"; if (error instanceof Error && "rpcMessage" in error) providerMessage ??= String(error.rpcMessage);
+    }
   } finally {
     signal.removeEventListener("abort", abort);
     child.stdin.end(); const forced = setTimeout(() => child.kill("SIGKILL"), 3000); child.kill("SIGTERM");
@@ -236,6 +248,16 @@ async function runClaude(start: WorkerStart, channel: WorkerChannel, controller:
     },
   } });
   let sessionId: string | undefined, retried = false;
+  // Every API call of this member's turn, by message id: a streamed message repeats its usage on each content block.
+  // The empty-reply retry starts a second native turn, so each attempt keeps its own calls and its own result.
+  const attempts: ClaudeAttempt[] = [{ calls: new Map() }];
+  const attempt = () => attempts.at(-1)!;
+  /** What this member's turn consumed, attached to whatever outcome it ends with, a failed one included. */
+  const withSpend = (outcome: ReturnType<typeof claudeOutcome>) => {
+    const spent = claudeTurnSpend(attempts);
+    if (spent) outcome.usage = { ...outcome.usage, inputTokens: outcome.usage?.inputTokens ?? spent.inputTokens, ...(spent.spentInputTokens !== undefined ? { spentInputTokens: spent.spentInputTokens } : {}), ...(spent.spentOutputTokens !== undefined ? { spentOutputTokens: spent.spentOutputTokens } : {}) };
+    return outcome;
+  };
   try {
     for await (const message of stream) {
       lines.push(JSON.stringify(message));
@@ -243,35 +265,32 @@ async function runClaude(start: WorkerStart, channel: WorkerChannel, controller:
         sessionId = message.session_id; channel.emit({ event: "agentmesh.session", sessionId });
       }
       if (message.type === "assistant") {
-        // Report the prompt size of each API call as it happens, so the person watches the context move.
-        const call = (message as RecordValue).message?.usage;
-        if (call && Number.isSafeInteger(call.input_tokens)) {
-          const cached = Number.isSafeInteger(call.cache_read_input_tokens) ? call.cache_read_input_tokens : 0;
-          const created = Number.isSafeInteger(call.cache_creation_input_tokens) ? call.cache_creation_input_tokens : 0;
-          const total = call.input_tokens + cached + created;
-          if (total > 0) channel.emit({ event: "agentmesh.usage", usage: { inputTokens: total, ...(cached ? { cachedTokens: cached } : {}),
-            ...(Number.isSafeInteger(call.output_tokens) ? { outputTokens: call.output_tokens } : {}) } });
-        }
+        // Report each API call as it happens, so the person watches the context move.
+        const body = (message as RecordValue).message, call = claudeCallUsage(body?.usage);
+        if (call) { noteClaudeCall(attempt().calls, typeof body?.id === "string" ? body.id : `call-${attempt().calls.size}`, call); const running = claudeTurnSpend(attempts); if (running) channel.emit({ event: "agentmesh.usage", usage: running }); }
       }
       if (message.type === "result") {
         // The model service sometimes answers with nothing at all; when no tool ran, ask once more in the same session.
         const value = message as RecordValue;
+        const reported = claudeResultUsage(value.usage);
         if (!retried && value.subtype === "success" && !String(value.result ?? "").trim() && value.usage?.output_tokens === 0 && !lines.some(line => line.includes('"tool_use"'))) {
-          retried = true; lines.length = 0; const resolve = next; pendingNext = new Promise<boolean>(r => next = r); resolve(true); continue;
+          // The first attempt's calls stay counted: they were paid for even though the transcript restarts.
+          retried = true; attempt().result = reported; attempts.push({ calls: new Map() }); lines.length = 0; const resolve = next; pendingNext = new Promise<boolean>(r => next = r); resolve(true); continue;
         }
+        attempt().result = reported;
         ended(); break;
       }
     }
   } catch (error) {
     ended();
     if (!controller.signal.aborted) {
-      const outcome = claudeOutcome(lines.join("\n"));
+      const outcome = withSpend(claudeOutcome(lines.join("\n")));
       return { ...outcome, sessionId: outcome.sessionId ?? sessionId, failure: outcome.failure ?? "CLAUDE_FAILED",
         ...(start.session.mode === "resume" && /No conversation found with session ID/i.test(stderr) ? { failure: SESSION_NOT_FOUND } : {}),
         providerMessage: (/No conversation found with session ID/i.test(stderr) ? "No conversation found with session ID" : error instanceof Error ? error.message : stderr).slice(0, 2000) };
     }
   } finally { ended(); }
-  const outcome = claudeOutcome(lines.join("\n"));
+  const outcome = withSpend(claudeOutcome(lines.join("\n")));
   const missing = start.session.mode === "resume" && outcome.failure && /No conversation found with session ID/i.test(stderr);
   return { ...outcome, sessionId: outcome.sessionId ?? sessionId, ...(missing ? { failure: SESSION_NOT_FOUND } : {}), ...(outcome.failure && stderr ? { providerMessage: stderr.slice(-2000) } : {}) };
 }
@@ -287,6 +306,8 @@ async function runAcp(start: WorkerStart, channel: WorkerChannel, decide: (reque
   }, prefix, request => channel.askQuestions(request, signal));
   const abort = () => client.cancel();
   signal.addEventListener("abort", abort, { once: true });
+  // Each prompt reports its own usage already summed over its model calls; a declined step adds another prompt.
+  let spent: NativeUsage | undefined, followPending = false;
   try {
     await client.initialize();
     if (!client.loadSession || spec.version && client.agentInfo.version !== spec.version) throw new Error(`${prefix}_ACP_UNSUPPORTED`);
@@ -295,18 +316,23 @@ async function runAcp(start: WorkerStart, channel: WorkerChannel, decide: (reque
     if (start.tool === "antigravity-cli") await antigravityConfigure(client, start.model, start.effort);
     else await openCodeConfigure(client, start.model, start.effort, spec.agent ?? "agentmesh");
     let turn = await client.prompt(start.prompt, start.images);
+    spent = turn.usage;
     // Some agents end the turn when the person declines a step; let it reply instead of stopping silently.
     for (let follow = 0; turn.stopReason === "cancelled" && client.declined && !signal.aborted && follow < 5; follow++) {
       const declined = client.declined; client.declined = undefined;
+      followPending = true;
       turn = await client.prompt(`用户拒绝了这次操作：${declined.title}${declined.message ? `（${declined.message}）` : ""}。不要再尝试同样的操作，换个办法继续；做不了就说明还需要什么。`);
+      spent = addAcpPrompt(spent, turn.usage); followPending = false;
     }
     if (turn.stopReason !== "end_turn" || !turn.text.trim()) throw new Error(`${prefix}_ACP_INCOMPLETE_TURN`);
     // The agent must also exit cleanly before its reply counts.
     await client.close(); client.assertHealthy();
-    return { sessionId: client.sessionId, text: turn.text, tools: client.tools(), ...(turn.usage ? { usage: withContextWindow(turn.usage, start.model, spec.contextWindows) } : {}) };
+    return { sessionId: client.sessionId, text: turn.text, tools: client.tools(), ...(spent ? { usage: withContextWindow(spent, start.model, spec.contextWindows) } : {}) };
   } catch (error) {
     const failure = signal.aborted ? "CANCELLED" : error instanceof Error ? error.message : `${prefix}_FAILED`;
-    return { ...(client.sessionId ? { sessionId: client.sessionId } : {}), text: "", tools: client.tools(), failure: start.session.mode === "resume" && failure === `${prefix}_ACP_SESSION_UNAVAILABLE` ? SESSION_NOT_FOUND : failure,
+    // A follow-up prompt that threw reported nothing, so the earlier subtotal is no longer the whole turn.
+    if (followPending) spent = spent ? unknownSpend(spent) : undefined;
+    return { ...(client.sessionId ? { sessionId: client.sessionId } : {}), text: "", tools: client.tools(), ...(spent ? { usage: withContextWindow(spent, start.model, spec.contextWindows) } : {}), failure: start.session.mode === "resume" && failure === `${prefix}_ACP_SESSION_UNAVAILABLE` ? SESSION_NOT_FOUND : failure,
       ...(error instanceof Error && "rpcMessage" in error && typeof error.rpcMessage === "string" ? { providerMessage: error.rpcMessage } : {}) };
   } finally { signal.removeEventListener("abort", abort); await client.close(); }
 }

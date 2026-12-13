@@ -6,7 +6,7 @@ export interface NativeTurnOutcome {
   text: string;
   tools: ConversationToolCall[];
   /** Tokens the provider reported for this call, and its context window when the tool knows it. */
-  usage?: { inputTokens: number; cachedTokens?: number; outputTokens?: number; contextWindow?: number };
+  usage?: { inputTokens: number; cachedTokens?: number; outputTokens?: number; contextWindow?: number; spentInputTokens?: number; spentOutputTokens?: number };
   /** Set when the CLI ended the turn with an error of its own. */
   failure?: string;
 }
@@ -110,7 +110,9 @@ export function workerOutcome(stdout: string): NativeTurnOutcome {
     ? { inputTokens: reported.inputTokens as number,
       ...(Number.isSafeInteger(reported.cachedTokens) ? { cachedTokens: reported.cachedTokens as number } : {}),
       ...(Number.isSafeInteger(reported.outputTokens) ? { outputTokens: reported.outputTokens as number } : {}),
-      ...(Number.isSafeInteger(reported.contextWindow) ? { contextWindow: reported.contextWindow as number } : {}) } : undefined;
+      ...(Number.isSafeInteger(reported.contextWindow) ? { contextWindow: reported.contextWindow as number } : {}),
+      ...(Number.isSafeInteger(reported.spentInputTokens) && (reported.spentInputTokens as number) >= 0 ? { spentInputTokens: reported.spentInputTokens as number } : {}),
+      ...(Number.isSafeInteger(reported.spentOutputTokens) && (reported.spentOutputTokens as number) >= 0 ? { spentOutputTokens: reported.spentOutputTokens as number } : {}) } : undefined;
   return { sessionId: typeof row.sessionId === "string" ? row.sessionId : opened, text: typeof row.text === "string" ? row.text : "", tools,
     ...(usage ? { usage } : {}), ...(typeof row.failure === "string" ? { failure: short(row.failure, 200) } : {}) };
 }

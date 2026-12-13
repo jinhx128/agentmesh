@@ -14,6 +14,7 @@ import path from "node:path";
  *   contents.jsonl  (Claude) the structured message content of each prompt, images included
  *   question      ask one question ("red or blue?") through the tool's own ask feature; answers go to questions.jsonl
  *   approve       ask one command approval (`echo X > b.txt`) before replying; answers go to approvals.jsonl
+ *   usage.json    (Codex) token reports to play before the reply: [{ wait?: ms before it, usage: <tokenUsage> }]
  * A prompt whose current request is CANCEL_CURRENT hangs until the call is stopped.
  */
 export interface FakeCliOptions {
@@ -65,6 +66,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
     if(current==='CANCEL_CURRENT'){fs.writeFileSync(root+'/active','yes');return;}
     const finish=()=>{send({method:'item/completed',params:{threadId:thread,turnId:turn,item:{id:'msg',type:'agentMessage',text:replyFor(current,input,saved,thread)}}});
       send({method:'turn/completed',params:{threadId:thread,turn:{id:turn,status:'completed'}}});active=null;};
+    if(has('usage.json')){let at=0;for(const s of JSON.parse(fs.readFileSync(root+'/usage.json','utf8'))){at+=s.wait||0;setTimeout(()=>send({method:'thread/tokenUsage/updated',params:{threadId:thread,turnId:turn,tokenUsage:s.usage}}),at);}setTimeout(finish,at+50);return;}
     if(has('question')){const id=++serial;waiting.set(id,r=>{fs.appendFileSync(root+'/questions.jsonl',JSON.stringify(r)+'\\n');finish();});
       send({id,method:'item/tool/requestUserInput',params:{threadId:thread,turnId:turn,itemId:'ask-1',isBlocking:true,autoResolutionMs:null,questions:[{id:'color',header:'颜色',question:'red or blue?',isOther:true,isSecret:false,options:[{label:'red',description:'warm'},{label:'blue',description:'cool'}]},{id:'token',header:'密钥',question:'paste your token',isOther:false,isSecret:true,options:null}]}});return;}
     if(has('approve')){const id=++serial;waiting.set(id,r=>{fs.appendFileSync(root+'/approvals.jsonl',JSON.stringify(r)+'\\n');finish();});

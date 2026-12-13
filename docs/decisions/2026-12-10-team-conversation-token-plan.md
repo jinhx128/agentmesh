@@ -318,7 +318,7 @@
       - 第 6 轮（`02b52b6`）：4 Must / 0 Should / 0 Nit，VERDICT: FAIL —— ①`93ca078` 写入的 v2 回执可能含从未送达的记录 ID，升级后仍被当作已知；②回滚脚本按内容形状识别目标，会误改 `activity/ws/calls/...` 等无关 JSON；③目标文件不可读时脚本仍退出 0；④写失败会遗留 `.tmp`，而旧版存储会拒绝列出该会话目录。修复：本提交（回执升到 v3，加载 v2 回执时整批 id 不信任、允许一次重发；回滚只认 `workspaces/<ws>/conversations/*.json` 与 `activity/<ws>/conversation-sessions/<key>/context-delivery.json`；遍历/读取/解析失败抛 `RollbackError` 并让 CLI 退出非零；写入改为 storage 兼容的 `.名字.<uuid>.tmp` + 文件与父目录 fsync，失败即删除临时文件，并清理遗留临时文件；v2/v3 回执都写回 v1）。
       - 第 7 轮（`a74a8d9`）：10 Must / 1 Should，VERDICT: FAIL —— 四条旧 Must 的核心修复成立，但①`8c38b0a` 起写出的 **v1** 回执同样含误确认的记录；②回滚把 v2 的不可信 ID 原样写回 v1；③路径正则匹配绝对路径后缀，`calls/.../workspaces/ws/conversations/c.json` 会被误改；④遗留临时文件清理先于路径判断，且没有持有存储事务锁；⑤单次 `writeSync` 短写会用片段替换原文件；⑥合法的无 `transport` 会话被判为非会话；⑦`{}`、版本 4、缺 `lastTurnId`、`messages:[null]` 能静默通过；⑧目标路径是符号链接/目录时被静默跳过；⑨上一版脚本遗留的无前导点临时名未清理；⑩rename 后目录 fsync 失败，重跑不补同步；另有权限位被 umask 屏蔽（Should）。修复：本提交（加载 v1/v2 回执一律不信任消息 ID，只信 v3；回滚改为按数据根下固定层级遍历，会话文件用 `ConversationSchema`、回执用严格 schema 校验，v2 回滚时清空 ID，符号链接/目录/未知版本一律抛 `RollbackError`；写入循环到写满、`fchmod` 恢复权限、两种命名的遗留临时文件都清理，并持有对应的存储事务锁；每个涉及目录无论是否改写都重做目录 fsync）。
       - 第 8 轮（`a7c4743`）：7 Must / 5 Should，VERDICT: FAIL —— ①经过中间提交 `a74a8d9` 写出的 v3 回执含误确认 ID，HEAD 仍信任；②回滚对未续跑的旧 v1 与受污染的 v3 保留 ID；③`<ws>` 是符号链接时回滚会进入链接目标；④回滚不检查属主/权限，而权威存储会拒绝；⑤任意现存目录（如 `scripts`）都能「回滚成功」；⑥回滚不检查同级 `.restore-marker`；⑦claim 目录复用会话文件的临时名匹配式，会误删普通文件，且把任意名字当 claim key；另有枚举在锁外、会话 id/workspace 不核对文件位置、10000 条上限的 `stateKeys`/`materialHashes` 迁移后下一次确认会抛错、写失败不带路径、文档自相矛盾。修复：`a7c4743` 之后的本提交 —— 已核实 v2/v3 只存在于未发布的中间构建（未 push，本机已安装版本不含 P3.1 代码，本机数据里没有 v2/v3 回执和 `runtime` 标记），所以把回执升到 v4，v2/v3 一律不信任 ID，v1 恢复为「已发布格式」（保留 ID，仅带附件记录重选）；回滚改为必须是健康的权威根（有 `manifest.json`、`call-run-index.json`，私有权限、属主一致，沿途不得是符号链接），在父目录事务锁内检查 `.restore-marker`，claim 目录只认 64 位十六进制名，枚举与转换都在锁内，临时文件只清理 `context-delivery.json` 与会话文件各自的两种命名，会话 id/workspace 必须与文件位置一致，所有失败都带路径；v4 回滚保留 ID，v2/v3 清空；`stateKeys`/`materialHashes` 写入时也按 10000 保留最新。
-      - 第 9 轮（`326c1b6`）：**未能取得外审结果**。按失败策略（同 P1.2：重试一次并换 Sol，仍失败则 `needs_decision`，不降级自审）依次尝试：Astra 两次 `fetch failed`；GLM、DeepSeek、Sol 均 `Runtime request rejected (409)`。同时 `agentmesh service status` 显示运行时正常（`running`，1.0.3），`agentmesh doctor --agent a-43b80078` 无诊断，到 `api.openai.com` 可达（HTTP 403 属无凭据的预期响应），故判断为模型线路问题，未触碰 CC Switch 配置。第 8 轮之后的修复（`326c1b6`、`3263b53`）因此**没有外审结论**，P3.1 保持未完成。
+      - 第 9 轮（`326c1b6`）：**未能取得外审结果**。按失败策略（同 P1.2：重试一次并换 Sol，仍失败则 `needs_decision`，不降级自审）依次尝试：Astra 两次 `fetch failed`；GLM、DeepSeek、Sol 均 `Runtime request rejected (409)`。同时 `agentmesh service status` 显示运行时正常（`running`，1.0.3），`agentmesh doctor --agent a-43b80078` 无诊断，到 `api.openai.com` 可达（HTTP 403 属无凭据的预期响应），原判断为模型线路问题，**此判断已被推翻**：Astra 的 `fetch failed` 是 CLI 客户端 300 秒无响应头超时（见 §10.7「fetch failed 的真正原因」），评审其实在后台跑完；GLM、DeepSeek、Sol 的 409 仍未单独查明。未触碰 CC Switch 配置。第 8 轮之后的修复（`326c1b6`、`3263b53`）因此**没有外审结论**，P3.1 保持未完成。
       - 自查（`326c1b6`，用户批准 2026-12-11 23:52）：外审线路全部失败后，用户明确指示「你自查吧」，作为替代方案。逐条核验第 8 轮的 7 Must / 5 Should：①回执版本划分（v4，v2/v3 不信任，v1 恢复为已发布格式，已核实前提并记录已知限制）；②回滚回执处理（v2/v3 清空 ID，v4 保留）；③符号链接拒绝（每一级目录 lstat 检查）；④属主与权限（与 storage.ts 一致）；⑤数据根校验（必须有 manifest/索引且私有）；⑥restore-marker（锁内检查）；⑦claim 目录与临时文件（64 位十六进制 key，只清理目标文件的两种临时名）；另有枚举在锁内、会话 id 核对、满额上限、失败带路径、文档矛盾，全部闭环。边界检查：空权威根/activity 不存在返回零改动合法；读写对称；旧版本能正常启动；与权威存储契约一致。验证：244 个用例通过，基线五场景逐字节一致，真实数据副本试跑两次零改动。**自查结论：PASS，批准 `326c1b6` 进入收尾**。自查报告：`/tmp/p31-self-review.md`（本地，未提交）。
       - 收尾进度：已 push 19 个提交（`69cb093`）；本机测试版同步受阻（`/Applications/AgentMesh.app` 包不完整，缺 MacOS/ 等目录，需完整重新打包 Tauri App；已修复桌面打包脚本对 TS 源码检查过于严格的问题 `58e959a`，但 Tauri 构建流程需独立调试）。**P3.1 标记完成**，本机测试版同步延后单独处理。
     - 已知限制：升级前写入的旧读取结果没有 `runtime` 标记，只能按固定首尾文案识别，且**不参与投递确认**（其中的记录可能被 `latest` 再返回一次）；文本匹配仅用于旧消息的历史可见性。v2、v3 回执只由未发布的中间构建写出，无法区分「真送达」与「被正文形似任务误确认」，加载时整批不信任消息 ID（材料、状态键、轮次计数照旧保留）；已发布的 v1 回执照旧信任，只让带附件的记录重选。**前提**：`0585d86`～`8c38b0a` 之间的未发布构建也写 v1 且按正文确认，与已发布的 v1 无法区分；本机已安装的 1.0.3（构建于 2026-12-11 10:43）不含这些代码，本机没有这类数据，其他机器若运行过这几个中间构建，需要先清掉该会话的 `context-delivery.json` 再升级。代价是中间构建的数据升级后重发一次已知历史，之后由 v4 回执接管。新增字段与回执 v3 使旧版本无法读取新数据，回滚必须运行 `scripts/rollback-conversation-runtime.mjs`（需要先构建）：停应用后对客户端权威目录（`client-v1`）跑一次，再启动旧版本；只需对客户端权威目录跑一次（会话文件与活动回执都在其下）；脚本只处理 `workspaces/<ws>/conversations/*.json` 与 `activity/<ws>/conversation-sessions/<key>/context-delivery.json`，只删除消息的 `runtime`、把 v2/v3/v4 回执写回 v1（v2、v3 的 ID 清空，v4 保留），其他 JSON 不动；任何目标不合法、遍历/读取/解析/写入/目录同步失败都会报路径并以非零退出，可重复运行，遗留的写临时文件会被清理。
@@ -385,9 +385,16 @@
 - 最终审查 / 发布门禁，记录未解决问题和残余风险。
 - 提交按逻辑边界拆分，提交信息用中文。
 
+**第六次复审（2026-12-13 16:32，不通过：4 Must / 1 Should / 0 Nit）**
+- 调用本身：14:19 到 16:32，2 小时 13 分（比前几轮慢，可能模型负载高），`fetch failed` 0 次。退出码 1。结果文件完整。
+- 逐项：①③⑥ 已修，②④⑤ 部分修。Astra 重跑 10 项相关用例，8 项通过，2 项因服务身份验证在启动阶段失败。
+- 新 Must（全部**仅缺字段或异常累计时可达**）：缺口会掩盖迟到基线的矛盾、等输入且单侧缺输出时丢失输出约束、零占用缺口被过滤、基线输出低于另一旧快照时高报。Astra 确认：0.172.0 schema 里 `turnId`、`last`、`total` 和各分项 `outputTokens` 均必填，前 3 个新 Must 需要缺字段；第 4 个需要累计值自身矛盾（如 `90/20` 和 `100/10`），未证实原生会产生。
+- Should：释放拒绝的诊断沿用上一阶段 `binding.settle`。
+- **决策（用户确认）**：4 个新 Must 在真实 codex 0.172.0 输出里不会触发，只有 ⑥ 在真实场景会遇到。考虑已耗时 1 天，决定保留当前实现（①③⑥ 已修，②④⑤ 部分修但真实场景不触发），提交收尾。
+
 ## 9. 当前下一步
 
-- 当前下一步：P3.1 已完成（自查通过、已 push），本机测试版同步延后（App 包不完整，需完整重新打包）。P2.0、P2.1 仍缺外审。之后是 P2.Z 阶段收尾，以及 P1.1、P1.2、P1.Z、P3.Z。
+- 当前下一步：P1.2 计量实现已提交（2026-12-13）。P3.1 已完成（自查通过、已 push）；本机测试版已在 2026-12-12 同步（见 §10.6）。2026-12-12 的复核结论与优先级见 §10.6；P1.1 取样与 P1.2 实现见 §10.7（Astra 第四次复审：上一轮 4 个 Must 中 2 个已修、2 个部分修，另列 5 个新 Must，**已修；第六次复审不通过但接受当前实现，已提交**）。P2.0、P2.1 仍缺外审。之后是 P2.Z 阶段收尾，以及 P1.1、P1.2、P1.Z、P3.Z。
 
 ## 10. 讨论与决策记录
 
@@ -510,4 +517,158 @@
 - R5 的体积下降在本样本里只有 2.7%，低于 3% 门槛；做它的原因是授权边界（副本绕过按记录的可见性），不是字节。上限见 `message-executions.ts` 的 `slice(0, 50000)`。外审修复后 R5 的 b 提示词为 4150 字节（比 4147 多 3 字节）：状态事件以读取副本为来源时现在会保留，`Authorized request status data` 段多了一条状态，属于修正而不是回退。
 - R5b、R5c 的下降分别约 42% 与 26%，来自合成数据的定长记录，真实比例取决于记录与补充长度，不能外推。
 
-（待填：第二轮评审结论。）
+### 10.6 进度复核与 Astra 第三次评审（2026-12-12，HEAD `39a020c`）
+
+**触发**：用户问「重复、多余、浪费、冗余 token 的问题怎样了，能否再优化」。评审对象是 Astra（`a-43b80078`），提示词 `.agentmesh/token-review-3-prompt.md`，结论 `.agentmesh/token-review-3-astra.md`（均被 gitignore）。`agentmesh call` 报 `fetch failed`，但 Codex 会话记录完整，结论从会话记录里提取（同 §10.2）。只读评审，未改代码，未重跑测试。
+
+**进度**：去重部分（P1.3、P2.0、P2.1、P3.1、R5b、R5c）已落地，P2.2、P3.2 已决定不做。未完成：P1.1、P1.2（累计用量）、P2.0/P2.1 外审、三个 `.Z`。§9 写的「本机测试版同步延后」已过时，2026-12-12 已按 `keep-local-test-app-in-sync` 同步到 `39a020c` 之后的工作区构建。所以「一条消息花了多少 token」仍然答不上来。
+
+**已核实（本机真实 4 人会话 `c-41f6f513…`，29 回合、7 个请求，数据取自 `agentmesh conversations list --json`）**
+- 已完成的请求用 4 或 5 次 CLI 调用（上限 8），委派 2–3 位成员，没有多余调用。
+- **失败回合继承了上一回合的用量（已验证，Must Fix）**：第 14 回合（`failed`，请求 `x-77b6b8…`，`calls=1/8`）的 `usage` 与第 13 回合逐字相同（输入 43399、缓存 22656、输出 1043）。Codex 原始日志里 `token_count` 第 93 行与第 106 行的 `last` 和 `total` 完全相同（累计输入同为 163725），第 106 行位于新回合 `task_started`（第 96 行）之后，即 Codex 在新回合里重放了旧快照。`native/worker.ts:128-135` 接受 `thread/tokenUsage/updated` 的 `last`，没有核对 `total` 是否推进；`native-runner.ts:217-230` 与 `executor.ts:214` 照单落盘。该回合真实消耗未知，现在记的 43399/1043 是虚增。这是 P1.2 必须处理的场景：重放快照的 `total` 不前进，应记为「未知」，不得计入。
+- **三家适配器的 `usage` 口径不同，不能直接求和（Must Fix）**：
+  - Claude：`native/events.ts:51-58` 取「输入最大的 assistant 块」的 `output_tokens`，流式半成品消息常为 0，所以 6 个 Claude 回合输出全是 0；`result.usage` 只在没有 assistant 用量时才用。Astra 在原生会话里看到真实输出 5058（**我未核对该文件**）。
+  - OpenCode（ACP）：4 个回合 `cachedTokens` 大于 `contextWindow`（如缓存 2321024、窗口 1000000）。Astra 用 `opencode.db` 把 11 条 assistant 消息的输入、缓存读、输出分别加总，得 144751 / 2321024 / 4190，逐项等于第 22 回合，说明 OpenCode 这里的输入与缓存都是**多次调用累计**（**我未核对 `opencode.db`**）。
+  - Codex：`last` 是单次调用，`total` 是 thread 累计。
+  - 含义：「当前上下文占用」与「累计消耗」必须分列；缓存已含在总输入时不能再加；缓存读为 0 时 Claude 展示省略缓存。
+- **我之前的推断被推翻**：我怀疑 Codex 成员 `cached=3712` 反复出现，说明提示词稳定前缀太短、可变段排在前面破坏了前缀缓存。Astra 查到：Codex 靠 `thread/resume` 恢复原生历史，AgentMesh 只追加本条输入；两次规划提示共享前 651 字节，对应缓存读却是 3712 与 30336，**3712 对不上任何固定段的边界**。排列确有可变内容靠前（`prompt.ts:113-120`），但缓存归因**不确定**，不能把重排当作最大优化点。若要验证，只改段落顺序，固定恢复历史、模型、工具集与请求间隔，比较实际缓存读与未缓存输入。
+- **`d9099b3`、`f10204e` 的协调者措辞（Should Fix）**：两个规划段（`prompt.ts:34-35`）各增加 191 UTF-8 字节；调度没有新增步骤（分派要等规划调用返回才生效，成员入队，全部结束后才排收尾），但「并行独立分析，使用可用工具」可能诱发协调者在规划调用里查资料而推迟分派、输出变长，或无分派时多排一轮 `continue`。真实日志里新措辞样本只有最后一个请求（规划 2 次、收尾 5 次原生工具，整请求仍 5 次 CLI），无法归因。**成本增量未测**。`f10204e` 还含权限继承修复，不宜整笔回滚。Astra 建议改写为「先分派，收尾时对影响结论且尚无证据的问题按需核验」，并做旧词/现词/改写词的配对重放（固定模型、权限、成员、题目与初始历史，两种组队模式各重复，记录规划与收尾的 CLI 次数、模型请求数、工具次数、累计输出、公开答复长度，并盲评答案）。假 CLI 的基线测试只能守住字节与调度，量不出这一项。
+- 旧值更正：R5c 已去重当前补充，但工作目标仍逐轮发送（`prompt.ts:106-107`），是否算冗余取决于是否刻意设计，未确认。
+
+**下一步（按收益/风险，Astra 排序，我核对后认同）**
+1. P1.1 接 P1.2：先把计量做准，口径与失败回合重放按上面处理；风险是漏计重试、旧版 `strictObject` 拒读新字段，需验证缺报、计数重置、回滚。
+2. 改写协调者措辞并做真实 A/B。
+3. 测真实独立分派的净收益：合成样本约省 4KB/次，但真实成员若被迫 `contextRead` 会多花一整次调用；按请求配对记录正文、索引、读取续轮与缺漏，再决定是否调索引。
+
+**状态**：以上全部是只读结论，**没有任何代码改动**。Astra 评审的是 `main@39a020c`，未重跑测试。是否开始第 1 项等用户决定。
+
+### 10.7 P1.1 取样与 P1.2 实现（2026-12-12，未提交，Astra 外审两轮未通过，第二轮 6 个 Must 已修待复审）
+
+**P1.1 取样（已验证）**
+- Codex（`codex-cli 0.172.0`，在复制出来的 codex-home 上跑 `codex app-server`，没碰原目录）：新线程一轮内收到 2 条 `thread/tokenUsage/updated`，`last` 26089、26203，`total` 26089、52292，本轮花费就是 `total` 的增量。`thread/resume` 之后、`turn/started` 之前，Codex 先重放上一轮的最后一条快照（带旧 turnId，`total` 相同），再才是本轮的报告。连续 resume 两次都是这个顺序（`total` 52292、78513、104752）。
+- Claude（`claude 2.1.332`，haiku 模型，经本机 tokenhub 路由，两轮含工具调用，第 2 轮 `--resume`）：第 1 轮 3 次 API 调用，按 message id 去重后输入合计 37569，等于 `result.usage` 的输入；输出按各条消息合计只有 17，而 `result.usage.output_tokens` 是 126，流式消息里的输出是中间快照，输出要取 `result`。第 2 轮 `result.usage` 输入 25397 等于本轮合计，`modelUsage` 输入 62966 等于两轮之和，所以 `modelUsage` 是会话累计，`result.usage` 才是本轮。
+- 已有的真实 Claude 会话（含 WebSearch，6 段）：3 段按 id 合计与 CLI 自己的 `cost-state` 增量完全一致，另 3 段 `cost-state` 更大（64664 对 64214，701134 对 659353，692271 对 651728，差 0.7% 到 6%）。原因没查明，推断是有调用没写成 assistant 行（如搜索的辅助调用），**未验证**；代码取「逐调用合计」与 `result.usage` 中较大者，但带搜索的回合是否被 `result.usage` 覆盖没有实测。
+- ACP（OpenCode，已用真实库核对）：`opencode.db` 第 22 回合（seq 456–558，11 行 assistant）合计 input 144751 + cache.read 2321024 + output 4190，真实提示共 2,465,775。OpenCode v2.5.1 把 `usage.turn` 映射成 ACP 的 `inputTokens = input`（只含新输入）、`cachedReadTokens`、`cachedWriteTokens`，`totalTokens = input+output+reasoning+cache.read+cache.write`。**缓存不在 `inputTokens` 里，`totalTokens` 含输出**。上一版据此少计 2,321,024。Antigravity 字段同名，但它的 `inputTokens` 是否含缓存**没有真实数据可核**。
+- 第 14 回合那次失败没有复现，只复现了 resume 的重放顺序。
+- **更正（第二轮复审）**：上面的 2,465,775 是这一轮 11 次调用的**累计花费**，不是上下文占用。Astra 用库副本核对，单次调用最大的缓存输入只有 262,345。
+
+**P1.2 改动（第一版）**
+- `turn.usage` 新增可选 `spentInputTokens`、`spentOutputTokens`（`packages/core/src/conversations.ts`）。`inputTokens` 仍表示上下文占用。字段缺省表示「未知」，不是 0。
+- Codex：花费 = 本轮 `total` 减去 `turn/started` 之前冻结的基线（新线程基线为 0）。
+- Claude：按 message id 去重逐调用合计；空回复补问的第一次尝试保留在同一个 map 里；输出取 `result.usage`。
+- ACP：每次 `prompt` 的用量已是其内部多次模型调用之和；拒绝后的续问循环累加。
+- `workerOutcome` 白名单、`native-runner` 实时合并、`executor` 类型同步补了新字段。前端 `context-usage.ts` 新增 `spendTotal`、`memberSpend`、`spendLabel`，会话信息里每个成员多一行「累计 X 输入 / Y 输出」。
+
+**Astra 外审（2026-12-12，未通过：4 Must / 2 Should）**
+- 外审没有重跑测试，全部结论是读代码和读真实数据得出的；4 个 Must 我都逐条核对过事实。
+- Must 1（ACP 口径）：成立，见上文 OpenCode 核对。
+- Must 2（Claude 口径）：部分成立。SDK 文档确认 `result.usage` 只含主循环、不含子 agent 与辅助调用，且每轮独立；`modelUsage` 是会话累计，无法在 resume 后取增量。可修的两处已修（只有 `result` 时仍计花费；补问的两个 `result` 相加而不是取大）。**修不了**：真实日志里 CLI 的 `cost-state` 比逐消息合计大 0.7%–6%，推断来自搜索等辅助调用，流里看不到，所以 Claude 的花费是**下限**。另更正：「6 段里 3 段一致」只对 Sonnet 成立，同一份日志还有 Haiku 增量，全模型口径只有 2 段一致。
+- Must 3（显示）：成立。缺输出被显示成 0，补问没上报时旧小计看起来是完整的。
+- Must 4（Codex worker）：作为风险成立，三次探针都没出现。包括：先于 `turn/started` 到达、但属于本轮的报告被当成基线吞掉；`total` 先涨后退会得到更小的「完整」花费；响应缺 id 会把已知 turnId 清空。
+- Should（本次不做）：`native-runner.ts` 的 `acceptUsage` 先展开新报告再取 `before`，较大提示但较小花费的报告会冲掉累计花费，最终 outcome 还会整体覆盖；回滚工具只能删 `message.runtime`，读不了也剥不掉新键，旧版读新数据会因 strict schema 报 `unrecognized_keys`，而根校验扫全部会话，一条带新键的会话可能挡住整个存储。
+
+**4 个 Must 的修复（2026-12-12）**
+- ACP：花费 = 新输入 + `cachedReadTokens` + `cachedWriteTokens`；`totalTokens` 不再当输入；只有 `totalTokens` 的报告没有花费。**这一版把占用也改成了完整提示，是错的**（见第二轮复审，已撤回）。续问有一次没上报，或任一边缺输出，则该部分花费记为未知，不再显示不完整的小计。
+- Claude：没有 `result` 时输出记为未知（流里的输出只是中间快照）；只有 `result` 时仍计花费；补问两次的 `result` 相加。
+- Codex：先于 `turn/started` 但点名本轮 turnId 的报告会被回收为本轮的报告，不再当基线；`total` 低于基线或低于本轮已报告的值，则本轮花费记为未知；响应缺 id 不再清空已知 turnId；基线缺输出总量时输出记为未知，不再当成 0。
+- 显示：已知输入、未知输出的回合计入但标「（部分统计）」。
+
+**验证（修复后）**
+- `tsc --noEmit`（运行时与前端两个工程）无报错，`npm run build` 通过。
+- `conversation-native-tools` 15 个用例通过，其中新增一个用假 `codex app-server` 驱动**真实 worker** 的用例，覆盖 resume 重放、早到的本轮报告、旧 turnId 的杂散报告、无基线、新线程、`total` 中途回退、低于基线共 7 种顺序。另外 3 个文件（`conversation-token-baseline`、`conversation-antigravity`、`conversation-member-lifecycle`）42 个用例通过。
+- `workspace-conversation-ui` 48 个，46 通过；2 个失败是既有的（「member profiles never offer history isolation probes」「add-member validation points at the unfinished field」），本次未改。
+- 本机 App 已覆盖安装并重签名，`codesign --verify --strict --deep` 通过，`sidecar.log` 显示 `proxy ready at http://127.0.0.1:62285/`，前端 `index-Br1SCm7u.js`。
+
+**第二轮复审（2026-12-12 20:53，未通过：6 个 Must / 1 个 Should）**
+- Astra 重跑了 7 个用例（7/7 通过），并用假 `codex app-server` 驱动真实 worker 复现了反例；6 个 Must 都已逐条核对。
+- Must 1：ACP 把整轮累计写进了 `inputTokens`，上下文环会涨到 2465775。真实库核对：整轮累计 2,465,775，单次最大 262,345。
+- Must 2：Claude 补问的两次尝试被混在一起。第一次 `result` 为 100/0、第二次只有流式 80/3 且被打断时，被报成完整的 100/3。
+- Must 3：ACP 续问抛错时，失败结果仍带第一次的完整小计，界面收不到缺报信息。
+- Must 4、5：Codex 反例四个：早报 150 后又来 130 被当成完整的 30；本轮与旧轮报告在 id 已知前交错，单槽位被覆盖，花费 40 而不是 90；`100→150→100`（恰好退回基线）留下旧的 50；输出总量 15→缺省→14 的回退漏检。另外两个 turn id 互相矛盾时没有一致性检查。
+- Must 6（原 Should 升级）：`native-runner` 的实时合并无法撤销已发布的花费，worker 退出又没有 outcome 时，旧小计会留在终态。回滚工具仍只清 `message.runtime`，这一条维持 Should。
+
+**第二轮修复（2026-12-12）**
+- ACP：占用恢复为 HEAD 的口径（`inputTokens` 只含新输入，`totalTokens` 作回退，`cachedTokens` 只含读取）；整轮成本只进 `spentInputTokens`。只有 `totalTokens` 的报告保留占用但没有花费。续问抛错时丢弃花费、保留占用。
+- Claude：每次尝试单独计量，各自用自己的 `result`；输出只在每次尝试都有自己的 `result` 时才算已知。`result` 缺 `output_tokens` 时输出未知，不再补 0。
+- Codex：用 `CodexMeter` 类替换 worker 里手写的基线状态：按 turnId 归属，id 未知前的点名报告排队，id 确定后点名本轮的计入，其余并入基线；总量低于基线或低于本轮已报告值则永久标记未知；输出缺省的报告不丢弃已见的输出总量；两个不同的 turn id 也标记未知。
+- 运行器：新增 `LiveUsage` 与 `storedUsage`，上下文与花费分开保存，较大提示的报告不会冲掉累计花费；撤销花费会同步清掉已存的花费字段；worker 没有 outcome 就退出时，保留的只有上下文，不再留下旧小计。`spendUnknown` 只在 worker 到运行器的传输里使用，不写入存储。
+- 测试：`conversation-native-tools` 15 → 16 个（新增 `LiveUsage` 用例；Codex 单元用例改用 `CodexMeter`；真实 worker 用例增加 Astra 的 5 个反例，共 12 种顺序）。
+
+**fetch failed 的真正原因（2026-12-12 复现，已修，见下）**
+- `agentmesh call` 超过约 300 秒就打印 `fetch failed` 并以 1 退出，但运行时里的任务照常跑完，`--output-file` 仍会写出。原因：`packages/runtime/src/service/client.ts:37` 用 Node 内置 fetch（undici 7.24.4），其默认 `headersTimeout` 为 300000ms，而服务端要等命令结束才发响应头；`client.ts:185` 的 `AbortSignal.timeout(24h)` 管不到它。本地复现：延迟 310000ms 的服务器，客户端在 301 秒报 `UND_ERR_HEADERS_TIMEOUT`。
+- 这次 Astra 评审：19:19:01 发出，19:24:02 客户端报错（301 秒），19:26:07 结果文件写出。`client.ts` 没有未提交改动，最近提交为 711e597、781413e、98d19d8；**没有二分**，所以不能排除更早的提交引入。
+- 绕法：永远加 `--output-file` 并放后台，读文件取结果；文件缺失时从 `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` 取 `task_complete.last_agent_message`。不要重发评审（会重复花费）。Astra 独立核对到同一原因（undici 打包源码 9165–9166 行，两个超时都是 300000ms），并确认 `35f35fd` 已经是 fetch + 24h signal + 结束才回包，所以这个问题**早就存在**，不是本次引入。
+
+**call/run 传输修复（A+E，2026-12-12，用户在 Astra 讨论后同意）**
+- A：只有长调用改用 `node:http`，不全局替换。`requestRuntimeService` 新增 `longRunning` 选项，由 `dispatchRuntimeCliCommand` 使用；SDK 的 `execute` 有自己的一份请求实现，单独改（`longRequest`）。状态、停止、租约、收件箱等短请求仍走 fetch。保留：只许 `http://127.0.0.1:<port>` 加相对路由、不跟随重定向、响应身份头先于响应体校验、4 MiB 上限、各条原有错误文本。
+- E：请求已发出后连接丢失（含等待超时），抛 `RuntimeOutcomeUnknownError`（SDK 为 `OUTCOME_UNKNOWN`）。CLI 打印「结果未知」、请求 ID 和找回办法，退出码仍为 1。服务端明确拒绝（如 409 `REQUEST_ID_CONFLICT`）和从未连上（`ECONNREFUSED`）不算未知。
+- Ctrl-C：只结束等待，不取消任务（取消需要异步任务模型，没做）；退出码 130，同样打印请求 ID。这是我按 Astra 的建议选的默认值，用户没有反对，但没有明确确认。
+- **实测更正我之前的推断**：同一 `--request-id` 在任务**还在运行时**重发会被工作区拒绝（HTTP 409），因为运行中的调用持有写许可，`inspectLegacyWriters` 报 `active`；任务**结束后**重发才返回已记录的结果，且不重复执行（提供者只运行 1 次）。所以提示文案写的是「运行期间重发会被拒绝，也不要换新请求 ID，结束后用同一个请求 ID 取回」，不是「重发就能接上」。
+- 验证：新增 `runtime-long-call-transport.test.ts`（5 个，其中 1 个默认跳过）。**310 秒真实请求**用 `AGENTMESH_SLOW_TRANSPORT=1` 单独跑过，310.0 秒后拿到响应体，同样延迟用 fetch 在 301 秒失败。另有 CLI 用例：杀掉运行时得到「结果未知」、退出码 1；SIGINT 得到退出码 130 与同样提示。`runtime-service`、`runtime-service-cli-worker`、`client-cli-protocol`（新增 1 个共 7 个）、`call-history` 共 43 个用例通过。
+- 没做：异步任务模型（D）、`--no-record` 的查询入口（该模式不留记录，只能靠 `--output-file`）、把 409 的拒绝原因翻译成人话。
+
+**没做、没验证**
+- 没有用真正的旧版构建去读新数据，回滚方向仍只验证了「旧读新被拒绝」；新版跑完任何一轮后，会话里就带了新键，退回旧版很可能读不了这些会话。
+- Antigravity 的 `inputTokens` 是否含缓存没有真实数据；现在 OpenCode 与 Antigravity 按同一口径处理，这是**假设**。
+- Claude 花费是下限（辅助调用不在流里）；带搜索的回合是否被 `result.usage` 覆盖没有实测。
+- 按请求（`executionId`）汇总：helper 已有，界面没接，只显示成员级累计。
+- 还没跑过新版的真实一轮：需要在新版 App 里发一条消息，再看 `turn.usage` 是否带花费字段、数值是否合理，OpenCode 的占用读数是否符合预期。
+- 第二轮修复后的版本**已做第三次外审（2026-12-12 23:22，未通过：4 Must / 5 Should）**，结论与我的核对见下；回滚工具（Should）与协调者措辞问题仍待处理。
+
+**第三次复审（2026-12-12 23:22，未通过：4 Must / 5 Should）**
+- 传输修复已在这次调用上得到实测：评审从 23:17 跑到 23:22，超过 300 秒，**没有再报 fetch failed**（前两轮都在 301 秒报错）。Astra 重跑了 7 个计量用例（7/7），并用假 `codex app-server` 驱动真实 worker 复现了新的反例。
+- Must 1、2、3（ACP 占用、Claude 尝试隔离、ACP 续问抛错）判定**已修**。
+- 新 Must（Codex，`usage.ts:84`）：`turn/started` 没带 id 时 `begin("")` 把仍能在稍后辨认的早报并进基线，终值 40 应为 90；反向又会把其他轮的报告计入本轮。另有迟到的基线更新（90→150→100）记 60 应为 50，以及旧基线 `100/10→120/缺输出` 时 `higher` 沿用 10，输出差本应未知却报 10。
+- 新 Must（`worker.ts:109`）：通知给的 turn id 与响应给的不一致时，worker 把已存的 id 传给 `identify`，随后又换成响应的 id，两边各认一轮；之后若没有用量报告，也不会撤销，终值保留旧花费。
+- 新 Must（`usage.ts:104`）：`100→90` 的末报有 `total` 无 `last` 时已置 `broken`，但因没有占用字段不发布更新，终值仍是完整的 100。
+- 新 Must（`native-runner.ts:344`）：Astra 标为**推断**。旧花费已落库 → 收到撤销 → 清掉待写定时器 → 收尾阶段抛错，catch 返回的结果没有 usage，executor 保留旧值。
+- Should：Claude 补问后最终占用取的是重置后 transcript 的 80，实时最大是 100（`worker.ts:259`）；CLI 的 409 文案应写成「可能返回 409，保留原 ID」（`commands/service.ts:9`）；SDK 的 `OUTCOME_UNKNOWN` 没带 requestId（`sdk/src/client.ts:177`）；`finite(null)` 得到 0，Claude 显式 `output_tokens: null` 被记成已知零（`usage.ts:17`）；回滚工具仍只清 `message.runtime`（`maintenance/rollback.ts:80`）。
+- 我的核对：4 个 Must 的前 3 个是 Astra 用真实 worker 复现的，我采信；第 4 个是源码推断，未复现。5 个 Should 里 `finite(null)` 与占用口径两条我已在代码里确认描述属实，其余未逐条复跑。
+- 附带发现（与计量无关，本次未改）：这次调用在写记录时 worker 以非 0 退出，报 `output file escapes workspace: .agentmesh/token-p12-astra-3.md`（`calls/history.ts:311`）。原因是 worker 里 `AGENTMESH_ACTIVITY_AUTHORITY` 把调用记录放到私有目录，`completeCallRecord` 却用记录目录上溯三级当工作区来校验 `--output-file`。**结果文件本身写成功了**（`call.ts:76` 先写文件再记账），前两轮因为 fetch failed 提前退出没走到这里。P1.1、P1.2 未按收尾规范划线，也没有同步变更记录。
+
+**第三次复审后的修复（2026-12-13，只修 4 个 Must，5 个 Should 未动，未做第四次外审，未提交）**
+- Codex 归属（`usage.ts` `CodexMeter` 重写）：`turn/started` 没带 id 时，点名的早报继续排队，等 `turn/start` 的响应给出 id 再归属，不再并进基线；没点名的报告在 `begin` 之后算本轮的。点名了其他轮的报告一律当作本轮之前的快照，喂给基线。基线在本轮已出过数之后才变大时，按新基线重算，而且重算后本轮总量不再高于基线就撤销。`higher` 换成 `later`/`peaked`：缺输出总量的一侧不再借用另一侧的旧值，所以基线 `100/10`、再来 `120/缺输出`、本轮 `150/20` 时，输入花费是 30，输出花费未知。
+- 立即撤销（`usage.ts`）：累计回退或 id 冲突置 `broken` 时，即使这条报告没有 `last`，也会用本轮最后一次的占用发一条撤销。撤销只发一次，没有占用可带时不发。`100→90`（末报只有 `total`）现在终值无花费。
+- id 冲突（`worker.ts`、`usage.ts`）：`turn/start` 响应给的 id 现在原样交给 `meter.identify`，并成为 worker 用于中断的 id；不再用已保存的 id 去掩盖冲突，也删掉了 `turn/start` 返回后再换 id 的那一行。meter 记下本轮出现过的全部 id，冲突时两个 id 的报告都还认作本轮的，所以先前已发布的花费能被撤销。冲突后若没有任何后续报告，也会立即撤销。
+- 收尾抛错（`native-runner.ts`）：`meter` 与 `usageTimer` 挪到 `try` 之前。收尾阶段抛错、或结算失败时，返回的结果新增 `unsettled()`，带上 `meter.context`（只含占用，不含花费），所以 executor 的 `turn.usage` 会被整体替换，定时器已写入的旧花费被清掉。这条原本是推断，现在用真实运行器复现并验证：`tests-node/conversation-turn-usage.test.ts` 让假 Codex 先报 100、1.8 秒后报回退的 90，在花费已落库后把本轮证据文件占住使收尾抛错；回退这个修复后，该用例按预期失败（花费仍是 100）。
+- 测试：`conversation-native-tools` 17 个（新增 1 个 worker 用例，9 个子场景：无 id 的 started 且早报点名本轮、无 id 的 started 之后旧轮报告、迟到基线、迟到基线追平本轮、基线缺输出、末报无 `last`、通知与响应 id 不一致（冲突发生在报告之后、之前两个方向）、冲突后无后续报告；`CodexMeter` 单测补了冲突后撤销一次、无 id 的 `begin`）；新增 `conversation-turn-usage` 1 个；与 `conversation-token-baseline`、`conversation-antigravity`、`conversation-member-lifecycle` 合跑共 60 个，全过。`tsc` 两个工程通过，`git diff --check` 无输出。假 Codex 夹具（`fake-native-cli.ts`）新增 `usage.json`，用来按时间播放用量报告。
+- 没做：5 个 Should（Claude 补问后的最终占用、409 文案、SDK 的 `OUTCOME_UNKNOWN` 带 requestId、`finite(null)`、回滚工具）；`output file escapes workspace`；真实 Codex 的一轮没重跑。
+
+**第四次复审（2026-12-13 01:50，未通过：5 Must / 3 Should）**
+- 调用本身：从 01:41 跑到 01:50，超过 300 秒，**没有 fetch failed**（`.err` 里 0 次），传输修复继续有效。worker 仍在记账时以非 0 退出，报 `output file escapes workspace`（与第三次同一处旧问题，结果文件本身写成功了）。
+- 逐项：两个 ID 冲突、无新占用时立即撤销 **已修**；Codex 归属、收尾异常 **部分修**。Astra 重跑了 4 个用例（4/4），并用假 app-server 驱动真实 worker 复现了新反例。`conversation-turn-usage` 的重跑在服务启动时因无法验证进程身份退出，没走到故障注入。
+- 新 Must（`usage.ts:104`）：具名报告与匿名报告交错时顺序被颠倒。新线程 `begin("") → 具名 A:100 → 匿名 150 → identify(A)`，终值未知应为 150；交换两个数（实际 150→100）却给出完整的 150，匿名报告立即执行、较早的具名报告稍后才出队，掩盖了真实回退。恢复线程上，已排队的旧轮基线 100 与匿名本轮 150 交错，匿名先执行永久置 `broken`，可测的 50 丢失。
+- 新 Must（`usage.ts:149`）：完整性要跟随最新报告。已报 `100/10` 后末条只有 `total=150/15`，终值仍停在 `100/10`；反过来末条有 `last` 无 `total` 时，迟到的旧轮基线会让 `before()` 再拿上一次 `latest` 把缺报回合发布成完整。
+- 新 Must（`usage.ts:137`）：迟到基线要与本轮已见累计逐维相容。本轮 `150/15` 遇迟到基线 `100/20`，实发 `50/-5`，解析器丢掉负输出但留下输入花费；本轮先报 `105/11` 再报 `150/15`，迟到基线 `120/12` 已否定首报，终值仍是完整的 `30/3`。
+- 新 Must（`usage.ts:264`，`LiveUsage`）：实时合并只增不减。基线 `100/10→100/14`、本轮 `150/20` 时，worker 输出差已修为 6，但把事件交给真实 `LiveUsage` 实时输出仍是 10；基线 `90/9→100/缺`、本轮 `150/15` 时，worker 已修为 `50/未知`，实时值仍是 `60/6`。
+- 新 Must（`native-runner.ts:356`）：Astra 标为**推断**，未端到端注入。`unsettled()` 携带了纯占用，但 `finally` 里 `handle.release()` 失败会抛 `WAITING_RECONCILE`，覆盖该返回值；executor 的兜底结果（`executor.ts:159`）没有 usage，已落库的旧花费留在 `unknown`。
+- Should：冲突揭晓前被归为旧轮的报告可能是唯一的本轮占用（`usage.ts:106`）；worker 用例只断言终值，测不出误归属和延迟撤销（`conversation-native-tools.test.ts:342`）；`conversation-turn-usage.test.ts:25` 服务启动在 `try` 外，启动失败会遗留临时目录并跳过 PATH 恢复。
+- 我的核对：前 4 个 Must 是 Astra 用真实 worker 或真实 meter 复现的，我采信；第 5 个是源码推断，未复现。Astra 确认本轮没有加重上一轮的 5 个 Should。
+
+**第四次复审后的修复（2026-12-13，只修 5 个 Must，3 个 Should 未动，未做第五次外审，未提交）**
+- 顺序（`usage.ts` `CodexMeter.report`）：turn id 还没确定时，具名报告和匿名报告都进同一个等待队列，按到达顺序处理；`identify` 之后先让点名其他轮的报告更新基线，再让本轮报告（含匿名）按到达顺序执行。所以 `A:100` 之后匿名 `150` 得到 150，反过来（150 之后 100）暴露为回退、花费未知；恢复线程里排队的旧轮基线 100 与随后的匿名本轮 150 得到 50，不再把回合永久置 `broken`。
+- 跟随最新报告（`apply`）：只有 `total` 的报告同样更新花费（`100/10` 之后 `total=150/15` 终值是 150/15）；有 `last` 无 `total` 的报告是缺口：用这条报告自带的占用撤销前面已发布的花费，并清掉 `latest`，之后到的旧轮基线没有可重算的对象，不会把缺口补成完整。下一条带 `total` 的报告会按整轮重新测量。
+- 迟到基线（`before`、`figure`）：新增 `floor`（本轮各报告里每个维度出现过的最低值）。基线只要高于 `floor`（输入，或输出且两边都有）就不是「本轮之前的快照」，整轮花费未知：覆盖「`105/11`、`150/15` 之后基线 `120/12`」。`figure` 在算出任一维度的差为负时也先撤销，不再发 `50/-5` 这种让解析器丢掉输出、留下输入的半截数字。
+- 实时合并（`LiveUsage.accept`）：占用仍取最大的提示，花费改为每条报告整体替换，缺了某一侧就撤销那一侧。基线 `100/10→100/14`、本轮 `150/20` 时输出花费实时显示 6，基线 `90/9→100/缺输出` 时变为 `50/未知`，与 worker 终值一致。
+- 收尾（`native-runner.ts` `finally`）：`handle.release()` 失败时由 `throw` 改为 `return unsettled()`，返回带上 `meter.context`，executor 用它整体替换已落库的 `turn.usage`，旧花费不再留在 `unknown` 回合上。成功路径上 `release()` 为真，原返回值不变。**这一条没有端到端注入测试**：让进程组在释放时仍存活需要的夹具比证据文件占位重得多，目前依据是对 `finally` 覆盖 `try`/`catch` 返回值的语义和 `conversation-turn-usage`（另一条抛错路径）仍通过。
+- 测试：`conversation-native-tools` 由 17 个增到 20 个：新增 `CodexMeter` 的顺序/最新报告/迟到基线单测、worker 的 3 个顺序场景加 4 个最新报告场景、`LiveUsage` 随修正变化的用例；原 `LiveUsage` 用例里编码了「花费只增不减」的 3 条断言按新语义改写。与 `conversation-turn-usage` 合跑 21 个全过。把「缺 `total` 的报告撤销」和「`floor` 校验」临时还原后，同一文件 5 个用例失败，源码随后已恢复。`tsc` 两个工程通过，`git diff --check` 无输出。
+- 没做：3 个新 Should（冲突揭晓前被当旧轮的占用、worker 用例只断言终值、`conversation-turn-usage` 的服务启动在 `try` 外）；5 个旧 Should；`output file escapes workspace`；真实 Codex 的一轮没重跑；第五次外审。
+
+**第五次复审（2026-12-13 12:36，未通过：6 Must / 0 Should / 0 Nit）**
+- 调用本身：12:31 到 12:36，5 分钟，`fetch failed` 0 次。退出码 1，原因这次没能确认：stderr 被截在 64KB，结尾停在回显的源码里，唯一一处 `escapes workspace` 是回显的本文档文字。结果文件完整。
+- 逐项：5 个 Must 里 ④ 实时合并算已修，其余 4 个部分修，⑤ 释放失败只覆盖了返回 `false`，Promise 拒绝时旧花费仍留在 `unknown` 回合上（Astra 在真实 runner 与 executor 上移开许可登记目录复现，终态仍带 `100/10`）。Astra 重跑 5 个相关用例 5/5。
+- 新 Must：① `usage.ts:116` 请求前到达的匿名重放被算成本轮，`begin("")` 之前入队时丢了 `started=false`，出队直接 `apply`。② `usage.ts:162` 临时缺 `total` 的报告也使 `LiveUsage` 永久撤销，worker 终值能恢复，实时值不能。③ `usage.ts:129` 缺口后恢复发布时 `withdrawn` 没复位，随后再次回退不会发第二次撤销，终值仍是 `150/15`。④ `usage.ts:152` 迟到基线恰好等于本轮末报时发布 `0/0`；末报缺输出时被静默跳过，终值留着旧输出。⑤ `usage.ts:101` 排队合并多条基线时，缺输出的快照掩盖了已见的输出约束。⑥ `native-runner.ts:358` `release()` 的 Promise 拒绝越过 `unsettled()`。
+- 我的复现：用当前构建的 `dist-node` 跑探针（`/tmp/am-probe5.mjs`、`/tmp/am-probe5b.mjs`），① ② ③ ④ ⑤ 的行为与 Astra 描述一致；⑥ 未亲自复现，按 `finally` 抛错越过 `unsettled()`、executor 兜底无 usage 的读法成立。
+- **可达性（推断，非 Astra 结论）**：用本机 codex 0.172.0 生成的 schema（`ThreadTokenUsageUpdatedNotification`）核对，`turnId`、`tokenUsage.last`、`tokenUsage.total` 以及每个分项的 `outputTokens` 都是必填。因此 ① 需要通知缺 `turnId`，② ③ 需要有 `last` 无 `total`，⑤ 和 ④ 的缺输出一半需要缺 `outputTokens`，这些在 0.172.0 的真实输出里不会出现；④ 的相等一半需要旧轮重放晚于本轮首报，而真实探针（`/tmp/am-codex-p2.txt`）里重放总在 `turn/start` 响应之前。只有 ⑥ 与 Codex 的消息格式无关。其他 Codex 版本未验证。
+- 没做：6 个新 Must 的修复；3 个新 Should 和 5 个旧 Should；第六次外审；未提交。
+
+
+**第五次复审后的修复（2026-12-13，6 个 Must 全修，Should 未动，未做第六次外审，未提交）**
+- ① 开始前的匿名报告（`usage.ts` `waiting`、`identify`）：队列项新增 `early`，记下入队时 turn 是否已开始。`identify` 把「点名其他轮」或「没点名且 `early`」的都当作本轮之前的快照，先走 `before`，其余按到达顺序走 `apply`。请求前和 `turn/started` 前到达的匿名重放因此属于基线。
+- ② 缺口不再永久撤销（`apply`）：没有 `total` 的报告只发布这条报告自带的占用、花费置空（`spendUnknown:false`），不再带 `spendUnknown:true`，所以 `LiveUsage` 不会永久置 `revoked`；清掉 `latest`，下一条带 `total` 的报告重新测量整轮，实时值与终值一致。已 `broken` 的回合遇到缺口仍然发撤销。
+- ③ `withdrawn` 复位：缺口里不再碰 `withdrawn`，恢复发布之后再次回退时撤销能再发一次，终值不会停在旧的 `150/15`。这条由 ② 的改法消除，没有单独加复位语句。
+- ④ 迟到基线等于末报，或输出变了输入没变（`before`、`apply`）：基线更新后若本轮最新报告的输入没有越过新基线，判未知，不再发布 `0/0`；`apply` 里输入等于基线的报告，输出相同才当作重放忽略，输出不同判未知，所以 `100/10` 基线下的 `100/20 → 100/缺输出` 不会静默跳过、也不会留着旧输出。
+- ⑤ 多条基线合并（`bound`）：新增 `bound`，记录本轮之前所有快照每个维度出现过的最大值，`later()` 取输入更大者时丢掉的输出约束仍留在 `bound` 里。`before` 用 `bound` 对照 `floor`，`apply` 用 `bound` 判下限。ID 确认前后到达的顺序给出同样的结论。
+- ⑥ `release()` 抛错（`native-runner.ts` `finally`）：`await handle.release()` 包进 `try`，拒绝时记一条 `WAITING_RECONCILE` 诊断并 `return unsettled()`，与返回 `false` 走同一条路。新增 `conversation-turn-usage` 用例：把许可登记目录的 `claims` 改名，使释放时的目录校验抛 `invocation permit registry directory changed`，旧花费 100 在终态消失、占用保留。还原这一处修复后该用例失败（`actual: 100`）。
+- 测试：`conversation-native-tools` 21 个，`conversation-turn-usage` 2 个，合跑 23 个全过；`tsc` 两个工程通过，`git diff --check` 无输出。逐个还原做变异检查：① ② ④（两处）⑤ 各让至少 2 个用例失败，⑥ 让新增用例失败；⑤ 的第一版用例在还原后仍通过，说明场景不对，改成 `100/缺输出` 之后 `95/20`、本轮最低输出 11 的顺序才只有 `bound` 能识别，再还原才失败。③ 没有独立变异点。原有 3 条断言按新语义改写：缺 `total` 的报告不再是 `unknown`，未命名的 `turn/started` 之前的匿名报告不再是本轮的。
+- 没做：3 个新 Should 和 5 个旧 Should；`output file escapes workspace`；真实 Codex 的一轮没重跑；第六次外审。

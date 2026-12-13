@@ -1,7 +1,14 @@
 import { ensureAppRuntime } from "@agentmesh/app-server/src/runtime-host.js";
 import { realpathSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { dispatchRuntimeCliCommand, statusRuntimeService, stopRuntimeService, type RuntimeCliWorkerCommand } from "@agentmesh/runtime/src/service/index.js";
+import { dispatchRuntimeCliCommand, RuntimeOutcomeUnknownError, statusRuntimeService, stopRuntimeService, type RuntimeCliWorkerCommand } from "@agentmesh/runtime/src/service/index.js";
+
+/** What to tell the person when the answer never came back. The task keeps running; while it runs the workspace refuses a second call
+ * (409), and once it has finished the same request id returns the recorded result without running it again. */
+function unknownOutcome(requestId: string, reason: string): string {
+  return [`结果未知：${reason}，任务可能仍在运行。运行期间重发会被拒绝（409），也不要换新的请求 ID 重发。`, `请求 ID：${requestId}`,
+    `任务结束后，用同一个 --request-id ${requestId} 重新执行同一条命令，会取回已记录的结果，不会重复执行；带了 --output-file 的话，结果写入后文件会出现。`].join("\n");
+}
 
 export async function routeCliExecution(args: string[], configPath?: string): Promise<number | undefined> {
   if (process.env.AGENTMESH_RUNTIME_WORKER === "1") return undefined;
@@ -34,9 +41,19 @@ export async function routeCliExecution(args: string[], configPath?: string): Pr
     }
   }
   const endpoint = await ensureAppRuntime({ directory: process.env.AGENTMESH_RUNTIME_DIRECTORY });
-  const result = await dispatchRuntimeCliCommand(endpoint, command,
-    cleaned, realpathSync(process.cwd()),
-    configPath === undefined ? undefined : realpathSync(configPath), identity);
+  // Ctrl-C ends the wait, not the task: the runtime keeps running it, and the request id finds it again.
+  const interrupted = () => { console.error(unknownOutcome(identity.requestId, "已停止等待")); process.exit(130); };
+  process.once("SIGINT", interrupted);
+  let result;
+  try {
+    result = await dispatchRuntimeCliCommand(endpoint, command,
+      cleaned, realpathSync(process.cwd()),
+      configPath === undefined ? undefined : realpathSync(configPath), identity);
+  } catch (error) {
+    if (!(error instanceof RuntimeOutcomeUnknownError)) throw error;
+    console.error(unknownOutcome(identity.requestId, "连接在收到结果前中断"));
+    return 1;
+  } finally { process.off("SIGINT", interrupted); }
   if (result.stdout) process.stdout.write(result.stdout);
   if (result.stderr) process.stderr.write(result.stderr);
   if (result.truncated) console.error("Runtime output exceeded the capture limit; inspect the recorded execution evidence.");

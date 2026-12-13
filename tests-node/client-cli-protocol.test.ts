@@ -99,6 +99,30 @@ test("independent calls share durable request identity across CLI and SDK, with 
   } finally { await cli(["service", "stop", "--json"], workspace, directory); rmSync(root, { recursive: true, force: true }); }
 });
 
+test("a call whose connection is lost, or whose wait is interrupted, says the outcome is unknown and names the request id", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-call-lost-"))), directory = path.join(root, "runtime"), workspace = path.join(root, "workspace");
+  mkdirSync(workspace);
+  const config = path.join(root, "config.toml"), provider = path.join(root, "provider.mjs");
+  writeFileSync(provider, 'await new Promise(resolve => setTimeout(resolve, 4000));process.stdout.write("slow");');
+  writeFileSync(config, `schema_version = 1\n[agents.probe]\nadapter = "command"\ncommand = ${JSON.stringify(process.execPath)}\nargs = ${JSON.stringify([provider])}\ncapabilities = ["execute"]\n`);
+  const slow = (id: string, cwd = workspace) => { const child = spawn(process.execPath, [entry, "--config", config, "call", "--agent", "probe", "--prompt", "hi", "--json", "--request-id", id], { cwd, env: { ...process.env, AGENTMESH_RUNTIME_DIRECTORY: directory }, stdio: ["ignore", "pipe", "pipe"] });
+    let err = ""; child.stderr.on("data", c => err += c);
+    return { child, result: new Promise<{ code: number | null; err: string }>(resolve => child.once("close", code => resolve({ code, err }))), err: () => err }; };
+  try {
+    await cli(["service", "start", "--json"], workspace, directory);
+    // Ctrl-C ends the wait, not the task.
+    const waiting = slow("wait-1"); await new Promise(resolve => setTimeout(resolve, 1500)); waiting.child.kill("SIGINT");
+    const interrupted = await waiting.result;
+    assert.equal(interrupted.code, 130); assert.match(interrupted.err, /结果未知/); assert.match(interrupted.err, /请求 ID：wait-1/); assert.match(interrupted.err, /--request-id wait-1/);
+    // The runtime goes away while the call is waiting: the request was sent and its answer cannot come.
+    const owner = JSON.parse(readFileSync(path.join(directory, "OWNER.json"), "utf8")).owner.pid as number;
+    const other = path.join(root, "other"); mkdirSync(other);
+    const lost = slow("lost-1", other); await new Promise(resolve => setTimeout(resolve, 1500)); process.kill(owner, "SIGKILL");
+    const dropped = await lost.result;
+    assert.equal(dropped.code, 1); assert.match(dropped.err, /结果未知/); assert.match(dropped.err, /请求 ID：lost-1/); assert.doesNotMatch(dropped.err, /fetch failed/);
+  } finally { await cli(["service", "stop", "--json"], workspace, directory).catch(() => undefined); rmSync(root, { recursive: true, force: true }); }
+});
+
 test("lost execution outcome remains unknown after restart; completed authority survives backup without business copies", async () => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-call-outcome-"))), authority = path.join(root, "client-v1"), workspace = path.join(root, "workspace");
   mkdirSync(workspace);

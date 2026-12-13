@@ -26,7 +26,7 @@ const UNKNOWN_SETTLE_MS = 10 * 60_000;
 export type ConversationTurn = NonNullable<Conversation["turns"]>[number];
 export interface ConversationTurnResult { state: "succeeded" | "failed" | "cancelled" | "unknown"; code: string | null; cliError?: string; text: string; unspawned: boolean; startedAt: string | null; endedAt: string | null; workOutput?: ConversationWorkOutput & { contextRead?: z.infer<typeof ConversationContextReadSchema> }; toolResults?: unknown[];
   /** Tokens and context window the provider reported for this call. */
-  usage?: { inputTokens: number; cachedTokens?: number; outputTokens?: number; contextWindow?: number };
+  usage?: { inputTokens: number; cachedTokens?: number; outputTokens?: number; contextWindow?: number; spentInputTokens?: number; spentOutputTokens?: number };
   /** The member's own tool calls this attempt. */
   tools?: ConversationToolCall[];
   /** Time the call spent waiting for the person's confirmations; not charged to the request. */

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { lstatSync, realpathSync } from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { compatible, endpointFor, missing, ownerState, readOwner, readWriter, runtimeDirectory, writerMatches } from "./storage.js";
@@ -24,8 +25,53 @@ function sameIdentity(value: Record<string, unknown>, endpoint: RuntimeServiceEn
   return value.instanceId === endpoint.instanceId && value.epoch === endpoint.epoch
     && value.protocolVersion === endpoint.protocolVersion && value.dataVersion === endpoint.dataVersion;
 }
+const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+/** The request was sent in full but its answer never came back, so whether the work ran is not known. */
+export class RuntimeOutcomeUnknownError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) { super(message, options); this.name = "RuntimeOutcomeUnknownError"; }
+}
+/** One request over node:http, for calls whose answer comes only when their work ends. Node's built-in fetch gives up on a request
+ * that has no response headers after 300 s, so a long call was reported as failed while it kept running; node:http has no such
+ * limit and the caller's signal is the only deadline. One connection per request. The identity headers are checked before any of
+ * the body is read, and a redirect is refused. Failures after the request was sent are reported as an unknown outcome. */
+function exchange(url: string, init: { method: string; headers: Record<string, string>; body?: string; signal: AbortSignal }, endpoint: RuntimeServiceEndpoint): Promise<{ status: number; body: Buffer }> {
+  return new Promise((resolve, reject) => {
+    let sent = false;
+    const headers = init.body === undefined ? init.headers : { ...init.headers, "content-length": String(Buffer.byteLength(init.body)) };
+    // A deadline reports itself (TimeoutError), as it did through fetch, rather than as a generic abort or reset.
+    const lost = (error: unknown) => {
+      const cause = init.signal.aborted ? init.signal.reason ?? error : error;
+      return sent ? new RuntimeOutcomeUnknownError(`Runtime connection lost before the answer arrived: ${cause instanceof Error ? cause.message : String(cause)}`, { cause }) : cause;
+    };
+    const request = http.request(url, { method: init.method, headers, agent: false, signal: init.signal }, response => {
+      const status = response.statusCode ?? 0, received = response.headers;
+      const fail = (error: Error) => { response.destroy(); reject(error); };
+      if (status >= 300 && status < 400) return fail(new Error("Runtime request was redirected."));
+      if (received["x-agentmesh-instance-id"] !== endpoint.instanceId || received["x-agentmesh-epoch"] !== String(endpoint.epoch)
+          || received["x-agentmesh-protocol-version"] !== String(endpoint.protocolVersion) || received["x-agentmesh-data-version"] !== String(endpoint.dataVersion)) {
+        return fail(new Error("Runtime identity handshake mismatch."));
+      }
+      // Bound discovery/control response parsing even if the port was reused.
+      const chunks: Buffer[] = [];
+      let length = 0;
+      response.on("data", (chunk: Buffer) => {
+        length += chunk.byteLength;
+        if (length > MAX_RESPONSE_BYTES) return fail(new Error("Runtime response exceeds the size limit."));
+        chunks.push(chunk);
+      });
+      response.once("end", () => resolve({ status, body: Buffer.concat(chunks) }));
+      response.once("error", error => reject(lost(error)));
+      response.once("close", () => { if (!response.complete) reject(lost(new Error("Runtime response ended early."))); });
+    });
+    request.once("finish", () => { sent = true; });
+    request.once("error", error => reject(lost(error)));
+    request.end(init.body);
+  });
+}
 export async function requestRuntimeService<T = any>(endpoint: RuntimeServiceEndpoint, options: {
   path: string; method?: string; body?: unknown; timeoutMs?: number; foreignVersion?: boolean;
+  /** For a call that answers only when its work ends; it must not run on fetch's fixed 300 s wait for response headers. */
+  longRunning?: boolean;
 }): Promise<T> {
   if (!/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(endpoint.url) || new URL(endpoint.url).origin !== endpoint.url
       || !options.path.startsWith("/") || options.path.startsWith("//") || options.path.includes("#") || options.path.includes("\\")
@@ -34,6 +80,16 @@ export async function requestRuntimeService<T = any>(endpoint: RuntimeServiceEnd
   }
   // Only stopping an owner of another version may talk to it; the endpoint still mirrors its record.
   if (!options.foreignVersion && (endpoint.protocolVersion !== RUNTIME_PROTOCOL_VERSION || endpoint.dataVersion !== RUNTIME_DATA_VERSION)) throw new Error("Runtime service version mismatch.");
+  if (options.longRunning) {
+    const { status, body } = await exchange(`${endpoint.url}${options.path}`, {
+      method: options.method ?? "GET", headers: runtimeServiceHeaders(endpoint),
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      signal: AbortSignal.timeout(duration(options.timeoutMs)),
+    }, endpoint);
+    const result = JSON.parse(body.toString("utf8"));
+    if (status < 200 || status >= 300) throw new Error(`Runtime request rejected (${status})${typeof result.code === "string" ? `: ${result.code}` : ""}.`);
+    return result as T;
+  }
   const response = await fetch(`${endpoint.url}${options.path}`, {
     method: options.method ?? "GET", headers: runtimeServiceHeaders(endpoint),
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -182,7 +238,7 @@ export async function dispatchRuntimeCliCommand(
     throw new Error("Runtime CLI command is not allowlisted.");
   }
   return requestRuntimeService(endpoint, {
-    path: "/api/v1/service/cli/dispatch", method: "POST", timeoutMs: 24 * 60 * 60_000,
+    path: "/api/v1/service/cli/dispatch", method: "POST", timeoutMs: 24 * 60 * 60_000, longRunning: true,
     body: { command, args, cwd, ...identity, ...(configPath === undefined ? {} : { configPath }) },
   });
 }

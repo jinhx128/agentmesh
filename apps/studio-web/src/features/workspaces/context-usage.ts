@@ -1,7 +1,7 @@
 import type { ConversationView } from "@agentmesh/sdk";
 
-export type TurnUsage = { inputTokens: number; cachedTokens?: number; outputTokens?: number; contextWindow?: number };
-type TurnLike = { participantId: string; usage?: TurnUsage };
+export type TurnUsage = { inputTokens: number; cachedTokens?: number; outputTokens?: number; contextWindow?: number; spentInputTokens?: number; spentOutputTokens?: number };
+type TurnLike = { participantId: string; usage?: TurnUsage; state?: string; executionId?: string };
 
 /** Turns are part of the view the service returns; the SDK type leaves them out. */
 export const conversationTurns = (conversation: ConversationView): TurnLike[] =>
@@ -67,4 +67,32 @@ export const formatTokens = (value: number) => value < 1000 ? String(value) : va
 export function contextLabel(usage: TurnUsage): string {
   const window = usage.contextWindow;
   return window && window > 0 ? `${formatTokens(usage.inputTokens)} / ${formatTokens(window)}（${Math.min(100, Math.round(usage.inputTokens / window * 100))}%）` : formatTokens(usage.inputTokens);
+}
+
+/** What a set of turns consumed. `missing` counts finished turns whose spend is unknown or only half known (input without output),
+ * so a total built from old turns or from tools that do not report is shown as partial, not as a full figure. */
+export type SpendTotal = { input: number; output: number; reported: number; missing: number };
+
+export function spendTotal(turns: readonly TurnLike[]): SpendTotal {
+  const total: SpendTotal = { input: 0, output: 0, reported: 0, missing: 0 };
+  for (const turn of turns) {
+    if (!turn.state || turn.state === "starting" || turn.state === "running") continue;
+    const spent = turn.usage;
+    // A turn is complete only when both figures are known; a known input with an unknown output still counts, flagged as partial.
+    if (spent?.spentInputTokens === undefined || spent.spentOutputTokens === undefined) total.missing++;
+    if (spent?.spentInputTokens === undefined) continue;
+    total.reported++; total.input += spent.spentInputTokens; total.output += spent.spentOutputTokens ?? 0;
+  }
+  return total;
+}
+
+/** One member's consumption across the conversation, or one request's when `executionId` is given. */
+export function memberSpend(conversation: ConversationView, participantId: string, executionId?: string): SpendTotal {
+  return spendTotal(conversationTurns(conversation).filter(turn => turn.participantId === participantId && (!executionId || turn.executionId === executionId)));
+}
+
+/** "累计 1.2M 输入 / 3.4K 输出", with "（部分统计）" when some finished turns did not report; nothing when none did. */
+export function spendLabel(total: SpendTotal): string | undefined {
+  if (!total.reported) return undefined;
+  return `累计 ${formatTokens(total.input)} 输入 / ${formatTokens(total.output)} 输出${total.missing ? "（部分统计）" : ""}`;
 }

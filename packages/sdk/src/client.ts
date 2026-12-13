@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import http from "node:http";
 
 export const PROTOCOL_VERSION = 1;
 // Kept equal to RUNTIME_DATA_VERSION in packages/runtime/src/service/types.ts.
@@ -165,6 +166,39 @@ export class ConversationClient {
     }
     return response;
   }
+  /** A call that answers only when its work ends. Node's built-in fetch gives up after 300 s without response headers, which reported
+   * a still-running call as failed; node:http has no such limit. Once the request is sent, losing the connection means the outcome
+   * is unknown (OUTCOME_UNKNOWN): the task may still be running, and once it has finished the same requestId returns the recorded result instead of running it twice. */
+  private longRequest<T>(route: string, body: unknown): Promise<T> {
+    const e = this.#endpoint, payload = JSON.stringify(body), signal = AbortSignal.timeout(24 * 60 * 60_000);
+    return new Promise<T>((resolve, reject) => {
+      let sent = false;
+      const lost = (error: unknown) => { const cause = signal.aborted ? signal.reason ?? error : error;
+        return sent ? new AgentMeshClientError("OUTCOME_UNKNOWN", undefined, { cause: cause instanceof Error ? cause.message : String(cause) }) : cause; };
+      const request = http.request(`${e.url}${route}`, { method: "POST", agent: false, signal, headers: { authorization: `Bearer ${e.token}`, "content-type": "application/json",
+        "content-length": String(Buffer.byteLength(payload)), "x-agentmesh-instance-id": e.instanceId, "x-agentmesh-epoch": String(e.epoch),
+        "x-agentmesh-protocol-version": String(PROTOCOL_VERSION), "x-agentmesh-data-version": String(DATA_VERSION) } }, response => {
+        const status = response.statusCode ?? 0, received = response.headers, fail = (error: Error) => { response.destroy(); reject(error); };
+        if (status >= 300 && status < 400) return fail(new AgentMeshClientError("REDIRECT_REFUSED", status));
+        if (received["x-agentmesh-instance-id"] !== e.instanceId || received["x-agentmesh-epoch"] !== String(e.epoch)
+          || received["x-agentmesh-protocol-version"] !== String(PROTOCOL_VERSION) || received["x-agentmesh-data-version"] !== String(DATA_VERSION)) return fail(new AgentMeshClientError("IDENTITY_MISMATCH"));
+        const chunks: Buffer[] = []; let size = 0;
+        response.on("data", (chunk: Buffer) => { size += chunk.length; if (size > 4 * 1024 * 1024) return fail(new AgentMeshClientError("RESPONSE_TOO_LARGE")); chunks.push(chunk); });
+        response.once("error", error => reject(lost(error)));
+        response.once("close", () => { if (!response.complete) reject(lost(new Error("response ended early"))); });
+        response.once("end", () => {
+          let value: any;
+          try { value = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { return reject(new AgentMeshClientError("INVALID_RESPONSE", status)); }
+          if (value === null || typeof value !== "object") return reject(new AgentMeshClientError("INVALID_RESPONSE", status));
+          if (status < 200 || status >= 300) return reject(new AgentMeshClientError(typeof value.code === "string" ? value.code : "REQUEST_REJECTED", status, value));
+          resolve(value as T);
+        });
+      });
+      request.once("finish", () => { sent = true; });
+      request.once("error", error => reject(lost(error)));
+      request.end(payload);
+    });
+  }
   private async request<T>(route: string, body?: unknown): Promise<T> {
     const response = await this.response(route, { body });
     const reader = response.body?.getReader(); if (!reader) throw new AgentMeshClientError("EMPTY_RESPONSE");
@@ -184,7 +218,7 @@ export class ConversationClient {
   confirmWorkspaceDirectory(workspaceId: string, path: string): Promise<Workspace> { return this.request("/api/v1/workspaces", { path, requestId: randomUUID(), confirmLegacyWorkspaceId: workspaceId }); }
   serviceStatus(): Promise<{ state: string; instanceId: string; epoch: number; pid: number; stopping: boolean }> { return this.request("/api/v1/service/status"); }
   execute(command: ExecutionCommand, args: string[], cwd: string, options: { requestId?: string; configPath?: string; conversationId?: string; workItemId?: string } = {}): Promise<ExecutionResult> {
-    return this.request(`/api/v1/${command === "call" || command.startsWith("calls.") ? "calls" : "runs"}/execute`, {
+    return this.longRequest(`/api/v1/${command === "call" || command.startsWith("calls.") ? "calls" : "runs"}/execute`, {
       command, args, cwd, ...options, requestId: options.requestId ?? randomUUID(),
     });
   }

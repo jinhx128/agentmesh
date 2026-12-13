@@ -3,6 +3,7 @@ import { createInterface } from "node:readline";
 import type { ConversationToolCall } from "@agentmesh/core";
 import { conversationImageMime, MAX_CONVERSATION_IMAGE_BYTES, type ConversationImage } from "../image-input.js";
 import type { ApprovalRequest, QuestionAnswer, QuestionItem, QuestionRequest } from "./protocol.js";
+import { acpUsage } from "./usage.js";
 
 const MAX_BYTES = 8 * 1024 * 1024;
 type RecordValue = Record<string, any>;
@@ -216,14 +217,7 @@ export class AcpClient {
     try {
       const result = await this.call("session/prompt", { sessionId: this.sessionId, prompt: [{ type: "text", text: prompt }, ...images.map(image => ({ type: "image", data: image.data, mimeType: image.mimeType }))] });
       if (this.failure) throw this.failure;
-      const reported = result.usage && typeof result.usage === "object" ? result.usage as Record<string, unknown> : undefined;
-      const input = Number(reported?.inputTokens ?? reported?.input_tokens ?? reported?.totalTokens ?? reported?.total_tokens);
-      const usage = reported && Number.isSafeInteger(input) && input >= 0 ? {
-        inputTokens: input,
-        ...(Number.isSafeInteger(Number(reported.cachedReadTokens ?? reported.cached_read_tokens ?? reported.cachedInputTokens)) ? { cachedTokens: Number(reported.cachedReadTokens ?? reported.cached_read_tokens ?? reported.cachedInputTokens) } : {}),
-        ...(Number.isSafeInteger(Number(reported.outputTokens ?? reported.output_tokens)) ? { outputTokens: Number(reported.outputTokens ?? reported.output_tokens) } : {}),
-        ...(Number.isSafeInteger(Number(reported.contextWindow ?? reported.context_window ?? reported.modelContextWindow)) ? { contextWindow: Number(reported.contextWindow ?? reported.context_window ?? reported.modelContextWindow) } : {}),
-      } : undefined;
+      const usage = acpUsage(result.usage && typeof result.usage === "object" ? result.usage as Record<string, unknown> : undefined);
       return { stopReason: String(result.stopReason ?? ""), text: this.text, ...(usage ? { usage } : {}) };
     } finally { this.active = false; }
   }

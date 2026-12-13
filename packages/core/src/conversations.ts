@@ -104,9 +104,12 @@ export const ConversationTurnSchema = z.strictObject({
   executionId: Id.optional(), executionRevision: Revision.optional(), delegationId: Id.optional(), delegationRevision: Revision.optional(),
   durationLimitMs: z.number().int().positive().optional(),
   taskId: Id.nullable().optional(), taskRevision: Revision.optional(), reviewTask: z.boolean().optional(),
-  /** Tokens the provider reported for this call, and its context window when the tool knows it. */
+  /** Tokens the provider reported for this call, and its context window when the tool knows it.
+   * `inputTokens` is the prompt the member held (the context reading); `spentInputTokens` and `spentOutputTokens`
+   * are what the whole call consumed, and are absent when the tool did not report it (an unknown, never zero). */
   usage: z.strictObject({ inputTokens: z.number().int().nonnegative(), cachedTokens: z.number().int().nonnegative().optional(),
-    outputTokens: z.number().int().nonnegative().optional(), contextWindow: z.number().int().positive().optional() }).optional(),
+    outputTokens: z.number().int().nonnegative().optional(), contextWindow: z.number().int().positive().optional(),
+    spentInputTokens: z.number().int().nonnegative().optional(), spentOutputTokens: z.number().int().nonnegative().optional() }).optional(),
   state: z.enum(["starting", "running", "succeeded", "failed", "cancelled", "unknown"]),
 });
 export const ConversationWorkSchema = z.strictObject({ goal: RoomGoalSchema, authority: WorkItemSchema, tasks: z.array(RoomTaskSchema),

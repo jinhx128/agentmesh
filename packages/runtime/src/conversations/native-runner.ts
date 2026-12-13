@@ -24,6 +24,8 @@ import { conversationImageBatch, reapConversationImageInputs, validateConversati
 import { TurnApprovals } from "./turn-approvals.js";
 import { assertDirectoryIdentity, readDirectoryIdentity, sameDirectoryIdentity } from "../workspaces/identity.js";
 import { nativeOutcome } from "./native/events.js";
+import type { WorkerUsage } from "./native/protocol.js";
+import { LiveUsage, storedUsage } from "./native/usage.js";
 import { nativeNetworkPlan, nativeWebAllowed } from "./native/launch.js";
 import { acquireWorkspaceWrite, workspaceHolders, type WorkspaceWriter } from "./native/workspace-lock.js";
 
@@ -70,6 +72,14 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       } catch { /* Diagnostic failure must never change invocation ownership or retry safety. */ }
     };
     const failure = (code: string, cliError?: string): ConversationTurnResult => ({ state: "failed", code, text: "", unspawned: true, startedAt: null, endedAt: new Date().toISOString(), ...(cliError ? { cliError } : {}) });
+    // A running provider reports its context use as messages arrive; publish it at a bounded rate so
+    // the person sees it move without writing the conversation once per token report.
+    const meter = new LiveUsage();
+    let usageTimer: ReturnType<typeof setTimeout> | undefined;
+    // A call whose result could not be settled still showed its context. What it consumed is not trusted, and a result that carries
+    // no usage would leave whatever the running turn already stored, so the result carries the context alone and replaces it.
+    const unsettled = (): ConversationTurnResult => ({ ...failure("WAITING_RECONCILE"), unspawned: false, state: "unknown", endedAt: null,
+      ...(meter.context && meter.context.inputTokens > 0 ? { usage: meter.context } : {}) });
     try {
       const level = turn.permissionMode ?? "read-only";
       const plan = nativeNetworkPlan(turn.profile.toolId, level, turn.commandNetwork);
@@ -207,25 +217,23 @@ export class NativeConversationRunner implements ConversationTurnRunner {
           if (current && ["starting", "running"].includes(current.state)) current.lastActivityAt = new Date(now).toISOString();
         }, "turn.activity", { turnId: turn.id }).catch(() => undefined);
       };
-      // A running provider reports its context use as messages arrive; publish it at a bounded rate so
-      // the person sees it move without writing the conversation once per token report.
-      let liveUsage: ConversationTurnResult["usage"], usageTimer: ReturnType<typeof setTimeout> | undefined;
       const acceptUsage = (line: string) => {
         if (!line.includes("agentmesh.usage")) return;
         try {
-          const row = JSON.parse(line) as { event?: string; usage?: ConversationTurnResult["usage"] };
-          if (row?.event !== "agentmesh.usage" || !row.usage || !Number.isSafeInteger(row.usage.inputTokens) || row.usage.inputTokens <= 0) return;
-          // The largest prompt is the context held; a smaller report is an earlier or partial call.
-          if (!liveUsage || row.usage.inputTokens >= liveUsage.inputTokens) liveUsage = { ...liveUsage, ...row.usage };
+          const row = JSON.parse(line) as { event?: string; usage?: WorkerUsage };
+          if (row?.event !== "agentmesh.usage" || !row.usage || !Number.isSafeInteger(row.usage.inputTokens) || row.usage.inputTokens < 0) return;
+          // A report that only withdraws the spend may carry no context; any other report must carry some.
+          if (row.usage.inputTokens === 0 && !row.usage.spendUnknown) return;
+          meter.accept(row.usage);
           if (usageTimer) return;
           usageTimer = setTimeout(() => {
             usageTimer = undefined;
-            const usage = liveUsage;
-            if (!usage) return;
+            const usage = meter.value;
+            if (!usage || usage.inputTokens <= 0) return;
             void this.api.update(conversation.workspaceId, conversation.id, value => {
               const current = value.turns?.find(item => item.id === turn.id);
               if (!current || !["starting", "running"].includes(current.state)) return;
-              current.usage = current.usage && current.usage.inputTokens > usage.inputTokens ? { ...usage, ...current.usage } : { ...current.usage, ...usage };
+              current.usage = storedUsage(current.usage, usage);
             }, "turn.usage").catch(() => undefined);
           }, 1200);
         } catch { /* a partial or malformed line is not a usage report */ }
@@ -241,6 +249,8 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const pausedMs = await approvals.finish();
       const { stdout, stderr: _stderr, ...facts } = output;
       const outcome = nativeOutcome(turn.profile.toolId, stdout);
+      // A worker that died without its outcome line still showed its context; what it consumed is not known, so none of it is kept.
+      if (!outcome.usage && meter.context && meter.context.inputTokens > 0) outcome.usage = meter.context;
       const evidenceRoot = storageDirectory(activity, ["conversation-invocations"], true);
       writeStorageFile(path.join(evidenceRoot, `${turn.id}.json`), JSON.stringify({ schemaVersion: 1, conversationId: conversation.id, participantId: turn.participantId, epoch: turn.epoch,
         mode: claim.mode, identityHash: claim.receiptConfigHash, host: os.hostname(), level, network: plan.network, tools: outcome.tools.length, ...facts }));
@@ -334,8 +344,8 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const code = error instanceof MemberSessionBindingError ? error.code : error instanceof InvocationNotStartedError ? "resource" : error instanceof ToolVersionUnverifiedError ? "TOOL_VERSION_UNVERIFIED"
         : /^IMAGE_INPUT_/.test(message) ? message : message === "PROVIDER_UNAVAILABLE" ? message : "PROVIDER_PREPARE_FAILED";
       await recordFailure(handle ? "WAITING_RECONCILE" : code, error);
-      if (claim && sessions) { try { await sessions.settle(claim, handle ? "blocked" : "unspawned"); } catch { return { ...failure("WAITING_RECONCILE"), unspawned: false, state: "unknown", endedAt: null }; } }
-      if (handle) return { ...failure("WAITING_RECONCILE"), unspawned: false, state: "unknown", endedAt: null };
+      if (claim && sessions) { try { await sessions.settle(claim, handle ? "blocked" : "unspawned"); } catch { return unsettled(); } }
+      if (handle) return unsettled();
       if (signal.aborted) return { ...failure("cancelled"), state: "cancelled" };
       if (error instanceof ToolVersionUnverifiedError) return failure(code, `本机的 ${error.detected || toolLabel(error.toolId)} 缺少 AgentMesh 需要的选项（${error.missing.slice(0, 4).join("、")}），可能是版本变了，请更新该 CLI。`);
       if (error instanceof MemberSessionBindingError && error.code === "NATIVE_BINDING_CONFIG_CHANGED")
@@ -343,7 +353,14 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       return failure(code);
     } finally {
       releaseWorkspace?.();
-      if (handle && !await handle.release()) throw new Error("WAITING_RECONCILE");
+      // Releasing can fail after the result was already decided, by answering false or by rejecting. Either way the turn is unsettled, and a throw
+      // here would be replaced by the executor's stand-in, which carries no usage and would keep a spend the running turn stored after it had been
+      // withdrawn. The context alone replaces it.
+      if (handle) {
+        let released = false;
+        try { released = await handle.release(); } catch (error) { await recordFailure("WAITING_RECONCILE", error); }
+        if (!released) return unsettled();
+      }
     }
   }
 }
