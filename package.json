@@ -1,6 +1,6 @@
 {
   "name": "@jinhx128/agentmesh",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "private": false,
   "type": "module",
   "description": "CLI for orchestrating local AI coding agents through traceable run packets.",
