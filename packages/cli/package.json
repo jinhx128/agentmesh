@@ -11,9 +11,9 @@
     "agentmesh": "./src/cli.ts"
   },
   "dependencies": {
-    "@agentmesh/app-server": "1.0.3",
-    "@agentmesh/runtime": "1.0.3",
-    "@agentmesh/skills": "1.0.3",
-    "@agentmesh/sdk": "1.0.3"
+    "@agentmesh/app-server": "1.0.5",
+    "@agentmesh/runtime": "1.0.5",
+    "@agentmesh/skills": "1.0.5",
+    "@agentmesh/sdk": "1.0.5"
   }
 }

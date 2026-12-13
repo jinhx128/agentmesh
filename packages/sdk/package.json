@@ -12,7 +12,7 @@
     "./src/*": "./src/*"
   },
   "dependencies": {
-    "@agentmesh/core": "1.0.3",
+    "@agentmesh/core": "1.0.5",
     "smol-toml": "^1.6.1"
   }
 }
