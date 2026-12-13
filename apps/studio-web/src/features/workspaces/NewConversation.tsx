@@ -308,6 +308,9 @@ export function MemberEditor({ member, tools, client, onChange, fixedTool = fals
     if (!next.nameCustomized) next = { ...next, name: defaultMemberName(next.model) };
     onChange(next);
   };
+  // Opening an editor re-reads a catalog older than a minute: a CLI may have finished activating
+  // or changed its config since startup. The current options stay visible while it scans.
+  useEffect(() => { void getToolCatalog(client).refreshIfStale(); }, [client]);
   // Picking a tool, or the catalog arriving later, leaves the model empty; start on the first one it offers.
   useEffect(() => {
     if (fixedTool) return;

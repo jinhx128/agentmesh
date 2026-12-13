@@ -46,11 +46,14 @@ export function conversationToolModels(toolId: string): ConversationToolModels {
       : diagnostic ? { diagnostic, diagnosticCode: "PROFILE_UNAVAILABLE" as const } : {}) };
 }
 
+const OPENCODE_CATALOG_POLLS = 10;
+const OPENCODE_CATALOG_POLL_MS = 300;
+
 /** Read metadata only. Never invoke a model or infer support from another model. */
 export function conversationReasoningEfforts(toolId: string, command: string, models: string[], run = (args: string[]) => {
   const result = spawnSync(command, args, { encoding: "utf8", timeout: 15000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: buildAgentProcessEnv(undefined, { adapterId: toolId }) });
   return { status: result.status, stdout: result.stdout ?? "" };
-}): { modelReasoningEfforts: Record<string, string[]>; diagnostic?: string } {
+}, sleep = (ms: number) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }): { modelReasoningEfforts: Record<string, string[]>; diagnostic?: string } {
   const efforts = Object.fromEntries(models.map(model => [model, ["none"]]));
   const unavailable = () => ({ modelReasoningEfforts: efforts, diagnostic: "思考强度目录读取失败，请刷新工具目录后重试。" });
   const add = (model: string, values: unknown[]) => {
@@ -100,7 +103,17 @@ export function conversationReasoningEfforts(toolId: string, command: string, mo
           probeId = typeof payload?.data?.id === "string" ? payload.data.id : undefined;
         } catch { probeId = undefined; }
         if (probeId) {
-          try { models = readCatalog(run(["api", "GET", "/api/model"])) ?? models; }
+          try {
+            // The session only starts the activation; the provider catalog lands a few
+            // hundred milliseconds later. Re-read until variants appear, or a bounded
+            // number of attempts passes, instead of trusting the first read.
+            for (let attempt = 0; attempt < OPENCODE_CATALOG_POLLS; attempt++) {
+              if (attempt) sleep(OPENCODE_CATALOG_POLL_MS);
+              const next = readCatalog(run(["api", "GET", "/api/model"]));
+              if (next) models = next;
+              if (hasVariants(next)) break;
+            }
+          }
           finally { run(["api", "DELETE", `/api/session/${encodeURIComponent(probeId)}`]); }
         }
       }

@@ -11,7 +11,8 @@ export interface ToolCatalogSnapshot {
 
 const catalogs = new WeakMap<StudioApiClient, ToolCatalog>();
 /** One catalog per application client, including StrictMode effect replays.
- * Opening an editor only subscribes; only startup or explicit refresh scans. */
+ * Startup and explicit refresh always scan; opening a member editor rescans only
+ * when the last scan is older than the freshness window (see refreshIfStale). */
 export function getToolCatalog(client: StudioApiClient): ToolCatalog {
   let catalog = catalogs.get(client);
   if (!catalog) { catalog = new ToolCatalog(client); catalogs.set(client, catalog); }
@@ -22,17 +23,23 @@ class ToolCatalog {
   private snapshot: ToolCatalogSnapshot = { tools: [], models: {}, modelErrors: {}, loading: false };
   private listeners = new Set<() => void>();
   private attempted = false;
+  private scannedAt = 0;
   private pending?: Promise<ToolCatalogSnapshot>;
   constructor(private readonly client: StudioApiClient) {}
   getSnapshot = () => this.snapshot;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   load = () => this.pending ?? (this.attempted ? Promise.resolve(this.snapshot) : this.refresh());
+  /** Rescan unless a scan finished within `maxAgeMs`, so a snapshot read before a CLI finished
+   * activating (or before the user changed its config) heals when an editor opens, without a
+   * scan on every open. Failed scans count too, which keeps a broken tool from being retried in a loop. */
+  refreshIfStale = (maxAgeMs = 60_000): Promise<ToolCatalogSnapshot> =>
+    this.pending ?? (this.attempted && Date.now() - this.scannedAt < maxAgeMs ? Promise.resolve(this.snapshot) : this.refresh());
   refresh = (): Promise<ToolCatalogSnapshot> => {
     if (this.pending) return this.pending;
     this.attempted = true;
     // Assign before notifying subscribers, and serialize refreshes so a late
     // startup response cannot overwrite a newer manual refresh.
-    this.pending = Promise.resolve().then(() => this.scan()).finally(() => { this.pending = undefined; });
+    this.pending = Promise.resolve().then(() => this.scan()).finally(() => { this.scannedAt = Date.now(); this.pending = undefined; });
     this.publish({ ...this.snapshot, loading: true });
     return this.pending;
   };

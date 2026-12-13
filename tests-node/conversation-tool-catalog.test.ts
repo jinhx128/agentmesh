@@ -124,6 +124,24 @@ test("supported but uninstalled tools are read once and obsolete unsupported too
   assert.equal(store.getSnapshot().models[tools[1].id], undefined);
 });
 
+test("opening an editor rescans only a stale catalog, so a snapshot read too early heals without a scan per open", async () => {
+  let effort = ["none"], requests = 0;
+  const client = createStudioApiClient({ fetch: async input => { requests++; return Response.json(input === route ? { tools: [tools[2]] } : { toolId: "opencode-cli", models: ["m"], reasoningEfforts: effort, modelReasoningEfforts: { m: effort } }); } });
+  const store = getToolCatalog(client);
+  await store.refreshIfStale();
+  assert.equal(requests, 2);
+  assert.deepEqual(store.getSnapshot().models["opencode-cli"].modelReasoningEfforts, { m: ["none"] });
+  effort = ["none", "low", "high"];
+  await Promise.all([store.refreshIfStale(), store.refreshIfStale()]);
+  assert.equal(requests, 2, "a fresh scan is reused by every editor that opens");
+  await store.refreshIfStale(0);
+  assert.equal(requests, 4);
+  assert.deepEqual(store.getSnapshot().models["opencode-cli"].modelReasoningEfforts, { m: ["none", "low", "high"] });
+  const first = store.refreshIfStale(0), second = store.refreshIfStale(0);
+  await Promise.all([first, second]);
+  assert.equal(requests, 6, "concurrent stale opens share one scan");
+});
+
 test("reopened member editors synchronously show cached models and effort without requests", async () => {
   let requests = 0;
   const client = createStudioApiClient({ fetch: async input => { requests++; return Response.json(input === route ? { tools } : models(input.split("/").pop()!)); } });

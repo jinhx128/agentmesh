@@ -71,6 +71,43 @@ test("OpenCode probes when the catalog lists models but activates no variants ye
   assert.deepEqual(calls.filter((call: string[]) => call[0] === "api").map((call: string[]) => call[1]), ["GET", "POST", "GET", "DELETE"]);
 });
 
+test("OpenCode keeps re-reading after the probe until the provider catalog activates its variants", () => {
+  const calls: string[][] = [], sleeps: number[] = [];
+  let reads = 0;
+  const value = (tools.conversationReasoningEfforts as any)("opencode-cli", "/fixture/tool", ["p/a"], (args: string[]) => {
+    calls.push(args);
+    if (args[0] === "--version") return { status: 0, stdout: "opencode v2.5.1" };
+    if (args[0] === "api" && args[1] === "GET") {
+      reads++;
+      // Read 1 is the pre-probe read; the provider only activates on read 4.
+      return { status: 0, stdout: JSON.stringify({ data: [{ providerID: "p", id: "a", enabled: true, variants: reads < 4 ? [] : [{ id: "low" }, { id: "max" }] }] }) };
+    }
+    if (args[0] === "api" && args[1] === "POST") return { status: 0, stdout: JSON.stringify({ data: { id: "ses_probe" } }) };
+    return { status: 0, stdout: "" };
+  }, (ms: number) => { sleeps.push(ms); });
+  assert.deepEqual(value.modelReasoningEfforts, { "p/a": ["none", "low", "max"] });
+  assert.equal(value.diagnostic, undefined);
+  assert.deepEqual(calls.filter((call: string[]) => call[0] === "api").map((call: string[]) => call[1]), ["GET", "POST", "GET", "GET", "GET", "DELETE"]);
+  assert.equal(sleeps.length, 2);
+});
+
+test("OpenCode polling after the probe is bounded and always removes the probe session", () => {
+  const calls: string[][] = [];
+  let sleeps = 0;
+  const value = (tools.conversationReasoningEfforts as any)("opencode-cli", "/fixture/tool", ["p/a"], (args: string[]) => {
+    calls.push(args);
+    if (args[0] === "--version") return { status: 0, stdout: "opencode v2.5.1" };
+    if (args[0] === "api" && args[1] === "GET") return { status: 0, stdout: JSON.stringify({ data: [{ providerID: "p", id: "a", enabled: true, variants: [] }] }) };
+    if (args[0] === "api" && args[1] === "POST") return { status: 0, stdout: JSON.stringify({ data: { id: "ses_probe" } }) };
+    return { status: 0, stdout: "" };
+  }, () => { sleeps++; }).modelReasoningEfforts;
+  assert.deepEqual(value, { "p/a": ["none"] });
+  const api = calls.filter((call: string[]) => call[0] === "api").map((call: string[]) => call[1]);
+  assert.equal(api.filter((method: string) => method === "GET").length, 11);
+  assert.equal(api.at(-1), "DELETE");
+  assert.equal(sleeps, 9);
+});
+
 test("reasoning discovery falls back to tool default on failed or malformed catalogs", () => {
   for (const tool of ["codex-cli", "opencode-cli"]) {
     assert.deepEqual(discover(tool, ["a"], "invalid"), { a: ["none"] });
