@@ -187,11 +187,14 @@ function bundleRuntimeNodeModules(cwd: string, targetNodeModulesPath: string): n
     if (!existsSync(sourcePath)) {
       continue;
     }
+    // pnpm links top-level packages into .pnpm with absolute paths. Dereference so the
+    // bundled node_modules is real files; a link would break once the app is installed.
     cpSync(sourcePath, path.join(targetNodeModulesPath, packagePath.slice("node_modules/".length)), {
       recursive: true,
       errorOnExist: false,
       filter: (source) => !isTypeScriptSourceFile(source),
       force: true,
+      dereference: true,
     });
     copied += 1;
   }
