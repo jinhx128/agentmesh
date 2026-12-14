@@ -8,6 +8,7 @@ dry_run=false
 allow_dirty=false
 skip_build=false
 skip_smoke=false
+full_smoke=false
 skip_published_check=false
 tag="latest"
 otp=""
@@ -46,7 +47,11 @@ Options:
   --registry <url>          npm registry. Default: package publishConfig.registry.
   --allow-dirty             Allow publishing with local git changes.
   --skip-build              Reuse existing dist-node output.
-  --skip-smoke              Skip the clean install smoke test.
+  --skip-smoke              Skip install verification entirely.
+  --full-smoke              Run the long clean-install suite (npm run cli:install-smoke).
+                            The default installs the packed tarball in a temp directory
+                            and runs `agentmesh version --json`, which catches missing
+                            dependencies, a broken entrypoint, or a failed postinstall.
   --skip-published-check    Skip checking whether this version already exists.
   -h, --help                Show this help.
 
@@ -103,6 +108,10 @@ while [[ $# -gt 0 ]]; do
       skip_smoke=true
       shift
       ;;
+    --full-smoke)
+      full_smoke=true
+      shift
+      ;;
     --skip-published-check)
       skip_published_check=true
       shift
@@ -146,8 +155,13 @@ main() {
   fi
 
   if [[ "${skip_smoke}" == "false" ]]; then
-    log_info "Running clean install smoke"
-    npm run cli:install-smoke
+    if [[ "${full_smoke}" == "true" ]]; then
+      log_info "Running full clean install smoke"
+      npm run cli:install-smoke
+    else
+      log_info "Running short install smoke"
+      short_install_smoke "${package_version}"
+    fi
   fi
 
   local publish_args=(publish --access public --tag "${tag}" --registry "${registry}")
@@ -230,6 +244,32 @@ assert_version_not_published() {
   log_error "Could not confirm whether ${package_name}@${package_version} is unpublished."
   cat "${tmp_dir}/stderr" >&2
   exit 1
+}
+
+short_install_smoke() {
+  local expected_version="$1"
+  ensure_tmp_dir
+  local directory="${tmp_dir}/short-smoke"
+  mkdir -p "${directory}/install"
+  npm pack --pack-destination "${directory}" --json > "${directory}/pack.json"
+  local tarball
+  tarball="$(node -e 'const fs=require("node:fs");const entries=fs.readdirSync(process.argv[1]).filter(name=>name.endsWith(".tgz"));if(entries.length!==1)process.exit(1);console.log(require("node:path").join(process.argv[1],entries[0]))' "${directory}")"
+  (
+    cd "${directory}/install"
+    npm init -y >/dev/null
+    npm install --prefer-offline --no-audit --no-fund "${tarball}" >/dev/null
+    ./node_modules/.bin/agentmesh version --json
+  ) > "${directory}/version.json"
+  node -e '
+    const fs = require("node:fs");
+    const expected = process.argv[1];
+    const actual = JSON.parse(fs.readFileSync(process.argv[2], "utf8")).current_version;
+    if (actual !== expected) {
+      console.error(`[ERROR] installed CLI reports ${actual}, expected ${expected}`);
+      process.exit(1);
+    }
+  ' "${expected_version}" "${directory}/version.json"
+  log_info "Short install smoke passed for ${expected_version}"
 }
 
 main "$@"

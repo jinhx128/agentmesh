@@ -28,6 +28,8 @@
 - `package.json`、workspace package versions、Tauri/Cargo 版本和文档版本已经同步。
 - `changelog/` 已记录本次发布。
 - `npm test`、`cargo check`、`npm run studio-desktop:package:dev` 和 DMG build 已通过。
+- npm 账号要求 2FA 时，`npm publish` 会在构建结束后提示输入当次的 6 位 OTP。
+  不要提前取码（会过期），也不要把验证码写进脚本或命令历史。
 - 本机已安装并登录 GitHub CLI：`gh auth status`。
 - 本机可运行 Rust/Tauri DMG build。
 - 创建或补传 Release 时，当前 HEAD 必须正好是 `v<version>` 指向的 commit，
@@ -120,6 +122,41 @@ npm run release:assets -- --skip-build
 - `dist-release/latest.json`
 - `dist-release/agentmesh-skill-<version>.md`
 - `dist-release/SHA256SUMS`
+
+## 打包自包含与冷启动门禁
+
+桌面 App 的 runtime 依赖必须随包发布，不能依赖构建机路径：
+
+- `dist-node/apps/studio-desktop/runtime-node_modules` 里的 pnpm 顶层包是绝对路径
+  符号链接时，`sidecar-bundle` 必须解引用复制（`cpSync` 的 `dereference: true`）；
+  产物内出现符号链接会让安装后的 runtime 报 `Cannot find package 'zod'`。
+- `tauri.conf.json` 的 resources 必须把 `runtime-node_modules` 映射为
+  `dist-node/node_modules`。Node 从 `dist-node/packages/core/src` 向上解析模块，
+  只会命中这个位置；换成其他目标路径会导致 runtime 启动失败。
+- `github-release.mjs` 在上传前会挂载最终 DMG，把 `.app` 复制到仓库外，用隔离的
+  `HOME` 和 `AGENTMESH_RUNTIME_DIRECTORY` 启动 runtime，确认能读到 `OWNER.json`
+  并响应 `/api/v1/agents/tools`。未通过该检查时不得发布。
+  `--skip-cold-start` 只用于事故恢复，使用时必须在记录中注明。
+
+打包后如需手动核对，可挂载 DMG，确认
+`Contents/Resources/dist-node/node_modules/zod/package.json` 是普通文件而不是
+指向仓库的符号链接，再按上面的方式启动一次。
+
+## 公开 tag 与资产补发边界
+
+- 已推送的公开 tag 不移动。发现产物有问题时，修代码并发补丁版本，而不是强推
+  同名 tag；同名 tag 指向多个提交会让已下载的产物无法追溯。
+- 补传资产时只补缺失或损坏的文件：同名且摘要一致则跳过；摘要不一致时停止补传，
+  记录新旧摘要并发补丁版本。
+- 发布事故需要在 Release notes 或 `docs/distribution/` 下记录：受影响版本、
+  新旧提交、已知有问题的资产摘要、修复版本与用户升级方式。
+
+## npm 发布
+
+标准发布用 `npm run publish:npm`。脚本默认执行短验证：打包一次，在仓库外的空目录
+安装该 tarball，保留 `postinstall`，运行 `agentmesh version --json` 并对比版本。
+依赖、安装脚本、CLI 入口或打包文件有变化时，改用 `--full-smoke` 跑完整安装套件。
+短验证失败时不得发布。
 
 ## 漏发补救
 

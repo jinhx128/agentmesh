@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
@@ -13,8 +13,9 @@ function fixture(t: TestContext): string {
   for (const file of ["dist-node/apps/studio-desktop/src/main.js", "dist-node/apps/studio-web/frontend/index.html", "fake-node"]) {
     put(cwd, file, "fixture");
   }
-  put(cwd, "package-lock.json", JSON.stringify({ packages: { "node_modules/node-pty": {} } }));
+  put(cwd, "package-lock.json", JSON.stringify({ packages: { "node_modules/node-pty": {}, "node_modules/zod": {} } }));
   put(cwd, "node_modules/node-pty/package.json", JSON.stringify({ name: "node-pty" }));
+  put(cwd, "node_modules/zod/package.json", JSON.stringify({ name: "zod" }));
   return cwd;
 }
 
@@ -108,17 +109,32 @@ test("sidecar rejects native assets with the wrong architecture", (t) => {
 test("sidecar rejects a missing production node-pty dependency", (t) => {
   const cwd = fixture(t);
   rmSync(path.join(cwd, "node_modules/node-pty"), { recursive: true });
-  assert.throws(() => bundle(cwd), /node-pty.*native.*darwin-arm64/);
+  assert.throws(() => bundle(cwd), /missing package node-pty/);
 });
 
 test("installed node-pty assets survive bundling byte-for-byte", { skip: process.platform !== "darwin" }, (t) => {
   const cwd = fixture(t);
-  cpSync(path.join(process.cwd(), "node_modules/node-pty"), path.join(cwd, "node_modules/node-pty"), { recursive: true });
+  rmSync(path.join(cwd, "node_modules/node-pty"), { recursive: true, force: true });
+  cpSync(path.join(process.cwd(), "node_modules/node-pty"), path.join(cwd, "node_modules/node-pty"), { recursive: true, dereference: true });
   const summary = bundle(cwd);
   for (const file of summary.bundledPtyNativeFiles) {
     const relative = path.relative(summary.nodeModulesPath, file);
     assert.deepEqual(readFileSync(file), readFileSync(path.join(cwd, "node_modules", relative)));
   }
+});
+
+test("sidecar dereferences pnpm links so the bundle survives a moved source tree", (t) => {
+  const cwd = fixture(t);
+  nativePair(cwd, "prebuilds/darwin-arm64");
+  const store = path.join(cwd, "node_modules/.pnpm/node-pty@1.1.0/node_modules/node-pty");
+  mkdirSync(path.dirname(store), { recursive: true });
+  cpSync(path.join(cwd, "node_modules/node-pty"), store, { recursive: true });
+  rmSync(path.join(cwd, "node_modules/node-pty"), { recursive: true, force: true });
+  symlinkSync(store, path.join(cwd, "node_modules/node-pty"));
+  const summary = bundle(cwd);
+  rmSync(path.join(cwd, "node_modules/.pnpm"), { recursive: true, force: true });
+  assert.equal(lstatSync(path.join(summary.nodeModulesPath, "node-pty")).isSymbolicLink(), false);
+  assert.match(readFileSync(path.join(summary.nodeModulesPath, "node-pty/package.json"), "utf8"), /node-pty/);
 });
 
 test("signed distribution reports native signature failures even when secrets are present", (t) => {
@@ -137,7 +153,8 @@ test("signed distribution reports native signature failures even when secrets ar
 
 test("bundled native PTY can spawn an actual terminal with the bundled Node", { skip: process.platform !== "darwin" }, (t) => {
   const cwd = fixture(t);
-  cpSync(path.join(process.cwd(), "node_modules/node-pty"), path.join(cwd, "node_modules/node-pty"), { recursive: true });
+  rmSync(path.join(cwd, "node_modules/node-pty"), { recursive: true, force: true });
+  cpSync(path.join(process.cwd(), "node_modules/node-pty"), path.join(cwd, "node_modules/node-pty"), { recursive: true, dereference: true });
   const summary = bundleStudioDesktopSidecar({ cwd });
   const script = `const pty = require(${JSON.stringify(path.join(summary.nodeModulesPath, "node-pty"))});
     const child = pty.spawn('/bin/sh', ['-c', 'test -t 0 && test -t 1 && printf bundled-pty-ok'], { cols: 80, rows: 24, env: process.env });

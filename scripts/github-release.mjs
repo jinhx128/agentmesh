@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync, copyFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
+import { verifyPackagedApp } from "./verify-packaged-app.mjs";
 import {
   createUpdaterMetadata,
   normalizePackedTarballAsset,
@@ -59,6 +60,13 @@ if (!args.skipBuild) {
   ], { env: signingEnv });
 }
 
+// Only assets that boot from the final DMG may be uploaded. The check copies the
+// app outside the repository and starts its bundled runtime, which fails on a
+// missing or externally linked dependency.
+if (process.platform === "darwin" && !args.skipColdStart) {
+  await verifyDmgColdStart();
+}
+
 prepareAssets();
 
 if (args.prepareOnly) {
@@ -68,6 +76,27 @@ if (args.prepareOnly) {
 
 publishRelease();
 verifyRelease({ compareLocal: true });
+
+async function verifyDmgColdStart() {
+  const dmg = path.join(
+    root,
+    "apps/studio-desktop/src-tauri/target/debug/bundle/dmg",
+    `AgentMesh_${version}_aarch64.dmg`,
+  );
+  assertFile(dmg);
+  const mountPoint = mkdtempSync(path.join(os.tmpdir(), "agentmesh-dmg-"));
+  try {
+    const attach = spawnSync("hdiutil", ["attach", "-nobrowse", "-readonly", "-mountpoint", mountPoint, dmg], { encoding: "utf-8" });
+    if (attach.status !== 0) throw new Error(`Could not mount ${dmg}: ${attach.stderr || attach.stdout}`);
+    const app = path.join(mountPoint, "AgentMesh.app");
+    if (!existsSync(app)) throw new Error(`DMG does not contain AgentMesh.app: ${dmg}`);
+    const result = await verifyPackagedApp(app);
+    console.log(`Cold start verified: v${result.version}, ${result.tools} provider tools`);
+  } finally {
+    spawnSync("hdiutil", ["detach", mountPoint, "-force"], { encoding: "utf-8" });
+    rmSync(mountPoint, { recursive: true, force: true });
+  }
+}
 
 function prepareAssets() {
   mkdirSync(distDir, { recursive: true });
@@ -382,6 +411,7 @@ function parseArgs(input) {
     prepareOnly: false,
     repo: undefined,
     skipBuild: false,
+    skipColdStart: false,
     verifyOnly: false,
   };
   for (let index = 0; index < input.length; index += 1) {
@@ -431,6 +461,7 @@ Options:
   --prepare-only       Build release assets and checksums without touching GitHub.
   --repo <owner/name>  GitHub repository. Defaults to GITHUB_REPOSITORY or jinhx128/agentmesh.
   --skip-build         Reuse existing build output and DMG when preparing assets.
+  --skip-cold-start    Skip the macOS gate that boots the packaged app from the DMG. Recovery only.
   --verify-only        Verify the GitHub Release and uploaded assets only.
   --help               Show this help.
 `);

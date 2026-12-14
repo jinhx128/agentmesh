@@ -548,7 +548,7 @@ function macOsRpathLibnodeNames(nodePath: string): string[] {
 }
 
 function isTypeScriptSourceFile(filePath: string): boolean {
-  return /\.(?:ts|tsx|mts|cts)$/.test(filePath) && !/\.d\.ts$/.test(filePath);
+  return /\.(?:ts|tsx|mts|cts)$/.test(filePath) && !/\.d\.(?:ts|mts|cts)$/.test(filePath);
 }
 
 function escapeRegExp(value: string): string {

@@ -3,9 +3,11 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -75,6 +77,7 @@ export function bundleStudioDesktopSidecar(options: {
   writeFileSync(paths.launcherPath, launcherScript(), { mode: 0o755 });
   chmodSync(paths.launcherPath, 0o755);
   const bundledRuntimeDependencyCount = bundleRuntimeNodeModules(cwd, paths.nodeModulesPath);
+  assertBundledRuntimeDependencies(paths.nodeModulesPath);
   const bundledPtyNativeFiles = prepareBundledPtyNativeFiles(paths.nodeModulesPath, paths.targetTriple);
 
   return {
@@ -203,6 +206,45 @@ function bundleRuntimeNodeModules(cwd: string, targetNodeModulesPath: string): n
     console.warn(`[WARN] sidecar runtime dependencies include TypeScript sources (${copiedTypeScriptSources.length} files); this is expected for packages that ship sources alongside compiled outputs: ${copiedTypeScriptSources[0]}`);
   }
   return copied;
+}
+
+/** Reject a bundle that only works on the machine that built it: pnpm-style
+ * absolute links break once the app is copied, and a missing package fails at
+ * runtime startup instead of at packaging time. */
+function assertBundledRuntimeDependencies(nodeModulesPath: string): void {
+  const issues: string[] = [];
+  const root = realpathSync(nodeModulesPath);
+  for (const name of ["zod", "node-pty"]) {
+    const target = path.join(nodeModulesPath, name);
+    if (!existsSync(target)) {
+      issues.push(`missing package ${name}`);
+    } else if (lstatSync(target).isSymbolicLink()) {
+      issues.push(`${name} is still a symbolic link`);
+    }
+  }
+  const walk = (directory: string): void => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const target = path.join(directory, entry.name);
+      if (entry.isSymbolicLink()) {
+        let real: string;
+        try {
+          real = realpathSync(target);
+        } catch {
+          issues.push(`dangling link ${path.relative(nodeModulesPath, target)}`);
+          continue;
+        }
+        if (real !== root && !real.startsWith(`${root}${path.sep}`)) {
+          issues.push(`link escapes the bundle: ${path.relative(nodeModulesPath, target)} -> ${real}`);
+        }
+      } else if (entry.isDirectory()) {
+        walk(target);
+      }
+    }
+  };
+  walk(nodeModulesPath);
+  if (issues.length > 0) {
+    throw new Error(`sidecar runtime dependencies are not self-contained:\n${issues.slice(0, 10).join("\n")}`);
+  }
 }
 
 function isTypeScriptSourceFile(filePath: string): boolean {
