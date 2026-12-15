@@ -67,7 +67,9 @@ main() {
 
   gh auth status >/dev/null
 
-  node scripts/github-release.mjs "${publish_args[@]}"
+  # macOS ships bash 3.2: under `set -u`, an empty array expands as an unbound
+  # variable with "${publish_args[@]}". The +form keeps the no-argument call valid.
+  node scripts/github-release.mjs ${publish_args[@]+"${publish_args[@]}"}
 }
 
 main "$@"

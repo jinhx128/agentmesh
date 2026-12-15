@@ -203,6 +203,11 @@ test("release publish wrappers expose npm and GitHub one-command flows", () => {
     assert.match(githubScript, new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
   assert.doesNotMatch(githubScript, /release:github:verify/);
+  // macOS ships bash 3.2, where an empty array expands as an unbound variable under `set -u`:
+  // the published command must keep accepting zero arguments.
+  assert.match(githubScript, /\$\{publish_args\[@\]\+"\$\{publish_args\[@\]\}"\}/);
+  const githubHelp = spawnSync("bash", [path.join(root, "scripts", "publish-github-release.sh"), "--help"], { encoding: "utf-8" });
+  assert.equal(githubHelp.status, 0, githubHelp.stderr || githubHelp.stdout);
 
   const githubReleaseScript = readFileSync(path.join(root, "scripts", "github-release.mjs"), {
     encoding: "utf-8",
