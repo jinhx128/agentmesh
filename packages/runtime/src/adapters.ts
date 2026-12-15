@@ -71,6 +71,7 @@ export interface AgentConfig {
   prompt_arg?: string;
   output_file_arg?: string;
   stdin?: boolean;
+  lean_context?: boolean;
   disabled?: boolean;
   source_layer?: string;
   source_path?: string;
@@ -87,6 +88,7 @@ export interface AgentRegistrationInput {
   capabilities?: string[];
   label?: string;
   timeoutSeconds?: number;
+  leanContext?: boolean;
 }
 
 export interface AgentCallRuntimeTiming {
@@ -169,6 +171,7 @@ export function appendAgentRegistration(
     `reasoning_effort = ${tomlString(input.reasoningEffort ?? "high")}`,
     `capabilities = ${tomlArray(capabilities)}`,
     ...(input.timeoutSeconds === undefined ? [] : [`timeout_seconds = ${input.timeoutSeconds}`]),
+    ...(input.leanContext ? ["lean_context = true"] : []),
     'context_mode = "workspace-aware"',
     "",
   ];
@@ -416,6 +419,7 @@ function normalizeAgent(
     prompt_arg: optionalString(payload, "prompt_arg"),
     output_file_arg: optionalString(payload, "output_file_arg"),
     stdin: payload.stdin === true,
+    ...(payload.lean_context === true ? { lean_context: true } : {}),
     disabled: payload.disabled === true,
     source_layer: source?.source,
     source_path: source?.path,

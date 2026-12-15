@@ -27,6 +27,7 @@ export interface AgentRegistrationCandidateInput {
   capabilities?: string[];
   label?: string;
   timeoutSeconds?: number;
+  leanContext?: boolean;
 }
 
 export interface AgentRegistrationReadinessOptions {
@@ -67,6 +68,7 @@ export function buildAgentRegistrationCandidate(
     model: canonicalModel,
     reasoning_effort: reasoningEffort,
     ...(timeoutSeconds === undefined ? {} : { timeout_seconds: timeoutSeconds }),
+    ...(input.leanContext ? { lean_context: true } : {}),
   };
 }
 

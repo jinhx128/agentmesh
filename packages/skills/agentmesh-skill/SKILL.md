@@ -93,7 +93,10 @@ agentmesh call --agent <agent-id> --prompt-file /absolute/question.md --title "æ
   it ends, returns `call_id`, `status`, `exit_code`, `output`, and `stderr`.
   Use `--prompt` for short text, `--prompt-file` for a longer question,
   `--timeout-secs` to bound the wait, and `--json` whenever the result will be
-  used. `stderr` is provider startup noise, not the answer. `--output-file`
+  used. `stderr` is provider noise, not the answer: by default it is empty on
+  success and holds only the last lines on failure, with the full size in
+  `stderr_bytes` and the full text kept in the call record. Pass
+  `--stderr full` only when you must read all of it. `--output-file`
   must resolve inside the current workspace (cwd): a recorded call rejects
   paths that escape it, while `--no-record` skips both the check and the record.
 - Report `output` as that agent's answer and classify it with `calls mark` as
@@ -109,7 +112,7 @@ Studio is a read-only observer of call evidence and must not decide whether a
 result was used.
 
 Use `--json` for recorded direct calls whose result will be consumed. Read the
-`call_id`, `status`, `output`, and `stderr` fields from the response. After the
+`call_id`, `status`, `output`, and (on failure) `stderr` fields from the response. After the
 consumer has made a real downstream decision:
 
 ```bash

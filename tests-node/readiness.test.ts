@@ -287,7 +287,7 @@ test("Codex readiness falls back to a read-only model probe when interactive log
   assert.match(probeCommands[1], /--sandbox read-only --ephemeral/);
   assert.equal(
     readFileSync(stdinFile, "utf-8"),
-    "AgentMesh doctor authentication probe. Reply with OK. Do not access files or run commands.",
+    "AgentMesh connectivity check. Reply with OK. Do not access files or run commands.",
   );
 });
 
@@ -655,7 +655,7 @@ test("doctor readiness normalizes adapter aliases through shared invocation prep
   const log = readFileSync(logFile, "utf-8");
   assert.match(
     log,
-    /ARGS:--model gemini-2\.5-pro -p AgentMesh doctor authentication probe\. Reply with OK\./,
+    /ARGS:--model gemini-2\.5-pro -p AgentMesh connectivity check\. Reply with OK\./,
   );
   assert.doesNotMatch(log, /-m gemini-2\.5-pro/);
   assert.doesNotMatch(log, /STDIN:/);

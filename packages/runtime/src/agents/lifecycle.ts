@@ -32,6 +32,7 @@ export interface AgentCreateInput {
   capabilities?: string[];
   reasoningEffort?: string;
   timeoutSeconds?: number;
+  leanContext?: boolean;
   command?: string;
   args?: string[];
   env?: string[];
@@ -45,6 +46,7 @@ export interface AgentUpdateInput {
   capabilities?: string[];
   reasoningEffort?: string;
   timeoutSeconds?: number;
+  leanContext?: boolean;
   command?: string;
   args?: string[];
   env?: string[];
@@ -111,6 +113,7 @@ export function createAgentRegistration(
       capabilities: input.capabilities,
       label: input.label,
       timeoutSeconds: input.timeoutSeconds,
+      leanContext: input.leanContext,
     });
   } catch (error) {
     const message = errorMessage(error);
@@ -156,6 +159,7 @@ export function createAgentRegistration(
     capabilities: candidate.capabilities,
     label: candidate.label,
     timeoutSeconds: candidate.timeout_seconds,
+    leanContext: candidate.lean_context === true,
   });
 
   const lines = [
@@ -240,6 +244,7 @@ export function updateAgentRegistration(
       capabilities: input.capabilities ?? existingAgent.capabilities,
       label: input.label ?? existingAgent.label,
       timeoutSeconds: input.timeoutSeconds ?? existingAgent.timeout_seconds,
+      leanContext: input.leanContext ?? existingAgent.lean_context === true,
     });
   } catch (error) {
     const message = errorMessage(error);
@@ -289,6 +294,7 @@ export function updateAgentRegistration(
       capabilities: candidate.capabilities,
       label: candidate.label,
       timeoutSeconds: candidate.timeout_seconds,
+      leanContext: candidate.lean_context === true,
     });
     if (existingAgent.disabled) {
       setAgentRegistrationDisabled(targetConfigPath, candidate.id, true);

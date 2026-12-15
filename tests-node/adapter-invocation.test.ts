@@ -16,6 +16,8 @@ import { defineAdapterPlugin } from "../packages/runtime/src/adapters/plugin.js"
 import { probeAgentReadiness } from "../packages/runtime/src/doctor/readiness.js";
 import {
   AgentCallError,
+  appendAgentRegistration,
+  loadAgents,
   runAgentCallAsync,
   runAgentCallWithTiming,
 } from "../packages/runtime/src/adapters.js";
@@ -1219,3 +1221,51 @@ function commandAgentToml(agentId: string, command: string, extraLines: string[]
     "",
   ].join("\n");
 }
+
+test("lean_context keeps each built-in CLI's extensions off and leaves other agents untouched", t => {
+  const home = realpathSync(makeWorkspace()); t.after(() => rmSync(home, { recursive: true, force: true }));
+  writeFileSync(path.join(home, "config.toml"), "[mcp_servers.node_repl]\ncommand = \"node\"\n[mcp_servers.docs]\nurl = \"x\"\n");
+  const codex = prepareAdapterInvocation(builtInAgent("codex-cli", { lean_context: true, env: [`CODEX_HOME=${home}`] }), { prompt: "hi" });
+  const overrides = codex.command.flatMap((value, index) => codex.command[index - 1] === "-c" ? [value] : []);
+  for (const expected of ["features.plugins=false", "features.hooks=false", "skills.include_instructions=false", "mcp_servers.node_repl.enabled=false", "mcp_servers.docs.enabled=false"]) {
+    assert.ok(overrides.includes(expected), expected);
+  }
+  assert.equal(codex.command.at(-1), "-");
+  assert.equal(codex.stdin, "hi");
+
+  const claude = prepareAdapterInvocation(builtInAgent("claude-code-cli", { lean_context: true }), { prompt: "hi" });
+  assert.deepEqual(claude.command.slice(-4), ["--strict-mcp-config", "--disable-slash-commands", "--settings", JSON.stringify({ disableAllHooks: true })]);
+  const ownSettings = prepareAdapterInvocation(builtInAgent("claude-code-cli", { lean_context: true, args: ["-p", "--settings", "mine.json"] }), { prompt: "hi" });
+  assert.equal(ownSettings.command.filter(value => value === "--settings").length, 1);
+
+  const opencode = prepareAdapterInvocation(builtInAgent("opencode-cli", { lean_context: true }), { prompt: "hi" });
+  assert.equal(opencode.command.at(-1), "hi");
+  const config = JSON.parse(opencode.env?.OPENCODE_CONFIG_CONTENT ?? "{}");
+  assert.deepEqual(config.policies.map((policy: { action: string }) => policy.action), ["mcp.use", "plugin.use", "skill.use"]);
+  const ownConfig = prepareAdapterInvocation(builtInAgent("opencode-cli", { lean_context: true, env: ["OPENCODE_CONFIG_CONTENT={}"] }), { prompt: "hi" });
+  assert.equal(ownConfig.env?.OPENCODE_CONFIG_CONTENT, "{}");
+
+  const antigravity = prepareAdapterInvocation(builtInAgent("antigravity-cli", { lean_context: true }), { prompt: "hi" });
+  assert.ok(antigravity.command.includes("--disable-slash-commands"));
+  assert.deepEqual(antigravity.command.slice(-2), ["-p", "hi"]);
+
+  for (const adapterId of ["codex-cli", "claude-code-cli", "opencode-cli", "antigravity-cli"]) {
+    const full = prepareAdapterInvocation(builtInAgent(adapterId), { prompt: "hi" });
+    assert.ok(!full.command.includes("--strict-mcp-config") && !full.command.includes("features.plugins=false") && !full.command.includes("--disable-slash-commands"), adapterId);
+    assert.equal(full.env, undefined, adapterId);
+  }
+});
+
+test("lean_context round-trips through agent registration and rejects non-boolean values", t => {
+  const workspace = realpathSync(makeWorkspace()); t.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const configPath = path.join(workspace, "agentmesh.toml");
+  appendAgentRegistration(configPath, { agentId: "lean", adapter: "codex-cli", model: "m", leanContext: true });
+  appendAgentRegistration(configPath, { agentId: "full", adapter: "codex-cli", model: "m" });
+  const written = readFileSync(configPath, "utf8"), flag = written.indexOf("lean_context = true");
+  assert.ok(flag > written.indexOf("[agents.lean]") && flag < written.indexOf("[agents.full]") && written.lastIndexOf("lean_context") === flag);
+  const agents = loadAgents(configPath, workspace);
+  assert.equal(agents.lean.lean_context, true);
+  assert.equal(agents.full.lean_context, undefined);
+  writeFileSync(configPath, readFileSync(configPath, "utf8").replace("lean_context = true", 'lean_context = "yes"'));
+  assert.throws(() => loadAgents(configPath, workspace), /lean_context must be a boolean/);
+});

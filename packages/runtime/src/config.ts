@@ -1232,6 +1232,7 @@ function validateAgents(agents: Record<string, Record<string, unknown>>): void {
       "prompt_arg",
       "output_file_arg",
       "stdin",
+      "lean_context",
       "disabled",
       "context_mode",
     ]);
@@ -1248,6 +1249,9 @@ function validateAgents(agents: Record<string, Record<string, unknown>>): void {
     }
     if (agent.disabled !== undefined && typeof agent.disabled !== "boolean") {
       throw new Error(`agents.${agentId}.disabled must be a boolean`);
+    }
+    if (agent.lean_context !== undefined && typeof agent.lean_context !== "boolean") {
+      throw new Error(`agents.${agentId}.lean_context must be a boolean`);
     }
     validateInvocationTimeout(
       `agents.${agentId}.timeout_seconds`,

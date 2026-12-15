@@ -9,8 +9,8 @@ import {
 import { listAgents as listSdkAgents } from "@agentmesh/sdk";
 import { optionalInteger, optionValue, optionValues, positionalArgs } from "../flags.js";
 
-const AGENTS_ADD_USAGE = "usage: agentmesh agents add --adapter <adapter> --model <model-or-alias> [--timeout-seconds <n>] [--skip-verify]";
-const AGENTS_UPDATE_USAGE = "usage: agentmesh agents update <agent-id> [--adapter <adapter>] [--model <model-or-alias>] [--timeout-seconds <n>] [--skip-verify] [--reasoning-effort <value>] [--capability <capability> ...] [--label <label>]";
+const AGENTS_ADD_USAGE = "usage: agentmesh agents add --adapter <adapter> --model <model-or-alias> [--timeout-seconds <n>] [--lean-context on|off] [--skip-verify]";
+const AGENTS_UPDATE_USAGE = "usage: agentmesh agents update <agent-id> [--adapter <adapter>] [--model <model-or-alias>] [--timeout-seconds <n>] [--lean-context on|off] [--skip-verify] [--reasoning-effort <value>] [--capability <capability> ...] [--label <label>]";
 
 export function agentsList(args: string[], configPath?: string): number {
   const json = args.includes("--json");
@@ -32,6 +32,9 @@ export function agentsList(args: string[], configPath?: string): number {
     }
     if (agent.reasoning_effort) {
       details.push(`reasoning=${agent.reasoning_effort}`);
+    }
+    if (agent.lean_context) {
+      details.push("lean_context=on");
     }
     console.log(`${agent.id}\t${agent.label}\t${capabilities}\t${details.join("\t")}`);
   }
@@ -79,6 +82,11 @@ export function agentsAdd(args: string[], configPath?: string): number {
     console.error(AGENTS_ADD_USAGE);
     return 2;
   }
+  const leanContext = leanContextOption(args);
+  if (leanContext === null) {
+    console.error(AGENTS_ADD_USAGE);
+    return 2;
+  }
   return printLifecycleResult(createAgentRegistration({
     adapter,
     model,
@@ -86,8 +94,16 @@ export function agentsAdd(args: string[], configPath?: string): number {
     capabilities: optionValues(args, "--capability"),
     reasoningEffort: optionValue(args, "--reasoning-effort"),
     timeoutSeconds: optionalInteger(args, "--timeout-seconds"),
+    ...(leanContext === undefined ? {} : { leanContext }),
     skipVerify: args.includes("--skip-verify"),
   }, { configPath, cwd: process.cwd() }));
+}
+
+/** `--lean-context on|off`; undefined when absent, null when the value is invalid. */
+function leanContextOption(args: string[]): boolean | undefined | null {
+  const value = optionValue(args, "--lean-context");
+  if (value === undefined) return args.includes("--lean-context") ? null : undefined;
+  return value === "on" ? true : value === "off" ? false : null;
 }
 
 export function agentsUpdate(args: string[], configPath?: string): number {
@@ -96,7 +112,8 @@ export function agentsUpdate(args: string[], configPath?: string): number {
   }
   const positional = positionalArgs(args);
   const agentId = positional[0];
-  if (!agentId || positional.length !== 1) {
+  const leanContext = leanContextOption(args);
+  if (!agentId || positional.length !== 1 || leanContext === null) {
     console.error(AGENTS_UPDATE_USAGE);
     return 2;
   }
@@ -107,6 +124,7 @@ export function agentsUpdate(args: string[], configPath?: string): number {
     ...(args.includes("--capability") ? { capabilities: optionValues(args, "--capability") } : {}),
     ...(optionValue(args, "--reasoning-effort") ? { reasoningEffort: optionValue(args, "--reasoning-effort") } : {}),
     ...(optionalInteger(args, "--timeout-seconds") !== undefined ? { timeoutSeconds: optionalInteger(args, "--timeout-seconds") } : {}),
+    ...(leanContext === undefined ? {} : { leanContext }),
     skipVerify: args.includes("--skip-verify"),
   }, { configPath, cwd: process.cwd() }));
 }

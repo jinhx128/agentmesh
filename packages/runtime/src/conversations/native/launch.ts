@@ -5,6 +5,7 @@ import type { ConversationPermissionMode } from "@agentmesh/core";
 import { fileURLToPath } from "node:url";
 import type { ConversationImage } from "../image-input.js";
 import { parseJsonc } from "../route-identity.js";
+import { CODEX_EXTENSIONS_OFF, CODEX_SKILLS_OFF, codexMcpOff } from "../../adapters/lean.js";
 import { withWriteBoundary } from "./boundary.js";
 import type { WorkerStart } from "./protocol.js";
 
@@ -110,21 +111,8 @@ export function cacheEnv(state: string): Record<string, string> {
     PIP_CACHE_DIR: directory(cache, "pip"), YARN_CACHE_FOLDER: directory(cache, "yarn"), PNPM_HOME: directory(cache, "pnpm"), GOCACHE: directory(cache, "go") };
 }
 
-/** Codex config overrides that keep plugins, MCP, hooks, memories, sub-agents and the browser off. */
-const CODEX_OFF = ["notify=[]", "memories.use_memories=false", "memories.generate_memories=false", "features.memories=false", "features.external_agent_memory_import=false",
-  "features.hooks=false", "features.plugins=false", "features.plugin_discovery_prefetch=false", "features.remote_plugin=false", "features.apps=false",
-  "features.multi_agent_v2=false", "features.collab=false", "agents.enabled=false", "features.browser_use=false", "features.computer_use=false",
-  "features.image_generation=false", "features.goals=false",
-  // Members may ask the person a question; the answer goes back to the same call.
-  "tools.experimental_request_user_input.enabled=true"];
-const CODEX_SKILLS_OFF = ["skills.include_instructions=false", "skills.bundled.enabled=false", "features.skip_host_skill_discovery=true", "features.skill_search=false"];
-
-function codexMcpOff(source: string): string[] {
-  const config = path.join(source, "config.toml");
-  if (!existsSync(config)) return [];
-  const names = [...readFileSync(config, "utf8").matchAll(/^\s*\[mcp_servers\.([A-Za-z0-9_-]+)\]/gm)].map(match => match[1]);
-  return [...new Set(names)].map(name => `mcp_servers.${name}.enabled=false`);
-}
+/** Codex config overrides for members: extensions off, but members may ask the person a question and get the answer in the same call. */
+const CODEX_OFF = [...CODEX_EXTENSIONS_OFF, "tools.experimental_request_user_input.enabled=true"];
 
 function codexLaunch(input: NativeLaunchInput): NativeLaunch {
   const home = directory(input.state, "codex-home"), source = input.baseEnv.CODEX_HOME || path.join(os.homedir(), ".codex");
@@ -158,7 +146,10 @@ function claudeLaunch(input: NativeLaunchInput): NativeLaunch {
   // Before each page fetch Claude asks api.anthropic.com whether the domain is allowed; behind a model gateway
   // that lookup is often refused (403) and every fetch fails. Members allowed on the web skip it, as the other tools never had it.
   const web = input.web ?? input.network;
-  writeFileSync(settings, JSON.stringify({ ...routing, ...(web ? { skipWebFetchPreflight: true } : {}), ...(claudeSandbox ? { sandbox: { enabled: true, autoAllowBashIfSandboxed: !confirm, allowUnsandboxedCommands: false,
+  // Claude Code discovers CLAUDE.md up the directory tree, so a workspace under the home directory picks up the
+  // person's own ~/.claude/CLAUDE.md as a "project" instruction even when personal extensions are off.
+  const exclusions = input.userExtensions ? {} : { claudeMdExcludes: [path.join(user, "CLAUDE.md")] };
+  writeFileSync(settings, JSON.stringify({ ...routing, ...exclusions, ...(web ? { skipWebFetchPreflight: true } : {}), ...(claudeSandbox ? { sandbox: { enabled: true, autoAllowBashIfSandboxed: !confirm, allowUnsandboxedCommands: false,
     network: { allowedDomains: [] }, ...(input.level === "read-only" ? { filesystem: { denyWrite: [input.cwd] } } : {}) } } : {}) }), { mode: 0o600 });
   const permissionMode = input.level === "read-only" ? "plan" : confirm ? "default" : input.level === "full-access" ? "bypassPermissions" : "acceptEdits";
   // Claude's Bash tool keeps its scratch files under /tmp/claude-<uid> unless told otherwise; inside the write boundary that must be private.

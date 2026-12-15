@@ -20,7 +20,7 @@ import { recordCliWorkspaceActivity } from "../workspace-activity.js";
 export async function call(args: string[], configPath?: string): Promise<number> {
   const agentName = optionValue(args, "--agent");
   if (!agentName) {
-    console.error("usage: agentmesh call --agent <agent-id> [--prompt <text>] [--prompt-file <path>] [--output-file <path>] [--timeout-secs <n>] [--purpose <purpose>] [--title <title>] [--comparison-group <id>] [--json] [--no-record]");
+    console.error("usage: agentmesh call --agent <agent-id> [--prompt <text>] [--prompt-file <path>] [--output-file <path>] [--timeout-secs <n>] [--purpose <purpose>] [--title <title>] [--comparison-group <id>] [--json] [--no-record] [--stderr summary|full]");
     return 2;
   }
   if (agentName === "current") {
@@ -30,6 +30,11 @@ export async function call(args: string[], configPath?: string): Promise<number>
   }
   const noRecord = args.includes("--no-record");
   const json = args.includes("--json");
+  const stderrMode = optionValue(args, "--stderr") ?? "summary";
+  if (stderrMode !== "summary" && stderrMode !== "full") {
+    console.error("--stderr must be summary or full");
+    return 2;
+  }
   const outputFile = optionValue(args, "--output-file");
   if (!noRecord) {
     assertAgentMeshWorkspace(process.cwd());
@@ -73,7 +78,8 @@ export async function call(args: string[], configPath?: string): Promise<number>
       outputFile,
       timeoutSecs: optionalNumber(args, "--timeout-secs"),
     });
-    writeCapturedOutput(json ? undefined : result.stdout, result.stderr, outputFile);
+    const stderr = providerStderr(result.stderr, stderrMode, result.exitCode !== 0, created?.record.id);
+    writeCapturedOutput(json ? undefined : result.stdout, json ? undefined : stderr.text, outputFile);
     let completed: ReturnType<typeof completeCallRecord> | undefined;
     if (created) {
       const status: CallRecordStatus = result.exitCode === 0 ? "success" : "failed";
@@ -86,19 +92,20 @@ export async function call(args: string[], configPath?: string): Promise<number>
     }
     if (json) {
       console.log(JSON.stringify({
-        schema_version: 1,
+        schema_version: 2,
         call_id: completed?.id ?? null,
         status: completed?.status ?? (result.exitCode === 0 ? "success" : "failed"),
         result_status: completed?.result_status ?? null,
         exit_code: result.exitCode,
         output: result.stdout ?? "",
-        stderr: result.stderr ?? "",
+        ...stderr.json,
       }));
     }
     return result.exitCode;
   } catch (error) {
     const output = agentCallOutputFromError(error);
-    writeCapturedOutput(json ? undefined : output?.stdout, output?.stderr, outputFile);
+    const stderr = providerStderr(output?.stderr, stderrMode, true, created?.record.id);
+    writeCapturedOutput(json ? undefined : output?.stdout, json ? undefined : stderr.text, outputFile);
     let completed: ReturnType<typeof completeCallRecord> | undefined;
     if (created) {
       const timedOut = error instanceof AgentCallError && error.timedOut;
@@ -113,13 +120,13 @@ export async function call(args: string[], configPath?: string): Promise<number>
     }
     if (json) {
       console.log(JSON.stringify({
-        schema_version: 1,
+        schema_version: 2,
         call_id: completed?.id ?? null,
         status: completed?.status ?? "failed",
         result_status: completed?.result_status ?? null,
         exit_code: completed?.exit_code ?? null,
         output: output?.stdout ?? "",
-        stderr: output?.stderr ?? "",
+        ...stderr.json,
       }));
     }
     throw error;
@@ -136,6 +143,35 @@ function optionalNumber(args: string[], name: string): number | undefined {
     throw new Error(`${name} must be a number`);
   }
   return parsed;
+}
+
+const STDERR_TAIL_LINES = 40;
+const STDERR_TAIL_BYTES = 4096;
+
+/**
+ * Provider CLIs write their banner, the echoed prompt, every tool command and
+ * its output to stderr; a review often leaves several hundred KB there. The
+ * caller is usually another agent that reads both streams into its context,
+ * and the runtime replays at most 512 KiB of worker output, so by default the
+ * caller gets the size plus, on failure, the last lines. The call record keeps
+ * the full text.
+ */
+function providerStderr(raw: string | undefined, mode: "summary" | "full", failed: boolean, callId: string | undefined) {
+  const full = raw ?? "";
+  const bytes = Buffer.byteLength(full);
+  if (mode === "full" || bytes === 0) {
+    return { text: full, json: { stderr: full, stderr_bytes: bytes, stderr_truncated: false } };
+  }
+  let tail = "";
+  if (failed) {
+    const lines = full.replace(/\n$/, "").split("\n").slice(-STDERR_TAIL_LINES).join("\n");
+    const buffer = Buffer.from(lines);
+    tail = (buffer.byteLength > STDERR_TAIL_BYTES ? buffer.subarray(buffer.byteLength - STDERR_TAIL_BYTES).toString("utf8").replace(/^\uFFFD+/, "") : lines) + "\n";
+  }
+  const saved = callId ? `full text is in call record ${callId} (Studio run history)` : "not saved because of --no-record";
+  const truncated = tail !== (full.endsWith("\n") ? full : `${full}\n`);
+  const note = `[agentmesh] provider stderr: ${bytes} bytes${failed ? (truncated ? ", last lines above" : "") : " omitted"}; ${saved}\n`;
+  return { text: tail + note, json: { stderr: tail, stderr_bytes: bytes, stderr_truncated: truncated } };
 }
 
 function writeCapturedOutput(

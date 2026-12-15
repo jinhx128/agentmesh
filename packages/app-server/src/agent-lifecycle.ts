@@ -22,6 +22,7 @@ export interface StudioAgentSummary {
   disabled: boolean;
   model?: string;
   reasoning_effort?: string;
+  lean_context?: boolean;
   source_layer?: string;
   source_path?: string;
 }
@@ -48,6 +49,7 @@ export interface StudioAgentCreateRequest {
   capabilities?: string[];
   reasoning_effort?: string;
   timeout_seconds?: number;
+  lean_context?: boolean;
   command?: string;
   args?: string[];
   env?: string[];
@@ -60,6 +62,7 @@ export interface StudioAgentUpdateRequest {
   capabilities?: string[];
   reasoning_effort?: string;
   timeout_seconds?: number;
+  lean_context?: boolean;
   command?: string;
   args?: string[];
   env?: string[];
@@ -244,6 +247,9 @@ export function studioAgentLifecycleCommand(
       }
       command.push("--timeout-seconds", String(create.timeout_seconds));
     }
+    if (create.lean_context !== undefined) {
+      command.push("--lean-context", create.lean_context ? "on" : "off");
+    }
     if (create.command) {
       command.push("--command", safeValue(create.command, "command"));
     }
@@ -285,6 +291,9 @@ export function studioAgentLifecycleCommand(
       }
       command.push("--timeout-seconds", String(update.timeout_seconds));
     }
+    if (update.lean_context !== undefined) {
+      command.push("--lean-context", update.lean_context ? "on" : "off");
+    }
     if (update.command) {
       command.push("--command", safeValue(update.command, "command"));
     }
@@ -324,6 +333,7 @@ function runRuntimeAgentLifecycle(
       capabilities: create.capabilities,
       reasoningEffort: create.reasoning_effort,
       timeoutSeconds: create.timeout_seconds,
+      leanContext: create.lean_context,
       command: create.command,
       args: create.args,
       env: create.env,
@@ -342,6 +352,7 @@ function runRuntimeAgentLifecycle(
       capabilities: update.capabilities,
       reasoningEffort: update.reasoning_effort,
       timeoutSeconds: update.timeout_seconds,
+      leanContext: update.lean_context,
       command: update.command,
       args: update.args,
       env: update.env,
@@ -427,6 +438,7 @@ function studioAgentSummary(value: unknown): StudioAgentSummary | undefined {
     disabled,
     ...(stringValue(value.model) ? { model: stringValue(value.model) } : {}),
     ...(stringValue(value.reasoning_effort) ? { reasoning_effort: stringValue(value.reasoning_effort) } : {}),
+    ...(value.lean_context === true ? { lean_context: true } : {}),
     ...(stringValue(value.source_layer) ? { source_layer: stringValue(value.source_layer) } : {}),
     ...(stringValue(value.source_path) ? { source_path: stringValue(value.source_path) } : {}),
   };

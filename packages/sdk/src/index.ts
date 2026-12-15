@@ -189,6 +189,7 @@ export interface AgentMeshAgentSummary {
   prompt_arg?: string;
   output_file_arg?: string;
   stdin?: boolean;
+  lean_context?: boolean;
   disabled: boolean;
   status: "enabled" | "disabled";
   source_layer?: ConfigLayerKind;
@@ -1098,6 +1099,7 @@ function agentSummary(
       ? { output_file_arg: stringValue(payload.output_file_arg) }
       : {}),
     ...(payload.stdin === true ? { stdin: true } : {}),
+    ...(payload.lean_context === true ? { lean_context: true } : {}),
     ...(source ? { source_layer: source.source, source_path: source.path } : {}),
   };
 }

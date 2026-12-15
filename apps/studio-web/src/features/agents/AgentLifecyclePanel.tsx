@@ -3,6 +3,7 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   Group,
   Modal,
   MultiSelect,
@@ -101,6 +102,7 @@ export function AgentLifecyclePanel({
   const [model, setModel] = useState("");
   const [createModelCache, setCreateModelCache] = useState<AgentModelOptionCache>(() => emptyAgentModelOptionCache("idle"));
   const [reasoningEffort, setReasoningEffort] = useState("high");
+  const [leanContext, setLeanContext] = useState(false);
   const [agentName, setAgentName] = useState(suggestAgentLabel("codex-cli", "", "high"));
   const [agentNameTouched, setAgentNameTouched] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -197,6 +199,7 @@ export function AgentLifecyclePanel({
     setModel("");
     setCreateModelCache(emptyAgentModelOptionCache("idle"));
     setReasoningEffort("high");
+    setLeanContext(false);
     setAgentName(suggestAgentLabel(nextToolId, "", "high"));
     setAgentNameTouched(false);
   }
@@ -210,6 +213,7 @@ export function AgentLifecyclePanel({
       model: model.trim(),
       label: submittedAgentName,
       reasoning_effort: selectedTool.supportsReasoning ? effectiveReasoning : "none",
+      ...(leanContext ? { lean_context: true } : {}),
     };
     setBusyAction("create");
     setCreateError(undefined);
@@ -340,6 +344,7 @@ export function AgentLifecyclePanel({
             value={agentName}
             onChange={(event) => changeAgentName(event.currentTarget.value)}
           />
+          <LeanContextCheckbox checked={leanContext} onChange={setLeanContext}/>
           <Button type="button" disabled={busyAction !== null || !canCreate} onClick={() => void createAgent()}>
             {t("createAgent")}
           </Button>
@@ -452,6 +457,7 @@ export interface AgentEditableSummary {
   capabilities: string[];
   model?: string;
   reasoning_effort?: string;
+  lean_context?: boolean;
   source_layer?: string;
 }
 
@@ -568,6 +574,7 @@ export function AgentEditForm({
   const [modelCache, setModelCache] = useState<AgentModelOptionCache>(() => emptyAgentModelOptionCache("idle"));
   const [reasoningEffort, setReasoningEffort] = useState(() => agent?.reasoning_effort ?? "");
   const [capabilities, setCapabilities] = useState<string[]>(() => agent?.capabilities ?? []);
+  const [leanContext, setLeanContext] = useState(() => agent?.lean_context === true);
   const [submitError, setSubmitError] = useState<string | undefined>(undefined);
   const modelEntry = modelOptionCacheEntry(modelCache, adapter);
 
@@ -587,6 +594,7 @@ export function AgentEditForm({
     setModelCache(emptyAgentModelOptionCache("idle"));
     setReasoningEffort(agent.reasoning_effort ?? "");
     setCapabilities(agent.capabilities);
+    setLeanContext(agent.lean_context === true);
     setSubmitError(undefined);
   }, [
     agent?.id,
@@ -595,6 +603,7 @@ export function AgentEditForm({
     agent?.model,
     agent?.reasoning_effort,
     agent?.capabilities.join(","),
+    agent?.lean_context,
     opened,
   ]);
 
@@ -697,6 +706,7 @@ export function AgentEditForm({
         reasoning_effort: selectedTool.supportsReasoning
           ? effectiveReasoning
           : "none",
+        lean_context: leanContext,
       });
       showStudioSuccess("Agent 保存成功", label.trim() || agent.id);
     } catch (error) {
@@ -770,6 +780,7 @@ export function AgentEditForm({
         clearable
         onChange={setCapabilities}
       />
+      <LeanContextCheckbox checked={leanContext} onChange={setLeanContext}/>
       <Button type="button" disabled={busy || !canSubmit} onClick={() => void submit()}>
         {t("saveChanges")}
       </Button>
@@ -777,6 +788,11 @@ export function AgentEditForm({
       {submitError ? <Alert color="red" variant="light" role="alert">{submitError}</Alert> : null}
     </Stack>
   );
+}
+
+function LeanContextCheckbox({ checked, onChange }: { checked: boolean; onChange: (checked: boolean) => void }): ReactElement {
+  return <Checkbox data-studio-section="agent-lean-context" size="xs" checked={checked} onChange={(event) => onChange(event.currentTarget.checked)}
+    label="精简加载" description="直接调用和工作流里不加载这个 CLI 的 skills、插件、MCP 和 hooks，少花固定 token；个人与项目指令照常生效。"/>;
 }
 
 function agentToolSelectData(

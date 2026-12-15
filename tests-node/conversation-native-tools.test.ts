@@ -102,6 +102,9 @@ test("Claude keeps only the model route from user settings and uses its Bash san
   assert.deepEqual(settings.env, { ANTHROPIC_BASE_URL: "https://example.invalid" });
   assert.equal(settings.skipWebFetchPreflight, undefined, "offline: no page fetching to configure");
   assert.equal(settings.hooks, undefined);
+  // Claude discovers CLAUDE.md up the tree, so a workspace under the home directory also picks up the person's own
+  // ~/.claude/CLAUDE.md as a "project" instruction; it stays out unless personal extensions are on.
+  assert.deepEqual(settings.claudeMdExcludes, [path.join(os.homedir(), ".claude", "CLAUDE.md")]);
   assert.equal(settings.sandbox.enabled, true); assert.equal(settings.sandbox.autoAllowBashIfSandboxed, true);
   assert.deepEqual(settings.sandbox.network.allowedDomains, []);
   assert.equal(offline.env.CLAUDE_CONFIG_DIR, path.join(state, "claude"));
@@ -122,6 +125,10 @@ test("Claude keeps only the model route from user settings and uses its Bash san
   const confirm = nativeLaunch(input({ toolId: "claude-code-cli", network: false, confirm: true }));
   assert.equal(start(confirm).spec.permissionMode, "default"); assert.deepEqual(start(confirm).spec.allowedTools, []);
   assert.equal(JSON.parse(readFileSync(path.join(state, "claude-settings.json"), "utf8")).sandbox.autoAllowBashIfSandboxed, false);
+  // Personal extensions on: the user's CLAUDE.md loads as before and slash commands stay available.
+  const personal = nativeLaunch(input({ toolId: "claude-code-cli", userExtensions: true }));
+  assert.equal(start(personal).spec.extraArgs["disable-slash-commands"], undefined);
+  assert.equal(JSON.parse(readFileSync(path.join(state, "claude-settings.json"), "utf8")).claudeMdExcludes, undefined);
   assert.equal(start(nativeLaunch(input({ toolId: "claude-code-cli", session: { mode: "resume", sessionId: "c-1" } }))).session.mode, "resume");
 }));
 

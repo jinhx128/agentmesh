@@ -12,6 +12,7 @@ export interface StudioAgentSummary {
   disabled: boolean;
   model?: string;
   reasoning_effort?: string;
+  lean_context?: boolean;
   source_layer?: string;
   source_path?: string;
 }
@@ -39,6 +40,7 @@ export interface StudioAgentCreateRequest {
   capabilities?: string[];
   reasoning_effort?: string;
   timeout_seconds?: number;
+  lean_context?: boolean;
 }
 
 export interface StudioAgentUpdateRequest {
@@ -48,6 +50,7 @@ export interface StudioAgentUpdateRequest {
   capabilities?: string[];
   reasoning_effort?: string;
   timeout_seconds?: number;
+  lean_context?: boolean;
 }
 
 export interface StudioAgentLifecycleOperation {

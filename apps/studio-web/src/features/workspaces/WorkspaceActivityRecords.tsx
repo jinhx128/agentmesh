@@ -354,7 +354,6 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onO
       <header className="workspace-record-list-header">
         <div>
           {modeTabs}
-          <Text className="workspace-record-kicker">ACTIVITY HISTORY</Text>
           <Group gap="sm" align="baseline"><Text className="workspace-record-title">本机运行记录</Text><Badge variant="light">{records.length} 条</Badge></Group>
         </div>
         <TextInput className="workspace-record-search" aria-label="搜索运行记录" placeholder="搜索标题、工作空间、Agent 或 ID" value={query} onChange={event => setQuery(event.currentTarget.value)}/>
@@ -459,7 +458,6 @@ export function ActivityRecordDetail({ client, record, state, onOpenConversation
   return <aside className="workspace-record-detail-column" aria-label="运行记录详情">
     <header>
       <div>
-        <Text className="workspace-record-kicker">{record.kind === "call" ? "CALL DETAIL" : "RUN DETAIL"}</Text>
         <Text className="workspace-record-detail-title">{recordTitle(record)}</Text>
         <Text size="xs" c="dimmed">{record.workspaceLabel ?? record.workspaceId}{record.workspacePath ? ` · ${record.workspacePath}` : ""}</Text>
       </div>

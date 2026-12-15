@@ -16,7 +16,11 @@ import {
 import { lookupRuntimeAdapter } from "../adapters/registry.js";
 import { buildAgentProcessEnv } from "../process-env.js";
 
-const DOCTOR_AUTH_PROMPT = "AgentMesh doctor authentication probe. Reply with OK.";
+// Opus 5's safeguards intermittently flagged the old "doctor authentication
+// probe" wording once lean_context stopped loading slash commands/skills
+// (reproduced 7/9 with `--disable-slash-commands`, 0/4 without, real tasks
+// unaffected). This wording passed 5/5 under the same flags.
+const DOCTOR_AUTH_PROMPT = "AgentMesh connectivity check. Reply with OK.";
 const DEFAULT_DOCTOR_PROBE_TIMEOUT_SECS = 30;
 const DEFAULT_CODEX_PROBE_TIMEOUT_SECS = 60;
 const DOCTOR_HELP_TIMEOUT_SECS = 5;

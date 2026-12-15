@@ -39,6 +39,8 @@ test("each kind of turn gets only the instructions it can use", () => {
   const closing = buildConversationPrompt(closingValue, turn({ messageId: "close" }), context("close"));
   assert.doesNotMatch(closing.text, /Delegation actions:|You are the only coordinator|"permission":/);
   assert.match(closing.text, /coordinationSummary/); assert.match(closing.text, /Participants: \[\{"id":"lead","name":"gpt"\}/);
+  // The closing request carries each member's assignment, result and state; the graph and the budget reminder would repeat it.
+  assert.doesNotMatch(closing.text, /Delegations:|reserve one final summary call/);
   assert.match(closing.text, /about 800 to 1200 characters/);
 
   const review = buildConversationPrompt(value, turn({ participantId: "child", messageId: "dispatch", delegationId: "d", reviewTask: true }), context("dispatch"));

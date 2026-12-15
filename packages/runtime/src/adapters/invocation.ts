@@ -7,6 +7,7 @@ import type {
   AdapterPluginInvocation,
   AdapterPluginResultOutput,
 } from "./plugin.js";
+import { leanContextInvocation } from "./lean.js";
 import { lookupRuntimeAdapter } from "./registry.js";
 import type { AdapterSessionDirective, AdapterStructuredResult } from "./session.js";
 
@@ -22,6 +23,8 @@ export interface AdapterInvocationAgent {
   prompt_arg?: string;
   output_file_arg?: string;
   stdin?: boolean;
+  /** Leave the provider's skills, plugins, MCP servers and hooks off for direct calls. */
+  lean_context?: boolean;
 }
 
 export interface AdapterInvocationOptions {
@@ -131,17 +134,20 @@ export function prepareAdapterInvocation(
   options: AdapterInvocationOptions,
 ): PreparedAdapterInvocation {
   const metadata = lookupRuntimeAdapter(agent.adapter);
+  const agentEnv = prepareAdapterEnvironment(agent);
+  const lean = agent.lean_context && metadata.id !== "command" ? leanContextInvocation(metadata.id, agent.args, agentEnv) : undefined;
   const prepared =
     metadata.id === "command"
       ? prepareCommandInvocation(agent, options)
-      : prepareAiCliInvocation(agent, metadata.id, options);
+      : prepareAiCliInvocation(agent, metadata.id, options, lean?.args ?? []);
   if (agent.output_file_arg && options.outputFile) {
     prepared.command.push(agent.output_file_arg, options.outputFile);
   }
+  const env = lean && Object.keys(lean.env).length ? { ...lean.env, ...agentEnv } : agentEnv;
   return {
     adapterId: metadata.id,
     command: prepared.command,
-    env: prepareAdapterEnvironment(agent),
+    env,
     stdin: prepared.stdin,
     outputFile: options.outputFile,
     captureStdout: Boolean(options.outputFile && !agent.output_file_arg),
@@ -191,11 +197,12 @@ function prepareAiCliInvocation(
   agent: AdapterInvocationAgent,
   adapterId: string,
   options: AdapterInvocationOptions,
+  leanArgs: string[],
 ): { command: string[]; stdin?: string } {
   if (adapterId !== "antigravity-cli" && !agent.model) {
     throw new Error(`agent ${agent.id}: model is required for ${adapterId}`);
   }
-  const command = [agent.command, ...agent.args, ...modelArgs(adapterId, agent)];
+  const command = [agent.command, ...agent.args, ...modelArgs(adapterId, agent), ...leanArgs];
   const prompt = readPrompt(options.promptFile, options.prompt);
   if (adapterId === "antigravity-cli") {
     command.push("-p", prompt);

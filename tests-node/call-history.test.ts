@@ -205,14 +205,53 @@ test("agentmesh call json returns the recorded call id for caller-owned result d
     result_status: string;
     output: string;
     stderr: string;
+    stderr_bytes: number;
+    stderr_truncated: boolean;
   };
-  assert.equal(payload.schema_version, 1);
+  assert.equal(payload.schema_version, 2);
   assert.match(payload.call_id, /^call-\d{14}$/);
   assert.equal(payload.status, "success");
   assert.equal(payload.result_status, "unprocessed");
   assert.equal(payload.output, "candidate output\n");
-  assert.equal(payload.stderr, "provider note\n");
+  // Provider stderr stays out of the caller's context on success; the record keeps it.
+  assert.equal(payload.stderr, "");
+  assert.equal(payload.stderr_bytes, 14);
+  assert.equal(payload.stderr_truncated, true);
+  assert.doesNotMatch(result.stderr, /provider note/);
+  assert.equal(readFileSync(path.join(onlyCallDir(workspace), "stderr.txt"), "utf-8"), "provider note\n");
   assert.equal(readCallRecord(onlyCallDir(workspace)).id, payload.call_id);
+
+  const full = runCli(workspace, ["call", "--agent", "caller", "--prompt", "again", "--json", "--stderr", "full"]);
+  assert.equal(full.status, 0, full.stderr);
+  const fullPayload = JSON.parse(full.stdout) as { stderr: string; stderr_truncated: boolean };
+  assert.equal(fullPayload.stderr, "provider note\n");
+  assert.equal(fullPayload.stderr_truncated, false);
+});
+
+test("agentmesh call prints a stderr summary on success and the last lines on failure", () => {
+  const workspace = makeWorkspace();
+  test.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const noisy = path.join(workspace, "noisy-agent.sh");
+  writeExecutable(noisy, [
+    "#!/usr/bin/env bash",
+    "cat >/dev/null",
+    "for i in $(seq 1 100); do printf 'progress %s\\n' \"$i\" >&2; done",
+    "printf 'answer\\n'",
+    "exit \"${NOISY_EXIT:-0}\"",
+    "",
+  ].join("\n"));
+  writeCommandAgentConfig(workspace, "noisy", noisy, ["stdin = true"]);
+
+  const ok = runCli(workspace, ["call", "--agent", "noisy", "--prompt", "go"]);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(ok.stdout, "answer\n");
+  assert.doesNotMatch(ok.stderr, /progress/);
+  assert.match(ok.stderr, /provider stderr: \d+ bytes omitted; full text is in call record call-/);
+
+  const failed = runCli(workspace, ["call", "--agent", "noisy", "--prompt", "go"], { NOISY_EXIT: "3" });
+  assert.equal(failed.status, 3);
+  assert.doesNotMatch(failed.stderr, /progress 60\n/);
+  assert.match(failed.stderr, /progress 61\nprogress 62\n[\s\S]*progress 100\n\[agentmesh\] provider stderr: \d+ bytes, last lines above/);
 });
 
 test("agentmesh call default id uses call timestamp prefix", () => {

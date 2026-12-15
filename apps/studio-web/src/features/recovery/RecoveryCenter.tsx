@@ -146,7 +146,6 @@ export function RecoveryCenter({ client, modeTabs }: { client: StudioApiClient; 
         <header className="workspace-record-list-header">
           <div>
             {modeTabs}
-            <Text className="workspace-record-kicker">RECOVERY</Text>
             <Group gap="sm" align="baseline"><Text className="workspace-record-title">恢复中心</Text><Badge variant="light">{claims?.length ?? 0} 条</Badge></Group>
           </div>
           <TextInput className="workspace-record-search" aria-label="搜索许可记录" placeholder="搜索许可 ID、原因或目录" value={query} onChange={event => setQuery(event.currentTarget.value)}/>
@@ -210,7 +209,6 @@ export function RecoveryCenter({ client, modeTabs }: { client: StudioApiClient; 
       <aside className="workspace-record-detail-column" aria-label="执行占用详情">
         <header>
           <div>
-            <Text className="workspace-record-kicker">{activeId === "service" ? "BACKGROUND SERVICE" : "PERMIT DETAIL"}</Text>
             <Text className="workspace-record-detail-title">{activeId === "service" ? "后台服务" : active ? `许可 ${permitLabel(active.id)}` : "执行占用"}</Text>
             <Text size="xs" c="dimmed">{active ? active.id : activeId === "service" ? "本机共享 runtime 与 CLI 工作" : "从左侧选择一条记录核对"}</Text>
           </div>
