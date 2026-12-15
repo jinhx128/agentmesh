@@ -7,7 +7,7 @@ import path from "node:path";
 import { coordinationFixture } from "./fixtures/coordination.js";
 import { ConversationExecutor } from "../packages/runtime/src/conversations/executor.js";
 import { freezeConversationTurn } from "../packages/runtime/src/conversations/lifecycle.js";
-import { requestCloseStatus } from "../packages/runtime/src/conversations/request-close.js";
+import { closeConversationRequest, requestCloseStatus } from "../packages/runtime/src/conversations/request-close.js";
 import { primaryChangeStatus } from "../packages/runtime/src/conversations/primary-idle.js";
 import { assertDelegationWaitGraph } from "../packages/runtime/src/conversations/wait-graph.js";
 import { memberRemovalImpact } from "../packages/runtime/src/conversations/lifecycle.js";
@@ -162,3 +162,23 @@ test("explicitly enabled legacy classification may change a single recipient wit
   const message = f.api.store.read(f.value.workspaceId, f.value.id).transport!.messages[0];
   assert.equal(message.routing, undefined); assert.deepEqual(message.effectiveParticipantIds, ["b"]); assert.equal(message.intentStatus, "classified");
 }, { classifyMessages: true }));
+
+test("manual close records members whose assignment never started", () => coordinationFixture(async f => {
+  const sent = await send(f);
+  await f.api.update(f.value.workspaceId, f.value.id, v => {
+    const message = v.transport!.messages.find(m => m.id === sent.messageId)!;
+    message.executionId = "x-close";
+    (v as any).executions = [{ id: "x-close", rootMessageId: message.id, ownerParticipantId: "a", revision: 0, state: "active",
+      budget: { calls: 1, maxCalls: 8, elapsedMs: 0, maxDurationMs: 300000 },
+      delegations: [{ id: "step-b", parentId: null, ownerParticipantId: "b", reviewerParticipantId: null, request: "work", dependsOn: [], depth: 1, revision: 0,
+        state: "queued", inputMessageIds: [], dispatchMessageId: null, resultMessageId: null }],
+      resultMessageId: null, closingMessageId: null }];
+  }, "fixture.close-execution");
+  const current = f.api.store.read(f.value.workspaceId, f.value.id);
+  closeConversationRequest(current, { kind: "request.close", executionId: "x-close", expectedRequestRevision: 0 }, "close-1", path.join(f.root, "client-v1"));
+  const execution = current.executions![0];
+  assert.equal(execution.state, "cancelled");
+  const entry = execution.nonParticipation?.find(item => item.participantId === "b");
+  assert.match(entry?.reason ?? "", /分配已取消/);
+  assert.equal(execution.nonParticipation?.some(item => item.participantId === "a") ?? false, false);
+}));

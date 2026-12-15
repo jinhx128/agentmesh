@@ -48,43 +48,58 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
   const summarized = !!execution.closingMessageId && !!execution.resultMessageId && (closing?.deliveries?.some(d => d.outputMessageId === execution.resultMessageId)
     || result?.inputMessageIds?.includes(execution.closingMessageId));
   const failedSteps = execution.delegations.filter(d => d.state === "failed" || d.state === "cancelled");
-  const stepAttempt = (step: MessageExecution["delegations"][number]) => {
+  const stepAttempt = (step: MessageExecution["delegations"][number], participantId = step.ownerParticipantId) => {
     const dispatch = findMessage(step.dispatchMessageId);
-    const delivery = dispatch?.deliveries?.find(item => item.participantId === step.ownerParticipantId || item.participantId === step.reviewerParticipantId);
+    const delivery = dispatch?.deliveries?.find(item => item.participantId === participantId);
     return dispatch?.attempts?.find(item => item.id === delivery?.turnId);
   };
+  // A review that started and failed belongs to the reviewer, not to the member whose work it checked.
+  const reviewFailure = (step: MessageExecution["delegations"][number]) => !!step.reviewerParticipantId && step.state === "failed" && !!step.resultMessageId && !step.reviewMessageId;
+  const failingParticipant = (step: MessageExecution["delegations"][number]) => reviewFailure(step) ? step.reviewerParticipantId! : step.ownerParticipantId;
   const cliFailures = new Map<string, Set<string>>();
   for (const step of failedSteps) {
-    const receipt = stepAttempt(step);
+    const participantId = failingParticipant(step), receipt = stepAttempt(step, participantId);
     const reason = attemptCliReason(receipt);
     if (!reason || !receipt) continue;
-    const dispatch = findMessage(step.dispatchMessageId);
-    const id = dispatch?.deliveries?.find(d => d.turnId === receipt.id)?.participantId ?? step.ownerParticipantId;
     const ids = cliFailures.get(reason) ?? new Set<string>();
-    ids.add(id); cliFailures.set(reason, ids);
+    ids.add(participantId); cliFailures.set(reason, ids);
   }
-  const failedAttempt = failedSteps.length === 1 ? stepAttempt(failedSteps[0]) : undefined;
-  const failedNames = [...new Set(failedSteps.map(d => member(d.ownerParticipantId)))].join("、");
-  const missingNames = execution.nonParticipation?.map(p => member(p.participantId)).join("、");
-  const involvedCount = new Set([execution.ownerParticipantId, ...execution.delegations.flatMap(step => [step.ownerParticipantId, ...(step.reviewerParticipantId ? [step.reviewerParticipantId] : [])])]).size;
-  const skippedCount = execution.nonParticipation?.length ?? 0;
+  const failedAttempt = failedSteps.length === 1 ? stepAttempt(failedSteps[0], failingParticipant(failedSteps[0])) : undefined;
+  const failedNames = [...new Set(failedSteps.map(step => member(failingParticipant(step))))].join("、");
+  const delivery = source?.deliveries?.find(item => item.participantId === execution.ownerParticipantId);
+  const closingDelivery = closing?.deliveries?.find(item => item.participantId === execution.ownerParticipantId);
+  const attempt = (closing?.status === "failed" && closing.attempts?.find(item => item.id === closingDelivery?.turnId)) || source?.attempts?.find(item => item.id === delivery?.turnId);
+  // Participation comes from the runtime's receipt-derived record: every addressed member is either
+  // listed in nonParticipation or took part, so both counts stay mutually exclusive without the UI
+  // re-deriving preflight/adapter state.
+  const missing = execution.nonParticipation ?? [];
+  const missingNames = missing.map(p => member(p.participantId)).join("、");
+  const skippedCount = missing.length;
+  const addressed = new Set([execution.ownerParticipantId, ...(source?.addressedParticipantIds
+    ?? execution.delegations.flatMap(step => [step.ownerParticipantId, ...(step.reviewerParticipantId ? [step.reviewerParticipantId] : [])]))]);
+  // The coordinator is the one member the runtime never lists in nonParticipation: its own receipt
+  // decides whether it started. An absent receipt (older records, partial pages) keeps the count.
+  const coordinatorStarted = !attempt || !(attempt.unspawned && attempt.startedAt === null && (attempt.state === "failed" || attempt.state === "cancelled"));
+  const involvedCount = Math.max(0, addressed.size - skippedCount - (coordinatorStarted ? 0 : 1));
+  // "主 Agent 直接完成" only describes a frozen auto round that finished with no assignments.
+  const autoRound = source?.routing?.mode === "coordinated" && source.routing.coordinatorAutoParticipation === true;
+  const independentRound = execution.delegations.length === 0 && skippedCount > 0 && execution.state === "completed" && autoRound;
   // When several assignments fail, the original message's receipt belongs to the coordinator.
   let detailId: string | undefined = execution.rootMessageId;
   if (closing?.status === "failed") detailId = closing.id;
   else if (failedSteps.length === 1) detailId = failedSteps[0].dispatchMessageId ?? detailId;
   else if (failedSteps.length > 1 && source?.status !== "failed" && source?.status !== "unknown") detailId = undefined;
   if (selectedReceipt && failedSteps.some(step => step.dispatchMessageId === selectedReceipt)) detailId = selectedReceipt;
-  const delivery = source?.deliveries?.find(item => item.participantId === execution.ownerParticipantId);
-  const closingDelivery = closing?.deliveries?.find(item => item.participantId === execution.ownerParticipantId);
-  const attempt = (closing?.status === "failed" && closing.attempts?.find(item => item.id === closingDelivery?.turnId)) || source?.attempts?.find(item => item.id === delivery?.turnId);
   const failureCode = execution.state === "failed" ? attempt?.code : undefined;
   const target = conversation.participants.find(p => p.id === execution.ownerParticipantId);
   const unavailable = failureCode === "NATIVE_SESSION_UNAVAILABLE" || failureCode === "NATIVE_BINDING_MISSING";
   const replacementPending = replacementScheduled || !!target?.pendingConfig?.replaceSession || !!attempt && !!target && target.sessionEpoch > attempt.epoch;
   const canReplace = unavailable && !!target?.enabled && !!target.profile && target.sessionEpoch === attempt?.epoch && !target.pendingConfig && !replacementPending;
   const cancellationCode = execution.state === "cancelled" ? attempt?.code : undefined;
+  const failedReview = failedSteps.length === 1 && reviewFailure(failedSteps[0]);
   const missingResult = summarized && failedNames ? failedAttempt?.code === "PROVIDER_RESPONSE_INVALID"
-    ? `${failedNames} 的回复未能解析，本次汇总未包含它的结果。` : failedAttempt?.code === "timeout" ? `${failedNames} 超时，未交回最终回复。` : `本次汇总缺少 ${failedNames} 的结果。` : undefined;
+    ? `${failedNames} 的${failedReview ? "复核结果" : "回复"}未能解析，本次汇总未包含它的结果。` : failedAttempt?.code === "timeout" ? `${failedNames} 超时，未交回${failedReview ? "复核结论" : "最终回复"}。`
+    : `本次汇总缺少 ${failedNames} 的${failedReview ? "复核结果" : "结果"}。` : undefined;
   const route = source?.routing?.mode === "coordinated" ? source.routing : undefined;
   const canCoordinateRetry = !superseded && !execution.manualClose && execution.state === "failed" && failedSteps.length > 0 && !!route;
   const retryMember = route?.version === 2 ? conversation.participants.find(p => p.id === route.coordinatorParticipantId) : undefined;
@@ -145,7 +160,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
   }
   // Members whose reason is already printed above the details.
   const cliShown = new Set([...shownFailures.values()].flatMap(ids => [...ids]));
-  const coveredByCli = failedSteps.length > 0 && failedSteps.every(step => cliShown.has(step.ownerParticipantId));
+  const coveredByCli = failedSteps.length > 0 && failedSteps.every(step => cliShown.has(failingParticipant(step)));
   const showNotice = !!notice && !compactFailure && !(missingResult && coveredByCli);
   const open = log ? log.open : detailsOpen ?? (!superseded && !showNotice && cliFailures.size === 0);
   const readOnly = !!superseded || !!summarized && failedSteps.some(step => step.dispatchMessageId === detailId);
@@ -185,22 +200,30 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     {terminal && <div id={`execution-details-${execution.id}`} className={`execution-detail-body${log ? " is-log" : ""}`} hidden={!open}>
     {log && open && <RoundActivityList records={log.records} member={log.member}/>}
     {/* The log already lists each member's steps; keep the member list only for what it adds. */}
-    {!!execution.delegations.length && (!log || failedSteps.length > 1 || !!execution.nonParticipation?.length) && <ul>{execution.delegations.map(step => {
+    {!!execution.delegations.length && (!log || failedSteps.length > 1 || missing.length > 0) && <ul>{execution.delegations.map(step => {
       const dispatchId = step.dispatchMessageId;
-      const receipt = step.state === "failed" ? stepAttempt(step) : undefined;
+      const failure = reviewFailure(step), failedBy = failingParticipant(step);
       // A reason printed above is not repeated here.
+      const receipt = step.state === "failed" && !failure ? stepAttempt(step, step.ownerParticipantId) : undefined;
       const reason = cliShown.has(step.ownerParticipantId) ? undefined : attemptCliReason(receipt) ?? (receipt?.code === "NATIVE_BINDING_CONFIG_CHANGED" ? "工具配置与原会话不匹配，本次未启动"
         : receipt?.code ? deliveryExplanation(receipt.state, receipt.code) : undefined);
-      const state = ({ queued: "排队中", running: "处理中", waiting: "等待成员回复", reviewing: "复核中", changes_requested: "待修改", done: "已回复", failed: "未完成", cancelled: "已取消" })[step.state];
-      return <li key={step.id}><strong>{member(step.ownerParticipantId)}</strong> · {state}{step.failureCode === "DELEGATION_DEPENDENCY_FAILED" && "（前置分工未完成）"}
+      const reviewerReceipt = failure ? stepAttempt(step, step.reviewerParticipantId!) : undefined;
+      const reviewerReason = failure && !cliShown.has(step.reviewerParticipantId!) ? attemptCliReason(reviewerReceipt) ?? (reviewerReceipt?.code ? deliveryExplanation(reviewerReceipt.state, reviewerReceipt.code) : undefined) : undefined;
+      const state = ({ queued: "排队中", running: "处理中", waiting: "等待成员回复", reviewing: "复核中", changes_requested: "待修改", done: "已回复", failed: "未完成", cancelled: "已取消" })[failure ? "done" : step.state];
+      return [<li key={step.id}><strong>{member(step.ownerParticipantId)}</strong> · {state}{step.failureCode === "DELEGATION_DEPENDENCY_FAILED" && "（前置分工未完成）"}
         {reason && <span className="execution-step-reason">{reason}</span>}
-        {failedSteps.length > 1 && dispatchId && step.state === "failed" && onDetails && <button type="button" className="info-inline-action" aria-pressed={detailId === dispatchId}
-          aria-label={`查看 ${member(step.ownerParticipantId)} 的回执`} onClick={() => { setSelectedReceipt(dispatchId); onSelectReceipt?.(summarized || superseded ? undefined : dispatchId); }}>查看回执</button>}
-      </li>;
-    })}{execution.nonParticipation?.map(item => <li key={item.participantId}>{member(item.participantId)} · 未参与：{item.reason}</li>)}</ul>}
+        {failedSteps.length > 1 && dispatchId && step.state === "failed" && !failure && onDetails && <button type="button" className="info-inline-action" aria-pressed={detailId === dispatchId}
+          aria-label={`查看 ${member(failedBy)} 的回执`} onClick={() => { setSelectedReceipt(dispatchId); onSelectReceipt?.(summarized || superseded ? undefined : dispatchId); }}>查看回执</button>}
+      </li>,
+      ...(failure ? [<li key={`${step.id}:review`}><strong>{member(step.reviewerParticipantId!)}</strong> · 复核未完成
+        {reviewerReason && <span className="execution-step-reason">{reviewerReason}</span>}
+        {failedSteps.length > 1 && dispatchId && onDetails && <button type="button" className="info-inline-action" aria-pressed={detailId === dispatchId}
+          aria-label={`查看 ${member(step.reviewerParticipantId!)} 的回执`} onClick={() => { setSelectedReceipt(dispatchId); onSelectReceipt?.(summarized || superseded ? undefined : dispatchId); }}>查看回执</button>}
+      </li>] : [])];
+    })}{missing.filter(item => !execution.delegations.some(step => step.ownerParticipantId === item.participantId)).map(item => <li key={item.participantId}>{member(item.participantId)} · 未参与：{item.reason}</li>)}</ul>}
     {compactFailure && notice && !(failureCode === "PROVIDER_RESPONSE_INVALID" && detailId && renderEvidence) && <p>{notice}</p>}
     {detailId && renderEvidence?.(detailId, readOnly, reasonShown)}
-    <Text size="xs" title={execution.id}>已用 {execution.budget.calls}/{execution.budget.maxCalls} 次调用 · 本轮参与 {involvedCount} 人{skippedCount ? ` · 跳过 ${skippedCount} 人` : ""} · 本轮用时 {formatElapsed(execution.budget.elapsedMs)}</Text></div>}
+    <Text size="xs" title={execution.id}>已用 {execution.budget.calls}/{execution.budget.maxCalls} 次调用 · 本轮参与 {involvedCount} 人{independentRound ? "（主 Agent 直接完成）" : ""}{skippedCount ? ` · 跳过 ${skippedCount} 人` : ""} · 本轮用时 {formatElapsed(execution.budget.elapsedMs)}</Text></div>}
     {error && <Alert color="orange">{error}</Alert>}
     <Modal opened={replaceConfirm} onClose={() => { if (!busy) setReplaceConfirm(false); }} title={`为 ${target?.name ?? "该成员"} 新建工具会话？`} size="var(--studio-dialog-confirm)" centered><Stack><Text size="sm">原工具会话当前无法读取。新会话将在下次发送时启用，旧工具内部的记忆可能无法保留；公开聊天记录与已授权的内容范围保留。当前消息不会自动重发。</Text><Group justify="flex-end"><Button variant="default" disabled={busy} onClick={() => setReplaceConfirm(false)}>保留原会话</Button><Button loading={busy} disabled={!canReplace || frozen} onClick={() => void replace()}>确认新建</Button></Group></Stack></Modal>
   </div>;

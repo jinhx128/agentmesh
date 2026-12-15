@@ -922,6 +922,9 @@
   .new-conversation-mode-desc{flex:1 1 auto;min-width:0;white-space:normal}
 }
 .new-conversation-member-flags{display:flex;align-items:center;gap:4px;flex:none}
+/* The roster's remove control sits inline in the flags column; the tab-item rule above would keep it hidden. */
+.new-conversation-member-row .new-conversation-member-remove{position:static;transform:none;opacity:1}
+.new-conversation-member-row .new-conversation-member-remove:hover{background:var(--studio-danger-1);color:var(--studio-danger-7)}
 .new-conversation-member-remove{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border:0;border-radius:var(--studio-radius-sm);background:transparent;color:var(--studio-n-6);font-size:16px;line-height:1;cursor:pointer;transition:all .12s;padding:0}
 .new-conversation-member-remove:hover{background:var(--studio-n-2);color:var(--studio-n-8)}
 .new-conversation-member-remove:active{background:var(--studio-n-3)}
@@ -973,7 +976,10 @@
 .workspace-record-pager{flex-wrap:wrap;row-gap:8px;padding:10px 12px}
 .workspace-record-list-header>div .mantine-Group-root{flex-wrap:wrap;row-gap:4px}
 /* Each day is a header bar with its records indented beneath a guide line; a header folds its day. */
-.workspace-record-batchbar{padding:0 14px 8px;min-height:30px}
+.workspace-record-batchbar{padding:2px 14px 10px;min-height:36px;align-items:center}
+.workspace-record-batchbar-actions{flex:none;align-items:center}
+.workspace-record-batchbar .mantine-Button-root{font-weight:600}
+.workspace-record-batchbar-hint{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .workspace-record-date-group + .workspace-record-date-group{margin-top:6px}
 .workspace-record-date-header{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:6px;padding:4px 0;background:#fff}
 .workspace-record-date-header .mantine-Checkbox-root{padding-left:8px}

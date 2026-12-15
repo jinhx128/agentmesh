@@ -5,6 +5,7 @@ import type { Conversation, ConversationCommand } from "@agentmesh/core";
 import { readStorageFile } from "../fs/transactions.js";
 import { invocationProcessGroupGone } from "../invocations/process.js";
 import { ConversationControlError } from "./control-error.js";
+import { refreshParticipation } from "./message-executions.js";
 
 function exitProof(value: Conversation, turn: NonNullable<Conversation["turns"]>[number], root: string): string | null {
   // Provider exit precedes runtime file actions, delivery ack and binding settlement.
@@ -52,6 +53,8 @@ export function closeConversationRequest(value: Conversation, command: Extract<C
   if (execution) {
     execution.manualClose = receipt; execution.state = "cancelled"; execution.revision++; delete execution.pendingControl;
     for (const d of execution.delegations) if (!["done", "failed", "cancelled"].includes(d.state)) { d.state = "cancelled"; d.failureCode = "REQUEST_MANUALLY_CLOSED"; d.revision++; }
+    // Closing cancels unfinished assignments; the round's participation record must follow.
+    refreshParticipation(value, execution);
   } else {
     work!.manualClose = receipt; work!.goal.state = "cancelled"; work!.goal.revision++; delete work!.pendingControl;
     for (const t of work!.tasks) if (!["done", "failed", "cancelled"].includes(t.state)) { t.state = "cancelled"; t.revision++; }

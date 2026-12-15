@@ -72,7 +72,11 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     const attachmentHint = staleSelection ? staleNotice : attachmentRecipients.length > 1
         ? `附件需授权给：${attachmentRecipients.map(id => members.find(member => member.id === id)?.name).join("、")}；可在附件图标中核对。`
         : "添加图片或文件，也可拖入或粘贴图片";
-    const routingLabel = staleSelection ? staleNotice : coordinator ? coordinatedLabel(conversation, participantIds, coordinator)
+    // The round only freezes auto participation when coordination is on and the primary leads several
+    // members; both switches can be set independently, so mirror the runtime's condition here.
+    const autoCandidates = conversation.primaryCoordination === true && conversation.coordinatorAutoParticipation === true && participantIds.length > 1
+        && participantIds.some(id => id !== conversation.primaryParticipantId);
+    const routingLabel = staleSelection ? staleNotice : coordinator ? coordinatedLabel(conversation, participantIds, coordinator, autoCandidates)
         : `本会话 · ${attachmentRecipients.map(id => members.find(member => member.id === id)?.name ?? "已退出成员").join("、")} 接收`;
     const { participantId: focusedMember } = useReplyFocus();
     const liveContext = activeContextUsage(conversation, participantIds, focusedMember);

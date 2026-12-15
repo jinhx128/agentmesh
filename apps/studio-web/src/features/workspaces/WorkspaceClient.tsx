@@ -387,18 +387,33 @@ export function WorkspaceClient() {
             setBusy(false);
         }
     };
-    const showRecords = async () => {
-        setError(undefined); setRecords([]); setRecordsLoading(true);
+    // A late record response must not overwrite a newer list or reopen the page the user left.
+    const recordsRequest = useRef(0), recordsOpen = useRef(false);
+    useEffect(() => { recordsOpen.current = records !== undefined; }, [records]);
+    const loadRecords = async (mode: "show" | "refresh") => {
+        const request = ++recordsRequest.current;
+        if (mode === "show") { setError(undefined); setRecords([]); }
+        setRecordsLoading(true);
         try {
-            setRecords(await loadAllActivityRecords(client));
+            const listed = await loadAllActivityRecords(client);
+            // Records name their workspace when the runtime provides it; older runtimes only send the id,
+            // so fill the label and path from the workspace registry this window already reads.
+            const next = listed.map(record => {
+                if (record.workspaceLabel && record.workspacePath) return record;
+                const workspace = workspaces.find(item => item.id === record.workspaceId);
+                return workspace ? { ...record, workspaceLabel: record.workspaceLabel ?? workspace.label, workspacePath: record.workspacePath ?? workspace.path } : record;
+            });
+            if (request === recordsRequest.current && recordsOpen.current) { setRecords(next); if (mode === "refresh") setError(undefined); }
         }
         catch (failure) {
-            setError(errorText(failure));
+            if (request === recordsRequest.current && recordsOpen.current) setError(errorText(failure));
         }
         finally {
-            setRecordsLoading(false);
+            if (request === recordsRequest.current) setRecordsLoading(false);
         }
     };
+    const showRecords = () => loadRecords("show");
+    const refreshRecords = () => loadRecords("refresh");
     const loadEvidence = useCallback(async (id: string) => {
         const pending = pendingReceipts.current;
         if (pending.has(id)) return;
@@ -487,7 +502,7 @@ export function WorkspaceClient() {
         setWorkspaceId(scope); setSelected(id); setCreating(false); setManual(false); setSettings(false); setRecords(undefined);
         window.dispatchEvent(new CustomEvent("agentmesh:conversation-opened", { detail: { workspaceId: scope ?? workspaceId, conversationId: id } })); }} onCreate={scope => void startCreate(scope)} onHome={() => { setRecords(undefined); setSettings(false); setManual(false); }} onRecords={() => { setManual(false); setSettings(false); setRecordsTab("history"); void showRecords(); }} onManual={() => { setManual(value => !value); setSettings(false); setRecords(undefined); }} onSettings={() => { setSettings(value => !value); setManual(false); setRecords(undefined); }} busy={busy} error={error} inlineConnection={!settings && !manual && !records && !creating && !!selected} panelFocus={attachmentFocus} panelKey={current && !creating ? JSON.stringify([current.workspaceId, current.id, current.executionRootId]) : undefined} toolbarAction={records && recordsTab === "history" && recordDetailAction ? <Button className="workspace-toolbar-panel" size="compact-xs" variant="subtle" aria-label={recordDetailAction.collapsed ? "展开运行记录详情" : "收起运行记录详情"} title={recordDetailAction.collapsed ? "展开运行记录详情" : "收起运行记录详情"} aria-pressed={!recordDetailAction.collapsed} onClick={recordDetailAction.toggle}><DetailPanelIcon collapsed={recordDetailAction.collapsed}/></Button> : undefined} panel={!records && !creating && current ? onOpenFile => <WorkspaceFilesPanel client={client} conversation={current} connectionVersion={connectionVersion} onConnectionError={failure => { interrupted.current = true; setError(errorText(failure)); }} focusAttachment={attachmentFocus} onAttachmentOpened={() => setAttachmentFocus(undefined)} onOpenFile={onOpenFile} onReference={id => { setComposerOptions(value => { const before = value[draftKey] ?? { attachmentIds: [] }; return { ...value, [draftKey]: { ...before, attachmentIds: [...new Set([...before.attachmentIds, id])] } }; }); setRefreshVersion(v => v + 1); }}/> : undefined}>
     {settings ? <div className="workspace-page-frame"><WorkspaceSettingsView client={client}/></div>
-            : manual ? <div className="workspace-page-frame"><ManualView /></div> : records ? <div className="workspace-record-page">{recordsTab === "recovery" ? <RecoveryCenter client={client} modeTabs={recordsModeTabs}/> : <WorkspaceActivityRecords modeTabs={recordsModeTabs} loading={recordsLoading && !records.length} client={client} records={records} onDeleted={deleted => { const list = Array.isArray(deleted) ? deleted : [deleted]; setRecords(current => current?.filter(item => !list.some(record => record.id === item.id && record.kind === item.kind && record.workspaceId === item.workspaceId))); }} onDetailActionChange={setRecordDetailAction} onOpenConversation={(workspaceId, conversationId) => { resumeAfterOpen(); setWorkspaceId(workspaceId); setSelected(conversationId); setRecords(undefined); }}/>}</div>
+            : manual ? <div className="workspace-page-frame"><ManualView /></div> : records ? <div className="workspace-record-page">{recordsTab === "recovery" ? <RecoveryCenter client={client} modeTabs={recordsModeTabs}/> : <WorkspaceActivityRecords modeTabs={recordsModeTabs} loading={recordsLoading && !records.length} onRefresh={refreshRecords} client={client} records={records} onDeleted={deleted => { const list = Array.isArray(deleted) ? deleted : [deleted]; setRecords(current => current?.filter(item => !list.some(record => record.id === item.id && record.kind === item.kind && record.workspaceId === item.workspaceId))); }} onDetailActionChange={setRecordDetailAction} onOpenConversation={(workspaceId, conversationId) => { resumeAfterOpen(); setWorkspaceId(workspaceId); setSelected(conversationId); setRecords(undefined); }}/>}</div>
                 : creating ? createView
                 : current ? <ReplyFocusProvider key={draftKey}><ReplyDisplayPreference key={draftKey} conversationKey={draftKey}><Stack className="workspace-conversation">
         <ConversationHeader onCommand={perform} key={`header:${draftKey}`} conversation={current} workspace={workspaces.find(w => w.id === current.workspaceId)} tools={tools} reconnecting={reconnecting} client={client} onAttachment={openAttachment} busy={busy} onResume={() => perform({ kind: "resume" })} onInvite={() => setInvite(true)}>

@@ -14,6 +14,22 @@ import { useToolCatalog } from "./useToolCatalog.js";
 import { ConversationErrorNotice } from "./ConversationErrorNotice.js";
 import { conversationCreationFailure, conversationErrorMessage } from "./errors.js";
 
+/**
+ * Switching to another conversation unmounts this page; the chosen members, draft text and
+ * attachments have to survive that round trip, so keep them outside React state.
+ */
+interface NewConversationDraft {
+  level: PermissionLevel;
+  autoParticipation: boolean;
+  primary: string;
+  members: MemberChoice[];
+  activeMember: number;
+  prompt: string;
+  showConfig: boolean;
+  files: File[];
+}
+const draftCache = new Map<string, NewConversationDraft>();
+
 
 
 const memberComboboxProps = { attributes: { dropdown: { "data-member-config-dropdown": true } } };
@@ -84,12 +100,16 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
   onOpenWorkspace: (path: string) => Promise<WorkspaceMeta>;
   onCreate: (title: string, members: MemberChoice[], primary: number, initialText: string, files: File[], primaryCoordination: boolean, autoParticipation: boolean, permissionMode: SessionPermissionMode, confirmedFullAccess: boolean, confirmChanges?: boolean) => Promise<void>;
 }) {
-  const [level, setLevel] = useState<PermissionLevel>("workspace-write");
+  // The draft belongs to the workspace this page was opened for; changing the target inside the
+  // page keeps it with that workspace instead of leaking into another one.
+  const draftKey = useRef(workspaceId ?? "").current;
+  const draft = draftCache.get(draftKey);
+  const [level, setLevel] = useState<PermissionLevel>(draft?.level ?? "workspace-write");
   const [confirmNames, setConfirmNames] = useState<string[]>();
-  const [autoParticipation, setAutoParticipation] = useState(false);
+  const [autoParticipation, setAutoParticipation] = useState(draft?.autoParticipation ?? false);
   const directory = useToolCatalog(client);
-  const [primary, setPrimary] = useState("0"), [members, setMembers] = useState<MemberChoice[]>([]), [activeMember, setActiveMember] = useState(0);
-  const [prompt, setPrompt] = useState(""), [showConfig, setShowConfig] = useState(false), [localError, setLocalError] = useState<string>(), [composing, setComposing] = useState(false);
+  const [primary, setPrimary] = useState(draft?.primary ?? "0"), [members, setMembers] = useState<MemberChoice[]>(draft?.members ?? []), [activeMember, setActiveMember] = useState(draft?.activeMember ?? 0);
+  const [prompt, setPrompt] = useState(draft?.prompt ?? ""), [showConfig, setShowConfig] = useState(draft?.showConfig ?? false), [localError, setLocalError] = useState<string>(), [composing, setComposing] = useState(false);
   const [memberIssue, setMemberIssue] = useState<DraftMemberIssue>();
   // The summary chip keeps the last committed members until the config panel closes,
   // so edits inside the panel do not make the chip jump around on every keystroke.
@@ -99,8 +119,10 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
   const promptInput = useRef<HTMLTextAreaElement>(null);
   const suggestPlan = !composing && prompt.startsWith("/") && "/先出方案".startsWith(prompt);
   const pickPlan = () => { setPrompt("/先出方案 "); promptInput.current?.focus(); };
-  const fileInput = useRef<HTMLInputElement>(null), [files, setFiles] = useState<File[]>([]);
+  const fileInput = useRef<HTMLInputElement>(null), [files, setFiles] = useState<File[]>(draft?.files ?? []);
   const [readingFiles, setReadingFiles] = useState(0), readingFilesRef = useRef(0);
+  useEffect(() => { draftCache.set(draftKey, { level, autoParticipation, primary, members, activeMember, prompt, showConfig, files }); },
+    [draftKey, level, autoParticipation, primary, members, activeMember, prompt, showConfig, files]);
   const filesRef = useRef(files); filesRef.current = files;
   const addFiles = (added: File[]) => { const next = [...filesRef.current, ...added], error = draftFileError(next); if (error) setLocalError(error); else { filesRef.current = next; setFiles(next); setLocalError(undefined); } };
   const addFilesRef = useRef(addFiles); addFilesRef.current = addFiles;
@@ -228,7 +250,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
     if (!confirmed && (names.length || permissionLevels[level].mode === "full-access")) { setConfirmNames(names); return; }
     setConfirmNames(undefined);
     const generatedTitle = task.split(/\r?\n/, 1)[0].slice(0, 60) || "新会话";
-    try { await onCreate(generatedTitle, members, Number(primary), prompt.trim() || "请查看已发送的附件", files, true, autoParticipation, permissionLevels[level].mode, confirmed, permissionLevels[level].confirmChanges); }
+    try { await onCreate(generatedTitle, members, Number(primary), prompt.trim() || "请查看已发送的附件", files, true, autoParticipation, permissionLevels[level].mode, confirmed, permissionLevels[level].confirmChanges); draftCache.delete(draftKey); }
     catch (failure) {
       const feedback = conversationCreationFailure(failure, members);
       setCreationFailure(feedback); setLocalError(feedback.message);

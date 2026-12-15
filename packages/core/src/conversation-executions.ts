@@ -28,7 +28,9 @@ export const ConversationExecutionSchema = z.strictObject({
     writes: z.boolean().optional(),
   })).max(32),
   retryMessageId: Id.optional(), resultMessageId: Id.nullable(), closingMessageId: Id.nullable(),
-  nonParticipation: z.array(z.strictObject({ participantId: Id, reason: z.string().min(1).max(500), sourceMessageId: Id })).max(32).optional(),
+  nonParticipation: z.array(z.strictObject({ participantId: Id, reason: z.string().min(1).max(500), sourceMessageId: Id,
+    /** Why the member is listed; concrete facts outrank a plain "the coordinator did not assign them". */
+    kind: z.enum(["cap", "dependency", "review-not-started", "not-started", "skipped"]).optional() })).max(32).optional(),
   /** Auto-participation candidates dropped because the per-round member cap was reached. */
   participationOmitted: z.array(Id).max(32).optional(),
   pendingControl: z.enum(["pause", "cancel"]).optional(),

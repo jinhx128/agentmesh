@@ -16,7 +16,7 @@ const value = { id: "c", workspaceId: "w", title: "team", state: "active", revis
   transport: { queue: { frozen: false, reason: "none", ownerInstanceId: "owner" }, messages: [], events: [] },
 } as unknown as ConversationView;
 const render = (element: React.ReactElement) => renderToStaticMarkup(React.createElement(MantineProvider, {}, element));
-const composer = (text: string, participantIds: string[]) => render(React.createElement(ConversationComposer, { client: {} as any, conversation: value, text, options: { participantIds, attachmentIds: [] }, busy: false, onText() {}, onOptions() {}, async onSubmit() {} }));
+const composer = (text: string, participantIds: string[], conversation = value) => render(React.createElement(ConversationComposer, { client: {} as any, conversation, text, options: { participantIds, attachmentIds: [] }, busy: false, onText() {}, onOptions() {}, async onSubmit() {} }));
 
 test("new conversations and fresh chat drafts address all enabled members", () => {
   const created = { ...value, primaryParticipantId: "c", participants: value.participants.map(member => ({ ...member, enabled: member.id !== "b" })) };
@@ -34,6 +34,23 @@ test("composer previews the unselected frozen primary for multiple recipients, i
   assert.doesNotMatch(composer("work", ["b"]), /由 A 协调/);
   assert.doesNotMatch(composer("work", []), /协调/);
   assert.match(composer("work", ["b", "c"]), /附件需授权给：A、B、C/);
+});
+
+test("auto-participation previews and records selected members as candidates, not participants", () => {
+  const auto = { ...value, primaryCoordination: true, coordinatorAutoParticipation: true } as unknown as ConversationView;
+  assert.match(composer("work", ["b", "c"], auto), /由 A 协调，B、C 候选/);
+  assert.doesNotMatch(composer("work", ["b", "c"], auto), /B、C 参与/);
+  const m: any = { id: "m", text: "work", sequence: 1, primaryRevision: 2, addressedParticipantIds: ["b", "c"], effectiveParticipantIds: ["a"],
+    routing: { version: 2, mode: "coordinated", coordinatorParticipantId: "a", coordinatorSource: "primary", coordinatorAutoParticipation: true, primaryRevision: 2 }, status: "succeeded" };
+  const html = render(React.createElement(ConversationTimeline, { conversation: auto, messages: [m], async onCommand() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} }));
+  assert.match(html, /由 A 协调，B、C 候选/);
+});
+
+test("candidate previews require the coordination switch and never list the coordinator as a candidate", () => {
+  assert.match(composer("work", ["b", "c"], { ...value, coordinatorAutoParticipation: true } as unknown as ConversationView), /由 A 协调，B、C 参与/);
+  const both = { ...value, primaryCoordination: true, coordinatorAutoParticipation: true } as unknown as ConversationView;
+  assert.match(composer("work", ["a", "b"], both), /由 A 协调，B 候选/);
+  assert.doesNotMatch(composer("work", ["a", "b"], both), /A、B 候选|A 候选/);
 });
 
 test("composer sends the displayed primary revision and routing contract without silently refreshing authority", () => {
@@ -190,4 +207,60 @@ test("failed members show the CLI's exact reason without opening receipts, group
   assert.match(renderErrors([quota,quota]), /B、C<\/strong> · CLI 报错：HTTP 403 · 本周期配额已用完/);
   const distinct = renderErrors([quota,"getaddrinfo ENOTFOUND"]);
   assert.match(distinct, /B<\/strong> · CLI 报错：HTTP 403/); assert.match(distinct, /C<\/strong> · CLI 报错：getaddrinfo ENOTFOUND/);
+});
+
+test("participation counts follow the runtime's receipt-derived record", () => {
+  const attempt = (id: string, fields: Record<string, unknown> = {}) => ({ id, epoch: 1, state: "failed", code: "timeout", unspawned: false, startedAt: "2026-12-15T10:00:00.000Z", endedAt: "2026-12-15T10:01:00.000Z", ...fields });
+  const step = (id: string, state: string) => ({ id, ownerParticipantId: id, reviewerParticipantId: null, state, dependsOn: [], dispatchMessageId: `d-${id}`, resultMessageId: null, reviewMessageId: null, inputMessageIds: [] });
+  const messages = new Map<string, any>([
+    ["d-b", { id: "d-b", deliveries: [{ participantId: "b", turnId: "t-b" }], attempts: [attempt("t-b")] }],
+    ["d-c", { id: "d-c", deliveries: [{ participantId: "c", turnId: "t-c" }], attempts: [attempt("t-c", { unspawned: true, startedAt: null, endedAt: null })] }],
+    ["d-d", { id: "d-d", deliveries: [{ participantId: "d", turnId: "t-d" }], attempts: [attempt("t-d", { state: "cancelled" })] }],
+  ]);
+  const conversation = { ...value, participants: [...value.participants, { id: "d", name: "D", enabled: true, sessionEpoch: 1 }] } as unknown as ConversationView;
+  const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "cancelled", revision: 1, resultMessageId: null, closingMessageId: null,
+    delegations: [step("b", "failed"), step("c", "failed"), step("d", "cancelled")], budget: { calls: 3, maxCalls: 8, elapsedMs: 0 },
+    // The runtime lists only members that never started; D started before it was cancelled.
+    nonParticipation: [{ participantId: "c", reason: "执行未启动（该步骤没有产出）；没有该成员的执行结果。", sourceMessageId: "m", kind: "not-started" }] };
+  const html = render(React.createElement(MessageExecutionStatus, { execution, conversation, messages, async onCommand() {} }));
+  // A, B and D started; C never got past preflight.
+  assert.match(html, /本轮参与 3 人/);
+  assert.match(html, /跳过 1 人/);
+  assert.doesNotMatch(html, /D<\/strong> · 未参与/);
+});
+
+test("a review that started and failed is attributed to the reviewer instead of being called never started", () => {
+  const step = { id: "work", ownerParticipantId: "b", reviewerParticipantId: "c", state: "failed", dependsOn: [], dispatchMessageId: "review", resultMessageId: "done-b", reviewMessageId: null, inputMessageIds: [] };
+  const messages = new Map<string, any>([
+    ["done-b", { id: "done-b", sequence: 2, text: "result", status: "succeeded" }],
+    ["review", { id: "review", deliveries: [{ participantId: "c", turnId: "t-review" }], attempts: [{ id: "t-review", state: "failed", code: "PROVIDER_FAILED", unspawned: false, startedAt: "2026-12-15T10:00:00.000Z", endedAt: "2026-12-15T10:01:00.000Z" }] }],
+  ]);
+  const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "failed", revision: 1, resultMessageId: null, closingMessageId: null, delegations: [step], budget: { calls: 2, maxCalls: 8, elapsedMs: 0 },
+    nonParticipation: [] };
+  const html = render(React.createElement(MessageExecutionStatus, { execution, conversation: value, messages, async onCommand() {} }));
+  assert.match(html, /B<\/strong> · 已回复/);
+  assert.match(html, /C<\/strong> · 复核未完成/);
+  assert.match(html, /本轮参与 3 人/);
+  assert.doesNotMatch(html, /未参与：C|跳过/);
+});
+
+test("only a completed frozen auto round claims the primary agent finished directly", () => {
+  const route = { version: 2, mode: "coordinated", coordinatorParticipantId: "a", coordinatorSource: "primary", coordinatorAutoParticipation: true, primaryRevision: 2 };
+  const source = (routing: any): any => ({ id: "root", sequence: 1, text: "work", primaryRevision: 2, addressedParticipantIds: ["b", "c"], status: "succeeded", routing });
+  const execution = (state: string): any => ({ id: "x", rootMessageId: "root", ownerParticipantId: "a", state, revision: 1, resultMessageId: "r", closingMessageId: null, delegations: [], budget: { calls: 2, maxCalls: 8, elapsedMs: 0 },
+    nonParticipation: [{ participantId: "b", reason: "协调者判断该成员无需参与；没有该成员的执行结果。", sourceMessageId: "r", kind: "skipped" }] });
+  const show = (state: string, routing: any) => render(React.createElement(MessageExecutionStatus, { execution: execution(state), conversation: value, messages: new Map([["root", source(routing)]]), async onCommand() {} }));
+  assert.match(show("completed", route), /主 Agent 直接完成/);
+  assert.doesNotMatch(show("cancelled", route), /主 Agent 直接完成/);
+  assert.doesNotMatch(show("completed", { version: 2, mode: "coordinated", coordinatorParticipantId: "b", coordinatorSource: "first_selected", primaryRevision: 2 }), /主 Agent 直接完成/);
+});
+
+test("a coordinator whose own call never started is not counted as participating", () => {
+  const root = { id: "root", sequence: 1, text: "work", addressedParticipantIds: ["a"], status: "failed",
+    deliveries: [{ participantId: "a", turnId: "t-root" }],
+    attempts: [{ id: "t-root", state: "failed", code: "preflight", unspawned: true, startedAt: null, endedAt: "2026-12-15T10:00:00.000Z" }] };
+  const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "failed", revision: 1, resultMessageId: null, closingMessageId: null, delegations: [],
+    budget: { calls: 1, maxCalls: 8, elapsedMs: 0 }, nonParticipation: [] };
+  const html = render(React.createElement(MessageExecutionStatus, { execution, conversation: value, messages: new Map([["root", root as any]]), async onCommand() {} }));
+  assert.match(html, /本轮参与 0 人/);
 });

@@ -18,6 +18,9 @@ export interface ActivityRecord {
   title?: string;
   /** Start time for list grouping; the journal keeps no clock, so it is derived when records are read. */
   createdAt?: string;
+  /** Workspace name and path so clients show the real workspace instead of an opaque id. */
+  workspaceLabel?: string;
+  workspacePath?: string;
 }
 interface Journal {
   schemaVersion: 1; requestId: string; digest: string; record: ActivityRecord | null;
@@ -58,7 +61,7 @@ export function createActivityJournal(root: string) {
           // Title and time fall back independently: a journal that already carries one
           // must still read the artifact for the other.
           const metadata = record.createdAt && title ? undefined : recordMetadata(path.join(root, "activity", workspace.id), kind, record.id, path.join(directory, name));
-          records.push({ ...record, title: title ?? metadata?.title, createdAt: record.createdAt ?? metadata?.createdAt, status: journal.state === "not_spawned" ? "not_spawned" : journal.result?.status ?? (journal.state === "prepared" ? liveNames.has(name) ? "running" : "unknown" : "completed"), ...(journal.result ? { result: journal.result } : {}) });
+          records.push({ ...record, workspaceLabel: workspace.label, workspacePath: workspace.path, title: title ?? metadata?.title, createdAt: record.createdAt ?? metadata?.createdAt, status: journal.state === "not_spawned" ? "not_spawned" : journal.result?.status ?? (journal.state === "prepared" ? liveNames.has(name) ? "running" : "unknown" : "completed"), ...(journal.result ? { result: journal.result } : {}) });
         }
       }
       return records;

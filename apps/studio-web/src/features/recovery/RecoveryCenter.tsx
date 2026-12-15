@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as
 import type { StudioApiClient } from "../../api/client.js";
 import { recoveryApi, readRecoveryPending, saveRecoveryPending, clearRecoveryPending, type PermitRecoveryRecord, type PermitReleaseInput } from "../../api/recovery.js";
 import { BackgroundServicePanel } from "../desktop/BackgroundServicePanel.js";
+import { RefreshIcon } from "../workspaces/WorkspaceIcons.js";
 import { ACTIVITY_LIST_DEFAULT_WIDTH, ACTIVITY_LIST_MAX_WIDTH, ACTIVITY_LIST_MIN_WIDTH, clampActivityListWidth, readActivityListWidth, WORKSPACE_RESIZER_WIDTH, writeActivityListWidth } from "../workspaces/storage.js";
 
 const statusMeta = (record: PermitRecoveryRecord) => record.status === "releasable"
@@ -14,6 +15,14 @@ const statusMeta = (record: PermitRecoveryRecord) => record.status === "releasab
     : { color: "gray", label: "需要核对", dot: "gray" };
 const phaseLabel = (phase: string) => ({ reserved: "预留", starting: "启动中", running: "运行中", releasing: "释放中" } as Record<string, string>)[phase] ?? phase;
 const permitLabel = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id) ? id.slice(0, 8) : id;
+/** A permit is named by the directory it occupies; the id stays available as a tooltip. */
+const permitName = (record: PermitRecoveryRecord) => {
+  const first = record.resources[0]?.path;
+  if (!first) return "未登记资源目录";
+  const name = first.split("/").filter(Boolean).pop() ?? first;
+  return record.resources.length > 1 ? `${name} 等 ${record.resources.length} 个目录` : name;
+};
+const permitTitle = (record: PermitRecoveryRecord) => [record.resources.map(resource => resource.path).join("\n"), `许可 ${permitLabel(record.id)}`].filter(Boolean).join("\n");
 type StatusFilter = "all" | "releasable" | "active" | "review";
 
 /** Selected permit, read as a detail pane rather than a stack of cards. */
@@ -159,9 +168,11 @@ export function RecoveryCenter({ client, modeTabs }: { client: StudioApiClient; 
           ]}/>
           <Text size="xs" c="dimmed">共 {filtered.length} 条匹配</Text>
         </Group>
-        <Group justify="space-between" className="workspace-record-batchbar" gap="xs" wrap="nowrap">
-          <Text size="xs" c="dimmed">只读核对，不会删除工作文件。</Text>
-          <Button size="compact-xs" variant="light" onClick={() => void reload()} disabled={busy || stopBusy}>刷新证据</Button>
+        <Group justify="space-between" className="workspace-record-batchbar" gap="sm" wrap="nowrap">
+          <Text size="xs" c="dimmed" className="workspace-record-batchbar-hint">刷新仅读取证据，不改动工作文件。</Text>
+          <Group className="workspace-record-batchbar-actions" gap="xs" wrap="nowrap">
+            <Button size="compact-sm" variant="default" leftSection={<RefreshIcon size={14}/>} onClick={() => void reload()} disabled={busy || stopBusy}>刷新证据</Button>
+          </Group>
         </Group>
         <Stack gap={2} className="workspace-record-list">
           {!claims && <Group justify="center" className="workspace-record-loading"><Loader size="sm"/></Group>}
@@ -169,10 +180,10 @@ export function RecoveryCenter({ client, modeTabs }: { client: StudioApiClient; 
           {filtered.map(record => {
             const rowMeta = statusMeta(record);
             return <div className="workspace-record-row-wrap" key={record.id}>
-              <button type="button" className={`workspace-record-row ${record.id === activeId ? "is-selected" : ""}`} title={record.id} onClick={() => setSelectedId(record.id)}>
+              <button type="button" className={`workspace-record-row ${record.id === activeId ? "is-selected" : ""}`} title={permitTitle(record)} onClick={() => setSelectedId(record.id)}>
                 <span className="workspace-record-row-leading">
                   <span className={`workspace-record-status-dot is-${rowMeta.dot}`} aria-hidden="true"/>
-                  <span className="workspace-record-row-title">许可 {permitLabel(record.id)}</span>
+                  <span className="workspace-record-row-title">{permitName(record)}</span>
                   <small className="workspace-record-row-time">{rowMeta.label}</small>
                 </span>
               </button>
@@ -209,8 +220,8 @@ export function RecoveryCenter({ client, modeTabs }: { client: StudioApiClient; 
       <aside className="workspace-record-detail-column" aria-label="执行占用详情">
         <header>
           <div>
-            <Text className="workspace-record-detail-title">{activeId === "service" ? "后台服务" : active ? `许可 ${permitLabel(active.id)}` : "执行占用"}</Text>
-            <Text size="xs" c="dimmed">{active ? active.id : activeId === "service" ? "本机共享 runtime 与 CLI 工作" : "从左侧选择一条记录核对"}</Text>
+            <Text className="workspace-record-detail-title">{activeId === "service" ? "后台服务" : active ? permitName(active) : "执行占用"}</Text>
+            <Text size="xs" c="dimmed">{active ? active.resources.length ? active.resources.map(resource => resource.path).join(" · ") : `许可 ${permitLabel(active.id)}` : activeId === "service" ? "本机共享 runtime 与 CLI 工作" : "从左侧选择一条记录核对"}</Text>
           </div>
           {meta && <Badge color={meta.color} variant="light">{meta.label}</Badge>}
         </header>

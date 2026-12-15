@@ -439,7 +439,8 @@ test("Studio silver components map update and status semantics", () => {
   assert.match(frontendCss, /\.status\.current,[\s\S]*\.status\.running\s*\{[^}]*color:\s*var\(--studio-primary-ink\)/s);
   assert.doesNotMatch(frontendCss, /#7b8492|#5d6674/i);
   assert.match(integrationsSource, /data-studio-section="agent-integrations-tools"/);
-  assert.doesNotMatch(integrationsSource, /<Tabs|defaultValue="skills"/);
+  assert.match(integrationsSource, /<Tabs/);
+  assert.match(integrationsSource, /data-studio-section="agent-integrations-tool-tabs"/);
   assert.doesNotMatch(integrationsSource, /commandStatusLabel|commandLine\.status/);
   assert.match(settingsAboutSource, /function commandLineStatusColor[\s\S]*state\.status === "error"\) return "red"/);
   assert.match(settingsAboutSource, /function desktopStatusColor[\s\S]*state\.status === "error"\) return "red"/);
@@ -854,15 +855,23 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   // Only opencode has a found CLI with a missing Skill, so the bulk action installs rather than repairs.
   assert.match(integrations, /data-studio-action="install-all-agent-skills"/);
   assert.match(integrations, /mantine-Button-label">一键安装</);
-  for (const tool of ["codex", "antigravity", "opencode", "claude"]) {
-    assert.match(integrations, new RegExp(`data-studio-section="agent-tool-${tool}"`));
-  }
+  assert.match(integrations, /data-studio-section="agent-integrations-tool-tabs"/);
+  assert.match(integrations, /mantine-Tabs-list/);
+  // Each tool is its own tab; the tool needing attention opens first and only its panel renders.
+  assert.equal((integrations.match(/role="tab"/g) ?? []).length, 4);
+  assert.match(integrations, /data-studio-section="agent-tool-opencode"/);
+  assert.doesNotMatch(integrations, /data-studio-section="agent-tool-codex"/);
   assert.match(integrations, /OpenCode/);
   assert.match(integrations, /opencode-cli · opencode/);
-  assert.match(integrations, />未找到</);
-  assert.match(integrations, />正常</);
   assert.match(integrations, />未安装</);
   assert.match(integrations, />安装</);
+  // With no CLI found, the first tool opens and still reports its own facts.
+  const noCli = integrationsFixture();
+  noCli.provider_clis.tools = noCli.provider_clis.tools.map((tool) => ({ ...tool, found: false }));
+  const fallback = renderAgentIntegrationsPanel({ status: "ready", report: noCli });
+  assert.match(fallback, /data-studio-section="agent-tool-codex"/);
+  assert.match(fallback, />未找到</);
+  assert.match(fallback, />正常</);
   assert.doesNotMatch(integrations, />ok</);
   assert.doesNotMatch(integrations, />studio-desktop</);
 
@@ -917,15 +926,35 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
       },
     },
   });
-  assert.match(mismatchedIntegrations, />无法读取</);
-  assert.match(mismatchedIntegrations, /请检查文件与上级目录的权限/);
+  // The first actionable tool opens; codex carries the mismatch here.
+  assert.match(mismatchedIntegrations, />内容不一致</);
   assert.doesNotMatch(mismatchedIntegrations, /Re-run `agentmesh skill install|Check file permissions/);
   assert.match(mismatchedIntegrations, />0 \/ 4</);
   // A mismatch/unreadable mix is a repair, not a fresh install.
   assert.match(mismatchedIntegrations, /mantine-Button-label">一键修复</);
+  const unreadableIntegrations = renderAgentIntegrationsPanel({
+    status: "ready",
+    report: {
+      ...integrationsFixture(),
+      skills: {
+        targets: [
+          { target: "codex", expected_path: "~/.agents/skills/agentmesh/SKILL.md", status: "ok", ok: true, expected: true },
+          { target: "claude", expected_path: "~/.claude/skills/agentmesh/SKILL.md", status: "unreadable", ok: false, expected: true, hint: "Check file permissions and parent directory ownership." },
+        ],
+      },
+      provider_clis: {
+        tools: [
+          { tool: "codex", label: "Codex", adapter: "codex-cli", command: "codex", found: true, source: "path" as const, path: "/usr/local/bin/codex", version: "1.0.0", diagnostics: [] },
+          { tool: "claude", label: "Claude Code", adapter: "claude-code-cli", command: "claude", found: true, source: "path" as const, path: "/usr/local/bin/claude", version: "1.0.0", diagnostics: [] },
+        ],
+      },
+    },
+  });
+  assert.match(unreadableIntegrations, />无法读取</);
+  assert.match(unreadableIntegrations, /请检查文件与上级目录的权限/);
   assert.doesNotMatch(installedIntegrations, />安装<|>修复</);
   assert.doesNotMatch(installedIntegrations, />未安装</);
-  assert.match(installedIntegrations, /agent-tool-claude"/);
+  assert.match(installedIntegrations, /data-studio-section="agent-tool-codex"/);
 
   const cliMissingIntegrations = renderAgentIntegrationsPanel({
     status: "ready",
@@ -1101,7 +1130,7 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.match(settingsAbout, /data-studio-section="settings-version-update"/);
   assert.match(settingsAbout, /data-studio-section="agent-integrations"/);
   assert.match(settingsAbout, /Agent Skill/);
-  assert.match(settingsAbout, /Agent 工具/);
+  assert.match(settingsAbout, /Agent Skill/);
   assert.doesNotMatch(settingsAbout, /CLI 检测/);
   assert.doesNotMatch(settingsAbout, />studio-desktop</);
   assert.match(settingsAbout, /AgentMesh CLI/);

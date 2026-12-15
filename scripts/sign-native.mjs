@@ -72,9 +72,14 @@ let signed = 0;
 for (const target of targets) {
   if (!existsSync(target)) throw new Error(`sign-native: missing ${target}`);
   if (target.endsWith(".app")) {
-    // The bundle seal goes last: every nested file must already carry its final signature.
+    // The bundle seal goes last: every nested file must already carry its final signature. The
+    // sidecar launcher under Contents/MacOS is a script, so it is signed alongside the Mach-O files.
     const nested = walk(path.join(target, "Contents"));
-    for (const file of nested) { if (file.includes(".app/Contents/MacOS/")) continue; sign(file); signed += 1; }
+    const macos = path.join(target, "Contents", "MacOS");
+    const launchers = readdirSync(macos).map(name => path.join(macos, name))
+      .filter(file => statSync(file).isFile() && !nested.includes(file));
+    for (const file of launchers) { sign(file); signed += 1; }
+    for (const file of nested) { sign(file); signed += 1; }
     execFileSync("codesign", ["--force", "--options", "runtime", "--sign", identity, target], { stdio: ["ignore", "pipe", "pipe"] });
     execFileSync("codesign", ["--verify", "--deep", "--strict", target], { stdio: ["ignore", "pipe", "pipe"] });
     verify(target);

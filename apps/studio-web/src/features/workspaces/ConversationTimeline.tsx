@@ -108,7 +108,7 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     const work = conversation.work?.find(w => w.authority.originMessageId === message.id);
     const hasExecution = !!rounds.get(message.id)?.executions.length;
     const deliveryProblem = !message.senderParticipantId && ["failed", "unknown"].includes(message.status) && !hasExecution;
-    const recipientLabel = message.routing?.mode === "coordinated" ? coordinatedLabel(conversation, message.addressedParticipantIds, message.routing.coordinatorParticipantId) : recipients ? `${recipients} 接收` : "";
+    const recipientLabel = message.routing?.mode === "coordinated" ? coordinatedLabel(conversation, message.addressedParticipantIds, message.routing.coordinatorParticipantId, message.routing.coordinatorAutoParticipation === true) : recipients ? `${recipients} 接收` : "";
     const execution = message.executionId ? conversation.executions?.find(entry => entry.id === message.executionId) : undefined;
     // The coordinator writes a public update whenever it delegates; label it so it is not mistaken for the answer.
     const progressNote = !!execution && execution.ownerParticipantId === message.senderParticipantId && !message.delegationId

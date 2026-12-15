@@ -9,8 +9,8 @@ import {
   Group,
   Paper,
   Stack,
+  Tabs,
   Text,
-  Title,
 } from "@mantine/core";
 import { useRef, useState, type ReactElement } from "react";
 import { useStudioCopy, type StudioCopyKey } from "../../app/copy.js";
@@ -76,6 +76,7 @@ export function AgentIntegrationsPanel({
   const [refreshBusy, setRefreshBusy] = useState(false);
   const [busyTarget, setBusyTarget] = useState<AgentMeshSkillTarget | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [activeTool, setActiveTool] = useState<AgentMeshSkillTarget | null>(null);
   const targetRows = state.status === "ready" ? skillTargetRows(state.report.skills.targets) : [];
 
   if (state.status === "loading") {
@@ -98,6 +99,8 @@ export function AgentIntegrationsPanel({
   const bulkLabel = actionableRows.every((row) => row.skill.status === "missing")
     ? "一键安装"
     : "一键修复";
+  // Open on the tool that needs attention; a fully healthy team starts on the first tool.
+  const preferredTool = (actionableRows[0] ?? toolRows.find((row) => row.cli?.found) ?? toolRows[0])?.tool ?? null;
   async function refreshIntegrations(
     successTitle: string,
     failureTitle: string,
@@ -184,18 +187,38 @@ export function AgentIntegrationsPanel({
             ) : null}
           </Group>
         </Group>
-        <Stack gap="sm">
+        <Tabs
+          value={activeTool && toolRows.some((row) => row.tool === activeTool) ? activeTool : preferredTool}
+          onChange={(value) => setActiveTool(defaultTargets.includes(value as AgentMeshSkillTarget) ? value as AgentMeshSkillTarget : null)}
+          keepMounted
+          data-studio-section="agent-integrations-tool-tabs"
+        >
+          <Tabs.List>
+            {toolRows.map((row) => {
+              const color = row.cli?.found ? skillTargetColorFor(row.skill.status) : "gray";
+              return (
+                <Tabs.Tab key={row.tool} value={row.tool} title={skillTargetStatusLabel(row.skill.status)}>
+                  <span>{row.label}</span>
+                  <span
+                    aria-hidden="true"
+                    style={{ display: "inline-block", width: 6, height: 6, marginLeft: 6, borderRadius: 999, verticalAlign: "middle", background: `var(--mantine-color-${color}-6)` }}
+                  />
+                </Tabs.Tab>
+              );
+            })}
+          </Tabs.List>
           {toolRows.map((row) => (
-            <IntegrationToolCard
-              key={row.tool}
-              row={row}
-              busy={busyTarget === row.tool}
-              anyBusy={busyTarget !== null || refreshBusy || bulkBusy}
-              onInstallSkill={() => void installSkill(row.tool)}
-              t={t}
-            />
+            <Tabs.Panel key={row.tool} value={row.tool} pt="sm">
+              <IntegrationToolCard
+                row={row}
+                busy={busyTarget === row.tool}
+                anyBusy={busyTarget !== null || refreshBusy || bulkBusy}
+                onInstallSkill={() => void installSkill(row.tool)}
+                t={t}
+              />
+            </Tabs.Panel>
           ))}
-        </Stack>
+        </Tabs>
       </Card>
     </Box>
   );

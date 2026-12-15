@@ -84,6 +84,10 @@ test("a failed child only cancels dependent branches, and the reserved last call
   try { for (let i = 0; i < 7; i++) { await executor.tick(); await executor.idle(); }
     const e = api.store.read(value.workspaceId, value.id).executions![0];
     assert.deepEqual(calls, ["a", "b", "c", "a"]); assert.equal(e.state, "failed"); assert.deepEqual(e.delegations.map(d => d.state), ["failed", "done", "cancelled"]);
+    // The dependent member never ran, so the round must list them as skipped with the real reason.
+    const reasons = new Map(e.nonParticipation?.map(entry => [entry.participantId, entry.reason]));
+    assert.match(reasons.get("d") ?? "", /所依赖的委派未执行/);
+    assert.equal(e.nonParticipation?.some(entry => entry.participantId === "c") ?? false, false);
   } finally { await executor.stop(); }
 }));
 
@@ -428,6 +432,42 @@ test("when no member step can get time after the summary's share, the request wa
   } finally { await executor.stop(); }
 }));
 
+test("a step dropped with its dependency reports that reason instead of the coordinator's choice", () => coordinationFixture(async ({ api, value, client }) => {
+  await api.update(value.workspaceId, value.id, (v: any) => {
+    for (const id of ["e", "f", "g"]) v.participants.push({ ...structuredClone(v.participants[1]), id, name: id });
+  }, "fixture.dependent-members");
+  await client.command(value.workspaceId, value.id, { kind: "participation.set", enabled: true }, "auto", (await client.show(value.workspaceId, value.id)).revision);
+  const root = await client.command(value.workspaceId, value.id, { kind: "send", text: "compare", participantIds: ["b", "c", "d", "e", "f", "g"], routingVersion: 2, expectedPrimaryRevision: 0, expectedPrimaryCoordination: true, expectedCoordinatorAutoParticipation: true } as any, "dependent-root");
+  const executor = new ConversationExecutor(api, { async run({ turn }) {
+    if (turn.messageId === root.messageId) return done("plan", [
+      ...["b", "c", "d", "e"].map(id => delegate(id)), delegate("f"), delegate("g", "g", ["f"]),
+    ]);
+    return done(`reply-${turn.participantId}`);
+  } });
+  try {
+    for (let i = 0; i < 10; i++) { await executor.tick(); await executor.idle(); }
+    const execution = api.store.read(value.workspaceId, value.id).executions![0];
+    const reasons = new Map(execution.nonParticipation?.map(entry => [entry.participantId, entry.reason]));
+    assert.match(reasons.get("f") ?? "", /上限/);
+    assert.match(reasons.get("g") ?? "", /所依赖的委派未执行/);
+  } finally { await executor.stop(); }
+}));
+
+test("an assigned reviewer that never ran is reported as an unexecuted review", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await client.command(value.workspaceId, value.id, { kind: "send", text: "compare", participantIds: ["b", "c"], routingVersion: 1, expectedPrimaryRevision: 0, expectedPrimaryCoordination: true } as any, "review-root");
+  const executor = new ConversationExecutor(api, { async run({ turn }) {
+    if (turn.messageId === root.messageId) return done("plan", [{ ...delegate("b"), reviewerParticipantId: "c" }]);
+    if (turn.delegationId === "b") return { ...done("failed"), state: "failed" as const, code: "timeout" };
+    return done(`reply-${turn.participantId}`);
+  } });
+  try {
+    for (let i = 0; i < 8; i++) { await executor.tick(); await executor.idle(); }
+    const execution = api.store.read(value.workspaceId, value.id).executions![0];
+    const reviewer = execution.nonParticipation?.find(entry => entry.participantId === "c");
+    assert.match(reviewer?.reason ?? "", /复核未执行/);
+  } finally { await executor.stop(); }
+}));
+
 test("auto participation caps a round at four distinct members and records the dropped candidate", () => coordinationFixture(async ({ api, value, client }) => {
   await api.update(value.workspaceId, value.id, (v: any) => {
     for (const id of ["e", "f"]) v.participants.push({ ...structuredClone(v.participants[1]), id, name: id });
@@ -445,5 +485,50 @@ test("auto participation caps a round at four distinct members and records the d
     assert.equal(execution.state, "completed");
     assert.deepEqual(execution.nonParticipation?.map(p => p.participantId), ["f"]);
     assert.match(execution.nonParticipation![0].reason, /上限/);
+  } finally { await executor.stop(); }
+}));
+
+test("a wait before planning cannot freeze generic reasons over the round's real cap and dependency", () => coordinationFixture(async ({ api, value, client }) => {
+  await api.update(value.workspaceId, value.id, (v: any) => {
+    for (const id of ["e", "f", "g"]) v.participants.push({ ...structuredClone(v.participants[1]), id, name: id });
+  }, "fixture.wait-members");
+  await client.command(value.workspaceId, value.id, { kind: "participation.set", enabled: true }, "auto", (await client.show(value.workspaceId, value.id)).revision);
+  await client.command(value.workspaceId, value.id, { kind: "send", text: "compare", participantIds: ["b", "c", "d", "e", "f", "g"], routingVersion: 2, expectedPrimaryRevision: 0, expectedPrimaryCoordination: true, expectedCoordinatorAutoParticipation: true } as any, "wait-root");
+  let plans = 0;
+  const executor = new ConversationExecutor(api, { async run({ turn }) {
+    if (turn.participantId === "a" && !turn.delegationId) {
+      if (!plans++) return { ...done("needs more"), workOutput: { text: "needs more", disposition: "wait" as const, actions: [] } };
+      return done("plan", [...["b", "c", "d", "e"].map(id => delegate(id)), delegate("f"), delegate("g", "g", ["f"])]);
+    }
+    return done(`reply-${turn.participantId}`);
+  } });
+  try {
+    await executor.tick(); await executor.idle();
+    const waiting = api.store.read(value.workspaceId, value.id).executions![0];
+    assert.equal(waiting.state, "waiting");
+    await client.command(value.workspaceId, value.id, { kind: "execution.control", executionId: waiting.id, action: "resume", expectedExecutionRevision: waiting.revision, text: "补充：按比较的方式处理" }, "supplement", (await client.show(value.workspaceId, value.id)).revision);
+    for (let i = 0; i < 12; i++) { await executor.tick(); await executor.idle(); }
+    const execution = api.store.read(value.workspaceId, value.id).executions![0];
+    const reasons = new Map(execution.nonParticipation?.map(entry => [entry.participantId, entry.reason]));
+    assert.match(reasons.get("f") ?? "", /上限/);
+    assert.match(reasons.get("g") ?? "", /所依赖的委派未执行/);
+    assert.doesNotMatch(reasons.get("f") ?? "", /无需参与/);
+    assert.ok(["completed", "failed"].includes(execution.state));
+  } finally { await executor.stop(); }
+}));
+
+test("a reviewer that started and failed is not recorded as never having run", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await client.command(value.workspaceId, value.id, { kind: "send", text: "compare", participantIds: ["b", "c"], routingVersion: 1, expectedPrimaryRevision: 0, expectedPrimaryCoordination: true } as any, "review-fail-root");
+  const executor = new ConversationExecutor(api, { async run({ turn }) {
+    if (turn.messageId === root.messageId) return done("plan", [{ ...delegate("b"), reviewerParticipantId: "c" }]);
+    if (turn.delegationId === "b" && !turn.reviewTask) return done("result-b");
+    return { ...done(""), state: "failed" as const, code: "PROVIDER_FAILED", unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() };
+  } });
+  try {
+    for (let i = 0; i < 10; i++) { await executor.tick(); await executor.idle(); }
+    const execution = api.store.read(value.workspaceId, value.id).executions![0];
+    assert.equal(execution.delegations[0].state, "failed");
+    assert.equal(execution.nonParticipation?.some(entry => entry.participantId === "c") ?? false, false);
+    assert.equal(execution.state, "failed");
   } finally { await executor.stop(); }
 }));

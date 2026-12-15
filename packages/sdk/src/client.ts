@@ -123,7 +123,7 @@ export interface MessageExecution {
   waitingReason?: "user" | "budget"; pendingControl?: "pause" | "cancel";
   budget: { calls: number; maxCalls: number; elapsedMs: number; maxDurationMs: number };
   retryMessageId?: string; resultMessageId: string | null; closingMessageId: string | null;
-  nonParticipation?: Array<{ participantId: string; reason: string; sourceMessageId: string }>;
+  nonParticipation?: Array<{ participantId: string; reason: string; sourceMessageId: string; kind?: "cap" | "dependency" | "review-not-started" | "not-started" | "skipped" }>;
   manualClose?: { requestId: string; closedAt: string; resultUnverified: true; turnProofs: Array<{ turnId: string; evidenceHash: string }> };
   delegations: Array<{ id: string; parentId: string | null; ownerParticipantId: string; reviewerParticipantId: string | null; request: string; dependsOn: string[]; depth: number; revision: number;
     state: "queued" | "running" | "waiting" | "reviewing" | "changes_requested" | "done" | "failed" | "cancelled"; inputMessageIds: string[]; dispatchMessageId: string | null; resultMessageId: string | null; reviewMessageId?: string | null; /** false: a read-only step that runs alongside others. */ writes?: boolean; failureCode?: string }>;

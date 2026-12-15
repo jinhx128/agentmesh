@@ -41,9 +41,12 @@ export function composerRoute(value: ConversationView, selected: string[], overr
   const coordinator = peerRound ? manual ?? selected[0] : primaryRound ? primary : undefined;
   return { coordinator, manual, attachmentRecipients: [...new Set(coordinator ? [coordinator, ...selected] : selected.length ? selected : [primary])] };
 }
-export function coordinatedLabel(value: ConversationView, selected: string[], coordinator = value.primaryParticipantId): string {
+/** Auto-participation rounds pick from candidates, so the preview must not promise they take part. The
+ * coordinator already has its own role, so it is not listed among the candidates it may choose from. */
+export function coordinatedLabel(value: ConversationView, selected: string[], coordinator = value.primaryParticipantId, candidates = false): string {
   const name = (id: string) => value.participants.find(member => member.id === id)?.name ?? "已退出成员";
-  return `由 ${name(coordinator)} 协调，${selected.map(name).join("、")} 参与`;
+  const members = candidates ? selected.filter(id => id !== coordinator) : selected;
+  return `由 ${name(coordinator)} 协调，${members.map(name).join("、")} ${candidates ? "候选" : "参与"}`;
 }
 export function composerAddressing(text: string, value: ConversationView, options: DraftAddressing & { messageOnly?: boolean }, strict = false) {
   const input = text.trimStart(), match = options.messageOnly ? null : /^\/([^\s]+)(?:\s+|$)/.exec(input), command = match?.[1];

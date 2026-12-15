@@ -56,6 +56,13 @@ export function DetailPanelIcon({ size = 18, className, collapsed = false }: Ico
   </svg>;
 }
 
+export function RefreshIcon({ size = 16, className }: IconProps) {
+  return <svg className={className} width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+    <path d="M15.6 8.2A6 6 0 1 0 16 11.4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/>
+    <path d="M15.9 4.2v4.1h-4.1" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/>
+  </svg>;
+}
+
 export function TrashIcon({ size = 16, className }: IconProps) {
   return <svg className={className} width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true">
     <path d="M4.4 5.9h11.2M8.1 5.9V4.5c0-.5.4-.9.9-.9h1.9c.5 0 .9.4.9.9v1.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/>

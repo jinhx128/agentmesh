@@ -181,6 +181,8 @@ test("deleting an activity record removes its journal and artifacts, and refuses
     await journal.execute(request, async () => result);
     const completed = (await journal.records("call", registered.id))[0];
     assert.ok(completed.createdAt && !Number.isNaN(Date.parse(completed.createdAt)), "records expose a start time for day grouping");
+    assert.equal(completed.workspaceLabel, registered.label, "records name the workspace instead of only its id");
+    assert.equal(completed.workspacePath, workspace, "records expose the workspace path for the detail header");
     const artifactDir = path.join(await store.activityRoot(registered.id), "calls", completed.id);
     mkdirSync(artifactDir, { recursive: true, mode: 0o700 });
     writeFileSync(path.join(artifactDir, "stdout.txt"), "artifact", { mode: 0o600 });

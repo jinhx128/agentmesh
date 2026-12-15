@@ -108,6 +108,77 @@ function autoParticipation(root: Message | undefined): boolean {
   return !!root && root.routing?.mode === "coordinated" && root.routing.coordinatorAutoParticipation === true && root.addressedParticipantIds.length > 1;
 }
 
+type Attempt = NonNullable<Message["attempts"]>[number];
+type ParticipationEntry = NonNullable<ConversationExecution["nonParticipation"]>[number];
+const CAP_REASON = `超出单轮自主组队上限（最多 ${AUTO_PARTICIPATION_MAX_MEMBERS} 位），未参与本轮。`;
+
+/** A call took part unless its receipt proves it never got past preflight. */
+function attemptTookPart(attempt: Attempt | undefined): boolean {
+  return !!attempt && !(attempt.unspawned && attempt.startedAt === null && (attempt.state === "failed" || attempt.state === "cancelled"));
+}
+
+/** Whether this member's own call for a step actually started; being scheduled or assigned is not enough. */
+function stepTookPart(value: Conversation, edge: ConversationExecution["delegations"][number], review: boolean): boolean {
+  if (review) { if (edge.reviewMessageId) return true; }
+  else if (edge.resultMessageId || ["running", "waiting", "reviewing", "changes_requested", "done"].includes(edge.state)) return true;
+  const message = value.transport?.messages.find(m => m.id === edge.dispatchMessageId);
+  if (!message) return false;
+  const participantId = review ? edge.reviewerParticipantId : edge.ownerParticipantId;
+  const turns = new Set((message.deliveries ?? []).filter(delivery => delivery.participantId === participantId).map(delivery => delivery.turnId));
+  return (message.attempts ?? []).some(attempt => turns.has(attempt.id) && attemptTookPart(attempt));
+}
+
+function memberTookPart(value: Conversation, execution: ConversationExecution, participantId: string): boolean {
+  return execution.delegations.some(edge => (edge.ownerParticipantId === participantId && stepTookPart(value, edge, false))
+    || (edge.reviewerParticipantId === participantId && stepTookPart(value, edge, true)));
+}
+
+/**
+ * The round's participation record, derived from the same call receipts the members tab reads. Concrete
+ * facts (cap, dependency dropped in planning, an assignment that never started) are recomputed every round,
+ * so an earlier generic "the coordinator did not involve them" can never outlive what actually happened.
+ */
+function participationEntries(value: Conversation, execution: ConversationExecution, root: Message, sourceMessageId: string): ParticipationEntry[] {
+  const earlier = new Map((execution.nonParticipation ?? []).map(entry => [entry.participantId, entry]));
+  const final = terminal(execution.state), entries: ParticipationEntry[] = [];
+  for (const participantId of root.addressedParticipantIds) {
+    if (participantId === execution.ownerParticipantId) continue;
+    if (memberTookPart(value, execution, participantId)) continue;
+    if (execution.participationOmitted?.includes(participantId)) { entries.push({ participantId, sourceMessageId, kind: "cap", reason: CAP_REASON }); continue; }
+    const owned = execution.delegations.filter(edge => edge.ownerParticipantId === participantId);
+    const reviewed = execution.delegations.filter(edge => edge.reviewerParticipantId === participantId);
+    if (reviewed.length) {
+      if (final || reviewed.every(edge => edgeTerminal(edge.state))) entries.push({ participantId, sourceMessageId, kind: "review-not-started", reason: "复核未执行（前置步骤没有完成）；没有该成员的复核结果。" });
+      continue;
+    }
+    if (owned.length) {
+      if (!final && !owned.every(edge => edgeTerminal(edge.state))) continue;
+      // Only a failed dependency is a dependency reason; a coordinator failure or manual close
+      // cancelled the assignment for another reason and must not be blamed on a dependency.
+      const dependency = owned.some(edge => edge.failureCode === "DELEGATION_DEPENDENCY_FAILED");
+      const cancelled = owned.some(edge => edge.state === "cancelled");
+      entries.push({ participantId, sourceMessageId, kind: dependency ? "dependency" : "not-started",
+        reason: dependency ? "所依赖的委派未执行，本轮未参与。" : cancelled ? "分配已取消（本轮没有完成），未执行。" : "执行未启动（该步骤没有产出）；没有该成员的执行结果。" });
+      continue;
+    }
+    // Recorded when the planning round dropped this member's assignment with its dependency.
+    const previous = earlier.get(participantId);
+    if (previous?.kind === "dependency") { entries.push({ ...previous, sourceMessageId }); continue; }
+    // Mid-round the coordinator may still involve them; only a finished round can call them skipped.
+    if (!final) continue;
+    entries.push({ participantId, sourceMessageId, kind: "skipped",
+      reason: autoParticipation(root) ? "协调者判断该成员无需参与；没有该成员的执行结果。" : "协调者未分派该成员；没有该成员的执行结果。" });
+  }
+  return entries;
+}
+
+/** Re-derive the round's participation record when an execution reaches a terminal state outside settle(). */
+export function refreshParticipation(value: Conversation, execution: ConversationExecution, sourceMessageId?: string): void {
+  const root = coordinatedExecutionRoot(value, execution);
+  if (!root) return;
+  execution.nonParticipation = participationEntries(value, execution, root, sourceMessageId ?? execution.resultMessageId ?? execution.rootMessageId);
+}
+
 /** A coordinated reply cannot silently finish on behalf of the other selected members. */
 function missingContributors(value: Conversation, execution: ConversationExecution, turn: Turn, root: Message | undefined, output?: ConversationWorkOutput) {
   if (!root || root.retryOfExecutionId || turn.delegationId || turn.reviewTask || execution.closingMessageId) return [];
@@ -144,6 +215,9 @@ function applyActions(value: Conversation, execution: ConversationExecution, tur
   const involved = new Set<string>();
   for (const edge of next.delegations) for (const id of [edge.ownerParticipantId, ...(edge.reviewerParticipantId ? [edge.reviewerParticipantId] : [])]) if (id !== execution.ownerParticipantId) involved.add(id);
   const omitted = new Set<string>(next.participationOmitted ?? []), dropped = new Set<string>();
+  // Members whose assignment died with a dropped dependency need their own reason later; "coordinator
+  // chose not to involve them" would be false.
+  const blocked = new Map<string, string>();
   const source = value.transport?.messages.find(m => m.id === execution.rootMessageId);
   if (source?.retryOfExecutionId && source.routing?.mode === "direct") reject("DELEGATION_PARTICIPANT_SCOPE");
   if (root && (turn.delegationId || turn.participantId !== execution.ownerParticipantId)) reject("EXECUTION_AUTHORITY_CONFLICT");
@@ -167,7 +241,13 @@ function applyActions(value: Conversation, execution: ConversationExecution, tur
       edge.reviewMessageId = null; next.closingMessageId = null; continue;
     }
     if (next.delegations.length >= 32 || next.delegations.some(e => e.id === action.id)) reject("DELEGATION_LIMIT_OR_DUPLICATE");
-    if (action.dependsOn.some(id => dropped.has(id))) { dropped.add(action.id); continue; }
+    if (action.dependsOn.some(id => dropped.has(id))) {
+      dropped.add(action.id);
+      for (const id of [action.ownerParticipantId, ...(action.reviewerParticipantId ? [action.reviewerParticipantId] : [])]) {
+        if (id !== execution.ownerParticipantId) blocked.set(id, "所依赖的委派未执行，本轮未参与。");
+      }
+      continue;
+    }
     if (root && (action.ownerParticipantId === execution.ownerParticipantId || !root.addressedParticipantIds.includes(action.ownerParticipantId)
       || action.reviewerParticipantId && action.reviewerParticipantId !== execution.ownerParticipantId && !root.addressedParticipantIds.includes(action.reviewerParticipantId))) reject("DELEGATION_PARTICIPANT_SCOPE");
     if (![action.ownerParticipantId, ...(action.reviewerParticipantId ? [action.reviewerParticipantId] : [])].every(id => value.participants.some(p => p.id === id && p.enabled))) reject("DELEGATION_PARTICIPANT_INVALID");
@@ -191,6 +271,11 @@ function applyActions(value: Conversation, execution: ConversationExecution, tur
   }
   // Parent waits and explicit dependencies form one graph. Reject cycles before any edge is committed.
   next.participationOmitted = omitted.size ? [...omitted] : undefined;
+  if (blocked.size) {
+    const reasons = new Map((next.nonParticipation ?? []).map(entry => [entry.participantId, entry]));
+    for (const [participantId, reason] of blocked) if (!reasons.get(participantId)?.kind) reasons.set(participantId, { participantId, reason, sourceMessageId: outputMessageId, kind: "dependency" });
+    next.nonParticipation = [...reasons.values()];
+  }
   try { ConversationExecutionSchema.parse(next); } catch { reject("DELEGATION_INVALID"); }
   const visiting = new Set<string>(), visited = new Set<string>();
   const visit = (id: string): void => {
@@ -204,6 +289,7 @@ function applyActions(value: Conversation, execution: ConversationExecution, tur
   const preview = { ...value, executions: value.executions!.map(e => e.id === execution.id ? next : e) };
   assertDelegationWaitGraph(preview);
   execution.delegations = next.delegations; execution.closingMessageId = next.closingMessageId; execution.participationOmitted = next.participationOmitted;
+  if (next.nonParticipation) execution.nonParticipation = next.nonParticipation;
 }
 export function validateMessageExecutionActions(value: Conversation, turn: Turn, output: ConversationWorkOutput): void {
   const preview = structuredClone(value), execution = assertMessageExecutionTurn(preview, turn);
@@ -220,6 +306,9 @@ export function failMessageExecutionStep(value: Conversation, turn: Turn, code: 
   if (value.turns?.some(t => t.executionId === execution.id && ["starting", "running", "unknown"].includes(t.state))) execution.pendingControl = "cancel";
   for (const child of execution.delegations) if (!["running", "reviewing", "done", "failed", "cancelled"].includes(child.state)) { child.state = "cancelled"; child.failureCode = "COORDINATOR_FAILED"; }
   for (const m of value.transport?.messages ?? []) if (m.executionId === execution.id && m.status === "queued") m.status = "cancelled";
+  // A failed round still ends with an accurate list: a member who did take part must not stay in an
+  // older skip list just because the summary never arrived.
+  refreshParticipation(value, execution);
 }
 
 export function rejectMessageExecutionActions(value: Conversation, turn: Turn, code: string, resultId: string | null): void {
@@ -293,13 +382,15 @@ export function settleMessageExecution(value: Conversation, turn: Turn, state: T
     }
   } else {
     execution.resultMessageId = resultId;
-    if (rootCoordinated) execution.nonParticipation = rootCoordinated.addressedParticipantIds.filter(id => id !== execution.ownerParticipantId && !execution.delegations.some(d => d.ownerParticipantId === id || d.reviewerParticipantId === id && d.reviewMessageId))
-      .map(participantId => ({ participantId, reason: execution.participationOmitted?.includes(participantId) ? `超出单轮自主组队上限（最多 ${AUTO_PARTICIPATION_MAX_MEMBERS} 位），未参与本轮。` : autoParticipation(rootCoordinated) ? "协调者判断该成员无需参与；没有该成员的执行结果。" : "协调者未分派该成员；没有该成员的执行结果。", sourceMessageId: resultId }));
     if (execution.delegations.length) {
       if (execution.delegations.every(e => rootCoordinated ? edgeTerminal(e.state) : e.state === "done") && execution.closingMessageId === turn.messageId && !output?.actions.length) execution.state = output?.disposition === "wait" ? "waiting" : execution.delegations.some(e => e.state !== "done") ? "failed" : "completed";
     } else if (output?.disposition === "continue") enqueue(value, execution, "继续原请求，核对已提交结果后回复。", turn.participantId, [resultId]);
     else execution.state = output?.disposition === "wait" ? "waiting" : "completed";
     if (execution.state === "waiting") execution.waitingReason = "user";
+    if (rootCoordinated) {
+      // Recompute from receipts, never merge an older generic reason ahead of what actually happened.
+      refreshParticipation(value, execution, resultId);
+    }
   }
 }
 
@@ -364,6 +455,9 @@ function settleExecutionControl(value: Conversation, execution: ConversationExec
   execution.state = execution.state === "failed" ? "failed" : cancel ? "cancelled" : "paused";
   if (cancel) for (const edge of execution.delegations) if (edge.state !== "done") edge.state = "cancelled";
   if (cancel) for (const message of value.transport?.messages ?? []) if (message.executionId === execution.id && message.status === "queued") message.status = "cancelled";
+  if (cancel) {
+    refreshParticipation(value, execution);
+  }
   execution.revision++;
   delete execution.pendingControl;
 }
