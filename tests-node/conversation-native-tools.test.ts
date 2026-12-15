@@ -91,9 +91,13 @@ test("Claude keeps only the model route from user settings and uses its Bash san
   const offline = nativeLaunch(input({ toolId: "claude-code-cli", network: false }));
   const spec = start(offline).spec;
   assert.equal(spec.permissionMode, "acceptEdits"); assert.deepEqual(spec.allowedTools, ["Bash"]); assert.deepEqual(spec.disallowedTools, ["Task", "Agent", "WebSearch", "WebFetch"]);
+  // The member's request lists only its own tools; the CLI's host-side tools never ride along.
+  assert.deepEqual(spec.tools, ["Read", "Edit", "Write", "Bash", "NotebookEdit", "AskUserQuestion"]);
+  assert.ok(!spec.tools.includes("Workflow") && !spec.tools.includes("Monitor") && !spec.tools.includes("CronCreate"));
   // Online, web search and page fetching are the member's own tools; offline they are off, like its commands.
   const onlineSpec = start(nativeLaunch(input({ toolId: "claude-code-cli", level: "read-only", network: true }))).spec;
   assert.deepEqual(onlineSpec.allowedTools, ["WebSearch", "WebFetch"]); assert.deepEqual(onlineSpec.disallowedTools, ["Task", "Agent"]);
+  assert.deepEqual(onlineSpec.tools, ["Read", "Edit", "Write", "Bash", "NotebookEdit", "AskUserQuestion", "WebSearch", "WebFetch"]);
   // Online, the domain lookup Claude runs against api.anthropic.com before each fetch is skipped; offline it never fetches.
   assert.equal(JSON.parse(readFileSync(path.join(state, "claude-settings.json"), "utf8")).skipWebFetchPreflight, true);
   nativeLaunch(input({ toolId: "claude-code-cli", network: false }));

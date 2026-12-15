@@ -157,7 +157,10 @@ function claudeLaunch(input: NativeLaunchInput): NativeLaunch {
   const env = { ...input.baseEnv, ...caches, CLAUDE_CODE_TMPDIR: caches.TMP, CLAUDE_CONFIG_DIR: config };
   // Web search and page fetching run in Claude's own process, outside the Bash sandbox: they follow the member's network.
   const webTools = ["WebSearch", "WebFetch"];
-  return workerLaunch(input, { env, spec: { permissionMode, settings,
+  // A member works with its own tools only; the CLI also ships host-side tools (Workflow, Monitor, cron, messaging,
+  // worktrees) whose full schemas would ride along on every request, so the member's request lists just these.
+  const memberTools = ["Read", "Edit", "Write", "Bash", "NotebookEdit", "AskUserQuestion", ...(web ? webTools : [])];
+  return workerLaunch(input, { env, spec: { permissionMode, settings, tools: memberTools,
     allowedTools: [...(input.level === "workspace-write" && !confirm ? ["Bash"] : []), ...(web ? webTools : [])],
     disallowedTools: ["Task", "Agent", ...(web ? [] : webTools)], extraArgs: input.userExtensions ? {} : { "disable-slash-commands": null } } }, plan.network, !claudeSandbox && input.level !== "full-access");
 }

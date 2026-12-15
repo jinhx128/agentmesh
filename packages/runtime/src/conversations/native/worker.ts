@@ -195,7 +195,7 @@ function collectCodexItem(item: RecordValue, tools: ConversationToolCall[], setT
 const CLAUDE_EDITS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
 async function runClaude(start: WorkerStart, channel: WorkerChannel, controller: AbortController): Promise<Final> {
   const { query } = await import("@anthropic-ai/claude-agent-sdk");
-  const spec = start.spec as { permissionMode: "plan" | "acceptEdits" | "bypassPermissions" | "default"; settings: string; allowedTools: string[];
+  const spec = start.spec as { permissionMode: "plan" | "acceptEdits" | "bypassPermissions" | "default"; settings: string; tools: string[]; allowedTools: string[];
     disallowedTools: string[]; extraArgs: Record<string, string | null> };
   const lines: string[] = [];
   // Each result either ends the call or asks for one more user message (an empty reply is retried once).
@@ -228,7 +228,7 @@ async function runClaude(start: WorkerStart, channel: WorkerChannel, controller:
     systemPrompt: { type: "preset", preset: "claude_code" },
     ...(start.effort !== "none" ? { effort: start.effort as never } : {}),
     permissionMode: spec.permissionMode, ...(spec.permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
-    allowedTools: spec.allowedTools, disallowedTools: spec.disallowedTools, settings: spec.settings,
+    allowedTools: spec.allowedTools, disallowedTools: spec.disallowedTools, tools: spec.tools, settings: spec.settings,
     settingSources: ["user", "project", "local"], strictMcpConfig: true, mcpServers: {}, extraArgs: spec.extraArgs,
     ...(start.session.mode === "resume" ? { resume: start.session.sessionId } : { sessionId: start.session.sessionId }),
     abortController: controller,
