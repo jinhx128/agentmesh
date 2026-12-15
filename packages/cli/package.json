@@ -1,6 +1,6 @@
 {
   "name": "@agentmesh/cli",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "private": true,
   "type": "module",
   "description": "AgentMesh command-line interface.",
@@ -11,9 +11,9 @@
     "agentmesh": "./src/cli.ts"
   },
   "dependencies": {
-    "@agentmesh/app-server": "1.0.6",
-    "@agentmesh/runtime": "1.0.6",
-    "@agentmesh/skills": "1.0.6",
-    "@agentmesh/sdk": "1.0.6"
+    "@agentmesh/app-server": "1.0.7",
+    "@agentmesh/runtime": "1.0.7",
+    "@agentmesh/skills": "1.0.7",
+    "@agentmesh/sdk": "1.0.7"
   }
 }
