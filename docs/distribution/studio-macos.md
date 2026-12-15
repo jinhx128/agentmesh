@@ -3,9 +3,10 @@
 `schema_version`: 1
 
 This document defines the current macOS distribution path for `AgentMesh.app`.
-The packaged app is distributed outside the Mac App Store as an unsigned,
-non-notarized Apple Silicon DMG. Starting with `0.1.11`, later app versions can
-be delivered through Tauri updater archives signed by the dedicated updater key.
+The packaged app is distributed outside the Mac App Store as a non-notarized
+Apple Silicon DMG signed with the project's self-signed team certificate.
+Starting with `0.1.11`, later app versions can be delivered through Tauri
+updater archives signed by the dedicated updater key.
 
 ## Source References
 
@@ -105,21 +106,93 @@ the identifier is the app's bundle id and that `Info.plist entries` is greater
 than zero. This only applies to local development/trial installs; packaged
 releases are signed by the release path.
 
+## Team Code Signing
+
+The project has no Developer ID, so release builds are signed with a self-signed
+certificate named `AgentMesh Team Signing`. This is not public distribution:
+Gatekeeper still requires right-click Open on first launch. The point is a
+stable signature. An ad-hoc signature's designated requirement is the cdhash,
+so every rebuild looks like a different app to macOS and Full Disk Access and
+similar TCC grants are silently dropped on update. A certificate gives the
+designated requirement
+
+```text
+identifier <bundle-id> and certificate root = H"<certificate-hash>"
+```
+
+which survives rebuilds and app versions as long as the key material is the same.
+
+### Identity Setup
+
+```sh
+scripts/macos/signing-identity.sh create      # owner: new identity, writes key material
+scripts/macos/signing-identity.sh import id.p12   # team member: shared identity
+scripts/macos/signing-identity.sh show
+```
+
+Both commands store `key.pem`, `cert.pem`, `id.p12`, `password.txt`, and
+`identity` under `~/.config/agentmesh/signing` (mode 0600) and import the
+certificate into the login keychain trusted for Code Signing. Allow `codesign`
+access when the keychain asks, and use "Always Allow" so release builds do not
+prompt. Back up that directory somewhere private: it is the only thing that can
+sign updates macOS will accept as the same app.
+
+### Release Build
+
+`scripts/github-release.mjs` resolves the identity from `APPLE_SIGNING_IDENTITY`
+or `~/.config/agentmesh/signing/identity`, then:
+
+1. runs `scripts/sign-native.mjs` on `dist-node/apps/studio-desktop` so the
+   bundled Node runtime (with hardened-runtime entitlements from
+   `scripts/macos/node-entitlements.plist`), `pty.node`, `spawn-helper`, sharp,
+   and libvips carry the team signature before Tauri copies them into
+   `Resources`;
+2. passes `APPLE_SIGNING_IDENTITY` to `cargo tauri build`, which seals the App
+   and the DMG;
+3. mounts the DMG and verifies the App, Node runtime, PTY, and DMG signatures
+   before any asset is uploaded.
+
+A build without a usable identity fails. `--ad-hoc` is the explicit opt-in for
+a local unsigned build and prints a warning that TCC grants will reset.
+
+Developer ID + notarization remains the only path for public distribution; see
+`npm run studio-desktop:package:signed` for that future gate.
+
+### Teammate Install
+
+Installing a team build needs nothing but the DMG: no Node, no CLI, no
+certificate, no private key. Only people who build releases need the identity.
+
+1. Download and open the DMG, then drag `AgentMesh.app` to `/Applications`.
+2. First launch: right-click the App and choose Open (macOS 15+: System Settings
+   → Privacy & Security → Open Anyway). Without a notarized Developer ID,
+   Gatekeeper requires this once per manual install; in-app updates do not
+   trigger it again.
+3. Grant Full Disk Access or other permissions when the App first asks. The
+   stable signature keeps those grants across updates; a manual reinstall DMG
+   keeps them too, because the designated requirement does not change.
+
+Trusting the certificate locally is optional and does not change Gatekeeper's
+first-open behavior; do not ship the certificate as if it made the build
+notarized.
+
 ## Updater-Signed Release Build
+
 
 Updater signing secrets must come from the environment or the macOS keychain.
 Do not commit private updater keys, passwords, or generated signatures. The
-current `release:assets` path builds an unsigned/non-notarized debug DMG while
-signing the Tauri app archive used by the updater.
+current `release:assets` path builds a debug DMG signed with the team
+certificate while signing the Tauri app archive used by the updater.
 
 Required updater environment:
 
 - `TAURI_SIGNING_PRIVATE_KEY`: private key used to sign updater artifacts.
 - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: private key password.
 
-`APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, and `APPLE_TEAM_ID`
-remain reserved for a future Developer ID/notarized distribution path and are
-not a completion claim for the current release.
+`APPLE_SIGNING_IDENTITY` selects the team code signing identity; see
+[Team Code Signing](#team-code-signing). `APPLE_ID`, `APPLE_PASSWORD`, and
+`APPLE_TEAM_ID` remain reserved for the Developer ID/notarized path and are not
+required for a team build.
 
 The updater public key is committed in
 `apps/studio-desktop/src-tauri/tauri.conf.json`. The matching private key and
@@ -169,7 +242,7 @@ it grants no filesystem or shell command permissions.
 
 Each current release must publish:
 
-- unsigned/non-notarized Apple Silicon DMG for direct installation
+- team-signed, non-notarized Apple Silicon DMG for direct installation
 - signed app archive used by Tauri updater
 - updater signature for that app archive
 - channel metadata JSON pointing at the archive and signature

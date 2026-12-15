@@ -45,10 +45,26 @@ if (!args.prepareOnly) {
   assertReleaseWorkspace();
 }
 
+// A stable release must carry a stable signature: an ad-hoc signature changes its designated
+// requirement on every build, which silently resets Full Disk Access and other TCC grants on
+// update. --ad-hoc is the explicit opt-in for a local unsigned build only.
+const signingIdentity = resolveSigningIdentity();
+
 if (!args.skipBuild) {
   const signingEnv = updaterSigningEnvironment();
   run("npm", ["run", "build"]);
   run("npm", ["run", "studio-desktop:package:dev"]);
+  if (signingIdentity) {
+    // Tauri signs the App and DMG it produces, but not the Node runtime or the prebuilt native
+    // modules under Resources; sign those first so the bundle seal covers our signature.
+    run(process.execPath, [
+      "scripts/sign-native.mjs",
+      "--identity",
+      signingIdentity,
+      "dist-node/apps/studio-desktop",
+    ]);
+    signingEnv.APPLE_SIGNING_IDENTITY = signingIdentity;
+  }
   run("cargo", [
     "tauri",
     "build",
@@ -90,12 +106,75 @@ async function verifyDmgColdStart() {
     if (attach.status !== 0) throw new Error(`Could not mount ${dmg}: ${attach.stderr || attach.stdout}`);
     const app = path.join(mountPoint, "AgentMesh.app");
     if (!existsSync(app)) throw new Error(`DMG does not contain AgentMesh.app: ${dmg}`);
+    verifyAppSignature(dmg, app);
     const result = await verifyPackagedApp(app);
     console.log(`Cold start verified: v${result.version}, ${result.tools} provider tools`);
   } finally {
     spawnSync("hdiutil", ["detach", mountPoint, "-force"], { encoding: "utf-8" });
     rmSync(mountPoint, { recursive: true, force: true });
   }
+}
+
+/**
+ * The nested Node runtime and prebuilt native modules must carry the same signature as the App:
+ * code inside them asks for Full Disk Access, and TCC keys those grants on the signer.
+ */
+function verifyAppSignature(dmg, app) {
+  const verify = spawnSync("codesign", ["--verify", "--deep", "--strict", app], { encoding: "utf-8" });
+  if (verify.status !== 0) {
+    throw new Error(`codesign --verify failed for ${app}: ${verify.stderr || verify.stdout}`);
+  }
+  const nested = [
+    path.join(app, "Contents/Resources/dist-node/apps/studio-desktop/sidecar/node"),
+    path.join(app, "Contents/Resources/dist-node/node_modules/node-pty/prebuilds/darwin-arm64/pty.node"),
+    path.join(app, "Contents/Resources/dist-node/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper"),
+  ];
+  const appAuthority = authorityOf(app);
+  if (!signingIdentity) {
+    if (appAuthority) {
+      throw new Error(`Ad-hoc build was requested but ${app} is signed by ${appAuthority}.`);
+    }
+    console.warn("Warning: ad-hoc signed package. macOS resets TCC permissions on every update.");
+    return;
+  }
+  const unsigned = [...nested, app].filter((file) => {
+    assertFile(file);
+    return authorityOf(file) !== signingIdentity;
+  });
+  if (unsigned.length > 0) {
+    throw new Error(`Signed by something other than ${signingIdentity}:\n${unsigned.map((file) => `- ${file}`).join("\n")}`);
+  }
+  const dmgVerify = spawnSync("codesign", ["--verify", dmg], { encoding: "utf-8" });
+  if (dmgVerify.status !== 0) {
+    throw new Error(`DMG is not signed: ${dmgVerify.stderr || dmgVerify.stdout}`);
+  }
+  console.log(`Signature verified: ${signingIdentity} (App, Node runtime, native modules, DMG)`);
+}
+
+function authorityOf(file) {
+  // codesign prints its details on stderr.
+  const detail = spawnSync("codesign", ["-dvv", file], { encoding: "utf-8" });
+  return `${detail.stdout ?? ""}${detail.stderr ?? ""}`.match(/^Authority=(.+)$/m)?.[1]?.trim();
+}
+
+function resolveSigningIdentity() {
+  if (process.platform !== "darwin" || args.adHoc) {
+    return undefined;
+  }
+  const identityFile = path.join(os.homedir(), ".config", "agentmesh", "signing", "identity");
+  const identity = process.env.APPLE_SIGNING_IDENTITY
+    ?? (existsSync(identityFile) ? readFileSync(identityFile, "utf-8").trim() : "");
+  if (!identity) {
+    throw new Error(
+      "No code signing identity. Run scripts/macos/signing-identity.sh create (or import a team identity), "
+      + "set APPLE_SIGNING_IDENTITY, or pass --ad-hoc for a local unsigned build.",
+    );
+  }
+  const identities = execFileSync("security", ["find-identity", "-v", "-p", "codesigning"], { encoding: "utf-8" });
+  if (!identities.includes(`"${identity}"`)) {
+    throw new Error(`Code signing identity "${identity}" is not in the keychain. Run scripts/macos/signing-identity.sh import <id.p12>.`);
+  }
+  return identity;
 }
 
 function prepareAssets() {
@@ -329,7 +408,7 @@ function writeDefaultNotes() {
     "Assets",
     "",
     `- agentmesh-${version}.tgz: CLI npm install tarball`,
-    `- AgentMesh_${version}_aarch64.dmg: unsigned macOS Apple Silicon DMG`,
+    `- AgentMesh_${version}_aarch64.dmg: macOS Apple Silicon DMG, ${signingIdentity ? `signed with "${signingIdentity}"` : "ad-hoc signed"}`,
     `- ${updaterAssets.archive}: signed Tauri updater archive`,
     `- ${updaterAssets.signature}: updater archive signature`,
     "- latest.json: stable Tauri updater metadata",
@@ -339,7 +418,10 @@ function writeDefaultNotes() {
     "Install and upgrade notes",
     "",
     "- Users upgrading from v0.1.10 must replace AgentMesh.app with this DMG once; later updater-enabled versions can update in-app.",
-    "- The DMG is unsigned and Apple Silicon-only; first open may require right-click Open or approval in System Settings / Privacy & Security.",
+    signingIdentity
+      ? `- The App is signed with the team certificate "${signingIdentity}" (self-signed, not a Developer ID). Install the team certificate and trust it for code signing first, or Gatekeeper blocks the first open.`
+      : "- The DMG is ad-hoc signed; macOS resets Full Disk Access and similar permissions after every update.",
+    "- Apple Silicon only; the first open of a certificate-signed build may still need right-click Open or approval in System Settings / Privacy & Security.",
     "- The CLI tarball is a separate channel. Update PATH-visible CLI installs with npm install -g using the matching agentmesh tarball.",
     "- Settings / Agent Integrations manages the separate public npm CLI and verifies the PATH-visible version after installation.",
     "",
@@ -404,6 +486,7 @@ function updaterSigningEnvironment() {
 
 function parseArgs(input) {
   const parsed = {
+    adHoc: false,
     allowDirty: false,
     compareLocal: false,
     help: false,
@@ -418,6 +501,8 @@ function parseArgs(input) {
     const arg = input[index];
     if (arg === "--help" || arg === "-h") {
       parsed.help = true;
+    } else if (arg === "--ad-hoc") {
+      parsed.adHoc = true;
     } else if (arg === "--notes-file") {
       parsed.notesFile = requireValue(input, index, arg);
       index += 1;
@@ -455,6 +540,7 @@ function printHelp() {
 Create or verify the GitHub Release for the current package version.
 
 Options:
+  --ad-hoc             Build and ship without a code signing identity. Local/dev only.
   --notes-file <path>  Release notes file used when creating a new release.
   --allow-dirty        Allow publishing from a dirty working tree. Use only for recovery.
   --compare-local      During --verify-only, compare remote asset digests with dist-release/.
