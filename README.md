@@ -448,6 +448,8 @@ agentmesh call --agent <agent-id> --prompt "检查当前改动有没有明显风
 agentmesh call --agent <agent-id> --prompt-file ./prompt.md --output-file ./review.md
 ```
 
+`--output-file` 必须位于当前工作空间（cwd）内，记录型调用会拒绝指向工作空间外的路径（`output file escapes workspace`）；不传时结果写入该次调用的 `output.md`。`--no-record` 不写记录，也不做这项检查。
+
 如果只想临时调用，不写 call record：
 
 ```bash

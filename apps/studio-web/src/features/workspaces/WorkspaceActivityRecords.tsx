@@ -1,5 +1,5 @@
 import { Alert, Badge, Button, Checkbox, Group, Loader, Modal, SegmentedControl, Stack, Text, TextInput } from "@mantine/core";
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { StudioApiClient } from "../../api/client.js";
 import { normalizeStudioApiError } from "../../api/client.js";
 import { deleteStudioCall, loadStudioCallDetail, type StudioCallDetail, type StudioCallSummary } from "../../api/calls.js";
@@ -224,7 +224,7 @@ async function loadModernDetail(client: StudioApiClient, record: ActivityRecordV
   return { runStatus: parseJsonArtifact<ModernRunStatus>(statusFile), events: parseEventLines(eventsFile), artifacts: parseArtifactManifest(artifactsFile) };
 }
 
-export function WorkspaceActivityRecords({ client, records, loading = false, onOpenConversation, onDeleted, onDetailActionChange }: {
+export function WorkspaceActivityRecords({ client, records, loading = false, onOpenConversation, onDeleted, onDetailActionChange, modeTabs }: {
   client: StudioApiClient;
   records: ActivityRecordView[];
   loading?: boolean;
@@ -233,6 +233,8 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onO
   onDeleted?: (record: ActivityRecordView | ActivityRecordView[]) => void;
   /** Publishes the detail toggle so the workspace toolbar can host it. */
   onDetailActionChange?: (action: { collapsed: boolean; toggle: () => void } | null) => void;
+  /** History/recovery switch rendered with the list title instead of a separate page bar. */
+  modeTabs?: ReactNode;
 }) {
   const [query, setQuery] = useState(""), [kind, setKind] = useState<"call" | "run">("call");
   const [selected, setSelected] = useState<ActivityRecordView>(), [detail, setDetail] = useState<DetailState>({ status: "idle" });
@@ -351,6 +353,7 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onO
     <section className="workspace-record-list-column" aria-label="本机运行记录列表">
       <header className="workspace-record-list-header">
         <div>
+          {modeTabs}
           <Text className="workspace-record-kicker">ACTIVITY HISTORY</Text>
           <Group gap="sm" align="baseline"><Text className="workspace-record-title">本机运行记录</Text><Badge variant="light">{records.length} 条</Badge></Group>
         </div>
@@ -508,6 +511,38 @@ function ArtifactBlock({ title, path, content, truncated = false, present = true
   </section>;
 }
 
+type ArtifactTabItem = {
+  key: string; label: string; path?: string | null; content: string;
+  truncated?: boolean; present?: boolean; error?: boolean; emptyText: string;
+};
+
+function ArtifactTabs({ items, label }: { items: ArtifactTabItem[]; label: string }) {
+  const id = useId();
+  const [activeKey, setActiveKey] = useState(items[0]?.key);
+  const active = items.find(item => item.key === activeKey) ?? items[0];
+  return <div className="workspace-record-artifact-list">
+    <div className="workspace-record-artifact-tabs" role="tablist" aria-label={label}>
+      {items.map(item => <button
+        type="button"
+        role="tab"
+        key={item.key}
+        id={`${id}-${item.key}-tab`}
+        aria-selected={item.key === active?.key}
+        aria-controls={`${id}-${item.key}-panel`}
+        className={item.key === active?.key ? "is-active" : ""}
+        onClick={() => setActiveKey(item.key)}
+      ><strong>{item.label}</strong></button>)}
+    </div>
+    {items.map(item => <div
+      key={item.key}
+      role="tabpanel"
+      id={`${id}-${item.key}-panel`}
+      aria-labelledby={`${id}-${item.key}-tab`}
+      hidden={item.key !== active?.key}
+    ><ArtifactBlock title={item.label} path={item.path} content={item.content} truncated={item.truncated} present={item.present} error={item.error} emptyText={item.emptyText}/></div>)}
+  </div>;
+}
+
 function EventList({ events, emptyText }: { events: StudioRunEvent[]; emptyText: string }) {
   if (!events.length) return <Text size="sm" c="dimmed">{emptyText}</Text>;
   return <Stack gap={3} className="workspace-record-events">{events.map((event, index) => <Text size="xs" c="dimmed" key={`${event.timestamp ?? "event"}:${index}`}>{event.timestamp ? `${formatLocalDateTime(event.timestamp)} · ` : ""}{event.event ?? "event"}{event.stage ? ` · ${workflowStageLabel(event.stage)}` : ""}{event.agent ? ` · ${event.agent}` : ""}</Text>)}</Stack>;
@@ -543,9 +578,11 @@ function LegacyCallDetail({ detail }: { detail: StudioCallDetail }) {
     <RelatedList label="关联 Run" values={call.related_run_ids}/>
     <RelatedList label="关联 Call" values={call.related_call_ids}/>
     <RelatedList label="关联文件" values={call.related_files}/>
-    <ArtifactBlock title="Prompt" path={detail.prompt.path ?? "prompt.md"} content={stripAnsi(detail.prompt.content)} truncated={detail.prompt.truncated} present={detail.prompt.present} emptyText="没有记录 Prompt"/>
-    <ArtifactBlock title="Output" path={detail.output.path ?? "output.md"} content={stripAnsi(detail.output.content)} truncated={detail.output.truncated} present={detail.output.present} emptyText="没有生成输出。"/>
-    <ArtifactBlock title="stderr" path={detail.stderr.path ?? "stderr.txt"} content={stripAnsi(detail.stderr.content)} truncated={detail.stderr.truncated} present={detail.stderr.present} error emptyText="没有 stderr 记录。"/>
+    <ArtifactTabs label="Prompt、Output 与 stderr" items={[
+      { key: "prompt", label: "Prompt", path: detail.prompt.path ?? "prompt.md", content: stripAnsi(detail.prompt.content), truncated: detail.prompt.truncated, present: detail.prompt.present, emptyText: "没有记录 Prompt" },
+      { key: "output", label: "Output", path: detail.output.path ?? "output.md", content: stripAnsi(detail.output.content), truncated: detail.output.truncated, present: detail.output.present, emptyText: "没有生成输出。" },
+      { key: "stderr", label: "stderr", path: detail.stderr.path ?? "stderr.txt", content: stripAnsi(detail.stderr.content), truncated: detail.stderr.truncated, present: detail.stderr.present, error: true, emptyText: "没有 stderr 记录。" },
+    ]}/>
     {detail.result_events.length > 0 && <DetailGroup title="结果处理事件"><Stack gap={4}>{detail.result_events.map(event => <Text size="xs" c="dimmed" key={`${event.updated_at}:${event.status}`}>{formatLocalDateTime(event.updated_at)} · {event.status}{event.reason ? ` · ${event.reason}` : ""}</Text>)}</Stack></DetailGroup>}
   </>;
 }
@@ -657,9 +694,11 @@ function ModernRecordDetail({ client, record, detail }: { client: StudioApiClien
       <RelatedList label="关联 Run" values={call?.related_run_ids}/>
       <RelatedList label="关联 Call" values={call?.related_call_ids}/>
       <RelatedList label="关联文件" values={call?.related_files}/>
-      <ArtifactBlock title="Prompt" path="prompt.md" content={detail.prompt?.text ?? ""} truncated={detail.prompt?.truncated} present={!!detail.prompt} emptyText={detail.prompt ? "Prompt 为空。" : "还没有可读取的 Prompt 产物。"}/>
-      <ArtifactBlock title="Output" path="output.md" content={detail.output?.text || result?.stdout || ""} truncated={detail.output?.truncated} present={!!detail.output?.text || !!result?.stdout} emptyText={record.status === "running" ? "仍在执行，暂无输出。" : "没有生成输出。"}/>
-      <ArtifactBlock title="stderr" path="stderr.txt" content={detail.stderr?.text || result?.stderr || ""} truncated={detail.stderr?.truncated} present={!!detail.stderr?.text || !!result?.stderr} error emptyText="没有 stderr 记录。"/>
+      <ArtifactTabs label="Prompt、Output 与 stderr" items={[
+        { key: "prompt", label: "Prompt", path: "prompt.md", content: detail.prompt?.text ?? "", truncated: detail.prompt?.truncated, present: !!detail.prompt, emptyText: detail.prompt ? "Prompt 为空。" : "还没有可读取的 Prompt 产物。" },
+        { key: "output", label: "Output", path: "output.md", content: detail.output?.text || result?.stdout || "", truncated: detail.output?.truncated, present: !!detail.output?.text || !!result?.stdout, emptyText: record.status === "running" ? "仍在执行，暂无输出。" : "没有生成输出。" },
+        { key: "stderr", label: "stderr", path: "stderr.txt", content: detail.stderr?.text || result?.stderr || "", truncated: detail.stderr?.truncated, present: !!detail.stderr?.text || !!result?.stderr, error: true, emptyText: "没有 stderr 记录。" },
+      ]}/>
     </>;
   }
   const status = detail.runStatus, result = record.result;

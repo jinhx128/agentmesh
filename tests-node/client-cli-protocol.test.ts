@@ -204,3 +204,58 @@ test("deleting an activity record removes its journal and artifacts, and refuses
     await running;
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("activity list derives the title from the artifact independently of its start time", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "agentmesh-activity-title-")));
+  try {
+    const authority = path.join(root, "runtime"), workspace = path.join(root, "workspace");
+    mkdirSync(workspace, { recursive: true });
+    const journal = createActivityJournal(authority), store = new ConversationStorage({ root: authority });
+    const registered = await store.openWorkspace(workspace), activityRoot = await store.activityRoot(registered.id);
+    const result = { stdout: "ok", stderr: "", exitCode: 0, truncated: false, status: "completed" as const };
+    const request = { command: "call" as const, args: ["--agent", "probe"], cwd: workspace, requestId: "title-call" };
+    await journal.execute(request, async () => result);
+    const call = (await journal.records("call", registered.id))[0];
+    assert.equal(call.title, undefined, "no artifact yet means no title, and the list row still exists");
+    assert.ok(call.createdAt && !Number.isNaN(Date.parse(call.createdAt)));
+
+    const callDir = path.join(activityRoot, "calls", call.id);
+    mkdirSync(callDir, { recursive: true, mode: 0o700 });
+    const callFile = path.join(callDir, "call.json");
+    writeFileSync(callFile, JSON.stringify({ created_at: "2026-01-02T03:04:05.000Z", title: "复核接口" }), { mode: 0o600 });
+    let reread = (await journal.records("call", registered.id))[0];
+    assert.equal(reread.title, "复核接口");
+    assert.equal(reread.createdAt, "2026-01-02T03:04:05.000Z", "the artifact clock still wins");
+
+    writeFileSync(callFile, JSON.stringify({ title: "仅标题" }), { mode: 0o600 });
+    reread = (await journal.records("call", registered.id))[0];
+    assert.equal(reread.title, "仅标题", "a title is kept when the artifact has no usable time");
+    assert.ok(reread.createdAt && !Number.isNaN(Date.parse(reread.createdAt)), "the time falls back to the journal file");
+
+    writeFileSync(callFile, JSON.stringify({ created_at: "2026-01-02T03:04:05.000Z", title: "   " }), { mode: 0o600 });
+    assert.equal((await journal.records("call", registered.id))[0].title, undefined, "blank titles fall back to the caller's label");
+
+    // A journal that already carries createdAt must still read the artifact for its title.
+    const syntheticId = "call-synthetic-created", created = "2026-02-03T04:05:06.000Z";
+    writeFileSync(path.join(activityRoot, "requests", "b".repeat(64) + ".json"), JSON.stringify({
+      schemaVersion: 1, requestId: "synthetic", digest: "digest", state: "completed",
+      record: { id: syntheticId, kind: "call", workspaceId: registered.id, conversationId: null, workItemId: null, status: "completed", artifactRef: "ref", createdAt: created },
+    }), { mode: 0o600 });
+    const syntheticDir = path.join(activityRoot, "calls", syntheticId);
+    mkdirSync(syntheticDir, { recursive: true, mode: 0o700 });
+    writeFileSync(path.join(syntheticDir, "call.json"), JSON.stringify({ title: "请求已带时间" }), { mode: 0o600 });
+    const synthetic = (await journal.records("call", registered.id)).find(record => record.id === syntheticId);
+    assert.equal(synthetic?.title, "请求已带时间", "the artifact is still read when createdAt is already present");
+    assert.equal(synthetic?.createdAt, created, "the journal clock is kept");
+
+    const runRequest = { command: "run" as const, args: [] as string[], cwd: workspace, requestId: "title-run" };
+    await journal.execute(runRequest, async () => result);
+    const run = (await journal.records("run", registered.id))[0];
+    const runDir = path.join(activityRoot, "runs", run.id);
+    mkdirSync(runDir, { recursive: true, mode: 0o700 });
+    writeFileSync(path.join(runDir, "status.json"), JSON.stringify({ title: "发版校验", created_at: "2026-03-04T05:06:07.000Z" }), { mode: 0o600 });
+    const rereadRun = (await journal.records("run", registered.id))[0];
+    assert.equal(rereadRun.title, "发版校验", "runs read their title from status.json");
+    assert.equal(rereadRun.createdAt, "2026-03-04T05:06:07.000Z");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

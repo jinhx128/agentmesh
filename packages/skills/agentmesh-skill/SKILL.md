@@ -93,7 +93,9 @@ agentmesh call --agent <agent-id> --prompt-file /absolute/question.md --title "æ
   it ends, returns `call_id`, `status`, `exit_code`, `output`, and `stderr`.
   Use `--prompt` for short text, `--prompt-file` for a longer question,
   `--timeout-secs` to bound the wait, and `--json` whenever the result will be
-  used. `stderr` is provider startup noise, not the answer.
+  used. `stderr` is provider startup noise, not the answer. `--output-file`
+  must resolve inside the current workspace (cwd): a recorded call rejects
+  paths that escape it, while `--no-record` skips both the check and the record.
 - Report `output` as that agent's answer and classify it with `calls mark` as
   described below once you have actually used it.
 - A direct call is one question and one answer. For ongoing member work with

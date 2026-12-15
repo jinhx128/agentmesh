@@ -43,7 +43,6 @@
 .workspace-settings-page{padding:28px 32px 52px;max-width:1240px}.workspace-settings-heading{padding-bottom:16px;border-bottom:1px solid var(--studio-n-2);margin-bottom:2px}.workspace-settings-heading h1{font-size:28px;letter-spacing:-.7px;color:var(--studio-n-9)}.workspace-settings-page .settings-section-tabs>.mantine-Tabs-list{background:var(--studio-n-1);border:1px solid var(--studio-n-2);padding:4px}.workspace-settings-page .settings-section-tabs>.mantine-Tabs-list .mantine-Tabs-tab{color:var(--studio-n-7);padding:8px 22px}.workspace-settings-page .settings-section-tabs>.mantine-Tabs-list .mantine-Tabs-tab[data-active]{background:#fff;color:var(--studio-p-7);box-shadow:0 2px 8px color-mix(in srgb, var(--studio-p-9) 8%, transparent)}.workspace-settings-page .mantine-Paper-root{border-color:var(--studio-n-3);border-radius:var(--studio-radius-panel);box-shadow:0 6px 24px color-mix(in srgb, var(--studio-n-9) 3%, transparent)}
 .workspace-page-frame{height:100%;min-height:0;overflow:auto;background:var(--studio-n-1)}.workspace-record-loading{padding:48px 0;gap:10px}.workspace-page-frame .workspace-settings-page{max-width:none;width:min(1240px,100%);margin:0 auto}
 .workspace-record-page{height:100%;min-height:0;display:flex;flex-direction:column;background:var(--studio-n-0)}
-.workspace-record-page-tabs{flex:none;display:flex;align-items:center;padding:14px 22px 12px;border-bottom:1px solid var(--studio-n-2);background:#fff}
 .workspace-record-page>.workspace-record-shell{flex:1 1 auto;min-height:0;height:auto}
 .workspace-record-page>.workspace-page-frame{flex:1 1 auto;min-height:0}
 .workspace-record-detail-empty{display:grid;place-items:center;padding:24px}
@@ -1010,3 +1009,20 @@
 
 /* 文字操作按钮：悬停给一个能看出来的可点击提示，而不是只做一档色差。 */
 .info-inline-action:hover:not(:disabled){color:var(--studio-p-9);text-decoration:underline;text-underline-offset:3px}
+
+/* 运行记录分类并入列表头部；恢复中心沿用同一套主从两栏外壳。 */
+.workspace-record-mode-tabs{display:flex;align-items:center;gap:18px;margin-bottom:10px}
+.workspace-record-mode-tabs button{padding:0 0 7px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--studio-n-6);font:inherit;font-size:var(--studio-fs-sm);font-weight:650;cursor:pointer}
+.workspace-record-mode-tabs button:hover{color:var(--studio-n-8)}
+.workspace-record-mode-tabs button.is-active{color:var(--studio-p-7);border-bottom-color:var(--studio-p-6)}
+.workspace-record-mode-tabs button:focus-visible{outline:2px solid var(--studio-p-6);outline-offset:2px;border-radius:var(--studio-radius-sm)}
+.workspace-record-status-dot.is-orange{background:var(--studio-warn-6)}
+.workspace-record-permit{display:flex;flex-direction:column;gap:10px}
+.workspace-record-permit-resources{display:flex;flex-direction:column;gap:5px}
+.workspace-record-permit-resource{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 9px;border:1px solid var(--studio-n-2);border-radius:var(--studio-radius-sm);background:var(--studio-n-0)}
+.workspace-record-permit-resource code{min-width:0;overflow-wrap:anywhere;font:11px/1.5 "SFMono-Regular",Consolas,monospace;color:var(--studio-p-7)}
+@media(max-width:900px){
+  .workspace-record-shell.workspace-record-recovery{grid-template-columns:280px minmax(0,1fr)!important}
+  .workspace-record-recovery .workspace-file-resizer{display:none}
+  .workspace-record-recovery .workspace-record-list-column{display:flex}
+}

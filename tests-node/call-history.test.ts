@@ -464,6 +464,29 @@ test("agentmesh call records workspace-relative external output files and reject
   assert.equal(listCallRecords(workspace).length, 1);
 });
 
+test("call records in a private authority validate output files against the real workspace", () => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "agentmesh-authority-call-")));
+  const workspace = path.join(root, "workspace"), authority = path.join(root, "activity", "workspace-authority");
+  mkdirSync(workspace, { recursive: true });
+  mkdirSync(authority, { recursive: true, mode: 0o700 });
+  const previousAuthority = process.env.AGENTMESH_ACTIVITY_AUTHORITY;
+  process.env.AGENTMESH_ACTIVITY_AUTHORITY = authority;
+  try {
+    const created = createCallRecord({ workspace, cwd: workspace, agentId: "agent", adapter: "command", promptSource: "inline" });
+    assert.ok(created.callDir.startsWith(`${authority}${path.sep}calls${path.sep}`), "records live under the private authority");
+    const completed = completeCallRecord(created, { status: "success", stdout: "ok", outputFile: path.join(workspace, "outputs", "answer.md") });
+    assert.equal(completed.output_path, "outputs/answer.md", "a workspace-relative output stays valid when records live elsewhere");
+    assert.throws(
+      () => completeCallRecord(created, { status: "success", stdout: "ok", outputFile: path.join(root, "escape.md") }),
+      /output file escapes workspace/,
+    );
+  } finally {
+    if (previousAuthority === undefined) delete process.env.AGENTMESH_ACTIVITY_AUTHORITY;
+    else process.env.AGENTMESH_ACTIVITY_AUTHORITY = previousAuthority;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("call record reader marks stale running records and newer schemas as read-only", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));

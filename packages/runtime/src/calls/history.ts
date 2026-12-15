@@ -114,6 +114,8 @@ export interface CreateCallRecordInput {
 
 export interface CreatedCallRecord {
   callDir: string;
+  /** Workspace root for containment checks; records may live under a private authority root instead. */
+  workspace: string;
   record: DirectCallRecord;
 }
 
@@ -217,7 +219,7 @@ export function createCallRecord(input: CreateCallRecordInput): CreatedCallRecor
     replaced_by_call_id: null,
   };
   writeCallRecord(callDir, record);
-  return { callDir, record };
+  return { callDir, workspace: input.workspace, record };
 }
 
 export function formatCallIdTimestamp(date: Date): string {
@@ -236,7 +238,7 @@ export function completeCallRecord(
 
   if (input.outputFile) {
     outputPath = workspaceRelativePath(
-      workspaceFromCallDir(created.callDir),
+      created.workspace,
       input.outputFile,
       "output file",
     );

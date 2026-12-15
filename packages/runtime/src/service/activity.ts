@@ -14,6 +14,8 @@ export interface ActivityRecord {
   id: string; kind: "call" | "run"; workspaceId: string; conversationId: string | null;
   workItemId: string | null; status: "completed" | "cancelled" | "unknown" | "running" | "not_spawned";
   artifactRef: string; result?: RuntimeCliWorkerResult;
+  /** Display title as written to call.json / status.json; derived when records are read. */
+  title?: string;
   /** Start time for list grouping; the journal keeps no clock, so it is derived when records are read. */
   createdAt?: string;
 }
@@ -52,7 +54,11 @@ export function createActivityJournal(root: string) {
           if (!/^[a-f0-9]{64}\.json$/.test(name)) continue;
           const journal = read(path.join(directory, name)), record = journal.record;
           if (record?.kind !== kind || recordId && record.id !== recordId) continue;
-          records.push({ ...record, createdAt: record.createdAt ?? recordCreatedAt(path.join(root, "activity", workspace.id), kind, record.id, path.join(directory, name)), status: journal.state === "not_spawned" ? "not_spawned" : journal.result?.status ?? (journal.state === "prepared" ? liveNames.has(name) ? "running" : "unknown" : "completed"), ...(journal.result ? { result: journal.result } : {}) });
+          const title = displayTitle(record.title);
+          // Title and time fall back independently: a journal that already carries one
+          // must still read the artifact for the other.
+          const metadata = record.createdAt && title ? undefined : recordMetadata(path.join(root, "activity", workspace.id), kind, record.id, path.join(directory, name));
+          records.push({ ...record, title: title ?? metadata?.title, createdAt: record.createdAt ?? metadata?.createdAt, status: journal.state === "not_spawned" ? "not_spawned" : journal.result?.status ?? (journal.state === "prepared" ? liveNames.has(name) ? "running" : "unknown" : "completed"), ...(journal.result ? { result: journal.result } : {}) });
         }
       }
       return records;
@@ -136,16 +142,24 @@ export function createActivityJournal(root: string) {
   };
 }
 
-/** The artifact's own clock is authoritative; without a readable artifact the journal file time stands in. */
-function recordCreatedAt(authority: string, kind: "call" | "run", id: string, journalFile: string): string {
+/** Only a non-blank string is a title; anything else falls back to the caller's default. */
+function displayTitle(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value : undefined;
+}
+
+/** The artifact's own clock is authoritative; without a readable artifact the journal file time stands in.
+ * The title is read from the same artifact, so list rows and the detail header agree. */
+function recordMetadata(authority: string, kind: "call" | "run", id: string, journalFile: string): { createdAt: string; title?: string } {
+  let createdAt: string | undefined, title: string | undefined;
   try {
     const value = JSON.parse(readActivityArtifact(authority, kind, id, kind === "call" ? "call.json" : "status.json").text) as Record<string, unknown>;
     for (const key of ["created_at", "createdAt", "started_at", "startedAt"]) {
       const stamp = value[key];
-      if (typeof stamp === "string" && !Number.isNaN(Date.parse(stamp))) return stamp;
+      if (typeof stamp === "string" && !Number.isNaN(Date.parse(stamp))) { createdAt = stamp; break; }
     }
+    title = displayTitle(value.title);
   } catch { /* artifacts missing, unreadable or malformed */ }
-  return new Date(lstatSync(journalFile).mtimeMs).toISOString();
+  return { createdAt: createdAt ?? new Date(lstatSync(journalFile).mtimeMs).toISOString(), title };
 }
 
 /** Removes only the record's own artifact directory, never a path reached through a symlink. */
