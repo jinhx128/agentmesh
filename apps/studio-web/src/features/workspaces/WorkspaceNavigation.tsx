@@ -1,7 +1,8 @@
+import { Menu } from '@mantine/core';
 import { useState } from 'react';
 import type { ConversationView } from '@agentmesh/sdk';
 import type { WorkspaceMeta } from './model.js';
-import { FolderIcon } from './WorkspaceIcons.js';
+import { ChevronIcon } from './WorkspaceIcons.js';
 export type SidebarConversation = Pick<ConversationView, 'id' | 'workspaceId' | 'title' | 'state'> & { lastChatAt: string | null;
   /** Confirmations and questions members are waiting on in this conversation. */
   pendingApprovals?: number; pendingQuestions?: number;
@@ -42,8 +43,20 @@ export function WorkspaceNavigation({ workspaces, conversations, selected, works
     onRemoveWorkspace?: (workspace: WorkspaceMeta) => void;
 }) {
     const [closed, setClosed] = useState<Set<string>>(() => new Set());
-    return <><div className="workspace-brand"><img src="/brand/agentmesh.svg" alt="AgentMesh logo" width="34" height="34"/><span>AgentMesh</span></div><button className="workspace-new" disabled={busy} onClick={() => onCreate()}><span aria-hidden="true">＋</span>新会话<kbd>⌘ N</kbd></button><nav className="workspace-groups" aria-label="按工作空间分组的会话">{workspaces.filter(w => w.enabled !== false).map(w => { const items = conversations.filter(c => c.workspaceId === w.id && c.state !== 'deleted').sort(byLastChat), open = !closed.has(w.id), hidden = open ? 0 : items.reduce((sum, c) => sum + (unread?.get(unreadKey(w.id, c.id)) ?? 0), 0), waiting = open ? 0 : items.reduce((sum, c) => sum + (c.pendingApprovals ?? 0), 0), asking = open ? 0 : items.reduce((sum, c) => sum + (c.pendingQuestions ?? 0), 0); return <section key={w.id} aria-label={`工作空间 ${w.label}`} className="workspace-group"><div className="workspace-group-heading"><button aria-expanded={open} aria-controls={`workspace-${w.id}`} className="workspace-group-toggle" title={w.path} onClick={() => setClosed(old => { const next = new Set(old); if (open)
-        next.add(w.id);
-    else
-        next.delete(w.id); return next; })}><span className="workspace-folder-icon"><FolderIcon size={18} open={open}/></span><span>{w.label}</span>{waiting + asking > 0 ? <ApprovalMark approvals={waiting} questions={asking}/> : hidden > 0 && <UnreadDot/>}<small>{items.length}</small></button><button className="workspace-group-create" aria-label={`在 ${w.label} 中新建会话`} disabled={busy} onClick={() => onCreate(w.id)}>＋</button></div><div id={`workspace-${w.id}`} hidden={!open}>{items.map(c => <div key={c.id} className={`workspace-conversation-row ${selected === c.id && workspaceId === w.id ? 'is-selected' : ''}`}><button className="workspace-conversation-link" aria-current={selected === c.id && workspaceId === w.id ? 'page' : undefined} title={c.title} onClick={() => onSelect(c.id, w.id)}><span>{c.title}</span>{(c.pendingApprovals ?? 0) + (c.pendingQuestions ?? 0) > 0 ? <ApprovalMark approvals={c.pendingApprovals} questions={c.pendingQuestions}/> : (c.running ?? 0) > 0 ? <RunningMark count={c.running}/> : (unread?.get(unreadKey(w.id, c.id)) ?? 0) > 0 && <UnreadDot/>}</button>{onDeleteConversation && <button className="workspace-conversation-delete" aria-label={`删除会话 ${c.title}`} title="删除会话" disabled={busy} onClick={() => onDeleteConversation(c)}>×</button>}</div>)}{!items.length && <div className="workspace-no-conversations"><span>还没有会话</span>{onRemoveWorkspace && <button type="button" className="workspace-remove-link" title="从侧栏移除" onClick={() => onRemoveWorkspace(w)}>移除</button>}</div>}</div></section>; })}{!workspaces.length && <p className="workspace-no-conversations">点击新会话，选择目录开始。</p>}</nav></>;
+    return <><div className="workspace-brand"><img src="/brand/agentmesh.svg" alt="AgentMesh logo" width="34" height="34"/><span>AgentMesh</span></div><button className="workspace-new" disabled={busy} onClick={() => onCreate()}><span aria-hidden="true">＋</span>新会话</button><nav className="workspace-groups" aria-label="按工作空间分组的会话">{workspaces.filter(w => w.enabled !== false).map(w => { const items = conversations.filter(c => c.workspaceId === w.id && c.state !== 'deleted').sort(byLastChat), open = !closed.has(w.id), hidden = open ? 0 : items.reduce((sum, c) => sum + (unread?.get(unreadKey(w.id, c.id)) ?? 0), 0), waiting = open ? 0 : items.reduce((sum, c) => sum + (c.pendingApprovals ?? 0), 0), asking = open ? 0 : items.reduce((sum, c) => sum + (c.pendingQuestions ?? 0), 0); return <section key={w.id} aria-label={`工作空间 ${w.label}`} className="workspace-group">
+      <div className="workspace-group-heading">
+        <button aria-expanded={open} aria-controls={`workspace-${w.id}`} className="workspace-group-toggle" title={w.path} onClick={() => setClosed(old => { const next = new Set(old); if (open)
+          next.add(w.id);
+        else
+          next.delete(w.id); return next; })}><span className="workspace-group-label">{w.label}</span><ChevronIcon className="workspace-group-chevron" size={14} open={open}/>{waiting + asking > 0 ? <ApprovalMark approvals={waiting} questions={asking}/> : hidden > 0 && <UnreadDot/>}</button>
+        {onRemoveWorkspace && <Menu position="bottom-end" withinPortal>
+          <Menu.Target><button type="button" className="workspace-group-more" aria-label={`${w.label} 更多操作`} title="更多操作">⋯</button></Menu.Target>
+          <Menu.Dropdown className="workspace-group-menu">
+            <Menu.Item color="red" onClick={() => onRemoveWorkspace(w)}>移除项目</Menu.Item>
+          </Menu.Dropdown>
+        </Menu>}
+        <button className="workspace-group-create" aria-label={`在 ${w.label} 中新建会话`} disabled={busy} onClick={() => onCreate(w.id)}>＋</button>
+      </div>
+      <div id={`workspace-${w.id}`} hidden={!open}>{items.map(c => <div key={c.id} className={`workspace-conversation-row ${selected === c.id && workspaceId === w.id ? 'is-selected' : ''}`}><button className="workspace-conversation-link" aria-current={selected === c.id && workspaceId === w.id ? 'page' : undefined} title={c.title} onClick={() => onSelect(c.id, w.id)}><span>{c.title}</span>{(c.pendingApprovals ?? 0) + (c.pendingQuestions ?? 0) > 0 ? <ApprovalMark approvals={c.pendingApprovals} questions={c.pendingQuestions}/> : (c.running ?? 0) > 0 ? <RunningMark count={c.running}/> : (unread?.get(unreadKey(w.id, c.id)) ?? 0) > 0 && <UnreadDot/>}</button>{onDeleteConversation && <button className="workspace-conversation-delete" aria-label={`删除会话 ${c.title}`} title="删除会话" disabled={busy} onClick={() => onDeleteConversation(c)}>×</button>}</div>)}{!items.length && <div className="workspace-no-conversations"><span>暂无会话</span></div>}</div>
+    </section>; })}{!workspaces.length && <p className="workspace-no-conversations">点击新会话，选择目录开始。</p>}</nav></>;
 }

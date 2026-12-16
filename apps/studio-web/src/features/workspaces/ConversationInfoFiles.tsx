@@ -39,10 +39,10 @@ export function ConversationInfoFiles({ client, conversation, onAttachment }: {
   return <><h3>会话附件 <small>{files.length}</small></h3>
     {!files.length ? <p className="info-empty">这个会话还没有附件。</p> : <>
       {!access && <p role="status" className="info-scope-status">{result?.scope === scope ? <>暂时无法读取可见范围。<button className="info-inline-action" onClick={() => { setResult(undefined); setRetry(n => n + 1); }}>重试</button></> : "正在读取可见范围…"}</p>}
-      <ul className="info-file-list">{files.slice().reverse().map(file => {
+      <ul className="info-file-list">{files.slice().sort((a, b) => (Date.parse(b.createdAt ?? "") || 0) - (Date.parse(a.createdAt ?? "") || 0)).map((file, index) => {
         const readers = byId.get(file.id);
         return <li key={file.id}>
-          <button type="button" aria-label={`预览 ${file.name}`} onClick={() => onAttachment(file.id)}><FileThumb id={file.id} mimeType={file.mimeType} cacheKey={conversation.id} load={thumbnails}/><span><strong>{file.name}</strong><small>{attachmentSizeLabel(file.size)}{file.createdAt && <> · <time dateTime={file.createdAt}>{formatLocalDateTime(file.createdAt)}</time></>}</small></span><span aria-hidden="true">›</span></button>
+          <button type="button" aria-label={`预览 ${file.name}`} onClick={() => onAttachment(file.id)}><span className="info-file-index">{index + 1}</span><FileThumb id={file.id} mimeType={file.mimeType} cacheKey={conversation.id} load={thumbnails}/><span><strong>{file.name}</strong><small>{attachmentSizeLabel(file.size)}{file.createdAt && <> · <time dateTime={file.createdAt}>{formatLocalDateTime(file.createdAt)}</time></>}</small></span><span aria-hidden="true">›</span></button>
           {readers?.length === 0 ? <span className="info-scope-empty">暂无成员可见</span> : readers && access && readers.length < access.memberCount && <details className="info-file-scope">
             <summary>仅 {readers.length} 人可见</summary>
             <dl>{readers.map(reader => <div key={reader.id}><dt>{reader.name}</dt><dd>{reader.access === "edit" ? "可编辑" : "只读"}</dd></div>)}</dl>

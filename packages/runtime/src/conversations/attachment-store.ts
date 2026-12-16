@@ -161,6 +161,14 @@ export class ConversationAttachmentStore {
         unlinkSync(part);
         syncStorageDirectory(dir);
     } return { id, state: "cancelled" }; }); }
+    async remove(workspaceId: string, conversationId: string, id: string): Promise<void> { await this.locked(() => {
+        let dir: string;
+        try { dir = this.directory(workspaceId, conversationId, id); }
+        catch (error) { if ((error as Error).message === "UPLOAD_NOT_FOUND") return; throw error; }
+        if (!existsSync(dir)) return;
+        const stat = lstatSync(dir); if (!stat.isDirectory() || stat.isSymbolicLink() || realpathSync(dir) !== path.resolve(dir)) throw new Error("ATTACHMENT_DIRECTORY_UNSAFE");
+        rmSync(dir, { recursive: true, force: false });
+    }); }
     async removeConversationArtifacts(workspaceId: string, conversationId: string): Promise<void> { await this.locked(() => {
         let root: string;
         try { root = this.directory(workspaceId, conversationId); }

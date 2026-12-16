@@ -121,7 +121,7 @@ test("prepares AI CLI invocations with prompt, model, reasoning, and stdout capt
     {
       adapter: "claude-code-cli",
       effort: "high",
-      command: ["agent", "-p", "--model", "model-a", "--effort", "high"],
+      command: ["agent", "-p", "--model", "model-a", "--effort", "high", "--tools", "Read,Bash,WebSearch,WebFetch"],
       stdin: "hello",
     },
     {
@@ -261,7 +261,7 @@ test("prepares AI CLI prompt-file invocations with file content rather than the 
     {
       adapter: "claude-code-cli",
       effort: "high",
-      command: ["agent", "-p", "--model", "model-a", "--effort", "high"],
+      command: ["agent", "-p", "--model", "model-a", "--effort", "high", "--tools", "Read,Bash,WebSearch,WebFetch"],
       stdin: "file prompt for ai\n",
     },
     {
@@ -363,6 +363,8 @@ test("verified provider session builders preserve the observed fresh and resume 
     "plan",
     "--safe-mode",
     "--no-chrome",
+    "--tools",
+    "Read,Bash,WebSearch,WebFetch",
     "--model",
     "model-a",
     "--effort",
@@ -379,6 +381,8 @@ test("verified provider session builders preserve the observed fresh and resume 
     "plan",
     "--safe-mode",
     "--no-chrome",
+    "--tools",
+    "Read,Bash,WebSearch,WebFetch",
     "--model",
     "model-a",
     "--effort",
@@ -387,6 +391,16 @@ test("verified provider session builders preserve the observed fresh and resume 
     "session-test-123",
     "review the follow-up",
   ]);
+
+  // A one-shot call keeps only read-side tools; a caller's own --tools wins.
+  const claudeOwnTools = prepareAdapterInvocation(
+    builtInAgent("claude-code-cli", { command: "claude", args: ["-p", "--tools", "Read"] }),
+    { prompt: "keep my own tools" },
+  );
+  assert.equal(claudeOwnTools.command.filter(arg => arg === "--tools").length, 1);
+  assert.equal(claudeOwnTools.command[claudeOwnTools.command.indexOf("--tools") + 1], "Read");
+  const claudeDirect = prepareAdapterInvocation(claude, { prompt: "review this change" });
+  assert.equal(claudeDirect.command[claudeDirect.command.indexOf("--tools") + 1], "Read,Bash,WebSearch,WebFetch");
 
   const codexFresh = prepareAdapterSessionInvocation(
     codex,
@@ -1234,7 +1248,8 @@ test("lean_context keeps each built-in CLI's extensions off and leaves other age
   assert.equal(codex.stdin, "hi");
 
   const claude = prepareAdapterInvocation(builtInAgent("claude-code-cli", { lean_context: true }), { prompt: "hi" });
-  assert.deepEqual(claude.command.slice(-4), ["--strict-mcp-config", "--disable-slash-commands", "--settings", JSON.stringify({ disableAllHooks: true })]);
+  assert.deepEqual(claude.command.slice(-6, -2), ["--strict-mcp-config", "--disable-slash-commands", "--settings", JSON.stringify({ disableAllHooks: true })]);
+  assert.deepEqual(claude.command.slice(-2), ["--tools", "Read,Bash,WebSearch,WebFetch"]);
   const ownSettings = prepareAdapterInvocation(builtInAgent("claude-code-cli", { lean_context: true, args: ["-p", "--settings", "mine.json"] }), { prompt: "hi" });
   assert.equal(ownSettings.command.filter(value => value === "--settings").length, 1);
 

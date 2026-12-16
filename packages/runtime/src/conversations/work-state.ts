@@ -9,7 +9,10 @@ export function settleExhaustedWorkBudget(value: Conversation, workItemId: strin
   const work = value.work?.find(w => w.goal.id === workItemId);
   if (!work || workTerminal(work.goal.state) || work.goal.state === 'paused' || work.pendingControl) return false;
   const budget = work.goal.budget;
-  if (budget.chargedCalls < budget.maxCalls && budget.activeElapsedMs < budget.activeDurationMs) return false;
+  // A step still to run cannot spend the calls reserved for the closing summary.
+  const remaining = work.tasks.some(task => !['done', 'failed', 'cancelled'].includes(task.state));
+  const limit = remaining ? Math.max(0, budget.maxCalls - budget.reservedClosingCalls) : budget.maxCalls;
+  if (budget.chargedCalls < limit && budget.activeElapsedMs < budget.activeDurationMs) return false;
   if (work.goal.state !== 'waiting_user') { work.goal.state = 'waiting_user'; work.goal.revision++; }
   for (const task of work.tasks) {
     if (['done', 'failed', 'cancelled'].includes(task.state) || value.turns?.some(t => t.workItemId === workItemId && t.taskId === task.id && ['starting', 'running', 'unknown'].includes(t.state))) continue;
@@ -34,7 +37,9 @@ export function prepareWorkMessage(value: Conversation, message: Message): boole
   }
   if (work.goal.state !== "active" || work.pendingControl) return false;
   if (value.turns?.some(turn => turn.workItemId === work.goal.id && ["starting", "running", "unknown"].includes(turn.state) && (!message.taskId || !turn.taskId || message.taskId === turn.taskId))) return false;
-  if (work.goal.budget.chargedCalls >= work.goal.budget.maxCalls || work.goal.budget.activeElapsedMs >= work.goal.budget.activeDurationMs) throw new ConversationControlError(409, "WORK_BUDGET_EXHAUSTED");
+  // Only the closing call may spend the reserve kept for the final coordination.
+  const reserve = work.closingMessageId && work.closingMessageId !== message.id ? work.goal.budget.reservedClosingCalls : 0;
+  if (work.goal.budget.chargedCalls >= work.goal.budget.maxCalls - reserve || work.goal.budget.activeElapsedMs >= work.goal.budget.activeDurationMs) throw new ConversationControlError(409, "WORK_BUDGET_EXHAUSTED");
   // Existing work always uses its current authority, regardless of the current primary.
   const task = message.taskId ? work.tasks.find(task => task.id === message.taskId) : undefined;
   if (message.taskId && (!task || message.reviewTask && task.state !== "in_review" || !message.reviewTask && !["ready", "waiting_dependency"].includes(task.state))) return false;
@@ -53,6 +58,10 @@ export function settleWorkTurn(value: Conversation, turn: Turn, state: Turn["sta
   if (state === "unknown") return;
   if (work.pendingControl) { settleWorkControl(value, work.goal.id); return; }
   if (state === "failed" || state === "cancelled") {
+    // A member step's failure stays on that step; the task settlement records it and the scheduler
+    // gives the coordinator one chance to rework or take it over. Only the coordinator's own turn
+    // failing ends the whole work. A cancelled step still settles the work control that stopped it.
+    if (turn.taskId && state === "failed") return;
     work.pendingControl = { kind: state === "failed" ? "fail" : "pause", requestedAt: new Date().toISOString() };
     settleWorkControl(value, work.goal.id);
     return;

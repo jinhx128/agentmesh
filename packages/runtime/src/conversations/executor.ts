@@ -14,7 +14,7 @@ import { prepareWorkMessage, settleExhaustedWorkBudget, settleWorkTurn } from ".
 import { workTerminal } from "./work-status.js";
 import { deliveryStatus, isMemberQueueHead } from "./member-queue.js";
 import { manuallyClosedTurn } from "./primary-idle.js";
-import { applyConversationWorkActions, assertConversationTaskTurn, scheduleConversationTasks, settleConversationTask } from "./delegation.js";
+import { applyConversationWorkActions, assertConversationTaskTurn, recordTaskFailure, recordTaskFailureByMessage, scheduleConversationTasks, settleConversationTask } from "./delegation.js";
 import { messageExecution, prepareMessageExecution, scheduleMessageExecutions, settleMessageExecution, rejectMessageExecutionActions, failMessageExecutionStep } from "./message-executions.js";
 import type { ConversationWorkOutput, ConversationContextReadSchema, ConversationToolCall } from "@agentmesh/core";
 import type { z } from "zod";
@@ -143,6 +143,8 @@ export class ConversationExecutor {
           if (error instanceof Error && error.message === 'WORK_BUDGET_EXHAUSTED' && source.workItemId)
             settleExhaustedWorkBudget(value, source.workItemId);
           const code = error instanceof Error && "code" in error && typeof (error as { code?: unknown }).code === "string" ? (error as { code: string }).code : "preflight";
+          // A dispatched step that never started still failed its request; an exhausted budget is not a step failure.
+          if (!(error instanceof Error && error.message === 'WORK_BUDGET_EXHAUSTED') && source.workItemId && source.taskId) recordTaskFailureByMessage(value, source, code);
           const attemptId = randomUUID();
           (source.attempts ??= []).push({ id: attemptId, epoch: value.participants.find(participant => participant.id === participantId)?.sessionEpoch ?? 1, state: "failed", code, unspawned: true, startedAt: null, endedAt: new Date().toISOString() });
           if (!source.deliveries?.some(delivery => delivery.participantId === participantId)) (source.deliveries ??= []).push({ participantId, turnId: attemptId, state: "failed", outputMessageId: null });
@@ -189,6 +191,10 @@ export class ConversationExecutor {
         if (delivery) delivery.state = "failed";
         message.status = deliveryStatus(message);
         if (turn.executionId) failMessageExecutionStep(current, turn, "RESULT_UNCONFIRMED");
+        if (turn.workItemId && turn.taskId) {
+          const task = current.work?.find(work => work.goal.id === turn.workItemId)?.tasks.find(task => task.id === turn.taskId);
+          if (task && task.revision === turn.taskRevision) recordTaskFailure(current, turn, "RESULT_UNCONFIRMED");
+        }
       }
     }, "turn.unknown_settled", {});
   }
@@ -221,15 +227,18 @@ export class ConversationExecutor {
           addressedParticipantIds: [turn.participantId], senderParticipantId: turn.participantId, ...(turn.executionId ? { executionId: turn.executionId, ...(turn.delegationId ? { delegationId: turn.delegationId } : {}) } : {}), primaryRevision: message.primaryRevision, status: "succeeded", createdAt: new Date().toISOString(), inputMessageIds: turn.inputMessageIds });
         try {
           if (result.workOutput && turn.workItemId) applyConversationWorkActions(value, turn, result.workOutput.actions, id);
-          if (!result.toolResults) settleConversationTask(value, turn, state, id, result.workOutput);
+          if (!result.toolResults) settleConversationTask(value, turn, state, id, result.workOutput, attempt.code);
           else if (turn.taskId) {
             const { task } = assertConversationTaskTurn(value, turn);
             task.state = turn.reviewTask ? 'in_review' : 'ready'; task.revision++; task.acceptance = null;
           }
         } catch (error) {
           state = "failed"; turn.state = state; delivery.state = state; attempt.state = state; attempt.code = error instanceof Error ? error.message.slice(0, 80) : "WORK_ACTION_INVALID";
+          if (turn.workItemId) recordTaskFailure(value, turn, attempt.code);
         }
       }
+      // A provider failure skips the success branch above, so its step must be settled here.
+      if (result.state !== "succeeded" && state === "failed" && turn.workItemId && turn.taskId) recordTaskFailure(value, turn, attempt.code);
       message.status = deliveryStatus(message);
       if (message.status === "unknown") { value.transport!.queue.frozen = true; value.transport!.queue.reason = "user"; }
       settleWorkTurn(value, turn, state, outputMessageId, result.startedAt, result.endedAt, result.workOutput, !!result.toolResults);

@@ -60,6 +60,7 @@ test("the info dialog saves several settings by expecting the revision each earl
     { kind: "permission.set", permissionMode: "workspace-write", confirmChanges: false },
     { kind: "primary.set", targetParticipantId: other, expectedPrimaryRevision: before.primaryRevision },
     { kind: "participation.set", enabled: true },
+    { kind: "rebind.set", enabled: true },
     { kind: "request.duration.set", durationMs: 300000 },
   ] as const;
   // Reusing the revision of the first read fails from the second command on.
@@ -73,6 +74,7 @@ test("the info dialog saves several settings by expecting the revision each earl
   assert.equal(after.permissionMode, "workspace-write");
   assert.equal(after.primaryParticipantId, other);
   assert.equal(after.coordinatorAutoParticipation, true);
+  assert.equal(after.rebindOnRouteChange, true);
   assert.equal(after.requestDurationMs, 300000);
 }));
 

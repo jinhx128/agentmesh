@@ -18,9 +18,9 @@ export interface WorkspaceLayoutPreferences {
     previewWidth: number;
 }
 
-export const NAVIGATION_DEFAULT_WIDTH = 238;
-export const NAVIGATION_MIN_WIDTH = 180;
-export const NAVIGATION_MAX_WIDTH = 360;
+export const NAVIGATION_DEFAULT_WIDTH = 280;
+export const NAVIGATION_MIN_WIDTH = 240;
+export const NAVIGATION_MAX_WIDTH = 420;
 export const FILES_PANEL_DEFAULT_WIDTH = 260;
 export const FILES_PANEL_MIN_WIDTH = 240;
 export const FILES_PANEL_MAX_WIDTH = 600;
@@ -95,9 +95,11 @@ export function readWorkspaceLayoutPreferences(): WorkspaceLayoutPreferences {
             return fallback;
         }
     };
+    const navigationRaw = read("agentmesh.nav.width", "");
     return {
         navigationClosed: read("agentmesh.nav.closed", "false") === "true",
-        navigationWidth: boundedNavigationWidth(read("agentmesh.nav.width", String(NAVIGATION_DEFAULT_WIDTH))),
+        // 238 was the old default before aligning with the records list column; treat it as unset.
+        navigationWidth: boundedNavigationWidth(navigationRaw === "238" ? "" : navigationRaw),
         filesWidth: boundedWidth(read("agentmesh.files.width", String(FILES_PANEL_DEFAULT_WIDTH))),
         previewWidth: boundedPreviewWidth(read("agentmesh.preview.width", String(FILE_PREVIEW_DEFAULT_WIDTH))),
     };
@@ -107,7 +109,10 @@ export function writeWorkspaceLayoutPreferences(preferences: WorkspaceLayoutPref
     try {
         const storage = browserStorage();
         storage?.setItem("agentmesh.nav.closed", String(preferences.navigationClosed));
-        storage?.setItem("agentmesh.nav.width", String(preferences.navigationWidth));
+        if (preferences.navigationWidth === NAVIGATION_DEFAULT_WIDTH)
+            storage?.removeItem("agentmesh.nav.width");
+        else
+            storage?.setItem("agentmesh.nav.width", String(preferences.navigationWidth));
         if (preferences.filesWidth === FILES_PANEL_DEFAULT_WIDTH)
             storage?.removeItem("agentmesh.files.width");
         else

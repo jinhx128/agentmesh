@@ -86,7 +86,7 @@ export function fullAccessNames(members: ReadonlyArray<{ name: string; permissio
 }
 
 /** The member's effective level and reason its last call could not start. */
-export function MemberPermissionLimits({ conversation, member }: { conversation: ConversationView; member: Member }) {
+export function MemberPermissionLimits({ conversation, member, hideSummary = false }: { conversation: ConversationView; member: Member; hideSummary?: boolean }) {
   const level = levelOf(member.permissionMode ?? conversation.permissionMode, member.confirmChanges ?? conversation.confirmChanges);
   const inherited = !member.permissionMode && member.confirmChanges === undefined && member.userExtensions === undefined;
   const messages = conversation.transport?.messages ?? [];
@@ -101,7 +101,7 @@ export function MemberPermissionLimits({ conversation, member }: { conversation:
     break;
   }
   return <>
-    <Text size="xs" c="dimmed">{inherited ? "跟随团队" : "成员设置"} · {level ? permissionLevels[level].label : "沿用原设置"}{level === "approve-write" ? " · 改动前先问" : ""}{member.userExtensions ? " · 使用个人扩展" : ""}</Text>
+    {!hideSummary && <Text size="xs" c="dimmed">{inherited ? "跟随团队" : "成员设置"} · {level ? permissionLevels[level].label : "沿用原设置"}{level === "approve-write" ? " · 改动前先问" : ""}{member.userExtensions ? " · 使用个人扩展" : ""}</Text>}
     {failure && <Text size="xs" c="orange" role="alert">{failure}</Text>}
   </>;
 }
@@ -162,7 +162,7 @@ export function SessionPermissionControl({ conversation, member, disabled, onCom
       disabled={disabled || pending} onChange={next => { if (next) select(next, member); else void followTeam(member); }}/>
     <Checkbox size="xs" disabled={disabled || pending} checked={!!member.userExtensions} onChange={event => void setExtensions(member, event.currentTarget.checked)}
       label="使用我的个人扩展" description="让该成员加载你在这个 CLI 里装的 skills 和个人指令；项目里的规则文件始终生效。"/>
-    <MemberPermissionLimits conversation={conversation} member={member}/>
+    <MemberPermissionLimits conversation={conversation} member={member} hideSummary/>
     {confirmation}
     {error && <small role="alert">{error}</small>}</>;
 }

@@ -89,11 +89,13 @@ export const ConversationCommandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("history.grant"), participantId: Id, expectedEpoch: z.number().int().positive(), expectedScopeRevision: Revision, grant: GrantInput }),
   z.strictObject({ kind: z.literal("attachment.add"), attachment: z.object({ id: Id, name: z.string().min(1).max(255), mimeType: z.string().min(1).max(160), size: z.number().int().nonnegative().max(128 * 1024 * 1024), contentHash: z.string().regex(/^[a-f0-9]{64}$/), source: z.unknown(), permissions: z.array(z.object({ participantId: Id, access: z.enum(["read", "edit"]) })).max(32) }) }),
   z.strictObject({ kind: z.literal("attachment.permissions"), attachmentId: Id, expectedPermissionRevision: Revision, permissions: z.array(z.object({ participantId: Id, access: z.enum(["read", "edit"]) })).max(32), replaceSessions: z.array(z.strictObject({ participantId: Id, expectedEpoch: z.number().int().positive() })).max(32).optional() }),
+  z.strictObject({ kind: z.literal("attachment.remove"), attachmentId: Id }),
   z.strictObject({ kind: z.literal("permission.set"), permissionMode: ConversationPermissionModeSchema, confirmedFullAccess: z.boolean().optional(), confirmChanges: z.boolean().optional() }),
   z.strictObject({ kind: z.literal("member.permission.set"), participantId: Id, permissionMode: ConversationPermissionModeSchema.nullable(), confirmedFullAccess: z.boolean().optional(), confirmChanges: z.boolean().nullable().optional() }),
   z.strictObject({ kind: z.literal("coordination.set"), enabled: z.boolean() }),
   z.strictObject({ kind: z.literal("title.set"), title: z.string().trim().min(1).max(120) }),
   z.strictObject({ kind: z.literal("participation.set"), enabled: z.boolean() }),
+  z.strictObject({ kind: z.literal("rebind.set"), enabled: z.boolean() }),
   z.strictObject({ kind: z.literal("network.set"), commandNetwork: z.boolean() }),
   // commandNetwork null clears the member's override and follows the team.
   z.strictObject({ kind: z.literal("member.execution.set"), participantId: Id, commandNetwork: z.boolean().nullable().optional(), confirmChanges: z.boolean().nullable().optional(), userExtensions: z.boolean().optional() }),

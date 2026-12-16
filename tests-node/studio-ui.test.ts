@@ -1291,7 +1291,8 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.deepEqual(records.items.map(item => item.title), ["打开、筛选与搜索", "查看 Call 详情", "查看 Run 详情与产物", "删除运行记录"]);
   const recordsCopy = records.items.flatMap(item => [item.body, ...item.details]).join("\n");
   assert.match(recordsCopy, /Markdown/);
-  assert.match(recordsCopy, /批量删除/);
+  assert.match(recordsCopy, /单条删除/);
+  assert.doesNotMatch(recordsCopy, /批量删除/);
   assert.match(recordsCopy, /正在运行的记录会被拒绝删除/);
   assert.match(recordsCopy, /产物/);
   assert.match(recordsCopy, /收起或展开详情栏/);

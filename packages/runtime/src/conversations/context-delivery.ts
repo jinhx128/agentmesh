@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { unlinkSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -6,20 +6,11 @@ import type { Conversation } from "@agentmesh/core";
 import type { ConversationTurn } from "./executor.js";
 import type { conversationContext } from "./context.js";
 import type { RoomMemberSessionClaim, RoomMemberSessionStore } from "../member-sessions/member-session.js";
+import { DeliveryReceiptSchema, deliveryReceiptBinding, deliveryReceiptFile, deliveryReceiptHash } from "../member-sessions/delivery-receipt.js";
 import { readStorageFile, replaceStorageFile, withStorageTransaction, writeStorageFile } from "../fs/transactions.js";
 
-const Receipt = z.strictObject({
-  /** 1: released format. 2 and 3 were written only by unreleased intermediate builds that let a text-shaped task confirm
-   *  records, so their ids are never trusted. 4: only a message the runtime marked as a read result confirms its records. */
-  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]), bindingHash: z.string().regex(/^[a-f0-9]{64}$/),
-  messageIds: z.array(z.string().min(1)).max(10000), materialHashes: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(10000),
-  lastTurnId: z.string().min(1),
-  stateKeys: z.array(z.string().max(256)).max(10000).optional(),
-  /** Delivered turns in this native session, and the turn at which each fixed instruction block was sent. */
-  turns: z.number().int().nonnegative().optional(),
-  protocol: z.record(z.string().max(200), z.number().int().nonnegative()).optional(),
-});
-const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const Receipt = DeliveryReceiptSchema;
+const hash = deliveryReceiptHash;
 // Optimized image receipts identify the authorized original, independent of encoder output.
 function materialHash(material: unknown) {
   if (material && typeof material === "object" && "imagePreview" in material && "hash" in material && material.hash) {
@@ -47,8 +38,8 @@ export class ConversationContextDelivery {
   private readonly bindingHash: string;
   private readonly file: string;
   constructor(value: Conversation, turn: ConversationTurn, private readonly claim: RoomMemberSessionClaim, private readonly identityHash: string) {
-    this.bindingHash = hash([claim.key, claim.epoch, claim.sessionId, identityHash]);
-    this.file = path.join(claim.directory, "context-delivery.json");
+    this.bindingHash = deliveryReceiptBinding({ key: claim.key, epoch: claim.epoch, sessionId: claim.sessionId, configHash: identityHash });
+    this.file = deliveryReceiptFile(claim.directory);
     if (claim.mode !== "resume") return;
     let receipt: z.infer<typeof Receipt>;
     try { receipt = Receipt.parse(JSON.parse(readStorageFile(this.file).toString("utf8"))); }
@@ -87,7 +78,7 @@ export class ConversationContextDelivery {
     // Keep the newest ids when the old receipt already sits at the cap, so a successful call never fails the write.
     // This turn's ids move to the tail: they are the most recent, and a re-sent old record is refreshed to the tail.
     const messageIds = [...new Set([...[...this.knownMessageIds].filter(id => !current.includes(id)), ...current])];
-    const receipt = Receipt.parse({ schemaVersion: 4, bindingHash: hash([settledClaim.key, settledClaim.epoch, settledClaim.sessionId, this.identityHash]), lastTurnId: turnId,
+    const receipt = Receipt.parse({ schemaVersion: 4, bindingHash: deliveryReceiptBinding({ key: settledClaim.key, epoch: settledClaim.epoch, sessionId: settledClaim.sessionId, configHash: this.identityHash }), lastTurnId: turnId,
       messageIds: messageIds.slice(-10000),
       // Both sets are capped by the schema; keep the newest so a full migrated receipt never fails a successful call.
       stateKeys: [...new Set([...this.knownStateKeys, ...(context.requestStates ?? []).map(s => `${s.executionId}:${s.stateRevision}`)])].slice(-10000),

@@ -19,6 +19,7 @@ export function activitySnapshot(value: Conversation, command?: ConversationComm
   return {
     state: value.state, frozen: value.transport?.queue.frozen ?? false,
     primaryCoordination: value.primaryCoordination ?? false, coordinatorAutoParticipation: value.coordinatorAutoParticipation ?? false,
+    rebind: value.rebindOnRouteChange ?? false,
     pending: value.pendingControl?.kind, primary: value.primaryParticipantId,
     members: value.participants.map(p => ({ id: p.id, name: p.name, enabled: p.enabled, profile: p.profile ? { ...p.profile } : undefined, configRevision: p.configRevision })),
     message: target ? { sequence: target.sequence, text: short(target.text), recipients: [...(target.effectiveParticipantIds ?? target.addressedParticipantIds)] } : undefined,
@@ -80,6 +81,10 @@ export function activityNotice(value: Conversation, before: Snapshot | undefined
   if (command?.kind === "title.set") return notice("configuration", `会话名称改为“${command.title}”`, []);
   if (command?.kind === "participation.set" && before.coordinatorAutoParticipation !== command.enabled)
     return notice("configuration", `${command.enabled ? "开启" : "关闭"}了协调者自主组队`, command.enabled ? ["被选成员作为候选：简单问题可由主 Agent 直接回答或只邀请部分成员，从下一条消息开始生效。"] : []);
+  if (command?.kind === "rebind.set" && before.rebind !== command.enabled)
+    return notice("configuration", `${command.enabled ? "开启" : "关闭"}了服务配置变化时沿用原会话`, command.enabled
+      ? ["成员的服务地址、账号、模型或凭据变化后，下一次调用继续原工具会话；工具本身和目录不变。"]
+      : ["关闭后，只有同一服务地址下更换凭据或键顺序变化会继续原会话。"]);
   if (command?.kind === "primary.set" && before.primary !== value.primaryParticipantId)
     return notice("membership", "切换了主 Agent", [`${name(value, before.primary)} → ${name(value, value.primaryParticipantId)}`, "下次回复时补齐可见记录；已有消息不改投。"]);
   if (command?.kind === "request.close") return notice("control", "已结束此请求（结果未核实）", ["已核实相关进程退出；保留原结果和未知证据，不再生成最终汇总。"]);

@@ -413,11 +413,13 @@ test("workspace starts with a collapsible folder group and the file pane open",(
  const props:any={workspaces:[{id:'w',path:'/projects/alpha',label:'alpha'}],workspaceId:'w',selected:'c',conversations:[{id:'c',workspaceId:'w',title:'Conversation',state:'active',participants:[]}],tools:[],onSelect:()=>{},onCreate:()=>{},panel:React.createElement('div',{},'panel content')};
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceView,props)));
  assert.match(html,/拖动调整工作空间导航宽度/);
- assert.match(html,/aria-valuemin="180"/);
+ assert.match(html,/aria-valuemin="240"/);
+ assert.match(html,/aria-valuemax="420"/);
+ assert.match(html,/aria-valuenow="280"/);
  assert.match(html,/aria-label="收起文件面板"/);
  assert.match(html,/拖动调整文件面板宽度|panel content/);
  assert.match(html,/aria-controls="workspace-w"/);
- assert.match(html,/class="workspace-folder-icon"/);
+ assert.match(html,/class="workspace-group-chevron"/);
  assert.doesNotMatch(html,/class="workspace-chevron"/);
 });
 
@@ -455,18 +457,21 @@ test("workspace settings restores the full resource and platform sections",()=>{
 test("activity records use a compact master list and expose call/run filters",()=>{
  const records=[{id:'call-a',kind:'call' as const,workspaceId:'w',conversationId:null,status:'success',title:'Review implementation',workspaceLabel:'agentmesh',createdAt:'2026-11-08T01:02:03Z',agentLabel:'codex-cli · gpt-5.5',legacy:true},{id:'run-a',kind:'run' as const,workspaceId:'w',conversationId:null,status:'completed',title:'Release workflow',workspaceLabel:'agentmesh',createdAt:'2026-11-07T01:02:03Z',legacy:true}];
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceActivityRecords,{client:{} as any,records,onOpenConversation:()=>{}})));
- assert.match(html,/本机运行记录/);assert.match(html,/Review implementation/);assert.match(html,/Call 1/);assert.match(html,/Run 1/);
+ assert.match(html,/运行记录/);assert.match(html,/aria-label="本机保存的 Call/);assert.match(html,/Review implementation/);assert.match(html,/>Call</);assert.match(html,/>Run</);
  assert.doesNotMatch(html,/全部 \d+/,"the list opens on one kind instead of an all-types tab");
  assert.doesNotMatch(html,/>CALL<|>RUN</,"the row no longer repeats the type as a badge");
  assert.doesNotMatch(html,/Release workflow/,"the run is behind its own tab");
  assert.match(html,/从左侧选择一条记录查看详情/,"the detail column stays beside the list before a record is picked");
  assert.match(html,/aria-label="删除运行记录 Review implementation"/,"every row keeps a delete action");
  assert.doesNotMatch(html,/全选本页|上一页|下一页/,"the list scrolls and grows in place instead of paging");
- assert.match(html,/>批量删除</,"batch delete is one click away, behind a selection mode");
- assert.match(html,/>全部收起</);
- assert.doesNotMatch(html,/workspace-record-check/,"rows show no checkboxes until selection starts");
+ assert.doesNotMatch(html,/>批量删除</,"records are deleted one at a time");
+ assert.doesNotMatch(html,/>全部收起</,"each day folds on its own header");
+ assert.doesNotMatch(html,/mantine-Badge/,"the title no longer repeats the total as a badge");
+ assert.doesNotMatch(html,/workspace-record-check/,"rows show no checkboxes");
+ assert.match(html,/workspace-record-tools[\s\S]*aria-label="刷新运行记录"[\s\S]*class="workspace-record-list/,"refresh sits on the filter row above the list");
+ assert.doesNotMatch(html,/workspace-record-batchbar/,"the extra action row is gone");
  const loadingHtml=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceActivityRecords,{client:{} as any,records:[],loading:true,onOpenConversation:()=>{}})));
- assert.match(loadingHtml,/读取本机运行记录/);assert.doesNotMatch(loadingHtml,/没有匹配的运行记录/,'the empty state waits for loading to finish');
+ assert.match(loadingHtml,/读取运行记录/);assert.doesNotMatch(loadingHtml,/没有匹配的运行记录/,'the empty state waits for loading to finish');
  assert.equal(typeof loadAllActivityRecords,'function');
 });
 
@@ -593,7 +598,7 @@ test("the sidebar marks each conversation with unread replies by a dot, and a co
     unread: new Map([[unreadKey("w", "a"), 120], [unreadKey("w", "b"), 0]]) })));
   assert.match(html, /你们好呀，好兄弟<\/span><span class="workspace-unread-dot" role="img" aria-label="有未读回复"><\/span>/);
   assert.doesNotMatch(html, /安静的会话<\/span><span class="workspace-unread-dot"/);
-  assert.doesNotMatch(html, /120|99\+/, "no count is shown, only a dot");
+  assert.doesNotMatch(html, />\s*(?:120|99\+)\s*</, "no count is shown, only a dot");
   assert.doesNotMatch(html, /workspace-group-toggle[^>]*>(?:(?!<\/button>)[\s\S])*workspace-unread-dot/, "an open workspace marks its rows, not its heading");
   assert.match(html, /aria-label="删除会话 你们好呀，好兄弟"/, "delete stays in the DOM; CSS shows it on hover or focus");
 });
@@ -656,7 +661,7 @@ test("a budget wait offers to add only what ran out", async () => {
   assert.match(render({ calls: 8, maxCalls: 8, elapsedMs: 300000, maxDurationMs: 300000 }), />再加 8 次调用 和 5 分钟并继续</);
 });
 
-test("an empty workspace in the sidebar offers 移除, and one with conversations does not", () => {
+test("sidebar workspace rows drop the count, show a more menu when removable and say 暂无会话 when empty", () => {
   const workspaces: any[] = [{ id: "empty", path: "/tmp/empty", label: "am-web-demo", dev: 1, ino: 1 }, { id: "busy", path: "/tmp/busy", label: "agentmesh", dev: 1, ino: 2 }];
   const conversations: any[] = [{ workspaceId: "busy", id: "c1", title: "兄弟们，你们好哇", state: "active", lastChatAt: null }];
   const view = (onRemoveWorkspace?: () => void) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(WorkspaceView, {
@@ -664,9 +669,11 @@ test("an empty workspace in the sidebar offers 移除, and one with conversation
   const html = view(() => {});
   // Rendered through WorkspaceView, so the callback must reach the sidebar.
   const empty = html.slice(html.indexOf('aria-label="工作空间 am-web-demo"'), html.indexOf('aria-label="工作空间 agentmesh"'));
-  assert.match(empty, /还没有会话<\/span><button type="button" class="workspace-remove-link"[^>]*>移除<\/button>/);
-  assert.doesNotMatch(html.slice(html.indexOf('aria-label="工作空间 agentmesh"')), /workspace-remove-link/);
-  assert.doesNotMatch(view(), /workspace-remove-link/, "no button without a handler");
+  assert.match(empty, /<span>暂无会话<\/span>/);
+  assert.doesNotMatch(empty, /还没有会话|workspace-remove-link|<small>/);
+  assert.match(empty, /aria-label="am-web-demo 更多操作"[^>]*>⋯<\/button>/);
+  assert.match(html.slice(html.indexOf('aria-label="工作空间 agentmesh"')), /aria-label="agentmesh 更多操作"/);
+  assert.doesNotMatch(view(), /更多操作/, "no menu without a handler");
 });
 
 test("consumption is only shown for reported spend and is marked partial when some finished turns reported none", () => {

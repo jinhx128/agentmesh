@@ -1,8 +1,9 @@
 import { AttachmentPreview } from "./AttachmentPreview.js";
 import { Alert, Button, Card, Checkbox, Group, Popover, Progress, Select, Stack, Text } from "@mantine/core";
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
-import type { ConversationView, Receipt } from "@agentmesh/sdk";
+import type { ConversationCommand, ConversationView, Receipt } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
+import { conversationErrorMessage } from "./errors.js";
 import { readPendingUploads, uploadStorageKey, writePendingUploads, type PendingUpload } from "./storage.js";
 type Attachment = NonNullable<ConversationView["attachments"]>[number];
 type Permission = {
@@ -73,7 +74,7 @@ export async function uploadDraftAttachments(client: StudioApiClient, conversati
     }
     return ids;
 }
-export function AttachmentComposer({ client, conversation, selectedIds, onSelected, onBusy, handleRef, recipientIds, draftScope }: {
+export function AttachmentComposer({ client, conversation, selectedIds, onSelected, onBusy, handleRef, recipientIds, draftScope, onCommand }: {
     client: StudioApiClient;
     conversation: ConversationView;
     selectedIds: string[];
@@ -82,6 +83,7 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
     handleRef?: Ref<AttachmentComposerHandle>;
     recipientIds?: string[];
     draftScope?: string;
+    onCommand?: (command: ConversationCommand) => Promise<void>;
 }) {
     const storageKey = uploadStorageKey(conversation.workspaceId, conversation.id) + (draftScope ? `:${draftScope}` : "");
     const [uploads, setUploads] = useState<PendingUpload[]>(() => readPendingUploads(storageKey));
@@ -220,6 +222,12 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
                 setReplacement({ attachment, permissions: next });
         }
     };
+    const removeAttachment = async (attachment: Attachment) => {
+        onSelected(selected.current.filter(id => id !== attachment.id));
+        if (!onCommand) return;
+        try { await onCommand({ kind: "attachment.remove", attachmentId: attachment.id }); }
+        catch (failure) { if (alive.current) setError(conversationErrorMessage(failure)); }
+    };
     return <Stack gap="xs" className="composer-attachment-tray" onDragOver={event => { if (event.dataTransfer.types.includes("Files")) {
         event.preventDefault();
         event.stopPropagation();
@@ -230,7 +238,7 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
     } }}>
     <input ref={input} type="file" multiple hidden onChange={event => { choose(event.currentTarget.files); event.currentTarget.value = ""; }}/>
     {!handleRef && <AttachmentPickerButton onClick={() => input.current?.click()}/>}
-    {!!selectedIds.length && <div className="composer-attachment-row" aria-label="待发送的图片和文件">{[...attachments.values()].filter(attachment => selectedIds.includes(attachment.id)).map(attachment => <AttachmentPreview key={attachment.id} name={attachment.name} size={attachment.size} mimeType={attachment.mimeType} source={route(`/${encodeURIComponent(attachment.id)}/content`)} onRemove={() => onSelected(selectedIds.filter(id => id !== attachment.id))}>
+    {!!selectedIds.length && <div className="composer-attachment-row" aria-label="待发送的图片和文件">{[...attachments.values()].filter(attachment => selectedIds.includes(attachment.id)).map(attachment => <AttachmentPreview key={attachment.id} name={attachment.name} size={attachment.size} mimeType={attachment.mimeType} source={route(`/${encodeURIComponent(attachment.id)}/content`)} onRemove={() => void removeAttachment(attachment)}>
       <Popover position="top-start" width={320} withinPortal><Popover.Target><button type="button" className="composer-attachment-permission-trigger" aria-label={`${attachment.name} 的访问权限`} title="可见成员与访问方式"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3 4 6v6c0 4 8 9 8 9s8-5 8-9V6Zm-3 9 2 2 4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg></button></Popover.Target><Popover.Dropdown className="composer-attachment-permissions"><Text size="sm" fw={600} mb="xs">可见成员与访问方式</Text><Group gap="xs">{conversation.participants.filter(member => member.enabled).map(member => { const allowed = attachment.permissions.find(permission => permission.participantId === member.id); return <Group key={member.id} gap={4}><Checkbox label={member.name} checked={!!allowed} onChange={event => void permissions(attachment, event.currentTarget.checked ? [...attachment.permissions.map(({ participantId, access }) => ({ participantId, access })), { participantId: member.id, access: "read" }] : attachment.permissions.filter(permission => permission.participantId !== member.id).map(({ participantId, access }) => ({ participantId, access })))}/>{allowed && <Select aria-label={`${attachment.name} 对 ${member.name} 的访问权限`} size="xs" w={100} value={allowed.access} allowDeselect={false} data={[{ value: "read", label: "只读" }, { value: "edit", label: "可编辑" }]} onChange={access => { if (access === "read" || access === "edit")
             void permissions(attachment, attachment.permissions.map(permission => ({ participantId: permission.participantId, access: permission.participantId === member.id ? access : permission.access }))); }}/>}</Group>; })}</Group></Popover.Dropdown></Popover>
     </AttachmentPreview>)}</div>}

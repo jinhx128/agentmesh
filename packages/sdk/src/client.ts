@@ -46,8 +46,10 @@ export type ConversationCommand = { kind: "permission.set"; permissionMode: Conv
   | { kind: "history.grant"; participantId: string; expectedEpoch: number; expectedScopeRevision: number; grant: { boundarySequence: number; selectedMessageIds: string[]; summaryRef?: string | null; sourceRefs?: string[] } }
   | { kind: "attachment.add"; attachment: { id: string; name: string; mimeType: string; size: number; contentHash: string; source: unknown; permissions: Array<{ participantId: string; access: "read" | "edit" }> } }
   | { kind: "attachment.permissions"; attachmentId: string; expectedPermissionRevision: number; permissions: Array<{ participantId: string; access: "read" | "edit" }>; replaceSessions?: Array<{ participantId: string; expectedEpoch: number }> }
+  | { kind: "attachment.remove"; attachmentId: string }
   | { kind: "coordination.set"; enabled: boolean }
   | { kind: "participation.set"; enabled: boolean }
+  | { kind: "rebind.set"; enabled: boolean }
   | { kind: "network.set"; commandNetwork: boolean }
   | { kind: "member.execution.set"; participantId: string; commandNetwork?: boolean | null; confirmChanges?: boolean | null; userExtensions?: boolean }
   | { kind: "confirm.set"; confirmChanges: boolean }
@@ -86,7 +88,7 @@ export interface ConversationView {
   id: string; workspaceId: string; title: string; state: "active" | "paused" | "deleted"; revision: number;
   pendingControl?: { kind: "pause" | "delete"; requestId: string; requestedAt: string; state: "stopping" | "waiting_reconcile" };
   executionRootId?:string|null; executionRoot?:{id:string;path:string;kind:"source"|"worktree"};
-  primaryParticipantId: string; primaryRevision: number; primaryCoordination?: boolean; coordinatorAutoParticipation?: boolean;
+  primaryParticipantId: string; primaryRevision: number; primaryCoordination?: boolean; coordinatorAutoParticipation?: boolean; rebindOnRouteChange?: boolean;
   /** Each new request's run time, all its calls together; absent means 5 minutes. */
   requestDurationMs?: number;
   capabilities?: { routingVersions: number[]; messageRevisions?: boolean };

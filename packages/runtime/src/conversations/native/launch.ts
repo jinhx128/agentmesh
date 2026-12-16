@@ -4,7 +4,7 @@ import path from "node:path";
 import type { ConversationPermissionMode } from "@agentmesh/core";
 import { fileURLToPath } from "node:url";
 import type { ConversationImage } from "../image-input.js";
-import { parseJsonc } from "../route-identity.js";
+import { parseJsonc, readClaudeRouting } from "../route-identity.js";
 import { CODEX_EXTENSIONS_OFF, CODEX_SKILLS_OFF, codexMcpOff } from "../../adapters/lean.js";
 import { withWriteBoundary } from "./boundary.js";
 import type { WorkerStart } from "./protocol.js";
@@ -30,6 +30,8 @@ export interface NativeLaunchInput {
   confirm?: boolean;
   /** Process environment from buildAgentProcessEnv. */
   baseEnv: Record<string, string>;
+  /** Routing settings read with the route identity in the same snapshot; never re-read at launch. */
+  routeSettings?: Record<string, unknown>;
   prompt: string;
   images?: ConversationImage[];
 }
@@ -134,9 +136,9 @@ function claudeLaunch(input: NativeLaunchInput): NativeLaunch {
   const config = directory(input.state, "claude");
   const user = path.join(os.homedir(), ".claude");
   // The user's model route and credentials live in their settings env; nothing else is inherited.
-  let routing: Record<string, unknown> = {};
-  try { const parsed = JSON.parse(readFileSync(path.join(user, "settings.json"), "utf8"));
-    routing = Object.fromEntries(["env", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "forceLoginMethod"].filter(key => parsed[key] !== undefined).map(key => [key, parsed[key]])); } catch { /* No user settings. */ }
+  // The prepared provider hands over the snapshot its route identity was computed from; a direct
+  // launch reads the file itself.
+  const routing = input.routeSettings ?? readClaudeRouting(path.join(user, "settings.json"));
   if (input.userExtensions) for (const name of ["CLAUDE.md", "skills"]) reference(path.join(config, name), path.join(user, name));
   const plan = nativeNetworkPlan(input.toolId, input.level, input.network), confirm = confirmed(input);
   // Offline commands need Claude's own Bash sandbox (its network proxy is what blocks them); it cannot run inside

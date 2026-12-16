@@ -47,6 +47,36 @@ test("a member session's route covers the tool, model and service route only, by
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("route details name a changed key, ignore key order, and refuse an unreadable settings file", async () => {
+  const { routeIdentity, routeSnapshot, RouteConfigUnreadableError } = await import("../packages/runtime/src/conversations/route-identity.js");
+  const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os"); const path = await import("node:path");
+  const dir = mkdtempSync(path.join(tmpdir(), "am-route-detail-"));
+  try {
+    const file = path.join(dir, "settings.json"), read = () => routeIdentity({ toolId: "claude-code-cli", model: "m", env: {}, files: [file] });
+    writeFileSync(file, JSON.stringify({ env: { ANTHROPIC_AUTH_TOKEN: "secret-1", ANTHROPIC_BASE_URL: "https://a.example" } }));
+    const before = read();
+    assert.equal(JSON.stringify(before).includes("secret-1"), false, "details never carry values");
+    assert.ok(before.details[`file:${file}#env.ANTHROPIC_AUTH_TOKEN`] && before.details[`file:${file}#env.ANTHROPIC_BASE_URL`]);
+    // Swapping key order changes the file-level part but no routing key.
+    writeFileSync(file, JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://a.example", ANTHROPIC_AUTH_TOKEN: "secret-1" } }));
+    const reordered = read();
+    assert.notEqual(reordered.hash, before.hash);
+    assert.deepEqual(reordered.details, before.details);
+    // A rotated credential changes exactly its own key.
+    writeFileSync(file, JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://a.example", ANTHROPIC_AUTH_TOKEN: "secret-2" } }));
+    const rotated = read();
+    assert.notEqual(rotated.details[`file:${file}#env.ANTHROPIC_AUTH_TOKEN`], before.details[`file:${file}#env.ANTHROPIC_AUTH_TOKEN`]);
+    assert.equal(rotated.details[`file:${file}#env.ANTHROPIC_BASE_URL`], before.details[`file:${file}#env.ANTHROPIC_BASE_URL`]);
+    // The launch inherits the same snapshot the identity was computed from.
+    const snapshot = routeSnapshot({ toolId: "claude-code-cli", model: "m", env: {}, files: [file] });
+    assert.deepEqual(snapshot.launchSettings, { env: { ANTHROPIC_BASE_URL: "https://a.example", ANTHROPIC_AUTH_TOKEN: "secret-2" } });
+    // A half-written file is a typed, retryable failure, never a new route.
+    writeFileSync(file, "{\"env\":");
+    assert.throws(read, error => error instanceof RouteConfigUnreadableError && error.code === "PROVIDER_ROUTE_CONFIG_UNREADABLE");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("host agent session variables never reach a member CLI", async () => {
   const { buildAgentProcessEnv } = await import("../packages/runtime/src/process-env.js");
   const env = buildAgentProcessEnv(undefined, { platform: "linux", baseEnv: { PATH: "/bin", CLAUDECODE: "1", CLAUDE_PID: "9", BAGGAGE: "b", CLAUDE_CODE_SESSION_ID: "s",

@@ -226,19 +226,31 @@ function applyActions(value: Conversation, execution: ConversationExecution, tur
     if (action.kind === "task.rework") {
       if (turn.participantId !== execution.ownerParticipantId || turn.delegationId) reject("EXECUTION_AUTHORITY_CONFLICT");
       const edge = next.delegations.find(d => d.id === action.taskId);
-      if (!edge || !["done", "changes_requested"].includes(edge.state)) reject("DELEGATION_REWORK_UNSAFE");
+      if (!edge || !["done", "changes_requested", "failed"].includes(edge.state)) reject("DELEGATION_REWORK_UNSAFE");
+      if (action.expectedTaskRevision !== undefined && action.expectedTaskRevision !== edge.revision) reject("DELEGATION_REWORK_UNSAFE");
+      const replacement = action.ownerParticipantId;
+      // Only a failed step may change hands; taking one over yourself is the narrow exception.
+      if (replacement && edge.state !== "failed") reject("DELEGATION_REWORK_UNSAFE");
+      if (replacement && !value.participants.some(p => p.id === replacement && p.enabled)) reject("DELEGATION_PARTICIPANT_INVALID");
+      if (replacement && root && replacement !== execution.ownerParticipantId && !root.addressedParticipantIds.includes(replacement)) reject("DELEGATION_PARTICIPANT_SCOPE");
       const invalidated = new Set([edge.id]);
       for (let i = 0; i < next.delegations.length; i++) for (const candidate of next.delegations) {
         if (candidate.dependsOn.some(id => invalidated.has(id))) invalidated.add(candidate.id);
       }
       for (const candidate of next.delegations) if (invalidated.has(candidate.id) && candidate.id !== edge.id) {
-        if (["running", "reviewing", "waiting"].includes(candidate.state)
+        const dependencyCancelled = candidate.state === "cancelled" && candidate.failureCode === "DELEGATION_DEPENDENCY_FAILED";
+        if (!dependencyCancelled && ["running", "reviewing", "waiting"].includes(candidate.state)
           || value.transport?.messages.some(m => m.id === candidate.dispatchMessageId && ["queued", "running", "unknown"].includes(m.status))) reject("DELEGATION_REWORK_UNSAFE");
         candidate.state = "queued"; candidate.revision++; candidate.resultMessageId = null; candidate.reviewMessageId = null; candidate.dispatchMessageId = null;
+        delete candidate.failureCode; delete candidate.dispositioned;
       }
       edge.request = action.request; edge.state = "queued"; edge.revision++; edge.resultMessageId = null; edge.dispatchMessageId = null;
+      if (replacement) {
+        edge.ownerParticipantId = replacement;
+        if (replacement === execution.ownerParticipantId) edge.takenOverBy = replacement; else delete edge.takenOverBy;
+      }
       edge.inputMessageIds = delegationInputs(value, edge.ownerParticipantId, [...edge.inputMessageIds, outputMessageId], execution.rootMessageId);
-      edge.reviewMessageId = null; next.closingMessageId = null; continue;
+      edge.reviewMessageId = null; delete edge.failureCode; delete edge.dispositioned; next.closingMessageId = null; continue;
     }
     if (next.delegations.length >= 32 || next.delegations.some(e => e.id === action.id)) reject("DELEGATION_LIMIT_OR_DUPLICATE");
     if (action.dependsOn.some(id => dropped.has(id))) {
@@ -435,7 +447,28 @@ export function scheduleMessageExecutions(value: Conversation): boolean {
       edge.dispatchMessageId = enqueue(value, execution, review ? `复核以下请求的已提交结果：${edge.request}` : edge.request, recipient, inputs, edge, review);
       if (!review) edge.state = "queued"; changed = true;
     }
+    // Failed steps get one original-round disposition turn before the round closes. The coordinator
+    // may rework a failed step (optionally taking it over) or explain the gap; it never runs twice.
+    const allTerminal = execution.delegations.length > 0 && execution.delegations.every(edge => edgeTerminal(edge.state));
+    const noLiveTurns = !value.turns?.some(t => t.executionId === execution.id && ["starting", "running", "unknown"].includes(t.state));
+    if (execution.state === "active" && coordinatedExecutionRoot(value, execution) && allTerminal && noLiveTurns && !execution.closingMessageId && !execution.dispositionMessageId) {
+      const failed = execution.delegations.filter(edge => edge.state === "failed" && !edge.dispositioned);
+      if (failed.length && execution.budget.calls < execution.budget.maxCalls - 1) {
+        const names = new Map(value.participants.map(p => [p.id, p.name]));
+        const evidence = failed.map(edge => {
+          const dispatch = value.transport!.messages.find(m => m.id === edge.dispatchMessageId);
+          const attempt = dispatch?.attempts?.find(a => (dispatch.deliveries ?? []).some(d => d.participantId === edge.ownerParticipantId && d.turnId === a.id)) ?? dispatch?.attempts?.at(-1);
+          return `- ${edge.id}（第 ${edge.revision} 版，执行人 ${names.get(edge.ownerParticipantId) ?? edge.ownerParticipantId}）：${edge.failureCode ?? "失败"}；派发 ${edge.dispatchMessageId ?? "无"}；调用 ${attempt?.id ?? "无"}，${attempt?.startedAt ? "已启动" : "未启动"}${attempt?.code ? `，${attempt.code}` : ""}${edge.resultMessageId ? `；已提交结果 ${edge.resultMessageId}` : ""}`;
+        });
+        execution.dispositionMessageId = enqueue(value, execution,
+          `以下步骤失败，需要你处置：\n${evidence.join("\n")}\n用 task.rework 处理失败步骤（expectedTaskRevision 取上面的版本号；ownerParticipantId 可指定接手人，包括你自己），或说明无法完成的原因。不要重跑已完成的步骤，也不要重复已完成的工作。`,
+          execution.ownerParticipantId, [execution.rootMessageId, ...failed.flatMap(edge => [edge.dispatchMessageId, edge.resultMessageId].filter((id): id is string => !!id))]);
+        for (const edge of failed) edge.dispositioned = true;
+        changed = true;
+      }
+    }
     if (execution.state === "active" && execution.delegations.length && execution.delegations.every(e => coordinatedExecutionRoot(value, execution) ? edgeTerminal(e.state) : e.state === "done") && !execution.closingMessageId
+      && !(execution.dispositionMessageId && ["queued", "running", "unknown"].includes(value.transport!.messages.find(m => m.id === execution.dispositionMessageId)?.status ?? ""))
       && !value.turns?.some(t => t.executionId === execution.id && ["starting", "running", "unknown"].includes(t.state))) {
       const memberStates = JSON.stringify(execution.delegations.map(d => ({ participantId: d.ownerParticipantId, assignmentMessageId: d.dispatchMessageId, resultMessageId: d.resultMessageId, state: d.state, code: d.failureCode ?? null })));
       const closingPrompt = autoParticipation(coordinatedExecutionRoot(value, execution))

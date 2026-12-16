@@ -38,3 +38,24 @@ test("attachment metadata permissions use a conversation revision and reject unk
     const revoked = api.store.read(ws.id, created.conversationId); assert.equal(revoked.participants[0].sessionEpoch, 2); assert.deepEqual(revoked.attachments![0].permissions, []); assert.equal(revoked.providerSessionBindings[0].epoch, 1);
   } finally { await service.close(); rmSync(root, { recursive: true, force: true }); }
 });
+
+test("attachment.remove deletes unreferenced uploads and rejects in-use or non-upload attachments", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-attachment-remove-"))), workspacePath = path.join(root, "workspace"); mkdirSync(workspacePath);
+  const api = createConversationApi({ root: path.join(root, "client-v1"), validateProfile: async profile => profile }), service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
+  try {
+    const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspacePath), created = await client.create({ workspaceId: ws.id, title: "remove", mode: "single", primaryParticipantIndex: 0, participants: [{ profileId: "p", name: "P", responsibility: "work", profile: { toolId: "claude-code-cli", model: "test", reasoningEffort: "none" } }] });
+    let current = await client.show(ws.id, created.conversationId), participant = current.participants[0];
+    const permissions = [{ participantId: participant.id, access: "read" as const }];
+    const upload = (id: string) => ({ id, name: `${id}.txt`, mimeType: "text/plain", size: 4, contentHash: "a".repeat(64), source: { kind: "upload", attachmentId: id, contentHash: "a".repeat(64) }, permissions });
+    current = await client.command(ws.id, created.conversationId, { kind: "attachment.add", attachment: upload("att-a") }, "add-a", current.revision) && await client.show(ws.id, created.conversationId);
+    current = await client.command(ws.id, created.conversationId, { kind: "attachment.add", attachment: upload("att-b") }, "add-b", current.revision) && await client.show(ws.id, created.conversationId);
+    await client.command(ws.id, created.conversationId, { kind: "attachment.remove", attachmentId: "att-b" }, "remove-b", current.revision);
+    current = await client.show(ws.id, created.conversationId);
+    assert.deepEqual(current.attachments?.map(attachment => attachment.id), ["att-a"]);
+    await assert.rejects(client.command(ws.id, created.conversationId, { kind: "attachment.remove", attachmentId: "att-b" }, "remove-missing", current.revision), /ATTACHMENT_NOT_FOUND/);
+    await client.command(ws.id, created.conversationId, { kind: "attachment.add", attachment: { id: "att-c", name: "derived.txt", mimeType: "text/plain", size: 4, contentHash: "a".repeat(64), source: { kind: "derived", parentAttachmentIds: ["att-a"], operation: "extract" }, permissions } }, "add-c", current.revision);
+    current = await client.show(ws.id, created.conversationId);
+    await assert.rejects(client.command(ws.id, created.conversationId, { kind: "attachment.remove", attachmentId: "att-a" }, "remove-a", current.revision), /ATTACHMENT_IN_USE/);
+    await assert.rejects(client.command(ws.id, created.conversationId, { kind: "attachment.remove", attachmentId: "att-c" }, "remove-c", current.revision), /ATTACHMENT_NOT_REMOVABLE/);
+  } finally { await service.close(); rmSync(root, { recursive: true, force: true }); }
+});

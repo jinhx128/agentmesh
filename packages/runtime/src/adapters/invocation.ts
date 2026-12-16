@@ -193,6 +193,16 @@ function prepareCommandInvocation(
   return { command, stdin };
 }
 
+/**
+ * A one-shot call cannot edit its workspace, and the CLI's default tool set costs about 81k
+ * characters of tool definitions on every request. List only the built-in tools a call uses;
+ * an explicit `--tools` in the agent's own args stays the caller's decision.
+ */
+const CALL_CLAUDE_TOOLS = "Read,Bash,WebSearch,WebFetch";
+function claudeCallTools(args: string[]): string[] {
+  return args.some(arg => arg === "--tools" || arg.startsWith("--tools=")) ? [] : ["--tools", CALL_CLAUDE_TOOLS];
+}
+
 function prepareAiCliInvocation(
   agent: AdapterInvocationAgent,
   adapterId: string,
@@ -203,6 +213,7 @@ function prepareAiCliInvocation(
     throw new Error(`agent ${agent.id}: model is required for ${adapterId}`);
   }
   const command = [agent.command, ...agent.args, ...modelArgs(adapterId, agent), ...leanArgs];
+  if (adapterId === "claude-code-cli") command.push(...claudeCallTools(agent.args));
   const prompt = readPrompt(options.promptFile, options.prompt);
   if (adapterId === "antigravity-cli") {
     command.push("-p", prompt);
@@ -235,6 +246,8 @@ function sessionCommand(
       "plan",
       "--safe-mode",
       "--no-chrome",
+      "--tools",
+      CALL_CLAUDE_TOOLS,
       ...modelArgs(agent.adapter, agent),
       ...(session.mode === "resume" ? ["--resume", session.providerSessionId] : []),
       prompt,

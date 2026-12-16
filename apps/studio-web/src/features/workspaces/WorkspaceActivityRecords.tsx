@@ -1,4 +1,4 @@
-import { ActionIcon, Alert, Badge, Button, Checkbox, Group, Loader, Modal, SegmentedControl, Stack, Text, TextInput } from "@mantine/core";
+import { ActionIcon, Alert, Badge, Button, Group, Loader, Modal, SegmentedControl, Stack, Text, TextInput } from "@mantine/core";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { StudioApiClient } from "../../api/client.js";
 import { normalizeStudioApiError } from "../../api/client.js";
@@ -10,6 +10,7 @@ import { workflowStageLabel } from "../../app/stages.js";
 import { callErrorKindLabel, callResultStatusLabel, callStatusLabel, runStatusLabel } from "../../app/status-labels.js";
 import { formatLocalDate, formatLocalDateTime, formatLocalTime } from "../../app/time.js";
 import { ChevronIcon, RefreshIcon, TrashIcon } from "./WorkspaceIcons.js";
+import { HelpHint } from "./HelpHint.js";
 import { ACTIVITY_LIST_DEFAULT_WIDTH, ACTIVITY_LIST_MAX_WIDTH, ACTIVITY_LIST_MIN_WIDTH, clampActivityListWidth, readActivityListWidth, WORKSPACE_RESIZER_WIDTH, writeActivityListWidth } from "./storage.js";
 
 export interface ActivityRecordView {
@@ -231,8 +232,8 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onR
   /** Reloads the record list without clearing it, so the list stays readable while refreshing. */
   onRefresh?: () => Promise<void> | void;
   onOpenConversation: (workspaceId: string, conversationId: string) => void;
-  /** Lets the owner drop record(s) from its list once the backend confirms deletion. */
-  onDeleted?: (record: ActivityRecordView | ActivityRecordView[]) => void;
+  /** Lets the owner drop a record from its list once the backend confirms deletion. */
+  onDeleted?: (record: ActivityRecordView) => void;
   /** Publishes the detail toggle so the workspace toolbar can host it. */
   onDetailActionChange?: (action: { collapsed: boolean; toggle: () => void } | null) => void;
   /** History/recovery switch rendered with the list title instead of a separate page bar. */
@@ -244,9 +245,6 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onR
   const [listWidth, setListWidth] = useState(readActivityListWidth), [resizing, setResizing] = useState(false), [collapsed, setCollapsed] = useState(false);
   const [expandedDates, setExpandedDates] = useState<string[]>([]), [viewportWidth, setViewportWidth] = useState(1200);
   const [collapsedDates, setCollapsedDates] = useState<string[]>([]);
-  const [selecting, setSelecting] = useState(false), [checkedKeys, setCheckedKeys] = useState<Set<string>>(() => new Set());
-  const [batchOpen, setBatchOpen] = useState(false), [batchBusy, setBatchBusy] = useState(false);
-  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number }>(), [batchError, setBatchError] = useState<string>();
   const [refreshing, setRefreshing] = useState(false);
   const shell = useRef<HTMLDivElement>(null), resizeOrigin = useRef<{ x: number; width: number } | undefined>(undefined);
   const filtered = useMemo(() => {
@@ -256,11 +254,8 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onR
   const groups = useMemo(() => groupRecordsByDate(filtered), [filtered]);
   // The detail column stays beside the list, so the page reads as master-detail like a conversation.
   const detailVisible = !collapsed && (!!selected || viewportWidth >= 900);
-  const checkedRecords = useMemo(() => filtered.filter(record => checkedKeys.has(recordKey(record))), [checkedKeys, filtered]);
-  const allChecked = filtered.length > 0 && checkedRecords.length === filtered.length;
-  const allCollapsed = groups.length > 0 && groups.every(group => collapsedDates.includes(group.key));
-  // A new search or filter starts from the first screenful again, and drops picks it no longer shows.
-  useEffect(() => { setExpandedDates([]); setCheckedKeys(new Set()); }, [kind, query]);
+  // A new search or filter starts from the first screenful again.
+  useEffect(() => { setExpandedDates([]); }, [kind, query]);
   // Master-detail: whenever the detail column is shown, it opens on the first row of the current filter.
   // Records that a refresh or a new query removed no longer hold the selection.
   useEffect(() => {
@@ -270,13 +265,7 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onR
     if (match) { if (match !== selected) setSelected(match); return; }
     setSelected(filtered[0]);
   }, [filtered, selected, viewportWidth]);
-  const toggleChecked = (records: ActivityRecordView[], checked: boolean) => setCheckedKeys(current => {
-    const next = new Set(current);
-    for (const record of records) { if (checked) next.add(recordKey(record)); else next.delete(recordKey(record)); }
-    return next;
-  });
   const toggleDate = (key: string) => setCollapsedDates(current => current.includes(key) ? current.filter(item => item !== key) : [...current, key]);
-  const endSelecting = () => { setSelecting(false); setCheckedKeys(new Set()); };
   const refresh = async () => {
     if (!onRefresh || refreshing) return;
     setRefreshing(true);
@@ -310,7 +299,7 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onR
   }, [client, selected]);
   const resize = (event: ReactPointerEvent<HTMLDivElement>) => {
     const origin = resizeOrigin.current;
-    if (origin) setListWidth(clampActivityListWidth(origin.width + origin.x - event.clientX));
+    if (origin) setListWidth(clampActivityListWidth(origin.width + event.clientX - origin.x));
   };
   const stop = (event: ReactPointerEvent<HTMLDivElement>) => {
     resizeOrigin.current = undefined; setResizing(false);
@@ -337,89 +326,49 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onR
       setDeleteBusy(false);
     }
   };
-  const runBatchDelete = async () => {
-    const targets = checkedRecords;
-    if (!targets.length) return;
-    setBatchBusy(true); setBatchProgress({ done: 0, total: targets.length }); setBatchError(undefined);
-    const queue = [...targets], succeeded: ActivityRecordView[] = [], failed: ActivityRecordView[] = [];
-    let done = 0;
-    // Bounded concurrency keeps the local service responsive while a large selection drains.
-    const worker = async () => {
-      for (let record = queue.shift(); record; record = queue.shift()) {
-        try { await deleteActivityRecord(client, record); succeeded.push(record); }
-        catch { failed.push(record); }
-        done += 1; setBatchProgress({ done, total: targets.length });
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(4, targets.length) }, worker));
-    if (succeeded.length) onDeleted?.(succeeded);
-    if (selected && succeeded.some(record => recordKey(record) === recordKey(selected))) setSelected(undefined);
-    setCheckedKeys(new Set(failed.map(recordKey)));
-    if (failed.length) {
-      setBatchError(`已删除 ${succeeded.length} 条，失败 ${failed.length} 条：${failed.slice(0, 3).map(recordTitle).join("、")}${failed.length > 3 ? " 等" : ""}。运行中的记录不能删除，可稍后重试。`);
-    } else {
-      setBatchOpen(false); setBatchProgress(undefined); setSelecting(false);
-    }
-    setBatchBusy(false);
-  };
   return <div
     ref={shell}
     className={`workspace-record-shell ${detailVisible ? "has-detail" : ""}`}
     style={{ gridTemplateColumns: detailVisible ? `${fittedListWidth}px ${WORKSPACE_RESIZER_WIDTH}px minmax(0,1fr)` : "minmax(0,1fr)" }}
   >
-    <section className="workspace-record-list-column" aria-label="本机运行记录列表">
+    <section className="workspace-record-list-column" aria-label="运行记录列表">
       <header className="workspace-record-list-header">
         <div>
           {modeTabs}
-          <Group gap="sm" align="baseline"><Text className="workspace-record-title">本机运行记录</Text><Badge variant="light">{records.length} 条</Badge></Group>
+          <Group gap={6} align="center" wrap="nowrap"><Text className="workspace-record-title">运行记录</Text><HelpHint label="本机保存的 Call / Run 运行记录：包含执行状态、耗时、输出与产物，仅读取本机数据。" width={260}/></Group>
         </div>
         <TextInput className="workspace-record-search" aria-label="搜索运行记录" placeholder="搜索标题、工作空间、Agent 或 ID" value={query} onChange={event => setQuery(event.currentTarget.value)}/>
       </header>
       <Group justify="space-between" className="workspace-record-tools" gap="sm">
-        <SegmentedControl value={kind} onChange={value => setKind(value === "run" ? "run" : "call")} data={[{ value: "call", label: `Call ${records.filter(record => record.kind === "call").length}` }, { value: "run", label: `Run ${records.filter(record => record.kind === "run").length}` }]} />
-        <Text size="xs" c="dimmed">共 {filtered.length} 条匹配</Text>
+        <SegmentedControl value={kind} onChange={value => setKind(value === "run" ? "run" : "call")} data={[{ value: "call", label: "Call" }, { value: "run", label: "Run" }]} />
+        <Group gap="xs" align="center" wrap="nowrap">
+          <Text size="xs" c="dimmed">共 {filtered.length} 条</Text>
+          <ActionIcon size={28} variant="default" aria-label="刷新运行记录" title="刷新运行记录" disabled={!onRefresh || refreshing || loading} onClick={() => void refresh()}>{refreshing ? <Loader size={15} color="currentColor"/> : <RefreshIcon size={15}/>}</ActionIcon>
+        </Group>
       </Group>
-      <Group justify="space-between" className="workspace-record-batchbar" gap="sm" wrap="nowrap">
-        {selecting ? <>
-          <Checkbox size="xs" label={checkedRecords.length ? `已选 ${checkedRecords.length} 条` : "全选"} aria-label="全选匹配的记录" checked={allChecked} indeterminate={checkedRecords.length > 0 && !allChecked} disabled={!filtered.length} onChange={() => toggleChecked(filtered, !allChecked)}/>
-          <Group className="workspace-record-batchbar-actions" gap="xs" wrap="nowrap">
-            <Button size="compact-sm" variant="light" color="red" leftSection={<TrashIcon size={14}/>} disabled={!checkedRecords.length} onClick={() => { setBatchError(undefined); setBatchProgress(undefined); setBatchOpen(true); }}>删除{checkedRecords.length ? ` ${checkedRecords.length} 条` : ""}</Button>
-            <Button size="compact-sm" variant="default" onClick={endSelecting}>完成</Button>
-          </Group>
-        </> : <>
-          <Button size="compact-sm" variant="subtle" color="gray" leftSection={<ChevronIcon size={13} open={!allCollapsed}/>} disabled={!groups.length} onClick={() => setCollapsedDates(allCollapsed ? [] : groups.map(group => group.key))}>{allCollapsed ? "全部展开" : "全部收起"}</Button>
-          <Group className="workspace-record-batchbar-actions" gap="xs" wrap="nowrap">
-            <ActionIcon size={28} variant="default" aria-label="刷新运行记录" title="刷新运行记录" loading={refreshing} disabled={!onRefresh || refreshing || loading} onClick={() => void refresh()}><RefreshIcon size={15}/></ActionIcon>
-            <Button size="compact-sm" variant="default" leftSection={<TrashIcon size={14}/>} disabled={!filtered.length} onClick={() => setSelecting(true)}>批量删除</Button>
-          </Group>
-        </>}
-      </Group>
-      <Stack gap={0} className={`workspace-record-list ${selecting ? "is-selecting" : ""}`}>
-        {loading && <Group className="workspace-record-loading" justify="center"><Loader size="sm"/><Text size="sm" c="dimmed">读取本机运行记录…</Text></Group>}
+      <Stack gap={0} className="workspace-record-list">
+        {loading && <Group className="workspace-record-loading" justify="center"><Loader size="sm"/><Text size="sm" c="dimmed">读取运行记录…</Text></Group>}
         {groups.map(group => {
           const expanded = expandedDates.includes(group.key), folded = collapsedDates.includes(group.key);
           const rows = expanded ? group.records : group.records.slice(0, RECORD_GROUP_PREVIEW);
-          const groupChecked = group.records.filter(record => checkedKeys.has(recordKey(record))).length;
           return <section key={group.key || "undated"} className={`workspace-record-date-group ${folded ? "is-folded" : ""}`}>
             <div className="workspace-record-date-header">
-              {selecting && <Checkbox size="xs" aria-label={`选择 ${group.label} 的全部记录`} checked={groupChecked === group.records.length} indeterminate={groupChecked > 0 && groupChecked < group.records.length} onChange={() => toggleChecked(group.records, groupChecked < group.records.length)}/>}
               <button type="button" className="workspace-record-date-toggle" aria-expanded={!folded} onClick={() => toggleDate(group.key)}>
                 <ChevronIcon size={14} open={!folded}/><span>{group.label}</span><small>{group.records.length} 条</small>
               </button>
             </div>
             {!folded && <div className="workspace-record-date-rows">
               {rows.map(record => {
-                const active = selected?.id === record.id && selected.kind === record.kind, checked = checkedKeys.has(recordKey(record));
-                return <div key={recordKey(record)} className={`workspace-record-row-wrap ${active ? "is-selected" : ""} ${checked ? "is-checked" : ""}`}>
-                  {selecting && <Checkbox className="workspace-record-check" size="xs" aria-label={`选择运行记录 ${recordTitle(record)}`} checked={checked} onChange={() => toggleChecked([record], !checked)}/>}
-                  <button type="button" className={`workspace-record-row ${active ? "is-selected" : ""}`} title={`${recordTitle(record)} · ${record.status}`} onClick={() => selecting ? toggleChecked([record], !checked) : select(record)}>
+                const active = selected?.id === record.id && selected.kind === record.kind;
+                return <div key={recordKey(record)} className={`workspace-record-row-wrap ${active ? "is-selected" : ""}`}>
+                  <button type="button" className={`workspace-record-row ${active ? "is-selected" : ""}`} title={`${recordTitle(record)} · ${record.status}`} onClick={() => select(record)}>
                     <span className="workspace-record-row-leading">
                       <span className={`workspace-record-status-dot is-${statusColor(record.status)}`} aria-hidden="true"/>
                       <span className="workspace-record-row-title">{recordTitle(record)}</span>
                       <small className="workspace-record-row-time">{record.createdAt ? formatLocalTime(record.createdAt) : ""}</small>
                     </span>
                   </button>
-                  {!selecting && <Button className="workspace-record-delete" size="compact-xs" variant="subtle" aria-label={`删除运行记录 ${recordTitle(record)}`} title="删除这条记录" onClick={() => { setDeleteError(undefined); setPendingDelete(record); }}><TrashIcon/></Button>}
+                  <Button className="workspace-record-delete" size="compact-xs" variant="subtle" aria-label={`删除运行记录 ${recordTitle(record)}`} title="删除这条记录" onClick={() => { setDeleteError(undefined); setPendingDelete(record); }}><TrashIcon/></Button>
                 </div>;
               })}
               {group.records.length > RECORD_GROUP_PREVIEW && <button type="button" className="workspace-record-date-more" aria-expanded={expanded} onClick={() => setExpandedDates(current => expanded ? current.filter(key => key !== group.key) : [...current, group.key])}>{expanded ? "只显示前 5 条" : `展开全部 ${group.records.length} 条`}</button>}
@@ -455,17 +404,6 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onR
         <Group justify="flex-end"><Button variant="default" disabled={deleteBusy} onClick={() => setPendingDelete(undefined)}>取消</Button><Button color="red" loading={deleteBusy} onClick={() => void confirmDelete()}>删除</Button></Group>
       </Stack>
     </Modal>
-    <Modal opened={batchOpen} onClose={() => { if (!batchBusy) { setBatchOpen(false); setBatchProgress(undefined); } }} title="批量删除运行记录" centered size="sm">
-      <Stack gap="md">
-        <Text size="sm">确定删除选中的 {checkedRecords.length} 条记录？执行状态、输出和相关产物会一并删除，无法恢复。</Text>
-        {batchProgress && batchBusy && <Text size="sm" c="dimmed">已处理 {batchProgress.done}/{batchProgress.total} 条…</Text>}
-        {batchError && <Alert color="red">{batchError}</Alert>}
-        <Group justify="flex-end">
-          <Button variant="default" disabled={batchBusy} onClick={() => { setBatchOpen(false); setBatchProgress(undefined); }}>取消</Button>
-          <Button color="red" loading={batchBusy} disabled={!checkedRecords.length} onClick={() => void runBatchDelete()}>删除 {checkedRecords.length} 条</Button>
-        </Group>
-      </Stack>
-    </Modal>
   </div>;
 }
 
@@ -484,7 +422,7 @@ export function ActivityRecordDetail({ client, record, state, onOpenConversation
       {record.conversationId && <Button size="compact-xs" variant="light" onClick={() => onOpenConversation(record.workspaceId, record.conversationId!)}>关联会话</Button>}
     </header>
     <div className="workspace-record-detail-body">
-      {state.status === "loading" && <Group><Loader size="sm"/><Text size="sm">读取详情…</Text></Group>}
+      {state.status === "loading" && <Group className="workspace-record-detail-loading"><Loader size="sm"/><Text size="sm">读取详情…</Text></Group>}
       {state.status === "error" && <Alert color="red">{state.message}</Alert>}
       {state.status === "ready" && state.call && <LegacyCallDetail detail={state.call}/>}
       {state.status === "ready" && state.run && <LegacyRunDetail client={client} detail={state.run}/>}

@@ -1,11 +1,12 @@
 import { roomBrowserStorage } from "../../app/browser-storage.js";
 import { StudioApiError } from "../../api/client.js";
-import { Alert, Badge, Button, Checkbox, Group, Loader, Modal, SegmentedControl, Stack, Text, TextInput, Textarea } from "@mantine/core";
+import { ActionIcon, Alert, Badge, Button, Checkbox, Group, Loader, Modal, Select, Stack, Text, TextInput, Textarea } from "@mantine/core";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { StudioApiClient } from "../../api/client.js";
 import { recoveryApi, readRecoveryPending, saveRecoveryPending, clearRecoveryPending, type PermitRecoveryRecord, type PermitReleaseInput } from "../../api/recovery.js";
 import { BackgroundServicePanel } from "../desktop/BackgroundServicePanel.js";
 import { RefreshIcon } from "../workspaces/WorkspaceIcons.js";
+import { HelpHint } from "../workspaces/HelpHint.js";
 import { ACTIVITY_LIST_DEFAULT_WIDTH, ACTIVITY_LIST_MAX_WIDTH, ACTIVITY_LIST_MIN_WIDTH, clampActivityListWidth, readActivityListWidth, WORKSPACE_RESIZER_WIDTH, writeActivityListWidth } from "../workspaces/storage.js";
 
 const statusMeta = (record: PermitRecoveryRecord) => record.status === "releasable"
@@ -65,20 +66,12 @@ export function RecoveryCenter({ client, modeTabs }: { client: StudioApiClient; 
   const api = useMemo(() => recoveryApi(client), [client]);
   const [claims, setClaims] = useState<PermitRecoveryRecord[] | null>(null), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false);
   const [selectedId, setSelectedId] = useState<string>(), [query, setQuery] = useState(""), [filter, setFilter] = useState<StatusFilter>("all");
+  const [refreshing, setRefreshing] = useState(false);
   const [listWidth, setListWidth] = useState(readActivityListWidth), [resizing, setResizing] = useState(false), [viewportWidth, setViewportWidth] = useState(1200);
   const [releaseTarget, setReleaseTarget] = useState<PermitRecoveryRecord | null>(null), [evidence, setEvidence] = useState(""), [confirmed, setConfirmed] = useState(false), [pending, setPending] = useState<PermitReleaseInput | null>(null);
   const [stopTarget, setStopTarget] = useState<PermitRecoveryRecord | null>(null), [stopConfirmed, setStopConfirmed] = useState(false), [stopBusy, setStopBusy] = useState(false), [stopError, setStopError] = useState<string | null>(null), [stopNotice, setStopNotice] = useState<{ color: string; text: string } | null>(null);
   const desktop = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
   const shell = useRef<HTMLDivElement>(null), resizeOrigin = useRef<{ x: number; width: number } | undefined>(undefined);
-  const counts = useMemo(() => {
-    const result = { all: claims?.length ?? 0, releasable: 0, active: 0, review: 0 };
-    for (const claim of claims ?? []) {
-      if (claim.status === "releasable") result.releasable += 1;
-      else if (claim.status === "active") result.active += 1;
-      else result.review += 1;
-    }
-    return result;
-  }, [claims]);
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return (claims ?? []).filter(claim => {
@@ -106,13 +99,14 @@ export function RecoveryCenter({ client, modeTabs }: { client: StudioApiClient; 
   }, [resizing]);
   const resize = (event: ReactPointerEvent<HTMLDivElement>) => {
     const origin = resizeOrigin.current;
-    if (origin) setListWidth(clampActivityListWidth(origin.width + origin.x - event.clientX));
+    if (origin) setListWidth(clampActivityListWidth(origin.width + event.clientX - origin.x));
   };
   const stopResize = (event: ReactPointerEvent<HTMLDivElement>) => {
     resizeOrigin.current = undefined; setResizing(false);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   };
   const reload = useCallback(async () => { try { const result = await api.permits(); setClaims(result.claims); setError(null); } catch (e) { setError(String(e)); } }, [api]);
+  const refresh = async () => { if (refreshing) return; setRefreshing(true); try { await reload(); } finally { setRefreshing(false); } };
   useEffect(() => { void reload(); }, [reload]);
   useEffect(() => {
     try {
@@ -155,23 +149,20 @@ export function RecoveryCenter({ client, modeTabs }: { client: StudioApiClient; 
         <header className="workspace-record-list-header">
           <div>
             {modeTabs}
-            <Group gap="sm" align="baseline"><Text className="workspace-record-title">恢复中心</Text><Badge variant="light">{claims?.length ?? 0} 条</Badge></Group>
+            <Group gap={6} align="center" wrap="nowrap"><Text className="workspace-record-title">恢复中心</Text><HelpHint label="本机执行许可与残留进程的恢复入口：核对调用证据后释放许可或停止执行进程；刷新只读取证据，不改动工作文件。" width={260}/></Group>
           </div>
           <TextInput className="workspace-record-search" aria-label="搜索许可记录" placeholder="搜索许可 ID、原因或目录" value={query} onChange={event => setQuery(event.currentTarget.value)}/>
         </header>
-        <Group justify="space-between" className="workspace-record-tools" gap="sm">
-          <SegmentedControl size="xs" value={filter} onChange={value => setFilter(value as StatusFilter)} data={[
-            { value: "all", label: `全部 ${counts.all}` },
-            { value: "releasable", label: `可释放 ${counts.releasable}` },
-            { value: "active", label: `占用 ${counts.active}` },
-            { value: "review", label: `待核对 ${counts.review}` },
+        <Group justify="space-between" className="workspace-record-tools" gap="sm" wrap="nowrap">
+          <Select size="xs" aria-label="按状态筛选" allowDeselect={false} checkIconPosition="right" w={88} value={filter} onChange={value => { if (value) setFilter(value as StatusFilter); }} data={[
+            { value: "all", label: "全部" },
+            { value: "releasable", label: "可释放" },
+            { value: "active", label: "占用" },
+            { value: "review", label: "待核对" },
           ]}/>
-          <Text size="xs" c="dimmed">共 {filtered.length} 条匹配</Text>
-        </Group>
-        <Group justify="space-between" className="workspace-record-batchbar" gap="sm" wrap="nowrap">
-          <Text size="xs" c="dimmed" className="workspace-record-batchbar-hint">刷新仅读取证据，不改动工作文件。</Text>
-          <Group className="workspace-record-batchbar-actions" gap="xs" wrap="nowrap">
-            <Button size="compact-sm" variant="default" leftSection={<RefreshIcon size={14}/>} onClick={() => void reload()} disabled={busy || stopBusy}>刷新证据</Button>
+          <Group gap="xs" align="center" wrap="nowrap">
+            <Text size="xs" c="dimmed">共 {filtered.length} 条</Text>
+            <ActionIcon size={28} variant="default" aria-label="刷新证据" title="刷新证据" disabled={refreshing || busy || stopBusy} onClick={() => void refresh()}>{refreshing ? <Loader size={15} color="currentColor"/> : <RefreshIcon size={15}/>}</ActionIcon>
           </Group>
         </Group>
         <Stack gap={2} className="workspace-record-list">

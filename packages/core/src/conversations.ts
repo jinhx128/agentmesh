@@ -121,7 +121,9 @@ export const ConversationWorkSchema = z.strictObject({ goal: RoomGoalSchema, aut
   resultMessageId: Id.nullable().optional(), resultRevision: Revision.optional(),
   requiresAcceptance: z.boolean().optional(),
   conversationSuspendedState: z.enum(["active", "queued", "waiting_user", "ready_for_user"]).optional(),
-  taskInputs: z.record(Id, z.strictObject({ request: z.string().min(1).max(16000), parentTaskId: Id.nullable(), inputMessageIds: z.array(Id).max(1000), resultMessageId: Id.nullable(), depth: z.number().int().min(1).max(3), dispatchMessageId: Id.nullable() })).optional(),
+  taskInputs: z.record(Id, z.strictObject({ request: z.string().min(1).max(16000), parentTaskId: Id.nullable(), inputMessageIds: z.array(Id).max(1000), resultMessageId: Id.nullable(), depth: z.number().int().min(1).max(3), dispatchMessageId: Id.nullable(),
+    /** A failed execution or review the coordinator has not resolved yet; cleared by rework. */
+    failure: z.strictObject({ taskRevision: Revision, stage: z.enum(["execute", "review"]), noticeMessageId: Id.nullable(), code: z.string().max(80).optional() }).optional() })).optional(),
   closingMessageId: Id.nullable().optional(),
 });
 export function assertHistoryGrantExpansion(previous: HistoryGrant, next: HistoryGrant): void {
@@ -148,6 +150,9 @@ export const ConversationSchema = z.strictObject({
   state: z.enum(["active", "paused", "deleted"]), primaryParticipantId: Id, primaryRevision: Revision, primaryCoordination: z.boolean().optional(),
   /** Let the primary coordinator decide which selected members actually take part. Absent: off. */
   coordinatorAutoParticipation: z.boolean().optional(),
+  /** Continue a member's native session when its service route changes (credentials, endpoint or
+   * account), instead of refusing the call. Absent: off; credentials alone keep the session either way. */
+  rebindOnRouteChange: z.boolean().optional(),
   pendingControl: z.strictObject({ kind: z.enum(["pause", "delete"]), requestId: Id, requestedAt: z.string().datetime(), state: z.enum(["stopping", "waiting_reconcile"]) }).optional(),
   participants: z.array(ConversationParticipantSchema).min(1), historyGrants: z.array(HistoryGrantSchema),
   providerSessionBindings: z.array(ProviderSessionBindingSchema),
@@ -211,8 +216,11 @@ export const ConversationSchema = z.strictObject({
     const rootKey = coordinated ? execution.rootMessageId : `${execution.rootMessageId}:${execution.ownerParticipantId}`;
     const hasMessage = (id: string | null | undefined) => !id || !!conversation.transport?.messages.some(m => m.id === id);
     if (executionIds.has(execution.id) || executionRoots.has(rootKey) || !root || !(root.effectiveParticipantIds ?? root.addressedParticipantIds).includes(execution.ownerParticipantId) || !members.has(execution.ownerParticipantId) || edges.size !== execution.delegations.length
-      || coordinated && (execution.ownerParticipantId !== coordinated.coordinatorParticipantId || execution.delegations.some(edge => edge.parentId || edge.depth !== 1 || edge.ownerParticipantId === coordinated.coordinatorParticipantId
-        || !root!.addressedParticipantIds.includes(edge.ownerParticipantId) || edge.reviewerParticipantId && edge.reviewerParticipantId !== coordinated.coordinatorParticipantId && !root!.addressedParticipantIds.includes(edge.reviewerParticipantId)))
+      || coordinated && (execution.ownerParticipantId !== coordinated.coordinatorParticipantId || execution.delegations.some(edge => edge.parentId || edge.depth !== 1
+        || edge.ownerParticipantId === coordinated.coordinatorParticipantId && edge.takenOverBy !== coordinated.coordinatorParticipantId
+        || edge.takenOverBy !== undefined && edge.takenOverBy !== edge.ownerParticipantId
+        || edge.takenOverBy === undefined && !root!.addressedParticipantIds.includes(edge.ownerParticipantId)
+        || edge.reviewerParticipantId && edge.reviewerParticipantId !== coordinated.coordinatorParticipantId && !root!.addressedParticipantIds.includes(edge.reviewerParticipantId)))
       || ![execution.resultMessageId, execution.closingMessageId].every(hasMessage)
       || execution.delegations.some(edge => !members.has(edge.ownerParticipantId) || edge.reviewerParticipantId && !members.has(edge.reviewerParticipantId)
         || edge.parentId && !edges.has(edge.parentId) || edge.depth !== (edge.parentId ? (edges.get(edge.parentId)?.depth ?? -1) + 1 : 1)
@@ -227,9 +235,11 @@ export const ConversationSchema = z.strictObject({
       || (source?.executionId ? source.executionId !== turn.executionId || source.delegationId !== turn.delegationId
         : source?.id !== execution?.rootMessageId || !!turn.delegationId))
       ctx.addIssue({ code: "custom", path: ["turns"], message: "turn execution scope mismatch" });
+    // A finished turn of an earlier owner stays valid after the step is handed to someone else.
+    const liveTurn = ["starting", "running", "unknown"].includes(turn.state);
     if (turn.delegationId && (!edge || turn.delegationRevision === undefined || turn.delegationRevision > edge.revision
-      || (turn.reviewTask ? edge.reviewerParticipantId : edge.ownerParticipantId) !== turn.participantId)
-      || !turn.delegationId && execution?.ownerParticipantId !== turn.participantId)
+      || liveTurn && (turn.reviewTask ? edge.reviewerParticipantId : edge.ownerParticipantId) !== turn.participantId)
+      || !turn.delegationId && liveTurn && execution?.ownerParticipantId !== turn.participantId)
       ctx.addIssue({ code: "custom", path: ["turns"], message: "turn delegation authority mismatch" });
   }
   const attachments = new Map((conversation.attachments ?? []).map(attachment => [attachment.id, attachment]));

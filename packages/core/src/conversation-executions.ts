@@ -24,10 +24,16 @@ export const ConversationExecutionSchema = z.strictObject({
     state: z.enum(["queued", "running", "waiting", "reviewing", "changes_requested", "done", "failed", "cancelled"]),
     inputMessageIds: z.array(Id).max(1000), dispatchMessageId: Id.nullable(), resultMessageId: Id.nullable(), reviewMessageId: Id.nullable().optional(),
     failureCode: z.string().max(80).optional(),
+    /** The coordinator was already given this failure to dispose of; never ask twice. */
+    dispositioned: z.boolean().optional(),
+    /** The coordinator took this failed step over; the one narrow exception to "never delegate to yourself". */
+    takenOverBy: Id.optional(),
     /** false: a read-only step that may run alongside others; absent or true writes and takes the workspace in turn. */
     writes: z.boolean().optional(),
   })).max(32),
   retryMessageId: Id.optional(), resultMessageId: Id.nullable(), closingMessageId: Id.nullable(),
+  /** The one original-round turn that hands failed steps back to the coordinator before closing. */
+  dispositionMessageId: Id.optional(),
   nonParticipation: z.array(z.strictObject({ participantId: Id, reason: z.string().min(1).max(500), sourceMessageId: Id,
     /** Why the member is listed; concrete facts outrank a plain "the coordinator did not assign them". */
     kind: z.enum(["cap", "dependency", "review-not-started", "not-started", "skipped"]).optional() })).max(32).optional(),

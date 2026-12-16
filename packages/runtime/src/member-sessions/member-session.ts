@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync, unlinkSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
@@ -9,19 +9,73 @@ import { RoomInvocationIntentSchema, RoomInvocationResultSchema, RoomInvocationS
 import { invocationProcessGroupGone } from "../invocations/process.js";
 import { publishStorageFile, readStorageFile, replaceStorageFile, storageDirectory, processOwner, processOwnerIsLive, withStorageTransaction, writeStorageFile } from "../fs/transactions.js";
 import { readDirectoryIdentity, sameDirectoryIdentity } from '../workspaces/identity.js';
+import { migrateDeliveryReceipt } from "./delivery-receipt.js";
 
 /** Readable name of a route-identity part (see the provider's routeParts()), for change reports. */
 export function describeConfigPart(key: string): string {
   if (key.startsWith("env:")) return `环境变量 ${key.slice(4)}`;
+  const detail = /^file:(.+)#(.+)$/.exec(key);
+  if (detail) return `配置文件 ${path.basename(detail[1])} · ${detail[2]}`;
   if (key.startsWith("file:")) return `配置文件 ${path.basename(key.slice(5))}`;
   return ({ tool: "工具", model: "模型" } as { [key: string]: string })[key] ?? key;
 }
-/** Parts whose hashes differ, including added and removed ones. */
-export function changedConfigParts(before: { [key: string]: string } | undefined, after: { [key: string]: string } | undefined): string[] | undefined {
-  if (!before || !after) return undefined;
-  return [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(key => before[key] !== after[key]).sort()
-    .map(key => describeConfigPart(key) + (before[key] === undefined ? "（新增）" : after[key] === undefined ? "（移除）" : ""));
+export interface RouteConfigView { parts?: { [key: string]: string }; details?: { [key: string]: string } }
+const hasDetail = (details: { [key: string]: string } | undefined, part: string) =>
+  !!details && Object.keys(details).some(key => key.startsWith(part + "#"));
+const changedKeys = (before: { [key: string]: string } | undefined, after: { [key: string]: string } | undefined) =>
+  before && after ? [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(key => before[key] !== after[key]) : [];
+/** Parts whose hashes differ, including added and removed ones. With per-key details, a changed
+ * settings file is named by its routing keys instead of the whole file. */
+export function changedConfigParts(before: RouteConfigView | undefined, after: RouteConfigView | undefined): string[] | undefined {
+  if (!before?.parts || !after?.parts) return undefined;
+  // Both sides must carry details; an old record without them is reported at file level, never
+  // as if every key it lacks had just been added.
+  const detailed = before.details !== undefined && after.details !== undefined;
+  const beforeDetails = detailed ? before.details! : {}, afterDetails = detailed ? after.details! : {};
+  const suffix = (key: string, old: { [key: string]: string }, next: { [key: string]: string }) =>
+    old[key] === undefined ? "（新增）" : next[key] === undefined ? "（移除）" : "";
+  const out = new Set<string>();
+  if (detailed) for (const key of changedKeys(beforeDetails, afterDetails).sort()) out.add(describeConfigPart(key) + suffix(key, beforeDetails, afterDetails));
+  for (const key of changedKeys(before.parts, after.parts).sort()) {
+    if (detailed && (hasDetail(beforeDetails, key) || hasDetail(afterDetails, key))) continue;
+    out.add(describeConfigPart(key) + suffix(key, before.parts, after.parts));
+  }
+  return [...out];
 }
+/** All routing keys are detailed on both sides and identical: only their order in the file changed. */
+function orderOnlyChange(beforeParts: RouteConfigView["parts"], beforeDetails: RouteConfigView["details"],
+  afterParts: RouteConfigView["parts"], afterDetails: RouteConfigView["details"]): boolean {
+  if (!beforeParts || !afterParts || !beforeDetails || !afterDetails) return false;
+  const keys = new Set([...Object.keys(beforeDetails), ...Object.keys(afterDetails)]);
+  if (!keys.size || keys.size !== Object.keys(beforeDetails).length || keys.size !== Object.keys(afterDetails).length
+    || [...keys].some(key => beforeDetails[key] !== afterDetails[key])) return false;
+  const parts = changedKeys(beforeParts, afterParts);
+  return parts.length > 0 && parts.every(key => key.startsWith("file:") && hasDetail(beforeDetails, key) && hasDetail(afterDetails, key));
+}
+/** A name that carries a credential rather than a service address or account. Region, project,
+ * profile, endpoint and base URL select where the call goes; keys and tokens only authenticate it. */
+const addressName = /(?:BASE_URL|API_BASE|ENDPOINT|HOST|REGION|PROJECT|PROFILE|CREDENTIALS)$/;
+const credentialName = (name: string) => name === "AWS_BEARER_TOKEN_BEDROCK"
+  || (!addressName.test(name) && /(?:KEY|TOKEN|SECRET|PASSWORD)(?:_ID)?$/.test(name));
+const credentialDetail = (key: string) => {
+  const leaf = /^file:.*#(.+)$/.exec(key)?.[1];
+  if (!leaf) return false;
+  if (leaf === "apiKeyHelper" || leaf === "awsAuthRefresh" || leaf === "awsCredentialExport") return true;
+  const env = /^env\.(.+)$/.exec(leaf);
+  return !!env && credentialName(env[1]);
+};
+const credentialPart = (key: string) => key === "model" || (key.startsWith("env:") && credentialName(key.slice(4)));
+/** The same service address and account, with only credentials or the model changed. */
+function credentialsOnly(before: RouteConfigView | undefined, after: RouteConfigView | undefined): boolean {
+  if (!before?.parts || !before.details || !after?.parts || !after.details || before.parts.tool !== after.parts.tool) return false;
+  const parts = changedKeys(before.parts, after.parts).filter(key => !(key.startsWith("file:") && (hasDetail(before.details, key) || hasDetail(after.details, key))));
+  const details = changedKeys(before.details, after.details);
+  return (parts.length > 0 || details.length > 0) && parts.every(credentialPart) && details.every(credentialDetail);
+}
+const sameTool = (before: RouteConfigView["parts"], after: RouteConfigView["parts"]) => !!before && !!after && before.tool === after.tool;
+/** safe: the same service address and account (or only key order changed). all: anything but the tool. */
+export type BindingRebindMode = "safe" | "all";
+export interface RouteConfig { hash: string; parts?: { [key: string]: string }; details?: { [key: string]: string } }
 const RecordSchema = z.strictObject({
   schemaVersion: z.literal(1), key: z.string(), workspace: z.string(), roomId: z.string(), memberId: z.string(), agentId: z.string(),
   sessionId: z.string().trim().min(8).max(200), epoch: z.number().int().positive(),
@@ -36,7 +90,13 @@ const RecordSchema = z.strictObject({
   executionCwd: z.string().optional(),
 });
 type Record = z.infer<typeof RecordSchema>;
-/** A native session keeps exactly the route it was first used with. */
+/** Per-key route hashes kept beside binding.json, so older readers of binding.json keep working. */
+const DetailSchema = z.strictObject({
+  schemaVersion: z.literal(1), key: z.string(), epoch: z.number().int().positive(), configHash: z.string().regex(/^[a-f0-9]{64}$/),
+  details: z.record(z.string(), z.string().regex(/^[0-9a-f]{16}$/)),
+});
+/** A native session keeps exactly the route it was first used with, unless the change is accepted
+ * as a continuation (same address and account, or the conversation's rebind switch is on). */
 function matchesConfig(record: Record, current: string) {
   return record.configHash === null || record.configHash === current;
 }
@@ -47,6 +107,8 @@ export interface RoomMemberSessionClaim extends RoomMemberSessionBinding {
   /** The route identity delivery receipts and invocation evidence are scoped to. */
   receiptConfigHash: string;
   mode: "fresh" | "resume"; attemptId: string; token: string;
+  /** The route changed but the conversation continued the session; `changed` names the parts. */
+  rebound?: boolean; changed?: string[];
 }
 const hash = (input: unknown) => createHash("sha256").update(JSON.stringify(input)).digest("hex");
 export const MemberSessionRecoveryInput = z.strictObject({ expectedHash: z.string().regex(/^[a-f0-9]{64}$/), requestId: z.uuid(), evidence: z.string().trim().min(1).max(2000) });
@@ -85,21 +147,36 @@ export class RoomMemberSessionStore {
       return { directory, cwd: realpathSync(cwd), key, sessionId: record.sessionId, epoch: record.epoch };
     });
   }
-  /** Reserves the native session for one call. A session bound to another route is refused, never rebound:
-   * starting a replacement is an explicit, separate member epoch. */
-  async claim(binding: RoomMemberSessionBinding, attemptId: string, configHash: string, configParts?: { [key: string]: string }): Promise<RoomMemberSessionClaim> {
+  /** Reserves the native session for one call. A route that changed to a different service address
+   * or account is refused unless the conversation chose to continue; credentials and key order
+   * alone keep the session. A replacement epoch remains the explicit way to start over. */
+  async claim(binding: RoomMemberSessionBinding, attemptId: string, route: string | RouteConfig, rebind: BindingRebindMode = "safe"): Promise<RoomMemberSessionClaim> {
+    const configHash = typeof route === "string" ? route : route.hash;
+    const parts = typeof route === "string" ? undefined : route.parts;
+    const details = typeof route === "string" ? undefined : route.details;
     return withStorageTransaction(binding.directory, () => {
       const record = this.bound(binding);
       if (record.state === "pending") throw new MemberSessionBindingError("NATIVE_BINDING_BLOCKED", "成员会话已有占用，结果未确认；不能重复调用");
       if (record.state === "blocked") throw new MemberSessionBindingError("NATIVE_BINDING_BLOCKED", "成员会话已阻塞，请核对会话记录；当前不能自动继续");
-      if (!matchesConfig(record, configHash)) throw new MemberSessionBindingError("NATIVE_BINDING_CONFIG_CHANGED", "成员会话的服务配置已变化", changedConfigParts(record.configParts, configParts));
+      const previousHash = record.configHash, previousDetails = previousHash ? this.readDetail(binding.directory, record.key, record.epoch, previousHash) : undefined;
+      const before = { parts: record.configParts, details: previousDetails }, after = { parts, details };
+      const accepted = matchesConfig(record, configHash) || orderOnlyChange(record.configParts, previousDetails, parts, details)
+        || rebind === "all" && sameTool(record.configParts, parts) || credentialsOnly(before, after);
+      if (!accepted) throw new MemberSessionBindingError("NATIVE_BINDING_CONFIG_CHANGED", "成员会话的服务配置已变化", changedConfigParts(before, after));
       if (record.lastAttemptId === attemptId) throw new RoomCommandError("该成员会话 attempt 已消费，不能重复调用");
+      const rebound = !matchesConfig(record, configHash) && previousHash !== null;
+      const changes = rebound ? changedConfigParts(before, after) : undefined;
       const token = randomUUID(), mode = record.initialized ? "resume" : "fresh";
       record.configHash = configHash;
-      if (configParts) record.configParts = configParts;
+      if (parts) record.configParts = parts;
       record.state = "pending"; record.pending = { attemptId, token, owner: processOwner() };
       this.write(binding.directory, record);
-      return { ...binding, mode, attemptId, token, receiptConfigHash: configHash };
+      if (details) this.writeDetail(binding.directory, record.key, record.epoch, configHash, details);
+      // The receipt earned under the old route still describes this same native session.
+      if (rebound && previousHash) try {
+        migrateDeliveryReceipt(binding.directory, { key: binding.key, epoch: record.epoch, sessionId: record.sessionId }, previousHash, configHash);
+      } catch { /* A stale receipt only re-sends context; it never blocks the call. */ }
+      return { ...binding, mode, attemptId, token, receiptConfigHash: configHash, ...(rebound ? { rebound: true, changed: changes ?? [] } : {}) };
     });
   }
   /** Recovery of a settled call with caller-verified exit and identity. Never releases a pending
@@ -129,7 +206,7 @@ export class RoomMemberSessionStore {
       if (record.state !== "pending" || record.pending?.token !== claim.token || record.pending.attemptId !== claim.attemptId) throw new RoomCommandError("成员会话提交 epoch 或所有权已变化");
       record.state = outcome === "unspawned" ? record.initialized ? "ready" : "new" : outcome;
       // Nothing reached the provider: an unused session is not bound to this route yet.
-      if (outcome === "unspawned" && !record.initialized) { record.configHash = null; delete record.configParts; }
+      if (outcome === "unspawned" && !record.initialized) { record.configHash = null; delete record.configParts; this.removeDetail(claim.directory); }
       if (outcome === "ready") record.initialized = true;
       if (outcome !== "unspawned") record.lastAttemptId = claim.attemptId;
       record.pending = null; this.write(claim.directory, record);
@@ -150,13 +227,20 @@ export class RoomMemberSessionStore {
   }
   /** Read-only preflight: whether a call with this route would be accepted, and if not what differs.
    * The claim rechecks under its lock. */
-  inspectConfig(roomId: string, memberId: string, agentId: string, route: { hash: string; parts: { [key: string]: string } }): { accepted: boolean; changes?: string[] } {
+  inspectConfig(roomId: string, memberId: string, agentId: string, route: string | RouteConfig, rebind: BindingRebindMode = "safe"): { accepted: boolean; changes?: string[]; rebound?: boolean } {
     const key = hash([this.workspace, roomId, memberId]), directory = path.join(this.root, key);
     if (!existsSync(directory)) return { accepted: true };
     this.assertPrivateDirectory(storageDirectory(this.root, [key]));
     const record = this.read(directory);
     if (record.key !== key || record.workspace !== this.workspace || record.roomId !== roomId || record.memberId !== memberId || record.agentId !== agentId) return { accepted: false };
-    return matchesConfig(record, route.hash) ? { accepted: true } : { accepted: false, changes: changedConfigParts(record.configParts, route.parts) };
+    const configHash = typeof route === "string" ? route : route.hash;
+    if (matchesConfig(record, configHash)) return { accepted: true };
+    const previousDetails = record.configHash ? this.readDetail(directory, record.key, record.epoch, record.configHash) : undefined;
+    const parts = typeof route === "string" ? undefined : route.parts, details = typeof route === "string" ? undefined : route.details;
+    const accepted = orderOnlyChange(record.configParts, previousDetails, parts, details) || rebind === "all" && sameTool(record.configParts, parts)
+      || credentialsOnly({ parts: record.configParts, details: previousDetails }, { parts, details });
+    return accepted ? { accepted: true, rebound: record.configHash !== null }
+      : { accepted: false, changes: changedConfigParts({ parts: record.configParts, details: previousDetails }, { parts, details }) };
   }
   status(roomId: string, memberId: string): Record["state"] | null {
     const key = hash([this.workspace,roomId,memberId]), directory = path.join(this.root,key);
@@ -216,6 +300,22 @@ export class RoomMemberSessionStore {
     const record = this.bound(claim);
     if (record.state !== "pending" || record.pending?.token !== claim.token || record.pending.attemptId !== claim.attemptId) throw new RoomCommandError("成员会话调用所有权已变化");
   }
+  private detailFile(directory: string) { return path.join(directory, "route-detail.json"); }
+  /** Detail hashes only help name a change; a missing companion falls back to the file-level part. */
+  private readDetail(directory: string, key: string, epoch: number, configHash: string): { [key: string]: string } | undefined {
+    try {
+      const parsed = DetailSchema.parse(JSON.parse(readStorageFile(this.detailFile(directory)).toString("utf8")));
+      return parsed.key === key && parsed.epoch === epoch && parsed.configHash === configHash ? parsed.details : undefined;
+    } catch { return undefined; }
+  }
+  private writeDetail(directory: string, key: string, epoch: number, configHash: string, details: { [key: string]: string }) {
+    try {
+      const temporary = path.join(directory, ".detail-" + randomUUID());
+      writeStorageFile(temporary, JSON.stringify(DetailSchema.parse({ schemaVersion: 1, key, epoch, configHash, details })));
+      replaceStorageFile(temporary, this.detailFile(directory));
+    } catch { /* Diagnostics only: the binding remains valid without it. */ }
+  }
+  private removeDetail(directory: string) { try { unlinkSync(this.detailFile(directory)); } catch { /* already gone */ } }
   private read(directory: string): Record {
     const file = path.join(directory, "binding.json"), stat = lstatSync(file);
     if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 0o077) !== 0 || (process.getuid && stat.uid !== process.getuid())) throw new RoomCommandError("成员会话私有记录权限无效");

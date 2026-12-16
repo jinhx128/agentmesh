@@ -4,6 +4,7 @@ import { RoomMemberSessionStore } from "../member-sessions/member-session.js";
 import { assertDirectoryIdentity } from "../workspaces/identity.js";
 import { ConversationControlError, replaceParticipantEpoch } from "./lifecycle.js";
 import { prepareConversationProvider } from "./provider.js";
+import { RouteConfigUnreadableError } from "./route-identity.js";
 import { conversationProfileFailure } from "./profile-validation.js";
 import type { ConversationStorage } from "./storage.js";
 
@@ -56,6 +57,14 @@ export async function prepareBindingRetry(store: ConversationStorage, conversati
   const key = `${member.id}.${turn.channel}.${turn.epoch}${turn.channel === "execution" ? "." + turn.executionEpoch : ""}`;
   const activity = await store.activityRoot(workspace.id);
   const sessions = new RoomMemberSessionStore(workspace.path, { directory: storageDirectory(activity, ["conversation-sessions"]) });
-  const check = sessions.inspectConfig(conversation.id, key, turn.profile.toolId, provider.route());
+  // The settings files are read before the retry is queued, so an unreadable file is reported as
+  // such instead of being mistaken for a different route.
+  let route: ReturnType<typeof provider.route>;
+  try { route = provider.route(); }
+  catch (error) {
+    if (error instanceof RouteConfigUnreadableError) reject("PROVIDER_ROUTE_CONFIG_UNREADABLE", { file: error.file.split(/[\\/]/).pop() });
+    throw error;
+  }
+  const check = sessions.inspectConfig(conversation.id, key, turn.profile.toolId, route, conversation.rebindOnRouteChange === true ? "all" : "safe");
   if (!check.accepted) reject("RETRY_BINDING_CONFIG_CHANGED", check.changes?.length ? { changes: check.changes } : undefined);
 }

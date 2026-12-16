@@ -7,6 +7,7 @@ import {
   Card,
   Divider,
   Group,
+  Loader,
   Paper,
   Stack,
   Tabs,
@@ -159,7 +160,6 @@ export function AgentIntegrationsPanel({
               type="button"
               size={30}
               variant="light"
-              loading={refreshBusy}
               disabled={refreshBusy || busyTarget !== null || bulkBusy}
               data-studio-action="refresh-agent-integrations"
               onClick={() => void refreshIntegrations(
@@ -169,7 +169,7 @@ export function AgentIntegrationsPanel({
               title="刷新"
               aria-label="刷新"
             >
-              <RefreshIcon />
+              {refreshBusy ? <Loader size={15} color="currentColor"/> : <RefreshIcon/>}
             </ActionIcon>
             <Badge color={readyCount === toolRows.length ? "green" : "gray"}>
               {readyCount} / {toolRows.length}

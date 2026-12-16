@@ -100,7 +100,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     const limit = maxBytes + extraBytes - (reserveControlSpace ? Math.min(64 * 1024, Math.floor(maxBytes / 4)) : 0);
     if (Buffer.byteLength(JSON.stringify(conversation)) > limit) throw new ApiError(413, "CONVERSATION_LIMIT_REACHED");
   };
-  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, primaryCoordination: conversation.primaryCoordination ?? false, coordinatorAutoParticipation: conversation.coordinatorAutoParticipation ?? false, lastUserMessageId: lastUserMessage(conversation)?.id ?? null, editableMessageId: editableMessageId(conversation), messageRevisionStatus: messageRevisionStatus(conversation), capabilities: { routingVersions: [1, 2], messageRevisions: true }, primaryChange: primaryChangeStatus(conversation),
+  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, primaryCoordination: conversation.primaryCoordination ?? false, coordinatorAutoParticipation: conversation.coordinatorAutoParticipation ?? false, rebindOnRouteChange: conversation.rebindOnRouteChange ?? false, lastUserMessageId: lastUserMessage(conversation)?.id ?? null, editableMessageId: editableMessageId(conversation), messageRevisionStatus: messageRevisionStatus(conversation), capabilities: { routingVersions: [1, 2], messageRevisions: true }, primaryChange: primaryChangeStatus(conversation),
     requestClosures: [...(conversation.executions ?? []).filter(e => !e.manualClose && !["completed", "cancelled"].includes(e.state)).map(e => ({ executionId: e.id, expectedRequestRevision: e.revision, messageId: e.rootMessageId, ...requestCloseStatus(conversation, { executionId: e.id }, store.root) })),
       ...(conversation.work ?? []).filter(w => !w.manualClose && !["completed", "cancelled"].includes(w.goal.state)).map(w => ({ workItemId: w.goal.id, expectedRequestRevision: w.goal.revision, messageId: w.authority.originMessageId, ...requestCloseStatus(conversation, { workItemId: w.goal.id }, store.root) }))].map(({ turnProofs: _proofs, ...safe }) => safe),
     ...(conversation.transport ? { transport: { queue: conversation.transport.queue,
@@ -437,6 +437,8 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             value.primaryCoordination = command.enabled;
           } else if (command.kind === "participation.set") {
             value.coordinatorAutoParticipation = command.enabled;
+          } else if (command.kind === "rebind.set") {
+            if (command.enabled) value.rebindOnRouteChange = true; else delete value.rebindOnRouteChange;
           } else if (command.kind === "title.set") {
             // A person-chosen title stays put; the coordinator no longer replaces it.
             value.title = command.title; delete value.titleAuto;
@@ -584,6 +586,15 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (command.attachment.permissions.some(permission => !participants.has(permission.participantId))) throw new ApiError(403, "ATTACHMENT_PERMISSION_SCOPE");
             const attachment = ConversationAttachmentSchema.parse({ ...command.attachment, conversationId: value.id, uploaderParticipantId: "user", permissions: command.attachment.permissions.map(permission => ({ ...permission, epoch: value.participants.find(p => p.id === permission.participantId)!.sessionEpoch, revision: 0 })), permissionRevision: 0, createdAt: new Date().toISOString() });
             value.attachments = [...(value.attachments ?? []), attachment];
+          } else if (command.kind === "attachment.remove") {
+            const attachment = value.attachments?.find(item => item.id === command.attachmentId);
+            if (!attachment) throw new ApiError(404, "ATTACHMENT_NOT_FOUND");
+            if (attachment.source.kind !== "upload") throw new ApiError(409, "ATTACHMENT_NOT_REMOVABLE");
+            const used = value.transport?.messages.some(message => message.attachmentIds?.includes(attachment.id)
+              || message.previousVersions?.some(version => version.attachmentIds?.includes(attachment.id)))
+              || (value.attachments ?? []).some(item => item.source.kind === "derived" && item.source.parentAttachmentIds.includes(attachment.id));
+            if (used) throw new ApiError(409, "ATTACHMENT_IN_USE");
+            value.attachments = (value.attachments ?? []).filter(item => item.id !== attachment.id);
           } else if (command.kind === "attachment.permissions") {
             const attachment = value.attachments?.find(attachment => attachment.id === command.attachmentId);
             if (!attachment) throw new ApiError(404, "ATTACHMENT_NOT_FOUND");
@@ -675,6 +686,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           transport.receipts.push({ requestId: envelope.requestId, digest: hash, result: receipt });
           assertBound(value, command.kind !== "delete", command.kind === "delete" ? recoveryBytes : 0);
           await save(value, revision);
+          if (command.kind === "attachment.remove") await uploads.remove(value.workspaceId, value.id, command.attachmentId).catch(() => undefined);
           // Only a saved decision resumes the call that asked. If that call ended in between, the saved
           // answer reached nothing, so it is marked as no longer pending.
           const unreached = (answered && !deliverApproval(answered.id, answered.decision) ? { approval: answered.id } : undefined)

@@ -10,7 +10,7 @@ import { roomProcessEnv } from "../adapters/room-capabilities.js";
 import { buildAgentProcessEnv } from "../process-env.js";
 import { antigravityEnvironment, antigravityLaunch } from "./antigravity.js";
 import { nativeLaunch, type NativeLaunch, type NativeLaunchInput } from "./native/launch.js";
-import { routeIdentity } from "./route-identity.js";
+import { routeSnapshot, type RouteSnapshot } from "./route-identity.js";
 
 const execute = promisify(execFile);
 const TOOLS = new Set(["claude-code-cli", "codex-cli", "antigravity-cli", "opencode-cli"]);
@@ -85,13 +85,21 @@ export async function prepareConversationProvider(profile: ConversationProfile, 
   }
   // Keys cached evidence for this exact CLI build and its option set.
   const identityHash = createHash("sha256").update(JSON.stringify({ tool: profile.toolId, version, command, model: profile.model, effort: profile.reasoningEffort })).digest("hex");
-  const launch = (input: NativeTurnLaunch): NativeLaunch => nativeLaunch({ ...input, toolId: profile.toolId, command, model: profile.model, effort: profile.reasoningEffort, baseEnv: env }, antigravityLaunch);
+  // One read of the settings files per call: the binding is checked against exactly the routing
+  // the launch will inherit, even if another program rewrites the file while the turn waits.
+  let snapshot: RouteSnapshot | undefined;
+  const readRoute = () => snapshot ??= routeSnapshot({ toolId: profile.toolId, model: profile.model, env, files: routeFiles(profile.toolId, env) });
+  const launch = (input: NativeTurnLaunch): NativeLaunch => {
+    const route = readRoute();
+    return nativeLaunch({ ...input, toolId: profile.toolId, command, model: profile.model, effort: profile.reasoningEffort, baseEnv: env,
+      ...(route.launchSettings ? { routeSettings: route.launchSettings } : {}) }, antigravityLaunch);
+  };
   return {
     agent: { id: "direct", adapter: profile.toolId, command, model: profile.model, reasoning_effort: profile.reasoningEffort },
     execution: { resolvedCommand: command, env },
     version, identityHash,
     /** What a member session is bound to: tool, model and the service route. Read fresh on every call. */
-    route: () => routeIdentity({ toolId: profile.toolId, model: profile.model, env, files: routeFiles(profile.toolId, env) }),
+    route: () => readRoute().identity,
     launch,
   };
 }

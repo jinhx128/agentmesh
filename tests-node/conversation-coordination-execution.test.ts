@@ -67,9 +67,13 @@ test("a coordinated child cannot delegate, while an independent sibling complete
     if (turn.participantId === "b") return done("bad child", [delegate("nested", "c")]);
     return done("result");
   } });
-  try { for (let i = 0; i < 6; i++) { await executor.tick(); await executor.idle(); }
+  try { for (let i = 0; i < 8; i++) { await executor.tick(); await executor.idle(); }
     const e = api.store.read(value.workspaceId, value.id).executions![0];
-    assert.deepEqual(calls, ["a", "b", "c", "a"]); assert.equal(e.state, "failed"); assert.deepEqual(e.delegations.map(d => d.state), ["failed", "done"]);
+    // The failed step comes back to A once, then the round closes: plan, two members, disposition, closing.
+    assert.deepEqual(calls, ["a", "b", "c", "a", "a"]); assert.equal(e.state, "failed"); assert.deepEqual(e.delegations.map(d => d.state), ["failed", "done"]);
+    const current = api.store.read(value.workspaceId, value.id);
+    const disposition = current.transport!.messages.find(m => m.id === e.dispositionMessageId)!;
+    assert.match(disposition.text, /以下步骤失败/); assert.match(disposition.text, /b/); assert.deepEqual(disposition.addressedParticipantIds, ["a"]);
   } finally { await executor.stop(); }
 }));
 
@@ -81,9 +85,11 @@ test("a failed child only cancels dependent branches, and the reserved last call
     if (turn.participantId === "b") return { ...done(""), state: "failed", code: "PROVIDER_FAILED" };
     return done("result");
   } });
-  try { for (let i = 0; i < 7; i++) { await executor.tick(); await executor.idle(); }
+  try { for (let i = 0; i < 8; i++) { await executor.tick(); await executor.idle(); }
     const e = api.store.read(value.workspaceId, value.id).executions![0];
-    assert.deepEqual(calls, ["a", "b", "c", "a"]); assert.equal(e.state, "failed"); assert.deepEqual(e.delegations.map(d => d.state), ["failed", "done", "cancelled"]);
+    // The disposition call sits between the members and the reserved closing summary.
+    assert.deepEqual(calls, ["a", "b", "c", "a", "a"]); assert.equal(e.state, "failed"); assert.deepEqual(e.delegations.map(d => d.state), ["failed", "done", "cancelled"]);
+    assert.match(api.store.read(value.workspaceId, value.id).transport!.messages.find(m => m.id === e.dispositionMessageId)!.text, /PROVIDER_FAILED/);
     // The dependent member never ran, so the round must list them as skipped with the real reason.
     const reasons = new Map(e.nonParticipation?.map(entry => [entry.participantId, entry.reason]));
     assert.match(reasons.get("d") ?? "", /所依赖的委派未执行/);
@@ -247,7 +253,7 @@ test("retry of a partially summarized round goes to the current primary once and
     return done(turn.participantId === "b" ? "b's finding" : "partial answer");
   } });
   try {
-    for (let i = 0; i < 4; i++) { await executor.tick(); await executor.idle(); }
+    for (let i = 0; i < 7; i++) { await executor.tick(); await executor.idle(); }
     const prior = read().executions![0]; assert.equal(prior.state, "failed");
     await api.update(value.workspaceId, value.id, v => { v.primaryParticipantId = "d"; v.primaryRevision++; v.primaryCoordination = false; }, "fixture.primary");
     const retry = (key: string) => client.command(value.workspaceId, value.id, { kind: "execution.retryCoordinated", executionId: prior.id }, key, read().revision);
@@ -288,17 +294,37 @@ test("a peer coordinates its own round, delegates and summarizes, then keeps the
     return done("my conclusion");
   } });
   try {
-    for (let i = 0; i < 3; i++) { await executor.tick(); await executor.idle(); }
-    assert.deepEqual(calls, ["c", "b", "c"]);
+    for (let i = 0; i < 5; i++) { await executor.tick(); await executor.idle(); }
+    assert.deepEqual(calls, ["c", "b", "c", "c"]);
     const execution = read().executions![0]; assert.equal(execution.state, "failed");
     await client.command(value.workspaceId, value.id, { kind: "coordination.set", enabled: true }, "switch", read().revision);
     const retry = await client.command(value.workspaceId, value.id, { kind: "execution.retryCoordinated", executionId: execution.id }, "retry", read().revision);
     const msg = read().transport!.messages.find(m => m.id === retry.messageId)!;
     assert.deepEqual(msg.addressedParticipantIds, ["c", "b"]); assert.deepEqual(msg.effectiveParticipantIds, ["c"]);
     assert.deepEqual(msg.routing, read().transport!.messages[0].routing);
-    await executor.tick(); await executor.idle(); assert.deepEqual(calls, ["c", "b", "c", "c"]);
+    await executor.tick(); await executor.idle(); assert.deepEqual(calls, ["c", "b", "c", "c", "c"]);
   } finally { await executor.stop(); }
 }, { primaryCoordination: false }));
+
+test("a failed child is handed back once and the coordinator can take the step over in the same round", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId), calls: string[] = [];
+  const executor = new ConversationExecutor(api, { async run({ turn, context }) {
+    calls.push(`${turn.participantId}:${turn.delegationId ?? "root"}`);
+    if (turn.messageId === root.messageId) return done("plan", [delegate("b")]);
+    const text = context.messages.find(m => m.id === turn.messageId)?.text ?? "";
+    if (text.startsWith("以下步骤失败")) return done("taking over", [{ kind: "task.rework", taskId: "b", request: "do it myself", ownerParticipantId: "a", expectedTaskRevision: 1 }]);
+    if (turn.participantId === "b") return { ...done(""), state: "failed", code: "timeout" };
+    return done("result");
+  } });
+  try {
+    for (let i = 0; i < 8; i++) { await executor.tick(); await executor.idle(); }
+    const execution = api.store.read(value.workspaceId, value.id).executions![0];
+    assert.deepEqual(calls.filter(call => call.startsWith("a:")), ["a:root", "a:root", "a:b", "a:root"], "A plans, disposes, runs the taken-over step and closes");
+    assert.equal(execution.delegations.find(d => d.id === "b")!.ownerParticipantId, "a");
+    assert.equal(execution.delegations.find(d => d.id === "b")!.state, "done");
+    assert.equal(execution.state, "completed");
+  } finally { await executor.stop(); }
+}));
 
 for (const partial of [false, true]) test(`selected members each contribute once when a v2 coordinator ${partial ? "assigns only one member" : "answers hello without assignments"}`, () => coordinationFixture(async ({ api, value, client }) => {
   const selected = partial ? ["a", "b", "c"] : ["a", "b", "c", "d"];

@@ -54,6 +54,8 @@ const messages: Record<string, string> = {
   ATTACHMENT_PERMISSION_CONFLICT: "附件权限已更新，请刷新并核对后再操作。",
   ATTACHMENT_NOT_READY: "附件尚未上传完成，请等待上传完成后再发送。",
   ATTACHMENT_NOT_FOUND: "附件已不存在，请移除后重新添加。",
+  ATTACHMENT_IN_USE: "附件已被消息引用，不能删除。",
+  ATTACHMENT_NOT_REMOVABLE: "该附件不能从会话中删除。",
   UPLOAD_SOURCE_CHANGED: "附件内容已变化，请移除后重新添加。",
   UPLOAD_CANCELLED: "附件上传已取消。",
   REQUEST_TOO_LARGE: "内容或附件过大，请减少内容或附件后再发送。",

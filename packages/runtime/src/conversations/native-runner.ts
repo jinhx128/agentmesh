@@ -5,6 +5,7 @@ import path from "node:path";
 import type { createConversationApi } from "./api.js";
 import type { ConversationTurnRunner, ConversationTurnResult } from "./executor.js";
 import { prepareConversationProvider, ToolVersionUnverifiedError, type NativeTurnLaunch } from "./provider.js";
+import { RouteConfigUnreadableError } from "./route-identity.js";
 import { MemberSessionBindingError, RoomMemberSessionStore, type RoomMemberSessionClaim } from "../member-sessions/member-session.js";
 import { publishStorageFile, storageDirectory, writeStorageFile } from "../fs/transactions.js";
 import { cliFailureDetail } from "./cli-error.js";
@@ -102,16 +103,18 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const prior = conversation.providerSessionBindings.find(binding => binding.participantId === turn.participantId && binding.channel === turn.channel && binding.epoch === turn.epoch && (turn.channel !== "execution" || binding.executionEpoch === turn.executionEpoch));
       // Every member works in the conversation's real execution root, as it would when the CLI is run there.
       const executionCwd = realpathSync(files.root(conversation.workspaceId).path);
+      stage = "provider.route";
+      const route = provider.route();
       stage = "binding.open";
       const memberKey = `${turn.participantId}.${turn.channel}.${turn.epoch}${turn.channel === "execution" ? "." + turn.executionEpoch : ""}`;
-      const route = provider.route();
       const priorIdentity = prior && { dev: prior.cwdDev, ino: prior.cwdIno, volumeId: prior.cwdVolumeId, birthtimeMs: prior.cwdBirthtimeMs };
       const binding = await sessions.open(conversation.id, memberKey, turn.profile.toolId, !!prior, executionCwd);
       const identity = readDirectoryIdentity(binding.cwd);
       if (prior && (prior.cwdPath !== binding.cwd || !sameDirectoryIdentity(priorIdentity!, identity) || prior.profileHash !== turn.profileHash || turn.channel === "execution" && prior.executionRootId !== conversation.executionRootId)) return failure("NATIVE_BINDING_IDENTITY_CHANGED");
       stage = "binding.claim";
-      // A session bound to another service route is refused here; replacing it is the user's call.
-      claim = await sessions.claim(binding, turn.id, route.hash, route.parts);
+      // A session bound to another service route is refused here; a credential rotation keeps it,
+      // and the conversation may choose to continue on any route but the tool itself.
+      claim = await sessions.claim(binding, turn.id, route, conversation.rebindOnRouteChange === true ? "all" : "safe");
       stage = "context.prepare";
       const delivery = new ConversationContextDelivery(conversation, turn, claim, claim.receiptConfigHash);
       // The current message may be a read result: its records are in hand now, so a second read in this same turn
@@ -146,7 +149,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
           epoch: turn.epoch, ...(turn.channel === "execution" ? { executionEpoch: turn.executionEpoch } : {}), profileHash: turn.profileHash, cwdPath: binding.cwd, cwdDev: identity.dev, cwdIno: identity.ino, ...(identity.volumeId ? { cwdVolumeId: identity.volumeId, cwdBirthtimeMs: identity.birthtimeMs } : {}), executionRootId: turn.channel === "execution" ? conversation.executionRootId ?? null : null,
         });
         else if (identity.volumeId && !published.cwdVolumeId) Object.assign(published, { cwdDev: identity.dev, cwdVolumeId: identity.volumeId, cwdBirthtimeMs: identity.birthtimeMs });
-      }, "binding.ready", { participantId: turn.participantId, epoch: turn.epoch });
+      }, "binding.ready", { participantId: turn.participantId, epoch: turn.epoch, ...(claim.rebound ? { rebound: true, changed: claim.changed ?? [] } : {}) });
       stage = "workspace.wait";
       // Writers take the workspace in turn; a full-access writer runs alone. Waiting spends the request's
       // time (not the call's): it stops when the request runs out, and the call gets only what is left.
@@ -341,15 +344,18 @@ export class NativeConversationRunner implements ConversationTurnRunner {
         ...(outcome.tools.length ? { tools: outcome.tools } : {}), ...(workOutput ? { workOutput } : {}), ...(toolResults ? { toolResults } : {}), ...(pausedMs ? { pausedMs } : {}), ...(waited ? { waitedMs: waited } : {}), ...(outcome.usage ? { usage: outcome.usage } : {}) };
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
-      const code = error instanceof MemberSessionBindingError ? error.code : error instanceof InvocationNotStartedError ? "resource" : error instanceof ToolVersionUnverifiedError ? "TOOL_VERSION_UNVERIFIED"
+      const code = error instanceof MemberSessionBindingError ? error.code : error instanceof RouteConfigUnreadableError ? error.code
+        : error instanceof InvocationNotStartedError ? "resource" : error instanceof ToolVersionUnverifiedError ? "TOOL_VERSION_UNVERIFIED"
         : /^IMAGE_INPUT_/.test(message) ? message : message === "PROVIDER_UNAVAILABLE" ? message : "PROVIDER_PREPARE_FAILED";
       await recordFailure(handle ? "WAITING_RECONCILE" : code, error);
       if (claim && sessions) { try { await sessions.settle(claim, handle ? "blocked" : "unspawned"); } catch { return unsettled(); } }
       if (handle) return unsettled();
       if (signal.aborted) return { ...failure("cancelled"), state: "cancelled" };
       if (error instanceof ToolVersionUnverifiedError) return failure(code, `本机的 ${error.detected || toolLabel(error.toolId)} 缺少 AgentMesh 需要的选项（${error.missing.slice(0, 4).join("、")}），可能是版本变了，请更新该 CLI。`);
+      if (error instanceof RouteConfigUnreadableError)
+        return failure(code, `${toolLabel(turn.profile.toolId)} 的${path.basename(error.file)}暂时无法读取或解析（可能正在被其他程序写入），这次没有向模型发送任何内容。请稍后重试这条消息。`.slice(0, 480));
       if (error instanceof MemberSessionBindingError && error.code === "NATIVE_BINDING_CONFIG_CHANGED")
-        return failure(error.code, `${toolLabel(turn.profile.toolId)} 的服务配置与该成员原会话不同${error.bindingChanges?.length ? `（${(error.bindingChanges as string[]).slice(0, 4).join("、")}${error.bindingChanges.length > 4 ? ` 等 ${error.bindingChanges.length} 项` : ""}）` : "（例如模型、服务地址或密钥）"}，原会话不会发往新的服务。改回原配置后可直接重试，或确认换新会话后重试。`.slice(0, 480));
+        return failure(error.code, `${toolLabel(turn.profile.toolId)} 的服务配置与该成员原会话不同${error.bindingChanges?.length ? `（${(error.bindingChanges as string[]).slice(0, 4).join("、")}${error.bindingChanges.length > 4 ? ` 等 ${error.bindingChanges.length} 项` : ""}）` : "（例如模型、服务地址或密钥）"}，原会话不会发往新的服务。只改凭据或键顺序会直接沿用；地址或账号变了，可改回原配置后重试、在会话信息里打开「服务配置变化时沿用原会话」，或确认换新会话后重试。`.slice(0, 480));
       return failure(code);
     } finally {
       releaseWorkspace?.();

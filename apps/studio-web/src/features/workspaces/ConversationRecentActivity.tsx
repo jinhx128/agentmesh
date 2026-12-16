@@ -23,8 +23,8 @@ export function ConversationRecentActivity({ client, workspaceId, conversationId
     {failed && <p role="status" className="info-activity-error">最近动态读取失败。<button type="button" onClick={() => { setFailed(false); setRetry(n => n + 1); }}>重试</button></p>}
     {!items && !failed && <p role="status" className="info-empty">正在读取最近动态…</p>}
     {items?.length === 0 && !failed && <p className="info-empty">这个会话还没有动态记录。</p>}
-    {!!items?.length && <ol className="info-activity-list" aria-label="最近动态">{items.map(item => {
-      const row = <><span className="info-activity-title">{item.title}</span>{item.createdAt && <time dateTime={item.createdAt}>{formatLocalDateTime(item.createdAt)}</time>}</>;
+    {!!items?.length && <ol className="info-activity-list" aria-label="最近动态">{items.map((item, index) => {
+      const row = <><span className="info-activity-index">{index + 1}</span><span className="info-activity-title">{item.title}</span>{item.createdAt && <time dateTime={item.createdAt}>{formatLocalDateTime(item.createdAt)}</time>}</>;
       return <li key={item.sequence}>{item.details.length ? <details><summary>{row}</summary>
         <ul>{item.details.map((line, index) => <li key={index}>{line}</li>)}</ul>
       </details> : <div className="info-activity-row">{row}</div>}</li>;

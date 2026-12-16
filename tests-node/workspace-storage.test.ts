@@ -94,8 +94,8 @@ test("file panel width clamps drag and keyboard input to the persisted bounds", 
 });
 
 test("workspace panes preserve the conversation minimum without overlap",()=>{
- const fitted=fitWorkspacePaneWidths({navigationWidth:238,previewWidth:480,filesWidth:330},{navigation:true,preview:true,files:true},1024);
- assert.equal(fitted.navigationWidth+fitted.previewWidth+fitted.filesWidth+24+280,1024);
+ const fitted=fitWorkspacePaneWidths({navigationWidth:280,previewWidth:480,filesWidth:330},{navigation:true,preview:true,files:true},1200);
+ assert.equal(fitted.navigationWidth+fitted.previewWidth+fitted.filesWidth+24+280,1200);
  assert.ok(fitted.navigationWidth>=NAVIGATION_MIN_WIDTH);assert.ok(fitted.previewWidth>=FILE_PREVIEW_MIN_WIDTH);assert.ok(fitted.filesWidth>=FILES_PANEL_MIN_WIDTH);
 });
 

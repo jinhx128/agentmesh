@@ -13,6 +13,7 @@ import { HelpHint } from "./HelpHint.js";
 import { contextLabel, latestUsage, memberSpend, spendLabel } from "./context-usage.js";
 import { useReplyDisplay } from "./ReplyDisplayPreference.js";
 import { MemberSelect } from "./MemberSelect.js";
+import { MemberSettingsDialog } from "./MemberActions.js";
 
 type Info = { conversation: ConversationView; workspace?: WorkspaceMeta; tools: ToolOption[]; reconnecting: boolean; busy: boolean; onResume: () => Promise<void>; onCommand: (command: ConversationCommand, revision?: number) => Promise<void> };
 
@@ -21,8 +22,14 @@ type Duration = typeof DURATIONS[number];
 /** Same as the runtime's default request duration, which the frontend does not bundle. */
 const DEFAULT_DURATION: Duration = 1800000;
 const durationOf = (conversation: ConversationView) => (conversation.requestDurationMs ?? DEFAULT_DURATION) as Duration;
+const HELP = {
+  duration: "一条消息从发出到最终回复，协调、各成员和汇总合计最多用这么久；单个成员一次最长 10 分钟。改动从下一条消息开始生效。",
+  rebind: "默认关闭：成员的服务地址、账号或模型变化时，原工具会话不会发往新服务；只换凭据或键顺序变化时会直接沿用。打开后，任何配置变化（工具本身除外）都继续原会话，聊天记录和已授权内容保留。",
+  autoParticipation: "开启后，你 @ 的成员作为候选人，由协调者决定实际让谁参与：简单问题可自己回答或只叫少数成员，每轮最多 4 位成员参与。改动从下一条消息开始生效。",
+};
 
-function MemberList({ conversation, tools }: Pick<Info, "conversation" | "tools">) {
+function MemberList({ conversation, tools, client, onCommand, onLocateMessage }: Pick<Info, "conversation" | "tools"> & { client: StudioApiClient; onCommand: Info["onCommand"]; onLocateMessage: (messageId: string) => boolean }) {
+  const [editingMember, setEditingMember] = useState<{ id: string; intent: "settings" | "remove" }>();
   const current = conversation.participants.filter(member => member.enabled);
   const former = conversation.participants.filter(member => !member.enabled);
   return <>
@@ -32,21 +39,31 @@ function MemberList({ conversation, tools }: Pick<Info, "conversation" | "tools"
       const profile = member.profile;
       const grants = conversation.historyGrants?.filter(grant => grant.recipientParticipantId === member.id && grant.epoch === member.sessionEpoch);
       const selected = new Set(grants?.flatMap(grant => [...grant.selectedMessageIds, ...grant.sourceRefs, ...(grant.summaryRef ? [grant.summaryRef] : [])]));
+      const usage = latestUsage(conversation, member.id), spend = spendLabel(memberSpend(conversation, member.id));
+      const usageText = [usage && `上下文 ${contextLabel(usage)}`, spend].filter(Boolean).join(" · ");
       return <li key={member.id}>
-        <span aria-hidden="true" className={isPrimary ? "info-avatar is-primary" : "info-avatar"}>{Array.from(member.name)[0]}</span>
-        <div><strong>{member.name}</strong>{isPrimary && <span className="draft-primary-badge">主</span>}
+        <div className="info-member-head">
+          <span aria-hidden="true" className={isPrimary ? "info-avatar is-primary" : "info-avatar"}>{Array.from(member.name)[0]}</span>
+          <div className="info-member-title"><strong title={member.name}>{member.name}</strong>{isPrimary && <span className="draft-primary-badge">主</span>}</div>
+          <div className="info-member-actions">
+            <button type="button" className="info-member-action" aria-label={`设置 ${member.name}`} aria-haspopup="dialog" onClick={() => setEditingMember({ id: member.id, intent: "settings" })}>设置</button>
+            {!isPrimary && <button type="button" className="info-member-action is-danger" aria-label={`移除 ${member.name}`} aria-haspopup="dialog" onClick={() => setEditingMember({ id: member.id, intent: "remove" })}>移除</button>}
+          </div>
+        </div>
+        <div className="info-member-details">
           {profile && <dl className="info-profile">
             <div><dt>工具</dt><dd>{tools.find(tool => tool.id === profile.toolId)?.name ?? profile.toolId}</dd></div>
             <div><dt>模型</dt><dd>{profile.model}</dd></div>
             <div><dt>思考强度</dt><dd>{profile.reasoningEffort && profile.reasoningEffort !== "none" ? profile.reasoningEffort : "工具默认"}</dd></div>
           </dl>}
           <MemberPermissionLimits conversation={conversation} member={member}/>
-          {(() => { const usage = latestUsage(conversation, member.id), spend = spendLabel(memberSpend(conversation, member.id));
-            return <>{usage && <p className="info-context-usage">上下文 {contextLabel(usage)}</p>}{spend && <p className="info-context-usage">{spend}</p>}</>; })()}          {!!grants?.length && <p>{selected.size ? `旧记录已选 ${selected.size} 条` : "未选择旧记录"}</p>}
+          {usageText && <p className="info-context-usage">{usageText}</p>}
+          {!!grants?.length && <p>{selected.size ? `旧记录已选 ${selected.size} 条` : "未选择旧记录"}</p>}
         </div>
       </li>;
     })}</ul>
     {former.length > 0 && <details className="info-former"><summary>已退出成员（{former.length}）</summary><p>{former.map(member => member.name).join("、")}</p></details>}
+    <MemberSettingsDialog conversation={conversation} client={client} onCommand={onCommand} participantId={editingMember?.id} intent={editingMember?.intent} onClose={() => setEditingMember(undefined)} onLocateMessage={onLocateMessage}/>
   </>;
 }
 
@@ -74,7 +91,7 @@ function SessionStatus({ conversation, reconnecting, busy, onResume }: Pick<Info
   return <>{control === "deleted" ? "已删除" : "会话已连接"}</>;
 }
 
-function ConversationOverviewPanel({ conversation, reconnecting, busy, createdAt, onResume, onCommand }: Pick<Info, "conversation" | "reconnecting" | "busy" | "onResume" | "onCommand"> & { createdAt?: string | null }) {
+function ConversationOverviewPanel({ conversation, workspace, reconnecting, busy, createdAt, onResume, onCommand }: Pick<Info, "conversation" | "workspace" | "reconnecting" | "busy" | "onResume" | "onCommand"> & { createdAt?: string | null }) {
   const { folded, setFolded } = useReplyDisplay();
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -86,6 +103,7 @@ function ConversationOverviewPanel({ conversation, reconnecting, busy, createdAt
   const isTeam = enabled.length > 1;
   const level = levelOf(conversation.permissionMode, conversation.confirmChanges);
   const autoParticipation = conversation.coordinatorAutoParticipation === true;
+  const rebindOnRouteChange = conversation.rebindOnRouteChange === true;
   const duration = durationOf(conversation);
   const primaryLocked = conversation.primaryChange?.allowed === false;
   const locked = reconnecting || busy || conversation.state === "deleted";
@@ -97,6 +115,7 @@ function ConversationOverviewPanel({ conversation, reconnecting, busy, createdAt
   const [draftPermission, setDraftPermission] = useState<PermissionLevel | undefined>(level);
   const [draftPrimary, setDraftPrimary] = useState(conversation.primaryParticipantId);
   const [draftAutoParticipation, setDraftAutoParticipation] = useState(autoParticipation);
+  const [draftRebind, setDraftRebind] = useState(rebindOnRouteChange);
   const [draftDuration, setDraftDuration] = useState<Duration>(duration);
 
   const startEdit = () => {
@@ -105,6 +124,7 @@ function ConversationOverviewPanel({ conversation, reconnecting, busy, createdAt
     setDraftPermission(level);
     setDraftPrimary(conversation.primaryParticipantId);
     setDraftAutoParticipation(autoParticipation);
+    setDraftRebind(rebindOnRouteChange);
     setDraftDuration(duration);
     setEditing(true);
     setError(undefined);
@@ -136,6 +156,7 @@ function ConversationOverviewPanel({ conversation, reconnecting, busy, createdAt
       if (spec) await send({ kind: "permission.set", permissionMode: spec.mode, confirmedFullAccess, confirmChanges: spec.confirmChanges });
       if (draftPrimary !== conversation.primaryParticipantId) await send({ kind: "primary.set", targetParticipantId: draftPrimary, expectedPrimaryRevision: conversation.primaryRevision });
       if (isTeam && draftAutoParticipation !== autoParticipation) await send({ kind: "participation.set", enabled: draftAutoParticipation });
+      if (draftRebind !== rebindOnRouteChange) await send({ kind: "rebind.set", enabled: draftRebind });
       if (draftDuration !== duration) await send({ kind: "request.duration.set", durationMs: draftDuration });
       if (draftFolded !== folded) setFolded?.(draftFolded);
       setEditing(false);
@@ -147,31 +168,38 @@ function ConversationOverviewPanel({ conversation, reconnecting, busy, createdAt
   };
 
   const durationChoices = DURATIONS.map(ms => ({ value: String(ms), label: `${ms / 60000} 分钟` }));
-  const createdRow = createdAt && <div><dt>创建时间</dt><dd><time dateTime={createdAt}>{formatLocalDateTime(createdAt)}</time></dd></div>;
+  const createdRow = <div><dt>创建时间</dt><dd>{createdAt ? <time dateTime={createdAt}>{formatLocalDateTime(createdAt)}</time> : "—"}</dd></div>;
+  const root = conversation.executionRoot;
+  const hasExecutionRoot = !!root?.path && root.path !== workspace?.path;
+  const pathRow = (workspace?.path || hasExecutionRoot) && <div className="info-facts-wide info-facts-path">
+    {workspace?.path && <div><dt>目录</dt><dd className="info-workspace-path">{workspace.path}</dd></div>}
+    {hasExecutionRoot && <div><dt>执行目录</dt><dd className="info-workspace-path">{root!.path}</dd></div>}
+  </div>;
   const statusRow = showStatus && <div className="info-facts-wide"><dt>会话状态</dt><dd><SessionStatus conversation={conversation} reconnecting={reconnecting} busy={busy} onResume={onResume}/></dd></div>;
 
   return <section className="info-overview-section">
-    <div className="info-section-header">
-      <h3>会话信息</h3>
-      {!editing && <button type="button" className="info-edit-button" disabled={locked} onClick={startEdit}>修改</button>}
-    </div>
-
     {!editing ? (
-      <dl className="info-facts">
-        <div className="info-facts-wide"><dt>名称</dt><dd>{conversation.title}</dd></div>
+      <><dl className="info-facts">
+        <div><dt>名称</dt><dd>{conversation.title}</dd></div>
+        {createdRow}
         {statusRow}
         <div><dt>权限模式</dt><dd>{level ? permissionLevels[level].label : "沿用原设置"}</dd></div>
         <div><dt>折叠成员回复</dt><dd>{folded ? "开启" : "关闭"}</dd></div>
         {primary && <div><dt>主 Agent</dt><dd>{primary.name}</dd></div>}
-        {isTeam && <div><dt>协调者自主组队</dt><dd>{autoParticipation ? "开启" : "关闭"}</dd></div>}
-        <div><dt>每条请求最长运行</dt><dd>{duration / 60000} 分钟</dd></div>
-        {createdRow}
+        {isTeam && <div><dt>协调者自主组队 <HelpHint label={HELP.autoParticipation} width={300}/></dt><dd>{autoParticipation ? "开启" : "关闭"}</dd></div>}
+        <div><dt>每条请求最长运行 <HelpHint label={HELP.duration} width={300}/></dt><dd>{duration / 60000} 分钟</dd></div>
+        <div><dt>服务配置变化 <HelpHint label={HELP.rebind} width={300}/></dt><dd>{rebindOnRouteChange ? "开启" : "关闭"}</dd></div>
+        {pathRow}
       </dl>
+      <div className="info-settings-actions">
+        <button type="button" className="info-action-button is-primary" disabled={locked} onClick={startEdit}>修改</button>
+      </div></>
     ) : (
       <><dl className="info-facts">
-        <div className="info-facts-wide"><dt>名称</dt>
+        <div><dt>名称</dt>
           <dd><TextInput size="xs" aria-label="会话名称" value={draftTitle} maxLength={120} disabled={saving}
             onChange={event => setDraftTitle(event.currentTarget.value)}/></dd></div>
+        {createdRow}
         {statusRow}
         <div><dt>权限模式</dt><dd><MemberPermissionSelect session value={draftPermission} disabled={saving} onChange={setDraftPermission}/></dd></div>
         <div><dt>折叠成员回复</dt><dd className="info-facts-switch">
@@ -179,11 +207,13 @@ function ConversationOverviewPanel({ conversation, reconnecting, busy, createdAt
         {primary && <div><dt>主 Agent</dt><dd>{isTeam ? <>
           <MemberSelect aria-label="主 Agent" disabled={saving || primaryLocked} value={draftPrimary} data={enabled.map(m => ({ value: m.id, label: m.name }))} onChange={next => setDraftPrimary(next ?? draftPrimary)}/>
           {primaryLocked && <small className="info-field-note">请先完成或取消当前请求，再切换主 Agent。</small>}</> : primary.name}</dd></div>}
-        {isTeam && <div><dt>协调者自主组队</dt><dd className="info-facts-switch">
+        {isTeam && <div><dt>协调者自主组队 <HelpHint label={HELP.autoParticipation} width={300}/></dt><dd className="info-facts-switch">
           <Switch size="xs" aria-label="协调者自主组队" checked={draftAutoParticipation} disabled={saving} onChange={event => setDraftAutoParticipation(event.currentTarget.checked)}/></dd></div>}
-        <div><dt>每条请求最长运行 <HelpHint label="一条消息从发出到最终回复，协调、各成员和汇总合计最多用这么久；单个成员一次最长 10 分钟。改动从下一条消息开始生效。" width={300}/></dt>
+        <div><dt>每条请求最长运行 <HelpHint label={HELP.duration} width={300}/></dt>
           <dd><MemberSelect aria-label="每条请求最长运行" disabled={saving} value={String(draftDuration)} data={durationChoices} onChange={next => { if (next) setDraftDuration(Number(next) as Duration); }}/></dd></div>
-        {createdRow}
+        <div><dt>服务配置变化 <HelpHint label={HELP.rebind} width={300}/></dt>
+          <dd className="info-facts-switch"><Switch size="xs" aria-label="服务配置变化时沿用原会话" checked={draftRebind} disabled={saving} onChange={event => setDraftRebind(event.currentTarget.checked)}/></dd></div>
+        {pathRow}
       </dl>
       {error && <small role="alert" className="info-error">{error}</small>}
       <div className="info-settings-actions">
@@ -196,26 +226,20 @@ function ConversationOverviewPanel({ conversation, reconnecting, busy, createdAt
   </section>;
 }
 
-function WorkspaceSection({ workspace, root }: { workspace?: WorkspaceMeta; root?: { path: string } }) {
-  return <section className="info-workspace-section">
-    <h3>工作空间</h3>
-    <dl className="info-workspace">
-      <div><dt>类型</dt><dd>{workspace?.label ?? "未知"}</dd></div>
-      {workspace?.path && <div><dt>目录</dt><dd className="info-workspace-path">{workspace.path}</dd></div>}
-      {root?.path && root.path !== workspace?.path && <div><dt>执行目录</dt><dd className="info-workspace-path">{root.path}</dd></div>}
-    </dl>
-  </section>;
-}
-
-function InfoTabs({ conversation, workspace, tools, reconnecting, busy, onResume, onCommand, client, createdAt, onAttachment }: Info & { client: StudioApiClient; createdAt?: string | null; onAttachment: (id: string) => void }) {
-  const root = conversation.executionRoot;
+function InfoTabs({ conversation, workspace, tools, reconnecting, busy, onResume, onCommand, client, createdAt, onAttachment, onClose }: Info & { client: StudioApiClient; createdAt?: string | null; onAttachment: (id: string) => void; onClose: () => void }) {
+  const locateMessage = (messageId: string) => {
+    const node = [...document.querySelectorAll<HTMLElement>("[data-message-id]")].find(node => node.dataset.messageId === messageId);
+    if (!node) return false;
+    onClose();
+    requestAnimationFrame(() => node.scrollIntoView({ block: "center", behavior: "smooth" }));
+    return true;
+  };
   return <Tabs defaultValue="overview" keepMounted={false} className="conversation-info-tabs">
-    <Tabs.List aria-label="会话信息分类"><Tabs.Tab value="overview">概览</Tabs.Tab><Tabs.Tab value="members">成员</Tabs.Tab><Tabs.Tab value="files">附件</Tabs.Tab><Tabs.Tab value="activity">最近动态</Tabs.Tab></Tabs.List>
+    <Tabs.List aria-label="会话信息分类"><Tabs.Tab value="overview">基础</Tabs.Tab><Tabs.Tab value="members">成员</Tabs.Tab><Tabs.Tab value="files">附件</Tabs.Tab><Tabs.Tab value="activity">最近动态</Tabs.Tab></Tabs.List>
     <Tabs.Panel value="overview">
-      <ConversationOverviewPanel conversation={conversation} reconnecting={reconnecting} busy={busy} createdAt={createdAt} onResume={onResume} onCommand={onCommand}/>
-      <WorkspaceSection workspace={workspace} root={root}/>
+      <ConversationOverviewPanel conversation={conversation} workspace={workspace} reconnecting={reconnecting} busy={busy} createdAt={createdAt} onResume={onResume} onCommand={onCommand}/>
     </Tabs.Panel>
-    <Tabs.Panel value="members"><MemberList conversation={conversation} tools={tools}/></Tabs.Panel>
+    <Tabs.Panel value="members"><MemberList conversation={conversation} tools={tools} client={client} onCommand={onCommand} onLocateMessage={locateMessage}/></Tabs.Panel>
     <Tabs.Panel value="files"><ConversationInfoFiles client={client} conversation={conversation} onAttachment={onAttachment}/></Tabs.Panel>
     <Tabs.Panel value="activity"><ConversationRecentActivity client={client} workspaceId={conversation.workspaceId} conversationId={conversation.id} version={conversation.transport?.eventCount ?? conversation.revision}/></Tabs.Panel>
   </Tabs>;
@@ -237,6 +261,6 @@ export function ConversationInfoDialog({ opened, client, onClose, onAttachment, 
     return () => { current = false; };
   }, [opened, createdAt, client, id, workspaceId]);
   return <Modal opened={opened} onClose={onClose} title="会话信息" centered size={720} classNames={{ content: "conversation-info-dialog", body: "conversation-info-body" }} closeButtonProps={{ "aria-label": "关闭会话信息" }}>
-    <InfoTabs {...info} client={client} createdAt={createdAt} onAttachment={id => { onClose(); onAttachment(id); }}/>
+    <InfoTabs {...info} client={client} createdAt={createdAt} onClose={onClose} onAttachment={id => { onClose(); onAttachment(id); }}/>
   </Modal>;
 }
