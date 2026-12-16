@@ -28,7 +28,7 @@ export function WorkspaceSettingsView({ client: providedClient }: { client?: Stu
   const [advancedState, setAdvancedState] = useState<AdvancedSettingsState>({ status: "loading" });
   const [integrationsState, setIntegrationsState] = useState<AgentIntegrationsState>({ status: "loading" });
   const [aboutState, setAboutState] = useState<SettingsAboutState>({ status: "loading" });
-  const [updaterState, setUpdaterState] = useState<DesktopAppUpdaterState>(isDesktopUpdaterAvailable() ? { status: "idle" } : { status: "unavailable" });
+  const [updaterState, setUpdaterState] = useState<DesktopAppUpdaterState>(isDesktopUpdaterAvailable() ? { status: "checking" } : { status: "unavailable" });
   const [updaterRefreshError, setUpdaterRefreshError] = useState<string>();
   const [desktopAutoUpdate, setDesktopAutoUpdate] = useState<DesktopAutoUpdatePreferenceState>({ status: "loading" });
   const [cliAutoCheck, setCliAutoCheck] = useState<DesktopAutoUpdatePreferenceState>({ status: "loading" });
@@ -64,9 +64,16 @@ export function WorkspaceSettingsView({ client: providedClient }: { client?: Stu
       setDesktopAutoUpdate({ status: "ready", enabled: preferences.auto_check_updates });
       setCliAutoCheck({ status: "ready", enabled: preferences.auto_check_cli });
       if (preferences.auto_check_cli) void reloadIntegrations(true);
-      if (preferences.auto_check_updates && isDesktopUpdaterAvailable()) void checkDesktopAppUpdate().then(result => { if (active) setUpdaterState(result); });
+      if (preferences.auto_check_updates && isDesktopUpdaterAvailable()) {
+        void checkDesktopAppUpdate()
+          .then(result => { if (active) setUpdaterState(result); })
+          .catch(error => { if (active) setUpdaterState({ status: "error", message: normalizeDesktopUpdaterError(error) }); });
+      } else if (isDesktopUpdaterAvailable()) {
+        setUpdaterState({ status: "idle" });
+      }
     }).catch(error => {
       if (!active) return;
+      if (isDesktopUpdaterAvailable()) setUpdaterState(current => current.status === "checking" ? { status: "idle" } : current);
       const message = normalizeDesktopPreferenceError(error);
       setDesktopAutoUpdate({ status: "error", enabled: true, message });
       setCliAutoCheck({ status: "error", enabled: true, message });

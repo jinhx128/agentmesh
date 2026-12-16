@@ -7,7 +7,7 @@ import { ConversationInfoFiles } from "./ConversationInfoFiles.js";
 import { FullAccessConfirmation, levelOf, MemberPermissionLimits, MemberPermissionSelect, permissionLevels, type PermissionLevel } from "./SessionPermissions.js";
 import { composerControl } from "./composer-control.js";
 import { conversationErrorMessage } from "./errors.js";
-import type { ToolOption, WorkspaceMeta } from "./model.js";
+import { MAX_CONVERSATION_MEMBERS, type ToolOption, type WorkspaceMeta } from "./model.js";
 import { ConversationRecentActivity } from "./ConversationRecentActivity.js";
 import { HelpHint } from "./HelpHint.js";
 import { contextLabel, latestUsage, memberSpend, spendLabel } from "./context-usage.js";
@@ -15,7 +15,7 @@ import { useReplyDisplay } from "./ReplyDisplayPreference.js";
 import { MemberSelect } from "./MemberSelect.js";
 import { MemberSettingsDialog } from "./MemberActions.js";
 
-type Info = { conversation: ConversationView; workspace?: WorkspaceMeta; tools: ToolOption[]; reconnecting: boolean; busy: boolean; onResume: () => Promise<void>; onCommand: (command: ConversationCommand, revision?: number) => Promise<void> };
+type Info = { conversation: ConversationView; workspace?: WorkspaceMeta; tools: ToolOption[]; reconnecting: boolean; busy: boolean; onResume: () => Promise<void>; onCommand: (command: ConversationCommand, revision?: number) => Promise<void>; onInvite?: () => void };
 
 const DURATIONS = [300000, 600000, 900000, 1800000] as const;
 type Duration = typeof DURATIONS[number];
@@ -28,12 +28,13 @@ const HELP = {
   autoParticipation: "开启后，你 @ 的成员作为候选人，由协调者决定实际让谁参与：简单问题可自己回答或只叫少数成员，每轮最多 4 位成员参与。改动从下一条消息开始生效。",
 };
 
-function MemberList({ conversation, tools, client, onCommand, onLocateMessage }: Pick<Info, "conversation" | "tools"> & { client: StudioApiClient; onCommand: Info["onCommand"]; onLocateMessage: (messageId: string) => boolean }) {
+function MemberList({ conversation, tools, client, onCommand, onLocateMessage, onInvite }: Pick<Info, "conversation" | "tools" | "onInvite"> & { client: StudioApiClient; onCommand: Info["onCommand"]; onLocateMessage: (messageId: string) => boolean }) {
   const [editingMember, setEditingMember] = useState<{ id: string; intent: "settings" | "remove" }>();
   const current = conversation.participants.filter(member => member.enabled);
+  const full = current.length >= MAX_CONVERSATION_MEMBERS;
   const former = conversation.participants.filter(member => !member.enabled);
   return <>
-    <h3>当前成员 <small>{current.length}</small></h3>
+    <div className="info-members-head"><h3>当前成员 <small>{current.length}/{MAX_CONVERSATION_MEMBERS}</small></h3>{onInvite && <button type="button" className="info-member-add" disabled={full} title={full ? `最多 ${MAX_CONVERSATION_MEMBERS} 位成员` : "添加成员"} onClick={onInvite}>＋ 添加成员</button>}</div>
     <ul className="info-member-list">{current.map(member => {
       const isPrimary = member.id === conversation.primaryParticipantId;
       const profile = member.profile;
@@ -226,7 +227,7 @@ function ConversationOverviewPanel({ conversation, workspace, reconnecting, busy
   </section>;
 }
 
-function InfoTabs({ conversation, workspace, tools, reconnecting, busy, onResume, onCommand, client, createdAt, onAttachment, onClose }: Info & { client: StudioApiClient; createdAt?: string | null; onAttachment: (id: string) => void; onClose: () => void }) {
+function InfoTabs({ conversation, workspace, tools, reconnecting, busy, onResume, onCommand, client, createdAt, onAttachment, onClose, onInvite }: Info & { client: StudioApiClient; createdAt?: string | null; onAttachment: (id: string) => void; onClose: () => void }) {
   const locateMessage = (messageId: string) => {
     const node = [...document.querySelectorAll<HTMLElement>("[data-message-id]")].find(node => node.dataset.messageId === messageId);
     if (!node) return false;
@@ -239,7 +240,7 @@ function InfoTabs({ conversation, workspace, tools, reconnecting, busy, onResume
     <Tabs.Panel value="overview">
       <ConversationOverviewPanel conversation={conversation} workspace={workspace} reconnecting={reconnecting} busy={busy} createdAt={createdAt} onResume={onResume} onCommand={onCommand}/>
     </Tabs.Panel>
-    <Tabs.Panel value="members"><MemberList conversation={conversation} tools={tools} client={client} onCommand={onCommand} onLocateMessage={locateMessage}/></Tabs.Panel>
+    <Tabs.Panel value="members"><MemberList conversation={conversation} tools={tools} client={client} onCommand={onCommand} onLocateMessage={locateMessage} onInvite={onInvite}/></Tabs.Panel>
     <Tabs.Panel value="files"><ConversationInfoFiles client={client} conversation={conversation} onAttachment={onAttachment}/></Tabs.Panel>
     <Tabs.Panel value="activity"><ConversationRecentActivity client={client} workspaceId={conversation.workspaceId} conversationId={conversation.id} version={conversation.transport?.eventCount ?? conversation.revision}/></Tabs.Panel>
   </Tabs>;

@@ -110,20 +110,21 @@ export function defaultMemberName(model: string): string {
   return model.trim();
 }
 
-export const MAX_DRAFT_MEMBERS = 5;
+export const MAX_CONVERSATION_MEMBERS = 5;
+export const MAX_DRAFT_MEMBERS = MAX_CONVERSATION_MEMBERS;
 
 export type DraftMemberIssueField = "name" | "tool" | "model" | "reasoning" | "duplicate";
 export interface DraftMemberIssue { index: number; field: DraftMemberIssueField; message: string }
 
 export function draftMemberIssue(members: MemberChoice[]): DraftMemberIssue | undefined {
-  if (!members.length) return { index: 0, field: "tool", message: "请先添加一位成员。" };
+  if (!members.length) return { index: 0, field: "tool", message: "请先添加成员。" };
   const names = new Set<string>();
   for (const [index, member] of members.entries()) {
     const name = member.name.trim();
-    if (!member.toolId.trim()) return { index, field: "tool", message: `请先完成成员 ${index + 1} 的配置：选择工具和模型。` };
-    if (!member.model.trim()) return { index, field: "model", message: `请先完成成员 ${index + 1} 的配置：选择模型。` };
-    if (!name) return { index, field: "name", message: `请先完成成员 ${index + 1} 的配置：填写名称。` };
-    if (names.has(name)) return { index, field: "duplicate", message: `成员 ${index + 1} 的名称与其他成员重复，请修改名称。` };
+    if (!member.toolId.trim()) return { index, field: "tool", message: `成员 ${index + 1}：请选择工具。` };
+    if (!member.model.trim()) return { index, field: "model", message: `成员 ${index + 1}：请选择模型。` };
+    if (!name) return { index, field: "name", message: `成员 ${index + 1}：请填写名称。` };
+    if (names.has(name)) return { index, field: "duplicate", message: `成员 ${index + 1}：名称重复，请修改。` };
     names.add(name);
   }
   return undefined;
@@ -135,9 +136,9 @@ export function catalogMemberIssue(members: MemberChoice[], models: Record<strin
     const catalog = models[member.toolId];
     if (!catalog?.models.length) continue;
     if (member.model && !catalog.models.includes(member.model))
-      return { index, field: "model", message: `成员 ${index + 1} 的模型已不可用，请重新选择。` };
+      return { index, field: "model", message: `成员 ${index + 1}：模型不可用，请重新选择。` };
     if (member.model && member.reasoningEffort !== "none" && !memberReasoningEfforts(catalog, member.model).includes(member.reasoningEffort))
-      return { index, field: "reasoning", message: `成员 ${index + 1} 的思考强度已不可用，请重新选择。` };
+      return { index, field: "reasoning", message: `成员 ${index + 1}：思考强度不可用，请重新选择。` };
   }
   return undefined;
 }

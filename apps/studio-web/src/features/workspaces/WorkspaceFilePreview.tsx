@@ -1,5 +1,5 @@
 import { Alert, Button, Group, Text } from "@mantine/core";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { ImageZoom } from "./ImageZoom.js";
 
 export interface WorkspaceFilePreviewData {
@@ -23,12 +23,13 @@ export interface WorkspaceFilePreviewTab {
   openExternal?: () => Promise<void>;
 }
 
-export function WorkspaceFilePreview({ tabs, activeKey, onActivate, onClose, onCollapse }: {
+export function WorkspaceFilePreview({ tabs, activeKey, onActivate, onClose, onCollapse, style }: {
   tabs: WorkspaceFilePreviewTab[];
   activeKey?: string;
   onActivate: (key: string) => void;
   onClose: (key: string) => void;
   onCollapse: () => void;
+  style?: CSSProperties;
 }) {
   const active = tabs.find(tab => tab.key === activeKey) ?? tabs[0];
   const [busy, setBusy] = useState<"reference" | "external">(), [referenced, setReferenced] = useState(false), [error, setError] = useState<string>();
@@ -52,15 +53,14 @@ export function WorkspaceFilePreview({ tabs, activeKey, onActivate, onClose, onC
       setBusy(undefined);
     }
   };
-  return <section className="workspace-file-preview" aria-label="文件预览">
-    <header className="workspace-file-preview-header">
+  return <section className="workspace-file-preview" style={style} aria-label="文件预览">
+    <header className="workspace-file-preview-header" data-tauri-drag-region>
       <div className="workspace-file-tabs" role="tablist" aria-label="已打开文件">
         {tabs.map(tab => <div key={tab.key} className={`workspace-file-tab ${tab.key === active.key ? "is-active" : ""}`}>
           <button role="tab" aria-selected={tab.key === active.key} title={tab.preview.path} onClick={() => onActivate(tab.key)}>{tab.title}</button>
           <button className="workspace-file-tab-close" aria-label={`关闭 ${tab.title}`} title="关闭标签" onClick={() => onClose(tab.key)}>×</button>
         </div>)}
       </div>
-      <Button size="compact-xs" variant="subtle" aria-label="收起文件预览" title="收起文件预览" onClick={onCollapse}>收起</Button>
     </header>
     <div className="workspace-file-preview-meta"><Text size="xs" truncate title={active.preview.path}>{active.preview.path}</Text><Text size="xs">{active.preview.size.toLocaleString()} 字节{active.preview.truncated ? " · 已截断" : ""}</Text></div>
     <div className="workspace-file-preview-body">

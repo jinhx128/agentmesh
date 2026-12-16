@@ -6,7 +6,6 @@ import type { StudioApiClient } from "../../api/client.js";
 import { recoveryApi, readRecoveryPending, saveRecoveryPending, clearRecoveryPending, type PermitRecoveryRecord, type PermitReleaseInput } from "../../api/recovery.js";
 import { BackgroundServicePanel } from "../desktop/BackgroundServicePanel.js";
 import { RefreshIcon } from "../workspaces/WorkspaceIcons.js";
-import { HelpHint } from "../workspaces/HelpHint.js";
 import { ACTIVITY_LIST_DEFAULT_WIDTH, ACTIVITY_LIST_MAX_WIDTH, ACTIVITY_LIST_MIN_WIDTH, clampActivityListWidth, readActivityListWidth, WORKSPACE_RESIZER_WIDTH, writeActivityListWidth } from "../workspaces/storage.js";
 
 const statusMeta = (record: PermitRecoveryRecord) => record.status === "releasable"
@@ -147,10 +146,7 @@ export function RecoveryCenter({ client, modeTabs }: { client: StudioApiClient; 
     <div ref={shell} className="workspace-record-shell workspace-record-recovery" style={{ gridTemplateColumns: `${fittedListWidth}px ${WORKSPACE_RESIZER_WIDTH}px minmax(0,1fr)` }}>
       <section className="workspace-record-list-column" aria-label="执行占用列表">
         <header className="workspace-record-list-header">
-          <div>
-            {modeTabs}
-            <Group gap={6} align="center" wrap="nowrap"><Text className="workspace-record-title">恢复中心</Text><HelpHint label="本机执行许可与残留进程的恢复入口：核对调用证据后释放许可或停止执行进程；刷新只读取证据，不改动工作文件。" width={260}/></Group>
-          </div>
+          {modeTabs}
           <TextInput className="workspace-record-search" aria-label="搜索许可记录" placeholder="搜索许可 ID、原因或目录" value={query} onChange={event => setQuery(event.currentTarget.value)}/>
         </header>
         <Group justify="space-between" className="workspace-record-tools" gap="sm" wrap="nowrap">
@@ -212,9 +208,7 @@ export function RecoveryCenter({ client, modeTabs }: { client: StudioApiClient; 
         <header>
           <div>
             <Text className="workspace-record-detail-title">{activeId === "service" ? "后台服务" : active ? permitName(active) : "执行占用"}</Text>
-            <Text size="xs" c="dimmed">{active ? active.resources.length ? active.resources.map(resource => resource.path).join(" · ") : `许可 ${permitLabel(active.id)}` : activeId === "service" ? "本机共享 runtime 与 CLI 工作" : "从左侧选择一条记录核对"}</Text>
           </div>
-          {meta && <Badge color={meta.color} variant="light">{meta.label}</Badge>}
         </header>
         <div className="workspace-record-detail-body">
           {stopNotice && <Alert color={stopNotice.color}>{stopNotice.text}</Alert>}

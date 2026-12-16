@@ -1004,8 +1004,6 @@
 .workspace-navigation{background:var(--studio-n-1);border-right:1px solid var(--studio-n-3)}
 .workspace-new{border-color:var(--studio-n-3);background:#fff;color:var(--studio-n-8)}
 .workspace-new>span{color:var(--studio-p-6)}
-.workspace-conversation-row.is-selected .workspace-conversation-link{position:relative;background:#fff;color:var(--studio-n-9);font-weight:650;box-shadow:0 0 0 1px var(--studio-n-3),0 1px 2px color-mix(in srgb,var(--studio-n-9) 6%,transparent)}
-.workspace-conversation-row.is-selected .workspace-conversation-link::before{content:"";position:absolute;left:4px;top:8px;bottom:8px;width:3px;border-radius:3px;background:var(--studio-p-6)}
 .workspace-app button:focus-visible,.workspace-app summary:focus-visible{outline-color:var(--studio-p-5)}
 .workspace-record-detail-body pre.is-error{background:var(--studio-danger-0)}
 .workspace-toolbar .workspace-toolbar-panel[aria-expanded="true"]{background-color:var(--studio-n-4)}
@@ -1042,3 +1040,176 @@
 .workspace-group-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .workspace-group-chevron{flex:none;color:var(--studio-n-6)}
 .workspace-conversation-link{padding-left:calc(var(--group-inset) + var(--group-gap))}
+
+.workspace-record-delete:hover{background:transparent}
+.workspace-conversation-delete{display:inline-grid;place-items:center;background:transparent;color:var(--studio-n-6);font-size:inherit;border-radius:0}
+.workspace-conversation-row:hover .workspace-conversation-delete,.workspace-conversation-row:focus-within .workspace-conversation-delete{background:transparent;color:var(--studio-n-6)}
+.workspace-conversation-delete:hover:not(:disabled),.workspace-conversation-delete:focus-visible{background:transparent;color:var(--studio-danger-6);outline:none}
+
+.workspace-record-row-wrap .workspace-record-row-leading{padding-right:28px}
+.workspace-record-delete{right:4px;display:grid;place-items:center;width:24px;min-width:24px;height:24px;padding:0;border:0;border-radius:0;background:transparent;appearance:none;color:var(--studio-n-5);cursor:pointer;transition:opacity 120ms ease,color 120ms ease}
+.workspace-record-delete:hover,.workspace-record-delete:focus-visible{background:transparent;color:var(--studio-danger-6);outline:none}
+
+.workspace-conversation-delete{position:absolute;right:5px;top:50%;transform:translateY(-50%);display:grid;place-items:center;width:24px;height:24px;padding:0;border:0;border-radius:0;background:transparent;appearance:none;color:var(--studio-n-6);font-size:inherit;line-height:1;outline:none}
+.workspace-conversation-row:hover .workspace-conversation-delete,.workspace-conversation-row:focus-within .workspace-conversation-delete{background:transparent;color:var(--studio-n-6)}
+.workspace-conversation-delete:hover:not(:disabled),.workspace-conversation-delete:focus-visible{background:transparent;color:var(--studio-danger-6);outline:none}
+
+.workspace-conversation-link{cursor:default;padding-left:22px}
+.workspace-no-conversations{padding-left:22px}
+.workspace-conversation-row.is-selected .workspace-conversation-link::before{display:none}
+
+.workspace-app .workspace-conversation-link{cursor:default!important}
+
+.workspace-app .workspace-record-row{cursor:default!important}
+
+.workspace-conversation-row:not(.is-selected):hover .workspace-conversation-link{background:var(--studio-n-2)}
+
+.workspace-group-menu{padding:6px;border:1px solid var(--studio-n-2);border-radius:12px;background:var(--studio-n-0);box-shadow:0 10px 28px color-mix(in srgb, var(--studio-n-9) 12%, transparent),0 2px 6px color-mix(in srgb, var(--studio-n-9) 6%, transparent);min-width:148px}
+.workspace-group-menu .workspace-group-menu-item{display:flex;align-items:center;gap:8px;min-height:34px;padding:0 10px;border-radius:8px;color:var(--studio-danger-6);font-size:var(--studio-fs-sm)}
+.workspace-group-menu .workspace-group-menu-item:hover{background:var(--studio-n-1)}
+.workspace-group-menu .workspace-group-menu-item svg{flex:none}
+
+/* macOS overlay titlebar: let content fill the titlebar strip and drop the AgentMesh toolbar row. */
+.workspace-app.is-compact-titlebar .workspace-navigation{padding-top:44px}
+@media(max-width:1000px){
+  .workspace-app.is-compact-titlebar .workspace-navigation{top:0}
+  .workspace-app.is-compact-titlebar .workspace-file-preview{top:0}
+  .workspace-app.is-compact-titlebar .workspace-files-panel{top:0}
+}
+
+/* Compact macOS titlebar: a single top row for the active conversation title and actions, content below. */
+.workspace-app.is-compact-titlebar .workspace-client{grid-template-rows:44px minmax(0,1fr)}
+.workspace-app.is-compact-titlebar .workspace-topbar{min-width:0;display:flex;align-items:center;gap:8px;height:44px;padding:0 12px 0 18px;background:var(--studio-n-0);border-bottom:1px solid var(--studio-n-2)}
+.workspace-app.is-compact-titlebar .workspace-topbar-files,.workspace-app.is-compact-titlebar .workspace-topbar-preview{justify-content:flex-end;padding-right:10px}
+.workspace-app.is-compact-titlebar .conversation-topbar{grid-template-columns:minmax(0,1fr);grid-template-areas:"members";}
+.workspace-app.is-compact-titlebar .conversation-heading{display:none}
+.workspace-topbar-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--studio-fs-md);font-weight:650;color:var(--studio-n-9)}
+.workspace-topbar-action{flex:none;display:inline-grid;place-items:center;height:28px;padding:0 10px;border:1px solid var(--studio-n-3);border-radius:var(--studio-radius-sm);background:var(--studio-n-0);color:var(--studio-n-7);font:inherit;font-size:var(--studio-fs-sm);white-space:nowrap;cursor:pointer}
+.workspace-topbar-action:hover{background:var(--studio-n-1);color:var(--studio-p-9)}
+.workspace-topbar-action:focus-visible{outline:2px solid var(--studio-p-6);outline-offset:2px}
+.workspace-topbar-icon{width:28px;padding:0}
+.workspace-topbar-icon[aria-expanded="true"]{background:var(--studio-n-2);color:var(--studio-p-7)}
+
+/* Keep the app rail pinned to the window's top-left corner across all views. */
+.workspace-app{position:relative}
+.workspace-rail{position:absolute;left:0;top:0;bottom:0;z-index:60}
+.workspace-body{padding-left:56px}
+.workspace-app[data-mac-titlebar] .workspace-rail{padding-top:44px}
+@media(max-width:1000px){
+  .workspace-navigation{left:56px}
+}
+
+.workspace-rail{width:48px;padding-left:4px;padding-right:4px}
+.workspace-body{padding-left:48px}
+@media(max-width:1000px){
+  .workspace-navigation{left:48px}
+}
+
+/* Drop the left rail column: the four app entries float as a horizontal row above the conversation list. */
+.workspace-rail{position:absolute;left:0;top:0;bottom:auto;z-index:60;width:auto;height:44px;display:flex;align-items:center;padding:0 10px 0 12px;background:transparent;border:0}
+.workspace-rail-top{flex-direction:row;gap:4px}
+.workspace-rail button{width:36px;height:36px}
+.workspace-app[data-mac-titlebar] .workspace-rail{padding-left:88px;padding-top:0}
+.workspace-body{padding-left:0}
+.workspace-app.is-compact-titlebar .workspace-navigation{padding-top:52px}
+@media(max-width:1000px){
+  .workspace-navigation{left:0}
+}
+
+/* Clear floating pill for the four app entries, and a clean borderless titlebar strip on full pages. */
+.workspace-rail{left:0;top:2px;height:40px;padding:0 4px;border:1px solid var(--studio-n-2);border-radius:12px;background:color-mix(in srgb, var(--studio-n-0) 92%, transparent);box-shadow:0 1px 4px color-mix(in srgb, var(--studio-n-9) 8%, transparent)}
+.workspace-app[data-mac-titlebar] .workspace-rail{left:88px;padding-left:4px}
+.workspace-rail-top{gap:2px}
+.workspace-rail button{width:34px;height:34px;border-radius:9px;color:var(--studio-n-8)}
+.workspace-rail button:hover{background:var(--studio-n-2);color:var(--studio-n-9)}
+.workspace-rail button[aria-pressed="true"]{background:var(--studio-p-1);color:var(--studio-p-7)}
+.workspace-toolbar{justify-content:flex-end}
+.workspace-toolbar[data-mac-titlebar]{display:flex;align-items:center;justify-content:flex-end;height:44px;padding:0 12px;background:transparent;border-bottom-color:transparent}
+.workspace-toolbar[data-mac-titlebar] > :first-child{margin-left:0}
+
+/* Four app buttons only: no container chrome, clearer active state. */
+.workspace-rail{border:0;border-radius:0;background:transparent;box-shadow:none}
+.workspace-rail button[aria-pressed="true"]{background:var(--studio-p-1);color:var(--studio-p-7);box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--studio-p-6) 22%, transparent)}
+/* Full pages on macOS fill the titlebar strip; keep the record list clear of the floating buttons. */
+.workspace-app[data-mac-titlebar] .workspace-page-frame{padding-top:48px}
+.workspace-app .workspace-record-list-header{padding-top:52px}
+.workspace-app[data-mac-titlebar] .workspace-record-page{padding-top:0}
+
+.workspace-rail button{width:30px;height:30px;border-radius:8px}
+.workspace-rail button[aria-pressed="true"]{box-shadow:none}
+
+/* Conversation sidebar restyle, mirroring the records list look. */
+.workspace-navigation{background:var(--studio-n-0)!important;border-right:1px solid var(--studio-n-2)}
+.workspace-brand{margin:0 4px 16px;padding:0 2px;gap:10px;font-size:24px;font-weight:700;letter-spacing:-.4px}
+.workspace-new{height:40px;margin:0 2px 18px;padding:0 12px;border:1px solid var(--studio-n-2);border-radius:10px;background:var(--studio-n-1);color:var(--studio-n-8);font-weight:500;box-shadow:none}
+.workspace-new:hover{background:var(--studio-n-2);border-color:var(--studio-n-3);box-shadow:none}
+.workspace-groups{padding:0 2px}
+.workspace-group{margin-bottom:12px}
+.workspace-group-heading{margin-bottom:6px;padding:0 4px 0 0;gap:2px;border-radius:10px;background:var(--studio-n-1)}
+.workspace-group-heading:hover,.workspace-group-heading:has(.workspace-group-toggle:focus-visible){background:var(--studio-n-2)}
+.workspace-group-toggle{padding:9px 4px 9px 10px;gap:8px;color:var(--studio-n-8);font-size:var(--studio-fs-md);font-weight:650}
+.workspace-conversation-row{margin-bottom:2px}
+.workspace-conversation-link{min-height:40px;padding:9px 36px 9px 14px;border-radius:10px;color:var(--studio-n-7);font-size:var(--studio-fs-md)}
+.workspace-conversation-row:not(.is-selected):hover .workspace-conversation-link{background:var(--studio-n-1)}
+.workspace-conversation-row.is-selected .workspace-conversation-link{background:var(--studio-p-1);color:var(--studio-p-7);font-weight:650}
+.workspace-no-conversations{padding-left:14px;color:var(--studio-n-5)}
+
+.workspace-new{border-color:var(--studio-p-3);background:var(--studio-p-1);color:var(--studio-p-8);font-weight:600}
+.workspace-new:hover{border-color:var(--studio-p-4);background:var(--studio-p-2);color:var(--studio-p-9)}
+
+.workspace-new{border-color:var(--studio-p-6);background:var(--studio-p-6);color:#fff;font-weight:600;box-shadow:0 2px 8px color-mix(in srgb, var(--studio-p-6) 28%, transparent)}
+.workspace-new:hover{border-color:var(--studio-p-7);background:var(--studio-p-7);color:#fff;box-shadow:0 4px 12px color-mix(in srgb, var(--studio-p-6) 32%, transparent)}
+
+.workspace-new{border-color:#3b82f6;background:#3b82f6;color:#fff;box-shadow:0 2px 10px color-mix(in srgb, #3b82f6 35%, transparent)}
+.workspace-new:hover{border-color:#2563eb;background:#2563eb;color:#fff;box-shadow:0 4px 14px color-mix(in srgb, #3b82f6 40%, transparent)}
+
+.workspace-new{border-color:var(--studio-n-3);background:#fff;color:var(--studio-n-8);box-shadow:0 2px 8px color-mix(in srgb, var(--studio-n-9) 6%, transparent)}
+.workspace-new:hover{border-color:var(--studio-n-4);background:var(--studio-n-1);color:var(--studio-n-9);box-shadow:0 4px 12px color-mix(in srgb, var(--studio-n-9) 8%, transparent)}
+
+/* Records mode tabs span the full header width, each half; help sits in the label. */
+.workspace-record-list-header{align-items:stretch;gap:14px}
+.workspace-record-mode-tabs{display:flex;width:100%;margin-bottom:0;padding:3px;box-sizing:border-box}
+.workspace-record-mode-tabs button{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:5px;min-width:0;padding:6px 10px;white-space:nowrap}
+.workspace-record-mode-help{display:inline-grid;place-items:center}
+.workspace-record-list-header .workspace-record-search{width:100%;max-width:none}
+/* Slim detail header matching the conversation topbar; path subtitle removed. */
+.workspace-record-detail-column>header{height:44px;min-height:44px;align-items:center;padding:0 20px;gap:12px}
+.workspace-record-detail-title{margin-bottom:0;font-size:var(--studio-fs-xl)}
+
+/* Conversation groups show the same tree guide line as the records list. */
+.workspace-group-items{margin:2px 0 4px 15px;padding-left:9px;border-left:1.5px solid var(--studio-n-3)}
+.workspace-group-items .workspace-conversation-link{padding-left:10px}
+.workspace-group-items .workspace-no-conversations{padding-left:10px}
+/* Align the floating app buttons with the 44px header band. */
+.workspace-rail{top:0;height:44px}
+
+.workspace-rail{flex-direction:row;align-items:center}
+
+.workspace-topbar-title{font-size:var(--studio-fs-xl);font-weight:700;letter-spacing:-.25px}
+.workspace-record-detail-body{flex:1 1 auto}
+
+/* Add-member action beside the Members tab heading. */
+.info-members-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.info-members-head h3 { margin: 0; }
+.info-member-add { padding: 5px 10px; border: 1px solid var(--studio-p-3); border-radius: var(--studio-radius-sm); background: var(--studio-p-0); color: var(--studio-p-8); font: inherit; font-size: var(--studio-fs-xs); font-weight: 600; cursor: pointer; transition: background 120ms ease, border-color 120ms ease; }
+.info-member-add:hover { background: var(--studio-p-1); border-color: var(--studio-p-4); }
+.info-member-add:focus-visible { outline: 2px solid var(--studio-p-6); outline-offset: 1px; }
+
+/* Member limit label and disabled add-member buttons. */
+.conversation-member-limit{flex:none;font-size:var(--studio-fs-xs);color:var(--studio-n-5);font-variant-numeric:tabular-nums}
+.conversation-invite:disabled{background:var(--studio-n-1);border-color:var(--studio-n-3);color:var(--studio-n-4);cursor:not-allowed}
+.conversation-invite:disabled:hover{background:var(--studio-n-1);border-color:var(--studio-n-3)}
+.info-member-add:disabled{background:var(--studio-n-1);border-color:var(--studio-n-3);color:var(--studio-n-4);cursor:not-allowed}
+.info-member-add:disabled:hover{background:var(--studio-n-1);border-color:var(--studio-n-3)}
+.new-conversation-editor-head{gap:8px}
+.new-conversation-editor-title{flex:none}
+.new-conversation-editor-issue{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--studio-fs-sm);color:var(--studio-warn-7)}
+
+/* Member config validation notice replaces the old editor heading and wraps instead of clipping. */
+.new-conversation-editor-head{justify-content:flex-start;gap:8px}
+.new-conversation-editor-actions{flex:none;margin-left:auto;gap:4px;white-space:nowrap}
+.new-conversation-editor-actions button,.new-conversation-primary-state{white-space:nowrap}
+.new-conversation-editor-issue{flex:1 1 auto;min-width:0;white-space:normal;overflow-wrap:anywhere;font-size:var(--studio-fs-sm);line-height:1.45;color:var(--studio-warn-7)}
+.new-conversation-editor-refresh{flex:none;padding:0;border:0;background:transparent;color:var(--studio-p-6);font:inherit;font-size:var(--studio-fs-xs);font-weight:600;white-space:nowrap;cursor:pointer}
+.new-conversation-editor-refresh:hover{color:var(--studio-p-8)}
+.new-conversation-editor-refresh:disabled{color:var(--studio-n-5);cursor:default}

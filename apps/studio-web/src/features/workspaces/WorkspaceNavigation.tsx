@@ -2,7 +2,7 @@ import { Menu } from '@mantine/core';
 import { useState } from 'react';
 import type { ConversationView } from '@agentmesh/sdk';
 import type { WorkspaceMeta } from './model.js';
-import { ChevronIcon } from './WorkspaceIcons.js';
+import { ChevronIcon, TrashIcon } from './WorkspaceIcons.js';
 export type SidebarConversation = Pick<ConversationView, 'id' | 'workspaceId' | 'title' | 'state'> & { lastChatAt: string | null;
   /** Confirmations and questions members are waiting on in this conversation. */
   pendingApprovals?: number; pendingQuestions?: number;
@@ -52,11 +52,11 @@ export function WorkspaceNavigation({ workspaces, conversations, selected, works
         {onRemoveWorkspace && <Menu position="bottom-end" withinPortal>
           <Menu.Target><button type="button" className="workspace-group-more" aria-label={`${w.label} 更多操作`} title="更多操作">⋯</button></Menu.Target>
           <Menu.Dropdown className="workspace-group-menu">
-            <Menu.Item color="red" onClick={() => onRemoveWorkspace(w)}>移除项目</Menu.Item>
+            <Menu.Item className="workspace-group-menu-item" leftSection={<TrashIcon size={14}/>} onClick={() => onRemoveWorkspace(w)}>移除项目</Menu.Item>
           </Menu.Dropdown>
         </Menu>}
         <button className="workspace-group-create" aria-label={`在 ${w.label} 中新建会话`} disabled={busy} onClick={() => onCreate(w.id)}>＋</button>
       </div>
-      <div id={`workspace-${w.id}`} hidden={!open}>{items.map(c => <div key={c.id} className={`workspace-conversation-row ${selected === c.id && workspaceId === w.id ? 'is-selected' : ''}`}><button className="workspace-conversation-link" aria-current={selected === c.id && workspaceId === w.id ? 'page' : undefined} title={c.title} onClick={() => onSelect(c.id, w.id)}><span>{c.title}</span>{(c.pendingApprovals ?? 0) + (c.pendingQuestions ?? 0) > 0 ? <ApprovalMark approvals={c.pendingApprovals} questions={c.pendingQuestions}/> : (c.running ?? 0) > 0 ? <RunningMark count={c.running}/> : (unread?.get(unreadKey(w.id, c.id)) ?? 0) > 0 && <UnreadDot/>}</button>{onDeleteConversation && <button className="workspace-conversation-delete" aria-label={`删除会话 ${c.title}`} title="删除会话" disabled={busy} onClick={() => onDeleteConversation(c)}>×</button>}</div>)}{!items.length && <div className="workspace-no-conversations"><span>暂无会话</span></div>}</div>
+      <div id={`workspace-${w.id}`} className="workspace-group-items" hidden={!open}>{items.map(c => <div key={c.id} className={`workspace-conversation-row ${selected === c.id && workspaceId === w.id ? 'is-selected' : ''}`}><button className="workspace-conversation-link" aria-current={selected === c.id && workspaceId === w.id ? 'page' : undefined} title={c.title} onClick={() => onSelect(c.id, w.id)}><span>{c.title}</span>{(c.pendingApprovals ?? 0) + (c.pendingQuestions ?? 0) > 0 ? <ApprovalMark approvals={c.pendingApprovals} questions={c.pendingQuestions}/> : (c.running ?? 0) > 0 ? <RunningMark count={c.running}/> : (unread?.get(unreadKey(w.id, c.id)) ?? 0) > 0 && <UnreadDot/>}</button>{onDeleteConversation && <button type="button" className="workspace-conversation-delete" aria-label={`删除会话 ${c.title}`} title="删除会话" disabled={busy} onClick={() => onDeleteConversation(c)}><TrashIcon size={14}/></button>}</div>)}{!items.length && <div className="workspace-no-conversations"><span>暂无会话</span></div>}</div>
     </section>; })}{!workspaces.length && <p className="workspace-no-conversations">点击新会话，选择目录开始。</p>}</nav></>;
 }

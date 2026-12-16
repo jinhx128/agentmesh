@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MantineProvider } from "@mantine/core";
 import { PermitRecoveryList, RecoveryCenter } from "../apps/studio-web/src/features/recovery/RecoveryCenter.js";
 import type { PermitRecoveryRecord } from "../apps/studio-web/src/api/recovery.js";
+import { RecordModeTabs } from "../apps/studio-web/src/features/workspaces/RecordModeTabs.js";
 const record: PermitRecoveryRecord={id:'claim',hash:'a'.repeat(64),phase:'starting',status:'unknown',owner:null,process:null,resources:[],canRelease:false,canStop:false,reason:'启动窗口未知'};
 const render=(claims:PermitRecoveryRecord[])=>renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(PermitRecoveryList,{claims,disabled:false,onRelease(){},onStop(){}})));
 test('unknown and invalid records display evidence but no release control',()=>{
@@ -20,7 +21,7 @@ test('an active record with a bound process offers a stop control and no release
   assert.doesNotMatch(render([{...record,status:'active',phase:'running',process:{pid:4242,host:'localhost',start:null},canStop:false,reason:'执行进程组已退出或无法安全定位'}]),/停止执行进程/);
 });
 test('recovery center filters by a dropdown and keeps refresh on the filter row',()=>{
-  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(RecoveryCenter,{client:{} as any})));
+  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(RecoveryCenter,{client:{} as any,modeTabs:React.createElement(RecordModeTabs,{value:"recovery",onChange(){}})})));
   assert.match(html,/恢复中心/);
   assert.match(html,/aria-label="按状态筛选"/);
   assert.doesNotMatch(html,/全部 \d|可释放 \d|占用 \d|待核对 \d/,'filter options carry no counts');

@@ -22,7 +22,7 @@ export function ConversationLoadingBody({ reconnecting, error }: { reconnecting:
 /** A selected conversation whose details have not been read in this window yet: keep the chat layout. */
 export function ConversationPending({ title, reconnecting, error }: { title?: string; reconnecting: boolean; error?: string }) {
   return <div className="workspace-conversation conversation-pending">
-    <header className="conversation-topbar"><div className="conversation-heading"><Title order={2} title={title}>{title ?? "会话"}</Title></div></header>
+    <header className="conversation-topbar" data-tauri-drag-region><div className="conversation-heading"><Title order={2} title={title}>{title ?? "会话"}</Title></div></header>
     <ConversationLoadingBody reconnecting={reconnecting} error={error}/>
     {reconnecting && <div className="conversation-composer conversation-composer-placeholder" aria-disabled="true">连接恢复后可以发送消息</div>}
   </div>;

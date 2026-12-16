@@ -10,7 +10,6 @@ import { workflowStageLabel } from "../../app/stages.js";
 import { callErrorKindLabel, callResultStatusLabel, callStatusLabel, runStatusLabel } from "../../app/status-labels.js";
 import { formatLocalDate, formatLocalDateTime, formatLocalTime } from "../../app/time.js";
 import { ChevronIcon, RefreshIcon, TrashIcon } from "./WorkspaceIcons.js";
-import { HelpHint } from "./HelpHint.js";
 import { ACTIVITY_LIST_DEFAULT_WIDTH, ACTIVITY_LIST_MAX_WIDTH, ACTIVITY_LIST_MIN_WIDTH, clampActivityListWidth, readActivityListWidth, WORKSPACE_RESIZER_WIDTH, writeActivityListWidth } from "./storage.js";
 
 export interface ActivityRecordView {
@@ -225,7 +224,7 @@ async function loadModernDetail(client: StudioApiClient, record: ActivityRecordV
   return { runStatus: parseJsonArtifact<ModernRunStatus>(statusFile), events: parseEventLines(eventsFile), artifacts: parseArtifactManifest(artifactsFile) };
 }
 
-export function WorkspaceActivityRecords({ client, records, loading = false, onRefresh, onOpenConversation, onDeleted, onDetailActionChange, modeTabs }: {
+export function WorkspaceActivityRecords({ client, records, loading = false, onRefresh, onOpenConversation, onDeleted, modeTabs }: {
   client: StudioApiClient;
   records: ActivityRecordView[];
   loading?: boolean;
@@ -234,15 +233,13 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onR
   onOpenConversation: (workspaceId: string, conversationId: string) => void;
   /** Lets the owner drop a record from its list once the backend confirms deletion. */
   onDeleted?: (record: ActivityRecordView) => void;
-  /** Publishes the detail toggle so the workspace toolbar can host it. */
-  onDetailActionChange?: (action: { collapsed: boolean; toggle: () => void } | null) => void;
   /** History/recovery switch rendered with the list title instead of a separate page bar. */
   modeTabs?: ReactNode;
 }) {
   const [query, setQuery] = useState(""), [kind, setKind] = useState<"call" | "run">("call");
   const [selected, setSelected] = useState<ActivityRecordView>(), [detail, setDetail] = useState<DetailState>({ status: "idle" });
   const [pendingDelete, setPendingDelete] = useState<ActivityRecordView>(), [deleteBusy, setDeleteBusy] = useState(false), [deleteError, setDeleteError] = useState<string>();
-  const [listWidth, setListWidth] = useState(readActivityListWidth), [resizing, setResizing] = useState(false), [collapsed, setCollapsed] = useState(false);
+  const [listWidth, setListWidth] = useState(readActivityListWidth), [resizing, setResizing] = useState(false);
   const [expandedDates, setExpandedDates] = useState<string[]>([]), [viewportWidth, setViewportWidth] = useState(1200);
   const [collapsedDates, setCollapsedDates] = useState<string[]>([]);
   const [refreshing, setRefreshing] = useState(false);
@@ -253,7 +250,7 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onR
   }, [records, kind, query]);
   const groups = useMemo(() => groupRecordsByDate(filtered), [filtered]);
   // The detail column stays beside the list, so the page reads as master-detail like a conversation.
-  const detailVisible = !collapsed && (!!selected || viewportWidth >= 900);
+  const detailVisible = !!selected || viewportWidth >= 900;
   // A new search or filter starts from the first screenful again.
   useEffect(() => { setExpandedDates([]); }, [kind, query]);
   // Master-detail: whenever the detail column is shown, it opens on the first row of the current filter.
@@ -305,12 +302,7 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onR
     resizeOrigin.current = undefined; setResizing(false);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   };
-  const select = (record: ActivityRecordView) => { setSelected(record); setCollapsed(false); };
-  const toggleDetail = useCallback(() => setCollapsed(value => !value), []);
-  useEffect(() => {
-    onDetailActionChange?.({ collapsed, toggle: toggleDetail });
-  }, [collapsed, onDetailActionChange, toggleDetail]);
-  useEffect(() => () => onDetailActionChange?.(null), [onDetailActionChange]);
+  const select = (record: ActivityRecordView) => { setSelected(record); };
   const confirmDelete = async () => {
     if (!pendingDelete) return;
     setDeleteBusy(true); setDeleteError(undefined);
@@ -333,10 +325,7 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onR
   >
     <section className="workspace-record-list-column" aria-label="运行记录列表">
       <header className="workspace-record-list-header">
-        <div>
-          {modeTabs}
-          <Group gap={6} align="center" wrap="nowrap"><Text className="workspace-record-title">运行记录</Text><HelpHint label="本机保存的 Call / Run 运行记录：包含执行状态、耗时、输出与产物，仅读取本机数据。" width={260}/></Group>
-        </div>
+        {modeTabs}
         <TextInput className="workspace-record-search" aria-label="搜索运行记录" placeholder="搜索标题、工作空间、Agent 或 ID" value={query} onChange={event => setQuery(event.currentTarget.value)}/>
       </header>
       <Group justify="space-between" className="workspace-record-tools" gap="sm">
@@ -368,7 +357,7 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onR
                       <small className="workspace-record-row-time">{record.createdAt ? formatLocalTime(record.createdAt) : ""}</small>
                     </span>
                   </button>
-                  <Button className="workspace-record-delete" size="compact-xs" variant="subtle" aria-label={`删除运行记录 ${recordTitle(record)}`} title="删除这条记录" onClick={() => { setDeleteError(undefined); setPendingDelete(record); }}><TrashIcon/></Button>
+                  <button type="button" className="workspace-record-delete" aria-label={`删除运行记录 ${recordTitle(record)}`} title="删除这条记录" onClick={() => { setDeleteError(undefined); setPendingDelete(record); }}><TrashIcon size={15}/></button>
                 </div>;
               })}
               {group.records.length > RECORD_GROUP_PREVIEW && <button type="button" className="workspace-record-date-more" aria-expanded={expanded} onClick={() => setExpandedDates(current => expanded ? current.filter(key => key !== group.key) : [...current, group.key])}>{expanded ? "只显示前 5 条" : `展开全部 ${group.records.length} 条`}</button>}
@@ -417,7 +406,6 @@ export function ActivityRecordDetail({ client, record, state, onOpenConversation
     <header>
       <div>
         <Text className="workspace-record-detail-title">{recordTitle(record)}</Text>
-        <Text size="xs" c="dimmed">{record.workspaceLabel ?? record.workspaceId}{record.workspacePath ? ` · ${record.workspacePath}` : ""}</Text>
       </div>
       {record.conversationId && <Button size="compact-xs" variant="light" onClick={() => onOpenConversation(record.workspaceId, record.conversationId!)}>关联会话</Button>}
     </header>

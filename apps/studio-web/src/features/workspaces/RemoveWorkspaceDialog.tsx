@@ -27,7 +27,7 @@ export function RemoveWorkspaceDialog({ client, target, onClose, onRemoved }: {
     setSubmitting(false);
   };
 
-  return <Modal opened onClose={onClose} title="从侧栏移除工作区" size="md" closeOnClickOutside={!submitting}>
+  return <Modal opened onClose={onClose} title={`移除 ${target.label}`} size="md" closeOnClickOutside={!submitting}>
     <Stack gap="md">
       <Text size="sm">
         这会把 <strong>{target.label}</strong> 从侧栏移除。工作区目录本身和它的会话记录都会留在磁盘上，不会删除任何文件。
@@ -35,7 +35,7 @@ export function RemoveWorkspaceDialog({ client, target, onClose, onRemoved }: {
       {failure && <Alert color="red" title="移除失败">{failure}</Alert>}
       <Group justify="flex-end">
         <Button variant="default" onClick={onClose} disabled={submitting}>取消</Button>
-        <Button color="red" onClick={handleRemove} loading={submitting}>从侧栏移除</Button>
+        <Button color="red" onClick={handleRemove} loading={submitting}>移除项目</Button>
       </Group>
     </Stack>
   </Modal>;

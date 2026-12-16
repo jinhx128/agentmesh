@@ -165,17 +165,23 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
     }).catch(() => {});
     return () => { disposed = true; release?.(); };
   }, []);
+  const closeConfig = () => {
+    const issue = draftMemberIssue(members) ?? catalogMemberIssue(members, getToolCatalog(client).getSnapshot().models);
+    if (issue) { setActiveMember(issue.index); setMemberIssue(issue); return; }
+    if (creationFailure?.participantIndex !== undefined) return;
+    setShowConfig(false);
+    setConfigSnapshot(undefined);
+  };
   useEffect(() => {
     if (!showConfig) return;
     const closeOutside = (event: PointerEvent) => {
       if (configRef.current && event.composedPath().includes(configRef.current)) return;
       if (event.target instanceof Element && event.target.closest("[data-member-config-dropdown]")) return;
-      setShowConfig(false);
-      setConfigSnapshot(undefined);
+      closeConfig();
     };
     document.addEventListener("pointerdown", closeOutside);
     return () => document.removeEventListener("pointerdown", closeOutside);
-  }, [showConfig]);
+  }, [showConfig, members, creationFailure, client]);
   useEffect(() => {
     const first = defaultConversationToolId(tools);
     if (!first) return;
@@ -209,7 +215,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
       // Keep adding available; point at the first unfinished member field instead.
       setActiveMember(issue.index);
       setMemberIssue(issue);
-      setLocalError(issue.message);
+      setLocalError(undefined);
       return;
     }
     const index = members.length;
@@ -239,9 +245,9 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
     setLocalError(undefined);
     setCreationFailure(undefined);
     if (!workspaceId) { setLocalError("发送前请先选择工作空间。"); return; }
-    if (!membersReady) { setLocalError("发送前请先添加成员，并选择可用的工具与模型。"); setShowConfig(true); return; }
+    if (!membersReady) { const issue = draftMemberIssue(members); if (issue) { setMemberIssue(issue); setActiveMember(issue.index); } else setLocalError(`最多 ${MAX_DRAFT_MEMBERS} 位成员`); setShowConfig(true); return; }
     const stale = catalogMemberIssue(members, getToolCatalog(client).getSnapshot().models);
-    if (stale) { setMemberIssue(stale); setActiveMember(stale.index); setShowConfig(true); setLocalError(stale.message); return; }
+    if (stale) { setMemberIssue(stale); setActiveMember(stale.index); setShowConfig(true); return; }
     if (!prompt.trim() && !files.length) { setLocalError("请输入消息或选择图片、文件。"); return; }
     const plan = /^\/先出方案(?:\s+|$)/.exec(prompt.trim());
     const task = plan ? prompt.trim().slice(plan[0].length).trim() : prompt.trim();
@@ -253,13 +259,14 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
     try { await onCreate(generatedTitle, members, Number(primary), prompt.trim() || "请查看已发送的附件", files, true, autoParticipation, permissionLevels[level].mode, confirmed, permissionLevels[level].confirmChanges); draftCache.delete(draftKey); }
     catch (failure) {
       const feedback = conversationCreationFailure(failure, members);
-      setCreationFailure(feedback); setLocalError(feedback.message);
-      if (feedback.participantIndex !== undefined) { setActiveMember(feedback.participantIndex); setShowConfig(true); }
+      setCreationFailure(feedback);
+      if (feedback.participantIndex !== undefined) { setActiveMember(feedback.participantIndex); setShowConfig(true); setMemberIssue(undefined); setLocalError(undefined); }
+      else setLocalError(feedback.message);
     }
   };
   return <section className="new-conversation-page">
     <div className="new-conversation-center">
-      <Title order={1}>你想让成员做什么？</Title>
+      <Title order={1}>想让成员们做什么？</Title>
     </div>
     <div className="new-conversation-input-wrap" onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onDrop={event => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); addFiles(Array.from(event.dataTransfer.files)); } }}>
       <input ref={fileInput} type="file" multiple hidden onChange={event => { if (event.currentTarget.files) addFiles(Array.from(event.currentTarget.files)); event.currentTarget.value = ""; }}/>
@@ -267,7 +274,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
       {localError && <ConversationErrorNotice message={localError}>{!membersReady && <Button size="compact-xs" variant="subtle" onClick={openConfig}>配置成员</Button>}{creationFailure?.message === localError && creationFailure.refreshTools && <Button size="compact-xs" variant="subtle" loading={directory.loading} onClick={() => void getToolCatalog(client).refresh()}>刷新工具</Button>}</ConversationErrorNotice>}
       <div className="new-conversation-context">
         <WorkspacePicker workspaces={workspaces} workspaceId={workspaceId} busy={busy} onWorkspace={onWorkspace} onOpenWorkspace={onOpenWorkspace} onError={setLocalError}/>
-        <button type="button" className={`new-conversation-context-chip ${chipReady ? "" : "is-missing"}`} onClick={() => { if (showConfig) { setShowConfig(false); setConfigSnapshot(undefined); } else openConfig(); }}
+        <button type="button" className={`new-conversation-context-chip ${chipReady ? "" : "is-missing"}`} onClick={() => { if (showConfig) closeConfig(); else openConfig(); }}
           title={chipPrimaryName ? `主 Agent：${chipPrimaryName}${chipOtherNames ? `；其他成员：${chipOtherNames}` : ""}` : undefined} aria-expanded={showConfig}>
           {chipPrimaryName ? <><span className="draft-primary-badge">主</span>
             <span className="draft-member-names"><strong>{chipPrimaryName}</strong>{chipOtherNames && `、${chipOtherNames}`}</span></>
@@ -297,14 +304,16 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
           <MemberRoster members={members} active={activeMember} primary={primaryIndex} tools={tools} onSelect={setActiveMember} onAdd={addMember} onRemove={removeMember}/>
           <div className="new-conversation-editor">
             <div className="new-conversation-editor-head">
-              <span className="new-conversation-editor-title">编辑成员</span>
+              {memberIssue && <span className="new-conversation-editor-issue" role="alert">{memberIssue.message}</span>}
+              {!memberIssue && creationFailure?.participantIndex !== undefined && <span className="new-conversation-editor-issue" role="alert">{creationFailure.message}</span>}
+              {!memberIssue && creationFailure?.participantIndex !== undefined && creationFailure.refreshTools && <button type="button" className="new-conversation-editor-refresh" disabled={directory.loading} onClick={() => void getToolCatalog(client).refresh()}>{directory.loading ? "刷新中…" : "刷新工具"}</button>}
               <div className="new-conversation-editor-actions">
                 {primaryIndex === activeMember
                   ? <span className="new-conversation-primary-state">✓ 主 Agent</span>
                   : <button type="button" className="new-conversation-set-primary" disabled={busy} onClick={() => setPrimary(String(activeMember))}>设为主 Agent</button>}
               </div>
             </div>
-            {members[activeMember] ? <div id={`conversation-member-panel-${activeMember}`} role="tabpanel" className="new-conversation-editor-panel"><MemberEditor key={activeMember} layout="panel" plain sessionLevel={level} member={members[activeMember]} tools={tools} client={client} validation={memberIssue?.index === activeMember ? memberIssue : undefined} onChange={next => { setMemberIssue(undefined); setMembers(current => current.map((value, memberIndex) => memberIndex === activeMember ? next : value)); }}/></div> : <Button variant="light" onClick={addMember}>＋ 添加第一位成员</Button>}
+            {members[activeMember] ? <div id={`conversation-member-panel-${activeMember}`} role="tabpanel" className="new-conversation-editor-panel"><MemberEditor key={activeMember} layout="panel" plain sessionLevel={level} member={members[activeMember]} tools={tools} client={client} validation={memberIssue?.index === activeMember ? memberIssue : undefined} onChange={next => { setMemberIssue(undefined); if (creationFailure?.participantIndex !== undefined) setCreationFailure(undefined); setMembers(current => current.map((value, memberIndex) => memberIndex === activeMember ? next : value)); }}/></div> : <Button variant="light" onClick={addMember}>＋ 添加第一位成员</Button>}
             {!tools.some(tool => tool.found && tool.supported) && <Alert color="orange">未检测到可用于会话的工具。请安装并登录受支持的 provider CLI。</Alert>}
           </div>
         </div>

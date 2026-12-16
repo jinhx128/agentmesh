@@ -21,6 +21,7 @@ import { ConversationComposer } from "../apps/studio-web/src/features/workspaces
 import { ConversationTimeline } from "../apps/studio-web/src/features/workspaces/ConversationTimeline.js";
 import { inviteCanSubmit } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
 import { DetailPanelIcon } from "../apps/studio-web/src/features/workspaces/WorkspaceIcons.js";
+import { RecordModeTabs } from "../apps/studio-web/src/features/workspaces/RecordModeTabs.js";
 import { conversationDraftKey, defaultConversationToolId, defaultMemberName, defaultWorkspaceId, deliveryExplanation, draftMemberIssue, removeDraftMember, shouldAutoResumeOnOpen, withFirstModel } from "../apps/studio-web/src/features/workspaces/model.js";
 import { memberSpend, spendLabel, spendTotal } from "../apps/studio-web/src/features/workspaces/context-usage.js";
 import { spawn } from "node:child_process";
@@ -207,7 +208,7 @@ test("draft member addition requires complete profiles and distinct names", () =
     const issue = draftMemberIssue([member, { ...member, name: "B", [field]: "  " }]);
     assert.equal(issue?.index, 1);
     assert.equal(issue?.field, field === "name" ? "name" : field === "toolId" ? "tool" : "model");
-    assert.match(issue?.message ?? "", /成员 2.*配置/);
+    assert.match(issue?.message ?? "", field === "name" ? /成员 2：请填写名称。/ : field === "toolId" ? /成员 2：请选择工具。/ : /成员 2：请选择模型。/);
   }
   const duplicate = draftMemberIssue([member, { ...member, name: " A " }]);
   assert.equal(duplicate?.index, 1);
@@ -220,7 +221,7 @@ test("member summary stays frozen while the config panel is open", () => {
   const source = readFileSync("apps/studio-web/src/features/workspaces/NewConversation.tsx", "utf8");
   const addMember = source.slice(source.indexOf("const addMember"), source.indexOf("const removeMember"));
   assert.doesNotMatch(addMember, /captureConfigSummary/, "adding a member must not refresh the frozen summary");
-  assert.match(source, /setShowConfig\(false\); setConfigSnapshot\(undefined\)/, "closing the panel releases the frozen summary");
+  assert.match(source, /const closeConfig = \(\) => \{[\s\S]*draftMemberIssue\(members\)[\s\S]*setShowConfig\(false\);\s*setConfigSnapshot\(undefined\)/, "closing validates member config and releases the frozen summary");
 });
 
 test("new conversation defaults to the most recently used workspace", () => {
@@ -438,7 +439,7 @@ test("full-page views collapse the file pane and clear the sidebar selection",()
 test("file preview renders multiple tabs and each tab can be closed",()=>{
  const preview={path:'src/index.ts',size:12,hash:'a'.repeat(64),version:'v',mimeType:'text/plain',text:'console.log(1)',truncated:false,binary:false};
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceFilePreview,{tabs:[{key:'src/index.ts',title:'index.ts',preview},{key:'README.md',title:'README.md',preview:{...preview,path:'README.md',text:'# AgentMesh'}}],activeKey:'src/index.ts',onActivate:()=>{},onClose:()=>{},onCollapse:()=>{}})));
- assert.match(html,/role="tablist"/);assert.match(html,/index\.ts/);assert.match(html,/README\.md/);assert.match(html,/aria-label="关闭 README\.md"/);assert.match(html,/收起文件预览/);
+ assert.match(html,/role="tablist"/);assert.match(html,/index\.ts/);assert.match(html,/README\.md/);assert.match(html,/aria-label="关闭 README\.md"/);
 });
 
 test("composer images and the image preview can be opened full screen",()=>{
@@ -457,7 +458,8 @@ test("workspace settings restores the full resource and platform sections",()=>{
 test("activity records use a compact master list and expose call/run filters",()=>{
  const records=[{id:'call-a',kind:'call' as const,workspaceId:'w',conversationId:null,status:'success',title:'Review implementation',workspaceLabel:'agentmesh',createdAt:'2026-11-08T01:02:03Z',agentLabel:'codex-cli · gpt-5.5',legacy:true},{id:'run-a',kind:'run' as const,workspaceId:'w',conversationId:null,status:'completed',title:'Release workflow',workspaceLabel:'agentmesh',createdAt:'2026-11-07T01:02:03Z',legacy:true}];
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceActivityRecords,{client:{} as any,records,onOpenConversation:()=>{}})));
- assert.match(html,/运行记录/);assert.match(html,/aria-label="本机保存的 Call/);assert.match(html,/Review implementation/);assert.match(html,/>Call</);assert.match(html,/>Run</);
+ assert.match(html,/运行记录/);assert.match(html,/Review implementation/);assert.match(html,/>Call</);assert.match(html,/>Run</);
+ const tabs=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(RecordModeTabs,{value:"history",onChange:()=>{}})));assert.match(tabs,/aria-label="本机保存的 Call/);
  assert.doesNotMatch(html,/全部 \d+/,"the list opens on one kind instead of an all-types tab");
  assert.doesNotMatch(html,/>CALL<|>RUN</,"the row no longer repeats the type as a badge");
  assert.doesNotMatch(html,/Release workflow/,"the run is behind its own tab");
@@ -536,7 +538,7 @@ test("the workspace toolbar hosts a page-owned detail toggle",()=>{
 test("new conversation is an inline page and composer suggestions render as an overlay list",()=>{
  const workspace=[{id:'w',path:'/workspace',label:'agentmesh',dev:1,ino:1}];
  const page=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(NewConversation,{tools:[],client:{} as any,busy:false,workspaces:workspace,workspaceId:'w',onWorkspace:()=>{},onOpenWorkspace:async()=>workspace[0],onCreate:async()=>{}})));
- assert.match(page,/你想让成员做什么/);assert.match(page,/添加成员/);assert.match(page,/新会话输入/);assert.doesNotMatch(page,/mantine-Modal-root|aria-label="返回"/);
+ assert.match(page,/想让成员们做什么/);assert.match(page,/添加成员/);assert.match(page,/新会话输入/);assert.doesNotMatch(page,/mantine-Modal-root|aria-label="返回"/);
  assert.doesNotMatch(page,/配置完成后点击右侧＋添加/);
  assert.doesNotMatch(readFileSync("apps/studio-web/src/features/workspaces/NewConversation.tsx", "utf8"),/配置完成后点击右侧＋添加/);
  const c:any={id:'c',workspaceId:'w',title:'Conversation',state:'active',revision:0,primaryParticipantId:'a',participants:[{id:'a',name:'A',enabled:true}],work:[]};
