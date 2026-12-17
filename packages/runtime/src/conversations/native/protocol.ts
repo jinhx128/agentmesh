@@ -18,6 +18,8 @@ export interface WorkerStart {
   effort: string;
   /** Real path of the directory the member works in. */
   cwd: string;
+  /** The member's private state directory, when launched by the runner. */
+  state?: string;
   session: { mode: "fresh" | "resume"; sessionId: string };
   level: ConversationPermissionMode;
   /** Ask the person before each change or command instead of deciding by the level alone. */
@@ -53,7 +55,7 @@ export type WorkerEvent =
   | ({ event: "agentmesh.question" } & QuestionRequest)
   | { event: "agentmesh.question.closed"; id: string }
   | { event: "agentmesh.usage"; usage: WorkerUsage }
-  | { event: "agentmesh.outcome"; sessionId?: string; text: string; tools: ConversationToolCall[]; failure?: string; usage?: WorkerUsage }
+  | { event: "agentmesh.outcome"; sessionId?: string; text: string; tools: ConversationToolCall[]; failure?: string; promptSent?: boolean; usage?: WorkerUsage }
   | { event: "rpc_error"; message: string };
 
 /** A worker line, or undefined for anything that is not one. */

@@ -151,10 +151,14 @@ for (const missing of [false, true]) test(`OpenCode 2 confirmed timeout ${missin
     assert.ok(calls.every(c => c.id === before.sessionId));
     if (missing) {
       assert.equal(JSON.parse(readFileSync(f.bindingFile(), "utf8")).lastAttemptId, before.lastAttemptId);
+      const v = read(), message = v.transport!.messages.find(m => m.text === "FOLLOW_UP")!, attempt = message.attempts!.at(-1)!;
+      await assert.rejects(f.client.command(f.workspaceId, f.conversationId, { kind: "retry", messageId: message.id }, "retry-while-deciding", v.revision), /SESSION_DECISION_PENDING/);
       rmSync(f.root + "/missing");
-      const v = read(), message = v.transport!.messages.find(m => m.text === "FOLLOW_UP")!;
-      await f.client.command(f.workspaceId, f.conversationId, { kind: "retry", messageId: message.id }, "retry-restored-session", v.revision);
+      await f.client.command(f.workspaceId, f.conversationId, { kind: "sessionDecision.answer", participantId: v.participants[0].id, messageId: message.id,
+        attemptId: attempt.id, expectedEpoch: attempt.epoch, decision: "cancel" }, "cancel-missing-session", read().revision);
       await f.executor.tick(); await f.executor.idle();
+      assert.equal(read().transport!.messages.find(m => m.id === message.id)!.status, "cancelled");
+      await f.send("FOLLOW_UP");
       const retried = readFileSync(f.root + "/calls.jsonl", "utf8").trim().split("\n").map(line => JSON.parse(line));
       assert.deepEqual(retried.map(c => c.current), ["SEED_MEMORY", "CANCEL_CURRENT", "FOLLOW_UP"]);
       assert.equal(retried.at(-1).id, before.sessionId); assert.equal(retried.at(-1).resumed, true);

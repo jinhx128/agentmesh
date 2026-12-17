@@ -6,6 +6,7 @@ import { ConversationControlError } from "./control-error.js";
 import { assertPrimaryChangeIdle, manuallyClosedTurn, manuallyClosedMessage } from "./primary-idle.js";
 import { effectivePermissionMode, isPlanOnlyRequest, stepCommandNetwork, effectiveConfirmChanges, readOnlyStep } from "./permission-settings.js";
 import { messageRevisionReady } from "./message-revisions.js";
+import { recordAppliedConfiguration, type ConfigurationSnapshot } from "./session-decisions.js";
 export { ConversationControlError } from "./control-error.js";
 function conflict(code: string): never { throw new ConversationControlError(409, code); }
 export const profileHash = (profile: ConversationProfile): string => createHash("sha256").update(JSON.stringify(profile)).digest("hex");
@@ -19,6 +20,13 @@ export function assertParticipantIdle(value: Conversation, participantId: string
         : active(message.status) || message.attempts?.some(attempt => active(attempt.state))))) conflict("WAITING_RECONCILE");
 }
 
+/** A profile change reuses the same native session, so every current-epoch binding follows it. */
+export function syncParticipantBindings(value: Conversation, participantId: string, hash: string): void {
+  const participant = value.participants.find(p => p.id === participantId);
+  if (!participant) return;
+  for (const binding of value.providerSessionBindings) if (binding.participantId === participantId && binding.epoch === participant.sessionEpoch) binding.profileHash = hash;
+}
+
 /** Apply only when preparing the next turn, never to a frozen invocation. */
 export function applyPendingConfiguration(value: Conversation, participantId: string): void {
   const participant = value.participants.find(p => p.id === participantId && p.enabled);
@@ -27,11 +35,28 @@ export function applyPendingConfiguration(value: Conversation, participantId: st
   if (!pending) return;
   assertParticipantIdle(value, participantId);
   if (pending.expectedEpoch !== participant.sessionEpoch) conflict("SESSION_EPOCH_CONFLICT");
+  const previous = pending.hash !== participant.configHash && participant.profile && participant.configHash
+    ? { profile: { ...participant.profile }, hash: participant.configHash, revision: participant.configRevision ?? 0 } : undefined;
   if (pending.replaceSession) {
     replaceParticipantEpoch(value, participantId, pending.expectedEpoch);
   }
   participant.profile = pending.profile; participant.configHash = pending.hash; participant.configRevision = pending.revision;
+  syncParticipantBindings(value, participantId, pending.hash);
+  recordAppliedConfiguration(value, participantId, participant.profile, pending.hash, pending.revision, previous);
   delete participant.pendingConfig;
+}
+
+/** Roll back a switch that the current native session cannot continue, keeping a new revision. */
+export function applyPreviousConfiguration(value: Conversation, participantId: string, previous: ConfigurationSnapshot): boolean {
+  const participant = value.participants.find(p => p.id === participantId && p.enabled);
+  if (!participant || !participant.configHash || previous.profile.toolId !== participant.toolId) return false;
+  const prior: ConfigurationSnapshot | undefined = participant.profile && participant.configHash
+    ? { profile: { ...participant.profile }, hash: participant.configHash, revision: participant.configRevision ?? 0 } : undefined;
+  participant.profile = { ...previous.profile }; participant.configHash = previous.hash;
+  participant.configRevision = Math.max(participant.configRevision ?? 0, previous.revision) + 1;
+  syncParticipantBindings(value, participantId, previous.hash);
+  recordAppliedConfiguration(value, participantId, participant.profile, previous.hash, participant.configRevision, prior, true);
+  return true;
 }
 
 export function replaceParticipantEpoch(value: Conversation, participantId: string, expectedEpoch: number): void {
@@ -69,7 +94,8 @@ export function freezeConversationTurn(value: Conversation, messageId: string, p
     ...(work?.execution?{executionEpoch:value.executionEpoch}:{}),
     epoch: participant.sessionEpoch, configRevision: participant.configRevision ?? 0,
     profileHash: participant.configHash, profile: { ...participant.profile }, state: "starting" as const,
-    supplementIds: message.taskId ? [] : (work?.supplements ?? []).filter(item => item.state === "pending" && value.transport!.messages.some(source => source.id === item.messageId && source.sequence <= queueSequence(value, message))).map(item => item.id), ...(work ? { authorityRevision: work.authority.authorityRevision } : {}),
+    supplementIds: message.taskId ? [] : (work?.supplements ?? []).filter(item => item.state === "pending" && value.transport!.messages.some(source => source.id === item.messageId
+      && (source.sequence <= queueSequence(value, message) || (message.inputMessageIds ?? []).includes(item.messageId)))).map(item => item.id), ...(work ? { authorityRevision: work.authority.authorityRevision } : {}),
     ...(task ? { taskId: task.id, taskRevision: task.revision, reviewTask: message.reviewTask ?? false } : {}) };
   if (work) { work.goal.budget.chargedCalls++; if (turn.supplementIds?.length) delete work.pendingSupplementState; }
   else claimMessageExecution(value, message, participantId, turn);
@@ -105,8 +131,14 @@ export function applyMemberControl(value: Conversation, command: Extract<Convers
     const change = { workItemId: work.goal.id, fromCoordinatorParticipantId: work.authority.coordinatorParticipantId,
       toCoordinatorParticipantId: command.targetParticipantId, expectedAuthorityRevision: command.expectedAuthorityRevision, reason: command.reason, requestId };
     try { assertWorkAuthorityChange(change, work.authority, value); } catch { conflict("WORK_AUTHORITY_CONFLICT"); }
+    const previousCoordinator = work.authority.coordinatorParticipantId;
     work.authority.ownerParticipantId = command.targetParticipantId; work.authority.coordinatorParticipantId = command.targetParticipantId;
-    work.authority.authorityRevision++; return;
+    work.authority.authorityRevision++;
+    // The lightweight root task belongs to the coordinator; unstarted root work follows a handoff.
+    for (const task of work.tasks) if (task.ownerId === previousCoordinator && !work.taskInputs?.[task.id] && !["done", "failed", "cancelled"].includes(task.state)) task.ownerId = command.targetParticipantId;
+    // Pending user supplements travel with the work to its new coordinator.
+    for (const supplement of work.supplements ?? []) if (supplement.state === "pending") supplement.authorityRevision = work.authority.authorityRevision;
+    return;
   }
   const target = value.participants.find(p => p.id === command.participantId && p.enabled);
   if (!target) throw new ConversationControlError(404, "PARTICIPANT_NOT_FOUND");

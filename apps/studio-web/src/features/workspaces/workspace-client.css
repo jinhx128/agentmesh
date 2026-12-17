@@ -266,7 +266,8 @@
 .member-settings-modal .mantine-InputWrapper-label{margin-bottom:5px;font-size:var(--studio-fs-sm);font-weight:550;color:var(--studio-p-7)}
 .member-settings-modal .mantine-Input-input{height:38px;min-height:38px;border-radius:var(--studio-radius-control);font-size:var(--studio-fs-md)}
 .member-settings-modal .conversation-member-editor{gap:13px}
-.member-settings-session{padding:12px;border:1px solid var(--studio-n-2);border-radius:var(--studio-radius-control);background:var(--studio-n-0)}
+.member-settings-pending { display:block; margin-top:4px; color:var(--mantine-color-dimmed); }
+.member-settings-session{padding:12px;border:1px solid var(--studio-n-2);border-radius:var(--studio-radius-control);background:var(--studio-n-0);font-size:var(--studio-fs-sm);color:var(--studio-n-6);line-height:1.6}
 .member-settings-session .mantine-Checkbox-input{width:16px;height:16px;margin-top:2px}
 .member-settings-session .mantine-Checkbox-label{font-size:var(--studio-fs-sm);color:var(--studio-p-7);line-height:1.6}
 .member-settings-session .mantine-Checkbox-description{margin-top:3px;font-size:var(--studio-fs-xs);color:var(--studio-n-6);line-height:1.6}

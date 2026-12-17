@@ -59,6 +59,7 @@ export type ConversationCommand = { kind: "permission.set"; permissionMode: Conv
   | { kind: "primary.set"; targetParticipantId: string; expectedPrimaryRevision?: number }
   | { kind: "member.remove"; participantId: string; replacementParticipantId?: string; pendingMessages?: { kind: "cancel" } | { kind: "redirect"; participantId: string } }
   | { kind: "member.config"; participantId: string; expectedEpoch?: number; replaceSession?: boolean; profile: { toolId: string; model: string; reasoningEffort: string } }
+  | { kind: "sessionDecision.answer"; participantId: string; messageId: string; attemptId: string; expectedEpoch: number; decision: "replace" | "cancel" }
   | { kind: "work.create"; text: string; participantIds?: string[]; attachmentIds?: string[]; requireAcceptance?: boolean }
   | { kind: "work.request"; workItemId: string; action: "supplement" | "summary"; text: string; expectedAuthorityRevision: number }
   | { kind: "work.accept"; workItemId: string; expectedWorkRevision: number; expectedResultRevision: number }
@@ -103,6 +104,9 @@ export interface ConversationView {
   historyGrants?: Array<{ id: string; recipientParticipantId: string; boundarySequence: number; selectedMessageIds: string[]; summaryRef: string | null; sourceRefs: string[]; scopeRevision: number; epoch: number }>;
   participants: Array<{ id: string; profileId: string; name: string; permissionMode?: ConversationPermissionMode; commandNetwork?: boolean; confirmChanges?: boolean; userExtensions?: boolean; responsibility?: string; enabled: boolean; sessionEpoch: number; configRevision?: number; profile?: { toolId: string; model: string; reasoningEffort: string };
     pendingConfig?: { profile: { toolId: string; model: string; reasoningEffort: string }; revision: number; expectedEpoch: number; replaceSession: boolean } }>;
+  /** A failed delivery is waiting for the person to choose whether to create a new native session. */
+  sessionDecisions?: Array<{ id: string; participantId: string; messageId: string; attemptId: string; epoch: number; failureCode: string; executionId?: string; workItemId?: string;
+    previousConfig?: { profile: { toolId: string; model: string; reasoningEffort: string }; hash: string; revision: number } }>;
   transport?: {
     queue: { frozen: boolean; reason: "none" | "service_restart" | "user" | "deleted"; ownerInstanceId: string };
     messages: Array<{ id: string; sequence: number; planOnly?: boolean; text: string; addressedParticipantIds: string[]; effectiveParticipantIds?: string[]; disposition?: "redirected" | "cancelled"; primaryRevision: number;

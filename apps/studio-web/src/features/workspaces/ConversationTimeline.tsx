@@ -19,7 +19,7 @@ import { useReplyDisplay } from "./ReplyDisplayPreference.js";
 import { coordinatorReport, historicalRoles, memberRole, replyRows, roundPhase, type ReplyRound } from "./reply-rounds.js";
 import type { RoundRequeue } from "./round-activity.js";
 import { timeOf } from "./elapsed.js";
-import { isOrdinaryRun, MessageExecutionStatus } from "./MessageExecutionStatus.js";
+import { isOrdinaryRun, MessageExecutionStatus, SessionDecisionPrompts } from "./MessageExecutionStatus.js";
 import { coordinatedLabel } from "./composer.js";
 import { RequestCloseAction } from "./RequestCloseAction.js";
 type Message = NonNullable<ConversationView["transport"]>["messages"][number];
@@ -106,6 +106,8 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     const failureCode = message.attempts?.at(-1)?.code, name = message.senderParticipantId ? member(message.senderParticipantId) : "你";
     const recipients = (message.effectiveParticipantIds ?? message.addressedParticipantIds).map(member).join("、");
     const work = conversation.work?.find(w => w.authority.originMessageId === message.id);
+    const workDecisions = !message.executionId && message.workItemId
+      ? (conversation.sessionDecisions ?? []).filter(decision => !decision.executionId && decision.messageId === message.id) : [];
     const hasExecution = !!rounds.get(message.id)?.executions.length;
     const deliveryProblem = !message.senderParticipantId && ["failed", "unknown"].includes(message.status) && !hasExecution;
     const recipientLabel = message.routing?.mode === "coordinated" ? coordinatedLabel(conversation, message.addressedParticipantIds, message.routing.coordinatorParticipantId, message.routing.coordinatorAutoParticipation === true) : recipients ? `${recipients} 接收` : "";
@@ -129,6 +131,7 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
           <div className="timeline-message-text">{renderWebLinks(body, false, message.id)}</div>}
         {!!message.attachmentIds?.length && <div className="timeline-message-files">{message.attachmentIds.map(id => { const attachment = conversation.attachments?.find(a => a.id === id); return <AttachmentReference key={id} id={id} name={attachment?.name} size={attachment?.size} mimeType={attachment?.mimeType} cacheKey={conversation.id} load={thumbnail} onOpen={onAttachment}/>; })}</div>}
         {work && <details className="timeline-legacy-work"><summary>历史工作 · {work.goal.title} · {statusName(work.goal.state)}</summary><ul>{work.tasks.map(t => <li key={t.id}>{statusName(t.state)} · {t.title}{t.ownerId ? ` · ${member(t.ownerId)}` : ""}</li>)}</ul></details>}
+        {workDecisions.length > 0 && <SessionDecisionPrompts decisions={workDecisions} conversation={conversation} onCommand={onCommand} messages={lookup} superseded={superseded.has(message.id)}/>}
         {message.previousVersions?.length ? <details className="timeline-message-version"><summary>修改前的版本（{message.previousVersions.length}）</summary>{message.previousVersions.map(v => <div key={v.revision}><small>版本 {v.revision + 1} · {v.addressedParticipantIds.map(member).join("、")} · {new Date(v.revisedAt).toLocaleString("zh-CN")}</small><p className="timeline-message-text">{renderWebLinks(v.text, false, `version:${v.revision}`)}</p>{v.attachmentIds.map(id => <button key={id} onClick={() => onAttachment(id)}>{conversation.attachments?.find(a => a.id === id)?.name ?? "旧附件"}</button>)}</div>)}</details> : null}
         {executePlan && <PlanExecutionAction revision={conversation.revision} command={executePlan} disabled={reconnecting || conversation.state !== "active" || !!conversation.pendingControl || conversation.transport?.queue.frozen} onCommand={onCommand}/>}
         {!old && <IntentMessageActions message={message} onCommand={onCommand}/>}

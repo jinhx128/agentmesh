@@ -49,7 +49,7 @@ const workerPath = fileURLToPath(new URL("./worker.js", import.meta.url));
 function workerLaunch(input: NativeLaunchInput, start: Omit<WorkerStart, "tool" | "command" | "model" | "effort" | "cwd" | "session" | "level" | "confirm" | "prompt" | "images">,
   network: boolean, bounded: boolean): NativeLaunch {
   const full: WorkerStart = { tool: input.toolId as WorkerStart["tool"], command: input.command, model: input.model, effort: input.effort, cwd: input.cwd,
-    session: input.session, level: input.level, confirm: confirmed(input), prompt: input.prompt, ...(input.images?.length ? { images: input.images } : {}), ...start };
+    state: input.state, session: input.session, level: input.level, confirm: confirmed(input), prompt: input.prompt, ...(input.images?.length ? { images: input.images } : {}), ...start };
   const base = { command: process.execPath, args: [workerPath] };
   const launch = bounded ? withWriteBoundary(base, writable(input)) : base;
   return { ...launch, env: start.env, stdin: JSON.stringify(full) + "\n", start: full, network, bounded };

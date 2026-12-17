@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import os from "node:os";
 import path from "node:path";
 import { nativeLaunch, nativeNetworkPlan, nativeWebAllowed, type NativeLaunchInput } from "../packages/runtime/src/conversations/native/launch.js";
+import { AcpClient, sessionMissing } from "../packages/runtime/src/conversations/native/acp-client.js";
 import { z } from "zod";
 import { ConversationTurnSchema } from "../packages/core/src/conversations.js";
 import { acpUsage, addAcpPrompt, claudeCallUsage, claudeResultUsage, claudeTurnSpend, CodexMeter, LiveUsage, noteClaudeCall, storedUsage, unknownSpend, withContextWindow, type NativeUsage } from "../packages/runtime/src/conversations/native/usage.js";
@@ -352,7 +353,7 @@ test("the Codex meter treats a missing total as a gap, a report before the turn 
 });
 
 /** Runs the real worker against a stand-in `codex app-server` that plays a scripted conversation, and returns the outcome it reported. */
-function codexWorker(mode: "fresh" | "resume", script: { replay?: unknown[]; early?: unknown[]; after: unknown[]; answered?: string }) {
+function codexWorker(mode: "fresh" | "resume", script: { replay?: unknown[]; early?: unknown[]; after: unknown[]; answered?: string; resumeError?: { code: number; message: string } }) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-fake-codex-")));
   try {
     const bin = path.join(root, "codex");
@@ -362,6 +363,7 @@ const send = m => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) 
 require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
   const m = JSON.parse(line); if (m.id === undefined) return;
   if (m.method === "initialize") return send({ id: m.id, result: {} });
+  if (m.method === "thread/resume" && plan.resumeError) return send({ id: m.id, error: plan.resumeError });
   if (m.method === "thread/start" || m.method === "thread/resume") { send({ id: m.id, result: { thread: { id: "thread-12345678" } } }); for (const n of plan.replay || []) send(n); return; }
   if (m.method === "turn/start") { for (const n of plan.early || []) send(n); send({ id: m.id, result: { turn: { id: plan.answered || "t1" } } }); for (const n of plan.after) send(n); send({ method: "turn/completed", params: { turn: { id: "t1", status: "completed" } } }); }
 });
@@ -617,4 +619,58 @@ test("the stored usage keeps accepting data written before the spend fields, and
   const old = z.strictObject({ inputTokens: z.number().int().nonnegative(), cachedTokens: z.number().int().nonnegative().optional(),
     outputTokens: z.number().int().nonnegative().optional(), contextWindow: z.number().int().positive().optional() });
   assert.ok(!old.safeParse({ inputTokens: 5, spentInputTokens: 9 }).success, "old reader, new data is rejected");
+});
+
+test("the Codex worker reports SESSION_NOT_FOUND only for a confirmed missing thread, not a missing model or credentials", () => {
+  const missingModel = codexWorker("resume", { resumeError: { code: -32600, message: "model not found: gpt-6" }, after: [] });
+  assert.equal(missingModel.outcome?.failure, "CODEX_APP_SERVER_ERROR");
+  const missingCredentials = codexWorker("resume", { resumeError: { code: -32600, message: "thread resume failed: missing credentials" }, after: [] });
+  assert.equal(missingCredentials.outcome?.failure, "CODEX_APP_SERVER_ERROR");
+  for (const message of ["thread credentials missing", "thread metadata not found", "thread option unknown", "Invalid params: missing thread ID"])
+    assert.notEqual(codexWorker("resume", { resumeError: { code: -32600, message }, after: [] }).outcome?.failure, "SESSION_NOT_FOUND");
+  const missingThread = codexWorker("resume", { resumeError: { code: -32600, message: "thread not found: thread-12345678" }, after: [] });
+  assert.equal(missingThread.outcome?.failure, "SESSION_NOT_FOUND");
+});
+
+test("ACP load errors distinguish a missing session from temporary, model or auth failures", async () => {
+  const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-fake-acp-load-")));
+  const script = path.join(dir, "acp.js");
+  writeFileSync(script, `#!${process.execPath}
+const rl = require("node:readline").createInterface({ input: process.stdin });
+const send = m => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n");
+rl.on("line", line => {
+  const m = JSON.parse(line);
+  if (m.method === "initialize") return send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+  if (m.method === "session/load") return send({ id: m.id, error: JSON.parse(process.env.AM_ERROR) });
+});
+`, { mode: 0o755 });
+  const load = async (error: unknown) => {
+    const client = new AcpClient(process.execPath, [script], dir, { ...process.env, AM_ERROR: JSON.stringify(error) }, async () => ({ allow: false }), "OPENCODE");
+    try {
+      await client.initialize();
+      await client.open({ mode: "resume", sessionId: "session-12345678" });
+      return "NO_ERROR";
+    } catch (failure) { return (failure as Error).message; }
+    finally { await client.close().catch(() => {}); }
+  };
+  try {
+    assert.equal(await load({ code: -32001, message: "temporary backend failure" }), "OPENCODE_ACP_LOAD_FAILED");
+    assert.equal(await load({ code: -32602, message: "model not found" }), "OPENCODE_ACP_LOAD_FAILED");
+    assert.equal(await load({ code: -32602, message: "Cannot load session: model not found" }), "OPENCODE_ACP_LOAD_FAILED");
+    for (const message of ["session load failed: missing credentials", "session model not found", "session credentials missing", "missing session token", "unknown session option",
+      "Invalid params: missing session ID", "session id is missing", "session access_token not found", "session not found: other-session-12345678"])
+      assert.equal(await load({ code: -32602, message }), "OPENCODE_ACP_LOAD_FAILED");
+    assert.equal(await load({ code: -32602, message: "Session not found" }), "OPENCODE_ACP_SESSION_NOT_FOUND");
+    assert.equal(await load({ code: -32602, message: "missing session" }), "OPENCODE_ACP_SESSION_NOT_FOUND");
+    assert.equal(await load({ code: -32000, message: "Authentication required" }), "PROVIDER_AUTH_REQUIRED");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("missing-resource matching rejects multiline invalid params and accepts expected no-digit IDs and punctuation", () => {
+  assert.equal(sessionMissing("Invalid params:\nmissing session", "session-12345678"), false);
+  assert.equal(sessionMissing("Invalid params:\r\nmissing session", "session-12345678"), false);
+  assert.equal(sessionMissing("Session not found.", "ses_abcdefgh"), true);
+  assert.equal(sessionMissing("Session not found: ses_abcdefgh", "ses_abcdefgh"), true);
+  assert.equal(sessionMissing("Session not found: ses_abcdefgh", "ses_other"), false);
+  assert.equal(sessionMissing("Session not found: ses_abcdefgh"), true);
 });

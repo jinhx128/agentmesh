@@ -6,6 +6,7 @@ import { readStorageFile } from "../fs/transactions.js";
 import { invocationProcessGroupGone } from "../invocations/process.js";
 import { ConversationControlError } from "./control-error.js";
 import { refreshParticipation } from "./message-executions.js";
+import { cancelSessionDecisionDelivery, resolveSessionDecision, unresolvedSessionDecisions } from "./session-decisions.js";
 
 function exitProof(value: Conversation, turn: NonNullable<Conversation["turns"]>[number], root: string): string | null {
   // Provider exit precedes runtime file actions, delivery ack and binding settlement.
@@ -63,4 +64,13 @@ export function closeConversationRequest(value: Conversation, command: Extract<C
   for (const m of value.transport?.messages ?? []) if (!m.senderParticipantId && (execution ? m.id === execution.rootMessageId || m.executionId === execution.id : m.workItemId === work!.goal.id)) {
     if (["queued", "running", "unknown", "needs_user_choice"].includes(m.status)) { m.status = "cancelled"; m.disposition = "cancelled"; }
   }
+  for (const record of unresolvedSessionDecisions(value).filter(item => execution ? item.executionId === execution.id : item.workItemId === work!.goal.id)) {
+    cancelSessionDecisionDelivery(value, record);
+    resolveSessionDecision(value, record.id, "cancelled", "cancel");
+  }
+  receipt.turnProofs = status.turnProofs.flatMap(proof => {
+    const turn = value.turns?.find(item => item.id === proof.turnId);
+    const evidenceHash = turn ? exitProof(value, turn, root) : null;
+    return evidenceHash ? [{ turnId: proof.turnId, evidenceHash }] : [];
+  });
 }

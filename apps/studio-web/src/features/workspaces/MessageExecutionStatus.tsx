@@ -19,8 +19,71 @@ export function executionStatusLabel(execution: MessageExecution): string {
 
 type Message = NonNullable<ConversationView["transport"]>["messages"][number];
 
-export function isOrdinaryRun(e: MessageExecution, conversation: ConversationView, unresolved: boolean) {
+type SessionDecision = NonNullable<ConversationView["sessionDecisions"]>[number];
+export function sessionDecisionsForExecution(e: MessageExecution, conversation: ConversationView, messages?: ReadonlyMap<string, Message>) {
+  const allMessages = [...(messages?.values() ?? []), ...(conversation.transport?.messages ?? [])];
+  const decisions = (conversation.sessionDecisions ?? []).filter(decision => {
+    if (decision.executionId) return decision.executionId === e.id;
+    if (decision.messageId === e.rootMessageId || decision.messageId === e.closingMessageId) return true;
+    if (e.delegations.some(step => step.dispatchMessageId === decision.messageId)) return true;
+    return allMessages.find(message => message.id === decision.messageId)?.executionId === e.id;
+  });
+  return decisions.filter((decision, index) => decisions.findIndex(item => item.attemptId === decision.attemptId) === index);
+}
+export function SessionDecisionPrompts({ decisions, conversation, onCommand, messages, superseded }: {
+  decisions: SessionDecision[]; conversation: ConversationView; onCommand: (command: ConversationCommand) => Promise<void>;
+  messages?: ReadonlyMap<string, Message>; superseded?: boolean;
+}) {
+  const [busy, setBusy] = useState(false), [error, setError] = useState<string>();
+  const [confirmId, setConfirmId] = useState<string>();
+  const frozen = !!conversation.pendingControl || conversation.state !== "active" || !!conversation.transport?.queue.frozen;
+  const allMessages = [...(messages?.values() ?? []), ...(conversation.transport?.messages ?? [])];
+  const canDecide = (decision: SessionDecision) => {
+    const member = conversation.participants.find(p => p.id === decision.participantId);
+    return !!member?.enabled && !!member.profile && member.sessionEpoch === decision.epoch && !member.pendingConfig
+      && allMessages.some(message => message.id === decision.messageId) && !frozen && !superseded;
+  };
+  const canReplace = (decision: SessionDecision) => {
+    if (!canDecide(decision)) return false;
+    if (decision.executionId) {
+      const execution = conversation.executions?.find(item => item.id === decision.executionId);
+      if (execution && (execution.state === "paused" || execution.pendingControl)) return false;
+    }
+    const work = decision.workItemId ? conversation.work?.find(item => item.goal.id === decision.workItemId) : undefined;
+    if (work && (work.goal.state !== "active" || (work as { pendingControl?: unknown }).pendingControl)) return false;
+    return true;
+  };
+  const answer = async (decision: SessionDecision, value: "replace" | "cancel") => {
+    if (!canDecide(decision)) return;
+    setBusy(true); setError(undefined);
+    try {
+      await onCommand({ kind: "sessionDecision.answer", participantId: decision.participantId, messageId: decision.messageId,
+        attemptId: decision.attemptId, expectedEpoch: decision.epoch, decision: value });
+      setConfirmId(undefined);
+    } catch (failure) { setError(conversationErrorMessage(failure)); }
+    finally { setBusy(false); }
+  };
+  const confirming = decisions.find(decision => decision.id === confirmId);
+  const confirmingMember = confirming && conversation.participants.find(p => p.id === confirming.participantId);
+  if (!decisions.length) return null;
+  return <>
+    {decisions.map(decision => {
+      const member = conversation.participants.find(p => p.id === decision.participantId);
+      const allowed = canDecide(decision);
+      const prompt = decision.failureCode === "NATIVE_PROFILE_SWITCH_UNSUPPORTED"
+        ? `${member?.name ?? "该成员"}：当前工具会话不支持直接切换到新配置，是否为该成员新建工具会话并继续当前消息？`
+        : `${member?.name ?? "该成员"}：原工具会话无法读取，是否为该成员新建工具会话并继续当前消息？`;
+      return <div key={decision.id} className="message-session-notice"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg><span>{prompt}旧工具会话里的私有记忆不会带入。</span>
+        {allowed && <>{canReplace(decision) && <button type="button" className="text-action" disabled={frozen || busy} onClick={() => setConfirmId(decision.id)}>新建工具会话并继续</button>}
+          <button type="button" className="text-action" disabled={frozen || busy} onClick={() => void answer(decision, "cancel")}>{decision.previousConfig ? "取消并恢复原配置" : "取消本次"}</button></>}</div>;
+    })}
+    {error && <Alert color="orange">{error}</Alert>}
+    <Modal opened={!!confirming} onClose={() => { if (!busy) setConfirmId(undefined); }} title={`为 ${confirmingMember?.name ?? "该成员"} 新建工具会话并继续？`} size="var(--studio-dialog-confirm)" centered><Stack><Text size="sm">会立即为该成员新建工具会话，并在原消息上继续本次请求。该成员其他通道的后续消息也会一起使用新会话。新会话看不到旧工具会话内部的私有记忆；公开聊天记录与已授权的内容范围保留。</Text><Group justify="flex-end"><Button variant="default" disabled={busy} onClick={() => setConfirmId(undefined)}>不新建</Button><Button loading={busy} disabled={!confirming || !canReplace(confirming) || frozen} onClick={() => confirming && void answer(confirming, "replace")}>确认新建并继续</Button></Group></Stack></Modal>
+  </>;
+}
+export function isOrdinaryRun(e: MessageExecution, conversation: ConversationView, unresolved: boolean, decisions = sessionDecisionsForExecution(e, conversation)) {
   return e.state === "active" && !e.pendingControl && !conversation.pendingControl && conversation.state === "active" && !conversation.transport?.queue.frozen
+    && !decisions.length
     && !(unresolved && conversation.requestClosures?.some(c => c.executionId === e.id && c.allowed));
 }
 
@@ -32,7 +95,6 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
   execution: MessageExecution; conversation: ConversationView; onCommand: (command: ConversationCommand) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState<string>();
-  const [replaceConfirm, setReplaceConfirm] = useState(false), [replacementScheduled, setReplacementScheduled] = useState(false);
   const [selectedReceipt, setSelectedReceipt] = useState<string>();
   /** undefined: the default, open only when nothing above explains the failure. */
   const [detailsOpen, setDetailsOpen] = useState<boolean>();
@@ -90,11 +152,11 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
   else if (failedSteps.length === 1) detailId = failedSteps[0].dispatchMessageId ?? detailId;
   else if (failedSteps.length > 1 && source?.status !== "failed" && source?.status !== "unknown") detailId = undefined;
   if (selectedReceipt && failedSteps.some(step => step.dispatchMessageId === selectedReceipt)) detailId = selectedReceipt;
-  const failureCode = execution.state === "failed" ? attempt?.code : undefined;
+  const failureCode = execution.state === "failed" && attempt?.state === "failed" ? attempt.code : undefined;
   const target = conversation.participants.find(p => p.id === execution.ownerParticipantId);
+  const sessionDecisions = sessionDecisionsForExecution(execution, conversation, messages);
   const unavailable = failureCode === "NATIVE_SESSION_UNAVAILABLE" || failureCode === "NATIVE_BINDING_MISSING";
-  const replacementPending = replacementScheduled || !!target?.pendingConfig?.replaceSession || !!attempt && !!target && target.sessionEpoch > attempt.epoch;
-  const canReplace = unavailable && !!target?.enabled && !!target.profile && target.sessionEpoch === attempt?.epoch && !target.pendingConfig && !replacementPending;
+  const replacementPending = !!target?.pendingConfig?.replaceSession || !!attempt && !!target && target.sessionEpoch > attempt.epoch;
   const cancellationCode = execution.state === "cancelled" ? attempt?.code : undefined;
   const failedReview = failedSteps.length === 1 && reviewFailure(failedSteps[0]);
   const missingResult = summarized && failedNames ? failedAttempt?.code === "PROVIDER_RESPONSE_INVALID"
@@ -140,15 +202,6 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
       setError(code.includes("WAITING_RECONCILE") ? "调用结果尚未确认，请先查看执行证据。" : conversationErrorMessage(failure));
     } finally { setBusy(false); }
   };
-  const replace = async () => {
-    if (!canReplace || !target?.profile) return;
-    setBusy(true); setError(undefined);
-    try {
-      await onCommand({ kind: "member.config", participantId: target.id, expectedEpoch: target.sessionEpoch, replaceSession: true, profile: target.profile });
-      setReplacementScheduled(true); setReplaceConfirm(false);
-    } catch (failure) { setError(conversationErrorMessage(failure)); }
-    finally { setBusy(false); }
-  };
   const hasDetails = terminal && (execution.state !== "completed" || !!missingNames || cliFailures.size > 0);
   const compactFailure = !attempt?.cliError && (failureCode === "PROVIDER_RESPONSE_INVALID" || failureCode === "NATIVE_BINDING_CONFIG_CHANGED");
   // The reason belongs to the member it happened to: only that member's column shows it.
@@ -175,7 +228,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
   const unresolved = source?.status === "unknown" || conversation.primaryChange?.reasons.some(r => r.code === "RESULT_UNKNOWN" && r.messageId === execution.rootMessageId)
     || [...(messages?.values() ?? conversation.transport?.messages ?? [])].some(m => m.executionId === execution.id && (m.status === "unknown" || m.attempts?.some(a => a.state === "unknown")));
   const closure = conversation.requestClosures?.find(item => item.executionId === execution.id);
-  if (isOrdinaryRun(execution, conversation, unresolved ?? false)) {
+  if (isOrdinaryRun(execution, conversation, unresolved ?? false, sessionDecisions)) {
     const progress = execution.delegations.length ? `成员协作 · ${execution.delegations.filter(d => d.state === "done").length}/${execution.delegations.length} 已回复` : "成员处理中";
     return <MessageProgress executionId={execution.id} label={progress}/>;
   }
@@ -187,7 +240,8 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
       {!terminal && execution.state !== "active" && <button type="button" className="text-action" disabled={frozen || !!execution.pendingControl || busy} onClick={() => void resume()}>{execution.waitingReason === "budget" ? `再加${[shortOf.calls && " 8 次调用", shortOf.time && " 5 分钟"].filter(Boolean).join(" 和")}并继续` : needsReply && reply.trim() ? "补充并继续" : "继续"}</button>}
     </Group>}
     {needsReply && <Textarea aria-label="补充这条请求" placeholder="补充这条请求，继续原会话上下文" value={reply} onChange={event => setReply(event.currentTarget.value)} autosize minRows={1} maxRows={4} maxLength={65536} disabled={frozen || busy || !!execution.pendingControl}/>}
-    {showNotice && <div className="message-session-notice"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg><span>{notice}</span>{canReplace && <button type="button" className="text-action" disabled={frozen || busy} onClick={() => setReplaceConfirm(true)}>新建工具会话</button>}</div>}
+    {showNotice && <div className="message-session-notice"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg><span>{notice}</span></div>}
+    <SessionDecisionPrompts decisions={sessionDecisions} conversation={conversation} onCommand={onCommand} messages={messages} superseded={superseded}/>
     {shownFailures.size > 0 && <ul className="execution-cli-errors" aria-label="成员报错">{[...shownFailures].map(([reason, ids]) =>
       <li key={reason}><strong>{[...ids].map(member).join("、")}</strong> · {reason}</li>)}</ul>}
     {terminal && <div className="message-execution-actions">
@@ -225,6 +279,5 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     {detailId && renderEvidence?.(detailId, readOnly, reasonShown)}
     <Text size="xs" title={execution.id}>已用 {execution.budget.calls}/{execution.budget.maxCalls} 次调用 · 本轮参与 {involvedCount} 人{independentRound ? "（主 Agent 直接完成）" : ""}{skippedCount ? ` · 跳过 ${skippedCount} 人` : ""} · 本轮用时 {formatElapsed(execution.budget.elapsedMs)}</Text></div>}
     {error && <Alert color="orange">{error}</Alert>}
-    <Modal opened={replaceConfirm} onClose={() => { if (!busy) setReplaceConfirm(false); }} title={`为 ${target?.name ?? "该成员"} 新建工具会话？`} size="var(--studio-dialog-confirm)" centered><Stack><Text size="sm">原工具会话当前无法读取。新会话将在下次发送时启用，旧工具内部的记忆可能无法保留；公开聊天记录与已授权的内容范围保留。当前消息不会自动重发。</Text><Group justify="flex-end"><Button variant="default" disabled={busy} onClick={() => setReplaceConfirm(false)}>保留原会话</Button><Button loading={busy} disabled={!canReplace || frozen} onClick={() => void replace()}>确认新建</Button></Group></Stack></Modal>
   </div>;
 }

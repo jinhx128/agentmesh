@@ -1,5 +1,6 @@
 import { createLegacyConversation } from './helpers/legacy-conversation.js';
 import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -53,18 +54,19 @@ async function fixture(body: (root: string) => Promise<void>, scenario = "normal
 const fs=require('node:fs'),path=require('node:path'),rl=require('node:readline'),crypto=require('node:crypto'),a=process.argv.slice(2),root=${JSON.stringify(root)};
 if(a.includes('--version')){console.log(fs.readFileSync(root+'/scenario','utf8')==='unsupported-version'?'1.5.6':'1.5.5');process.exit(0);}
 if(a.includes('--help')){console.log('acp --gemini-dir --app-data-dir '+(fs.readFileSync(root+'/scenario','utf8')==='unsupported-version'?'':'--agent ')+'--disable-telemetry --include-default-customizations --dangerously-skip-permissions --conversation --effort');process.exit(0);}
-const home=a[a.indexOf('--gemini-dir')+1],app=a[a.indexOf('--app-data-dir')+1],dir=path.join(home,app),scenario=fs.readFileSync(root+'/scenario','utf8');let session,model='gemini-fixture',effort='high';
+const home=a[a.indexOf('--gemini-dir')+1],app=a[a.indexOf('--app-data-dir')+1],dir=path.join(home,app),scenario=fs.readFileSync(root+'/scenario','utf8');let session,model='gemini-fixture',effort=scenario==='persistent-config'?'medium':'high';
 fs.mkdirSync(dir,{recursive:true,mode:0o700});
 function send(v){process.stdout.write(JSON.stringify({jsonrpc:'2.0',...v})+'\\n');}
 function config(){return [{id:'model',type:'select',currentValue:model,options:['gemini-fixture','claude-fixture'].map(value=>({value,name:value}))},...(model.startsWith('gemini')?[{id:'thought_level',type:'select',currentValue:effort,options:['low','medium','high'].map(value=>({value,name:value}))}]:[])];}
 rl.createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line),p=m.params||{};fs.appendFileSync(root+'/rpc.jsonl',JSON.stringify({method:m.method,params:p,home,cwd:process.cwd()})+'\\n');
 if(m.method==='initialize')return send({id:m.id,result:{protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.5'},agentCapabilities:{loadSession:true,promptCapabilities:{image:scenario!=='no-image'}}}});
-if(m.method==='session/new'){if(scenario==='auth-required')return send({id:m.id,error:{code:-32000,message:'Authentication required'}});session='agy-'+crypto.randomUUID();fs.writeFileSync(path.join(dir,session+'.json'),JSON.stringify({secret:''}));return send({id:m.id,result:{sessionId:session,models:{availableModels:[{modelId:'gemini-fixture-low',name:'Gemini Fixture'},{modelId:'claude-fixture',name:'Claude Fixture'}]},configOptions:config()}});}
-if(m.method==='session/load'){session=p.sessionId;const file=path.join(dir,session+'.json');return fs.existsSync(file)?send({id:m.id,result:{configOptions:config(),models:{availableModels:[{modelId:'gemini-fixture-low'},{modelId:'claude-fixture'}]}}}):send({id:m.id,error:{code:-32001,message:'missing session'}});}
+if(m.method==='session/new'){if(scenario==='auth-required')return send({id:m.id,error:{code:-32000,message:'Authentication required'}});session='agy-'+crypto.randomUUID();fs.writeFileSync(path.join(dir,session+'.json'),JSON.stringify({secret:''}));return send({id:m.id,result:{sessionId:session,models:{availableModels:[...(scenario==='persistent-config'?[{modelId:'gemini-fixture',name:'Gemini Fixture'}]:[]),{modelId:'gemini-fixture-low',name:'Gemini Fixture'},{modelId:'claude-fixture',name:'Claude Fixture'}]},configOptions:config()}});}
+if(m.method==='session/load'){session=p.sessionId;const file=path.join(dir,session+'.json');if(scenario==='persistent-config'&&fs.existsSync(file)){const saved=JSON.parse(fs.readFileSync(file,'utf8'));if(saved.model)model=saved.model;if(saved.effort)effort=saved.effort;}return fs.existsSync(file)?send({id:m.id,result:{configOptions:config(),models:{availableModels:[...(scenario==='persistent-config'?[{modelId:'gemini-fixture'}]:[]),{modelId:'gemini-fixture-low'},{modelId:'claude-fixture'}]}}}):send({id:m.id,error:{code:-32001,message:'missing session'}});}
 if(m.method==='session/set_model')return send({id:m.id,error:{code:-32602,message:'use config receipt'}});
 if(m.method==='session/set_config_option'){
 if(p.configId==='model'){if(!['gemini-fixture','claude-fixture'].includes(p.value))return send({id:m.id,error:{code:-32602,message:'base model only'}});model=p.value;}
 if(p.configId==='thought_level'&&scenario!=='ignored-config')effort=p.value;
+if(scenario==='persistent-config'&&session){const f=path.join(dir,session+'.json'),v=fs.existsSync(f)?JSON.parse(fs.readFileSync(f,'utf8')):{};v.model=model;v.effort=effort;fs.writeFileSync(f,JSON.stringify(v));}
 return send({id:m.id,result:{configOptions:config()}});}
 if(m.id===999&&!m.method){fs.writeFileSync(root+'/permission.json',JSON.stringify(m.result));return globalThis.pending();}
 if(m.method==='session/cancel'){fs.writeFileSync(root+'/cancelled','yes');return;}
@@ -100,8 +102,8 @@ function agyInvocation(provider: Awaited<ReturnType<typeof prepareConversationPr
 
 const outcome = (output: { stdout: string }) => nativeOutcome(profile.toolId, output.stdout);
 
-async function invoke(root: string, prompt: string, mode: "fresh" | "resume" = "fresh", sessionId = id, signal?: AbortSignal, images: ConversationImage[] = [], level: "read-only" | "workspace-write" | "full-access" = "full-access") {
-  const provider = await prepareConversationProvider(profile);
+async function invoke(root: string, prompt: string, mode: "fresh" | "resume" = "fresh", sessionId = id, signal?: AbortSignal, images: ConversationImage[] = [], level: "read-only" | "workspace-write" | "full-access" = "full-access", effort = profile.reasoningEffort, model = profile.model) {
+  const provider = await prepareConversationProvider({ ...profile, model, reasoningEffort: effort });
   const prepared = agyInvocation(provider, root, prompt, { mode, sessionId }, level, images);
   const child = spawn(prepared.command[0], prepared.command.slice(1), { cwd: root + "/private-cwd", env: { ...provider.execution.env, ...prepared.env }, stdio: ["pipe", "pipe", "pipe"] });
   let stdout = "", stderr = "";
@@ -126,6 +128,86 @@ test("agy ACP fresh and resume keep a private native ID, model and effort withou
   assert.equal(calls.filter(c => c.method === "session/load").length, 1);
   assert.ok(calls.some(c => c.method === "session/set_config_option" && c.params.value === "low"));
 }));
+
+test("agy resets a persisted thought_level when switching back to tool default", async () => fixture(async root => {
+  await nativeConversation(root, ["A"], async ({ api, client, executor, workspaceId: w, conversationId: c }) => {
+    const member = api.store.read(w, c).participants[0];
+    await client.command(w, c, { kind: "member.config", participantId: member.id, profile: { toolId: "antigravity-cli", model: "gemini-fixture", reasoningEffort: "high" } }, randomUUID(), api.store.read(w, c).revision);
+    await client.send(w, c, "FIRST"); await executor.tick(); await executor.idle();
+    assert.equal(api.store.read(w, c).turns!.at(-1)!.state, "succeeded", "first turn uses explicit high effort");
+    await client.command(w, c, { kind: "member.config", participantId: member.id, profile: { toolId: "antigravity-cli", model: "gemini-fixture", reasoningEffort: "none" } }, randomUUID(), api.store.read(w, c).revision);
+    await client.send(w, c, "SECOND"); await executor.tick(); await executor.idle();
+    assert.equal(api.store.read(w, c).turns!.at(-1)!.state, "succeeded");
+    const calls = rpc(root), writes = calls.filter(call => call.method === "session/set_config_option" && call.params.configId === "thought_level");
+    assert.ok(writes.some(call => call.params.value === "high"));
+    assert.equal(writes.at(-1)!.params.value, "medium", "resuming with none restores the captured tool default");
+    assert.equal(calls.filter(call => call.method === "session/prompt").length, 2);
+  });
+}, "persistent-config"));
+
+test("agy ACP default snapshots are model-bound and missing or corrupt snapshots fall back instead of keeping high", async () => fixture(async root => {
+  await nativeConversation(root, ["A"], async ({ api, client, executor, workspaceId: w, conversationId: c }) => {
+    const member = api.store.read(w, c).participants[0];
+    const configure = (effort: string) => client.command(w, c, { kind: "member.config", participantId: member.id,
+      profile: { toolId: "antigravity-cli", model: "gemini-fixture", reasoningEffort: effort } }, randomUUID(), api.store.read(w, c).revision);
+    const send = async (text: string) => { await client.send(w, c, text); await executor.tick(); await executor.idle(); assert.equal(api.store.read(w, c).turns!.at(-1)!.state, "succeeded"); };
+    const writes = () => rpc(root).filter(call => call.method === "session/set_config_option" && call.params.configId === "thought_level").map(call => call.params.value);
+    await configure("high"); await send("FIRST");
+    const file = findNamed(root, "acp-defaults.json");
+    assert.ok(file, "the fresh session records its tool default");
+    const saved = JSON.parse(readFileSync(file!, "utf8"));
+    assert.equal(saved.schemaVersion, 1);
+    assert.equal(saved.entries["antigravity-cli"]["gemini-fixture"]["default"].thought_level, "medium");
+    const variants: Array<string | undefined> = [undefined, "{broken", "x".repeat(20000),
+      JSON.stringify({ thought_level: "medium" }),
+      JSON.stringify({ schemaVersion: 1, entries: { "antigravity-cli": { "other-model": { default: { thought_level: "medium" } } } } }),
+      JSON.stringify({ schemaVersion: 1, entries: { "__proto__": { "gemini-fixture": { default: { thought_level: "high" } } } } }),
+      JSON.stringify({ schemaVersion: 1, entries: { "antigravity-cli": { "constructor": { "default": { thought_level: "high" } } } } })];
+    for (const [index, variant] of variants.entries()) {
+      if (variant === undefined) rmSync(file!, { force: true }); else writeFileSync(file!, variant);
+      await configure("high"); await send(`HIGH_${index}`);
+      await configure("none"); await send(`NONE_${index}`);
+      assert.equal(writes().at(-1), "low", `snapshot variant ${index} must not silently keep high`);
+    }
+  });
+}, "persistent-config"));
+
+test("agy fresh sessions use their own tool default instead of a stale stored snapshot", async () => fixture(async root => {
+  mkdirSync(root + "/owned", { recursive: true, mode: 0o700 });
+  writeFileSync(root + "/owned/acp-defaults.json", JSON.stringify({ schemaVersion: 1,
+    entries: { "antigravity-cli": { "gemini-fixture": { default: { thought_level: "high" } } } } }));
+  const result = outcome(await invoke(root, "hello", "fresh", id, undefined, [], "full-access", "none", "gemini-fixture"));
+  assert.equal(result.failure, undefined);
+  const writes = rpc(root).filter(call => call.method === "session/set_config_option" && call.params.configId === "thought_level").map(call => call.params.value);
+  assert.equal(writes.includes("high"), false, "a fresh session uses the default it just captured, not the stale snapshot");
+  const saved = JSON.parse(readFileSync(root + "/owned/acp-defaults.json", "utf8"));
+  assert.equal(saved.entries["antigravity-cli"]["gemini-fixture"]["default"].thought_level, "medium");
+}, "persistent-config"));
+
+test("agy ACP defaults write failure keeps its dedicated code on the delivery receipt", async () => fixture(async root => {
+  await nativeConversation(root, ["A"], async ({ api, client, executor, workspaceId: w, conversationId: c }) => {
+    const member = api.store.read(w, c).participants[0];
+    const bindingKey = createHash("sha256").update(JSON.stringify([realpathSync(root + "/workspace"), c, `${member.id}.control.1`])).digest("hex");
+    const state = path.join(root, "client-v1.provider-sessions", "antigravity-cli", bindingKey);
+    mkdirSync(state, { recursive: true, mode: 0o700 });
+    mkdirSync(path.join(state, "acp-defaults.json"), { mode: 0o700 });
+    await client.command(w, c, { kind: "member.config", participantId: member.id,
+      profile: { toolId: "antigravity-cli", model: "gemini-fixture", reasoningEffort: "low" } }, randomUUID(), api.store.read(w, c).revision);
+    await client.send(w, c, "FIRST"); await executor.tick(); await executor.idle();
+    const value = api.store.read(w, c);
+    const message = value.transport!.messages.filter(item => !item.senderParticipantId).at(-1)!;
+    assert.equal(message.attempts?.at(-1)?.code, "AGY_ACP_DEFAULTS_WRITE_FAILED");
+    assert.equal(rpc(root).filter(call => call.method === "session/prompt").length, 0);
+  });
+}, "persistent-config"));
+
+test("agy ACP default snapshot write failure is surfaced before prompting", async () => fixture(async root => {
+  mkdirSync(root + "/owned/acp-defaults.json");
+  const output = await invoke(root, "hello");
+  const result = outcome(output);
+  assert.equal(result.failure, "AGY_ACP_DEFAULTS_WRITE_FAILED");
+  assert.equal(rpc(root).filter(call => call.method === "session/prompt").length, 0);
+}, "normal"));
 
 for (const supported of [true, false]) test(`agy image prompt ${supported ? "includes actual image blocks" : "rejects a server without image capability"}`, async () => fixture(async root => {
   const image: ConversationImage = { mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/rZkAAAAASUVORK5CYII=" };
@@ -270,6 +352,14 @@ async function nativeConversation(root: string, names: string[], body: (f: {
       participants: names.map(name => ({ profileId: "direct", name, profile })) })).conversationId;
     await body({ api, client, executor, workspaceId: ws.id, conversationId });
   } finally { await executor.stop(); await service.close(); }
+}
+function findNamed(root: string, name: string): string | undefined {
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const file = path.join(root, entry.name);
+    if (entry.isFile() && entry.name === name) return file;
+    if (entry.isDirectory()) { const found = findNamed(file, name); if (found) return found; }
+  }
+  return undefined;
 }
 async function until(check: () => boolean) {
   const deadline = Date.now() + 7000;

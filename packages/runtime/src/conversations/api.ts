@@ -6,7 +6,9 @@ import type { RuntimeServiceContext } from "../service/types.js";
 import { ConversationStorage, type ConversationStorageOptions } from "./storage.js";
 import { prepareBindingRetry } from "./binding-retry.js";
 import { conversationMessageEvidence } from "./evidence.js";
-import { ConversationControlError as ApiError, applyMemberControl, assertConversationQuiescent, profileHash, memberRemovalImpact, replaceParticipantEpoch, requestConversationControl, conversationBusy } from "./lifecycle.js";
+import { ConversationControlError as ApiError, applyMemberControl, assertConversationQuiescent, profileHash, memberRemovalImpact, replaceParticipantEpoch, requestConversationControl, conversationBusy, applyPreviousConfiguration } from "./lifecycle.js";
+import { cancelSessionDecisionDelivery, pendingSessionDecisionForAttempt, pendingSessionDecisions, resolvePendingSessionDecisions, resolveSessionDecision, sessionDecisionViews, unresolvedSessionDecisions } from "./session-decisions.js";
+import { deliveryStatus } from "./member-queue.js";
 import { visibleConversationMessages } from "./context.js";
 import { attachmentAccess } from "./attachments.js";
 import { queueCoordinatedRetry } from "./coordinated-retry.js";
@@ -19,7 +21,10 @@ import { expandHistoryGrant, validateHistorySelection } from "./grants.js";
 import { approvalWaiting, deliverApproval, deliverQuestion, questionWaiting, type ApprovalDecision, type QuestionDecision } from "./approvals.js";
 import { commitConversationIntent } from "./intent-routing.js";
 import { applyWorkControl, queueWorkContinuation, acceptWorkResult } from "./work-controls.js";
-import { controlMessageExecution, resumeMessageExecutions, retryMessageExecution } from "./message-executions.js";
+import { controlMessageExecution, coordinatedExecutionRoot, durationForTurn, executionReservesClosing, queuedExecutionRetryCount, queuedWorkRetryCount, resumeMessageExecutions, retryMessageExecution } from "./message-executions.js";
+import { pendingWorkCalls, workBudgetLimit } from "./work-state.js";
+import { hasCancelledDecisionTask, pendingReviewCalls, reactivateWorkTasks } from "./work-status.js";
+import { abandonSessionDecision, abandonWorkSessionDecisions, settleOrphanedExecutionDecisions } from "./session-decision-cleanup.js";
 import { ConversationAttachmentStore } from "./attachment-store.js";
 import {handleWorkspaceFiles,validateWorkspaceReference,workspaceFileService}from"../workspaces/file-api.js";
 import {handleExecutionApi}from"../workspaces/execution-api.js";
@@ -100,7 +105,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     const limit = maxBytes + extraBytes - (reserveControlSpace ? Math.min(64 * 1024, Math.floor(maxBytes / 4)) : 0);
     if (Buffer.byteLength(JSON.stringify(conversation)) > limit) throw new ApiError(413, "CONVERSATION_LIMIT_REACHED");
   };
-  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, primaryCoordination: conversation.primaryCoordination ?? false, coordinatorAutoParticipation: conversation.coordinatorAutoParticipation ?? false, rebindOnRouteChange: conversation.rebindOnRouteChange ?? false, lastUserMessageId: lastUserMessage(conversation)?.id ?? null, editableMessageId: editableMessageId(conversation), messageRevisionStatus: messageRevisionStatus(conversation), capabilities: { routingVersions: [1, 2], messageRevisions: true }, primaryChange: primaryChangeStatus(conversation),
+  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, primaryCoordination: conversation.primaryCoordination ?? false, coordinatorAutoParticipation: conversation.coordinatorAutoParticipation ?? false, rebindOnRouteChange: conversation.rebindOnRouteChange ?? false, lastUserMessageId: lastUserMessage(conversation)?.id ?? null, editableMessageId: editableMessageId(conversation), messageRevisionStatus: messageRevisionStatus(conversation), capabilities: { routingVersions: [1, 2], messageRevisions: true }, sessionDecisions: sessionDecisionViews(conversation), primaryChange: primaryChangeStatus(conversation),
     requestClosures: [...(conversation.executions ?? []).filter(e => !e.manualClose && !["completed", "cancelled"].includes(e.state)).map(e => ({ executionId: e.id, expectedRequestRevision: e.revision, messageId: e.rootMessageId, ...requestCloseStatus(conversation, { executionId: e.id }, store.root) })),
       ...(conversation.work ?? []).filter(w => !w.manualClose && !["completed", "cancelled"].includes(w.goal.state)).map(w => ({ workItemId: w.goal.id, expectedRequestRevision: w.goal.revision, messageId: w.authority.originMessageId, ...requestCloseStatus(conversation, { workItemId: w.goal.id }, store.root) }))].map(({ turnProofs: _proofs, ...safe }) => safe),
     ...(conversation.transport ? { transport: { queue: conversation.transport.queue,
@@ -495,6 +500,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (command.durationMs === DEFAULT_REQUEST_DURATION_MS) delete value.requestDurationMs; else value.requestDurationMs = command.durationMs;
           } else if (command.kind === "primary.set" || command.kind === "member.remove" || command.kind === "work.handoff") {
             applyMemberControl(value, command, envelope.requestId);
+            if (command.kind === "work.handoff") abandonWorkSessionDecisions(value, command.workItemId);
           } else if (command.kind === "work.control") {
             applyWorkControl(value, command);
           } else if (command.kind === "execution.retryCoordinated") {
@@ -523,6 +529,47 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             const work = value.work?.find(work=>work.goal.id===command.workItemId),task = work?.tasks.find(task=>task.id===command.taskId);
             if (!work || !task || !work.taskInputs?.[task.id]) throw new ApiError(404,"TASK_NOT_FOUND");
             if (["completed","failed","cancelled"].includes(work.goal.state) || task.revision !== command.expectedTaskRevision || task.state !== "done" || !value.participants.some(member=>member.id===command.reviewerParticipantId&&member.enabled)) throw new ApiError(409,"TASK_REVIEW_STALE");
+            const existingClosing = work.closingMessageId ? transport.messages.find(message => message.id === work.closingMessageId) : undefined;
+            const liveClosing = !!existingClosing && ["running","unknown"].includes(existingClosing.status)
+              && !!value.turns?.some(turn => turn.messageId === existingClosing.id && ["starting","running","unknown"].includes(turn.state));
+            const pendingCalls = pendingWorkCalls(value, work);
+            const remainingNow = work.goal.budget.maxCalls - work.goal.budget.chargedCalls;
+            const remainingWithRefund = remainingNow + (liveClosing ? 1 : 0);
+            const neededCalls = pendingCalls.total + 2;
+            if (remainingWithRefund < neededCalls || work.goal.budget.activeElapsedMs >= work.goal.budget.activeDurationMs) throw new ApiError(409,"WORK_BUDGET_EXHAUSTED");
+            const reliesOnRefund = liveClosing && remainingNow < neededCalls;
+            const priorDispatchMessageId = work.taskInputs[task.id].dispatchMessageId;
+            if (work.closingMessageId) {
+              if (existingClosing) {
+                if (reliesOnRefund) {
+                  work.reviewSnapshots = [...(work.reviewSnapshots ?? []).filter(item => item.closingMessageId !== existingClosing.id),
+                    { closingMessageId: existingClosing.id, taskId: task.id, task: structuredClone(task), dispatchMessageId: priorDispatchMessageId }].slice(-32);
+                }
+                work.retiredClosingMessageIds = [...new Set([...(work.retiredClosingMessageIds ?? []), existingClosing.id])].slice(-100);
+                if (existingClosing.runtime === "read-result") work.closingEvidenceIds = [...new Set([...(work.closingEvidenceIds ?? []), existingClosing.id])];
+                if (existingClosing.status === "queued") existingClosing.status = "cancelled";
+                if (existingClosing.status === "succeeded" && work.resultMessageId
+                  && existingClosing.deliveries?.some(delivery => delivery.outputMessageId === work.resultMessageId)) work.resultMessageId = null;
+                for (const record of unresolvedSessionDecisions(value).filter(item => item.workItemId === work.goal.id && item.messageId === existingClosing.id)) {
+                  cancelSessionDecisionDelivery(value, record);
+                  resolveSessionDecision(value, record.id, "cancelled", "cancel");
+                }
+              }
+              work.closingMessageId = null;
+            }
+            delete work.pendingSupplementState;
+            if (!hasCancelledDecisionTask(work)) {
+              if (work.goal.state === "ready_for_user" || work.goal.state === "waiting_user") {
+                if (work.goal.state === "waiting_user" && (work.supplements ?? []).some(item => item.state === "pending"
+                  && transport.messages.some(message => message.id === item.messageId))) {
+                  work.pendingSupplementState ??= work.goal.state;
+                  reactivateWorkTasks(value, work, { awaitingSupplement: true });
+                }
+                work.goal.state = "active"; work.goal.revision++;
+              }
+              if (work.conversationSuspendedState) work.conversationSuspendedState = "active";
+              if (work.workSuspendedState) work.workSuspendedState = "active";
+            }
             task.reviewerId=command.reviewerParticipantId;task.state="in_review";task.acceptance=null;task.revision++;work.taskInputs[task.id].dispatchMessageId=null;
           } else if (command.kind === "intent.submit") {
             if (value.pendingControl?.kind === "delete") throw new ApiError(409, "CONVERSATION_DELETING");
@@ -570,16 +617,126 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (!target) throw new ApiError(404, "PARTICIPANT_NOT_FOUND");
             if (command.profile.toolId !== target.toolId) throw new ApiError(409, "PARTICIPANT_TOOL_FIXED");
             if (command.expectedEpoch !== undefined && command.expectedEpoch !== target.sessionEpoch) throw new ApiError(409, "SESSION_EPOCH_CONFLICT");
-            const hasSession = value.providerSessionBindings.some(binding => binding.participantId === target.id && binding.epoch === target.sessionEpoch)
-              || value.turns?.some(turn => turn.participantId === target.id && turn.epoch === target.sessionEpoch);
-            if (hasSession && (command.replaceSession !== true || command.expectedEpoch === undefined)) throw new ApiError(409, "SESSION_REPLACEMENT_CONFIRMATION_REQUIRED");
             if (!options.validateProfile) throw new ApiError(503, "PROFILE_UNAVAILABLE");
             let profile: ConversationProfile;
             try { profile = await options.validateProfile(command.profile); }
             catch (error) { const failure = conversationProfileFailure(error); throw new ApiError(failure.status, failure.code); }
             if (profile.toolId !== target.toolId) throw new ApiError(409, "PARTICIPANT_TOOL_FIXED");
-            target.pendingConfig = { profile, revision: (target.pendingConfig?.revision ?? target.configRevision ?? 0) + 1,
-              hash: profileHash(profile), expectedEpoch: target.sessionEpoch, replaceSession: command.replaceSession === true };
+            const hasSession = value.providerSessionBindings.some(binding => binding.participantId === target.id && binding.epoch === target.sessionEpoch)
+              || value.turns?.some(turn => turn.participantId === target.id && turn.epoch === target.sessionEpoch);
+            if (command.replaceSession === true && hasSession && command.expectedEpoch === undefined) throw new ApiError(409, "SESSION_REPLACEMENT_CONFIRMATION_REQUIRED");
+            const hash = profileHash(profile);
+            const samePending = target.pendingConfig?.hash === hash && target.pendingConfig.expectedEpoch === target.sessionEpoch && command.replaceSession !== true;
+            const beforeKey = JSON.stringify([target.pendingConfig?.hash, target.pendingConfig?.revision, target.pendingConfig?.replaceSession, target.configHash]);
+            const priorDecisions = unresolvedSessionDecisions(value).filter(record => record.participantId === target.id);
+            if (samePending) { /* Saving the already pending configuration is idempotent. */ }
+            else if (hash === target.configHash && target.profile && command.replaceSession !== true) delete target.pendingConfig;
+            else target.pendingConfig = { profile, revision: Math.max((target.pendingConfig?.revision ?? 0) + 1, (target.configRevision ?? 0) + 1),
+              hash, expectedEpoch: target.sessionEpoch, replaceSession: command.replaceSession === true };
+            if (beforeKey !== JSON.stringify([target.pendingConfig?.hash, target.pendingConfig?.revision, target.pendingConfig?.replaceSession, target.configHash])) {
+              for (const record of priorDecisions) abandonSessionDecision(value, record, "superseded", "supersede");
+              resolvePendingSessionDecisions(value, target.id, "superseded");
+            }
+          } else if (command.kind === "sessionDecision.answer") {
+            const message = transport.messages.find(item => item.id === command.messageId);
+            const member = value.participants.find(participant => participant.id === command.participantId && participant.enabled);
+            const turn = value.turns?.find(item => item.id === command.attemptId && item.messageId === command.messageId && item.participantId === command.participantId);
+            const delivery = message?.deliveries?.find(item => item.participantId === command.participantId && item.turnId === command.attemptId);
+            const attempt = message?.attempts?.find(item => item.id === command.attemptId);
+            if (!message || !member || !turn || !delivery || !attempt) throw new ApiError(404, "SESSION_DECISION_NOT_FOUND");
+            const pending = pendingSessionDecisionForAttempt(value, command.attemptId);
+            if (!pending || pending.messageId !== message.id || pending.participantId !== member.id) throw new ApiError(409, "SESSION_DECISION_NOT_PENDING");
+            if (attempt.state !== "failed" || delivery.state !== "failed" || turn.state !== "failed" || attempt.code !== pending.failureCode)
+              throw new ApiError(409, "SESSION_DECISION_NOT_PENDING");
+            if (value.state !== "active" || value.pendingControl || transport.queue.frozen) throw new ApiError(409, "CONVERSATION_NOT_ACTIVE");
+            if (command.expectedEpoch !== member.sessionEpoch || member.sessionEpoch !== pending.epoch || member.sessionEpoch !== turn.epoch) throw new ApiError(409, "SESSION_EPOCH_CONFLICT");
+            if (member.pendingConfig || !member.profile || member.configHash !== pending.profileHash || member.configRevision !== pending.configRevision
+              || turn.profileHash !== pending.profileHash || turn.configRevision !== pending.configRevision) throw new ApiError(409, "SESSION_DECISION_STALE");
+            if (pending.executionId) {
+              const execution = value.executions?.find(item => item.id === pending.executionId);
+              if (!execution || turn.executionId !== execution.id || ["completed", "failed", "cancelled"].includes(execution.state)) throw new ApiError(409, "SESSION_DECISION_STALE");
+              if (execution.pendingControl) throw new ApiError(409, "EXECUTION_RETRY_UNSAFE");
+              if (command.decision === "replace" && execution.state === "paused") throw new ApiError(409, "EXECUTION_NOT_ACTIVE");
+              if (command.decision === "replace") {
+                const coordinated = !!coordinatedExecutionRoot(value, execution);
+                const closing = execution.closingMessageId === message.id;
+                const limit = coordinated && !closing && executionReservesClosing(execution) ? Math.max(0, execution.budget.maxCalls - 1) : execution.budget.maxCalls;
+                const abandoned = unresolvedSessionDecisions(value).filter(item => item.participantId === member.id && item.id !== pending.id).map(item => item.messageId);
+                const queued = queuedExecutionRetryCount(value, execution, [message.id, ...abandoned]);
+                if (execution.budget.calls + queued >= limit || execution.budget.elapsedMs >= execution.budget.maxDurationMs
+                  || (coordinated && !closing && executionReservesClosing(execution) && !durationForTurn(value, execution, message))) throw new ApiError(409, "EXECUTION_BUDGET_EXHAUSTED");
+              }
+            }
+            if (pending.workItemId) {
+              const work = value.work?.find(item => item.goal.id === pending.workItemId);
+              if (!work || ["completed", "failed", "cancelled"].includes(work.goal.state)) throw new ApiError(409, "SESSION_DECISION_STALE");
+              if (command.decision === "replace" && ((work.goal.state !== "active" && !(work.goal.state === "waiting_user" && work.closingMessageId === message.id)) || work.pendingControl)) throw new ApiError(409, "WORK_NOT_ACTIVE");
+              if (command.decision === "replace") {
+                const supplementSource = (work.supplements ?? []).some(item => item.messageId === message.id);
+                const pendingReviews = pendingReviewCalls(value, work);
+                const canFoldIntoClosing = supplementSource
+                  && work.tasks.every(task => task.state === "done" || (task.state === "in_review" && !!work.taskInputs?.[task.id]?.resultMessageId))
+                  && work.goal.budget.chargedCalls + pendingReviews + 1 <= work.goal.budget.maxCalls;
+                const closingReserve = work.closingMessageId === message.id || canFoldIntoClosing;
+                const limit = workBudgetLimit(work, closingReserve);
+                const abandoned = unresolvedSessionDecisions(value).filter(item => item.participantId === member.id && item.id !== pending.id).map(item => item.messageId);
+                let queued = queuedWorkRetryCount(value, work, [message.id, ...abandoned]);
+                if (turn.reviewTask) {
+                  const supplementRetries = (work.supplements ?? []).filter(item => item.state === "pending").map(item => item.messageId)
+                    .filter(id => value.transport?.messages.some(item => item.id === id && item.status === "queued" && (item.attempts?.length ?? 0) > 0));
+                  if (supplementRetries.length) queued = queuedWorkRetryCount(value, work, [message.id, ...abandoned, ...supplementRetries]);
+                }
+                if (work.goal.budget.chargedCalls + queued >= limit
+                  || work.goal.budget.activeElapsedMs >= work.goal.budget.activeDurationMs) throw new ApiError(409, "WORK_BUDGET_EXHAUSTED");
+              }
+            }
+            if (command.decision === "replace") {
+              for (const record of unresolvedSessionDecisions(value).filter(item => item.participantId === member.id && item.id !== pending.id)) {
+                abandonSessionDecision(value, record, "superseded", "cancel");
+              }
+              replaceParticipantEpoch(value, member.id, turn.epoch);
+              let retireClosing = false;
+              if (turn.workItemId) {
+                const work = value.work?.find(item => item.goal.id === turn.workItemId);
+                if (work?.closingMessageId === message.id) {
+                  const unreadSupplement = (work.supplements ?? []).some(item => item.state === "pending" && !message.inputMessageIds?.includes(item.messageId));
+                  const availableCalls = work.goal.budget.maxCalls - work.goal.budget.chargedCalls;
+                  if (unreadSupplement && availableCalls < 2) {
+                    // Not enough budget to replay the stale closing and then close again: retire it and
+                    // preserve any confirmed tool evidence for the fresh closing that follows.
+                    if (message.runtime === "read-result") work.closingEvidenceIds = [...new Set([...(work.closingEvidenceIds ?? []), message.id])];
+                    retireClosing = true; work.closingMessageId = null;
+                  }
+                  if (work.goal.state === "waiting_user" && !work.pendingControl) { work.goal.state = "active"; work.goal.revision++; }
+                } else if (work && turn.taskId) {
+                  const task = work.tasks.find(item => item.id === turn.taskId);
+                  if (task && task.revision === turn.taskRevision) task.state = turn.reviewTask ? "in_review" : "ready";
+                }
+              }
+              if (turn.executionId) {
+                const execution = value.executions?.find(item => item.id === turn.executionId);
+                if (execution) {
+                  if (turn.delegationId) {
+                    const edge = execution.delegations.find(item => item.id === turn.delegationId);
+                    if (edge && !["done", "failed", "cancelled"].includes(edge.state)) edge.state = turn.reviewTask ? "reviewing" : "queued";
+                  } else if (execution.state === "waiting") { execution.state = "active"; delete execution.waitingReason; execution.revision++; }
+                }
+              }
+              message.deliveries = (message.deliveries ?? []).filter(item => !(item.participantId === member.id && item.turnId === turn.id));
+              message.status = retireClosing ? "cancelled" : deliveryStatus(message);
+              resolveSessionDecision(value, pending.id, "answered", "replace");
+            } else {
+              const otherDecisions = pending.previousConfig
+                ? unresolvedSessionDecisions(value).filter(item => item.participantId === member.id && item.id !== pending.id) : [];
+              const rolledBack = pending.previousConfig ? applyPreviousConfiguration(value, member.id, pending.previousConfig) : false;
+              // Settle the answered choice itself first; a rollback also invalidates every other choice
+              // of this member, which must not vanish just because the member revision advanced.
+              abandonSessionDecision(value, pending, "answered", "cancel", "cancel", !rolledBack);
+              for (const record of otherDecisions) abandonSessionDecision(value, record, "superseded", "supersede");
+              if (rolledBack) resolvePendingSessionDecisions(value, member.id, "superseded");
+              settleOrphanedExecutionDecisions(value);
+            }
+            messageId = message.id;
           } else if (command.kind === "attachment.add") {
             if (value.attachments?.some(attachment => attachment.id === command.attachment.id)) throw new ApiError(409, "ATTACHMENT_EXISTS");
             const participants = new Set(value.participants.filter(participant => participant.enabled).map(participant => participant.id));
@@ -611,7 +768,9 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             const replacements = new Map(command.replaceSessions?.map(item => [item.participantId, item.expectedEpoch]) ?? []);
             if (affected.some(participant => replacements.get(participant.id) !== participant.sessionEpoch)) throw new ApiError(409, "SESSION_REPLACEMENT_REQUIRED");
             if (replacements.size !== affected.length || replacements.size !== (command.replaceSessions?.length ?? 0)) throw new ApiError(400, "INVALID_SESSION_REPLACEMENTS");
+            const priorDecisions = unresolvedSessionDecisions(value).filter(record => affected.some(participant => participant.id === record.participantId));
             for (const participant of affected) replaceParticipantEpoch(value, participant.id, participant.sessionEpoch);
+            for (const record of priorDecisions) abandonSessionDecision(value, record, "superseded", "supersede");
             attachment.permissions = command.permissions.map(permission => ({ ...permission, epoch: value.participants.find(p => p.id === permission.participantId)!.sessionEpoch, revision: attachment.permissionRevision + 1 })); attachment.permissionRevision++;
           } else if (command.kind === "history.grant") {
             const participant = value.participants.find(p => p.id === command.participantId && p.enabled);
@@ -646,6 +805,9 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           } else if (command.kind === "retry") {
             const message = transport.messages.find(message => message.id === command.messageId);
             if (!message) throw new ApiError(404, "NOT_FOUND");
+            const recipients = new Set(message.effectiveParticipantIds ?? message.addressedParticipantIds);
+            if (pendingSessionDecisions(value).some(item => item.messageId === message.id || recipients.has(item.participantId) || item.participantId === command.replacement?.participantId))
+              throw new ApiError(409, "SESSION_DECISION_PENDING");
             if (!conversationMessageEvidence(value, message).canRetry) throw new ApiError(409, "RETRY_REQUIRES_UNSPAWNED");
             await prepareBindingRetry(store, value, message, command.replacement, options);
             retryMessageExecution(value, message);
@@ -662,6 +824,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
               resumeMessageExecutions(value);
               for (const work of value.work ?? []) {
                 if (work.goal.state !== "paused" || !work.conversationSuspendedState) continue;
+                if (work.workSuspendedState) { delete work.conversationSuspendedState; continue; }
                 work.goal.state = work.conversationSuspendedState; work.goal.revision++;
                 delete work.conversationSuspendedState;
                 if (work.goal.state === "active") queueWorkContinuation(value, work);

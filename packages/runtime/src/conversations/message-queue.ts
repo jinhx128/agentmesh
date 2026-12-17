@@ -1,6 +1,7 @@
 import type { Conversation, ConversationCommand } from "@agentmesh/core";
 import { ConversationControlError } from "./lifecycle.js";
 import { applyWorkControl } from "./work-controls.js";
+import { rollbackSupplementGates } from "./work-status.js";
 
 /** Runs inside the same serialized transaction as classification and member turn claims. */
 export function changeQueuedMessage(value: Conversation, command: Extract<ConversationCommand, { kind: "message.edit" | "message.cancel" }>): void {
@@ -40,12 +41,35 @@ export function changeQueuedMessage(value: Conversation, command: Extract<Conver
     }
   }
   if (work && !isOrigin) {
+    // A queued work message that already references this user supplement must not keep sending
+    // withdrawn text or a stale revision after the supplement is cancelled or edited.
+    for (const other of value.transport?.messages ?? []) {
+      if (other.id !== message.id && other.workItemId === work.goal.id && other.internal && other.status === "queued"
+        && other.inputMessageIds?.includes(message.id)) {
+        other.inputMessageIds = other.inputMessageIds.filter(id => id !== message.id);
+        // A queued closing/continuation created for this supplement is not independent work.
+        if (!other.taskId && other.runtime !== "read-result") {
+          other.status = "cancelled";
+          if (work.closingMessageId === other.id) work.closingMessageId = null;
+        }
+      }
+    }
     for (const supplement of work.supplements ?? []) if (supplement.messageId === message.id && supplement.state === "pending") supplement.state = "undelivered";
+    if (!(work.supplements ?? []).some(item => item.state === "pending" && item.messageId !== message.id)) rollbackSupplementGates(value, work);
+    const admittedReview = work.tasks.some(task => task.state === "in_review" && !!task.reviewerId && !work.taskInputs?.[task.id]?.cancelledDecision);
     const otherPending = work.supplements?.some(item => item.state === "pending")
-      || value.transport?.messages.some(other => other.id !== message.id && other.workItemId === work.goal.id && ["queued", "running"].includes(other.status))
-      || value.turns?.some(turn => turn.workItemId === work.goal.id && ["starting", "running", "unknown"].includes(turn.state));
+      // Suspended continuations queued before this supplement existed are not new work started by it.
+      || value.transport?.messages.some(other => other.id !== message.id && other.workItemId === work.goal.id
+        && ["queued", "running"].includes(other.status) && other.sequence > message.sequence)
+      || value.turns?.some(turn => turn.workItemId === work.goal.id && ["starting", "running", "unknown"].includes(turn.state)
+        && (value.transport?.messages.find(item => item.id === turn.messageId)?.sequence ?? 0) > message.sequence)
+      || admittedReview;
     if (!otherPending && work.pendingSupplementState) {
       if (work.goal.state === "active" && !work.pendingControl) { work.goal.state = work.pendingSupplementState; work.goal.revision++; }
+      else if (work.goal.state === "paused" && work.workSuspendedState === "active") work.workSuspendedState = work.pendingSupplementState;
+      else if (work.goal.state === "paused" && work.conversationSuspendedState === "active") work.conversationSuspendedState = work.pendingSupplementState;
+      delete work.pendingSupplementState;
+    } else if (admittedReview && !work.supplements?.some(item => item.state === "pending")) {
       delete work.pendingSupplementState;
     }
   }

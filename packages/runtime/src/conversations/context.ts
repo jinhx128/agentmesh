@@ -67,11 +67,23 @@ export function causalConversationMessages(value: Conversation, participantId: s
   const messages = value.transport?.messages ?? [], byId = new Map(messages.map(message => [message.id, message]));
   const source = requiredMessageId ? byId.get(requiredMessageId) : undefined;
   const execution = source?.executionId ? value.executions?.find(e => e.id === source.executionId && !["completed", "failed", "cancelled"].includes(e.state)) : undefined;
+  const workContinuation = !!source?.internal && !!source.workItemId;
   const cutoff = source ? queueSequence(value, source) : Infinity;
   const origins = new Map(messages.flatMap(message => (message.deliveries ?? []).flatMap(delivery => delivery.outputMessageId ? [[delivery.outputMessageId, message] as const] : [])));
+  // Outputs of retired closing calls stay as evidence on the transcript, but they must not feed
+  // the replacement closing's own context; other messages keep their normal history access.
+  const retiredClosingOutputs = new Set<string>();
+  const sourceWork = source?.workItemId ? value.work?.find(work => work.goal.id === source.workItemId) : undefined;
+  if (source && sourceWork && sourceWork.closingMessageId === source.id) {
+    for (const id of sourceWork.retiredClosingMessageIds ?? []) {
+      for (const delivery of byId.get(id)?.deliveries ?? []) if (delivery.outputMessageId) retiredClosingOutputs.add(delivery.outputMessageId);
+    }
+  }
   const causalMemo = new Map<string, boolean>();
   const causal = (message: Message, seen = new Set<string>()): boolean => {
     if (!source || message.id === source.id || message.sequence <= Math.min(source.sequence, cutoff)) return true;
+    // A work continuation explicitly carries pending supplements submitted after the original request.
+    if (workContinuation && source?.inputMessageIds?.includes(message.id)) return true;
     if ((message.internal || message.executionId && !message.senderParticipantId) && message.sequence <= source.sequence && queueSequence(value, message) <= cutoff) return true;
     if (causalMemo.has(message.id)) return causalMemo.get(message.id)!;
     const origin = origins.get(message.id);
@@ -81,7 +93,10 @@ export function causalConversationMessages(value: Conversation, participantId: s
     causalMemo.set(message.id, allowed); return allowed;
   };
   // A reply may be appended after an already queued request. Include prior replies, never future requests.
-  return visibleConversationMessages(value, participantId).filter(message => !replaced.has(message.id) && (message.status !== "cancelled" || execution && (message.id === execution.rootMessageId || message.executionId === execution.id))
+  return visibleConversationMessages(value, participantId).filter(message => !retiredClosingOutputs.has(message.id) && !replaced.has(message.id)
+    && !(message.internal && message.status === "cancelled" && !source?.inputMessageIds?.includes(message.id))
+    && (message.status !== "cancelled" || execution && (message.id === execution.rootMessageId || message.executionId === execution.id)
+      || workContinuation && source?.inputMessageIds?.includes(message.id))
     && (!message.intentStatus || message.intentStatus === "classified" || message.id === requiredMessageId) && causal(message));
 }
 

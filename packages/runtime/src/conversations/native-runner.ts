@@ -29,6 +29,7 @@ import type { WorkerUsage } from "./native/protocol.js";
 import { LiveUsage, storedUsage } from "./native/usage.js";
 import { nativeNetworkPlan, nativeWebAllowed } from "./native/launch.js";
 import { acquireWorkspaceWrite, workspaceHolders, type WorkspaceWriter } from "./native/workspace-lock.js";
+import { SESSION_DECISION_CODES, openCodeSwitchUnsupported, type SessionDecisionCode } from "./session-decisions.js";
 
 export function executionBindingEpochGuard(conversation:{providerSessionBindings?:Array<{participantId:string;channel:"control"|"execution";epoch:number;executionEpoch?:number}>},turn:{participantId:string;channel:"control"|"execution";epoch:number;executionEpoch?:number}):string|null{
   if(turn.channel!=="execution")return null;
@@ -41,6 +42,11 @@ export const toolLabel = (toolId: string) => ({ "codex-cli": "Codex", "claude-co
 export function nativeStateDirectory(authority: string, toolId: string, bindingKey: string): string {
   if (!/^[a-f0-9]{64}$/.test(bindingKey) || !/^[a-z0-9-]+$/.test(toolId)) throw new Error("NATIVE_STATE_INVALID");
   return storageDirectory(realpathSync(path.dirname(authority)), [path.basename(authority) + ".provider-sessions", toolId, bindingKey], true);
+}
+
+/** A missing native session is safe to resend only after the process exited and no prompt was consumed. */
+export function preSendSessionGone(sessionGone: boolean, exited: boolean, promptSent: boolean | undefined): boolean {
+  return sessionGone && exited && promptSent !== true;
 }
 
 export class NativeConversationRunner implements ConversationTurnRunner {
@@ -72,7 +78,8 @@ export class NativeConversationRunner implements ConversationTurnRunner {
           causeHash: createHash("sha256").update(error instanceof Error ? error.message : String(error)).digest("hex") }));
       } catch { /* Diagnostic failure must never change invocation ownership or retry safety. */ }
     };
-    const failure = (code: string, cliError?: string): ConversationTurnResult => ({ state: "failed", code, text: "", unspawned: true, startedAt: null, endedAt: new Date().toISOString(), ...(cliError ? { cliError } : {}) });
+    const failure = (code: string, cliError?: string): ConversationTurnResult => ({ state: "failed", code, text: "", unspawned: true, startedAt: null, endedAt: new Date().toISOString(),
+      ...(code === "NATIVE_PROFILE_SWITCH_UNSUPPORTED" || code === "NATIVE_BINDING_MISSING" ? { safeToRetry: true } : {}), ...(cliError ? { cliError } : {}) });
     // A running provider reports its context use as messages arrive; publish it at a bounded rate so
     // the person sees it move without writing the conversation once per token report.
     const meter = new LiveUsage();
@@ -101,6 +108,13 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const activity = await this.api.store.activityRoot(conversation.workspaceId), root = storageDirectory(activity, ["conversation-sessions"], true);
       sessions = new RoomMemberSessionStore(workspace.path, { directory: root });
       const prior = conversation.providerSessionBindings.find(binding => binding.participantId === turn.participantId && binding.channel === turn.channel && binding.epoch === turn.epoch && (turn.channel !== "execution" || binding.executionEpoch === turn.executionEpoch));
+      // OpenCode encodes the service provider in its model ID. Judge against the provider that the
+      // native binding actually accepted, not the last failed turn: otherwise one rejection would
+      // poison the comparison for every later attempt.
+      if (openCodeSwitchUnsupported(conversation, { participantId: turn.participantId, channel: turn.channel, epoch: turn.epoch,
+        ...(turn.channel === "execution" ? { executionEpoch: turn.executionEpoch } : {}), excludeTurnId: turn.id, profile: turn.profile }, !!prior)) {
+        return failure("NATIVE_PROFILE_SWITCH_UNSUPPORTED", "OpenCode 当前工具会话不能在同一会话内切换到其他服务商的模型，需要新建工具会话后继续。");
+      }
       // Every member works in the conversation's real execution root, as it would when the CLI is run there.
       const executionCwd = realpathSync(files.root(conversation.workspaceId).path);
       stage = "provider.route";
@@ -320,6 +334,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       // The provider refused the request (quota, access); the member's session is still intact for a retry.
       if (!code && state === "failed" && /本周期的配额已用完|quota (?:exceeded|exhausted)/i.test(stdout)) code = "PROVIDER_QUOTA_EXHAUSTED";
       if (!code && state === "failed" && outcome.failure === "PROVIDER_AUTH_REQUIRED") code = "PROVIDER_AUTH_REQUIRED";
+      if (!code && state === "failed" && outcome.failure && /^(?:OPENCODE|AGY)_(?:MODEL|EFFORT)_UNSUPPORTED$|^(?:OPENCODE|AGY)_AGENT_(?:UNSUPPORTED|UNAVAILABLE)$|^(?:OPENCODE|AGY)_ACP_(?:LOAD_FAILED|CONFIG_NOT_APPLIED|CONFIG_INVALID|UNSUPPORTED|DEFAULTS_WRITE_FAILED)$/.test(outcome.failure)) code = outcome.failure;
       // The member's original session is gone: report it instead of starting over without its memory.
       if (!code && state === "failed" && claim.mode === "resume" && exited && outcome.failure === "SESSION_NOT_FOUND") code = "NATIVE_SESSION_UNAVAILABLE";
       if (!code && state !== "succeeded") code = state === "unknown" ? "WAITING_RECONCILE" : output.timedOut ? "timeout" : output.cancelled ? "cancelled" : /safeguards flagged/.test(stdout) ? "PROVIDER_POLICY_REJECTED" : "PROVIDER_FAILED";
@@ -335,13 +350,18 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       }
       stage = "binding.settle";
       const spawned = output.spawned;
-      await sessions.settle(claim, state === "succeeded" || reusable ? "ready" : !spawned || sessionGone && exited || (exited && !outcome.sessionId && claim.mode === "fresh") ? "unspawned" : "blocked"); claim = undefined;
+      const safeSessionGone = preSendSessionGone(sessionGone, exited, outcome.promptSent);
+      await sessions.settle(claim, state === "succeeded" || reusable ? "ready" : !spawned || safeSessionGone && exited || (exited && !outcome.sessionId && claim.mode === "fresh") ? "unspawned" : "blocked"); claim = undefined;
       const cliError = (state === "failed" || state === "unknown") && spawned
         ? cliFailureDetail(turn.profile.toolId, output, provider.execution.env) ?? (outcome.failure && outcome.failure !== "PROVIDER_AUTH_REQUIRED" ? outcome.failure : undefined)
           ?? (code === "PROVIDER_FAILED" ? output.signal ? `进程收到 ${output.signal} 信号后退出（未取得可展示的错误文本）` : output.exitCode !== null ? `进程以退出码 ${output.exitCode} 结束（未取得可展示的错误文本）` : undefined : undefined)
         : undefined;
-      return { state, code, text, ...(cliError && { cliError }), unspawned: !spawned || sessionGone, startedAt: sessionGone ? null : output.startedAt, endedAt: output.closeConfirmed ? output.settledAt : null,
-        ...(outcome.tools.length ? { tools: outcome.tools } : {}), ...(workOutput ? { workOutput } : {}), ...(toolResults ? { toolResults } : {}), ...(pausedMs ? { pausedMs } : {}), ...(waited ? { waitedMs: waited } : {}), ...(outcome.usage ? { usage: outcome.usage } : {}) };
+      const decisionSafe = code !== null && SESSION_DECISION_CODES.includes(code as SessionDecisionCode) && code === "NATIVE_SESSION_UNAVAILABLE" && safeSessionGone;
+      // OpenCode bound a native session even when the business reply failed validation or the turn was cancelled.
+      const sessionAccepted = turn.profile.toolId === "opencode-cli" && !!outcome.sessionId && !sessionGone && exited
+        && (state === "succeeded" || state === "cancelled" || reusable) && !["unknown"].includes(state);
+      return { state, code, text, ...(cliError && { cliError }), unspawned: !spawned || safeSessionGone, startedAt: safeSessionGone ? null : output.startedAt, endedAt: output.closeConfirmed ? output.settledAt : null,
+        ...(decisionSafe ? { safeToRetry: true } : {}), ...(sessionAccepted ? { sessionAccepted: true } : {}), ...(outcome.tools.length ? { tools: outcome.tools } : {}), ...(workOutput ? { workOutput } : {}), ...(toolResults ? { toolResults } : {}), ...(pausedMs ? { pausedMs } : {}), ...(waited ? { waitedMs: waited } : {}), ...(outcome.usage ? { usage: outcome.usage } : {}) };
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
       const code = error instanceof MemberSessionBindingError ? error.code : error instanceof RouteConfigUnreadableError ? error.code

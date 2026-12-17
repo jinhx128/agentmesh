@@ -1,4 +1,4 @@
-import { Alert, Button, Checkbox, Modal, Select, Tooltip } from "@mantine/core";
+import { Alert, Button, Modal, Select, Tooltip } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
 import type { ConversationCommand, ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
@@ -16,6 +16,25 @@ interface Impact {
     coordinationMessageIds?: string[];
     activeOrUnknown: boolean;
 }
+type MemberView = ConversationView["participants"][number];
+/** Reopening settings shows the saved pending configuration, not the older active one. */
+export function memberSettingsProfile(member: MemberView | undefined): MemberChoice | undefined {
+    const shown = member?.pendingConfig?.profile ?? member?.profile;
+    return shown ? { ...shown, name: member!.name } : undefined;
+}
+
+/** Saving the shown (possibly pending) value is idempotent on the runtime. */
+export function memberConfigCommand(member: MemberView, profile: { toolId: string; model: string; reasoningEffort: string }): ConversationCommand {
+    return { kind: "member.config", participantId: member.id, expectedEpoch: member.sessionEpoch,
+        profile: { toolId: profile.toolId, model: profile.model, reasoningEffort: profile.reasoningEffort } };
+}
+
+export function pendingMemberConfigText(member: MemberView | undefined): string | undefined {
+    if (!member?.pendingConfig || !member.profile) return undefined;
+    const effort = (value: string) => value === "none" ? "工具默认" : value;
+    return `已保存待应用：模型 ${member.pendingConfig.profile.model} · 思考强度 ${effort(member.pendingConfig.profile.reasoningEffort)}；当前生效：模型 ${member.profile.model} · 思考强度 ${effort(member.profile.reasoningEffort)}。`;
+}
+
 export function MemberSettingsDialog({ conversation, client, onCommand, participantId, intent = "settings", onClose, onLocateMessage }: {
     conversation: ConversationView;
     client: StudioApiClient;
@@ -28,7 +47,7 @@ export function MemberSettingsDialog({ conversation, client, onCommand, particip
     const [impact, setImpact] = useState<Impact>(), [error, setError] = useState<string>();
     const [replacement, setReplacement] = useState<string | null>(null);
     const { tools } = useToolCatalog(client);
-    const [profile, setProfile] = useState<MemberChoice>(), [replaceSession, setReplaceSession] = useState(false), [busy, setBusy] = useState(false);
+    const [profile, setProfile] = useState<MemberChoice>(), [busy, setBusy] = useState(false);
     const removeRef = useRef<HTMLButtonElement>(null);
     const enabled = conversation.participants.filter(p => p.enabled), target = enabled.find(p => p.id === participantId);
     const primaryBusy = conversation.primaryChange?.allowed === false;
@@ -39,9 +58,8 @@ export function MemberSettingsDialog({ conversation, client, onCommand, particip
         setImpact(undefined);
         setError(undefined);
         setReplacement(null);
-        setReplaceSession(false);
         const member = conversation.participants.find(p => p.id === participantId);
-        setProfile(member?.profile ? { ...member.profile, name: member.name } : undefined);
+        setProfile(memberSettingsProfile(member));
     }, [participantId, conversation.id]);
     useEffect(() => {
         let live = true;
@@ -103,7 +121,9 @@ export function MemberSettingsDialog({ conversation, client, onCommand, particip
       {error && <ConversationErrorNotice message={error}/>}
       {target && <SessionPermissionControl key={target.id} conversation={conversation} member={target} disabled={busy} onCommand={onCommand}/>}
       {profile && <><MemberEditor plain fixedTool member={profile} tools={tools.length ? tools : [{ id: profile.toolId, name: profile.toolId, found: true, supported: true, version: "" }]} client={client} onChange={setProfile}/>
-        <div className="member-settings-session"><Checkbox checked={replaceSession} onChange={event => setReplaceSession(event.currentTarget.checked)} label="允许在当前回合结束后启用新的工具会话" description="旧会话里的记忆不会带过去，聊天记录不变。"/></div></>}
+        <div className="member-settings-session"><span>保存后从该成员下一条消息开始生效，默认沿用当前工具会话；只有原工具会话无法继续时才会询问是否新建。</span>
+          {pendingMemberConfigText(target) && <span className="member-settings-pending">{pendingMemberConfigText(target)}</span>}
+        </div></>}
       {showRemovalNotes && <div className="member-settings-removal">
       {impact?.activeOrUnknown && <Alert color="yellow">活动调用或结果尚未核对，暂不能移除。</Alert>}
       {!!impact?.workItemIds.length && <Alert color="yellow">先转交或取消承担的工作，再移除成员。</Alert>}
@@ -115,7 +135,7 @@ export function MemberSettingsDialog({ conversation, client, onCommand, particip
       <footer className="member-settings-footer">
       <Button ref={removeRef} color="red" variant="subtle" size="sm" title={choices.length === 0 ? "至少保留一位成员" : "移除成员"} loading={busy} disabled={removalBlocked} onClick={() => void execute({ kind: "member.remove", participantId: target!.id,
             ...(replacement ? { replacementParticipantId: replacement } : {}) })}>移除</Button>
-      <div className="member-settings-save"><Button variant="default" size="sm" disabled={busy} onClick={onClose}>取消</Button>{profile && <Button size="sm" loading={busy} disabled={!impact || !profile.model} onClick={() => void execute({ kind: "member.config", participantId: target!.id, expectedEpoch: target!.sessionEpoch, replaceSession, profile: { toolId: profile.toolId, model: profile.model, reasoningEffort: profile.reasoningEffort } })}>保存配置</Button>}</div>
+      <div className="member-settings-save"><Button variant="default" size="sm" disabled={busy} onClick={onClose}>取消</Button>{profile && <Button size="sm" loading={busy} disabled={!impact || !profile.model} onClick={() => void execute(memberConfigCommand(target!, profile))}>保存配置</Button>}</div>
       </footer>
     </Modal>
   </>;

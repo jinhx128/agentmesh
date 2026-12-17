@@ -1,3 +1,4 @@
+import { reactivateWorkTasks } from "./work-status.js";
 import { randomUUID } from "node:crypto";
 import { AUTO_PARTICIPATION_MAX_MEMBERS, ConversationExecutionSchema, DEFAULT_REQUEST_DURATION_MS, ConversationWorkActionSchema, type Conversation, type ConversationExecution, type ConversationWorkOutput } from "@agentmesh/core";
 import { ConversationControlError } from "./control-error.js";
@@ -5,6 +6,7 @@ import { attachmentAccess } from "./attachments.js";
 import { assertDelegationWaitGraph } from "./wait-graph.js";
 import { messageRevisionReady } from "./message-revisions.js";
 import { visibleConversationMessages } from "./context.js";
+import { cancelFailedMessageDelivery, cancelSessionDecisionDelivery, hasPendingSessionDecisionForExecution, pendingSessionDecisionForMessage, resolveSessionDecision, unresolvedSessionDecisions } from "./session-decisions.js";
 
 type Turn = NonNullable<Conversation["turns"]>[number];
 type Message = NonNullable<Conversation["transport"]>["messages"][number];
@@ -46,6 +48,19 @@ function chargeDuration(execution: ConversationExecution, elapsedMs: number, sta
   if (end > charged) execution.budget.chargedThrough = new Date(end).toISOString();
 }
 
+export function executionReservesClosing(execution: ConversationExecution): boolean {
+  return execution.delegations.length > 0 || !!execution.closingMessageId;
+}
+
+/** A coordinated continuation that cannot run without spending the closing reserve. */
+function coordinatorContinuationBlocked(value: Conversation, execution: ConversationExecution): boolean {
+  return !!coordinatedExecutionRoot(value, execution) && executionReservesClosing(execution)
+    && execution.budget.calls >= execution.budget.maxCalls - 1
+    && (value.transport?.messages ?? []).some(message => message.executionId === execution.id
+      && message.id !== execution.closingMessageId && !message.delegationId && !message.senderParticipantId
+      && ["queued", "running"].includes(message.status));
+}
+
 export function prepareMessageExecution(value: Conversation, message: Message): boolean {
   if (!messageRevisionReady(value, message)) return false;
   if (!message.executionId) return true;
@@ -55,7 +70,14 @@ export function prepareMessageExecution(value: Conversation, message: Message): 
     return false;
   }
   if (!durationForTurn(value, execution, message)) return false;
-  if (message.delegationId && coordinatedExecutionRoot(value, execution) && execution.budget.calls >= execution.budget.maxCalls - 1) return false;
+  // Accepted queued retries/replacements already hold their call; ordinary dispatches and fresh
+  // closings must defer until those reservations have run.
+  const coordinated = !!coordinatedExecutionRoot(value, execution);
+  const closing = execution.closingMessageId === message.id;
+  const queued = queuedExecutionRetryCount(value, execution, closing ? [message.id, ...(message.inputMessageIds ?? [])] : message.id);
+  if (closing && queued > 0) return false;
+  const limit = coordinated && !closing && executionReservesClosing(execution) ? Math.max(0, execution.budget.maxCalls - 1) : execution.budget.maxCalls;
+  if (execution.budget.calls + queued >= limit) return false;
   return true;
 }
 
@@ -203,13 +225,15 @@ function delegationInputs(value: Conversation, participantId: string, ids: reado
     return !!message && visible.has(id) && message.status !== "cancelled" && (keepLater || message.sequence <= rootSequence); });
 }
 
-function applyActions(value: Conversation, execution: ConversationExecution, turn: Turn, output: ConversationWorkOutput | undefined, outputMessageId: string): void {
+function applyActions(value: Conversation, execution: ConversationExecution, turn: Turn, output: ConversationWorkOutput | undefined, outputMessageId: string): number {
   const root = coordinatedExecutionRoot(value, execution);
   const missing = missingContributors(value, execution, turn, root, output);
   const actions = [...(output?.actions ?? []), ...missing];
-  if (!actions.length) return;
+  if (!actions.length) return 0;
   if (turn.reviewTask || execution.pendingControl) reject("EXECUTION_AUTHORITY_CONFLICT");
   if (execution.budget.calls >= execution.budget.maxCalls - 1) reject("EXECUTION_DELEGATION_BUDGET");
+  const previousClosingId = execution.closingMessageId;
+  let applied = 0;
   const next = structuredClone(execution);
   const autoRoot = root?.routing?.mode === "coordinated" && root.routing.coordinatorAutoParticipation === true;
   const involved = new Set<string>();
@@ -250,7 +274,7 @@ function applyActions(value: Conversation, execution: ConversationExecution, tur
         if (replacement === execution.ownerParticipantId) edge.takenOverBy = replacement; else delete edge.takenOverBy;
       }
       edge.inputMessageIds = delegationInputs(value, edge.ownerParticipantId, [...edge.inputMessageIds, outputMessageId], execution.rootMessageId);
-      edge.reviewMessageId = null; delete edge.failureCode; delete edge.dispositioned; next.closingMessageId = null; continue;
+      edge.reviewMessageId = null; delete edge.failureCode; delete edge.dispositioned; next.closingMessageId = null; applied++; continue;
     }
     if (next.delegations.length >= 32 || next.delegations.some(e => e.id === action.id)) reject("DELEGATION_LIMIT_OR_DUPLICATE");
     if (action.dependsOn.some(id => dropped.has(id))) {
@@ -280,6 +304,8 @@ function applyActions(value: Conversation, execution: ConversationExecution, tur
     next.delegations.push({ ...(action.writes === false ? { writes: false } : {}), id: action.id, parentId: parent?.id ?? null, ownerParticipantId: action.ownerParticipantId, reviewerParticipantId: action.reviewerParticipantId ?? null,
       request: action.request, dependsOn: action.dependsOn, depth, revision: 0, state: "queued", inputMessageIds: delegationInputs(value, action.ownerParticipantId, [execution.rootMessageId], execution.rootMessageId),
       dispatchMessageId: null, resultMessageId: null });
+    // A new step changes the closing basis; an older closing summary cannot stand for it.
+    next.closingMessageId = null; applied++;
   }
   // Parent waits and explicit dependencies form one graph. Reject cycles before any edge is committed.
   next.participationOmitted = omitted.size ? [...omitted] : undefined;
@@ -301,7 +327,12 @@ function applyActions(value: Conversation, execution: ConversationExecution, tur
   const preview = { ...value, executions: value.executions!.map(e => e.id === execution.id ? next : e) };
   assertDelegationWaitGraph(preview);
   execution.delegations = next.delegations; execution.closingMessageId = next.closingMessageId; execution.participationOmitted = next.participationOmitted;
+  if (previousClosingId && previousClosingId !== execution.closingMessageId) {
+    const closingMessage = value.transport?.messages.find(message => message.id === previousClosingId);
+    if (closingMessage?.status === "queued") closingMessage.status = "cancelled";
+  }
   if (next.nonParticipation) execution.nonParticipation = next.nonParticipation;
+  return applied;
 }
 export function validateMessageExecutionActions(value: Conversation, turn: Turn, output: ConversationWorkOutput): void {
   const preview = structuredClone(value), execution = assertMessageExecutionTurn(preview, turn);
@@ -313,14 +344,28 @@ export function failMessageExecutionStep(value: Conversation, turn: Turn, code: 
   const edge = execution.delegations.find(d => d.id === turn.delegationId);
   if (coordinatedExecutionRoot(value, execution) && edge) { edge.state = "failed"; edge.failureCode = code; edge.revision++; return; }
   execution.state = "failed";
+  const liveEdge = (id: string) => value.turns?.some(item => item.executionId === execution.id && item.delegationId === id && ["starting", "running", "unknown"].includes(item.state)) ?? false;
   // Stop all sibling calls before declaring the failed root settled. Receipts
   // remain authoritative until every process has confirmed its exit.
   if (value.turns?.some(t => t.executionId === execution.id && ["starting", "running", "unknown"].includes(t.state))) execution.pendingControl = "cancel";
-  for (const child of execution.delegations) if (!["running", "reviewing", "done", "failed", "cancelled"].includes(child.state)) { child.state = "cancelled"; child.failureCode = "COORDINATOR_FAILED"; }
+  for (const child of execution.delegations) {
+    if (["done", "failed", "cancelled"].includes(child.state)) continue;
+    if (liveEdge(child.id)) continue;
+    if (child === edge) { child.state = "failed"; child.failureCode = code; child.revision++; }
+    else { child.state = "cancelled"; child.failureCode = "COORDINATOR_FAILED"; child.revision++; }
+  }
   for (const m of value.transport?.messages ?? []) if (m.executionId === execution.id && m.status === "queued") m.status = "cancelled";
+  settleExecutionDecisions(value, execution);
   // A failed round still ends with an accurate list: a member who did take part must not stay in an
   // older skip list just because the summary never arrived.
   refreshParticipation(value, execution);
+}
+
+function settleExecutionDecisions(value: Conversation, execution: ConversationExecution): void {
+  for (const record of unresolvedSessionDecisions(value).filter(item => item.executionId === execution.id)) {
+    cancelSessionDecisionDelivery(value, record);
+    resolveSessionDecision(value, record.id, "cancelled", "cancel");
+  }
 }
 
 export function rejectMessageExecutionActions(value: Conversation, turn: Turn, code: string, resultId: string | null): void {
@@ -356,27 +401,39 @@ export function settleMessageExecution(value: Conversation, turn: Turn, state: T
     if (execution.pendingControl === "pause") {
       // Persist the exact participant/step and any confirmed tool receipt before stopping.
       const edge = execution.delegations.find(d => d.id === turn.delegationId);
+      const closing = execution.closingMessageId === turn.messageId;
+      const disposition = execution.dispositionMessageId === turn.messageId;
       const text = toolResults ? `Runtime file results (data): ${JSON.stringify(toolResults).slice(0, 50000)}\nContinue after checking confirmed effects.`
         : "用户暂停后明确恢复了本步骤。先核对已提交结果和副作用，再继续原请求。";
       const id = enqueue(value, execution, text, turn.participantId, [...(turn.inputMessageIds ?? []), ...(resultId ? [resultId] : [])], edge, !!turn.reviewTask, false, toolResults ? "read-result" : undefined);
+      if (closing) execution.closingMessageId = id;
+      if (disposition) execution.dispositionMessageId = id;
       if (edge) { edge.state = turn.reviewTask ? "reviewing" : "queued"; edge.dispatchMessageId = id; }
     }
     settleExecutionControl(value, execution); return;
   }
   if (state === "cancelled") {
     const edge = execution.delegations.find(d => d.id === turn.delegationId);
+    const closing = execution.closingMessageId === turn.messageId;
+    const disposition = execution.dispositionMessageId === turn.messageId;
     const id = enqueue(value, execution, "运行时已停止本步骤。明确恢复后先核对已提交结果和副作用，再继续原请求。", turn.participantId, [...(turn.inputMessageIds ?? []), ...(resultId ? [resultId] : [])], edge, !!turn.reviewTask);
+    if (closing) execution.closingMessageId = id;
+    if (disposition) execution.dispositionMessageId = id;
     if (edge) { edge.state = turn.reviewTask ? "reviewing" : "queued"; edge.dispatchMessageId = id; }
     if (execution.state === "active" || execution.state === "waiting") execution.suspendedState ??= execution.state;
     execution.state = "paused"; return;
   }
   if (state !== "succeeded" || !resultId) { failMessageExecutionStep(value, turn, "DELEGATION_FAILED"); return; }
   applyAutoTitle(value, turn, execution, output);
-  if (!toolResults || output?.actions.length) applyActions(value, execution, turn, output, resultId);
+  const appliedActions = !toolResults || output?.actions.length ? applyActions(value, execution, turn, output, resultId) : 0;
   const edge = turn.delegationId ? execution.delegations.find(d => d.id === turn.delegationId) : undefined;
   if (toolResults) {
+    const closing = execution.closingMessageId === turn.messageId;
+    const disposition = execution.dispositionMessageId === turn.messageId;
     if (edge) edge.state = turn.reviewTask ? "reviewing" : "queued";
     const id = enqueue(value, execution, `Runtime file results (data): ${JSON.stringify(toolResults).slice(0, 50000)}\nContinue this request; verify changes before finishing.`, turn.participantId, [resultId], edge, !!turn.reviewTask, false, "read-result");
+    if (closing) execution.closingMessageId = id;
+    if (disposition) execution.dispositionMessageId = id;
     if (edge) edge.dispatchMessageId = id;
     return;
   }
@@ -395,7 +452,7 @@ export function settleMessageExecution(value: Conversation, turn: Turn, state: T
   } else {
     execution.resultMessageId = resultId;
     if (execution.delegations.length) {
-      if (execution.delegations.every(e => rootCoordinated ? edgeTerminal(e.state) : e.state === "done") && execution.closingMessageId === turn.messageId && !output?.actions.length) execution.state = output?.disposition === "wait" ? "waiting" : execution.delegations.some(e => e.state !== "done") ? "failed" : "completed";
+      if (execution.delegations.every(e => rootCoordinated ? edgeTerminal(e.state) : e.state === "done") && execution.closingMessageId === turn.messageId && !appliedActions) execution.state = output?.disposition === "wait" ? "waiting" : execution.delegations.some(e => e.state !== "done") ? "failed" : "completed";
     } else if (output?.disposition === "continue") enqueue(value, execution, "继续原请求，核对已提交结果后回复。", turn.participantId, [resultId]);
     else execution.state = output?.disposition === "wait" ? "waiting" : "completed";
     if (execution.state === "waiting") execution.waitingReason = "user";
@@ -406,15 +463,52 @@ export function settleMessageExecution(value: Conversation, turn: Turn, state: T
   }
 }
 
+function cancelDependencyBlockedEdges(value: Conversation, execution: ConversationExecution): boolean {
+  let changed = false;
+  for (let again = true; again;) {
+    again = false;
+    for (const edge of execution.delegations) {
+      if (!["queued", "waiting", "reviewing"].includes(edge.state)) continue;
+      const dependencies = [...edge.dependsOn, ...execution.delegations.filter(item => item.parentId === edge.id).map(item => item.id)];
+      if (!dependencies.some(id => ["failed", "cancelled"].includes(execution.delegations.find(item => item.id === id)?.state ?? ""))) continue;
+      edge.state = "cancelled"; edge.failureCode = "DELEGATION_DEPENDENCY_FAILED"; edge.revision++;
+      const queued = value.transport!.messages.find(message => message.id === edge.dispatchMessageId);
+      if (queued?.status === "queued") queued.status = "cancelled";
+      again = true; changed = true;
+    }
+  }
+  return changed;
+}
+
 export function scheduleMessageExecutions(value: Conversation): boolean {
   if (value.state !== "active" || value.pendingControl || value.transport?.queue.frozen) return false;
   let changed = false;
   for (const execution of value.executions ?? []) {
-    if (execution.state !== "active" || execution.pendingControl) continue;
+    if (execution.state !== "active" || execution.pendingControl) {
+      // A waiting round whose blocking choice was cancelled can still close within the remaining reserve.
+      if (execution.state === "waiting" && execution.waitingReason === "budget" && !execution.pendingControl && coordinatedExecutionRoot(value, execution)
+        && execution.delegations.length > 0) {
+        if (cancelDependencyBlockedEdges(value, execution)) changed = true;
+        if (execution.delegations.every(edge => edgeTerminal(edge.state))
+          && !coordinatorContinuationBlocked(value, execution)
+          && !hasPendingSessionDecisionForExecution(value, execution.id)
+          && !value.turns?.some(turn => turn.executionId === execution.id && ["starting", "running", "unknown"].includes(turn.state))
+          && execution.budget.calls < execution.budget.maxCalls && execution.budget.elapsedMs < execution.budget.maxDurationMs
+          && durationForTurn(value, execution, {}) > 0) {
+          execution.state = "active"; delete execution.waitingReason; execution.revision++; changed = true;
+        }
+      }
+      continue;
+    }
+    const pendingRootDecision = hasPendingSessionDecisionForExecution(value, execution.id);
     const unfinished = execution.delegations.filter(d => !edgeTerminal(d.state));
+    const coordinated = !!coordinatedExecutionRoot(value, execution);
+    // Same reserve rule the claim uses: a coordinated non-closing message that cannot spend the
+    // closing call waits for budget instead of leaving the execution active with a stuck queue.
+    const blockedContinuation = !unfinished.length && coordinatorContinuationBlocked(value, execution);
     // Same test the claim uses: a member step that cannot get any time after the summary's share waits for more.
-    if (coordinatedExecutionRoot(value, execution) && unfinished.length && (execution.budget.calls >= execution.budget.maxCalls - 1
-      || !durationForTurn(value, execution, { delegationId: unfinished[0].id }))) {
+    if (coordinated && (unfinished.length || blockedContinuation) && (execution.budget.calls >= execution.budget.maxCalls - 1
+      || unfinished.length && !durationForTurn(value, execution, { delegationId: unfinished[0].id }))) {
       if (!value.turns?.some(t => t.executionId === execution.id && ["starting", "running", "unknown"].includes(t.state))) {
         execution.state = "waiting"; execution.waitingReason = "budget"; changed = true;
       }
@@ -426,14 +520,11 @@ export function scheduleMessageExecutions(value: Conversation): boolean {
       }
       continue;
     }
+    if (coordinatedExecutionRoot(value, execution) && cancelDependencyBlockedEdges(value, execution)) changed = true;
     for (const edge of execution.delegations) {
       if (!["queued", "waiting", "reviewing"].includes(edge.state)) continue;
+      if (pendingSessionDecisionForMessage(value, edge.dispatchMessageId)?.executionId === execution.id) continue;
       const dependencies = [...edge.dependsOn, ...execution.delegations.filter(e => e.parentId === edge.id).map(e => e.id)];
-      if (coordinatedExecutionRoot(value, execution) && dependencies.some(id => ["failed", "cancelled"].includes(execution.delegations.find(e => e.id === id)?.state ?? ""))) {
-        edge.state = "cancelled"; edge.failureCode = "DELEGATION_DEPENDENCY_FAILED"; edge.revision++; changed = true;
-        const queued = value.transport!.messages.find(m => m.id === edge.dispatchMessageId); if (queued?.status === "queued") queued.status = "cancelled";
-        continue;
-      }
       if (dependencies.some(id => execution.delegations.find(e => e.id === id)?.state !== "done")) continue;
       const previous = value.transport!.messages.find(m => m.id === edge.dispatchMessageId);
       if (previous && ["queued", "running", "unknown"].includes(previous.status)) continue;
@@ -449,6 +540,7 @@ export function scheduleMessageExecutions(value: Conversation): boolean {
     }
     // Failed steps get one original-round disposition turn before the round closes. The coordinator
     // may rework a failed step (optionally taking it over) or explain the gap; it never runs twice.
+    if (pendingRootDecision) continue;
     const allTerminal = execution.delegations.length > 0 && execution.delegations.every(edge => edgeTerminal(edge.state));
     const noLiveTurns = !value.turns?.some(t => t.executionId === execution.id && ["starting", "running", "unknown"].includes(t.state));
     if (execution.state === "active" && coordinatedExecutionRoot(value, execution) && allTerminal && noLiveTurns && !execution.closingMessageId && !execution.dispositionMessageId) {
@@ -489,6 +581,7 @@ function settleExecutionControl(value: Conversation, execution: ConversationExec
   if (cancel) for (const edge of execution.delegations) if (edge.state !== "done") edge.state = "cancelled";
   if (cancel) for (const message of value.transport?.messages ?? []) if (message.executionId === execution.id && message.status === "queued") message.status = "cancelled";
   if (cancel) {
+    settleExecutionDecisions(value, execution);
     refreshParticipation(value, execution);
   }
   execution.revision++;
@@ -520,11 +613,16 @@ export function controlMessageExecution(value: Conversation, executionId: string
     }
     execution.state = "active"; execution.revision++; delete execution.waitingReason; delete execution.suspendedState;
     const pending = value.transport?.messages.some(m => m.executionId === execution.id && m.status === "queued");
+    const awaitingDecision = hasPendingSessionDecisionForExecution(value, execution.id);
     // The scheduler owns the closing message and includes the actual member results.
     const awaitingSummary = !execution.closingMessageId && execution.delegations.length > 0 && execution.delegations.every(edge => edgeTerminal(edge.state));
-    if (reply !== undefined || !pending && !awaitingSummary && !execution.delegations.some(e => ["queued", "waiting", "reviewing"].includes(e.state))) {
+    if (reply !== undefined || !pending && !awaitingDecision && !awaitingSummary && !execution.delegations.some(e => ["queued", "waiting", "reviewing"].includes(e.state))) {
       const inputs = [execution.rootMessageId, ...(execution.resultMessageId ? [execution.resultMessageId] : [])];
-      enqueue(value, execution, reply ?? "用户已明确继续此请求。根据已提交的结果继续；先核对已发生的副作用。", execution.ownerParticipantId, inputs, undefined, false, reply !== undefined);
+      const id = enqueue(value, execution, reply ?? "用户已明确继续此请求。根据已提交的结果继续；先核对已发生的副作用。", execution.ownerParticipantId, inputs, undefined, false, reply !== undefined);
+      // A closing turn that waited for user input resumes as the closing call, not as an extra
+      // non-closing turn that could never finish the round.
+      if (execution.closingMessageId && value.transport?.messages.find(message => message.id === execution.closingMessageId)?.status !== "queued")
+        execution.closingMessageId = id;
     }
     return;
   }
@@ -547,21 +645,223 @@ export function resumeMessageExecutions(value: Conversation): void {
   }
 }
 
-export function retryMessageExecution(value: Conversation, message: Message): void {
-  for (const execution of value.executions ?? []) if (execution.rootMessageId === message.id || execution.id === message.executionId) {
-    const edge = message.delegationId && execution.delegations.find(d => d.id === message.delegationId && d.dispatchMessageId === message.id);
-    const retryChild = !!edge && edge.state === "failed" && !!coordinatedExecutionRoot(value, execution);
+/** Cancels the execution target of a session decision whose delivery was abandoned. */
+export function cancelDecisionExecutionTarget(value: Conversation, record: { executionId?: string; delegationId?: string }): void {
+  if (!record.executionId) return;
+  const execution = value.executions?.find(item => item.id === record.executionId);
+  if (!execution || terminal(execution.state)) return;
+  const edge = record.delegationId ? execution.delegations.find(item => item.id === record.delegationId) : undefined;
+  const live = value.turns?.some(turn => turn.executionId === execution.id && ["starting", "running", "unknown"].includes(turn.state)) ?? false;
+  if (edge) {
+    if (!edgeTerminal(edge.state)) { edge.state = "cancelled"; edge.failureCode = "SESSION_DECISION_CANCELLED"; edge.revision++; }
+    // Plain rounds only close when every delegated step is done; a cancelled child must not strand the parent.
+    if (!coordinatedExecutionRoot(value, execution)) {
+      execution.state = "failed";
+      // Stop any sibling still in flight before declaring the plain round settled; its receipt
+      // remains authoritative until the process confirms exit.
+      if (live) execution.pendingControl = "cancel";
+      for (const child of execution.delegations) {
+        if (child === edge) continue;
+        if (live && ["running", "reviewing"].includes(child.state)) continue;
+        if (!edgeTerminal(child.state)) { child.state = "cancelled"; child.failureCode = "SESSION_DECISION_CANCELLED"; child.revision++; }
+      }
+      for (const message of value.transport?.messages ?? []) if (message.executionId === execution.id && message.status === "queued") message.status = "cancelled";
+      refreshParticipation(value, execution);
+      execution.revision++;
+    }
+    return;
+  }
+  execution.state = "cancelled";
+  if (live) execution.pendingControl = "cancel";
+  for (const child of execution.delegations) if (!edgeTerminal(child.state) && !(live && ["running", "reviewing"].includes(child.state))) {
+    child.state = "cancelled"; child.failureCode = "SESSION_DECISION_CANCELLED"; child.revision++;
+  }
+  for (const message of value.transport?.messages ?? []) if (message.executionId === execution.id && message.status === "queued") message.status = "cancelled";
+  execution.revision++;
+}
+
+function messageExecutionForRetry(value: Conversation, message: Message, known?: ConversationExecution): ConversationExecution | undefined {
+  const latest = message.attempts?.at(-1);
+  const turn = latest ? value.turns?.find(item => item.id === latest.id) : undefined;
+  return known ?? (turn?.executionId ? value.executions?.find(item => item.id === turn.executionId)
+    : message.executionId ? value.executions?.find(item => item.id === message.executionId)
+      : value.executions?.find(item => item.rootMessageId === message.id || item.delegations.some(edge => edge.dispatchMessageId === message.id)));
+}
+
+/** A plain round cannot finish after a sibling was cancelled/failed for good; retrying one member would strand it active. */
+export function plainExecutionRetryBlocked(value: Conversation, message: Message, known?: ConversationExecution): boolean {
+  const latest = message.attempts?.at(-1);
+  const turn = latest ? value.turns?.find(item => item.id === latest.id) : undefined;
+  const execution = messageExecutionForRetry(value, message, known);
+  if (!execution || coordinatedExecutionRoot(value, execution)) return false;
+  if (execution.state !== "failed") return true;
+  const targetId = turn?.delegationId ?? message.delegationId;
+  const target = targetId ? execution.delegations.find(edge => edge.id === targetId) : undefined;
+  if (target?.state === "cancelled") return true;
+  return execution.delegations.some(edge => edge.id !== targetId && ["failed", "cancelled"].includes(edge.state));
+}
+
+/** Whether a message's execution state forbids a plain retry; evidence and the retry command share this. */
+export function executionRetryBlocked(value: Conversation, message: Message, known?: ConversationExecution): boolean {
+  const execution = messageExecutionForRetry(value, message, known);
+  if (!execution) return false;
+  if (execution.pendingControl || execution.manualClose) return true;
+  const edgeById = message.delegationId ? execution.delegations.find(item => item.id === message.delegationId) : undefined;
+  if (message.delegationId && (!edgeById || edgeById.dispatchMessageId !== message.id)) return true;
+  const edge = edgeById;
+  const retryChild = !!edge && edge.state === "failed" && !!coordinatedExecutionRoot(value, execution);
+  if (execution.state !== "failed" && !(retryChild && execution.state === "active")) return true;
+  if (execution.budget.calls >= execution.budget.maxCalls || execution.budget.elapsedMs >= execution.budget.maxDurationMs) return true;
+  if (retryChild) {
+    const excluded = execution.dispositionMessageId ? [message.id, execution.dispositionMessageId] : [message.id];
+    if (execution.budget.calls + queuedExecutionRetryCount(value, execution, excluded) >= execution.budget.maxCalls - 1
+      || !durationForTurn(value, execution, message)) return true;
+    if (execution.closingMessageId) {
+      const closing = value.transport?.messages.find(item => item.id === execution.closingMessageId);
+      const attempt = closing?.attempts?.at(-1);
+      if (closing?.status !== "failed" || attempt?.state !== "failed" || !attempt.unspawned || attempt.startedAt !== null) return true;
+    }
+    if (execution.dispositionMessageId) {
+      const disposition = value.transport?.messages.find(item => item.id === execution.dispositionMessageId);
+      if (disposition && ["running", "unknown"].includes(disposition.status)) return true;
+    }
+  }
+  return plainExecutionRetryBlocked(value, message, execution);
+}
+
+/** Accepted coordinated child retries that are queued but have not been charged a call yet. */
+export function queuedExecutionRetryCount(value: Conversation, execution: ConversationExecution, exceptIds: string | string[] = []): number {
+  const except = new Set(Array.isArray(exceptIds) ? exceptIds : [exceptIds]);
+  return (value.transport?.messages ?? []).filter(item => item.executionId === execution.id && item.id !== execution.closingMessageId
+    && !except.has(item.id) && !item.senderParticipantId && item.status === "queued" && (item.attempts?.length ?? 0) > 0).length;
+}
+
+/** Accepted work retries that are queued but have not been charged a call yet. */
+export function queuedWorkRetryCount(value: Conversation, work: NonNullable<Conversation["work"]>[number], exceptIds: string | string[] = []): number {
+  const except = new Set(Array.isArray(exceptIds) ? exceptIds : [exceptIds]);
+  return (value.transport?.messages ?? []).filter(item => item.workItemId === work.goal.id && item.id !== work.closingMessageId
+    && !except.has(item.id) && !item.senderParticipantId && item.status === "queued" && (item.attempts?.length ?? 0) > 0).length;
+}
+
+/** Whether a failed work step message can restore its task and failure disposition for retry. */
+export function workTaskRetryBlocked(value: Conversation, message: Message): boolean {
+  if (!message.workItemId || !message.taskId) return false;
+  const work = value.work?.find(item => item.goal.id === message.workItemId);
+  const task = work?.tasks.find(item => item.id === message.taskId);
+  const input = work?.taskInputs?.[message.taskId];
+  if (!work || !task || !input) return true;
+  if (input.dispatchMessageId !== message.id) return true;
+  if (!["active", "waiting_user"].includes(work.goal.state) || work.pendingControl) return true;
+  const queuedExcluded = input.failure?.noticeMessageId ? [message.id, input.failure.noticeMessageId] : [message.id];
+  if (work.goal.budget.chargedCalls + queuedWorkRetryCount(value, work, queuedExcluded) >= work.goal.budget.maxCalls - work.goal.budget.reservedClosingCalls
+    || work.goal.budget.activeElapsedMs >= work.goal.budget.activeDurationMs) return true;
+  const stage = message.reviewTask ? "review" : "execute";
+  if (stage === "review" ? task.state !== "in_review" : task.state !== "failed") return true;
+  const failure = input.failure;
+  if (!failure || failure.taskRevision !== task.revision || failure.stage !== stage) return true;
+  if (failure.noticeMessageId) {
+    const notice = value.transport?.messages.find(item => item.id === failure.noticeMessageId);
+    if (notice && ["running", "unknown", "succeeded"].includes(notice.status)) return true;
+  }
+  return false;
+}
+
+function supersedeInternalMessage(value: Conversation, message: Message): void {
+  for (const record of unresolvedSessionDecisions(value).filter(item => item.messageId === message.id)) {
+    cancelSessionDecisionDelivery(value, record);
+    resolveSessionDecision(value, record.id, "superseded");
+  }
+  if (message.status === "failed") cancelFailedMessageDelivery(value, message);
+  else if (message.status === "queued") message.status = "cancelled";
+}
+
+function retryWorkTaskMessage(value: Conversation, message: Message): void {
+  if (workTaskRetryBlocked(value, message)) reject("EXECUTION_RETRY_UNSAFE");
+  const workItemId = message.workItemId!, taskId = message.taskId!;
+  const work = value.work!.find(item => item.goal.id === workItemId)!;
+  const task = work.tasks.find(item => item.id === taskId)!;
+  const input = work.taskInputs![taskId]!;
+  const noticeId = input.failure?.noticeMessageId;
+  if (noticeId) {
+    const notice = value.transport?.messages.find(item => item.id === noticeId);
+    if (notice) supersedeInternalMessage(value, notice);
+    for (const [otherTaskId, otherInput] of Object.entries(work.taskInputs ?? {})) {
+      if (otherTaskId !== taskId && otherInput.failure?.noticeMessageId === noticeId) otherInput.failure.noticeMessageId = null;
+    }
+  }
+  const review = !!message.reviewTask;
+  delete input.failure;
+  task.state = review ? "in_review" : "ready";
+  task.revision++;
+  task.nextStep = null;
+  if (!review) task.acceptance = null;
+  if (work.goal.state === "waiting_user") { work.goal.state = "active"; work.goal.revision++; reactivateWorkTasks(value, work); }
+}
+
+export function retryMessageExecution(value: Conversation, message: Message, executionId?: string): void {
+  const latestAttempt = message.attempts?.at(-1);
+  const turn = latestAttempt ? value.turns?.find(item => item.id === latestAttempt.id) : undefined;
+  const targetId = executionId ?? turn?.executionId ?? message.executionId;
+  let targets = (value.executions ?? []).filter(execution => targetId ? execution.id === targetId
+    : execution.rootMessageId === message.id || execution.id === message.executionId);
+  if (!targetId && targets.length > 1) reject("EXECUTION_RETRY_UNSAFE");
+  if (!targets.length && message.workItemId && message.taskId) retryWorkTaskMessage(value, message);
+  for (const execution of targets) {
+    const edgeById = message.delegationId ? execution.delegations.find(d => d.id === message.delegationId) : undefined;
+    if (message.delegationId && (!edgeById || edgeById.dispatchMessageId !== message.id)) reject("EXECUTION_RETRY_UNSAFE");
+    const edge = edgeById;
+    const coordinated = !!coordinatedExecutionRoot(value, execution);
+    const retryChild = !!edge && edge.state === "failed" && coordinated;
     if (execution.pendingControl || (execution.state !== "failed" && !(retryChild && execution.state === "active"))) reject("EXECUTION_RETRY_UNSAFE");
+    if (plainExecutionRetryBlocked(value, message, execution)) reject("EXECUTION_RETRY_UNSAFE");
     if (execution.budget.calls >= execution.budget.maxCalls || execution.budget.elapsedMs >= execution.budget.maxDurationMs) reject("EXECUTION_BUDGET_EXHAUSTED");
-    if (retryChild && edge) {
-      if (execution.closingMessageId) {
+    if (retryChild && (execution.budget.calls + queuedExecutionRetryCount(value, execution, execution.dispositionMessageId ? [message.id, execution.dispositionMessageId] : message.id) >= execution.budget.maxCalls - 1
+      || !durationForTurn(value, execution, message))) reject("EXECUTION_BUDGET_EXHAUSTED");
+    if (edge && edge.state === "failed" && edge.dispatchMessageId === message.id) {
+      if (coordinated && execution.closingMessageId) {
         const closing = value.transport?.messages.find(m => m.id === execution.closingMessageId);
         const attempt = closing?.attempts?.at(-1);
         if (closing?.status !== "failed" || attempt?.state !== "failed" || !attempt.unspawned || attempt.startedAt !== null) reject("EXECUTION_RETRY_UNSAFE");
-        execution.closingMessageId = null; // Generate a summary from the new child receipts.
+        // A retried child changes the closing basis; the old closing choice and delivery must not
+        // stay answerable and produce a second, contradictory summary.
+        supersedeInternalMessage(value, closing);
+        execution.closingMessageId = null;
       }
+      if (coordinated && execution.dispositionMessageId) {
+        const disposition = value.transport?.messages.find(m => m.id === execution.dispositionMessageId);
+        if (disposition) {
+          if (["running", "unknown"].includes(disposition.status)) reject("EXECUTION_RETRY_UNSAFE");
+          supersedeInternalMessage(value, disposition);
+        }
+        // A successfully handled disposition already covers the other failed steps; only failed
+        // steps covered by an abandoned pending disposition wait for a new choice.
+        const dispositionCompleted = disposition?.status === "succeeded";
+        const covered = (candidate: ConversationExecution["delegations"][number]) => !disposition || !disposition.inputMessageIds?.length
+          || (!!candidate.dispatchMessageId && disposition.inputMessageIds.includes(candidate.dispatchMessageId))
+          || (!!candidate.resultMessageId && disposition.inputMessageIds.includes(candidate.resultMessageId));
+        delete execution.dispositionMessageId;
+        if (!dispositionCompleted) for (const other of execution.delegations) if (other.state === "failed" && covered(other)) delete other.dispositioned;
+      }
+      delete edge.dispositioned;
       edge.state = message.reviewTask ? "reviewing" : "queued";
       edge.revision++; delete edge.failureCode;
+      if (coordinated) {
+        const invalidated = new Set([edge.id]);
+        for (let changed = true; changed;) {
+          changed = false;
+          for (const candidate of execution.delegations) {
+            if (invalidated.has(candidate.id)) continue;
+            if (candidate.dependsOn.some(id => invalidated.has(id)) || candidate.parentId && invalidated.has(candidate.parentId)) { invalidated.add(candidate.id); changed = true; }
+          }
+        }
+        for (const candidate of execution.delegations) {
+          if (!invalidated.has(candidate.id) || candidate.id === edge.id) continue;
+          if (candidate.state !== "cancelled" || candidate.failureCode !== "DELEGATION_DEPENDENCY_FAILED") continue;
+          candidate.state = "queued"; candidate.revision++;
+          candidate.resultMessageId = null; candidate.reviewMessageId = null; candidate.dispatchMessageId = null;
+          delete candidate.failureCode; delete candidate.dispositioned;
+        }
+      }
     }
     if (execution.state === "failed") { execution.state = "active"; execution.revision++; }
   }

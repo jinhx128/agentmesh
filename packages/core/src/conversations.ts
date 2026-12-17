@@ -121,10 +121,18 @@ export const ConversationWorkSchema = z.strictObject({ goal: RoomGoalSchema, aut
   resultMessageId: Id.nullable().optional(), resultRevision: Revision.optional(),
   requiresAcceptance: z.boolean().optional(),
   conversationSuspendedState: z.enum(["active", "queued", "waiting_user", "ready_for_user"]).optional(),
+  workSuspendedState: z.enum(["active", "queued", "waiting_user", "ready_for_user"]).optional(),
   taskInputs: z.record(Id, z.strictObject({ request: z.string().min(1).max(16000), parentTaskId: Id.nullable(), inputMessageIds: z.array(Id).max(1000), resultMessageId: Id.nullable(), depth: z.number().int().min(1).max(3), dispatchMessageId: Id.nullable(),
     /** A failed execution or review the coordinator has not resolved yet; cleared by rework. */
-    failure: z.strictObject({ taskRevision: Revision, stage: z.enum(["execute", "review"]), noticeMessageId: Id.nullable(), code: z.string().max(80).optional() }).optional() })).optional(),
+    failure: z.strictObject({ taskRevision: Revision, stage: z.enum(["execute", "review"]), noticeMessageId: Id.nullable(), code: z.string().max(80).optional() }).optional(),
+    /** Recovered from a waiting step while a user supplement still needs coordinator consumption. */
+    awaitingSupplement: z.literal(true).optional(),
+    /** The user cancelled this task's session decision; pending supplements wait for explicit resume. */
+    cancelledDecision: z.literal(true).optional() })).optional(),
   closingMessageId: Id.nullable().optional(),
+  closingEvidenceIds: z.array(Id).max(100).optional(),
+  retiredClosingMessageIds: z.array(Id).max(100).optional(),
+  reviewSnapshots: z.array(z.strictObject({ closingMessageId: Id, taskId: Id, task: RoomTaskSchema, dispatchMessageId: Id.nullable() })).max(32).optional(),
 });
 export function assertHistoryGrantExpansion(previous: HistoryGrant, next: HistoryGrant): void {
   HistoryGrantSchema.parse(previous); HistoryGrantSchema.parse(next);

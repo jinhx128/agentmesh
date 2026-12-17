@@ -28,7 +28,7 @@ export function deliveryExplanation(kind: string, code?: string | null, cliError
   // The runtime's own version check, not CLI output.
   if (code === "TOOL_VERSION_UNVERIFIED" && cliError) return `本次未启动：${cliError}`;
   if (code === "NATIVE_BINDING_CONFIG_CHANGED" && cliError) return `本次未发送：${cliError}`;
-  if (ownStop(code, cliError)) cliError = undefined;
+  if (ownStop(code, cliError) || cliError === code) cliError = undefined;
   if (cliError) {
     const context = code === "timeout" ? "调用超时。最后的 CLI 报错：" : kind === "unknown" ? "执行结果待核对。CLI 报错：" : "CLI 报错：";
     return context + cliError;
@@ -58,7 +58,14 @@ export function deliveryExplanation(kind: string, code?: string | null, cliError
   if (code === "IMAGE_INPUT_PROCESSOR_UNAVAILABLE") return "原图已保留，但本机图片处理组件无法加载。请修复安装后重试。";
   if (code === "IMAGE_INPUT_INVALID") return "图片内容无法识别，请重新选择 PNG、JPEG、GIF 或 WebP 图片。";
   if (code === "IMAGE_INPUT_UNSUPPORTED") return "当前工具无法接收图片，请更换支持图片的工具或模型。";
-  if (code === "NATIVE_SESSION_UNAVAILABLE") return "原工具会话无法读取或目录不匹配，本次未取得回复。可先恢复原会话；确实无法恢复时，再确认新建工具会话。";
+  if (code === "NATIVE_SESSION_UNAVAILABLE") return "原工具会话无法读取或不存在，本次未取得回复。可以确认新建工具会话后继续当前消息，或取消本次并恢复原配置。";
+  if (code === "NATIVE_PROFILE_SWITCH_UNSUPPORTED") return "当前工具会话不支持直接切换到新配置。可以确认新建工具会话后继续当前消息，或取消本次并恢复原配置。";
+  if (code === "OPENCODE_MODEL_UNSUPPORTED") return "新模型在当前 OpenCode 会话中不可用，请检查 OpenCode 模型配置或更换模型后再试。";
+  if (code === "OPENCODE_EFFORT_UNSUPPORTED") return "新思考强度在当前 OpenCode 会话中不可用，请改用支持的思考强度。";
+  if (code === "OPENCODE_AGENT_UNAVAILABLE") return "OpenCode 缺少 AgentMesh 需要的 agent 配置，请检查 OpenCode 配置。";
+  if (code === "AGY_MODEL_UNSUPPORTED") return "新模型在当前 Antigravity 会话中不可用，请检查工具版本或模型配置。";
+  if (code === "AGY_EFFORT_UNSUPPORTED") return "新思考强度在当前 Antigravity 会话中不可用，请改用支持的思考强度。";
+  if (code === "OPENCODE_ACP_LOAD_FAILED" || code === "AGY_ACP_LOAD_FAILED") return "载入原工具会话失败，本次未发送消息；请稍后重试，原会话仍然保留。";
   if (code === "CONTROL_PROVIDER_UNVERIFIED") return "该工具当前不能用于会话（只支持 macOS / Linux 上的 Codex、Claude Code、OpenCode、Antigravity）。";
   if (code === "UNSUPPORTED_PROFILE") return "该工具或模型不能执行会话任务。请更换为受支持的工具与模型。";
   const descriptions: Record<string, string> = {

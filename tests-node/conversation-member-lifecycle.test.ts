@@ -119,13 +119,32 @@ test("cancelling one recipient of a multi-recipient message preserves the other 
   const after = api.store.read(w, c); assert.deepEqual(after.transport!.messages[0].effectiveParticipantIds, [a.id]); assert.equal(after.transport!.messages[0].status, "running"); assert.equal(after.participants.find(p => p.id === b.id)?.enabled, false);
 }));
 
-test("model changes freeze the old turn and require explicit replacement before the next epoch", () => fixture(async ({ api, client, workspaceId: w, conversationId: c }) => {
+test("model changes freeze the old turn and reuse the same native session on the next turn", () => fixture(async ({ api, client, workspaceId: w, conversationId: c }) => {
   const sent = await client.send(w, c, "first"), value = api.store.read(w, c), a = value.participants[0];
   const turn = freezeConversationTurn(value, sent.messageId!, a.id); value.revision++; await api.store.save(value, value.revision - 1);
   const profile = { toolId: "claude-code-cli", model: "next", reasoningEffort: "low" };
-  await assert.rejects(client.command(w, c, { kind: "member.config", participantId: a.id, profile }, "implicit", value.revision), /SESSION_REPLACEMENT_CONFIRMATION_REQUIRED/);
+  await client.command(w, c, { kind: "member.config", participantId: a.id, profile }, "normal", value.revision);
+  const frozen = api.store.read(w, c); assert.equal(frozen.participants[0].profile!.model, "test"); assert.equal(frozen.turns![0].profile.model, "test");
+  assert.equal(frozen.participants[0].pendingConfig!.revision, 1); assert.equal(frozen.participants[0].pendingConfig!.replaceSession, false);
+  const next = await client.send(w, c, "next A", "next-a", [a.id]);
+  const ready = api.store.read(w, c); ready.turns![0].state = "succeeded"; ready.transport!.messages[0].status = "succeeded";
+  ready.transport!.messages[0].attempts![0].state = "succeeded";
+  ready.transport!.messages[0].deliveries![0].state = "succeeded";
+  ready.providerSessionBindings.push({ workspaceId: w, conversationId: c, participantId: a.id, channel: "control", epoch: 1, profileHash: turn.profileHash, cwdPath: "/private/old-control", cwdDev: 1, cwdIno: 1, executionRootId: null });
+  const nextTurn = freezeConversationTurn(ready, next.messageId!, a.id);
+  assert.equal(nextTurn.epoch, 1); assert.equal(nextTurn.profile.model, "next"); assert.equal(ready.turns![0].profile.model, "test");
+  assert.equal(ready.providerSessionBindings[0].epoch, 1); assert.equal(ready.providerSessionBindings[0].profileHash, nextTurn.profileHash);
+  const applied = ready.transport!.events.filter(event => event.kind === "member.config.applied").at(-1)!;
+  assert.equal((applied.payload.previous as any)?.profile.model, "test");
+  ready.revision++; await api.store.save(ready, ready.revision - 1);
+}));
+
+test("an explicit replacement still starts a new epoch and leaves the old binding behind", () => fixture(async ({ api, client, workspaceId: w, conversationId: c }) => {
+  const sent = await client.send(w, c, "first"), value = api.store.read(w, c), a = value.participants[0];
+  const turn = freezeConversationTurn(value, sent.messageId!, a.id); value.revision++; await api.store.save(value, value.revision - 1);
+  const profile = { toolId: "claude-code-cli", model: "next", reasoningEffort: "low" };
   const changed = await client.command(w, c, { kind: "member.config", participantId: a.id, profile, expectedEpoch: 1, replaceSession: true }, "explicit", value.revision);
-  const frozen = api.store.read(w, c); assert.equal(frozen.participants[0].profile!.model, "test"); assert.equal(frozen.turns![0].profile.model, "test"); assert.equal(frozen.participants[0].pendingConfig!.revision, 1);
+  const frozen = api.store.read(w, c); assert.equal(frozen.participants[0].pendingConfig!.replaceSession, true);
   await assert.rejects(client.command(w, c, { kind: "primary.set", targetParticipantId: frozen.participants[1].id }, "switch", changed.revision), /PRIMARY_CHANGE_BUSY/);
   const next = await client.send(w, c, "next A", "next-a", [a.id]);
   const ready = api.store.read(w, c); ready.turns![0].state = "succeeded"; ready.transport!.messages[0].status = "succeeded";
@@ -135,6 +154,21 @@ test("model changes freeze the old turn and require explicit replacement before 
   const nextTurn = freezeConversationTurn(ready, next.messageId!, a.id);
   assert.equal(nextTurn.epoch, 2); assert.equal(nextTurn.profile.model, "next"); assert.equal(ready.turns![0].profile.model, "test"); assert.equal(ready.providerSessionBindings[0].epoch, 1);
   ready.revision++; await api.store.save(ready, ready.revision - 1);
+}));
+
+test("pending member configuration applies only the latest value and saving the active value clears it", () => fixture(async ({ api, client, workspaceId: w, conversationId: c }) => {
+  const initial = await client.show(w, c), a = initial.participants[0];
+  const b = { ...a.profile!, model: "b", reasoningEffort: "low" }, next = { ...a.profile!, model: "c", reasoningEffort: "high" };
+  let receipt = await client.command(w, c, { kind: "member.config", participantId: a.id, profile: b }, "b", initial.revision);
+  assert.equal(api.store.read(w, c).participants[0].pendingConfig?.profile.model, "b");
+  receipt = await client.command(w, c, { kind: "member.config", participantId: a.id, profile: next }, "c", receipt.revision);
+  let pending = api.store.read(w, c).participants[0].pendingConfig!;
+  assert.equal(pending.profile.model, "c"); assert.equal(pending.revision, 2);
+  receipt = await client.command(w, c, { kind: "member.config", participantId: a.id, profile: a.profile! }, "back-a", receipt.revision);
+  assert.equal(api.store.read(w, c).participants[0].pendingConfig, undefined);
+  receipt = await client.command(w, c, { kind: "member.config", participantId: a.id, profile: a.profile! }, "same-a", receipt.revision);
+  assert.equal(api.store.read(w, c).participants[0].pendingConfig, undefined);
+  assert.equal(api.store.read(w, c).participants[0].profile?.model, a.profile!.model);
 }));
 
 test("work handoff fences late coordinator actions and retains unrelated execution tasks", () => fixture(async ({ api, client, workspaceId: w, conversationId: c }) => {

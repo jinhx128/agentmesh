@@ -1,4 +1,6 @@
 import type { Conversation, ConversationTransport } from "@agentmesh/core";
+import { pendingSessionDecisionsForParticipant } from "./session-decisions.js";
+import { pendingWorkCalls } from "./work-state.js";
 
 type Message = ConversationTransport["messages"][number];
 export function deliveryStatus(message: Message): Message["status"] {
@@ -37,17 +39,55 @@ export function queueRecipients(value: Conversation, message: Message): string[]
 }
 
 /** A delivery is ordered only against earlier messages for this member, including unresolved routing. */
+
+function taskDependsOn(work: NonNullable<Conversation["work"]>[number], task: NonNullable<Conversation["work"]>[number]["tasks"][number], targetId: string, seen = new Set<string>()): boolean {
+  if (seen.has(task.id)) return false;
+  seen.add(task.id);
+  const children = work.tasks.filter(child => work.taskInputs?.[child.id]?.parentTaskId === task.id);
+  return [...task.dependsOn, ...children.map(child => child.id)].some(id => id === targetId
+    || (() => { const dep = work.tasks.find(item => item.id === id); return !!dep && taskDependsOn(work, dep, targetId, seen); })());
+}
+
 export function isMemberQueueHead(value: Conversation, message: Message, participantId: string): boolean {
   const sequence = queueSequence(value, message);
   if (coordinatedQueueHolders(value).some(holder => holder.participantId === participantId && holder.root.id !== (message.executionId ? value.executions?.find(e => e.id === message.executionId)?.rootMessageId : message.id))) return false;
+  const waiting = pendingSessionDecisionsForParticipant(value, participantId);
   return !(value.transport?.messages ?? []).some(previous => {
     if (previous.senderParticipantId || previous.status === "cancelled") return false;
     const earlier = queueSequence(value, previous);
     if (earlier > sequence || earlier === sequence && previous.sequence >= message.sequence || !queueRecipients(value, previous).includes(participantId)) return false;
+    // A failed delivery waiting for the person's new-session choice keeps this member's later
+    // messages behind it; other members and completed work are unaffected.
+    if (waiting.some(record => record.messageId === previous.id)) return true;
     if (["pending", "classifying", "needs_user_choice"].includes(previous.intentStatus ?? "")) return true;
     if (previous.intentStatus === "failed" || !["queued", "running", "unknown"].includes(previous.status)) return false;
     const work = value.work?.find(work => work.goal.id === previous.workItemId);
     if (work && ["completed", "cancelled", "failed"].includes(work.goal.state)) return false;
+    // Queued tool continuations and pending supplement sources wait with suspended work and must
+    // not hold the member queue; they keep their receipt/order and become runnable on resume.
+    if (work && work.goal.state !== "active" && previous.internal && previous.runtime === "read-result") return false;
+    if (work && work.goal.state !== "active" && work.supplements?.some(item => item.messageId === previous.id && item.state === "pending")) return false;
+    if (work && work.goal.state === "paused") return false;
+    // An upstream step that unblocks an earlier queued tool continuation may run ahead of it,
+    // so the same-member dependency does not deadlock the queue; the continuation keeps its receipt.
+    if (message.taskId && work && message.workItemId === previous.workItemId && previous.internal
+      && previous.runtime === "read-result" && previous.taskId) {
+      const previousTask = work.tasks.find(task => task.id === previous.taskId);
+      if (previousTask && taskDependsOn(work, previousTask, message.taskId)) return false;
+    }
+    // A necessary step (execution or review) may overtake an earlier coordinator continuation
+    // when the continuation yields the reserved non-closing call to pending work.
+    if (message.taskId && work && message.workItemId === previous.workItemId && previous.internal && !previous.taskId && !previous.senderParticipantId) {
+      const budget = work.goal.budget, nonClosing = Math.max(0, budget.maxCalls - budget.reservedClosingCalls);
+      const pending = pendingWorkCalls(value, work, { excludeAwaitingSupplement: true });
+      const futureCalls = pending.reviews + pending.executions + pending.futureReviews;
+      if (futureCalls > 0 && nonClosing - budget.chargedCalls <= futureCalls) return false;
+    }
+    if (work?.closingMessageId && work.closingMessageId !== previous.id) {
+      const closing = value.transport?.messages.find(item => item.id === work.closingMessageId);
+      if (closing?.inputMessageIds?.includes(previous.id)
+        && work.supplements?.some(item => item.messageId === previous.id && item.state === "pending")) return false;
+    }
     if (previous.executionId && value.executions?.find(e => e.id === previous.executionId)?.state !== "active") return false;
     const delivery = previous.deliveries?.find(delivery => delivery.participantId === participantId);
     return !delivery || ["starting", "running", "unknown"].includes(delivery.state);

@@ -4,6 +4,7 @@ import { RoomMemberSessionStore } from "../member-sessions/member-session.js";
 import { assertDirectoryIdentity } from "../workspaces/identity.js";
 import { ConversationControlError, replaceParticipantEpoch } from "./lifecycle.js";
 import { prepareConversationProvider } from "./provider.js";
+import { openCodeSwitchUnsupported } from "./session-decisions.js";
 import { RouteConfigUnreadableError } from "./route-identity.js";
 import { conversationProfileFailure } from "./profile-validation.js";
 import type { ConversationStorage } from "./storage.js";
@@ -33,7 +34,7 @@ export async function prepareBindingRetry(store: ConversationStorage, conversati
   if (!turn || !member?.profile || !(message.effectiveParticipantIds ?? message.addressedParticipantIds).includes(member.id)) return reject("RETRY_BINDING_STALE");
   if (replacement) {
     if (replacement.participantId !== member.id || replacement.expectedEpoch !== member.sessionEpoch || turn.epoch !== member.sessionEpoch
-      || member.pendingConfig || member.configHash !== turn.profileHash) return reject("RETRY_BINDING_STALE");
+      || member.pendingConfig || turn.profileHash !== member.configHash || turn.configRevision !== (member.configRevision ?? 0)) return reject("RETRY_BINDING_STALE");
     if (!checks.validateProfile) throw new ConversationControlError(503, "PROFILE_UNAVAILABLE");
     let profile: ConversationProfile;
     try { profile = await checks.validateProfile(member.profile); }
@@ -47,11 +48,16 @@ export async function prepareBindingRetry(store: ConversationStorage, conversati
   if (member.sessionEpoch > turn.epoch || member.pendingConfig?.replaceSession) {
     return;
   }
-  if (member.sessionEpoch !== turn.epoch || member.configHash !== turn.profileHash) return reject("RETRY_BINDING_STALE");
+  if (member.sessionEpoch !== turn.epoch) return reject("RETRY_BINDING_STALE");
+  const effective = member.pendingConfig?.profile ?? member.profile;
+  if (!effective) return reject("RETRY_BINDING_STALE");
+  if (openCodeSwitchUnsupported(conversation, { participantId: member.id, channel: turn.channel, epoch: turn.epoch,
+    ...(turn.channel === "execution" ? { executionEpoch: turn.executionEpoch } : {}), excludeTurnId: turn.id, profile: effective }, true))
+    return reject("NATIVE_PROFILE_SWITCH_UNSUPPORTED");
   const workspace = store.listClientWorkspaces().find(w => w.enabled !== false && w.id === conversation.workspaceId);
   if (!workspace) return reject("WORKSPACE_UNAVAILABLE");
   assertDirectoryIdentity(workspace.path, workspace);
-  const provider = await prepareConversationProvider(turn.profile).catch(error => {
+  const provider = await prepareConversationProvider(effective).catch(error => {
     const failure = conversationProfileFailure(error); throw new ConversationControlError(failure.status, failure.code);
   });
   const key = `${member.id}.${turn.channel}.${turn.epoch}${turn.channel === "execution" ? "." + turn.executionEpoch : ""}`;
@@ -65,6 +71,6 @@ export async function prepareBindingRetry(store: ConversationStorage, conversati
     if (error instanceof RouteConfigUnreadableError) reject("PROVIDER_ROUTE_CONFIG_UNREADABLE", { file: error.file.split(/[\\/]/).pop() });
     throw error;
   }
-  const check = sessions.inspectConfig(conversation.id, key, turn.profile.toolId, route, conversation.rebindOnRouteChange === true ? "all" : "safe");
+  const check = sessions.inspectConfig(conversation.id, key, effective.toolId, route, conversation.rebindOnRouteChange === true ? "all" : "safe");
   if (!check.accepted) reject("RETRY_BINDING_CONFIG_CHANGED", check.changes?.length ? { changes: check.changes } : undefined);
 }

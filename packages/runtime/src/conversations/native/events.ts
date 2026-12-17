@@ -9,6 +9,8 @@ export interface NativeTurnOutcome {
   usage?: { inputTokens: number; cachedTokens?: number; outputTokens?: number; contextWindow?: number; spentInputTokens?: number; spentOutputTokens?: number };
   /** Set when the CLI ended the turn with an error of its own. */
   failure?: string;
+  /** Whether the worker got far enough to hand the member request to the provider. */
+  promptSent?: boolean;
 }
 
 const MAX_TOOLS = 200;
@@ -114,7 +116,8 @@ export function workerOutcome(stdout: string): NativeTurnOutcome {
       ...(Number.isSafeInteger(reported.spentInputTokens) && (reported.spentInputTokens as number) >= 0 ? { spentInputTokens: reported.spentInputTokens as number } : {}),
       ...(Number.isSafeInteger(reported.spentOutputTokens) && (reported.spentOutputTokens as number) >= 0 ? { spentOutputTokens: reported.spentOutputTokens as number } : {}) } : undefined;
   return { sessionId: typeof row.sessionId === "string" ? row.sessionId : opened, text: typeof row.text === "string" ? row.text : "", tools,
-    ...(usage ? { usage } : {}), ...(typeof row.failure === "string" ? { failure: short(row.failure, 200) } : {}) };
+    ...(usage ? { usage } : {}), ...(typeof row.failure === "string" ? { failure: short(row.failure, 200) } : {}),
+    ...(row.promptSent === true ? { promptSent: true } : {}) };
 }
 
 /** Every tool now reports through its worker in the same format. */

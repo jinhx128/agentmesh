@@ -9,6 +9,48 @@ const MAX_BYTES = 8 * 1024 * 1024;
 type RecordValue = Record<string, any>;
 const record = (value: unknown): value is RecordValue => !!value && typeof value === "object" && !Array.isArray(value);
 
+/** Only a message whose subject is the missing resource itself proves it is gone. */
+const RESOURCE_PARAMETER = new Set(["id", "sessionid", "threadid", "session_id", "thread_id", "token", "access_token", "refresh_token",
+  "credential", "credentials", "auth", "secret", "key", "model", "option", "options", "metadata", "params", "parameter"]);
+const RESOURCE_TOKEN = String.raw`(?:["'\`][^"'\`]{1,200}["'\`]|[A-Za-z0-9_.:-]{2,200})`;
+function resourceId(value: string, expectedId?: string): boolean {
+  const quoted = /^["'`]/.test(value);
+  const raw = quoted ? value.slice(1, -1) : value;
+  if (!raw || RESOURCE_PARAMETER.has(raw.toLowerCase())) return false;
+  if (expectedId) return raw === expectedId;
+  // Unquoted IDs are concrete identifiers; prose nouns and single words are not.
+  return quoted || /\d/.test(raw) || (/^[A-Za-z0-9_-]{8,200}$/.test(raw) && raw.includes("_"));
+}
+export function missingResource(message: string, kinds: readonly string[], prefixes: string, expectedId?: string): boolean {
+  // An "Invalid params" diagnostic describes the caller's request, never proof that the named
+  // session is gone, even when its details span multiple lines.
+  if (/invalid\s+params?\b/i.test(message)) return false;
+  const noun = `(?:${kinds.join("|")})`;
+  const prefix = new RegExp(`^(?:${prefixes})\\s*[:;-]?\\s*`, "i");
+  const bare = new RegExp(`^(?:the\\s+)?(?:missing|unknown)\\s+${noun}$`, "i");
+  const noSuch = new RegExp(`^no\\s+such\\s+${noun}$`, "i");
+  const verbFirst = new RegExp(`^\\s+(?:was\\s+|is\\s+)?(?:not\\s+found|does\\s+not\\s+exist|missing|unknown)(?:\\s*[:=]?\\s*(${RESOURCE_TOKEN}))?\\s*$`, "i");
+  const idFirst = new RegExp(`^\\s+(${RESOURCE_TOKEN})\\s+(?:was\\s+|is\\s+)?(?:not\\s+found|does\\s+not\\s+exist|missing|unknown)\\s*$`, "i");
+  const head = new RegExp(`^(?:the\\s+)?${noun}\\b(.*)$`, "i");
+  return message.split(/[\n;]+|(?<=\.)\s+/).map(segment => segment.trim().replace(/[.!?]+$/, "")).filter(Boolean).some(segment => {
+    if (/^invalid\s+params\b/i.test(segment)) return false;
+    const lead = segment.replace(prefix, "").trim();
+    if (/^invalid\s+params\b/i.test(lead)) return false;
+    if (bare.test(lead) || noSuch.test(lead)) return true;
+    const match = head.exec(lead);
+    if (!match) return false;
+    const rest = match[1];
+    if (/^\s+id\b/i.test(rest)) return false;
+    const verb = verbFirst.exec(rest);
+    if (verb) return verb[1] === undefined || resourceId(verb[1], expectedId);
+    const id = idFirst.exec(rest);
+    return !!id && resourceId(id[1], expectedId);
+  });
+}
+export function sessionMissing(message: string, expectedId?: string): boolean {
+  return missingResource(message, ["session", "conversation"], "error|agent error|load failed|session load failed", expectedId);
+}
+
 /** How the client answers the CLI's permission questions: the person decides, or the level does. */
 export type AcpPermissionAnswer = (request: ApprovalRequest & { toolKind: string }) => Promise<{ allow: boolean; message?: string }>;
 
@@ -87,8 +129,12 @@ export class AcpClient {
       if (!Number.isSafeInteger(message.id) || !this.pending.has(message.id)) throw new Error();
       const pending = this.pending.get(message.id)!; this.pending.delete(message.id);
       if (message.error) {
-        const code = message.error.code === -32000 && /Authentication required/i.test(String(message.error.message))
-          ? "PROVIDER_AUTH_REQUIRED" : pending.method === "session/load" ? `${this.failurePrefix}_ACP_SESSION_UNAVAILABLE` : `${this.failurePrefix}_ACP_PROVIDER_ERROR`;
+        const rpcMessage = typeof message.error.message === "string" ? message.error.message : "";
+        const auth = message.error.code === -32000 && /Authentication required/i.test(rpcMessage);
+        const missing = pending.method === "session/load" && sessionMissing(rpcMessage, this.sessionId);
+        const code = auth ? "PROVIDER_AUTH_REQUIRED"
+          : pending.method === "session/load" ? missing ? `${this.failurePrefix}_ACP_SESSION_NOT_FOUND` : `${this.failurePrefix}_ACP_LOAD_FAILED`
+          : `${this.failurePrefix}_ACP_PROVIDER_ERROR`;
         pending.reject(Object.assign(new Error(code), { rpcMessage: typeof message.error.message === "string" ? message.error.message : undefined }));
       }
       else if (record(message.result)) pending.resolve(message.result);

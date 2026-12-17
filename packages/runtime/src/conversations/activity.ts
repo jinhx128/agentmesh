@@ -102,6 +102,14 @@ export function activityNotice(value: Conversation, before: Snapshot | undefined
     const name = command.kind === "permission.set" ? "会话" : value.participants.find(p => p.id === command.participantId)?.name ?? '成员';
     return notice("permissions", `${name}的操作权限已更新`, [mode === 'full-access' ? '完全访问' : mode === 'workspace-write' ? '工作区执行' : mode === 'read-only' ? '只读' : '跟随会话']);
   }
+  if (command?.kind === "sessionDecision.answer") {
+    const member = name(value, command.participantId);
+    const beforeMember = before.members.find(item => item.id === command.participantId), afterMember = value.participants.find(item => item.id === command.participantId);
+    const restored = !!beforeMember?.profile && !!afterMember?.profile && (beforeMember.profile.model !== afterMember.profile.model || beforeMember.profile.reasoningEffort !== afterMember.profile.reasoningEffort);
+    return command.decision === "replace"
+      ? notice("control", `为 ${member} 新建工具会话并继续当前消息`, ["已提升该成员的会话代际，当前消息重新排队；旧工具会话里的私有记忆不会带入。"])
+      : notice("control", `未新建工具会话，取消 ${member} 的本次执行`, [restored ? "已恢复修改前的模型与思考强度。" : "当前配置保留，后续消息会再次询问是否新建工具会话。"]);
+  }
   if (command && ["message.edit", "message.cancel", "message.deliver", "retry"].includes(command.kind) && before.message) {
     const target = before.message, number = `第 ${target.sequence} 条消息`;
     if (command.kind === "message.edit") return notice("queue", `修改了排队中的${number}`, [`变更前：${target.text}`, `变更后：${short(command.text)}`]);

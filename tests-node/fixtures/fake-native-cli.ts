@@ -95,7 +95,9 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   const content=m.message?.content;const input=typeof content==='string'?content:(content||[]).filter(x=>x.type==='text').map(x=>x.text).join('');
   fs.appendFileSync(root+'/contents.jsonl',JSON.stringify(content)+'\\n');
   const {current,saved}=record(id,resumed,input);
-  if(!(has('no-init')&&current==='CANCEL_CURRENT'))emit({type:'system',subtype:'init',cwd:process.cwd(),tools:[],mcp_servers:[],session_id:wire});
+  if(has('early-tool-missing')&&current==='EARLY_TOOL_MISSING'){const rid='early-'+(++serial);waiting.set(rid,()=>{process.stderr.write('No conversation found with session ID: '+resumeId+'\\n');process.exit(1);});emit({type:'control_request',request_id:rid,request:{subtype:'can_use_tool',tool_name:'Bash',input:{command:'echo early'},tool_use_id:'tu-early'}});return;}
+  if(!(has('no-init')&&current==='CANCEL_CURRENT')&&!(has('late-missing')&&current==='LATE_MISSING'))emit({type:'system',subtype:'init',cwd:process.cwd(),tools:[],mcp_servers:[],session_id:wire});
+  if(has('late-missing')&&current==='LATE_MISSING'){emit({type:'assistant',session_id:wire,message:{role:'assistant',content:[{type:'tool_use',id:'tool-1',name:'Read',input:{file_path:'a.txt'}}]}});process.stderr.write('No conversation found with session ID: '+resumeId+'\\n');process.exit(1);}
   if(current==='CANCEL_CURRENT'){fs.writeFileSync(root+'/active','yes');return;}
   const finish=()=>{const text=replyFor(current,input,saved,id);emit({type:'assistant',session_id:wire,message:{role:'assistant',content:[{type:'text',text}]}});
     emit({type:'result',subtype:'success',is_error:false,session_id:wire,result:text});};
@@ -117,7 +119,10 @@ if(a[0]!=='acp')process.exit(2);
 const models=${JSON.stringify(models)};
 const send=m=>process.stdout.write(JSON.stringify({jsonrpc:'2.0',...m})+'\\n');
 let session='',resumed=false,prompt=null,serial=1000,forms=false;const cur={mode:'build',model:models[0],effort:'default'};const waiting=new Map();
-const options=()=>[{id:'mode',type:'select',currentValue:cur.mode,options:['build','plan','agentmesh'].map(value=>({value,name:value}))},
+const optionsFile=id=>root+'/options-'+id+'.json';
+const loadOptions=id=>fs.existsSync(optionsFile(id))?JSON.parse(fs.readFileSync(optionsFile(id),'utf8')):null;
+const saveOptions=()=>{if(session)fs.writeFileSync(optionsFile(session),JSON.stringify(cur));};
+const options=()=>[{id:'mode',type:'select',currentValue:cur.mode,options:(has('no-agent')?['build','plan']:['build','plan','agentmesh']).map(value=>({value,name:value}))},
   {id:'model',type:'select',currentValue:cur.model,options:models.map(value=>({value,name:value}))},
   {id:'effort',type:'select',currentValue:cur.effort,options:['default','low','medium','high'].map(value=>({value,name:value}))}];
 require('node:readline').createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line),p=m.params||{};
@@ -125,8 +130,8 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   if(m.method==='initialize'){forms=!!p.clientCapabilities?.elicitation?.form;return send({id:m.id,result:{protocolVersion:1,agentInfo:{name:'OpenCode',version:'2.4.2'},agentCapabilities:{loadSession:true,promptCapabilities:{image:true}}}});}
   if(m.method==='session/new'){session='ses_'+crypto.randomUUID().replace(/-/g,'');return send({id:m.id,result:{sessionId:has('wrong-id')?'ses_foreignsession12345678':session,configOptions:options()}});}
   if(m.method==='session/load'){const saved=load();if(has('missing')||!saved||saved.id!==p.sessionId){process.stderr.write('Session not found\\n');return send({id:m.id,error:{code:-32602,message:'Session not found'}});}
-    session=p.sessionId;resumed=true;return send({id:m.id,result:{configOptions:options()}});}
-  if(m.method==='session/set_config_option'){cur[p.configId]=p.value;return send({id:m.id,result:{configOptions:options()}});}
+    session=p.sessionId;resumed=true;const savedOptions=loadOptions(session);if(savedOptions)Object.assign(cur,savedOptions);return send({id:m.id,result:{configOptions:options()}});}
+  if(m.method==='session/set_config_option'){cur[p.configId]=p.value;saveOptions();fs.appendFileSync(root+'/config.jsonl',JSON.stringify({sessionId:session,configId:p.configId,value:p.value})+'\\n');return send({id:m.id,result:{configOptions:options()}});}
   if(m.method==='session/cancel'){if(prompt!==null){send({id:prompt,result:{stopReason:'cancelled'}});prompt=null;}return;}
   if(m.method==='session/prompt'){const input=(p.prompt||[]).filter(x=>x.type==='text').map(x=>x.text).join('');
     const {current,saved}=record(session,resumed,input);prompt=m.id;

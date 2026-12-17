@@ -17,6 +17,7 @@ import { WorkspaceFilePreview } from "../apps/studio-web/src/features/workspaces
 import { AttachmentPreview } from "../apps/studio-web/src/features/workspaces/AttachmentPreview.js";
 import { WorkspaceSettingsView } from "../apps/studio-web/src/features/workspaces/WorkspaceSettingsView.js";
 import { MemberEditor, MemberRoster, NewConversation } from "../apps/studio-web/src/features/workspaces/NewConversation.js";
+import { memberConfigCommand, memberSettingsProfile, pendingMemberConfigText } from "../apps/studio-web/src/features/workspaces/MemberActions.js";
 import { ConversationComposer } from "../apps/studio-web/src/features/workspaces/ConversationComposer.js";
 import { ConversationTimeline } from "../apps/studio-web/src/features/workspaces/ConversationTimeline.js";
 import { inviteCanSubmit } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
@@ -25,7 +26,7 @@ import { RecordModeTabs } from "../apps/studio-web/src/features/workspaces/Recor
 import { conversationDraftKey, defaultConversationToolId, defaultMemberName, defaultWorkspaceId, deliveryExplanation, draftMemberIssue, removeDraftMember, shouldAutoResumeOnOpen, withFirstModel } from "../apps/studio-web/src/features/workspaces/model.js";
 import { memberSpend, spendLabel, spendTotal } from "../apps/studio-web/src/features/workspaces/context-usage.js";
 import { spawn } from "node:child_process";
-import { MessageExecutionStatus } from "../apps/studio-web/src/features/workspaces/MessageExecutionStatus.js";
+import { isOrdinaryRun, MessageExecutionStatus, sessionDecisionsForExecution } from "../apps/studio-web/src/features/workspaces/MessageExecutionStatus.js";
 import { discoverService } from "../packages/sdk/src/discovery.js";
 
 test("queued user messages remain editable without an inline cancel action", () => {
@@ -96,6 +97,95 @@ test("native recovery explains each failed or cancelled delivery beside that mem
   assert.match(render("NATIVE_SESSION_UNAVAILABLE", "failed", true), /下次发送.*新会话/);
 });
 
+test("unusable native sessions ask whether to create a new one and offer declining without a member-settings switch", () => {
+  const render = (code: string, options: { previousConfig?: unknown; decisions?: boolean; extra?: Record<string, unknown> } = {}) => {
+    const execution: any = { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 1, state: options.decisions === false ? "succeeded" : "failed", budget: { calls: 1, maxCalls: 8, elapsedMs: 0 }, delegations: [] };
+    const conversation: any = { state: "active", participants: [{ id: "a", name: "A", enabled: true, sessionEpoch: 1, profile: { toolId: "codex-cli", model: "test", reasoningEffort: "low" }, ...options.extra }],
+      sessionDecisions: options.decisions === false ? [] : [{ id: "sd-ta", participantId: "a", messageId: "m", attemptId: "ta", epoch: 1, failureCode: code, ...(options.previousConfig ? { previousConfig: options.previousConfig } : {}) }],
+      transport: { queue: { frozen: false }, messages: [{ id: "m", deliveries: [{ participantId: "a", turnId: "ta" }], attempts: [{ id: "ta", epoch: 1, code, state: "failed", unspawned: true, startedAt: null, endedAt: null }] }] } };
+    return renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MessageExecutionStatus, { execution, conversation, onCommand: async () => {} })));
+  };
+  const missing = render("NATIVE_SESSION_UNAVAILABLE");
+  assert.match(missing, /是否为该成员新建工具会话并继续当前消息/);
+  assert.match(missing, /新建工具会话并继续/);
+  assert.match(missing, /取消本次/);
+  assert.doesNotMatch(missing, /取消并恢复原配置/);
+  const incompatible = render("NATIVE_PROFILE_SWITCH_UNSUPPORTED", { previousConfig: { profile: { toolId: "codex-cli", model: "test", reasoningEffort: "high" }, hash: "a".repeat(64), revision: 0 } });
+  assert.match(incompatible, /当前工具会话不支持直接切换到新配置/);
+  assert.match(incompatible, /新建工具会话并继续/);
+  assert.match(incompatible, /取消并恢复原配置/);
+  const unrelated = render("PROVIDER_PROTOCOL_INVALID", { decisions: false });
+  assert.doesNotMatch(unrelated, /是否新建工具会话继续当前消息|新建工具会话并继续/);
+  assert.doesNotMatch(render("NATIVE_SESSION_UNAVAILABLE", { decisions: false }), /新建工具会话并继续/);
+  const two = render("NATIVE_SESSION_UNAVAILABLE", { extra: {} });
+  assert.match(two, /A：原工具会话无法读取/);
+  // Two members fail in the same coordinated round: each delivery offers its own choice.
+  const twoExecution: any = { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 1, state: "active", budget: { calls: 2, maxCalls: 8, elapsedMs: 0 }, delegations: [{ id: "s1", ownerParticipantId: "a", state: "running", dispatchMessageId: "m" }, { id: "s2", ownerParticipantId: "b", state: "running", dispatchMessageId: "d2" }] };
+  const twoConversation: any = { state: "active", participants: [{ id: "a", name: "A", enabled: true, sessionEpoch: 1, profile: { toolId: "opencode-cli", model: "p2/other", reasoningEffort: "low" } }, { id: "b", name: "B", enabled: true, sessionEpoch: 1, profile: { toolId: "codex-cli", model: "test", reasoningEffort: "none" } }],
+    sessionDecisions: [{ id: "sd-a", participantId: "a", messageId: "m", attemptId: "ta", epoch: 1, failureCode: "NATIVE_PROFILE_SWITCH_UNSUPPORTED", previousConfig: { profile: { toolId: "opencode-cli", model: "p1/test", reasoningEffort: "high" }, hash: "a".repeat(64), revision: 0 } }, { id: "sd-b", participantId: "b", messageId: "d2", attemptId: "tb", epoch: 1, failureCode: "NATIVE_SESSION_UNAVAILABLE" }],
+    transport: { queue: { frozen: false }, messages: [{ id: "m", deliveries: [{ participantId: "a", turnId: "ta" }], attempts: [{ id: "ta", epoch: 1, code: "NATIVE_PROFILE_SWITCH_UNSUPPORTED", state: "failed" }] }, { id: "d2", deliveries: [{ participantId: "b", turnId: "tb" }], attempts: [{ id: "tb", epoch: 1, code: "NATIVE_SESSION_UNAVAILABLE", state: "failed" }] }] } };
+  const multi = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MessageExecutionStatus, { execution: twoExecution, conversation: twoConversation, onCommand: async () => {} })));
+  assert.match(multi, /A：当前工具会话不支持直接切换到新配置/);
+  assert.match(multi, /B：原工具会话无法读取/);
+  assert.match(multi, /取消并恢复原配置/);
+  assert.match(multi, /取消本次/);
+  const member: any = { id: "a", name: "A", enabled: true, sessionEpoch: 3, configRevision: 1,
+    profile: { toolId: "opencode-cli", model: "p1/test", reasoningEffort: "high" },
+    pendingConfig: { profile: { toolId: "opencode-cli", model: "p2/other", reasoningEffort: "low" }, hash: "b".repeat(64), revision: 2, expectedEpoch: 3, replaceSession: false } };
+  assert.deepEqual(memberSettingsProfile(member), { name: "A", toolId: "opencode-cli", model: "p2/other", reasoningEffort: "low" }, "reopening settings starts from the saved pending configuration");
+  assert.deepEqual((memberConfigCommand(member, memberSettingsProfile(member)!) as any).profile, { toolId: "opencode-cli", model: "p2/other", reasoningEffort: "low" }, "saving unchanged keeps the pending value and epoch");
+  assert.match(pendingMemberConfigText(member) ?? "", /已保存待应用：模型 p2\/other.*当前生效：模型 p1\/test/);
+  assert.equal(pendingMemberConfigText({ ...member, pendingConfig: undefined }), undefined);
+  const source = readFileSync("apps/studio-web/src/features/workspaces/MemberActions.tsx", "utf8");
+  assert.doesNotMatch(source, /允许在当前回合结束后|Checkbox/);
+  assert.match(source, /默认沿用当前工具会话/);
+  assert.match(source, /pendingMemberConfigText\(target\)/);
+});
+
+test("paused executions keep declining a session choice but do not offer replacement", () => {
+  const render = (state: string) => {
+    const execution: any = { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 1, state, budget: { calls: 1, maxCalls: 8, elapsedMs: 0 }, delegations: [] };
+    const conversation: any = { state: "active", participants: [{ id: "a", name: "A", enabled: true, sessionEpoch: 1, profile: { toolId: "codex-cli", model: "test", reasoningEffort: "low" } }],
+      executions: [{ id: "x", state }],
+      sessionDecisions: [{ id: "sd-ta", participantId: "a", messageId: "m", attemptId: "ta", epoch: 1, failureCode: "NATIVE_SESSION_UNAVAILABLE", executionId: "x" }],
+      transport: { queue: { frozen: false }, messages: [{ id: "m", deliveries: [{ participantId: "a", turnId: "ta" }], attempts: [{ id: "ta", epoch: 1, code: "NATIVE_SESSION_UNAVAILABLE", state: "failed", unspawned: true, startedAt: null, endedAt: null }] }] } };
+    return renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MessageExecutionStatus, { execution, conversation, onCommand: async () => {} })));
+  };
+  const paused = render("paused");
+  assert.match(paused, /是否为该成员新建工具会话并继续当前消息/);
+  assert.doesNotMatch(paused, />新建工具会话并继续</);
+  assert.match(paused, />取消本次</);
+  const active = render("active");
+  assert.match(active, />新建工具会话并继续</);
+});
+
+test("multi-recipient session decisions stay on their own execution and work choices have a timeline entry", () => {
+  const conversation: any = { state: "active", participants: [{ id: "a", name: "A", enabled: true, sessionEpoch: 1, profile: { toolId: "opencode-cli", model: "p1/test", reasoningEffort: "high" } },
+    { id: "b", name: "B", enabled: true, sessionEpoch: 1, profile: { toolId: "opencode-cli", model: "p1/test", reasoningEffort: "high" } }],
+    sessionDecisions: [{ id: "sa", participantId: "a", messageId: "m", attemptId: "ta", epoch: 1, failureCode: "NATIVE_SESSION_UNAVAILABLE", executionId: "e1" },
+      { id: "sb", participantId: "b", messageId: "m", attemptId: "tb", epoch: 1, failureCode: "NATIVE_SESSION_UNAVAILABLE", executionId: "e2" }],
+    transport: { queue: { frozen: false }, messages: [{ id: "m", addressedParticipantIds: ["a", "b"], executions: [] }], events: [] }, executions: [] };
+  const execA: any = { id: "e1", rootMessageId: "m", ownerParticipantId: "a", state: "active", delegations: [] };
+  const execB: any = { id: "e2", rootMessageId: "m", ownerParticipantId: "b", state: "active", delegations: [] };
+  assert.deepEqual(sessionDecisionsForExecution(execA, conversation).map(decision => decision.id), ["sa"]);
+  assert.deepEqual(sessionDecisionsForExecution(execB, conversation).map(decision => decision.id), ["sb"]);
+  const onlyB: any = { ...conversation, sessionDecisions: [conversation.sessionDecisions[1]] };
+  assert.equal(isOrdinaryRun(execA, onlyB, false), true, "another recipient's pending choice does not hide A's running state");
+  assert.equal(isOrdinaryRun(execB, onlyB, false), false);
+
+  const workConversation: any = { id: "c", workspaceId: "w", title: "work", state: "active", revision: 1, primaryParticipantId: "a", primaryRevision: 0,
+    participants: [{ id: "a", name: "A", enabled: true, sessionEpoch: 1, profile: { toolId: "codex-cli", model: "test", reasoningEffort: "none" } }],
+    work: [{ goal: { id: "g", title: "工作", state: "active", revision: 1 }, authority: { originMessageId: "mw", coordinatorParticipantId: "a", authorityRevision: 0 }, tasks: [] }],
+    sessionDecisions: [{ id: "sw", participantId: "a", messageId: "mw", attemptId: "tw", epoch: 1, failureCode: "NATIVE_SESSION_UNAVAILABLE" }],
+    executions: [], transport: { queue: { frozen: false }, messages: [], events: [] } };
+  const workMessage: any = { id: "mw", sequence: 1, text: "请完成", addressedParticipantIds: ["a"], primaryRevision: 0, status: "failed", workItemId: "g", createdAt: new Date().toISOString() };
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: workConversation, messages: [workMessage],
+    onCommand: async () => {}, onChoice() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
+  assert.match(html, /是否为该成员新建工具会话并继续当前消息/);
+  assert.match(html, /新建工具会话并继续/);
+  assert.match(html, /取消本次/);
+});
+
 test("new navigation is workspace first and explains missing provider without the old Room entry", () => {
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(WorkspaceView, { workspaces: [], conversations: [], tools: [], onSelect: () => {}, onCreate: () => {} })));
   assert.match(html, /工作空间/); assert.match(html, /运行记录/);
@@ -108,6 +198,9 @@ test("new navigation is workspace first and explains missing provider without th
   assert.match(deliveryExplanation("unknown"), /核对/);
   assert.match(deliveryExplanation("failed", "CONTROL_PROVIDER_UNVERIFIED"), /该工具当前不能用于会话/);
   assert.match(deliveryExplanation("failed", "UNSUPPORTED_PROFILE"), /受支持的工具与模型/);
+  const openCodeAgent = deliveryExplanation("failed", "OPENCODE_AGENT_UNAVAILABLE", "OPENCODE_AGENT_UNAVAILABLE");
+  assert.match(openCodeAgent, /OpenCode 缺少 AgentMesh 需要的 agent 配置/);
+  assert.doesNotMatch(openCodeAgent, /CLI 报错/);
   const frozen = { id: "c", workspaceId: "w", title: "t", state: "active", revision: 1, primaryParticipantId: "a", primaryRevision: 0, participants: [],
     transport: { queue: { frozen: true, reason: "service_restart", ownerInstanceId: "i" }, messages: [{ id: "m", sequence: 1, text: "queued", addressedParticipantIds: ["a"], primaryRevision: 0, status: "queued" }], events: [] } } as any;
   assert.equal(shouldAutoResumeOnOpen(frozen), true);

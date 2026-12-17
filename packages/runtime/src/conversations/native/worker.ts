@@ -1,8 +1,12 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { lstatSync, mkdirSync, unlinkSync } from "node:fs";
+import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import type { ConversationToolCall } from "@agentmesh/core";
-import { AcpClient } from "./acp-client.js";
+import { replaceStorageFile, writeStorageFile, readStorageFile } from "../../fs/transactions.js";
+import { AcpClient, missingResource } from "./acp-client.js";
 import { claudeOutcome } from "./events.js";
 import type { ApprovalRequest, QuestionItem, QuestionRequest, WorkerStart } from "./protocol.js";
 import { short, WorkerChannel } from "./worker-io.js";
@@ -11,8 +15,9 @@ import { addAcpPrompt, claudeCallUsage, claudeResultUsage, claudeTurnSpend, Code
 type RecordValue = Record<string, any>;
 /** Resuming failed because the CLI no longer has the member's session. */
 const SESSION_NOT_FOUND = "SESSION_NOT_FOUND";
+const threadMissing = (message: string, expectedId?: string) => missingResource(message, ["thread", "conversation"], "error|agent error|resume failed|thread resume failed", expectedId);
 const record = (value: unknown): value is RecordValue => !!value && typeof value === "object" && !Array.isArray(value);
-interface Final { sessionId?: string; text: string; tools: ConversationToolCall[]; failure?: string; providerMessage?: string;
+interface Final { sessionId?: string; text: string; tools: ConversationToolCall[]; failure?: string; providerMessage?: string; promptSent?: boolean;
   usage?: NativeUsage }
 
 /** The member's process: drives the CLI's own embedding interface and reports in the runner's line protocol. */
@@ -36,7 +41,8 @@ async function main() {
   }
   if (final.providerMessage) channel.emit({ event: "rpc_error", message: final.providerMessage.slice(0, 65536) });
   channel.emit({ event: "agentmesh.outcome", ...(final.sessionId ? { sessionId: final.sessionId } : {}), text: final.text, tools: final.tools.slice(0, 200),
-    ...(final.usage ? { usage: final.usage } : {}), ...(final.failure ? { failure: final.failure } : controller.signal.aborted ? { failure: "CANCELLED" } : {}) });
+    ...(final.usage ? { usage: final.usage } : {}), ...(final.failure ? { failure: final.failure } : controller.signal.aborted ? { failure: "CANCELLED" } : {}),
+    ...(final.promptSent ? { promptSent: true } : {}) });
   // stdin stays open for answers, which would keep the process alive; leave once the result is flushed.
   process.stdout.write("", () => process.exit(final.failure || controller.signal.aborted ? 1 : 0));
 }
@@ -47,7 +53,7 @@ async function runCodex(start: WorkerStart, channel: WorkerChannel, decide: (req
   const spec = start.spec as { config: string[]; sandbox: string; approvalPolicy: string };
   const child = spawn(start.command, ["app-server", ...spec.config.flatMap(value => ["-c", value])], { cwd: start.cwd, env: start.env, stdio: ["pipe", "pipe", "pipe"] });
   const pending = new Map<number, { resolve: (value: RecordValue) => void; reject: (error: Error) => void }>();
-  let serial = 0, threadId = "", turnId = "", turnRequest = 0, text = "", failure: string | undefined, providerMessage: string | undefined, usage: Final["usage"];
+  let serial = 0, threadId = "", turnId = "", turnRequest = 0, text = "", failure: string | undefined, providerMessage: string | undefined, usage: Final["usage"], promptSent = false;
   // A new thread starts at zero; a resumed one replays its previous snapshot before this turn begins, which becomes the baseline.
   const meter = new CodexMeter(start.session.mode !== "resume");
   const tools: ConversationToolCall[] = [], changes = new Map<string, string[]>(), open = new Map<string, string>(), openQuestions = new Map<string, string>();
@@ -151,13 +157,22 @@ async function runCodex(start: WorkerStart, channel: WorkerChannel, decide: (req
     await call("initialize", { clientInfo: { name: "agentmesh", title: "AgentMesh", version: "1.0.3" } });
     send({ method: "initialized" });
     const settings = { cwd: start.cwd, model: start.model, approvalPolicy: spec.approvalPolicy, sandbox: spec.sandbox };
-    const opened = start.session.mode === "resume" ? await call("thread/resume", { threadId: start.session.sessionId, ...settings }) : await call("thread/start", settings);
+    let opened: RecordValue;
+    if (start.session.mode === "resume") {
+      try { opened = await call("thread/resume", { threadId: start.session.sessionId, ...settings }); }
+      catch (error) {
+        const message = error instanceof Error && "rpcMessage" in error ? String((error as { rpcMessage?: unknown }).rpcMessage ?? "") : "";
+        if (!/model/i.test(message) && threadMissing(message, start.session.sessionId)) throw Object.assign(new Error(SESSION_NOT_FOUND), { rpcMessage: message });
+        throw error;
+      }
+    } else opened = await call("thread/start", settings);
     threadId = String(opened.thread?.id ?? "");
     if (!/^[A-Za-z0-9_-]{8,200}$/.test(threadId)) throw new Error("CODEX_THREAD_INVALID");
     if (start.session.mode === "resume" && threadId !== start.session.sessionId) throw new Error("CODEX_THREAD_MISMATCH");
     channel.emit({ event: "agentmesh.session", sessionId: threadId });
     const input = [{ type: "text", text: start.prompt }, ...(start.images ?? []).map(image => ({ type: "image", url: `data:${image.mimeType};base64,${image.data}` }))];
     turnRequest = serial + 1;
+    promptSent = true;
     await call("turn/start", { threadId, input, ...(start.effort !== "none" ? { effort: start.effort } : {}) });
     await done;
   } catch (error) {
@@ -169,9 +184,7 @@ async function runCodex(start: WorkerStart, channel: WorkerChannel, decide: (req
     child.stdin.end(); const forced = setTimeout(() => child.kill("SIGKILL"), 3000); child.kill("SIGTERM");
     await closed; clearTimeout(forced);
   }
-  // The member's original thread is gone.
-  if (start.session.mode === "resume" && !threadId && (/not found/i.test(providerMessage ?? "") || /not found/i.test(stderr))) failure = SESSION_NOT_FOUND;
-  return { ...(threadId ? { sessionId: threadId } : {}), text, tools, ...(usage ? { usage } : {}), ...(failure ? { failure } : {}), ...(providerMessage ? { providerMessage } : {}) };
+  return { ...(threadId ? { sessionId: threadId } : {}), text, tools, ...(usage ? { usage } : {}), ...(failure ? { failure } : {}), ...(providerMessage ? { providerMessage } : {}), ...(promptSent ? { promptSent: true } : {}) };
 }
 
 const DENIED = /permission denied|operation not permitted|read-only file system|sandbox|not allowed/i;
@@ -202,6 +215,7 @@ async function runClaude(start: WorkerStart, channel: WorkerChannel, controller:
   let next!: (retry: boolean) => void; let pendingNext = new Promise<boolean>(resolve => next = resolve);
   const ended = () => next(false);
   const content = [{ type: "text", text: start.prompt }, ...(start.images ?? []).map(image => ({ type: "image", source: { type: "base64", media_type: image.mimeType, data: image.data } }))];
+  let sessionId: string | undefined, retried = false, promptSent = false;
   // Streaming input keeps the control channel open until the result, so permission questions can be answered.
   async function* prompt() {
     yield { type: "user" as const, message: { role: "user" as const, content: content as never }, parent_tool_use_id: null, session_id: start.session.sessionId };
@@ -233,9 +247,12 @@ async function runClaude(start: WorkerStart, channel: WorkerChannel, controller:
     ...(start.session.mode === "resume" ? { resume: start.session.sessionId } : { sessionId: start.session.sessionId }),
     abortController: controller,
     stderr: data => { if (stderr.length < 64 * 1024) stderr += data; },
+    // The CLI accepted a prompt as a user turn even if no stream message arrives before an error.
+    hooks: { UserPromptSubmit: [{ hooks: [async () => { promptSent = true; return {}; }] }] },
     // The host answers prompts: questions always go to the person; other prompts only in confirm mode.
     permissionPrompts: "host" as const,
     canUseTool: async (toolName: string, input: Record<string, unknown>, options: { signal: AbortSignal }) => {
+        promptSent = true;
         if (toolName === "AskUserQuestion") return claudeQuestion(input, options.signal);
         if (!start.confirm) return { behavior: "deny" as const, message: "这个会话没有人确认这类操作，已自动拒绝；在你的权限范围内换个办法继续。" };
         const edit = CLAUDE_EDITS.has(toolName), command = toolName === "Bash" || toolName === "BashOutput";
@@ -247,7 +264,6 @@ async function runClaude(start: WorkerStart, channel: WorkerChannel, controller:
           : { behavior: "deny" as const, message: decision.message ? `用户拒绝了这次操作：${decision.message}` : "用户拒绝了这次操作。不要再尝试同样的操作，换个办法继续，或者说明还需要什么。" };
     },
   } });
-  let sessionId: string | undefined, retried = false;
   // Every API call of this member's turn, by message id: a streamed message repeats its usage on each content block.
   // The empty-reply retry starts a second native turn, so each attempt keeps its own calls and its own result.
   const attempts: ClaudeAttempt[] = [{ calls: new Map() }];
@@ -260,6 +276,7 @@ async function runClaude(start: WorkerStart, channel: WorkerChannel, controller:
   };
   try {
     for await (const message of stream) {
+      promptSent = true;
       lines.push(JSON.stringify(message));
       if (message.type === "system" && (message as RecordValue).subtype === "init" && typeof message.session_id === "string" && !sessionId) {
         sessionId = message.session_id; channel.emit({ event: "agentmesh.session", sessionId });
@@ -285,14 +302,15 @@ async function runClaude(start: WorkerStart, channel: WorkerChannel, controller:
     ended();
     if (!controller.signal.aborted) {
       const outcome = withSpend(claudeOutcome(lines.join("\n")));
-      return { ...outcome, sessionId: outcome.sessionId ?? sessionId, failure: outcome.failure ?? "CLAUDE_FAILED",
-        ...(start.session.mode === "resume" && /No conversation found with session ID/i.test(stderr) ? { failure: SESSION_NOT_FOUND } : {}),
+      const missing = start.session.mode === "resume" && !promptSent && !sessionId && /No conversation found with session ID/i.test(stderr);
+      return { ...outcome, sessionId: outcome.sessionId ?? sessionId, failure: missing ? SESSION_NOT_FOUND : outcome.failure ?? "CLAUDE_FAILED",
+        ...(promptSent ? { promptSent: true } : {}),
         providerMessage: (/No conversation found with session ID/i.test(stderr) ? "No conversation found with session ID" : error instanceof Error ? error.message : stderr).slice(0, 2000) };
     }
   } finally { ended(); }
   const outcome = withSpend(claudeOutcome(lines.join("\n")));
-  const missing = start.session.mode === "resume" && outcome.failure && /No conversation found with session ID/i.test(stderr);
-  return { ...outcome, sessionId: outcome.sessionId ?? sessionId, ...(missing ? { failure: SESSION_NOT_FOUND } : {}), ...(outcome.failure && stderr ? { providerMessage: stderr.slice(-2000) } : {}) };
+  const missing = start.session.mode === "resume" && !promptSent && !sessionId && outcome.failure && /No conversation found with session ID/i.test(stderr);
+  return { ...outcome, sessionId: outcome.sessionId ?? sessionId, ...(missing ? { failure: SESSION_NOT_FOUND } : {}), ...(promptSent ? { promptSent: true } : {}), ...(outcome.failure && stderr ? { providerMessage: stderr.slice(-2000) } : {}) };
 }
 
 /* ---------------- OpenCode and Antigravity: their own `acp` command ---------------- */
@@ -307,60 +325,157 @@ async function runAcp(start: WorkerStart, channel: WorkerChannel, decide: (reque
   const abort = () => client.cancel();
   signal.addEventListener("abort", abort, { once: true });
   // Each prompt reports its own usage already summed over its model calls; a declined step adds another prompt.
-  let spent: NativeUsage | undefined, followPending = false;
+  let spent: NativeUsage | undefined, followPending = false, promptSent = false;
   try {
     await client.initialize();
     if (!client.loadSession || spec.version && client.agentInfo.version !== spec.version) throw new Error(`${prefix}_ACP_UNSUPPORTED`);
     const session = await client.open(start.session);
     channel.emit({ event: "agentmesh.session", sessionId: session.sessionId });
-    if (start.tool === "antigravity-cli") await antigravityConfigure(client, start.model, start.effort);
-    else await openCodeConfigure(client, start.model, start.effort, spec.agent ?? "agentmesh");
+    const defaultsKey = start.tool === "antigravity-cli" ? "thought_level" : "effort";
+    const defaults = loadAcpDefaults(start);
+    const agentKey = start.tool === "antigravity-cli" ? "default" : spec.agent ?? "agentmesh";
+    const storedDefault = acpStoredDefault(defaults, start.tool, start.model, agentKey, defaultsKey);
+    const captureDefault = start.session.mode === "fresh"
+      ? (value: string) => saveAcpDefault(start, defaults, start.tool, start.model, agentKey, defaultsKey, value) : undefined;
+    if (start.tool === "antigravity-cli") await antigravityConfigure(client, start.model, start.effort, storedDefault, captureDefault);
+    else await openCodeConfigure(client, start.model, start.effort, spec.agent ?? "agentmesh", storedDefault, captureDefault);
+    promptSent = true;
     let turn = await client.prompt(start.prompt, start.images);
     spent = turn.usage;
     // Some agents end the turn when the person declines a step; let it reply instead of stopping silently.
     for (let follow = 0; turn.stopReason === "cancelled" && client.declined && !signal.aborted && follow < 5; follow++) {
       const declined = client.declined; client.declined = undefined;
       followPending = true;
+      promptSent = true;
       turn = await client.prompt(`用户拒绝了这次操作：${declined.title}${declined.message ? `（${declined.message}）` : ""}。不要再尝试同样的操作，换个办法继续；做不了就说明还需要什么。`);
       spent = addAcpPrompt(spent, turn.usage); followPending = false;
     }
     if (turn.stopReason !== "end_turn" || !turn.text.trim()) throw new Error(`${prefix}_ACP_INCOMPLETE_TURN`);
     // The agent must also exit cleanly before its reply counts.
     await client.close(); client.assertHealthy();
-    return { sessionId: client.sessionId, text: turn.text, tools: client.tools(), ...(spent ? { usage: withContextWindow(spent, start.model, spec.contextWindows) } : {}) };
+    return { sessionId: client.sessionId, text: turn.text, tools: client.tools(), ...(spent ? { usage: withContextWindow(spent, start.model, spec.contextWindows) } : {}), ...(promptSent ? { promptSent: true } : {}) };
   } catch (error) {
     const failure = signal.aborted ? "CANCELLED" : error instanceof Error ? error.message : `${prefix}_FAILED`;
     // A follow-up prompt that threw reported nothing, so the earlier subtotal is no longer the whole turn.
     if (followPending) spent = spent ? unknownSpend(spent) : undefined;
-    return { ...(client.sessionId ? { sessionId: client.sessionId } : {}), text: "", tools: client.tools(), ...(spent ? { usage: withContextWindow(spent, start.model, spec.contextWindows) } : {}), failure: start.session.mode === "resume" && failure === `${prefix}_ACP_SESSION_UNAVAILABLE` ? SESSION_NOT_FOUND : failure,
+    // Only a confirmed missing session is safe to report as absent; a model or temporary load
+    // error must not offer replacing an otherwise healthy session.
+    return { ...(client.sessionId ? { sessionId: client.sessionId } : {}), text: "", tools: client.tools(), ...(spent ? { usage: withContextWindow(spent, start.model, spec.contextWindows) } : {}), failure: start.session.mode === "resume" && !promptSent && failure === `${prefix}_ACP_SESSION_NOT_FOUND` ? SESSION_NOT_FOUND : failure,
+      ...(promptSent ? { promptSent: true } : {}),
       ...(error instanceof Error && "rpcMessage" in error && typeof error.rpcMessage === "string" ? { providerMessage: error.rpcMessage } : {}) };
   } finally { signal.removeEventListener("abort", abort); await client.close(); }
 }
 
-async function openCodeConfigure(client: AcpClient, model: string, effort: string, agent: string) {
+const ACP_DEFAULTS_MAX_BYTES = 16 * 1024;
+const ACP_DEFAULT_OPTIONS = new Set(["effort", "thought_level"]);
+const ACP_KEY = /^[A-Za-z0-9_.:@+\/-]{1,200}$/;
+const ACP_RESERVED = new Set(["__proto__", "constructor", "prototype"]);
+const acpKey = (value: string) => ACP_KEY.test(value) && !ACP_RESERVED.has(value);
+const acpValue = /^[A-Za-z0-9_.:-]{1,100}$/;
+const acpDictionary = <T>(): Record<string, T> => Object.create(null) as Record<string, T>;
+type AcpDefaultOptions = Record<string, string>;
+type AcpDefaultsStore = { schemaVersion: 1; entries: Record<string, Record<string, Record<string, AcpDefaultOptions>>> };
+const emptyAcpDefaults = (): AcpDefaultsStore => ({ schemaVersion: 1, entries: acpDictionary() });
+const acpDefaultsPath = (start: WorkerStart) => start.state ? path.join(start.state, "acp-defaults.json") : undefined;
+function loadAcpDefaults(start: WorkerStart): AcpDefaultsStore {
+  const file = acpDefaultsPath(start);
+  if (!file) return emptyAcpDefaults();
+  try {
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.size > ACP_DEFAULTS_MAX_BYTES) return emptyAcpDefaults();
+    const raw = readStorageFile(file);
+    if (raw.length > ACP_DEFAULTS_MAX_BYTES) return emptyAcpDefaults();
+    const value = JSON.parse(raw.toString("utf8")) as unknown;
+    if (!record(value) || value.schemaVersion !== 1 || !record(value.entries)) return emptyAcpDefaults();
+    const clean = emptyAcpDefaults();
+    let toolCount = 0;
+    for (const [tool, models] of Object.entries(value.entries)) {
+      if (++toolCount > 8 || !acpKey(tool) || !record(models)) return emptyAcpDefaults();
+      let modelCount = 0;
+      for (const [model, agents] of Object.entries(models)) {
+        if (++modelCount > 64 || !acpKey(model) || !record(agents)) return emptyAcpDefaults();
+        let agentCount = 0;
+        for (const [agent, options] of Object.entries(agents)) {
+          if (++agentCount > 16 || !acpKey(agent) || !record(options)) return emptyAcpDefaults();
+          const cleanOptions = acpDictionary<string>();
+          for (const [id, selected] of Object.entries(options)) {
+            if (!ACP_DEFAULT_OPTIONS.has(id) || typeof selected !== "string" || !acpValue.test(selected)) return emptyAcpDefaults();
+            cleanOptions[id] = selected;
+          }
+          const toolEntry = clean.entries[tool] ??= acpDictionary();
+          const modelEntry = toolEntry[model] ??= acpDictionary();
+          modelEntry[agent] = cleanOptions;
+        }
+      }
+    }
+    return clean;
+  } catch { return emptyAcpDefaults(); }
+}
+function acpStoredDefault(store: AcpDefaultsStore, tool: string, model: string, agent: string, id: string): string | undefined {
+  if (!acpKey(tool) || !acpKey(model) || !acpKey(agent) || !ACP_DEFAULT_OPTIONS.has(id)) return undefined;
+  const value = store.entries[tool]?.[model]?.[agent]?.[id];
+  return typeof value === "string" ? value : undefined;
+}
+function saveAcpDefault(start: WorkerStart, store: AcpDefaultsStore, tool: string, model: string, agent: string, id: string, value: string) {
+  const file = acpDefaultsPath(start);
+  if (!file || !acpKey(tool) || !acpKey(model) || !acpKey(agent) || !ACP_DEFAULT_OPTIONS.has(id) || !acpValue.test(value)) return;
+  const toolEntry = store.entries[tool] ??= acpDictionary();
+  const modelEntry = toolEntry[model] ??= acpDictionary();
+  const agentEntry = modelEntry[agent] ??= acpDictionary();
+  if (agentEntry[id] === value) return;
+  agentEntry[id] = value;
+  const temporary = path.join(path.dirname(file), `.acp-defaults-${randomUUID()}.tmp`);
+  try {
+    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    writeStorageFile(temporary, JSON.stringify(store));
+    replaceStorageFile(temporary, file);
+  } catch {
+    try { unlinkSync(temporary); } catch { /* The temporary file may not have been created. */ }
+    throw new Error(`${start.tool === "antigravity-cli" ? "AGY" : "OPENCODE"}_ACP_DEFAULTS_WRITE_FAILED`);
+  }
+}
+
+async function openCodeConfigure(client: AcpClient, model: string, effort: string, agent: string, storedDefault?: string, captureDefault?: (value: string) => void) {
   if (client.option("mode")?.options.some((item: RecordValue) => item.value === agent)) await client.setOption("mode", agent);
   else throw new Error("OPENCODE_AGENT_UNAVAILABLE");
   if (!client.option("model")?.options.some((item: RecordValue) => item.value === model)) throw new Error("OPENCODE_MODEL_UNSUPPORTED");
   await client.setOption("model", model);
+  const option = client.option("effort");
+  const captured = option && typeof option.currentValue === "string" ? option.currentValue : undefined;
+  if (captureDefault && captured) captureDefault(captured);
   if (effort !== "none") {
-    if (!client.option("effort")?.options.some((item: RecordValue) => item.value === effort)) throw new Error("OPENCODE_EFFORT_UNSUPPORTED");
+    if (!option?.options.some((item: RecordValue) => item.value === effort)) throw new Error("OPENCODE_EFFORT_UNSUPPORTED");
     await client.setOption("effort", effort);
-  }
+  } else await resetDefaultOption(client, "effort", captureDefault ? captured : storedDefault);
+}
+
+/** Explicitly restore a tool-default select value when the loaded session may carry another one. */
+async function resetDefaultOption(client: AcpClient, id: string, storedDefault?: string) {
+  const option = client.option(id);
+  if (!option || !option.options.length) return;
+  // Prefer an explicit default alias, then the snapshot captured for this model/agent, then the
+  // first offered option: an upgraded session without a snapshot must not silently keep the old level.
+  const fallback = option.options.find((item: RecordValue) => ["default", "none", "auto"].includes(String(item.value)))?.value
+    ?? (storedDefault && option.options.some((item: RecordValue) => item.value === storedDefault) ? storedDefault : undefined)
+    ?? option.options[0]?.value;
+  if (typeof fallback === "string" && option.currentValue !== fallback) await client.setOption(id, fallback);
 }
 
 /** Antigravity's selectable base model differs from its availableModels variant slug; effort is a separate option. */
-async function antigravityConfigure(client: AcpClient, model: string, effort: string) {
+async function antigravityConfigure(client: AcpClient, model: string, effort: string, storedDefault?: string, captureDefault?: (value: string) => void) {
   if (!client.models.includes(model)) throw new Error("AGY_MODEL_UNSUPPORTED");
   const base = client.option("model")?.options.map((entry: RecordValue) => entry.value)
     .filter((value: string) => model === value || model.startsWith(value + "-")).sort((a: string, b: string) => b.length - a.length)[0];
   if (!base) throw new Error("AGY_MODEL_UNSUPPORTED");
   await client.setOption("model", base);
   const option = client.option("thought_level");
+  const captured = option && typeof option.currentValue === "string" ? option.currentValue : undefined;
+  if (captureDefault && captured) captureDefault(captured);
   const selected = effort !== "none" ? effort : model === base ? undefined : model.slice(base.length + 1);
   if (selected) {
     if (!option?.options.some((item: RecordValue) => item.value === selected)) throw new Error("AGY_EFFORT_UNSUPPORTED");
     await client.setOption("thought_level", selected);
-  }
+  } else await resetDefaultOption(client, "thought_level", captureDefault ? captured : storedDefault);
   return client.option("thought_level");
 }
 

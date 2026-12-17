@@ -4,8 +4,10 @@ import { applyMemberControl, ConversationControlError } from "./lifecycle.js";
 import { workGoalForProposal } from "./intent.js";
 import { attachmentAccess } from "./attachments.js";
 
-import { workTerminal } from "./work-status.js";
+import { hasCancelledDecisionTask, reactivateWorkTasks, workTerminal } from "./work-status.js";
 import { applyWorkControl } from "./work-controls.js";
+import { abandonWorkSessionDecisions } from "./session-decision-cleanup.js";
+import { pendingSessionDecisionForMessage } from "./session-decisions.js";
 export function commitConversationIntent(value: Conversation, input: ConversationIntentProposal): void {
   const proposal = ConversationIntentProposalSchema.parse(input);
   const message = value.transport?.messages.find(message => message.id === proposal.messageId && !message.senderParticipantId);
@@ -55,7 +57,60 @@ export function commitConversationIntent(value: Conversation, input: Conversatio
   if (proposal.kind === "work.update") {
     const supplements = work.supplements ??= [];
     if (!supplements.some(item => item.messageId === message.id)) supplements.push({ id: randomUUID(), messageId: message.id, deliveryId: randomUUID(), state: "pending", authorityRevision: work.authority.authorityRevision, consumedTurnId: null });
-    if (work.goal.state === "waiting_user" || work.goal.state === "ready_for_user") { work.pendingSupplementState ??= work.goal.state; work.goal.state = "active"; work.goal.revision++; }
+    const budget = work.goal.budget;
+    const suspendedState = work.goal.state === "paused" ? (work.workSuspendedState ?? work.conversationSuspendedState) : undefined;
+    const effectiveState = suspendedState ?? work.goal.state;
+    const fullyExhausted = budget.chargedCalls >= budget.maxCalls || budget.activeElapsedMs >= budget.activeDurationMs;
+    if ((effectiveState === "ready_for_user" || effectiveState === "waiting_user" || work.goal.state === "paused" && effectiveState === "active") && fullyExhausted) {
+      // No call remains to consume a supplement; keep the accepted/waited or paused state addressable.
+      for (const item of supplements) if (item.messageId === message.id && item.state === "pending") item.state = "undelivered";
+      message.status = "cancelled";
+      return;
+    }
+    const queuedClosing = work.closingMessageId ? value.transport?.messages.find(item => item.id === work.closingMessageId) : undefined;
+    if (queuedClosing?.status === "queued" && !queuedClosing.inputMessageIds?.includes(message.id)) {
+      // A queued closing that predates this supplement cannot carry a later input; replace it,
+      // keeping confirmed tool receipts for the closing that follows.
+      if (queuedClosing.runtime === "read-result") work.closingEvidenceIds = [...new Set([...(work.closingEvidenceIds ?? []), queuedClosing.id])];
+      queuedClosing.status = "cancelled";
+      work.closingMessageId = null;
+    }
+    if (work.goal.state === "paused") {
+      if (suspendedState === "waiting_user" || suspendedState === "ready_for_user") {
+        if (suspendedState === "waiting_user" && work.closingMessageId) {
+          const closing = value.transport?.messages.find(item => item.id === work.closingMessageId);
+          if (closing && !pendingSessionDecisionForMessage(value, closing.id) && !["queued", "running", "unknown"].includes(closing.status)) work.closingMessageId = null;
+        } else if (suspendedState === "ready_for_user" && work.closingMessageId
+          && budget.chargedCalls >= budget.maxCalls - budget.reservedClosingCalls) {
+          const closing = value.transport?.messages.find(item => item.id === work.closingMessageId);
+          if (closing?.status === "queued") closing.status = "cancelled";
+          work.closingMessageId = null;
+        }
+        // Resume the goal into active with a continuation carrying the supplement; cancelling it
+        // while paused restores this pre-supplement goal state.
+        work.pendingSupplementState ??= suspendedState;
+        if (work.workSuspendedState) work.workSuspendedState = "active";
+        else work.conversationSuspendedState = "active";
+      }
+      return;
+    }
+    if (work.goal.state === "waiting_user" || work.goal.state === "ready_for_user") {
+      if (work.goal.state === "waiting_user" && hasCancelledDecisionTask(work)) return;
+      if (work.goal.state === "waiting_user" && work.closingMessageId) {
+        // Older persisted waits can still point at an ended closing; a supplement needs a fresh one.
+        const closing = value.transport?.messages.find(message => message.id === work.closingMessageId);
+        if (closing && !pendingSessionDecisionForMessage(value, closing.id) && !["queued", "running", "unknown"].includes(closing.status)) work.closingMessageId = null;
+      } else if (work.goal.state === "ready_for_user" && work.closingMessageId
+        && budget.chargedCalls >= budget.maxCalls - budget.reservedClosingCalls) {
+        // Only the closing reserve is left: a fresh closing must carry the supplement directly.
+        const closing = value.transport?.messages.find(message => message.id === work.closingMessageId);
+        if (closing?.status === "queued") closing.status = "cancelled";
+        work.closingMessageId = null;
+      }
+      work.pendingSupplementState ??= work.goal.state; work.goal.state = "active"; work.goal.revision++; reactivateWorkTasks(value, work, { awaitingSupplement: true });
+    } else if (work.goal.state === "active") {
+      reactivateWorkTasks(value, work, { awaitingSupplement: true });
+    }
     // This is a durable saved/pending receipt, not a claim of provider consumption.
     return;
   }
@@ -63,7 +118,9 @@ export function commitConversationIntent(value: Conversation, input: Conversatio
   if (proposal.action === "work.progress") { message.status = "succeeded"; return; }
   if (proposal.action === "work.handoff" && proposal.targetParticipantId) {
     applyMemberControl(value, { kind: "work.handoff", workItemId: work.goal.id, targetParticipantId: proposal.targetParticipantId, expectedAuthorityRevision: work.authority.authorityRevision, reason: "用户明确交接工作" }, message.id);
-    message.status = "succeeded"; return;
+    message.status = "succeeded";
+    abandonWorkSessionDecisions(value, work.goal.id);
+    return;
   }
   if (proposal.action === "work.cancel") { choose(); return; }
   if (proposal.action === "work.pause" || proposal.action === "work.resume") {

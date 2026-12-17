@@ -26,6 +26,8 @@ const messages: Record<string, string> = {
   REQUEST_REVISION_CONFLICT: "请求状态已更新，请核对最新结果后再操作。",
   REQUEST_TERMINAL: "请求已结束，请核对现有结果。",
   REQUEST_ALREADY_CLOSED: "此请求已人工结束，已有结果和执行证据已保留。",
+  EXECUTION_NOT_ACTIVE: "请求当前已暂停，请先继续或取消后再处理会话选择。",
+  WORK_NOT_ACTIVE: "当前工作已暂停或正在停止，请先继续或取消后再处理会话选择。",
   EXECUTION_REPLY_NOT_WAITING: "这条请求当前不在等待补充，请核对最新状态后再操作。",
   DELEGATION_WAIT_CYCLE: "成员队列出现等待循环，请调整分工或取消相关请求后再继续。",
   COORDINATION_SETTING_CHANGED: "主 Agent 协调设置已变化，请核对收件人后重新发送。",
@@ -59,10 +61,14 @@ const messages: Record<string, string> = {
   UPLOAD_SOURCE_CHANGED: "附件内容已变化，请移除后重新添加。",
   UPLOAD_CANCELLED: "附件上传已取消。",
   REQUEST_TOO_LARGE: "内容或附件过大，请减少内容或附件后再发送。",
-  SESSION_EPOCH_CONFLICT: "成员配置已更新，请重新打开成员设置，核对后再保存。",
+  SESSION_EPOCH_CONFLICT: "成员配置已更新，请重新打开成员设置或刷新会话，核对后再操作。",
   PARTICIPANT_TOOL_FIXED: "已有成员的 CLI 工具不能直接更换，请添加新成员。",
   SESSION_REPLACEMENT_REQUIRED: "此配置需要新建成员会话绑定，请在成员设置中确认后保存。",
-  SESSION_REPLACEMENT_CONFIRMATION_REQUIRED: "请在成员设置中确认新建会话绑定后再保存。",
+  SESSION_REPLACEMENT_CONFIRMATION_REQUIRED: "成员会话状态已变化，请刷新后重试。",
+  SESSION_DECISION_NOT_FOUND: "这条消息的会话处理记录已不存在，请刷新后核对。",
+  SESSION_DECISION_NOT_PENDING: "这项新建会话操作已处理或状态已变化，请刷新后核对。",
+  SESSION_DECISION_STALE: "成员配置或会话状态已变化，请刷新后重新核对。",
+  SESSION_DECISION_PENDING: "当前消息正在等待选择是否新建工具会话，请先处理该选择。",
 };
 
 /** Translate expected failures without exposing arbitrary server output. */
