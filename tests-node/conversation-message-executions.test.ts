@@ -84,6 +84,49 @@ test("an unknown call younger than ten minutes is left for the person to reconci
     assert.equal(api.store.read(v.workspaceId, v.id).turns!.find(item => item.id === turn.id)!.state, "unknown");
   } finally { await executor.stop().catch(() => undefined); }
 }));
+test("a restart-recovered unknown call settles once its process group is gone", () => fixture(async (api, v) => {
+  add(v, "hello");
+  const turn = freezeConversationTurn(v, "hello", "a"), message = v.transport!.messages[0], attempt = message.attempts!.find(item => item.id === turn.id)!;
+  turn.state = "unknown"; attempt.state = "unknown"; attempt.code = "SERVICE_RESTART"; attempt.unspawned = true; attempt.startedAt = null;
+  message.deliveries = [{ participantId: "a", turnId: turn.id, state: "unknown", outputMessageId: null }]; message.status = "unknown";
+  const directory = path.join(api.store.root, "activity", v.workspaceId, "conversation-invocations");
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(directory, `${turn.id}.json`), JSON.stringify({ schemaVersion: 1, conversationId: v.id, participantId: "a",
+    epoch: turn.epoch, host: os.hostname(), spawned: true, pid: 999_999, settledAt: new Date().toISOString() }), { mode: 0o600 });
+  await api.store.save(v);
+  const executor = new ConversationExecutor(api, { async run() { throw new Error("must not run"); } });
+  try {
+    await executor.tick(); await executor.idle();
+    const current = api.store.read(v.workspaceId, v.id);
+    assert.equal(current.turns!.find(item => item.id === turn.id)!.state, "failed");
+    assert.equal(current.transport!.messages[0].attempts!.find(item => item.id === turn.id)!.code, "RESULT_UNCONFIRMED");
+    assert.equal(current.transport!.messages[0].status, "failed");
+  } finally { await executor.stop(); }
+}));
+test("a cancelled interruption refunds its call budget and resumes with explicit wording", () => fixture(async (api, v) => {
+  add(v, "hello"); await api.store.save(v);
+  const calls: string[] = [];
+  const executor = new ConversationExecutor(api, { async run({ turn }) {
+    calls.push(turn.messageId);
+    if (calls.length === 1) return { state: "cancelled" as const, code: "CANCELLED_SESSION_REUSABLE", text: "", unspawned: true, startedAt: null, endedAt: new Date().toISOString() };
+    return done("ok");
+  } });
+  try {
+    await executor.tick(); await executor.idle();
+    let current = api.store.read(v.workspaceId, v.id), execution = current.executions![0];
+    assert.equal(execution.state, "paused");
+    assert.equal(execution.budget.calls, 0);
+    const continuation = current.transport!.messages.find(message => message.internal && message.text.includes("恢复后的继续调用"));
+    assert.ok(continuation);
+    assert.match(continuation.text, /只有确实缺少用户提供的信息时才返回 wait/);
+    await api.update(v.workspaceId, v.id, value => controlMessageExecution(value, execution.id, "resume", execution.revision), "fixture.resume");
+    await executor.tick(); await executor.idle();
+    current = api.store.read(v.workspaceId, v.id); execution = current.executions![0];
+    assert.equal(execution.state, "completed");
+    assert.equal(execution.budget.calls, 1);
+    assert.equal(calls.length, 2);
+  } finally { await executor.stop(); }
+}));
 test("a direct request uses a bounded execution receipt without a goal, deliverable or task", () => fixture(async (api, v) => {
   add(v, "hello"); await api.store.save(v);
   const calls: Parameters<ConversationTurnRunner["run"]>[0][] = [];

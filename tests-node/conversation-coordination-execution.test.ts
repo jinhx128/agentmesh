@@ -514,6 +514,46 @@ test("auto participation caps a round at four distinct members and records the d
   } finally { await executor.stop(); }
 }));
 
+test("a waiting child can be continued while a sibling call is still running", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId), release = held(), calls: Parameters<ConversationTurnRunner["run"]>[0][] = [];
+  let bCalls = 0, cStarted!: () => void;
+  const siblingStarted = new Promise<void>(resolve => cStarted = resolve);
+  const executor = new ConversationExecutor(api, { async run(input) {
+    calls.push(input);
+    if (input.turn.messageId === root.messageId) {
+      const actions = [delegate("b"), delegate("c")].map(({ dependsOn: _empty, ...action }) => action);
+      const workOutput = readConversationWorkOutput(JSON.stringify({ text: "plan", disposition: "done", actions }), true);
+      return { ...done(workOutput.text), workOutput };
+    }
+    if (input.turn.delegationId === "b") {
+      bCalls++;
+      if (bCalls === 1) await siblingStarted;
+      return bCalls === 1 ? { ...done("need info"), workOutput: { text: "need info", disposition: "wait" as const, actions: [] } } : done("b resumed");
+    }
+    cStarted(); await release.promise; return done("c done");
+  } });
+  try {
+    await executor.tick(); await executor.idle();
+    for (let i = 0; i < 6; i++) { await executor.tick(); await new Promise(resolve => setTimeout(resolve, 15)); }
+    let current = api.store.read(value.workspaceId, value.id), execution = current.executions![0];
+    assert.equal(execution.state, "waiting"); assert.equal(execution.waitingReason, "user");
+    const waitingEdge = execution.delegations.find(edge => edge.id === "b")!;
+    assert.ok(waitingEdge.resultMessageId); assert.equal(waitingEdge.dispatchMessageId, null);
+    assert.ok((current.turns ?? []).some(turn => turn.delegationId === "c" && ["starting", "running"].includes(turn.state)));
+    await client.command(value.workspaceId, value.id, { kind: "execution.control", executionId: execution.id, action: "resume", expectedExecutionRevision: execution.revision, text: "b answer" }, "continue-b", current.revision);
+    current = api.store.read(value.workspaceId, value.id); execution = current.executions![0];
+    assert.equal(execution.state, "active");
+    assert.ok(execution.delegations.find(edge => edge.id === "b")!.dispatchMessageId);
+    assert.ok((current.turns ?? []).some(turn => turn.delegationId === "c" && ["starting", "running"].includes(turn.state)));
+    for (let i = 0; i < 4; i++) { await executor.tick(); await new Promise(resolve => setTimeout(resolve, 15)); }
+    const resumed = calls.filter(call => call.turn.delegationId === "b")[1];
+    assert.ok(resumed); assert.ok(resumed.context.messages.some(message => message.text === "b answer"));
+    release.release(); await executor.idle();
+    for (let i = 0; i < 8; i++) { await executor.tick(); await executor.idle(); }
+    assert.equal(api.store.read(value.workspaceId, value.id).executions![0].state, "completed");
+  } finally { release.release(); await executor.stop(); }
+}));
+
 test("a wait before planning cannot freeze generic reasons over the round's real cap and dependency", () => coordinationFixture(async ({ api, value, client }) => {
   await api.update(value.workspaceId, value.id, (v: any) => {
     for (const id of ["e", "f", "g"]) v.participants.push({ ...structuredClone(v.participants[1]), id, name: id });

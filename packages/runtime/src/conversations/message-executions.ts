@@ -399,6 +399,7 @@ export function settleMessageExecution(value: Conversation, turn: Turn, state: T
   assertMessageExecutionTurn(value, turn);
   if (execution.pendingControl) {
     if (execution.pendingControl === "pause") {
+      if (state === "cancelled" && execution.budget.calls > 0) execution.budget.calls--;
       // Persist the exact participant/step and any confirmed tool receipt before stopping.
       const edge = execution.delegations.find(d => d.id === turn.delegationId);
       const closing = execution.closingMessageId === turn.messageId;
@@ -413,10 +414,11 @@ export function settleMessageExecution(value: Conversation, turn: Turn, state: T
     settleExecutionControl(value, execution); return;
   }
   if (state === "cancelled") {
+    if (execution.budget.calls > 0) execution.budget.calls--;
     const edge = execution.delegations.find(d => d.id === turn.delegationId);
     const closing = execution.closingMessageId === turn.messageId;
     const disposition = execution.dispositionMessageId === turn.messageId;
-    const id = enqueue(value, execution, "运行时已停止本步骤。明确恢复后先核对已提交结果和副作用，再继续原请求。", turn.participantId, [...(turn.inputMessageIds ?? []), ...(resultId ? [resultId] : [])], edge, !!turn.reviewTask);
+    const id = enqueue(value, execution, "运行时已停止上一步骤；本次调用是明确恢复后的继续调用。请先核对已提交结果和副作用，再继续原请求；只有确实缺少用户提供的信息时才返回 wait。", turn.participantId, [...(turn.inputMessageIds ?? []), ...(resultId ? [resultId] : [])], edge, !!turn.reviewTask);
     if (closing) execution.closingMessageId = id;
     if (disposition) execution.dispositionMessageId = id;
     if (edge) { edge.state = turn.reviewTask ? "reviewing" : "queued"; edge.dispatchMessageId = id; }
@@ -604,14 +606,28 @@ export function controlMessageExecution(value: Conversation, executionId: string
   if (execution.pendingControl === "cancel" && action !== "cancel") reject("CONTROL_PENDING");
   if (action === "resume") {
     if (execution.pendingControl) reject("CONTROL_PENDING");
-    if (value.turns?.some(t => t.executionId === executionId && ["starting", "running"].includes(t.state))) reject("CONTROL_PENDING");
+    if (execution.state === "paused" && value.turns?.some(t => t.executionId === executionId && ["starting", "running"].includes(t.state))) reject("CONTROL_PENDING");
     if (execution.state !== "paused" && execution.state !== "waiting") reject("EXECUTION_NOT_PAUSED");
     if (allowance) { execution.budget.maxCalls += allowance.calls; execution.budget.maxDurationMs += allowance.durationMs; }
     if (execution.budget.calls >= execution.budget.maxCalls || execution.budget.elapsedMs >= execution.budget.maxDurationMs) reject("EXECUTION_BUDGET_EXHAUSTED");
     if (execution.state === "paused" && execution.suspendedState === "waiting" && execution.waitingReason === "user") {
       execution.state = "waiting"; execution.revision++; delete execution.suspendedState; return;
     }
+    const waitingEdges = execution.state === "waiting"
+      ? execution.delegations.filter(edge => edge.state === "queued" && !edge.dispatchMessageId && !!edge.resultMessageId) : [];
     execution.state = "active"; execution.revision++; delete execution.waitingReason; delete execution.suspendedState;
+    // Sibling calls that kept running keep their authority; only the request state changed.
+    for (const turn of value.turns ?? []) if (turn.executionId === execution.id && ["starting", "running"].includes(turn.state)) turn.executionRevision = execution.revision;
+    if (waitingEdges.length) {
+      let asUserMessage = reply !== undefined;
+      for (const edge of waitingEdges) {
+        const inputs = [execution.rootMessageId, ...(edge.inputMessageIds ?? []), edge.resultMessageId!];
+        const id = enqueue(value, execution, reply ?? "用户已明确继续此请求。根据已提交的结果继续原任务；先核对已发生的副作用。", edge.ownerParticipantId, inputs, edge, false, asUserMessage);
+        edge.dispatchMessageId = id; edge.state = "queued";
+        asUserMessage = false;
+      }
+      return;
+    }
     const pending = value.transport?.messages.some(m => m.executionId === execution.id && m.status === "queued");
     const awaitingDecision = hasPendingSessionDecisionForExecution(value, execution.id);
     // The scheduler owns the closing message and includes the actual member results.

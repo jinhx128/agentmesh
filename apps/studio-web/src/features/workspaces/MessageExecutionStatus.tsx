@@ -234,7 +234,9 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
   }
   const headline = missingResult ? undefined : missingNames && execution.state === "completed" ? `未参与：${missingNames}`
     : execution.state === "failed" && !failureCode && execution.delegations.length ? `未生成最终汇总${failedNames ? ` · ${failedNames} 未完成` : ""}`
-    : `${member(execution.ownerParticipantId)} · ${label}`;
+    : `${member(execution.state === "waiting" && execution.waitingReason === "user"
+      ? execution.delegations.find(edge => edge.state === "queued" && !edge.dispatchMessageId && edge.resultMessageId)?.ownerParticipantId ?? execution.ownerParticipantId
+      : execution.ownerParticipantId)} · ${label}`;
   return <div className={`message-execution-status${terminal ? " is-terminal" : ""}`} data-execution-id={execution.id}>
     {(headline || !terminal) && <Group gap="xs" justify="center">{headline && <span>{headline}</span>}
       {!terminal && execution.state !== "active" && <button type="button" className="text-action" disabled={frozen || !!execution.pendingControl || busy} onClick={() => void resume()}>{execution.waitingReason === "budget" ? `再加${[shortOf.calls && " 8 次调用", shortOf.time && " 5 分钟"].filter(Boolean).join(" 和")}并继续` : needsReply && reply.trim() ? "补充并继续" : "继续"}</button>}

@@ -21,6 +21,7 @@ import { memberConfigCommand, memberSettingsProfile, pendingMemberConfigText } f
 import { ConversationComposer } from "../apps/studio-web/src/features/workspaces/ConversationComposer.js";
 import { ConversationTimeline } from "../apps/studio-web/src/features/workspaces/ConversationTimeline.js";
 import { inviteCanSubmit } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
+import { UserExtensionsField } from "../apps/studio-web/src/features/workspaces/SessionPermissions.js";
 import { DetailPanelIcon } from "../apps/studio-web/src/features/workspaces/WorkspaceIcons.js";
 import { RecordModeTabs } from "../apps/studio-web/src/features/workspaces/RecordModeTabs.js";
 import { conversationDraftKey, defaultConversationToolId, defaultMemberName, defaultWorkspaceId, deliveryExplanation, draftMemberIssue, removeDraftMember, shouldAutoResumeOnOpen, withFirstModel } from "../apps/studio-web/src/features/workspaces/model.js";
@@ -137,9 +138,16 @@ test("unusable native sessions ask whether to create a new one and offer declini
   assert.match(pendingMemberConfigText(member) ?? "", /已保存待应用：模型 p2\/other.*当前生效：模型 p1\/test/);
   assert.equal(pendingMemberConfigText({ ...member, pendingConfig: undefined }), undefined);
   const source = readFileSync("apps/studio-web/src/features/workspaces/MemberActions.tsx", "utf8");
-  assert.doesNotMatch(source, /允许在当前回合结束后|Checkbox/);
-  assert.match(source, /默认沿用当前工具会话/);
+  assert.doesNotMatch(source, /允许在当前回合结束后|Checkbox|保存后从该成员下一条消息开始生效/);
   assert.match(source, /pendingMemberConfigText\(target\)/);
+  assert.doesNotMatch(source, /Alert color="yellow"|member-settings-removal[\s\S]*?暂不能移除/);
+  assert.match(source, /className="member-settings-remove-hint"/);
+  assert.match(source, /暂不能移除：活动调用或结果尚未核对/);
+  assert.doesNotMatch(source, /接替主 Agent|replacementParticipantId/);
+  assert.match(source, /setConfirmPrimary\(\{ id: target!\.id, name: target!\.name \}\)/);
+  assert.match(source, /switchingPrimary \? "切换主 Agent？" : "设为主 Agent？"/);
+  assert.match(source, /switchingPrimary \? "确认切换" : "确认设为主 Agent"/);
+  assert.match(source, /暂不能移除：请先切换主 Agent/);
 });
 
 test("paused executions keep declining a session choice but do not offer replacement", () => {
@@ -286,6 +294,20 @@ test("member profiles never offer history isolation probes", () => {
     const reasoning = html.indexOf("思考强度"), permission = html.indexOf("权限模式"), name = html.indexOf("成员名称");
     assert.ok(reasoning >= 0 && permission > reasoning && name > permission, "成员名称不再独占一行，排在权限之后");
   }
+});
+
+test("invite member editor can show the shared personal extensions option", () => {
+  const props = {
+    member: { name: "Member", toolId: "claude-code-cli", model: "model", reasoningEffort: "none" },
+    tools: [{ id: "claude-code-cli", name: "Claude Code CLI", found: true, supported: true, version: "" }],
+    client: {} as any, onChange: () => {},
+    detailsExtra: React.createElement(UserExtensionsField, { checked: true, onChange: () => {} }),
+  };
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MemberEditor, props)));
+  assert.match(html, /conversation-member-details-row/);
+  assert.match(html, /使用我的个人扩展/);
+  assert.match(html, /aria-label="使用我的个人扩展说明"/);
+  assert.match(html, /checked=""/);
 });
 
 test("model dropdown matches its field instead of spanning the card", () => {

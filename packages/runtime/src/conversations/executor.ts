@@ -203,8 +203,10 @@ export class ConversationExecutor {
       const message = value.transport?.messages.find(item => item.id === turn.messageId);
       const attempt = message?.attempts?.find(item => item.id === turn.id);
       const since = Date.parse(attempt?.claimedAt ?? attempt?.startedAt ?? "");
+      // A call recovered from a restart settles at once once its process is proven gone;
+      // a call that never started is also safe after the settle window.
+      if (attempt?.code === "SERVICE_RESTART" && await this.turnProcessGone(value, turn)) { stale.push(turn); continue; }
       if (!Number.isFinite(since) || now - since < UNKNOWN_SETTLE_MS) continue;
-      // A call that demonstrably never started is safe; a spawned one needs proof its process group is gone.
       if (attempt?.unspawned === true && attempt.startedAt === null) stale.push(turn);
       else if (await this.turnProcessGone(value, turn)) stale.push(turn);
     }

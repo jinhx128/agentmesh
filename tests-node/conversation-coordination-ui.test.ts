@@ -93,6 +93,9 @@ test("normal active requests do not show an unconfirmed-exit warning, and waitin
   assert.doesNotMatch(active, /退出尚未确认/);
   const waiting = render(React.createElement(MessageExecutionStatus, { execution: { ...execution, state: "waiting", waitingReason: "user" }, conversation: v, async onCommand() {} }));
   assert.match(waiting, /补充这条请求/);
+  const childWaiting = render(React.createElement(MessageExecutionStatus, { execution: { ...execution, state: "waiting", waitingReason: "user",
+    delegations: [{ id: "d", ownerParticipantId: "b", state: "queued", dispatchMessageId: null, resultMessageId: "r" }] }, conversation: v, async onCommand() {} }));
+  assert.match(childWaiting, /B · 等待你补充后继续/);
   const parsed = parseConversationComposer("/继续 @A use violet", { ...v, executions: [{ ...execution, state: "waiting", waitingReason: "user" }] });
   assert.equal(parsed.type, "command");
   if (parsed.type === "command") assert.deepEqual(parsed.command, { kind: "execution.control", executionId: "e", action: "resume", expectedExecutionRevision: 3, text: "use violet" });

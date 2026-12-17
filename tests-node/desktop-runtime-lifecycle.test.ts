@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, existsSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, existsSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -107,6 +107,60 @@ test("built UI assets are bounded to the asset root, and absent runtime applicat
     assert.equal(missing.status, 404); assert.match((await missing.json()).error, /route/i);
     assert.equal(existsSync(path.join(f.workspace, ".agentmesh")), false);
   } finally { await host?.stop(); await runtime.close(); f.cleanup(); }
+});
+
+test("desktop proxy marks forwarded settings requests as desktop entrypoint", async () => {
+  const api = await load(), f = fixture(); let host: any, observed: any;
+  const runtime = await api.runRuntimeService({ directory: f.directory, handler: async (request: any, response: any) => {
+    observed = request.headers["x-agentmesh-ui-entrypoint"];
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ ok: true }));
+    return true;
+  } });
+  try {
+    host = await api.startStudioDesktopHost(hostOptions(f));
+    const response = await fetch(`${host.serverUrl}/api/desktop/integrations?checkCli=false`, { headers: headers(host) });
+    assert.equal(response.status, 200);
+    assert.equal(observed, "desktop");
+  } finally { await host?.stop(); await runtime.close(); f.cleanup(); }
+});
+
+test("desktop integration requests report and repair skills as the desktop app", async () => {
+  const api = await load(), f = fixture(); let host: any;
+  const home = path.join(f.root, "home");
+  mkdirSync(path.join(home, ".agents", "skills", "agentmesh"), { recursive: true });
+  writeFileSync(path.join(home, ".agents", "skills", "agentmesh", "SKILL.md"), "stale skill\n");
+  const previousHome = process.env.HOME, previousPath = process.env.PATH, previousShell = process.env.SHELL;
+  process.env.HOME = home; process.env.PATH = ""; process.env.SHELL = path.join(f.root, "missing-shell");
+  try {
+    host = await api.startStudioDesktopHost(hostOptions(f));
+    const reportResponse = await fetch(`${host.serverUrl}/api/desktop/integrations?checkCli=false`, { headers: headers(host) });
+    assert.equal(reportResponse.status, 200);
+    const report = await reportResponse.json() as any;
+    assert.equal(report.entrypoint, "desktop");
+    assert.equal(report.command_line_tool.supported, true);
+    assert.equal(report.skills.targets.find((target: any) => target.target === "codex").status, "content_mismatch");
+    const installResponse = await fetch(`${host.serverUrl}/api/desktop/integrations/skills`, {
+      method: "POST", headers: headers(host, true), body: JSON.stringify({ targets: ["codex"], force: true }),
+    });
+    const installText = await installResponse.text();
+    assert.equal(installResponse.status, 200, installText);
+    const installed = JSON.parse(installText) as any;
+    assert.equal(installed.installed_targets[0].target, "codex");
+    assert.equal(installed.installed_targets[0].ok, true);
+    assert.equal(installed.skills.targets.find((target: any) => target.target === "codex").status, "ok");
+    assert.equal(existsSync(path.join(home, ".agents", "skills", "agentmesh", "SKILL.md")), true);
+    const skill = readFileSync(path.join(home, ".agents", "skills", "agentmesh", "SKILL.md"), "utf-8");
+    assert.match(skill, /# AgentMesh Skill/);
+    assert.doesNotMatch(skill, /stale skill/);
+  } finally {
+    await host?.stop();
+    await api.stopRuntimeService({ directory: f.directory }).catch(() => {});
+    process.env.HOME = previousHome;
+    if (previousPath === undefined) delete process.env.PATH; else process.env.PATH = previousPath;
+    if (previousShell === undefined) delete process.env.SHELL; else process.env.SHELL = previousShell;
+    f.cleanup();
+  }
 });
 
 test("proxy streams SSE and disconnecting a window leaves the runtime alive", async () => {

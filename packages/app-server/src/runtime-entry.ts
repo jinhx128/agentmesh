@@ -66,11 +66,13 @@ const service = await runRuntimeService({
       // The detached Desktop runtime inherits an arbitrary launch cwd. Legacy readers need a
       // registered workspace only as the discovery anchor; scope=all still scans every workspace.
       const cwd = conversations.store.listClientWorkspaces().find(workspace => workspace.enabled !== false)?.path ?? process.cwd();
+      // Desktop proxy marks its own forwarded UI requests; direct runtime clients remain CLI.
+      const entrypoint = request.headers["x-agentmesh-ui-entrypoint"] === "desktop" ? "desktop" : "cli";
       await handleStudioRequest(request, response, {
         cwd,
-        mutationOptions: { cwd, entrypoint: "cli" },
+        mutationOptions: { cwd, entrypoint },
         authorized: true,
-        entrypoint: "cli",
+        entrypoint,
         discovery: settingsDiscovery,
       });
       return true;

@@ -1,4 +1,4 @@
-import { Button, Checkbox, CheckIcon, Group, Menu, Modal, Stack, Text } from "@mantine/core";
+import { Button, Checkbox, CheckIcon, Group, Menu, Modal, Stack, Text, Tooltip } from "@mantine/core";
 import { MemberSelect } from "./MemberSelect.js";
 import { useState } from "react";
 import type { ConversationCommand, ConversationView } from "@agentmesh/sdk";
@@ -71,6 +71,15 @@ export function MemberPermissionSelect({ value, sessionLevel, toolId, disabled, 
     ...levels.map(level => ({ value: level, label: permissionLevels[level].label, note: native?.[level] ?? permissionLevels[level].description }))];
   return <MemberSelect label={session ? undefined : "权限模式"} aria-label="权限模式" placeholder="沿用原设置" comboboxProps={memberDropdown} disabled={disabled}
     value={value ?? (session ? null : "follow")} data={data} renderOption={optionWithNote as never} onChange={next => onChange(levels.find(level => level === next))}/>;
+}
+
+export function UserExtensionsField({ checked, disabled, onChange }: { checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void }) {
+  return <div className="member-settings-extension-field"><Checkbox size="xs" disabled={disabled} checked={checked} onChange={event => onChange(event.currentTarget.checked)}
+    label={<span className="member-settings-extension-label">使用我的个人扩展
+      <Tooltip withArrow multiline position="top" label="让该成员加载你在这个 CLI 里装的 skills 和个人指令；项目里的规则文件始终生效。">
+        <span className="member-settings-help-icon" role="img" tabIndex={0} aria-label="使用我的个人扩展说明" onClick={event => { event.preventDefault(); event.stopPropagation(); }}>?</span>
+      </Tooltip>
+    </span>}/></div>;
 }
 
 export function FullAccessConfirmation({ names, onClose, onConfirm }: { names?: string[]; onClose: () => void; onConfirm: () => void }) {
@@ -158,10 +167,11 @@ export function SessionPermissionControl({ conversation, member, disabled, onCom
   const level = member.permissionMode === undefined && member.confirmChanges === undefined
     ? undefined : levelOf(member.permissionMode ?? conversation.permissionMode, member.confirmChanges ?? conversation.confirmChanges);
   return <>
-    <MemberPermissionSelect value={level} sessionLevel={levelOf(conversation.permissionMode, conversation.confirmChanges)} toolId={member.profile?.toolId}
-      disabled={disabled || pending} onChange={next => { if (next) select(next, member); else void followTeam(member); }}/>
-    <Checkbox size="xs" disabled={disabled || pending} checked={!!member.userExtensions} onChange={event => void setExtensions(member, event.currentTarget.checked)}
-      label="使用我的个人扩展" description="让该成员加载你在这个 CLI 里装的 skills 和个人指令；项目里的规则文件始终生效。"/>
+    <div className="member-settings-permission-row">
+      <div className="member-settings-permission-field"><MemberPermissionSelect value={level} sessionLevel={levelOf(conversation.permissionMode, conversation.confirmChanges)} toolId={member.profile?.toolId}
+        disabled={disabled || pending} onChange={next => { if (next) select(next, member); else void followTeam(member); }}/></div>
+      <UserExtensionsField checked={!!member.userExtensions} disabled={disabled || pending} onChange={checked => void setExtensions(member, checked)}/>
+    </div>
     <MemberPermissionLimits conversation={conversation} member={member} hideSummary/>
     {confirmation}
     {error && <small role="alert">{error}</small>}</>;

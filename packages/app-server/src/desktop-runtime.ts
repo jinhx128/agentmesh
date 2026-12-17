@@ -121,7 +121,7 @@ export async function startDesktopRuntimeProxy(options: DesktopRuntimeProxyOptio
     if (!visible || closed) { json(response, 503, { error: "Desktop window is detached from the runtime." }); return; }
     const connection = runtime.connection();
     target.searchParams.delete("token");
-    const headers: Record<string, string> = { ...connection.headers };
+    const headers: Record<string, string> = { ...connection.headers, "x-agentmesh-ui-entrypoint": "desktop" };
     for (const name of ["accept", "content-type", "last-event-id"] as const) {
       const value = request.headers[name]; if (typeof value === "string") headers[name] = value;
     }

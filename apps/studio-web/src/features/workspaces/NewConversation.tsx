@@ -4,7 +4,7 @@ import { MessageActionButton } from "./MessageActionButton.js";
 import { AttachmentPreview } from "./AttachmentPreview.js";
 import { Alert, Button, Group, Stack, Text, Textarea, Title } from "@mantine/core";
 import { AttachmentPickerButton, attachmentMimeType, draftFileError } from "./AttachmentComposer.js";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { StudioApiClient } from "../../api/client.js";
 import { WorkspacePicker } from "./WorkspacePicker.js";
 import { ChevronIcon } from "./WorkspaceIcons.js";
@@ -322,7 +322,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
   </section>;
 }
 
-export function MemberEditor({ member, tools, client, onChange, fixedTool = false, plain = false, layout = "default", sessionLevel, validation }: { sessionLevel?: PermissionLevel; member: MemberChoice; tools: ToolOption[]; client: StudioApiClient; onChange: (member: MemberChoice) => void; fixedTool?: boolean; plain?: boolean; layout?: "default" | "panel"; validation?: DraftMemberIssue }) {
+export function MemberEditor({ member, tools, client, onChange, fixedTool = false, plain = false, layout = "default", sessionLevel, validation, detailsExtra }: { sessionLevel?: PermissionLevel; member: MemberChoice; tools: ToolOption[]; client: StudioApiClient; onChange: (member: MemberChoice) => void; fixedTool?: boolean; plain?: boolean; layout?: "default" | "panel"; validation?: DraftMemberIssue; detailsExtra?: ReactNode }) {
   const directory = useToolCatalog(client);
   const catalog = directory.models[member.toolId], error = directory.error ?? directory.modelErrors[member.toolId];
   const reasoningEfforts = memberReasoningEfforts(catalog, member.model);
@@ -358,6 +358,6 @@ export function MemberEditor({ member, tools, client, onChange, fixedTool = fals
   </Stack>;
   return <Stack className={className} gap="xs" p={plain ? 0 : "sm"} style={plain ? undefined : { border: "1px solid var(--mantine-color-gray-3)", borderRadius: 8 }}>
     <div className="conversation-member-profile-row">{toolField}{modelField}{reasoningField}</div>
-    <div className={`conversation-member-details-row${fixedTool ? " is-single" : ""}`}>{permissionField}</div>
+    <div className={`conversation-member-details-row${fixedTool && !detailsExtra ? " is-single" : ""}`}>{permissionField}{detailsExtra}</div>
   </Stack>;
 }

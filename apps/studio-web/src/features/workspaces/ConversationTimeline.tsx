@@ -220,14 +220,13 @@ function SystemNotice({ entry }: { entry: Extract<ConversationTimelineEntry, { t
   const [opened, setOpened] = useState(false);
   const event = entry.event, notice = event.notice;
   if (!notice) return null;
-  const actor = { desktop: "桌面客户端", sdk: "SDK", cli: "CLI", runtime: "后台服务", client: "客户端" }[notice.actor];
   return <div className={`timeline-system is-${notice.category}`} data-system-event={event.sequence}>
     <Popover opened={opened} onChange={setOpened} position="top" width={360} shadow="md" radius="md" withinPortal returnFocus>
       <Popover.Target><button type="button" className="timeline-system-trigger" aria-label={`查看系统记录：${notice.title}`} title={notice.title} onClick={() => setOpened(value => !value)} onKeyDown={event => { if (event.key === "Escape") setOpened(false); }}>
         <span className="timeline-system-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 10v6m0-10v1"/></svg></span>
         <span className="timeline-system-title">{notice.title}</span>{event.createdAt && !entry.legacy && <time dateTime={event.createdAt} title={new Date(event.createdAt).toLocaleString("zh-CN")}>{new Date(event.createdAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</time>}
       </button></Popover.Target>
-      <Popover.Dropdown className="timeline-system-details" aria-label={`${notice.title}详情`}><strong>{notice.title}</strong><span className="timeline-system-source">{entry.legacy ? "旧版记录 · 时间和详情未完整记录" : `操作来源：${actor}`}</span>{notice.details.map((detail, index) => <p key={index}>{detail}</p>)}</Popover.Dropdown>
+      <Popover.Dropdown className="timeline-system-details" aria-label={`${notice.title}详情`}><strong>{notice.title}</strong>{entry.legacy && <span className="timeline-system-source">旧版记录 · 时间和详情未完整记录</span>}{notice.details.map((detail, index) => <p key={index}>{detail}</p>)}</Popover.Dropdown>
     </Popover>
   </div>;
 }

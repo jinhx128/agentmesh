@@ -231,6 +231,7 @@ export function settleWorkTurn(value: Conversation, turn: Turn, state: Turn["sta
   if (!turn.workItemId) return;
   const work = value.work?.find(work => work.goal.id === turn.workItemId);
   if (!work || workTerminal(work.goal.state)) return;
+  if (state === "cancelled" && work.goal.budget.chargedCalls > 0) work.goal.budget.chargedCalls--;
   turn.state = state;
   const supplements = work.supplements ?? [];
   if (state === "unknown") return;
