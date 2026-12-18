@@ -227,11 +227,11 @@ export function prepareWorkMessage(value: Conversation, message: Message): boole
   return true;
 }
 
-export function settleWorkTurn(value: Conversation, turn: Turn, state: Turn["state"], outputMessageId: string | null, output?: ConversationWorkOutput, hasToolResults = false): void {
+export function settleWorkTurn(value: Conversation, turn: Turn, state: Turn["state"], outputMessageId: string | null, output?: ConversationWorkOutput, hasToolResults = false, billed = false): void {
   if (!turn.workItemId) return;
   const work = value.work?.find(work => work.goal.id === turn.workItemId);
   if (!work || workTerminal(work.goal.state)) return;
-  if (state === "cancelled" && work.goal.budget.chargedCalls > 0) work.goal.budget.chargedCalls--;
+  if (state === "cancelled" && !billed && work.goal.budget.chargedCalls > 0) work.goal.budget.chargedCalls--;
   turn.state = state;
   const supplements = work.supplements ?? [];
   if (state === "unknown") return;

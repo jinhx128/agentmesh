@@ -8,7 +8,8 @@ import test from "node:test";
 const cwd=process.cwd();
 function cli(args:string[],directory:string,workspace=cwd):Promise<{code:number|null;out:string;err:string}>{
   return new Promise((resolve,reject)=>{
-    const p=spawn(process.execPath,[path.join(cwd,'dist-node/packages/cli/src/cli.js'),...args],{cwd:workspace,env:{...process.env,AGENTMESH_RUNTIME_DIRECTORY:directory},stdio:['ignore','pipe','pipe']});
+    const home=path.join(path.dirname(directory),'home');mkdirSync(home,{recursive:true});
+    const p=spawn(process.execPath,[path.join(cwd,'dist-node/packages/cli/src/cli.js'),...args],{cwd:workspace,env:{...process.env,HOME:home,AGENTMESH_RUNTIME_DIRECTORY:directory},stdio:['ignore','pipe','pipe']});
     let out='',err='';p.stdout.on('data',c=>out+=c);p.stderr.on('data',c=>err+=c);p.on('error',reject);p.on('close',code=>resolve({code,out,err}));
   });
 }
@@ -62,7 +63,7 @@ test('mutating flow commands are dispatched through the runtime owner',async()=>
  const root=realpathSync(mkdtempSync(path.join(os.tmpdir(),'runtime-service-cli-flow-'))),directory=path.join(root,'runtime');
  try{
    const before=await cli(['service','start','--json'],directory);assert.equal(before.code,0,before.err);const initial=JSON.parse(before.out);
-   const result=await cli(['flow','dispatch','missing-run','--stage','all'],directory);assert.equal(result.code,1);
+   const result=await cli(['run','dispatch','missing-run','--node','all'],directory);assert.equal(result.code,1);
    assert.match(result.err,/missing-run|run|packet|not found/i);
    const after=await cli(['service','status','--json'],directory);assert.equal(after.code,0,after.err);assert.equal(JSON.parse(after.out).instanceId,initial.instanceId);
  }finally{await cli(['service','stop','--json'],directory);rmSync(root,{recursive:true,force:true});}

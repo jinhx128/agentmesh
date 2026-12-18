@@ -13,14 +13,13 @@ function unknownOutcome(requestId: string, reason: string): string {
 export async function routeCliExecution(args: string[], configPath?: string): Promise<number | undefined> {
   if (process.env.AGENTMESH_RUNTIME_WORKER === "1") return undefined;
   const [family, operation, ...rest] = args;
-  const command: RuntimeCliWorkerCommand | undefined = family === "call" || family === "run" ? family
-    : family === "flow" && ["run", "dispatch", "retry", "resume", "attach", "prompt", "status", "events"].includes(operation)
-      ? `flow.${operation}` as RuntimeCliWorkerCommand
+  const command: RuntimeCliWorkerCommand | undefined = family === "call" ? "call"
+    : family === "run" && operation !== undefined && ["create", "dispatch", "retry", "resume", "attach", "prompt", "status", "events", "validate", "artifacts"].includes(operation)
+      ? `run.${operation}` as RuntimeCliWorkerCommand
       : family === "calls" && ["mark", "select"].includes(operation) ? `calls.${operation}` as RuntimeCliWorkerCommand
-      : family === "packet" && ["validate", "status", "events", "artifacts"].includes(operation) ? `packet.${operation}` as RuntimeCliWorkerCommand
       : family === "release-check" && operation === "summary" ? "release-check.summary" : undefined;
   if (!command) return undefined;
-  const workerArgs = family === "call" || family === "run" ? args.slice(1) : rest;
+  const workerArgs = family === "call" ? args.slice(1) : rest;
   const identity: { requestId: string; conversationId?: string; workItemId?: string } = { requestId: randomUUID() };
   const cleaned: string[] = [];
   const identityFlags = new Map<string, "requestId" | "conversationId" | "workItemId">([

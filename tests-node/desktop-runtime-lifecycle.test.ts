@@ -371,7 +371,7 @@ test("Desktop quit detaches its window while an in-flight CLI worker keeps runni
   const runtime = await api.runRuntimeService({ directory: f.directory, handler: worker.handle, onStop: worker.stop, canIdle: () => worker.activeCount() === 0 });
   let settled = false;
   const releaseFile = path.join(f.workspace, ".release-worker");
-  const result = api.dispatchRuntimeCliCommand(runtime.endpoint, "run", ["--wait-for", releaseFile], f.workspace);
+  const result = api.dispatchRuntimeCliCommand(runtime.endpoint, "run.create", ["--wait-for", releaseFile], f.workspace);
   void result.then(() => { settled = true; }, () => { settled = true; });
   let completed: Awaited<typeof result> | undefined;
   try {

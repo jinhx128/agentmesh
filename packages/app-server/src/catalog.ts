@@ -1,13 +1,5 @@
-import {
-  getWorkflow,
-  listAgents,
-  listWorkflows,
-} from "@agentmesh/sdk";
+import { listAgents, listWorkflows } from "@agentmesh/sdk";
 import { loadConfigWithSources } from "@agentmesh/runtime/src/config.js";
-import {
-  listPresetsWithDiagnostics,
-  presetSearchDirs,
-} from "@agentmesh/runtime/src/preset/registry.js";
 import { realpathSync } from "node:fs";
 import path from "node:path";
 
@@ -19,7 +11,6 @@ export interface StudioCatalogOptions {
 export interface StudioCatalog {
   agents: StudioCatalogAgent[];
   workflows: StudioCatalogWorkflow[];
-  presets: StudioCatalogPreset[];
   mcpServers: StudioCatalogMcpServer[];
   diagnostics: StudioCatalogDiagnostic[];
 }
@@ -40,24 +31,22 @@ export interface StudioCatalogWorkflow {
   workflowId: string;
   name: string;
   source: string;
+  version?: string;
   stages: string[];
+  requirements?: string[];
+  supportedRequirements?: string[];
+  enforcedRequirements?: string[];
+  releaseGate?: boolean;
+  assignments?: Record<string, string[]>;
+  reviewSessionMode?: string;
+  copyOf?: string;
+  failurePolicy?: Record<string, unknown>;
+  fallback?: Record<string, unknown>;
   description?: string;
   whenToUse?: string[];
   packetArtifacts?: string[];
   qualityGates?: string[];
   path?: string;
-}
-
-export interface StudioCatalogPreset {
-  presetId: string;
-  name: string;
-  workflowId: string;
-  description?: string;
-  source: string;
-  path?: string;
-  stageAssignments: Record<string, string[]>;
-  defaultAgents: string[];
-  validationWarnings: string[];
 }
 
 export interface StudioCatalogMcpServer {
@@ -70,7 +59,7 @@ export interface StudioCatalogMcpServer {
 }
 
 export interface StudioCatalogDiagnostic {
-  target: "agents" | "workflows" | "presets" | "mcp";
+  target: "agents" | "workflows" | "mcp";
   message: string;
 }
 
@@ -81,9 +70,7 @@ export function readStudioCatalog(options: StudioCatalogOptions = {}): StudioCat
     ...(options.configPath ? { configPath: options.configPath } : {}),
   };
   const agentResult = readSdkJsonArray("agents", () => listAgents(readOptions));
-  const workflowResult = readSdkJsonArray("workflows", () =>
-    listWorkflows(readOptions).map((workflow) => workflowDetailOrSummary(workflow.workflowId, workflow, readOptions)));
-  const presetResult = readPresetCatalog(presetSearchDirs(cwd, options.configPath), cwd, options.configPath);
+  const workflowResult = readSdkJsonArray("workflows", () => listWorkflows(readOptions));
   const mcpResult = readMcpConfig(readOptions);
   const agents = agentResult.items
     .map(catalogAgent)
@@ -91,21 +78,16 @@ export function readStudioCatalog(options: StudioCatalogOptions = {}): StudioCat
   const workflows = workflowResult.items
     .map(catalogWorkflow)
     .filter((workflow): workflow is StudioCatalogWorkflow => workflow !== undefined);
-  const presets = presetResult.items
-    .map(catalogPreset)
-    .filter((preset): preset is StudioCatalogPreset => preset !== undefined);
   const mcpServers = mcpResult.items
     .map(catalogMcpServer)
     .filter((server): server is StudioCatalogMcpServer => server !== undefined);
   return {
     agents,
     workflows,
-    presets,
     mcpServers,
     diagnostics: [
       ...agentResult.diagnostics,
       ...workflowResult.diagnostics,
-      ...presetResult.diagnostics,
       ...mcpResult.diagnostics,
     ],
   };
@@ -170,7 +152,7 @@ function sourcePath(value: string | undefined): string | undefined {
 }
 
 function readSdkJsonArray(
-  target: "agents" | "workflows" | "presets",
+  target: "agents" | "workflows",
   reader: () => unknown[],
 ): { items: unknown[]; diagnostics: StudioCatalogDiagnostic[] } {
   try {
@@ -181,51 +163,6 @@ function readSdkJsonArray(
       diagnostics: [{ target, message: error instanceof Error ? error.message : String(error) }],
     };
   }
-}
-
-function readPresetCatalog(
-  presetDirs: ReturnType<typeof presetSearchDirs>,
-  cwd: string,
-  configPath?: string,
-): { items: unknown[]; diagnostics: StudioCatalogDiagnostic[] } {
-  try {
-    const result = listPresetsWithDiagnostics(presetDirs, cwd, configPath);
-    return {
-      items: result.presets,
-      diagnostics: result.diagnostics.map(diagnostic => ({
-        target: "presets" as const,
-        message: diagnostic.message.includes(diagnostic.path)
-          ? diagnostic.message
-          : `${path.basename(diagnostic.path)}: ${diagnostic.message}`,
-      })),
-    };
-  } catch (error) {
-    return { items: [], diagnostics: [{ target: "presets", message: error instanceof Error ? error.message : String(error) }] };
-  }
-}
-
-function catalogPreset(value: unknown): StudioCatalogPreset | undefined {
-  if (!isRecord(value)) {
-    return undefined;
-  }
-  const presetId = stringValue(value.presetId);
-  const name = presetId ? stringValue(value.name) ?? titleFromId(presetId) : undefined;
-  const workflowId = stringValue(value.workflowId);
-  const source = stringValue(value.source);
-  if (!presetId || !name || !workflowId || !source) {
-    return undefined;
-  }
-  return {
-    presetId,
-    name,
-    workflowId,
-    source,
-    stageAssignments: stringArrayRecord(value.stageAssignments),
-    defaultAgents: defaultPresetAgents(value.defaultStageAgents),
-    validationWarnings: stringArray(value.validationWarnings),
-    ...(stringValue(value.description) ? { description: stringValue(value.description) } : {}),
-    ...(stringValue(value.path) ? { path: sourcePath(stringValue(value.path)) } : {}),
-  };
 }
 
 function catalogAgent(value: unknown): StudioCatalogAgent | undefined {
@@ -265,32 +202,23 @@ function catalogWorkflow(value: unknown): StudioCatalogWorkflow | undefined {
     workflowId,
     name,
     source,
+    ...(stringValue(value.version) ? { version: stringValue(value.version) } : {}),
     stages: stringArray(value.stages),
+    ...(stringArray(value.requirements).length ? { requirements: stringArray(value.requirements) } : {}),
+    ...(stringArray(value.supportedRequirements).length ? { supportedRequirements: stringArray(value.supportedRequirements) } : {}),
+    ...(stringArray(value.enforcedRequirements).length ? { enforcedRequirements: stringArray(value.enforcedRequirements) } : {}),
+    ...(typeof value.releaseGate === "boolean" ? { releaseGate: value.releaseGate } : {}),
+    ...(isRecord(value.assignments) ? { assignments: stringArrayRecord(value.assignments) } : {}),
+    ...(isRecord(value.failurePolicy) ? { failurePolicy: value.failurePolicy } : {}),
+    ...(isRecord(value.fallback) ? { fallback: value.fallback } : {}),
+    ...(stringValue(value.reviewSessionMode) ? { reviewSessionMode: stringValue(value.reviewSessionMode) } : {}),
+    ...(stringValue(value.copyOf) ? { copyOf: stringValue(value.copyOf) } : {}),
     ...(stringValue(value.description) ? { description: stringValue(value.description) } : {}),
     ...(stringArray(value.whenToUse).length > 0 ? { whenToUse: stringArray(value.whenToUse) } : {}),
     ...(stringArray(value.packetArtifacts).length > 0 ? { packetArtifacts: stringArray(value.packetArtifacts) } : {}),
     ...(stringArray(value.qualityGates).length > 0 ? { qualityGates: stringArray(value.qualityGates) } : {}),
     ...(stringValue(value.path) ? { path: sourcePath(stringValue(value.path)) } : {}),
   };
-}
-
-function workflowDetailOrSummary(
-  workflowId: string,
-  summary: unknown,
-  options: { cwd: string; configPath?: string },
-): unknown {
-  try {
-    return getWorkflow(workflowId, options);
-  } catch {
-    return summary;
-  }
-}
-
-function defaultPresetAgents(value: unknown): string[] {
-  if (!isRecord(value)) {
-    return [];
-  }
-  return stringArray(value.agents);
 }
 
 function titleFromId(value: string): string {

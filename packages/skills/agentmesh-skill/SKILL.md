@@ -42,8 +42,7 @@ impact and asks for confirmation; `agentmesh service stop` stops at once without
   WorkItem, native session, or permission grant from recent state.
 - `rooms` returns exit code 2 / `REMOVED_COMMAND`. Do not recover the old Room path or import native
   locators. Old data is neither migrated nor automatically deleted.
-- Independent call/run/flow and private packet artifacts remain available. Use `flow prompt/attach`,
-  `packet read`, or the SDK artifact API; `agentmesh-artifact:` values are not filesystem paths.
+- Independent Call and Run remain available. Use `run prompt/attach` or `run read`; `flow`, `packet`, and `preset` are removed. `agentmesh-artifact:` values are not filesystem paths.
 - The public target `@jinhx128/agentmesh-sdk` is built and installed from local tarballs for testing,
   but has not been published（尚未发布）. It connects to an existing service and never installs or starts one.
 - Set an absolute `AGENTMESH_HOME` for isolated install/recovery drills. Use a temporary app copy and
@@ -57,13 +56,13 @@ Default flow:
 3. Initialize or update configuration only when the user asks or configuration
    is missing.
 4. Create or continue a run packet through `agentmesh`.
-5. Dispatch worker CLI stages with `agentmesh flow dispatch`.
-6. Use `agentmesh flow prompt` and `agentmesh flow attach` when a stage is
+5. Dispatch worker CLI stages with `agentmesh run dispatch`.
+6. Use `agentmesh run prompt` and `agentmesh run attach` when a stage is
    assigned to `current`.
-7. Use `agentmesh flow retry` or `agentmesh flow resume` after a failed worker
+7. Use `agentmesh run retry` or `agentmesh run resume` after a failed worker
    stage once the underlying problem is fixed.
 8. Summarize results from stable CLI output, especially
-   `agentmesh flow status --json`, before reading raw packet artifacts.
+   `agentmesh run status --json`, before reading raw packet artifacts.
 
 ## Activity Titles
 
@@ -221,79 +220,76 @@ own local AgentMesh config after cloning or pulling the repository. For older
 checkouts, replace a legacy `.agentmesh/runs/` ignore line with `.agentmesh/`.
 For config outputs outside the current project, gitignore mutation is skipped.
 
-## Workflow Commands
+## Run and Workflow Commands
 
-Use `agentmesh run --workflow` to create workflow-backed run packets:
+There are three product concepts: `call` asks one Agent, `run` executes a
+traceable task, and a workflow stores the reusable stages, assignments and
+policies. Five built-ins exist: Implementation Plan (`w-4963ede2`), Review
+Gate (`w-9d94d0db`), Task Delivery (`w-f43236a0`), Research and Handoff
+(`w-218be11e`), and Release Check (`w-67ef1b1f`). Retired IDs and the `flow`,
+`packet`, and `preset` commands fail.
 
 ```bash
 agentmesh workflows list
 agentmesh workflows show w-9d94d0db
 agentmesh workflows add ./workflow.toml
-agentmesh workflows remove <workflow-id>
-agentmesh run --workflow w-7db15660 \
-  --plan claude \
-  --execute codex \
-  --review antigravity \
-  --decide claude \
-  --task "Fix the intermittent 500 in the login endpoint"
+agentmesh workflows update <workflow-id> ./workflow.toml --expected-version <version>
+agentmesh workflows remove <workflow-id> --expected-version <version>
+agentmesh run create --workflow w-f43236a0 \
+  --assign plan=current --assign execute=codex --assign review=antigravity --assign decide=current \
+  --task "Deliver the change"
 ```
 
-Reusable workflow recipes live in `~/.config/agentmesh/workflows/*.toml`. Use
-`agentmesh workflows list` before `run --workflow` when the user references a
-custom workflow id.
+`run create` only freezes a task and never calls a model. Assign every actual
+node with repeated `--assign <node>=<agent>`. Saved workflow assignments are
+used when omitted and a current assignment replaces that node's saved list.
+Workflow copies and created runs share no mutable personnel state. Bare `run`
+cannot create a task; `--workflow` and `--workflow-file` are mutually exclusive.
 
-Use Guided Delivery (`w-f43236a0`) for artifact-neutral delivery work. The review stage
-reviews the delivered artifact, not only code:
+Task Delivery supports additive `--require reproduce` and `--require verify`.
+Reproduce records defect evidence and root cause. Verify inserts one real
+`verify` node between execute and review. Use both for a bug fix with separate
+verification. Research and Handoff supports `--require handoff`. These are
+requirements, not workflows. `--require` never launches a model.
+
+Use `--user-gate` with a current decider. It requires an explicit user decision;
+do not claim approval before the user decides.
+
+For current nodes, request the prompt, perform the work, then attach the
+artifact. Prompt only prints instructions and never completes a node:
 
 ```bash
-agentmesh run --workflow w-f43236a0 \
-  --plan claude \
-  --execute current \
-  --review antigravity \
-  --review claude \
-  --decide current \
-  --user-gate \
-  --task "Build the export workflow"
+agentmesh run prompt <run-id> --node plan
+agentmesh run attach <run-id> --node plan --file plan.md
+agentmesh run prompt <run-id> --node review
+agentmesh run attach <run-id> --node review --agent current --file review.md
+agentmesh run prompt <run-id> --node decide
+agentmesh run attach <run-id> --node decide --file decision.md
 ```
 
-`--user-gate` requires `--decide current`. In the decide stage, summarize
-accepted findings, rejected findings, and items needing user decision; do not
-claim final approval until the user explicitly decides.
-
-For stages assigned to `current`, ask AgentMesh for the stage prompt, do the
-assigned work in the entry agent, then attach the result:
+Worker nodes are advanced explicitly:
 
 ```bash
-agentmesh flow prompt <run-id> --stage plan
-agentmesh flow attach <run-id> --stage plan --file plan.md
-
-agentmesh flow prompt <run-id> --stage review
-agentmesh flow attach <run-id> --stage review --agent current --file review-current.md
-
-agentmesh flow prompt <run-id> --stage decide
-agentmesh flow attach <run-id> --stage decide --file decision.md
+agentmesh run dispatch <run-id> --node execute
+agentmesh run dispatch <run-id> --node all
+agentmesh run retry <run-id> [--node <node>]
+agentmesh run resume <run-id> [--node <node>]
 ```
 
-Worker CLI stages can be advanced through AgentMesh:
+`--node` is the exact frozen node id; repeated stages use `review`, `review_2`.
+Do not dispatch `current`. A verification node requires a non-empty report and
+review cannot complete while that report is missing. Dispatch, retry and resume
+still enforce execution policy, locks, predecessor order and unknown outcomes.
+
+Read state before raw evidence:
 
 ```bash
-agentmesh flow dispatch <run-id> --stage execute
-agentmesh flow dispatch <run-id> --stage all
-agentmesh flow retry <run-id>
-agentmesh flow retry <run-id> --stage execute
-agentmesh flow resume <run-id>
-agentmesh flow resume <run-id> --stage review
-```
-
-Do not dispatch stages assigned to `current`; use prompt/attach for those.
-
-Use status before loading raw files:
-
-```bash
-agentmesh flow status <run-id>
-agentmesh flow status <run-id> --json
-agentmesh flow events <run-id>
-agentmesh flow events <run-id> --json
+agentmesh run status <run-id>
+agentmesh run status <run-id> --json
+agentmesh run events <run-id> [--json]
+agentmesh run artifacts <run-id> [--json]
+agentmesh run validate <run-id> [--json]
+agentmesh run read <run-id> --workspace-id <id> --path <relative-artifact>
 ```
 
 The JSON summary is stable, but fields such as `workflow`, `current_stage`,
@@ -334,11 +330,10 @@ it to the run:
 
 ```bash
 agentmesh sessions scope create --host codex --json
-agentmesh run --workflow w-9d94d0db \
-  --host-kind codex \
+agentmesh run create --workflow w-9d94d0db --host-kind codex \
   --conversation-scope amscope_v1:11111111-1111-4111-8111-111111111111 \
   --review-session-mode interactive_continuous \
-  --review a-reviewer --decide current --task "复审当前改动"
+  --assign review=a-reviewer --assign decide=current --task "复审当前改动"
 ```
 
 Read `correlation_token` from the JSON response and substitute it for the
@@ -369,11 +364,8 @@ assignment, but it is not an invokable worker CLI adapter.
 Examples:
 
 ```bash
-agentmesh run --workflow w-7db15660 \
-  --plan current \
-  --execute codex \
-  --review antigravity \
-  --decide current \
+agentmesh run create --workflow w-f43236a0 --require reproduce \
+  --assign plan=current --assign execute=codex --assign review=antigravity --assign decide=current \
   --task "Fix the intermittent 500 in the login endpoint"
 ```
 
@@ -381,14 +373,14 @@ When a stage is assigned to `current`, ask AgentMesh for the stage prompt, do
 the assigned work in the entry agent, then attach the result:
 
 ```bash
-agentmesh flow prompt <run-id> --stage plan
-agentmesh flow attach <run-id> --stage plan --file plan.md
+agentmesh run prompt <run-id> --node plan
+agentmesh run attach <run-id> --node plan --file plan.md
 
-agentmesh flow prompt <run-id> --stage review
-agentmesh flow attach <run-id> --stage review --agent current --file review-current.md
+agentmesh run prompt <run-id> --node review
+agentmesh run attach <run-id> --node review --agent current --file review-current.md
 
-agentmesh flow prompt <run-id> --stage decide
-agentmesh flow attach <run-id> --stage decide --file decision.md
+agentmesh run prompt <run-id> --node decide
+agentmesh run attach <run-id> --node decide --file decision.md
 ```
 
 The entry agent may modify source files only when the user assigns
@@ -422,6 +414,6 @@ For review aggregation:
 - Do not read or copy provider token files, cookies, keychains, or session
   stores.
 - Do not load every raw file under `.agentmesh/runs/<run-id>/` by default; use
-  `agentmesh flow status --json` first.
+  `agentmesh run status --json` first.
 - Do not dispatch `current` as if it were a CLI command; use prompt and attach.
 - Do not let multiple executors edit the same files concurrently.

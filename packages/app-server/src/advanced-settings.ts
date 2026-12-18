@@ -21,8 +21,6 @@ export interface StudioAdvancedSettingsOptions {
 }
 
 export interface StudioAdvancedSettingsConfig {
-  default_stage_agents: DefaultStageAgentsConfig;
-  fallback: FallbackConfig;
   run_defaults: RunDefaultsConfig;
   execution_policy: ExecutionPolicyConfig;
   model_aliases: Record<string, ModelAliasConfig>;
@@ -38,15 +36,6 @@ export interface StudioAdvancedSettingsPayload {
 }
 
 export interface StudioAdvancedSettingsUpdateRequest {
-  default_stage_agents?: {
-    agents?: string[] | null;
-    stage_types?: Partial<Record<string, { agents?: string[] | null } | null>>;
-  };
-  fallback?: {
-    agents?: string[] | null;
-    max_attempts_per_agent?: number | null;
-    timeout_seconds?: number | null;
-  };
   run_defaults?: {
     dispatch_timeout_secs?: number | null;
     adapter_timeout_secs?: number | null;
@@ -133,23 +122,6 @@ function applyAdvancedSettingsUpdate(
   config: AgentmeshConfig,
   request: StudioAdvancedSettingsUpdateRequest,
 ): void {
-  if (request.default_stage_agents) {
-    applyAgentListField(
-      config.default_stage_agents,
-      "agents",
-      request.default_stage_agents.agents,
-      "default_stage_agents.agents",
-    );
-    applyDefaultStageTypeUpdates(
-      config.default_stage_agents,
-      request.default_stage_agents.stage_types,
-    );
-  }
-  if (request.fallback) {
-    applyAgentListField(config.fallback, "agents", request.fallback.agents, "fallback.agents");
-    applyNumberField(config.fallback, "max_attempts_per_agent", request.fallback.max_attempts_per_agent);
-    applyNumberField(config.fallback, "timeout_seconds", request.fallback.timeout_seconds);
-  }
   if (request.run_defaults) {
     applyNumberField(config.run_defaults, "dispatch_timeout_secs", request.run_defaults.dispatch_timeout_secs);
     applyNumberField(config.run_defaults, "adapter_timeout_secs", request.run_defaults.adapter_timeout_secs);
@@ -286,43 +258,7 @@ function normalizeStringList(value: string[] | null, label: string): string[] {
 }
 
 function advancedSettingsConfig(config: AgentmeshConfig): StudioAdvancedSettingsConfig {
-  return {
-    default_stage_agents: {
-      ...(config.default_stage_agents.agents ? { agents: [...config.default_stage_agents.agents] } : {}),
-      stage_types: Object.fromEntries(
-        Object.entries(config.default_stage_agents.stage_types).map(([stage, value]) => [
-          stage,
-          { agents: [...(value?.agents ?? [])] },
-        ]),
-      ),
-    },
-    fallback: {
-      ...(config.fallback.agents ? { agents: [...config.fallback.agents] } : {}),
-      ...(config.fallback.max_attempts_per_agent !== undefined
-        ? { max_attempts_per_agent: config.fallback.max_attempts_per_agent }
-        : {}),
-      ...(config.fallback.timeout_seconds !== undefined
-        ? { timeout_seconds: config.fallback.timeout_seconds }
-        : {}),
-      stage_types: Object.fromEntries(
-        Object.entries(config.fallback.stage_types).map(([stage, value]) => [
-          stage,
-          {
-            ...(value?.agents ? { agents: [...value.agents] } : {}),
-            ...(value?.inherit_common !== undefined ? { inherit_common: value.inherit_common } : {}),
-            ...(value?.max_attempts_per_agent !== undefined
-              ? { max_attempts_per_agent: value.max_attempts_per_agent }
-              : {}),
-            ...(value?.timeout_seconds !== undefined ? { timeout_seconds: value.timeout_seconds } : {}),
-          },
-        ]),
-      ),
-    },
-    run_defaults: { ...config.run_defaults },
-    execution_policy: { ...config.execution_policy },
-    model_aliases: cloneRecord(config.model_aliases),
-    capability_profile_preferences: cloneRecord(config.capability_profile_preferences),
-  };
+  return { run_defaults: { ...config.run_defaults }, execution_policy: { ...config.execution_policy }, model_aliases: cloneRecord(config.model_aliases), capability_profile_preferences: cloneRecord(config.capability_profile_preferences) };
 }
 
 function replaceAdvancedSections(content: string, config: AgentmeshConfig): string {
@@ -331,8 +267,6 @@ function replaceAdvancedSections(content: string, config: AgentmeshConfig): stri
     next = removeTomlSectionTree(next, section);
   }
   const sections = [
-    renderDefaultStageAgents(config.default_stage_agents),
-    renderFallback(config.fallback),
     renderRunDefaults(config.run_defaults),
     renderExecutionPolicy(config.execution_policy),
   ].filter((section) => section.length > 0);

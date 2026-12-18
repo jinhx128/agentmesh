@@ -1251,135 +1251,6 @@ test("dispatch enforces resolved execution policy from packet status", () => {
   assert.match(dispatch.stderr, /execution_policy max_adapter_timeout_secs exceeded: 2 > 1/);
 });
 
-test("dispatch records fallback attempts from packet routing", () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const primary = path.join(workspace, "primary.sh");
-  const backup = path.join(workspace, "backup.sh");
-  writeExecutable(
-    primary,
-    [
-      "#!/usr/bin/env bash",
-      "set -euo pipefail",
-      "echo primary failed >&2",
-      "exit 7",
-      "",
-    ].join("\n"),
-  );
-  writeExecutable(
-    backup,
-    [
-      "#!/usr/bin/env bash",
-      "set -euo pipefail",
-      "output_file=''",
-      "while [[ $# -gt 0 ]]; do",
-      "  case \"$1\" in",
-      "    --output-file) output_file=\"$2\"; shift 2 ;;",
-      "    *) shift ;;",
-      "  esac",
-      "done",
-      "printf '# Handoff\\n\\nBackup completed.\\n' > \"$output_file\"",
-      "",
-    ].join("\n"),
-  );
-  const config = writeConfig(
-    workspace,
-    [
-      "[agents.primary]",
-      'label = "Primary"',
-      'adapter = "command"',
-      `command = "${primary}"`,
-      "args = []",
-      'capabilities = ["execute"]',
-      'output_file_arg = "--output-file"',
-      "",
-      "[agents.backup]",
-      'label = "Backup"',
-      'adapter = "command"',
-      `command = "${backup}"`,
-      "args = []",
-      'capabilities = ["execute"]',
-      "timeout_seconds = 31",
-      'output_file_arg = "--output-file"',
-      "",
-      "[default_stage_agents.stage_types]",
-      'execute = ["primary"]',
-      'decide = ["current"]',
-      "",
-      "[fallback.stage_types.execute]",
-      'agents = ["backup"]',
-      "timeout_seconds = 31",
-      "",
-    ].join("\n"),
-  );
-  writeFileSync(
-    path.join(workspace, "fallback-execute.toml"),
-    [
-      "schema_version = 1",
-      "workflow_recipe_version = 1",
-      "compatible_packet_schema_versions = [2]",
-      'stages = ["execute", "decide"]',
-      'description = "Fallback execute."',
-      'when_to_use = ["An execute fallback is tested."]',
-      'packet_artifacts = ["request.md", "handoff.md", "decision.md"]',
-      'quality_gates = ["Fallback attempts are recorded."]',
-      "",
-      "[failure_policy.stage_types.execute]",
-      'mode = "required"',
-      "",
-    ].join("\n"),
-  );
-
-  const run = runCli(workspace, [
-    "--config",
-    config,
-    "flow",
-    "run",
-    "--workflow-file",
-    "fallback-execute.toml",
-    "--task",
-    "fallback attempts",
-    "--run-id",
-    "fallback-attempt-flow",
-  ]);
-  assert.equal(run.status, 0, run.stderr);
-
-  const dispatch = runCli(workspace, [
-    "--config",
-    config,
-    "flow",
-    "dispatch",
-    "fallback-attempt-flow",
-    "--stage",
-    "execute",
-  ]);
-  assert.equal(dispatch.status, 0, dispatch.stderr);
-
-  const runDir = path.join(workspace, ".agentmesh", "runs", "fallback-attempt-flow");
-  assert.match(readFileSync(path.join(runDir, "handoff.md"), "utf-8"), /Backup completed/);
-  const status = JSON.parse(readFileSync(path.join(runDir, "status.json"), "utf-8"));
-  assert.deepEqual(status.stage_attempts.execute.map((attempt: { status: string }) => attempt.status), [
-    "failed",
-    "completed",
-  ]);
-  assert.deepEqual(status.stage_attempts.execute.map((attempt: { lane_id: string }) => attempt.lane_id), [
-    "execute:primary",
-    "execute:backup",
-  ]);
-  assert.equal(status.stage_attempts.execute[0].primary_agent, "primary");
-  assert.equal(status.stage_attempts.execute[0].requested_agent, "primary");
-  assert.equal(status.stage_attempts.execute[0].actual_agent, "primary");
-  assert.equal(status.stage_attempts.execute[0].attempt, 1);
-  assert.equal(status.stage_attempts.execute[0].lane_attempt, 1);
-  assert.equal(status.stage_attempts.execute[1].primary_agent, "primary");
-  assert.equal(status.stage_attempts.execute[1].requested_agent, "backup");
-  assert.equal(status.stage_attempts.execute[1].actual_agent, "backup");
-  assert.equal(status.stage_attempts.execute[1].fallback_from, "primary");
-  assert.equal(status.stage_attempts.execute[1].timeout_seconds, 31);
-  assert.equal(status.stage_attempts.execute[1].attempt, 1);
-  assert.equal(status.stage_attempts.execute[1].lane_attempt, 1);
-});
-
 test("dispatch records timed out attempts without fallback on terminal policy", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
@@ -1671,161 +1542,9 @@ test("run creation rejects execute multi-agent fanout", () => {
     "--run-id",
     "deferred-execute-fanout-flow",
   ]);
-  assert.equal(run.status, 1);
+  assert.equal(run.status, 2);
   assert.match(run.stderr, /stage_assignments\.execute must contain exactly one agent/);
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "deferred-execute-fanout-flow")), false);
-});
-
-test("plan fanout records fallback attempts and synthesizes fallback output", () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const plannerA = path.join(workspace, "planner-a.sh");
-  const plannerB = path.join(workspace, "planner-b.sh");
-  const backup = path.join(workspace, "backup-planner.sh");
-  writeExecutable(
-    plannerA,
-    [
-      "#!/usr/bin/env bash",
-      "set -euo pipefail",
-      "prompt_file=''",
-      "output_file=''",
-      "while [[ $# -gt 0 ]]; do",
-      "  case \"$1\" in",
-      "    --prompt-file) prompt_file=\"$2\"; shift 2 ;;",
-      "    --output-file) output_file=\"$2\"; shift 2 ;;",
-      "    *) shift ;;",
-      "  esac",
-      "done",
-      "case \"$output_file\" in",
-      "  */outputs/plan/planner_a.md)",
-      "    echo 'planner_a failed' >&2",
-      "    exit 7 ;;",
-      "  */plan.md)",
-      "    grep -q 'backup candidate' \"$prompt_file\"",
-      "    grep -q 'planner_b candidate' \"$prompt_file\"",
-      "    printf '# Plan\\n\\nSynthesized with fallback evidence.\\n' > \"$output_file\" ;;",
-      "  *) exit 8 ;;",
-      "esac",
-      "",
-    ].join("\n"),
-  );
-  writeExecutable(
-    plannerB,
-    [
-      "#!/usr/bin/env bash",
-      "set -euo pipefail",
-      "output_file=''",
-      "while [[ $# -gt 0 ]]; do",
-      "  case \"$1\" in",
-      "    --output-file) output_file=\"$2\"; shift 2 ;;",
-      "    *) shift ;;",
-      "  esac",
-      "done",
-      "printf '# Plan\\n\\nplanner_b candidate.\\n' > \"$output_file\"",
-      "",
-    ].join("\n"),
-  );
-  writeExecutable(
-    backup,
-    [
-      "#!/usr/bin/env bash",
-      "set -euo pipefail",
-      "output_file=''",
-      "while [[ $# -gt 0 ]]; do",
-      "  case \"$1\" in",
-      "    --output-file) output_file=\"$2\"; shift 2 ;;",
-      "    *) shift ;;",
-      "  esac",
-      "done",
-      "printf '# Plan\\n\\nbackup candidate.\\n' > \"$output_file\"",
-      "",
-    ].join("\n"),
-  );
-  const config = writeConfig(
-    workspace,
-    [
-      "[agents.planner_a]",
-      'label = "Planner A"',
-      'adapter = "command"',
-      `command = "${plannerA}"`,
-      "args = []",
-      'capabilities = ["plan"]',
-      'prompt_file_arg = "--prompt-file"',
-      'output_file_arg = "--output-file"',
-      "",
-      "[agents.planner_b]",
-      'label = "Planner B"',
-      'adapter = "command"',
-      `command = "${plannerB}"`,
-      "args = []",
-      'capabilities = ["plan"]',
-      'prompt_file_arg = "--prompt-file"',
-      'output_file_arg = "--output-file"',
-      "",
-      "[agents.backup]",
-      'label = "Backup Planner"',
-      'adapter = "command"',
-      `command = "${backup}"`,
-      "args = []",
-      'capabilities = ["plan"]',
-      'prompt_file_arg = "--prompt-file"',
-      'output_file_arg = "--output-file"',
-      "",
-      "[fallback.stage_types.plan]",
-      'agents = ["backup"]',
-      "timeout_seconds = 31",
-      "",
-    ].join("\n"),
-  );
-
-  const run = runCli(workspace, [
-    "--config",
-    config,
-    "flow",
-    "run",
-    "--plan",
-    "planner_a",
-    "--plan",
-    "planner_b",
-    "--execute",
-    "current",
-    "--review",
-    "current",
-    "--decide",
-    "current",
-    "--task",
-    "fanout fallback",
-    "--run-id",
-    "fanout-fallback-flow",
-  ]);
-  assert.equal(run.status, 0, run.stderr);
-
-  const dispatch = runCli(workspace, [
-    "--config",
-    config,
-    "flow",
-    "dispatch",
-    "fanout-fallback-flow",
-    "--stage",
-    "plan",
-  ]);
-  assert.equal(dispatch.status, 0, dispatch.stderr);
-
-  const runDir = path.join(workspace, ".agentmesh", "runs", "fanout-fallback-flow");
-  assert.match(readFileSync(path.join(runDir, "outputs", "plan", "planner_a.md"), "utf-8"), /backup candidate/);
-  assert.match(readFileSync(path.join(runDir, "plan.md"), "utf-8"), /Synthesized with fallback evidence/);
-  const status = JSON.parse(readFileSync(path.join(runDir, "status.json"), "utf-8"));
-  assert.ok(status.stage_attempts.plan.some((attempt: { lane_id: string; actual_agent: string; status: string }) =>
-    attempt.lane_id === "plan:planner_a" &&
-    attempt.actual_agent === "planner_a" &&
-    attempt.status === "failed"
-  ));
-  assert.ok(status.stage_attempts.plan.some((attempt: { lane_id: string; actual_agent: string; fallback_from?: string; status: string }) =>
-    attempt.lane_id === "plan:backup" &&
-    attempt.actual_agent === "backup" &&
-    attempt.fallback_from === "planner_a" &&
-    attempt.status === "completed"
-  ));
 });
 
 test("decide fanout writes isolated outputs and synthesizes canonical decision", () => {
@@ -2675,7 +2394,7 @@ test("run creation rejects agents whose capabilities exclude the requested stage
     "--run-id",
     "capability-flow",
   ]);
-  assert.equal(run.status, 1);
+  assert.equal(run.status, 2);
   assert.match(run.stderr, /stage_assignments\.execute references agent without execute capability: planner/);
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "capability-flow")), false);
 });
@@ -3007,7 +2726,7 @@ test("run creation rejects verify agents whose capabilities exclude verify", () 
     "--run-id",
     "verify-capability-flow",
   ]);
-  assert.equal(run.status, 1);
+  assert.equal(run.status, 2);
   assert.match(run.stderr, /stage_assignments\.verify references agent without verify capability: worker/);
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "verify-capability-flow")), false);
 });
@@ -3394,7 +3113,7 @@ test("dispatch all runs repeated workflow nodes in order without artifact collis
   assert.equal(humanStatus.status, 0, humanStatus.stderr);
   assert.match(
     humanStatus.stdout,
-    /Stages: plan, execute, review, decide, execute_2, review_2, decide_2/,
+    /Nodes: plan, execute, review, decide, execute_2, review_2, decide_2/,
   );
 
   const outOfOrder = runCli(workspace, [

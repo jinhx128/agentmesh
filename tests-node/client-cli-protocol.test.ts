@@ -12,7 +12,8 @@ import { ConversationStorage } from "../packages/runtime/src/conversations/stora
 const entry = path.join(process.cwd(), "dist-node/packages/cli/src/cli.js");
 function cli(args: string[], cwd: string, directory: string): Promise<{ code: number | null; out: string; err: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [entry, ...args], { cwd, env: { ...process.env, AGENTMESH_RUNTIME_DIRECTORY: directory }, stdio: ["ignore", "pipe", "pipe"] });
+    const home = path.join(path.dirname(directory), "home"); mkdirSync(home, { recursive: true });
+    const child = spawn(process.execPath, [entry, ...args], { cwd, env: { ...process.env, HOME: home, AGENTMESH_RUNTIME_DIRECTORY: directory }, stdio: ["ignore", "pipe", "pipe"] });
     let out = "", err = "";
     child.stdout.on("data", c => out += c); child.stderr.on("data", c => err += c);
     child.once("error", reject); child.once("close", code => resolve({ code, out, err }));
@@ -38,24 +39,24 @@ test("CLI creates and sends without GUI, shares request receipts, removes rooms 
   } finally { await cli(["service", "stop", "--json"], workspace, directory); rmSync(root, { recursive: true, force: true }); }
 });
 
-test("current flow packet, prompt and attach stay in private authority and legacy packet paths refuse", async () => {
+test("run packet, prompt and attach stay in private authority and legacy commands refuse", async () => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-external-packet-"))), directory = path.join(root, "runtime"), workspace = path.join(root, "workspace");
   mkdirSync(workspace);
   const config = path.join(root, "agentmesh.toml"); writeFileSync(config, "schema_version = 1\n");
   const contextFile = path.join(workspace, "context-input.md"); writeFileSync(contextFile, "authorized context\n");
   try {
-    const run = await cli(["--config", config, "run", "--workflow", "w-f43236a0", "--plan", "current", "--execute", "current", "--review", "current", "--decide", "current", "--task", "private marker", "--run-id", "external-test", "--context-file", contextFile], workspace, directory);
+    const run = await cli(["--config", config, "run", "create", "--workflow", "w-f43236a0", "--assign", "plan=current", "--assign", "execute=current", "--assign", "review=current", "--assign", "decide=current", "--task", "private marker", "--run-id", "external-test", "--context-file", contextFile], workspace, directory);
     assert.equal(run.code, 0, run.err);
     assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs")), false);
-    const prompt = await cli(["flow", "prompt", "external-test", "--stage", "plan"], workspace, directory);
+    const prompt = await cli(["run", "prompt", "external-test", "--node", "plan"], workspace, directory);
     assert.equal(prompt.code, 0, prompt.err); assert.match(prompt.out, /private marker/);
     const artifact = path.join(root, "plan-result.md"); writeFileSync(artifact, "# Plan\n\nReviewable plan.\n");
-    const attached = await cli(["flow", "attach", "external-test", "--stage", "plan", "--file", artifact], workspace, directory);
+    const attached = await cli(["run", "attach", "external-test", "--node", "plan", "--file", artifact], workspace, directory);
     assert.equal(attached.code, 0, attached.err);
-    const status = await cli(["flow", "status", "external-test", "--json"], workspace, directory);
+    const status = await cli(["run", "status", "external-test", "--json"], workspace, directory);
     assert.equal(status.code, 0, status.err); assert.equal(JSON.parse(status.out).run_id, "external-test");
     for (const operation of ["status", "events", "artifacts", "validate"]) {
-      const packet = await cli(["packet", operation, "external-test", "--json"], workspace, directory);
+      const packet = await cli(["run", operation, "external-test", "--json"], workspace, directory);
       assert.equal(packet.code, 0, packet.err);
     }
     const reader = await discoverService({ directory });
@@ -65,10 +66,10 @@ test("current flow packet, prompt and attach stay in private authority and legac
     assert.equal(context.truncated, false);
     assert.match(context.text, /authorized context/);
     await assert.rejects(reader.artifact("runs", wsId, "external-test", "../../manifest.json"), /INVALID_ARTIFACT/);
-    const text = await cli(["packet", "read", "external-test", "--workspace-id", wsId, "--path", "request.md"], workspace, directory);
+    const text = await cli(["run", "read", "external-test", "--workspace-id", wsId, "--path", "request.md"], workspace, directory);
     assert.equal(text.code, 0, text.err); assert.match(text.out, /private marker/);
     const old = await cli(["packet", "status", path.join(workspace, ".agentmesh", "runs", "old"), "--json"], workspace, directory);
-    assert.equal(old.code, 1); assert.match(old.err, /UNSUPPORTED_DATA_VERSION/);
+    assert.equal(old.code, 2); assert.match(old.err, /REMOVED_COMMAND/);
     assert.equal(readFileSync(artifact, "utf8"), "# Plan\n\nReviewable plan.\n");
   } finally { await cli(["service", "stop", "--json"], workspace, directory); rmSync(root, { recursive: true, force: true }); }
 });
@@ -156,7 +157,7 @@ test("activity preflight distinguishes no spawn from unknown and rejects a missi
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-preflight-"))), authority = path.join(root, "client-v1"), workspace = path.join(root, "workspace");
   mkdirSync(workspace); let spawns = 0;
   try {
-    const request = { command: "run" as const, args: ["--run-id"], cwd: workspace, requestId: "missing-run-id" };
+    const request = { command: "run.create" as const, args: ["--run-id"], cwd: workspace, requestId: "missing-run-id" };
     const journal = createActivityJournal(authority);
     await assert.rejects(journal.execute(request, async () => { spawns++; return { stdout: "", stderr: "", exitCode: 0, truncated: false }; }), /INVALID_ACTIVITY_ID/);
     assert.equal(spawns, 0);
@@ -250,7 +251,7 @@ test("activity list derives the title from the artifact independently of its sta
     assert.equal(synthetic?.title, "请求已带时间", "the artifact is still read when createdAt is already present");
     assert.equal(synthetic?.createdAt, created, "the journal clock is kept");
 
-    const runRequest = { command: "run" as const, args: [] as string[], cwd: workspace, requestId: "title-run" };
+    const runRequest = { command: "run.create" as const, args: [] as string[], cwd: workspace, requestId: "title-run" };
     await journal.execute(runRequest, async () => result);
     const run = (await journal.records("run", registered.id))[0];
     const runDir = path.join(activityRoot, "runs", run.id);

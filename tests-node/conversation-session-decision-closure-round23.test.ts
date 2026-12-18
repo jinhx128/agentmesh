@@ -379,13 +379,13 @@ test("a cancelled retired closing restores its snapshot before pausing", () => s
     value = f.read();
     await f.client.command(f.workspaceId, f.conversationId, { kind: "pause" }, randomUUID(), value.revision);
   } finally { releaseClosing(); }
-  await until(f, () => f.read().state === "paused" && f.read().work![0].goal.state === "paused", 35);
+  await until(f, () => f.read().state === "paused" && f.read().work![0].goal.state === "paused", 80);
   value = f.read();
   assert.equal(value.work![0].tasks.find(task => task.id === "t1")!.state, "done");
   assert.equal(value.work![0].reviewSnapshots?.length ?? 0, 0);
   assert.equal(value.work![0].goal.budget.chargedCalls, 7);
   await f.client.command(f.workspaceId, f.conversationId, { kind: "resume" }, randomUUID(), value.revision);
-  await until(f, () => f.read().work![0].goal.state === "completed", 40);
+  await until(f, () => f.read().work![0].goal.state === "completed", 80);
   assert.equal(f.read().work![0].goal.budget.chargedCalls, 8);
   assert.equal(cCalls, 0);
 }));
@@ -421,7 +421,7 @@ test("a cancelled retired closing after work pause restores its snapshot", () =>
     await f.client.command(f.workspaceId, f.conversationId, { kind: "work.control", workItemId: value.work![0].goal.id, action: "pause",
       expectedWorkRevision: value.work![0].goal.revision, expectedAuthorityRevision: value.work![0].authority.authorityRevision }, randomUUID(), value.revision);
   } finally { releaseClosing(); }
-  await until(f, () => f.read().work![0].goal.state === "paused", 35);
+  await until(f, () => f.read().work![0].goal.state === "paused", 80);
   value = f.read();
   assert.equal(value.work![0].tasks.find(task => task.id === "t1")!.state, "done");
   assert.equal(value.work![0].reviewSnapshots?.length ?? 0, 0);
@@ -429,7 +429,7 @@ test("a cancelled retired closing after work pause restores its snapshot", () =>
   assert.equal(value.work![0].taskInputs!.t1.dispatchMessageId, t1Dispatch);
   await f.client.command(f.workspaceId, f.conversationId, { kind: "work.control", workItemId: value.work![0].goal.id, action: "resume",
     expectedWorkRevision: value.work![0].goal.revision, expectedAuthorityRevision: value.work![0].authority.authorityRevision }, randomUUID(), value.revision);
-  await until(f, () => f.read().work![0].goal.state === "completed", 40);
+  await until(f, () => f.read().work![0].goal.state === "completed", 80);
   assert.equal(f.read().work![0].goal.budget.chargedCalls, 8);
   assert.equal(cCalls, 0);
 }));

@@ -52,7 +52,6 @@ import {
 } from "../packages/app-server/src/mutations.js";
 import { createStudioServer } from "../packages/app-server/src/server.js";
 import { deleteStudioActivity } from "../packages/app-server/src/activity-deletion.js";
-import { studioPresetLifecycleCommand } from "../packages/app-server/src/preset-lifecycle.js";
 import { studioWorkflowLifecycleCommand } from "../packages/app-server/src/workflow-lifecycle.js";
 import { currentPacketStatus } from "./helpers/current-packet-status.js";
 
@@ -1941,16 +1940,6 @@ test("Studio server exposes configured agents and workflows", async () => {
       source: string;
       stages: string[];
     }>;
-    presets: Array<{
-      presetId: string;
-      name: string;
-      workflowId: string;
-      description?: string;
-      source: string;
-      path?: string;
-      stageAssignments: Record<string, string[]>;
-      validationWarnings: string[];
-    }>;
     mcpServers: Array<{
       id: string;
       command: string;
@@ -1974,18 +1963,6 @@ test("Studio server exposes configured agents and workflows", async () => {
   assert.equal(workflow.name, "Studio Visible Workflow");
   assert.equal(workflow.source, "user");
   assert.deepEqual(workflow.stages, ["plan", "execute", "verify", "review", "decide"]);
-  const preset = catalog.presets.find((entry) => entry.presetId === "studio-review");
-  assert.ok(preset);
-  assert.equal(preset.name, "Studio Review");
-  assert.equal(preset.workflowId, "w-9d94d0db");
-  assert.equal(preset.description, "Review gate using the Studio test agent.");
-  assert.equal(preset.source, "user");
-  assert.equal(preset.path, realpathSync(presetPath));
-  assert.deepEqual(preset.stageAssignments, {
-    review: ["studio-agent"],
-    decide: ["studio-agent"],
-  });
-  assert.deepEqual(preset.validationWarnings, []);
   const mcpServer = catalog.mcpServers.find((entry) => entry.id === "docs");
   assert.ok(mcpServer);
   assert.equal(mcpServer.command, "docs-mcp");
@@ -2005,7 +1982,6 @@ test("Studio catalog uses runtime reads without requiring a CLI artifact", () =>
   });
   const configPath = writeConfig(workspace);
   writeUserWorkflow(workspace);
-  writeUserPreset(workspace);
 
   const catalog = readStudioCatalog({
     cwd: workspace,
@@ -2014,40 +1990,20 @@ test("Studio catalog uses runtime reads without requiring a CLI artifact", () =>
 
   assert.equal(catalog.agents.some((agent) => agent.id === "studio-agent"), true);
   assert.equal(catalog.workflows.some((workflow) => workflow.workflowId === "studio-visible-workflow"), true);
-  assert.equal(catalog.presets.some((preset) => preset.presetId === "studio-review"), true);
   assert.equal(catalog.mcpServers.some((server) => server.id === "docs"), true);
   assert.deepEqual(catalog.diagnostics, []);
 });
 
-test("Studio catalog keeps valid presets when another preset file is stale", () => {
+test("Studio catalog ignores legacy preset files instead of exposing them", () => {
   const workspace = makeWorkspace();
   const restoreHome = isolateHome(workspace);
-  test.after(() => {
-    restoreHome();
-    rmSync(workspace, { recursive: true, force: true });
-  });
+  test.after(() => { restoreHome(); rmSync(workspace, { recursive: true, force: true }); });
   const configPath = writeConfig(workspace);
   writeUserWorkflow(workspace);
   const validPreset = writeUserPreset(workspace);
-  writeFileSync(
-    path.join(path.dirname(validPreset), "stale.toml"),
-    [
-      "schema_version = 1",
-      'workflow = "w-9d94d0db"',
-      "",
-      "[stage_assignments]",
-      'review = ["missing-agent"]',
-      "",
-    ].join("\n"),
-  );
-
+  writeFileSync(path.join(path.dirname(validPreset), "stale.toml"), "schema_version = 1\nworkflow = \"w-9d94d0db\"\n[stage_assignments]\nreview = [\"missing-agent\"]\n");
   const catalog = readStudioCatalog({ cwd: workspace, configPath });
-
-  assert.equal(catalog.presets.some((preset) => preset.presetId === "studio-review"), true);
-  const diagnostic = catalog.diagnostics.find((entry) => entry.target === "presets");
-  assert.ok(diagnostic);
-  assert.match(diagnostic.message, /stale\.toml/);
-  assert.match(diagnostic.message, /unknown agent: missing-agent/);
+  assert.equal(catalog.diagnostics.some((entry) => String(entry.target) === "presets"), false);
 });
 
 test("Studio catalog treats a missing first-run config as an empty resource registry", () => {
@@ -2062,7 +2018,6 @@ test("Studio catalog treats a missing first-run config as an empty resource regi
 
   assert.deepEqual(catalog.agents, []);
   assert.equal(catalog.workflows.length > 0, true);
-  assert.deepEqual(catalog.presets, []);
   assert.deepEqual(catalog.mcpServers, []);
   assert.deepEqual(catalog.diagnostics, []);
 });
@@ -2258,133 +2213,20 @@ test("Studio server exposes runtime-backed agent lifecycle endpoints", async () 
   assert.match(await blockedDelete.text(), /agent studio-agent is assigned to active run active-run/);
 });
 
-test("Studio server exposes user advanced settings", async () => {
-  const workspace = makeWorkspace();
-  const previousHome = process.env.HOME;
-  const home = path.join(workspace, ".home");
-  process.env.HOME = home;
-  test.after(() => {
-    if (previousHome === undefined) {
-      delete process.env.HOME;
-    } else {
-      process.env.HOME = previousHome;
-    }
-    rmSync(workspace, { recursive: true, force: true });
-  });
-
-  const userConfigDir = path.join(home, ".config", "agentmesh");
-  mkdirSync(userConfigDir, { recursive: true });
-  const userConfigPath = path.join(userConfigDir, "config.toml");
-  writeFileSync(
-    userConfigPath,
-    [
-      "schema_version = 1",
-      "",
-      "[agents.codex-gpt-5-5]",
-      'label = "Codex GPT-5.5"',
-      'adapter = "command"',
-      `command = "${process.execPath}"`,
-      'args = ["--version"]',
-      'model = "local-model"',
-      'capabilities = ["plan", "execute", "review", "decide"]',
-      "",
-      "[default_stage_agents.stage_types.review]",
-      'agents = ["codex-gpt-5-5"]',
-      "",
-      "[fallback]",
-      'agents = ["codex-gpt-5-5"]',
-      "max_attempts_per_agent = 1",
-      "",
-      "[run_defaults]",
-      "retry_attempts = 1",
-      "",
-    ].join("\n"),
-  );
-
-  const { server, url } = await listen(createStudioServer({ cwd: workspace }));
-  test.after(() => server.close());
-
-  const initial = await fetchJson(`${url}/api/v1/settings/advanced`) as {
-    user_config_path: string;
-    user: {
-      default_stage_agents: {
-        stage_types: {
-          review?: { agents?: string[] };
-          plan?: { agents?: string[] };
-          execute?: { agents?: string[] };
-        };
-      };
-      fallback: { agents?: string[]; max_attempts_per_agent?: number };
-      run_defaults: { retry_attempts?: number };
-    };
-    resolved: {
-      fallback: { agents?: string[] };
-    };
-  };
-  assert.equal(initial.user_config_path, userConfigPath);
-  assert.deepEqual(initial.user.default_stage_agents.stage_types.review?.agents, ["codex-gpt-5-5"]);
-  assert.deepEqual(initial.user.fallback.agents, ["codex-gpt-5-5"]);
-  assert.equal(initial.user.fallback.max_attempts_per_agent, 1);
-  assert.equal(initial.user.run_defaults.retry_attempts, 1);
-  assert.deepEqual(initial.resolved.fallback.agents, ["codex-gpt-5-5"]);
-
-  const updated = await putJson(`${url}/api/v1/settings/advanced`, {
-    default_stage_agents: {
-      agents: ["codex-gpt-5-5"],
-      stage_types: {
-        plan: { agents: ["codex-gpt-5-5"] },
-        execute: { agents: ["codex-gpt-5-5"] },
-        review: { agents: null },
-      },
-    },
-    fallback: {
-      agents: ["codex-gpt-5-5"],
-      max_attempts_per_agent: 2,
-      timeout_seconds: 900,
-    },
-    run_defaults: {
-      retry_attempts: 3,
-      adapter_timeout_secs: 600,
-    },
-    execution_policy: {
-      allow_auto_dispatch: false,
-      require_user_gate: true,
-    },
-  }) as {
-    user: {
-      default_stage_agents: {
-        agents?: string[];
-        stage_types: {
-          plan?: { agents?: string[] };
-          execute?: { agents?: string[] };
-          review?: { agents?: string[] };
-        };
-      };
-      fallback: { max_attempts_per_agent?: number; timeout_seconds?: number };
-      execution_policy: { allow_auto_dispatch?: boolean; require_user_gate?: boolean };
-    };
-  };
-
-  assert.deepEqual(updated.user.default_stage_agents.agents, ["codex-gpt-5-5"]);
-  assert.deepEqual(updated.user.default_stage_agents.stage_types.plan?.agents, ["codex-gpt-5-5"]);
-  assert.deepEqual(updated.user.default_stage_agents.stage_types.execute?.agents, ["codex-gpt-5-5"]);
-  assert.equal(updated.user.default_stage_agents.stage_types.review, undefined);
-  assert.equal(updated.user.fallback.max_attempts_per_agent, 2);
-  assert.equal(updated.user.fallback.timeout_seconds, 900);
-  assert.equal(updated.user.execution_policy.allow_auto_dispatch, false);
-  assert.equal(updated.user.execution_policy.require_user_gate, true);
-  const content = readFileSync(userConfigPath, "utf-8");
-  assert.match(content, /\[default_stage_agents\]/);
-  assert.match(content, /agents = \[ "codex-gpt-5-5" \]/);
-  assert.match(content, /\[default_stage_agents\.stage_types\.plan\]/);
-  assert.match(content, /\[default_stage_agents\.stage_types\.execute\]/);
-  assert.doesNotMatch(content, /\[default_stage_agents\.stage_types\.review\]/);
-  assert.match(content, /\[fallback\]/);
-  assert.match(content, /max_attempts_per_agent = 2/);
-  assert.match(content, /\[execution_policy\]/);
-  assert.match(content, /allow_auto_dispatch = false/);
+test("Studio server exposes only retained advanced settings", async () => {
+  const workspace = makeWorkspace(); const restoreHome = isolateHome(workspace);
+  test.after(() => { restoreHome(); rmSync(workspace, { recursive: true, force: true }); });
+  const userConfigPath = path.join(workspace, ".home", ".config", "agentmesh", "config.toml");
+  mkdirSync(path.dirname(userConfigPath), { recursive: true });
+  writeFileSync(userConfigPath, "schema_version = 1\n[run_defaults]\nretry_attempts = 1\n[execution_policy]\nrequire_user_gate = false\n");
+  const { server, url } = await listen(createStudioServer({ cwd: workspace })); test.after(() => server.close());
+  const initial = await fetchJson(`${url}/api/v1/settings/advanced`) as { user: Record<string, unknown> };
+  assert.deepEqual(initial.user.run_defaults, { retry_attempts: 1 });
+  assert.equal("default_stage_agents" in initial.user, false); assert.equal("fallback" in initial.user, false);
+  const updated = await putJson(`${url}/api/v1/settings/advanced`, { run_defaults: { retry_attempts: 3 }, execution_policy: { require_user_gate: true, allow_auto_dispatch: false } }) as { user: { run_defaults: { retry_attempts: number }; execution_policy: { require_user_gate: boolean; allow_auto_dispatch: boolean } } };
+  assert.equal(updated.user.run_defaults.retry_attempts, 3); assert.equal(updated.user.execution_policy.require_user_gate, true); assert.equal(updated.user.execution_policy.allow_auto_dispatch, false);
+  const content = readFileSync(userConfigPath, "utf-8"); assert.match(content, /retry_attempts = 3/); assert.doesNotMatch(content, /default_stage_agents|\[fallback\]/);
 });
-
 test("Studio server exposes runtime-backed workflow creation endpoint", async () => {
   const workspace = makeWorkspace();
   const restoreHome = isolateHome(workspace);
@@ -2520,139 +2362,19 @@ test("Studio server exposes runtime-backed workflow creation endpoint", async ()
   assert.notEqual(secondCreate.workflow_id, createdWorkflowId);
 });
 
-test("Studio server exposes runtime-backed preset creation endpoint", async () => {
+test("Studio server no longer exposes preset lifecycle or catalog endpoints", async () => {
   const workspace = makeWorkspace();
   const restoreHome = isolateHome(workspace);
-  test.after(() => {
-    restoreHome();
-    rmSync(workspace, { recursive: true, force: true });
-  });
+  test.after(() => { restoreHome(); rmSync(workspace, { recursive: true, force: true }); });
   const presetSource = writePresetSource(workspace);
   const { server, url } = await listen(createStudioServer({ cwd: workspace }));
   test.after(() => server.close());
-
-  const created = await postJson(`${url}/api/v1/presets`, {
-    preset_file: presetSource,
-  }) as {
-    operation_id: string;
-    action: string;
-    status: string;
-    command: string[];
-    stdout: string;
-    preset_id: string;
-  };
-
-  assert.equal(created.action, "create");
-  assert.equal(created.status, "succeeded");
-  assert.match(created.preset_id, /^p-[0-9a-f]{8}$/);
-  const createdPresetId = created.preset_id;
-  assert.deepEqual(created.command, [
-    "runtime",
-    "preset",
-    "add",
-    presetSource,
-  ]);
-  assert.match(created.stdout, new RegExp(`Added preset: ${createdPresetId}`));
-  assert.equal(
-    existsSync(path.join(workspace, ".home", ".config", "agentmesh", "presets", `${createdPresetId}.toml`)),
-    true,
-  );
-
-  const updatedPresetSource = writePresetSource(workspace, "studio-updated-preset");
-  const updatedPresetToml = readFileSync(updatedPresetSource, { encoding: "utf-8" })
-    .replace("Studio Created Preset", "Studio Updated Preset");
-  const updated = await putJson(`${url}/api/v1/presets/${createdPresetId}`, {
-    preset_toml: updatedPresetToml,
-    source_name: "studio-updated-preset.toml",
-  }) as {
-    action: string;
-    status: string;
-    command: string[];
-    preset_id: string;
-    stdout: string;
-  };
-  assert.equal(updated.action, "update");
-  assert.equal(updated.status, "succeeded");
-  assert.equal(updated.preset_id, createdPresetId);
-  assert.deepEqual(updated.command, [
-    "runtime",
-    "preset",
-    "update",
-    createdPresetId,
-    "uploaded:studio-updated-preset.toml",
-  ]);
-  assert.match(updated.stdout, new RegExp(`Updated preset: ${createdPresetId}`));
-  assert.match(
-    readFileSync(path.join(workspace, ".home", ".config", "agentmesh", "presets", `${createdPresetId}.toml`), "utf-8"),
-    /Studio Updated Preset/,
-  );
-  const scopedDelete = await fetch(`${url}/api/v1/presets/${createdPresetId}?project_dir=/tmp/project`, {
-    method: "DELETE",
-  });
-  assert.equal(scopedDelete.status, 400);
-  assert.match(await scopedDelete.text(), /preset scope is not supported/);
-  assert.equal(
-    existsSync(path.join(workspace, ".home", ".config", "agentmesh", "presets", `${createdPresetId}.toml`)),
-    true,
-  );
-  const deleted = await deleteJson(`${url}/api/v1/presets/${createdPresetId}`) as {
-    action: string;
-    status: string;
-    command: string[];
-    preset_id: string;
-    stdout: string;
-  };
-  assert.equal(deleted.action, "delete");
-  assert.equal(deleted.status, "succeeded");
-  assert.equal(deleted.preset_id, createdPresetId);
-  assert.deepEqual(deleted.command, [
-    "runtime",
-    "preset",
-    "remove",
-    createdPresetId,
-  ]);
-  assert.match(deleted.stdout, new RegExp(`Removed preset: ${createdPresetId}`));
-  assert.equal(
-    existsSync(path.join(workspace, ".home", ".config", "agentmesh", "presets", `${createdPresetId}.toml`)),
-    false,
-  );
-
-  const uploadedPresetSource = writePresetSource(workspace, "studio-uploaded-preset");
-  const uploaded = await postJson(`${url}/api/v1/presets`, {
-    preset_toml: readFileSync(uploadedPresetSource, { encoding: "utf-8" }),
-    source_name: "studio-uploaded-preset.toml",
-  }) as {
-    status: string;
-    command: string[];
-    preset_id: string;
-  };
-  assert.equal(uploaded.status, "succeeded");
-  assert.match(uploaded.preset_id, /^p-[0-9a-f]{8}$/);
-  const uploadedPresetId = uploaded.preset_id;
-  assert.deepEqual(uploaded.command, [
-    "runtime",
-    "preset",
-    "add",
-    "uploaded:studio-uploaded-preset.toml",
-  ]);
-  assert.equal(
-    existsSync(path.join(workspace, ".home", ".config", "agentmesh", "presets", `${uploadedPresetId}.toml`)),
-    true,
-  );
-
-  const catalog = await fetchJson(`${url}/api/catalog`) as {
-    presets: Array<{ presetId: string; name: string; source: string }>;
-  };
-  const catalogPreset = catalog.presets.find((preset) => preset.presetId === uploadedPresetId);
-  assert.ok(catalogPreset);
-  assert.equal(catalogPreset.source, "user");
-
-  const secondCreate = await postJson(`${url}/api/v1/presets`, {
-    preset_file: presetSource,
-  }) as { status: string; preset_id: string };
-  assert.equal(secondCreate.status, "succeeded");
-  assert.match(secondCreate.preset_id, /^p-[0-9a-f]{8}$/);
-  assert.notEqual(secondCreate.preset_id, createdPresetId);
+  for (const [method, pathname] of [["POST", "/api/v1/presets"], ["PUT", "/api/v1/presets/p-12345678"], ["DELETE", "/api/v1/presets/p-12345678"]] as const) {
+    const response = await fetch(`${url}${pathname}`, { method, headers: { "content-type": "application/json" }, body: method === "DELETE" ? undefined : JSON.stringify({ preset_file: presetSource }) });
+    assert.ok([404, 405].includes(response.status), `${method} ${pathname} returned ${response.status}`);
+  }
+  const catalog = await fetchJson(`${url}/api/catalog`) as Record<string, unknown>;
+  assert.equal("presets" in catalog, false);
 });
 
 test("Studio workflow and preset command traces use global user registries", () => {
@@ -2708,56 +2430,7 @@ test("Studio workflow and preset command traces use global user registries", () 
       configPath,
     ],
   );
-  assert.deepEqual(
-    studioPresetLifecycleCommand({
-      action: "create",
-      create: {
-        preset_toml: "preset_id = \"trace-preset\"",
-        source_name: "trace-preset.toml",
-      },
-    }, { configPath }),
-    [
-      "runtime",
-      "preset",
-      "add",
-      "uploaded:trace-preset.toml",
-      "--config",
-      configPath,
-    ],
-  );
-  assert.deepEqual(
-    studioPresetLifecycleCommand({
-      action: "update",
-      presetId: "p-12345678",
-      update: {
-        preset_toml: "schema_version = 1",
-        source_name: "trace-preset.toml",
-      },
-    }, { configPath }),
-    [
-      "runtime",
-      "preset",
-      "update",
-      "p-12345678",
-      "uploaded:trace-preset.toml",
-      "--config",
-      configPath,
-    ],
-  );
-  assert.deepEqual(
-    studioPresetLifecycleCommand({
-      action: "delete",
-      presetId: "p-12345678",
-    }, { configPath }),
-    [
-      "runtime",
-      "preset",
-      "remove",
-      "p-12345678",
-      "--config",
-      configPath,
-    ],
-  );
+
 });
 
 test("Studio agent lifecycle failures are stored as failed operations", async () => {

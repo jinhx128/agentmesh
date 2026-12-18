@@ -44,7 +44,6 @@ export interface SettingsAboutPanelProps {
   commandLineTool?: {
     state: SettingsCommandLineToolState;
     onInstall: () => Promise<CommandLineToolInstallFeedback | void>;
-    onUninstall?: () => Promise<void>;
   };
   desktopUpdater?: {
     state: DesktopAppUpdaterState;
@@ -347,18 +346,6 @@ function CommandLineToolSection({
       setBusy(false);
     }
   }
-  async function uninstall(): Promise<void> {
-    if (!integration?.onUninstall) return;
-    setBusy(true);
-    try {
-      await integration.onUninstall();
-      showStudioSuccess("命令行工具已卸载");
-    } catch (error) {
-      showStudioError("命令行工具卸载失败", readableError(error, "请稍后重试"));
-    } finally {
-      setBusy(false);
-    }
-  }
   const conflict = report?.installed && !report.app_managed ? report.path : undefined;
   return (
     <Card component="section" className="studio-subcard studio-version-component" withBorder radius="md" p="md" data-studio-section="settings-command-line-tool">
@@ -366,17 +353,14 @@ function CommandLineToolSection({
         <SectionTitle title="AgentMesh CLI" help="终端中的 AgentMesh 命令行工具，使用 App 自带版本" />
         <Group gap="xs" align="center" wrap="nowrap">
           <Badge color={commandLineStatusColor(state)}>{commandLineStateLabel(state)}</Badge>
-          {report?.app_managed && integration?.onUninstall ? (
-            <Button size="compact-xs" variant="subtle" color="gray" disabled={busy} onClick={() => void uninstall()}>卸载</Button>
-          ) : null}
-          {report ? (
+          {report && !report.app_managed ? (
             <Button
               size="compact-xs"
               loading={busy}
               disabled={!report.supported || busy}
               onClick={() => void install()}
             >
-              {report.app_managed ? "重新安装" : commandLineActionLabel(report)}
+              {commandLineActionLabel(report)}
             </Button>
           ) : null}
         </Group>

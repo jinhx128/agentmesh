@@ -13,7 +13,8 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { BUILTIN_WORKFLOW_IDS } from "@agentmesh/core";
+import { BUILTIN_WORKFLOW_IDS, validateWorkflowDocument } from "@agentmesh/core";
+import { parseTomlDocument } from "../packages/runtime/src/toml.js";
 import {
   getWorkflow,
   loadWorkflowFile,
@@ -124,31 +125,22 @@ test("lists built-in workflows with stable registry metadata", () => {
   assert.equal(reviewGate.schemaVersion, 1);
   assert.equal(reviewGate.workflowRecipeVersion, 1);
   assert.deepEqual(reviewGate.compatiblePacketSchemaVersions, [2]);
-  assert.equal(reviewGate.reviewSessionMode, "auto");
-  const verifiedDelivery = getWorkflow(BUILTIN_WORKFLOW_IDS.VERIFIED_DELIVERY, []);
-  assert.equal(verifiedDelivery.source, "builtin");
-  assert.deepEqual(verifiedDelivery.stages, ["plan", "execute", "verify", "review", "decide"]);
-  assert.deepEqual(verifiedDelivery.stageNodes, [
-    { id: "plan", type: "plan", occurrence: 1 },
-    { id: "execute", type: "execute", occurrence: 1 },
-    { id: "verify", type: "verify", occurrence: 1 },
-    { id: "review", type: "review", occurrence: 1 },
-    { id: "decide", type: "decide", occurrence: 1 },
-  ]);
-  assert.ok(verifiedDelivery.packetArtifacts.includes("verification.md"));
+  assert.equal(reviewGate.reviewSessionMode, "independent");
+  const delivery = getWorkflow(BUILTIN_WORKFLOW_IDS.GUIDED_DELIVERY, []);
+  assert.equal(delivery.source, "builtin");
+  assert.deepEqual(delivery.stages, ["plan", "execute", "review", "decide"]);
+  assert.deepEqual(delivery.supportedRequirements, ["reproduce", "verify"]);
+  assert.equal(delivery.stageNodes.some((node) => node.type === "verify"), false);
   const releaseCheck = getWorkflow(BUILTIN_WORKFLOW_IDS.RELEASE_CHECK, []);
   assert.equal(releaseCheck.reviewSessionMode, "independent");
 });
 
 test("review-gate workflow mirrors the repo-maintained recipe source", () => {
   const recipePath = path.resolve("docs/workflows/review-gate.toml");
-  const sourceWorkflow = loadWorkflowFile(recipePath, process.cwd(), {
-    workflowId: BUILTIN_WORKFLOW_IDS.REVIEW_GATE,
-  });
+  const sourceWorkflow = validateWorkflowDocument(parseTomlDocument(readFileSync(recipePath, "utf-8"), recipePath, "recipe"), recipePath);
   const reviewGate = getWorkflow(BUILTIN_WORKFLOW_IDS.REVIEW_GATE, []);
 
   assert.equal(reviewGate.recipeSource, "docs/workflows/review-gate.toml");
-  assert.equal(sourceWorkflow.workflowId, reviewGate.workflowId);
   assert.equal(sourceWorkflow.name, reviewGate.name);
   assert.deepEqual(sourceWorkflow.stages, reviewGate.stages);
   assert.equal(sourceWorkflow.description, reviewGate.description);
@@ -657,12 +649,12 @@ test("validates workflow failure policy stage types nodes and bounds", () => {
 test("rejects a user workflow that shadows a built-in id", () => {
   const sandbox = makeSandbox();
   test.after(() => rmSync(sandbox.root, { recursive: true, force: true }));
-  writeUserWorkflow(sandbox.home, BUILTIN_WORKFLOW_IDS.BUG_FIX);
+  writeUserWorkflow(sandbox.home, BUILTIN_WORKFLOW_IDS.RESEARCH_SPIKE);
 
   withHome(sandbox.home, () => {
     assert.throws(
       () => listWorkflows(workflowSearchDirs(sandbox.workspace)),
-      new RegExp(`duplicate workflow id '${BUILTIN_WORKFLOW_IDS.BUG_FIX}'`),
+      /built-in workflow id cannot be used by a user or temporary file/,
     );
   });
 });

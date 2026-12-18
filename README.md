@@ -128,11 +128,11 @@ AgentMesh 由三层组成。
 
 `agentmesh` 是主要运行时入口，负责：
 
-- 管理本机 agents、workflows、presets、MCP servers 和 model aliases。
+- 管理本机 agents、workflows、MCP servers 和 model aliases。
 - 创建 run packet，并把 workflow 的 stage assignment、fallback、timeout、context policy
   和 release policy 固化到本地文件。
 - 调用底层 agent CLI，记录 stdout、stderr、timing、exit code、artifacts 和 events。
-- 支持 dispatch、retry、resume、attach、status、events、packet validate 等运行操作。
+- 支持 `run create|dispatch|retry|resume|attach|status|events|validate` 等运行操作。
 - 生成 release-check summary，把 diff、verification、review findings、decision 和 verdict
   汇总成可读证据。
 
@@ -142,7 +142,7 @@ Studio 是本地 Web UI。它读取同一套 runtime API 和 packet 文件，可
 
 - Runs 与 Calls 会按活动时间混排在统一导航中，支持中文展示标题、日期分组、组内 5 条预览、搜索和自动刷新。
 - 运行/调用详情、events、artifacts、review evidence 和 release evidence。
-- Agents、workflows、presets、MCP、默认 agent、fallback 和高级设置。
+- Agents、workflows、MCP 和保留的高级设置；预设与全局分工已移除。
 - Agent lifecycle 操作的命令、stdout、stderr、状态和错误。
 
 Studio 有两种运行方式：
@@ -462,84 +462,66 @@ Call record 包含 prompt、output、stderr、exit code、timing 和结果处理
 结果时调用 `agentmesh calls mark`；同一 `--comparison-group` 的多个结果最终
 通过 `agentmesh calls select` 选择。调用成功本身不等于结果被采用。
 
-## Workflows
+## Workflows 与 Run
 
-查看内置 workflows：
+任务和直接调用支持可选 `--title <title>` 作为展示标题。
 
-```bash
-agentmesh workflows list
-```
+Agent id 使用短内部 id，命令与配置以它作为稳定引用。
 
-AgentMesh 的运行语义：
+AgentMesh 的公开概念只有三个：`call` 直接询问一个 Agent，`run` 执行可跟踪任务，
+`workflow` 保存阶段、交付要求、人员与策略。独立的 Preset、Flow 命令和 Packet 用户入口已删除。
 
-- `preset-first UX`：如果已有 preset，可以直接使用 `agentmesh run <preset-id> --task "..."`。
-- `decide checkpoint`：workflow 中的 decide stage 可以作为中途决策点，也可以作为最终决策点。
-- `current packet schema is active`：v1.0.2 只按当前 packet schema 创建和推进 run。
-- `legacy packet migration is unsupported`：旧 packet 不自动迁移；需要按当前 schema 重新创建 run。
-- `[default_stage_agents]`、`[fallback]` 和 `[failure_policy]` 是项目配置里的运行策略入口。
-- Agent id 使用短内部 id，例如 `a-12d58754`，命令和配置都以 id 作为稳定引用。
+内置工作流只有五个：
 
-Preset 入口示例：
+- 制定计划 `w-4963ede2`：plan → decide
+- 独立审查 `w-9d94d0db`：review → decide，强制独立审查
+- 任务交付 `w-f43236a0`：plan → execute → review → decide；可加复现和验证要求
+- 调研与交接 `w-218be11e`：plan → execute → decide；可要求交接材料
+- 发布检查 `w-67ef1b1f`：review → decide，强制独立并校验发布结论
 
-```bash
-agentmesh run <preset-id> --task "实现一个可验证的小修复" --title "验证并修复运行链路"
-```
-
-`run`、`flow run` 和被记录的 `call` 都支持可选的 `--title <title>`。用户未指定时，主控 Agent 应根据任务生成 4–24 字的中文标题并传入；若最终仍未传入，Runtime 会使用 `工作区名-摘要`，没有摘要时使用 `工作区名-HH:mm:ss`。标题只用于展示，不改变 run/call 技术 ID、目录或关联键。
-
-v1.0.2 包含这些内置 workflow：
-
-- `Verified Delivery`：plan、execute、verify、review、decide
-- `Guided Delivery`：plan、execute、review、decide
-- `Bug Fix`：plan、execute、review、decide
-- `Research Spike`：plan、execute、decide
-- `Implementation Plan`：plan、decide
-- `Review Gate`：review、decide
-- `Release Check`：review、decide
-- `Handoff`：plan、execute、decide
-
-创建 run：
+`run create` 只创建任务，模型调用数为零。`--workflow` 或 `--workflow-file` 必须二选一，
+也必须在任务文本和任务文件之间二选一。每个实际节点用 `--assign <节点>=<Agent>` 指定。
+本次指定覆盖该节点保存的分工；必需审查策略仍取并集。
 
 ```bash
-agentmesh run \
-  --workflow <workflow-id> \
-  --plan <planner-agent-id> \
-  --execute <worker-agent-id> \
-  --verify <verifier-agent-id> \
-  --review <reviewer-agent-id> \
-  --decide <decider-agent-id> \
-  --title "编排并验证小修复" \
-  --task "实现一个小修复并给出验证结果"
+agentmesh run create --workflow w-f43236a0 \
+  --require reproduce --require verify \
+  --assign plan=current --assign execute="$DEV" --assign "verify=$QA" \
+  --assign "review=$OPUS" --assign decide=current \
+  --title "修复登录超时" --task-file ./bug.md
 ```
 
-同一个 stage 可以传多个 agent。`plan`、`verify`、`review` 和 `decide` 支持 fanout；
-`execute` 按单主控执行，避免多个 agent 同时改同一批文件。
+`--require reproduce` 保留复现证据要求，`--require verify` 在 execute 与 review 之间插入一个
+真实验证节点，`--require handoff` 保留完整交接材料。要求可以组合且去重。它们不是独立场景。
+验证报告为空或缺失时不能完成，也不能进入后续审查。当前按节点精确指定；重复阶段使用
+`review`、`review_2`。`current` 必须单独占用节点，不能与 worker 混在同一节点。
+
+查看和推进任务：
 
 ```bash
-agentmesh run \
-  --workflow <workflow-id> \
-  --plan <planner-a> --plan <planner-b> \
-  --execute <worker> \
-  --review <reviewer-a> --review <reviewer-b> \
-  --decide <decider> \
-  --task-file ./task.md
+agentmesh run status <run-id>
+agentmesh run events <run-id>
+agentmesh run artifacts <run-id>
+agentmesh run dispatch <run-id> --node all
+agentmesh run retry <run-id> --node review
+agentmesh run resume <run-id> --node decide
+agentmesh run prompt <run-id> --node plan
+agentmesh run attach <run-id> --node plan --file plan.md
+agentmesh run validate <run-id>
 ```
 
-查看和推进 run：
+`run prompt` 只生成提示，不推进任务。状态和事件读取使用同一契约。旧 `flow`、`packet`、`preset`
+命令返回非零；旧配置不迁移，删除旧本机数据后重新配置。
 
-```bash
-agentmesh flow status <run-id>
-agentmesh flow events <run-id>
-agentmesh flow dispatch <run-id> --stage all
-agentmesh flow retry <run-id> --stage review
-agentmesh flow resume <run-id> --stage decide
-agentmesh flow prompt <run-id> --stage plan
-agentmesh flow attach <run-id> --stage execute --text "补充上下文"
-```
+强制升级不读取、迁移或兼容旧 AgentMesh 本机数据。执行升级前停止旧服务并退出 AgentMesh Desktop，
+删除旧的 `~/.config/agentmesh`、`~/.local/share/agentmesh` 与工作区运行目录 `.agentmesh/runs` 等本机状态；
+项目源码中受 Git 管理的 `.agentmesh/spec` 和 `.agentmesh/corrections` 不属于运行数据，必须保留。
+
+升级后以空状态重新注册 Agent、创建工作流和完成任务，不提供旧 ID 别名、双写或回退入口。
 
 ## Reviewer Session 复用
 
-`agentmesh flow resume <run-id>` 恢复的是 AgentMesh Run 中断或待处理的 workflow stage；
+`agentmesh run resume <run-id>` 恢复的是 AgentMesh Run 中断或待处理的 workflow stage；
 Reviewer Session resume 则是在多次 Run 之间恢复底层 reviewer provider 的会话。两者不是同一件事，
 也不会互相替代。
 
@@ -560,10 +542,9 @@ Reviewer Session 有三种请求模式：
 ```bash
 agentmesh sessions scope create --host codex --json
 
-agentmesh run \
-  --workflow <review-workflow-id> \
-  --review <reviewer-agent-id> \
-  --decide current \
+agentmesh run create \
+  --workflow w-9d94d0db \
+  --assign review=<reviewer-agent-id> --assign decide=current \
   --review-session-mode interactive_continuous \
   --host-kind codex \
   --conversation-scope amscope_v1:11111111-1111-4111-8111-111111111111 \
@@ -671,12 +652,10 @@ AgentMesh 读取多个配置层：
 - `agents add/remove` 写用户级 `~/.config/agentmesh/config.toml`。
 - `mcp add/remove` 写用户级 `~/.config/agentmesh/config.toml`。
 - `workflows add/remove` 管理用户级 workflow registry。
-- `preset add/remove` 管理用户级 preset registry。
 - `agentmesh init` 初始化当前项目的 `.agentmesh/config.toml` 和 `.agentmesh/` 目录。
 
-项目配置适合放 workflow defaults、run defaults、context policy、review policy、
-release policy、default stage agents 和 fallback 设置。用户级配置适合放本机 agents、
-model aliases、MCP servers 和个人偏好。
+项目配置适合放 run defaults、context policy、review policy 和 release policy。
+人员、阶段与替补保存在对应 Workflow。旧 workflow defaults、default stage agents 和全局 fallback 不迁移，升级时直接清理旧本机数据。
 
 ## MCP resources
 
@@ -691,12 +670,9 @@ agentmesh mcp inventory --json
 在 run 中引入 MCP text resource：
 
 ```bash
-agentmesh run \
-  --workflow <workflow-id> \
-  --plan <planner> \
-  --execute <worker> \
-  --review <reviewer> \
-  --decide <decider> \
+agentmesh run create --workflow w-f43236a0 \
+  --assign plan=<planner> --assign execute=<worker> \
+  --assign review=<reviewer> --assign decide=<decider> \
   --mcp-resource docs:docs://overview \
   --task "根据文档完成修改"
 ```
@@ -855,9 +831,9 @@ agentmesh doctor --json
 agentmesh skill install --target codex
 agentmesh skill verify --target codex --json
 agentmesh workflows list
-agentmesh run --workflow <id> --plan <id> --execute <id> --review <id> --decide <id> --task "..."
-agentmesh flow status <run-id>
-agentmesh flow dispatch <run-id> --stage all
+agentmesh run create --workflow <id> --assign plan=<id> --assign execute=<id> --assign review=<id> --assign decide=<id> --task "..."
+agentmesh run status <run-id>
+agentmesh run dispatch <run-id> --node all
 agentmesh release-check summary <run-id> --write
 agentmesh studio --port 4777
 ```

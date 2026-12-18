@@ -29,7 +29,7 @@ async function start(f: ReturnType<typeof fixture>, options: Record<string, unkn
 test("CLI worker allowlist prepends fixed commands and marks its child to prevent recursive dispatch", async () => {
   const f = fixture(), { api, handle } = await start(f);
   try {
-    for (const [command, words] of Object.entries({ call: ["call"], run: ["run"], "flow.run": ["flow", "run"], "flow.dispatch": ["flow", "dispatch"], "flow.retry": ["flow", "retry"], "flow.resume": ["flow", "resume"], "flow.attach": ["flow", "attach"], "flow.prompt": ["flow", "prompt"], "calls.mark": ["calls", "mark"], "calls.select": ["calls", "select"] })) {
+    for (const [command, words] of Object.entries({ call: ["call"], "run.create": ["run", "create"], "run.dispatch": ["run", "dispatch"], "run.retry": ["run", "retry"], "run.resume": ["run", "resume"], "run.attach": ["run", "attach"], "run.prompt": ["run", "prompt"], "calls.mark": ["calls", "mark"], "calls.select": ["calls", "select"] })) {
       const result = await api.dispatchRuntimeCliCommand(handle.endpoint, command, ["--task", "test-task"], f.workspace, f.configPath);
       assert.equal(result.exitCode, 0);
       const parsed = JSON.parse(result.stdout);
@@ -69,7 +69,7 @@ test("post-exit inspection failure retains ownership until a later trusted check
     return true;
   } });
   try {
-    const result = await api.dispatchRuntimeCliCommand(handle.endpoint, "run", [], f.workspace);
+    const result = await api.dispatchRuntimeCliCommand(handle.endpoint, "run.create", [], f.workspace);
     assert.equal(result.exitCode, 0);
     assert.equal(worker.activeCount(), 1);
     await assert.rejects(worker.stop(), /unconfirmed|retained/i);
@@ -101,7 +101,7 @@ test("legacy writer conflict blocks service spawn before a CLI child starts", as
   const f = fixture(); let checks = 0;
   const { api, handle } = await start(f, { assertNoLegacyWriters: async (workspace: string) => { checks++; assert.equal(workspace, f.workspace); throw new Error("active permit"); } });
   try {
-    await assert.rejects(api.dispatchRuntimeCliCommand(handle.endpoint, "flow.dispatch", ["run-1"], f.workspace), /409/);
+    await assert.rejects(api.dispatchRuntimeCliCommand(handle.endpoint, "run.dispatch", ["run-1"], f.workspace), /409/);
     assert.equal(checks, 1);
   } finally { await handle.close(); f.cleanup(); }
 });
@@ -112,7 +112,7 @@ test("worker output stays bounded and child failures return their exit status", 
     const large = await api.dispatchRuntimeCliCommand(handle.endpoint, "call", ["--large"], f.workspace);
     assert.equal(large.truncated, true);
     assert.ok(Buffer.byteLength(large.stdout) <= 4096);
-    const failed = await api.dispatchRuntimeCliCommand(handle.endpoint, "run", ["--stderr", "--fail"], f.workspace);
+    const failed = await api.dispatchRuntimeCliCommand(handle.endpoint, "run.create", ["--stderr", "--fail"], f.workspace);
     assert.equal(failed.exitCode, 7);
     assert.equal(failed.stderr, "worker-error\n");
   } finally { await handle.close(); f.cleanup(); }
@@ -121,7 +121,7 @@ test("worker output stays bounded and child failures return their exit status", 
 test("bounded service stop terminates an in-flight worker and waits for its result", async () => {
   const f = fixture(), { api, handle, worker } = await start(f, { killGraceMs: 50 });
   try {
-    const resultPromise = api.dispatchRuntimeCliCommand(handle.endpoint, "flow.run", ["--sleep", "--ignore-term"], f.workspace);
+    const resultPromise = api.dispatchRuntimeCliCommand(handle.endpoint, "run.create", ["--sleep", "--ignore-term"], f.workspace);
     const end = Date.now() + 3000;
     while (worker.activeCount() === 0 && Date.now() < end) await delay(10);
     assert.equal(worker.activeCount(), 1);

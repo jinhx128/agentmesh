@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { BUILTIN_WORKFLOW_IDS } from "@agentmesh/core";
+import { BUILTIN_WORKFLOW_IDS, isReleaseGateWorkflow } from "@agentmesh/core";
 import {
   loadStatus,
   recordArtifact,
@@ -57,7 +57,7 @@ export function buildStagePrompt(
   assertStageInRun(status, stage);
   const node = stageNodeForId(status, stage);
   if (
-    status.workflow === BUILTIN_WORKFLOW_IDS.RELEASE_CHECK
+    isReleaseGateWorkflow(status)
     && (node.type === "review" || node.type === "decide")
   ) {
     refreshReleaseEvidenceSummary(runDir, status);
@@ -99,7 +99,7 @@ export function buildStagePrompt(
     );
     if (provenance) {
       sections.push(provenance, "");
-      if (status.workflow === BUILTIN_WORKFLOW_IDS.RELEASE_CHECK
+      if (isReleaseGateWorkflow(status)
         && status.resolved_reviewer_session_policy?.effective_mode === "independent") {
         sections.push(
           "## Independent Release Evidence Risk",
@@ -113,6 +113,31 @@ export function buildStagePrompt(
   }
   if (releaseSummary.trim()) {
     sections.push("## Release Summary", "", releaseSummaryPromptContent(releaseSummary), "");
+  }
+  const requirements = status.workflow_requirements ?? [];
+  if (requirements.includes("reproduce") && node.type === "plan") {
+    sections.push(
+      "## Reproduction Requirement",
+      "",
+      "State the reproduction evidence, or explain why reproduction is unavailable. Do not invent a root cause.",
+      "",
+    );
+  }
+  if (requirements.includes("reproduce") && node.type === "execute") {
+    sections.push(
+      "## Defect Fix Evidence",
+      "",
+      "Record the supported root cause, the smallest safe fix, regression evidence, and remaining risk in the handoff.",
+      "",
+    );
+  }
+  if (requirements.includes("handoff")) {
+    sections.push(
+      "## Handoff Requirement",
+      "",
+      "Preserve current state, changed or inspected files, verified and unverified items, remaining risk, and the next executable action. A handoff packages current progress and does not require extra research.",
+      "",
+    );
   }
   if (node.type === "execute") {
     sections.push(
@@ -131,7 +156,7 @@ export function buildStagePrompt(
     );
   }
   if (
-    status.workflow === BUILTIN_WORKFLOW_IDS.RELEASE_CHECK
+    isReleaseGateWorkflow(status)
     && (node.type === "review" || node.type === "decide")
   ) {
     sections.push(

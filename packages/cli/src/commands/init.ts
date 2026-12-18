@@ -24,20 +24,13 @@ const DEFAULT_CONFIG_TEMPLATE = `schema_version = 1
 # Put reusable personal workflows in:
 # ~/.config/agentmesh/workflows/
 #
-# Put reusable personal presets in:
-# ~/.config/agentmesh/presets/
-#
 # Put reusable personal MCP servers in:
 # ~/.config/agentmesh/config.toml
 #
 # Common checkout-local project sections:
 #
-# [workflow_defaults.${BUILTIN_WORKFLOW_IDS.BUG_FIX}]
-# plan = "planner"
-# execute = "executor"
-# verify = "verifier"
-# review = ["reviewer"]
-# decide = "decider"
+# Assignments and fallback policies live in the workflow itself.
+# Create a named workflow copy to save a reusable team.
 #
 # Optional context budget guardrail. Bytes are a conservative token-cost proxy,
 # not exact tokenizer output. Keep this commented until the project agrees on

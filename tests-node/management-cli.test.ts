@@ -312,9 +312,9 @@ test("workflows remove rejects built-in workflows", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
 
-  const remove = runCli(workspace, ["workflows", "remove", "w-7db15660"]);
+  const remove = runCli(workspace, ["workflows", "remove", "w-f43236a0"]);
   assert.equal(remove.status, 1);
-  assert.match(remove.stderr, /cannot remove built-in workflow: w-7db15660/);
+  assert.match(remove.stderr, /cannot modify built-in workflow: w-f43236a0/);
 });
 
 test("workflows update rejects built-in workflows", () => {
@@ -323,9 +323,9 @@ test("workflows update rejects built-in workflows", () => {
   const source = path.join(workspace, "docs-delivery.toml");
   writeWorkflow(source);
 
-  const update = runCli(workspace, ["workflows", "update", "w-7db15660", source]);
+  const update = runCli(workspace, ["workflows", "update", "w-f43236a0", source]);
   assert.equal(update.status, 1);
-  assert.match(update.stderr, /cannot update built-in workflow: w-7db15660/);
+  assert.match(update.stderr, /cannot modify built-in workflow: w-f43236a0/);
 });
 
 test("workflows add generates a new id instead of overwriting by source name", () => {
@@ -391,120 +391,6 @@ test("workflows remove rejects explicit scope flags because workflows are global
   assert.equal(existsSync(workflowPath), true);
 });
 
-test("preset init emits workflow-derived node placeholders", () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-
-  const init = runCli(workspace, ["preset", "init", "--workflow", "w-1ab330ed"]);
-
-  assert.equal(init.status, 0, init.stderr);
-  assert.doesNotMatch(init.stdout, /id = /);
-  assert.match(init.stdout, /workflow = "w-1ab330ed"/);
-  assert.match(init.stdout, /\[stage_assignments\]/);
-  assert.match(init.stdout, /plan = \[\]/);
-  assert.match(init.stdout, /execute = \[\]/);
-  assert.match(init.stdout, /verify = \[\]/);
-  assert.match(init.stdout, /review = \[\]/);
-  assert.match(init.stdout, /decide = \[\]/);
-  assert.match(init.stdout, /\[failure_policy\.nodes\.plan\]/);
-  assert.match(init.stdout, /\[fallback\.nodes\.plan\]/);
-});
-
-test("preset add list show doctor update and remove manage the user-level global registry", () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  writePresetAgentConfig(workspace);
-  const source = path.join(workspace, "review-duo.toml");
-  writePreset(source);
-
-  const add = runCli(workspace, ["preset", "add", source]);
-  assert.equal(add.status, 0, add.stderr);
-  const presetId = addedPresetId(add.stdout);
-  assert.equal(existsSync(userPreset(workspace, presetId)), true);
-
-  const list = runCli(workspace, ["preset", "list", "--json"]);
-  assert.equal(list.status, 0, list.stderr);
-  assert.ok(
-    JSON.parse(list.stdout).some(
-      (preset: { presetId: string; workflowId: string; source: string }) =>
-        preset.presetId === presetId &&
-        preset.workflowId === "w-9d94d0db" &&
-        preset.source === "user",
-    ),
-  );
-
-  const show = runCli(workspace, ["preset", "show", presetId, "--json"]);
-  assert.equal(show.status, 0, show.stderr);
-  const preset = JSON.parse(show.stdout);
-  assert.equal(preset.presetId, presetId);
-  assert.deepEqual(preset.stageAssignments, {
-    review: ["reviewer"],
-    decide: ["current"],
-  });
-
-  const updatedSource = path.join(workspace, "review-duo-updated.toml");
-  writeFileSync(
-    updatedSource,
-    [
-      "schema_version = 1",
-      'name = "Review Duo Updated"',
-      'workflow = "w-9d94d0db"',
-      "",
-      "[stage_assignments]",
-      'review = ["reviewer"]',
-      'decide = ["decider"]',
-      "",
-    ].join("\n"),
-  );
-  const update = runCli(workspace, ["preset", "update", presetId, updatedSource]);
-  assert.equal(update.status, 0, update.stderr);
-  assert.match(update.stdout, new RegExp(`Updated preset: ${presetId}`));
-  const showUpdated = runCli(workspace, ["preset", "show", presetId, "--json"]);
-  assert.equal(showUpdated.status, 0, showUpdated.stderr);
-  assert.deepEqual(JSON.parse(showUpdated.stdout).stageAssignments, {
-    review: ["reviewer"],
-    decide: ["decider"],
-  });
-
-  const doctor = runCli(workspace, ["preset", "doctor", presetId, "--json"]);
-  assert.equal(doctor.status, 0, doctor.stderr);
-  assert.deepEqual(JSON.parse(doctor.stdout), {
-    preset_id: presetId,
-    workflow_id: "w-9d94d0db",
-    ok: true,
-    warnings: [],
-  });
-
-  const remove = runCli(workspace, ["preset", "remove", presetId]);
-  assert.equal(remove.status, 0, remove.stderr);
-  assert.match(remove.stdout, new RegExp(`Removed preset: ${presetId}`));
-  assert.equal(existsSync(userPreset(workspace, presetId)), false);
-});
-
-test("preset add rejects invalid node ids with derived node guidance", () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  writePresetAgentConfig(workspace);
-  const source = path.join(workspace, "invalid-preset.toml");
-  writeFileSync(
-    source,
-    [
-      "schema_version = 1",
-      'workflow = "w-9d94d0db"',
-      "",
-      "[stage_assignments]",
-      'execute = ["reviewer"]',
-      "",
-    ].join("\n"),
-  );
-
-  const add = runCli(workspace, ["preset", "add", source]);
-
-  assert.equal(add.status, 1);
-  assert.match(add.stderr, /unknown stage_assignments node id 'execute'; valid node ids: review, decide/);
-  assert.equal(existsSync(userPreset(workspace, "invalid-preset")), false);
-});
-
 test("resource add commands reject explicit scope flags", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
@@ -529,10 +415,4 @@ test("resource add commands reject explicit scope flags", () => {
   assert.match(addWorkflow.stderr, /workflows are global user-level resources; --scope is not supported/);
   assert.equal(existsSync(userWorkflow(workspace, "docs-delivery")), false);
 
-  const presetSource = path.join(workspace, "review-duo.toml");
-  writePreset(presetSource);
-  const addPreset = runCli(workspace, ["preset", "add", presetSource, "--scope"]);
-  assert.equal(addPreset.status, 2);
-  assert.match(addPreset.stderr, /presets are global user-level resources; --scope is not supported/);
-  assert.equal(existsSync(userPreset(workspace, "review-duo")), false);
 });

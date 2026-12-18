@@ -5,7 +5,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { BUILTIN_WORKFLOW_IDS } from "@agentmesh/core";
+import { BUILTIN_WORKFLOW_IDS, isReleaseGateWorkflow } from "@agentmesh/core";
 
 import {
   PacketEvent,
@@ -254,7 +254,7 @@ export function refreshReleaseEvidenceSummary(
   status: PacketStatus,
 ): ReleaseSummaryResult {
   const summaryPath = path.join(runDir, RELEASE_SUMMARY_FILE);
-  if (status.workflow !== BUILTIN_WORKFLOW_IDS.RELEASE_CHECK) {
+  if (!isReleaseGateWorkflow(status)) {
     return {
       runDir,
       summaryPath,

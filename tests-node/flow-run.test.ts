@@ -191,8 +191,7 @@ test("independent run creation does not touch the reviewer scope-key path", asyn
       review: ["current"],
       decide: ["current"],
     },
-    task: "independent scope key trap",
-    runId: "independent-scope-key-trap",
+    task: "independent scope key trap", runId: "independent-scope-key-trap", workflow: "w-f43236a0", releaseGate: false, stages: ["plan", "execute", "review", "decide"],
     reviewerSessionPolicy: {
       requested_mode: "independent",
       effective_mode: "independent",
@@ -220,6 +219,7 @@ test("flow creation never persists a native conversation identifier", async () =
   const nativeConversationId = "native-conversation-7b2633a8-6c7f-4d6d-a31f-907f0514c807";
 
   const flowInput = {
+    workflow: "w-f43236a0", releaseGate: false, stages: ["plan", "execute", "review", "decide"],
     plan: null,
     execute: null,
     review: [],
@@ -520,7 +520,7 @@ test("workspace compatibility diagnostics refuse unsupported reads and newer wri
   assert.equal(readOnly.decision, "read_only");
   assert.match(readOnly.reasons.join("\n"), /min_write_runtime_version 99\.0\.0/);
 
-  const cliDiagnostics = runCli(workspace, ["packet", "compatibility", "--json"]);
+  const cliDiagnostics = runCli(workspace, ["run", "validate", "--workspace", "--json"]);
   assert.equal(cliDiagnostics.status, 0, cliDiagnostics.stderr);
   const cliCompatibility = JSON.parse(cliDiagnostics.stdout);
   assert.equal(cliCompatibility.decision, "read_only");
@@ -586,7 +586,7 @@ test("workflow run creation rejects incompatible workflow versions before writin
           stageAssignments: { plan: ["current"], decide: ["current"] },
           task: "future workflow",
           runId: "future-workflow",
-          workflow: "future-workflow",
+          workflow: "future-workflow", releaseGate: false,
           workflowCompatibility: {
             source: "unit-test",
             schemaVersion: 2,
@@ -612,7 +612,7 @@ test("workflow run creation rejects incompatible workflow versions before writin
           stageAssignments: { plan: ["current"], decide: ["current"] },
           task: "incompatible workflow",
           runId: "incompatible-workflow",
-          workflow: "incompatible-workflow",
+          workflow: "incompatible-workflow", releaseGate: false,
           workflowCompatibility: {
             source: "unit-test",
             schemaVersion: 1,
@@ -626,127 +626,6 @@ test("workflow run creation rejects incompatible workflow versions before writin
     /workflow unit-test compatible_packet_schema_versions must equal \[2\]/,
   );
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "incompatible-workflow")), false);
-});
-
-test("workflow run fills missing role flags from workflow defaults", () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const config = writeConfig(
-    workspace,
-    [
-      "[agents.reviewer]",
-      'label = "Reviewer"',
-      'adapter = "command"',
-      `command = "${process.execPath}"`,
-      "args = []",
-      'capabilities = ["review"]',
-      "stdin = true",
-      "",
-      "[agents.backup_reviewer]",
-      'label = "Backup Reviewer"',
-      'adapter = "command"',
-      `command = "${process.execPath}"`,
-      "args = []",
-      'capabilities = ["review"]',
-      "stdin = true",
-      "",
-      "[agents.decider]",
-      'label = "Decider"',
-      'adapter = "command"',
-      `command = "${process.execPath}"`,
-      "args = []",
-      'capabilities = ["decide"]',
-      "stdin = true",
-      "",
-      "[workflow_defaults.w-67ef1b1f]",
-      'review = ["reviewer", "backup_reviewer"]',
-      'decide = "decider"',
-      "",
-    ].join("\n"),
-  );
-
-  const run = runCli(workspace, [
-    "--config",
-    config,
-    "flow",
-    "run",
-    "--workflow",
-    "w-67ef1b1f",
-    "--task",
-    "release with defaults",
-    "--run-id",
-    "defaults-flow",
-  ]);
-  assert.equal(run.status, 0, run.stderr);
-
-  const status = JSON.parse(
-    readFileSync(path.join(workspace, ".agentmesh", "runs", "defaults-flow", "status.json"), "utf-8"),
-  );
-  assert.deepEqual(status.stages, ["review", "decide"]);
-  assert.deepEqual(status.stage_assignments.review, ["reviewer", "backup_reviewer"]);
-  assert.deepEqual(status.stage_assignments.decide, ["decider"]);
-});
-
-test("workflow run fills missing role flags from global default stage agents", () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const config = writeConfig(
-    workspace,
-    [
-      "[agents.planner]",
-      'adapter = "command"',
-      'capabilities = ["plan"]',
-      "",
-      "[agents.executor]",
-      'adapter = "command"',
-      'capabilities = ["execute"]',
-      "",
-      "[agents.reviewer]",
-      'adapter = "command"',
-      'capabilities = ["review"]',
-      "",
-      "[agents.decider]",
-      'adapter = "command"',
-      'capabilities = ["decide"]',
-      "",
-      "[default_stage_agents.stage_types]",
-      'plan = ["planner"]',
-      'execute = ["executor"]',
-      'review = ["reviewer"]',
-      'decide = ["decider"]',
-      "",
-    ].join("\n"),
-  );
-
-  const run = runCli(workspace, [
-    "--config",
-    config,
-    "flow",
-    "run",
-    "--workflow",
-    "w-7db15660",
-    "--task",
-    "use global defaults",
-    "--run-id",
-    "global-defaults-flow",
-  ]);
-  assert.equal(run.status, 0, run.stderr);
-
-  const status = JSON.parse(
-    readFileSync(path.join(workspace, ".agentmesh", "runs", "global-defaults-flow", "status.json"), "utf-8"),
-  );
-  assert.deepEqual(status.stage_assignments, {
-    plan: ["planner"],
-    execute: ["executor"],
-    review: ["reviewer"],
-    decide: ["decider"],
-  });
-  assert.deepEqual(status.assignment_provenance, {
-    plan: "global_stage_default",
-    execute: "global_stage_default",
-    review: "global_stage_default",
-    decide: "global_stage_default",
-  });
 });
 
 test("workflow run expands CLI role flags across repeated stage node ids", () => {
@@ -793,247 +672,10 @@ test("workflow run expands CLI role flags across repeated stage node ids", () =>
     decide_2: ["current"],
   });
   assert.deepEqual(status.assignment_provenance, {
-    review: "cli",
-    decide: "cli",
-    review_2: "cli",
-    decide_2: "cli",
-  });
-});
-
-test("workflow run rejects invalid resolved primary assignments", () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const config = writeConfig(
-    workspace,
-    [
-      "[agents.executor]",
-      'adapter = "command"',
-      'capabilities = ["execute"]',
-      "",
-      "[agents.other]",
-      'adapter = "command"',
-      'capabilities = ["plan"]',
-      "",
-      "[agents.reviewer]",
-      'adapter = "command"',
-      'capabilities = ["review"]',
-      "",
-      "[agents.decider]",
-      'adapter = "command"',
-      'capabilities = ["decide"]',
-      "",
-      "[default_stage_agents]",
-      'agents = ["executor", "other"]',
-      "",
-      "[default_stage_agents.stage_types]",
-      'plan = ["other"]',
-      'review = ["reviewer"]',
-      'decide = ["decider"]',
-      "",
-    ].join("\n"),
-  );
-
-  const run = runCli(workspace, [
-    "--config",
-    config,
-    "flow",
-    "run",
-    "--workflow",
-    "w-7db15660",
-    "--task",
-    "bad global defaults",
-    "--run-id",
-    "bad-global-defaults-flow",
-  ]);
-
-  assert.equal(run.status, 1);
-  assert.match(run.stderr, /stage_assignments\.execute must contain exactly one agent/);
-  assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "bad-global-defaults-flow")), false);
-});
-
-test("workflow run materializes failure policy, global fallback, and timeout provenance", () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const config = writeConfig(
-    workspace,
-    [
-      "[agents.verifier]",
-      'adapter = "command"',
-      'capabilities = ["verify"]',
-      "timeout_seconds = 600",
-      "",
-      "[agents.fallback_verify]",
-      'adapter = "command"',
-      'capabilities = ["verify"]',
-      "",
-      "[agents.common_backup]",
-      'adapter = "command"',
-      'capabilities = ["verify", "decide"]',
-      "",
-      "[default_stage_agents.stage_types]",
-      'verify = ["verifier"]',
-      'decide = ["current"]',
-      "",
-      "[fallback]",
-      'agents = ["common_backup"]',
-      "max_attempts_per_agent = 1",
-      "timeout_seconds = 1000",
-      "",
-      "[fallback.stage_types.verify]",
-      'agents = ["verifier", "fallback_verify"]',
-      "inherit_common = true",
-      "max_attempts_per_agent = 2",
-      "timeout_seconds = 1200",
-      "",
-    ].join("\n"),
-  );
-  writeFileSync(
-    path.join(workspace, "verified-checkpoint.toml"),
-    [
-      "schema_version = 1",
-      "workflow_recipe_version = 1",
-      "compatible_packet_schema_versions = [2]",
-      'stages = ["verify", "decide"]',
-      'description = "Verify then decide."',
-      'when_to_use = ["A verify checkpoint is tested."]',
-      'packet_artifacts = ["verification.md", "decision.md"]',
-      'quality_gates = ["Fallback policy is materialized."]',
-      "",
-      "[failure_policy.stage_types.verify]",
-      'mode = "required"',
-      "max_fallback_agents = 1",
-      "",
-      "[failure_policy.nodes.decide]",
-      'mode = "terminal"',
-      "",
-    ].join("\n"),
-  );
-
-  const run = runCli(workspace, [
-    "--config",
-    config,
-    "flow",
-    "run",
-    "--workflow-file",
-    "verified-checkpoint.toml",
-    "--task",
-    "materialize routing",
-    "--run-id",
-    "routing-flow",
-  ]);
-  assert.equal(run.status, 0, run.stderr);
-
-  const status = JSON.parse(
-    readFileSync(path.join(workspace, ".agentmesh", "runs", "routing-flow", "status.json"), "utf-8"),
-  );
-  assert.deepEqual(status.stage_failure_policies, {
-    verify: { mode: "required", max_fallback_agents: 1 },
-    decide: { mode: "terminal" },
-  });
-  assert.deepEqual(status.stage_fallbacks, {
-    verify: {
-      agents: [{ agent: "fallback_verify", timeout_seconds: 1200 }],
-      max_attempts_per_agent: 2,
-    },
-    decide: { agents: [], max_attempts_per_agent: 1 },
-  });
-  assert.deepEqual(status.fallback_provenance, {
-    verify: "global_fallback",
-    decide: "none",
-  });
-  assert.deepEqual(status.stage_invocations, {
-    verify: [
-      { lane_id: "verify:verifier", kind: "primary", agent: "verifier", timeout_seconds: 600 },
-    ],
-    decide: [
-      { lane_id: "decide:current", kind: "current", agent: "current", timeout_seconds: null },
-    ],
-  });
-  assert.deepEqual(status.timeout_provenance, {
-    verify: {
-      "verify:verifier": "agent",
-      "verify:fallback_verify": "global_fallback",
-    },
-    decide: {
-      "decide:current": "current",
-    },
-  });
-});
-
-test("workflow run materializes CLI timeout override for primary and fallback lanes", () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const config = writeConfig(
-    workspace,
-    [
-      "[agents.reviewer]",
-      'adapter = "command"',
-      'capabilities = ["review"]',
-      "timeout_seconds = 600",
-      "",
-      "[agents.backup_reviewer]",
-      'adapter = "command"',
-      'capabilities = ["review"]',
-      "",
-      "[agents.decider]",
-      'adapter = "command"',
-      'capabilities = ["decide"]',
-      "",
-      "[default_stage_agents.stage_types]",
-      'review = ["reviewer"]',
-      'decide = ["decider"]',
-      "",
-      "[fallback.stage_types.review]",
-      'agents = ["backup_reviewer"]',
-      "timeout_seconds = 1200",
-      "",
-    ].join("\n"),
-  );
-  writeFileSync(
-    path.join(workspace, "required-review.toml"),
-    [
-      "schema_version = 1",
-      "workflow_recipe_version = 1",
-      "compatible_packet_schema_versions = [2]",
-      'stages = ["review", "decide"]',
-      'description = "Review then decide."',
-      'when_to_use = ["A required review fallback is tested."]',
-      'packet_artifacts = ["findings.md", "decision.md"]',
-      'quality_gates = ["Review fallback is materialized."]',
-      "",
-      "[failure_policy.stage_types.review]",
-      'mode = "required"',
-      "",
-    ].join("\n"),
-  );
-
-  const run = runCli(workspace, [
-    "--config",
-    config,
-    "flow",
-    "run",
-    "--workflow-file",
-    "required-review.toml",
-    "--timeout-seconds",
-    "333",
-    "--task",
-    "override timeouts",
-    "--run-id",
-    "cli-timeout-flow",
-  ]);
-  assert.equal(run.status, 0, run.stderr);
-
-  const status = JSON.parse(
-    readFileSync(path.join(workspace, ".agentmesh", "runs", "cli-timeout-flow", "status.json"), "utf-8"),
-  );
-  assert.equal(status.stage_invocations.review[0].timeout_seconds, 333);
-  assert.deepEqual(status.stage_fallbacks.review, {
-    agents: [{ agent: "backup_reviewer", timeout_seconds: 333 }],
-    max_attempts_per_agent: 1,
-  });
-  assert.deepEqual(status.timeout_provenance.review, {
-    "review:reviewer": "cli",
-    "review:backup_reviewer": "cli",
+    review: "instance",
+    decide: "instance",
+    review_2: "instance",
+    decide_2: "instance",
   });
 });
 
@@ -1073,7 +715,7 @@ test("workflow run rejects required fallback on pure current nodes", () => {
     "current-required-flow",
   ]);
 
-  assert.equal(run.status, 1);
+  assert.equal(run.status, 2);
   assert.match(run.stderr, /stage_failure_policies\.decide requires fallback agents but decide is assigned to current/);
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "current-required-flow")), false);
 });
@@ -1724,65 +1366,6 @@ test("workflow run accepts verify stage assignments without legacy verify status
   assert.match(assignment, /verify = \["verifier"\]/);
 });
 
-test("workflow defaults support multi-agent non-review stages", () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const config = writeConfig(
-    workspace,
-    [
-      "[agents.planner_a]",
-      'label = "Planner A"',
-      'adapter = "command"',
-      `command = "${process.execPath}"`,
-      "args = []",
-      'capabilities = ["plan"]',
-      "stdin = true",
-      "",
-      "[agents.planner_b]",
-      'label = "Planner B"',
-      'adapter = "command"',
-      `command = "${process.execPath}"`,
-      "args = []",
-      'capabilities = ["plan"]',
-      "stdin = true",
-      "",
-      "[agents.decider]",
-      'label = "Decider"',
-      'adapter = "command"',
-      `command = "${process.execPath}"`,
-      "args = []",
-      'capabilities = ["decide"]',
-      "stdin = true",
-      "",
-      "[workflow_defaults.w-4963ede2]",
-      'plan = ["planner_a", "planner_b"]',
-      'decide = "decider"',
-      "",
-    ].join("\n"),
-  );
-
-  const run = runCli(workspace, [
-    "--config",
-    config,
-    "flow",
-    "run",
-    "--workflow",
-    "w-4963ede2",
-    "--task",
-    "defaulted multi assignment",
-    "--run-id",
-    "default-multi-flow",
-  ]);
-  assert.equal(run.status, 0, run.stderr);
-
-  const status = JSON.parse(
-    readFileSync(path.join(workspace, ".agentmesh", "runs", "default-multi-flow", "status.json"), "utf-8"),
-  );
-  assert.equal(status.plan, undefined);
-  assert.deepEqual(status.stage_assignments.plan, ["planner_a", "planner_b"]);
-  assert.deepEqual(status.stage_assignments.decide, ["decider"]);
-});
-
 test("workflow file is mutually exclusive with registry workflow id", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
@@ -1866,7 +1449,7 @@ test("temporary workflow run rejects unknown assigned agents before packet creat
     "--run-id",
     "bad-temporary-flow",
   ]);
-  assert.equal(run.status, 1);
+  assert.equal(run.status, 2);
   assert.match(run.stderr, /unknown agent: missing/);
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "bad-temporary-flow")), false);
 });

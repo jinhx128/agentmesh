@@ -213,6 +213,7 @@ export function WorkflowEditModal({
     try {
       const response = await onSubmit(workflow.workflowId, {
         workflow_toml: workflowTomlToUpdate,
+        ...(workflow.version ? { expected_version: workflow.version } : {}),
         ...(workflowSourceMode === "manual"
           ? { source_name: sourceNameFromId(manualWorkflowFields.name, "workflow") }
           : workflowTomlFile ? { source_name: workflowTomlFile.name } : {}),

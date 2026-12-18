@@ -168,6 +168,10 @@ test("read SDK exposes stable workflows and agents without packet layout details
   const workflowDetail = getWorkflow("sdk-workflow", { cwd: workspace });
   assert.deepEqual(workflowDetail.stages, ["plan", "execute", "decide"]);
   assert.deepEqual(workflowDetail.agents.map((agent) => agent.id), ["sdk-agent"]);
+  const reviewDetail = getWorkflow("w-9d94d0db", { cwd: workspace });
+  assert.deepEqual(reviewDetail.candidate_agents.review, []);
+  assert.deepEqual(reviewDetail.candidate_agents.decide.map((agent) => agent.id), ["sdk-agent"]);
+  assert.deepEqual(reviewDetail.agents.map((agent) => agent.id), ["sdk-agent"]);
 });
 
 test("read SDK rejects the removed workflow maturity field", () => {

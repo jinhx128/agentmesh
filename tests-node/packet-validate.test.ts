@@ -401,7 +401,7 @@ test("packet engine worker validates a JSON readiness report", () => {
   const cliPath = fileURLToPath(new URL("../packages/cli/src/cli.js", import.meta.url));
   const result = spawnSync(
     process.execPath,
-    [cliPath, "packet", "validate", runDir, "--json"],
+    [cliPath, "run", "validate", runDir, "--json"],
     { encoding: "utf-8", env: { ...process.env, AGENTMESH_RUNTIME_WORKER: "1" } },
   );
 

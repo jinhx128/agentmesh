@@ -7,6 +7,11 @@ export interface StudioWorkflowCreateRequest {
   workflow_file?: string;
   workflow_toml?: string;
   source_name?: string;
+  expected_version?: string;
+}
+
+export interface StudioWorkflowEditRequest extends StudioWorkflowCreateRequest {
+  expected_version: string;
 }
 
 export interface StudioWorkflowUpdateRequest extends StudioWorkflowCreateRequest {}

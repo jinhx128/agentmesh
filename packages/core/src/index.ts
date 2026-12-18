@@ -15,18 +15,7 @@ export const SUPPORTED_SCHEMA_VERSIONS = [CURRENT_SCHEMA_VERSION] as const;
 export const CURRENT_PACKET_SCHEMA_VERSION = 2 as const;
 export const SUPPORTED_PACKET_SCHEMA_VERSIONS = [CURRENT_PACKET_SCHEMA_VERSION] as const;
 export const WORKFLOW_RECIPE_SCHEMA_VERSION = 1 as const;
-export const BUILTIN_WORKFLOW_IDS = {
-  BUG_FIX: "w-7db15660",
-  IMPLEMENTATION_PLAN: "w-4963ede2",
-  REVIEW_GATE: "w-9d94d0db",
-  GUIDED_DELIVERY: "w-f43236a0",
-  VERIFIED_DELIVERY: "w-1ab330ed",
-  HANDOFF: "w-a31711c6",
-  RELEASE_CHECK: "w-67ef1b1f",
-  RESEARCH_SPIKE: "w-218be11e",
-} as const;
-export type BuiltinWorkflowId =
-  (typeof BUILTIN_WORKFLOW_IDS)[keyof typeof BUILTIN_WORKFLOW_IDS];
+export * from "./workflows.js";
 
 export function assertSupportedSchemaVersion(
   version: unknown,
@@ -352,6 +341,8 @@ export const PacketStatusSchema = z
     timeout_provenance: z.record(z.string(), z.unknown()),
     stages: z.array(NonEmptyStringSchema),
     stage_nodes: z.array(StageNodeSchema),
+    workflow_requirements: z.array(z.enum(["reproduce", "verify", "handoff"])).optional(),
+    workflow_release_gate: z.boolean().optional(),
     stage_status: z.record(z.string(), StageStateSchema),
     stage_timing: z.record(z.string(), InvocationTimingSchema),
     agent_timing: z.record(z.string(), z.record(z.string(), InvocationTimingSchema)),

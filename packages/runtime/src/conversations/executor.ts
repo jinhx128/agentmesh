@@ -396,7 +396,7 @@ export class ConversationExecutor {
       }
       message.status = deliveryStatus(message);
       if (message.status === "unknown") { value.transport!.queue.frozen = true; value.transport!.queue.reason = "user"; }
-      settleWorkTurn(value, turn, state, outputMessageId, result.workOutput, !!result.toolResults);
+      settleWorkTurn(value, turn, state, outputMessageId, result.workOutput, !!result.toolResults, Boolean(result.startedAt));
       if (turn.executionId) {
         // Waiting for the workspace is the request's time too: the charged span starts when the wait began.
         const chargedStart = result.waitedMs && (result.startedAt ?? result.endedAt) ? new Date(Date.parse((result.startedAt ?? result.endedAt)!) - result.waitedMs).toISOString() : result.startedAt;

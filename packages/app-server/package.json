@@ -1,6 +1,6 @@
 {
   "name": "@agentmesh/app-server",
-  "version": "1.0.16",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "description": "AgentMesh local App Server HTTP API.",
@@ -12,8 +12,8 @@
     "./src/*": "./src/*"
   },
   "dependencies": {
-    "@agentmesh/runtime": "1.0.16",
-    "@agentmesh/sdk": "1.0.16",
-    "@agentmesh/skills": "1.0.16"
+    "@agentmesh/runtime": "2.0.0",
+    "@agentmesh/sdk": "2.0.0",
+    "@agentmesh/skills": "2.0.0"
   }
 }

@@ -20,13 +20,12 @@ import {
   studioMutationSucceeded,
 } from "../../app/mutation-feedback.js";
 import type { StudioAgentSummary, StudioAgentUpdateRequest } from "../../api/agents.js";
-import type { StudioCatalog, StudioCatalogPreset, StudioCatalogWorkflow } from "../../api/catalog.js";
+import type { StudioCatalog, StudioCatalogWorkflow } from "../../api/catalog.js";
 import type { StudioWorkflowCreateRequest, StudioWorkflowLifecycleResponse, StudioWorkflowUpdateRequest } from "../../api/workflows.js";
-import type { StudioPresetCreateRequest, StudioPresetLifecycleResponse, StudioPresetUpdateRequest } from "../../api/presets.js";
 import { type DeleteConfirmationTarget, DeleteConfirmationModal } from "./DeleteConfirmationModal.js";
 import { EmptyCatalogRow } from "./CatalogParts.js";
 import { AgentToolGroups } from "./AgentToolGroups.js";
-import { renderMcpServer, renderPreset, WorkflowGroups } from "./ResourceCards.js";
+import { renderMcpServer, WorkflowGroups } from "./ResourceCards.js";
 import {
   agentDisplayName,
   agentDisplayNameMap,
@@ -34,7 +33,6 @@ import {
   selectRelativeTab,
 } from "./catalog-helpers.js";
 import { WorkflowLifecyclePanel, WorkflowEditModal } from "./WorkflowLifecycle.js";
-import { PresetLifecyclePanel, PresetEditModal } from "./PresetLifecycle.js";
 
 export type CatalogViewState =
   | { status: "loading" }
@@ -48,12 +46,9 @@ export interface CatalogViewProps {
   onCreateWorkflow?: (request: StudioWorkflowCreateRequest) => Promise<StudioWorkflowLifecycleResponse>;
   onUpdateWorkflow?: (workflowId: string, request: StudioWorkflowUpdateRequest) => Promise<StudioWorkflowLifecycleResponse>;
   onDeleteWorkflow?: (workflowId: string) => Promise<StudioWorkflowLifecycleResponse>;
-  onCreatePreset?: (request: StudioPresetCreateRequest) => Promise<StudioPresetLifecycleResponse>;
-  onUpdatePreset?: (presetId: string, request: StudioPresetUpdateRequest) => Promise<StudioPresetLifecycleResponse>;
-  onDeletePreset?: (presetId: string) => Promise<StudioPresetLifecycleResponse>;
 }
 
-type CatalogTabId = "agents" | "workflows" | "presets" | "mcp";
+type CatalogTabId = "agents" | "workflows" | "mcp";
 
 const CATALOG_TABS: Array<{
   id: CatalogTabId;
@@ -61,7 +56,6 @@ const CATALOG_TABS: Array<{
 }> = [
   { id: "agents", labelKey: "agents" },
   { id: "workflows", labelKey: "workflows" },
-  { id: "presets", labelKey: "presets" },
   { id: "mcp", labelKey: "mcp" },
 ];
 
@@ -72,9 +66,6 @@ export function CatalogView({
   onCreateWorkflow,
   onUpdateWorkflow,
   onDeleteWorkflow,
-  onCreatePreset,
-  onUpdatePreset,
-  onDeletePreset,
 }: CatalogViewProps): ReactElement {
   const { t } = useStudioCopy();
   const [selectedTab, setSelectedTab] = useState<CatalogTabId>(initialTab);
@@ -82,7 +73,6 @@ export function CatalogView({
   const [busyDeleteAction, setBusyDeleteAction] = useState(false);
   const [editingAgent, setEditingAgent] = useState<AgentEditableSummary | null>(null);
   const [editingWorkflow, setEditingWorkflow] = useState<StudioCatalogWorkflow | null>(null);
-  const [editingPreset, setEditingPreset] = useState<StudioCatalogPreset | null>(null);
   const [deleteConfirmation, setDeleteConfirmation] = useState<DeleteConfirmationTarget | null>(null);
   const [deleteError, setDeleteError] = useState<string | undefined>(undefined);
 
@@ -105,7 +95,6 @@ export function CatalogView({
   const { catalog } = state;
   const agents = catalog.agents ?? [];
   const workflows = catalog.workflows ?? [];
-  const presets = catalog.presets ?? [];
   const mcpServers = catalog.mcpServers ?? [];
   const diagnostics = catalog.diagnostics ?? [];
   const lifecycleAgentList = agentLifecycle?.state.status === "ready" ? agentLifecycle.state.agents : [];
@@ -163,12 +152,6 @@ export function CatalogView({
           throw new Error(studioMutationError(response, "删除 Workflow 失败"));
         }
         showStudioSuccess("Workflow 删除成功", deleteConfirmation.label);
-      } else if (deleteConfirmation.kind === "Preset" && onDeletePreset) {
-        const response = await onDeletePreset(deleteConfirmation.id);
-        if (!studioMutationSucceeded(response)) {
-          throw new Error(studioMutationError(response, "删除 Preset 失败"));
-        }
-        showStudioSuccess("Preset 删除成功", deleteConfirmation.label);
       }
       setDeleteConfirmation(null);
     } catch (error) {
@@ -198,7 +181,7 @@ export function CatalogView({
   return (
     <Box component="section" className="settings-body-page settings-resource-page" data-studio-section="react-catalog-pilot">
       <Text className="settings-summary-line">
-        {catalogStatus(agents.length, workflows.length, presets.length, mcpServers.length, diagnostics.length, t)}
+        {catalogStatus(agents.length, workflows.length, mcpServers.length, diagnostics.length, t)}
       </Text>
       {diagnostics.length > 0 ? (
         <Stack gap="xs">
@@ -222,7 +205,7 @@ export function CatalogView({
               key={tab.id}
               onKeyDown={(event) => selectRelativeTab(event, CATALOG_TABS.map((item) => item.id), tab.id, setSelectedTab)}
             >
-              {t(tab.labelKey)} · {catalogTabCount(tab.id, agents.length, workflows.length, presets.length, mcpServers.length)}
+              {t(tab.labelKey)} · {catalogTabCount(tab.id, agents.length, workflows.length, mcpServers.length)}
             </Tabs.Tab>
           ))}
         </Tabs.List>
@@ -258,41 +241,12 @@ export function CatalogView({
               <WorkflowGroups
                 workflows={workflows}
                 onWorkflowEdit={onUpdateWorkflow ? setEditingWorkflow : undefined}
-                onWorkflowDelete={onDeleteWorkflow ? (workflow) => setDeleteConfirmation({
-                  kind: "Workflow",
-                  id: workflow.workflowId,
-                  label: workflow.name || workflow.workflowId,
-                }) : undefined}
+                onWorkflowDelete={onDeleteWorkflow ? (workflow) => {
+                  if (workflow.source === "builtin") return;
+                  setDeleteConfirmation({ kind: "Workflow", id: workflow.workflowId, label: workflow.name || workflow.workflowId });
+                } : undefined}
               />
             ) : <EmptyCatalogRow label={t("noWorkflows")} />}
-          </Stack>
-        </Tabs.Panel>
-        <Tabs.Panel value="presets" pt="md">
-          <Stack gap="md">
-            {onCreatePreset ? (
-              <PresetLifecyclePanel
-                onCreatePreset={onCreatePreset}
-                workflows={workflows}
-                agents={agents}
-              />
-            ) : null}
-            {presets.length > 0 ? (
-              <div className="settings-resource-list">
-                {presets.map((preset) => renderPreset(
-                  preset,
-                  onUpdatePreset || onDeletePreset ? {
-                    ...(onUpdatePreset ? { onPresetEdit: setEditingPreset } : {}),
-                    ...(onDeletePreset ? { onPresetDelete: (item) => setDeleteConfirmation({
-                      kind: "Preset",
-                      id: item.presetId,
-                      label: item.name || item.presetId,
-                    }) } : {}),
-                  } : undefined,
-                  t,
-                  agentDisplayNames,
-                ))}
-              </div>
-            ) : <EmptyCatalogRow label={t("noPresets")} />}
           </Stack>
         </Tabs.Panel>
         <Tabs.Panel value="mcp" pt="md">
@@ -320,17 +274,11 @@ export function CatalogView({
           opened={editingWorkflow !== null}
           workflow={editingWorkflow}
           onClose={() => setEditingWorkflow(null)}
-          onSubmit={onUpdateWorkflow}
-        />
-      ) : null}
-      {onUpdatePreset ? (
-        <PresetEditModal
-          opened={editingPreset !== null}
-          preset={editingPreset}
-          workflows={workflows}
-          agents={agents}
-          onClose={() => setEditingPreset(null)}
-          onSubmit={onUpdatePreset}
+          onSubmit={async (workflowId, request) => {
+            const selected = workflows.find((item) => item.workflowId === workflowId);
+            if (selected?.source === "builtin" && onCreateWorkflow) return onCreateWorkflow(request);
+            return onUpdateWorkflow(workflowId, request);
+          }}
         />
       ) : null}
       <DeleteConfirmationModal
@@ -351,7 +299,6 @@ function catalogTabCount(
   tabId: CatalogTabId,
   agentCount: number,
   workflowCount: number,
-  presetCount: number,
   mcpCount: number,
 ): number {
   switch (tabId) {
@@ -359,8 +306,6 @@ function catalogTabCount(
       return agentCount;
     case "workflows":
       return workflowCount;
-    case "presets":
-      return presetCount;
     case "mcp":
       return mcpCount;
   }
@@ -369,7 +314,6 @@ function catalogTabCount(
 function catalogStatus(
   agentCount: number,
   workflowCount: number,
-  presetCount: number,
   mcpCount: number,
   diagnosticCount: number,
   t: (key: StudioCopyKey) => string,
@@ -379,7 +323,6 @@ function catalogStatus(
     : [
       resourceCount(agentCount, t("agents")),
       resourceCount(workflowCount, t("workflows")),
-      resourceCount(presetCount, t("presets")),
       resourceCount(mcpCount, "MCP"),
     ].join(" · ");
 }

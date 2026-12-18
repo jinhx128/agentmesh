@@ -1,6 +1,6 @@
 {
   "name": "@agentmesh/core",
-  "version": "1.0.16",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "description": "Pure AgentMesh protocol schemas and types.",

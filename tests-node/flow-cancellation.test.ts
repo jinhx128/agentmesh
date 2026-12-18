@@ -15,7 +15,7 @@ async function fixture(t: TestContext, script: string, assignments: Record<strin
   const provider = path.join(cwd, "provider.mjs"), configPath = path.join(cwd, "config.toml");
   writeFileSync(provider, script);
   writeFileSync(configPath, `schema_version=1\n${["writer", "later", "fallback"].map(name => `[agents.${name}]\nadapter="command"\ncommand=${JSON.stringify(process.execPath)}\nargs=[${JSON.stringify(provider)},${JSON.stringify(name)}]\nprompt_file_arg="--prompt"\ncapabilities=["plan","execute","review"]\n`).join("")}`);
-  const runDir = await createFlowRun({ plan: null, execute: null, review: [], decide: null, stages: Object.keys(assignments), stageAssignments: assignments, task: "test cancellation", runId: "cancel-test" }, cwd);
+  const runDir = await createFlowRun({ plan: null, execute: null, review: [], decide: null, stages: Object.keys(assignments), stageAssignments: assignments, task: "test cancellation", runId: "cancel-test", workflow: "w-f43236a0", releaseGate: false }, cwd);
   return { cwd, runDir, configPath, provider, options: { configPath, timeoutSecs: 4 } };
 }
 async function waitFor(file: string): Promise<void> {

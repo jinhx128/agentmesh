@@ -17,7 +17,7 @@ const workerEntrypoint = process.env.AGENTMESH_RUNTIME_WORKER_ENTRYPOINT;
 const authorityRoot = path.join(path.dirname(runtimeDirectory(process.env.AGENTMESH_RUNTIME_DIRECTORY, true)), "client-v1");
 const discovery = new StudioDiscovery({ maxWorkers: 2, kindTimeoutMs: { conversationTools: 20_000, conversationToolModels: 20_000 } });
 const settingsDiscovery = new StudioDiscovery({ maxWorkers: 8 });
-const settingsRoute = /^\/api\/(?:catalog|compatibility|(?:v1\/(?:agents|settings|workflows|presets|update)(?:\/|$))|desktop\/integrations(?:\/|$))/;
+const settingsRoute = /^\/api\/(?:catalog|compatibility|(?:v1\/(?:agents|settings|workflows|update)(?:\/|$))|desktop\/integrations(?:\/|$))/;
 const legacyActivityReadRoute = /^\/api\/(?:calls|runs)(?:\/[A-Za-z0-9._-]+)?(?:\/artifacts\/[^/]+)?$/;
 const validateProfile = (profile: ConversationProfile): Promise<ConversationProfile> => validateConversationProfile(
   profile,

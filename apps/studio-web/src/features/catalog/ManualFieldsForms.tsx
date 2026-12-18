@@ -2,7 +2,6 @@ import {
   Button,
   FileInput,
   MultiSelect,
-  Select,
   SegmentedControl,
   SimpleGrid,
   Stack,
@@ -17,11 +16,8 @@ import type { StudioCatalogAgent, StudioCatalogWorkflow } from "../../api/catalo
 import {
   type WorkflowManualFields,
   MAX_FANOUT_AGENTS,
-  type PresetManualFields,
   maxAgentsForStageAssignment,
   limitSelection,
-  workflowSelectData,
-  catalogAgentSelectData,
   parseListField,
   uniqueStrings,
 } from "./manual-fields.js";
@@ -138,6 +134,10 @@ export function WorkflowManualFieldsForm({
         onChange={(event) => setField("description", event.currentTarget.value)}
       />
       <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+        <TextInput aria-label="Requirements" label="Requirements" description="reproduce, verify, handoff" value={fields.requirements} onChange={(event) => setField("requirements", event.currentTarget.value)} />
+        <Textarea aria-label="Saved assignments" label="Saved assignments" description="node = agent, agent" placeholder="review = opus, ds" autosize minRows={2} value={fields.assignments} onChange={(event) => setField("assignments", event.currentTarget.value)} />
+      </SimpleGrid>
+      <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
         <Textarea
           aria-label={t("workflowWhenToUse")}
           label={t("workflowWhenToUse")}
@@ -169,119 +169,6 @@ export function WorkflowManualFieldsForm({
           onChange={(event) => setField("qualityGates", event.currentTarget.value)}
         />
       </SimpleGrid>
-    </Stack>
-  );
-}
-
-export function PresetManualFieldsForm({
-  fields,
-  onChange,
-  workflows,
-  agents,
-}: {
-  fields: PresetManualFields;
-  onChange: (fields: PresetManualFields) => void;
-  workflows: StudioCatalogWorkflow[];
-  agents: StudioCatalogAgent[];
-}): ReactElement {
-  const { t } = useStudioCopy();
-  function setField<Key extends keyof PresetManualFields>(key: Key, value: PresetManualFields[Key]): void {
-    onChange({ ...fields, [key]: value });
-  }
-  const workflowData = workflowSelectData(workflows);
-  const agentData = catalogAgentSelectData(agents);
-  const selectedWorkflow = workflows.find((workflow) => workflow.workflowId === fields.workflowId);
-  const stageIds = selectedWorkflow?.stages ?? Object.keys(fields.stageAssignments);
-
-  function setWorkflowId(workflowId: string): void {
-    const workflow = workflows.find((item) => item.workflowId === workflowId);
-    onChange({
-      ...fields,
-      workflowId,
-      stageAssignments: workflow
-        ? Object.fromEntries(workflow.stages.map((stageId) => [stageId, fields.stageAssignments[stageId] ?? []]))
-        : {},
-    });
-  }
-
-  function setStageAgents(stageId: string, value: string[]): void {
-    const maxAgents = maxAgentsForStageAssignment(stageId);
-    onChange({
-      ...fields,
-      stageAssignments: {
-        ...fields.stageAssignments,
-        [stageId]: limitSelection(value, maxAgents),
-      },
-    });
-  }
-
-  return (
-    <Stack gap="sm" data-studio-section="preset-create-manual-fields">
-      <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
-        <TextInput
-          aria-label={t("presetName")}
-          label={t("presetName")}
-          value={fields.name}
-          onChange={(event) => setField("name", event.currentTarget.value)}
-        />
-        <Select
-          data-studio-section="preset-workflow-select"
-          aria-label={t("presetWorkflowId")}
-          label={t("presetWorkflowId")}
-          placeholder={t("selectWorkflow")}
-          value={fields.workflowId || null}
-          data={workflowData}
-          searchable
-          allowDeselect={false}
-          nothingFoundMessage={t("noWorkflows")}
-          onChange={(value) => setWorkflowId(value ?? "")}
-        />
-      </SimpleGrid>
-      <Textarea
-        aria-label={t("presetDescription")}
-        label={t("presetDescription")}
-        autosize
-        minRows={2}
-        value={fields.description}
-        onChange={(event) => setField("description", event.currentTarget.value)}
-      />
-      <MultiSelect
-        data-studio-section="preset-default-agents-select"
-        aria-label={t("defaultAgents")}
-        label={t("defaultAgents")}
-        placeholder={t("selectAgents")}
-        value={fields.defaultAgents}
-        data={agentData}
-        maxValues={MAX_FANOUT_AGENTS}
-        searchable
-        clearable
-        nothingFoundMessage={t("noAgents")}
-        onChange={(value) => setField("defaultAgents", limitSelection(value, MAX_FANOUT_AGENTS))}
-      />
-      <Stack gap="xs" data-studio-section="preset-stage-assignments">
-        <Text fw={700}>{t("stageAssignments")}</Text>
-        {stageIds.length > 0 ? stageIds.map((stageId) => {
-          const stageLabel = workflowStageLabel(stageId);
-          return (
-            <MultiSelect
-              data-studio-section={`preset-stage-${stageId}-agents-select`}
-              aria-label={`${t("stageAssignments")} ${stageLabel}`}
-              label={stageLabel}
-              placeholder={t("selectAgents")}
-              value={fields.stageAssignments[stageId] ?? []}
-              data={agentData}
-              maxValues={maxAgentsForStageAssignment(stageId)}
-              searchable
-              clearable
-              nothingFoundMessage={t("noAgents")}
-              key={stageId}
-              onChange={(value) => setStageAgents(stageId, value)}
-            />
-          );
-        }) : (
-          <Text size="sm" c="dimmed">{t("selectWorkflowFirst")}</Text>
-        )}
-      </Stack>
     </Stack>
   );
 }

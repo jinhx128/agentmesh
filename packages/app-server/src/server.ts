@@ -9,7 +9,6 @@ import type { RouteContext, RouteHandler, StudioRequestHandlerOptions } from "./
 import { handleActivityRoutes } from "./routes/activity.js";
 import { handleAgentRoutes } from "./routes/agents.js";
 import { handleFrontendEntryRoute, handleStaticAssetRoutes } from "./routes/static.js";
-import { handlePresetRoutes } from "./routes/presets.js";
 import { handleRecoveryRoutes } from "./routes/recovery.js";
 import { handleReviewerSessionRoutes } from "./routes/reviewer-sessions.js";
 import { handleSystemRoutes } from "./routes/system.js";
@@ -112,7 +111,6 @@ const AUTHORIZED_ROUTES: RouteHandler[] = [
   handleAgentRoutes,
   handleReviewerSessionRoutes,
   handleWorkflowRoutes,
-  handlePresetRoutes,
 ];
 
 export function handleStudioRequest(

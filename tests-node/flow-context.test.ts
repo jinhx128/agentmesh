@@ -399,7 +399,7 @@ test("workflow run includes active corrections with provenance and explicit excl
     "--run-id",
     "bad-correction-exclude",
   ]);
-  assert.equal(invalidExclude.status, 1);
+  assert.equal(invalidExclude.status, 2);
   assert.match(invalidExclude.stderr, /correction id may only contain/);
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "bad-correction-exclude")), false);
 });
@@ -426,7 +426,7 @@ test("workflow run rejects malformed MCP resource specs before packet creation",
     "--run-id",
     "bad-mcp-resource",
   ]);
-  assert.equal(run.status, 1);
+  assert.equal(run.status, 2);
   assert.match(run.stderr, /--mcp-resource must be <server-id>:<resource-uri>/);
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "bad-mcp-resource")), false);
 });
@@ -507,7 +507,7 @@ test("workflow run rejects unknown MCP resource server ids before packet creatio
     "--run-id",
     "unknown-mcp-server",
   ]);
-  assert.equal(run.status, 1);
+  assert.equal(run.status, 2);
   assert.match(run.stderr, /unknown MCP server id: missing/);
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "unknown-mcp-server")), false);
 });
@@ -546,7 +546,7 @@ test("workflow run rejects more than ten MCP resources before packet creation", 
     "--run-id",
     "too-many-mcp-resources",
   ]);
-  assert.equal(run.status, 1);
+  assert.equal(run.status, 2);
   assert.match(run.stderr, /at most 10 MCP resources/);
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "too-many-mcp-resources")), false);
 });
@@ -926,7 +926,7 @@ test("workflow run rejects denied and oversized context policy inputs before pac
     "--run-id",
     "denied-policy-context",
   ]);
-  assert.equal(deniedRun.status, 1);
+  assert.equal(deniedRun.status, 2);
   assert.match(deniedRun.stderr, /context source is denied by context_policy: secrets\/token\.txt/);
   assert.equal(existsSync(path.join(deniedWorkspace, ".agentmesh", "runs", "denied-policy-context")), false);
 
@@ -959,7 +959,7 @@ test("workflow run rejects denied and oversized context policy inputs before pac
     "--run-id",
     "oversized-policy-context",
   ]);
-  assert.equal(oversizedRun.status, 1);
+  assert.equal(oversizedRun.status, 2);
   assert.match(oversizedRun.stderr, /context_policy max_bytes exceeded/);
   assert.equal(existsSync(path.join(oversizedWorkspace, ".agentmesh", "runs", "oversized-policy-context")), false);
 });
@@ -998,7 +998,7 @@ test("context policy rejects symlinked files that resolve into denied paths", ()
     "--run-id",
     "denied-symlink-context",
   ]);
-  assert.equal(run.status, 1);
+  assert.equal(run.status, 2);
   assert.match(run.stderr, /context source is denied by context_policy/);
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "denied-symlink-context")), false);
 });
@@ -1049,7 +1049,7 @@ test("context policy rejects scopes that include denied descendants", () => {
     "--run-id",
     "denied-broad-scope",
   ]);
-  assert.equal(run.status, 1);
+  assert.equal(run.status, 2);
   assert.match(run.stderr, /context source is denied by context_policy/);
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "denied-broad-scope")), false);
 });
@@ -1084,7 +1084,7 @@ test("context policy applies denied paths to generated project spec sources", ()
     "--run-id",
     "denied-generated-spec",
   ]);
-  assert.equal(run.status, 1);
+  assert.equal(run.status, 2);
   assert.match(run.stderr, /context source is denied by context_policy/);
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "denied-generated-spec")), false);
 });

@@ -277,16 +277,8 @@ export function parseAgentmeshToml(content: string, label: string): AgentmeshCon
       config.rooms = value as { enabled?: boolean };
       continue;
     }
-    if (key === "agents" || key === "mcp_servers" || key === "workflow_defaults") {
+    if (key === "agents" || key === "mcp_servers") {
       config[key] = configSectionMap(value, key, label);
-      continue;
-    }
-    if (key === "default_stage_agents") {
-      config.default_stage_agents = defaultStageAgentsTable(value, label);
-      continue;
-    }
-    if (key === "fallback") {
-      config.fallback = fallbackTable(value, label);
       continue;
     }
     if (key === "context_policy") {
@@ -522,9 +514,6 @@ function mergeConfigLayer(
     layer,
     sources.mcpServerSources,
   );
-  mergeWorkflowDefaults(merged.workflow_defaults, layerConfig.workflow_defaults);
-  mergeDefaultStageAgents(merged.default_stage_agents, layerConfig.default_stage_agents);
-  mergeFallback(merged.fallback, layerConfig.fallback);
   validateContextPolicy(layerConfig.context_policy);
   mergeContextPolicy(merged.context_policy, layerConfig.context_policy);
   validateReviewPolicies(layerConfig.review_policy);

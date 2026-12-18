@@ -96,7 +96,7 @@ export async function readArtifactCommand(args: string[]): Promise<number> {
     if (!allowed.has(arg) || arg !== "--json" && (args[++i] === undefined || args[i].startsWith("--"))) { console.error("unsupported or incomplete artifact option"); return 2; }
   }
   const runId = positionalArgs(args)[0], workspaceId = optionValue(args, "--workspace-id"), relative = optionValue(args, "--path");
-  if (!runId || positionalArgs(args).length !== 1 || !workspaceId || !relative) { console.error("usage: agentmesh packet read <run> --workspace-id <id> --path <relative-artifact> [--json]"); return 2; }
+  if (!runId || positionalArgs(args).length !== 1 || !workspaceId || !relative) { console.error("usage: agentmesh run read <run> --workspace-id <id> --path <relative-artifact> [--json]"); return 2; }
   const client = new ConversationClient(await ensureAppRuntime({ directory: process.env.AGENTMESH_RUNTIME_DIRECTORY, scope: "read" }), "cli");
   const result = await client.artifact("runs", workspaceId, runId, relative);
   if (args.includes("--json")) console.log(JSON.stringify(result)); else { process.stdout.write(result.text); if (result.truncated) console.error("Artifact preview truncated; request a bounded artifact for further inspection."); }

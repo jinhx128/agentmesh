@@ -40,54 +40,28 @@ export interface ReleasePolicyEvidenceInventory {
 export function resolveReviewReleasePolicyForWorkflow(
   workflowId: string,
   loadedConfig: LoadedAgentmeshConfig | undefined,
+  requirements: readonly string[] = [],
+  inheritedWorkflowId?: string,
 ): ResolvedReviewReleasePolicy | undefined {
-  if (!loadedConfig) {
-    return undefined;
-  }
-  const reviewPolicy = loadedConfig.config.review_policy[workflowId];
-  const releasePolicy = loadedConfig.config.release_policy[workflowId];
-  if (!reviewPolicy && !releasePolicy) {
-    return undefined;
-  }
+  if (!loadedConfig) return undefined;
+  const ids = [...new Set([workflowId, ...(inheritedWorkflowId ? [inheritedWorkflowId] : [])])];
+  const keys = [...new Set(ids.flatMap((id) => [id, ...requirements.map((requirement) => `${id}@${requirement}`), ...(requirements.length === 0 ? [`${id}@base`] : [])]))];
+  const reviewPolicies = keys.map((key) => loadedConfig.config.review_policy[key]).filter((item) => item !== undefined);
+  const releasePolicies = keys.map((key) => loadedConfig.config.release_policy[key]).filter((item) => item !== undefined);
+  if (reviewPolicies.length === 0 && releasePolicies.length === 0) return undefined;
   const agents = normalizeAgents(loadedConfig.config, loadedConfig.agentSources);
-  const requiredReviewProfiles = reviewPolicy?.required_review_profiles ?? [];
-  const profileResolutions = requiredReviewProfiles.map((profile) =>
-    reviewerIdsForProfile(profile, agents, loadedConfig),
-  );
-  const resolvedReviewers = profileResolutions.map(({ profile, agent_ids }) => ({
-    profile,
-    agent_ids,
-  }));
-  const profileResolutionWarnings = profileResolutions.flatMap((resolution) =>
-    resolution.warnings,
-  );
+  const requiredReviewProfiles = uniqueStrings(reviewPolicies.flatMap((policy) => policy.required_review_profiles));
+  const profileResolutions = requiredReviewProfiles.map((profile) => reviewerIdsForProfile(profile, agents, loadedConfig));
+  const resolvedReviewers = profileResolutions.map(({ profile, agent_ids }) => ({ profile, agent_ids }));
+  const profileResolutionWarnings = profileResolutions.flatMap((resolution) => resolution.warnings);
   for (const resolved of resolvedReviewers) {
-    if (resolved.agent_ids.length === 0) {
-      throw new Error(
-        `review_policy.${workflowId} required profile has no matching reviewer agent: ${resolved.profile}`,
-      );
-    }
+    if (resolved.agent_ids.length === 0) throw new Error(`review_policy.${workflowId} required profile has no matching reviewer agent: ${resolved.profile}`);
   }
-  const requiredEvidence = releasePolicy?.required_evidence ?? [];
-  const needsDecisionRisks = releasePolicy?.needs_decision_risks ?? [];
-  const sourceLayers = uniqueSourceLayers([
-    ...(loadedConfig.reviewPolicySources[workflowId] ?? []),
-    ...(loadedConfig.releasePolicySources[workflowId] ?? []),
-  ]);
-  const base = {
-    source_layers: sourceLayers,
-    required_review_profiles: requiredReviewProfiles,
-    resolved_reviewers: resolvedReviewers,
-    profile_resolution_warnings: profileResolutionWarnings,
-    required_evidence: requiredEvidence,
-    needs_decision_risks: needsDecisionRisks,
-  };
-  return {
-    ...base,
-    policy_hash: `sha256:${createHash("sha256").update(JSON.stringify(base)).digest("hex")}`,
-    skipped_gates: [],
-    missing_evidence: [],
-  };
+  const requiredEvidence = uniqueStrings(releasePolicies.flatMap((policy) => policy.required_evidence));
+  const needsDecisionRisks = uniqueStrings(releasePolicies.flatMap((policy) => policy.needs_decision_risks));
+  const sourceLayers = uniqueSourceLayers(keys.flatMap((key) => [...(loadedConfig.reviewPolicySources[key] ?? []), ...(loadedConfig.releasePolicySources[key] ?? [])]));
+  const base = { source_layers: sourceLayers, required_review_profiles: requiredReviewProfiles, resolved_reviewers: resolvedReviewers, profile_resolution_warnings: profileResolutionWarnings, required_evidence: requiredEvidence, needs_decision_risks: needsDecisionRisks };
+  return { ...base, policy_hash: `sha256:${createHash("sha256").update(JSON.stringify(base)).digest("hex")}`, skipped_gates: [], missing_evidence: [] };
 }
 
 export function reviewAgentIdsFromPolicy(

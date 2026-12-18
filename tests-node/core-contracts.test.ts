@@ -300,7 +300,7 @@ test("core exports workflow and release verdict schemas", () => {
     stages: ["plan", "execute", "review", "decide"],
     user_gate: true,
   });
-  assert.equal(BUILTIN_WORKFLOW_IDS.BUG_FIX, "w-7db15660");
+  assert.equal(BUILTIN_WORKFLOW_IDS.GUIDED_DELIVERY, "w-f43236a0");
   assert.deepEqual(workflow.compatible_packet_schema_versions, [CURRENT_PACKET_SCHEMA_VERSION]);
   assert.throws(() =>
     WorkflowSchema.parse({
@@ -937,15 +937,12 @@ test("contract docs exist and describe external observation files", () => {
     { encoding: "utf-8" },
   );
   for (const requiredTerm of [
-    "prompt snapshot",
-    "live working tree",
-    "verification evidence",
-    "context freeze",
-    "context refresh",
-    "release-summary derived refresh",
-    "per-stage budget",
-    "per-adapter budget",
-    "redaction posture",
+    "只生成指令",
+    "workflow_requirements",
+    "reproduce",
+    "handoff",
+    "verify",
+    "程序门禁",
   ]) {
     assert.match(promptAssembly, new RegExp(requiredTerm));
   }
@@ -956,13 +953,12 @@ test("contract docs exist and describe external observation files", () => {
   );
   for (const requiredTerm of [
     "verification.md",
-    "verification_2.md",
-    "plan -> execute -> verify -> review -> decide",
-    "single-agent",
-    "verify capability",
-    "profile schema",
-    "old packet",
-    "release verdict",
+    "非空",
+    "plan → execute → verify → review → decide",
+    "是否需要验证人",
+    "隔离",
+    "旧任务",
+    "发布",
   ]) {
     assert.match(verifyStage, new RegExp(requiredTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
@@ -973,10 +969,10 @@ test("contract docs exist and describe external observation files", () => {
   );
   for (const requiredTerm of [
     "verify",
-    "Stage Rules",
-    "Direct Run Inputs",
-    "`--task` and `--task-file` are mutually exclusive",
-    "Legacy packet migration is unsupported",
+    "requirements",
+    "assignments",
+    "release_gate",
+    "强制升级",
   ]) {
     assert.match(workflowToml, new RegExp(requiredTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
@@ -998,12 +994,12 @@ test("contract docs exist and describe external observation files", () => {
     { encoding: "utf-8" },
   );
   for (const requiredTerm of [
-    "[review_policy.<workflow-id>]",
-    "required_review_profiles",
-    "[release_policy.<workflow-id>]",
-    "required_evidence",
-    "needs_decision_risks",
-    "resolved_review_release_policy",
+    "review_policy",
+    "review",
+    "release_policy",
+    "证据",
+    "review_session_mode",
+    "release_gate",
   ]) {
     assert.match(reviewReleasePolicy, new RegExp(requiredTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
@@ -1027,35 +1023,13 @@ test("contract docs exist and describe external observation files", () => {
     path.join(root, "docs", "contracts", "config-toml.md"),
     { encoding: "utf-8" },
   );
-  for (const requiredTerm of [
-    "[default_stage_agents]",
-    "[fallback]",
-    "assignment_provenance",
-    "fallback_provenance",
-    "timeout_provenance",
-    "MAX_FANOUT_AGENTS = 6",
-    "30-3600",
-  ]) {
-    assert.match(configToml, new RegExp(requiredTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-  }
+  for (const requiredTerm of ["schema_version", "review_policy", "release_policy", "workflow_defaults", "default_stage_agents"]) assert.match(configToml, new RegExp(requiredTerm));
 
   const presetToml = readFileSync(
     path.join(root, "docs", "contracts", "preset-toml.md"),
     { encoding: "utf-8" },
   );
-  for (const requiredTerm of [
-    "stage_assignments",
-    "preset explicit node assignment",
-    "Task Input",
-    "`--task` and `--task-file` are mutually exclusive",
-    "failure_policy",
-    "mode = \"terminal\"",
-    "lane_attempt",
-    "preset_fallback",
-    "global_fallback",
-  ]) {
-    assert.match(presetToml, new RegExp(requiredTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-  }
+  for (const requiredTerm of ["已移除", "Workflow", "不再迁移"]) assert.match(presetToml, new RegExp(requiredTerm));
 
   const runLock = readFileSync(path.join(root, "docs", "contracts", "run-lock.md"), {
     encoding: "utf-8",
@@ -1220,27 +1194,11 @@ test("README and landing page describe final workflow semantics", () => {
   const landing = readFileSync(path.join(root, "index.html"), "utf-8");
 
   for (const requiredTerm of [
-    "preset-first UX",
-    "decide checkpoint",
-    "current packet schema is active",
-    "legacy packet migration is unsupported",
-    "[default_stage_agents]",
-    "[fallback]",
-    "[failure_policy]",
-    "agentmesh run <preset-id> --task",
-    "--title <title>",
-    '--title "编排并验证小修复"',
-  ]) {
-    assert.match(readme, new RegExp(requiredTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-  }
+    "w-f43236a0", "w-9d94d0db", "w-67ef1b1f", "--require reproduce", "--require verify",
+    "run create", "不迁移", "--title <title>",
+  ]) assert.ok(readme.includes(requiredTerm), `README missing ${requiredTerm}`);
 
-  for (const requiredTerm of [
-    "preset-first UX",
-    "decide checkpoint",
-    "current packet schema",
-    "fallback/failure policy",
-    "legacy migration unsupported",
-  ]) {
+  for (const requiredTerm of ["decide checkpoint", "current packet schema", "run create"]) {
     assert.match(landing, new RegExp(requiredTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
 });

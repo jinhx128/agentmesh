@@ -1,161 +1,41 @@
-# workflow.toml Contract
+# Workflow TOML（当前）
 
-`schema_version`: 1
+工作流是唯一可复用配置资源。内置定义由 `@agentmesh/core` 提供，用户文件位于
+`~/.config/agentmesh/workflows/<id>.toml`。旧 Preset 不参与运行时解析。
 
-Workflow TOML defines the team protocol for a run.
+| 字段 | 规则 |
+|---|---|
+| `schema_version`, `workflow_recipe_version` | 都为 `1` |
+| `compatible_packet_schema_versions` | `[2]` |
+| `stages` | 有序基础阶段，展开后 1–15 个节点；重复节点由 Core 派生 ID |
+| `description`, `when_to_use`, `packet_artifacts`, `quality_gates` | 说明与交付约束；每个阶段必须有规范证据文件 |
+| `requirements` | 当前保存的 `reproduce`、`verify`、`handoff` 集合 |
+| `supported_requirements` | 允许组合的要求；`verify` 必须支持真实插入验证节点 |
+| `enforced_requirements` | 受保护的强制要求，不得通过更新删除 |
+| `release_gate` | 冻结的发布属性，启用后必须走发布证据与最终结论校验 |
+| `review_session_mode` | `auto`、`interactive_continuous` 或 `independent`；正式审查不可被降到非独立 |
+| `assignments` | `[assignments]` 表，键是实际节点 ID，值是有序 Agent ID；`current` 独占节点 |
+| `failure_policy`, `fallback` | 保存的节点失败与替补策略；不继承运行时全局默认 |
 
-## Minimal Shape
+`--assign` 的本次值整节点替换保存值。强制审查要求之后取并集。草稿可以缺人，创建任务时必须
+解析所有节点。验证、复现和交接不是独立工作流；复现与交接增加证据要求，验证在执行之后、
+审查之前插入一个节点。内置流程只读，修改时创建具名完整工作流，不保存相对内置定义的差异层。
+
+Schema 校验由 Core 的统一校验器完成，Runtime 和 SDK 共用。未知字段、未知节点、重复 Agent、
+不支持的组合、损坏 TOML 和错误版本明确失败。旧 `workflow_defaults` 不在这里叠加。
+
+从旧版强制升级不保留旧 Workflow、Preset 或历史任务。用户删除旧 AgentMesh 本机数据后，以空状态创建新定义。
+
+Runtime schema_version is 1 and packet schema_version is 2.
 
 ```toml
 schema_version = 1
 workflow_recipe_version = 1
 compatible_packet_schema_versions = [2]
-name = "Bug Fix"
-stages = ["plan", "execute", "review", "decide"]
-description = "Fix a bug through plan, execute, review, and decide."
-when_to_use = ["A defect needs a tracked fix."]
-packet_artifacts = ["request.md", "plan.md", "handoff.md", "findings.md", "decision.md"]
-quality_gates = ["The final decision records accepted and rejected findings."]
+name = "Custom"
+stages = ["plan", "decide"]
+description = "Plan and decide."
+when_to_use = ["Planning"]
+packet_artifacts = ["request.md", "plan.md", "decision.md"]
+quality_gates = ["Record a decision"]
 ```
-
-## Stage Rules
-
-- Workflow TOML does not contain a user-authored `id`.
-- Registry creates use internally generated ids such as `w-1ab330ed`; built-in
-  workflows use fixed internal ids from the runtime catalog.
-- User and project registry readers derive the workflow id from the registry
-  filename. `--workflow-file <path>` derives a temporary id from that filename
-  for one run only.
-- `schema_version` is the TOML file shape version.
-- `workflow_recipe_version` is the workflow recipe semantics version.
-- `compatible_packet_schema_versions` must be exactly `[2]`, matching the
-  current packet schema constant. Mixed legacy/current compatibility lists are
-  rejected because legacy packet formats have no supported migration path.
-- `stages` is required and must contain 1 to 15 stage nodes.
-- Allowed stage types are `plan`, `execute`, `verify`, `review`, and `decide`.
-- All stage types may repeat. `decide` must not be the first stage and must not
-  immediately follow another `decide`.
-- Stage type strings must not include occurrence suffixes such as `_2`; the
-  runtime derives node ids like `execute_2` when a type repeats.
-- `description`, `when_to_use`, `packet_artifacts`, and `quality_gates` are
-  required. The list fields must be non-empty lists of strings.
-- Built-in, user-global, project-local, and temporary workflow files use the same
-  TOML model.
-- A user-global or project-local workflow must not silently shadow an existing
-  workflow id.
-- `--workflow-file <path>` loads a temporary workflow for one run only; it does
-  not enter the workflow registry.
-- Temporary workflow packets must record `source`, normalized absolute `path`,
-  content `hash`, workflow `schema_version`, `workflow_recipe_version`, and
-  `compatible_packet_schema_versions` in `status.json`.
-- `--workflow <id>` and `--workflow-file <path>` are mutually exclusive.
-- Stage names are protocol data and must be represented in packet `status.json`.
-- Run creation writes immutable `status.stage_nodes` from the workflow stage
-  sequence. Later runtime operations must use those node ids for dispatch,
-  retry, resume, state, assignments, and artifacts.
-- `packet_artifacts` must cover each stage type's canonical first artifact:
-  `plan.md`, `handoff.md`, `verification.md`, `findings.md`, and
-  `decision.md` as applicable. Repeated occurrence files such as
-  `decision_2.md` are runtime-derived and do not need to be hand-written in
-  every workflow recipe.
-- Built-in workflows may expose a repository recipe source such as
-  `docs/workflows/review-gate.toml`. That source is an alignment artifact for
-  CLI output, AgentMesh Skill guidance, and external/private review skills; it
-  does not require users to migrate private skills into this repository.
-
-## Direct Run Inputs
-
-Direct workflow runs must name the workflow explicitly:
-
-```bash
-agentmesh run --workflow w-1ab330ed --task "ship it"
-agentmesh flow run --workflow-file ./one-off.toml --task-file ./request.md
-```
-
-Bare `agentmesh run <id>` resolves only presets. If `<id>` is a workflow id, the
-CLI must fail with guidance to use `--workflow <id>` or `flow run --workflow
-<id>`.
-
-`--task` and `--task-file` are mutually exclusive for both direct workflow runs
-and preset runs. `--task` carries inline request text. `--task-file` reads the
-request text from a file before packet creation. Exactly one request source is
-required; missing input prints usage and must not create a packet directory.
-
-Context inputs such as `--context-file`, `--diff-file`, `--verification-file`,
-`--scope`, `--mcp-resource`, `--include-spec`, and `--exclude-correction` are
-additional evidence sources. They do not replace the request source.
-
-## Top-Level Fields
-
-Workflow TOML uses an allowlist. Unknown top-level fields fail fast.
-
-Allowed fields:
-
-- `schema_version`
-- `workflow_recipe_version`
-- `compatible_packet_schema_versions`
-- `name`
-- `stages`
-- `description`
-- `when_to_use`
-- `packet_artifacts`
-- `quality_gates`
-- `user_gate`
-- `recipe_source`
-- `failure_policy`
-
-## Failure Policy
-
-Workflow policy expresses flow semantics, not local machine routing. It may
-declare whether a node can use fallback, but it must not name concrete fallback
-agents.
-
-```toml
-[failure_policy.stage_types.verify]
-mode = "required"
-max_fallback_agents = 2
-
-[failure_policy.nodes.decide]
-mode = "terminal"
-```
-
-Rules:
-
-- `failure_policy.stage_types.<type>` targets a stage type.
-- `failure_policy.nodes.<node-id>` targets a derived runtime node id such as
-  `verify_2` or `decide_2`.
-- `mode` is `allow`, `required`, or `terminal`.
-- `allow` is the system default: fallback is allowed when a route resolves.
-- `required` means run creation fails unless at least one fallback candidate can
-  resolve for the node.
-- `terminal` means no fallback is resolved or attempted.
-- `max_fallback_agents` defaults to `1`, has a maximum of `3`, and is invalid
-  when `mode = "terminal"`.
-- Unknown stage types or node ids fail workflow validation. Errors for unknown
-  node ids should list the valid node ids derived from `stages`.
-- Built-in workflows must not use `mode = "required"` because their validity
-  cannot depend on one user's local fallback config.
-
-## Version Policy
-
-Workflow readers accept `schema_version = 1` and `workflow_recipe_version = 1`.
-`compatible_packet_schema_versions` must be exactly `[2]`. Newer unknown
-versions or recipes that do not target current packet schema fail with a clear
-diagnostic before a workflow can be used.
-
-Workflow run creation repeats the same compatibility gate before writing packet
-files. This protects runtime callers that bypass the CLI registry parser and
-prevents partially-created run directories for incompatible workflow metadata.
-
-Legacy packet migration is unsupported in this generation. A workflow that tries
-to target mixed legacy/current packet formats is rejected instead of being auto-upgraded.
-
-## Non-Goals
-
-- Workflow TOML does not bind local agent ids except through optional failure
-  policy semantics. Concrete primary agents belong to CLI input, presets, or
-  default stage agents.
-- Workflow TOML does not define fallback agents, timeout values, adapter
-  commands, or model preferences.
-- Workflow TOML does not express DAG branching; `stages` remains a linear stage
-  node sequence.

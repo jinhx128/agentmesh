@@ -8,7 +8,6 @@ import { loadStudioCompatibility } from "../../api/compatibility.js";
 import { checkDesktopAppUpdate, installDesktopAppUpdate, isDesktopUpdaterAvailable, normalizeDesktopUpdaterError, relaunchDesktopApp, type DesktopAppUpdaterState } from "../../api/desktop-updater.js";
 import { isDesktopPreferencesAvailable, loadDesktopPreferences, normalizeDesktopPreferenceError, saveCliAutoCheckPreference, saveDesktopAutoUpdatePreference } from "../../api/desktop-preferences.js";
 import { installAgentSkills, installCommandLineTool, loadStudioIntegrations, type AgentMeshSkillTarget } from "../../api/integrations.js";
-import { submitStudioPresetCreate, submitStudioPresetDelete, submitStudioPresetUpdate, type StudioPresetCreateRequest, type StudioPresetLifecycleResponse, type StudioPresetUpdateRequest } from "../../api/presets.js";
 import { loadStudioUpdate } from "../../api/update.js";
 import { submitStudioWorkflowCreate, submitStudioWorkflowDelete, submitStudioWorkflowUpdate, type StudioWorkflowCreateRequest, type StudioWorkflowLifecycleResponse, type StudioWorkflowUpdateRequest } from "../../api/workflows.js";
 import { requireStudioMutationSuccess, showStudioError, showStudioSuccess } from "../../app/mutation-feedback.js";
@@ -127,15 +126,9 @@ export function WorkspaceSettingsView({ client: providedClient }: { client?: Stu
     await Promise.all([reloadAgents(), reloadCatalog()]);
   };
   const workflowResult = async (action: () => Promise<StudioWorkflowLifecycleResponse>) => { const result = await action(); await reloadCatalog(); return result; };
-  const presetResult = async (action: () => Promise<StudioPresetLifecycleResponse>) => { const result = await action(); await reloadCatalog(); return result; };
   const submitCliInstall = async () => {
     const result = await installCommandLineTool(client, {});
     requireStudioMutationSuccess(result, "命令行工具安装失败");
-    if (result.ok && "command_line_tool" in result.payload) setIntegrationsState({ status: "ready", report: result.payload });
-  };
-  const submitCliUninstall = async () => {
-    const result = await installCommandLineTool(client, { action: "uninstall" });
-    requireStudioMutationSuccess(result, "命令行工具卸载失败");
     if (result.ok && "command_line_tool" in result.payload) setIntegrationsState({ status: "ready", report: result.payload });
   };
   const installSkills = async (request: { targets: AgentMeshSkillTarget[]; force: boolean }) => {
@@ -201,11 +194,11 @@ export function WorkspaceSettingsView({ client: providedClient }: { client?: Stu
     <SettingsView
       sidebarHeader={<WorkspaceBrand />}
       header={(tab) => { const heading = SETTINGS_HEADERS[tab]; return <div className="workspace-settings-heading"><Title order={1}>{heading.title}</Title><Text size="sm" c="dimmed">{heading.subtitle}</Text></div>; }}
-      resources={{ state: catalogState, agentLifecycle: { state: agentsState, onCreateAgent: createAgent, onAgentAction: submitAgent, onLoadAgentModels: adapter => loadStudioAgentModels(client, adapter) }, onCreateWorkflow: request => workflowResult(() => submitStudioWorkflowCreate(client, request)), onUpdateWorkflow: (id, request) => workflowResult(() => submitStudioWorkflowUpdate(client, id, request)), onDeleteWorkflow: id => workflowResult(() => submitStudioWorkflowDelete(client, id)), onCreatePreset: request => presetResult(() => submitStudioPresetCreate(client, request)), onUpdatePreset: (id, request) => presetResult(() => submitStudioPresetUpdate(client, id, request)), onDeletePreset: id => presetResult(() => submitStudioPresetDelete(client, id)) }}
+      resources={{ state: catalogState, agentLifecycle: { state: agentsState, onCreateAgent: createAgent, onAgentAction: submitAgent, onLoadAgentModels: adapter => loadStudioAgentModels(client, adapter) }, onCreateWorkflow: request => workflowResult(() => submitStudioWorkflowCreate(client, request)), onUpdateWorkflow: (id, request) => workflowResult(() => submitStudioWorkflowUpdate(client, id, request)), onDeleteWorkflow: id => workflowResult(() => submitStudioWorkflowDelete(client, id)) }}
       advanced={{ state: advancedState, agents: agentOptions, onSaveAdvancedSettings: saveAdvanced }}
       environment={{ state: integrationsState, onRefreshIntegrations: refreshIntegrations, onInstallAgentSkills: installSkills }}
       general={{ state: generalState, onSave: saveGeneral }}
-      about={{ state: aboutState, refreshBusy: refreshingVersion, commandLineTool: { state: commandLineTool, onInstall: submitCliInstall, onUninstall: submitCliUninstall }, desktopUpdater: { state: updaterState, ...(updaterRefreshError ? { refreshError: updaterRefreshError } : {}), onInstall: installUpdater }, desktopAutoUpdate: isDesktopPreferencesAvailable() ? { state: desktopAutoUpdate, onChange: saveDesktopUpdate } : undefined, cliAutoCheck: isDesktopPreferencesAvailable() ? { state: cliAutoCheck, onChange: saveCliCheck } : undefined, onRefreshUpdate: refreshVersions }}
+      about={{ state: aboutState, refreshBusy: refreshingVersion, commandLineTool: { state: commandLineTool, onInstall: submitCliInstall }, desktopUpdater: { state: updaterState, ...(updaterRefreshError ? { refreshError: updaterRefreshError } : {}), onInstall: installUpdater }, desktopAutoUpdate: isDesktopPreferencesAvailable() ? { state: desktopAutoUpdate, onChange: saveDesktopUpdate } : undefined, cliAutoCheck: isDesktopPreferencesAvailable() ? { state: cliAutoCheck, onChange: saveCliCheck } : undefined, onRefreshUpdate: refreshVersions }}
       updateAvailable={updateAvailable}
     />
   </div>;

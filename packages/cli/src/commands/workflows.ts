@@ -1,21 +1,17 @@
-import { copyFileSync, existsSync, mkdirSync, unlinkSync } from "node:fs";
-import path from "node:path";
-
 import {
-  BUILTIN_WORKFLOWS,
-  findRegistryWorkflow,
   formatWorkflow,
-  generateWorkflowRegistrationId,
-  listWorkflows as listRuntimeWorkflows,
-  loadWorkflowFile,
-  workflowRegistryDirForWrite,
+  getWorkflow,
+  listWorkflows,
   workflowSearchDirs,
 } from "@agentmesh/runtime/src/workflow/registry.js";
 import {
-  getWorkflow as getSdkWorkflow,
-  listWorkflows as listSdkWorkflows,
-} from "@agentmesh/sdk";
-import { positionalArgs } from "../flags.js";
+  createWorkflowFromFile,
+  deleteWorkflowFile,
+  updateWorkflowFromFile,
+  workflowVersion,
+} from "@agentmesh/runtime/src/workflow/mutations.js";
+
+import { optionValue, positionalArgs } from "../flags.js";
 
 export function workflowsList(args: string[], configPath?: string): number {
   const json = args.includes("--json");
@@ -24,7 +20,7 @@ export function workflowsList(args: string[], configPath?: string): number {
     console.error("usage: agentmesh workflows list [--json]");
     return 2;
   }
-  const workflows = listSdkWorkflows({ configPath, cwd: process.cwd() });
+  const workflows = listWorkflows(workflowSearchDirs(process.cwd(), configPath)).map((workflow) => ({ ...workflow, version: workflowVersion(workflow) }));
   if (json) {
     console.log(JSON.stringify(workflows, null, 2));
   } else {
@@ -50,7 +46,7 @@ export function workflowsShow(args: string[], configPath?: string): number {
     console.error("usage: agentmesh workflows show <workflow-id> [--json]");
     return 2;
   }
-  const workflow = getSdkWorkflow(workflowId, { configPath, cwd: process.cwd() });
+  const workflow = ({ ...getWorkflow(workflowId, workflowSearchDirs(process.cwd(), configPath)), version: workflowVersion(getWorkflow(workflowId, workflowSearchDirs(process.cwd(), configPath))) });
   if (json) {
     console.log(JSON.stringify(workflow, null, 2));
   } else {
@@ -60,84 +56,33 @@ export function workflowsShow(args: string[], configPath?: string): number {
 }
 
 export function workflowsAdd(args: string[], configPath?: string): number {
-  if (rejectScope(args)) {
-    return 2;
-  }
+  if (rejectScope(args)) return 2;
   const positional = positionalArgs(args);
   const workflowPath = positional[0];
-  if (!workflowPath || positional.length !== 1) {
-    console.error("usage: agentmesh workflows add <workflow-file>");
-    return 2;
-  }
-  const workflowId = generateWorkflowRegistrationId(
-    listRuntimeWorkflows(workflowSearchDirs(process.cwd(), configPath)).map((item) => item.workflowId),
-  );
-  const workflow = loadWorkflowFile(workflowPath, process.cwd(), { workflowId });
-  const registryDir = workflowRegistryDirForWrite(process.cwd(), configPath);
-  const targetPath = path.join(registryDir, `${workflow.workflowId}.toml`);
-  if (existsSync(targetPath)) {
-    throw new Error(`workflow file already exists: ${targetPath}`);
-  }
-  mkdirSync(registryDir, { recursive: true });
-  copyFileSync(workflow.path ?? workflowPath, targetPath);
-  console.log(`Added workflow: ${workflow.workflowId}`);
-  console.log(`Workflow file: ${targetPath}`);
+  if (!workflowPath || positional.length !== 1) { console.error("usage: agentmesh workflows add <workflow-file>"); return 2; }
+  const result = createWorkflowFromFile(workflowPath, { configPath });
+  console.log(`Added workflow: ${result.workflowId}`); console.log(`Workflow file: ${result.path}`); console.log(`Version: ${result.version}`);
   return 0;
 }
 
 export function workflowsUpdate(args: string[], configPath?: string): number {
-  if (rejectScope(args)) {
-    return 2;
-  }
+  if (rejectScope(args)) return 2;
   const positional = positionalArgs(args);
-  const workflowId = positional[0];
-  const workflowPath = positional[1];
-  if (!workflowId || !workflowPath || positional.length !== 2) {
-    console.error("usage: agentmesh workflows update <workflow-id> <workflow-file>");
-    return 2;
-  }
-  const existing = findRegistryWorkflow(workflowId, process.cwd(), configPath);
-  if (!existing?.path) {
-    if (BUILTIN_WORKFLOWS.some((item) => item.workflowId === workflowId)) {
-      throw new Error(`cannot update built-in workflow: ${workflowId}`);
-    }
-    throw new Error(`workflow not found in user registry: ${workflowId}`);
-  }
-  const workflow = loadWorkflowFile(workflowPath, process.cwd(), { workflowId });
-  copyFileIfDifferent(workflow.path ?? workflowPath, existing.path);
-  console.log(`Updated workflow: ${workflow.workflowId}`);
-  console.log(`Workflow file: ${existing.path}`);
+  const workflowId = positional[0], workflowPath = positional[1];
+  if (!workflowId || !workflowPath || positional.length !== 2) { console.error("usage: agentmesh workflows update <workflow-id> <workflow-file>"); return 2; }
+  const result = updateWorkflowFromFile(workflowId, workflowPath, { configPath, expectedVersion: optionValue(args, "--expected-version") });
+  console.log(`Updated workflow: ${result.workflowId}`); console.log(`Workflow file: ${result.path}`); console.log(`Version: ${result.version}`);
   return 0;
 }
 
 export function workflowsRemove(args: string[], configPath?: string): number {
-  if (rejectScope(args)) {
-    return 2;
-  }
+  if (rejectScope(args)) return 2;
   const positional = positionalArgs(args);
   const workflowId = positional[0];
-  if (!workflowId || positional.length !== 1) {
-    console.error("usage: agentmesh workflows remove <workflow-id>");
-    return 2;
-  }
-  const workflow = findRegistryWorkflow(workflowId, process.cwd(), configPath);
-  if (!workflow?.path) {
-    if (BUILTIN_WORKFLOWS.some((item) => item.workflowId === workflowId)) {
-      throw new Error(`cannot remove built-in workflow: ${workflowId}`);
-    }
-    throw new Error(`workflow not found in user registry: ${workflowId}`);
-  }
-  unlinkSync(workflow.path);
-  console.log(`Removed workflow: ${workflowId}`);
-  console.log(`Workflow file: ${workflow.path}`);
+  if (!workflowId || positional.length !== 1) { console.error("usage: agentmesh workflows remove <workflow-id> [--expected-version <version>]"); return 2; }
+  const result = deleteWorkflowFile(workflowId, { configPath, expectedVersion: optionValue(args, "--expected-version") });
+  console.log(`Removed workflow: ${result.workflowId}`); console.log(`Workflow file: ${result.path}`);
   return 0;
-}
-
-function copyFileIfDifferent(sourcePath: string, targetPath: string): void {
-  if (path.resolve(sourcePath) === path.resolve(targetPath)) {
-    return;
-  }
-  copyFileSync(sourcePath, targetPath);
 }
 
 function rejectScope(args: string[]): boolean {

@@ -5,16 +5,22 @@ import {
   statSync,
 } from "node:fs";
 import os from "node:os";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { parse, TomlError } from "smol-toml";
 
 import {
+  BUILTIN_WORKFLOW_DEFINITIONS,
   BUILTIN_WORKFLOW_IDS,
   CURRENT_PACKET_SCHEMA_VERSION,
   CURRENT_SCHEMA_VERSION,
   PacketStatusSchema,
   WORKFLOW_RECIPE_SCHEMA_VERSION,
   deriveStageNodes,
+  validateWorkflowDocument,
+  type WorkflowFallbackConfig,
+  type WorkflowRequirement,
+  type StageType,
   type PacketEvent,
   type PacketStatus,
   type RunStatus,
@@ -63,8 +69,14 @@ interface Workflow {
   schemaVersion: typeof CURRENT_SCHEMA_VERSION;
   workflowRecipeVersion: typeof WORKFLOW_RECIPE_SCHEMA_VERSION;
   compatiblePacketSchemaVersions: (typeof CURRENT_PACKET_SCHEMA_VERSION)[];
-  stages: string[];
+  reviewSessionMode: string;
+  stages: StageType[];
   stageNodes: StageNode[];
+  requirements: WorkflowRequirement[];
+  supportedRequirements: WorkflowRequirement[];
+  enforcedRequirements: WorkflowRequirement[];
+  assignments: Record<string, string[]>;
+  releaseGate: boolean;
   description: string;
   whenToUse: string[];
   packetArtifacts: string[];
@@ -73,6 +85,8 @@ interface Workflow {
     stage_types: Record<string, Record<string, unknown>>;
     nodes: Record<string, Record<string, unknown>>;
   };
+  fallback: WorkflowFallbackConfig;
+  copyOf?: string;
   source: WorkflowSource;
   recipeSource?: string;
   path?: string;
@@ -206,9 +220,23 @@ export interface AgentMeshWorkflowRunRef {
 
 export interface AgentMeshWorkflowSummary {
   workflowId: string;
+  requirements: WorkflowRequirement[];
+  supportedRequirements: WorkflowRequirement[];
+  enforcedRequirements: WorkflowRequirement[];
+  releaseGate: boolean;
   name: string;
   source: WorkflowSource;
+  version?: string;
   stages: string[];
+  description?: string;
+  whenToUse?: string[];
+  packetArtifacts?: string[];
+  qualityGates?: string[];
+  assignments?: Record<string, string[]>;
+  failurePolicy?: Workflow["failurePolicy"];
+  fallback?: Workflow["fallback"];
+  reviewSessionMode?: string;
+  copyOf?: string;
   created_at?: string;
   updated_at?: string;
   latest_run?: AgentMeshWorkflowRunRef;
@@ -217,6 +245,7 @@ export interface AgentMeshWorkflowSummary {
 }
 
 export interface AgentMeshWorkflowDetail extends AgentMeshWorkflowSummary {
+  assignments: Record<string, string[]>;
   schemaVersion: Workflow["schemaVersion"];
   workflowRecipeVersion: Workflow["workflowRecipeVersion"];
   compatiblePacketSchemaVersions: Workflow["compatiblePacketSchemaVersions"];
@@ -226,7 +255,9 @@ export interface AgentMeshWorkflowDetail extends AgentMeshWorkflowSummary {
   packetArtifacts: string[];
   qualityGates: string[];
   failurePolicy: Workflow["failurePolicy"];
+  fallback: Workflow["fallback"];
   agents: AgentMeshAgentSummary[];
+  candidate_agents: Record<string, AgentMeshAgentSummary[]>;
   recipeSource?: string;
   path?: string;
 }
@@ -428,64 +459,48 @@ const WORKFLOW_TOP_LEVEL_FIELDS = new Set([
   "user_gate",
   "recipe_source",
   "failure_policy",
+  "requirements",
+  "supported_requirements",
+  "enforced_requirements",
+  "release_gate",
+  "assignments",
 ]);
 const WORKFLOW_ID_PATTERN = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
 function loadWorkflowFile(filePath: string, source: "user"): Workflow {
   const payload = parseTomlDocument(readFileSync(filePath, "utf-8"), filePath, "invalid workflow TOML");
-  validateWorkflowTomlRoot(payload, filePath);
-  const stages = stringArray(payload.stages);
+  const document = validateWorkflowDocument(payload, filePath);
   const workflowId = workflowIdFromPath(filePath);
-  if (!WORKFLOW_ID_PATTERN.test(workflowId)) {
-    throw new Error(`workflow ${filePath}: id must start with a letter and contain only letters, numbers, underscore, or dash`);
-  }
+  if (!WORKFLOW_ID_PATTERN.test(workflowId)) throw new Error(`workflow ${filePath}: id must start with a letter and contain only letters, numbers, underscore, or dash`);
   return {
     workflowId,
-    name: stringValue(payload.name) ?? workflowId,
-    schemaVersion: CURRENT_SCHEMA_VERSION,
-    workflowRecipeVersion: WORKFLOW_RECIPE_SCHEMA_VERSION,
-    compatiblePacketSchemaVersions: [CURRENT_PACKET_SCHEMA_VERSION],
-    stages,
-    stageNodes: deriveStageNodes(stages),
-    description: stringValue(payload.description) ?? "",
-    whenToUse: stringArray(payload.when_to_use),
-    packetArtifacts: stringArray(payload.packet_artifacts),
-    qualityGates: stringArray(payload.quality_gates),
-    failurePolicy: workflowFailurePolicy(payload.failure_policy),
+    name: document.name ?? workflowId,
+    schemaVersion: document.schemaVersion,
+    workflowRecipeVersion: document.workflowRecipeVersion,
+    compatiblePacketSchemaVersions: document.compatiblePacketSchemaVersions,
+    reviewSessionMode: document.reviewSessionMode,
+    stages: document.stages,
+    stageNodes: document.stageNodes,
+    requirements: document.requirements,
+    supportedRequirements: document.supportedRequirements,
+    enforcedRequirements: document.enforcedRequirements,
+    assignments: document.assignments,
+    releaseGate: document.releaseGate,
+    description: document.description,
+    whenToUse: document.whenToUse,
+    packetArtifacts: document.packetArtifacts,
+    qualityGates: document.qualityGates,
+    failurePolicy: document.failurePolicy,
+    fallback: document.fallback,
+    ...(document.copyOf ? { copyOf: document.copyOf } : {}),
     source,
     path: filePath,
+    ...(document.recipeSource ? { recipeSource: document.recipeSource } : {}),
   };
 }
 
 function workflowIdFromPath(filePath: string): string {
   return path.basename(filePath, ".toml");
-}
-
-function validateWorkflowTomlRoot(payload: Record<string, unknown>, label: string): void {
-  for (const [key, value] of Object.entries(payload)) {
-    if (!WORKFLOW_TOP_LEVEL_FIELDS.has(key)) {
-      throw new Error(`invalid workflow TOML ${label}: unknown top-level field: ${key}`);
-    }
-    if (isRecord(value) && key !== "failure_policy") {
-      throw new Error(`invalid workflow TOML ${label}: sections are not supported: ${key}`);
-    }
-  }
-}
-
-function workflowFailurePolicy(value: unknown): Workflow["failurePolicy"] {
-  if (!isRecord(value)) {
-    return { stage_types: {}, nodes: {} };
-  }
-  return {
-    stage_types: isRecord(value.stage_types) ? recordMapFromRecord(value.stage_types) : {},
-    nodes: isRecord(value.nodes) ? recordMapFromRecord(value.nodes) : {},
-  };
-}
-
-function recordMapFromRecord(value: Record<string, unknown>): Record<string, Record<string, unknown>> {
-  return Object.fromEntries(
-    Object.entries(value).filter((entry): entry is [string, Record<string, unknown>] => isRecord(entry[1])),
-  );
 }
 
 export interface AgentMeshStageNodeSummary {
@@ -605,53 +620,31 @@ const RUNTIME_ADAPTERS: RuntimeAdapterMetadata[] = [
   { id: "opencode-cli", aliases: ["opencode"], command: "opencode", args: ["run"], label: "OpenCode CLI" },
 ];
 
-const BUILTIN_WORKFLOWS: readonly Workflow[] = [
-  builtinWorkflow(BUILTIN_WORKFLOW_IDS.BUG_FIX, "Bug Fix", ["plan", "execute", "review", "decide"]),
-  builtinWorkflow(BUILTIN_WORKFLOW_IDS.IMPLEMENTATION_PLAN, "Implementation Plan", ["plan", "decide"]),
-  builtinWorkflow(BUILTIN_WORKFLOW_IDS.REVIEW_GATE, "Review Gate", ["review", "decide"], {
-    recipeSource: "docs/workflows/review-gate.toml",
-  }),
-  builtinWorkflow(BUILTIN_WORKFLOW_IDS.GUIDED_DELIVERY, "Guided Delivery", ["plan", "execute", "review", "decide"]),
-  builtinWorkflow(BUILTIN_WORKFLOW_IDS.VERIFIED_DELIVERY, "Verified Delivery", ["plan", "execute", "verify", "review", "decide"]),
-  builtinWorkflow(BUILTIN_WORKFLOW_IDS.HANDOFF, "Handoff", ["plan", "execute", "decide"]),
-  builtinWorkflow(BUILTIN_WORKFLOW_IDS.RELEASE_CHECK, "Release Check", ["review", "decide"]),
-  builtinWorkflow(BUILTIN_WORKFLOW_IDS.RESEARCH_SPIKE, "Research Spike", ["plan", "execute", "decide"]),
-];
-
-function builtinWorkflow(
-  workflowId: string,
-  name: string,
-  stages: string[],
-  extras: Partial<Pick<Workflow, "recipeSource">> = {},
-): Workflow {
-  return {
-    workflowId,
-    name,
-    schemaVersion: CURRENT_SCHEMA_VERSION,
-    workflowRecipeVersion: WORKFLOW_RECIPE_SCHEMA_VERSION,
-    compatiblePacketSchemaVersions: [CURRENT_PACKET_SCHEMA_VERSION],
-    stages,
-    stageNodes: deriveStageNodes(stages),
-    description: `${name} workflow.`,
-    whenToUse: [`Use ${name} when this workflow fits the request.`],
-    packetArtifacts: ["request.md", ...canonicalArtifacts(stages)],
-    qualityGates: [`${name} records durable packet evidence.`],
-    failurePolicy: { stage_types: {}, nodes: {} },
-    source: "builtin",
-    ...extras,
-  };
-}
-
-function canonicalArtifacts(stages: string[]): string[] {
-  const byStage: Record<string, string> = {
-    plan: "plan.md",
-    execute: "handoff.md",
-    verify: "verification.md",
-    review: "findings.md",
-    decide: "decision.md",
-  };
-  return [...new Set(stages.map((stage) => byStage[stage]).filter((item): item is string => item !== undefined))];
-}
+const BUILTIN_WORKFLOWS: readonly Workflow[] = BUILTIN_WORKFLOW_DEFINITIONS.map((definition) => ({
+  workflowId: definition.workflowId,
+  name: definition.name,
+  schemaVersion: CURRENT_SCHEMA_VERSION,
+  workflowRecipeVersion: WORKFLOW_RECIPE_SCHEMA_VERSION,
+  compatiblePacketSchemaVersions: [CURRENT_PACKET_SCHEMA_VERSION],
+  reviewSessionMode: definition.reviewSessionMode,
+  stages: [...definition.stages],
+  stageNodes: deriveStageNodes(definition.stages),
+  requirements: [...definition.requirements],
+  supportedRequirements: [...definition.supportedRequirements],
+  enforcedRequirements: [...definition.enforcedRequirements],
+  assignments: {},
+  releaseGate: definition.releaseGate,
+  description: definition.description,
+  whenToUse: [...definition.whenToUse],
+  packetArtifacts: [...definition.packetArtifacts],
+  qualityGates: [...definition.qualityGates],
+  failurePolicy: { stage_types: {}, nodes: {} },
+  fallback: { stage_types: {}, nodes: {} },
+  source: "builtin",
+  ...(definition.workflowId === BUILTIN_WORKFLOW_IDS.REVIEW_GATE
+    ? { recipeSource: "docs/workflows/review-gate.toml" }
+    : {}),
+}));
 
 export function listWorkflows(options: AgentMeshReadOptions = {}): AgentMeshWorkflowSummary[] {
   const latestRuns = latestRunByWorkflow(options);
@@ -668,10 +661,12 @@ export function getWorkflow(
     workflowSearchDirs(options.cwd, options.configPath),
   );
   const summary = workflowSummary(workflow, latestRunByWorkflow(options).get(workflow.workflowId));
-  const requiredCapabilities = new Set(workflow.stages);
-  const agents = listAgentsIfConfigured(options).filter((agent) =>
-    [...requiredCapabilities].every((stage) => agent.capabilities.includes(stage)),
-  );
+  const configuredAgents = listAgentsIfConfigured(options);
+  const candidateAgents = Object.fromEntries(workflow.stageNodes.map((node) => [
+    node.id,
+    configuredAgents.filter((agent) => !agent.disabled && agent.capabilities.includes(node.type)),
+  ]));
+  const agents = configuredAgents.filter((agent) => Object.values(candidateAgents).some((candidates) => candidates.some((candidate) => candidate.id === agent.id)));
   return {
     ...summary,
     schemaVersion: workflow.schemaVersion,
@@ -683,7 +678,10 @@ export function getWorkflow(
     packetArtifacts: [...workflow.packetArtifacts],
     qualityGates: [...workflow.qualityGates],
     failurePolicy: workflow.failurePolicy,
+    fallback: workflow.fallback,
+    assignments: workflow.assignments,
     agents,
+    candidate_agents: candidateAgents,
     ...(workflow.recipeSource ? { recipeSource: workflow.recipeSource } : {}),
     ...(workflow.path ? { path: workflow.path } : {}),
   };
@@ -1113,6 +1111,20 @@ function workflowSummary(
     name: workflow.name,
     source: workflow.source,
     stages: [...workflow.stages],
+    requirements: [...workflow.requirements],
+    supportedRequirements: [...workflow.supportedRequirements],
+    enforcedRequirements: [...workflow.enforcedRequirements],
+    releaseGate: workflow.releaseGate,
+    description: workflow.description,
+    whenToUse: [...workflow.whenToUse],
+    packetArtifacts: [...workflow.packetArtifacts],
+    qualityGates: [...workflow.qualityGates],
+    assignments: Object.fromEntries(Object.entries(workflow.assignments).map(([id, agents]) => [id, [...agents]])),
+    failurePolicy: workflow.failurePolicy,
+    fallback: workflow.fallback,
+    reviewSessionMode: workflow.reviewSessionMode,
+    ...(workflow.copyOf ? { copyOf: workflow.copyOf } : {}),
+    version: workflow.source === "builtin" ? `builtin:${workflow.workflowRecipeVersion}:${workflow.workflowId}` : workflow.path ? `sha256:${createHash("sha256").update(readFileSync(workflow.path)).digest("hex")}` : undefined,
     ...workflowFileTimestamps(workflow.path),
     ...(workflow.recipeSource ? { recipeSource: workflow.recipeSource } : {}),
     ...(workflow.path ? { path: workflow.path } : {}),

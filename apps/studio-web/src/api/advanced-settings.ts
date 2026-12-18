@@ -42,8 +42,6 @@ export interface StudioExecutionPolicyConfig {
 }
 
 export interface StudioAdvancedSettingsConfig {
-  default_stage_agents: StudioDefaultStageAgentsConfig;
-  fallback: StudioFallbackConfig;
   run_defaults: StudioRunDefaultsConfig;
   execution_policy: StudioExecutionPolicyConfig;
   model_aliases: Record<string, { adapter: string; model: string }>;
@@ -59,15 +57,6 @@ export interface StudioAdvancedSettingsPayload {
 }
 
 export interface StudioAdvancedSettingsUpdateRequest {
-  default_stage_agents?: {
-    agents?: string[] | null;
-    stage_types?: Partial<Record<StudioStageType, { agents?: string[] | null } | null>>;
-  };
-  fallback?: {
-    agents?: string[] | null;
-    max_attempts_per_agent?: number | null;
-    timeout_seconds?: number | null;
-  };
   run_defaults?: {
     dispatch_timeout_secs?: number | null;
     adapter_timeout_secs?: number | null;

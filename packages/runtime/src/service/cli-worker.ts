@@ -13,24 +13,11 @@ const MAX_REQUEST_BYTES = 1024 * 1024;
 const MAX_OUTPUT_BYTES = 512 * 1024;
 const COMMAND_ARGS: Record<RuntimeCliWorkerCommand, string[]> = {
   call: ["call"],
-  run: ["run"],
-  "flow.run": ["flow", "run"],
-  "flow.dispatch": ["flow", "dispatch"],
-  "flow.retry": ["flow", "retry"],
-  "flow.resume": ["flow", "resume"],
-  "flow.attach": ["flow", "attach"],
-  "flow.prompt": ["flow", "prompt"],
-  "flow.status": ["flow", "status"],
-  "flow.events": ["flow", "events"],
-  "packet.validate": ["packet", "validate"],
-  "packet.status": ["packet", "status"],
-  "packet.events": ["packet", "events"],
-  "packet.artifacts": ["packet", "artifacts"],
-  "release-check.summary": ["release-check", "summary"],
-  "calls.mark": ["calls", "mark"],
-  "calls.select": ["calls", "select"],
+  "run.create": ["run", "create"], "run.dispatch": ["run", "dispatch"], "run.retry": ["run", "retry"], "run.resume": ["run", "resume"],
+  "run.attach": ["run", "attach"], "run.prompt": ["run", "prompt"], "run.status": ["run", "status"], "run.events": ["run", "events"],
+  "run.validate": ["run", "validate"], "run.artifacts": ["run", "artifacts"],
+  "release-check.summary": ["release-check", "summary"], "calls.mark": ["calls", "mark"], "calls.select": ["calls", "select"],
 };
-
 export interface RuntimeCliWorkerOptions {
   authorityRoot?: string;
   entrypoint: string;
@@ -242,7 +229,7 @@ export function createRuntimeCliWorkerHandler(options: RuntimeCliWorkerOptions):
       } : { ...publicResult(result), status: confirmed ? "completed" : "unknown", ...(confirmed ? {} : { code: "WAITING_RECONCILE" }) };
       };
       try {
-        const readOnly = ["flow.status", "flow.events", "flow.prompt", "packet.validate", "packet.status", "packet.events", "packet.artifacts", "release-check.summary"].includes(command.command);
+        const readOnly = ["run.status", "run.events", "run.prompt", "run.validate", "run.artifacts", "release-check.summary"].includes(command.command);
         let result: RuntimeCliWorkerResult;
         if (journal && !readOnly) result = await journal.execute(command, dispatch);
         else {
@@ -253,7 +240,7 @@ export function createRuntimeCliWorkerHandler(options: RuntimeCliWorkerOptions):
             const ref = `agentmesh-artifact:${workspace.id}`;
             const relative = path.relative(command.cwd, authority);
             result = { ...result, stdout: result.stdout.replaceAll(authority, ref).replaceAll(relative, ref), stderr: result.stderr.replaceAll(authority, ref).replaceAll(relative, ref) };
-            if (command.command === "flow.prompt") result.stdout += `\nPrivate artifacts: agentmesh packet read ${command.args[0]} --workspace-id ${workspace.id} --path <relative-artifact>\n`;
+            if (command.command === "run.prompt") result.stdout += `\nPrivate artifacts: agentmesh run read ${command.args[0]} --workspace-id ${workspace.id} --path <relative-artifact>\n`;
           }
         }
         json(response, 200, result);

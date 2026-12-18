@@ -176,7 +176,7 @@ test("packet engine worker status, events, and artifacts emit JSON", () => {
   const cliPath = fileURLToPath(new URL("../packages/cli/src/cli.js", import.meta.url));
   const statusResult = spawnSync(
     process.execPath,
-    [cliPath, "packet", "status", runDir, "--json"],
+    [cliPath, "run", "status", runDir, "--json"],
     { encoding: "utf-8", env: { ...process.env, AGENTMESH_RUNTIME_WORKER: "1" } },
   );
   assert.equal(statusResult.status, 0, statusResult.stderr);
@@ -184,7 +184,7 @@ test("packet engine worker status, events, and artifacts emit JSON", () => {
 
   const eventsResult = spawnSync(
     process.execPath,
-    [cliPath, "packet", "events", runDir, "--json"],
+    [cliPath, "run", "events", runDir, "--json"],
     { encoding: "utf-8", env: { ...process.env, AGENTMESH_RUNTIME_WORKER: "1" } },
   );
   assert.equal(eventsResult.status, 0, eventsResult.stderr);
@@ -192,7 +192,7 @@ test("packet engine worker status, events, and artifacts emit JSON", () => {
 
   const artifactsResult = spawnSync(
     process.execPath,
-    [cliPath, "packet", "artifacts", runDir, "--json"],
+    [cliPath, "run", "artifacts", runDir, "--json"],
     { encoding: "utf-8", env: { ...process.env, AGENTMESH_RUNTIME_WORKER: "1" } },
   );
   assert.equal(artifactsResult.status, 0, artifactsResult.stderr);

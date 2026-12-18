@@ -3,14 +3,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import {
-  BUILTIN_WORKFLOWS,
-  findRegistryWorkflow,
-  generateWorkflowRegistrationId,
-  listWorkflows as listRuntimeWorkflows,
-  loadWorkflowFile,
-  workflowRegistryDirForWrite,
-  workflowSearchDirs,
-} from "@agentmesh/runtime/src/workflow/registry.js";
+  createWorkflowFromFile,
+  deleteWorkflowFile,
+  updateWorkflowFromFile,
+} from "@agentmesh/runtime/src/workflow/mutations.js";
 
 export interface StudioWorkflowLifecycleOptions {
   cwd?: string;
@@ -23,6 +19,7 @@ export interface StudioWorkflowCreateRequest {
   workflow_file?: string;
   workflow_toml?: string;
   source_name?: string;
+  expected_version?: string;
 }
 
 export interface StudioWorkflowUpdateRequest extends StudioWorkflowCreateRequest {}
@@ -184,121 +181,31 @@ function runRuntimeWorkflowLifecycle(
   request: StudioWorkflowLifecycleRequest,
   options: StudioWorkflowLifecycleOptions,
 ): WorkflowLifecycleRuntimeResult {
+  const cwd = options.cwd ?? process.cwd();
+  const mutationOptions = { cwd, ...(options.configPath ? { configPath: options.configPath } : {}), ...(request.update?.expected_version ? { expectedVersion: request.update.expected_version } : {}) };
   if (request.action === "create") {
-    const create = request.create;
-    if (!create) {
-      throw new Error("create request is required");
-    }
-    return addWorkflowRegistration(create, options);
+    if (!request.create) throw new Error("create request is required");
+    rejectWorkflowCreateScope(request.create);
+    const source = materializeWorkflowSource(request.create, cwd);
+    try {
+      const result = createWorkflowFromFile(source.path, mutationOptions);
+      return { exitCode: 0, stdout: [`Added workflow: ${result.workflowId}`, `Workflow file: ${result.path}`, `Version: ${result.version}`, ""].join("\n"), stderr: "", workflowId: result.workflowId, workflowFile: result.path };
+    } finally { source.cleanup(); }
   }
   if (request.action === "update") {
-    const update = request.update;
-    if (!update) {
-      throw new Error("update request is required");
-    }
-    return updateWorkflowRegistration(safeWorkflowId(request.workflowId), update, options);
+    if (!request.update) throw new Error("update request is required");
+    rejectWorkflowCreateScope(request.update);
+    const source = materializeWorkflowSource(request.update, cwd);
+    try {
+      const result = updateWorkflowFromFile(safeWorkflowId(request.workflowId), source.path, mutationOptions);
+      return { exitCode: 0, stdout: [`Updated workflow: ${result.workflowId}`, `Workflow file: ${result.path}`, `Version: ${result.version}`, ""].join("\n"), stderr: "", workflowId: result.workflowId, workflowFile: result.path };
+    } finally { source.cleanup(); }
   }
   if (request.action === "delete") {
-    return deleteWorkflowRegistration(safeWorkflowId(request.workflowId), options);
+    const result = deleteWorkflowFile(safeWorkflowId(request.workflowId), mutationOptions);
+    return { exitCode: 0, stdout: [`Removed workflow: ${result.workflowId}`, `Workflow file: ${result.path}`, ""].join("\n"), stderr: "", workflowId: result.workflowId, workflowFile: result.path };
   }
   throw new Error(`unsupported workflow lifecycle action: ${String(request.action)}`);
-}
-
-function addWorkflowRegistration(
-  create: StudioWorkflowCreateRequest,
-  options: StudioWorkflowLifecycleOptions,
-): WorkflowLifecycleRuntimeResult {
-  rejectWorkflowCreateScope(create);
-  const cwd = options.cwd ?? process.cwd();
-  const configPath = options.configPath;
-  const source = materializeWorkflowSource(create, cwd);
-  try {
-    const existingWorkflows = listRuntimeWorkflows(workflowSearchDirs(cwd, configPath));
-    const workflowId = generateWorkflowRegistrationId(existingWorkflows.map((item) => item.workflowId));
-    const workflow = loadWorkflowFile(source.path, cwd, { workflowId });
-    const registryDir = workflowRegistryDirForWrite(cwd, configPath);
-    const targetPath = path.join(registryDir, `${workflow.workflowId}.toml`);
-    if (existsSync(targetPath)) {
-      throw new Error(`workflow file already exists: ${targetPath}`);
-    }
-    mkdirSync(registryDir, { recursive: true });
-    copyFileSync(workflow.path ?? source.path, targetPath);
-    return {
-      exitCode: 0,
-      stdout: [
-        `Added workflow: ${workflow.workflowId}`,
-        `Workflow file: ${targetPath}`,
-        "",
-      ].join("\n"),
-      stderr: "",
-      workflowId: workflow.workflowId,
-      workflowFile: targetPath,
-    };
-  } finally {
-    source.cleanup();
-  }
-}
-
-function updateWorkflowRegistration(
-  workflowId: string,
-  update: StudioWorkflowUpdateRequest,
-  options: StudioWorkflowLifecycleOptions,
-): WorkflowLifecycleRuntimeResult {
-  rejectWorkflowCreateScope(update);
-  const cwd = options.cwd ?? process.cwd();
-  const configPath = options.configPath;
-  const existing = findRegistryWorkflow(workflowId, cwd, configPath);
-  if (!existing?.path) {
-    if (BUILTIN_WORKFLOWS.some((workflow) => workflow.workflowId === workflowId)) {
-      throw new Error(`cannot update built-in workflow: ${workflowId}`);
-    }
-    throw new Error(`workflow not found in user registry: ${workflowId}`);
-  }
-  const source = materializeWorkflowSource(update, cwd);
-  try {
-    const workflow = loadWorkflowFile(source.path, cwd, { workflowId });
-    copyFileIfDifferent(workflow.path ?? source.path, existing.path);
-    return {
-      exitCode: 0,
-      stdout: [
-        `Updated workflow: ${workflow.workflowId}`,
-        `Workflow file: ${existing.path}`,
-        "",
-      ].join("\n"),
-      stderr: "",
-      workflowId: workflow.workflowId,
-      workflowFile: existing.path,
-    };
-  } finally {
-    source.cleanup();
-  }
-}
-
-function deleteWorkflowRegistration(
-  workflowId: string,
-  options: StudioWorkflowLifecycleOptions,
-): WorkflowLifecycleRuntimeResult {
-  const cwd = options.cwd ?? process.cwd();
-  const configPath = options.configPath;
-  const existing = findRegistryWorkflow(workflowId, cwd, configPath);
-  if (!existing?.path) {
-    if (BUILTIN_WORKFLOWS.some((workflow) => workflow.workflowId === workflowId)) {
-      throw new Error(`cannot remove built-in workflow: ${workflowId}`);
-    }
-    throw new Error(`workflow not found in user registry: ${workflowId}`);
-  }
-  unlinkSync(existing.path);
-  return {
-    exitCode: 0,
-    stdout: [
-      `Removed workflow: ${workflowId}`,
-      `Workflow file: ${existing.path}`,
-      "",
-    ].join("\n"),
-    stderr: "",
-    workflowId,
-    workflowFile: existing.path,
-  };
 }
 
 function withConfigTrace(command: string[], options: StudioWorkflowLifecycleOptions): string[] {
@@ -371,13 +278,6 @@ function materializeWorkflowSource(
     };
   }
   throw new Error("workflow_toml or workflow_file must be provided");
-}
-
-function copyFileIfDifferent(sourcePath: string, targetPath: string): void {
-  if (path.resolve(sourcePath) === path.resolve(targetPath)) {
-    return;
-  }
-  copyFileSync(sourcePath, targetPath);
 }
 
 function safeSourceName(value: unknown, fallback: string): string {

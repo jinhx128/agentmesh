@@ -40,6 +40,8 @@ export interface FlowRunInput {
   review: string[];
   decide: string | null;
   stageAssignments?: Record<string, string[]>;
+  requirements?: Array<"reproduce" | "verify" | "handoff">;
+  releaseGate?: boolean;
   task: string;
   runId: string;
   title?: string;
@@ -52,6 +54,7 @@ export interface FlowRunInput {
   presetDefaultStageAgents?: DefaultStageAgentsConfig;
   globalDefaultStageAgents?: DefaultStageAgentsConfig;
   workflowFailurePolicy?: FailurePolicyConfig;
+  workflowFallback?: FallbackRoutingConfig;
   presetFailurePolicy?: FailurePolicyConfig;
   presetFallback?: FallbackRoutingConfig;
   globalFallback?: FallbackConfig;

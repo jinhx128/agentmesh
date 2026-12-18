@@ -58,13 +58,6 @@ export function AdvancedSettingsPanel({
 }: AdvancedSettingsPanelProps): ReactElement {
   const { t } = useStudioCopy();
   const initialFormSettings = state.status === "ready" ? state.settings.resolved : undefined;
-  const [defaultAgents, setDefaultAgents] = useState<string[]>(() => initialFormSettings?.default_stage_agents.agents ?? []);
-  const [stageDefaultAgents, setStageDefaultAgents] = useState<StageDefaultAgentFields>(() =>
-    stageDefaultAgentsFromConfig(initialFormSettings?.default_stage_agents),
-  );
-  const [fallbackAgents, setFallbackAgents] = useState<string[]>(() => initialFormSettings?.fallback.agents ?? []);
-  const [fallbackAttempts, setFallbackAttempts] = useState(() => numberText(initialFormSettings?.fallback.max_attempts_per_agent));
-  const [fallbackTimeout, setFallbackTimeout] = useState(() => numberText(initialFormSettings?.fallback.timeout_seconds));
   const [retryAttempts, setRetryAttempts] = useState(() => numberText(initialFormSettings?.run_defaults.retry_attempts));
   const [adapterTimeout, setAdapterTimeout] = useState(() => numberText(initialFormSettings?.run_defaults.adapter_timeout_secs));
   const [allowAutoDispatch, setAllowAutoDispatch] = useState(() => initialFormSettings?.execution_policy.allow_auto_dispatch ?? false);
@@ -79,11 +72,6 @@ export function AdvancedSettingsPanel({
       return;
     }
     const formSettings = settings.resolved;
-    setDefaultAgents(formSettings.default_stage_agents.agents ?? []);
-    setStageDefaultAgents(stageDefaultAgentsFromConfig(formSettings.default_stage_agents));
-    setFallbackAgents(formSettings.fallback.agents ?? []);
-    setFallbackAttempts(numberText(formSettings.fallback.max_attempts_per_agent));
-    setFallbackTimeout(numberText(formSettings.fallback.timeout_seconds));
     setRetryAttempts(numberText(formSettings.run_defaults.retry_attempts));
     setAdapterTimeout(numberText(formSettings.run_defaults.adapter_timeout_secs));
     setAllowAutoDispatch(formSettings.execution_policy.allow_auto_dispatch ?? false);
@@ -96,15 +84,6 @@ export function AdvancedSettingsPanel({
     setErrorMessage(undefined);
     try {
       await onSaveAdvancedSettings({
-        default_stage_agents: {
-          agents: optionalAgentList(defaultAgents),
-          stage_types: stageDefaultAgentsRequest(stageDefaultAgents),
-        },
-        fallback: {
-          agents: optionalAgentList(fallbackAgents),
-          max_attempts_per_agent: optionalInteger(fallbackAttempts),
-          timeout_seconds: optionalInteger(fallbackTimeout),
-        },
         run_defaults: {
           retry_attempts: optionalInteger(retryAttempts),
           adapter_timeout_secs: optionalInteger(adapterTimeout),
@@ -145,24 +124,6 @@ export function AdvancedSettingsPanel({
     throw new Error("advanced settings must be loaded");
   }
   const formSettings = settings.resolved;
-  const agentSelectData = agentSelectOptions(
-    agents,
-    defaultAgents,
-    ...stageDefaultAgentLists(stageDefaultAgents),
-    fallbackAgents,
-    state.settings.user.default_stage_agents.agents,
-    ...stageTypeAgentLists(state.settings.user.default_stage_agents.stage_types),
-    state.settings.user.fallback.agents,
-    formSettings.default_stage_agents.agents,
-    ...stageTypeAgentLists(formSettings.default_stage_agents.stage_types),
-    formSettings.fallback.agents,
-  );
-  function setStageDefaultAgentsForStage(stage: StudioStageType, value: string[]): void {
-    setStageDefaultAgents((current) => ({
-      ...current,
-      [stage]: limitSelection(value, maxAgentsForStageDefaults(stage)),
-    }));
-  }
   return (
     <Box component="section" className="settings-body-page settings-advanced-page" data-studio-section="advanced-settings">
       {state.settings.diagnostics.map((diagnostic) => (
@@ -179,27 +140,12 @@ export function AdvancedSettingsPanel({
         <div className="settings-tabs-toolbar">
           <Tabs.List className="settings-tab-list">
             <Tabs.Tab value="user-defaults">{t("userDefaults")}</Tabs.Tab>
-            <Tabs.Tab value="stage-defaults">{t("stageDefaultAgents")}</Tabs.Tab>
-            <Tabs.Tab value="fallback">{t("fallbackSettings")}</Tabs.Tab>
           </Tabs.List>
           <PanelHeader meta={t(ADVANCED_TAB_META[advancedTab])} />
         </div>
         <Tabs.Panel value="user-defaults" pt="md">
           <div className="settings-card settings-form-card" data-studio-section="advanced-user-defaults-tab">
             <div className="settings-form-card-body">
-              <MultiSelect
-                data-studio-section="advanced-default-agents-select"
-                label={t("defaultAgents")}
-                aria-label={t("defaultAgents")}
-                placeholder={t("selectAgents")}
-                value={defaultAgents}
-                data={agentSelectData}
-                maxValues={MAX_FANOUT_AGENTS}
-                searchable
-                clearable
-                nothingFoundMessage={t("noAgents")}
-                onChange={(value) => setDefaultAgents(limitSelection(value, MAX_FANOUT_AGENTS))}
-              />
               <div className="agent-create-field-grid">
                 <TextInput
                   label={t("retryAttempts")}
@@ -233,67 +179,6 @@ export function AdvancedSettingsPanel({
               checked={requireUserGate}
               onChange={setRequireUserGate}
             />
-          </div>
-        </Tabs.Panel>
-        <Tabs.Panel value="stage-defaults" pt="md">
-          <div className="settings-card settings-form-card" data-studio-section="advanced-stage-defaults-tab">
-            <div className="settings-form-card-body">
-              <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
-                {STAGE_TYPES.map((stage) => (
-                  <MultiSelect
-                    data-studio-section={`advanced-stage-${stage}-default-agents-select`}
-                    key={stage}
-                    label={`${stage} ${t("defaultAgents")}`}
-                    aria-label={`${stage} ${t("defaultAgents")}`}
-                    placeholder={t("selectAgents")}
-                    value={stageDefaultAgents[stage]}
-                    data={agentSelectData}
-                    maxValues={maxAgentsForStageDefaults(stage)}
-                    searchable
-                    clearable
-                    nothingFoundMessage={t("noAgents")}
-                    onChange={(value) => setStageDefaultAgentsForStage(stage, value)}
-                  />
-                ))}
-              </SimpleGrid>
-            </div>
-          </div>
-        </Tabs.Panel>
-        <Tabs.Panel value="fallback" pt="md">
-          <div className="settings-card settings-form-card" data-studio-section="advanced-fallback-tab">
-            <div className="settings-form-card-body">
-              <MultiSelect
-                data-studio-section="advanced-fallback-agents-select"
-                label={t("fallbackAgents")}
-                aria-label={t("fallbackAgents")}
-                placeholder={t("selectAgents")}
-                value={fallbackAgents}
-                data={agentSelectData}
-                maxValues={MAX_FALLBACK_AGENTS}
-                searchable
-                clearable
-                nothingFoundMessage={t("noAgents")}
-                onChange={(value) => setFallbackAgents(limitSelection(value, MAX_FALLBACK_AGENTS))}
-              />
-              <div className="agent-create-field-grid">
-                <TextInput
-                  label={t("fallbackAttempts")}
-                  aria-label={t("fallbackAttempts")}
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  value={fallbackAttempts}
-                  onChange={(event) => setFallbackAttempts(sanitizeIntegerText(event.currentTarget.value))}
-                />
-                <TextInput
-                  label={t("fallbackTimeout")}
-                  aria-label={t("fallbackTimeout")}
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  value={fallbackTimeout}
-                  onChange={(event) => setFallbackTimeout(sanitizeIntegerText(event.currentTarget.value))}
-                />
-              </div>
-            </div>
           </div>
         </Tabs.Panel>
       </Tabs>
@@ -375,14 +260,6 @@ function stageDefaultAgentsFromConfig(config: StudioDefaultStageAgentsConfig | u
   return Object.fromEntries(
     STAGE_TYPES.map((stage) => [stage, config?.stage_types[stage]?.agents ?? []]),
   ) as StageDefaultAgentFields;
-}
-
-function stageDefaultAgentsRequest(
-  fields: StageDefaultAgentFields,
-): NonNullable<NonNullable<StudioAdvancedSettingsUpdateRequest["default_stage_agents"]>["stage_types"]> {
-  return Object.fromEntries(
-    STAGE_TYPES.map((stage) => [stage, { agents: optionalAgentList(fields[stage]) }]),
-  );
 }
 
 function stageDefaultAgentLists(fields: StageDefaultAgentFields): string[][] {

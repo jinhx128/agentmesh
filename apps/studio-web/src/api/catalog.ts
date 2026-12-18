@@ -3,7 +3,6 @@ import type { StudioApiClient } from "./client.js";
 export interface StudioCatalog {
   agents: StudioCatalogAgent[];
   workflows: StudioCatalogWorkflow[];
-  presets: StudioCatalogPreset[];
   mcpServers: StudioCatalogMcpServer[];
   diagnostics: StudioCatalogDiagnostic[];
 }
@@ -24,24 +23,22 @@ export interface StudioCatalogWorkflow {
   workflowId: string;
   name: string;
   source: string;
+  version?: string;
   stages: string[];
+  requirements?: string[];
+  supportedRequirements?: string[];
+  enforcedRequirements?: string[];
+  releaseGate?: boolean;
+  reviewSessionMode?: string;
+  copyOf?: string;
+  assignments?: Record<string, string[]>;
+  failurePolicy?: Record<string, unknown>;
+  fallback?: Record<string, unknown>;
   description?: string;
   whenToUse?: string[];
   packetArtifacts?: string[];
   qualityGates?: string[];
   path?: string;
-}
-
-export interface StudioCatalogPreset {
-  presetId: string;
-  name: string;
-  workflowId: string;
-  description?: string;
-  source: string;
-  path?: string;
-  stageAssignments: Record<string, string[]>;
-  defaultAgents?: string[];
-  validationWarnings: string[];
 }
 
 export interface StudioCatalogMcpServer {
@@ -54,7 +51,7 @@ export interface StudioCatalogMcpServer {
 }
 
 export interface StudioCatalogDiagnostic {
-  target: "agents" | "workflows" | "presets" | "mcp" | "catalog";
+  target: "agents" | "workflows" | "mcp" | "catalog";
   message: string;
 }
 

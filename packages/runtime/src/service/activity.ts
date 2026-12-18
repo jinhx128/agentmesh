@@ -110,7 +110,7 @@ export function createActivityJournal(root: string) {
           attempts = prior.attempts ?? 1;
         }
         const kind = request.command === "call" && !request.args.includes("--no-record") ? "call"
-          : request.command === "run" || request.command === "flow.run" ? "run" : undefined;
+          : request.command === "run.create" ? "run" : undefined;
         const runIndex = request.args.indexOf("--run-id");
         if (kind === "run" && runIndex >= 0 && (!request.args[runIndex + 1] || request.args[runIndex + 1].startsWith("--"))) throw new ActivityError("INVALID_ACTIVITY_ID");
         const recordId = kind ? kind === "run" && runIndex >= 0 ? request.args[runIndex + 1] : `${kind}-${key.slice(0, 40)}` : undefined;

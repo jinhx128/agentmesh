@@ -7,9 +7,9 @@ import {
   Text,
 } from "@mantine/core";
 import { useState, type ReactElement } from "react";
-import { useStudioCopy, type StudioCopyKey } from "../../app/copy.js";
+import { useStudioCopy } from "../../app/copy.js";
 import { workflowStageLabel, workflowStageListLabel } from "../../app/stages.js";
-import type { StudioCatalogMcpServer, StudioCatalogPreset, StudioCatalogWorkflow } from "../../api/catalog.js";
+import type { StudioCatalogMcpServer, StudioCatalogWorkflow } from "../../api/catalog.js";
 import { CatalogBadges } from "./CatalogParts.js";
 import { selectRelativeTab } from "./catalog-helpers.js";
 
@@ -24,62 +24,6 @@ export function renderMcpServer(server: StudioCatalogMcpServer): ReactElement {
         <div className="studio-resource-card-actions">
           <CatalogBadges values={server.resource_hints} />
         </div>
-      </Group>
-    </Card>
-  );
-}
-
-export function renderPreset(
-  preset: StudioCatalogPreset,
-  controls?: {
-    onPresetEdit?: (preset: StudioCatalogPreset) => void;
-    onPresetDelete?: (preset: StudioCatalogPreset) => void;
-  },
-  t?: (key: StudioCopyKey) => string,
-  agentDisplayNames: Record<string, string> = {},
-): ReactElement {
-  const badges = preset.validationWarnings.length > 0
-    ? [`warnings ${preset.validationWarnings.length}`]
-    : [];
-  const presetTitle = preset.name || preset.presetId;
-  return (
-    <Card className="studio-resource-card" key={preset.presetId} withBorder radius="md" p="md">
-      <Group className="studio-resource-card-layout" justify="space-between" align="flex-start" gap="md" wrap="nowrap">
-        <Stack className="studio-resource-card-main" gap={3} miw={0}>
-          <Text fw={800} truncate="end">{presetTitle}</Text>
-          <Text size="sm" c="dimmed">{preset.presetId} · {preset.workflowId} · {preset.source}</Text>
-          <Text size="sm">{presetAssignmentSummary(preset.stageAssignments, agentDisplayNames)}</Text>
-        </Stack>
-        <Stack className="studio-resource-card-actions" gap="xs" align="flex-end">
-          <CatalogBadges values={badges} />
-          {controls ? (
-            <Group gap="xs" justify="flex-end">
-              {controls.onPresetEdit ? (
-                <Button
-                  size="xs"
-                  variant="light"
-                  type="button"
-                  data-preset-action="edit"
-                  onClick={() => controls.onPresetEdit?.(preset)}
-                >
-                  {t?.("edit") ?? "编辑"}
-                </Button>
-              ) : null}
-              {controls.onPresetDelete && preset.source !== "builtin" ? (
-                <Button
-                  size="xs"
-                  color="red"
-                  variant="light"
-                  type="button"
-                  data-preset-action="delete"
-                  onClick={() => controls.onPresetDelete?.(preset)}
-                >
-                  {t?.("delete") ?? "删除"}
-                </Button>
-              ) : null}
-            </Group>
-          ) : null}
-        </Stack>
       </Group>
     </Card>
   );
@@ -123,7 +67,7 @@ export function WorkflowGroups({
           <div className="settings-resource-list">{group.workflows.map((workflow) => (
             <WorkflowCard
               workflow={workflow}
-              onEdit={group.key === "custom" ? onWorkflowEdit : undefined}
+              onEdit={onWorkflowEdit}
               onDelete={group.key === "custom" ? onWorkflowDelete : undefined}
               key={workflow.workflowId}
             />

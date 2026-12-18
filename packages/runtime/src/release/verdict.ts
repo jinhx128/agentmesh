@@ -1,4 +1,4 @@
-import { BUILTIN_WORKFLOW_IDS } from "@agentmesh/core";
+import { BUILTIN_WORKFLOW_IDS, isReleaseGateWorkflow } from "@agentmesh/core";
 import {
   appendEvent,
   loadStatus,
@@ -21,7 +21,7 @@ const RELEASE_VERDICT_VALUE_PATTERN =
   /^\s*(?:\*\*)?\s*`?\s*(needs[_ -]+decision|not[_ -]+ready|ready)\s*`?\s*(?:\*\*)?(?=$|[\s,.;:!?()[\]{}])/i;
 
 export function isReleaseVerdictNode(status: PacketStatus, stageId: string): boolean {
-  if (status.workflow !== BUILTIN_WORKFLOW_IDS.RELEASE_CHECK) {
+  if (!isReleaseGateWorkflow(status)) {
     return false;
   }
   const node = stageNodeForId(status, stageId);

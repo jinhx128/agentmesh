@@ -88,7 +88,7 @@ test("top-level help exits successfully", () => {
   assert.match(help.stderr, /mcp add <server-id> --command <command>/);
   assert.match(help.stderr, /call --agent <agent-id>.*\[--title <title>\]/);
   assert.match(help.stderr, /run .*\[--title <title>\]/);
-  assert.match(help.stderr, /flow run .*\[--title <title>\]/);
+  assert.doesNotMatch(help.stderr, /^  flow /m);
   assert.match(help.stderr, /--review-session-mode <auto\|interactive_continuous\|independent>/);
   assert.match(help.stderr, /--host-kind <host-kind>/);
   assert.match(help.stderr, /--conversation-scope <amscope_v1:uuid>/);
@@ -129,18 +129,9 @@ test("workflow run rejects invalid reviewer session inputs without echoing sensi
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const rawScope = "amscope_v1:11111111-1111-4111-8111-111111111111";
   const sharedArgs = [
-    "flow",
-    "run",
-    "--plan",
-    "current",
-    "--execute",
-    "current",
-    "--review",
-    "current",
-    "--decide",
-    "current",
-    "--task",
-    "validate reviewer session input",
+    "run", "create", "--workflow", "w-f43236a0",
+    "--assign", "plan=current", "--assign", "execute=current", "--assign", "review=current", "--assign", "decide=current",
+    "--task", "validate reviewer session input",
   ];
   const invalidInputs = [
     ["--review-session-mode", "continuous"],
@@ -1150,81 +1141,38 @@ test("call rejects current with host-only guidance", () => {
   assert.match(result.stderr, /flow attach/);
 });
 
-test("flow run, prompt, attach, status, and events use TS packet files", () => {
+test("run create, prompt, attach, status, and events use frozen node files", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
-
   const run = runCli(workspace, [
-    "flow",
-    "run",
-    "--plan",
-    "current",
-    "--execute",
-    "current",
-    "--review",
-    "current",
-    "--decide",
-    "current",
-    "--task",
-    "ship typed packets",
-    "--title",
-    "发布类型化数据包",
-    "--run-id",
-    "typed-flow",
+    "run", "create", "--workflow", "w-f43236a0",
+    "--assign", "plan=current", "--assign", "execute=current", "--assign", "review=current", "--assign", "decide=current",
+    "--task", "ship typed packets", "--title", "发布类型化数据包", "--run-id", "typed-run",
   ]);
   assert.equal(run.status, 0, run.stderr);
-
-  const prompt = runCli(workspace, ["flow", "prompt", "typed-flow", "--stage", "plan"]);
+  const prompt = runCli(workspace, ["run", "prompt", "typed-run", "--node", "plan"]);
   assert.equal(prompt.status, 0, prompt.stderr);
   assert.match(prompt.stdout, /ship typed packets/);
-
-  const attach = runCli(workspace, [
-    "flow",
-    "attach",
-    "typed-flow",
-    "--stage",
-    "plan",
-    "--text",
-    "# Plan\n\nDo it.",
-  ]);
+  const attach = runCli(workspace, ["run", "attach", "typed-run", "--node", "plan", "--text", "# Plan\n\nDo it."]);
   assert.equal(attach.status, 0, attach.stderr);
-
-  const status = runCli(workspace, ["flow", "status", "typed-flow", "--json"]);
+  const status = runCli(workspace, ["run", "status", "typed-run", "--json"]);
   assert.equal(status.status, 0, status.stderr);
   const payload = JSON.parse(status.stdout);
-  assert.equal(payload.run_id, "typed-flow");
+  assert.equal(payload.run_id, "typed-run");
   assert.equal(payload.title, "发布类型化数据包");
   assert.deepEqual(Object.entries(payload.stage_status).filter(([, value]) => value === "completed").map(([stage]) => stage), ["plan"]);
-
-  const humanStatus = runCli(workspace, ["flow", "status", "typed-flow"]);
+  const humanStatus = runCli(workspace, ["run", "status", "typed-run"]);
   assert.equal(humanStatus.status, 0, humanStatus.stderr);
   assert.match(humanStatus.stdout, /Title: 发布类型化数据包/);
-
-  const events = runCli(workspace, ["flow", "events", "typed-flow", "--json"]);
+  const events = runCli(workspace, ["run", "events", "typed-run", "--json"]);
   assert.equal(events.status, 0, events.stderr);
   assert.ok(JSON.parse(events.stdout).some((event: { event: string }) => event.event === "artifact.written"));
-
-  const unsupportedRole = runCli(workspace, [
-    "flow",
-    "run",
-    "--workflow",
-    "w-4963ede2",
-    "--plan",
-    "current",
-    "--execute",
-    "current",
-    "--decide",
-    "current",
-    "--task",
-    "ship typed packets",
-  ]);
+  const unsupportedRole = runCli(workspace, ["run", "create", "--workflow", "w-4963ede2", "--plan", "current", "--task", "x"]);
   assert.equal(unsupportedRole.status, 2);
-  assert.match(unsupportedRole.stderr, /does not include role/);
-
-  const unsupportedTail = runCli(workspace, ["flow", "events", "typed-flow", "--follow"]);
+  assert.match(unsupportedRole.stderr, /unsupported option: --plan/);
+  const unsupportedTail = runCli(workspace, ["run", "events", "typed-run", "--follow"]);
   assert.equal(unsupportedTail.status, 2);
-  assert.match(unsupportedTail.stderr, /not supported|unsupported option/);
-
-  const runDir = path.join(workspace, ".agentmesh", "runs", "typed-flow");
+  assert.match(unsupportedTail.stderr, /unsupported option/);
+  const runDir = path.join(workspace, ".agentmesh", "runs", "typed-run");
   assert.equal(readFileSync(path.join(runDir, "plan.md"), "utf-8"), "# Plan\n\nDo it.\n");
 });

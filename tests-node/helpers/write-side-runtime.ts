@@ -31,7 +31,7 @@ export function runCli(
   if (!("AGENTMESH_CONFIG" in envOverrides)) {
     delete env.AGENTMESH_CONFIG;
   }
-  return spawnSync(process.execPath, [cliPath, ...args], {
+  return spawnSync(process.execPath, [cliPath, ...modernizeLegacyTestArgs(workspace, args)], {
     cwd: workspace,
     encoding: "utf-8",
     env,
@@ -104,3 +104,46 @@ export function writeRunMutationLock(
   );
   return lockDir;
 }
+
+
+const LEGACY_STAGES: Record<string, string[]> = {
+  "w-4963ede2": ["plan", "decide"], "w-9d94d0db": ["review", "decide"],
+  "w-f43236a0": ["plan", "execute", "review", "decide"],
+  "w-218be11e": ["plan", "execute", "decide"], "w-67ef1b1f": ["review", "decide"],
+  "w-1ab330ed": ["plan", "execute", "verify", "review", "decide"],
+  "w-7db15660": ["plan", "execute", "review", "decide"],
+};
+/** Historical engine tests exercise runtime behavior; translate their input to the new public contract. */
+function modernizeLegacyTestArgs(workspace: string, input: string[]): string[] {
+  const args = [...input];
+  let offset = 0;
+  if (args[0] === "--config") offset = 2;
+  const family = args[offset], operation = args[offset + 1];
+  if ((family === "flow" && operation === "run") || (family === "run" && operation?.startsWith("--"))) {
+    if (family === "flow") args.splice(offset, 2, "run", "create"); else args.splice(offset, 1, "run", "create");
+    const wfIndex = args.indexOf("--workflow"), fileIndex = args.indexOf("--workflow-file");
+    let stages = ["plan", "execute", "review", "decide"];
+    if (wfIndex >= 0) stages = LEGACY_STAGES[args[wfIndex + 1] ?? ""] ?? stages;
+    else if (fileIndex >= 0) {
+      try { const text = readFileSync(path.resolve(workspace, args[fileIndex + 1] ?? ""), "utf-8"); const raw = text.match(/^\s*stages\s*=\s*(\[[^\n]+\])/m)?.[1]; if (raw) stages = JSON.parse(raw); } catch {}
+    }
+    if (wfIndex < 0 && fileIndex < 0) args.splice(offset + 2, 0, "--workflow", "w-f43236a0");
+    const converted: string[] = [], seen = new Set<string>();
+    for (let i = 0; i < args.length; i += 1) {
+      const flag = args[i]!;
+      if (!["--plan", "--execute", "--verify", "--review", "--decide"].includes(flag)) { converted.push(flag); continue; }
+      const value = args[++i]!; const type = flag.slice(2); const targets = stages.flatMap((stage, index) => stage === type ? [node(stages, index)] : []);
+      if (!targets.length) { converted.push(flag, value); continue; }
+      for (const target of targets) { if (!seen.has(`${target}\0${value}`)) converted.push("--assign", `${target}=${value}`); seen.add(`${target}\0${value}`); }
+    }
+    return converted;
+  }
+  if (family === "flow" || family === "packet") {
+    args[offset] = "run";
+    if (operation === "run") args.splice(offset, 2, "run", "create");
+    for (let i = offset; i < args.length; i += 1) if (args[i] === "--stage") args[i] = "--node";
+    return args;
+  }
+  return args;
+}
+function node(stages: string[], index: number): string { const type = stages[index]!; const occurrence = stages.slice(0, index + 1).filter((item) => item === type).length; return occurrence === 1 ? type : `${type}_${occurrence}`; }

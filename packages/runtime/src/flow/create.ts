@@ -2,7 +2,6 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { runsDirectory } from "../packet/location.js";
 import {
-  BUILTIN_WORKFLOW_IDS,
   CURRENT_PACKET_SCHEMA_VERSION,
   CURRENT_SCHEMA_VERSION,
   DEFAULT_INVOCATION_TIMEOUT_SECONDS,
@@ -36,7 +35,6 @@ import {
   hasContextPolicy,
   prepareContextPolicyInput,
 } from "./context-policy.js";
-import { DEFAULT_STAGES } from "./state.js";
 import type {
   FailurePolicyConfig,
   FallbackRoutingConfig,
@@ -47,8 +45,8 @@ import type {
 import { resolveDisplayTitle } from "../display-title.js";
 import { resolveHostScope } from "../reviewer-sessions/scope.js";
 
-type TimeoutProvenance = "cli" | "preset_fallback" | "global_fallback" | "agent" | "system_default" | "current";
-type FallbackProvenance = "preset_fallback" | "global_fallback" | "none";
+type TimeoutProvenance = "cli" | "workflow_fallback" | "agent" | "system_default" | "current";
+type FallbackProvenance = "workflow_fallback" | "none";
 
 interface TimeoutResolution {
   seconds: number | null;
@@ -81,8 +79,13 @@ export async function createFlowRun(input: FlowRunInput, cwd = process.cwd()): P
   const effectiveInput = preparedContext
     ? { ...input, contextFiles: preparedContext.contextFiles }
     : input;
-  const stages = input.stages?.length ? input.stages : DEFAULT_STAGES;
+  if (!input.workflow || !input.stages?.length) throw new Error("workflow and its frozen stages are required");
+  const stages = input.stages;
   const stageNodes = deriveStageNodes(stages);
+  if (input.releaseGate) {
+    const decisions = stageNodes.filter((node) => node.type === "decide");
+    if (decisions.length !== 1 || stageNodes.at(-1)?.type !== "decide") throw new Error("release workflow must end with exactly one decide node");
+  }
   const assignmentResolution = resolveStageAssignments(input, stageNodes);
   const stageAssignments = assignmentResolution.assignments;
   const routingResolution = resolveExecutionRouting(input, stageNodes, stageAssignments);
@@ -121,11 +124,11 @@ export async function createFlowRun(input: FlowRunInput, cwd = process.cwd()): P
     timeout_provenance: routingResolution.timeoutProvenance,
     stages: [...stages],
     stage_nodes: stageNodes,
+    ...(input.requirements?.length ? { workflow_requirements: [...input.requirements] } : {}),
+    workflow_release_gate: Boolean(input.releaseGate),
     user_gate: Boolean(input.userGate || input.executionPolicy?.require_user_gate),
-    workflow: input.workflow ?? BUILTIN_WORKFLOW_IDS.GUIDED_DELIVERY,
+    workflow: input.workflow,
     ...(input.workflowSource ? { workflow_source: input.workflowSource } : {}),
-    ...(input.preset ? { preset: input.preset } : {}),
-    ...(input.presetSource ? { preset_source: input.presetSource } : {}),
     ...(input.contextPolicy && hasContextPolicy(input.contextPolicy)
       ? { resolved_context_policy: input.contextPolicy }
       : {}),
@@ -303,32 +306,6 @@ function resolveFailurePolicyForNode(
 ): StageFailurePolicy {
   const workflow = resolveWorkflowPolicy(input.workflowFailurePolicy, node);
   let policy = { ...workflow.policy };
-  for (const presetPolicy of [
-    input.presetFailurePolicy?.stage_types[node.type],
-    input.presetFailurePolicy?.nodes[node.id],
-  ]) {
-    if (!presetPolicy) {
-      continue;
-    }
-    if (
-      presetPolicy.mode !== undefined &&
-      policyStrictness(presetPolicy.mode) < policyStrictness(policy.mode)
-    ) {
-      throw new Error(
-        `stage_failure_policies.${node.id} preset policy cannot loosen workflow mode ${policy.mode} to ${presetPolicy.mode}`,
-      );
-    }
-    if (
-      presetPolicy.max_fallback_agents !== undefined &&
-      workflow.explicitMaxFallbackAgents !== undefined &&
-      presetPolicy.max_fallback_agents > workflow.explicitMaxFallbackAgents
-    ) {
-      throw new Error(
-        `stage_failure_policies.${node.id} preset max_fallback_agents cannot exceed workflow max_fallback_agents ${workflow.explicitMaxFallbackAgents}`,
-      );
-    }
-    policy = mergeFailurePolicy(policy, presetPolicy);
-  }
   if (policy.mode === "terminal") {
     return { mode: "terminal" };
   }
@@ -432,15 +409,13 @@ function fallbackAgentsForNode(
   input: FlowRunInput,
   node: StageNode,
 ): Array<{ agent: string; source: FallbackProvenance }> {
-  return [
-    ...presetFallbackAgentsForNode(input.presetFallback, node),
-    ...fallbackAgentsFromStageConfig(input.globalFallback, node.type, "global_fallback"),
-  ];
+  return workflowFallbackAgentsForNode(input.workflowFallback, node, "workflow_fallback");
 }
 
-function presetFallbackAgentsForNode(
+function workflowFallbackAgentsForNode(
   fallback: FallbackRoutingConfig | undefined,
   node: StageNode,
+  source: FallbackProvenance = "workflow_fallback",
 ): Array<{ agent: string; source: FallbackProvenance }> {
   if (!fallback) {
     return [];
@@ -448,16 +423,16 @@ function presetFallbackAgentsForNode(
   const nodeFallback = fallback.nodes?.[node.id];
   if (nodeFallback) {
     return [
-      ...agentEntries(nodeFallback.agents, "preset_fallback"),
+      ...agentEntries(nodeFallback.agents, source),
       ...(nodeFallback.inherit_stage_type === false
         ? []
-        : agentEntries(fallback.stage_types[node.type]?.agents, "preset_fallback")),
+        : agentEntries(fallback.stage_types[node.type]?.agents, source)),
       ...(nodeFallback.inherit_common === false
         ? []
-        : agentEntries(fallback.agents, "preset_fallback")),
+        : agentEntries(fallback.agents, source)),
     ];
   }
-  return fallbackAgentsFromStageConfig(fallback, node.type, "preset_fallback");
+  return fallbackAgentsFromStageConfig(fallback, node.type, source);
 }
 
 function fallbackAgentsFromStageConfig(
@@ -484,11 +459,9 @@ function agentEntries(
 
 function resolveFallbackAttempts(input: FlowRunInput, node: StageNode): number {
   return (
-    input.presetFallback?.nodes?.[node.id]?.max_attempts_per_agent
-    ?? input.presetFallback?.stage_types[node.type]?.max_attempts_per_agent
-    ?? input.presetFallback?.max_attempts_per_agent
-    ?? input.globalFallback?.stage_types[node.type]?.max_attempts_per_agent
-    ?? input.globalFallback?.max_attempts_per_agent
+    input.workflowFallback?.nodes?.[node.id]?.max_attempts_per_agent
+    ?? input.workflowFallback?.stage_types[node.type]?.max_attempts_per_agent
+    ?? input.workflowFallback?.max_attempts_per_agent
     ?? 1
   );
 }
@@ -501,14 +474,8 @@ function resolveFallbackTimeout(
   if (input.timeoutSeconds !== undefined) {
     return { seconds: input.timeoutSeconds, provenance: "cli" };
   }
-  const presetTimeout = fallbackTimeoutForNode(input.presetFallback, node);
-  if (presetTimeout !== undefined) {
-    return { seconds: presetTimeout, provenance: "preset_fallback" };
-  }
-  const globalTimeout = fallbackTimeoutForNode(input.globalFallback, node);
-  if (globalTimeout !== undefined) {
-    return { seconds: globalTimeout, provenance: "global_fallback" };
-  }
+  const workflowTimeout = fallbackTimeoutForNode(input.workflowFallback, node);
+  if (workflowTimeout !== undefined) return { seconds: workflowTimeout, provenance: "workflow_fallback" };
   const agentTimeout = agentTimeoutSeconds(input, agent);
   if (agentTimeout !== undefined) {
     return { seconds: agentTimeout, provenance: "agent" };
@@ -539,13 +506,11 @@ function fallbackProvenanceForNode(
   if (agents.length === 0) {
     return "none";
   }
-  if (hasPresetFallbackForNode(input.presetFallback, node)) {
-    return "preset_fallback";
-  }
-  return "global_fallback";
+  if (hasWorkflowFallbackForNode(input.workflowFallback, node)) return "workflow_fallback";
+  throw new Error(`fallback agents were resolved for ${node.id} without recorded provenance`);
 }
 
-function hasPresetFallbackForNode(
+function hasWorkflowFallbackForNode(
   fallback: FallbackRoutingConfig | undefined,
   node: StageNode,
 ): boolean {
@@ -657,7 +622,7 @@ function assignmentToml(
 ): string {
   const lines = [
     "schema_version = 1",
-    `workflow = ${JSON.stringify(input.workflow ?? BUILTIN_WORKFLOW_IDS.GUIDED_DELIVERY)}`,
+    `workflow = ${JSON.stringify(input.workflow)}`,
     `stages = [${stages.map((item) => JSON.stringify(item)).join(", ")}]`,
     "",
   ];
@@ -679,67 +644,16 @@ function assignmentToml(
 function resolveStageAssignments(
   input: FlowRunInput,
   stageNodes: StageNode[],
-): {
-  assignments: Record<string, string[]>;
-  provenance: Record<string, string>;
-} {
-  const legacyAssignments: Record<string, string[]> = {
-    plan: input.plan ? [input.plan] : [],
-    execute: input.execute ? [input.execute] : [],
-    review: [...input.review],
-    decide: input.decide ? [input.decide] : [],
-  };
-  const assignments: Record<string, string[]> = {};
-  const provenance: Record<string, string> = {};
+): { assignments: Record<string, string[]>; provenance: Record<string, string> } {
+  const assignments: Record<string, string[]> = {}, provenance: Record<string, string> = {};
   for (const node of stageNodes) {
-    const resolved = resolveStageAssignmentForNode(input, legacyAssignments, node);
-    validateResolvedPrimaryAssignment(node, resolved.agents, input.agentCapabilities);
-    assignments[node.id] = resolved.agents;
-    provenance[node.id] = resolved.provenance;
+    const agents = nonEmptyList(input.stageAssignments?.[node.id]);
+    if (!agents) throw new Error(`stage_assignments.${node.id} is required`);
+    validateResolvedPrimaryAssignment(node, agents, input.agentCapabilities);
+    assignments[node.id] = agents;
+    provenance[node.id] = "instance";
   }
   return { assignments, provenance };
-}
-
-function resolveStageAssignmentForNode(
-  input: FlowRunInput,
-  legacyAssignments: Record<string, string[]>,
-  node: StageNode,
-): {
-  agents: string[];
-  provenance: string;
-} {
-  const nodeAssignment = nonEmptyList(input.stageAssignments?.[node.id]);
-  if (nodeAssignment) {
-    return {
-      agents: nodeAssignment,
-      provenance: input.preset ? "preset_assignment" : "cli",
-    };
-  }
-  const stageAssignment = nonEmptyList(input.stageAssignments?.[node.type]);
-  if (stageAssignment) {
-    return { agents: stageAssignment, provenance: "cli" };
-  }
-  const legacyAssignment = nonEmptyList(legacyAssignments[node.type]);
-  if (legacyAssignment) {
-    return { agents: legacyAssignment, provenance: "workflow_defaults" };
-  }
-  const presetStageDefault = nonEmptyList(input.presetDefaultStageAgents?.stage_types[node.type]?.agents);
-  if (presetStageDefault) {
-    return { agents: presetStageDefault, provenance: "preset_stage_default" };
-  }
-  const presetCommonDefault = nonEmptyList(input.presetDefaultStageAgents?.agents);
-  if (presetCommonDefault) {
-    return { agents: presetCommonDefault, provenance: "preset_common_default" };
-  }
-  const globalStageDefault = nonEmptyList(input.globalDefaultStageAgents?.stage_types[node.type]?.agents);
-  if (globalStageDefault) {
-    return { agents: globalStageDefault, provenance: "global_stage_default" };
-  }
-  const globalCommonDefault = nonEmptyList(input.globalDefaultStageAgents?.agents);
-  if (globalCommonDefault) {
-    return { agents: globalCommonDefault, provenance: "global_common_default" };
-  }
-  return { agents: [], provenance: "unresolved" };
 }
 
 function nonEmptyList(value: string[] | undefined): string[] | undefined {

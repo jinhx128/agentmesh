@@ -10,39 +10,13 @@ import {
   agentsUpdate,
 } from "./commands/agents.js";
 import { call } from "./commands/call.js";
+import { runCommand } from "./commands/run.js";
 import { callsMark, callsSelect } from "./commands/calls.js";
 import { cliDetect } from "./commands/cli-detect.js";
 import { correctionAdd, correctionList, correctionSupersede } from "./commands/correction.js";
 import { doctor } from "./commands/doctor.js";
-import {
-  flowAttach,
-  flowDispatch,
-  flowEventsCommand,
-  flowPrompt,
-  flowResume,
-  flowRetry,
-  flowRun,
-  flowStatusCommand,
-  workflowRun,
-} from "./commands/flow.js";
 import { init } from "./commands/init.js";
 import { mcpAdd, mcpInventory, mcpList, mcpRemove } from "./commands/mcp.js";
-import {
-  packetArtifacts,
-  packetCompatibility,
-  packetEvents,
-  packetStatus,
-  packetValidate,
-} from "./commands/packet.js";
-import {
-  presetAdd,
-  presetDoctor,
-  presetInit,
-  presetList,
-  presetRemove,
-  presetShow,
-  presetUpdate,
-} from "./commands/preset.js";
 import { releaseCheckSummary } from "./commands/release-check.js";
 import { reviewersList } from "./commands/reviewers.js";
 import { sessionsCommand } from "./commands/sessions.js";
@@ -50,7 +24,6 @@ import { skillExport, skillInstall, skillShow, skillVerify } from "./commands/sk
 import { specCheck } from "./commands/spec.js";
 import { studio } from "./commands/studio.js";
 import { conversationsCommand, openWorkspaceCommand } from "./commands/conversations.js";
-import { readArtifactCommand } from "./commands/conversations.js";
 import { routeCliExecution, serviceCommand } from "./commands/service.js";
 import { updateCommand } from "./commands/update.js";
 import { versionCommand } from "./commands/version.js";
@@ -99,28 +72,18 @@ const COMMAND_USAGE_LINES = [
   "correction add --scope <scope> --statement <text> [--id <id>] [--source <source>] [--owner <owner>] [--json]",
   "correction list [--status <active|superseded>] [--scope <scope>] [--json]",
   "correction supersede <correction-id> --statement <text> [--scope <scope>] [--id <replacement-id>] [--source <source>] [--owner <owner>] [--json]",
-  "run [--workflow <id>|--workflow-file <path>] --plan <id> --execute <id> [--verify <id>] --review <id> --decide <id> --task <text> [--task-file <path>] [--title <title>] [--run-id <id>] [--timeout-seconds <n>] [--review-session-mode <auto|interactive_continuous|independent>] [--host-kind <host-kind>] [--conversation-scope <amscope_v1:uuid>] [--user-gate] [--context-file <path> ...] [--diff-file <path>] [--verification-file <path>] [--scope <pathspec> ...] [--mcp-resource <server-id>:<resource-uri> ...] [--include-spec] [--exclude-correction <id> ...]",
-  "flow run [--workflow <id>|--workflow-file <path>] --plan <id> --execute <id> [--verify <id>] --review <id> --decide <id> --task <text> [--task-file <path>] [--title <title>] [--run-id <id>] [--timeout-seconds <n>] [--review-session-mode <auto|interactive_continuous|independent>] [--host-kind <host-kind>] [--conversation-scope <amscope_v1:uuid>] [--user-gate] [--context-file <path> ...] [--diff-file <path>] [--verification-file <path>] [--scope <pathspec> ...] [--mcp-resource <server-id>:<resource-uri> ...] [--include-spec] [--exclude-correction <id> ...]",
-  "flow dispatch <run> --stage <stage|all> [--timeout-secs <n>]",
-  "flow retry <run> [--stage <stage>] [--timeout-secs <n>]",
-  "flow resume <run> [--stage <stage>] [--timeout-secs <n>]",
-  "flow status <run> [--json]",
-  "flow events <run> [--json]",
-  "flow prompt <run> --stage <stage>",
-  "flow attach <run> --stage <stage> [--text <text>|--file <path>] [--agent <id-or-current>]",
-  "packet validate <run> [--json]",
-  "packet compatibility [--json]",
-  "packet status <run> [--json]",
-  "packet events <run> [--json]",
-  "packet artifacts <run> [--json]",
-  "packet read <run> --workspace-id <id> --path <relative-artifact> [--json]",
-  "preset list [--json]",
-  "preset show <preset-id> [--json]",
-  "preset init --workflow <workflow-id>",
-  "preset add <preset-file>",
-  "preset update <preset-id> <preset-file>",
-  "preset remove <preset-id>",
-  "preset doctor <preset-id> [--json]",
+  "run create --workflow <id>|--workflow-file <path> [--require reproduce|verify|handoff ...] [--assign <node>=<agent> ...] --task <text>|--task-file <path> [--title <title>] [--run-id <id>] [--timeout-seconds <n>] [--review-session-mode <auto|interactive_continuous|independent>] [--host-kind <host-kind>] [--conversation-scope <amscope_v1:uuid>] [--user-gate] [--context-file <path> ...] [--diff-file <path>] [--verification-file <path>] [--scope <pathspec> ...] [--mcp-resource <server-id>:<resource-uri> ...] [--include-spec] [--exclude-correction <id> ...]",
+  "run dispatch <run> --node <node|all> [--timeout-secs <n>]",
+  "run retry <run> [--node <node>] [--timeout-secs <n>]",
+  "run resume <run> [--node <node>] [--timeout-secs <n>]",
+  "run status <run> [--json]",
+  "run events <run> [--json]",
+  "run prompt <run> --node <node>",
+  "run attach <run> --node <node> [--text <text>|--file <path>] [--agent <id-or-current>]",
+  "run validate <run> [--json]",
+  "run validate --workspace [--json]",
+  "run artifacts <run> [--json]",
+  "run read <run> --workspace-id <id> --path <relative-artifact> [--json]",
   "workflows list [--json]",
   "workflows show <workflow-id> [--json]",
   "workflows add <workflow-file>",
@@ -174,8 +137,11 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     if (command === "conversations") return await conversationsCommand([subcommand, ...rest].filter((a): a is string => Boolean(a)));
     if (command === "workspaces" && subcommand === "open") return await openWorkspaceCommand(rest);
     if (command === "workspaces" && process.env.AGENTMESH_RUNTIME_WORKER !== "1") return await workspaceClientCommand([subcommand, ...rest].filter((arg): arg is string => Boolean(arg)));
-    if (command === "packet" && subcommand === "read") return await readArtifactCommand(rest);
-    if (["call", "run", "flow", "calls", "packet", "release-check"].includes(command)) {
+    if (["flow", "packet", "preset"].includes(command)) {
+      console.error(`REMOVED_COMMAND: ${command} 已移除；请使用 agentmesh run 或 agentmesh call`);
+      return 2;
+    }
+    if (["call", "run", "calls", "release-check"].includes(command)) {
       const known = new Set(COMMAND_USAGE_LINES.filter(line => line.startsWith(command + " ")).flatMap(line => line.match(/--[a-z-]+/g) ?? []));
       for (let i = 1; i < parsed.args.length; i++) {
         const arg = parsed.args[i];
@@ -238,70 +204,7 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
       return correctionSupersede(rest);
     }
     if (command === "run") {
-      return workflowRun(
-        [subcommand, ...rest].filter((arg): arg is string => Boolean(arg)),
-        parsed.configPath,
-      );
-    }
-    if (command === "flow" && subcommand === "run") {
-      return flowRun(rest, parsed.configPath);
-    }
-    if (command === "flow" && subcommand === "dispatch") {
-      return flowDispatch(rest, parsed.configPath);
-    }
-    if (command === "flow" && subcommand === "retry") {
-      return flowRetry(rest, parsed.configPath);
-    }
-    if (command === "flow" && subcommand === "resume") {
-      return flowResume(rest, parsed.configPath);
-    }
-    if (command === "flow" && subcommand === "status") {
-      return flowStatusCommand(rest);
-    }
-    if (command === "flow" && subcommand === "events") {
-      return flowEventsCommand(rest);
-    }
-    if (command === "flow" && subcommand === "prompt") {
-      return flowPrompt(rest);
-    }
-    if (command === "flow" && subcommand === "attach") {
-      return flowAttach(rest);
-    }
-    if (command === "packet" && subcommand === "validate") {
-      return packetValidate(rest);
-    }
-    if (command === "packet" && subcommand === "compatibility") {
-      return packetCompatibility(rest);
-    }
-    if (command === "packet" && subcommand === "status") {
-      return packetStatus(rest);
-    }
-    if (command === "packet" && subcommand === "events") {
-      return packetEvents(rest);
-    }
-    if (command === "packet" && subcommand === "artifacts") {
-      return packetArtifacts(rest);
-    }
-    if (command === "preset" && subcommand === "list") {
-      return presetList(rest, parsed.configPath);
-    }
-    if (command === "preset" && subcommand === "show") {
-      return presetShow(rest, parsed.configPath);
-    }
-    if (command === "preset" && subcommand === "init") {
-      return presetInit(rest, parsed.configPath);
-    }
-    if (command === "preset" && subcommand === "add") {
-      return presetAdd(rest, parsed.configPath);
-    }
-    if (command === "preset" && subcommand === "update") {
-      return presetUpdate(rest, parsed.configPath);
-    }
-    if (command === "preset" && subcommand === "remove") {
-      return presetRemove(rest, parsed.configPath);
-    }
-    if (command === "preset" && subcommand === "doctor") {
-      return presetDoctor(rest, parsed.configPath);
+      return runCommand([subcommand, ...rest].filter((arg): arg is string => Boolean(arg)), parsed.configPath);
     }
     if (command === "workflows" && subcommand === "list") {
       return workflowsList(rest, parsed.configPath);

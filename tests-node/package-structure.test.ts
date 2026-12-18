@@ -163,7 +163,7 @@ test("public docs describe reviewer session reuse without overclaiming adapters"
     ]) {
       assert.ok(content.includes(requiredContract), `${label} missing reviewer session contract: ${requiredContract}`);
     }
-    assert.match(content, /flow resume[\s\S]*Run[\s\S]*Reviewer Session/i);
+    assert.match(content, /run resume[\s\S]*Run[\s\S]*Reviewer Session/i);
   }
 });
 
@@ -591,7 +591,8 @@ test("public read SDK is promoted with read-only boundaries and real consumers",
   );
   assert.match(studioPacketBrowser, /@agentmesh\/sdk/);
   assert.match(cliAgents, /@agentmesh\/sdk/);
-  assert.match(cliWorkflows, /@agentmesh\/sdk/);
+  assert.match(cliWorkflows, /@agentmesh\/runtime\/src\/workflow\/mutations/);
+  assert.doesNotMatch(cliWorkflows, /@agentmesh\/sdk/);
 });
 
 test("MCP server and UI package follow-ups stay deferred without real consumers", () => {
@@ -705,7 +706,7 @@ test("Studio React frontend has Vite build wiring and stays behind App Server AP
       content,
       /\b(runStudioMutation|studioMutationCommand|writeFileSync|appendFileSync|spawn|spawnSync)\b/,
     );
-    if (!["app/browser-storage.ts", "features/workspaces/storage.ts", "features/workspaces/ReplyDisplayPreference.tsx"].includes(file)) assert.doesNotMatch(content, /\b(localStorage|sessionStorage|indexedDB)\b/);
+    if (!["app/browser-storage.ts", "features/workspaces/storage.ts", "features/workspaces/WorkspaceClient.tsx", "features/workspaces/ReplyDisplayPreference.tsx"].includes(file)) assert.doesNotMatch(content, /\b(localStorage|sessionStorage|indexedDB)\b/);
     assert.doesNotMatch(content, /\b(127\.0\.0\.1|localhost):\d+\b|:4777\b/);
   }
 });

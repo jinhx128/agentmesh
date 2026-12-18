@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { BUILTIN_WORKFLOW_IDS } from "@agentmesh/core";
+import { BUILTIN_WORKFLOW_IDS, isReleaseGateWorkflow } from "@agentmesh/core";
 import {
   appendEvent,
   loadArtifacts,
@@ -128,6 +128,9 @@ export function attachStageArtifact(
     const fileName = stageArtifactFile(status, stage);
     const artifactPath = canonicalStageOutputPath(runDir, status, stage);
     protectCompletedArtifact(status, stage, artifactPath);
+    if (node.type === "verify" && !content.trim()) {
+      throw new Error(`verification report must not be empty: ${node.id}`);
+    }
     writeFileAtomic(artifactPath, `${content.trimEnd()}\n`);
     recordArtifact(runDir, stageArtifactName(status, stage), artifactPath, "markdown", stage, agent);
     appendEvent(runDir, "artifact.written", {
@@ -405,6 +408,9 @@ function startStage(runDir: string, stage: string, agents: string[]): void {
 
 function completeStage(runDir: string, stage: string, agent: string): void {
   const status = loadStatus(runDir);
+  assertRequiredEvidence(status, stage, runDir);
+  const node = stageNodeForId(status, stage);
+  if (isReleaseGateWorkflow(status) && stageNodes(status).at(-1)?.id === node.id && !status.release_verdict?.value) throw new Error("release decision must contain exactly one valid Verdict line");
   const now = touchStatus(status);
   const existingTiming = status.stage_timing[stage];
   const startedAt = existingTiming.started_at ?? now;
@@ -433,6 +439,23 @@ function completeStage(runDir: string, stage: string, agent: string): void {
   }
   saveStatus(runDir, status);
   appendStageEvent(runDir, "stage.completed", status, stage, { agent });
+}
+
+function assertRequiredEvidence(status: PacketStatus, stage: string, runDir: string): void {
+  const node = stageNodeForId(status, stage);
+  const verificationNodes = stageNodes(status).filter((candidate) => candidate.type === "verify");
+  if (node.type === "verify") {
+    const report = canonicalStageOutputPath(runDir, status, node.id);
+    if (!existsSync(report)) throw new Error(`verification report is missing: ${node.id}`);
+    if (!readOptional(report).trim()) throw new Error(`verification report must not be empty: ${node.id}`);
+  }
+  if (node.type === "review") {
+    for (const verification of verificationNodes) {
+      const report = canonicalStageOutputPath(runDir, status, verification.id);
+      if (!existsSync(report)) throw new Error(`cannot complete review before verification evidence exists: ${verification.id}`);
+      if (!readOptional(report).trim()) throw new Error(`cannot complete review with an empty verification report: ${verification.id}`);
+    }
+  }
 }
 
 function failStage(
@@ -1523,7 +1546,7 @@ function synthesisBaseSections(
   cwd: string,
 ): string[] {
   const node = stageNodeForId(status, stage);
-  if (status.workflow === BUILTIN_WORKFLOW_IDS.RELEASE_CHECK && (node.type === "review" || node.type === "decide")) {
+  if (isReleaseGateWorkflow(status) && (node.type === "review" || node.type === "decide")) {
     refreshReleaseEvidenceSummary(runDir, status);
   }
   const request = readOptional(path.join(runDir, "request.md"));
@@ -1559,7 +1582,7 @@ function synthesisBaseSections(
   if (releaseSummary.trim()) {
     sections.push("## Release Summary", "", releaseSummaryPromptContent(releaseSummary), "");
   }
-  if (status.workflow === BUILTIN_WORKFLOW_IDS.RELEASE_CHECK && (node.type === "review" || node.type === "decide")) {
+  if (isReleaseGateWorkflow(status) && (node.type === "review" || node.type === "decide")) {
     sections.push(
       "## Release Check Contract",
       "",

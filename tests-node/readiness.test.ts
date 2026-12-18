@@ -1353,7 +1353,7 @@ test("doctor CLI reports duplicate workflow registry diagnostics", () => {
   writeExecutable(commandPath, "#!/usr/bin/env bash\nexit 0\n");
   writeCommandConfig(configPath, commandPath);
   writeFileSync(
-    path.join(workflowDir, "w-7db15660.toml"),
+    path.join(workflowDir, "w-f43236a0.toml"),
     [
       "schema_version = 1",
       "workflow_recipe_version = 1",
@@ -1376,7 +1376,7 @@ test("doctor CLI reports duplicate workflow registry diagnostics", () => {
   assert.equal(result.status, 1);
   const payload = JSON.parse(result.stdout);
   assert.equal(payload.diagnostics[0].classification, "workflow_registry_error");
-  assert.match(payload.diagnostics[0].message, /duplicate workflow id 'w-7db15660'/);
+  assert.match(payload.diagnostics[0].message, /built-in workflow id cannot be used by a user or temporary file/);
 });
 
 test("doctor CLI reports MCP server diagnostics", () => {

@@ -234,7 +234,7 @@ export async function dispatchRuntimeCliCommand(
   configPath?: string,
   identity: { requestId?: string; conversationId?: string; workItemId?: string } = {},
 ): Promise<RuntimeCliWorkerResult> {
-  if (!["call", "run", "flow.run", "flow.dispatch", "flow.retry", "flow.resume", "flow.attach", "flow.prompt", "flow.status", "flow.events", "calls.mark", "calls.select", "packet.validate", "packet.status", "packet.events", "packet.artifacts", "release-check.summary"].includes(command)) {
+  if (!["call", "run.create", "run.dispatch", "run.retry", "run.resume", "run.attach", "run.prompt", "run.status", "run.events", "run.validate", "run.artifacts", "calls.mark", "calls.select", "release-check.summary"].includes(command)) {
     throw new Error("Runtime CLI command is not allowlisted.");
   }
   return requestRuntimeService(endpoint, {

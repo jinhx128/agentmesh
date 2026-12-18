@@ -55,8 +55,8 @@ const SETTINGS_TABS: Array<{
   { id: "general", labelKey: "general" },
   { id: "resources", labelKey: "resources" },
   { id: "advanced", labelKey: "advanced" },
-  { id: "about", labelKey: "about" },
   { id: "skills", labelKey: "agentSkill" },
+  { id: "about", labelKey: "about" },
   { id: "manual", labelKey: "manual" },
 ];
 

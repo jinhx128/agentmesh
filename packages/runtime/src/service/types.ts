@@ -41,7 +41,10 @@ export interface RuntimeServiceImpact extends RuntimeServiceIdentity, RuntimeWor
   stopping: boolean;
   build?: RuntimeBuild;
 }
-export type RuntimeCliWorkerCommand = "call" | "run" | "flow.run" | "flow.dispatch" | "flow.retry" | "flow.resume" | "flow.attach" | "flow.prompt" | "flow.status" | "flow.events" | "calls.mark" | "calls.select" | "packet.validate" | "packet.status" | "packet.events" | "packet.artifacts" | "release-check.summary";
+export type RuntimeCliWorkerCommand =
+  | "call" | "run.create" | "run.dispatch" | "run.retry" | "run.resume"
+  | "run.attach" | "run.prompt" | "run.status" | "run.events" | "run.validate" | "run.artifacts"
+  | "calls.mark" | "calls.select" | "release-check.summary";
 export interface RuntimeCliWorkerResult { stdout: string; stderr: string; exitCode: number | null; truncated: boolean; status?: "completed" | "cancelled" | "unknown"; code?: string }
 export interface EnsureRuntimeServiceOptions extends RuntimeServiceLocation {
   entrypoint: string;

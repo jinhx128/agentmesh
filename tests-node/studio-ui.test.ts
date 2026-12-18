@@ -50,13 +50,6 @@ import {
   type StudioWorkflowLifecycleResponse,
 } from "../apps/studio-web/src/api/workflows.js";
 import {
-  submitStudioPresetCreate,
-  submitStudioPresetDelete,
-  submitStudioPresetUpdate,
-  type StudioPresetLifecycleOperation,
-  type StudioPresetLifecycleResponse,
-} from "../apps/studio-web/src/api/presets.js";
-import {
   closeStudioReviewerSession,
   deleteStudioRun,
   loadStudioArtifactPreview,
@@ -91,15 +84,8 @@ import {
 } from "../apps/studio-web/src/app/status-labels.js";
 import { StudioThemeProvider } from "../apps/studio-web/src/app/StudioThemeProvider.js";
 import { CatalogView, type CatalogViewState } from "../apps/studio-web/src/features/catalog/CatalogView.js";
-import {
-  PresetManualFieldsForm,
-  TomlRegistrationFields,
-  WorkflowManualFieldsForm,
-} from "../apps/studio-web/src/features/catalog/ManualFieldsForms.js";
-import {
-  buildPresetTomlFromManualFields,
-  buildWorkflowTomlFromManualFields,
-} from "../apps/studio-web/src/features/catalog/manual-fields.js";
+import { TomlRegistrationFields, WorkflowManualFieldsForm } from "../apps/studio-web/src/features/catalog/ManualFieldsForms.js";
+import { buildWorkflowTomlFromManualFields } from "../apps/studio-web/src/features/catalog/manual-fields.js";
 import {
   AgentEditForm,
   AgentLifecyclePanel,
@@ -668,7 +654,7 @@ test("Catalog view renders Mantine tabs, cards, diagnostics and states", () => {
   assert.match(loaded, /settings-resource-page/);
   assert.match(loaded, /Agents · 2/);
   assert.match(loaded, /Workflows · 2/);
-  assert.match(loaded, /Presets · 1/);
+  assert.doesNotMatch(loaded, /Presets · 1/);
   assert.match(loaded, /MCP · 1/);
   assert.match(loaded, /data-studio-section="agent-tool-groups"/);
   assert.match(loaded, /data-agent-tool="claude-code-cli"/);
@@ -760,80 +746,20 @@ test("Catalog view renders Mantine tabs, cards, diagnostics and states", () => {
   assert.match(catalogSource, /<MultiSelect[\s\S]*data-studio-section="workflow-stage-select"/);
   assert.match(catalogSource, /WORKFLOW_STAGE_OPTIONS[\s\S]*workflowStageLabel\(stage\)/);
   assert.match(catalogSource, /workflowStageListLabel\(workflow\.stages\)/);
-  assert.match(catalogSource, /workflowStageLabel\(stageId\)/);
   assert.match(agentLifecyclePanelSource, /workflowStageLabel\(value\)/);
   assert.doesNotMatch(catalogSource, /scopeFixedPathHint|scopeAutoPathHint|importSourceHint/);
 
-  const loadedPresets = renderReactCatalog({
-    status: "ready",
-    catalog: studioCatalogFixture(),
-  }, undefined, "presets");
-  assert.match(loadedPresets, /data-studio-section="preset-create-open"/);
-  assert.match(loadedPresets, /创建 Preset/);
-  assert.match(loadedPresets, /data-preset-action="edit"/);
-  assert.match(loadedPresets, /data-preset-action="delete"/);
-  assert.match(loadedPresets, /studio-resource-card-layout/);
-  assert.match(loadedPresets, /studio-resource-card-main/);
-  assert.match(loadedPresets, /studio-resource-card-actions/);
-  const presetCreateFields = renderTomlRegistrationFields("preset-create", "创建 Preset");
-  assert.doesNotMatch(presetCreateFields, /保存到/);
-  assert.match(presetCreateFields, /导入来源/);
-  assert.match(presetCreateFields, /data-studio-section="preset-create-source-mode"/);
-  assert.match(presetCreateFields, />选择 TOML</);
-  assert.match(presetCreateFields, />手动填写</);
-  assert.ok(presetCreateFields.indexOf(">手动填写<") < presetCreateFields.indexOf(">选择 TOML<"));
-  assert.match(presetCreateFields, /data-studio-section="preset-create-manual-placeholder"/);
-  assert.doesNotMatch(presetCreateFields, /选择要导入的 TOML 文件/);
-  assert.doesNotMatch(presetCreateFields, /保存文件夹|配置目录固定|scope 自动决定/);
-  assert.doesNotMatch(presetCreateFields, />项目目录</);
-  assert.doesNotMatch(presetCreateFields, /保存路径由项目或用户 scope 自动决定/);
-  assert.doesNotMatch(presetCreateFields, /placeholder="\.\/presets\/review-duo\.toml"/);
-  const presetManualFields = renderPresetManualFields();
-  assert.match(presetManualFields, />名称</);
-  assert.match(presetManualFields, />说明</);
-  assert.doesNotMatch(presetManualFields, />Preset 名称</);
-  assert.doesNotMatch(presetManualFields, />Preset 说明</);
-  assert.match(presetManualFields, />关联 Workflow</);
-  assert.match(presetManualFields, />计划</);
-  assert.match(presetManualFields, />决策</);
-  const copySource = readFileSync(path.resolve("apps/studio-web/src/app/copy.ts"), "utf-8");
-  assert.doesNotMatch(catalogSource, /StudioPresetScope/);
-  assert.doesNotMatch(catalogSource, /aria-label=\{t\("presetId"\)\}/);
-  assert.doesNotMatch(catalogSource, /aria-label=\{t\("workflowId"\)\}/);
-  assert.match(catalogSource, /aria-label=\{t\("presetName"\)\}/);
-  assert.match(catalogSource, /data-studio-section="preset-workflow-select"/);
-  assert.match(catalogSource, /data-studio-section="preset-default-agents-select"/);
-  assert.match(catalogSource, /data-studio-section=\{`preset-stage-\$\{stageId\}-agents-select`\}/);
-  assert.match(catalogSource, /data-studio-section="preset-default-agents-select"[\s\S]*maxValues=\{MAX_FANOUT_AGENTS\}/);
-  assert.match(catalogSource, /maxValues=\{maxAgentsForStageAssignment\(stageId\)\}/);
-  assert.match(catalogSource, /stageId === "execute" \|\| stageId\.startsWith\("execute_"\)/);
-  assert.match(catalogSource, /data-studio-section="workflow-edit-modal"/);
-  assert.match(catalogSource, /data-studio-section="preset-edit-modal"/);
-  assert.match(catalogSource, /data-workflow-action="edit"/);
-  assert.match(catalogSource, /data-studio-section="delete-confirmation-modal"/);
-  assert.match(catalogSource, /data-studio-section="confirm-delete-action"/);
-  assert.match(catalogSource, /data-workflow-action="delete"/);
-  assert.match(catalogSource, /data-preset-action="delete"/);
-  assert.match(catalogSource, /setDeleteConfirmation\(\{[\s\S]*kind: "Agent"/);
-  assert.match(catalogSource, /setDeleteConfirmation\(\{[\s\S]*kind: "Workflow"/);
-  assert.match(catalogSource, /setDeleteConfirmation\(\{[\s\S]*kind: "Preset"/);
-  assert.doesNotMatch(catalogSource, /review = claude-reviewer\\ndecide = codex-gpt-5-5/);
-  assert.match(copySource, /presetName: "名称"/);
-  assert.match(copySource, /presetDescription: "说明"/);
-  assert.doesNotMatch(copySource, /保存文件夹|配置目录固定|scope 自动决定/);
-  assert.match(loadedPresets, /Review Duo/);
-  assert.match(loadedPresets, /review-duo/);
-  assert.match(loadedPresets, /w-9d94d0db · user/);
-  assert.match(loadedPresets, /审查: Claude Opus 4\.7 High · 决策: current/);
-  assert.doesNotMatch(loadedPresets, /review: Claude Opus 4\.7 High · decide: current/);
-  assert.doesNotMatch(loadedPresets, /review: claude-claude-opus-4-7/);
+  const loadedCatalog = renderReactCatalog({ status: "ready", catalog: studioCatalogFixture() });
+  assert.doesNotMatch(loadedCatalog, /创建 Preset/);
+  assert.doesNotMatch(loadedCatalog, /data-preset-action/);
+  assert.match(loadedCatalog, /Workflow/);
 
   assert.match(renderReactCatalog({ status: "loading" }), /正在加载资源/);
   assert.match(renderReactCatalog({ status: "error", message: "Authentication required" }), /无法加载资源/);
   assert.match(
     renderReactCatalog({
       status: "ready",
-      catalog: { agents: [], workflows: [], presets: [], mcpServers: [], diagnostics: [] },
+      catalog: { agents: [], workflows: [], mcpServers: [], diagnostics: [] },
     }),
     /暂无 Agents。/,
   );
@@ -1082,9 +1008,9 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.doesNotMatch(settingsResources, />环境</);
   assert.ok(settingsResources.indexOf(">通用") < settingsResources.indexOf(">资源"));
   assert.ok(settingsResources.indexOf(">资源") < settingsResources.indexOf(">高级"));
-  assert.ok(settingsResources.indexOf(">高级") < settingsResources.indexOf(">关于"));
-  assert.ok(settingsResources.indexOf(">关于") < settingsResources.indexOf(">Agent Skill"));
-  assert.ok(settingsResources.indexOf(">Agent Skill") < settingsResources.indexOf(">使用手册"));
+  assert.ok(settingsResources.indexOf(">高级") < settingsResources.indexOf(">Agent Skill"));
+  assert.ok(settingsResources.indexOf(">Agent Skill") < settingsResources.indexOf(">关于"));
+  assert.ok(settingsResources.indexOf(">关于") < settingsResources.indexOf(">使用手册"));
   assert.match(settingsResources, /settings-section-tabs-vertical/);
   assert.match(settingsResources, /orientation="vertical"|data-orientation="vertical"/);
   assert.match(settingsResources, /data-studio-section="settings-resource-workspace"/);
@@ -1103,18 +1029,8 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.match(settingsAdvanced, /data-studio-section="advanced-settings"/);
   assert.match(settingsAdvanced, /用户默认值/);
   assert.match(settingsAdvanced, /用户配置/);
-  assert.match(settingsAdvanced, /Codex GPT-5\.5/);
-  assert.doesNotMatch(settingsAdvanced, /Codex GPT-5\.5 · codex-gpt-5-5/);
-  assert.match(settingsAdvanced, /fallback-codex/);
   assert.match(settingsAdvanced, /data-studio-section="advanced-settings-tabs"/);
   assert.match(settingsAdvanced, /data-studio-section="advanced-user-defaults-tab"/);
-  assert.match(settingsAdvanced, /data-studio-section="advanced-stage-defaults-tab"/);
-  assert.match(settingsAdvanced, /data-studio-section="advanced-fallback-tab"/);
-  assert.match(settingsAdvanced, /data-studio-section="advanced-default-agents-select"/);
-  assert.match(settingsAdvanced, /阶段默认 Agent/);
-  assert.match(settingsAdvanced, /data-studio-section="advanced-stage-plan-default-agents-select"/);
-  assert.match(settingsAdvanced, /data-studio-section="advanced-stage-execute-default-agents-select"/);
-  assert.match(settingsAdvanced, /data-studio-section="advanced-fallback-agents-select"/);
   assert.match(settingsAdvanced, /data-studio-section="advanced-allow-auto-dispatch-help"/);
   assert.match(settingsAdvanced, /data-studio-section="advanced-require-user-gate-help"/);
   assert.match(settingsAdvanced, /自动分发/);
@@ -1124,22 +1040,11 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   const advancedSettingsSource = readFileSync(path.resolve("apps/studio-web/src/features/settings/AdvancedSettingsPanel.tsx"), "utf-8");
   assert.match(advancedSettingsSource, /<Tabs[\s\S]*value=\{advancedTab\}[\s\S]*keepMounted[\s\S]*keepMountedMode="display-none"[\s\S]*data-studio-section="advanced-settings-tabs"/);
   assert.match(advancedSettingsSource, /meta=\{t\(ADVANCED_TAB_META\[advancedTab\]\)\}/);
-  assert.match(advancedSettingsSource, /<Tabs\.Tab value="stage-defaults">\{t\("stageDefaultAgents"\)\}<\/Tabs\.Tab>/);
-  assert.match(advancedSettingsSource, /<Tabs\.Tab value="fallback">\{t\("fallbackSettings"\)\}<\/Tabs\.Tab>/);
-  assert.match(advancedSettingsSource, /data-studio-section="advanced-default-agents-select"[\s\S]*maxValues=\{MAX_FANOUT_AGENTS\}/);
-  assert.match(advancedSettingsSource, /data-studio-section=\{`advanced-stage-\$\{stage\}-default-agents-select`\}/);
-  assert.match(advancedSettingsSource, /stage_types: stageDefaultAgentsRequest\(stageDefaultAgents\)/);
-  assert.match(advancedSettingsSource, /maxAgentsForStageDefaults\(stage\)/);
-  assert.match(advancedSettingsSource, /return stage === "execute" \? MAX_EXECUTE_AGENTS : MAX_FANOUT_AGENTS;/);
-  assert.match(advancedSettingsSource, /data-studio-section="advanced-fallback-agents-select"[\s\S]*maxValues=\{MAX_FALLBACK_AGENTS\}/);
-  assert.match(advancedSettingsSource, /setDefaultAgents\(limitSelection\(value, MAX_FANOUT_AGENTS\)\)/);
-  assert.match(advancedSettingsSource, /setFallbackAgents\(limitSelection\(value, MAX_FALLBACK_AGENTS\)\)/);
+  assert.doesNotMatch(advancedSettingsSource, /advanced-stage-defaults-tab|advanced-fallback-tab|advanced-default-agents-select/);
   assert.match(advancedSettingsSource, /function sanitizeIntegerText\(value: string\): string/);
   assert.match(advancedSettingsSource, /return value\.replace\(\/\\D\/g, ""\);/);
   assert.match(advancedSettingsSource, /setRetryAttempts\(sanitizeIntegerText\(event\.currentTarget\.value\)\)/);
   assert.match(advancedSettingsSource, /setAdapterTimeout\(sanitizeIntegerText\(event\.currentTarget\.value\)\)/);
-  assert.match(advancedSettingsSource, /setFallbackAttempts\(sanitizeIntegerText\(event\.currentTarget\.value\)\)/);
-  assert.match(advancedSettingsSource, /setFallbackTimeout\(sanitizeIntegerText\(event\.currentTarget\.value\)\)/);
   assert.match(advancedSettingsSource, /pattern="\[0-9\]\*"/);
   assert.match(advancedSettingsSource, /"advanced-allow-auto-dispatch-help"/);
   assert.match(advancedSettingsSource, /"advanced-require-user-gate-help"/);
@@ -1171,9 +1076,7 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.match(catalogViewSource, /studioMutationError/);
   assert.doesNotMatch(catalogViewSource, /formatWorkflowLifecycleOperation|formatPresetLifecycleOperation/);
   const workflowCreateModalSource = catalogViewSource.match(/data-studio-section="workflow-create-modal"[\s\S]*?<\/Modal>/)?.[0] ?? "";
-  const presetCreateModalSource = catalogViewSource.match(/data-studio-section="preset-create-modal"[\s\S]*?<\/Modal>/)?.[0] ?? "";
   assert.match(workflowCreateModalSource, /errorMessage \? <Alert/);
-  assert.match(presetCreateModalSource, /errorMessage \? <Alert/);
   assert.match(agentLifecycleSource, /onLoadAgentModels/);
   assert.match(agentLifecycleSource, /loadAgentModelOptionCache/);
   assert.match(agentLifecycleSource, /<AgentEditForm[\s\S]*opened=\{opened\}/);
@@ -1222,10 +1125,6 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.doesNotMatch(agentServerSource, /generateStudioAgentId/);
   assert.match(catalogViewSource, /data-studio-section=\{`\$\{section\}-source-mode`\}/);
   assert.match(catalogViewSource, /manualWorkflowFields/);
-  assert.match(catalogViewSource, /manualPresetFields/);
-  assert.match(catalogViewSource, /value: agent\.id/);
-  assert.match(catalogViewSource, /value=\{fields\.defaultAgents\}/);
-  assert.match(catalogViewSource, /value=\{fields\.stageAssignments\[stageId\] \?\? \[\]\}/);
   assert.match(advancedSettingsSource, /const formSettings = settings\.resolved;/);
   assert.doesNotMatch(`${advancedSettingsSource}\n${catalogViewSource}`, /agent\.label\} · \$\{agent\.id\}/);
   assert.doesNotMatch(advancedSettingsSource, /setDefaultAgents\(settings\.user|setFallbackAgents\(settings\.user|SettingSummary/);
@@ -1322,6 +1221,7 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
       whenToUse: "需要字段创建 Workflow",
       packetArtifacts: "",
       qualityGates: "决策记录风险",
+      requirements: "", supportedRequirements: "", enforcedRequirements: "", releaseGate: false, reviewSessionMode: "auto", copyOf: "", assignments: "",
     }),
     [
       "schema_version = 1",
@@ -1333,36 +1233,16 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
       'when_to_use = ["需要字段创建 Workflow"]',
       'packet_artifacts = ["request.md", "plan.md", "findings.md", "decision.md"]',
       'quality_gates = ["决策记录风险"]',
+      "requirements = []",
+      "supported_requirements = []",
+      "enforced_requirements = []",
+      "release_gate = false",
+      'review_session_mode = "auto"',
+      "failure_policy = { stage_types = {}, nodes = {} }",
+      "fallback = { stage_types = {}, nodes = {} }",
       "",
     ].join("\n"),
   );
-  assert.equal(
-    buildPresetTomlFromManualFields({
-      name: "Manual Preset",
-      workflowId: "w-9d94d0db",
-      description: "Manual preset from fields.",
-      defaultAgents: ["a-06ce8f90", "a-a9d455aa"],
-      stageAssignments: {
-        review: ["a-a9d455aa"],
-        decide: ["a-06ce8f90"],
-      },
-    }),
-    [
-      "schema_version = 1",
-      'name = "Manual Preset"',
-      'workflow = "w-9d94d0db"',
-      'description = "Manual preset from fields."',
-      "",
-      "[stage_assignments]",
-      'review = ["a-a9d455aa"]',
-      'decide = ["a-06ce8f90"]',
-      "",
-      "[default_stage_agents]",
-      'agents = ["a-06ce8f90", "a-a9d455aa"]',
-      "",
-    ].join("\n"),
-  );
-
   const manual = renderStudioElement(React.createElement(ManualView));
   assert.match(manual, /使用手册/);
   assert.match(manual, /统一消息流/);
@@ -1539,10 +1419,7 @@ test("Studio API clients keep App Server endpoint contracts", async () => {
   await loadStudioCallDetail(client, "call-1");
   await deleteStudioCall(client, "call-1", "workspace one");
   await loadStudioAdvancedSettings(client);
-  await updateStudioAdvancedSettings(client, {
-    default_stage_agents: { agents: ["codex-gpt-5-5"] },
-    fallback: { agents: ["fallback-codex"], max_attempts_per_agent: 2 },
-  });
+  await updateStudioAdvancedSettings(client, { run_defaults: { retry_attempts: 2 } });
   await loadStudioAgents(client);
   await loadStudioAgentModels(client, "claude-code-cli");
   await submitStudioAgentLifecycleOperation(client, { action: "disable", agentId: "codex-gpt-5-5" });
@@ -1559,10 +1436,6 @@ test("Studio API clients keep App Server endpoint contracts", async () => {
   await submitStudioWorkflowCreate(client, { workflow_file: "/workspace/custom-flow.toml" });
   await submitStudioWorkflowUpdate(client, "w-custom", { workflow_file: "/workspace/custom-flow.toml" });
   await submitStudioWorkflowDelete(client, "w-custom");
-  await submitStudioPresetCreate(client, { preset_file: "/workspace/review-duo.toml" });
-  await submitStudioPresetUpdate(client, "p-review", { preset_file: "/workspace/review-duo.toml" });
-  await submitStudioPresetDelete(client, "p-review");
-  await submitStudioPresetCreate(client, { preset_toml: "schema_version = 1", source_name: "review-duo.toml" });
   await loadStudioIntegrations(client);
   await installCommandLineTool(client, {});
   await installAgentSkills(client, { targets: ["codex"], force: false });
@@ -1590,10 +1463,6 @@ test("Studio API clients keep App Server endpoint contracts", async () => {
     "POST /api/v1/workflows",
     "PUT /api/v1/workflows/w-custom",
     "DELETE /api/v1/workflows/w-custom",
-    "POST /api/v1/presets",
-    "PUT /api/v1/presets/p-review",
-    "DELETE /api/v1/presets/p-review",
-    "POST /api/v1/presets",
     "GET /api/desktop/integrations",
     "POST /api/desktop/integrations/command-line-tool",
     "POST /api/desktop/integrations/skills",
@@ -1727,7 +1596,7 @@ function renderStudioElement(element: React.ReactElement): string {
 function renderReactCatalog(
   state: CatalogViewState,
   agentLifecycle?: AgentLifecyclePanelProps,
-  initialTab?: "agents" | "workflows" | "presets" | "mcp",
+  initialTab?: "agents" | "workflows" | "mcp",
 ): string {
   return renderStudioElement(React.createElement(CatalogView, {
     state,
@@ -1736,9 +1605,6 @@ function renderReactCatalog(
     onCreateWorkflow: async () => workflowOperationResponseFixture(),
     onUpdateWorkflow: async () => workflowOperationResponseFixture(),
     onDeleteWorkflow: async () => workflowOperationResponseFixture(),
-    onCreatePreset: async () => presetOperationResponseFixture(),
-    onUpdatePreset: async () => presetOperationResponseFixture(),
-    onDeletePreset: async () => presetOperationResponseFixture(),
   }));
 }
 
@@ -1768,27 +1634,11 @@ function renderWorkflowManualFields(): string {
       whenToUse: "",
       packetArtifacts: "",
       qualityGates: "",
+      requirements: "", supportedRequirements: "", enforcedRequirements: "", releaseGate: false, reviewSessionMode: "auto", copyOf: "", assignments: "",
     },
     onChange: () => {},
   }));
 }
-
-function renderPresetManualFields(): string {
-  const catalog = studioCatalogFixture();
-  return renderStudioElement(React.createElement(PresetManualFieldsForm, {
-    fields: {
-      name: "",
-      workflowId: "custom-flow",
-      description: "",
-      defaultAgents: [],
-      stageAssignments: {},
-    },
-    onChange: () => {},
-    workflows: catalog.workflows,
-    agents: catalog.agents,
-  }));
-}
-
 
 function renderSettingsAboutPanel(
   state: SettingsAboutState,
@@ -1842,7 +1692,6 @@ function renderSettingsView(initialTab: SettingsTabId, header?: React.ReactNode 
         onLoadAgentModels: async (adapter) => agentModelsFixture(adapter),
       },
       onCreateWorkflow: async () => workflowOperationResponseFixture(),
-      onCreatePreset: async () => presetOperationResponseFixture(),
     },
     environment: {
       state: { status: "ready", report: integrationsFixture() },
@@ -2089,16 +1938,7 @@ function studioRunDetailFixture(): StudioRunDetail {
   };
 }
 
-function studioCatalogFixture(): StudioCatalog & {
-    presets: Array<{
-      presetId: string;
-      name: string;
-      workflowId: string;
-      source: string;
-      stageAssignments: Record<string, string[]>;
-    validationWarnings: string[];
-  }>;
-} {
+function studioCatalogFixture(): StudioCatalog {
   return {
     agents: [
       {
@@ -2130,19 +1970,6 @@ function studioCatalogFixture(): StudioCatalog & {
         name: "Custom Flow",
         source: "user",
         stages: ["plan", "decide"],
-      },
-    ],
-    presets: [
-      {
-        presetId: "review-duo",
-        name: "Review Duo",
-        workflowId: "w-9d94d0db",
-        source: "user",
-        stageAssignments: {
-          review: ["claude-claude-opus-4-7"],
-          decide: ["current"],
-        },
-        validationWarnings: [],
       },
     ],
     mcpServers: [
@@ -2399,19 +2226,6 @@ function advancedSettingsFixture(): StudioAdvancedSettingsPayload {
     layers: [{ source: "user", path: userConfigPath }],
     diagnostics: [],
     user: {
-      default_stage_agents: {
-        agents: ["codex-gpt-5-5"],
-        stage_types: {
-          plan: { agents: ["codex-gpt-5-5"] },
-          execute: { agents: ["codex-gpt-5-5"] },
-        },
-      },
-      fallback: {
-        agents: ["fallback-codex"],
-        max_attempts_per_agent: 2,
-        timeout_seconds: 900,
-        stage_types: {},
-      },
       run_defaults: {
         retry_attempts: 1,
         adapter_timeout_secs: 600,
@@ -2426,19 +2240,6 @@ function advancedSettingsFixture(): StudioAdvancedSettingsPayload {
       capability_profile_preferences: {},
     },
     resolved: {
-      default_stage_agents: {
-        agents: ["codex-gpt-5-5"],
-        stage_types: {
-          plan: { agents: ["codex-gpt-5-5"] },
-          execute: { agents: ["codex-gpt-5-5"] },
-        },
-      },
-      fallback: {
-        agents: ["fallback-codex"],
-        max_attempts_per_agent: 2,
-        timeout_seconds: 900,
-        stage_types: {},
-      },
       run_defaults: {
         retry_attempts: 1,
         adapter_timeout_secs: 600,
@@ -2520,31 +2321,6 @@ function workflowOperationResponseFixture(): StudioWorkflowLifecycleResponse {
   };
 }
 
-function presetOperationFixture(): StudioPresetLifecycleOperation {
-  return {
-    operation_id: "preset-op-1",
-    action: "create",
-    status: "succeeded",
-    command: ["agentmesh", "preset", "add", "/workspace/review-duo.toml"],
-    exit_code: 0,
-    stdout: "Added preset: review-duo",
-    stderr: "",
-    started_at: "2026-05-18T07:00:00.000Z",
-    completed_at: "2026-05-18T07:00:01.000Z",
-    duration_ms: 1000,
-    preset_id: "review-duo",
-    preset_file: "/workspace/review-duo.toml",
-  };
-}
-
-function presetOperationResponseFixture(): StudioPresetLifecycleResponse {
-  return {
-    ok: true,
-    status: 200,
-    payload: presetOperationFixture(),
-  };
-}
-
 function mutationResponseFixture(): StudioMutationResponse {
   return {
     ok: true,
@@ -2619,9 +2395,6 @@ function apiPayloadFor(pathname: string): unknown {
   }
   if (pathname === "/api/v1/workflows") {
     return workflowOperationFixture();
-  }
-  if (pathname === "/api/v1/presets") {
-    return presetOperationFixture();
   }
   if (pathname === "/api/desktop/integrations" || pathname === "/api/desktop/integrations/command-line-tool") {
     return {

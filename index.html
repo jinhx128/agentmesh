@@ -706,7 +706,7 @@
             <span class="console-line ok">opencode-cli     OpenCode CLI.</span>
             <span class="console-line dim">command          Invoke a configured executable command.</span>
             <br />
-            <span class="console-line"><span class="prompt">$</span> agentmesh flow dispatch run-123 --stage all</span>
+            <span class="console-line"><span class="prompt">$</span> agentmesh run dispatch run-123 --node all</span>
             <span class="console-line ok">plan -> execute -> verify -> review -> decide</span>
             <span class="console-line dim">events and artifacts written to private client-v1 authority</span>
           </div>
@@ -776,7 +776,7 @@ agentmesh doctor --json</code></pre>
             <article class="card">
               <h3>CLI</h3>
               <p>
-                管理 agents、workflows、presets、MCP servers、model aliases 和 run packet。
+                管理 agents、workflows、MCP servers、model aliases 和 run evidence。
                 支持 dispatch、retry、resume、attach、doctor、release-check summary。
               </p>
               <div class="tag-row">
@@ -940,9 +940,8 @@ agentmesh skill verify --target codex --json</code></pre>
             <h2>Workflow 和 packet</h2>
             <p>
               Run 创建时会把 workflow、stage assignment、fallback、timeout、context policy
-              和 release policy 固化到 packet。preset-first UX、decide checkpoint、
-              current packet schema、fallback/failure policy 和 legacy migration unsupported
-              是 v1.0.3 的运行语义。
+              和 release policy 固化到 packet。decide checkpoint、
+              current packet schema 与一次性离线升级是当前运行语义。
             </p>
           </div>
           <div class="steps">
@@ -973,13 +972,9 @@ agentmesh skill verify --target codex --json</code></pre>
             </div>
           </div>
           <div class="split" style="margin-top: 22px">
-            <pre><code>agentmesh run \
-  --workflow &lt;workflow-id&gt; \
-  --plan &lt;planner&gt; \
-  --execute &lt;worker&gt; \
-  --verify &lt;verifier&gt; \
-  --review &lt;reviewer&gt; \
-  --decide &lt;decider&gt; \
+            <pre><code>agentmesh run create --workflow w-f43236a0 --require verify \
+  --assign plan=&lt;planner&gt; --assign execute=&lt;worker&gt; \
+  --assign verify=&lt;verifier&gt; --assign review=&lt;reviewer&gt; --assign decide=&lt;decider&gt; \
   --task "实现一个可验证的修改"</code></pre>
             <article class="card">
               <h3>Packet 文件</h3>
@@ -1002,7 +997,7 @@ agentmesh skill verify --target codex --json</code></pre>
           <div class="section-title">
             <h2>Reviewer Session：连续审查，但不牺牲独立门禁</h2>
             <p>
-              <code>flow resume</code> 恢复 AgentMesh Run 的 workflow stage；Reviewer Session resume
+              <code>run resume</code> 恢复 AgentMesh Run 的 workflow stage；Reviewer Session resume
               在多次 Run 之间恢复 reviewer provider 会话。恢复证据会标记为 <code>non-hermetic</code>，
               当前 packet、diff 和验证仍会完整重发。
             </p>
@@ -1044,10 +1039,8 @@ agentmesh sessions close --scope &lt;scope-ref&gt; --json
 agentmesh sessions purge --expired --json</code></pre>
             <article class="card">
               <h3>连续 review</h3>
-              <pre><code>agentmesh run \
-  --workflow &lt;review-workflow-id&gt; \
-  --review &lt;reviewer&gt; \
-  --decide current \
+              <pre><code>agentmesh run create --workflow w-9d94d0db \
+  --assign review=&lt;reviewer&gt; --assign decide=current \
   --review-session-mode interactive_continuous \
   --host-kind codex \
   --conversation-scope amscope_v1:...</code></pre>

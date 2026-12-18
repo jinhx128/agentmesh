@@ -1,5 +1,5 @@
-import type { StudioCatalogAgent, StudioCatalogPreset, StudioCatalogWorkflow } from "../../api/catalog.js";
-import { agentDisplayName, isString } from "./catalog-helpers.js";
+import type { StudioCatalogWorkflow } from "../../api/catalog.js";
+import { isString } from "./catalog-helpers.js";
 
 export interface WorkflowManualFields {
   name: string;
@@ -8,19 +8,20 @@ export interface WorkflowManualFields {
   whenToUse: string;
   packetArtifacts: string;
   qualityGates: string;
+  requirements: string;
+  supportedRequirements: string;
+  enforcedRequirements: string;
+  releaseGate: boolean;
+  reviewSessionMode: string;
+  copyOf: string;
+  assignments: string;
+  failurePolicy?: string;
+  fallback?: string;
 }
 
 export const MAX_FANOUT_AGENTS = 6;
 
 const MAX_EXECUTE_AGENTS = 1;
-
-export interface PresetManualFields {
-  name: string;
-  workflowId: string;
-  description: string;
-  defaultAgents: string[];
-  stageAssignments: Record<string, string[]>;
-}
 
 export function buildWorkflowTomlFromManualFields(fields: WorkflowManualFields): string {
   const stages = parseListField(fields.stages);
@@ -38,8 +39,22 @@ export function buildWorkflowTomlFromManualFields(fields: WorkflowManualFields):
     `when_to_use = ${tomlArray(whenToUse.length > 0 ? whenToUse : [`使用 ${workflowName} 工作流。`])}`,
     `packet_artifacts = ${tomlArray(packetArtifacts.length > 0 ? packetArtifacts : defaultPacketArtifacts(stages))}`,
     `quality_gates = ${tomlArray(qualityGates.length > 0 ? qualityGates : ["完成后记录决策和风险。"])}`,
+    `requirements = ${tomlArray(parseListField(fields.requirements))}`,
+    `supported_requirements = ${tomlArray(parseListField(fields.supportedRequirements))}`,
+    `enforced_requirements = ${tomlArray(parseListField(fields.enforcedRequirements))}`,
+    `release_gate = ${fields.releaseGate ? "true" : "false"}`,
+    `review_session_mode = ${JSON.stringify(fields.reviewSessionMode || "auto")}`,
+    ...(fields.copyOf ? [`copy_of = ${JSON.stringify(fields.copyOf)}`] : []),
+    `failure_policy = ${fields.failurePolicy?.trim() || "{ stage_types = {}, nodes = {} }"}`,
+    `fallback = ${fields.fallback?.trim() || "{ stage_types = {}, nodes = {} }"}`,
     "",
   ];
+  const assignments = normalizeStageAssignments(fields.assignments);
+  if (assignments.length > 0) {
+    lines.push("[assignments]");
+    for (const [nodeId, agents] of assignments) lines.push(`${nodeId} = ${tomlArray(agents)}`);
+    lines.push("");
+  }
   return lines.join("\n");
 }
 
@@ -51,6 +66,12 @@ export function emptyWorkflowManualFields(): WorkflowManualFields {
     whenToUse: "",
     packetArtifacts: "",
     qualityGates: "",
+    requirements: "",
+    supportedRequirements: "",
+    enforcedRequirements: "",
+    releaseGate: false,
+    reviewSessionMode: "auto", copyOf: "",
+    assignments: "",
   };
 }
 
@@ -62,6 +83,15 @@ export function workflowToManualFields(workflow: StudioCatalogWorkflow): Workflo
     whenToUse: (workflow.whenToUse ?? []).join("\n"),
     packetArtifacts: (workflow.packetArtifacts ?? []).join("\n"),
     qualityGates: (workflow.qualityGates ?? []).join("\n"),
+    requirements: (workflow.requirements ?? []).join(", "),
+    supportedRequirements: (workflow.supportedRequirements ?? []).join(", "),
+    enforcedRequirements: (workflow.enforcedRequirements ?? []).join(", "),
+    releaseGate: workflow.releaseGate ?? false,
+    copyOf: workflow.source === "builtin" ? workflow.workflowId : workflow.copyOf ?? "",
+    reviewSessionMode: workflow.reviewSessionMode ?? "auto",
+    failurePolicy: workflow.failurePolicy ? inlineToml(workflow.failurePolicy) : undefined,
+    fallback: workflow.fallback ? inlineToml(workflow.fallback) : undefined,
+    assignments: Object.entries(workflow.assignments ?? {}).map(([nodeId, agents]) => `${nodeId} = ${agents.join(", ")}`).join("\n"),
   };
 }
 
@@ -75,62 +105,8 @@ export function limitSelection(values: string[], maxValues: number): string[] {
   return values.slice(0, maxValues);
 }
 
-export function buildPresetTomlFromManualFields(fields: PresetManualFields): string {
-  const presetName = fields.name.trim();
-  const defaultAgents = normalizeAgentSelection(fields.defaultAgents);
-  const assignments = normalizeStageAssignments(fields.stageAssignments);
-  const lines = [
-    "schema_version = 1",
-    `name = ${tomlString(presetName)}`,
-    `workflow = ${tomlString(fields.workflowId.trim())}`,
-  ];
-  if (fields.description.trim().length > 0) {
-    lines.push(`description = ${tomlString(fields.description.trim())}`);
-  }
-  if (assignments.length > 0) {
-    lines.push("", "[stage_assignments]");
-    for (const [nodeId, agents] of assignments) {
-      lines.push(`${nodeId} = ${tomlArray(agents)}`);
-    }
-  }
-  lines.push(
-    "",
-    "[default_stage_agents]",
-    `agents = ${tomlArray(defaultAgents)}`,
-    "",
-  );
-  return lines.join("\n");
-}
-
-export function emptyPresetManualFields(): PresetManualFields {
-  return {
-    name: "",
-    workflowId: "",
-    description: "",
-    defaultAgents: [],
-    stageAssignments: {},
-  };
-}
-
-export function presetToManualFields(preset: StudioCatalogPreset): PresetManualFields {
-  return {
-    name: preset.name,
-    workflowId: preset.workflowId,
-    description: preset.description ?? "",
-    defaultAgents: preset.defaultAgents ?? [],
-    stageAssignments: preset.stageAssignments,
-  };
-}
-
-export function hasPresetAgentSelection(fields: PresetManualFields): boolean {
-  return normalizeAgentSelection(fields.defaultAgents).length > 0
-    || normalizeStageAssignments(fields.stageAssignments).some(([, agents]) => agents.length > 0);
-}
-
 function normalizeAgentSelection(value: unknown): string[] {
-  if (Array.isArray(value)) {
-    return uniqueStrings(value.map((item) => typeof item === "string" ? item.trim() : "").filter(Boolean));
-  }
+  if (Array.isArray(value)) return uniqueStrings(value.map((item) => typeof item === "string" ? item.trim() : "").filter(Boolean));
   return typeof value === "string" ? parseListField(value) : [];
 }
 
@@ -144,20 +120,6 @@ function normalizeStageAssignments(value: unknown): Array<[string, string[]]> {
   return Object.entries(value)
     .map(([stageId, agents]) => [stageId, normalizeAgentSelection(agents)] as [string, string[]])
     .filter(([stageId, agents]) => stageId.trim().length > 0 && agents.length > 0);
-}
-
-export function workflowSelectData(workflows: StudioCatalogWorkflow[]): Array<{ value: string; label: string }> {
-  return workflows.map((workflow) => ({
-    value: workflow.workflowId,
-    label: `${workflow.name} · ${workflow.workflowId}`,
-  }));
-}
-
-export function catalogAgentSelectData(agents: StudioCatalogAgent[]): Array<{ value: string; label: string }> {
-  return agents.map((agent) => ({
-    value: agent.id,
-    label: agentDisplayName(agent),
-  }));
 }
 
 export function parseListField(value: string): string[] {
@@ -194,6 +156,14 @@ function firstAssignmentSeparator(value: string): number {
     return equalsIndex;
   }
   return Math.min(equalsIndex, colonIndex);
+}
+
+function inlineToml(value: unknown): string {
+  if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) return `[${value.map(inlineToml).join(", ")}]`;
+  if (isRecord(value)) return `{ ${Object.entries(value).filter(([, item]) => item !== undefined).map(([key, item]) => `${/^[A-Za-z0-9_-]+$/.test(key) ? key : JSON.stringify(key)} = ${inlineToml(item)}`).join(", ")} }`;
+  return JSON.stringify(String(value));
 }
 
 const CANONICAL_STAGE_ARTIFACTS: Record<string, string> = {
