@@ -211,6 +211,6 @@ P1 的公共接口、定义节点、统一写入与分工、要求与策略、�
 - 空数据隔离验收通过：只列出五个内置工作流；交付加 reproduce/verify 展开为 plan → execute → verify → review → decide；分工和要求正确固化；`run prompt` 不调用模型；旧 `flow` 返回退出码 2 和移除说明。
 - Node 构建、Studio 前端构建、包边界、定向测试和最终全量均通过。PID。先前 19 项失败只作历史记录，不再是当前阻塞。
 
-对外结论：**代码、迁移取消和发布门禁的代码验收已完成，发布状态 ready**。旧本机运行数据已删除；已构建并安装 `2.0.0` CLI launcher 到 `~/.local/bin/agentmesh`，空状态实测只列出五个内置工作流且旧 `flow` 返回退出码 2；CLI 运行后只生成新契约的许可元数据。旧 `/Applications/AgentMesh.app` 二进制尚未替换。Git 未提交：工作区包含用户先前未提交的无关修改，避免误提交。未重新初始化用户数据。
+对外结论：**代码、迁移取消和发布门禁的代码验收已完成，发布状态 ready**。旧本机运行数据已删除；已构建并安装 `2.0.0` CLI launcher 到 `~/.local/bin/agentmesh`，空状态实测只列出五个内置工作流且旧 `flow` 返回退出码 2；CLI 运行后只生成新契约的许可元数据。本机已用 `AgentMesh Team Signing` 构建并替换 `/Applications/AgentMesh.app` 为 `2.0.0`，旧 App 保存为 `/Applications/AgentMesh-1.0.16-backup.app`；CLI launcher 已指回正式 App 包并实测 `2.0.0`。提交与 `main`/`v2.0.0` 标签已推送。未重新初始化用户数据。
 
 **当前下一步：获发布操作授权后将该绿灯构建写入正式安装位置，并以空状态完成首次使用；其他实现工作已跑完。**
