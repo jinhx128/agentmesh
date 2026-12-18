@@ -8,6 +8,7 @@ import { openCodeSwitchUnsupported } from "./session-decisions.js";
 import { RouteConfigUnreadableError } from "./route-identity.js";
 import { conversationProfileFailure } from "./profile-validation.js";
 import type { ConversationStorage } from "./storage.js";
+import { generalSettingsPathForRoot, readGeneralSettings } from "../general-settings.js";
 
 type ProfileChecks = {
   validateProfile?: (profile: ConversationProfile) => Promise<ConversationProfile>;
@@ -71,6 +72,8 @@ export async function prepareBindingRetry(store: ConversationStorage, conversati
     if (error instanceof RouteConfigUnreadableError) reject("PROVIDER_ROUTE_CONFIG_UNREADABLE", { file: error.file.split(/[\\/]/).pop() });
     throw error;
   }
-  const check = sessions.inspectConfig(conversation.id, key, effective.toolId, route, conversation.rebindOnRouteChange === true ? "all" : "safe");
+  const root = (store as { root?: unknown } | undefined)?.root;
+  const rebind = typeof root === "string" ? readGeneralSettings(generalSettingsPathForRoot(root)).rebindOnRouteChange : false;
+  const check = sessions.inspectConfig(conversation.id, key, effective.toolId, route, rebind === true ? "all" : "safe");
   if (!check.accepted) reject("RETRY_BINDING_CONFIG_CHANGED", check.changes?.length ? { changes: check.changes } : undefined);
 }

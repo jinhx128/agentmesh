@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { coordinationFixture } from "./fixtures/coordination.js";
 import { ConversationExecutor, type ConversationTurnRunner } from "../packages/runtime/src/conversations/executor.js";
-import { controlMessageExecution } from "../packages/runtime/src/conversations/message-executions.js";
+import { controlMessageExecution, retryMessageExecution } from "../packages/runtime/src/conversations/message-executions.js";
 import { readConversationWorkOutput } from "../packages/runtime/src/conversations/output.js";
 import { DEFAULT_REQUEST_DURATION_MS } from "../packages/core/src/conversations.js";
 
@@ -708,5 +708,83 @@ test("rework cannot reach a member omitted by the auto-participation cap", () =>
     assert.equal(execution.delegations.find(d => d.id === "b-step")!.ownerParticipantId, "b");
     assert.ok(execution.delegations.every(d => d.ownerParticipantId !== "f"));
     assert.ok(current.transport!.messages.flatMap(m => m.attempts ?? []).some(a => a.code === "DELEGATION_PARTICIPANT_SCOPE"));
+  } finally { await executor.stop(); }
+}));
+
+test("a coordinator-only failure can be retried as a fresh coordinated request", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId), calls: string[] = [];
+  let retryId = "";
+  const executor = new ConversationExecutor(api, { async run({ turn }) {
+    calls.push(turn.participantId === "a" && !turn.delegationId ? "a" : turn.delegationId ? `child:${turn.delegationId}` : turn.participantId);
+    if (turn.messageId === root.messageId) return { ...done(""), state: "failed", code: "PROVIDER_FAILED", unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() };
+    if (turn.messageId === retryId) return done("retry plan", [delegate("b")]);
+    return done("result");
+  } });
+  try {
+    await executor.tick(); await executor.idle();
+    const failed = api.store.read(value.workspaceId, value.id).executions![0];
+    assert.equal(failed.state, "failed"); assert.equal(failed.delegations.length, 0);
+    const retry = await client.command(value.workspaceId, value.id, { kind: "execution.retryCoordinated", executionId: failed.id }, "retry-coordinator", api.store.read(value.workspaceId, value.id).revision);
+    retryId = retry.messageId!;
+    const message = api.store.read(value.workspaceId, value.id).transport!.messages.find(m => m.id === retryId)!;
+    assert.equal(message.retryOfExecutionId, failed.id);
+    assert.deepEqual([...message.addressedParticipantIds].sort(), ["a", "b", "c"]);
+    assert.deepEqual(message.effectiveParticipantIds, ["a"]);
+    for (let i = 0; i < 8; i++) { await executor.tick(); await executor.idle(); }
+    const current = api.store.read(value.workspaceId, value.id);
+    assert.equal(current.executions![0].retryMessageId, retryId);
+    assert.equal(current.executions!.find(e => e.rootMessageId === retryId)!.state, "completed");
+    assert.ok(calls.includes("child:b"), "the retried coordinator can still delegate");
+  } finally { await executor.stop(); }
+}));
+
+
+test("a coordinated retry blocks plain retry of the original execution and keeps the original request across consecutive retries", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId);
+  const read = () => api.store.read(value.workspaceId, value.id);
+  const executor = new ConversationExecutor(api, { async run() {
+    return { state: "failed", code: "preflight", text: "", unspawned: true, startedAt: null, endedAt: new Date().toISOString() };
+  } });
+  try {
+    await executor.tick(); await executor.idle();
+    const failed = read().executions![0];
+    assert.equal(failed.state, "failed");
+    assert.equal((await client.messageEvidence(value.workspaceId, value.id, root.messageId!)).canRetry, true);
+    const first = await client.command(value.workspaceId, value.id, { kind: "execution.retryCoordinated", executionId: failed.id }, "retry-1", read().revision);
+    const firstMessage = read().transport!.messages.find(m => m.id === first.messageId)!;
+    assert.match(firstMessage.text, new RegExp(root.messageId!));
+    assert.match(firstMessage.text, /第 1 条请求/);
+    assert.ok(firstMessage.inputMessageIds?.includes(root.messageId!), "the retry carries the original request");
+    assert.equal((await client.messageEvidence(value.workspaceId, value.id, root.messageId!)).canRetry, false, "the old execution cannot be retried as a plain message");
+    const stored = read();
+    await assert.rejects(client.command(value.workspaceId, value.id, { kind: "retry", messageId: root.messageId! }, "plain-retry", stored.revision), /RETRY_REQUIRES_UNSPAWNED/);
+    assert.throws(() => retryMessageExecution(stored, stored.transport!.messages.find(m => m.id === root.messageId!)!), /EXECUTION_RETRY_UNSAFE/);
+    await executor.tick(); await executor.idle();
+    const secondExecution = read().executions!.find(execution => execution.rootMessageId === first.messageId)!;
+    assert.equal(secondExecution.state, "failed");
+    const second = await client.command(value.workspaceId, value.id, { kind: "execution.retryCoordinated", executionId: secondExecution.id }, "retry-2", read().revision);
+    const secondMessage = read().transport!.messages.find(m => m.id === second.messageId)!;
+    assert.match(secondMessage.text, new RegExp(root.messageId!));
+    assert.ok(secondMessage.inputMessageIds?.includes(root.messageId!), "a consecutive retry still includes the original request");
+    assert.ok(secondMessage.inputMessageIds?.includes(first.messageId!), "a consecutive retry also includes the previous retry request");
+  } finally { await executor.stop(); }
+}));
+
+test("coordinator retry does not keep addressing members who already left", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId);
+  const read = () => api.store.read(value.workspaceId, value.id);
+  const executor = new ConversationExecutor(api, { async run() {
+    return { state: "failed", code: "PROVIDER_FAILED", text: "", unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() };
+  } });
+  try {
+    await executor.tick(); await executor.idle();
+    const failed = read().executions![0];
+    const before = await client.show(value.workspaceId, value.id);
+    await client.command(value.workspaceId, value.id, { kind: "member.remove", participantId: "c", pendingMessages: { kind: "cancel" } }, "remove-c", before.revision);
+    const retry = await client.command(value.workspaceId, value.id, { kind: "execution.retryCoordinated", executionId: failed.id }, "retry", read().revision);
+    const message = read().transport!.messages.find(m => m.id === retry.messageId)!;
+    assert.ok(message.addressedParticipantIds.includes("a"));
+    assert.ok(message.addressedParticipantIds.includes("b"));
+    assert.ok(!message.addressedParticipantIds.includes("c"), "departed members must not stay addressed on the retry");
   } finally { await executor.stop(); }
 }));

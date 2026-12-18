@@ -15,6 +15,7 @@ export interface StudioRequestHandlerOptions {
   entrypoint: string;
   integrations?: StudioIntegrationOptions;
   workspaceRegistryPath?: string;
+  generalSettingsPath?: string;
   discovery: StudioDiscovery;
 }
 

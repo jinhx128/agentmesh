@@ -113,7 +113,7 @@ export class ConversationExecutor {
           if (!source || source.supersededBy || (source.messageRevision ?? 0) !== messageRevision) throw new Error("DISPATCH_CANDIDATE_STALE");
           if (!prepareWorkMessage(value, source)) throw new Error("WORK_NOT_READY");
           if (!prepareMessageExecution(value, source)) throw new Error("EXECUTION_NOT_READY");
-          const turn = freezeConversationTurn(value, messageId, participantId);
+          const turn = freezeConversationTurn(value, messageId, participantId, undefined, this.api.generalSettings().requestDurationMs);
           const context = buildContext(value, participantId, 128 * 1024, messageId, undefined, undefined, delegationContextScope(value, turn));
           if (turn.workItemId || turn.executionId) {
             const work = value.work?.find(work => work.goal.id === turn.workItemId);

@@ -2,9 +2,10 @@ import { Alert, Badge, Button, Checkbox, Group, Loader, Modal, Select, Stack, Te
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { ConversationView, Receipt, MessageEvidence, ConversationCommand } from "@agentmesh/sdk";
 import { createStudioApiClient } from "../../api/client.js";
-import { unreadKey, WorkspaceNavigation, type SidebarConversation } from "./WorkspaceNavigation.js";
+import { unreadKey, UnreadDot, WorkspaceNavigation, type SidebarConversation } from "./WorkspaceNavigation.js";
 import { DetailPanelIcon, FilesPanelIcon, HomeIcon, RecordsIcon, SettingsIcon } from "./WorkspaceIcons.js";
 import { ReplyDisplayPreference } from "./ReplyDisplayPreference.js";
+import { loadStudioGeneralSettings } from "../../api/general-settings.js";
 import { ReplyFocusProvider } from "./ReplyFocus.js";
 import { ConversationTimeline } from "./ConversationTimeline.js";
 import { ConversationQueueNotice } from "./ConversationQueueNotice.js";
@@ -130,6 +131,7 @@ export function WorkspaceClient() {
         });
     };
     useEffect(() => { void getToolCatalog(client).load(); }, [client]);
+    useEffect(() => { void loadStudioGeneralSettings(client).catch(() => {}); }, [client]);
     useEffect(() => {
         let active = true, retry: ReturnType<typeof setTimeout> | undefined;
         const load = () => client.getJson<{
@@ -542,7 +544,7 @@ export function WorkspaceClient() {
     const topbarTitle = current && !creating ? current.title : "新会话";
     const tocItems = useMemo(() => current && page ? conversationTocItems(current, page.entries, page.messages) : [], [current, page]);
     const homeView = creating ? createView
-                : current ? <ReplyFocusProvider key={draftKey}><ReplyDisplayPreference key={draftKey} conversationKey={draftKey}><Stack className="workspace-conversation">
+                : current ? <ReplyFocusProvider key={draftKey}><ReplyDisplayPreference key={draftKey}><Stack className="workspace-conversation">
         <ConversationHeader onCommand={perform} key={`header:${draftKey}`} infoOpen={compactTitlebar ? infoOpen : undefined} onInfoOpenChange={compactTitlebar ? setInfoOpen : undefined} hideInfoTrigger={compactTitlebar} conversation={current} workspace={workspaces.find(w => w.id === current.workspaceId)} tools={tools} reconnecting={reconnecting} client={client} onAttachment={openAttachment} busy={busy} onResume={() => perform({ kind: "resume" })} onInvite={() => setInvite(true)}>
           <MemberActions conversation={current} client={client} onCommand={perform}/>
         </ConversationHeader>
@@ -733,6 +735,7 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, unread, 
     const macTitlebar = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window && window.navigator.platform.startsWith("Mac");
     const compactTitlebar = macTitlebar && !fullPage;
     const toggleFilesPanel = () => { if (treeOpen) setPreviewOpen(false); setRight(v => !v); };
+    const hasUnread = Array.from(unread?.values() ?? []).some(count => count > 0);
     const fileToggle = !!panelContent && !fullPage ? (compactTitlebar
         ? <button type="button" ref={fileTrigger} className="workspace-topbar-action workspace-topbar-icon" aria-label={treeOpen ? "收起文件面板" : "展开文件面板"} title={treeOpen ? "收起文件面板" : "展开文件面板"} aria-expanded={treeOpen} onClick={toggleFilesPanel}><FilesPanelIcon/></button>
         : <Button ref={fileTrigger} className="workspace-toolbar-panel" size="compact-xs" variant="subtle" aria-label={treeOpen ? "收起文件面板" : "展开文件面板"} title={treeOpen ? "收起文件面板" : "展开文件面板"} aria-expanded={treeOpen} onClick={toggleFilesPanel}><FilesPanelIcon/></Button>) : null;
@@ -744,9 +747,9 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, unread, 
         <div className="workspace-body">
         <nav className="workspace-rail" aria-label="应用入口">
             <div className="workspace-rail-top">
-                <button type="button" aria-label="首页" title="首页" aria-pressed={!fullPage} onClick={onHome}><HomeIcon/></button>
-                <button type="button" aria-label="运行记录" title="运行记录" aria-pressed={!!recordsOpen} disabled={busy} onClick={onRecords}><RecordsIcon/></button>
-                <button type="button" aria-label="设置与使用手册" title="设置与使用手册" aria-pressed={!!settingsOpen} onClick={onSettings}><SettingsIcon/></button>
+                <button type="button" aria-label="首页" title="首页" aria-pressed={!fullPage} onClick={onHome}><HomeIcon/>{hasUnread && <UnreadDot/>}</button>
+                <button type="button" aria-label="运行记录" title="运行记录" aria-pressed={!!recordsOpen} disabled={busy} onClick={onRecords}><RecordsIcon/>{hasUnread && <UnreadDot/>}</button>
+                <button type="button" aria-label="设置与使用手册" title="设置与使用手册" aria-pressed={!!settingsOpen} onClick={onSettings}><SettingsIcon/>{hasUnread && <UnreadDot/>}</button>
             </div>
         </nav>
         <main ref={clientRef} className={`workspace-client${resizingNavigation || resizingFiles || resizingPreview ? ' is-resizing-files' : ''}${treeOpen || previewVisible ? ' has-side-panel' : ''}`} style={{ gridTemplateColumns: columns }} data-studio-section="workspace-client" data-compact-titlebar={compactTitlebar || undefined}>

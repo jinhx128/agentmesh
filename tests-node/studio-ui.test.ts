@@ -114,6 +114,15 @@ import {
   type SettingsAboutState,
 } from "../apps/studio-web/src/features/settings/SettingsAboutPanel.js";
 import {
+  GeneralSettingsPanel,
+  type GeneralSettingsState,
+} from "../apps/studio-web/src/features/settings/GeneralSettingsPanel.js";
+import {
+  DEFAULT_STUDIO_GENERAL_SETTINGS,
+  loadStudioGeneralSettings,
+  updateStudioGeneralSettings,
+} from "../apps/studio-web/src/api/general-settings.js";
+import {
   AgentIntegrationsPanel,
   type AgentIntegrationsState,
 } from "../apps/studio-web/src/features/settings/AgentIntegrationsPanel.js";
@@ -384,6 +393,112 @@ test("Studio silver theme exposes canonical tokens", () => {
   assert.match(gitignoreSource, /(?:^|\n)\.superpowers\/(?:\n|$)/);
 });
 
+test("about update checks show checking placeholders without loading banners", () => {
+  const loading = renderSettingsAboutPanel({
+    status: "ready",
+    compatibility: compatibilityFixture(),
+    update: { status: "loading" },
+  }, {
+    state: { status: "checking" },
+    onCheck: async () => {},
+    onInstall: async () => {},
+  }, {
+    state: { status: "ready", checking: true, report: { ...integrationsFixture().command_line_tool, latest_version: "unknown", status: "unknown" } },
+    onInstall: async () => {},
+  });
+  assert.doesNotMatch(loading, /正在检查发布版本|正在检测命令行工具/);
+  assert.doesNotMatch(loading, /暂不可用|状态未知/);
+  assert.match(loading, /data-studio-section="settings-desktop-app"[\s\S]*当前版本[\s\S]*>检查中</);
+  assert.match(loading, /data-studio-section="settings-desktop-app"[\s\S]*最新版本[\s\S]*>检查中</);
+  assert.match(loading, /data-studio-section="settings-command-line-tool"[\s\S]*>检查中</);
+  const cliLoading = renderSettingsAboutPanel({
+    status: "ready",
+    compatibility: compatibilityFixture(),
+    update: { status: "ready", report: updateFixture() },
+  }, undefined, { state: { status: "loading" }, onInstall: async () => {} });
+  assert.match(cliLoading, /检查中/);
+  assert.doesNotMatch(cliLoading, /正在检测命令行工具|暂不可用|状态未知/);
+});
+
+test("version refresh shows a spinner and the desktop badge reports 检查中 while refreshing", () => {
+  const settingsAboutSource = readFileSync(
+    path.resolve("apps/studio-web/src/features/settings/SettingsAboutPanel.tsx"),
+    "utf-8",
+  );
+  const buttonSource = settingsAboutSource.slice(
+    settingsAboutSource.indexOf("function UpdateRefreshButton"),
+    settingsAboutSource.indexOf("function RefreshIcon"),
+  );
+  assert.match(buttonSource, /if \(busy\)[\s\S]*加载中[\s\S]*settings-spinner/);
+  assert.doesNotMatch(buttonSource, /loading=\{busy\}/);
+  const html = renderStudioElement(React.createElement(SettingsAboutPanel, {
+    state: { status: "ready", compatibility: compatibilityFixture(), update: { status: "ready", report: updateFixture() } },
+    refreshBusy: true,
+    onRefreshUpdate: async () => {},
+    desktopUpdater: { state: { status: "current" }, onInstall: async () => {} },
+    commandLineTool: {
+      state: { status: "ready", report: integrationsFixture().command_line_tool },
+      onInstall: async () => {},
+    },
+  } as Parameters<typeof SettingsAboutPanel>[0]));
+  assert.match(html, /aria-label="加载中"/);
+  assert.match(html, /class="settings-spinner"/);
+  assert.doesNotMatch(html, /mantine-Loader/);
+  const desktop = html.slice(
+    html.indexOf('data-studio-section="settings-desktop-app"'),
+    html.indexOf('data-studio-section="settings-command-line-tool"'),
+  );
+  const header = desktop.slice(0, desktop.indexOf("当前版本"));
+  assert.match(header, /检查中/);
+  assert.doesNotMatch(header, /已是最新/);
+});
+
+test("general settings hold global display, permission and session defaults", () => {
+  const general = renderGeneralSettingsPanel({ status: "ready", settings: { ...DEFAULT_STUDIO_GENERAL_SETTINGS, defaultPermissionMode: "read-only", rebindOnRouteChange: true } });
+  assert.match(general, /data-studio-section="general-settings"/);
+  assert.match(general, /data-studio-section="general-reply-display"/);
+  assert.match(general, /默认折叠成员回复/);
+  assert.match(general, /aria-label="默认折叠成员回复"/);
+  assert.match(general, /data-studio-section="general-session-defaults"/);
+  assert.match(general, /data-studio-section="general-default-permission"/);
+  assert.match(general, /aria-label="默认权限模式"/);
+  assert.match(general, /data-studio-section="general-request-duration"/);
+  assert.match(general, /aria-label="每条请求最长运行"/);
+  assert.match(general, /data-studio-section="general-rebind-on-route-change"/);
+  assert.match(general, /aria-label="服务配置变化时沿用原会话"/);
+  assert.doesNotMatch(general, /更新检查|自动检测更新|general-update-check|general-desktop-update|general-cli-update/);
+  assert.equal((general.match(/type="checkbox"/g) ?? []).length, 2);
+  const errorState = renderGeneralSettingsPanel({ status: "error", message: "permission denied" });
+  assert.match(errorState, /通用设置读取失败/);
+  assert.match(errorState, /permission denied/);
+  const defaults = renderGeneralSettingsPanel({ status: "ready", settings: DEFAULT_STUDIO_GENERAL_SETTINGS });
+  assert.match(defaults, /默认权限模式/);
+  assert.match(defaults, /新建会话默认使用，默认「工作区」/);
+});
+
+test("about still holds the automatic update check switches", () => {
+  const html = renderSettingsAboutPanel({
+    status: "ready",
+    compatibility: compatibilityFixture(),
+    update: { status: "ready", report: updateFixture() },
+  }, undefined, {
+    state: { status: "ready", report: integrationsFixture().command_line_tool },
+    onInstall: async () => {},
+  }, {
+    state: { status: "ready", enabled: true },
+    onChange: async () => {},
+  }, {
+    state: { status: "error", enabled: false, message: "permission denied" },
+    onChange: async () => {},
+  });
+  assert.match(html, /自动检测更新/);
+  assert.match(html, /aria-label="自动检测更新说明"/);
+  assert.doesNotMatch(html, /启动桌面应用时自动检查一次/);
+  assert.match(html, /命令行工具更新偏好读取或保存失败/);
+  assert.match(html, /permission denied/);
+  assert.equal((html.match(/aria-label="自动检测更新"/g) ?? []).length, 2);
+});
+
 test("Studio silver components map update and status semantics", () => {
   const settings = renderSettingsAboutPanel({
     status: "ready",
@@ -397,12 +512,6 @@ test("Studio silver components map update and status semantics", () => {
       notes: "Updater enabled",
     },
     onCheck: async () => {},
-    onInstall: async () => {},
-  }, {
-    state: { status: "ready", enabled: true },
-    onChange: async () => {},
-  }, {
-    state: { status: "ready", report: integrationsFixture().command_line_tool },
     onInstall: async () => {},
   });
   const frontendCss = readFileSync(
@@ -446,6 +555,8 @@ test("Studio silver components map update and status semantics", () => {
   assert.match(integrationsSource, /data-studio-section="agent-integrations-tools"/);
   assert.match(integrationsSource, /<Tabs/);
   assert.match(integrationsSource, /data-studio-section="agent-integrations-tool-tabs"/);
+  assert.match(integrationsSource, /refreshing=\{refreshBusy\}/);
+  assert.match(integrationsSource, /refreshing \? "检查中" : skillTargetStatusLabel\(row\.skill\.status\)/);
   assert.doesNotMatch(integrationsSource, /commandStatusLabel|commandLine\.status/);
   assert.match(settingsAboutSource, /function commandLineStatusColor[\s\S]*state\.status === "error"\) return "red"/);
   assert.match(settingsAboutSource, /function desktopStatusColor[\s\S]*state\.status === "error"\) return "red"/);
@@ -554,7 +665,7 @@ test("Catalog view renders Mantine tabs, cards, diagnostics and states", () => {
   const loaded = renderReactCatalog({ status: "ready", catalog: studioCatalogFixture() });
 
   assert.match(loaded, /data-studio-section="react-catalog-pilot"/);
-  assert.match(loaded, />资源</);
+  assert.match(loaded, /settings-resource-page/);
   assert.match(loaded, /Agents · 2/);
   assert.match(loaded, /Workflows · 2/);
   assert.match(loaded, /Presets · 1/);
@@ -756,9 +867,6 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
     },
     onCheck: async () => {},
     onInstall: async () => {},
-  }, {
-    state: { status: "ready", enabled: true },
-    onChange: async () => {},
   });
   assert.match(settings, /data-studio-section="settings-version-update"/);
   assert.match(settings, /data-studio-section="settings-command-line-tool"/);
@@ -782,30 +890,10 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.match(settings, /mantine-Button-label">安装 App 版本</);
   assert.doesNotMatch(settings, /更新命令行工具|重新安装命令行工具/);
   assert.doesNotMatch(settings, /npm install -g|agentmesh-0\.1\.9\.tgz|AgentMesh_0\.1\.9_aarch64\.dmg|桌面端下载/);
-  assert.match(settings, /自动检测更新/);
-  // The caption moved into a hover tooltip, so only its trigger stays in the markup.
-  assert.match(settings, /aria-label="自动检测更新说明"/);
-  assert.doesNotMatch(settings, /启动桌面应用时自动检查一次/);
-  assert.match(settings, /type="checkbox"[^>]*checked/);
   assert.match(settings, /安装并重启/);
   assert.match(settings, /0\.1\.10/);
   assert.match(settings, /0\.1\.11/);
   assert.doesNotMatch(settings, /Runtime 0\.1\.8|entrypoint|Last writer|Metadata ·/);
-  const preferenceError = renderSettingsAboutPanel({
-    status: "ready",
-    compatibility: compatibilityFixture(),
-    update: { status: "ready", report: updateFixture() },
-  }, {
-    state: { status: "current" },
-    onCheck: async () => {},
-    onInstall: async () => {},
-  }, {
-    state: { status: "error", enabled: false, message: "permission denied" },
-    onChange: async () => {},
-  });
-  assert.match(preferenceError, /桌面更新偏好读取或保存失败/);
-  assert.match(preferenceError, /permission denied/);
-  assert.doesNotMatch(preferenceError, /type="checkbox"[^>]*checked/);
   const updateError = renderSettingsAboutPanel({
     status: "ready",
     compatibility: compatibilityFixture(),
@@ -850,7 +938,7 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   const integrations = renderAgentIntegrationsPanel({ status: "ready", report: integrationsFixture() });
   assert.match(integrations, /data-studio-section="agent-integrations-tools"/);
   assert.doesNotMatch(integrations, /Agent 工具/);
-  assert.match(integrations, /CLI 可用后才需要安装 Agent Skill/);
+  assert.doesNotMatch(integrations, /CLI 可用后才需要安装 Agent Skill/);
   assert.match(integrations, /data-studio-action="refresh-agent-integrations"/);
   assert.match(integrations, /aria-label="刷新"/);
   assert.doesNotMatch(integrations, />刷新</);
@@ -985,18 +1073,30 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   const settingsResources = renderSettingsView("resources");
   assert.match(settingsResources, /data-studio-section="studio-settings-view"/);
   assert.match(settingsResources, /settings-section-tabs/);
+  assert.match(settingsResources, />通用</);
   assert.match(settingsResources, />资源</);
   assert.match(settingsResources, />高级</);
   assert.match(settingsResources, />关于</);
+  assert.match(settingsResources, />Agent Skill</);
   assert.match(settingsResources, />使用手册</);
   assert.doesNotMatch(settingsResources, />环境</);
+  assert.ok(settingsResources.indexOf(">通用") < settingsResources.indexOf(">资源"));
   assert.ok(settingsResources.indexOf(">资源") < settingsResources.indexOf(">高级"));
   assert.ok(settingsResources.indexOf(">高级") < settingsResources.indexOf(">关于"));
-  assert.ok(settingsResources.indexOf(">关于") < settingsResources.indexOf(">使用手册"));
+  assert.ok(settingsResources.indexOf(">关于") < settingsResources.indexOf(">Agent Skill"));
+  assert.ok(settingsResources.indexOf(">Agent Skill") < settingsResources.indexOf(">使用手册"));
   assert.match(settingsResources, /settings-section-tabs-vertical/);
   assert.match(settingsResources, /orientation="vertical"|data-orientation="vertical"/);
   assert.match(settingsResources, /data-studio-section="settings-resource-workspace"/);
   assert.match(settingsResources, /data-studio-section="react-catalog-pilot"/);
+  const settingsGeneral = renderSettingsView("general");
+  assert.match(settingsGeneral, /data-studio-section="settings-general-workspace"/);
+  assert.match(settingsGeneral, /data-studio-section="general-settings"/);
+  assert.match(settingsGeneral, /默认折叠成员回复/);
+  assert.match(settingsGeneral, /默认权限模式/);
+  assert.match(settingsGeneral, /每条请求最长运行/);
+  assert.match(settingsGeneral, /服务配置变化/);
+  assert.doesNotMatch(settingsGeneral, /自动检测更新/);
 
   const settingsAdvanced = renderSettingsView("advanced");
   assert.match(settingsAdvanced, /data-studio-section="settings-advanced-workspace"/);
@@ -1133,20 +1233,25 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
 
   const settingsAbout = renderSettingsView("about");
   assert.match(settingsAbout, /data-studio-section="settings-about-workspace"/);
-  assert.match(settingsAbout, /data-studio-section="settings-about-tabs"/);
   assert.match(settingsAbout, /data-studio-section="settings-about"/);
   assert.match(settingsAbout, /data-studio-section="recent-updates-open"/);
-  assert.match(settingsAbout, />近期更新</);
+  assert.match(settingsAbout, />更新日志</);
   assert.match(settingsAbout, /版本与更新/);
   assert.match(settingsAbout, /data-studio-section="settings-version-update"/);
-  assert.match(settingsAbout, /data-studio-section="agent-integrations"/);
-  assert.match(settingsAbout, /Agent Skill/);
-  assert.match(settingsAbout, /Agent Skill/);
+  assert.doesNotMatch(settingsAbout, /data-studio-section="settings-about-tabs"|data-studio-section="agent-integrations"/);
   assert.doesNotMatch(settingsAbout, /CLI 检测/);
   assert.doesNotMatch(settingsAbout, />studio-desktop</);
   assert.match(settingsAbout, /AgentMesh CLI/);
   assert.match(settingsAbout, /桌面应用/);
   assert.doesNotMatch(settingsAbout, /运行时版本/);
+
+  const settingsSkills = renderSettingsView("skills");
+  assert.match(settingsSkills, /data-studio-section="settings-skills-workspace"/);
+  assert.match(settingsSkills, /data-studio-section="agent-integrations"/);
+  assert.match(settingsSkills, /data-studio-section="agent-integrations-tools"/);
+  assert.doesNotMatch(settingsSkills, /CLI 可用后才需要安装 Agent Skill/);
+  assert.match(settingsSkills, /data-studio-action="refresh-agent-integrations"/);
+  assert.doesNotMatch(settingsSkills, /data-studio-section="settings-version-update"/);
 
   const settingsManual = renderSettingsView("manual");
   assert.match(settingsManual, /data-studio-section="settings-manual-workspace"/);
@@ -1462,6 +1567,8 @@ test("Studio API clients keep App Server endpoint contracts", async () => {
   await installCommandLineTool(client, {});
   await installAgentSkills(client, { targets: ["codex"], force: false });
   await loadStudioUpdate(client);
+  await loadStudioGeneralSettings(client);
+  await updateStudioGeneralSettings(client, { defaultPermissionMode: "read-only", requestDurationMs: 600000 });
 
   assert.deepEqual(calls.map((call) => `${call.init?.method ?? "GET"} ${new URL(call.url).pathname}`), [
     "GET /api/runs",
@@ -1491,6 +1598,8 @@ test("Studio API clients keep App Server endpoint contracts", async () => {
     "POST /api/desktop/integrations/command-line-tool",
     "POST /api/desktop/integrations/skills",
     "GET /api/v1/update/check",
+    "GET /api/v1/settings/general",
+    "PUT /api/v1/settings/general",
   ]);
   assert.equal(new URL(calls[2].url).searchParams.get("workspace_id"), "workspace one");
   assert.equal(new URL(calls[9].url).searchParams.get("workspace_id"), "workspace one");
@@ -1684,19 +1793,28 @@ function renderPresetManualFields(): string {
 function renderSettingsAboutPanel(
   state: SettingsAboutState,
   desktopUpdater?: unknown,
-  desktopAutoUpdate?: unknown,
   commandLineTool: unknown = {
     state: { status: "ready", report: integrationsFixture().command_line_tool },
     onInstall: async () => {},
   },
+  desktopAutoUpdate?: unknown,
+  cliAutoCheck?: unknown,
 ): string {
   return renderStudioElement(React.createElement(SettingsAboutPanel, {
     state,
     onRefreshUpdate: async () => {},
     desktopUpdater,
-    desktopAutoUpdate,
     commandLineTool,
+    desktopAutoUpdate,
+    cliAutoCheck,
   } as Parameters<typeof SettingsAboutPanel>[0]));
+}
+
+function renderGeneralSettingsPanel(state: GeneralSettingsState): string {
+  return renderStudioElement(React.createElement(GeneralSettingsPanel, {
+    state,
+    onSave: async (patch) => ({ ...DEFAULT_STUDIO_GENERAL_SETTINGS, ...patch }),
+  }));
 }
 
 function renderAgentIntegrationsPanel(state: AgentIntegrationsState): string {
@@ -1711,6 +1829,10 @@ function renderSettingsView(initialTab: SettingsTabId, header?: React.ReactNode 
   return renderStudioElement(React.createElement(SettingsView, {
     initialTab,
     header,
+    general: {
+      state: { status: "ready", settings: DEFAULT_STUDIO_GENERAL_SETTINGS },
+      onSave: async (patch) => ({ ...DEFAULT_STUDIO_GENERAL_SETTINGS, ...patch }),
+    },
     resources: {
       state: { status: "ready", catalog: studioCatalogFixture() },
       agentLifecycle: {
@@ -2480,6 +2602,9 @@ function apiPayloadFor(pathname: string): unknown {
   if (pathname === "/api/v1/settings/advanced") {
     return advancedSettingsFixture();
   }
+  if (pathname === "/api/v1/settings/general") {
+    return { ...DEFAULT_STUDIO_GENERAL_SETTINGS };
+  }
   if (pathname === "/api/v1/agents") {
     return { agents: studioAgentsFixture() };
   }
@@ -2544,22 +2669,22 @@ async function listen(server: Server): Promise<{ server: Server; url: string }> 
 
 test("settings header follows the selected tab", () => {
   const heading = (tab: SettingsTabId) => React.createElement("div", { className: "workspace-settings-heading" }, `header-${tab}`);
-  for (const tab of ["resources", "advanced", "about", "manual"] as const) {
+  for (const tab of ["general", "resources", "advanced", "about", "skills", "manual"] as const) {
     const html = renderSettingsView(tab, heading);
     assert.match(html, new RegExp(`header-${tab}`), `${tab} tab updates the header`);
   }
   const source = readFileSync("apps/studio-web/src/features/workspaces/WorkspaceSettingsView.tsx", "utf8");
   assert.match(source, /header=\{\(tab\) => \{ const heading = SETTINGS_HEADERS\[tab\]/);
-  for (const tab of ["resources", "advanced", "about", "manual"]) assert.match(source, new RegExp(`${tab}: \\{ title:`));
+  for (const tab of ["general", "resources", "advanced", "about", "skills", "manual"]) assert.match(source, new RegExp(`${tab}: \\{ title:`));
 });
 
 test("recent updates expose concise release entries and link to the latest GitHub release", () => {
   assert.equal(recentReleaseUrl("1.0.14"), "https://github.com/jinhx128/agentmesh/releases#release-v1.0.14");
   assert.ok(RECENT_UPDATES.length >= 3);
-  assert.equal(RECENT_UPDATES[0]?.version, "1.0.15");
-  assert.equal(recentReleaseUrl("1.0.15"), "https://github.com/jinhx128/agentmesh/releases#release-v1.0.15");
-  const html = renderStudioElement(React.createElement(RecentUpdatesButton, { latestVersion: "1.0.15" }));
-  assert.match(html, /近期更新/);
+  assert.equal(RECENT_UPDATES[0]?.version, "1.0.16");
+  assert.equal(recentReleaseUrl("1.0.16"), "https://github.com/jinhx128/agentmesh/releases#release-v1.0.16");
+  const html = renderStudioElement(React.createElement(RecentUpdatesButton, { latestVersion: "1.0.16" }));
+  assert.match(html, /更新日志/);
   const source = readFileSync("apps/studio-web/src/features/settings/RecentUpdatesButton.tsx", "utf8");
   assert.match(source, /#release-v/);
   assert.match(source, /查看完整内容/);

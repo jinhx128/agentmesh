@@ -16,15 +16,21 @@ import { AgentLifecycleState } from "../agents/AgentLifecyclePanel.js";
 import { CatalogViewState } from "../catalog/CatalogView.js";
 import { AdvancedSettingsState } from "../settings/AdvancedSettingsPanel.js";
 import { AgentIntegrationsState } from "../settings/AgentIntegrationsPanel.js";
-import { SettingsAboutState, SettingsCommandLineToolState, DesktopAutoUpdatePreferenceState } from "../settings/SettingsAboutPanel.js";
+import { SettingsAboutState, SettingsCommandLineToolState } from "../settings/SettingsAboutPanel.js";
 import { SettingsView, type SettingsTabId } from "../settings/SettingsView.js";
+import type { GeneralSettingsState } from "../settings/GeneralSettingsPanel.js";
+import { loadStudioGeneralSettings, updateStudioGeneralSettings, type StudioGeneralSettings, type StudioGeneralSettingsUpdate } from "../../api/general-settings.js";
 import { WorkspaceBrand } from "./WorkspaceNavigation.js";
 import { getToolCatalog } from "./tool-catalog.js";
 
+type DesktopAutoUpdatePreferenceState = NonNullable<import("../settings/SettingsAboutPanel.js").SettingsAboutPanelProps["desktopAutoUpdate"]>["state"];
+
 const SETTINGS_HEADERS: Record<SettingsTabId, { title: string; subtitle: string }> = {
+  general: { title: "通用", subtitle: "配置界面显示、会话默认值和权限模式等常用偏好。" },
   resources: { title: "资源", subtitle: "管理 Agents、Workflows、Presets 和 MCP 服务。" },
   advanced: { title: "高级", subtitle: "配置用户默认值、阶段默认 Agent 和 Fallback 设置。" },
-  about: { title: "关于", subtitle: "查看版本信息、更新、Agent 集成和桌面端设置。" },
+  about: { title: "关于", subtitle: "查看版本信息、更新和桌面端设置。" },
+  skills: { title: "Agent Skill", subtitle: "检查各 CLI 环境并安装或修复 Agent Skill。" },
   manual: { title: "使用手册", subtitle: "工作空间、会话与团队、运行记录、退出与恢复的使用说明。" },
 };
 
@@ -36,16 +42,22 @@ export function WorkspaceSettingsView({ client: providedClient }: { client?: Stu
   const [advancedState, setAdvancedState] = useState<AdvancedSettingsState>({ status: "loading" });
   const [integrationsState, setIntegrationsState] = useState<AgentIntegrationsState>({ status: "loading" });
   const [aboutState, setAboutState] = useState<SettingsAboutState>({ status: "loading" });
+  const [generalState, setGeneralState] = useState<GeneralSettingsState>({ status: "loading" });
   const [updaterState, setUpdaterState] = useState<DesktopAppUpdaterState>(isDesktopUpdaterAvailable() ? { status: "checking" } : { status: "unavailable" });
   const [updaterRefreshError, setUpdaterRefreshError] = useState<string>();
   const [desktopAutoUpdate, setDesktopAutoUpdate] = useState<DesktopAutoUpdatePreferenceState>({ status: "loading" });
   const [cliAutoCheck, setCliAutoCheck] = useState<DesktopAutoUpdatePreferenceState>({ status: "loading" });
   const [refreshingVersion, setRefreshingVersion] = useState(false);
+  const [cliChecking, setCliChecking] = useState(0);
   const versionRefresh = useRef(false);
 
   const reloadCatalog = async () => setCatalogState({ status: "ready", catalog: await loadStudioCatalog(client) });
   const reloadAgents = async () => setAgentsState({ status: "ready", agents: (await loadStudioAgents(client)).agents });
-  const reloadIntegrations = async (checkCli = false) => setIntegrationsState({ status: "ready", report: await loadStudioIntegrations(client, { checkCli }) });
+  const reloadIntegrations = async (checkCli = false) => {
+    if (checkCli) setCliChecking(value => value + 1);
+    try { setIntegrationsState({ status: "ready", report: await loadStudioIntegrations(client, { checkCli }) }); }
+    finally { if (checkCli) setCliChecking(value => Math.max(0, value - 1)); }
+  };
 
   useEffect(() => {
     let active = true;
@@ -60,6 +72,15 @@ export function WorkspaceSettingsView({ client: providedClient }: { client?: Stu
       try { const report = await loadStudioUpdate(client); if (active) setAboutState({ status: "ready", compatibility, update: { status: "ready", report } }); }
       catch (error) { if (active) setAboutState({ status: "ready", compatibility, update: { status: "error", message: normalizeStudioApiError(error).message } }); }
     }).catch(error => { if (active) setAboutState({ status: "error", message: normalizeStudioApiError(error).message }); });
+    return () => { active = false; };
+  }, [client]);
+
+  useEffect(() => {
+    let active = true;
+    setGeneralState({ status: "loading" });
+    void loadStudioGeneralSettings(client)
+      .then(settings => { if (active) setGeneralState({ status: "ready", settings }); })
+      .catch(error => { if (active) setGeneralState({ status: "error", message: normalizeStudioApiError(error).message }); });
     return () => { active = false; };
   }, [client]);
 
@@ -90,7 +111,7 @@ export function WorkspaceSettingsView({ client: providedClient }: { client?: Stu
   }, [client]);
 
   const commandLineTool: SettingsCommandLineToolState = integrationsState.status === "ready"
-    ? { status: "ready", report: integrationsState.report.command_line_tool, ...(integrationsState.refreshError ? { refreshError: integrationsState.refreshError } : {}) }
+    ? { status: "ready", report: integrationsState.report.command_line_tool, ...(cliChecking > 0 ? { checking: true } : {}), ...(integrationsState.refreshError ? { refreshError: integrationsState.refreshError } : {}) }
     : integrationsState.status === "error" ? { status: "error", message: integrationsState.message } : { status: "loading" };
   const updateAvailable = updaterState.status === "update_available" || integrationsState.status === "ready" && integrationsState.report.command_line_tool.status === "update_available";
   const agentOptions = agentsState.status === "ready" ? agentsState.agents : [];
@@ -112,6 +133,11 @@ export function WorkspaceSettingsView({ client: providedClient }: { client?: Stu
     requireStudioMutationSuccess(result, "命令行工具安装失败");
     if (result.ok && "command_line_tool" in result.payload) setIntegrationsState({ status: "ready", report: result.payload });
   };
+  const submitCliUninstall = async () => {
+    const result = await installCommandLineTool(client, { action: "uninstall" });
+    requireStudioMutationSuccess(result, "命令行工具卸载失败");
+    if (result.ok && "command_line_tool" in result.payload) setIntegrationsState({ status: "ready", report: result.payload });
+  };
   const installSkills = async (request: { targets: AgentMeshSkillTarget[]; force: boolean }) => {
     const result = await installAgentSkills(client, request);
     requireStudioMutationSuccess(result, "Agent Skill 安装失败");
@@ -123,6 +149,11 @@ export function WorkspaceSettingsView({ client: providedClient }: { client?: Stu
   };
   const saveAdvanced = async (request: StudioAdvancedSettingsUpdateRequest): Promise<StudioAdvancedSettingsPayload> => {
     const settings = await updateStudioAdvancedSettings(client, request); setAdvancedState({ status: "ready", settings }); return settings;
+  };
+  const saveGeneral = async (patch: StudioGeneralSettingsUpdate): Promise<StudioGeneralSettings> => {
+    const settings = await updateStudioGeneralSettings(client, patch);
+    setGeneralState({ status: "ready", settings });
+    return settings;
   };
   const refreshIntegrations = async () => {
     try {
@@ -173,7 +204,8 @@ export function WorkspaceSettingsView({ client: providedClient }: { client?: Stu
       resources={{ state: catalogState, agentLifecycle: { state: agentsState, onCreateAgent: createAgent, onAgentAction: submitAgent, onLoadAgentModels: adapter => loadStudioAgentModels(client, adapter) }, onCreateWorkflow: request => workflowResult(() => submitStudioWorkflowCreate(client, request)), onUpdateWorkflow: (id, request) => workflowResult(() => submitStudioWorkflowUpdate(client, id, request)), onDeleteWorkflow: id => workflowResult(() => submitStudioWorkflowDelete(client, id)), onCreatePreset: request => presetResult(() => submitStudioPresetCreate(client, request)), onUpdatePreset: (id, request) => presetResult(() => submitStudioPresetUpdate(client, id, request)), onDeletePreset: id => presetResult(() => submitStudioPresetDelete(client, id)) }}
       advanced={{ state: advancedState, agents: agentOptions, onSaveAdvancedSettings: saveAdvanced }}
       environment={{ state: integrationsState, onRefreshIntegrations: refreshIntegrations, onInstallAgentSkills: installSkills }}
-      about={{ state: aboutState, refreshBusy: refreshingVersion, commandLineTool: { state: commandLineTool, onInstall: submitCliInstall }, desktopUpdater: { state: updaterState, ...(updaterRefreshError ? { refreshError: updaterRefreshError } : {}), onInstall: installUpdater }, desktopAutoUpdate: isDesktopPreferencesAvailable() ? { state: desktopAutoUpdate, onChange: saveDesktopUpdate } : undefined, cliAutoCheck: isDesktopPreferencesAvailable() ? { state: cliAutoCheck, onChange: saveCliCheck } : undefined, onRefreshUpdate: refreshVersions }}
+      general={{ state: generalState, onSave: saveGeneral }}
+      about={{ state: aboutState, refreshBusy: refreshingVersion, commandLineTool: { state: commandLineTool, onInstall: submitCliInstall, onUninstall: submitCliUninstall }, desktopUpdater: { state: updaterState, ...(updaterRefreshError ? { refreshError: updaterRefreshError } : {}), onInstall: installUpdater }, desktopAutoUpdate: isDesktopPreferencesAvailable() ? { state: desktopAutoUpdate, onChange: saveDesktopUpdate } : undefined, cliAutoCheck: isDesktopPreferencesAvailable() ? { state: cliAutoCheck, onChange: saveCliCheck } : undefined, onRefreshUpdate: refreshVersions }}
       updateAvailable={updateAvailable}
     />
   </div>;

@@ -106,7 +106,7 @@ export function WorkflowGroups({
 
   return (
     <Tabs value={selectedPanelKey} onChange={(value) => setSelectedKey(value ?? "builtin")} keepMounted={false}>
-      <Tabs.List aria-label={t("workflowSources")}>
+      <Tabs.List aria-label={t("workflowSources")} className="settings-tab-list is-compact">
         {groups.map((group) => (
           <Tabs.Tab
             value={group.key}
@@ -120,14 +120,14 @@ export function WorkflowGroups({
       </Tabs.List>
       {groups.map((group) => (
         <Tabs.Panel value={group.key} pt="sm" key={group.key}>
-          <Stack gap="sm">{group.workflows.map((workflow) => (
+          <div className="settings-resource-list">{group.workflows.map((workflow) => (
             <WorkflowCard
               workflow={workflow}
               onEdit={group.key === "custom" ? onWorkflowEdit : undefined}
               onDelete={group.key === "custom" ? onWorkflowDelete : undefined}
               key={workflow.workflowId}
             />
-          ))}</Stack>
+          ))}</div>
         </Tabs.Panel>
       ))}
     </Tabs>

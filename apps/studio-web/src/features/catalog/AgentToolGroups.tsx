@@ -51,7 +51,7 @@ export function AgentToolGroups({
       onChange={(value) => setSelectedTool(groups.some((group) => group.tool === value) ? value ?? firstGroup.tool : firstGroup.tool)}
       keepMounted={false}
     >
-      <Tabs.List aria-label={t("tool")}>
+      <Tabs.List aria-label={t("tool")} className="settings-tab-list is-compact">
         {groups.map((group) => (
           <Tabs.Tab
             value={group.tool}
@@ -65,15 +65,18 @@ export function AgentToolGroups({
       </Tabs.List>
       {groups.map((group) => (
         <Tabs.Panel value={group.tool} pt="sm" key={group.tool}>
-          <Stack gap="sm">
-            {group.agents.length === 0 ? <EmptyCatalogRow label={t("noAgents")} /> : null}
-            {group.agents.map((agent) => renderAgent(agent, controls ? {
-              busyAction: controls.busyAction,
-              lifecycleAgent: controls.lifecycleAgents.get(agent.id),
-              onAgentAction: controls.onAgentAction,
-              onAgentEdit: controls.onAgentEdit,
-            } : undefined, t))}
-          </Stack>
+          {group.agents.length === 0 ? (
+            <EmptyCatalogRow label={t("noAgents")} />
+          ) : (
+            <div className="settings-resource-list">
+              {group.agents.map((agent) => renderAgent(agent, controls ? {
+                busyAction: controls.busyAction,
+                lifecycleAgent: controls.lifecycleAgents.get(agent.id),
+                onAgentAction: controls.onAgentAction,
+                onAgentEdit: controls.onAgentEdit,
+              } : undefined, t))}
+            </div>
+          )}
         </Tabs.Panel>
       ))}
     </Tabs>

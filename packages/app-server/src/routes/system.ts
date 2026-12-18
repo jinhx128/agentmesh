@@ -2,6 +2,7 @@ import { checkAgentMeshUpdate } from "@agentmesh/runtime/src/update/check.js";
 import { refreshAgentMeshCliRegistry } from "@agentmesh/runtime/src/cli-management.js";
 import { updateStudioAdvancedSettings, type StudioAdvancedSettingsUpdateRequest } from "../advanced-settings.js";
 import { StudioDiscoveryError } from "../discovery.js";
+import { defaultGeneralSettingsPath, GeneralSettingsUpdateSchema, readGeneralSettings, updateGeneralSettings } from "@agentmesh/runtime/src/general-settings.js";
 import { installStudioAgentSkills, installStudioCommandLineTool } from "../integrations.js";
 import { readStudioCompatibility } from "../packet-browser.js";
 import { readJsonBody, requireMethod, sendJson } from "../http-utils.js";
@@ -121,6 +122,24 @@ export function handleSystemRoutes({ request, response, url, options }: RouteCon
           error: error instanceof Error ? error.message : String(error),
         });
       });
+  }
+  if (url.pathname === "/api/v1/settings/general") {
+    const generalSettingsPath = options.generalSettingsPath ?? defaultGeneralSettingsPath();
+    if (request.method === "GET") {
+      sendJson(response, 200, readGeneralSettings(generalSettingsPath));
+      return;
+    }
+    if (request.method === "PUT") {
+      return readJsonBody(request)
+        .then((body) => {
+          sendJson(response, 200, updateGeneralSettings(GeneralSettingsUpdateSchema.parse(body), generalSettingsPath));
+        })
+        .catch((error) => {
+          sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) });
+        });
+    }
+    sendJson(response, 405, { error: "method not allowed" });
+    return;
   }
   if (url.pathname === "/api/v1/settings/advanced") {
     if (request.method === "GET") {

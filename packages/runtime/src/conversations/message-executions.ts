@@ -82,14 +82,14 @@ export function prepareMessageExecution(value: Conversation, message: Message): 
 }
 
 /** Called only inside the durable turn claim. Queued messages do not allocate work objects. */
-export function claimMessageExecution(value: Conversation, message: Message, participantId: string, turn: Turn): void {
+export function claimMessageExecution(value: Conversation, message: Message, participantId: string, turn: Turn, defaultRequestDurationMs?: number): void {
   if (turn.workItemId) return;
   let execution = message.executionId ? messageExecution(value, message)
     : value.executions?.find(e => e.rootMessageId === message.id && e.ownerParticipantId === participantId);
   if (!execution) {
     if (message.internal || message.executionId) reject("EXECUTION_NOT_FOUND");
     execution = ConversationExecutionSchema.parse({ id: `x-${randomUUID()}`, rootMessageId: message.id, ownerParticipantId: participantId, revision: 0, state: "active",
-      budget: { calls: 0, maxCalls: 8, elapsedMs: 0, maxDurationMs: value.requestDurationMs ?? DEFAULT_REQUEST_MS }, delegations: [], resultMessageId: null, closingMessageId: null });
+      budget: { calls: 0, maxCalls: 8, elapsedMs: 0, maxDurationMs: defaultRequestDurationMs ?? value.requestDurationMs ?? DEFAULT_REQUEST_MS }, delegations: [], resultMessageId: null, closingMessageId: null });
     (value.executions ??= []).push(execution);
   }
   if (execution.state !== "active" || execution.pendingControl) reject("EXECUTION_NOT_ACTIVE");
@@ -209,7 +209,9 @@ export function refreshParticipation(value: Conversation, execution: Conversatio
 
 /** A coordinated reply cannot silently finish on behalf of the other selected members. */
 function missingContributors(value: Conversation, execution: ConversationExecution, turn: Turn, root: Message | undefined, output?: ConversationWorkOutput) {
-  if (!root || root.retryOfExecutionId || turn.delegationId || turn.reviewTask || execution.closingMessageId) return [];
+  const previousRetry = root?.retryOfExecutionId ? value.executions?.find(item => item.id === root.retryOfExecutionId) : undefined;
+  const retryAfterCoordinatorFailure = !!previousRetry && !previousRetry.delegations.length && previousRetry.resultMessageId === null;
+  if (!root || (root.retryOfExecutionId && !retryAfterCoordinatorFailure) || turn.delegationId || turn.reviewTask || execution.closingMessageId) return [];
   if (autoParticipation(root)) return [];
   if (output && output.disposition !== "done" && !(output.disposition === "continue" && output.actions.length)) return [];
   const assigned = new Set([execution.ownerParticipantId]);
@@ -753,6 +755,7 @@ export function plainExecutionRetryBlocked(value: Conversation, message: Message
 export function executionRetryBlocked(value: Conversation, message: Message, known?: ConversationExecution): boolean {
   const execution = messageExecutionForRetry(value, message, known);
   if (!execution) return false;
+  if (execution.retryMessageId) return true;
   if (execution.pendingControl || execution.manualClose) return true;
   const edgeById = message.delegationId ? execution.delegations.find(item => item.id === message.delegationId) : undefined;
   if (message.delegationId && (!edgeById || edgeById.dispatchMessageId !== message.id)) return true;
@@ -855,6 +858,7 @@ export function retryMessageExecution(value: Conversation, message: Message, exe
   if (!targetId && targets.length > 1) reject("EXECUTION_RETRY_UNSAFE");
   if (!targets.length && message.workItemId && message.taskId) retryWorkTaskMessage(value, message);
   for (const execution of targets) {
+    if (execution.retryMessageId) reject("EXECUTION_RETRY_UNSAFE");
     const edgeById = message.delegationId ? execution.delegations.find(d => d.id === message.delegationId) : undefined;
     if (message.delegationId && (!edgeById || edgeById.dispatchMessageId !== message.id)) reject("EXECUTION_RETRY_UNSAFE");
     const edge = edgeById;

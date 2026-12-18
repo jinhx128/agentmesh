@@ -10,6 +10,7 @@ import { createConversationAttachmentApi } from "@agentmesh/runtime/src/conversa
 import { InvocationResourcePermits, PermitRecoveryInput, PermitRecoveryConflict, PermitStopInput } from "@agentmesh/runtime/src/invocations/resource-permits.js";
 import { conversationProfileFailure, validateConversationProfile } from "@agentmesh/runtime/src/conversations/profile-validation.js";
 import { handleStudioRequest } from "./server.js";
+import { generalSettingsPathForRoot } from "@agentmesh/runtime/src/general-settings.js";
 
 // Installed CLI and Desktop resolve this bundled entrypoint. It opens no GUI.
 const workerEntrypoint = process.env.AGENTMESH_RUNTIME_WORKER_ENTRYPOINT;
@@ -22,6 +23,7 @@ const validateProfile = (profile: ConversationProfile): Promise<ConversationProf
   profile,
   toolId => discovery.read("conversationToolModels", { toolId }),
 );
+const generalSettingsPath = generalSettingsPathForRoot(authorityRoot);
 const conversations = createConversationApi({ root: authorityRoot, validateProfile });
 const attachments = createConversationAttachmentApi(conversations);
 const executor = new ConversationExecutor(conversations, new NativeConversationRunner(conversations));
@@ -74,6 +76,7 @@ const service = await runRuntimeService({
         authorized: true,
         entrypoint,
         discovery: settingsDiscovery,
+        generalSettingsPath,
       });
       return true;
     }

@@ -1,4 +1,4 @@
-import { Card, List, Paper, Stack, Tabs, Text, Title } from "@mantine/core";
+import { List, Stack, Tabs, Text, Title } from "@mantine/core";
 import { useState, type ReactElement } from "react";
 
 type ManualSectionId = "overview" | "quickstart" | "team" | "records" | "operations";
@@ -273,25 +273,27 @@ export const MANUAL_SECTIONS: ManualSection[] = [
 export function ManualView({ embedded = false }: { embedded?: boolean } = {}): ReactElement {
   const [selectedSectionId, setSelectedSectionId] = useState<ManualSectionId>("overview");
   const tabs = (<Tabs className={`manual-section-tabs settings-section-tabs${embedded ? " manual-embedded" : ""}`} value={selectedSectionId} onChange={value => setSelectedSectionId(isManualSection(value) ? value : "overview")} keepMounted={false}>
-      <Tabs.List aria-label="手册章节" grow>
+      <Tabs.List aria-label="手册章节" className="settings-tab-list">
         {MANUAL_SECTIONS.map(section => <Tabs.Tab value={section.id} id={`definition-tab-${section.id}`} key={section.id}>{section.label}</Tabs.Tab>)}
       </Tabs.List>
-      <Paper component="section" className="studio-panel" data-studio-section="react-manual" withBorder radius="md" p="lg" mt="md">
+      <div className="settings-body-page settings-manual-page" data-studio-section="react-manual">
         {MANUAL_SECTIONS.map(section => (
           <Tabs.Panel value={section.id} key={section.id}>
-            <Stack gap="md">
-              <Title order={3} size="h4">{section.title}</Title>
-              {section.items.map(item => (
-                <Card withBorder radius="md" p="md" key={`${section.id}:${item.title}`}>
-                  <Title order={4} size="h5" mb={4}>{item.title}</Title>
-                  <Text size="sm" mb="sm">{item.body}</Text>
-                  <List size="sm">{item.details.map(detail => <List.Item key={detail}>{detail}</List.Item>)}</List>
-                </Card>
-              ))}
-            </Stack>
+            <section className="settings-manual-section">
+              <Title order={3} size="h4" className="settings-manual-title">{section.title}</Title>
+              <div className="settings-card settings-manual-card">
+                {section.items.map(item => (
+                  <article className="settings-manual-item" key={`${section.id}:${item.title}`}>
+                    <Title order={4} size="h5" mb={4}>{item.title}</Title>
+                    <Text size="sm" mb="sm">{item.body}</Text>
+                    <List size="sm">{item.details.map(detail => <List.Item key={detail}>{detail}</List.Item>)}</List>
+                  </article>
+                ))}
+              </div>
+            </section>
           </Tabs.Panel>
         ))}
-      </Paper>
+      </div>
     </Tabs>);
   if (embedded)
     return tabs;

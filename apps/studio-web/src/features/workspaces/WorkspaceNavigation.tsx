@@ -22,7 +22,7 @@ function byLastChat(a: SidebarConversation, b: SidebarConversation) {
 
 export const unreadKey = (workspaceId: string, conversationId: string) => `${workspaceId}\u0000${conversationId}`;
 /** A small dot: whether there is something new, not how much. */
-const UnreadDot = () => <span className="workspace-unread-dot" role="img" aria-label="有未读回复"/>;
+export const UnreadDot = () => <span className="workspace-unread-dot" role="img" aria-label="有未读回复"/>;
 /** A member is waiting for the person; shown instead of the unread dot. */
 const ApprovalMark = ({ approvals = 0, questions = 0 }: { approvals?: number; questions?: number }) => {
   const label = [questions && `${questions} 个提问待回答`, approvals && `${approvals} 项操作待确认`].filter(Boolean).join("，");

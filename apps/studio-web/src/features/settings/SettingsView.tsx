@@ -1,10 +1,8 @@
 import {
   Group,
   Indicator,
-  Paper,
   Tabs,
   Text,
-  Title,
 } from "@mantine/core";
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement, type ReactNode } from "react";
 import { useStudioCopy, type StudioCopyKey } from "../../app/copy.js";
@@ -26,25 +24,23 @@ import {
   AdvancedSettingsPanel,
   type AdvancedSettingsPanelProps,
 } from "./AdvancedSettingsPanel.js";
+import {
+  GeneralSettingsPanel,
+  type GeneralSettingsPanelProps,
+} from "./GeneralSettingsPanel.js";
 import { ManualView } from "../manual/ManualView.js";
 import { RecentUpdatesButton } from "./RecentUpdatesButton.js";
 
-export type SettingsTabId = "resources" | "advanced" | "about" | "manual";
-
-type AboutTabId = "version-update" | "agent-tools";
-
-const ABOUT_TAB_META: Record<AboutTabId, StudioCopyKey> = {
-  "version-update": "versionInfo",
-  "agent-tools": "agentToolsMeta",
-};
+export type SettingsTabId = "general" | "resources" | "advanced" | "about" | "skills" | "manual";
 
 export interface SettingsViewProps {
+  general: GeneralSettingsPanelProps;
   resources: CatalogViewProps;
   advanced: AdvancedSettingsPanelProps;
   environment: AgentIntegrationsPanelProps;
   about: SettingsAboutPanelProps;
   initialTab?: SettingsTabId;
-  /** Marks the About tab and its version sub-tab when an update is available. */
+  /** Marks the About tab when an update is available. */
   updateAvailable?: boolean;
   /** Brand or navigation header shown above the vertical tab list. */
   sidebarHeader?: ReactNode;
@@ -56,25 +52,27 @@ const SETTINGS_TABS: Array<{
   id: SettingsTabId;
   labelKey: StudioCopyKey;
 }> = [
+  { id: "general", labelKey: "general" },
   { id: "resources", labelKey: "resources" },
   { id: "advanced", labelKey: "advanced" },
   { id: "about", labelKey: "about" },
+  { id: "skills", labelKey: "agentSkill" },
   { id: "manual", labelKey: "manual" },
 ];
 
 export function SettingsView({
+  general,
   resources,
   advanced,
   environment,
   about,
-  initialTab = "resources",
+  initialTab = "general",
   updateAvailable = false,
   sidebarHeader,
   header,
 }: SettingsViewProps): ReactElement {
   const { t } = useStudioCopy();
   const [selectedTab, setSelectedTab] = useState<SettingsTabId>(initialTab);
-  const [aboutTab, setAboutTab] = useState<AboutTabId>("version-update");
   const latestVersion = about.state.status === "ready" && about.state.update?.status === "ready"
     ? about.state.update.report.latest_version
     : undefined;
@@ -105,7 +103,7 @@ export function SettingsView({
       className="settings-section-tabs settings-section-tabs-vertical"
       data-studio-section="studio-settings-view"
       value={selectedTab}
-      onChange={(value) => setSelectedTab(isSettingsTab(value) ? value : "resources")}
+      onChange={(value) => setSelectedTab(isSettingsTab(value) ? value : "general")}
       keepMounted={false}
       style={{ "--workspace-sidebar-width": `${sidebarWidth}px` } as CSSProperties}
     >
@@ -149,6 +147,9 @@ export function SettingsView({
       />
       <div className="settings-main">
         {typeof header === "function" ? header(selectedTab) : header}
+        <Tabs.Panel value="general" pt="md" data-studio-section="settings-general-workspace">
+          <GeneralSettingsPanel {...general} />
+        </Tabs.Panel>
         <Tabs.Panel value="resources" pt="md" data-studio-section="settings-resource-workspace">
           <CatalogView {...resources} />
         </Tabs.Panel>
@@ -156,40 +157,18 @@ export function SettingsView({
           <AdvancedSettingsPanel {...advanced} />
         </Tabs.Panel>
         <Tabs.Panel value="about" pt="md" data-studio-section="settings-about-workspace">
-          <Paper component="section" className="studio-panel" withBorder radius="md" p="lg">
-            <Group justify="space-between" align="center" gap="md">
-              <Title order={2} size="h3">{t("about")}</Title>
+          <div className="settings-about-page">
+            <div className="settings-about-toolbar">
+              <Text component="h2" className="settings-about-section-title">{t("versionUpdate")}</Text>
               <Group gap="sm" align="center" wrap="nowrap">
                 <RecentUpdatesButton latestVersion={latestVersion} />
-                <Text size="sm" c="dimmed" fw={700}>{t(ABOUT_TAB_META[aboutTab])}</Text>
               </Group>
-            </Group>
-            <Tabs
-              mt="md"
-              value={aboutTab}
-              onChange={(value) => setAboutTab((value === "version-update" || value === "agent-tools") ? value : "version-update")}
-              keepMounted
-              keepMountedMode="display-none"
-              data-studio-section="settings-about-tabs"
-            >
-              <Tabs.List grow>
-                <Tabs.Tab value="version-update">
-                  {updateAvailable ? (
-                    <Indicator color="red" size={7} offset={-4} position="top-end">
-                      {t("versionUpdate")}
-                    </Indicator>
-                  ) : t("versionUpdate")}
-                </Tabs.Tab>
-                <Tabs.Tab value="agent-tools">{t("agentTools")}</Tabs.Tab>
-              </Tabs.List>
-              <Tabs.Panel value="version-update" pt="md">
-                <SettingsAboutPanel {...about} />
-              </Tabs.Panel>
-              <Tabs.Panel value="agent-tools" pt="md">
-                <AgentIntegrationsPanel {...environment} />
-              </Tabs.Panel>
-            </Tabs>
-          </Paper>
+            </div>
+            <SettingsAboutPanel {...about} />
+          </div>
+        </Tabs.Panel>
+        <Tabs.Panel value="skills" pt="md" data-studio-section="settings-skills-workspace">
+          <AgentIntegrationsPanel {...environment} />
         </Tabs.Panel>
         <Tabs.Panel value="manual" pt="md" data-studio-section="settings-manual-workspace">
           <ManualView embedded />
@@ -200,14 +179,18 @@ export function SettingsView({
 }
 
 function SettingsTabIcon({ id }: { id: SettingsTabId }): ReactElement {
-  const common = { width: 17, height: 17, viewBox: "0 0 20 20", fill: "none", "aria-hidden": true } as const;
+  const common = { width: 17, height: 17, viewBox: "0 0 24 24", fill: "none", "aria-hidden": true } as const;
+  if (id === "general")
+    return <svg {...common}><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/><circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.6"/></svg>;
   if (id === "resources")
-    return <svg {...common}><rect x="3" y="3" width="5.5" height="5.5" rx="1.2" stroke="currentColor" strokeWidth="1.4"/><rect x="11.5" y="3" width="5.5" height="5.5" rx="1.2" stroke="currentColor" strokeWidth="1.4"/><rect x="3" y="11.5" width="5.5" height="5.5" rx="1.2" stroke="currentColor" strokeWidth="1.4"/><rect x="11.5" y="11.5" width="5.5" height="5.5" rx="1.2" stroke="currentColor" strokeWidth="1.4"/></svg>;
+    return <svg {...common}><path d="m12 2 10 5-10 5L2 7l10-5Z" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/><path d="m2 12 10 5 10-5M2 17l10 5 10-5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>;
   if (id === "advanced")
-    return <svg {...common}><path d="M3 5.5h8M14 5.5h3M3 10h3M9 10h8M3 14.5h7M13 14.5h4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/><circle cx="12.5" cy="5.5" r="1.5" stroke="currentColor" strokeWidth="1.4"/><circle cx="7.5" cy="10" r="1.5" stroke="currentColor" strokeWidth="1.4"/><circle cx="11.5" cy="14.5" r="1.5" stroke="currentColor" strokeWidth="1.4"/></svg>;
+    return <svg {...common}><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/><path d="M14 2v4M8 10v4M16 18v4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>;
   if (id === "about")
-    return <svg {...common}><circle cx="10" cy="10" r="7" stroke="currentColor" strokeWidth="1.4"/><path d="M10 9v4.5M10 6.4v.2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>;
-  return <svg {...common}><path d="M4 4.5h5.5A1.5 1.5 0 0 1 11 6v9.5a1.7 1.7 0 0 0-1.7-1.2H4V4.5ZM16 4.5h-5.5A1.5 1.5 0 0 0 9 6v9.5a1.7 1.7 0 0 1 1.7-1.2H16V4.5Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"/></svg>;
+    return <svg {...common}><circle cx="12" cy="12" r="8" stroke="currentColor" strokeWidth="1.6"/><path d="M12 11v5M12 7.5v.2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>;
+  if (id === "skills")
+    return <svg {...common}><path d="m12 3 1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3Z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"/></svg>;
+  return <svg {...common}><path d="M4 5.5h6.5A1.5 1.5 0 0 1 12 7v11.5a1.7 1.7 0 0 0-1.7-1.2H4V5.5ZM20 5.5h-6.5A1.5 1.5 0 0 0 12 7v11.5a1.7 1.7 0 0 1 1.7-1.2H20V5.5Z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"/></svg>;
 }
 
 function isSettingsTab(value: string | null): value is SettingsTabId {

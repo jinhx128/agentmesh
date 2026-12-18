@@ -17,7 +17,7 @@ export function attemptCliReason(attempt?: { state: string; code?: string | null
   if (cliError) return deliveryExplanation(attempt.state, attempt.code, cliError);
   if (attempt.code === "timeout" && attempt.startedAt && attempt.endedAt) {
     const seconds = Math.round((Date.parse(attempt.endedAt) - Date.parse(attempt.startedAt)) / 1000);
-    if (Number.isFinite(seconds) && seconds >= 1) return `用了 ${spoken(seconds)}，这一步分到的时间用完了，还没交回结果。可以在「会话信息」里调长每条请求的运行时间。`;
+    if (Number.isFinite(seconds) && seconds >= 1) return `用了 ${spoken(seconds)}，这一步分到的时间用完了，还没交回结果。可以在设置 → 通用里调长每条请求的运行时间。`;
   }
   return undefined;
 }
@@ -33,14 +33,14 @@ export function deliveryExplanation(kind: string, code?: string | null, cliError
     const context = code === "timeout" ? "调用超时。最后的 CLI 报错：" : kind === "unknown" ? "执行结果待核对。CLI 报错：" : "CLI 报错：";
     return context + cliError;
   }
-  if (code === "timeout") return "这一步分到的时间用完了，还没交回结果。可以在「会话信息」里调长每条请求的运行时间。";
+  if (code === "timeout") return "这一步分到的时间用完了，还没交回结果。可以在设置 → 通用里调长每条请求的运行时间。";
   if (kind === "unknown" && code === "SERVICE_RESTART") return "执行中断，结果待确认。可展开本条消息的投递证据查看，不会自动重发。";
   if (code === "WORKSPACE_UNAVAILABLE") return "本次未启动：工作空间目录无法访问，请检查目录是否存在及系统文件访问权限。修复后可修改消息重新发送。";
   if (code === "WORKSPACE_IDENTITY_CHANGED") return "本次未启动：工作空间目录身份与登记记录不一致，请重新选择原目录并核对，再修改消息重新发送。";
   if (code === "NATIVE_OFFLINE_UNSUPPORTED") return cliError ? `本次未启动：${cliError}` : "本次未启动：该工具不能让命令离线运行。请在成员设置里打开它的命令联网，或改用 Codex / Claude Code。";
   if (code === "PROVIDER_AUTH_REQUIRED") return "需要重新登录：该工具的登录已失效，请在终端里重新登录对应 CLI，再点「重试」。";
   if (code === "PROVIDER_ROUTE_CONFIG_UNREADABLE") return "本次未启动：服务设置文件暂时无法读取或解析（可能正在被写入），请稍后重试这条消息。";
-  if (code === "NATIVE_BINDING_CONFIG_CHANGED") return "工具的服务配置与该成员原会话不同，这条消息还没有发送。只换凭据或键顺序会直接沿用；地址或账号变化时，改回原配置后点「重试」，或在「会话信息」里打开「服务配置变化时沿用原会话」；也可以确认换新会话后重试。";
+  if (code === "NATIVE_BINDING_CONFIG_CHANGED") return "工具的服务配置与该成员原会话不同，这条消息还没有发送。只换凭据或键顺序会直接沿用；地址或账号变化时，改回原配置后点「重试」，或在设置 → 通用里打开「服务配置变化时沿用原会话」；也可以确认换新会话后重试。";
   if (code === "NATIVE_BINDING_BLOCKED") return "本次未启动：原工具会话的上次调用尚未完成安全核对。请查看本条消息的执行回执，确认退出后优先继续原会话。";
   if (code === "NATIVE_BINDING_MISSING") return "本次未启动：原成员会话绑定丢失，请核对备份；不会自动新建或重复发送。";
   if (code === "NATIVE_BINDING_IDENTITY_CHANGED") return "本次未启动：成员会话或工作目录身份已变化，请在成员设置中核对绑定。";

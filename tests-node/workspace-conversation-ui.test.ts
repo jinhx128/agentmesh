@@ -604,7 +604,7 @@ test("composer images and the image preview can be opened full screen",()=>{
 
 test("workspace settings restores the full resource and platform sections",()=>{
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceSettingsView,{client:{} as any})));
- assert.match(html,/管理 Agents、Workflows、Presets 和 MCP 服务/);assert.match(html,/资源/);assert.match(html,/高级/);assert.match(html,/关于/);assert.match(html,/使用手册/);assert.doesNotMatch(html,/管理资源、环境集成、版本信息和使用说明/);assert.doesNotMatch(html,/设置与恢复<\/h2>/);
+ assert.match(html,/配置界面显示、会话默认值和权限模式等常用偏好/);assert.match(html,/通用/);assert.match(html,/资源/);assert.match(html,/高级/);assert.match(html,/关于/);assert.match(html,/使用手册/);assert.doesNotMatch(html,/管理资源、环境集成、版本信息和使用说明/);assert.doesNotMatch(html,/设置与恢复<\/h2>/);
  assert.match(html,/class="settings-sidebar"/);assert.match(html,/class="workspace-brand"[\s\S]*\/brand\/agentmesh\.svg[\s\S]*AgentMesh/,"设置页左侧栏顶部显示 AgentMesh logo");
  assert.match(html,/拖动调整设置导航宽度/);assert.match(html,/aria-valuenow="260"/);assert.match(html,/--workspace-sidebar-width/,"设置页左侧栏共享同一可调宽度");
 });
@@ -795,6 +795,18 @@ test("the sidebar marks each conversation with unread replies by a dot, and a co
   assert.doesNotMatch(html, />\s*(?:120|99\+)\s*</, "no count is shown, only a dot");
   assert.doesNotMatch(html, /workspace-group-toggle[^>]*>(?:(?!<\/button>)[\s\S])*workspace-unread-dot/, "an open workspace marks its rows, not its heading");
   assert.match(html, /aria-label="删除会话 你们好呀，好兄弟"/, "delete stays in the DOM; CSS shows it on hover or focus");
+});
+
+test("the app rail marks all three entries while any conversation has unread replies", () => {
+  const view = (unread?: Map<string, number>) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(WorkspaceView, {
+    workspaces: [], conversations: [], tools: [], onSelect() {}, onCreate() {}, ...(unread ? { unread } : {}) } as any)));
+  const unreadHtml = view(new Map([["w\u0000c", 2]]));
+  for (const label of ["首页", "运行记录", "设置与使用手册"]) {
+    const button = unreadHtml.match(new RegExp(`<button[^>]*aria-label="${label}"[^>]*>[\\s\\S]*?<\\/button>`))?.[0] ?? "";
+    assert.match(button, /workspace-unread-dot/, `${label} should show the unread dot`);
+  }
+  assert.doesNotMatch(view(new Map()), /workspace-unread-dot/);
+  assert.doesNotMatch(view(), /workspace-unread-dot/);
 });
 
 test("a finished request puts retry and 查看详情 on one row and does not repeat the member's reason", async () => {

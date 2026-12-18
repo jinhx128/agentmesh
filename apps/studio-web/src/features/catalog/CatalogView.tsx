@@ -1,6 +1,6 @@
 import {
   Alert,
-  Paper,
+  Box,
   Stack,
   Tabs,
   Text,
@@ -24,7 +24,7 @@ import type { StudioCatalog, StudioCatalogPreset, StudioCatalogWorkflow } from "
 import type { StudioWorkflowCreateRequest, StudioWorkflowLifecycleResponse, StudioWorkflowUpdateRequest } from "../../api/workflows.js";
 import type { StudioPresetCreateRequest, StudioPresetLifecycleResponse, StudioPresetUpdateRequest } from "../../api/presets.js";
 import { type DeleteConfirmationTarget, DeleteConfirmationModal } from "./DeleteConfirmationModal.js";
-import { EmptyCatalogRow, PanelHeader } from "./CatalogParts.js";
+import { EmptyCatalogRow } from "./CatalogParts.js";
 import { AgentToolGroups } from "./AgentToolGroups.js";
 import { renderMcpServer, renderPreset, WorkflowGroups } from "./ResourceCards.js";
 import {
@@ -88,19 +88,17 @@ export function CatalogView({
 
   if (state.status === "loading") {
     return (
-      <Paper component="section" className="studio-panel" data-studio-section="react-catalog-pilot" withBorder radius="md" p="lg">
-        <PanelHeader title={t("resources")} meta={t("loadingResources")} />
-        <Alert mt="md" variant="light">{t("loadingResources")}</Alert>
-      </Paper>
+      <Box component="section" className="settings-body-page settings-resource-page" data-studio-section="react-catalog-pilot">
+        <Alert variant="light">{t("loadingResources")}</Alert>
+      </Box>
     );
   }
 
   if (state.status === "error") {
     return (
-      <Paper component="section" className="studio-panel" data-studio-section="react-catalog-pilot" withBorder radius="md" p="lg">
-        <PanelHeader title={t("resources")} meta={t("noResources")} />
-        <Alert mt="md" color="red" title={t("noResources")} variant="light">{state.message}</Alert>
-      </Paper>
+      <Box component="section" className="settings-body-page settings-resource-page" data-studio-section="react-catalog-pilot">
+        <Alert color="red" title={t("noResources")} variant="light">{state.message}</Alert>
+      </Box>
     );
   }
 
@@ -198,13 +196,12 @@ export function CatalogView({
   }
 
   return (
-    <Paper component="section" className="studio-panel" data-studio-section="react-catalog-pilot" withBorder radius="md" p="lg">
-      <PanelHeader
-        title={t("resources")}
-        meta={catalogStatus(agents.length, workflows.length, presets.length, mcpServers.length, diagnostics.length, t)}
-      />
+    <Box component="section" className="settings-body-page settings-resource-page" data-studio-section="react-catalog-pilot">
+      <Text className="settings-summary-line">
+        {catalogStatus(agents.length, workflows.length, presets.length, mcpServers.length, diagnostics.length, t)}
+      </Text>
       {diagnostics.length > 0 ? (
-        <Stack mt="md" gap="xs">
+        <Stack gap="xs">
           {diagnostics.map((diagnostic) => (
             <Alert color="yellow" variant="light" key={`${diagnostic.target}:${diagnostic.message}`}>
               <Text fw={800}>{diagnostic.target}</Text>
@@ -214,12 +211,11 @@ export function CatalogView({
         </Stack>
       ) : null}
       <Tabs
-        mt="md"
         value={selectedTab}
         onChange={(value) => setSelectedTab(isCatalogTab(value) ? value : "agents")}
         keepMounted={false}
       >
-        <Tabs.List aria-label={t("resourceView")} grow>
+        <Tabs.List aria-label={t("resourceView")} className="settings-tab-list">
           {CATALOG_TABS.map((tab) => (
             <Tabs.Tab
               value={tab.id}
@@ -280,25 +276,29 @@ export function CatalogView({
                 agents={agents}
               />
             ) : null}
-            {presets.length > 0 ? presets.map((preset) => renderPreset(
-              preset,
-              onUpdatePreset || onDeletePreset ? {
-                ...(onUpdatePreset ? { onPresetEdit: setEditingPreset } : {}),
-                ...(onDeletePreset ? { onPresetDelete: (item) => setDeleteConfirmation({
-                  kind: "Preset",
-                  id: item.presetId,
-                  label: item.name || item.presetId,
-                }) } : {}),
-              } : undefined,
-              t,
-              agentDisplayNames,
-            )) : <EmptyCatalogRow label={t("noPresets")} />}
+            {presets.length > 0 ? (
+              <div className="settings-resource-list">
+                {presets.map((preset) => renderPreset(
+                  preset,
+                  onUpdatePreset || onDeletePreset ? {
+                    ...(onUpdatePreset ? { onPresetEdit: setEditingPreset } : {}),
+                    ...(onDeletePreset ? { onPresetDelete: (item) => setDeleteConfirmation({
+                      kind: "Preset",
+                      id: item.presetId,
+                      label: item.name || item.presetId,
+                    }) } : {}),
+                  } : undefined,
+                  t,
+                  agentDisplayNames,
+                ))}
+              </div>
+            ) : <EmptyCatalogRow label={t("noPresets")} />}
           </Stack>
         </Tabs.Panel>
         <Tabs.Panel value="mcp" pt="md">
-          <Stack gap="sm">
-            {mcpServers.length > 0 ? mcpServers.map(renderMcpServer) : <EmptyCatalogRow label={t("noMcpServers")} />}
-          </Stack>
+          {mcpServers.length > 0 ? (
+            <div className="settings-resource-list">{mcpServers.map(renderMcpServer)}</div>
+          ) : <EmptyCatalogRow label={t("noMcpServers")} />}
         </Tabs.Panel>
       </Tabs>
       {agentLifecycle ? (
@@ -343,7 +343,7 @@ export function CatalogView({
         }}
         onConfirm={() => void confirmDelete()}
       />
-    </Paper>
+    </Box>
   );
 }
 

@@ -4,7 +4,6 @@ import {
   Badge,
   Box,
   Button,
-  Card,
   Divider,
   Group,
   Loader,
@@ -151,14 +150,35 @@ export function AgentIntegrationsPanel({
   }
 
   return (
-    <Box component="section" data-studio-section="agent-integrations">
-      <Card withBorder radius="md" p="md" data-studio-section="agent-integrations-tools">
-        <Group justify="space-between" align="center" mb="sm">
-          <Text size="xs" c="dimmed">CLI 可用后才需要安装 Agent Skill。</Text>
-          <Group gap="xs" wrap="nowrap">
+    <Box component="section" className="settings-body-page settings-skills-page" data-studio-section="agent-integrations">
+      <Tabs
+        value={activeTool && toolRows.some((row) => row.tool === activeTool) ? activeTool : preferredTool}
+        onChange={(value) => setActiveTool(defaultTargets.includes(value as AgentMeshSkillTarget) ? value as AgentMeshSkillTarget : null)}
+        keepMounted
+        data-studio-section="agent-integrations-tool-tabs"
+      >
+        <div className="settings-tabs-toolbar studio-integrations-toolbar" data-studio-section="agent-integrations-tools">
+          <Tabs.List className="settings-tab-list is-compact">
+            {toolRows.map((row) => {
+              const color = refreshBusy ? "blue" : row.cli?.found ? skillTargetColorFor(row.skill.status) : "gray";
+              return (
+                <Tabs.Tab key={row.tool} value={row.tool} title={refreshBusy ? "检查中" : skillTargetStatusLabel(row.skill.status)}>
+                  <span>{row.label}</span>
+                  <span
+                    aria-hidden="true"
+                    style={{ display: "inline-block", width: 6, height: 6, marginLeft: 6, borderRadius: 999, verticalAlign: "middle", background: `var(--mantine-color-${color}-6)` }}
+                  />
+                </Tabs.Tab>
+              );
+            })}
+          </Tabs.List>
+          <Group gap="xs" align="center" wrap="nowrap">
+            <Badge color={readyCount === toolRows.length ? "green" : "gray"}>
+              {readyCount} / {toolRows.length}
+            </Badge>
             <ActionIcon
               type="button"
-              size={30}
+              size={22}
               variant="light"
               disabled={refreshBusy || busyTarget !== null || bulkBusy}
               data-studio-action="refresh-agent-integrations"
@@ -171,9 +191,6 @@ export function AgentIntegrationsPanel({
             >
               {refreshBusy ? <Loader size={15} color="currentColor"/> : <RefreshIcon/>}
             </ActionIcon>
-            <Badge color={readyCount === toolRows.length ? "green" : "gray"}>
-              {readyCount} / {toolRows.length}
-            </Badge>
             {actionableRows.length > 0 ? (
               <Button
                 size="compact-xs"
@@ -186,40 +203,20 @@ export function AgentIntegrationsPanel({
               </Button>
             ) : null}
           </Group>
-        </Group>
-        <Tabs
-          value={activeTool && toolRows.some((row) => row.tool === activeTool) ? activeTool : preferredTool}
-          onChange={(value) => setActiveTool(defaultTargets.includes(value as AgentMeshSkillTarget) ? value as AgentMeshSkillTarget : null)}
-          keepMounted
-          data-studio-section="agent-integrations-tool-tabs"
-        >
-          <Tabs.List>
-            {toolRows.map((row) => {
-              const color = row.cli?.found ? skillTargetColorFor(row.skill.status) : "gray";
-              return (
-                <Tabs.Tab key={row.tool} value={row.tool} title={skillTargetStatusLabel(row.skill.status)}>
-                  <span>{row.label}</span>
-                  <span
-                    aria-hidden="true"
-                    style={{ display: "inline-block", width: 6, height: 6, marginLeft: 6, borderRadius: 999, verticalAlign: "middle", background: `var(--mantine-color-${color}-6)` }}
-                  />
-                </Tabs.Tab>
-              );
-            })}
-          </Tabs.List>
-          {toolRows.map((row) => (
-            <Tabs.Panel key={row.tool} value={row.tool} pt="sm">
-              <IntegrationToolCard
-                row={row}
-                busy={busyTarget === row.tool}
-                anyBusy={busyTarget !== null || refreshBusy || bulkBusy}
-                onInstallSkill={() => void installSkill(row.tool)}
-                t={t}
-              />
-            </Tabs.Panel>
-          ))}
-        </Tabs>
-      </Card>
+        </div>
+        {toolRows.map((row) => (
+          <Tabs.Panel key={row.tool} value={row.tool} pt="md">
+            <IntegrationToolCard
+              row={row}
+              busy={busyTarget === row.tool}
+              anyBusy={busyTarget !== null || refreshBusy || bulkBusy}
+              refreshing={refreshBusy}
+              onInstallSkill={() => void installSkill(row.tool)}
+              t={t}
+            />
+          </Tabs.Panel>
+        ))}
+      </Tabs>
     </Box>
   );
 }
@@ -228,12 +225,14 @@ function IntegrationToolCard({
   row,
   busy,
   anyBusy,
+  refreshing,
   onInstallSkill,
   t,
 }: {
   row: IntegrationToolRow;
   busy: boolean;
   anyBusy: boolean;
+  refreshing: boolean;
   onInstallSkill: () => void;
   t: (key: StudioCopyKey) => string;
 }): ReactElement {
@@ -241,7 +240,7 @@ function IntegrationToolCard({
   const cliFound = cli?.found === true;
   const skillOk = row.skill.status === "ok";
   return (
-    <Paper withBorder radius="md" p="sm" data-studio-section={`agent-tool-${row.tool}`}>
+    <Paper withBorder radius="md" p="sm" className="studio-integration-tool" data-studio-section={`agent-tool-${row.tool}`}>
       <Group justify="space-between" align="flex-start" gap="md" wrap="nowrap" mb="xs">
         <Stack gap={2} miw={0}>
           <Text size="sm" fw={800}>{row.label}</Text>
@@ -268,18 +267,18 @@ function IntegrationToolCard({
           <Text size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>
             {row.skill.expected_path || row.skill.hint}
           </Text>
-          {cliFound && manualSkillHint(row.skill.status) ? (
+          {!refreshing && cliFound && manualSkillHint(row.skill.status) ? (
             <Text size="xs" c="red">{manualSkillHint(row.skill.status)}</Text>
           ) : null}
         </Stack>
         <Group gap="xs" wrap="nowrap">
           <Badge
-            color={cliFound ? skillTargetColorFor(row.skill.status) : "gray"}
-            variant={cliFound ? "filled" : "light"}
+            color={refreshing ? "blue" : cliFound ? skillTargetColorFor(row.skill.status) : "gray"}
+            variant={refreshing || !cliFound ? "light" : "filled"}
           >
-            {skillTargetStatusLabel(row.skill.status)}
+            {refreshing ? "检查中" : skillTargetStatusLabel(row.skill.status)}
           </Badge>
-          {cliFound && !skillOk ? (
+          {!refreshing && cliFound && !skillOk ? (
             <Button size="compact-xs" loading={busy} disabled={anyBusy} onClick={onInstallSkill}>
               {row.skill.status === "missing" ? "安装" : "修复"}
             </Button>
@@ -382,7 +381,7 @@ function providerCliSourceText(
 
 function Fact({ label, value }: { label: string; value: string }): ReactElement {
   return (
-    <Group justify="space-between" gap="md" wrap="nowrap">
+    <Group className="studio-info-item" justify="space-between" gap="md" wrap="nowrap">
       <Text size="sm" c="dimmed">{label}</Text>
       <Text size="sm" fw={700} ta="right">{value}</Text>
     </Group>

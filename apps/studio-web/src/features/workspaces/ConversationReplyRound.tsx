@@ -35,7 +35,7 @@ export function ConversationReplyRound({ round, member, renderMessage, statuses,
   const timedInline = duration !== undefined && replies.some(m => m.id === finishing);
   const renderBody = () => replies.map(m => renderMessage(m, multiple, m.id === finishing ? duration : undefined));
   const body = <section className="timeline-round" data-round-id={round.id} aria-label="本轮成员回复">
-    {folded && (multiple ? <Tabs className="reply-tabs" value={selected} onChange={setChoice} keepMounted={false}>
+    {!folded ? <>{activity}{statuses}</> : (multiple ? <Tabs className="reply-tabs" value={selected} onChange={setChoice} keepMounted={false}>
       <Tabs.List aria-label="切换本轮成员回复">{ids.map(id => {
         const name = member(id), isPrimary = id === roles.primary;
         const label = [name, memberRole(id, roles), failed.has(id) && "执行未完成"].filter(Boolean).join(" · ");

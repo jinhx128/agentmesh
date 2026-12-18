@@ -55,13 +55,21 @@ export function conversationTocItems(
   for (const entry of timeline) {
     if (entry.type !== "message") continue;
     const message = entry.message;
-    if (message.senderParticipantId || message.internal || message.supersededBy || superseded.has(message.id) || seen.has(message.id)) continue;
+    if (message.senderParticipantId || message.internal || message.supersededBy || message.retryOfExecutionId || superseded.has(message.id) || seen.has(message.id)) continue;
     seen.add(message.id);
     const attachmentCount = message.attachmentIds?.length ?? 0;
     const plain = plainTocText(message.text);
     const text = plain || (attachmentCount ? `发送了 ${attachmentCount} 个附件` : "");
     if (!text) continue;
-    const round = rounds.get(message.id);
+    let round = rounds.get(message.id);
+    const visitedRounds = new Set<string>();
+    while (round) {
+      const retryRootId = round.executions.find(execution => execution.retryMessageId)?.retryMessageId;
+      const next = retryRootId ? rounds.get(retryRootId) : undefined;
+      if (!next || visitedRounds.has(next.id)) break;
+      visitedRounds.add(round.id);
+      round = next;
+    }
     const finalReply = round?.final ? lookup.get(round.final.messageId) : undefined;
     const reply = finalReply && !finalReply.internal && !finalReply.supersededBy
       ? finalReply

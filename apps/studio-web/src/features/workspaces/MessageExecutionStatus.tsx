@@ -181,11 +181,14 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     ? `${failedNames} 的${failedReview ? "复核结果" : "回复"}未能解析，本次汇总未包含它的结果。` : failedAttempt?.code === "timeout" ? `${failedNames} 超时，未交回${failedReview ? "复核结论" : "最终回复"}。`
     : `本次汇总缺少 ${failedNames} 的${failedReview ? "复核结果" : "结果"}。` : undefined;
   const route = source?.routing?.mode === "coordinated" ? source.routing : undefined;
-  const canCoordinateRetry = !superseded && !execution.manualClose && execution.state === "failed" && failedSteps.length > 0 && !!route;
+  const coordinatorFailed = execution.state === "failed" && !execution.delegations.length && source?.status === "failed";
+  const canCoordinateRetry = !superseded && !execution.manualClose && execution.state === "failed" && (failedSteps.length > 0 || coordinatorFailed) && !!route;
   const retryMember = route?.version === 2 ? conversation.participants.find(p => p.id === route.coordinatorParticipantId) : undefined;
   const retryUnavailable = route?.version === 2 && !retryMember?.enabled;
   const retryName = route?.version === 2 ? ` ${member(route.coordinatorParticipantId)}` : "主 Agent";
-  const retryHelp = retryUnavailable ? "本轮协调者已退出，不能重试此轮分工。" : `由${route?.version === 2 ? `本轮协调者${retryName}` : "当前主 Agent"} 沿用已有回复，协调未完成的分工`;
+  const retryHelp = retryUnavailable ? "本轮协调者已退出，不能重试此轮分工。"
+    : coordinatorFailed ? `由${route?.version === 2 ? `本轮协调者${retryName}` : "当前主 Agent"} 重新处理上一条请求`
+    : `由${route?.version === 2 ? `本轮协调者${retryName}` : "当前主 Agent"} 沿用已有回复，协调未完成的分工`;
   const summaryLabel = route?.version === 1 ? "主 Agent 汇总" : "最终汇总";
   const notice = missingResult ?? (execution.manualClose ? `整条请求已人工结束，保留已有结果与原始执行证据，不再生成${summaryLabel}。`
     : unavailable && replacementPending ? "已确认下次发送时换用新会话；当前消息不会自动重发。"

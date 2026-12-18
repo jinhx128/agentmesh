@@ -4,6 +4,7 @@ import type { ConversationTurn } from "./executor.js";
 import type { conversationContext } from "./context.js";
 import { effectivePermissionMode, stepCommandNetwork } from "./permission-settings.js";
 import { nativeWebAllowed } from "./native/launch.js";
+import { originalRequestMessage } from "./retry-chain.js";
 
 /** Whether a member may look things up on the web at its own level, for the coordinator's roster. */
 function participantNetwork(value: Conversation, participantId: string): boolean {
@@ -79,15 +80,20 @@ export function buildConversationPrompt(value: Conversation, turn: ConversationT
   const root = value.transport?.messages.find(m => m.id === execution?.rootMessageId);
   const coordinatedRoot = root?.routing?.mode === "coordinated" ? root : undefined;
   const previous = root?.retryOfExecutionId && turn.messageId === root.id ? value.executions?.find(e => e.id === root.retryOfExecutionId) : undefined;
-  const closing = execution?.closingMessageId === turn.messageId || !!previous;
+  const coordinatorFailureRetry = !!previous && !previous.delegations.length && previous.resultMessageId === null;
+  const originalRequest = previous ? originalRequestMessage(value, previous.id) : undefined;
+  const originalReference = originalRequest ? ` The original request is message ${originalRequest.id} (sequence ${originalRequest.sequence}).` : "";
+  const closing = execution?.closingMessageId === turn.messageId || (!!previous && !coordinatorFailureRetry);
   const child = !!turn.delegationId;
   // Only the owner of a request, outside its closing call and reviews, can hand out work.
   const delegates = !!execution && !child && !closing && !turn.reviewTask;
-  const retryText = previous ? "Check prior effects and use completed replies. Fill missing work yourself if no contributor is available. Prior assignments (match the linked inputs by ID): " + JSON.stringify(previous.delegations.map(d => ({ participant: d.ownerParticipantId, state: d.state, dispatch: d.dispatchMessageId, result: d.resultMessageId }))) : "";
+  const retryText = previous && !coordinatorFailureRetry
+    ? "Check prior effects and use completed replies. Fill missing work yourself if no contributor is available. Prior assignments (match the linked inputs by ID): " + JSON.stringify(previous.delegations.map(d => ({ participant: d.ownerParticipantId, state: d.state, dispatch: d.dispatchMessageId, result: d.resultMessageId })))
+    : coordinatorFailureRetry ? `Retry the linked original request${originalReference} after the previous coordinator call failed before producing any work. Check for prior effects first, then handle the original request normally.` : "";
   const autoParticipation = coordinatedRoot?.routing?.mode === "coordinated" && coordinatedRoot.routing.coordinatorAutoParticipation === true;
-  const autoReminder = autoParticipation && !child && !closing && !coordinatedRoot?.retryOfExecutionId
+  const autoReminder = autoParticipation && !child && !closing && (!coordinatedRoot?.retryOfExecutionId || coordinatorFailureRetry)
     ? " Before answering alone, re-check the default delegation guidance: for a complex multi-constraint decision or a substantive follow-up that changes an earlier conclusion, delegate at least one independent check to a suitable candidate; being able to solve it alone is not a reason to skip collaboration." : "";
-  const coordinationText = coordinatedRoot ? `\nThis is a coordinated request. Frozen coordinator: ${execution!.ownerParticipantId}. ${autoParticipation ? "Candidate participants" : "Selected participants"}: ${JSON.stringify(coordinatedRoot.addressedParticipantIds)}.${autoParticipation ? ` At most ${AUTO_PARTICIPATION_MAX_MEMBERS} distinct members (excluding the coordinator) may take part in this round, counting every delegation layer; delegations beyond that limit are dropped.${autoReminder}` : ""} ${child ? "You are a child contributor." : coordinatedRoot.retryOfExecutionId ? use(RETRY_COORDINATOR) : closing ? "" : autoParticipation ? use(COORDINATOR_AUTO) : use(COORDINATOR)}\n` : "";
+  const coordinationText = coordinatedRoot ? `\nThis is a coordinated request. Frozen coordinator: ${execution!.ownerParticipantId}. ${autoParticipation ? "Candidate participants" : "Selected participants"}: ${JSON.stringify(coordinatedRoot.addressedParticipantIds)}.${autoParticipation ? ` At most ${AUTO_PARTICIPATION_MAX_MEMBERS} distinct members (excluding the coordinator) may take part in this round, counting every delegation layer; delegations beyond that limit are dropped.${autoReminder}` : ""} ${child ? "You are a child contributor." : coordinatorFailureRetry ? (autoParticipation ? use(COORDINATOR_AUTO) : use(COORDINATOR)) : coordinatedRoot.retryOfExecutionId ? use(RETRY_COORDINATOR) : closing ? "" : autoParticipation ? use(COORDINATOR_AUTO) : use(COORDINATOR)}\n` : "";
   const closingText = closing ? `\n${use(CLOSING)}\n${autoParticipation ? `${use(CLOSING_AUTO)}\n` : ""}` : "";
   const direct = root?.routing?.mode === "direct" && root.recipientSource === "explicit";
   const review = turn.reviewTask ? 'This is a review: include "review":"pass" or "changes_requested"; actions must be empty.' : "";

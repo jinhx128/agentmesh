@@ -61,6 +61,12 @@ export interface SettingsAboutPanelProps {
   };
 }
 
+export type DesktopAutoUpdatePreferenceState =
+  | { status: "loading" }
+  | { status: "ready"; enabled: boolean }
+  | { status: "saving"; enabled: boolean }
+  | { status: "error"; enabled: boolean; message: string };
+
 export type SettingsCommandLineToolState =
   | { status: "loading" }
   | { status: "error"; message: string }
@@ -68,18 +74,13 @@ export type SettingsCommandLineToolState =
       status: "ready";
       report: StudioIntegrationsReport["command_line_tool"];
       refreshError?: string;
+      checking?: boolean;
     };
 
 export interface CommandLineToolInstallFeedback {
   /** Set when the shim was written but another agentmesh still wins on PATH. */
   pathWarning?: string;
 }
-
-export type DesktopAutoUpdatePreferenceState =
-  | { status: "loading" }
-  | { status: "ready"; enabled: boolean }
-  | { status: "saving"; enabled: boolean }
-  | { status: "error"; enabled: boolean; message: string };
 
 export function SettingsAboutPanel({
   state,
@@ -136,8 +137,12 @@ function AutoCheckSwitch({
   const enabled = state.status === "loading" ? true : state.enabled;
   const busy = state.status === "loading" || state.status === "saving";
   return (
-    <Stack gap={4}>
-      <Group gap="sm" align="center" wrap="nowrap">
+    <Stack gap={4} className="studio-switch-row">
+      <Group justify="space-between" align="center" gap="md" wrap="nowrap">
+        <Group gap={6} align="center" wrap="nowrap">
+          <Text size="sm" fw={500}>{label}</Text>
+          <HintIcon label={label} help={description} />
+        </Group>
         <Switch
           size="sm"
           aria-label={label}
@@ -145,10 +150,6 @@ function AutoCheckSwitch({
           disabled={busy}
           onChange={(event) => void onChange(event.currentTarget.checked)}
         />
-        <Group gap={6} align="center" wrap="nowrap">
-          <Text size="sm">{label}</Text>
-          <HintIcon label={label} help={description} />
-        </Group>
       </Group>
       {state.status === "error" ? (
         <Alert color="red" variant="light" role="alert">{errorPrefix}：{state.message}</Alert>
@@ -233,7 +234,7 @@ function VersionUpdateCard({
       : undefined;
 
   return (
-    <Card withBorder radius="md" p="md" className="studio-update-card" data-studio-section="settings-version-update">
+    <Box className="studio-update-card" data-studio-section="settings-version-update">
       <Stack gap="lg">
         <Group justify="space-between" align="center">
           <Text size="xs" c="dimmed">桌面应用与命令行工具各自独立升级。</Text>
@@ -254,11 +255,12 @@ function VersionUpdateCard({
             update={state}
             updater={desktopUpdater}
             autoUpdate={desktopAutoUpdate}
+            refreshing={refreshBusy}
           />
-          <CommandLineToolSection integration={commandLineTool} autoCheck={cliAutoCheck} />
+          <CommandLineToolSection integration={commandLineTool} autoCheck={cliAutoCheck} refreshing={refreshBusy} />
         </SimpleGrid>
       </Stack>
-    </Card>
+    </Box>
   );
 }
 
@@ -272,13 +274,26 @@ function UpdateRefreshButton({
   if (!onRefresh) {
     return null;
   }
+  if (busy) {
+    return (
+      <ActionIcon
+        type="button"
+        size={30}
+        variant="light"
+        disabled
+        data-studio-action="refresh-version-update"
+        title="加载中"
+        aria-label="加载中"
+      >
+        <span className="settings-spinner" aria-hidden="true" />
+      </ActionIcon>
+    );
+  }
   return (
     <ActionIcon
       type="button"
       size={30}
       variant="light"
-      loading={busy}
-      disabled={busy}
       data-studio-action="refresh-version-update"
       onClick={() => void onRefresh()}
       title="重新检查"
@@ -306,15 +321,18 @@ function RefreshIcon(): ReactElement {
 function CommandLineToolSection({
   integration,
   autoCheck,
+  refreshing,
 }: {
   integration?: SettingsAboutPanelProps["commandLineTool"];
   autoCheck?: SettingsAboutPanelProps["cliAutoCheck"];
+  refreshing?: boolean;
 }): ReactElement {
   const { t } = useStudioCopy();
   const [busy, setBusy] = useState(false);
   const [pathWarning, setPathWarning] = useState<string>();
   const state = integration?.state ?? { status: "loading" as const };
   const report = state.status === "ready" ? state.report : undefined;
+  const checking = state.status === "loading" || refreshing === true || state.status === "ready" && state.checking === true;
   async function install(): Promise<void> {
     if (!integration) return;
     setBusy(true);
@@ -348,26 +366,28 @@ function CommandLineToolSection({
         <SectionTitle title="AgentMesh CLI" help="终端中的 AgentMesh 命令行工具，使用 App 自带版本" />
         <Group gap="xs" align="center" wrap="nowrap">
           <Badge color={commandLineStatusColor(state)}>{commandLineStateLabel(state)}</Badge>
+          {report?.app_managed && integration?.onUninstall ? (
+            <Button size="compact-xs" variant="subtle" color="gray" disabled={busy} onClick={() => void uninstall()}>卸载</Button>
+          ) : null}
           {report ? (
-            <Group gap="xs" align="center" wrap="nowrap">
-              {report.app_managed && integration?.onUninstall ? (
-                <Button size="compact-xs" variant="subtle" color="gray" disabled={busy} onClick={() => void uninstall()}>卸载</Button>
-              ) : null}
-              <Button
-                size="compact-xs"
-                loading={busy}
-                disabled={!report.supported || busy}
-                onClick={() => void install()}
-              >
-                {commandLineActionLabel(report)}
-              </Button>
-            </Group>
+            <Button
+              size="compact-xs"
+              loading={busy}
+              disabled={!report.supported || busy}
+              onClick={() => void install()}
+            >
+              {report.app_managed ? "重新安装" : commandLineActionLabel(report)}
+            </Button>
           ) : null}
         </Group>
       </Group>
-      {state.status === "loading" ? <Alert variant="light">正在检测命令行工具。</Alert> : null}
       {state.status === "error" ? <Alert color="red" variant="light">{state.message}</Alert> : null}
-      {state.status === "ready" && report ? (
+      {state.status === "loading" ? (
+        <Stack gap="xs" className="studio-info-list">
+          <InfoItem label={t("installedVersion")} value="检查中" />
+          <InfoItem label={t("latestVersion")} value="检查中" />
+        </Stack>
+      ) : state.status === "ready" && report ? (
         <Stack gap="sm">
           {autoCheck ? (
             <AutoCheckSwitch
@@ -382,9 +402,9 @@ function CommandLineToolSection({
               当前 PATH 中的 agentmesh 来自 {conflict}，不是 AgentMesh.app。安装后由 App 自带 CLI 接管，前提是 ~/.local/bin 在 PATH 前部。
             </Alert>
           ) : null}
-          <Stack gap="xs">
+          <Stack gap="xs" className="studio-info-list">
             <InfoItem label={t("installedVersion")} value={displayVersion(report.installed_version) || t("targetMissing")} />
-            <InfoItem label={t("latestVersion")} value={displayVersion(report.latest_version) || t("targetMissing")} />
+            <InfoItem label={t("latestVersion")} value={checking ? "检查中" : displayVersion(report.latest_version) || t("targetMissing")} />
             <InfoItem label={t("commandLinePath")} value={report.path ?? t("targetMissing")} valueSize="xs" />
             {report.app_managed ? <InfoItem label="来源" value="AgentMesh.app 自带 CLI" /> : null}
           </Stack>
@@ -403,15 +423,18 @@ function DesktopUpdateSection({
   update,
   updater,
   autoUpdate,
+  refreshing,
 }: {
   update: SettingsAboutUpdateState;
   updater?: SettingsAboutPanelProps["desktopUpdater"];
   autoUpdate?: SettingsAboutPanelProps["desktopAutoUpdate"];
+  refreshing?: boolean;
 }): ReactElement {
   const nativeState = updater?.state ?? { status: "unavailable" as const };
   const report = update.status === "ready" ? update.report : undefined;
-  const currentVersion = nativeState.status === "update_available" ? nativeState.currentVersion : report?.current_version ?? "暂不可用";
-  const latestVersion = nativeState.status === "update_available" ? nativeState.version : report?.latest_version ?? "暂不可用";
+  const checking = refreshing === true || update.status === "loading" || nativeState.status === "checking";
+  const currentVersion = nativeState.status === "update_available" ? nativeState.currentVersion : report?.current_version ?? (checking ? "检查中" : "暂不可用");
+  const latestVersion = nativeState.status === "update_available" ? nativeState.version : checking ? "检查中" : report?.latest_version ?? "暂不可用";
   const progress = nativeState.status === "downloading" && nativeState.totalBytes
     ? Math.min(100, Math.round((nativeState.downloadedBytes / nativeState.totalBytes) * 100))
     : undefined;
@@ -432,7 +455,7 @@ function DesktopUpdateSection({
       <Group justify="space-between" align="flex-start" gap="md" mb="sm">
         <SectionTitle title="桌面应用" help="AgentMesh.app 与原生更新" />
         <Group gap="xs" align="center" wrap="nowrap">
-          <Badge color={desktopStatusColor(nativeState, report)}>{desktopStatusLabel(nativeState, report)}</Badge>
+          <Badge color={checking ? "blue" : desktopStatusColor(nativeState, report)}>{checking ? "检查中" : desktopStatusLabel(nativeState, report)}</Badge>
           {nativeState.status === "update_available" && updater ? (
             <Button size="compact-xs" disabled={downloading} onClick={() => void updater.onInstall()}>安装并重启</Button>
           ) : null}
@@ -447,11 +470,10 @@ function DesktopUpdateSection({
             errorPrefix="桌面更新偏好读取或保存失败"
           />
         ) : null}
-        <Stack gap="xs">
+        <Stack gap="xs" className="studio-info-list">
           <InfoItem label="当前版本" value={currentVersion} />
           <InfoItem label="最新版本" value={latestVersion} />
         </Stack>
-        {update.status === "loading" ? <Alert variant="light">正在检查发布版本。</Alert> : null}
         {updateIssue ? <Alert color="yellow" variant="light">{updateIssue}</Alert> : null}
         {nativeState.status === "downloading" ? (
           <Text size="sm" role="status" aria-live="polite">已下载 {formatBytes(nativeState.downloadedBytes)}{nativeState.totalBytes
@@ -523,13 +545,11 @@ function readableError(error: unknown, fallback: string): string {
 
 /** Short labels because the button sits beside the status badge in the card header. */
 function commandLineActionLabel(report: StudioIntegrationsReport["command_line_tool"]): string {
-  if (!report.installed) return "安装";
-  if (report.app_managed) return "重装";
-  return "安装 App 版本";
+  return report.installed ? "安装 App 版本" : "安装";
 }
 
 function commandLineStateLabel(state: SettingsCommandLineToolState): string {
-  if (state.status === "loading") return "检测中";
+  if (state.status === "loading" || state.status === "ready" && state.checking) return "检查中";
   if (state.status === "error") return "检测失败";
   switch (state.report.status) {
     case "current": return "已是最新";
@@ -541,7 +561,7 @@ function commandLineStateLabel(state: SettingsCommandLineToolState): string {
 
 function commandLineStatusColor(state: SettingsCommandLineToolState): string {
   if (state.status === "error") return "red";
-  if (state.status !== "ready") return "blue";
+  if (state.status === "loading" || state.status === "ready" && state.checking) return "blue";
   if (state.report.status === "current") return "green";
   if (state.report.status === "update_available") return "yellow";
   return "gray";

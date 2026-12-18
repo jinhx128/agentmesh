@@ -5,6 +5,7 @@ import { CommandEnvelopeSchema, CreateConversationInputSchema, assertConversatio
 import type { RuntimeServiceContext } from "../service/types.js";
 import { ConversationStorage, type ConversationStorageOptions } from "./storage.js";
 import { prepareBindingRetry } from "./binding-retry.js";
+import { defaultConversationPermission, generalSettingsPathForRoot, readGeneralSettings, updateGeneralSettings } from "../general-settings.js";
 import { conversationMessageEvidence } from "./evidence.js";
 import { ConversationControlError as ApiError, applyMemberControl, assertConversationQuiescent, profileHash, memberRemovalImpact, replaceParticipantEpoch, requestConversationControl, conversationBusy, applyPreviousConfiguration } from "./lifecycle.js";
 import { cancelSessionDecisionDelivery, pendingSessionDecisionForAttempt, pendingSessionDecisions, resolvePendingSessionDecisions, resolveSessionDecision, sessionDecisionViews, unresolvedSessionDecisions } from "./session-decisions.js";
@@ -62,6 +63,8 @@ function append(transport: ConversationTransport, kind: string, requestId: strin
 export function createConversationApi(options: ConversationStorageOptions & { maxConversationBytes?: number; classifyMessages?: boolean; validateProfile?: (profile: ConversationProfile) => Promise<ConversationProfile>;
 } = {}) {
   const store = new ConversationStorage(options);
+  const generalSettingsFile = generalSettingsPathForRoot(store.root);
+  const generalSettings = () => readGeneralSettings(generalSettingsFile);
   /** A confirmation a member is waiting on, as the desktop shell and sidebar show it. */
   type PendingApproval = { id: string; member: string; kind: string; title: string };
   const inbox = new Map<string, { workspaceId: string; conversationId: string; title: string; state: Conversation['state']; lastChatAt: string | null; sequence: number; incoming: number[]; approvals: PendingApproval[]; running: number }>();
@@ -105,7 +108,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     const limit = maxBytes + extraBytes - (reserveControlSpace ? Math.min(64 * 1024, Math.floor(maxBytes / 4)) : 0);
     if (Buffer.byteLength(JSON.stringify(conversation)) > limit) throw new ApiError(413, "CONVERSATION_LIMIT_REACHED");
   };
-  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, primaryCoordination: conversation.primaryCoordination ?? false, coordinatorAutoParticipation: conversation.coordinatorAutoParticipation ?? false, rebindOnRouteChange: conversation.rebindOnRouteChange ?? false, lastUserMessageId: lastUserMessage(conversation)?.id ?? null, editableMessageId: editableMessageId(conversation), messageRevisionStatus: messageRevisionStatus(conversation), capabilities: { routingVersions: [1, 2], messageRevisions: true }, sessionDecisions: sessionDecisionViews(conversation), primaryChange: primaryChangeStatus(conversation),
+  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, primaryCoordination: conversation.primaryCoordination ?? false, coordinatorAutoParticipation: conversation.coordinatorAutoParticipation ?? false, rebindOnRouteChange: generalSettings().rebindOnRouteChange, lastUserMessageId: lastUserMessage(conversation)?.id ?? null, editableMessageId: editableMessageId(conversation), messageRevisionStatus: messageRevisionStatus(conversation), capabilities: { routingVersions: [1, 2], messageRevisions: true }, sessionDecisions: sessionDecisionViews(conversation), primaryChange: primaryChangeStatus(conversation),
     requestClosures: [...(conversation.executions ?? []).filter(e => !e.manualClose && !["completed", "cancelled"].includes(e.state)).map(e => ({ executionId: e.id, expectedRequestRevision: e.revision, messageId: e.rootMessageId, ...requestCloseStatus(conversation, { executionId: e.id }, store.root) })),
       ...(conversation.work ?? []).filter(w => !w.manualClose && !["completed", "cancelled"].includes(w.goal.state)).map(w => ({ workItemId: w.goal.id, expectedRequestRevision: w.goal.revision, messageId: w.authority.originMessageId, ...requestCloseStatus(conversation, { workItemId: w.goal.id }, store.root) }))].map(({ turnProofs: _proofs, ...safe }) => safe),
     ...(conversation.transport ? { transport: { queue: conversation.transport.queue,
@@ -165,6 +168,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
   });
   return {
     store,
+    generalSettings,
     inboxHeads: () => Array.from(inbox.values(), ({ workspaceId, conversationId, sequence, title, approvals }) => ({ workspaceId, conversationId, sequence, title, approvals })),
     /** Tests only: the notification sequences an indexed conversation would report. */
     __incomingForTest: (value: Conversation) => { indexConversation(value); return inbox.get(JSON.stringify([value.workspaceId, value.id]))?.incoming ?? []; },
@@ -280,7 +284,8 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
               if (receipt?.digest !== hash) throw new ApiError(409, "REQUEST_ID_CONFLICT");
               return receipt.result;
             }
-            const permissionMode = parsed.permissionMode ?? "workspace-write";
+            const defaultPermission = parsed.permissionMode === undefined ? defaultConversationPermission(generalSettings()) : undefined;
+            const permissionMode = parsed.permissionMode ?? defaultPermission!.permissionMode;
             const fullAccessMembers = parsed.participants.filter(p => (p.permissionMode ?? permissionMode) === "full-access");
             if (permissionMode === "full-access" || fullAccessMembers.length) requireFullAccessConfirmation(parsed.confirmedFullAccess, fullAccessMembers);
             // Profile discovery has a bounded worker pool. Validate in order so
@@ -300,7 +305,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             const receipt = { conversationId, revision: 0, sequence: 1 };
             transport.receipts.push({ requestId: input.requestId, digest: hash, result: receipt });
             const value: Conversation = { schemaVersion: 1, id: conversationId, workspaceId: parsed.workspaceId, title: parsed.title, ...(parsed.titleAuto ? { titleAuto: true } : {}),
-              state: "active", permissionMode, ...(parsed.commandNetwork !== undefined ? { commandNetwork: parsed.commandNetwork } : {}), ...(parsed.confirmChanges ? { confirmChanges: true } : {}), primaryParticipantId: participants[parsed.primaryParticipantIndex].id, primaryRevision: 0, primaryCoordination: parsed.primaryCoordination ?? true, ...(parsed.coordinatorAutoParticipation ? { coordinatorAutoParticipation: true } : {}),
+              state: "active", permissionMode, ...(parsed.commandNetwork !== undefined ? { commandNetwork: parsed.commandNetwork } : {}), ...((parsed.confirmChanges ?? defaultPermission?.confirmChanges) ? { confirmChanges: true } : {}), primaryParticipantId: participants[parsed.primaryParticipantIndex].id, primaryRevision: 0, primaryCoordination: parsed.primaryCoordination ?? true, ...(parsed.coordinatorAutoParticipation ? { coordinatorAutoParticipation: true } : {}),
               participants, historyGrants: [], providerSessionBindings: [], executionRootId: null, executionEpoch: 1, revision: 0, transport };
             pinPermissionRoot(value, workspace);
             append(transport, "conversation.created", input.requestId, { conversationId }, activityNotice(value, undefined, "conversation.created", activityActor(input.clientId as string)));
@@ -443,6 +448,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           } else if (command.kind === "participation.set") {
             value.coordinatorAutoParticipation = command.enabled;
           } else if (command.kind === "rebind.set") {
+            updateGeneralSettings({ rebindOnRouteChange: command.enabled }, generalSettingsFile);
             if (command.enabled) value.rebindOnRouteChange = true; else delete value.rebindOnRouteChange;
           } else if (command.kind === "title.set") {
             // A person-chosen title stays put; the coordinator no longer replaces it.
@@ -496,8 +502,9 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (command.confirmChanges === null) delete member.confirmChanges; else if (command.confirmChanges !== undefined) member.confirmChanges = command.confirmChanges;
             if (command.userExtensions !== undefined) { if (command.userExtensions) member.userExtensions = true; else delete member.userExtensions; }
           } else if (command.kind === "request.duration.set") {
-            // Applies to requests started from now on; running ones keep their budget.
-            if (command.durationMs === DEFAULT_REQUEST_DURATION_MS) delete value.requestDurationMs; else value.requestDurationMs = command.durationMs;
+            // The setting is global now; accept the legacy conversation command as a global update so old clients still work.
+            const settings = updateGeneralSettings({ requestDurationMs: command.durationMs }, generalSettingsFile);
+            if (settings.requestDurationMs === DEFAULT_REQUEST_DURATION_MS) delete value.requestDurationMs; else value.requestDurationMs = command.durationMs;
           } else if (command.kind === "primary.set" || command.kind === "member.remove" || command.kind === "work.handoff") {
             applyMemberControl(value, command, envelope.requestId);
             if (command.kind === "work.handoff") abandonWorkSessionDecisions(value, command.workItemId);

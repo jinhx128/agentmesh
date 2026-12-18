@@ -12,6 +12,15 @@ export interface RecentUpdateRelease {
 /** Concise, offline copy of the newest releases; full history lives on GitHub Releases. */
 export const RECENT_UPDATES: RecentUpdateRelease[] = [
   {
+    version: "1.0.16",
+    items: [
+      { tag: "新增", text: "通用设置页统一配置显示、默认权限、请求时长与原会话沿用策略" },
+      { tag: "优化", text: "设置、资源、高级、关于与使用手册页面改用分组卡片和药丸页签" },
+      { tag: "新增", text: "会话记录表格视图支持分页加载、详情弹层与滚动固定表头" },
+      { tag: "修复", text: "会话信息行内编辑、加载态居中及协作重试与设置边界问题" },
+    ],
+  },
+  {
     version: "1.0.15",
     items: [
       { tag: "新增", text: "我发送的消息目录与图片全屏原图缩放、拖拽和双指手势" },
@@ -72,13 +81,13 @@ export function RecentUpdatesButton({ latestVersion }: { latestVersion?: string 
   const releaseVersion = normalizedVersion(latestVersion) ?? RECENT_UPDATES[0]?.version ?? "";
   const fullReleaseUrl = recentReleaseUrl(releaseVersion);
   return <>
-    <Button size="compact-sm" variant="light" onClick={() => setOpened(true)} data-studio-section="recent-updates-open">近期更新</Button>
+    <Button size="compact-sm" variant="light" onClick={() => setOpened(true)} data-studio-section="recent-updates-open">更新日志</Button>
     <Modal
       opened={opened}
       onClose={() => setOpened(false)}
       centered
       size={520}
-      title={<Group gap={8} align="center"><SparkleIcon/><Text fw={700}>近期更新</Text></Group>}
+      title={<Group gap={8} align="center"><SparkleIcon/><Text fw={700}>更新日志</Text></Group>}
       data-studio-section="recent-updates-modal"
     >
       <Stack gap="lg">

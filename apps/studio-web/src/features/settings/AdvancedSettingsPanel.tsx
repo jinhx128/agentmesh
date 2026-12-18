@@ -1,17 +1,15 @@
 import {
   ActionIcon,
   Alert,
+  Box,
   Button,
   Group,
   MultiSelect,
-  Paper,
   SimpleGrid,
-  Stack,
   Switch,
   Tabs,
   Text,
   TextInput,
-  Title,
 } from "@mantine/core";
 import { useEffect, useState, type ReactElement } from "react";
 import { HelpTooltip } from "../workspaces/HelpHint.js";
@@ -128,19 +126,18 @@ export function AdvancedSettingsPanel({
 
   if (state.status === "loading") {
     return (
-      <Paper component="section" className="studio-panel" data-studio-section="advanced-settings" withBorder radius="md" p="lg">
-        <PanelHeader title={t("advanced")} meta={t("loadingConfig")} />
-        <Alert mt="md" variant="light">{t("loadingConfig")}</Alert>
-      </Paper>
+      <Box component="section" className="settings-body-page settings-advanced-page" data-studio-section="advanced-settings">
+        <Alert variant="light">{t("loadingConfig")}</Alert>
+      </Box>
     );
   }
 
   if (state.status === "error") {
     return (
-      <Paper component="section" className="studio-panel" data-studio-section="advanced-settings" withBorder radius="md" p="lg">
-        <PanelHeader title={t("advanced")} meta={t("noConfig")} />
-        <Alert mt="md" color="red" variant="light">{state.message}</Alert>
-      </Paper>
+      <Box component="section" className="settings-body-page settings-advanced-page" data-studio-section="advanced-settings">
+        <PanelHeader meta={t("noConfig")} />
+        <Alert color="red" variant="light">{state.message}</Alert>
+      </Box>
     );
   }
 
@@ -167,27 +164,29 @@ export function AdvancedSettingsPanel({
     }));
   }
   return (
-    <Paper component="section" className="studio-panel" data-studio-section="advanced-settings" withBorder radius="md" p="lg">
-      <PanelHeader title={t("advanced")} meta={t(ADVANCED_TAB_META[advancedTab])} />
-      <Stack mt="md" gap="md">
-        {state.settings.diagnostics.map((diagnostic) => (
-          <Alert color="yellow" variant="light" key={diagnostic.message}>{diagnostic.message}</Alert>
-        ))}
-        {errorMessage ? <Alert color="red" variant="light">{errorMessage}</Alert> : null}
-        <Tabs
-          value={advancedTab}
-          onChange={(value) => setAdvancedTab(isAdvancedTab(value) ? value : "user-defaults")}
-          keepMounted
-          keepMountedMode="display-none"
-          data-studio-section="advanced-settings-tabs"
-        >
-          <Tabs.List grow>
+    <Box component="section" className="settings-body-page settings-advanced-page" data-studio-section="advanced-settings">
+      {state.settings.diagnostics.map((diagnostic) => (
+        <Alert color="yellow" variant="light" key={diagnostic.message}>{diagnostic.message}</Alert>
+      ))}
+      {errorMessage ? <Alert color="red" variant="light">{errorMessage}</Alert> : null}
+      <Tabs
+        value={advancedTab}
+        onChange={(value) => setAdvancedTab(isAdvancedTab(value) ? value : "user-defaults")}
+        keepMounted
+        keepMountedMode="display-none"
+        data-studio-section="advanced-settings-tabs"
+      >
+        <div className="settings-tabs-toolbar">
+          <Tabs.List className="settings-tab-list">
             <Tabs.Tab value="user-defaults">{t("userDefaults")}</Tabs.Tab>
             <Tabs.Tab value="stage-defaults">{t("stageDefaultAgents")}</Tabs.Tab>
             <Tabs.Tab value="fallback">{t("fallbackSettings")}</Tabs.Tab>
           </Tabs.List>
-          <Tabs.Panel value="user-defaults" pt="md">
-            <Stack gap="sm" data-studio-section="advanced-user-defaults-tab">
+          <PanelHeader meta={t(ADVANCED_TAB_META[advancedTab])} />
+        </div>
+        <Tabs.Panel value="user-defaults" pt="md">
+          <div className="settings-card settings-form-card" data-studio-section="advanced-user-defaults-tab">
+            <div className="settings-form-card-body">
               <MultiSelect
                 data-studio-section="advanced-default-agents-select"
                 label={t("defaultAgents")}
@@ -219,25 +218,27 @@ export function AdvancedSettingsPanel({
                   onChange={(event) => setAdapterTimeout(sanitizeIntegerText(event.currentTarget.value))}
                 />
               </div>
-              <AdvancedSwitchRow
-                label={t("allowAutoDispatch")}
-                help={ALLOW_AUTO_DISPATCH_HELP}
-                section="advanced-allow-auto-dispatch-help"
-                checked={allowAutoDispatch}
-                onChange={setAllowAutoDispatch}
-              />
-              <AdvancedSwitchRow
-                label={t("requireUserGate")}
-                help={REQUIRE_USER_GATE_HELP}
-                section="advanced-require-user-gate-help"
-                checked={requireUserGate}
-                onChange={setRequireUserGate}
-              />
-            </Stack>
-          </Tabs.Panel>
-          <Tabs.Panel value="stage-defaults" pt="md">
-            <Stack gap="sm" data-studio-section="advanced-stage-defaults-tab">
-              <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
+            </div>
+            <AdvancedSwitchRow
+              label={t("allowAutoDispatch")}
+              help={ALLOW_AUTO_DISPATCH_HELP}
+              section="advanced-allow-auto-dispatch-help"
+              checked={allowAutoDispatch}
+              onChange={setAllowAutoDispatch}
+            />
+            <AdvancedSwitchRow
+              label={t("requireUserGate")}
+              help={REQUIRE_USER_GATE_HELP}
+              section="advanced-require-user-gate-help"
+              checked={requireUserGate}
+              onChange={setRequireUserGate}
+            />
+          </div>
+        </Tabs.Panel>
+        <Tabs.Panel value="stage-defaults" pt="md">
+          <div className="settings-card settings-form-card" data-studio-section="advanced-stage-defaults-tab">
+            <div className="settings-form-card-body">
+              <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
                 {STAGE_TYPES.map((stage) => (
                   <MultiSelect
                     data-studio-section={`advanced-stage-${stage}-default-agents-select`}
@@ -255,10 +256,12 @@ export function AdvancedSettingsPanel({
                   />
                 ))}
               </SimpleGrid>
-            </Stack>
-          </Tabs.Panel>
-          <Tabs.Panel value="fallback" pt="md">
-            <Stack gap="sm" data-studio-section="advanced-fallback-tab">
+            </div>
+          </div>
+        </Tabs.Panel>
+        <Tabs.Panel value="fallback" pt="md">
+          <div className="settings-card settings-form-card" data-studio-section="advanced-fallback-tab">
+            <div className="settings-form-card-body">
               <MultiSelect
                 data-studio-section="advanced-fallback-agents-select"
                 label={t("fallbackAgents")}
@@ -290,28 +293,27 @@ export function AdvancedSettingsPanel({
                   onChange={(event) => setFallbackTimeout(sanitizeIntegerText(event.currentTarget.value))}
                 />
               </div>
-            </Stack>
-          </Tabs.Panel>
-        </Tabs>
-        <Group justify="space-between" align="center" gap="md" wrap="nowrap">
-          <Text size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>
-            {t("userConfig")}：{state.settings.user_config_path}
-          </Text>
-          <Button type="button" disabled={busy} onClick={() => void save()}>
-            {t("saveAdvancedSettings")}
-          </Button>
-        </Group>
-      </Stack>
-    </Paper>
+            </div>
+          </div>
+        </Tabs.Panel>
+      </Tabs>
+      <div className="settings-actions-row">
+        <Text size="xs" c="dimmed" className="settings-actions-path">
+          {t("userConfig")}：{state.settings.user_config_path}
+        </Text>
+        <Button type="button" size="sm" disabled={busy} onClick={() => void save()}>
+          {t("saveAdvancedSettings")}
+        </Button>
+      </div>
+    </Box>
   );
 }
 
-function PanelHeader({ title, meta }: { title: string; meta: string }): ReactElement {
+function PanelHeader({ meta }: { meta: string }): ReactElement {
   return (
-    <Group justify="space-between" align="flex-start" gap="md">
-      <Title order={2} size="h3">{title}</Title>
-      <Text size="sm" c="dimmed" fw={700}>{meta}</Text>
-    </Group>
+    <div className="settings-panel-meta-row">
+      <Text size="sm" c="dimmed" fw={600} className="settings-panel-meta">{meta}</Text>
+    </div>
   );
 }
 
@@ -337,14 +339,9 @@ function AdvancedSwitchRow({
   onChange,
 }: AdvancedSwitchRowProps): ReactElement {
   return (
-    <Group gap="sm" align="center" wrap="nowrap">
-      <Switch
-        aria-label={label}
-        checked={checked}
-        onChange={(event) => onChange(event.currentTarget.checked)}
-      />
+    <div className="general-setting-row">
       <Group gap={6} align="center" wrap="nowrap">
-        <Text>{label}</Text>
+        <Text size="sm" fw={500}>{label}</Text>
         <HelpTooltip title={label} label={help} width={280} position="right">
           <ActionIcon
             aria-label={`${label}说明`}
@@ -360,7 +357,13 @@ function AdvancedSwitchRow({
           </ActionIcon>
         </HelpTooltip>
       </Group>
-    </Group>
+      <Switch
+        size="sm"
+        aria-label={label}
+        checked={checked}
+        onChange={(event) => onChange(event.currentTarget.checked)}
+      />
+    </div>
   );
 }
 

@@ -71,7 +71,7 @@ export function replaceParticipantEpoch(value: Conversation, participantId: stri
 }
 
 /** Caller persists the entire conversation with CAS before spawning a provider. */
-export function freezeConversationTurn(value: Conversation, messageId: string, participantId: string, workItemId?: string | null) {
+export function freezeConversationTurn(value: Conversation, messageId: string, participantId: string, workItemId?: string | null, defaultRequestDurationMs?: number) {
   if (value.state !== "active" || !value.transport || value.transport.queue.frozen) conflict("QUEUE_FROZEN");
   const message = value.transport.messages.find(m => m.id === messageId);
   if (message && !messageRevisionReady(value, message)) conflict("MESSAGE_REVISION_WAITING");
@@ -98,7 +98,7 @@ export function freezeConversationTurn(value: Conversation, messageId: string, p
       && (source.sequence <= queueSequence(value, message) || (message.inputMessageIds ?? []).includes(item.messageId)))).map(item => item.id), ...(work ? { authorityRevision: work.authority.authorityRevision } : {}),
     ...(task ? { taskId: task.id, taskRevision: task.revision, reviewTask: message.reviewTask ?? false } : {}) };
   if (work) { work.goal.budget.chargedCalls++; if (turn.supplementIds?.length) delete work.pendingSupplementState; }
-  else claimMessageExecution(value, message, participantId, turn);
+  else claimMessageExecution(value, message, participantId, turn, defaultRequestDurationMs);
   turn.contextBoundarySequence = value.transport.messages.length;
   (value.turns ??= []).push(turn); message.status = "running";
   (message.deliveries ??= []).push({ participantId, turnId: turn.id, state: "starting", outputMessageId: null });

@@ -12,6 +12,7 @@ import { catalogMemberIssue, defaultConversationToolId, defaultMemberName, draft
 import { getToolCatalog } from "./tool-catalog.js";
 import { useToolCatalog } from "./useToolCatalog.js";
 import { ConversationErrorNotice } from "./ConversationErrorNotice.js";
+import { useGeneralSettings } from "./useGeneralSettings.js";
 import { conversationCreationFailure, conversationErrorMessage } from "./errors.js";
 
 /**
@@ -35,10 +36,9 @@ const draftCache = new Map<string, NewConversationDraft>();
 const memberComboboxProps = { attributes: { dropdown: { "data-member-config-dropdown": true } } };
 const modelComboboxProps = { ...memberComboboxProps, position: "bottom-start" as const };
 
-const newMember = (tools: ToolOption[], permissionMode?: SessionPermissionMode): MemberChoice => ({
+const newMember = (tools: ToolOption[]): MemberChoice => ({
   name: "",
   toolId: defaultConversationToolId(tools), model: "", reasoningEffort: "none", nameCustomized: false,
-  permissionMode,
 });
 
 export function MemberRoster({ members, active, primary, tools, onSelect, onAdd, onRemove }: {
@@ -106,7 +106,11 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
   // page keeps it with that workspace instead of leaking into another one.
   const draftKey = useRef(workspaceId ?? "").current;
   const draft = draftCache.get(draftKey);
-  const [level, setLevel] = useState<PermissionLevel>(draft?.level ?? "workspace-write");
+  const generalSettings = useGeneralSettings();
+  const defaultLevel = generalSettings.defaultPermissionMode;
+  const levelTouched = useRef(!!draft);
+  const [level, setLevel] = useState<PermissionLevel>(draft?.level ?? defaultLevel);
+  useEffect(() => { if (!levelTouched.current) setLevel(defaultLevel); }, [defaultLevel]);
   const [confirmNames, setConfirmNames] = useState<string[]>();
   const [autoParticipation, setAutoParticipation] = useState(draft?.autoParticipation ?? false);
   const directory = useToolCatalog(client);
@@ -204,7 +208,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
   const openConfig = () => {
     captureConfigSummary();
     if (!members.length) {
-      setMembers([newMember(tools, permissionLevels[level].mode)]);
+      setMembers([newMember(tools)]);
       setActiveMember(0);
     }
     setShowConfig(true);
@@ -226,7 +230,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
       return;
     }
     const index = members.length;
-    setMembers(current => [...current, newMember(tools, permissionLevels[level].mode)]);
+    setMembers(current => [...current, newMember(tools)]);
     setActiveMember(index);
     setMemberIssue(undefined);
     setLocalError(undefined);
@@ -291,7 +295,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
       <Textarea ref={promptInput} aria-label="新会话输入" placeholder="随心输入要交办的内容…" autosize minRows={2} maxRows={5} value={prompt} onChange={event => { setPrompt(event.currentTarget.value); setLocalError(undefined); }} onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); addFiles(Array.from(event.clipboardData.files)); } }} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => { if (suggestPlan && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && (event.key === "Enter" || event.key === "Tab")) { event.preventDefault(); pickPlan(); return; } if (event.key === "Enter" && !event.shiftKey && !composing && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); void send(); } }}/>
       {suggestPlan && <button type="button" className="composer-routing-trigger" onClick={pickPlan}>先出方案 · 本条消息及其分工只读</button>}
       {readingFiles > 0 && <Text size="xs" c="dimmed">正在读取拖入的文件…</Text>}
-      <Group className="new-conversation-actions" justify="space-between" align="center"><Group gap="xs"><AttachmentPickerButton disabled={busy || readingFiles > 0} onClick={() => fileInput.current?.click()}/><PermissionMenu value={level} disabled={busy} onChange={setLevel}/></Group><MessageActionButton action="send" primary loading={busy} disabled={(!prompt.trim() && !files.length) || busy || readingFiles > 0} onClick={() => void send()}/></Group>
+      <Group className="new-conversation-actions" justify="space-between" align="center"><Group gap="xs"><AttachmentPickerButton disabled={busy || readingFiles > 0} onClick={() => fileInput.current?.click()}/><PermissionMenu value={level} disabled={busy} onChange={next => { levelTouched.current = true; setLevel(next); }}/></Group><MessageActionButton action="send" primary loading={busy} disabled={(!prompt.trim() && !files.length) || busy || readingFiles > 0} onClick={() => void send()}/></Group>
       <FullAccessConfirmation names={confirmNames} onClose={() => setConfirmNames(undefined)} onConfirm={() => void send(true)}/>
       {showConfig && <div ref={configRef} className="new-conversation-config">
         <div className="new-conversation-auto">

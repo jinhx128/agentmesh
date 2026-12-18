@@ -128,7 +128,8 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       stage = "binding.claim";
       // A session bound to another service route is refused here; a credential rotation keeps it,
       // and the conversation may choose to continue on any route but the tool itself.
-      claim = await sessions.claim(binding, turn.id, route, conversation.rebindOnRouteChange === true ? "all" : "safe");
+      const rebind = this.api.generalSettings().rebindOnRouteChange;
+      claim = await sessions.claim(binding, turn.id, route, rebind === true ? "all" : "safe");
       stage = "context.prepare";
       const delivery = new ConversationContextDelivery(conversation, turn, claim, claim.receiptConfigHash);
       // The current message may be a read result: its records are in hand now, so a second read in this same turn
@@ -375,7 +376,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       if (error instanceof RouteConfigUnreadableError)
         return failure(code, `${toolLabel(turn.profile.toolId)} 的${path.basename(error.file)}暂时无法读取或解析（可能正在被其他程序写入），这次没有向模型发送任何内容。请稍后重试这条消息。`.slice(0, 480));
       if (error instanceof MemberSessionBindingError && error.code === "NATIVE_BINDING_CONFIG_CHANGED")
-        return failure(error.code, `${toolLabel(turn.profile.toolId)} 的服务配置与该成员原会话不同${error.bindingChanges?.length ? `（${(error.bindingChanges as string[]).slice(0, 4).join("、")}${error.bindingChanges.length > 4 ? ` 等 ${error.bindingChanges.length} 项` : ""}）` : "（例如模型、服务地址或密钥）"}，原会话不会发往新的服务。只改凭据或键顺序会直接沿用；地址或账号变了，可改回原配置后重试、在会话信息里打开「服务配置变化时沿用原会话」，或确认换新会话后重试。`.slice(0, 480));
+        return failure(error.code, `${toolLabel(turn.profile.toolId)} 的服务配置与该成员原会话不同${error.bindingChanges?.length ? `（${(error.bindingChanges as string[]).slice(0, 4).join("、")}${error.bindingChanges.length > 4 ? ` 等 ${error.bindingChanges.length} 项` : ""}）` : "（例如模型、服务地址或密钥）"}，原会话不会发往新的服务。只改凭据或键顺序会直接沿用；地址或账号变了，可改回原配置后重试、在设置 → 通用里打开「服务配置变化时沿用原会话」，或确认换新会话后重试。`.slice(0, 480));
       return failure(code);
     } finally {
       releaseWorkspace?.();

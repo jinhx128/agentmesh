@@ -37,15 +37,18 @@ export function ConversationInfoFiles({ client, conversation, onAttachment, onZo
   const thumbnails = useMemo<ThumbnailLoader>(() => id => client.getJson<{ mimeType: string; data: string }>(
     `/api/v1/conversations/${encodeURIComponent(conversation.id)}/files?workspaceId=${encodeURIComponent(conversation.workspaceId)}&operation=thumbnail&attachmentId=${encodeURIComponent(id)}`), [client, conversation.id, conversation.workspaceId]);
   const byId = new Map(access?.files.map(file => [file.id, file.readers]));
+  const loading = files.length > 0 && !access && result?.scope !== scope;
   const [zoom, setZoom] = useState<{ src: string; alt: string }>();
   const zoomOpen = !!zoom;
   useEffect(() => {
     onZoomChange?.(zoomOpen);
     return () => { onZoomChange?.(false); };
   }, [onZoomChange, zoomOpen]);
-  return <><h3>会话附件 <small>{files.length}</small></h3>
+  return <div className={`info-files-panel${loading ? " is-loading" : ""}`}>
+    <h3>会话附件 <small>{files.length}</small></h3>
     {!files.length ? <p className="info-empty">这个会话还没有附件。</p> : <>
-      {!access && <p role="status" className="info-scope-status">{result?.scope === scope ? <>暂时无法读取可见范围。<button className="info-inline-action" onClick={() => { setResult(undefined); setRetry(n => n + 1); }}>重试</button></> : "正在读取可见范围…"}</p>}
+      {loading && <p role="status" className="info-tab-state">正在读取可见范围…</p>}
+      {!loading && !access && <p role="status" className="info-scope-status">暂时无法读取可见范围。<button className="info-inline-action" onClick={() => { setResult(undefined); setRetry(n => n + 1); }}>重试</button></p>}
       <ul className="info-file-list">{files.slice().sort((a, b) => (Date.parse(b.createdAt ?? "") || 0) - (Date.parse(a.createdAt ?? "") || 0)).map((file, index) => {
         const readers = byId.get(file.id);
         const image = isPreviewableImage(file.mimeType);
@@ -61,5 +64,5 @@ export function ConversationInfoFiles({ client, conversation, onAttachment, onZo
       })}</ul>
       <ImageZoomViewer opened={!!zoom} onClose={() => setZoom(undefined)} src={zoom?.src ?? ""} alt={zoom?.alt ?? ""}/>
     </>}
-  </>;
+  </div>;
 }

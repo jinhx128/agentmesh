@@ -6,17 +6,18 @@ import { MantineProvider } from "@mantine/core";
 import type { ConversationView, MessageExecution } from "../packages/sdk/src/index.js";
 import { ConversationTimeline } from "../apps/studio-web/src/features/workspaces/ConversationTimeline.js";
 import { ReplyDisplayPreference } from "../apps/studio-web/src/features/workspaces/ReplyDisplayPreference.js";
+import { DEFAULT_STUDIO_GENERAL_SETTINGS, loadStudioGeneralSettings } from "../apps/studio-web/src/api/general-settings.js";
 import type { TimelineMessage } from "../apps/studio-web/src/features/workspaces/reply-rounds.js";
 
 const members = ["a", "b", "c"].map(id => ({ id, name: id.toUpperCase(), enabled: true }));
-function display(messages: TimelineMessage[], { executions = [], primaryParticipantId = "b", primaryRevision = 2, history = messages, participants = members }: {
-  executions?: MessageExecution[]; primaryParticipantId?: string; primaryRevision?: number; history?: TimelineMessage[]; participants?: typeof members;
+function display(messages: TimelineMessage[], { executions = [], primaryParticipantId = "b", primaryRevision = 2, history = messages, participants = members, receipts }: {
+  executions?: MessageExecution[]; primaryParticipantId?: string; primaryRevision?: number; history?: TimelineMessage[]; participants?: typeof members; receipts?: ReadonlyMap<string, any>;
 } = {}) {
   const timeline = React.createElement(ConversationTimeline, {
     conversation: { state: "active", primaryParticipantId, primaryRevision, participants, executions, transport: { queue: { frozen: false }, messages: history } } as unknown as ConversationView,
-    messages, async onCommand() {}, onEvidence() {}, onRecovery() {}, onAttachment() {},
+    messages, receipts, async onCommand() {}, onEvidence() {}, onRecovery() {}, onAttachment() {},
   });
-  return renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ReplyDisplayPreference, { conversationKey: "test", children: timeline })));
+  return renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ReplyDisplayPreference, { children: timeline })));
 }
 const peerRoot = (source: "first_selected" | "explicit" = "explicit"): TimelineMessage => ({ id: "root", sequence: 1, primaryRevision: 1, text: "work", status: "succeeded",
   addressedParticipantIds: source === "explicit" ? ["c", "b"] : ["b", "c"], effectiveParticipantIds: ["b"],
@@ -36,6 +37,53 @@ for (const source of ["first_selected", "explicit"] as const) test(`the ${source
     assert.match(html, /本轮由 B 协调。/);
     assert.match(html, /让 B 重试/);
   }
+});
+
+test("a round whose coordinator failed before delegating still offers coordinator retry", () => {
+  const at = "2026-12-18T07:04:43.000Z";
+  const root: TimelineMessage = { ...peerRoot(), id: "failed-root", status: "failed", attempts: [{ id: "t", epoch: 1, state: "failed", code: "PROVIDER_FAILED", cliError: "401 Unauthorized", unspawned: false, startedAt: at, endedAt: at }], deliveries: [{ participantId: "b", turnId: "t", state: "failed", outputMessageId: null }] };
+  const failed = { id: "ef", rootMessageId: root.id, ownerParticipantId: "b", state: "failed", delegations: [], budget: { calls: 1, maxCalls: 8, elapsedMs: 42510, maxDurationMs: 1800000 }, nonParticipation: [] } as unknown as MessageExecution;
+  const html = display([root], { executions: [failed], history: [root] });
+  assert.match(html, /让 B 重试/);
+  assert.doesNotMatch(html, /重试这条消息/);
+});
+
+test("a retried failed round hides the failed attempt and generated retry request", () => {
+  const at = "2026-12-18T07:04:43.000Z";
+  const root: TimelineMessage = { ...peerRoot(), id: "old-root", sequence: 1, text: "恰斯卡还有其他选择吗？", status: "failed",
+    attempts: [{ id: "t1", epoch: 1, state: "failed", code: "PROVIDER_FAILED", cliError: "401 Unauthorized", unspawned: false, startedAt: at, endedAt: at }],
+    deliveries: [{ participantId: "b", turnId: "t1", state: "failed", outputMessageId: null }] };
+  const retry: TimelineMessage = { ...peerRoot(), id: "retry-root", sequence: 2, retryOfExecutionId: "old-exec", inputMessageIds: ["old-root"],
+    text: "请重试上一条请求；上次协调者调用未产出结果。", status: "running",
+    deliveries: [{ participantId: "b", turnId: "t2", state: "running", outputMessageId: null }] };
+  const failed = { id: "old-exec", rootMessageId: "old-root", ownerParticipantId: "b", state: "failed", delegations: [], retryMessageId: "retry-root",
+    budget: { calls: 1, maxCalls: 8, elapsedMs: 1000, maxDurationMs: 1800000 }, nonParticipation: [] } as unknown as MessageExecution;
+  const current = { id: "new-exec", rootMessageId: "retry-root", ownerParticipantId: "b", state: "active", delegations: [],
+    budget: { calls: 1, maxCalls: 8, elapsedMs: 1000, maxDurationMs: 1800000 }, nonParticipation: [] } as unknown as MessageExecution;
+  const html = display([root, retry], { executions: [failed, current], history: [root, retry] });
+  assert.match(html, /恰斯卡还有其他选择吗？/);
+  assert.doesNotMatch(html, /请重试上一条请求/);
+  assert.doesNotMatch(html, /401 Unauthorized|旧版本|让 B 重试|已交给/);
+  assert.match(html, /协调中/);
+});
+
+test("a retry that failed before creating an execution keeps its failure reason and retry entry visible", () => {
+  const at = "2026-12-18T07:04:43.000Z";
+  const root: TimelineMessage = { ...peerRoot(), id: "old-root", sequence: 1, text: "恰斯卡还有其他选择吗？", status: "failed",
+    attempts: [{ id: "t1", epoch: 1, state: "failed", code: "PROVIDER_FAILED", cliError: "401 Unauthorized", unspawned: false, startedAt: at, endedAt: at }],
+    deliveries: [{ participantId: "b", turnId: "t1", state: "failed", outputMessageId: null }] };
+  const retry: TimelineMessage = { ...peerRoot(), id: "retry-root", sequence: 2, retryOfExecutionId: "old-exec", inputMessageIds: ["old-root"],
+    text: "请重试第 1 条请求（ID：old-root）；上次协调者调用未产出结果。", status: "failed",
+    attempts: [{ id: "t2", epoch: 1, state: "failed", code: "preflight", unspawned: true, startedAt: null, endedAt: at }],
+    deliveries: [{ participantId: "b", turnId: "t2", state: "failed", outputMessageId: null }] };
+  const failed = { id: "old-exec", rootMessageId: "old-root", ownerParticipantId: "b", state: "failed", delegations: [], retryMessageId: "retry-root",
+    budget: { calls: 1, maxCalls: 8, elapsedMs: 1000, maxDurationMs: 1800000 }, nonParticipation: [] } as unknown as MessageExecution;
+  const receipts = new Map<string, any>([["retry-root", { messageId: "retry-root", code: "preflight", reason: "请求在启动前校验失败", attempts: retry.attempts, canRetry: true, nextAction: "retry_unspawned" }]]);
+  const html = display([root, retry], { executions: [failed], history: [root, retry], receipts });
+  assert.match(html, /恰斯卡还有其他选择吗？/);
+  assert.match(html, /请重试第 1 条请求/);
+  assert.match(html, /请求在启动前校验失败/);
+  assert.match(html, /重试这条消息/);
 });
 
 test("v1 retains its frozen primary badge and explicit primary retry", () => {
@@ -66,17 +114,16 @@ test("a v2 primary-led round identifies both historical roles and retries its or
   assert.doesNotMatch(html, /让主 Agent 重试|C · 主 Agent/);
 });
 
-test("unfolded replies show the peer's round role in the header, and cannot retry a departed coordinator", () => {
-  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
-  Object.defineProperty(globalThis, "window", { configurable: true, value: { localStorage: { getItem: () => "false" } } });
+test("unfolded replies show the peer's round role in the header, and cannot retry a departed coordinator", async () => {
+  const client = (folded: boolean) => ({ getJson: async () => ({ ...DEFAULT_STUDIO_GENERAL_SETTINGS, defaultReplyFolded: folded }) }) as any;
+  await loadStudioGeneralSettings(client(false));
   try {
     const html = display([peerRoot(), answer], { executions: [execution], primaryParticipantId: "c", participants: members.map(p => ({ ...p, enabled: p.id !== "b" })) });
     assert.match(html, /class="timeline-message-role">本轮协调者</);
     assert.match(html, /<button(?=[^>]* disabled="")(?=[^>]*title="本轮协调者已退出)[^>]*>[^]*?让 B 重试/);
     assert.doesNotMatch(html, /主 Agent|role="tab"/);
   } finally {
-    if (previous) Object.defineProperty(globalThis, "window", previous);
-    else Reflect.deleteProperty(globalThis, "window");
+    await loadStudioGeneralSettings(client(true));
   }
 });
 

@@ -166,3 +166,21 @@ test("the round log shows how long each step waited and ran", () => {
   assert.equal(entries.find(e => e.id === "t1:start")?.timing, "排队 00:00:03");
   assert.equal(entries.find(e => e.id === "t1:end")?.timing, "用时 00:00:12");
 });
+
+test("a coordinator-only retry runs as a normal coordinated turn instead of closing", () => {
+  const value = conversation({
+    executions: [
+      execution({ id: "prior", rootMessageId: "failed-root", delegations: [], closingMessageId: null, resultMessageId: null, state: "failed" }),
+      execution({ id: "retry", rootMessageId: "retry-root", delegations: [], closingMessageId: null, resultMessageId: null, state: "completed" }),
+    ],
+  });
+  value.transport.messages.push(
+    { id: "failed-root", sequence: 0, text: "原请求", status: "failed", addressedParticipantIds: ["lead", "child"], routing: { mode: "coordinated", version: 2, coordinatorParticipantId: "lead" } },
+    { id: "retry-root", sequence: 4, text: "请重试上一条请求", status: "succeeded", addressedParticipantIds: ["lead", "child"], effectiveParticipantIds: ["lead"], retryOfExecutionId: "prior", inputMessageIds: ["failed-root"], routing: { mode: "coordinated", version: 2, coordinatorParticipantId: "lead" } },
+  );
+  const prompt = buildConversationPrompt(value, turn({ messageId: "retry-root", executionId: "retry" }), context("retry-root", { messages: [{ id: "failed-root", sequence: 1, text: "原请求" }, { id: "retry-root", sequence: 4, text: "请重试上一条请求" }] }));
+  assert.match(prompt.text, /Delegation actions:/);
+  assert.match(prompt.text, /You are the only coordinator/);
+  assert.match(prompt.text, /Retry the linked original request/);
+  assert.doesNotMatch(prompt.text, /coordinationSummary/);
+});

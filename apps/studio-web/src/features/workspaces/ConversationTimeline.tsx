@@ -100,6 +100,11 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     if (m.status === "unknown") unknownRoots.add(m.id);
     if (m.executionId && (m.status === "unknown" || m.attempts?.some(a => a.state === "unknown"))) unknownExecutions.add(m.executionId);
   }
+  // An explicit coordinator retry supersedes the failed attempt: keep the original request and latest retry only.
+  const retriedExecutionIds = new Set<string>();
+  for (const message of lookup.values()) if (message.retryOfExecutionId) retriedExecutionIds.add(message.retryOfExecutionId);
+  for (const execution of conversation.executions ?? []) if (execution.retryMessageId) retriedExecutionIds.add(execution.id);
+  const retryRootsWithExecution = new Set((conversation.executions ?? []).map(execution => execution.rootMessageId));
   const renderMessage = (message: Message, compact = false, duration?: number) => {
     const round = byReply.get(message.id);
     const roles = historicalRoles(round ? round.root : message, conversation);
@@ -160,12 +165,16 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
         && !superseded.has(message.id) && !conversation.messageRevisionStatus?.waitingMessageIds.includes(message.id)) {
         progress.set(message.id, { label: waitingForConnection ? "已排队 · 等待重连" : message.status === "queued" ? "排队中" : "处理中", since: waitStart(message.id, message.createdAt) });
       }
+      if (message.retryOfExecutionId && (retryRootsWithExecution.has(message.id) || ["queued", "running"].includes(message.status))) return null;
       if (!rounds.has(message.id) && !message.internal && !message.senderParticipantId && message.deliveries?.length && !progress.has(message.id)) {
         return <div key={message.id}>{renderMessage(message)}{activity(message.id)}</div>;
       }
       return renderMessage(message);
     }
     const { round } = row;
+    const retried = round.executions.some(execution => retriedExecutionIds.has(execution.id));
+    if (retried && !round.replies.length) return null;
+    const roundSuperseded = superseded.has(round.id) || retried;
     const active = round.executions.filter(e => isOrdinaryRun(e, conversation, unknownRoots.has(round.id) || unknownExecutions.has(e.id)));
     if (processing && !queue?.frozen && !superseded.has(round.id)) {
       const phase = roundPhase(round, active, lookup, member);
@@ -174,13 +183,13 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     const finished = round.executions.filter(e => !active.includes(e));
     // One finished request: its status line carries the 详细记录 toggle, so the round has one details entry.
     const merged = !progress.has(round.id) && finished.length === 1 && ["completed", "failed", "cancelled"].includes(finished[0].state);
-    const statuses = finished.map(execution => <MessageExecutionStatus key={execution.id} log={merged ? roundLog(round.id) : undefined} execution={execution} conversation={conversation} messages={lookup} onCommand={onCommand} onDetails={onEvidence} onSelectReceipt={onSelectReceipt} superseded={superseded.has(round.id)} renderEvidence={(id, readOnly, reasonShown) => renderEvidence(id, readOnly, false, reasonShown)} renderRetry={retryControls}/>);
+    const statuses = finished.map(execution => <MessageExecutionStatus key={execution.id} log={merged ? roundLog(round.id) : undefined} execution={execution} conversation={conversation} messages={lookup} onCommand={onCommand} onDetails={onEvidence} onSelectReceipt={onSelectReceipt} superseded={roundSuperseded} renderEvidence={(id, readOnly, reasonShown) => renderEvidence(id, readOnly, false, reasonShown)} renderRetry={retryControls}/>);
     // Any member still producing output keeps the round alive; only total silence is called out.
     const lastActivity = ((conversation as { turns?: { messageId?: string; state?: string; lastActivityAt?: string }[] }).turns ?? [])
       .filter(turn => turn.messageId === round.id && ["starting", "running"].includes(turn.state ?? "") && turn.lastActivityAt)
       .map(turn => turn.lastActivityAt!).sort().at(-1);
     return <ConversationReplyRound key={`round:${round.id}`} round={round} messages={lookup} folded={folded} roles={historicalRoles(round.root, conversation)} member={member} renderMessage={renderMessage}
-      statuses={statuses} activity={merged ? undefined : activity(round.id, progress.has(round.id) ? <MessageProgress {...progress.get(round.id)!} lastActivity={lastActivity}/> : undefined, true, progress.has(round.id))} duration={progress.has(round.id) ? undefined : roundDuration(round, lookup, waitStart(round.id, round.root?.createdAt))} superseded={superseded.has(round.id)}/>;
+      statuses={statuses} activity={merged ? undefined : activity(round.id, progress.has(round.id) ? <MessageProgress {...progress.get(round.id)!} lastActivity={lastActivity}/> : undefined, true, progress.has(round.id))} duration={progress.has(round.id) ? undefined : roundDuration(round, lookup, waitStart(round.id, round.root?.createdAt))} superseded={roundSuperseded}/>;
   });
   return <div className="conversation-timeline" role="log" aria-label="当前会话全部成员的统一消息记录">
     {commandError && <Alert color="orange">{commandError}</Alert>}
