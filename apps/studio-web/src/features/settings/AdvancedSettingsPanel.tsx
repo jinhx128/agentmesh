@@ -12,9 +12,9 @@ import {
   Text,
   TextInput,
   Title,
-  Tooltip,
 } from "@mantine/core";
 import { useEffect, useState, type ReactElement } from "react";
+import { HelpTooltip } from "../workspaces/HelpHint.js";
 import { useStudioCopy, type StudioCopyKey } from "../../app/copy.js";
 import { showStudioError, showStudioSuccess } from "../../app/mutation-feedback.js";
 import type {
@@ -345,14 +345,7 @@ function AdvancedSwitchRow({
       />
       <Group gap={6} align="center" wrap="nowrap">
         <Text>{label}</Text>
-        <Tooltip
-          label={help}
-          withArrow
-          multiline
-          w={280}
-          position="right"
-          events={{ hover: true, focus: true, touch: false }}
-        >
+        <HelpTooltip title={label} label={help} width={280} position="right">
           <ActionIcon
             aria-label={`${label}说明`}
             color="gray"
@@ -361,11 +354,11 @@ function AdvancedSwitchRow({
             size={18}
             type="button"
             variant="outline"
-            style={{ fontSize: 12, lineHeight: 1 }}
+            style={{ fontSize: 12, lineHeight: 1, cursor: "pointer" }}
           >
             ?
           </ActionIcon>
-        </Tooltip>
+        </HelpTooltip>
       </Group>
     </Group>
   );

@@ -11,10 +11,11 @@ type Message = NonNullable<ConversationView["transport"]>["messages"][number];
 interface PendingRevision { schemaVersion: 1; clientId: string; requestId: string; workspaceId: string; conversationId: string; expectedRevision: number; command: ConversationCommand }
 export interface MessageRevisionDraft { message: Message; text: string; options: ComposerOptions; pending?: PendingRevision }
 
-export function MessageRevisionComposer({ client, conversation, draft, onDraft, onCancel, onDone, onRefresh, onCoordinationChange, onAutoParticipationChange, updatingCoordination }: {
+export function MessageRevisionComposer({ client, conversation, draft, onDraft, onCancel, onDone, onRefresh, onCoordinationChange, onAutoParticipationChange, updatingCoordination, active = true }: {
   onCoordinationChange?: (enabled: boolean) => Promise<boolean>; onAutoParticipationChange?: (enabled: boolean) => Promise<boolean>; updatingCoordination?: boolean;
   client: StudioApiClient; conversation: ConversationView; draft: MessageRevisionDraft;
   onDraft: (draft: MessageRevisionDraft) => void; onCancel: () => void; onDone: (receipt: Receipt) => void; onRefresh: () => void;
+  active?: boolean;
 }) {
   const [busy, setBusy] = useState(false), [uploading, setUploading] = useState(false), [error, setError] = useState<string>();
   const submitting = useRef(false);
@@ -70,7 +71,7 @@ export function MessageRevisionComposer({ client, conversation, draft, onDraft, 
     {draft.message.planOnly && <p className="member-settings-status">先出方案 · 修改后的消息及其分工仍按只读运行。</p>}
     {draft.pending && !busy && <p className="message-revision-error" role="status">提交结果尚待核对，请使用同一请求核对结果。</p>}
     {draft.pending ? <Button size="xs" loading={busy} onClick={() => void submit()}>核对提交结果</Button> : <fieldset disabled={busy}>
-      <ConversationComposer client={client} conversation={conversation} text={draft.text} onText={text => changeDraft({ text })} options={draft.options} onOptions={options => changeDraft({ options })} busy={busy || !!unavailable || !!updatingCoordination} onCoordinationChange={onCoordinationChange} onAutoParticipationChange={onAutoParticipationChange} messageOnly draftScope={`revision:${draft.message.id}`} onUploadBusy={setUploading} submitLabel="保存修改" onSubmit={submit}/>
+      <ConversationComposer active={active} client={client} conversation={conversation} text={draft.text} onText={text => changeDraft({ text })} options={draft.options} onOptions={options => changeDraft({ options })} busy={busy || !!unavailable || !!updatingCoordination} onCoordinationChange={onCoordinationChange} onAutoParticipationChange={onAutoParticipationChange} messageOnly draftScope={`revision:${draft.message.id}`} onUploadBusy={setUploading} submitLabel="保存修改" onSubmit={submit}/>
     </fieldset>}
   </div>;
 }

@@ -2,7 +2,7 @@ import type { MouseEvent, ReactNode } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { showStudioError } from "./mutation-feedback.js";
 
-function openInBrowser(event: MouseEvent<HTMLAnchorElement>) {
+export function openInBrowser(event: MouseEvent<HTMLAnchorElement>) {
   if (!isTauri() || (event.button !== 0 && event.button !== 1)) return;
   event.preventDefault();
   void invoke("desktop_open_web_url", { url: event.currentTarget.href }).catch(() => {

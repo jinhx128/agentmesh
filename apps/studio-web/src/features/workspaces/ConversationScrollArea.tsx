@@ -1,18 +1,53 @@
 import { ScrollArea } from "@mantine/core";
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ConversationToc } from "./ConversationToc.js";
+import type { ConversationTocItem } from "./conversation-toc.js";
 
 const historyThreshold = 96;
 
-export function ConversationScrollArea({ messageIds, followVersion, onEarlier, children }: {
+export function ConversationScrollArea({ messageIds, followVersion, onEarlier, tocItems = [], children }: {
     messageIds: string[];
     followVersion: number;
     onEarlier?: () => void;
+    tocItems?: ConversationTocItem[];
     children: ReactNode;
 }) {
     const viewport = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null);
     const following = useRef(true), lastTop = useRef(0), touchY = useRef<number | undefined>(undefined);
     const tabAnchor = useRef<number | undefined>(undefined);
     const previous = useRef<{ first?: string; height: number; anchor: Element | null; offset: number }>(undefined);
+    const [activeTocId, setActiveTocId] = useState<string>();
+    const tocItemsRef = useRef(tocItems);
+    tocItemsRef.current = tocItems;
+    const tocNav = useRef<HTMLElement>(null);
+    const tocElements = useRef(new Map<string, HTMLElement>());
+    const tocKey = tocItems.map(item => item.id).join("|");
+    const messageElement = (id: string) => {
+        const body = content.current;
+        if (!body) return undefined;
+        return tocElements.current.get(id) ?? body.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`) ?? undefined;
+    };
+    const syncActiveToc = () => {
+        const viewportElement = viewport.current;
+        const items = tocItemsRef.current, nav = tocNav.current;
+        if (!viewportElement || !items.length || !nav || nav.getClientRects().length === 0) return;
+        const threshold = viewportElement.getBoundingClientRect().top + Math.min(120, viewportElement.clientHeight * 0.3);
+        let active = items[0]!.id;
+        for (const item of items) {
+            const element = tocElements.current.get(item.id);
+            if (element && element.getBoundingClientRect().top <= threshold) active = item.id;
+        }
+        setActiveTocId(current => current === active ? current : active);
+    };
+    const scrollToToc = (id: string) => {
+        const element = messageElement(id), viewportElement = viewport.current;
+        if (!element || !viewportElement) return;
+        following.current = false;
+        tabAnchor.current = undefined;
+        const top = element.getBoundingClientRect().top - viewportElement.getBoundingClientRect().top + viewportElement.scrollTop - 16;
+        viewportElement.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+        setActiveTocId(id);
+    };
     const scrollToLatest = () => {
         if (viewport.current) {
             viewport.current.scrollTop = viewport.current.scrollHeight;
@@ -47,6 +82,12 @@ export function ConversationScrollArea({ messageIds, followVersion, onEarlier, c
         } else if (following.current) scrollToLatest();
         const anchor = body.querySelector('.conversation-timeline > :is(.timeline-message, .timeline-round, .timeline-system, .timeline-message-version)');
         previous.current = { first: messageIds[0], height: element.scrollHeight, anchor, offset: anchor ? offset(anchor) : 0 };
+        const elements = new Map<string, HTMLElement>();
+        for (const node of body.querySelectorAll<HTMLElement>("[data-message-id]")) {
+            const id = node.dataset.messageId;
+            if (id) elements.set(id, node);
+        }
+        tocElements.current = elements;
     }, [messageIds]);
     useLayoutEffect(() => {
         tabAnchor.current = undefined;
@@ -54,6 +95,17 @@ export function ConversationScrollArea({ messageIds, followVersion, onEarlier, c
         following.current = true;
         scrollToLatest();
     }, [followVersion]);
+    useEffect(() => {
+        if (!tocKey) { setActiveTocId(undefined); return; }
+        let frame = requestAnimationFrame(syncActiveToc);
+        const nav = tocNav.current;
+        const observer = nav && typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => {
+            cancelAnimationFrame(frame);
+            frame = requestAnimationFrame(syncActiveToc);
+        }) : undefined;
+        if (nav) observer?.observe(nav);
+        return () => { cancelAnimationFrame(frame); observer?.disconnect(); };
+    }, [tocKey]);
     useEffect(() => {
         if (!viewport.current || !content.current) return;
         const observer = new ResizeObserver(() => {
@@ -68,7 +120,7 @@ export function ConversationScrollArea({ messageIds, followVersion, onEarlier, c
         observer.observe(content.current);
         return () => observer.disconnect();
     }, []);
-    return <ScrollArea className="workspace-messages" viewportRef={viewport}
+    return <><ScrollArea className="workspace-messages" viewportRef={viewport}
         onPointerDownCapture={() => { tabAnchor.current = undefined; }}
         onWheelCapture={event => { if (event.deltaY) tabAnchor.current = undefined; }}
         onKeyDownCapture={() => { tabAnchor.current = undefined; }} viewportProps={{
@@ -92,6 +144,7 @@ export function ConversationScrollArea({ messageIds, followVersion, onEarlier, c
     }} onScrollPositionChange={() => {
         const element = viewport.current;
         if (!element) return;
+        syncActiveToc();
         // WebKit may try to reposition the focused tab after the panel changes.
         if (tabAnchor.current !== undefined) {
             element.scrollTop = tabAnchor.current;
@@ -110,5 +163,6 @@ export function ConversationScrollArea({ messageIds, followVersion, onEarlier, c
         }
         lastTop.current = element.scrollTop;
         following.current = !movingUp && element.scrollHeight - element.clientHeight - element.scrollTop <= 48;
-    }}><div ref={content}>{children}</div></ScrollArea>;
+    }}><div ref={content}>{children}</div></ScrollArea>
+    {tocItems.length > 0 && <ConversationToc items={tocItems} activeId={activeTocId} onSelect={scrollToToc} navRef={tocNav}/>}</>;
 }

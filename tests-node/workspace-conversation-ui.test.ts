@@ -20,6 +20,8 @@ import { MemberEditor, MemberRoster, NewConversation } from "../apps/studio-web/
 import { memberConfigCommand, memberSettingsProfile, pendingMemberConfigText } from "../apps/studio-web/src/features/workspaces/MemberActions.js";
 import { ConversationComposer } from "../apps/studio-web/src/features/workspaces/ConversationComposer.js";
 import { ConversationTimeline } from "../apps/studio-web/src/features/workspaces/ConversationTimeline.js";
+import { ConversationToc } from "../apps/studio-web/src/features/workspaces/ConversationToc.js";
+import { conversationTocItems, tocReplySummary } from "../apps/studio-web/src/features/workspaces/conversation-toc.js";
 import { inviteCanSubmit } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
 import { UserExtensionsField } from "../apps/studio-web/src/features/workspaces/SessionPermissions.js";
 import { DetailPanelIcon } from "../apps/studio-web/src/features/workspaces/WorkspaceIcons.js";
@@ -531,23 +533,58 @@ test("workspace starts with a collapsible folder group and the file pane open",(
  assert.match(html,/拖动调整工作空间导航宽度/);
  assert.match(html,/aria-valuemin="240"/);
  assert.match(html,/aria-valuemax="420"/);
- assert.match(html,/aria-valuenow="280"/);
+ assert.match(html,/aria-valuenow="260"/);
  assert.match(html,/aria-label="收起文件面板"/);
  assert.match(html,/拖动调整文件面板宽度|panel content/);
  assert.match(html,/aria-controls="workspace-w"/);
  assert.match(html,/class="workspace-group-chevron"/);
+ const toggleAt=html.indexOf('class="workspace-group-toggle"'),chevronAt=html.indexOf('class="workspace-group-chevron"'),labelAt=html.indexOf('class="workspace-group-label"',toggleAt);
+ assert.ok(chevronAt>toggleAt&&chevronAt<labelAt,"折叠箭头排在标题前面");
+ assert.match(html,/class="workspace-client[^"]*has-side-panel"/,"文件面板打开时隐藏会话目录");
+ const noPanel=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceView,{...props,panel:undefined})));
+ assert.doesNotMatch(noPanel,/has-side-panel/,"只有左右两列时显示会话目录");
  assert.doesNotMatch(html,/class="workspace-chevron"/);
+});
+
+test("conversation toc lists only user messages and previews their replies",()=>{
+ const conversation:any={id:'c',workspaceId:'w',state:'active',revision:1,primaryParticipantId:'a',primaryRevision:0,participants:[{id:'a',name:'A'}],executions:[],transport:{messages:[]},messageRevisionStatus:{supersededMessageIds:['u-old'],waitingMessageIds:[]}};
+ const messages:any[]=[
+  {id:'u1',text:'第一条问题\n包含换行',sequence:1,status:'succeeded',addressedParticipantIds:['a'],primaryRevision:0,deliveries:[{outputMessageId:'a1'}]},
+  {id:'a1',text:'这是回复摘要。',sequence:2,status:'succeeded',senderParticipantId:'a',primaryRevision:0},
+  {id:'u-old',text:'旧版本',sequence:3,status:'succeeded',addressedParticipantIds:['a'],primaryRevision:0,supersededBy:'u1'},
+  {id:'internal',text:'内部步骤',sequence:4,internal:true,executionId:'x',addressedParticipantIds:['a'],primaryRevision:0},
+  {id:'u2',text:'第二条问题',sequence:5,status:'queued',addressedParticipantIds:['a'],primaryRevision:0},
+  {id:'u3',text:'```ts\nconst answer = 42;\n```',sequence:6,status:'succeeded',addressedParticipantIds:['a'],primaryRevision:0},
+ ];
+ const entries=messages.map(message=>({type:'message' as const,message,position:message.sequence}));
+ const items=conversationTocItems(conversation,entries,messages);
+ assert.deepEqual(items.map(item=>item.id),['u1','u2','u3'],'目录只列出我发送的当前消息');
+ assert.equal(items[0]!.text,'第一条问题 包含换行');
+ assert.match(items[0]!.summary!,/这是回复摘要/);
+ assert.equal(items[1]!.summary,undefined);
+ assert.match(items[2]!.text,/const answer = 42;/,'仅含代码块的消息仍有目录入口');
+ assert.equal(tocReplySummary('### 协作小结\n已完成\n### 详细结论\n最终结论内容'),'最终结论内容');
+ const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ConversationToc,{items,activeId:'u1',onSelect:()=>{}})));
+ assert.match(html,/aria-label="我发送的消息目录"/);
+ assert.match(html,/class="conversation-toc-bar"/);
+ assert.match(html,/aria-current="true"/);
+ const css=readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css","utf8");
+ assert.match(css,/\.workspace-client\.has-side-panel \.conversation-toc\{display:none\}/);
+ assert.match(css,/@container chat \(max-width: 979px\)\{\.conversation-toc\{display:none\}\}/);
 });
 
 test("full-page views collapse the file pane and clear the sidebar selection",()=>{
  const props:any={workspaces:[{id:'w',path:'/projects/alpha',label:'alpha'}],workspaceId:'w',selected:'c',conversations:[{id:'c',workspaceId:'w',title:'Conversation',state:'active',participants:[]}],tools:[],onSelect:()=>{},onCreate:()=>{},panel:React.createElement('div',{},'panel content')};
  const conversation=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceView,props)));
  assert.match(conversation,/aria-current="page"/);
- for (const flag of ["recordsOpen","settingsOpen","manualOpen"] as const) {
+ for (const flag of ["recordsOpen","settingsOpen"] as const) {
   const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceView,{...props,[flag]:true})));
-  assert.doesNotMatch(html,/工作空间文件树|panel content|aria-label="收起文件面板"/,flag);
+  assert.match(html,/class="workspace-files-panel"[^>]*hidden/,"整页视图隐藏文件面板但保留其状态");
+  assert.doesNotMatch(html,/aria-label="收起文件面板"/,flag);
   assert.doesNotMatch(html,/aria-current="page"/,`${flag} keeps the previous conversation unhighlighted`);
  }
+ assert.match(conversation,/aria-label="设置与使用手册"/,"设置和使用手册合并为顶栏的一个入口");
+ assert.doesNotMatch(conversation,/aria-label="设置与恢复"|aria-label="使用手册"/,"顶栏不再分别暴露设置和手册入口");
  assert.match(conversation,/aria-label="收起文件面板"/,"回到会话后文件面板默认展开");
 });
 
@@ -567,13 +604,17 @@ test("composer images and the image preview can be opened full screen",()=>{
 
 test("workspace settings restores the full resource and platform sections",()=>{
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceSettingsView,{client:{} as any})));
- assert.match(html,/管理资源、环境集成和版本信息/);assert.match(html,/资源/);assert.match(html,/高级/);assert.match(html,/关于/);assert.doesNotMatch(html,/设置与恢复<\/h2>/);
+ assert.match(html,/管理 Agents、Workflows、Presets 和 MCP 服务/);assert.match(html,/资源/);assert.match(html,/高级/);assert.match(html,/关于/);assert.match(html,/使用手册/);assert.doesNotMatch(html,/管理资源、环境集成、版本信息和使用说明/);assert.doesNotMatch(html,/设置与恢复<\/h2>/);
+ assert.match(html,/class="settings-sidebar"/);assert.match(html,/class="workspace-brand"[\s\S]*\/brand\/agentmesh\.svg[\s\S]*AgentMesh/,"设置页左侧栏顶部显示 AgentMesh logo");
+ assert.match(html,/拖动调整设置导航宽度/);assert.match(html,/aria-valuenow="260"/);assert.match(html,/--workspace-sidebar-width/,"设置页左侧栏共享同一可调宽度");
 });
 
 test("activity records use a compact master list and expose call/run filters",()=>{
  const records=[{id:'call-a',kind:'call' as const,workspaceId:'w',conversationId:null,status:'success',title:'Review implementation',workspaceLabel:'agentmesh',createdAt:'2026-11-08T01:02:03Z',agentLabel:'codex-cli · gpt-5.5',legacy:true},{id:'run-a',kind:'run' as const,workspaceId:'w',conversationId:null,status:'completed',title:'Release workflow',workspaceLabel:'agentmesh',createdAt:'2026-11-07T01:02:03Z',legacy:true}];
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceActivityRecords,{client:{} as any,records,onOpenConversation:()=>{}})));
  assert.match(html,/运行记录/);assert.match(html,/Review implementation/);assert.match(html,/>Call</);assert.match(html,/>Run</);
+ assert.match(html,/workspace-record-kind-control/,"Call/Run 筛选使用紧凑胶囊样式");
+ assert.match(html,/class="workspace-record-list-header"[\s\S]*class="workspace-brand"[\s\S]*\/brand\/agentmesh\.svg[\s\S]*运行记录/,"运行记录左侧栏顶部显示 AgentMesh logo");
  const tabs=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(RecordModeTabs,{value:"history",onChange:()=>{}})));assert.match(tabs,/aria-label="本机保存的 Call/);
  assert.doesNotMatch(html,/全部 \d+/,"the list opens on one kind instead of an all-types tab");
  assert.doesNotMatch(html,/>CALL<|>RUN</,"the row no longer repeats the type as a badge");
@@ -596,7 +637,8 @@ test("activity records group by day and keep each day to five rows until expande
  const sameDay=Array.from({length:120},(_,index)=>({id:`call-${index}`,kind:'call' as const,workspaceId:'w',conversationId:null,status:'success',title:`Record ${index}`,createdAt:'2026-11-08T01:02:03Z',legacy:true}));
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceActivityRecords,{client:{} as any,records:sameDay,onOpenConversation:()=>{}})));
  assert.equal((html.match(/aria-label="删除运行记录 /g)??[]).length,5,'each day previews five rows');
- assert.match(html,/workspace-record-date-header/);assert.match(html,/120 条/);
+ assert.match(html,/workspace-record-date-header/);assert.match(html,/workspace-record-date-header[\s\S]*<small[^>]*>120<\/small>/);
+ assert.match(html,/共 120 条/,"顶部数量显示共 N 条");assert.doesNotMatch(html,/\d+ 条<\/small>/,"日期头只保留数字");
  assert.match(html,/class="workspace-record-date-toggle" aria-expanded="true"/,"each day header folds its day");
  assert.match(html,/workspace-record-date-rows/,"a day's rows sit indented under its header");
  assert.match(html,/aria-expanded="false"[^]*展开全部 120 条/);
@@ -622,7 +664,42 @@ test("call detail restores the full 0.3.x metadata and renders prompt/output as 
  assert.match(html,/<h2>结论<\/h2>/);assert.match(html,/<li>通过<\/li>/);
  assert.match(html,/claude-code/);assert.match(html,/opus-4\.7/);assert.match(html,/用途/);assert.match(html,/2分10秒/);
  assert.match(html,/输入 120 · 输出 340/);assert.match(html,/关联 Run/);assert.match(html,/run-9/);
- assert.match(html,/dangling_output_path/);assert.match(html,/没有 stderr 记录/);
+ assert.match(html,/dangling_output_path/);
+ assert.match(html,/Prompt、Output 与 Stderr/,"成功的 Call 也保留 Stderr 产物标签");
+ assert.match(html,/没有 Stderr 记录/);
+ assert.match(html,/\d+(?:\.\d+)? (?:B|KB|MB) · prompt\.md/,"产物标题旁显示文件大小");
+});
+
+test("modern call detail unwraps JSON output, keeps stderr available, and gives ID/title/directory two columns",()=>{
+ const record={id:'call-2',kind:'call' as const,workspaceId:'w',conversationId:null,status:'completed',title:'预设讨论',createdAt:'2026-12-18T01:59:29Z',result:{stdout:JSON.stringify({schema_version:2,call_id:'call-2',status:'success',result_status:'accepted',exit_code:0,output:'## 结论\n\n- 保留 Agent'}),stderr:'',exitCode:0}};
+ const modern={call:{title:'预设讨论',status:'success',cwd:'/Users/zz/project',created_at:'2026-12-18T01:59:29Z'},prompt:{text:'问题',truncated:false,size:2048},stderr:{text:'provider banner',truncated:false,size:1536}};
+ const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:modern as any},onOpenConversation:()=>{}})));
+ assert.match(html,/<h2>结论<\/h2>/,"Output 解包为 Markdown 渲染");
+ assert.match(html,/<li>保留 Agent<\/li>/);
+ assert.doesNotMatch(html,/schema_version/,"Output 解包后不展示 JSON 外壳");
+ assert.match(html,/Prompt、Output 与 Stderr/);assert.match(html,/provider banner/,"成功调用也保留 Stderr 标签及内容");
+ assert.match(html,/2\.0 KB · prompt\.md/);assert.match(html,/1\.5 KB · stderr\.txt/);
+ assert.match(html,/<dt>Call ID<\/dt>/);assert.match(html,/<dt>标题<\/dt>/);assert.match(html,/<dt>状态<\/dt>/);
+ assert.ok(html.indexOf('<dt>标题</dt>')<html.indexOf('<dt>状态</dt>'),"状态排在标题之后");
+ assert.match(html,/grid-column:span 2/,"ID、标题、目录各占两列宽度");
+});
+
+test("long stderr artifact content is shown in full without a frontend cutoff",()=>{
+ const record={id:'call-3',kind:'call' as const,workspaceId:'w',conversationId:null,status:'success',title:'长 stderr',createdAt:'2026-12-18T01:59:29Z'};
+ const tail='STDERR_TAIL_MARKER_END';
+ const modern={call:{title:'长 stderr',status:'success',cwd:'/Users/zz/project'},prompt:{text:'问题'},stderr:{text:'x'.repeat(70_000)+tail,truncated:false}};
+ const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:modern as any},onOpenConversation:()=>{}})));
+ assert.match(html,new RegExp(tail));
+ assert.doesNotMatch(html,/内容已截断/);
+});
+
+test("output.md preserves business JSON fields instead of unwrapping them",()=>{
+ const record={id:'call-4',kind:'call' as const,workspaceId:'w',conversationId:null,status:'success',title:'业务输出',createdAt:'2026-12-18T01:59:29Z'};
+ const payload={schema_version:2,call_id:'call-4',status:'success',result_status:'accepted',exit_code:0,output:'agent text',extra_field:'KEEP_ME'};
+ const modern={call:{title:'业务输出',status:'success'},result:{stdout:JSON.stringify(payload)},output:{text:JSON.stringify(payload),truncated:false}};
+ const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:modern as any},onOpenConversation:()=>{}})));
+ assert.match(html,/extra_field/,"output.md 原样展示");
+ assert.match(html,/KEEP_ME/);
 });
 
 test("modern record detail reads status.json and events.jsonl artifacts for runs",()=>{
@@ -806,4 +883,49 @@ test("consumption is only shown for reported spend and is marked partial when so
   const halfKnown = spendTotal([{ participantId: "d", state: "succeeded", usage: { inputTokens: 10, spentInputTokens: 500 } }]);
   assert.deepEqual(halfKnown, { input: 500, output: 0, reported: 1, missing: 1 });
   assert.equal(spendLabel(halfKnown), "累计 500 输入 / 0 输出（部分统计）");
+});
+
+
+test("hidden pages ignore desktop drops and records errors stay isolated from the conversation", async () => {
+ const read = (name: string) => readFileSync(`apps/studio-web/src/features/workspaces/${name}`, "utf8");
+ const client = read("WorkspaceClient.tsx"), composer = read("AttachmentComposer.tsx"), create = read("NewConversation.tsx");
+ assert.match(composer, /if \(!activeRef\.current\)/);
+ assert.match(composer, /desktop_drop_file_release/);
+ assert.match(create, /if \(!activeRef\.current\)/);
+ assert.match(client, /const homeActive = !recordsOpen && !settings/);
+ assert.ok(client.includes("active={homeActive}"), "conversation and revision composers receive visibility state");
+ assert.ok(client.includes('setRecordsTab("recovery"); setRecordsOpen(true); void showRecords();'), "opening recovery also shows the records page");
+ assert.match(client, /const \[error, setError\][^;]*recordsError.*setRecordsError/);
+ assert.ok(client.includes("error={recordsError}"), "records page receives its own error");
+ assert.match(client, /setRecordsError\(undefined\)/);
+ const loadRecordsBody = client.slice(client.indexOf("const loadRecords = async"), client.indexOf("const showRecords ="));
+ assert.ok(loadRecordsBody.length > 0);
+ assert.doesNotMatch(loadRecordsBody, /setError\(/, "record loading never touches the conversation error");
+ const records = read("WorkspaceActivityRecords.tsx");
+ assert.match(records, /export function WorkspaceActivityRecords\(\{[^}]*error,/);
+ assert.match(records, /\{error && <Alert color="red">\{error\}<\/Alert>\}/);
+});
+
+test("image zoom supports touch pinch, centered pan bounds and nested Escape, and directory scrolling skips hidden scans", async () => {
+ const read = (name: string) => readFileSync(`apps/studio-web/src/features/workspaces/${name}`, "utf8");
+ const zoom = read("ImageZoom.tsx"), dialog = read("ConversationInfoDialog.tsx"), files = read("ConversationInfoFiles.tsx");
+ assert.match(zoom, /stageBaseDelta/);
+ assert.match(zoom, /pointersRef/);
+ assert.match(zoom, /pointerType/);
+ assert.match(zoom, /closeOnEscape=\{false\}/);
+ assert.match(dialog, /closeOnEscape=\{!zoomOpen\}/);
+ assert.match(files, /onZoomChange/);
+ const scroll = read("ConversationScrollArea.tsx");
+ assert.match(scroll, /tocElements/);
+ assert.match(scroll, /getClientRects\(\)\.length === 0/);
+ assert.doesNotMatch(scroll, /Array\.from\(body\.querySelectorAll<HTMLElement>\("\[data-message-id\]"\)\)\.find/);
+ const panel = read("WorkspaceFilesPanel.tsx");
+ assert.match(panel, /空目录/);
+ assert.match(panel, /工作空间为空/);
+ const timeline = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, {
+  conversation: { id: "c", workspaceId: "w", state: "active", revision: 1, primaryParticipantId: "a", primaryRevision: 0, participants: [{ id: "a", name: "A" }], transport: { queue: { frozen: false }, messages: [] } } as any,
+  messages: [], onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {},
+ })));
+ assert.match(timeline, /还没有消息。/);
+ assert.doesNotMatch(timeline, /aria-label="加载中"/);
 });

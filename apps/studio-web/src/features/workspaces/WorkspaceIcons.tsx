@@ -98,6 +98,14 @@ export function ManualIcon({ size = 18, className }: IconProps) {
   </svg>;
 }
 
+export function MoreIcon({ size = 18, className }: IconProps) {
+  return <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <circle cx="5" cy="12" r="1.8" fill="currentColor"/>
+    <circle cx="12" cy="12" r="1.8" fill="currentColor"/>
+    <circle cx="19" cy="12" r="1.8" fill="currentColor"/>
+  </svg>;
+}
+
 export function NavigationPanelIcon({ size = 18, className, open = false }: IconProps & { open?: boolean }) {
   return <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
     <path d="M6 4h3v16H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Z" fill="currentColor" opacity={open ? ".16" : ".06"}/>

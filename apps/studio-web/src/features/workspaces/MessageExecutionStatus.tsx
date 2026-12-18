@@ -139,13 +139,31 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
   const skippedCount = missing.length;
   const addressed = new Set([execution.ownerParticipantId, ...(source?.addressedParticipantIds
     ?? execution.delegations.flatMap(step => [step.ownerParticipantId, ...(step.reviewerParticipantId ? [step.reviewerParticipantId] : [])]))]);
-  // The coordinator is the one member the runtime never lists in nonParticipation: its own receipt
-  // decides whether it started. An absent receipt (older records, partial pages) keeps the count.
-  const coordinatorStarted = !attempt || !(attempt.unspawned && attempt.startedAt === null && (attempt.state === "failed" || attempt.state === "cancelled"));
-  const involvedCount = Math.max(0, addressed.size - skippedCount - (coordinatorStarted ? 0 : 1));
+  // The coordinator is the one member the runtime never lists in nonParticipation: its own receipts
+  // decide whether it started. Look across every coordinator call in this execution, because a call
+  // cancelled before start may be followed by a recovery call that succeeds. An absent receipt
+  // (older records, partial pages) keeps the count.
+  const coordinatorAttempts: NonNullable<Message["attempts"]> = [];
+  const seenCoordinatorMessages = new Set<string>();
+  for (const message of [...(conversation.transport?.messages ?? []), ...(messages?.values() ?? []), ...(source ? [source] : []), ...(closing ? [closing] : [])]) {
+    if (seenCoordinatorMessages.has(message.id)) continue;
+    seenCoordinatorMessages.add(message.id);
+    if (message.senderParticipantId || message.delegationId || (message.executionId !== execution.id && message.id !== execution.rootMessageId && message.id !== execution.closingMessageId)) continue;
+    for (const delivery of message.deliveries ?? []) {
+      if (delivery.participantId !== execution.ownerParticipantId) continue;
+      const receipt = message.attempts?.find(item => item.id === delivery.turnId);
+      if (receipt) coordinatorAttempts.push(receipt);
+    }
+  }
+  const coordinatorStarted = !coordinatorAttempts.length || coordinatorAttempts.some(receipt => !(receipt.unspawned && receipt.startedAt === null && (receipt.state === "failed" || receipt.state === "cancelled")));
+  const skippedIds = new Set(missing.map(item => item.participantId));
+  const participatingIds = [...addressed]
+    .filter(id => !skippedIds.has(id) && (id !== execution.ownerParticipantId || coordinatorStarted));
+  const participatingNames = participatingIds.map(member).join("、");
+  const involvedCount = participatingIds.length;
   // "主 Agent 直接完成" only describes a frozen auto round that finished with no assignments.
   const autoRound = source?.routing?.mode === "coordinated" && source.routing.coordinatorAutoParticipation === true;
-  const independentRound = execution.delegations.length === 0 && skippedCount > 0 && execution.state === "completed" && autoRound;
+  const independentRound = execution.delegations.length === 0 && skippedCount > 0 && execution.state === "completed" && autoRound && coordinatorStarted;
   // When several assignments fail, the original message's receipt belongs to the coordinator.
   let detailId: string | undefined = execution.rootMessageId;
   if (closing?.status === "failed") detailId = closing.id;
@@ -232,7 +250,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     const progress = execution.delegations.length ? `成员协作 · ${execution.delegations.filter(d => d.state === "done").length}/${execution.delegations.length} 已回复` : "成员处理中";
     return <MessageProgress executionId={execution.id} label={progress}/>;
   }
-  const headline = missingResult ? undefined : missingNames && execution.state === "completed" ? `未参与：${missingNames}`
+  const headline = missingResult ? undefined : missingNames && execution.state === "completed" ? `参与：${participatingNames || "无"}`
     : execution.state === "failed" && !failureCode && execution.delegations.length ? `未生成最终汇总${failedNames ? ` · ${failedNames} 未完成` : ""}`
     : `${member(execution.state === "waiting" && execution.waitingReason === "user"
       ? execution.delegations.find(edge => edge.state === "queued" && !edge.dispatchMessageId && edge.resultMessageId)?.ownerParticipantId ?? execution.ownerParticipantId

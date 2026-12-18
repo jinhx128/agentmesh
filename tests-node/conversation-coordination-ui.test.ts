@@ -86,6 +86,15 @@ test("coordination failures give actionable Chinese feedback", () => {
   ] as const) assert.match(conversationErrorMessage(new Error(code)), expected, code);
 });
 
+test("participation summary and headline stay consistent before the root message page loads", () => {
+  const execution: any = { id: "e", rootMessageId: "m", ownerParticipantId: "a", state: "completed", revision: 3,
+    delegations: [{ id: "d", ownerParticipantId: "b", state: "done" }, { id: "d2", ownerParticipantId: "c", state: "cancelled" }],
+    nonParticipation: [{ participantId: "c", kind: "skipped", reason: "跳过" }], budget: { calls: 3, maxCalls: 8, elapsedMs: 100 } };
+  const html = render(React.createElement(MessageExecutionStatus, { execution, conversation: value, async onCommand() {} }));
+  assert.match(html, /参与：A、B/);
+  assert.match(html, /本轮参与 2 人 · 跳过 1 人/);
+});
+
 test("normal active requests do not show an unconfirmed-exit warning, and waiting roots offer a reply field", () => {
   const execution: any = { id: "e", rootMessageId: "m", ownerParticipantId: "a", state: "active", revision: 3, delegations: [], budget: { calls: 1, maxCalls: 8, elapsedMs: 0 } };
   const v: ConversationView = { ...value, primaryChange: undefined, requestClosures: [{ executionId: "e", expectedRequestRevision: 3, messageId: "m", allowed: false, participantIds: ["a"] }] };
@@ -230,6 +239,36 @@ test("participation counts follow the runtime's receipt-derived record", () => {
   assert.match(html, /本轮参与 3 人/);
   assert.match(html, /跳过 1 人/);
   assert.doesNotMatch(html, /D<\/strong> · 未参与/);
+});
+
+test("a completed coordinated round headline names who participated, not who skipped", () => {
+  const root = { id: "root", sequence: 1, text: "work", addressedParticipantIds: ["b", "c"], status: "succeeded" };
+  const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "completed", revision: 1, resultMessageId: "result", closingMessageId: null,
+    delegations: [{ id: "b-step", ownerParticipantId: "b", reviewerParticipantId: null, state: "done", dependsOn: [], dispatchMessageId: "d-b", resultMessageId: "r-b", reviewMessageId: null, inputMessageIds: [] }],
+    budget: { calls: 2, maxCalls: 8, elapsedMs: 0 },
+    nonParticipation: [{ participantId: "c", reason: "协调者判断该成员无需参与；没有该成员的执行结果。", sourceMessageId: "result", kind: "skipped" }] };
+  const html = render(React.createElement(MessageExecutionStatus, { execution, conversation: value, messages: new Map<string, any>([["root", root]]), async onCommand() {} }));
+  const summary = html.split("<details")[0];
+  assert.match(summary, /参与：A、B/);
+  assert.doesNotMatch(summary, /未参与：C/);
+});
+
+test("a coordinator whose original call was cancelled before start still participates after its recovery succeeds", () => {
+  const root = { id: "root", sequence: 1, text: "work", addressedParticipantIds: ["a", "b"], status: "succeeded", executionId: "x",
+    routing: { mode: "coordinated", version: 2, coordinatorParticipantId: "a", coordinatorAutoParticipation: true },
+    deliveries: [{ participantId: "a", turnId: "t0" }], attempts: [{ id: "t0", state: "cancelled", code: "CANCELLED_SESSION_REUSABLE", unspawned: true, startedAt: null }] };
+  const recovery = { id: "recovery", sequence: 2, text: "recover", addressedParticipantIds: ["a"], status: "succeeded", executionId: "x",
+    deliveries: [{ participantId: "a", turnId: "t1" }], attempts: [{ id: "t1", state: "succeeded", startedAt: "2026-12-18T00:00:00.000Z" }] };
+  const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "completed", revision: 1, resultMessageId: null, closingMessageId: null,
+    delegations: [], budget: { calls: 2, maxCalls: 8, elapsedMs: 0 },
+    nonParticipation: [{ participantId: "b", reason: "协调者判断该成员无需参与。", sourceMessageId: "root", kind: "skipped" }] };
+  const conversation = { ...value, transport: { ...value.transport!, messages: [root, recovery] } } as unknown as ConversationView;
+  const html = render(React.createElement(MessageExecutionStatus, { execution, conversation, messages: new Map<string, any>([["root", root], ["recovery", recovery]]), async onCommand() {} }));
+  const summary = html.split("<details")[0];
+  assert.match(summary, /参与：A/);
+  assert.doesNotMatch(summary, /参与：无/);
+  assert.match(html, /本轮参与 1 人/);
+  assert.match(html, /主 Agent 直接完成/);
 });
 
 test("a review that started and failed is attributed to the reviewer instead of being called never started", () => {

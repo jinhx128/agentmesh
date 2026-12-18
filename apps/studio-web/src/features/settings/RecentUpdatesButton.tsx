@@ -1,0 +1,141 @@
+import { Badge, Button, Group, Modal, Stack, Text } from "@mantine/core";
+import { useState, type ReactElement } from "react";
+import { openInBrowser } from "../../app/web-links.js";
+
+export type RecentUpdateTag = "新增" | "修复" | "优化";
+
+export interface RecentUpdateRelease {
+  version: string;
+  items: Array<{ tag: RecentUpdateTag; text: string }>;
+}
+
+/** Concise, offline copy of the newest releases; full history lives on GitHub Releases. */
+export const RECENT_UPDATES: RecentUpdateRelease[] = [
+  {
+    version: "1.0.15",
+    items: [
+      { tag: "新增", text: "我发送的消息目录与图片全屏原图缩放、拖拽和双指手势" },
+      { tag: "优化", text: "运行记录改为紧凑列表与详情分栏，支持完整查看长输出和 Stderr" },
+      { tag: "修复", text: "附件上传取消、完成竞态与成员选择器焦点问题" },
+      { tag: "修复", text: "自主组队改派上限、参与人数统计与协作恢复输入保留" },
+    ],
+  },
+  {
+    version: "1.0.14",
+    items: [
+      { tag: "修复", text: "协作恢复与等待状态、暂停/重启预算结算更准确" },
+      { tag: "新增", text: "成员设置支持切换主 Agent 二次确认与邀请使用个人扩展" },
+      { tag: "修复", text: "侧边栏运行状态、未读点与删除按钮不再互相覆盖" },
+      { tag: "修复", text: "修复桌面端 Agent Skill 一键修复被误判为 CLI 来源" },
+    ],
+  },
+  {
+    version: "1.0.13",
+    items: [
+      { tag: "新增", text: "成员工具会话失效时可选择新建、取消或恢复配置" },
+      { tag: "修复", text: "重构工作流补充、预算调度与任务依赖阻塞问题" },
+      { tag: "优化", text: "完善 OpenCode、Antigravity 模型与思考强度适配" },
+      { tag: "优化", text: "成员设置改为展示待应用配置" },
+    ],
+  },
+  {
+    version: "1.0.12",
+    items: [
+      { tag: "优化", text: "紧凑标题栏与左上应用入口样式统一" },
+      { tag: "优化", text: "会话、运行记录与恢复中心左侧栏视觉统一" },
+      { tag: "新增", text: "会话信息成员页签支持直接添加成员并显示上限" },
+      { tag: "修复", text: "新会话成员配置校验提示更清晰" },
+    ],
+  },
+  {
+    version: "1.0.11",
+    items: [
+      { tag: "修复", text: "修复 macOS 发布脚本空参数展开报错" },
+      { tag: "优化", text: "版本号与 GitHub Release 发布流程同步" },
+    ],
+  },
+];
+
+const RELEASES_URL = "https://github.com/jinhx128/agentmesh/releases";
+
+function normalizedVersion(value?: string): string | undefined {
+  const trimmed = value?.trim().replace(/^v/i, "");
+  return trimmed && trimmed !== "unknown" ? trimmed : undefined;
+}
+
+export function recentReleaseUrl(version: string): string {
+  return `${RELEASES_URL}#release-v${normalizedVersion(version) ?? version}`;
+}
+
+export function RecentUpdatesButton({ latestVersion }: { latestVersion?: string }): ReactElement {
+  const [opened, setOpened] = useState(false);
+  const releaseVersion = normalizedVersion(latestVersion) ?? RECENT_UPDATES[0]?.version ?? "";
+  const fullReleaseUrl = recentReleaseUrl(releaseVersion);
+  return <>
+    <Button size="compact-sm" variant="light" onClick={() => setOpened(true)} data-studio-section="recent-updates-open">近期更新</Button>
+    <Modal
+      opened={opened}
+      onClose={() => setOpened(false)}
+      centered
+      size={520}
+      title={<Group gap={8} align="center"><SparkleIcon/><Text fw={700}>近期更新</Text></Group>}
+      data-studio-section="recent-updates-modal"
+    >
+      <Stack gap="lg">
+        <div className="recent-updates-list">
+          {RECENT_UPDATES.map(release => (
+            <section className="recent-updates-release" key={release.version}>
+              <Group justify="space-between" align="center" gap="sm">
+                <Text fw={700} size="md">v{release.version}</Text>
+                <a
+                  className="recent-updates-detail"
+                  href={recentReleaseUrl(release.version)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={openInBrowser}
+                >详情<ExternalLinkIcon/></a>
+              </Group>
+              <Stack gap={7} mt={8}>
+                {release.items.map(item => (
+                  <Group key={`${release.version}:${item.text}`} gap={8} align="flex-start" wrap="nowrap">
+                    <Badge size="xs" variant="light" color="gray" radius="sm" className="recent-updates-tag">{item.tag}</Badge>
+                    <Text size="sm" className="recent-updates-item">{item.text}</Text>
+                  </Group>
+                ))}
+              </Stack>
+            </section>
+          ))}
+        </div>
+        <Group justify="flex-end" gap="sm">
+          <Button
+            component="a"
+            href={fullReleaseUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            variant="default"
+            onClick={openInBrowser}
+            data-studio-section="recent-updates-full"
+          >查看完整内容</Button>
+          <Button onClick={() => setOpened(false)}>知道了</Button>
+        </Group>
+      </Stack>
+    </Modal>
+  </>;
+}
+
+function SparkleIcon(): ReactElement {
+  return (
+    <svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true" focusable="false">
+      <path d="M9 2.8 10.7 7l4.2 1.7-4.2 1.7L9 14.6 7.3 10.4 3.1 8.7 7.3 7 9 2.8Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"/>
+      <path d="m14.8 12.4.9 2.2 2.2.9-2.2.9-.9 2.2-.9-2.2-2.2-.9 2.2-.9.9-2.2Z" fill="currentColor"/>
+    </svg>
+  );
+}
+
+function ExternalLinkIcon(): ReactElement {
+  return (
+    <svg viewBox="0 0 14 14" width="12" height="12" fill="none" aria-hidden="true" focusable="false">
+      <path d="M8 2.5h3.5V6M11.2 2.8 6.2 7.8M10 8v2.6a.9.9 0 0 1-.9.9H3.4a.9.9 0 0 1-.9-.9V4.9a.9.9 0 0 1 .9-.9H6" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/>
+    </svg>
+  );
+}

@@ -52,6 +52,24 @@ test("each kind of turn gets only the instructions it can use", () => {
   assert.match(buildConversationPrompt(value, turn({}), context("root"), new Set(), { materials: true }).text, /TEXT_PROVIDED contains file text/);
 });
 
+test("auto participation prompts default complex work to collaborators and limit the roster to candidates", () => {
+  const value = conversation();
+  value.transport.messages[0].routing = { ...value.transport.messages[0].routing, coordinatorAutoParticipation: true };
+  value.participants.push({ id: "outsider", name: "outsider", enabled: true });
+  const prompt = buildConversationPrompt(value, turn({}), context("root"));
+  assert.match(prompt.text, /Candidate participants/);
+  assert.match(prompt.text, /default to involving at least one independent contributor/);
+  assert.match(prompt.text, /Delegate early, before completing your own research/);
+  assert.match(prompt.text, /Follow-up messages inherit the original task's goal, constraints and complexity/);
+  assert.match(prompt.text, /Before answering alone, re-check the default delegation guidance/);
+  const roster = prompt.text.match(/Participants: (\[.*?\])\nDelegations:/)?.[1] ?? "";
+  assert.match(roster, /"id":"lead"/); assert.match(roster, /"id":"child"/);
+  assert.doesNotMatch(roster, /"outsider"/, "auto rounds only list frozen candidates and the coordinator as possible owners");
+  const nonAuto = conversation();
+  nonAuto.participants.push({ id: "outsider", name: "outsider", enabled: true });
+  assert.match(buildConversationPrompt(nonAuto, turn({}), context("root")).text, /"id":"outsider"/);
+});
+
 test("a session that already has a block is reminded of it instead of receiving it again", () => {
   const value = conversation(), first = buildConversationPrompt(value, turn({}), context("root"));
   assert.ok(first.sections.some(key => key.startsWith("coordinator:")) && first.sections.some(key => key.startsWith("delegation:")));

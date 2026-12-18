@@ -129,7 +129,7 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
         {message.revisionOf && <span className="message-revision-label">修正版</span>}
         {message.senderParticipantId && !message.internal ? <MemberReply text={body}/> :
           <div className="timeline-message-text">{renderWebLinks(body, false, message.id)}</div>}
-        {!!message.attachmentIds?.length && <div className="timeline-message-files">{message.attachmentIds.map(id => { const attachment = conversation.attachments?.find(a => a.id === id); return <AttachmentReference key={id} id={id} name={attachment?.name} size={attachment?.size} mimeType={attachment?.mimeType} cacheKey={conversation.id} load={thumbnail} onOpen={onAttachment}/>; })}</div>}
+        {!!message.attachmentIds?.length && <div className="timeline-message-files">{message.attachmentIds.map(id => { const attachment = conversation.attachments?.find(a => a.id === id); return <AttachmentReference key={id} id={id} name={attachment?.name} size={attachment?.size} mimeType={attachment?.mimeType} cacheKey={conversation.id} load={thumbnail} onOpen={onAttachment} fullSrc={`/api/v1/conversations/${encodeURIComponent(conversation.id)}/attachments/${encodeURIComponent(id)}/content?workspaceId=${encodeURIComponent(conversation.workspaceId)}`}/>; })}</div>}
         {work && <details className="timeline-legacy-work"><summary>历史工作 · {work.goal.title} · {statusName(work.goal.state)}</summary><ul>{work.tasks.map(t => <li key={t.id}>{statusName(t.state)} · {t.title}{t.ownerId ? ` · ${member(t.ownerId)}` : ""}</li>)}</ul></details>}
         {workDecisions.length > 0 && <SessionDecisionPrompts decisions={workDecisions} conversation={conversation} onCommand={onCommand} messages={lookup} superseded={superseded.has(message.id)}/>}
         {message.previousVersions?.length ? <details className="timeline-message-version"><summary>修改前的版本（{message.previousVersions.length}）</summary>{message.previousVersions.map(v => <div key={v.revision}><small>版本 {v.revision + 1} · {v.addressedParticipantIds.map(member).join("、")} · {new Date(v.revisedAt).toLocaleString("zh-CN")}</small><p className="timeline-message-text">{renderWebLinks(v.text, false, `version:${v.revision}`)}</p>{v.attachmentIds.map(id => <button key={id} onClick={() => onAttachment(id)}>{conversation.attachments?.find(a => a.id === id)?.name ?? "旧附件"}</button>)}</div>)}</details> : null}
@@ -186,7 +186,7 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     {commandError && <Alert color="orange">{commandError}</Alert>}
     {!!legacy.length && <details className="timeline-early-events"><summary>早期操作记录（未记录时间）</summary>{legacy.map(entry => <SystemNotice key={entry.event.sequence} entry={entry}/>)}</details>}
     {content}
-    {!visible.length && <div className="timeline-empty"><h2>从一个问题开始</h2><p>你和成员的消息会出现在这里。</p></div>}
+    {!visible.length && <div className="timeline-empty"><p>还没有消息。</p></div>}
     {/* What members are waiting on is part of the conversation: the latest thing in it, where the reply will continue. */}
     <ApprovalPanel conversation={conversation} disabled={reconnecting || conversation.state === "deleted"} onCommand={command => onCommand(command)}/>
     {/* A request with a reply round shows its progress on that round's 详细记录 line. Before there is a

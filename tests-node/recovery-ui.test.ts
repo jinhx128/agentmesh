@@ -23,6 +23,7 @@ test('an active record with a bound process offers a stop control and no release
 test('recovery center filters by a dropdown and keeps refresh on the filter row',()=>{
   const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(RecoveryCenter,{client:{} as any,modeTabs:React.createElement(RecordModeTabs,{value:"recovery",onChange(){}})})));
   assert.match(html,/恢复中心/);
+  assert.match(html,/class="workspace-record-list-header"[\s\S]*class="workspace-brand"[\s\S]*\/brand\/agentmesh\.svg[\s\S]*恢复中心/,"恢复中心左侧栏顶部显示 AgentMesh logo");
   assert.match(html,/aria-label="按状态筛选"/);
   assert.doesNotMatch(html,/全部 \d|可释放 \d|占用 \d|待核对 \d/,'filter options carry no counts');
   assert.match(html,/aria-label="本机执行许可与残留进程的恢复入口/);

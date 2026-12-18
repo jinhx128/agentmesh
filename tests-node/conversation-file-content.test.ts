@@ -73,3 +73,28 @@ test('SDK upload, desktop preview and member delivery agree on actual Word and P
         }
     } finally { await service.close(); rmSync(root, { recursive: true, force: true }); }
 });
+
+test('attachment content serves images inline with an image MIME while other files stay downloads', async () => {
+    const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'am-image-content-'))), workspace = path.join(root, 'workspace');
+    mkdirSync(workspace);
+    const api = createConversationApi({ root: path.join(root, 'client-v1') }), uploads = createConversationAttachmentApi(api);
+    const service = await runRuntimeService({ directory: path.join(root, 'runtime'), handler: async (req, res, ctx) => await uploads.handle(req, res) || await api.handle(req, res, ctx), onStart: api.start, onStop: api.stop });
+    try {
+        const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace);
+        const { conversationId: c } = await client.create({ workspaceId: ws.id, title: 'images', mode: 'single', primaryParticipantIndex: 0, participants: [{ profileId: 'p', name: 'A' }] });
+        const [member] = api.store.read(ws.id, c).participants;
+        const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/rZkAAAAASUVORK5CYII=', 'base64');
+        const image = await client.uploadAttachment(ws.id, c, { name: 'shot.png', bytes: png, mimeType: 'image/png', requestId: 'image' }, [{ participantId: member.id, access: 'read' }]);
+        const text = await client.uploadAttachment(ws.id, c, { name: 'notes.txt', bytes: Buffer.from('notes'), mimeType: 'text/plain', requestId: 'text' }, [{ participantId: member.id, access: 'read' }]);
+        const headers = { authorization: `Bearer ${service.endpoint.token}`, 'x-agentmesh-protocol-version': '1', 'x-agentmesh-data-version': String(service.endpoint.dataVersion), 'x-agentmesh-instance-id': service.endpoint.instanceId, 'x-agentmesh-epoch': String(service.endpoint.epoch) };
+        const imageResponse = await fetch(`${service.endpoint.url}/api/v1/conversations/${c}/attachments/${image.attachment.id}/content?workspaceId=${ws.id}`, { headers });
+        assert.equal(imageResponse.status, 200);
+        assert.equal(imageResponse.headers.get('content-type'), 'image/png');
+        assert.match(imageResponse.headers.get('content-disposition') ?? '', /^inline;/);
+        assert.equal(imageResponse.headers.get('x-content-type-options'), 'nosniff');
+        assert.deepEqual(Buffer.from(await imageResponse.arrayBuffer()), png);
+        const textResponse = await fetch(`${service.endpoint.url}/api/v1/conversations/${c}/attachments/${text.attachment.id}/content?workspaceId=${ws.id}`, { headers });
+        assert.equal(textResponse.headers.get('content-type'), 'application/octet-stream');
+        assert.match(textResponse.headers.get('content-disposition') ?? '', /^attachment;/);
+    } finally { await service.close(); rmSync(root, { recursive: true, force: true }); }
+});

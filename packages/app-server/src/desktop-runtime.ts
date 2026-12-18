@@ -143,7 +143,7 @@ export async function startDesktopRuntimeProxy(options: DesktopRuntimeProxyOptio
         incoming.resume(); json(response, 502, { error: "Runtime redirects are not allowed." }); return;
       }
       const forwarded: Record<string, string> = { "cache-control": "no-store" };
-      for (const name of ["content-type", "content-disposition"] as const) {
+      for (const name of ["content-type", "content-disposition", "x-content-type-options"] as const) {
         const value = incoming.headers[name]; if (typeof value === "string") forwarded[name] = value;
       }
       response.writeHead(incoming.statusCode ?? 502, forwarded);

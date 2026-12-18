@@ -13,7 +13,7 @@ export function RecordModeTabs({ value, onChange }: { value: RecordsTab; onChang
     {tabs.map(({ key, label, hint }) =>
       <button type="button" role="tab" key={key} aria-selected={value === key} className={value === key ? "is-active" : ""} onClick={() => onChange(key)}>
         <span>{label}</span>
-        <span className="workspace-record-mode-help" onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}><HelpHint label={hint} width={250}/></span>
+        <span className="workspace-record-mode-help" onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}><HelpHint title={label} label={hint} width={250}/></span>
       </button>)}
   </div>;
 }

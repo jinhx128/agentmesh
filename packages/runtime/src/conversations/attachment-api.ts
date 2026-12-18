@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ConversationAttachmentSchema } from "@agentmesh/core";
 import type { createConversationApi } from "./api.js";
 import { ConversationAttachmentStore, UploadInput } from "./attachment-store.js";
+import { conversationImageMime } from "../file-content/image-type.js";
 import { attachmentAccess } from "./attachments.js";
 const Id = z.string().min(1).max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/);
 const Permissions = z.array(z.strictObject({ participantId: Id, access: z.enum(["read", "edit"]) })).max(32);
@@ -37,7 +38,8 @@ export function createConversationAttachmentApi(api: ReturnType<typeof createCon
                     if (attachment.source.kind !== "upload" && attachment.source.kind !== "derived")
                         throw new Error("ATTACHMENT_CONTENT_UNAVAILABLE");
                     const bytes = await store.read(workspaceId, conversationId, attachment.id);
-                    response.writeHead(200, { "content-type": "application/octet-stream", "content-length": bytes.length, "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(attachment.name)}`, "cache-control": "no-store", "x-content-type-options": "nosniff" });
+                    const imageMime = conversationImageMime(bytes);
+                    response.writeHead(200, { "content-type": imageMime ?? "application/octet-stream", "content-length": bytes.length, "content-disposition": `${imageMime ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(attachment.name)}`, "cache-control": "no-store", "x-content-type-options": "nosniff" });
                     response.end(bytes);
                     return true;
                 }

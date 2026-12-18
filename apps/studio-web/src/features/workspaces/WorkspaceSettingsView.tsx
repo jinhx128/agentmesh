@@ -1,4 +1,4 @@
-import { Alert, Button, Stack, Text, Title } from "@mantine/core";
+import { Alert, Button, Text, Title } from "@mantine/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createStudioApiClient, normalizeStudioApiError, type StudioApiClient } from "../../api/client.js";
 import { loadStudioAdvancedSettings, updateStudioAdvancedSettings, type StudioAdvancedSettingsPayload, type StudioAdvancedSettingsUpdateRequest } from "../../api/advanced-settings.js";
@@ -17,8 +17,16 @@ import { CatalogViewState } from "../catalog/CatalogView.js";
 import { AdvancedSettingsState } from "../settings/AdvancedSettingsPanel.js";
 import { AgentIntegrationsState } from "../settings/AgentIntegrationsPanel.js";
 import { SettingsAboutState, SettingsCommandLineToolState, DesktopAutoUpdatePreferenceState } from "../settings/SettingsAboutPanel.js";
-import { SettingsView } from "../settings/SettingsView.js";
+import { SettingsView, type SettingsTabId } from "../settings/SettingsView.js";
+import { WorkspaceBrand } from "./WorkspaceNavigation.js";
 import { getToolCatalog } from "./tool-catalog.js";
+
+const SETTINGS_HEADERS: Record<SettingsTabId, { title: string; subtitle: string }> = {
+  resources: { title: "资源", subtitle: "管理 Agents、Workflows、Presets 和 MCP 服务。" },
+  advanced: { title: "高级", subtitle: "配置用户默认值、阶段默认 Agent 和 Fallback 设置。" },
+  about: { title: "关于", subtitle: "查看版本信息、更新、Agent 集成和桌面端设置。" },
+  manual: { title: "使用手册", subtitle: "工作空间、会话与团队、运行记录、退出与恢复的使用说明。" },
+};
 
 export function WorkspaceSettingsView({ client: providedClient }: { client?: StudioApiClient }) {
   const fallbackClient = useMemo(() => createStudioApiClient(), []);
@@ -158,14 +166,15 @@ export function WorkspaceSettingsView({ client: providedClient }: { client?: Stu
     versionRefresh.current = false; setRefreshingVersion(false);
   };
 
-  return <Stack className="workspace-settings-page" gap="md">
-    <div className="workspace-settings-heading"><Title order={1}>设置</Title><Text size="sm" c="dimmed">管理资源、环境集成和版本信息。</Text></div>
+  return <div className="workspace-settings-page">
     <SettingsView
+      sidebarHeader={<WorkspaceBrand />}
+      header={(tab) => { const heading = SETTINGS_HEADERS[tab]; return <div className="workspace-settings-heading"><Title order={1}>{heading.title}</Title><Text size="sm" c="dimmed">{heading.subtitle}</Text></div>; }}
       resources={{ state: catalogState, agentLifecycle: { state: agentsState, onCreateAgent: createAgent, onAgentAction: submitAgent, onLoadAgentModels: adapter => loadStudioAgentModels(client, adapter) }, onCreateWorkflow: request => workflowResult(() => submitStudioWorkflowCreate(client, request)), onUpdateWorkflow: (id, request) => workflowResult(() => submitStudioWorkflowUpdate(client, id, request)), onDeleteWorkflow: id => workflowResult(() => submitStudioWorkflowDelete(client, id)), onCreatePreset: request => presetResult(() => submitStudioPresetCreate(client, request)), onUpdatePreset: (id, request) => presetResult(() => submitStudioPresetUpdate(client, id, request)), onDeletePreset: id => presetResult(() => submitStudioPresetDelete(client, id)) }}
       advanced={{ state: advancedState, agents: agentOptions, onSaveAdvancedSettings: saveAdvanced }}
       environment={{ state: integrationsState, onRefreshIntegrations: refreshIntegrations, onInstallAgentSkills: installSkills }}
       about={{ state: aboutState, refreshBusy: refreshingVersion, commandLineTool: { state: commandLineTool, onInstall: submitCliInstall }, desktopUpdater: { state: updaterState, ...(updaterRefreshError ? { refreshError: updaterRefreshError } : {}), onInstall: installUpdater }, desktopAutoUpdate: isDesktopPreferencesAvailable() ? { state: desktopAutoUpdate, onChange: saveDesktopUpdate } : undefined, cliAutoCheck: isDesktopPreferencesAvailable() ? { state: cliAutoCheck, onChange: saveCliCheck } : undefined, onRefreshUpdate: refreshVersions }}
       updateAvailable={updateAvailable}
     />
-  </Stack>;
+  </div>;
 }

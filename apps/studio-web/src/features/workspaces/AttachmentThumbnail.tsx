@@ -28,15 +28,15 @@ export function useThumbnail(id: string, cacheKey: string, load: ThumbnailLoader
 }
 
 /** An attachment in a message: images as a thumbnail, other files as their name and size. */
-export function AttachmentReference({ id, name, size, mimeType, cacheKey, load, onOpen }: {
+export function AttachmentReference({ id, name, size, mimeType, cacheKey, load, onOpen, fullSrc }: {
   id: string; name?: string; size?: number; mimeType?: string;
   /** Distinguishes conversations; the content of an attachment ID never changes. */
-  cacheKey: string; load?: ThumbnailLoader; onOpen: (id: string) => void;
+  cacheKey: string; load?: ThumbnailLoader; onOpen: (id: string) => void; fullSrc?: string;
 }) {
   const image = !!load && isPreviewableImage(mimeType);
   const thumbnail = useThumbnail(id, cacheKey, load, image), url = thumbnail?.url, failed = !!thumbnail?.failed;
   const label = name ?? "附件不可用", detail = size !== undefined ? attachmentSizeLabel(size) : "";
-  if (image && !failed && url) return <ImageZoom src={url} alt={label} buttonClassName="timeline-image-reference" className="timeline-image-reference-img"/>;
+  if (image && !failed && url) return <ImageZoom src={url} fullSrc={fullSrc} alt={label} buttonClassName="timeline-image-reference" className="timeline-image-reference-img"/>;
   // Until the thumbnail arrives there is nothing to zoom, but the name and size still identify it.
   if (image && !failed) return <span className="timeline-image-reference" title={`${label}${detail ? " · " + detail : ""}`} aria-label={`图片 ${label} 加载中`}><span className="timeline-image-placeholder" aria-hidden="true"/></span>;
   return <button type="button" className="timeline-file-reference" onClick={() => onOpen(id)}>▱ {label}{detail ? ` · ${detail}` : ""}</button>;

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
 import {
@@ -17,6 +17,7 @@ import {
 } from "@agentmesh/sdk";
 
 const DEFAULT_CALL_PREVIEW_BYTES = 24 * 1024;
+const MAX_CALL_FULL_BYTES = 32 * 1024 * 1024;
 
 type CallArtifactRef = NonNullable<AgentMeshCallRecord["prompt_ref"]>;
 
@@ -123,20 +124,20 @@ export function listStudioCalls(options: StudioCallOptions = {}): StudioCallInde
 
 export function readStudioCall(
   callId: string,
-  options: StudioCallOptions & { previewBytes?: number } = {},
+  options: StudioCallOptions & { previewBytes?: number; full?: boolean } = {},
 ): StudioCallDetail {
   const cwd = options.cwd ?? process.cwd();
   const workspace = resolveStudioWorkspace(cwd, options);
   const callDir = resolveStudioCallDirectory(callId, workspace.path);
   const record = getCall(callDir, { cwd: workspace.path });
   const call = studioCallSummary(record, workspace);
-  const previewBytes = normalizePreviewBytes(options.previewBytes);
+  const previewBytes = normalizePreviewBytes(options.previewBytes), full = options.full === true;
   return {
     schema_version: 1,
     call,
-    prompt: readCallRefPreview(callDir, record.prompt_ref, previewBytes),
-    output: readOutputPreview(workspace.path, callDir, record, previewBytes),
-    stderr: readNamedCallFilePreview(callDir, "stderr.txt", previewBytes),
+    prompt: readCallRefPreview(callDir, record.prompt_ref, previewBytes, full),
+    output: readOutputPreview(workspace.path, callDir, record, previewBytes, full),
+    stderr: readNamedCallFilePreview(callDir, "stderr.txt", previewBytes, full),
     result_events: listCallResultEvents(callDir, { cwd: workspace.path }),
     warnings: call.warnings,
   };
@@ -292,21 +293,23 @@ function readOutputPreview(
   callDir: string,
   record: AgentMeshCallRecord,
   previewBytes: number,
+  full: boolean,
 ): StudioCallPreview {
   if (record.output_path) {
     const resolved = resolveWorkspacePath(cwd, record.output_path);
     if (!resolved.inside || !isReadableFile(resolved.path)) {
       return absentPreview(record.output_path, record.output_ref);
     }
-    return readFilePreview(resolved.path, record.output_path, record.output_ref, previewBytes);
+    return readFilePreview(resolved.path, record.output_path, record.output_ref, previewBytes, full);
   }
-  return readCallRefPreview(callDir, record.output_ref, previewBytes);
+  return readCallRefPreview(callDir, record.output_ref, previewBytes, full);
 }
 
 function readCallRefPreview(
   callDir: string,
   ref: CallArtifactRef | null,
   previewBytes: number,
+  full: boolean,
 ): StudioCallPreview {
   if (!ref) {
     return absentPreview(null, null);
@@ -315,19 +318,20 @@ function readCallRefPreview(
   if (!resolved.inside || !isReadableFile(resolved.path)) {
     return absentPreview(ref.path, ref);
   }
-  return readFilePreview(resolved.path, ref.path, ref, previewBytes);
+  return readFilePreview(resolved.path, ref.path, ref, previewBytes, full);
 }
 
 function readNamedCallFilePreview(
   callDir: string,
   fileName: string,
   previewBytes: number,
+  full: boolean,
 ): StudioCallPreview {
   const resolved = resolveRelativePath(callDir, fileName);
   if (!resolved.inside || !isReadableFile(resolved.path)) {
     return absentPreview(null, null);
   }
-  return readFilePreview(resolved.path, fileName, null, previewBytes);
+  return readFilePreview(resolved.path, fileName, null, previewBytes, full);
 }
 
 function readFilePreview(
@@ -335,18 +339,32 @@ function readFilePreview(
   displayPath: string,
   ref: CallArtifactRef | null,
   previewBytes: number,
+  full: boolean,
 ): StudioCallPreview {
-  const bytes = readFileSync(filePath);
-  const truncated = bytes.length > previewBytes;
-  return {
-    present: true,
-    path: displayPath,
-    content: bytes.subarray(0, previewBytes).toString("utf-8"),
-    truncated,
-    sha256: ref?.sha256 ?? null,
-    redaction_state: ref?.redaction_state ?? null,
-    authoritative: ref?.authoritative ?? null,
-  };
+  const limit = full ? MAX_CALL_FULL_BYTES : previewBytes;
+  const fd = openSync(filePath, constants.O_RDONLY);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new Error("call preview is not a regular file");
+    const bytes = Buffer.alloc(Math.min(stat.size, limit + 1));
+    let length = 0;
+    while (length < bytes.length) {
+      const read = readSync(fd, bytes, length, bytes.length - length, null);
+      if (!read) break;
+      length += read;
+    }
+    return {
+      present: true,
+      path: displayPath,
+      content: bytes.subarray(0, Math.min(length, limit)).toString("utf-8"),
+      truncated: length > limit,
+      sha256: ref?.sha256 ?? null,
+      redaction_state: ref?.redaction_state ?? null,
+      authoritative: ref?.authoritative ?? null,
+    };
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function absentPreview(

@@ -139,20 +139,26 @@ function attemptTookPart(attempt: Attempt | undefined): boolean {
   return !!attempt && !(attempt.unspawned && attempt.startedAt === null && (attempt.state === "failed" || attempt.state === "cancelled"));
 }
 
+function messageTookPart(message: Message | undefined, participantId: string): boolean {
+  if (!message) return false;
+  const turns = new Set((message.deliveries ?? []).filter(delivery => delivery.participantId === participantId).map(delivery => delivery.turnId));
+  return (message.attempts ?? []).some(attempt => turns.has(attempt.id) && attemptTookPart(attempt));
+}
+
 /** Whether this member's own call for a step actually started; being scheduled or assigned is not enough. */
 function stepTookPart(value: Conversation, edge: ConversationExecution["delegations"][number], review: boolean): boolean {
   if (review) { if (edge.reviewMessageId) return true; }
   else if (edge.resultMessageId || ["running", "waiting", "reviewing", "changes_requested", "done"].includes(edge.state)) return true;
   const message = value.transport?.messages.find(m => m.id === edge.dispatchMessageId);
-  if (!message) return false;
   const participantId = review ? edge.reviewerParticipantId : edge.ownerParticipantId;
-  const turns = new Set((message.deliveries ?? []).filter(delivery => delivery.participantId === participantId).map(delivery => delivery.turnId));
-  return (message.attempts ?? []).some(attempt => turns.has(attempt.id) && attemptTookPart(attempt));
+  return !!participantId && messageTookPart(message, participantId);
 }
 
 function memberTookPart(value: Conversation, execution: ConversationExecution, participantId: string): boolean {
   return execution.delegations.some(edge => (edge.ownerParticipantId === participantId && stepTookPart(value, edge, false))
-    || (edge.reviewerParticipantId === participantId && stepTookPart(value, edge, true)));
+    || (edge.reviewerParticipantId === participantId && stepTookPart(value, edge, true))
+    // A step taken over or reworked after a failed call still keeps the earlier dispatch receipts.
+    || (value.transport?.messages ?? []).some(message => message.executionId === execution.id && message.delegationId === edge.id && messageTookPart(message, participantId)));
 }
 
 /**
@@ -217,12 +223,25 @@ function missingContributors(value: Conversation, execution: ConversationExecuti
 }
 
 /** Inputs a delegated member can actually receive: visible, not cancelled, and at or before the request root. */
-function delegationInputs(value: Conversation, participantId: string, ids: readonly string[], rootMessageId: string, keepLater = false): string[] {
+function delegationInputs(value: Conversation, participantId: string, ids: readonly string[], rootMessageId: string, keepLater = false, keepCancelledForExecution?: string): string[] {
   const messages = value.transport?.messages ?? [], byId = new Map(messages.map(message => [message.id, message]));
   const rootSequence = messages.find(message => message.id === rootMessageId)?.sequence ?? Infinity;
   const visible = new Set(visibleConversationMessages(value, participantId).map(message => message.id));
   return [...new Set(ids)].filter(id => { const message = byId.get(id);
-    return !!message && visible.has(id) && message.status !== "cancelled" && (keepLater || message.sequence <= rootSequence); });
+    const ownChain = message?.status === "cancelled" && message.executionId === keepCancelledForExecution;
+    return !!message && visible.has(id) && (message.status !== "cancelled" || ownChain) && (keepLater || message.sequence <= rootSequence); });
+}
+
+/** Inputs a resumed call actually needs: this execution's root and step inputs plus the cancelled call
+ * itself, never the member session's whole inherited history, which can cite cancelled records from
+ * earlier executions that are outside the resumed request's scope. Repeated cancellations keep the
+ * prior calls in this execution's own chain so later resumes still see the original assignment. */
+function continuationInputs(value: Conversation, execution: ConversationExecution, turn: Turn, resultId: string | null): string[] {
+  const source = value.transport?.messages.find(message => message.id === turn.messageId);
+  const edge = turn.delegationId ? execution.delegations.find(d => d.id === turn.delegationId) : undefined;
+  const inputs = delegationInputs(value, turn.participantId, [execution.rootMessageId, ...(edge?.inputMessageIds ?? []), ...(source?.inputMessageIds ?? []), ...(resultId ? [resultId] : [])], execution.rootMessageId, true, execution.id);
+  if (source) inputs.push(source.id);
+  return [...new Set(inputs)];
 }
 
 function applyActions(value: Conversation, execution: ConversationExecution, turn: Turn, output: ConversationWorkOutput | undefined, outputMessageId: string): number {
@@ -238,6 +257,12 @@ function applyActions(value: Conversation, execution: ConversationExecution, tur
   const autoRoot = root?.routing?.mode === "coordinated" && root.routing.coordinatorAutoParticipation === true;
   const involved = new Set<string>();
   for (const edge of next.delegations) for (const id of [edge.ownerParticipantId, ...(edge.reviewerParticipantId ? [edge.reviewerParticipantId] : [])]) if (id !== execution.ownerParticipantId) involved.add(id);
+  // Count members whose delegated calls actually started, even after a step is reworked away
+  // from them; the round's participation record keeps their receipts too.
+  for (const message of value.transport?.messages ?? []) {
+    if (message.executionId !== execution.id || !message.delegationId) continue;
+    for (const delivery of message.deliveries ?? []) if (delivery.participantId !== execution.ownerParticipantId && messageTookPart(message, delivery.participantId)) involved.add(delivery.participantId);
+  }
   const omitted = new Set<string>(next.participationOmitted ?? []), dropped = new Set<string>();
   // Members whose assignment died with a dropped dependency need their own reason later; "coordinator
   // chose not to involve them" would be false.
@@ -257,6 +282,7 @@ function applyActions(value: Conversation, execution: ConversationExecution, tur
       if (replacement && edge.state !== "failed") reject("DELEGATION_REWORK_UNSAFE");
       if (replacement && !value.participants.some(p => p.id === replacement && p.enabled)) reject("DELEGATION_PARTICIPANT_INVALID");
       if (replacement && root && replacement !== execution.ownerParticipantId && !root.addressedParticipantIds.includes(replacement)) reject("DELEGATION_PARTICIPANT_SCOPE");
+      if (replacement && autoRoot && replacement !== execution.ownerParticipantId && !involved.has(replacement) && involved.size + 1 > AUTO_PARTICIPATION_MAX_MEMBERS) reject("DELEGATION_PARTICIPANT_SCOPE");
       const invalidated = new Set([edge.id]);
       for (let i = 0; i < next.delegations.length; i++) for (const candidate of next.delegations) {
         if (candidate.dependsOn.some(id => invalidated.has(id))) invalidated.add(candidate.id);
@@ -271,7 +297,13 @@ function applyActions(value: Conversation, execution: ConversationExecution, tur
       edge.request = action.request; edge.state = "queued"; edge.revision++; edge.resultMessageId = null; edge.dispatchMessageId = null;
       if (replacement) {
         edge.ownerParticipantId = replacement;
-        if (replacement === execution.ownerParticipantId) edge.takenOverBy = replacement; else delete edge.takenOverBy;
+        if (replacement === execution.ownerParticipantId) edge.takenOverBy = replacement; else {
+          delete edge.takenOverBy;
+          if (autoRoot) {
+            involved.add(replacement); omitted.delete(replacement);
+            if (next.nonParticipation) next.nonParticipation = next.nonParticipation.filter(entry => entry.participantId !== replacement);
+          }
+        }
       }
       edge.inputMessageIds = delegationInputs(value, edge.ownerParticipantId, [...edge.inputMessageIds, outputMessageId], execution.rootMessageId);
       edge.reviewMessageId = null; delete edge.failureCode; delete edge.dispositioned; next.closingMessageId = null; applied++; continue;
@@ -406,7 +438,7 @@ export function settleMessageExecution(value: Conversation, turn: Turn, state: T
       const disposition = execution.dispositionMessageId === turn.messageId;
       const text = toolResults ? `Runtime file results (data): ${JSON.stringify(toolResults).slice(0, 50000)}\nContinue after checking confirmed effects.`
         : "用户暂停后明确恢复了本步骤。先核对已提交结果和副作用，再继续原请求。";
-      const id = enqueue(value, execution, text, turn.participantId, [...(turn.inputMessageIds ?? []), ...(resultId ? [resultId] : [])], edge, !!turn.reviewTask, false, toolResults ? "read-result" : undefined);
+      const id = enqueue(value, execution, text, turn.participantId, continuationInputs(value, execution, turn, resultId), edge, !!turn.reviewTask, false, toolResults ? "read-result" : undefined);
       if (closing) execution.closingMessageId = id;
       if (disposition) execution.dispositionMessageId = id;
       if (edge) { edge.state = turn.reviewTask ? "reviewing" : "queued"; edge.dispatchMessageId = id; }
@@ -418,7 +450,7 @@ export function settleMessageExecution(value: Conversation, turn: Turn, state: T
     const edge = execution.delegations.find(d => d.id === turn.delegationId);
     const closing = execution.closingMessageId === turn.messageId;
     const disposition = execution.dispositionMessageId === turn.messageId;
-    const id = enqueue(value, execution, "运行时已停止上一步骤；本次调用是明确恢复后的继续调用。请先核对已提交结果和副作用，再继续原请求；只有确实缺少用户提供的信息时才返回 wait。", turn.participantId, [...(turn.inputMessageIds ?? []), ...(resultId ? [resultId] : [])], edge, !!turn.reviewTask);
+    const id = enqueue(value, execution, "运行时已停止上一步骤；本次调用是明确恢复后的继续调用。请先核对已提交结果和副作用，再继续原请求；只有确实缺少用户提供的信息时才返回 wait。", turn.participantId, continuationInputs(value, execution, turn, resultId), edge, !!turn.reviewTask);
     if (closing) execution.closingMessageId = id;
     if (disposition) execution.dispositionMessageId = id;
     if (edge) { edge.state = turn.reviewTask ? "reviewing" : "queued"; edge.dispatchMessageId = id; }

@@ -183,7 +183,7 @@ export function createRuntimeCliWorkerHandler(options: RuntimeCliWorkerOptions):
         const kind = artifactRoute[1] === "calls" ? "call" : "run";
         const records = await journal.records(kind, workspaceId, artifactRoute[2]);
         if (!records.length) { json(response, 404, { code: "NOT_FOUND" }); return true; }
-        try { json(response, 200, readActivityArtifact(await store.activityRoot(workspaceId), kind, artifactRoute[2], relative)); }
+        try { json(response, 200, readActivityArtifact(await store.activityRoot(workspaceId), kind, artifactRoute[2], relative, { full: url.searchParams.get("full") === "1" })); }
         catch (error) { json(response, (error as NodeJS.ErrnoException).code === "ENOENT" ? 404 : 400, { code: (error as NodeJS.ErrnoException).code === "ENOENT" ? "NOT_FOUND" : "INVALID_ARTIFACT" }); }
         return true;
       }

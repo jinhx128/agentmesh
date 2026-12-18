@@ -10,7 +10,9 @@ import { workflowStageLabel } from "../../app/stages.js";
 import { callErrorKindLabel, callResultStatusLabel, callStatusLabel, runStatusLabel } from "../../app/status-labels.js";
 import { formatLocalDate, formatLocalDateTime, formatLocalTime } from "../../app/time.js";
 import { ChevronIcon, RefreshIcon, TrashIcon } from "./WorkspaceIcons.js";
-import { ACTIVITY_LIST_DEFAULT_WIDTH, ACTIVITY_LIST_MAX_WIDTH, ACTIVITY_LIST_MIN_WIDTH, clampActivityListWidth, readActivityListWidth, WORKSPACE_RESIZER_WIDTH, writeActivityListWidth } from "./storage.js";
+import { WorkspaceBrand } from "./WorkspaceNavigation.js";
+import { NAVIGATION_DEFAULT_WIDTH, NAVIGATION_MAX_WIDTH, NAVIGATION_MIN_WIDTH, clampNavigationWidth, WORKSPACE_RESIZER_WIDTH } from "./storage.js";
+import { useSidebarWidth } from "./sidebar-width.js";
 
 export interface ActivityRecordView {
   id: string;
@@ -51,7 +53,7 @@ export async function loadAllActivityRecords(client: StudioApiClient): Promise<A
   return [...modern, ...oldCalls, ...oldRuns].sort((left, right) => (right.createdAt ?? "").localeCompare(left.createdAt ?? ""));
 }
 
-interface LoadedArtifact { text: string; truncated: boolean }
+interface LoadedArtifact { text: string; truncated: boolean; size?: number }
 
 /** Metadata the CLI also persists next to a recorded call's prompt/output artifacts. */
 interface ModernCallRecord {
@@ -158,6 +160,21 @@ function isMarkdownPath(value?: string | null): boolean {
   return !!value && /\.(?:md|markdown)$/i.test(value);
 }
 
+/** `agentmesh call --json` prints a metadata envelope around the provider output; unwrap only that exact shape. */
+export function unwrapCallOutput(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return value;
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return value;
+    if (!["schema_version", "call_id", "status", "result_status", "exit_code", "output"].every(key => Object.prototype.hasOwnProperty.call(parsed, key))) return value;
+    if (typeof parsed.schema_version !== "number" || typeof parsed.output !== "string" || typeof parsed.status !== "string") return value;
+    if (!(parsed.call_id === null || typeof parsed.call_id === "string") || !(parsed.result_status === null || typeof parsed.result_status === "string") || !(parsed.exit_code === null || typeof parsed.exit_code === "number")) return value;
+    return parsed.output;
+  } catch { /* plain-text or business JSON output */ }
+  return value;
+}
+
 function formatDurationMs(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value) || value < 0) return "未记录";
   const totalSeconds = Math.floor(value / 1000);
@@ -172,11 +189,23 @@ function listText(values: string[] | undefined): string {
   return (values ?? []).filter(Boolean).join("、");
 }
 
+function textBytes(value: string): number {
+  return new TextEncoder().encode(value).length;
+}
+
+function formatByteSize(value: number | undefined): string {
+  if (value === undefined || !Number.isFinite(value) || value < 0) return "";
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+  if (value < 1024 * 1024 * 1024) return `${(value / 1024 / 1024).toFixed(1)} MB`;
+  return `${(value / 1024 / 1024 / 1024).toFixed(1)} GB`;
+}
+
 /** Reads a call.json / status.json / prompt.md style file through the record's artifact route. */
-async function readRecordArtifact(client: StudioApiClient, record: ActivityRecordView, relative: string): Promise<LoadedArtifact | undefined> {
+async function readRecordArtifact(client: StudioApiClient, record: ActivityRecordView, relative: string, options: { full?: boolean } = {}): Promise<LoadedArtifact | undefined> {
   const kind = record.kind === "call" ? "calls" : "runs";
   try {
-    return await client.getJson<LoadedArtifact>(`/api/v1/${kind}/${encodeURIComponent(record.id)}/artifacts?workspaceId=${encodeURIComponent(record.workspaceId)}&path=${encodeURIComponent(relative)}`);
+    return await client.getJson<LoadedArtifact>(`/api/v1/${kind}/${encodeURIComponent(record.id)}/artifacts?workspaceId=${encodeURIComponent(record.workspaceId)}&path=${encodeURIComponent(relative)}${options.full ? "&full=1" : ""}`);
   } catch {
     return undefined;
   }
@@ -212,7 +241,7 @@ async function loadModernDetail(client: StudioApiClient, record: ActivityRecordV
       readRecordArtifact(client, record, "call.json"),
       readRecordArtifact(client, record, "prompt.md"),
       readRecordArtifact(client, record, "output.md"),
-      readRecordArtifact(client, record, "stderr.txt"),
+      readRecordArtifact(client, record, "stderr.txt", { full: true }),
     ]);
     return { call: parseJsonArtifact<ModernCallRecord>(callFile), prompt, output, stderr };
   }
@@ -224,10 +253,11 @@ async function loadModernDetail(client: StudioApiClient, record: ActivityRecordV
   return { runStatus: parseJsonArtifact<ModernRunStatus>(statusFile), events: parseEventLines(eventsFile), artifacts: parseArtifactManifest(artifactsFile) };
 }
 
-export function WorkspaceActivityRecords({ client, records, loading = false, onRefresh, onOpenConversation, onDeleted, modeTabs }: {
+export function WorkspaceActivityRecords({ client, records, loading = false, error, onRefresh, onOpenConversation, onDeleted, modeTabs }: {
   client: StudioApiClient;
   records: ActivityRecordView[];
   loading?: boolean;
+  error?: string;
   /** Reloads the record list without clearing it, so the list stays readable while refreshing. */
   onRefresh?: () => Promise<void> | void;
   onOpenConversation: (workspaceId: string, conversationId: string) => void;
@@ -239,7 +269,8 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onR
   const [query, setQuery] = useState(""), [kind, setKind] = useState<"call" | "run">("call");
   const [selected, setSelected] = useState<ActivityRecordView>(), [detail, setDetail] = useState<DetailState>({ status: "idle" });
   const [pendingDelete, setPendingDelete] = useState<ActivityRecordView>(), [deleteBusy, setDeleteBusy] = useState(false), [deleteError, setDeleteError] = useState<string>();
-  const [listWidth, setListWidth] = useState(readActivityListWidth), [resizing, setResizing] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
+  const [resizing, setResizing] = useState(false);
   const [expandedDates, setExpandedDates] = useState<string[]>([]), [viewportWidth, setViewportWidth] = useState(1200);
   const [collapsedDates, setCollapsedDates] = useState<string[]>([]);
   const [refreshing, setRefreshing] = useState(false);
@@ -268,15 +299,15 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onR
     setRefreshing(true);
     try { await onRefresh(); } finally { setRefreshing(false); }
   };
-  const fittedListWidth = Math.max(ACTIVITY_LIST_MIN_WIDTH, Math.min(clampActivityListWidth(listWidth), Math.max(ACTIVITY_LIST_MIN_WIDTH, viewportWidth - 360 - WORKSPACE_RESIZER_WIDTH)));
+  const fittedListWidth = Math.max(NAVIGATION_MIN_WIDTH, Math.min(sidebarWidth, Math.max(NAVIGATION_MIN_WIDTH, viewportWidth - 360 - WORKSPACE_RESIZER_WIDTH)));
   useEffect(() => {
     const element = shell.current;
     if (!element) return;
-    const update = () => setViewportWidth(element.clientWidth); update();
+    // Hidden page panels collapse to 0px; keep the last visible width so selection survives page switches.
+    const update = () => { const width = element.clientWidth; if (width > 0) setViewportWidth(width); }; update();
     const observer = new ResizeObserver(update); observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  useEffect(() => writeActivityListWidth(listWidth), [listWidth]);
   useEffect(() => {
     if (!resizing) return;
     const cursor = document.body.style.cursor, select = document.body.style.userSelect;
@@ -288,7 +319,7 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onR
     let live = true; setDetail({ status: "loading" });
     const promise: Promise<{ call?: StudioCallDetail; run?: StudioRunDetail; modern?: ModernRecordDetail }> = selected.legacy
       ? selected.kind === "call"
-        ? loadStudioCallDetail(client, selected.id, selected.workspaceId).then(call => ({ call }))
+        ? loadStudioCallDetail(client, selected.id, selected.workspaceId, { full: true }).then(call => ({ call }))
         : loadStudioRunDetail(client, selected.id, { workspaceId: selected.workspaceId, eventLimit: 100 }).then(run => ({ run }))
       : loadModernDetail(client, selected).then(modern => ({ modern }));
     void promise.then(value => { if (live) setDetail({ status: "ready", ...value }); }).catch(error => { if (live) setDetail({ status: "error", message: normalizeStudioApiError(error).message }); });
@@ -296,7 +327,7 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onR
   }, [client, selected]);
   const resize = (event: ReactPointerEvent<HTMLDivElement>) => {
     const origin = resizeOrigin.current;
-    if (origin) setListWidth(clampActivityListWidth(origin.width + event.clientX - origin.x));
+    if (origin) setSidebarWidth(clampNavigationWidth(origin.width + event.clientX - origin.x));
   };
   const stop = (event: ReactPointerEvent<HTMLDivElement>) => {
     resizeOrigin.current = undefined; setResizing(false);
@@ -321,21 +352,23 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onR
   return <div
     ref={shell}
     className={`workspace-record-shell ${detailVisible ? "has-detail" : ""}`}
-    style={{ gridTemplateColumns: detailVisible ? `${fittedListWidth}px ${WORKSPACE_RESIZER_WIDTH}px minmax(0,1fr)` : "minmax(0,1fr)" }}
+    style={{ gridTemplateColumns: detailVisible ? `${fittedListWidth}px minmax(0,1fr)` : "minmax(0,1fr)" }}
   >
     <section className="workspace-record-list-column" aria-label="运行记录列表">
       <header className="workspace-record-list-header">
+        <WorkspaceBrand />
         {modeTabs}
         <TextInput className="workspace-record-search" aria-label="搜索运行记录" placeholder="搜索标题、工作空间、Agent 或 ID" value={query} onChange={event => setQuery(event.currentTarget.value)}/>
       </header>
       <Group justify="space-between" className="workspace-record-tools" gap="sm">
-        <SegmentedControl value={kind} onChange={value => setKind(value === "run" ? "run" : "call")} data={[{ value: "call", label: "Call" }, { value: "run", label: "Run" }]} />
+        <SegmentedControl className="workspace-record-kind-control" value={kind} onChange={value => setKind(value === "run" ? "run" : "call")} data={[{ value: "call", label: "Call" }, { value: "run", label: "Run" }]} />
         <Group gap="xs" align="center" wrap="nowrap">
           <Text size="xs" c="dimmed">共 {filtered.length} 条</Text>
           <ActionIcon size={28} variant="default" aria-label="刷新运行记录" title="刷新运行记录" disabled={!onRefresh || refreshing || loading} onClick={() => void refresh()}>{refreshing ? <Loader size={15} color="currentColor"/> : <RefreshIcon size={15}/>}</ActionIcon>
         </Group>
       </Group>
       <Stack gap={0} className="workspace-record-list">
+        {error && <Alert color="red">{error}</Alert>}
         {loading && <Group className="workspace-record-loading" justify="center"><Loader size="sm"/><Text size="sm" c="dimmed">读取运行记录…</Text></Group>}
         {groups.map(group => {
           const expanded = expandedDates.includes(group.key), folded = collapsedDates.includes(group.key);
@@ -343,7 +376,7 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onR
           return <section key={group.key || "undated"} className={`workspace-record-date-group ${folded ? "is-folded" : ""}`}>
             <div className="workspace-record-date-header">
               <button type="button" className="workspace-record-date-toggle" aria-expanded={!folded} onClick={() => toggleDate(group.key)}>
-                <ChevronIcon size={14} open={!folded}/><span>{group.label}</span><small>{group.records.length} 条</small>
+                <ChevronIcon size={14} open={!folded}/><span>{group.label}</span><small>{group.records.length}</small>
               </button>
             </div>
             {!folded && <div className="workspace-record-date-rows">
@@ -364,25 +397,26 @@ export function WorkspaceActivityRecords({ client, records, loading = false, onR
             </div>}
           </section>;
         })}
-        {!loading && !filtered.length && <Text c="dimmed" className="workspace-record-empty">没有匹配的运行记录。</Text>}
+        {!loading && !error && !filtered.length && <Text c="dimmed" className="workspace-record-empty">没有匹配的运行记录。</Text>}
       </Stack>
     </section>
     {detailVisible && <div
       className="workspace-file-resizer"
       role="separator"
       tabIndex={0}
+      style={{ position: "absolute", left: fittedListWidth - WORKSPACE_RESIZER_WIDTH / 2, top: 0, bottom: 0, width: WORKSPACE_RESIZER_WIDTH }}
       aria-label="拖动调整运行记录列表宽度，双击恢复默认宽度"
       aria-orientation="vertical"
-      aria-valuemin={ACTIVITY_LIST_MIN_WIDTH}
-      aria-valuemax={ACTIVITY_LIST_MAX_WIDTH}
+      aria-valuemin={NAVIGATION_MIN_WIDTH}
+      aria-valuemax={NAVIGATION_MAX_WIDTH}
       aria-valuenow={fittedListWidth}
-      title={`拖动调整列表宽度，双击恢复 ${ACTIVITY_LIST_DEFAULT_WIDTH}px`}
+      title={`拖动调整列表宽度，双击恢复 ${NAVIGATION_DEFAULT_WIDTH}px`}
       onPointerDown={event => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); resizeOrigin.current = { x: event.clientX, width: fittedListWidth }; setResizing(true); }}
       onPointerMove={resize}
       onPointerUp={stop}
       onPointerCancel={stop}
-      onDoubleClick={() => setListWidth(ACTIVITY_LIST_DEFAULT_WIDTH)}
-      onKeyDown={event => { const next = event.key === "Home" ? ACTIVITY_LIST_MIN_WIDTH : event.key === "End" ? ACTIVITY_LIST_MAX_WIDTH : event.key === "ArrowLeft" ? fittedListWidth - 20 : event.key === "ArrowRight" ? fittedListWidth + 20 : undefined; if (next !== undefined) { event.preventDefault(); setListWidth(clampActivityListWidth(next)); } }}
+      onDoubleClick={() => setSidebarWidth(NAVIGATION_DEFAULT_WIDTH)}
+      onKeyDown={event => { const next = event.key === "Home" ? NAVIGATION_MIN_WIDTH : event.key === "End" ? NAVIGATION_MAX_WIDTH : event.key === "ArrowLeft" ? fittedListWidth - 20 : event.key === "ArrowRight" ? fittedListWidth + 20 : undefined; if (next !== undefined) { event.preventDefault(); setSidebarWidth(clampNavigationWidth(next)); } }}
     />}
     {detailVisible && (selected ? <ActivityRecordDetail client={client} record={selected} state={detail} onOpenConversation={onOpenConversation}/>
       : <aside className="workspace-record-detail-column workspace-record-detail-empty" aria-label="记录详情面板"><Text c="dimmed" size="sm">从左侧选择一条记录查看详情。</Text></aside>)}
@@ -419,10 +453,12 @@ export function ActivityRecordDetail({ client, record, state, onOpenConversation
   </aside>;
 }
 
-function MetricGrid({ items }: { items: Array<[string, string]> }) {
+type MetricItem = [label: string, value: string, span?: number];
+
+function MetricGrid({ items }: { items: MetricItem[] }) {
   const visible = items.filter(([, value]) => value.length > 0);
   if (!visible.length) return null;
-  return <dl className="workspace-record-metrics">{visible.map(([label, value]) => <div key={label}><dt>{label}</dt><dd title={value}>{value}</dd></div>)}</dl>;
+  return <dl className="workspace-record-metrics">{visible.map(([label, value, span]) => <div key={label} style={span && span > 1 ? { gridColumn: `span ${span}` } : undefined}><dt>{label}</dt><dd title={value}>{value}</dd></div>)}</dl>;
 }
 
 function DetailGroup({ title, children }: { title: string; children: ReactNode }) {
@@ -440,24 +476,26 @@ function RelatedList({ values, label }: { values: string[] | undefined; label: s
   return <div className="workspace-record-related"><span>{label}</span><code>{text}</code></div>;
 }
 
-function ArtifactBlock({ title, path, content, truncated = false, present = true, error = false, emptyText }: {
-  title: string; path?: string | null; content: string; truncated?: boolean; present?: boolean; error?: boolean; emptyText: string;
+function ArtifactBlock({ title, path, content, truncated = false, present = true, error = false, emptyText, size }: {
+  title: string; path?: string | null; content: string; truncated?: boolean; present?: boolean; error?: boolean; emptyText: string; size?: number;
 }) {
   const text = present ? stripAnsi(content) : "";
+  const byteSize = present ? size ?? textBytes(content) : undefined;
+  const meta = [formatByteSize(byteSize), path ?? "", truncated ? "已截断" : ""].filter(Boolean).join(" · ");
   return <section className="workspace-record-artifact">
     <header>
       <Text fw={600} size="sm">{title}</Text>
-      <Text size="xs" c="dimmed" component="span">{path ?? ""}{truncated ? " · 已截断" : ""}</Text>
+      <Text size="xs" c="dimmed" component="span">{meta}</Text>
     </header>
     {!text.trim() ? <Text size="sm" c="dimmed">{emptyText}</Text>
       : isMarkdownPath(path) ? <div className="artifact-markdown workspace-record-markdown">{renderMarkdownBlocks(text)}</div>
-        : <pre className={error ? "is-error" : undefined}>{text.length > 60_000 ? `${text.slice(0, 60_000)}\n\n[内容已截断]` : text}</pre>}
+        : <pre className={error ? "is-error" : undefined}>{text}</pre>}
   </section>;
 }
 
 type ArtifactTabItem = {
   key: string; label: string; path?: string | null; content: string;
-  truncated?: boolean; present?: boolean; error?: boolean; emptyText: string;
+  truncated?: boolean; present?: boolean; error?: boolean; emptyText: string; size?: number;
 };
 
 function ArtifactTabs({ items, label }: { items: ArtifactTabItem[]; label: string }) {
@@ -483,7 +521,7 @@ function ArtifactTabs({ items, label }: { items: ArtifactTabItem[]; label: strin
       id={`${id}-${item.key}-panel`}
       aria-labelledby={`${id}-${item.key}-tab`}
       hidden={item.key !== active?.key}
-    ><ArtifactBlock title={item.label} path={item.path} content={item.content} truncated={item.truncated} present={item.present} error={item.error} emptyText={item.emptyText}/></div>)}
+    ><ArtifactBlock title={item.label} path={item.path} content={item.content} truncated={item.truncated} present={item.present} error={item.error} emptyText={item.emptyText} size={item.size}/></div>)}
   </div>;
 }
 
@@ -494,9 +532,10 @@ function EventList({ events, emptyText }: { events: StudioRunEvent[]; emptyText:
 
 function LegacyCallDetail({ detail }: { detail: StudioCallDetail }) {
   const call = detail.call;
-  const metrics: Array<[string, string]> = [
+  const metrics: MetricItem[] = [
+    ["Call ID", call.id, 2],
+    ["标题", call.title ?? "", 2],
     ["状态", callStatusLabel(call.status)],
-    ["Call ID", call.id],
     ["用途", call.purpose],
     ["Agent", call.agent_id ?? call.adapter],
     ["Adapter", call.adapter],
@@ -508,7 +547,7 @@ function LegacyCallDetail({ detail }: { detail: StudioCallDetail }) {
     ["错误类型", callErrorKindLabel(call.error_kind)],
     ["结果处理", callResultStatusLabel(call.result_status)],
     ["Prompt 来源", call.prompt_source],
-    ["执行目录", call.cwd],
+    ["执行目录", call.cwd, 2],
     ["工作空间", `${call.workspace.label} · ${call.workspace.path}`],
     ["Token", call.tokens_in === null && call.tokens_out === null ? "" : `输入 ${call.tokens_in ?? "-"} · 输出 ${call.tokens_out ?? "-"}`],
     ["成本估算", call.cost_estimate_usd === null ? "" : `$${call.cost_estimate_usd.toFixed(4)}`],
@@ -522,20 +561,20 @@ function LegacyCallDetail({ detail }: { detail: StudioCallDetail }) {
     <RelatedList label="关联 Run" values={call.related_run_ids}/>
     <RelatedList label="关联 Call" values={call.related_call_ids}/>
     <RelatedList label="关联文件" values={call.related_files}/>
-    <ArtifactTabs label="Prompt、Output 与 stderr" items={[
-      { key: "prompt", label: "Prompt", path: detail.prompt.path ?? "prompt.md", content: stripAnsi(detail.prompt.content), truncated: detail.prompt.truncated, present: detail.prompt.present, emptyText: "没有记录 Prompt" },
-      { key: "output", label: "Output", path: detail.output.path ?? "output.md", content: stripAnsi(detail.output.content), truncated: detail.output.truncated, present: detail.output.present, emptyText: "没有生成输出。" },
-      { key: "stderr", label: "stderr", path: detail.stderr.path ?? "stderr.txt", content: stripAnsi(detail.stderr.content), truncated: detail.stderr.truncated, present: detail.stderr.present, error: true, emptyText: "没有 stderr 记录。" },
+    <ArtifactTabs label="Prompt、Output 与 Stderr" items={[
+      { key: "prompt", label: "Prompt", path: detail.prompt.path ?? "prompt.md", content: stripAnsi(detail.prompt.content), truncated: detail.prompt.truncated, present: detail.prompt.present, emptyText: "没有记录 Prompt", size: detail.prompt.present ? textBytes(detail.prompt.content) : undefined },
+      { key: "output", label: "Output", path: detail.output.path ?? "output.md", content: stripAnsi(detail.output.content), truncated: detail.output.truncated, present: detail.output.present, emptyText: "没有生成输出。", size: detail.output.present ? textBytes(detail.output.content) : undefined },
+      { key: "stderr", label: "Stderr", path: detail.stderr.path ?? "stderr.txt", content: stripAnsi(detail.stderr.content), truncated: detail.stderr.truncated, present: detail.stderr.present, error: true, emptyText: "没有 Stderr 记录。", size: detail.stderr.present ? textBytes(detail.stderr.content) : undefined },
     ]}/>
     {detail.result_events.length > 0 && <DetailGroup title="结果处理事件"><Stack gap={4}>{detail.result_events.map(event => <Text size="xs" c="dimmed" key={`${event.updated_at}:${event.status}`}>{formatLocalDateTime(event.updated_at)} · {event.status}{event.reason ? ` · ${event.reason}` : ""}</Text>)}</Stack></DetailGroup>}
   </>;
 }
 
-type ArtifactPreviewState = { status: "loading" } | { status: "ready"; content: string; truncated: boolean; path?: string } | { status: "error"; message: string };
+type ArtifactPreviewState = { status: "loading" } | { status: "ready"; content: string; truncated: boolean; path?: string; size?: number } | { status: "error"; message: string };
 
 function RunArtifactPanel({ items, load, emptyText }: {
   items: RunArtifactItem[];
-  load: (item: RunArtifactItem) => Promise<{ content: string; truncated?: boolean; path?: string }>;
+  load: (item: RunArtifactItem) => Promise<{ content: string; truncated?: boolean; path?: string; size?: number }>;
   emptyText: string;
 }) {
   const itemKey = items.map(item => item.key).join("|");
@@ -549,7 +588,7 @@ function RunArtifactPanel({ items, load, emptyText }: {
     if (!active) return;
     let live = true; setState({ status: "loading" });
     load(active)
-      .then(value => { if (live) setState({ status: "ready", content: value.content, truncated: !!value.truncated, path: value.path ?? active.path }); })
+      .then(value => { if (live) setState({ status: "ready", content: value.content, truncated: !!value.truncated, path: value.path ?? active.path, size: value.size }); })
       .catch(error => { if (live) setState({ status: "error", message: normalizeStudioApiError(error).message }); });
     return () => { live = false; };
   }, [active?.key]);
@@ -558,7 +597,7 @@ function RunArtifactPanel({ items, load, emptyText }: {
     <div className="workspace-record-artifact-tabs">{items.map(item => <button type="button" key={item.key} className={item.key === active?.key ? "is-active" : ""} title={item.path} onClick={() => setSelectedKey(item.key)}><strong>{item.name}</strong><small>{[item.kind, item.stage ? workflowStageLabel(item.stage) : "", item.agent].filter(Boolean).join(" · ")}</small></button>)}</div>
     {state.status === "loading" && <Group><Loader size="xs"/><Text size="sm" c="dimmed">读取产物…</Text></Group>}
     {state.status === "error" && <Alert color="red">{state.message}</Alert>}
-    {state.status === "ready" && <ArtifactBlock title={active?.name ?? "产物"} path={state.path} content={state.content} truncated={state.truncated} emptyText="产物为空。"/>}
+    {state.status === "ready" && <ArtifactBlock title={active?.name ?? "产物"} path={state.path} content={state.content} truncated={state.truncated} emptyText="产物为空。" size={state.size}/>}
   </div>;
 }
 
@@ -566,16 +605,16 @@ function LegacyRunDetail({ client, detail }: { client: StudioApiClient; detail: 
   const run = detail.summary;
   const stages = run.stages;
   const completed = Object.values(run.stage_status).filter(status => status === "completed").length;
-  const metrics: Array<[string, string]> = [
+  const metrics: MetricItem[] = [
+    ["Run ID", run.run_id, 2],
+    ["标题", run.title ?? "", 2],
     ["状态", runStatusLabel(run.run_status)],
-    ["Run ID", run.run_id],
-    ["标题", run.title ?? ""],
     ["工作流", run.workflow ?? "未记录"],
     ["当前阶段", run.current_stage ? workflowStageLabel(run.current_stage) : "无"],
     ["阶段进度", `${completed}/${stages.length}`],
     ["创建", formatLocalDateTime(run.created_at)],
     ["更新", formatLocalDateTime(run.updated_at)],
-    ["运行目录", run.run_dir ?? ""],
+    ["运行目录", run.run_dir ?? "", 2],
     ["工作空间", `${run.workspace.label} · ${run.workspace.path}`],
   ];
   const events = [...detail.events].sort((left, right) => (right.timestamp ?? "").localeCompare(left.timestamp ?? "")).slice(0, 60);
@@ -612,10 +651,10 @@ function ModernRecordDetail({ client, record, detail }: { client: StudioApiClien
     const call = detail.call, result = record.result;
     const tokens = call && (call.tokens_in !== null && call.tokens_in !== undefined || call.tokens_out !== null && call.tokens_out !== undefined)
       ? `输入 ${call.tokens_in ?? "-"} · 输出 ${call.tokens_out ?? "-"}` : "";
-    const metrics: Array<[string, string]> = [
+    const metrics: MetricItem[] = [
+      ["Call ID", record.id, 2],
+      ["标题", call?.title ?? record.title ?? "", 2],
       ["状态", activityStatusLabel(record.status)],
-      ["Call ID", record.id],
-      ["标题", call?.title ?? record.title ?? ""],
       ["用途", call?.purpose ?? ""],
       ["Agent", call?.agent_id ?? record.agentLabel ?? ""],
       ["Adapter", call?.adapter ?? ""],
@@ -627,31 +666,33 @@ function ModernRecordDetail({ client, record, detail }: { client: StudioApiClien
       ["错误类型", call?.error_kind ? callErrorKindLabel(call.error_kind) : ""],
       ["结果处理", call?.result_status ? callResultStatusLabel(call.result_status as Parameters<typeof callResultStatusLabel>[0]) : ""],
       ["Prompt 来源", call?.prompt_source ?? ""],
-      ["执行目录", call?.cwd ?? ""],
+      ["执行目录", call?.cwd ?? "", 2],
       ["Token", tokens],
       ["成本估算", call?.cost_estimate_usd === null || call?.cost_estimate_usd === undefined ? "" : `$${call.cost_estimate_usd.toFixed(4)}`],
       ["对比组", call?.comparison_group_id ?? ""],
     ];
+    const outputText = detail.output?.text || unwrapCallOutput(result?.stdout || "");
+    const stderrText = detail.stderr?.text || result?.stderr || "";
     return <>
       <MetricGrid items={metrics}/>
       {call?.error_summary && <Alert color={/success|completed/i.test(record.status) ? "yellow" : "red"}>{call.error_summary}</Alert>}
       <RelatedList label="关联 Run" values={call?.related_run_ids}/>
       <RelatedList label="关联 Call" values={call?.related_call_ids}/>
       <RelatedList label="关联文件" values={call?.related_files}/>
-      <ArtifactTabs label="Prompt、Output 与 stderr" items={[
-        { key: "prompt", label: "Prompt", path: "prompt.md", content: detail.prompt?.text ?? "", truncated: detail.prompt?.truncated, present: !!detail.prompt, emptyText: detail.prompt ? "Prompt 为空。" : "还没有可读取的 Prompt 产物。" },
-        { key: "output", label: "Output", path: "output.md", content: detail.output?.text || result?.stdout || "", truncated: detail.output?.truncated, present: !!detail.output?.text || !!result?.stdout, emptyText: record.status === "running" ? "仍在执行，暂无输出。" : "没有生成输出。" },
-        { key: "stderr", label: "stderr", path: "stderr.txt", content: detail.stderr?.text || result?.stderr || "", truncated: detail.stderr?.truncated, present: !!detail.stderr?.text || !!result?.stderr, error: true, emptyText: "没有 stderr 记录。" },
+      <ArtifactTabs label="Prompt、Output 与 Stderr" items={[
+        { key: "prompt", label: "Prompt", path: "prompt.md", content: detail.prompt?.text ?? "", truncated: detail.prompt?.truncated, present: !!detail.prompt, emptyText: detail.prompt ? "Prompt 为空。" : "还没有可读取的 Prompt 产物。", size: detail.prompt?.size },
+        { key: "output", label: "Output", path: "output.md", content: outputText, truncated: detail.output?.truncated, present: !!outputText, emptyText: record.status === "running" ? "仍在执行，暂无输出。" : "没有生成输出。", size: detail.output?.size },
+        { key: "stderr", label: "Stderr", path: "stderr.txt", content: stderrText, truncated: detail.stderr?.truncated, present: !!stderrText, error: true, emptyText: "没有 Stderr 记录。", size: detail.stderr?.size },
       ]}/>
     </>;
   }
   const status = detail.runStatus, result = record.result;
   const stages = status?.stages ?? [];
   const completed = Object.values(status?.stage_status ?? {}).filter(item => item === "completed").length;
-  const metrics: Array<[string, string]> = [
+  const metrics: MetricItem[] = [
+    ["Run ID", record.id, 2],
+    ["标题", status?.title ?? record.title ?? "", 2],
     ["运行状态", status?.run_status ? runStatusLabel(status.run_status) : activityStatusLabel(record.status)],
-    ["Run ID", record.id],
-    ["标题", status?.title ?? record.title ?? ""],
     ["当前阶段", status?.current_stage ? workflowStageLabel(status.current_stage) : "无"],
     ["阶段进度", stages.length ? `${completed}/${stages.length}` : ""],
     ["创建", status?.created_at ? formatLocalDateTime(status.created_at) : record.createdAt ? formatLocalDateTime(record.createdAt) : ""],
@@ -680,11 +721,11 @@ function ModernRecordDetail({ client, record, detail }: { client: StudioApiClien
         if (item.path.startsWith("/")) throw new Error("该产物位于运行目录之外，请从磁盘查看。");
         const artifact = await readRecordArtifact(client, record, item.path);
         if (!artifact) throw new Error("无法读取该产物。");
-        return { content: artifact.text, truncated: artifact.truncated, path: item.path };
+        return { content: artifact.text, truncated: artifact.truncated, path: item.path, size: artifact.size };
       }}/>
     </DetailGroup>
     <DetailGroup title={`事件（${detail.events?.length ?? 0}）`}><EventList events={events} emptyText={detail.events ? "没有事件记录。" : "还没有可读取的事件流水。"}/></DetailGroup>
     <DetailGroup title="输出"><ArtifactBlock title="stdout" content={result?.stdout ?? ""} present={!!result?.stdout} emptyText="没有 stdout。" error={false}/></DetailGroup>
-    <DetailGroup title="stderr"><ArtifactBlock title="stderr" content={result?.stderr ?? ""} present={!!result?.stderr} emptyText="没有 stderr。" error/></DetailGroup>
+    <DetailGroup title="Stderr"><ArtifactBlock title="Stderr" content={result?.stderr ?? ""} present={!!result?.stderr} emptyText="没有 Stderr。" error/></DetailGroup>
   </>;
 }

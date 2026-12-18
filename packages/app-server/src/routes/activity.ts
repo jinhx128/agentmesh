@@ -118,6 +118,7 @@ export function handleActivityRoutes({ request, response, url, rawPathname, opti
       sendJson(response, 200, readStudioCall(callId, {
         cwd,
         ...studioWorkspaceQueryOptions(url.searchParams),
+        full: url.searchParams.get("full") === "1",
       }));
     } catch (error) {
       if (isInvalidStudioCallIdError(error)) {

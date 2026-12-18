@@ -20,7 +20,7 @@ export const MANUAL_SECTIONS: ManualSection[] = [
         title: "认识界面与核心概念",
         body: "左侧按工作空间查找会话，中间是用户和全部成员的统一消息流，右侧查看文件或 Git 变更。",
         details: [
-          "顶栏有三个整页入口：运行记录、设置与恢复、使用手册。进入整页视图时右侧文件面板自动收起，返回会话时恢复之前的展开状态。",
+          "顶栏有两个整页入口：运行记录、设置与使用手册（内含「使用手册」标签）。进入整页视图时右侧文件面板自动收起，返回会话时恢复之前的展开状态。",
           "窗口较窄时，列表与详情自动切换为单栏显示。",
           "工作空间是本地目录和权限范围；会话是一项具体需求；成员是会话内的稳定身份。单人是 1 人会话，团队是 2–5 人会话。",
           "Call 是一次 Agent 调用，Run 是分阶段的工作流运行，详见「运行记录」。",
@@ -270,11 +270,9 @@ export const MANUAL_SECTIONS: ManualSection[] = [
   },
 ];
 
-export function ManualView(): ReactElement {
+export function ManualView({ embedded = false }: { embedded?: boolean } = {}): ReactElement {
   const [selectedSectionId, setSelectedSectionId] = useState<ManualSectionId>("overview");
-  return (<Stack className="workspace-settings-page" gap="md">
-    <div className="workspace-settings-heading"><Title order={1}>使用手册</Title><Text size="sm" c="dimmed">工作空间、会话与团队、运行记录、退出与恢复的使用说明。</Text></div>
-    <Tabs className="manual-section-tabs settings-section-tabs" value={selectedSectionId} onChange={value => setSelectedSectionId(isManualSection(value) ? value : "overview")} keepMounted={false}>
+  const tabs = (<Tabs className={`manual-section-tabs settings-section-tabs${embedded ? " manual-embedded" : ""}`} value={selectedSectionId} onChange={value => setSelectedSectionId(isManualSection(value) ? value : "overview")} keepMounted={false}>
       <Tabs.List aria-label="手册章节" grow>
         {MANUAL_SECTIONS.map(section => <Tabs.Tab value={section.id} id={`definition-tab-${section.id}`} key={section.id}>{section.label}</Tabs.Tab>)}
       </Tabs.List>
@@ -294,7 +292,12 @@ export function ManualView(): ReactElement {
           </Tabs.Panel>
         ))}
       </Paper>
-    </Tabs>
+    </Tabs>);
+  if (embedded)
+    return tabs;
+  return (<Stack className="workspace-settings-page" gap="md">
+    <div className="workspace-settings-heading"><Title order={1}>使用手册</Title><Text size="sm" c="dimmed">工作空间、会话与团队、运行记录、退出与恢复的使用说明。</Text></div>
+    {tabs}
   </Stack>);
 }
 

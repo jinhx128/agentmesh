@@ -5,6 +5,7 @@ import { formatLocalDateTime } from "../../app/time.js";
 import { attachmentSizeLabel } from "./AttachmentPreview.js";
 import { FileIcon } from "./WorkspaceIcons.js";
 import { isPreviewableImage, useThumbnail, type ThumbnailLoader } from "./AttachmentThumbnail.js";
+import { ImageZoomViewer } from "./ImageZoom.js";
 
 /** A square preview for an image attachment; other files and failed previews keep the file icon. */
 function FileThumb({ id, mimeType, cacheKey, load }: { id: string; mimeType: string; cacheKey: string; load: ThumbnailLoader }) {
@@ -16,8 +17,8 @@ function FileThumb({ id, mimeType, cacheKey, load }: { id: string; mimeType: str
 type Reader = { id: string; name: string; access: "read" | "edit" };
 type FileAccess = { memberCount: number; files: Array<{ id: string; readers: Reader[] }> };
 
-export function ConversationInfoFiles({ client, conversation, onAttachment }: {
-  client: StudioApiClient; conversation: ConversationView; onAttachment: (id: string) => void;
+export function ConversationInfoFiles({ client, conversation, onAttachment, onZoomChange }: {
+  client: StudioApiClient; conversation: ConversationView; onAttachment: (id: string) => void; onZoomChange?: (open: boolean) => void;
 }) {
   const files = conversation.attachments ?? [];
   const route = `/api/v1/conversations/${encodeURIComponent(conversation.id)}/attachment-access?workspaceId=${encodeURIComponent(conversation.workspaceId)}`;
@@ -36,19 +37,29 @@ export function ConversationInfoFiles({ client, conversation, onAttachment }: {
   const thumbnails = useMemo<ThumbnailLoader>(() => id => client.getJson<{ mimeType: string; data: string }>(
     `/api/v1/conversations/${encodeURIComponent(conversation.id)}/files?workspaceId=${encodeURIComponent(conversation.workspaceId)}&operation=thumbnail&attachmentId=${encodeURIComponent(id)}`), [client, conversation.id, conversation.workspaceId]);
   const byId = new Map(access?.files.map(file => [file.id, file.readers]));
+  const [zoom, setZoom] = useState<{ src: string; alt: string }>();
+  const zoomOpen = !!zoom;
+  useEffect(() => {
+    onZoomChange?.(zoomOpen);
+    return () => { onZoomChange?.(false); };
+  }, [onZoomChange, zoomOpen]);
   return <><h3>会话附件 <small>{files.length}</small></h3>
     {!files.length ? <p className="info-empty">这个会话还没有附件。</p> : <>
       {!access && <p role="status" className="info-scope-status">{result?.scope === scope ? <>暂时无法读取可见范围。<button className="info-inline-action" onClick={() => { setResult(undefined); setRetry(n => n + 1); }}>重试</button></> : "正在读取可见范围…"}</p>}
       <ul className="info-file-list">{files.slice().sort((a, b) => (Date.parse(b.createdAt ?? "") || 0) - (Date.parse(a.createdAt ?? "") || 0)).map((file, index) => {
         const readers = byId.get(file.id);
+        const image = isPreviewableImage(file.mimeType);
         return <li key={file.id}>
-          <button type="button" aria-label={`预览 ${file.name}`} onClick={() => onAttachment(file.id)}><span className="info-file-index">{index + 1}</span><FileThumb id={file.id} mimeType={file.mimeType} cacheKey={conversation.id} load={thumbnails}/><span><strong>{file.name}</strong><small>{attachmentSizeLabel(file.size)}{file.createdAt && <> · <time dateTime={file.createdAt}>{formatLocalDateTime(file.createdAt)}</time></>}</small></span><span aria-hidden="true">›</span></button>
+          <button type="button" aria-label={`${image ? "放大查看" : "预览"} ${file.name}`} onClick={() => image
+            ? setZoom({ src: `/api/v1/conversations/${encodeURIComponent(conversation.id)}/attachments/${encodeURIComponent(file.id)}/content?workspaceId=${encodeURIComponent(conversation.workspaceId)}`, alt: file.name })
+            : onAttachment(file.id)}><span className="info-file-index">{index + 1}</span><FileThumb id={file.id} mimeType={file.mimeType} cacheKey={conversation.id} load={thumbnails}/><span><strong>{file.name}</strong><small>{attachmentSizeLabel(file.size)}{file.createdAt && <> · <time dateTime={file.createdAt}>{formatLocalDateTime(file.createdAt)}</time></>}</small></span><span aria-hidden="true">›</span></button>
           {readers?.length === 0 ? <span className="info-scope-empty">暂无成员可见</span> : readers && access && readers.length < access.memberCount && <details className="info-file-scope">
             <summary>仅 {readers.length} 人可见</summary>
             <dl>{readers.map(reader => <div key={reader.id}><dt>{reader.name}</dt><dd>{reader.access === "edit" ? "可编辑" : "只读"}</dd></div>)}</dl>
           </details>}
         </li>;
       })}</ul>
+      <ImageZoomViewer opened={!!zoom} onClose={() => setZoom(undefined)} src={zoom?.src ?? ""} alt={zoom?.alt ?? ""}/>
     </>}
   </>;
 }

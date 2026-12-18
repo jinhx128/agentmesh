@@ -148,9 +148,11 @@ export function loadStudioCallDetail(
   client: StudioApiClient,
   callId: string,
   workspaceId?: string,
+  options: { full?: boolean } = {},
 ): Promise<StudioCallDetail> {
+  const url = withWorkspaceId(`/api/calls/${encodeURIComponent(callId)}`, workspaceId);
   return client.getJson<StudioCallDetail>(
-    withWorkspaceId(`/api/calls/${encodeURIComponent(callId)}`, workspaceId),
+    options.full ? `${url}${url.includes("?") ? "&" : "?"}full=1` : url,
   );
 }
 

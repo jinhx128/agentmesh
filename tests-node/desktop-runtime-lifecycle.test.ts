@@ -66,7 +66,7 @@ test("proxy authenticates its own UI and forwards application traffic without br
   const runtime = await api.runRuntimeService({ directory: f.directory, handler: async (request: any, response: any, context: any) => {
     observed = { headers: request.headers, scope: context.scope, url: request.url };
     const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(chunk);
-    response.writeHead(200, { "content-type": "application/json", "set-cookie": "untrusted=value" });
+    response.writeHead(200, { "content-type": "application/json", "content-disposition": "inline", "x-content-type-options": "nosniff", "set-cookie": "untrusted=value" });
     response.end(JSON.stringify({ ok: true, body: Buffer.concat(chunks).toString() })); return true;
   } });
   try {
@@ -78,6 +78,8 @@ test("proxy authenticates its own UI and forwards application traffic without br
     const response = await fetch(`${host.serverUrl}/api/v1/conversations`, { method: "POST", headers: headers(host, true), body: '{"message":"hello"}' });
     assert.equal(response.status, 200); assert.deepEqual(await response.json(), { ok: true, body: '{"message":"hello"}' });
     assert.equal(response.headers.get("set-cookie"), null);
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(response.headers.get("content-disposition"), "inline");
     assert.equal(observed.headers.cookie, undefined); assert.equal(observed.headers.origin, undefined);
     assert.notEqual(observed.headers.authorization, `Bearer ${host.token}`);
     assert.equal(observed.scope, "service");

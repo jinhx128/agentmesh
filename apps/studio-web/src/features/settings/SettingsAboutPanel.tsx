@@ -12,9 +12,9 @@ import {
   Stack,
   Switch,
   Text,
-  Tooltip,
 } from "@mantine/core";
 import { useState, type ReactElement } from "react";
+import { HelpTooltip } from "../workspaces/HelpHint.js";
 import { useStudioCopy } from "../../app/copy.js";
 import { showStudioError, showStudioSuccess } from "../../app/mutation-feedback.js";
 import { renderMarkdownBlocks } from "../../app/markdown.js";
@@ -160,14 +160,7 @@ function AutoCheckSwitch({
 /** Small "?" affordance shared by section titles and switch labels. */
 function HintIcon({ label, help }: { label: string; help: string }): ReactElement {
   return (
-    <Tooltip
-      label={help}
-      withArrow
-      multiline
-      w={260}
-      position="right"
-      events={{ hover: true, focus: true, touch: false }}
-    >
+    <HelpTooltip title={label} label={help} width={260} position="right">
       <ActionIcon
         aria-label={`${label}说明`}
         color="gray"
@@ -175,11 +168,11 @@ function HintIcon({ label, help }: { label: string; help: string }): ReactElemen
         size={14}
         type="button"
         variant="outline"
-        style={{ fontSize: 9, lineHeight: 1 }}
+        style={{ fontSize: 9, lineHeight: 1, cursor: "pointer" }}
       >
         ?
       </ActionIcon>
-    </Tooltip>
+    </HelpTooltip>
   );
 }
 

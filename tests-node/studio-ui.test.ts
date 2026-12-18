@@ -122,6 +122,11 @@ import {
   type SettingsTabId,
 } from "../apps/studio-web/src/features/settings/SettingsView.js";
 import {
+  RECENT_UPDATES,
+  RecentUpdatesButton,
+  recentReleaseUrl,
+} from "../apps/studio-web/src/features/settings/RecentUpdatesButton.js";
+import {
   installAgentSkills,
   installCommandLineTool,
   loadStudioIntegrations,
@@ -983,9 +988,13 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.match(settingsResources, />资源</);
   assert.match(settingsResources, />高级</);
   assert.match(settingsResources, />关于</);
+  assert.match(settingsResources, />使用手册</);
   assert.doesNotMatch(settingsResources, />环境</);
   assert.ok(settingsResources.indexOf(">资源") < settingsResources.indexOf(">高级"));
   assert.ok(settingsResources.indexOf(">高级") < settingsResources.indexOf(">关于"));
+  assert.ok(settingsResources.indexOf(">关于") < settingsResources.indexOf(">使用手册"));
+  assert.match(settingsResources, /settings-section-tabs-vertical/);
+  assert.match(settingsResources, /orientation="vertical"|data-orientation="vertical"/);
   assert.match(settingsResources, /data-studio-section="settings-resource-workspace"/);
   assert.match(settingsResources, /data-studio-section="react-catalog-pilot"/);
 
@@ -1038,7 +1047,7 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.match(advancedSettingsSource, /<AdvancedSwitchRow[\s\S]*help=\{REQUIRE_USER_GATE_HELP\}[\s\S]*section="advanced-require-user-gate-help"[\s\S]*checked=\{requireUserGate\}[\s\S]*onChange=\{setRequireUserGate\}/);
   assert.match(advancedSettingsSource, /function AdvancedSwitchRow/);
   assert.match(advancedSettingsSource, /<Switch[\s\S]*aria-label=\{label\}[\s\S]*checked=\{checked\}[\s\S]*onChange=\{\(event\) => onChange\(event\.currentTarget\.checked\)\}/);
-  assert.match(advancedSettingsSource, /<Tooltip[\s\S]*events=\{\{ hover: true, focus: true, touch: false \}\}[\s\S]*<ActionIcon/);
+  assert.match(advancedSettingsSource, /<HelpTooltip[\s\S]*title=\{label\}[\s\S]*label=\{help\}[\s\S]*<ActionIcon/);
   assert.match(advancedSettingsSource, /<ActionIcon[\s\S]*data-studio-section=\{section\}[\s\S]*size=\{18\}[\s\S]*type="button"/);
   assert.match(advancedSettingsSource, /variant="outline"/);
   assert.match(advancedSettingsSource, /fontSize: 12/);
@@ -1126,6 +1135,8 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.match(settingsAbout, /data-studio-section="settings-about-workspace"/);
   assert.match(settingsAbout, /data-studio-section="settings-about-tabs"/);
   assert.match(settingsAbout, /data-studio-section="settings-about"/);
+  assert.match(settingsAbout, /data-studio-section="recent-updates-open"/);
+  assert.match(settingsAbout, />近期更新</);
   assert.match(settingsAbout, /版本与更新/);
   assert.match(settingsAbout, /data-studio-section="settings-version-update"/);
   assert.match(settingsAbout, /data-studio-section="agent-integrations"/);
@@ -1136,6 +1147,15 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.match(settingsAbout, /AgentMesh CLI/);
   assert.match(settingsAbout, /桌面应用/);
   assert.doesNotMatch(settingsAbout, /运行时版本/);
+
+  const settingsManual = renderSettingsView("manual");
+  assert.match(settingsManual, /data-studio-section="settings-manual-workspace"/);
+  assert.match(settingsManual, /data-studio-section="react-manual"/);
+  assert.match(settingsManual, /manual-section-tabs/);
+  assert.match(settingsManual, /aria-label="手册章节"/);
+  assert.match(settingsManual, />入门</);
+  assert.match(settingsManual, />退出、删除与恢复</);
+  assert.doesNotMatch(settingsManual, /workspace-settings-heading/);
 
   const lifecycle = renderAgentLifecyclePanel({
     status: "ready",
@@ -1340,6 +1360,12 @@ test("Studio API clients encode run and call ids", async () => {
   await loadStudioRunDetail(client, "run/with space");
   await loadStudioCallDetail(client, "call/with space");
   assert.deepEqual(calls, ["/api/runs/run%2Fwith%20space", "/api/calls/call%2Fwith%20space"]);
+  const fullUrls: string[] = [];
+  const fullClient = createStudioApiClient({ baseUrl: "http://studio.test", fetch: async (url) => { fullUrls.push(String(url)); return jsonResponse({}); } });
+  await loadStudioCallDetail(fullClient, "call-1", "workspace-1", { full: true });
+  const fullUrl = new URL(fullUrls[0]);
+  assert.equal(fullUrl.searchParams.get("workspace_id"), "workspace-1");
+  assert.equal(fullUrl.searchParams.get("full"), "1");
 });
 
 test("Studio write operations use shared toast feedback while preserving diagnostics", () => {
@@ -1681,9 +1707,10 @@ function renderAgentIntegrationsPanel(state: AgentIntegrationsState): string {
   }));
 }
 
-function renderSettingsView(initialTab: SettingsTabId): string {
+function renderSettingsView(initialTab: SettingsTabId, header?: React.ReactNode | ((tab: SettingsTabId) => React.ReactNode)): string {
   return renderStudioElement(React.createElement(SettingsView, {
     initialTab,
+    header,
     resources: {
       state: { status: "ready", catalog: studioCatalogFixture() },
       agentLifecycle: {
@@ -2514,3 +2541,49 @@ async function listen(server: Server): Promise<{ server: Server; url: string }> 
     url: `http://127.0.0.1:${address.port}`,
   };
 }
+
+test("settings header follows the selected tab", () => {
+  const heading = (tab: SettingsTabId) => React.createElement("div", { className: "workspace-settings-heading" }, `header-${tab}`);
+  for (const tab of ["resources", "advanced", "about", "manual"] as const) {
+    const html = renderSettingsView(tab, heading);
+    assert.match(html, new RegExp(`header-${tab}`), `${tab} tab updates the header`);
+  }
+  const source = readFileSync("apps/studio-web/src/features/workspaces/WorkspaceSettingsView.tsx", "utf8");
+  assert.match(source, /header=\{\(tab\) => \{ const heading = SETTINGS_HEADERS\[tab\]/);
+  for (const tab of ["resources", "advanced", "about", "manual"]) assert.match(source, new RegExp(`${tab}: \\{ title:`));
+});
+
+test("recent updates expose concise release entries and link to the latest GitHub release", () => {
+  assert.equal(recentReleaseUrl("1.0.14"), "https://github.com/jinhx128/agentmesh/releases#release-v1.0.14");
+  assert.ok(RECENT_UPDATES.length >= 3);
+  assert.equal(RECENT_UPDATES[0]?.version, "1.0.15");
+  assert.equal(recentReleaseUrl("1.0.15"), "https://github.com/jinhx128/agentmesh/releases#release-v1.0.15");
+  const html = renderStudioElement(React.createElement(RecentUpdatesButton, { latestVersion: "1.0.15" }));
+  assert.match(html, /近期更新/);
+  const source = readFileSync("apps/studio-web/src/features/settings/RecentUpdatesButton.tsx", "utf8");
+  assert.match(source, /#release-v/);
+  assert.match(source, /查看完整内容/);
+  assert.match(source, /知道了/);
+});
+
+test("question hint affordances use the pointer cursor", () => {
+  const css = readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8");
+  assert.match(css, /\.help-hint\s*\{[^}]*cursor:\s*pointer/);
+  assert.doesNotMatch(css, /\.help-hint\s*\{[^}]*cursor:\s*help/);
+  assert.match(css, /\.member-settings-help-icon\{[^}]*cursor:pointer/);
+  assert.doesNotMatch(css, /\.member-settings-help-icon\{[^}]*cursor:help/);
+  assert.match(readFileSync("apps/studio-web/src/features/settings/SettingsAboutPanel.tsx", "utf8"), /cursor: "pointer"/);
+  assert.match(readFileSync("apps/studio-web/src/features/settings/AdvancedSettingsPanel.tsx", "utf8"), /cursor: "pointer"/);
+  const helpSource = readFileSync("apps/studio-web/src/features/workspaces/HelpHint.tsx", "utf8");
+  assert.match(helpSource, /classNames=\{\{ tooltip: "help-tooltip" \}\}/);
+  assert.match(helpSource, /help-tooltip-title[\s\S]*help-tooltip-body/);
+  assert.match(css, /\.help-tooltip\s*\{[^}]*--tooltip-bg:\s*#fff/);
+  assert.match(css, /\.help-tooltip\s*\{[^}]*border:\s*1px solid var\(--studio-n-3\)/);
+  for (const file of [
+    "apps/studio-web/src/features/workspaces/SessionPermissions.tsx",
+    "apps/studio-web/src/features/settings/SettingsAboutPanel.tsx",
+    "apps/studio-web/src/features/settings/AdvancedSettingsPanel.tsx",
+  ]) {
+    assert.match(readFileSync(file, "utf8"), /HelpTooltip/, `${file} 的问号提示使用共享白底卡片`);
+  }
+});

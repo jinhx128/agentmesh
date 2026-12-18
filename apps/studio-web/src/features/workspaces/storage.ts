@@ -18,7 +18,7 @@ export interface WorkspaceLayoutPreferences {
     previewWidth: number;
 }
 
-export const NAVIGATION_DEFAULT_WIDTH = 280;
+export const NAVIGATION_DEFAULT_WIDTH = 260;
 export const NAVIGATION_MIN_WIDTH = 240;
 export const NAVIGATION_MAX_WIDTH = 420;
 export const FILES_PANEL_DEFAULT_WIDTH = 260;
@@ -29,7 +29,7 @@ export const FILE_PREVIEW_MIN_WIDTH = 280;
 export const FILE_PREVIEW_MAX_WIDTH = 900;
 export const WORKSPACE_CONVERSATION_MIN_WIDTH = 280;
 export const WORKSPACE_RESIZER_WIDTH = 8;
-export const ACTIVITY_LIST_DEFAULT_WIDTH = 280;
+export const ACTIVITY_LIST_DEFAULT_WIDTH = 260;
 export const ACTIVITY_LIST_MIN_WIDTH = 240;
 export const ACTIVITY_LIST_MAX_WIDTH = 420;
 export const ACTIVITY_DETAIL_DEFAULT_WIDTH = 520;

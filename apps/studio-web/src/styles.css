@@ -1853,3 +1853,11 @@ input[role="combobox"]:not(:focus, :disabled, [readonly], [aria-disabled="true"]
     min-width: 56px;
   }
 }
+
+/* Recent updates dialog on the About page. */
+.recent-updates-list { display: flex; flex-direction: column; gap: 18px; max-height: min(60vh, 500px); overflow: auto; padding-right: 4px; }
+.recent-updates-release + .recent-updates-release { padding-top: 16px; border-top: 1px solid var(--studio-n-2); }
+.recent-updates-detail { display: inline-flex; align-items: center; gap: 4px; color: var(--studio-n-5); font-size: var(--studio-fs-xs); text-decoration: none; cursor: pointer; }
+.recent-updates-detail:hover { color: var(--studio-p-7); }
+.recent-updates-tag { flex: none; min-width: 34px; justify-content: center; }
+.recent-updates-item { min-width: 0; line-height: 1.55; color: var(--studio-n-8); }

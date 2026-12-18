@@ -598,3 +598,115 @@ test("a reviewer that started and failed is not recorded as never having run", (
     assert.equal(execution.state, "failed");
   } finally { await executor.stop(); }
 }));
+
+test("a cancelled delegated step resumes without inheriting cancelled history from the member session", () => coordinationFixture(async ({ api, value, client }) => {
+  await api.update(value.workspaceId, value.id, v => {
+    v.transport!.messages.push(
+      { id: "old-step", sequence: v.transport!.messages.length + 1, text: "old step", addressedParticipantIds: ["b"], primaryRevision: 0, status: "cancelled", internal: true },
+      { id: "old-other", sequence: v.transport!.messages.length + 1, text: "old other", addressedParticipantIds: ["c"], primaryRevision: 0, status: "cancelled", internal: true });
+    (v.turns ??= []).push({ id: "old-turn", messageId: "old-step", participantId: "b", workItemId: null, channel: "control", epoch: 1, configRevision: 0,
+      profileHash: "a".repeat(64), profile: { toolId: "claude-code-cli", model: "test", reasoningEffort: "none" }, state: "cancelled", inputMessageIds: ["old-other"] });
+  }, "fixture.stale-history");
+  await client.command(value.workspaceId, value.id, { kind: "participation.set", enabled: true }, "auto", (await client.show(value.workspaceId, value.id)).revision);
+  const root = await client.command(value.workspaceId, value.id, { kind: "send", text: "plan teams", participantIds: ["b", "c"], routingVersion: 2, expectedPrimaryRevision: 0, expectedPrimaryCoordination: true, expectedCoordinatorAutoParticipation: true } as any, "auto-recovery-root");
+  let bCalls = 0, recoveryId = "";
+  const executor = new ConversationExecutor(api, { async run({ turn }) {
+    if (turn.messageId === root.messageId) return done("plan", [delegate("b-step", "b")]);
+    if (turn.participantId === "b" && turn.delegationId === "b-step") {
+      bCalls++;
+      if (bCalls === 1) return { state: "cancelled" as const, code: "CANCELLED_SESSION_REUSABLE", text: "", unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() };
+      recoveryId = turn.messageId;
+      return done("b result");
+    }
+    return done("summary");
+  } });
+  try {
+    for (let i = 0; i < 6; i++) { await executor.tick(); await executor.idle(); }
+    let current = api.store.read(value.workspaceId, value.id), execution = current.executions![0];
+    assert.equal(execution.state, "paused");
+    const recovery = current.transport!.messages.find(m => m.executionId === execution.id && m.text.includes("恢复后的继续调用"))!;
+    assert.ok(recovery);
+    assert.equal(recovery.inputMessageIds?.includes("old-other") ?? false, false, "resumed call inputs exclude cancelled history from earlier executions");
+    await api.update(value.workspaceId, value.id, v => controlMessageExecution(v, v.executions![0].id, "resume", v.executions![0].revision), "fixture.resume");
+    for (let i = 0; i < 8; i++) { await executor.tick(); await executor.idle(); }
+    current = api.store.read(value.workspaceId, value.id); execution = current.executions![0];
+    assert.equal(bCalls, 2, "the resumed member call starts instead of failing HISTORY_SCOPE_DENIED");
+    assert.equal(execution.state, "completed");
+    assert.equal(current.transport!.messages.find(m => m.id === recoveryId)!.attempts?.at(-1)?.code ?? null, null);
+  } finally { await executor.stop(); }
+}));
+
+test("repeated cancellations and resumes keep the original delegation assignment in context", () => coordinationFixture(async ({ api, value, client }) => {
+  await client.command(value.workspaceId, value.id, { kind: "participation.set", enabled: true }, "auto", (await client.show(value.workspaceId, value.id)).revision);
+  const root = await client.command(value.workspaceId, value.id, { kind: "send", text: "plan teams", participantIds: ["b", "c"], routingVersion: 2, expectedPrimaryRevision: 0, expectedPrimaryCoordination: true, expectedCoordinatorAutoParticipation: true } as any, "double-resume-root");
+  const dispatches: string[] = [], contexts: string[][] = [];
+  const executor = new ConversationExecutor(api, { async run({ turn, context }) {
+    if (turn.messageId === root.messageId) return done("plan", [delegate("b-step", "b")]);
+    if (turn.participantId === "b" && turn.delegationId === "b-step") {
+      dispatches.push(turn.messageId);
+      contexts.push((context?.messages ?? []).map(message => message.text));
+      if (dispatches.length <= 2) return { state: "cancelled" as const, code: "CANCELLED_SESSION_REUSABLE", text: "", unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() };
+      return done("b result");
+    }
+    return done("summary");
+  } });
+  try {
+    for (let i = 0; i < 6; i++) { await executor.tick(); await executor.idle(); }
+    let current = api.store.read(value.workspaceId, value.id), execution = current.executions![0];
+    assert.equal(execution.state, "paused");
+    await api.update(value.workspaceId, value.id, v => controlMessageExecution(v, v.executions![0].id, "resume", v.executions![0].revision), "fixture.resume-double-1");
+    for (let i = 0; i < 8; i++) { await executor.tick(); await executor.idle(); }
+    current = api.store.read(value.workspaceId, value.id); execution = current.executions![0];
+    assert.equal(execution.state, "paused");
+    const recoveries = current.transport!.messages.filter(message => message.executionId === execution.id && message.text.includes("恢复后的继续调用"));
+    assert.equal(recoveries.length, 2);
+    assert.ok(recoveries[1]!.inputMessageIds?.includes(dispatches[0]!), "second recovery retains the first cancelled dispatch");
+    await api.update(value.workspaceId, value.id, v => controlMessageExecution(v, v.executions![0].id, "resume", v.executions![0].revision), "fixture.resume-double-2");
+    for (let i = 0; i < 8; i++) { await executor.tick(); await executor.idle(); }
+    current = api.store.read(value.workspaceId, value.id); execution = current.executions![0];
+    assert.equal(dispatches.length, 3);
+    assert.equal(execution.state, "completed");
+    assert.ok(contexts[2]!.includes("work-b-step"), "the second resumed call still sees the original delegation request");
+  } finally { await executor.stop(); }
+}));
+
+test("a member whose started step is taken over stays recorded as having taken part", () => coordinationFixture(async ({ api, value, client }) => {
+  await client.command(value.workspaceId, value.id, { kind: "participation.set", enabled: true }, "auto", (await client.show(value.workspaceId, value.id)).revision);
+  const root = await client.command(value.workspaceId, value.id, { kind: "send", text: "compare", participantIds: ["b", "c"], routingVersion: 2, expectedPrimaryRevision: 0, expectedPrimaryCoordination: true, expectedCoordinatorAutoParticipation: true } as any, "takeover-root");
+  const executor = new ConversationExecutor(api, { async run({ conversation, turn }) {
+    if (turn.messageId === root.messageId) return done("plan", [delegate("b-step", "b")]);
+    if (turn.participantId === "b") return { state: "failed" as const, code: "PROVIDER_FAILED", text: "", unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() };
+    const text = conversation.transport?.messages.find(m => m.id === turn.messageId)?.text ?? "";
+    if (!turn.delegationId && text.startsWith("以下步骤失败")) return done("taking over", [{ kind: "task.rework", taskId: "b-step", request: "do it myself", ownerParticipantId: "a", expectedTaskRevision: 1 }]);
+    return turn.delegationId ? done("taken over result") : done("summary");
+  } });
+  try {
+    for (let i = 0; i < 12; i++) { await executor.tick(); await executor.idle(); }
+    const execution = api.store.read(value.workspaceId, value.id).executions![0];
+    assert.equal(execution.state, "completed");
+    assert.equal(execution.delegations[0].takenOverBy, "a");
+    assert.equal(execution.nonParticipation?.some(entry => entry.participantId === "b") ?? false, false, "an actually started member is never listed as skipped");
+    assert.match(execution.nonParticipation?.find(entry => entry.participantId === "c")?.reason ?? "", /协调者判断该成员无需参与/);
+  } finally { await executor.stop(); }
+}));
+
+test("rework cannot reach a member omitted by the auto-participation cap", () => coordinationFixture(async ({ api, value, client }) => {
+  await api.update(value.workspaceId, value.id, v => { for (const id of ["e", "f"]) v.participants.push({ ...v.participants[1], id, name: id }); }, "fixture.more-members");
+  await client.command(value.workspaceId, value.id, { kind: "participation.set", enabled: true }, "auto", (await client.show(value.workspaceId, value.id)).revision);
+  const root = await client.command(value.workspaceId, value.id, { kind: "send", text: "compare", participantIds: ["b", "c", "d", "e", "f"], routingVersion: 2, expectedPrimaryRevision: 0, expectedPrimaryCoordination: true, expectedCoordinatorAutoParticipation: true } as any, "cap-rework-root");
+  const executor = new ConversationExecutor(api, { async run({ conversation, turn }) {
+    if (turn.messageId === root.messageId) return done("plan", [delegate("b-step", "b"), delegate("c-step", "c"), delegate("d-step", "d"), delegate("e-step", "e"), delegate("f-step", "f")]);
+    if (turn.participantId === "b") return { ...done(""), state: "failed", code: "PROVIDER_FAILED" };
+    const text = conversation.transport?.messages.find(m => m.id === turn.messageId)?.text ?? "";
+    if (!turn.delegationId && text.startsWith("以下步骤失败")) return done("reassign", [{ kind: "task.rework", taskId: "b-step", request: "retry elsewhere", ownerParticipantId: "f", expectedTaskRevision: 1 }]);
+    return done("done");
+  } });
+  try {
+    for (let i = 0; i < 8; i++) { await executor.tick(); await executor.idle(); }
+    const current = api.store.read(value.workspaceId, value.id);
+    const execution = current.executions![0];
+    assert.equal(execution.delegations.find(d => d.id === "b-step")!.ownerParticipantId, "b");
+    assert.ok(execution.delegations.every(d => d.ownerParticipantId !== "f"));
+    assert.ok(current.transport!.messages.flatMap(m => m.attempts ?? []).some(a => a.code === "DELEGATION_PARTICIPANT_SCOPE"));
+  } finally { await executor.stop(); }
+}));

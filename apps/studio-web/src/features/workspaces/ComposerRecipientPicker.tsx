@@ -56,26 +56,27 @@ export function ComposerRecipientPicker({ choices, participantIds, mentionIds, c
             }
         }
     };
+    const autoFocusId = draft ? choices.find(member => member.enabled || draft.participantIds.includes(member.id))?.id : undefined;
     return <Popover position="top-start" offset={6} width="min(288px, calc(100vw - 24px))" withinPortal trapFocus onChange={changeOpened}>
         <Popover.Target><button type="button" className="composer-routing-trigger" disabled={applying} title={routingLabel}>成员</button></Popover.Target>
         <Popover.Dropdown className="composer-recipient-menu">
             {draft && <>
                 <div className="composer-recipient-heading">
-                    <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "6px" }} data-autofocus={autoFocusId ? undefined : true} tabIndex={autoFocusId ? undefined : -1}>
                         <span>参与成员</span>
-                        <HelpHint label="默认由主 Agent 协调；只 @ 一位成员时由该成员直接回答。"/>
+                        <HelpHint title="参与成员" label="默认由主 Agent 协调；只 @ 一位成员时由该成员直接回答。"/>
                     </div>
                     <small>{draft.participantIds.filter(id => choices.some(member => member.id === id && member.enabled)).length}/{choices.filter(member => member.enabled).length}</small>
                 </div>
                 {showParticipationSwitch && draft.coordination === true && <div className="composer-recipient-coordination">
                     <CoordinatorAutoParticipationSwitch checked={draft.autoParticipation === true} disabled={participationSwitchDisabled} onChange={autoParticipation => edit({ autoParticipation })}/>
-                    <HelpHint label="被选成员是候选，由协调者决定谁真正参与；只 @ 一位成员时仍由该成员处理。"/>
+                    <HelpHint title="协调者自主组队" label="被选成员是候选，由协调者决定谁真正参与；只 @ 一位成员时仍由该成员处理。"/>
                 </div>}
                 <div className="composer-recipient-list">
                     {choices.map(({ id, name, enabled }) => {
                         const selected = draft.participantIds.includes(id);
                         return <label key={id} className="composer-recipient-row" title={name}>
-                            <input type="checkbox" checked={selected} disabled={!enabled && !selected} onChange={() => edit({ participantIds: selected ? draft.participantIds.filter(value => value !== id) : [...draft.participantIds, id],
+                            <input type="checkbox" checked={selected} disabled={!enabled && !selected} data-autofocus={id === autoFocusId ? true : undefined} onChange={() => edit({ participantIds: selected ? draft.participantIds.filter(value => value !== id) : [...draft.participantIds, id],
                                 mentionIds: draft.mentionIds.filter(value => value !== id) })}/>
                             <span>{name}{id === primaryId && <small>主</small>}</span><i aria-hidden="true"/>
                         </label>;

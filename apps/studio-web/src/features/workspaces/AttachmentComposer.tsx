@@ -1,5 +1,5 @@
 import { AttachmentPreview } from "./AttachmentPreview.js";
-import { Alert, Button, Card, Checkbox, Group, Popover, Progress, Select, Stack, Text } from "@mantine/core";
+import { Alert, Button, Card, Checkbox, Group, Popover, Select, Stack, Text } from "@mantine/core";
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { ConversationCommand, ConversationView, Receipt } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
@@ -11,13 +11,16 @@ type Permission = {
     access: "read" | "edit";
 };
 interface UploadSource { name: string; size: number; type: string; read: (offset: number, length: number) => Promise<Uint8Array>; release?: () => Promise<void> }
-async function hashUploadSource(file: UploadSource): Promise<string> {
+async function hashUploadSource(file: UploadSource, isCancelled?: () => boolean): Promise<string | undefined> {
     const bytes = new Uint8Array(file.size);
     for (let offset = 0; offset < file.size; offset += 128 * 1024) {
+        if (isCancelled?.()) return undefined;
         const length = Math.min(128 * 1024, file.size - offset), chunk = await file.read(offset, length);
+        if (isCancelled?.()) return undefined;
         if (chunk.length !== length) throw new Error("UPLOAD_SOURCE_CHANGED");
         bytes.set(chunk, offset);
     }
+    if (isCancelled?.()) return undefined;
     return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 interface DroppedItems { files: Array<{ id: string; name: string; size: number }>; errors: string[] }
@@ -27,6 +30,29 @@ export function AttachmentPickerButton({ onClick, disabled, title = "添加图�
       <path d="M10 4v12M4 10h12" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round"/>
     </svg>
   </button>;
+}
+
+function UploadingAttachmentPreview({ name, mimeType, progress, indeterminate, onCancel, cancelDisabled }: {
+    name: string;
+    mimeType: string;
+    progress: number;
+    indeterminate?: boolean;
+    onCancel: () => void;
+    cancelDisabled?: boolean;
+}) {
+    const isImage = /^image\/(png|jpeg|gif|webp)$/.test(mimeType);
+    const radius = 13, circumference = 2 * Math.PI * radius;
+    const value = Math.max(0, Math.min(1, progress));
+    return <div className={`composer-attachment-preview composer-attachment-uploading ${isImage ? "is-image" : "is-file"}`} title={`${name} · 上传中`} aria-label={`${name} 上传中`}>
+      <span className="composer-attachment-placeholder">
+        <svg className={`composer-upload-ring${indeterminate ? " is-indeterminate" : ""}`} width="34" height="34" viewBox="0 0 34 34" role="progressbar" aria-label={`${name} 上传进度`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={indeterminate ? undefined : Math.round(value * 100)}>
+          <circle className="composer-upload-ring-track" cx="17" cy="17" r={radius} fill="none" strokeWidth="3"/>
+          <circle className="composer-upload-ring-value" cx="17" cy="17" r={radius} fill="none" strokeWidth="3" strokeLinecap="round" strokeDasharray={indeterminate ? `${circumference * 0.28} ${circumference}` : circumference} strokeDashoffset={indeterminate ? 0 : circumference * (1 - value)}/>
+        </svg>
+      </span>
+      <span className="composer-attachment-caption"><strong>{name}</strong></span>
+      <button type="button" className="composer-attachment-remove" aria-label={`取消上传 ${name}`} title={cancelDisabled ? "正在完成上传" : "取消上传"} disabled={cancelDisabled} onClick={onCancel}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/></svg></button>
+    </div>;
 }
 
 export interface AttachmentComposerHandle { addFiles: (files: File[]) => void; openPicker: () => void }
@@ -62,6 +88,7 @@ export async function uploadDraftAttachments(client: StudioApiClient, conversati
         const source: UploadSource = { name: file.name, type: attachmentMimeType(file.name, file.type), size: file.size,
             read: async (offset, length) => new Uint8Array(await file.slice(offset, offset + length).arrayBuffer()) };
         const contentHash = await hashUploadSource(source);
+        if (!contentHash) throw new Error("UPLOAD_CANCELLED");
         const upload = await client.postJson<{ id: string; offset: number }>(route + "/uploads" + scope, { requestId: `${requestId}-${index}`, name: source.name, mimeType: source.type, size: source.size, contentHash });
         for (let offset = upload.offset; offset < file.size;) {
             const bytes = await source.read(offset, Math.min(128 * 1024, file.size - offset));
@@ -74,7 +101,7 @@ export async function uploadDraftAttachments(client: StudioApiClient, conversati
     }
     return ids;
 }
-export function AttachmentComposer({ client, conversation, selectedIds, onSelected, onBusy, handleRef, recipientIds, draftScope, onCommand }: {
+export function AttachmentComposer({ client, conversation, selectedIds, onSelected, onBusy, handleRef, recipientIds, draftScope, onCommand, active = true }: {
     client: StudioApiClient;
     conversation: ConversationView;
     selectedIds: string[];
@@ -84,37 +111,52 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
     recipientIds?: string[];
     draftScope?: string;
     onCommand?: (command: ConversationCommand) => Promise<void>;
+    /** Hidden conversation pages stay mounted to preserve drafts; only the visible page may accept desktop drops. */
+    active?: boolean;
 }) {
     const storageKey = uploadStorageKey(conversation.workspaceId, conversation.id) + (draftScope ? `:${draftScope}` : "");
     const [uploads, setUploads] = useState<PendingUpload[]>(() => readPendingUploads(storageKey));
     const [fresh, setFresh] = useState<Record<string, Attachment>>({}), [error, setError] = useState<string>();
-    const [preparing, setPreparing] = useState(0), pendingSources = useRef(Promise.resolve());
-    const pendingFiles = useRef<UploadSource[]>([]);
+    const [preparing, setPreparing] = useState<Array<{ key: string; name: string; size: number; mimeType: string }>>([]), pendingSources = useRef(Promise.resolve());
+    const pendingFiles = useRef<UploadSource[]>([]), preparingSources = useRef(new Map<string, UploadSource>());
+    const preparingReleases = useRef(new Map<string, () => Promise<void>>()), activePreparing = useRef(new Set<string>());
+    const completing = useRef(new Set<string>());
+    const [finishing, setFinishing] = useState<ReadonlySet<string>>(() => new Set());
     const uploadsRef = useRef(uploads); uploadsRef.current = uploads;
     const [replacement, setReplacement] = useState<{
         attachment: Attachment;
         permissions: Permission[];
     }>();
     const alive = useRef(true), cancelled = useRef(new Set<string>()), input = useRef<HTMLInputElement>(null), selected = useRef(selectedIds);
+    const activeRef = useRef(active); activeRef.current = active;
     selected.current = selectedIds;
     const route = (suffix: string) => `/api/v1/conversations/${encodeURIComponent(conversation.id)}/attachments${suffix}?workspaceId=${encodeURIComponent(conversation.workspaceId)}`;
     useEffect(() => { alive.current = true; return () => { alive.current = false; onBusy(false); }; }, []);
     useEffect(() => {
-        onBusy(preparing > 0 || uploads.some(upload => upload.state === "uploading"));
+        onBusy(preparing.length > 0 || uploads.some(upload => upload.state === "uploading"));
         writePendingUploads(storageKey, uploads);
     }, [uploads, preparing]);
     const update = (key: string, next: Partial<PendingUpload>) => { if (alive.current)
         setUploads(current => current.map(upload => upload.key === key ? { ...upload, ...next } : upload)); };
+    const markFinishing = (key: string, active: boolean) => { if (!alive.current) return;
+        setFinishing(current => { const next = new Set(current); if (active) next.add(key); else next.delete(key); return next; }); };
     const attachments = new Map((conversation.attachments ?? []).map(attachment => [attachment.id, attachment]));
     for (const attachment of Object.values(fresh))
         if ((attachments.get(attachment.id)?.permissionRevision ?? -1) <= attachment.permissionRevision)
             attachments.set(attachment.id, attachment);
-    const uploadFile = async (file: UploadSource) => {
-        const contentHash = await hashUploadSource(file);
-        if (!alive.current) return;
+    const uploadFile = async (file: UploadSource, preparingKey: string) => {
+        if (cancelled.current.has(preparingKey)) return;
+        let contentHash: string | undefined;
+        try { contentHash = await hashUploadSource(file, () => cancelled.current.has(preparingKey) || !alive.current); }
+        catch (failure) {
+            if (cancelled.current.has(preparingKey) || !alive.current) return;
+            throw failure;
+        }
+        if (!contentHash || !alive.current || cancelled.current.has(preparingKey)) return;
         const prior = uploadsRef.current.find(upload => upload.name === file.name && upload.size === file.size && upload.contentHash === contentHash && ["waiting_file", "failed"].includes(upload.state));
-        const item: PendingUpload = prior ? { ...prior, state: "uploading", error: undefined } : { key: crypto.randomUUID(), requestId: crypto.randomUUID(), name: file.name, size: file.size, contentHash, mimeType: file.type || "application/octet-stream", offset: 0, state: "uploading" };
+        const item: PendingUpload = prior ? { ...prior, state: "uploading", error: undefined } : { key: preparingKey, requestId: crypto.randomUUID(), name: file.name, size: file.size, contentHash, mimeType: file.type || "application/octet-stream", offset: 0, state: "uploading" };
         setUploads(current => prior ? current.map(upload => upload.key === prior.key ? item : upload) : [...current, item]);
+        setPreparing(current => current.filter(entry => entry.key !== preparingKey));
         cancelled.current.delete(item.key);
         try {
             const started = await client.postJson<{
@@ -138,12 +180,16 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
             }
             if (cancelled.current.has(item.key))
                 throw new Error("UPLOAD_CANCELLED");
-            const completed = await client.postJson<{
-                attachment: Attachment;
-            }>(route(`/uploads/${encodeURIComponent(started.id)}/complete`), { permissions: [...new Set(recipientIds?.length ? recipientIds : [conversation.primaryParticipantId])].map(participantId => ({ participantId, access: "read" })) });
-            if (cancelled.current.has(item.key)) {
-                update(item.key, { state: "cancelled" });
-                return;
+            completing.current.add(item.key);
+            markFinishing(item.key, true);
+            let completed: { attachment: Attachment };
+            try {
+                completed = await client.postJson<{
+                    attachment: Attachment;
+                }>(route(`/uploads/${encodeURIComponent(started.id)}/complete`), { permissions: [...new Set(recipientIds?.length ? recipientIds : [conversation.primaryParticipantId])].map(participantId => ({ participantId, access: "read" })) });
+            } finally {
+                completing.current.delete(item.key);
+                markFinishing(item.key, false);
             }
             if (alive.current) {
                 setFresh(current => ({ ...current, [completed.attachment.id]: completed.attachment }));
@@ -166,19 +212,54 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
         const error = draftFileError([...selectedFiles.current, ...pendingFiles.current, file]);
         if (error || !alive.current) { if (alive.current && error) setError(error); void file.release?.().catch(() => {}); return; }
         setError(undefined);
+        const fileKey = crypto.randomUUID();
+        let released = false;
+        const releaseSource = async () => { if (released) return; released = true; await file.release?.().catch(() => {}); };
         pendingFiles.current.push(file);
-        setPreparing(count => count + 1);
-        pendingSources.current = pendingSources.current.then(() => alive.current ? uploadRef.current(file) : undefined).catch(failure => { if (alive.current) setError(String(failure)); }).finally(async () => {
+        preparingSources.current.set(fileKey, file);
+        preparingReleases.current.set(fileKey, releaseSource);
+        setPreparing(entries => [...entries, { key: fileKey, name: file.name, size: file.size, mimeType: file.type || "application/octet-stream" }]);
+        pendingSources.current = pendingSources.current.then(() => {
+            if (!alive.current || cancelled.current.has(fileKey)) return;
+            activePreparing.current.add(fileKey);
+            return uploadRef.current(file, fileKey);
+        }).catch(failure => { if (alive.current && !cancelled.current.has(fileKey)) setError(failure instanceof Error ? failure.message : String(failure)); }).finally(async () => {
+            activePreparing.current.delete(fileKey);
             pendingFiles.current = pendingFiles.current.filter(item => item !== file);
-            await file.release?.().catch(() => {});
-            if (alive.current) setPreparing(count => count - 1);
+            preparingSources.current.delete(fileKey);
+            preparingReleases.current.delete(fileKey);
+            await releaseSource();
+            if (alive.current) setPreparing(entries => entries.filter(entry => entry.key !== fileKey));
         });
+    };
+    const cancelPreparing = (key: string) => {
+        cancelled.current.add(key);
+        const source = preparingSources.current.get(key);
+        if (source) pendingFiles.current = pendingFiles.current.filter(item => item !== source);
+        if (!activePreparing.current.has(key)) {
+            preparingSources.current.delete(key);
+            const release = preparingReleases.current.get(key);
+            preparingReleases.current.delete(key);
+            void release?.();
+        }
+        setPreparing(entries => entries.filter(entry => entry.key !== key));
+    };
+    const cancelUpload = (upload: PendingUpload) => {
+        if (completing.current.has(upload.key)) return;
+        cancelled.current.add(upload.key);
+        if (upload.uploadId)
+            void client.postJson(route(`/uploads/${encodeURIComponent(upload.uploadId)}/cancel`), {}).catch(failure => setError(String(failure)));
+        update(upload.key, { state: "cancelled" });
     };
     useEffect(() => {
         let disposed = false, release: (() => void) | undefined;
         void Promise.all([import("@tauri-apps/api/event"), import("@tauri-apps/api/core")]).then(async ([{ listen }, { invoke }]) => {
             const unlisten = await listen<DroppedItems>("agentmesh://items-dropped", event => {
                 if (disposed) return;
+                if (!activeRef.current) {
+                    for (const file of event.payload.files) void invoke("desktop_drop_file_release", { id: file.id }).catch(() => {});
+                    return;
+                }
                 if (event.payload.errors.length) setError(event.payload.errors.join(" · "));
                 if (event.payload.files.length > 16) { setError("每次最多添加 16 个附件。"); for (const file of event.payload.files.slice(16)) void invoke("desktop_drop_file_release", { id: file.id }).catch(() => {}); }
                 for (const file of event.payload.files.slice(0, 16)) enqueueFile({ name: file.name, size: file.size, type: attachmentMimeType(file.name, ""),
@@ -228,6 +309,8 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
         try { await onCommand({ kind: "attachment.remove", attachmentId: attachment.id }); }
         catch (failure) { if (alive.current) setError(conversationErrorMessage(failure)); }
     };
+    const pendingUploads = uploads.filter(upload => upload.state === "uploading");
+    const failedUploads = uploads.filter(upload => upload.state === "failed" || upload.state === "waiting_file");
     return <Stack gap="xs" className="composer-attachment-tray" onDragOver={event => { if (event.dataTransfer.types.includes("Files")) {
         event.preventDefault();
         event.stopPropagation();
@@ -238,16 +321,17 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
     } }}>
     <input ref={input} type="file" multiple hidden onChange={event => { choose(event.currentTarget.files); event.currentTarget.value = ""; }}/>
     {!handleRef && <AttachmentPickerButton onClick={() => input.current?.click()}/>}
-    {!!selectedIds.length && <div className="composer-attachment-row" aria-label="待发送的图片和文件">{[...attachments.values()].filter(attachment => selectedIds.includes(attachment.id)).map(attachment => <AttachmentPreview key={attachment.id} name={attachment.name} size={attachment.size} mimeType={attachment.mimeType} source={route(`/${encodeURIComponent(attachment.id)}/content`)} onRemove={() => void removeAttachment(attachment)}>
-      <Popover position="top-start" width={320} withinPortal><Popover.Target><button type="button" className="composer-attachment-permission-trigger" aria-label={`${attachment.name} 的访问权限`} title="可见成员与访问方式"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3 4 6v6c0 4 8 9 8 9s8-5 8-9V6Zm-3 9 2 2 4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg></button></Popover.Target><Popover.Dropdown className="composer-attachment-permissions"><Text size="sm" fw={600} mb="xs">可见成员与访问方式</Text><Group gap="xs">{conversation.participants.filter(member => member.enabled).map(member => { const allowed = attachment.permissions.find(permission => permission.participantId === member.id); return <Group key={member.id} gap={4}><Checkbox label={member.name} checked={!!allowed} onChange={event => void permissions(attachment, event.currentTarget.checked ? [...attachment.permissions.map(({ participantId, access }) => ({ participantId, access })), { participantId: member.id, access: "read" }] : attachment.permissions.filter(permission => permission.participantId !== member.id).map(({ participantId, access }) => ({ participantId, access })))}/>{allowed && <Select aria-label={`${attachment.name} 对 ${member.name} 的访问权限`} size="xs" w={100} value={allowed.access} allowDeselect={false} data={[{ value: "read", label: "只读" }, { value: "edit", label: "可编辑" }]} onChange={access => { if (access === "read" || access === "edit")
-            void permissions(attachment, attachment.permissions.map(permission => ({ participantId: permission.participantId, access: permission.participantId === member.id ? access : permission.access }))); }}/>}</Group>; })}</Group></Popover.Dropdown></Popover>
-    </AttachmentPreview>)}</div>}
-    {(error || preparing > 0 || replacement || uploads.some(upload => upload.state !== "ready")) && <div className="composer-attachment-feedback">
+    {(selectedIds.length > 0 || pendingUploads.length > 0 || preparing.length > 0) && <div className="composer-attachment-row" aria-label="待发送的图片和文件">{[...attachments.values()].filter(attachment => selectedIds.includes(attachment.id)).map(attachment => <AttachmentPreview key={attachment.id} name={attachment.name} size={attachment.size} mimeType={attachment.mimeType} source={route(`/${encodeURIComponent(attachment.id)}/content`)} onRemove={() => void removeAttachment(attachment)}>
+      <Popover position="top-start" width={360} withinPortal><Popover.Target><button type="button" className="composer-attachment-permission-trigger" aria-label={`${attachment.name} 的访问权限`} title="可见成员与访问方式"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3 4 6v6c0 4 8 9 8 9s8-5 8-9V6Zm-3 9 2 2 4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg></button></Popover.Target><Popover.Dropdown className="composer-attachment-permissions"><Text size="sm" fw={600} mb="sm">可见成员与访问方式</Text><Stack gap={6}>{conversation.participants.filter(member => member.enabled).map(member => { const allowed = attachment.permissions.find(permission => permission.participantId === member.id); return <Group key={member.id} gap={8} wrap="nowrap" className="composer-attachment-permission-row"><Checkbox label={member.name} checked={!!allowed} onChange={event => void permissions(attachment, event.currentTarget.checked ? [...attachment.permissions.map(({ participantId, access }) => ({ participantId, access })), { participantId: member.id, access: "read" }] : attachment.permissions.filter(permission => permission.participantId !== member.id).map(({ participantId, access }) => ({ participantId, access })))}/>{allowed && <Select aria-label={`${attachment.name} 对 ${member.name} 的访问权限`} size="xs" w={100} value={allowed.access} allowDeselect={false} data={[{ value: "read", label: "只读" }, { value: "edit", label: "可编辑" }]} onChange={access => { if (access === "read" || access === "edit")
+            void permissions(attachment, attachment.permissions.map(permission => ({ participantId: permission.participantId, access: permission.participantId === member.id ? access : permission.access }))); }}/>}</Group>; })}</Stack></Popover.Dropdown></Popover>
+    </AttachmentPreview>)}
+      {pendingUploads.map(upload => <UploadingAttachmentPreview key={upload.key} name={upload.name} mimeType={upload.mimeType} progress={upload.size ? upload.offset / upload.size : 0} indeterminate={!upload.uploadId || upload.offset === 0} cancelDisabled={finishing.has(upload.key)} onCancel={() => cancelUpload(upload)}/>)}
+      {preparing.map(entry => <UploadingAttachmentPreview key={entry.key} name={entry.name} mimeType={entry.mimeType} progress={0} indeterminate onCancel={() => cancelPreparing(entry.key)}/>)}
+    </div>}
+    {(error || replacement || failedUploads.length > 0) && <div className="composer-attachment-feedback">
     {error && <Alert color="red">{error}</Alert>}
-    {preparing > 0 && <Text size="xs" c="dimmed">正在核对源文件内容并上传（{preparing} 个文件），完成后才能发送。</Text>}
     {replacement && <Alert color="yellow"><Text size="sm">收窄权限需要在安全边界替换有关成员绑定。旧工具私有记忆可能不保留；活动或未知调用必须先核对。</Text><Button size="xs" mt="xs" onClick={() => void permissions(replacement.attachment, replacement.permissions, true)}>确认替换后应用此权限</Button></Alert>}
-    {uploads.filter(upload => upload.state !== "ready").map(upload => <Card key={upload.key} withBorder p="xs"><Group justify="space-between"><Text size="sm">{upload.name} · {upload.state === "uploading" ? "上传中" : upload.state === "waiting_file" ? "重新选择同一文件以恢复" : upload.state === "cancelled" ? "已取消" : "上传失败，可重新选择重试"}</Text>{upload.state === "uploading" && <Button size="compact-xs" variant="subtle" onClick={() => { cancelled.current.add(upload.key); if (upload.uploadId)
-        void client.postJson(route(`/uploads/${encodeURIComponent(upload.uploadId)}/cancel`), {}).catch(failure => setError(String(failure))); update(upload.key, { state: "cancelled" }); }}>取消上传</Button>}</Group><Progress value={upload.size ? upload.offset / upload.size * 100 : 0}/>{upload.error && <Text size="xs" c="red">{upload.error}</Text>}</Card>)}
+    {failedUploads.map(upload => <Card key={upload.key} withBorder p="xs"><Text size="sm">{upload.name} · {upload.state === "waiting_file" ? "重新选择同一文件以恢复" : "上传失败，可重新选择重试"}</Text>{upload.error && <Text size="xs" c="red">{upload.error}</Text>}</Card>)}
     </div>}
   </Stack>;
 }

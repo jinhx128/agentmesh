@@ -90,7 +90,7 @@ export function MemberRoster({ members, active, primary, tools, onSelect, onAdd,
   </div>;
 }
 
-export function NewConversation({ tools, client, busy, workspaces, workspaceId, onWorkspace, onOpenWorkspace, onCreate }: {
+export function NewConversation({ tools, client, busy, workspaces, workspaceId, onWorkspace, onOpenWorkspace, onCreate, active = true }: {
   tools: ToolOption[];
   client: StudioApiClient;
   busy: boolean;
@@ -99,6 +99,8 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
   onWorkspace: (workspaceId: string) => void;
   onOpenWorkspace: (path: string) => Promise<WorkspaceMeta>;
   onCreate: (title: string, members: MemberChoice[], primary: number, initialText: string, files: File[], primaryCoordination: boolean, autoParticipation: boolean, permissionMode: SessionPermissionMode, confirmedFullAccess: boolean, confirmChanges?: boolean) => Promise<void>;
+  /** Hidden pages stay mounted to preserve drafts; only the visible page may accept desktop drops. */
+  active?: boolean;
 }) {
   // The draft belongs to the workspace this page was opened for; changing the target inside the
   // page keeps it with that workspace instead of leaking into another one.
@@ -124,6 +126,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
   useEffect(() => { draftCache.set(draftKey, { level, autoParticipation, primary, members, activeMember, prompt, showConfig, files }); },
     [draftKey, level, autoParticipation, primary, members, activeMember, prompt, showConfig, files]);
   const filesRef = useRef(files); filesRef.current = files;
+  const activeRef = useRef(active); activeRef.current = active;
   const addFiles = (added: File[]) => { const next = [...filesRef.current, ...added], error = draftFileError(next); if (error) setLocalError(error); else { filesRef.current = next; setFiles(next); setLocalError(undefined); } };
   const addFilesRef = useRef(addFiles); addFilesRef.current = addFiles;
   useEffect(() => {
@@ -131,6 +134,10 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
     void Promise.all([import("@tauri-apps/api/event"), import("@tauri-apps/api/core")]).then(async ([{ listen }, { invoke }]) => {
       const unlisten = await listen<{ files: Array<{ id: string; name: string; size: number }>; errors: string[] }>("agentmesh://items-dropped", event => {
         void (async () => {
+          if (!activeRef.current) {
+            for (const file of event.payload.files) await invoke("desktop_drop_file_release", { id: file.id }).catch(() => {});
+            return;
+          }
           if (event.payload.errors.length && !disposed) setLocalError(event.payload.errors.join(" · "));
           const validation = draftFileError([...filesRef.current, ...event.payload.files.map(file => ({ ...file, type: "" }))]);
           if (validation || disposed) {

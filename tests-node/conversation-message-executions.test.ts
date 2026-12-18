@@ -361,7 +361,8 @@ for (const auto of [true, false]) test(`auto participation ${auto ? "lets the co
     assert.equal(execution.nonParticipation?.length ?? 0, auto ? 2 : 0);
     if (auto) assert.match(execution.nonParticipation![0].reason, /协调者判断该成员无需参与/);
     assert.match(prompts[0], auto ? /Candidate participants/ : /Selected participants/);
-    assert.match(prompts[0], auto ? /candidates, not obligations/ : /Give each other selected member an assignment/);
+    assert.match(prompts[0], auto ? /default to involving at least one independent contributor/ : /Give each other selected member an assignment/);
+    if (auto) assert.match(prompts[0], /Before answering alone, re-check the default delegation guidance/);
   } finally { await executor.stop(); }
 }));
 

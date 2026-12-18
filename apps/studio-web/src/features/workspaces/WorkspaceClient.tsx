@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type Keyboard
 import type { ConversationView, Receipt, MessageEvidence, ConversationCommand } from "@agentmesh/sdk";
 import { createStudioApiClient } from "../../api/client.js";
 import { unreadKey, WorkspaceNavigation, type SidebarConversation } from "./WorkspaceNavigation.js";
-import { DetailPanelIcon, FilesPanelIcon, HomeIcon, ManualIcon, RecordsIcon, SettingsIcon } from "./WorkspaceIcons.js";
+import { DetailPanelIcon, FilesPanelIcon, HomeIcon, RecordsIcon, SettingsIcon } from "./WorkspaceIcons.js";
 import { ReplyDisplayPreference } from "./ReplyDisplayPreference.js";
 import { ReplyFocusProvider } from "./ReplyFocus.js";
 import { ConversationTimeline } from "./ConversationTimeline.js";
@@ -17,13 +17,13 @@ import { conversationErrorMessage } from "./errors.js";
 import { errorAfterRuntimeRecovery, isRuntimeConnectionError, prefetchConversation, refreshConversationConnection, readChatHistory, mergeTimelinePages, type ConversationMessagePage as MessagePage } from "./connection.js";
 import { ConversationReadMarker } from "./ConversationReadMarker.js";
 import { ConversationScrollArea } from "./ConversationScrollArea.js";
+import { conversationTocItems } from "./conversation-toc.js";
 import { WorkspaceFilesPanel } from "./WorkspaceFilesPanel.js";
 import { WorkspaceFilePreview, type WorkspaceFilePreviewTab } from "./WorkspaceFilePreview.js";
 import { loadAllActivityRecords, WorkspaceActivityRecords, type ActivityRecordView } from "./WorkspaceActivityRecords.js";
 import { RecordModeTabs } from "./RecordModeTabs.js";
 import { DesktopQuitDialog } from "../desktop/DesktopQuitDialog.js";
 import { ConversationQuitDialog } from "../desktop/ConversationQuitDialog.js";
-import { ManualView } from "../manual/ManualView.js";
 import { NewConversation } from "./NewConversation.js";
 import { ConversationHeader } from "./ConversationHeader.js";
 import { MemberActions } from "./MemberActions.js";
@@ -31,6 +31,7 @@ import { InviteMember } from "./InviteMember.js";
 import { DeleteConversationDialog } from "./DeleteConversationDialog.js";
 import { RemoveWorkspaceDialog, type WorkspaceRemovalTarget } from "./RemoveWorkspaceDialog.js";
 import { WorkspaceSettingsView } from "./WorkspaceSettingsView.js";
+import { useSidebarWidth } from "./sidebar-width.js";
 import { getToolCatalog } from "./tool-catalog.js";
 import { useToolCatalog } from "./useToolCatalog.js";
 import { ActivePermissionNotice, type SessionPermissionMode } from "./SessionPermissions.js";
@@ -69,7 +70,7 @@ export function WorkspaceClient() {
     const [current, setCurrent] = useState<ConversationView>(), [page, setPage] = useState<MessagePage>();
     const { tools } = useToolCatalog(client);
     const [creating, setCreating] = useState(false), [busy, setBusy] = useState(false);
-    const [error, setError] = useState<string>(), [drafts, setDrafts] = useState<Record<string, string>>({}), [manual, setManual] = useState(false), [records, setRecords] = useState<ActivityRecordView[]>(), [recordsLoading, setRecordsLoading] = useState(false), [recordsTab, setRecordsTab] = useState<"history" | "recovery">("history");
+    const [error, setError] = useState<string>(), [drafts, setDrafts] = useState<Record<string, string>>({}), [records, setRecords] = useState<ActivityRecordView[]>(), [recordsOpen, setRecordsOpen] = useState(false), [recordsLoading, setRecordsLoading] = useState(false), [recordsError, setRecordsError] = useState<string>(), [recordsTab, setRecordsTab] = useState<"history" | "recovery">("history");
     const [settings, setSettings] = useState(false);
     const [invite, setInvite] = useState(false);
     const [deleteTarget, setDeleteTarget] = useState<{
@@ -324,7 +325,8 @@ export function WorkspaceClient() {
             if (generation === openGeneration.current) {
                 setWorkspaceId(workspace.id);
                 setSelected("");
-                setManual(false);
+                setSettings(false);
+                setRecordsOpen(false);
             }
         }
         catch (failure) {
@@ -337,7 +339,7 @@ export function WorkspaceClient() {
     const startCreate = (scope?: string) => {
         setWorkspaceId(scope ?? "");
         setSelected("");
-        setCreating(true); setManual(false); setSettings(false); setRecords(undefined);
+        setCreating(true); setSettings(false); setRecordsOpen(false);
         setError(undefined);
     };
     const create = async (title: string, members: MemberChoice[], primary: number, initialText: string, files: File[], primaryCoordination: boolean, autoParticipation: boolean, permissionMode: SessionPermissionMode, confirmedFullAccess: boolean, confirmChanges?: boolean) => {
@@ -423,12 +425,12 @@ export function WorkspaceClient() {
             setBusy(false);
         }
     };
-    // A late record response must not overwrite a newer list or reopen the page the user left.
-    const recordsRequest = useRef(0), recordsOpen = useRef(false);
-    useEffect(() => { recordsOpen.current = records !== undefined; }, [records]);
+    // Records stay mounted and cached while another page is shown, so switching pages restores the last list state.
+    // Keep their loading errors separate from the conversation error so a late response cannot overwrite another page.
+    const recordsRequest = useRef(0);
     const loadRecords = async (mode: "show" | "refresh") => {
         const request = ++recordsRequest.current;
-        if (mode === "show") { setError(undefined); setRecords([]); }
+        if (mode === "show") { setRecordsError(undefined); setRecords([]); }
         setRecordsLoading(true);
         try {
             const listed = await loadAllActivityRecords(client);
@@ -439,10 +441,10 @@ export function WorkspaceClient() {
                 const workspace = workspaces.find(item => item.id === record.workspaceId);
                 return workspace ? { ...record, workspaceLabel: record.workspaceLabel ?? workspace.label, workspacePath: record.workspacePath ?? workspace.path } : record;
             });
-            if (request === recordsRequest.current && recordsOpen.current) { setRecords(next); if (mode === "refresh") setError(undefined); }
+            if (request === recordsRequest.current) { setRecords(next); setRecordsError(undefined); }
         }
         catch (failure) {
-            if (request === recordsRequest.current && recordsOpen.current) setError(errorText(failure));
+            if (request === recordsRequest.current) setRecordsError(errorText(failure));
         }
         finally {
             if (request === recordsRequest.current) setRecordsLoading(false);
@@ -532,17 +534,14 @@ export function WorkspaceClient() {
     const resumeAfterOpen = () => setRefreshVersion(value => value + 1);
     const reconnecting = isRuntimeConnectionError(error);
     // An empty workspace view has nothing to show, so the create form is the default surface.
-    const createView = <NewConversation onOpenWorkspace={registerWorkspace} tools={tools} client={client} busy={busy} workspaces={workspaces} workspaceId={workspaceId} onWorkspace={id => { setWorkspaceId(id); setSelected(""); }} onCreate={create}/>;
+    const homeActive = !recordsOpen && !settings;
+    const createView = <NewConversation active={homeActive} onOpenWorkspace={registerWorkspace} tools={tools} client={client} busy={busy} workspaces={workspaces} workspaceId={workspaceId} onWorkspace={id => { setWorkspaceId(id); setSelected(""); }} onCreate={create}/>;
     const recordsModeTabs = <RecordModeTabs value={recordsTab} onChange={setRecordsTab}/>;
     const macTitlebar = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window && window.navigator.platform.startsWith("Mac");
-    const compactTitlebar = macTitlebar && records === undefined && !settings && !manual;
+    const compactTitlebar = macTitlebar && !recordsOpen && !settings;
     const topbarTitle = current && !creating ? current.title : "新会话";
-    return <><DesktopQuitDialog /><ConversationQuitDialog /><WorkspaceView topbarTitle={topbarTitle} topbarInfo={compactTitlebar && !!current && current.state !== "deleted"} onOpenInfo={() => setInfoOpen(true)} workspaces={workspaces.filter(w => openedWorkspaces?.has(w.id))} workspaceId={workspaceId} conversations={conversations} unread={unread} tools={tools} selected={selected} recordsOpen={records !== undefined} settingsOpen={settings} manualOpen={manual} onWorkspace={id => { setWorkspaceId(id); setCreating(false); }} onDeleteConversation={target => setDeleteTarget({ workspaceId: target.workspaceId, conversationId: target.id, title: target.title })} onRemoveWorkspace={target => setRemoveTarget({ id: target.id, label: target.label, path: target.path })} onSelect={(id, scope) => { resumeAfterOpen(); markWorkspaceOpened(scope ?? workspaceId); if (scope)
-        setWorkspaceId(scope); setSelected(id); setCreating(false); setManual(false); setSettings(false); setRecords(undefined);
-        window.dispatchEvent(new CustomEvent("agentmesh:conversation-opened", { detail: { workspaceId: scope ?? workspaceId, conversationId: id } })); }} onCreate={scope => void startCreate(scope)} onHome={() => { setRecords(undefined); setSettings(false); setManual(false); }} onRecords={() => { setManual(false); setSettings(false); setRecordsTab("history"); void showRecords(); }} onManual={() => { setManual(value => !value); setSettings(false); setRecords(undefined); }} onSettings={() => { setSettings(value => !value); setManual(false); setRecords(undefined); }} busy={busy} error={error} inlineConnection={!settings && !manual && !records && !creating && !!selected} panelFocus={attachmentFocus} panelKey={current && !creating ? JSON.stringify([current.workspaceId, current.id, current.executionRootId]) : undefined} panel={!records && !creating && current ? onOpenFile => <WorkspaceFilesPanel client={client} conversation={current} connectionVersion={connectionVersion} onConnectionError={failure => { interrupted.current = true; setError(errorText(failure)); }} focusAttachment={attachmentFocus} onAttachmentOpened={() => setAttachmentFocus(undefined)} onOpenFile={onOpenFile} onReference={id => { setComposerOptions(value => { const before = value[draftKey] ?? { attachmentIds: [] }; return { ...value, [draftKey]: { ...before, attachmentIds: [...new Set([...before.attachmentIds, id])] } }; }); setRefreshVersion(v => v + 1); }}/> : undefined}>
-    {settings ? <div className="workspace-page-frame"><WorkspaceSettingsView client={client}/></div>
-            : manual ? <div className="workspace-page-frame"><ManualView /></div> : records ? <div className="workspace-record-page">{recordsTab === "recovery" ? <RecoveryCenter client={client} modeTabs={recordsModeTabs}/> : <WorkspaceActivityRecords modeTabs={recordsModeTabs} loading={recordsLoading && !records.length} onRefresh={refreshRecords} client={client} records={records} onDeleted={deleted => { setRecords(current => current?.filter(item => !(item.id === deleted.id && item.kind === deleted.kind && item.workspaceId === deleted.workspaceId))); }} onOpenConversation={(workspaceId, conversationId) => { resumeAfterOpen(); markWorkspaceOpened(workspaceId); setWorkspaceId(workspaceId); setSelected(conversationId); setRecords(undefined); }}/>}</div>
-                : creating ? createView
+    const tocItems = useMemo(() => current && page ? conversationTocItems(current, page.entries, page.messages) : [], [current, page]);
+    const homeView = creating ? createView
                 : current ? <ReplyFocusProvider key={draftKey}><ReplyDisplayPreference key={draftKey} conversationKey={draftKey}><Stack className="workspace-conversation">
         <ConversationHeader onCommand={perform} key={`header:${draftKey}`} infoOpen={compactTitlebar ? infoOpen : undefined} onInfoOpenChange={compactTitlebar ? setInfoOpen : undefined} hideInfoTrigger={compactTitlebar} conversation={current} workspace={workspaces.find(w => w.id === current.workspaceId)} tools={tools} reconnecting={reconnecting} client={client} onAttachment={openAttachment} busy={busy} onResume={() => perform({ kind: "resume" })} onInvite={() => setInvite(true)}>
           <MemberActions conversation={current} client={client} onCommand={perform}/>
@@ -550,14 +549,20 @@ export function WorkspaceClient() {
         <ConversationQueueNotice conversation={current} reconnecting={reconnecting}/>
         <ActivePermissionNotice conversation={current} disabled={reconnecting || busy} onCommand={perform}/>
         {historyError && <ConversationErrorNotice message={historyError}/>}
-        {!page ? <ConversationLoadingBody reconnecting={reconnecting} error={error}/> : <ConversationScrollArea key={`messages:${draftKey}`} messageIds={[...(page?.entries ?? []).map(entry => entry.type === "message" ? entry.message.id : `system:${entry.event.sequence}`), ...(reconnecting ? ["connection-note"] : []), ...(current.approvals ?? []).filter(a => a.state === "pending").map(a => `approval:${a.id}`), ...(current.questions ?? []).filter(q => q.state === "pending").map(q => `question:${q.id}`)]} followVersion={messageScrollVersion} onEarlier={page?.hasMore ? loadEarlier : undefined}><ConversationTimeline reconnecting={reconnecting} conversation={current} thumbnail={attachmentId => client.getJson<{ mimeType: string; data: string }>(`/api/v1/conversations/${encodeURIComponent(current.id)}/files?workspaceId=${encodeURIComponent(current.workspaceId)}&operation=thumbnail&attachmentId=${encodeURIComponent(attachmentId)}`)} messages={page?.messages ?? []} onEdit={message => { if (busy || composerUploading) { setError("请先等待当前发送或附件上传完成，再修改消息。"); return; } setRevisionDrafts(value => ({ ...value, [draftKey]: value[draftKey] ?? { message, text: message.text, options: revisionDraftOptions(message) } })); }} entries={page?.entries} onCommand={perform} onChoice={message => { const work = current.work?.find(w => w.goal.id === message.intentProposal?.targetWorkItemId); if (!work)
-                    return; setControlTarget({ workspaceId, conversationId: selected, revision: current.revision, title: work.goal.title, action: message.intentProposal?.action === "work.accept" ? "accept" : "cancel", resultText: page?.messages.find(m => m.id === work.resultMessageId)?.text, command: { kind: "intent.resolve", messageId: message.id, decision: "confirm_control", expectedWorkRevision: work.goal.revision, expectedAuthorityRevision: work.authority.authorityRevision, ...(message.intentProposal?.action === "work.accept" ? { expectedResultRevision: work.resultRevision } : {}) } }); }} onEvidence={loadEvidence} receipts={receipts} onSelectReceipt={setSelectedReceiptId} onRecovery={() => { setSettings(false); setManual(false); setRecordsTab("recovery"); void showRecords(); }} onAttachment={openAttachment}/>
+        {!page ? <ConversationLoadingBody reconnecting={reconnecting} error={error}/> : <ConversationScrollArea key={`messages:${draftKey}`} tocItems={tocItems} messageIds={[...(page?.entries ?? []).map(entry => entry.type === "message" ? entry.message.id : `system:${entry.event.sequence}`), ...(reconnecting ? ["connection-note"] : []), ...(current.approvals ?? []).filter(a => a.state === "pending").map(a => `approval:${a.id}`), ...(current.questions ?? []).filter(q => q.state === "pending").map(q => `question:${q.id}`)]} followVersion={messageScrollVersion} onEarlier={page?.hasMore ? loadEarlier : undefined}><ConversationTimeline reconnecting={reconnecting} conversation={current} thumbnail={attachmentId => client.getJson<{ mimeType: string; data: string }>(`/api/v1/conversations/${encodeURIComponent(current.id)}/files?workspaceId=${encodeURIComponent(current.workspaceId)}&operation=thumbnail&attachmentId=${encodeURIComponent(attachmentId)}`)} messages={page?.messages ?? []} onEdit={message => { if (busy || composerUploading) { setError("请先等待当前发送或附件上传完成，再修改消息。"); return; } setRevisionDrafts(value => ({ ...value, [draftKey]: value[draftKey] ?? { message, text: message.text, options: revisionDraftOptions(message) } })); }} entries={page?.entries} onCommand={perform} onChoice={message => { const work = current.work?.find(w => w.goal.id === message.intentProposal?.targetWorkItemId); if (!work)
+                    return; setControlTarget({ workspaceId, conversationId: selected, revision: current.revision, title: work.goal.title, action: message.intentProposal?.action === "work.accept" ? "accept" : "cancel", resultText: page?.messages.find(m => m.id === work.resultMessageId)?.text, command: { kind: "intent.resolve", messageId: message.id, decision: "confirm_control", expectedWorkRevision: work.goal.revision, expectedAuthorityRevision: work.authority.authorityRevision, ...(message.intentProposal?.action === "work.accept" ? { expectedResultRevision: work.resultRevision } : {}) } }); }} onEvidence={loadEvidence} receipts={receipts} onSelectReceipt={setSelectedReceiptId} onRecovery={() => { setSettings(false); setRecordsTab("recovery"); setRecordsOpen(true); void showRecords(); }} onAttachment={openAttachment}/>
             {reconnecting && <TimelineConnectionNote error={error}/>}
             {current.workspaceId === workspaceId && current.id === selected && <ConversationReadMarker key={conversationDraftKey(workspaceId, selected)} client={client} workspaceId={workspaceId} conversationId={selected} sequence={page.messages.at(-1)?.sequence ?? 0}/>}
         </ConversationScrollArea>}
         {localProgress && <Alert color="blue">{localProgress}</Alert>}
-        {revisionDrafts[draftKey] ? <MessageRevisionComposer onCoordinationChange={changeCoordination} onAutoParticipationChange={changeAutoParticipation} updatingCoordination={busy} key={`revision:${draftKey}:${revisionDrafts[draftKey]!.message.id}`} client={client} conversation={current} draft={revisionDrafts[draftKey]!} onDraft={draft => setRevisionDrafts(value => value[draftKey]?.message.id === draft.message.id ? { ...value, [draftKey]: draft } : value)} onCancel={() => setRevisionDrafts(value => ({ ...value, [draftKey]: undefined }))} onDone={() => { setRevisionDrafts(value => ({ ...value, [draftKey]: undefined })); setRefreshVersion(value => value + 1); setMessageScrollVersion(value => value + 1); }} onRefresh={() => setRefreshVersion(value => value + 1)}/> : <ConversationComposer onPermissionCommand={perform} key={draftKey} client={client} conversation={current} text={drafts[draftKey] ?? ""} onText={text => setDrafts(value => ({ ...value, [draftKey]: text }))} options={composerOptions[draftKey] ?? { attachmentIds: [] }} onOptions={options => setComposerOptions(value => ({ ...value, [draftKey]: { ...(value[draftKey] ?? { attachmentIds: [] }), ...options } }))} busy={busy} onUploadBusy={setComposerUploading} onCoordinationChange={changeCoordination} onAutoParticipationChange={changeAutoParticipation} onControl={kind => perform({ kind })} reconnecting={reconnecting} retryMessageId={selectedReceipt && typeof selectedReceipt !== "string" && selectedReceipt.canRetry && selectedReceipt.nextAction !== "check_binding" ? selectedReceipt.messageId : undefined} onSubmit={send}/>}
-      </Stack></ReplyDisplayPreference></ReplyFocusProvider> : selected ? <ConversationPending title={conversations.find(item => item.id === selected && item.workspaceId === workspaceId)?.title} reconnecting={reconnecting} error={error}/> : createView}
+        {revisionDrafts[draftKey] ? <MessageRevisionComposer active={homeActive} onCoordinationChange={changeCoordination} onAutoParticipationChange={changeAutoParticipation} updatingCoordination={busy} key={`revision:${draftKey}:${revisionDrafts[draftKey]!.message.id}`} client={client} conversation={current} draft={revisionDrafts[draftKey]!} onDraft={draft => setRevisionDrafts(value => value[draftKey]?.message.id === draft.message.id ? { ...value, [draftKey]: draft } : value)} onCancel={() => setRevisionDrafts(value => ({ ...value, [draftKey]: undefined }))} onDone={() => { setRevisionDrafts(value => ({ ...value, [draftKey]: undefined })); setRefreshVersion(value => value + 1); setMessageScrollVersion(value => value + 1); }} onRefresh={() => setRefreshVersion(value => value + 1)}/> : <ConversationComposer active={homeActive} onPermissionCommand={perform} key={draftKey} client={client} conversation={current} text={drafts[draftKey] ?? ""} onText={text => setDrafts(value => ({ ...value, [draftKey]: text }))} options={composerOptions[draftKey] ?? { attachmentIds: [] }} onOptions={options => setComposerOptions(value => ({ ...value, [draftKey]: { ...(value[draftKey] ?? { attachmentIds: [] }), ...options } }))} busy={busy} onUploadBusy={setComposerUploading} onCoordinationChange={changeCoordination} onAutoParticipationChange={changeAutoParticipation} onControl={kind => perform({ kind })} reconnecting={reconnecting} retryMessageId={selectedReceipt && typeof selectedReceipt !== "string" && selectedReceipt.canRetry && selectedReceipt.nextAction !== "check_binding" ? selectedReceipt.messageId : undefined} onSubmit={send}/>}
+      </Stack></ReplyDisplayPreference></ReplyFocusProvider> : selected ? <ConversationPending title={conversations.find(item => item.id === selected && item.workspaceId === workspaceId)?.title} reconnecting={reconnecting} error={error}/> : createView;
+    return <><DesktopQuitDialog /><ConversationQuitDialog /><WorkspaceView topbarTitle={topbarTitle} topbarInfo={compactTitlebar && !!current && current.state !== "deleted"} onOpenInfo={() => setInfoOpen(true)} workspaces={workspaces.filter(w => openedWorkspaces?.has(w.id))} workspaceId={workspaceId} conversations={conversations} unread={unread} tools={tools} selected={selected} recordsOpen={recordsOpen} settingsOpen={settings} onWorkspace={id => { setWorkspaceId(id); setCreating(false); }} onDeleteConversation={target => setDeleteTarget({ workspaceId: target.workspaceId, conversationId: target.id, title: target.title })} onRemoveWorkspace={target => setRemoveTarget({ id: target.id, label: target.label, path: target.path })} onSelect={(id, scope) => { resumeAfterOpen(); markWorkspaceOpened(scope ?? workspaceId); if (scope)
+        setWorkspaceId(scope); setSelected(id); setCreating(false); setSettings(false); setRecordsOpen(false);
+        window.dispatchEvent(new CustomEvent("agentmesh:conversation-opened", { detail: { workspaceId: scope ?? workspaceId, conversationId: id } })); }} onCreate={scope => void startCreate(scope)} onHome={() => { setRecordsOpen(false); setSettings(false); }} onRecords={() => { setSettings(false); if (recordsOpen) return; setRecordsOpen(true); if (records === undefined) void showRecords(); }} onSettings={() => { setSettings(value => !value); setRecordsOpen(false); }} busy={busy} error={error} inlineConnection={!settings && !recordsOpen && !creating && !!selected} panelFocus={attachmentFocus} panelKey={current && !creating ? JSON.stringify([current.workspaceId, current.id, current.executionRootId]) : undefined} panel={!creating && current ? (onOpenFile, active) => <WorkspaceFilesPanel client={client} conversation={current} active={active} connectionVersion={connectionVersion} onConnectionError={failure => { interrupted.current = true; setError(errorText(failure)); }} focusAttachment={attachmentFocus} onAttachmentOpened={() => setAttachmentFocus(undefined)} onOpenFile={onOpenFile} onReference={id => { setComposerOptions(value => { const before = value[draftKey] ?? { attachmentIds: [] }; return { ...value, [draftKey]: { ...before, attachmentIds: [...new Set([...before.attachmentIds, id])] } }; }); setRefreshVersion(v => v + 1); }}/> : undefined}>
+      <div className="workspace-page-panel" hidden={recordsOpen || settings}>{homeView}</div>
+      {(recordsOpen || records !== undefined) && <div className="workspace-page-panel" hidden={!recordsOpen || settings}><div className="workspace-record-page">{recordsTab === "recovery" ? <RecoveryCenter client={client} modeTabs={recordsModeTabs} visible={recordsOpen && !settings && recordsTab === "recovery"}/> : <WorkspaceActivityRecords modeTabs={recordsModeTabs} loading={recordsLoading && !records?.length} error={recordsError} onRefresh={refreshRecords} client={client} records={records ?? []} onDeleted={deleted => { setRecords(current => current?.filter(item => !(item.id === deleted.id && item.kind === deleted.kind && item.workspaceId === deleted.workspaceId))); }} onOpenConversation={(workspaceId, conversationId) => { resumeAfterOpen(); markWorkspaceOpened(workspaceId); setWorkspaceId(workspaceId); setSelected(conversationId); setRecordsOpen(false); }}/>}</div></div>}
+      {settings && <div className="workspace-page-frame workspace-settings-frame"><WorkspaceSettingsView client={client}/></div>}
   </WorkspaceView>
     <InviteMember opened={invite && !!current} client={client} workspaceId={workspaceId} conversation={current} onClose={() => setInvite(false)} onDone={() => { setInvite(false); setRefreshVersion(value => value + 1); }}/>
     {deleteTarget && <DeleteConversationDialog key={conversationDraftKey(deleteTarget.workspaceId, deleteTarget.conversationId)} client={client} target={deleteTarget} onClose={() => setDeleteTarget(undefined)} onResult={receipt => {
@@ -588,9 +593,9 @@ export function WorkspaceClient() {
         }}>{controlTarget?.action === "accept" ? "确认采纳此成果" : "确认取消此工作"}</Button></Group></Stack></Modal>
   </>;
 }
-export function WorkspaceView({ workspaces, workspaceId, conversations, unread, selected, onSelect, onDeleteConversation, onRemoveWorkspace, onCreate, onHome, onRecords, onManual, onSettings, recordsOpen, settingsOpen, manualOpen, busy, error, inlineConnection, children, panel, panelKey, panelFocus, toolbarAction, topbarTitle, topbarInfo, onOpenInfo }: {
+export function WorkspaceView({ workspaces, workspaceId, conversations, unread, selected, onSelect, onDeleteConversation, onRemoveWorkspace, onCreate, onHome, onRecords, onSettings, recordsOpen, settingsOpen, busy, error, inlineConnection, children, panel, panelKey, panelFocus, toolbarAction, topbarTitle, topbarInfo, onOpenInfo }: {
     /** Which full-page view the rail highlights. */
-    recordsOpen?: boolean; settingsOpen?: boolean; manualOpen?: boolean;
+    recordsOpen?: boolean; settingsOpen?: boolean;
     /** The conversation pane shows the reconnect notice in its own timeline. */
     inlineConnection?: boolean;
     unread?: ReadonlyMap<string, number>;
@@ -607,12 +612,11 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, unread, 
     /** Returns from a full-page view to the conversation/home view. */
     onHome?: () => void;
     onRecords?: () => void;
-    onManual?: () => void;
     onSettings?: () => void;
     busy?: boolean;
     error?: string;
     children?: React.ReactNode;
-    panel?: React.ReactNode | ((onOpenFile: (tab: WorkspaceFilePreviewTab) => void) => React.ReactNode);
+    panel?: React.ReactNode | ((onOpenFile: (tab: WorkspaceFilePreviewTab) => void, active: boolean) => React.ReactNode);
     panelKey?: string;
     panelFocus?: { id: string };
     /** A page-owned toggle shown at the toolbar's right edge, such as the record detail panel. */
@@ -624,7 +628,7 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, unread, 
     const [preferences] = useState(readWorkspaceLayoutPreferences);
     const navigationId = useId();
     const [right, setRight] = useState(() => typeof window === "undefined" || !window.matchMedia('(max-width: 999px)').matches);
-    const [navigationWidth, setNavigationWidth] = useState(preferences.navigationWidth);
+    const [navigationWidth, setNavigationWidth] = useSidebarWidth();
     const [width, setWidth] = useState(preferences.filesWidth), [previewWidth, setPreviewWidth] = useState(preferences.previewWidth);
     const [paneViewportWidth, setPaneViewportWidth] = useState(1600);
     const [resizingNavigation, setResizingNavigation] = useState(false), [resizingFiles, setResizingFiles] = useState(false), [resizingPreview, setResizingPreview] = useState(false);
@@ -670,25 +674,22 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, unread, 
         if (!next.length)
             setPreviewOpen(false);
     };
-    const panelContent = typeof panel === 'function' ? panel(openFile) : panel;
-    /** 运行记录、设置和使用手册是整页视图，没有会话可对照，文件面板随之收起。 */
-    const fullPage = !!recordsOpen || !!settingsOpen || !!manualOpen;
+    /** 运行记录和设置是整页视图，没有会话可对照，文件面板随之收起。 */
+    const fullPage = !!recordsOpen || !!settingsOpen;
+    const panelContent = typeof panel === 'function' ? panel(openFile, !fullPage && right) : panel;
     // The conversation list belongs to the home view only; full pages use the whole width.
     const showNavigation = !fullPage;
     const treeOpen = !!panelContent && !fullPage && right, previewVisible = !!panelContent && !fullPage && previewOpen && !!activePreview;
     const fitted = fitWorkspacePaneWidths({ navigationWidth, previewWidth, filesWidth: width }, { navigation: showNavigation, preview: previewVisible, files: treeOpen }, paneViewportWidth);
     const columns = [
-        ...(showNavigation ? [`${fitted.navigationWidth}px`, `${WORKSPACE_RESIZER_WIDTH}px`] : []),
+        ...(showNavigation ? [`${fitted.navigationWidth}px`] : []),
         'minmax(0,1fr)',
-        ...(previewVisible ? [`${WORKSPACE_RESIZER_WIDTH}px`, `${fitted.previewWidth}px`] : []),
-        ...(treeOpen ? [`${WORKSPACE_RESIZER_WIDTH}px`, `${fitted.filesWidth}px`] : []),
+        ...(previewVisible ? [`${fitted.previewWidth}px`] : []),
+        ...(treeOpen ? [`${fitted.filesWidth}px`] : []),
     ].join(' ');
-    let columnCursor = showNavigation ? 3 : 1;
-    const mainColumn = columnCursor++;
-    const previewResizerColumn = previewVisible ? columnCursor++ : undefined;
-    const previewColumn = previewVisible ? columnCursor++ : undefined;
-    const filesResizerColumn = treeOpen ? columnCursor++ : undefined;
-    const filesColumn = treeOpen ? columnCursor++ : undefined;
+    const mainColumn = showNavigation ? 2 : 1;
+    const previewColumn = previewVisible ? mainColumn + 1 : undefined;
+    const filesColumn = treeOpen ? mainColumn + (previewVisible ? 2 : 1) : undefined;
     const beginResize = (event: ReactPointerEvent<HTMLDivElement>, kind: 'navigation' | 'preview' | 'files') => {
         event.preventDefault();
         event.currentTarget.setPointerCapture(event.pointerId);
@@ -745,11 +746,10 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, unread, 
             <div className="workspace-rail-top">
                 <button type="button" aria-label="首页" title="首页" aria-pressed={!fullPage} onClick={onHome}><HomeIcon/></button>
                 <button type="button" aria-label="运行记录" title="运行记录" aria-pressed={!!recordsOpen} disabled={busy} onClick={onRecords}><RecordsIcon/></button>
-                <button type="button" aria-label="设置与恢复" title="设置与恢复" aria-pressed={!!settingsOpen} onClick={onSettings}><SettingsIcon/></button>
-                <button type="button" aria-label="使用手册" title="使用手册" aria-pressed={!!manualOpen} onClick={onManual}><ManualIcon/></button>
+                <button type="button" aria-label="设置与使用手册" title="设置与使用手册" aria-pressed={!!settingsOpen} onClick={onSettings}><SettingsIcon/></button>
             </div>
         </nav>
-        <main ref={clientRef} className={`workspace-client${resizingNavigation || resizingFiles || resizingPreview ? ' is-resizing-files' : ''}`} style={{ gridTemplateColumns: columns }} data-studio-section="workspace-client" data-compact-titlebar={compactTitlebar || undefined}>
+        <main ref={clientRef} className={`workspace-client${resizingNavigation || resizingFiles || resizingPreview ? ' is-resizing-files' : ''}${treeOpen || previewVisible ? ' has-side-panel' : ''}`} style={{ gridTemplateColumns: columns }} data-studio-section="workspace-client" data-compact-titlebar={compactTitlebar || undefined}>
             {compactTitlebar && <header className="workspace-topbar workspace-topbar-conversation" style={{ gridColumn: mainColumn, gridRow: 1 }} data-tauri-drag-region>
                 <span className="workspace-topbar-title" data-tauri-drag-region>{topbarTitle ?? "新会话"}</span>
                 {topbarInfo && <button type="button" className="workspace-topbar-action" aria-haspopup="dialog" onClick={onOpenInfo}>会话信息</button>}
@@ -762,12 +762,12 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, unread, 
                 {fileToggle}
             </header>}
             <aside id={navigationId} className="workspace-navigation" style={compactTitlebar ? { gridColumn: 1, gridRow: "1 / -1" } : undefined} aria-label="会话栏" hidden={!showNavigation}><WorkspaceNavigation workspaces={workspaces} conversations={conversations} unread={unread} selected={fullPage ? undefined : selected} workspaceId={workspaceId} busy={busy} onDeleteConversation={onDeleteConversation} onRemoveWorkspace={onRemoveWorkspace} onSelect={(id, scope) => onSelect(id, scope)} onCreate={onCreate}/></aside>
-            {showNavigation && <div className="workspace-file-resizer workspace-navigation-resizer" role="separator" tabIndex={0} style={compactTitlebar ? { gridColumn: 2, gridRow: "1 / -1" } : undefined} aria-label="拖动调整工作空间导航宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={NAVIGATION_MIN_WIDTH} aria-valuemax={NAVIGATION_MAX_WIDTH} aria-valuenow={fitted.navigationWidth} title={`拖动调整导航宽度，双击恢复 ${NAVIGATION_DEFAULT_WIDTH}px`} onPointerDown={event => beginResize(event, 'navigation')} onPointerMove={resizeNavigation} onPointerUp={event => stopResize(event, 'navigation')} onPointerCancel={event => stopResize(event, 'navigation')} onDoubleClick={() => setNavigationWidth(NAVIGATION_DEFAULT_WIDTH)} onKeyDown={resizeNavigationWithKeyboard}/>}
-            <section className="workspace-main" style={compactTitlebar ? { gridColumn: mainColumn, gridRow: 2 } : undefined} aria-label="统一会话">{error && (isRuntimeConnectionError(error) ? !inlineConnection && <ConversationConnectionNote error={error}/> : <ConversationErrorNotice message={conversationErrorMessage(error)}/>)}{children}</section>
-            {previewVisible && <div className="workspace-file-resizer" role="separator" tabIndex={0} style={compactTitlebar ? { gridColumn: previewResizerColumn, gridRow: "1 / -1" } : undefined} aria-label="拖动调整文件预览宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={FILE_PREVIEW_MIN_WIDTH} aria-valuemax={FILE_PREVIEW_MAX_WIDTH} aria-valuenow={fitted.previewWidth} title={`拖动调整预览宽度，双击恢复 ${FILE_PREVIEW_DEFAULT_WIDTH}px`} onPointerDown={event => beginResize(event, 'preview')} onPointerMove={resizePreview} onPointerUp={event => stopResize(event, 'preview')} onPointerCancel={event => stopResize(event, 'preview')} onDoubleClick={() => setPreviewWidth(FILE_PREVIEW_DEFAULT_WIDTH)} onKeyDown={resizePreviewWithKeyboard}/>}
+            {showNavigation && <div className="workspace-file-resizer workspace-navigation-resizer" role="separator" tabIndex={0} style={{ position: "absolute", left: fitted.navigationWidth - WORKSPACE_RESIZER_WIDTH / 2, top: 0, bottom: 0, width: WORKSPACE_RESIZER_WIDTH }} aria-label="拖动调整工作空间导航宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={NAVIGATION_MIN_WIDTH} aria-valuemax={NAVIGATION_MAX_WIDTH} aria-valuenow={fitted.navigationWidth} title={`拖动调整导航宽度，双击恢复 ${NAVIGATION_DEFAULT_WIDTH}px`} onPointerDown={event => beginResize(event, 'navigation')} onPointerMove={resizeNavigation} onPointerUp={event => stopResize(event, 'navigation')} onPointerCancel={event => stopResize(event, 'navigation')} onDoubleClick={() => setNavigationWidth(NAVIGATION_DEFAULT_WIDTH)} onKeyDown={resizeNavigationWithKeyboard}/>}
+            <section className="workspace-main" style={compactTitlebar ? { gridColumn: mainColumn, gridRow: 2 } : undefined} aria-label="统一会话">{!fullPage && error && (isRuntimeConnectionError(error) ? !inlineConnection && <ConversationConnectionNote error={error}/> : <ConversationErrorNotice message={conversationErrorMessage(error)}/>)}{children}</section>
+            {previewVisible && <div className="workspace-file-resizer" role="separator" tabIndex={0} style={{ position: "absolute", right: (treeOpen ? fitted.filesWidth : 0) + fitted.previewWidth - WORKSPACE_RESIZER_WIDTH / 2, top: 0, bottom: 0, width: WORKSPACE_RESIZER_WIDTH }} aria-label="拖动调整文件预览宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={FILE_PREVIEW_MIN_WIDTH} aria-valuemax={FILE_PREVIEW_MAX_WIDTH} aria-valuenow={fitted.previewWidth} title={`拖动调整预览宽度，双击恢复 ${FILE_PREVIEW_DEFAULT_WIDTH}px`} onPointerDown={event => beginResize(event, 'preview')} onPointerMove={resizePreview} onPointerUp={event => stopResize(event, 'preview')} onPointerCancel={event => stopResize(event, 'preview')} onDoubleClick={() => setPreviewWidth(FILE_PREVIEW_DEFAULT_WIDTH)} onKeyDown={resizePreviewWithKeyboard}/>}
             {previewVisible && <WorkspaceFilePreview style={compactTitlebar ? { gridColumn: previewColumn, gridRow: 2 } : undefined} tabs={previewTabs} activeKey={activePreview?.key} onActivate={setActivePreviewKey} onClose={closePreviewTab} onCollapse={() => setPreviewOpen(false)}/>}
-            {treeOpen && <div className="workspace-file-resizer" role="separator" tabIndex={0} style={compactTitlebar ? { gridColumn: filesResizerColumn, gridRow: "1 / -1" } : undefined} aria-label="拖动调整文件面板宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={FILES_PANEL_MIN_WIDTH} aria-valuemax={FILES_PANEL_MAX_WIDTH} aria-valuenow={fitted.filesWidth} title={`拖动调整文件树宽度，双击恢复 ${FILES_PANEL_DEFAULT_WIDTH}px`} onPointerDown={event => beginResize(event, 'files')} onPointerMove={resizeFiles} onPointerUp={event => stopResize(event, 'files')} onPointerCancel={event => stopResize(event, 'files')} onDoubleClick={() => setWidth(FILES_PANEL_DEFAULT_WIDTH)} onKeyDown={resizeFilesWithKeyboard}/>}
-            {treeOpen && <aside className="workspace-files-panel" style={compactTitlebar ? { gridColumn: filesColumn, gridRow: 2 } : undefined} aria-label="工作空间文件树" data-tauri-drag-region>{panelContent}</aside>}
+            {treeOpen && <div className="workspace-file-resizer" role="separator" tabIndex={0} style={{ position: "absolute", right: fitted.filesWidth - WORKSPACE_RESIZER_WIDTH / 2, top: 0, bottom: 0, width: WORKSPACE_RESIZER_WIDTH }} aria-label="拖动调整文件面板宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={FILES_PANEL_MIN_WIDTH} aria-valuemax={FILES_PANEL_MAX_WIDTH} aria-valuenow={fitted.filesWidth} title={`拖动调整文件树宽度，双击恢复 ${FILES_PANEL_DEFAULT_WIDTH}px`} onPointerDown={event => beginResize(event, 'files')} onPointerMove={resizeFiles} onPointerUp={event => stopResize(event, 'files')} onPointerCancel={event => stopResize(event, 'files')} onDoubleClick={() => setWidth(FILES_PANEL_DEFAULT_WIDTH)} onKeyDown={resizeFilesWithKeyboard}/>}
+            {panelContent && <aside className="workspace-files-panel" hidden={!treeOpen} style={treeOpen && compactTitlebar ? { gridColumn: filesColumn, gridRow: 2 } : undefined} aria-label="工作空间文件树" data-tauri-drag-region>{panelContent}</aside>}
         </main>
         </div>
     </div>;

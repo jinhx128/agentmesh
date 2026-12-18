@@ -187,9 +187,9 @@ function ConversationOverviewPanel({ conversation, workspace, reconnecting, busy
         <div><dt>权限模式</dt><dd>{level ? permissionLevels[level].label : "沿用原设置"}</dd></div>
         <div><dt>折叠成员回复</dt><dd>{folded ? "开启" : "关闭"}</dd></div>
         {primary && <div><dt>主 Agent</dt><dd>{primary.name}</dd></div>}
-        {isTeam && <div><dt>协调者自主组队 <HelpHint label={HELP.autoParticipation} width={300}/></dt><dd>{autoParticipation ? "开启" : "关闭"}</dd></div>}
-        <div><dt>每条请求最长运行 <HelpHint label={HELP.duration} width={300}/></dt><dd>{duration / 60000} 分钟</dd></div>
-        <div><dt>服务配置变化 <HelpHint label={HELP.rebind} width={300}/></dt><dd>{rebindOnRouteChange ? "开启" : "关闭"}</dd></div>
+        {isTeam && <div><dt>协调者自主组队 <HelpHint title="协调者自主组队" label={HELP.autoParticipation} width={300}/></dt><dd>{autoParticipation ? "开启" : "关闭"}</dd></div>}
+        <div><dt>每条请求最长运行 <HelpHint title="每条请求最长运行" label={HELP.duration} width={300}/></dt><dd>{duration / 60000} 分钟</dd></div>
+        <div><dt>服务配置变化 <HelpHint title="服务配置变化" label={HELP.rebind} width={300}/></dt><dd>{rebindOnRouteChange ? "开启" : "关闭"}</dd></div>
         {pathRow}
       </dl>
       <div className="info-settings-actions">
@@ -208,11 +208,11 @@ function ConversationOverviewPanel({ conversation, workspace, reconnecting, busy
         {primary && <div><dt>主 Agent</dt><dd>{isTeam ? <>
           <MemberSelect aria-label="主 Agent" disabled={saving || primaryLocked} value={draftPrimary} data={enabled.map(m => ({ value: m.id, label: m.name }))} onChange={next => setDraftPrimary(next ?? draftPrimary)}/>
           {primaryLocked && <small className="info-field-note">请先完成或取消当前请求，再切换主 Agent。</small>}</> : primary.name}</dd></div>}
-        {isTeam && <div><dt>协调者自主组队 <HelpHint label={HELP.autoParticipation} width={300}/></dt><dd className="info-facts-switch">
+        {isTeam && <div><dt>协调者自主组队 <HelpHint title="协调者自主组队" label={HELP.autoParticipation} width={300}/></dt><dd className="info-facts-switch">
           <Switch size="xs" aria-label="协调者自主组队" checked={draftAutoParticipation} disabled={saving} onChange={event => setDraftAutoParticipation(event.currentTarget.checked)}/></dd></div>}
-        <div><dt>每条请求最长运行 <HelpHint label={HELP.duration} width={300}/></dt>
+        <div><dt>每条请求最长运行 <HelpHint title="每条请求最长运行" label={HELP.duration} width={300}/></dt>
           <dd><MemberSelect aria-label="每条请求最长运行" disabled={saving} value={String(draftDuration)} data={durationChoices} onChange={next => { if (next) setDraftDuration(Number(next) as Duration); }}/></dd></div>
-        <div><dt>服务配置变化 <HelpHint label={HELP.rebind} width={300}/></dt>
+        <div><dt>服务配置变化 <HelpHint title="服务配置变化" label={HELP.rebind} width={300}/></dt>
           <dd className="info-facts-switch"><Switch size="xs" aria-label="服务配置变化时沿用原会话" checked={draftRebind} disabled={saving} onChange={event => setDraftRebind(event.currentTarget.checked)}/></dd></div>
         {pathRow}
       </dl>
@@ -227,7 +227,7 @@ function ConversationOverviewPanel({ conversation, workspace, reconnecting, busy
   </section>;
 }
 
-function InfoTabs({ conversation, workspace, tools, reconnecting, busy, onResume, onCommand, client, createdAt, onAttachment, onClose, onInvite }: Info & { client: StudioApiClient; createdAt?: string | null; onAttachment: (id: string) => void; onClose: () => void }) {
+function InfoTabs({ conversation, workspace, tools, reconnecting, busy, onResume, onCommand, client, createdAt, onAttachment, onClose, onInvite, onZoomChange }: Info & { client: StudioApiClient; createdAt?: string | null; onAttachment: (id: string) => void; onClose: () => void; onZoomChange: (open: boolean) => void }) {
   const locateMessage = (messageId: string) => {
     const node = [...document.querySelectorAll<HTMLElement>("[data-message-id]")].find(node => node.dataset.messageId === messageId);
     if (!node) return false;
@@ -241,7 +241,7 @@ function InfoTabs({ conversation, workspace, tools, reconnecting, busy, onResume
       <ConversationOverviewPanel conversation={conversation} workspace={workspace} reconnecting={reconnecting} busy={busy} createdAt={createdAt} onResume={onResume} onCommand={onCommand}/>
     </Tabs.Panel>
     <Tabs.Panel value="members"><MemberList conversation={conversation} tools={tools} client={client} onCommand={onCommand} onLocateMessage={locateMessage} onInvite={onInvite}/></Tabs.Panel>
-    <Tabs.Panel value="files"><ConversationInfoFiles client={client} conversation={conversation} onAttachment={onAttachment}/></Tabs.Panel>
+    <Tabs.Panel value="files"><ConversationInfoFiles client={client} conversation={conversation} onAttachment={onAttachment} onZoomChange={onZoomChange}/></Tabs.Panel>
     <Tabs.Panel value="activity"><ConversationRecentActivity client={client} workspaceId={conversation.workspaceId} conversationId={conversation.id} version={conversation.transport?.eventCount ?? conversation.revision}/></Tabs.Panel>
   </Tabs>;
 }
@@ -251,6 +251,8 @@ export function ConversationInfoDialog({ opened, client, onClose, onAttachment, 
 }) {
   const { id, workspaceId } = info.conversation;
   const [createdAt, setCreatedAt] = useState<string | null>();
+  const [zoomOpen, setZoomOpen] = useState(false);
+  useEffect(() => { if (!opened) setZoomOpen(false); }, [opened]);
   useEffect(() => {
     if (!opened || createdAt !== undefined) return;
     let current = true;
@@ -261,7 +263,7 @@ export function ConversationInfoDialog({ opened, client, onClose, onAttachment, 
     }).catch(() => { /* Creation time is optional. Retry on the next open. */ });
     return () => { current = false; };
   }, [opened, createdAt, client, id, workspaceId]);
-  return <Modal opened={opened} onClose={onClose} title="会话信息" centered size={720} classNames={{ content: "conversation-info-dialog", body: "conversation-info-body" }} closeButtonProps={{ "aria-label": "关闭会话信息" }}>
-    <InfoTabs {...info} client={client} createdAt={createdAt} onClose={onClose} onAttachment={id => { onClose(); onAttachment(id); }}/>
+  return <Modal opened={opened} onClose={onClose} closeOnEscape={!zoomOpen} title="会话信息" centered size={720} classNames={{ content: "conversation-info-dialog", body: "conversation-info-body" }} closeButtonProps={{ "aria-label": "关闭会话信息" }}>
+    <InfoTabs {...info} client={client} createdAt={createdAt} onClose={onClose} onZoomChange={setZoomOpen} onAttachment={id => { onClose(); onAttachment(id); }}/>
   </Modal>;
 }

@@ -6,7 +6,9 @@ import type { StudioApiClient } from "../../api/client.js";
 import { recoveryApi, readRecoveryPending, saveRecoveryPending, clearRecoveryPending, type PermitRecoveryRecord, type PermitReleaseInput } from "../../api/recovery.js";
 import { BackgroundServicePanel } from "../desktop/BackgroundServicePanel.js";
 import { RefreshIcon } from "../workspaces/WorkspaceIcons.js";
-import { ACTIVITY_LIST_DEFAULT_WIDTH, ACTIVITY_LIST_MAX_WIDTH, ACTIVITY_LIST_MIN_WIDTH, clampActivityListWidth, readActivityListWidth, WORKSPACE_RESIZER_WIDTH, writeActivityListWidth } from "../workspaces/storage.js";
+import { WorkspaceBrand } from "../workspaces/WorkspaceNavigation.js";
+import { NAVIGATION_DEFAULT_WIDTH, NAVIGATION_MAX_WIDTH, NAVIGATION_MIN_WIDTH, clampNavigationWidth, WORKSPACE_RESIZER_WIDTH } from "../workspaces/storage.js";
+import { useSidebarWidth } from "../workspaces/sidebar-width.js";
 
 const statusMeta = (record: PermitRecoveryRecord) => record.status === "releasable"
   ? { color: "green", label: "可安全释放", dot: "green" }
@@ -61,12 +63,13 @@ export function PermitRecoveryList({ claims, disabled, onRelease, onStop }: { cl
   })}</Stack>;
 }
 
-export function RecoveryCenter({ client, modeTabs }: { client: StudioApiClient; modeTabs?: ReactNode }) {
+export function RecoveryCenter({ client, modeTabs, visible = true }: { client: StudioApiClient; modeTabs?: ReactNode; visible?: boolean }) {
   const api = useMemo(() => recoveryApi(client), [client]);
   const [claims, setClaims] = useState<PermitRecoveryRecord[] | null>(null), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false);
   const [selectedId, setSelectedId] = useState<string>(), [query, setQuery] = useState(""), [filter, setFilter] = useState<StatusFilter>("all");
   const [refreshing, setRefreshing] = useState(false);
-  const [listWidth, setListWidth] = useState(readActivityListWidth), [resizing, setResizing] = useState(false), [viewportWidth, setViewportWidth] = useState(1200);
+  const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
+  const [resizing, setResizing] = useState(false), [viewportWidth, setViewportWidth] = useState(1200);
   const [releaseTarget, setReleaseTarget] = useState<PermitRecoveryRecord | null>(null), [evidence, setEvidence] = useState(""), [confirmed, setConfirmed] = useState(false), [pending, setPending] = useState<PermitReleaseInput | null>(null);
   const [stopTarget, setStopTarget] = useState<PermitRecoveryRecord | null>(null), [stopConfirmed, setStopConfirmed] = useState(false), [stopBusy, setStopBusy] = useState(false), [stopError, setStopError] = useState<string | null>(null), [stopNotice, setStopNotice] = useState<{ color: string; text: string } | null>(null);
   const desktop = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -81,15 +84,14 @@ export function RecoveryCenter({ client, modeTabs }: { client: StudioApiClient; 
       return [claim.id, claim.reason, claim.phase, phaseLabel(claim.phase), ...claim.resources.map(resource => resource.path)].some(value => value.toLowerCase().includes(needle));
     });
   }, [claims, filter, query]);
-  const fittedListWidth = Math.max(ACTIVITY_LIST_MIN_WIDTH, Math.min(clampActivityListWidth(listWidth), Math.max(ACTIVITY_LIST_MIN_WIDTH, viewportWidth - 360 - WORKSPACE_RESIZER_WIDTH)));
+  const fittedListWidth = Math.max(NAVIGATION_MIN_WIDTH, Math.min(sidebarWidth, Math.max(NAVIGATION_MIN_WIDTH, viewportWidth - 360 - WORKSPACE_RESIZER_WIDTH)));
   useEffect(() => {
     const element = shell.current;
     if (!element) return;
-    const update = () => setViewportWidth(element.clientWidth); update();
+    const update = () => { const width = element.clientWidth; if (width > 0) setViewportWidth(width); }; update();
     const observer = new ResizeObserver(update); observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  useEffect(() => writeActivityListWidth(listWidth), [listWidth]);
   useEffect(() => {
     if (!resizing) return;
     const cursor = document.body.style.cursor, select = document.body.style.userSelect;
@@ -98,7 +100,7 @@ export function RecoveryCenter({ client, modeTabs }: { client: StudioApiClient; 
   }, [resizing]);
   const resize = (event: ReactPointerEvent<HTMLDivElement>) => {
     const origin = resizeOrigin.current;
-    if (origin) setListWidth(clampActivityListWidth(origin.width + event.clientX - origin.x));
+    if (origin) setSidebarWidth(clampNavigationWidth(origin.width + event.clientX - origin.x));
   };
   const stopResize = (event: ReactPointerEvent<HTMLDivElement>) => {
     resizeOrigin.current = undefined; setResizing(false);
@@ -106,7 +108,7 @@ export function RecoveryCenter({ client, modeTabs }: { client: StudioApiClient; 
   };
   const reload = useCallback(async () => { try { const result = await api.permits(); setClaims(result.claims); setError(null); } catch (e) { setError(String(e)); } }, [api]);
   const refresh = async () => { if (refreshing) return; setRefreshing(true); try { await reload(); } finally { setRefreshing(false); } };
-  useEffect(() => { void reload(); }, [reload]);
+  useEffect(() => { if (visible) void reload(); }, [reload, visible]);
   useEffect(() => {
     try {
       const saved = readRecoveryPending(roomBrowserStorage, "permits");
@@ -143,9 +145,10 @@ export function RecoveryCenter({ client, modeTabs }: { client: StudioApiClient; 
   const active = claims?.find(claim => claim.id === activeId);
   const meta = active ? statusMeta(active) : null;
   return <>
-    <div ref={shell} className="workspace-record-shell workspace-record-recovery" style={{ gridTemplateColumns: `${fittedListWidth}px ${WORKSPACE_RESIZER_WIDTH}px minmax(0,1fr)` }}>
+    <div ref={shell} className="workspace-record-shell workspace-record-recovery" style={{ gridTemplateColumns: `${fittedListWidth}px minmax(0,1fr)` }}>
       <section className="workspace-record-list-column" aria-label="执行占用列表">
         <header className="workspace-record-list-header">
+          <WorkspaceBrand />
           {modeTabs}
           <TextInput className="workspace-record-search" aria-label="搜索许可记录" placeholder="搜索许可 ID、原因或目录" value={query} onChange={event => setQuery(event.currentTarget.value)}/>
         </header>
@@ -191,18 +194,19 @@ export function RecoveryCenter({ client, modeTabs }: { client: StudioApiClient; 
         className="workspace-file-resizer"
         role="separator"
         tabIndex={0}
+        style={{ position: "absolute", left: fittedListWidth - WORKSPACE_RESIZER_WIDTH / 2, top: 0, bottom: 0, width: WORKSPACE_RESIZER_WIDTH }}
         aria-label="拖动调整许可列表宽度，双击恢复默认宽度"
         aria-orientation="vertical"
-        aria-valuemin={ACTIVITY_LIST_MIN_WIDTH}
-        aria-valuemax={ACTIVITY_LIST_MAX_WIDTH}
+        aria-valuemin={NAVIGATION_MIN_WIDTH}
+        aria-valuemax={NAVIGATION_MAX_WIDTH}
         aria-valuenow={fittedListWidth}
-        title={`拖动调整列表宽度，双击恢复 ${ACTIVITY_LIST_DEFAULT_WIDTH}px`}
+        title={`拖动调整列表宽度，双击恢复 ${NAVIGATION_DEFAULT_WIDTH}px`}
         onPointerDown={event => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); resizeOrigin.current = { x: event.clientX, width: fittedListWidth }; setResizing(true); }}
         onPointerMove={resize}
         onPointerUp={stopResize}
         onPointerCancel={stopResize}
-        onDoubleClick={() => setListWidth(ACTIVITY_LIST_DEFAULT_WIDTH)}
-        onKeyDown={event => { const next = event.key === "Home" ? ACTIVITY_LIST_MIN_WIDTH : event.key === "End" ? ACTIVITY_LIST_MAX_WIDTH : event.key === "ArrowLeft" ? fittedListWidth - 20 : event.key === "ArrowRight" ? fittedListWidth + 20 : undefined; if (next !== undefined) { event.preventDefault(); setListWidth(clampActivityListWidth(next)); } }}
+        onDoubleClick={() => setSidebarWidth(NAVIGATION_DEFAULT_WIDTH)}
+        onKeyDown={event => { const next = event.key === "Home" ? NAVIGATION_MIN_WIDTH : event.key === "End" ? NAVIGATION_MAX_WIDTH : event.key === "ArrowLeft" ? fittedListWidth - 20 : event.key === "ArrowRight" ? fittedListWidth + 20 : undefined; if (next !== undefined) { event.preventDefault(); setSidebarWidth(clampNavigationWidth(next)); } }}
       />
       <aside className="workspace-record-detail-column" aria-label="执行占用详情">
         <header>

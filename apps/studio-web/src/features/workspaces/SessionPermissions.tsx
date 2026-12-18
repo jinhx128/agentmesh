@@ -1,5 +1,6 @@
-import { Button, Checkbox, CheckIcon, Group, Menu, Modal, Stack, Text, Tooltip } from "@mantine/core";
+import { Button, Checkbox, CheckIcon, Group, Menu, Modal, Stack, Text } from "@mantine/core";
 import { MemberSelect } from "./MemberSelect.js";
+import { HelpTooltip } from "./HelpHint.js";
 import { useState } from "react";
 import type { ConversationCommand, ConversationView } from "@agentmesh/sdk";
 import { conversationErrorMessage } from "./errors.js";
@@ -76,9 +77,9 @@ export function MemberPermissionSelect({ value, sessionLevel, toolId, disabled, 
 export function UserExtensionsField({ checked, disabled, onChange }: { checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void }) {
   return <div className="member-settings-extension-field"><Checkbox size="xs" disabled={disabled} checked={checked} onChange={event => onChange(event.currentTarget.checked)}
     label={<span className="member-settings-extension-label">使用我的个人扩展
-      <Tooltip withArrow multiline position="top" label="让该成员加载你在这个 CLI 里装的 skills 和个人指令；项目里的规则文件始终生效。">
+      <HelpTooltip title="使用我的个人扩展" label="让该成员加载你在这个 CLI 里装的 skills 和个人指令；项目里的规则文件始终生效。">
         <span className="member-settings-help-icon" role="img" tabIndex={0} aria-label="使用我的个人扩展说明" onClick={event => { event.preventDefault(); event.stopPropagation(); }}>?</span>
-      </Tooltip>
+      </HelpTooltip>
     </span>}/></div>;
 }
 
