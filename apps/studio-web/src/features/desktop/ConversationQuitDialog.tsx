@@ -6,7 +6,7 @@ interface BusyConversation { workspaceId: string; id: string; title: string }
 
 /**
  * Cmd+Q, closing the window and Dock or system quits ask here first. Only running conversations
- * need an answer: quitting pauses them, while CLI calls, runs and flows keep running on their own.
+ * need an answer: quitting pauses them, while CLI calls and runs keep running on their own.
  */
 export function ConversationQuitDialog() {
   const client = useMemo(() => createStudioApiClient(), []);
