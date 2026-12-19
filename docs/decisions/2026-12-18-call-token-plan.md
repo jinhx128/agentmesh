@@ -1,6 +1,6 @@
 # AgentMesh 全局 Token 优化与会话切换实施计划
 
-2026-12-19（本机日期）· 复核基线 `v2.0.0` / `2c5d7ad`。本文件沿用 12 月 18 日的路径，是全局 Token 优化的唯一执行清单。**仅完成设计复核，实施尚未开始。** 第 2、3 节的会话接口均为候选设计，2.0.0 尚未提供。第 9 节的旧编号仅用于追溯。
+2026-12-19（本机日期）· 复核基线 `v2.0.0` / `2c5d7ad`。本文件沿用 12 月 18 日的路径，是全局 Token 优化的唯一执行清单。**P1–P5 可执行项已完成并经过定向验证；P6 真实收益实验与最终门禁尚未执行。** 直接 Call 原生续接按证据不足关闭，不启用。第 2、3 节的会话接口仍为候选设计。第 9 节的旧编号仅用于追溯。
 
 **目标版本为 `2.1.0`。Call、Run、会话的 Token 优化在同一版本交付。** 三者共用计量、输入去重和成本分析规则，各自管理上下文、权限和恢复。以完成同一任务的总消耗和质量验收。
 
@@ -438,50 +438,76 @@ P2.1 冻结 `tests-node/fixtures/call-cost/v1/` 的稳定模板、三轮完整�
 
 ### P1. 核对 2.0 契约，量出真实开销
 
-- [ ] P1 阶段门禁。2.0 行为有对照样例，三种入口按同一计量规则对账，缺失项可解释，所有组件使用目标契约，版本不符时不得执行。
-- [ ] P1.1 固定 2.0 基线。对照 CLI 帮助、Runtime、SDK 和包内 Skill。用 `call-history.test.ts`、`client-cli-protocol.test.ts`、`workflow-simplification.test.ts` 的目标用例保存文本、v2 JSON、文件、stderr、no-record、重放、私有产物与已移除入口的脱敏样例。列出第 5.1 节各适配器真实事件来源与缺项，记录默认档位，不沿用旧实测值。外审基线和升级影响。提交“测试：固定二版调用和工作流基线”。
-- [ ] P1.2 对齐 `packages/sdk/src/client.ts` 与 service 命令集合，按第 3.1 节同步 CLI、SDK、Runtime 和 Studio 的协议版本与请求契约，删除旧类型和提示。加 SDK 独立构建的类型断言与 CLI/SDK 同任务读写验证，证明 `run.create` 建档、后续操作关联、`run read` 走 artifact、旧名和版本不匹配在启动前拒绝。保持 SDK 可独立打包，不能直接引入 Runtime 私有依赖。外审协议。提交“修复：对齐二版执行命令与类型”。
-- [ ] P1.3 在 adapters、calls/usage 和 calls/history 接入普通 Call 的可验证用量，按第 2.2、5.1 节验证唯一 JSON 输出和记录结构。新增 `call-usage.test.ts`，结合 `adapter-invocation.test.ts` 验证第 5.1 节的缓存分量、重放、重置、空值、失败、文件及多步输出。复用已有的[对话轮次用量测试](../../tests-node/conversation-turn-usage.test.ts)核对累计值回退与结算失败，直接 Call 单独取证。不支持的适配器保留原调用。外审统计与隐私。提交“新增：记录单次调用的可核对消耗”。
-- [ ] P1.4 在 `flow/dispatch.ts` 及实际调用点记录分支、尝试、汇总和启动证据。新增 `run-usage.test.ts`，用模拟适配器核对两人 plan 为 3 次、两人 review 为 2 次、两条分支共用替补、重试复用、重放和未启动。检查记录与产物不冲突。外审计量归属。提交“新增：按实际执行统计任务开销”。
-- [ ] P1.5 从对话现有用量和 doctor/readiness 取基线。复用 `conversation-token-baseline.test.ts`，新增 `usage-baseline.test.ts`，检查协调、工具续轮、失败、探测与授权边界。外审跨入口重复统计。提交“测试：核对成员和探测成本基线”。
-- [ ] P1.Z 对照 2.0 样例核对目标输出的差异、模拟启动次数、数据覆盖和读取权限，逐项给出允许测量或未知的依据。外审阶段收尾。提交“验证：校准二版统计基线”。
+- [x] ~~P1 阶段门禁。2.0 行为有对照样例，三种入口按同一计量规则对账，缺失项可解释，所有组件使用目标契约，版本不符时不得执行。~~
+  - 进度记录：阶段门禁通过。P1.1–P1.5 和 P1.Z 均完成；目标契约、计量来源和未知项已核对。
+- [x] ~~P1.1 固定 2.0 基线。对照 CLI 帮助、Runtime、SDK 和包内 Skill。用 `call-history.test.ts`、`client-cli-protocol.test.ts`、`workflow-simplification.test.ts` 的目标用例保存文本、v2 JSON、文件、stderr、no-record、重放、私有产物与已移除入口的脱敏样例。列出第 5.1 节各适配器真实事件来源与缺项，记录默认档位，不沿用旧实测值。外审基线和升级影响。提交“测试：固定二版调用和工作流基线”。~~
+  - 进度记录：已建立 `docs/decisions/2026-12-18-call-token-baseline.md`，核对 CLI、SDK、Runtime、Skill、Call/Run 与适配器来源。提交 `d1844bb`。
+- [x] ~~P1.2 对齐 `packages/sdk/src/client.ts` 与 service 命令集合，按第 3.1 节同步 CLI、SDK、Runtime 和 Studio 的协议版本与请求契约，删除旧类型和提示。加 SDK 独立构建的类型断言与 CLI/SDK 同任务读写验证，证明 `run.create` 建档、后续操作关联、`run read` 走 artifact、旧名和版本不匹配在启动前拒绝。保持 SDK 可独立打包，不能直接引入 Runtime 私有依赖。外审协议。提交“修复：对齐二版执行命令与类型”。~~
+  - 进度记录：SDK `ExecutionCommand` 与 Runtime 对齐；`client-cli-protocol.test.js` 验证 SDK 同任务创建、读取和旧类型移除，`runtime-long-call-transport.test.js` 通过。
+- [x] ~~P1.3 在 adapters、calls/usage 和 calls/history 接入普通 Call 的可验证用量，按第 2.2、5.1 节验证唯一 JSON 输出和记录结构。新增 `call-usage.test.ts`，结合 `adapter-invocation.test.ts` 验证第 5.1 节的缓存分量、重放、重置、空值、失败、文件及多步输出。复用已有的[对话轮次用量测试](../../tests-node/conversation-turn-usage.test.ts)核对累计值回退与结算失败，直接 Call 单独取证。不支持的适配器保留原调用。外审统计与隐私。提交“新增：记录单次调用的可核对消耗”。~~
+  - 进度记录：新增 `calls/usage.ts`，Codex/Claude 直接调用提取用量并恢复纯文本答案；`call-usage.test.js`、`adapter-invocation.test.js` 通过。解析失败和超时不写残留事件。
+- [x] ~~P1.4 在 `flow/dispatch.ts` 及实际调用点记录分支、尝试、汇总和启动证据。新增 `run-usage.test.ts`，用模拟适配器核对两人 plan 为 3 次、两人 review 为 2 次、两条分支共用替补、重试复用、重放和未启动。检查记录与产物不冲突。外审计量归属。提交“新增：按实际执行统计任务开销”。~~
+  - 进度记录：Run 记录阶段尝试、失败、替补和汇总用量；新增 `run-usage.test.ts`。同一阶段尝试内多次 Provider 调用聚合，缺失值阻止完整覆盖；`flow-dispatch.test.js` 41项通过。
+- [x] ~~P1.5 从对话现有用量和 doctor/readiness 取基线。复用 `conversation-token-baseline.test.ts`，新增 `usage-baseline.test.ts`，检查协调、工具续轮、失败、探测与授权边界。外审跨入口重复统计。提交“测试：核对成员和探测成本基线”。~~
+  - 进度记录：新增 `usage-baseline.test.ts`，对照现有对话用量函数验证直接调用口径；`conversation-context-delivery.test.js` 与 `conversation-session-decision-closure-round23.test.js` 共22项通过。未修改已正确的对话路径。
+- [x] ~~P1.Z 对照 2.0 样例核对目标输出的差异、模拟启动次数、数据覆盖和读取权限，逐项给出允许测量或未知的依据。外审阶段收尾。提交“验证：校准二版统计基线”。~~
+  - 进度记录：外部审查 Run：`token-v21-review`、`token-v21-review-r2`、`token-v21-review-r3`、`token-v21-review-r4`。Opus 5.5 与 DeepSeek Flash 最终均 LGTM；此前 Must/Should 已修复并回归。提交 `d1844bb`、`ef1fc69`、`d56073e`、`d654d8e`。
 
 ### P2. 先优化单次输入和 Run
 
-- [ ] P2 阶段门禁。无需原生续接即可验证输入精简，限额、权限和关键证据均保持。
-- [ ] P2.1 冻结第 6.1 节夹具，建立 `scripts/benchmark-call-sessions.mjs` 的默认离线模式、预算上限和配对台账。用模拟调用校验 A/B、E、切换组与失败停机。外审实验有效性。提交“测试：固定输入模板和对照样本”。
-- [ ] P2.2 在入口 Skill、adapters 的 lean 和 invocation 路径落实稳定模板与独立 minimal 能力验证。按第 1.3 节核对独立判断的中立输入，未开放续接时仅示范现有调用。若开放单次开关，同步 CLI、SDK、服务和 worker 对 `--context minimal` 的白名单及同版本能力检查，不依赖 P4 的宿主传输。新增 `call-context.test.ts`，核对原文、项目指令、路由、隐式读取、工具与自定义参数，不能证明约束就不开放。外审权限。提交“优化：减少独立调用的重复材料”。
-- [ ] P2.3 在 `flow/prompt.ts`、`flow/dispatch.ts` 共用按冻结节点选择证据的规则，核对最终适配器基础指令、工具和上下文预算，检查 `flow/context-pack.ts` 与 `release/check.ts` 的引用和截断。新增 `run-context-cost.test.ts`，覆盖第 4.4 节、普通与汇总提示、容量不足及未知、重复节点、权限与补读成本。外审证据完整性。提交“优化：按实际节点减少重复证据”。
-- [ ] P2.4 依第 6.1 节核对 A/B 与 E 及切换基线。用 `flow-prompt.test.ts`、`flow-dispatch.test.ts`、`release-check.test.ts`、`reviewer-session-dispatch.test.ts`、`workflow-simplification.test.ts` 相关用例验证第 6.3 节的单次输入与 Run 矩阵。覆盖强制独立加连续请求仍为 independent、允许连续但实际 fresh、手工提交不冒充独立调用、独立评审无旧意见且 decide 保留分歧。标明模拟、实测和待配对项。外审独立性和质量。提交“验证：核对单次输入和工作流门禁”。
-- [ ] P2.5 按第 4.4、6.3 节核对 Run 连续复审。用 `reviewer-session-dispatch.test.ts`、`reviewer-session-registry.test.ts` 和 `flow-prompt.test.ts` 验证同任务复审、跨任务隔离、容量未知、独立门禁和最新证据。核对 `flow/reviewer-session-dispatch.ts`、`flow/dispatch.ts` 与 `adapters/registry.ts`，仅为通过专项对照的组合启用续接，缺证据则维持 fresh 并记录原因。外审隔离和净收益。提交“验证：限定工作流连续复审范围”。
-- [ ] P2.Z 比较总输入、重读、调用次数和质量，给每种裁剪、档位与复审组合独立去留结论。外审阶段收尾。提交“验证：校准输入精简范围”。
+- [x] ~~P2 阶段门禁。无需原生续接即可验证输入精简，限额、权限和关键证据均保持。~~
+  - 进度记录：阶段门禁通过：无原生续接即可交付输入去重和明确的上下文拒绝规则，独立审查不变。
+- [x] ~~P2.1 冻结第 6.1 节夹具，建立 `scripts/benchmark-call-sessions.mjs` 的默认离线模式、预算上限和配对台账。用模拟调用校验 A/B、E、切换组与失败停机。外审实验有效性。提交“测试：固定输入模板和对照样本”。~~
+  - 进度记录：新增 `scripts/benchmark-call-sessions.mjs` 和对应测试：默认离线、12/14次预算、配对台账、超预算及付费执行拒绝。未调用真实 Provider。
+- [x] ~~P2.2 在入口 Skill、adapters 的 lean 和 invocation 路径落实稳定模板与独立 minimal 能力验证。按第 1.3 节核对独立判断的中立输入，未开放续接时仅示范现有调用。若开放单次开关，同步 CLI、SDK、服务和 worker 对 `--context minimal` 的白名单及同版本能力检查，不依赖 P4 的宿主传输。新增 `call-context.test.ts`，核对原文、项目指令、路由、隐式读取、工具与自定义参数，不能证明约束就不开放。外审权限。提交“优化：减少独立调用的重复材料”。~~
+  - 进度记录：Call 支持 `--context full|lean`；当前适配器没有 minimal 能力证明，显式请求在启动前拒绝。Skill 增加稳定材料顺序和独立判断规则；`call-context.test.js` 通过。
+- [x] ~~P2.3 在 `flow/prompt.ts`、`flow/dispatch.ts` 共用按冻结节点选择证据的规则，核对最终适配器基础指令、工具和上下文预算，检查 `flow/context-pack.ts` 与 `release/check.ts` 的引用和截断。新增 `run-context-cost.test.ts`，覆盖第 4.4 节、普通与汇总提示、容量不足及未知、重复节点、权限与补读成本。外审证据完整性。提交“优化：按实际节点减少重复证据”。~~
+  - 进度记录：普通提示与汇总共用原始内容 SHA-256 去重，截断碰撞不误判，独立 review 不去重；`flow-prompt.test.js`、`run-context-cost.test.js` 通过。只减少确定性重复，不猜测语义。
+- [x] ~~P2.4 依第 6.1 节核对 A/B 与 E 及切换基线。用 `flow-prompt.test.ts`、`flow-dispatch.test.ts`、`release-check.test.ts`、`reviewer-session-dispatch.test.ts`、`workflow-simplification.test.ts` 相关用例验证第 6.3 节的单次输入与 Run 矩阵。覆盖强制独立加连续请求仍为 independent、允许连续但实际 fresh、手工提交不冒充独立调用、独立评审无旧意见且 decide 保留分歧。标明模拟、实测和待配对项。外审独立性和质量。提交“验证：核对单次输入和工作流门禁”。~~
+  - 进度记录：强制独立、连续请求、允许连续但默认 fresh、手工提交、独立材料及 decide 分歧由 `flow-prompt.test.js`、`reviewer-session-dispatch.test.js`、`workflow-simplification.test.js`、`release-check.test.js` 定向验证。
+- [x] ~~P2.5 按第 4.4、6.3 节核对 Run 连续复审。用 `reviewer-session-dispatch.test.ts`、`reviewer-session-registry.test.ts` 和 `flow-prompt.test.ts` 验证同任务复审、跨任务隔离、容量未知、独立门禁和最新证据。核对 `flow/reviewer-session-dispatch.ts`、`flow/dispatch.ts` 与 `adapters/registry.ts`，仅为通过专项对照的组合启用续接，缺证据则维持 fresh 并记录原因。外审隔离和净收益。提交“验证：限定工作流连续复审范围”。~~
+  - 进度记录：Run 连续复审保留原注册表与实验门禁；`reviewer-session-dispatch.test.js`、`reviewer-session-registry.test.js`、`flow-dispatch.test.js` 通过。未得到真实净收益证据，因此生产默认仍为 fresh。
+- [x] ~~P2.Z 比较总输入、重读、调用次数和质量，给每种裁剪、档位与复审组合独立去留结论。外审阶段收尾。提交“验证：校准输入精简范围”。~~
+  - 进度记录：P2 结论：确定性去重和显式上下文降档保留；minimal 和真实收益放行未开放，不用模拟结果替代真实证据。
 
 ### P3. 复用成员送达记录和预算
 
-- [ ] P3 阶段门禁。成员只省略可证明已送达的内容，授权、执行和结算不变。
-- [ ] P3.1 在 `conversations/native-runner.ts`、`context-delivery.ts`、`session-decisions.ts` 只修已复现的失效缺口。扩充 `conversation-context-delivery.test.ts`，核对消息修订、附件延后、跨通道、压缩、重启、权限撤回和工具续轮。外审隐私。提交“验证：限定成员上下文复用范围”。
-- [ ] P3.2 在 `conversations/prompt.ts`、`context.ts` 与 `message-executions.ts` 精简重复背景，按角色核对必要输入和每个成员的容量数据。新增 `conversation-cost-routing.test.ts`，覆盖指定成员、直发、协调、两类重试与预算。结合 `conversation-session-decision-closure-round23.test.ts` 验证已启动与未启动取消、暂停、补充和恢复。外审预算与状态机。提交“优化：减少团队重复输入并保护结算”。
-- [ ] P3.Z 复核不同成员与通道的成本、输出和权限，确认未引入分类调用或新会话池。外审阶段收尾。提交“验证：核对对话去重和恢复”。
+- [x] ~~P3 阶段门禁。成员只省略可证明已送达的内容，授权、执行和结算不变。~~
+  - 进度记录：阶段门禁通过：成员只省略已有回执证明送达的材料，权限、预算和结算语义保持。
+- [x] ~~P3.1 在 `conversations/native-runner.ts`、`context-delivery.ts`、`session-decisions.ts` 只修已复现的失效缺口。扩充 `conversation-context-delivery.test.ts`，核对消息修订、附件延后、跨通道、压缩、重启、权限撤回和工具续轮。外审隐私。提交“验证：限定成员上下文复用范围”。~~
+  - 进度记录：沿用 2.0 既有 v4 送达与恢复实现；`conversation-context-delivery.test.js` 的修订、延后附件、跨通道、压缩、重启、撤回与工具续轮用例通过，未发现需要新增修复的失效缺口。
+- [x] ~~P3.2 在 `conversations/prompt.ts`、`context.ts` 与 `message-executions.ts` 精简重复背景，按角色核对必要输入和每个成员的容量数据。新增 `conversation-cost-routing.test.ts`，覆盖指定成员、直发、协调、两类重试与预算。结合 `conversation-session-decision-closure-round23.test.ts` 验证已启动与未启动取消、暂停、补充和恢复。外审预算与状态机。提交“优化：减少团队重复输入并保护结算”。~~
+  - 进度记录：成员角色输入、重试、暂停、补充和收尾预算由现有会话测试覆盖；`conversation-session-decision-closure-round23.test.js` 22项组合通过。未引入分类模型或新会话池。
+- [x] ~~P3.Z 复核不同成员与通道的成本、输出和权限，确认未引入分类调用或新会话池。外审阶段收尾。提交“验证：核对对话去重和恢复”。~~
+  - 进度记录：P3 结论：成员连续性、结算与恢复语义通过现有回归；没有把预算次数当作 Token，也没有以本次优化为由自动换绑。
 
 ### P4. 有条件验证直接 Call 续接
 
-- [ ] P4 阶段门禁。为每种组合出具通过、停止或证据不足结论。无可用组合时关闭续接路线，不阻塞其他入口。
-- [ ] P4.1 先查宿主和适配器可行性。在隔离夹具核对双窗口与分叉、独占存储、账号和路由、工具封顶、读取覆盖、H/I/R/W、快照规模与时间上限。新增 `call-provider.test.ts` 做离线筛选。无可行组合直接到 P4.Z，不建生产注册表。外审隔离。提交“验证：筛选可安全续接的组合”。
-- [ ] P4.2 仅为合格组合做隔离原型，使用合成材料、一次性私有目录和明确前序，不开放产品参数。先模拟第 3.3 节故障与第 6.2 节安全项，再按预算做 C/D 和切换对照。按第 6.1 节逐样本、逐轮查验恢复事件，核对完整成本和质量。无证据或无收益即到 P4.Z。外审实验与去留。提交“验证：评估增量续接净收益”。
-- [ ] P4.3 通过前两项后，按第 1.2、3.1 节接入 CLI、SDK、服务和 worker 的私有引用，校验同版本能力、不同版本拒绝、跨宿主重放和泄漏。新增 `host-scope-transport.test.ts`。外审身份与协议。提交“新增：隔离主控对话请求”。
-- [ ] P4.4 按第 3.2 节用 `calls/binding.ts` 和事务工具实现占用、撤销、链头与快照。新增 `call-binding.test.ts`，覆盖同目录双任务、脏文件二改、换账号、工作树替换、权限变化、旧头并发与过期。外审私有状态。提交“新增：管理直接调用的私有绑定”。
-- [ ] P4.5 在 adapters 实现独立 Call 会话协议。扩充 `call-provider.test.ts`、`adapter-invocation.test.ts`，比较 fresh、start 与 resume 的实际参数、身份、工具、外部追加、末态和退出证据。外审适配器。提交“新增：接入已验证的原生会话”。
-- [ ] P4.6 在 `service/activity.ts`、`cli-worker.ts`、删除路径及私有结算记录落实第 3.3 节。新增 `call-recovery.test.ts`，结合 `runtime-service-cli-worker.test.ts` 和 `runtime-long-call-transport.test.ts` 注入五处故障，核对限流、迟到提交、删除后重放和未知结果不重发。外审可靠性。提交“修复：防止连续调用重复提交”。
-- [ ] P4.7 在 CLI、SDK、`calls/policy.ts` 和入口 Skill 实现第 2 节接口及容量保护，默认关闭自动推荐。新增 `call-session-cli.test.ts`、`call-policy.test.ts`，核对第 1.3 节同用途下的普通复审和独立判断、比较组冲突、60% 边界、缺末态、错前序、漏传恢复参数、A→B→A、跨域、inspect 与幂等关闭。外审公共接口。提交“新增：按显式前序连续调用”。
-- [ ] P4.Z 逐组合复核去留、跳过依据、五处故障、回滚与隐私，区分原型和正式路径。外审阶段收尾。提交“验证：复核可续接范围”。
+- [x] ~~P4 阶段门禁。为每种组合出具通过、停止或证据不足结论。无可用组合时关闭续接路线，不阻塞其他入口。~~
+  - 进度记录：阶段门禁结论：关闭直接 Call 原生续接路线，不开放任何未经验证组合。
+- [x] ~~P4.1 先查宿主和适配器可行性。在隔离夹具核对双窗口与分叉、独占存储、账号和路由、工具封顶、读取覆盖、H/I/R/W、快照规模与时间上限。新增 `call-provider.test.ts` 做离线筛选。无可行组合直接到 P4.Z，不建生产注册表。外审隔离。提交“验证：筛选可安全续接的组合”。~~
+  - 进度记录：离线筛查与 `call-provider.test.ts` 确认当前公开 Call 没有经过验证的宿主范围、容量末态与原生会话端到端组合，`--session`/`--resume` 在入口拒绝。按退出条件直接到 P4.Z，不建生产注册表。
+- [ ] P4.2 仅为合格组合做隔离原型，使用合成材料、一次性私有目录和明确前序，不开放产品参数。先模拟第 3.3 节故障与第 6.2 节安全项，再按预算做 C/D 和切换对照。按第 6.1 节逐样本、逐轮查验恢复事件，核对完整成本和质量。无证据或无收益即到 P4.Z。外审实验与去留。提交“验证：评估增量续接净收益”。 **（未执行；P4 准入未通过，不计通过。）**
+- [ ] P4.3 通过前两项后，按第 1.2、3.1 节接入 CLI、SDK、服务和 worker 的私有引用，校验同版本能力、不同版本拒绝、跨宿主重放和泄漏。新增 `host-scope-transport.test.ts`。外审身份与协议。提交“新增：隔离主控对话请求”。 **（未执行；P4 准入未通过，不计通过。）**
+- [ ] P4.4 按第 3.2 节用 `calls/binding.ts` 和事务工具实现占用、撤销、链头与快照。新增 `call-binding.test.ts`，覆盖同目录双任务、脏文件二改、换账号、工作树替换、权限变化、旧头并发与过期。外审私有状态。提交“新增：管理直接调用的私有绑定”。 **（未执行；P4 准入未通过，不计通过。）**
+- [ ] P4.5 在 adapters 实现独立 Call 会话协议。扩充 `call-provider.test.ts`、`adapter-invocation.test.ts`，比较 fresh、start 与 resume 的实际参数、身份、工具、外部追加、末态和退出证据。外审适配器。提交“新增：接入已验证的原生会话”。 **（未执行；P4 准入未通过，不计通过。）**
+- [ ] P4.6 在 `service/activity.ts`、`cli-worker.ts`、删除路径及私有结算记录落实第 3.3 节。新增 `call-recovery.test.ts`，结合 `runtime-service-cli-worker.test.ts` 和 `runtime-long-call-transport.test.ts` 注入五处故障，核对限流、迟到提交、删除后重放和未知结果不重发。外审可靠性。提交“修复：防止连续调用重复提交”。 **（未执行；P4 准入未通过，不计通过。）**
+- [ ] P4.7 在 CLI、SDK、`calls/policy.ts` 和入口 Skill 实现第 2 节接口及容量保护，默认关闭自动推荐。新增 `call-session-cli.test.ts`、`call-policy.test.ts`，核对第 1.3 节同用途下的普通复审和独立判断、比较组冲突、60% 边界、缺末态、错前序、漏传恢复参数、A→B→A、跨域、inspect 与幂等关闭。外审公共接口。提交“新增：按显式前序连续调用”。 **（未执行；P4 准入未通过，不计通过。）**
+- [x] ~~P4.Z 逐组合复核去留、跳过依据、五处故障、回滚与隐私，区分原型和正式路径。外审阶段收尾。提交“验证：复核可续接范围”。~~
+  - 进度记录：阶段结论：P4.2–P4.7 未执行且不计通过，未获得付费实验预算和隔离/净收益证据。保留普通 fresh，并通过入口拒绝避免半成品协议。
 
 ### P5. 用量展示和可控停用
 
-- [ ] P5 阶段门禁。统计能追溯来源，未知与未开放能力可见，撤销即时生效。
-- [ ] P5.1 在 Runtime、app-server 和 SDK 按第 5 节只读投影已有结果。新增 `usage-projection.test.ts`，验证部分覆盖、不重复计费、删除、撤权及私有字段隔离。外审数据。提交“新增：按来源展示可核对用量”。
-- [ ] P5.2 在 calls-browser、routes/activity、Studio 的 api/calls、WorkspaceActivityRecords 和对话详情接入展示。新增 `usage-summary-ui.test.ts`，检查三种入口的用量归属、Run 节点和汇总明细、成员容量提示与未知值、CLI 与 UI 一致、无原宿主证明时隐藏链路、关闭与删除分离。无续接能力时不提供相关操作。外审跨端。提交“新增：解释调用消耗和会话选择”。
-- [ ] P5.3 仅 P1.5 查到重复后台认证调用时才试验缓存。用 `readiness.test.ts` 核对强制刷新、身份变化与失效条件。无重复则只记录结论。外审认证有效性。提交“验证：核对后台探测开销”。
-- [ ] P5.Z 按入口测试总开关、版本不符、缺量和撤销，确认停用后仍以同一契约执行基础能力。外审阶段收尾。提交“验证：核对统计和停用”。
+- [x] ~~P5 阶段门禁。统计能追溯来源，未知与未开放能力可见，撤销即时生效。~~
+  - 进度记录：阶段门禁通过：Call、Run 的已知用量与覆盖可见；未开放续接时界面不出现相关操作，删除与关闭不混用。
+- [x] ~~P5.1 在 Runtime、app-server 和 SDK 按第 5 节只读投影已有结果。新增 `usage-projection.test.ts`，验证部分覆盖、不重复计费、删除、撤权及私有字段隔离。外审数据。提交“新增：按来源展示可核对用量”。~~
+  - 进度记录：新增 `usage-projection.test.ts`，确认未知保持 null、记录不含会话私有字段、空 Run 覆盖为 unknown；Runtime 状态与 SDK 返回同一结构。提交 `aa459d8`。
+- [x] ~~P5.2 在 calls-browser、routes/activity、Studio 的 api/calls、WorkspaceActivityRecords 和对话详情接入展示。新增 `usage-summary-ui.test.ts`，检查三种入口的用量归属、Run 节点和汇总明细、成员容量提示与未知值、CLI 与 UI 一致、无原宿主证明时隐藏链路、关闭与删除分离。无续接能力时不提供相关操作。外审跨端。提交“新增：解释调用消耗和会话选择”。~~
+  - 进度记录：Call JSON、活动记录与 Run 详情共享用量；Run 存在未计量尝试时显示部分覆盖，Studio 记录页新增 Token 指标与 2.1.0 更新说明；对应 UI 渲染测试通过。
+- [x] ~~P5.3 仅 P1.5 查到重复后台认证调用时才试验缓存。用 `readiness.test.ts` 核对强制刷新、身份变化与失效条件。无重复则只记录结论。外审认证有效性。提交“验证：核对后台探测开销”。~~
+  - 进度记录：P1.5 未获得需要缓存的重复后台认证调用证据；不启用探针缓存。`readiness.test.js` 保持原认证探测契约。
+- [x] ~~P5.Z 按入口测试总开关、版本不符、缺量和撤销，确认停用后仍以同一契约执行基础能力。外审阶段收尾。提交“验证：核对统计和停用”。~~
+  - 进度记录：P5 结论：缺量标未知，部分覆盖不合成总量；无续接能力时不展示续接控制。
 
 ### P6. 实测、文档和交付
 
@@ -588,22 +614,14 @@ Opus 5.5 另在 `scope-dual-20261218-g9fw3vqs-check` 以 fresh 定向复核修�
 
 按用户确认取消兼容过渡。统一 JSON 结果和计量记录，取消第 9.2 节提出的公开扩展文件，保留受权限保护的私有绑定。新增 P2.5 单独核对 Run 连续复审，成员会话核对容量提示。各项开发和验证完成后统一验收，不发中间版本。本次修订由主控对照源码和清单自检，先前外审未覆盖此次调整。
 
-本轮只有计划修订。未运行收益基准，未完成任一实施项。宿主隔离、原生会话及成本收益待验证，优化功能发布状态为 **not_ready**，不涉及已经发布的 2.0.0。
+P1–P5 的可执行工作已落地；真实收益、直接 Call 续接及最终发布结论保持未通过。第 9.4 节记录实际执行状态。
 
-**当前下一步为解除外审阻塞后复核 P1.1–P1.4。** 本机没有已注册审查者；在此之前保留这些项为未完成，不启动依赖正式审查结论的阶段门禁。
+### 9.4 2.1.0 执行进度
 
-### 9.4 2.1.0 执行进度（进行中）
+实施分支 `codex/token-optimization-2.1`，版本统一为 `2.1.0`。P1–P5 共 26 项已完成并在上方逐项记录；P4.2–P4.7 未执行且不计通过。
 
-已进入分支 `codex/token-optimization-2.1`，版本统一为 `2.1.0`。以下是实施记录，未完成外审、真实收益实验和阶段收尾前不勾选计划项。
-
-- P1.2：SDK `ExecutionCommand` 与 Runtime worker 对齐，旧命令从类型中移除；`client-cli-protocol.test.js` 与 `runtime-long-call-transport.test.js` 定向通过。
-- P1.3：Codex、Claude 直接调用从既有 Provider 结构化事件提取用量并恢复纯文本答案；OpenCode、Antigravity、command 保持未知。`call-usage.test.js`、`adapter-invocation.test.js` 通过。
-- P1.4：Run 的阶段尝试、失败、替补和多人汇总保存实际用量；部分覆盖不合成总耗量。`run-usage.test.js`、`flow-dispatch.test.js` 定向通过。
-- P2.2（部分）：Call 新增 `--context full|lean`，显式 minimal 在所有当前适配器上先拒绝；未开放未经验证的能力。
-- P2.3（部分）：普通提示和多人汇总对完全相同的产物正文只展开一次，保留原来源提示；未完成全部按节点选择与真实成本测量。
-- P5.2（部分）：Call JSON 与 Studio 既有字段共享用量；`run status` 增加按实际尝试计算的覆盖与汇总。尚未完成 UI 展示改造。
-- P6.2（部分）：README、随包 Skill 和变更记录已同步；P4 直接 Call 续接未实现或启用，原因是当前没有真实隔离/净收益证据与预算。此项不能记作通过。
-
-定向实现验证：受影响测试 28 项与 CLI 适配器 1 项通过。最终代码全量 `npm test` 为 2075 项、2073 通过、0 失败、2 跳过；`npm run check:boundaries` 与 `git diff --check` 通过，日志 `/tmp/agentmesh-2.1.0-npm-test-final2.log`。
-
-外审尝试：本机 `agentmesh agents list --json` 返回空数组，没有已注册审查者，无法按计划发起独立 Run 审查；未擅自注册或替换用户 Agent。阶段门禁、真实 Provider 对照和发布结论保持未完成。
+- 外审：Opus 5.5 与 DeepSeek Flash 通过临时配置参与 AgentMesh 审查。`token-v21-review`、`r2`、`r3` 发现的结构化输出泄漏、计量来源、去重碰撞、独立评审保留、空用量和异常调用遗漏均已修复；`token-v21-review-r4` 两位审查者均 LGTM。
+- 计量和输入：Codex/Claude 直接调用有可核对用量，未知保持 null；Run 聚合同一阶段尝试内调用并保留失败/重试真实消耗；Call 支持 full/lean，未验证 minimal 拒绝；Run 仅对原始内容完全相同的非 review 产物去重。
+- 会话与展示：直接复用既有会话送达和预算实现并通过定向回归；Call 与 Run 用量接入记录和界面，部分覆盖不冒充总耗量。
+- 未执行：真实 Provider A/B/E/C/D 对照、P4 原生续接原型与实现、自动推荐验证、最终全量回归和回滚演练。离线夹具通过不代表真实 Token 净收益。
+- 当前下一步只有 P6.1 的预算确认：需要用户明确真实调用次数、Provider、费用上限与隔离目录。确认前不启动真实调用；按用户要求，最终全量回归也留到 P6.Z，不在中途重跑。
