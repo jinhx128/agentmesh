@@ -145,28 +145,52 @@ function parseOpenCode(records: Record<string, unknown>[]): ParsedProviderOutput
   const outputText = textParts.length ? textParts.map(entry => (entry.part as { text: string }).text).join("\n") : undefined;
   const finishes = records.filter(entry => entry.type === "step_finish" && record(entry.part));
   if (finishes.length === 0) return { outputText };
-  const values: Array<{ input: number; cachedRead: number; cachedWrite: number; output: number; reasoning: number; cost: number; context: number }> = [];
-  for (const entry of finishes) {
-    const part = entry.part as Record<string, unknown>, tokens = part.tokens;
-    if (!record(tokens) || !record(tokens.cache) || !count(tokens.input) || !count(tokens.output) || !count(tokens.reasoning)
-      || !count(tokens.cache.read) || !count(tokens.cache.write) || !amount(part.cost)) break;
-    values.push({ input: tokens.input, cachedRead: tokens.cache.read, cachedWrite: tokens.cache.write, output: tokens.output, reasoning: tokens.reasoning, cost: part.cost,
-      context: tokens.input + tokens.cache.read + tokens.cache.write });
-  }
-  if (values.length !== finishes.length) return { outputText };
+  const parts = finishes.map(entry => entry.part as Record<string, unknown>);
+  const allCounts = (read: (tokens: Record<string, unknown>) => unknown): number[] | undefined => {
+    const values: number[] = [];
+    for (const part of parts) {
+      const tokens = part.tokens;
+      if (!record(tokens)) return undefined;
+      const value = read(tokens);
+      if (!count(value)) return undefined;
+      values.push(value);
+    }
+    return values;
+  };
+  // Each metric degrades independently. OpenCode's tokens.input excludes cache,
+  // while tokens.output is visible output only (outputTokens - reasoningTokens),
+  // so total input includes cache and total output includes reasoning.
+  const inputs = allCounts(tokens => tokens.input);
+  const cacheRead = allCounts(tokens => record(tokens.cache) ? tokens.cache.read : undefined);
+  const cacheWrite = allCounts(tokens => record(tokens.cache) ? tokens.cache.write : undefined);
+  const visibleOutput = allCounts(tokens => tokens.output);
+  const reasoning = allCounts(tokens => tokens.reasoning);
+  const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
   const usage = emptyUsage("provider_events");
-  usage.input_total = values.reduce((sum, value) => sum + value.context, 0);
-  usage.output_total = values.reduce((sum, value) => sum + value.output, 0);
-  usage.cache_read = values.reduce((sum, value) => sum + value.cachedRead, 0);
-  usage.cache_write = values.reduce((sum, value) => sum + value.cachedWrite, 0);
-  usage.output_reasoning = values.reduce((sum, value) => sum + value.reasoning, 0);
-  usage.context_peak = Math.max(...values.map(value => value.context));
-  usage.context_last = values.at(-1)!.context;
-  usage.model_requests = values.length;
-  usage.cost_estimate_usd = values.reduce((sum, value) => sum + value.cost, 0);
-  usage.cost_source = "provider_report";
-  usage.currency = "USD";
-  usage.coverage.input_total = usage.coverage.output_total = usage.coverage.cache_read = usage.coverage.cache_write = usage.coverage.cost_estimate_usd = "complete";
+  usage.model_requests = parts.length;
+  if (inputs && cacheRead && cacheWrite) {
+    const contexts = parts.map((_, index) => inputs[index] + cacheRead[index] + cacheWrite[index]);
+    usage.input_total = sum(contexts);
+    usage.context_peak = Math.max(...contexts);
+    usage.context_last = contexts.at(-1)!;
+    usage.coverage.input_total = "complete";
+  }
+  if (cacheRead) {
+    usage.cache_read = sum(cacheRead);
+    usage.coverage.cache_read = "complete";
+  }
+  if (cacheWrite) {
+    usage.cache_write = sum(cacheWrite);
+    usage.coverage.cache_write = "complete";
+  }
+  if (reasoning) usage.output_reasoning = sum(reasoning);
+  if (visibleOutput && reasoning) {
+    usage.output_total = sum(visibleOutput) + sum(reasoning);
+    usage.coverage.output_total = "complete";
+  }
+  // OpenCode's CLI cost mixes provider reports with local price-table estimates
+  // and omits the source and rate version. Only verified costs may populate
+  // cost_estimate_usd, so OpenCode cost stays unknown here.
   return { outputText, usage };
 }
 

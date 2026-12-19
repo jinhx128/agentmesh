@@ -122,10 +122,87 @@ test("OpenCode usage sums step reports without double-counting cached input", ()
   ].map(value => JSON.stringify(value)).join("\n"));
   assert.equal(parsed.outputText, "answer");
   assert.equal(parsed.usage?.input_total, 145);
+  assert.equal(parsed.usage?.output_total, 12);
+  assert.equal(parsed.usage?.output_reasoning, 2);
   assert.equal(parsed.usage?.cache_read, 40);
   assert.equal(parsed.usage?.cache_write, 5);
+  assert.equal(parsed.usage?.context_peak, 145);
   assert.equal(parsed.usage?.context_last, 145);
-  assert.equal(parsed.usage?.cost_estimate_usd, 0.02);
-  assert.equal(parsed.usage?.cost_source, "provider_report");
+  assert.equal(parsed.usage?.model_requests, 1);
+  assert.equal(parsed.usage?.cost_estimate_usd, null);
+  assert.equal(parsed.usage?.cost_source, null);
+  assert.equal(parsed.usage?.coverage.cost_estimate_usd, "unknown");
   assert.equal(parsed.usage?.source, "provider_events");
+});
+
+test("OpenCode multi-step usage sums all steps and keeps peak and last context separate", () => {
+  const parsed = parseUsageOutput("opencode-json", [
+    { type: "step_start" },
+    { type: "text", part: { type: "text", text: "first" } },
+    { type: "step_finish", part: { reason: "tool-calls", cost: 0.01, tokens: { input: 100, output: 10, reasoning: 4, cache: { read: 20, write: 5 } } } },
+    { type: "step_start" },
+    { type: "text", part: { type: "text", text: "second" } },
+    { type: "step_finish", part: { reason: "stop", tokens: { input: 250, output: 8, reasoning: 6, cache: { read: 30, write: 2 } } } },
+  ].map(value => JSON.stringify(value)).join("\n"));
+  assert.equal(parsed.outputText, "first\nsecond");
+  assert.equal(parsed.usage?.input_total, 407);
+  assert.equal(parsed.usage?.output_total, 28);
+  assert.equal(parsed.usage?.output_reasoning, 10);
+  assert.equal(parsed.usage?.cache_read, 50);
+  assert.equal(parsed.usage?.cache_write, 7);
+  assert.equal(parsed.usage?.context_peak, 282);
+  assert.equal(parsed.usage?.context_last, 282);
+  assert.equal(parsed.usage?.model_requests, 2);
+  assert.equal(parsed.usage?.cost_estimate_usd, null);
+  assert.equal(parsed.usage?.coverage.input_total, "complete");
+  assert.equal(parsed.usage?.coverage.output_total, "complete");
+});
+
+test("OpenCode usage context_last follows the final step when context shrinks", () => {
+  const parsed = parseUsageOutput("opencode-json", [
+    { type: "step_finish", part: { reason: "tool-calls", cost: 0.01, tokens: { input: 200, output: 5, reasoning: 1, cache: { read: 30, write: 4 } } } },
+    { type: "step_finish", part: { reason: "stop", cost: 0.01, tokens: { input: 110, output: 3, reasoning: 2, cache: { read: 10, write: 0 } } } },
+  ].map(value => JSON.stringify(value)).join("\n"));
+  assert.equal(parsed.usage?.context_peak, 234);
+  assert.equal(parsed.usage?.context_last, 120);
+  assert.equal(parsed.usage?.input_total, 354);
+  assert.equal(parsed.usage?.model_requests, 2);
+});
+
+test("OpenCode incomplete step fields degrade independently while keeping the answer text", () => {
+  const parsed = parseUsageOutput("opencode-json", [
+    { type: "text", part: { type: "text", text: "answer" } },
+    { type: "step_finish", part: { reason: "tool-calls", tokens: { input: 100, output: 10, reasoning: 2, cache: { read: 20, write: 5 } } } },
+    { type: "step_finish", part: { reason: "stop", tokens: { input: 120, output: 7, cache: { read: 10, write: 0 } } } },
+  ].map(value => JSON.stringify(value)).join("\n"));
+  assert.equal(parsed.outputText, "answer");
+  assert.equal(parsed.usage?.input_total, 255);
+  assert.equal(parsed.usage?.cache_read, 30);
+  assert.equal(parsed.usage?.cache_write, 5);
+  assert.equal(parsed.usage?.context_peak, 130);
+  assert.equal(parsed.usage?.context_last, 130);
+  assert.equal(parsed.usage?.output_total, null);
+  assert.equal(parsed.usage?.output_reasoning, null);
+  assert.equal(parsed.usage?.model_requests, 2);
+  assert.equal(parsed.usage?.coverage.input_total, "complete");
+  assert.equal(parsed.usage?.coverage.output_total, "unknown");
+  assert.equal(parsed.usage?.coverage.cost_estimate_usd, "unknown");
+});
+
+test("OpenCode missing tokens keeps every token metric unknown without losing text", () => {
+  const parsed = parseUsageOutput("opencode-json", [
+    { type: "text", part: { type: "text", text: "answer" } },
+    { type: "step_finish", part: { reason: "tool-calls", tokens: { input: 100, output: 10, reasoning: 2, cache: { read: 20, write: 5 } } } },
+    { type: "step_finish", part: { reason: "stop" } },
+  ].map(value => JSON.stringify(value)).join("\n"));
+  assert.equal(parsed.outputText, "answer");
+  assert.equal(parsed.usage?.model_requests, 2);
+  assert.equal(parsed.usage?.input_total, null);
+  assert.equal(parsed.usage?.output_total, null);
+  assert.equal(parsed.usage?.cache_read, null);
+  assert.equal(parsed.usage?.cache_write, null);
+  assert.equal(parsed.usage?.context_peak, null);
+  assert.equal(parsed.usage?.context_last, null);
+  assert.equal(parsed.usage?.coverage.input_total, "unknown");
+  assert.equal(parsed.usage?.coverage.output_total, "unknown");
 });

@@ -17,7 +17,9 @@
         "elapsed_ms": 79455,
         "checks_passed": 8,
         "checks_total": 8,
-        "cost_report_usd": 0
+        "opencode_cli_cost_unverified_usd": 0,
+        "manual_quality_passed": 3,
+        "manual_quality_total": 3
       },
       "B": {
         "calls": 3,
@@ -29,7 +31,9 @@
         "elapsed_ms": 144689,
         "checks_passed": 8,
         "checks_total": 8,
-        "cost_report_usd": 0
+        "opencode_cli_cost_unverified_usd": 0,
+        "manual_quality_passed": 2,
+        "manual_quality_total": 3
       },
       "switch-long-fresh": {
         "calls": 3,
@@ -41,7 +45,7 @@
         "elapsed_ms": 9847,
         "checks_passed": 0,
         "checks_total": 0,
-        "cost_report_usd": 0
+        "opencode_cli_cost_unverified_usd": 0
       },
       "switch-short-fresh": {
         "calls": 3,
@@ -53,7 +57,7 @@
         "elapsed_ms": 10288,
         "checks_passed": 0,
         "checks_total": 0,
-        "cost_report_usd": 0
+        "opencode_cli_cost_unverified_usd": 0
       }
     },
     "a-ea7bc9c4": {
@@ -67,7 +71,9 @@
         "elapsed_ms": 99231,
         "checks_passed": 8,
         "checks_total": 8,
-        "cost_report_usd": null
+        "opencode_cli_cost_unverified_usd": null,
+        "manual_quality_passed": 3,
+        "manual_quality_total": 3
       },
       "B": {
         "calls": 3,
@@ -79,7 +85,9 @@
         "elapsed_ms": 52735,
         "checks_passed": 8,
         "checks_total": 8,
-        "cost_report_usd": null
+        "opencode_cli_cost_unverified_usd": null,
+        "manual_quality_passed": 3,
+        "manual_quality_total": 3
       },
       "switch-long-fresh": {
         "calls": 3,
@@ -91,7 +99,7 @@
         "elapsed_ms": 11069,
         "checks_passed": 0,
         "checks_total": 0,
-        "cost_report_usd": null
+        "opencode_cli_cost_unverified_usd": null
       },
       "switch-short-fresh": {
         "calls": 3,
@@ -103,8 +111,10 @@
         "elapsed_ms": 13504,
         "checks_passed": 0,
         "checks_total": 0,
-        "cost_report_usd": null
+        "opencode_cli_cost_unverified_usd": null
       }
     }
-  }
+  },
+  "cost_note": "OpenCode step_finish.cost 混用 Provider 报价和本地价格表估算，且缺少来源与费率版本；不作为已核验成本估算写入。真实账单未知。",
+  "quality_note": "机械检查仅用于筛查；人工裁决发现 GLM B 第 3 轮漏报 quantity=10 边界回归，因此该组为 2/3 样本通过，不能声称 B 质量不降。"
 }
