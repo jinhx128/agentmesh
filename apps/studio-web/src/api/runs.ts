@@ -61,6 +61,18 @@ export interface StudioRunActions {
   actions: StudioRunAction[];
 }
 
+export interface StudioRunUsageSummary {
+  recorded_attempts: number;
+  measured_attempts: number;
+  input_total: number | null;
+  output_total: number | null;
+  cache_read: number | null;
+  cache_write: number | null;
+  cost_estimate_usd: number | null;
+  input_coverage: "complete" | "partial" | "unknown";
+  output_coverage: "complete" | "partial" | "unknown";
+}
+
 export interface StudioRunDetailSummary extends StudioRunSummary {
   run_dir?: string;
   stages: string[];
@@ -74,6 +86,7 @@ export interface StudioRunDetailSummary extends StudioRunSummary {
   resolved_context_policy?: Record<string, unknown>;
   resolved_execution_policy?: Record<string, unknown>;
   reviewer_sessions?: StudioReviewerSessionSummary[];
+  usage_summary?: StudioRunUsageSummary;
 }
 
 export interface StudioReviewerSessionSummary {

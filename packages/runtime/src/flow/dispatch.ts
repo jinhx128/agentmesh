@@ -24,6 +24,7 @@ import {
   type AgentCallRuntimeTiming,
 } from "../adapters.js";
 import { combineCallUsage, type CallUsage } from "../calls/usage.js";
+import { summarizeRunUsage } from "./usage-summary.js";
 import {
   lookupRuntimeAdapter,
   runtimeAdapterSupportsStructuredSessions,
@@ -1257,6 +1258,7 @@ function recordStageAttempt(
       },
     ],
   };
+  (status as typeof status & { usage_summary?: ReturnType<typeof summarizeRunUsage> }).usage_summary = summarizeRunUsage(status.stage_attempts);
   saveStatus(runDir, status);
 }
 

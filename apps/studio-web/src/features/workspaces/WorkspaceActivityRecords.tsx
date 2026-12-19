@@ -70,7 +70,14 @@ interface ModernRunStatus {
   stage_timing?: Record<string, { duration_ms?: number; attempt_count?: number }>;
   stage_assignments?: Record<string, string[]>; user_gate?: boolean;
   release_verdict?: { verdict?: string } | null;
+  usage_summary?: { recorded_attempts?: number; measured_attempts?: number; input_total?: number | null; output_total?: number | null; input_coverage?: string; output_coverage?: string };
 }
+function usageLabel(value: ModernRunStatus["usage_summary"]): string {
+  if (!value || value.measured_attempts === 0) return "未知";
+  if (value.input_coverage !== "complete" || value.input_total == null || value.output_total == null) return `部分覆盖（${value.measured_attempts}/${value.recorded_attempts ?? 0} 次记录）`;
+  return `输入 ${value.input_total} · 输出 ${value.output_total}`;
+}
+
 export interface RunArtifactItem { key: string; name: string; path: string; kind: string; stage?: string; agent?: string }
 
 export interface ModernRecordDetail {
@@ -605,6 +612,7 @@ function LegacyRunDetail({ client, detail }: { client: StudioApiClient; detail: 
   const run = detail.summary;
   const stages = run.stages;
   const completed = Object.values(run.stage_status).filter(status => status === "completed").length;
+  const recordedUsage = (detail.status as { usage_summary?: ModernRunStatus["usage_summary"] } | undefined)?.usage_summary;
   const metrics: MetricItem[] = [
     ["Run ID", run.run_id, 2],
     ["标题", run.title ?? "", 2],
@@ -616,6 +624,7 @@ function LegacyRunDetail({ client, detail }: { client: StudioApiClient; detail: 
     ["更新", formatLocalDateTime(run.updated_at)],
     ["运行目录", run.run_dir ?? "", 2],
     ["工作空间", `${run.workspace.label} · ${run.workspace.path}`],
+    ["Token", usageLabel(recordedUsage)],
   ];
   const events = [...detail.events].sort((left, right) => (right.timestamp ?? "").localeCompare(left.timestamp ?? "")).slice(0, 60);
   return <>
@@ -699,6 +708,7 @@ function ModernRecordDetail({ client, record, detail }: { client: StudioApiClien
     ["更新", status?.updated_at ? formatLocalDateTime(status.updated_at) : ""],
     ["用户门禁", status?.user_gate === undefined ? "" : status.user_gate ? "启用" : "未启用"],
     ["发布结论", status?.release_verdict?.verdict ?? ""],
+    ["Token", usageLabel(status?.usage_summary)],
     ["退出码", result ? String(result.exitCode ?? "未记录") : ""],
   ];
   const events = [...(detail.events ?? [])].sort((left, right) => (right.timestamp ?? "").localeCompare(left.timestamp ?? "")).slice(0, 60);

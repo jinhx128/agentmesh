@@ -16,7 +16,10 @@ test("workflow attempts retain provider usage and write normalized stage output"
   assert.equal(dispatched.status, 0, dispatched.stderr);
   const status = runCli(workspace, ["run", "status", "measure-usage", "--json"]);
   assert.equal(status.status, 0, status.stderr);
-  const attempt = JSON.parse(status.stdout).stage_attempts.plan[0];
+  const statusValue = JSON.parse(status.stdout);
+  const attempt = statusValue.stage_attempts.plan[0];
+  assert.equal(statusValue.usage_summary.recorded_attempts, 1);
+  assert.equal(statusValue.usage_summary.input_total, 1200);
   assert.equal(attempt.status, "completed");
   assert.equal(attempt.usage.input_total, 1200);
   assert.equal(attempt.usage.cache_read, 800);
