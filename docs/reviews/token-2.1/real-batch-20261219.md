@@ -1,5 +1,7 @@
 # 2.1.0 Token 优化首批真实对照（2026-12-19）
 
+> 本文件保留首批先导结果。五批合并结论与后续批次见 [five-batch-20261219.md](five-batch-20261219.md)，首批的单批收益不再单独作为默认模板依据。
+
 ## 范围
 
 - 使用用户现有配置：`a-ea7bc9c4`（Codex CLI / `deepseek-flash` / high）与 `a-d211dd68`（OpenCode CLI / `zz-tokenhub/glm-5.3-flash` / high）。两者均启用 `lean_context`。

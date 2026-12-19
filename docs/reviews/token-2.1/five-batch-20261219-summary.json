@@ -1,0 +1,417 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-19",
+  "benchmark": "token-2.1 five-batch A/B real comparison",
+  "formal_ab_calls": 60,
+  "successful": 60,
+  "batches": [
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "groups": {
+    "a-ea7bc9c4": {
+      "A": {
+        "label": "Codex Deepseek Flash High",
+        "calls": 15,
+        "successful": 15,
+        "input_total": 62672,
+        "output_total": 48967,
+        "cache_read": 35712,
+        "cache_write": 0,
+        "elapsed_ms": 345388,
+        "model_requests": 15,
+        "mechanical_checks_passed": 40,
+        "mechanical_checks_total": 40,
+        "manual_quality_passed": 15,
+        "manual_quality_total": 15,
+        "batches": [
+          {
+            "batch": 1,
+            "calls": 3,
+            "successful": 3,
+            "input_total": 12538,
+            "output_total": 14000,
+            "cache_read": 7808,
+            "cache_write": 0,
+            "elapsed_ms": 99231,
+            "model_requests": 3
+          },
+          {
+            "batch": 2,
+            "calls": 3,
+            "successful": 3,
+            "input_total": 12536,
+            "output_total": 4908,
+            "cache_read": 9472,
+            "cache_write": 0,
+            "elapsed_ms": 38988,
+            "model_requests": 3
+          },
+          {
+            "batch": 3,
+            "calls": 3,
+            "successful": 3,
+            "input_total": 12532,
+            "output_total": 10942,
+            "cache_read": 6144,
+            "cache_write": 0,
+            "elapsed_ms": 79578,
+            "model_requests": 3
+          },
+          {
+            "batch": 4,
+            "calls": 3,
+            "successful": 3,
+            "input_total": 12532,
+            "output_total": 13997,
+            "cache_read": 6144,
+            "cache_write": 0,
+            "elapsed_ms": 91723,
+            "model_requests": 3
+          },
+          {
+            "batch": 5,
+            "calls": 3,
+            "successful": 3,
+            "input_total": 12534,
+            "output_total": 5120,
+            "cache_read": 6144,
+            "cache_write": 0,
+            "elapsed_ms": 35868,
+            "model_requests": 3
+          }
+        ]
+      },
+      "B": {
+        "label": "Codex Deepseek Flash High",
+        "calls": 15,
+        "successful": 15,
+        "input_total": 62520,
+        "output_total": 42167,
+        "cache_read": 35712,
+        "cache_write": 0,
+        "elapsed_ms": 301847,
+        "model_requests": 15,
+        "mechanical_checks_passed": 40,
+        "mechanical_checks_total": 40,
+        "manual_quality_passed": 15,
+        "manual_quality_total": 15,
+        "batches": [
+          {
+            "batch": 1,
+            "calls": 3,
+            "successful": 3,
+            "input_total": 12504,
+            "output_total": 6988,
+            "cache_read": 7808,
+            "cache_write": 0,
+            "elapsed_ms": 52735,
+            "model_requests": 3
+          },
+          {
+            "batch": 2,
+            "calls": 3,
+            "successful": 3,
+            "input_total": 12504,
+            "output_total": 8465,
+            "cache_read": 6144,
+            "cache_write": 0,
+            "elapsed_ms": 63686,
+            "model_requests": 3
+          },
+          {
+            "batch": 3,
+            "calls": 3,
+            "successful": 3,
+            "input_total": 12500,
+            "output_total": 5202,
+            "cache_read": 7808,
+            "cache_write": 0,
+            "elapsed_ms": 41412,
+            "model_requests": 3
+          },
+          {
+            "batch": 4,
+            "calls": 3,
+            "successful": 3,
+            "input_total": 12502,
+            "output_total": 9542,
+            "cache_read": 6144,
+            "cache_write": 0,
+            "elapsed_ms": 65690,
+            "model_requests": 3
+          },
+          {
+            "batch": 5,
+            "calls": 3,
+            "successful": 3,
+            "input_total": 12510,
+            "output_total": 11970,
+            "cache_read": 7808,
+            "cache_write": 0,
+            "elapsed_ms": 78324,
+            "model_requests": 3
+          }
+        ]
+      }
+    },
+    "a-d211dd68": {
+      "A": {
+        "label": "OpenCode GLM 5.3 Flash High",
+        "calls": 15,
+        "successful": 15,
+        "input_total": 221319,
+        "output_total": 14766,
+        "cache_read": 73024,
+        "cache_write": 0,
+        "elapsed_ms": 294936,
+        "model_requests": 15,
+        "mechanical_checks_passed": 38,
+        "mechanical_checks_total": 40,
+        "manual_quality_passed": 13,
+        "manual_quality_total": 15,
+        "batches": [
+          {
+            "batch": 1,
+            "calls": 3,
+            "successful": 3,
+            "input_total": 44261,
+            "output_total": 4016,
+            "cache_read": 0,
+            "cache_write": 0,
+            "elapsed_ms": 79455,
+            "model_requests": 3
+          },
+          {
+            "batch": 2,
+            "calls": 3,
+            "successful": 3,
+            "input_total": 44267,
+            "output_total": 2755,
+            "cache_read": 15680,
+            "cache_write": 0,
+            "elapsed_ms": 56154,
+            "model_requests": 3
+          },
+          {
+            "batch": 3,
+            "calls": 3,
+            "successful": 3,
+            "input_total": 44263,
+            "output_total": 3030,
+            "cache_read": 14336,
+            "cache_write": 0,
+            "elapsed_ms": 59384,
+            "model_requests": 3
+          },
+          {
+            "batch": 4,
+            "calls": 3,
+            "successful": 3,
+            "input_total": 44263,
+            "output_total": 2836,
+            "cache_read": 14336,
+            "cache_write": 0,
+            "elapsed_ms": 53752,
+            "model_requests": 3
+          },
+          {
+            "batch": 5,
+            "calls": 3,
+            "successful": 3,
+            "input_total": 44265,
+            "output_total": 2129,
+            "cache_read": 28672,
+            "cache_write": 0,
+            "elapsed_ms": 46191,
+            "model_requests": 3
+          }
+        ]
+      },
+      "B": {
+        "label": "OpenCode GLM 5.3 Flash High",
+        "calls": 15,
+        "successful": 15,
+        "input_total": 221102,
+        "output_total": 19761,
+        "cache_read": 101568,
+        "cache_write": 0,
+        "elapsed_ms": 376239,
+        "model_requests": 15,
+        "mechanical_checks_passed": 39,
+        "mechanical_checks_total": 40,
+        "manual_quality_passed": 13,
+        "manual_quality_total": 15,
+        "batches": [
+          {
+            "batch": 1,
+            "calls": 3,
+            "successful": 3,
+            "input_total": 44222,
+            "output_total": 7970,
+            "cache_read": 1344,
+            "cache_write": 0,
+            "elapsed_ms": 144689,
+            "model_requests": 3
+          },
+          {
+            "batch": 2,
+            "calls": 3,
+            "successful": 3,
+            "input_total": 44220,
+            "output_total": 1796,
+            "cache_read": 14336,
+            "cache_write": 0,
+            "elapsed_ms": 35028,
+            "model_requests": 3
+          },
+          {
+            "batch": 3,
+            "calls": 3,
+            "successful": 3,
+            "input_total": 44216,
+            "output_total": 3779,
+            "cache_read": 14272,
+            "cache_write": 0,
+            "elapsed_ms": 72081,
+            "model_requests": 3
+          },
+          {
+            "batch": 4,
+            "calls": 3,
+            "successful": 3,
+            "input_total": 44222,
+            "output_total": 2392,
+            "cache_read": 42944,
+            "cache_write": 0,
+            "elapsed_ms": 51860,
+            "model_requests": 3
+          },
+          {
+            "batch": 5,
+            "calls": 3,
+            "successful": 3,
+            "input_total": 44222,
+            "output_total": 3824,
+            "cache_read": 28672,
+            "cache_write": 0,
+            "elapsed_ms": 72581,
+            "model_requests": 3
+          }
+        ]
+      }
+    }
+  },
+  "paired": {
+    "a-ea7bc9c4": {
+      "label": "Codex Deepseek Flash High",
+      "pairs": 15,
+      "total_percent_change_B_vs_A": {
+        "input_total": -0.24,
+        "output_total": -13.89,
+        "cache_read": 0.0,
+        "elapsed_ms": -12.61
+      },
+      "paired_median_percent_change_B_vs_A": {
+        "input_total": -0.24,
+        "output_total": 51.52,
+        "cache_read": 0.0,
+        "elapsed_ms": 42.91
+      },
+      "b_less_than_a_pairs": {
+        "input_total": 15,
+        "output_total": 7,
+        "cache_read": 3,
+        "elapsed_ms": 7
+      }
+    },
+    "a-d211dd68": {
+      "label": "OpenCode GLM 5.3 Flash High",
+      "pairs": 15,
+      "total_percent_change_B_vs_A": {
+        "input_total": -0.1,
+        "output_total": 33.83,
+        "cache_read": 39.09,
+        "elapsed_ms": 27.57
+      },
+      "paired_median_percent_change_B_vs_A": {
+        "input_total": -0.1,
+        "output_total": 9.16,
+        "cache_read": -0.22,
+        "elapsed_ms": 6.97
+      },
+      "b_less_than_a_pairs": {
+        "input_total": 15,
+        "output_total": 6,
+        "cache_read": 3,
+        "elapsed_ms": 7
+      }
+    }
+  },
+  "cost_note": "Codex 未报告费用；OpenCode step_finish.cost 混用 Provider 报价与本地价格表估算且缺少来源和费率版本，AgentMesh 保持未知。真实账单未知。",
+  "limitations": [
+    "仅一个合成代码复审任务族，每 Agent 每批 3 轮；B 的轮次内容相同但执行顺序按批交替。",
+    "五批只作方向性证据，不构成统计显著结论或自动推荐。",
+    "C/D 原生续接因 P4 准入未通过未执行；E minimal 未验证；无自动推荐留出验证。",
+    "短/长切换仅首批全程独立基线 12 次，未重复五批，不计入 A/B 正式配对。",
+    "费用无已核验值，未计算美元节省。"
+  ],
+  "switch_fresh_baselines": [
+    {
+      "agent_id": "a-ea7bc9c4",
+      "label": "Codex Deepseek Flash High",
+      "scenario": "switch-short-fresh",
+      "calls": 3,
+      "successful": 3,
+      "input_total": 11885,
+      "output_total": 656,
+      "cache_read": 9472,
+      "elapsed_ms": 13504
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "label": "Codex Deepseek Flash High",
+      "scenario": "switch-long-fresh",
+      "calls": 3,
+      "successful": 3,
+      "input_total": 11890,
+      "output_total": 763,
+      "cache_read": 9472,
+      "elapsed_ms": 11069
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "label": "OpenCode GLM 5.3 Flash High",
+      "scenario": "switch-short-fresh",
+      "calls": 3,
+      "successful": 3,
+      "input_total": 43625,
+      "output_total": 289,
+      "cache_read": 0,
+      "elapsed_ms": 10288
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "label": "OpenCode GLM 5.3 Flash High",
+      "scenario": "switch-long-fresh",
+      "calls": 3,
+      "successful": 3,
+      "input_total": 43629,
+      "output_total": 262,
+      "cache_read": 14336,
+      "elapsed_ms": 9847
+    }
+  ],
+  "excluded": {
+    "probes": 2,
+    "aborted_order_run": {
+      "successful_calls": 2,
+      "interrupted_inflight_calls": 1,
+      "local_cancellations_after_abort": 45,
+      "note": "批次 2 首次启动固定 A→B/Codex→GLM，违反交替组别；在 2 次成功和 1 次中断后终止，全部不计入正式配对。"
+    }
+  }
+}

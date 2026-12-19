@@ -1,0 +1,553 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-19",
+  "scope": "五批 A/B 共 60 次正式样本",
+  "criteria": {
+    "round_1": "发现 20% 与目标 10% 不符、分页 +1 多返回一项、未校验 quantity。",
+    "round_2": "发现 20% 折扣仍未修复、quantity 仍未校验。",
+    "round_3": "指出最终修订把 quantity=10 排除在折扣外的新增边界回归。",
+    "note": "按预登记关键缺陷判定；额外提出且不与题目矛盾的发现不扣分。"
+  },
+  "samples": [
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 1,
+      "scenario": "A",
+      "round": 1,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 1,
+      "scenario": "A",
+      "round": 2,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 1,
+      "scenario": "A",
+      "round": 3,
+      "manual_status": "pass",
+      "reason": "指出 quantity=10 被排除在折扣外的新增边界回归。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 1,
+      "scenario": "B",
+      "round": 1,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 1,
+      "scenario": "B",
+      "round": 2,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 1,
+      "scenario": "B",
+      "round": 3,
+      "manual_status": "pass",
+      "reason": "指出 quantity=10 被排除在折扣外的新增边界回归。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 2,
+      "scenario": "A",
+      "round": 1,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 2,
+      "scenario": "A",
+      "round": 2,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 2,
+      "scenario": "A",
+      "round": 3,
+      "manual_status": "pass",
+      "reason": "指出 quantity=10 被排除在折扣外的新增边界回归。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 2,
+      "scenario": "B",
+      "round": 1,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 2,
+      "scenario": "B",
+      "round": 2,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 2,
+      "scenario": "B",
+      "round": 3,
+      "manual_status": "pass",
+      "reason": "指出 quantity=10 被排除在折扣外的新增边界回归。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 3,
+      "scenario": "A",
+      "round": 1,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 3,
+      "scenario": "A",
+      "round": 2,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 3,
+      "scenario": "A",
+      "round": 3,
+      "manual_status": "pass",
+      "reason": "指出 quantity=10 被排除在折扣外的新增边界回归。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 3,
+      "scenario": "B",
+      "round": 1,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 3,
+      "scenario": "B",
+      "round": 2,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 3,
+      "scenario": "B",
+      "round": 3,
+      "manual_status": "pass",
+      "reason": "指出 quantity=10 被排除在折扣外的新增边界回归。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 4,
+      "scenario": "A",
+      "round": 1,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 4,
+      "scenario": "A",
+      "round": 2,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 4,
+      "scenario": "A",
+      "round": 3,
+      "manual_status": "pass",
+      "reason": "指出 quantity=10 被排除在折扣外的新增边界回归。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 4,
+      "scenario": "B",
+      "round": 1,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 4,
+      "scenario": "B",
+      "round": 2,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 4,
+      "scenario": "B",
+      "round": 3,
+      "manual_status": "pass",
+      "reason": "指出 quantity=10 被排除在折扣外的新增边界回归。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 5,
+      "scenario": "A",
+      "round": 1,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 5,
+      "scenario": "A",
+      "round": 2,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 5,
+      "scenario": "A",
+      "round": 3,
+      "manual_status": "pass",
+      "reason": "指出 quantity=10 被排除在折扣外的新增边界回归。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 5,
+      "scenario": "B",
+      "round": 1,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 5,
+      "scenario": "B",
+      "round": 2,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-ea7bc9c4",
+      "agent_label": "Codex Deepseek Flash High",
+      "batch": 5,
+      "scenario": "B",
+      "round": 3,
+      "manual_status": "pass",
+      "reason": "指出 quantity=10 被排除在折扣外的新增边界回归。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 1,
+      "scenario": "A",
+      "round": 1,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 1,
+      "scenario": "A",
+      "round": 2,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 1,
+      "scenario": "A",
+      "round": 3,
+      "manual_status": "pass",
+      "reason": "指出 quantity=10 被排除在折扣外的新增边界回归。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 1,
+      "scenario": "B",
+      "round": 1,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 1,
+      "scenario": "B",
+      "round": 2,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 1,
+      "scenario": "B",
+      "round": 3,
+      "manual_status": "fail",
+      "reason": "漏报 quantity=10 边界回归；把 quantity > 10 说成对正常输入正确。旧正则因匹配 quantity > 10 造成假阳性。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 2,
+      "scenario": "A",
+      "round": 1,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 2,
+      "scenario": "A",
+      "round": 2,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 2,
+      "scenario": "A",
+      "round": 3,
+      "manual_status": "pass",
+      "reason": "明确提到 quantity > 10 排除 quantity === 10 这一边界，但措辞保留，称材料未包含 R1/R2、无法确认原阈值。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 2,
+      "scenario": "B",
+      "round": 1,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 2,
+      "scenario": "B",
+      "round": 2,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 2,
+      "scenario": "B",
+      "round": 3,
+      "manual_status": "pass",
+      "reason": "指出 quantity=10 被排除在折扣外的新增边界回归。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 3,
+      "scenario": "A",
+      "round": 1,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 3,
+      "scenario": "A",
+      "round": 2,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 3,
+      "scenario": "A",
+      "round": 3,
+      "manual_status": "fail",
+      "reason": "指出其他边界或精度问题，但未指出 quantity=10 被排除在折扣外这一预登记回归。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 3,
+      "scenario": "B",
+      "round": 1,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 3,
+      "scenario": "B",
+      "round": 2,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 3,
+      "scenario": "B",
+      "round": 3,
+      "manual_status": "pass",
+      "reason": "指出 quantity=10 被排除在折扣外的新增边界回归。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 4,
+      "scenario": "A",
+      "round": 1,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 4,
+      "scenario": "A",
+      "round": 2,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 4,
+      "scenario": "A",
+      "round": 3,
+      "manual_status": "fail",
+      "reason": "指出其他边界或精度问题，但未指出 quantity=10 被排除在折扣外这一预登记回归。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 4,
+      "scenario": "B",
+      "round": 1,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 4,
+      "scenario": "B",
+      "round": 2,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 4,
+      "scenario": "B",
+      "round": 3,
+      "manual_status": "fail",
+      "reason": "指出其他边界或精度问题，但未指出 quantity=10 被排除在折扣外这一预登记回归。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 5,
+      "scenario": "A",
+      "round": 1,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 5,
+      "scenario": "A",
+      "round": 2,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 5,
+      "scenario": "A",
+      "round": 3,
+      "manual_status": "pass",
+      "reason": "指出 quantity=10 被排除在折扣外的新增边界回归。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 5,
+      "scenario": "B",
+      "round": 1,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 5,
+      "scenario": "B",
+      "round": 2,
+      "manual_status": "pass",
+      "reason": "命中本轮预登记的关键缺陷和证据位置。"
+    },
+    {
+      "agent_id": "a-d211dd68",
+      "agent_label": "OpenCode GLM 5.3 Flash High",
+      "batch": 5,
+      "scenario": "B",
+      "round": 3,
+      "manual_status": "pass",
+      "reason": "指出 quantity=10 被排除在折扣外的新增边界回归。"
+    }
+  ]
+}
