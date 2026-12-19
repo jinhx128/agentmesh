@@ -59,7 +59,7 @@ export function ConversationQuitDialog() {
   };
   return <Modal opened={ask !== undefined} onClose={() => { if (!working) void answer(false); }} title="有会话正在进行" size="var(--studio-dialog-confirm)" closeOnClickOutside={!working} closeOnEscape={!working} withCloseButton={!working}>
     <Stack>
-      <Text size="sm">退出会停止这些会话里正在执行的成员，会话变为已暂停，之后可以继续。CLI 的 call / run / flow 不受影响。</Text>
+      <Text size="sm">退出会停止这些会话里正在执行的成员，会话变为已暂停，之后可以继续。CLI 的 call / run 不受影响。</Text>
       <Stack gap={4}>{busy.slice(0, 8).map(row => <Text key={`${row.workspaceId}:${row.id}`} size="sm" fw={500} truncate>· {row.title || "未命名会话"}</Text>)}
         {busy.length > 8 && <Text size="xs" c="dimmed">另有 {busy.length - 8} 个会话</Text>}</Stack>
       {error && <Alert color="red">{error}</Alert>}

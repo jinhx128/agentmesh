@@ -1,0 +1,135 @@
+{
+  "root": "/private/tmp/agentmesh-rollback-ha8oc2gl",
+  "packed": "jinhx128-agentmesh-2.1.0.tgz",
+  "candidate_version": "2.1.0",
+  "rollback_version": "2.0.0",
+  "candidate_usage": {
+    "input_total": 14,
+    "output_total": 7,
+    "cache_read": 3,
+    "cache_write": 1,
+    "output_reasoning": 2,
+    "context_peak": 14,
+    "context_last": 14,
+    "window": null,
+    "model_requests": 1,
+    "tools": null,
+    "billed_cost": null,
+    "cost_estimate_usd": null,
+    "currency": null,
+    "source": "provider_events",
+    "cost_source": null,
+    "coverage": {
+      "input_total": "complete",
+      "output_total": "complete",
+      "cache_read": "complete",
+      "cache_write": "complete",
+      "billed_cost": "unknown",
+      "cost_estimate_usd": "unknown"
+    }
+  },
+  "rollback_call_status": "success",
+  "rollback_output": "OK\n",
+  "log": [
+    {
+      "cmd": [
+        "npm",
+        "pack",
+        "--pack-destination",
+        "/private/tmp/agentmesh-rollback-ha8oc2gl"
+      ],
+      "cwd": "/Users/zz/Documents/WebStorm/agentmesh",
+      "returncode": 0,
+      "stdout": "jinhx128-agentmesh-2.1.0.tgz\n",
+      "stderr": "runtime/src/workspaces/git-api.d.ts\nnpm notice 2.1kB dist-node/packages/runtime/src/workspaces/git-api.js\nnpm notice 2.1kB dist-node/packages/runtime/src/workspaces/git-worktree.d.ts\nnpm notice 20.8kB dist-node/packages/runtime/src/workspaces/git-worktree.js\nnpm notice 1.5kB dist-node/packages/runtime/src/workspaces/git.d.ts\nnpm notice 8.5kB dist-node/packages/runtime/src/workspaces/git.js\nnpm notice 633B dist-node/packages/runtime/src/workspaces/identity.d.ts\nnpm notice 3.2kB dist-node/packages/runtime/src/workspaces/identity.js\nnpm notice 418B dist-node/packages/runtime/src/workspaces/ordinary-files.d.ts\nnpm notice 4.3kB dist-node/packages/runtime/src/workspaces/ordinary-files.js\nnpm notice 2.0kB dist-node/packages/runtime/src/workspaces/registry.d.ts\nnpm notice 9.1kB dist-node/packages/runtime/src/workspaces/registry.js\nnpm notice 29.1kB dist-node/packages/sdk/src/client.d.ts\nnpm notice 16.9kB dist-node/packages/sdk/src/client.js\nnpm notice 272B dist-node/packages/sdk/src/discovery.d.ts\nnpm notice 3.5kB dist-node/packages/sdk/src/discovery.js\nnpm notice 12.4kB dist-node/packages/sdk/src/index.d.ts\nnpm notice 48.1kB dist-node/packages/sdk/src/index.js\nnpm notice 79B dist-node/packages/sdk/src/public.d.ts\nnpm notice 79B dist-node/packages/sdk/src/public.js\nnpm notice 29B dist-node/packages/skills/src/index.d.ts\nnpm notice 29B dist-node/packages/skills/src/index.js\nnpm notice 1.8kB dist-node/packages/skills/src/verify.d.ts\nnpm notice 7.0kB dist-node/packages/skills/src/verify.js\nnpm notice 3.4kB package.json\nnpm notice 22.5kB packages/skills/agentmesh-skill/SKILL.md\nnpm notice 949B scripts/prepare-pty.mjs\nnpm notice Tarball Details\nnpm notice name: @jinhx128/agentmesh\nnpm notice version: 2.1.0\nnpm notice filename: jinhx128-agentmesh-2.1.0.tgz\nnpm notice package size: 1.5 MB\nnpm notice unpacked size: 6.1 MB\nnpm notice shasum: 70e4db940e907f15144c2d89952bf7d87bfb0b7c\nnpm notice integrity: sha512-L+hwNpZTEdarz[...]CbYuUmhyzsHlg==\nnpm notice total files: 773\nnpm notice\n"
+    },
+    {
+      "cmd": [
+        "npm",
+        "install",
+        "--prefix",
+        "/private/tmp/agentmesh-rollback-ha8oc2gl/prefix",
+        "--no-audit",
+        "--no-fund",
+        "--silent",
+        "/private/tmp/agentmesh-rollback-ha8oc2gl/jinhx128-agentmesh-2.1.0.tgz"
+      ],
+      "cwd": "/private/tmp/agentmesh-rollback-ha8oc2gl",
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "cmd": [
+        "/private/tmp/agentmesh-rollback-ha8oc2gl/prefix/node_modules/.bin/agentmesh",
+        "--version"
+      ],
+      "cwd": "/private/tmp/agentmesh-rollback-ha8oc2gl",
+      "returncode": 0,
+      "stdout": "2.1.0\n",
+      "stderr": ""
+    },
+    {
+      "cmd": [
+        "/private/tmp/agentmesh-rollback-ha8oc2gl/prefix/node_modules/.bin/agentmesh",
+        "--config",
+        "/private/tmp/agentmesh-rollback-ha8oc2gl/candidate-2.1.0/agents.toml",
+        "call",
+        "--agent",
+        "fixture",
+        "--prompt",
+        "Reply OK",
+        "--json",
+        "--no-record"
+      ],
+      "cwd": "/private/tmp/agentmesh-rollback-ha8oc2gl/candidate-2.1.0/work",
+      "returncode": 0,
+      "stdout": "{\"schema_version\":2,\"call_id\":null,\"status\":\"success\",\"result_status\":null,\"exit_code\":0,\"output\":\"OK\",\"context_profile\":\"full\",\"usage\":{\"input_total\":14,\"output_total\":7,\"cache_read\":3,\"cache_write\":1,\"output_reasoning\":2,\"context_peak\":14,\"context_last\":14,\"window\":null,\"model_requests\":1,\"tools\":null,\"billed_cost\":null,\"cost_estimate_usd\":null,\"currency\":null,\"source\":\"provider_events\",\"cost_source\":null,\"coverage\":{\"input_total\":\"complete\",\"output_total\":\"complete\",\"cache_read\":\"complete\",\"cache_write\":\"complete\",\"billed_cost\":\"unknown\",\"cost_estimate_usd\":\"unknown\"}},\"stderr\":\"\",\"stderr_bytes\":0,\"stderr_truncated\":false}\n",
+      "stderr": "call not recorded; it will not appear in Studio\n"
+    },
+    {
+      "cmd": [
+        "npm",
+        "install",
+        "--prefix",
+        "/private/tmp/agentmesh-rollback-ha8oc2gl/prefix",
+        "--no-audit",
+        "--no-fund",
+        "--silent",
+        "@jinhx128/agentmesh@2.0.0"
+      ],
+      "cwd": "/private/tmp/agentmesh-rollback-ha8oc2gl",
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "cmd": [
+        "/private/tmp/agentmesh-rollback-ha8oc2gl/prefix/node_modules/.bin/agentmesh",
+        "--version"
+      ],
+      "cwd": "/private/tmp/agentmesh-rollback-ha8oc2gl",
+      "returncode": 0,
+      "stdout": "2.0.0\n",
+      "stderr": ""
+    },
+    {
+      "cmd": [
+        "/private/tmp/agentmesh-rollback-ha8oc2gl/prefix/node_modules/.bin/agentmesh",
+        "--config",
+        "/private/tmp/agentmesh-rollback-ha8oc2gl/rollback-2.0.0/agents.toml",
+        "call",
+        "--agent",
+        "fixture",
+        "--prompt",
+        "Reply OK",
+        "--json",
+        "--no-record"
+      ],
+      "cwd": "/private/tmp/agentmesh-rollback-ha8oc2gl/rollback-2.0.0/work",
+      "returncode": 0,
+      "stdout": "{\"schema_version\":2,\"call_id\":null,\"status\":\"success\",\"result_status\":null,\"exit_code\":0,\"output\":\"OK\\n\",\"stderr\":\"\",\"stderr_bytes\":0,\"stderr_truncated\":false}\n",
+      "stderr": "call not recorded; it will not appear in Studio\n"
+    }
+  ]
+}
