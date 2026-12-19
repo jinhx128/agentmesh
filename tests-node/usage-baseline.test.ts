@@ -76,6 +76,7 @@ test("one review stage attempt aggregates every Provider retry or fallback call"
     billed_cost: null, cost_estimate_usd: 0.01, currency: "USD" as const, source: "provider_events" as const, cost_source: "provider_report" as const,
     coverage: { input_total: "complete" as const, output_total: "complete" as const, cache_read: "complete" as const, cache_write: "complete" as const, billed_cost: "unknown" as const, cost_estimate_usd: "complete" as const },
   });
+  assert.equal(combineCallUsage([null, undefined]), undefined);
   const combined = combineCallUsage([usage(100, 10), null, usage(80, 5)])!;
   assert.equal(combined.input_total, null);
   assert.equal(combined.coverage.input_total, "partial");
@@ -90,4 +91,6 @@ test("one review stage attempt aggregates every Provider retry or fallback call"
   assert.equal(complete.model_requests, 2);
   assert.equal(complete.cost_estimate_usd, 0.02);
   assert.equal(complete.cost_source, "provider_report");
+  assert.equal(complete.coverage.input_total, "complete");
+  assert.equal(complete.coverage.output_total, "complete");
 });

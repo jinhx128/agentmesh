@@ -576,5 +576,6 @@ test("prompt dedup hashes raw artifacts and does not collide after identical tru
   writeFileSync(path.join(runDir, "verification.md"), "Verified.");
   const prompt = buildStagePrompt(runDir, "decide", workspace);
   assert.doesNotMatch(prompt, /Identical content already appears in plan\.md/);
+  assert.match(prompt, /AgentMesh omitted middle content/);
   assert.match(prompt, /## Prior Output: execute/);
 });

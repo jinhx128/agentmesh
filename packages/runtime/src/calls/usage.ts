@@ -77,10 +77,10 @@ function jsonLines(text: string): Record<string, unknown>[] | undefined {
 
 /** Combines the Provider calls made inside one recorded stage attempt. */
 export function combineCallUsage(records: Array<CallUsage | null | undefined>): CallUsage | undefined {
-  if (records.length === 0) return undefined;
+  if (records.length === 0 || records.every(value => value == null)) return undefined;
   const usage = emptyUsage("provider_events");
   const complete = (key: keyof CallUsageCoverage) => records.every(value => value?.coverage[key] === "complete");
-  const sum = (key: "input_total" | "output_total" | "cache_read" | "cache_write" | "output_reasoning" | "model_requests" | "cost_estimate_usd") => {
+  const sum = (key: "input_total" | "output_total" | "cache_read" | "cache_write" | "cost_estimate_usd") => {
     if (!complete(key as keyof CallUsageCoverage)) return null;
     return records.reduce((total, value) => total + (value?.[key] as number), 0);
   };

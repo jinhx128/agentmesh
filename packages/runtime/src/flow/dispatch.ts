@@ -985,32 +985,42 @@ async function invokeReviewAgentWithSession(
       writePrompt(runDir, stage, options.cwd, options.agent);
     },
     invokeFresh: async (context) => {
-      const fresh = await invokeFresh(context);
-      lastCall = fresh.call;
-      reviewUsages.push(fresh.call.usage);
-      return fresh;
+      try {
+        const fresh = await invokeFresh(context);
+        lastCall = fresh.call;
+        reviewUsages.push(fresh.call.usage);
+        return fresh;
+      } catch (error) {
+        reviewUsages.push(agentCallOutputFromError(error)?.usage);
+        throw error;
+      }
     },
     invokeStructured: async (session, context) => {
       usedStructuredSessionInvocation = true;
-      const call = await invokeAgentForStageAsync(runDir, stage, options.agent, {
-        configPath: options.configPath,
-        cwd: options.cwd,
-        agentName: options.agent,
-        promptFile: options.promptPath,
-        timeoutSecs: context?.timeoutSecs ?? options.timeoutSecs ?? undefined,
-        session,
-      });
-      lastCall = call;
-      reviewUsages.push(call.usage);
-      const structured = call.structuredSessionResult;
-      return {
-        exitCode: call.exitCode === 0 && !structured?.failure ? 0 : call.exitCode || 1,
-        result: structured ?? { outputText: "", failure: {
-          classification: "invalid_output" as const,
-          message: "provider did not return a structured session result",
-          retryable: false,
-        } },
-      };
+      try {
+        const call = await invokeAgentForStageAsync(runDir, stage, options.agent, {
+          configPath: options.configPath,
+          cwd: options.cwd,
+          agentName: options.agent,
+          promptFile: options.promptPath,
+          timeoutSecs: context?.timeoutSecs ?? options.timeoutSecs ?? undefined,
+          session,
+        });
+        lastCall = call;
+        reviewUsages.push(call.usage);
+        const structured = call.structuredSessionResult;
+        return {
+          exitCode: call.exitCode === 0 && !structured?.failure ? 0 : call.exitCode || 1,
+          result: structured ?? { outputText: "", failure: {
+            classification: "invalid_output" as const,
+            message: "provider did not return a structured session result",
+            retryable: false,
+          } },
+        };
+      } catch (error) {
+        reviewUsages.push(agentCallOutputFromError(error)?.usage);
+        throw error;
+      }
     },
     sessionDependencies: {
       resolveScope: () => scope,
