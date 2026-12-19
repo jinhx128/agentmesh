@@ -32,6 +32,8 @@ test("Claude usage deduplicates one response and keeps cache categories separate
   assert.equal(parsed.usage?.output_total, 40);
   assert.equal(parsed.usage?.model_requests, 1);
   assert.equal(parsed.usage?.cost_estimate_usd, 0.0123);
+  assert.equal(parsed.usage?.source, "provider_events");
+  assert.equal(parsed.usage?.cost_source, "provider_report");
 });
 
 test("incomplete provider reports remain unknown rather than estimated from bytes", () => {
@@ -75,5 +77,39 @@ test("direct Call JSON, stdout file and call record share plain output and measu
       assert.equal(payload.output, "plain answer");
       assert.equal(payload.usage.input_total, 50);
     assert.equal(readFileSync(output, "utf8"), "plain answer");
+  } finally { rmSync(workspace, { recursive: true, force: true }); }
+});
+
+test("invalid structured provider output fails without leaking events or writing the answer file", async () => {
+  const workspace = mkdtempSync(path.join(tmpdir(), "agentmesh-call-invalid-output-"));
+  try {
+    mkdirSync(workspace, { recursive: true });
+    const script = path.join(workspace, "codex-invalid.mjs"), output = path.join(workspace, "answer.md");
+    writeFileSync(script, `#!/usr/bin/env node\nimport fs from 'node:fs'; fs.readFileSync(0,'utf8'); console.log('{"hidden_event":true}');`, { mode: 0o755 });
+    const { runCli, writeConfig } = await import("./helpers/write-side-runtime.js");
+    const config = writeConfig(workspace, `[agents.worker]\nadapter = "codex-cli"\ncommand = ${JSON.stringify(script)}\nargs = []\nmodel = "fixture"\ncapabilities = ["plan"]\n`);
+    const result = runCli(workspace, ["--config", config, "call", "--agent", "worker", "--prompt", "hello", "--output-file", output, "--json"]);
+    assert.notEqual(result.status, 0);
+    const payload = JSON.parse(result.stdout);
+    assert.equal(payload.output, "");
+    assert.doesNotMatch(result.stdout, /hidden_event/);
+    assert.throws(() => readFileSync(output), /ENOENT/);
+  } finally { rmSync(workspace, { recursive: true, force: true }); }
+});
+
+test("timed out structured output is recorded as timeout without writing partial JSON", async () => {
+  const workspace = mkdtempSync(path.join(tmpdir(), "agentmesh-call-timeout-output-"));
+  try {
+    mkdirSync(workspace, { recursive: true });
+    const script = path.join(workspace, "codex-timeout.mjs"), output = path.join(workspace, "answer.md");
+    writeFileSync(script, `#!/usr/bin/env node\nimport fs from 'node:fs'; fs.readFileSync(0,'utf8'); console.log('{"type":"item.completed","item":'); await new Promise(resolve => setTimeout(resolve, 5000));`, { mode: 0o755 });
+    const { runCli, writeConfig } = await import("./helpers/write-side-runtime.js");
+    const config = writeConfig(workspace, `[agents.worker]\nadapter = "codex-cli"\ncommand = ${JSON.stringify(script)}\nargs = []\nmodel = "fixture"\ncapabilities = ["plan"]\n`);
+    const result = runCli(workspace, ["--config", config, "call", "--agent", "worker", "--prompt", "hello", "--timeout-secs", "1", "--output-file", output, "--json"]);
+    assert.notEqual(result.status, 0);
+    const payload = JSON.parse(result.stdout);
+    assert.equal(payload.status, "timeout");
+    assert.equal(payload.output, "");
+    assert.throws(() => readFileSync(output), /ENOENT/);
   } finally { rmSync(workspace, { recursive: true, force: true }); }
 });

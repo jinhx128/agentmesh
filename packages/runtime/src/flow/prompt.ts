@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { BUILTIN_WORKFLOW_IDS, isReleaseGateWorkflow } from "@agentmesh/core";
@@ -429,15 +430,14 @@ export function orderedPriorEvidenceSections(
   for (const prior of nodes.slice(0, Math.max(index, 0))) {
     const artifactFile = stageArtifactFile(status, prior.id);
     const artifactPath = path.join(runDir, artifactFile);
-    const content = existsSync(artifactPath)
-      ? priorArtifactPromptContent(
-        readOptional(artifactPath),
-        artifactFile,
-        prior.type,
-      )
-      : `> Artifact unavailable: ${artifactFile}`;
-    const signature = content.replace(/\s+/g, " ").trim();
-    const duplicateOf = signature.length > 0 ? seenArtifacts.get(signature) : undefined;
+    const rawContent = existsSync(artifactPath) ? readOptional(artifactPath) : undefined;
+    const content = rawContent === undefined
+      ? `> Artifact unavailable: ${artifactFile}`
+      : priorArtifactPromptContent(rawContent, artifactFile, prior.type);
+    const signature = prior.type !== "review" && rawContent?.trim()
+      ? createHash("sha256").update(rawContent).digest("hex")
+      : undefined;
+    const duplicateOf = signature ? seenArtifacts.get(signature) : undefined;
     if (duplicateOf) {
       sections.push(
         `## Prior Output: ${prior.id} (${stageSemanticLabel(prior.type)})`,
@@ -448,7 +448,7 @@ export function orderedPriorEvidenceSections(
         "",
       );
     } else {
-      if (signature.length > 0) seenArtifacts.set(signature, artifactFile);
+      if (signature) seenArtifacts.set(signature, artifactFile);
       sections.push(
         `## Prior Output: ${prior.id} (${stageSemanticLabel(prior.type)})`,
         "",

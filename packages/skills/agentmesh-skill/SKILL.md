@@ -104,6 +104,9 @@ agentmesh call --agent <agent-id> --prompt-file /absolute/question.md --title "æ
   tools, files, and multiple turns, use the workspace conversation commands in
   the boundary section above instead.
 
+- For a bounded analysis, use `--context lean` when the configured Agent supports lean loading. Do not request `minimal` unless the current adapter explicitly advertises it; an unsupported profile must fail before the provider starts.
+- A review that depends on an earlier answer must identify that specific AgentMesh Call. A request for a fresh or independent view must not inherit earlier conclusions. At 2.1.0 the CLI still rejects `--session` and `--resume`; use a new recorded Call until native continuation passes its separate capability and isolation gates.
+
 ## Direct Call Result Ownership
 
 Only the entry agent or workflow that consumes a direct call result may classify it.

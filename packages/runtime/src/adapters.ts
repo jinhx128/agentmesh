@@ -287,7 +287,7 @@ export function runAgentCallWithTiming(options: {
   const agents = loadAgents(options.configPath, cwd);
   const configLoadMs = elapsedMs(configStartedAt);
   const agent = resolveAgent(agents, options.agentName);
-  const prepared = prepareAdapterInvocation(resolveInvokableAgent(agent, cwd), { ...options, ...callerRelativeInvocationFiles(options) });
+  const prepared = prepareAdapterInvocation(resolveInvokableAgent(agent, cwd), { ...options, ...callerRelativeInvocationFiles(options), collectUsage: false });
   const command = prepared.command;
   const stdin = prepared.stdin;
   const captureStdout = prepared.captureStdout;
@@ -365,7 +365,8 @@ export async function runAgentCallAsync(options: {
     const timing = (first?: number) => ({ config_load_ms: configLoadMs, adapter_spawn_ms: elapsedMs(spawnStartedAt), ...(first === undefined ? {} : { first_output_ms: first }), agent_total_ms: elapsedMs(totalStartedAt), total_ms: elapsedMs(totalStartedAt) });
     try {
       const rawResult = await runWindowsCallAsync({ command: prepared.command, cwd, stdin: prepared.stdin, captureStdout: !options.session && prepared.captureStdout, outputFile: prepared.outputFile, deferCapturedOutput: Boolean(prepared.usageOutputFormat), timeoutMs: timeoutSecsToMs(options.timeoutSecs) ?? null, stdio: { stdin: prepared.stdin === undefined ? "inherit" : "pipe", stdout: "pipe", stderr: "pipe" } }, buildAgentProcessEnv({ ...prepared.env, ...(options.idempotencyKey ? { AGENTMESH_INTERNAL_IDEMPOTENCY_KEY: options.idempotencyKey } : {}) }, { adapterId: prepared.adapterId }));
-      const result = normalizeProviderOutput(rawResult, prepared.usageOutputFormat, prepared.outputFile);
+      const result = normalizeProviderOutput(rawResult, prepared.usageOutputFormat, prepared.outputFile, rawResult.exitCode === 0 && !rawResult.timedOut);
+      if (result.structuredOutputInvalid) throw new AgentCallError(new Error("provider produced invalid structured output"), timing(result.firstOutputMs), result);
       if (result.timedOut) throw new AgentCallError(new Error(`agent invocation timed out after ${options.timeoutSecs}s`), timing(result.firstOutputMs), result);
       const sessionUsageFormat = adapterUsageFormat(agent.adapter);
       const sessionUsage = options.session && sessionUsageFormat ? parseUsageOutput(sessionUsageFormat, result.stdout ?? "").usage : undefined;
@@ -391,7 +392,8 @@ export async function runAgentCallAsync(options: {
     assertInvocationActive(signal);
     if (outcome.process.cancelled) throw new Error("agent invocation cancelled");
     const { stdout, stderr, timedOut, exitCode } = outcome.process;
-    const normalized = normalizeProviderOutput({ stdout, stderr, timedOut }, prepared.usageOutputFormat, prepared.outputFile);
+    const normalized = normalizeProviderOutput({ stdout, stderr, timedOut, exitCode: exitCode ?? 1 }, prepared.usageOutputFormat, prepared.outputFile, exitCode === 0 && !timedOut && !outcome.error);
+    if (normalized.structuredOutputInvalid) throw new AgentCallError(new Error("provider produced invalid structured output"), timing(), normalized);
     if (normalized.timedOut || outcome.error) throw new AgentCallError(new Error(normalized.timedOut ? `agent invocation timed out after ${options.timeoutSecs}s` : outcome.error), timing(), normalized);
     const structuredSessionResult = options.session ? parseAdapterStructuredSessionResult(agent.adapter, { exitCode: exitCode ?? 1, stdout, stderr, timedOut }) : undefined;
     const sessionUsageFormat = adapterUsageFormat(agent.adapter);
@@ -406,18 +408,20 @@ export async function runAgentCallAsync(options: {
   }
 }
 
-function normalizeProviderOutput<T extends { stdout?: string; stderr?: string; timedOut?: boolean }>(
+function normalizeProviderOutput<T extends { stdout?: string; stderr?: string; timedOut?: boolean; exitCode?: number }>(
   output: T,
   format: ReturnType<typeof prepareAdapterInvocation>["usageOutputFormat"],
-  outputFile?: string,
-): T & { usage?: CallUsage } {
+  outputFile: string | undefined,
+  succeeded: boolean,
+): T & { usage?: CallUsage; structuredOutputInvalid?: boolean } {
   if (!format || output.stdout === undefined) return output;
   const parsed = parseUsageOutput(format, output.stdout);
-  if (outputFile) writeFileAtomic(outputFile, parsed.outputText ?? output.stdout);
+  if (succeeded && parsed.outputText !== undefined && outputFile) writeFileAtomic(outputFile, parsed.outputText);
   return {
     ...output,
-    ...(parsed.outputText !== undefined ? { stdout: parsed.outputText } : {}),
+    stdout: parsed.outputText,
     ...(parsed.usage ? { usage: parsed.usage } : {}),
+    ...(succeeded && parsed.outputText === undefined ? { structuredOutputInvalid: true } : {}),
   };
 }
 

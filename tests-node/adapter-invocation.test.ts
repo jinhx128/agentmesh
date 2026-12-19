@@ -929,7 +929,7 @@ test("all built-in CLI calls and readiness probes isolate host auth and preserve
   Object.assign(process.env, inherited);
   try {
     const command = path.join(workspace, "provider.cjs");
-    const writeProbe = (route: string | undefined, token: string | undefined) => writeFileSync(command, [
+    const writeProbe = (route: string | undefined, token: string | undefined, adapter: string) => writeFileSync(command, [
       `#!${process.execPath}`,
       "const assert = require('node:assert/strict');",
       "assert.equal(process.env.CLAUDECODE, undefined);",
@@ -938,7 +938,13 @@ test("all built-in CLI calls and readiness probes isolate host auth and preserve
       `assert.equal(process.env.ANTHROPIC_BASE_URL, ${JSON.stringify(route)});`,
       `assert.equal(process.env.ANTHROPIC_AUTH_TOKEN, ${JSON.stringify(token)});`,
       "assert.equal(process.env.CURSOR_API_KEY, 'user-cursor-key');",
-      "console.log('OK');",
+      `if (${JSON.stringify(adapter)} === 'codex-cli' && process.argv.includes('--json')) {`,
+      "console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'OK'}}));",
+      "console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:2,output_tokens:1}}));",
+      `} else if (${JSON.stringify(adapter)} === 'claude-code-cli' && process.argv.includes('stream-json')) {`,
+      "console.log(JSON.stringify({type:'assistant',message:{id:'m1',usage:{input_tokens:2,output_tokens:1}}}));",
+      "console.log(JSON.stringify({type:'result',is_error:false,result:'OK'}));",
+      "} else console.log('OK');",
     ].join("\n"), { mode: 0o755 });
 
     for (const adapter of ["command", "claude-code-cli", "codex-cli", "opencode-cli", "antigravity-cli"]) {
@@ -952,6 +958,7 @@ test("all built-in CLI calls and readiness probes isolate host auth and preserve
           mode === "explicit" ? "https://agent-provider.invalid"
             : adapter === "claude-code-cli" && mode === "inherited-no-key" ? undefined : inherited.ANTHROPIC_BASE_URL,
           mode === "explicit" ? "agent-token" : process.env.ANTHROPIC_AUTH_TOKEN,
+          adapter,
         );
         const agent = {
           id: "isolated", label: "Isolated", adapter, command,

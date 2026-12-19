@@ -23,6 +23,7 @@ export interface CallUsage {
   cost_estimate_usd: number | null;
   currency: "USD" | null;
   source: "provider_events" | "provider_report";
+  cost_source: "provider_report" | null;
   coverage: CallUsageCoverage;
 }
 
@@ -51,7 +52,7 @@ function emptyUsage(source: CallUsage["source"]): CallUsage {
     input_total: null, output_total: null, cache_read: null, cache_write: null,
     output_reasoning: null, context_peak: null, context_last: null, window: null,
     model_requests: null, tools: null, billed_cost: null, cost_estimate_usd: null, currency: null,
-    source, coverage: unknownCoverage(),
+    source, cost_source: null, coverage: unknownCoverage(),
   };
 }
 
@@ -138,7 +139,7 @@ function parseClaude(records: Record<string, unknown>[]): ParsedProviderOutput {
     usage.cost_estimate_usd = result.total_cost_usd;
     usage.currency = "USD";
     usage.coverage.cost_estimate_usd = "complete";
-    usage.source = "provider_report";
+    usage.cost_source = "provider_report";
   }
   return { outputText, usage };
 }

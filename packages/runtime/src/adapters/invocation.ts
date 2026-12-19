@@ -30,6 +30,7 @@ export interface AdapterInvocationAgent {
 
 export interface AdapterInvocationOptions {
   prompt?: string;
+  collectUsage?: boolean;
   promptFile?: string;
   outputFile?: string;
   workspace?: string;
@@ -220,7 +221,9 @@ function prepareAiCliInvocation(
   const command = [agent.command, ...agent.args, ...modelArgs(adapterId, agent), ...leanArgs];
   if (adapterId === "claude-code-cli") command.push(...claudeCallTools(agent.args));
   let usageOutputFormat: UsageOutputFormat | undefined;
-  if (adapterId === "codex-cli" && !agent.args.includes("--json")) {
+  if (options.collectUsage === false) {
+    // Synchronous interactive calls preserve their original plain-text contract.
+  } else if (adapterId === "codex-cli" && !agent.args.includes("--json")) {
     command.push("--json");
     usageOutputFormat = "codex-jsonl";
   } else if (adapterId === "claude-code-cli" && !agent.args.some(arg => arg === "--output-format" || arg.startsWith("--output-format="))) {

@@ -526,3 +526,28 @@ test("prompt assembly suppresses identical prior evidence while retaining proven
   assert.match(prompt, /Identical content already appears in plan\.md/);
   assert.match(prompt, /## Prior Output: execute \(Handoff\)/);
 });
+
+test("prompt assembly keeps each independent review artifact even when their bodies match", () => {
+  const workspace = makeWorkspace();
+  test.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const runDir = path.join(workspace, ".agentmesh", "runs", "review-no-dedup");
+  mkdirSync(runDir, { recursive: true });
+  writeFileSync(path.join(runDir, "status.json"), JSON.stringify({
+    schema_version: 2, run_id: "review-no-dedup", workflow: "review-no-dedup",
+    stages: ["review", "review", "decide"], stage_nodes: [
+      { id: "review", type: "review", occurrence: 1 }, { id: "review_2", type: "review", occurrence: 2 },
+      { id: "decide", type: "decide", occurrence: 1 },
+    ], stage_assignments: { review: ["opus"], review_2: ["deepseek"], decide: ["current"] },
+    run_status: "awaiting_current", current_stage: "decide",
+    stage_status: { review: "completed", review_2: "completed", decide: "planned" },
+    stage_attempts: {}, user_gate: false,
+  }));
+  writeFileSync(path.join(runDir, "request.md"), "# Request\n\nIndependent reviews.\n");
+  writeFileSync(path.join(runDir, "assignment.toml"), "");
+  const finding = "No blocking findings. Evidence: all checks passed.\n";
+  writeFileSync(path.join(runDir, "findings.md"), finding);
+  writeFileSync(path.join(runDir, "findings_2.md"), finding);
+  const prompt = buildStagePrompt(runDir, "decide", workspace);
+  assert.equal(prompt.match(/No blocking findings\. Evidence: all checks passed\./g)?.length, 2);
+  assert.doesNotMatch(prompt, /Identical content already appears in findings\.md/);
+});
