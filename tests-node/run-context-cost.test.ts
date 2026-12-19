@@ -26,10 +26,13 @@ test("workflow prompt cost control removes exact duplicate bodies and keeps inde
   writeFileSync(path.join(runDir, "plan.md"), shared);
   writeFileSync(path.join(runDir, "handoff.md"), shared);
   writeFileSync(path.join(runDir, "findings.md"), "# Findings\n\nNo blocking defect.\n");
-  writeFileSync(path.join(runDir, "reviews-opus.md"), "# Findings\n\nNo blocking defect.\n");
-  writeFileSync(path.join(runDir, "reviews-deepseek.md"), "# Findings\n\nNo blocking defect.\n");
+  mkdirSync(path.join(runDir, "reviews"), { recursive: true });
+  writeFileSync(path.join(runDir, "reviews", "opus.md"), "Opus independent source: no blocking defect.\n");
+  writeFileSync(path.join(runDir, "reviews", "deepseek.md"), "DeepSeek independent source: no blocking defect.\n");
   const prompt = buildStagePrompt(runDir, "decide", workspace);
   assert.equal(prompt.match(/Verification evidence: all 42 cases passed\./g)?.length, 1);
   assert.match(prompt, /Identical content already appears in plan\.md/);
   assert.match(prompt, /Prior Output: review/);
+  assert.equal(prompt.match(/Opus independent source: no blocking defect\./g)?.length, 1);
+  assert.equal(prompt.match(/DeepSeek independent source: no blocking defect\./g)?.length, 1);
 });

@@ -22,7 +22,7 @@ export interface CallUsage {
   billed_cost: number | null;
   cost_estimate_usd: number | null;
   currency: "USD" | null;
-  source: "provider_events" | "provider_report";
+  source: "provider_events";
   cost_source: "provider_report" | null;
   coverage: CallUsageCoverage;
 }
@@ -74,6 +74,41 @@ function jsonLines(text: string): Record<string, unknown>[] | undefined {
  * Reads only documented provider output. Unrecognized or incomplete usage is
  * exposed as unknown; the answer text is left intact when parsing cannot prove it.
  */
+
+/** Combines the Provider calls made inside one recorded stage attempt. */
+export function combineCallUsage(records: Array<CallUsage | null | undefined>): CallUsage | undefined {
+  if (records.length === 0) return undefined;
+  const usage = emptyUsage("provider_events");
+  const complete = (key: keyof CallUsageCoverage) => records.every(value => value?.coverage[key] === "complete");
+  const sum = (key: "input_total" | "output_total" | "cache_read" | "cache_write" | "output_reasoning" | "model_requests" | "cost_estimate_usd") => {
+    if (!complete(key as keyof CallUsageCoverage)) return null;
+    return records.reduce((total, value) => total + (value?.[key] as number), 0);
+  };
+  usage.input_total = sum("input_total");
+  usage.output_total = sum("output_total");
+  usage.cache_read = complete("cache_read") ? sum("cache_read") : null;
+  usage.cache_write = complete("cache_write") ? sum("cache_write") : null;
+  usage.output_reasoning = records.every(value => value?.output_reasoning !== null && value?.output_reasoning !== undefined)
+    ? records.reduce((total, value) => total + value!.output_reasoning!, 0) : null;
+  usage.model_requests = records.every(value => value?.model_requests !== null && value?.model_requests !== undefined)
+    ? records.reduce((total, value) => total + value!.model_requests!, 0) : null;
+  usage.cost_estimate_usd = sum("cost_estimate_usd");
+  usage.cost_source = complete("cost_estimate_usd") && records.every(value => value?.cost_source === "provider_report") ? "provider_report" : null;
+  usage.currency = usage.cost_estimate_usd !== null ? "USD" : null;
+  usage.coverage.input_total = complete("input_total") ? "complete" : records.some(value => value?.coverage.input_total === "complete") ? "partial" : "unknown";
+  usage.coverage.output_total = complete("output_total") ? "complete" : records.some(value => value?.coverage.output_total === "complete") ? "partial" : "unknown";
+  for (const key of ["cache_read", "cache_write"] as const) {
+    usage.coverage[key] = complete(key) ? "complete" : records.some(value => value?.coverage[key] === "complete") ? "partial" : "unknown";
+  }
+  usage.coverage.cost_estimate_usd = complete("cost_estimate_usd") ? "complete" : records.some(value => value?.coverage.cost_estimate_usd === "complete") ? "partial" : "unknown";
+  const peaks = records.map(value => value?.context_peak).filter((value): value is number => value !== null && value !== undefined);
+  usage.context_peak = peaks.length ? Math.max(...peaks) : null;
+  const last = [...records].reverse().find(value => value?.context_last !== null && value?.context_last !== undefined);
+  usage.context_last = last?.context_last ?? null;
+  usage.window = last?.window ?? null;
+  return usage;
+}
+
 export function parseUsageOutput(format: UsageOutputFormat, stdout: string): ParsedProviderOutput {
   const records = jsonLines(stdout);
   if (!records) return {};

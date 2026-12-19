@@ -171,7 +171,7 @@ function status(args: string[]): number {
   console.log(`Run: ${value.run_id}`); console.log(`Title: ${value.title ?? "-"}`); console.log(`Run Status: ${value.run_status}`);
   console.log(`Current Node: ${value.current_stage ?? "(none)"}`); console.log(`Nodes: ${nodes.join(", ")}`);
   console.log(`Completed: ${nodes.filter((id) => value.stage_status[id] === "completed").join(", ") || "(none)"}`);
-  console.log(`Usage: ${usage.input_coverage === "complete" && usage.input_total !== null && usage.output_total !== null ? `${usage.input_total} input, ${usage.output_total} output` : `partial (${usage.measured_attempts}/${usage.attempts} attempts measured)`}`);
+  console.log(`Usage: ${usage.input_coverage === "complete" && usage.input_total !== null && usage.output_total !== null ? `${usage.input_total} input, ${usage.output_total} output` : `partial (${usage.measured_attempts}/${usage.recorded_attempts} recorded stage attempts measured)`}`);
   return 0;
 }
 

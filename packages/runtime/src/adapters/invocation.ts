@@ -222,7 +222,7 @@ function prepareAiCliInvocation(
   if (adapterId === "claude-code-cli") command.push(...claudeCallTools(agent.args));
   let usageOutputFormat: UsageOutputFormat | undefined;
   if (options.collectUsage === false) {
-    // Synchronous interactive calls preserve their original plain-text contract.
+    // Callers explicitly opting out keep the original plain-text contract.
   } else if (adapterId === "codex-cli" && !agent.args.includes("--json")) {
     command.push("--json");
     usageOutputFormat = "codex-jsonl";

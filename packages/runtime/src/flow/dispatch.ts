@@ -23,7 +23,7 @@ import {
   type AgentCallResult,
   type AgentCallRuntimeTiming,
 } from "../adapters.js";
-import type { CallUsage } from "../calls/usage.js";
+import { combineCallUsage, type CallUsage } from "../calls/usage.js";
 import {
   lookupRuntimeAdapter,
   runtimeAdapterSupportsStructuredSessions,
@@ -971,6 +971,7 @@ async function invokeReviewAgentWithSession(
     return { exitCode: result.exitCode, outputText: result.stdout ?? "", call: result };
   };
   let lastCall: AgentCallResult | undefined;
+  const reviewUsages: Array<CallUsage | null | undefined> = [];
   let usedStructuredSessionInvocation = false;
   const result = await invokeReviewerWithSession(runDir, {
     effectiveMode: status.resolved_reviewer_session_policy?.effective_mode ?? "independent",
@@ -986,6 +987,7 @@ async function invokeReviewAgentWithSession(
     invokeFresh: async (context) => {
       const fresh = await invokeFresh(context);
       lastCall = fresh.call;
+      reviewUsages.push(fresh.call.usage);
       return fresh;
     },
     invokeStructured: async (session, context) => {
@@ -999,6 +1001,7 @@ async function invokeReviewAgentWithSession(
         session,
       });
       lastCall = call;
+      reviewUsages.push(call.usage);
       const structured = call.structuredSessionResult;
       return {
         exitCode: call.exitCode === 0 && !structured?.failure ? 0 : call.exitCode || 1,
@@ -1110,7 +1113,7 @@ async function invokeReviewAgentWithSession(
     ...(result.timedOut === undefined
       ? call?.timedOut === undefined ? {} : { timedOut: call.timedOut }
       : { timedOut: result.timedOut }),
-    usage: call?.usage,
+    usage: combineCallUsage(reviewUsages),
     session: reviewerSessionAttemptFields(result.session),
   };
 }

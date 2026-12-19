@@ -3,6 +3,7 @@ import test from "node:test";
 import { parseUsageOutput } from "../packages/runtime/src/calls/usage.js";
 import { claudeCallUsage, claudeSpend, noteClaudeCall } from "../packages/runtime/src/conversations/native/usage.js";
 import { summarizeRunUsage } from "../packages/runtime/src/flow/usage-summary.js";
+import { combineCallUsage } from "../packages/runtime/src/calls/usage.js";
 
 test("direct Claude usage uses the same cumulative and cached-token rules as conversation turns", () => {
   const messages = [
@@ -45,7 +46,48 @@ test("Run summaries keep observed attempts separate from a complete total", () =
     coverage: { input_total: "complete" as const, output_total: "complete" as const, cache_read: "unknown" as const, cache_write: "unknown" as const, billed_cost: "unknown" as const, cost_estimate_usd: "unknown" as const },
   });
   assert.deepEqual(
-    { attempts: 2, measured: 1, total: null, coverage: "partial" },
-    (() => { const value = summarizeRunUsage({ plan: [{ usage: complete(10, 2) }, { usage: undefined }] }); return { attempts: value.attempts, measured: value.measured_attempts, total: value.input_total, coverage: value.input_coverage }; })(),
+    { recorded_attempts: 2, measured: 1, total: null, coverage: "partial" },
+    (() => { const value = summarizeRunUsage({ plan: [{ usage: complete(10, 2) }, { usage: undefined }] }); return { recorded_attempts: value.recorded_attempts, measured: value.measured_attempts, total: value.input_total, coverage: value.input_coverage }; })(),
   );
+});
+
+
+test("failed and retried attempts each add their measured consumption while unstarted attempts remain unmeasured rows", () => {
+  const usage = (input: number, output: number) => ({
+    input_total: input, output_total: output, cache_read: null, cache_write: null, output_reasoning: null,
+    context_peak: null, context_last: null, window: null, model_requests: 1, tools: null,
+    billed_cost: null, cost_estimate_usd: null, currency: null, source: "provider_events" as const, cost_source: null,
+    coverage: { input_total: "complete" as const, output_total: "complete" as const, cache_read: "unknown" as const, cache_write: "unknown" as const, billed_cost: "unknown" as const, cost_estimate_usd: "unknown" as const },
+  });
+  const value = summarizeRunUsage({ plan: [{ status: "failed", usage: usage(40, 4) }, { status: "completed", usage: usage(60, 6) }, { status: "not_spawned" }] });
+  assert.equal(value.recorded_attempts, 3);
+  assert.equal(value.measured_attempts, 2);
+  assert.equal(value.input_total, null, "an unmeasured row prevents a whole-run complete total");
+  assert.equal(value.input_coverage, "partial");
+  const allMeasured = summarizeRunUsage({ plan: [{ status: "failed", usage: usage(40, 4) }, { status: "completed", usage: usage(60, 6) }] });
+  assert.equal(allMeasured.input_total, 100);
+  assert.equal(allMeasured.output_total, 10);
+});
+
+test("one review stage attempt aggregates every Provider retry or fallback call", () => {
+  const usage = (input: number, output: number) => ({
+    input_total: input, output_total: output, cache_read: 2, cache_write: 1, output_reasoning: null,
+    context_peak: input, context_last: input, window: 1000, model_requests: 1, tools: null,
+    billed_cost: null, cost_estimate_usd: 0.01, currency: "USD" as const, source: "provider_events" as const, cost_source: "provider_report" as const,
+    coverage: { input_total: "complete" as const, output_total: "complete" as const, cache_read: "complete" as const, cache_write: "complete" as const, billed_cost: "unknown" as const, cost_estimate_usd: "complete" as const },
+  });
+  const combined = combineCallUsage([usage(100, 10), null, usage(80, 5)])!;
+  assert.equal(combined.input_total, null);
+  assert.equal(combined.coverage.input_total, "partial");
+  assert.equal(combined.model_requests, null);
+  assert.equal(combined.context_peak, 100);
+  assert.equal(combined.context_last, 80);
+  assert.equal(combined.cost_estimate_usd, null);
+  assert.equal(combined.cost_source, null);
+  const complete = combineCallUsage([usage(100, 10), usage(80, 5)])!;
+  assert.equal(complete.input_total, 180);
+  assert.equal(complete.output_total, 15);
+  assert.equal(complete.model_requests, 2);
+  assert.equal(complete.cost_estimate_usd, 0.02);
+  assert.equal(complete.cost_source, "provider_report");
 });

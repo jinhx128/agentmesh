@@ -1,7 +1,7 @@
 import type { CallUsage } from "../calls/usage.js";
 
 export interface RunUsageSummary {
-  attempts: number;
+  recorded_attempts: number;
   measured_attempts: number;
   input_total: number | null;
   output_total: number | null;
@@ -25,7 +25,13 @@ function total(values: Array<CallUsage | null | undefined>, key: "input_total" |
   return values.reduce((sum, value) => sum + (value![key] as number), 0);
 }
 
-/** A partial subtotal is never promoted to a whole-run total. */
+/**
+ * Recorded attempts are durable stage attempt rows. Each row may contain zero
+ * Provider starts or several in-attempt retry/fallback calls aggregated into
+ * one usage object. Failed and retried rows remain in the total because every
+ * reported Provider call consumed work. A partial subtotal never becomes a
+ * whole-run total.
+ */
 export function summarizeRunUsage(stageAttempts: Record<string, Attempt[]>): RunUsageSummary {
   const attempts = Object.values(stageAttempts).flat();
   const usages = attempts.map(attempt => attempt.usage);
@@ -33,7 +39,7 @@ export function summarizeRunUsage(stageAttempts: Record<string, Attempt[]>): Run
   const inputCoverage = coverage(usages, "input_total");
   const outputCoverage = coverage(usages, "output_total");
   return {
-    attempts: attempts.length,
+    recorded_attempts: attempts.length,
     measured_attempts: measured,
     input_total: total(usages, "input_total", "input_total"),
     output_total: total(usages, "output_total", "output_total"),

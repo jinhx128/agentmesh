@@ -534,7 +534,7 @@ test("prompt assembly keeps each independent review artifact even when their bod
   mkdirSync(runDir, { recursive: true });
   writeFileSync(path.join(runDir, "status.json"), JSON.stringify({
     schema_version: 2, run_id: "review-no-dedup", workflow: "review-no-dedup",
-    stages: ["review", "review", "decide"], stage_nodes: [
+    stages: ["review", "review_2", "decide"], stage_nodes: [
       { id: "review", type: "review", occurrence: 1 }, { id: "review_2", type: "review", occurrence: 2 },
       { id: "decide", type: "decide", occurrence: 1 },
     ], stage_assignments: { review: ["opus"], review_2: ["deepseek"], decide: ["current"] },
@@ -550,4 +550,31 @@ test("prompt assembly keeps each independent review artifact even when their bod
   const prompt = buildStagePrompt(runDir, "decide", workspace);
   assert.equal(prompt.match(/No blocking findings\. Evidence: all checks passed\./g)?.length, 2);
   assert.doesNotMatch(prompt, /Identical content already appears in findings\.md/);
+});
+
+
+test("prompt dedup hashes raw artifacts and does not collide after identical truncation", () => {
+  const workspace = makeWorkspace();
+  test.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const runDir = path.join(workspace, ".agentmesh", "runs", "truncated-dedup");
+  mkdirSync(runDir, { recursive: true });
+  writeFileSync(path.join(runDir, "status.json"), JSON.stringify({
+    schema_version: 2, run_id: "truncated-dedup", workflow: "truncated-dedup",
+    stages: ["plan", "execute", "verify", "decide"], stage_nodes: [
+      { id: "plan", type: "plan", occurrence: 1 }, { id: "execute", type: "execute", occurrence: 1 },
+      { id: "verify", type: "verify", occurrence: 1 }, { id: "decide", type: "decide", occurrence: 1 },
+    ], stage_assignments: { plan: ["current"], execute: ["current"], verify: ["current"], decide: ["current"] },
+    run_status: "awaiting_current", current_stage: "decide",
+    stage_status: { plan: "completed", execute: "completed", verify: "completed", decide: "planned" },
+    stage_attempts: {}, user_gate: false,
+  }));
+  writeFileSync(path.join(runDir, "request.md"), "# Request\n\nDifferent middles.\n");
+  writeFileSync(path.join(runDir, "assignment.toml"), "");
+  const head = "A".repeat(4_000), tail = "Z".repeat(3_000);
+  writeFileSync(path.join(runDir, "plan.md"), `${head}PLAN-UNIQUE-MIDDLE${tail}`);
+  writeFileSync(path.join(runDir, "handoff.md"), `${head}EXEC-UNIQUE-MIDDLE${tail}`);
+  writeFileSync(path.join(runDir, "verification.md"), "Verified.");
+  const prompt = buildStagePrompt(runDir, "decide", workspace);
+  assert.doesNotMatch(prompt, /Identical content already appears in plan\.md/);
+  assert.match(prompt, /## Prior Output: execute/);
 });

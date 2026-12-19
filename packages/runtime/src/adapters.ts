@@ -417,6 +417,8 @@ function normalizeProviderOutput<T extends { stdout?: string; stderr?: string; t
   if (!format || output.stdout === undefined) return output;
   const parsed = parseUsageOutput(format, output.stdout);
   if (succeeded && parsed.outputText !== undefined && outputFile) writeFileAtomic(outputFile, parsed.outputText);
+  // Event streams are transport, not an answer. Drop unparseable raw stdout
+  // on failures and timeouts as well, so diagnostics cannot leak provider JSON.
   return {
     ...output,
     stdout: parsed.outputText,
