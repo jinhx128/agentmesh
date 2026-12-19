@@ -27,10 +27,11 @@ export interface CallUsage {
   coverage: CallUsageCoverage;
 }
 
-export type UsageOutputFormat = "codex-jsonl" | "claude-stream-json";
+export type UsageOutputFormat = "codex-jsonl" | "claude-stream-json" | "opencode-json";
 export function adapterUsageFormat(adapterId: string): UsageOutputFormat | undefined {
   if (adapterId === "codex-cli") return "codex-jsonl";
   if (adapterId === "claude-code-cli") return "claude-stream-json";
+  if (adapterId === "opencode-cli") return "opencode-json";
   return undefined;
 }
 
@@ -112,7 +113,9 @@ export function combineCallUsage(records: Array<CallUsage | null | undefined>): 
 export function parseUsageOutput(format: UsageOutputFormat, stdout: string): ParsedProviderOutput {
   const records = jsonLines(stdout);
   if (!records) return {};
-  return format === "codex-jsonl" ? parseCodex(records) : parseClaude(records);
+  if (format === "codex-jsonl") return parseCodex(records);
+  if (format === "claude-stream-json") return parseClaude(records);
+  return parseOpenCode(records);
 }
 
 function parseCodex(records: Record<string, unknown>[]): ParsedProviderOutput {
@@ -134,6 +137,36 @@ function parseCodex(records: Record<string, unknown>[]): ParsedProviderOutput {
   }
   const reasoning = reports.map(entry => (entry as Record<string, unknown>).reasoning_output_tokens);
   if (reasoning.every(count)) usage.output_reasoning = (reasoning as number[]).reduce((sum, value) => sum + value, 0);
+  return { outputText, usage };
+}
+
+function parseOpenCode(records: Record<string, unknown>[]): ParsedProviderOutput {
+  const textParts = records.filter(entry => entry.type === "text" && record(entry.part) && entry.part.type === "text" && typeof entry.part.text === "string");
+  const outputText = textParts.length ? textParts.map(entry => (entry.part as { text: string }).text).join("\n") : undefined;
+  const finishes = records.filter(entry => entry.type === "step_finish" && record(entry.part));
+  if (finishes.length === 0) return { outputText };
+  const values: Array<{ input: number; cachedRead: number; cachedWrite: number; output: number; reasoning: number; cost: number; context: number }> = [];
+  for (const entry of finishes) {
+    const part = entry.part as Record<string, unknown>, tokens = part.tokens;
+    if (!record(tokens) || !record(tokens.cache) || !count(tokens.input) || !count(tokens.output) || !count(tokens.reasoning)
+      || !count(tokens.cache.read) || !count(tokens.cache.write) || !amount(part.cost)) break;
+    values.push({ input: tokens.input, cachedRead: tokens.cache.read, cachedWrite: tokens.cache.write, output: tokens.output, reasoning: tokens.reasoning, cost: part.cost,
+      context: tokens.input + tokens.cache.read + tokens.cache.write });
+  }
+  if (values.length !== finishes.length) return { outputText };
+  const usage = emptyUsage("provider_events");
+  usage.input_total = values.reduce((sum, value) => sum + value.context, 0);
+  usage.output_total = values.reduce((sum, value) => sum + value.output, 0);
+  usage.cache_read = values.reduce((sum, value) => sum + value.cachedRead, 0);
+  usage.cache_write = values.reduce((sum, value) => sum + value.cachedWrite, 0);
+  usage.output_reasoning = values.reduce((sum, value) => sum + value.reasoning, 0);
+  usage.context_peak = Math.max(...values.map(value => value.context));
+  usage.context_last = values.at(-1)!.context;
+  usage.model_requests = values.length;
+  usage.cost_estimate_usd = values.reduce((sum, value) => sum + value.cost, 0);
+  usage.cost_source = "provider_report";
+  usage.currency = "USD";
+  usage.coverage.input_total = usage.coverage.output_total = usage.coverage.cache_read = usage.coverage.cache_write = usage.coverage.cost_estimate_usd = "complete";
   return { outputText, usage };
 }
 

@@ -132,7 +132,7 @@ test("prepares AI CLI invocations with prompt, model, reasoning, and stdout capt
     {
       adapter: "opencode-cli",
       effort: "xhigh",
-      command: ["agent", "run", "--model", "model-a#max", "hello"],
+      command: ["agent", "run", "--model", "model-a#max", "--format", "json", "hello"],
     },
   ];
 
@@ -272,7 +272,7 @@ test("prepares AI CLI prompt-file invocations with file content rather than the 
     {
       adapter: "opencode-cli",
       effort: "xhigh",
-      command: ["agent", "run", "--model", "model-a#max", "file prompt for ai\n"],
+      command: ["agent", "run", "--model", "model-a#max", "--format", "json", "file prompt for ai\n"],
     },
   ];
 
@@ -944,6 +944,10 @@ test("all built-in CLI calls and readiness probes isolate host auth and preserve
       `} else if (${JSON.stringify(adapter)} === 'claude-code-cli' && process.argv.includes('stream-json')) {`,
       "console.log(JSON.stringify({type:'assistant',message:{id:'m1',usage:{input_tokens:2,output_tokens:1}}}));",
       "console.log(JSON.stringify({type:'result',is_error:false,result:'OK'}));",
+      `} else if (${JSON.stringify(adapter)} === 'opencode-cli' && process.argv.includes('--format') && process.argv.includes('json')) {`,
+      "console.log(JSON.stringify({type:'step_start',part:{}}));",
+      "console.log(JSON.stringify({type:'text',part:{type:'text',text:'OK'}}));",
+      "console.log(JSON.stringify({type:'step_finish',part:{reason:'stop',cost:0,tokens:{input:2,output:1,reasoning:0,cache:{read:0,write:0}}}}));",
       "} else console.log('OK');",
     ].join("\n"), { mode: 0o755 });
 

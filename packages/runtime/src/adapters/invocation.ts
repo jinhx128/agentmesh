@@ -229,6 +229,9 @@ function prepareAiCliInvocation(
   } else if (adapterId === "claude-code-cli" && !agent.args.some(arg => arg === "--output-format" || arg.startsWith("--output-format="))) {
     command.push("--output-format", "stream-json", "--verbose");
     usageOutputFormat = "claude-stream-json";
+  } else if (adapterId === "opencode-cli" && !agent.args.some(arg => arg === "--format" || arg.startsWith("--format="))) {
+    command.push("--format", "json");
+    usageOutputFormat = "opencode-json";
   }
   const prompt = readPrompt(options.promptFile, options.prompt);
   if (adapterId === "antigravity-cli") {

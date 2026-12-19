@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "batch": "real-batch-1",
+  "date": "2026-12-19",
+  "formal_calls": 24,
+  "successful": 24,
+  "excluded_probes": 2,
+  "groups": {
+    "a-d211dd68": {
+      "A": {
+        "calls": 3,
+        "successful": 3,
+        "input_total": 44261,
+        "output_total": 4016,
+        "cache_read": 0,
+        "cache_write": 0,
+        "elapsed_ms": 79455,
+        "checks_passed": 8,
+        "checks_total": 8,
+        "cost_report_usd": 0
+      },
+      "B": {
+        "calls": 3,
+        "successful": 3,
+        "input_total": 44222,
+        "output_total": 7970,
+        "cache_read": 1344,
+        "cache_write": 0,
+        "elapsed_ms": 144689,
+        "checks_passed": 8,
+        "checks_total": 8,
+        "cost_report_usd": 0
+      },
+      "switch-long-fresh": {
+        "calls": 3,
+        "successful": 3,
+        "input_total": 43629,
+        "output_total": 262,
+        "cache_read": 14336,
+        "cache_write": 0,
+        "elapsed_ms": 9847,
+        "checks_passed": 0,
+        "checks_total": 0,
+        "cost_report_usd": 0
+      },
+      "switch-short-fresh": {
+        "calls": 3,
+        "successful": 3,
+        "input_total": 43625,
+        "output_total": 289,
+        "cache_read": 0,
+        "cache_write": 0,
+        "elapsed_ms": 10288,
+        "checks_passed": 0,
+        "checks_total": 0,
+        "cost_report_usd": 0
+      }
+    },
+    "a-ea7bc9c4": {
+      "A": {
+        "calls": 3,
+        "successful": 3,
+        "input_total": 12538,
+        "output_total": 14000,
+        "cache_read": 7808,
+        "cache_write": 0,
+        "elapsed_ms": 99231,
+        "checks_passed": 8,
+        "checks_total": 8,
+        "cost_report_usd": null
+      },
+      "B": {
+        "calls": 3,
+        "successful": 3,
+        "input_total": 12504,
+        "output_total": 6988,
+        "cache_read": 7808,
+        "cache_write": 0,
+        "elapsed_ms": 52735,
+        "checks_passed": 8,
+        "checks_total": 8,
+        "cost_report_usd": null
+      },
+      "switch-long-fresh": {
+        "calls": 3,
+        "successful": 3,
+        "input_total": 11890,
+        "output_total": 763,
+        "cache_read": 9472,
+        "cache_write": 0,
+        "elapsed_ms": 11069,
+        "checks_passed": 0,
+        "checks_total": 0,
+        "cost_report_usd": null
+      },
+      "switch-short-fresh": {
+        "calls": 3,
+        "successful": 3,
+        "input_total": 11885,
+        "output_total": 656,
+        "cache_read": 9472,
+        "cache_write": 0,
+        "elapsed_ms": 13504,
+        "checks_passed": 0,
+        "checks_total": 0,
+        "cost_report_usd": null
+      }
+    }
+  }
+}

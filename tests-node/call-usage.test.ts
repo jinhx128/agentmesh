@@ -113,3 +113,19 @@ test("timed out structured output is recorded as timeout without writing partial
     assert.throws(() => readFileSync(output), /ENOENT/);
   } finally { rmSync(workspace, { recursive: true, force: true }); }
 });
+
+test("OpenCode usage sums step reports without double-counting cached input", () => {
+  const parsed = parseUsageOutput("opencode-json", [
+    { type: "step_start" },
+    { type: "text", part: { type: "text", text: "answer" } },
+    { type: "step_finish", part: { reason: "stop", cost: 0.02, tokens: { input: 100, output: 10, reasoning: 2, cache: { read: 40, write: 5 } } } },
+  ].map(value => JSON.stringify(value)).join("\n"));
+  assert.equal(parsed.outputText, "answer");
+  assert.equal(parsed.usage?.input_total, 145);
+  assert.equal(parsed.usage?.cache_read, 40);
+  assert.equal(parsed.usage?.cache_write, 5);
+  assert.equal(parsed.usage?.context_last, 145);
+  assert.equal(parsed.usage?.cost_estimate_usd, 0.02);
+  assert.equal(parsed.usage?.cost_source, "provider_report");
+  assert.equal(parsed.usage?.source, "provider_events");
+});
