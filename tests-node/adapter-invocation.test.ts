@@ -115,13 +115,13 @@ test("prepares AI CLI invocations with prompt, model, reasoning, and stdout capt
     {
       adapter: "codex-cli",
       effort: "high",
-      command: ["agent", "exec", "--skip-git-repo-check", "-m", "model-a", "-c", 'model_reasoning_effort="high"', "-"],
+      command: ["agent", "exec", "--skip-git-repo-check", "-m", "model-a", "-c", 'model_reasoning_effort="high"', "--json", "-"],
       stdin: "hello",
     },
     {
       adapter: "claude-code-cli",
       effort: "high",
-      command: ["agent", "-p", "--model", "model-a", "--effort", "high", "--tools", "Read,Bash,WebSearch,WebFetch"],
+      command: ["agent", "-p", "--model", "model-a", "--effort", "high", "--tools", "Read,Bash,WebSearch,WebFetch", "--output-format", "stream-json", "--verbose"],
       stdin: "hello",
     },
     {
@@ -255,13 +255,13 @@ test("prepares AI CLI prompt-file invocations with file content rather than the 
     {
       adapter: "codex-cli",
       effort: "high",
-      command: ["agent", "exec", "--skip-git-repo-check", "-m", "model-a", "-c", 'model_reasoning_effort="high"', "-"],
+      command: ["agent", "exec", "--skip-git-repo-check", "-m", "model-a", "-c", 'model_reasoning_effort="high"', "--json", "-"],
       stdin: "file prompt for ai\n",
     },
     {
       adapter: "claude-code-cli",
       effort: "high",
-      command: ["agent", "-p", "--model", "model-a", "--effort", "high", "--tools", "Read,Bash,WebSearch,WebFetch"],
+      command: ["agent", "-p", "--model", "model-a", "--effort", "high", "--tools", "Read,Bash,WebSearch,WebFetch", "--output-format", "stream-json", "--verbose"],
       stdin: "file prompt for ai\n",
     },
     {
@@ -1248,8 +1248,9 @@ test("lean_context keeps each built-in CLI's extensions off and leaves other age
   assert.equal(codex.stdin, "hi");
 
   const claude = prepareAdapterInvocation(builtInAgent("claude-code-cli", { lean_context: true }), { prompt: "hi" });
-  assert.deepEqual(claude.command.slice(-6, -2), ["--strict-mcp-config", "--disable-slash-commands", "--settings", JSON.stringify({ disableAllHooks: true })]);
-  assert.deepEqual(claude.command.slice(-2), ["--tools", "Read,Bash,WebSearch,WebFetch"]);
+  for (const value of ["--strict-mcp-config", "--disable-slash-commands", "--settings", JSON.stringify({ disableAllHooks: true }), "--tools", "Read,Bash,WebSearch,WebFetch", "--output-format", "stream-json", "--verbose"]) {
+    assert.ok(claude.command.includes(value), value);
+  }
   const ownSettings = prepareAdapterInvocation(builtInAgent("claude-code-cli", { lean_context: true, args: ["-p", "--settings", "mine.json"] }), { prompt: "hi" });
   assert.equal(ownSettings.command.filter(value => value === "--settings").length, 1);
 

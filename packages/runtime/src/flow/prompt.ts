@@ -425,6 +425,7 @@ export function orderedPriorEvidenceSections(
   const nodes = stageNodes(status);
   const index = nodes.findIndex((node) => node.id === nodeId);
   const sections: string[] = [];
+  const seenArtifacts = new Map<string, string>();
   for (const prior of nodes.slice(0, Math.max(index, 0))) {
     const artifactFile = stageArtifactFile(status, prior.id);
     const artifactPath = path.join(runDir, artifactFile);
@@ -435,14 +436,28 @@ export function orderedPriorEvidenceSections(
         prior.type,
       )
       : `> Artifact unavailable: ${artifactFile}`;
-    sections.push(
-      `## Prior Output: ${prior.id} (${stageSemanticLabel(prior.type)})`,
-      "",
-      `Artifact: ${artifactFile}`,
-      "",
-      content,
-      "",
-    );
+    const signature = content.replace(/\s+/g, " ").trim();
+    const duplicateOf = signature.length > 0 ? seenArtifacts.get(signature) : undefined;
+    if (duplicateOf) {
+      sections.push(
+        `## Prior Output: ${prior.id} (${stageSemanticLabel(prior.type)})`,
+        "",
+        `Artifact: ${artifactFile}`,
+        "",
+        `> Identical content already appears in ${duplicateOf}; the original copy remains authoritative.`,
+        "",
+      );
+    } else {
+      if (signature.length > 0) seenArtifacts.set(signature, artifactFile);
+      sections.push(
+        `## Prior Output: ${prior.id} (${stageSemanticLabel(prior.type)})`,
+        "",
+        `Artifact: ${artifactFile}`,
+        "",
+        content,
+        "",
+      );
+    }
     if (prior.type === "review") {
       const rawReviews = boundedRawReviewOutputsMarkdown(runDir, prior).trimEnd();
       if (rawReviews) {

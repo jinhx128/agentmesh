@@ -58,6 +58,7 @@ export function positionalArgs(args: string[]): string[] {
     "--output-file",
     "--timeout-secs",
     "--timeout-seconds",
+    "--context",
     "--lean-context",
     "--stderr",
     "--model",

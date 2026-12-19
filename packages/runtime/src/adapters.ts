@@ -28,6 +28,8 @@ import {
   prepareAdapterSessionInvocation,
 } from "./adapters/invocation.js";
 import type { AdapterSessionDirective, AdapterStructuredResult } from "./adapters/session.js";
+import { adapterUsageFormat, parseUsageOutput, type CallUsage } from "./calls/usage.js";
+import { writeFileAtomic } from "./packet/io.js";
 import { resolveProviderTool } from "./adapters/provider-tools.js";
 import { buildAgentProcessEnv } from "./process-env.js";
 import { prepareRoomInvocation, roomProcessEnv, roomConfigFingerprint, ROOM_INVOCATION_PROFILE_VERSION, ROOM_MEMBER_SESSION_PROFILE_VERSION, type RoomSessionDirective, type RoomCapabilityIdentity } from "./adapters/room-capabilities.js";
@@ -106,6 +108,7 @@ export interface AgentCallResult {
   stderr?: string;
   timedOut?: boolean;
   structuredSessionResult?: AdapterStructuredResult;
+  usage?: CallUsage;
 }
 
 export class AgentCallError extends Error {
@@ -113,11 +116,12 @@ export class AgentCallError extends Error {
   readonly stdout?: string;
   readonly stderr?: string;
   readonly timedOut: boolean;
+  readonly usage?: CallUsage;
 
   constructor(
     error: Error,
     timing: Partial<AgentCallRuntimeTiming>,
-    output: { stdout?: string; stderr?: string; timedOut?: boolean } = {},
+    output: { stdout?: string; stderr?: string; timedOut?: boolean; usage?: CallUsage } = {},
   ) {
     super(error.message, { cause: error });
     this.name = error.name;
@@ -125,6 +129,7 @@ export class AgentCallError extends Error {
     this.stdout = output.stdout;
     this.stderr = output.stderr;
     this.timedOut = output.timedOut ?? false;
+    this.usage = output.usage;
   }
 }
 
@@ -136,9 +141,9 @@ export function agentCallTimingFromError(
 
 export function agentCallOutputFromError(
   error: unknown,
-): { stdout?: string; stderr?: string; timedOut?: boolean } | undefined {
+): { stdout?: string; stderr?: string; timedOut?: boolean; usage?: CallUsage } | undefined {
   return error instanceof AgentCallError
-    ? { stdout: error.stdout, stderr: error.stderr, timedOut: error.timedOut }
+    ? { stdout: error.stdout, stderr: error.stderr, timedOut: error.timedOut, ...(error.usage ? { usage: error.usage } : {}) }
     : undefined;
 }
 
@@ -324,6 +329,7 @@ export async function runAgentCallAsync(options: {
   outputFile?: string;
   timeoutSecs?: number;
   session?: AdapterSessionDirective;
+  contextProfile?: "full" | "lean" | "minimal";
   /** Opaque runtime metadata; never added to prompts, artifacts, or adapter argv. */
   idempotencyKey?: string;
 }): Promise<AgentCallResult> {
@@ -340,7 +346,14 @@ export async function runAgentCallAsync(options: {
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const agents = loadAgents(options.configPath, cwd);
   const configLoadMs = elapsedMs(configStartedAt);
-  const agent = resolveAgent(agents, options.agentName);
+  const configuredAgent = resolveAgent(agents, options.agentName);
+  if (options.contextProfile === "minimal") {
+    throw new Error("CALL_CONTEXT_UNSUPPORTED: minimal context is not verified for this adapter");
+  }
+  const agent = options.contextProfile === undefined ? configuredAgent : {
+    ...configuredAgent,
+    lean_context: options.contextProfile === "lean",
+  };
   const invocationOptions = { ...options, ...callerRelativeInvocationFiles(options), workspace: cwd };
   const prepared = options.session
     ? prepareAdapterSessionInvocation(resolveInvokableAgent(agent, cwd), invocationOptions, options.session)
@@ -351,9 +364,12 @@ export async function runAgentCallAsync(options: {
   if (process.platform === "win32") {
     const timing = (first?: number) => ({ config_load_ms: configLoadMs, adapter_spawn_ms: elapsedMs(spawnStartedAt), ...(first === undefined ? {} : { first_output_ms: first }), agent_total_ms: elapsedMs(totalStartedAt), total_ms: elapsedMs(totalStartedAt) });
     try {
-      const result = await runWindowsCallAsync({ command: prepared.command, cwd, stdin: prepared.stdin, captureStdout: !options.session && prepared.captureStdout, outputFile: prepared.outputFile, timeoutMs: timeoutSecsToMs(options.timeoutSecs) ?? null, stdio: { stdin: prepared.stdin === undefined ? "inherit" : "pipe", stdout: "pipe", stderr: "pipe" } }, buildAgentProcessEnv({ ...prepared.env, ...(options.idempotencyKey ? { AGENTMESH_INTERNAL_IDEMPOTENCY_KEY: options.idempotencyKey } : {}) }, { adapterId: prepared.adapterId }));
+      const rawResult = await runWindowsCallAsync({ command: prepared.command, cwd, stdin: prepared.stdin, captureStdout: !options.session && prepared.captureStdout, outputFile: prepared.outputFile, deferCapturedOutput: Boolean(prepared.usageOutputFormat), timeoutMs: timeoutSecsToMs(options.timeoutSecs) ?? null, stdio: { stdin: prepared.stdin === undefined ? "inherit" : "pipe", stdout: "pipe", stderr: "pipe" } }, buildAgentProcessEnv({ ...prepared.env, ...(options.idempotencyKey ? { AGENTMESH_INTERNAL_IDEMPOTENCY_KEY: options.idempotencyKey } : {}) }, { adapterId: prepared.adapterId }));
+      const result = normalizeProviderOutput(rawResult, prepared.usageOutputFormat, prepared.outputFile);
       if (result.timedOut) throw new AgentCallError(new Error(`agent invocation timed out after ${options.timeoutSecs}s`), timing(result.firstOutputMs), result);
-      return { ...result, timing: timing(result.firstOutputMs), ...(options.session ? { structuredSessionResult: parseAdapterStructuredSessionResult(agent.adapter, result) } : {}) };
+      const sessionUsageFormat = adapterUsageFormat(agent.adapter);
+      const sessionUsage = options.session && sessionUsageFormat ? parseUsageOutput(sessionUsageFormat, result.stdout ?? "").usage : undefined;
+      return { ...result, timing: timing(result.firstOutputMs), ...(sessionUsage ? { usage: sessionUsage } : {}), ...(options.session ? { structuredSessionResult: parseAdapterStructuredSessionResult(agent.adapter, result) } : {}) };
     } catch (error) {
       if (error instanceof AgentCallError) throw error;
       const output = error as { stdout?: string; stderr?: string; timedOut?: boolean; firstOutputMs?: number };
@@ -369,15 +385,18 @@ export async function runAgentCallAsync(options: {
   try {
     outcome = await executeLegacyInvocation({
       command: prepared.command, cwd, stdin: prepared.stdin, captureStdout: !options.session && prepared.captureStdout,
-      outputFile: options.session ? undefined : prepared.outputFile, timeoutMs: timeoutSecsToMs(options.timeoutSecs) ?? null,
+      outputFile: options.session ? undefined : prepared.outputFile, deferCapturedOutput: Boolean(prepared.usageOutputFormat), timeoutMs: timeoutSecsToMs(options.timeoutSecs) ?? null,
       stdio: { stdin: prepared.stdin === undefined ? "inherit" : "pipe", stdout: "pipe", stderr: "pipe" },
     }, buildAgentProcessEnv({ ...prepared.env, ...(options.idempotencyKey ? { AGENTMESH_INTERNAL_IDEMPOTENCY_KEY: options.idempotencyKey } : {}) }, { adapterId: prepared.adapterId }), signal);
     assertInvocationActive(signal);
     if (outcome.process.cancelled) throw new Error("agent invocation cancelled");
     const { stdout, stderr, timedOut, exitCode } = outcome.process;
-    if (timedOut || outcome.error) throw new AgentCallError(new Error(timedOut ? `agent invocation timed out after ${options.timeoutSecs}s` : outcome.error), timing(), { stdout, stderr, timedOut });
+    const normalized = normalizeProviderOutput({ stdout, stderr, timedOut }, prepared.usageOutputFormat, prepared.outputFile);
+    if (normalized.timedOut || outcome.error) throw new AgentCallError(new Error(normalized.timedOut ? `agent invocation timed out after ${options.timeoutSecs}s` : outcome.error), timing(), normalized);
     const structuredSessionResult = options.session ? parseAdapterStructuredSessionResult(agent.adapter, { exitCode: exitCode ?? 1, stdout, stderr, timedOut }) : undefined;
-    return { exitCode: exitCode ?? 1, timing: timing(), stdout, stderr, timedOut, ...(structuredSessionResult ? { structuredSessionResult } : {}) };
+    const sessionUsageFormat = adapterUsageFormat(agent.adapter);
+    const sessionUsage = options.session && !normalized.usage && sessionUsageFormat ? parseUsageOutput(sessionUsageFormat, stdout ?? "").usage : undefined;
+    return { exitCode: exitCode ?? 1, timing: timing(), stdout: normalized.stdout, stderr, timedOut, ...(normalized.usage ?? sessionUsage ? { usage: normalized.usage ?? sessionUsage } : {}), ...(structuredSessionResult ? { structuredSessionResult } : {}) };
   } catch (error) {
     // Permit preparation may throw signal.reason. Sanitize before any caller
     // can record the exception in stage attempts or logs.
@@ -385,6 +404,21 @@ export async function runAgentCallAsync(options: {
     if (error instanceof AgentCallError) throw error;
     throw new AgentCallError(asError(error), timing());
   }
+}
+
+function normalizeProviderOutput<T extends { stdout?: string; stderr?: string; timedOut?: boolean }>(
+  output: T,
+  format: ReturnType<typeof prepareAdapterInvocation>["usageOutputFormat"],
+  outputFile?: string,
+): T & { usage?: CallUsage } {
+  if (!format || output.stdout === undefined) return output;
+  const parsed = parseUsageOutput(format, output.stdout);
+  if (outputFile) writeFileAtomic(outputFile, parsed.outputText ?? output.stdout);
+  return {
+    ...output,
+    ...(parsed.outputText !== undefined ? { stdout: parsed.outputText } : {}),
+    ...(parsed.usage ? { usage: parsed.usage } : {}),
+  };
 }
 
 /** File arguments retain their existing caller-relative meaning even when the

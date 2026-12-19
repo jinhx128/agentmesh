@@ -21,7 +21,7 @@ skill is not a second orchestration engine.
 ## Workspace client boundary
 
 AgentMesh Desktop 是以工作空间为核心的独立客户端。Desktop、CLI、SDK 与外部入口 agent
-共用认证 runtime。关闭窗口或退出 Desktop 时，正在进行的会话经确认后暂停，再断开 UI lease；CLI call / run / flow 继续；quitting pauses running conversations after confirmation and never stops the runtime or CLI work.
+共用认证 runtime。关闭窗口或退出 Desktop 时，正在进行的会话经确认后暂停，再断开 UI lease；CLI call / run 继续；quitting pauses running conversations after confirmation and never stops the runtime or CLI work.
 Stopping the runtime is an explicit action that cancels in-flight CLI work: Desktop 恢复中心 → 后台服务 shows cross-workspace
 impact and asks for confirmation; `agentmesh service stop` stops at once without a preview. Unknown owners or outcomes retain evidence and must never be replayed blindly.
 
@@ -295,7 +295,7 @@ agentmesh run read <run-id> --workspace-id <id> --path <relative-artifact>
 The JSON summary is stable, but fields such as `workflow`, `current_stage`,
 `release_verdict`, and assignments for stages outside a workflow may be `null`
 or omitted.
-Use `flow events` for compact packet timelines before opening raw
+Use `run events` for compact packet timelines before opening raw
 `events.jsonl`.
 
 Context pack inputs are available through repeated `--context-file`, optional
@@ -330,9 +330,10 @@ it to the run:
 
 ```bash
 agentmesh sessions scope create --host codex --json
-agentmesh run create --workflow w-9d94d0db --host-kind codex \
+agentmesh run create --workflow w-f43236a0 --host-kind codex \
   --conversation-scope amscope_v1:11111111-1111-4111-8111-111111111111 \
   --review-session-mode interactive_continuous \
+  --assign plan=current --assign execute=current \
   --assign review=a-reviewer --assign decide=current --task "复审当前改动"
 ```
 

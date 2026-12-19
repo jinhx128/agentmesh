@@ -31,7 +31,10 @@ export interface ConversationTimelinePage { revision?: number; entries: Conversa
   updates?: NonNullable<ConversationView["transport"]>["messages"]; hasMore: boolean; nextBefore: number }
 export interface ExecutionResult { stdout: string; stderr: string; exitCode: number | null; truncated: boolean; status?: "completed" | "cancelled" | "unknown"; code?: string }
 export interface ActivityRecord { id: string; kind: "call" | "run"; workspaceId: string; conversationId: string | null; workItemId: string | null; status: string; artifactRef: string; result?: ExecutionResult }
-export type ExecutionCommand = "call" | "run" | "flow.run" | "flow.dispatch" | "flow.retry" | "flow.resume" | "flow.attach" | "flow.prompt" | "flow.status" | "flow.events" | "calls.mark" | "calls.select" | "packet.validate" | "packet.status" | "packet.events" | "packet.artifacts" | "release-check.summary";
+export type ExecutionCommand =
+  | "call" | "run.create" | "run.dispatch" | "run.retry" | "run.resume"
+  | "run.attach" | "run.prompt" | "run.status" | "run.events" | "run.validate" | "run.artifacts"
+  | "calls.mark" | "calls.select" | "release-check.summary";
 export interface FileGrant {participantId:string;path:string;kind:"file"|"directory";access:"read"|"edit";epoch?:number}
 export type ConversationCommand = { kind: "permission.set"; permissionMode: ConversationPermissionMode; confirmedFullAccess?: boolean; confirmChanges?: boolean }
   | { kind: "member.permission.set"; participantId: string; permissionMode: ConversationPermissionMode | null; confirmedFullAccess?: boolean; confirmChanges?: boolean | null }| ({ kind: "send" | "intent.submit"; text: string; participantIds?: string[] } & MessageRoutingOptions) | { kind: "intent.resolve"; messageId: string; decision: "chat" | "work.create" | "retry_classification" | "confirm_control"; participantIds?: string[]; expectedWorkRevision?: number; expectedAuthorityRevision?: number; expectedResultRevision?: number }

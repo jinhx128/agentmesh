@@ -20,7 +20,7 @@ import { recordCliWorkspaceActivity } from "../workspace-activity.js";
 export async function call(args: string[], configPath?: string): Promise<number> {
   const agentName = optionValue(args, "--agent");
   if (!agentName) {
-    console.error("usage: agentmesh call --agent <agent-id> [--prompt <text>] [--prompt-file <path>] [--output-file <path>] [--timeout-secs <n>] [--purpose <purpose>] [--title <title>] [--comparison-group <id>] [--json] [--no-record] [--stderr summary|full]");
+    console.error("usage: agentmesh call --agent <agent-id> [--prompt <text>] [--prompt-file <path>] [--output-file <path>] [--timeout-secs <n>] [--purpose <purpose>] [--title <title>] [--comparison-group <id>] [--context full|lean|minimal] [--json] [--no-record] [--stderr summary|full]");
     return 2;
   }
   if (agentName === "current") {
@@ -35,6 +35,12 @@ export async function call(args: string[], configPath?: string): Promise<number>
     console.error("--stderr must be summary or full");
     return 2;
   }
+  const contextRaw = optionValue(args, "--context");
+  if (contextRaw !== undefined && !["full", "lean", "minimal"].includes(contextRaw)) {
+    console.error("--context must be full, lean, or minimal");
+    return 2;
+  }
+  const contextProfile = contextRaw as "full" | "lean" | "minimal" | undefined;
   const outputFile = optionValue(args, "--output-file");
   if (!noRecord) {
     assertAgentMeshWorkspace(process.cwd());
@@ -64,6 +70,7 @@ export async function call(args: string[], configPath?: string): Promise<number>
           ? readFileSync(promptFile, { encoding: "utf-8" })
           : prompt,
         comparisonGroupId: optionValue(args, "--comparison-group"),
+        contextProfile: contextProfile ?? (agent.lean_context ? "lean" : "full"),
       });
   if (created) {
     recordCliWorkspaceActivity(process.cwd());
@@ -77,6 +84,7 @@ export async function call(args: string[], configPath?: string): Promise<number>
       promptFile,
       outputFile,
       timeoutSecs: optionalNumber(args, "--timeout-secs"),
+      contextProfile,
     });
     const stderr = providerStderr(result.stderr, stderrMode, result.exitCode !== 0, created?.record.id);
     writeCapturedOutput(json ? undefined : result.stdout, json ? undefined : stderr.text, outputFile);
@@ -98,6 +106,8 @@ export async function call(args: string[], configPath?: string): Promise<number>
         result_status: completed?.result_status ?? null,
         exit_code: result.exitCode,
         output: result.stdout ?? "",
+        context_profile: completed?.context_profile ?? contextProfile ?? (agent.lean_context ? "lean" : "full"),
+        usage: completed?.usage ?? result.usage ?? null,
         ...stderr.json,
       }));
     }
@@ -114,6 +124,7 @@ export async function call(args: string[], configPath?: string): Promise<number>
         stdout: output?.stdout,
         stderr: output?.stderr,
         outputFile,
+        usage: output?.usage ?? null,
         errorKind: timedOut ? "timeout" : "adapter_error",
         errorSummary: error instanceof Error ? error.message : String(error),
       });
@@ -126,6 +137,8 @@ export async function call(args: string[], configPath?: string): Promise<number>
         result_status: completed?.result_status ?? null,
         exit_code: completed?.exit_code ?? null,
         output: output?.stdout ?? "",
+        context_profile: completed?.context_profile ?? null,
+        usage: completed?.usage ?? output?.usage ?? null,
         ...stderr.json,
       }));
     }

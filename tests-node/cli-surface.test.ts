@@ -1117,7 +1117,7 @@ test("call invokes built-in AI CLI adapters with model args and prompt content",
 
   assert.equal(result.status, 0, result.stderr);
   const args = readFileSync(argsFile, "utf-8").trim().split(/\s+/);
-  assert.deepEqual(args, ["exec", "--skip-git-repo-check", "-m", "gpt-5.5", "-c", 'model_reasoning_effort="high"', "-"]);
+  assert.deepEqual(args, ["exec", "--skip-git-repo-check", "-m", "gpt-5.5", "-c", 'model_reasoning_effort="high"', "--json", "-"]);
   assert.equal(readFileSync(stdinFile, "utf-8"), "hello ai\n");
   assert.equal(readFileSync(envFile, "utf-8"), "present\n");
   assert.equal(readFileSync(outputFile, "utf-8"), "ai output\n");

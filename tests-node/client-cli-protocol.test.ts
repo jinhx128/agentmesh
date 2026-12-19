@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { ConversationClient } from "../packages/sdk/src/client.js";
+import { ConversationClient, type ExecutionCommand } from "../packages/sdk/src/client.js";
 import { discoverService } from "../packages/sdk/src/discovery.js";
 import { ActivityError, createActivityJournal } from "../packages/runtime/src/service/activity.js";
 import { ConversationStorage } from "../packages/runtime/src/conversations/storage.js";
@@ -60,12 +60,25 @@ test("run packet, prompt and attach stay in private authority and legacy command
       assert.equal(packet.code, 0, packet.err);
     }
     const reader = await discoverService({ directory });
+    const service = await discoverService({ directory, scope: "service" });
     const records = await reader.records("runs", (await reader.workspaces()).workspaces[0].id);
     const wsId = records.records[0].workspaceId;
     const context = await reader.artifact("runs", wsId, "external-test", "context.md");
     assert.equal(context.truncated, false);
     assert.match(context.text, /authorized context/);
     await assert.rejects(reader.artifact("runs", wsId, "external-test", "../../manifest.json"), /INVALID_ARTIFACT/);
+    const supported: ExecutionCommand[] = ["call", "run.create", "run.dispatch", "run.retry", "run.resume", "run.attach", "run.prompt", "run.status", "run.events", "run.validate", "run.artifacts", "calls.mark", "calls.select", "release-check.summary"];
+    assert.ok(supported.includes("run.create"));
+    // @ts-expect-error removed command names are not part of the SDK contract.
+    const removedCommand: ExecutionCommand = "flow.status";
+    assert.equal(removedCommand, "flow.status");
+    const createdBySdk = await service.execute("run.create", ["--workflow", "w-f43236a0", "--assign", "plan=current", "--assign", "execute=current", "--assign", "review=current", "--assign", "decide=current", "--task", "sdk linked", "--run-id", "sdk-run"], workspace, { requestId: "sdk-run-create" });
+    assert.equal(createdBySdk.exitCode, 0, createdBySdk.stderr);
+    const sdkPrompt = await service.execute("run.prompt", ["sdk-run", "--node", "plan"], workspace, { requestId: "sdk-run-prompt" });
+    assert.equal(sdkPrompt.exitCode, 0, sdkPrompt.stderr); assert.match(sdkPrompt.stdout, /sdk linked/);
+    const sdkStatus = await service.execute("run.status", ["sdk-run", "--json"], workspace);
+    assert.equal(JSON.parse(sdkStatus.stdout).run_id, "sdk-run");
+    assert.match((await reader.artifact("runs", wsId, "sdk-run", "request.md")).text, /sdk linked/);
     const text = await cli(["run", "read", "external-test", "--workspace-id", wsId, "--path", "request.md"], workspace, directory);
     assert.equal(text.code, 0, text.err); assert.match(text.out, /private marker/);
     const old = await cli(["packet", "status", path.join(workspace, ".agentmesh", "runs", "old"), "--json"], workspace, directory);

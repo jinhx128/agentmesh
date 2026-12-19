@@ -10,6 +10,7 @@ import type {
 import { leanContextInvocation } from "./lean.js";
 import { lookupRuntimeAdapter } from "./registry.js";
 import type { AdapterSessionDirective, AdapterStructuredResult } from "./session.js";
+import type { UsageOutputFormat } from "../calls/usage.js";
 
 export interface AdapterInvocationAgent {
   id: string;
@@ -42,6 +43,7 @@ export interface PreparedAdapterInvocation {
   outputFile?: string;
   captureStdout: boolean;
   nonInteractive: boolean;
+  usageOutputFormat?: UsageOutputFormat;
 }
 
 export function prepareAdapterPluginSessionInvocation(
@@ -142,6 +144,8 @@ export function prepareAdapterInvocation(
       : prepareAiCliInvocation(agent, metadata.id, options, lean?.args ?? []);
   if (agent.output_file_arg && options.outputFile) {
     prepared.command.push(agent.output_file_arg, options.outputFile);
+    // Custom file-output contracts cannot be reinterpreted as structured events.
+    prepared.usageOutputFormat = undefined;
   }
   const env = lean && Object.keys(lean.env).length ? { ...lean.env, ...agentEnv } : agentEnv;
   return {
@@ -152,6 +156,7 @@ export function prepareAdapterInvocation(
     outputFile: options.outputFile,
     captureStdout: Boolean(options.outputFile && !agent.output_file_arg),
     nonInteractive: metadata.capabilities.supports_non_interactive === true,
+    ...(prepared.usageOutputFormat ? { usageOutputFormat: prepared.usageOutputFormat } : {}),
   };
 }
 
@@ -178,7 +183,7 @@ export function prepareAdapterEnvironment(
 function prepareCommandInvocation(
   agent: AdapterInvocationAgent,
   options: AdapterInvocationOptions,
-): { command: string[]; stdin?: string } {
+): { command: string[]; stdin?: string; usageOutputFormat?: UsageOutputFormat } {
   const command = [agent.command, ...agent.args];
   let stdin: string | undefined;
   if (agent.prompt_file_arg && options.promptFile) {
@@ -208,25 +213,33 @@ function prepareAiCliInvocation(
   adapterId: string,
   options: AdapterInvocationOptions,
   leanArgs: string[],
-): { command: string[]; stdin?: string } {
+): { command: string[]; stdin?: string; usageOutputFormat?: UsageOutputFormat } {
   if (adapterId !== "antigravity-cli" && !agent.model) {
     throw new Error(`agent ${agent.id}: model is required for ${adapterId}`);
   }
   const command = [agent.command, ...agent.args, ...modelArgs(adapterId, agent), ...leanArgs];
   if (adapterId === "claude-code-cli") command.push(...claudeCallTools(agent.args));
+  let usageOutputFormat: UsageOutputFormat | undefined;
+  if (adapterId === "codex-cli" && !agent.args.includes("--json")) {
+    command.push("--json");
+    usageOutputFormat = "codex-jsonl";
+  } else if (adapterId === "claude-code-cli" && !agent.args.some(arg => arg === "--output-format" || arg.startsWith("--output-format="))) {
+    command.push("--output-format", "stream-json", "--verbose");
+    usageOutputFormat = "claude-stream-json";
+  }
   const prompt = readPrompt(options.promptFile, options.prompt);
   if (adapterId === "antigravity-cli") {
     command.push("-p", prompt);
-    return { command };
+    return { command, usageOutputFormat };
   }
   if (adapterId === "opencode-cli") {
     command.push(prompt);
-    return { command };
+    return { command, usageOutputFormat };
   }
   if (adapterId === "codex-cli") {
     command.push("-");
   }
-  return { command, stdin: prompt };
+  return { command, stdin: prompt, usageOutputFormat };
 }
 
 function sessionCommand(

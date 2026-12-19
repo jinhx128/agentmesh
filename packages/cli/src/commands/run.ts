@@ -20,6 +20,7 @@ import {
   resumeFlow,
   retryFlowStage,
 } from "@agentmesh/runtime/src/flow/index.js";
+import { summarizeRunUsage } from "@agentmesh/runtime/src/flow/usage-summary.js";
 import type { HostScopeInput, ResolvedReviewerSessionPolicy } from "@agentmesh/runtime/src/flow/types.js";
 import { reserveTimestampedId } from "@agentmesh/runtime/src/generated-id.js";
 import { workspaceCompatibilityDiagnostics } from "@agentmesh/runtime/src/packet/compatibility.js";
@@ -164,11 +165,14 @@ function status(args: string[]): number {
   const json = args.includes("--json"), run = positionalArgs(args)[0];
   if (!run || args.some((arg) => arg.startsWith("--") && arg !== "--json")) { console.error("usage: agentmesh run status <run> [--json]"); return 2; }
   const value = flowStatus(run);
-  if (json) { console.log(JSON.stringify(value, null, 2)); return 0; }
+  const usage = summarizeRunUsage(value.stage_attempts);
+  if (json) { console.log(JSON.stringify({ ...value, usage }, null, 2)); return 0; }
   const nodes = value.stage_nodes.map((node) => node.id);
   console.log(`Run: ${value.run_id}`); console.log(`Title: ${value.title ?? "-"}`); console.log(`Run Status: ${value.run_status}`);
   console.log(`Current Node: ${value.current_stage ?? "(none)"}`); console.log(`Nodes: ${nodes.join(", ")}`);
-  console.log(`Completed: ${nodes.filter((id) => value.stage_status[id] === "completed").join(", ") || "(none)"}`); return 0;
+  console.log(`Completed: ${nodes.filter((id) => value.stage_status[id] === "completed").join(", ") || "(none)"}`);
+  console.log(`Usage: ${usage.input_coverage === "complete" && usage.input_total !== null && usage.output_total !== null ? `${usage.input_total} input, ${usage.output_total} output` : `partial (${usage.measured_attempts}/${usage.attempts} attempts measured)`}`);
+  return 0;
 }
 
 function events(args: string[]): number {

@@ -66,7 +66,7 @@ test("the SDK's execute rides the same long path: a late answer arrives, a lost 
     await assert.rejects(client.execute("call", ["--agent", "a"], "/tmp", { requestId: "r2" }), /OUTCOME_UNKNOWN/);
   } finally { await dropped.close(); }
   const stranger = await serve((request, response) => { request.resume(); response.writeHead(200, { ...idHeaders, "x-agentmesh-epoch": "9" }); response.end("{}"); });
-  try { await assert.rejects(new ConversationClient({ url: stranger.endpoint.url, token: "t", ...identity }).execute("run", [], "/tmp"), /IDENTITY_MISMATCH/); } finally { await stranger.close(); }
+  try { await assert.rejects(new ConversationClient({ url: stranger.endpoint.url, token: "t", ...identity }).execute("run.status", [], "/tmp"), /IDENTITY_MISMATCH/); } finally { await stranger.close(); }
 });
 
 // Node's built-in fetch gives up on a request without response headers after 300 s; this is the case the long path exists for.

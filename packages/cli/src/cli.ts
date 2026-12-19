@@ -49,7 +49,7 @@ const COMMAND_USAGE_LINES = [
   "agents enable <agent-id>",
   "agents disable <agent-id>",
   "adapters list",
-  "call --agent <agent-id> [--prompt <text>] [--prompt-file <path>] [--output-file <path>] [--timeout-secs <n>] [--purpose <purpose>] [--title <title>] [--comparison-group <id>] [--json] [--no-record] [--stderr summary|full]",
+  "call --agent <agent-id> [--prompt <text>] [--prompt-file <path>] [--output-file <path>] [--timeout-secs <n>] [--purpose <purpose>] [--title <title>] [--comparison-group <id>] [--context full|lean|minimal] [--json] [--no-record] [--stderr summary|full]",
   "cli detect [--json]",
   "calls mark <call-id> --status accepted|rejected [--reason <text>] [--json]",
   "calls select <call-id> [--reason <text>] [--json]",

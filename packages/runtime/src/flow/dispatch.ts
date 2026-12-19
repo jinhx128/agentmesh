@@ -23,6 +23,7 @@ import {
   type AgentCallResult,
   type AgentCallRuntimeTiming,
 } from "../adapters.js";
+import type { CallUsage } from "../calls/usage.js";
 import {
   lookupRuntimeAdapter,
   runtimeAdapterSupportsStructuredSessions,
@@ -94,6 +95,7 @@ interface FanoutAgentResult {
   exitCode?: number;
   error?: unknown;
   timing?: Partial<AgentCallRuntimeTiming>;
+  usage?: CallUsage;
   stdout?: string;
   stderr?: string;
   timedOut?: boolean;
@@ -105,6 +107,7 @@ interface StageAgentAttemptResult {
   exitCode?: number;
   error?: unknown;
   timing?: Partial<AgentCallRuntimeTiming>;
+  usage?: CallUsage;
   stdout?: string;
   stderr?: string;
   timedOut?: boolean;
@@ -613,6 +616,7 @@ async function dispatchFanoutAgents(
         exitCode: attemptResult.exitCode,
         error: attemptResult.success ? undefined : attemptResult.error,
         timing: attemptResult.timing,
+        usage: attemptResult.usage,
         stdout: attemptResult.stdout,
         stderr: attemptResult.stderr,
         timedOut: attemptResult.timedOut ?? false,
@@ -880,6 +884,7 @@ async function invokeStageAgentAttempt(
       exitCode: invocation.exitCode,
       errorKind: invocation.exitCode === 0 ? undefined : invocation.timedOut ? "timeout" : "exit_code",
       error: invocation.exitCode === 0 ? undefined : `exit code ${invocation.exitCode}`,
+      usage: invocation.usage,
       session: "session" in invocation
         ? invocation.session as ReturnType<typeof reviewerSessionAttemptFields>
         : undefined,
@@ -889,6 +894,7 @@ async function invokeStageAgentAttempt(
       actualAgent: options.agent,
       exitCode: invocation.exitCode,
       timing: invocation.timing,
+      usage: invocation.usage,
       stdout: invocation.stdout,
       stderr: invocation.stderr,
       timedOut: invocation.timedOut ?? false,
@@ -911,12 +917,14 @@ async function invokeStageAgentAttempt(
       completedAt: new Date().toISOString(),
       errorKind: timedOut ? "timeout" : "exception",
       error: errorMessage(error),
+      usage: output?.usage,
     });
     return {
       primaryAgent: options.primaryAgent,
       actualAgent: options.agent,
       error,
       timing,
+      usage: output?.usage,
       stdout: output?.stdout,
       stderr: output?.stderr,
       timedOut,
@@ -1102,6 +1110,7 @@ async function invokeReviewAgentWithSession(
     ...(result.timedOut === undefined
       ? call?.timedOut === undefined ? {} : { timedOut: call.timedOut }
       : { timedOut: result.timedOut }),
+    usage: call?.usage,
     session: reviewerSessionAttemptFields(result.session),
   };
 }
@@ -1196,6 +1205,7 @@ function recordStageAttempt(
     errorKind?: string;
     error?: string;
     session?: ReturnType<typeof reviewerSessionAttemptFields>;
+    usage?: CallUsage;
   },
 ): void {
   const status = loadStatus(runDir);
@@ -1221,6 +1231,7 @@ function recordStageAttempt(
         ...(input.exitCode === undefined ? {} : { exit_code: input.exitCode }),
         ...(input.errorKind ? { error_kind: input.errorKind } : {}),
         ...(input.error ? { error: input.error } : {}),
+        ...(input.usage ? { usage: input.usage } : {}),
         ...(input.session ? {
           session_mode: input.session.sessionMode,
           ...(input.session.sessionRef ? { session_ref: input.session.sessionRef } : {}),
@@ -1404,16 +1415,31 @@ async function synthesizeFanoutStage(
   protectCompletedArtifact(status, stage, outputPath);
   mkdirSync(path.dirname(outputPath), { recursive: true });
   let exitCode: number;
+  const startedAt = new Date().toISOString();
   try {
-    exitCode = (await invokeAgentForStageAsync(runDir, stage, controllerAgent, {
+    const call = await invokeAgentForStageAsync(runDir, stage, controllerAgent, {
       configPath: options.configPath,
       cwd,
       agentName: controllerAgent,
       promptFile: promptPath,
       outputFile: outputPath,
       timeoutSecs: options.timeoutSecs,
-    })).exitCode;
+    });
+    exitCode = call.exitCode;
+    recordStageAttempt(runDir, stage, {
+      laneId: `${node.id}:synthesis`, primaryAgent: controllerAgent, requestedAgent: controllerAgent,
+      actualAgent: controllerAgent, timeoutSeconds: options.timeoutSecs ?? null,
+      status: exitCode === 0 ? "completed" : "failed", startedAt, completedAt: new Date().toISOString(),
+      exitCode, ...(exitCode === 0 ? {} : { errorKind: "exit_code", error: `exit code ${exitCode}` }), usage: call.usage,
+    });
   } catch (error) {
+    const output = agentCallOutputFromError(error);
+    recordStageAttempt(runDir, stage, {
+      laneId: `${node.id}:synthesis`, primaryAgent: controllerAgent, requestedAgent: controllerAgent,
+      actualAgent: controllerAgent, timeoutSeconds: options.timeoutSecs ?? null,
+      status: output?.timedOut ? "timed_out" : "failed", startedAt, completedAt: new Date().toISOString(),
+      errorKind: output?.timedOut ? "timeout" : "exception", error: errorMessage(error), usage: output?.usage,
+    });
     failStage(runDir, stage, controllerAgent);
     throw error;
   }

@@ -9,6 +9,8 @@ import { createTerminalBridge } from "./terminal-bridge.js";
 export interface LegacyInvocationRequest {
   command: string[]; cwd: string; stdin?: string; outputFile?: string;
   captureStdout: boolean; timeoutMs: number | null;
+  /** Leave stdout in memory for adapter text normalization after process exit. */
+  deferCapturedOutput?: boolean;
   permitDirectory?: string;
   waitTimeoutMs?: number;
   /** Original caller's mode, carried across the synchronous helper boundary. */
@@ -64,7 +66,7 @@ export async function executeLegacyInvocation(request: LegacyInvocationRequest, 
     else if (!result.closeConfirmed || !result.processGroupGone) error = "agent invocation stop remains unconfirmed; resource permit retained";
     else if (result.overflow) error = "agent invocation output exceeds byte limit";
     else if (result.observerFailed || result.diagnostics.error) error = "agent invocation lifecycle failed";
-    else if (request.captureStdout && output && result.stdout && !result.timedOut && !result.cancelled) {
+    else if (request.captureStdout && !request.deferCapturedOutput && output && result.stdout && !result.timedOut && !result.cancelled) {
       call.assertResources();
       assertOutputFile(output);
       const fd = openSync(output, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);

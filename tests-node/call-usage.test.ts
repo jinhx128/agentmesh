@@ -1,0 +1,79 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { parseUsageOutput } from "../packages/runtime/src/calls/usage.js";
+import { completeCallRecord, createCallRecord } from "../packages/runtime/src/calls/history.js";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+test("Codex usage sums reported turns without counting cached tokens twice", () => {
+  const parsed = parseUsageOutput("codex-jsonl", [
+    JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "answer" } }),
+    JSON.stringify({ type: "turn.completed", usage: { input_tokens: 1200, cached_input_tokens: 800, output_tokens: 75, reasoning_output_tokens: 20 } }),
+    "",
+  ].join("\n"));
+  assert.equal(parsed.outputText, "answer");
+  assert.equal(parsed.usage?.input_total, 1200);
+  assert.equal(parsed.usage?.cache_read, 800);
+  assert.equal(parsed.usage?.output_total, 75);
+  assert.equal(parsed.usage?.output_reasoning, 20);
+  assert.equal(parsed.usage?.coverage.input_total, "complete");
+});
+
+test("Claude usage deduplicates one response and keeps cache categories separate", () => {
+  const message = { type: "assistant", message: { id: "msg-1", usage: { input_tokens: 10, cache_read_input_tokens: 1200, cache_creation_input_tokens: 300, output_tokens: 40 } } };
+  const parsed = parseUsageOutput("claude-stream-json", [message, message,
+    { type: "result", is_error: false, result: "answer", total_cost_usd: 0.0123 },
+  ].map(value => JSON.stringify(value)).join("\n"));
+  assert.equal(parsed.outputText, "answer");
+  assert.equal(parsed.usage?.input_total, 1510);
+  assert.equal(parsed.usage?.cache_read, 1200);
+  assert.equal(parsed.usage?.cache_write, 300);
+  assert.equal(parsed.usage?.output_total, 40);
+  assert.equal(parsed.usage?.model_requests, 1);
+  assert.equal(parsed.usage?.cost_estimate_usd, 0.0123);
+});
+
+test("incomplete provider reports remain unknown rather than estimated from bytes", () => {
+  const parsed = parseUsageOutput("claude-stream-json", JSON.stringify({ type: "assistant", message: { id: "m", usage: { input_tokens: 5, output_tokens: 2 } } }));
+  assert.equal(parsed.usage?.input_total, null);
+  assert.equal(parsed.usage?.output_total, 2);
+  assert.equal(parsed.usage?.coverage.input_total, "unknown");
+  assert.equal(parseUsageOutput("codex-jsonl", "plain answer").usage, undefined);
+});
+
+test("completed call records store only complete legacy totals and keep partial details", () => {
+  const workspace = mkdtempSync(path.join(tmpdir(), "agentmesh-call-usage-"));
+  try {
+    const created = createCallRecord({ workspace, cwd: workspace, agentId: "a", adapter: "codex-cli", promptSource: "inline", promptContent: "hello" });
+    const usage = parseUsageOutput("codex-jsonl", [
+      { type: "item.completed", item: { type: "agent_message", text: "ok" } },
+      { type: "turn.completed", usage: { input_tokens: 100, cached_input_tokens: 60, output_tokens: 20 } },
+    ].map(value => JSON.stringify(value)).join("\n")).usage!;
+    const record = completeCallRecord(created, { status: "success", result: { exitCode: 0, timing: { config_load_ms: 0, adapter_spawn_ms: 0, agent_total_ms: 0, total_ms: 0 }, stdout: "ok", usage } });
+    assert.equal(record.tokens_in, 100);
+    assert.equal(record.tokens_out, 20);
+    assert.equal(record.usage?.cache_read, 60);
+    assert.equal(record.usage?.coverage.cost_estimate_usd, "unknown");
+  } finally { rmSync(workspace, { recursive: true, force: true }); }
+});
+
+test("direct Call JSON, stdout file and call record share plain output and measured usage", async () => {
+  const workspace = mkdtempSync(path.join(tmpdir(), "agentmesh-call-usage-cli-"));
+  try {
+    mkdirSync(workspace, { recursive: true });
+    const script = path.join(workspace, "codex.mjs");
+    const output = path.join(workspace, "answer.md");
+    // Imported lazily to keep this unit focused on the adapter/record contract.
+    const { runCli, writeConfig } = await import("./helpers/write-side-runtime.js");
+      // This provider ignores model flags and emits the documented JSONL frames.
+      writeFileSync(script, `#!/usr/bin/env node\nimport fs from 'node:fs'; fs.readFileSync(0,'utf8');console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'plain answer'}}));console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:50,cached_input_tokens:20,output_tokens:7}}));`, { mode: 0o755 });
+      const config = writeConfig(workspace, `[agents.worker]\nadapter = "codex-cli"\ncommand = ${JSON.stringify(script)}\nargs = []\nmodel = "fixture"\ncapabilities = ["plan"]\n`);
+      const result = runCli(workspace, ["--config", config, "call", "--agent", "worker", "--prompt", "hello", "--output-file", output, "--json"]);
+      assert.equal(result.status, 0, result.stderr || result.stdout);
+      const payload = JSON.parse(result.stdout);
+      assert.equal(payload.output, "plain answer");
+      assert.equal(payload.usage.input_total, 50);
+    assert.equal(readFileSync(output, "utf8"), "plain answer");
+  } finally { rmSync(workspace, { recursive: true, force: true }); }
+});

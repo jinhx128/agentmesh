@@ -11,7 +11,7 @@ export function runWindowsCallSync(request: LegacyInvocationRequest, env: NodeJS
     stdio: [request.stdin === undefined ? "inherit" : "pipe", request.captureStdout ? "pipe" : "inherit", "inherit"],
   });
   if (result.error) throw result.error;
-  if (request.captureStdout && request.outputFile && result.stdout) writeFileSync(request.outputFile, result.stdout, "utf8");
+  if (request.captureStdout && !request.deferCapturedOutput && request.outputFile && result.stdout) writeFileSync(request.outputFile, result.stdout, "utf8");
   return result.status ?? 1;
 }
 
@@ -25,7 +25,7 @@ export async function runWindowsCallAsync(request: LegacyInvocationRequest, env:
   child.stderr!.on("data", chunk => { firstOutputMs ??= Math.max(0, Math.round(performance.now() - started)); stderr += chunk; });
   try {
     const exitCode = await new Promise<number>((resolve, reject) => { child.once("error", reject); child.once("close", code => resolve(code ?? 1)); });
-    if (!timedOut && request.captureStdout && request.outputFile && stdout) writeFileSync(request.outputFile, stdout, "utf8");
+    if (!timedOut && request.captureStdout && !request.deferCapturedOutput && request.outputFile && stdout) writeFileSync(request.outputFile, stdout, "utf8");
     return { exitCode, stdout, stderr, timedOut, firstOutputMs };
   } catch (error) {
     throw Object.assign(error instanceof Error ? error : new Error(String(error)), { stdout, stderr, timedOut, firstOutputMs });

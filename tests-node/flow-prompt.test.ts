@@ -500,3 +500,29 @@ test("prompt assembly truncates long prior review raw outputs while preserving o
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
+
+test("prompt assembly suppresses identical prior evidence while retaining provenance", () => {
+  const workspace = makeWorkspace();
+  test.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const runDir = path.join(workspace, ".agentmesh", "runs", "dedup-evidence");
+  mkdirSync(runDir, { recursive: true });
+  writeFileSync(path.join(runDir, "status.json"), JSON.stringify({
+    schema_version: 2, run_id: "dedup-evidence", workflow: "dedup-evidence",
+    stages: ["plan", "execute", "verify"], stage_nodes: [
+      { id: "plan", type: "plan", occurrence: 1 }, { id: "execute", type: "execute", occurrence: 1 },
+      { id: "verify", type: "verify", occurrence: 1 },
+    ], stage_assignments: { plan: ["current"], execute: ["current"], verify: ["current"] },
+    run_status: "awaiting_current", current_stage: "verify",
+    stage_status: { plan: "completed", execute: "completed", verify: "planned" },
+    stage_attempts: {}, user_gate: false,
+  }));
+  writeFileSync(path.join(runDir, "request.md"), "# Request\n\nKeep evidence.\n");
+  writeFileSync(path.join(runDir, "assignment.toml"), "");
+  const evidence = "Unique test evidence: 42 cases passed.\n";
+  writeFileSync(path.join(runDir, "plan.md"), evidence);
+  writeFileSync(path.join(runDir, "handoff.md"), evidence);
+  const prompt = buildStagePrompt(runDir, "verify", workspace);
+  assert.equal(prompt.match(/Unique test evidence: 42 cases passed\./g)?.length, 1);
+  assert.match(prompt, /Identical content already appears in plan\.md/);
+  assert.match(prompt, /## Prior Output: execute \(Handoff\)/);
+});
