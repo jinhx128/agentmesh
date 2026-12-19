@@ -12,6 +12,15 @@ export interface RecentUpdateRelease {
 /** Concise, offline copy of the newest releases; full history lives on GitHub Releases. */
 export const RECENT_UPDATES: RecentUpdateRelease[] = [
   {
+    version: "2.1.0",
+    items: [
+      { tag: "新增", text: "Call 与 Run 记录 Provider 报告的输入、输出和缓存用量，缺失项显示未知" },
+      { tag: "优化", text: "Run 重复产物正文只展开一次，独立审查内容完整保留" },
+      { tag: "优化", text: "Call 支持单次 full/lean 上下文选择，未验证的 minimal 明确拒绝" },
+      { tag: "修复", text: "SDK 执行命令与 Runtime 对齐，移除已删除的 flow、packet 入口" },
+    ],
+  },
+  {
     version: "1.0.16",
     items: [
       { tag: "新增", text: "通用设置页统一配置显示、默认权限、请求时长与原会话沿用策略" },

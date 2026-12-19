@@ -699,12 +699,12 @@ test("output.md preserves business JSON fields instead of unwrapping them",()=>{
 
 test("modern record detail reads status.json and events.jsonl artifacts for runs",()=>{
  const record={id:'run-1',kind:'run' as const,workspaceId:'w',conversationId:'c-1',status:'completed',createdAt:'2026-12-05T00:00:00Z'};
- const detail={runStatus:{run_status:'failed',title:'发版校验',current_stage:'review',stages:['plan','execute','review'],stage_status:{plan:'completed',execute:'completed',review:'failed'},stage_timing:{plan:{duration_ms:1200,attempt_count:1},review:{duration_ms:61000,attempt_count:2}},stage_assignments:{plan:['claude-code'],review:['codex-cli']},created_at:'2026-12-05T00:00:00Z',updated_at:'2026-12-05T00:01:00Z',user_gate:true},
+ const detail={runStatus:{run_status:'failed',title:'发版校验',current_stage:'review',stages:['plan','execute','review'],stage_status:{plan:'completed',execute:'completed',review:'failed'},stage_timing:{plan:{duration_ms:1200,attempt_count:1},review:{duration_ms:61000,attempt_count:2}},stage_assignments:{plan:['claude-code'],review:['codex-cli']},created_at:'2026-12-05T00:00:00Z',updated_at:'2026-12-05T00:01:00Z',user_gate:true,usage_summary:{recorded_attempts:2,measured_attempts:2,input_total:1200,output_total:75,input_coverage:'complete',output_coverage:'complete'}},
   artifacts:[{key:'plan-result',name:'plan-result',path:'plan-result.md',kind:'markdown',stage:'plan',agent:'claude-code'}],
   events:[{event:'stage.failed',timestamp:'2026-12-05T00:01:00Z',stage:'review',agent:'codex-cli'},{event:'stage.completed',timestamp:'2026-12-05T00:00:30Z',stage:'execute',agent:'claude-code'}]};
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:detail as any},onOpenConversation:()=>{}})));
  assert.match(html,/关联会话/);assert.match(html,/运行状态/);assert.match(html,/失败/);assert.match(html,/审查/);
- assert.match(html,/2 次尝试/);assert.match(html,/1分01秒/);assert.match(html,/用户门禁/);assert.match(html,/启用/);
+ assert.match(html,/2 次尝试/);assert.match(html,/1分01秒/);assert.match(html,/用户门禁/);assert.match(html,/启用/);assert.match(html,/输入 1200 · 输出 75/);
  assert.match(html,/产物（1）/);assert.match(html,/plan-result/);assert.match(html,/读取产物/);
  assert.match(html,/stage\.failed/);assert.match(html,/codex-cli/);
 });

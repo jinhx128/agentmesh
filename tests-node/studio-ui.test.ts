@@ -2454,9 +2454,9 @@ test("settings header follows the selected tab", () => {
 test("recent updates expose concise release entries and link to the latest GitHub release", () => {
   assert.equal(recentReleaseUrl("1.0.14"), "https://github.com/jinhx128/agentmesh/releases#release-v1.0.14");
   assert.ok(RECENT_UPDATES.length >= 3);
-  assert.equal(RECENT_UPDATES[0]?.version, "1.0.16");
-  assert.equal(recentReleaseUrl("1.0.16"), "https://github.com/jinhx128/agentmesh/releases#release-v1.0.16");
-  const html = renderStudioElement(React.createElement(RecentUpdatesButton, { latestVersion: "1.0.16" }));
+  assert.equal(RECENT_UPDATES[0]?.version, "2.1.0");
+  assert.equal(recentReleaseUrl("2.1.0"), "https://github.com/jinhx128/agentmesh/releases#release-v2.1.0");
+  const html = renderStudioElement(React.createElement(RecentUpdatesButton, { latestVersion: "2.1.0" }));
   assert.match(html, /更新日志/);
   const source = readFileSync("apps/studio-web/src/features/settings/RecentUpdatesButton.tsx", "utf8");
   assert.match(source, /#release-v/);

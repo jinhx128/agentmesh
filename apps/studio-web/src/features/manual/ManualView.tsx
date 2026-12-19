@@ -183,7 +183,7 @@ export const MANUAL_SECTIONS: ManualSection[] = [
         details: [
           "基本信息包括标题、Call ID、用途、Agent、Adapter、模型、状态和开始/完成时间。",
           "结果显示耗时、退出码、错误类型、结果处理状态、Prompt 来源和执行目录。",
-          "资源信息包括 Token 用量、成本估算（估算值，以 provider 账单为准）、对比组和关联的 Run / Call / 文件。",
+          "资源信息包括 Token 用量、成本估算（估算值，以 provider 账单为准）、对比组和关联的 Run / Call / 文件。未知用量显示未知；Run 存在未计量尝试时显示部分覆盖，不把已知小计当作完整总量。",
           "Prompt 和 Output 按 Markdown 渲染，stderr 以代码块显示；内容过长时标注「已截断」。",
           "记录带告警时在详情中提示；有会话关联时可直接打开关联会话。",
         ],
@@ -216,7 +216,7 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     items: [
       {
         title: "关闭窗口、退出与停止",
-        body: "点击窗口关闭按钮、按 ⌘Q 或从 Dock 选择「退出」时，有会话正在进行会先确认；确认后停止这些会话再退出，CLI 的 call / run / flow 继续执行。",
+        body: "点击窗口关闭按钮、按 ⌘Q 或从 Dock 选择「退出」时，有会话正在进行会先确认；确认后停止这些会话再退出，CLI 的 call / run 继续执行。",
         details: [
           "没有会话在进行时直接退出。退出暂停的会话保留队列，下次打开后点「继续」。",
           "退出不影响 CLI 正在执行的工作；后台服务没有工作且空闲 5 分钟后自动退出。",
