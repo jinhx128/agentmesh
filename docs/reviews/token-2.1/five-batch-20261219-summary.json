@@ -353,10 +353,10 @@
   },
   "cost_note": "Codex 未报告费用；OpenCode step_finish.cost 混用 Provider 报价与本地价格表估算且缺少来源和费率版本，AgentMesh 保持未知。真实账单未知。",
   "limitations": [
-    "仅一个合成代码复审任务族，每 Agent 每批 3 轮；B 的轮次内容相同但执行顺序按批交替。",
-    "五批只作方向性证据，不构成统计显著结论或自动推荐。",
-    "C/D 原生续接因 P4 准入未通过未执行；E minimal 未验证；无自动推荐留出验证。",
-    "短/长切换仅首批全程独立基线 12 次，未重复五批，不计入 A/B 正式配对。",
+    "五批真实对照只覆盖 Call 的 A/B 提示模板组；每 Agent 30 次、共 60 次正式样本。",
+    "Run 与团队成员会话没有独立预登记的真实 Provider A/B 预算，按计划默认使用隔离夹具验证用量聚合、失败重试、跨入口去重和未知值语义，不据此声明真实净收益。",
+    "短/长切换全程独立基线只在首批执行 12 次，未重复五批；C/D 原生续接因 P4 准入未通过未执行；E minimal 未验证；自动推荐缺少独立留出验证。",
+    "五批只作方向性证据，不构成统计显著结论或自动推荐；tools 均为 null，submitted_tokens/工具调用数未作为收益指标比较。",
     "费用无已核验值，未计算美元节省。"
   ],
   "switch_fresh_baselines": [
@@ -409,9 +409,18 @@
     "probes": 2,
     "aborted_order_run": {
       "successful_calls": 2,
+      "successful_usage": {
+        "input_total": 8344,
+        "output_total": 5936,
+        "output_reasoning": 5713,
+        "cache_read": 4096,
+        "cache_write": 0,
+        "elapsed_ms": 42529
+      },
       "interrupted_inflight_calls": 1,
+      "interrupted_usage": "unknown",
       "local_cancellations_after_abort": 45,
-      "note": "批次 2 首次启动固定 A→B/Codex→GLM，违反交替组别；在 2 次成功和 1 次中断后终止，全部不计入正式配对。"
+      "note": "批次 2 首次启动固定 A→B/Codex→GLM，违反交替组别；2 次成功和 1 次中断后终止，成功调用耗量计入实际预算但不计入正式配对；中断调用真实耗量未知。"
     }
   }
 }

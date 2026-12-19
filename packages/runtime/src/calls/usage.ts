@@ -157,9 +157,13 @@ function parseOpenCode(records: Record<string, unknown>[]): ParsedProviderOutput
     }
     return values;
   };
-  // Each metric degrades independently. OpenCode's tokens.input excludes cache,
-  // while tokens.output is visible output only (outputTokens - reasoningTokens),
-  // so total input includes cache and total output includes reasoning.
+  // Each metric degrades independently. Verified against the local OpenCode
+  // v2.5.1 binary: AI.Usage.visibleOutputTokens returns outputTokens -
+  // reasoningTokens, and the CLI token mapper emits output as visible output
+  // and reasoning separately. tokens.input is non-cached input, so total input
+  // is input + cache.read + cache.write and total output is output + reasoning.
+  // A missing cache.write keeps input_total unknown because omitting it would
+  // under-report total input; cache_read and output can still be complete.
   const inputs = allCounts(tokens => tokens.input);
   const cacheRead = allCounts(tokens => record(tokens.cache) ? tokens.cache.read : undefined);
   const cacheWrite = allCounts(tokens => record(tokens.cache) ? tokens.cache.write : undefined);

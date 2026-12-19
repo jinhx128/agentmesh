@@ -1,5 +1,7 @@
 # 2.1.0 Token 优化首批真实对照（2026-12-19）
 
+> 原始 JSONL 是修正前解析器写出的历史证据，其中 OpenCode 的旧成本字段不具备权威性；规范后的用量投影见 [real-batch-20261219-normalized-usage.json](real-batch-20261219-normalized-usage.json)。
+>
 > 本文件保留首批先导结果。五批合并结论与后续批次见 [five-batch-20261219.md](five-batch-20261219.md)，首批的单批收益不再单独作为默认模板依据。
 
 ## 范围

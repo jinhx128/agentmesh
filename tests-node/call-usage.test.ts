@@ -189,6 +189,26 @@ test("OpenCode incomplete step fields degrade independently while keeping the an
   assert.equal(parsed.usage?.coverage.cost_estimate_usd, "unknown");
 });
 
+test("OpenCode missing cache.write keeps input_total unknown while preserving other complete metrics", () => {
+  const parsed = parseUsageOutput("opencode-json", [
+    { type: "text", part: { type: "text", text: "answer" } },
+    { type: "step_finish", part: { reason: "stop", tokens: { input: 100, output: 10, reasoning: 2, cache: { read: 20 } } } },
+  ].map(value => JSON.stringify(value)).join("\n"));
+  assert.equal(parsed.outputText, "answer");
+  assert.equal(parsed.usage?.input_total, null);
+  assert.equal(parsed.usage?.cache_read, 20);
+  assert.equal(parsed.usage?.cache_write, null);
+  assert.equal(parsed.usage?.context_peak, null);
+  assert.equal(parsed.usage?.context_last, null);
+  assert.equal(parsed.usage?.output_total, 12);
+  assert.equal(parsed.usage?.output_reasoning, 2);
+  assert.equal(parsed.usage?.model_requests, 1);
+  assert.equal(parsed.usage?.coverage.input_total, "unknown");
+  assert.equal(parsed.usage?.coverage.cache_read, "complete");
+  assert.equal(parsed.usage?.coverage.cache_write, "unknown");
+  assert.equal(parsed.usage?.coverage.output_total, "complete");
+});
+
 test("OpenCode missing tokens keeps every token metric unknown without losing text", () => {
   const parsed = parseUsageOutput("opencode-json", [
     { type: "text", part: { type: "text", text: "answer" } },

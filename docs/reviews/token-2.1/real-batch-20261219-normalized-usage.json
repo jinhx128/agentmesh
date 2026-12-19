@@ -1,0 +1,271 @@
+{
+  "schema_version": 1,
+  "batch": "real-batch-1",
+  "date": "2026-12-19",
+  "samples": [
+    {
+      "raw_record_index": 12,
+      "agent_id": "a-d211dd68",
+      "scenario": "A",
+      "round": 1,
+      "raw_parser_fields": {
+        "cost_estimate_usd": 0,
+        "cost_source": "provider_report",
+        "coverage.cost_estimate_usd": "complete"
+      },
+      "normalized": {
+        "input_total": 14748,
+        "output_total": 431,
+        "output_reasoning": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "cost_estimate_usd": null,
+        "cost_source": null,
+        "coverage.cost_estimate_usd": "unknown"
+      },
+      "note": "保留原始行不改；首批 sample 的 reasoning 均为 0，修正 output_total 公式后 token 数不变。旧解析器写入的成本字段不具权威性。"
+    },
+    {
+      "raw_record_index": 13,
+      "agent_id": "a-d211dd68",
+      "scenario": "A",
+      "round": 2,
+      "raw_parser_fields": {
+        "cost_estimate_usd": 0,
+        "cost_source": "provider_report",
+        "coverage.cost_estimate_usd": "complete"
+      },
+      "normalized": {
+        "input_total": 14747,
+        "output_total": 742,
+        "output_reasoning": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "cost_estimate_usd": null,
+        "cost_source": null,
+        "coverage.cost_estimate_usd": "unknown"
+      },
+      "note": "保留原始行不改；首批 sample 的 reasoning 均为 0，修正 output_total 公式后 token 数不变。旧解析器写入的成本字段不具权威性。"
+    },
+    {
+      "raw_record_index": 14,
+      "agent_id": "a-d211dd68",
+      "scenario": "A",
+      "round": 3,
+      "raw_parser_fields": {
+        "cost_estimate_usd": 0,
+        "cost_source": "provider_report",
+        "coverage.cost_estimate_usd": "complete"
+      },
+      "normalized": {
+        "input_total": 14766,
+        "output_total": 2843,
+        "output_reasoning": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "cost_estimate_usd": null,
+        "cost_source": null,
+        "coverage.cost_estimate_usd": "unknown"
+      },
+      "note": "保留原始行不改；首批 sample 的 reasoning 均为 0，修正 output_total 公式后 token 数不变。旧解析器写入的成本字段不具权威性。"
+    },
+    {
+      "raw_record_index": 15,
+      "agent_id": "a-d211dd68",
+      "scenario": "B",
+      "round": 1,
+      "raw_parser_fields": {
+        "cost_estimate_usd": 0,
+        "cost_source": "provider_report",
+        "coverage.cost_estimate_usd": "complete"
+      },
+      "normalized": {
+        "input_total": 14735,
+        "output_total": 432,
+        "output_reasoning": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "cost_estimate_usd": null,
+        "cost_source": null,
+        "coverage.cost_estimate_usd": "unknown"
+      },
+      "note": "保留原始行不改；首批 sample 的 reasoning 均为 0，修正 output_total 公式后 token 数不变。旧解析器写入的成本字段不具权威性。"
+    },
+    {
+      "raw_record_index": 16,
+      "agent_id": "a-d211dd68",
+      "scenario": "B",
+      "round": 2,
+      "raw_parser_fields": {
+        "cost_estimate_usd": 0,
+        "cost_source": "provider_report",
+        "coverage.cost_estimate_usd": "complete"
+      },
+      "normalized": {
+        "input_total": 14734,
+        "output_total": 810,
+        "output_reasoning": 0,
+        "cache_read": 1344,
+        "cache_write": 0,
+        "cost_estimate_usd": null,
+        "cost_source": null,
+        "coverage.cost_estimate_usd": "unknown"
+      },
+      "note": "保留原始行不改；首批 sample 的 reasoning 均为 0，修正 output_total 公式后 token 数不变。旧解析器写入的成本字段不具权威性。"
+    },
+    {
+      "raw_record_index": 17,
+      "agent_id": "a-d211dd68",
+      "scenario": "B",
+      "round": 3,
+      "raw_parser_fields": {
+        "cost_estimate_usd": 0,
+        "cost_source": "provider_report",
+        "coverage.cost_estimate_usd": "complete"
+      },
+      "normalized": {
+        "input_total": 14753,
+        "output_total": 6728,
+        "output_reasoning": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "cost_estimate_usd": null,
+        "cost_source": null,
+        "coverage.cost_estimate_usd": "unknown"
+      },
+      "note": "保留原始行不改；首批 sample 的 reasoning 均为 0，修正 output_total 公式后 token 数不变。旧解析器写入的成本字段不具权威性。"
+    },
+    {
+      "raw_record_index": 18,
+      "agent_id": "a-d211dd68",
+      "scenario": "switch-short-fresh",
+      "round": 1,
+      "raw_parser_fields": {
+        "cost_estimate_usd": 0,
+        "cost_source": "provider_report",
+        "coverage.cost_estimate_usd": "complete"
+      },
+      "normalized": {
+        "input_total": 14542,
+        "output_total": 115,
+        "output_reasoning": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "cost_estimate_usd": null,
+        "cost_source": null,
+        "coverage.cost_estimate_usd": "unknown"
+      },
+      "note": "保留原始行不改；首批 sample 的 reasoning 均为 0，修正 output_total 公式后 token 数不变。旧解析器写入的成本字段不具权威性。"
+    },
+    {
+      "raw_record_index": 19,
+      "agent_id": "a-d211dd68",
+      "scenario": "switch-short-fresh",
+      "round": 2,
+      "raw_parser_fields": {
+        "cost_estimate_usd": 0,
+        "cost_source": "provider_report",
+        "coverage.cost_estimate_usd": "complete"
+      },
+      "normalized": {
+        "input_total": 14531,
+        "output_total": 63,
+        "output_reasoning": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "cost_estimate_usd": null,
+        "cost_source": null,
+        "coverage.cost_estimate_usd": "unknown"
+      },
+      "note": "保留原始行不改；首批 sample 的 reasoning 均为 0，修正 output_total 公式后 token 数不变。旧解析器写入的成本字段不具权威性。"
+    },
+    {
+      "raw_record_index": 20,
+      "agent_id": "a-d211dd68",
+      "scenario": "switch-short-fresh",
+      "round": 3,
+      "raw_parser_fields": {
+        "cost_estimate_usd": 0,
+        "cost_source": "provider_report",
+        "coverage.cost_estimate_usd": "complete"
+      },
+      "normalized": {
+        "input_total": 14552,
+        "output_total": 111,
+        "output_reasoning": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "cost_estimate_usd": null,
+        "cost_source": null,
+        "coverage.cost_estimate_usd": "unknown"
+      },
+      "note": "保留原始行不改；首批 sample 的 reasoning 均为 0，修正 output_total 公式后 token 数不变。旧解析器写入的成本字段不具权威性。"
+    },
+    {
+      "raw_record_index": 21,
+      "agent_id": "a-d211dd68",
+      "scenario": "switch-long-fresh",
+      "round": 1,
+      "raw_parser_fields": {
+        "cost_estimate_usd": 0,
+        "cost_source": "provider_report",
+        "coverage.cost_estimate_usd": "complete"
+      },
+      "normalized": {
+        "input_total": 14540,
+        "output_total": 120,
+        "output_reasoning": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "cost_estimate_usd": null,
+        "cost_source": null,
+        "coverage.cost_estimate_usd": "unknown"
+      },
+      "note": "保留原始行不改；首批 sample 的 reasoning 均为 0，修正 output_total 公式后 token 数不变。旧解析器写入的成本字段不具权威性。"
+    },
+    {
+      "raw_record_index": 22,
+      "agent_id": "a-d211dd68",
+      "scenario": "switch-long-fresh",
+      "round": 2,
+      "raw_parser_fields": {
+        "cost_estimate_usd": 0,
+        "cost_source": "provider_report",
+        "coverage.cost_estimate_usd": "complete"
+      },
+      "normalized": {
+        "input_total": 14541,
+        "output_total": 89,
+        "output_reasoning": 0,
+        "cache_read": 14336,
+        "cache_write": 0,
+        "cost_estimate_usd": null,
+        "cost_source": null,
+        "coverage.cost_estimate_usd": "unknown"
+      },
+      "note": "保留原始行不改；首批 sample 的 reasoning 均为 0，修正 output_total 公式后 token 数不变。旧解析器写入的成本字段不具权威性。"
+    },
+    {
+      "raw_record_index": 23,
+      "agent_id": "a-d211dd68",
+      "scenario": "switch-long-fresh",
+      "round": 3,
+      "raw_parser_fields": {
+        "cost_estimate_usd": 0,
+        "cost_source": "provider_report",
+        "coverage.cost_estimate_usd": "complete"
+      },
+      "normalized": {
+        "input_total": 14548,
+        "output_total": 53,
+        "output_reasoning": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "cost_estimate_usd": null,
+        "cost_source": null,
+        "coverage.cost_estimate_usd": "unknown"
+      },
+      "note": "保留原始行不改；首批 sample 的 reasoning 均为 0，修正 output_total 公式后 token 数不变。旧解析器写入的成本字段不具权威性。"
+    }
+  ]
+}
