@@ -98,12 +98,16 @@ export interface ConversationView {
   capabilities?: { routingVersions: number[]; messageRevisions?: boolean };
   lastUserMessageId?: string | null;
   editableMessageId?: string | null;
-  messageRevisionStatus?: { supersededMessageIds: string[]; waitingMessageIds: string[] };
+  messageRevisionStatus?: { supersededMessageIds: string[]; waitingMessageIds: string[]; editableMessageIds?: string[]; continueMessageId?: string | null };
+  messageRevisionImpacts?: Record<string, { consumed: boolean; memberIds: string[]; laterUserInputIds: string[]; startedToolCount: number; confirmedEditCount: number; externalToolCount: number; unconfirmedStarts: number }>;
   primaryChange?: { allowed: boolean; reasons: Array<{ code: string; messageId?: string }> };
   requestClosures?: Array<{ executionId?: string; workItemId?: string; expectedRequestRevision: number; messageId: string | null; allowed: boolean; participantIds: string[] }>;
   attachments?: Array<{ id: string; conversationId: string; createdAt?: string; name: string; mimeType: string; size: number; contentHash: string; permissionRevision: number; permissions: Array<{ participantId: string; access: "read" | "edit"; revision: number }> }>;
   work?: Array<{ goal: { id: string; title: string; state: string; revision: number }; authority: { originMessageId?:string|null; coordinatorParticipantId: string; authorityRevision: number }; tasks: Array<{ id: string; title: string; state: string; ownerId: string | null; revision: number }>; resultRevision?: number; resultMessageId?: string | null }>;
   executions?: MessageExecution[];
+  dispatchGrants?: Array<{ id: string; rootMessageId: string; state: "active" | "consumed" | "revoked"; createdAt: string; consumedAt?: string }>;
+  historyRecoveries?: Array<{ id: string; revisionMessageId: string; sourceMessageIds: string[]; participantId: string; channel: "control" | "execution"; epoch: number; executionEpoch?: number;
+    fromGeneration: number; toGeneration: number; strategy: "revert" | "rebuild"; beforeTurnId?: string; state: "pending" | "applying" | "applied" | "blocked"; failureCode?: string; createdAt: string; appliedAt?: string }>;
   historyGrants?: Array<{ id: string; recipientParticipantId: string; boundarySequence: number; selectedMessageIds: string[]; summaryRef: string | null; sourceRefs: string[]; scopeRevision: number; epoch: number }>;
   participants: Array<{ id: string; profileId: string; name: string; permissionMode?: ConversationPermissionMode; commandNetwork?: boolean; confirmChanges?: boolean; userExtensions?: boolean; responsibility?: string; enabled: boolean; sessionEpoch: number; configRevision?: number; profile?: { toolId: string; model: string; reasoningEffort: string };
     pendingConfig?: { profile: { toolId: string; model: string; reasoningEffort: string }; revision: number; expectedEpoch: number; replaceSession: boolean } }>;
@@ -115,7 +119,7 @@ export interface ConversationView {
     messages: Array<{ id: string; sequence: number; planOnly?: boolean; text: string; addressedParticipantIds: string[]; effectiveParticipantIds?: string[]; disposition?: "redirected" | "cancelled"; primaryRevision: number;
       senderParticipantId?: string; inputMessageIds?: string[]; createdAt?: string; workItemId?: string | null; attachmentIds?: string[]; internal?: boolean;
       retryOfExecutionId?: string; executionId?: string; delegationId?: string; routing?: MessageRouting;
-      messageRevision?: number; revisionOf?: string; supersededBy?: string;
+      messageRevision?: number; dispatchOrder?: number; revisionOf?: string; supersededBy?: string;
       previousVersions?: Array<{ revision: number; text: string; addressedParticipantIds: string[]; attachmentIds: string[]; revisedAt: string }>;
       intentSource?: "natural" | "structured"; intentFailureCode?: string;
       deliveries?: Array<{ participantId: string; turnId: string; state: "starting" | "running" | "succeeded" | "failed" | "cancelled" | "unknown"; outputMessageId: string | null }>;
@@ -130,6 +134,7 @@ export interface MessageExecution {
   id: string; rootMessageId: string; ownerParticipantId: string; revision: number;
   state: "active" | "waiting" | "paused" | "completed" | "failed" | "cancelled";
   waitingReason?: "user" | "budget"; pendingControl?: "pause" | "cancel";
+  pauseCheckpoints?: Array<{ turnId: string; participantId: string; inputMessageIds: string[]; delegationId?: string; reviewTask?: boolean; closing?: boolean; disposition?: boolean; continuationMessageId?: string; toolResults?: unknown[] }>;
   budget: { calls: number; maxCalls: number; elapsedMs: number; maxDurationMs: number };
   retryMessageId?: string; resultMessageId: string | null; closingMessageId: string | null;
   nonParticipation?: Array<{ participantId: string; reason: string; sourceMessageId: string; kind?: "cap" | "dependency" | "review-not-started" | "not-started" | "skipped" }>;

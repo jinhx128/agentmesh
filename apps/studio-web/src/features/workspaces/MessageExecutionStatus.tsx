@@ -260,7 +260,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
       : execution.ownerParticipantId)} · ${label}`;
   return <div className={`message-execution-status${terminal ? " is-terminal" : ""}`} data-execution-id={execution.id}>
     {(headline || !terminal) && <Group gap="xs" justify="center">{headline && <span>{headline}</span>}
-      {!terminal && execution.state !== "active" && <button type="button" className="text-action" disabled={frozen || !!execution.pendingControl || busy} onClick={() => void resume()}>{execution.waitingReason === "budget" ? `再加${[shortOf.calls && " 8 次调用", shortOf.time && " 5 分钟"].filter(Boolean).join(" 和")}并继续` : needsReply && reply.trim() ? "补充并继续" : "继续"}</button>}
+      {!terminal && execution.state !== "active" && (execution.waitingReason === "budget" || needsReply) && <button type="button" className="text-action" disabled={frozen || !!execution.pendingControl || busy} onClick={() => void resume()}>{execution.waitingReason === "budget" ? `再加${[shortOf.calls && " 8 次调用", shortOf.time && " 5 分钟"].filter(Boolean).join(" 和")}并继续` : reply.trim() ? "补充并继续" : "填写补充"}</button>}
     </Group>}
     {needsReply && <Textarea aria-label="补充这条请求" placeholder="补充这条请求，继续原会话上下文" value={reply} onChange={event => setReply(event.currentTarget.value)} autosize minRows={1} maxRows={4} maxLength={65536} disabled={frozen || busy || !!execution.pendingControl}/>}
     {showNotice && <div className="message-session-notice"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg><span>{notice}</span></div>}

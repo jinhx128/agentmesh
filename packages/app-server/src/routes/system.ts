@@ -3,7 +3,7 @@ import { refreshAgentMeshCliRegistry } from "@agentmesh/runtime/src/cli-manageme
 import { updateStudioAdvancedSettings, type StudioAdvancedSettingsUpdateRequest } from "../advanced-settings.js";
 import { StudioDiscoveryError } from "../discovery.js";
 import { defaultGeneralSettingsPath, GeneralSettingsUpdateSchema, readGeneralSettings, updateGeneralSettings } from "@agentmesh/runtime/src/general-settings.js";
-import { installStudioAgentSkills, installStudioCommandLineTool } from "../integrations.js";
+import { installStudioAgentSkills, installStudioCommandLineTool, readStudioCommandLineTool } from "../integrations.js";
 import { readStudioCompatibility } from "../packet-browser.js";
 import { readJsonBody, requireMethod, sendJson } from "../http-utils.js";
 import type { RouteContext, RouteResult } from "./context.js";
@@ -70,7 +70,7 @@ export function handleSystemRoutes({ request, response, url, options }: RouteCon
     if (!requireMethod(request, response, "GET")) {
       return;
     }
-    const checkCli = url.searchParams.get("checkCli") !== "false";
+    const checkCli = options.entrypoint === "desktop" && url.searchParams.get("checkCli") !== "false";
     const { registryFetch, ...localIntegrations } = options.integrations ?? {};
     return options.discovery.read("integrations", {
       cwd,
@@ -87,12 +87,18 @@ export function handleSystemRoutes({ request, response, url, options }: RouteCon
     });
   }
   if (url.pathname === "/api/desktop/integrations/command-line-tool") {
+    if (request.method === "GET") {
+      return readStudioCommandLineTool({
+        cwd, entrypoint: options.entrypoint, integrations: options.integrations,
+        checkCliRegistry: url.searchParams.get("checkCli") !== "false",
+      }).then(report => sendJson(response, 200, report));
+    }
     if (!requireMethod(request, response, "POST")) {
       return;
     }
     return readJsonBody(request)
       .then(async (body) => {
-        const result = await installStudioCommandLineTool(body as Record<string, never>, {
+        const result = await installStudioCommandLineTool(body, {
           cwd,
           entrypoint: options.entrypoint,
           integrations: options.integrations,

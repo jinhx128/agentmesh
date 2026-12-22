@@ -107,7 +107,7 @@ test("normal active requests do not show an unconfirmed-exit warning, and waitin
   assert.match(childWaiting, /B · 等待你补充后继续/);
   const parsed = parseConversationComposer("/继续 @A use violet", { ...v, executions: [{ ...execution, state: "waiting", waitingReason: "user" }] });
   assert.equal(parsed.type, "command");
-  if (parsed.type === "command") assert.deepEqual(parsed.command, { kind: "execution.control", executionId: "e", action: "resume", expectedExecutionRevision: 3, text: "use violet" });
+  if (parsed.type === "command") assert.equal(parsed.command.kind, "send", "continue has one message-level entry instead of a second slash command");
 });
 
 test("a request uses one progress indicator from queue to team replies and clears it on completion", () => {

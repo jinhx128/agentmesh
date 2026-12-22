@@ -11,6 +11,10 @@ export interface NativeTurnOutcome {
   failure?: string;
   /** Whether the worker got far enough to hand the member request to the provider. */
   promptSent?: boolean;
+  /** Native turn identifier used by providers that support exact history rewind. */
+  nativeTurnId?: string;
+  historyRecoveryId?: string;
+  historyFallback?: "rebuild"; historyRecoveryApplied?: boolean;
 }
 
 const MAX_TOOLS = 200;
@@ -117,7 +121,10 @@ export function workerOutcome(stdout: string): NativeTurnOutcome {
       ...(Number.isSafeInteger(reported.spentOutputTokens) && (reported.spentOutputTokens as number) >= 0 ? { spentOutputTokens: reported.spentOutputTokens as number } : {}) } : undefined;
   return { sessionId: typeof row.sessionId === "string" ? row.sessionId : opened, text: typeof row.text === "string" ? row.text : "", tools,
     ...(usage ? { usage } : {}), ...(typeof row.failure === "string" ? { failure: short(row.failure, 200) } : {}),
-    ...(row.promptSent === true ? { promptSent: true } : {}) };
+    ...(row.promptSent === true ? { promptSent: true } : {}), ...(typeof row.nativeTurnId === "string" && row.nativeTurnId ? { nativeTurnId: row.nativeTurnId } : {}),
+    ...(typeof row.historyRecoveryId === "string" && row.historyRecoveryId ? { historyRecoveryId: row.historyRecoveryId } : {}),
+    ...(row.historyFallback === "rebuild" ? { historyFallback: "rebuild" as const } : {}),
+    ...(row.historyRecoveryApplied === true ? { historyRecoveryApplied: true } : {}) };
 }
 
 /** Every tool now reports through its worker in the same format. */

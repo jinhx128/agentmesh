@@ -1,16 +1,36 @@
-# 最后一条用户消息修订（P11）
+# 用户消息修订（AgentMesh 2.1.1）
 
-会话 GET 的 `capabilities.messageRevisions` 为 true 时支持 `message.revise`。
-`lastUserMessageId` 从完整存储计算，表示最后一条公开用户消息；成员回复和内部步骤不改变它。
-`editableMessageId` 表示此刻可修改的最后一条公开用户消息，锁定时为 `null`。桌面据此展示“修改消息”。
-编辑区使用底部输入位置，普通草稿单独保留。正文、接收成员和附件均可更改。
-任一成员在持久化事务中领取回合时锁定整条消息。CLI 收到正文时就可能写入会话历史或开始执行。
-已回复、已有分工、已被其他回合作为上下文、以及启动后暂停、取消、失败或状态不明时，均不能修改。
-派发前的排队或暂停仍可编辑。已领取但所有相关尝试均确认未启动且未留下结果或副作用时，也可编辑。
-编辑和领取共用会话事务。若编辑先提交，派发器重新检查接收人与正文。若领取先提交，编辑会被拒绝，草稿可复制后另发。
-修改模式中的 `/` 是正文，`@` 仍可选择接收成员。
+会话 GET 的 `capabilities.messageRevisions` 为 true 时支持 `message.revise`。任何普通公开用户消息都使用同一个“修改”入口，不再限制为最后一条，也不再禁止成功完成的消息。
 
-命令 JSON：
+桌面只在会话安全时显示入口。运行中、正在暂停、存在 unknown、消息正在被另一修订占用或账号无权限时不显示。暂停成功前不能通过 API 提交修订；空闲时可直接修改成功消息。
+
+## 用户操作和结果
+
+- 尚未被任何模型或读取路径消费的消息原地修改。清掉未启动的准备记录后立即进入发送队列，不改写消息 ID。
+- 已被分类器、上下文读取、其他成员或 provider 消费的消息创建 `revisionOf` 新消息。原消息写入 `supersededBy`，完整旧版本和回复保留审计。
+- 只能修改原始根消息。执行中产生的中途补充、等待回复和关联 Supplement 会被服务端拒绝为 `MESSAGE_NOT_ROOT`，需要定位回发起这棵执行树的根消息。
+- 用户只修改原始根消息一次。运行时沿消息输出和 turn 输入的正向依赖闭包处理多成员、协调计划、委派、审查和验证；被引用的更早有效输入属于上游，不会被误标记为污染。
+- 已消费的同一原生线程后续回合进入失效范围。后续用户原文保留为待重新提交内容，不自动重放；明确依赖旧回复的输入需要用户重新选择引用。
+- 同根已完成工作项、验收门禁和待处理审批随修订失效；真实工具、文件、费用和执行证据保留。
+- 编辑器直接显示受影响成员、后续用户消息和已记录的文件/命令/外部工具动作，不把上下文恢复表述为现实回滚。
+- 未投递的后续消息继续保留在暂停队列，不因修改更早消息自动发送。点击“继续”时，修正版先执行，其余暂停项按实际派发顺序跟进。
+- 文件、消息、部署和其他外部动作不恢复。界面在发送前说明影响；自动重放有副作用的下游动作保持关闭。
+- 修改不自动解除全局暂停。暂停状态下，修订版获得一条有限执行许可，只运行修正版及其合法新建后代。
+- 会话空闲时成功消息可直接修改；活动调用存在时先暂停成功。
+
+## 上下文恢复
+
+已消费修订保存 `historyRecoveries`。每个受影响的原生绑定都有独立记录，包含旧/新上下文代次、来源消息、原生 turn 边界和 `revert` 或 `rebuild` 策略。
+
+- Codex 优先调用 `thread/revert`。执行前排空线程 queue，拒绝带后台终端的仍活跃线程，关闭并复核线程 memory、清理 goal，并为保留前缀的每个 turn 读取 item 证据（包含 `outputDeferred`）；调用后再次分页核对目标及后缀消失、保留前缀和 item 内容未变。超时只核对，不盲重试；能力缺失、旧线程消失或无法证明安全时创建干净的新内部 session。
+- Runner 同时准备“保留前缀增量”和“完整有效历史重建”两套 prompt、附件与投递回执。Worker 确认采用新线程时切换完整重建输入，避免新线程漏掉旧有效前缀。恢复证据由 Worker 明确返回，不能由 `promptSent` 推断。
+- Claude、OpenCode、Antigravity 当前未完成精确分叉验证时使用新上下文代次的内部重建。重建只注入有效历史和必要附件。
+- `contextGeneration` 和当前有效的物理 `bindingKey` 由 AgentMesh 持久化。即使 Codex 保留相同 thread ID，新代次也不能复用旧投递回执、读取游标和附件判断。Rebuild 使用独立物理 key，恢复成功后的普通 turn 继续打开该 key。
+- 恢复失败进入 `blocked` 后仍继续封锁该绑定上的新 turn。重试或崩溃留下的 `applying` 通过新的物理候选 key 重建，只有 provider 明确证明恢复成功才在结算事务中切换代次和 binding key。
+- 同一绑定尚未完成多次修订时合并为一个恢复栅栏，来源集合去重并保留最早安全边界；代次保持单调，来源超过 1000 条直接拒绝，不静默截断。
+- 被恢复来源不进入上下文选择、历史读取、摘要索引或输入继承。未被污染的原生绑定保持原会话。
+
+## 命令
 
 ```json
 {
@@ -25,39 +45,36 @@
 }
 ```
 
-外层 envelope 必须包含当前会话 `expectedRevision` 和稳定 `requestId`。
-消息尚无 `messageRevision` 时按0处理；打开编辑时捕获该版本，提交前刷新会话CAS不应覆盖它。
-主修订使用调用者确认过的值。附件沿现有成员/来源授权校验，多选包括协调主。
-修改不自动授予新成员历史或文件访问权。
-修正版只携带本次正文、接收成员和附件；旧请求的显式 `inputMessageIds` 不继承，原位和新ID路径一致。
+外层 envelope 必须包含当前会话 `expectedRevision` 和稳定 `requestId`。消息版本在打开编辑时捕获；会话其他字段前进不覆盖旧正文。
 
-CLI 使用既有通用命令，不安装额外全局工具：
+最终收件成员使用用户提交的路由。旧路由用于计算失效范围，不限制修正版的新路由。新加入成员不会获得旧历史或旧附件权限。修正版不继承旧请求的隐式 `inputMessageIds`。
 
-```sh
-agentmesh conversations show CONVERSATION --workspace-id WORKSPACE --json
-agentmesh conversations command CONVERSATION --workspace-id WORKSPACE --file /absolute/revise.json --expected-revision 12 --request-id revise-1 --json
-```
+同 requestId 和完全相同 envelope 返回原回执。失去响应时保留原命令、CAS 和 ID后重试核对，不换 requestId 重发。
 
-SDK 同样使用 `client.command(workspaceId, conversationId, command, requestId, expectedRevision)`。
-本地SDK独立安装验证不代表已公开发布。
+常见拒绝：
 
-未被回合消费且所选成员有原序列读取权时，原位修改，保留消息ID、序列与FIFO位置。
-`messageRevision` 增加，`previousVersions` 保存完整旧正文、接收成员、附件和修改时间，最多32份。
-超限拒绝，不裁剪旧版本。旧 `message.edit` 仍只编辑未消费消息的正文，也推进版本。
+- `MESSAGE_REVISION_CONFLICT`：消息版本已变化。
+- `MESSAGE_REVISION_LOCKED`：原请求仍在执行或入口已失效。
+- `CONTROL_PENDING`：暂停尚未成功。
+- `WAITING_RECONCILE`：原执行结果未知，需先核对。
+- `MESSAGE_REVISION_LIMIT`：版本上限。
+- `ATTACHMENT_SCOPE_DENIED`：新成员没有附件权限。
+- `PRIMARY_REVISION_CONFLICT` 或 `REVISION_CONFLICT`：会话 CAS 已变化。
 
-派发前已取消、确认未启动的失败、或新接收人无法读取原序列等仍可修改的情形建立新消息ID。
-回执的 `messageId` 指向修正版，原消息存 `supersededBy`，新消息存 `revisionOf`。修改不重置原生会话。
-其他请求、会话级暂停及重启冻结不因修改恢复。
+## 暂停、继续和新消息
 
-已有修订关系的记录继续按历史协议处理。`messageRevisionStatus.waitingMessageIds` 表示退出屏障尚未满足，
-`supersededMessageIds` 供分页客户端折叠旧消息及回复。展示投影不替代runtime调度校验。
-审计关系和完整旧版本不作为模型上下文或新的历史授权；旧原生会话中已经消费过的内容无法撤回。
+暂停只保存真实结果与按 turn/委派区分的检查点集合，不提前创建隐藏续接。并行成员被暂停时全部保留，继续为每个检查点创建唯一续接；检查点被消费后退休。继续在第一条可恢复消息下显示，点击后调用会话级 `resume`：
 
-同requestId和完全相同envelope返回原回执。响应丢失时保留完整命令/CAS/ID，再次核对使用原envelope，
-避免重复提交；明确拒绝后才允许重新准备命令。不要先换requestId重试未知结果。
-桌面编辑草稿在当前客户端内存中按会话分离，未承诺跨App重启保存。
+1. 为每个被中断的根检查点创建唯一续接，不发第二个相同续接。
+2. 然后把尚未投递的暂停消息按队列顺序放行。恢复优先级属于整棵根执行树，根产生的工具续接、委派和收尾继承相同优先级；历史因果 cutoff 继续使用时间线/根序号，与调度优先级分离。
+3. 继续不自动回答审批，不重放 unknown。
 
-常见拒绝：`MESSAGE_NOT_LAST_USER`（已有更新的用户消息）、`MESSAGE_REVISION_CONFLICT`
-（消息版本变化）、`MESSAGE_REVISION_LOCKED`（已开始处理）、`PRIMARY_REVISION_CONFLICT`、`REVISION_CONFLICT`、`WAITING_RECONCILE`
-（原执行结果未知）、`MESSAGE_REVISION_WAITING`（领取尚未满足退出屏障）、
-`MESSAGE_REVISION_LIMIT`（原位版本上限）。拒绝时保留草稿供对照，不静默覆盖或重发。
+暂停状态下输入框发送新消息只授予该新根及其后代有限许可。旧任务保持暂停，新消息完成后全局暂停继续保留。新消息的原生顺序在旧历史之后，以后继续生成的续接排在新消息之后。
+
+`message.edit` 和 `message.cancel` 继续只操作从未消费的队列消息。已消费消息统一使用 `message.revise`。
+
+## 审计与边界
+
+`messageRevisionStatus` 返回可编辑根消息、恢复锚点 `continueMessageId` 和每个可编辑消息的真实影响范围。`supersededMessageIds` 折叠旧请求、旧回复及恢复来源。旧记录可展开查看，但不能被 agent 读取。`historyRecoveries` 保存恢复状态与证据；完成后保留记录，阻塞时记录失败码。
+
+工具开始执行时就写入 `toolStarts`，结算前等待持久化完成；完成证据丢失会使 turn 失败并保留开始证据。上下文恢复不撤销真实文件、外部操作、费用或 provider 自己保留的日志和记忆。

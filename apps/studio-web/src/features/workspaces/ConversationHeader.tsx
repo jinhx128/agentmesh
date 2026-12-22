@@ -5,7 +5,7 @@ import type { StudioApiClient } from "../../api/client.js";
 import type { ConversationCommand, ConversationView } from "@agentmesh/sdk";
 import { MAX_CONVERSATION_MEMBERS, type ToolOption, type WorkspaceMeta } from "./model.js";
 
-export function ConversationHeader({ conversation, workspace, tools, reconnecting, onInvite, client, onAttachment, onResume, onCommand, busy, children, infoOpen: controlledInfoOpen, onInfoOpenChange, hideInfoTrigger }: {
+export function ConversationHeader({ conversation, workspace, tools, reconnecting, onInvite, client, onAttachment, onCommand, busy, children, infoOpen: controlledInfoOpen, onInfoOpenChange, hideInfoTrigger }: {
   conversation: ConversationView;
   workspace?: WorkspaceMeta;
   tools: ToolOption[];
@@ -14,7 +14,6 @@ export function ConversationHeader({ conversation, workspace, tools, reconnectin
   client: StudioApiClient;
   onAttachment: (id: string) => void;
   busy: boolean;
-  onResume: () => Promise<void>;
   onCommand: (command: ConversationCommand, revision?: number) => Promise<void>;
   children: ReactNode;
   infoOpen?: boolean;
@@ -38,6 +37,6 @@ export function ConversationHeader({ conversation, workspace, tools, reconnectin
       </div>}
       {!hideInfoTrigger && <button type="button" className="conversation-info-trigger" aria-haspopup="dialog" onClick={() => setInfoOpen(true)}>会话信息</button>}
     </header>
-    <ConversationInfoDialog opened={infoOpen} conversation={conversation} workspace={workspace} tools={tools} client={client} reconnecting={reconnecting} busy={busy} onResume={onResume} onCommand={onCommand} onClose={() => setInfoOpen(false)} onAttachment={onAttachment} onInvite={conversation.state !== "deleted" ? onInvite : undefined}/>
+    <ConversationInfoDialog opened={infoOpen} conversation={conversation} workspace={workspace} tools={tools} client={client} reconnecting={reconnecting} busy={busy} onCommand={onCommand} onClose={() => setInfoOpen(false)} onAttachment={onAttachment} onInvite={conversation.state !== "deleted" ? onInvite : undefined}/>
   </>;
 }

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export * from "./rooms.js";
+export type { CliAction, CliInstallation, CliInventory } from "./cli-installations.js";
 export * from "./conversations.js";
 export * from "./work-items.js";
 export * from "./conversation-intents.js";

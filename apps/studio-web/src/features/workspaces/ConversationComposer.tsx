@@ -12,13 +12,12 @@ import { conversationErrorMessage } from "./errors.js";
 import { contextLabel, activeContextUsage, allContextUsages } from "./context-usage.js";
 import { ContextRing } from "./ContextRing.js";
 import { useReplyFocus } from "./ReplyFocus.js";
-const controlLabels = { resume: "继续", stopping: "停止中", reconcile: "待核对", restoring: "恢复中", deleted: "已删除" };
+const controlLabels = { stopping: "停止中", reconcile: "待核对", restoring: "恢复中", deleted: "已删除" };
 
 const commandOptions = {
     先出方案: { description: "本条消息及其分工只读，先提交方案", icon: "M4 3h12v14H4zM7 7h6M7 10h6M7 13h3" },
     进度: { description: "查看消息执行与队列状态", icon: "M3 13v-3m5 3V5m5 8V8m4 8H2" },
     暂停: { description: "暂停会话或指定请求", icon: "M5.5 4h2.5v12H5.5zM12 4h2.5v12H12z" },
-    继续: { description: "恢复会话或指定请求", icon: "m6 3.5 10 6.5L6 16.5z" },
     取消: { description: "取消指定请求及其子调用", icon: "M17.5 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0zM5 5l10 10" },
     重试: { description: "重试尚未启动的失败请求", icon: "M3 4v4h4M3.4 8A7 7 0 1 1 4 14" },
     邀请: { description: "添加成员并选择共享的旧记录", icon: "M12 6.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM2.5 16c.6-3 3-4.5 6.5-4.5 1.2 0 2.3.2 3.2.6M16 9v6m-3-3h6" },
@@ -115,7 +114,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     const hasDraft = !!text.trim() || options.attachmentIds.length > 0;
     const canSend = hasDraft && !staleSelection && !busy && !uploading && !controlBusy && !reconnecting && conversation.state !== "deleted" && (control === "send" || control === "pause");
     const toggleControl = async () => {
-        if (!onControl || controlBusy || (control !== "pause" && control !== "resume")) return;
+        if (!onControl || controlBusy || control !== "pause") return;
         setSubmittingControl(true);
         setError(undefined);
         try {
@@ -226,9 +225,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
       {control === "send"
         ? <MessageActionButton action="send" label={submitLabel} primary disabled={!canSend} loading={busy} onClick={() => void send()}/>
         : control === "pause" ? <MessageActionButton action="pause" label="暂停当前会话的全部成员" primary size={26} disabled={busy || reconnecting} loading={controlBusy} onClick={() => void toggleControl()}/>
-        : <Button disabled={busy || reconnecting || control !== "resume"} loading={controlBusy}
-            title={control === "resume" ? "继续当前会话" : undefined}
-            onClick={() => void toggleControl()}>{controlLabels[control]}</Button>}
+        : <Button disabled>{controlLabels[control]}</Button>}
     </Group>
   </Group>
   <Modal opened={!!confirm} onClose={() => setConfirm(undefined)} title="确认命令影响" size="var(--studio-dialog-confirm)"><Stack><Text>{confirm?.confirm}</Text><Group justify="flex-end"><Button variant="default" onClick={() => setConfirm(undefined)}>保留草稿</Button><Button color="orange" disabled={busy} onClick={() => {

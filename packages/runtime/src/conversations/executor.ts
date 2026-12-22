@@ -19,6 +19,7 @@ import { messageExecution, prepareMessageExecution, scheduleMessageExecutions, s
 import { SESSION_DECISION_CODES, previousConfigurationForTurn, recordAcceptedProvider, recordSessionDecision, type SessionDecisionCode } from "./session-decisions.js";
 import type { ConversationWorkOutput, ConversationContextReadSchema, ConversationToolCall } from "@agentmesh/core";
 import type { z } from "zod";
+import { canDispatchMessage, consumeDispatchGrant, consumeDispatchGrantIfTerminal, executionRootId } from "./dispatch-grants.js";
 export type { ConversationIntentClassifierLike } from "./intent-dispatch.js";
 
 /** A call whose runtime lost track of it is settled as unconfirmed after this long, once it is safe. */
@@ -35,7 +36,9 @@ export interface ConversationTurnResult { state: "succeeded" | "failed" | "cance
   /** Time spent waiting for another writer in the workspace before the call started; charged to the request. */
   waitedMs?: number
   /** The provider failed before accepting this request; retrying cannot duplicate a sent prompt. */
-  safeToRetry?: boolean; sessionAccepted?: boolean }
+  safeToRetry?: boolean; sessionAccepted?: boolean
+  nativeTurnId?: string; historyRecoveryId?: string; historyFallback?: "rebuild"; historyRecoveryApplied?: boolean;
+}
 export interface ConversationTurnRunner { reconcile?(): Promise<void>; run(input: { conversation: Conversation; turn: ConversationTurn; context: ReturnType<typeof conversationContext>; signal: AbortSignal }): Promise<ConversationTurnResult> }
 export class ConversationExecutor {
   private readonly active = new Map<string, { participant: string; controller: AbortController; promise: Promise<void> }>();
@@ -78,10 +81,11 @@ export class ConversationExecutor {
       if (this.closed) break;
       // A lost call must not freeze its request forever; settle it only once its process is provably gone.
       await this.settleStaleUnknown(conversation);
-      if (conversation.state !== "active" || !conversation.transport || conversation.transport.queue.frozen) continue;
+      if (!conversation.transport) continue;
       let candidate: { messageId: string; participantId: string; messageRevision: number } | undefined;
       for (const message of conversation.transport.messages) {
         if (message.status === "cancelled") continue;
+        if (!canDispatchMessage(conversation, message)) continue;
         if (message.senderParticipantId || message.intentStatus && message.intentStatus !== "classified" || !["queued", "running"].includes(message.status)) continue;
         try { if (!prepareWorkMessage(conversation, message) || !prepareMessageExecution(conversation, message)) continue; }
         catch (error) {
@@ -138,8 +142,11 @@ export class ConversationExecutor {
           context.inputMessageIds = [...new Set([...context.inputMessageIds, ...context.messages.map(message => message.id)])];
           context.bytes = context.messages.reduce((sum, message) => sum + Buffer.byteLength(message.text) + 256, 0) + Buffer.byteLength(JSON.stringify(context.requestStates));
           const sameSession = (previous: ConversationTurn) => previous.participantId === participantId && previous.epoch === turn.epoch
-            && previous.channel === turn.channel && (turn.channel !== 'execution' || previous.executionEpoch === turn.executionEpoch);
-          const inherited = (value.turns ?? []).filter(previous => previous.id !== turn.id && sameSession(previous)).flatMap(previous => previous.inputMessageIds ?? []);
+            && previous.channel === turn.channel && (turn.channel !== 'execution' || previous.executionEpoch === turn.executionEpoch)
+            && (previous.contextGeneration ?? 1) === (turn.contextGeneration ?? 1);
+          const recovered = supersededContextIds(value);
+          const inherited = (value.turns ?? []).filter(previous => previous.id !== turn.id && sameSession(previous)).flatMap(previous => previous.inputMessageIds ?? [])
+            .filter(id => !recovered.has(id));
           const inputs = [...new Set([...inherited, ...context.inputMessageIds])];
           const blocked = inputs.length > 1000;
           value.turns!.find(current => current.id === turn.id)!.inputMessageIds = blocked ? context.inputMessageIds : inputs;
@@ -163,6 +170,7 @@ export class ConversationExecutor {
           const failedOrigin = !!failedWork && failedWork.authority.originMessageId === source.id;
           if (source.workItemId && !source.taskId && !source.senderParticipantId && (source.internal || failedSupplementSource || failedOrigin)) source.effectiveParticipantIds = [participantId];
           source.status = deliveryStatus(source);
+          if (!source.executionId && !source.workItemId && ["failed", "cancelled"].includes(source.status)) consumeDispatchGrant(value, source.id);
           if (failedWork && !source.taskId && !source.senderParticipantId && (source.internal || failedSupplementSource || failedOrigin) && code !== "WORK_BUDGET_EXHAUSTED") {
             const work = failedWork;
             if (!work.pendingControl && !["completed", "failed", "cancelled"].includes(work.goal.state)) {
@@ -181,6 +189,8 @@ export class ConversationExecutor {
           if (source.executionId) {
             const execution = messageExecution(value, source);
             if (execution && !execution.pendingControl) failMessageExecutionStep(value, { ...value.turns?.find(t => t.messageId === source.id), executionId: execution.id, delegationId: source.delegationId } as ConversationTurn, code);
+            const settled = value.executions?.find(execution => execution.id === source.executionId);
+            if (settled) consumeDispatchGrantIfTerminal(value, settled.rootMessageId);
           }
         }, "turn.preflight_failed", { messageId, participantId });
         continue;
@@ -249,6 +259,21 @@ export class ConversationExecutor {
       const message = value.transport!.messages.find(message => message.id === turn.messageId)!, delivery = message.deliveries!.find(delivery => delivery.turnId === turnId)!, attempt = message.attempts!.find(attempt => attempt.id === turnId)!;
       let state = result.state === "succeeded" && !result.text.trim() ? "failed" : result.state;
       turn.state = state; delivery.state = state;
+      if (state === "failed") turn.failureCode = result.code ?? "PROVIDER_FAILED";
+      else delete turn.failureCode;
+      if (result.nativeTurnId) turn.nativeTurnId = result.nativeTurnId;
+      if (turn.historyRecoveryId && result.historyRecoveryApplied) {
+        const recovery = value.historyRecoveries?.find(item => item.id === turn.historyRecoveryId);
+        if (recovery) {
+          recovery.state = "applied"; recovery.appliedAt = new Date().toISOString(); delete recovery.failureCode;
+          const binding = value.providerSessionBindings.find(item => item.participantId === recovery.participantId && item.channel === recovery.channel
+            && item.epoch === recovery.epoch && (recovery.channel !== "execution" || item.executionEpoch === recovery.executionEpoch));
+          if (binding) { binding.contextGeneration = recovery.toGeneration; if (recovery.bindingKey) binding.bindingKey = recovery.bindingKey; }
+        }
+      } else if (turn.historyRecoveryId && (state === "failed" || state === "unknown")) {
+        const recovery = value.historyRecoveries?.find(item => item.id === turn.historyRecoveryId);
+        if (recovery && result.unspawned) { recovery.state = "blocked"; recovery.failureCode = result.code ?? "HISTORY_RECOVERY_FAILED"; }
+      }
       if (result.usage) turn.usage = { ...result.usage };
       const attemptCode = state === "failed" && result.state === "succeeded" ? "EMPTY_PROVIDER_OUTPUT" : result.code;
       Object.assign(attempt, { state, code: attemptCode, ...(result.cliError && (state === "failed" || state === "unknown") ? { cliError: result.cliError } : {}), unspawned: result.unspawned, startedAt: result.startedAt, endedAt: result.endedAt, ...(result.tools?.length ? { tools: result.tools.slice(0, 200) } : {}) });
@@ -437,6 +462,8 @@ export class ConversationExecutor {
         }
       }
       const deleting = value.pendingControl?.kind === "delete";
+      const rootId = executionRootId(value, message);
+      consumeDispatchGrantIfTerminal(value, rootId);
       settleConversationControl(value);
       settlementPayload.state = state;
       return deleting && value.state === "deleted";

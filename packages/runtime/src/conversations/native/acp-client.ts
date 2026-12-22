@@ -83,7 +83,8 @@ export class AcpClient {
   private readonly closed: Promise<void>;
   constructor(command: string, args: string[], private readonly cwd: string, env: NodeJS.ProcessEnv, private readonly answer: AcpPermissionAnswer, private readonly failurePrefix = "ACP",
     /** Asks the person the agent's questions (ACP form elicitation); without it the client offers no forms. */
-    private readonly ask?: (request: QuestionRequest) => Promise<QuestionAnswer>) {
+    private readonly ask?: (request: QuestionRequest) => Promise<QuestionAnswer>,
+    private readonly onToolStart?: (tool: { kind: ConversationToolCall["kind"]; title: string }) => void) {
     this.child = spawn(command, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
     this.closed = new Promise(resolve => this.child.once("close", (code, signal) => {
       if (!this.closing || code !== 0 && (!signal || signal !== this.shutdownSignal)) this.fail(`${this.failurePrefix}_ACP_CLOSED`);
@@ -205,7 +206,9 @@ export class AcpClient {
     if (!previous && this.calls.size >= 200) return;
     const command = typeof update.rawInput?.command === "string" ? update.rawInput.command : undefined;
     const title = command ?? (typeof update.title === "string" && update.title ? update.title : previous?.title ?? String(update.kind ?? "tool"));
-    this.calls.set(id, { kind: String(update.kind ?? previous?.kind ?? "other"), title, status: String(update.status ?? previous?.status ?? "pending"), denied: previous?.denied });
+    const rawKind = String(update.kind ?? previous?.kind ?? "other");
+    if (!previous) this.onToolStart?.({ kind: rawKind === "execute" ? "command" : ["edit", "delete", "move"].includes(rawKind) ? "edit" : rawKind === "read" ? "read" : rawKind === "search" ? "search" : rawKind === "fetch" ? "web" : "other", title: title.slice(0, 300) });
+    this.calls.set(id, { kind: rawKind, title, status: String(update.status ?? previous?.status ?? "pending"), denied: previous?.denied });
   }
   tools(): ConversationToolCall[] {
     const kind = (value: string): ConversationToolCall["kind"] => value === "execute" ? "command" : ["edit", "delete", "move"].includes(value) ? "edit" : value === "read" ? "read"

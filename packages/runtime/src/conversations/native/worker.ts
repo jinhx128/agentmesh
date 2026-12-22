@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -17,7 +17,7 @@ type RecordValue = Record<string, any>;
 const SESSION_NOT_FOUND = "SESSION_NOT_FOUND";
 const threadMissing = (message: string, expectedId?: string) => missingResource(message, ["thread", "conversation"], "error|agent error|resume failed|thread resume failed", expectedId);
 const record = (value: unknown): value is RecordValue => !!value && typeof value === "object" && !Array.isArray(value);
-interface Final { sessionId?: string; text: string; tools: ConversationToolCall[]; failure?: string; providerMessage?: string; promptSent?: boolean;
+interface Final { sessionId?: string; text: string; tools: ConversationToolCall[]; failure?: string; providerMessage?: string; promptSent?: boolean; nativeTurnId?: string; historyFallback?: "rebuild"; historyRecoveryApplied?: boolean;
   usage?: NativeUsage }
 
 /** The member's process: drives the CLI's own embedding interface and reports in the runner's line protocol. */
@@ -39,12 +39,19 @@ async function main() {
     final = { text: "", tools: [], failure: error instanceof Error ? error.message : "WORKER_FAILED",
       ...(error instanceof Error && "rpcMessage" in error && typeof error.rpcMessage === "string" ? { providerMessage: error.rpcMessage } : {}) };
   }
+  if (start.historyRecovery && final.historyRecoveryApplied === undefined) final.historyRecoveryApplied = start.historyRecovery.strategy === "rebuild" && !!final.sessionId;
   if (final.providerMessage) channel.emit({ event: "rpc_error", message: final.providerMessage.slice(0, 65536) });
   channel.emit({ event: "agentmesh.outcome", ...(final.sessionId ? { sessionId: final.sessionId } : {}), text: final.text, tools: final.tools.slice(0, 200),
     ...(final.usage ? { usage: final.usage } : {}), ...(final.failure ? { failure: final.failure } : controller.signal.aborted ? { failure: "CANCELLED" } : {}),
-    ...(final.promptSent ? { promptSent: true } : {}) });
+    ...(final.promptSent ? { promptSent: true } : {}), ...(final.nativeTurnId ? { nativeTurnId: final.nativeTurnId } : {}),
+    ...(start.historyRecovery ? { historyRecoveryId: start.historyRecovery.id, historyRecoveryApplied: final.historyRecoveryApplied === true } : {}), ...(final.historyFallback ? { historyFallback: final.historyFallback } : {}) });
   // stdin stays open for answers, which would keep the process alive; leave once the result is flushed.
   process.stdout.write("", () => process.exit(final.failure || controller.signal.aborted ? 1 : 0));
+}
+
+function noteToolStart(channel: WorkerChannel, tool: { kind: ConversationToolCall["kind"]; title: string }) {
+  const title = short(tool.title, 300);
+  if (title) channel.emit({ event: "agentmesh.tool.started", tool: { kind: tool.kind, title } });
 }
 
 /* ---------------- Codex: `codex app-server` (JSON-RPC over stdio) ---------------- */
@@ -53,11 +60,17 @@ async function runCodex(start: WorkerStart, channel: WorkerChannel, decide: (req
   const spec = start.spec as { config: string[]; sandbox: string; approvalPolicy: string };
   const child = spawn(start.command, ["app-server", ...spec.config.flatMap(value => ["-c", value])], { cwd: start.cwd, env: start.env, stdio: ["pipe", "pipe", "pipe"] });
   const pending = new Map<number, { resolve: (value: RecordValue) => void; reject: (error: Error) => void }>();
-  let serial = 0, threadId = "", turnId = "", turnRequest = 0, text = "", failure: string | undefined, providerMessage: string | undefined, usage: Final["usage"], promptSent = false;
+  let serial = 0, threadId = "", turnId = "", turnRequest = 0, text = "", failure: string | undefined, providerMessage: string | undefined, usage: Final["usage"], promptSent = false, historyFallback: Final["historyFallback"], recoveryVerified = false;
   // A new thread starts at zero; a resumed one replays its previous snapshot before this turn begins, which becomes the baseline.
-  const meter = new CodexMeter(start.session.mode !== "resume");
+  let meter = new CodexMeter(start.session.mode !== "resume");
+  const resetForFreshThread = () => { text = ""; tools.splice(0); changes.clear(); open.clear(); openQuestions.clear(); usage = undefined; turnId = ""; completed = false; earlyCompletions.clear(); meter = new CodexMeter(true); };
   const tools: ConversationToolCall[] = [], changes = new Map<string, string[]>(), open = new Map<string, string>(), openQuestions = new Map<string, string>();
-  let completed = false, finished!: () => void; const done = new Promise<void>(resolve => finished = resolve);
+  let completed = false, finished!: () => void; const done = new Promise<void>(resolve => finished = resolve); const earlyCompletions = new Map<string, RecordValue>();
+  const finishCodexTurn = (turn: RecordValue) => {
+    if (turn.status === "failed") { failure = "CODEX_TURN_FAILED"; providerMessage = String(turn.error?.message ?? ""); }
+    else if (turn.status === "interrupted" && !signal.aborted) failure = "CODEX_TURN_INTERRUPTED";
+    completed = true; finished();
+  };
   const publish = (updates: CodexUpdate[]) => {
     for (const update of updates) {
       usage = update.spendUnknown ? unknownSpend(update.usage) : update.usage;
@@ -66,6 +79,97 @@ async function runCodex(start: WorkerStart, channel: WorkerChannel, decide: (req
   };
   const send = (message: RecordValue) => { if (child.stdin.writable) child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n"); };
   const call = (method: string, params: RecordValue) => new Promise<RecordValue>((resolve, reject) => { const id = ++serial; pending.set(id, { resolve, reject }); send({ id, method, params }); });
+  const codexNextCursor = (value: unknown, code: string) => value === null || value === undefined ? null : typeof value === "string" && value ? value : (() => { throw new Error(code); })();
+  const listCodexQueue = async () => {
+    const items: RecordValue[] = [], cursors = new Set<string>();
+    let cursor: string | undefined;
+    for (let page = 0; page < 100; page++) {
+      const listed = await call("thread/queue/list", { threadId, limit: 100, ...(cursor ? { cursor } : {}) });
+      if (!Array.isArray(listed.data)) throw new Error("CODEX_QUEUE_RESPONSE_INVALID");
+      items.push(...listed.data.filter(record));
+      if (listed.data.some(item => !record(item))) throw new Error("CODEX_QUEUE_ITEM_INVALID");
+      const next = codexNextCursor(listed.nextCursor, "CODEX_PAGINATION_CURSOR_INVALID");
+      if (!next) return items;
+      if (cursors.has(next)) throw new Error("CODEX_QUEUE_PAGINATION_LOOP"); cursors.add(next); cursor = next;
+    }
+    throw new Error("CODEX_QUEUE_PAGINATION_LIMIT");
+  };
+  const clearCodexQueue = async () => {
+    for (const item of await listCodexQueue()) {
+      const id = typeof item.id === "string" ? item.id : ""; if (!id) throw new Error("CODEX_QUEUE_ITEM_INVALID");
+      await call("thread/queue/delete", { threadId, queuedSubmissionId: id });
+    }
+    if ((await listCodexQueue()).length) throw new Error("CODEX_QUEUE_NOT_EMPTY");
+  };
+  const hasCodexBackgroundTerminals = async () => {
+    const cursors = new Set<string>(); let cursor: string | undefined;
+    for (let page = 0; page < 100; page++) {
+      const listed = await call("thread/backgroundTerminals/list", { threadId, limit: 100, ...(cursor ? { cursor } : {}) });
+      if (!Array.isArray(listed.data)) throw new Error("CODEX_BACKGROUND_RESPONSE_INVALID");
+      if (listed.data.length) return true;
+      const next = codexNextCursor(listed.nextCursor, "CODEX_PAGINATION_CURSOR_INVALID");
+      if (!next) return false;
+      if (cursors.has(next)) throw new Error("CODEX_BACKGROUND_PAGINATION_LOOP"); cursors.add(next); cursor = next;
+    }
+    throw new Error("CODEX_BACKGROUND_PAGINATION_LIMIT");
+  };
+  const listCodexTurns = async () => {
+    const seen = new Set<string>(), cursors = new Set<string>(), ids: string[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 100; page++) {
+      const listed = await call("thread/turns/list", { threadId, sortDirection: "asc", limit: 100, itemsView: "notLoaded", ...(cursor ? { cursor } : {}) });
+      if (!Array.isArray(listed.data)) throw new Error("CODEX_HISTORY_RESPONSE_INVALID");
+      const turns = listed.data;
+      for (const turn of turns) { const id = record(turn) && typeof turn.id === "string" ? turn.id : ""; if (!id || seen.has(id)) throw new Error("CODEX_HISTORY_PAGINATION_INVALID"); seen.add(id); ids.push(id); }
+      const next = codexNextCursor(listed.nextCursor, "CODEX_PAGINATION_CURSOR_INVALID");
+      if (!next) return ids;
+      if (cursors.has(next)) throw new Error("CODEX_HISTORY_PAGINATION_LOOP"); cursors.add(next); cursor = next;
+    }
+    throw new Error("CODEX_HISTORY_PAGINATION_LIMIT");
+  };
+  const codexItemFingerprints = async (turnIds: string[]) => {
+    const result = new Map<string, string>();
+    for (const turnId of turnIds) {
+      const entries: RecordValue[] = [], cursors = new Set<string>(), seen = new Set<string>();
+      let cursor: string | undefined;
+      for (let page = 0; page < 100; page++) {
+        const listed = await call("thread/items/list", { threadId, turnId, sortDirection: "asc", limit: 100,
+          deferOutput: { commandExecution: true, mcpToolCall: true }, ...(cursor ? { cursor } : {}) });
+        if (!Array.isArray(listed.data)) throw new Error("CODEX_ITEM_RESPONSE_INVALID");
+        for (const entry of listed.data) {
+          if (!record(entry) || !record(entry.item)) throw new Error("CODEX_ITEM_RESPONSE_INVALID");
+          const id = typeof entry.item.id === "string" ? entry.item.id : "";
+          if (entry.outputDeferred !== undefined && typeof entry.outputDeferred !== "boolean") throw new Error("CODEX_ITEM_RESPONSE_INVALID");
+          if (!id || seen.has(id)) throw new Error("CODEX_ITEM_PAGINATION_INVALID");
+          seen.add(id); entries.push(entry);
+        }
+        const next = codexNextCursor(listed.nextCursor, "CODEX_PAGINATION_CURSOR_INVALID");
+        if (!next) { cursor = undefined; break; }
+        if (cursors.has(next)) throw new Error("CODEX_ITEM_PAGINATION_LOOP"); cursors.add(next); cursor = next;
+        if (page === 99) throw new Error("CODEX_ITEM_PAGINATION_LIMIT");
+      }
+      const deferred = entries.filter(entry => entry.outputDeferred === true).map(entry => String((entry.item as RecordValue).id));
+      for (let offset = 0; offset < deferred.length; offset += 100) {
+        const chunk = deferred.slice(offset, offset + 100);
+        const read = await call("thread/items/read", { threadId, turnId, itemIds: chunk });
+        if (!Array.isArray(read.data) || read.data.some((entry: unknown) => !record(entry))) throw new Error("CODEX_ITEM_READ_INVALID");
+        const full = new Map<string, RecordValue>();
+        for (const entry of read.data as RecordValue[]) {
+          const item = record(entry.item) ? entry.item : undefined, id = typeof item?.id === "string" ? item.id : "";
+          if (!item || !id || entry.turnId !== turnId || !chunk.includes(id) || full.has(id) || entry.outputDeferred !== false) throw new Error("CODEX_ITEM_READ_INVALID");
+          full.set(id, item);
+        }
+        for (const id of chunk) {
+          if (!full.has(id)) throw new Error("CODEX_ITEM_OUTPUT_MISSING");
+          const index = entries.findIndex(entry => String((entry.item as RecordValue)?.id) === id);
+          entries[index] = { ...entries[index], item: full.get(id)!, outputDeferred: false };
+        }
+      }
+      const canonical = entries.map(entry => ({ id: String((entry.item as RecordValue).id), item: entry.item }));
+      result.set(turnId, createHash("sha256").update(JSON.stringify(canonical)).digest("hex"));
+    }
+    return result;
+  };
   const closed = new Promise<void>(resolve => child.once("close", () => {
     for (const request of pending.values()) request.reject(new Error("CODEX_APP_SERVER_CLOSED"));
     pending.clear(); if (!completed && !signal.aborted) failure ??= "CODEX_APP_SERVER_CLOSED"; finished(); resolve();
@@ -73,6 +177,12 @@ async function runCodex(start: WorkerStart, channel: WorkerChannel, decide: (req
   child.on("error", () => { failure ??= "CODEX_APP_SERVER_SPAWN_FAILED"; });
   let stderr = ""; child.stderr.on("data", data => { if (stderr.length < 64 * 1024) stderr += data; });
   const answer = async (id: unknown, method: string, params: RecordValue) => {
+    if (["item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/tool/requestUserInput", "item/permissions/requestApproval"].includes(method)) {
+      const requestThread = typeof params.threadId === "string" ? params.threadId : "", requestTurn = typeof params.turnId === "string" ? params.turnId : "";
+      if (!promptSent || !requestThread || requestThread !== threadId || !requestTurn || !turnId || requestTurn !== turnId) {
+        send({ id, error: { code: -32001, message: "Stale request from an inactive turn" } }); return;
+      }
+    }
     // Codex asks before work its policy does not allow by itself; anything beyond the member's level is refused.
     if (method === "item/commandExecution/requestApproval" || method === "item/fileChange/requestApproval") {
       const edit = method === "item/fileChange/requestApproval", itemId = String(params.itemId ?? "");
@@ -112,7 +222,11 @@ async function runCodex(start: WorkerStart, channel: WorkerChannel, decide: (req
     if (message.id !== undefined && message.method === undefined) {
       const request = pending.get(message.id); if (!request) return; pending.delete(message.id);
       // The answer to `turn/start` names the turn this request started, so it is the id the meter and an interrupt both use.
-      if (message.id === turnRequest && record(message.result) && record(message.result.turn)) { const answered = String(message.result.turn.id ?? ""); if (answered) turnId = answered; publish(meter.identify(answered)); }
+      if (message.id === turnRequest && record(message.result) && record(message.result.turn)) {
+        const answered = String(message.result.turn.id ?? ""); if (answered) turnId = answered; publish(meter.identify(answered));
+        const completedEarly = turnId ? earlyCompletions.get(turnId) : undefined;
+        if (completedEarly) { earlyCompletions.delete(turnId); finishCodexTurn(completedEarly); }
+      }
       if (message.error) request.reject(Object.assign(new Error("CODEX_APP_SERVER_ERROR"), { rpcMessage: String(message.error.message ?? "") }));
       else request.resolve(record(message.result) ? message.result : {});
       return;
@@ -126,22 +240,37 @@ async function runCodex(start: WorkerStart, channel: WorkerChannel, decide: (req
         break;
       }
       case "item/started": case "item/completed": {
+        const eventThread = typeof params.threadId === "string" ? params.threadId : "", eventTurn = typeof params.turnId === "string" ? params.turnId : String(params.turn?.id ?? "");
+        if (!promptSent || eventThread && eventThread !== threadId || !turnId || eventTurn !== turnId) break;
         const item = record(params.item) ? params.item : {};
         if (item.type === "fileChange" && Array.isArray(item.changes)) changes.set(String(item.id), item.changes.map((change: RecordValue) => String(change?.path ?? "")).filter(Boolean));
+        if (message.method === "item/started") {
+          if (item.type === "commandExecution") noteToolStart(channel, { kind: "command", title: String(item.command ?? "command") });
+          else if (item.type === "fileChange") noteToolStart(channel, { kind: "edit", title: (changes.get(String(item.id)) ?? []).join("、") || "修改文件" });
+          else if (item.type === "webSearch") noteToolStart(channel, { kind: "web", title: String(item.query ?? "web search") });
+          else if (item.type === "mcpToolCall") noteToolStart(channel, { kind: "other", title: `${item.server ?? "mcp"}.${item.tool ?? "tool"}` });
+        }
         if (message.method === "item/completed") collectCodexItem(item, tools, value => { text = value; });
         break;
       }
       case "turn/completed": {
-        const turn = record(params.turn) ? params.turn : {};
-        if (turn.status === "failed") { failure = "CODEX_TURN_FAILED"; providerMessage = String(turn.error?.message ?? ""); }
-        else if (turn.status === "interrupted" && !signal.aborted) failure = "CODEX_TURN_INTERRUPTED";
-        completed = true; finished(); break;
+        const eventThread = typeof params.threadId === "string" ? params.threadId : "", turn = record(params.turn) ? params.turn : {}, eventTurn = typeof turn.id === "string" ? turn.id : typeof params.turnId === "string" ? params.turnId : "";
+        if (!promptSent || eventThread && eventThread !== threadId || !eventTurn) break;
+        if (!turnId) { if (earlyCompletions.size < 8) earlyCompletions.set(eventTurn, { ...turn, id: eventTurn }); break; }
+        if (eventTurn !== turnId) break;
+        finishCodexTurn(turn); break;
       }
       case "turn/started": {
-        // Everything Codex reports from here on belongs to this turn; what came before is a replay of an earlier one.
-        { const started = String(params.turn?.id ?? ""); turnId ||= started; publish(meter.begin(started)); } break;
+        // Replayed notifications from earlier turns are only meter baselines. Business output starts
+        // after this worker has submitted its prompt and names the current target turn.
+        const started = String(params.turn?.id ?? ""), eventThread = typeof params.threadId === "string" ? params.threadId : "";
+        if (!promptSent || eventThread && eventThread !== threadId) break;
+        publish(meter.begin(started));
+        break;
       }
       case "thread/tokenUsage/updated": {
+        if (typeof params.threadId === "string" && params.threadId !== threadId
+          && !(start.session.mode === "resume" && !historyFallback && params.threadId === start.session.sessionId)) break;
         // Codex reports both the last call and a thread-wide total. Resuming a thread replays the previous
         // turn's snapshot before this turn starts, so the spend is how far the total moves past that snapshot.
         const info = record(params.tokenUsage) ? params.tokenUsage : record(params.token_usage) ? params.token_usage : undefined;
@@ -158,19 +287,81 @@ async function runCodex(start: WorkerStart, channel: WorkerChannel, decide: (req
     send({ method: "initialized" });
     const settings = { cwd: start.cwd, model: start.model, approvalPolicy: spec.approvalPolicy, sandbox: spec.sandbox };
     let opened: RecordValue;
-    if (start.session.mode === "resume") {
+    const rebuildFirst = start.historyRecovery?.strategy === "rebuild";
+    let reboundForRecovery = false;
+    if (start.session.mode === "resume" && !rebuildFirst) {
       try { opened = await call("thread/resume", { threadId: start.session.sessionId, ...settings }); }
       catch (error) {
         const message = error instanceof Error && "rpcMessage" in error ? String((error as { rpcMessage?: unknown }).rpcMessage ?? "") : "";
-        if (!/model/i.test(message) && threadMissing(message, start.session.sessionId)) throw Object.assign(new Error(SESSION_NOT_FOUND), { rpcMessage: message });
-        throw error;
+        if (!/model/i.test(message) && threadMissing(message, start.session.sessionId)) {
+          // A pending revision must never strand the binding on a deleted thread. Its old context
+          // cannot be used again, so rebuild an empty provider session under the new generation.
+          if (start.historyRecovery) {
+            historyFallback = "rebuild"; reboundForRecovery = true; resetForFreshThread();
+            opened = await call("thread/start", { ...settings, historyMode: "paginated" });
+          } else throw Object.assign(new Error(SESSION_NOT_FOUND), { rpcMessage: message });
+        } else throw error;
       }
-    } else opened = await call("thread/start", settings);
+    } else opened = await call("thread/start", { ...settings, historyMode: "paginated" });
     threadId = String(opened.thread?.id ?? "");
     if (!/^[A-Za-z0-9_-]{8,200}$/.test(threadId)) throw new Error("CODEX_THREAD_INVALID");
-    if (start.session.mode === "resume" && threadId !== start.session.sessionId) throw new Error("CODEX_THREAD_MISMATCH");
+    if (start.session.mode === "resume" && !reboundForRecovery && threadId !== start.session.sessionId) throw new Error("CODEX_THREAD_MISMATCH");
+    if (start.historyRecovery && (rebuildFirst || reboundForRecovery)) recoveryVerified = true;
     channel.emit({ event: "agentmesh.session", sessionId: threadId });
-    const input = [{ type: "text", text: start.prompt }, ...(start.images ?? []).map(image => ({ type: "image", url: `data:${image.mimeType};base64,${image.data}` }))];
+    if (start.suppressGoalContinuation) {
+      if ((await listCodexQueue()).length) throw new Error("CODEX_PAUSED_QUEUE_NOT_EMPTY");
+      if (await hasCodexBackgroundTerminals()) throw new Error("CODEX_PAUSED_BACKGROUND_ACTIVE");
+      const memoryBefore = await call("thread/memory/read", { threadId });
+      if (typeof memoryBefore.summary !== "string" && memoryBefore.summary !== null) throw new Error("CODEX_MEMORY_RESPONSE_INVALID");
+      await call("thread/memoryMode/set", { threadId, mode: "disabled" });
+      const memory = await call("thread/memory/read", { threadId });
+      if (typeof memory.summary !== "string" && memory.summary !== null) throw new Error("CODEX_MEMORY_RESPONSE_INVALID");
+      if (memory.summary) throw new Error("CODEX_PAUSED_MEMORY_NOT_ISOLATED");
+      await call("thread/goal/clear", { threadId }).catch(() => undefined);
+      const suppressed = await call("thread/goal/get", { threadId });
+      if (suppressed.goal) throw new Error("CODEX_PAUSED_GOAL_NOT_CLEARED");
+    }
+    if (start.historyRecovery?.strategy === "revert" && !historyFallback) {
+      if (!start.historyRecovery.beforeTurnId) throw new Error("CODEX_HISTORY_REVERT_BOUNDARY_MISSING");
+      try {
+        // A goal or automatic continuation can reintroduce the old request after an otherwise clean
+        // history rewind. Clear the thread-scoped goal and verify it before allowing the replacement turn.
+        const before = await listCodexTurns(), boundary = before.indexOf(start.historyRecovery.beforeTurnId);
+        if (boundary < 0) throw new Error("CODEX_HISTORY_REVERT_BOUNDARY_UNKNOWN");
+        const expected = before.slice(0, boundary);
+        const expectedItems = await codexItemFingerprints(expected);
+        // Drain provider-owned queued submissions before mutating history. If this capability or
+        // memory isolation is unavailable, the catch below uses a fresh internal session instead.
+        await clearCodexQueue();
+        if (await hasCodexBackgroundTerminals()) throw new Error("CODEX_HISTORY_BACKGROUND_ACTIVE");
+        const memoryBefore = await call("thread/memory/read", { threadId });
+        await call("thread/memoryMode/set", { threadId, mode: "disabled" });
+        const memoryAfter = await call("thread/memory/read", { threadId });
+        if ((typeof memoryBefore.summary !== "string" && memoryBefore.summary !== null) || (typeof memoryAfter.summary !== "string" && memoryAfter.summary !== null)) throw new Error("CODEX_MEMORY_RESPONSE_INVALID");
+        if (memoryBefore.summary || memoryAfter.summary) throw new Error("CODEX_HISTORY_PRIVATE_MEMORY_PRESENT");
+        await call("thread/goal/clear", { threadId }).catch(() => undefined);
+        const goal = await call("thread/goal/get", { threadId });
+        if (goal.goal) throw new Error("CODEX_HISTORY_GOAL_NOT_CLEARED");
+        await call("thread/revert", { threadId, beforeTurnId: start.historyRecovery.beforeTurnId });
+        const after = await listCodexTurns();
+        if (after.length !== expected.length || after.some((id, index) => id !== expected[index])) throw new Error("CODEX_HISTORY_REVERT_PREFIX_CHANGED");
+        const afterItems = await codexItemFingerprints(expected);
+        if (expected.some(turnId => afterItems.get(turnId) !== expectedItems.get(turnId))) throw new Error("CODEX_HISTORY_ITEM_PREFIX_CHANGED");
+        recoveryVerified = true;
+      } catch (error) {
+        // A legacy/unpaginated thread or a provider that cannot verify the boundary falls back to
+        // an isolated native session. The runner records this provider-ID change under the new generation.
+        historyFallback = "rebuild"; resetForFreshThread();
+        opened = await call("thread/start", { ...settings, historyMode: "paginated" });
+        threadId = String(opened.thread?.id ?? "");
+        if (!/^[A-Za-z0-9_-]{8,200}$/.test(threadId)) throw error;
+        recoveryVerified = true;
+        channel.emit({ event: "agentmesh.session", sessionId: threadId });
+      }
+    }
+    const selectedPrompt = historyFallback ? start.fallbackPrompt ?? start.prompt : start.prompt;
+    const selectedImages = historyFallback ? start.fallbackImages ?? start.images ?? [] : start.images ?? [];
+    const input = [{ type: "text", text: selectedPrompt }, ...selectedImages.map(image => ({ type: "image", url: `data:${image.mimeType};base64,${image.data}` }))];
     turnRequest = serial + 1;
     promptSent = true;
     await call("turn/start", { threadId, input, ...(start.effort !== "none" ? { effort: start.effort } : {}) });
@@ -184,7 +375,7 @@ async function runCodex(start: WorkerStart, channel: WorkerChannel, decide: (req
     child.stdin.end(); const forced = setTimeout(() => child.kill("SIGKILL"), 3000); child.kill("SIGTERM");
     await closed; clearTimeout(forced);
   }
-  return { ...(threadId ? { sessionId: threadId } : {}), text, tools, ...(usage ? { usage } : {}), ...(failure ? { failure } : {}), ...(providerMessage ? { providerMessage } : {}), ...(promptSent ? { promptSent: true } : {}) };
+  return { ...(threadId ? { sessionId: threadId } : {}), text, tools, ...(usage ? { usage } : {}), ...(failure ? { failure } : {}), ...(providerMessage ? { providerMessage } : {}), ...(promptSent ? { promptSent: true } : {}), ...(turnId ? { nativeTurnId: turnId } : {}), ...(historyFallback ? { historyFallback } : {}), ...(start.historyRecovery ? { historyRecoveryApplied: recoveryVerified } : {}) };
 }
 
 const DENIED = /permission denied|operation not permitted|read-only file system|sandbox|not allowed/i;
@@ -284,6 +475,12 @@ async function runClaude(start: WorkerStart, channel: WorkerChannel, controller:
       if (message.type === "assistant") {
         // Report each API call as it happens, so the person watches the context move.
         const body = (message as RecordValue).message, call = claudeCallUsage(body?.usage);
+        for (const part of Array.isArray(body?.content) ? body.content : []) if (part?.type === "tool_use") {
+          const input = part.input ?? {}, raw = String(part.name ?? "tool");
+          const kind: ConversationToolCall["kind"] = raw === "Bash" || raw === "BashOutput" ? "command" : CLAUDE_EDITS.has(raw) ? "edit"
+            : raw === "Read" || raw === "LS" ? "read" : raw === "Grep" || raw === "Glob" ? "search" : raw === "WebSearch" || raw === "WebFetch" ? "web" : "other";
+          noteToolStart(channel, { kind, title: String(input.command ?? input.file_path ?? input.path ?? input.url ?? input.query ?? raw) });
+        }
         if (call) { noteClaudeCall(attempt().calls, typeof body?.id === "string" ? body.id : `call-${attempt().calls.size}`, call); const running = claudeTurnSpend(attempts); if (running) channel.emit({ event: "agentmesh.usage", usage: running }); }
       }
       if (message.type === "result") {
@@ -321,7 +518,7 @@ async function runAcp(start: WorkerStart, channel: WorkerChannel, decide: (reque
   const client = new AcpClient(start.command, spec.args, start.cwd, start.env, request => {
     const automatic = spec.autoAllow === "level" && !(start.level === "read-only" && ["edit", "delete", "move"].includes(request.toolKind));
     return decide(request, automatic);
-  }, prefix, request => channel.askQuestions(request, signal));
+  }, prefix, request => channel.askQuestions(request, signal), tool => noteToolStart(channel, tool));
   const abort = () => client.cancel();
   signal.addEventListener("abort", abort, { once: true });
   // Each prompt reports its own usage already summed over its model calls; a declined step adds another prompt.

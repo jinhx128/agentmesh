@@ -7,7 +7,7 @@ import { ConversationSchema, type Conversation } from "@agentmesh/core";
 import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
 import { ConversationExecutor, type ConversationTurnRunner } from "../packages/runtime/src/conversations/executor.js";
 import { conversationPrompt } from "../packages/runtime/src/conversations/prompt.js";
-import { controlMessageExecution, assertMessageExecutionTurn, durationForTurn, requestRemainingMs } from "../packages/runtime/src/conversations/message-executions.js";
+import { controlMessageExecution, resumeMessageExecutions, assertMessageExecutionTurn, durationForTurn, requestRemainingMs } from "../packages/runtime/src/conversations/message-executions.js";
 import { freezeConversationTurn, requestConversationControl } from "../packages/runtime/src/conversations/lifecycle.js";
 import { workspaceFileService } from "../packages/runtime/src/workspaces/file-api.js";
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
@@ -179,11 +179,12 @@ for (const scope of ["execution", "conversation"] as const) test(`${scope} pause
   try {
     await executor.tick(); await executor.idle(); await executor.tick(); await executor.idle();
     let current = api.store.read(v.workspaceId, v.id); assert.equal(current.executions![0].state, "paused");
-    assert.equal(current.transport!.messages.filter(m => m.internal && m.status === "queued").length, 1);
+    assert.equal(current.transport!.messages.filter(m => m.internal && m.status === "queued").length, 0, "pause records a checkpoint without materializing a hidden instruction");
+    assert.ok(current.executions![0].pauseCheckpoints?.[0]?.inputMessageIds.length);
     await executor.tick(); await executor.idle(); assert.equal(members.length, 2);
     await api.update(v.workspaceId, v.id, value => {
       if (scope === "execution") controlMessageExecution(value, value.executions![0].id, "resume", value.executions![0].revision);
-      else { value.state = "active"; value.transport!.queue.frozen = false; const e = value.executions![0]; e.state = e.suspendedState!; delete e.suspendedState; e.revision++; }
+      else { value.state = "active"; value.transport!.queue.frozen = false; resumeMessageExecutions(value); }
     }, "fixture.resume");
     for (let i = 0; i < 4; i++) { await executor.tick(); await executor.idle(); }
     current = api.store.read(v.workspaceId, v.id); assert.deepEqual(members, ["a", "b", "b", "a"]); assert.equal(current.executions![0].state, "completed");

@@ -1,12 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { assertWorkAuthorityChange, type Conversation, type ConversationCommand, type ConversationProfile } from "@agentmesh/core";
-import { deliveryStatus, isMemberQueueHead, queueSequence } from "./member-queue.js";
+import { deliveryStatus, isMemberQueueHead, historySequence } from "./member-queue.js";
 import { claimMessageExecution, suspendMessageExecutions } from "./message-executions.js";
 import { ConversationControlError } from "./control-error.js";
 import { assertPrimaryChangeIdle, manuallyClosedTurn, manuallyClosedMessage } from "./primary-idle.js";
 import { effectivePermissionMode, isPlanOnlyRequest, stepCommandNetwork, effectiveConfirmChanges, readOnlyStep } from "./permission-settings.js";
 import { messageRevisionReady } from "./message-revisions.js";
 import { recordAppliedConfiguration, type ConfigurationSnapshot } from "./session-decisions.js";
+import { pendingHistoryRecovery } from "./history-recovery.js";
+import { canDispatchMessage } from "./dispatch-grants.js";
 export { ConversationControlError } from "./control-error.js";
 function conflict(code: string): never { throw new ConversationControlError(409, code); }
 export const profileHash = (profile: ConversationProfile): string => createHash("sha256").update(JSON.stringify(profile)).digest("hex");
@@ -72,8 +74,8 @@ export function replaceParticipantEpoch(value: Conversation, participantId: stri
 
 /** Caller persists the entire conversation with CAS before spawning a provider. */
 export function freezeConversationTurn(value: Conversation, messageId: string, participantId: string, workItemId?: string | null, defaultRequestDurationMs?: number) {
-  if (value.state !== "active" || !value.transport || value.transport.queue.frozen) conflict("QUEUE_FROZEN");
-  const message = value.transport.messages.find(m => m.id === messageId);
+  const message = value.transport?.messages.find(m => m.id === messageId);
+  if (!value.transport || !message || !canDispatchMessage(value, message)) conflict("QUEUE_FROZEN");
   if (message && !messageRevisionReady(value, message)) conflict("MESSAGE_REVISION_WAITING");
   if (!message || message.senderParticipantId || !["queued", "running"].includes(message.status) || (message.intentStatus && message.intentStatus !== "classified") || !(message.effectiveParticipantIds ?? message.addressedParticipantIds).includes(participantId)
     || message.deliveries?.some(delivery => delivery.participantId === participantId)) conflict("MESSAGE_NOT_DELIVERABLE");
@@ -85,7 +87,12 @@ export function freezeConversationTurn(value: Conversation, messageId: string, p
   const work = value.work?.find(work => work.goal.id === goalId);
   const task = work?.tasks.find(task => task.id === message.taskId);
   if (task && !message.reviewTask) task.state = "running";
-  const turn: NonNullable<Conversation["turns"]>[number] = { id: randomUUID(), messageId, participantId, workItemId: goalId, channel: work?.execution ? "execution" as const : "control" as const,
+  const channel = work?.execution ? "execution" as const : "control" as const;
+  const executionEpoch = work?.execution ? value.executionEpoch : undefined;
+  const recovery = pendingHistoryRecovery(value, { participantId, channel, epoch: participant.sessionEpoch, ...(executionEpoch ? { executionEpoch } : {}) });
+  const activeBinding = value.providerSessionBindings.find(binding => binding.participantId === participantId && binding.channel === channel
+    && binding.epoch === participant.sessionEpoch && (channel !== "execution" || binding.executionEpoch === executionEpoch));
+  const turn: NonNullable<Conversation["turns"]>[number] = { id: randomUUID(), messageId, participantId, workItemId: goalId, channel,
     permissionMode: effectivePermissionMode(value, participantId, isPlanOnlyRequest(value, message) || readOnlyStep(value, message)),
     ...(() => { const mode = effectivePermissionMode(value, participantId, isPlanOnlyRequest(value, message) || readOnlyStep(value, message));
       const network = stepCommandNetwork(value, participantId, mode);
@@ -93,12 +100,18 @@ export function freezeConversationTurn(value: Conversation, messageId: string, p
         ...(participant.userExtensions ? { userExtensions: true } : {}) }; })(),
     ...(work?.execution?{executionEpoch:value.executionEpoch}:{}),
     epoch: participant.sessionEpoch, configRevision: participant.configRevision ?? 0,
+    ...(recovery ? { contextGeneration: recovery.toGeneration, historyRecoveryId: recovery.id }
+      : activeBinding?.contextGeneration ? { contextGeneration: activeBinding.contextGeneration } : {}),
     profileHash: participant.configHash, profile: { ...participant.profile }, state: "starting" as const,
     supplementIds: message.taskId ? [] : (work?.supplements ?? []).filter(item => item.state === "pending" && value.transport!.messages.some(source => source.id === item.messageId
-      && (source.sequence <= queueSequence(value, message) || (message.inputMessageIds ?? []).includes(item.messageId)))).map(item => item.id), ...(work ? { authorityRevision: work.authority.authorityRevision } : {}),
+      && (source.sequence <= historySequence(value, message) || (message.inputMessageIds ?? []).includes(item.messageId)))).map(item => item.id), ...(work ? { authorityRevision: work.authority.authorityRevision } : {}),
     ...(task ? { taskId: task.id, taskRevision: task.revision, reviewTask: message.reviewTask ?? false } : {}) };
   if (work) { work.goal.budget.chargedCalls++; if (turn.supplementIds?.length) delete work.pendingSupplementState; }
   else claimMessageExecution(value, message, participantId, turn, defaultRequestDurationMs);
+  if (turn.executionId) {
+    const execution = value.executions?.find(item => item.id === turn.executionId);
+    if (execution?.pauseCheckpoints) execution.pauseCheckpoints = execution.pauseCheckpoints.filter(checkpoint => checkpoint.continuationMessageId !== messageId);
+  }
   turn.contextBoundarySequence = value.transport.messages.length;
   (value.turns ??= []).push(turn); message.status = "running";
   (message.deliveries ??= []).push({ participantId, turnId: turn.id, state: "starting", outputMessageId: null });
@@ -190,6 +203,7 @@ export function applyMemberControl(value: Conversation, command: Extract<Convers
 
 export function assertConversationQuiescent(value: Conversation): void {
   for (const participant of value.participants) assertParticipantIdle(value, participant.id);
+  if (value.transport?.messages.some(message => message.intentClaim || message.classificationAttempts?.some(attempt => attempt.state === "running"))) conflict("MEMBERS_RUNNING");
   if (value.transport?.messages.some(message => message.classificationAttempts?.some(attempt => attempt.state === "unknown"))) conflict("WAITING_RECONCILE");
   if (value.work?.some(work => work.tasks.some(task => task.state === "running"))) conflict("WAITING_RECONCILE");
 }
@@ -198,12 +212,16 @@ function hasUnknownExecution(value: Conversation): boolean {
   return !!value.turns?.some(turn => turn.state === "unknown" && !manuallyClosedTurn(value, turn)) || !!value.transport?.messages.some(message => !manuallyClosedMessage(value, message) && (message.status === "unknown" || message.attempts?.some(attempt => attempt.state === "unknown") || message.classificationAttempts?.some(attempt => attempt.state === "unknown")));
 }
 function hasActiveExecution(value: Conversation): boolean {
-  return !!value.turns?.some(turn => ["starting", "running"].includes(turn.state) && !manuallyClosedTurn(value, turn)) || !!value.transport?.messages.some(message => !manuallyClosedMessage(value, message) && message.status === "running" && (!message.deliveries || message.deliveries.some(delivery => ["starting", "running"].includes(delivery.state))));
+  return !!value.turns?.some(turn => ["starting", "running"].includes(turn.state) && !manuallyClosedTurn(value, turn))
+    || !!value.transport?.messages.some(message => !manuallyClosedMessage(value, message) && (message.status === "running"
+      || !!message.intentClaim || message.intentStatus === "classifying"
+      || message.classificationAttempts?.some(attempt => attempt.state === "running")))
+    || !!value.transport?.messages.some(message => !manuallyClosedMessage(value, message) && message.status === "running" && (!message.deliveries || message.deliveries.some(delivery => ["starting", "running"].includes(delivery.state))));
 }
 /** A conversation that would keep running or start member calls on its own: what quitting the Desktop app stops. */
 export function conversationBusy(value: Conversation): boolean {
-  if (value.state !== "active") return false;
   if (hasActiveExecution(value)) return true;
+  if (value.state !== "active") return !!value.dispatchGrants?.some(grant => grant.state === "active");
   if (value.pendingControl || value.transport?.queue.frozen) return false;
   return !!value.executions?.some(execution => execution.state === "active" && !execution.manualClose)
     || !!value.transport?.messages.some(message => !message.supersededBy && !manuallyClosedMessage(value, message)

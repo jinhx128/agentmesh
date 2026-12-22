@@ -1,7 +1,7 @@
 import { PROJECT_VERSION } from "./helpers/project-version.js";
 import assert from "node:assert/strict";
 import { createServer, request as httpRequest } from "node:http";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -80,6 +80,18 @@ function writeRun(workspace: string, runId: string): void {
   );
   writeFileSync(path.join(runDir, "events.jsonl"), "");
   writeFileSync(path.join(runDir, "artifacts.toml"), "schema_version = 1\n");
+}
+
+function writeGlobalAgentmesh(bin: string, version: string): string {
+  const root = path.resolve(bin, "../lib/node_modules/@jinhx128/agentmesh");
+  const file = writeFakeAgentmesh(root, version);
+  writeFileSync(path.join(root, "package.json"), JSON.stringify({
+    name: "@jinhx128/agentmesh", version, bin: { agentmesh: "agentmesh" },
+  }));
+  mkdirSync(bin, { recursive: true });
+  const command = path.join(bin, "agentmesh");
+  symlinkSync(file, command);
+  return command;
 }
 
 function writeFakeAgentmesh(binDir: string, version = "0.1.9"): string {
@@ -748,13 +760,14 @@ test("desktop installs the app-bundled CLI as a PATH shim instead of npm", async
   const binDir = path.join(workspace, "bin");
   const external = writeFakeAgentmesh(binDir, "0.1.9");
   const homeDir = path.join(workspace, "home");
+  mkdirSync(homeDir, { recursive: true });
   const shimDir = path.join(homeDir, ".local", "bin");
   const shimPath = path.join(shimDir, "agentmesh");
   const previousPath = process.env.PATH;
   process.env.PATH = `${binDir}:/bin:/usr/bin`;
   const integrations = {
     registryFetch: async () => new Response(JSON.stringify({ version: "9.9.9" }), { status: 200 }),
-    discovery: { homeDir },
+    discovery: { homeDir, wellKnownPaths: [], shellEnv: { PATH: process.env.PATH } },
   } as StudioIntegrationOptions;
   try {
     const before = await readStudioIntegrations({ cwd: workspace, entrypoint: "desktop", integrations });
@@ -777,18 +790,19 @@ test("desktop installs the app-bundled CLI as a PATH shim instead of npm", async
     assert.match(shim, /packages\/cli\/src\/cli\.js/);
 
     process.env.PATH = `${shimDir}:${binDir}:/bin:/usr/bin`;
+    integrations.discovery!.shellEnv!.PATH = process.env.PATH;
     const after = await readStudioIntegrations({ cwd: workspace, entrypoint: "desktop", integrations });
     assert.equal(after.command_line_tool.app_managed, true);
     assert.equal(after.command_line_tool.path, shimPath);
     assert.match(after.command_line_tool.installed_version, /^\d+\.\d+\.\d+/);
 
-    const removed = await installStudioCommandLineTool({ action: "uninstall" }, {
+    const id = after.command_line_tool.installations.find(item => item.kind === "app")!.id;
+    await assert.rejects(installStudioCommandLineTool({ action: "uninstall", id }, {
       cwd: workspace,
       entrypoint: "desktop",
       integrations,
-    });
-    assert.equal(removed.operation.uninstalled, true);
-    assert.equal(existsSync(shimPath), false);
+    }), /不支持卸载/);
+    assert.equal(existsSync(shimPath), true);
   } finally {
     process.env.PATH = previousPath;
   }
@@ -803,7 +817,7 @@ test("desktop refuses to overwrite an agentmesh it does not own", async () => {
   mkdirSync(shimDir, { recursive: true });
   const foreign = "#!/bin/sh\necho foreign\n";
   writeFileSync(shimPath, foreign);
-  const integrations = { discovery: { homeDir } } as StudioIntegrationOptions;
+  const integrations = { discovery: { homeDir, wellKnownPaths: [], shellEnv: { PATH: "/usr/bin:/bin" } } } as StudioIntegrationOptions;
   await assert.rejects(
     installStudioCommandLineTool({ action: "install" }, {
       cwd: workspace,
@@ -849,7 +863,7 @@ test("desktop offers the stable CLI update to a matching prerelease install", as
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
-  const agentmeshPath = writeFakeAgentmesh(binDir, "0.1.10-beta.1");
+  const agentmeshPath = writeGlobalAgentmesh(binDir, "0.1.10-beta.1");
 
   const previousPath = process.env.PATH;
   process.env.PATH = binDir;
@@ -858,6 +872,7 @@ test("desktop offers the stable CLI update to a matching prerelease install", as
       cwd: workspace,
       entrypoint: "desktop",
       integrations: {
+        discovery: { homeDir: workspace, wellKnownPaths: [], shellEnv: { PATH: binDir } },
         registryFetch: async () => new Response(JSON.stringify({ version: "0.1.10" }), {
           status: 200,
           headers: { "content-type": "application/json" },
@@ -876,7 +891,7 @@ test("desktop keeps installed CLI status when npm registry is unavailable", asyn
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
-  const agentmeshPath = writeFakeAgentmesh(binDir, "0.1.9");
+  const agentmeshPath = writeGlobalAgentmesh(binDir, "0.1.9");
 
   const previousPath = process.env.PATH;
   process.env.PATH = binDir;
@@ -885,6 +900,7 @@ test("desktop keeps installed CLI status when npm registry is unavailable", asyn
       cwd: workspace,
       entrypoint: "desktop",
       integrations: {
+        discovery: { homeDir: workspace, wellKnownPaths: [], shellEnv: { PATH: binDir } },
         registryFetch: async () => { throw new Error("offline"); },
       } as StudioIntegrationOptions,
     }) as unknown as {

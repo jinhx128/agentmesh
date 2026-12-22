@@ -1,3 +1,4 @@
+import { installStudioCommandLineTool, readStudioCommandLineTool } from "./integrations.js";
 import { DesktopInbox, isInboxHead, type InboxAttention } from "./desktop-inbox.js";
 import { readRuntimeInbox, statusRuntimeService, stopRuntimeService } from "@agentmesh/runtime/src/service/index.js";
 import { timingSafeEqual } from "node:crypto";
@@ -21,6 +22,7 @@ export interface DesktopRuntimeProxyOptions {
   runtimeDirectory?: string;
   /** The desktop shell restarts the sidecar on exit; a mismatch page uses this after stopping the old service. */
   exitOnRestart?: boolean;
+  desktopApp?: boolean;
   dockBadge?: { cursorFile: string; display: (unread: number) => void; attention?: (notice: InboxAttention) => void };
 }
 const MAX_BODY = 1024 * 1024;
@@ -84,7 +86,7 @@ function asset(root: string, pathname: string): { bytes: Buffer; type: string } 
   finally { if (fd !== undefined) closeSync(fd); }
 }
 
-/** The UI host serves assets and authenticated HTTP transport only. */
+/** The UI host owns its bundled CLI and forwards workspace requests to the runtime. */
 export async function startDesktopRuntimeProxy(options: DesktopRuntimeProxyOptions) {
   if (!options.authToken || Buffer.byteLength(options.authToken) > 4096) throw new Error("A bounded Desktop launch token is required.");
   if (options.host !== undefined && options.host !== "127.0.0.1") throw new Error("Desktop UI proxy requires literal loopback.");
@@ -211,6 +213,22 @@ export async function startDesktopRuntimeProxy(options: DesktopRuntimeProxyOptio
       catch (error) {
         const stale = error instanceof Error && /inspect|identity|instance/.test(error.message);
         json(response, stale ? 409 : 503, { error: stale ? "Runtime identity changed; inspect before stopping." : "Runtime drain remains unconfirmed; its owner was retained." });
+      }
+      return;
+    }
+    // The shared runtime may have been started by a different npm or desktop build.
+    // Only the authenticated App host knows which Node and CLI ship in this App.
+    if (pathname === "/api/desktop/integrations/command-line-tool") {
+      const context = { cwd: workspace, entrypoint: options.desktopApp ? "desktop" : "studio" };
+      try {
+        if (method === "GET") {
+          json(response, 200, await readStudioCommandLineTool({ ...context, checkCliRegistry: target.url.searchParams.get("checkCli") !== "false" }));
+        } else if (method === "POST" && options.desktopApp) {
+          const input: unknown = JSON.parse((await body(request)).toString("utf8"));
+          json(response, 200, await installStudioCommandLineTool(input, context));
+        } else json(response, 405, { error: "仅桌面应用支持管理 CLI。" });
+      } catch (error) {
+        json(response, 400, { error: error instanceof Error ? error.message : String(error) });
       }
       return;
     }

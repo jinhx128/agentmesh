@@ -1,9 +1,10 @@
 import type { Conversation, ConversationTransport } from "@agentmesh/core";
 import { attachmentAccess } from "./attachments.js";
 import { ConversationControlError } from "./control-error.js";
-import { queueSequence } from "./member-queue.js";
+import { historySequence } from "./member-queue.js";
 import { requestStateCandidates, type RequestState } from "./context-state.js";
 import { CONTEXT_READ_MIN_PART_BYTES } from "./prompt.js";
+import { historyRecoveryBlockedIds } from "./history-recovery.js";
 
 type Message = ConversationTransport["messages"][number];
 /** The runtime supplies participant identity from its frozen turn, never from model text. */
@@ -11,8 +12,10 @@ export function visibleConversationMessages(value: Conversation, participantId: 
   const participant = value.participants.find(p => p.id === participantId && p.enabled);
   if (!participant) return [];
   const messages = value.transport?.messages ?? [], byId = new Map(messages.map(message => [message.id, message]));
+  const recovered = historyRecoveryBlockedIds(value);
   const grants = value.historyGrants.filter(grant => grant.recipientParticipantId === participantId && grant.epoch === participant.sessionEpoch);
-  const approved = new Set(grants.flatMap(grant => [...grant.selectedMessageIds, ...grant.sourceRefs, ...(grant.summaryRef ? [grant.summaryRef] : [])]));
+  const approved = new Set(grants.flatMap(grant => [...grant.selectedMessageIds, ...grant.sourceRefs, ...(grant.summaryRef ? [grant.summaryRef] : [])])
+    .filter(id => !recovered.has(id)));
   const memo = new Map<string, boolean>();
   const visible = (id: string, seen = new Set<string>()): boolean => {
     if (memo.has(id)) return memo.get(id)!;
@@ -23,7 +26,7 @@ export function visibleConversationMessages(value: Conversation, participantId: 
     const next = new Set(seen).add(id);
     const allowed = (message.inputMessageIds ?? []).every(source => visible(source, next)); memo.set(id, allowed); return allowed;
   };
-  return messages.filter(message => visible(message.id)).map(({ previousVersions: _versions, revisionOf: _previous, supersededBy: _next, ...safe }) => safe);
+  return messages.filter(message => !recovered.has(message.id) && visible(message.id)).map(({ previousVersions: _versions, revisionOf: _previous, supersededBy: _next, ...safe }) => safe);
 }
 
 /** Revisions remain provenance for visibility checks, but their text is no longer an input. */
@@ -32,6 +35,7 @@ export function supersededContextIds(value: Conversation) {
   const replaced = new Set(messages.filter(m => m.supersededBy).map(m => m.id));
   const executions = new Set(value.executions?.filter(e => replaced.has(e.rootMessageId)).map(e => e.id));
   for (const message of messages) if (message.executionId && executions.has(message.executionId)) replaced.add(message.id);
+  for (const id of historyRecoveryBlockedIds(value)) replaced.add(id);
   return replaced;
 }
 
@@ -68,7 +72,7 @@ export function causalConversationMessages(value: Conversation, participantId: s
   const source = requiredMessageId ? byId.get(requiredMessageId) : undefined;
   const execution = source?.executionId ? value.executions?.find(e => e.id === source.executionId && !["completed", "failed", "cancelled"].includes(e.state)) : undefined;
   const workContinuation = !!source?.internal && !!source.workItemId;
-  const cutoff = source ? queueSequence(value, source) : Infinity;
+  const cutoff = source ? historySequence(value, source) : Infinity;
   const origins = new Map(messages.flatMap(message => (message.deliveries ?? []).flatMap(delivery => delivery.outputMessageId ? [[delivery.outputMessageId, message] as const] : [])));
   // Outputs of retired closing calls stay as evidence on the transcript, but they must not feed
   // the replacement closing's own context; other messages keep their normal history access.
@@ -84,7 +88,7 @@ export function causalConversationMessages(value: Conversation, participantId: s
     if (!source || message.id === source.id || message.sequence <= Math.min(source.sequence, cutoff)) return true;
     // A work continuation explicitly carries pending supplements submitted after the original request.
     if (workContinuation && source?.inputMessageIds?.includes(message.id)) return true;
-    if ((message.internal || message.executionId && !message.senderParticipantId) && message.sequence <= source.sequence && queueSequence(value, message) <= cutoff) return true;
+    if ((message.internal || message.executionId && !message.senderParticipantId) && message.sequence <= source.sequence && historySequence(value, message) <= cutoff) return true;
     if (causalMemo.has(message.id)) return causalMemo.get(message.id)!;
     const origin = origins.get(message.id);
     if (!message.senderParticipantId || !origin || seen.has(message.id)) return false;
@@ -164,10 +168,11 @@ export function conversationContext(value: Conversation, participantId: string, 
     };
     for (const id of required.inputMessageIds ?? []) include(id);
   }
-  const cutoff = required ? queueSequence(value, required) : Infinity;
+  const cutoff = required ? historySequence(value, required) : Infinity;
   const requestStates: RequestState[] = []; let stateBytes = 0;
   // A state event may cite a read result as its source; its body is withheld, its id still authorizes the state.
-  const candidates = requestStateCandidates(value, authorizedIds, cutoff).filter(s => !knownStates.has(`${s.executionId}:${s.stateRevision}`));
+  const candidates = requestStateCandidates(value, authorizedIds, cutoff).filter(s => !knownStates.has(`${s.executionId}:${s.stateRevision}`)
+    && !(s.sourceMessageIds ?? []).some(id => replaced.has(id)));
   for (const state of candidates.reverse()) {
     const size = Buffer.byteLength(JSON.stringify(state));
     if (requestStates.length >= 32 || stateBytes + size > 16 * 1024 || bytes + size > maxBytes || selected.length + requestStates.length >= 100) continue;

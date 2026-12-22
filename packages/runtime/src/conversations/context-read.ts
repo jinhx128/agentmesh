@@ -47,7 +47,7 @@ export class ConversationContextReader {
       || execution && (["completed", "failed", "cancelled"].includes(execution.state) || execution.pendingControl)) throw new Error("CONTEXT_READ_SCOPE_DENIED");
     // A work path has no execution and its continuation is a new message; bind the cursor to the work item and the
     // channel instead of that message, so one read can page across its own continuation.
-    const scope = createHash("sha256").update(JSON.stringify([value.workspaceId, value.id, turn.participantId, turn.epoch, turn.executionEpoch, turn.channel, claim.key, claim.epoch, claim.sessionId,
+    const scope = createHash("sha256").update(JSON.stringify([value.workspaceId, value.id, turn.participantId, turn.epoch, turn.contextGeneration ?? 1, turn.executionEpoch, turn.channel, claim.key, claim.epoch, claim.sessionId,
       execution?.id ?? turn.workItemId ?? turn.channel, execution?.rootMessageId ?? turn.workItemId ?? turn.channel])).digest("hex");
     let boundary = turn.contextBoundarySequence ?? Math.max(0, ...context.messages.map(m => m.sequence));
     let mode: "ids" | "latest" = "latest", resume: { id: string; at: number } | undefined, after: string | undefined, afterSequence: number | undefined;

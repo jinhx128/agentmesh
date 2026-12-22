@@ -6,6 +6,8 @@ import { freezeMessageRouting } from "./routing.js";
 import { cancelMessageExecutionForRevision } from "./message-executions.js";
 import { settleWorkControl } from "./work-controls.js";
 import { manuallyClosedMessage, manuallyClosedTurn } from "./primary-idle.js";
+import { createHistoryRecoveries } from "./history-recovery.js";
+import { grantMessageDispatch } from "./dispatch-grants.js";
 
 type Message = NonNullable<Conversation["transport"]>["messages"][number];
 const active = (state: string) => ["starting", "running", "unknown"].includes(state);
@@ -24,6 +26,37 @@ function requestScope(value: Conversation, source: Message) {
   const turns = (value.turns ?? []).filter(t => messageIds.has(t.messageId) || t.executionId && ids.has(t.executionId) || t.workItemId && workIds.has(t.workItemId));
   return { executions, workIds, messages, turns };
 }
+export function expandRevisionScope(value: Conversation, initial: ReturnType<typeof requestScope>) {
+  const messages = new Map((value.transport?.messages ?? []).map(message => [message.id, message]));
+  const allTurns = value.turns ?? [], affectedMessages = new Set<string>(), affectedTurns = new Set<string>();
+  const addMessage = (id: string) => {
+    if (affectedMessages.has(id) || !messages.has(id)) return false;
+    affectedMessages.add(id);
+    const message = messages.get(id)!;
+    for (const delivery of message.deliveries ?? []) if (delivery.outputMessageId) addMessage(delivery.outputMessageId);
+    return true;
+  };
+  const addTurn = (turn: (typeof allTurns)[number]) => { if (affectedTurns.has(turn.id)) return false; affectedTurns.add(turn.id); addMessage(turn.messageId); return true; };
+  for (const message of initial.messages) addMessage(message.id);
+  for (const turn of initial.turns) addTurn(turn);
+  for (let changed = true; changed;) {
+    changed = false;
+    // Forward only: a later consumer is contaminated, an earlier input ancestor remains valid.
+    for (const message of messages.values()) if (!affectedMessages.has(message.id) && message.inputMessageIds?.some(id => affectedMessages.has(id)) && addMessage(message.id)) changed = true;
+    for (const turn of allTurns) if (!affectedTurns.has(turn.id) && (affectedMessages.has(turn.messageId) || turn.inputMessageIds?.some(id => affectedMessages.has(id))) && addTurn(turn)) changed = true;
+    const earliest = new Map<string, number>();
+    allTurns.forEach((turn, index) => { if (!affectedTurns.has(turn.id)) return; const key = `${turn.participantId}:${turn.channel}:${turn.epoch}:${turn.executionEpoch ?? 0}`; earliest.set(key, Math.min(earliest.get(key) ?? Infinity, index)); });
+    allTurns.forEach((turn, index) => { const key = `${turn.participantId}:${turn.channel}:${turn.epoch}:${turn.executionEpoch ?? 0}`; if ((earliest.get(key) ?? Infinity) < index && addTurn(turn)) changed = true; });
+  }
+  const scopedMessages = [...affectedMessages].map(id => messages.get(id)!).filter(Boolean);
+  const executions = (value.executions ?? []).filter(execution => initial.executions.some(item => item.id === execution.id)
+    || scopedMessages.some(message => message.executionId === execution.id) || allTurns.some(turn => affectedTurns.has(turn.id) && turn.executionId === execution.id));
+  const workIds = new Set(initial.workIds);
+  for (const message of scopedMessages) if (message.workItemId) workIds.add(message.workItemId);
+  for (const work of value.work ?? []) if (work.authority.originMessageId && affectedMessages.has(work.authority.originMessageId)) workIds.add(work.goal.id);
+  return { executions, workIds, messages: scopedMessages, turns: allTurns.filter(turn => affectedTurns.has(turn.id)) };
+}
+
 function pendingState(value: Conversation, source: Message): "unknown" | "waiting" | undefined {
   const scope = requestScope(value, source);
   if (scope.turns.some(t => t.state === "unknown" && !manuallyClosedTurn(value, t))
@@ -38,29 +71,40 @@ function pendingState(value: Conversation, source: Message): "unknown" | "waitin
 /** A durable turn claim owns a snapshot of the old prompt before the CLI is
  * called. Release that claim for editing only on confirmed failure to start. */
 function revisionLocked(value: Conversation, source: Message): boolean {
-  if (["running", "succeeded", "unknown"].includes(source.status)) return true;
+  if (["running", "unknown"].includes(source.status)) return true;
   const scope = requestScope(value, source);
-  type Attempt = NonNullable<Message["attempts"]>[number];
-  const neverStarted = (attempt?: Attempt) => attempt?.unspawned === true && attempt.startedAt === null
-    && ["failed", "cancelled"].includes(attempt.state);
-  const attempts = new Map(scope.messages.flatMap(message => message.attempts ?? []).map(attempt => [attempt.id, attempt]));
-  if ([...attempts.values()].some(attempt => !neverStarted(attempt))) return true;
-  if (scope.messages.some(message => message.deliveries?.some(delivery => !!delivery.outputMessageId
-    || !["failed", "cancelled"].includes(delivery.state) || !neverStarted(attempts.get(delivery.turnId))))) return true;
-  const scopedTurns = new Set(scope.turns.map(turn => turn.id));
-  if (value.turns?.some(turn => (scopedTurns.has(turn.id) || turn.inputMessageIds?.includes(source.id))
-    && (!["failed", "cancelled"].includes(turn.state) || !neverStarted(attempts.get(turn.id))))) return true;
-  if (scope.executions.some(execution => execution.delegations.length || execution.resultMessageId || execution.closingMessageId || execution.files?.evidence.length)) return true;
-  if (value.work?.some(work => scope.workIds.has(work.goal.id) && (work.resultMessageId || work.closingMessageId
-    || work.execution?.evidence?.length || Object.keys(work.taskInputs ?? {}).length))) return true;
-  return source.status === "failed" && !attempts.size && source.intentStatus !== "failed";
+  if (scope.turns.some(turn => active(turn.state))) return true;
+  if (scope.messages.some(message => active(message.status) || message.deliveries?.some(delivery => active(delivery.state))
+    || message.attempts?.some(attempt => active(attempt.state)) || message.classificationAttempts?.some(attempt => attempt.state === "running" || attempt.state === "unknown"))) return true;
+  if (value.turns?.some(turn => turn.inputMessageIds?.includes(source.id) && active(turn.state))) return true;
+  return !!source.intentClaim;
+}
+
+export function isRevisionRoot(value: Conversation, message: Message): boolean {
+  if (message.executionId) return value.executions?.find(execution => execution.id === message.executionId)?.rootMessageId === message.id;
+  if (message.workItemId) return value.work?.find(work => work.goal.id === message.workItemId)?.authority.originMessageId === message.id;
+  return true;
+}
+
+function revisionsSafe(value: Conversation): boolean {
+  if (value.state === "deleted" || value.pendingControl) return false;
+  if (value.transport?.messages.some(message => message.status === "unknown" || message.intentClaim || message.intentStatus === "classifying"
+    || message.classificationAttempts?.some(attempt => attempt.state === "unknown" || attempt.state === "running"))) return false;
+  if (value.turns?.some(turn => active(turn.state))) return false;
+  if (value.executions?.some(execution => execution.state === "active")) return false;
+  if (value.work?.some(work => work.goal.state === "active")) return false;
+  return !(value.state === "active" && value.transport?.messages.some(message => !message.supersededBy
+    && (["queued", "running", "needs_user_choice"].includes(message.status) || ["pending", "classifying"].includes(message.intentStatus ?? ""))));
+}
+
+export function editableMessageIds(value: Conversation): string[] {
+  if (!revisionsSafe(value)) return [];
+  return (value.transport?.messages ?? []).filter(message => !message.senderParticipantId && !message.internal && !message.supersededBy
+    && isRevisionRoot(value, message) && pendingState(value, message) !== "unknown" && messageRevisionReady(value, message)).map(message => message.id);
 }
 
 export function editableMessageId(value: Conversation): string | null {
-  const message = lastUserMessage(value);
-  if (!message || value.state === "deleted" || value.pendingControl || message.supersededBy || revisionLocked(value, message)
-    || pendingState(value, message) === "unknown" || !messageRevisionReady(value, message)) return null;
-  return message.id;
+  return editableMessageIds(value).at(-1) ?? null;
 }
 export function messageRevisionReady(value: Conversation, message: Message): boolean {
   if (message.supersededBy) return false;
@@ -83,11 +127,82 @@ export function messageRevisionStatus(value: Conversation) {
       for (const delivery of message.deliveries ?? []) if (delivery.outputMessageId) superseded.add(delivery.outputMessageId);
     }
   }
+  for (const recovery of value.historyRecoveries ?? []) for (const id of recovery.sourceMessageIds) {
+    superseded.add(id);
+    const message = value.transport?.messages.find(item => item.id === id);
+    for (const delivery of message?.deliveries ?? []) if (delivery.outputMessageId) superseded.add(delivery.outputMessageId);
+  }
+  const anchorIds = new Set<string>();
+  for (const execution of value.executions ?? []) if (execution.state === "paused") anchorIds.add(execution.rootMessageId);
+  for (const work of value.work ?? []) if (work.goal.state === "paused" && work.authority.originMessageId) anchorIds.add(work.authority.originMessageId);
+  if (value.state === "paused") for (const message of value.transport?.messages ?? []) if (!message.senderParticipantId && !message.internal && message.status === "queued") anchorIds.add(message.id);
+  const continueMessageId = revisionsSafe(value)
+    ? (value.transport?.messages ?? []).find(message => anchorIds.has(message.id) && !message.supersededBy)?.id ?? null : null;
   return { supersededMessageIds: [...superseded], waitingMessageIds: (value.transport?.messages ?? [])
-    .filter(message => message.status === "queued" && message.revisionOf && !message.supersededBy && !messageRevisionReady(value, message)).map(message => message.id) };
+    .filter(message => message.status === "queued" && message.revisionOf && !message.supersededBy && !messageRevisionReady(value, message)).map(message => message.id),
+  editableMessageIds: editableMessageIds(value), continueMessageId };
 }
-function cancelRequest(value: Conversation, source: Message): void {
-  const scope = requestScope(value, source);
+/** Invalidate business state derived from a replaced request without deleting execution evidence. */
+export function invalidateRevisedRequestState(value: Conversation, scope: ReturnType<typeof requestScope>): void {
+  for (const approval of value.approvals ?? []) if (scope.messages.some(message => message.id === approval.messageId) && approval.state === "pending") {
+    approval.state = "cancelled"; approval.decidedAt = new Date().toISOString();
+  }
+  for (const question of value.questions ?? []) if (scope.messages.some(message => message.id === question.messageId) && question.state === "pending") {
+    question.state = "expired"; question.decidedAt = new Date().toISOString();
+  }
+  for (const work of value.work ?? []) if (scope.workIds.has(work.goal.id)) {
+    work.goal.state = "cancelled"; work.goal.revision++; work.goal.completion = null;
+    for (const delivery of work.goal.deliveries) if (["accepted", "ready_for_user", "in_review", "needs_revision"].includes(delivery.state)) {
+      delivery.state = "superseded"; delivery.acceptedVersionId = null;
+    }
+    for (const task of work.tasks) {
+      task.stale = true; task.acceptance = null;
+      if (!["cancelled", "failed"].includes(task.state)) { task.state = "cancelled"; task.revision++; }
+    }
+    delete work.pendingControl; delete work.conversationSuspendedState; delete work.workSuspendedState; delete work.pendingSupplementState;
+    work.resultMessageId = null; work.closingMessageId = null;
+  }
+}
+
+export function revisionImpact(value: Conversation, messageId: string) {
+  const source = value.transport?.messages.find(message => message.id === messageId);
+  if (!source) return undefined;
+  const scope = expandRevisionScope(value, requestScope(value, source));
+  const memberIds = new Set<string>();
+  for (const turn of scope.turns) memberIds.add(turn.participantId);
+  for (const message of scope.messages) for (const delivery of message.deliveries ?? []) memberIds.add(delivery.participantId);
+  type Attempt = NonNullable<Message["attempts"]>[number];
+  const neverStarted = (attempt?: Attempt) => attempt?.unspawned === true && attempt.startedAt === null && ["failed", "cancelled"].includes(attempt.state);
+  const scopeTurnMessages = new Set(scope.turns.filter(turn => {
+    const source = value.transport?.messages.find(message => message.id === turn.messageId);
+    return !neverStarted(source?.attempts?.find(attempt => attempt.id === turn.id));
+  }).map(turn => turn.messageId));
+  const consumedMessage = (message: Message, scopeIds: ReadonlySet<string>) => ["succeeded", "running", "unknown"].includes(message.status) || scopeIds.has(message.id)
+    || !!message.intentClaim || message.intentStatus === "classifying" || !!message.classificationAttempts?.some(attempt => attempt.state === "running" || attempt.state === "succeeded")
+    || !!message.deliveries?.some(delivery => !!delivery.outputMessageId || !["failed", "cancelled"].includes(delivery.state))
+    || !!message.attempts?.some(attempt => !neverStarted(attempt));
+  const laterUserInputIds = scope.messages.filter(message => message.id !== source.id && !message.senderParticipantId && !message.internal
+    && consumedMessage(message, scopeTurnMessages)).map(message => message.id);
+  const started = scope.turns.flatMap(turn => turn.toolStarts ?? []);
+  const completedByAttempt = new Map<string, Array<{ kind: string; title: string }>>();
+  const completed = scope.messages.flatMap(message => (message.attempts ?? []).flatMap(attempt => {
+    const tools = attempt.tools ?? []; if (tools.length) completedByAttempt.set(attempt.id, tools); return tools;
+  }));
+  let unconfirmedStarts = 0;
+  for (const turn of scope.turns) {
+    const counts = new Map<string, number>();
+    for (const item of turn.toolStarts ?? []) { const key = `${item.kind}\0${item.title}`; counts.set(key, (counts.get(key) ?? 0) + 1); }
+    for (const item of completedByAttempt.get(turn.id) ?? []) { const key = `${item.kind}\0${item.title}`; const left = counts.get(key) ?? 0; if (left > 0) counts.set(key, left - 1); }
+    for (const left of counts.values()) unconfirmedStarts += left;
+  }
+  return { consumed: consumedMessage(source, scopeTurnMessages),
+    memberIds: [...memberIds], laterUserInputIds, startedToolCount: started.length,
+    confirmedEditCount: completed.filter(tool => tool.kind === "edit" && tool.status === "succeeded").length,
+    externalToolCount: completed.filter(tool => ["command", "web", "other"].includes(tool.kind)).length, unconfirmedStarts };
+}
+
+function cancelRequest(value: Conversation, source: Message, resolvedScope?: ReturnType<typeof requestScope>): void {
+  const scope = resolvedScope ?? requestScope(value, source);
   for (const execution of scope.executions) cancelMessageExecutionForRevision(value, execution);
   for (const work of value.work ?? []) if (scope.workIds.has(work.goal.id) && (!terminal(work.goal.state) || work.pendingControl)) {
     delete work.conversationSuspendedState;
@@ -101,31 +216,55 @@ function cancelRequest(value: Conversation, source: Message): void {
 export function reviseMessage(value: Conversation, command: Extract<ConversationCommand, { kind: "message.revise" }>): string {
   const message = value.transport!.messages.find(m => m.id === command.messageId);
   if (!message) throw new ConversationControlError(404, "MESSAGE_NOT_FOUND");
-  if (lastUserMessage(value)?.id !== message.id || message.supersededBy) reject("MESSAGE_NOT_LAST_USER");
+  if (message.senderParticipantId || message.internal || message.supersededBy) reject("MESSAGE_NOT_EDITABLE");
+  if (!isRevisionRoot(value, message)) reject("MESSAGE_NOT_ROOT");
+  if (!revisionsSafe(value)) reject("MESSAGE_REVISION_LOCKED");
   if ((message.messageRevision ?? 0) !== command.expectedMessageRevision) reject("MESSAGE_REVISION_CONFLICT");
   if (value.pendingControl) reject("CONTROL_PENDING");
   if (revisionLocked(value, message)) reject("MESSAGE_REVISION_LOCKED");
   if (pendingState(value, message) === "unknown" || !messageRevisionReady(value, message)) reject("WAITING_RECONCILE");
   const routing = freezeMessageRouting(value, { ...command, kind: "send" });
-  const scope = requestScope(value, message);
+  const scope = expandRevisionScope(value, requestScope(value, message));
   const recipientsCanSeeSequence = [...new Set([...routing.addressedParticipantIds, ...(routing.effectiveParticipantIds ?? routing.addressedParticipantIds)])].every(id => {
     const p = value.participants.find(p => p.id === id)!;
     return message.sequence > p.joinedSequence || value.historyGrants.some(g => g.recipientParticipantId === id && g.epoch === p.sessionEpoch && g.selectedMessageIds.includes(message.id));
   });
-  const unconsumed = !message.executionId && !message.workItemId && !scope.executions.length
-    && !message.attempts?.length && !message.deliveries?.length && !value.turns?.some(t => t.messageId === message.id || t.inputMessageIds?.includes(message.id));
-  if (unconsumed && recipientsCanSeeSequence && ["queued", "needs_user_choice", "failed"].includes(message.status) && (message.status !== "failed" || message.intentStatus === "failed")) {
+  type Attempt = NonNullable<Message["attempts"]>[number];
+  const neverStarted = (attempt?: Attempt) => attempt?.unspawned === true && attempt.startedAt === null && ["failed", "cancelled"].includes(attempt.state);
+  const attempts = scope.messages.flatMap(item => item.attempts ?? []);
+  const deliveries = scope.messages.flatMap(item => item.deliveries ?? []);
+  const preparedOnly = !message.workItemId && scope.executions.every(execution => !execution.delegations.length && !execution.resultMessageId
+    && !execution.closingMessageId && !execution.files?.evidence?.length && !value.turns?.some(turn => turn.executionId === execution.id && !neverStarted(attempts.find(attempt => attempt.id === turn.id))));
+  const unconsumed = !message.workItemId && (!message.executionId && !scope.executions.length || preparedOnly)
+    && !attempts.some(attempt => !neverStarted(attempt)) && !deliveries.some(delivery => !!delivery.outputMessageId || !["failed", "cancelled"].includes(delivery.state))
+    && !message.intentClaim
+    && !message.classificationAttempts?.some(attempt => attempt.state === "running" || attempt.state === "succeeded" || attempt.state === "unknown")
+    && !value.turns?.some(t => (t.messageId === message.id || t.inputMessageIds?.includes(message.id)) && !neverStarted(attempts.find(attempt => attempt.id === t.id)));
+  if (unconsumed && recipientsCanSeeSequence && ["queued", "needs_user_choice", "failed"].includes(message.status)
+    && (message.status !== "failed" || message.intentStatus === "failed" || preparedOnly)) {
     message.planOnly = command.planOnly ?? message.planOnly;
-    changeQueuedMessage(value, { kind: "message.edit", messageId: message.id, text: command.text });
+    if (preparedOnly) {
+      // Keep the failed execution/turn as audit. Only remove its active delivery fences so the
+      // corrected in-place message can be scheduled again; its diagnostic code stays on the turn.
+      for (const execution of scope.executions) { execution.superseded = true; if (!["completed", "failed", "cancelled"].includes(execution.state)) execution.state = "failed"; }
+      for (const turn of scope.turns) if (turn.state === "failed") turn.failureCode = message.attempts?.find(attempt => attempt.id === turn.id)?.code ?? turn.failureCode ?? "UNSTARTED_FAILURE";
+      delete message.executionId; delete message.attempts; delete message.deliveries; message.status = "queued";
+    }
+    changeQueuedMessage(value, { kind: "message.edit", messageId: message.id, text: command.text }, { preparedReset: preparedOnly });
     Object.assign(message, routing, { attachmentIds: command.attachmentIds });
     // A full replacement carries only its newly submitted text/recipients/files.
     // Match the new-ID path: never inherit hidden ancestry from the old request.
     delete message.inputMessageIds;
     delete message.intentStatus; delete message.intentSource;
+    if (value.state === "paused") grantMessageDispatch(value, message.id);
     return message.id;
   }
-  cancelRequest(value, message);
-  const id = randomUUID(); message.supersededBy = id;
+  const id = randomUUID();
+  createHistoryRecoveries(value, scope.turns, scope.messages.map(item => item.id), id);
+  invalidateRevisedRequestState(value, scope);
+  cancelRequest(value, message, scope);
+  message.supersededBy = id;
   value.transport!.messages.push({ id, sequence: value.transport!.messages.length + 1, text: command.text, planOnly: command.planOnly ?? message.planOnly, ...routing, attachmentIds: command.attachmentIds, status: "queued", createdAt: new Date().toISOString(), revisionOf: message.id, messageRevision: 0 });
+  if (value.state === "paused") grantMessageDispatch(value, id);
   return id;
 }

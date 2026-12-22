@@ -15,7 +15,7 @@ import { contextLabel, latestUsage, memberSpend, spendLabel } from "./context-us
 import { MemberSelect } from "./MemberSelect.js";
 import { MemberSettingsDialog } from "./MemberActions.js";
 
-type Info = { conversation: ConversationView; workspace?: WorkspaceMeta; tools: ToolOption[]; reconnecting: boolean; busy: boolean; onResume: () => Promise<void>; onCommand: (command: ConversationCommand, revision?: number) => Promise<void>; onInvite?: () => void };
+type Info = { conversation: ConversationView; workspace?: WorkspaceMeta; tools: ToolOption[]; reconnecting: boolean; busy: boolean; onCommand: (command: ConversationCommand, revision?: number) => Promise<void>; onInvite?: () => void };
 
 const HELP = {
   autoParticipation: "开启后，你 @ 的成员作为候选人，由协调者决定实际让谁参与：简单问题可自己回答或只叫少数成员，每轮最多 4 位成员参与。改动从下一条消息开始生效。",
@@ -61,31 +61,17 @@ function MemberList({ conversation, tools, client, onCommand, onLocateMessage, o
   </>;
 }
 
-function SessionStatus({ conversation, reconnecting, busy, onResume }: Pick<Info, "conversation" | "reconnecting" | "busy" | "onResume">) {
-  const [pending, setPending] = useState(false);
-  const [accepted, setAccepted] = useState<number>();
-  const [error, setError] = useState<string>();
+function SessionStatus({ conversation, reconnecting }: Pick<Info, "conversation" | "reconnecting">) {
   if (reconnecting) return <>正在重新连接本地服务…</>;
   const control = composerControl(conversation);
-  if (control === "resume") {
-    const resume = async () => {
-      setPending(true);
-      setError(undefined);
-      try { await onResume(); setAccepted(conversation.revision); }
-      catch (failure) { setError(conversationErrorMessage(failure)); }
-      finally { setPending(false); }
-    };
-    return <>{conversation.state === "paused" && conversation.transport?.queue.reason === "user" ? "会话已手动暂停" : "会话已暂停"}
-      <button className="info-inline-action" type="button" disabled={busy || pending || accepted === conversation.revision} onClick={resume}>恢复</button>
-      {error && <small role="alert">{error}</small>}</>;
-  }
   if (control === "reconcile") return <>有执行结果待核对，请查看消息的投递证据。</>;
   if (control === "stopping") return <>正在停止成员调用，等待执行结果。</>;
   if (control === "restoring") return <>后台服务已重启，正在恢复会话…</>;
+  if (conversation.state === "paused") return <>{conversation.transport?.queue.reason === "user" ? "会话已暂停，可在第一条可恢复消息下继续" : "会话已暂停"}</>;
   return <>{control === "deleted" ? "已删除" : "会话已连接"}</>;
 }
 
-function ConversationOverviewPanel({ conversation, workspace, reconnecting, busy, createdAt, onResume, onCommand }: Pick<Info, "conversation" | "workspace" | "reconnecting" | "busy" | "onResume" | "onCommand"> & { createdAt?: string | null }) {
+function ConversationOverviewPanel({ conversation, workspace, reconnecting, busy, createdAt, onCommand }: Pick<Info, "conversation" | "workspace" | "reconnecting" | "busy" | "onCommand"> & { createdAt?: string | null }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const [draftTitle, setDraftTitle] = useState(conversation.title);
@@ -192,7 +178,7 @@ function ConversationOverviewPanel({ conversation, workspace, reconnecting, busy
       </div>
       {showStatus && <div className="info-overview-row">
         <span className="info-overview-label">会话状态</span>
-        <div className="info-overview-value is-static"><SessionStatus conversation={conversation} reconnecting={reconnecting} busy={busy} onResume={onResume}/></div>
+        <div className="info-overview-value is-static"><SessionStatus conversation={conversation} reconnecting={reconnecting}/></div>
       </div>}
       <div className="info-overview-row">
         <span className="info-overview-label">权限模式</span>
@@ -237,7 +223,7 @@ function ConversationOverviewPanel({ conversation, workspace, reconnecting, busy
   </section>;
 }
 
-function InfoTabs({ conversation, workspace, tools, reconnecting, busy, onResume, onCommand, client, createdAt, onAttachment, onClose, onInvite, onZoomChange, onOverlayOpenChange }: Info & { client: StudioApiClient; createdAt?: string | null; onAttachment: (id: string) => void; onClose: () => void; onZoomChange: (open: boolean) => void; onOverlayOpenChange: (open: boolean) => void }) {
+function InfoTabs({ conversation, workspace, tools, reconnecting, busy, onCommand, client, createdAt, onAttachment, onClose, onInvite, onZoomChange, onOverlayOpenChange }: Info & { client: StudioApiClient; createdAt?: string | null; onAttachment: (id: string) => void; onClose: () => void; onZoomChange: (open: boolean) => void; onOverlayOpenChange: (open: boolean) => void }) {
   const locateMessage = (messageId: string) => {
     const node = [...document.querySelectorAll<HTMLElement>("[data-message-id]")].find(node => node.dataset.messageId === messageId);
     if (!node) return false;
@@ -248,7 +234,7 @@ function InfoTabs({ conversation, workspace, tools, reconnecting, busy, onResume
   return <Tabs defaultValue="overview" keepMounted={false} className="conversation-info-tabs">
     <Tabs.List aria-label="会话信息分类"><Tabs.Tab value="overview">基础</Tabs.Tab><Tabs.Tab value="members">成员</Tabs.Tab><Tabs.Tab value="files">附件</Tabs.Tab><Tabs.Tab value="activity">最近动态</Tabs.Tab><Tabs.Tab value="records">会话记录</Tabs.Tab></Tabs.List>
     <Tabs.Panel value="overview">
-      <ConversationOverviewPanel conversation={conversation} workspace={workspace} reconnecting={reconnecting} busy={busy} createdAt={createdAt} onResume={onResume} onCommand={onCommand}/>
+      <ConversationOverviewPanel conversation={conversation} workspace={workspace} reconnecting={reconnecting} busy={busy} createdAt={createdAt} onCommand={onCommand}/>
     </Tabs.Panel>
     <Tabs.Panel value="members"><MemberList conversation={conversation} tools={tools} client={client} onCommand={onCommand} onLocateMessage={locateMessage} onInvite={onInvite}/></Tabs.Panel>
     <Tabs.Panel value="files"><ConversationInfoFiles client={client} conversation={conversation} onAttachment={onAttachment} onZoomChange={onZoomChange}/></Tabs.Panel>

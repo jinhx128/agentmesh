@@ -2,17 +2,26 @@ import type { Conversation } from "@agentmesh/core";
 import { ConversationControlError } from "./control-error.js";
 import { coordinatedQueueHolders, queueRecipients, queueSequence } from "./member-queue.js";
 import { manuallyClosedTurn } from "./primary-idle.js";
+import { canDispatchMessage } from "./dispatch-grants.js";
 
 /** A root waits on another root only through an owned member or an earlier
  * member FIFO entry. Never expose this graph: hidden roots may participate. */
 export function assertDelegationWaitGraph(value: Conversation): void {
   const messages = value.transport?.messages ?? [], byId = new Map(messages.map(m => [m.id, m]));
   const rootOf = (message: typeof messages[number]) => message.executionId ? value.executions?.find(e => e.id === message.executionId)?.rootMessageId ?? message.id : message.id;
-  const pending = messages.filter(m => !m.senderParticipantId && ["queued", "running", "unknown", "needs_user_choice"].includes(m.status));
-  const holders = coordinatedQueueHolders(value);
-  const operations = pending.flatMap(m => queueRecipients(value, m).filter(id => !m.deliveries?.some(d => d.participantId === id && ["succeeded", "failed", "cancelled"].includes(d.state))).map(id => ({ root: rootOf(m), member: id, position: queueSequence(value, m) })));
+  const pending = messages.filter(m => !m.senderParticipantId && ["queued", "running", "unknown", "needs_user_choice"].includes(m.status)
+    && canDispatchMessage(value, m));
+  const holders = coordinatedQueueHolders(value).filter(holder => canDispatchMessage(value, holder.root));
+  const operations = pending.flatMap(m => queueRecipients(value, m).filter(id => !m.deliveries?.some(d => d.participantId === id && ["succeeded", "failed", "cancelled"].includes(d.state))).map(id => ({ root: rootOf(m), member: id, position: queueSequence(value, m), scheduled: m.dispatchOrder !== undefined })));
   for (const e of value.executions ?? []) if (!["completed", "failed", "cancelled"].includes(e.state)) {
-    for (const d of e.delegations) if (!["done", "failed", "cancelled"].includes(d.state)) operations.push({ root: e.rootMessageId, member: d.state === "reviewing" ? d.reviewerParticipantId! : d.ownerParticipantId, position: byId.get(e.rootMessageId)?.sequence ?? Infinity });
+    const root = byId.get(e.rootMessageId);
+    if (!root || !canDispatchMessage(value, root)) continue;
+    for (const d of e.delegations) if (!["done", "failed", "cancelled"].includes(d.state)) {
+      const dispatch = d.dispatchMessageId ? byId.get(d.dispatchMessageId) : undefined;
+      operations.push({ root: e.rootMessageId, member: d.state === "reviewing" ? d.reviewerParticipantId! : d.ownerParticipantId,
+        position: dispatch ? queueSequence(value, dispatch) : queueSequence(value, root),
+        scheduled: dispatch ? dispatch.dispatchOrder !== undefined : root.dispatchOrder !== undefined });
+    }
   }
   const graph = new Map<string, Set<string>>(); let edges = 0;
   const add = (from: string, to: string) => {
@@ -21,8 +30,9 @@ export function assertDelegationWaitGraph(value: Conversation): void {
     if (!graph.get(from)!.has(to)) { graph.get(from)!.add(to); edges++; }
     if (graph.size > 512 || edges > 8192) throw new ConversationControlError(409, "DELEGATION_WAIT_GRAPH_LIMIT");
   };
+  const position = (rootId: string) => { const root = byId.get(rootId); return root ? queueSequence(value, root) : Infinity; };
   for (const op of operations) {
-    for (const holder of holders) if (holder.participantId === op.member) add(op.root, holder.root.id);
+    for (const holder of holders) if (holder.participantId === op.member && (!op.scheduled || position(holder.root.id) <= op.position)) add(op.root, holder.root.id);
     for (const turn of value.turns ?? []) if (turn.participantId === op.member && ["starting", "running", "unknown"].includes(turn.state) && !manuallyClosedTurn(value, turn)) {
       const source = byId.get(turn.messageId); if (source) add(op.root, rootOf(source));
     }

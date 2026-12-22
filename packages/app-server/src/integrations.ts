@@ -7,8 +7,7 @@ import {
 } from "@agentmesh/skills";
 import {
   detectAgentMeshCli,
-  installAppCommandLineTool,
-  uninstallAppCommandLineTool,
+  manageAgentMeshCli,
   type AgentMeshCliManagementOptions,
   type AgentMeshCliReport,
 } from "@agentmesh/runtime/src/cli-management.js";
@@ -45,19 +44,25 @@ export interface StudioSkillTargetReport {
   hint?: string;
 }
 
-export interface InstallCommandLineToolRequest {
-  /** "install" (default) writes the app shim; "uninstall" removes it when the app owns it. */
-  action?: unknown;
+interface CliContext {
+  cwd: string;
+  entrypoint: string;
+  integrations?: StudioIntegrationOptions;
+  checkCliRegistry?: boolean;
 }
 
-export interface InstallCommandLineToolResult extends StudioIntegrationsReport {
-  operation: {
-    tool: "app";
-    path: string;
-    active: boolean;
-    uninstalled?: boolean;
-    path_warning?: string;
+function cliOptions(options: CliContext): AgentMeshCliManagementOptions {
+  const desktop = options.entrypoint === "desktop";
+  return {
+    workspace: options.cwd,
+    bundle: desktop ? { cliEntrypoint: desktopBundledCliEntrypoint(import.meta.url), nodePath: desktopNodeExecutable() } : undefined,
+    ...options.integrations,
+    checkRegistry: desktop && (options.checkCliRegistry ?? true),
   };
+}
+
+export async function readStudioCommandLineTool(options: CliContext): Promise<StudioCommandLineToolReport> {
+  return { ...await detectAgentMeshCli(cliOptions(options)), supported: options.entrypoint === "desktop" };
 }
 
 export interface InstallAgentSkillsRequest {
@@ -81,17 +86,8 @@ const supportedSkillTargets: SkillTarget[] = [
   "claude",
 ];
 
-export async function readStudioIntegrations(options: {
-  cwd: string;
-  entrypoint: string;
-  integrations?: StudioIntegrationOptions;
-  checkCliRegistry?: boolean;
-}): Promise<StudioIntegrationsReport> {
-  const commandLineTool = await detectAgentMeshCli({
-    workspace: options.cwd,
-    ...options.integrations,
-    checkRegistry: options.checkCliRegistry ?? (options.entrypoint === "desktop"),
-  });
+export async function readStudioIntegrations(options: CliContext): Promise<StudioIntegrationsReport> {
+  const commandLineTool = await readStudioCommandLineTool(options);
   return studioIntegrationsReport(options, commandLineTool);
 }
 
@@ -114,45 +110,20 @@ function studioIntegrationsReport(
   };
 }
 
-export async function installStudioCommandLineTool(
-  request: InstallCommandLineToolRequest,
-  options: {
-    cwd: string;
-    entrypoint: string;
-    integrations?: StudioIntegrationOptions;
-  },
-): Promise<InstallCommandLineToolResult> {
-  if (options.entrypoint !== "desktop") {
-    throw new Error("Install Command Line Tool is only available from AgentMesh.app");
-  }
-  const action = request.action ?? "install";
-  if (action !== "install" && action !== "uninstall") {
-    throw new Error(`unsupported command-line-tool action: ${String(action)}`);
-  }
-  const homeDir = options.integrations?.discovery?.homeDir;
-  if (action === "uninstall") {
-    const removed = uninstallAppCommandLineTool({ ...(homeDir ? { homeDir } : {}) });
-    return {
-      ...await readStudioIntegrations(options),
-      operation: { tool: "app", path: removed.path, active: false, uninstalled: removed.removed },
-    };
-  }
-  const installed = await installAppCommandLineTool({
-    workspace: options.cwd,
-    ...options.integrations,
-    ...(homeDir ? { homeDir } : {}),
-    cliEntrypoint: desktopBundledCliEntrypoint(import.meta.url),
-    nodePath: desktopNodeExecutable(),
-  });
-  return {
-    ...studioIntegrationsReport(options, installed.report),
-    operation: {
-      tool: "app",
-      path: installed.shim.path,
-      active: installed.shim.active,
-      ...(installed.shim.path_warning ? { path_warning: installed.shim.path_warning } : {}),
-    },
-  };
+export async function installStudioCommandLineTool(request: unknown, options: CliContext) {
+  if (options.entrypoint !== "desktop") throw new Error("仅 AgentMesh.app 支持管理命令行工具。");
+  if (!request || typeof request !== "object" || Array.isArray(request)) throw new Error("无效的 CLI 请求。");
+  const { action = "install", id, version } = request as Record<string, unknown>;
+  const keys = Object.keys(request);
+  const install = action === "install" && keys.every(key => key === "action");
+  const selected = typeof id === "string" && /^[a-f0-9]{24}$/.test(id);
+  const input = install ? { action } as const
+    : selected && keys.length === 2 && (action === "switch" || action === "uninstall") ? { action, id } as const
+    : selected && keys.length === 3 && action === "update" && typeof version === "string" ? { action, id, version } as const
+    : undefined;
+  if (!input) throw new Error("无效的 CLI 操作或安装记录。");
+  const result = await manageAgentMeshCli(input, cliOptions(options));
+  return { command_line_tool: { ...result.report, supported: true }, operation: result.operation };
 }
 
 export async function installStudioAgentSkills(
@@ -200,7 +171,7 @@ export async function installStudioAgentSkills(
     }
   });
   return {
-    ...await readStudioIntegrations(options),
+    ...await readStudioIntegrations({ ...options, checkCliRegistry: false }),
     installed_targets: installedTargets,
   };
 }

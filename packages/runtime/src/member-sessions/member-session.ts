@@ -79,6 +79,7 @@ export interface RouteConfig { hash: string; parts?: { [key: string]: string }; 
 const RecordSchema = z.strictObject({
   schemaVersion: z.literal(1), key: z.string(), workspace: z.string(), roomId: z.string(), memberId: z.string(), agentId: z.string(),
   sessionId: z.string().trim().min(8).max(200), epoch: z.number().int().positive(),
+  contextGeneration: z.number().int().positive().optional(),
   /** Route identity the native session is bound to; null until its first spawned call. */
   configHash: z.string().nullable(),
   /** Hashes of each route-identity part behind configHash, so a mismatch can name what changed. Never values. */
@@ -109,6 +110,8 @@ export interface RoomMemberSessionClaim extends RoomMemberSessionBinding {
   mode: "fresh" | "resume"; attemptId: string; token: string;
   /** The route changed but the conversation continued the session; `changed` names the parts. */
   rebound?: boolean; changed?: string[];
+  contextGeneration?: number;
+  allowSessionRebind?: boolean;
 }
 const hash = (input: unknown) => createHash("sha256").update(JSON.stringify(input)).digest("hex");
 export const MemberSessionRecoveryInput = z.strictObject({ expectedHash: z.string().regex(/^[a-f0-9]{64}$/), requestId: z.uuid(), evidence: z.string().trim().min(1).max(2000) });
@@ -150,7 +153,8 @@ export class RoomMemberSessionStore {
   /** Reserves the native session for one call. A route that changed to a different service address
    * or account is refused unless the conversation chose to continue; credentials and key order
    * alone keep the session. A replacement epoch remains the explicit way to start over. */
-  async claim(binding: RoomMemberSessionBinding, attemptId: string, route: string | RouteConfig, rebind: BindingRebindMode = "safe"): Promise<RoomMemberSessionClaim> {
+  async claim(binding: RoomMemberSessionBinding, attemptId: string, route: string | RouteConfig, rebind: BindingRebindMode = "safe",
+    options: { contextGeneration?: number; allowSessionRebind?: boolean } = {}): Promise<RoomMemberSessionClaim> {
     const configHash = typeof route === "string" ? route : route.hash;
     const parts = typeof route === "string" ? undefined : route.parts;
     const details = typeof route === "string" ? undefined : route.details;
@@ -174,9 +178,13 @@ export class RoomMemberSessionStore {
       if (details) this.writeDetail(binding.directory, record.key, record.epoch, configHash, details);
       // The receipt earned under the old route still describes this same native session.
       if (rebound && previousHash) try {
-        migrateDeliveryReceipt(binding.directory, { key: binding.key, epoch: record.epoch, sessionId: record.sessionId }, previousHash, configHash);
+        migrateDeliveryReceipt(binding.directory, { key: binding.key, epoch: record.epoch, sessionId: record.sessionId,
+          ...(record.contextGeneration ? { contextGeneration: record.contextGeneration } : {}) }, previousHash, configHash);
       } catch { /* A stale receipt only re-sends context; it never blocks the call. */ }
-      return { ...binding, mode, attemptId, token, receiptConfigHash: configHash, ...(rebound ? { rebound: true, changed: changes ?? [] } : {}) };
+      if (options.contextGeneration) record.contextGeneration = options.contextGeneration;
+      this.write(binding.directory, record);
+      return { ...binding, mode, attemptId, token, receiptConfigHash: configHash, ...(options.contextGeneration ? { contextGeneration: options.contextGeneration } : {}),
+        ...(options.allowSessionRebind ? { allowSessionRebind: true } : {}), ...(rebound ? { rebound: true, changed: changes ?? [] } : {}) };
     });
   }
   /** Recovery of a settled call with caller-verified exit and identity. Never releases a pending
@@ -219,8 +227,9 @@ export class RoomMemberSessionStore {
     return withStorageTransaction(claim.directory, () => {
       const record = this.bound(claim);
       if (record.state !== "pending" || record.pending?.token !== claim.token || record.pending.attemptId !== claim.attemptId) throw new RoomCommandError("成员会话提交 epoch 或所有权已变化");
-      if (claim.mode === "resume" && record.sessionId !== providerSessionId) throw new RoomCommandError("成员会话身份与原生会话不一致");
+      if (claim.mode === "resume" && record.sessionId !== providerSessionId && claim.allowSessionRebind !== true) throw new RoomCommandError("成员会话身份与原生会话不一致");
       record.sessionId = providerSessionId;
+      if (claim.contextGeneration) record.contextGeneration = claim.contextGeneration;
       this.write(claim.directory, record);
       return { ...claim, sessionId: providerSessionId };
     });

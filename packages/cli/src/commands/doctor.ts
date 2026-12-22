@@ -1,6 +1,6 @@
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import path from "node:path";
-import { AGENTMESH_CLI_SHIM_MARKER } from "@agentmesh/runtime/src/cli-management.js";
+import { launcherTarget, readLauncher } from "@agentmesh/runtime/src/cli-launcher.js";
 import { buildDoctorReport } from "@agentmesh/runtime/src/doctor/readiness.js";
 import { currentRuntimeVersion } from "@agentmesh/runtime/src/packet/compatibility.js";
 import { loadConfigWithSources } from "@agentmesh/runtime/src/config.js";
@@ -229,7 +229,7 @@ function cliSelfReport(): DoctorCliReport {
     source: appBundled ? "app" : entry ? "local" : "unknown",
     version: currentRuntimeVersion(),
     ...(pathCommand
-      ? { path_command: pathCommand, path_command_app_managed: isAppCommandLineToolShim(pathCommand) }
+      ? { path_command: pathCommand, path_command_app_managed: !!launcherTarget(readLauncher(pathCommand))?.app }
       : {}),
   };
 }
@@ -252,14 +252,6 @@ function findPathCommand(command: string): string | undefined {
     }
   }
   return undefined;
-}
-
-function isAppCommandLineToolShim(filePath: string): boolean {
-  try {
-    return readFileSync(filePath, "utf-8").slice(0, 400).includes(`# ${AGENTMESH_CLI_SHIM_MARKER}`);
-  } catch {
-    return false;
-  }
 }
 
 function realpathOrSelf(filePath: string): string {

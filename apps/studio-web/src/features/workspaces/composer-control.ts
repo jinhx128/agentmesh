@@ -8,7 +8,9 @@ export function composerControl(conversation: ConversationView) {
   if (conversation.state === "paused" || conversation.transport?.queue.frozen) {
     if (shouldAutoResumeOnOpen(conversation)) return "restoring";
     const unknown = conversation.transport?.messages.some(message => message.status === "unknown" || message.classificationAttempts?.some(attempt => attempt.state === "unknown"));
-    return unknown ? "reconcile" : "resume";
+    // Continuing lives under the first resumable message. The composer always creates a new
+    // message; while paused that send receives one finite grant and does not wake old work.
+    return unknown ? "reconcile" : "send";
   }
   const running = conversation.executions?.some(execution => execution.state === "active" && !execution.manualClose)
     || conversation.primaryChange?.reasons.some(reason => reason.code === "MEMBER_RUNNING")

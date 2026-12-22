@@ -5,6 +5,7 @@ import { ConversationControlError } from "./control-error.js";
 import { attachmentAccess } from "./attachments.js";
 import { assertDelegationWaitGraph } from "./wait-graph.js";
 import { messageRevisionReady } from "./message-revisions.js";
+import { canDispatchMessage } from "./dispatch-grants.js";
 import { visibleConversationMessages } from "./context.js";
 import { cancelFailedMessageDelivery, cancelSessionDecisionDelivery, hasPendingSessionDecisionForExecution, pendingSessionDecisionForMessage, resolveSessionDecision, unresolvedSessionDecisions } from "./session-decisions.js";
 
@@ -85,7 +86,7 @@ export function prepareMessageExecution(value: Conversation, message: Message): 
 export function claimMessageExecution(value: Conversation, message: Message, participantId: string, turn: Turn, defaultRequestDurationMs?: number): void {
   if (turn.workItemId) return;
   let execution = message.executionId ? messageExecution(value, message)
-    : value.executions?.find(e => e.rootMessageId === message.id && e.ownerParticipantId === participantId);
+    : value.executions?.find(e => !e.superseded && e.rootMessageId === message.id && e.ownerParticipantId === participantId);
   if (!execution) {
     if (message.internal || message.executionId) reject("EXECUTION_NOT_FOUND");
     execution = ConversationExecutionSchema.parse({ id: `x-${randomUUID()}`, rootMessageId: message.id, ownerParticipantId: participantId, revision: 0, state: "active",
@@ -119,9 +120,9 @@ export function assertMessageExecutionTurn(value: Conversation, turn: Turn): Con
 }
 
 function enqueue(value: Conversation, execution: ConversationExecution, text: string, participantId: string, inputs: string[], edge?: ConversationExecution["delegations"][number], review = false, userReply = false, runtime?: "read-result"): string {
-  const id = randomUUID();
+  const id = randomUUID(), rootPriority = value.transport?.messages.find(message => message.id === execution.rootMessageId)?.dispatchOrder;
   value.transport!.messages.push({ id, sequence: value.transport!.messages.length + 1, text, addressedParticipantIds: [participantId], primaryRevision: value.primaryRevision,
-    executionId: execution.id, ...(edge ? { delegationId: edge.id, reviewTask: review } : {}), internal: !userReply, ...(runtime ? { runtime } : {}), status: "queued", createdAt: new Date().toISOString(), inputMessageIds: [...new Set(inputs)] });
+    executionId: execution.id, ...(edge ? { delegationId: edge.id, reviewTask: review } : {}), ...(rootPriority !== undefined ? { dispatchOrder: rootPriority } : {}), internal: !userReply, ...(runtime ? { runtime } : {}), status: "queued", createdAt: new Date().toISOString(), inputMessageIds: [...new Set(inputs)] });
   return id;
 }
 
@@ -438,12 +439,15 @@ export function settleMessageExecution(value: Conversation, turn: Turn, state: T
       const edge = execution.delegations.find(d => d.id === turn.delegationId);
       const closing = execution.closingMessageId === turn.messageId;
       const disposition = execution.dispositionMessageId === turn.messageId;
-      const text = toolResults ? `Runtime file results (data): ${JSON.stringify(toolResults).slice(0, 50000)}\nContinue after checking confirmed effects.`
-        : "用户暂停后明确恢复了本步骤。先核对已提交结果和副作用，再继续原请求。";
-      const id = enqueue(value, execution, text, turn.participantId, continuationInputs(value, execution, turn, resultId), edge, !!turn.reviewTask, false, toolResults ? "read-result" : undefined);
-      if (closing) execution.closingMessageId = id;
-      if (disposition) execution.dispositionMessageId = id;
-      if (edge) { edge.state = turn.reviewTask ? "reviewing" : "queued"; edge.dispatchMessageId = id; }
+      // A pause is a durable stop point, not a hidden user instruction. Keep only the
+      // checkpoint; an explicit conversation resume creates the single continuation.
+      const checkpoint = {
+        turnId: turn.id, participantId: turn.participantId,
+        inputMessageIds: continuationInputs(value, execution, turn, resultId),
+        ...(turn.delegationId ? { delegationId: turn.delegationId } : {}), ...(turn.reviewTask ? { reviewTask: true } : {}),
+        ...(closing ? { closing: true } : {}), ...(disposition ? { disposition: true } : {}), ...(toolResults?.length ? { toolResults: toolResults.slice(0, 200) } : {}),
+      };
+      execution.pauseCheckpoints = [...(execution.pauseCheckpoints ?? []).filter(item => item.turnId !== turn.id), checkpoint].slice(-32);
     }
     settleExecutionControl(value, execution); return;
   }
@@ -517,9 +521,11 @@ function cancelDependencyBlockedEdges(value: Conversation, execution: Conversati
 }
 
 export function scheduleMessageExecutions(value: Conversation): boolean {
-  if (value.state !== "active" || value.pendingControl || value.transport?.queue.frozen) return false;
+  if (value.pendingControl) return false;
   let changed = false;
   for (const execution of value.executions ?? []) {
+    const rootMessage = value.transport?.messages.find(message => message.id === execution.rootMessageId);
+    if (!rootMessage || !canDispatchMessage(value, rootMessage)) continue;
     if (execution.state !== "active" || execution.pendingControl) {
       // A waiting round whose blocking choice was cancelled can still close within the remaining reserve.
       if (execution.state === "waiting" && execution.waitingReason === "budget" && !execution.pendingControl && coordinatedExecutionRoot(value, execution)
@@ -609,6 +615,34 @@ export function scheduleMessageExecutions(value: Conversation): boolean {
   return changed;
 }
 
+function resumePauseCheckpoints(value: Conversation, execution: ConversationExecution, reply?: string, startOrder?: number): number {
+  const checkpoints = execution.pauseCheckpoints ?? [];
+  if (startOrder !== undefined) {
+    const root = value.transport?.messages.find(message => message.id === execution.rootMessageId);
+    if (root && root.dispatchOrder === undefined) root.dispatchOrder = startOrder;
+  }
+  let order = startOrder, resumed = 0, replyUsed = false;
+  for (const checkpoint of checkpoints) {
+    let existing = checkpoint.continuationMessageId ? value.transport?.messages.find(message => message.id === checkpoint.continuationMessageId) : undefined;
+    if (existing?.status === "cancelled") { delete checkpoint.continuationMessageId; existing = undefined; }
+    if (existing) { if (order !== undefined) existing.dispatchOrder = order++; resumed++; continue; }
+    const edge = checkpoint.delegationId ? execution.delegations.find(item => item.id === checkpoint.delegationId) : undefined;
+    const useReply = reply !== undefined && !replyUsed;
+    const text = useReply ? reply! : checkpoint.toolResults?.length
+      ? `Runtime file results (data): ${JSON.stringify(checkpoint.toolResults).slice(0, 50000)}\nContinue after checking confirmed effects.`
+      : "用户已明确继续此请求。先核对已中断调用的结果和副作用，再继续原任务。";
+    const id = enqueue(value, execution, text, checkpoint.participantId, checkpoint.inputMessageIds, edge, !!checkpoint.reviewTask, useReply,
+      checkpoint.toolResults?.length ? "read-result" : undefined);
+    checkpoint.continuationMessageId = id;
+    if (order !== undefined) value.transport!.messages.find(message => message.id === id)!.dispatchOrder = order++;
+    if (checkpoint.closing) execution.closingMessageId = id;
+    if (checkpoint.disposition) execution.dispositionMessageId = id;
+    if (edge) { edge.state = checkpoint.reviewTask ? "reviewing" : "queued"; edge.dispatchMessageId = id; }
+    if (useReply) replyUsed = true; resumed++;
+  }
+  return resumed;
+}
+
 function settleExecutionControl(value: Conversation, execution: ConversationExecution): void {
   const turns = value.turns?.filter(t => t.executionId === execution.id) ?? [];
   if (turns.some(t => ["starting", "running", "unknown"].includes(t.state))) return;
@@ -650,13 +684,15 @@ export function controlMessageExecution(value: Conversation, executionId: string
     const waitingEdges = execution.state === "waiting"
       ? execution.delegations.filter(edge => edge.state === "queued" && !edge.dispatchMessageId && !!edge.resultMessageId) : [];
     execution.state = "active"; execution.revision++; delete execution.waitingReason; delete execution.suspendedState;
+    const resumedCheckpoints = resumePauseCheckpoints(value, execution, reply);
+    const effectiveReply = resumedCheckpoints ? undefined : reply;
     // Sibling calls that kept running keep their authority; only the request state changed.
     for (const turn of value.turns ?? []) if (turn.executionId === execution.id && ["starting", "running"].includes(turn.state)) turn.executionRevision = execution.revision;
     if (waitingEdges.length) {
-      let asUserMessage = reply !== undefined;
+      let asUserMessage = effectiveReply !== undefined;
       for (const edge of waitingEdges) {
         const inputs = [execution.rootMessageId, ...(edge.inputMessageIds ?? []), edge.resultMessageId!];
-        const id = enqueue(value, execution, reply ?? "用户已明确继续此请求。根据已提交的结果继续原任务；先核对已发生的副作用。", edge.ownerParticipantId, inputs, edge, false, asUserMessage);
+        const id = enqueue(value, execution, effectiveReply ?? "用户已明确继续此请求。根据已提交的结果继续原任务；先核对已发生的副作用。", edge.ownerParticipantId, inputs, edge, false, asUserMessage);
         edge.dispatchMessageId = id; edge.state = "queued";
         asUserMessage = false;
       }
@@ -666,9 +702,9 @@ export function controlMessageExecution(value: Conversation, executionId: string
     const awaitingDecision = hasPendingSessionDecisionForExecution(value, execution.id);
     // The scheduler owns the closing message and includes the actual member results.
     const awaitingSummary = !execution.closingMessageId && execution.delegations.length > 0 && execution.delegations.every(edge => edgeTerminal(edge.state));
-    if (reply !== undefined || !pending && !awaitingDecision && !awaitingSummary && !execution.delegations.some(e => ["queued", "waiting", "reviewing"].includes(e.state))) {
+    if (effectiveReply !== undefined || !pending && !awaitingDecision && !awaitingSummary && !execution.delegations.some(e => ["queued", "waiting", "reviewing"].includes(e.state))) {
       const inputs = [execution.rootMessageId, ...(execution.resultMessageId ? [execution.resultMessageId] : [])];
-      const id = enqueue(value, execution, reply ?? "用户已明确继续此请求。根据已提交的结果继续；先核对已发生的副作用。", execution.ownerParticipantId, inputs, undefined, false, reply !== undefined);
+      const id = enqueue(value, execution, effectiveReply ?? "用户已明确继续此请求。根据已提交的结果继续；先核对已发生的副作用。", execution.ownerParticipantId, inputs, undefined, false, effectiveReply !== undefined);
       // A closing turn that waited for user input resumes as the closing call, not as an extra
       // non-closing turn that could never finish the round.
       if (execution.closingMessageId && value.transport?.messages.find(message => message.id === execution.closingMessageId)?.status !== "queued")
@@ -690,9 +726,21 @@ export function suspendMessageExecutions(value: Conversation, action: "pause" | 
 }
 
 export function resumeMessageExecutions(value: Conversation): void {
-  for (const execution of value.executions ?? []) if (execution.state === "paused" && execution.suspendedState) {
-    execution.state = execution.suspendedState; delete execution.suspendedState; execution.revision++;
+  const lastTurn = new Map<string, number>();
+  (value.turns ?? []).forEach((turn, index) => { if (turn.executionId) lastTurn.set(turn.executionId, index); });
+  const paused = (value.executions ?? []).filter(execution => execution.state === "paused" && execution.suspendedState)
+    .sort((a, b) => (lastTurn.get(b.id) ?? -1) - (lastTurn.get(a.id) ?? -1));
+  let order = 1;
+  for (const execution of paused) {
+    execution.state = execution.suspendedState!; delete execution.suspendedState; execution.revision++;
+    const resumed = resumePauseCheckpoints(value, execution, undefined, order);
+    order += Math.max(1, resumed);
   }
+  if (!paused.length) return;
+  // Unsent roots follow the interrupted tasks the user explicitly continued. Their relative FIFO stays intact.
+  const queued = (value.transport?.messages ?? []).filter(message => message.status === "queued" && !message.executionId && !message.workItemId && message.dispatchOrder === undefined)
+    .sort((a, b) => a.sequence - b.sequence);
+  for (const message of queued) message.dispatchOrder = order++;
 }
 
 /** Cancels the execution target of a session decision whose delivery was abandoned. */

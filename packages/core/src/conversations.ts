@@ -77,6 +77,11 @@ export const ProviderSessionBindingSchema = z.strictObject({
   workspaceId: Id, conversationId: Id, participantId: Id,
   executionEpoch: z.number().int().positive().optional(),
   channel: z.enum(["control", "execution"]), epoch: z.number().int().positive(), profileHash: Hash,
+  /** AgentMesh-owned context generation. Provider revert may keep the same native ID, so receipts,
+   * read cursors and worker claims are scoped to this generation as well. */
+  contextGeneration: z.number().int().positive().optional(),
+  /** Active physical session-store key. Rebuilds switch to a new key; in-place rewinds keep it. */
+  bindingKey: z.string().min(1).max(240).optional(),
   cwdPath: z.string().min(1).refine(value => value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value) || value.startsWith("\\\\"), "cwd path must be absolute"),
   cwdDev: Revision, cwdIno: Revision, cwdVolumeId: z.string().uuid().optional(), cwdBirthtimeMs: z.number().positive().optional(), executionRootId: Id.nullable(),
 }).superRefine((binding, ctx) => {
@@ -84,6 +89,21 @@ export const ProviderSessionBindingSchema = z.strictObject({
   if (binding.channel === "execution" && binding.executionRootId === null) ctx.addIssue({ code: "custom", path: ["executionRootId"], message: "execution binding requires an execution root" });
 });
 export type ProviderSessionBinding = z.infer<typeof ProviderSessionBindingSchema>;
+/** A finite permission that lets one user root run while the conversation is otherwise paused.
+ * Children created by that root inherit it. It never resumes older paused work. */
+export const ConversationDispatchGrantSchema = z.strictObject({
+  id: Id, rootMessageId: Id, state: z.enum(["active", "consumed", "revoked"]),
+  createdAt: z.string().datetime(), consumedAt: z.string().datetime().optional(),
+});
+/** Context that must be removed from one member's native binding before its next turn. */
+export const ConversationHistoryRecoverySchema = z.strictObject({
+  id: Id, revisionMessageId: Id, sourceMessageIds: z.array(Id).min(1).max(1000),
+  participantId: Id, channel: z.enum(["control", "execution"]), epoch: z.number().int().positive(), executionEpoch: z.number().int().positive().optional(),
+  fromGeneration: z.number().int().positive(), toGeneration: z.number().int().positive(),
+  strategy: z.enum(["revert", "rebuild"]), beforeTurnId: Id.optional(), bindingKey: z.string().min(1).max(240).optional(),
+  state: z.enum(["pending", "applying", "applied", "blocked"]),
+  failureCode: z.string().max(80).optional(), createdAt: z.string().datetime(), appliedAt: z.string().datetime().optional(),
+});
 export const ConversationTurnSchema = z.strictObject({
   id: Id, messageId: Id, participantId: Id, workItemId: Id.nullable(),
   permissionMode: ConversationPermissionModeSchema.optional(),
@@ -97,6 +117,12 @@ export const ConversationTurnSchema = z.strictObject({
   userExtensions: z.boolean().optional(),
   executionEpoch: z.number().int().positive().optional(),
   channel: z.enum(["control", "execution"]), epoch: z.number().int().positive(),
+  contextGeneration: z.number().int().positive().optional(),
+  /** Provider turn ID reported by the native lifecycle. Required for an exact native rewind. */
+  nativeTurnId: z.string().min(1).max(200).optional(),
+  historyRecoveryId: Id.optional(),
+  /** Effects observed when a tool starts, before its completion event can be lost. */
+  toolStarts: z.array(z.strictObject({ kind: z.enum(["command", "edit", "read", "search", "web", "other"]), title: z.string().min(1).max(300), startedAt: z.string().datetime() })).max(200).optional(),
   configRevision: Revision, profileHash: Hash, profile: ConversationProfileSchema,
   inputMessageIds: z.array(Id).max(1000).optional(),
   contextBoundarySequence: Revision.optional(),
@@ -111,6 +137,7 @@ export const ConversationTurnSchema = z.strictObject({
     outputTokens: z.number().int().nonnegative().optional(), contextWindow: z.number().int().positive().optional(),
     spentInputTokens: z.number().int().nonnegative().optional(), spentOutputTokens: z.number().int().nonnegative().optional() }).optional(),
   state: z.enum(["starting", "running", "succeeded", "failed", "cancelled", "unknown"]),
+  failureCode: z.string().max(80).optional(),
 });
 export const ConversationWorkSchema = z.strictObject({ goal: RoomGoalSchema, authority: WorkItemSchema, tasks: z.array(RoomTaskSchema),
   manualClose: ConversationManualCloseSchema.optional(),
@@ -164,6 +191,8 @@ export const ConversationSchema = z.strictObject({
   pendingControl: z.strictObject({ kind: z.enum(["pause", "delete"]), requestId: Id, requestedAt: z.string().datetime(), state: z.enum(["stopping", "waiting_reconcile"]) }).optional(),
   participants: z.array(ConversationParticipantSchema).min(1), historyGrants: z.array(HistoryGrantSchema),
   providerSessionBindings: z.array(ProviderSessionBindingSchema),
+  dispatchGrants: z.array(ConversationDispatchGrantSchema).max(1000).optional(),
+  historyRecoveries: z.array(ConversationHistoryRecoverySchema).optional(),
   executionRootId: Id.nullable(), executionEpoch: z.number().int().positive(), revision: Revision,
   executionPending: z.strictObject({requestId:Id,reason:z.enum(["configure","apply"]),requestHash:Hash,wasFrozen:z.boolean()}).optional(),
   executionReceipts: z.array(z.strictObject({requestId:Id,requestHash:Hash,result:z.union([
@@ -223,8 +252,8 @@ export const ConversationSchema = z.strictObject({
     const coordinated = root?.routing?.mode === "coordinated" ? root.routing : undefined;
     const rootKey = coordinated ? execution.rootMessageId : `${execution.rootMessageId}:${execution.ownerParticipantId}`;
     const hasMessage = (id: string | null | undefined) => !id || !!conversation.transport?.messages.some(m => m.id === id);
-    if (executionIds.has(execution.id) || executionRoots.has(rootKey) || !root || !(root.effectiveParticipantIds ?? root.addressedParticipantIds).includes(execution.ownerParticipantId) || !members.has(execution.ownerParticipantId) || edges.size !== execution.delegations.length
-      || coordinated && (execution.ownerParticipantId !== coordinated.coordinatorParticipantId || execution.delegations.some(edge => edge.parentId || edge.depth !== 1
+    if (executionIds.has(execution.id) || !execution.superseded && executionRoots.has(rootKey) || !root || !execution.superseded && !(root.effectiveParticipantIds ?? root.addressedParticipantIds).includes(execution.ownerParticipantId) || !members.has(execution.ownerParticipantId) || edges.size !== execution.delegations.length
+      || !execution.superseded && coordinated && (execution.ownerParticipantId !== coordinated.coordinatorParticipantId || execution.delegations.some(edge => edge.parentId || edge.depth !== 1
         || edge.ownerParticipantId === coordinated.coordinatorParticipantId && edge.takenOverBy !== coordinated.coordinatorParticipantId
         || edge.takenOverBy !== undefined && edge.takenOverBy !== edge.ownerParticipantId
         || edge.takenOverBy === undefined && !root!.addressedParticipantIds.includes(edge.ownerParticipantId)
@@ -234,7 +263,7 @@ export const ConversationSchema = z.strictObject({
         || edge.parentId && !edges.has(edge.parentId) || edge.depth !== (edge.parentId ? (edges.get(edge.parentId)?.depth ?? -1) + 1 : 1)
         || new Set(edge.dependsOn).size !== edge.dependsOn.length || ![edge.dispatchMessageId, edge.resultMessageId, edge.reviewMessageId, ...edge.inputMessageIds].every(hasMessage))
       || !execution.delegations.every(edge => valid(edge.id))) ctx.addIssue({ code: "custom", path: ["executions"], message: "message execution identity, participants or dependency graph invalid" });
-    executionIds.add(execution.id); executionRoots.add(rootKey);
+    executionIds.add(execution.id); if (!execution.superseded) executionRoots.add(rootKey);
   }
   for (const turn of conversation.turns ?? []) if (turn.executionId) {
     const execution = conversation.executions?.find(e => e.id === turn.executionId), edge = execution?.delegations.find(d => d.id === turn.delegationId);

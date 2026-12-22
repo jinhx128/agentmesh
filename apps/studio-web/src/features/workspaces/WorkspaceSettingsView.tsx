@@ -7,7 +7,7 @@ import { loadStudioCatalog } from "../../api/catalog.js";
 import { loadStudioCompatibility } from "../../api/compatibility.js";
 import { checkDesktopAppUpdate, installDesktopAppUpdate, isDesktopUpdaterAvailable, normalizeDesktopUpdaterError, relaunchDesktopApp, type DesktopAppUpdaterState } from "../../api/desktop-updater.js";
 import { isDesktopPreferencesAvailable, loadDesktopPreferences, normalizeDesktopPreferenceError, saveCliAutoCheckPreference, saveDesktopAutoUpdatePreference } from "../../api/desktop-preferences.js";
-import { installAgentSkills, installCommandLineTool, loadStudioIntegrations, type AgentMeshSkillTarget } from "../../api/integrations.js";
+import { installAgentSkills, installCommandLineTool, loadCommandLineTool, loadStudioIntegrations, type AgentMeshSkillTarget, type InstallCommandLineToolRequest } from "../../api/integrations.js";
 import { loadStudioUpdate } from "../../api/update.js";
 import { submitStudioWorkflowCreate, submitStudioWorkflowDelete, submitStudioWorkflowUpdate, type StudioWorkflowCreateRequest, type StudioWorkflowLifecycleResponse, type StudioWorkflowUpdateRequest } from "../../api/workflows.js";
 import { requireStudioMutationSuccess, showStudioError, showStudioSuccess } from "../../app/mutation-feedback.js";
@@ -33,7 +33,12 @@ const SETTINGS_HEADERS: Record<SettingsTabId, { title: string; subtitle: string 
   manual: { title: "使用手册", subtitle: "工作空间、会话与团队、运行记录、退出与恢复的使用说明。" },
 };
 
-export function WorkspaceSettingsView({ client: providedClient }: { client?: StudioApiClient }) {
+export function WorkspaceSettingsView({ client: providedClient, initialCli, onCliReport, onUpdateAvailableChange }: {
+  client?: StudioApiClient;
+  initialCli?: Awaited<ReturnType<typeof loadCommandLineTool>>;
+  onCliReport?: (report: Awaited<ReturnType<typeof loadCommandLineTool>>) => void;
+  onUpdateAvailableChange?: (available: boolean) => void;
+}) {
   const fallbackClient = useMemo(() => createStudioApiClient(), []);
   const client = providedClient ?? fallbackClient;
   const [catalogState, setCatalogState] = useState<CatalogViewState>({ status: "loading" });
@@ -47,15 +52,31 @@ export function WorkspaceSettingsView({ client: providedClient }: { client?: Stu
   const [desktopAutoUpdate, setDesktopAutoUpdate] = useState<DesktopAutoUpdatePreferenceState>({ status: "loading" });
   const [cliAutoCheck, setCliAutoCheck] = useState<DesktopAutoUpdatePreferenceState>({ status: "loading" });
   const [refreshingVersion, setRefreshingVersion] = useState(false);
-  const [cliChecking, setCliChecking] = useState(0);
+  const [commandLineTool, setCommandLineTool] = useState<SettingsCommandLineToolState>(initialCli
+    ? { status: "ready", report: initialCli, checking: true } : { status: "loading" });
+  const cliSequence = useRef(0);
+  useEffect(() => {
+    if (commandLineTool.status === "ready" && !commandLineTool.checking && !commandLineTool.refreshError) {
+      onCliReport?.(commandLineTool.report);
+    }
+  }, [commandLineTool, onCliReport]);
   const versionRefresh = useRef(false);
 
   const reloadCatalog = async () => setCatalogState({ status: "ready", catalog: await loadStudioCatalog(client) });
   const reloadAgents = async () => setAgentsState({ status: "ready", agents: (await loadStudioAgents(client)).agents });
-  const reloadIntegrations = async (checkCli = false) => {
-    if (checkCli) setCliChecking(value => value + 1);
-    try { setIntegrationsState({ status: "ready", report: await loadStudioIntegrations(client, { checkCli }) }); }
-    finally { if (checkCli) setCliChecking(value => Math.max(0, value - 1)); }
+  const refreshCli = async (checkRegistry: boolean) => {
+    const sequence = ++cliSequence.current;
+    setCommandLineTool(current => current.status === "ready" ? { ...current, checking: true } : { status: "loading" });
+    try {
+      const report = await loadCommandLineTool(client, checkRegistry);
+      if (sequence === cliSequence.current) setCommandLineTool({ status: "ready", report });
+    } catch (error) {
+      if (sequence !== cliSequence.current) return;
+      const message = normalizeStudioApiError(error).message;
+      setCommandLineTool(current => current.status === "ready"
+        ? { ...current, checking: false, refreshError: message } : { status: "error", message });
+      throw error;
+    }
   };
 
   useEffect(() => {
@@ -84,14 +105,16 @@ export function WorkspaceSettingsView({ client: providedClient }: { client?: Stu
   }, [client]);
 
   useEffect(() => {
-    if (!isDesktopPreferencesAvailable())
+    if (!isDesktopPreferencesAvailable()) {
+      void refreshCli(false).catch(() => {});
       return;
+    }
     let active = true;
     void loadDesktopPreferences().then(preferences => {
       if (!active) return;
       setDesktopAutoUpdate({ status: "ready", enabled: preferences.auto_check_updates });
       setCliAutoCheck({ status: "ready", enabled: preferences.auto_check_cli });
-      if (preferences.auto_check_cli) void reloadIntegrations(true);
+      void refreshCli(preferences.auto_check_cli).catch(() => {});
       if (preferences.auto_check_updates && isDesktopUpdaterAvailable()) {
         void checkDesktopAppUpdate()
           .then(result => { if (active) setUpdaterState(result); })
@@ -105,14 +128,19 @@ export function WorkspaceSettingsView({ client: providedClient }: { client?: Stu
       const message = normalizeDesktopPreferenceError(error);
       setDesktopAutoUpdate({ status: "error", enabled: true, message });
       setCliAutoCheck({ status: "error", enabled: true, message });
+      void refreshCli(false).catch(() => {});
     });
     return () => { active = false; };
   }, [client]);
 
-  const commandLineTool: SettingsCommandLineToolState = integrationsState.status === "ready"
-    ? { status: "ready", report: integrationsState.report.command_line_tool, ...(cliChecking > 0 ? { checking: true } : {}), ...(integrationsState.refreshError ? { refreshError: integrationsState.refreshError } : {}) }
-    : integrationsState.status === "error" ? { status: "error", message: integrationsState.message } : { status: "loading" };
-  const updateAvailable = updaterState.status === "update_available" || integrationsState.status === "ready" && integrationsState.report.command_line_tool.status === "update_available";
+  const updateAvailable = updaterState.status === "update_available"
+    || commandLineTool.status === "ready" && commandLineTool.report.installations.some(row => row.update_available);
+  const updateStatusSettled = updaterState.status !== "checking"
+    && commandLineTool.status !== "loading"
+    && !(commandLineTool.status === "ready" && commandLineTool.checking);
+  useEffect(() => {
+    if (updateStatusSettled) onUpdateAvailableChange?.(updateAvailable);
+  }, [updateAvailable, updateStatusSettled, onUpdateAvailableChange]);
   const agentOptions = agentsState.status === "ready" ? agentsState.agents : [];
 
   const createAgent = async (request: StudioAgentCreateRequest) => {
@@ -126,10 +154,20 @@ export function WorkspaceSettingsView({ client: providedClient }: { client?: Stu
     await Promise.all([reloadAgents(), reloadCatalog()]);
   };
   const workflowResult = async (action: () => Promise<StudioWorkflowLifecycleResponse>) => { const result = await action(); await reloadCatalog(); return result; };
-  const submitCliInstall = async () => {
-    const result = await installCommandLineTool(client, {});
-    requireStudioMutationSuccess(result, "命令行工具安装失败");
-    if (result.ok && "command_line_tool" in result.payload) setIntegrationsState({ status: "ready", report: result.payload });
+  const submitCliInstall = async (request: InstallCommandLineToolRequest) => {
+    ++cliSequence.current;
+    try {
+      const result = await installCommandLineTool(client, request);
+      requireStudioMutationSuccess(result, "命令行工具操作失败");
+      if (!("command_line_tool" in result.payload)) throw new Error(result.payload.error);
+      ++cliSequence.current;
+      setCommandLineTool({ status: "ready", report: result.payload.command_line_tool });
+      if (cliAutoCheck.status === "ready" && cliAutoCheck.enabled) void refreshCli(true).catch(() => {});
+      return { pathWarning: result.payload.operation.path_warning };
+    } catch (error) {
+      void refreshCli(cliAutoCheck.status === "ready" && cliAutoCheck.enabled).catch(() => {});
+      throw error;
+    }
   };
   const installSkills = async (request: { targets: AgentMeshSkillTarget[]; force: boolean }) => {
     const result = await installAgentSkills(client, request);
@@ -150,7 +188,7 @@ export function WorkspaceSettingsView({ client: providedClient }: { client?: Stu
   };
   const refreshIntegrations = async () => {
     try {
-      await reloadIntegrations(true);
+      setIntegrationsState({ status: "ready", report: await loadStudioIntegrations(client, { checkCli: false }) });
       const catalog = await getToolCatalog(client).refresh();
       const failures = [catalog.error, ...Object.values(catalog.modelErrors)].filter(Boolean);
       if (failures.length) throw new Error(failures.join("；"));
@@ -166,7 +204,7 @@ export function WorkspaceSettingsView({ client: providedClient }: { client?: Stu
   const saveCliCheck = async (enabled: boolean) => {
     const previous = cliAutoCheck.status === "loading" ? true : cliAutoCheck.enabled;
     setCliAutoCheck({ status: "saving", enabled });
-    try { const saved = await saveCliAutoCheckPreference(enabled); setCliAutoCheck({ status: "ready", enabled: saved.auto_check_cli }); }
+    try { const saved = await saveCliAutoCheckPreference(enabled); setCliAutoCheck({ status: "ready", enabled: saved.auto_check_cli }); if (enabled) void refreshCli(true).catch(() => {}); }
     catch (error) { setCliAutoCheck({ status: "error", enabled: previous, message: normalizeDesktopPreferenceError(error) }); throw error; }
   };
   const installUpdater = async () => {
@@ -177,17 +215,28 @@ export function WorkspaceSettingsView({ client: providedClient }: { client?: Stu
     }
     catch (error) { setUpdaterState({ status: "error", message: normalizeDesktopUpdaterError(error) }); }
   };
-  const refreshVersions = async () => {
+  const refreshDesktopUpdate = async () => {
     if (versionRefresh.current) return;
     versionRefresh.current = true; setRefreshingVersion(true);
-    const results = await Promise.allSettled([
-      loadStudioUpdate(client).then(report => setAboutState(current => current.status === "ready" ? { ...current, update: { status: "ready", report } } : current)),
-      reloadIntegrations(true),
-      ...(isDesktopUpdaterAvailable() ? [checkDesktopAppUpdate().then(result => { setUpdaterRefreshError(undefined); setUpdaterState(result); }).catch(error => { const message = normalizeDesktopUpdaterError(error); setUpdaterRefreshError(message); throw error; })] : []),
-    ]);
-    const failures = results.filter(result => result.status === "rejected");
-    if (failures.length) showStudioError("部分更新状态检查失败", failures.map(result => result.status === "rejected" ? String(result.reason) : "").join("；")); else showStudioSuccess("更新状态已刷新");
-    versionRefresh.current = false; setRefreshingVersion(false);
+    try {
+      const results = await Promise.allSettled([
+        loadStudioUpdate(client).then(report => setAboutState(current => current.status === "ready" ? { ...current, update: { status: "ready", report } } : current)),
+        ...(isDesktopUpdaterAvailable() ? [checkDesktopAppUpdate().then(result => {
+          setUpdaterRefreshError(undefined); setUpdaterState(result);
+        }).catch(error => {
+          const message = normalizeDesktopUpdaterError(error); setUpdaterRefreshError(message); throw new Error(message);
+        })] : []),
+      ]);
+      const failures = [...new Set(results.flatMap(result => result.status === "rejected"
+        ? [(result.reason instanceof Error ? result.reason.message : normalizeStudioApiError(result.reason).message)]
+        : []))];
+      if (failures.length) showStudioError("桌面更新状态检查失败", failures.join("；"));
+      else showStudioSuccess("桌面更新状态已刷新");
+    } finally { versionRefresh.current = false; setRefreshingVersion(false); }
+  };
+  const refreshCliStatus = async () => {
+    try { await refreshCli(true); showStudioSuccess("CLI 状态已刷新"); }
+    catch (error) { showStudioError("CLI 状态检查失败", normalizeStudioApiError(error).message); }
   };
 
   return <div className="workspace-settings-page">
@@ -198,7 +247,7 @@ export function WorkspaceSettingsView({ client: providedClient }: { client?: Stu
       advanced={{ state: advancedState, agents: agentOptions, onSaveAdvancedSettings: saveAdvanced }}
       environment={{ state: integrationsState, onRefreshIntegrations: refreshIntegrations, onInstallAgentSkills: installSkills }}
       general={{ state: generalState, onSave: saveGeneral }}
-      about={{ state: aboutState, refreshBusy: refreshingVersion, commandLineTool: { state: commandLineTool, onInstall: submitCliInstall }, desktopUpdater: { state: updaterState, ...(updaterRefreshError ? { refreshError: updaterRefreshError } : {}), onInstall: installUpdater }, desktopAutoUpdate: isDesktopPreferencesAvailable() ? { state: desktopAutoUpdate, onChange: saveDesktopUpdate } : undefined, cliAutoCheck: isDesktopPreferencesAvailable() ? { state: cliAutoCheck, onChange: saveCliCheck } : undefined, onRefreshUpdate: refreshVersions }}
+      about={{ state: aboutState, refreshBusy: refreshingVersion, commandLineTool: { state: commandLineTool, onInstall: submitCliInstall, onRefresh: refreshCliStatus }, desktopUpdater: { state: updaterState, ...(updaterRefreshError ? { refreshError: updaterRefreshError } : {}), onInstall: installUpdater }, desktopAutoUpdate: isDesktopPreferencesAvailable() ? { state: desktopAutoUpdate, onChange: saveDesktopUpdate } : undefined, cliAutoCheck: isDesktopPreferencesAvailable() ? { state: cliAutoCheck, onChange: saveCliCheck } : undefined, onRefreshUpdate: refreshDesktopUpdate }}
       updateAvailable={updateAvailable}
     />
   </div>;

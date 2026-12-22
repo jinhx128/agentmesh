@@ -32,10 +32,10 @@ test("the primary button follows actual activity, and queued input can still be 
   assert.deepEqual(actions(queued), [disabled("发送")]);
 });
 
-test("pause and resume use one button, including while stopping, awaiting reconciliation or reconnecting", () => {
+test("the composer sends a new message while paused and never becomes a second continue button", () => {
   const paused: ConversationView = { ...active, state: "paused", transport: { ...idle.transport!, queue: { ...idle.transport!.queue, frozen: true, reason: "user" } } };
-  assert.deepEqual(actions(paused, "草稿"), [enabled("继续")]);
-  assert.deepEqual(actions(paused, "草稿", { reconnecting: true }), [disabled("继续")]);
+  assert.deepEqual(actions(paused, "新消息"), [enabled("发送")]);
+  assert.deepEqual(actions(paused, "新消息", { reconnecting: true }), [disabled("发送")]);
   const pending = { kind: "pause", requestId: "r", requestedAt: "t", state: "stopping" } as const;
   assert.deepEqual(actions({ ...active, pendingControl: pending }, "草稿"), [disabled("停止中")]);
   assert.deepEqual(actions({ ...paused, pendingControl: { ...pending, state: "waiting_reconcile" } }), [disabled("待核对")]);

@@ -95,22 +95,25 @@ test("pause bypasses occupied slots and only reports paused after active process
     value = await client.show(ws.id, c); assert.equal(value.state, "active"); assert.equal(value.transport!.queue.frozen, true);
     await executor.tick(); await executor.idle(); value = await client.show(ws.id, c);
     assert.equal(value.state, "paused"); assert.equal(value.transport!.messages[0].status, "cancelled"); assert.equal(value.transport!.messages[1].status, "queued"); assert.equal(value.transport!.messages[2].status, "cancelled"); assert.equal(calls, 2);
-    // B's CLI had started before the pause, so the stopped request stays locked.
-    assert.equal(value.editableMessageId, null);
-    await assert.rejects(client.command(ws.id, c, { kind: "message.revise", messageId: value.transport!.messages[2].id, expectedMessageRevision: 0, text: "changed", participantIds: [b], attachmentIds: [], routingVersion: 1, expectedPrimaryRevision: value.primaryRevision }, "locked-edit", value.revision), /MESSAGE_REVISION_LOCKED/);
+    // Pause is now a safe edit point even for the request whose provider turn was interrupted.
+    assert.equal(value.editableMessageId, value.transport!.messages[2].id);
+    const revised = await client.command(ws.id, c, { kind: "message.revise", messageId: value.transport!.messages[2].id, expectedMessageRevision: 0, text: "changed", participantIds: [b], attachmentIds: [], routingVersion: 1, expectedPrimaryRevision: value.primaryRevision }, "paused-edit", value.revision);
+    assert.notEqual(revised.messageId, value.transport!.messages[2].id);
     value = await client.show(ws.id, c);
+    assert.ok(value.historyRecoveries?.some(recovery => recovery.revisionMessageId === revised.messageId));
     await client.command(ws.id, c, { kind: "delete" }, "delete", value.revision);
     await assert.rejects(client.show(ws.id, c), /NOT_FOUND/);
     await executor.tick(); assert.equal(calls, 2);
   } finally { await executor.stop(); await service.close(); rmSync(root, { recursive: true, force: true }); }
 });
 
-test("with default coordination a coordinated @A @B waits behind the busy primary and stays editable when paused before it is claimed", async () => {
+test("with default coordination an unstarted edit receives a pause-time grant and runs while old work stays paused", async () => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-dispatch-default-"))), workspace = path.join(root, "workspace"); mkdirSync(workspace);
   const api = createConversationApi({ root: path.join(root, "client-v1"), validateProfile: async profile => profile });
   const service = await runRuntimeService({ directory: path.join(root, "runtime"), handler: api.handle, onStart: api.start, onStop: api.stop });
   const calls: string[] = [];
-  const executor = new ConversationExecutor(api, { run(input) { calls.push(input.turn.messageId); return new Promise(resolve => {
+  const executor = new ConversationExecutor(api, { run(input) { calls.push(input.turn.messageId); if (calls.length > 1) return Promise.resolve({
+    state: "succeeded" as const, code: null, text: "corrected reply", unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString(), workOutput: { text: "corrected reply", disposition: "done" as const, actions: [] } }); return new Promise(resolve => {
     const cancelled = () => resolve({ state: "cancelled", code: "cancelled", text: "", unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() });
     if (input.signal.aborted) cancelled(); else input.signal.addEventListener("abort", cancelled, { once: true });
   }); } });
@@ -125,7 +128,7 @@ test("with default coordination a coordinated @A @B waits behind the busy primar
     const waiting = value.transport!.messages.find(m => m.id === both.messageId)!;
     assert.deepEqual(calls, [first.messageId]);
     assert.deepEqual([waiting.status, waiting.addressedParticipantIds, waiting.effectiveParticipantIds, waiting.deliveries ?? []], ["queued", [a.id, b.id], [a.id], []]);
-    assert.equal(value.editableMessageId, both.messageId);
+    assert.equal(value.editableMessageId, null, "active queued work stays hidden until pause settles");
     const accepted = await client.command(ws.id, c, { kind: "pause" }, "pause", value.revision);
     assert.equal((accepted as typeof accepted & { controlState: string }).controlState, "stopping");
     assert.equal((await client.show(ws.id, c)).state, "active");
@@ -138,7 +141,10 @@ test("with default coordination a coordinated @A @B waits behind the busy primar
     for (let i = 0; i < 2; i++) { await executor.tick(); await executor.idle(); }
     value = await client.show(ws.id, c);
     const revised = value.transport!.messages.find(m => !m.senderParticipantId && !m.internal && m.text === "B waits, corrected")!;
-    assert.equal(value.state, "paused"); assert.equal(revised.status, "queued"); assert.deepEqual(calls, [first.messageId]);
+    assert.equal(value.state, "paused"); assert.equal(revised.status, "succeeded");
+    assert.equal(calls[0], first.messageId); assert.equal(calls[1], revised.id);
+    assert.ok(calls.length >= 2, "only the revised root chain gains execution authority");
+    assert.equal(value.transport!.messages.find(message => message.id === first.messageId)!.status, "cancelled");
   } finally { await executor.stop(); await service.close(); rmSync(root, { recursive: true, force: true }); }
 });
 

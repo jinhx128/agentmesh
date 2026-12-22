@@ -19,6 +19,9 @@ export interface NativeLaunchInput {
   /** Real path of the directory the member works in. */
   cwd: string;
   session: { mode: "fresh" | "resume"; sessionId: string };
+  contextGeneration?: number;
+  historyRecovery?: { id: string; strategy: "revert" | "rebuild"; beforeTurnId?: string };
+  suppressGoalContinuation?: boolean;
   /** The member's private directory: CLI home, sessions, caches and temporary files. */
   state: string;
   level: ConversationPermissionMode;
@@ -34,6 +37,7 @@ export interface NativeLaunchInput {
   routeSettings?: Record<string, unknown>;
   prompt: string;
   images?: ConversationImage[];
+  fallbackPrompt?: string; fallbackImages?: ConversationImage[];
 }
 
 /** The worker process to start, and what it is told on its first stdin line. */
@@ -49,7 +53,10 @@ const workerPath = fileURLToPath(new URL("./worker.js", import.meta.url));
 function workerLaunch(input: NativeLaunchInput, start: Omit<WorkerStart, "tool" | "command" | "model" | "effort" | "cwd" | "session" | "level" | "confirm" | "prompt" | "images">,
   network: boolean, bounded: boolean): NativeLaunch {
   const full: WorkerStart = { tool: input.toolId as WorkerStart["tool"], command: input.command, model: input.model, effort: input.effort, cwd: input.cwd,
-    state: input.state, session: input.session, level: input.level, confirm: confirmed(input), prompt: input.prompt, ...(input.images?.length ? { images: input.images } : {}), ...start };
+    state: input.state, session: input.session, ...(input.contextGeneration ? { contextGeneration: input.contextGeneration } : {}),
+    ...(input.historyRecovery ? { historyRecovery: input.historyRecovery } : {}), ...(input.suppressGoalContinuation ? { suppressGoalContinuation: true } : {}), level: input.level, confirm: confirmed(input), prompt: input.prompt,
+    ...(input.images?.length ? { images: input.images } : {}), ...(input.fallbackPrompt ? { fallbackPrompt: input.fallbackPrompt } : {}),
+    ...(input.fallbackImages?.length ? { fallbackImages: input.fallbackImages } : {}), ...start };
   const base = { command: process.execPath, args: [workerPath] };
   const launch = bounded ? withWriteBoundary(base, writable(input)) : base;
   return { ...launch, env: start.env, stdin: JSON.stringify(full) + "\n", start: full, network, bounded };

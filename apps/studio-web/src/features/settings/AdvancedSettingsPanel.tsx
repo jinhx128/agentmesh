@@ -7,13 +7,12 @@ import {
   MultiSelect,
   SimpleGrid,
   Switch,
-  Tabs,
   Text,
   TextInput,
 } from "@mantine/core";
 import { useEffect, useState, type ReactElement } from "react";
 import { HelpTooltip } from "../workspaces/HelpHint.js";
-import { useStudioCopy, type StudioCopyKey } from "../../app/copy.js";
+import { useStudioCopy } from "../../app/copy.js";
 import { showStudioError, showStudioSuccess } from "../../app/mutation-feedback.js";
 import type {
   StudioAdvancedSettingsPayload,
@@ -32,14 +31,6 @@ const STAGE_TYPES: StudioStageType[] = ["plan", "execute", "verify", "review", "
 const ALLOW_AUTO_DISPATCH_HELP = "开启后，Studio 可以自动分发满足执行策略的阶段；关闭后需要手动触发分发。";
 const REQUIRE_USER_GATE_HELP = "开启后，推进关键步骤前需要用户确认；关闭后按当前执行策略继续运行。";
 type StageDefaultAgentFields = Record<StudioStageType, string[]>;
-type AdvancedTabId = "user-defaults" | "stage-defaults" | "fallback";
-
-const ADVANCED_TAB_META: Record<AdvancedTabId, StudioCopyKey> = {
-  "user-defaults": "advancedUserMeta",
-  "stage-defaults": "advancedStageMeta",
-  fallback: "advancedFallbackMeta",
-};
-
 export type AdvancedSettingsState =
   | { status: "loading" }
   | { status: "error"; message: string }
@@ -62,7 +53,6 @@ export function AdvancedSettingsPanel({
   const [adapterTimeout, setAdapterTimeout] = useState(() => numberText(initialFormSettings?.run_defaults.adapter_timeout_secs));
   const [allowAutoDispatch, setAllowAutoDispatch] = useState(() => initialFormSettings?.execution_policy.allow_auto_dispatch ?? false);
   const [requireUserGate, setRequireUserGate] = useState(() => initialFormSettings?.execution_policy.require_user_gate ?? false);
-  const [advancedTab, setAdvancedTab] = useState<AdvancedTabId>("user-defaults");
   const [busy, setBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | undefined>(undefined);
   const settings = state.status === "ready" ? state.settings : undefined;
@@ -130,58 +120,46 @@ export function AdvancedSettingsPanel({
         <Alert color="yellow" variant="light" key={diagnostic.message}>{diagnostic.message}</Alert>
       ))}
       {errorMessage ? <Alert color="red" variant="light">{errorMessage}</Alert> : null}
-      <Tabs
-        value={advancedTab}
-        onChange={(value) => setAdvancedTab(isAdvancedTab(value) ? value : "user-defaults")}
-        keepMounted
-        keepMountedMode="display-none"
-        data-studio-section="advanced-settings-tabs"
-      >
-        <div className="settings-tabs-toolbar">
-          <Tabs.List className="settings-tab-list">
-            <Tabs.Tab value="user-defaults">{t("userDefaults")}</Tabs.Tab>
-          </Tabs.List>
-          <PanelHeader meta={t(ADVANCED_TAB_META[advancedTab])} />
-        </div>
-        <Tabs.Panel value="user-defaults" pt="md">
-          <div className="settings-card settings-form-card" data-studio-section="advanced-user-defaults-tab">
-            <div className="settings-form-card-body">
-              <div className="agent-create-field-grid">
-                <TextInput
-                  label={t("retryAttempts")}
-                  aria-label={t("retryAttempts")}
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  value={retryAttempts}
-                  onChange={(event) => setRetryAttempts(sanitizeIntegerText(event.currentTarget.value))}
-                />
-                <TextInput
-                  label={t("adapterTimeout")}
-                  aria-label={t("adapterTimeout")}
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  value={adapterTimeout}
-                  onChange={(event) => setAdapterTimeout(sanitizeIntegerText(event.currentTarget.value))}
-                />
-              </div>
-            </div>
-            <AdvancedSwitchRow
-              label={t("allowAutoDispatch")}
-              help={ALLOW_AUTO_DISPATCH_HELP}
-              section="advanced-allow-auto-dispatch-help"
-              checked={allowAutoDispatch}
-              onChange={setAllowAutoDispatch}
+      <div className="settings-section-toolbar" data-studio-section="advanced-settings-tabs">
+        <Text component="h2" className="settings-section-title">{t("userDefaults")}</Text>
+        <PanelHeader meta={t("advancedUserMeta")} />
+      </div>
+      <div className="settings-card settings-form-card" data-studio-section="advanced-user-defaults-tab">
+        <div className="settings-form-card-body">
+          <div className="agent-create-field-grid">
+            <TextInput
+              label={t("retryAttempts")}
+              aria-label={t("retryAttempts")}
+              inputMode="numeric"
+              pattern="[0-9]*"
+              value={retryAttempts}
+              onChange={(event) => setRetryAttempts(sanitizeIntegerText(event.currentTarget.value))}
             />
-            <AdvancedSwitchRow
-              label={t("requireUserGate")}
-              help={REQUIRE_USER_GATE_HELP}
-              section="advanced-require-user-gate-help"
-              checked={requireUserGate}
-              onChange={setRequireUserGate}
+            <TextInput
+              label={t("adapterTimeout")}
+              aria-label={t("adapterTimeout")}
+              inputMode="numeric"
+              pattern="[0-9]*"
+              value={adapterTimeout}
+              onChange={(event) => setAdapterTimeout(sanitizeIntegerText(event.currentTarget.value))}
             />
           </div>
-        </Tabs.Panel>
-      </Tabs>
+        </div>
+        <AdvancedSwitchRow
+          label={t("allowAutoDispatch")}
+          help={ALLOW_AUTO_DISPATCH_HELP}
+          section="advanced-allow-auto-dispatch-help"
+          checked={allowAutoDispatch}
+          onChange={setAllowAutoDispatch}
+        />
+        <AdvancedSwitchRow
+          label={t("requireUserGate")}
+          help={REQUIRE_USER_GATE_HELP}
+          section="advanced-require-user-gate-help"
+          checked={requireUserGate}
+          onChange={setRequireUserGate}
+        />
+      </div>
       <div className="settings-actions-row">
         <Text size="xs" c="dimmed" className="settings-actions-path">
           {t("userConfig")}：{state.settings.user_config_path}
@@ -195,11 +173,7 @@ export function AdvancedSettingsPanel({
 }
 
 function PanelHeader({ meta }: { meta: string }): ReactElement {
-  return (
-    <div className="settings-panel-meta-row">
-      <Text size="sm" c="dimmed" fw={600} className="settings-panel-meta">{meta}</Text>
-    </div>
-  );
+  return <Text size="sm" c="dimmed" fw={600} className="settings-panel-meta">{meta}</Text>;
 }
 
 function readableError(error: unknown, fallback: string): string {
@@ -272,10 +246,6 @@ function stageTypeAgentLists(stageTypes: StudioDefaultStageAgentsConfig["stage_t
 
 function maxAgentsForStageDefaults(stage: StudioStageType): number {
   return stage === "execute" ? MAX_EXECUTE_AGENTS : MAX_FANOUT_AGENTS;
-}
-
-function isAdvancedTab(value: string | null): value is AdvancedTabId {
-  return value === "user-defaults" || value === "stage-defaults" || value === "fallback";
 }
 
 function limitSelection(values: string[], maxValues: number): string[] {

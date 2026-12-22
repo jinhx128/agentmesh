@@ -1,6 +1,7 @@
 import type { Conversation, ConversationTransport } from "@agentmesh/core";
 import { pendingSessionDecisionsForParticipant } from "./session-decisions.js";
 import { pendingWorkCalls } from "./work-state.js";
+import { canDispatchMessage } from "./dispatch-grants.js";
 
 type Message = ConversationTransport["messages"][number];
 export function deliveryStatus(message: Message): Message["status"] {
@@ -21,7 +22,7 @@ export function coordinatedQueueHolders(value: Conversation) {
     });
 }
 /** Tool continuations and delegated steps remain part of the original request's place in the queue. */
-export function queueSequence(value: Conversation, message: Message): number {
+export function historySequence(value: Conversation, message: Message): number {
   if (message.executionId) {
     const execution = value.executions?.find(e => e.id === message.executionId);
     return value.transport?.messages.find(source => source.id === execution?.rootMessageId)?.sequence ?? message.sequence;
@@ -29,6 +30,10 @@ export function queueSequence(value: Conversation, message: Message): number {
   const work = message.internal ? value.work?.find(work => work.goal.id === message.workItemId) : undefined;
   if (!work) return message.sequence;
   return value.transport?.messages.find(source => source.id === work.authority.originMessageId)?.sequence ?? message.sequence;
+}
+/** Scheduling priority only. History/causal cutoffs use historySequence instead. */
+export function queueSequence(value: Conversation, message: Message): number {
+  return message.dispatchOrder ?? historySequence(value, message);
 }
 
 export function queueRecipients(value: Conversation, message: Message): string[] {
@@ -50,10 +55,21 @@ function taskDependsOn(work: NonNullable<Conversation["work"]>[number], task: No
 
 export function isMemberQueueHead(value: Conversation, message: Message, participantId: string): boolean {
   const sequence = queueSequence(value, message);
-  if (coordinatedQueueHolders(value).some(holder => holder.participantId === participantId && holder.root.id !== (message.executionId ? value.executions?.find(e => e.id === message.executionId)?.rootMessageId : message.id))) return false;
+  const currentRoot = message.executionId ? value.executions?.find(e => e.id === message.executionId)?.rootMessageId : message.id;
+  if (coordinatedQueueHolders(value).some(holder => {
+    if (holder.participantId !== participantId || holder.root.id === currentRoot) return false;
+    if (message.dispatchOrder !== undefined) {
+      const holderPriority = holder.root.dispatchOrder ?? historySequence(value, holder.root);
+      return holderPriority <= queueSequence(value, message);
+    }
+    return !(canDispatchMessage(value, message) && !canDispatchMessage(value, holder.root));
+  })) return false;
   const waiting = pendingSessionDecisionsForParticipant(value, participantId);
   return !(value.transport?.messages ?? []).some(previous => {
     if (previous.senderParticipantId || previous.status === "cancelled") return false;
+    // A grant created by an explicit pause-time send/revision makes older frozen inputs dormant
+    // for this dispatch. They keep their order and become visible again when the conversation resumes.
+    if (canDispatchMessage(value, message) && !canDispatchMessage(value, previous)) return false;
     const earlier = queueSequence(value, previous);
     if (earlier > sequence || earlier === sequence && previous.sequence >= message.sequence || !queueRecipients(value, previous).includes(participantId)) return false;
     // A failed delivery waiting for the person's new-session choice keeps this member's later

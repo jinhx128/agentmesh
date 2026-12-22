@@ -12,12 +12,29 @@ export interface RecentUpdateRelease {
 /** Concise, offline copy of the newest releases; full history lives on GitHub Releases. */
 export const RECENT_UPDATES: RecentUpdateRelease[] = [
   {
+    version: "2.1.1",
+    items: [
+      { tag: "新增", text: "已发送和成功完成的用户消息可以修改重发，受影响成员的上下文先恢复再发送修正版" },
+      { tag: "优化", text: "暂停和继续统一到消息下方，继续恢复整个会话；输入框用于发送独立新消息" },
+      { tag: "修复", text: "Codex 修改重发优先原生线程回退并验证保留历史，无法确认时使用隔离会话" },
+      { tag: "新增", text: "关于页检测 App、npm 与终端实际 CLI 版本，并提供默认版本切换和更新管理" },
+    ],
+  },
+  {
     version: "2.1.0",
     items: [
       { tag: "新增", text: "Call 与 Run 记录 Provider 报告的输入、输出和缓存用量，缺失项显示未知" },
       { tag: "优化", text: "Run 重复产物正文只展开一次，独立审查内容完整保留" },
       { tag: "优化", text: "Call 支持单次 full/lean 上下文选择，未验证的 minimal 明确拒绝" },
       { tag: "修复", text: "SDK 执行命令与 Runtime 对齐，移除已删除的 flow、packet 入口" },
+    ],
+  },
+  {
+    version: "2.0.0",
+    items: [
+      { tag: "优化", text: "内置工作流从 8 个精简为 5 个，复现、验证、交接改为任务要求" },
+      { tag: "优化", text: "删除独立 Preset，Flow 与 Packet 能力统一归入 Run" },
+      { tag: "优化", text: "工作流定义、SDK 与运行契约一次切换，不保留旧协议兼容回退" },
     ],
   },
   {
@@ -95,7 +112,7 @@ export function RecentUpdatesButton({ latestVersion }: { latestVersion?: string 
       opened={opened}
       onClose={() => setOpened(false)}
       centered
-      size={520}
+      size={580}
       title={<Group gap={8} align="center"><SparkleIcon/><Text fw={700}>更新日志</Text></Group>}
       data-studio-section="recent-updates-modal"
     >
@@ -124,7 +141,7 @@ export function RecentUpdatesButton({ latestVersion }: { latestVersion?: string 
             </section>
           ))}
         </div>
-        <Group justify="flex-end" gap="sm">
+        <Group justify="flex-end" gap="sm" className="recent-updates-actions">
           <Button
             component="a"
             href={fullReleaseUrl}

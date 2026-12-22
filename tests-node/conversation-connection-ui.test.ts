@@ -90,6 +90,9 @@ test("queue notices show one reconnect state and report pause and reconciliation
   assert.doesNotMatch(render(false), /正在恢复会话|继续会话|role="status"/, "automatic recovery belongs in the header only");
   f.conversation.transport.queue.reason = "user";
   assert.match(render(false), /会话已暂停/); assert.doesNotMatch(render(false), /<button/);
+  const fallback = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationQueueNotice, { conversation: f.conversation, reconnecting: false,
+    showContinue: true, onContinue: async () => {} })));
+  assert.match(fallback, />继续<\/button>/);
   f.conversation.transport.messages = [{ status: "unknown" }];
   assert.match(render(false), /有执行结果待核对/); assert.doesNotMatch(render(false), /继续会话/);
 });

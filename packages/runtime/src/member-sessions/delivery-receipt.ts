@@ -20,13 +20,13 @@ export const DeliveryReceiptSchema = z.strictObject({
 export type DeliveryReceipt = z.infer<typeof DeliveryReceiptSchema>;
 
 export const deliveryReceiptHash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-export const deliveryReceiptBinding = (identity: { key: string; epoch: number; sessionId: string; configHash: string }) =>
-  deliveryReceiptHash([identity.key, identity.epoch, identity.sessionId, identity.configHash]);
+export const deliveryReceiptBinding = (identity: { key: string; epoch: number; sessionId: string; configHash: string; contextGeneration?: number }) =>
+  deliveryReceiptHash([identity.key, identity.epoch, identity.sessionId, identity.configHash, ...(identity.contextGeneration && identity.contextGeneration > 1 ? [identity.contextGeneration] : [])]);
 export const deliveryReceiptFile = (directory: string) => path.join(directory, "context-delivery.json");
 
 /** A session whose service route was accepted as a continuation keeps the receipt it earned under
  * the old route identity; otherwise the whole history would be sent again. */
-export function migrateDeliveryReceipt(directory: string, identity: { key: string; epoch: number; sessionId: string }, fromHash: string, toHash: string): boolean {
+export function migrateDeliveryReceipt(directory: string, identity: { key: string; epoch: number; sessionId: string; contextGeneration?: number }, fromHash: string, toHash: string): boolean {
   const file = deliveryReceiptFile(directory);
   let text: Buffer;
   try { text = readStorageFile(file); }

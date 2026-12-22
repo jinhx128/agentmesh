@@ -1,25 +1,25 @@
 import {
   ActionIcon,
   Alert,
-  Badge,
   Box,
   Button,
   Card,
   Group,
   List,
+  Menu,
   Modal,
-  SimpleGrid,
   Stack,
   Switch,
   Text,
 } from "@mantine/core";
-import { useState, type ReactElement } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import { HelpTooltip } from "../workspaces/HelpHint.js";
 import { useStudioCopy } from "../../app/copy.js";
 import { showStudioError, showStudioSuccess } from "../../app/mutation-feedback.js";
 import { renderMarkdownBlocks } from "../../app/markdown.js";
 import type { StudioCompatibilityDiagnostics } from "../../api/compatibility.js";
 import type { DesktopAppUpdaterState } from "../../api/desktop-updater.js";
+import type { CliAction, CliInstallation } from "@agentmesh/core";
 import type { StudioIntegrationsReport } from "../../api/integrations.js";
 import type { StudioUpdateReport, StudioUpdateTargetReport } from "../../api/update.js";
 
@@ -43,7 +43,8 @@ export interface SettingsAboutPanelProps {
   onRefreshUpdate?: () => Promise<void>;
   commandLineTool?: {
     state: SettingsCommandLineToolState;
-    onInstall: () => Promise<CommandLineToolInstallFeedback | void>;
+    onInstall: (request: CliAction) => Promise<CommandLineToolInstallFeedback | void>;
+    onRefresh?: () => Promise<void>;
   };
   desktopUpdater?: {
     state: DesktopAppUpdaterState;
@@ -235,10 +236,7 @@ function VersionUpdateCard({
   return (
     <Box className="studio-update-card" data-studio-section="settings-version-update">
       <Stack gap="lg">
-        <Group justify="space-between" align="center">
-          <Text size="xs" c="dimmed">桌面应用与命令行工具各自独立升级。</Text>
-          <UpdateRefreshButton onRefresh={onRefresh} busy={refreshBusy} />
-        </Group>
+        <Text size="xs" c="dimmed">App 内置 CLI 随桌面应用升级，npm 版本可单独更新。</Text>
         {compatibilityWarning ? (
           <Alert color="yellow" variant="light" title="工作区兼容性">
             <Text size="sm" mb={reasonItems.length > 0 ? 4 : 0}>{compatibilityWarning}</Text>
@@ -249,15 +247,16 @@ function VersionUpdateCard({
             ) : null}
           </Alert>
         ) : null}
-        <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg">
+        <Stack gap="lg">
           <DesktopUpdateSection
             update={state}
             updater={desktopUpdater}
             autoUpdate={desktopAutoUpdate}
             refreshing={refreshBusy}
+            onRefresh={onRefresh}
           />
-          <CommandLineToolSection integration={commandLineTool} autoCheck={cliAutoCheck} refreshing={refreshBusy} />
-        </SimpleGrid>
+          <CommandLineToolSection integration={commandLineTool} autoCheck={cliAutoCheck} />
+        </Stack>
       </Stack>
     </Box>
   );
@@ -266,40 +265,36 @@ function VersionUpdateCard({
 function UpdateRefreshButton({
   onRefresh,
   busy,
+  disabled = false,
+  label,
+  action,
 }: {
   onRefresh?: () => Promise<void>;
   busy: boolean;
+  disabled?: boolean;
+  label: string;
+  action: string;
 }): ReactElement | null {
   if (!onRefresh) {
     return null;
   }
-  if (busy) {
-    return (
-      <ActionIcon
-        type="button"
-        size={30}
-        variant="light"
-        disabled
-        data-studio-action="refresh-version-update"
-        title="加载中"
-        aria-label="加载中"
-      >
-        <span className="settings-spinner" aria-hidden="true" />
-      </ActionIcon>
-    );
-  }
   return (
-    <ActionIcon
+    <Button
       type="button"
-      size={30}
-      variant="light"
-      data-studio-action="refresh-version-update"
-      onClick={() => void onRefresh()}
-      title="重新检查"
-      aria-label="重新检查"
+      className="studio-refresh-button"
+      size="compact-xs"
+      variant="subtle"
+      color="gray"
+      disabled={busy || disabled}
+      data-studio-action={action}
+      onClick={() => { if (!busy && !disabled) void onRefresh(); }}
+      aria-busy={busy || undefined}
+      title={label}
+      aria-label={busy ? `${label}中` : label}
+      leftSection={busy ? <span className="settings-spinner" aria-hidden="true" /> : <RefreshIcon />}
     >
-      <RefreshIcon />
-    </ActionIcon>
+      {busy ? "检查中…" : "检查更新"}
+    </Button>
   );
 }
 
@@ -317,89 +312,235 @@ function RefreshIcon(): ReactElement {
   );
 }
 
+const cliSources = { app: "App 内置", npm: "npm 全局安装", unknown: "来源未知" };
+const pathFix = 'export PATH="$HOME/.local/bin:$PATH"';
+
 function CommandLineToolSection({
-  integration,
-  autoCheck,
-  refreshing,
+  integration, autoCheck,
 }: {
   integration?: SettingsAboutPanelProps["commandLineTool"];
   autoCheck?: SettingsAboutPanelProps["cliAutoCheck"];
-  refreshing?: boolean;
 }): ReactElement {
-  const { t } = useStudioCopy();
   const [busy, setBusy] = useState(false);
-  const [pathWarning, setPathWarning] = useState<string>();
+  const [pending, setPending] = useState<CliAction>();
   const state = integration?.state ?? { status: "loading" as const };
   const report = state.status === "ready" ? state.report : undefined;
-  const checking = state.status === "loading" || refreshing === true || state.status === "ready" && state.checking === true;
-  async function install(): Promise<void> {
-    if (!integration) return;
-    setBusy(true);
-    setPathWarning(undefined);
-    try {
-      const feedback = await integration.onInstall();
-      setPathWarning(feedback?.pathWarning);
-      showStudioSuccess(feedback?.pathWarning ? "已安装，但 PATH 尚未生效" : "命令行工具安装成功");
-    } catch (error) {
-      showStudioError("命令行工具安装失败", readableError(error, "请稍后重试"));
-    } finally {
-      setBusy(false);
+  const rows = report?.installations ?? [];
+  const active = rows.find(row => row.active);
+  const npmRows = rows.filter(row => row.kind === "npm");
+  const npmLatest = npmRows.map(row => row.latest_version).find(version => version && version !== "unknown");
+  const npmUpdateCount = npmRows.filter(row => row.update_available).length;
+  const hasNpm = npmRows.length > 0;
+  const hasApp = rows.some(row => row.kind === "app" && row.managed);
+  const checking = state.status === "loading" || state.status === "ready" && state.checking === true;
+  const disabled = !!checking || busy || !report?.supported;
+  const selected = pending && "id" in pending ? rows.find(row => row.id === pending.id) : undefined;
+  const needsSwitch = selected?.active && rows.some(row => row.managed && row.id !== selected.id);
+  const label = pending?.action === "update" ? "更新" : pending?.action === "uninstall" ? "卸载" : "安装 App 版本";
+  const currentVersion = active ? active.version === "unknown" ? "未验证" : active.version : rows.length ? "未确认" : "未安装";
+  let summaryDetail: string;
+  let summaryStatus: string | undefined;
+  let summaryTone: VersionTone = "neutral";
+  if (checking) {
+    summaryDetail = hasNpm ? "正在检查 npm 最新版本…" : rows.length ? "正在重新检测 CLI…" : "正在检测 CLI…";
+  } else if (hasNpm) {
+    if (npmLatest) {
+      summaryDetail = "npm 最新版本 " + npmLatest;
+      summaryStatus = npmUpdateCount ? `${npmUpdateCount} 份可更新` : "已是最新";
+      summaryTone = npmUpdateCount ? "warning" : "success";
+    } else {
+      summaryDetail = "npm 最新版本暂不可用";
     }
+  } else if (hasApp) {
+    summaryDetail = "App 内置，随桌面应用升级";
+  } else if (rows.length) {
+    summaryDetail = "来源未知，仅查看";
+  } else {
+    summaryDetail = "未检测到可用的 CLI";
   }
-  const conflict = report?.installed && !report.app_managed ? report.path : undefined;
+
+  async function apply(request: CliAction) {
+    if (!integration || disabled) return;
+    setBusy(true);
+    setPending(undefined);
+    try {
+      const result = await integration.onInstall(request);
+      if (request.action === "switch") showStudioSuccess("默认 CLI 已切换", "新终端将使用所选版本，运行中的任务不受影响。");
+      else showStudioSuccess(result?.pathWarning ? "操作完成，请检查终端路径" : "CLI 操作完成", result?.pathWarning);
+    } catch (error) {
+      showStudioError("CLI 操作失败", readableError(error, "请重新检测后重试。"));
+    } finally { setBusy(false); }
+  }
+
   return (
     <Card component="section" className="studio-subcard studio-version-component" withBorder radius="md" p="md" data-studio-section="settings-command-line-tool">
-      <Group justify="space-between" align="flex-start" gap="md" mb="sm">
-        <SectionTitle title="AgentMesh CLI" help="终端中的 AgentMesh 命令行工具，使用 App 自带版本" />
-        <Group gap="xs" align="center" wrap="nowrap">
-          <Badge color={commandLineStatusColor(state)}>{commandLineStateLabel(state)}</Badge>
-          {report && !report.app_managed ? (
-            <Button
-              size="compact-xs"
-              loading={busy}
-              disabled={!report.supported || busy}
-              onClick={() => void install()}
-            >
-              {commandLineActionLabel(report)}
-            </Button>
-          ) : null}
-        </Group>
+      <Group justify="space-between" align="center" gap="xs" mb="sm">
+        <SectionTitle title="AgentMesh CLI" help="按新登录终端的命令路径和实际运行版本检测。已打开的终端可能缓存旧路径。" />
+        <UpdateRefreshButton onRefresh={integration?.onRefresh} busy={checking} disabled={busy}
+          label="检查 CLI 状态" action="refresh-cli-status" />
       </Group>
-      {state.status === "error" ? <Alert color="red" variant="light">{state.message}</Alert> : null}
-      {state.status === "loading" ? (
-        <Stack gap="xs" className="studio-info-list">
-          <InfoItem label={t("installedVersion")} value="检查中" />
-          <InfoItem label={t("latestVersion")} value="检查中" />
-        </Stack>
-      ) : state.status === "ready" && report ? (
-        <Stack gap="sm">
-          {autoCheck ? (
-            <AutoCheckSwitch
-              {...autoCheck}
-              label="自动检测更新"
-              description="启动桌面应用时自动检查一次；手动检查始终可用。"
-              errorPrefix="命令行工具更新偏好读取或保存失败"
-            />
+      <Stack gap="sm">
+        {hasNpm && autoCheck ? (
+          <AutoCheckSwitch {...autoCheck} label="自动检测更新"
+            description="仅检查 npm 全局安装的 CLI 更新。关闭后仍可从卡片右上角手动检查。"
+            errorPrefix="命令行工具更新偏好读取或保存失败" />
+        ) : null}
+        {state.status === "error" ? <Alert color="red" variant="light">{state.message}</Alert> : null}
+        {state.status === "ready" && report ? <>
+          <VersionSummary
+            label={active ? `当前生效 · ${cliSources[active.kind]}` : "当前生效"}
+            version={currentVersion}
+            detail={summaryDetail}
+            status={summaryStatus}
+            tone={summaryTone}
+          />
+          {rows.length ? (
+            <div className="studio-cli-table">
+              <div className="studio-cli-table-head">
+                <span>已安装 · {rows.length}</span>
+                <span>版本</span>
+                <span>操作</span>
+              </div>
+              <div className="studio-cli-installation-list">
+                {rows.map(row => {
+                  const updateVersion = row.kind === "npm" && row.update_available && row.latest_version && row.latest_version !== "unknown"
+                    ? row.latest_version : undefined;
+                  const canSwitch = !row.active && !report.launcher_blocked
+                    && (rows.length > 1 || hasApp && !!report.path_issue);
+                  const staleActive = checking || busy || !!state.refreshError;
+                  const npmCurrent = row.kind === "npm" && !checking && !!row.latest_version
+                    && row.latest_version !== "unknown" && !row.update_available;
+                  const activeStatus = row.active ? { text: staleActive ? "上次生效" : "生效中", tone: staleActive ? "neutral" : "success" } : undefined;
+                  const versionState = row.kind === "app" ? { text: "随桌面应用升级", tone: "neutral" }
+                    : row.kind === "npm" ? checking ? { text: "检查中…", tone: "neutral" }
+                      : updateVersion ? { text: `有新版本 ${updateVersion}`, tone: "warning" }
+                        : npmCurrent ? { text: "已是最新", tone: "neutral" }
+                          : row.latest_version === "unknown" ? { text: "最新版本暂不可用", tone: "neutral" }
+                            : { text: "尚未检查更新", tone: "neutral" }
+                      : { text: "来源未知", tone: "neutral" };
+                  return (
+                    <div key={row.id} className="studio-cli-installation" data-active={row.active}>
+                      <div className="studio-cli-col-identity">
+                        <Group className="studio-cli-identity-line" gap={8} align="center" wrap="wrap">
+                          <Text size="sm" fw={650}>{cliSources[row.kind]}</Text>
+                          {activeStatus ? <span className="studio-cli-row-status" data-tone={activeStatus.tone}>{activeStatus.text}</span> : null}
+                        </Group>
+                        <Text size="xs" c="dimmed" ff="monospace" className="studio-cli-path" title={row.path}>{row.path}</Text>
+                      </div>
+                      <div className="studio-cli-col-version">
+                        <Text component="div" className="studio-cli-version-number">{row.version === "unknown" ? "未验证" : row.version}</Text>
+                        <span className="studio-cli-version-state" data-tone={versionState.tone}>{versionState.text}</span>
+                      </div>
+                      <div className="studio-cli-col-actions">
+                        {canSwitch ? (
+                          <Button size="compact-sm" variant="subtle" color="gray"
+                            disabled={disabled || !report.shell_verified || row.version === "unknown"}
+                            onClick={() => void apply({ action: "switch", id: row.id })}>设为默认</Button>
+                        ) : null}
+                        {updateVersion ? (
+                          <Button size="compact-sm" variant="light" disabled={disabled}
+                            onClick={() => setPending({ action: "update", id: row.id, version: updateVersion })}>
+                            更新至 {updateVersion}
+                          </Button>
+                        ) : null}
+                        {row.kind === "npm" && row.managed && report.supported ? (
+                          <Menu position="bottom-end" withinPortal keepMounted>
+                            <Menu.Target>
+                              <ActionIcon variant="subtle" color="gray" size="md" radius="sm" disabled={disabled}
+                                aria-label="更多操作" title="更多操作">
+                                <span aria-hidden="true">⋯</span>
+                              </ActionIcon>
+                            </Menu.Target>
+                            <Menu.Dropdown className="studio-cli-more-menu">
+                              <Menu.Item color="red" onClick={() => setPending({ action: "uninstall", id: row.id })}>卸载</Menu.Item>
+                            </Menu.Dropdown>
+                          </Menu>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           ) : null}
-          {conflict ? (
-            <Alert color="yellow" variant="light">
-              当前 PATH 中的 agentmesh 来自 {conflict}，不是 AgentMesh.app。安装后由 App 自带 CLI 接管，前提是 ~/.local/bin 在 PATH 前部。
-            </Alert>
-          ) : null}
-          <Stack gap="xs" className="studio-info-list">
-            <InfoItem label={t("installedVersion")} value={displayVersion(report.installed_version) || t("targetMissing")} />
-            <InfoItem label={t("latestVersion")} value={checking ? "检查中" : displayVersion(report.latest_version) || t("targetMissing")} />
-            <InfoItem label={t("commandLinePath")} value={report.path ?? t("targetMissing")} valueSize="xs" />
-            {report.app_managed ? <InfoItem label="来源" value="AgentMesh.app 自带 CLI" /> : null}
-          </Stack>
-          {pathWarning ? <Alert color="orange" variant="light">{pathWarning}</Alert> : null}
-          {state.refreshError ? <Alert color="yellow" variant="light">状态刷新失败：{state.refreshError}</Alert> : null}
-          {visibleDiagnostics(report.diagnostics).map((diagnostic, index) => (
-            <Alert key={`${diagnostic}-${index}`} color="yellow" variant="light">{diagnostic}</Alert>
-          ))}
+          {active && report.path && report.path !== active.path
+            ? <Text size="xs" c="dimmed" className="studio-cli-path">终端通过 {report.path} 调用此版本。</Text> : null}
+          {!hasApp && report.supported && !report.launcher_blocked ? <Group>
+            <Button size="compact-xs" disabled={disabled}
+              onClick={() => active ? setPending({ action: "install" }) : void apply({ action: "install" })}>安装 App 版本</Button>
+          </Group> : null}
+          {report.path_issue ? <Alert color="orange" variant="light">
+            {report.path_issue}
+            {report.path_shadowed ? <Stack gap={6} mt="xs">
+              <Text size="xs">将这行命令添加到终端启动配置，打开新终端后重新检查。</Text>
+              <Text size="xs" ff="monospace">{pathFix}</Text>
+              <Group><Button size="compact-xs" variant="light" onClick={async () => {
+                try { await navigator.clipboard.writeText(pathFix); showStudioSuccess("已复制 PATH 命令"); }
+                catch { showStudioError("复制失败", "请手动复制上面的命令。"); }
+              }}>复制命令</Button></Group>
+            </Stack> : null}
+          </Alert> : null}
+          {state.refreshError ? <Alert color="yellow" variant="light">状态刷新失败，{state.refreshError}</Alert> : null}
+          {visibleDiagnostics(report.diagnostics).map(message => <Alert key={message} color="yellow" variant="light">{message}</Alert>)}
+        </> : null}
+      </Stack>
+      <Modal opened={!!pending} onClose={() => setPending(undefined)} title={label} centered>
+        <Stack gap="md">
+          {selected ? <>
+            <Text size="sm" fw={600}>{cliSources[selected.kind]} · {selected.version}</Text>
+            <Text size="xs" c="dimmed" className="studio-cli-path">{selected.path}</Text>
+            <Text size="sm">{pending?.action === "update"
+              ? "将此处的 npm 包更新至 " + pending.version + "，其他安装保持不变。"
+              : needsSwitch ? "这是当前生效的版本。请先将 App 内置版本设为默认，再回来卸载。"
+              : "将卸载此目录中的 npm 全局包，App 内置版本和其他安装不受影响。"}</Text>
+            {pending?.action === "uninstall" && rows.length === 1
+              ? <Alert color="orange">这是检测到的最后一份 CLI，卸载后终端将无法使用 agentmesh。</Alert> : null}
+          </> : <Text size="sm">将在 {report?.launcher_path} 安装命令入口。若该目录在 PATH 中优先，新终端将使用 App 内置版本。原安装会保留。</Text>}
+          <Group justify="flex-end">
+            <Button variant="default" onClick={() => setPending(undefined)}>{needsSwitch ? "知道了" : "取消"}</Button>
+            {!needsSwitch && pending ? <Button color={pending.action === "uninstall" ? "red" : undefined}
+              disabled={disabled || pending.action !== "install" && !selected}
+              onClick={() => void apply(pending)}>确认{label}</Button> : null}
+          </Group>
         </Stack>
-      ) : null}
+      </Modal>
     </Card>
+  );
+}
+
+type VersionTone = "neutral" | "success" | "warning" | "info" | "danger";
+
+function VersionSummary({
+  label,
+  version,
+  detail,
+  status,
+  tone = "neutral",
+  action,
+}: {
+  label: string;
+  version: string;
+  detail?: string;
+  status?: string;
+  tone?: VersionTone;
+  action?: ReactNode;
+}): ReactElement {
+  return (
+    <div className="studio-version-summary">
+      <Group justify="space-between" align="center" gap="md" wrap="nowrap">
+        <div className="studio-version-summary-main">
+          <Text size="xs" c="dimmed" fw={700}>{label}</Text>
+          <Text component="div" className="studio-version-number">{version}</Text>
+        </div>
+        {action}
+      </Group>
+      {detail ? (
+        <Text size="xs" c="dimmed" className="studio-version-meta">
+          {detail}
+          {status ? <><span aria-hidden="true"> · </span><span className="studio-version-state" data-tone={tone}>{status}</span></> : null}
+        </Text>
+      ) : null}
+    </div>
   );
 }
 
@@ -408,17 +549,19 @@ function DesktopUpdateSection({
   updater,
   autoUpdate,
   refreshing,
+  onRefresh,
 }: {
   update: SettingsAboutUpdateState;
   updater?: SettingsAboutPanelProps["desktopUpdater"];
   autoUpdate?: SettingsAboutPanelProps["desktopAutoUpdate"];
   refreshing?: boolean;
+  onRefresh?: () => Promise<void>;
 }): ReactElement {
   const nativeState = updater?.state ?? { status: "unavailable" as const };
   const report = update.status === "ready" ? update.report : undefined;
   const checking = refreshing === true || update.status === "loading" || nativeState.status === "checking";
   const currentVersion = nativeState.status === "update_available" ? nativeState.currentVersion : report?.current_version ?? (checking ? "检查中" : "暂不可用");
-  const latestVersion = nativeState.status === "update_available" ? nativeState.version : checking ? "检查中" : report?.latest_version ?? "暂不可用";
+  const latestVersion = nativeState.status === "update_available" ? nativeState.version : report?.latest_version ?? (checking ? "检查中" : "暂不可用");
   const progress = nativeState.status === "downloading" && nativeState.totalBytes
     ? Math.min(100, Math.round((nativeState.downloadedBytes / nativeState.totalBytes) * 100))
     : undefined;
@@ -434,16 +577,23 @@ function DesktopUpdateSection({
   const nativeIssue = rawNativeIssue && updateErrorMessage(rawNativeIssue) !== updateIssue
     ? updateErrorMessage(rawNativeIssue)
     : undefined;
+  const statusLabel = desktopStatusLabel(nativeState, report);
+  const isCurrent = nativeState.status === "current"
+    || nativeState.status === "unavailable" && report?.desktop.status === "current";
+  const isUpdateAvailable = nativeState.status === "update_available"
+    || nativeState.status === "unavailable" && !!report?.desktop.status.includes("update_available");
+  const tone: VersionTone = checking ? "info"
+    : nativeState.status === "error" ? "danger"
+      : isCurrent ? "success"
+        : isUpdateAvailable || downloading ? "warning" : "neutral";
+  const detail = checking ? "正在检查最新版本…"
+    : latestVersion === "暂不可用" ? "最新版本暂不可用" : "最新版本 " + latestVersion;
   return (
     <Card component="section" className="studio-subcard studio-version-component" withBorder radius="md" p="md" data-studio-section="settings-desktop-app">
-      <Group justify="space-between" align="flex-start" gap="md" mb="sm">
+      <Group justify="space-between" align="center" gap="md" mb="sm">
         <SectionTitle title="桌面应用" help="AgentMesh.app 与原生更新" />
-        <Group gap="xs" align="center" wrap="nowrap">
-          <Badge color={checking ? "blue" : desktopStatusColor(nativeState, report)}>{checking ? "检查中" : desktopStatusLabel(nativeState, report)}</Badge>
-          {nativeState.status === "update_available" && updater ? (
-            <Button size="compact-xs" disabled={downloading} onClick={() => void updater.onInstall()}>安装并重启</Button>
-          ) : null}
-        </Group>
+        <UpdateRefreshButton onRefresh={onRefresh} busy={checking} disabled={downloading}
+          label="检查桌面应用更新" action="refresh-desktop-update" />
       </Group>
       <Stack gap="sm">
         {autoUpdate ? (
@@ -454,10 +604,16 @@ function DesktopUpdateSection({
             errorPrefix="桌面更新偏好读取或保存失败"
           />
         ) : null}
-        <Stack gap="xs" className="studio-info-list">
-          <InfoItem label="当前版本" value={currentVersion} />
-          <InfoItem label="最新版本" value={latestVersion} />
-        </Stack>
+        <VersionSummary
+          label="当前版本"
+          version={currentVersion}
+          detail={detail}
+          status={checking ? undefined : statusLabel}
+          tone={tone}
+          action={nativeState.status === "update_available" && updater ? (
+            <Button size="compact-xs" disabled={downloading} onClick={() => void updater.onInstall()}>安装并重启</Button>
+          ) : undefined}
+        />
         {updateIssue ? <Alert color="yellow" variant="light">{updateIssue}</Alert> : null}
         {nativeState.status === "downloading" ? (
           <Text size="sm" role="status" aria-live="polite">已下载 {formatBytes(nativeState.downloadedBytes)}{nativeState.totalBytes
@@ -527,30 +683,6 @@ function readableError(error: unknown, fallback: string): string {
   return error instanceof Error && error.message.trim().length > 0 ? error.message : fallback;
 }
 
-/** Short labels because the button sits beside the status badge in the card header. */
-function commandLineActionLabel(report: StudioIntegrationsReport["command_line_tool"]): string {
-  return report.installed ? "安装 App 版本" : "安装";
-}
-
-function commandLineStateLabel(state: SettingsCommandLineToolState): string {
-  if (state.status === "loading" || state.status === "ready" && state.checking) return "检查中";
-  if (state.status === "error") return "检测失败";
-  switch (state.report.status) {
-    case "current": return "已是最新";
-    case "update_available": return "可更新";
-    case "missing": return "未安装";
-    case "unknown": return "状态未知";
-  }
-}
-
-function commandLineStatusColor(state: SettingsCommandLineToolState): string {
-  if (state.status === "error") return "red";
-  if (state.status === "loading" || state.status === "ready" && state.checking) return "blue";
-  if (state.report.status === "current") return "green";
-  if (state.report.status === "update_available") return "yellow";
-  return "gray";
-}
-
 function desktopStatusLabel(
   state: DesktopAppUpdaterState,
   report: StudioUpdateReport | undefined,
@@ -585,7 +717,7 @@ function visibleDiagnostics(diagnostics: string[]): string[] {
   return diagnostics
     .filter((entry) => !/^version probe used Node\.js runtime: /.test(entry))
     .map((entry) => /^registry check failed: /.test(entry)
-      ? "暂时连不上 npm registry，无法查询最新版本；已安装版本不受影响。"
+      ? "暂时无法查询 npm 最新版本，已安装版本不受影响。"
       : entry);
 }
 
@@ -604,20 +736,6 @@ function updateTargetLabel(target: StudioUpdateTargetReport): string {
     return target.asset_name ? `手动安装：${target.asset_name}` : "手动安装";
   }
   return target.reason ?? "发布资产缺失";
-}
-
-/** Long values like filesystem paths pass valueSize="xs" so they stay readable when wrapped. */
-function InfoItem({ label, value, valueSize = "sm" }: {
-  label: string;
-  value: string | number;
-  valueSize?: "xs" | "sm";
-}): ReactElement {
-  return (
-    <Group className="studio-info-item" justify="space-between" align="flex-start" gap="sm" wrap="nowrap">
-      <Text size="xs" c="dimmed" fw={800} style={{ flex: "0 0 auto" }}>{label}</Text>
-      <Text size={valueSize} fw={700} ta="right" style={{ overflowWrap: "anywhere", minWidth: 0 }}>{value}</Text>
-    </Group>
-  );
 }
 
 function localizeCompatibilityReason(reason: string): string {

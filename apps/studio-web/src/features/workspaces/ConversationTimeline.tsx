@@ -23,6 +23,28 @@ import { isOrdinaryRun, MessageExecutionStatus, SessionDecisionPrompts } from ".
 import { coordinatedLabel } from "./composer.js";
 import { RequestCloseAction } from "./RequestCloseAction.js";
 type Message = NonNullable<ConversationView["transport"]>["messages"][number];
+
+export function messageActionsReady(conversation: ConversationView): boolean {
+  if (conversation.state === "deleted" || conversation.pendingControl) return false;
+  if (conversation.transport?.messages?.some(message => message.status === "unknown"
+    || message.classificationAttempts?.some(attempt => attempt.state === "unknown" || attempt.state === "running"))) return false;
+  const turns = (conversation as { turns?: { state: string; messageId?: string }[] }).turns ?? [];
+  if (turns.some(turn => ["starting", "running", "unknown"].includes(turn.state))) return false;
+  if (conversation.executions?.some(execution => execution.state === "active")) return false;
+  if (conversation.work?.some(work => work.goal.state === "active")) return false;
+  if (conversation.state === "active" && conversation.transport?.messages?.some(message => !message.supersededBy
+    && (["queued", "running", "needs_user_choice"].includes(message.status) || ["pending", "classifying"].includes(message.intentStatus ?? "")))) return false;
+  return true;
+}
+
+function firstResumableMessageId(conversation: ConversationView, messages: Message[]): string | null {
+  if (conversation.state !== "paused" || !messageActionsReady(conversation)) return null;
+  if (conversation.messageRevisionStatus?.continueMessageId !== undefined) return conversation.messageRevisionStatus.continueMessageId;
+  const pausedRoots = new Set(conversation.executions?.filter(execution => execution.state === "paused").map(execution => execution.rootMessageId));
+  return messages.find(message => !message.senderParticipantId && !message.internal && !message.supersededBy
+    && (pausedRoots.has(message.id) || message.status === "queued"))?.id ?? null;
+}
+
 const statusName = (s: string) => ({ queued: "已保存 · 排队中", running: "处理中", succeeded: "已送达", failed: "未完成", cancelled: "已取消", unknown: "结果待核对", needs_user_choice: "尚未投递", pending: "尚未投递", classifying: "旧版进程待核对", classified: "已确定", completed: "已完成", active: "执行中", paused: "已暂停", waiting_user: "等待你的补充", ready_for_user: "等待采纳" } as Record<string, string>)[s] ?? s;
 export function ConversationTimeline({ conversation, reconnecting, messages, entries, onCommand, onEvidence, receipts, onSelectReceipt, onRecovery, onAttachment, onEdit, thumbnail }: {
   conversation: ConversationView; reconnecting?: boolean; messages: Message[]; entries?: ConversationTimelineEntry[];
@@ -35,6 +57,7 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
 }) {
   const { folded } = useReplyDisplay();
   const [commandError, setCommandError] = useState<string>();
+  const actionsReady = messageActionsReady(conversation), resumableId = firstResumableMessageId(conversation, messages);
   const member = (id: string) => conversation.participants.find(p => p.id === id)?.name ?? "已退出成员";
   const visible = messages.filter(message => !message.internal || !message.executionId);
   const lookup = new Map([...(conversation.transport?.messages ?? []), ...messages].map(m => [m.id, m]));
@@ -120,7 +143,9 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     // The coordinator writes a public update whenever it delegates; label it so it is not mistaken for the answer.
     const progressNote = !!execution && execution.ownerParticipantId === message.senderParticipantId && !message.delegationId
       && execution.delegations.length > 0 && message.id !== execution.resultMessageId;
-    const canRevise = !!onEdit && conversation.capabilities?.messageRevisions && message.id === conversation.editableMessageId;
+    const serverEditable = conversation.messageRevisionStatus?.editableMessageIds;
+    const canRevise = !!onEdit && conversation.capabilities?.messageRevisions && actionsReady && !message.senderParticipantId && !message.internal
+      && !message.supersededBy && message.status !== "unknown" && (!serverEditable || serverEditable.includes(message.id));
     const old = superseded.has(message.id) || superseded.has(byReply.get(message.id)?.id ?? "");
     const waitingForStop = conversation.messageRevisionStatus?.waitingMessageIds.includes(message.id);
     const body = message.internal ? `历史工作步骤已派发给 ${recipients}，实际结果见成员回复与执行证据。` : coordinatorReport(round, message, member, lookup);
@@ -146,7 +171,8 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
           {deliveryProblem && <details onToggle={event => { if (event.currentTarget.open) { onSelectReceipt?.(old ? undefined : message.id); onEvidence(message.id); } }}><summary>查看详情</summary>{renderEvidence(message.id, old)}</details>}
         </div>}
         <MessageFooter message={message} body={body} duration={duration} revision={conversation.revision} superseded={old} disabled={!!conversation.pendingControl || conversation.state === "deleted"}
-          allowQueueEdit={!conversation.capabilities?.messageRevisions} onRevise={canRevise ? () => onEdit(message) : undefined} onCommand={onCommand}/>
+          onContinue={!old && message.id === resumableId ? () => void onCommand({ kind: "resume" }) : undefined}
+          allowQueueEdit={false} onRevise={canRevise ? () => onEdit(message) : undefined} onCommand={onCommand}/>
       </div>
       {work && <RequestCloseAction closure={conversation.requestClosures?.find(item => item.workItemId === work.goal.id)} conversation={conversation} onCommand={onCommand}/>}
     </article>;

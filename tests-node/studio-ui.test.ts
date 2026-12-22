@@ -391,52 +391,76 @@ test("about update checks show checking placeholders without loading banners", (
   }, {
     state: { status: "ready", checking: true, report: { ...integrationsFixture().command_line_tool, latest_version: "unknown", status: "unknown" } },
     onInstall: async () => {},
+    onRefresh: async () => {},
   });
   assert.doesNotMatch(loading, /正在检查发布版本|正在检测命令行工具/);
   assert.doesNotMatch(loading, /暂不可用|状态未知/);
   assert.match(loading, /data-studio-section="settings-desktop-app"[\s\S]*当前版本[\s\S]*>检查中</);
-  assert.match(loading, /data-studio-section="settings-desktop-app"[\s\S]*最新版本[\s\S]*>检查中</);
-  assert.match(loading, /data-studio-section="settings-command-line-tool"[\s\S]*>检查中</);
+  assert.match(loading, /data-studio-section="settings-desktop-app"[\s\S]*正在检查最新版本…/);
+  assert.match(loading, /data-studio-section="settings-command-line-tool"[\s\S]*aria-label="检查 CLI 状态中"/);
   const cliLoading = renderSettingsAboutPanel({
     status: "ready",
     compatibility: compatibilityFixture(),
     update: { status: "ready", report: updateFixture() },
-  }, undefined, { state: { status: "loading" }, onInstall: async () => {} });
-  assert.match(cliLoading, /检查中/);
+  }, undefined, { state: { status: "loading" }, onInstall: async () => {}, onRefresh: async () => {} });
+  assert.match(cliLoading, /data-studio-section="settings-command-line-tool"[\s\S]*aria-label="检查 CLI 状态中"/);
   assert.doesNotMatch(cliLoading, /正在检测命令行工具|暂不可用|状态未知/);
 });
 
-test("version refresh shows a spinner and the desktop badge reports 检查中 while refreshing", () => {
+test("both version cards own their refresh controls and show busy states", () => {
   const settingsAboutSource = readFileSync(
     path.resolve("apps/studio-web/src/features/settings/SettingsAboutPanel.tsx"),
     "utf-8",
   );
+  const workspaceSettingsSource = readFileSync(
+    path.resolve("apps/studio-web/src/features/workspaces/WorkspaceSettingsView.tsx"),
+    "utf-8",
+  );
+  const desktopRefreshSource = workspaceSettingsSource.slice(
+    workspaceSettingsSource.indexOf("const refreshDesktopUpdate"),
+    workspaceSettingsSource.indexOf("const refreshCliStatus"),
+  );
+  const cliRefreshSource = workspaceSettingsSource.slice(
+    workspaceSettingsSource.indexOf("const refreshCliStatus"),
+    workspaceSettingsSource.indexOf("return <div className=\"workspace-settings-page\">"),
+  );
+  assert.match(desktopRefreshSource, /loadStudioUpdate\(client\)/);
+  assert.match(desktopRefreshSource, /checkDesktopAppUpdate\(\)/);
+  assert.doesNotMatch(desktopRefreshSource, /refreshCli\(/);
+  assert.match(cliRefreshSource, /refreshCli\(true\)/);
+  assert.doesNotMatch(cliRefreshSource, /loadStudioUpdate|checkDesktopAppUpdate/);
   const buttonSource = settingsAboutSource.slice(
     settingsAboutSource.indexOf("function UpdateRefreshButton"),
     settingsAboutSource.indexOf("function RefreshIcon"),
   );
-  assert.match(buttonSource, /if \(busy\)[\s\S]*加载中[\s\S]*settings-spinner/);
-  assert.doesNotMatch(buttonSource, /loading=\{busy\}/);
+  assert.match(buttonSource, /busy \? <span className="settings-spinner"[\s\S]*: <RefreshIcon/);
+  assert.match(buttonSource, /\{busy \? "检查中…" : "检查更新"\}/);
+  assert.match(buttonSource, /aria-busy=\{busy \|\| undefined\}/);
+  assert.doesNotMatch(buttonSource, /ActionIcon|loading=\{busy\}/);
   const html = renderStudioElement(React.createElement(SettingsAboutPanel, {
     state: { status: "ready", compatibility: compatibilityFixture(), update: { status: "ready", report: updateFixture() } },
     refreshBusy: true,
     onRefreshUpdate: async () => {},
     desktopUpdater: { state: { status: "current" }, onInstall: async () => {} },
     commandLineTool: {
-      state: { status: "ready", report: integrationsFixture().command_line_tool },
+      state: { status: "ready", checking: true, report: integrationsFixture().command_line_tool },
       onInstall: async () => {},
+      onRefresh: async () => {},
     },
   } as Parameters<typeof SettingsAboutPanel>[0]));
-  assert.match(html, /aria-label="加载中"/);
-  assert.match(html, /class="settings-spinner"/);
-  assert.doesNotMatch(html, /mantine-Loader/);
+  assert.equal((html.match(/aria-busy="true"/g) ?? []).length, 2);
+  assert.equal((html.match(/class="settings-spinner"/g) ?? []).length, 2);
+  assert.equal((html.match(/mantine-Button-label">检查中…/g) ?? []).length, 2);
+  assert.doesNotMatch(html, /mantine-Loader|data-studio-action="refresh-version-update"/);
   const desktop = html.slice(
     html.indexOf('data-studio-section="settings-desktop-app"'),
     html.indexOf('data-studio-section="settings-command-line-tool"'),
   );
-  const header = desktop.slice(0, desktop.indexOf("当前版本"));
-  assert.match(header, /检查中/);
-  assert.doesNotMatch(header, /已是最新/);
+  const cli = html.slice(html.indexOf('data-studio-section="settings-command-line-tool"'));
+  assert.match(desktop, /data-studio-action="refresh-desktop-update"/);
+  assert.match(cli, /data-studio-action="refresh-cli-status"/);
+  assert.match(desktop, /正在检查最新版本…/);
+  assert.doesNotMatch(desktop, /已是最新/);
 });
 
 test("general settings hold global display, permission and session defaults", () => {
@@ -460,6 +484,59 @@ test("general settings hold global display, permission and session defaults", ()
   const defaults = renderGeneralSettingsPanel({ status: "ready", settings: DEFAULT_STUDIO_GENERAL_SETTINGS });
   assert.match(defaults, /默认权限模式/);
   assert.match(defaults, /新建会话默认使用，默认「工作区」/);
+});
+
+test("CLI settings keep each refresh and latest status scoped to its card or installation", () => {
+  const report = integrationsFixture().command_line_tool;
+  report.installations.unshift({ id: "app", kind: "app", path: report.launcher_path, managed: true, version: "0.1.9", active: true });
+  for (const row of report.installations) if (row.kind === "npm") row.active = false;
+  const html = renderSettingsAboutPanel({ status: "ready", compatibility: compatibilityFixture(),
+    update: { status: "ready", report: updateFixture() } }, {
+      state: { status: "current" }, onInstall: async () => {},
+    }, {
+      state: { status: "ready", report }, onInstall: async () => {}, onRefresh: async () => {},
+    }, undefined, { state: { status: "ready", enabled: true }, onChange: async () => {} });
+  assert.match(html, /App 内置/);
+  assert.match(html, /npm 全局安装/);
+  assert.equal((html.match(/当前生效/g) ?? []).length, 1);
+  assert.equal((html.match(/设为默认/g) ?? []).length, 1);
+  assert.equal((html.match(/aria-label="检查桌面应用更新"/g) ?? []).length, 1);
+  assert.equal((html.match(/aria-label="检查 CLI 状态"/g) ?? []).length, 1);
+  assert.doesNotMatch(html, /刷新版本与 CLI 状态|重新检测|安装 App 版本|PATH 中的 agentmesh/);
+  const desktopCard = html.slice(html.indexOf('data-studio-section="settings-desktop-app"'), html.indexOf('data-studio-section="settings-command-line-tool"'));
+  assert.ok(desktopCard.indexOf("已是最新") > desktopCard.indexOf("最新版本"));
+  assert.match(desktopCard, /data-studio-action="refresh-desktop-update"/);
+  const cliCard = html.slice(html.indexOf('data-studio-section="settings-command-line-tool"'));
+  assert.ok(cliCard.indexOf('aria-label="自动检测更新"') < cliCard.indexOf('App 内置'));
+  assert.match(cliCard, /data-studio-action="refresh-cli-status"/);
+  assert.doesNotMatch(cliCard, /已是最新/);
+  assert.match(cliCard, /studio-cli-row-status[^>]*data-tone="success"[^>]*>生效中/);
+  assert.match(cliCard, /studio-cli-version-state[^>]*data-tone="warning"[^>]*>有新版本 0\.1\.10/);
+  assert.match(cliCard, />已安装 · 2</);
+  assert.match(cliCard, />版本</);
+  assert.match(cliCard, />操作</);
+  assert.equal((cliCard.match(/aria-label="更多操作"/g) ?? []).length, 1);
+  assert.doesNotMatch(cliCard, />卸载</);
+});
+
+test("CLI summary and npm row keep latest status scoped to npm", () => {
+  const report = integrationsFixture().command_line_tool;
+  const npm = report.installations.find(row => row.kind === "npm")!;
+  npm.version = "0.1.10"; npm.latest_version = "0.1.10"; npm.update_available = false; npm.active = false;
+  report.installations.unshift({ id: "app", kind: "app", path: report.launcher_path, managed: true, version: "0.1.10", active: true });
+  const html = renderSettingsAboutPanel({ status: "ready", compatibility: compatibilityFixture(),
+    update: { status: "ready", report: updateFixture() } }, undefined, {
+      state: { status: "ready", report }, onInstall: async () => {}, onRefresh: async () => {},
+    });
+  const cliCard = html.slice(html.indexOf('data-studio-section="settings-command-line-tool"'));
+  const listStart = cliCard.indexOf("studio-cli-table-head");
+  const summary = cliCard.slice(0, listStart);
+  const npmRow = cliCard.slice(listStart);
+  assert.match(summary, /当前生效/);
+  assert.match(summary, /npm 最新版本 0\.1\.10/);
+  assert.match(summary, /已是最新/);
+  assert.match(npmRow, /已是最新/);
+  assert.doesNotMatch(npmRow, /更新至/);
 });
 
 test("about still holds the automatic update check switches", () => {
@@ -500,6 +577,14 @@ test("Studio silver components map update and status semantics", () => {
     onCheck: async () => {},
     onInstall: async () => {},
   });
+  const workspaceCss = readFileSync(
+    path.resolve("apps/studio-web/src/features/workspaces/workspace-client.css"),
+    "utf-8",
+  );
+  const workspaceClientSource = readFileSync(
+    path.resolve("apps/studio-web/src/features/workspaces/WorkspaceClient.tsx"),
+    "utf-8",
+  );
   const frontendCss = readFileSync(
     path.resolve("apps/studio-web/src/styles.css"),
     "utf-8",
@@ -515,7 +600,7 @@ test("Studio silver components map update and status semantics", () => {
 
   assert.match(settings, /class="[^"]*studio-subcard[^"]*"/);
   assert.match(settings, /class="[^"]*studio-update-card[^"]*"/);
-  assert.match(settings, /class="[^"]*studio-info-item[^"]*"/);
+  assert.match(settings, /class="[^"]*studio-version-summary[^"]*"/);
   for (const selector of [
     ".mantine-Button-root",
     ".mantine-Input-input",
@@ -534,6 +619,36 @@ test("Studio silver components map update and status semantics", () => {
   assert.match(frontendCss, /\.status\.current,[\s\S]*\.status\.running[\s\S]*var\(--studio-primary-ink\)/);
   assert.match(frontendCss, /\.status\.failed,[\s\S]*var\(--studio-danger\)/);
   assert.match(frontendCss, /--mantine-color-dimmed:\s*var\(--studio-muted\)/);
+  assert.match(frontendCss, /\.studio-version-summary\s*\{[^}]*linear-gradient/s);
+  assert.match(frontendCss, /\.studio-version-number\s*\{[^}]*font-variant-numeric:\s*tabular-nums/s);
+  assert.match(frontendCss, /\.studio-cli-installation-list\s*\{[^}]*border:/s);
+  assert.match(frontendCss, /\.studio-cli-installation \+ \.studio-cli-installation\s*\{[^}]*border-top/s);
+  assert.match(frontendCss, /\.studio-cli-row-status::before\s*\{[^}]*border-radius:\s*999px/s);
+  assert.match(frontendCss, /\.studio-cli-table\s*\{[^}]*container-type:\s*inline-size/s);
+  assert.match(frontendCss, /\.studio-cli-table-head\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1\.8fr\) minmax\(110px, 0\.7fr\) minmax\(230px, 1\.1fr\)/s);
+  assert.match(frontendCss, /\.studio-cli-installation\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1\.8fr\) minmax\(110px, 0\.7fr\) minmax\(230px, 1\.1fr\)[^}]*padding:\s*15px 4px/s);
+  assert.match(frontendCss, /\.studio-cli-col-actions\s*\{[^}]*justify-content:\s*flex-end/s);
+  assert.match(frontendCss, /\.studio-cli-version-state\[data-tone="warning"\]\s*\{[^}]*var\(--studio-warning\)/s);
+  assert.match(frontendCss, /@container \(max-width: 680px\)[\s\S]*\.studio-cli-table-head[\s\S]*display:\s*none/);
+  assert.match(frontendCss, /@container \(max-width: 380px\)[\s\S]*\.studio-cli-col-version[\s\S]*grid-column:\s*1/);
+  assert.doesNotMatch(frontendCss, /\.studio-cli-active|\.studio-cli-update-state|\.studio-cli-detail|\.studio-cli-row-side|\.studio-cli-actions/);
+  assert.doesNotMatch(settingsAboutSource, /安装路径　|studio-cli-active|studio-cli-update-state|studio-cli-row-side|studio-cli-row-main/);
+  assert.match(settingsAboutSource, /className="studio-cli-table-head"/);
+  assert.match(settingsAboutSource, /className="studio-cli-col-version"/);
+  assert.match(settingsAboutSource, /<Menu position="bottom-end" withinPortal keepMounted>/);
+  assert.match(settingsAboutSource, /row\.kind === "npm" && row\.managed && report\.supported[\s\S]*<Menu\.Item color="red"[\s\S]*?>卸载<\/Menu\.Item>/);
+  assert.match(settingsAboutSource, /className="studio-cli-path" title=\{row\.path\}/);
+  assert.match(frontendCss, /\.recent-updates-actions\s*\{[^}]*border-top/s);
+  assert.match(workspaceCss, /\.general-settings-page\s*\{[^}]*max-width:\s*1080px/s);
+  assert.match(workspaceCss, /\.settings-body-page\s*\{[^}]*max-width:\s*1080px/s);
+  assert.match(workspaceCss, /\.settings-manual-page\s*\{[^}]*max-width:\s*860px/s);
+  assert.match(workspaceCss, /\.general-setting-row\s*\{[^}]*min-height:\s*60px/s);
+  assert.match(workspaceCss, /\.settings-section-toolbar\s*\{[^}]*justify-content:\s*space-between/s);
+  assert.match(workspaceCss, /\.workspace-rail-update-dot\s*\{[^}]*background:\s*var\(--mantine-color-red-6\)/s);
+  assert.match(workspaceCss, /\.settings-update-dot\s*\{[^}]*background:\s*var\(--mantine-color-red-6\)/s);
+  assert.match(workspaceClientSource, /onUpdateAvailableChange=\{setSettingsUpdateAvailable\}/);
+  assert.match(workspaceClientSource, /checkDesktopAppUpdate\(\)/);
+  assert.match(readFileSync("apps/studio-web/src/features/workspaces/WorkspaceSettingsView.tsx", "utf8"), /if \(updateStatusSettled\) onUpdateAvailableChange\?\.\(updateAvailable\)/);
   assert.match(frontendCss, /\.mantine-Tabs-tab\[data-active\][^{]*\{[^}]*color:\s*var\(--studio-primary-ink\)/s);
   assert.match(frontendCss, /\.mantine-Tabs-tab:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--studio-primary-ink\)/s);
   assert.match(frontendCss, /\.status\.current,[\s\S]*\.status\.running\s*\{[^}]*color:\s*var\(--studio-primary-ink\)/s);
@@ -544,7 +659,7 @@ test("Studio silver components map update and status semantics", () => {
   assert.match(integrationsSource, /refreshing=\{refreshBusy\}/);
   assert.match(integrationsSource, /refreshing \? "检查中" : skillTargetStatusLabel\(row\.skill\.status\)/);
   assert.doesNotMatch(integrationsSource, /commandStatusLabel|commandLine\.status/);
-  assert.match(settingsAboutSource, /function commandLineStatusColor[\s\S]*state\.status === "error"\) return "red"/);
+  assert.match(settingsAboutSource, /action="refresh-cli-status"/);
   assert.match(settingsAboutSource, /function desktopStatusColor[\s\S]*state\.status === "error"\) return "red"/);
   assert.match(settingsAboutSource, /state\.status === "error" \? <Alert color="red"/);
   assert.doesNotMatch(settingsAboutSource, /combinedUpdateStatus|overallStatus/);
@@ -799,7 +914,9 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.match(settings, /data-studio-section="settings-desktop-app"/);
   assert.match(settings, /AgentMesh CLI/);
   assert.match(settings, /桌面应用/);
-  assert.equal((settings.match(/data-studio-action="refresh-version-update"/g) ?? []).length, 1);
+  assert.equal((settings.match(/data-studio-action="refresh-desktop-update"/g) ?? []).length, 1);
+  assert.equal((settings.match(/data-studio-action="refresh-cli-status"/g) ?? []).length, 1);
+  assert.doesNotMatch(settings, /data-studio-action="refresh-version-update"/);
   assert.equal((settings.match(/aria-live="polite"/g) ?? []).length, 0);
   assert.doesNotMatch(settings, /运行时版本|当前入口|最低写入版本|最后更新时间/);
   assert.doesNotMatch(settings, /studio-compatibility-card|data-studio-section="settings-update"|data-studio-section="desktop-app-updater"/);
@@ -810,9 +927,8 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.doesNotMatch(settings, /最后写入方|Codex（codex） · 运行时 0\.1\.8/);
   assert.match(settings, /当前版本/);
   assert.match(settings, /最新版本/);
-  assert.match(settings, /安装路径/);
+  assert.match(settings, /title="\/usr\/local\/bin\/agentmesh"/);
   assert.match(settings, /\/usr\/local\/bin\/agentmesh/);
-  // The action moved beside the status badge, so the label is short.
   assert.match(settings, /mantine-Button-label">安装 App 版本</);
   assert.doesNotMatch(settings, /更新命令行工具|重新安装命令行工具/);
   assert.doesNotMatch(settings, /npm install -g|agentmesh-0\.1\.9\.tgz|AgentMesh_0\.1\.9_aarch64\.dmg|桌面端下载/);
@@ -1015,6 +1131,8 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.match(settingsResources, /orientation="vertical"|data-orientation="vertical"/);
   assert.match(settingsResources, /data-studio-section="settings-resource-workspace"/);
   assert.match(settingsResources, /data-studio-section="react-catalog-pilot"/);
+  assert.match(renderSettingsView("about", undefined, true), /settings-update-dot[^>]*aria-label="有可用更新"/);
+  assert.doesNotMatch(renderSettingsView("about"), /settings-update-dot/);
   const settingsGeneral = renderSettingsView("general");
   assert.match(settingsGeneral, /data-studio-section="settings-general-workspace"/);
   assert.match(settingsGeneral, /data-studio-section="general-settings"/);
@@ -1038,8 +1156,10 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.match(settingsAdvanced, /保存高级设置/);
   assert.doesNotMatch(settingsAdvanced, /当前生效/);
   const advancedSettingsSource = readFileSync(path.resolve("apps/studio-web/src/features/settings/AdvancedSettingsPanel.tsx"), "utf-8");
-  assert.match(advancedSettingsSource, /<Tabs[\s\S]*value=\{advancedTab\}[\s\S]*keepMounted[\s\S]*keepMountedMode="display-none"[\s\S]*data-studio-section="advanced-settings-tabs"/);
-  assert.match(advancedSettingsSource, /meta=\{t\(ADVANCED_TAB_META\[advancedTab\]\)\}/);
+  assert.match(advancedSettingsSource, /className="settings-section-toolbar" data-studio-section="advanced-settings-tabs"/);
+  assert.match(advancedSettingsSource, /className="settings-section-title">\{t\("userDefaults"\)\}/);
+  assert.match(advancedSettingsSource, /meta=\{t\("advancedUserMeta"\)\}/);
+  assert.doesNotMatch(advancedSettingsSource, /<Tabs|setAdvancedTab|ADVANCED_TAB_META|advancedTab/);
   assert.doesNotMatch(advancedSettingsSource, /advanced-stage-defaults-tab|advanced-fallback-tab|advanced-default-agents-select/);
   assert.match(advancedSettingsSource, /function sanitizeIntegerText\(value: string\): string/);
   assert.match(advancedSettingsSource, /return value\.replace\(\/\\D\/g, ""\);/);
@@ -1646,6 +1766,7 @@ function renderSettingsAboutPanel(
   commandLineTool: unknown = {
     state: { status: "ready", report: integrationsFixture().command_line_tool },
     onInstall: async () => {},
+    onRefresh: async () => {},
   },
   desktopAutoUpdate?: unknown,
   cliAutoCheck?: unknown,
@@ -1675,10 +1796,11 @@ function renderAgentIntegrationsPanel(state: AgentIntegrationsState): string {
   }));
 }
 
-function renderSettingsView(initialTab: SettingsTabId, header?: React.ReactNode | ((tab: SettingsTabId) => React.ReactNode)): string {
+function renderSettingsView(initialTab: SettingsTabId, header?: React.ReactNode | ((tab: SettingsTabId) => React.ReactNode), updateAvailable = false): string {
   return renderStudioElement(React.createElement(SettingsView, {
     initialTab,
     header,
+    updateAvailable,
     general: {
       state: { status: "ready", settings: DEFAULT_STUDIO_GENERAL_SETTINGS },
       onSave: async (patch) => ({ ...DEFAULT_STUDIO_GENERAL_SETTINGS, ...patch }),
@@ -2174,6 +2296,14 @@ function integrationsFixture(): Extract<AgentIntegrationsState, { status: "ready
       path: "/usr/local/bin/agentmesh",
       source: "path",
       app_managed: false,
+      launcher_path: "/home/x/.local/bin/agentmesh",
+      launcher_blocked: false,
+      path_shadowed: false,
+      shell_verified: true,
+      installations: [{
+        id: "npm", kind: "npm", path: "/usr/local/bin/agentmesh", managed: true,
+        version: "0.1.9", active: true, latest_version: "0.1.10", update_available: true,
+      }],
       installed_version: "0.1.9",
       latest_version: "0.1.10",
       status: "update_available",
@@ -2454,12 +2584,16 @@ test("settings header follows the selected tab", () => {
 test("recent updates expose concise release entries and link to the latest GitHub release", () => {
   assert.equal(recentReleaseUrl("1.0.14"), "https://github.com/jinhx128/agentmesh/releases#release-v1.0.14");
   assert.ok(RECENT_UPDATES.length >= 3);
-  assert.equal(RECENT_UPDATES[0]?.version, "2.1.0");
+  assert.deepEqual(RECENT_UPDATES.slice(0, 3).map(release => release.version), ["2.1.1", "2.1.0", "2.0.0"]);
+  assert.ok(RECENT_UPDATES[1]?.items.length);
+  assert.equal(recentReleaseUrl("2.0.0"), "https://github.com/jinhx128/agentmesh/releases#release-v2.0.0");
   assert.equal(recentReleaseUrl("2.1.0"), "https://github.com/jinhx128/agentmesh/releases#release-v2.1.0");
-  const html = renderStudioElement(React.createElement(RecentUpdatesButton, { latestVersion: "2.1.0" }));
+  const html = renderStudioElement(React.createElement(RecentUpdatesButton, { latestVersion: "2.1.1" }));
   assert.match(html, /更新日志/);
   const source = readFileSync("apps/studio-web/src/features/settings/RecentUpdatesButton.tsx", "utf8");
   assert.match(source, /#release-v/);
+  assert.match(source, /size=\{580\}/);
+  assert.match(source, /recent-updates-actions/);
   assert.match(source, /查看完整内容/);
   assert.match(source, /知道了/);
 });

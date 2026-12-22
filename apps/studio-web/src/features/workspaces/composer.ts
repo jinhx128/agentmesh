@@ -1,6 +1,6 @@
 import type { ConversationCommand, ConversationView } from "@agentmesh/sdk";
 
-export const conversationSlashCommands = ["进度", "先出方案", "暂停", "继续", "取消", "重试", "邀请", "主"] as const;
+export const conversationSlashCommands = ["进度", "先出方案", "暂停", "取消", "重试", "邀请", "主"] as const;
 export const everyoneMention = "所有人";
 export function allowsEveryoneMention(text: string, messageOnly = false): boolean {
   const command = /^\/(\S+)/.exec(text.trimStart())?.[1];
@@ -87,15 +87,13 @@ export function parseConversationComposer(text: string, value: ConversationView,
     if (!options.retryMessageId) throw new Error("请先打开失败消息的投递证据");
     return { type: "command", command: { kind: "retry", messageId: options.retryMessageId } };
   }
-  if (command === "暂停" || command === "继续" || command === "取消") {
+  if (command === "暂停" || command === "取消") {
     const candidates = (value.executions ?? []).filter(e => !["completed", "failed", "cancelled"].includes(e.state)
       && (!mentioned.length || mentioned.includes(e.ownerParticipantId)) && (!options.executionId || e.id === options.executionId));
     if (command !== "取消" && !options.executionId && !mentioned.length && !rest) return { type: "command", command: { kind: command === "暂停" ? "pause" : "resume" } };
     if (candidates.length !== 1) throw new Error("请在原消息旁选择要操作的执行记录，避免影响其他请求。");
-    const execution = candidates[0], action = command === "暂停" ? "pause" : command === "继续" ? "resume" : "cancel";
-    if (action === "resume" && execution.waitingReason === "budget") throw new Error("执行额度已用尽，请在原消息旁明确增加额度后继续。");
-    if (action === "resume" && rest && attachmentIds.length) throw new Error("补充这条请求暂只支持文字，请在原消息旁补充后继续。");
-    return { type: "command", command: { kind: "execution.control", executionId: execution.id, action, expectedExecutionRevision: execution.revision, ...(action === "resume" && rest ? { text: rest } : {}) },
+    const execution = candidates[0], action = command === "暂停" ? "pause" : "cancel";
+    return { type: "command", command: { kind: "execution.control", executionId: execution.id, action, expectedExecutionRevision: execution.revision },
       ...(action === "cancel" ? { confirm: "取消这条请求及其子调用，已产生的文件变更和执行证据会保留。" } : {}) };
   }
   // Older draft prefixes remain message shortcuts; they never create a product work object.

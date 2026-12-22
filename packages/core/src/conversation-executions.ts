@@ -8,10 +8,17 @@ export const ConversationManualCloseSchema = z.strictObject({ requestId: Id, clo
 /** Auto-participation may involve at most this many distinct members besides the coordinator. */
 export const AUTO_PARTICIPATION_MAX_MEMBERS = 4;
 
+export const ConversationPauseCheckpointSchema = z.strictObject({
+  turnId: Id, participantId: Id, inputMessageIds: z.array(Id).max(1000), delegationId: Id.optional(), reviewTask: z.boolean().optional(),
+  closing: z.boolean().optional(), disposition: z.boolean().optional(), continuationMessageId: Id.optional(), toolResults: z.array(z.unknown()).max(200).optional(),
+});
+
 /** Runtime receipts for a message and its child calls, without a product task model. */
 export const ConversationExecutionSchema = z.strictObject({
   id: Id, rootMessageId: Id, ownerParticipantId: Id, revision: Revision,
   state: z.enum(["active", "waiting", "paused", "completed", "failed", "cancelled"]),
+  /** Audit-only root execution retired by an in-place edit before the provider accepted a prompt. */
+  superseded: z.boolean().optional(),
   waitingReason: z.enum(["user", "budget"]).optional(),
   budget: z.strictObject({ calls: Revision, maxCalls: z.number().int().positive(), elapsedMs: Revision, maxDurationMs: z.number().int().positive(),
     /** Wall-clock time is charged up to here, so calls running side by side are charged once. */
@@ -41,6 +48,9 @@ export const ConversationExecutionSchema = z.strictObject({
   participationOmitted: z.array(Id).max(32).optional(),
   pendingControl: z.enum(["pause", "cancel"]).optional(),
   suspendedState: z.enum(["active", "waiting"]).optional(),
+  /** A pause records what would be needed to continue, but creates no runnable message until
+   * the user explicitly resumes the conversation. */
+  pauseCheckpoints: z.array(ConversationPauseCheckpointSchema).max(32).optional(),
   manualClose: ConversationManualCloseSchema.optional(),
 });
 export type ConversationExecution = z.infer<typeof ConversationExecutionSchema>;

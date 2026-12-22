@@ -1,3 +1,4 @@
+import type { CliAction, CliInventory } from "@agentmesh/core";
 import type { StudioApiClient, StudioApiJsonResponse } from "./client.js";
 
 export type AgentMeshSkillTarget = "codex" | "antigravity" | "opencode" | "claude";
@@ -14,18 +15,12 @@ export interface StudioIntegrationsReport {
   schema_version: 1;
   entrypoint: string;
   workspace: string;
-  command_line_tool: {
+  command_line_tool: CliInventory & {
     supported: boolean;
     package_name: "@jinhx128/agentmesh";
     installed: boolean;
-    path?: string;
     source: ProviderCliResolutionSource;
-    /** True when the PATH-visible command is the shim AgentMesh.app installed. */
     app_managed: boolean;
-    installed_version: string;
-    latest_version: string;
-    status: "missing" | "current" | "update_available" | "unknown";
-    diagnostics: string[];
   };
   provider_clis: {
     tools: StudioProviderCliToolReport[];
@@ -57,9 +52,10 @@ export interface StudioSkillTargetReport {
   hint?: string;
 }
 
-export interface InstallCommandLineToolResponse extends StudioIntegrationsReport {
+export interface InstallCommandLineToolResponse {
+  command_line_tool: StudioIntegrationsReport["command_line_tool"];
   operation: {
-    tool: "app";
+    tool: "app" | "npm";
     path: string;
     active: boolean;
     uninstalled?: boolean;
@@ -76,9 +72,12 @@ export interface InstallAgentSkillsResponse extends StudioIntegrationsReport {
   }>;
 }
 
-export interface InstallCommandLineToolRequest {
-  /** "install" (default) writes the app shim; "uninstall" removes it when the app owns it. */
-  action?: "install" | "uninstall";
+export type InstallCommandLineToolRequest = CliAction;
+
+export function loadCommandLineTool(client: StudioApiClient, checkCli: boolean) {
+  return client.getJson<StudioIntegrationsReport["command_line_tool"]>(
+    "/api/desktop/integrations/command-line-tool?checkCli=" + checkCli,
+  );
 }
 
 export interface InstallAgentSkillsRequest {

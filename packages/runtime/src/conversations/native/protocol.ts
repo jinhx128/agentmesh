@@ -21,11 +21,18 @@ export interface WorkerStart {
   /** The member's private state directory, when launched by the runner. */
   state?: string;
   session: { mode: "fresh" | "resume"; sessionId: string };
+  /** AgentMesh-owned generation and any native history that must be removed before this prompt. */
+  contextGeneration?: number;
+  historyRecovery?: { id: string; strategy: "revert" | "rebuild"; beforeTurnId?: string };
+  /** A pause-time new message must not wake a provider-owned goal from an older paused request. */
+  suppressGoalContinuation?: boolean;
   level: ConversationPermissionMode;
   /** Ask the person before each change or command instead of deciding by the level alone. */
   confirm: boolean;
   prompt: string;
   images?: ConversationImage[];
+  /** Full valid context used only if a pending Codex revert must fall back to a new thread. */
+  fallbackPrompt?: string; fallbackImages?: ConversationImage[];
   /** Environment for the CLI process. */
   env: Record<string, string>;
   /** Tool-specific settings computed by the launcher. */
@@ -50,12 +57,14 @@ export interface ApprovalRequest { id: string; kind: "command" | "edit" | "other
 export type WorkerUsage = { inputTokens: number; cachedTokens?: number; outputTokens?: number; contextWindow?: number; spentInputTokens?: number; spentOutputTokens?: number; spendUnknown?: boolean };
 export type WorkerEvent =
   | { event: "agentmesh.session"; sessionId: string }
+  | { event: "agentmesh.tool.started"; tool: { kind: ConversationToolCall["kind"]; title: string } }
   | ({ event: "agentmesh.approval" } & ApprovalRequest)
   | { event: "agentmesh.approval.closed"; id: string }
   | ({ event: "agentmesh.question" } & QuestionRequest)
   | { event: "agentmesh.question.closed"; id: string }
   | { event: "agentmesh.usage"; usage: WorkerUsage }
-  | { event: "agentmesh.outcome"; sessionId?: string; text: string; tools: ConversationToolCall[]; failure?: string; promptSent?: boolean; usage?: WorkerUsage }
+  | { event: "agentmesh.outcome"; sessionId?: string; text: string; tools: ConversationToolCall[]; failure?: string; promptSent?: boolean; usage?: WorkerUsage;
+      nativeTurnId?: string; historyRecoveryId?: string; historyFallback?: "rebuild"; }
   | { event: "rpc_error"; message: string };
 
 /** A worker line, or undefined for anything that is not one. */

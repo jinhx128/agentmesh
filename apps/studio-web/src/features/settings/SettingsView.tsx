@@ -1,6 +1,5 @@
 import {
   Group,
-  Indicator,
   Tabs,
   Text,
 } from "@mantine/core";
@@ -118,11 +117,12 @@ export function SettingsView({
             >
               <span className="settings-tab-label">
                 <SettingsTabIcon id={tab.id} />
-                {tab.id === "about" && updateAvailable ? (
-                  <Indicator color="red" size={7} offset={-4} position="top-end">
-                    {t(tab.labelKey)}
-                  </Indicator>
-                ) : t(tab.labelKey)}
+                <span className={tab.id === "about" && updateAvailable ? "settings-tab-with-update" : undefined}>
+                  {t(tab.labelKey)}
+                  {tab.id === "about" && updateAvailable ? (
+                    <span className="settings-update-dot" role="img" aria-label="有可用更新" />
+                  ) : null}
+                </span>
               </span>
             </Tabs.Tab>
           ))}

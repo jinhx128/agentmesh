@@ -32,7 +32,7 @@ export const ConversationMessageSchema = z.strictObject({
   /** Messages the runtime itself writes: a read result repeats records one member asked for. */
   runtime: z.enum(["read-result"]).optional(),
   retryOfExecutionId: Id.optional(), executionId: Id.optional(), delegationId: Id.optional(),
-  messageRevision: Revision.optional(), revisionOf: Id.optional(), supersededBy: Id.optional(),
+  messageRevision: Revision.optional(), dispatchOrder: Revision.optional(), revisionOf: Id.optional(), supersededBy: Id.optional(),
   previousVersions: z.array(z.strictObject({ revision: Revision, text: z.string().min(1).max(65536), addressedParticipantIds: z.array(Id).max(32), attachmentIds: z.array(Id).max(100), revisedAt: z.string().datetime() })).max(32).optional(),
   intentKind: z.enum(["chat", "work.create", "work.update", "control", "clarify"]).optional(),
   intentStatus: z.enum(["pending", "classifying", "classified", "needs_user_choice", "failed"]).optional(), intentProposal: ConversationIntentProposalSchema.optional(),

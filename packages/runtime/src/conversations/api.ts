@@ -32,11 +32,12 @@ import {handleExecutionApi}from"../workspaces/execution-api.js";
 import {handleWorkspaceGit}from"../workspaces/git-api.js";
 import { purgeConversationData } from "./purge.js";
 import { changeQueuedMessage } from "./message-queue.js";
-import { editableMessageId, lastUserMessage, messageRevisionStatus, reviseMessage } from "./message-revisions.js";
+import { editableMessageId, lastUserMessage, messageRevisionStatus, reviseMessage, revisionImpact } from "./message-revisions.js";
 import { conversationProfileFailure } from "./profile-validation.js";
 import { assertDirectoryIdentity } from '../workspaces/identity.js';
 import { pinPermissionRoot, requireFullAccessConfirmation, resetPermissionModesForRoot, setPermissionMode } from "./permission-settings.js";
 import { activityActor, activityNotice, activitySnapshot, conversationTimeline, recentConversationActivity } from "./activity.js";
+import { grantMessageDispatch, revokeDispatchGrants } from "./dispatch-grants.js";
 
 function json(response: ServerResponse, status: number, value: unknown) {
   response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify(value));
@@ -108,7 +109,8 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     const limit = maxBytes + extraBytes - (reserveControlSpace ? Math.min(64 * 1024, Math.floor(maxBytes / 4)) : 0);
     if (Buffer.byteLength(JSON.stringify(conversation)) > limit) throw new ApiError(413, "CONVERSATION_LIMIT_REACHED");
   };
-  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, primaryCoordination: conversation.primaryCoordination ?? false, coordinatorAutoParticipation: conversation.coordinatorAutoParticipation ?? false, rebindOnRouteChange: generalSettings().rebindOnRouteChange, lastUserMessageId: lastUserMessage(conversation)?.id ?? null, editableMessageId: editableMessageId(conversation), messageRevisionStatus: messageRevisionStatus(conversation), capabilities: { routingVersions: [1, 2], messageRevisions: true }, sessionDecisions: sessionDecisionViews(conversation), primaryChange: primaryChangeStatus(conversation),
+  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, primaryCoordination: conversation.primaryCoordination ?? false, coordinatorAutoParticipation: conversation.coordinatorAutoParticipation ?? false, rebindOnRouteChange: generalSettings().rebindOnRouteChange, lastUserMessageId: lastUserMessage(conversation)?.id ?? null, editableMessageId: editableMessageId(conversation), messageRevisionStatus: messageRevisionStatus(conversation),
+    messageRevisionImpacts: Object.fromEntries(messageRevisionStatus(conversation).editableMessageIds.map(id => [id, revisionImpact(conversation, id)]).filter(([, impact]) => !!impact)), capabilities: { routingVersions: [1, 2], messageRevisions: true }, sessionDecisions: sessionDecisionViews(conversation), primaryChange: primaryChangeStatus(conversation),
     requestClosures: [...(conversation.executions ?? []).filter(e => !e.manualClose && !["completed", "cancelled"].includes(e.state)).map(e => ({ executionId: e.id, expectedRequestRevision: e.revision, messageId: e.rootMessageId, ...requestCloseStatus(conversation, { executionId: e.id }, store.root) })),
       ...(conversation.work ?? []).filter(w => !w.manualClose && !["completed", "cancelled"].includes(w.goal.state)).map(w => ({ workItemId: w.goal.id, expectedRequestRevision: w.goal.revision, messageId: w.authority.originMessageId, ...requestCloseStatus(conversation, { workItemId: w.goal.id }, store.root) }))].map(({ turnProofs: _proofs, ...safe }) => safe),
     ...(conversation.transport ? { transport: { queue: conversation.transport.queue,
@@ -157,13 +159,14 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     const page = all.slice(cursor, cursor + limit);
     return { events: page, nextCursor: page.at(-1)?.sequence ?? cursor, hasMore: cursor + page.length < all.length };
   };
-  const update = <T>(workspaceId: string, conversationId: string, operation: (value: Conversation) => T, kind: string, payload: Record<string, unknown> = {}): Promise<T> => serialize(async () => {
+  const update = <T>(workspaceId: string, conversationId: string, operation: (value: Conversation) => T, kind: string | ((value: Conversation) => string), payload: Record<string, unknown> = {}): Promise<T> => serialize(async () => {
     const value = read(workspaceId, conversationId), revision = value.revision, before = activitySnapshot(value), states = executionStateSnapshot(value);
     const previousRoot = value.executionRoot;
     const result = operation(value);
     if (previousRoot !== value.executionRoot) resetPermissionModesForRoot(value, previousRoot);
     const cause = typeof payload.messageId === "string" ? payload.messageId : typeof payload.turnId === "string" ? value.turns?.find(t => t.id === payload.turnId)?.messageId : undefined;
-    if (value.transport) append(value.transport, kind, null, { ...payload, conversationState: value.state, controlState: value.pendingControl?.state ?? null, executionStates: executionStateChanges(value, states, cause) }, activityNotice(value, before, kind, "runtime"));
+    const resolvedKind = typeof kind === "function" ? kind(value) : kind;
+    if (value.transport) append(value.transport, resolvedKind, null, { ...payload, conversationState: value.state, controlState: value.pendingControl?.state ?? null, executionStates: executionStateChanges(value, states, cause) }, activityNotice(value, before, resolvedKind, "runtime"));
     value.revision++; assertBound(value, false, recoveryBytes); await save(value, revision); return result;
   });
   return {
@@ -175,7 +178,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     inboxRange: (workspaceId: string, conversationId: string, after: number, through: number) =>
       inbox.get(JSON.stringify([workspaceId, conversationId]))?.incoming.filter(n => n > after && n <= through),
     snapshot: () => serialize(async () => store.list()),
-    update<T>(workspaceId: string, conversationId: string, operation: (value: Conversation) => T, kind: string, payload: Record<string, unknown> = {}): Promise<T> {
+    update<T>(workspaceId: string, conversationId: string, operation: (value: Conversation) => T, kind: string | ((value: Conversation) => string), payload: Record<string, unknown> = {}): Promise<T> {
       return update(workspaceId, conversationId, operation, kind, payload);
     },
     purgeConversation(workspaceId: string, conversationId: string): Promise<void> {
@@ -579,9 +582,10 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             }
             task.reviewerId=command.reviewerParticipantId;task.state="in_review";task.acceptance=null;task.revision++;work.taskInputs[task.id].dispatchMessageId=null;
           } else if (command.kind === "intent.submit") {
-            if (value.pendingControl?.kind === "delete") throw new ApiError(409, "CONVERSATION_DELETING");
+            if (value.pendingControl) throw new ApiError(409, value.pendingControl.kind === "delete" ? "CONVERSATION_DELETING" : "CONTROL_PENDING");
             messageId = randomUUID();
             transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text, ...(command.planOnly ? { planOnly: true } : {}), ...routing!, createdAt: new Date().toISOString(), status: "queued", ...(options.classifyMessages && command.routingVersion === undefined ? { intentStatus: "pending" as const, intentSource: "natural" as const } : {}), attachmentIds: command.attachmentIds ?? [] });
+            if (value.state === "paused") grantMessageDispatch(value, messageId);
           } else if (command.kind === "message.deliver") {
             const target = transport.messages.find(message => message.id === command.messageId);
             if (!target || target.internal || target.senderParticipantId || target.workItemId || !["queued", "needs_user_choice", "failed"].includes(target.status) || !["pending", "needs_user_choice", "failed"].includes(target.intentStatus ?? "")) throw new ApiError(409, "MESSAGE_NOT_AWAITING_DELIVERY");
@@ -805,10 +809,11 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
               sourceRefs: command.grant.sourceRefs ?? [], scopeRevision: value.revision + 1, createdBy: "user", epoch: participant.sessionEpoch });
             value.historyGrants.push(grant);
           } else if (command.kind === "send") {
-            if (value.pendingControl?.kind === "delete") throw new ApiError(409, "CONVERSATION_DELETING");
+            if (value.pendingControl) throw new ApiError(409, value.pendingControl.kind === "delete" ? "CONVERSATION_DELETING" : "CONTROL_PENDING");
             messageId = randomUUID();
             transport.messages.push({ id: messageId, sequence: transport.messages.length + 1, text: command.text,
               ...(command.planOnly ? { planOnly: true } : {}), ...routing!, createdAt: new Date().toISOString(), status: "queued", attachmentIds: command.attachmentIds ?? [], ...(options.classifyMessages && command.routingVersion === undefined ? { intentStatus: "pending" as const, intentSource: "natural" as const } : {}) });
+            if (value.state === "paused") grantMessageDispatch(value, messageId);
           } else if (command.kind === "retry") {
             const message = transport.messages.find(message => message.id === command.messageId);
             if (!message) throw new ApiError(404, "NOT_FOUND");
@@ -820,9 +825,13 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             retryMessageExecution(value, message);
             message.status = "queued";
             message.deliveries = [];
+            if (value.state === "paused") grantMessageDispatch(value, message.executionId ? value.executions?.find(execution => execution.id === message.executionId)?.rootMessageId ?? message.id : message.workItemId ? value.work?.find(work => work.goal.id === message.workItemId)?.authority.originMessageId ?? message.id : message.id);
             messageId = message.id;
           } else {
-            if (command.kind === "pause" || command.kind === "delete") controlState = requestConversationControl(value, command.kind, envelope.requestId);
+            if (command.kind === "pause" || command.kind === "delete") {
+              revokeDispatchGrants(value);
+              controlState = requestConversationControl(value, command.kind, envelope.requestId);
+            }
             else {
               if (value.pendingControl) throw new ApiError(409, "CONTROL_PENDING");
               assertConversationQuiescent(value);

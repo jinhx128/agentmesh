@@ -5,6 +5,9 @@ import { createStudioApiClient } from "../../api/client.js";
 import { unreadKey, UnreadDot, WorkspaceNavigation, type SidebarConversation } from "./WorkspaceNavigation.js";
 import { DetailPanelIcon, FilesPanelIcon, HomeIcon, RecordsIcon, SettingsIcon } from "./WorkspaceIcons.js";
 import { ReplyDisplayPreference } from "./ReplyDisplayPreference.js";
+import { loadCommandLineTool, type StudioIntegrationsReport } from "../../api/integrations.js";
+import { isDesktopPreferencesAvailable, loadDesktopPreferences } from "../../api/desktop-preferences.js";
+import { checkDesktopAppUpdate, isDesktopUpdaterAvailable } from "../../api/desktop-updater.js";
 import { loadStudioGeneralSettings } from "../../api/general-settings.js";
 import { ReplyFocusProvider } from "./ReplyFocus.js";
 import { ConversationTimeline } from "./ConversationTimeline.js";
@@ -130,6 +133,27 @@ export function WorkspaceClient() {
             const next = new Set(base); next.add(id); writeOpenedWorkspaces(next); return next;
         });
     };
+    const [initialCli, setInitialCli] = useState<StudioIntegrationsReport["command_line_tool"]>();
+    const [settingsUpdateAvailable, setSettingsUpdateAvailable] = useState(false);
+    useEffect(() => {
+        if (!isDesktopPreferencesAvailable()) return;
+        let active = true;
+        const loadCli = (checkRegistry: boolean) => {
+            void loadCommandLineTool(client, checkRegistry).then(report => {
+                if (active) setInitialCli(report);
+            }).catch(() => {});
+        };
+        void loadDesktopPreferences().then(preferences => {
+            if (!active) return;
+            loadCli(preferences.auto_check_cli);
+            if (preferences.auto_check_updates && isDesktopUpdaterAvailable()) {
+                void checkDesktopAppUpdate().then(result => {
+                    if (active) setSettingsUpdateAvailable(result.status === "update_available");
+                }).catch(() => {});
+            }
+        }).catch(() => { if (active) loadCli(false); });
+        return () => { active = false; };
+    }, [client]);
     useEffect(() => { void getToolCatalog(client).load(); }, [client]);
     useEffect(() => { void loadStudioGeneralSettings(client).catch(() => {}); }, [client]);
     useEffect(() => {
@@ -543,12 +567,20 @@ export function WorkspaceClient() {
     const compactTitlebar = macTitlebar && !recordsOpen && !settings;
     const topbarTitle = current && !creating ? current.title : "新会话";
     const tocItems = useMemo(() => current && page ? conversationTocItems(current, page.entries, page.messages) : [], [current, page]);
+    const continueAnchor = current?.messageRevisionStatus?.continueMessageId;
+    const legacyContinueAnchor = page?.messages.find(message => !message.senderParticipantId && !message.internal && !message.supersededBy
+      && (message.status === "queued" || current?.executions?.some(execution => execution.state === "paused" && execution.rootMessageId === message.id)))?.id;
+    const visibleContinue = !!page && !!current && current.state === "paused" && (continueAnchor ? page.messages.some(message => message.id === continueAnchor) : !!legacyContinueAnchor);
+    const showContinueFallback = !!page && !!current && current.state === "paused" && !visibleContinue
+      && (!!continueAnchor || current.messageRevisionStatus?.continueMessageId === undefined);
     const homeView = creating ? createView
                 : current ? <ReplyFocusProvider key={draftKey}><ReplyDisplayPreference key={draftKey}><Stack className="workspace-conversation">
-        <ConversationHeader onCommand={perform} key={`header:${draftKey}`} infoOpen={compactTitlebar ? infoOpen : undefined} onInfoOpenChange={compactTitlebar ? setInfoOpen : undefined} hideInfoTrigger={compactTitlebar} conversation={current} workspace={workspaces.find(w => w.id === current.workspaceId)} tools={tools} reconnecting={reconnecting} client={client} onAttachment={openAttachment} busy={busy} onResume={() => perform({ kind: "resume" })} onInvite={() => setInvite(true)}>
+        <ConversationHeader onCommand={perform} key={`header:${draftKey}`} infoOpen={compactTitlebar ? infoOpen : undefined} onInfoOpenChange={compactTitlebar ? setInfoOpen : undefined} hideInfoTrigger={compactTitlebar} conversation={current} workspace={workspaces.find(w => w.id === current.workspaceId)} tools={tools} reconnecting={reconnecting} client={client} onAttachment={openAttachment} busy={busy} onInvite={() => setInvite(true)}>
           <MemberActions conversation={current} client={client} onCommand={perform}/>
         </ConversationHeader>
-        <ConversationQueueNotice conversation={current} reconnecting={reconnecting}/>
+        <ConversationQueueNotice conversation={current} reconnecting={reconnecting} continueBusy={busy}
+          showContinue={showContinueFallback}
+          onContinue={() => perform({ kind: "resume" })}/>
         <ActivePermissionNotice conversation={current} disabled={reconnecting || busy} onCommand={perform}/>
         {historyError && <ConversationErrorNotice message={historyError}/>}
         {!page ? <ConversationLoadingBody reconnecting={reconnecting} error={error}/> : <ConversationScrollArea key={`messages:${draftKey}`} tocItems={tocItems} messageIds={[...(page?.entries ?? []).map(entry => entry.type === "message" ? entry.message.id : `system:${entry.event.sequence}`), ...(reconnecting ? ["connection-note"] : []), ...(current.approvals ?? []).filter(a => a.state === "pending").map(a => `approval:${a.id}`), ...(current.questions ?? []).filter(q => q.state === "pending").map(q => `question:${q.id}`)]} followVersion={messageScrollVersion} onEarlier={page?.hasMore ? loadEarlier : undefined}><ConversationTimeline reconnecting={reconnecting} conversation={current} thumbnail={attachmentId => client.getJson<{ mimeType: string; data: string }>(`/api/v1/conversations/${encodeURIComponent(current.id)}/files?workspaceId=${encodeURIComponent(current.workspaceId)}&operation=thumbnail&attachmentId=${encodeURIComponent(attachmentId)}`)} messages={page?.messages ?? []} onEdit={message => { if (busy || composerUploading) { setError("请先等待当前发送或附件上传完成，再修改消息。"); return; } setRevisionDrafts(value => ({ ...value, [draftKey]: value[draftKey] ?? { message, text: message.text, options: revisionDraftOptions(message) } })); }} entries={page?.entries} onCommand={perform} onChoice={message => { const work = current.work?.find(w => w.goal.id === message.intentProposal?.targetWorkItemId); if (!work)
@@ -559,12 +591,12 @@ export function WorkspaceClient() {
         {localProgress && <Alert color="blue">{localProgress}</Alert>}
         {revisionDrafts[draftKey] ? <MessageRevisionComposer active={homeActive} onCoordinationChange={changeCoordination} onAutoParticipationChange={changeAutoParticipation} updatingCoordination={busy} key={`revision:${draftKey}:${revisionDrafts[draftKey]!.message.id}`} client={client} conversation={current} draft={revisionDrafts[draftKey]!} onDraft={draft => setRevisionDrafts(value => value[draftKey]?.message.id === draft.message.id ? { ...value, [draftKey]: draft } : value)} onCancel={() => setRevisionDrafts(value => ({ ...value, [draftKey]: undefined }))} onDone={() => { setRevisionDrafts(value => ({ ...value, [draftKey]: undefined })); setRefreshVersion(value => value + 1); setMessageScrollVersion(value => value + 1); }} onRefresh={() => setRefreshVersion(value => value + 1)}/> : <ConversationComposer active={homeActive} onPermissionCommand={perform} key={draftKey} client={client} conversation={current} text={drafts[draftKey] ?? ""} onText={text => setDrafts(value => ({ ...value, [draftKey]: text }))} options={composerOptions[draftKey] ?? { attachmentIds: [] }} onOptions={options => setComposerOptions(value => ({ ...value, [draftKey]: { ...(value[draftKey] ?? { attachmentIds: [] }), ...options } }))} busy={busy} onUploadBusy={setComposerUploading} onCoordinationChange={changeCoordination} onAutoParticipationChange={changeAutoParticipation} onControl={kind => perform({ kind })} reconnecting={reconnecting} retryMessageId={selectedReceipt && typeof selectedReceipt !== "string" && selectedReceipt.canRetry && selectedReceipt.nextAction !== "check_binding" ? selectedReceipt.messageId : undefined} onSubmit={send}/>}
       </Stack></ReplyDisplayPreference></ReplyFocusProvider> : selected ? <ConversationPending title={conversations.find(item => item.id === selected && item.workspaceId === workspaceId)?.title} reconnecting={reconnecting} error={error}/> : createView;
-    return <><DesktopQuitDialog /><ConversationQuitDialog /><WorkspaceView topbarTitle={topbarTitle} topbarInfo={compactTitlebar && !!current && current.state !== "deleted"} onOpenInfo={() => setInfoOpen(true)} workspaces={workspaces.filter(w => openedWorkspaces?.has(w.id))} workspaceId={workspaceId} conversations={conversations} unread={unread} tools={tools} selected={selected} recordsOpen={recordsOpen} settingsOpen={settings} onWorkspace={id => { setWorkspaceId(id); setCreating(false); }} onDeleteConversation={target => setDeleteTarget({ workspaceId: target.workspaceId, conversationId: target.id, title: target.title })} onRemoveWorkspace={target => setRemoveTarget({ id: target.id, label: target.label, path: target.path })} onSelect={(id, scope) => { resumeAfterOpen(); markWorkspaceOpened(scope ?? workspaceId); if (scope)
+    return <><DesktopQuitDialog /><ConversationQuitDialog /><WorkspaceView topbarTitle={topbarTitle} topbarInfo={compactTitlebar && !!current && current.state !== "deleted"} onOpenInfo={() => setInfoOpen(true)} workspaces={workspaces.filter(w => openedWorkspaces?.has(w.id))} settingsUpdateAvailable={settingsUpdateAvailable || !!initialCli?.installations.some(row => row.update_available)} workspaceId={workspaceId} conversations={conversations} unread={unread} tools={tools} selected={selected} recordsOpen={recordsOpen} settingsOpen={settings} onWorkspace={id => { setWorkspaceId(id); setCreating(false); }} onDeleteConversation={target => setDeleteTarget({ workspaceId: target.workspaceId, conversationId: target.id, title: target.title })} onRemoveWorkspace={target => setRemoveTarget({ id: target.id, label: target.label, path: target.path })} onSelect={(id, scope) => { resumeAfterOpen(); markWorkspaceOpened(scope ?? workspaceId); if (scope)
         setWorkspaceId(scope); setSelected(id); setCreating(false); setSettings(false); setRecordsOpen(false);
         window.dispatchEvent(new CustomEvent("agentmesh:conversation-opened", { detail: { workspaceId: scope ?? workspaceId, conversationId: id } })); }} onCreate={scope => void startCreate(scope)} onHome={() => { setRecordsOpen(false); setSettings(false); }} onRecords={() => { setSettings(false); if (recordsOpen) return; setRecordsOpen(true); if (records === undefined) void showRecords(); }} onSettings={() => { setSettings(value => !value); setRecordsOpen(false); }} busy={busy} error={error} inlineConnection={!settings && !recordsOpen && !creating && !!selected} panelFocus={attachmentFocus} panelKey={current && !creating ? JSON.stringify([current.workspaceId, current.id, current.executionRootId]) : undefined} panel={!creating && current ? (onOpenFile, active) => <WorkspaceFilesPanel client={client} conversation={current} active={active} connectionVersion={connectionVersion} onConnectionError={failure => { interrupted.current = true; setError(errorText(failure)); }} focusAttachment={attachmentFocus} onAttachmentOpened={() => setAttachmentFocus(undefined)} onOpenFile={onOpenFile} onReference={id => { setComposerOptions(value => { const before = value[draftKey] ?? { attachmentIds: [] }; return { ...value, [draftKey]: { ...before, attachmentIds: [...new Set([...before.attachmentIds, id])] } }; }); setRefreshVersion(v => v + 1); }}/> : undefined}>
       <div className="workspace-page-panel" hidden={recordsOpen || settings}>{homeView}</div>
       {(recordsOpen || records !== undefined) && <div className="workspace-page-panel" hidden={!recordsOpen || settings}><div className="workspace-record-page">{recordsTab === "recovery" ? <RecoveryCenter client={client} modeTabs={recordsModeTabs} visible={recordsOpen && !settings && recordsTab === "recovery"}/> : <WorkspaceActivityRecords modeTabs={recordsModeTabs} loading={recordsLoading && !records?.length} error={recordsError} onRefresh={refreshRecords} client={client} records={records ?? []} onDeleted={deleted => { setRecords(current => current?.filter(item => !(item.id === deleted.id && item.kind === deleted.kind && item.workspaceId === deleted.workspaceId))); }} onOpenConversation={(workspaceId, conversationId) => { resumeAfterOpen(); markWorkspaceOpened(workspaceId); setWorkspaceId(workspaceId); setSelected(conversationId); setRecordsOpen(false); }}/>}</div></div>}
-      {settings && <div className="workspace-page-frame workspace-settings-frame"><WorkspaceSettingsView client={client}/></div>}
+      {settings && <div className="workspace-page-frame workspace-settings-frame"><WorkspaceSettingsView client={client} initialCli={initialCli} onCliReport={setInitialCli} onUpdateAvailableChange={setSettingsUpdateAvailable}/></div>}
   </WorkspaceView>
     <InviteMember opened={invite && !!current} client={client} workspaceId={workspaceId} conversation={current} onClose={() => setInvite(false)} onDone={() => { setInvite(false); setRefreshVersion(value => value + 1); }}/>
     {deleteTarget && <DeleteConversationDialog key={conversationDraftKey(deleteTarget.workspaceId, deleteTarget.conversationId)} client={client} target={deleteTarget} onClose={() => setDeleteTarget(undefined)} onResult={receipt => {
@@ -595,9 +627,11 @@ export function WorkspaceClient() {
         }}>{controlTarget?.action === "accept" ? "确认采纳此成果" : "确认取消此工作"}</Button></Group></Stack></Modal>
   </>;
 }
-export function WorkspaceView({ workspaces, workspaceId, conversations, unread, selected, onSelect, onDeleteConversation, onRemoveWorkspace, onCreate, onHome, onRecords, onSettings, recordsOpen, settingsOpen, busy, error, inlineConnection, children, panel, panelKey, panelFocus, toolbarAction, topbarTitle, topbarInfo, onOpenInfo }: {
+export function WorkspaceView({ workspaces, workspaceId, conversations, unread, selected, onSelect, onDeleteConversation, onRemoveWorkspace, onCreate, onHome, onRecords, onSettings, recordsOpen, settingsOpen, settingsUpdateAvailable, busy, error, inlineConnection, children, panel, panelKey, panelFocus, toolbarAction, topbarTitle, topbarInfo, onOpenInfo }: {
     /** Which full-page view the rail highlights. */
     recordsOpen?: boolean; settingsOpen?: boolean;
+    /** An available Desktop or npm CLI update is waiting in Settings → About. */
+    settingsUpdateAvailable?: boolean;
     /** The conversation pane shows the reconnect notice in its own timeline. */
     inlineConnection?: boolean;
     unread?: ReadonlyMap<string, number>;
@@ -749,7 +783,7 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, unread, 
             <div className="workspace-rail-top">
                 <button type="button" aria-label="首页" title="首页" aria-pressed={!fullPage} onClick={onHome}><HomeIcon/>{hasUnread && <UnreadDot/>}</button>
                 <button type="button" aria-label="运行记录" title="运行记录" aria-pressed={!!recordsOpen} disabled={busy} onClick={onRecords}><RecordsIcon/>{hasUnread && <UnreadDot/>}</button>
-                <button type="button" aria-label="设置与使用手册" title="设置与使用手册" aria-pressed={!!settingsOpen} onClick={onSettings}><SettingsIcon/>{hasUnread && <UnreadDot/>}</button>
+                <button type="button" aria-label="设置与使用手册" title="设置与使用手册" aria-pressed={!!settingsOpen} onClick={onSettings}><SettingsIcon/>{hasUnread && <UnreadDot/>}{settingsUpdateAvailable && <span className="workspace-rail-update-dot" role="img" aria-label="有可用更新"/>}</button>
             </div>
         </nav>
         <main ref={clientRef} className={`workspace-client${resizingNavigation || resizingFiles || resizingPreview ? ' is-resizing-files' : ''}${treeOpen || previewVisible ? ' has-side-panel' : ''}`} style={{ gridTemplateColumns: columns }} data-studio-section="workspace-client" data-compact-titlebar={compactTitlebar || undefined}>

@@ -4,15 +4,16 @@ import { applyWorkControl } from "./work-controls.js";
 import { rollbackSupplementGates } from "./work-status.js";
 
 /** Runs inside the same serialized transaction as classification and member turn claims. */
-export function changeQueuedMessage(value: Conversation, command: Extract<ConversationCommand, { kind: "message.edit" | "message.cancel" }>): void {
+export function changeQueuedMessage(value: Conversation, command: Extract<ConversationCommand, { kind: "message.edit" | "message.cancel" }>, options: { preparedReset?: boolean } = {}): void {
   const message = value.transport?.messages.find(message => message.id === command.messageId);
   if (!message) throw new ConversationControlError(404, "MESSAGE_NOT_FOUND");
   if (value.pendingControl) throw new ConversationControlError(409, "CONTROL_PENDING");
-  if (message.senderParticipantId || message.internal || message.executionId || !["queued", "needs_user_choice", "failed"].includes(message.status)
-    || message.status === "failed" && message.intentStatus !== "failed"
-    || message.deliveries?.length || message.attempts?.length
+  const activeAuditExcluded = !!options.preparedReset;
+  if (message.senderParticipantId || message.internal || (!activeAuditExcluded && message.executionId) || !["queued", "needs_user_choice", "failed"].includes(message.status)
+    || message.status === "failed" && message.intentStatus !== "failed" && !activeAuditExcluded
+    || (!activeAuditExcluded && (message.deliveries?.length || message.attempts?.length))
     || message.classificationAttempts?.some(attempt => attempt.state === "unknown")
-    || value.turns?.some(turn => turn.messageId === message.id || turn.inputMessageIds?.includes(message.id)))
+    || (!activeAuditExcluded && value.turns?.some(turn => turn.messageId === message.id || turn.inputMessageIds?.includes(message.id))))
     throw new ConversationControlError(409, "MESSAGE_ALREADY_STARTED");
   const work = value.work?.find(work => work.goal.id === message.workItemId);
   if (command.kind === "message.edit" && message.intentStatus && work?.authority.originMessageId !== message.id && (message.classificationAttempts?.length ?? 0) >= 8)

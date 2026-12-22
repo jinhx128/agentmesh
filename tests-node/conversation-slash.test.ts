@@ -24,9 +24,10 @@ test("ordinary text, mentions and old draft shortcuts send directly without crea
     assert.equal(parsed.command.text, text);
   }
 });
-test("execution cancellation is explicit, ambiguous targets refuse and budget resume never grants hidden allowance", () => {
+test("execution cancellation is explicit, ambiguous targets refuse and continue is not a second slash entry", () => {
   const cancel = parseConversationComposer("/取消", view); assert.equal(cancel.type, "command");
   if (cancel.type === "command") { assert.ok(cancel.confirm); assert.equal(cancel.command.kind, "execution.control"); }
   assert.throws(() => parseConversationComposer("/取消", { ...view, executions: [...view.executions, { ...view.executions[0], id: "other" }] }), /原消息旁/);
-  assert.throws(() => parseConversationComposer("/继续 @A", { ...view, executions: [{ ...view.executions[0], state: "waiting", waitingReason: "budget" }] }), /明确增加额度/);
+  const continueText = parseConversationComposer("/继续 @A", { ...view, executions: [{ ...view.executions[0], state: "waiting", waitingReason: "budget" }] });
+  assert.equal(continueText.type, "command"); if (continueText.type === "command") assert.equal(continueText.command.kind, "send");
 });

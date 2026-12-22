@@ -32,16 +32,17 @@ import { spawn } from "node:child_process";
 import { isOrdinaryRun, MessageExecutionStatus, sessionDecisionsForExecution } from "../apps/studio-web/src/features/workspaces/MessageExecutionStatus.js";
 import { discoverService } from "../packages/sdk/src/discovery.js";
 
-test("queued user messages remain editable without an inline cancel action", () => {
-  const c: any = { id: "c", workspaceId: "w", title: "queue", state: "active", revision: 1, primaryParticipantId: "a", participants: [{ id: "a", name: "A" }], work: [] };
-  const message: any = { id: "m", text: "queued text", sequence: 1, primaryRevision: 0, addressedParticipantIds: ["a"], status: "queued", intentStatus: "pending" };
-  const render = (m: any) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: c, messages: [m], onCommand: async () => {}, onChoice() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
-  for (const m of [message, { ...message, intentStatus: "classifying" }, { ...message, status: "needs_user_choice", intentStatus: "needs_user_choice" }, { ...message, status: "failed", intentStatus: "failed" }]) {
-    assert.match(render(m), /修改消息/); assert.doesNotMatch(render(m), /取消排队/);
-  }
-  for (const m of [{ ...message, status: "running" }, { ...message, status: "cancelled", intentStatus: "failed" }, { ...message, senderParticipantId: "a" }, { ...message, internal: true }, { ...message, deliveries: [{ state: "starting" }] }, { ...message, attempts: [{ state: "running" }] }, { ...message, classificationAttempts: [{ state: "unknown" }] }]) {
-    assert.doesNotMatch(render(m), /修改消息|取消排队/);
-  }
+test("user messages show modify only when the conversation is safe, without an inline cancel action", () => {
+  const paused: any = { id: "c", workspaceId: "w", title: "queue", state: "paused", revision: 1, primaryParticipantId: "a", participants: [{ id: "a", name: "A" }], work: [],
+    capabilities: { messageRevisions: true }, transport: { queue: { frozen: true, reason: "user" }, messages: [] } };
+  const message: any = { id: "m", text: "queued text", sequence: 1, primaryRevision: 0, addressedParticipantIds: ["a"], status: "queued" };
+  const render = (c: any, m: any) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: c, messages: [m], onCommand: async () => {}, onEdit() {}, onChoice() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
+  assert.match(render(paused, message), /aria-label="修改消息"/);
+  assert.doesNotMatch(render(paused, message), /取消排队/);
+  assert.doesNotMatch(render({ ...paused, state: "active", transport: { queue: { frozen: false, reason: "none" }, messages: [message] } }, message), /aria-label="修改消息"/);
+  assert.doesNotMatch(render(paused, { ...message, senderParticipantId: "a" }), /aria-label="修改消息"/);
+  assert.doesNotMatch(render(paused, { ...message, internal: true }), /aria-label="修改消息"/);
+  assert.doesNotMatch(render(paused, { ...message, status: "unknown" }), /aria-label="修改消息"/);
 });
 
 test("legacy undelivered messages offer direct delivery without classification or a type choice", () => {
@@ -802,6 +803,14 @@ test("the app rail marks all three entries while any conversation has unread rep
   }
   assert.doesNotMatch(view(new Map()), /workspace-unread-dot/);
   assert.doesNotMatch(view(), /workspace-unread-dot/);
+  const updateHtml = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(WorkspaceView, {
+    workspaces: [], conversations: [], tools: [], settingsUpdateAvailable: true,
+    onSelect() {}, onCreate() {},
+  } as any)));
+  const settingsButton = updateHtml.match(/<button[^>]*aria-label="设置与使用手册"[^>]*>[\s\S]*?<\/button>/)?.[0] ?? "";
+  assert.match(settingsButton, /workspace-rail-update-dot/);
+  assert.match(settingsButton, /aria-label="有可用更新"/);
+  assert.doesNotMatch(updateHtml.match(/<button[^>]*aria-label="首页"[^>]*>[\s\S]*?<\/button>/)?.[0] ?? "", /workspace-rail-update-dot/);
 });
 
 test("a finished request puts retry and 查看详情 on one row and does not repeat the member's reason", async () => {

@@ -127,6 +127,28 @@ test("desktop proxy marks forwarded settings requests as desktop entrypoint", as
   } finally { await host?.stop(); await runtime.close(); f.cleanup(); }
 });
 
+test("CLI management is authenticated and stays with the desktop host when the runtime is older", async () => {
+  const api = await load(), f = fixture(); let host: any, forwarded = false;
+  const runtime = await api.runRuntimeService({ directory: f.directory, handler: async (_request: any, response: any) => {
+    forwarded = true;
+    response.writeHead(404); response.end(); return true;
+  } });
+  try {
+    host = await api.startStudioDesktopHost(hostOptions(f));
+    const url = host.serverUrl + "/api/desktop/integrations/command-line-tool?checkCli=false";
+    assert.equal((await fetch(url)).status, 401);
+    assert.equal((await fetch(url, { method: "POST", headers: headers(host), body: "{}" })).status, 403);
+    const invalid = await fetch(url, { method: "POST", headers: headers(host, true), body: '{"action":"switch","path":"bad"}' });
+    assert.equal(invalid.status, 400);
+    const response = await fetch(url, { headers: headers(host) });
+    assert.equal(response.status, 200);
+    const report = await response.json();
+    assert.equal(report.supported, true);
+    assert.ok(Array.isArray(report.installations));
+    assert.equal(forwarded, false);
+  } finally { await host?.stop(); await runtime.close(); f.cleanup(); }
+});
+
 test("desktop integration requests report and repair skills as the desktop app", async () => {
   const api = await load(), f = fixture(); let host: any;
   const home = path.join(f.root, "home");

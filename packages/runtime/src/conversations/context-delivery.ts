@@ -38,7 +38,8 @@ export class ConversationContextDelivery {
   private readonly bindingHash: string;
   private readonly file: string;
   constructor(value: Conversation, turn: ConversationTurn, private readonly claim: RoomMemberSessionClaim, private readonly identityHash: string) {
-    this.bindingHash = deliveryReceiptBinding({ key: claim.key, epoch: claim.epoch, sessionId: claim.sessionId, configHash: identityHash });
+    this.bindingHash = deliveryReceiptBinding({ key: claim.key, epoch: claim.epoch, sessionId: claim.sessionId, configHash: identityHash,
+      ...(turn.contextGeneration ? { contextGeneration: turn.contextGeneration } : {}) });
     this.file = deliveryReceiptFile(claim.directory);
     if (claim.mode !== "resume") return;
     let receipt: z.infer<typeof Receipt>;
@@ -78,7 +79,8 @@ export class ConversationContextDelivery {
     // Keep the newest ids when the old receipt already sits at the cap, so a successful call never fails the write.
     // This turn's ids move to the tail: they are the most recent, and a re-sent old record is refreshed to the tail.
     const messageIds = [...new Set([...[...this.knownMessageIds].filter(id => !current.includes(id)), ...current])];
-    const receipt = Receipt.parse({ schemaVersion: 4, bindingHash: deliveryReceiptBinding({ key: settledClaim.key, epoch: settledClaim.epoch, sessionId: settledClaim.sessionId, configHash: this.identityHash }), lastTurnId: turnId,
+    const receipt = Receipt.parse({ schemaVersion: 4, bindingHash: deliveryReceiptBinding({ key: settledClaim.key, epoch: settledClaim.epoch, sessionId: settledClaim.sessionId, configHash: this.identityHash,
+      ...(settledClaim.contextGeneration ? { contextGeneration: settledClaim.contextGeneration } : {}) }), lastTurnId: turnId,
       messageIds: messageIds.slice(-10000),
       // Both sets are capped by the schema; keep the newest so a full migrated receipt never fails a successful call.
       stateKeys: [...new Set([...this.knownStateKeys, ...(context.requestStates ?? []).map(s => `${s.executionId}:${s.stateRevision}`)])].slice(-10000),

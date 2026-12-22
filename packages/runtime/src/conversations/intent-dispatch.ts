@@ -5,15 +5,18 @@ import type { createConversationApi } from "./api.js";
 import { commitConversationIntent } from "./intent-routing.js";
 import { invocationProcessGroupGone } from "../invocations/process.js";
 import { queueRecipients } from "./member-queue.js";
+import { canDispatchMessage } from "./dispatch-grants.js";
+import { settleConversationControl } from "./lifecycle.js";
 
 export interface ConversationIntentClassifierLike {
   classify(value: Conversation, messageId: string, text: string, participantIds?: string[], signal?: AbortSignal): Promise<ConversationIntentProposal>;
 }
 function pendingHead(value: Conversation) {
-  if (value.state !== "active" || value.pendingControl || value.transport?.queue.frozen) return undefined;
+  if (value.pendingControl) return undefined;
   const blocked = new Set<string>();
   for (const message of value.transport?.messages ?? []) {
-    if (message.senderParticipantId || message.status === "cancelled" || !["pending", "classifying", "needs_user_choice"].includes(message.intentStatus ?? "")) continue;
+    if (message.senderParticipantId || message.status === "cancelled" || !canDispatchMessage(value, message)
+      || !["pending", "classifying", "needs_user_choice"].includes(message.intentStatus ?? "")) continue;
     const recipients = queueRecipients(value, message);
     if (message.intentStatus === "pending" && !recipients.some(id => blocked.has(id))) return message;
     for (const id of recipients) blocked.add(id);
@@ -61,7 +64,7 @@ export class ConversationIntentDispatch {
     if (this.running) {
       const value = values.find(value => value.id === this.running!.conversationId && value.workspaceId === this.running!.workspaceId);
       const message = value?.transport?.messages.find(message => message.id === this.running!.messageId);
-      if (!value || value.state !== "active" || value.pendingControl || value.transport?.queue.frozen || message?.intentClaim?.id !== this.running.claimId || message.status === "cancelled") this.running.controller.abort();
+      if (!value || !message || !canDispatchMessage(value, message) || message.intentClaim?.id !== this.running.claimId || message.status === "cancelled") this.running.controller.abort();
       return;
     }
     if (!values.length || this.unresolved) return;
@@ -80,6 +83,7 @@ export class ConversationIntentDispatch {
       }, "intent.started", { messageId: head.id, claimId });
       if (!snapshot) continue;
       this.waiting.delete(key);
+      let outcomeKind = controller.signal.aborted ? "intent.paused" : "intent.committed";
       const promise = Promise.resolve().then(() => this.classifier.classify(snapshot, head.id, head.text, head.addressedParticipantIds, controller.signal))
         .then(proposal => this.api.update(value.workspaceId, value.id, current => {
           const message = current.transport!.messages.find(message => message.id === head.id);
@@ -88,10 +92,17 @@ export class ConversationIntentDispatch {
           if (message.intentClaim?.id !== claimId || message.intentStatus !== "classifying") {
             attempt.state = "failed"; attempt.code = "INTENT_CLASSIFIER_SUPERSEDED"; attempt.endedAt = new Date(this.now()).toISOString(); return;
           }
-          if (current.state === "deleted" || current.pendingControl?.kind === "delete" || message.status === "cancelled") { attempt.state = "failed"; attempt.code = "INTENT_CLASSIFIER_CANCELLED"; }
-          else { attempt.state = "succeeded"; commitConversationIntent(current, { ...proposal, messageId: head.id, request: head.text }); }
-          attempt.endedAt = new Date(this.now()).toISOString(); delete message.intentClaim;
-        }, "intent.committed", { messageId: head.id, claimId }))
+          if (controller.signal.aborted || current.pendingControl?.kind === "pause") {
+            const paused = current.pendingControl?.kind === "pause"; outcomeKind = "intent.paused";
+            attempt.state = "failed"; attempt.code = paused ? "INTENT_CLASSIFIER_PAUSED" : "INTENT_CLASSIFIER_INTERRUPTED"; delete message.intentClaim;
+            if (message.status !== "cancelled" && current.pendingControl?.kind !== "delete") {
+              message.status = "queued"; message.intentStatus = "pending"; delete message.intentFailureCode;
+            }
+          } else if (current.state === "deleted" || current.pendingControl?.kind === "delete" || message.status === "cancelled") { attempt.state = "failed"; attempt.code = "INTENT_CLASSIFIER_CANCELLED"; delete message.intentClaim; }
+          else { outcomeKind = "intent.committed"; attempt.state = "succeeded"; commitConversationIntent(current, { ...proposal, messageId: head.id, request: head.text }); delete message.intentClaim; }
+          attempt.endedAt = new Date(this.now()).toISOString();
+          settleConversationControl(current);
+        }, () => outcomeKind, { messageId: head.id, claimId }))
         .catch(async error => {
           const code = error instanceof Error && (/^INTENT_[A-Z_]+$/.test(error.message) || ["PRIMARY_CHANGE_BUSY", "PRIMARY_REVISION_CONFLICT"].includes(error.message)) ? error.message : "INTENT_CLASSIFIER_FAILED";
           if (code === "INTENT_CLASSIFIER_EXECUTION_UNKNOWN") this.unresolved = true;
@@ -116,9 +127,12 @@ export class ConversationIntentDispatch {
       if (attempt.state === "unknown" && processGroup) attempt.processGroup = processGroup;
       if (ownsClaim) {
         delete message.intentClaim;
-        if (message.status !== "cancelled") { message.status = "failed"; message.intentStatus = "failed"; }
+        if (value.pendingControl?.kind === "pause") {
+          attempt.code = "INTENT_CLASSIFIER_PAUSED"; message.status = "queued"; message.intentStatus = "pending"; delete message.intentFailureCode;
+        } else if (message.status !== "cancelled") { message.status = "failed"; message.intentStatus = "failed"; }
       }
       if (attempt.state === "unknown") { value.transport!.queue.frozen = true; value.transport!.queue.reason = "user"; }
+      settleConversationControl(value);
     }, "intent.failed", { messageId, code });
   }
   activeCount() { return Number(!!this.running) + Number(this.unresolved); }
