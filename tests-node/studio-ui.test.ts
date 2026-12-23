@@ -813,8 +813,7 @@ test("Catalog view renders Mantine tabs, cards, diagnostics and states", () => {
   assert.match(loadedWithLifecycle, />编辑</);
   assert.match(loadedWithLifecycle, />停用</);
   assert.doesNotMatch(loadedWithLifecycle, /Codex GPT-5\.5 · codex</);
-  assert.match(loadedWithLifecycle, /计划, 执行, 审查/);
-  assert.doesNotMatch(loadedWithLifecycle, /plan, execute, review/);
+  assert.doesNotMatch(loadedWithLifecycle, /计划, 执行, 审查|plan, execute, review/);
   assert.ok(loadedWithLifecycle.indexOf("创建 Agent") < loadedWithLifecycle.indexOf("Codex GPT-5.5"));
 
   const loadedWorkflowLifecycle = renderReactCatalog({
@@ -861,7 +860,7 @@ test("Catalog view renders Mantine tabs, cards, diagnostics and states", () => {
   assert.match(catalogSource, /<MultiSelect[\s\S]*data-studio-section="workflow-stage-select"/);
   assert.match(catalogSource, /WORKFLOW_STAGE_OPTIONS[\s\S]*workflowStageLabel\(stage\)/);
   assert.match(catalogSource, /workflowStageListLabel\(workflow\.stages\)/);
-  assert.match(agentLifecyclePanelSource, /workflowStageLabel\(value\)/);
+  assert.doesNotMatch(agentLifecyclePanelSource, /workflowStageLabel\(value\)|agent-edit-capabilities-select/);
   assert.doesNotMatch(catalogSource, /scopeFixedPathHint|scopeAutoPathHint|importSourceHint/);
 
   const loadedCatalog = renderReactCatalog({ status: "ready", catalog: studioCatalogFixture() });
@@ -1308,11 +1307,8 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.match(editModal, /data-studio-section="agent-edit-model-select"/);
   assert.doesNotMatch(editModal, /<input[^>]*data-studio-section="agent-edit-model-select"[^>]*disabled=""/);
   assert.match(editModal, /data-studio-section="agent-edit-reasoning-select"/);
-  assert.match(editModal, /data-studio-section="agent-edit-capabilities-select"/);
-  assert.doesNotMatch(editModal, /<input[^>]*data-studio-section="agent-edit-capabilities-select"[^>]*(?:readOnly|readonly)/);
+  assert.doesNotMatch(editModal, /agent-edit-capabilities-select|>能力</);
   assert.match(editModal, /claude-code-cli/);
-  assert.match(editModal, /计划/);
-  assert.match(editModal, /决策/);
   const editModalWithoutModels = renderAgentEditModalWithoutModels();
   assert.doesNotMatch(editModalWithoutModels, /<input[^>]*data-studio-section="agent-edit-tool-select"[^>]*disabled=""/);
   assert.match(editModalWithoutModels, /data-studio-section="agent-edit-model-select"/);
@@ -1550,7 +1546,6 @@ test("Studio API clients keep App Server endpoint contracts", async () => {
       adapter: "codex-cli",
       model: "gpt-5.4",
       label: "Codex GPT-5.4",
-      capabilities: ["plan", "review"],
     },
   });
   await submitStudioWorkflowCreate(client, { workflow_file: "/workspace/custom-flow.toml" });
@@ -1851,7 +1846,6 @@ function renderAgentEditModal(): string {
       id: "claude-claude-opus-4-7",
       label: "Claude Opus 4.7 High",
       adapter: "claude-code-cli",
-      capabilities: ["plan", "execute", "verify", "review", "decide"],
       model: "claude-opus-4-7",
       reasoning_effort: "high",
       source_layer: "user",
@@ -1869,7 +1863,6 @@ function renderAgentEditModalWithoutModels(): string {
       id: "a-empty",
       label: "Antigravity Empty",
       adapter: "antigravity-cli",
-      capabilities: ["plan", "execute", "verify", "review", "decide"],
       model: "",
       reasoning_effort: "none",
       source_layer: "user",
@@ -2068,16 +2061,14 @@ function studioCatalogFixture(): StudioCatalog {
         label: "Claude Opus 4.7 High",
         adapter: "claude-code-cli",
         model: "claude-opus-4-7",
-        capabilities: ["plan", "execute", "review"],
-        source_layer: "user",
+          source_layer: "user",
       },
       {
         id: "codex-gpt-5-5",
         label: "Codex GPT-5.5 High",
         adapter: "codex-cli",
         model: "gpt-5.5",
-        capabilities: ["plan", "execute", "review"],
-        source_layer: "user",
+          source_layer: "user",
       },
     ],
     workflows: [
@@ -2392,7 +2383,6 @@ function studioAgentsFixture(): StudioAgentSummary[] {
       id: "codex-gpt-5-5",
       label: "Codex GPT-5.5",
       adapter: "codex",
-      capabilities: ["plan", "execute", "review"],
       status: "enabled",
       disabled: false,
       model: "gpt-5.5",

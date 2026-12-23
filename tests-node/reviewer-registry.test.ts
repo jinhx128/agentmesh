@@ -74,7 +74,7 @@ test("core validates reviewer registry metadata", () => {
   );
 });
 
-test("reviewer registry derives availability metadata from configured agents", () => {
+test("reviewer registry treats every configured agent as available", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const configPath = writeConfig(workspace);
@@ -89,11 +89,11 @@ test("reviewer registry derives availability metadata from configured agents", (
   assert.equal(reviewer?.availability.state, "available");
   assert.equal(reviewer?.source_layer, "explicit");
   assert.match(reviewer?.source_path ?? "", /agentmesh\.toml$/);
-  assert.deepEqual(reviewer?.capability_profiles, ["review"]);
+  assert.deepEqual(reviewer?.capability_profiles, []);
 
   const executor = registry.reviewers.find((entry) => entry.id === "executor");
-  assert.equal(executor?.availability.state, "unavailable");
-  assert.match(executor?.availability.reason ?? "", /lacks review capability/);
+  assert.equal(executor?.availability.state, "available");
+  assert.match(executor?.availability.reason ?? "", /all configured agents can review/);
 });
 
 test("reviewers list CLI emits human and JSON registry metadata", () => {
@@ -112,7 +112,7 @@ test("reviewers list CLI emits human and JSON registry metadata", () => {
   assert.equal(
     payload.reviewers.some(
       (entry: { id: string; availability: { state: string } }) =>
-        entry.id === "executor" && entry.availability.state === "unavailable",
+        entry.id === "executor" && entry.availability.state === "available",
     ),
     true,
   );
@@ -124,7 +124,7 @@ test("reviewers list CLI emits human and JSON registry metadata", () => {
   );
   assert.equal(human.status, 0, human.stderr);
   assert.match(human.stdout, /reviewer\tAntigravity Reviewer\tantigravity-cli\tavailable/);
-  assert.match(human.stdout, /executor\tExecutor Only\tcommand\tunavailable/);
+  assert.match(human.stdout, /executor\tExecutor Only\tcommand\tavailable/);
 
   assert.match(readFileSync(configPath, "utf-8"), /capabilities = \["review", "decide"\]/);
 });

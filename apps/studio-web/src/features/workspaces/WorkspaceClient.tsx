@@ -18,7 +18,7 @@ import { RecoveryCenter } from "../recovery/RecoveryCenter.js";
 
 const SNAPSHOT_LIMIT = 100, PREFETCH_LIMIT = 50, PREFETCH_CONCURRENCY = 2;
 import { conversationErrorMessage } from "./errors.js";
-import { errorAfterRuntimeRecovery, isRuntimeConnectionError, prefetchConversation, refreshConversationConnection, readChatHistory, mergeTimelinePages, type ConversationMessagePage as MessagePage } from "./connection.js";
+import { errorAfterRuntimeRecovery, isRuntimeConnectionError, prefetchConversation, refreshConversationConnection, readChatHistory, mergeTimelinePages, submitConversationControl, type ConversationMessagePage as MessagePage } from "./connection.js";
 import { workspaceRelativeFilePath } from "./workspace-file-links.js";
 import { showStudioError } from "../../app/mutation-feedback.js";
 import { ConversationReadMarker } from "./ConversationReadMarker.js";
@@ -573,10 +573,15 @@ export function WorkspaceClient() {
             return;
         const key = draftKey;
         try {
-            const receipt = await client.postJson<Receipt>(route(workspaceId, selected, "/commands"), { schemaVersion: 1, clientId: "desktop", requestId, workspaceId, conversationId: selected,
+            const commandsRoute = route(workspaceId, selected, "/commands"), conversationRoute = route(workspaceId, selected);
+            const envelope = { schemaVersion: 1, clientId: "desktop", requestId, workspaceId, conversationId: selected,
               // An answer targets one confirmation by id; the conversation keeps changing while members run.
-              expectedRevision: command.kind === "approval.answer" || command.kind === "question.answer" ? undefined : revision, command });
-            if ((command.kind === "permission.set" || command.kind === "attachment.remove") && selectedRef.current === key) {
+              expectedRevision: command.kind === "approval.answer" || command.kind === "question.answer" ? undefined : revision, command };
+            const receipt = command.kind === "pause" || command.kind === "resume"
+                ? await submitConversationControl(client, commandsRoute, conversationRoute, { ...envelope, expectedRevision: revision ?? current.revision, command },
+                    view => command.kind === "pause" ? view.state === "paused" || view.pendingControl?.kind === "pause" : view.state === "active" && !view.pendingControl)
+                : await client.postJson<Receipt>(commandsRoute, envelope);
+            if ((command.kind === "permission.set" || command.kind === "attachment.remove") && receipt && selectedRef.current === key) {
                 setCurrent(value => value?.id === selected && value.workspaceId === workspaceId && value.revision <= receipt.revision
                     ? { ...value, revision: receipt.revision, ...(command.kind === "permission.set" ? { permissionMode: command.permissionMode } : { attachments: value.attachments?.filter(attachment => attachment.id !== command.attachmentId) }) } : value);
             }

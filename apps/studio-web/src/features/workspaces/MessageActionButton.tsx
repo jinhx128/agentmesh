@@ -8,9 +8,9 @@ export function MessageActionButton({ action, label = labels[action], primary = 
   action: MessageAction; label?: string; primary?: boolean; disabled?: boolean; loading?: boolean; onClick: () => void; size?: number;
 }) {
   const compact = action === "edit" || action === "copy" || action === "copied";
-  const size = requested ?? (compact ? 24 : primary ? 32 : 28);
-  const iconSize = requested ? Math.round(requested * 0.56) : compact ? 13 : primary ? 18 : 17;
-  return <ActionIcon type="button" size={size} color={compact ? "gray" : undefined} radius="md" variant={primary ? "filled" : "subtle"}
+  const size = requested ?? (compact ? 24 : 28);
+  const iconSize = requested ? Math.round(requested * 0.56) : compact ? 13 : action === "send" ? 16 : 15;
+  return <ActionIcon type="button" className={primary ? "message-action-primary" : undefined} size={size} color={compact ? "gray" : undefined} radius={primary ? "xl" : "md"} variant={primary ? "filled" : "subtle"}
     aria-label={label} title={label} disabled={disabled} loading={loading} onClick={onClick}>
     {action === "send" ? <SendMessageIcon size={iconSize}/> :
       <svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

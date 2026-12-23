@@ -770,12 +770,12 @@ test("workflow run resolves review policy profiles into reviewer assignments", (
 
   const runDir = path.join(workspace, ".agentmesh", "runs", "policy-review-flow");
   const status = JSON.parse(readFileSync(path.join(runDir, "status.json"), "utf-8"));
-  assert.deepEqual(status.stage_assignments.review, ["security_reviewer"]);
+  assert.deepEqual(status.stage_assignments.review, ["decider", "security_reviewer"]);
   assert.deepEqual(status.resolved_review_release_policy.required_review_profiles, [
     "reviewer.security",
   ]);
   assert.deepEqual(status.resolved_review_release_policy.resolved_reviewers, [
-    { profile: "reviewer.security", agent_ids: ["security_reviewer"] },
+    { profile: "reviewer.security", agent_ids: ["decider", "security_reviewer"] },
   ]);
   assert.deepEqual(status.resolved_review_release_policy.required_evidence, [
     "tests",
@@ -854,7 +854,7 @@ test("workflow run resolves declared capability profile preferences", () => {
   ]);
 });
 
-test("workflow run warns when a declared capability profile auto-selects the only match", () => {
+test("an unpinned review profile is ambiguous when every configured agent is eligible", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const config = writeConfig(
@@ -897,22 +897,15 @@ test("workflow run warns when a declared capability profile auto-selects the onl
     "--decide",
     "decider",
     "--task",
-    "release with single profile match",
+    "release with multiple eligible reviewers",
     "--run-id",
-    "profile-single-match-flow",
+    "profile-ambiguous-flow",
   ]);
-  assert.equal(run.status, 0, run.stderr);
-
-  const status = JSON.parse(
-    readFileSync(path.join(workspace, ".agentmesh", "runs", "profile-single-match-flow", "status.json"), "utf-8"),
-  );
-  assert.deepEqual(status.stage_assignments.review, ["deep_reviewer"]);
-  assert.deepEqual(status.resolved_review_release_policy.profile_resolution_warnings, [
-    "capability_profiles.reviewer.long_context has no preference; auto-selected matching agents: deep_reviewer",
-  ]);
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /reviewer\.long_context is ambiguous; candidates: decider, deep_reviewer/);
 });
 
-test("workflow run fails fast when a declared capability profile has no matching agents", () => {
+test("capability labels no longer exclude an otherwise configured reviewer", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const config = writeConfig(
@@ -947,17 +940,16 @@ test("workflow run fails fast when a declared capability profile has no matching
     "--decide",
     "decider",
     "--task",
-    "release with missing declared profile",
+    "release with universally capable agents",
     "--run-id",
-    "profile-no-match-flow",
+    "profile-universal-flow",
   ]);
-
-  assert.equal(run.status, 1);
-  assert.match(run.stderr, /capability_profiles\.reviewer\.long_context has 0 matching agent\(s\), but min_count is 1/);
-  assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "profile-no-match-flow")), false);
+  assert.equal(run.status, 0, run.stderr);
+  const status = JSON.parse(readFileSync(path.join(workspace, ".agentmesh", "runs", "profile-universal-flow", "status.json"), "utf-8"));
+  assert.deepEqual(status.stage_assignments.review, ["decider"]);
 });
 
-test("workflow run fails fast when review policy profiles cannot be resolved", () => {
+test("an undeclared review profile uses every enabled configured agent", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const config = writeConfig(
@@ -992,9 +984,9 @@ test("workflow run fails fast when review policy profiles cannot be resolved", (
     "missing-policy-review-flow",
   ]);
 
-  assert.equal(run.status, 1);
-  assert.match(run.stderr, /review_policy\.w-67ef1b1f required profile has no matching reviewer agent: reviewer\.security/);
-  assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "missing-policy-review-flow")), false);
+  assert.equal(run.status, 0, run.stderr);
+  const status = JSON.parse(readFileSync(path.join(workspace, ".agentmesh", "runs", "missing-policy-review-flow", "status.json"), "utf-8"));
+  assert.deepEqual(status.stage_assignments.review, ["decider"]);
 });
 
 test("workflow run records resolved execution policy and config provenance", () => {

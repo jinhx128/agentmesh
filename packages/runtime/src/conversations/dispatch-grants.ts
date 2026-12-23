@@ -32,9 +32,11 @@ export function canDispatchMessage(value: Conversation, message: Message, unknow
   if (value.pendingControl || value.executionPending) return false;
   const frozen = value.transport?.queue.frozen === true, reason = value.transport?.queue.reason ?? "none";
   if (!frozen && value.state === "active") return true;
-  if (frozen && reason !== "user") return false;
-  if (frozen && (unknownBlocked ?? hasUnresolvedDispatchUnknown(value))) return false;
-  return (value.state === "paused" || value.state === "active" && frozen && reason === "user") && hasDispatchGrant(value, message);
+  // Only an explicit user pause may admit a granted message. Restart/deletion and future freeze
+  // reasons must remain closed even if an old grant is still active.
+  if (value.state !== "paused" || !frozen || reason !== "user" || !hasDispatchGrant(value, message)) return false;
+  if (unknownBlocked ?? hasUnresolvedDispatchUnknown(value)) return false;
+  return true;
 }
 
 export function grantMessageDispatch(value: Conversation, messageId: string): string {

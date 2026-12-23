@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { coordinationFixture } from "./fixtures/coordination.js";
 import { ConversationExecutor, type ConversationTurnRunner } from "../packages/runtime/src/conversations/executor.js";
-import { controlMessageExecution, retryMessageExecution } from "../packages/runtime/src/conversations/message-executions.js";
+import { controlMessageExecution, rejectMessageExecutionActions, retryMessageExecution } from "../packages/runtime/src/conversations/message-executions.js";
 import { readConversationWorkOutput } from "../packages/runtime/src/conversations/output.js";
 import { DEFAULT_REQUEST_DURATION_MS } from "../packages/core/src/conversations.js";
 
@@ -116,6 +116,30 @@ test("cross-root waiting cycles are rejected before the new delegation batch sta
     assert.equal(aCalls, 1); assert.equal(bCalls, 1);
   } finally { wait.release(); bWait.release(); await executor.stop(); }
 }));
+
+test("a rejected delegation plan gets one direct-answer retry and never loops", () => {
+  const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "a", revision: 1, state: "active",
+    budget: { calls: 1, maxCalls: 8, elapsedMs: 0, maxDurationMs: 1000 }, delegations: [], resultMessageId: null, closingMessageId: null };
+  const value: any = { primaryRevision: 0, participants: [{ id: "a", name: "A", enabled: true }], turns: [],
+    executions: [execution], transport: { messages: [
+      { id: "root", sequence: 1, text: "question", addressedParticipantIds: ["a", "b"], routing: { mode: "coordinated", version: 2, coordinatorParticipantId: "a" },
+        primaryRevision: 0, status: "succeeded", createdAt: new Date().toISOString() },
+      { id: "first", sequence: 2, text: "I will delegate", internal: true, executionId: "x", addressedParticipantIds: ["a"], status: "failed", createdAt: new Date().toISOString() },
+    ] } };
+  const turn = (messageId: string) => ({ id: `turn-${messageId}`, messageId, participantId: "a", state: "failed" as const, executionId: "x", executionRevision: 1 });
+
+  rejectMessageExecutionActions(value, turn("first") as any, "DELEGATION_WAIT_CYCLE", "first");
+  assert.equal(value.transport.messages.find((message: any) => message.id === "first").internal, true, "a rejected plan is not exposed as a final reply");
+  assert.equal(value.transport.messages.filter((message: any) => message.text.startsWith("Runtime拒绝本次分工：")).length, 1);
+  assert.equal(execution.state, "active", "the coordinator gets one recovery call");
+
+  value.transport.messages.push({ id: "second", sequence: 4, text: "direct answer", senderParticipantId: "a", executionId: "x",
+    addressedParticipantIds: ["a"], status: "succeeded", createdAt: new Date().toISOString() });
+  rejectMessageExecutionActions(value, turn("recovery") as any, "DELEGATION_WAIT_CYCLE", "second");
+  assert.equal(value.transport.messages.filter((message: any) => message.text.startsWith("Runtime拒绝本次分工：")).length, 1, "the second rejection ends the round without another retry");
+  assert.equal(execution.state, "failed");
+  assert.equal(value.transport.messages.find((message: any) => message.id === "second").internal, undefined, "the best available answer remains visible");
+});
 
 test("paused and budget-waiting coordinated roots retain A's queue until explicit cancellation", () => coordinationFixture(async ({ api, value, client }) => {
   await send(client, value.workspaceId); let calls = 0;

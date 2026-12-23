@@ -1930,7 +1930,6 @@ test("Studio server exposes configured agents and workflows", async () => {
       label: string;
       adapter: string;
       model?: string;
-      capabilities: string[];
       source_layer?: string;
     }>;
     workflows: Array<{
@@ -1956,7 +1955,7 @@ test("Studio server exposes configured agents and workflows", async () => {
   assert.equal(agent.label, "Studio Agent");
   assert.equal(agent.adapter, "command");
   assert.equal(agent.model, "gpt-5.5");
-  assert.deepEqual(agent.capabilities, ["plan", "execute", "review", "decide"]);
+  assert.equal("capabilities" in agent, false);
   assert.equal(agent.source_layer, "explicit");
   const workflow = catalog.workflows.find((entry) => entry.workflowId === "studio-visible-workflow");
   assert.ok(workflow);
@@ -2096,7 +2095,6 @@ test("Studio server exposes runtime-backed agent lifecycle endpoints", async () 
     adapter: "command",
     model: "local-model",
     label: "New Agent",
-    capabilities: ["plan", "review"],
     command: process.execPath,
     args: ["--version"],
   }) as { operation_id: string; command: string[]; status: string; exit_code: number; stdout: string; agent_id: string };
@@ -2114,10 +2112,6 @@ test("Studio server exposes runtime-backed agent lifecycle endpoints", async () 
     "local-model",
     "--label",
     "New Agent",
-    "--capability",
-    "plan",
-    "--capability",
-    "review",
     "--command",
     process.execPath,
     "--arg",
@@ -2131,7 +2125,6 @@ test("Studio server exposes runtime-backed agent lifecycle endpoints", async () 
     adapter: "command",
     model: "local-model-updated",
     label: "Studio Agent Updated",
-    capabilities: ["review"],
     command: process.execPath,
     args: ["--version"],
   }) as { operation_id: string; command: string[]; status: string; stdout: string };
@@ -2147,8 +2140,6 @@ test("Studio server exposes runtime-backed agent lifecycle endpoints", async () 
     "local-model-updated",
     "--label",
     "Studio Agent Updated",
-    "--capability",
-    "review",
     "--command",
     process.execPath,
     "--arg",
@@ -2158,9 +2149,8 @@ test("Studio server exposes runtime-backed agent lifecycle endpoints", async () 
   const updatedConfig = readFileSync(userConfigPath, "utf-8");
   assert.match(updatedConfig, /label = "Studio Agent Updated"/);
   assert.match(updatedConfig, /model = "local-model-updated"/);
-  assert.match(updatedConfig, /\[agents\.studio-agent\][\s\S]*capabilities = \[ "review" \]/);
   assert.doesNotMatch(updatedConfig, /\[agents\.renamed-studio-agent\]/);
-  assert.doesNotMatch(updatedConfig, /\[agents\.studio-agent\][\s\S]*capabilities = \[ "plan" \]/);
+  assert.doesNotMatch(updatedConfig, /\[agents\.studio-agent\][\s\S]*capabilities =/);
 
   const disabled = await postJson(`${url}/api/v1/agents/studio-agent/disable`, {}) as { operation_id: string; command: string[]; status: string; stdout: string };
   assert.equal(disabled.status, "succeeded");

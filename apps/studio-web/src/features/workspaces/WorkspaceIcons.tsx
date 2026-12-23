@@ -8,7 +8,7 @@ export function MessageStatusIcon({ size = 16, className, blocked = false }: Ico
 }
 
 export function SendMessageIcon({ size = 15 }: IconProps) {
-  return <svg width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m3 3 14 7-14 7 2.6-7L3 3Zm2.6 7H17" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>;
+  return <svg width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 15.5V4.5M5.5 9 10 4.5 14.5 9" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>;
 }
 
 export function ChevronIcon({ size = 16, className, open = false }: IconProps & { open?: boolean }) {

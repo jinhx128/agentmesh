@@ -17,7 +17,6 @@ export interface StudioAgentSummary {
   id: string;
   label: string;
   adapter: string;
-  capabilities: string[];
   status: "enabled" | "disabled";
   disabled: boolean;
   model?: string;
@@ -46,7 +45,6 @@ export interface StudioAgentCreateRequest {
   adapter: string;
   model: string;
   label?: string;
-  capabilities?: string[];
   reasoning_effort?: string;
   timeout_seconds?: number;
   lean_context?: boolean;
@@ -59,7 +57,6 @@ export interface StudioAgentUpdateRequest {
   adapter: string;
   model: string;
   label?: string;
-  capabilities?: string[];
   reasoning_effort?: string;
   timeout_seconds?: number;
   lean_context?: boolean;
@@ -235,9 +232,6 @@ export function studioAgentLifecycleCommand(
     if (create.label) {
       command.push("--label", create.label);
     }
-    for (const capability of create.capabilities ?? []) {
-      command.push("--capability", safeToken(capability, "capability"));
-    }
     if (create.reasoning_effort) {
       command.push("--reasoning-effort", safeToken(create.reasoning_effort, "reasoning_effort"));
     }
@@ -278,9 +272,6 @@ export function studioAgentLifecycleCommand(
     ];
     if (update.label) {
       command.push("--label", update.label);
-    }
-    for (const capability of update.capabilities ?? []) {
-      command.push("--capability", safeToken(capability, "capability"));
     }
     if (update.reasoning_effort) {
       command.push("--reasoning-effort", safeToken(update.reasoning_effort, "reasoning_effort"));
@@ -330,7 +321,6 @@ function runRuntimeAgentLifecycle(
       adapter: safeToken(create.adapter, "adapter"),
       model: safeValue(create.model, "model"),
       label: create.label,
-      capabilities: create.capabilities,
       reasoningEffort: create.reasoning_effort,
       timeoutSeconds: create.timeout_seconds,
       leanContext: create.lean_context,
@@ -349,7 +339,6 @@ function runRuntimeAgentLifecycle(
       ...(update.adapter ? { adapter: safeToken(update.adapter, "adapter") } : {}),
       ...(update.model ? { model: safeValue(update.model, "model") } : {}),
       label: update.label,
-      capabilities: update.capabilities,
       reasoningEffort: update.reasoning_effort,
       timeoutSeconds: update.timeout_seconds,
       leanContext: update.lean_context,
@@ -433,7 +422,6 @@ function studioAgentSummary(value: unknown): StudioAgentSummary | undefined {
     id,
     label,
     adapter,
-    capabilities: stringArray(value.capabilities),
     status: disabled ? "disabled" : "enabled",
     disabled,
     ...(stringValue(value.model) ? { model: stringValue(value.model) } : {}),

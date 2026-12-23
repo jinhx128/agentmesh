@@ -305,7 +305,7 @@ async function dispatchOneStage(
   if (isFanout && !supportsFanoutStage(node.type)) {
     throw new Error(`stage '${node.id}' does not support multi-agent dispatch`);
   }
-  assertAgentsSupportStage(agents, node.type, options.configPath, cwd);
+  assertAgentsAvailable(agents, options.configPath, cwd);
   const requestedTimeoutSecs = adapterTimeoutSecsForDispatch(status, options.timeoutSecs);
   startStage(runDir, node.id, agents);
   if (isFanout) {
@@ -1148,7 +1148,6 @@ function reviewerSessionInvocation(
   return {
     command: agent.command,
     args: agent.args,
-    capabilities: agent.capabilities,
     permissionMode: "workspace-aware",
     contextMode: "workspace-aware",
     reviewerPersonaVersion: "v1",
@@ -1738,17 +1737,11 @@ function appendStageEvent(
   });
 }
 
-function assertAgentsSupportStage(
+function assertAgentsAvailable(
   agentNames: string[],
-  stage: string,
   configPath?: string,
   cwd = process.cwd(),
 ): void {
   const configuredAgents = loadAgents(configPath, cwd);
-  for (const agentName of agentNames) {
-    const agent = resolveAgent(configuredAgents, agentName);
-    if (agent.capabilities.length > 0 && !agent.capabilities.includes(stage)) {
-      throw new Error(`agent ${agent.id} does not support ${stage}`);
-    }
-  }
+  for (const agentName of agentNames) resolveAgent(configuredAgents, agentName);
 }

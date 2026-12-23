@@ -4,7 +4,6 @@ import { executeLegacyInvocationSync } from "./invocations/sync-call.js";
 import { executeLegacyInvocation, type LegacyInvocationRequest, type LegacyInvocationOutcome } from "./invocations/legacy-call.js";
 import { runWindowsCallAsync, runWindowsCallSync } from "./invocations/windows-call.js";
 import path from "node:path";
-import { STAGE_TYPES } from "@agentmesh/core";
 
 import {
   AgentmeshConfig,
@@ -65,7 +64,6 @@ export interface AgentConfig {
   command: string;
   args: string[];
   env: string[];
-  capabilities: string[];
   model?: string;
   reasoning_effort?: string;
   timeout_seconds?: number;
@@ -87,7 +85,6 @@ export interface AgentRegistrationInput {
   env?: string[];
   model: string;
   reasoningEffort?: string;
-  capabilities?: string[];
   label?: string;
   timeoutSeconds?: number;
   leanContext?: boolean;
@@ -161,9 +158,6 @@ export function appendAgentRegistration(
   input: AgentRegistrationInput,
 ): void {
   const adapter = adapterDefaults(input.adapter);
-  const capabilities = input.capabilities?.length
-    ? input.capabilities
-    : [...STAGE_TYPES];
   const lines = [
     "",
     `[agents.${input.agentId}]`,
@@ -174,7 +168,6 @@ export function appendAgentRegistration(
     ...(input.env?.length ? [`env = ${tomlArray(input.env)}`] : []),
     `model = ${tomlString(input.model)}`,
     `reasoning_effort = ${tomlString(input.reasoningEffort ?? "high")}`,
-    `capabilities = ${tomlArray(capabilities)}`,
     ...(input.timeoutSeconds === undefined ? [] : [`timeout_seconds = ${input.timeoutSeconds}`]),
     ...(input.leanContext ? ["lean_context = true"] : []),
     'context_mode = "workspace-aware"',
@@ -451,7 +444,6 @@ function normalizeAgent(
     command: optionalString(payload, "command") ?? defaults.command,
     args: stringList(payload, "args", defaults.args),
     env: stringList(payload, "env"),
-    capabilities: stringList(payload, "capabilities"),
     model: optionalString(payload, "model"),
     reasoning_effort: optionalString(payload, "reasoning_effort"),
     timeout_seconds: optionalInteger(payload, "timeout_seconds"),

@@ -388,7 +388,7 @@ function resolveFallbackForNode(
       .map((candidate) => candidate.agent)
       .filter((agent) => !primaryAgents.includes(agent)),
   );
-  validateFallbackAgents(node, filteredAgents, input.agentCapabilities);
+  validateFallbackAgents(node, filteredAgents, input.configuredAgentIds);
   const maxFallbackAgents = policy.max_fallback_agents ?? 1;
   const agents = filteredAgents.slice(0, maxFallbackAgents);
   if (policy.mode === "required" && agents.length === 0) {
@@ -526,18 +526,14 @@ function hasWorkflowFallbackForNode(
 function validateFallbackAgents(
   node: StageNode,
   agents: string[],
-  agentCapabilities: Record<string, string[]> | undefined,
+  configuredAgentIds: ReadonlySet<string> | undefined,
 ): void {
   for (const agent of agents) {
     if (agent === "current") {
       throw new Error(`stage_fallbacks.${node.id}.agents must not include current`);
     }
-    const capabilities = agentCapabilities?.[agent];
-    if (agentCapabilities && !capabilities) {
+    if (configuredAgentIds && !configuredAgentIds.has(agent)) {
       throw new Error(`stage_fallbacks.${node.id}.agents references unknown agent: ${agent}`);
-    }
-    if (capabilities && capabilities.length > 0 && !capabilities.includes(node.type)) {
-      throw new Error(`stage_fallbacks.${node.id}.agents references agent without ${node.type} capability: ${agent}`);
     }
   }
 }
@@ -649,7 +645,7 @@ function resolveStageAssignments(
   for (const node of stageNodes) {
     const agents = nonEmptyList(input.stageAssignments?.[node.id]);
     if (!agents) throw new Error(`stage_assignments.${node.id} is required`);
-    validateResolvedPrimaryAssignment(node, agents, input.agentCapabilities);
+    validateResolvedPrimaryAssignment(node, agents, input.configuredAgentIds);
     assignments[node.id] = agents;
     provenance[node.id] = "instance";
   }
@@ -679,7 +675,7 @@ function uniqueStrings(values: string[]): string[] {
 function validateResolvedPrimaryAssignment(
   node: StageNode,
   agents: string[],
-  agentCapabilities: Record<string, string[]> | undefined,
+  configuredAgentIds: ReadonlySet<string> | undefined,
 ): void {
   const label = `stage_assignments.${node.id}`;
   if (agents.length === 0) {
@@ -698,12 +694,8 @@ function validateResolvedPrimaryAssignment(
     if (agent === "current") {
       continue;
     }
-    const capabilities = agentCapabilities?.[agent];
-    if (agentCapabilities && !capabilities) {
+    if (configuredAgentIds && !configuredAgentIds.has(agent)) {
       throw new Error(`${label} references unknown agent: ${agent}`);
-    }
-    if (capabilities && capabilities.length > 0 && !capabilities.includes(node.type)) {
-      throw new Error(`${label} references agent without ${node.type} capability: ${agent}`);
     }
   }
 }

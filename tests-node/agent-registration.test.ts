@@ -625,7 +625,7 @@ test("agent registration candidate is built from canonical adapter and model", (
   assert.deepEqual(candidate.args, ["exec", "--skip-git-repo-check"]);
   assert.equal(candidate.model, "gpt-5.5");
   assert.equal(candidate.reasoning_effort, "high");
-  assert.deepEqual(candidate.capabilities, ["plan", "execute", "verify", "review", "decide"]);
+  assert.equal("capabilities" in candidate, false, "agents are universally capable and store no capability tags");
 });
 
 function sequenceAgentIds(ids: string[]): () => string {
@@ -633,16 +633,16 @@ function sequenceAgentIds(ids: string[]): () => string {
   return () => ids[index++] ?? ids.at(-1) ?? "a-ffffffff";
 }
 
-test("agent registration candidate honors explicit capabilities over defaults", () => {
+test("legacy capability input is ignored when building an agent", () => {
   const candidate = buildAgentRegistrationCandidate({
     agentId: "a-11111111",
     adapter: "codex",
     model: "gpt-5.5",
     capabilities: ["plan", "decide"],
     timeoutSeconds: 1200,
-  });
+  } as any);
 
-  assert.deepEqual(candidate.capabilities, ["plan", "decide"]);
+  assert.equal("capabilities" in candidate, false);
   assert.equal(candidate.timeout_seconds, 1200);
 });
 
@@ -654,15 +654,6 @@ test("agent registration candidate rejects invalid static metadata", () => {
       model: "gpt-5.5",
     }),
     /agent id may only contain/,
-  );
-  assert.throws(
-    () => buildAgentRegistrationCandidate({
-      agentId: "a-33333333",
-      adapter: "codex",
-      model: "gpt-5.5",
-      capabilities: ["bad capability"],
-    }),
-    /agent capability may only contain/,
   );
   assert.throws(
     () => buildAgentRegistrationCandidate({

@@ -7,7 +7,7 @@ import { controlMessageExecution, resumeMessageExecutions } from "../packages/ru
 import { invalidateRevisedRequestState, isRevisionRoot, expandRevisionScope } from "../packages/runtime/src/conversations/message-revisions.js";
 import { deliveryReceiptBinding } from "../packages/runtime/src/member-sessions/delivery-receipt.js";
 import { createHistoryRecoveries, pendingHistoryRecovery } from "../packages/runtime/src/conversations/history-recovery.js";
-import { rootRequestTerminal } from "../packages/runtime/src/conversations/dispatch-grants.js";
+import { canDispatchMessage, rootRequestTerminal } from "../packages/runtime/src/conversations/dispatch-grants.js";
 import { memberSessionKey } from "../packages/runtime/src/conversations/native-runner.js";
 import { requestConversationControl, settleConversationControl } from "../packages/runtime/src/conversations/lifecycle.js";
 
@@ -161,6 +161,25 @@ test("pause is not successful while the intent classifier still owns a claim", (
   assert.equal(value.state, "paused");
 });
 
+test("resume puts an older coordinated member fan-out ahead of a newer paused coordinator call", () => {
+  const value: any = { primaryRevision: 0, transport: { messages: [
+      { id: "old-root", sequence: 1, text: "old", status: "cancelled", addressedParticipantIds: ["a", "b", "c"], routing: { mode: "coordinated", version: 2, coordinatorParticipantId: "a" }, primaryRevision: 0 },
+      { id: "new-root", sequence: 2, text: "new", status: "cancelled", addressedParticipantIds: ["a", "b", "c"], routing: { mode: "coordinated", version: 2, coordinatorParticipantId: "a" }, primaryRevision: 0 },
+    ] }, participants: [], turns: [
+      { id: "old-b", executionId: "old", participantId: "b" }, { id: "old-c", executionId: "old", participantId: "c" }, { id: "new-a", executionId: "new", participantId: "a" },
+    ], executions: [
+      { id: "old", rootMessageId: "old-root", ownerParticipantId: "a", state: "paused", suspendedState: "active", revision: 0, budget: { calls: 1, maxCalls: 8, elapsedMs: 0, maxDurationMs: 1000 }, resultMessageId: null, closingMessageId: null,
+        delegations: [{ id: "db", ownerParticipantId: "b", state: "queued", dispatchMessageId: null }, { id: "dc", ownerParticipantId: "c", state: "queued", dispatchMessageId: null }],
+        pauseCheckpoints: [{ turnId: "old-b", participantId: "b", delegationId: "db", inputMessageIds: ["old-root"] }, { turnId: "old-c", participantId: "c", delegationId: "dc", inputMessageIds: ["old-root"] }] },
+      { id: "new", rootMessageId: "new-root", ownerParticipantId: "a", state: "paused", suspendedState: "waiting", revision: 0, budget: { calls: 1, maxCalls: 8, elapsedMs: 0, maxDurationMs: 1000 }, resultMessageId: null, closingMessageId: null,
+        delegations: [], pauseCheckpoints: [{ turnId: "new-a", participantId: "a", inputMessageIds: ["new-root"] }] },
+    ] };
+  resumeMessageExecutions(value);
+  const created = value.transport.messages.slice(2);
+  assert.deepEqual(created.map((message: any) => message.addressedParticipantIds[0]), ["b", "c", "a"], "existing member work gets the earlier queue positions");
+  assert.deepEqual(created.map((message: any) => message.dispatchOrder), [1, 2, 3]);
+});
+
 test("continue orders the most recently interrupted task before older paused roots, then unsent FIFO", () => {
   const value: any = { state: "paused", transport: { messages: [
       { id: "a", sequence: 1, text: "A", status: "cancelled", addressedParticipantIds: ["a"], primaryRevision: 0 },
@@ -209,6 +228,19 @@ test("resuming a checkpoint with a user reply creates exactly one continuation",
   assert.equal(value.transport.messages.length, 2);
   assert.equal(value.transport.messages[1].text, "use violet");
   assert.equal(value.executions[0].pauseCheckpoints[0].continuationMessageId, value.transport.messages[1].id);
+});
+
+test("a pause-time dispatch grant is honored only during an explicit user pause", () => {
+  const message: any = { id: "m", status: "queued" };
+  const value: any = { state: "paused", dispatchGrants: [{ id: "g", rootMessageId: "m", state: "active" }],
+    transport: { queue: { frozen: true, reason: "user" }, messages: [message] } };
+  assert.equal(canDispatchMessage(value, message), true);
+  for (const reason of ["service_restart", "deleted", "none"]) {
+    value.transport.queue.reason = reason;
+    assert.equal(canDispatchMessage(value, message), false, reason);
+  }
+  value.state = "active"; value.transport.queue.reason = "service_restart";
+  assert.equal(canDispatchMessage(value, message), false, "a normal active session still honors a restart freeze");
 });
 
 test("a pause-time grant stays valid until the entire work root is terminal", () => {

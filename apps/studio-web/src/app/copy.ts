@@ -42,7 +42,6 @@ const STUDIO_COPY = {
     calls: "调用",
     callsSubtitle: "查看单次 Agent 调用、输入输出和执行证据。",
     callWarnings: "调用警告",
-    capabilities: "能力",
     cancel: "取消",
     commandLineTool: "命令行工具",
     installedVersion: "当前版本",

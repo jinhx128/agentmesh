@@ -1,4 +1,3 @@
-import { STAGE_TYPES } from "@agentmesh/core";
 import {
   defaultAgentLabel,
   type AgentConfig,
@@ -10,7 +9,6 @@ import {
 import type { ProviderToolDiscoveryOptions } from "./provider-tools.js";
 import { lookupRuntimeAdapter } from "./registry.js";
 
-const DEFAULT_CAPABILITIES = [...STAGE_TYPES];
 const SAFE_AGENT_TOKEN = /^[A-Za-z][A-Za-z0-9._-]*$/;
 const REASONING_EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "xhigh"]);
 const MIN_INVOCATION_TIMEOUT_SECONDS = 30;
@@ -24,7 +22,6 @@ export interface AgentRegistrationCandidateInput {
   args?: string[];
   env?: string[];
   reasoningEffort?: string;
-  capabilities?: string[];
   label?: string;
   timeoutSeconds?: number;
   leanContext?: boolean;
@@ -51,9 +48,6 @@ export function buildAgentRegistrationCandidate(
   const adapter = lookupRuntimeAdapter(input.adapter);
   const canonicalModel = input.model.trim();
   const id = validateAgentToken(input.agentId, "agent id");
-  const capabilities = uniqueStrings(
-    input.capabilities?.length ? input.capabilities : DEFAULT_CAPABILITIES,
-  ).map((capability) => validateAgentToken(capability, "agent capability"));
   const reasoningEffort = input.reasoningEffort ?? "high";
   validateReasoningEffort(reasoningEffort);
   const timeoutSeconds = validateTimeoutSeconds(input.timeoutSeconds);
@@ -64,7 +58,6 @@ export function buildAgentRegistrationCandidate(
     command: input.command ?? adapter.command,
     args: input.args ? [...input.args] : [...adapter.args],
     env: [...(input.env ?? [])],
-    capabilities,
     model: canonicalModel,
     reasoning_effort: reasoningEffort,
     ...(timeoutSeconds === undefined ? {} : { timeout_seconds: timeoutSeconds }),

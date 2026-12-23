@@ -11,7 +11,6 @@ export interface StudioCatalogAgent {
   id: string;
   label: string;
   adapter: string;
-  capabilities: string[];
   model?: string;
   reasoning_effort?: string;
   disabled?: boolean;

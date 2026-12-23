@@ -598,14 +598,57 @@ test("full-page views collapse the file pane and clear the sidebar selection",()
  assert.match(conversation,/aria-label="收起文件目录"/,"回到会话后文件面板默认展开");
 });
 
-test("timeline hides transient stopping notices while retaining the durable paused event", () => {
+test("timeline hides control lifecycle notices while retaining message-level recovery actions", () => {
   const conversation: any = { id: "c", workspaceId: "w", title: "pause", state: "paused", revision: 2, primaryParticipantId: "a", participants: [{ id: "a", name: "A", enabled: true }], transport: { queue: { frozen: true, reason: "user", ownerInstanceId: "i" }, messages: [], events: [] } };
   const notice = (sequence: number, title: string) => ({ type: "system" as const, position: sequence, event: { sequence, kind: "conversation.command", requestId: null, payload: {}, notice: { category: "control" as const, title, details: [], actor: "desktop" as const } } });
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, {
-    conversation, messages: [], entries: [notice(1, "正在停止会话"), notice(2, "会话已暂停")], onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {},
+    conversation, messages: [], entries: [notice(1, "正在停止会话"), notice(2, "会话已暂停"), notice(3, "消息执行控制已完成"), notice(4, "修改了第 13 条消息"), notice(5, "会话已恢复"), notice(6, "会话已暂停")], onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {},
   })));
-  assert.doesNotMatch(html, /正在停止会话/);
-  assert.match(html, /会话已暂停/);
+  assert.doesNotMatch(html, /正在停止会话|消息执行控制已完成|修改了第 13 条消息|会话已恢复|会话已暂停/);
+});
+
+test("timeline keeps only the direct-answer retry from an old rejection loop", () => {
+  const conversation: any = { id: "c", workspaceId: "w", title: "retry", state: "active", revision: 2, primaryParticipantId: "a",
+    participants: [{ id: "a", name: "A", enabled: true }], executions: [{ id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "completed", revision: 1, delegations: [], budget: { calls: 3, maxCalls: 8, elapsedMs: 1, maxDurationMs: 1000 } }],
+    transport: { queue: { frozen: false }, messages: [] } };
+  const at = (sequence: number) => new Date(Date.UTC(2026, 11, 23, 10, sequence)).toISOString();
+  const rejected = (sequence: number, text: string) => [
+    { id: `source-${sequence}`, sequence, text: "plan", internal: true, executionId: "x", addressedParticipantIds: ["a"], status: "failed", createdAt: at(sequence),
+      deliveries: [{ participantId: "a", turnId: `turn-${sequence}`, state: "failed", outputMessageId: `reply-${sequence}` }], attempts: [{ id: `turn-${sequence}`, state: "failed", code: "DELEGATION_WAIT_CYCLE" }] },
+    { id: `reply-${sequence}`, sequence: sequence + 1, text, senderParticipantId: "a", executionId: "x", addressedParticipantIds: ["a"], status: "succeeded", createdAt: at(sequence + 1) },
+  ];
+  const final = { id: "final", sequence: 8, text: "最终有效回复", senderParticipantId: "a", executionId: "x", addressedParticipantIds: ["a"], status: "succeeded", createdAt: at(8) };
+  const messages: any[] = [
+    { id: "root", sequence: 1, text: "问题", addressedParticipantIds: ["a"], status: "succeeded", createdAt: at(1) },
+    ...rejected(2, "第一次被拒绝的中间回复"), ...rejected(4, "第二次被拒绝后的直接答复"), ...rejected(6, "第三次被拒绝的中间回复"), final,
+  ];
+  conversation.transport.messages = messages;
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, {
+    conversation, messages, entries: messages.map((message, index) => ({ type: "message" as const, message, position: index + 1 })),
+    onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {},
+  })));
+  assert.doesNotMatch(html, /第一次被拒绝的中间回复|第三次被拒绝的中间回复|最终有效回复/);
+  assert.match(html, /第二次被拒绝后的直接答复/);
+});
+
+test("a pause-time new message shows live progress under its own dispatch grant", () => {
+  const root: any = { id: "m", sequence: 1, text: "new request", status: "running", addressedParticipantIds: ["a", "b"], routing: { mode: "coordinated", version: 2, coordinatorParticipantId: "a", coordinatorAutoParticipation: false },
+    primaryRevision: 0, createdAt: new Date().toISOString(), deliveries: [{ participantId: "a", turnId: "t", state: "running" }], attempts: [{ id: "t", state: "running" }] };
+  const execution: any = { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 1, state: "active", delegations: [], budget: { calls: 1, maxCalls: 8, elapsedMs: 100, maxDurationMs: 1000 } };
+  const conversation: any = { id: "c", workspaceId: "w", state: "paused", revision: 2, primaryParticipantId: "a", participants: [{ id: "a", name: "A", enabled: true }, { id: "b", name: "B", enabled: true }],
+    executions: [execution], dispatchGrants: [{ id: "g", rootMessageId: "m", state: "active", createdAt: new Date().toISOString() }], transport: { queue: { frozen: true, reason: "user" }, messages: [root], events: [] } };
+  assert.equal(isOrdinaryRun(execution, conversation, false), true);
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation, messages: [root], onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
+  assert.match(html, /A协调中/);
+  assert.match(html, /aria-expanded="true"[^>]*>详细记录|详细记录[^<]*[\s\S]*?aria-expanded="true"/);
+  assert.doesNotMatch(html, />A · 成员处理中</);
+});
+
+test("paused member execution keeps its concise paused status until a follow-up action changes it", () => {
+  const conversation: any = { id: "c", workspaceId: "w", state: "paused", revision: 1, primaryParticipantId: "a", participants: [{ id: "a", name: "A", enabled: true }], transport: { queue: { frozen: true, reason: "user", ownerInstanceId: "i" }, messages: [] } };
+  const execution: any = { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 1, state: "paused", suspendedState: "active", delegations: [], budget: { calls: 1, maxCalls: 8, elapsedMs: 100, maxDurationMs: 1000 } };
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MessageExecutionStatus, { execution, conversation, messages: new Map(), onCommand: async () => {} })));
+  assert.match(html, />会话已暂停</);
 });
 
 test("file directory and preview use independent open and close controls", () => {
@@ -879,11 +922,25 @@ test("the sidebar marks each conversation with unread replies by a dot, and a co
   const conversations = [{ id: "a", workspaceId: "w", title: "你们好呀，好兄弟", state: "active", lastChatAt: null }, { id: "b", workspaceId: "w", title: "安静的会话", state: "active", lastChatAt: null }] as any;
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(WorkspaceNavigation, { workspaces, conversations, onSelect() {}, onCreate() {}, onDeleteConversation() {},
     unread: new Map([[unreadKey("w", "a"), 120], [unreadKey("w", "b"), 0]]) })));
-  assert.match(html, /你们好呀，好兄弟<\/span><span class="workspace-unread-dot" role="img" aria-label="有未读回复"><\/span>/);
-  assert.doesNotMatch(html, /安静的会话<\/span><span class="workspace-unread-dot"/);
+  const rows = html.split('class="workspace-conversation-row').slice(1);
+  const unread = rows.find(row => row.includes('title="你们好呀，好兄弟"'))!, quiet = rows.find(row => row.includes('title="安静的会话"'))!;
+  assert.match(unread, /class="workspace-unread-dot" role="img" aria-label="有未读回复"/);
+  assert.doesNotMatch(unread, /删除会话 你们好呀，好兄弟/, "the unread dot takes the trailing action slot ahead of delete");
+  assert.doesNotMatch(quiet, /workspace-unread-dot/);
+  assert.match(quiet, /aria-label="删除会话 安静的会话"/, "a read conversation keeps delete in the trailing slot");
   assert.doesNotMatch(html, />\s*(?:120|99\+)\s*</, "no count is shown, only a dot");
   assert.doesNotMatch(html, /workspace-group-toggle[^>]*>(?:(?!<\/button>)[\s\S])*workspace-unread-dot/, "an open workspace marks its rows, not its heading");
-  assert.match(html, /aria-label="删除会话 你们好呀，好兄弟"/, "delete stays in the DOM; CSS shows it on hover or focus");
+});
+
+test("a running conversation replaces the delete control with the spinner", () => {
+  const workspaces = [{ id: "w", label: "study", path: "/study" }] as any;
+  const conversations = [{ id: "live", workspaceId: "w", title: "正在运行", state: "active", lastChatAt: null, running: 1 }, { id: "idle", workspaceId: "w", title: "已结束", state: "active", lastChatAt: null }] as any;
+  const html = renderToStaticMarkup(React.createElement(WorkspaceNavigation, { workspaces, conversations, onSelect() {}, onCreate() {}, onDeleteConversation() {} }));
+  const rows = html.split('class="workspace-conversation-row').slice(1);
+  const live = rows.find(row => row.includes('title="正在运行"'))!;
+  const idle = rows.find(row => row.includes('title="已结束"'))!;
+  assert.match(live, /class="workspace-running"/);assert.doesNotMatch(live, /删除会话/);
+  assert.doesNotMatch(idle, /class="workspace-running"/);assert.match(idle, /aria-label="删除会话 已结束"/);
 });
 
 test("the app rail gives conversations, records, and settings separate red indicators", () => {

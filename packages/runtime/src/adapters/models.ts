@@ -522,7 +522,6 @@ function resolveProviderCommandPath(
     command: adapter.command,
     args: [...adapter.args],
     env: [],
-    capabilities: [],
   };
   const resolution = resolveProviderTool(agent, {
     ...(options.providerToolDiscovery ?? {}),

@@ -7,10 +7,10 @@ import {
   type AgentLifecycleRuntimeResult,
 } from "@agentmesh/runtime/src/agents/lifecycle.js";
 import { listAgents as listSdkAgents } from "@agentmesh/sdk";
-import { optionalInteger, optionValue, optionValues, positionalArgs } from "../flags.js";
+import { optionalInteger, optionValue, positionalArgs } from "../flags.js";
 
 const AGENTS_ADD_USAGE = "usage: agentmesh agents add --adapter <adapter> --model <model-or-alias> [--timeout-seconds <n>] [--lean-context on|off] [--skip-verify]";
-const AGENTS_UPDATE_USAGE = "usage: agentmesh agents update <agent-id> [--adapter <adapter>] [--model <model-or-alias>] [--timeout-seconds <n>] [--lean-context on|off] [--skip-verify] [--reasoning-effort <value>] [--capability <capability> ...] [--label <label>]";
+const AGENTS_UPDATE_USAGE = "usage: agentmesh agents update <agent-id> [--adapter <adapter>] [--model <model-or-alias>] [--timeout-seconds <n>] [--lean-context on|off] [--skip-verify] [--reasoning-effort <value>] [--label <label>]";
 
 export function agentsList(args: string[], configPath?: string): number {
   const json = args.includes("--json");
@@ -25,7 +25,6 @@ export function agentsList(args: string[], configPath?: string): number {
     return 0;
   }
   for (const agent of sortedAgents) {
-    const capabilities = agent.capabilities.length ? agent.capabilities.join(",") : "-";
     const details = [`status=${agent.status}`];
     if (agent.model) {
       details.push(`model=${agent.model}`);
@@ -36,7 +35,7 @@ export function agentsList(args: string[], configPath?: string): number {
     if (agent.lean_context) {
       details.push("lean_context=on");
     }
-    console.log(`${agent.id}\t${agent.label}\t${capabilities}\t${details.join("\t")}`);
+    console.log(`${agent.id}\t${agent.label}\t${details.join("\t")}`);
   }
   return 0;
 }
@@ -58,12 +57,10 @@ export function agentsShow(args: string[], configPath?: string): number {
     console.log(JSON.stringify(agent, null, 2));
     return 0;
   }
-  const capabilities = agent.capabilities.length ? agent.capabilities.join(",") : "-";
   console.log(`id=${agent.id}`);
   console.log(`label=${agent.label}`);
   console.log(`adapter=${agent.adapter}`);
   console.log(`status=${agent.status}`);
-  console.log(`capabilities=${capabilities}`);
   return 0;
 }
 
@@ -91,7 +88,6 @@ export function agentsAdd(args: string[], configPath?: string): number {
     adapter,
     model,
     label: optionValue(args, "--label"),
-    capabilities: optionValues(args, "--capability"),
     reasoningEffort: optionValue(args, "--reasoning-effort"),
     timeoutSeconds: optionalInteger(args, "--timeout-seconds"),
     ...(leanContext === undefined ? {} : { leanContext }),
@@ -121,7 +117,6 @@ export function agentsUpdate(args: string[], configPath?: string): number {
     ...(optionValue(args, "--adapter") ? { adapter: optionValue(args, "--adapter") } : {}),
     ...(optionValue(args, "--model") ? { model: optionValue(args, "--model") } : {}),
     ...(optionValue(args, "--label") ? { label: optionValue(args, "--label") } : {}),
-    ...(args.includes("--capability") ? { capabilities: optionValues(args, "--capability") } : {}),
     ...(optionValue(args, "--reasoning-effort") ? { reasoningEffort: optionValue(args, "--reasoning-effort") } : {}),
     ...(optionalInteger(args, "--timeout-seconds") !== undefined ? { timeoutSeconds: optionalInteger(args, "--timeout-seconds") } : {}),
     ...(leanContext === undefined ? {} : { leanContext }),

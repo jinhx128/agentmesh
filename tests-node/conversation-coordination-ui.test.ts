@@ -7,6 +7,7 @@ import type { ConversationView } from "../packages/sdk/src/client.js";
 import { ConversationComposer } from "../apps/studio-web/src/features/workspaces/ConversationComposer.js";
 import { initialConversationCommand, parseConversationComposer } from "../apps/studio-web/src/features/workspaces/composer.js";
 import { ConversationTimeline } from "../apps/studio-web/src/features/workspaces/ConversationTimeline.js";
+import { ConversationReplyRound } from "../apps/studio-web/src/features/workspaces/ConversationReplyRound.js";
 import { MessageExecutionStatus } from "../apps/studio-web/src/features/workspaces/MessageExecutionStatus.js";
 import { conversationErrorMessage } from "../apps/studio-web/src/features/workspaces/errors.js";
 
@@ -101,7 +102,8 @@ test("normal active requests do not show an unconfirmed-exit warning, and waitin
   const active = render(React.createElement(MessageExecutionStatus, { execution, conversation: v, async onCommand() {} }));
   assert.doesNotMatch(active, /退出尚未确认/);
   const waiting = render(React.createElement(MessageExecutionStatus, { execution: { ...execution, state: "waiting", waitingReason: "user" }, conversation: v, async onCommand() {} }));
-  assert.match(waiting, /补充这条请求/);
+  assert.match(waiting, /回复成员的追问/);
+  assert.match(waiting, />继续</);
   const childWaiting = render(React.createElement(MessageExecutionStatus, { execution: { ...execution, state: "waiting", waitingReason: "user",
     delegations: [{ id: "d", ownerParticipantId: "b", state: "queued", dispatchMessageId: null, resultMessageId: "r" }] }, conversation: v, async onCommand() {} }));
   assert.match(childWaiting, /B · 等待你补充后继续/);
@@ -192,6 +194,27 @@ test("direct executions share one round while overlapping requests and unrelated
   }
 });
 
+test("coordinated candidates without an assignment or reply do not become empty member tabs", async () => {
+  const { roundMembers } = await import("../apps/studio-web/src/features/workspaces/reply-rounds.js");
+  const root: any = { id: "root", addressedParticipantIds: ["a", "b", "c"], routing: { mode: "coordinated", coordinatorParticipantId: "a" }, status: "cancelled" };
+  const reply = { id: "reply-a", senderParticipantId: "a" } as any;
+  const paused = { id: "root", root, executions: [{ id: "e", ownerParticipantId: "a", state: "paused", delegations: [] } as any], replies: [reply] };
+  assert.deepEqual(roundMembers(paused).ids, ["a"], "unassigned candidates never produce blank tabs in a paused round");
+  const pausedWithoutReply = { ...paused, executions: [{ ...paused.executions[0], state: "paused" }], replies: [] };
+  assert.deepEqual(roundMembers(pausedWithoutReply).ids, ["a"], "a paused coordinator remains visible so its paused status does not disappear");
+  const active = { ...paused, root: { ...root, status: "running" }, executions: [{ ...paused.executions[0], state: "active", delegations: [{ ownerParticipantId: "b", state: "queued" }] }] };
+  assert.deepEqual(roundMembers(active).ids, ["a", "b"], "while active, only the coordinator and actually assigned members are shown");
+});
+
+test("partial history does not invent an empty coordinator tab from execution metadata", async () => {
+  const { roundMembers } = await import("../apps/studio-web/src/features/workspaces/reply-rounds.js");
+  const execution: any = { id: "e", rootMessageId: "older-root", ownerParticipantId: "a", state: "paused", delegations: [{ ownerParticipantId: "b", state: "done" }] };
+  const empty = { id: "older-root", executions: [execution], replies: [] } as any;
+  assert.deepEqual(roundMembers(empty).ids, []);
+  const partial = { ...empty, replies: [{ id: "reply-b", senderParticipantId: "b" }] } as any;
+  assert.deepEqual(roundMembers(partial).ids, ["b"], "only a member with a loaded reply is selectable when the root is outside the page");
+});
+
 test("a delayed coordinator stays selected and queued, executing and summarizing stages use runtime evidence", async () => {
   const { roundPhase } = await import("../apps/studio-web/src/features/workspaces/reply-rounds.js");
   const root: any = { id: "root", text: "request", sequence: 1, addressedParticipantIds: ["b","c"], routing: { mode: "coordinated", coordinatorParticipantId: "a" }, status: "running", deliveries: [{participantId:"a",state:"running"}] };
@@ -219,6 +242,55 @@ test("failed members show the CLI's exact reason without opening receipts, group
   assert.match(renderErrors([quota,quota]), /B、C<\/strong> · CLI 报错：HTTP 403 · 本周期配额已用完/);
   const distinct = renderErrors([quota,"getaddrinfo ENOTFOUND"]);
   assert.match(distinct, /B<\/strong> · CLI 报错：HTTP 403/); assert.match(distinct, /C<\/strong> · CLI 报错：getaddrinfo ENOTFOUND/);
+});
+
+test("a coordinated reply header lists actual participants instead of skipped candidates", () => {
+  const root = { id: "root", sequence: 1, text: "work", addressedParticipantIds: ["a", "b", "c"], status: "succeeded",
+    routing: { mode: "coordinated", version: 2, coordinatorParticipantId: "a", coordinatorAutoParticipation: true } } as any;
+  const execution = { id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "completed", revision: 1, resultMessageId: "result",
+    delegations: [{ id: "b-step", ownerParticipantId: "b", state: "done", dispatchMessageId: "d-b", resultMessageId: "r-b" }],
+    nonParticipation: [{ participantId: "c", reason: "协调者判断该成员无需参与；没有该成员的执行结果。", sourceMessageId: "result", kind: "skipped" }] } as any;
+  const reply = (id: string, senderParticipantId: string) => ({ id, sequence: 2, text: id, senderParticipantId, executionId: "x" }) as any;
+  const html = render(React.createElement(ConversationReplyRound, { round: { id: "root", root, executions: [execution], replies: [reply("ra", "a"), reply("rb", "b")] } as any,
+    member: (id: string) => id.toUpperCase(), renderMessage: (message: any) => message.text, messages: new Map(), folded: true, roles: { roundLead: "a" }, statuses: null, superseded: false }));
+  assert.match(html, /class="reply-participants-summary"[^>]*>实际由 A、B 参与</);
+  assert.doesNotMatch(html, /实际由 [^<]*C 参与/);
+  const manual = render(React.createElement(ConversationReplyRound, { round: { id: "root", root: { ...root, routing: { ...root.routing, coordinatorAutoParticipation: false } }, executions: [execution], replies: [reply("ra", "a"), reply("rb", "b")] } as any,
+    member: (id: string) => id.toUpperCase(), renderMessage: (message: any) => message.text, messages: new Map(), folded: true, roles: { roundLead: "a" }, statuses: null, superseded: false }));
+  assert.doesNotMatch(manual, /reply-participants-summary|实际由 .*参与/);
+});
+
+test("a failed final summary falls back to normal member replies and one compact status", () => {
+  const root: any = { id: "root", sequence: 1, text: "compare", status: "succeeded", addressedParticipantIds: ["a", "b", "c"], routing: { mode: "coordinated", version: 2, coordinatorParticipantId: "a", coordinatorAutoParticipation: false }, primaryRevision: 0 };
+  const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "failed", revision: 1, resultMessageId: "opening", closingMessageId: "closing", delegations: [
+    { id: "b-step", ownerParticipantId: "b", state: "done", dispatchMessageId: "db", resultMessageId: "rb" },
+    { id: "c-step", ownerParticipantId: "c", state: "done", dispatchMessageId: "dc", resultMessageId: "rc" }], budget: { calls: 3, maxCalls: 8, elapsedMs: 1 } };
+  const reply = (id: string, sender: string, text: string) => ({ id, sequence: id === "rb" ? 4 : 5, text, senderParticipantId: sender, addressedParticipantIds: [sender], primaryRevision: 0, executionId: "x", status: "succeeded" }) as any;
+  const messages: any[] = [root,
+    reply("rb", "b", "成员 B 的完整结论"), reply("rc", "c", "成员 C 的完整结论"),
+    { id: "closing", sequence: 6, text: "summary", internal: true, executionId: "x", addressedParticipantIds: ["a"], primaryRevision: 0, status: "failed", attempts: [{ id: "t", state: "failed", code: "HISTORY_SCOPE_DENIED", unspawned: true, startedAt: null }] }];
+  const conversation: any = { ...value, state: "active", executions: [execution], transport: { ...value.transport, messages } };
+  const html = render(React.createElement(ConversationTimeline, { conversation, messages, onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {} }));
+  assert.match(html, /<details class="summary-only-failure"><summary><span>汇总未启动<\/span><span class="summary-toggle-closed">查看详情<\/span><span class="summary-toggle-open">收起详情<\/span><\/summary>/);
+  assert.ok(html.indexOf('成员 B 的完整结论') > html.indexOf('<details class="summary-only-failure">'), "member replies stay inside the default-collapsed detail region");
+  assert.match(html, /aria-label="C"/);
+  assert.match(html, /汇总调用未启动 · HISTORY_SCOPE_DENIED/);
+  assert.doesNotMatch(html, /汇总没有完成|未完成，请查看执行证据/);
+});
+
+test("a running coordinated round shows selected members as pending avatars until assignments are known", () => {
+  const root = { id: "root", sequence: 1, text: "work", addressedParticipantIds: ["a", "b", "c"], status: "running",
+    routing: { mode: "coordinated", version: 2, coordinatorParticipantId: "a", coordinatorAutoParticipation: true } } as any;
+  const execution = { id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "active", delegations: [] } as any;
+  const html = render(React.createElement(ConversationReplyRound, { round: { id: "root", root, executions: [execution], replies: [] } as any,
+    member: (id: string) => id.toUpperCase(), renderMessage: () => null, messages: new Map([["root", root]]), folded: true, roles: { roundLead: "a" }, statuses: null, superseded: false }));
+  assert.match(html, /aria-label="A · 本轮协调者"/);
+  assert.match(html.match(/<button[^>]*aria-label="B · 等待分配"[^>]*>/)![0], /disabled/);
+  assert.match(html.match(/<button[^>]*aria-label="C · 等待分配"[^>]*>/)![0], /disabled/);
+  assert.doesNotMatch(html, /实际由 A 参与/, "actual participation is shown only after assignments are known");
+  const paused = render(React.createElement(ConversationReplyRound, { round: { id: "root", root: { ...root, status: "cancelled" }, executions: [{ ...execution, state: "paused" }], replies: [] } as any,
+    member: (id: string) => id.toUpperCase(), renderMessage: () => null, messages: new Map([["root", root]]), folded: true, roles: { roundLead: "a" }, statuses: null, superseded: false }));
+  assert.match(paused, /aria-label="B · 等待分配"/);assert.match(paused, /aria-label="C · 等待分配"/);
 });
 
 test("participation counts follow the runtime's receipt-derived record", () => {

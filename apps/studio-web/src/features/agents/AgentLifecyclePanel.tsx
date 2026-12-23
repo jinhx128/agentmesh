@@ -6,7 +6,6 @@ import {
   Checkbox,
   Group,
   Modal,
-  MultiSelect,
   Paper,
   Select,
   Stack,
@@ -17,7 +16,6 @@ import {
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { useStudioCopy, type StudioCopyKey } from "../../app/copy.js";
 import { showStudioError, showStudioSuccess } from "../../app/mutation-feedback.js";
-import { workflowStageLabel } from "../../app/stages.js";
 import { viewStateLabel } from "../../app/status-labels.js";
 import type {
   StudioAgentCreateRequest,
@@ -63,7 +61,6 @@ export const AGENT_TOOLS: AgentToolOption[] = [
 ];
 
 const REASONING_EFFORT_OPTIONS = ["none", "minimal", "low", "medium", "high", "xhigh"];
-const AGENT_CAPABILITY_OPTIONS = ["plan", "execute", "verify", "review", "decide"];
 
 type ModelSelectStatus = "idle" | "loading" | "ready" | "empty";
 type AgentModelOptionCacheEntry = {
@@ -386,9 +383,6 @@ export function AgentLifecyclePanel({
                       <Badge color={agent.disabled ? "gray" : "green"}>{agentStatusLabel(agent.status, t)}</Badge>
                     </Group>
                     <Text size="sm" c="dimmed">{details}</Text>
-                    <Text size="xs" c="dimmed">
-                      {agent.capabilities.map(workflowStageLabel).join(", ") || "no capabilities"}
-                    </Text>
                   </Stack>
                   <Group gap="xs">
                     <Button
@@ -454,7 +448,6 @@ export interface AgentEditableSummary {
   id: string;
   label?: string;
   adapter: string;
-  capabilities: string[];
   model?: string;
   reasoning_effort?: string;
   lean_context?: boolean;
@@ -573,7 +566,6 @@ export function AgentEditForm({
   const [model, setModel] = useState(() => agent?.model ?? "");
   const [modelCache, setModelCache] = useState<AgentModelOptionCache>(() => emptyAgentModelOptionCache("idle"));
   const [reasoningEffort, setReasoningEffort] = useState(() => agent?.reasoning_effort ?? "");
-  const [capabilities, setCapabilities] = useState<string[]>(() => agent?.capabilities ?? []);
   const [leanContext, setLeanContext] = useState(() => agent?.lean_context === true);
   const [submitError, setSubmitError] = useState<string | undefined>(undefined);
   const modelEntry = modelOptionCacheEntry(modelCache, adapter);
@@ -593,7 +585,6 @@ export function AgentEditForm({
     setModel(agent.model ?? "");
     setModelCache(emptyAgentModelOptionCache("idle"));
     setReasoningEffort(agent.reasoning_effort ?? "");
-    setCapabilities(agent.capabilities);
     setLeanContext(agent.lean_context === true);
     setSubmitError(undefined);
   }, [
@@ -602,7 +593,6 @@ export function AgentEditForm({
     agent?.adapter,
     agent?.model,
     agent?.reasoning_effort,
-    agent?.capabilities.join(","),
     agent?.lean_context,
     opened,
   ]);
@@ -649,7 +639,6 @@ export function AgentEditForm({
   const modelData = agentModelSelectData(adapter, modelEntry.options, model);
   const modelPlaceholder = modelSelectPlaceholder(modelEntry.status, modelData, t);
   const modelDisabled = isModelSelectDisabled(modelEntry, modelData);
-  const capabilityData = capabilitySelectData(capabilities);
   const canSubmit = agent !== null
     && adapter.length > 0
     && model.trim().length > 0
@@ -702,7 +691,6 @@ export function AgentEditForm({
         adapter,
         model: model.trim(),
         label: label.trim() || undefined,
-        capabilities,
         reasoning_effort: selectedTool.supportsReasoning
           ? effectiveReasoning
           : "none",
@@ -771,15 +759,6 @@ export function AgentEditForm({
           onChange={changeReasoningEffort}
         />
       ) : null}
-      <MultiSelect
-        data-studio-section="agent-edit-capabilities-select"
-        aria-label={t("capabilities")}
-        label={t("capabilities")}
-        value={capabilities}
-        data={capabilityData}
-        clearable
-        onChange={setCapabilities}
-      />
       <LeanContextCheckbox checked={leanContext} onChange={setLeanContext}/>
       <Button type="button" disabled={busy || !canSubmit} onClick={() => void submit()}>
         {t("saveChanges")}
@@ -934,10 +913,6 @@ function uniqueValues(values: string[]): string[] {
   return Array.from(new Set(values.map((value) => value.trim()).filter(Boolean)));
 }
 
-function capabilitySelectData(currentCapabilities: string[]): Array<{ value: string; label: string }> {
-  const values = new Set([...AGENT_CAPABILITY_OPTIONS, ...currentCapabilities]);
-  return Array.from(values, (value) => ({ value, label: workflowStageLabel(value) }));
-}
 
 function agentToolById(toolId: AgentToolId): AgentToolOption {
   return AGENT_TOOLS.find((tool) => tool.id === toolId) ?? AGENT_TOOLS[0];

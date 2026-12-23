@@ -141,3 +141,13 @@ test("a running request's log is open by default and closes by itself once the r
   assert.match(render("succeeded"), /round-activity-toggle" aria-expanded="false"/);
   assert.doesNotMatch(render("succeeded"), /<ol class="round-activity-list"/);
 });
+
+test("a paused coordinator's opening progress stays in the detailed record",async()=>{
+  const React=(await import("react")).default;const {renderToStaticMarkup}=await import("react-dom/server");const {MantineProvider}=await import("@mantine/core");
+  const {ConversationReplyRound}=await import("../apps/studio-web/src/features/workspaces/ConversationReplyRound.js");
+  const root:any={id:"root",sequence:1,status:"cancelled",addressedParticipantIds:["a","b"],routing:{mode:"coordinated",coordinatorParticipantId:"a"},deliveries:[{participantId:"a",turnId:"t",outputMessageId:null}]};
+  const execution:any={id:"x",rootMessageId:"root",ownerParticipantId:"a",state:"paused",delegations:[{id:"d",ownerParticipantId:"b",state:"running"}]};
+  const opening:any={id:"opening",sequence:2,text:"我先分工，再汇总。",senderParticipantId:"a",executionId:"x"};
+  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ConversationReplyRound,{round:{id:"root",root,executions:[execution],replies:[opening]} as any,member:id=>id==="a"?"A":"B",renderMessage:(m:any)=>React.createElement("p",{key:m.id},m.text),messages:new Map([["root",root],["opening",opening]]),folded:true,roles:{roundLead:"a"},statuses:React.createElement("div",null,"A · 已暂停"),superseded:false})));
+  assert.doesNotMatch(html,/我先分工，再汇总/);assert.match(html,/A · 已暂停/);
+});

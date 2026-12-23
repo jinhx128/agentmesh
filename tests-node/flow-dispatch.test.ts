@@ -2351,7 +2351,7 @@ test("async run mutation lock releases after awaited success and failure", async
   assert.equal(existsSync(lockDir), false);
 });
 
-test("run creation rejects agents whose capabilities exclude the requested stage", () => {
+test("run creation treats a compatible agent as eligible for every stage", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const fake = path.join(workspace, "plan-only.sh");
@@ -2394,9 +2394,8 @@ test("run creation rejects agents whose capabilities exclude the requested stage
     "--run-id",
     "capability-flow",
   ]);
-  assert.equal(run.status, 2);
-  assert.match(run.stderr, /stage_assignments\.execute references agent without execute capability: planner/);
-  assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "capability-flow")), false);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "capability-flow")), true);
 });
 
 test("verify dispatch writes canonical verification artifact and timing", () => {
@@ -2670,7 +2669,7 @@ test("dispatch all writes repeated verify artifacts without collisions", () => {
   assert.equal(status.stage_timing.verify_2.attempt_count, 1);
 });
 
-test("run creation rejects verify agents whose capabilities exclude verify", () => {
+test("run creation treats an agent as eligible for verify", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const worker = path.join(workspace, "worker.sh");
@@ -2726,9 +2725,8 @@ test("run creation rejects verify agents whose capabilities exclude verify", () 
     "--run-id",
     "verify-capability-flow",
   ]);
-  assert.equal(run.status, 2);
-  assert.match(run.stderr, /stage_assignments\.verify references agent without verify capability: worker/);
-  assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "verify-capability-flow")), false);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "verify-capability-flow")), true);
 });
 
 test("verify fanout serializes potential writers and writes aggregate evidence", () => {

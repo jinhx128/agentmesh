@@ -82,7 +82,10 @@ export function SessionDecisionPrompts({ decisions, conversation, onCommand, mes
   </>;
 }
 export function isOrdinaryRun(e: MessageExecution, conversation: ConversationView, unresolved: boolean, decisions = sessionDecisionsForExecution(e, conversation)) {
-  return e.state === "active" && !e.pendingControl && !conversation.pendingControl && conversation.state === "active" && !conversation.transport?.queue.frozen
+  const normal = conversation.state === "active" && !conversation.transport?.queue.frozen;
+  // A message sent while paused receives one finite dispatch grant and still runs normally while old work stays frozen.
+  const granted = conversation.state === "paused" && conversation.dispatchGrants?.some(grant => grant.state === "active" && grant.rootMessageId === e.rootMessageId);
+  return e.state === "active" && !e.pendingControl && !conversation.pendingControl && (normal || !!granted)
     && !decisions.length
     && !(unresolved && conversation.requestClosures?.some(c => c.executionId === e.id && c.allowed));
 }
@@ -253,16 +256,17 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     const progress = execution.delegations.length ? `成员协作 · ${execution.delegations.filter(d => d.state === "done").length}/${execution.delegations.length} 已回复` : "成员处理中";
     return <MessageProgress executionId={execution.id} label={progress}/>;
   }
-  const headline = missingResult ? undefined : missingNames && execution.state === "completed" ? `参与：${participatingNames || "无"}`
+  const headline = execution.state === "paused" ? "会话已暂停"
+    : missingResult ? undefined : missingNames && execution.state === "completed" ? `参与：${participatingNames || "无"}`
     : execution.state === "failed" && !failureCode && execution.delegations.length ? `未生成最终汇总${failedNames ? ` · ${failedNames} 未完成` : ""}`
     : `${member(execution.state === "waiting" && execution.waitingReason === "user"
       ? execution.delegations.find(edge => edge.state === "queued" && !edge.dispatchMessageId && edge.resultMessageId)?.ownerParticipantId ?? execution.ownerParticipantId
       : execution.ownerParticipantId)} · ${label}`;
   return <div className={`message-execution-status${terminal ? " is-terminal" : ""}`} data-execution-id={execution.id}>
     {(headline || !terminal) && <Group gap="xs" justify="center">{headline && <span>{headline}</span>}
-      {!terminal && execution.state !== "active" && (execution.waitingReason === "budget" || needsReply) && <button type="button" className="text-action" disabled={frozen || !!execution.pendingControl || busy} onClick={() => void resume()}>{execution.waitingReason === "budget" ? `再加${[shortOf.calls && " 8 次调用", shortOf.time && " 5 分钟"].filter(Boolean).join(" 和")}并继续` : reply.trim() ? "补充并继续" : "填写补充"}</button>}
+      {!terminal && execution.state !== "active" && (execution.waitingReason === "budget" || needsReply) && <button type="button" className="text-action" disabled={frozen || !!execution.pendingControl || busy} onClick={() => void resume()}>{execution.waitingReason === "budget" ? `再加${[shortOf.calls && " 8 次调用", shortOf.time && " 5 分钟"].filter(Boolean).join(" 和")}并继续` : reply.trim() ? "回复并继续" : "继续"}</button>}
     </Group>}
-    {needsReply && <Textarea aria-label="补充这条请求" placeholder="补充这条请求，继续原会话上下文" value={reply} onChange={event => setReply(event.currentTarget.value)} autosize minRows={1} maxRows={4} maxLength={65536} disabled={frozen || busy || !!execution.pendingControl}/>}
+    {needsReply && <Textarea aria-label="回复成员的追问" placeholder="回复成员的追问，继续当前请求" value={reply} onChange={event => setReply(event.currentTarget.value)} autosize minRows={1} maxRows={4} maxLength={65536} disabled={frozen || busy || !!execution.pendingControl}/>}
     {showNotice && <div className="message-session-notice"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg><span>{notice}</span></div>}
     <SessionDecisionPrompts decisions={sessionDecisions} conversation={conversation} onCommand={onCommand} messages={messages} superseded={superseded}/>
     {shownFailures.size > 0 && <ul className="execution-cli-errors" aria-label="成员报错">{[...shownFailures].map(([reason, ids]) =>

@@ -10,7 +10,6 @@ import {
 import { useState, type ReactElement } from "react";
 import { AGENT_TOOLS, type AgentEditableSummary } from "../agents/AgentLifecyclePanel.js";
 import { useStudioCopy, type StudioCopyKey } from "../../app/copy.js";
-import { workflowStageLabel } from "../../app/stages.js";
 import type { StudioAgentSummary } from "../../api/agents.js";
 import type { StudioCatalogAgent } from "../../api/catalog.js";
 import { EmptyCatalogRow } from "./CatalogParts.js";
@@ -135,7 +134,6 @@ function renderAgent(
         <Stack className="studio-resource-card-main" gap={3} miw={0}>
           <Text fw={800} truncate="end">{displayName}</Text>
           <Text size="sm" c="dimmed">{details}</Text>
-          <Text size="sm">{editableAgent.capabilities.map(workflowStageLabel).join(", ") || "no capabilities"}</Text>
         </Stack>
         <Stack className="studio-resource-card-actions" gap="xs" align="flex-end">
           <Group gap={4} justify="flex-end">

@@ -62,7 +62,6 @@ function detectProviderCli(
     command: adapter.command,
     args: [...adapter.args],
     env: [],
-    capabilities: [],
   };
   const resolution = resolveProviderTool(agent, {
     ...options,

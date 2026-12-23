@@ -195,7 +195,6 @@ export interface AgentMeshAgentSummary {
   command: string;
   args: string[];
   env: string[];
-  capabilities: string[];
   verification_status: "configured";
   model?: string;
   reasoning_effort?: string;
@@ -664,7 +663,7 @@ export function getWorkflow(
   const configuredAgents = listAgentsIfConfigured(options);
   const candidateAgents = Object.fromEntries(workflow.stageNodes.map((node) => [
     node.id,
-    configuredAgents.filter((agent) => !agent.disabled && agent.capabilities.includes(node.type)),
+    configuredAgents.filter((agent) => !agent.disabled),
   ]));
   const agents = configuredAgents.filter((agent) => Object.values(candidateAgents).some((candidates) => candidates.some((candidate) => candidate.id === agent.id)));
   return {
@@ -1081,7 +1080,6 @@ function agentSummary(
     command: stringValue(payload.command) ?? defaults.command,
     args: stringArray(payload.args, defaults.args),
     env: stringArray(payload.env),
-    capabilities: stringArray(payload.capabilities),
     verification_status: "configured",
     disabled: payload.disabled === true,
     status: payload.disabled === true ? "disabled" : "enabled",

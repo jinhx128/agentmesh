@@ -342,19 +342,23 @@ test("paused multi-recipient revision keeps its grant until every addressed memb
   } finally { await executor.stop(); }
 }, { primaryCoordination: false }));
 
-test("a service-restart freeze still blocks a revision grant", () => coordinationFixture(async f => {
+test("a service-restart freeze blocks ordinary entries and residual target grants", () => coordinationFixture(async f => {
   const sent = await f.client.send(f.value.workspaceId, f.value.id, "queued", "queued", ["a"]);
   await pauseForEdit(f, "pause-grant");
   await revise(f, sent.messageId!, "corrected", ["a"], "granted");
+  await f.api.update(f.value.workspaceId, f.value.id, value => { value.transport!.queue.reason = "service_restart"; }, "fixture.restart-reason");
   let value = f.api.store.read(f.value.workspaceId, f.value.id), message = value.transport!.messages.find(item => item.id === sent.messageId)!;
-  assert.equal(canDispatchMessage(value, message), true);
-  value.transport!.queue.reason = "service_restart";
-  assert.equal(canDispatchMessage(value, message), false);
-  value.transport!.queue.reason = "deleted";
+  assert.equal(canDispatchMessage(value, message), false, "a restart freeze blocks an old pause-time grant");
+  const calls: string[] = [];
+  const executor = new ConversationExecutor(f.api, { async run({ turn }) { calls.push(turn.participantId); return done("must not run across restart freeze"); } });
+  try { await executor.tick(); await executor.idle(); assert.deepEqual(calls, []); }
+  finally { await executor.stop(); }
+  value = structuredClone(value); value.transport!.queue.reason = "deleted";
   assert.equal(canDispatchMessage(value, message), false);
   value.transport!.queue.frozen = true; value.transport!.queue.reason = "user"; value.turns = [{ state: "unknown" } as any];
   assert.equal(canDispatchMessage(value, message), false, "an unresolved unknown still fences residual grants");
 }));
+
 
 test("a paused needs-user-choice item uses queue editing and never historical revision", () => coordinationFixture(async f => {
   const sent = await f.client.send(f.value.workspaceId, f.value.id, "choice", "choice", ["a"]);

@@ -33,3 +33,14 @@ test('closing the quit dialog cancels a pending status retry',async()=>{
  let cancel!:()=>void;await new Promise<void>(resolve=>{cancel=watchDesktopWork(client,()=>assert.fail('no impact'),()=>resolve(),5);});
  cancel();const seen=calls;await new Promise(resolve=>setTimeout(resolve,40));assert.equal(calls,seen);
 });
+
+test('a single busy conversation uses its own title as the quit dialog heading',async()=>{
+ const { conversationQuitPrompt }=await import('../apps/studio-web/src/features/desktop/ConversationQuitDialog.js');
+ const single=conversationQuitPrompt([{workspaceId:'w',id:'c',title:'给我生成一个 excel'}]) as any;
+ assert.equal(single.title,'退出“给我生成一个 excel”？');
+ assert.equal(single.showList,false);
+ assert.match(single.description,/这个会话/);
+ const many=conversationQuitPrompt([{workspaceId:'w',id:'a',title:'A'},{workspaceId:'w',id:'b',title:'B'}]) as any;
+ assert.equal(many.title,'退出并暂停 2 个进行中的会话？');
+ assert.equal(many.showList,true);
+});

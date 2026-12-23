@@ -11,7 +11,6 @@ export interface AdapterPluginAgentConfig {
   args: string[];
   env: string[];
   aliases: string[];
-  capabilities: string[];
   model?: string;
   reasoning_effort?: string;
   prompt_file_arg?: string;
@@ -27,7 +26,6 @@ export interface AdapterPluginAgentInput {
   args?: string[];
   env?: string[];
   aliases?: string[];
-  capabilities?: string[];
   model: string;
   reasoningEffort?: string;
   promptFileArg?: string;
@@ -170,7 +168,6 @@ export function buildAdapterPluginAgentConfig(
     args: input.args ? [...input.args] : [...(plugin.args ?? [])],
     env: [...(input.env ?? [])],
     aliases: [...(input.aliases ?? [])],
-    capabilities: input.capabilities?.length ? [...input.capabilities] : [...plugin.capabilities.stages],
     model,
     reasoning_effort: input.reasoningEffort ?? "high",
     ...(input.promptFileArg ? { prompt_file_arg: input.promptFileArg } : {}),

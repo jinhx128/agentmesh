@@ -102,8 +102,6 @@ function reviewerIdsForProfile(
     );
   }
   const agent_ids = Object.values(agents)
-    .filter((agent) => agent.capabilities.includes("review"))
-    .filter((agent) => agent.capabilities.includes(profile))
     .map((agent) => agent.id)
     .sort((left, right) => left.localeCompare(right));
   return { profile, agent_ids, warnings: [] };
@@ -116,7 +114,6 @@ function reviewerIdsForDefinedProfile(
   preferredAgents: string[] | undefined,
 ): ProfileResolution {
   const candidates = Object.values(agents)
-    .filter((agent) => agentSatisfiesProfile(agent, definition))
     .map((agent) => agent.id)
     .sort((left, right) => left.localeCompare(right));
   if (preferredAgents && preferredAgents.length > 0) {
@@ -148,12 +145,6 @@ function reviewerIdsForDefinedProfile(
   throw new Error(`capability_profiles.${profile} is ambiguous; candidates: ${candidates.join(", ")}`);
 }
 
-function agentSatisfiesProfile(agent: AgentConfig, definition: CapabilityProfileConfig): boolean {
-  return (
-    agent.capabilities.includes(definition.stage) &&
-    definition.required_capabilities.every((capability) => agent.capabilities.includes(capability))
-  );
-}
 
 function evidencePresent(
   evidence: string,

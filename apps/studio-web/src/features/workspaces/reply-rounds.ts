@@ -150,22 +150,48 @@ export function unfinishedResults(round: ReplyRound, lookup: ReadonlyMap<string,
   return results.size ? [...results.values()] : undefined;
 }
 
+/** The coordinator failed before producing a summary even though every delegated member succeeded. */
+export function summaryOnlyFailure(round: ReplyRound): MessageExecution | undefined {
+  const root = round.root;
+  if (root?.routing?.mode !== "coordinated") return;
+  const coordinator = root.routing.coordinatorParticipantId;
+  const execution = round.executions.find(item => item.ownerParticipantId === coordinator && item.state === "failed");
+  if (!execution || !execution.delegations.length || execution.delegations.some(step => step.state !== "done")) return;
+  return round.replies.some(reply => reply.senderParticipantId && reply.senderParticipantId !== coordinator) ? execution : undefined;
+}
+
 export function roundMembers(round: ReplyRound) {
   const root = round.root;
+  const coordinated = root?.routing?.mode === "coordinated";
   const coordinator = root?.routing?.mode === "coordinated" ? root.routing.coordinatorParticipantId : undefined;
   const ids = new Set<string>(coordinator ? [coordinator] : []);
-  for (const id of (root?.disposition === "redirected" ? root.effectiveParticipantIds : root?.addressedParticipantIds) ?? []) ids.add(id);
+  // A coordinated request's addressed list is a candidate pool, not a promise that everyone spoke.
+  if (!coordinated) for (const id of (root?.disposition === "redirected" ? root.effectiveParticipantIds : root?.addressedParticipantIds) ?? []) ids.add(id);
   const failed = new Set<string>();
   for (const e of round.executions) {
-    if (e.ownerParticipantId) ids.add(e.ownerParticipantId);
-    if (e.state === "failed" && !e.delegations.some(step => step.state === "failed")) failed.add(e.ownerParticipantId);
+    if (e.ownerParticipantId && (root || round.replies.some(reply => reply.senderParticipantId === e.ownerParticipantId))) ids.add(e.ownerParticipantId);
+    if (e.state === "failed" && !e.delegations.some(step => step.state === "failed")) {
+      failed.add(e.ownerParticipantId);
+      if (!root) ids.add(e.ownerParticipantId);
+    }
     for (const step of e.delegations) {
-      ids.add(step.ownerParticipantId);
-      if (step.reviewerParticipantId) ids.add(step.reviewerParticipantId);
+      if (root || step.state === "failed") ids.add(step.ownerParticipantId);
+      if ((root || step.state === "failed") && step.reviewerParticipantId) ids.add(step.reviewerParticipantId);
       if (step.state === "failed") failed.add(step.ownerParticipantId);
     }
   }
-  for (const m of round.replies) if (m.senderParticipantId) ids.add(m.senderParticipantId);
+  const replied = new Set<string>();
+  for (const m of round.replies) if (m.senderParticipantId) { ids.add(m.senderParticipantId); replied.add(m.senderParticipantId); }
+  if (coordinated && root) {
+    const live = ["queued", "running"].includes(root.status)
+      || round.executions.some(execution => execution.state === "active" || execution.state === "waiting");
+    if (!live) for (const id of [...ids]) {
+      const pausedCoordinator = id === coordinator && round.executions.some(execution =>
+        execution.ownerParticipantId === id && execution.state === "paused");
+      if (!replied.has(id) && !failed.has(id) && !pausedCoordinator) ids.delete(id);
+    }
+  }
+  if (summaryOnlyFailure(round) && coordinator) ids.delete(coordinator);
   return { ids: [...ids], coordinator, failed };
 }
 

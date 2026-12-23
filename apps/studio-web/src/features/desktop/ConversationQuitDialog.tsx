@@ -2,7 +2,12 @@ import { Alert, Button, Group, Modal, Stack, Text } from "@mantine/core";
 import { useEffect, useMemo, useState } from "react";
 import { createStudioApiClient } from "../../api/client.js";
 
-interface BusyConversation { workspaceId: string; id: string; title: string }
+export interface BusyConversation { workspaceId: string; id: string; title: string }
+
+export function conversationQuitPrompt(busy: BusyConversation[]) {
+  if (busy.length === 1) return { title: `退出“${busy[0]!.title || "未命名会话"}”？`, description: "退出会停止这个会话里正在执行的成员，会话变为已暂停，之后可以继续。CLI 的 call / run 不受影响。", showList: false };
+  return { title: busy.length > 1 ? `退出并暂停 ${busy.length} 个进行中的会话？` : "退出并暂停进行中的会话？", description: "退出会停止这些会话里正在执行的成员，会话变为已暂停，之后可以继续。CLI 的 call / run 不受影响。", showList: true };
+}
 
 /**
  * Cmd+Q, closing the window and Dock or system quits ask here first. Only running conversations
@@ -57,11 +62,12 @@ export function ConversationQuitDialog() {
     await invoke("desktop_quit_answer", { ask, quit: true }).catch(() => {});
     setAsk(undefined);
   };
-  return <Modal opened={ask !== undefined} onClose={() => { if (!working) void answer(false); }} title="有会话正在进行" size="var(--studio-dialog-confirm)" closeOnClickOutside={!working} closeOnEscape={!working} withCloseButton={!working}>
+  const prompt = conversationQuitPrompt(busy);
+  return <Modal opened={ask !== undefined} onClose={() => { if (!working) void answer(false); }} title={prompt.title} size="var(--studio-dialog-confirm)" closeOnClickOutside={!working} closeOnEscape={!working} withCloseButton={!working}>
     <Stack>
-      <Text size="sm">退出会停止这些会话里正在执行的成员，会话变为已暂停，之后可以继续。CLI 的 call / run 不受影响。</Text>
-      <Stack gap={4}>{busy.slice(0, 8).map(row => <Text key={`${row.workspaceId}:${row.id}`} size="sm" fw={500} truncate>· {row.title || "未命名会话"}</Text>)}
-        {busy.length > 8 && <Text size="xs" c="dimmed">另有 {busy.length - 8} 个会话</Text>}</Stack>
+      <Text size="sm">{prompt.description}</Text>
+      {prompt.showList && <Stack gap={4}>{busy.slice(0, 8).map(row => <Text key={`${row.workspaceId}:${row.id}`} size="sm" fw={500} truncate>· {row.title || "未命名会话"}</Text>)}
+        {busy.length > 8 && <Text size="xs" c="dimmed">另有 {busy.length - 8} 个会话</Text>}</Stack>}
       {error && <Alert color="red">{error}</Alert>}
       <Group justify="flex-end">
         <Button variant="default" disabled={working} onClick={() => void answer(false)}>取消</Button>

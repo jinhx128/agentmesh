@@ -288,14 +288,12 @@ test("init, agents, and adapters commands are served by the TS CLI", () => {
     "gpt-5.4",
     "--label",
     "Codex GPT-5.4",
-    "--capability",
-    "review",
   ], env);
   assert.equal(update.status, 0, update.stderr);
   assert.match(update.stdout, new RegExp(`Updated agent: ${plannerId}`));
   assert.match(readFileSync(userConfig(workspace), "utf-8"), /label = "Codex GPT-5\.4"/);
   assert.match(readFileSync(userConfig(workspace), "utf-8"), /model = "gpt-5\.4"/);
-  assert.match(readFileSync(userConfig(workspace), "utf-8"), /capabilities = \[\s*"review"\s*\]/);
+  assert.doesNotMatch(readFileSync(userConfig(workspace), "utf-8"), /capabilities =/);
 
   const shorthand = runCli(workspace, [
     "agents",
@@ -637,7 +635,7 @@ test("agents add generates a short id and probes before writing", () => {
   assert.match(content, /adapter = "codex-cli"/);
   assert.match(content, /model = "gpt-5.5"/);
   assert.doesNotMatch(content, /aliases =/);
-  assert.match(content, /capabilities = \[ "plan", "execute", "verify", "review", "decide" \]/);
+  assert.doesNotMatch(content, /capabilities =/);
   const probeCommands = readFileSync(argsFile, "utf-8").trim().split("\n");
   assert.equal(probeCommands.filter((command) => command === "login status").length, 1);
   assert.doesNotMatch(probeCommands.join("\n"), /exec --skip-git-repo-check -m gpt-5\.5/);
@@ -700,34 +698,19 @@ test("agents add rejects positional agent ids", () => {
   assert.equal(existsSync(userConfig(workspace)), false);
 });
 
-test("agents add parses explicit capabilities and overrides defaults", () => {
+test("agents add rejects the removed capability flag", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
   writeAiCliShim(binDir, "codex");
 
   const add = runCli(workspace, [
-    "agents",
-    "add",
-    "--adapter",
-    "codex",
-    "--model",
-    "gpt55",
-    "--capability",
-    "plan",
-    "--capability",
-    "decide",
-    "--timeout-seconds",
-    "1200",
+    "agents", "add", "--adapter", "codex", "--model", "gpt55", "--capability", "plan",
   ], { PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}` });
 
-  assert.equal(add.status, 0, add.stderr);
-  const content = readFileSync(userConfig(workspace), "utf-8");
-  assert.match(content, /capabilities = \[\s*"plan",\s*"decide"\s*\]/);
-  assert.match(content, /timeout_seconds = 1200/);
-  assert.doesNotMatch(content, /"execute"/);
-  assert.doesNotMatch(content, /"verify"/);
-  assert.doesNotMatch(content, /"review"/);
+  assert.equal(add.status, 2);
+  assert.match(add.stderr, /usage: agentmesh agents add/);
+  assert.equal(existsSync(userConfig(workspace)), false);
 });
 
 test("agents add rejects invalid static metadata before writing", () => {

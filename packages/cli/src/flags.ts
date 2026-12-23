@@ -103,7 +103,6 @@ export function positionalArgs(args: string[]): string[] {
     "--target",
     "--output",
     "--adapter",
-    "--capability",
     "--command",
     "--arg",
     "--resource-hint",

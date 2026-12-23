@@ -84,7 +84,6 @@ export interface ReviewerSessionSafeSummary {
 export interface ReviewerSessionInvocationFingerprintInput {
   command: string;
   args: string[];
-  capabilities: string[];
   permissionMode: string;
   contextMode: string;
   reviewerPersonaVersion: string;
@@ -828,7 +827,6 @@ function normalizeInvocation(input: ReviewerSessionInvocationFingerprintInput): 
   return {
     command: requiredString(input.command, "invocation command is required"),
     args: [...input.args],
-    capabilities: normalizedStringSet(input.capabilities, "invocation capabilities are invalid"),
     permission_mode: requiredString(input.permissionMode, "permission mode is required"),
     context_mode: requiredString(input.contextMode, "context mode is required"),
     reviewer_persona_version: requiredString(input.reviewerPersonaVersion, "reviewer persona version is required"),

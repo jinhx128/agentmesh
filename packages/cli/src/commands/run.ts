@@ -115,7 +115,7 @@ async function createRun(args: string[], configPath?: string): Promise<number> {
       workflowCompatibility: workflowSource ? workflowCompatibilityForRun(workflow) : undefined, stages: expanded.stages,
       workflowFailurePolicy: workflow.failurePolicy, workflowFallback: workflow.fallback,
       agentTimeoutSeconds: agentTimeoutsForConfig(resolvedConfig), timeoutSeconds: optionalInteger(args, "--timeout-seconds"),
-      agentCapabilities: agentCapabilitiesForConfig(resolvedConfig), contextFiles: optionValues(args, "--context-file"),
+      configuredAgentIds: configuredAgentIdsForConfig(resolvedConfig), contextFiles: optionValues(args, "--context-file"),
       diffFile: optionValue(args, "--diff-file"), verificationFile: optionValue(args, "--verification-file"),
       scopes: optionValues(args, "--scope"), mcpResources, mcpServers: resolvedConfig?.config.mcp_servers,
       contextPolicy: resolvedConfig?.config.context_policy, reviewReleasePolicy: policy, reviewerSessionPolicy: reviewerSession.policy,
@@ -262,9 +262,8 @@ function resolveReviewerSessionRunInput(args: string[], workflowMode: ReviewSess
   return { policy: { requested_mode: mode, effective_mode: effectiveMode, source: workflowMode === "independent" || raw === undefined ? "workflow" : "cli" }, ...(hostKind || token ? { hostScopeInput: { ...(hostKind ? { hostKind } : {}), ...(token ? { propagatedScopeToken: token } : {}) } } : {}) };
 }
 
-function agentCapabilitiesForConfig(resolvedConfig: ReturnType<typeof loadConfigWithSources> | undefined): Record<string, string[]> {
-  if (!resolvedConfig) return {};
-  return Object.fromEntries(Object.values(normalizeAgents(resolvedConfig.config)).map((agent) => [agent.id, [...agent.capabilities]]));
+function configuredAgentIdsForConfig(resolvedConfig: ReturnType<typeof loadConfigWithSources> | undefined): ReadonlySet<string> {
+  return new Set(resolvedConfig ? Object.values(normalizeAgents(resolvedConfig.config)).map(agent => agent.id) : []);
 }
 
 function agentTimeoutsForConfig(resolvedConfig: ReturnType<typeof loadConfigWithSources> | undefined): Record<string, number> {

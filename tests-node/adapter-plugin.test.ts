@@ -264,7 +264,6 @@ test("fixture adapter runs the add probe invoke parse contract flow", () => {
     agentId: "fixture-planner",
     command: cliPath,
     model: "fast",
-    capabilities: ["plan"],
   });
 
   assert.equal(agent.id, "fixture-planner");

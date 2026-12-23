@@ -108,7 +108,6 @@ export interface ModelAliasConfig {
 
 export interface CapabilityProfileConfig {
   stage: string;
-  required_capabilities: string[];
   min_count: number;
 }
 
@@ -1149,9 +1148,6 @@ function capabilityProfileMap(
       id,
       {
         stage: entry.stage as string,
-        required_capabilities: Array.isArray(entry.required_capabilities)
-          ? [...entry.required_capabilities] as string[]
-          : entry.required_capabilities as string[],
         min_count: entry.min_count as number,
       },
     ];
@@ -1225,10 +1221,6 @@ function validateAgents(agents: Record<string, Record<string, unknown>>): void {
       "disabled",
       "context_mode",
     ]);
-    const capabilities = optionalStringList(agent, "capabilities", `agents.${agentId}.capabilities`);
-    for (const capability of capabilities) {
-      validateAgentToken(capability, `agents.${agentId}.capabilities`);
-    }
     const reasoningEffort = agent.reasoning_effort;
     if (
       reasoningEffort !== undefined &&
@@ -1409,22 +1401,9 @@ function validateConfiguredAgentList(input: {
     if (agent.disabled === true) {
       throw new Error(`${label} references disabled agent: ${agentId}`);
     }
-    if (stage && !agentSupportsStage(agent, stage)) {
-      throw new Error(`${label} references agent without ${stage} capability: ${agentId}`);
-    }
   }
 }
 
-function agentSupportsStage(agent: Record<string, unknown>, stage: StageType): boolean {
-  const capabilities = agent.capabilities;
-  if (!Array.isArray(capabilities) || capabilities.length === 0) {
-    return true;
-  }
-  if (!capabilities.every((capability) => typeof capability === "string")) {
-    return true;
-  }
-  return capabilities.includes(stage);
-}
 
 function validateFallbackAttempts(label: string, value: number | undefined): void {
   validateIntegerBounds(label, value, 1, MAX_FALLBACK_ATTEMPTS_PER_AGENT);
@@ -1616,14 +1595,6 @@ function validateCapabilityProfiles(profiles: Record<string, CapabilityProfileCo
   for (const [profileId, profile] of Object.entries(profiles)) {
     if (!StageTypeSchema.safeParse(profile.stage).success) {
       throw new Error(`capability_profiles.${profileId}.stage is not a supported stage`);
-    }
-    if (
-      !Array.isArray(profile.required_capabilities) ||
-      !profile.required_capabilities.every((item) => typeof item === "string")
-    ) {
-      throw new Error(
-        `capability_profiles.${profileId}.required_capabilities must be a list of strings`,
-      );
     }
     if (!Number.isInteger(profile.min_count) || profile.min_count <= 0) {
       throw new Error(`capability_profiles.${profileId}.min_count must be a positive integer`);

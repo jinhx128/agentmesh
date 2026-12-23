@@ -4,7 +4,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MantineProvider } from "@mantine/core";
 import { StudioApiError, type StudioApiClient } from "../apps/studio-web/src/api/client.js";
-import { errorAfterRuntimeRecovery, isRuntimeConnectionError, prefetchConversation, refreshConversationConnection } from "../apps/studio-web/src/features/workspaces/connection.js";
+import { errorAfterRuntimeRecovery, isRuntimeConnectionError, prefetchConversation, refreshConversationConnection, submitConversationControl } from "../apps/studio-web/src/features/workspaces/connection.js";
 import { ConversationQueueNotice } from "../apps/studio-web/src/features/workspaces/ConversationQueueNotice.js";
 
 function fixture() {
@@ -114,4 +114,18 @@ test("opening shows the first read's history before the automatic resume finishe
   assert.deepEqual(order.slice(0, 2).sort(), ["history", "view"].sort());
   assert.ok(order.indexOf("history") < order.indexOf("resume"));
   assert.equal(result?.conversation.transport?.queue.frozen, false);
+});
+
+test("pause refreshes a stale revision and succeeds without showing a conflict", async()=>{
+  let revision=1; const sent:any[]=[];
+  const client={getJson:async()=>{revision=2;return {id:"c",workspaceId:"w",revision,state:"active"};},postJson:async(_route:string,body:any)=>{sent.push(body);if(sent.length===1)throw new StudioApiError({kind:"http",status:409,message:"REVISION_CONFLICT",url:"/commands"});return {conversationId:"c",revision:revision+1,sequence:1};}} as unknown as StudioApiClient;
+  const receipt=await submitConversationControl(client,"/commands","/conversation",{schemaVersion:1,clientId:"desktop",requestId:"pause-once",workspaceId:"w",conversationId:"c",expectedRevision:1,command:{kind:"pause"}},view=>view.state==="paused");
+  assert.equal(receipt?.revision,3);assert.deepEqual(sent.map(body=>body.expectedRevision),[1,2]);assert.equal(sent[0].requestId,sent[1].requestId);
+});
+
+test("pause treats an already pending stop as success after a conflict",async()=>{
+  let sent=0;
+  const client={getJson:async()=>({id:"c",workspaceId:"w",revision:3,state:"active",pendingControl:{kind:"pause"}}),postJson:async()=>{sent++;throw new StudioApiError({kind:"http",status:409,message:"REVISION_CONFLICT",url:"/commands"});}} as unknown as StudioApiClient;
+  const receipt=await submitConversationControl(client,"/commands","/conversation",{schemaVersion:1,clientId:"desktop",requestId:"pause-pending",workspaceId:"w",conversationId:"c",expectedRevision:1,command:{kind:"pause"}},view=>view.state==="paused"||view.pendingControl?.kind==="pause");
+  assert.equal(receipt,undefined);assert.equal(sent,1);
 });

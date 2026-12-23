@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MantineProvider } from "@mantine/core";
 import { ConversationTimeline } from "../apps/studio-web/src/features/workspaces/ConversationTimeline.js";
-import { MessageRevisionComposer, revisionImpact, revisionSubmitGuard } from "../apps/studio-web/src/features/workspaces/MessageRevisionComposer.js";
+import { MessageRevisionComposer, revisionDraftChanged, revisionImpact, revisionSubmitGuard } from "../apps/studio-web/src/features/workspaces/MessageRevisionComposer.js";
 import * as composer from "../apps/studio-web/src/features/workspaces/composer.js";
 import { conversationErrorMessage } from "../apps/studio-web/src/features/workspaces/errors.js";
 
@@ -29,6 +30,21 @@ test("timeline exposes one edit action per user message only while the session i
   assert.equal((queuedHtml.match(/aria-label="修改消息"/g) ?? []).length, 2, "the authoritative latest target and a separate older queue edit entry both remain available");
 });
 
+test("unchanged revision content disables only the send action", () => {
+  const original = { text: message.text, options: { participantIds: ["a"], attachmentIds: [] } };
+  assert.equal(revisionDraftChanged({ message, ...original }), false);
+  assert.equal(revisionDraftChanged({ message, text: `  ${message.text}  `, options: original.options }), false);
+  assert.equal(revisionDraftChanged({ message, text: "changed", options: original.options }), true);
+  assert.equal(revisionDraftChanged({ message, ...original, options: { ...original.options, participantIds: ["b"] } }), true);
+  assert.equal(revisionDraftChanged({ message, ...original, options: { ...original.options, attachmentIds: ["file"] } }), true);
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MessageRevisionComposer, {
+    client: {} as any, conversation, draft: { message, ...original }, onDraft() {}, onCancel() {}, onDone() {}, onRefresh() {},
+  })));
+  const send = html.match(/<button[^>]*aria-label="发送"[^>]*>/)?.[0] ?? "";
+  assert.match(send, /disabled/);
+  assert.match(html, /aria-label="消息"/, "the editor itself remains available");
+});
+
 test("a draft stays visible with a copy action after the original starts", () => {
   const c = { ...conversation, executions: [{ id: "x", rootMessageId: "m", ownerParticipantId: "a", state: "active", delegations: [], budget: { calls: 0, maxCalls: 8, elapsedMs: 0, maxDurationMs: 1000 }, resultMessageId: null, closingMessageId: null }] };
   const draft = { message, text: "correction draft", options: { attachmentIds: [] } };
@@ -50,14 +66,16 @@ test("continue appears only under the first recoverable message and resumes the 
   assert.equal((html.match(/aria-label="修改消息"/g) ?? []).length, 1);
 });
 
-test("old request and old agent replies render as collapsed versions while the correction stays current", () => {
+test("old requests and agent replies stay out while the correction marker is inline", () => {
   const old = { ...message, supersededBy: "new" }, reply = { ...message, id: "reply", sequence: 2, text: "old reply", senderParticipantId: "a", executionId: "x" };
   const c = { ...conversation, lastUserMessageId: "new", executions: [{ id: "x", rootMessageId: "m", delegations: [], budget: { calls: 1 }, state: "completed" }] };
   const html = render(c, [old, reply, { ...message, id: "new", sequence: 3, revisionOf: "m", text: "corrected" }]);
-  assert.match(html, /class="timeline-message-version"/); assert.match(html, /旧版本/); assert.match(html, /修正版/);
-  assert.match(html, /old reply/); assert.match(html, /corrected/);
-  assert.doesNotMatch(html, /<details[^>]*class="timeline-message-version"[^>]*open/);
+  assert.doesNotMatch(html, /timeline-message-version|旧版本|old reply/);
+  assert.match(html, /timeline-message-text">corrected<span class="message-revision-corner" role="img" aria-label="已修改" title="已修改">修<\/span>/);
+  assert.doesNotMatch(html, /message-revision-badge|>修正版</);
+  assert.match(readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8"), /\.message-revision-corner \{[^}]*color: var\(--mantine-color-red-7\)/);
 });
+
 
 test("revision parses @ recipients and attachments, treats slash text as content, and keeps the captured message version", () => {
   const build = (composer as any).messageRevisionCommand; assert.equal(typeof build, "function");
@@ -75,10 +93,10 @@ test("revision errors explain retained drafts and unknown execution without inte
   }
 });
 
-test("revision projection folds replies whose source is outside the page and explains the stop barrier", () => {
+test("revision projection hides superseded replies while keeping the stop barrier", () => {
   const c = { ...conversation, lastUserMessageId: "new", messageRevisionStatus: { supersededMessageIds: ["reply"], waitingMessageIds: ["new"] } };
   const html = render(c, [{ ...message, id: "reply", senderParticipantId: "a" }, { ...message, id: "new", revisionOf: "old", status: "queued" }]);
-  assert.match(html, /旧版本 · Alpha的回复/);
+  assert.doesNotMatch(html, /旧版本|timeline-message-version/);
   assert.match(html, /等待原请求停止/);
 });
 
@@ -117,5 +135,19 @@ test("revision impact explains affected members, later inputs and real tool effe
   assert.deepEqual(revisionImpact(c, source), { consumed: true, members: ["a", "b", "c"], laterUserInputIds: ["later"], laterUserMessages: 1, edits: 1, external: 1, startedToolCount: 0, unconfirmedStarts: 0 });
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MessageRevisionComposer, { client: {} as any, conversation: c,
     draft: { message: source, text: "corrected", options: { attachmentIds: [] } }, onDraft() {}, onCancel() {}, onDone() {}, onRefresh() {} })));
-  assert.match(html, /影响 3 个成员.*已绑定成员.*恢复上下文/); assert.match(html, /已消费后续 1 条用户消息/); assert.match(html, /1 个已确认文件修改和 1 个命令或外部工具调用记录/);
+  assert.match(html, /message-revision-bar/);
+  assert.doesNotMatch(html, /message-revision-heading|message-revision-summary/);
+  assert.match(html, /<span>修改<\/span>/);
+  assert.match(html, />取消<\/span>/);
+  assert.doesNotMatch(html, /修改消息|放弃修改/);
+  assert.match(html, /aria-expanded="false"/);
+  assert.match(html, /message-revision-popover[^>]*hidden/);
+  assert.ok(html.indexOf("发送后将影响") > html.indexOf('class="message-revision-popover"'), "the middle copy lives only inside the detail popover");
+  assert.match(html, /发送后将影响 <strong>3 个成员<\/strong>.*旧回复、验证和自动动作结果将失效/);
+  assert.match(html, /已绑定成员会在再次调用前恢复上下文/);
+  assert.match(html, /另有 1 条后续消息待重新提交/);
+  assert.match(html, /已记录 1 个文件修改和 1 个外部调用/);
+  const css = readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8");
+  assert.match(css, /\.message-revision-popover \{[^}]*position: absolute[^}]*bottom: calc\(100% \+ 14px\)/);
+  assert.doesNotMatch(css, /message-revision-(?:details-panel|notes|summary)/);
 });

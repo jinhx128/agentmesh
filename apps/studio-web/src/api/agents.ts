@@ -7,7 +7,6 @@ export interface StudioAgentSummary {
   id: string;
   label: string;
   adapter: string;
-  capabilities: string[];
   status: "enabled" | "disabled";
   disabled: boolean;
   model?: string;
@@ -37,7 +36,6 @@ export interface StudioAgentCreateRequest {
   adapter: string;
   model: string;
   label?: string;
-  capabilities?: string[];
   reasoning_effort?: string;
   timeout_seconds?: number;
   lean_context?: boolean;
@@ -47,7 +45,6 @@ export interface StudioAgentUpdateRequest {
   adapter: string;
   model: string;
   label?: string;
-  capabilities?: string[];
   reasoning_effort?: string;
   timeout_seconds?: number;
   lean_context?: boolean;

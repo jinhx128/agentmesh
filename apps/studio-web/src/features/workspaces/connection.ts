@@ -1,4 +1,4 @@
-import type { ConversationView, ConversationTimelinePage, Receipt } from "@agentmesh/sdk";
+import type { ConversationCommand, ConversationView, ConversationTimelinePage, Receipt } from "@agentmesh/sdk";
 import { StudioApiError, type StudioApiClient } from "../../api/client.js";
 import { shouldAutoResumeOnOpen } from "./model.js";
 
@@ -27,6 +27,29 @@ export function isRuntimeConnectionError(error: unknown): boolean {
 export function errorAfterRuntimeRecovery(error: string | undefined): string | undefined {
   if (!isRuntimeConnectionError(error)) return error;
   return error?.includes("操作未收到确认") ? "刚才的操作未收到确认，请核对消息与会话状态后再试。" : undefined;
+}
+
+
+/** Pause/resume are idempotent controls. Streaming events can advance the conversation revision between render and submit, so refresh and retry the same command. */
+export async function submitConversationControl(
+  client: Pick<StudioApiClient, "getJson" | "postJson">,
+  commandsRoute: string,
+  conversationRoute: string,
+  envelope: { schemaVersion: number; clientId: string; requestId: string; workspaceId: string; conversationId: string; expectedRevision: number; command: ConversationCommand },
+  settled: (conversation: ConversationView) => boolean,
+): Promise<Receipt | undefined> {
+  let expectedRevision = envelope.expectedRevision;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try { return await client.postJson<Receipt>(commandsRoute, { ...envelope, expectedRevision }); }
+    catch (failure) {
+      const conflict = failure instanceof StudioApiError && failure.status === 409 && /REVISION_CONFLICT|CONTROL_PENDING/.test(failure.message);
+      if (!conflict || attempt === 2) throw failure;
+      const current = await client.getJson<ConversationView>(conversationRoute);
+      if (settled(current)) return undefined;
+      expectedRevision = current.revision;
+    }
+  }
+  return undefined;
 }
 
 /** Filter quiet events from chat while preserving the original events and pagination cursors. */

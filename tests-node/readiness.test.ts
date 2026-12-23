@@ -226,7 +226,6 @@ test("single agent readiness probe accepts an in-memory candidate agent", () => 
     command: commandPath,
     args: ["exec"],
     env: [],
-    capabilities: ["plan", "execute", "review", "decide"],
     model: "gpt-5.5",
     reasoning_effort: "none",
   }, { probeAuth: true, probeTimeoutSecs: 5 });
@@ -272,7 +271,6 @@ test("Codex readiness falls back to a read-only model probe when interactive log
     command: commandPath,
     args: ["exec", "--skip-git-repo-check", "--profile", "custom-provider"],
     env: ["PROBE_PROVIDER_MARKER=configured"],
-    capabilities: ["plan", "execute", "review", "decide"],
     model: "gpt-6-astra",
     reasoning_effort: "high",
   }, { probeAuth: true, probeTimeoutSecs: 5 });
@@ -318,7 +316,6 @@ test("Codex fallback reports provider failures and rejects empty model responses
         command: commandPath,
         args: ["exec"],
         env: [],
-        capabilities: ["plan"],
         model: "gpt-6-astra",
       }, { probeTimeoutSecs: scenario.classification === "auth_timeout" ? 1 : 5 });
 
@@ -346,7 +343,6 @@ test("registration readiness supports skip verify with an explicit warning", () 
     command: commandPath,
     args: ["exec"],
     env: [],
-    capabilities: ["plan", "execute", "review", "decide"],
     model: "gpt-5.5",
     reasoning_effort: "none",
   }, { skipVerify: true, probeTimeoutSecs: 1 });
@@ -362,7 +358,6 @@ test("registration readiness supports skip verify with an explicit warning", () 
     command: path.join(workspace, "missing-codex"),
     args: ["exec"],
     env: [],
-    capabilities: ["plan"],
     model: "gpt-5.5",
     reasoning_effort: "none",
   }, { skipVerify: true, probeTimeoutSecs: 1 });
@@ -380,7 +375,6 @@ test("registration readiness reports actionable command and model failures", () 
     command: path.join(workspace, "missing-agent"),
     args: [],
     env: [],
-    capabilities: ["plan"],
     model: "custom",
   }, { probeTimeoutSecs: 1 });
   assert.equal(missing.ok, false);
@@ -405,7 +399,6 @@ test("registration readiness reports actionable command and model failures", () 
     command: modelFailureCommand,
     args: ["exec"],
     env: [],
-    capabilities: ["plan"],
     model: "gpt-5.5",
     reasoning_effort: "none",
   }, { probeTimeoutSecs: 30 });
@@ -434,7 +427,6 @@ test("registration readiness reports auth timeout and help/version failures", ()
     command: timeoutCommand,
     args: ["exec"],
     env: [],
-    capabilities: ["plan"],
     model: "gpt-5.5",
     reasoning_effort: "none",
   }, { probeTimeoutSecs: 1 });
@@ -459,7 +451,6 @@ test("registration readiness reports auth timeout and help/version failures", ()
     command: helpFailureCommand,
     args: ["exec"],
     env: [],
-    capabilities: ["plan"],
     model: "gpt-5.5",
     reasoning_effort: "none",
   }, { probeTimeoutSecs: 30 });
@@ -484,7 +475,6 @@ test("registration readiness reports auth timeout and help/version failures", ()
     command: versionFailureCommand,
     args: ["exec"],
     env: [],
-    capabilities: ["plan"],
     model: "gpt-5.5",
     reasoning_effort: "none",
   }, { probeTimeoutSecs: 5 });
@@ -682,7 +672,6 @@ test("doctor readiness rejects empty Antigravity print responses", () => {
     command: commandPath,
     args: [],
     env: [],
-    capabilities: ["plan"],
     model: "gemini-2.5-flash",
     reasoning_effort: "none",
   }, { probeAuth: true, probeTimeoutSecs: 5 });
@@ -758,7 +747,6 @@ test("doctor provider discovery finds GUI-launched provider tools outside PATH",
       command: "codex",
       args: ["exec"],
       env: [],
-      capabilities: ["plan"],
       model: "gpt-5.5",
       reasoning_effort: "none",
     }, {
@@ -814,7 +802,6 @@ test("doctor provider discovery rejects unsafe login-shell probe output", () => 
         command: "codex",
         args: ["exec"],
         env: [],
-        capabilities: ["plan"],
         model: "gpt-5.5",
         reasoning_effort: "none",
       }, {

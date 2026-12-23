@@ -561,7 +561,6 @@ test("loadConfig keeps user model aliases and project capability profiles separa
     });
     assert.deepEqual(config.capability_profiles["reviewer.long_context"], {
       stage: "review",
-      required_capabilities: ["review", "long_context"],
       min_count: 1,
     });
     assert.deepEqual(config.capability_profile_preferences["reviewer.long_context"], {

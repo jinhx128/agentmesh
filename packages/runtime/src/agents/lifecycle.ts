@@ -29,7 +29,6 @@ export interface AgentCreateInput {
   adapter: string;
   model: string;
   label?: string;
-  capabilities?: string[];
   reasoningEffort?: string;
   timeoutSeconds?: number;
   leanContext?: boolean;
@@ -43,7 +42,6 @@ export interface AgentUpdateInput {
   adapter?: string;
   model?: string;
   label?: string;
-  capabilities?: string[];
   reasoningEffort?: string;
   timeoutSeconds?: number;
   leanContext?: boolean;
@@ -110,7 +108,6 @@ export function createAgentRegistration(
       args: input.args,
       env: input.env,
       reasoningEffort: reasoningEffortForAdapter(input.adapter, input.reasoningEffort),
-      capabilities: input.capabilities,
       label: input.label,
       timeoutSeconds: input.timeoutSeconds,
       leanContext: input.leanContext,
@@ -156,7 +153,6 @@ export function createAgentRegistration(
     env: candidate.env,
     model: candidate.model ?? storedModel,
     reasoningEffort: candidate.reasoning_effort,
-    capabilities: candidate.capabilities,
     label: candidate.label,
     timeoutSeconds: candidate.timeout_seconds,
     leanContext: candidate.lean_context === true,
@@ -241,7 +237,6 @@ export function updateAgentRegistration(
       args: input.args ?? existingAgent.args,
       env: input.env ?? existingAgent.env,
       reasoningEffort: reasoningEffortForAdapter(adapter, requestedReasoningEffort),
-      capabilities: input.capabilities ?? existingAgent.capabilities,
       label: input.label ?? existingAgent.label,
       timeoutSeconds: input.timeoutSeconds ?? existingAgent.timeout_seconds,
       leanContext: input.leanContext ?? existingAgent.lean_context === true,
@@ -291,8 +286,7 @@ export function updateAgentRegistration(
       env: candidate.env,
       model: candidate.model ?? storedModel,
       reasoningEffort: candidate.reasoning_effort,
-      capabilities: candidate.capabilities,
-      label: candidate.label,
+        label: candidate.label,
       timeoutSeconds: candidate.timeout_seconds,
       leanContext: candidate.lean_context === true,
     });

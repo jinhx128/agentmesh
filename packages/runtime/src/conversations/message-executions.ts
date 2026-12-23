@@ -406,7 +406,20 @@ function settleExecutionDecisions(value: Conversation, execution: ConversationEx
 export function rejectMessageExecutionActions(value: Conversation, turn: Turn, code: string, resultId: string | null): void {
   const execution = messageExecution(value, turn); if (!execution || terminal(execution.state)) return;
   if (["DELEGATION_WAIT_CYCLE", "DELEGATION_WAIT_GRAPH_LIMIT"].includes(code) && !turn.delegationId) {
-    enqueue(value, execution, `Runtime拒绝本次分工：${code}。没有提交本次委派。请在原预算内改分工，或等待用户取消相关请求；不要重试相同等待环。`, turn.participantId, [execution.rootMessageId, ...(resultId ? [resultId] : [])]);
+    const prefix = `Runtime拒绝本次分工：${code}`;
+    const rejectedBefore = (value.transport?.messages ?? []).filter(message => message.executionId === execution.id
+      && message.internal && message.text.startsWith(prefix)).length;
+    const rejectedReply = resultId ? value.transport?.messages.find(message => message.id === resultId) : undefined;
+    // A rejected first plan is progress noise, not a final reply. Give the coordinator one direct-answer retry.
+    if (!rejectedBefore) {
+      if (rejectedReply) rejectedReply.internal = true;
+      enqueue(value, execution, `${prefix}。没有提交本次委派。下一次调用只能直接回答，或明确说明仍需用户处理；不得再提交 task.delegate。再次被拒绝后本轮会结束。`, turn.participantId, [execution.rootMessageId, ...(resultId ? [resultId] : [])]);
+      return;
+    }
+    // Never let an invalid delegation loop spend the remaining budget. Keep the last rejected
+    // reply as the best available answer, but terminate the round after one recovery attempt.
+    turn.failureCode = code;
+    failMessageExecutionStep(value, turn, code);
     return;
   }
   failMessageExecutionStep(value, turn, code);
@@ -729,15 +742,21 @@ export function suspendMessageExecutions(value: Conversation, action: "pause" | 
 export function resumeMessageExecutions(value: Conversation): void {
   const lastTurn = new Map<string, number>();
   (value.turns ?? []).forEach((turn, index) => { if (turn.executionId) lastTurn.set(turn.executionId, index); });
-  const paused = (value.executions ?? []).filter(execution => execution.state === "paused" && execution.suspendedState)
-    .sort((a, b) => (lastTurn.get(b.id) ?? -1) - (lastTurn.get(a.id) ?? -1));
+  const paused = (value.executions ?? []).filter(execution => execution.state === "paused" && execution.suspendedState);
+  const continuesMemberWork = (execution: ConversationExecution) => execution.delegations.some(step => !["done", "failed", "cancelled"].includes(step.state))
+    || (execution.pauseCheckpoints ?? []).some(checkpoint => checkpoint.participantId !== execution.ownerParticipantId);
+  // A resumed fan-out already owns its delegated members. Put its member continuations first so a
+  // newer coordinator call cannot take an earlier queue position and manufacture a false wait cycle.
+  const fanout = paused.filter(continuesMemberWork).sort((a, b) => (lastTurn.get(a.id) ?? -1) - (lastTurn.get(b.id) ?? -1));
+  const rest = paused.filter(execution => !continuesMemberWork(execution)).sort((a, b) => (lastTurn.get(b.id) ?? -1) - (lastTurn.get(a.id) ?? -1));
+  const resumedExecutions = [...fanout, ...rest];
   let order = 1;
-  for (const execution of paused) {
+  for (const execution of resumedExecutions) {
     execution.state = execution.suspendedState!; delete execution.suspendedState; execution.revision++;
     const resumed = resumePauseCheckpoints(value, execution, undefined, order);
     order += Math.max(1, resumed);
   }
-  if (!paused.length) return;
+  if (!resumedExecutions.length) return;
   // Unsent roots follow the interrupted tasks the user explicitly continued. Their relative FIFO stays intact.
   const queued = (value.transport?.messages ?? []).filter(message => message.status === "queued" && !message.executionId && !message.workItemId && message.dispatchOrder === undefined)
     .sort((a, b) => a.sequence - b.sequence);

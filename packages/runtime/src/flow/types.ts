@@ -60,7 +60,7 @@ export interface FlowRunInput {
   globalFallback?: FallbackConfig;
   agentTimeoutSeconds?: Record<string, number>;
   timeoutSeconds?: number;
-  agentCapabilities?: Record<string, string[]>;
+  configuredAgentIds?: ReadonlySet<string>;
   stages?: string[];
   contextFiles?: string[];
   diffFile?: string;

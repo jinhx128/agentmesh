@@ -68,7 +68,7 @@ export type NativeTurnLaunch = Omit<NativeLaunchInput, "toolId" | "command" | "m
 /** Resolves the member's CLI, checks the options its adapter needs, and builds launches for its turns. */
 export async function prepareConversationProvider(profile: ConversationProfile, options: { baseEnv?: NodeJS.ProcessEnv } = {}) {
   if (!supportsConversationControlTool(profile.toolId)) throw new Error("CONTROL_PROVIDER_UNVERIFIED");
-  const resolution = resolveProviderTool({ id: "direct", label: "conversation", adapter: profile.toolId, command: COMMANDS[profile.toolId], args: [], env: [], capabilities: [] }, { enabled: true, probeTimeoutMs: 500 });
+  const resolution = resolveProviderTool({ id: "direct", label: "conversation", adapter: profile.toolId, command: COMMANDS[profile.toolId], args: [], env: [] }, { enabled: true, probeTimeoutMs: 500 });
   if (!resolution.ok || !resolution.path) throw new Error("PROVIDER_UNAVAILABLE");
   const command = resolution.path;
   const base = roomProcessEnv(buildAgentProcessEnv(undefined, { adapterId: profile.toolId, baseEnv: options.baseEnv }));

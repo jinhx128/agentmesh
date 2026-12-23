@@ -244,7 +244,7 @@ test("agy permission requests are answered by the member's level and native tool
 
 test("agy editing retains saved effort and disables saving while its catalog is unavailable", () => {
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(AgentEditForm, {
-    opened: true, agent: { id: "agy", label: "A", adapter: profile.toolId, model: profile.model, reasoning_effort: "high", capabilities: ["execute"], source_layer: "user" },
+    opened: true, agent: { id: "agy", label: "A", adapter: profile.toolId, model: profile.model, reasoning_effort: "high", source_layer: "user" },
     busy: false, onSubmit: async () => {}, onLoadAgentModels: async () => { throw new Error("offline"); },
   })));
   const save = [...html.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)].find(match => /Save changes|保存修改/.test(match[1]));
