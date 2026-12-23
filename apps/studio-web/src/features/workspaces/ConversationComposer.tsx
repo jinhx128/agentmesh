@@ -1,7 +1,7 @@
 import { SessionPermissionControl } from "./SessionPermissions.js";
 import { ComposerRecipientPicker } from "./ComposerRecipientPicker.js";
 import { MessageActionButton } from "./MessageActionButton.js";
-import { Alert, Button, Group, Modal, Stack, Text, Textarea } from "@mantine/core";
+import { ActionIcon, Alert, Button, Group, Modal, Stack, Text, Textarea } from "@mantine/core";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ConversationView, ConversationCommand } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
@@ -12,7 +12,7 @@ import { conversationErrorMessage } from "./errors.js";
 import { contextLabel, activeContextUsage, allContextUsages } from "./context-usage.js";
 import { ContextRing } from "./ContextRing.js";
 import { useReplyFocus } from "./ReplyFocus.js";
-const controlLabels = { stopping: "停止中", reconcile: "待核对", restoring: "恢复中", deleted: "已删除" };
+const controlLabels = { reconcile: "待核对", restoring: "恢复中", deleted: "已删除" };
 
 const commandOptions = {
     先出方案: { description: "本条消息及其分工只读，先提交方案", icon: "M4 3h12v14H4zM7 7h6M7 10h6M7 13h3" },
@@ -225,6 +225,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
       {control === "send"
         ? <MessageActionButton action="send" label={submitLabel} primary disabled={!canSend} loading={busy} onClick={() => void send()}/>
         : control === "pause" ? <MessageActionButton action="pause" label="暂停当前会话的全部成员" primary size={26} disabled={busy || reconnecting} loading={controlBusy} onClick={() => void toggleControl()}/>
+        : control === "stopping" ? <ActionIcon type="button" size={26} radius="md" variant="filled" color="gray" disabled loading aria-label="正在停止" title="正在停止"/>
         : <Button disabled>{controlLabels[control]}</Button>}
     </Group>
   </Group>

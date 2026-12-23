@@ -17,3 +17,8 @@ commands.allow = ["desktop_choose_workspace_directory"]
 identifier = "allow-desktop-open-web-url"
 description = "Open an HTTP or HTTPS link in the system browser."
 commands.allow = ["desktop_open_web_url"]
+
+[[permission]]
+identifier = "allow-desktop-reveal-workspace-file"
+description = "Reveal a regular workspace file in Finder or the platform file manager."
+commands.allow = ["desktop_reveal_workspace_file"]

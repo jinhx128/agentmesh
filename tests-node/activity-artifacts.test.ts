@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { readActivityArtifact } from "../packages/runtime/src/service/artifacts.js";
 import { completeCallRecord, createCallRecord } from "../packages/runtime/src/calls/history.js";
 import { readStudioCall } from "../packages/app-server/src/calls-browser.js";
+import { writeFileAtomic } from "../packages/runtime/src/packet/io.js";
+import { secureActivityTree } from "../packages/runtime/src/service/activity.js";
 
 test("activity artifacts return a bounded preview by default and full stderr on request", () => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-activity-artifact-")));
@@ -61,4 +63,23 @@ test("legacy studio call full output is still bounded to 32 MiB", () => {
     assert.equal(full.stderr.content.length, limit);
     assert.ok(full.stderr.content.startsWith("HHHH"));
   } finally { rmSync(workspace, { recursive: true, force: true }); }
+});
+
+test("AgentMesh atomically written and agent-produced activity artifacts stay private", () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-private-activity-")));
+  try {
+    const runDir = path.join(root, "runs", "demo"), prompts = path.join(runDir, "prompts");
+    mkdirSync(prompts, { recursive: true, mode: 0o755 });
+    const atomic = path.join(runDir, "request.md"), agentWritten = path.join(runDir, "execute.md");
+    writeFileAtomic(atomic, "request");
+    writeFileSync(agentWritten, "agent output", { mode: 0o644 });
+    chmodSync(prompts, 0o755);
+    assert.equal(statSync(atomic).mode & 0o777, 0o600);
+    assert.equal(statSync(agentWritten).mode & 0o777, 0o644);
+    secureActivityTree(runDir);
+    for (const directory of [runDir, prompts]) assert.equal(statSync(directory).mode & 0o777, 0o700);
+    for (const file of [atomic, agentWritten]) assert.equal(statSync(file).mode & 0o777, 0o600);
+    symlinkSync(atomic, path.join(runDir, "alias"));
+    assert.throws(() => secureActivityTree(runDir), /UNSAFE_ACTIVITY_ARTIFACT/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

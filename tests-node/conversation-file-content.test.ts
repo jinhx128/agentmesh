@@ -42,6 +42,19 @@ test('documents with no readable body return an explanation and never raw bytes'
     assert.equal(excerpt.text, '附件'); assert.equal(excerpt.truncated, true);
 });
 
+test('Excel preview renders worksheet names, dates, values and formulas without exposing binary bytes', async () => {
+    const result = await content('sales-preview.xlsx', fixture('sales-preview.xlsx'), 65536);
+    assert.equal(result.mimeType, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    assert.equal(result.binary, true);
+    assert.match(result.text!, /## 销售数据/);
+    assert.match(result.text!, /订单编号\t日期\t产品/);
+    assert.match(result.text!, /ORD-001\t2026-12-23\t智能手表\t2\t899\t=D2\*E2/);
+    assert.match(result.text!, /## 汇总[\s\S]*华东\t=COUNTIF\(销售数据!A2:A2,"ORD-001"\)/);
+    const broken = await content('broken.xlsx', Buffer.from('not a workbook'));
+    assert.equal(broken.text, null);
+    assert.match(broken.reason!, /表格/);
+});
+
 test('SDK upload, desktop preview and member delivery agree on actual Word and PDF files, including access checks', async () => {
     const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'am-document-'))), workspace = path.join(root, 'files');
     mkdirSync(workspace);

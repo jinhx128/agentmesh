@@ -13,6 +13,7 @@
     "allow-desktop-lifecycle",
     "allow-workspace-directory-picker",
     "allow-desktop-open-web-url",
+    "allow-desktop-reveal-workspace-file",
     "updater:default",
     "process:allow-restart"
   ]

@@ -57,16 +57,16 @@ async fn desktop_open_web_url(url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn desktop_open_workspace_file(path: String) -> Result<(), String> {
-    let candidate = std::fs::canonicalize(&path).map_err(|_| "FILE_NOT_FOUND")?;
-    let metadata = std::fs::symlink_metadata(&candidate).map_err(|_| "FILE_NOT_FOUND")?;
-    if !metadata.is_file() || metadata.is_symlink() || !candidate.is_absolute() { return Err("FILE_NOT_REGULAR".into()); }
+fn desktop_reveal_workspace_file(path: String) -> Result<(), String> {
+    let candidate = std::fs::canonicalize(&path).map_err(|_| "找不到要显示的文件")?;
+    let metadata = std::fs::symlink_metadata(&candidate).map_err(|_| "找不到要显示的文件")?;
+    if !metadata.is_file() || metadata.is_symlink() || !candidate.is_absolute() { return Err("只能显示普通文件".into()); }
     #[cfg(target_os = "macos")]
-    { Command::new("open").arg(&candidate).status().map_err(|_| "EXTERNAL_OPEN_FAILED")?.success().then_some(()).ok_or_else(|| "EXTERNAL_OPEN_FAILED".into()) }
+    { Command::new("open").arg("-R").arg(&candidate).status().map_err(|_| "无法在访达中显示文件")?.success().then_some(()).ok_or_else(|| "无法在访达中显示文件".into()) }
     #[cfg(target_os = "linux")]
-    { Command::new("xdg-open").arg(&candidate).status().map_err(|_| "EXTERNAL_OPEN_FAILED")?.success().then_some(()).ok_or_else(|| "EXTERNAL_OPEN_FAILED".into()) }
+    { let parent = candidate.parent().ok_or_else(|| "无法打开文件所在位置".to_string())?; Command::new("xdg-open").arg(parent).status().map_err(|_| "无法打开文件所在位置")?.success().then_some(()).ok_or_else(|| "无法打开文件所在位置".into()) }
     #[cfg(target_os = "windows")]
-    { Command::new("cmd").args(["/C", "start", "", candidate.to_string_lossy().as_ref()]).status().map_err(|_| "EXTERNAL_OPEN_FAILED")?.success().then_some(()).ok_or_else(|| "EXTERNAL_OPEN_FAILED".into()) }
+    { Command::new("explorer").arg(format!("/select,{}", candidate.to_string_lossy())).spawn().map(|_| ()).map_err(|_| "无法在文件夹中显示文件".into()) }
 }
 
 /// A plain quit only detaches this window's proxy; stopping the shared runtime
@@ -561,12 +561,15 @@ struct StudioReadyEvent {
     webview_url: String,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 struct DesktopPreferences {
     #[serde(default = "default_auto_check_updates")]
     auto_check_updates: bool,
     #[serde(default = "default_auto_check_cli")]
     auto_check_cli: bool,
+    /// Newest Call/Run timestamp the person has opened in this Desktop installation.
+    #[serde(default)]
+    activity_seen_ms: Option<u64>,
 }
 
 impl Default for DesktopPreferences {
@@ -574,6 +577,7 @@ impl Default for DesktopPreferences {
         Self {
             auto_check_updates: true,
             auto_check_cli: true,
+            activity_seen_ms: None,
         }
     }
 }
@@ -617,7 +621,7 @@ pub fn run() {
             desktop_quit_answer,
             desktop_drop_file_chunk,
             desktop_drop_file_release,
-            desktop_open_workspace_file,
+            desktop_reveal_workspace_file,
             desktop_open_web_url,
         ])
         .setup(|app| {
@@ -680,6 +684,7 @@ fn set_desktop_preferences(
     app: AppHandle,
     auto_check_updates: Option<bool>,
     auto_check_cli: Option<bool>,
+    activity_seen_ms: Option<u64>,
 ) -> Result<DesktopPreferences, String> {
     let mut preferences = read_desktop_preferences(&desktop_preferences_path(&app)?)?;
     if let Some(value) = auto_check_updates {
@@ -687,6 +692,9 @@ fn set_desktop_preferences(
     }
     if let Some(value) = auto_check_cli {
         preferences.auto_check_cli = value;
+    }
+    if let Some(value) = activity_seen_ms {
+        preferences.activity_seen_ms = Some(value);
     }
     write_desktop_preferences(&desktop_preferences_path(&app)?, &preferences)?;
     Ok(preferences)
@@ -1427,6 +1435,7 @@ mod tests {
             DesktopPreferences {
                 auto_check_updates: true,
                 auto_check_cli: true,
+                activity_seen_ms: None,
             },
         );
         let _ = remove_dir_all(dir);
@@ -1445,6 +1454,7 @@ mod tests {
             DesktopPreferences {
                 auto_check_updates: false,
                 auto_check_cli: true,
+                activity_seen_ms: None,
             },
         );
 
@@ -1453,6 +1463,7 @@ mod tests {
             &DesktopPreferences {
                 auto_check_updates: true,
                 auto_check_cli: false,
+                activity_seen_ms: Some(1_797_990_000_000),
             },
         )
         .expect("persist enabled preference");
@@ -1461,6 +1472,7 @@ mod tests {
             DesktopPreferences {
                 auto_check_updates: true,
                 auto_check_cli: false,
+                activity_seen_ms: Some(1_797_990_000_000),
             },
         );
         let _ = remove_dir_all(dir);

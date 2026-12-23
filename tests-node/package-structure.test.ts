@@ -799,6 +799,9 @@ test("studio desktop distribution explicitly permits native preferences commands
     permissions?: string[];
   };
   assert.deepEqual(capability.remote?.urls, ["http://127.0.0.1:*"]);
+  assert.match(permissionSource, /identifier\s*=\s*"allow-desktop-reveal-workspace-file"/);
+  assert.match(permissionSource, /commands\.allow\s*=\s*\["desktop_reveal_workspace_file"\]/);
+  assert.ok(capability.permissions?.includes("allow-desktop-reveal-workspace-file"));
   assert.ok(capability.permissions?.includes("allow-desktop-preferences"));
   assert.ok(capability.permissions?.includes("updater:default"));
   assert.ok(capability.permissions?.includes("process:allow-restart"));

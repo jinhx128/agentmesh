@@ -50,7 +50,7 @@ export function MessageFooter({ message, body, onRevise, onContinue, superseded,
       <div className="timeline-message-meta">
         {!!body && <MessageActionButton action={copied ? "copied" : "copy"} onClick={() => void copyBody()}/>}
         {onContinue && <Button size="compact-xs" variant="subtle" disabled={disabled || busy} loading={busy} onClick={() => void continueConversation()}>继续</Button>}
-        {onRevise && <Button size="compact-xs" variant="subtle" disabled={disabled || busy} onClick={onRevise}aria-label="修改消息">修改</Button>}
+        {onRevise && <MessageActionButton action="edit" label="修改消息" disabled={disabled || busy} onClick={onRevise}/>}
         {sentAt && <time dateTime={message.createdAt} title={sentAt.toLocaleString("zh-CN")}>{sentAt.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</time>}
         {duration !== undefined && <span className="round-duration" title="从发送到最后一条回复的总耗时">用时 {formatElapsed(duration)}</span>}
       </div>

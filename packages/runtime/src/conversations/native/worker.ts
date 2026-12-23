@@ -21,6 +21,9 @@ interface Final { sessionId?: string; text: string; tools: ConversationToolCall[
   usage?: NativeUsage }
 
 /** The member's process: drives the CLI's own embedding interface and reports in the runner's line protocol. */
+const codexGoalsDisabled = (error: unknown) => error instanceof Error && "rpcMessage" in error
+  && /goals?\s+feature\s+is\s+disabled|goal.*(?:not supported|unsupported|disabled)/i.test(String((error as { rpcMessage?: unknown }).rpcMessage ?? ""));
+
 async function main() {
   const channel = await WorkerChannel.open();
   const start = channel.start;
@@ -79,6 +82,22 @@ async function runCodex(start: WorkerStart, channel: WorkerChannel, decide: (req
   };
   const send = (message: RecordValue) => { if (child.stdin.writable) child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n"); };
   const call = (method: string, params: RecordValue) => new Promise<RecordValue>((resolve, reject) => { const id = ++serial; pending.set(id, { resolve, reject }); send({ id, method, params }); });
+async function ensureCodexGoalCleared(threadId: string, failureCode: string) {
+  let clearFailure: unknown;
+  try { await call("thread/goal/clear", { threadId }); }
+  catch (error) {
+    if (codexGoalsDisabled(error)) return;
+    clearFailure = error;
+  }
+  let current: RecordValue;
+  try { current = await call("thread/goal/get", { threadId }); }
+  catch (error) {
+    if (codexGoalsDisabled(error)) return;
+    throw clearFailure ?? error;
+  }
+  if (current.goal) throw new Error(failureCode);
+}
+
   const codexNextCursor = (value: unknown, code: string) => value === null || value === undefined ? null : typeof value === "string" && value ? value : (() => { throw new Error(code); })();
   const listCodexQueue = async () => {
     const items: RecordValue[] = [], cursors = new Set<string>();
@@ -283,7 +302,10 @@ async function runCodex(start: WorkerStart, channel: WorkerChannel, decide: (req
   const abort = () => { if (threadId && turnId) send({ id: ++serial, method: "turn/interrupt", params: { threadId, turnId } }); setTimeout(() => child.kill("SIGTERM"), 1500).unref(); };
   signal.addEventListener("abort", abort, { once: true });
   try {
-    await call("initialize", { clientInfo: { name: "agentmesh", title: "AgentMesh", version: "1.0.3" } });
+    await call("initialize", {
+      clientInfo: { name: "agentmesh", title: "AgentMesh", version: "1.0.3" },
+      capabilities: { experimentalApi: true, requestAttestation: false },
+    });
     send({ method: "initialized" });
     const settings = { cwd: start.cwd, model: start.model, approvalPolicy: spec.approvalPolicy, sandbox: spec.sandbox };
     let opened: RecordValue;
@@ -317,9 +339,7 @@ async function runCodex(start: WorkerStart, channel: WorkerChannel, decide: (req
       const memory = await call("thread/memory/read", { threadId });
       if (typeof memory.summary !== "string" && memory.summary !== null) throw new Error("CODEX_MEMORY_RESPONSE_INVALID");
       if (memory.summary) throw new Error("CODEX_PAUSED_MEMORY_NOT_ISOLATED");
-      await call("thread/goal/clear", { threadId }).catch(() => undefined);
-      const suppressed = await call("thread/goal/get", { threadId });
-      if (suppressed.goal) throw new Error("CODEX_PAUSED_GOAL_NOT_CLEARED");
+      await ensureCodexGoalCleared(threadId, "CODEX_PAUSED_GOAL_NOT_CLEARED");
     }
     if (start.historyRecovery?.strategy === "revert" && !historyFallback) {
       if (!start.historyRecovery.beforeTurnId) throw new Error("CODEX_HISTORY_REVERT_BOUNDARY_MISSING");
@@ -339,9 +359,7 @@ async function runCodex(start: WorkerStart, channel: WorkerChannel, decide: (req
         const memoryAfter = await call("thread/memory/read", { threadId });
         if ((typeof memoryBefore.summary !== "string" && memoryBefore.summary !== null) || (typeof memoryAfter.summary !== "string" && memoryAfter.summary !== null)) throw new Error("CODEX_MEMORY_RESPONSE_INVALID");
         if (memoryBefore.summary || memoryAfter.summary) throw new Error("CODEX_HISTORY_PRIVATE_MEMORY_PRESENT");
-        await call("thread/goal/clear", { threadId }).catch(() => undefined);
-        const goal = await call("thread/goal/get", { threadId });
-        if (goal.goal) throw new Error("CODEX_HISTORY_GOAL_NOT_CLEARED");
+        await ensureCodexGoalCleared(threadId, "CODEX_HISTORY_GOAL_NOT_CLEARED");
         await call("thread/revert", { threadId, beforeTurnId: start.historyRecovery.beforeTurnId });
         const after = await listCodexTurns();
         if (after.length !== expected.length || after.some((id, index) => id !== expected[index])) throw new Error("CODEX_HISTORY_REVERT_PREFIX_CHANGED");

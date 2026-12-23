@@ -4,6 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import React from "react";
+import { renderMarkdownBlocks } from "../apps/studio-web/src/app/markdown.js";
+import { formatFileSize } from "../apps/studio-web/src/app/file-size.js";
+import { workspaceRelativeFilePath } from "../apps/studio-web/src/features/workspaces/workspace-file-links.js";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MantineProvider } from "@mantine/core";
 import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
@@ -11,9 +14,9 @@ import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient, type Workspace } from "../packages/sdk/src/client.js";
 import { requestRuntimeService } from "../packages/runtime/src/service/client.js";
 import { WorkspaceNavigation, type SidebarConversation } from "../apps/studio-web/src/features/workspaces/WorkspaceNavigation.js";
-import { WorkspaceView } from "../apps/studio-web/src/features/workspaces/WorkspaceClient.js";
+import { WorkspaceView, activityUpdatePending, includeConversationWorkspaces, latestActivityTimestamp } from "../apps/studio-web/src/features/workspaces/WorkspaceClient.js";
 import { ActivityRecordDetail, allActivityRecordRoutes, loadAllActivityRecords, WorkspaceActivityRecords } from "../apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.js";
-import { WorkspaceFilePreview } from "../apps/studio-web/src/features/workspaces/WorkspaceFilePreview.js";
+import { SPREADSHEET_MIME, WorkspaceFilePreview, parseDelimitedPreview, parseSpreadsheetPreview, syntaxLanguage } from "../apps/studio-web/src/features/workspaces/WorkspaceFilePreview.js";
 import { AttachmentPreview } from "../apps/studio-web/src/features/workspaces/AttachmentPreview.js";
 import { WorkspaceSettingsView } from "../apps/studio-web/src/features/workspaces/WorkspaceSettingsView.js";
 import { MemberEditor, MemberRoster, NewConversation } from "../apps/studio-web/src/features/workspaces/NewConversation.js";
@@ -24,7 +27,7 @@ import { ConversationToc } from "../apps/studio-web/src/features/workspaces/Conv
 import { conversationTocItems, tocReplySummary } from "../apps/studio-web/src/features/workspaces/conversation-toc.js";
 import { inviteCanSubmit } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
 import { UserExtensionsField } from "../apps/studio-web/src/features/workspaces/SessionPermissions.js";
-import { DetailPanelIcon } from "../apps/studio-web/src/features/workspaces/WorkspaceIcons.js";
+import { DetailPanelIcon, PreviewIcon } from "../apps/studio-web/src/features/workspaces/WorkspaceIcons.js";
 import { RecordModeTabs } from "../apps/studio-web/src/features/workspaces/RecordModeTabs.js";
 import { conversationDraftKey, defaultConversationToolId, defaultMemberName, defaultWorkspaceId, deliveryExplanation, draftMemberIssue, removeDraftMember, shouldAutoResumeOnOpen, withFirstModel } from "../apps/studio-web/src/features/workspaces/model.js";
 import { memberSpend, spendLabel, spendTotal } from "../apps/studio-web/src/features/workspaces/context-usage.js";
@@ -37,7 +40,8 @@ test("user messages show modify only when the conversation is safe, without an i
     capabilities: { messageRevisions: true }, transport: { queue: { frozen: true, reason: "user" }, messages: [] } };
   const message: any = { id: "m", text: "queued text", sequence: 1, primaryRevision: 0, addressedParticipantIds: ["a"], status: "queued" };
   const render = (c: any, m: any) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: c, messages: [m], onCommand: async () => {}, onEdit() {}, onChoice() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
-  assert.match(render(paused, message), /aria-label="修改消息"/);
+  assert.match(render(paused, message), /aria-label="修改消息"[^>]*>.*<svg/s);
+  assert.doesNotMatch(render(paused, message), /aria-label="修改消息"[^>]*>修改</);
   assert.doesNotMatch(render(paused, message), /取消排队/);
   assert.doesNotMatch(render({ ...paused, state: "active", transport: { queue: { frozen: false, reason: "none" }, messages: [message] } }, message), /aria-label="修改消息"/);
   assert.doesNotMatch(render(paused, { ...message, senderParticipantId: "a" }), /aria-label="修改消息"/);
@@ -523,6 +527,15 @@ test("an empty workspace opens the new-conversation form instead of a placeholde
  assert.ok(source.includes("selected ?") && source.includes("createView"));
 });
 
+test("conversations created outside the window reopen a workspace whose cached opened set was empty",()=>{
+ const workspaces=[{id:"w1",path:"/projects/one",label:"one"},{id:"w2",path:"/projects/two",label:"two"}] as any;
+ const conversations=[{id:"c1",workspaceId:"w1",title:"CLI 创建",state:"active",lastChatAt:null},{id:"c2",workspaceId:"w2",title:"已删除",state:"deleted",lastChatAt:null}] as any;
+ const fromStaleEmpty=includeConversationWorkspaces(new Set(),workspaces,conversations);
+ assert.deepEqual([...fromStaleEmpty!],["w1"]);
+ assert.equal(includeConversationWorkspaces(null,workspaces,[]),null,"an empty runtime must not persist an empty set before conversations arrive");
+ assert.deepEqual([...includeConversationWorkspaces(null,workspaces,conversations)!],["w1"]);
+});
+
 test("workspace starts with a collapsible folder group and the file pane open",()=>{
  const props:any={workspaces:[{id:'w',path:'/projects/alpha',label:'alpha'}],workspaceId:'w',selected:'c',conversations:[{id:'c',workspaceId:'w',title:'Conversation',state:'active',participants:[]}],tools:[],onSelect:()=>{},onCreate:()=>{},panel:React.createElement('div',{},'panel content')};
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceView,props)));
@@ -530,7 +543,7 @@ test("workspace starts with a collapsible folder group and the file pane open",(
  assert.match(html,/aria-valuemin="240"/);
  assert.match(html,/aria-valuemax="420"/);
  assert.match(html,/aria-valuenow="260"/);
- assert.match(html,/aria-label="收起文件面板"/);
+ assert.match(html,/aria-label="收起文件目录"/);
  assert.match(html,/拖动调整文件面板宽度|panel content/);
  assert.match(html,/aria-controls="workspace-w"/);
  assert.match(html,/class="workspace-group-chevron"/);
@@ -576,18 +589,97 @@ test("full-page views collapse the file pane and clear the sidebar selection",()
  for (const flag of ["recordsOpen","settingsOpen"] as const) {
   const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceView,{...props,[flag]:true})));
   assert.match(html,/class="workspace-files-panel"[^>]*hidden/,"整页视图隐藏文件面板但保留其状态");
-  assert.doesNotMatch(html,/aria-label="收起文件面板"/,flag);
+  assert.doesNotMatch(html,/aria-label="收起文件目录"/,flag);
   assert.doesNotMatch(html,/aria-current="page"/,`${flag} keeps the previous conversation unhighlighted`);
  }
  assert.match(conversation,/aria-label="设置与使用手册"/,"设置和使用手册合并为顶栏的一个入口");
  assert.doesNotMatch(conversation,/aria-label="设置与恢复"|aria-label="使用手册"/,"顶栏不再分别暴露设置和手册入口");
- assert.match(conversation,/aria-label="收起文件面板"/,"回到会话后文件面板默认展开");
+ assert.match(conversation,/aria-label="收起文件目录"/,"回到会话后文件面板默认展开");
+});
+
+test("timeline hides transient stopping notices while retaining the durable paused event", () => {
+  const conversation: any = { id: "c", workspaceId: "w", title: "pause", state: "paused", revision: 2, primaryParticipantId: "a", participants: [{ id: "a", name: "A", enabled: true }], transport: { queue: { frozen: true, reason: "user", ownerInstanceId: "i" }, messages: [], events: [] } };
+  const notice = (sequence: number, title: string) => ({ type: "system" as const, position: sequence, event: { sequence, kind: "conversation.command", requestId: null, payload: {}, notice: { category: "control" as const, title, details: [], actor: "desktop" as const } } });
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, {
+    conversation, messages: [], entries: [notice(1, "正在停止会话"), notice(2, "会话已暂停")], onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {},
+  })));
+  assert.doesNotMatch(html, /正在停止会话/);
+  assert.match(html, /会话已暂停/);
+});
+
+test("file directory and preview use independent open and close controls", () => {
+  const source = readFileSync("apps/studio-web/src/features/workspaces/WorkspaceClient.tsx", "utf8");
+  assert.match(source, /const toggleFilesPanel = \(\) => setRight\(value => !value\)/);
+  assert.match(source, /const togglePreview = \(\) => \{ if \(activePreview\) setPreviewOpen\(value => !value\); \}/);
+  const openFileBody = source.slice(source.indexOf("const openFile = useCallback"), source.indexOf("const activePreview ="));
+  assert.doesNotMatch(openFileBody, /setRight\(/);
+  assert.doesNotMatch(source, /if \(panelFocus\) setRight/);
+  assert.match(source, /aria-label=\{treeOpen \? "收起文件目录" : "展开文件目录"\}/);
+  assert.match(source, /aria-label=\{previewVisible \? "收起文件预览" : "展开文件预览"\}/);
+  const toolbar = source.slice(source.indexOf('<div className="workspace-toolbar">'), source.indexOf('</div>}', source.indexOf('<div className="workspace-toolbar">')));
+  assert.ok(toolbar.indexOf("{previewToggle}") < toolbar.indexOf("{fileToggle}"), "预览按钮排在目录按钮前面");
+  assert.match(source, /const panelWithHeader = compactTitlebar && treeOpen && isValidElement\(panelContent\)[\s\S]*?headerAction: fileToggle/);
+  assert.match(source, /<WorkspaceFilePreview headerAction=\{compactTitlebar \? previewToggle : null\} style=\{compactTitlebar \? \{ gridColumn: previewColumn, gridRow: "1 \/ -1" \}/);
+  assert.match(source, /hidden=\{!treeOpen\} style=\{treeOpen && compactTitlebar \? \{ gridColumn: filesColumn, gridRow: "1 \/ -1" \}/);
+  assert.doesNotMatch(source, /className="workspace-topbar workspace-topbar-(?:preview|files)"/);
+  assert.match(source, /\{!previewVisible && previewToggle\}[\s\S]*?\{!treeOpen && fileToggle\}/);
+  const filesPanel = readFileSync("apps/studio-web/src/features/workspaces/WorkspaceFilesPanel.tsx", "utf8");
+  assert.match(filesPanel, /workspace-file-tree-header[\s\S]*workspace-file-search[\s\S]*\{headerAction\}/);
+  const workspaceCss = readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8");
+  assert.match(workspaceCss, /is-compact-titlebar \.workspace-file-search \.mantine-TextInput-input\{height:28px/);
+  assert.doesNotMatch(source, /<DetailPanelIcon collapsed=\{!previewVisible\}\/>/);
+  assert.match(renderToStaticMarkup(React.createElement(PreviewIcon)), /<svg[^>]*viewBox="0 0 22 22"/);
 });
 
 test("file preview renders multiple tabs and each tab can be closed",()=>{
  const preview={path:'src/index.ts',size:12,hash:'a'.repeat(64),version:'v',mimeType:'text/plain',text:'console.log(1)',truncated:false,binary:false};
- const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceFilePreview,{tabs:[{key:'src/index.ts',title:'index.ts',preview},{key:'README.md',title:'README.md',preview:{...preview,path:'README.md',text:'# AgentMesh'}}],activeKey:'src/index.ts',onActivate:()=>{},onClose:()=>{},onCollapse:()=>{}})));
- assert.match(html,/role="tablist"/);assert.match(html,/index\.ts/);assert.match(html,/README\.md/);assert.match(html,/aria-label="关闭 README\.md"/);
+ const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceFilePreview,{tabs:[{key:'src/index.ts',title:'index.ts',preview},{key:'README.md',title:'README.md',preview:{...preview,path:'README.md',text:'# AgentMesh'}}],activeKey:'src/index.ts',onActivate:()=>{},onClose:()=>{},onCollapse:()=>{},headerAction:React.createElement('button',{},'切换预览')})));
+ assert.match(html,/role="tablist"/);assert.match(html,/index\.ts/);assert.match(html,/README\.md/);assert.match(html,/aria-label="关闭 README\.md"[^>]*><svg/);assert.doesNotMatch(html,/aria-label="关闭 README\.md"[^>]*>×</);assert.match(html,/workspace-file-preview-header[\s\S]*切换预览<\/button><\/header>/);
+});
+
+test("Excel preview uses a spreadsheet grid with sheet tabs, cell coordinates and selection", () => {
+  const text = "## 销售数据\n\n订单编号\t日期\nORD-001\t2026-12-23\n\n## 汇总\n\n区域\t订单数\n华东\t1";
+  assert.deepEqual(parseSpreadsheetPreview(text).map(sheet => [sheet.name, sheet.rows.length]), [["销售数据", 2], ["汇总", 2]]);
+  const preview = { path: "随机示例数据.xlsx", size: 1024, hash: "c".repeat(64), version: "v", mimeType: SPREADSHEET_MIME, text, truncated: false, binary: true };
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(WorkspaceFilePreview, { tabs: [{ key: "file:xlsx", title: "随机示例数据.xlsx", preview }], activeKey: "file:xlsx", onActivate() {}, onClose() {}, onCollapse() {} })));
+  assert.match(html, /workspace-spreadsheet-grid/);
+  assert.match(html, /aria-label="工作表"/);
+  assert.match(html, />销售数据<\/button>/);
+  assert.match(html, />汇总<\/button>/);
+  assert.match(html, /aria-label="当前单元格 A1"/);
+  assert.match(html, />1 KB</);
+  assert.doesNotMatch(html, /字节/);
+  assert.match(html, /aria-label="选择单元格 B2"/);
+  assert.match(html, /aria-pressed="true"[^>]*>订单编号/);
+  assert.doesNotMatch(html, /<pre[^>]*>## 销售数据/);
+});
+
+test("file previews use format-specific layouts, syntax highlighting and readable size units", () => {
+  assert.equal(formatFileSize(10_613), "10.4 KB");
+  assert.equal(formatFileSize(5 * 1024 * 1024), "5 MB");
+  assert.equal(formatFileSize(64 * 1024 * 1024), "64 MB");
+  for (const [path, label] of [["Main.java", "Java"], ["app.py", "Python"], ["index.html", "HTML"], ["component.tsx", "TypeScript"], ["config.yaml", "YAML"], ["query.sql", "SQL"]]) assert.equal(syntaxLanguage(path)?.label, label);
+  const base = { size: 10613, hash: "d".repeat(64), version: "v", truncated: false, binary: false };
+  const render = (path: string, text: string, mimeType = "text/plain") => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(WorkspaceFilePreview, { tabs: [{ key: path, title: path.split("/").at(-1)!, preview: { ...base, path, text, mimeType } }], activeKey: path, onActivate() {}, onClose() {}, onCollapse() {} })));
+  const java = render("Main.java", "public class Main { String value = \"ok\"; }");
+  assert.match(java, /workspace-code-preview/); assert.match(java, /language-java/); assert.match(java, /hljs-keyword/); assert.match(java, /workspace-code-preview-heading[\s\S]*Main\.java[\s\S]*10\.4 KB · Java · 1 行/); assert.doesNotMatch(java, /workspace-file-preview-meta/); assert.doesNotMatch(java, /字节/);
+  const python = render("app.py", "def hello(name):\n    return f'hello {name}'");
+  assert.match(python, /language-python/); assert.match(python, /hljs-keyword/);
+  const html = render("index.html", "<!doctype html><main><h1>Hello</h1></main>");
+  assert.match(html, /language-xml/); assert.match(html, /hljs-tag/);
+  const markdown = render("README.md", "# 标题\n\n正文");
+  assert.match(markdown, /workspace-markdown-preview/); assert.match(markdown, /<h1>标题<\/h1>/);
+  const word = render("方案.docx", "第一段\n第二段", "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+  assert.match(word, /workspace-document-preview/); assert.match(word, /workspace-document-kind">Word/);
+  assert.deepEqual(parseDelimitedPreview('a,b\n"x,y","q"'), [["a", "b"], ["x,y", "q"]]);
+  const csv = render("data.csv", 'a,b\n"x,y",2');
+  assert.match(csv, /workspace-spreadsheet-grid/); assert.match(csv, /x,y/);
+  const largeCsv = render("large.csv", Array.from({ length: 2001 }, (_, index) => `${index},value`).join("\n"));
+  assert.match(largeCsv, /仅显示前 2000 行/);
+  const quotedLargeCsv = render("quoted-large.csv", `${Array.from({ length: 2000 }, (_, index) => `${index},value`).join("\n")}\n""`);
+  assert.match(quotedLargeCsv, /仅显示前 2000 行/);
+  const reveal = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(WorkspaceFilePreview, { tabs: [{ key: "a", title: "a.xlsx", preview: { ...base, path: "a.xlsx", text: "## S\n\na", mimeType: SPREADSHEET_MIME, binary: true }, reveal: async () => {}, revealLabel: "在访达中显示" }], activeKey: "a", onActivate() {}, onClose() {}, onCollapse() {} })));
+  assert.match(reveal, />在访达中显示</); assert.doesNotMatch(reveal, />外部打开</);
 });
 
 test("composer images and the image preview can be opened full screen",()=>{
@@ -793,24 +885,29 @@ test("the sidebar marks each conversation with unread replies by a dot, and a co
   assert.match(html, /aria-label="删除会话 你们好呀，好兄弟"/, "delete stays in the DOM; CSS shows it on hover or focus");
 });
 
-test("the app rail marks all three entries while any conversation has unread replies", () => {
-  const view = (unread?: Map<string, number>) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(WorkspaceView, {
-    workspaces: [], conversations: [], tools: [], onSelect() {}, onCreate() {}, ...(unread ? { unread } : {}) } as any)));
-  const unreadHtml = view(new Map([["w\u0000c", 2]]));
-  for (const label of ["首页", "运行记录", "设置与使用手册"]) {
-    const button = unreadHtml.match(new RegExp(`<button[^>]*aria-label="${label}"[^>]*>[\\s\\S]*?<\\/button>`))?.[0] ?? "";
-    assert.match(button, /workspace-unread-dot/, `${label} should show the unread dot`);
-  }
-  assert.doesNotMatch(view(new Map()), /workspace-unread-dot/);
-  assert.doesNotMatch(view(), /workspace-unread-dot/);
-  const updateHtml = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(WorkspaceView, {
-    workspaces: [], conversations: [], tools: [], settingsUpdateAvailable: true,
-    onSelect() {}, onCreate() {},
-  } as any)));
-  const settingsButton = updateHtml.match(/<button[^>]*aria-label="设置与使用手册"[^>]*>[\s\S]*?<\/button>/)?.[0] ?? "";
-  assert.match(settingsButton, /workspace-rail-update-dot/);
-  assert.match(settingsButton, /aria-label="有可用更新"/);
-  assert.doesNotMatch(updateHtml.match(/<button[^>]*aria-label="首页"[^>]*>[\s\S]*?<\/button>/)?.[0] ?? "", /workspace-rail-update-dot/);
+test("the app rail gives conversations, records, and settings separate red indicators", () => {
+  const view = (props: Record<string, unknown> = {}) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(WorkspaceView, {
+    workspaces: [], conversations: [], tools: [], onSelect() {}, onCreate() {}, ...props } as any)));
+  const buttons = (html: string) => Object.fromEntries(["首页", "运行记录", "设置与使用手册"].map(label =>
+    [label, html.match(new RegExp(`<button[^>]*aria-label="${label}"[^>]*>[\\s\\S]*?<\\/button>`))?.[0] ?? ""]));
+  const unreadHtml = view({ unread: new Map([["w\u0000c", 2]]) }), unreadButtons = buttons(unreadHtml);
+  assert.match(unreadButtons["首页"], /workspace-unread-dot/);
+  assert.doesNotMatch(unreadHtml, /workspace-rail-record-dot|workspace-rail-update-dot/);
+  const recordHtml = view({ recordsUpdateAvailable: true }), recordButtons = buttons(recordHtml);
+  assert.match(recordButtons["运行记录"], /workspace-rail-record-dot/);
+  assert.match(recordButtons["运行记录"], /有新的运行记录/);
+  assert.doesNotMatch(recordHtml, /workspace-unread-dot|workspace-rail-update-dot/);
+  const updateHtml = view({ settingsUpdateAvailable: true }), updateButtons = buttons(updateHtml);
+  assert.match(updateButtons["设置与使用手册"], /workspace-rail-update-dot/);
+  assert.match(updateButtons["设置与使用手册"], /有可用更新/);
+  assert.doesNotMatch(updateHtml, /workspace-unread-dot|workspace-rail-record-dot/);
+  assert.doesNotMatch(view({ unread: new Map() }), /workspace-unread-dot/);
+  const css = readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8");
+  assert.match(css, /\.workspace-unread-dot\{[^}]*background:var\(--mantine-color-red-6\)/);
+  assert.match(css, /\.workspace-rail-record-dot,\.workspace-rail-update-dot\{[^}]*background:var\(--mantine-color-red-6\)/);
+  assert.equal(latestActivityTimestamp([{ createdAt: "2026-12-22T00:00:00.000Z" }, { createdAt: "2026-12-23T00:00:00.000Z" }]), Date.parse("2026-12-23T00:00:00.000Z"));
+  assert.equal(activityUpdatePending(Date.parse("2026-12-23T00:00:00.000Z"), null), true);
+  assert.equal(activityUpdatePending(Date.parse("2026-12-23T00:00:00.000Z"), Date.parse("2026-12-23T00:00:00.000Z")), false);
 });
 
 test("a finished request puts retry and 查看详情 on one row and does not repeat the member's reason", async () => {
@@ -944,4 +1041,32 @@ test("image zoom supports touch pinch, centered pan bounds and nested Escape, an
  })));
  assert.match(timeline, /还没有消息。/);
  assert.doesNotMatch(timeline, /aria-label="加载中"/);
+});
+
+test("local file Markdown links open inside the current workspace preview", () => {
+  const root = "/Users/zz/Documents/WebStorm/agentmesh";
+  const href = "file:///Users/zz/Documents/WebStorm/agentmesh/%E9%9A%8F%E6%9C%BA%E7%A4%BA%E4%BE%8B%E6%95%B0%E6%8D%AE.xlsx";
+  assert.equal(workspaceRelativeFilePath(href, root), "随机示例数据.xlsx");
+  assert.equal(workspaceRelativeFilePath("file:///Users/zz/Documents/WebStorm/other/a.xlsx", root), null);
+  assert.equal(workspaceRelativeFilePath("file:///C:/work/agentmesh/docs/a.md", "C:\\work\\agentmesh"), "docs/a.md");
+  assert.equal(workspaceRelativeFilePath("file:///c:/work/agentmesh/docs/a.md", "C:\\work\\agentmesh"), "docs/a.md");
+  assert.equal(workspaceRelativeFilePath("file:///C:/Work/AgentMesh/docs/a.md", "C:\\work\\agentmesh"), "docs/a.md");
+  assert.equal(workspaceRelativeFilePath("file:///C:/docs/a.md", "C:\\"), "docs/a.md");
+  assert.equal(workspaceRelativeFilePath("file:///D:/work/agentmesh/docs/a.md", "C:\\work\\agentmesh"), null);
+  assert.equal(workspaceRelativeFilePath(`file://${root}/../secret.txt`, root), null);
+  assert.equal(workspaceRelativeFilePath("https://example.org/a.xlsx", root), null);
+  const opened: string[] = [];
+  const blocks = renderMarkdownBlocks(`[随机示例数据.xlsx](${href})`, { onFileLink: value => opened.push(value) });
+  const paragraph: any = blocks.find(block => block.type === "p");
+  const anchor: any = React.Children.toArray(paragraph.props.children).find((child: any) => React.isValidElement(child) && child.type === "a");
+  assert.equal(anchor.props.className, "studio-web-link studio-workspace-file-link");
+  const anchorChildren = React.Children.toArray(anchor.props.children) as any[];
+  assert.ok(anchorChildren.some(child => child.type === "svg" && child.props.className === "workspace-file-link-icon"));
+  assert.equal(anchorChildren.find(child => child.type === "span").props.children, "随机示例数据.xlsx");
+  let prevented = false;
+  anchor.props.onClick({ preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.deepEqual(opened, [href]);
+  const noHandler = renderToStaticMarkup(React.createElement(React.Fragment, null, ...renderMarkdownBlocks(`[随机示例数据.xlsx](${href})`)));
+  assert.doesNotMatch(noHandler, /studio-workspace-file-link/);
 });

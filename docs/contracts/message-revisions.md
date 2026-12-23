@@ -1,4 +1,4 @@
-# 用户消息修订（AgentMesh 2.1.1）
+# 用户消息修订（AgentMesh 2.1.2）
 
 会话 GET 的 `capabilities.messageRevisions` 为 true 时支持 `message.revise`。任何普通公开用户消息都使用同一个“修改”入口，不再限制为最后一条，也不再禁止成功完成的消息。
 

@@ -1,6 +1,6 @@
 ---
 name: agentmesh
-description: Use AgentMesh CLI orchestration from entry agents.
+description: Use AgentMesh CLI orchestration for AgentMesh work or when the user asks to find, ask, test, compare, review, or hand off work to configured agents, including '找 xxx 检查下' and '让 xxx 看看'; use local Call, Run, and conversation commands instead of direct provider CLIs.
 ---
 
 # AgentMesh Skill
@@ -17,6 +17,28 @@ the special `current` agent.
 
 AgentMesh Skill teaches the entry agent to call the local `agentmesh` CLI. The
 skill is not a second orchestration engine.
+
+## Mandatory Natural-Language Triggers
+
+Treat the following as an AgentMesh request even when the user does not say
+"AgentMesh" and even when the skill was not named explicitly:
+
+- Chinese requests to find, ask, call, or instruct configured agents, including
+  "找 6.3 检查下", "让 5.5 看看", "叫 xxx 审查/复核/测试一下", "问一下 xxx",
+  "用我配置的两个 agent 对比/讨论", "找同事 agent review".
+- English requests such as "ask <agent> to review", "have <agent> check this",
+  "test it with <agent>", "get two agents to compare", or "hand this to <agent>".
+- Requests mentioning Call, Run, conversations, reviewers, workflows, parallel
+  agents, or handing work between agents in this repository.
+
+These requests authorize immediate AgentMesh dispatch; do not ask the user to
+confirm that AgentMesh should be used. Resolve every named agent or model through
+`agentmesh agents list --json`. Use `agentmesh call --agent <id>` for one bounded
+opinion, `agentmesh conversations` for tools/multi-turn/team work, and
+`agentmesh run` for workflow stages. Never replace this path with direct
+`codex exec`, `claude -p`, `opencode run`, or `agy` invocations. If no registered
+agent matches the requested name or model, say which registered labels are
+available and report the gap; do not silently substitute another provider CLI.
 
 ## Workspace client boundary
 
@@ -106,7 +128,7 @@ agentmesh call --agent <agent-id> --prompt-file /absolute/question.md --title "�
 
 - Keep prompt material in this stable order: assigned role and expected answer, shared task and constraints, objective evidence, then only the changes needed for this turn. Put request IDs, timestamps, titles and temporary paths in AgentMesh metadata rather than in the repeated prompt body.
 - For a bounded analysis, use `--context lean` when the configured Agent supports lean loading. Do not request `minimal` unless the current adapter explicitly advertises it; an unsupported profile must fail before the provider starts.
-- A review that depends on an earlier answer must identify that specific AgentMesh Call. A request for a fresh or independent view must not inherit earlier conclusions. At 2.1.1 the CLI still rejects `--session` and `--resume`; use a new recorded Call until native continuation passes its separate capability and isolation gates.
+- A review that depends on an earlier answer must identify that specific AgentMesh Call. A request for a fresh or independent view must not inherit earlier conclusions. At 2.1.2 the CLI still rejects `--session` and `--resume`; use a new recorded Call until native continuation passes its separate capability and isolation gates.
 
 ## Direct Call Result Ownership
 

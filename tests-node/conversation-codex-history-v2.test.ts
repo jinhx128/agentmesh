@@ -6,12 +6,12 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-function worker(revertWorks = true, suppressOnly = false, resumeMissing = false, fallbackPrompt?: string) {
+function worker(revertWorks = true, suppressOnly = false, resumeMissing = false, fallbackPrompt?: string, goalsDisabled = false) {
   const root = mkdtempSync(path.join(os.tmpdir(), "am-codex-history-"));
   try {
     const log = path.join(root, "methods.jsonl"), bin = path.join(root, "codex");
     writeFileSync(bin, `#!/usr/bin/env node
-const fs=require('node:fs'), log=${JSON.stringify(log)}, works=${revertWorks}, missing=${resumeMissing};
+const fs=require('node:fs'), log=${JSON.stringify(log)}, works=${revertWorks}, missing=${resumeMissing}, goalsDisabled=${goalsDisabled};
 const send=m=>process.stdout.write(JSON.stringify({jsonrpc:'2.0',...m})+'\\n'); let reverted=false, activeThread='thread-12345678';
 require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
  const m=JSON.parse(line); if(m.id===undefined)return; fs.appendFileSync(log,JSON.stringify({method:m.method,params:m.params||{}})+'\\n');
@@ -22,8 +22,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
  if(m.method==='thread/backgroundTerminals/list')return send({id:m.id,result:{data:[],nextCursor:null}});
  if(m.method==='thread/memoryMode/set')return send({id:m.id,result:{}});
  if(m.method==='thread/memory/read')return send({id:m.id,result:{summary:null}});
- if(m.method==='thread/goal/clear')return send({id:m.id,result:{}});
- if(m.method==='thread/goal/get')return send({id:m.id,result:{goal:null}});
+ if(m.method==='thread/goal/clear'||m.method==='thread/goal/get'){if(goalsDisabled)return send({id:m.id,error:{code:-32000,message:'goals feature is disabled'}});return send({id:m.id,result:m.method==='thread/goal/get'?{goal:null}:{}});}
  if(m.method==='thread/revert'){if(!works)return send({id:m.id,error:{code:-32601,message:'thread is not paginated'}});reverted=true;return send({id:m.id,result:{thread:{id:'thread-12345678',turns:[]},turnsBackwardsCursor:null,itemsBackwardsCursor:null}});}
  if(m.method==='thread/turns/list')return send({id:m.id,result:{data:reverted?[{id:'turn-kept'}]:[{id:'turn-kept'},{id:'turn-bad'}],nextCursor:null,backwardsCursor:null}});
  if(m.method==='thread/items/list')return send({id:m.id,result:{data:[{turnId:'turn-kept',item:{id:'item-kept',type:'commandExecution',command:'echo kept',status:'completed'},outputDeferred:true}],nextCursor:null,backwardsCursor:null}});
@@ -56,6 +55,7 @@ test("Codex revision prefers goal clear, thread/revert and paginated verificatio
   assert.ok(names.indexOf("thread/revert") < names.lastIndexOf("thread/turns/list"), "the rewritten history is verified after revert");
   assert.ok(names.lastIndexOf("thread/turns/list") < names.indexOf("turn/start"));
   assert.equal(result.calls.find(call => call.method === "thread/revert").params.beforeTurnId, "turn-bad");
+  assert.deepEqual(result.calls.find(call => call.method === "initialize").params.capabilities, { experimentalApi: true, requestAttestation: false });
 });
 
 test("an unavailable native rewind falls back to a clean provider session without sending into the old thread", () => {
@@ -78,6 +78,25 @@ test("a pause-time new message suppresses the old thread goal before its prompt 
   assert.equal(result.outcome.promptSent, true);
   assert.ok(names.indexOf("thread/goal/clear") < names.indexOf("thread/goal/get"));
   assert.ok(names.indexOf("thread/goal/get") < names.indexOf("turn/start"));
+});
+
+test("a Codex build with the goals feature disabled does not block pause-time new messages", () => {
+  const result = worker(true, true, false, undefined, true), names = result.calls.map(call => call.method);
+  assert.equal(result.run.status, 0, result.run.stderr);
+  assert.equal(result.outcome.sessionId, "thread-12345678");
+  assert.equal(result.outcome.promptSent, true);
+  assert.ok(names.includes("thread/goal/clear"));
+  assert.equal(names.includes("thread/goal/get"), false, "disabled goals feature has no goal to query");
+  assert.ok(names.indexOf("thread/goal/clear") < names.indexOf("turn/start"));
+});
+
+test("a Codex build with the goals feature disabled still verifies native history rewind", () => {
+  const result = worker(true, false, false, undefined, true), names = result.calls.map(call => call.method);
+  assert.equal(result.run.status, 0, result.run.stderr);
+  assert.equal(result.outcome.historyRecoveryApplied, true);
+  assert.equal(result.outcome.historyFallback, undefined);
+  assert.ok(names.includes("thread/revert"));
+  assert.equal(names.includes("thread/goal/get"), false);
 });
 
 test("a recovery whose old native thread disappeared rebuilds without bypassing the recovery fence", () => {

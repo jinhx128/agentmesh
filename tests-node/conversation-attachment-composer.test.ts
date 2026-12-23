@@ -4,7 +4,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MantineProvider } from "@mantine/core";
 import { ConversationComposer } from "../apps/studio-web/src/features/workspaces/ConversationComposer.js";
-import { draftFileError, uploadDraftAttachments } from "../apps/studio-web/src/features/workspaces/AttachmentComposer.js";
+import { draftFileError, shouldRemoveAttachmentRecord, uploadDraftAttachments } from "../apps/studio-web/src/features/workspaces/AttachmentComposer.js";
 import { initialConversationCommand } from "../apps/studio-web/src/features/workspaces/composer.js";
 import { createStudioApiClient } from "../apps/studio-web/src/api/client.js";
 import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
@@ -90,4 +90,10 @@ test("draft attachment limits reject oversized images and excess files before an
   assert.match(draftFileError(Array(9).fill(image(1)))!, /8 张/);
   assert.match(draftFileError(Array.from({ length: 17 }, () => ({ name: "x.txt", type: "text/plain", size: 1 })))!, /16/);
   assert.equal(draftFileError([{ name: "x.txt", type: "text/plain", size: 1 }]), undefined);
+});
+
+test("removing a workspace reference from the draft never deletes its conversation audit record", () => {
+  assert.equal(shouldRemoveAttachmentRecord({ source: { kind: "workspace" } as any }), false);
+  assert.equal(shouldRemoveAttachmentRecord({ source: { kind: "derived" } as any }), false);
+  assert.equal(shouldRemoveAttachmentRecord({ source: { kind: "upload" } as any }), true);
 });

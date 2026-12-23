@@ -7,10 +7,11 @@ import os from "node:os";
 import path from "node:path";
 import type { ClientWorkspace } from "../conversations/storage.js";
 import { assertDirectoryIdentity } from './identity.js';
-import { documentKind, MAX_DOCUMENT_INPUT, readFileContent } from '../file-content/content.js';
-const MAX_PREVIEW = 256 * 1024, MAX_EDIT = 4 * 1024 * 1024;
+import { MAX_PREVIEW_BYTES, readFileContent } from '../file-content/content.js';
+const MAX_PREVIEW = MAX_PREVIEW_BYTES, MAX_EDIT = 4 * 1024 * 1024;
 const privateNames = new Set([".agentmesh", ".git", ".claude", ".codex", ".agents", ".ssh", ".gnupg"]);
 export const fileDigest = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
+const formatPreviewLimit = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MiB`;
 const identity = (s: Stats) => `${s.dev}:${s.ino}:${s.size}:${s.mtimeMs}:${s.ctimeMs}`;
 export type WorkspaceFileEntry = {
     path: string;
@@ -143,13 +144,9 @@ export class WorkspaceFileService {
         }
     }
     async preview(id: string, relative: string): Promise<WorkspaceFilePreview> {
-        let file = this.read(id, relative, MAX_PREVIEW * 2 + 4);
-        if (file.size > file.bytes.length && file.size <= MAX_DOCUMENT_INPUT && documentKind(relative, '', file.bytes)) {
-            const entire = this.read(id, relative, file.size);
-            if (entire.version !== file.version) throw Error('FILE_VERSION_CONFLICT');
-            file = entire;
-        }
+        const file = this.read(id, relative, MAX_PREVIEW + 1);
         const content = await readFileContent(relative, '', file.bytes, file.size, MAX_PREVIEW, true);
+        if (file.size > MAX_PREVIEW && !content.reason) content.reason = `文件超过 ${formatPreviewLimit(MAX_PREVIEW)} 预览上限。`;
         return { path: relative, size: file.size, hash: fileDigest(file.bytes), version: file.version, ...content };
     }
     write(id: string, relative: string, content: string, expectedHash: string | null): {

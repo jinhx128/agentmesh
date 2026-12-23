@@ -67,6 +67,10 @@ export function attachmentMimeType(name: string, type: string) {
     if (type && type !== "application/octet-stream") return type;
     return fileTypes[name.split(".").at(-1)?.toLowerCase() ?? ""] ?? (type || "application/octet-stream");
 }
+/** Only uploaded draft bytes have a server-side draft record to delete. Workspace references stay in the conversation audit. */
+export function shouldRemoveAttachmentRecord(attachment: Pick<Attachment, "source">): boolean {
+    return attachment.source.kind === "upload";
+}
 function base64(bytes: Uint8Array) { let text = ""; for (let offset = 0; offset < bytes.length; offset += 32768)
     text += String.fromCharCode(...bytes.subarray(offset, offset + 32768)); return btoa(text); }
 export function draftFileError(files: Array<Pick<File, "name" | "size" | "type">>): string | undefined {
@@ -305,7 +309,7 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
     };
     const removeAttachment = async (attachment: Attachment) => {
         onSelected(selected.current.filter(id => id !== attachment.id));
-        if (!onCommand) return;
+        if (!onCommand || !shouldRemoveAttachmentRecord(attachment)) return;
         try { await onCommand({ kind: "attachment.remove", attachmentId: attachment.id }); }
         catch (failure) { if (alive.current) setError(conversationErrorMessage(failure)); }
     };

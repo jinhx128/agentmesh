@@ -12,6 +12,15 @@ export interface RecentUpdateRelease {
 /** Concise, offline copy of the newest releases; full history lives on GitHub Releases. */
 export const RECENT_UPDATES: RecentUpdateRelease[] = [
   {
+    version: "2.1.2",
+    items: [
+      { tag: "新增", text: "文件预览提升至 64 MiB，支持 Markdown、常见源码、PDF、Word、Excel 与 CSV/TSV 样式和源码高亮" },
+      { tag: "优化", text: "文件树与预览独立开关，紧凑标题栏合并标题和搜索，文件定位改为在访达或文件夹中显示" },
+      { tag: "修复", text: "Codex 兼容 goals 功能关闭的版本，修复暂停后新消息与历史恢复被误拦截" },
+      { tag: "修复", text: "收紧 Activity 产物权限，消息修改入口改图标按钮，并优化暂停和更新提示" },
+    ],
+  },
+  {
     version: "2.1.1",
     items: [
       { tag: "新增", text: "已发送和成功完成的用户消息可以修改重发，受影响成员的上下文先恢复再发送修正版" },

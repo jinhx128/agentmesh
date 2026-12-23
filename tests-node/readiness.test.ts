@@ -1467,7 +1467,7 @@ test("skill install writes shared global SKILL.md for Codex-compatible hosts", (
   );
   assert.match(
     installedSkill,
-    /^---\nname: agentmesh\ndescription: Use AgentMesh CLI orchestration from entry agents\.\n---\n\n# AgentMesh Skill\n\n<!-- agentmesh-skill-version-metadata:start -->/,
+    /^---\nname: agentmesh\ndescription: Use AgentMesh CLI orchestration for AgentMesh work or when the user asks to find, ask, test, compare, review, or hand off work to configured agents, including '找 xxx 检查下' and '让 xxx 看看'; use local Call, Run, and conversation commands instead of direct provider CLIs\.\n---\n\n# AgentMesh Skill\n\n<!-- agentmesh-skill-version-metadata:start -->/,
   );
 
   const verifyResult = spawnSync(
@@ -1580,8 +1580,11 @@ test("skill output is loadable by hosts that require YAML frontmatter", () => {
 
   assert.match(
     markdown,
-    /^---\nname: agentmesh\ndescription: Use AgentMesh CLI orchestration from entry agents\.\n---\n\n# AgentMesh Skill\n\n<!-- agentmesh-skill-version-metadata:start -->/,
+    /^---\nname: agentmesh\ndescription: Use AgentMesh CLI orchestration for AgentMesh work or when the user asks to find, ask, test, compare, review, or hand off work to configured agents, including '找 xxx 检查下' and '让 xxx 看看'; use local Call, Run, and conversation commands instead of direct provider CLIs\.\n---\n\n# AgentMesh Skill\n\n<!-- agentmesh-skill-version-metadata:start -->/,
   );
+  assert.match(markdown, /Mandatory Natural-Language Triggers/);
+  assert.match(markdown, /找 6\.3 检查下/);
+  assert.match(markdown, /Never replace this path with direct/);
 });
 
 test("doctor CLI rejects invalid probe timeout values", () => {

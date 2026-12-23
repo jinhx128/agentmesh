@@ -46,11 +46,12 @@ function firstResumableMessageId(conversation: ConversationView, messages: Messa
 }
 
 const statusName = (s: string) => ({ queued: "已保存 · 排队中", running: "处理中", succeeded: "已送达", failed: "未完成", cancelled: "已取消", unknown: "结果待核对", needs_user_choice: "尚未投递", pending: "尚未投递", classifying: "旧版进程待核对", classified: "已确定", completed: "已完成", active: "执行中", paused: "已暂停", waiting_user: "等待你的补充", ready_for_user: "等待采纳" } as Record<string, string>)[s] ?? s;
-export function ConversationTimeline({ conversation, reconnecting, messages, entries, onCommand, onEvidence, receipts, onSelectReceipt, onRecovery, onAttachment, onEdit, thumbnail }: {
+export function ConversationTimeline({ conversation, reconnecting, messages, entries, onCommand, onEvidence, receipts, onSelectReceipt, onRecovery, onAttachment, onFileLink, onEdit, thumbnail }: {
   conversation: ConversationView; reconnecting?: boolean; messages: Message[]; entries?: ConversationTimelineEntry[];
   onCommand: (command: ConversationCommand, revision?: number, requestId?: string) => Promise<void>;
   onChoice?: (message: Message) => void; onEvidence: (id: string) => void; receipts?: ReadonlyMap<string, MessageEvidence | string>; onSelectReceipt?: (id?: string) => void;
   onRecovery: () => void; onAttachment: (id: string) => void;
+  onFileLink?: (href: string) => void;
   onEdit?: (message: Message) => void;
   /** Loads a small preview of an image attachment; without it attachments show as file names. */
   thumbnail?: ThumbnailLoader;
@@ -91,7 +92,8 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     </div>;
   };
   const timeline: ConversationTimelineEntry[] = entries ?? visible.map(message => ({ type: "message", message, position: message.sequence }));
-  const legacy = timeline.filter((entry): entry is Extract<ConversationTimelineEntry, { type: "system" }> => entry.type === "system" && !!entry.legacy);
+  const hiddenNotice = (entry: Extract<ConversationTimelineEntry, { type: "system" }>) => entry.event.notice?.title === "正在停止会话";
+  const legacy = timeline.filter((entry): entry is Extract<ConversationTimelineEntry, { type: "system" }> => entry.type === "system" && !!entry.legacy && !hiddenNotice(entry));
   const { rows, rounds, byReply } = replyRows(timeline, lookup, conversation.executions ?? [], folded);
   /** Logs the person opened or closed; the rest follow the request: open while it runs, closed once it ends. */
   const [openRecords, setOpenRecords] = useState<ReadonlyMap<string, boolean>>(() => new Map());
@@ -157,12 +159,12 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
         {progressNote && <span className="message-revision-label">进度说明</span>}
         {message.planOnly && !message.senderParticipantId && <span className="message-revision-label">先出方案 · 本轮只读</span>}
         {message.revisionOf && <span className="message-revision-label">修正版</span>}
-        {message.senderParticipantId && !message.internal ? <MemberReply text={body}/> :
-          <div className="timeline-message-text">{renderWebLinks(body, false, message.id)}</div>}
+        {message.senderParticipantId && !message.internal ? <MemberReply text={body} onFileLink={onFileLink}/> :
+          <div className="timeline-message-text">{renderWebLinks(body, false, message.id, onFileLink)}</div>}
         {!!message.attachmentIds?.length && <div className="timeline-message-files">{message.attachmentIds.map(id => { const attachment = conversation.attachments?.find(a => a.id === id); return <AttachmentReference key={id} id={id} name={attachment?.name} size={attachment?.size} mimeType={attachment?.mimeType} cacheKey={conversation.id} load={thumbnail} onOpen={onAttachment} fullSrc={`/api/v1/conversations/${encodeURIComponent(conversation.id)}/attachments/${encodeURIComponent(id)}/content?workspaceId=${encodeURIComponent(conversation.workspaceId)}`}/>; })}</div>}
         {work && <details className="timeline-legacy-work"><summary>历史工作 · {work.goal.title} · {statusName(work.goal.state)}</summary><ul>{work.tasks.map(t => <li key={t.id}>{statusName(t.state)} · {t.title}{t.ownerId ? ` · ${member(t.ownerId)}` : ""}</li>)}</ul></details>}
         {workDecisions.length > 0 && <SessionDecisionPrompts decisions={workDecisions} conversation={conversation} onCommand={onCommand} messages={lookup} superseded={superseded.has(message.id)}/>}
-        {message.previousVersions?.length ? <details className="timeline-message-version"><summary>修改前的版本（{message.previousVersions.length}）</summary>{message.previousVersions.map(v => <div key={v.revision}><small>版本 {v.revision + 1} · {v.addressedParticipantIds.map(member).join("、")} · {new Date(v.revisedAt).toLocaleString("zh-CN")}</small><p className="timeline-message-text">{renderWebLinks(v.text, false, `version:${v.revision}`)}</p>{v.attachmentIds.map(id => <button key={id} onClick={() => onAttachment(id)}>{conversation.attachments?.find(a => a.id === id)?.name ?? "旧附件"}</button>)}</div>)}</details> : null}
+        {message.previousVersions?.length ? <details className="timeline-message-version"><summary>修改前的版本（{message.previousVersions.length}）</summary>{message.previousVersions.map(v => <div key={v.revision}><small>版本 {v.revision + 1} · {v.addressedParticipantIds.map(member).join("、")} · {new Date(v.revisedAt).toLocaleString("zh-CN")}</small><p className="timeline-message-text">{renderWebLinks(v.text, false, `version:${v.revision}`, onFileLink)}</p>{v.attachmentIds.map(id => <button key={id} onClick={() => onAttachment(id)}>{conversation.attachments?.find(a => a.id === id)?.name ?? "旧附件"}</button>)}</div>)}</details> : null}
         {executePlan && <PlanExecutionAction revision={conversation.revision} command={executePlan} disabled={reconnecting || conversation.state !== "active" || !!conversation.pendingControl || conversation.transport?.queue.frozen} onCommand={onCommand}/>}
         {!old && <IntentMessageActions message={message} onCommand={onCommand}/>}
         {deliveryProblem && message.intentStatus !== "failed" && <Alert color="orange" mt="xs">{deliveryExplanation(message.status, failureCode, message.attempts?.at(-1)?.cliError)}</Alert>}
@@ -183,7 +185,7 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
   const waitingForConnection = reconnecting || queue?.frozen && queue.reason === "service_restart";
   const progress = new Map<string, { label: string; showLabel?: boolean; since?: string | null }>();
   const content = rows.map(row => {
-    if (row.type === "system") return row.event.kind === "conversation.retry" ? null : <SystemNotice key={`system:${row.event.sequence}`} entry={row}/>;
+    if (row.type === "system") return row.event.kind === "conversation.retry" || hiddenNotice(row) ? null : <SystemNotice key={`system:${row.event.sequence}`} entry={row}/>;
     if (row.type === "message") {
       const message = row.message;
       if (!message.senderParticipantId && !rounds.get(message.id)?.executions.length && ["queued", "running"].includes(message.status)
@@ -247,8 +249,8 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
   </div>;
 }
 
-const MemberReply = memo(function MemberReply({ text }: { text: string }) {
-  return <div className="timeline-message-text timeline-markdown">{renderMarkdownBlocks(text, { preserveLineBreaks: true })}</div>;
+const MemberReply = memo(function MemberReply({ text, onFileLink }: { text: string; onFileLink?: (href: string) => void }) {
+  return <div className="timeline-message-text timeline-markdown">{renderMarkdownBlocks(text, { preserveLineBreaks: true, onFileLink })}</div>;
 });
 
 function SystemNotice({ entry }: { entry: Extract<ConversationTimelineEntry, { type: "system" }> }) {

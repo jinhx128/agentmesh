@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { WorkspaceFileService } from "../packages/runtime/src/workspaces/files.js";
+import { MAX_PREVIEW_BYTES } from "../packages/runtime/src/file-content/content.js";
+import { desktopRuntimeHeaderTimeoutMs } from "../packages/app-server/src/desktop-runtime.js";
 test("workspace files list, preview, search and stale-write protection stay inside the registered root", async () => {
     const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-files-"))), project = path.join(root, "project");
     mkdirSync(path.join(project, "src"), { recursive: true });
@@ -39,8 +41,13 @@ test("file browsing is bounded and excludes private metadata, nested links and h
         writeFileSync(path.join(project, "large.txt"), "x".repeat(1024 * 1024));
         writeFileSync(path.join(project, ".agentmesh", "secret"), "secret");
         symlinkSync(root, path.join(project, "dir", "escape"));
-        assert.equal((await service.preview("w", "large.txt")).text!.length, 256 * 1024);
-        assert.equal((await service.preview("w", "large.txt")).truncated, true);
+        assert.equal(MAX_PREVIEW_BYTES, 64 * 1024 * 1024);
+        assert.equal(desktopRuntimeHeaderTimeoutMs(new URL("http://127.0.0.1/api/v1/conversations/c/files?operation=preview&path=a.xlsx")), 75_000);
+        assert.equal(desktopRuntimeHeaderTimeoutMs(new URL("http://127.0.0.1/api/v1/conversations/c/files?operation=attachment&attachmentId=a")), 75_000);
+        assert.equal(desktopRuntimeHeaderTimeoutMs(new URL("http://127.0.0.1/api/v1/conversations/c/files?operation=root")), 10_000);
+        const large = await service.preview("w", "large.txt");
+        assert.equal(large.text!.length, 1024 * 1024);
+        assert.equal(large.truncated, false);
         await assert.rejects(() => service.preview("w", ".agentmesh/secret"), /DENIED/);
         assert.throws(() => service.write("w", "dir/escape/anything", "bad", null), /DENIED/);
         assert.ok(!service.search("w", "secret").entries.length);

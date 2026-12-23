@@ -1,7 +1,9 @@
 import type { ReactElement, ReactNode } from "react";
 import { renderWebLinks } from "./web-links.js";
 
-export function renderMarkdownBlocks(content: string, { preserveLineBreaks = false } = {}): ReactElement[] {
+type MarkdownOptions = { preserveLineBreaks?: boolean; onFileLink?: (href: string) => void };
+
+export function renderMarkdownBlocks(content: string, { preserveLineBreaks = false, onFileLink }: MarkdownOptions = {}): ReactElement[] {
   const lines = content.replace(/\r\n?/g, "\n").split("\n");
   const blocks: ReactElement[] = [];
   let index = 0;
@@ -33,7 +35,7 @@ export function renderMarkdownBlocks(content: string, { preserveLineBreaks = fal
 
     const heading = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
     if (heading) {
-      blocks.push(renderMarkdownHeading(heading[1].length, heading[2], `heading:${blocks.length}`));
+      blocks.push(renderMarkdownHeading(heading[1].length, heading[2], `heading:${blocks.length}`, onFileLink));
       index += 1;
       continue;
     }
@@ -45,7 +47,7 @@ export function renderMarkdownBlocks(content: string, { preserveLineBreaks = fal
         tableRows.push(lines[index] ?? "");
         index += 1;
       }
-      blocks.push(renderMarkdownTable(tableRows, `table:${blocks.length}`));
+      blocks.push(renderMarkdownTable(tableRows, `table:${blocks.length}`, onFileLink));
       continue;
     }
 
@@ -58,7 +60,7 @@ export function renderMarkdownBlocks(content: string, { preserveLineBreaks = fal
       blocks.push(
         <ul key={`ul:${blocks.length}`}>
           {items.map((item, itemIndex) => (
-            <li key={itemIndex}>{renderInlineMarkdown(item, `ul:${blocks.length}:${itemIndex}`)}</li>
+            <li key={itemIndex}>{renderInlineMarkdown(item, `ul:${blocks.length}:${itemIndex}`, onFileLink)}</li>
           ))}
         </ul>,
       );
@@ -74,7 +76,7 @@ export function renderMarkdownBlocks(content: string, { preserveLineBreaks = fal
       blocks.push(
         <ol key={`ol:${blocks.length}`}>
           {items.map((item, itemIndex) => (
-            <li key={itemIndex}>{renderInlineMarkdown(item, `ol:${blocks.length}:${itemIndex}`)}</li>
+            <li key={itemIndex}>{renderInlineMarkdown(item, `ol:${blocks.length}:${itemIndex}`, onFileLink)}</li>
           ))}
         </ol>,
       );
@@ -89,7 +91,7 @@ export function renderMarkdownBlocks(content: string, { preserveLineBreaks = fal
       }
       blocks.push(
         <blockquote key={`quote:${blocks.length}`}>
-          {renderInlineMarkdown(quoteLines.join(" "), `quote:${blocks.length}`)}
+          {renderInlineMarkdown(quoteLines.join(" "), `quote:${blocks.length}`, onFileLink)}
         </blockquote>,
       );
       continue;
@@ -109,7 +111,7 @@ export function renderMarkdownBlocks(content: string, { preserveLineBreaks = fal
     if (!paragraphLines.length) paragraphLines.push(lines[index++] ?? "");
     blocks.push(
       <p key={`p:${blocks.length}`}>
-        {renderInlineMarkdown(paragraphLines.join(preserveLineBreaks ? "\n" : " "), `p:${blocks.length}`)}
+        {renderInlineMarkdown(paragraphLines.join(preserveLineBreaks ? "\n" : " "), `p:${blocks.length}`, onFileLink)}
       </p>,
     );
   }
@@ -127,8 +129,8 @@ function startsMarkdownBlock(lines: string[], index: number): boolean {
     || isMarkdownTableStart(lines, index);
 }
 
-function renderMarkdownHeading(level: number, text: string, key: string): ReactElement {
-  const children = renderInlineMarkdown(text, key);
+function renderMarkdownHeading(level: number, text: string, key: string, onFileLink?: (href: string) => void): ReactElement {
+  const children = renderInlineMarkdown(text, key, onFileLink);
   if (level === 1) {
     return <h1 key={key}>{children}</h1>;
   }
@@ -159,14 +161,14 @@ function isMarkdownTableDivider(line: string): boolean {
   return /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line);
 }
 
-function renderMarkdownTable(rows: string[], key: string): ReactElement {
+function renderMarkdownTable(rows: string[], key: string, onFileLink?: (href: string) => void): ReactElement {
   const [header = [], ...body] = rows.map(splitMarkdownTableRow);
   return (
     <table key={key}>
       <thead>
         <tr>
           {header.map((cell, index) => (
-            <th key={index}>{renderInlineMarkdown(cell, `${key}:h:${index}`)}</th>
+            <th key={index}>{renderInlineMarkdown(cell, `${key}:h:${index}`, onFileLink)}</th>
           ))}
         </tr>
       </thead>
@@ -174,7 +176,7 @@ function renderMarkdownTable(rows: string[], key: string): ReactElement {
         {body.map((row, rowIndex) => (
           <tr key={rowIndex}>
             {row.map((cell, cellIndex) => (
-              <td key={cellIndex}>{renderInlineMarkdown(cell, `${key}:r:${rowIndex}:${cellIndex}`)}</td>
+              <td key={cellIndex}>{renderInlineMarkdown(cell, `${key}:r:${rowIndex}:${cellIndex}`, onFileLink)}</td>
             ))}
           </tr>
         ))}
@@ -188,30 +190,30 @@ function splitMarkdownTableRow(line: string): string[] {
   return trimmed.split("|").map((cell) => cell.trim());
 }
 
-function renderInlineMarkdown(text: string, keyPrefix: string): ReactNode[] {
+function renderInlineMarkdown(text: string, keyPrefix: string, onFileLink?: (href: string) => void): ReactNode[] {
   const nodes: ReactNode[] = [];
   const pattern = /(`[^`]+`|\*\*[^*]+\*\*|~~[^~]+~~|\*[^*]+\*)/g;
   let cursor = 0;
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(text)) !== null) {
     if (match.index > cursor) {
-      nodes.push(...renderWebLinks(text.slice(cursor, match.index), true, `${keyPrefix}:${cursor}`));
+      nodes.push(...renderWebLinks(text.slice(cursor, match.index), true, `${keyPrefix}:${cursor}`, onFileLink));
     }
     const token = match[0];
     const key = `${keyPrefix}:${nodes.length}`;
     if (token.startsWith("`")) {
       nodes.push(<code key={key}>{token.slice(1, -1)}</code>);
     } else if (token.startsWith("**")) {
-      nodes.push(<strong key={key}>{renderWebLinks(token.slice(2, -2), true, key)}</strong>);
+      nodes.push(<strong key={key}>{renderWebLinks(token.slice(2, -2), true, key, onFileLink)}</strong>);
     } else if (token.startsWith("~~")) {
-      nodes.push(<del key={key}>{renderWebLinks(token.slice(2, -2), true, key)}</del>);
+      nodes.push(<del key={key}>{renderWebLinks(token.slice(2, -2), true, key, onFileLink)}</del>);
     } else {
-      nodes.push(<em key={key}>{renderWebLinks(token.slice(1, -1), true, key)}</em>);
+      nodes.push(<em key={key}>{renderWebLinks(token.slice(1, -1), true, key, onFileLink)}</em>);
     }
     cursor = match.index + token.length;
   }
   if (cursor < text.length) {
-    nodes.push(...renderWebLinks(text.slice(cursor), true, `${keyPrefix}:${cursor}`));
+    nodes.push(...renderWebLinks(text.slice(cursor), true, `${keyPrefix}:${cursor}`, onFileLink));
   }
   return nodes;
 }

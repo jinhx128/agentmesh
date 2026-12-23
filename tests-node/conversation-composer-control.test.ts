@@ -37,7 +37,8 @@ test("the composer sends a new message while paused and never becomes a second c
   assert.deepEqual(actions(paused, "新消息"), [enabled("发送")]);
   assert.deepEqual(actions(paused, "新消息", { reconnecting: true }), [disabled("发送")]);
   const pending = { kind: "pause", requestId: "r", requestedAt: "t", state: "stopping" } as const;
-  assert.deepEqual(actions({ ...active, pendingControl: pending }, "草稿"), [disabled("停止中")]);
+  assert.deepEqual(actions({ ...active, pendingControl: pending }, "草稿"), [disabled("正在停止")]);
+  assert.doesNotMatch(renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationComposer, { client: {} as StudioApiClient, conversation: { ...active, pendingControl: pending }, text: "草稿", busy: false, options: { participantIds: [], attachmentIds: [] }, onText() {}, onOptions() {}, async onSubmit() {}, async onControl() {} }))), /停止中/);
   assert.deepEqual(actions({ ...paused, pendingControl: { ...pending, state: "waiting_reconcile" } }), [disabled("待核对")]);
   assert.deepEqual(actions({ ...idle, transport: { ...idle.transport!, queue: { ...paused.transport!.queue, reason: "service_restart" } } }), [disabled("恢复中")]);
 });

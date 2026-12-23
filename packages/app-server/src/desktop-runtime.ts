@@ -28,6 +28,13 @@ export interface DesktopRuntimeProxyOptions {
 const MAX_BODY = 1024 * 1024;
 const MAX_ASSET = 16 * 1024 * 1024;
 const APPLICATION_ROUTE = /^\/api\/(?:v1\/(?:workspaces|conversations|calls|runs|agents|settings|workflows|reviewer-sessions|update)(?:\/|$)|(?:runs|calls|catalog|compatibility|mutations)(?:\/|$)|recovery\/permits(?:\/(?:release|stop))?$|desktop\/integrations(?:\/|$))/;
+const DEFAULT_RUNTIME_HEADER_TIMEOUT_MS = 10_000;
+const DOCUMENT_PREVIEW_HEADER_TIMEOUT_MS = 75_000;
+/** Preview extraction has a 60s worker deadline; the proxy must not time out first. */
+export function desktopRuntimeHeaderTimeoutMs(target: URL): number {
+  return target.pathname.endsWith("/files") && ["preview", "attachment"].includes(target.searchParams.get("operation") ?? "")
+    ? DOCUMENT_PREVIEW_HEADER_TIMEOUT_MS : DEFAULT_RUNTIME_HEADER_TIMEOUT_MS;
+}
 function json(response: ServerResponse, status: number, value: unknown): void {
   response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
   response.end(JSON.stringify(value));
@@ -130,7 +137,7 @@ export async function startDesktopRuntimeProxy(options: DesktopRuntimeProxyOptio
     headers["content-length"] = String(data.length);
     const upstream = http.request(`${connection.url}${target.pathname}${target.search}`, { method: request.method, headers });
     active.set(upstream, response);
-    const headerDeadline = setTimeout(() => upstream.destroy(new Error("Runtime response headers timed out.")), 10_000);
+    const headerDeadline = setTimeout(() => upstream.destroy(new Error("Runtime response headers timed out.")), desktopRuntimeHeaderTimeoutMs(target));
     upstream.once("response", incoming => {
       clearTimeout(headerDeadline);
       incoming.once("error", () => { if (!response.writableEnded) response.end(); });

@@ -89,10 +89,11 @@ test("queue notices show one reconnect state and report pause and reconciliation
   assert.doesNotMatch(render(true), /正在恢复|继续会话|会话已暂停/);
   assert.doesNotMatch(render(false), /正在恢复会话|继续会话|role="status"/, "automatic recovery belongs in the header only");
   f.conversation.transport.queue.reason = "user";
-  assert.match(render(false), /会话已暂停/); assert.doesNotMatch(render(false), /<button/);
+  assert.doesNotMatch(render(false), /role="status"|会话已暂停|当前页没有可恢复消息入口/, "durable pause is shown by the timeline event, not a duplicate top banner");
   const fallback = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationQueueNotice, { conversation: f.conversation, reconnecting: false,
     showContinue: true, onContinue: async () => {} })));
-  assert.match(fallback, />继续<\/button>/);
+  assert.match(fallback, />继续<\/button>/); assert.match(fallback, /当前页没有可恢复消息入口/);
+  assert.doesNotMatch(fallback, /会话已暂停/);
   f.conversation.transport.messages = [{ status: "unknown" }];
   assert.match(render(false), /有执行结果待核对/); assert.doesNotMatch(render(false), /继续会话/);
 });

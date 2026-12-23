@@ -2,14 +2,16 @@ import { Worker } from 'node:worker_threads';
 import { conversationImageMime } from './image-type.js';
 import { decodeFileText } from './text.js';
 
-export const MAX_DOCUMENT_INPUT = 16 * 1024 * 1024;
-export type DocumentKind = 'pdf' | 'docx';
+export const MAX_PREVIEW_BYTES = 64 * 1024 * 1024;
+export const MAX_DOCUMENT_INPUT = MAX_PREVIEW_BYTES;
+export type DocumentKind = 'pdf' | 'docx' | 'xlsx';
 export type ReadContent = { mimeType: string; text: string | null; truncated: boolean; binary: boolean; reason?: string; data?: string };
-const types = { pdf: 'application/pdf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
+const types = { pdf: 'application/pdf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
 
 export function documentKind(name: string, mime: string, bytes: Buffer): DocumentKind | undefined {
     if (bytes.subarray(0, 5).toString('latin1') === '%PDF-' || /\.pdf$/i.test(name) || mime === types.pdf) return 'pdf';
     if (/\.docx$/i.test(name) || mime === types.docx) return 'docx';
+    if (/\.xlsx$/i.test(name) || mime === types.xlsx) return 'xlsx';
     return undefined;
 }
 
@@ -19,11 +21,11 @@ function extractDocument(kind: DocumentKind, bytes: Buffer, limit: number): Prom
     return new Promise(resolve => {
         const worker = new Worker(new URL('./document-worker.js', import.meta.url), {
             workerData: { kind, input, limit }, transferList: [input.buffer], execArgv: [],
-            resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 16 },
+            resourceLimits: { maxOldGenerationSizeMb: 512, maxYoungGenerationSizeMb: 64 },
         });
         const unavailable = { text: null, truncated: false, reason: '文档解析失败或超过读取限制。' };
         const stop = () => { resolve(unavailable); void worker.terminate(); };
-        const timer = setTimeout(stop, 8000);
+        const timer = setTimeout(stop, 60_000);
         worker.once('error', stop);
         worker.once('message', result => { clearTimeout(timer); resolve(result); void worker.terminate(); });
         worker.once('exit', () => { clearTimeout(timer); resolve(unavailable); });

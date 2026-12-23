@@ -255,12 +255,12 @@ export function isDirectory(filePath: string): boolean {
 }
 
 export function writeFileAtomic(filePath: string, content: string): void {
-  mkdirSync(path.dirname(filePath), { recursive: true });
+  mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
   const temporaryPath = path.join(
     path.dirname(filePath),
     `.${path.basename(filePath)}.${process.pid}.${Date.now()}.tmp`,
   );
-  writeFileSync(temporaryPath, content, { encoding: "utf-8" });
+  writeFileSync(temporaryPath, content, { encoding: "utf-8", mode: 0o600 });
   renameSync(temporaryPath, filePath);
 }
 

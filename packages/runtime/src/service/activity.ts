@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, realpathSync, rmSync, unlinkSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, readdirSync, realpathSync, rmSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { ConversationStorage } from "../conversations/storage.js";
 import { readStorageFile, replaceStorageFile, storageDirectory, withStorageTransaction, writeStorageFile } from "../fs/transactions.js";
@@ -28,6 +28,15 @@ interface Journal {
 }
 export class ActivityError extends Error { constructor(readonly code: string) { super(code); } }
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+/** Subprocesses may create run artifacts with the umbrella 022 mode; authority files must remain private. */
+export function secureActivityTree(root: string): void {
+  const stat = lstatSync(root);
+  if (stat.isSymbolicLink() || (!stat.isDirectory() && !stat.isFile())) throw new ActivityError("UNSAFE_ACTIVITY_ARTIFACT");
+  if (stat.isDirectory()) {
+    chmodSync(root, 0o700);
+    for (const name of readdirSync(root)) secureActivityTree(path.join(root, name));
+  } else chmodSync(root, 0o600);
+}
 async function write(root: string, file: string, journal: Journal) {
   await withStorageTransaction(path.dirname(root), () => {
     const temporary = `${file}.${randomUUID()}.tmp`;
@@ -132,7 +141,13 @@ export function createActivityJournal(root: string) {
           if (error instanceof ActivityError && error.code === "NOT_SPAWNED") await write(root, file, { ...journal, state: "not_spawned" });
           throw error;
         }
-        finally { liveJournals.delete(file); liveNames.delete(path.basename(file)); }
+        finally {
+          liveJournals.delete(file); liveNames.delete(path.basename(file));
+          if (kind && recordId) {
+            const target = path.join(authority, `${kind}s`, recordId);
+            if (existsSync(target)) secureActivityTree(target);
+          }
+        }
         // Expose controlled references, never an instruction to read authority paths.
         const ref = `agentmesh-artifact:${workspace.id}`, relative = path.relative(request.cwd, authority);
         const publicResult = { ...output, stdout: output.stdout.replaceAll(authority, ref).replaceAll(relative, ref), stderr: output.stderr.replaceAll(authority, ref).replaceAll(relative, ref) };

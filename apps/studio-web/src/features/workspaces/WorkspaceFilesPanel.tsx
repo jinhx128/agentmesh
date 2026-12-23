@@ -1,5 +1,5 @@
 import { Alert, Button, Loader, Stack, Text, TextInput } from "@mantine/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
 import { clearWorkspaceFilePath, readWorkspaceFilePath, writeWorkspaceFilePath } from "./storage.js";
@@ -23,20 +23,25 @@ function previewTab(client: StudioApiClient, conversation: ConversationView, roo
       });
       onReference(result.attachment.id);
     } }),
-    openExternal: async () => { await import("@tauri-apps/api/core").then(({ invoke }) => invoke("desktop_open_workspace_file", { path: root.path + "/" + preview.path })); },
+    reveal: async () => { await import("@tauri-apps/api/core").then(({ invoke }) => invoke("desktop_reveal_workspace_file", { path: root.path + "/" + preview.path })); },
+    revealLabel: typeof navigator !== "undefined" && /Mac/i.test(navigator.platform) ? "在访达中显示" : "在文件夹中显示",
   };
 }
 
-export function WorkspaceFilesPanel({ client, conversation, onOpenFile, onReference, focusAttachment, onAttachmentOpened, connectionVersion = 0, onConnectionError, active = true }: {
+export function WorkspaceFilesPanel({ client, conversation, onOpenFile, onReference, focusAttachment, focusPath, onAttachmentOpened, connectionVersion = 0, onConnectionError, active = true, headerAction }: {
   client: StudioApiClient;
   conversation: ConversationView;
   onOpenFile: (tab: WorkspaceFilePreviewTab) => void;
   onReference: (id: string) => void;
   focusAttachment?: { id: string };
+  /** Opens a workspace-relative file requested from a conversation link. */
+  focusPath?: { path: string; request: number };
   onAttachmentOpened?: () => void;
   connectionVersion?: number;
   onConnectionError?: (error: unknown) => void;
   active?: boolean;
+  /** Panel-level toggle rendered beside the file search box. */
+  headerAction?: ReactNode;
 }) {
   const key = JSON.stringify([conversation.workspaceId, conversation.id, conversation.executionRootId]);
   const [query, setQuery] = useState(""), [root, setRoot] = useState<Root>(), [tree, setTree] = useState<Record<string, Entry[]>>({}), [expanded, setExpanded] = useState<Set<string>>(() => new Set()), [searchResults, setSearchResults] = useState<Entry[]>(), [loading, setLoading] = useState<Set<string>>(() => new Set()), [error, setError] = useState<string>();
@@ -137,6 +142,22 @@ export function WorkspaceFilesPanel({ client, conversation, onOpenFile, onRefere
     return () => { live = false; clearTimeout(timer); };
   }, [key, query, connectionVersion]);
 
+  const linkedPathRequest = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    if (!focusPath || linkedPathRequest.current === focusPath.request) return;
+    linkedPathRequest.current = focusPath.request;
+    let live = true; const scope = key;
+    void Promise.all([
+      client.getJson<Root>(route + "&operation=root"),
+      client.getJson<WorkspaceFilePreviewData>(route + "&operation=preview&path=" + encodeURIComponent(focusPath.path)),
+    ]).then(([rootValue, preview]) => {
+      if (!live || current.current !== scope) return;
+      setRoot(rootValue); writeWorkspaceFilePath(key, focusPath.path);
+      onOpenFileRef.current(previewTab(client, conversation, rootValue, preview, focusPath.path, focusPath.path.split("/").pop() ?? focusPath.path, onReference));
+    }).catch(failure => { if (live && current.current === scope) reportFailure(failure); });
+    return () => { live = false; };
+  }, [focusPath?.request, key]);
+
   useEffect(() => {
     if (!focusAttachment) return;
     const { id } = focusAttachment;
@@ -185,7 +206,7 @@ export function WorkspaceFilesPanel({ client, conversation, onOpenFile, onRefere
     </div>;
   };
   const visible = searchResults ?? tree[""] ?? [];
-  return <Stack gap="xs" className="workspace-file-tree"><TextInput className="workspace-file-search" aria-label="搜索文件名" placeholder="搜索文件名" leftSection={<SearchIcon/>} leftSectionPointerEvents="none" value={query} onChange={event => { if (!needsConfirmation) setError(undefined); setQuery(event.currentTarget.value); }}/>{error && <Alert color="red">{error}
+  return <Stack gap={4} className="workspace-file-tree"><div className="workspace-file-tree-header"><TextInput className="workspace-file-search" aria-label="搜索文件名" placeholder="搜索文件名" leftSection={<SearchIcon/>} leftSectionPointerEvents="none" value={query} onChange={event => { if (!needsConfirmation) setError(undefined); setQuery(event.currentTarget.value); }}/>{headerAction}</div>{error && <Alert color="red">{error}
     {needsConfirmation && <Stack gap={4} mt="xs">{manualPath !== undefined && <TextInput aria-label="原工作空间完整路径" placeholder="输入原工作空间完整路径" value={manualPath} onChange={event => setManualPath(event.currentTarget.value)}/>}<Button size="compact-xs" variant="light" loading={confirming} disabled={manualPath !== undefined && !manualPath.trim()} onClick={() => void confirmDirectory()}>{manualPath === undefined ? "重新选择原目录…" : "确认原目录"}</Button></Stack>}
   </Alert>}<div className="workspace-file-tree-list" aria-label="工作空间文件树">{visible.map(entry => searchResults ? <div key={entry.path} className="workspace-file-search-result"><button className="workspace-file-tree-row is-file" title={entry.path} onClick={() => entry.kind === "directory" ? void revealDirectory(entry) : void openFile(entry)}>{entry.kind === "directory" ? <span className="workspace-file-tree-folder"><FolderIcon size={18}/></span> : <span className="workspace-file-tree-file"><FileIcon size={17}/></span>}<span>{entry.path}</span></button></div> : renderEntry(entry, 0))}{!error && !visible.length && (query ? <Text size="xs" c="dimmed" className="workspace-file-tree-empty">没有匹配文件</Text> : tree[""] === undefined ? <div className="workspace-file-tree-empty workspace-file-tree-spinner" role="status" aria-label="加载中"><Loader size="sm" /></div> : <Text size="xs" c="dimmed" className="workspace-file-tree-empty">工作空间为空</Text>)}</div></Stack>;
 }

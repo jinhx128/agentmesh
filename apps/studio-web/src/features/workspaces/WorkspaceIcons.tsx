@@ -39,6 +39,14 @@ export function FileIcon({ size = 17, className }: IconProps) {
   </svg>;
 }
 
+/** Fixed preview affordance. Its silhouette never changes with panel state. */
+export function PreviewIcon({ size = 18, className }: IconProps) {
+  return <svg className={className} width={size} height={size} viewBox="0 0 22 22" fill="none" aria-hidden="true">
+    <path d="M2.5 11s3.2-5.2 8.5-5.2 8.5 5.2 8.5 5.2-3.2 5.2-8.5 5.2S2.5 11 2.5 11Z" stroke="currentColor" strokeWidth="1.55" strokeLinejoin="round"/>
+    <circle cx="11" cy="11" r="2.55" stroke="currentColor" strokeWidth="1.55"/>
+  </svg>;
+}
+
 export function FilesPanelIcon({ size = 18, className }: IconProps) {
   return <svg className={className} width={size} height={size} viewBox="0 0 22 22" fill="none" aria-hidden="true">
     <rect x="2.5" y="3.5" width="17" height="15" rx="2.6" stroke="currentColor" strokeWidth="1.55"/>
