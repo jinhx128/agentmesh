@@ -175,7 +175,7 @@ export function recentConversationActivity(value: Conversation) {
 }
 
 export type TimelineEntry = { type: "message"; position: number; message: Message } | { type: "system"; position: number; event: ConversationEvent; legacy?: boolean };
-export function conversationTimeline(value: Conversation, before: number, limit: number) {
+export function conversationTimeline(value: Conversation, before: number, limit: number, pinnedMessageId?: string) {
   const entries: TimelineEntry[] = [], buckets = new Map<number, ConversationEvent[]>();
   const push = (entry: Omit<Extract<TimelineEntry, { type: "system" }>, "position"> | Omit<Extract<TimelineEntry, { type: "message" }>, "position">) => entries.push({ ...entry, position: entries.length + 1 } as TimelineEntry);
   for (const event of value.transport?.events ?? []) {
@@ -192,7 +192,12 @@ export function conversationTimeline(value: Conversation, before: number, limit:
     for (const event of buckets.get(message.sequence) ?? []) push({ type: "system", event });
   }
   const end = Math.min(entries.length, before - 1), start = Math.max(0, end - limit), page = entries.slice(start, end);
-  const changedIds = new Set(page.flatMap(entry => entry.type === "system" ? [entry.event.payload.messageId, entry.event.payload.revisedMessageId].filter((id): id is string => typeof id === "string") : []));
-  return { revision: value.revision, entries: page, messages: page.flatMap(entry => entry.type === "message" ? [entry.message] : []),
-    updates: (value.transport?.messages ?? []).filter(message => changedIds.has(message.id)), hasMore: start > 0, nextBefore: page[0]?.position ?? before };
+  const pinned = pinnedMessageId && !page.some(entry => entry.type === "message" && entry.message.id === pinnedMessageId)
+    ? entries.find(entry => entry.type === "message" && entry.message.id === pinnedMessageId) : undefined;
+  const visible = pinned ? [pinned, ...(limit > 1 ? page.slice(-(limit - 1)) : [])] : page;
+  const continuation = pinned ? visible.find(entry => entry !== pinned) : visible[0];
+  const changedIds = new Set(visible.flatMap(entry => entry.type === "system" ? [entry.event.payload.messageId, entry.event.payload.revisedMessageId].filter((id): id is string => typeof id === "string") : []));
+  return { revision: value.revision, entries: visible, messages: visible.flatMap(entry => entry.type === "message" ? [entry.message] : []),
+    updates: (value.transport?.messages ?? []).filter(message => changedIds.has(message.id)), hasMore: start > 0,
+    nextBefore: continuation?.position ?? (pinned && page[0] ? page[0].position + 1 : page[0]?.position ?? before) };
 }

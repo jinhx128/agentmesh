@@ -27,7 +27,7 @@ const commandOptions = {
 export interface ComposerOptions extends DraftAddressing {
     attachmentIds: string[];
 }
-export function ConversationComposer({ client, conversation, text, onText, options, onOptions, busy, retryMessageId, onSubmit, onControl, onPermissionCommand, onCoordinationChange, onAutoParticipationChange, reconnecting, messageOnly, submitLabel, draftScope, onUploadBusy, active = true }: {
+export function ConversationComposer({ client, conversation, text, onText, options, onOptions, busy, retryMessageId, onSubmit, onControl, onPermissionCommand, onCoordinationChange, onAutoParticipationChange, reconnecting, messageOnly, submitLabel, draftScope, onUploadBusy, active = true, getUploadRevision, onUploadedRevision }: {
     client: StudioApiClient;
     conversation: ConversationView;
     text: string;
@@ -46,6 +46,8 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     submitLabel?: string;
     draftScope?: string;
     onUploadBusy?: (busy: boolean) => void;
+    getUploadRevision?: () => number;
+    onUploadedRevision?: (revision: number) => void;
     active?: boolean;
 }) {
     const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -150,7 +152,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
         inputRef.current?.focus();
     };
     return <Stack gap="xs" className={`conversation-composer${dragging ? " is-file-dragging" : ""}`} onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }} onDragLeave={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false); }} onDrop={event => { setDragging(false); if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); attachments.current?.addFiles(Array.from(event.dataTransfer.files)); } }}>
-  <AttachmentComposer key={JSON.stringify([conversation.workspaceId, conversation.id])} active={active} client={client} conversation={conversation} selectedIds={options.attachmentIds} onSelected={attachmentIds => onOptions({ attachmentIds })} onBusy={setUploading} handleRef={attachments} recipientIds={attachmentRecipients} draftScope={draftScope} onCommand={onPermissionCommand}/>
+  <AttachmentComposer key={JSON.stringify([conversation.workspaceId, conversation.id])} active={active} client={client} conversation={conversation} selectedIds={options.attachmentIds} onSelected={attachmentIds => onOptions({ attachmentIds })} onBusy={setUploading} handleRef={attachments} recipientIds={attachmentRecipients} draftScope={draftScope} onCommand={onPermissionCommand} getUploadRevision={getUploadRevision} onUploadedRevision={onUploadedRevision}/>
   {error && <Alert color="red">{error}</Alert>}
   <div className={activeOptionId ? "composer-input-shell has-suggestions" : "composer-input-shell"}><Textarea ref={inputRef} aria-controls={activeOptionId ? suggestionMenuId : undefined} aria-activedescendant={activeOptionId} aria-label="消息" placeholder={dragging ? "松开发送图片或文件…" : "发送消息，输入 @ 选择成员，/ 查看操作…"} value={text} onChange={event => { onText(event.currentTarget.value); setDismissed(false); setMenuIndex(0); }} onPaste={event => { const files = Array.from(event.clipboardData.files); if (files.length) { event.preventDefault(); attachments.current?.addFiles(files); } }} minRows={2} maxRows={5} autosize onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onKeyDown={event => {
             if (composing || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)

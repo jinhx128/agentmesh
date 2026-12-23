@@ -659,6 +659,7 @@ function settleExecutionControl(value: Conversation, execution: ConversationExec
 }
 
 export function cancelMessageExecutionForRevision(value: Conversation, execution: ConversationExecution): void {
+  if (execution.manualClose) return;
   if (terminal(execution.state) && !execution.pendingControl && !value.turns?.some(t => t.executionId === execution.id && ["starting", "running", "unknown"].includes(t.state))) return;
   delete execution.suspendedState;
   execution.pendingControl = "cancel";

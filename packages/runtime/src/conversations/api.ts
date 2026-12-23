@@ -7,7 +7,7 @@ import { ConversationStorage, type ConversationStorageOptions } from "./storage.
 import { prepareBindingRetry } from "./binding-retry.js";
 import { defaultConversationPermission, generalSettingsPathForRoot, readGeneralSettings, updateGeneralSettings } from "../general-settings.js";
 import { conversationMessageEvidence } from "./evidence.js";
-import { ConversationControlError as ApiError, applyMemberControl, assertConversationQuiescent, profileHash, memberRemovalImpact, replaceParticipantEpoch, requestConversationControl, conversationBusy, applyPreviousConfiguration } from "./lifecycle.js";
+import { ConversationControlError as ApiError, applyMemberControl, assertConversationQuiescent, profileHash, memberRemovalImpact, replaceParticipantEpoch, requestConversationControl, conversationBusy, applyPreviousConfiguration, settleConversationControl } from "./lifecycle.js";
 import { cancelSessionDecisionDelivery, pendingSessionDecisionForAttempt, pendingSessionDecisions, resolvePendingSessionDecisions, resolveSessionDecision, sessionDecisionViews, unresolvedSessionDecisions } from "./session-decisions.js";
 import { deliveryStatus } from "./member-queue.js";
 import { visibleConversationMessages } from "./context.js";
@@ -32,12 +32,12 @@ import {handleExecutionApi}from"../workspaces/execution-api.js";
 import {handleWorkspaceGit}from"../workspaces/git-api.js";
 import { purgeConversationData } from "./purge.js";
 import { changeQueuedMessage } from "./message-queue.js";
-import { editableMessageId, lastUserMessage, messageRevisionStatus, reviseMessage, revisionImpact } from "./message-revisions.js";
+import { assertRevisionTarget, lastUserMessage, messageRevisionStatus, reviseMessage } from "./message-revisions.js";
 import { conversationProfileFailure } from "./profile-validation.js";
 import { assertDirectoryIdentity } from '../workspaces/identity.js';
 import { pinPermissionRoot, requireFullAccessConfirmation, resetPermissionModesForRoot, setPermissionMode } from "./permission-settings.js";
 import { activityActor, activityNotice, activitySnapshot, conversationTimeline, recentConversationActivity } from "./activity.js";
-import { grantMessageDispatch, revokeDispatchGrants } from "./dispatch-grants.js";
+import { grantMessageDispatch, revokeDispatchGrants, revokeMessageDispatch } from "./dispatch-grants.js";
 
 function json(response: ServerResponse, status: number, value: unknown) {
   response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify(value));
@@ -109,14 +109,21 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     const limit = maxBytes + extraBytes - (reserveControlSpace ? Math.min(64 * 1024, Math.floor(maxBytes / 4)) : 0);
     if (Buffer.byteLength(JSON.stringify(conversation)) > limit) throw new ApiError(413, "CONVERSATION_LIMIT_REACHED");
   };
-  const view = (conversation: Conversation, messages = 20) => ({ ...conversation, primaryCoordination: conversation.primaryCoordination ?? false, coordinatorAutoParticipation: conversation.coordinatorAutoParticipation ?? false, rebindOnRouteChange: generalSettings().rebindOnRouteChange, lastUserMessageId: lastUserMessage(conversation)?.id ?? null, editableMessageId: editableMessageId(conversation), messageRevisionStatus: messageRevisionStatus(conversation),
-    messageRevisionImpacts: Object.fromEntries(messageRevisionStatus(conversation).editableMessageIds.map(id => [id, revisionImpact(conversation, id)]).filter(([, impact]) => !!impact)), capabilities: { routingVersions: [1, 2], messageRevisions: true }, sessionDecisions: sessionDecisionViews(conversation), primaryChange: primaryChangeStatus(conversation),
-    requestClosures: [...(conversation.executions ?? []).filter(e => !e.manualClose && !["completed", "cancelled"].includes(e.state)).map(e => ({ executionId: e.id, expectedRequestRevision: e.revision, messageId: e.rootMessageId, ...requestCloseStatus(conversation, { executionId: e.id }, store.root) })),
-      ...(conversation.work ?? []).filter(w => !w.manualClose && !["completed", "cancelled"].includes(w.goal.state)).map(w => ({ workItemId: w.goal.id, expectedRequestRevision: w.goal.revision, messageId: w.authority.originMessageId, ...requestCloseStatus(conversation, { workItemId: w.goal.id }, store.root) }))].map(({ turnProofs: _proofs, ...safe }) => safe),
-    ...(conversation.transport ? { transport: { queue: conversation.transport.queue,
-      messages: conversation.transport.messages.slice(-messages), events: [],
-      messageCount: conversation.transport.messages.length, eventCount: conversation.transport.events.length } } : {}),
-  });
+  const view = (conversation: Conversation, messages = 20, participantScoped = false) => {
+    const revisionStatus = participantScoped ? { supersededMessageIds: [], waitingMessageIds: [], editable: null, continueMessageId: null } : messageRevisionStatus(conversation);
+    const allMessages = conversation.transport?.messages ?? [];
+    let selectedMessages = allMessages.slice(-messages);
+    if (!participantScoped && revisionStatus.editable && !selectedMessages.some(message => message.id === revisionStatus.editable!.messageId)) {
+      const target = allMessages.find(message => message.id === revisionStatus.editable!.messageId);
+      if (target) selectedMessages = [target, ...allMessages.slice(-Math.max(0, messages - 1)).filter(message => message.id !== target.id)];
+    }
+    return { ...conversation, primaryCoordination: conversation.primaryCoordination ?? false, coordinatorAutoParticipation: conversation.coordinatorAutoParticipation ?? false, rebindOnRouteChange: generalSettings().rebindOnRouteChange,
+      lastUserMessageId: participantScoped ? null : lastUserMessage(conversation)?.id ?? null, messageRevisionStatus: revisionStatus, capabilities: { routingVersions: [1, 2], messageRevisions: true },
+      sessionDecisions: sessionDecisionViews(conversation), primaryChange: primaryChangeStatus(conversation),
+      requestClosures: [...(conversation.executions ?? []).filter(e => !e.manualClose && !["completed", "cancelled"].includes(e.state)).map(e => ({ executionId: e.id, expectedRequestRevision: e.revision, messageId: e.rootMessageId, ...requestCloseStatus(conversation, { executionId: e.id }, store.root) })),
+        ...(conversation.work ?? []).filter(w => !w.manualClose && !["completed", "cancelled"].includes(w.goal.state)).map(w => ({ workItemId: w.goal.id, expectedRequestRevision: w.goal.revision, messageId: w.authority.originMessageId, ...requestCloseStatus(conversation, { workItemId: w.goal.id }, store.root) }))].map(({ turnProofs: _proofs, ...safe }) => safe),
+      ...(conversation.transport ? { transport: { queue: conversation.transport.queue, messages: selectedMessages, events: [], messageCount: allMessages.length, eventCount: conversation.transport.events.length } } : {}) };
+  };
   let tail: Promise<unknown> = Promise.resolve();
   const serialize = <T>(operation: () => Promise<T>): Promise<T> => {
     const next = tail.then(operation); tail = next.catch(() => {}); return next;
@@ -167,7 +174,8 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     const cause = typeof payload.messageId === "string" ? payload.messageId : typeof payload.turnId === "string" ? value.turns?.find(t => t.id === payload.turnId)?.messageId : undefined;
     const resolvedKind = typeof kind === "function" ? kind(value) : kind;
     if (value.transport) append(value.transport, resolvedKind, null, { ...payload, conversationState: value.state, controlState: value.pendingControl?.state ?? null, executionStates: executionStateChanges(value, states, cause) }, activityNotice(value, before, resolvedKind, "runtime"));
-    value.revision++; assertBound(value, false, recoveryBytes); await save(value, revision); return result;
+    value.revision++; assertBound(value, false, recoveryBytes); await save(value, revision);
+    return result;
   });
   return {
     store,
@@ -181,8 +189,30 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     update<T>(workspaceId: string, conversationId: string, operation: (value: Conversation) => T, kind: string | ((value: Conversation) => string), payload: Record<string, unknown> = {}): Promise<T> {
       return update(workspaceId, conversationId, operation, kind, payload);
     },
+    completeAttachmentUpload(workspaceId: string, conversationId: string, uploadId: string, permissions: Array<{ participantId: string; access: "read" | "edit" }>, expectedRevision?: number):
+      Promise<{ attachment: NonNullable<Conversation["attachments"]>[number]; revision: number }> {
+      return serialize(async () => {
+        const value = read(workspaceId, conversationId), revision = value.revision, before = activitySnapshot(value);
+        if (value.state === "deleted" || value.pendingControl?.kind === "delete") throw new ApiError(409, "CONVERSATION_DELETED");
+        if (permissions.some(permission => !value.participants.some(member => member.id === permission.participantId && member.enabled))) throw new ApiError(409, "ATTACHMENT_PERMISSION_SCOPE");
+        const prior = value.attachments?.find(attachment => attachment.id === uploadId);
+        if (prior && (prior.permissions.map(({ participantId, access }) => ({ participantId, access })).some((permission, index) => permissions[index]?.participantId !== permission.participantId || permissions[index]?.access !== permission.access) || permissions.length !== prior.permissions.length)) throw new ApiError(409, "ATTACHMENT_COMMIT_CONFLICT");
+        if (prior) return { attachment: prior, revision: value.revision };
+        if (expectedRevision !== undefined && value.revision !== expectedRevision) throw new ApiError(409, "REVISION_CONFLICT");
+        const completed = await uploads.complete(workspaceId, conversationId, uploadId);
+        const attachment = ConversationAttachmentSchema.parse({ ...completed, conversationId, uploaderParticipantId: "user", source: { kind: "upload", attachmentId: uploadId, contentHash: completed.contentHash }, permissionRevision: 0,
+          permissions: permissions.map(permission => ({ ...permission, revision: 0, epoch: value.participants.find(member => member.id === permission.participantId)!.sessionEpoch })), createdAt: new Date().toISOString() });
+        (value.attachments ??= []).push(attachment);
+        append(value.transport!, "attachment.uploaded", null, { attachmentId: uploadId }, activityNotice(value, before, "attachment.uploaded", "runtime"));
+        value.revision++; assertBound(value, false, recoveryBytes); await save(value, revision);
+        return { attachment, revision: value.revision };
+      });
+    },
     purgeConversation(workspaceId: string, conversationId: string): Promise<void> {
       return serialize(() => purgeConversationData(store, workspaceId, conversationId));
+    },
+    discardUnreferencedUpload(workspaceId: string, conversationId: string, attachmentId: string): Promise<void> {
+      return serialize(async () => { if (!read(workspaceId, conversationId).attachments?.some(attachment => attachment.id === attachmentId)) await uploads.remove(workspaceId, conversationId, attachmentId); });
     },
     async start(context: { instanceId: string }) {
       await serialize(async () => { await initialize(); for (const value of store.list()) indexConversation(await recover(value, context.instanceId)); });
@@ -351,7 +381,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             return view({ ...value, historyGrants: value.historyGrants.filter(grant => grant.recipientParticipantId === participantId),
               providerSessionBindings: value.providerSessionBindings.filter(binding => binding.participantId === participantId),
               attachments: value.attachments?.filter(attachment => attachmentAccess(value, attachment.id, participantId)), work: undefined, turns: undefined, executions: undefined,
-              transport: value.transport ? { ...value.transport, messages: visibleConversationMessages(value, participantId) } : undefined });
+              transport: value.transport ? { ...value.transport, messages: visibleConversationMessages(value, participantId) } : undefined }, 20, true);
           }
           if (match[2] === "attachment-access" && request.method === "GET") {
             if (url.searchParams.has("participantId")) throw new ApiError(400, "ATTACHMENT_ACCESS_CLIENT_ONLY");
@@ -372,7 +402,8 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (!Number.isSafeInteger(before) || before < 1 || !Number.isSafeInteger(limit) || limit < 1 || limit > 50) throw new ApiError(400, "INVALID_CURSOR");
             // This is the local client audit view. Member context remains on the scoped /messages API.
             if (url.searchParams.has("participantId")) throw new ApiError(400, "TIMELINE_CLIENT_ONLY");
-            return conversationTimeline(value, before, limit);
+            const pinned = before === Number.MAX_SAFE_INTEGER ? messageRevisionStatus(value).editable?.messageId : undefined;
+            return conversationTimeline(value, before, limit, pinned);
           }
           if (match[2] === "messages" && request.method === "GET") {
             const before = Number(url.searchParams.get("before") ?? Number.MAX_SAFE_INTEGER), limit = Number(url.searchParams.get("limit") ?? 20);
@@ -416,9 +447,10 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           // An answer targets one pending confirmation by id; members keep changing the revision while it waits.
           if (!["send", "intent.submit", "approval.answer", "question.answer"].includes(envelope.command.kind) && envelope.expectedRevision === undefined) throw new ApiError(400, "REVISION_REQUIRED");
           if (value.state === "deleted" && envelope.command.kind !== "delete") throw new ApiError(409, "CONVERSATION_DELETED");
-          if(value.executionPending)throw new ApiError(409,"EXECUTION_CHANGE_PENDING");
+          if (value.executionPending && envelope.command.kind !== "message.revise") throw new ApiError(409,"EXECUTION_CHANGE_PENDING");
           const revision = value.revision, command = envelope.command;
           let answered: { id: string; decision: ApprovalDecision } | undefined, asked: { id: string; answer: QuestionDecision } | undefined;
+          if (command.kind === "message.revise") assertRevisionTarget(value, command);
           const routing = command.kind === "send" || command.kind === "intent.submit" || command.kind === "message.revise" ? freezeMessageRouting(value, { ...command, kind: "send" }) : undefined;
           if ("messageId" in command && command.kind !== "message.revise" && transport.messages.find(m => m.id === command.messageId)?.supersededBy) throw new ApiError(409, "MESSAGE_SUPERSEDED");
           // Explicitly enabled legacy classification retains its mutable legacy
@@ -521,6 +553,8 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             controlMessageExecution(value, command.executionId, command.action, command.expectedExecutionRevision, command.allowance, command.text);
           } else if (command.kind === "request.close") {
             closeConversationRequest(value, command, envelope.requestId, store.root);
+            settleConversationControl(value);
+            if (value.state === "deleted") controlState = "deleted";
           } else if (command.kind === "work.create") {
             if (value.pendingControl?.kind === "delete") throw new ApiError(409, "CONVERSATION_DELETING");
             messageId = randomUUID(); const participants = command.participantIds ?? [value.primaryParticipantId];
@@ -598,6 +632,8 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           } else if (command.kind === "message.edit" || command.kind === "message.cancel") {
             changeQueuedMessage(value, command);
             messageId = command.messageId;
+            if (command.kind === "message.edit" && value.state === "paused") grantMessageDispatch(value, messageId);
+            if (command.kind === "message.cancel") revokeMessageDispatch(value, messageId);
           } else if (command.kind === "intent.resolve") {
             const target = transport.messages.find(message => message.id === command.messageId);
             if (!target || target.status === "cancelled" || !["needs_user_choice", "failed"].includes(target.intentStatus ?? "")) throw new ApiError(409, "INTENT_NOT_WAITING_FOR_CHOICE");
@@ -874,7 +910,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             const item = unreached.approval ? current.approvals?.find(a => a.id === unreached.approval) : current.questions?.find(q => q.id === unreached.question);
             if (item) item.state = "cancelled";
           }, "answer.unreached", unreached).catch(() => undefined);
-          if (command.kind === "delete" && controlState === "deleted")
+          if ((command.kind === "delete" || command.kind === "request.close") && controlState === "deleted")
             await purgeConversationData(store, value.workspaceId, value.id);
           return receipt;
         });

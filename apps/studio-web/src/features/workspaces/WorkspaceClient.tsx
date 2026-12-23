@@ -42,7 +42,7 @@ import { getToolCatalog } from "./tool-catalog.js";
 import { useToolCatalog } from "./useToolCatalog.js";
 import { ActivePermissionNotice, type SessionPermissionMode } from "./SessionPermissions.js";
 import { ConversationComposer, type ComposerOptions } from "./ConversationComposer.js";
-import { MessageRevisionComposer, type MessageRevisionDraft } from "./MessageRevisionComposer.js";
+import { MessageRevisionComposer, revisionImpact, type MessageRevisionDraft } from "./MessageRevisionComposer.js";
 import { uploadDraftAttachments } from "./AttachmentComposer.js";
 import { initialConversationCommand, revisionDraftOptions, type ComposerResult } from "./composer.js";
 import { conversationDraftKey, defaultWorkspaceId, deliveryExplanation, type MemberChoice, type ToolOption, type WorkspaceMeta } from "./model.js";
@@ -144,6 +144,7 @@ export function WorkspaceClient() {
     const [messageScrollVersion, setMessageScrollVersion] = useState(0);
     const [composerOptions, setComposerOptions] = useState<Record<string, ComposerOptions>>({}), [localProgress, setLocalProgress] = useState<string>();
     const [revisionDrafts, setRevisionDrafts] = useState<Record<string, MessageRevisionDraft | undefined>>({});
+    const [queueEditDraft, setQueueEditDraft] = useState<{ message: NonNullable<ConversationView["transport"]>["messages"][number]; text: string; revision: number }>();
     const [composerUploading, setComposerUploading] = useState(false);
     const [connectionVersion, setConnectionVersion] = useState(0);
     const interrupted = useRef(false);
@@ -660,7 +661,14 @@ export function WorkspaceClient() {
           onContinue={() => perform({ kind: "resume" })}/>
         <ActivePermissionNotice conversation={current} disabled={reconnecting || busy} onCommand={perform}/>
         {historyError && <ConversationErrorNotice message={historyError}/>}
-        {!page ? <ConversationLoadingBody reconnecting={reconnecting} error={error}/> : <ConversationScrollArea key={`messages:${draftKey}`} tocItems={tocItems} messageIds={[...(page?.entries ?? []).map(entry => entry.type === "message" ? entry.message.id : `system:${entry.event.sequence}`), ...(reconnecting ? ["connection-note"] : []), ...(current.approvals ?? []).filter(a => a.state === "pending").map(a => `approval:${a.id}`), ...(current.questions ?? []).filter(q => q.state === "pending").map(q => `question:${q.id}`)]} followVersion={messageScrollVersion} onEarlier={page?.hasMore ? loadEarlier : undefined}><ConversationTimeline reconnecting={reconnecting} conversation={current} onFileLink={openWorkspaceFileLink} thumbnail={attachmentId => client.getJson<{ mimeType: string; data: string }>(`/api/v1/conversations/${encodeURIComponent(current.id)}/files?workspaceId=${encodeURIComponent(current.workspaceId)}&operation=thumbnail&attachmentId=${encodeURIComponent(attachmentId)}`)} messages={page?.messages ?? []} onEdit={message => { if (busy || composerUploading) { setError("请先等待当前发送或附件上传完成，再修改消息。"); return; } setRevisionDrafts(value => ({ ...value, [draftKey]: value[draftKey] ?? { message, text: message.text, options: revisionDraftOptions(message) } })); }} entries={page?.entries} onCommand={perform} onChoice={message => { const work = current.work?.find(w => w.goal.id === message.intentProposal?.targetWorkItemId); if (!work)
+        {!page ? <ConversationLoadingBody reconnecting={reconnecting} error={error}/> : <ConversationScrollArea key={`messages:${draftKey}`} tocItems={tocItems} messageIds={[...(page?.entries ?? []).map(entry => entry.type === "message" ? entry.message.id : `system:${entry.event.sequence}`), ...(reconnecting ? ["connection-note"] : []), ...(current.approvals ?? []).filter(a => a.state === "pending").map(a => `approval:${a.id}`), ...(current.questions ?? []).filter(q => q.state === "pending").map(q => `question:${q.id}`)]} followVersion={messageScrollVersion} onEarlier={page?.hasMore ? loadEarlier : undefined}><ConversationTimeline reconnecting={reconnecting} conversation={current} onFileLink={openWorkspaceFileLink} thumbnail={attachmentId => client.getJson<{ mimeType: string; data: string }>(`/api/v1/conversations/${encodeURIComponent(current.id)}/files?workspaceId=${encodeURIComponent(current.workspaceId)}&operation=thumbnail&attachmentId=${encodeURIComponent(attachmentId)}`)} messages={page?.messages ?? []} onEdit={message => { if (busy || composerUploading) { setError("请先等待当前发送或附件上传完成，再修改消息。"); return; } setRevisionDrafts(value => ({ ...value, [draftKey]: value[draftKey] ?? { message, text: message.text, options: revisionDraftOptions(message),
+      semanticSnapshot: { revision: current.revision, primaryRevision: current.primaryRevision, primaryParticipantId: current.primaryParticipantId,
+        primaryCoordination: current.primaryCoordination === true, coordinatorAutoParticipation: current.coordinatorAutoParticipation === true,
+        confirmChanges: current.confirmChanges === true, commandNetwork: current.commandNetwork === true }, impact: revisionImpact(current, message) } })); }} onQueueEdit={message => { if (busy || composerUploading) return;
+          if (!page || page.revision !== current.revision) { setRefreshVersion(value => value + 1); setError("排队消息状态已更新，请核对最新正文后再修改。"); return; }
+          const latest = current.transport?.messages.find(item => item.id === message.id);
+          if (!latest || latest.text !== message.text || (latest.messageRevision ?? 0) !== (message.messageRevision ?? 0)) { setRefreshVersion(value => value + 1); setError("排队消息已被修改，请核对最新正文后再编辑。"); return; }
+          setQueueEditDraft({ message: latest, text: latest.text, revision: current.revision }); }} entries={page?.entries} onCommand={perform} onChoice={message => { const work = current.work?.find(w => w.goal.id === message.intentProposal?.targetWorkItemId); if (!work)
                     return; setControlTarget({ workspaceId, conversationId: selected, revision: current.revision, title: work.goal.title, action: message.intentProposal?.action === "work.accept" ? "accept" : "cancel", resultText: page?.messages.find(m => m.id === work.resultMessageId)?.text, command: { kind: "intent.resolve", messageId: message.id, decision: "confirm_control", expectedWorkRevision: work.goal.revision, expectedAuthorityRevision: work.authority.authorityRevision, ...(message.intentProposal?.action === "work.accept" ? { expectedResultRevision: work.resultRevision } : {}) } }); }} onEvidence={loadEvidence} receipts={receipts} onSelectReceipt={setSelectedReceiptId} onRecovery={() => { setSettings(false); setRecordsTab("recovery"); setRecordsOpen(true); void showRecords(); }} onAttachment={openAttachment}/>
             {reconnecting && <TimelineConnectionNote error={error}/>}
             {current.workspaceId === workspaceId && current.id === selected && <ConversationReadMarker key={conversationDraftKey(workspaceId, selected)} client={client} workspaceId={workspaceId} conversationId={selected} sequence={page.messages.at(-1)?.sequence ?? 0}/>}
@@ -702,6 +710,15 @@ export function WorkspaceClient() {
                 setRefreshVersion(value => value + 1); })
                 .catch(failure => { setControlTarget(undefined); setError(conversationErrorMessage(failure)); }).finally(() => setBusy(false));
         }}>{controlTarget?.action === "accept" ? "确认采纳此成果" : "确认取消此工作"}</Button></Group></Stack></Modal>
+    {queueEditDraft && <Modal centered size="var(--studio-dialog-form)" opened onClose={() => !busy && setQueueEditDraft(undefined)} title="修改排队消息"><Stack>
+      <Text size="sm" c="dimmed">修改只更新这条未消费消息的正文，保留原消息 ID、队列位置、接收成员和附件。</Text>
+      <Textarea aria-label="排队消息正文" minRows={5} autosize maxRows={14} value={queueEditDraft.text} onChange={event => setQueueEditDraft({ ...queueEditDraft, text: event.currentTarget.value })}/>
+      <Group justify="flex-end"><Button variant="default" disabled={busy} onClick={() => setQueueEditDraft(undefined)}>取消</Button><Button loading={busy} disabled={!queueEditDraft.text.trim()} onClick={() => {
+        const draft = queueEditDraft; setBusy(true); setError(undefined);
+        void perform({ kind: "message.edit", messageId: draft.message.id, text: draft.text.trim() }, draft.revision).then(() => setQueueEditDraft(undefined))
+          .catch(failure => setError(conversationErrorMessage(failure))).finally(() => setBusy(false));
+      }}>保存修改</Button></Group>
+    </Stack></Modal>}
   </>;
 }
 export function WorkspaceView({ workspaces, workspaceId, conversations, unread, selected, onSelect, onDeleteConversation, onRemoveWorkspace, onCreate, onHome, onRecords, onSettings, recordsOpen, settingsOpen, recordsUpdateAvailable = false, settingsUpdateAvailable, busy, error, inlineConnection, children, panel, panelKey, panelFocus, toolbarAction, topbarTitle, topbarInfo, onOpenInfo }: {

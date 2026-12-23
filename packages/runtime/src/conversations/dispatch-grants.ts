@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Conversation } from "@agentmesh/core";
 import { ConversationControlError } from "./control-error.js";
+import { manuallyClosedMessage, manuallyClosedTurn } from "./primary-idle.js";
 
 type Message = NonNullable<Conversation["transport"]>["messages"][number];
 
@@ -17,11 +18,23 @@ export function hasDispatchGrant(value: Conversation, message: Message): boolean
 }
 
 /** A message can run in an active conversation or through a grant created by explicit send/revision. */
-export function canDispatchMessage(value: Conversation, message: Message): boolean {
-  if (value.pendingControl) return false;
-  if (value.state === "active" && !value.transport?.queue.frozen) return true;
-  if (value.state !== "paused") return false;
-  return hasDispatchGrant(value, message);
+export function hasUnresolvedDispatchUnknown(value: Conversation): boolean {
+  const unknownEvidence = value.turns?.some(turn => turn.state === "unknown")
+    || value.transport?.messages.some(item => item.status === "unknown" || item.classificationAttempts?.some(attempt => attempt.state === "unknown")
+      || item.attempts?.some(attempt => attempt.state === "unknown") || item.deliveries?.some(delivery => delivery.state === "unknown"));
+  if (!unknownEvidence) return false;
+  return value.turns?.some(turn => turn.state === "unknown" && !manuallyClosedTurn(value, turn)) === true
+    || value.transport?.messages.some(item => !manuallyClosedMessage(value, item) && (item.status === "unknown" || item.classificationAttempts?.some(attempt => attempt.state === "unknown")
+      || item.attempts?.some(attempt => attempt.state === "unknown") || item.deliveries?.some(delivery => delivery.state === "unknown"))) === true;
+}
+
+export function canDispatchMessage(value: Conversation, message: Message, unknownBlocked?: boolean): boolean {
+  if (value.pendingControl || value.executionPending) return false;
+  const frozen = value.transport?.queue.frozen === true, reason = value.transport?.queue.reason ?? "none";
+  if (!frozen && value.state === "active") return true;
+  if (frozen && reason !== "user") return false;
+  if (frozen && (unknownBlocked ?? hasUnresolvedDispatchUnknown(value))) return false;
+  return (value.state === "paused" || value.state === "active" && frozen && reason === "user") && hasDispatchGrant(value, message);
 }
 
 export function grantMessageDispatch(value: Conversation, messageId: string): string {
@@ -36,6 +49,11 @@ export function grantMessageDispatch(value: Conversation, messageId: string): st
   return grant.id;
 }
 
+
+export function revokeMessageDispatch(value: Conversation, messageId: string): void {
+  for (const grant of value.dispatchGrants ?? []) if (grant.rootMessageId === messageId && grant.state === "active") { grant.state = "revoked"; }
+}
+
 export function revokeDispatchGrants(value: Conversation): void {
   for (const grant of value.dispatchGrants ?? []) if (grant.state === "active") grant.state = "revoked";
 }
@@ -48,6 +66,7 @@ export function consumeDispatchGrant(value: Conversation, rootMessageId: string)
 export function rootRequestTerminal(value: Conversation, rootMessageId: string): boolean {
   const root = value.transport?.messages.find(message => message.id === rootMessageId);
   if (!root) return true;
+  if (!["succeeded", "failed", "cancelled"].includes(root.status)) return false;
   const executions = (value.executions ?? []).filter(execution => execution.rootMessageId === rootMessageId);
   if (executions.length) return executions.every(execution => ["completed", "failed", "cancelled"].includes(execution.state));
   const works = (value.work ?? []).filter(work => work.authority.originMessageId === rootMessageId);

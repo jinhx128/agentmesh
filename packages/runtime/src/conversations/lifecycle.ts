@@ -214,7 +214,7 @@ function hasUnknownExecution(value: Conversation): boolean {
 function hasActiveExecution(value: Conversation): boolean {
   return !!value.turns?.some(turn => ["starting", "running"].includes(turn.state) && !manuallyClosedTurn(value, turn))
     || !!value.transport?.messages.some(message => !manuallyClosedMessage(value, message) && (message.status === "running"
-      || !!message.intentClaim || message.intentStatus === "classifying"
+      || !!message.intentClaim || message.status !== "cancelled" && message.intentStatus === "classifying"
       || message.classificationAttempts?.some(attempt => attempt.state === "running")))
     || !!value.transport?.messages.some(message => !manuallyClosedMessage(value, message) && message.status === "running" && (!message.deliveries || message.deliveries.some(delivery => ["starting", "running"].includes(delivery.state))));
 }
@@ -240,9 +240,9 @@ export function settleConversationControl(value: Conversation): boolean {
   if (hasUnknownExecution(value)) { pending.state = "waiting_reconcile"; return false; }
   if (hasActiveExecution(value)) return false;
   try { assertConversationQuiescent(value); } catch { pending.state = "waiting_reconcile"; return false; }
-  const deleted = pending.kind === "delete";
+  const deleted = pending.kind === "delete", preserveRestart = !deleted && value.transport?.queue.reason === "service_restart";
   value.state = deleted ? "deleted" : "paused";
-  value.transport!.queue.frozen = true; value.transport!.queue.reason = deleted ? "deleted" : "user";
+  value.transport!.queue.frozen = true; value.transport!.queue.reason = deleted ? "deleted" : preserveRestart ? "service_restart" : "user";
   if (deleted) cancelQueuedMessages(value);
   suspendMessageExecutions(value, deleted ? "cancel" : "pause");
   for (const work of value.work ?? []) if (!terminal(work.goal.state)) {
@@ -261,7 +261,8 @@ export function requestConversationControl(value: Conversation, kind: "pause" | 
     const state = work.goal.state;
     if (state === "active" || state === "queued" || state === "waiting_user" || state === "ready_for_user") work.conversationSuspendedState ??= state;
   }
-  value.transport!.queue.frozen = true; value.transport!.queue.reason = "user";
+  const preserveRestart = kind === "pause" && value.transport!.queue.reason === "service_restart";
+  value.transport!.queue.frozen = true; value.transport!.queue.reason = preserveRestart ? "service_restart" : "user";
   value.pendingControl = { kind, requestId, requestedAt: new Date().toISOString(), state: "stopping" };
   suspendMessageExecutions(value, kind === "delete" ? "cancel" : "pause");
   if (kind === "delete") cancelQueuedMessages(value);

@@ -4,6 +4,7 @@ import type { Conversation } from "@agentmesh/core";
 import { GitWorktreeService } from "../workspaces/git-worktree.js";
 import { ConversationAttachmentStore } from "./attachment-store.js";
 import type { ConversationStorage } from "./storage.js";
+import { manuallyClosedMessage, manuallyClosedTurn } from "./primary-idle.js";
 
 function isWithin(root: string, target: string): boolean {
   const relative = path.relative(root, target);
@@ -85,8 +86,8 @@ export async function purgeConversationData(store: ConversationStorage, workspac
 
 function assertQuiescent(conversation: Conversation): void {
   if (conversation.state !== "deleted" || conversation.pendingControl) throw new Error("CONVERSATION_NOT_READY_FOR_PURGE");
-  if (conversation.turns?.some(turn => ["starting", "running", "unknown"].includes(turn.state))
-    || conversation.transport?.messages.some(message => ["running", "unknown"].includes(message.status)
-      || message.attempts?.some(attempt => ["starting", "running", "unknown"].includes(attempt.state))))
+  if (conversation.turns?.some(turn => ["starting", "running", "unknown"].includes(turn.state) && !manuallyClosedTurn(conversation, turn))
+    || conversation.transport?.messages.some(message => !manuallyClosedMessage(conversation, message) && (["running", "unknown"].includes(message.status)
+      || message.attempts?.some(attempt => ["starting", "running", "unknown"].includes(attempt.state)))))
     throw new Error("CONVERSATION_NOT_QUIESCENT");
 }

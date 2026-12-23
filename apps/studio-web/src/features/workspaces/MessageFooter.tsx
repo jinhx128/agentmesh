@@ -7,7 +7,7 @@ import type { ConversationCommand, ConversationView } from "@agentmesh/sdk";
 
 type Message = NonNullable<ConversationView["transport"]>["messages"][number];
 
-/** Legacy fallback used only by old servers without the message revision capability. */
+/** A never-consumed message can still use the independent queue-edit command. */
 export function canChangeQueuedMessage(message: Message): boolean {
   return !message.senderParticipantId && !message.internal && !message.executionId
     && ["queued", "needs_user_choice", "failed"].includes(message.status)
@@ -25,7 +25,6 @@ export function MessageFooter({ message, body, onRevise, onContinue, superseded,
   onRevise?: () => void;
   onContinue?: () => void;
   superseded: boolean;
-  allowQueueEdit?: boolean;
   onCommand: (command: ConversationCommand, revision?: number) => Promise<void>;
 }) {
   const [copied, setCopied] = useState(false), [busy, setBusy] = useState(false);

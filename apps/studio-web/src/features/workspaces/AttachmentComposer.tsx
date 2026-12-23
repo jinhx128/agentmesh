@@ -105,7 +105,7 @@ export async function uploadDraftAttachments(client: StudioApiClient, conversati
     }
     return ids;
 }
-export function AttachmentComposer({ client, conversation, selectedIds, onSelected, onBusy, handleRef, recipientIds, draftScope, onCommand, active = true }: {
+export function AttachmentComposer({ client, conversation, selectedIds, onSelected, onBusy, handleRef, recipientIds, draftScope, onCommand, active = true, getUploadRevision, onUploadedRevision }: {
     client: StudioApiClient;
     conversation: ConversationView;
     selectedIds: string[];
@@ -117,6 +117,8 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
     onCommand?: (command: ConversationCommand) => Promise<void>;
     /** Hidden conversation pages stay mounted to preserve drafts; only the visible page may accept desktop drops. */
     active?: boolean;
+    getUploadRevision?: () => number;
+    onUploadedRevision?: (revision: number) => void;
 }) {
     const storageKey = uploadStorageKey(conversation.workspaceId, conversation.id) + (draftScope ? `:${draftScope}` : "");
     const [uploads, setUploads] = useState<PendingUpload[]>(() => readPendingUploads(storageKey));
@@ -186,11 +188,11 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
                 throw new Error("UPLOAD_CANCELLED");
             completing.current.add(item.key);
             markFinishing(item.key, true);
-            let completed: { attachment: Attachment };
+            let completed: { attachment: Attachment; revision?: number };
             try {
                 completed = await client.postJson<{
-                    attachment: Attachment;
-                }>(route(`/uploads/${encodeURIComponent(started.id)}/complete`), { permissions: [...new Set(recipientIds?.length ? recipientIds : [conversation.primaryParticipantId])].map(participantId => ({ participantId, access: "read" })) });
+                    attachment: Attachment; revision: number;
+                }>(route(`/uploads/${encodeURIComponent(started.id)}/complete`), { permissions: [...new Set(recipientIds?.length ? recipientIds : [conversation.primaryParticipantId])].map(participantId => ({ participantId, access: "read" })), ...(getUploadRevision ? { expectedRevision: getUploadRevision() } : {}) });
             } finally {
                 completing.current.delete(item.key);
                 markFinishing(item.key, false);
@@ -199,6 +201,7 @@ export function AttachmentComposer({ client, conversation, selectedIds, onSelect
                 setFresh(current => ({ ...current, [completed.attachment.id]: completed.attachment }));
                 selected.current = [...new Set([...selected.current, completed.attachment.id])];
                 onSelected(selected.current);
+                if (completed.revision !== undefined) onUploadedRevision?.(completed.revision);
                 update(item.key, { state: "ready", offset: file.size });
             }
         }

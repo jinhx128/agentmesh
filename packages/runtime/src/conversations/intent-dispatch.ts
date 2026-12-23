@@ -90,7 +90,7 @@ export class ConversationIntentDispatch {
           if (!message) return;
           const attempt = message.classificationAttempts!.find(attempt => attempt.id === claimId)!;
           if (message.intentClaim?.id !== claimId || message.intentStatus !== "classifying") {
-            attempt.state = "failed"; attempt.code = "INTENT_CLASSIFIER_SUPERSEDED"; attempt.endedAt = new Date(this.now()).toISOString(); return;
+            attempt.state = "failed"; attempt.code = "INTENT_CLASSIFIER_SUPERSEDED"; attempt.endedAt = new Date(this.now()).toISOString(); const settled = settleConversationControl(current); return settled && current.state === "deleted";
           }
           if (controller.signal.aborted || current.pendingControl?.kind === "pause") {
             const paused = current.pendingControl?.kind === "pause"; outcomeKind = "intent.paused";
@@ -101,8 +101,9 @@ export class ConversationIntentDispatch {
           } else if (current.state === "deleted" || current.pendingControl?.kind === "delete" || message.status === "cancelled") { attempt.state = "failed"; attempt.code = "INTENT_CLASSIFIER_CANCELLED"; delete message.intentClaim; }
           else { outcomeKind = "intent.committed"; attempt.state = "succeeded"; commitConversationIntent(current, { ...proposal, messageId: head.id, request: head.text }); delete message.intentClaim; }
           attempt.endedAt = new Date(this.now()).toISOString();
-          settleConversationControl(current);
-        }, () => outcomeKind, { messageId: head.id, claimId }))
+          const settled = settleConversationControl(current);
+          return settled && current.state === "deleted";
+        }, () => outcomeKind, { messageId: head.id, claimId }).then(deleted => deleted ? this.api.purgeConversation(value.workspaceId, value.id) : undefined))
         .catch(async error => {
           const code = error instanceof Error && (/^INTENT_[A-Z_]+$/.test(error.message) || ["PRIMARY_CHANGE_BUSY", "PRIMARY_REVISION_CONFLICT"].includes(error.message)) ? error.message : "INTENT_CLASSIFIER_FAILED";
           if (code === "INTENT_CLASSIFIER_EXECUTION_UNKNOWN") this.unresolved = true;
@@ -115,7 +116,7 @@ export class ConversationIntentDispatch {
     }
   }
   private async fail(workspaceId: string, conversationId: string, messageId: string, claimId: string | null, code: string, expectedText?: string, processGroup?: { pid: number; host: string }): Promise<void> {
-    await this.api.update(workspaceId, conversationId, value => {
+    const deleted = await this.api.update(workspaceId, conversationId, value => {
       const message = value.transport!.messages.find(message => message.id === messageId);
       if (!message) return;
       const ownsClaim = claimId ? message.intentClaim?.id === claimId : pendingHead(value)?.id === messageId && message.text === expectedText;
@@ -132,8 +133,10 @@ export class ConversationIntentDispatch {
         } else if (message.status !== "cancelled") { message.status = "failed"; message.intentStatus = "failed"; }
       }
       if (attempt.state === "unknown") { value.transport!.queue.frozen = true; value.transport!.queue.reason = "user"; }
-      settleConversationControl(value);
+      const settled = settleConversationControl(value);
+      return settled && value.state === "deleted";
     }, "intent.failed", { messageId, code });
+    if (deleted) await this.api.purgeConversation(workspaceId, conversationId);
   }
   activeCount() { return Number(!!this.running) + Number(this.unresolved); }
   async idle() { await this.running?.promise; }

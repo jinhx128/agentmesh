@@ -13,7 +13,11 @@ export function changeQueuedMessage(value: Conversation, command: Extract<Conver
     || message.status === "failed" && message.intentStatus !== "failed" && !activeAuditExcluded
     || (!activeAuditExcluded && (message.deliveries?.length || message.attempts?.length))
     || message.classificationAttempts?.some(attempt => attempt.state === "unknown")
-    || (!activeAuditExcluded && value.turns?.some(turn => turn.messageId === message.id || turn.inputMessageIds?.includes(message.id))))
+    || (!activeAuditExcluded && value.turns?.some(turn => {
+      if (turn.messageId !== message.id && !turn.inputMessageIds?.includes(message.id)) return false;
+      const attempt = value.transport?.messages.flatMap(item => item.attempts ?? []).find(item => item.id === turn.id);
+      return attempt ? !(attempt.unspawned && attempt.startedAt === null && ["failed", "cancelled"].includes(attempt.state)) : !["failed", "cancelled"].includes(turn.state);
+    })))
     throw new ConversationControlError(409, "MESSAGE_ALREADY_STARTED");
   const work = value.work?.find(work => work.goal.id === message.workItemId);
   if (command.kind === "message.edit" && message.intentStatus && work?.authority.originMessageId !== message.id && (message.classificationAttempts?.length ?? 0) >= 8)

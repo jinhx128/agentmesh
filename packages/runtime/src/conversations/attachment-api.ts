@@ -1,6 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
-import { ConversationAttachmentSchema } from "@agentmesh/core";
 import type { createConversationApi } from "./api.js";
 import { ConversationAttachmentStore, UploadInput } from "./attachment-store.js";
 import { conversationImageMime } from "../file-content/image-type.js";
@@ -70,26 +69,11 @@ export function createConversationAttachmentApi(api: ReturnType<typeof createCon
                 }
                 if (route[3] !== "complete")
                     throw new Error("UPLOAD_ROUTE_INVALID");
-                const body = z.strictObject({ permissions: Permissions }).parse(await input(request));
+                const body = z.strictObject({ permissions: Permissions, expectedRevision: z.number().int().nonnegative().optional() }).parse(await input(request));
                 if (new Set(body.permissions.map(p => p.participantId)).size !== body.permissions.length)
                     throw new Error("ATTACHMENT_PERMISSION_SCOPE");
-                const completed = await store.complete(workspaceId, conversationId, id);
-                const saved = await api.update(workspaceId, conversationId, value => {
-                    if (value.state === "deleted" || value.pendingControl?.kind === "delete")
-                        throw new Error("CONVERSATION_DELETED");
-                    if (body.permissions.some(permission => !value.participants.some(member => member.id === permission.participantId && member.enabled)))
-                        throw new Error("ATTACHMENT_PERMISSION_SCOPE");
-                    const previous = value.attachments?.find(attachment => attachment.id === id);
-                    if (previous) {
-                        if (previous.contentHash !== completed.contentHash || JSON.stringify(previous.permissions.map(({ participantId, access }) => ({ participantId, access }))) !== JSON.stringify(body.permissions))
-                            throw new Error("ATTACHMENT_COMMIT_CONFLICT");
-                        return previous;
-                    }
-                    const attachment = ConversationAttachmentSchema.parse({ ...completed, conversationId, uploaderParticipantId: "user", source: { kind: "upload", attachmentId: id, contentHash: completed.contentHash }, permissionRevision: 0, permissions: body.permissions.map(permission => ({ ...permission, revision: 0, epoch: value.participants.find(member => member.id === permission.participantId)!.sessionEpoch })), createdAt: new Date().toISOString() });
-                    (value.attachments ??= []).push(attachment);
-                    return attachment;
-                }, "attachment.uploaded", { attachmentId: id });
-                json(response, 200, { attachment: saved });
+                const saved = await api.completeAttachmentUpload(workspaceId, conversationId, id, body.permissions, body.expectedRevision);
+                json(response, 200, saved);
             }
             catch (error) {
                 if (response.headersSent) {

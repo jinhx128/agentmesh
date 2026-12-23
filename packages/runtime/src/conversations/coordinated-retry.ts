@@ -13,6 +13,7 @@ export function queueCoordinatedRetry(value: Conversation, executionId: string):
   const root = transport.messages.find(m => m.id === execution?.rootMessageId);
   if (!execution || !root) throw new ConversationControlError(404, "EXECUTION_NOT_FOUND");
   if (root.supersededBy) throw new ConversationControlError(409, "MESSAGE_SUPERSEDED");
+  if (execution.superseded) throw new ConversationControlError(409, "MESSAGE_SUPERSEDED");
   if (execution.retryMessageId) return execution.retryMessageId;
   if (value.state !== "active" || value.pendingControl || transport.queue.frozen) throw new ConversationControlError(409, "CONVERSATION_NOT_ACTIVE");
   const missing = execution.delegations.filter(d => d.state === "failed" || d.state === "cancelled");

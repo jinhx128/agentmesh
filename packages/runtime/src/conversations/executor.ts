@@ -19,7 +19,7 @@ import { messageExecution, prepareMessageExecution, scheduleMessageExecutions, s
 import { SESSION_DECISION_CODES, previousConfigurationForTurn, recordAcceptedProvider, recordSessionDecision, type SessionDecisionCode } from "./session-decisions.js";
 import type { ConversationWorkOutput, ConversationContextReadSchema, ConversationToolCall } from "@agentmesh/core";
 import type { z } from "zod";
-import { canDispatchMessage, consumeDispatchGrant, consumeDispatchGrantIfTerminal, executionRootId } from "./dispatch-grants.js";
+import { canDispatchMessage, consumeDispatchGrant, consumeDispatchGrantIfTerminal, executionRootId, hasUnresolvedDispatchUnknown } from "./dispatch-grants.js";
 export type { ConversationIntentClassifierLike } from "./intent-dispatch.js";
 
 /** A call whose runtime lost track of it is settled as unconfirmed after this long, once it is safe. */
@@ -83,9 +83,10 @@ export class ConversationExecutor {
       await this.settleStaleUnknown(conversation);
       if (!conversation.transport) continue;
       let candidate: { messageId: string; participantId: string; messageRevision: number } | undefined;
+      const unknownBlocked = conversation.transport.queue.frozen ? hasUnresolvedDispatchUnknown(conversation) : undefined;
       for (const message of conversation.transport.messages) {
         if (message.status === "cancelled") continue;
-        if (!canDispatchMessage(conversation, message)) continue;
+        if (!canDispatchMessage(conversation, message, unknownBlocked)) continue;
         if (message.senderParticipantId || message.intentStatus && message.intentStatus !== "classified" || !["queued", "running"].includes(message.status)) continue;
         try { if (!prepareWorkMessage(conversation, message) || !prepareMessageExecution(conversation, message)) continue; }
         catch (error) {

@@ -1,36 +1,60 @@
-# 用户消息修订（AgentMesh 2.1.2）
+# 用户消息修订（AgentMesh）
 
-会话 GET 的 `capabilities.messageRevisions` 为 true 时支持 `message.revise`。任何普通公开用户消息都使用同一个“修改”入口，不再限制为最后一条，也不再禁止成功完成的消息。
+会话 GET 的 `capabilities.messageRevisions` 为 true 时支持最近公共根消息的修订。候选先按持久化 `sequence` 从当前有效历史中选出最近一条公共根用户消息，再判断状态资格。候选不合格时 `messageRevisionStatus.editable` 为空，不能回退到更早消息。
 
-桌面只在会话安全时显示入口。运行中、正在暂停、存在 unknown、消息正在被另一修订占用或账号无权限时不显示。暂停成功前不能通过 API 提交修订；空闲时可直接修改成功消息。
+有效公共根输入包括成功、已中断后已结算或仍在安全和可编辑状态中的最近根输入。成员回复、内部消息、系统事件、已被 `supersededBy`、恢复来源，以及任何成员执行或投递都从未启动的取消墓碑不参与候选竞争，也不阻断前一条有效根。后续非根补充仍属于当前根的影响范围。
 
-## 用户操作和结果
+## 队列编辑与历史修订
 
-- 尚未被任何模型或读取路径消费的消息原地修改。清掉未启动的准备记录后立即进入发送队列，不改写消息 ID。
-- 已被分类器、上下文读取、其他成员或 provider 消费的消息创建 `revisionOf` 新消息。原消息写入 `supersededBy`，完整旧版本和回复保留审计。
-- 只能修改原始根消息。执行中产生的中途补充、等待回复和关联 Supplement 会被服务端拒绝为 `MESSAGE_NOT_ROOT`，需要定位回发起这棵执行树的根消息。
-- 用户只修改原始根消息一次。运行时沿消息输出和 turn 输入的正向依赖闭包处理多成员、协调计划、委派、审查和验证；被引用的更早有效输入属于上游，不会被误标记为污染。
-- 已消费的同一原生线程后续回合进入失效范围。后续用户原文保留为待重新提交内容，不自动重放；明确依赖旧回复的输入需要用户重新选择引用。
-- 同根已完成工作项、验收门禁和待处理审批随修订失效；真实工具、文件、费用和执行证据保留。
-- 编辑器直接显示受影响成员、后续用户消息和已记录的文件/命令/外部工具动作，不把上下文恢复表述为现实回滚。
-- 未投递的后续消息继续保留在暂停队列，不因修改更早消息自动发送。点击“继续”时，修正版先执行，其余暂停项按实际派发顺序跟进。
-- 文件、消息、部署和其他外部动作不恢复。界面在发送前说明影响；自动重放有副作用的下游动作保持关闭。
-- 修改不自动解除全局暂停。暂停状态下，修订版获得一条有限执行许可，只运行修正版及其合法新建后代。
-- 会话空闲时成功消息可直接修改；活动调用存在时先暂停成功。
+- `message.edit` 继续修改尚未消费的排队文本，包括 queued、分类中、等待用户选择和工作补充。多次操作在同一串行事务中重新校验分类与派发竞态。
+- 更新的未消费公共输入会使更早的已消费根失去修订资格。旧排队项仍可由队列入口编辑或取消，它们没有进入历史。
+- `message.revise` 只接受当前唯一最近公共根。候选尚未消费时可修改正文、成员和附件，并尽量原地保留 ID、sequence 和 FIFO；新成员没有旧序列历史权时创建新 ID，通过审计关系关联，不扩大旧历史授权。
+- 仅准备失败且所有尝试均未启动时，清除活动派发栅栏后在原 ID 重新排队。已启动后的失败或取消按已消费修订处理。
+- 只能修订根消息。执行中产生的中途补充、等待回复和非根工作消息返回 `MESSAGE_NOT_ROOT`，修改根时会进入连带失效范围。
+- 暂停状态下修订获得该根有限派发许可，只运行修正版及其合法新建后代。其他暂停项保持冻结。
 
-## 上下文恢复
+## 状态资格
 
-已消费修订保存 `historyRecoveries`。每个受影响的原生绑定都有独立记录，包含旧/新上下文代次、来源消息、原生 turn 边界和 `revert` 或 `rebuild` 策略。
+`messageRevisionStatus.editable` 是该根唯一可编辑目标的投影：
 
-- Codex 优先调用 `thread/revert`。执行前排空线程 queue，拒绝带后台终端的仍活跃线程，关闭并复核线程 memory、清理 goal，并为保留前缀的每个 turn 读取 item 证据（包含 `outputDeferred`）；调用后再次分页核对目标及后缀消失、保留前缀和 item 内容未变。超时只核对，不盲重试；能力缺失、旧线程消失或无法证明安全时创建干净的新内部 session。
-- Runner 同时准备“保留前缀增量”和“完整有效历史重建”两套 prompt、附件与投递回执。Worker 确认采用新线程时切换完整重建输入，避免新线程漏掉旧有效前缀。恢复证据由 Worker 明确返回，不能由 `promptSent` 推断。
-- Claude、OpenCode、Antigravity 当前未完成精确分叉验证时使用新上下文代次的内部重建。重建只注入有效历史和必要附件。
-- `contextGeneration` 和当前有效的物理 `bindingKey` 由 AgentMesh 持久化。即使 Codex 保留相同 thread ID，新代次也不能复用旧投递回执、读取游标和附件判断。Rebuild 使用独立物理 key，恢复成功后的普通 turn 继续打开该 key。
-- 恢复失败进入 `blocked` 后仍继续封锁该绑定上的新 turn。重试或崩溃留下的 `applying` 通过新的物理候选 key 重建，只有 provider 明确证明恢复成功才在结算事务中切换代次和 binding key。
-- 同一绑定尚未完成多次修订时合并为一个恢复栅栏，来源集合去重并保留最早安全边界；代次保持单调，来源超过 1000 条直接拒绝，不静默截断。
-- 被恢复来源不进入上下文选择、历史读取、摘要索引或输入继承。未被污染的原生绑定保持原会话。
+```ts
+messageRevisionStatus?: {
+  editable: null | {
+    messageId: string;
+    impact: {
+      consumed: boolean;
+      memberIds: string[];
+      laterUserInputIds: string[];
+      startedToolCount: number;
+      confirmedEditCount: number;
+      externalToolCount: number;
+      unconfirmedStarts: number;
+    };
+  };
+  supersededMessageIds: string[];
+  waitingMessageIds: string[];
+  continueMessageId: string | null;
+};
+```
 
-## 命令
+- 最新候选完成，或 provider 已启动后失败/取消且证据已结算，可修订。消费状态依据 attempt、delivery、turn、execution 和工作证据，不只看顶层 status。
+- 正在分类、运行、启动、等待选择，存在活跃 turn/execution/work、`pendingControl`、unknown 未核对、blocked history recovery 或未决会话选择时不可修订。
+- `request.close` 明确关闭 unknown 并保留 exit proof 后，已关闭 execution/work 不再参与阻塞。修订不能把该对象重新写成未决 `pendingControl`，修正版通过目标级许可派发；其他未关闭 unknown 继续阻塞。
+- pending/applying recovery 允许后续修订合并来源集合，代次保持单调；blocked 必须先核对。同一绑定只保留一条恢复栅栏。
+- 暂停成功且没有更新公共输入时，最近根仍可修订。暂停后再发新消息会让旧目标失格。
+- 参与者过滤视图不返回全局修订资格。默认 20 条消息分页会包含仍可编辑的最新根，时间线不因回复很多而失去唯一入口。
+
+## 用户操作和真实影响
+
+用户只修改原始根一次。运行时沿消息输出和 turn 输入的正向依赖闭包处理多成员、协调计划、委派、审查、验证和旧审批；被引用的更早有效输入属于上游，不会误标为污染。后续用户原文保留为待重新提交内容，不自动重放。
+
+已消费修订为每个受影响原生绑定保存 `historyRecoveries`，每个绑定一条记录，包含旧/新上下文代次、来源、turn 边界和 `revert` 或 `rebuild` 策略。来源超过 1000 条直接原子拒绝，不静默截断。恢复来源不进入上下文选择、历史读取、摘要索引或输入继承。
+
+工具、文件修改、外部请求、费用和执行证据不恢复。影响预览显示实际受影响成员、已消费后续输入、已确认文件修改、命令或外部工具调用，以及未确认完成的操作。发布、消息和其他外部动作不会自动重放。
+
+Codex 优先使用 `thread/revert`，恢复前核对 queue、后台终端、memory、goal 和保留前缀的完整 items，恢复后重新分页核对；无法证明安全时使用新内部会话。Claude、OpenCode、Antigravity 当前使用新代次内部重建。即使 provider 保留相同 thread ID，新上下文代次也不能复用旧回执、读取游标和附件判断。
+
+## 命令与并发
 
 ```json
 {
@@ -45,36 +69,10 @@
 }
 ```
 
-外层 envelope 必须包含当前会话 `expectedRevision` 和稳定 `requestId`。消息版本在打开编辑时捕获；会话其他字段前进不覆盖旧正文。
+外层 envelope 包含会话 `expectedRevision` 和稳定 `requestId`。编辑器在打开时捕获目标、message revision、primary/routing 版本和影响快照。提交前刷新只能吸收本编辑器上传附件造成的会话 CAS 变化；当前唯一候选或语义版本变化时必须拒绝并保留草稿，不能整体采用其他客户端刚产生的新 revision。
 
-最终收件成员使用用户提交的路由。旧路由用于计算失效范围，不限制修正版的新路由。新加入成员不会获得旧历史或旧附件权限。修正版不继承旧请求的隐式 `inputMessageIds`。
+最终收件成员使用新路由。新加入成员不会获得旧历史或旧附件权限，修正版不继承旧请求的隐式 `inputMessageIds`。同 `requestId` 和完全相同 envelope 返回原成功回执，正文不同返回 `REQUEST_ID_CONFLICT`。拒绝路径不得写入消息、回执、事件、恢复记录或派发许可。
 
-同 requestId 和完全相同 envelope 返回原回执。失去响应时保留原命令、CAS 和 ID后重试核对，不换 requestId 重发。
+事务校验顺序固定为：成功回执重放、会话 CAS、目标存在与可编辑性、根、最近目标、暂停控制、等待核对、运行锁定、message revision、primary/routing 与附件。目标资格以 `MESSAGE_NOT_LATEST` 拒绝旧页面或直接 API 绕过；常见错误还包括 `MESSAGE_NOT_EDITABLE`、`MESSAGE_NOT_ROOT`、`CONTROL_PENDING`、`WAITING_RECONCILE`、`MESSAGE_REVISION_LOCKED`、`MESSAGE_REVISION_CONFLICT`、`PRIMARY_REVISION_CONFLICT` 和附件权限错误。
 
-常见拒绝：
-
-- `MESSAGE_REVISION_CONFLICT`：消息版本已变化。
-- `MESSAGE_REVISION_LOCKED`：原请求仍在执行或入口已失效。
-- `CONTROL_PENDING`：暂停尚未成功。
-- `WAITING_RECONCILE`：原执行结果未知，需先核对。
-- `MESSAGE_REVISION_LIMIT`：版本上限。
-- `ATTACHMENT_SCOPE_DENIED`：新成员没有附件权限。
-- `PRIMARY_REVISION_CONFLICT` 或 `REVISION_CONFLICT`：会话 CAS 已变化。
-
-## 暂停、继续和新消息
-
-暂停只保存真实结果与按 turn/委派区分的检查点集合，不提前创建隐藏续接。并行成员被暂停时全部保留，继续为每个检查点创建唯一续接；检查点被消费后退休。继续在第一条可恢复消息下显示，点击后调用会话级 `resume`：
-
-1. 为每个被中断的根检查点创建唯一续接，不发第二个相同续接。
-2. 然后把尚未投递的暂停消息按队列顺序放行。恢复优先级属于整棵根执行树，根产生的工具续接、委派和收尾继承相同优先级；历史因果 cutoff 继续使用时间线/根序号，与调度优先级分离。
-3. 继续不自动回答审批，不重放 unknown。
-
-暂停状态下输入框发送新消息只授予该新根及其后代有限许可。旧任务保持暂停，新消息完成后全局暂停继续保留。新消息的原生顺序在旧历史之后，以后继续生成的续接排在新消息之后。
-
-`message.edit` 和 `message.cancel` 继续只操作从未消费的队列消息。已消费消息统一使用 `message.revise`。
-
-## 审计与边界
-
-`messageRevisionStatus` 返回可编辑根消息、恢复锚点 `continueMessageId` 和每个可编辑消息的真实影响范围。`supersededMessageIds` 折叠旧请求、旧回复及恢复来源。旧记录可展开查看，但不能被 agent 读取。`historyRecoveries` 保存恢复状态与证据；完成后保留记录，阻塞时记录失败码。
-
-工具开始执行时就写入 `toolStarts`，结算前等待持久化完成；完成证据丢失会使 turn 失败并保留开始证据。上下文恢复不撤销真实文件、外部操作、费用或 provider 自己保留的日志和记忆。
+旧记录可展开查看，但不能被 agent 读取。独立 fork 当前未提供，不能作为本次修订的替代路径。

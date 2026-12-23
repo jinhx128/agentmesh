@@ -35,15 +35,16 @@ import { spawn } from "node:child_process";
 import { isOrdinaryRun, MessageExecutionStatus, sessionDecisionsForExecution } from "../apps/studio-web/src/features/workspaces/MessageExecutionStatus.js";
 import { discoverService } from "../packages/sdk/src/discovery.js";
 
-test("user messages show modify only when the conversation is safe, without an inline cancel action", () => {
+test("user messages offer server revision or independent queue edit without an inline cancel action", () => {
   const paused: any = { id: "c", workspaceId: "w", title: "queue", state: "paused", revision: 1, primaryParticipantId: "a", participants: [{ id: "a", name: "A" }], work: [],
+    messageRevisionStatus: { supersededMessageIds: [], waitingMessageIds: [], continueMessageId: null, editable: { messageId: "m", impact: { consumed: false, memberIds: ["a"], laterUserInputIds: [], startedToolCount: 0, confirmedEditCount: 0, externalToolCount: 0, unconfirmedStarts: 0 } } },
     capabilities: { messageRevisions: true }, transport: { queue: { frozen: true, reason: "user" }, messages: [] } };
   const message: any = { id: "m", text: "queued text", sequence: 1, primaryRevision: 0, addressedParticipantIds: ["a"], status: "queued" };
-  const render = (c: any, m: any) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: c, messages: [m], onCommand: async () => {}, onEdit() {}, onChoice() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
+  const render = (c: any, m: any) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: c, messages: [m], onCommand: async () => {}, onEdit() {}, onQueueEdit() {}, onChoice() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
   assert.match(render(paused, message), /aria-label="修改消息"[^>]*>.*<svg/s);
   assert.doesNotMatch(render(paused, message), /aria-label="修改消息"[^>]*>修改</);
   assert.doesNotMatch(render(paused, message), /取消排队/);
-  assert.doesNotMatch(render({ ...paused, state: "active", transport: { queue: { frozen: false, reason: "none" }, messages: [message] } }, message), /aria-label="修改消息"/);
+  assert.match(render({ ...paused, state: "active", messageRevisionStatus: { ...paused.messageRevisionStatus, editable: null }, transport: { queue: { frozen: false, reason: "none" }, messages: [message] } }, message), /aria-label="修改消息"/, "the active unconsumed item keeps the independent queue-edit path");
   assert.doesNotMatch(render(paused, { ...message, senderParticipantId: "a" }), /aria-label="修改消息"/);
   assert.doesNotMatch(render(paused, { ...message, internal: true }), /aria-label="修改消息"/);
   assert.doesNotMatch(render(paused, { ...message, status: "unknown" }), /aria-label="修改消息"/);
@@ -1041,6 +1042,13 @@ test("image zoom supports touch pinch, centered pan bounds and nested Escape, an
  })));
  assert.match(timeline, /还没有消息。/);
  assert.doesNotMatch(timeline, /aria-label="加载中"/);
+});
+
+test("older unconsumed messages keep an independent queue-edit command path", () => {
+  const source = readFileSync("apps/studio-web/src/features/workspaces/WorkspaceClient.tsx", "utf8");
+  assert.match(source, /onQueueEdit=\{message =>/);
+  assert.match(source, /kind: "message\.edit", messageId: draft\.message\.id/);
+  assert.match(source, /修改排队消息/);
 });
 
 test("local file Markdown links open inside the current workspace preview", () => {

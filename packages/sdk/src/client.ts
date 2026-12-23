@@ -97,9 +97,12 @@ export interface ConversationView {
   requestDurationMs?: number;
   capabilities?: { routingVersions: number[]; messageRevisions?: boolean };
   lastUserMessageId?: string | null;
-  editableMessageId?: string | null;
-  messageRevisionStatus?: { supersededMessageIds: string[]; waitingMessageIds: string[]; editableMessageIds?: string[]; continueMessageId?: string | null };
-  messageRevisionImpacts?: Record<string, { consumed: boolean; memberIds: string[]; laterUserInputIds: string[]; startedToolCount: number; confirmedEditCount: number; externalToolCount: number; unconfirmedStarts: number }>;
+  messageRevisionStatus?: {
+    supersededMessageIds: string[];
+    waitingMessageIds: string[];
+    editable: null | { messageId: string; impact: { consumed: boolean; memberIds: string[]; laterUserInputIds: string[]; startedToolCount: number; confirmedEditCount: number; externalToolCount: number; unconfirmedStarts: number } };
+    continueMessageId: string | null;
+  };
   primaryChange?: { allowed: boolean; reasons: Array<{ code: string; messageId?: string }> };
   requestClosures?: Array<{ executionId?: string; workItemId?: string; expectedRequestRevision: number; messageId: string | null; allowed: boolean; participantIds: string[] }>;
   attachments?: Array<{ id: string; conversationId: string; uploaderParticipantId?: "user"; createdAt?: string; name: string; mimeType: string; size: number; contentHash: string; permissionRevision: number; permissions: Array<{ participantId: string; access: "read" | "edit"; revision: number }>;
@@ -251,7 +254,7 @@ export class ConversationClient {
   beginUpload(workspaceId: string, conversationId: string, input: { requestId: string; name: string; mimeType: string; size: number; contentHash?: string }): Promise<{ id: string; offset: number; state: string }> { return this.request(this.route(workspaceId, conversationId, "/attachments/uploads"), input); }
   uploadStatus(workspaceId: string, conversationId: string, uploadId: string): Promise<{ id: string; offset: number; size: number; state: string }> { return this.request(this.route(workspaceId, conversationId, `/attachments/uploads/${safeId(uploadId)}`)); }
   uploadChunk(workspaceId: string, conversationId: string, uploadId: string, offset: number, bytes: Uint8Array): Promise<{ id: string; offset: number }> { return this.request(this.route(workspaceId, conversationId, `/attachments/uploads/${safeId(uploadId)}/chunk`), { offset, data: Buffer.from(bytes).toString("base64") }); }
-  completeUpload(workspaceId: string, conversationId: string, uploadId: string, permissions: Array<{ participantId: string; access: "read" | "edit" }>): Promise<{ attachment: NonNullable<ConversationView["attachments"]>[number] }> { return this.request(this.route(workspaceId, conversationId, `/attachments/uploads/${safeId(uploadId)}/complete`), { permissions }); }
+  completeUpload(workspaceId: string, conversationId: string, uploadId: string, permissions: Array<{ participantId: string; access: "read" | "edit" }>, expectedRevision?: number): Promise<{ attachment: NonNullable<ConversationView["attachments"]>[number]; revision: number }> { return this.request(this.route(workspaceId, conversationId, `/attachments/uploads/${safeId(uploadId)}/complete`), { permissions, ...(expectedRevision === undefined ? {} : { expectedRevision }) }); }
   cancelUpload(workspaceId: string, conversationId: string, uploadId: string): Promise<{ id: string; state: string }> { return this.request(this.route(workspaceId, conversationId, `/attachments/uploads/${safeId(uploadId)}/cancel`), {}); }
   async uploadAttachment(workspaceId: string, conversationId: string, input: { name: string; mimeType: string; bytes: Uint8Array; requestId?: string }, permissions: Array<{ participantId: string; access: "read" | "edit" }>) {
     const contentHash = createHash("sha256").update(input.bytes).digest("hex");

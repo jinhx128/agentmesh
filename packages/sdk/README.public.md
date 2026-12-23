@@ -80,12 +80,16 @@ Editing retains queue position, recipients and attachments. Cancellation retains
 the record and prevents dispatch. Started or unknown execution rejects changes
 with `MESSAGE_ALREADY_STARTED`; stale revisions return `REVISION_CONFLICT`.
 
-The last public user message also supports `message.revise`, including after
-execution, completion or cancellation. Capture its message version when editing:
+The unique latest valid public root supports `message.revise`, including after
+settled execution, failure or cancellation. A newer queued input makes the older
+root ineligible. Capture its message version when editing:
 
 ```js
 const current = await client.show(workspaceId, conversationId);
-const message = current.transport.messages.find(m => m.id === current.lastUserMessageId);
+const editable = current.messageRevisionStatus?.editable;
+if (!editable) throw new Error("No recent public root is currently editable");
+const message = current.transport.messages.find(m => m.id === editable.messageId);
+if (!message) throw new Error("Refresh the pinned editable message");
 await client.command(workspaceId, conversationId, {
   kind: "message.revise", messageId: message.id,
   expectedMessageRevision: message.messageRevision ?? 0,
@@ -94,13 +98,15 @@ await client.command(workspaceId, conversationId, {
 }, "stable-revision-request", current.revision);
 ```
 
-`show` contains only the latest 20 messages; page through `messages` or `timeline`
-if the target is absent. Preserve the original message version and displayed
-primary revision when refreshing the conversation CAS. Submission cancels the old
-request and its children; the correction waits for confirmed process exits and
-reuses the original native session. Unknown execution blocks resending. Queued
-corrections retain position where safe; consumed messages receive a new ID, with
-`revisionOf`/`supersededBy` audit links. Existing replies and file changes remain.
+`show` normally contains the latest 20 messages and pins the unique editable
+root into `messageRevisionStatus.editable` when needed. Preserve the original
+message version, displayed primary/routing version and opened impact while
+refreshing only the conversation CAS. Submission cancels the old request and
+its children, waits for confirmed process exits and reuses the original native
+session. Unknown execution blocks resending. Queued corrections retain position
+where safe; started requests receive a new ID with `revisionOf`/`supersededBy`.
+Existing replies, file changes and external effects remain audit evidence and are
+not replayed.
 For a lost response, retry the exact saved envelope rather than a new request ID.
 See [the revision contract](../../docs/contracts/message-revisions.md) for limits,
 permission boundaries and pagination display fields. This feature is not published.

@@ -104,9 +104,10 @@ test("manual close verifies local process exit, retains unknown facts, fences ro
   const sent = await client.send(value.workspaceId, value.id, "unknown request", "request");
   let turnId = "", executionId = "";
   await api.update(value.workspaceId, value.id, v => {
-    const t = freezeConversationTurn(v, sent.messageId!, "a"); turnId = t.id; executionId = t.executionId!; t.state = "unknown";
+    const t = freezeConversationTurn(v, sent.messageId!, "a"); turnId = t.id; executionId = t.executionId!; t.state = "unknown"; t.inputMessageIds = [sent.messageId!];
     const m = v.transport!.messages[0]; m.status = "unknown"; m.deliveries![0].state = "unknown"; Object.assign(m.attempts![0], { state: "unknown", unspawned: false, startedAt: new Date().toISOString() });
     v.transport!.queue.frozen = true; v.transport!.queue.reason = "user";
+    v.pendingControl = { kind: "pause", requestId: "pause-unknown", requestedAt: new Date().toISOString(), state: "waiting_reconcile" };
   }, "fixture.unknown");
   let current = await client.show(value.workspaceId, value.id);
   const command = { kind: "request.close", executionId, expectedRequestRevision: current.executions![0].revision } as any;
@@ -124,6 +125,7 @@ test("manual close verifies local process exit, retains unknown facts, fences ro
   assert.deepEqual(await client.command(value.workspaceId, value.id, command, "close", current.revision), closed);
   current = await client.show(value.workspaceId, value.id);
   assert.equal((current as any).primaryChange.allowed, true); assert.equal(api.store.read(value.workspaceId, value.id).turns![0].state, "unknown");
+  assert.equal(current.pendingControl, undefined, "closing the last unknown request settles the waiting pause control");
   assert.equal(current.executions![0].state, "cancelled"); assert.ok((current.executions![0] as any).manualClose);
   const closedValue = api.store.read(value.workspaceId, value.id);
   closedValue.transport!.messages[0].routing = { version: 1, mode: "coordinated", primaryRevision: 0, coordinatorParticipantId: "a" };
@@ -131,4 +133,14 @@ test("manual close verifies local process exit, retains unknown facts, fences ro
   await client.command(value.workspaceId, value.id, { kind: "primary.set", targetParticipantId: "b", expectedPrimaryRevision: 0 }, "switch", current.revision);
   const executor = new ConversationExecutor(api, { async run() { throw new Error("must not resume closed request"); } });
   try { await executor.tick(); await executor.idle(); await executor.stop(); } finally { /* no active process */ }
+  const afterSwitch = await client.show(value.workspaceId, value.id);
+  const revised = await client.command(value.workspaceId, value.id, { kind: "message.revise", messageId: sent.messageId!, expectedMessageRevision: 0,
+    text: "corrected after close", participantIds: ["b"], attachmentIds: [], routingVersion: 1, expectedPrimaryRevision: afterSwitch.primaryRevision }, "revise-after-close", afterSwitch.revision);
+  const revisedValue = api.store.read(value.workspaceId, value.id), closedExecution = revisedValue.executions!.find(item => item.id === executionId)!;
+  assert.ok(closedExecution.manualClose, "manual close evidence survives revision");
+  assert.equal(closedExecution.pendingControl, undefined, "revision does not turn a manually closed execution back into pending control");
+  assert.equal(revisedValue.transport!.messages.find(message => message.id === sent.messageId)!.supersededBy, revised.messageId);
+  const corrected = new ConversationExecutor(api, { async run() { return { state: "succeeded" as const, text: "corrected reply", code: null, unspawned: false, startedAt: null, endedAt: null, workOutput: { text: "corrected reply", disposition: "done" as const, actions: [] } }; } });
+  try { await corrected.tick(); await corrected.idle(); assert.equal(api.store.read(value.workspaceId, value.id).transport!.messages.find(message => message.id === revised.messageId)!.status, "succeeded"); }
+  finally { await corrected.stop(); }
 }));
