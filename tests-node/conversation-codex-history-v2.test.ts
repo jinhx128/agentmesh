@@ -31,7 +31,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
  send({id:m.id,error:{code:-32601,message:'unsupported'}});
 });
 `, { mode: 0o755 });
-    const request = { tool: "codex-cli", command: bin, model: "m", effort: "none", cwd: root, session: { mode: "resume", sessionId: "thread-12345678" },
+    const request = { tool: "codex-cli", command: bin, model: "m", effort: "none", contextLevel: "full", cwd: root, session: { mode: "resume", sessionId: "thread-12345678" },
       contextGeneration: suppressOnly ? 1 : 2, ...(suppressOnly ? { suppressGoalContinuation: true } : { historyRecovery: { id: "recovery-1", strategy: "revert", beforeTurnId: "turn-bad" } }),
       ...(fallbackPrompt ? { fallbackPrompt } : {}), level: "read-only", confirm: false, prompt: "corrected",
       env: { PATH: process.env.PATH ?? "/usr/bin:/bin" }, spec: { config: [], sandbox: "read-only", approvalPolicy: "never" } };

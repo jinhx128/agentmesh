@@ -53,6 +53,15 @@ async function body(request: IncomingMessage): Promise<unknown> {
   catch { throw new ApiError(400, "INVALID_JSON"); }
 }
 const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const withDefaultContextLevel = (profile: ConversationProfile): ConversationProfile => ({
+  toolId: profile.toolId,
+  model: profile.model,
+  reasoningEffort: profile.reasoningEffort,
+  contextLevel: profile.contextLevel ?? "full",
+  ...(profile.command === undefined ? {} : { command: profile.command }),
+  ...(profile.args === undefined ? {} : { args: [...profile.args] }),
+  ...(profile.env === undefined ? {} : { env: [...profile.env] }),
+});
 const id = (value: unknown): value is string => typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}$/.test(value);
 function append(transport: ConversationTransport, kind: string, requestId: string | null, payload: Record<string, unknown>, notice?: ConversationEvent["notice"]): ConversationEvent {
   const event = { sequence: transport.events.length + 1, kind, requestId, payload,
@@ -66,6 +75,16 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
   const store = new ConversationStorage(options);
   const generalSettingsFile = generalSettingsPathForRoot(store.root);
   const generalSettings = () => readGeneralSettings(generalSettingsFile);
+  const validateParticipantProfile = async (profile: ConversationProfile | undefined, participantIndex?: number): Promise<ConversationProfile | undefined> => {
+    if (!profile) return undefined;
+    if (!options.validateProfile) throw new ApiError(503, "PROFILE_UNAVAILABLE");
+    try {
+      return withDefaultContextLevel(await options.validateProfile(profile));
+    } catch (error) {
+      const failure = conversationProfileFailure(error);
+      throw new ApiError(failure.status, failure.code, participantIndex === undefined ? undefined : { participantIndex });
+    }
+  };
   /** A confirmation a member is waiting on, as the desktop shell and sidebar show it. */
   type PendingApproval = { id: string; member: string; kind: string; title: string };
   const inbox = new Map<string, { workspaceId: string; conversationId: string; title: string; state: Conversation['state']; lastChatAt: string | null; sequence: number; incoming: number[]; approvals: PendingApproval[]; running: number }>();
@@ -109,17 +128,39 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     const limit = maxBytes + extraBytes - (reserveControlSpace ? Math.min(64 * 1024, Math.floor(maxBytes / 4)) : 0);
     if (Buffer.byteLength(JSON.stringify(conversation)) > limit) throw new ApiError(413, "CONVERSATION_LIMIT_REACHED");
   };
-  const view = (conversation: Conversation, messages = 20, participantScoped = false) => {
+  const redactProfile = (profile: ConversationProfile) => {
+    const { env: _env, ...redacted } = profile;
+    return redacted;
+  };
+  const redactParticipant = (participant: Conversation["participants"][number]): Conversation["participants"][number] => ({
+    ...participant,
+    ...(participant.profile ? { profile: redactProfile(participant.profile) } : {}),
+    ...(participant.pendingConfig ? { pendingConfig: { ...participant.pendingConfig, profile: redactProfile(participant.pendingConfig.profile) } } : {}),
+  });
+  const scopedConversation = (conversation: Conversation, participantId: string): Conversation => ({
+    ...conversation,
+    historyGrants: conversation.historyGrants.filter(grant => grant.recipientParticipantId === participantId),
+    providerSessionBindings: conversation.providerSessionBindings.filter(binding => binding.participantId === participantId),
+    attachments: conversation.attachments?.filter(attachment => attachmentAccess(conversation, attachment.id, participantId)),
+    work: undefined, turns: undefined, executions: undefined,
+    transport: conversation.transport ? { ...conversation.transport, messages: visibleConversationMessages(conversation, participantId) } : undefined,
+  });
+  const view = (conversation: Conversation, messages = 20, participantScoped = false, scopedParticipantId?: string) => {
     const revisionStatus = participantScoped ? { supersededMessageIds: [], waitingMessageIds: [], editable: null, continueMessageId: null } : messageRevisionStatus(conversation);
+    const decisions = sessionDecisionViews(conversation)
+      .filter(decision => !participantScoped || decision.participantId === scopedParticipantId)
+      .map(decision => decision.previousConfig
+        ? { ...decision, previousConfig: { ...decision.previousConfig, profile: redactProfile(decision.previousConfig.profile) } }
+        : decision);
     const allMessages = conversation.transport?.messages ?? [];
     let selectedMessages = allMessages.slice(-messages);
     if (!participantScoped && revisionStatus.editable && !selectedMessages.some(message => message.id === revisionStatus.editable!.messageId)) {
       const target = allMessages.find(message => message.id === revisionStatus.editable!.messageId);
       if (target) selectedMessages = [target, ...allMessages.slice(-Math.max(0, messages - 1)).filter(message => message.id !== target.id)];
     }
-    return { ...conversation, primaryCoordination: conversation.primaryCoordination ?? false, coordinatorAutoParticipation: conversation.coordinatorAutoParticipation ?? false, rebindOnRouteChange: generalSettings().rebindOnRouteChange,
+    return { ...conversation, ...(participantScoped ? { participants: conversation.participants.map(redactParticipant) } : {}), primaryCoordination: conversation.primaryCoordination ?? false, coordinatorAutoParticipation: conversation.coordinatorAutoParticipation ?? false, rebindOnRouteChange: generalSettings().rebindOnRouteChange,
       lastUserMessageId: participantScoped ? null : lastUserMessage(conversation)?.id ?? null, messageRevisionStatus: revisionStatus, capabilities: { routingVersions: [1, 2], messageRevisions: true },
-      sessionDecisions: sessionDecisionViews(conversation), primaryChange: primaryChangeStatus(conversation),
+      sessionDecisions: decisions, primaryChange: primaryChangeStatus(conversation),
       requestClosures: [...(conversation.executions ?? []).filter(e => !e.manualClose && !["completed", "cancelled"].includes(e.state)).map(e => ({ executionId: e.id, expectedRequestRevision: e.revision, messageId: e.rootMessageId, ...requestCloseStatus(conversation, { executionId: e.id }, store.root) })),
         ...(conversation.work ?? []).filter(w => !w.manualClose && !["completed", "cancelled"].includes(w.goal.state)).map(w => ({ workItemId: w.goal.id, expectedRequestRevision: w.goal.revision, messageId: w.authority.originMessageId, ...requestCloseStatus(conversation, { workItemId: w.goal.id }, store.root) }))].map(({ turnProofs: _proofs, ...safe }) => safe),
       ...(conversation.transport ? { transport: { queue: conversation.transport.queue, messages: selectedMessages, events: [], messageCount: allMessages.length, eventCount: conversation.transport.events.length } } : {}) };
@@ -299,6 +340,13 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (request.method === "GET") {
               const values: Conversation[] = [];
               for (const value of store.list()) if (!url.searchParams.has("workspaceId") || value.workspaceId === url.searchParams.get("workspaceId")) values.push(await recover(value, context.instanceId));
+              const participantId = url.searchParams.get("participantId");
+              if (participantId !== null) {
+                if (!participantId) throw new ApiError(400, "INVALID_PARTICIPANT");
+                const scoped = values.filter(value => value.participants.some(participant => participant.id === participantId && participant.enabled))
+                  .map(value => scopedConversation(value, participantId));
+                return { conversations: scoped.map(value => ({ ...view(value, 20, true, participantId), transport: value.transport ? { queue: value.transport.queue, messages: [], events: [] } : undefined })) };
+              }
               return { conversations: values.map(value => ({ ...view(value), transport: value.transport ? { queue: value.transport.queue, messages: [], events: [] } : undefined })) };
             }
             if (request.method !== "POST") throw new ApiError(405, "METHOD_NOT_ALLOWED");
@@ -306,7 +354,6 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (!input || input.schemaVersion !== 1 || !id(input.clientId) || !id(input.requestId)
               || Object.keys(input).some(k => !["schemaVersion", "clientId", "requestId", "input"].includes(k))) throw new ApiError(400, "INVALID_ENVELOPE");
             const parsed = CreateConversationInputSchema.parse(input.input); assertConversationCreation(parsed);
-            if (new Set(parsed.participants.map(p => p.name.trim())).size !== parsed.participants.length) throw new ApiError(400, "DUPLICATE_MEMBER_NAME");
             const workspace = store.listClientWorkspaces().find(w => w.id === parsed.workspaceId);
             if (!workspace) throw new ApiError(404, "WORKSPACE_NOT_FOUND");
             const conversationId = `c-${digest([parsed.workspaceId, input.requestId]).slice(0, 40)}`;
@@ -320,18 +367,17 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             const defaultPermission = parsed.permissionMode === undefined ? defaultConversationPermission(generalSettings()) : undefined;
             const permissionMode = parsed.permissionMode ?? defaultPermission!.permissionMode;
             const fullAccessMembers = parsed.participants.filter(p => (p.permissionMode ?? permissionMode) === "full-access");
-            if (permissionMode === "full-access" || fullAccessMembers.length) requireFullAccessConfirmation(parsed.confirmedFullAccess, fullAccessMembers);
+            if (permissionMode === "full-access" || fullAccessMembers.length) requireFullAccessConfirmation(parsed.confirmedFullAccess,
+              fullAccessMembers.map(member => ({ id: member.sourceAgentId, name: member.name })));
             // Profile discovery has a bounded worker pool. Validate in order so
             // one team cannot exhaust it just by containing several tools.
             const participants: Conversation["participants"] = [];
+            const participantNames = new Set<string>();
             for (const p of parsed.participants) {
-              let profile: ConversationProfile | undefined;
-              if (p.profile) {
-                if (!options.validateProfile) throw new ApiError(503, "PROFILE_UNAVAILABLE");
-                try { profile = await options.validateProfile(p.profile); }
-                catch (error) { const failure = conversationProfileFailure(error); throw new ApiError(failure.status, failure.code, { participantIndex: participants.length }); }
-              }
-              participants.push({ profileId: p.profileId, name: p.name, permissionMode: p.permissionMode, ...(profile ? { profile, toolId: profile.toolId, configRevision: 0 } : {}), id: randomUUID(), enabled: true,
+              if (participantNames.has(p.name)) throw new ApiError(400, "DUPLICATE_MEMBER_NAME", { participantIndex: participants.length });
+              participantNames.add(p.name);
+              const profile = await validateParticipantProfile(p.profile, participants.length);
+              participants.push({ profileId: p.profileId, name: p.name, ...(p.sourceAgentId ? { sourceAgentId: p.sourceAgentId } : {}), permissionMode: p.permissionMode, ...(profile ? { profile, toolId: profile.toolId, configRevision: 0 } : {}), id: randomUUID(), enabled: true,
                 joinedSequence: 0, leftSequence: null, sessionEpoch: 1, configHash: profile ? digest(profile) : null });
             }
             const transport: ConversationTransport = { queue: { frozen: false, reason: "none", ownerInstanceId: context.instanceId }, messages: [], events: [], receipts: [] };
@@ -357,7 +403,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             const workspace = url.searchParams.get("workspaceId"); if (!id(workspace)) throw new ApiError(400, "WORKSPACE_REQUIRED");
             const conversation = read(workspace, evidenceRoute[1]), message = conversation.transport?.messages.find(m => m.id === evidenceRoute[2]);
             const participantId = url.searchParams.get("participantId");
-            if (participantId && !visibleConversationMessages(conversation, participantId).some(m => m.id === evidenceRoute[2])) throw new ApiError(403, "HISTORY_SCOPE_DENIED");
+            if (participantId !== null && (!participantId || !visibleConversationMessages(conversation, participantId).some(m => m.id === evidenceRoute[2]))) throw new ApiError(403, "HISTORY_SCOPE_DENIED");
             if (!message) throw new ApiError(404, "NOT_FOUND"); return conversationMessageEvidence(conversation, message, store.root);
           }
           const attachmentRoute = /^\/api\/v1\/conversations\/([a-zA-Z0-9_.:-]+)\/attachments\/([a-zA-Z0-9_.:-]+)$/.exec(url.pathname);
@@ -366,7 +412,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             const conversation = read(workspace, attachmentRoute[1]), attachment = conversation.attachments?.find(item => item.id === attachmentRoute[2]);
             if (!attachment) throw new ApiError(404, "ATTACHMENT_NOT_FOUND");
             const participantId = url.searchParams.get("participantId");
-            if (participantId && !attachmentAccess(conversation, attachment.id, participantId)) throw new ApiError(403, "ATTACHMENT_SCOPE_DENIED");
+            if (participantId !== null && (!participantId || !attachmentAccess(conversation, attachment.id, participantId))) throw new ApiError(403, "ATTACHMENT_SCOPE_DENIED");
             return { attachment, availability: "metadata_only" };
           }
           const match = /^\/api\/v1\/conversations\/([a-zA-Z0-9_.:-]+)(?:\/(commands|events|messages|timeline|activity|attachment-access))?$/.exec(url.pathname);
@@ -376,12 +422,10 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           const value = await recover(read(workspaceId, match[1]), context.instanceId);
           if (!match[2] && request.method === "GET") {
             const participantId = url.searchParams.get("participantId");
-            if (!participantId) return view(value);
+            if (participantId === null) return view(value);
+            if (!participantId) throw new ApiError(400, "INVALID_PARTICIPANT");
             if (!value.participants.some(p => p.id === participantId && p.enabled)) throw new ApiError(404, "PARTICIPANT_NOT_FOUND");
-            return view({ ...value, historyGrants: value.historyGrants.filter(grant => grant.recipientParticipantId === participantId),
-              providerSessionBindings: value.providerSessionBindings.filter(binding => binding.participantId === participantId),
-              attachments: value.attachments?.filter(attachment => attachmentAccess(value, attachment.id, participantId)), work: undefined, turns: undefined, executions: undefined,
-              transport: value.transport ? { ...value.transport, messages: visibleConversationMessages(value, participantId) } : undefined }, 20, true);
+            return view(scopedConversation(value, participantId), 20, true, participantId);
           }
           if (match[2] === "attachment-access" && request.method === "GET") {
             if (url.searchParams.has("participantId")) throw new ApiError(400, "ATTACHMENT_ACCESS_CLIENT_ONLY");
@@ -409,11 +453,12 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             const before = Number(url.searchParams.get("before") ?? Number.MAX_SAFE_INTEGER), limit = Number(url.searchParams.get("limit") ?? 20);
             if (!Number.isSafeInteger(before) || before < 1 || !Number.isSafeInteger(limit) || limit < 1 || limit > 50) throw new ApiError(400, "INVALID_CURSOR");
             const participantId = url.searchParams.get("participantId");
-            if (participantId && !value.participants.some(p => p.id === participantId && p.enabled)) throw new ApiError(404, "PARTICIPANT_NOT_FOUND");
-            const available = (participantId ? visibleConversationMessages(value, participantId) : value.transport?.messages ?? []).filter(message => message.sequence < before), messages = available.slice(-limit);
+            if (participantId !== null && !value.participants.some(p => p.id === participantId && p.enabled)) throw new ApiError(404, "PARTICIPANT_NOT_FOUND");
+            const available = (participantId !== null ? visibleConversationMessages(value, participantId) : value.transport?.messages ?? []).filter(message => message.sequence < before), messages = available.slice(-limit);
             return { messages, hasMore: available.length > messages.length, nextBefore: messages[0]?.sequence ?? before };
           }
           if (match[2] === "events" && request.method === "GET") {
+            if (url.searchParams.has("participantId")) throw new ApiError(400, "EVENTS_CLIENT_ONLY");
             const raw = request.headers["last-event-id"] ?? url.searchParams.get("after") ?? "0";
             const cursor = Number(raw), limit = Number(url.searchParams.get("limit") ?? 100);
             if (!Number.isSafeInteger(cursor) || cursor < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 500) throw new ApiError(400, "INVALID_CURSOR");
@@ -535,7 +580,6 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (!member) throw new ApiError(404, "PARTICIPANT_NOT_FOUND");
             if (command.commandNetwork === null) delete member.commandNetwork; else if (command.commandNetwork !== undefined) member.commandNetwork = command.commandNetwork;
             if (command.confirmChanges === null) delete member.confirmChanges; else if (command.confirmChanges !== undefined) member.confirmChanges = command.confirmChanges;
-            if (command.userExtensions !== undefined) { if (command.userExtensions) member.userExtensions = true; else delete member.userExtensions; }
           } else if (command.kind === "request.duration.set") {
             // The setting is global now; accept the legacy conversation command as a global update so old clients still work.
             const settings = updateGeneralSettings({ requestDurationMs: command.durationMs }, generalSettingsFile);
@@ -662,13 +706,15 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           } else if (command.kind === "member.config") {
             const target = value.participants.find(participant => participant.id === command.participantId && participant.enabled);
             if (!target) throw new ApiError(404, "PARTICIPANT_NOT_FOUND");
+            if (command.name !== undefined && value.participants.some(participant => participant.id !== target.id && participant.name === command.name)) throw new ApiError(409, "DUPLICATE_MEMBER_NAME");
             if (command.profile.toolId !== target.toolId) throw new ApiError(409, "PARTICIPANT_TOOL_FIXED");
             if (command.expectedEpoch !== undefined && command.expectedEpoch !== target.sessionEpoch) throw new ApiError(409, "SESSION_EPOCH_CONFLICT");
             if (!options.validateProfile) throw new ApiError(503, "PROFILE_UNAVAILABLE");
             let profile: ConversationProfile;
-            try { profile = await options.validateProfile(command.profile); }
+            try { profile = withDefaultContextLevel(await options.validateProfile(command.profile)); }
             catch (error) { const failure = conversationProfileFailure(error); throw new ApiError(failure.status, failure.code); }
             if (profile.toolId !== target.toolId) throw new ApiError(409, "PARTICIPANT_TOOL_FIXED");
+            if (command.name !== undefined) target.name = command.name;
             const hasSession = value.providerSessionBindings.some(binding => binding.participantId === target.id && binding.epoch === target.sessionEpoch)
               || value.turns?.some(turn => turn.participantId === target.id && turn.epoch === target.sessionEpoch);
             if (command.replaceSession === true && hasSession && command.expectedEpoch === undefined) throw new ApiError(409, "SESSION_REPLACEMENT_CONFIRMATION_REQUIRED");
@@ -824,19 +870,15 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (!participant?.profile) throw new ApiError(400, "PROFILE_REQUIRED");
             expandHistoryGrant(value, command);
           } else if (command.kind === "invite") {
-            if (value.participants.some(participant => participant.name === command.participant.name)) throw new ApiError(409, "DUPLICATE_MEMBER_NAME");
-            if ((command.participant.permissionMode ?? value.permissionMode) === "full-access") requireFullAccessConfirmation(command.confirmedFullAccess, [command.participant]);
+            const validated = await validateParticipantProfile(command.participant.profile);
+            const memberName = command.participant.name;
+            if (value.participants.some(participant => participant.name === memberName)) throw new ApiError(409, "DUPLICATE_MEMBER_NAME");
+            if ((command.participant.permissionMode ?? value.permissionMode) === "full-access") requireFullAccessConfirmation(command.confirmedFullAccess, [{ name: memberName }]);
             if (command.participant.permissionMode || value.permissionMode) pinPermissionRoot(value, store.listClientWorkspaces().find(w => w.id === workspaceId));
             validateHistorySelection(value, command.grant);
             const selected = new Set(command.grant.selectedMessageIds);
-            const profile = command.participant.profile;
-            let validated = profile;
-            if (profile) {
-              if (!options.validateProfile) throw new ApiError(503, "PROFILE_UNAVAILABLE");
-              try { validated = await options.validateProfile(profile); } catch (error) { const failure = conversationProfileFailure(error); throw new ApiError(failure.status, failure.code); }
-            }
             if (!validated) throw new ApiError(400, "PROFILE_REQUIRED");
-            const participant = { profileId: command.participant.profileId, name: command.participant.name, permissionMode: command.participant.permissionMode ?? value.permissionMode, ...(command.participant.userExtensions ? { userExtensions: true } : {}),
+            const participant = { profileId: command.participant.profileId, name: memberName, ...(command.participant.sourceAgentId ? { sourceAgentId: command.participant.sourceAgentId } : {}), permissionMode: command.participant.permissionMode ?? value.permissionMode,
               ...(validated ? { profile: validated, toolId: validated.toolId, configRevision: 0 } : {}), id: randomUUID(), enabled: true,
               joinedSequence: transport.messages.length, leftSequence: null, sessionEpoch: 1, configHash: validated ? digest(validated) : null };
             value.participants.push(participant);

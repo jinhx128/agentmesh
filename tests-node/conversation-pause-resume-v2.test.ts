@@ -9,7 +9,7 @@ import { deliveryReceiptBinding } from "../packages/runtime/src/member-sessions/
 import { createHistoryRecoveries, pendingHistoryRecovery } from "../packages/runtime/src/conversations/history-recovery.js";
 import { canDispatchMessage, rootRequestTerminal } from "../packages/runtime/src/conversations/dispatch-grants.js";
 import { memberSessionKey } from "../packages/runtime/src/conversations/native-runner.js";
-import { requestConversationControl, settleConversationControl } from "../packages/runtime/src/conversations/lifecycle.js";
+import { conversationBusy, requestConversationControl, settleConversationControl } from "../packages/runtime/src/conversations/lifecycle.js";
 
 const cancelled = () => ({ state: "cancelled" as const, code: "CANCELLED", text: "", unspawned: false, startedAt: null, endedAt: new Date().toISOString() });
 const done = (text: string) => ({ state: "succeeded" as const, code: null, text, unspawned: false, startedAt: null, endedAt: null,
@@ -98,7 +98,7 @@ test("modifying a successful message creates a context recovery and removes its 
     assert.ok(!visibleConversationMessages(stored, "a").some(message => message.id === sent.messageId || message.id === reply.id));
 
     await f.api.update(f.value.workspaceId, f.value.id, value => { value.providerSessionBindings.push({ workspaceId: value.workspaceId, conversationId: value.id, participantId: "a", channel: "control", epoch: 1,
-      profileHash: "a".repeat(64), cwdPath: f.root, cwdDev: 1, cwdIno: 1, executionRootId: null, contextGeneration: 1 }); }, "fixture.binding");
+      profileHash: value.participants.find(participant => participant.id === "a")!.configHash!, cwdPath: f.root, cwdDev: 1, cwdIno: 1, executionRootId: null, contextGeneration: 1 }); }, "fixture.binding");
     let sawRecovery = false;
     const revisedExecutor = new ConversationExecutor(f.api, { async run({ turn }) { sawRecovery = !!turn.historyRecoveryId; return { ...done("new reply"), ...(turn.historyRecoveryId ? { historyRecoveryId: turn.historyRecoveryId, historyRecoveryApplied: true } : {}) }; } });
     await revisedExecutor.tick(); await revisedExecutor.idle();
@@ -241,6 +241,19 @@ test("a pause-time dispatch grant is honored only during an explicit user pause"
   }
   value.state = "active"; value.transport.queue.reason = "service_restart";
   assert.equal(canDispatchMessage(value, message), false, "a normal active session still honors a restart freeze");
+});
+
+test("a stale pause-time grant never makes a paused conversation look busy", () => {
+  const stale: any = { state: "paused", dispatchGrants: [{ id: "g", rootMessageId: "m", state: "active" }],
+    transport: { queue: { frozen: true, reason: "service_restart" }, messages: [{ id: "m", status: "cancelled" }] },
+    executions: [{ id: "x", rootMessageId: "m", state: "paused" }], work: [], turns: [] };
+  assert.equal(conversationBusy(stale), false);
+  stale.transport.queue.reason = "user";
+  assert.equal(conversationBusy(stale), false, "a terminal message cannot dispatch even with an old grant");
+  stale.transport.messages[0].status = "queued";
+  assert.equal(conversationBusy(stale), true, "a user-paused conversation with queued granted work still needs the quit prompt");
+  stale.transport.queue.reason = "service_restart";
+  assert.equal(conversationBusy(stale), false, "a restart freeze disables pause-time dispatch");
 });
 
 test("a pause-time grant stays valid until the entire work root is terminal", () => {

@@ -13,7 +13,7 @@ function render(element: React.ReactElement): string {
 test("new conversation draft members follow the session permission until overridden", () => {
   const source = readFileSync("apps/studio-web/src/features/workspaces/NewConversation.tsx", "utf8");
   assert.doesNotMatch(source, /newMember\(tools,\s*permissionLevels/);
-  assert.match(source, /setMembers\(\[newMember\(tools\)\]\)/);
+  assert.match(source, /setMembers\(current => \[\.\.\.current, newMember\(tools\)\]\)/);
   assert.match(source, /permissionMode: level \? permissionLevels\[level\]\.mode : undefined/);
 });
 

@@ -59,7 +59,7 @@ export function positionalArgs(args: string[]): string[] {
     "--timeout-secs",
     "--timeout-seconds",
     "--context",
-    "--lean-context",
+    "--context-level",
     "--stderr",
     "--model",
     "--reasoning-effort",

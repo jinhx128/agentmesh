@@ -48,8 +48,8 @@ test("new and invited members inherit only confirmed full access, overrides and 
   const d = read().participants[2]; assert.equal(effectivePermissionMode(read(), d.id), "full-access");
   await change({ ...invite, participant: { ...invite.participant, name: "E", permissionMode: "read-only" } });
   assert.equal(effectivePermissionMode(read(), read().participants[3].id), "read-only");
-  await change({ ...invite, confirmedFullAccess: true, participant: { ...invite.participant, name: "F", userExtensions: true } });
-  assert.equal(read().participants[4].userExtensions, true);
+  await change({ ...invite, confirmedFullAccess: true, participant: { ...invite.participant, name: "F", profile: { ...profile, contextLevel: "skills" } } });
+  assert.equal(read().participants[4].profile?.contextLevel, "skills");
   const createdFull = await client.create({ ...creator, permissionMode: "full-access", confirmedFullAccess: true });
   assert.equal(api.store.read(workspace.id, createdFull.conversationId).permissionMode, "full-access");
   renameSync(directory, path.join(root, "previous")); mkdirSync(directory);

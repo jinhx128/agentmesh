@@ -1,4 +1,5 @@
 import { admitInvocation, assertInvocationActive, invocationSignal } from "./invocations/call-scope.js";
+import { contextLevelOrDefault, isContextLevelSupported, type ContextLevel } from "@agentmesh/core";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { executeLegacyInvocationSync } from "./invocations/sync-call.js";
 import { executeLegacyInvocation, type LegacyInvocationRequest, type LegacyInvocationOutcome } from "./invocations/legacy-call.js";
@@ -38,7 +39,6 @@ import { prepareRoomInvocation, roomProcessEnv, roomConfigFingerprint, ROOM_INVO
 export async function prepareRegisteredRoomInvocation(options: { workspace: string; executionCwd: string; agentId: string; prompt: string; configPath?: string; signal?: AbortSignal; permitDirectory?: string; session?: RoomSessionDirective; persistentMemberSession?: boolean }) {
   const workspace = realpathSync(options.workspace), executionCwd = realpathSync(options.executionCwd);
   const agent = resolveAgent(loadAgents(options.configPath, workspace), options.agentId);
-  if (agent.disabled) throw new Error("room agent is disabled");
   const prepared = prepareRoomInvocation(agent, { prompt: options.prompt, workspace: executionCwd }, options.session);
   const tool = resolveProviderTool(agent, { workspace });
   if (!tool.path) throw new Error("room provider executable was not found");
@@ -71,8 +71,7 @@ export interface AgentConfig {
   prompt_arg?: string;
   output_file_arg?: string;
   stdin?: boolean;
-  lean_context?: boolean;
-  disabled?: boolean;
+  context_level?: ContextLevel;
   source_layer?: string;
   source_path?: string;
 }
@@ -87,7 +86,7 @@ export interface AgentRegistrationInput {
   reasoningEffort?: string;
   label?: string;
   timeoutSeconds?: number;
-  leanContext?: boolean;
+  contextLevel?: ContextLevel;
 }
 
 export interface AgentCallRuntimeTiming {
@@ -169,7 +168,7 @@ export function appendAgentRegistration(
     `model = ${tomlString(input.model)}`,
     `reasoning_effort = ${tomlString(input.reasoningEffort ?? "high")}`,
     ...(input.timeoutSeconds === undefined ? [] : [`timeout_seconds = ${input.timeoutSeconds}`]),
-    ...(input.leanContext ? ["lean_context = true"] : []),
+    `context_level = ${tomlString(input.contextLevel ?? "full")}`,
     'context_mode = "workspace-aware"',
     "",
   ];
@@ -190,26 +189,6 @@ export function removeAgentRegistration(configPath: string, agentId: string): vo
     throw new Error(`agent not found: ${agentId}`);
   }
   const updated = removeTomlTable(content, `agents.${agentId}`);
-  if (updated === undefined) {
-    throw new Error(`agent table not found in config: ${agentId}`);
-  }
-  writeFileSync(configPath, updated, { encoding: "utf-8" });
-}
-
-export function setAgentRegistrationDisabled(
-  configPath: string,
-  agentId: string,
-  disabled: boolean,
-): void {
-  if (!existsSync(configPath)) {
-    throw new Error(`agent not found: ${agentId}`);
-  }
-  const content = readFileSync(configPath, { encoding: "utf-8" });
-  const config = parseAgentmeshToml(content, configPath);
-  if (!Object.hasOwn(config.agents, agentId)) {
-    throw new Error(`agent not found: ${agentId}`);
-  }
-  const updated = upsertTomlTableField(content, `agents.${agentId}`, "disabled", disabled ? "true" : "false");
   if (updated === undefined) {
     throw new Error(`agent table not found in config: ${agentId}`);
   }
@@ -240,9 +219,6 @@ export function normalizeAgents(
 
 export function resolveAgent(agents: Record<string, AgentConfig>, name: string): AgentConfig {
   if (agents[name]) {
-    if (agents[name].disabled) {
-      throw new Error(`agent is disabled: ${name}`);
-    }
     return agents[name];
   }
   throw new Error(`unknown agent: ${name}`);
@@ -322,7 +298,7 @@ export async function runAgentCallAsync(options: {
   outputFile?: string;
   timeoutSecs?: number;
   session?: AdapterSessionDirective;
-  contextProfile?: "full" | "lean" | "minimal";
+  contextLevel?: ContextLevel;
   /** Opaque runtime metadata; never added to prompts, artifacts, or adapter argv. */
   idempotencyKey?: string;
 }): Promise<AgentCallResult> {
@@ -340,13 +316,7 @@ export async function runAgentCallAsync(options: {
   const agents = loadAgents(options.configPath, cwd);
   const configLoadMs = elapsedMs(configStartedAt);
   const configuredAgent = resolveAgent(agents, options.agentName);
-  if (options.contextProfile === "minimal") {
-    throw new Error("CALL_CONTEXT_UNSUPPORTED: minimal context is not verified for this adapter");
-  }
-  const agent = options.contextProfile === undefined ? configuredAgent : {
-    ...configuredAgent,
-    lean_context: options.contextProfile === "lean",
-  };
+  const agent = options.contextLevel === undefined ? configuredAgent : { ...configuredAgent, context_level: options.contextLevel };
   const invocationOptions = { ...options, ...callerRelativeInvocationFiles(options), workspace: cwd };
   const prepared = options.session
     ? prepareAdapterSessionInvocation(resolveInvokableAgent(agent, cwd), invocationOptions, options.session)
@@ -437,6 +407,10 @@ function normalizeAgent(
 ): AgentConfig {
   const adapter = normalizeRuntimeAdapterId(optionalString(payload, "adapter") ?? "command");
   const defaults = adapterDefaults(adapter);
+  const contextLevel = contextLevelOrDefault(payload.context_level);
+  if (!isContextLevelSupported(adapter, "direct", contextLevel)) {
+    throw new Error(`agents.${id}.context_level ${contextLevel} is not supported by ${adapter}`);
+  }
   return {
     id,
     label: optionalString(payload, "label") ?? defaults.label,
@@ -451,8 +425,7 @@ function normalizeAgent(
     prompt_arg: optionalString(payload, "prompt_arg"),
     output_file_arg: optionalString(payload, "output_file_arg"),
     stdin: payload.stdin === true,
-    ...(payload.lean_context === true ? { lean_context: true } : {}),
-    disabled: payload.disabled === true,
+    context_level: contextLevel,
     source_layer: source?.source,
     source_path: source?.path,
   };

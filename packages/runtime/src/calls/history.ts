@@ -11,6 +11,7 @@ import {
 import path from "node:path";
 import { activityAuthority, callsDirectory } from "../packet/location.js";
 
+import type { ContextLevel } from "@agentmesh/core";
 import type { AgentCallResult } from "../adapters.js";
 import { formatLocalTimestamp, reserveTimestampedId } from "../generated-id.js";
 import { writeFileAtomic } from "../packet/io.js";
@@ -58,8 +59,7 @@ export interface DirectCallRecord {
   agent_id: string | null;
   adapter: string;
   model: string | null;
-  purpose: string;
-  context_profile?: "full" | "lean" | "minimal";
+  context_level?: ContextLevel;
   status: CallRecordStatus;
   cwd: string;
   created_at: string;
@@ -81,7 +81,6 @@ export interface DirectCallRecord {
   related_call_ids: string[];
   tokens_in: number | null;
   tokens_out: number | null;
-  cost_estimate_usd: number | null;
   usage?: CallUsage | null;
   result_status: CallResultStatus;
   comparison_group_id: string | null;
@@ -108,12 +107,11 @@ export interface CreateCallRecordInput {
   adapter: string;
   model?: string | null;
   title?: string;
-  purpose?: string;
   promptSource: CallPromptSource;
   promptContent?: string;
   createdAt?: Date | string;
   comparisonGroupId?: string;
-  contextProfile?: "full" | "lean" | "minimal";
+  contextLevel?: ContextLevel;
 }
 
 export interface CreatedCallRecord {
@@ -190,14 +188,13 @@ export function createCallRecord(input: CreateCallRecordInput): CreatedCallRecor
     title: resolveDisplayTitle({
       title: input.title,
       workspace: input.workspace,
-      summaries: [input.purpose, input.promptContent],
+      summaries: [input.promptContent],
       createdAt,
     }),
     agent_id: input.agentId,
     adapter: input.adapter,
     model: input.model ?? null,
-    purpose: input.purpose ?? "general",
-    ...(input.contextProfile ? { context_profile: input.contextProfile } : {}),
+    ...(input.contextLevel ? { context_level: input.contextLevel } : {}),
     status: "running",
     cwd: input.cwd,
     created_at: now,
@@ -219,7 +216,6 @@ export function createCallRecord(input: CreateCallRecordInput): CreatedCallRecor
     related_call_ids: [],
     tokens_in: null,
     tokens_out: null,
-    cost_estimate_usd: null,
     usage: null,
     result_status: "unprocessed",
     comparison_group_id: input.comparisonGroupId ?? null,
@@ -276,7 +272,6 @@ export function completeCallRecord(
     usage: input.result?.usage ?? input.usage ?? created.record.usage ?? null,
     tokens_in: usableInputTotal(input.result?.usage ?? input.usage ?? created.record.usage) ?? null,
     tokens_out: usableOutputTotal(input.result?.usage ?? input.usage ?? created.record.usage) ?? null,
-    cost_estimate_usd: usableEstimate(input.result?.usage ?? input.usage ?? created.record.usage) ?? null,
   };
   writeCallRecord(created.callDir, record);
   return record;
@@ -287,9 +282,6 @@ function usableInputTotal(usage: CallUsage | null | undefined): number | undefin
 }
 function usableOutputTotal(usage: CallUsage | null | undefined): number | undefined {
   return usage?.coverage.output_total === "complete" && usage.output_total !== null ? usage.output_total : undefined;
-}
-function usableEstimate(usage: CallUsage | null | undefined): number | undefined {
-  return usage?.coverage.cost_estimate_usd === "complete" && usage.cost_estimate_usd !== null ? usage.cost_estimate_usd : undefined;
 }
 
 export function readCallRecord(callDir: string): DirectCallRecord {

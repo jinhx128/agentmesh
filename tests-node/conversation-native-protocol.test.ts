@@ -13,7 +13,7 @@ import { allowFixtureWrites } from "../packages/runtime/src/conversations/native
 allowFixtureWrites(os.tmpdir());
 
 test("a member session's route covers the tool, model and service route only, by hashed parts", async () => {
-  const { routeIdentity } = await import("../packages/runtime/src/conversations/route-identity.js");
+  const { routeIdentity, routeSnapshot } = await import("../packages/runtime/src/conversations/route-identity.js");
   const { mkdtempSync, rmSync, writeFileSync, renameSync } = await import("node:fs");
   const { tmpdir } = await import("node:os"); const path = await import("node:path");
   const dir = mkdtempSync(path.join(tmpdir(), "am-route-"));
@@ -29,6 +29,9 @@ test("a member session's route covers the tool, model and service route only, by
     assert.equal(codex({ PATH: "/usr/bin", SSH_AUTH_SOCK: "/tmp/b", CLAUDE_PID: "2", UNRELATED: "x" }).hash, base.hash, "unrelated environment does not route");
     assert.notEqual(codex({ CORP_KEY: "k2" }).hash, base.hash, "the key named by env_key routes");
     assert.notEqual(codex({}, "other").hash, base.hash);
+    const routeWithArgs = (args: string[]) => routeIdentity({ toolId: "codex-cli", model: "m", env, files: [config], args });
+    assert.notEqual(routeWithArgs(["-c", "model_provider=other"]).hash, routeWithArgs(["-c", "model_provider=corp"]).hash);
+    assert.equal(routeWithArgs(["-c", "model_provider=corp"]).hash, routeWithArgs(["-c", "model_provider=corp"]).hash);
     // A CLI rewriting its own trust entries, or an editor saving with a new inode, keeps the route.
     write('model_provider = "corp"\n[model_providers.corp]\nbase_url = "https://a.example/v1"\nenv_key = "CORP_KEY"\n[projects."/y"]\ntrust_level = "trusted"\n');
     assert.equal(codex().hash, base.hash);
@@ -44,6 +47,9 @@ test("a member session's route covers the tool, model and service route only, by
     writeFileSync(jsonc, '{\n  // comment\n  "provider": { "x": { "options": { "apiKey": "{env:X_SECRET}" } } },\n}\n');
     const open = routeIdentity({ toolId: "opencode-cli", model: "x/m", env: { X_SECRET: "s", DEEPSEEK_API_KEY: "d", HOME: "/h" }, files: [jsonc] });
     assert.deepEqual(Object.keys(open.parts).filter(key => key.startsWith("env:")), ["env:DEEPSEEK_API_KEY", "env:X_SECRET"]);
+    const { conversationRouteFiles } = await import("../packages/runtime/src/conversations/provider.js");
+    assert.deepEqual(conversationRouteFiles("claude-code-cli", { CLAUDE_CONFIG_DIR: "/custom/claude" }), ["/custom/claude/settings.json"]);
+    assert.deepEqual(routeSnapshot({ toolId: "claude-code-cli", model: "m", env: {}, files: [missing] }).launchSettings, {}, "a missing Claude settings file is still an explicit snapshot");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

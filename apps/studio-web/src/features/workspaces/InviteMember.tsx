@@ -1,11 +1,14 @@
 import { Button, Checkbox, Modal, Popover } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
 import type { ConversationView } from "@agentmesh/sdk";
+import type { StudioAgentSummary } from "../../api/agents.js";
 import type { StudioApiClient } from "../../api/client.js";
 import { formatLocalDateTime } from "../../app/time.js";
 import { MemberEditor } from "./NewConversation.js";
-import { levelOf, UserExtensionsField } from "./SessionPermissions.js";
-import { defaultConversationToolId, memberProfileErrorMessage, type MemberChoice } from "./model.js";
+import { MemberSourcePicker } from "./MemberSourcePicker.js";
+import { levelOf } from "./SessionPermissions.js";
+import { defaultConversationToolId, memberChoiceFromAgent, memberParticipantInput, memberProfileErrorMessage, uniqueMemberName, type MemberChoice } from "./model.js";
+import { contextLevelForAdapter } from "../agents/context-level.js";
 import { useToolCatalog } from "./useToolCatalog.js";
 import { isRuntimeConnectionError } from "./connection.js";
 import { conversationErrorMessage } from "./errors.js";
@@ -62,11 +65,11 @@ export function inviteErrorMessage(failure: unknown, refreshing = false): string
 export function inviteCanSubmit(snapshot: ConversationView | undefined, member: MemberChoice, busy: boolean): boolean {
   return Boolean(snapshot && !busy && member.name.trim() && member.model && member.toolId);
 }
-export function InviteMember({ opened, client, workspaceId, conversation, onClose, onDone }: { opened: boolean; client: StudioApiClient; workspaceId: string; conversation?: ConversationView; onClose: () => void; onDone: () => void }) {
+export function InviteMember({ opened, client, workspaceId, conversation, onClose, onDone, onManageAgents }: { opened: boolean; client: StudioApiClient; workspaceId: string; conversation?: ConversationView; onClose: () => void; onDone: () => void; onManageAgents?: () => void }) {
   const [snapshot, setSnapshot] = useState<ConversationView>(), [messages, setMessages] = useState<Messages>([]), [selected, setSelected] = useState<string[]>([]);
   const { tools } = useToolCatalog(client);
-  const [member, setMember] = useState<MemberChoice>({ name: "", toolId: "", model: "", reasoningEffort: "none", nameCustomized: false });
-  const [userExtensions, setUserExtensions] = useState(false);
+  const [member, setMember] = useState<MemberChoice>({ name: "", toolId: "", model: "", reasoningEffort: "none", contextLevel: "full", nameCustomized: false });
+  const [presetOrigin, setPresetOrigin] = useState<StudioAgentSummary>();
   const [operation, setOperation] = useState<"refresh" | "selectAll" | "invite">(), [error, setError] = useState<string>(), [notice, setNotice] = useState<string>(), [needsRefresh, setNeedsRefresh] = useState(false);
   const busy = operation !== undefined;
   const generation = useRef(0);
@@ -82,15 +85,16 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
     finally { if (request === generation.current) setOperation(undefined); }
   };
   useEffect(() => {
-    setSelected([]); setMessages([]); setSnapshot(undefined); setError(undefined); setNotice(undefined); setOperation(undefined); setNeedsRefresh(false); setUserExtensions(false);
+    setSelected([]); setMessages([]); setSnapshot(undefined); setError(undefined); setNotice(undefined); setOperation(undefined); setNeedsRefresh(false); setPresetOrigin(undefined);
     if (opened && conversation) {
       void refresh(conversation.id, []);
-      setMember({ name: "", toolId: defaultConversationToolId(tools), model: "", reasoningEffort: "none", nameCustomized: false });
+      const toolId = defaultConversationToolId(tools);
+      setMember({ name: "", toolId, model: "", reasoningEffort: "none", contextLevel: contextLevelForAdapter(undefined, toolId, "conversation"), nameCustomized: false });
     }
     return () => { generation.current++; };
   }, [opened, conversation?.id, client, workspaceId]);
   useEffect(() => {
-    if (opened) setMember(previous => previous.toolId ? previous : { ...previous, toolId: defaultConversationToolId(tools) });
+    if (opened) setMember(previous => { if (previous.toolId) return previous; const toolId = defaultConversationToolId(tools); return { ...previous, toolId, contextLevel: contextLevelForAdapter(previous.contextLevel, toolId, "conversation") }; });
   }, [opened, tools]);
   const count = snapshot ? historyBoundary(snapshot) : 0;
   const allSelected = count > 0 && selected.length === count && new Set(selected).size === count;
@@ -113,7 +117,7 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
     const request = generation.current; setOperation("invite"); setError(undefined);
     try {
       await client.postJson(`/api/v1/conversations/${encodeURIComponent(snapshot.id)}/commands?workspaceId=${encodeURIComponent(workspaceId)}`, { schemaVersion: 1, clientId: "desktop", requestId: crypto.randomUUID(), workspaceId, conversationId: snapshot.id, expectedRevision: snapshot.revision,
-        command: { kind: "invite", participant: { profileId: "direct", name: member.name.trim(), permissionMode: member.permissionMode, ...(userExtensions ? { userExtensions: true } : {}), profile: { toolId: member.toolId, model: member.model, reasoningEffort: member.reasoningEffort } },
+        command: { kind: "invite", participant: memberParticipantInput(member),
           ...(fullAccess ? { confirmedFullAccess: true } : {}), grant: { selectedMessageIds: selected, boundarySequence: historyBoundary(snapshot) } } });
       if (request === generation.current) onDone();
     } catch (failure) { if (request === generation.current) { setError(inviteErrorMessage(failure)); if (String(failure).includes("REVISION_CONFLICT")) setNeedsRefresh(true); } }
@@ -121,7 +125,10 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
   };
   return <Modal opened={opened} zIndex={250} onClose={onClose} title="邀请成员" size="var(--studio-dialog-form)" classNames={{ content: "invite-member-modal", header: "invite-member-header", body: "invite-member-body" }}>
     <div className="invite-member-scroll">
-      <MemberEditor sessionLevel={levelOf(snapshot?.permissionMode, snapshot?.confirmChanges)} member={member} tools={tools} client={client} plain onChange={setMember} detailsExtra={<UserExtensionsField checked={userExtensions} disabled={busy} onChange={setUserExtensions}/>}/>
+      <section className="invite-member-source" aria-label="从预设填充成员"><MemberSourcePicker client={client} tools={tools} mode="invite" pickedPreset={presetOrigin}
+        onPick={agent => { setPresetOrigin(agent); setMember(current => ({ ...memberChoiceFromAgent(agent), ...(current.permissionMode ? { permissionMode: current.permissionMode } : {}), name: uniqueMemberName(agent.label, snapshot?.participants.map(participant => participant.name) ?? []) })); }}
+        onManageAgents={onManageAgents ? () => { onClose(); onManageAgents(); } : undefined}/></section>
+      <MemberEditor sessionLevel={levelOf(snapshot?.permissionMode, snapshot?.confirmChanges)} member={member} tools={tools} client={client} plain editableName onChange={setMember}/>
       <section className="invite-history-section" aria-label="提供给新成员的历史记录">
         <div className="invite-history-heading"><h3>提供给新成员的聊天记录</h3>
           <span className="invite-history-description">已勾选 {selected.length} / {snapshot ? count : "…"} 条{count > historyLimit && ` · 显示最近 ${messages.length} 条`}</span>

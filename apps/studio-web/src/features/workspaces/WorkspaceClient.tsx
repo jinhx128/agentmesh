@@ -37,6 +37,7 @@ import { InviteMember } from "./InviteMember.js";
 import { DeleteConversationDialog } from "./DeleteConversationDialog.js";
 import { RemoveWorkspaceDialog, type WorkspaceRemovalTarget } from "./RemoveWorkspaceDialog.js";
 import { WorkspaceSettingsView } from "./WorkspaceSettingsView.js";
+import type { SettingsTabId } from "../settings/SettingsView.js";
 import { useSidebarWidth } from "./sidebar-width.js";
 import { getToolCatalog } from "./tool-catalog.js";
 import { useToolCatalog } from "./useToolCatalog.js";
@@ -45,7 +46,7 @@ import { ConversationComposer, type ComposerOptions } from "./ConversationCompos
 import { MessageRevisionComposer, revisionImpact, type MessageRevisionDraft } from "./MessageRevisionComposer.js";
 import { uploadDraftAttachments } from "./AttachmentComposer.js";
 import { initialConversationCommand, revisionDraftOptions, type ComposerResult } from "./composer.js";
-import { conversationDraftKey, defaultWorkspaceId, deliveryExplanation, type MemberChoice, type ToolOption, type WorkspaceMeta } from "./model.js";
+import { conversationDraftKey, defaultWorkspaceId, deliveryExplanation, memberParticipantInput, type MemberChoice, type ToolOption, type WorkspaceMeta } from "./model.js";
 import { clampFilePreviewWidth, clampFilesPanelWidth, clampNavigationWidth, fitWorkspacePaneWidths, FILES_PANEL_DEFAULT_WIDTH, FILES_PANEL_MAX_WIDTH, FILES_PANEL_MIN_WIDTH, FILE_PREVIEW_DEFAULT_WIDTH, FILE_PREVIEW_MAX_WIDTH, FILE_PREVIEW_MIN_WIDTH, NAVIGATION_DEFAULT_WIDTH, NAVIGATION_MAX_WIDTH, NAVIGATION_MIN_WIDTH, readWorkspaceLayoutPreferences, WORKSPACE_RESIZER_WIDTH, writeWorkspaceLayoutPreferences } from "./storage.js";
 const route = (workspace: string, conversation: string, suffix = "") => `/api/v1/conversations/${encodeURIComponent(conversation)}${suffix}?workspaceId=${encodeURIComponent(workspace)}`;
 const errorText = (error: unknown) => conversationErrorMessage(error, { reading: true });
@@ -119,6 +120,7 @@ export function WorkspaceClient() {
     const [creating, setCreating] = useState(false), [busy, setBusy] = useState(false);
     const [error, setError] = useState<string>(), [drafts, setDrafts] = useState<Record<string, string>>({}), [records, setRecords] = useState<ActivityRecordView[]>(), [recordsOpen, setRecordsOpen] = useState(false), [recordsLoading, setRecordsLoading] = useState(false), [recordsError, setRecordsError] = useState<string>(), [recordsTab, setRecordsTab] = useState<"history" | "recovery">("history");
     const [settings, setSettings] = useState(false);
+    const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>("general");
     const [invite, setInvite] = useState(false);
     const [deleteTarget, setDeleteTarget] = useState<{
         workspaceId: string;
@@ -442,7 +444,7 @@ export function WorkspaceClient() {
         try {
             const input = {
                 workspaceId: scope, title, titleAuto: true, permissionMode, ...(confirmedFullAccess ? { confirmedFullAccess } : {}), ...(confirmChanges ? { confirmChanges } : {}), mode: members.length === 1 ? "single" : "team", primaryParticipantIndex: primary, primaryCoordination, ...(autoParticipation ? { coordinatorAutoParticipation: true } : {}),
-                participants: members.map(member => ({ profileId: "direct", name: member.name.trim(), permissionMode: member.permissionMode, profile: { toolId: member.toolId, model: member.model, reasoningEffort: member.reasoningEffort } })),
+                participants: members.map(memberParticipantInput),
             };
             const digest = JSON.stringify({ input, initialText, files: files.map(file => [file.name, file.size, file.type, file.lastModified]) }), request = createRequest.current?.digest === digest ? createRequest.current : { digest, requestId: crypto.randomUUID(), initialRequestId: crypto.randomUUID() };
             createRequest.current = request;
@@ -641,10 +643,11 @@ export function WorkspaceClient() {
         }
     };
     const resumeAfterOpen = () => setRefreshVersion(value => value + 1);
+    const openAgents = () => { setSettingsInitialTab("resources"); setSettings(true); setRecordsOpen(false); setInvite(false); };
     const reconnecting = isRuntimeConnectionError(error);
     // An empty workspace view has nothing to show, so the create form is the default surface.
     const homeActive = !recordsOpen && !settings;
-    const createView = <NewConversation active={homeActive} onOpenWorkspace={registerWorkspace} tools={tools} client={client} busy={busy} workspaces={workspaces} workspaceId={workspaceId} onWorkspace={id => { setWorkspaceId(id); setSelected(""); }} onCreate={create}/>;
+    const createView = <NewConversation active={homeActive} onOpenWorkspace={registerWorkspace} onManageAgents={openAgents} tools={tools} client={client} busy={busy} workspaces={workspaces} workspaceId={workspaceId} onWorkspace={id => { setWorkspaceId(id); setSelected(""); }} onCreate={create}/>;
     const recordsModeTabs = <RecordModeTabs value={recordsTab} onChange={setRecordsTab}/>;
     const macTitlebar = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window && window.navigator.platform.startsWith("Mac");
     const compactTitlebar = macTitlebar && !recordsOpen && !settings;
@@ -683,12 +686,12 @@ export function WorkspaceClient() {
       </Stack></ReplyDisplayPreference></ReplyFocusProvider> : selected ? <ConversationPending title={conversations.find(item => item.id === selected && item.workspaceId === workspaceId)?.title} reconnecting={reconnecting} error={error}/> : createView;
     return <><DesktopQuitDialog /><ConversationQuitDialog /><WorkspaceView topbarTitle={topbarTitle} topbarInfo={compactTitlebar && !!current && current.state !== "deleted"} onOpenInfo={() => setInfoOpen(true)} workspaces={workspaces.filter(w => openedWorkspaces?.has(w.id))} recordsUpdateAvailable={activityUpdatePending(latestActivityMs, activitySeenMs)} settingsUpdateAvailable={settingsUpdateAvailable || !!initialCli?.installations.some(row => row.update_available)} workspaceId={workspaceId} conversations={conversations} unread={unread} tools={tools} selected={selected} recordsOpen={recordsOpen} settingsOpen={settings} onWorkspace={id => { setWorkspaceId(id); setCreating(false); }} onDeleteConversation={target => setDeleteTarget({ workspaceId: target.workspaceId, conversationId: target.id, title: target.title })} onRemoveWorkspace={target => setRemoveTarget({ id: target.id, label: target.label, path: target.path })} onSelect={(id, scope) => { resumeAfterOpen(); markWorkspaceOpened(scope ?? workspaceId); if (scope)
         setWorkspaceId(scope); setSelected(id); setCreating(false); setSettings(false); setRecordsOpen(false);
-        window.dispatchEvent(new CustomEvent("agentmesh:conversation-opened", { detail: { workspaceId: scope ?? workspaceId, conversationId: id } })); }} onCreate={scope => void startCreate(scope)} onHome={() => { setRecordsOpen(false); setSettings(false); }} onRecords={() => { setSettings(false); if (recordsOpen) return; setRecordsOpen(true); void (records === undefined ? showRecords() : refreshRecords()); }} onSettings={() => { setSettings(value => !value); setRecordsOpen(false); }} busy={busy} error={error} inlineConnection={!settings && !recordsOpen && !creating && !!selected} panelFocus={attachmentFocus} panelKey={current && !creating ? JSON.stringify([current.workspaceId, current.id, current.executionRootId]) : undefined} panel={!creating && current ? (onOpenFile, active) => <WorkspaceFilesPanel client={client} conversation={current} active={active} connectionVersion={connectionVersion} onConnectionError={failure => { interrupted.current = true; setError(errorText(failure)); }} focusAttachment={attachmentFocus} focusPath={workspaceFileFocus} onAttachmentOpened={() => setAttachmentFocus(undefined)} onOpenFile={onOpenFile} onReference={id => { setComposerOptions(value => { const before = value[draftKey] ?? { attachmentIds: [] }; return { ...value, [draftKey]: { ...before, attachmentIds: [...new Set([...before.attachmentIds, id])] } }; }); setRefreshVersion(v => v + 1); }}/> : undefined}>
+        window.dispatchEvent(new CustomEvent("agentmesh:conversation-opened", { detail: { workspaceId: scope ?? workspaceId, conversationId: id } })); }} onCreate={scope => void startCreate(scope)} onHome={() => { setRecordsOpen(false); setSettings(false); }} onRecords={() => { setSettings(false); if (recordsOpen) return; setRecordsOpen(true); void (records === undefined ? showRecords() : refreshRecords()); }} onSettings={() => { if (settings) setSettings(false); else { setSettingsInitialTab("general"); setSettings(true); } setRecordsOpen(false); }} busy={busy} error={error} inlineConnection={!settings && !recordsOpen && !creating && !!selected} panelFocus={attachmentFocus} panelKey={current && !creating ? JSON.stringify([current.workspaceId, current.id, current.executionRootId]) : undefined} panel={!creating && current ? (onOpenFile, active) => <WorkspaceFilesPanel client={client} conversation={current} active={active} connectionVersion={connectionVersion} onConnectionError={failure => { interrupted.current = true; setError(errorText(failure)); }} focusAttachment={attachmentFocus} focusPath={workspaceFileFocus} onAttachmentOpened={() => setAttachmentFocus(undefined)} onOpenFile={onOpenFile} onReference={id => { setComposerOptions(value => { const before = value[draftKey] ?? { attachmentIds: [] }; return { ...value, [draftKey]: { ...before, attachmentIds: [...new Set([...before.attachmentIds, id])] } }; }); setRefreshVersion(v => v + 1); }}/> : undefined}>
       <div className="workspace-page-panel" hidden={recordsOpen || settings}>{homeView}</div>
       {(recordsOpen || records !== undefined) && <div className="workspace-page-panel" hidden={!recordsOpen || settings}><div className="workspace-record-page">{recordsTab === "recovery" ? <RecoveryCenter client={client} modeTabs={recordsModeTabs} visible={recordsOpen && !settings && recordsTab === "recovery"}/> : <WorkspaceActivityRecords modeTabs={recordsModeTabs} loading={recordsLoading && !records?.length} error={recordsError} onRefresh={refreshRecords} client={client} records={records ?? []} onDeleted={deleted => { setRecords(current => current?.filter(item => !(item.id === deleted.id && item.kind === deleted.kind && item.workspaceId === deleted.workspaceId))); }} onOpenConversation={(workspaceId, conversationId) => { resumeAfterOpen(); markWorkspaceOpened(workspaceId); setWorkspaceId(workspaceId); setSelected(conversationId); setRecordsOpen(false); }}/>}</div></div>}
-      {settings && <div className="workspace-page-frame workspace-settings-frame"><WorkspaceSettingsView client={client} initialCli={initialCli} onCliReport={setInitialCli} onUpdateAvailableChange={setSettingsUpdateAvailable}/></div>}
+      {settings && <div className="workspace-page-frame workspace-settings-frame"><WorkspaceSettingsView key={settingsInitialTab} client={client} initialCli={initialCli} initialTab={settingsInitialTab} onCliReport={setInitialCli} onUpdateAvailableChange={setSettingsUpdateAvailable}/></div>}
   </WorkspaceView>
-    <InviteMember opened={invite && !!current} client={client} workspaceId={workspaceId} conversation={current} onClose={() => setInvite(false)} onDone={() => { setInvite(false); setRefreshVersion(value => value + 1); }}/>
+    <InviteMember opened={invite && !!current} client={client} workspaceId={workspaceId} conversation={current} onClose={() => setInvite(false)} onDone={() => { setInvite(false); setRefreshVersion(value => value + 1); }} onManageAgents={openAgents}/>
     {deleteTarget && <DeleteConversationDialog key={conversationDraftKey(deleteTarget.workspaceId, deleteTarget.conversationId)} client={client} target={deleteTarget} onClose={() => setDeleteTarget(undefined)} onResult={receipt => {
                 const target = deleteTarget;
                 if (receipt.controlState === "deleted") {

@@ -23,7 +23,7 @@ test("Codex usage sums reported turns without counting cached tokens twice", () 
 test("Claude usage deduplicates one response and keeps cache categories separate", () => {
   const message = { type: "assistant", message: { id: "msg-1", usage: { input_tokens: 10, cache_read_input_tokens: 1200, cache_creation_input_tokens: 300, output_tokens: 40 } } };
   const parsed = parseUsageOutput("claude-stream-json", [message, message,
-    { type: "result", is_error: false, result: "answer", total_cost_usd: 0.0123 },
+    { type: "result", is_error: false, result: "answer" },
   ].map(value => JSON.stringify(value)).join("\n"));
   assert.equal(parsed.outputText, "answer");
   assert.equal(parsed.usage?.input_total, 1510);
@@ -31,9 +31,7 @@ test("Claude usage deduplicates one response and keeps cache categories separate
   assert.equal(parsed.usage?.cache_write, 300);
   assert.equal(parsed.usage?.output_total, 40);
   assert.equal(parsed.usage?.model_requests, 1);
-  assert.equal(parsed.usage?.cost_estimate_usd, 0.0123);
   assert.equal(parsed.usage?.source, "provider_events");
-  assert.equal(parsed.usage?.cost_source, "provider_report");
 });
 
 test("incomplete provider reports remain unknown rather than estimated from bytes", () => {
@@ -56,7 +54,6 @@ test("completed call records store only complete legacy totals and keep partial 
     assert.equal(record.tokens_in, 100);
     assert.equal(record.tokens_out, 20);
     assert.equal(record.usage?.cache_read, 60);
-    assert.equal(record.usage?.coverage.cost_estimate_usd, "unknown");
   } finally { rmSync(workspace, { recursive: true, force: true }); }
 });
 
@@ -129,9 +126,6 @@ test("OpenCode usage sums step reports without double-counting cached input", ()
   assert.equal(parsed.usage?.context_peak, 145);
   assert.equal(parsed.usage?.context_last, 145);
   assert.equal(parsed.usage?.model_requests, 1);
-  assert.equal(parsed.usage?.cost_estimate_usd, null);
-  assert.equal(parsed.usage?.cost_source, null);
-  assert.equal(parsed.usage?.coverage.cost_estimate_usd, "unknown");
   assert.equal(parsed.usage?.source, "provider_events");
 });
 
@@ -153,7 +147,6 @@ test("OpenCode multi-step usage sums all steps and keeps peak and last context s
   assert.equal(parsed.usage?.context_peak, 282);
   assert.equal(parsed.usage?.context_last, 282);
   assert.equal(parsed.usage?.model_requests, 2);
-  assert.equal(parsed.usage?.cost_estimate_usd, null);
   assert.equal(parsed.usage?.coverage.input_total, "complete");
   assert.equal(parsed.usage?.coverage.output_total, "complete");
 });
@@ -186,7 +179,6 @@ test("OpenCode incomplete step fields degrade independently while keeping the an
   assert.equal(parsed.usage?.model_requests, 2);
   assert.equal(parsed.usage?.coverage.input_total, "complete");
   assert.equal(parsed.usage?.coverage.output_total, "unknown");
-  assert.equal(parsed.usage?.coverage.cost_estimate_usd, "unknown");
 });
 
 test("OpenCode missing cache.write keeps input_total unknown while preserving other complete metrics", () => {

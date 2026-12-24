@@ -38,7 +38,6 @@ export function findRestrictedCapabilityEvidence(workspace: string, identity: Re
 export async function runRestrictedCapabilityProbe(options: RestrictedProbeOptions) {
   options.signal?.throwIfAborted();
   const workspace = realpathSync(options.workspace), agent = resolveAgent(loadAgents(options.configPath, workspace), options.agentId);
-  if (agent.disabled) throw new Error("restricted provider is disabled");
   const root = storageDirectory(workspace, [".agentmesh", "restricted-capability-probes"], true);
   const directory = mkdtempSync(path.join(root, "probe-")), probeId = path.basename(directory);
   const preflight = prepareRestrictedInvocation(agent, { settingsPath: options.settingsPath, prompt: "restricted preflight" });

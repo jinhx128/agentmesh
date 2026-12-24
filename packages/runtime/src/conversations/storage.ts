@@ -35,6 +35,137 @@ const ActivityIndex = {
   }
 };
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+type LegacyContextLevel = "skills" | "lean";
+function legacyContextLevel(value: Record<string, unknown>): LegacyContextLevel {
+  return value.userExtensions === true ? "skills" : "lean";
+}
+function isConversationProfile(value: unknown): value is Record<string, unknown> {
+  return isRecord(value) && typeof value.toolId === "string" && typeof value.model === "string" && typeof value.reasoningEffort === "string";
+}
+function normalizeLegacyProfile(value: unknown, level: LegacyContextLevel): unknown {
+  if (!isConversationProfile(value) || value.contextLevel !== undefined) return value;
+  return { ...value, contextLevel: value.toolId === "antigravity-cli" ? "lean" : level };
+}
+type HashReplacements = Map<string, Map<string, string>>;
+function rememberHashReplacement(hashes: HashReplacements, participantId: string | undefined, previous: unknown, next: unknown): void {
+  if (!participantId || typeof previous !== "string" || previous === next || typeof next !== "string") return;
+  let replacements = hashes.get(participantId);
+  if (!replacements) { replacements = new Map<string, string>(); hashes.set(participantId, replacements); }
+  if (!replacements.has(previous)) replacements.set(previous, next);
+}
+function migratedHash(hashes: HashReplacements, participantId: unknown, previous: unknown): string | undefined {
+  return typeof participantId === "string" && typeof previous === "string" ? hashes.get(participantId)?.get(previous) : undefined;
+}
+function normalizeLegacyProfileSnapshot(value: unknown, level: LegacyContextLevel, hashes: HashReplacements, participantId: string | undefined): unknown {
+  if (!isRecord(value) || !isConversationProfile(value.profile)) return value;
+  const profile = normalizeLegacyProfile(value.profile, level);
+  if (profile === value.profile) return value;
+  const next: Record<string, unknown> = { ...value, profile };
+  if (typeof next.hash === "string") {
+    const nextHash = hash(profile);
+    rememberHashReplacement(hashes, participantId, next.hash, nextHash);
+    next.hash = nextHash;
+  }
+  return next;
+}
+/** Reads the 2.1.3 snapshot shape once; new commands remain strict in ConversationSchema. */
+function normalizeLegacySnapshot(value: unknown, pending: boolean, hashes: HashReplacements, inheritedLevel?: LegacyContextLevel, inheritedParticipantId?: string): unknown {
+  if (!isRecord(value)) return value;
+  const { userExtensions: _userExtensions, ...normalized } = value;
+  const level = inheritedLevel ?? legacyContextLevel(value);
+  const participantId = inheritedParticipantId ?? (typeof normalized.id === "string" ? normalized.id : typeof normalized.participantId === "string" ? normalized.participantId : undefined);
+  if (normalized.profile !== undefined) {
+    const profile = normalizeLegacyProfile(normalized.profile, level);
+    if (profile !== normalized.profile) {
+      normalized.profile = profile;
+      const nextHash = hash(profile);
+      if (pending && typeof normalized.configHash === "string") {
+        rememberHashReplacement(hashes, participantId, normalized.configHash, nextHash);
+        normalized.configHash = nextHash;
+      } else if (!pending && typeof normalized.profileHash === "string") {
+        rememberHashReplacement(hashes, participantId, normalized.profileHash, nextHash);
+        normalized.profileHash = nextHash;
+      }
+    }
+  }
+  if (pending && isRecord(normalized.pendingConfig) && normalized.pendingConfig.profile !== undefined) {
+    const profile = normalizeLegacyProfile(normalized.pendingConfig.profile, level);
+    if (profile !== normalized.pendingConfig.profile) {
+      const pendingConfig: Record<string, unknown> = { ...normalized.pendingConfig, profile };
+      if (typeof pendingConfig.hash === "string") {
+        const nextHash = hash(profile);
+        rememberHashReplacement(hashes, participantId, pendingConfig.hash, nextHash);
+        pendingConfig.hash = nextHash;
+      }
+      normalized.pendingConfig = pendingConfig;
+    }
+  }
+  return normalized;
+}
+function normalizeLegacyEvent(value: unknown, levels: Map<string, LegacyContextLevel>, hashes: HashReplacements): unknown {
+  if (!isRecord(value) || !isRecord(value.payload)) return value;
+  const payload = { ...value.payload };
+  const participantId = typeof payload.participantId === "string" ? payload.participantId : undefined;
+  const level = participantId ? levels.get(participantId) ?? "lean" : "lean";
+  let changed = false;
+  if (payload.profile !== undefined) {
+    const profile = normalizeLegacyProfile(payload.profile, level);
+    if (profile !== payload.profile) {
+      payload.profile = profile;
+      if (typeof payload.hash === "string") {
+        const nextHash = hash(profile);
+        rememberHashReplacement(hashes, participantId, payload.hash, nextHash);
+        payload.hash = nextHash;
+      }
+      changed = true;
+    }
+  }
+  for (const key of ["previous", "previousConfig"] as const) {
+    const normalized = normalizeLegacyProfileSnapshot(payload[key], level, hashes, participantId);
+    if (normalized !== payload[key]) { payload[key] = normalized; changed = true; }
+  }
+  const profileHash = migratedHash(hashes, participantId, payload.profileHash);
+  if (profileHash) { payload.profileHash = profileHash; changed = true; }
+  return changed ? { ...value, payload } : value;
+}
+function parseStoredConversation(raw: unknown): Conversation {
+  if (!isRecord(raw)) return ConversationSchema.parse(raw);
+  const hashes: HashReplacements = new Map();
+  const levels = new Map<string, LegacyContextLevel>();
+  if (Array.isArray(raw.participants)) {
+    for (const participant of raw.participants) {
+      if (isRecord(participant) && typeof participant.id === "string") levels.set(participant.id, legacyContextLevel(participant));
+    }
+  }
+  const normalized = { ...raw };
+  if (Array.isArray(normalized.participants)) {
+    normalized.participants = normalized.participants.map(value => {
+      const id = isRecord(value) && typeof value.id === "string" ? value.id : undefined;
+      return normalizeLegacySnapshot(value, true, hashes, id === undefined ? undefined : levels.get(id));
+    });
+  }
+  if (Array.isArray(normalized.turns)) normalized.turns = normalized.turns.map(value => {
+    const participantId = isRecord(value) && typeof value.participantId === "string" ? value.participantId : undefined;
+    return normalizeLegacySnapshot(value, false, hashes, participantId ? levels.get(participantId) : undefined, participantId);
+  });
+  if (isRecord(normalized.transport) && Array.isArray(normalized.transport.events)) {
+    normalized.transport = {
+      ...normalized.transport,
+      events: normalized.transport.events.map(value => normalizeLegacyEvent(value, levels, hashes)),
+    };
+  }
+  if (Array.isArray(normalized.providerSessionBindings)) {
+    normalized.providerSessionBindings = normalized.providerSessionBindings.map(binding => {
+      if (!isRecord(binding) || typeof binding.profileHash !== "string") return binding;
+      const replacement = migratedHash(hashes, binding.participantId, binding.profileHash);
+      return replacement ? { ...binding, profileHash: replacement } : binding;
+    });
+  }
+  return ConversationSchema.parse(normalized);
+}
 function parseManifest(value: unknown): ClientManifest {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("invalid client manifest");
   const v=value as Record<string,unknown>;
@@ -78,10 +209,10 @@ export class ConversationStorage {
   private validateRoot(root:string):{manifest:ClientManifest;index:{schemaVersion:1;entries:ActivityLink[]};count:number}{
     secureDir(root);const rootEntries=new Set(readdirSync(root));for(const name of rootEntries)if(!["manifest.json","call-run-index.json","workspaces","activity"].includes(name))throw new Error("unknown client authority entry");const manifest=this.readManifestAt(root),index=this.parseIndex(root);let count=2;const workspaces=path.join(root,"workspaces");
     if(rootEntries.has("activity"))count+=validatePrivateTree(path.join(root,"activity"));
-    if(rootEntries.has("workspaces")){secureDir(workspaces);for(const ws of readdirSync(workspaces)){assertId(ws,"workspace id");const wsdir=path.join(workspaces,ws);secureDir(wsdir);const workspaceEntries=new Set(readdirSync(wsdir));for(const name of workspaceEntries)if(name!=="conversations")throw new Error("unknown workspace authority entry");const dir=path.join(wsdir,"conversations");if(!workspaceEntries.has("conversations"))continue;secureDir(dir);for(const name of readdirSync(dir)){if(!/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}\.json$/.test(name))throw new Error("invalid conversation file name");const value=ConversationSchema.parse(JSON.parse(readSecure(path.join(dir,name))));if(value.id!==name.slice(0,-5)||value.workspaceId!==ws)throw new Error("conversation workspace scope mismatch");count++;}}}
+    if(rootEntries.has("workspaces")){secureDir(workspaces);for(const ws of readdirSync(workspaces)){assertId(ws,"workspace id");const wsdir=path.join(workspaces,ws);secureDir(wsdir);const workspaceEntries=new Set(readdirSync(wsdir));for(const name of workspaceEntries)if(name!=="conversations")throw new Error("unknown workspace authority entry");const dir=path.join(wsdir,"conversations");if(!workspaceEntries.has("conversations"))continue;secureDir(dir);for(const name of readdirSync(dir)){if(!/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}\.json$/.test(name))throw new Error("invalid conversation file name");const value=parseStoredConversation(JSON.parse(readSecure(path.join(dir,name))));if(value.id!==name.slice(0,-5)||value.workspaceId!==ws)throw new Error("conversation workspace scope mismatch");count++;}}}
     for(const entry of index.entries)if(entry.conversationId!==null&&!this.conversationExists(root,entry.workspaceId,entry.conversationId))throw new Error("Call/Run index references a missing conversation");return{manifest,index,count};
   }
-  private conversationExists(root:string,workspace:string,id:string):boolean{assertId(workspace,"workspace id");assertId(id,"conversation id");const wsroot=path.join(root,"workspaces"),ws=path.join(wsroot,workspace),dir=path.join(ws,"conversations");if(!existsSync(wsroot)||!existsSync(ws)||!existsSync(dir))return false;secureDir(wsroot);secureDir(ws);secureDir(dir);const file=path.join(dir,`${id}.json`);if(!existsSync(file))return false;secureFile(file);const value=ConversationSchema.parse(JSON.parse(readSecure(file)));return value.workspaceId===workspace&&value.id===id;}
+  private conversationExists(root:string,workspace:string,id:string):boolean{assertId(workspace,"workspace id");assertId(id,"conversation id");const wsroot=path.join(root,"workspaces"),ws=path.join(wsroot,workspace),dir=path.join(ws,"conversations");if(!existsSync(wsroot)||!existsSync(ws)||!existsSync(dir))return false;secureDir(wsroot);secureDir(ws);secureDir(dir);const file=path.join(dir,`${id}.json`);if(!existsSync(file))return false;secureFile(file);const value=parseStoredConversation(JSON.parse(readSecure(file)));return value.workspaceId===workspace&&value.id===id;}
   private recoverRestoreMarker():void{
     const markerFile=`${this.root}.restore-marker`;if(!pathEntryExists(markerFile))return;secureFile(markerFile);const marker=JSON.parse(readSecure(markerFile)) as RestoreMarker;if(marker.schemaVersion!==1||path.dirname(path.resolve(marker.temp))!==this.parent||!path.basename(marker.temp).startsWith(`${path.basename(this.root)}.restore-`))throw new Error("invalid restore marker; authority requires manual recovery");
     if(pathEntryExists(this.root)){const current=this.validateRoot(this.root);if(hash(current.manifest)!==marker.manifestHash)throw new Error("restore marker does not match active authority; refusing recovery");if(pathEntryExists(marker.temp))rmSync(marker.temp,{recursive:true,force:true});rmSync(markerFile);syncAuthorityDirectory(this.parent);return;}
@@ -119,7 +250,7 @@ export class ConversationStorage {
     await this.locked(()=>{this.validateRoot(this.root);const file=this.conversationPath(workspaceId,id);if(!pathEntryExists(file))return;secureFile(file);const index=this.parseIndex(),entries=index.entries.filter(entry=>!(entry.workspaceId===workspaceId&&entry.conversationId===id));if(entries.length!==index.entries.length){writeSecure(this.indexPath(),JSON.stringify({...index,entries}));}unlinkSync(file);syncAuthorityDirectory(path.dirname(file));syncAuthorityDirectory(path.dirname(path.dirname(file)));});
   }
   private listWorkspaceIds(root=this.root):string[]{const dir=path.join(root,"workspaces");if(!pathEntryExists(dir))return[];secureDir(dir);const ids=readdirSync(dir);for(const id of ids){assertId(id,"workspace id");const workspace=path.join(dir,id);secureDir(workspace);for(const name of readdirSync(workspace))if(name!=="conversations")throw new Error("unknown workspace authority entry");}return ids;}
-  read(workspaceId:string,id:string):Conversation{this.readManifest();const workspace=this.workspacePath(workspaceId),workspaces=path.join(this.root,"workspaces"),conversations=path.join(workspace,"conversations");if(!pathEntryExists(workspaces)||!pathEntryExists(workspace)||!pathEntryExists(conversations))throw new Error("conversation not found");secureDir(workspaces);secureDir(workspace);secureDir(conversations);const file=this.conversationPath(workspaceId,id);if(!pathEntryExists(file))throw new Error("conversation not found");this.assertConversationFile(file);const value=ConversationSchema.parse(JSON.parse(readSecure(file)));if(value.workspaceId!==workspaceId||value.id!==id)throw new Error("conversation workspace scope mismatch");return value;}
+  read(workspaceId:string,id:string):Conversation{this.readManifest();const workspace=this.workspacePath(workspaceId),workspaces=path.join(this.root,"workspaces"),conversations=path.join(workspace,"conversations");if(!pathEntryExists(workspaces)||!pathEntryExists(workspace)||!pathEntryExists(conversations))throw new Error("conversation not found");secureDir(workspaces);secureDir(workspace);secureDir(conversations);const file=this.conversationPath(workspaceId,id);if(!pathEntryExists(file))throw new Error("conversation not found");this.assertConversationFile(file);const value=parseStoredConversation(JSON.parse(readSecure(file)));if(value.workspaceId!==workspaceId||value.id!==id)throw new Error("conversation workspace scope mismatch");return value;}
   list():Conversation[]{this.readManifest();const result:Conversation[]=[];for(const workspace of this.listWorkspaceIds()){const workspaceDir=this.workspacePath(workspace),dir=path.join(workspaceDir,"conversations");secureDir(workspaceDir);if(!pathEntryExists(dir))continue;secureDir(dir);for(const name of readdirSync(dir)){if(!/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}\.json$/.test(name))throw new Error("invalid conversation file name");result.push(this.read(workspace,name.slice(0,-5)));}}return result;}
   private assertConversationFile(file:string):void{secureFile(file);}
   async linkActivity(link:Omit<ActivityLink,"createdAt">):Promise<void>{assertId(link.workspaceId,"workspace id");assertId(link.id,"activity id");if(link.conversationId!==null)assertId(link.conversationId,"conversation id");if(link.workItemId!==null)assertId(link.workItemId,"work item id");await this.initialize();await this.locked(()=>{const index=this.parseIndex(),prior=index.entries.find(e=>e.kind===link.kind&&e.id===link.id);if(prior){if(prior.workspaceId!==link.workspaceId||prior.conversationId!==link.conversationId||prior.workItemId!==link.workItemId)throw new Error("Call/Run identity already linked differently");return;}if(link.conversationId!==null&&!this.conversationExists(this.root,link.workspaceId,link.conversationId))throw new Error("linked conversation not found");index.entries.push({...link,createdAt:new Date().toISOString()});writeSecure(this.indexPath(),JSON.stringify(index));syncAuthorityDirectory(this.root);});}
@@ -172,5 +303,5 @@ export class ConversationStorage {
     });}catch(error){if(existsSync(temp))rmSync(temp,{recursive:true,force:true});throw error;}
   }
   async restore(source:string):Promise<{manifestHash:string;fileCount:number}>{const markerFile=`${this.root}.restore-marker`;if(pathEntryExists(markerFile))await this.initialize();if(pathEntryExists(this.root))throw new Error("restore requires a new client authority path; existing data was not changed");const sourceRoot=realpathSync(path.resolve(source));secureDir(sourceRoot);const targetRoot=resolveFuturePath(this.root);if(isWithin(targetRoot,sourceRoot)||isWithin(sourceRoot,targetRoot))throw new Error("restore target cannot overlap its source backup");const snapshot=this.validateRoot(sourceRoot);mkdirDurably(this.parent,0o700);const temp=path.join(this.parent,`${path.basename(this.root)}.restore-${randomUUID()}`);mkdirSync(temp,{mode:0o700});const restoredManifest={...snapshot.manifest,updatedAt:new Date().toISOString()};let markerPublished=false;try{writeSecure(path.join(temp,"manifest.json"),JSON.stringify(restoredManifest));writeSecure(path.join(temp,"call-run-index.json"),JSON.stringify(snapshot.index));const workspaces=path.join(temp,"workspaces");mkdirSync(workspaces,{mode:0o700});for(const ws of this.listWorkspaceIds(sourceRoot)){const from=path.join(sourceRoot,"workspaces",ws,"conversations");if(!existsSync(from))continue;const to=path.join(workspaces,ws,"conversations");mkdirSync(to,{recursive:true,mode:0o700});for(const item of readdirSync(from)){const conversation=this.readFrom(sourceRoot,ws,item.slice(0,-5));writeSecure(path.join(to,item),JSON.stringify(conversation));}}if(existsSync(path.join(sourceRoot,"activity")))copyPrivateTree(path.join(sourceRoot,"activity"),path.join(temp,"activity"));this.validateRoot(temp);syncDirectoryTree(temp);await this.locked(()=>{if(pathEntryExists(this.root))throw new Error("restore requires a new client authority path; existing data was not changed");if(pathEntryExists(markerFile))throw new Error("restore already has a pending recovery marker");writeSecure(markerFile,JSON.stringify({schemaVersion:1,temp,manifestHash:hash(restoredManifest)}));markerPublished=true;syncAuthorityDirectory(this.parent);renameSync(temp,this.root);syncAuthorityDirectory(this.parent);rmSync(markerFile);syncAuthorityDirectory(this.parent);});return{manifestHash:hash(snapshot.manifest),fileCount:snapshot.count};}catch(error){if(existsSync(temp)){let markerOwnsTemp=markerPublished;try{if(pathEntryExists(markerFile)){const pending=JSON.parse(readSecure(markerFile)) as RestoreMarker;markerOwnsTemp ||= pending.temp===temp;}}catch{markerOwnsTemp=true;}if(!markerOwnsTemp)rmSync(temp,{recursive:true,force:true});}throw error;}}
-  private readFrom(root:string,workspace:string,id:string):Conversation{assertId(id,"conversation id");const file=path.join(root,"workspaces",workspace,"conversations",`${id}.json`);this.assertConversationFile(file);const value=ConversationSchema.parse(JSON.parse(readSecure(file)));if(value.id!==id||value.workspaceId!==workspace)throw new Error("conversation workspace scope mismatch");return value;}
+  private readFrom(root:string,workspace:string,id:string):Conversation{assertId(id,"conversation id");const file=path.join(root,"workspaces",workspace,"conversations",`${id}.json`);this.assertConversationFile(file);const value=parseStoredConversation(JSON.parse(readSecure(file)));if(value.id!==id||value.workspaceId!==workspace)throw new Error("conversation workspace scope mismatch");return value;}
 }

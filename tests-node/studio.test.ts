@@ -1052,7 +1052,6 @@ test("Studio server deletes only the selected AgentMesh run or call directory", 
       cwd: workspace,
       agentId: "reviewer",
       adapter: "command",
-      purpose: "review",
       promptSource: "inline",
       promptContent: "linked call",
     });
@@ -1066,7 +1065,6 @@ test("Studio server deletes only the selected AgentMesh run or call directory", 
       cwd: workspace,
       agentId: "worker",
       adapter: "command",
-      purpose: "general",
       promptSource: "inline",
       promptContent: "delete this call record only",
     });
@@ -1272,7 +1270,6 @@ test("Studio server exposes read-only direct call index and details", async () =
     agentId: "caller",
     adapter: "command",
     model: "gpt-test",
-    purpose: "review",
     promptSource: "inline",
     promptContent: "Summarize the API contract.",
   });
@@ -1314,7 +1311,6 @@ test("Studio server exposes read-only direct call index and details", async () =
     cwd: workspace,
     agentId: "slow-agent",
     adapter: "command",
-    purpose: "general",
     promptSource: "inline",
     promptContent: "still running",
   });
@@ -1330,7 +1326,6 @@ test("Studio server exposes read-only direct call index and details", async () =
     cwd: workspace,
     agentId: "future-agent",
     adapter: "command",
-    purpose: "general",
     promptSource: "inline",
     promptContent: "future schema",
   });
@@ -1350,7 +1345,6 @@ test("Studio server exposes read-only direct call index and details", async () =
     cwd: workspace,
     agentId: "file-agent",
     adapter: "command",
-    purpose: "general",
     promptSource: "inline",
     promptContent: "write an external output",
   });
@@ -1495,7 +1489,6 @@ test("Studio server aggregates direct calls from registered workspaces", async (
       cwd: currentWorkspace,
       agentId: "current-agent",
       adapter: "command",
-      purpose: "review",
       promptSource: "inline",
       promptContent: "current prompt",
       createdAt: "2026-06-10T08:00:00.000Z",
@@ -1516,7 +1509,6 @@ test("Studio server aggregates direct calls from registered workspaces", async (
       cwd: remoteWorkspace,
       agentId: "remote-agent",
       adapter: "command",
-      purpose: "review",
       promptSource: "inline",
       promptContent: "remote prompt",
       createdAt: "2026-06-10T09:00:00.000Z",
@@ -1581,7 +1573,6 @@ test("Studio exposes call history as read-only and cannot decide call results", 
     cwd: workspace,
     agentId: "reviewer",
     adapter: "command",
-    purpose: "review",
     promptSource: "inline",
     promptContent: "review this",
   });
@@ -2070,11 +2061,14 @@ test("Studio server exposes runtime-backed agent lifecycle endpoints", async () 
   test.after(() => server.close());
 
   const agents = await fetchJson(`${url}/api/v1/agents`) as {
-    agents: Array<{ id: string; status: string }>;
+    agents: Array<{ id: string; status: string; command?: string; args?: string[]; env?: string[] }>;
   };
-  assert.ok(
-    agents.agents.map((agent) => `${agent.id}:${agent.status}`).includes("studio-agent:enabled"),
-  );
+  assert.ok(agents.agents.some((agent) => agent.id === "studio-agent"));
+  assert.equal("status" in agents.agents[0], false);
+  const studioAgent = agents.agents.find((agent) => agent.id === "studio-agent");
+  assert.equal(studioAgent?.command, process.execPath);
+  assert.deepEqual(studioAgent?.args, ["--version"]);
+  assert.deepEqual(studioAgent?.env, []);
 
   const knownModelsResponse = await fetch(`${url}/api/v1/agents/models?adapter=command`);
   assert.equal(knownModelsResponse.status, 200);
@@ -2151,23 +2145,6 @@ test("Studio server exposes runtime-backed agent lifecycle endpoints", async () 
   assert.match(updatedConfig, /model = "local-model-updated"/);
   assert.doesNotMatch(updatedConfig, /\[agents\.renamed-studio-agent\]/);
   assert.doesNotMatch(updatedConfig, /\[agents\.studio-agent\][\s\S]*capabilities =/);
-
-  const disabled = await postJson(`${url}/api/v1/agents/studio-agent/disable`, {}) as { operation_id: string; command: string[]; status: string; stdout: string };
-  assert.equal(disabled.status, "succeeded");
-  assert.deepEqual(disabled.command, [
-    "runtime",
-    "agents",
-    "disable",
-    "studio-agent",
-  ]);
-  assert.match(disabled.stdout, /Disabled agent: studio-agent/);
-
-  const operation = await fetchJson(`${url}/api/v1/agents/operations/${disabled.operation_id}`) as {
-    operation_id: string;
-    status: string;
-  };
-  assert.equal(operation.operation_id, disabled.operation_id);
-  assert.equal(operation.status, "succeeded");
 
   const removed = await fetch(`${url}/api/v1/agents/studio-agent`, {
     method: "DELETE",

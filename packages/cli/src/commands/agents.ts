@@ -1,16 +1,16 @@
+import { CONTEXT_LEVELS, type ContextLevel } from "@agentmesh/core";
 import { listAdapters } from "@agentmesh/runtime/src/adapters.js";
 import {
   createAgentRegistration,
   deleteAgentRegistration,
-  setAgentRegistrationEnabled,
   updateAgentRegistration,
   type AgentLifecycleRuntimeResult,
 } from "@agentmesh/runtime/src/agents/lifecycle.js";
 import { listAgents as listSdkAgents } from "@agentmesh/sdk";
 import { optionalInteger, optionValue, positionalArgs } from "../flags.js";
 
-const AGENTS_ADD_USAGE = "usage: agentmesh agents add --adapter <adapter> --model <model-or-alias> [--timeout-seconds <n>] [--lean-context on|off] [--skip-verify]";
-const AGENTS_UPDATE_USAGE = "usage: agentmesh agents update <agent-id> [--adapter <adapter>] [--model <model-or-alias>] [--timeout-seconds <n>] [--lean-context on|off] [--skip-verify] [--reasoning-effort <value>] [--label <label>]";
+const AGENTS_ADD_USAGE = "usage: agentmesh agents add --adapter <adapter> --model <model-or-alias> [--timeout-seconds <n>] [--context-level full|skills|lean] [--skip-verify]";
+const AGENTS_UPDATE_USAGE = "usage: agentmesh agents update <agent-id> [--adapter <adapter>] [--model <model-or-alias>] [--timeout-seconds <n>] [--context-level full|skills|lean] [--skip-verify] [--reasoning-effort <value>] [--label <label>]";
 
 export function agentsList(args: string[], configPath?: string): number {
   const json = args.includes("--json");
@@ -25,16 +25,14 @@ export function agentsList(args: string[], configPath?: string): number {
     return 0;
   }
   for (const agent of sortedAgents) {
-    const details = [`status=${agent.status}`];
+    const details: string[] = [];
     if (agent.model) {
       details.push(`model=${agent.model}`);
     }
     if (agent.reasoning_effort) {
       details.push(`reasoning=${agent.reasoning_effort}`);
     }
-    if (agent.lean_context) {
-      details.push("lean_context=on");
-    }
+    details.push(`context=${agent.context_level ?? "full"}`);
     console.log(`${agent.id}\t${agent.label}\t${details.join("\t")}`);
   }
   return 0;
@@ -60,7 +58,6 @@ export function agentsShow(args: string[], configPath?: string): number {
   console.log(`id=${agent.id}`);
   console.log(`label=${agent.label}`);
   console.log(`adapter=${agent.adapter}`);
-  console.log(`status=${agent.status}`);
   return 0;
 }
 
@@ -79,8 +76,8 @@ export function agentsAdd(args: string[], configPath?: string): number {
     console.error(AGENTS_ADD_USAGE);
     return 2;
   }
-  const leanContext = leanContextOption(args);
-  if (leanContext === null) {
+  const contextLevel = contextLevelOption(args);
+  if (contextLevel === null) {
     console.error(AGENTS_ADD_USAGE);
     return 2;
   }
@@ -90,16 +87,16 @@ export function agentsAdd(args: string[], configPath?: string): number {
     label: optionValue(args, "--label"),
     reasoningEffort: optionValue(args, "--reasoning-effort"),
     timeoutSeconds: optionalInteger(args, "--timeout-seconds"),
-    ...(leanContext === undefined ? {} : { leanContext }),
+    ...(contextLevel === undefined ? {} : { contextLevel }),
     skipVerify: args.includes("--skip-verify"),
   }, { configPath, cwd: process.cwd() }));
 }
 
-/** `--lean-context on|off`; undefined when absent, null when the value is invalid. */
-function leanContextOption(args: string[]): boolean | undefined | null {
-  const value = optionValue(args, "--lean-context");
-  if (value === undefined) return args.includes("--lean-context") ? null : undefined;
-  return value === "on" ? true : value === "off" ? false : null;
+/** `--context-level full|skills|lean`; undefined when absent, null when invalid. */
+function contextLevelOption(args: string[]): ContextLevel | undefined | null {
+  const value = optionValue(args, "--context-level");
+  if (value === undefined) return args.includes("--context-level") ? null : undefined;
+  return (CONTEXT_LEVELS as readonly string[]).includes(value) ? value as ContextLevel : null;
 }
 
 export function agentsUpdate(args: string[], configPath?: string): number {
@@ -108,8 +105,8 @@ export function agentsUpdate(args: string[], configPath?: string): number {
   }
   const positional = positionalArgs(args);
   const agentId = positional[0];
-  const leanContext = leanContextOption(args);
-  if (!agentId || positional.length !== 1 || leanContext === null) {
+  const contextLevel = contextLevelOption(args);
+  if (!agentId || positional.length !== 1 || contextLevel === null) {
     console.error(AGENTS_UPDATE_USAGE);
     return 2;
   }
@@ -119,7 +116,7 @@ export function agentsUpdate(args: string[], configPath?: string): number {
     ...(optionValue(args, "--label") ? { label: optionValue(args, "--label") } : {}),
     ...(optionValue(args, "--reasoning-effort") ? { reasoningEffort: optionValue(args, "--reasoning-effort") } : {}),
     ...(optionalInteger(args, "--timeout-seconds") !== undefined ? { timeoutSeconds: optionalInteger(args, "--timeout-seconds") } : {}),
-    ...(leanContext === undefined ? {} : { leanContext }),
+    ...(contextLevel === undefined ? {} : { contextLevel }),
     skipVerify: args.includes("--skip-verify"),
   }, { configPath, cwd: process.cwd() }));
 }
@@ -137,14 +134,6 @@ export function agentsRemove(args: string[]): number {
   return printLifecycleResult(deleteAgentRegistration(agentId, { cwd: process.cwd() }));
 }
 
-export function agentsEnable(args: string[]): number {
-  return setAgentEnabled(args, true, "enable");
-}
-
-export function agentsDisable(args: string[]): number {
-  return setAgentEnabled(args, false, "disable");
-}
-
 export function adaptersList(args: string[]): number {
   if (args.length !== 0) {
     console.error("usage: agentmesh adapters list");
@@ -154,19 +143,6 @@ export function adaptersList(args: string[]): number {
     console.log(`${adapter.name}\t${adapter.description}`);
   }
   return 0;
-}
-
-function setAgentEnabled(args: string[], enabled: boolean, command: "enable" | "disable"): number {
-  if (rejectScope(args)) {
-    return 2;
-  }
-  const positional = positionalArgs(args);
-  const agentId = positional[0];
-  if (!agentId || positional.length !== 1) {
-    console.error(`usage: agentmesh agents ${command} <agent-id>`);
-    return 2;
-  }
-  return printLifecycleResult(setAgentRegistrationEnabled(agentId, enabled, { cwd: process.cwd() }));
 }
 
 function rejectScope(args: string[]): boolean {

@@ -1,8 +1,8 @@
+import { contextLevelOrDefault, type ContextLevel } from "@agentmesh/core";
 import { listAgents as listSdkAgents } from "@agentmesh/sdk";
 import {
   createAgentRegistration,
   deleteAgentRegistration,
-  setAgentRegistrationEnabled,
   updateAgentRegistration,
   type AgentLifecycleRuntimeResult,
 } from "@agentmesh/runtime/src/agents/lifecycle.js";
@@ -17,11 +17,12 @@ export interface StudioAgentSummary {
   id: string;
   label: string;
   adapter: string;
-  status: "enabled" | "disabled";
-  disabled: boolean;
+  command: string;
+  args: string[];
+  env: string[];
   model?: string;
   reasoning_effort?: string;
-  lean_context?: boolean;
+  context_level?: ContextLevel;
   source_layer?: string;
   source_path?: string;
 }
@@ -39,7 +40,7 @@ export interface StudioAgentModelListPayload {
   reason?: string;
 }
 
-export type StudioAgentLifecycleAction = "create" | "update" | "delete" | "enable" | "disable";
+export type StudioAgentLifecycleAction = "create" | "update" | "delete";
 
 export interface StudioAgentCreateRequest {
   adapter: string;
@@ -47,7 +48,7 @@ export interface StudioAgentCreateRequest {
   label?: string;
   reasoning_effort?: string;
   timeout_seconds?: number;
-  lean_context?: boolean;
+  context_level?: ContextLevel;
   command?: string;
   args?: string[];
   env?: string[];
@@ -59,7 +60,7 @@ export interface StudioAgentUpdateRequest {
   label?: string;
   reasoning_effort?: string;
   timeout_seconds?: number;
-  lean_context?: boolean;
+  context_level?: ContextLevel;
   command?: string;
   args?: string[];
   env?: string[];
@@ -241,8 +242,8 @@ export function studioAgentLifecycleCommand(
       }
       command.push("--timeout-seconds", String(create.timeout_seconds));
     }
-    if (create.lean_context !== undefined) {
-      command.push("--lean-context", create.lean_context ? "on" : "off");
+    if (create.context_level !== undefined) {
+      command.push("--context-level", safeToken(create.context_level, "context_level"));
     }
     if (create.command) {
       command.push("--command", safeValue(create.command, "command"));
@@ -282,8 +283,8 @@ export function studioAgentLifecycleCommand(
       }
       command.push("--timeout-seconds", String(update.timeout_seconds));
     }
-    if (update.lean_context !== undefined) {
-      command.push("--lean-context", update.lean_context ? "on" : "off");
+    if (update.context_level !== undefined) {
+      command.push("--context-level", safeToken(update.context_level, "context_level"));
     }
     if (update.command) {
       command.push("--command", safeValue(update.command, "command"));
@@ -300,7 +301,7 @@ export function studioAgentLifecycleCommand(
   if (request.action === "delete") {
     return withConfigTrace(["runtime", "agents", "remove", agentId], options);
   }
-  return withConfigTrace(["runtime", "agents", request.action, agentId], options);
+  throw new Error(`unsupported agent lifecycle action: ${String(request.action)}`);
 }
 
 function runRuntimeAgentLifecycle(
@@ -323,7 +324,7 @@ function runRuntimeAgentLifecycle(
       label: create.label,
       reasoningEffort: create.reasoning_effort,
       timeoutSeconds: create.timeout_seconds,
-      leanContext: create.lean_context,
+      contextLevel: create.context_level,
       command: create.command,
       args: create.args,
       env: create.env,
@@ -341,7 +342,7 @@ function runRuntimeAgentLifecycle(
       label: update.label,
       reasoningEffort: update.reasoning_effort,
       timeoutSeconds: update.timeout_seconds,
-      leanContext: update.lean_context,
+      contextLevel: update.context_level,
       command: update.command,
       args: update.args,
       env: update.env,
@@ -350,7 +351,7 @@ function runRuntimeAgentLifecycle(
   if (request.action === "delete") {
     return deleteAgentRegistration(agentId, runtimeOptions);
   }
-  return setAgentRegistrationEnabled(agentId, request.action === "enable", runtimeOptions);
+  throw new Error(`unsupported agent lifecycle action: ${String(request.action)}`);
 }
 
 function withConfigTrace(command: string[], options: StudioAgentLifecycleOptions): string[] {
@@ -417,16 +418,16 @@ function studioAgentSummary(value: unknown): StudioAgentSummary | undefined {
   if (!id || !label || !adapter) {
     return undefined;
   }
-  const disabled = value.disabled === true || stringValue(value.status) === "disabled";
   return {
     id,
     label,
     adapter,
-    status: disabled ? "disabled" : "enabled",
-    disabled,
+    command: stringValue(value.command) ?? adapter,
+    args: stringArray(value.args),
+    env: stringArray(value.env),
     ...(stringValue(value.model) ? { model: stringValue(value.model) } : {}),
     ...(stringValue(value.reasoning_effort) ? { reasoning_effort: stringValue(value.reasoning_effort) } : {}),
-    ...(value.lean_context === true ? { lean_context: true } : {}),
+    context_level: contextLevelOrDefault(value.context_level),
     ...(stringValue(value.source_layer) ? { source_layer: stringValue(value.source_layer) } : {}),
     ...(stringValue(value.source_path) ? { source_path: stringValue(value.source_path) } : {}),
   };

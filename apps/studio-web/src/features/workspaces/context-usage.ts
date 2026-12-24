@@ -1,19 +1,24 @@
 import type { ConversationView } from "@agentmesh/sdk";
 
 export type TurnUsage = { inputTokens: number; cachedTokens?: number; outputTokens?: number; contextWindow?: number; spentInputTokens?: number; spentOutputTokens?: number };
-type TurnLike = { participantId: string; usage?: TurnUsage; state?: string; executionId?: string };
+type TurnProfile = { toolId: string; model: string };
+type TurnLike = { participantId: string; usage?: TurnUsage; state?: string; executionId?: string; profile?: TurnProfile };
 
 /** Turns are part of the view the service returns; the SDK type leaves them out. */
 export const conversationTurns = (conversation: ConversationView): TurnLike[] =>
   (conversation as ConversationView & { turns?: TurnLike[] }).turns ?? [];
 
 export function latestUsage(conversation: ConversationView, participantId: string): TurnUsage | undefined {
-  const usages = conversationTurns(conversation).filter(turn => turn.participantId === participantId && turn.usage).map(turn => turn.usage!);
-  const latest = usages.at(-1);
-  if (!latest) return undefined;
+  const turns = conversationTurns(conversation).filter(turn => turn.participantId === participantId && turn.usage);
+  const latestTurn = turns.at(-1);
+  const latest = latestTurn?.usage;
+  if (!latest || !latestTurn) return undefined;
   if (latest.contextWindow) return latest;
-  // A live report does not know the window; the member's model has not changed, so keep the last one seen.
-  const window = [...usages].reverse().find(usage => usage.contextWindow)?.contextWindow;
+  // A live report does not know the window. Only an earlier turn frozen with the same tool/model can supply it.
+  const profile = latestTurn.profile;
+  const window = profile
+    ? [...turns.slice(0, -1)].reverse().find(turn => turn.usage?.contextWindow && turn.profile?.toolId === profile.toolId && turn.profile.model === profile.model)?.usage?.contextWindow
+    : undefined;
   return window ? { ...latest, contextWindow: window } : latest;
 }
 
@@ -63,10 +68,20 @@ export function activeContextUsage(conversation: ConversationView, preferredIds:
 
 export const formatTokens = (value: number) => value < 1000 ? String(value) : value < 1_000_000 ? `${(value / 1000).toFixed(1).replace(/\.0$/, "")}K` : `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
 
-/** "36.5K / 1M（4%）" when the tool reports its window, else just the token count. */
+/** The reported window and observed input can disagree after a provider/model metadata mismatch. */
+export function contextUsageState(usage: TurnUsage): { percent?: number; inconsistent: boolean } {
+  const window = usage.contextWindow;
+  if (!window || window <= 0) return { inconsistent: false };
+  if (usage.inputTokens > window) return { inconsistent: true };
+  return { percent: Math.min(100, Math.round(usage.inputTokens / window * 100)), inconsistent: false };
+}
+
+/** "36.5K / 1M（4%）"; an impossible input/window pair is reported as inconsistent instead of a fake 100%. */
 export function contextLabel(usage: TurnUsage): string {
   const window = usage.contextWindow;
-  return window && window > 0 ? `${formatTokens(usage.inputTokens)} / ${formatTokens(window)}（${Math.min(100, Math.round(usage.inputTokens / window * 100))}%）` : formatTokens(usage.inputTokens);
+  if (!window || window <= 0) return formatTokens(usage.inputTokens);
+  const state = contextUsageState(usage);
+  return `${formatTokens(usage.inputTokens)} / ${formatTokens(window)}（${state.inconsistent ? "窗口值异常" : `${state.percent}%`}）`;
 }
 
 /** What a set of turns consumed. `missing` counts finished turns whose spend is unknown or only half known (input without output),

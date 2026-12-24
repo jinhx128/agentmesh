@@ -644,8 +644,8 @@ test("Studio silver components map update and status semantics", () => {
   assert.match(workspaceCss, /\.settings-manual-page\s*\{[^}]*max-width:\s*860px/s);
   assert.match(workspaceCss, /\.general-setting-row\s*\{[^}]*min-height:\s*60px/s);
   assert.match(workspaceCss, /\.settings-section-toolbar\s*\{[^}]*justify-content:\s*space-between/s);
-  assert.match(workspaceCss, /\.workspace-rail-update-dot\s*\{[^}]*background:\s*var\(--mantine-color-red-6\)/s);
-  assert.match(workspaceCss, /\.settings-update-dot\s*\{[^}]*background:\s*var\(--mantine-color-red-6\)/s);
+  assert.match(workspaceCss, /\.workspace-rail-update-dot\s*\{[^}]*background:\s*var\(--studio-info-6\)/s);
+  assert.match(workspaceCss, /\.settings-update-dot\s*\{[^}]*background:\s*var\(--studio-info-6\)/s);
   assert.match(workspaceClientSource, /onUpdateAvailableChange=\{setSettingsUpdateAvailable\}/);
   assert.match(workspaceClientSource, /checkDesktopAppUpdate\(\)/);
   assert.match(readFileSync("apps/studio-web/src/features/workspaces/WorkspaceSettingsView.tsx", "utf8"), /if \(updateStatusSettled\) onUpdateAvailableChange\?\.\(updateAvailable\)/);
@@ -808,10 +808,10 @@ test("Catalog view renders Mantine tabs, cards, diagnostics and states", () => {
   assert.match(loadedWithLifecycle, /Codex GPT-5\.5<\/p><p[^>]*>codex · gpt-5\.5/);
   assert.doesNotMatch(loadedWithLifecycle, /<p[^>]*>codex-gpt-5-5<\/p><p[^>]*>Codex GPT-5\.5 · codex/);
   assert.match(loadedWithLifecycle, /data-agent-action="edit"/);
-  assert.match(loadedWithLifecycle, /data-agent-action="disable"/);
+  assert.doesNotMatch(loadedWithLifecycle, /data-agent-action="(?:enable|disable)"/);
   assert.match(loadedWithLifecycle, /data-agent-action="delete"/);
   assert.match(loadedWithLifecycle, />编辑</);
-  assert.match(loadedWithLifecycle, />停用</);
+  assert.doesNotMatch(loadedWithLifecycle, />停用<|>已启用</);
   assert.doesNotMatch(loadedWithLifecycle, /Codex GPT-5\.5 · codex</);
   assert.doesNotMatch(loadedWithLifecycle, /计划, 执行, 审查|plan, execute, review/);
   assert.ok(loadedWithLifecycle.indexOf("创建 Agent") < loadedWithLifecycle.indexOf("Codex GPT-5.5"));
@@ -1307,6 +1307,17 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.match(editModal, /data-studio-section="agent-edit-model-select"/);
   assert.doesNotMatch(editModal, /<input[^>]*data-studio-section="agent-edit-model-select"[^>]*disabled=""/);
   assert.match(editModal, /data-studio-section="agent-edit-reasoning-select"/);
+  assert.match(editModal, /data-studio-section="agent-edit-context-level"/);
+  const editSource = agentLifecycleSource.slice(agentLifecycleSource.indexOf("export function AgentEditForm"));
+  assert.match(editSource, /<div className=\{selectedTool\.supportsReasoning \? "agent-create-field-grid"[^>]*>[\s\S]*agent-edit-reasoning-select[\s\S]*<ContextLevelSelect section="agent-edit-context-level"[\s\S]*?<\/div>/, "reasoning effort and context loading share one half/half row");
+  const createSource = agentLifecycleSource.slice(agentLifecycleSource.indexOf('data-studio-section="agent-create-modal"'), agentLifecycleSource.indexOf("<AgentEditModal"));
+  assert.match(createSource, /<TextInput[\s\S]*data-studio-section="agent-create-name-field"/, "create keeps the name field first");
+  assert.match(createSource, /<div className="agent-create-field-grid">[\s\S]*agent-create-tool-select[\s\S]*agent-create-model-select[\s\S]*<\/div>/, "tool and model share one half/half row");
+  assert.match(createSource, /<div className=\{selectedTool\.supportsReasoning \? "agent-create-field-grid"[^>]*>[\s\S]*agent-create-reasoning-select[\s\S]*<ContextLevelSelect section="agent-create-context-level"[\s\S]*?<\/div>/, "reasoning effort and context loading share one half/half row");
+  assert.match(editModal, /agent-context-level-label[^>]*>上下文加载[\s\S]*?help-hint/);
+  assert.match(agentLifecycleSource, /function changeTool[\s\S]*?setContextLevel\(current => contextLevelForAdapter\(current, nextToolId, "direct"\)\)/, "changing the create adapter keeps the context level valid");
+  assert.equal((agentLifecycleSource.match(/<ContextLevelSelect/g) ?? []).length, 2, "create and edit share the three-level context selector");
+  assert.doesNotMatch(agentLifecycleSource, /LeanContext|lean_context/);
   assert.doesNotMatch(editModal, /agent-edit-capabilities-select|>能力</);
   assert.match(editModal, /claude-code-cli/);
   const editModalWithoutModels = renderAgentEditModalWithoutModels();
@@ -1538,7 +1549,6 @@ test("Studio API clients keep App Server endpoint contracts", async () => {
   await updateStudioAdvancedSettings(client, { run_defaults: { retry_attempts: 2 } });
   await loadStudioAgents(client);
   await loadStudioAgentModels(client, "claude-code-cli");
-  await submitStudioAgentLifecycleOperation(client, { action: "disable", agentId: "codex-gpt-5-5" });
   await submitStudioAgentLifecycleOperation(client, {
     action: "update",
     agentId: "codex-gpt-5-5",
@@ -1573,7 +1583,6 @@ test("Studio API clients keep App Server endpoint contracts", async () => {
     "PUT /api/v1/settings/advanced",
     "GET /api/v1/agents",
     "GET /api/v1/agents/models",
-    "POST /api/v1/agents/codex-gpt-5-5/disable",
     "PUT /api/v1/agents/codex-gpt-5-5",
     "POST /api/v1/workflows",
     "PUT /api/v1/workflows/w-custom",
@@ -2128,7 +2137,6 @@ function studioCallSummaryFixture(): StudioCallSummary {
     agent_id: "reviewer",
     adapter: "codex",
     model: "gpt-5.5",
-    purpose: "review",
     status: "failed",
     cwd: "/workspace/project",
     created_at: "2026-05-18T07:00:00.000Z",
@@ -2162,7 +2170,6 @@ function studioCallSummaryFixture(): StudioCallSummary {
     related_call_ids: [],
     tokens_in: 100,
     tokens_out: 200,
-    cost_estimate_usd: 0.02,
     result_status: "unprocessed",
     comparison_group_id: null,
     replaced_by_call_id: null,
@@ -2383,8 +2390,9 @@ function studioAgentsFixture(): StudioAgentSummary[] {
       id: "codex-gpt-5-5",
       label: "Codex GPT-5.5",
       adapter: "codex",
-      status: "enabled",
-      disabled: false,
+      command: "codex",
+      args: ["exec", "--skip-git-repo-check"],
+      env: [],
       model: "gpt-5.5",
       source_layer: "user",
     },
@@ -2507,9 +2515,6 @@ function apiPayloadFor(pathname: string): unknown {
   if (pathname === "/api/v1/agents/models") {
     return agentModelsFixture();
   }
-  if (pathname === "/api/v1/agents/codex-gpt-5-5/disable") {
-    return agentOperationFixture();
-  }
   if (pathname === "/api/v1/agents/codex-gpt-5-5") {
     return agentOperationFixture();
   }
@@ -2574,11 +2579,11 @@ test("settings header follows the selected tab", () => {
 test("recent updates expose concise release entries and link to the latest GitHub release", () => {
   assert.equal(recentReleaseUrl("1.0.14"), "https://github.com/jinhx128/agentmesh/releases#release-v1.0.14");
   assert.ok(RECENT_UPDATES.length >= 3);
-  assert.deepEqual(RECENT_UPDATES.slice(0, 3).map(release => release.version), ["2.1.2", "2.1.1", "2.1.0"]);
+  assert.deepEqual(RECENT_UPDATES.slice(0, 3).map(release => release.version), ["2.1.4", "2.1.3", "2.1.2"]);
   assert.ok(RECENT_UPDATES[1]?.items.length);
   assert.equal(recentReleaseUrl("2.0.0"), "https://github.com/jinhx128/agentmesh/releases#release-v2.0.0");
   assert.equal(recentReleaseUrl("2.1.0"), "https://github.com/jinhx128/agentmesh/releases#release-v2.1.0");
-  const html = renderStudioElement(React.createElement(RecentUpdatesButton, { latestVersion: "2.1.2" }));
+  const html = renderStudioElement(React.createElement(RecentUpdatesButton, { latestVersion: "2.1.4" }));
   assert.match(html, /更新日志/);
   const source = readFileSync("apps/studio-web/src/features/settings/RecentUpdatesButton.tsx", "utf8");
   assert.match(source, /#release-v/);
@@ -2592,8 +2597,6 @@ test("question hint affordances use the pointer cursor", () => {
   const css = readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8");
   assert.match(css, /\.help-hint\s*\{[^}]*cursor:\s*pointer/);
   assert.doesNotMatch(css, /\.help-hint\s*\{[^}]*cursor:\s*help/);
-  assert.match(css, /\.member-settings-help-icon\{[^}]*cursor:pointer/);
-  assert.doesNotMatch(css, /\.member-settings-help-icon\{[^}]*cursor:help/);
   assert.match(readFileSync("apps/studio-web/src/features/settings/SettingsAboutPanel.tsx", "utf8"), /cursor: "pointer"/);
   assert.match(readFileSync("apps/studio-web/src/features/settings/AdvancedSettingsPanel.tsx", "utf8"), /cursor: "pointer"/);
   const helpSource = readFileSync("apps/studio-web/src/features/workspaces/HelpHint.tsx", "utf8");
@@ -2602,7 +2605,6 @@ test("question hint affordances use the pointer cursor", () => {
   assert.match(css, /\.help-tooltip\s*\{[^}]*--tooltip-bg:\s*#fff/);
   assert.match(css, /\.help-tooltip\s*\{[^}]*border:\s*1px solid var\(--studio-n-3\)/);
   for (const file of [
-    "apps/studio-web/src/features/workspaces/SessionPermissions.tsx",
     "apps/studio-web/src/features/settings/SettingsAboutPanel.tsx",
     "apps/studio-web/src/features/settings/AdvancedSettingsPanel.tsx",
   ]) {

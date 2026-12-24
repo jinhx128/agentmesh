@@ -17,9 +17,12 @@ import {
   MAX_FANOUT_AGENTS,
   MAX_INVOCATION_TIMEOUT_SECONDS,
   MIN_INVOCATION_TIMEOUT_SECONDS,
+  ContextLevelSchema,
+  isContextLevelSupported,
   StageTypeSchema,
   type StageType,
 } from "@agentmesh/core";
+import { normalizeRuntimeAdapterId } from "./adapters/registry.js";
 import { isValidMcpServerId } from "./mcp/resource.js";
 import { parseTomlDocument, stringifyTomlInlineValue } from "./toml.js";
 
@@ -218,6 +221,7 @@ export function loadConfigWithSources(
       executionPolicySources,
     });
   }
+  normalizeAgentCompatibility(merged.agents);
   validateMcpServers(merged);
   validateContextPolicy(merged.context_policy);
   validateReviewPolicies(merged.review_policy);
@@ -1217,8 +1221,7 @@ function validateAgents(agents: Record<string, Record<string, unknown>>): void {
       "prompt_arg",
       "output_file_arg",
       "stdin",
-      "lean_context",
-      "disabled",
+      "context_level",
       "context_mode",
     ]);
     const reasoningEffort = agent.reasoning_effort;
@@ -1228,16 +1231,29 @@ function validateAgents(agents: Record<string, Record<string, unknown>>): void {
     ) {
       throw new Error(`agents.${agentId}.reasoning_effort must be one of: ${[...REASONING_EFFORTS].join(", ")}`);
     }
-    if (agent.disabled !== undefined && typeof agent.disabled !== "boolean") {
-      throw new Error(`agents.${agentId}.disabled must be a boolean`);
-    }
-    if (agent.lean_context !== undefined && typeof agent.lean_context !== "boolean") {
-      throw new Error(`agents.${agentId}.lean_context must be a boolean`);
+    if (agent.context_level !== undefined && !ContextLevelSchema.safeParse(agent.context_level).success) {
+      throw new Error(`agents.${agentId}.context_level must be one of: full, skills, lean`);
     }
     validateInvocationTimeout(
       `agents.${agentId}.timeout_seconds`,
       numberValue(agent.timeout_seconds, `agents.${agentId}.timeout_seconds`),
     );
+  }
+}
+
+/** Reads the pre-2.1.4 Agent fields once and drops them before validation. */
+function normalizeAgentCompatibility(agents: Record<string, Record<string, unknown>>): void {
+  for (const [agentId, agent] of Object.entries(agents)) {
+    const legacyLean = agent.lean_context;
+    const { lean_context: _leanContext, disabled: _disabled, ...normalized } = agent;
+    if (normalized.context_level === undefined) {
+      if (legacyLean !== undefined && typeof legacyLean !== "boolean") {
+        throw new Error(`agents.${agentId}.lean_context must be a boolean`);
+      }
+      const adapter = typeof normalized.adapter === "string" ? normalizeRuntimeAdapterId(normalized.adapter) : "command";
+      normalized.context_level = legacyLean === true && isContextLevelSupported(adapter, "direct", "lean") ? "lean" : "full";
+    }
+    agents[agentId] = normalized;
   }
 }
 
@@ -1397,9 +1413,6 @@ function validateConfiguredAgentList(input: {
     const agent = config.agents[agentId];
     if (!agent) {
       throw new Error(`${label} references unknown agent: ${agentId}`);
-    }
-    if (agent.disabled === true) {
-      throw new Error(`${label} references disabled agent: ${agentId}`);
     }
   }
 }

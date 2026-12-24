@@ -127,8 +127,8 @@ agentmesh call --agent <agent-id> --prompt-file /absolute/question.md --title "æ
   the boundary section above instead.
 
 - Keep prompt material in this stable order: assigned role and expected answer, shared task and constraints, objective evidence, then only the changes needed for this turn. Put request IDs, timestamps, titles and temporary paths in AgentMesh metadata rather than in the repeated prompt body.
-- For a bounded analysis, use `--context lean` when the configured Agent supports lean loading. Do not request `minimal` unless the current adapter explicitly advertises it; an unsupported profile must fail before the provider starts.
-- A review that depends on an earlier answer must identify that specific AgentMesh Call. A request for a fresh or independent view must not inherit earlier conclusions. At 2.1.3 the CLI still rejects `--session` and `--resume`; use a new recorded Call until native continuation passes its separate capability and isolation gates.
+- Context levels are `full`, `skills`, and `lean`: `full` loads the CLI defaults including instructions, Skills, plugins, MCP, hooks, and the complete tool set, `skills` keeps instructions and Skills while turning off plugins, MCP, hooks, and other optional extensions, and `lean` also turns off Skills. Use the lowest level that preserves what the task needs. The configured Agent stores its default as `context_level`; an explicit `--context` only overrides that Call. If an adapter cannot enforce the requested level, it rejects the Call instead of silently falling back.
+- A review that depends on an earlier answer must identify that specific AgentMesh Call. A request for a fresh or independent view must not inherit earlier conclusions. At 2.1.4 the CLI still rejects `--session` and `--resume`; use a new recorded Call until native continuation passes its separate capability and isolation gates.
 
 ## Direct Call Result Ownership
 

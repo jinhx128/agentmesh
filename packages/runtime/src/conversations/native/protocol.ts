@@ -1,4 +1,4 @@
-import type { ConversationPermissionMode, ConversationToolCall } from "@agentmesh/core";
+import type { ContextLevel, ConversationPermissionMode, ConversationToolCall } from "@agentmesh/core";
 import type { ConversationImage } from "../image-input.js";
 
 /**
@@ -14,8 +14,12 @@ export interface WorkerStart {
   tool: NativeToolId;
   /** Resolved CLI executable. */
   command: string;
+  /** Extra Agent configuration arguments retained for this structured interface. */
+  args?: string[];
   model: string;
   effort: string;
+  /** Context amount frozen into the member's turn profile. */
+  contextLevel: ContextLevel;
   /** Real path of the directory the member works in. */
   cwd: string;
   /** The member's private state directory, when launched by the runner. */

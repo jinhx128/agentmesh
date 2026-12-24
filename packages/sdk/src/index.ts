@@ -19,6 +19,8 @@ import {
   deriveStageNodes,
   validateWorkflowDocument,
   type WorkflowFallbackConfig,
+  type ContextLevel,
+  contextLevelOrDefault,
   type WorkflowRequirement,
   type StageType,
   type PacketEvent,
@@ -125,7 +127,6 @@ interface DirectCallRecord {
   agent_id: string | null;
   adapter: string;
   model: string | null;
-  purpose: string;
   status: CallRecordStatus;
   cwd: string;
   created_at: string;
@@ -147,7 +148,6 @@ interface DirectCallRecord {
   related_call_ids: string[];
   tokens_in: number | null;
   tokens_out: number | null;
-  cost_estimate_usd: number | null;
   result_status: CallResultStatus;
   comparison_group_id: string | null;
   replaced_by_call_id: string | null;
@@ -202,9 +202,7 @@ export interface AgentMeshAgentSummary {
   prompt_arg?: string;
   output_file_arg?: string;
   stdin?: boolean;
-  lean_context?: boolean;
-  disabled: boolean;
-  status: "enabled" | "disabled";
+  context_level?: ContextLevel;
   source_layer?: ConfigLayerKind;
   source_path?: string;
 }
@@ -663,7 +661,7 @@ export function getWorkflow(
   const configuredAgents = listAgentsIfConfigured(options);
   const candidateAgents = Object.fromEntries(workflow.stageNodes.map((node) => [
     node.id,
-    configuredAgents.filter((agent) => !agent.disabled),
+    configuredAgents,
   ]));
   const agents = configuredAgents.filter((agent) => Object.values(candidateAgents).some((candidates) => candidates.some((candidate) => candidate.id === agent.id)));
   return {
@@ -1066,6 +1064,17 @@ function readRuntimeCallResultEvents(callDir: string): CallResultEvent[] {
     .map((line) => JSON.parse(line) as CallResultEvent);
 }
 
+const SUPPORTED_DIRECT_LEAN_ADAPTERS = new Set(["codex-cli", "claude-code-cli", "opencode-cli"]);
+
+function agentContextLevel(payload: Record<string, unknown>, adapter: string): ContextLevel {
+  if (payload.context_level !== undefined) return contextLevelOrDefault(payload.context_level);
+  if (payload.lean_context !== undefined) {
+    if (typeof payload.lean_context !== "boolean") throw new Error("agents.lean_context must be a boolean");
+    return payload.lean_context && SUPPORTED_DIRECT_LEAN_ADAPTERS.has(adapter) ? "lean" : "full";
+  }
+  return contextLevelOrDefault(undefined);
+}
+
 function agentSummary(
   id: string,
   payload: Record<string, unknown>,
@@ -1081,8 +1090,6 @@ function agentSummary(
     args: stringArray(payload.args, defaults.args),
     env: stringArray(payload.env),
     verification_status: "configured",
-    disabled: payload.disabled === true,
-    status: payload.disabled === true ? "disabled" : "enabled",
     ...(stringValue(payload.model) ? { model: stringValue(payload.model) } : {}),
     ...(stringValue(payload.reasoning_effort)
       ? { reasoning_effort: stringValue(payload.reasoning_effort) }
@@ -1095,7 +1102,7 @@ function agentSummary(
       ? { output_file_arg: stringValue(payload.output_file_arg) }
       : {}),
     ...(payload.stdin === true ? { stdin: true } : {}),
-    ...(payload.lean_context === true ? { lean_context: true } : {}),
+    context_level: agentContextLevel(payload, adapter),
     ...(source ? { source_layer: source.source, source_path: source.path } : {}),
   };
 }
@@ -1802,4 +1809,4 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export type { ConversationView, ConversationCommand, ConversationToolCall, ConversationApproval, ConversationQuestion, ConversationEvent, ConversationNotice, ConversationTimelineEntry, ConversationTimelinePage, Receipt, MessageEvidence, MessageExecution, ConversationExecutionRoot, ExecutionConfigure, ExecutionPreview, ExecutionApplied, ExecutionRootCommand, ExecutionRootResults, ExecutionRootStatus } from "./client.js";
+export type { ContextLevel, ConversationProfile, ConversationView, ConversationCommand, ConversationToolCall, ConversationApproval, ConversationQuestion, ConversationEvent, ConversationNotice, ConversationTimelineEntry, ConversationTimelinePage, Receipt, MessageEvidence, MessageExecution, ConversationExecutionRoot, ExecutionConfigure, ExecutionPreview, ExecutionApplied, ExecutionRootCommand, ExecutionRootResults, ExecutionRootStatus, CreateConversation } from "./client.js";

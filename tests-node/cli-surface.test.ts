@@ -713,6 +713,29 @@ test("agents add rejects the removed capability flag", () => {
   assert.equal(existsSync(userConfig(workspace)), false);
 });
 
+test("agents add and update select any of the three context levels and reject the removed boolean flag", () => {
+  const workspace = makeWorkspace();
+  test.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const binDir = path.join(workspace, "bin");
+  writeAiCliShim(binDir, "codex");
+  const env = { PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}` };
+  const add = runCli(workspace, ["agents", "add", "--adapter", "codex", "--model", "gpt55", "--context-level", "skills"], env);
+  assert.equal(add.status, 0, add.stderr);
+  const agentId = addedAgentId(add.stdout);
+  assert.match(readFileSync(userConfig(workspace), "utf-8"), /context_level = "skills"/);
+  const update = runCli(workspace, ["agents", "update", agentId, "--context-level", "lean"], env);
+  assert.equal(update.status, 0, update.stderr);
+  const updated = readFileSync(userConfig(workspace), "utf-8");
+  assert.match(updated, /context_level = "lean"/);
+  assert.doesNotMatch(updated, /lean_context/);
+  const invalid = runCli(workspace, ["agents", "add", "--adapter", "codex", "--model", "gpt55", "--context-level", "minimal"], env);
+  assert.equal(invalid.status, 2);
+  assert.match(invalid.stderr, /usage: agentmesh agents add/);
+  const removed = runCli(workspace, ["agents", "add", "--adapter", "codex", "--model", "gpt55", "--lean-context", "on"], env);
+  assert.equal(removed.status, 2);
+  assert.match(removed.stderr, /usage: agentmesh agents add/);
+});
+
 test("agents add rejects invalid static metadata before writing", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));

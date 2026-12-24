@@ -3,11 +3,12 @@ import { useEffect, useRef, useState } from "react";
 import type { ConversationCommand, ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
 import { SessionPermissionControl } from "./SessionPermissions.js";
-import { memberInitial, type MemberChoice } from "./model.js";
+import { memberInitial, memberProfile, type MemberChoice } from "./model.js";
 import { useToolCatalog } from "./useToolCatalog.js";
 import { MemberEditor } from "./NewConversation.js";
 import { conversationErrorMessage } from "./errors.js";
 import { ConversationErrorNotice } from "./ConversationErrorNotice.js";
+import { contextLevelLabel } from "../agents/context-level.js";
 interface Impact {
     revision: number;
     pendingMessageIds: string[];
@@ -20,19 +21,20 @@ type MemberView = ConversationView["participants"][number];
 /** Reopening settings shows the saved pending configuration, not the older active one. */
 export function memberSettingsProfile(member: MemberView | undefined): MemberChoice | undefined {
     const shown = member?.pendingConfig?.profile ?? member?.profile;
-    return shown ? { ...shown, name: member!.name } : undefined;
+    return shown ? { ...shown, name: member!.name, nameCustomized: true } : undefined;
 }
 
 /** Saving the shown (possibly pending) value is idempotent on the runtime. */
-export function memberConfigCommand(member: MemberView, profile: { toolId: string; model: string; reasoningEffort: string }): ConversationCommand {
+export function memberConfigCommand(member: MemberView, profile: MemberChoice): ConversationCommand {
+    const name = profile.name.trim();
     return { kind: "member.config", participantId: member.id, expectedEpoch: member.sessionEpoch,
-        profile: { toolId: profile.toolId, model: profile.model, reasoningEffort: profile.reasoningEffort } };
+        ...(name && name !== member.name ? { name } : {}), profile: memberProfile(profile) };
 }
 
 export function pendingMemberConfigText(member: MemberView | undefined): string | undefined {
     if (!member?.pendingConfig || !member.profile) return undefined;
     const effort = (value: string) => value === "none" ? "工具默认" : value;
-    return `已保存待应用：模型 ${member.pendingConfig.profile.model} · 思考强度 ${effort(member.pendingConfig.profile.reasoningEffort)}；当前生效：模型 ${member.profile.model} · 思考强度 ${effort(member.profile.reasoningEffort)}。`;
+    return `已保存待应用：模型 ${member.pendingConfig.profile.model} · 思考强度 ${effort(member.pendingConfig.profile.reasoningEffort)} · 上下文 ${contextLevelLabel(member.pendingConfig.profile.contextLevel)}；当前生效：模型 ${member.profile.model} · 思考强度 ${effort(member.profile.reasoningEffort)} · 上下文 ${contextLevelLabel(member.profile.contextLevel)}。`;
 }
 
 export function MemberSettingsDialog({ conversation, client, onCommand, participantId, intent = "settings", onClose }: {
@@ -123,16 +125,16 @@ export function MemberSettingsDialog({ conversation, client, onCommand, particip
         </div>
       </div>
       {error && <ConversationErrorNotice message={error}/>}
-      {profile && <><MemberEditor plain fixedTool member={profile} tools={tools.length ? tools : [{ id: profile.toolId, name: profile.toolId, found: true, supported: true, version: "" }]} client={client} onChange={setProfile}/>
+      {profile && <><MemberEditor plain fixedTool editableName member={profile} tools={tools.length ? tools : [{ id: profile.toolId, name: profile.toolId, found: true, supported: true, version: "" }]} client={client} onChange={setProfile}
+        detailsExtra={target ? <div className="conversation-member-permission"><SessionPermissionControl conversation={conversation} member={target} disabled={busy} onCommand={onCommand}/></div> : undefined}/>
         {pendingMemberConfigText(target) && <div className="member-settings-session"><span className="member-settings-pending">{pendingMemberConfigText(target)}</span></div>}</>}
-      {target && <SessionPermissionControl key={target.id} conversation={conversation} member={target} disabled={busy} onCommand={onCommand}/>}
       </div>
       <footer className="member-settings-footer">
       <div className="member-settings-remove">
       <Button ref={removeRef} color="red" variant="light" size="sm" title={choices.length === 0 ? "至少保留一位成员" : "移除成员"} loading={busy} disabled={removalBlocked} onClick={() => void execute({ kind: "member.remove", participantId: target!.id })}>移除</Button>
       {removalHint && <span className="member-settings-remove-hint" role="status">{removalHint}</span>}
       </div>
-      <div className="member-settings-save"><Button variant="default" size="sm" disabled={busy} onClick={onClose}>取消</Button>{profile && <Button size="sm" loading={busy} disabled={!impact || !profile.model} onClick={() => void execute(memberConfigCommand(target!, profile))}>保存配置</Button>}</div>
+      <div className="member-settings-save"><Button variant="default" size="sm" disabled={busy} onClick={onClose}>取消</Button>{profile && <Button size="sm" loading={busy} disabled={!impact || !profile.model || !profile.name.trim()} onClick={() => void execute(memberConfigCommand(target!, profile))}>保存配置</Button>}</div>
       </footer>
     </Modal>
     <Modal opened={!!confirmPrimary && !!target} onClose={() => { if (!busy) setConfirmPrimary(undefined); }} title={switchingPrimary ? "切换主 Agent？" : "设为主 Agent？"} size="var(--studio-dialog-confirm)" centered>

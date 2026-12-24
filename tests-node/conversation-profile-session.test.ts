@@ -76,7 +76,7 @@ for (const tool of ["codex-cli", "claude-code-cli", "opencode-cli"] as const) {
     const value = f.api.store.read(f.workspaceId, f.conversationId), member = value.participants[0];
     assert.equal(value.turns!.at(-1)!.state, "succeeded");
     assert.equal(member.sessionEpoch, 1);
-    assert.deepEqual(member.profile, next);
+    assert.deepEqual(member.profile, { ...next, contextLevel: "full" });
     const calls = f.calls();
     assert.equal(calls.length, 2);
     assert.equal(calls[0].id, calls[1].id, "same native session");

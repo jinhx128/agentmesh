@@ -13,8 +13,6 @@ export interface StudioCatalogAgent {
   adapter: string;
   model?: string;
   reasoning_effort?: string;
-  disabled?: boolean;
-  status?: "enabled" | "disabled";
   source_layer?: string;
 }
 

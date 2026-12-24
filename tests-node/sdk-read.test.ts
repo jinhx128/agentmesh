@@ -538,3 +538,35 @@ test("read SDK paginates runs and events while keeping artifact content out of i
   ]);
   assert.equal(Object.hasOwn(artifacts[0], "content"), false);
 });
+
+test("SDK maps legacy lean_context with the same adapter compatibility as runtime", () => {
+  const workspace = makeWorkspace();
+  const restoreHome = isolateHome(workspace);
+  test.after(() => {
+    restoreHome();
+    rmSync(workspace, { recursive: true, force: true });
+  });
+  const configPath = path.join(workspace, ".home", ".config", "agentmesh", "config.toml");
+  mkdirSync(path.dirname(configPath), { recursive: true });
+  writeFileSync(configPath, [
+    "schema_version = 1",
+    "",
+    "[agents.codex-legacy]",
+    'adapter = "codex-cli"',
+    "lean_context = true",
+    "",
+    "[agents.agy-legacy]",
+    'adapter = "antigravity-cli"',
+    "lean_context = true",
+    "",
+    "[agents.explicit]",
+    'adapter = "command"',
+    'context_level = "skills"',
+    "lean_context = true",
+    "",
+  ].join("\n"));
+  const agents = Object.fromEntries(listAgents({ cwd: workspace }).map(agent => [agent.id, agent]));
+  assert.equal(agents["codex-legacy"].context_level, "lean");
+  assert.equal(agents["agy-legacy"].context_level, "full");
+  assert.equal(agents.explicit.context_level, "skills");
+});

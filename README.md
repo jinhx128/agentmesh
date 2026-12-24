@@ -424,11 +424,11 @@ agentmesh agents list
 agentmesh agents show <agent-id> --json
 ```
 
-禁用、启用、删除：
+Agent 可以设置 `context_level = "full" | "skills" | "lean"`，会话成员创建时复制该快照，之后可在自己的三档配置中独立修改；修改 Agent 不会回写已有成员。
+
+删除：
 
 ```bash
-agentmesh agents disable <agent-id>
-agentmesh agents enable <agent-id>
 agentmesh agents remove <agent-id>
 ```
 
@@ -458,7 +458,7 @@ agentmesh call --agent <agent-id> --prompt "hello" --no-record
 ```
 
 Call record 包含 prompt、output、stderr、exit code、timing 和结果处理状态。
-`--context lean` 可对单次调用启用已有的精简加载，`--context full` 恢复完整加载；`minimal` 在当前尚未证明关闭隐式读取和工具的适配器上会在启动前明确拒绝，不会退回 lean。Codex 和 Claude 的直接调用会提取 Provider 报告的输入、输出和缓存用量；缺失项标为未知，不按字节估算。
+`--context` 支持 `full`、`skills`、`lean` 三档：`full` 按 CLI 默认行为加载指令、Skills、插件、MCP、Hooks 和完整工具集；`skills` 保留指令与 Skills，关闭插件、MCP、Hooks 等可选扩展；`lean` 再关闭 Skills，只保留必要指令、模型、认证和权限控制。未指定时使用 Agent 的 `context_level`，注册时可通过 `--context-level full|skills|lean` 设置，默认 `full`。当前 Antigravity 直接调用只支持 `full`，会话成员只支持其已隔离的 `lean`；不支持或无法证明的组合会在启动前明确拒绝。Codex 和 Claude 的直接调用会提取 Provider 报告的输入、输出和缓存用量；缺失项标为未知，不按字节估算。
 只有实际消费调用结果的主控 Agent 或 Workflow 才能确认结果状态；Studio
 只读展示调用证据。主控从 `call --json` 取得 `call_id` 后，在确实采用或放弃
 结果时调用 `agentmesh calls mark`；同一 `--comparison-group` 的多个结果最终

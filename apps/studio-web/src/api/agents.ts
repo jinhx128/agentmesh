@@ -1,3 +1,4 @@
+import type { ContextLevel } from "@agentmesh/core";
 import type {
   StudioApiClient,
   StudioApiJsonResponse,
@@ -7,11 +8,12 @@ export interface StudioAgentSummary {
   id: string;
   label: string;
   adapter: string;
-  status: "enabled" | "disabled";
-  disabled: boolean;
+  command: string;
+  args: string[];
+  env: string[];
   model?: string;
   reasoning_effort?: string;
-  lean_context?: boolean;
+  context_level?: ContextLevel;
   source_layer?: string;
   source_path?: string;
 }
@@ -30,7 +32,7 @@ export interface StudioAgentModelListPayload {
   reason?: string;
 }
 
-export type StudioAgentLifecycleAction = "create" | "update" | "delete" | "enable" | "disable";
+export type StudioAgentLifecycleAction = "create" | "update" | "delete";
 
 export interface StudioAgentCreateRequest {
   adapter: string;
@@ -38,7 +40,10 @@ export interface StudioAgentCreateRequest {
   label?: string;
   reasoning_effort?: string;
   timeout_seconds?: number;
-  lean_context?: boolean;
+  context_level?: ContextLevel;
+  command?: string;
+  args?: string[];
+  env?: string[];
 }
 
 export interface StudioAgentUpdateRequest {
@@ -47,7 +52,10 @@ export interface StudioAgentUpdateRequest {
   label?: string;
   reasoning_effort?: string;
   timeout_seconds?: number;
-  lean_context?: boolean;
+  context_level?: ContextLevel;
+  command?: string;
+  args?: string[];
+  env?: string[];
 }
 
 export interface StudioAgentLifecycleOperation {
@@ -75,7 +83,7 @@ const agentModelRequests = new WeakMap<StudioApiClient, Map<string, {
 export type StudioAgentLifecycleSubmit =
   | { action: "create"; request: StudioAgentCreateRequest }
   | { action: "update"; agentId: string; request: StudioAgentUpdateRequest }
-  | { action: "delete" | "enable" | "disable"; agentId: string };
+  | { action: "delete"; agentId: string };
 
 export function loadStudioAgents(client: StudioApiClient): Promise<StudioAgentListPayload> {
   return client.getJson<StudioAgentListPayload>("/api/v1/agents");
@@ -125,8 +133,5 @@ export function submitStudioAgentLifecycleOperation(
       submit.request,
     );
   }
-  return client.postJsonWithStatus<StudioAgentLifecycleOperation>(
-    `/api/v1/agents/${encodeURIComponent(submit.agentId)}/${submit.action}`,
-    {},
-  );
+  throw new Error("unsupported agent lifecycle action");
 }

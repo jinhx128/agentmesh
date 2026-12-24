@@ -3,6 +3,10 @@ import type { ApprovalRequest, QuestionAnswer, QuestionRequest, WorkerControl, W
 
 const MAX_START_BYTES = 24 * 1024 * 1024;
 
+/** User route flags come first; AgentMesh's enforced context flags win when names collide. */
+export const codexAppServerArgs = (config: readonly string[], args: readonly string[] = []): string[] =>
+  ["app-server", ...args, ...config.flatMap(value => ["-c", value])];
+
 /** The worker side of the runner protocol: one start line, then approval answers until stdin closes. */
 export class WorkerChannel {
   private readonly answers = new Map<string, (answer: { allow: boolean; message?: string }) => void>();
@@ -88,6 +92,8 @@ function parseStart(value: unknown): WorkerStart {
   const tools = ["codex-cli", "claude-code-cli", "opencode-cli", "antigravity-cli"];
   if (!start || typeof start !== "object" || !tools.includes(start.tool) || typeof start.command !== "string" || typeof start.cwd !== "string"
     || typeof start.model !== "string" || typeof start.effort !== "string" || typeof start.prompt !== "string"
+    || (start.args !== undefined && (!Array.isArray(start.args) || start.args.some(argument => typeof argument !== "string")))
+    || !["full", "skills", "lean"].includes(start.contextLevel)
     || !start.session || !["fresh", "resume"].includes(start.session.mode) || typeof start.session.sessionId !== "string"
     || !["read-only", "workspace-write", "full-access"].includes(start.level) || typeof start.confirm !== "boolean"
     || !start.env || typeof start.env !== "object" || !start.spec || typeof start.spec !== "object") throw new Error("WORKER_INPUT_INVALID");

@@ -15,7 +15,7 @@ import { ConversationClient, type Workspace } from "../packages/sdk/src/client.j
 import { requestRuntimeService } from "../packages/runtime/src/service/client.js";
 import { WorkspaceNavigation, type SidebarConversation } from "../apps/studio-web/src/features/workspaces/WorkspaceNavigation.js";
 import { WorkspaceView, activityUpdatePending, includeConversationWorkspaces, latestActivityTimestamp } from "../apps/studio-web/src/features/workspaces/WorkspaceClient.js";
-import { ActivityRecordDetail, allActivityRecordRoutes, loadAllActivityRecords, WorkspaceActivityRecords } from "../apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.js";
+import { ActivityRecordDetail, allActivityRecordRoutes, loadAllActivityRecords, tokenUsageLabel, WorkspaceActivityRecords, promptSourceLabel } from "../apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.js";
 import { SPREADSHEET_MIME, WorkspaceFilePreview, parseDelimitedPreview, parseSpreadsheetPreview, syntaxLanguage } from "../apps/studio-web/src/features/workspaces/WorkspaceFilePreview.js";
 import { AttachmentPreview } from "../apps/studio-web/src/features/workspaces/AttachmentPreview.js";
 import { WorkspaceSettingsView } from "../apps/studio-web/src/features/workspaces/WorkspaceSettingsView.js";
@@ -26,11 +26,12 @@ import { ConversationTimeline } from "../apps/studio-web/src/features/workspaces
 import { ConversationToc } from "../apps/studio-web/src/features/workspaces/ConversationToc.js";
 import { conversationTocItems, tocReplySummary } from "../apps/studio-web/src/features/workspaces/conversation-toc.js";
 import { inviteCanSubmit } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
-import { UserExtensionsField } from "../apps/studio-web/src/features/workspaces/SessionPermissions.js";
+import { contextLevelOptions } from "../apps/studio-web/src/features/agents/context-level.js";
 import { DetailPanelIcon, PreviewIcon } from "../apps/studio-web/src/features/workspaces/WorkspaceIcons.js";
 import { RecordModeTabs } from "../apps/studio-web/src/features/workspaces/RecordModeTabs.js";
-import { conversationDraftKey, defaultConversationToolId, defaultMemberName, defaultWorkspaceId, deliveryExplanation, draftMemberIssue, removeDraftMember, shouldAutoResumeOnOpen, withFirstModel } from "../apps/studio-web/src/features/workspaces/model.js";
-import { memberSpend, spendLabel, spendTotal } from "../apps/studio-web/src/features/workspaces/context-usage.js";
+import { conversationDraftKey, defaultConversationToolId, defaultMemberName, defaultWorkspaceId, deliveryExplanation, draftMemberIssue, memberChoiceFromAgent, memberChoiceWithTool, memberParticipantInput, memberWithDefaultTool, removeDraftMember, uniqueMemberName, shouldAutoResumeOnOpen, withFirstModel } from "../apps/studio-web/src/features/workspaces/model.js";
+import { MemberSourcePicker } from "../apps/studio-web/src/features/workspaces/MemberSourcePicker.js";
+import { contextLabel, contextUsageState, latestUsage, memberSpend, spendLabel, spendTotal } from "../apps/studio-web/src/features/workspaces/context-usage.js";
 import { spawn } from "node:child_process";
 import { isOrdinaryRun, MessageExecutionStatus, sessionDecisionsForExecution } from "../apps/studio-web/src/features/workspaces/MessageExecutionStatus.js";
 import { discoverService } from "../packages/sdk/src/discovery.js";
@@ -139,11 +140,12 @@ test("unusable native sessions ask whether to create a new one and offer declini
   assert.match(multi, /取消并恢复原配置/);
   assert.match(multi, /取消本次/);
   const member: any = { id: "a", name: "A", enabled: true, sessionEpoch: 3, configRevision: 1,
-    profile: { toolId: "opencode-cli", model: "p1/test", reasoningEffort: "high" },
-    pendingConfig: { profile: { toolId: "opencode-cli", model: "p2/other", reasoningEffort: "low" }, hash: "b".repeat(64), revision: 2, expectedEpoch: 3, replaceSession: false } };
-  assert.deepEqual(memberSettingsProfile(member), { name: "A", toolId: "opencode-cli", model: "p2/other", reasoningEffort: "low" }, "reopening settings starts from the saved pending configuration");
-  assert.deepEqual((memberConfigCommand(member, memberSettingsProfile(member)!) as any).profile, { toolId: "opencode-cli", model: "p2/other", reasoningEffort: "low" }, "saving unchanged keeps the pending value and epoch");
-  assert.match(pendingMemberConfigText(member) ?? "", /已保存待应用：模型 p2\/other.*当前生效：模型 p1\/test/);
+    profile: { toolId: "opencode-cli", model: "p1/test", reasoningEffort: "high", contextLevel: "skills" },
+    pendingConfig: { profile: { toolId: "opencode-cli", model: "p2/other", reasoningEffort: "low", contextLevel: "lean" }, hash: "b".repeat(64), revision: 2, expectedEpoch: 3, replaceSession: false } };
+  assert.deepEqual(memberSettingsProfile(member), { name: "A", nameCustomized: true, toolId: "opencode-cli", model: "p2/other", reasoningEffort: "low", contextLevel: "lean" }, "reopening settings starts from the saved pending configuration without renaming it");
+  assert.deepEqual((memberConfigCommand(member, memberSettingsProfile(member)!) as any).profile, { toolId: "opencode-cli", model: "p2/other", reasoningEffort: "low", contextLevel: "lean" }, "saving unchanged keeps the pending value and epoch");
+  assert.equal(memberWithDefaultTool({ name: "新成员", toolId: "", model: "", reasoningEffort: "high" }, "antigravity-cli").contextLevel, "lean", "late catalog replaces an invalid default context level");
+  assert.match(pendingMemberConfigText(member) ?? "", /已保存待应用：模型 p2\/other.*上下文 精简.*当前生效：模型 p1\/test.*上下文 仅保留技能/);
   assert.equal(pendingMemberConfigText({ ...member, pendingConfig: undefined }), undefined);
   const source = readFileSync("apps/studio-web/src/features/workspaces/MemberActions.tsx", "utf8");
   assert.doesNotMatch(source, /允许在当前回合结束后|Checkbox|保存后从该成员下一条消息开始生效/);
@@ -260,7 +262,8 @@ test("new conversation config uses a member roster instead of an explicit team m
     { name: "成员 B", responsibility: "协作成员", toolId: "claude-code-cli", model: "claude-sonnet-5", reasoningEffort: "none" },
   ];
   const html = renderToStaticMarkup(React.createElement(MemberRoster, { members, active: 0, primary: 0, tools: [{ id: "claude-code-cli", name: "Claude Code", found: true, supported: true, version: "" }], onSelect: () => {}, onAdd: () => {}, onRemove: () => {} }));
-  assert.match(html, /role="tablist"/); assert.match(html, /成员 A/); assert.match(html, /成员 B/); assert.match(html, /aria-label="添加成员"/);
+  assert.match(html, /role="tablist"/); assert.match(html, /成员 A/); assert.match(html, /成员 B/); assert.match(html, /aria-controls="conversation-member-add-panel"/);
+  assert.match(html, /new-conversation-member-add-row/);
   const { readFileSync } = await import("node:fs");
   const source = readFileSync("apps/studio-web/src/features/workspaces/NewConversation.tsx", "utf8");
   assert.doesNotMatch(source, /开始方式|成员人数/);
@@ -288,6 +291,126 @@ test("draft member removal keeps the selected members and replaces a removed pri
   assert.equal(members.length, 3);
 });
 
+test("Agent presets fill complete member snapshots with audit-only provenance", () => {
+  const agent = { id: "a-1", label: "研究 Agent", adapter: "claude-code-cli", command: "/opt/claude", args: ["-p"], env: ["ROUTE=a"], model: "claude-opus-5.5", reasoning_effort: "high", context_level: "lean" as const };
+  const choice = memberChoiceFromAgent(agent);
+  assert.deepEqual(choice, { name: "研究 Agent", nameCustomized: true, toolId: "claude-code-cli", model: "claude-opus-5.5", reasoningEffort: "high", contextLevel: "lean",
+    command: "/opt/claude", args: ["-p"], env: ["ROUTE=a"], sourceAgentId: "a-1" });
+  assert.deepEqual(memberParticipantInput(choice), { profileId: "direct", name: "研究 Agent", sourceAgentId: "a-1",
+    profile: { toolId: "claude-code-cli", model: "claude-opus-5.5", reasoningEffort: "high", contextLevel: "lean", command: "/opt/claude", args: ["-p"], env: ["ROUTE=a"] } });
+  assert.deepEqual(memberParticipantInput({ ...choice, name: "现场研究员", model: "session-model", contextLevel: "full" }), {
+    profileId: "direct", name: "现场研究员", sourceAgentId: "a-1",
+    profile: { toolId: "claude-code-cli", model: "session-model", reasoningEffort: "high", contextLevel: "full", command: "/opt/claude", args: ["-p"], env: ["ROUTE=a"] },
+  });
+  const custom = memberChoiceWithTool(choice, "codex-cli");
+  assert.equal(custom.sourceAgentId, "a-1");
+  assert.equal(custom.command, undefined);
+  assert.deepEqual(memberParticipantInput(custom), { profileId: "direct", name: "研究 Agent", sourceAgentId: "a-1",
+    profile: { toolId: "codex-cli", model: "", reasoningEffort: "none", contextLevel: "lean" } });
+  const antigravity = memberChoiceFromAgent({ ...agent, adapter: "antigravity-cli", context_level: "full" as const });
+  assert.equal(antigravity.contextLevel, "lean", "the preset fill shows the only level the isolated conversation adapter can guarantee");
+});
+
+test("preset selector uses explicit actions and keeps manual entry separate", () => {
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MemberSourcePicker, {
+    client: {} as any, tools: [], mode: "add", onPick: () => {}, onManual: () => {}, onManageAgents: () => {},
+  })));
+  assert.match(html, /aria-label="搜索预设"/);
+  assert.match(html, /从预设快速添加/);
+  assert.match(html, /手动填写成员信息/);
+  assert.match(html, /管理 Agent/);
+  assert.doesNotMatch(html, /管理 Agents|>或<|role="tablist"|来自系统 Agents|已添加|复制为自定义/);
+  const source = readFileSync("apps/studio-web/src/features/workspaces/NewConversation.tsx", "utf8");
+  assert.match(source, /new-conversation-inline-picker/);
+  assert.match(source, /mode="fill-menu"/);
+  assert.match(source, /fillMemberPreset\(activeMember, agent\)/);
+  assert.doesNotMatch(source, /replacingMember|setReplacingMember|AddMemberDialog|confirmPresetFill|cancelPresetFill|<Modal/);
+  assert.match(source, /uniqueMemberName/);
+  assert.doesNotMatch(source, /更换成员来源|复制为自定义|已添加/);
+  assert.match(source, /onPick=\{pickAgentPreset\}/);
+  const addStart = source.indexOf("const pickAgentPreset"), addEnd = source.indexOf("const addCustomMember", addStart);
+  const addPreset = source.slice(addStart, addEnd);
+  assert.match(addPreset, /setActiveMember\(index\)/);
+  assert.match(addPreset, /setMemberPickerOpen\(false\)/);
+  assert.doesNotMatch(addPreset, /index \+ 1 >= MAX_DRAFT_MEMBERS/);
+  const pickerSource = readFileSync("apps/studio-web/src/features/workspaces/MemberSourcePicker.tsx", "utf8");
+  assert.match(pickerSource, /member-source-action-button/);
+  assert.match(pickerSource, /onMouseEnter=/);
+  assert.match(pickerSource, /action = mode === "add" \? "添加" : "填入"/);
+  assert.doesNotMatch(pickerSource, /existingAgentIds|onCopyAgent|role="tablist"/);
+  const styles = readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8");
+  assert.match(styles, /width:min\(720px/);
+  assert.equal(uniqueMemberName("研究", ["研究"]), "研究 2");
+  assert.equal(uniqueMemberName("研究", ["研究", "研究 2"]), "研究 3");
+});
+
+test("invite member separates preset selection from the filled configuration receipt", () => {
+  const preset = { id: "a-1", label: "Codex GPT", adapter: "codex-cli", model: "gpt-5", reasoning_effort: "high", context_level: "skills" } as any;
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MemberSourcePicker, {
+    client: {} as any, tools: [], mode: "invite", pickedPreset: preset, onPick: () => {}, onManageAgents: () => {},
+  })));
+  assert.match(html, /从预设填充/);
+  assert.match(html, /member-preset-picker-copy[\s\S]*?help-hint/);
+  assert.doesNotMatch(html, /<small>只填入当前配置，之后仍可独立修改<\/small>/);
+  assert.match(html, />选择预设</);
+  assert.match(html, /管理 Agent/);
+  assert.match(html, /已填入「Codex GPT」/);
+  assert.match(html, /可继续修改，不会改动预设/);
+  assert.doesNotMatch(html, /member-preset-strip|member-preset-chip|从预设快速填充/);
+  const source = readFileSync("apps/studio-web/src/features/workspaces/InviteMember.tsx", "utf8");
+  assert.match(source, /mode="invite" pickedPreset=\{presetOrigin\}/);
+  assert.match(source, /setPresetOrigin\(agent\)/);
+  assert.doesNotMatch(source, /choosingSource|invite-member-source-bar|onChangeSource/);
+  const pickerSource = readFileSync("apps/studio-web/src/features/workspaces/MemberSourcePicker.tsx", "utf8");
+  assert.match(pickerSource, /onClick=\{\(\) => setPickerOpen\(value => !value\)\}/);
+  assert.doesNotMatch(pickerSource, /<dt>命令<\/dt>|<dt>参数<\/dt>/, "preset details omit invocation internals");
+  assert.doesNotMatch(pickerSource, /<small>\{agent\.id\}<\/small>/, "preset details omit internal IDs");
+  assert.match(pickerSource, /contextLevelForAdapter\(agent\.context_level, agent\.adapter, "conversation"\)/, "preset details show the level the member will actually use");
+  assert.ok((pickerSource.match(/data-member-config-dropdown/g) ?? []).length >= 3, "portal popovers stay inside the member configuration outside-click guard");
+  const styles = readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8");
+  assert.match(styles, /\.invite-member-preset-menu \.member-source-toolbar\{margin-bottom:12px\}/);
+});
+
+test("editing a member opens presets as an in-place dropdown trigger", () => {
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MemberSourcePicker, {
+    client: {} as any, tools: [], mode: "fill-menu", disabled: false, onPick: () => {},
+  })));
+  assert.match(html, /class="new-conversation-fill-preset member-preset-fill-trigger"/);
+  assert.match(html, /aria-expanded="false"[^>]*>从预设填充/);
+  const styles = readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8");
+  assert.match(styles, /\.member-preset-fill-trigger\{display:inline-flex;align-items:center;gap:4px\}/);
+});
+
+test("member editing has no permanent preset identity row", () => {
+  const tools = [{ id: "claude-code-cli", name: "Claude Code", found: true, supported: true, version: "" }];
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MemberEditor, {
+    member: { name: "研究", sourceAgentId: "a-1", toolId: "claude-code-cli", model: "m", reasoningEffort: "none" }, tools, client: {} as any, onChange: () => {},
+  })));
+  assert.match(html, /CLI 工具/);
+  assert.doesNotMatch(html, /来自系统 Agents|仅本次会话生效|更换成员|自定义成员|换成预设成员/);
+});
+
+test("member context is a three-level selector with help beside its label", () => {
+  const tools = [{ id: "codex-cli", name: "Codex CLI", found: true, supported: true, version: "" }];
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MemberEditor, {
+    member: { name: "研究", toolId: "codex-cli", model: "gpt", reasoningEffort: "none", contextLevel: "lean" }, tools, client: {} as any, onChange: () => {},
+  })));
+  assert.match(html, />上下文加载[\s\S]*?help-hint/);
+  assert.match(html, /value="精简"/);
+  assert.doesNotMatch(html, /role="switch"|精简上下文|个人扩展/);
+  assert.deepEqual(contextLevelOptions("codex-cli", "conversation").map(option => option.label), ["完整加载", "仅保留技能", "精简"]);
+  assert.deepEqual(contextLevelOptions("antigravity-cli", "conversation").map(option => option.value), ["lean"]);
+  const source = readFileSync("apps/studio-web/src/features/workspaces/NewConversation.tsx", "utf8");
+  assert.match(source, /conversation-member-panel-grid[^\n]*\{toolField\}\{modelField\}\{reasoningField\}\{contextField\}\{permissionField\}/);
+  assert.match(source, /conversation-member-context" comboboxProps=\{memberComboboxProps\}/, "context menu shares the configuration outside-click guard");
+  assert.match(source, /conversation-member-details-row">\{contextField\}\{detailsExtra \?\? permissionField\}<\/div>/, "invite and member settings share one context/permission row");
+  const actions = readFileSync("apps/studio-web/src/features/workspaces/MemberActions.tsx", "utf8");
+  assert.match(actions, /detailsExtra=\{target \? <div className="conversation-member-permission"><SessionPermissionControl/);
+  const styles = readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8");
+  assert.match(styles, /\.conversation-member-details-row\{grid-template-columns:repeat\(3,minmax\(0,1fr\)\)\}/);
+  assert.doesNotMatch(styles, /\.conversation-member-lean/);
+});
+
 test("member profiles never offer history isolation probes", () => {
   for (const toolId of ["claude-code-cli", "codex-cli", "opencode-cli", "antigravity-cli"]) {
     const props = {
@@ -302,18 +425,16 @@ test("member profiles never offer history isolation probes", () => {
   }
 });
 
-test("invite member editor can show the shared personal extensions option", () => {
+test("member profiles expose one context level and no separate personal extensions field", () => {
   const props = {
-    member: { name: "Member", toolId: "claude-code-cli", model: "model", reasoningEffort: "none" },
+    member: { name: "Member", toolId: "claude-code-cli", model: "model", reasoningEffort: "none", contextLevel: "skills" as const },
     tools: [{ id: "claude-code-cli", name: "Claude Code CLI", found: true, supported: true, version: "" }],
     client: {} as any, onChange: () => {},
-    detailsExtra: React.createElement(UserExtensionsField, { checked: true, onChange: () => {} }),
   };
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MemberEditor, props)));
   assert.match(html, /conversation-member-details-row/);
-  assert.match(html, /使用我的个人扩展/);
-  assert.match(html, /aria-label="使用我的个人扩展说明"/);
-  assert.match(html, /checked=""/);
+  assert.match(html, />上下文加载[\s\S]*?仅保留技能/);
+  assert.doesNotMatch(html, /使用我的个人扩展|个人扩展说明|userExtensions/);
 });
 
 test("model dropdown matches its field instead of spanning the card", () => {
@@ -345,6 +466,14 @@ test("member summary stays frozen while the config panel is open", () => {
   assert.match(source, /const closeConfig = \(\) => \{[\s\S]*draftMemberIssue\(members\)[\s\S]*setShowConfig\(false\);\s*setConfigSnapshot\(undefined\)/, "closing validates member config and releases the frozen summary");
 });
 
+test("member validation stays live when members are edited or another member is added", () => {
+  const source = readFileSync("apps/studio-web/src/features/workspaces/NewConversation.tsx", "utf8");
+  assert.doesNotMatch(source, /setMemberIssue/, "validation must not be cleared by editing or adding");
+  assert.match(source, /const currentMemberIssue = draftMemberIssue\(members\) \?\? catalogMemberIssue\(members, directory\.models\)/);
+  assert.match(source, /const visibleMemberIssue = members\.length \? currentMemberIssue : undefined/);
+  assert.match(source, /memberPickerOpen[\s\S]*visibleMemberIssue && <span className="new-conversation-editor-issue"/);
+});
+
 test("new conversation defaults to the most recently used workspace", () => {
   const list = [
     { id: "ws-recent", path: "/tmp/recent", label: "recent", dev: 1, ino: 1 },
@@ -358,15 +487,15 @@ test("draft member addition stays clickable until the five-member limit", () => 
   const members = Array.from({ length: 5 }, (_, index) => ({ name: `Member ${index + 1}`, responsibility: "work", toolId: "codex-cli", model: "gpt-6-sol", reasoningEffort: "none" }));
   const props = { members, active: 0, primary: 0, tools: [], onSelect: () => {}, onAdd: () => {}, onRemove: () => {} };
   const full = renderToStaticMarkup(React.createElement(MemberRoster, props));
-  assert.match(full, /aria-label="添加成员"[^>]*title="最多 5 位成员"[^>]*disabled/);
+  assert.match(full, /aria-controls="conversation-member-add-panel"[^>]*disabled=""[^>]*title="最多 5 位成员"/);
   const belowLimit = renderToStaticMarkup(React.createElement(MemberRoster, { ...props, members: members.slice(0, 4) }));
-  assert.doesNotMatch(belowLimit, /aria-label="添加成员"[^>]*disabled/);
+  assert.doesNotMatch(belowLimit, /aria-controls="conversation-member-add-panel"[^>]*disabled/);
   for (const field of ["name", "toolId", "model"] as const) {
     const incomplete = renderToStaticMarkup(React.createElement(MemberRoster, { ...props, members: [{ ...members[0], [field]: " " }] }));
-    assert.doesNotMatch(incomplete, /aria-label="添加成员"[^>]*disabled/);
+    assert.doesNotMatch(incomplete, /aria-controls="conversation-member-add-panel"[^>]*disabled/);
   }
   const duplicate = renderToStaticMarkup(React.createElement(MemberRoster, { ...props, members: [members[0], { ...members[1], name: members[0].name }] }));
-  assert.doesNotMatch(duplicate, /aria-label="添加成员"[^>]*disabled/);
+  assert.doesNotMatch(duplicate, /aria-controls="conversation-member-add-panel"[^>]*disabled/);
 });
 
 test("add-member validation points at the unfinished field", () => {
@@ -514,10 +643,10 @@ test("an empty model starts on the first one the tool reports and never override
  assert.match(source,/const first = withFirstModel\(member, catalog\);\s*if \(first\) updateProfile\(first\);/,'the editor applies it when the tool changes or the catalog arrives');
 });
 
-test("new members keep Claude as the established default while Codex and OpenCode remain selectable",()=>{
+test("new members default to the first available CLI in catalog order",()=>{
  const tools=[{id:'codex-cli',name:'Codex CLI',found:true,supported:true,version:'1'},{id:'claude-code-cli',name:'Claude Code CLI',found:true,supported:true,version:'1'},{id:'opencode-cli',name:'OpenCode CLI',found:true,supported:true,version:'1'}];
- assert.equal(defaultConversationToolId(tools),'claude-code-cli');
- assert.equal(defaultConversationToolId(tools.filter(tool=>tool.id!=='claude-code-cli')),'codex-cli');
+ assert.equal(defaultConversationToolId(tools),'codex-cli');
+ assert.equal(defaultConversationToolId([{...tools[0],found:false},tools[1]]),'claude-code-cli');
  assert.equal(defaultConversationToolId(tools.filter(tool=>!tool.supported)),'');
 });
 
@@ -642,6 +771,11 @@ test("a pause-time new message shows live progress under its own dispatch grant"
   assert.match(html, /A协调中/);
   assert.match(html, /aria-expanded="true"[^>]*>详细记录|详细记录[^<]*[\s\S]*?aria-expanded="true"/);
   assert.doesNotMatch(html, />A · 成员处理中</);
+  const stale: any = { ...conversation, executions: [{ ...execution, state: "paused", suspendedState: "active" }],
+    transport: { ...conversation.transport, queue: { frozen: true, reason: "service_restart" }, messages: [{ ...root, status: "cancelled" }] } };
+  assert.equal(isOrdinaryRun(stale.executions[0], stale, false), false);
+  const staleHtml = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: stale, messages: stale.transport.messages, onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
+  assert.doesNotMatch(staleHtml, /A协调中|成员处理中/);
 });
 
 test("paused member execution keeps its concise paused status until a follow-up action changes it", () => {
@@ -673,6 +807,13 @@ test("file directory and preview use independent open and close controls", () =>
   assert.match(workspaceCss, /is-compact-titlebar \.workspace-file-search \.mantine-TextInput-input\{height:28px/);
   assert.doesNotMatch(source, /<DetailPanelIcon collapsed=\{!previewVisible\}\/>/);
   assert.match(renderToStaticMarkup(React.createElement(PreviewIcon)), /<svg[^>]*viewBox="0 0 22 22"/);
+});
+
+test("file directory and preview headers match the conversation top bar background and divider",()=>{
+ const css=readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css","utf8");
+ assert.match(css, /\.workspace-file-preview-header\{background:#fff\}/);
+ assert.match(css, /\.workspace-file-tree-header\{[^}]*border-bottom:1px solid var\(--workspace-border\)[^}]*background:#fff/);
+ assert.match(css, /\.workspace-file-tab\{border-color:var\(--studio-n-2\);background:#fff/, "inactive file tabs retain a visible outline");
 });
 
 test("file preview renders multiple tabs and each tab can be closed",()=>{
@@ -765,6 +906,20 @@ test("activity records use a compact master list and expose call/run filters",()
  assert.equal(typeof loadAllActivityRecords,'function');
 });
 
+test("prompt source labels explain where a Call prompt came from",()=>{
+ assert.equal(promptSourceLabel("file"),"文件");
+ assert.equal(promptSourceLabel("inline"),"直接输入");
+ assert.equal(promptSourceLabel("stdin"),"标准输入");
+ assert.equal(promptSourceLabel("generated"),"自动生成");
+ assert.equal(promptSourceLabel("unknown"),"未知");
+ assert.equal(promptSourceLabel("custom"),"custom");
+});
+
+test("token usage shows readable separators and an explicit unit",()=>{
+ assert.equal(tokenUsageLabel(14943,3709),"输入 14,943 Token · 输出 3,709 Token");
+ assert.equal(tokenUsageLabel(null,75),"输入 未知 · 输出 75 Token");
+});
+
 test("activity records group by day and keep each day to five rows until expanded",()=>{
  const sameDay=Array.from({length:120},(_,index)=>({id:`call-${index}`,kind:'call' as const,workspaceId:'w',conversationId:null,status:'success',title:`Record ${index}`,createdAt:'2026-11-08T01:02:03Z',legacy:true}));
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceActivityRecords,{client:{} as any,records:sameDay,onOpenConversation:()=>{}})));
@@ -785,7 +940,7 @@ test("activity records group by day and keep each day to five rows until expande
 
 test("call detail restores the full 0.3.x metadata and renders prompt/output as Markdown",()=>{
  const record={id:'call-1',kind:'call' as const,workspaceId:'w',conversationId:null,status:'success',title:'复核接口',workspaceLabel:'agentmesh',workspacePath:'/ws',createdAt:'2026-12-05T00:00:00Z',legacy:true};
- const detail={schema_version:1,call:{id:'call-1',title:'复核接口',workspace:{id:'w',label:'agentmesh',path:'/ws',current:true},agent_id:'a-1',adapter:'claude-code',model:'opus-4.7',purpose:'review',status:'success',cwd:'/ws',created_at:'2026-12-05T00:00:00Z',started_at:'2026-12-05T00:00:00Z',completed_at:'2026-12-05T00:02:10Z',duration_ms:130000,heartbeat_at:null,prompt_source:'inline',prompt_ref:null,output_ref:null,output_path:null,exit_code:0,error_kind:'none',error_summary:null,redaction_state:'not_applied',redactions_applied:[],related_files:[],related_run_ids:['run-9'],related_call_ids:[],tokens_in:120,tokens_out:340,cost_estimate_usd:0.0123,result_status:'accepted',comparison_group_id:null,replaced_by_call_id:null,unsupported_schema:false,warnings:[]},
+ const detail={schema_version:1,call:{id:'call-1',title:'复核接口',workspace:{id:'w',label:'agentmesh',path:'/ws',current:true},agent_id:'a-1',adapter:'claude-code',model:'opus-4.7',status:'success',cwd:'/ws',created_at:'2026-12-05T00:00:00Z',started_at:'2026-12-05T00:00:00Z',completed_at:'2026-12-05T00:02:10Z',duration_ms:130000,heartbeat_at:null,prompt_source:'inline',prompt_ref:null,output_ref:null,output_path:null,exit_code:0,error_kind:'none',error_summary:null,redaction_state:'not_applied',redactions_applied:[],related_files:[],related_run_ids:['run-9'],related_call_ids:[],tokens_in:120,tokens_out:340,result_status:'accepted',comparison_group_id:null,replaced_by_call_id:null,unsupported_schema:false,warnings:[]},
   prompt:{present:true,path:'prompt.md',content:'# 需求\n\n- 第一项',truncated:false,sha256:null,redaction_state:null,authoritative:true},
   output:{present:true,path:'output.md',content:'## 结论\n\n1. 通过',truncated:false,sha256:null,redaction_state:null,authoritative:true},
   stderr:{present:false,path:null,content:'',truncated:false,sha256:null,redaction_state:null,authoritative:false},
@@ -794,8 +949,8 @@ test("call detail restores the full 0.3.x metadata and renders prompt/output as 
  assert.match(html,/<h1>需求<\/h1>/,'prompt markdown renders as HTML headings');
  assert.match(html,/<li>第一项<\/li>/,'prompt markdown renders lists');
  assert.match(html,/<h2>结论<\/h2>/);assert.match(html,/<li>通过<\/li>/);
- assert.match(html,/claude-code/);assert.match(html,/opus-4\.7/);assert.match(html,/用途/);assert.match(html,/2分10秒/);
- assert.match(html,/输入 120 · 输出 340/);assert.match(html,/关联 Run/);assert.match(html,/run-9/);
+ assert.match(html,/claude-code/);assert.match(html,/opus-4\.7/);assert.doesNotMatch(html,/<dt>用途<\/dt>/,"用途不再作为用户可见维度");assert.match(html,/Prompt 来源<\/dt><dd[^>]*>直接输入/);assert.match(html,/2分10秒/);
+ assert.match(html,/输入 120 Token · 输出 340 Token/);assert.match(html,/关联 Run/);assert.match(html,/run-9/);
  assert.match(html,/dangling_output_path/);
  assert.match(html,/Prompt、Output 与 Stderr/,"成功的 Call 也保留 Stderr 产物标签");
  assert.match(html,/没有 Stderr 记录/);
@@ -841,7 +996,7 @@ test("modern record detail reads status.json and events.jsonl artifacts for runs
   events:[{event:'stage.failed',timestamp:'2026-12-05T00:01:00Z',stage:'review',agent:'codex-cli'},{event:'stage.completed',timestamp:'2026-12-05T00:00:30Z',stage:'execute',agent:'claude-code'}]};
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:detail as any},onOpenConversation:()=>{}})));
  assert.match(html,/关联会话/);assert.match(html,/运行状态/);assert.match(html,/失败/);assert.match(html,/审查/);
- assert.match(html,/2 次尝试/);assert.match(html,/1分01秒/);assert.match(html,/用户门禁/);assert.match(html,/启用/);assert.match(html,/输入 1200 · 输出 75/);
+ assert.match(html,/2 次尝试/);assert.match(html,/1分01秒/);assert.match(html,/用户门禁/);assert.match(html,/启用/);assert.match(html,/输入 1,200 Token · 输出 75 Token/);
  assert.match(html,/产物（1）/);assert.match(html,/plan-result/);assert.match(html,/读取产物/);
  assert.match(html,/stage\.failed/);assert.match(html,/codex-cli/);
 });
@@ -961,8 +1116,8 @@ test("the app rail gives conversations, records, and settings separate red indic
   assert.doesNotMatch(updateHtml, /workspace-unread-dot|workspace-rail-record-dot/);
   assert.doesNotMatch(view({ unread: new Map() }), /workspace-unread-dot/);
   const css = readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8");
-  assert.match(css, /\.workspace-unread-dot\{[^}]*background:var\(--mantine-color-red-6\)/);
-  assert.match(css, /\.workspace-rail-record-dot,\.workspace-rail-update-dot\{[^}]*background:var\(--mantine-color-red-6\)/);
+  assert.match(css, /\.workspace-unread-dot\{[^}]*background:var\(--studio-info-6\)/);
+  assert.match(css, /\.workspace-rail-record-dot,\.workspace-rail-update-dot\{[^}]*background:var\(--studio-info-6\)/);
   assert.equal(latestActivityTimestamp([{ createdAt: "2026-12-22T00:00:00.000Z" }, { createdAt: "2026-12-23T00:00:00.000Z" }]), Date.parse("2026-12-23T00:00:00.000Z"));
   assert.equal(activityUpdatePending(Date.parse("2026-12-23T00:00:00.000Z"), null), true);
   assert.equal(activityUpdatePending(Date.parse("2026-12-23T00:00:00.000Z"), Date.parse("2026-12-23T00:00:00.000Z")), false);
@@ -1039,6 +1194,31 @@ test("sidebar workspace rows drop the count, show a more menu when removable and
   assert.match(empty, /aria-label="am-web-demo 更多操作"[^>]*>⋯<\/button>/);
   assert.match(html.slice(html.indexOf('aria-label="工作空间 agentmesh"')), /aria-label="agentmesh 更多操作"/);
   assert.doesNotMatch(view(), /更多操作/, "no menu without a handler");
+});
+
+test("context usage labels contradictory provider windows instead of showing a fake 100 percent", () => {
+  const observed = { inputTokens: 322218, contextWindow: 258400 };
+  assert.deepEqual(contextUsageState(observed), { inconsistent: true });
+  assert.equal(contextLabel(observed), "322.2K / 258.4K（窗口值异常）");
+  assert.deepEqual(contextUsageState({ inputTokens: 31690, contextWindow: 258400 }), { percent: 12, inconsistent: false });
+  assert.equal(contextLabel({ inputTokens: 31690, contextWindow: 258400 }), "31.7K / 258.4K（12%）");
+  assert.equal(contextLabel({ inputTokens: 1200 }), "1.2K");
+  const ring = readFileSync("apps/studio-web/src/features/workspaces/ContextRing.tsx", "utf8");
+  assert.match(ring, /contextLabel\(entry\.usage\)/);
+  assert.match(ring, /state\.inconsistent \? " is-inconsistent"/);
+  const oldModel = { toolId: "codex-cli", model: "old" }, newModel = { toolId: "codex-cli", model: "new" };
+  const sameModel = { turns: [
+    { participantId: "a", profile: oldModel, usage: { inputTokens: 10, contextWindow: 1000 } },
+    { participantId: "a", profile: oldModel, usage: { inputTokens: 20 } },
+  ], participants: [] } as never;
+  assert.equal(latestUsage(sameModel, "a")?.contextWindow, 1000);
+  const changedModel = { turns: [
+    { participantId: "a", profile: oldModel, usage: { inputTokens: 10, contextWindow: 1000 } },
+    { participantId: "a", profile: newModel, usage: { inputTokens: 20 } },
+  ], participants: [] } as never;
+  assert.equal(latestUsage(changedModel, "a")?.contextWindow, undefined, "a new model does not inherit the old model's window");
+  const styles = readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8");
+  assert.match(styles, /\.context-usage-bar\.is-inconsistent/);
 });
 
 test("consumption is only shown for reported spend and is marked partial when some finished turns reported none", () => {

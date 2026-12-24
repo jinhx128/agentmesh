@@ -7,7 +7,8 @@ import type {
   AdapterPluginInvocation,
   AdapterPluginResultOutput,
 } from "./plugin.js";
-import { leanContextInvocation } from "./lean.js";
+import type { ContextLevel } from "@agentmesh/core";
+import { contextLevelInvocation } from "./context-level.js";
 import { lookupRuntimeAdapter } from "./registry.js";
 import type { AdapterSessionDirective, AdapterStructuredResult } from "./session.js";
 import type { UsageOutputFormat } from "../calls/usage.js";
@@ -24,8 +25,8 @@ export interface AdapterInvocationAgent {
   prompt_arg?: string;
   output_file_arg?: string;
   stdin?: boolean;
-  /** Leave the provider's skills, plugins, MCP servers and hooks off for direct calls. */
-  lean_context?: boolean;
+  /** Context amount to load from the provider CLI. Absent uses the full default. */
+  context_level?: ContextLevel;
 }
 
 export interface AdapterInvocationOptions {
@@ -82,11 +83,14 @@ export function prepareAdapterSessionInvocation(
     return prepareAdapterInvocation(agent, options);
   }
   const prompt = readPrompt(options.promptFile, options.prompt);
-  const command = sessionCommand(agent, prompt, session, options.workspace);
+  const agentEnv = prepareAdapterEnvironment(agent);
+  const restriction = contextLevelInvocation(adapter.id, agent.context_level ?? "full", agent.args, agentEnv, options.workspace);
+  const command = sessionCommand(agent, prompt, session, options.workspace, restriction.args, agent.context_level ?? "full");
+  const env = Object.keys(restriction.env).length ? { ...agentEnv, ...restriction.env } : agentEnv;
   return {
     adapterId: adapter.id,
     command,
-    env: prepareAdapterEnvironment(agent),
+    env,
     stdin: adapter.id === "codex-cli" ? prompt : undefined,
     captureStdout: true,
     nonInteractive: true,
@@ -138,17 +142,17 @@ export function prepareAdapterInvocation(
 ): PreparedAdapterInvocation {
   const metadata = lookupRuntimeAdapter(agent.adapter);
   const agentEnv = prepareAdapterEnvironment(agent);
-  const lean = agent.lean_context && metadata.id !== "command" ? leanContextInvocation(metadata.id, agent.args, agentEnv) : undefined;
+  const restriction = contextLevelInvocation(metadata.id, agent.context_level ?? "full", agent.args, agentEnv, options.workspace);
   const prepared =
     metadata.id === "command"
       ? prepareCommandInvocation(agent, options)
-      : prepareAiCliInvocation(agent, metadata.id, options, lean?.args ?? []);
+      : prepareAiCliInvocation(agent, metadata.id, options, restriction.args, agent.context_level ?? "full");
   if (agent.output_file_arg && options.outputFile) {
     prepared.command.push(agent.output_file_arg, options.outputFile);
     // Custom file-output contracts cannot be reinterpreted as structured events.
     prepared.usageOutputFormat = undefined;
   }
-  const env = lean && Object.keys(lean.env).length ? { ...lean.env, ...agentEnv } : agentEnv;
+  const env = Object.keys(restriction.env).length ? { ...agentEnv, ...restriction.env } : agentEnv;
   return {
     adapterId: metadata.id,
     command: prepared.command,
@@ -205,21 +209,22 @@ function prepareCommandInvocation(
  * an explicit `--tools` in the agent's own args stays the caller's decision.
  */
 const CALL_CLAUDE_TOOLS = "Read,Bash,WebSearch,WebFetch";
-function claudeCallTools(args: string[]): string[] {
-  return args.some(arg => arg === "--tools" || arg.startsWith("--tools=")) ? [] : ["--tools", CALL_CLAUDE_TOOLS];
+function claudeCallTools(args: string[], contextLevel: "full" | "skills" | "lean"): string[] {
+  return args.some(arg => arg === "--tools" || arg.startsWith("--tools=")) ? [] : ["--tools", contextLevel === "skills" ? `${CALL_CLAUDE_TOOLS},Skill` : CALL_CLAUDE_TOOLS];
 }
 
 function prepareAiCliInvocation(
   agent: AdapterInvocationAgent,
   adapterId: string,
   options: AdapterInvocationOptions,
-  leanArgs: string[],
+  contextArgs: string[],
+  contextLevel: "full" | "skills" | "lean",
 ): { command: string[]; stdin?: string; usageOutputFormat?: UsageOutputFormat } {
   if (adapterId !== "antigravity-cli" && !agent.model) {
     throw new Error(`agent ${agent.id}: model is required for ${adapterId}`);
   }
-  const command = [agent.command, ...agent.args, ...modelArgs(adapterId, agent), ...leanArgs];
-  if (adapterId === "claude-code-cli") command.push(...claudeCallTools(agent.args));
+  const command = [agent.command, ...agent.args, ...modelArgs(adapterId, agent), ...contextArgs];
+  if (adapterId === "claude-code-cli" && contextLevel !== "full") command.push(...claudeCallTools(agent.args, contextLevel));
   let usageOutputFormat: UsageOutputFormat | undefined;
   if (options.collectUsage === false) {
     // Callers explicitly opting out keep the original plain-text contract.
@@ -253,6 +258,8 @@ function sessionCommand(
   prompt: string,
   session: AdapterSessionDirective,
   workspace: string | undefined,
+  contextArgs: string[],
+  contextLevel: "full" | "skills" | "lean",
 ): string[] {
   if (agent.adapter === "claude-code-cli") {
     return [
@@ -263,10 +270,9 @@ function sessionCommand(
       "stream-json",
       "--permission-mode",
       "plan",
-      "--safe-mode",
       "--no-chrome",
-      "--tools",
-      CALL_CLAUDE_TOOLS,
+      ...(contextLevel === "full" ? [] : ["--tools", contextLevel === "skills" ? `${CALL_CLAUDE_TOOLS},Skill` : CALL_CLAUDE_TOOLS]),
+      ...contextArgs,
       ...modelArgs(agent.adapter, agent),
       ...(session.mode === "resume" ? ["--resume", session.providerSessionId] : []),
       prompt,
@@ -279,9 +285,9 @@ function sessionCommand(
       ...(session.mode === "resume" ? ["resume"] : []),
       "--json",
       "--skip-git-repo-check",
-      "--ignore-rules",
       ...(session.mode === "fresh" ? ["--sandbox", "read-only", "-C", workspace ?? process.cwd()] : []),
       ...modelArgs(agent.adapter, agent),
+      ...contextArgs,
       ...(session.mode === "resume" ? [session.providerSessionId] : []),
       "-",
     ];

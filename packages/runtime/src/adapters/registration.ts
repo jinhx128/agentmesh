@@ -1,3 +1,4 @@
+import { isContextLevelSupported, type ContextLevel } from "@agentmesh/core";
 import {
   defaultAgentLabel,
   type AgentConfig,
@@ -24,7 +25,7 @@ export interface AgentRegistrationCandidateInput {
   reasoningEffort?: string;
   label?: string;
   timeoutSeconds?: number;
-  leanContext?: boolean;
+  contextLevel?: ContextLevel;
 }
 
 export interface AgentRegistrationReadinessOptions {
@@ -51,6 +52,10 @@ export function buildAgentRegistrationCandidate(
   const reasoningEffort = input.reasoningEffort ?? "high";
   validateReasoningEffort(reasoningEffort);
   const timeoutSeconds = validateTimeoutSeconds(input.timeoutSeconds);
+  const contextLevel = input.contextLevel ?? "full";
+  if (!isContextLevelSupported(adapter.id, "direct", contextLevel)) {
+    throw new Error(`CONTEXT_LEVEL_UNSUPPORTED: ${adapter.id} does not support ${contextLevel} context for direct use`);
+  }
   return {
     id,
     label: input.label ?? defaultAgentLabel(adapter.id, canonicalModel),
@@ -61,7 +66,7 @@ export function buildAgentRegistrationCandidate(
     model: canonicalModel,
     reasoning_effort: reasoningEffort,
     ...(timeoutSeconds === undefined ? {} : { timeout_seconds: timeoutSeconds }),
-    ...(input.leanContext ? { lean_context: true } : {}),
+    context_level: contextLevel,
   };
 }
 

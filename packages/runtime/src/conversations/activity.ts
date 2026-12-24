@@ -4,6 +4,7 @@ type Notice = NonNullable<ConversationEvent["notice"]>;
 type Message = NonNullable<Conversation["transport"]>["messages"][number];
 const short = (text: string) => text.length > 600 ? `${text.slice(0, 599)}…` : text;
 const effort = (value?: string) => value === "default" || !value ? "工具默认" : value;
+const contextLevel = (value?: string) => value === "skills" ? "仅保留技能" : value === "lean" ? "精简" : "完整加载";
 const name = (value: Conversation, id: string) => value.participants.find(p => p.id === id)?.name ?? "已退出成员";
 export function activityActor(clientId: string): Notice["actor"] {
   if (clientId === "desktop" || clientId.startsWith("desktop:")) return "desktop";
@@ -39,7 +40,7 @@ export function activityNotice(value: Conversation, before: Snapshot | undefined
   if (command?.kind === "invite") {
     const added = value.participants.find(p => !before.members.some(old => old.id === p.id));
     if (added) return notice("membership", `添加了成员 ${added.name}`, [
-      `工具：${added.profile?.toolId ?? added.profileId}；模型：${added.profile?.model ?? "未记录"}；思考强度：${effort(added.profile?.reasoningEffort)}`,
+      `工具：${added.profile?.toolId ?? added.profileId}；模型：${added.profile?.model ?? "未记录"}；思考强度：${effort(added.profile?.reasoningEffort)}；上下文：${contextLevel(added.profile?.contextLevel)}`,
       command.grant.selectedMessageIds.length ? `选择向该成员提供 ${command.grant.selectedMessageIds.length} 条旧记录（后续调用时投递，此处不表示已送达）。` : "不提供旧记录。",
       "添加成员不会自动授予已有附件或工作空间文件的访问权限。",
     ]);
@@ -70,8 +71,7 @@ export function activityNotice(value: Conversation, before: Snapshot | undefined
   if (command?.kind === "member.execution.set") {
     const name = value.participants.find(p => p.id === command.participantId)?.name ?? "成员";
     const details = [command.commandNetwork === null ? "命令联网：跟随团队" : command.commandNetwork !== undefined ? `命令联网：${command.commandNetwork ? "允许" : "禁止"}` : "",
-      command.confirmChanges === null ? "改动前先问我：跟随团队" : command.confirmChanges !== undefined ? `改动前先问我：${command.confirmChanges ? "打开" : "关闭"}` : "",
-      command.userExtensions !== undefined ? `个人扩展：${command.userExtensions ? "使用" : "不使用"}` : ""].filter(Boolean);
+      command.confirmChanges === null ? "改动前先问我：跟随团队" : command.confirmChanges !== undefined ? `改动前先问我：${command.confirmChanges ? "打开" : "关闭"}` : ""].filter(Boolean);
     return notice("permissions", `${name}的执行设置已更新`, details);
   }
   if (command?.kind === "request.duration.set")
@@ -105,10 +105,10 @@ export function activityNotice(value: Conversation, before: Snapshot | undefined
   if (command?.kind === "sessionDecision.answer") {
     const member = name(value, command.participantId);
     const beforeMember = before.members.find(item => item.id === command.participantId), afterMember = value.participants.find(item => item.id === command.participantId);
-    const restored = !!beforeMember?.profile && !!afterMember?.profile && (beforeMember.profile.model !== afterMember.profile.model || beforeMember.profile.reasoningEffort !== afterMember.profile.reasoningEffort);
+    const restored = !!beforeMember?.profile && !!afterMember?.profile && JSON.stringify(beforeMember.profile) !== JSON.stringify(afterMember.profile);
     return command.decision === "replace"
       ? notice("control", `为 ${member} 新建工具会话并继续当前消息`, ["已提升该成员的会话代际，当前消息重新排队；旧工具会话里的私有记忆不会带入。"])
-      : notice("control", `未新建工具会话，取消 ${member} 的本次执行`, [restored ? "已恢复修改前的模型与思考强度。" : "当前配置保留，后续消息会再次询问是否新建工具会话。"]);
+      : notice("control", `未新建工具会话，取消 ${member} 的本次执行`, [restored ? "已恢复修改前的成员配置。" : "当前配置保留，后续消息会再次询问是否新建工具会话。"]);
   }
   if (command && ["message.edit", "message.cancel", "message.deliver", "retry"].includes(command.kind) && before.message) {
     const target = before.message, number = `第 ${target.sequence} 条消息`;
@@ -129,7 +129,7 @@ export function activityNotice(value: Conversation, before: Snapshot | undefined
   const configured = value.participants.flatMap(p => {
     const old = before.members.find(m => m.id === p.id);
     if (!old || old.configRevision === p.configRevision || !p.profile || !old.profile) return [];
-    return [`${p.name}：模型 ${old.profile.model} → ${p.profile.model}；思考强度 ${effort(old.profile.reasoningEffort)} → ${effort(p.profile.reasoningEffort)}`];
+    return [`${p.name}：模型 ${old.profile.model} → ${p.profile.model}；思考强度 ${effort(old.profile.reasoningEffort)} → ${effort(p.profile.reasoningEffort)}；上下文 ${contextLevel(old.profile.contextLevel)} → ${contextLevel(p.profile.contextLevel)}`];
   });
   if (configured.length) return notice("configuration", "成员配置已生效", configured);
   const settled = before.executions.flatMap(old => {

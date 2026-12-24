@@ -70,6 +70,29 @@ export function composerAddressing(text: string, value: ConversationView, option
   return { command, rest: rest.trim(), mentioned, mentionIds, participantIds: defaultsToTeam ? members.map(member => member.id) : mentioned,
     withoutMentions: consumed ? (match?.[0] ?? "") + rest : text };
 }
+/** Toggle a member, or the whole enabled roster, from the @ suggestion menu. */
+export function toggleMentionSelection(input: {
+  participantIds: string[];
+  mentionIds: string[];
+  id: string | null;
+  memberIds: string[];
+  routingVersion: 1 | 2;
+}): { participantIds: string[]; mentionIds: string[] } {
+  const { participantIds, mentionIds, id, memberIds, routingVersion } = input;
+  if (id === null) {
+    const allSelected = memberIds.length > 0 && memberIds.every(memberId => participantIds.includes(memberId));
+    return { participantIds: allSelected ? [] : [...memberIds], mentionIds: [] };
+  }
+  if (participantIds.includes(id)) {
+    return { participantIds: participantIds.filter(memberId => memberId !== id), mentionIds: mentionIds.filter(memberId => memberId !== id) };
+  }
+  const nextMentions = [...new Set([...mentionIds, id])];
+  return {
+    participantIds: [...new Set([...(routingVersion === 2 ? nextMentions : []), ...participantIds, id])],
+    mentionIds: nextMentions,
+  };
+}
+
 export function parseConversationComposer(text: string, value: ConversationView, options: DraftAddressing & {
   retryMessageId?: string; attachmentIds?: string[]; executionId?: string; messageOnly?: boolean;
 } = {}): ComposerResult {

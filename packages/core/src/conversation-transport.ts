@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ConversationProfileSchema } from "./conversation-profile.js";
 import { ConversationPermissionModeSchema } from "./conversation-permissions.js";
 import { ConversationIntentProposalSchema } from "./conversation-intents.js";
 
@@ -85,7 +86,7 @@ export const ConversationCommandSchema = z.discriminatedUnion("kind", [
     allowance: z.strictObject({ calls: z.number().int().min(0).max(32), durationMs: z.number().int().min(0).max(1800000) }).refine(v => v.calls > 0 || v.durationMs > 0, "allowance adds nothing").optional() }),
   z.strictObject({ kind: z.literal("delete") }),
   z.strictObject({ kind: z.literal("retry"), messageId: Id, replacement: z.strictObject({ participantId: Id, expectedEpoch: z.number().int().positive() }).optional() }),
-  z.strictObject({ kind: z.literal("invite"), confirmedFullAccess: z.boolean().optional(), participant: z.strictObject({ permissionMode: ConversationPermissionModeSchema.optional(), profileId: Id, name: z.string().trim().min(1).max(160), responsibility: z.string().trim().min(1).max(500).optional(), userExtensions: z.boolean().optional(), profile: z.object({ toolId: Id, model: z.string().min(1).max(256), reasoningEffort: z.string().min(1).max(32) }).optional() }), grant: z.strictObject({ boundarySequence: Revision, selectedMessageIds: z.array(Id).max(1000), summaryRef: Id.nullable().optional(), sourceRefs: z.array(Id).max(1000).optional() }) }),
+  z.strictObject({ kind: z.literal("invite"), confirmedFullAccess: z.boolean().optional(), participant: z.strictObject({ permissionMode: ConversationPermissionModeSchema.optional(), profileId: Id, name: z.string().trim().min(1).max(160), responsibility: z.string().trim().min(1).max(500).optional(), sourceAgentId: Id.optional(), profile: ConversationProfileSchema.optional() }), grant: z.strictObject({ boundarySequence: Revision, selectedMessageIds: z.array(Id).max(1000), summaryRef: Id.nullable().optional(), sourceRefs: z.array(Id).max(1000).optional() }) }),
   z.strictObject({ kind: z.literal("history.grant"), participantId: Id, expectedEpoch: z.number().int().positive(), expectedScopeRevision: Revision, grant: GrantInput }),
   z.strictObject({ kind: z.literal("attachment.add"), attachment: z.object({ id: Id, name: z.string().min(1).max(255), mimeType: z.string().min(1).max(160), size: z.number().int().nonnegative().max(128 * 1024 * 1024), contentHash: z.string().regex(/^[a-f0-9]{64}$/), source: z.unknown(), permissions: z.array(z.object({ participantId: Id, access: z.enum(["read", "edit"]) })).max(32) }) }),
   z.strictObject({ kind: z.literal("attachment.permissions"), attachmentId: Id, expectedPermissionRevision: Revision, permissions: z.array(z.object({ participantId: Id, access: z.enum(["read", "edit"]) })).max(32), replaceSessions: z.array(z.strictObject({ participantId: Id, expectedEpoch: z.number().int().positive() })).max(32).optional() }),
@@ -98,7 +99,7 @@ export const ConversationCommandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("rebind.set"), enabled: z.boolean() }),
   z.strictObject({ kind: z.literal("network.set"), commandNetwork: z.boolean() }),
   // commandNetwork null clears the member's override and follows the team.
-  z.strictObject({ kind: z.literal("member.execution.set"), participantId: Id, commandNetwork: z.boolean().nullable().optional(), confirmChanges: z.boolean().nullable().optional(), userExtensions: z.boolean().optional() }),
+  z.strictObject({ kind: z.literal("member.execution.set"), participantId: Id, commandNetwork: z.boolean().nullable().optional(), confirmChanges: z.boolean().nullable().optional() }),
   z.strictObject({ kind: z.literal("confirm.set"), confirmChanges: z.boolean() }),
   z.strictObject({ kind: z.literal("approval.answer"), approvalId: Id, decision: z.enum(["allow", "allow_request", "deny"]), message: z.string().trim().max(2000).optional() }),
   z.strictObject({ kind: z.literal("question.answer"), questionId: Id, action: z.enum(["submit", "skip"]),
@@ -106,7 +107,7 @@ export const ConversationCommandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("request.duration.set"), durationMs: z.union([z.literal(300000), z.literal(600000), z.literal(900000), z.literal(1800000)]) }),
   z.strictObject({ kind: z.literal("primary.set"), targetParticipantId: Id, expectedPrimaryRevision: Revision.optional() }),
   z.strictObject({ kind: z.literal("member.remove"), participantId: Id, replacementParticipantId: Id.optional(), pendingMessages: z.discriminatedUnion("kind", [z.strictObject({ kind: z.literal("cancel") }), z.strictObject({ kind: z.literal("redirect"), participantId: Id })]).optional() }),
-  z.strictObject({ kind: z.literal("member.config"), participantId: Id, expectedEpoch: z.number().int().positive().optional(), replaceSession: z.boolean().optional(), profile: z.object({ toolId: Id, model: z.string().min(1).max(256), reasoningEffort: z.string().min(1).max(32) }) }),
+  z.strictObject({ kind: z.literal("member.config"), participantId: Id, expectedEpoch: z.number().int().positive().optional(), replaceSession: z.boolean().optional(), name: z.string().trim().min(1).max(160).optional(), profile: ConversationProfileSchema }),
   z.strictObject({ kind: z.literal("sessionDecision.answer"), participantId: Id, messageId: Id, attemptId: Id, expectedEpoch: z.number().int().positive(), decision: z.enum(["replace", "cancel"]) }),
   z.strictObject({ kind: z.literal("work.handoff"), workItemId: Id, targetParticipantId: Id, expectedAuthorityRevision: Revision, reason: z.string().trim().min(1).max(2000) }),
   z.strictObject({ kind: z.literal("work.control"), workItemId: Id, action: z.enum(["pause", "resume", "cancel", "progress"]), expectedWorkRevision: Revision, expectedAuthorityRevision: Revision }),

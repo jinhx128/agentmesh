@@ -24,7 +24,10 @@ const validateProfile = (profile: ConversationProfile): Promise<ConversationProf
   toolId => discovery.read("conversationToolModels", { toolId }),
 );
 const generalSettingsPath = generalSettingsPathForRoot(authorityRoot);
-const conversations = createConversationApi({ root: authorityRoot, validateProfile });
+const conversations = createConversationApi({
+  root: authorityRoot,
+  validateProfile,
+});
 const attachments = createConversationAttachmentApi(conversations);
 const executor = new ConversationExecutor(conversations, new NativeConversationRunner(conversations));
 const worker = workerEntrypoint ? createRuntimeCliWorkerHandler({ entrypoint: workerEntrypoint, authorityRoot }) : undefined;

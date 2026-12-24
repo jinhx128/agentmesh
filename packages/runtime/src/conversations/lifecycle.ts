@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { assertWorkAuthorityChange, type Conversation, type ConversationCommand, type ConversationProfile } from "@agentmesh/core";
+import { assertWorkAuthorityChange, withoutConversationProfileEnvironment, type Conversation, type ConversationCommand, type ConversationProfile } from "@agentmesh/core";
 import { deliveryStatus, isMemberQueueHead, historySequence } from "./member-queue.js";
 import { claimMessageExecution, suspendMessageExecutions } from "./message-executions.js";
 import { ConversationControlError } from "./control-error.js";
@@ -96,13 +96,12 @@ export function freezeConversationTurn(value: Conversation, messageId: string, p
     permissionMode: effectivePermissionMode(value, participantId, isPlanOnlyRequest(value, message) || readOnlyStep(value, message)),
     ...(() => { const mode = effectivePermissionMode(value, participantId, isPlanOnlyRequest(value, message) || readOnlyStep(value, message));
       const network = stepCommandNetwork(value, participantId, mode);
-      return { ...(network !== undefined ? { commandNetwork: network } : {}), ...(effectiveConfirmChanges(value, participantId, mode) ? { confirmChanges: true } : {}),
-        ...(participant.userExtensions ? { userExtensions: true } : {}) }; })(),
+      return { ...(network !== undefined ? { commandNetwork: network } : {}), ...(effectiveConfirmChanges(value, participantId, mode) ? { confirmChanges: true } : {}) }; })(),
     ...(work?.execution?{executionEpoch:value.executionEpoch}:{}),
     epoch: participant.sessionEpoch, configRevision: participant.configRevision ?? 0,
     ...(recovery ? { contextGeneration: recovery.toGeneration, historyRecoveryId: recovery.id }
       : activeBinding?.contextGeneration ? { contextGeneration: activeBinding.contextGeneration } : {}),
-    profileHash: participant.configHash, profile: { ...participant.profile }, state: "starting" as const,
+    profileHash: participant.configHash, profile: withoutConversationProfileEnvironment(participant.profile), state: "starting" as const,
     supplementIds: message.taskId ? [] : (work?.supplements ?? []).filter(item => item.state === "pending" && value.transport!.messages.some(source => source.id === item.messageId
       && (source.sequence <= historySequence(value, message) || (message.inputMessageIds ?? []).includes(item.messageId)))).map(item => item.id), ...(work ? { authorityRevision: work.authority.authorityRevision } : {}),
     ...(task ? { taskId: task.id, taskRevision: task.revision, reviewTask: message.reviewTask ?? false } : {}) };
@@ -221,7 +220,14 @@ function hasActiveExecution(value: Conversation): boolean {
 /** A conversation that would keep running or start member calls on its own: what quitting the Desktop app stops. */
 export function conversationBusy(value: Conversation): boolean {
   if (hasActiveExecution(value)) return true;
-  if (value.state !== "active") return !!value.dispatchGrants?.some(grant => grant.state === "active");
+  if (value.state !== "active") {
+    // A paused conversation can run one explicitly granted follow-up while the user pause
+    // remains in force. Restart-frozen queues and stale grants for terminal messages cannot
+    // dispatch anything, so they must not keep the Desktop quit prompt alive.
+    if (value.state !== "paused" || !value.transport?.queue.frozen || value.transport.queue.reason !== "user") return false;
+    return value.transport.messages.some(message => !message.supersededBy && !manuallyClosedMessage(value, message)
+      && ["queued", "running"].includes(message.status) && canDispatchMessage(value, message));
+  }
   if (value.pendingControl || value.transport?.queue.frozen) return false;
   return !!value.executions?.some(execution => execution.state === "active" && !execution.manualClose)
     || !!value.transport?.messages.some(message => !message.supersededBy && !manuallyClosedMessage(value, message)

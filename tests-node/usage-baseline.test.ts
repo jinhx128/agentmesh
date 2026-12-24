@@ -42,8 +42,8 @@ test("Run summaries keep observed attempts separate from a complete total", () =
   const complete = (input: number, output: number) => ({
     input_total: input, output_total: output, cache_read: null, cache_write: null, output_reasoning: null,
     context_peak: null, context_last: null, window: null, model_requests: 1, tools: null,
-    billed_cost: null, cost_estimate_usd: null, currency: null, source: "provider_events" as const, cost_source: null,
-    coverage: { input_total: "complete" as const, output_total: "complete" as const, cache_read: "unknown" as const, cache_write: "unknown" as const, billed_cost: "unknown" as const, cost_estimate_usd: "unknown" as const },
+    billed_cost: null, source: "provider_events" as const,
+    coverage: { input_total: "complete" as const, output_total: "complete" as const, cache_read: "unknown" as const, cache_write: "unknown" as const, billed_cost: "unknown" as const },
   });
   assert.deepEqual(
     { recorded_attempts: 2, measured: 1, total: null, coverage: "partial" },
@@ -56,8 +56,8 @@ test("failed and retried attempts each add their measured consumption while unst
   const usage = (input: number, output: number) => ({
     input_total: input, output_total: output, cache_read: null, cache_write: null, output_reasoning: null,
     context_peak: null, context_last: null, window: null, model_requests: 1, tools: null,
-    billed_cost: null, cost_estimate_usd: null, currency: null, source: "provider_events" as const, cost_source: null,
-    coverage: { input_total: "complete" as const, output_total: "complete" as const, cache_read: "unknown" as const, cache_write: "unknown" as const, billed_cost: "unknown" as const, cost_estimate_usd: "unknown" as const },
+    billed_cost: null, source: "provider_events" as const,
+    coverage: { input_total: "complete" as const, output_total: "complete" as const, cache_read: "unknown" as const, cache_write: "unknown" as const, billed_cost: "unknown" as const },
   });
   const value = summarizeRunUsage({ plan: [{ status: "failed", usage: usage(40, 4) }, { status: "completed", usage: usage(60, 6) }, { status: "not_spawned" }] });
   assert.equal(value.recorded_attempts, 3);
@@ -73,8 +73,8 @@ test("one review stage attempt aggregates every Provider retry or fallback call"
   const usage = (input: number, output: number) => ({
     input_total: input, output_total: output, cache_read: 2, cache_write: 1, output_reasoning: null,
     context_peak: input, context_last: input, window: 1000, model_requests: 1, tools: null,
-    billed_cost: null, cost_estimate_usd: 0.01, currency: "USD" as const, source: "provider_events" as const, cost_source: "provider_report" as const,
-    coverage: { input_total: "complete" as const, output_total: "complete" as const, cache_read: "complete" as const, cache_write: "complete" as const, billed_cost: "unknown" as const, cost_estimate_usd: "complete" as const },
+    billed_cost: null, source: "provider_events" as const,
+    coverage: { input_total: "complete" as const, output_total: "complete" as const, cache_read: "complete" as const, cache_write: "complete" as const, billed_cost: "unknown" as const },
   });
   assert.equal(combineCallUsage([null, undefined]), undefined);
   const combined = combineCallUsage([usage(100, 10), null, usage(80, 5)])!;
@@ -83,14 +83,10 @@ test("one review stage attempt aggregates every Provider retry or fallback call"
   assert.equal(combined.model_requests, null);
   assert.equal(combined.context_peak, 100);
   assert.equal(combined.context_last, 80);
-  assert.equal(combined.cost_estimate_usd, null);
-  assert.equal(combined.cost_source, null);
   const complete = combineCallUsage([usage(100, 10), usage(80, 5)])!;
   assert.equal(complete.input_total, 180);
   assert.equal(complete.output_total, 15);
   assert.equal(complete.model_requests, 2);
-  assert.equal(complete.cost_estimate_usd, 0.02);
-  assert.equal(complete.cost_source, "provider_report");
   assert.equal(complete.coverage.input_total, "complete");
   assert.equal(complete.coverage.output_total, "complete");
 });

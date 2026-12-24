@@ -13,6 +13,5 @@ test("benchmark defaults to an offline paired plan and refuses over-budget or pa
   assert.deepEqual(plan.samples.map((sample: { group: string }) => sample.group), ["A", "B", "S-short", "S-long"]);
   assert.notEqual(run(["--max-calls", "5"]).status, 0);
   assert.notEqual(run(["--real"]).status, 0);
-  const minimal = run(["--include-minimal"]); assert.equal(minimal.status, 0, minimal.stderr);
-  assert.equal(JSON.parse(minimal.stdout).calls, 14);
+  assert.notEqual(run(["--include-minimal"]).status, 0, "removed minimal experiments cannot be re-enabled");
 });

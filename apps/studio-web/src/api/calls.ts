@@ -38,7 +38,6 @@ export interface StudioCallSummary {
   agent_id: string | null;
   adapter: string;
   model: string | null;
-  purpose: string;
   status: StudioCallStatus;
   cwd: string;
   created_at: string;
@@ -60,7 +59,6 @@ export interface StudioCallSummary {
   related_call_ids: string[];
   tokens_in: number | null;
   tokens_out: number | null;
-  cost_estimate_usd: number | null;
   result_status: StudioCallResultStatus;
   comparison_group_id: string | null;
   replaced_by_call_id: string | null;

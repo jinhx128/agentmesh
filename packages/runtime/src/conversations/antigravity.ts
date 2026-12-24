@@ -17,6 +17,13 @@ export function antigravityEnvironment(source: Record<string, string>): Record<s
   return Object.fromEntries(Object.entries(source).filter(([name]) => allowed.test(name)));
 }
 
+const ANTIGRAVITY_EXPLICIT_ENV_BLOCKED = /^(?:AGENTMESH_.*|HOME|PATH|PWD|OLDPWD|TMPDIR|TEMP|TMP|NODE_OPTIONS|NODE_PATH|BUN_OPTIONS|LD_.*|DYLD_.*|PYTHONPATH|PYTHONHOME|PERL5(?:LIB|OPT)|RUBYLIB|RUBYOPT|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|AGY_CONFIG|GEMINI_.*|GOOGLE_.*|ANTIGRAVITY_.*|XDG_(?:CONFIG|DATA|STATE|CACHE)_HOME)$/;
+
+/** Explicit Agent variables may extend the CLI, but cannot move its private home or inject loader options. */
+export function antigravityAgentEnvironment(source: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(source).filter(([name]) => !ANTIGRAVITY_EXPLICIT_ENV_BLOCKED.test(name)));
+}
+
 export const ANTIGRAVITY_AGENT = `---
 name: agentmesh
 description: AgentMesh conversation member
@@ -88,8 +95,8 @@ const acpArgs = (home: string, skipPermissions = false) => ["acp", "--gemini-dir
 export function antigravityLaunch(input: NativeLaunchInput): NativeLaunch {
   const confirm = nativeConfirmed(input);
   const home = prepareAntigravityHome(input.state, input.level, undefined, confirm);
-  return nativeWorkerLaunch(input, { env: antigravityEnvironment(input.baseEnv),
-    spec: { args: acpArgs(home, input.level === "full-access" && !confirm), autoAllow: "level", version: ANTIGRAVITY_VERSION } }, true, input.level !== "full-access");
+  return nativeWorkerLaunch(input, { env: { ...antigravityEnvironment(input.baseEnv), ...antigravityAgentEnvironment(input.agentEnv ?? {}) },
+    spec: { args: [...(input.args ?? []), ...acpArgs(home, input.level === "full-access" && !confirm)], autoAllow: "level", version: ANTIGRAVITY_VERSION } }, true, input.level !== "full-access");
 }
 
 /** Bounded metadata-only ACP exchange; never calls session/prompt. */
@@ -98,7 +105,7 @@ export function antigravityConversationCatalog(command: string, env: Record<stri
   const cwd = path.join(directory, "cwd"); mkdirSync(cwd, { mode: 0o700 });
   const home = prepareAntigravityHome(directory);
   const environment = antigravityEnvironment(env);
-  const start = { tool: "antigravity-cli", command, model: "", effort: "none", cwd, session: { mode: "fresh", sessionId: "catalog-session" }, level: "read-only",
+  const start = { tool: "antigravity-cli", command, model: "", effort: "none", contextLevel: "lean", cwd, session: { mode: "fresh", sessionId: "catalog-session" }, level: "read-only",
     confirm: false, prompt: "", env: environment, spec: { mode: "catalog", args: acpArgs(home) } };
   const result = spawnSync(process.execPath, [nativeWorker], { cwd, env: environment, input: JSON.stringify(start) + "\n", encoding: "utf8", timeout: 12000, maxBuffer: 1024 * 1024 });
   try {

@@ -6,7 +6,6 @@ export interface CallUsageCoverage {
   cache_read: UsageCoverage;
   cache_write: UsageCoverage;
   billed_cost: UsageCoverage;
-  cost_estimate_usd: UsageCoverage;
 }
 export interface CallUsage {
   input_total: number | null;
@@ -20,10 +19,7 @@ export interface CallUsage {
   model_requests: number | null;
   tools: number | null;
   billed_cost: number | null;
-  cost_estimate_usd: number | null;
-  currency: "USD" | null;
   source: "provider_events";
-  cost_source: "provider_report" | null;
   coverage: CallUsageCoverage;
 }
 
@@ -42,18 +38,17 @@ interface ParsedProviderOutput {
 
 const unknownCoverage = (): CallUsageCoverage => ({
   input_total: "unknown", output_total: "unknown", cache_read: "unknown", cache_write: "unknown",
-  billed_cost: "unknown", cost_estimate_usd: "unknown",
+  billed_cost: "unknown",
 });
 const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-const amount = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
 function emptyUsage(source: CallUsage["source"]): CallUsage {
   return {
     input_total: null, output_total: null, cache_read: null, cache_write: null,
     output_reasoning: null, context_peak: null, context_last: null, window: null,
-    model_requests: null, tools: null, billed_cost: null, cost_estimate_usd: null, currency: null,
-    source, cost_source: null, coverage: unknownCoverage(),
+    model_requests: null, tools: null, billed_cost: null,
+    source, coverage: unknownCoverage(),
   };
 }
 
@@ -81,7 +76,7 @@ export function combineCallUsage(records: Array<CallUsage | null | undefined>): 
   if (records.length === 0 || records.every(value => value == null)) return undefined;
   const usage = emptyUsage("provider_events");
   const complete = (key: keyof CallUsageCoverage) => records.every(value => value?.coverage[key] === "complete");
-  const sum = (key: "input_total" | "output_total" | "cache_read" | "cache_write" | "cost_estimate_usd") => {
+  const sum = (key: "input_total" | "output_total" | "cache_read" | "cache_write") => {
     if (!complete(key as keyof CallUsageCoverage)) return null;
     return records.reduce((total, value) => total + (value?.[key] as number), 0);
   };
@@ -93,15 +88,11 @@ export function combineCallUsage(records: Array<CallUsage | null | undefined>): 
     ? records.reduce((total, value) => total + value!.output_reasoning!, 0) : null;
   usage.model_requests = records.every(value => value?.model_requests !== null && value?.model_requests !== undefined)
     ? records.reduce((total, value) => total + value!.model_requests!, 0) : null;
-  usage.cost_estimate_usd = sum("cost_estimate_usd");
-  usage.cost_source = complete("cost_estimate_usd") && records.every(value => value?.cost_source === "provider_report") ? "provider_report" : null;
-  usage.currency = usage.cost_estimate_usd !== null ? "USD" : null;
   usage.coverage.input_total = complete("input_total") ? "complete" : records.some(value => value?.coverage.input_total === "complete") ? "partial" : "unknown";
   usage.coverage.output_total = complete("output_total") ? "complete" : records.some(value => value?.coverage.output_total === "complete") ? "partial" : "unknown";
   for (const key of ["cache_read", "cache_write"] as const) {
     usage.coverage[key] = complete(key) ? "complete" : records.some(value => value?.coverage[key] === "complete") ? "partial" : "unknown";
   }
-  usage.coverage.cost_estimate_usd = complete("cost_estimate_usd") ? "complete" : records.some(value => value?.coverage.cost_estimate_usd === "complete") ? "partial" : "unknown";
   const peaks = records.map(value => value?.context_peak).filter((value): value is number => value !== null && value !== undefined);
   usage.context_peak = peaks.length ? Math.max(...peaks) : null;
   const last = [...records].reverse().find(value => value?.context_last !== null && value?.context_last !== undefined);
@@ -194,7 +185,7 @@ function parseOpenCode(records: Record<string, unknown>[]): ParsedProviderOutput
   }
   // OpenCode's CLI cost mixes provider reports with local price-table estimates
   // and omits the source and rate version. Only verified costs may populate
-  // cost_estimate_usd, so OpenCode cost stays unknown here.
+  // provider billing fields are not inferred when a CLI omits them.
   return { outputText, usage };
 }
 
@@ -230,12 +221,6 @@ function parseClaude(records: Record<string, unknown>[]): ParsedProviderOutput {
   } else {
     usage.coverage.input_total = usage.coverage.cache_read = usage.coverage.cache_write = "unknown";
     usage.cache_read = usage.cache_write = null;
-  }
-  if (result?.type === "result" && amount(result.total_cost_usd)) {
-    usage.cost_estimate_usd = result.total_cost_usd;
-    usage.currency = "USD";
-    usage.coverage.cost_estimate_usd = "complete";
-    usage.cost_source = "provider_report";
   }
   return { outputText, usage };
 }

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
+import type { Conversation, ConversationProfile } from "@agentmesh/core";
 import os from "node:os";
 import path from "node:path";
 import type { createConversationApi } from "./api.js";
@@ -12,6 +13,7 @@ import { cliFailureDetail } from "./cli-error.js";
 import { InvocationResourcePermits } from "../invocations/resource-permits.js";
 import { startResourceInvocation, InvocationNotStartedError } from "../invocations/resource-invocation.js";
 import { conversationMaterials } from "./materials.js";
+
 import { buildConversationPrompt } from "./prompt.js";
 import { workspaceFileService } from "../workspaces/file-api.js";
 import { GitWorktreeService } from "../workspaces/git-worktree.js";
@@ -31,6 +33,14 @@ import { LiveUsage, storedUsage } from "./native/usage.js";
 import { nativeNetworkPlan, nativeWebAllowed } from "./native/launch.js";
 import { acquireWorkspaceWrite, workspaceHolders, type WorkspaceWriter } from "./native/workspace-lock.js";
 import { SESSION_DECISION_CODES, openCodeSwitchUnsupported, type SessionDecisionCode } from "./session-decisions.js";
+
+/** Stored turns omit env; the live participant profile supplies it only for the exact frozen config. */
+export function turnExecutionProfile(conversation: Conversation, turn: NonNullable<Conversation["turns"]>[number]): ConversationProfile {
+  if (turn.profile.env !== undefined) return turn.profile;
+  const participant = conversation.participants.find(item => item.id === turn.participantId);
+  if (!participant?.profile || participant.configHash !== turn.profileHash || participant.configRevision !== turn.configRevision) return turn.profile;
+  return { ...turn.profile, ...(participant.profile.env === undefined ? {} : { env: [...participant.profile.env] }) };
+}
 
 export function memberSessionKey(turn: ConversationTurn, prior: { bindingKey?: string } | undefined, recovery: { bindingKey?: string; strategy?: "revert" | "rebuild" } | undefined, contextGeneration: number): string {
   const base = `${turn.participantId}.${turn.channel}.${turn.epoch}${turn.channel === "execution" ? "." + turn.executionEpoch : ""}`;
@@ -100,7 +110,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const plan = nativeNetworkPlan(turn.profile.toolId, level, turn.commandNetwork);
       const web = nativeWebAllowed(level, turn.commandNetwork);
       if (!plan.runnable) return failure("NATIVE_OFFLINE_UNSUPPORTED", `${toolLabel(turn.profile.toolId)} 不能让命令离线运行。要使用这个成员，请在权限设置里允许它的命令联网。`);
-      const provider = await prepareConversationProvider(turn.profile);
+      const provider = await prepareConversationProvider(turnExecutionProfile(conversation, turn));
       signal.throwIfAborted();
       const workspace = this.api.store.listClientWorkspaces().find(w => w.id === conversation.workspaceId && w.enabled !== false);
       if (!workspace) return failure("WORKSPACE_UNAVAILABLE");
@@ -266,7 +276,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
         contextGeneration, ...(recovery ? { historyRecovery: { id: recovery.id, strategy: recovery.strategy, ...(recovery.beforeTurnId ? { beforeTurnId: recovery.beforeTurnId } : {}) } } : {}),
         ...(conversation.state === "paused" && pauseTimeMessage && hasDispatchGrant(conversation, pauseTimeMessage) ? { suppressGoalContinuation: true } : {}),
         ...(fallbackPrompt ? { fallbackPrompt, ...(fallbackImages?.length ? { fallbackImages } : {}) } : {}),
-        level, network: plan.network, web, userExtensions: !!turn.userExtensions, prompt };
+        level, network: plan.network, web, prompt };
       const permits = new InvocationResourcePermits({ directory: storageDirectory(this.api.store.root, ["activity", "control-permits"], true) });
       const images = materials.flatMap(material => material.image ? [material.image] : []);
       validateConversationImages(images);

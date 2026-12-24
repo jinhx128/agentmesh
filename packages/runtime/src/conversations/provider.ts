@@ -8,9 +8,11 @@ import type { ConversationProfile } from "@agentmesh/core";
 import { resolveProviderTool } from "../adapters/provider-tools.js";
 import { roomProcessEnv } from "../adapters/room-capabilities.js";
 import { buildAgentProcessEnv } from "../process-env.js";
-import { antigravityEnvironment, antigravityLaunch } from "./antigravity.js";
+import { antigravityAgentEnvironment, antigravityEnvironment, antigravityLaunch } from "./antigravity.js";
+import { assertContextArgsAllowed, assertContextLevelSupported } from "../adapters/context-level.js";
 import { nativeLaunch, type NativeLaunch, type NativeLaunchInput } from "./native/launch.js";
 import { routeSnapshot, type RouteSnapshot } from "./route-identity.js";
+import { lookupRuntimeAdapter } from "../adapters/registry.js";
 
 const execute = promisify(execFile);
 const TOOLS = new Set(["claude-code-cli", "codex-cli", "antigravity-cli", "opencode-cli"]);
@@ -36,10 +38,10 @@ const REQUIRED: Record<string, { probe: string[][]; flags: string[] }> = {
 };
 
 /** Where each tool keeps settings that choose its model service; a change there starts a new session binding. */
-function routeFiles(toolId: string, env: Record<string, string>): string[] {
+export function conversationRouteFiles(toolId: string, env: Record<string, string>): string[] {
   const home = os.homedir();
   if (toolId === "codex-cli") return [path.join(env.CODEX_HOME || path.join(home, ".codex"), "config.toml")];
-  if (toolId === "claude-code-cli") return [path.join(home, ".claude", "settings.json")];
+  if (toolId === "claude-code-cli") return [path.join(env.CLAUDE_CONFIG_DIR || path.join(home, ".claude"), "settings.json")];
   if (toolId === "opencode-cli") { const config = env.XDG_CONFIG_HOME || path.join(home, ".config"); return [path.join(config, "opencode", "opencode.json"), path.join(config, "opencode", "opencode.jsonc")]; }
   return [];
 }
@@ -63,16 +65,54 @@ function codexProtocolMissing(command: string, env: Record<string, string>, vers
   return codexProtocols.get(key)!;
 }
 
-export type NativeTurnLaunch = Omit<NativeLaunchInput, "toolId" | "command" | "model" | "effort" | "baseEnv">;
+export type NativeTurnLaunch = Omit<NativeLaunchInput, "toolId" | "command" | "model" | "effort" | "baseEnv" | "contextLevel">;
+
+function profileEnvironment(entries: string[] | undefined): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const entry of entries ?? []) {
+    const separator = entry.indexOf("=");
+    const key = separator < 0 ? "" : entry.slice(0, separator);
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) throw new Error("PROVIDER_CONFIG_INVALID");
+    env[key] = entry.slice(separator + 1);
+  }
+  return env;
+}
+
+/**
+ * Agent presets store the adapter's direct-call arguments. Conversation members drive the
+ * provider's structured interface instead, so remove only that direct subcommand/print flag and
+ * retain the user's remaining overrides.
+ */
+export function conversationProviderArgs(toolId: string, args: string[] | undefined): string[] {
+  const effective = [...(args ?? [])];
+  const defaults = lookupRuntimeAdapter(toolId).args;
+  if (defaults.length && defaults.every((value, index) => effective[index] === value)) effective.splice(0, defaults.length);
+  if (toolId === "codex-cli") {
+    if (effective[0] === "exec") effective.shift();
+    return effective.filter(value => value !== "--skip-git-repo-check");
+  }
+  if (toolId === "claude-code-cli") return effective.filter(value => value !== "-p" && value !== "--print");
+  if (toolId === "opencode-cli" && effective[0] === "run") effective.shift();
+  return effective;
+}
 
 /** Resolves the member's CLI, checks the options its adapter needs, and builds launches for its turns. */
 export async function prepareConversationProvider(profile: ConversationProfile, options: { baseEnv?: NodeJS.ProcessEnv } = {}) {
   if (!supportsConversationControlTool(profile.toolId)) throw new Error("CONTROL_PROVIDER_UNVERIFIED");
-  const resolution = resolveProviderTool({ id: "direct", label: "conversation", adapter: profile.toolId, command: COMMANDS[profile.toolId], args: [], env: [] }, { enabled: true, probeTimeoutMs: 500 });
+  const contextLevel = profile.contextLevel ?? "full";
+  assertContextLevelSupported(profile.toolId, "conversation", contextLevel);
+  const configuredCommand = profile.command ?? COMMANDS[profile.toolId];
+  const environmentOverrides = profileEnvironment(profile.env);
+  const antigravity = profile.toolId === "antigravity-cli";
+  const launchOverrides = antigravity ? antigravityAgentEnvironment(environmentOverrides) : environmentOverrides;
+  const customArgs = conversationProviderArgs(profile.toolId, profile.args);
+  assertContextArgsAllowed(profile.toolId, contextLevel, customArgs);
+  const resolution = resolveProviderTool({ id: "direct", label: "conversation", adapter: profile.toolId, command: configuredCommand, args: customArgs,
+    env: Object.entries(launchOverrides).map(([key, value]) => `${key}=${value}`) }, { enabled: true, probeTimeoutMs: 500 });
   if (!resolution.ok || !resolution.path) throw new Error("PROVIDER_UNAVAILABLE");
   const command = resolution.path;
-  const base = roomProcessEnv(buildAgentProcessEnv(undefined, { adapterId: profile.toolId, baseEnv: options.baseEnv }));
-  const env = profile.toolId === "antigravity-cli" ? antigravityEnvironment(base) : base;
+  const base = roomProcessEnv(buildAgentProcessEnv(antigravity ? undefined : environmentOverrides, { adapterId: profile.toolId, baseEnv: options.baseEnv }));
+  const env = antigravity ? { ...antigravityEnvironment(base), ...launchOverrides } : base;
   const required = REQUIRED[profile.toolId];
   const probes = await Promise.all(required.probe.map(args => execute(command, args, { env, timeout: 4000, maxBuffer: 256 * 1024, encoding: "utf8" })
     .then(result => `${result.stdout}\n${result.stderr}`).catch(() => "")));
@@ -84,18 +124,21 @@ export async function prepareConversationProvider(profile: ConversationProfile, 
     if (methods.length) throw new ToolVersionUnverifiedError(profile.toolId, version, methods);
   }
   // Keys cached evidence for this exact CLI build and its option set.
-  const identityHash = createHash("sha256").update(JSON.stringify({ tool: profile.toolId, version, command, model: profile.model, effort: profile.reasoningEffort })).digest("hex");
+  const identityHash = createHash("sha256").update(JSON.stringify({ tool: profile.toolId, version, command, model: profile.model, effort: profile.reasoningEffort,
+    contextLevel, args: customArgs, env: launchOverrides })).digest("hex");
   // One read of the settings files per call: the binding is checked against exactly the routing
   // the launch will inherit, even if another program rewrites the file while the turn waits.
   let snapshot: RouteSnapshot | undefined;
-  const readRoute = () => snapshot ??= routeSnapshot({ toolId: profile.toolId, model: profile.model, env, files: routeFiles(profile.toolId, env) });
+  const readRoute = () => snapshot ??= routeSnapshot({ toolId: profile.toolId, model: profile.model, env, args: customArgs, files: conversationRouteFiles(profile.toolId, env) });
   const launch = (input: NativeTurnLaunch): NativeLaunch => {
     const route = readRoute();
     return nativeLaunch({ ...input, toolId: profile.toolId, command, model: profile.model, effort: profile.reasoningEffort, baseEnv: env,
+      ...(Object.keys(launchOverrides).length ? { agentEnv: launchOverrides } : {}),
+      contextLevel, ...(customArgs.length ? { args: customArgs } : {}),
       ...(route.launchSettings ? { routeSettings: route.launchSettings } : {}) }, antigravityLaunch);
   };
   return {
-    agent: { id: "direct", adapter: profile.toolId, command, model: profile.model, reasoning_effort: profile.reasoningEffort },
+    agent: { id: "direct", adapter: profile.toolId, command, args: customArgs, env: Object.entries(launchOverrides).map(([key, value]) => `${key}=${value}`), model: profile.model, reasoning_effort: profile.reasoningEffort },
     execution: { resolvedCommand: command, env },
     version, identityHash,
     /** What a member session is bound to: tool, model and the service route. Read fresh on every call. */

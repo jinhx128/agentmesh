@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ConversationPermissionModeSchema } from "./conversation-permissions.js";
+import { ConversationProfileSchema } from "./conversation-profile.js";
 import { ConversationTransportSchema } from "./conversation-transport.js";
 import { ConversationAttachmentSchema } from "./conversation-attachments.js";
 import { WorkItemSchema } from "./work-items.js";
@@ -14,18 +15,16 @@ const Hash = z.string().regex(/^[a-f0-9]{64}$/);
 export const CONVERSATION_SCHEMA_VERSION = 1 as const;
 /** How long one request may run, all its calls together, unless the conversation chose otherwise. */
 export const DEFAULT_REQUEST_DURATION_MS = 1800000;
-export const ConversationProfileSchema = z.strictObject({
-  toolId: Id, model: z.string().min(1).max(256), reasoningEffort: z.string().min(1).max(32),
-});
-export type ConversationProfile = z.infer<typeof ConversationProfileSchema>;
+export { ConversationProfileSchema, withoutConversationProfileEnvironment } from "./conversation-profile.js";
+export type { ConversationProfile } from "./conversation-profile.js";
 export const ConversationParticipantSchema = z.strictObject({
   id: Id, profileId: Id, name: Text, responsibility: Text.optional(),
+  /** The global Agent this member was created from. Audit provenance only; runtime never re-reads it. */
+  sourceAgentId: Id.optional(),
   permissionMode: ConversationPermissionModeSchema.optional(),
   /** Member override of the team's command network setting; absent follows the team. */
   commandNetwork: z.boolean().optional(),
   confirmChanges: z.boolean().optional(),
-  /** Load this member's own CLI skills and user-level rules (plugins, MCP and hooks stay off). */
-  userExtensions: z.boolean().optional(),
   enabled: z.boolean(), joinedSequence: Revision, leftSequence: Revision.nullable(),
   sessionEpoch: z.number().int().positive(), configHash: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
   toolId: Id.optional(), profile: ConversationProfileSchema.optional(), configRevision: Revision.optional(),
@@ -114,7 +113,6 @@ export const ConversationTurnSchema = z.strictObject({
   /** Frozen with the turn: whether commands the member runs may reach the network. */
   commandNetwork: z.boolean().optional(),
   confirmChanges: z.boolean().optional(),
-  userExtensions: z.boolean().optional(),
   executionEpoch: z.number().int().positive().optional(),
   channel: z.enum(["control", "execution"]), epoch: z.number().int().positive(),
   contextGeneration: z.number().int().positive().optional(),
@@ -323,10 +321,20 @@ export const ConversationSchema = z.strictObject({
   }
 });
 export type Conversation = z.infer<typeof ConversationSchema>;
+export const ConversationParticipantInputSchema = z.strictObject({
+  profileId: Id,
+  name: z.string().trim().min(1).max(160),
+  responsibility: Text.optional(),
+  /** Provenance only when the fields below were prefilled from a global Agent. */
+  sourceAgentId: Id.optional(),
+  profile: ConversationProfileSchema.optional(),
+  permissionMode: ConversationPermissionModeSchema.optional(),
+});
+export type ConversationParticipantInput = z.infer<typeof ConversationParticipantInputSchema>;
 export const CreateConversationInputSchema = z.strictObject({
   workspaceId: Id, title: Text, titleAuto: z.boolean().optional(), mode: z.enum(["single", "team"]), primaryParticipantIndex: z.number().int().nonnegative(), primaryCoordination: z.boolean().optional(), coordinatorAutoParticipation: z.boolean().optional(),
   permissionMode: ConversationPermissionModeSchema.optional(), confirmedFullAccess: z.boolean().optional(), commandNetwork: z.boolean().optional(), confirmChanges: z.boolean().optional(),
-  participants: z.array(z.strictObject({ profileId: Id, name: Text, responsibility: Text.optional(), profile: ConversationProfileSchema.optional(), permissionMode: ConversationPermissionModeSchema.optional() })).min(1).max(32),
+  participants: z.array(ConversationParticipantInputSchema).min(1).max(32),
 }).superRefine((input, ctx) => {
   if (input.primaryParticipantIndex >= input.participants.length) ctx.addIssue({ code: "custom", path: ["primaryParticipantIndex"], message: "primary participant index is out of range" });
 });

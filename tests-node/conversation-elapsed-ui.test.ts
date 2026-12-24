@@ -48,6 +48,21 @@ test("a finished round reports the total time from sending to its last reply or 
   assert.match(footer, /<time[^>]*>[^<]+<\/time><span class="round-duration"[^>]*>用时 00:01:12<\/span>/);
 });
 
+test("a single reply puts details below the member header and waiting controls below the answer", () => {
+  const root = { id: "root", createdAt: new Date().toISOString(), attempts: [], deliveries: [], addressedParticipantIds: ["a"] } as any;
+  const reply = { id: "reply", senderParticipantId: "a", createdAt: new Date().toISOString(), text: "请补充" } as any;
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationReplyRound, {
+    round: { id: "root", root, replies: [reply], executions: [] }, member: () => "A",
+    renderMessage: (m: any, _compact: boolean, _duration?: number, slots?: any) => React.createElement("article", { key: m.id },
+      React.createElement("header", null, "头像 名字"), slots?.beforeContent, React.createElement("p", null, m.text), slots?.afterContent),
+    messages: new Map([["root", root], ["reply", reply]]), folded: true, roles: {}, superseded: false, statuses: null,
+    activity: React.createElement("div", { className: "round-activity" }, "详细记录"),
+    followUp: React.createElement("div", { className: "message-execution-status" }, "等待你补充") })));
+  assert.ok(html.indexOf("头像 名字") < html.indexOf("详细记录"), "details follow the member header");
+  assert.ok(html.indexOf("详细记录") < html.indexOf("请补充"), "details stay above the reply");
+  assert.ok(html.indexOf("请补充") < html.indexOf("等待你补充"), "the supplement composer stays at the bottom");
+});
+
 test("a working round shows its progress on the same line, after 详细记录", async () => {
   const { RoundActivity } = await import("../apps/studio-web/src/features/workspaces/RoundActivity.js");
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(RoundActivity, { open: false, onToggle() {}, records: () => [], member: id => id },

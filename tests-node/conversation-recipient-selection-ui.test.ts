@@ -4,7 +4,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MantineProvider } from "@mantine/core";
 import { ConversationComposer } from "../apps/studio-web/src/features/workspaces/ConversationComposer.js";
-import { composerRoute, initialConversationCommand, messageRevisionCommand, parseConversationComposer, revisionDraftOptions, type DraftAddressing } from "../apps/studio-web/src/features/workspaces/composer.js";
+import { composerRoute, initialConversationCommand, messageRevisionCommand, parseConversationComposer, revisionDraftOptions, toggleMentionSelection, type DraftAddressing } from "../apps/studio-web/src/features/workspaces/composer.js";
 import type { ConversationView } from "../packages/sdk/src/client.js";
 
 const conversation = {
@@ -76,6 +76,14 @@ function send(text: string, options: DraftAddressing, view = team) {
   assert(result.type === "command" && result.command.kind === "send");
   return result.command;
 }
+
+test("@ suggestions toggle selected members and @所有人 removes the full selection", () => {
+  const teamIds = ["a", "b", "c", "d"];
+  assert.deepEqual(toggleMentionSelection({ participantIds: teamIds, mentionIds: [], id: "b", memberIds: teamIds, routingVersion: 2 }), { participantIds: ["a", "c", "d"], mentionIds: [] });
+  assert.deepEqual(toggleMentionSelection({ participantIds: ["a", "c"], mentionIds: ["c"], id: "d", memberIds: teamIds, routingVersion: 2 }), { participantIds: ["c", "d", "a"], mentionIds: ["c", "d"] });
+  assert.deepEqual(toggleMentionSelection({ participantIds: teamIds, mentionIds: [], id: null, memberIds: teamIds, routingVersion: 2 }), { participantIds: [], mentionIds: [] });
+  assert.deepEqual(toggleMentionSelection({ participantIds: ["a"], mentionIds: [], id: null, memberIds: teamIds, routingVersion: 2 }), { participantIds: teamIds, mentionIds: [] });
+});
 
 test("explicit @ order precedes picker order, and previews agree with the v2 command before text is complete", () => {
   const options = { participantIds: ["b", "c", "d"] };

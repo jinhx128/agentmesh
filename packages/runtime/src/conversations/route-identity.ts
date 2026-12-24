@@ -67,7 +67,9 @@ export function parseJsonc(text: string): unknown {
 }
 
 /** The routing subset of one config file, plus the env names it routes through. */
-function parseRouting(toolId: string, text: string): { value: unknown; envNames: string[] } {
+const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+
+function parseRouting(toolId: string, text: string): { value: unknown; envNames: string[]; launchValue?: Record<string, unknown> } {
   if (toolId === "codex-cli") {
     const config = parseToml(text) as Record<string, unknown>;
     const providers = config.model_providers && typeof config.model_providers === "object" ? Object.values(config.model_providers as Record<string, { env_key?: unknown }>) : [];
@@ -77,10 +79,11 @@ function parseRouting(toolId: string, text: string): { value: unknown; envNames:
     const config = pick(parseJsonc(text), OPENCODE_SETTINGS);
     return { value: config, envNames: [...JSON.stringify(config).matchAll(/\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g)].map(match => match[1]) };
   }
-  return { value: pick(JSON.parse(text), CLAUDE_ROUTING_KEYS), envNames: [] };
+  const settings = JSON.parse(text);
+  return { value: pick(settings, CLAUDE_ROUTING_KEYS), envNames: [], ...(isRecord(settings) ? { launchValue: { ...settings } } : {}) };
 }
 
-export interface RouteFileRead { file: string; value: unknown; envNames: string[] }
+export interface RouteFileRead { file: string; value: unknown; envNames: string[]; launchValue?: Record<string, unknown> }
 
 /** One read per file: a missing file routes like one without routing settings; a file that cannot
  * be read or parsed is refused instead of hashed, with one re-read for a writer's atomic replace. */
@@ -115,8 +118,9 @@ function routingDetails(toolId: string, read: RouteFileRead): Record<string, str
   return details;
 }
 
-export function routeIdentity(input: { toolId: string; model: string; env: Record<string, string | undefined>; files: string[]; reads?: Map<string, RouteFileRead> }): RouteIdentity {
+export function routeIdentity(input: { toolId: string; model: string; env: Record<string, string | undefined>; files: string[]; args?: readonly string[]; reads?: Map<string, RouteFileRead> }): RouteIdentity {
   const parts: Record<string, string> = { tool: partHash(input.toolId), model: partHash(input.model) };
+  if (input.args?.length) parts.custom_args = partHash(input.args);
   const details: Record<string, string> = {};
   const pattern = input.toolId === "claude-code-cli" ? CLAUDE_ENV : input.toolId === "codex-cli" ? CODEX_ENV
     : input.toolId === "opencode-cli" ? OPENCODE_ENV : ANTIGRAVITY_ENV;
@@ -136,12 +140,15 @@ export function routeIdentity(input: { toolId: string; model: string; env: Recor
 /** The route identity and the settings a launch must inherit, from one read of each file. */
 export interface RouteSnapshot { identity: RouteIdentity; launchSettings?: Record<string, unknown> }
 
-export function routeSnapshot(input: { toolId: string; model: string; env: Record<string, string | undefined>; files: string[] }): RouteSnapshot {
+export function routeSnapshot(input: { toolId: string; model: string; env: Record<string, string | undefined>; files: string[]; args?: readonly string[] }): RouteSnapshot {
   const files = [...new Set(input.files)].sort();
   const reads = new Map(files.map(file => [file, readRouting(input.toolId, file)] as const));
   const identity = routeIdentity({ ...input, files, reads });
-  const primary = input.toolId === "claude-code-cli" ? reads.get(files[0])?.value : undefined;
-  return { identity, ...(primary && typeof primary === "object" && !Array.isArray(primary) ? { launchSettings: { ...(primary as Record<string, unknown>) } } : {}) };
+  if (input.toolId === "claude-code-cli") {
+    const primary = reads.get(files[0])?.launchValue;
+    return { identity, launchSettings: primary ? { ...primary } : {} };
+  }
+  return { identity };
 }
 
 /** A direct launch without a prepared provider still inherits the user's Claude routing. */

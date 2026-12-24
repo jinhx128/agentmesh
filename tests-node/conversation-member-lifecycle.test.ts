@@ -7,6 +7,7 @@ import { createConversationApi } from "../packages/runtime/src/conversations/api
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
 import { freezeConversationTurn, assertWorkCoordinator, memberRemovalImpact } from "../packages/runtime/src/conversations/lifecycle.js";
+import { turnExecutionProfile } from "../packages/runtime/src/conversations/native-runner.js";
 import { RoomGoalSchema } from "@agentmesh/core";
 
 async function fixture(run: (value: { api: ReturnType<typeof createConversationApi>; client: ConversationClient; workspaceId: string; conversationId: string }) => Promise<void>, primaryCoordination?: boolean) {
@@ -17,7 +18,7 @@ async function fixture(run: (value: { api: ReturnType<typeof createConversationA
   try {
     const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace);
     const created = await client.create({ workspaceId: ws.id, title: "lifecycle", mode: "team", primaryParticipantIndex: 0, ...(primaryCoordination === undefined ? {} : { primaryCoordination }),
-      participants: ["A", "B", "C"].map(name => ({ profileId: "direct", name, responsibility: "work", profile: { toolId: "claude-code-cli", model: "test", reasoningEffort: "high" } })) });
+      participants: ["A", "B", "C"].map(name => ({ profileId: "direct", name, responsibility: "work", profile: { toolId: "claude-code-cli", model: "test", reasoningEffort: "high", env: ["ROUTE=fixture"] } })) });
     await run({ api, client, workspaceId: ws.id, conversationId: created.conversationId });
   } finally { await service.close(); rmSync(root, { recursive: true, force: true }); }
 }
@@ -125,6 +126,7 @@ test("model changes freeze the old turn and reuse the same native session on the
   const profile = { toolId: "claude-code-cli", model: "next", reasoningEffort: "low" };
   await client.command(w, c, { kind: "member.config", participantId: a.id, profile }, "normal", value.revision);
   const frozen = api.store.read(w, c); assert.equal(frozen.participants[0].profile!.model, "test"); assert.equal(frozen.turns![0].profile.model, "test");
+  assert.equal(frozen.turns![0].profile.env, undefined, "turns do not duplicate credential-bearing env"); assert.deepEqual(turnExecutionProfile(frozen, frozen.turns![0]).env, ["ROUTE=fixture"]);
   assert.equal(frozen.participants[0].pendingConfig!.revision, 1); assert.equal(frozen.participants[0].pendingConfig!.replaceSession, false);
   const next = await client.send(w, c, "next A", "next-a", [a.id]);
   const ready = api.store.read(w, c); ready.turns![0].state = "succeeded"; ready.transport!.messages[0].status = "succeeded";
@@ -136,6 +138,7 @@ test("model changes freeze the old turn and reuse the same native session on the
   assert.equal(ready.providerSessionBindings[0].epoch, 1); assert.equal(ready.providerSessionBindings[0].profileHash, nextTurn.profileHash);
   const applied = ready.transport!.events.filter(event => event.kind === "member.config.applied").at(-1)!;
   assert.equal((applied.payload.previous as any)?.profile.model, "test");
+  assert.equal((applied.payload.profile as any)?.env, undefined, "applied events do not duplicate the new profile env");
   ready.revision++; await api.store.save(ready, ready.revision - 1);
 }));
 

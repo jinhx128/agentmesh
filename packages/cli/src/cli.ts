@@ -2,8 +2,6 @@
 import {
   adaptersList,
   agentsAdd,
-  agentsDisable,
-  agentsEnable,
   agentsList,
   agentsRemove,
   agentsShow,
@@ -43,13 +41,11 @@ const COMMAND_USAGE_LINES = [
   "init [--output <path>] [--force]",
   "agents list [--json]",
   "agents show <agent-id> [--json]",
-  "agents add --adapter <adapter> --model <model-or-alias> [--timeout-seconds <n>] [--lean-context on|off] [--skip-verify] [--reasoning-effort <value>] [--label <label>]",
-  "agents update <agent-id> [--adapter <adapter>] [--model <model-or-alias>] [--timeout-seconds <n>] [--lean-context on|off] [--skip-verify] [--reasoning-effort <value>] [--label <label>]",
+  "agents add --adapter <adapter> --model <model-or-alias> [--timeout-seconds <n>] [--context-level full|skills|lean] [--skip-verify] [--reasoning-effort <value>] [--label <label>]",
+  "agents update <agent-id> [--adapter <adapter>] [--model <model-or-alias>] [--timeout-seconds <n>] [--context-level full|skills|lean] [--skip-verify] [--reasoning-effort <value>] [--label <label>]",
   "agents remove <agent-id>",
-  "agents enable <agent-id>",
-  "agents disable <agent-id>",
   "adapters list",
-  "call --agent <agent-id> [--prompt <text>] [--prompt-file <path>] [--output-file <path>] [--timeout-secs <n>] [--purpose <purpose>] [--title <title>] [--comparison-group <id>] [--context full|lean|minimal] [--json] [--no-record] [--stderr summary|full]",
+  "call --agent <agent-id> [--prompt <text>] [--prompt-file <path>] [--output-file <path>] [--timeout-secs <n>] [--title <title>] [--comparison-group <id>] [--context full|skills|lean] [--json] [--no-record] [--stderr summary|full]",
   "cli detect [--json]",
   "calls mark <call-id> --status accepted|rejected [--reason <text>] [--json]",
   "calls select <call-id> [--reason <text>] [--json]",
@@ -169,12 +165,6 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     }
     if (command === "agents" && subcommand === "remove") {
       return agentsRemove(rest);
-    }
-    if (command === "agents" && subcommand === "enable") {
-      return agentsEnable(rest);
-    }
-    if (command === "agents" && subcommand === "disable") {
-      return agentsDisable(rest);
     }
     if (command === "adapters" && subcommand === "list") {
       return adaptersList(rest);

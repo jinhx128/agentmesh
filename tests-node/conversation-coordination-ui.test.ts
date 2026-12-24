@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -106,7 +107,7 @@ test("normal active requests do not show an unconfirmed-exit warning, and waitin
   assert.match(waiting, />继续</);
   const childWaiting = render(React.createElement(MessageExecutionStatus, { execution: { ...execution, state: "waiting", waitingReason: "user",
     delegations: [{ id: "d", ownerParticipantId: "b", state: "queued", dispatchMessageId: null, resultMessageId: "r" }] }, conversation: v, async onCommand() {} }));
-  assert.match(childWaiting, /B · 等待你补充后继续/);
+  assert.match(childWaiting, /B 需要你补充/);
   const parsed = parseConversationComposer("/继续 @A use violet", { ...v, executions: [{ ...execution, state: "waiting", waitingReason: "user" }] });
   assert.equal(parsed.type, "command");
   if (parsed.type === "command") assert.equal(parsed.command.kind, "send", "continue has one message-level entry instead of a second slash command");
@@ -271,11 +272,16 @@ test("a failed final summary falls back to normal member replies and one compact
     { id: "closing", sequence: 6, text: "summary", internal: true, executionId: "x", addressedParticipantIds: ["a"], primaryRevision: 0, status: "failed", attempts: [{ id: "t", state: "failed", code: "HISTORY_SCOPE_DENIED", unspawned: true, startedAt: null }] }];
   const conversation: any = { ...value, state: "active", executions: [execution], transport: { ...value.transport, messages } };
   const html = render(React.createElement(ConversationTimeline, { conversation, messages, onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {} }));
-  assert.match(html, /<details class="summary-only-failure"><summary><span>汇总未启动<\/span><span class="summary-toggle-closed">查看详情<\/span><span class="summary-toggle-open">收起详情<\/span><\/summary>/);
-  assert.ok(html.indexOf('成员 B 的完整结论') > html.indexOf('<details class="summary-only-failure">'), "member replies stay inside the default-collapsed detail region");
-  assert.match(html, /aria-label="C"/);
-  assert.match(html, /汇总调用未启动 · HISTORY_SCOPE_DENIED/);
-  assert.doesNotMatch(html, /汇总没有完成|未完成，请查看执行证据/);
+  assert.match(html, /class="timeline-system summary-only-failure"/);
+  assert.match(html, /class="timeline-system-trigger"[^>]*aria-label="查看详情：汇总未启动"[^>]*>[\s\S]*?class="timeline-system-icon"[\s\S]*?class="timeline-system-title">汇总未启动/);
+  assert.doesNotMatch(html, /summary-toggle-closed|summary-toggle-open|<details class="summary-only-failure"/);
+  assert.doesNotMatch(html, /成员 B 的完整结论|HISTORY_SCOPE_DENIED|汇总没有完成|未完成，请查看执行证据/, "closed popover renders only the compact system notice");
+  const source = readFileSync("apps/studio-web/src/features/workspaces/ConversationReplyRound.tsx", "utf8");
+  assert.match(html, /class="text-action summary-only-failure-expand"[^>]*aria-expanded="false"[^>]*>展开<\/button>/, "the expand action sits beside the system notice");
+  assert.match(source, /成员回复已保留，但汇总调用未启动/);
+  assert.doesNotMatch(source, /summary-only-failure-results|summaryResults\.map/, "the detail popover stays concise");
+  assert.match(source, /<\/Popover>[\s\S]*?summary-only-failure-expand[\s\S]*?summaryExpanded && <div className="summary-only-failure-expanded">\{body\}<\/div>/, "the expand action stays outside the popover and reveals full replies on demand");
+  assert.match(source, /const displayDuration = summaryFailure \? undefined : duration/, "expanded summary replies omit the extra round duration");
 });
 
 test("a running coordinated round shows selected members as pending avatars until assignments are known", () => {

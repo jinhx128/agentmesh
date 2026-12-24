@@ -33,9 +33,10 @@ const SETTINGS_HEADERS: Record<SettingsTabId, { title: string; subtitle: string 
   manual: { title: "使用手册", subtitle: "工作空间、会话与团队、运行记录、退出与恢复的使用说明。" },
 };
 
-export function WorkspaceSettingsView({ client: providedClient, initialCli, onCliReport, onUpdateAvailableChange }: {
+export function WorkspaceSettingsView({ client: providedClient, initialCli, initialTab, onCliReport, onUpdateAvailableChange }: {
   client?: StudioApiClient;
   initialCli?: Awaited<ReturnType<typeof loadCommandLineTool>>;
+  initialTab?: SettingsTabId;
   onCliReport?: (report: Awaited<ReturnType<typeof loadCommandLineTool>>) => void;
   onUpdateAvailableChange?: (available: boolean) => void;
 }) {
@@ -241,6 +242,7 @@ export function WorkspaceSettingsView({ client: providedClient, initialCli, onCl
 
   return <div className="workspace-settings-page">
     <SettingsView
+      initialTab={initialTab}
       sidebarHeader={<WorkspaceBrand />}
       header={(tab) => { const heading = SETTINGS_HEADERS[tab]; return <div className="workspace-settings-heading"><Title order={1}>{heading.title}</Title><Text size="sm" c="dimmed">{heading.subtitle}</Text></div>; }}
       resources={{ state: catalogState, agentLifecycle: { state: agentsState, onCreateAgent: createAgent, onAgentAction: submitAgent, onLoadAgentModels: adapter => loadStudioAgentModels(client, adapter) }, onCreateWorkflow: request => workflowResult(() => submitStudioWorkflowCreate(client, request)), onUpdateWorkflow: (id, request) => workflowResult(() => submitStudioWorkflowUpdate(client, id, request)), onDeleteWorkflow: id => workflowResult(() => submitStudioWorkflowDelete(client, id)) }}

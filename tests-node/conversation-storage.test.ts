@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { ConversationStorage, syncAuthorityDirectory, syncDirectoryChain, syncDirectoryTree } from '../packages/runtime/src/conversations/storage.js';
+import { ConversationSchema } from '../packages/core/src/conversations.js';
 import { syncStorageDirectory } from '../packages/runtime/src/fs/transactions.js';
 function secureTree(dir:string){chmodSync(dir,0o700);for(const name of readdirSync(dir)){const file=path.join(dir,name),st=lstatSync(file);if(st.isDirectory())secureTree(file);else chmodSync(file,0o600);}}
 test('directory durability sync visits every nested directory from leaves to root',()=>{const root=mkdtempSync(path.join(tmpdir(),'conversation-directory-sync-')),canonical=realpathSync(root),seen:string[]=[];try{mkdirSync(path.join(canonical,'a','b'),{recursive:true,mode:0o700});writeFileSync(path.join(canonical,'a','b','file'),'x');syncDirectoryTree(canonical,dir=>seen.push(path.relative(canonical,dir)||'.'));assert.deepEqual(seen,['a/b','a','.']);}finally{rmSync(root,{recursive:true,force:true});}});
@@ -13,6 +14,52 @@ test('directory sync reports unsupported fsync instead of claiming durability',(
 test('client authority refuses durability claims when directory fsync is unsupported',()=>{const root=mkdtempSync(path.join(tmpdir(),'conversation-require-fsync-'));try{assert.throws(()=>syncAuthorityDirectory(root,()=>false),/does not support durable directory synchronization/);assert.doesNotThrow(()=>syncAuthorityDirectory(root,()=>true));}finally{rmSync(root,{recursive:true,force:true});}});
 const conversation=()=>({schemaVersion:1 as const,id:'c',workspaceId:'ws',title:'task',state:'active' as const,primaryParticipantId:'a',primaryRevision:0,participants:[{id:'a',profileId:'a',name:'A',responsibility:'work',enabled:true,joinedSequence:0,leftSequence:null,sessionEpoch:1,configHash:null}],historyGrants:[],providerSessionBindings:[],executionRootId:null,executionEpoch:1,revision:0});
 test('new client storage initializes a versioned manifest and persists conversation atomically',async()=>{const root=mkdtempSync(path.join(tmpdir(),'conversation-storage-'));try{const store=new ConversationStorage({root});const manifest=await store.initialize();assert.equal(manifest.schemaVersion,1);await store.save(conversation());assert.deepEqual(store.read('ws','c'),conversation());assert.equal(store.list().length,1);assert.throws(()=>store.read('ws','missing'),/not found/);}finally{rmSync(root,{recursive:true,force:true});}});
+test('legacy userExtensions snapshots are normalized once when read and can be saved in the new schema',async()=>{
+  const root=mkdtempSync(path.join(tmpdir(),'conversation-legacy-'));
+  try{
+    const store=new ConversationStorage({root});await store.initialize();const original=conversation();await store.save(original);
+    const profile={toolId:'claude-code-cli',model:'m',reasoningEffort:'high'};
+    const oldHash=createHash('sha256').update(JSON.stringify(profile)).digest('hex');
+    const skillsHash=createHash('sha256').update(JSON.stringify({...profile,contextLevel:'skills'})).digest('hex');
+    const leanHash=createHash('sha256').update(JSON.stringify({...profile,contextLevel:'lean'})).digest('hex');
+    const message=(id:string,sequence:number)=>({id,sequence,text:`message ${sequence}`,addressedParticipantIds:['a'],primaryRevision:0,status:'succeeded' as const});
+    const participantA={...original.participants[0],profile,userExtensions:true,toolId:'claude-code-cli',configRevision:0,configHash:oldHash,pendingConfig:{profile,revision:1,hash:oldHash,expectedEpoch:1,replaceSession:true}};
+    const participantB={...original.participants[0],id:'b',profileId:'b',name:'B',profile,toolId:'claude-code-cli',configRevision:0,configHash:oldHash};
+    const binding=(participantId:string)=>({workspaceId:'ws',conversationId:'c',participantId,channel:'control',epoch:1,profileHash:oldHash,cwdPath:'/tmp',cwdDev:1,cwdIno:1,executionRootId:null});
+    const legacy:any={...original,providerSessionBindings:[binding('a'),binding('b')],transport:{queue:{frozen:false,reason:'none',ownerInstanceId:'test'},messages:[message('m',1),message('m2',2)],events:[
+      {sequence:1,kind:'member.config.applied',requestId:null,payload:{schemaVersion:1,participantId:'a',profile,hash:oldHash,revision:0}},
+      {sequence:2,kind:'session.decision.pending',requestId:null,payload:{schemaVersion:1,id:'decision-b',participantId:'b',messageId:'m2',attemptId:'t-b',epoch:1,configRevision:0,profileHash:oldHash,failureCode:'NATIVE_SESSION_UNAVAILABLE',channel:'control',createdAt:new Date().toISOString()}},
+    ],receipts:[]},participants:[participantA,participantB],turns:[{id:'t',messageId:'m',participantId:'a',workItemId:null,channel:'control',epoch:1,configRevision:0,profileHash:oldHash,profile,state:'succeeded',userExtensions:true},{id:'t2',messageId:'m2',participantId:'a',workItemId:null,channel:'control',epoch:1,configRevision:0,profileHash:oldHash,profile,state:'succeeded'},{id:'t-b',messageId:'m2',participantId:'b',workItemId:null,channel:'control',epoch:1,configRevision:0,profileHash:oldHash,profile,state:'succeeded',userExtensions:true}]};
+    assert.equal(ConversationSchema.safeParse(legacy).success,false,'strict protocol rejects the retired field');
+    writeFileSync(store.conversationPath('ws','c'),JSON.stringify(legacy));
+    const loaded=store.read('ws','c');
+    assert.equal(loaded.participants[0].profile?.contextLevel,'skills');
+    assert.equal(loaded.participants[1].profile?.contextLevel,'lean','the same old hash for two members must not collapse their migrated levels');
+    assert.equal(loaded.participants[0].pendingConfig?.profile.contextLevel,'skills');
+    assert.equal(loaded.participants[0].pendingConfig?.replaceSession,true);
+    assert.deepEqual(loaded.turns?.map(turn=>turn.profile.contextLevel),['skills','skills','lean'],'all snapshots for one member use that member current legacy level');
+    assert.equal(loaded.participants[0].configHash,skillsHash);
+    assert.equal(loaded.participants[1].configHash,leanHash);
+    assert.equal(loaded.participants[0].pendingConfig?.hash,skillsHash);
+    assert.equal(loaded.turns?.[0].profileHash,skillsHash);
+    assert.equal(loaded.providerSessionBindings[0].profileHash,skillsHash);
+    assert.equal(loaded.providerSessionBindings[1].profileHash,leanHash);
+    assert.equal((loaded.transport?.events[0].payload.profile as any)?.contextLevel,'skills');
+    assert.equal(loaded.transport?.events[0].payload.hash,skillsHash);
+    assert.equal(loaded.transport?.events[1].payload.profileHash,leanHash);
+    assert.equal(JSON.stringify(loaded).includes('userExtensions'),false);
+    await store.save({...loaded,revision:1},0);
+    assert.equal(readFileSync(store.conversationPath('ws','c'),'utf8').includes('userExtensions'),false);
+    assert.equal(store.read('ws','c').participants[0].profile?.contextLevel,'skills');
+    const agyProfile={toolId:'antigravity-cli',model:'gemini',reasoningEffort:'high'};
+    const agy:any={...legacy,id:'agy',providerSessionBindings:legacy.providerSessionBindings.slice(0,1).map((binding:any)=>({...binding,conversationId:'agy'})),participants:[{...legacy.participants[0],toolId:'antigravity-cli',profile:agyProfile,pendingConfig:{...legacy.participants[0].pendingConfig,profile:agyProfile}}],turns:legacy.turns.filter((turn:any)=>turn.participantId==='a').map((turn:any)=>({...turn,profile:agyProfile}))};
+    writeFileSync(store.conversationPath('ws','agy'),JSON.stringify(agy),{mode:0o600});
+    const loadedAgy=store.read('ws','agy');
+    assert.equal(loadedAgy.participants[0].profile?.contextLevel,'lean','the isolated Antigravity conversation supports only lean');
+    assert.equal(loadedAgy.participants[0].pendingConfig?.profile.contextLevel,'lean');
+    assert.ok(loadedAgy.turns?.every(turn=>turn.profile.contextLevel==='lean'));
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
 test('backup and restore only handle new-format data and reject incompatible manifests',async()=>{const root=mkdtempSync(path.join(tmpdir(),'conversation-storage-')),backup=`${root}-backup`;try{const store=new ConversationStorage({root});await store.save(conversation());await store.linkActivity({kind:'run',id:'run1',workspaceId:'ws',conversationId:'c',workItemId:null});const result=await store.backup(backup);assert.equal(result.fileCount,3);const restored=new ConversationStorage({root:`${root}-new`});assert.equal((await restored.restore(backup)).fileCount,3);assert.deepEqual(restored.read('ws','c'),conversation());assert.deepEqual(restored.listActivity().map(x=>x.id),['run1']);}finally{rmSync(root,{recursive:true,force:true});rmSync(backup,{recursive:true,force:true});rmSync(`${root}-new`,{recursive:true,force:true});}});
 
 test('restore refuses to overwrite existing client data',async()=>{const root=mkdtempSync(path.join(tmpdir(),'conversation-storage-')),backup=`${root}-backup`,target=`${root}-target`;try{const source=new ConversationStorage({root});await source.save(conversation());await source.backup(backup);const targetStore=new ConversationStorage({root:target});await targetStore.save({...conversation(),id:'existing'});await assert.rejects(targetStore.restore(backup),/existing data was not changed/);assert.equal(targetStore.read('ws','existing').id,'existing');}finally{rmSync(root,{recursive:true,force:true});rmSync(backup,{recursive:true,force:true});rmSync(target,{recursive:true,force:true});}});

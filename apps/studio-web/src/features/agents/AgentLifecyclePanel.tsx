@@ -1,9 +1,7 @@
 import {
   Alert,
-  Badge,
   Button,
   Card,
-  Checkbox,
   Group,
   Modal,
   Paper,
@@ -17,6 +15,8 @@ import { useEffect, useRef, useState, type ReactElement } from "react";
 import { useStudioCopy, type StudioCopyKey } from "../../app/copy.js";
 import { showStudioError, showStudioSuccess } from "../../app/mutation-feedback.js";
 import { viewStateLabel } from "../../app/status-labels.js";
+import { HelpHint } from "../workspaces/HelpHint.js";
+import { CONTEXT_LEVEL_HELP, contextLevelForAdapter, contextLevelOptions } from "./context-level.js";
 import type {
   StudioAgentCreateRequest,
   StudioAgentLifecycleSubmit,
@@ -99,7 +99,7 @@ export function AgentLifecyclePanel({
   const [model, setModel] = useState("");
   const [createModelCache, setCreateModelCache] = useState<AgentModelOptionCache>(() => emptyAgentModelOptionCache("idle"));
   const [reasoningEffort, setReasoningEffort] = useState("high");
-  const [leanContext, setLeanContext] = useState(false);
+  const [contextLevel, setContextLevel] = useState<"full" | "skills" | "lean">("full");
   const [agentName, setAgentName] = useState(suggestAgentLabel("codex-cli", "", "high"));
   const [agentNameTouched, setAgentNameTouched] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -160,6 +160,7 @@ export function AgentLifecyclePanel({
     const nextToolId = isAgentToolId(value) ? value : "codex-cli";
     const nextModel = firstModelForTool(createModelCache, nextToolId);
     setToolId(nextToolId);
+    setContextLevel(current => contextLevelForAdapter(current, nextToolId, "direct"));
     setModel(nextModel);
     const nextEffort = agentReasoningOptions(nextToolId, nextModel, modelOptionCacheEntry(createModelCache, nextToolId)).includes("high") ? "high" : "none";
     setReasoningEffort(nextEffort);
@@ -196,7 +197,7 @@ export function AgentLifecyclePanel({
     setModel("");
     setCreateModelCache(emptyAgentModelOptionCache("idle"));
     setReasoningEffort("high");
-    setLeanContext(false);
+    setContextLevel("full");
     setAgentName(suggestAgentLabel(nextToolId, "", "high"));
     setAgentNameTouched(false);
   }
@@ -210,7 +211,7 @@ export function AgentLifecyclePanel({
       model: model.trim(),
       label: submittedAgentName,
       reasoning_effort: selectedTool.supportsReasoning ? effectiveReasoning : "none",
-      ...(leanContext ? { lean_context: true } : {}),
+      context_level: contextLevel,
     };
     setBusyAction("create");
     setCreateError(undefined);
@@ -228,18 +229,16 @@ export function AgentLifecyclePanel({
     }
   }
 
-  async function agentAction(action: "delete" | "enable" | "disable", id: string): Promise<boolean> {
+  async function agentAction(action: "delete", id: string): Promise<boolean> {
     setBusyAction(`${action}:${id}`);
     try {
       await onAgentAction({ action, agentId: id });
-      showStudioSuccess(agentActionSuccessTitle(action));
+      showStudioSuccess("Agent 删除成功");
       return true;
     } catch (error) {
-      const message = errorMessage(error, "Agent 操作失败");
-      if (action === "delete") {
-        setDeleteError(message);
-      }
-      showStudioError(agentActionFailureTitle(action), message);
+      const message = errorMessage(error, "Agent 删除失败");
+      setDeleteError(message);
+      showStudioError("Agent 删除失败", message);
       return false;
     } finally {
       setBusyAction(null);
@@ -302,16 +301,26 @@ export function AgentLifecyclePanel({
         data-studio-section="agent-create-modal"
       >
         <Stack gap="sm">
-          <Select
-            aria-label={t("tool")}
-            label={t("tool")}
-            value={toolId}
-            data={createToolData}
-            allowDeselect={false}
-            onChange={changeTool}
+          <TextInput
+            data-studio-section="agent-create-name-field"
+            aria-label={t("agentName")}
+            label={t("agentName")}
+            placeholder={suggestedAgentLabel}
+            value={agentName}
+            onChange={(event) => changeAgentName(event.currentTarget.value)}
           />
-          <div className={selectedTool.supportsReasoning ? "agent-create-field-grid" : "agent-create-field-grid single"}>
+          <div className="agent-create-field-grid">
             <Select
+              data-studio-section="agent-create-tool-select"
+              aria-label={t("tool")}
+              label={t("tool")}
+              value={toolId}
+              data={createToolData}
+              allowDeselect={false}
+              onChange={changeTool}
+            />
+            <Select
+              data-studio-section="agent-create-model-select"
               aria-label={t("model")}
               label={t("model")}
               placeholder={createModelPlaceholder}
@@ -322,8 +331,11 @@ export function AgentLifecyclePanel({
               allowDeselect={false}
               onChange={(value) => changeModel(value ?? model)}
             />
+          </div>
+          <div className={selectedTool.supportsReasoning ? "agent-create-field-grid" : "agent-create-field-grid single"}>
             {selectedTool.supportsReasoning ? (
               <Select
+                data-studio-section="agent-create-reasoning-select"
                 aria-label={t("reasoningEffort")}
                 label={t("reasoningEffort")}
                 value={effectiveReasoning}
@@ -332,16 +344,8 @@ export function AgentLifecyclePanel({
                 onChange={changeReasoningEffort}
               />
             ) : null}
+            <ContextLevelSelect section="agent-create-context-level" adapter={toolId} surface="direct" value={contextLevel} onChange={setContextLevel}/>
           </div>
-          <TextInput
-            data-studio-section="agent-create-name-field"
-            aria-label={t("agentName")}
-            label={t("agentName")}
-            placeholder={suggestedAgentLabel}
-            value={agentName}
-            onChange={(event) => changeAgentName(event.currentTarget.value)}
-          />
-          <LeanContextCheckbox checked={leanContext} onChange={setLeanContext}/>
           <Button type="button" disabled={busyAction !== null || !canCreate} onClick={() => void createAgent()}>
             {t("createAgent")}
           </Button>
@@ -378,10 +382,7 @@ export function AgentLifecyclePanel({
               <Card withBorder radius="md" p="md" key={agent.id}>
                 <Group justify="space-between" align="flex-start" gap="md">
                   <Stack gap={3} miw={0}>
-                    <Group gap="xs">
-                      <Text fw={800}>{displayName}</Text>
-                      <Badge color={agent.disabled ? "gray" : "green"}>{agentStatusLabel(agent.status, t)}</Badge>
-                    </Group>
+                    <Text fw={800}>{displayName}</Text>
                     <Text size="sm" c="dimmed">{details}</Text>
                   </Stack>
                   <Group gap="xs">
@@ -394,16 +395,6 @@ export function AgentLifecyclePanel({
                       onClick={() => setEditingAgent(agent)}
                     >
                       {t("edit")}
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="light"
-                      type="button"
-                      data-agent-action={agent.disabled ? "enable" : "disable"}
-                      disabled={busyAction !== null}
-                      onClick={() => void agentAction(agent.disabled ? "enable" : "disable", agent.id)}
-                    >
-                      {agent.disabled ? t("reEnable") : t("disable")}
                     </Button>
                     <Button
                       size="xs"
@@ -450,7 +441,7 @@ export interface AgentEditableSummary {
   adapter: string;
   model?: string;
   reasoning_effort?: string;
-  lean_context?: boolean;
+  context_level?: "full" | "skills" | "lean";
   source_layer?: string;
 }
 
@@ -566,7 +557,7 @@ export function AgentEditForm({
   const [model, setModel] = useState(() => agent?.model ?? "");
   const [modelCache, setModelCache] = useState<AgentModelOptionCache>(() => emptyAgentModelOptionCache("idle"));
   const [reasoningEffort, setReasoningEffort] = useState(() => agent?.reasoning_effort ?? "");
-  const [leanContext, setLeanContext] = useState(() => agent?.lean_context === true);
+  const [contextLevel, setContextLevel] = useState<"full" | "skills" | "lean">(() => contextLevelForAdapter(agent?.context_level, agent?.adapter ?? "", "direct"));
   const [submitError, setSubmitError] = useState<string | undefined>(undefined);
   const modelEntry = modelOptionCacheEntry(modelCache, adapter);
 
@@ -585,7 +576,7 @@ export function AgentEditForm({
     setModel(agent.model ?? "");
     setModelCache(emptyAgentModelOptionCache("idle"));
     setReasoningEffort(agent.reasoning_effort ?? "");
-    setLeanContext(agent.lean_context === true);
+    setContextLevel(contextLevelForAdapter(agent.context_level, agent.adapter, "direct"));
     setSubmitError(undefined);
   }, [
     agent?.id,
@@ -593,7 +584,7 @@ export function AgentEditForm({
     agent?.adapter,
     agent?.model,
     agent?.reasoning_effort,
-    agent?.lean_context,
+    agent?.context_level,
     opened,
   ]);
 
@@ -647,6 +638,7 @@ export function AgentEditForm({
   function changeAdapter(value: string | null): void {
     const nextAdapter = value ?? adapter;
     setAdapter(nextAdapter);
+    setContextLevel(current => contextLevelForAdapter(current, nextAdapter, "direct"));
     const nextTool = AGENT_TOOLS.find((tool) => tool.id === nextAdapter);
     if (!nextTool) {
       return;
@@ -694,7 +686,7 @@ export function AgentEditForm({
         reasoning_effort: selectedTool.supportsReasoning
           ? effectiveReasoning
           : "none",
-        lean_context: leanContext,
+        context_level: contextLevel,
       });
       showStudioSuccess("Agent 保存成功", label.trim() || agent.id);
     } catch (error) {
@@ -746,20 +738,22 @@ export function AgentEditForm({
           onChange={(value) => changeModel(value ?? model)}
         />
       </div>
-      {selectedTool.supportsReasoning ? (
-        <Select
-          data-studio-section="agent-edit-reasoning-select"
-          aria-label={t("reasoningEffort")}
-          label={t("reasoningEffort")}
-          value={reasoningSelection}
-          placeholder="请选择思考强度"
-          data={reasoningOptions}
-          disabled={awaitingReasoningCatalog}
-          allowDeselect={false}
-          onChange={changeReasoningEffort}
-        />
-      ) : null}
-      <LeanContextCheckbox checked={leanContext} onChange={setLeanContext}/>
+      <div className={selectedTool.supportsReasoning ? "agent-create-field-grid" : "agent-create-field-grid single"}>
+        {selectedTool.supportsReasoning ? (
+          <Select
+            data-studio-section="agent-edit-reasoning-select"
+            aria-label={t("reasoningEffort")}
+            label={t("reasoningEffort")}
+            value={reasoningSelection}
+            placeholder="请选择思考强度"
+            data={reasoningOptions}
+            disabled={awaitingReasoningCatalog}
+            allowDeselect={false}
+            onChange={changeReasoningEffort}
+          />
+        ) : null}
+        <ContextLevelSelect section="agent-edit-context-level" adapter={adapter} surface="direct" value={contextLevel} onChange={setContextLevel}/>
+      </div>
       <Button type="button" disabled={busy || !canSubmit} onClick={() => void submit()}>
         {t("saveChanges")}
       </Button>
@@ -769,9 +763,9 @@ export function AgentEditForm({
   );
 }
 
-function LeanContextCheckbox({ checked, onChange }: { checked: boolean; onChange: (checked: boolean) => void }): ReactElement {
-  return <Checkbox data-studio-section="agent-lean-context" size="xs" checked={checked} onChange={(event) => onChange(event.currentTarget.checked)}
-    label="精简加载" description="直接调用和工作流里不加载这个 CLI 的 skills、插件、MCP 和 hooks，少花固定 token；个人与项目指令照常生效。"/>;
+function ContextLevelSelect({ section, adapter, surface, value, onChange }: { section: string; adapter: string; surface: "direct" | "conversation"; value: "full" | "skills" | "lean"; onChange: (value: "full" | "skills" | "lean") => void }): ReactElement {
+  return <Select data-studio-section={section} aria-label="上下文加载" label={<span className="agent-context-level-label">上下文加载<HelpHint title="上下文加载" width={360} label={CONTEXT_LEVEL_HELP}/></span>}
+    value={value} data={contextLevelOptions(adapter, surface)} allowDeselect={false} onChange={next => { if (next) onChange(next as "full" | "skills" | "lean"); }}/>;
 }
 
 function agentToolSelectData(
@@ -790,16 +784,6 @@ function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message.trim().length > 0
     ? error.message
     : fallback;
-}
-
-function agentActionSuccessTitle(action: "delete" | "enable" | "disable"): string {
-  if (action === "delete") return "Agent 删除成功";
-  return action === "enable" ? "Agent 已启用" : "Agent 已停用";
-}
-
-function agentActionFailureTitle(action: "delete" | "enable" | "disable"): string {
-  if (action === "delete") return "Agent 删除失败";
-  return action === "enable" ? "Agent 启用失败" : "Agent 停用失败";
 }
 
 function agentModelSelectData(
@@ -1005,14 +989,4 @@ function PanelHeader({ title, meta }: { title: string; meta: string }): ReactEle
       <Text size="sm" c="dimmed" fw={700}>{meta}</Text>
     </Group>
   );
-}
-
-function agentStatusLabel(status: string, t: (key: StudioCopyKey) => string): string {
-  if (status === "enabled") {
-    return t("enabledStatus");
-  }
-  if (status === "disabled") {
-    return t("disabledStatus");
-  }
-  return status;
 }

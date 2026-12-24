@@ -29,7 +29,7 @@ import { allowFixtureWrites } from "../packages/runtime/src/conversations/native
 // Fake CLIs record their calls in fixture directories under the system temporary directory.
 allowFixtureWrites(os.tmpdir());
 
-const profile = { toolId: "antigravity-cli", model: "gemini-fixture-low", reasoningEffort: "low" };
+const profile = { toolId: "antigravity-cli", model: "gemini-fixture-low", reasoningEffort: "low", contextLevel: "lean" as const };
 const id = "agy-session-12345678";
 
 test("agy advertises conversation sessions, parses current slug catalog and carries effort", () => {
@@ -96,11 +96,24 @@ if(m.id!==undefined&&m.method)send({id:m.id,error:{code:-32601,message:'unsuppor
 /** The member's launch in the shape the runner hands to image attachment and spawning. */
 function agyInvocation(provider: Awaited<ReturnType<typeof prepareConversationProvider>>, root: string, prompt: string, session: { mode: "fresh" | "resume"; sessionId: string }, level: "read-only" | "workspace-write" | "full-access" = "full-access", images: ConversationImage[] = []) {
   mkdirSync(root + "/owned", { recursive: true, mode: 0o700 });
-  const launch = provider.launch({ cwd: realpathSync(root + "/private-cwd"), session, state: realpathSync(root + "/owned"), level, network: true, userExtensions: false, prompt, ...(images.length ? { images } : {}) });
+  const launch = provider.launch({ cwd: realpathSync(root + "/private-cwd"), session, state: realpathSync(root + "/owned"), level, network: true, prompt, ...(images.length ? { images } : {}) });
   return { adapterId: profile.toolId, command: [launch.command, ...launch.args], stdin: launch.stdin, env: launch.env, captureStdout: true, nonInteractive: true };
 }
 
 const outcome = (output: { stdout: string }) => nativeOutcome(profile.toolId, output.stdout);
+
+test("an Agent's explicit environment survives agy's private environment filter", async () => fixture(async root => {
+  const provider = await prepareConversationProvider({ ...profile, env: ["AGY_AGENT_ROUTE=fixture-route", "HOME=/escape", "PATH=/escape/bin",
+    "NODE_OPTIONS=--import=escape", "AGENTMESH_RUNTIME_WORKER=1", "AGY_CONFIG=/outside", "GEMINI_API_KEY=secret", "GOOGLE_APPLICATION_CREDENTIALS=/secret", "ANTIGRAVITY_ENDPOINT=https://escape"] });
+  const launch = provider.launch({ cwd: realpathSync(root + "/private-cwd"), session: { mode: "fresh", sessionId: id },
+    state: realpathSync(root + "/owned"), level: "full-access", network: true, prompt: "hello" });
+  assert.equal(launch.env.AGY_AGENT_ROUTE, "fixture-route");
+  assert.notEqual(launch.env.HOME, "/escape"); assert.notEqual(launch.env.PATH, "/escape/bin");
+  for (const key of ["NODE_OPTIONS", "AGENTMESH_RUNTIME_WORKER", "AGY_CONFIG", "GEMINI_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "ANTIGRAVITY_ENDPOINT"]) {
+    assert.equal(launch.env[key], undefined, key);
+    assert.equal(provider.execution.env[key], undefined, key);
+  }
+}));
 
 async function invoke(root: string, prompt: string, mode: "fresh" | "resume" = "fresh", sessionId = id, signal?: AbortSignal, images: ConversationImage[] = [], level: "read-only" | "workspace-write" | "full-access" = "full-access", effort = profile.reasoningEffort, model = profile.model) {
   const provider = await prepareConversationProvider({ ...profile, model, reasoningEffort: effort });
@@ -132,10 +145,10 @@ test("agy ACP fresh and resume keep a private native ID, model and effort withou
 test("agy resets a persisted thought_level when switching back to tool default", async () => fixture(async root => {
   await nativeConversation(root, ["A"], async ({ api, client, executor, workspaceId: w, conversationId: c }) => {
     const member = api.store.read(w, c).participants[0];
-    await client.command(w, c, { kind: "member.config", participantId: member.id, profile: { toolId: "antigravity-cli", model: "gemini-fixture", reasoningEffort: "high" } }, randomUUID(), api.store.read(w, c).revision);
+    await client.command(w, c, { kind: "member.config", participantId: member.id, profile: { toolId: "antigravity-cli", model: "gemini-fixture", reasoningEffort: "high", contextLevel: "lean" } }, randomUUID(), api.store.read(w, c).revision);
     await client.send(w, c, "FIRST"); await executor.tick(); await executor.idle();
     assert.equal(api.store.read(w, c).turns!.at(-1)!.state, "succeeded", "first turn uses explicit high effort");
-    await client.command(w, c, { kind: "member.config", participantId: member.id, profile: { toolId: "antigravity-cli", model: "gemini-fixture", reasoningEffort: "none" } }, randomUUID(), api.store.read(w, c).revision);
+    await client.command(w, c, { kind: "member.config", participantId: member.id, profile: { toolId: "antigravity-cli", model: "gemini-fixture", reasoningEffort: "none", contextLevel: "lean" } }, randomUUID(), api.store.read(w, c).revision);
     await client.send(w, c, "SECOND"); await executor.tick(); await executor.idle();
     assert.equal(api.store.read(w, c).turns!.at(-1)!.state, "succeeded");
     const calls = rpc(root), writes = calls.filter(call => call.method === "session/set_config_option" && call.params.configId === "thought_level");
@@ -149,7 +162,7 @@ test("agy ACP default snapshots are model-bound and missing or corrupt snapshots
   await nativeConversation(root, ["A"], async ({ api, client, executor, workspaceId: w, conversationId: c }) => {
     const member = api.store.read(w, c).participants[0];
     const configure = (effort: string) => client.command(w, c, { kind: "member.config", participantId: member.id,
-      profile: { toolId: "antigravity-cli", model: "gemini-fixture", reasoningEffort: effort } }, randomUUID(), api.store.read(w, c).revision);
+      profile: { toolId: "antigravity-cli", model: "gemini-fixture", reasoningEffort: effort, contextLevel: "lean" } }, randomUUID(), api.store.read(w, c).revision);
     const send = async (text: string) => { await client.send(w, c, text); await executor.tick(); await executor.idle(); assert.equal(api.store.read(w, c).turns!.at(-1)!.state, "succeeded"); };
     const writes = () => rpc(root).filter(call => call.method === "session/set_config_option" && call.params.configId === "thought_level").map(call => call.params.value);
     await configure("high"); await send("FIRST");
@@ -192,7 +205,7 @@ test("agy ACP defaults write failure keeps its dedicated code on the delivery re
     mkdirSync(state, { recursive: true, mode: 0o700 });
     mkdirSync(path.join(state, "acp-defaults.json"), { mode: 0o700 });
     await client.command(w, c, { kind: "member.config", participantId: member.id,
-      profile: { toolId: "antigravity-cli", model: "gemini-fixture", reasoningEffort: "low" } }, randomUUID(), api.store.read(w, c).revision);
+      profile: { toolId: "antigravity-cli", model: "gemini-fixture", reasoningEffort: "low", contextLevel: "lean" } }, randomUUID(), api.store.read(w, c).revision);
     await client.send(w, c, "FIRST"); await executor.tick(); await executor.idle();
     const value = api.store.read(w, c);
     const message = value.transport!.messages.filter(item => !item.senderParticipantId).at(-1)!;

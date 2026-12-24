@@ -145,7 +145,7 @@ test("agentmesh call records successful direct call evidence in the workspace", 
   assert.equal(call.agent_id, "caller");
   assert.equal(call.adapter, "command");
   assert.equal(call.model, null);
-  assert.equal(call.purpose, "general");
+  assert.equal(Object.hasOwn(call, "purpose"), false);
   assert.equal(call.prompt_source, "inline");
   assert.equal(call.prompt_ref?.path, "prompt.md");
   assert.equal(call.output_ref?.path, "output.md");
@@ -154,7 +154,6 @@ test("agentmesh call records successful direct call evidence in the workspace", 
   assert.equal(call.error_kind, "none");
   assert.equal(call.tokens_in, null);
   assert.equal(call.tokens_out, null);
-  assert.equal(call.cost_estimate_usd, null);
   assert.equal(call.result_status, "unprocessed");
   assert.match(readFileSync(path.join(callDir, "prompt.md"), "utf-8"), /hello call history/);
   assert.match(readFileSync(path.join(callDir, "output.md"), "utf-8"), /# Call Output/);

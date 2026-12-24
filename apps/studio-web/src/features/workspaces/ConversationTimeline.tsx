@@ -5,7 +5,7 @@ import { ApprovalPanel } from "./ApprovalPanel.js";
 import { renderWebLinks } from "../../app/web-links.js";
 import { renderMarkdownBlocks } from "../../app/markdown.js";
 import { Alert, Button, Popover } from "@mantine/core";
-import type { ConversationView, ConversationCommand, MessageEvidence, ConversationTimelineEntry } from "@agentmesh/sdk";
+import type { ConversationView, ConversationCommand, MessageEvidence, MessageExecution, ConversationTimelineEntry } from "@agentmesh/sdk";
 import { deliveryExplanation } from "./model.js";
 import { canChangeQueuedMessage, MessageFooter } from "./MessageFooter.js";
 import { RoundActivity, type RoundLog } from "./RoundActivity.js";
@@ -163,7 +163,7 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
   for (const message of lookup.values()) if (message.retryOfExecutionId) retriedExecutionIds.add(message.retryOfExecutionId);
   for (const execution of conversation.executions ?? []) if (execution.retryMessageId) retriedExecutionIds.add(execution.id);
   const retryRootsWithExecution = new Set((conversation.executions ?? []).map(execution => execution.rootMessageId));
-  const renderMessage = (message: Message, compact = false, duration?: number) => {
+  const renderMessage = (message: Message, compact = false, duration?: number, slots?: { beforeContent?: ReactNode; afterContent?: ReactNode }) => {
     const round = byReply.get(message.id);
     const roles = historicalRoles(round ? round.root : message, conversation);
     const failureCode = message.attempts?.at(-1)?.code, name = message.senderParticipantId ? member(message.senderParticipantId) : "你";
@@ -191,6 +191,7 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
       {!compact && <><span className={`timeline-avatar ${message.senderParticipantId && message.senderParticipantId === roles.primary ? "is-primary" : ""}`} aria-hidden="true">{message.senderParticipantId ? name.slice(0, 1) : "你"}</span>
       <div className="timeline-message-header">{message.senderParticipantId && <strong title={name}>{name}</strong>}<span className="timeline-message-role" title={message.senderParticipantId ? undefined : recipientLabel}>{message.senderParticipantId ? `${memberRole(message.senderParticipantId, roles) || "会话成员"}${progressNote ? " · 进度说明" : ""}` : recipientLabel}{message.disposition === "redirected" ? " · 已明确改投" : ""}</span></div></>}
       <div className="timeline-message-content">
+        {slots?.beforeContent}
         {progressNote && <span className="message-revision-label">进度说明</span>}
         {message.planOnly && !message.senderParticipantId && <span className="message-revision-label">先出方案 · 本轮只读</span>}
         {message.senderParticipantId && !message.internal ? <MemberReply text={body} onFileLink={onFileLink}/> :
@@ -208,6 +209,7 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
         <MessageFooter message={message} body={body} duration={duration} revision={conversation.revision} superseded={old} disabled={!!conversation.pendingControl || conversation.state === "deleted"}
           onContinue={!old && message.id === resumableId ? () => void onCommand({ kind: "resume" }) : undefined}
           onRevise={canRevise ? () => onEdit(message) : canQueueEdit ? () => onQueueEdit!(message) : undefined} onCommand={onCommand}/>
+        {slots?.afterContent}
       </div>
       {work && <RequestCloseAction closure={conversation.requestClosures?.find(item => item.workItemId === work.goal.id)} conversation={conversation} onCommand={onCommand}/>}
     </article>;
@@ -215,7 +217,8 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
   };
   const queue = conversation.transport?.queue;
   const processing = conversation.state === "active" && !conversation.pendingControl;
-  const activeGrantRoots = new Set(conversation.dispatchGrants?.filter(grant => grant.state === "active").map(grant => grant.rootMessageId) ?? []);
+  const grantDispatchAllowed = conversation.state === "paused" && !conversation.pendingControl && queue?.frozen === true && queue.reason === "user";
+  const activeGrantRoots = new Set(grantDispatchAllowed ? conversation.dispatchGrants?.filter(grant => grant.state === "active").map(grant => grant.rootMessageId) ?? [] : []);
   const waitingForConnection = reconnecting || queue?.frozen && queue.reason === "service_restart";
   const progress = new Map<string, { label: string; showLabel?: boolean; since?: string | null }>();
   const content = rows.map(row => {
@@ -247,13 +250,15 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     const finished = round.executions.filter(e => !active.includes(e) && e.id !== summaryFailure?.id);
     // One finished request: its status line carries the 详细记录 toggle, so the round has one details entry.
     const merged = !summaryFailure && !progress.has(round.id) && finished.length === 1 && ["completed", "failed", "cancelled"].includes(finished[0].state);
-    const statuses = finished.map(execution => <MessageExecutionStatus key={execution.id} log={merged ? roundLog(round.id) : undefined} execution={execution} conversation={conversation} messages={lookup} onCommand={onCommand} onDetails={onEvidence} onSelectReceipt={onSelectReceipt} superseded={roundSuperseded} renderEvidence={(id, readOnly, reasonShown) => renderEvidence(id, readOnly, false, reasonShown)} renderRetry={retryControls}/>);
+    const renderStatus = (execution: MessageExecution) => <MessageExecutionStatus key={execution.id} log={merged ? roundLog(round.id) : undefined} execution={execution} conversation={conversation} messages={lookup} onCommand={onCommand} onDetails={onEvidence} onSelectReceipt={onSelectReceipt} superseded={roundSuperseded} renderEvidence={(id, readOnly, reasonShown) => renderEvidence(id, readOnly, false, reasonShown)} renderRetry={retryControls}/>;
+    const statuses = finished.filter(execution => execution.state !== "waiting").map(renderStatus);
+    const followUp = finished.filter(execution => execution.state === "waiting").map(renderStatus);
     // Any member still producing output keeps the round alive; only total silence is called out.
     const lastActivity = ((conversation as { turns?: { messageId?: string; state?: string; lastActivityAt?: string }[] }).turns ?? [])
       .filter(turn => turn.messageId === round.id && ["starting", "running"].includes(turn.state ?? "") && turn.lastActivityAt)
       .map(turn => turn.lastActivityAt!).sort().at(-1);
     return <ConversationReplyRound key={`round:${round.id}`} round={round} messages={lookup} folded={folded} roles={historicalRoles(round.root, conversation)} member={member} renderMessage={renderMessage}
-      statuses={statuses} activity={merged || summaryFailure ? undefined : activity(round.id, progress.has(round.id) ? <MessageProgress {...progress.get(round.id)!} lastActivity={lastActivity}/> : undefined, true, progress.has(round.id))} duration={progress.has(round.id) ? undefined : roundDuration(round, lookup, waitStart(round.id, round.root?.createdAt))} superseded={roundSuperseded}/>;
+      statuses={statuses} followUp={followUp} activity={merged || summaryFailure ? undefined : activity(round.id, progress.has(round.id) ? <MessageProgress {...progress.get(round.id)!} lastActivity={lastActivity}/> : undefined, true, progress.has(round.id))} duration={progress.has(round.id) ? undefined : roundDuration(round, lookup, waitStart(round.id, round.root?.createdAt))} superseded={roundSuperseded}/>;
   });
   return <div className="conversation-timeline" role="log" aria-label="当前会话全部成员的统一消息记录">
     {commandError && <Alert color="orange">{commandError}</Alert>}

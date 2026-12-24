@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { loadConfig } from "../packages/runtime/src/config.js";
+import { loadAgents } from "../packages/runtime/src/adapters.js";
 
 interface Sandbox {
   root: string;
@@ -95,6 +96,55 @@ test("loadConfig reads user config when no project config exists", () => {
     const config = loadConfig(undefined, sandbox.workspace);
     assert.deepEqual(Object.keys(config.agents), ["user_planner"]);
   });
+});
+
+test("loadConfig maps pre-2.1.4 Agent fields into the three context levels", () => {
+  const sandbox = makeSandbox();
+  test.after(() => rmSync(sandbox.root, { recursive: true, force: true }));
+  const configPath = path.join(sandbox.root, "legacy.toml");
+  writeConfig(configPath, [
+    "schema_version = 1",
+    "",
+    "[agents.legacy_lean]",
+    'adapter = "codex-cli"',
+    "lean_context = true",
+    "disabled = true",
+    "",
+    "[agents.legacy_full]",
+    'adapter = "codex-cli"',
+    "lean_context = false",
+    "",
+    "[agents.default_full]",
+    'adapter = "codex-cli"',
+    "",
+    "[agents.explicit_skills]",
+    'adapter = "codex-cli"',
+    'context_level = "skills"',
+    "lean_context = true",
+    "",
+    "[agents.legacy_antigravity]",
+    'adapter = "antigravity-cli"',
+    "lean_context = true",
+    "",
+    "[agents.legacy_command]",
+    'adapter = "command"',
+    "lean_context = true",
+  ]);
+
+  const config = loadConfig(configPath, sandbox.workspace);
+  assert.equal(config.agents.legacy_lean.context_level, "lean");
+  assert.equal(config.agents.legacy_full.context_level, "full");
+  assert.equal(config.agents.default_full.context_level, "full");
+  assert.equal(config.agents.explicit_skills.context_level, "skills");
+  assert.equal(config.agents.legacy_antigravity.context_level, "full");
+  assert.equal(config.agents.legacy_command.context_level, "full");
+  const loaded = loadAgents(configPath, sandbox.workspace);
+  assert.equal(loaded.legacy_antigravity.context_level, "full");
+  assert.equal(loaded.legacy_command.context_level, "full");
+  for (const agent of Object.values(config.agents)) {
+    assert.equal("lean_context" in agent, false);
+    assert.equal("disabled" in agent, false);
+  }
 });
 
 test("loadConfig rejects resource sections in project config", () => {

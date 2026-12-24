@@ -75,31 +75,6 @@ export function handleAgentRoutes({ request, response, url, options }: RouteCont
     sendJson(response, 200, operation);
     return;
   }
-  const agentActionMatch = url.pathname.match(/^\/api\/v1\/agents\/([^/]+)\/(enable|disable)$/);
-  if (agentActionMatch) {
-    if (!requireMethod(request, response, "POST")) {
-      return;
-    }
-    return readJsonBody(request)
-      .then((body) => {
-        rejectGlobalResourceScopeBody(body, "agent");
-        return runStudioAgentLifecycleOperation({
-          action: agentActionMatch[2] as "enable" | "disable",
-          agentId: decodeURIComponent(agentActionMatch[1]),
-        }, {
-          cwd,
-          ...(options.configPath ? { configPath: options.configPath } : {}),
-        });
-      })
-      .then((operation) => {
-        sendJson(response, lifecycleStatusCode(operation.status), operation);
-      })
-      .catch((error) => {
-        sendJson(response, 400, {
-          error: error instanceof Error ? error.message : String(error),
-        });
-      });
-  }
   const agentMatch = url.pathname.match(/^\/api\/v1\/agents\/([^/]+)$/);
   if (agentMatch) {
     if (request.method === "GET") {

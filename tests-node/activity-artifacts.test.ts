@@ -30,7 +30,7 @@ test("activity artifacts return a bounded preview by default and full stderr on 
 test("legacy studio call detail returns complete stderr when full is requested", () => {
   const workspace = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-legacy-call-full-")));
   try {
-    const call = createCallRecord({ workspace, cwd: workspace, agentId: "a", adapter: "command", purpose: "general", promptSource: "inline", promptContent: "ask" });
+    const call = createCallRecord({ workspace, cwd: workspace, agentId: "a", adapter: "command", promptSource: "inline", promptContent: "ask" });
     const stderr = "e".repeat(40_000) + "STDERR_TAIL_MARKER";
     completeCallRecord(call, { status: "success", stdout: "ok", stderr });
     const preview = readStudioCall(call.record.id, { cwd: workspace });
@@ -55,7 +55,7 @@ test("only the exact CLI call envelope is unwrapped, preserving business JSON ou
 test("legacy studio call full output is still bounded to 32 MiB", () => {
   const workspace = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-legacy-call-limit-")));
   try {
-    const call = createCallRecord({ workspace, cwd: workspace, agentId: "a", adapter: "command", purpose: "general", promptSource: "inline", promptContent: "ask" });
+    const call = createCallRecord({ workspace, cwd: workspace, agentId: "a", adapter: "command", promptSource: "inline", promptContent: "ask" });
     const limit = 32 * 1024 * 1024;
     writeFileSync(path.join(call.callDir, "stderr.txt"), Buffer.alloc(limit + 16, 72));
     const full = readStudioCall(call.record.id, { cwd: workspace, full: true });

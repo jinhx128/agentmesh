@@ -9,7 +9,7 @@ import { replaceStorageFile, writeStorageFile, readStorageFile } from "../../fs/
 import { AcpClient, missingResource } from "./acp-client.js";
 import { claudeOutcome } from "./events.js";
 import type { ApprovalRequest, QuestionItem, QuestionRequest, WorkerStart } from "./protocol.js";
-import { short, WorkerChannel } from "./worker-io.js";
+import { codexAppServerArgs, short, WorkerChannel } from "./worker-io.js";
 import { addAcpPrompt, claudeCallUsage, claudeResultUsage, claudeTurnSpend, CodexMeter, noteClaudeCall, unknownSpend, withContextWindow, type ClaudeAttempt, type CodexUpdate, type NativeUsage } from "./usage.js";
 
 type RecordValue = Record<string, any>;
@@ -61,7 +61,7 @@ function noteToolStart(channel: WorkerChannel, tool: { kind: ConversationToolCal
 
 async function runCodex(start: WorkerStart, channel: WorkerChannel, decide: (request: ApprovalRequest, automatic: boolean) => Promise<{ allow: boolean; message?: string }>, signal: AbortSignal): Promise<Final> {
   const spec = start.spec as { config: string[]; sandbox: string; approvalPolicy: string };
-  const child = spawn(start.command, ["app-server", ...spec.config.flatMap(value => ["-c", value])], { cwd: start.cwd, env: start.env, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(start.command, codexAppServerArgs(spec.config, start.args), { cwd: start.cwd, env: start.env, stdio: ["pipe", "pipe", "pipe"] });
   const pending = new Map<number, { resolve: (value: RecordValue) => void; reject: (error: Error) => void }>();
   let serial = 0, threadId = "", turnId = "", turnRequest = 0, text = "", failure: string | undefined, providerMessage: string | undefined, usage: Final["usage"], promptSent = false, historyFallback: Final["historyFallback"], recoveryVerified = false;
   // A new thread starts at zero; a resumed one replays its previous snapshot before this turn begins, which becomes the baseline.
@@ -417,8 +417,8 @@ function collectCodexItem(item: RecordValue, tools: ConversationToolCall[], setT
 const CLAUDE_EDITS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
 async function runClaude(start: WorkerStart, channel: WorkerChannel, controller: AbortController): Promise<Final> {
   const { query } = await import("@anthropic-ai/claude-agent-sdk");
-  const spec = start.spec as { permissionMode: "plan" | "acceptEdits" | "bypassPermissions" | "default"; settings: string; tools: string[]; allowedTools: string[];
-    disallowedTools: string[]; extraArgs: Record<string, string | null> };
+  const spec = start.spec as { permissionMode: "plan" | "acceptEdits" | "bypassPermissions" | "default"; settings: string; tools?: string[]; allowedTools?: string[];
+    disallowedTools?: string[]; settingSources: Array<"user" | "project" | "local">; strictMcpConfig?: boolean; extraArgs: Record<string, string | null> };
   const lines: string[] = [];
   // Each result either ends the call or asks for one more user message (an empty reply is retried once).
   let next!: (retry: boolean) => void; let pendingNext = new Promise<boolean>(resolve => next = resolve);
@@ -451,8 +451,8 @@ async function runClaude(start: WorkerStart, channel: WorkerChannel, controller:
     systemPrompt: { type: "preset", preset: "claude_code" },
     ...(start.effort !== "none" ? { effort: start.effort as never } : {}),
     permissionMode: spec.permissionMode, ...(spec.permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
-    allowedTools: spec.allowedTools, disallowedTools: spec.disallowedTools, tools: spec.tools, settings: spec.settings,
-    settingSources: ["user", "project", "local"], strictMcpConfig: true, mcpServers: {}, extraArgs: spec.extraArgs,
+    ...(spec.allowedTools ? { allowedTools: spec.allowedTools } : {}), ...(spec.disallowedTools ? { disallowedTools: spec.disallowedTools } : {}), ...(spec.tools ? { tools: spec.tools } : {}), settings: spec.settings,
+    settingSources: spec.settingSources, ...(spec.strictMcpConfig ? { strictMcpConfig: true, mcpServers: {} } : {}), extraArgs: spec.extraArgs,
     ...(start.session.mode === "resume" ? { resume: start.session.sessionId } : { sessionId: start.session.sessionId }),
     abortController: controller,
     stderr: data => { if (stderr.length < 64 * 1024) stderr += data; },

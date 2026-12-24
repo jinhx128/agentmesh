@@ -21,8 +21,6 @@ export interface StudioCatalogAgent {
   adapter: string;
   model?: string;
   reasoning_effort?: string;
-  disabled: boolean;
-  status: "enabled" | "disabled";
   source_layer?: string;
 }
 
@@ -178,8 +176,6 @@ function catalogAgent(value: unknown): StudioCatalogAgent | undefined {
     id,
     label,
     adapter,
-    disabled: value.disabled === true,
-    status: value.disabled === true ? "disabled" : stringValue(value.status) === "disabled" ? "disabled" : "enabled",
     ...(stringValue(value.model) ? { model: stringValue(value.model) } : {}),
     ...(stringValue(value.reasoning_effort) ? { reasoning_effort: stringValue(value.reasoning_effort) } : {}),
     ...(stringValue(value.source_layer) ? { source_layer: stringValue(value.source_layer) } : {}),

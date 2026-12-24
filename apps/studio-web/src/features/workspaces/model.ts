@@ -1,4 +1,6 @@
-import type { ConversationView } from "@agentmesh/sdk";
+import type { ConversationProfile, ConversationView } from "@agentmesh/sdk";
+import type { StudioAgentSummary } from "../../api/agents.js";
+import { contextLevelForAdapter } from "../agents/context-level.js";
 
 export const memberInitial = (name: string) => Array.from(name)[0];
 export const conversationDraftKey = (workspaceId: string, conversationId: string) => JSON.stringify([workspaceId, conversationId]);
@@ -9,6 +11,7 @@ export function memberProfileErrorMessage(error: unknown): string | undefined {
   if (message.includes("PROVIDER_UNAVAILABLE")) return "未找到可执行的 CLI 工具，请检查工具安装后重试。";
   if (message.includes("PROFILE_UNAVAILABLE")) return "工具配置暂时无法读取，请稍后重试。";
   if (message.includes("UNSUPPORTED_PROFILE")) return "所选模型或思考强度当前不可用，请重新选择工具配置。";
+  if (message.includes("CONTEXT_LEVEL_UNSUPPORTED")) return "当前工具不支持所选的上下文加载方式，请切换为可用档位。";
   return undefined;
 }
 export function attemptCliReason(attempt?: { state: string; code?: string | null; cliError?: string; startedAt?: string | null; endedAt?: string | null }): string | undefined {
@@ -105,12 +108,101 @@ export function withFirstModel<T extends { model: string; reasoningEffort: strin
   const model = catalog?.models[0];
   return model && !member.model ? { ...member, model, reasoningEffort: "none" } : undefined;
 }
-export interface MemberChoice { permissionMode?: ConversationView["permissionMode"]; name: string; toolId: string; model: string; reasoningEffort: string; nameCustomized?: boolean; /** @deprecated legacy snapshots only */ responsibility?: string }
+export interface MemberChoice extends ConversationProfile {
+  permissionMode?: ConversationView["permissionMode"];
+  name: string;
+  nameCustomized?: boolean;
+  /** Audit-only origin of the initial field fill; the member never re-reads the Agent. */
+  sourceAgentId?: string;
+  /** @deprecated legacy snapshots only */
+  responsibility?: string;
+}
+
+function copyProfile(profile: ConversationProfile): ConversationProfile {
+  return {
+    toolId: profile.toolId,
+    model: profile.model,
+    reasoningEffort: profile.reasoningEffort,
+    contextLevel: profile.contextLevel ?? "full",
+    ...(profile.command === undefined ? {} : { command: profile.command }),
+    ...(profile.args === undefined ? {} : { args: [...profile.args] }),
+    ...(profile.env === undefined ? {} : { env: [...profile.env] }),
+  };
+}
+
+export function memberProfile(member: ConversationProfile): ConversationProfile {
+  return copyProfile(member);
+}
+
+/** Turns a global Agent into an editable snapshot for the current conversation draft. */
+export function memberChoiceFromAgent(agent: StudioAgentSummary): MemberChoice {
+  const profile: ConversationProfile = {
+    toolId: agent.adapter,
+    model: agent.model ?? "",
+    reasoningEffort: agent.reasoning_effort ?? "none",
+    contextLevel: contextLevelForAdapter(agent.context_level, agent.adapter, "conversation"),
+    command: agent.command,
+    args: [...agent.args],
+    env: [...agent.env],
+  };
+  return {
+    ...profile,
+    name: agent.label,
+    nameCustomized: true,
+    sourceAgentId: agent.id,
+  };
+}
+
+/** Session-only CLI override: provenance stays, while adapter-specific Agent args are not carried across. */
+export function memberChoiceWithTool(member: MemberChoice, toolId: string): MemberChoice {
+  const contextLevel = contextLevelForAdapter(member.contextLevel, toolId, "conversation");
+  if (!member.sourceAgentId || toolId === member.toolId) return { ...member, toolId, contextLevel, model: "", reasoningEffort: "none" };
+  return { ...member, toolId, contextLevel, model: "", reasoningEffort: "none", command: undefined, args: undefined, env: undefined };
+}
+
+/** Fills the default tool and keeps its context level valid when the catalog arrives late. */
+export function memberWithDefaultTool(member: MemberChoice, toolId: string): MemberChoice {
+  const nextLevel = contextLevelForAdapter(member.contextLevel, member.toolId || toolId, "conversation");
+  if (member.toolId) return member.contextLevel === nextLevel ? member : { ...member, contextLevel: nextLevel };
+  return { ...member, toolId, contextLevel: nextLevel };
+}
+
+/** Repeated use of one preset gets distinct member names; it remains an independent snapshot. */
+export function uniqueMemberName(name: string, existingNames: string[]): string {
+  const base = (name.trim() || "新成员").slice(0, 150), used = new Set(existingNames.map(value => value.trim()));
+  if (!used.has(base)) return base;
+  let suffix = 2;
+  while (used.has(`${base} ${suffix}`)) suffix++;
+  return `${base} ${suffix}`;
+}
+
+export type MemberParticipantInput = {
+  profileId: string;
+  name: string;
+  permissionMode?: ConversationView["permissionMode"];
+  responsibility?: string;
+  sourceAgentId?: string;
+  profile?: ConversationProfile;
+};
+
+/**
+ * Selecting an Agent only fills this member's fields. The full snapshot travels with the request;
+ * sourceAgentId is provenance and never triggers another Agent lookup.
+ */
+export function memberParticipantInput(member: MemberChoice): MemberParticipantInput {
+  const name = member.name.trim();
+  const permissionMode = member.permissionMode;
+  return {
+    profileId: "direct",
+    name,
+    ...(permissionMode ? { permissionMode } : {}),
+    ...(member.sourceAgentId ? { sourceAgentId: member.sourceAgentId } : {}),
+    profile: memberProfile(member),
+  };
+}
 
 export function defaultConversationToolId(tools: ToolOption[]): string {
-  return tools.find(tool => tool.id === "claude-code-cli" && tool.found && tool.supported)?.id
-    ?? tools.find(tool => tool.found && tool.supported)?.id
-    ?? "";
+  return tools.find(tool => tool.found && tool.supported)?.id ?? "";
 }
 
 export function defaultMemberName(model: string): string {

@@ -32,7 +32,7 @@ export function createConversationAttachmentApi(api: ReturnType<typeof createCon
                     if (!attachment)
                         throw new Error("ATTACHMENT_NOT_FOUND");
                     const participantId = url.searchParams.get("participantId");
-                    if (participantId && !attachmentAccess(conversation, attachment.id, participantId))
+                    if (participantId !== null && (!participantId || !attachmentAccess(conversation, attachment.id, participantId)))
                         throw new Error("ATTACHMENT_SCOPE_DENIED");
                     if (attachment.source.kind !== "upload" && attachment.source.kind !== "derived")
                         throw new Error("ATTACHMENT_CONTENT_UNAVAILABLE");

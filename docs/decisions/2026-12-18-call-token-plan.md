@@ -1,5 +1,7 @@
 # AgentMesh 全局 Token 优化与会话切换实施计划
 
+> 2026-12-24 更新：最终上下文模型统一为 `full` / `skills` / `lean` 三档，Agent 与会话成员共用同一字段语义；`minimal` 与独立的个人扩展开关已删除。下文保留执行期间的 `minimal`、`lean_context` 与 `context_profile` 历史记录，当前契约以本说明及实际 CLI/协议为准。
+
 2026-12-19（本机日期）· 复核基线 `v2.0.0` / `2c5d7ad`。本文件沿用 12 月 18 日的路径，是全局 Token 优化的唯一执行清单。**P1–P6 可执行项已完成并经过定向验证；P6.1 真实 A/B 对照与 Run/会话隔离验收、P6.Z 最终全量门禁与回滚演练均已完成。等待用户另行授权发布或推送。** 直接 Call 原生续接按证据不足关闭，不启用。第 2、3 节的会话接口仍为候选设计。第 9 节的旧编号仅用于追溯。
 
 **目标版本为 `2.1.0`。Call、Run、会话的 Token 优化在同一版本交付。** 三者共用计量、输入去重和成本分析规则，各自管理上下文、权限和恢复。以完成同一任务的总消耗和质量验收。
@@ -56,7 +58,7 @@ Codex 先让 Opus 分析订单重试 A，再问布局 B，随后回到 A。
 ### 1.1 已核实的现状
 
 - [调用入口](../../packages/cli/src/commands/call.ts)传递 prompt、输出和超时，未传会话指令。[执行器](../../packages/runtime/src/adapters.ts)区分普通与结构化调用。[调用参数](../../packages/runtime/src/adapters/invocation.ts)中两条路径对自定义参数、工具、精简配置、输出文件的处理不同。直接给原调用补一个 session 参数会改变行为。
-- [精简配置](../../packages/runtime/src/adapters/lean.ts)按 CLI 关闭部分扩展，保留项目及个人指令。实施时按实际注册项和最终参数核对，不能沿用 1.x 的 Agent 清单。[历史记录](../../changelog/2026-12-15.md)中单词任务的 Codex 输入从 48.4k 降到 32.8k，Claude Code 从 39.1k 降到 29.1k。这是旧环境的输入样本，未测本次成本和续接收益。
+- [上下文档位映射](../../packages/runtime/src/adapters/context-level.ts)按 CLI 关闭部分扩展，保留项目及个人指令。实施时按实际注册项和最终参数核对，不能沿用 1.x 的 Agent 清单。[历史记录](../../changelog/2026-12-15.md)中单词任务的 Codex 输入从 48.4k 降到 32.8k，Claude Code 从 39.1k 降到 29.1k。这是旧环境的输入样本，未测本次成本和续接收益。
 - [调用记录](../../packages/runtime/src/calls/history.ts)和 CLI JSON 当前均为 v2，记录中 token 与费用字段初始为空，完成时没有写入用量。[会话计量器](../../packages/runtime/src/conversations/native/usage.ts)已有区分上下文占用和累计消耗的逻辑，不能假定其输入事件与直接调用完全一致。
 - [服务路由](../../packages/cli/src/commands/service.ts)默认生成 request ID。[活动日志](../../packages/runtime/src/service/activity.ts)按工作目录和请求 ID 定位请求，摘要含参数、配置路径、关联 ID 等。它没有对 prompt 文件内容做独立承诺。受管调用的权威记录在服务私有目录。不能靠猜测项目内的文件路径判断是否可续接。
 - [成员绑定](../../packages/runtime/src/member-sessions/member-session.ts)有占用、身份核对、结算和重启处理。[成员调用](../../packages/runtime/src/conversations/native-runner.ts)有上下文送达记录。可提取经过测试的纯逻辑，Call 用独立命名空间、权限和过期策略。Run 复审单独验证现有注册表和实验开关的实际行为。
@@ -167,7 +169,7 @@ agentmesh call --agent "$AGENT" --session fresh --purpose review \
     "root_call_id": "call-A", "parent_call_id": "call-A", "turn": 2,
     "history_used": true, "resumable_at_completion": true
   },
-  "context_profile": "lean",
+  "context_level": "lean",
   "usage": {
     "coverage": {"input_total": "complete", "output_total": "complete",
       "cache_read": "complete", "cache_write": "complete", "billed_cost": "unknown", "cost_estimate_usd": "unknown"},

@@ -210,7 +210,7 @@ test("agents remove reports a missing user-level agent without changing the regi
   assert.equal(readFileSync(userConfig(workspace), "utf-8"), before);
 });
 
-test("agents show enable and disable expose lifecycle status", () => {
+test("agents enable and disable commands are removed", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   mkdirSync(path.dirname(userConfig(workspace)), { recursive: true });
@@ -229,33 +229,20 @@ test("agents show enable and disable expose lifecycle status", () => {
       "",
     ].join("\n"),
   );
-
-  const disabled = runCli(workspace, ["agents", "disable", "planner"]);
-  assert.equal(disabled.status, 0, disabled.stderr);
-  assert.match(disabled.stdout, /Disabled agent: planner/);
-  assert.match(readFileSync(userConfig(workspace), "utf-8"), /disabled = true/);
-
-  const showDisabled = runCli(workspace, ["agents", "show", "planner", "--json"]);
-  assert.equal(showDisabled.status, 0, showDisabled.stderr);
-  const disabledAgent = JSON.parse(showDisabled.stdout);
-  assert.equal(disabledAgent.id, "planner");
-  assert.equal(disabledAgent.status, "disabled");
-  assert.equal(disabledAgent.disabled, true);
-
-  const listDisabled = runCli(workspace, ["agents", "list", "--json"]);
-  assert.equal(listDisabled.status, 0, listDisabled.stderr);
-  assert.equal(JSON.parse(listDisabled.stdout)[0].status, "disabled");
-
-  const enabled = runCli(workspace, ["agents", "enable", "planner"]);
-  assert.equal(enabled.status, 0, enabled.stderr);
-  assert.match(enabled.stdout, /Enabled agent: planner/);
-  assert.match(readFileSync(userConfig(workspace), "utf-8"), /disabled = false/);
-
-  const showEnabled = runCli(workspace, ["agents", "show", "planner", "--json"]);
-  assert.equal(showEnabled.status, 0, showEnabled.stderr);
-  const enabledAgent = JSON.parse(showEnabled.stdout);
-  assert.equal(enabledAgent.status, "enabled");
-  assert.equal(enabledAgent.disabled, false);
+  const help = runCli(workspace, ["help", "agents"]);
+  assert.equal(help.status, 0, help.stderr);
+  assert.doesNotMatch(`${help.stdout}\n${help.stderr}`, /agents (?:enable|disable)/);
+  for (const command of ["enable", "disable"]) {
+    const result = runCli(workspace, ["agents", command, "planner"]);
+    assert.notEqual(result.status, 0);
+    assert.match(`${result.stdout}\n${result.stderr}`, /agents add|agents remove/);
+  }
+  const shown = runCli(workspace, ["agents", "show", "planner", "--json"]);
+  assert.equal(shown.status, 0, shown.stderr);
+  const agent = JSON.parse(shown.stdout);
+  assert.equal(agent.id, "planner");
+  assert.equal("status" in agent, false);
+  assert.equal("disabled" in agent, false);
 });
 
 test("workflows add update and remove manage the user-level global registry", () => {

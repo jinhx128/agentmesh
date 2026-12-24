@@ -102,7 +102,7 @@ export function CatalogView({
   const lifecycleAgents = new Map<string, StudioAgentSummary>(lifecycleAgentList.map((agent) => [agent.id, agent]));
 
   async function submitAgentAction(
-    action: "delete" | "enable" | "disable",
+    action: "delete",
     agentId: string,
   ): Promise<void> {
     if (action === "delete") {
@@ -118,7 +118,7 @@ export function CatalogView({
   }
 
   async function runAgentAction(
-    action: "delete" | "enable" | "disable",
+    action: "delete",
     agentId: string,
   ): Promise<void> {
     if (!agentLifecycle) {
@@ -127,10 +127,10 @@ export function CatalogView({
     setBusyAgentAction(`${action}:${agentId}`);
     try {
       await agentLifecycle.onAgentAction({ action, agentId });
-      showStudioSuccess(agentActionSuccessTitle(action));
+      showStudioSuccess("Agent 删除成功");
     } catch (error) {
       const message = readableError(error, "Agent 操作失败");
-      showStudioError(agentActionFailureTitle(action), message);
+      showStudioError("Agent 删除失败", message);
       throw error;
     } finally {
       setBusyAgentAction(null);
@@ -327,15 +327,6 @@ function catalogStatus(
     ].join(" · ");
 }
 
-function agentActionSuccessTitle(action: "delete" | "enable" | "disable"): string {
-  if (action === "delete") return "Agent 删除成功";
-  return action === "enable" ? "Agent 已启用" : "Agent 已停用";
-}
-
-function agentActionFailureTitle(action: "delete" | "enable" | "disable"): string {
-  if (action === "delete") return "Agent 删除失败";
-  return action === "enable" ? "Agent 启用失败" : "Agent 停用失败";
-}
 
 function isCatalogTab(value: string | null): value is CatalogTabId {
   return CATALOG_TABS.some((tab) => tab.id === value);

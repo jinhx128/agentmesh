@@ -264,7 +264,7 @@ test("session decision and applied-config events stay readable by the strict con
   const serialized = JSON.parse(JSON.stringify(value));
   const parsed = ConversationSchema.parse(serialized);
   assert.equal((parsed.transport!.messages.find(item => item.id === messageId)!.attempts!.at(-1)!.code), "NATIVE_PROFILE_SWITCH_UNSUPPORTED");
-  const allowed = new Set(["id", "profileId", "name", "responsibility", "permissionMode", "commandNetwork", "confirmChanges", "userExtensions",
+  const allowed = new Set(["id", "profileId", "name", "responsibility", "permissionMode", "commandNetwork", "confirmChanges",
     "enabled", "joinedSequence", "leftSequence", "sessionEpoch", "configHash", "toolId", "profile", "configRevision", "pendingConfig"]);
   for (const participant of serialized.participants) assert.deepEqual(Object.keys(participant).filter(key => !allowed.has(key)), []);
 }));

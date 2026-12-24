@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
+import type { ContextLevel } from "@agentmesh/core";
 
 import {
   appendAgentRegistration,
   loadAgentsWithSources,
   removeAgentRegistration,
-  setAgentRegistrationDisabled,
 } from "../adapters.js";
 import {
   buildAgentRegistrationCandidate,
@@ -22,7 +22,7 @@ const REASONING_EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "
 const GENERATED_AGENT_ID_PATTERN = /^a-[0-9a-f]{8}$/;
 const MAX_AGENT_ID_GENERATION_ATTEMPTS = 64;
 
-export type AgentLifecycleAction = "create" | "update" | "delete" | "enable" | "disable";
+export type AgentLifecycleAction = "create" | "update" | "delete";
 export type AgentIdGenerator = () => string;
 
 export interface AgentCreateInput {
@@ -31,7 +31,7 @@ export interface AgentCreateInput {
   label?: string;
   reasoningEffort?: string;
   timeoutSeconds?: number;
-  leanContext?: boolean;
+  contextLevel?: ContextLevel;
   command?: string;
   args?: string[];
   env?: string[];
@@ -44,7 +44,7 @@ export interface AgentUpdateInput {
   label?: string;
   reasoningEffort?: string;
   timeoutSeconds?: number;
-  leanContext?: boolean;
+  contextLevel?: ContextLevel;
   command?: string;
   args?: string[];
   env?: string[];
@@ -110,7 +110,7 @@ export function createAgentRegistration(
       reasoningEffort: reasoningEffortForAdapter(input.adapter, input.reasoningEffort),
       label: input.label,
       timeoutSeconds: input.timeoutSeconds,
-      leanContext: input.leanContext,
+      contextLevel: input.contextLevel,
     });
   } catch (error) {
     const message = errorMessage(error);
@@ -155,7 +155,7 @@ export function createAgentRegistration(
     reasoningEffort: candidate.reasoning_effort,
     label: candidate.label,
     timeoutSeconds: candidate.timeout_seconds,
-    leanContext: candidate.lean_context === true,
+    contextLevel: candidate.context_level ?? "full",
   });
 
   const lines = [
@@ -239,7 +239,7 @@ export function updateAgentRegistration(
       reasoningEffort: reasoningEffortForAdapter(adapter, requestedReasoningEffort),
       label: input.label ?? existingAgent.label,
       timeoutSeconds: input.timeoutSeconds ?? existingAgent.timeout_seconds,
-      leanContext: input.leanContext ?? existingAgent.lean_context === true,
+      contextLevel: input.contextLevel ?? existingAgent.context_level ?? "full",
     });
   } catch (error) {
     const message = errorMessage(error);
@@ -288,11 +288,8 @@ export function updateAgentRegistration(
       reasoningEffort: candidate.reasoning_effort,
         label: candidate.label,
       timeoutSeconds: candidate.timeout_seconds,
-      leanContext: candidate.lean_context === true,
+      contextLevel: candidate.context_level ?? "full",
     });
-    if (existingAgent.disabled) {
-      setAgentRegistrationDisabled(targetConfigPath, candidate.id, true);
-    }
   } catch (error) {
     return failure("update", errorMessage(error), 1, currentAgentId, targetConfigPath);
   }
@@ -303,30 +300,6 @@ export function updateAgentRegistration(
     ...readiness.warnings.map((warning) => `Warning: ${warning}`),
   ];
   return success("update", lines.join("\n"), candidate.id, targetConfigPath);
-}
-
-export function setAgentRegistrationEnabled(
-  agentId: string,
-  enabled: boolean,
-  options: AgentLifecycleRuntimeOptions = {},
-): AgentLifecycleRuntimeResult {
-  const cwd = options.cwd ?? process.cwd();
-  const configPath = configPathForAgentWrite(cwd);
-  try {
-    setAgentRegistrationDisabled(configPath, agentId, !enabled);
-  } catch (error) {
-    if (error instanceof Error && error.message === `agent not found: ${agentId}`) {
-      return failure(enabled ? "enable" : "disable", `agent not found in user config: ${agentId}`, 1, agentId, configPath);
-    }
-    return failure(enabled ? "enable" : "disable", errorMessage(error), 1, agentId, configPath);
-  }
-  const label = enabled ? "Enabled" : "Disabled";
-  return success(
-    enabled ? "enable" : "disable",
-    [`${label} agent: ${agentId}`, `Config: ${configPath}`].join("\n"),
-    agentId,
-    configPath,
-  );
 }
 
 export function generateAgentRegistrationId(

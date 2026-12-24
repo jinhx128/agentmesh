@@ -14,6 +14,7 @@ import {
 } from "../packages/runtime/src/adapters/invocation.js";
 import { defineAdapterPlugin } from "../packages/runtime/src/adapters/plugin.js";
 import { probeAgentReadiness } from "../packages/runtime/src/doctor/readiness.js";
+import { prepareRoomInvocation } from "../packages/runtime/src/adapters/room-capabilities.js";
 import {
   AgentCallError,
   appendAgentRegistration,
@@ -121,7 +122,7 @@ test("prepares AI CLI invocations with prompt, model, reasoning, and stdout capt
     {
       adapter: "claude-code-cli",
       effort: "high",
-      command: ["agent", "-p", "--model", "model-a", "--effort", "high", "--tools", "Read,Bash,WebSearch,WebFetch", "--output-format", "stream-json", "--verbose"],
+      command: ["agent", "-p", "--model", "model-a", "--effort", "high", "--output-format", "stream-json", "--verbose"],
       stdin: "hello",
     },
     {
@@ -261,7 +262,7 @@ test("prepares AI CLI prompt-file invocations with file content rather than the 
     {
       adapter: "claude-code-cli",
       effort: "high",
-      command: ["agent", "-p", "--model", "model-a", "--effort", "high", "--tools", "Read,Bash,WebSearch,WebFetch", "--output-format", "stream-json", "--verbose"],
+      command: ["agent", "-p", "--model", "model-a", "--effort", "high", "--output-format", "stream-json", "--verbose"],
       stdin: "file prompt for ai\n",
     },
     {
@@ -361,10 +362,7 @@ test("verified provider session builders preserve the observed fresh and resume 
     "stream-json",
     "--permission-mode",
     "plan",
-    "--safe-mode",
     "--no-chrome",
-    "--tools",
-    "Read,Bash,WebSearch,WebFetch",
     "--model",
     "model-a",
     "--effort",
@@ -379,10 +377,7 @@ test("verified provider session builders preserve the observed fresh and resume 
     "stream-json",
     "--permission-mode",
     "plan",
-    "--safe-mode",
     "--no-chrome",
-    "--tools",
-    "Read,Bash,WebSearch,WebFetch",
     "--model",
     "model-a",
     "--effort",
@@ -392,7 +387,7 @@ test("verified provider session builders preserve the observed fresh and resume 
     "review the follow-up",
   ]);
 
-  // A one-shot call keeps only read-side tools; a caller's own --tools wins.
+  // Full leaves Claude's tool set alone; lower context levels keep the bounded one-shot tool list.
   const claudeOwnTools = prepareAdapterInvocation(
     builtInAgent("claude-code-cli", { command: "claude", args: ["-p", "--tools", "Read"] }),
     { prompt: "keep my own tools" },
@@ -400,7 +395,13 @@ test("verified provider session builders preserve the observed fresh and resume 
   assert.equal(claudeOwnTools.command.filter(arg => arg === "--tools").length, 1);
   assert.equal(claudeOwnTools.command[claudeOwnTools.command.indexOf("--tools") + 1], "Read");
   const claudeDirect = prepareAdapterInvocation(claude, { prompt: "review this change" });
-  assert.equal(claudeDirect.command[claudeDirect.command.indexOf("--tools") + 1], "Read,Bash,WebSearch,WebFetch");
+  assert.ok(!claudeDirect.command.includes("--tools"));
+  const claudeSkills = prepareAdapterInvocation({ ...claude, context_level: "skills" }, { prompt: "review this change" });
+  assert.equal(claudeSkills.command[claudeSkills.command.indexOf("--tools") + 1], "Read,Bash,WebSearch,WebFetch,Skill");
+  const claudeSkillsSession = prepareAdapterSessionInvocation({ ...claude, context_level: "skills" }, { prompt: "review this change" }, { mode: "fresh" });
+  assert.equal(claudeSkillsSession.command[claudeSkillsSession.command.indexOf("--tools") + 1], "Read,Bash,WebSearch,WebFetch,Skill");
+  const claudeLeanSession = prepareAdapterSessionInvocation({ ...claude, context_level: "lean" }, { prompt: "review this change" }, { mode: "fresh" });
+  assert.equal(claudeLeanSession.command[claudeLeanSession.command.indexOf("--tools") + 1], "Read,Bash,WebSearch,WebFetch");
 
   const codexFresh = prepareAdapterSessionInvocation(
     codex,
@@ -417,7 +418,6 @@ test("verified provider session builders preserve the observed fresh and resume 
     "exec",
     "--json",
     "--skip-git-repo-check",
-    "--ignore-rules",
     "--sandbox",
     "read-only",
     "-C",
@@ -434,7 +434,6 @@ test("verified provider session builders preserve the observed fresh and resume 
     "resume",
     "--json",
     "--skip-git-repo-check",
-    "--ignore-rules",
     "-m",
     "model-a",
     "-c",
@@ -1247,52 +1246,79 @@ function commandAgentToml(agentId: string, command: string, extraLines: string[]
   ].join("\n");
 }
 
-test("lean_context keeps each built-in CLI's extensions off and leaves other agents untouched", t => {
+test("three context levels map to verified switches and unsupported adapters reject lower levels", t => {
   const home = realpathSync(makeWorkspace()); t.after(() => rmSync(home, { recursive: true, force: true }));
-  writeFileSync(path.join(home, "config.toml"), "[mcp_servers.node_repl]\ncommand = \"node\"\n[mcp_servers.docs]\nurl = \"x\"\n");
-  const codex = prepareAdapterInvocation(builtInAgent("codex-cli", { lean_context: true, env: [`CODEX_HOME=${home}`] }), { prompt: "hi" });
-  const overrides = codex.command.flatMap((value, index) => codex.command[index - 1] === "-c" ? [value] : []);
-  for (const expected of ["features.plugins=false", "features.hooks=false", "skills.include_instructions=false", "mcp_servers.node_repl.enabled=false", "mcp_servers.docs.enabled=false"]) {
-    assert.ok(overrides.includes(expected), expected);
-  }
-  assert.equal(codex.command.at(-1), "-");
-  assert.equal(codex.stdin, "hi");
+  writeFileSync(path.join(home, "config.toml"), "[mcp_servers.node_repl]\ncommand = \"node\"\n[mcp_servers.docs]\nurl = \"x\"\n[mcp_servers.\"a.b\"]\nurl = \"x\"\n[mcp_servers.'space name']\nurl = \"x\"\n[mcp_servers]\ninline = { command = \"inline\" }\n");
+  const codexFull = prepareAdapterInvocation(builtInAgent("codex-cli", { context_level: "full", env: [`CODEX_HOME=${home}`] }), { prompt: "hi" });
+  const fullOverrides = codexFull.command.flatMap((value, index) => codexFull.command[index - 1] === "-c" ? [value] : []);
+  assert.ok(!fullOverrides.some(value => value.startsWith("features.") || value.startsWith("skills.") || value.startsWith("mcp_servers.")));
+  const codexSkills = prepareAdapterInvocation(builtInAgent("codex-cli", { context_level: "skills", env: [`CODEX_HOME=${home}`] }), { prompt: "hi" });
+  const skillOverrides = codexSkills.command.flatMap((value, index) => codexSkills.command[index - 1] === "-c" ? [value] : []);
+  for (const expected of ["features.plugins=false", "features.hooks=false", "mcp_servers.node_repl.enabled=false", "mcp_servers.docs.enabled=false", "mcp_servers.inline.enabled=false", 'mcp_servers."a.b".enabled=false', "mcp_servers.\"space name\".enabled=false"]) assert.ok(skillOverrides.includes(expected), expected);
+  const dottedHome = path.join(home, "dotted"); mkdirSync(dottedHome, { recursive: true });
+  writeFileSync(path.join(dottedHome, "config.toml"), "mcp_servers.dotted = { command = \"dotted\" }\n");
+  const dottedAgent = prepareAdapterInvocation(builtInAgent("codex-cli", { context_level: "lean", env: [`CODEX_HOME=${dottedHome}`] }), { prompt: "hi" });
+  assert.ok(dottedAgent.command.includes("mcp_servers.dotted.enabled=false"));
+  assert.ok(!skillOverrides.includes("skills.include_instructions=false"));
+  const codexLean = prepareAdapterInvocation(builtInAgent("codex-cli", { context_level: "lean", env: [`CODEX_HOME=${home}`] }), { prompt: "hi" });
+  const leanOverrides = codexLean.command.flatMap((value, index) => codexLean.command[index - 1] === "-c" ? [value] : []);
+  assert.ok(leanOverrides.includes("skills.include_instructions=false"));
+  assert.equal(codexLean.command.at(-1), "-"); assert.equal(codexLean.stdin, "hi");
 
-  const claude = prepareAdapterInvocation(builtInAgent("claude-code-cli", { lean_context: true }), { prompt: "hi" });
-  for (const value of ["--strict-mcp-config", "--disable-slash-commands", "--settings", JSON.stringify({ disableAllHooks: true }), "--tools", "Read,Bash,WebSearch,WebFetch", "--output-format", "stream-json", "--verbose"]) {
-    assert.ok(claude.command.includes(value), value);
-  }
-  const ownSettings = prepareAdapterInvocation(builtInAgent("claude-code-cli", { lean_context: true, args: ["-p", "--settings", "mine.json"] }), { prompt: "hi" });
-  assert.equal(ownSettings.command.filter(value => value === "--settings").length, 1);
+  const claudeSkills = prepareAdapterInvocation(builtInAgent("claude-code-cli", { context_level: "skills", env: [`CLAUDE_CONFIG_DIR=${path.join(home, ".claude")}`] }), { prompt: "hi" });
+  for (const value of ["--strict-mcp-config", "--settings", JSON.stringify({ disableAllHooks: true })]) assert.ok(claudeSkills.command.includes(value), value);
+  assert.ok(!claudeSkills.command.includes("--disable-slash-commands"));
+  const claudeLean = prepareAdapterInvocation(builtInAgent("claude-code-cli", { context_level: "lean", env: [`CLAUDE_CONFIG_DIR=${path.join(home, ".claude")}`] }), { prompt: "hi" });
+  for (const value of ["--strict-mcp-config", "--disable-slash-commands", "--tools", "Read,Bash,WebSearch,WebFetch"]) assert.ok(claudeLean.command.includes(value), value);
+  assert.throws(() => prepareAdapterInvocation(builtInAgent("claude-code-cli", { context_level: "lean", args: ["-p", "--settings", "mine.json"] }), { prompt: "hi" }), /CONTEXT_LEVEL_UNSUPPORTED/);
+  assert.throws(() => prepareAdapterInvocation(builtInAgent("claude-code-cli", { context_level: "skills", args: ["-p", "--mcp-config", "servers.json"] }), { prompt: "hi" }), /CONTEXT_LEVEL_UNSUPPORTED/);
+  assert.doesNotThrow(() => prepareAdapterInvocation(builtInAgent("claude-code-cli", { context_level: "skills", args: ["-p", "--mcp-config", '{"mcpServers":{}}'] }), { prompt: "hi", workspace: home }), "an explicit empty MCP configuration cannot widen context");
+  assert.doesNotThrow(() => prepareRoomInvocation(builtInAgent("claude-code-cli", { args: ["-p"], context_level: "skills" }), { prompt: "__ROOM_CONFIG_FINGERPRINT__", workspace: home }));
+  assert.doesNotThrow(() => prepareAdapterInvocation(builtInAgent("claude-code-cli", { context_level: "full", args: ["-p", "--settings", "mine.json"] }), { prompt: "hi" }));
 
-  const opencode = prepareAdapterInvocation(builtInAgent("opencode-cli", { lean_context: true }), { prompt: "hi" });
-  assert.equal(opencode.command.at(-1), "hi");
-  const config = JSON.parse(opencode.env?.OPENCODE_CONFIG_CONTENT ?? "{}");
-  assert.deepEqual(config.policies.map((policy: { action: string }) => policy.action), ["mcp.use", "plugin.use", "skill.use"]);
-  const ownConfig = prepareAdapterInvocation(builtInAgent("opencode-cli", { lean_context: true, env: ["OPENCODE_CONFIG_CONTENT={}"] }), { prompt: "hi" });
-  assert.equal(ownConfig.env?.OPENCODE_CONFIG_CONTENT, "{}");
+  const claudeHome = path.join(home, ".claude-direct");
+  mkdirSync(claudeHome, { recursive: true });
+  writeFileSync(path.join(claudeHome, "settings.json"), JSON.stringify({ enabledPlugins: { "review@market": true, "notes@market": true } }));
+  const disabled = prepareAdapterInvocation(builtInAgent("claude-code-cli", { context_level: "skills", env: [`CLAUDE_CONFIG_DIR=${claudeHome}`] }), { prompt: "hi", workspace: home });
+  const settings = JSON.parse(disabled.command[disabled.command.indexOf("--settings") + 1]);
+  assert.deepEqual(settings, { disableAllHooks: true, enabledPlugins: { "notes@market": false, "review@market": false } });
 
-  const antigravity = prepareAdapterInvocation(builtInAgent("antigravity-cli", { lean_context: true }), { prompt: "hi" });
-  assert.ok(antigravity.command.includes("--disable-slash-commands"));
-  assert.deepEqual(antigravity.command.slice(-2), ["-p", "hi"]);
+  assert.throws(() => prepareAdapterInvocation(builtInAgent("codex-cli", { context_level: "skills", args: ["exec", "-c", "features.plugins=true"] }), { prompt: "hi", workspace: home }), /CONTEXT_LEVEL_UNSUPPORTED/);
+  assert.throws(() => prepareAdapterInvocation(builtInAgent("codex-cli", { context_level: "lean", args: ["exec", "-c", 'mcp_servers."a.b".enabled=true'] }), { prompt: "hi", workspace: home }), /CONTEXT_LEVEL_UNSUPPORTED/);
+  assert.doesNotThrow(() => prepareAdapterInvocation(builtInAgent("codex-cli", { context_level: "skills", args: ["exec", "-c", "model_provider=fixture"] }), { prompt: "hi", workspace: home }));
+  assert.throws(() => prepareAdapterInvocation(builtInAgent("opencode-cli", { context_level: "lean", args: ["run", "--server", "http://127.0.0.1:1"] }), { prompt: "hi", workspace: home }), /CONTEXT_LEVEL_UNSUPPORTED/);
+  assert.doesNotThrow(() => prepareAdapterInvocation(builtInAgent("opencode-cli", { context_level: "lean", args: ["run", "--print-logs"] }), { prompt: "hi", workspace: home }));
 
-  for (const adapterId of ["codex-cli", "claude-code-cli", "opencode-cli", "antigravity-cli"]) {
-    const full = prepareAdapterInvocation(builtInAgent(adapterId), { prompt: "hi" });
-    assert.ok(!full.command.includes("--strict-mcp-config") && !full.command.includes("features.plugins=false") && !full.command.includes("--disable-slash-commands"), adapterId);
-    assert.equal(full.env, undefined, adapterId);
-  }
+  const openFull = prepareAdapterInvocation(builtInAgent("opencode-cli", { context_level: "full" }), { prompt: "hi" });
+  assert.equal(openFull.env?.OPENCODE_CONFIG_CONTENT, undefined);
+  const openSkills = prepareAdapterInvocation(builtInAgent("opencode-cli", { context_level: "skills" }), { prompt: "hi" });
+  const skillConfig = JSON.parse(openSkills.env?.OPENCODE_CONFIG_CONTENT ?? "{}");
+  assert.deepEqual(skillConfig.policies.map((policy: { action: string }) => policy.action), ["mcp.use", "plugin.use"]);
+  assert.equal(skillConfig.plugins, undefined);
+  assert.equal(openSkills.env?.OPENCODE_DISABLE_CLAUDE_CODE_SKILLS, undefined);
+  const openLean = prepareAdapterInvocation(builtInAgent("opencode-cli", { context_level: "lean" }), { prompt: "hi" });
+  const leanConfig = JSON.parse(openLean.env?.OPENCODE_CONFIG_CONTENT ?? "{}");
+  assert.deepEqual(leanConfig.policies.map((policy: { action: string }) => policy.action), ["mcp.use", "plugin.use", "skill.use"]);
+  const openForced = prepareAdapterInvocation(builtInAgent("opencode-cli", { context_level: "lean", env: ["OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=0"] }), { prompt: "hi" });
+  assert.equal(openForced.env?.OPENCODE_DISABLE_CLAUDE_CODE_SKILLS, "1");
+  assert.throws(() => prepareAdapterInvocation(builtInAgent("opencode-cli", { context_level: "skills", env: ["OPENCODE_CONFIG_CONTENT={}"] }), { prompt: "hi" }), /CONTEXT_LEVEL_UNSUPPORTED/);
+  assert.throws(() => prepareAdapterInvocation(builtInAgent("antigravity-cli", { context_level: "lean" }), { prompt: "hi" }), /CONTEXT_LEVEL_UNSUPPORTED/);
+  assert.ok(!prepareAdapterInvocation(builtInAgent("antigravity-cli", { context_level: "full" }), { prompt: "hi" }).command.includes("--disable-slash-commands"));
 });
 
-test("lean_context round-trips through agent registration and rejects non-boolean values", t => {
+test("context_level round-trips through agent registration and rejects invalid values", t => {
   const workspace = realpathSync(makeWorkspace()); t.after(() => rmSync(workspace, { recursive: true, force: true }));
   const configPath = path.join(workspace, "agentmesh.toml");
-  appendAgentRegistration(configPath, { agentId: "lean", adapter: "codex-cli", model: "m", leanContext: true });
-  appendAgentRegistration(configPath, { agentId: "full", adapter: "codex-cli", model: "m" });
-  const written = readFileSync(configPath, "utf8"), flag = written.indexOf("lean_context = true");
-  assert.ok(flag > written.indexOf("[agents.lean]") && flag < written.indexOf("[agents.full]") && written.lastIndexOf("lean_context") === flag);
+  appendAgentRegistration(configPath, { agentId: "skills", adapter: "codex-cli", model: "m", contextLevel: "skills" });
+  appendAgentRegistration(configPath, { agentId: "lean", adapter: "codex-cli", model: "m", contextLevel: "lean" });
+  appendAgentRegistration(configPath, { agentId: "full", adapter: "codex-cli", model: "m", contextLevel: "full" });
+  const written = readFileSync(configPath, "utf8");
+  assert.ok(written.includes('context_level = "skills"') && written.includes('context_level = "lean"') && written.includes('context_level = "full"'));
+  assert.ok(!written.includes("lean_context"));
   const agents = loadAgents(configPath, workspace);
-  assert.equal(agents.lean.lean_context, true);
-  assert.equal(agents.full.lean_context, undefined);
-  writeFileSync(configPath, readFileSync(configPath, "utf8").replace("lean_context = true", 'lean_context = "yes"'));
-  assert.throws(() => loadAgents(configPath, workspace), /lean_context must be a boolean/);
+  assert.equal(agents.skills.context_level, "skills");
+  assert.equal(agents.lean.context_level, "lean");
+  assert.equal(agents.full.context_level, "full");
+  writeFileSync(configPath, written.replace('context_level = "lean"', 'context_level = "tiny"'));
+  assert.throws(() => loadAgents(configPath, workspace), /context_level must be one of: full, skills, lean/);
 });

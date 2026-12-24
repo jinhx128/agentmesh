@@ -41,7 +41,7 @@ export async function loadAllActivityRecords(client: StudioApiClient): Promise<A
   const modern = [...calls.records, ...runs.records].map(record => ({ ...record, legacy: false }));
   const oldCalls: ActivityRecordView[] = legacyCalls.calls.map(call => ({
     id: call.id, kind: "call", workspaceId: call.workspace.id, conversationId: null, status: call.status,
-    title: call.title?.trim() || call.purpose, createdAt: call.created_at,
+    title: call.title?.trim() || "独立调用", createdAt: call.created_at,
     workspaceLabel: call.workspace.label, workspacePath: call.workspace.path,
     agentLabel: [call.agent_id ?? call.adapter, call.model].filter(Boolean).join(" · "), legacy: true,
   }));
@@ -57,11 +57,11 @@ interface LoadedArtifact { text: string; truncated: boolean; size?: number }
 
 /** Metadata the CLI also persists next to a recorded call's prompt/output artifacts. */
 interface ModernCallRecord {
-  title?: string; agent_id?: string | null; adapter?: string; model?: string | null; purpose?: string;
+  title?: string; agent_id?: string | null; adapter?: string; model?: string | null;
   status?: string; cwd?: string; created_at?: string; started_at?: string | null; completed_at?: string | null;
   duration_ms?: number | null; exit_code?: number | null; error_kind?: string; error_summary?: string | null;
   prompt_source?: string; result_status?: string; tokens_in?: number | null; tokens_out?: number | null;
-  cost_estimate_usd?: number | null; comparison_group_id?: string | null;
+  comparison_group_id?: string | null;
   related_files?: string[]; related_run_ids?: string[]; related_call_ids?: string[];
 }
 interface ModernRunStatus {
@@ -72,10 +72,19 @@ interface ModernRunStatus {
   release_verdict?: { verdict?: string } | null;
   usage_summary?: { recorded_attempts?: number; measured_attempts?: number; input_total?: number | null; output_total?: number | null; input_coverage?: string; output_coverage?: string };
 }
+const promptSources: Record<string, string> = { inline: "直接输入", stdin: "标准输入", file: "文件", generated: "自动生成", unknown: "未知" };
+export function promptSourceLabel(value: string | undefined): string {
+  return value ? promptSources[value] ?? value : "";
+}
+const tokenNumber = new Intl.NumberFormat("en-US");
+export function tokenUsageLabel(input: number | null | undefined, output: number | null | undefined): string {
+  const value = (count: number | null | undefined) => count == null ? "未知" : `${tokenNumber.format(count)} Token`;
+  return `输入 ${value(input)} · 输出 ${value(output)}`;
+}
 function usageLabel(value: ModernRunStatus["usage_summary"]): string {
   if (!value || value.measured_attempts === 0) return "未知";
   if (value.input_coverage !== "complete" || value.input_total == null || value.output_total == null) return `部分覆盖（${value.measured_attempts}/${value.recorded_attempts ?? 0} 次记录）`;
-  return `输入 ${value.input_total} · 输出 ${value.output_total}`;
+  return tokenUsageLabel(value.input_total, value.output_total);
 }
 
 export interface RunArtifactItem { key: string; name: string; path: string; kind: string; stage?: string; agent?: string }
@@ -543,7 +552,6 @@ function LegacyCallDetail({ detail }: { detail: StudioCallDetail }) {
     ["Call ID", call.id, 2],
     ["标题", call.title ?? "", 2],
     ["状态", callStatusLabel(call.status)],
-    ["用途", call.purpose],
     ["Agent", call.agent_id ?? call.adapter],
     ["Adapter", call.adapter],
     ["模型", call.model ?? "未记录"],
@@ -553,11 +561,10 @@ function LegacyCallDetail({ detail }: { detail: StudioCallDetail }) {
     ["退出码", call.exit_code === null ? "未记录" : String(call.exit_code)],
     ["错误类型", callErrorKindLabel(call.error_kind)],
     ["结果处理", callResultStatusLabel(call.result_status)],
-    ["Prompt 来源", call.prompt_source],
+    ["Prompt 来源", promptSourceLabel(call.prompt_source)],
     ["执行目录", call.cwd, 2],
     ["工作空间", `${call.workspace.label} · ${call.workspace.path}`],
-    ["Token", call.tokens_in === null && call.tokens_out === null ? "" : `输入 ${call.tokens_in ?? "-"} · 输出 ${call.tokens_out ?? "-"}`],
-    ["成本估算", call.cost_estimate_usd === null ? "" : `$${call.cost_estimate_usd.toFixed(4)}`],
+    ["Token", call.tokens_in === null && call.tokens_out === null ? "" : tokenUsageLabel(call.tokens_in, call.tokens_out)],
     ["对比组", call.comparison_group_id ?? ""],
     ["被替换为", call.replaced_by_call_id ?? ""],
   ];
@@ -659,12 +666,11 @@ function ModernRecordDetail({ client, record, detail }: { client: StudioApiClien
   if (record.kind === "call") {
     const call = detail.call, result = record.result;
     const tokens = call && (call.tokens_in !== null && call.tokens_in !== undefined || call.tokens_out !== null && call.tokens_out !== undefined)
-      ? `输入 ${call.tokens_in ?? "-"} · 输出 ${call.tokens_out ?? "-"}` : "";
+      ? tokenUsageLabel(call.tokens_in, call.tokens_out) : "";
     const metrics: MetricItem[] = [
       ["Call ID", record.id, 2],
       ["标题", call?.title ?? record.title ?? "", 2],
       ["状态", activityStatusLabel(record.status)],
-      ["用途", call?.purpose ?? ""],
       ["Agent", call?.agent_id ?? record.agentLabel ?? ""],
       ["Adapter", call?.adapter ?? ""],
       ["模型", call?.model ?? ""],
@@ -674,10 +680,9 @@ function ModernRecordDetail({ client, record, detail }: { client: StudioApiClien
       ["退出码", call?.exit_code === null || call?.exit_code === undefined ? result ? String(result.exitCode ?? "未记录") : "" : String(call.exit_code)],
       ["错误类型", call?.error_kind ? callErrorKindLabel(call.error_kind) : ""],
       ["结果处理", call?.result_status ? callResultStatusLabel(call.result_status as Parameters<typeof callResultStatusLabel>[0]) : ""],
-      ["Prompt 来源", call?.prompt_source ?? ""],
+      ["Prompt 来源", promptSourceLabel(call?.prompt_source)],
       ["执行目录", call?.cwd ?? "", 2],
       ["Token", tokens],
-      ["成本估算", call?.cost_estimate_usd === null || call?.cost_estimate_usd === undefined ? "" : `$${call.cost_estimate_usd.toFixed(4)}`],
       ["对比组", call?.comparison_group_id ?? ""],
     ];
     const outputText = detail.output?.text || unwrapCallOutput(result?.stdout || "");

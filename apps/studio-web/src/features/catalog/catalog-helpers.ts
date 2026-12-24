@@ -1,5 +1,4 @@
 import { type KeyboardEvent } from "react";
-import { type StudioCopyKey } from "../../app/copy.js";
 
 export function agentDisplayName(agent: { id: string; label?: string }): string {
   const label = agent.label?.trim();
@@ -14,15 +13,6 @@ export function agentDisplayNameMap(agents: Array<{ id: string; label?: string }
   return Object.fromEntries(agents.map((agent) => [agent.id, agentDisplayName(agent)]));
 }
 
-export function agentStatusLabel(status: string, t: (key: StudioCopyKey) => string): string {
-  if (status === "enabled") {
-    return t("enabledStatus");
-  }
-  if (status === "disabled") {
-    return t("disabledStatus");
-  }
-  return status;
-}
 
 export function readableError(error: unknown, fallback: string): string {
   return error instanceof Error && error.message.trim().length > 0

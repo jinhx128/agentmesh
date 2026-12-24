@@ -9,11 +9,17 @@ const catalog = async () => ({ models: ["gpt-5.5", "claude-sonnet-5"], reasoning
 test("an unreadable model catalog is unavailable rather than an unsupported profile", async () => {
   for (const diagnosticCode of ["PROFILE_UNAVAILABLE", "PROVIDER_AUTH_REQUIRED"]) {
     let prepared = false;
-    await assert.rejects(validateConversationProfile({ toolId: "antigravity-cli", model: "gemini-3.8-flash-medium", reasoningEffort: "medium" },
+    await assert.rejects(validateConversationProfile({ toolId: "antigravity-cli", model: "gemini-3.8-flash-medium", reasoningEffort: "medium", contextLevel: "lean" },
       async () => ({ models: [], reasoningEfforts: ["none"], diagnostic: "读取失败", diagnosticCode }), async () => { prepared = true; }),
       new RegExp(`^Error: ${diagnosticCode}$`));
     assert.equal(prepared, false);
   }
+});
+
+test("conversation creation rejects context levels the isolated adapter cannot guarantee before probing", async () => {
+  let catalogued = false;
+  await assert.rejects(validateConversationProfile({ toolId: "antigravity-cli", model: "gemini-3.8-flash-medium", reasoningEffort: "medium", contextLevel: "skills" }, async () => { catalogued = true; return catalog(); }, async () => {}), /CONTEXT_LEVEL_UNSUPPORTED/);
+  assert.equal(catalogued, false);
 });
 
 test("conversation creation rejects providers without a verified session protocol", async () => {

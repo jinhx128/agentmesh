@@ -4,21 +4,32 @@ import path from "node:path";
 import test from "node:test";
 import { makeWorkspace, runCli, writeConfig, writeExecutable } from "./helpers/write-side-runtime.js";
 
-test("explicit minimal rejects before a provider runs and full or lean records its effective profile", () => {
+test("call accepts three context levels, records the effective level, and rejects unsupported adapters", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const marker = path.join(workspace, "spawned"), provider = path.join(workspace, "agent.sh");
-  writeExecutable(provider, `#!/usr/bin/env bash\necho spawned >> ${JSON.stringify(marker)}\ncat >/dev/null\nprintf 'answer'\n`);
-  const config = writeConfig(workspace, `[agents.worker]\nadapter = "command"\ncommand = ${JSON.stringify(provider)}\nargs = []\nstdin = true\ncapabilities = ["plan"]\n`);
+  writeExecutable(provider, `#!/usr/bin/env bash\ncat >/dev/null\nprintf '%s\\n' '{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}' '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'\n`);
+  const commandMarker = path.join(workspace, "command-spawned"), commandProvider = path.join(workspace, "command.sh");
+  writeExecutable(commandProvider, `#!/usr/bin/env bash\necho spawned >> ${JSON.stringify(commandMarker)}\ncat >/dev/null\nprintf 'answer'\n`);
+  const config = writeConfig(workspace, `[agents.worker]\nadapter = "codex-cli"\ncommand = ${JSON.stringify(provider)}\nargs = []\nmodel = "fixture"\ncapabilities = ["plan"]\n\n[agents.command_worker]\nadapter = "command"\ncommand = ${JSON.stringify(commandProvider)}\nargs = []\nstdin = true\ncapabilities = ["plan"]\n`);
+  for (const level of ["full", "skills", "lean"] as const) {
+    const result = runCli(workspace, ["--config", config, "call", "--agent", "worker", "--prompt", "hi", "--context", level, "--json"]);
+    assert.equal(result.status, 0, result.stderr);
+    const output = JSON.parse(result.stdout);
+    assert.equal(output.context_level, level);
+    assert.equal(output.output, "answer");
+  }
   const rejected = runCli(workspace, ["--config", config, "call", "--agent", "worker", "--prompt", "hi", "--context", "minimal", "--json"]);
-  assert.notEqual(rejected.status, 0);
-  assert.match(rejected.stderr, /CALL_CONTEXT_UNSUPPORTED/);
-  assert.throws(() => readFileSync(marker), /ENOENT/);
-  const lean = runCli(workspace, ["--config", config, "call", "--agent", "worker", "--prompt", "hi", "--context", "lean", "--json"]);
-  assert.equal(lean.status, 0, lean.stderr);
-  assert.equal(JSON.parse(lean.stdout).context_profile, "lean");
-  assert.equal(readFileSync(marker, "utf8"), "spawned\n");
+  assert.equal(rejected.status, 2);
+  assert.match(rejected.stderr, /--context must be one of: full, skills, lean/);
+  const unsupported = runCli(workspace, ["--config", config, "call", "--agent", "command_worker", "--prompt", "hi", "--context", "skills", "--json"]);
+  assert.notEqual(unsupported.status, 0);
+  assert.match(unsupported.stderr, /CONTEXT_LEVEL_UNSUPPORTED/);
+  assert.throws(() => readFileSync(commandMarker), /ENOENT/);
   const invalid = runCli(workspace, ["--config", config, "call", "--agent", "worker", "--prompt", "hi", "--context", "tiny"]);
   assert.equal(invalid.status, 2);
-  assert.match(invalid.stderr, /must be full, lean, or minimal/);
+  assert.match(invalid.stderr, /must be one of: full, skills, lean/);
+  const purpose = runCli(workspace, ["--config", config, "call", "--agent", "worker", "--prompt", "hi", "--purpose", "review"]);
+  assert.equal(purpose.status, 2);
+  assert.match(purpose.stderr, /unsupported option: --purpose/);
 });

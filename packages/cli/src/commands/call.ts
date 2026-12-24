@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { CONTEXT_LEVELS, type ContextLevel } from "@agentmesh/core";
 
 import {
   AgentCallError,
@@ -20,7 +21,7 @@ import { recordCliWorkspaceActivity } from "../workspace-activity.js";
 export async function call(args: string[], configPath?: string): Promise<number> {
   const agentName = optionValue(args, "--agent");
   if (!agentName) {
-    console.error("usage: agentmesh call --agent <agent-id> [--prompt <text>] [--prompt-file <path>] [--output-file <path>] [--timeout-secs <n>] [--purpose <purpose>] [--title <title>] [--comparison-group <id>] [--context full|lean|minimal] [--json] [--no-record] [--stderr summary|full]");
+    console.error("usage: agentmesh call --agent <agent-id> [--prompt <text>] [--prompt-file <path>] [--output-file <path>] [--timeout-secs <n>] [--title <title>] [--comparison-group <id>] [--context full|skills|lean] [--json] [--no-record] [--stderr summary|full]");
     return 2;
   }
   if (agentName === "current") {
@@ -36,11 +37,11 @@ export async function call(args: string[], configPath?: string): Promise<number>
     return 2;
   }
   const contextRaw = optionValue(args, "--context");
-  if (contextRaw !== undefined && !["full", "lean", "minimal"].includes(contextRaw)) {
-    console.error("--context must be full, lean, or minimal");
+  if (contextRaw !== undefined && !(CONTEXT_LEVELS as readonly string[]).includes(contextRaw)) {
+    console.error("--context must be one of: full, skills, lean");
     return 2;
   }
-  const contextProfile = contextRaw as "full" | "lean" | "minimal" | undefined;
+  const requestedContext = contextRaw as ContextLevel | undefined;
   const outputFile = optionValue(args, "--output-file");
   if (!noRecord) {
     assertAgentMeshWorkspace(process.cwd());
@@ -53,6 +54,7 @@ export async function call(args: string[], configPath?: string): Promise<number>
 
   const agents = loadAgents(configPath);
   const agent = resolveAgent(agents, agentName);
+  const contextLevel = requestedContext ?? agent.context_level ?? "full";
   const prompt = optionValue(args, "--prompt");
   const promptFile = optionValue(args, "--prompt-file");
   const created = noRecord
@@ -64,13 +66,12 @@ export async function call(args: string[], configPath?: string): Promise<number>
         adapter: agent.adapter,
         model: agent.model ?? null,
         title: optionValue(args, "--title"),
-        purpose: optionValue(args, "--purpose") ?? "general",
         promptSource: promptFile ? "file" : prompt === undefined ? "unknown" : "inline",
         promptContent: promptFile
           ? readFileSync(promptFile, { encoding: "utf-8" })
           : prompt,
         comparisonGroupId: optionValue(args, "--comparison-group"),
-        contextProfile: contextProfile ?? (agent.lean_context ? "lean" : "full"),
+        contextLevel,
       });
   if (created) {
     recordCliWorkspaceActivity(process.cwd());
@@ -84,7 +85,7 @@ export async function call(args: string[], configPath?: string): Promise<number>
       promptFile,
       outputFile,
       timeoutSecs: optionalNumber(args, "--timeout-secs"),
-      contextProfile,
+      contextLevel: requestedContext,
     });
     const stderr = providerStderr(result.stderr, stderrMode, result.exitCode !== 0, created?.record.id);
     writeCapturedOutput(json ? undefined : result.stdout, json ? undefined : stderr.text, outputFile);
@@ -106,7 +107,7 @@ export async function call(args: string[], configPath?: string): Promise<number>
         result_status: completed?.result_status ?? null,
         exit_code: result.exitCode,
         output: result.stdout ?? "",
-        context_profile: completed?.context_profile ?? contextProfile ?? (agent.lean_context ? "lean" : "full"),
+        context_level: completed?.context_level ?? contextLevel,
         usage: completed?.usage ?? result.usage ?? null,
         ...stderr.json,
       }));
@@ -137,7 +138,7 @@ export async function call(args: string[], configPath?: string): Promise<number>
         result_status: completed?.result_status ?? null,
         exit_code: completed?.exit_code ?? null,
         output: output?.stdout ?? "",
-        context_profile: completed?.context_profile ?? null,
+        context_level: completed?.context_level ?? null,
         usage: completed?.usage ?? output?.usage ?? null,
         ...stderr.json,
       }));

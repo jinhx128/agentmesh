@@ -1,4 +1,4 @@
-import type { Conversation, ConversationEvent, ConversationProfile, ConversationTransport } from "@agentmesh/core";
+import { withoutConversationProfileEnvironment, type Conversation, type ConversationEvent, type ConversationProfile, type ConversationTransport } from "@agentmesh/core";
 
 export type SessionDecisionCode = "NATIVE_SESSION_UNAVAILABLE" | "NATIVE_PROFILE_SWITCH_UNSUPPORTED" | "NATIVE_BINDING_MISSING";
 export const SESSION_DECISION_CODES: readonly SessionDecisionCode[] = ["NATIVE_SESSION_UNAVAILABLE", "NATIVE_PROFILE_SWITCH_UNSUPPORTED", "NATIVE_BINDING_MISSING"];
@@ -48,7 +48,7 @@ function append(value: Conversation, kind: string, payload: Record<string, unkno
 
 export function recordAppliedConfiguration(value: Conversation, participantId: string, profile: ConversationProfile, hash: string, revision: number, previous?: ConfigurationSnapshot, rollback = false): void {
   if (!value.transport) return;
-  append(value, APPLIED, { schemaVersion: 1, participantId, profile: { ...profile }, hash, revision, ...(rollback ? { rollback: true } : {}), ...(previous ? { previous: { ...previous, profile: { ...previous.profile } } } : {}) });
+  append(value, APPLIED, { schemaVersion: 1, participantId, profile: withoutConversationProfileEnvironment(profile), hash, revision, ...(rollback ? { rollback: true } : {}), ...(previous ? { previous: { ...previous, profile: { ...previous.profile } } } : {}) });
 }
 
 export function recordAcceptedProvider(value: Conversation, turn: { participantId: string; channel: "control" | "execution"; epoch: number; executionEpoch?: number; profile: ConversationProfile }): void {

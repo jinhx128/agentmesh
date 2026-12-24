@@ -1,5 +1,4 @@
 import {
-  Badge,
   Button,
   Card,
   Group,
@@ -16,14 +15,13 @@ import { EmptyCatalogRow } from "./CatalogParts.js";
 import {
   agentDisplayName,
   agentToolModelLabel,
-  agentStatusLabel,
   selectRelativeTab,
 } from "./catalog-helpers.js";
 
 interface AgentToolGroupControls {
   lifecycleAgents: Map<string, StudioAgentSummary>;
   busyAction: string | null;
-  onAgentAction: (action: "delete" | "enable" | "disable", agentId: string) => Promise<void>;
+  onAgentAction: (action: "delete", agentId: string) => Promise<void>;
   onAgentEdit: (agent: AgentEditableSummary) => void;
 }
 
@@ -107,7 +105,7 @@ function agentToolGroups(agents: StudioCatalogAgent[]): Array<{
 interface AgentLifecycleCardControls {
   lifecycleAgent?: StudioAgentSummary;
   busyAction: string | null;
-  onAgentAction: (action: "delete" | "enable" | "disable", agentId: string) => Promise<void>;
+  onAgentAction: (action: "delete", agentId: string) => Promise<void>;
   onAgentEdit: (agent: AgentEditableSummary) => void;
 }
 
@@ -123,8 +121,6 @@ function renderAgent(
         ...lifecycleAgent,
       }
     : agent;
-  const disabled = lifecycleAgent?.disabled ?? agent.disabled ?? false;
-  const status = lifecycleAgent?.status ?? agent.status ?? (disabled ? "disabled" : undefined);
   const displayName = agentDisplayName(editableAgent);
   const details = agentToolModelLabel(editableAgent);
 
@@ -136,9 +132,6 @@ function renderAgent(
           <Text size="sm" c="dimmed">{details}</Text>
         </Stack>
         <Stack className="studio-resource-card-actions" gap="xs" align="flex-end">
-          <Group gap={4} justify="flex-end">
-            {status ? <Badge size="sm" color={status === "disabled" ? "gray" : "green"}>{agentStatusLabel(status, t)}</Badge> : null}
-          </Group>
           {controls ? (
             <Group gap="xs" justify="flex-end">
               <Button
@@ -150,16 +143,6 @@ function renderAgent(
                 onClick={() => controls.onAgentEdit(editableAgent)}
               >
                 {t("edit")}
-              </Button>
-              <Button
-                size="xs"
-                variant="light"
-                type="button"
-                data-agent-action={disabled ? "enable" : "disable"}
-                disabled={controls.busyAction !== null}
-                onClick={() => void controls.onAgentAction(disabled ? "enable" : "disable", agent.id)}
-              >
-                {disabled ? t("reEnable") : t("disable")}
               </Button>
               <Button
                 size="xs"

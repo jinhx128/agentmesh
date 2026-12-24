@@ -183,7 +183,7 @@ export const MANUAL_SECTIONS: ManualSection[] = [
         details: [
           "基本信息包括标题、Call ID、用途、Agent、Adapter、模型、状态和开始/完成时间。",
           "结果显示耗时、退出码、错误类型、结果处理状态、Prompt 来源和执行目录。",
-          "资源信息包括 Token 用量、成本估算（估算值，以 provider 账单为准）、对比组和关联的 Run / Call / 文件。未知用量显示未知；Run 存在未计量尝试时显示部分覆盖，不把已知小计当作完整总量。",
+          "资源信息包括 Token 用量、对比组和关联的 Run / Call / 文件。未知用量显示未知；Run 存在未计量尝试时显示部分覆盖，不把已知小计当作完整总量。",
           "Prompt 和 Output 按 Markdown 渲染，stderr 以代码块显示；内容过长时标注「已截断」。",
           "记录带告警时在详情中提示；有会话关联时可直接打开关联会话。",
         ],

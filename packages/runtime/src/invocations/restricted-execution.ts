@@ -27,7 +27,6 @@ export async function prepareRestrictedExecution(options: RestrictedExecutionOpt
   options.signal?.throwIfAborted();
   const workspace = realpathSync(options.workspace), target = realpathSync(options.target);
   const loaded = loadConfigWithSources(options.configPath, workspace), agent = resolveAgent(normalizeAgents(loaded.config), options.agentId);
-  if (agent.disabled) throw new Error("restricted execution agent is disabled");
   const profile = prepareRestrictedInvocation(agent, { settingsPath: options.settingsPath, workspace: target, prompt: options.prompt });
   const tool = resolveProviderTool(agent, { workspace }); if (!tool.path) throw new Error("restricted executable missing");
   const executable = realpathSync(tool.path), permits = options.permits ?? new InvocationResourcePermits();

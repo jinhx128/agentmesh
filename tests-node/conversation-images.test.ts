@@ -96,7 +96,7 @@ test("images are validated once and handed to every tool's worker as structured 
     for (const toolId of ["claude-code-cli", "codex-cli", "opencode-cli"]) {
       const state = path.join(root, toolId); mkdirSync(state);
       const launch = nativeLaunch({ toolId, command: "/usr/bin/true", model: "m", effort: "none", cwd: root, session: { mode: "fresh", sessionId: "s-1" }, state, level: "full-access",
-        network: true, userExtensions: false, baseEnv: { PATH: "/usr/bin:/bin" }, prompt: "describe image", images: [image] });
+        network: true, contextLevel: "lean", baseEnv: { PATH: "/usr/bin:/bin" }, prompt: "describe image", images: [image] });
       const start = JSON.parse(launch.stdin.trim());
       assert.deepEqual(start.images, [image]); assert.equal(start.prompt, "describe image");
       assert.doesNotMatch(start.prompt, /iVBOR/);

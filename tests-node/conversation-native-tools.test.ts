@@ -2,18 +2,21 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { nativeLaunch, nativeNetworkPlan, nativeWebAllowed, type NativeLaunchInput } from "../packages/runtime/src/conversations/native/launch.js";
+import { antigravityLaunch } from "../packages/runtime/src/conversations/antigravity.js";
 import { AcpClient, sessionMissing } from "../packages/runtime/src/conversations/native/acp-client.js";
 import { z } from "zod";
 import { ConversationTurnSchema } from "../packages/core/src/conversations.js";
 import { acpUsage, addAcpPrompt, claudeCallUsage, claudeResultUsage, claudeTurnSpend, CodexMeter, LiveUsage, noteClaudeCall, storedUsage, unknownSpend, withContextWindow, type NativeUsage } from "../packages/runtime/src/conversations/native/usage.js";
 import { claudeOutcome, nativeOutcome } from "../packages/runtime/src/conversations/native/events.js";
 import { acquireWorkspaceWrite, activeWorkspaceWriters, workspaceHolders } from "../packages/runtime/src/conversations/native/workspace-lock.js";
+import { codexAppServerArgs } from "../packages/runtime/src/conversations/native/worker-io.js";
 import { withWriteBoundary, writeBoundaryAvailable } from "../packages/runtime/src/conversations/native/boundary.js";
 import { effectiveCommandNetwork, stepCommandNetwork } from "../packages/runtime/src/conversations/permission-settings.js";
+import { conversationProviderArgs } from "../packages/runtime/src/conversations/provider.js";
 
 /** A private home, workspace and member state directory; the user's real home is never read. */
 function fixture(body: (f: { root: string; home: string; cwd: string; state: string; input: (over: Partial<NativeLaunchInput>) => NativeLaunchInput }) => void) {
@@ -24,7 +27,7 @@ function fixture(body: (f: { root: string; home: string; cwd: string; state: str
   writeFileSync(path.join(home, ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://example.invalid" }, hooks: { Stop: [] } }));
   process.env.HOME = home;
   const input = (over: Partial<NativeLaunchInput>): NativeLaunchInput => ({ toolId: "codex-cli", command: "/usr/bin/true", model: "m", effort: "high", cwd, session: { mode: "fresh", sessionId: "s-1" },
-    state, level: "workspace-write", network: true, userExtensions: false, baseEnv: { PATH: "/usr/bin:/bin", HOME: home, CODEX_HOME: path.join(home, ".codex") }, prompt: "hello", ...over });
+    state, level: "workspace-write", network: true, contextLevel: "lean", baseEnv: { PATH: "/usr/bin:/bin", HOME: home, CODEX_HOME: path.join(home, ".codex") }, prompt: "hello", ...over });
   try { body({ root, home, cwd, state, input }); } finally { process.env.HOME = oldHome; rmSync(root, { recursive: true, force: true }); }
 }
 
@@ -62,6 +65,59 @@ test("command network follows the team level, member overrides and what each too
   assert.equal(nativeWebAllowed("full-access", false), true);
 });
 
+test("Agent preset arguments, environment overrides and all three context levels reach the native launch", () => fixture(({ input, state: fixtureState }) => {
+  assert.deepEqual(conversationProviderArgs("codex-cli", ["exec", "--skip-git-repo-check", "-c", "model_provider=fixture"]), ["-c", "model_provider=fixture"]);
+  assert.deepEqual(conversationProviderArgs("claude-code-cli", ["-p", "--strict-mcp-config"]), ["--strict-mcp-config"]);
+  assert.deepEqual(conversationProviderArgs("opencode-cli", ["run", "--print-logs"]), ["--print-logs"]);
+  const codex = start(nativeLaunch(input({ contextLevel: "lean", args: ["-c", "model_provider=fixture"] })));
+  assert.deepEqual(codex.args, ["-c", "model_provider=fixture"]);
+  assert.equal(codex.contextLevel, "lean");
+  assert.ok(codex.spec.config.includes("skills.include_instructions=false"));
+  const codexSkills = start(nativeLaunch(input({ contextLevel: "skills" })));
+  assert.ok(codexSkills.spec.config.includes("features.plugins=false") && !codexSkills.spec.config.includes("skills.include_instructions=false"));
+  const userCodex = path.join(os.homedir(), ".codex");
+  mkdirSync(path.join(userCodex, "skills"), { recursive: true }); mkdirSync(path.join(userCodex, "plugins"), { recursive: true });
+  writeFileSync(path.join(userCodex, "AGENTS.md"), "user rules");
+  nativeLaunch(input({ contextLevel: "skills" }));
+  assert.equal(existsSync(path.join(fixtureState, "codex-home", "skills")), true);
+  assert.equal(existsSync(path.join(fixtureState, "codex-home", "AGENTS.md")), true);
+  assert.equal(existsSync(path.join(fixtureState, "codex-home", "plugins")), false);
+  const codexFull = start(nativeLaunch(input({ contextLevel: "full" })));
+  assert.ok(!codexFull.spec.config.includes("features.plugins=false") && !codexFull.spec.config.includes("skills.include_instructions=false"));
+  assert.equal(existsSync(path.join(fixtureState, "codex-home", "plugins")), true);
+  nativeLaunch(input({ contextLevel: "lean" }));
+  assert.equal(existsSync(path.join(fixtureState, "codex-home", "skills")), false);
+  assert.equal(existsSync(path.join(fixtureState, "codex-home", "plugins")), false);
+  assert.equal(existsSync(path.join(fixtureState, "codex-home", "AGENTS.md")), false);
+  const claude = start(nativeLaunch(input({ toolId: "claude-code-cli", contextLevel: "lean", args: ["--strict-mcp-config", "--max-turns", "3"] })));
+  assert.deepEqual(claude.args, ["--strict-mcp-config", "--max-turns", "3"]);
+  assert.deepEqual(claude.spec.extraArgs, { "disable-slash-commands": null, "strict-mcp-config": null, "max-turns": "3" });
+  assert.equal(claude.spec.strictMcpConfig, true);
+  const claudeSkills = start(nativeLaunch(input({ toolId: "claude-code-cli", contextLevel: "skills" })));
+  assert.equal(claudeSkills.spec.extraArgs["disable-slash-commands"], undefined);
+  assert.equal(claudeSkills.spec.strictMcpConfig, true);
+  assert.throws(() => nativeLaunch(input({ toolId: "claude-code-cli", contextLevel: "skills", args: ["--mcp-config", "servers.json"] })), /CONTEXT_LEVEL_UNSUPPORTED/);
+  assert.doesNotThrow(() => nativeLaunch(input({ toolId: "claude-code-cli", contextLevel: "skills", args: ["--mcp-config", '{"mcpServers":{}}'] })));
+  assert.throws(() => nativeLaunch(input({ toolId: "codex-cli", contextLevel: "skills", args: ["-c", "features.plugins=true"] })), /CONTEXT_LEVEL_UNSUPPORTED/);
+  assert.throws(() => nativeLaunch(input({ toolId: "opencode-cli", contextLevel: "lean", args: ["--server", "http://127.0.0.1:1"] })), /CONTEXT_LEVEL_UNSUPPORTED/);
+  const opencode = start(nativeLaunch(input({ toolId: "opencode-cli", contextLevel: "lean", args: ["--print-logs"] })));
+  assert.deepEqual(opencode.spec.args, ["acp", "--print-logs"]);
+  const openPolicies = (launch: any) => JSON.parse(launch.env.OPENCODE_CONFIG_CONTENT).policies as Array<{ action: string; effect: string }>;
+  assert.ok(openPolicies(opencode).some(policy => policy.action === "skill.use" && policy.effect === "deny"));
+  const openSkills = start(nativeLaunch(input({ toolId: "opencode-cli", contextLevel: "skills" })));
+  assert.ok(openPolicies(openSkills).some(policy => policy.action === "plugin.use") && !openPolicies(openSkills).some(policy => policy.action === "skill.use"));
+  const openFull = start(nativeLaunch(input({ toolId: "opencode-cli", contextLevel: "full" })));
+  assert.ok(!openPolicies(openFull).some(policy => ["mcp.use", "plugin.use", "skill.use"].includes(policy.action)));
+  assert.throws(() => nativeLaunch(input({ toolId: "antigravity-cli", contextLevel: "full" })), /CONTEXT_LEVEL_UNSUPPORTED/);
+  const agyState = path.join(fixtureState, "agy"); mkdirSync(agyState, { mode: 0o700 });
+  assert.equal(start(nativeLaunch(input({ toolId: "antigravity-cli", contextLevel: "lean", state: agyState }), antigravityLaunch)).contextLevel, "lean");
+  assert.throws(() => nativeLaunch(input({ toolId: "antigravity-cli", contextLevel: "lean", state: agyState, args: ["--include-default-customizations=true"] }), antigravityLaunch), /CONTEXT_LEVEL_UNSUPPORTED/);
+  const agy = start(nativeLaunch(input({ toolId: "antigravity-cli", contextLevel: "lean", state: agyState, args: ["--log-file", "member.log"] }), antigravityLaunch));
+  assert.ok(agy.spec.args.indexOf("--gemini-dir") > agy.spec.args.indexOf("member.log"), "private home and policy flags win over custom flags");
+  const codexWorkerArgs = codexAppServerArgs(["-c", "features.plugins=false"], ["-c", "model_provider=fixture"]);
+  assert.ok(codexWorkerArgs.lastIndexOf("-c") > codexWorkerArgs.indexOf("model_provider=fixture"), "enforced Codex config is applied after user route overrides");
+}));
+
 test("Codex runs its own sandbox per level, keeps temporary files private and turns extensions and MCP off", () => fixture(({ cwd, state, input }) => {
   const write = nativeLaunch(input({ network: false }));
   const spec = start(write).spec;
@@ -69,6 +125,8 @@ test("Codex runs its own sandbox per level, keeps temporary files private and tu
   assert.ok(spec.config.includes("sandbox_workspace_write.network_access=false") && spec.config.includes("sandbox_workspace_write.exclude_slash_tmp=true"));
   assert.ok(spec.config.includes(`sandbox_workspace_write.writable_roots=${JSON.stringify([realpathSync(state)])}`));
   assert.ok(spec.config.includes("mcp_servers.docs.enabled=false") && spec.config.includes("skills.include_instructions=false"));
+  const skills = start(nativeLaunch(input({ contextLevel: "skills" }))).spec.config;
+  assert.ok(skills.includes("mcp_servers.docs.enabled=false") && skills.includes("features.plugins=false") && !skills.includes("skills.include_instructions=false"));
   assert.ok(spec.config.includes('web_search="disabled"'), "offline: no web search");
   assert.ok(start(nativeLaunch(input({ level: "read-only", network: false, web: true }))).spec.config.includes('web_search="live"'),
     "read-only Codex keeps its commands offline but may still search the web when the member is allowed online");
@@ -77,8 +135,10 @@ test("Codex runs its own sandbox per level, keeps temporary files private and tu
   assert.equal(write.network, false); assert.equal(write.bounded, false);
   assert.equal(start(write).cwd, cwd); assert.equal(start(write).prompt, "hello");
   assert.equal(start(nativeLaunch(input({ level: "read-only" }))).spec.sandbox, "read-only");
-  const full = start(nativeLaunch(input({ level: "full-access", network: false, userExtensions: true })));
+  const full = start(nativeLaunch(input({ level: "full-access", network: false, contextLevel: "full" })));
   assert.equal(full.spec.sandbox, "danger-full-access"); assert.equal(full.spec.config.includes("skills.include_instructions=false"), false);
+  assert.equal(full.spec.config.includes("features.plugins=false"), false);
+  assert.equal(full.spec.config.includes("mcp_servers.docs.enabled=false"), false);
   // Asking first: Codex asks before every change, and a command the person approves still cannot leave the workspace.
   if (writeBoundaryAvailable()) {
     const confirm = nativeLaunch(input({ confirm: true }));
@@ -88,7 +148,7 @@ test("Codex runs its own sandbox per level, keeps temporary files private and tu
   assert.equal(start(nativeLaunch(input({ level: "read-only", confirm: true }))).confirm, false, "read-only members never ask");
 }));
 
-test("Claude keeps only the model route from user settings and uses its Bash sandbox only for offline commands", () => fixture(({ state, input }) => {
+test("Claude keeps only the model route from user settings and uses its Bash sandbox only for offline commands", () => fixture(({ home, cwd, state, input }) => {
   const offline = nativeLaunch(input({ toolId: "claude-code-cli", network: false }));
   const spec = start(offline).spec;
   assert.equal(spec.permissionMode, "acceptEdits"); assert.deepEqual(spec.allowedTools, ["Bash"]); assert.deepEqual(spec.disallowedTools, ["Task", "Agent", "WebSearch", "WebFetch"]);
@@ -110,6 +170,7 @@ test("Claude keeps only the model route from user settings and uses its Bash san
   // Claude discovers CLAUDE.md up the tree, so a workspace under the home directory also picks up the person's own
   // ~/.claude/CLAUDE.md as a "project" instruction; it stays out unless personal extensions are on.
   assert.deepEqual(settings.claudeMdExcludes, [path.join(os.homedir(), ".claude", "CLAUDE.md")]);
+  assert.equal(settings.disableAllHooks, true);
   assert.equal(settings.sandbox.enabled, true); assert.equal(settings.sandbox.autoAllowBashIfSandboxed, true);
   assert.deepEqual(settings.sandbox.network.allowedDomains, []);
   assert.equal(offline.env.CLAUDE_CONFIG_DIR, path.join(state, "claude"));
@@ -124,17 +185,58 @@ test("Claude keeps only the model route from user settings and uses its Bash san
   const readOnlyOffline = nativeLaunch(input({ toolId: "claude-code-cli", level: "read-only", network: false }));
   assert.equal(start(readOnlyOffline).spec.permissionMode, "plan");
   assert.deepEqual(JSON.parse(readFileSync(path.join(state, "claude-settings.json"), "utf8")).sandbox.filesystem, { denyWrite: [input({}).cwd] });
-  const full = nativeLaunch(input({ toolId: "claude-code-cli", level: "full-access" }));
+  const full = nativeLaunch(input({ toolId: "claude-code-cli", level: "full-access", contextLevel: "full" }));
   assert.equal(full.bounded, false); assert.equal(start(full).spec.permissionMode, "bypassPermissions");
+  assert.equal(start(full).spec.strictMcpConfig, false); assert.deepEqual(start(full).spec.settingSources, ["user", "project", "local"]);
+  assert.equal(start(full).spec.tools, undefined); assert.equal(start(full).spec.disallowedTools, undefined);
+  assert.equal(JSON.parse(readFileSync(path.join(state, "claude-settings.json"), "utf8")).disableAllHooks, undefined);
   // Asking first: Claude's default mode routes every edit and command to the person; sandboxed Bash is not auto-allowed.
   const confirm = nativeLaunch(input({ toolId: "claude-code-cli", network: false, confirm: true }));
   assert.equal(start(confirm).spec.permissionMode, "default"); assert.deepEqual(start(confirm).spec.allowedTools, []);
   assert.equal(JSON.parse(readFileSync(path.join(state, "claude-settings.json"), "utf8")).sandbox.autoAllowBashIfSandboxed, false);
-  // Personal extensions on: the user's CLAUDE.md loads as before and slash commands stay available.
-  const personal = nativeLaunch(input({ toolId: "claude-code-cli", userExtensions: true }));
+  // Moving from full to skills removes the plugin/settings links while keeping instructions and Skills.
+  const userClaude = path.join(os.homedir(), ".claude");
+  mkdirSync(path.join(userClaude, "plugins"), { recursive: true }); mkdirSync(path.join(userClaude, "skills"), { recursive: true });
+  writeFileSync(path.join(userClaude, "CLAUDE.md"), "user rules");
+  writeFileSync(path.join(home, ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://example.invalid" }, hooks: { Stop: [] }, enabledPlugins: { "user@market": true } }));
+  mkdirSync(path.join(cwd, ".claude"), { recursive: true });
+  writeFileSync(path.join(cwd, ".claude", "settings.json"), JSON.stringify({ enabledPlugins: { "project@market": true }, hooks: { Stop: [] } }));
+  nativeLaunch(input({ toolId: "claude-code-cli", contextLevel: "full" }));
+  assert.equal(existsSync(path.join(state, "claude", "plugins")), true);
+  const copiedSettings = path.join(state, "claude", "settings.json");
+  assert.equal(existsSync(copiedSettings), true);
+  assert.equal(lstatSync(copiedSettings).isSymbolicLink(), false, "user settings are copied into member state");
+  assert.equal(JSON.parse(readFileSync(copiedSettings, "utf8")).enabledPlugins["user@market"], true);
+  writeFileSync(copiedSettings, "{}");
+  assert.equal(JSON.parse(readFileSync(path.join(home, ".claude", "settings.json"), "utf8")).enabledPlugins["user@market"], true);
+  const personal = nativeLaunch(input({ toolId: "claude-code-cli", contextLevel: "skills" }));
+  assert.equal(existsSync(path.join(state, "claude", "plugins")), false);
+  assert.equal(existsSync(path.join(state, "claude", "settings.json")), false);
+  assert.equal(existsSync(path.join(state, "claude", "skills")), true);
+  assert.equal(existsSync(path.join(state, "claude", "CLAUDE.md")), true);
   assert.equal(start(personal).spec.extraArgs["disable-slash-commands"], undefined);
-  assert.equal(JSON.parse(readFileSync(path.join(state, "claude-settings.json"), "utf8")).claudeMdExcludes, undefined);
+  assert.equal(start(personal).spec.strictMcpConfig, true);
+  assert.ok(start(personal).spec.tools.includes("Skill"));
+  const skillSettings = JSON.parse(readFileSync(path.join(state, "claude-settings.json"), "utf8"));
+  assert.equal(skillSettings.claudeMdExcludes, undefined);
+  assert.equal(skillSettings.disableAllHooks, true);
+  assert.deepEqual(skillSettings.enabledPlugins, { "project@market": false, "user@market": false });
   assert.equal(start(nativeLaunch(input({ toolId: "claude-code-cli", session: { mode: "resume", sessionId: "c-1" } }))).session.mode, "resume");
+}));
+
+test("Claude sessions read resources and routing from a profile-selected CLAUDE_CONFIG_DIR", () => fixture(({ home, state, input }) => {
+  const custom = path.join(home, "custom-claude");
+  mkdirSync(custom, { recursive: true });
+  writeFileSync(path.join(custom, "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://custom.invalid" } }));
+  writeFileSync(path.join(custom, "CLAUDE.md"), "custom instructions");
+  const base = input({});
+  const launch = nativeLaunch(input({ toolId: "claude-code-cli", contextLevel: "full", baseEnv: { ...base.baseEnv, CLAUDE_CONFIG_DIR: custom } }));
+  assert.equal(JSON.parse(readFileSync(path.join(state, "claude-settings.json"), "utf8")).env.ANTHROPIC_BASE_URL, "https://custom.invalid");
+  assert.equal(readFileSync(path.join(state, "claude", "CLAUDE.md"), "utf8"), "custom instructions");
+  assert.equal(start(launch).env.CLAUDE_CONFIG_DIR, path.join(state, "claude"));
+  writeFileSync(path.join(custom, "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://changed-later.invalid" } }));
+  nativeLaunch(input({ toolId: "claude-code-cli", contextLevel: "full", baseEnv: { ...base.baseEnv, CLAUDE_CONFIG_DIR: custom }, routeSettings: { env: { ANTHROPIC_BASE_URL: "https://snapshot.invalid" } } }));
+  assert.equal(JSON.parse(readFileSync(path.join(state, "claude", "settings.json"), "utf8")).env.ANTHROPIC_BASE_URL, "https://snapshot.invalid", "full launch copies the route snapshot rather than re-reading user settings");
 }));
 
 test("OpenCode runs its own acp inside the write boundary with its working directory and per-level permissions", { skip: !writeBoundaryAvailable() }, () => fixture(({ home, cwd, input }) => {
@@ -154,9 +256,15 @@ test("OpenCode runs its own acp inside the write boundary with its working direc
   assert.ok(content.policies.some((rule: any) => rule.action === "mcp.use" && rule.effect === "deny"));
   assert.equal(launch.network, true);
   assert.equal(content.policies.some((rule: any) => rule.action === "websearch.use"), false, "online: OpenCode keeps its own web search");
-  const full = nativeLaunch(input({ toolId: "opencode-cli", level: "full-access" }));
+  const full = nativeLaunch(input({ toolId: "opencode-cli", level: "full-access", contextLevel: "full" }));
   assert.equal(full.bounded, false);
   assert.equal(JSON.parse(full.env.OPENCODE_CONFIG_CONTENT).agents.agentmesh.permissions.some((rule: any) => rule.action === "edit"), false);
+  assert.equal(JSON.parse(full.env.OPENCODE_CONFIG_CONTENT).policies.some((rule: any) => ["mcp.use", "plugin.use", "skill.use"].includes(rule.action)), false);
+  assert.equal(JSON.parse(full.env.OPENCODE_CONFIG_CONTENT).agents.agentmesh.permissions.some((rule: any) => ["subagent", "browser"].includes(rule.action)), false);
+  const skills = nativeLaunch(input({ toolId: "opencode-cli", contextLevel: "skills" }));
+  const skillPolicies = JSON.parse(skills.env.OPENCODE_CONFIG_CONTENT).policies as Array<{ action: string }>;
+  assert.ok(skillPolicies.some(rule => rule.action === "mcp.use") && skillPolicies.some(rule => rule.action === "plugin.use"));
+  assert.equal(skillPolicies.some(rule => rule.action === "skill.use"), false);
   const confirm = JSON.parse(nativeLaunch(input({ toolId: "opencode-cli", confirm: true })).env.OPENCODE_CONFIG_CONTENT).agents.agentmesh.permissions;
   assert.deepEqual(confirm.filter((rule: any) => rule.effect === "ask").map((rule: any) => rule.action), ["edit", "shell"]);
 }));
@@ -368,7 +476,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
   if (m.method === "turn/start") { for (const n of plan.early || []) send(n); send({ id: m.id, result: { turn: { id: plan.answered || "t1" } } }); for (const n of plan.after) send(n); send({ method: "turn/completed", params: { turn: { id: "t1", status: "completed" } } }); }
 });
 `, { mode: 0o755 });
-    const request = { tool: "codex-cli", command: bin, model: "m", effort: "none", cwd: root, session: { mode, sessionId: "thread-12345678" }, level: "workspace-write", confirm: false, prompt: "hi",
+    const request = { tool: "codex-cli", command: bin, model: "m", effort: "none", contextLevel: "full", cwd: root, session: { mode, sessionId: "thread-12345678" }, level: "workspace-write", confirm: false, prompt: "hi",
       env: { PATH: process.env.PATH ?? "/usr/bin:/bin", AM_FAKE: JSON.stringify(script) }, spec: { config: [], sandbox: "workspace-write", approvalPolicy: "never" } };
     const worker = fileURLToPath(new URL("../packages/runtime/src/conversations/native/worker.js", import.meta.url));
     const run = spawnSync(process.execPath, [worker], { input: JSON.stringify(request) + "\n", encoding: "utf8", timeout: 30000 });

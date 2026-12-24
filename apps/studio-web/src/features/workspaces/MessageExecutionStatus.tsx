@@ -84,7 +84,8 @@ export function SessionDecisionPrompts({ decisions, conversation, onCommand, mes
 export function isOrdinaryRun(e: MessageExecution, conversation: ConversationView, unresolved: boolean, decisions = sessionDecisionsForExecution(e, conversation)) {
   const normal = conversation.state === "active" && !conversation.transport?.queue.frozen;
   // A message sent while paused receives one finite dispatch grant and still runs normally while old work stays frozen.
-  const granted = conversation.state === "paused" && conversation.dispatchGrants?.some(grant => grant.state === "active" && grant.rootMessageId === e.rootMessageId);
+  const granted = conversation.state === "paused" && !conversation.pendingControl && conversation.transport?.queue.frozen === true
+    && conversation.transport.queue.reason === "user" && conversation.dispatchGrants?.some(grant => grant.state === "active" && grant.rootMessageId === e.rootMessageId);
   return e.state === "active" && !e.pendingControl && !conversation.pendingControl && (normal || !!granted)
     && !decisions.length
     && !(unresolved && conversation.requestClosures?.some(c => c.executionId === e.id && c.allowed));
@@ -256,17 +257,27 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     const progress = execution.delegations.length ? `成员协作 · ${execution.delegations.filter(d => d.state === "done").length}/${execution.delegations.length} 已回复` : "成员处理中";
     return <MessageProgress executionId={execution.id} label={progress}/>;
   }
+  const waitingMemberId = execution.state === "waiting" && execution.waitingReason === "user"
+    ? execution.delegations.find(edge => edge.state === "queued" && !edge.dispatchMessageId && edge.resultMessageId)?.ownerParticipantId ?? execution.ownerParticipantId
+    : undefined;
+  const waitingName = waitingMemberId ? member(waitingMemberId) : undefined;
   const headline = execution.state === "paused" ? "会话已暂停"
     : missingResult ? undefined : missingNames && execution.state === "completed" ? `参与：${participatingNames || "无"}`
     : execution.state === "failed" && !failureCode && execution.delegations.length ? `未生成最终汇总${failedNames ? ` · ${failedNames} 未完成` : ""}`
-    : `${member(execution.state === "waiting" && execution.waitingReason === "user"
-      ? execution.delegations.find(edge => edge.state === "queued" && !edge.dispatchMessageId && edge.resultMessageId)?.ownerParticipantId ?? execution.ownerParticipantId
-      : execution.ownerParticipantId)} · ${label}`;
+    : `${waitingMemberId ? waitingName : member(execution.ownerParticipantId)} · ${label}`;
   return <div className={`message-execution-status${terminal ? " is-terminal" : ""}`} data-execution-id={execution.id}>
-    {(headline || !terminal) && <Group gap="xs" justify="center">{headline && <span>{headline}</span>}
-      {!terminal && execution.state !== "active" && (execution.waitingReason === "budget" || needsReply) && <button type="button" className="text-action" disabled={frozen || !!execution.pendingControl || busy} onClick={() => void resume()}>{execution.waitingReason === "budget" ? `再加${[shortOf.calls && " 8 次调用", shortOf.time && " 5 分钟"].filter(Boolean).join(" 和")}并继续` : reply.trim() ? "回复并继续" : "继续"}</button>}
+    {needsReply ? <div className="execution-reply-panel" role="group" aria-label={`回复 ${waitingName} 的追问`}>
+      <div className="execution-reply-heading">
+        <span className="execution-reply-mark" aria-hidden="true">补</span>
+        <span><strong>{waitingName} 需要你补充</strong><small>填写后提交，会从当前请求继续。</small></span>
+      </div>
+      <div className="execution-reply-composer">
+        <Textarea aria-label="回复成员的追问" placeholder="输入需要补充的信息…" value={reply} onChange={event => setReply(event.currentTarget.value)} autosize minRows={1} maxRows={4} maxLength={65536} disabled={frozen || busy || !!execution.pendingControl}/>
+        <Button size="xs" color="dark" radius="md" loading={busy} disabled={frozen || !!execution.pendingControl} onClick={() => void resume()}>{reply.trim() ? "回复并继续" : "继续"}</Button>
+      </div>
+    </div> : (headline || !terminal) && <Group gap="xs" justify="center">{headline && <span>{headline}</span>}
+      {!terminal && execution.state !== "active" && execution.waitingReason === "budget" && <button type="button" className="text-action" disabled={frozen || !!execution.pendingControl || busy} onClick={() => void resume()}>{`再加${[shortOf.calls && " 8 次调用", shortOf.time && " 5 分钟"].filter(Boolean).join(" 和")}并继续`}</button>}
     </Group>}
-    {needsReply && <Textarea aria-label="回复成员的追问" placeholder="回复成员的追问，继续当前请求" value={reply} onChange={event => setReply(event.currentTarget.value)} autosize minRows={1} maxRows={4} maxLength={65536} disabled={frozen || busy || !!execution.pendingControl}/>}
     {showNotice && <div className="message-session-notice"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg><span>{notice}</span></div>}
     <SessionDecisionPrompts decisions={sessionDecisions} conversation={conversation} onCommand={onCommand} messages={messages} superseded={superseded}/>
     {shownFailures.size > 0 && <ul className="execution-cli-errors" aria-label="成员报错">{[...shownFailures].map(([reason, ids]) =>

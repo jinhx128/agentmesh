@@ -32,8 +32,8 @@ test("run usage summary never presents partial observations as a whole-run total
   const usage = (input: number, cache: number, output: number) => ({
     input_total: input, output_total: output, cache_read: cache, cache_write: null, output_reasoning: null,
     context_peak: null, context_last: null, window: null, model_requests: 1, tools: null,
-    billed_cost: null, cost_estimate_usd: null, currency: null, source: "provider_events" as const, cost_source: null,
-    coverage: { input_total: "complete" as const, output_total: "complete" as const, cache_read: "complete" as const, cache_write: "unknown" as const, billed_cost: "unknown" as const, cost_estimate_usd: "unknown" as const },
+    billed_cost: null, source: "provider_events" as const,
+    coverage: { input_total: "complete" as const, output_total: "complete" as const, cache_read: "complete" as const, cache_write: "unknown" as const, billed_cost: "unknown" as const },
   });
   const complete = summarizeRunUsage({ plan: [{ usage: usage(100, 60, 10) }, { usage: usage(80, 40, 8) }] });
   assert.equal(complete.input_total, 180); assert.equal(complete.output_total, 18); assert.equal(complete.input_coverage, "complete");

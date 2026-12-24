@@ -68,7 +68,6 @@ export interface StudioRunUsageSummary {
   output_total: number | null;
   cache_read: number | null;
   cache_write: number | null;
-  cost_estimate_usd: number | null;
   input_coverage: "complete" | "partial" | "unknown";
   output_coverage: "complete" | "partial" | "unknown";
 }

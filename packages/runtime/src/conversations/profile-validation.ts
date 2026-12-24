@@ -1,4 +1,4 @@
-import type { ConversationProfile } from "@agentmesh/core";
+import { isContextLevelSupported, type ConversationProfile } from "@agentmesh/core";
 import { prepareConversationProvider, supportsConversationControlTool } from "./provider.js";
 
 interface ProfileCatalog {
@@ -11,8 +11,9 @@ interface ProfileCatalog {
 
 /** Only these stable codes may cross the HTTP boundary; never return provider output. */
 export function conversationProfileFailure(error: unknown): { status: number; code: string } {
-  const code = error instanceof Error && ["CONTROL_PROVIDER_UNVERIFIED", "UNSUPPORTED_PROFILE", "PROVIDER_UNAVAILABLE", "PROVIDER_AUTH_REQUIRED"].includes(error.message)
-    ? error.message : "PROFILE_UNAVAILABLE";
+  const message = error instanceof Error ? error.message : "";
+  const code = message.startsWith("CONTEXT_LEVEL_UNSUPPORTED") ? "CONTEXT_LEVEL_UNSUPPORTED"
+    : ["CONTROL_PROVIDER_UNVERIFIED", "UNSUPPORTED_PROFILE", "PROVIDER_UNAVAILABLE", "PROVIDER_AUTH_REQUIRED"].includes(message) ? message : "PROFILE_UNAVAILABLE";
   return { status: ["PROFILE_UNAVAILABLE", "PROVIDER_UNAVAILABLE", "PROVIDER_AUTH_REQUIRED"].includes(code) ? 503 : 400, code };
 }
 
@@ -23,6 +24,8 @@ export async function validateConversationProfile(
 ): Promise<ConversationProfile> {
   if (!supportsConversationControlTool(profile.toolId))
     throw new Error("UNSUPPORTED_PROFILE");
+  if (!isContextLevelSupported(profile.toolId, "conversation", profile.contextLevel ?? "full"))
+    throw new Error("CONTEXT_LEVEL_UNSUPPORTED");
   const catalog = await discoverCatalog(profile.toolId);
   if (!catalog.models.length) throw new Error(catalog.diagnosticCode === "PROVIDER_AUTH_REQUIRED" ? "PROVIDER_AUTH_REQUIRED" : "PROFILE_UNAVAILABLE");
   const efforts = catalog.modelReasoningEfforts

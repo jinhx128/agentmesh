@@ -29,7 +29,7 @@ parentPort.close();`);
     const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(workspace);
     const tools = ["codex-cli", "opencode-cli", "antigravity-cli", "claude-code-cli", "codex-cli"];
     const input = { workspaceId: ws.id, title: "team", mode: "team" as const, primaryParticipantIndex: 0,
-      participants: tools.slice(0, count).map((toolId, index) => ({ profileId: "direct", name: `member-${index}`, profile: { toolId, model: "fixture", reasoningEffort: "none" } })) };
+      participants: tools.slice(0, count).map((toolId, index) => ({ profileId: "direct", name: `member-${index}`, profile: { toolId, model: "fixture", reasoningEffort: "none", contextLevel: toolId === "antigravity-cli" ? "lean" as const : "full" as const } })) };
     const receipt = await client.create(input, "create-team");
     const conversation = await client.show(ws.id, receipt.conversationId);
     assert.equal(conversation.participants.length, count);

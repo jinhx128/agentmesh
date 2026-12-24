@@ -12,6 +12,23 @@ export interface RecentUpdateRelease {
 /** Concise, offline copy of the newest releases; full history lives on GitHub Releases. */
 export const RECENT_UPDATES: RecentUpdateRelease[] = [
   {
+    version: "2.1.4",
+    items: [
+      { tag: "新增", text: "上下文加载统一为完整、仅保留技能、精简三档，覆盖 Agent、Call、Run 与会话成员" },
+      { tag: "优化", text: "Agent 预设只用于快速填充，会话成员保存独立快照，之后修改预设不会影响已有成员" },
+      { tag: "优化", text: "移除 Agent 启停和能力标签，精简上下文设置与成员配置布局" },
+      { tag: "修复", text: "优化上下文窗口异常提示，并收紧参数、环境变量、插件与会话配置边界" },
+    ],
+  },
+  {
+    version: "2.1.3",
+    items: [
+      { tag: "优化", text: "最近消息修订、暂停恢复与排队发送共享统一状态模型" },
+      { tag: "优化", text: "等待环恢复只为直接回答保留一次重试，避免重复调用和消息" },
+      { tag: "优化", text: "会话运行状态、未读红点、删除按钮和输入框圆形主按钮统一显示" },
+    ],
+  },
+  {
     version: "2.1.2",
     items: [
       { tag: "新增", text: "文件预览提升至 64 MiB，支持 Markdown、常见源码、PDF、Word、Excel 与 CSV/TSV 样式和源码高亮" },
@@ -34,7 +51,7 @@ export const RECENT_UPDATES: RecentUpdateRelease[] = [
     items: [
       { tag: "新增", text: "Call 与 Run 记录 Provider 报告的输入、输出和缓存用量，缺失项显示未知" },
       { tag: "优化", text: "Run 重复产物正文只展开一次，独立审查内容完整保留" },
-      { tag: "优化", text: "Call 支持单次 full/lean 上下文选择，未验证的 minimal 明确拒绝" },
+      { tag: "优化", text: "Call 支持单次 full/lean 上下文选择" },
       { tag: "修复", text: "SDK 执行命令与 Runtime 对齐，移除已删除的 flow、packet 入口" },
     ],
   },

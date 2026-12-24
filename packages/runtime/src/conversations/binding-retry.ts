@@ -2,7 +2,7 @@ import type { Conversation, ConversationProfile, ConversationTransport } from "@
 import { storageDirectory } from "../fs/transactions.js";
 import { RoomMemberSessionStore } from "../member-sessions/member-session.js";
 import { assertDirectoryIdentity } from "../workspaces/identity.js";
-import { ConversationControlError, replaceParticipantEpoch } from "./lifecycle.js";
+import { ConversationControlError, profileHash, replaceParticipantEpoch } from "./lifecycle.js";
 import { prepareConversationProvider } from "./provider.js";
 import { openCodeSwitchUnsupported } from "./session-decisions.js";
 import { RouteConfigUnreadableError } from "./route-identity.js";
@@ -40,7 +40,7 @@ export async function prepareBindingRetry(store: ConversationStorage, conversati
     let profile: ConversationProfile;
     try { profile = await checks.validateProfile(member.profile); }
     catch (error) { const failure = conversationProfileFailure(error); throw new ConversationControlError(failure.status, failure.code); }
-    if (profile.toolId !== member.profile.toolId || profile.model !== member.profile.model || profile.reasoningEffort !== member.profile.reasoningEffort) return reject("RETRY_BINDING_STALE");
+    if (profileHash(profile) !== profileHash(member.profile)) return reject("RETRY_BINDING_STALE");
     // Epoch, grants and retry are committed together under the command's revision check.
     replaceParticipantEpoch(conversation, member.id, replacement.expectedEpoch);
     return;

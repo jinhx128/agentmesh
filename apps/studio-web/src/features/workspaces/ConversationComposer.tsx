@@ -6,7 +6,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ConversationView, ConversationCommand } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
 import { AttachmentComposer, AttachmentPickerButton, type AttachmentComposerHandle } from "./AttachmentComposer.js";
-import { allowsEveryoneMention, everyoneMention, conversationSlashCommands, insertConversationSlash, parseConversationComposer, composerAddressing, composerRoute, composerRoutingVersion, coordinatedLabel, type ComposerResult, type DraftAddressing } from "./composer.js";
+import { allowsEveryoneMention, everyoneMention, conversationSlashCommands, insertConversationSlash, parseConversationComposer, composerAddressing, composerRoute, composerRoutingVersion, coordinatedLabel, toggleMentionSelection, type ComposerResult, type DraftAddressing } from "./composer.js";
 import { composerControl } from "./composer-control.js";
 import { conversationErrorMessage } from "./errors.js";
 import { contextLabel, activeContextUsage, allContextUsages } from "./context-usage.js";
@@ -163,9 +163,9 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     const pickMention = (id: string | null) => {
         // Commit any preceding typed mentions first when completing the last @ token.
         const before = composerAddressing(text.slice(0, tail?.index), conversation, { ...options, participantIds: explicitIds, messageOnly });
-        const mentionIds = id === null ? [] : [...new Set([...before.mentionIds, id])];
-        const ids = id === null ? members.map(member => member.id) : [...new Set([...(version === 2 ? mentionIds : []), ...before.mentioned, id])];
-        onOptions({ participantIds: ids, mentionIds });
+        const next = toggleMentionSelection({ participantIds: before.mentioned, mentionIds: before.mentionIds, id,
+            memberIds: members.map(member => member.id), routingVersion: version });
+        onOptions(next);
         onText(before.withoutMentions);
         setMenuIndex(0);
         inputRef.current?.focus();

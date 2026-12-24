@@ -1,6 +1,5 @@
-import { Button, Checkbox, CheckIcon, Group, Menu, Modal, Stack, Text } from "@mantine/core";
+import { Button, CheckIcon, Group, Menu, Modal, Stack, Text } from "@mantine/core";
 import { MemberSelect } from "./MemberSelect.js";
-import { HelpTooltip } from "./HelpHint.js";
 import { useState } from "react";
 import type { ConversationCommand, ConversationView } from "@agentmesh/sdk";
 import { conversationErrorMessage } from "./errors.js";
@@ -74,15 +73,6 @@ export function MemberPermissionSelect({ value, sessionLevel, toolId, disabled, 
     value={value ?? (session ? null : "follow")} data={data} renderOption={optionWithNote as never} onChange={next => onChange(levels.find(level => level === next))}/>;
 }
 
-export function UserExtensionsField({ checked, disabled, onChange }: { checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void }) {
-  return <div className="member-settings-extension-field"><Checkbox size="xs" disabled={disabled} checked={checked} onChange={event => onChange(event.currentTarget.checked)}
-    label={<span className="member-settings-extension-label">使用我的个人扩展
-      <HelpTooltip title="使用我的个人扩展" label="让该成员加载你在这个 CLI 里装的 skills 和个人指令；项目里的规则文件始终生效。">
-        <span className="member-settings-help-icon" role="img" tabIndex={0} aria-label="使用我的个人扩展说明" onClick={event => { event.preventDefault(); event.stopPropagation(); }}>?</span>
-      </HelpTooltip>
-    </span>}/></div>;
-}
-
 export function FullAccessConfirmation({ names, onClose, onConfirm }: { names?: string[]; onClose: () => void; onConfirm: () => void }) {
   return <Modal opened={!!names} onClose={onClose} title="允许完全访问？" size="var(--studio-dialog-confirm)">
     <Stack><Text>{names?.length ? `${names.join("、")} 将可以修改工作区外的文件。` : "当前没有成员的写入范围会扩大。"}授权仅限本会话。</Text>
@@ -98,7 +88,7 @@ export function fullAccessNames(members: ReadonlyArray<{ name: string; permissio
 /** The member's effective level and reason its last call could not start. */
 export function MemberPermissionLimits({ conversation, member, hideSummary = false }: { conversation: ConversationView; member: Member; hideSummary?: boolean }) {
   const level = levelOf(member.permissionMode ?? conversation.permissionMode, member.confirmChanges ?? conversation.confirmChanges);
-  const inherited = !member.permissionMode && member.confirmChanges === undefined && member.userExtensions === undefined;
+  const inherited = !member.permissionMode && member.confirmChanges === undefined;
   const messages = conversation.transport?.messages ?? [];
   let failure: string | undefined;
   for (let i = messages.length - 1; i >= 0 && !failure; i--) {
@@ -111,7 +101,7 @@ export function MemberPermissionLimits({ conversation, member, hideSummary = fal
     break;
   }
   return <>
-    {!hideSummary && <Text size="xs" c="dimmed">{inherited ? "跟随团队" : "成员设置"} · {level ? permissionLevels[level].label : "沿用原设置"}{level === "approve-write" ? " · 改动前先问" : ""}{member.userExtensions ? " · 使用个人扩展" : ""}</Text>}
+    {!hideSummary && <Text size="xs" c="dimmed">{inherited ? "跟随团队" : "成员设置"} · {level ? permissionLevels[level].label : "沿用原设置"}{level === "approve-write" ? " · 改动前先问" : ""}</Text>}
     {failure && <Text size="xs" c="orange" role="alert">{failure}</Text>}
   </>;
 }
@@ -153,9 +143,6 @@ export function SessionPermissionControl({ conversation, member, disabled, onCom
   const followTeam = (target: Member) => run(async () => {
     await onCommand({ kind: "member.permission.set", participantId: target.id, permissionMode: null, confirmChanges: null }, conversation.revision);
   });
-  const setExtensions = (target: Member, userExtensions: boolean) => run(async () => {
-    await onCommand({ kind: "member.execution.set", participantId: target.id, userExtensions }, conversation.revision);
-  });
   const confirmation = confirm && <FullAccessConfirmation names={confirm.names} onClose={() => setConfirm(undefined)}
     onConfirm={() => void apply(confirm.level, confirm.revision, true, confirm.memberId ? member : undefined)}/>;
   if (!member) {
@@ -171,7 +158,6 @@ export function SessionPermissionControl({ conversation, member, disabled, onCom
     <div className="member-settings-permission-row">
       <div className="member-settings-permission-field"><MemberPermissionSelect value={level} sessionLevel={levelOf(conversation.permissionMode, conversation.confirmChanges)} toolId={member.profile?.toolId}
         disabled={disabled || pending} onChange={next => { if (next) select(next, member); else void followTeam(member); }}/></div>
-      <UserExtensionsField checked={!!member.userExtensions} disabled={disabled || pending} onChange={checked => void setExtensions(member, checked)}/>
     </div>
     <MemberPermissionLimits conversation={conversation} member={member} hideSummary/>
     {confirmation}
