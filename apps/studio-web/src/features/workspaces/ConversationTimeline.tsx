@@ -110,6 +110,8 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     // A single attempt that ended normally adds nothing once its cause is shown.
     const attempts = !reasonShown || evidence.attempts.length > 1 || evidence.attempts.some(a => a.state === "unknown") ? evidence.attempts : [];
     const recovery = evidence.nextAction === "permit_recovery", retry = includeRetry ? retryControls(id, readOnly) : null;
+    if (evidence.code === "succeeded" && evidence.attempts.length === 1 && evidence.attempts[0]?.state === "succeeded"
+      && !recovery && !retry && !message?.classificationAttempts?.length) return null;
     if (reasonShown && !attempts.length && !recovery && !retry && !message?.classificationAttempts?.length) return null;
     return <div className="timeline-evidence">{!reasonShown && <p>{reason}</p>}
       {message?.classificationAttempts?.map(attempt => <p key={attempt.id}>旧版判断 · {statusName(attempt.state)}{attempt.code ? ` · ${attempt.code}` : ""}{attempt.processGroup ? ` · 进程组 ${attempt.processGroup.pid}` : ""}</p>)}

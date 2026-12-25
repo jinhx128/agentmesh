@@ -126,13 +126,18 @@ export const ConversationTurnSchema = z.strictObject({
   contextBoundarySequence: Revision.optional(),
   supplementIds: z.array(Id).max(1000).optional(), authorityRevision: Revision.optional(),
   executionId: Id.optional(), executionRevision: Revision.optional(), delegationId: Id.optional(), delegationRevision: Revision.optional(),
+  /** Frozen budget bucket for this turn. Coordinator-role turns use coordinator; delegated/review/direct work uses the member's own bucket. */
+  budgetBucket: z.enum(["coordinator", "member"]).optional(),
+  /** reserved is released when the provider never started, charged once it starts, released only by an unstarted preflight result. */
+  budgetState: z.enum(["reserved", "charged", "released"]).optional(),
   durationLimitMs: z.number().int().positive().optional(),
   taskId: Id.nullable().optional(), taskRevision: Revision.optional(), reviewTask: z.boolean().optional(),
   /** Tokens the provider reported for this call, and its context window when the tool knows it.
-   * `inputTokens` is the prompt the member held (the context reading); `spentInputTokens` and `spentOutputTokens`
-   * are what the whole call consumed, and are absent when the tool did not report it (an unknown, never zero). */
+   * `inputTokens` is the provider's input report and may aggregate several model calls. `contextTokens`, when present,
+   * is a measured single-call prompt and is the only value used for current-context occupancy. `spentInputTokens` and
+   * `spentOutputTokens` are what the whole call consumed, and are absent when the tool did not report it (an unknown, never zero). */
   usage: z.strictObject({ inputTokens: z.number().int().nonnegative(), cachedTokens: z.number().int().nonnegative().optional(),
-    outputTokens: z.number().int().nonnegative().optional(), contextWindow: z.number().int().positive().optional(),
+    outputTokens: z.number().int().nonnegative().optional(), contextTokens: z.number().int().nonnegative().optional(), contextWindow: z.number().int().positive().optional(),
     spentInputTokens: z.number().int().nonnegative().optional(), spentOutputTokens: z.number().int().nonnegative().optional() }).optional(),
   state: z.enum(["starting", "running", "succeeded", "failed", "cancelled", "unknown"]),
   failureCode: z.string().max(80).optional(),

@@ -2,16 +2,16 @@ import {
   Button,
   Card,
   Group,
+  Menu,
   Stack,
-  Tabs,
   Text,
 } from "@mantine/core";
-import { useState, type ReactElement } from "react";
+import type { ReactElement } from "react";
 import { useStudioCopy } from "../../app/copy.js";
-import { workflowStageLabel, workflowStageListLabel } from "../../app/stages.js";
+import { workflowStageListLabel } from "../../app/stages.js";
 import type { StudioCatalogMcpServer, StudioCatalogWorkflow } from "../../api/catalog.js";
+import { TrashIcon } from "../workspaces/WorkspaceIcons.js";
 import { CatalogBadges } from "./CatalogParts.js";
-import { selectRelativeTab } from "./catalog-helpers.js";
 
 export function renderMcpServer(server: StudioCatalogMcpServer): ReactElement {
   return (
@@ -38,43 +38,34 @@ export function WorkflowGroups({
   onWorkflowEdit?: (workflow: StudioCatalogWorkflow) => void;
   onWorkflowDelete?: (workflow: StudioCatalogWorkflow) => void;
 }): ReactElement {
-  const { t } = useStudioCopy();
   const groups = [
     { key: "builtin", label: "内置", workflows: workflows.filter((workflow) => workflow.source === "builtin") },
     { key: "custom", label: "自定义", workflows: workflows.filter((workflow) => workflow.source !== "builtin") },
-  ];
-  const [selectedKey, setSelectedKey] = useState(groups.find((group) => group.workflows.length > 0)?.key ?? "builtin");
-  const selectedPanelKey = groups.some((group) => group.key === selectedKey)
-    ? selectedKey
-    : groups[0].key;
+  ].filter((group) => group.workflows.length > 0);
 
   return (
-    <Tabs value={selectedPanelKey} onChange={(value) => setSelectedKey(value ?? "builtin")} keepMounted={false}>
-      <Tabs.List aria-label={t("workflowSources")} className="settings-tab-list is-compact">
+    <div className="settings-resource-grouped" data-studio-section="workflow-source-groups">
+      <div className="settings-resource-groups">
         {groups.map((group) => (
-          <Tabs.Tab
-            value={group.key}
-            data-workflow-source={group.key}
-            key={group.key}
-            onKeyDown={(event) => selectRelativeTab(event, groups.map((item) => item.key), group.key, setSelectedKey)}
-          >
-            {group.label} · {group.workflows.length}
-          </Tabs.Tab>
+          <section className="settings-resource-group" data-workflow-source={group.key} key={group.key}>
+            <div className="settings-resource-group-heading">
+              <h3>{group.label}</h3>
+              <span>{group.workflows.length}</span>
+            </div>
+            <div className="settings-resource-list">
+              {group.workflows.map((workflow) => (
+                <WorkflowCard
+                  workflow={workflow}
+                  onEdit={onWorkflowEdit}
+                  onDelete={group.key === "custom" ? onWorkflowDelete : undefined}
+                  key={workflow.workflowId}
+                />
+              ))}
+            </div>
+          </section>
         ))}
-      </Tabs.List>
-      {groups.map((group) => (
-        <Tabs.Panel value={group.key} pt="sm" key={group.key}>
-          <div className="settings-resource-list">{group.workflows.map((workflow) => (
-            <WorkflowCard
-              workflow={workflow}
-              onEdit={onWorkflowEdit}
-              onDelete={group.key === "custom" ? onWorkflowDelete : undefined}
-              key={workflow.workflowId}
-            />
-          ))}</div>
-        </Tabs.Panel>
-      ))}
-    </Tabs>
+      </div>
+    </div>
   );
 }
 
@@ -89,51 +80,51 @@ function WorkflowCard({
 }): ReactElement {
   const { t } = useStudioCopy();
   return (
-    <Card className="studio-resource-card" key={workflow.workflowId} withBorder radius="md" p="md">
-      <Group className="studio-resource-card-layout" justify="space-between" align="flex-start" gap="md" wrap="nowrap">
-        <Stack className="studio-resource-card-main" gap={3} miw={0}>
-          <Text fw={800} truncate="end">{workflow.name}</Text>
-          <Text size="sm" c="dimmed">{workflow.workflowId} · {workflow.source}</Text>
-          <Text size="sm">{workflowStageListLabel(workflow.stages)}</Text>
-        </Stack>
-        {onEdit || onDelete ? (
-          <Group className="studio-resource-card-actions" gap="xs" justify="flex-end">
-            {onEdit ? (
-              <Button
-                size="xs"
-                variant="light"
-                type="button"
-                data-workflow-action="edit"
-                onClick={() => onEdit(workflow)}
-              >
-                {t("edit")}
-              </Button>
-            ) : null}
-            {onDelete ? (
-              <Button
-                size="xs"
-                color="red"
-                variant="light"
-                type="button"
-                data-workflow-action="delete"
-                onClick={() => onDelete(workflow)}
-              >
-                {t("delete")}
-              </Button>
-            ) : null}
-          </Group>
-        ) : null}
-      </Group>
-    </Card>
+    <div className="settings-resource-row" key={workflow.workflowId} data-workflow-id={workflow.workflowId}>
+      <div className="settings-resource-row-main is-static">
+        <span className="settings-resource-row-title">{workflow.name}</span>
+        <span className="settings-resource-row-meta">{workflow.workflowId}</span>
+        <span className="settings-resource-row-detail">{workflowStageListLabel(workflow.stages)}</span>
+      </div>
+      {onEdit || onDelete ? (
+        <Group className="settings-resource-row-actions" gap={4} wrap="nowrap">
+          {onEdit ? (
+            <Button
+              size="compact-xs"
+              variant="subtle"
+              type="button"
+              data-workflow-action="edit"
+              onClick={() => onEdit(workflow)}
+            >
+              {t("edit")}
+            </Button>
+          ) : null}
+          {onDelete ? (
+            <Menu position="bottom-end" withinPortal>
+              <Menu.Target>
+                <button
+                  type="button"
+                  className="settings-resource-more"
+                  aria-label={`${workflow.name} 更多操作`}
+                  title="更多操作"
+                >
+                  ⋯
+                </button>
+              </Menu.Target>
+              <Menu.Dropdown>
+                <Menu.Item
+                  color="red"
+                  data-workflow-action="delete"
+                  leftSection={<TrashIcon size={14}/>}
+                  onClick={() => onDelete(workflow)}
+                >
+                  {t("delete")}
+                </Menu.Item>
+              </Menu.Dropdown>
+            </Menu>
+          ) : null}
+        </Group>
+      ) : null}
+    </div>
   );
-}
-
-function presetAssignmentSummary(
-  stageAssignments: Record<string, string[]>,
-  agentDisplayNames: Record<string, string>,
-): string {
-  const entries = Object.entries(stageAssignments);
-  return entries.length > 0
-    ? entries.map(([stage, agents]) => `${workflowStageLabel(stage)}: ${agents.map((agent) => agentDisplayNames[agent] ?? agent).join(", ")}`).join(" · ")
-    : "no stage assignments";
 }

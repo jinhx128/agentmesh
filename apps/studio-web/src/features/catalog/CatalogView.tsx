@@ -1,18 +1,20 @@
 import {
   Alert,
   Box,
+  Button,
+  Card,
+  Group,
   Stack,
-  Tabs,
   Text,
 } from "@mantine/core";
-import { useState, type ReactElement } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import {
   AgentEditModal,
   AgentLifecyclePanel,
   type AgentEditableSummary,
   type AgentLifecyclePanelProps,
 } from "../agents/AgentLifecyclePanel.js";
-import { useStudioCopy, type StudioCopyKey } from "../../app/copy.js";
+import { useStudioCopy } from "../../app/copy.js";
 import {
   showStudioError,
   showStudioSuccess,
@@ -30,7 +32,6 @@ import {
   agentDisplayName,
   agentDisplayNameMap,
   readableError,
-  selectRelativeTab,
 } from "./catalog-helpers.js";
 import { WorkflowLifecyclePanel, WorkflowEditModal } from "./WorkflowLifecycle.js";
 
@@ -39,36 +40,26 @@ export type CatalogViewState =
   | { status: "ready"; catalog: StudioCatalog }
   | { status: "error"; message: string };
 
+export type CatalogViewSection = "all" | "agents" | "resources";
+
 export interface CatalogViewProps {
   state: CatalogViewState;
+  section?: CatalogViewSection;
   agentLifecycle?: AgentLifecyclePanelProps;
-  initialTab?: CatalogTabId;
   onCreateWorkflow?: (request: StudioWorkflowCreateRequest) => Promise<StudioWorkflowLifecycleResponse>;
   onUpdateWorkflow?: (workflowId: string, request: StudioWorkflowUpdateRequest) => Promise<StudioWorkflowLifecycleResponse>;
   onDeleteWorkflow?: (workflowId: string) => Promise<StudioWorkflowLifecycleResponse>;
 }
 
-type CatalogTabId = "agents" | "workflows" | "mcp";
-
-const CATALOG_TABS: Array<{
-  id: CatalogTabId;
-  labelKey: StudioCopyKey;
-}> = [
-  { id: "agents", labelKey: "agents" },
-  { id: "workflows", labelKey: "workflows" },
-  { id: "mcp", labelKey: "mcp" },
-];
-
 export function CatalogView({
   state,
+  section = "all",
   agentLifecycle,
-  initialTab = "agents",
   onCreateWorkflow,
   onUpdateWorkflow,
   onDeleteWorkflow,
 }: CatalogViewProps): ReactElement {
   const { t } = useStudioCopy();
-  const [selectedTab, setSelectedTab] = useState<CatalogTabId>(initialTab);
   const [busyAgentAction, setBusyAgentAction] = useState<string | null>(null);
   const [busyDeleteAction, setBusyDeleteAction] = useState(false);
   const [editingAgent, setEditingAgent] = useState<AgentEditableSummary | null>(null);
@@ -79,7 +70,7 @@ export function CatalogView({
   if (state.status === "loading") {
     return (
       <Box component="section" className="settings-body-page settings-resource-page" data-studio-section="react-catalog-pilot">
-        <Alert variant="light">{t("loadingResources")}</Alert>
+        <Alert variant="light">{section === "agents" ? t("loadingAgents") : t("loadingResources")}</Alert>
       </Box>
     );
   }
@@ -87,7 +78,7 @@ export function CatalogView({
   if (state.status === "error") {
     return (
       <Box component="section" className="settings-body-page settings-resource-page" data-studio-section="react-catalog-pilot">
-        <Alert color="red" title={t("noResources")} variant="light">{state.message}</Alert>
+        <Alert color="red" title={section === "agents" ? "无法加载 Agents" : t("noResources")} variant="light">{state.message}</Alert>
       </Box>
     );
   }
@@ -100,6 +91,15 @@ export function CatalogView({
   const lifecycleAgentList = agentLifecycle?.state.status === "ready" ? agentLifecycle.state.agents : [];
   const agentDisplayNames = agentDisplayNameMap([...agents, ...lifecycleAgentList]);
   const lifecycleAgents = new Map<string, StudioAgentSummary>(lifecycleAgentList.map((agent) => [agent.id, agent]));
+  const showAgents = section !== "resources";
+  const showResources = section !== "agents";
+  const visibleDiagnostics = diagnostics.filter((diagnostic) => {
+    if (section === "all") {
+      return true;
+    }
+    const isAgentDiagnostic = diagnostic.target.toLowerCase().includes("agent");
+    return section === "agents" ? isAgentDiagnostic : !isAgentDiagnostic;
+  });
 
   async function submitAgentAction(
     action: "delete",
@@ -179,13 +179,10 @@ export function CatalogView({
   }
 
   return (
-    <Box component="section" className="settings-body-page settings-resource-page" data-studio-section="react-catalog-pilot">
-      <Text className="settings-summary-line">
-        {catalogStatus(agents.length, workflows.length, mcpServers.length, diagnostics.length, t)}
-      </Text>
-      {diagnostics.length > 0 ? (
+    <Box component="section" className="settings-body-page settings-resource-page" data-studio-section="react-catalog-pilot" data-catalog-section={section}>
+      {visibleDiagnostics.length > 0 ? (
         <Stack gap="xs">
-          {diagnostics.map((diagnostic) => (
+          {visibleDiagnostics.map((diagnostic) => (
             <Alert color="yellow" variant="light" key={`${diagnostic.target}:${diagnostic.message}`}>
               <Text fw={800}>{diagnostic.target}</Text>
               <Text size="sm">{diagnostic.message}</Text>
@@ -193,69 +190,61 @@ export function CatalogView({
           ))}
         </Stack>
       ) : null}
-      <Tabs
-        value={selectedTab}
-        onChange={(value) => setSelectedTab(isCatalogTab(value) ? value : "agents")}
-        keepMounted={false}
-      >
-        <Tabs.List aria-label={t("resourceView")} className="settings-tab-list">
-          {CATALOG_TABS.map((tab) => (
-            <Tabs.Tab
-              value={tab.id}
-              key={tab.id}
-              onKeyDown={(event) => selectRelativeTab(event, CATALOG_TABS.map((item) => item.id), tab.id, setSelectedTab)}
-            >
-              {t(tab.labelKey)} · {catalogTabCount(tab.id, agents.length, workflows.length, mcpServers.length)}
-            </Tabs.Tab>
-          ))}
-        </Tabs.List>
-        <Tabs.Panel value="agents" pt="md">
-          <Stack gap="md">
-            {agentLifecycle ? (
-              <AgentLifecyclePanel
-                {...agentLifecycle}
-                embedded
-              />
-            ) : null}
-            {agents.length > 0 ? (
-              <AgentToolGroups
-                agents={agents}
-                controls={agentLifecycle ? {
-                  busyAction: busyAgentAction,
-                  lifecycleAgents,
-                  onAgentAction: submitAgentAction,
-                  onAgentEdit: setEditingAgent,
-                } : undefined}
-              />
-            ) : <EmptyCatalogRow label={t("noAgents")} />}
-          </Stack>
-        </Tabs.Panel>
-        <Tabs.Panel value="workflows" pt="md">
-          <Stack gap="md">
-            {onCreateWorkflow ? (
-              <WorkflowLifecyclePanel
-                onCreateWorkflow={onCreateWorkflow}
-              />
-            ) : null}
-            {workflows.length > 0 ? (
-              <WorkflowGroups
-                workflows={workflows}
-                onWorkflowEdit={onUpdateWorkflow ? setEditingWorkflow : undefined}
-                onWorkflowDelete={onDeleteWorkflow ? (workflow) => {
-                  if (workflow.source === "builtin") return;
-                  setDeleteConfirmation({ kind: "Workflow", id: workflow.workflowId, label: workflow.name || workflow.workflowId });
-                } : undefined}
-              />
-            ) : <EmptyCatalogRow label={t("noWorkflows")} />}
-          </Stack>
-        </Tabs.Panel>
-        <Tabs.Panel value="mcp" pt="md">
+      <Stack className="settings-resource-sections" gap="lg" data-studio-section="resource-sections">
+        {showAgents ? (
+        <Card component="section" className="studio-subcard settings-resource-section" withBorder radius="md" p="md" data-studio-section="resource-agents-section">
+          {agentLifecycle ? (
+            <AgentLifecyclePanel
+              {...agentLifecycle}
+              embedded
+              renderEmbeddedHeader={(openCreate) => <ResourceSectionHeader title={t("agents")} count={agents.length} description="可复用的成员预设。点击任意一行即可编辑。" action={(
+                <Button type="button" size="xs" data-studio-section="agent-create-open" onClick={openCreate}>{t("createAgent")}</Button>
+              )}/>}
+            />
+          ) : <ResourceSectionHeader title={t("agents")} count={agents.length} description="可复用的成员预设。点击任意一行即可编辑。"/>}
+          {agents.length > 0 ? (
+            <AgentToolGroups
+              agents={agents}
+              controls={agentLifecycle ? {
+                busyAction: busyAgentAction,
+                lifecycleAgents,
+                onAgentAction: submitAgentAction,
+                onAgentEdit: setEditingAgent,
+              } : undefined}
+            />
+          ) : <EmptyCatalogRow label={t("noAgents")} />}
+        </Card>
+        ) : null}
+        {showResources ? (<>
+        <Card component="section" className="studio-subcard settings-resource-section" withBorder radius="md" p="md" data-studio-section="resource-workflows-section">
+          {onCreateWorkflow ? (
+            <WorkflowLifecyclePanel
+              onCreateWorkflow={onCreateWorkflow}
+              renderHeader={(openCreate) => <ResourceSectionHeader title={t("workflows")} count={workflows.length} description="固定的阶段与分工模板。" action={(
+                <Button type="button" size="xs" data-studio-section="workflow-create-open" onClick={openCreate}>{t("createWorkflow")}</Button>
+              )}/>}
+            />
+          ) : <ResourceSectionHeader title={t("workflows")} count={workflows.length} description="固定的阶段与分工模板。"/>}
+          {workflows.length > 0 ? (
+            <WorkflowGroups
+              workflows={workflows}
+              onWorkflowEdit={onUpdateWorkflow ? setEditingWorkflow : undefined}
+              onWorkflowDelete={onDeleteWorkflow ? (workflow) => {
+                if (workflow.source === "builtin") return;
+                setDeleteConfirmation({ kind: "Workflow", id: workflow.workflowId, label: workflow.name || workflow.workflowId });
+              } : undefined}
+            />
+          ) : <EmptyCatalogRow label={t("noWorkflows")} />}
+        </Card>
+        <Card component="section" className="studio-subcard settings-resource-section" withBorder radius="md" p="md" data-studio-section="resource-mcp-section">
+          <ResourceSectionHeader title="MCP" count={mcpServers.length} description="让 Agent 接入外部工具或数据源的协议服务，按需配置即可。"/>
           {mcpServers.length > 0 ? (
             <div className="settings-resource-list">{mcpServers.map(renderMcpServer)}</div>
-          ) : <EmptyCatalogRow label={t("noMcpServers")} />}
-        </Tabs.Panel>
-      </Tabs>
-      {agentLifecycle ? (
+          ) : <Text className="settings-resource-empty">还没有配置 MCP 服务。普通对话、本地编码和 Workflow 不依赖 MCP，需要接入外部系统时再配置即可。</Text>}
+        </Card>
+        </>) : null}
+      </Stack>
+      {showAgents && agentLifecycle ? (
         <AgentEditModal
           opened={editingAgent !== null}
           agent={editingAgent}
@@ -269,7 +258,7 @@ export function CatalogView({
           onLoadAgentModels={agentLifecycle.onLoadAgentModels}
         />
       ) : null}
-      {onUpdateWorkflow ? (
+      {showResources && onUpdateWorkflow ? (
         <WorkflowEditModal
           opened={editingWorkflow !== null}
           workflow={editingWorkflow}
@@ -295,43 +284,9 @@ export function CatalogView({
   );
 }
 
-function catalogTabCount(
-  tabId: CatalogTabId,
-  agentCount: number,
-  workflowCount: number,
-  mcpCount: number,
-): number {
-  switch (tabId) {
-    case "agents":
-      return agentCount;
-    case "workflows":
-      return workflowCount;
-    case "mcp":
-      return mcpCount;
-  }
-}
-
-function catalogStatus(
-  agentCount: number,
-  workflowCount: number,
-  mcpCount: number,
-  diagnosticCount: number,
-  t: (key: StudioCopyKey) => string,
-): string {
-  return diagnosticCount > 0
-    ? `${diagnosticCount} ${t("diagnosticCount")}`
-    : [
-      resourceCount(agentCount, t("agents")),
-      resourceCount(workflowCount, t("workflows")),
-      resourceCount(mcpCount, "MCP"),
-    ].join(" · ");
-}
-
-
-function isCatalogTab(value: string | null): value is CatalogTabId {
-  return CATALOG_TABS.some((tab) => tab.id === value);
-}
-
-function resourceCount(count: number, label: string): string {
-  return `${label} · ${count}`;
+function ResourceSectionHeader({ title, count, description, action }: { title: string; count: number; description: string; action?: ReactNode }): ReactElement {
+  return <Group className="settings-resource-section-header" justify="space-between" align="flex-start" gap="md" wrap="nowrap">
+    <div className="settings-resource-section-title"><Text fw={800}>{title} · {count}</Text><Text size="xs" c="dimmed">{description}</Text></div>
+    {action}
+  </Group>;
 }

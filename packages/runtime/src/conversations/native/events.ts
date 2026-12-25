@@ -6,7 +6,7 @@ export interface NativeTurnOutcome {
   text: string;
   tools: ConversationToolCall[];
   /** Tokens the provider reported for this call, and its context window when the tool knows it. */
-  usage?: { inputTokens: number; cachedTokens?: number; outputTokens?: number; contextWindow?: number; spentInputTokens?: number; spentOutputTokens?: number };
+  usage?: { inputTokens: number; cachedTokens?: number; outputTokens?: number; contextTokens?: number; contextWindow?: number; spentInputTokens?: number; spentOutputTokens?: number };
   /** Set when the CLI ended the turn with an error of its own. */
   failure?: string;
   /** Whether the worker got far enough to hand the member request to the provider. */
@@ -59,8 +59,8 @@ export function claudeOutcome(stdout: string): NativeTurnOutcome {
         const cached = Number.isSafeInteger(call.cache_read_input_tokens) ? call.cache_read_input_tokens : 0;
         const created = Number.isSafeInteger(call.cache_creation_input_tokens) ? call.cache_creation_input_tokens : 0;
         const total = call.input_tokens + cached + created;
-        // The largest prompt is the context the member is holding; a zero report is a partial message, not a reset.
-        if (total > 0 && total >= (usage?.inputTokens ?? 0)) usage = { inputTokens: total, ...(cached ? { cachedTokens: cached } : {}),
+        // The latest non-empty API call is the context the member holds, including a smaller post-compaction prompt.
+        if (total > 0) usage = { inputTokens: total, contextTokens: total, ...(cached ? { cachedTokens: cached } : {}),
           ...(Number.isSafeInteger(call.output_tokens) ? { outputTokens: call.output_tokens } : {}), ...(usage?.contextWindow ? { contextWindow: usage.contextWindow } : {}) };
       }
     }
@@ -116,6 +116,7 @@ export function workerOutcome(stdout: string): NativeTurnOutcome {
     ? { inputTokens: reported.inputTokens as number,
       ...(Number.isSafeInteger(reported.cachedTokens) ? { cachedTokens: reported.cachedTokens as number } : {}),
       ...(Number.isSafeInteger(reported.outputTokens) ? { outputTokens: reported.outputTokens as number } : {}),
+      ...(Number.isSafeInteger(reported.contextTokens) && (reported.contextTokens as number) >= 0 ? { contextTokens: reported.contextTokens as number } : {}),
       ...(Number.isSafeInteger(reported.contextWindow) ? { contextWindow: reported.contextWindow as number } : {}),
       ...(Number.isSafeInteger(reported.spentInputTokens) && (reported.spentInputTokens as number) >= 0 ? { spentInputTokens: reported.spentInputTokens as number } : {}),
       ...(Number.isSafeInteger(reported.spentOutputTokens) && (reported.spentOutputTokens as number) >= 0 ? { spentOutputTokens: reported.spentOutputTokens as number } : {}) } : undefined;

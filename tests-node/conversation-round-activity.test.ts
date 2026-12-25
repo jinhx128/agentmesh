@@ -8,7 +8,8 @@ const at = (sec: number) => `2026-11-27T09:10:${String(sec).padStart(2, "0")}.00
 function message(sequence: number, overrides: Partial<TimelineMessage> = {}): TimelineMessage {
   return { id: `m${sequence}`, sequence, text: "", status: "succeeded", addressedParticipantIds: ["alpha"], primaryRevision: 1, ...overrides };
 }
-const exec: MessageExecution = { id: "e", rootMessageId: "m1", ownerParticipantId: "alpha", revision: 4, state: "active", budget: { calls: 2, maxCalls: 8, elapsedMs: 100, maxDurationMs: 30000 },
+const exec: MessageExecution = { id: "e", rootMessageId: "m1", ownerParticipantId: "alpha", revision: 4, state: "active",
+  budget: { calls: 2, maxCalls: 8, elapsedMs: 100, maxDurationMs: 30000, members: [{ participantId: "alpha", limit: 8, charged: 2, reserved: 0 }] },
   resultMessageId: null, closingMessageId: null, delegations: [{ id: "d", parentId: null, ownerParticipantId: "beta", reviewerParticipantId: null, request: "核对接口", dependsOn: [], depth: 1, revision: 1, state: "failed", inputMessageIds: [], dispatchMessageId: "m2", resultMessageId: null }] };
 
 test("round history orders receipts by actual time, identifies the assignment and keeps simultaneous requests separate", () => {

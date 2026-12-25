@@ -64,20 +64,31 @@ async function runCodex(start: WorkerStart, channel: WorkerChannel, decide: (req
   const child = spawn(start.command, codexAppServerArgs(spec.config, start.args), { cwd: start.cwd, env: start.env, stdio: ["pipe", "pipe", "pipe"] });
   const pending = new Map<number, { resolve: (value: RecordValue) => void; reject: (error: Error) => void }>();
   let serial = 0, threadId = "", turnId = "", turnRequest = 0, text = "", failure: string | undefined, providerMessage: string | undefined, usage: Final["usage"], promptSent = false, historyFallback: Final["historyFallback"], recoveryVerified = false;
+  let serverToolSinceReport = false;
   // A new thread starts at zero; a resumed one replays its previous snapshot before this turn begins, which becomes the baseline.
   let meter = new CodexMeter(start.session.mode !== "resume");
-  const resetForFreshThread = () => { text = ""; tools.splice(0); changes.clear(); open.clear(); openQuestions.clear(); usage = undefined; turnId = ""; completed = false; earlyCompletions.clear(); meter = new CodexMeter(true); };
+  const resetForFreshThread = () => { text = ""; tools.splice(0); changes.clear(); open.clear(); openQuestions.clear(); usage = undefined; turnId = ""; completed = false; earlyCompletions.clear(); meter = new CodexMeter(true); serverToolSinceReport = false; };
   const tools: ConversationToolCall[] = [], changes = new Map<string, string[]>(), open = new Map<string, string>(), openQuestions = new Map<string, string>();
   let completed = false, finished!: () => void; const done = new Promise<void>(resolve => finished = resolve); const earlyCompletions = new Map<string, RecordValue>();
   const finishCodexTurn = (turn: RecordValue) => {
     if (turn.status === "failed") { failure = "CODEX_TURN_FAILED"; providerMessage = String(turn.error?.message ?? ""); }
     else if (turn.status === "interrupted" && !signal.aborted) failure = "CODEX_TURN_INTERRUPTED";
+    if (serverToolSinceReport && usage) {
+      const { contextTokens: _context, ...unknownContext } = usage;
+      usage = unknownContext;
+      channel.emit({ event: "agentmesh.usage", usage: unknownContext });
+    }
+    serverToolSinceReport = false;
     completed = true; finished();
   };
-  const publish = (updates: CodexUpdate[]) => {
+  const publish = (updates: CodexUpdate[], aggregateContext = false) => {
     for (const update of updates) {
-      usage = update.spendUnknown ? unknownSpend(update.usage) : update.usage;
-      channel.emit({ event: "agentmesh.usage", usage: update.spendUnknown ? { ...update.usage, spendUnknown: true } : update.usage });
+      const { contextTokens: _context, ...reported } = update.usage;
+      // Server-side tools can fold several model calls into one response usage. Only a standalone response may
+      // supply the current context reading; an aggregate still supplies provider input and spend.
+      const contextual = aggregateContext ? reported : { ...reported, contextTokens: update.usage.inputTokens };
+      usage = update.spendUnknown ? unknownSpend(contextual) : contextual;
+      channel.emit({ event: "agentmesh.usage", usage: update.spendUnknown ? { ...contextual, spendUnknown: true } : contextual });
     }
   };
   const send = (message: RecordValue) => { if (child.stdin.writable) child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n"); };
@@ -262,6 +273,7 @@ async function ensureCodexGoalCleared(threadId: string, failureCode: string) {
         const eventThread = typeof params.threadId === "string" ? params.threadId : "", eventTurn = typeof params.turnId === "string" ? params.turnId : String(params.turn?.id ?? "");
         if (!promptSent || eventThread && eventThread !== threadId || !turnId || eventTurn !== turnId) break;
         const item = record(params.item) ? params.item : {};
+        if (item.type === "webSearch" || item.type === "mcpToolCall") serverToolSinceReport = true;
         if (item.type === "fileChange" && Array.isArray(item.changes)) changes.set(String(item.id), item.changes.map((change: RecordValue) => String(change?.path ?? "")).filter(Boolean));
         if (message.method === "item/started") {
           if (item.type === "commandExecution") noteToolStart(channel, { kind: "command", title: String(item.command ?? "command") });
@@ -293,7 +305,9 @@ async function ensureCodexGoalCleared(threadId: string, failureCode: string) {
         // Codex reports both the last call and a thread-wide total. Resuming a thread replays the previous
         // turn's snapshot before this turn starts, so the spend is how far the total moves past that snapshot.
         const info = record(params.tokenUsage) ? params.tokenUsage : record(params.token_usage) ? params.token_usage : undefined;
-        publish(meter.report(typeof params.turnId === "string" ? params.turnId : undefined, info));
+        const updates = meter.report(typeof params.turnId === "string" ? params.turnId : undefined, info);
+        publish(updates, serverToolSinceReport);
+        if (info) serverToolSinceReport = false;
         break;
       }
       case "error": if (params.willRetry !== true && typeof params.error?.message === "string") providerMessage = params.error.message; break;
@@ -480,7 +494,12 @@ async function runClaude(start: WorkerStart, channel: WorkerChannel, controller:
   /** What this member's turn consumed, attached to whatever outcome it ends with, a failed one included. */
   const withSpend = (outcome: ReturnType<typeof claudeOutcome>) => {
     const spent = claudeTurnSpend(attempts);
-    if (spent) outcome.usage = { ...outcome.usage, inputTokens: outcome.usage?.inputTokens ?? spent.inputTokens, ...(spent.spentInputTokens !== undefined ? { spentInputTokens: spent.spentInputTokens } : {}), ...(spent.spentOutputTokens !== undefined ? { spentOutputTokens: spent.spentOutputTokens } : {}) };
+    if (spent) {
+      const contextTokens = outcome.usage?.contextTokens ?? spent.contextTokens;
+      outcome.usage = { ...outcome.usage, inputTokens: outcome.usage?.inputTokens ?? spent.inputTokens,
+        ...(contextTokens !== undefined ? { contextTokens } : {}),
+        ...(spent.spentInputTokens !== undefined ? { spentInputTokens: spent.spentInputTokens } : {}), ...(spent.spentOutputTokens !== undefined ? { spentOutputTokens: spent.spentOutputTokens } : {}) };
+    }
     return outcome;
   };
   try {

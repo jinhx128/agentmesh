@@ -11,12 +11,13 @@ import {
   TextInput,
   Title,
 } from "@mantine/core";
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { useStudioCopy, type StudioCopyKey } from "../../app/copy.js";
 import { showStudioError, showStudioSuccess } from "../../app/mutation-feedback.js";
 import { viewStateLabel } from "../../app/status-labels.js";
 import { HelpHint } from "../workspaces/HelpHint.js";
 import { CONTEXT_LEVEL_HELP, contextLevelForAdapter, contextLevelOptions } from "./context-level.js";
+import { isSuggestedName, modelDisplayName, suggestMemberName } from "../member-name.js";
 import type {
   StudioAgentCreateRequest,
   StudioAgentLifecycleSubmit,
@@ -84,6 +85,8 @@ export interface AgentLifecyclePanelProps {
   onCreateAgent: (request: StudioAgentCreateRequest) => Promise<void>;
   onAgentAction: (request: StudioAgentLifecycleSubmit) => Promise<void>;
   onLoadAgentModels: (adapter: string) => Promise<StudioAgentModelListPayload>;
+  /** Embedded renderers can place the create action in a resource section header owned by the parent page. */
+  renderEmbeddedHeader?: (openCreate: () => void) => ReactNode;
 }
 
 export function AgentLifecyclePanel({
@@ -92,15 +95,16 @@ export function AgentLifecyclePanel({
   onCreateAgent,
   onAgentAction,
   onLoadAgentModels,
+  renderEmbeddedHeader,
 }: AgentLifecyclePanelProps): ReactElement {
   const { t } = useStudioCopy();
   const [toolId, setToolId] = useState<AgentToolId>("codex-cli");
   const loadAgentModelsRef = useRef(onLoadAgentModels);
   const [model, setModel] = useState("");
   const [createModelCache, setCreateModelCache] = useState<AgentModelOptionCache>(() => emptyAgentModelOptionCache("idle"));
-  const [reasoningEffort, setReasoningEffort] = useState("high");
-  const [contextLevel, setContextLevel] = useState<"full" | "skills" | "lean">("full");
-  const [agentName, setAgentName] = useState(suggestAgentLabel("codex-cli", "", "high"));
+  const [reasoningEffort, setReasoningEffort] = useState("none");
+  const [contextLevel, setContextLevel] = useState<"full" | "skills" | "lean">("skills");
+  const [agentName, setAgentName] = useState(suggestAgentLabel("codex-cli", "", "none"));
   const [agentNameTouched, setAgentNameTouched] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [createModalOpen, setCreateModalOpen] = useState(false);
@@ -162,7 +166,8 @@ export function AgentLifecyclePanel({
     setToolId(nextToolId);
     setContextLevel(current => contextLevelForAdapter(current, nextToolId, "direct"));
     setModel(nextModel);
-    const nextEffort = agentReasoningOptions(nextToolId, nextModel, modelOptionCacheEntry(createModelCache, nextToolId)).includes("high") ? "high" : "none";
+    const options = agentReasoningOptions(nextToolId, nextModel, modelOptionCacheEntry(createModelCache, nextToolId));
+    const nextEffort = options.includes(reasoningEffort) ? reasoningEffort : "none";
     setReasoningEffort(nextEffort);
     if (!agentNameTouched) {
       setAgentName(suggestAgentLabel(nextToolId, nextModel, nextEffort));
@@ -179,7 +184,7 @@ export function AgentLifecyclePanel({
   }
 
   function changeReasoningEffort(value: string | null): void {
-    const nextReasoningEffort = value ?? "high";
+    const nextReasoningEffort = value ?? "none";
     setReasoningEffort(nextReasoningEffort);
     if (!agentNameTouched) {
       setAgentName(suggestAgentLabel(toolId, model, nextReasoningEffort));
@@ -196,9 +201,9 @@ export function AgentLifecyclePanel({
     setToolId(nextToolId);
     setModel("");
     setCreateModelCache(emptyAgentModelOptionCache("idle"));
-    setReasoningEffort("high");
-    setContextLevel("full");
-    setAgentName(suggestAgentLabel(nextToolId, "", "high"));
+    setReasoningEffort("none");
+    setContextLevel("skills");
+    setAgentName(suggestAgentLabel(nextToolId, "", "none"));
     setAgentNameTouched(false);
   }
 
@@ -268,6 +273,10 @@ export function AgentLifecyclePanel({
 
   const agents = state.status === "ready" ? state.agents : [];
   const showAgentList = !embedded;
+  const openCreate = () => {
+    setCreateError(undefined);
+    setCreateModalOpen(true);
+  };
   const content = (
     <>
       {embedded ? null : (
@@ -276,18 +285,13 @@ export function AgentLifecyclePanel({
       {state.status === "error" ? (
         <Alert mt="md" color="red" variant="light">{state.message}</Alert>
       ) : null}
-      <Group mt={embedded ? 0 : "md"} justify="flex-end" data-studio-section="agent-create-entry">
-        <Button
-          type="button"
-          data-studio-section="agent-create-open"
-          onClick={() => {
-            setCreateError(undefined);
-            setCreateModalOpen(true);
-          }}
-        >
-          {t("createAgent")}
-        </Button>
-      </Group>
+      {embedded && renderEmbeddedHeader ? renderEmbeddedHeader(openCreate) : (
+        <Group mt={embedded ? 0 : "md"} justify="flex-end" data-studio-section="agent-create-entry">
+          <Button type="button" data-studio-section="agent-create-open" onClick={openCreate}>
+            {t("createAgent")}
+          </Button>
+        </Group>
+      )}
       <Modal
         opened={createModalOpen}
         onClose={() => {
@@ -297,60 +301,69 @@ export function AgentLifecyclePanel({
         }}
         title={t("createAgent")}
         centered
-        size="var(--studio-dialog-form)"
+        size={580}
+        classNames={{ content: "agent-form-modal", body: "agent-form-modal-body" }}
         data-studio-section="agent-create-modal"
       >
-        <Stack gap="sm">
-          <TextInput
-            data-studio-section="agent-create-name-field"
-            aria-label={t("agentName")}
-            label={t("agentName")}
-            placeholder={suggestedAgentLabel}
-            value={agentName}
-            onChange={(event) => changeAgentName(event.currentTarget.value)}
-          />
-          <div className="agent-create-field-grid">
-            <Select
-              data-studio-section="agent-create-tool-select"
-              aria-label={t("tool")}
-              label={t("tool")}
-              value={toolId}
-              data={createToolData}
-              allowDeselect={false}
-              onChange={changeTool}
+        <AgentFormLayout
+          busy={busyAction !== null}
+          error={createError}
+          submitLabel={t("createAgent")}
+          submitDisabled={busyAction !== null || !canCreate}
+          submitSection="agent-create-submit"
+          onCancel={() => { if (busyAction === null) setCreateModalOpen(false); }}
+          onSubmit={() => void createAgent()}
+        >
+          <AgentFormSection title="基本信息">
+            <TextInput
+              data-studio-section="agent-create-name-field"
+              aria-label={t("agentName")}
+              label={t("agentName")}
+              placeholder={suggestedAgentLabel}
+              value={agentName}
+              onChange={(event) => changeAgentName(event.currentTarget.value)}
             />
-            <Select
-              data-studio-section="agent-create-model-select"
-              aria-label={t("model")}
-              label={t("model")}
-              placeholder={createModelPlaceholder}
-              value={model}
-              data={createModelData}
-              disabled={createModelDisabled}
-              nothingFoundMessage={t("noModelsFound")}
-              allowDeselect={false}
-              onChange={(value) => changeModel(value ?? model)}
-            />
-          </div>
-          <div className={selectedTool.supportsReasoning ? "agent-create-field-grid" : "agent-create-field-grid single"}>
-            {selectedTool.supportsReasoning ? (
+          </AgentFormSection>
+          <AgentFormSection title="工具与模型">
+            <div className="agent-form-field-row">
               <Select
+                data-studio-section="agent-create-tool-select"
+                aria-label={t("tool")}
+                label={t("tool")}
+                value={toolId}
+                data={createToolData}
+                allowDeselect={false}
+                onChange={changeTool}
+              />
+              <Select
+                data-studio-section="agent-create-model-select"
+                aria-label={t("model")}
+                label={t("model")}
+                placeholder={createModelPlaceholder}
+                value={model}
+                data={createModelData}
+                disabled={createModelDisabled}
+                nothingFoundMessage={t("noModelsFound")}
+                allowDeselect={false}
+                onChange={(value) => changeModel(value ?? model)}
+              />
+            </div>
+          </AgentFormSection>
+          <AgentFormSection title="运行配置">
+            <div className="agent-form-field-row">
+              {selectedTool.supportsReasoning ? <Select
                 data-studio-section="agent-create-reasoning-select"
                 aria-label={t("reasoningEffort")}
                 label={t("reasoningEffort")}
                 value={effectiveReasoning}
-                data={createReasoningOptions}
+                data={reasoningSelectData(createReasoningOptions)}
                 allowDeselect={false}
                 onChange={changeReasoningEffort}
-              />
-            ) : null}
-            <ContextLevelSelect section="agent-create-context-level" adapter={toolId} surface="direct" value={contextLevel} onChange={setContextLevel}/>
-          </div>
-          <Button type="button" disabled={busyAction !== null || !canCreate} onClick={() => void createAgent()}>
-            {t("createAgent")}
-          </Button>
-          {createError ? <Alert color="red" variant="light" role="alert">{createError}</Alert> : null}
-        </Stack>
+              /> : null}
+              <ContextLevelSelect section="agent-create-context-level" adapter={toolId} surface="direct" value={contextLevel} onChange={setContextLevel}/>
+            </div>
+          </AgentFormSection>
+        </AgentFormLayout>
       </Modal>
       <AgentEditModal
         opened={editingAgent !== null}
@@ -435,6 +448,71 @@ export function AgentLifecyclePanel({
   );
 }
 
+function AgentFormLayout({
+  busy,
+  error,
+  notice,
+  submitLabel,
+  submitDisabled,
+  submitSection,
+  onCancel,
+  onSubmit,
+  children,
+}: {
+  busy: boolean;
+  error?: string;
+  notice?: ReactNode;
+  submitLabel: string;
+  submitDisabled: boolean;
+  submitSection: string;
+  onCancel?: () => void;
+  onSubmit: () => void;
+  children: ReactNode;
+}): ReactElement {
+  const { t } = useStudioCopy();
+  return (
+    <form
+      className="agent-form-layout"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!busy && !submitDisabled) {
+          onSubmit();
+        }
+      }}
+    >
+      <div className="agent-form-content">{children}</div>
+      <div className="agent-form-footer">
+        {error ? <Alert color="red" variant="light" role="alert">{error}</Alert> : null}
+        {notice}
+        <Group className="agent-form-actions" gap="sm" justify="flex-end">
+          {onCancel ? (
+            <Button type="button" variant="default" disabled={busy} onClick={onCancel}>
+              {t("cancel")}
+            </Button>
+          ) : null}
+          <Button
+            type="submit"
+            data-studio-section={submitSection}
+            loading={busy}
+            disabled={busy || submitDisabled}
+          >
+            {submitLabel}
+          </Button>
+        </Group>
+      </div>
+    </form>
+  );
+}
+
+function AgentFormSection({ title, children }: { title: string; children: ReactNode }): ReactElement {
+  return (
+    <section className="agent-form-section">
+      <Text component="h3" className="agent-form-section-title">{title}</Text>
+      <Stack gap="sm">{children}</Stack>
+    </section>
+  );
+}
+
 export interface AgentEditableSummary {
   id: string;
   label?: string;
@@ -515,10 +593,15 @@ export function AgentEditModal({
   return (
     <Modal
       opened={opened}
-      onClose={onClose}
+      onClose={() => {
+        if (!busy) {
+          onClose();
+        }
+      }}
       title={t("editAgent")}
       centered
-      size="var(--studio-dialog-form)"
+      size={580}
+      classNames={{ content: "agent-form-modal", body: "agent-form-modal-body" }}
       data-studio-section="agent-edit-modal"
     >
       <AgentEditForm
@@ -526,6 +609,7 @@ export function AgentEditModal({
         opened={opened}
         agent={agent}
         busy={busy}
+        onCancel={onClose}
         onSubmit={onSubmit}
         onLoadAgentModels={onLoadAgentModels}
       />
@@ -537,12 +621,14 @@ export function AgentEditForm({
   opened,
   agent,
   busy,
+  onCancel,
   onSubmit,
   onLoadAgentModels,
 }: {
   opened: boolean;
   agent: AgentEditableSummary | null;
   busy: boolean;
+  onCancel?: () => void;
   onSubmit: (agentId: string, request: StudioAgentUpdateRequest) => Promise<void>;
   onLoadAgentModels: (adapter: string) => Promise<StudioAgentModelListPayload>;
 }): ReactElement {
@@ -556,8 +642,8 @@ export function AgentEditForm({
   const loadAgentModelsRef = useRef(onLoadAgentModels);
   const [model, setModel] = useState(() => agent?.model ?? "");
   const [modelCache, setModelCache] = useState<AgentModelOptionCache>(() => emptyAgentModelOptionCache("idle"));
-  const [reasoningEffort, setReasoningEffort] = useState(() => agent?.reasoning_effort ?? "");
-  const [contextLevel, setContextLevel] = useState<"full" | "skills" | "lean">(() => contextLevelForAdapter(agent?.context_level, agent?.adapter ?? "", "direct"));
+  const [reasoningEffort, setReasoningEffort] = useState(() => agent?.reasoning_effort ?? "none");
+  const [contextLevel, setContextLevel] = useState<"full" | "skills" | "lean">(() => contextLevelForAdapter(agent?.context_level ?? "skills", agent?.adapter ?? "", "direct"));
   const [submitError, setSubmitError] = useState<string | undefined>(undefined);
   const modelEntry = modelOptionCacheEntry(modelCache, adapter);
 
@@ -575,8 +661,8 @@ export function AgentEditForm({
     setAdapter(agent.adapter);
     setModel(agent.model ?? "");
     setModelCache(emptyAgentModelOptionCache("idle"));
-    setReasoningEffort(agent.reasoning_effort ?? "");
-    setContextLevel(contextLevelForAdapter(agent.context_level, agent.adapter, "direct"));
+    setReasoningEffort(agent.reasoning_effort ?? "none");
+    setContextLevel(contextLevelForAdapter(agent.context_level ?? "skills", agent.adapter, "direct"));
     setSubmitError(undefined);
   }, [
     agent?.id,
@@ -646,12 +732,12 @@ export function AgentEditForm({
     setModel(firstModelForTool(modelCache, nextTool.id));
     setReasoningEffort((current) => (
       nextTool.supportsReasoning
-        ? (current.trim().length > 0 && current !== "none" ? current : "high")
+        ? (current.trim().length > 0 ? current : "none")
         : "none"
     ));
     if (!labelTouched) {
       const nextModel = firstModelForTool(modelCache, nextTool.id);
-      const nextReasoning = nextTool.supportsReasoning ? (reasoningEffort === "none" ? "high" : reasoningEffort) : "none";
+      const nextReasoning = nextTool.supportsReasoning ? (reasoningEffort.trim().length > 0 ? reasoningEffort : "none") : "none";
       setLabel(suggestAgentLabel(nextAdapter as AgentToolId, nextModel, nextReasoning));
     }
   }
@@ -666,7 +752,7 @@ export function AgentEditForm({
   }
 
   function changeReasoningEffort(value: string | null): void {
-    const nextReasoningEffort = value ?? "high";
+    const nextReasoningEffort = value ?? "none";
     setReasoningEffort(nextReasoningEffort);
     if (!labelTouched) {
       setLabel(suggestAgentLabel(adapter as AgentToolId, model, nextReasoningEffort));
@@ -697,69 +783,81 @@ export function AgentEditForm({
   }
 
   return (
-    <Stack gap="sm">
-      <div data-studio-section="agent-edit-id-field">
-        <Group gap="sm" align="center" data-studio-section="agent-edit-id-line">
-          <Text fw={800}>{t("agentId")}</Text>
-          <Text c="dimmed">{agent?.id ?? ""}</Text>
-        </Group>
+    <AgentFormLayout
+      busy={busy}
+      error={submitError}
+      notice={adapter === "antigravity-cli" && !canSubmit ? (
+        <Text className="agent-form-notice" size="sm" c="dimmed">
+          {awaitingReasoningCatalog ? "请等待模型目录加载完成后保存；原思考强度已保留。" : "请重新选择当前模型支持的思考强度。"}
+        </Text>
+      ) : null}
+      submitLabel={t("saveChanges")}
+      submitDisabled={!canSubmit}
+      submitSection="agent-edit-submit"
+      onCancel={onCancel}
+      onSubmit={() => void submit()}
+    >
+      <div className="agent-edit-id-line" data-studio-section="agent-edit-id-field">
+        <Text component="span" size="xs" fw={700} c="dimmed">{t("agentId")}</Text>
+        <Text component="span" size="xs" c="dimmed" ff="monospace" data-studio-section="agent-edit-id-line">{agent?.id ?? ""}</Text>
       </div>
-      <TextInput
-        data-studio-section="agent-edit-name-field"
-        aria-label={t("agentName")}
-        label={t("agentName")}
-        value={label}
-        onChange={(event) => {
-          const value = event.currentTarget.value;
-          setLabel(value);
-          setLabelTouched(value.trim().length > 0);
-        }}
-      />
-      <div className="agent-create-field-grid">
-        <Select
-          data-studio-section="agent-edit-tool-select"
-          aria-label={t("tool")}
-          label={t("tool")}
-          value={adapter}
-          data={toolData}
-          allowDeselect={false}
-          onChange={changeAdapter}
+      <AgentFormSection title="基本信息">
+        <TextInput
+          data-studio-section="agent-edit-name-field"
+          aria-label={t("agentName")}
+          label={t("agentName")}
+          value={label}
+          onChange={(event) => {
+            const value = event.currentTarget.value;
+            setLabel(value);
+            setLabelTouched(value.trim().length > 0);
+          }}
         />
-        <Select
-          data-studio-section="agent-edit-model-select"
-          aria-label={t("model")}
-          label={t("model")}
-          placeholder={modelPlaceholder}
-          value={model}
-          data={modelData}
-          disabled={modelDisabled}
-          nothingFoundMessage={t("noModelsFound")}
-          allowDeselect={false}
-          onChange={(value) => changeModel(value ?? model)}
-        />
-      </div>
-      <div className={selectedTool.supportsReasoning ? "agent-create-field-grid" : "agent-create-field-grid single"}>
-        {selectedTool.supportsReasoning ? (
+      </AgentFormSection>
+      <AgentFormSection title="工具与模型">
+        <div className="agent-form-field-row">
           <Select
-            data-studio-section="agent-edit-reasoning-select"
-            aria-label={t("reasoningEffort")}
-            label={t("reasoningEffort")}
-            value={reasoningSelection}
-            placeholder="请选择思考强度"
-            data={reasoningOptions}
-            disabled={awaitingReasoningCatalog}
+            data-studio-section="agent-edit-tool-select"
+            aria-label={t("tool")}
+            label={t("tool")}
+            value={adapter}
+            data={toolData}
             allowDeselect={false}
-            onChange={changeReasoningEffort}
+            onChange={changeAdapter}
           />
-        ) : null}
-        <ContextLevelSelect section="agent-edit-context-level" adapter={adapter} surface="direct" value={contextLevel} onChange={setContextLevel}/>
-      </div>
-      <Button type="button" disabled={busy || !canSubmit} onClick={() => void submit()}>
-        {t("saveChanges")}
-      </Button>
-      {adapter === "antigravity-cli" && !canSubmit ? <Text size="sm" c="dimmed">{awaitingReasoningCatalog ? "请等待模型目录加载完成后保存；原思考强度已保留。" : "请重新选择当前模型支持的思考强度。"}</Text> : null}
-      {submitError ? <Alert color="red" variant="light" role="alert">{submitError}</Alert> : null}
-    </Stack>
+          <Select
+            data-studio-section="agent-edit-model-select"
+            aria-label={t("model")}
+            label={t("model")}
+            placeholder={modelPlaceholder}
+            value={model}
+            data={modelData}
+            disabled={modelDisabled}
+            nothingFoundMessage={t("noModelsFound")}
+            allowDeselect={false}
+            onChange={(value) => changeModel(value ?? model)}
+          />
+        </div>
+      </AgentFormSection>
+      <AgentFormSection title="运行配置">
+        <div className="agent-form-field-row">
+          {selectedTool.supportsReasoning ? (
+            <Select
+              data-studio-section="agent-edit-reasoning-select"
+              aria-label={t("reasoningEffort")}
+              label={t("reasoningEffort")}
+              value={reasoningSelection}
+              placeholder="请选择思考强度"
+              data={reasoningSelectData(reasoningOptions)}
+              disabled={awaitingReasoningCatalog}
+              allowDeselect={false}
+              onChange={changeReasoningEffort}
+            />
+          ) : null}
+          <ContextLevelSelect section="agent-edit-context-level" adapter={adapter} surface="direct" value={contextLevel} onChange={setContextLevel}/>
+        </div>
+      </AgentFormSection>
+    </AgentFormLayout>
   );
 }
 
@@ -840,6 +938,10 @@ export function agentReasoningOptions(adapter: string, model: string, entry: Age
   return adapter === "antigravity-cli" ? ["none"] : REASONING_EFFORT_OPTIONS;
 }
 
+function reasoningSelectData(options: string[]): Array<{ value: string; label: string }> {
+  return options.map(value => ({ value, label: value === "none" ? "工具默认" : value }));
+}
+
 function setModelCacheEntry(
   cache: AgentModelOptionCache,
   adapter: AgentToolId,
@@ -915,62 +1017,11 @@ function isAgentToolId(value: string | null): value is AgentToolId {
 }
 
 export function suggestAgentLabel(toolId: AgentToolId | string, model: string, reasoningEffort = ""): string {
-  return [agentToolDisplayName(toolId), modelDisplayName(model), reasoningDisplayName(reasoningEffort)]
-    .filter(Boolean)
-    .join(" ")
-    .trim();
+  return suggestMemberName(toolId, model, reasoningEffort);
 }
 
 function isSuggestedAgentLabel(label: string | undefined, toolId: string, model: string, reasoningEffort: string): boolean {
-  const normalized = label?.trim();
-  if (!normalized) return true;
-  return normalized === suggestAgentLabel(toolId, model, reasoningEffort)
-    || normalized === suggestAgentLabel(toolId, model);
-}
-
-function agentToolDisplayName(toolId: AgentToolId | string): string {
-  switch (toolId) {
-    case "antigravity-cli":
-      return "Antigravity";
-    case "codex-cli":
-      return "Codex";
-    case "claude-code-cli":
-      return "Claude";
-    case "opencode-cli":
-      return "OpenCode";
-    default:
-      return toolId;
-  }
-}
-
-function reasoningDisplayName(reasoningEffort: string): string {
-  const value = reasoningEffort.trim();
-  if (!value || value === "none") return "";
-  return value.slice(0, 1).toUpperCase() + value.slice(1);
-}
-
-function modelDisplayName(model: string): string {
-  const segment = model.split("/").filter(Boolean).at(-1) ?? model;
-  const parts = segment.split(/[-_]+/).filter(Boolean);
-  const displayParts: string[] = [];
-  for (const part of parts) {
-    if (/^\d+$/.test(part) && /^\d+$/.test(displayParts.at(-1) ?? "")) {
-      displayParts[displayParts.length - 1] = `${displayParts.at(-1)}.${part}`;
-    } else {
-      displayParts.push(part);
-    }
-  }
-  return displayParts.map((part) => modelDisplayNamePart(part)).join(" ");
-}
-
-function modelDisplayNamePart(part: string): string {
-  if (/^(gpt|glm|mimo)$/i.test(part)) {
-    return part.toUpperCase();
-  }
-  if (/^v\d+/i.test(part)) {
-    return part.toUpperCase();
-  }
-  return `${part.slice(0, 1).toUpperCase()}${part.slice(1)}`;
+  return isSuggestedName(label, toolId, model, reasoningEffort);
 }
 
 function agentDisplayName(agent: { id: string; label?: string }): string {

@@ -30,7 +30,7 @@ import {
 import { ManualView } from "../manual/ManualView.js";
 import { RecentUpdatesButton } from "./RecentUpdatesButton.js";
 
-export type SettingsTabId = "general" | "resources" | "advanced" | "about" | "skills" | "manual";
+export type SettingsTabId = "general" | "agents" | "resources" | "advanced" | "about" | "skills" | "manual";
 
 export interface SettingsViewProps {
   general: GeneralSettingsPanelProps;
@@ -52,6 +52,7 @@ const SETTINGS_TABS: Array<{
   labelKey: StudioCopyKey;
 }> = [
   { id: "general", labelKey: "general" },
+  { id: "agents", labelKey: "agents" },
   { id: "resources", labelKey: "resources" },
   { id: "advanced", labelKey: "advanced" },
   { id: "skills", labelKey: "agentSkill" },
@@ -150,8 +151,11 @@ export function SettingsView({
         <Tabs.Panel value="general" pt="md" data-studio-section="settings-general-workspace">
           <GeneralSettingsPanel {...general} />
         </Tabs.Panel>
+        <Tabs.Panel value="agents" pt="md" data-studio-section="settings-agents-workspace">
+          <CatalogView {...resources} section="agents" />
+        </Tabs.Panel>
         <Tabs.Panel value="resources" pt="md" data-studio-section="settings-resource-workspace">
-          <CatalogView {...resources} />
+          <CatalogView {...resources} section="resources" />
         </Tabs.Panel>
         <Tabs.Panel value="advanced" pt="md" data-studio-section="settings-advanced-workspace">
           <AdvancedSettingsPanel {...advanced} />
@@ -182,6 +186,8 @@ function SettingsTabIcon({ id }: { id: SettingsTabId }): ReactElement {
   const common = { width: 17, height: 17, viewBox: "0 0 24 24", fill: "none", "aria-hidden": true } as const;
   if (id === "general")
     return <svg {...common}><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/><circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.6"/></svg>;
+  if (id === "agents")
+    return <svg {...common}><rect x="4" y="7.5" width="16" height="12" rx="3" stroke="currentColor" strokeWidth="1.6"/><path d="M12 3.5v4M8 12.2h.01M16 12.2h.01M8.5 15.8h7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>;
   if (id === "resources")
     return <svg {...common}><path d="m12 2 10 5-10 5L2 7l10-5Z" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/><path d="m2 12 10 5 10-5M2 17l10 5 10-5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>;
   if (id === "advanced")

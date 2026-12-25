@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testExecutionBudget } from "./helpers/execution-budget.js";
 import { test } from "node:test";
 import { coordinationFixture } from "./fixtures/coordination.js";
 import { ConversationExecutor, type ConversationTurnRunner } from "../packages/runtime/src/conversations/executor.js";
@@ -119,7 +120,7 @@ test("cross-root waiting cycles are rejected before the new delegation batch sta
 
 test("a rejected delegation plan gets one direct-answer retry and never loops", () => {
   const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "a", revision: 1, state: "active",
-    budget: { calls: 1, maxCalls: 8, elapsedMs: 0, maxDurationMs: 1000 }, delegations: [], resultMessageId: null, closingMessageId: null };
+    budget: testExecutionBudget(1, 8, 0, 1000), delegations: [], resultMessageId: null, closingMessageId: null };
   const value: any = { primaryRevision: 0, participants: [{ id: "a", name: "A", enabled: true }], turns: [],
     executions: [execution], transport: { messages: [
       { id: "root", sequence: 1, text: "question", addressedParticipantIds: ["a", "b"], routing: { mode: "coordinated", version: 2, coordinatorParticipantId: "a" },
@@ -164,7 +165,8 @@ test("reserved summary budget waits without failing undispatched children and re
     for (let i = 0; i < 5; i++) { await executor.tick(); await executor.idle(); }
     let e = api.store.read(value.workspaceId, value.id).executions![0];
     assert.deepEqual(calls, ["a", "b"]); assert.equal(e.state, "waiting"); assert.equal(e.waitingReason, "budget"); assert.equal(e.delegations[1].state, "queued");
-    await api.update(value.workspaceId, value.id, v => controlMessageExecution(v, e.id, "resume", e.revision, { calls: 1, durationMs: 1000 }), "fixture.allowance");
+    await api.update(value.workspaceId, value.id, v => controlMessageExecution(v, e.id, "resume", e.revision,
+      { calls: 1, durationMs: 1000, target: { kind: "coordinator" } }), "fixture.allowance");
     for (let i = 0; i < 4; i++) { await executor.tick(); await executor.idle(); }
     e = api.store.read(value.workspaceId, value.id).executions![0]; assert.deepEqual(calls, ["a", "b", "c", "a"]); assert.equal(e.state, "completed"); assert.equal(e.budget.calls, 4);
   } finally { await executor.stop(); }
@@ -412,7 +414,7 @@ test("granting more time after children settle dispatches only the actual summar
     for (let i = 0; i < 5; i++) { await executor.tick(); await executor.idle(); }
     const waiting = api.store.read(value.workspaceId, value.id).executions![0];
     assert.equal(waiting.waitingReason, "budget");
-    await api.update(value.workspaceId, value.id, v => controlMessageExecution(v, waiting.id, "resume", waiting.revision, { calls: 8, durationMs: 300000 }), "fixture.allowance");
+    await api.update(value.workspaceId, value.id, v => controlMessageExecution(v, waiting.id, "resume", waiting.revision, { calls: 0, durationMs: 300000 }), "fixture.allowance");
     for (let i = 0; i < 3; i++) { await executor.tick(); await executor.idle(); }
     const result = api.store.read(value.workspaceId, value.id).executions![0];
     assert.equal(result.state, "completed");
@@ -423,7 +425,7 @@ test("granting more time after children settle dispatches only the actual summar
 test("calls running side by side are charged once against the request's time", async () => {
   const { settleMessageExecution } = await import("../packages/runtime/src/conversations/message-executions.js");
   const at = (s: number) => new Date(Date.UTC(2026, 10, 30, 6, 0, s)).toISOString();
-  const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "a", revision: 1, state: "failed", budget: { calls: 0, maxCalls: 8, elapsedMs: 0, maxDurationMs: 300000 }, delegations: [] };
+  const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "a", revision: 1, state: "failed", budget: testExecutionBudget(0, 8, 0, 300000), delegations: [] };
   const value: any = { executions: [execution], turns: [], transport: { messages: [] } };
   const settle = (start: number, end: number) => settleMessageExecution(value, { executionId: "x" } as any, "succeeded", null, undefined, undefined, (end - start) * 1000, { startedAt: at(start), endedAt: at(end) });
   settle(0, 57);                 // coordinator opening
@@ -477,7 +479,7 @@ test("when no member step can get time after the summary's share, the request wa
     await client.command(value.workspaceId, value.id, { kind: "execution.control", executionId: execution.id, action: "resume", expectedExecutionRevision: execution.revision, allowance: { calls: 0, durationMs: 300000 } }, "time", api.store.read(value.workspaceId, value.id).revision);
     for (let i = 0; i < 5; i++) { await executor.tick(); await executor.idle(); }
     const resumed = api.store.read(value.workspaceId, value.id).executions![0];
-    assert.equal(resumed.budget.maxCalls, 8); assert.equal(resumed.budget.maxDurationMs, DEFAULT_REQUEST_DURATION_MS + 300000);
+    assert.equal(resumed.budget.maxCalls, 12); assert.equal(resumed.budget.maxDurationMs, DEFAULT_REQUEST_DURATION_MS + 300000);
     assert.deepEqual(calls, ["a", "b", "c", "a"]); assert.equal(resumed.state, "completed");
   } finally { await executor.stop(); }
 }));
@@ -687,6 +689,11 @@ test("repeated cancellations and resumes keep the original delegation assignment
     assert.ok(recoveries[1]!.inputMessageIds?.includes(dispatches[0]!), "second recovery retains the first cancelled dispatch");
     await api.update(value.workspaceId, value.id, v => controlMessageExecution(v, v.executions![0].id, "resume", v.executions![0].revision), "fixture.resume-double-2");
     for (let i = 0; i < 8; i++) { await executor.tick(); await executor.idle(); }
+    current = api.store.read(value.workspaceId, value.id); execution = current.executions![0];
+    assert.equal(execution.state, "waiting"); assert.equal(execution.waitingReason, "budget");
+    await api.update(value.workspaceId, value.id, v => controlMessageExecution(v, v.executions![0].id, "resume", v.executions![0].revision,
+      { calls: 2, durationMs: 0, target: { kind: "member", participantId: "b" } }), "fixture.resume-budget");
+    for (let i = 0; i < 4; i++) { await executor.tick(); await executor.idle(); }
     current = api.store.read(value.workspaceId, value.id); execution = current.executions![0];
     assert.equal(dispatches.length, 3);
     assert.equal(execution.state, "completed");

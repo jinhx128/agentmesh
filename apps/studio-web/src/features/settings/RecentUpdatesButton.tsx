@@ -12,6 +12,14 @@ export interface RecentUpdateRelease {
 /** Concise, offline copy of the newest releases; full history lives on GitHub Releases. */
 export const RECENT_UPDATES: RecentUpdateRelease[] = [
   {
+    version: "2.1.5",
+    items: [
+      { tag: "新增", text: "会话执行预算按协调者和成员分层显示，并可针对实际阻塞的额度继续" },
+      { tag: "优化", text: "会话成员默认名称与 Agent 页面统一，模型、工具和思考强度变化会同步更新" },
+      { tag: "修复", text: "上下文占用仅使用当前回合的真实上报值，工作区文件链接可直接打开预览" },
+    ],
+  },
+  {
     version: "2.1.4",
     items: [
       { tag: "新增", text: "上下文加载统一为完整、仅保留技能、精简三档，覆盖 Agent、Call、Run 与会话成员" },

@@ -58,7 +58,8 @@ impact and asks for confirmation; `agentmesh service stop` stops at once without
   without a fixed global pair of slots. Tool continuations remain with the originating message.
 - New messages use bounded execution receipts, not WorkItem/Goal/Task/Deliverable objects. To control one,
   use `conversations execution` with explicit execution ID and both revisions; extra budget requires
-  explicit `--add-calls` and `--add-duration-ms`. Unknown outcomes still block resume/replay.
+  explicit `--add-calls`, `--add-calls-target coordinator|<participant-id>` and `--add-duration-ms`.
+  Unknown outcomes still block resume/replay.
 - Members, primary-Agent changes, work authority, file/attachment permissions, and file execution
   roots are separate authorization boundaries. Never infer a workspace, conversation, participant,
   WorkItem, native session, or permission grant from recent state.

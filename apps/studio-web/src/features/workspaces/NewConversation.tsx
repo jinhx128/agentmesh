@@ -383,7 +383,7 @@ export function MemberEditor({ member, tools, client, onChange, fixedTool = fals
   const modelUnavailable = !directory.loading && knownModels.length > 0 && !!member.model && !knownModels.includes(member.model);
   const effortUnavailable = !modelUnavailable && !!member.model && member.reasoningEffort !== "none" && !!catalog && !reasoningEfforts.includes(member.reasoningEffort);
   const updateProfile = (next: MemberChoice) => {
-    if (!next.nameCustomized) next = { ...next, name: defaultMemberName(next.model) };
+    if (!next.nameCustomized) next = { ...next, name: defaultMemberName(next.toolId, next.model, next.reasoningEffort) };
     onChange(next);
   };
   // Opening an editor re-reads a catalog older than a minute: a CLI may have finished activating

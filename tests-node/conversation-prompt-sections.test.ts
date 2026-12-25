@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testExecutionBudget } from "./helpers/execution-budget.js";
 import test from "node:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import os from "node:os";
@@ -12,7 +13,7 @@ import type { ConversationTurn } from "../packages/runtime/src/conversations/exe
 import { roundActivity } from "../apps/studio-web/src/features/workspaces/round-activity.js";
 
 const execution = (extra: Record<string, unknown> = {}) => ({ id: "x", rootMessageId: "root", ownerParticipantId: "lead", revision: 1, state: "running",
-  budget: { calls: 2, maxCalls: 8, elapsedMs: 0, maxDurationMs: 300000 }, closingMessageId: null,
+  budget: testExecutionBudget(2, 8, 0, 300000, "lead", { coordinated: true, members: ["lead", "child"] }), closingMessageId: null,
   delegations: [{ id: "d", ownerParticipantId: "child", state: "running", dependsOn: [] }], ...extra });
 function conversation(extra: Record<string, unknown> = {}): any {
   return { id: "c", workspaceId: "w", participants: [{ id: "lead", name: "gpt", enabled: true }, { id: "child", name: "claude", enabled: true, toolId: "claude-code-cli" }],
@@ -28,10 +29,11 @@ test("each kind of turn gets only the instructions it can use", () => {
   const lead = buildConversationPrompt(value, turn({}), context("root"));
   assert.match(lead.text, /Delegation actions:/); assert.match(lead.text, /Participants: .*"tool":.*"permission":/); assert.match(lead.text, /You are the only coordinator/);
   assert.match(lead.text, /delivered to every member allowed to read them/, "the coordinator leaves attached files to the members who receive them");
-  assert.match(lead.text, /with your own tools\. Permission: /); assert.match(lead.text, /Remaining calls: 6/);
+  assert.match(lead.text, /with your own tools\. Permission: /); assert.match(lead.text, /Remaining coordinator calls: 4/);
 
   const child = buildConversationPrompt(value, turn({ participantId: "child", messageId: "dispatch", delegationId: "d" }), context("dispatch"));
-  assert.doesNotMatch(child.text, /Delegation actions:|Participants:|Delegations:|You are the only coordinator|Remaining calls/);
+  assert.doesNotMatch(child.text, /Delegation actions:|Participants:|Delegations:|You are the only coordinator|Remaining coordinator calls/);
+  assert.match(child.text, /Remaining calls for this member: 2/);
   assert.match(child.text, /plain Markdown, without JSON/); assert.match(child.text, /Lead with your conclusion/);
   assert.match(child.text, /with your own tools\. Permission: /, "a delegated step may still need to change files");
 
@@ -80,7 +82,7 @@ test("a session that already has a block is reminded of it instead of receiving 
   assert.match(second.text, /already given earlier in this session still apply: .*delegation:/);
   // What changes per call is always restated.
   assert.match(second.text, /Permission: workspace-write\. You may change files/); assert.match(second.text, /You work in /);
-  assert.match(second.text, /Remaining calls: 6/); assert.match(second.text, /Reply JSON/); assert.match(second.text, /Current user request:\n当前请求$/);
+  assert.match(second.text, /Remaining coordinator calls: 4/); assert.match(second.text, /Reply JSON/); assert.match(second.text, /Current user request:\n当前请求$/);
   // A block is sent again after the refresh window, or when its text changes (another key).
   assert.deepEqual(buildConversationPrompt(value, turn({}), context("root"), new Set(), { protocol: { sent, turns: PROTOCOL_REFRESH_TURNS } }).sections.sort(), [...first.sections].sort());
   const renamed = new Map([...sent].map(([key, at]) => [key.replace(/:.*/, ":000000000000"), at]));

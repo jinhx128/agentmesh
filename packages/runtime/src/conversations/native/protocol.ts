@@ -58,7 +58,7 @@ export interface QuestionAnswer { action: "submit" | "skip" | "expire"; answers:
 export interface ApprovalRequest { id: string; kind: "command" | "edit" | "other"; title: string; detail?: string }
 
 /** `spendUnknown` travels only on the wire: it tells the runner to drop the spend it has already stored; it is never persisted. */
-export type WorkerUsage = { inputTokens: number; cachedTokens?: number; outputTokens?: number; contextWindow?: number; spentInputTokens?: number; spentOutputTokens?: number; spendUnknown?: boolean };
+export type WorkerUsage = { inputTokens: number; cachedTokens?: number; outputTokens?: number; contextTokens?: number; contextWindow?: number; spentInputTokens?: number; spentOutputTokens?: number; spendUnknown?: boolean };
 export type WorkerEvent =
   | { event: "agentmesh.session"; sessionId: string }
   | { event: "agentmesh.tool.started"; tool: { kind: ConversationToolCall["kind"]; title: string } }

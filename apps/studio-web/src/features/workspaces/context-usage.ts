@@ -1,6 +1,6 @@
 import type { ConversationView } from "@agentmesh/sdk";
 
-export type TurnUsage = { inputTokens: number; cachedTokens?: number; outputTokens?: number; contextWindow?: number; spentInputTokens?: number; spentOutputTokens?: number };
+export type TurnUsage = { inputTokens: number; cachedTokens?: number; outputTokens?: number; contextTokens?: number; contextWindow?: number; spentInputTokens?: number; spentOutputTokens?: number };
 type TurnProfile = { toolId: string; model: string };
 type TurnLike = { participantId: string; usage?: TurnUsage; state?: string; executionId?: string; profile?: TurnProfile };
 
@@ -34,7 +34,7 @@ export function allContextUsages(conversation: ConversationView): Array<{ partic
 export function contextUsage(conversation: ConversationView, preferredIds: readonly string[] = []): { participantId: string; name?: string; usage: TurnUsage } | undefined {
   const all = allContextUsages(conversation);
   const name = (participantId: string) => conversation.participants.find(p => p.id === participantId)?.name;
-  const largest = (entries: typeof all) => entries.reduce<typeof all[number] | undefined>((best, entry) => !best || entry.usage.inputTokens > best.usage.inputTokens ? entry : best, undefined);
+  const largest = (entries: typeof all) => entries.reduce<typeof all[number] | undefined>((best, entry) => !best || (entry.usage.contextTokens ?? entry.usage.inputTokens) > (best.usage.contextTokens ?? best.usage.inputTokens) ? entry : best, undefined);
   const preferred = all.filter(entry => preferredIds.includes(entry.participantId));
   const chosen = largest(preferred) ?? all.find(entry => entry.participantId === conversation.primaryParticipantId) ?? largest(all);
   return chosen ? { ...chosen, name: chosen.name ?? name(chosen.participantId) } : undefined;
@@ -68,20 +68,26 @@ export function activeContextUsage(conversation: ConversationView, preferredIds:
 
 export const formatTokens = (value: number) => value < 1000 ? String(value) : value < 1_000_000 ? `${(value / 1000).toFixed(1).replace(/\.0$/, "")}K` : `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
 
-/** The reported window and observed input can disagree after a provider/model metadata mismatch. */
-export function contextUsageState(usage: TurnUsage): { percent?: number; inconsistent: boolean } {
+/** Only an explicitly measured single-call prompt may produce a current-context percentage. */
+export function contextUsageState(usage: TurnUsage): { percent?: number; unavailable: boolean } {
+  const current = usage.contextTokens;
   const window = usage.contextWindow;
-  if (!window || window <= 0) return { inconsistent: false };
-  if (usage.inputTokens > window) return { inconsistent: true };
-  return { percent: Math.min(100, Math.round(usage.inputTokens / window * 100)), inconsistent: false };
+  if (current === undefined) return { unavailable: true };
+  if (!window || window <= 0) return { unavailable: false };
+  if (current > window) return { unavailable: true };
+  return { percent: Math.min(100, Math.round(current / window * 100)), unavailable: false };
 }
 
-/** "36.5K / 1M（4%）"; an impossible input/window pair is reported as inconsistent instead of a fake 100%. */
+/** "36.5K / 1M（4%）"; missing or impossible current context is shown as unreported, never replaced by aggregate input. */
 export function contextLabel(usage: TurnUsage): string {
+  const current = usage.contextTokens;
   const window = usage.contextWindow;
-  if (!window || window <= 0) return formatTokens(usage.inputTokens);
+  if (current === undefined) return window && window > 0 ? `— / ${formatTokens(window)}（未上报）` : "—（未上报）";
+  if (!window || window <= 0) return formatTokens(current);
   const state = contextUsageState(usage);
-  return `${formatTokens(usage.inputTokens)} / ${formatTokens(window)}（${state.inconsistent ? "窗口值异常" : `${state.percent}%`}）`;
+  return state.unavailable
+    ? `— / ${formatTokens(window)}（未上报）`
+    : `${formatTokens(current)} / ${formatTokens(window)}（${state.percent}%）`;
 }
 
 /** What a set of turns consumed. `missing` counts finished turns whose spend is unknown or only half known (input without output),

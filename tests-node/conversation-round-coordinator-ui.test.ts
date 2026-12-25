@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testExecutionBudget } from "./helpers/execution-budget.js";
 import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -24,7 +25,7 @@ const peerRoot = (source: "first_selected" | "explicit" = "explicit"): TimelineM
   routing: { version: 2, mode: "coordinated", primaryRevision: 1, coordinatorSource: source, coordinatorParticipantId: "b" },
 });
 const answer: TimelineMessage = { id: "result", sequence: 2, primaryRevision: 1, text: "B 的最终结论", status: "succeeded", addressedParticipantIds: ["b"], senderParticipantId: "b", executionId: "e", inputMessageIds: ["close"] };
-const execution = { id: "e", rootMessageId: "root", ownerParticipantId: "b", resultMessageId: "result", closingMessageId: "close", state: "failed", delegations: [{ id: "d", ownerParticipantId: "c", state: "failed" }], budget: { calls: 3, maxCalls: 8, elapsedMs: 0 } } as MessageExecution;
+const execution = { id: "e", rootMessageId: "root", ownerParticipantId: "b", resultMessageId: "result", closingMessageId: "close", state: "failed", delegations: [{ id: "d", ownerParticipantId: "c", state: "failed" }], budget: testExecutionBudget(3, 8, 0) } as MessageExecution;
 
 for (const source of ["first_selected", "explicit"] as const) test(`the ${source} coordinator stays selected and named after a primary change, including when its root is off page`, () => {
   const root = peerRoot(source);
@@ -42,7 +43,7 @@ for (const source of ["first_selected", "explicit"] as const) test(`the ${source
 test("a round whose coordinator failed before delegating still offers coordinator retry", () => {
   const at = "2026-12-18T07:04:43.000Z";
   const root: TimelineMessage = { ...peerRoot(), id: "failed-root", status: "failed", attempts: [{ id: "t", epoch: 1, state: "failed", code: "PROVIDER_FAILED", cliError: "401 Unauthorized", unspawned: false, startedAt: at, endedAt: at }], deliveries: [{ participantId: "b", turnId: "t", state: "failed", outputMessageId: null }] };
-  const failed = { id: "ef", rootMessageId: root.id, ownerParticipantId: "b", state: "failed", delegations: [], budget: { calls: 1, maxCalls: 8, elapsedMs: 42510, maxDurationMs: 1800000 }, nonParticipation: [] } as unknown as MessageExecution;
+  const failed = { id: "ef", rootMessageId: root.id, ownerParticipantId: "b", state: "failed", delegations: [], budget: testExecutionBudget(1, 8, 42510, 1800000), nonParticipation: [] } as unknown as MessageExecution;
   const html = display([root], { executions: [failed], history: [root] });
   assert.match(html, /让 B 重试/);
   assert.doesNotMatch(html, /重试这条消息/);
@@ -57,9 +58,9 @@ test("a retried failed round hides the failed attempt and generated retry reques
     text: "请重试上一条请求；上次协调者调用未产出结果。", status: "running",
     deliveries: [{ participantId: "b", turnId: "t2", state: "running", outputMessageId: null }] };
   const failed = { id: "old-exec", rootMessageId: "old-root", ownerParticipantId: "b", state: "failed", delegations: [], retryMessageId: "retry-root",
-    budget: { calls: 1, maxCalls: 8, elapsedMs: 1000, maxDurationMs: 1800000 }, nonParticipation: [] } as unknown as MessageExecution;
+    budget: testExecutionBudget(1, 8, 1000, 1800000), nonParticipation: [] } as unknown as MessageExecution;
   const current = { id: "new-exec", rootMessageId: "retry-root", ownerParticipantId: "b", state: "active", delegations: [],
-    budget: { calls: 1, maxCalls: 8, elapsedMs: 1000, maxDurationMs: 1800000 }, nonParticipation: [] } as unknown as MessageExecution;
+    budget: testExecutionBudget(1, 8, 1000, 1800000), nonParticipation: [] } as unknown as MessageExecution;
   const html = display([root, retry], { executions: [failed, current], history: [root, retry] });
   assert.match(html, /恰斯卡还有其他选择吗？/);
   assert.doesNotMatch(html, /请重试上一条请求/);
@@ -77,7 +78,7 @@ test("a retry that failed before creating an execution keeps its failure reason 
     attempts: [{ id: "t2", epoch: 1, state: "failed", code: "preflight", unspawned: true, startedAt: null, endedAt: at }],
     deliveries: [{ participantId: "b", turnId: "t2", state: "failed", outputMessageId: null }] };
   const failed = { id: "old-exec", rootMessageId: "old-root", ownerParticipantId: "b", state: "failed", delegations: [], retryMessageId: "retry-root",
-    budget: { calls: 1, maxCalls: 8, elapsedMs: 1000, maxDurationMs: 1800000 }, nonParticipation: [] } as unknown as MessageExecution;
+    budget: testExecutionBudget(1, 8, 1000, 1800000), nonParticipation: [] } as unknown as MessageExecution;
   const receipts = new Map<string, any>([["retry-root", { messageId: "retry-root", code: "preflight", reason: "请求在启动前校验失败", attempts: retry.attempts, canRetry: true, nextAction: "retry_unspawned" }]]);
   const html = display([root, retry], { executions: [failed], history: [root, retry], receipts });
   assert.match(html, /恰斯卡还有其他选择吗？/);

@@ -7,6 +7,43 @@ export const ConversationManualCloseSchema = z.strictObject({ requestId: Id, clo
   turnProofs: z.array(z.strictObject({ turnId: Id, evidenceHash: Hash })).max(1000) });
 /** Auto-participation may involve at most this many distinct members besides the coordinator. */
 export const AUTO_PARTICIPATION_MAX_MEMBERS = 4;
+/** Default call budgets for one request. Coordinator work and ordinary member execution use separate buckets. */
+export const EXECUTION_COORDINATOR_CALL_LIMIT = 6;
+export const EXECUTION_MEMBER_CALL_LIMIT = 2;
+/** Automatic member expansion stops here. An explicit user allowance may raise one bucket beyond this value. */
+export const EXECUTION_CALL_SAFETY_CAP = 24;
+
+const CallBudgetBucketFields = {
+  limit: z.number().int().positive(),
+  charged: Revision,
+  reserved: Revision,
+};
+export const CoordinatorCallBudgetSchema = z.strictObject(CallBudgetBucketFields)
+  .refine(bucket => bucket.charged + bucket.reserved <= bucket.limit, "coordinator call budget exceeded");
+export const MemberCallBudgetSchema = z.strictObject({ participantId: Id, ...CallBudgetBucketFields })
+  .refine(bucket => bucket.charged + bucket.reserved <= bucket.limit, "member call budget exceeded");
+export const ConversationExecutionBudgetSchema = z.strictObject({
+  /** Reserved plus charged calls across every bucket. Schedulers use this and maxCalls as an atomic global safety valve. */
+  calls: Revision,
+  maxCalls: z.number().int().positive(),
+  elapsedMs: Revision,
+  maxDurationMs: z.number().int().positive(),
+  /** Wall-clock time is charged up to here, so calls running side by side are charged once. */
+  chargedThrough: z.string().datetime().optional(),
+  /** Coordination-role calls. The role slot survives a coordinator handoff instead of resetting for a new person. */
+  coordinator: CoordinatorCallBudgetSchema.optional(),
+  /** Execution calls, one independent bucket per participant, including a coordinator who takes over an ordinary task. */
+  members: z.array(MemberCallBudgetSchema).min(1).max(64),
+}).superRefine((budget, context) => {
+  const buckets = [...(budget.coordinator ? [budget.coordinator] : []), ...budget.members];
+  const ids = budget.members.map(bucket => bucket.participantId);
+  if (new Set(ids).size !== ids.length) context.addIssue({ code: "custom", path: ["members"], message: "member call buckets must be unique" });
+  const used = buckets.reduce((sum, bucket) => sum + bucket.charged + bucket.reserved, 0);
+  const capacity = buckets.reduce((sum, bucket) => sum + bucket.limit, 0);
+  if (budget.calls !== used) context.addIssue({ code: "custom", path: ["calls"], message: "global calls must equal charged plus reserved bucket calls" });
+  if (budget.maxCalls > capacity) context.addIssue({ code: "custom", path: ["maxCalls"], message: "global call limit cannot exceed bucket capacity" });
+  if (budget.calls > budget.maxCalls) context.addIssue({ code: "custom", path: ["calls"], message: "call budget exceeded" });
+});
 
 export const ConversationPauseCheckpointSchema = z.strictObject({
   turnId: Id, participantId: Id, inputMessageIds: z.array(Id).max(1000), delegationId: Id.optional(), reviewTask: z.boolean().optional(),
@@ -20,9 +57,7 @@ export const ConversationExecutionSchema = z.strictObject({
   /** Audit-only root execution retired by an in-place edit before the provider accepted a prompt. */
   superseded: z.boolean().optional(),
   waitingReason: z.enum(["user", "budget"]).optional(),
-  budget: z.strictObject({ calls: Revision, maxCalls: z.number().int().positive(), elapsedMs: Revision, maxDurationMs: z.number().int().positive(),
-    /** Wall-clock time is charged up to here, so calls running side by side are charged once. */
-    chargedThrough: z.string().datetime().optional() }),
+  budget: ConversationExecutionBudgetSchema,
   files: z.strictObject({ rootId: Id, scopeRevision: Revision,
     evidence: z.array(z.strictObject({ operation: z.string().max(16), path: z.string().max(4096), hash: Hash, passed: z.boolean().optional() })).max(512) }).optional(),
   delegations: z.array(z.strictObject({

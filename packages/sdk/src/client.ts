@@ -41,7 +41,7 @@ export type ConversationCommand = { kind: "permission.set"; permissionMode: Conv
   | { kind: "member.permission.set"; participantId: string; permissionMode: ConversationPermissionMode | null; confirmedFullAccess?: boolean; confirmChanges?: boolean | null }| ({ kind: "send" | "intent.submit"; text: string; participantIds?: string[] } & MessageRoutingOptions) | { kind: "intent.resolve"; messageId: string; decision: "chat" | "work.create" | "retry_classification" | "confirm_control"; participantIds?: string[]; expectedWorkRevision?: number; expectedAuthorityRevision?: number; expectedResultRevision?: number }
   | { kind: "pause" | "resume" | "delete" } | { kind: "title.set"; title: string } | { kind: "retry"; messageId: string; replacement?: { participantId: string; expectedEpoch: number } }
   | { kind: "execution.retryCoordinated"; executionId: string }
-  | { kind: "execution.control"; executionId: string; action: "pause" | "resume" | "cancel"; expectedExecutionRevision: number; text?: string; allowance?: { calls: number; durationMs: number } }
+  | { kind: "execution.control"; executionId: string; action: "pause" | "resume" | "cancel"; expectedExecutionRevision: number; text?: string; allowance?: { calls: number; durationMs: number; target?: { kind: "coordinator" } | { kind: "member"; participantId: string } } }
   | { kind: "message.edit"; messageId: string; text: string } | { kind: "message.cancel"; messageId: string }
   | { kind: "message.revise"; planOnly?: boolean; messageId: string; expectedMessageRevision: number; text: string; participantIds: string[]; attachmentIds: string[]; coordinatorParticipantId?: string; routingVersion: 1 | 2; expectedPrimaryRevision: number; expectedPrimaryCoordination?: boolean; expectedCoordinatorAutoParticipation?: boolean }
   | { kind: "message.deliver"; messageId: string }
@@ -140,7 +140,9 @@ export interface MessageExecution {
   state: "active" | "waiting" | "paused" | "completed" | "failed" | "cancelled";
   waitingReason?: "user" | "budget"; pendingControl?: "pause" | "cancel";
   pauseCheckpoints?: Array<{ turnId: string; participantId: string; inputMessageIds: string[]; delegationId?: string; reviewTask?: boolean; closing?: boolean; disposition?: boolean; continuationMessageId?: string; toolResults?: unknown[] }>;
-  budget: { calls: number; maxCalls: number; elapsedMs: number; maxDurationMs: number };
+  budget: { calls: number; maxCalls: number; elapsedMs: number; maxDurationMs: number;
+    coordinator?: { limit: number; charged: number; reserved: number };
+    members: Array<{ participantId: string; limit: number; charged: number; reserved: number }> };
   retryMessageId?: string; resultMessageId: string | null; closingMessageId: string | null;
   nonParticipation?: Array<{ participantId: string; reason: string; sourceMessageId: string; kind?: "cap" | "dependency" | "review-not-started" | "not-started" | "skipped" }>;
   manualClose?: { requestId: string; closedAt: string; resultUnverified: true; turnProofs: Array<{ turnId: string; evidenceHash: string }> };

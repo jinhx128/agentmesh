@@ -105,7 +105,8 @@ test("plan restrictions follow nested execution retries, but do not leak through
   const message = (id: string, fields: Partial<typeof messages[number]> = {}) => ({ id, sequence: messages.length + 1, text: id, addressedParticipantIds: ["a"], primaryRevision: 0, status: "queued" as const, ...fields });
   const root = message("root", { planOnly: true }), retry = message("retry", { retryOfExecutionId: "original" }), child = message("child", { executionId: "retry-execution" });
   messages.push(root, retry, child);
-  const execution = (id: string, rootMessageId: string) => ({ id, rootMessageId, ownerParticipantId: "a", revision: 0, state: "active" as const, budget: { calls: 0, maxCalls: 8, elapsedMs: 0, maxDurationMs: 300000 }, delegations: [], resultMessageId: null, closingMessageId: null });
+  const execution = (id: string, rootMessageId: string) => ({ id, rootMessageId, ownerParticipantId: "a", revision: 0, state: "active" as const,
+    budget: { calls: 0, maxCalls: 8, elapsedMs: 0, maxDurationMs: 300000, members: [{ participantId: "a", limit: 8, charged: 0, reserved: 0 }] }, delegations: [], resultMessageId: null, closingMessageId: null });
   value.executions = [execution("original", "root"), execution("retry-execution", "retry")];
   assert.equal(isPlanOnlyRequest(value, child), true);
   assert.equal(isPlanOnlyRequest(value, message("execute", { inputMessageIds: ["root"] })), false);

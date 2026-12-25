@@ -5,7 +5,7 @@ import {
   Modal,
   Stack,
 } from "@mantine/core";
-import { useEffect, useState, type ReactElement } from "react";
+import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { useStudioCopy } from "../../app/copy.js";
 import { showStudioError, showStudioSuccess, studioMutationError } from "../../app/mutation-feedback.js";
 import type { StudioCatalogWorkflow } from "../../api/catalog.js";
@@ -23,8 +23,11 @@ import { type TomlSourceMode, TomlRegistrationFields, WorkflowManualFieldsForm }
 
 export function WorkflowLifecyclePanel({
   onCreateWorkflow,
+  renderHeader,
 }: {
   onCreateWorkflow: (request: StudioWorkflowCreateRequest) => Promise<StudioWorkflowLifecycleResponse>;
+  /** Embedded renderers can place the create action in a resource section header owned by the parent page. */
+  renderHeader?: (openCreate: () => void) => ReactNode;
 }): ReactElement {
   const { t } = useStudioCopy();
   const [workflowTomlFile, setWorkflowTomlFile] = useState<File | null>(null);
@@ -96,17 +99,21 @@ export function WorkflowLifecyclePanel({
     }
   }
 
+  const openCreate = () => setCreateModalOpen(true);
+
   return (
     <Stack data-studio-section="react-workflow-lifecycle" gap="sm">
-      <Group justify="flex-end" data-studio-section="workflow-create-entry">
-        <Button
-          type="button"
-          data-studio-section="workflow-create-open"
-          onClick={() => setCreateModalOpen(true)}
-        >
-          {t("createWorkflow")}
-        </Button>
-      </Group>
+      {renderHeader ? renderHeader(openCreate) : (
+        <Group justify="flex-end" data-studio-section="workflow-create-entry">
+          <Button
+            type="button"
+            data-studio-section="workflow-create-open"
+            onClick={openCreate}
+          >
+            {t("createWorkflow")}
+          </Button>
+        </Group>
+      )}
       <Modal
         opened={createModalOpen}
         onClose={() => {

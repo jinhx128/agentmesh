@@ -1,9 +1,9 @@
 /** What one provider call reported.
- * `inputTokens` is the prompt this call held (the context-size reading the UI shows);
- * `spentInputTokens` and `spentOutputTokens`, when present, are what this call consumed,
- * which differs whenever one turn makes several model calls. A spend field that is absent is
- * unknown, never zero. Cache reads and writes are part of the input totals and never added again. */
-export type NativeUsage = { inputTokens: number; cachedTokens?: number; outputTokens?: number; contextWindow?: number; spentInputTokens?: number; spentOutputTokens?: number };
+ * `inputTokens` is the provider-reported input and may aggregate several internal or turn-level model calls.
+ * `contextTokens`, when present, is a provider measurement of one actual prompt and is the only value that may
+ * be shown as current-context occupancy. `spentInputTokens` and `spentOutputTokens` are what the turn consumed.
+ * A spend field that is absent is unknown, never zero. Cache reads and writes are part of input totals and never added again. */
+export type NativeUsage = { inputTokens: number; cachedTokens?: number; outputTokens?: number; contextTokens?: number; contextWindow?: number; spentInputTokens?: number; spentOutputTokens?: number };
 
 /** ACP reports a call's tokens but not the model's window; OpenCode's configured limit fills that in. */
 export function withContextWindow(usage: NativeUsage, model: string, windows?: Record<string, number>): NativeUsage {
@@ -196,14 +196,15 @@ export function claudeCallUsage(call: Record<string, any> | undefined): NativeUs
   const total = call.input_tokens + cached + created;
   if (total <= 0) return undefined;
   const output = finite(call.output_tokens);
-  return { inputTokens: total, ...(cached ? { cachedTokens: cached } : {}), ...(output !== undefined ? { outputTokens: output } : {}) };
+  return { inputTokens: total, contextTokens: total, ...(cached ? { cachedTokens: cached } : {}), ...(output !== undefined ? { outputTokens: output } : {}) };
 }
 
 /** Keep the fullest report seen for one message id. */
 export function noteClaudeCall(calls: Map<string, NativeUsage>, id: string, call: NativeUsage) {
   const before = calls.get(id);
-  calls.set(id, !before ? call : { ...call, inputTokens: Math.max(before.inputTokens, call.inputTokens), ...(call.outputTokens !== undefined || before.outputTokens !== undefined
-    ? { outputTokens: Math.max(before.outputTokens ?? 0, call.outputTokens ?? 0) } : {}) });
+  calls.set(id, !before ? call : { ...call, inputTokens: Math.max(before.inputTokens, call.inputTokens),
+    ...(call.contextTokens !== undefined || before.contextTokens !== undefined ? { contextTokens: Math.max(before.contextTokens ?? 0, call.contextTokens ?? 0) } : {}),
+    ...(call.outputTokens !== undefined || before.outputTokens !== undefined ? { outputTokens: Math.max(before.outputTokens ?? 0, call.outputTokens ?? 0) } : {}) });
 }
 
 /** What `result.usage` of one native Claude turn reported: the prompts of all its calls and, when it says so, its real output. */
@@ -214,15 +215,15 @@ export function claudeResultUsage(usage: Record<string, any> | undefined): Claud
   return { input: usage.input_tokens + (finite(usage.cache_read_input_tokens) ?? 0) + (finite(usage.cache_creation_input_tokens) ?? 0), ...(output !== undefined ? { output } : {}) };
 }
 
-/** What one native Claude turn held and consumed. `inputTokens` stays the largest prompt (the context the member holds);
- * the spend is every call's prompt added up. A streamed message's own output is a partial snapshot, so the output spend
- * comes from the turn's final `result.usage` and is unknown without one. With no assistant message at all the result
- * message is the only report there is, and it still counts. */
+/** What one native Claude turn held and consumed. The latest actual API call supplies the current context, so a lower
+ * prompt after compaction replaces the earlier larger reading. The spend is every call's prompt added up. A streamed
+ * message's own output is a partial snapshot, so the output spend comes from the turn's final `result.usage` and is
+ * unknown without one. With no assistant message at all the result only measures spend, not a current prompt. */
 export function claudeSpend(calls: Map<string, NativeUsage>, result?: ClaudeResult): NativeUsage | undefined {
-  let largest: NativeUsage | undefined, input = 0, output = 0;
-  for (const call of calls.values()) { input += call.inputTokens; output += call.outputTokens ?? 0; if (!largest || call.inputTokens >= largest.inputTokens) largest = call; }
-  if (!largest && !result) return undefined;
-  return { ...(largest ? stripSpend(largest) : { inputTokens: result!.input, ...(result!.output !== undefined ? { outputTokens: result!.output } : {}) }),
+  let latest: NativeUsage | undefined, input = 0, output = 0;
+  for (const call of calls.values()) { input += call.inputTokens; output += call.outputTokens ?? 0; latest = call; }
+  if (!latest && !result) return undefined;
+  return { ...(latest ? stripSpend(latest) : { inputTokens: result!.input, ...(result!.output !== undefined ? { outputTokens: result!.output } : {}) }),
     spentInputTokens: Math.max(input, result?.input ?? 0), ...(result?.output !== undefined ? { spentOutputTokens: Math.max(output, result.output) } : {}) };
 }
 
@@ -232,25 +233,25 @@ export type ClaudeAttempt = { calls: Map<string, NativeUsage>; result?: ClaudeRe
 /** What the whole call consumed: every attempt was paid for, and each is measured by its own `result`. The input is the sum of
  * what is known; the output is known only when every attempt ended with its own result, or the sum would look complete while short. */
 export function claudeTurnSpend(attempts: readonly ClaudeAttempt[]): NativeUsage | undefined {
-  let held: NativeUsage | undefined, input = 0, output = 0, outputKnown = true, any = false;
+  let latest: NativeUsage | undefined, context: NativeUsage | undefined, input = 0, output = 0, outputKnown = true, any = false;
   for (const attempt of attempts) {
     const spent = claudeSpend(attempt.calls, attempt.result);
     if (!spent) { outputKnown = false; continue; }
     any = true; input += spent.spentInputTokens ?? 0;
     if (spent.spentOutputTokens === undefined) outputKnown = false; else output += spent.spentOutputTokens;
-    if (!held || spent.inputTokens >= held.inputTokens) held = spent;
+    latest = spent;
+    if (spent.contextTokens !== undefined) context = spent;
   }
-  if (!any || !held) return undefined;
-  return { ...stripSpend(held), spentInputTokens: input, ...(outputKnown ? { spentOutputTokens: output } : {}) };
+  if (!any || !latest) return undefined;
+  const held = { ...stripSpend(latest), ...(context?.contextTokens !== undefined ? { contextTokens: context.contextTokens } : {}) };
+  return { ...held, spentInputTokens: input, ...(outputKnown ? { spentOutputTokens: output } : {}) };
 }
 
 /* ---------------- OpenCode and Antigravity (ACP) ---------------- */
 
-/** OpenCode and Antigravity report one prompt's usage already summed over its model calls.
- * `inputTokens` and `cachedTokens` keep the meaning the context reading has always had here. The spend is the whole prompt:
- * OpenCode reports the fresh input and the cache apart (`inputTokens` plus `cachedReadTokens` and `cachedWriteTokens`), and
- * `totalTokens` already contains the output, so neither one alone is what the prompt cost. A report without `inputTokens`
- * says nothing about the spend, and guessing it would record a wrong one. */
+/** OpenCode and Antigravity report one prompt's usage already summed over its model calls. That is useful spend,
+ * but it cannot identify the current single-call prompt, so `contextTokens` deliberately stays absent. The spend is
+ * fresh input plus cache reads and writes; `totalTokens` already contains output and is not a prompt reading. */
 export function acpUsage(reported: Record<string, unknown> | undefined): NativeUsage | undefined {
   if (!reported) return undefined;
   const fresh = finite(reported.inputTokens ?? reported.input_tokens), total = finite(reported.totalTokens ?? reported.total_tokens);
@@ -264,9 +265,9 @@ export function acpUsage(reported: Record<string, unknown> | undefined): NativeU
     ...(fresh !== undefined ? { spentInputTokens: fresh + spent + (written ?? 0), ...(output !== undefined ? { spentOutputTokens: output } : {}) } : {}) };
 }
 
-/** A later prompt in the same turn (a declined step is answered with another prompt) adds its spend;
- * the context figures are the latest prompt's. A prompt that reported nothing, or one side that has no
- * output figure, leaves that part of the sum unknown for good, so a short sum never looks complete. */
+/** A later prompt in the same turn (a declined step is answered with another prompt) adds its spend.
+ * A prompt that reported nothing, or one side that has no output figure, leaves that part of the sum unknown for good,
+ * so a short sum never looks complete. Current context remains absent because every ACP report is turn-aggregated. */
 export function addAcpPrompt(total: NativeUsage | undefined, next: NativeUsage | undefined): NativeUsage | undefined {
   const base = next ?? total;
   if (!base) return undefined;
@@ -277,9 +278,9 @@ export function addAcpPrompt(total: NativeUsage | undefined, next: NativeUsage |
 
 /* ---------------- the runner's running view ---------------- */
 
-/** The runner's running view of one call. The context a member holds and what it has consumed are kept apart: a report that
- * carries the larger prompt need not carry the larger spend, so neither may overwrite the other. A report that says the spend
- * is unknown withdraws it for good. */
+/** The runner's running view of one call. Current context, provider input and consumed spend are separate:
+ * an aggregate input report never becomes current context, and a report without `contextTokens` clears any earlier reading.
+ * A report that says the spend is unknown withdraws it for good. */
 export class LiveUsage {
   private held: NativeUsage | undefined;
   private input: number | undefined;
@@ -288,8 +289,9 @@ export class LiveUsage {
 
   accept(report: NativeUsage & { spendUnknown?: boolean }) {
     const { spendUnknown, ...rest } = report, held = stripSpend(rest);
-    // The largest prompt is the context held; a smaller report is an earlier or partial call.
-    if (!this.held || held.inputTokens >= this.held.inputTokens) this.held = { ...this.held, ...held };
+    const inputTokens = this.held && this.held.inputTokens > held.inputTokens ? this.held.inputTokens : held.inputTokens;
+    this.held = { ...this.held, ...held, inputTokens };
+    if (held.contextTokens === undefined) delete this.held.contextTokens;
     if (spendUnknown) { this.revoked = true; this.input = this.output = undefined; return; }
     if (this.revoked) return;
     // Each report carries the whole turn's spend so far, so a later one replaces the earlier, even when a corrected baseline makes it smaller.
@@ -304,9 +306,12 @@ export class LiveUsage {
   }
 }
 
-/** What to store while the call runs: the larger context of what is stored and what is live, and the spend exactly as the live view has it. */
+/** What to store while the call runs: the latest authoritative context signal, the larger provider input snapshot,
+ * and the spend exactly as the live view has it. A live report without context clears a previously stored reading. */
 export function storedUsage(current: NativeUsage | undefined, live: NativeUsage): NativeUsage {
   const held = stripSpend(live), kept = current ? stripSpend(current) : undefined;
-  return { ...(kept && kept.inputTokens > held.inputTokens ? { ...held, ...kept } : { ...kept, ...held }),
+  const merged = { ...(kept && kept.inputTokens > held.inputTokens ? { ...held, ...kept } : { ...kept, ...held }) };
+  if (held.contextTokens === undefined) delete merged.contextTokens; else merged.contextTokens = held.contextTokens;
+  return { ...merged,
     ...(live.spentInputTokens !== undefined ? { spentInputTokens: live.spentInputTokens } : {}), ...(live.spentOutputTokens !== undefined ? { spentOutputTokens: live.spentOutputTokens } : {}) };
 }

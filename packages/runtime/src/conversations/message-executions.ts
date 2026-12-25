@@ -8,6 +8,7 @@ import { messageRevisionReady } from "./message-revisions.js";
 import { canDispatchMessage } from "./dispatch-grants.js";
 import { visibleConversationMessages } from "./context.js";
 import { cancelFailedMessageDelivery, cancelSessionDecisionDelivery, hasPendingSessionDecisionForExecution, pendingSessionDecisionForMessage, resolveSessionDecision, unresolvedSessionDecisions } from "./session-decisions.js";
+import { coordinatorBucket, ensureExecutionCoordinatorBudget, executionBucketHasCapacity, executionCallBucket, executionGlobalLimit, expandExecutionCallBucket, memberBucket, newExecutionCallBudget, reserveExecutionCall, settleExecutionCall, type ExecutionCallBucket } from "./execution-budget.js";
 
 type Turn = NonNullable<Conversation["turns"]>[number];
 type Message = NonNullable<Conversation["transport"]>["messages"][number];
@@ -56,13 +57,13 @@ export function executionReservesClosing(execution: ConversationExecution): bool
 /** A coordinated continuation that cannot run without spending the closing reserve. */
 function coordinatorContinuationBlocked(value: Conversation, execution: ConversationExecution): boolean {
   return !!coordinatedExecutionRoot(value, execution) && executionReservesClosing(execution)
-    && execution.budget.calls >= execution.budget.maxCalls - 1
+    && !executionBucketHasCapacity(execution, coordinatorBucket(), true)
     && (value.transport?.messages ?? []).some(message => message.executionId === execution.id
       && message.id !== execution.closingMessageId && !message.delegationId && !message.senderParticipantId
       && ["queued", "running"].includes(message.status));
 }
 
-export function prepareMessageExecution(value: Conversation, message: Message): boolean {
+export function prepareMessageExecution(value: Conversation, message: Message, participantId?: string): boolean {
   if (!messageRevisionReady(value, message)) return false;
   if (!message.executionId) return true;
   const execution = messageExecution(value, message);
@@ -75,10 +76,18 @@ export function prepareMessageExecution(value: Conversation, message: Message): 
   // closings must defer until those reservations have run.
   const coordinated = !!coordinatedExecutionRoot(value, execution);
   const closing = execution.closingMessageId === message.id;
-  const queued = queuedExecutionRetryCount(value, execution, closing ? [message.id, ...(message.inputMessageIds ?? [])] : message.id);
+  const except = closing ? [message.id, ...(message.inputMessageIds ?? [])] : message.id;
+  const queued = queuedExecutionRetryCount(value, execution, except);
   if (closing && queued > 0) return false;
-  const limit = coordinated && !closing && executionReservesClosing(execution) ? Math.max(0, execution.budget.maxCalls - 1) : execution.budget.maxCalls;
+  const reserveClosing = !closing && executionReservesClosing(execution) && (coordinated || execution.budget.coordinator !== undefined);
+  const limit = executionGlobalLimit(execution, reserveClosing);
   if (execution.budget.calls + queued >= limit) return false;
+  const recipients = participantId ? [participantId] : [...new Set(message.effectiveParticipantIds ?? message.addressedParticipantIds)];
+  if (!recipients.some(recipient => {
+    const bucket = executionCallBucket(value, execution, message, recipient);
+    const bucketQueued = queuedExecutionRetryCount(value, execution, except, bucket);
+    return executionBucketHasCapacity(execution, bucket, reserveClosing, bucketQueued);
+  })) return false;
   return true;
 }
 
@@ -90,13 +99,18 @@ export function claimMessageExecution(value: Conversation, message: Message, par
   if (!execution) {
     if (message.internal || message.executionId) reject("EXECUTION_NOT_FOUND");
     execution = ConversationExecutionSchema.parse({ id: `x-${randomUUID()}`, rootMessageId: message.id, ownerParticipantId: participantId, revision: 0, state: "active",
-      budget: { calls: 0, maxCalls: 8, elapsedMs: 0, maxDurationMs: defaultRequestDurationMs ?? value.requestDurationMs ?? DEFAULT_REQUEST_MS }, delegations: [], resultMessageId: null, closingMessageId: null });
+      budget: newExecutionCallBudget(message, participantId, defaultRequestDurationMs ?? value.requestDurationMs ?? DEFAULT_REQUEST_MS), delegations: [], resultMessageId: null, closingMessageId: null });
     (value.executions ??= []).push(execution);
   }
   if (execution.state !== "active" || execution.pendingControl) reject("EXECUTION_NOT_ACTIVE");
   if (execution.files && execution.files.rootId !== value.executionRootId) reject("EXECUTION_ROOT_CHANGED");
   if (execution.budget.calls >= execution.budget.maxCalls || execution.budget.elapsedMs >= execution.budget.maxDurationMs) reject("EXECUTION_BUDGET_EXHAUSTED");
-  if (message.delegationId && coordinatedExecutionRoot(value, execution) && execution.budget.calls >= execution.budget.maxCalls - 1) reject("EXECUTION_DELEGATION_BUDGET");
+  const coordinated = !!coordinatedExecutionRoot(value, execution);
+  const closing = execution.closingMessageId === message.id;
+  const reserveClosing = !closing && executionReservesClosing(execution) && (coordinated || execution.budget.coordinator !== undefined);
+  const bucket = executionCallBucket(value, execution, message, participantId);
+  if (!executionBucketHasCapacity(execution, bucket, reserveClosing)) reject(message.delegationId ? "EXECUTION_DELEGATION_BUDGET" : "EXECUTION_BUDGET_EXHAUSTED");
+  turn.budgetBucket = bucket.kind;
   const durationLimitMs = durationForTurn(value, execution, message);
   if (!durationLimitMs) reject("EXECUTION_BUDGET_EXHAUSTED");
   turn.durationLimitMs = durationLimitMs;
@@ -106,7 +120,7 @@ export function claimMessageExecution(value: Conversation, message: Message, par
   if (recipient !== participantId || message.delegationId && !edge) reject("EXECUTION_AUTHORITY_CONFLICT");
   if (edge) { turn.delegationId = edge.id; turn.delegationRevision = edge.revision; if (!message.reviewTask) edge.state = "running"; }
   turn.executionId = execution.id; turn.executionRevision = execution.revision; turn.reviewTask = message.reviewTask ?? false;
-  execution.budget.calls++;
+  reserveExecutionCall(execution, turn, executionCallBucket(value, execution, message, participantId));
 }
 
 export function assertMessageExecutionTurn(value: Conversation, turn: Turn): ConversationExecution {
@@ -253,7 +267,6 @@ function applyActions(value: Conversation, execution: ConversationExecution, tur
   const actions = [...(output?.actions ?? []), ...missing];
   if (!actions.length) return 0;
   if (turn.reviewTask || execution.pendingControl) reject("EXECUTION_AUTHORITY_CONFLICT");
-  if (execution.budget.calls >= execution.budget.maxCalls - 1) reject("EXECUTION_DELEGATION_BUDGET");
   const previousClosingId = execution.closingMessageId;
   let applied = 0;
   const next = structuredClone(execution);
@@ -344,6 +357,7 @@ function applyActions(value: Conversation, execution: ConversationExecution, tur
   }
   // Parent waits and explicit dependencies form one graph. Reject cycles before any edge is committed.
   next.participationOmitted = omitted.size ? [...omitted] : undefined;
+  if (next.delegations.length) ensureExecutionCoordinatorBudget(next);
   if (blocked.size) {
     const reasons = new Map((next.nonParticipation ?? []).map(entry => [entry.participantId, entry]));
     for (const [participantId, reason] of blocked) if (!reasons.get(participantId)?.kind) reasons.set(participantId, { participantId, reason, sourceMessageId: outputMessageId, kind: "dependency" });
@@ -361,7 +375,7 @@ function applyActions(value: Conversation, execution: ConversationExecution, tur
   for (const edge of next.delegations) visit(edge.id);
   const preview = { ...value, executions: value.executions!.map(e => e.id === execution.id ? next : e) };
   assertDelegationWaitGraph(preview);
-  execution.delegations = next.delegations; execution.closingMessageId = next.closingMessageId; execution.participationOmitted = next.participationOmitted;
+  execution.budget = next.budget; execution.delegations = next.delegations; execution.closingMessageId = next.closingMessageId; execution.participationOmitted = next.participationOmitted;
   if (previousClosingId && previousClosingId !== execution.closingMessageId) {
     const closingMessage = value.transport?.messages.find(message => message.id === previousClosingId);
     if (closingMessage?.status === "queued") closingMessage.status = "cancelled";
@@ -437,17 +451,19 @@ function applyAutoTitle(value: Conversation, turn: Turn, execution: Conversation
 }
 
 export function settleMessageExecution(value: Conversation, turn: Turn, state: Turn["state"], resultId: string | null, output?: ConversationWorkOutput, toolResults?: unknown[], elapsedMs = 0,
-  interval?: { startedAt?: string | null; endedAt?: string | null; pausedMs?: number }): void {
+  interval?: { startedAt?: string | null; endedAt?: string | null; pausedMs?: number; started?: boolean }): void {
   const execution = messageExecution(value, turn); if (!execution) return;
   const rootCoordinated = coordinatedExecutionRoot(value, execution);
   chargeDuration(execution, elapsedMs, interval?.startedAt, interval?.endedAt, interval?.pausedMs);
+  // A reservation becomes a charge only when the provider actually started. Unknown started calls stay charged;
+  // a preflight result that explicitly reports it never started releases the reservation.
+  settleExecutionCall(execution, turn, interval?.started ?? (state !== "failed" && state !== "cancelled"));
   if (state === "unknown") return;
   // A sibling may already have failed. Persist this call's receipt without accepting late actions.
   if (terminal(execution.state)) { if (execution.pendingControl) settleExecutionControl(value, execution); return; }
   assertMessageExecutionTurn(value, turn);
   if (execution.pendingControl) {
     if (execution.pendingControl === "pause") {
-      if (state === "cancelled" && execution.budget.calls > 0) execution.budget.calls--;
       // Persist the exact participant/step and any confirmed tool receipt before stopping.
       const edge = execution.delegations.find(d => d.id === turn.delegationId);
       const closing = execution.closingMessageId === turn.messageId;
@@ -465,7 +481,6 @@ export function settleMessageExecution(value: Conversation, turn: Turn, state: T
     settleExecutionControl(value, execution); return;
   }
   if (state === "cancelled") {
-    if (execution.budget.calls > 0) execution.budget.calls--;
     const edge = execution.delegations.find(d => d.id === turn.delegationId);
     const closing = execution.closingMessageId === turn.messageId;
     const disposition = execution.dispositionMessageId === turn.messageId;
@@ -537,6 +552,7 @@ export function scheduleMessageExecutions(value: Conversation): boolean {
   if (value.pendingControl) return false;
   let changed = false;
   for (const execution of value.executions ?? []) {
+    let budgetBlocked = false;
     const rootMessage = value.transport?.messages.find(message => message.id === execution.rootMessageId);
     if (!rootMessage || !canDispatchMessage(value, rootMessage)) continue;
     if (execution.state !== "active" || execution.pendingControl) {
@@ -558,6 +574,7 @@ export function scheduleMessageExecutions(value: Conversation): boolean {
     const pendingRootDecision = hasPendingSessionDecisionForExecution(value, execution.id);
     const unfinished = execution.delegations.filter(d => !edgeTerminal(d.state));
     const coordinated = !!coordinatedExecutionRoot(value, execution);
+    const closingBucket = coordinated || execution.budget.coordinator ? coordinatorBucket() : memberBucket(execution.ownerParticipantId);
     // Same reserve rule the claim uses: a coordinated non-closing message that cannot spend the
     // closing call waits for budget instead of leaving the execution active with a stuck queue.
     const blockedContinuation = !unfinished.length && coordinatorContinuationBlocked(value, execution);
@@ -584,9 +601,10 @@ export function scheduleMessageExecutions(value: Conversation): boolean {
       const previous = value.transport!.messages.find(m => m.id === edge.dispatchMessageId);
       if (previous && ["queued", "running", "unknown"].includes(previous.status)) continue;
       if (edge.state === "queued" && previous) continue;
-      if (execution.budget.calls >= execution.budget.maxCalls - 1) { execution.state = "waiting"; execution.waitingReason = "budget"; changed = true; break; }
       const review = edge.state === "reviewing";
       const recipient = review ? edge.reviewerParticipantId! : edge.ownerParticipantId;
+      const reserveClosing = executionReservesClosing(execution) && (coordinated || execution.budget.coordinator !== undefined);
+      if (!executionBucketHasCapacity(execution, memberBucket(recipient), reserveClosing)) { budgetBlocked = true; continue; }
       const inputs = delegationInputs(value, recipient, [...edge.inputMessageIds, ...(edge.resultMessageId ? [edge.resultMessageId] : []), ...dependencies.flatMap(id => {
         const dependency = execution.delegations.find(e => e.id === id)!; return [dependency.resultMessageId, dependency.reviewMessageId].filter((id): id is string => !!id);
       })], execution.rootMessageId, true);
@@ -600,7 +618,8 @@ export function scheduleMessageExecutions(value: Conversation): boolean {
     const noLiveTurns = !value.turns?.some(t => t.executionId === execution.id && ["starting", "running", "unknown"].includes(t.state));
     if (execution.state === "active" && coordinatedExecutionRoot(value, execution) && allTerminal && noLiveTurns && !execution.closingMessageId && !execution.dispositionMessageId) {
       const failed = execution.delegations.filter(edge => edge.state === "failed" && !edge.dispositioned);
-      if (failed.length && execution.budget.calls < execution.budget.maxCalls - 1) {
+      const coordinatorCanDispose = executionBucketHasCapacity(execution, coordinatorBucket(), true);
+      if (failed.length && coordinatorCanDispose) {
         const names = new Map(value.participants.map(p => [p.id, p.name]));
         const evidence = failed.map(edge => {
           const dispatch = value.transport!.messages.find(m => m.id === edge.dispatchMessageId);
@@ -612,17 +631,36 @@ export function scheduleMessageExecutions(value: Conversation): boolean {
           execution.ownerParticipantId, [execution.rootMessageId, ...failed.flatMap(edge => [edge.dispatchMessageId, edge.resultMessageId].filter((id): id is string => !!id))]);
         for (const edge of failed) edge.dispositioned = true;
         changed = true;
-      }
+      } else if (failed.length) budgetBlocked = true;
     }
     if (execution.state === "active" && execution.delegations.length && execution.delegations.every(e => coordinatedExecutionRoot(value, execution) ? edgeTerminal(e.state) : e.state === "done") && !execution.closingMessageId
       && !(execution.dispositionMessageId && ["queued", "running", "unknown"].includes(value.transport!.messages.find(m => m.id === execution.dispositionMessageId)?.status ?? ""))
-      && !value.turns?.some(t => t.executionId === execution.id && ["starting", "running", "unknown"].includes(t.state))) {
+      && !value.turns?.some(t => t.executionId === execution.id && ["starting", "running", "unknown"].includes(t.state))
+      && executionBucketHasCapacity(execution, closingBucket, false)) {
       const memberStates = JSON.stringify(execution.delegations.map(d => ({ participantId: d.ownerParticipantId, assignmentMessageId: d.dispatchMessageId, resultMessageId: d.resultMessageId, state: d.state, code: d.failureCode ?? null })));
       const closingPrompt = autoParticipation(coordinatedExecutionRoot(value, execution))
         ? `根据这条请求的实际参与者已提交结果汇总回复；明确失败、取消及未验证内容，不必逐一列举未参与的候选成员，不能将部分失败说成全部成功。成员状态：${memberStates}`
         : `根据这条请求的各成员已提交结果汇总回复；明确失败、取消、未参与及未验证内容，不能将部分失败说成全部成功。成员状态：${memberStates}`;
       execution.closingMessageId = enqueue(value, execution, closingPrompt, execution.ownerParticipantId,
         [execution.rootMessageId, ...execution.delegations.flatMap(e => [e.resultMessageId, e.reviewMessageId].filter((id): id is string => !!id))]); changed = true;
+    } else if (execution.state === "active" && execution.delegations.length && execution.delegations.every(e => coordinatedExecutionRoot(value, execution) ? edgeTerminal(e.state) : e.state === "done") && !execution.closingMessageId
+      && !value.turns?.some(t => t.executionId === execution.id && ["starting", "running", "unknown"].includes(t.state))) {
+      budgetBlocked = true;
+    }
+    if (execution.state === "active") {
+      for (const queuedMessage of (value.transport?.messages ?? []).filter(message => message.executionId === execution.id && message.status === "queued" && !message.senderParticipantId)) {
+        const recipient = queuedMessage.effectiveParticipantIds?.[0] ?? queuedMessage.addressedParticipantIds[0] ?? execution.ownerParticipantId;
+        const bucket = executionCallBucket(value, execution, queuedMessage, recipient);
+        const closing = execution.closingMessageId === queuedMessage.id;
+        const reserveClosing = !closing && executionReservesClosing(execution) && (coordinated || execution.budget.coordinator !== undefined);
+        if (!executionBucketHasCapacity(execution, bucket, reserveClosing, queuedExecutionRetryCount(value, execution, queuedMessage.id, bucket))) budgetBlocked = true;
+      }
+    }
+    if (budgetBlocked && execution.state === "active"
+      && !value.turns?.some(t => t.executionId === execution.id && ["starting", "running", "unknown"].includes(t.state))
+      && !(value.transport?.messages ?? []).some(message => message.executionId === execution.id && message.status === "queued" && !message.senderParticipantId
+        && prepareMessageExecution(value, message, message.effectiveParticipantIds?.[0] ?? message.addressedParticipantIds[0]))) {
+      execution.state = "waiting"; execution.waitingReason = "budget"; changed = true;
     }
   }
   return changed;
@@ -679,7 +717,7 @@ export function cancelMessageExecutionForRevision(value: Conversation, execution
   settleExecutionControl(value, execution);
 }
 
-export function controlMessageExecution(value: Conversation, executionId: string, action: "pause" | "resume" | "cancel", expectedRevision: number, allowance?: { calls: number; durationMs: number }, reply?: string): void {
+export function controlMessageExecution(value: Conversation, executionId: string, action: "pause" | "resume" | "cancel", expectedRevision: number, allowance?: { calls: number; durationMs: number; target?: ExecutionCallBucket }, reply?: string): void {
   const execution = value.executions?.find(e => e.id === executionId); if (!execution) reject("EXECUTION_NOT_FOUND");
   if (execution.revision !== expectedRevision) reject("EXECUTION_REVISION_CONFLICT");
   if (value.turns?.some(t => t.executionId === executionId && t.state === "unknown")) reject("WAITING_RECONCILE");
@@ -690,7 +728,16 @@ export function controlMessageExecution(value: Conversation, executionId: string
     if (execution.pendingControl) reject("CONTROL_PENDING");
     if (execution.state === "paused" && value.turns?.some(t => t.executionId === executionId && ["starting", "running"].includes(t.state))) reject("CONTROL_PENDING");
     if (execution.state !== "paused" && execution.state !== "waiting") reject("EXECUTION_NOT_PAUSED");
-    if (allowance) { execution.budget.maxCalls += allowance.calls; execution.budget.maxDurationMs += allowance.durationMs; }
+    if (allowance) {
+      if (allowance.calls > 0 && !allowance.target || allowance.calls === 0 && allowance.target) reject("EXECUTION_BUDGET_TARGET_INVALID");
+      if (allowance.target?.kind === "member") {
+        const targetParticipantId = allowance.target.participantId;
+        if (!execution.budget.members.some(bucket => bucket.participantId === targetParticipantId)
+          && !value.participants.some(participant => participant.id === targetParticipantId)) reject("EXECUTION_BUDGET_TARGET_INVALID");
+      }
+      if (allowance.calls > 0 && expandExecutionCallBucket(execution, allowance.calls, allowance.target) === "missing") reject("EXECUTION_BUDGET_TARGET_INVALID");
+      execution.budget.maxDurationMs += allowance.durationMs;
+    }
     if (execution.budget.calls >= execution.budget.maxCalls || execution.budget.elapsedMs >= execution.budget.maxDurationMs) reject("EXECUTION_BUDGET_EXHAUSTED");
     if (execution.state === "paused" && execution.suspendedState === "waiting" && execution.waitingReason === "user") {
       execution.state = "waiting"; execution.revision++; delete execution.suspendedState; return;
@@ -831,10 +878,14 @@ export function executionRetryBlocked(value: Conversation, message: Message, kno
   const retryChild = !!edge && edge.state === "failed" && !!coordinatedExecutionRoot(value, execution);
   if (execution.state !== "failed" && !(retryChild && execution.state === "active")) return true;
   if (execution.budget.calls >= execution.budget.maxCalls || execution.budget.elapsedMs >= execution.budget.maxDurationMs) return true;
+  const retryBucket = executionCallBucket(value, execution, message, message.effectiveParticipantIds?.[0] ?? message.addressedParticipantIds[0] ?? execution.ownerParticipantId);
+  const retryReservesClosing = message.id !== execution.closingMessageId && executionReservesClosing(execution)
+    && (!!coordinatedExecutionRoot(value, execution) || execution.budget.coordinator !== undefined);
+  if (!executionBucketHasCapacity(execution, retryBucket, retryReservesClosing,
+    queuedExecutionRetryCount(value, execution, message.id, retryBucket))) return true;
   if (retryChild) {
     const excluded = execution.dispositionMessageId ? [message.id, execution.dispositionMessageId] : [message.id];
-    if (execution.budget.calls + queuedExecutionRetryCount(value, execution, excluded) >= execution.budget.maxCalls - 1
-      || !durationForTurn(value, execution, message)) return true;
+    if (!durationForTurn(value, execution, message)) return true;
     if (execution.closingMessageId) {
       const closing = value.transport?.messages.find(item => item.id === execution.closingMessageId);
       const attempt = closing?.attempts?.at(-1);
@@ -849,10 +900,16 @@ export function executionRetryBlocked(value: Conversation, message: Message, kno
 }
 
 /** Accepted coordinated child retries that are queued but have not been charged a call yet. */
-export function queuedExecutionRetryCount(value: Conversation, execution: ConversationExecution, exceptIds: string | string[] = []): number {
+export function queuedExecutionRetryCount(value: Conversation, execution: ConversationExecution, exceptIds: string | string[] = [], bucket?: ReturnType<typeof executionCallBucket>): number {
   const except = new Set(Array.isArray(exceptIds) ? exceptIds : [exceptIds]);
   return (value.transport?.messages ?? []).filter(item => item.executionId === execution.id && item.id !== execution.closingMessageId
-    && !except.has(item.id) && !item.senderParticipantId && item.status === "queued" && (item.attempts?.length ?? 0) > 0).length;
+    && !except.has(item.id) && !item.senderParticipantId && item.status === "queued" && (item.attempts?.length ?? 0) > 0
+    && (!bucket || (() => {
+      const recipient = item.effectiveParticipantIds?.[0] ?? item.addressedParticipantIds[0] ?? execution.ownerParticipantId;
+      const actual = executionCallBucket(value, execution, item, recipient);
+      if (actual.kind !== bucket.kind) return false;
+      return actual.kind === "coordinator" || bucket.kind === "member" && actual.participantId === bucket.participantId;
+    })())).length;
 }
 
 /** Accepted work retries that are queued but have not been charged a call yet. */
@@ -935,8 +992,13 @@ export function retryMessageExecution(value: Conversation, message: Message, exe
     if (execution.pendingControl || (execution.state !== "failed" && !(retryChild && execution.state === "active"))) reject("EXECUTION_RETRY_UNSAFE");
     if (plainExecutionRetryBlocked(value, message, execution)) reject("EXECUTION_RETRY_UNSAFE");
     if (execution.budget.calls >= execution.budget.maxCalls || execution.budget.elapsedMs >= execution.budget.maxDurationMs) reject("EXECUTION_BUDGET_EXHAUSTED");
-    if (retryChild && (execution.budget.calls + queuedExecutionRetryCount(value, execution, execution.dispositionMessageId ? [message.id, execution.dispositionMessageId] : message.id) >= execution.budget.maxCalls - 1
-      || !durationForTurn(value, execution, message))) reject("EXECUTION_BUDGET_EXHAUSTED");
+    const retryBucket = executionCallBucket(value, execution, message, message.effectiveParticipantIds?.[0] ?? message.addressedParticipantIds[0] ?? execution.ownerParticipantId);
+    const retryReserveClosing = message.id !== execution.closingMessageId && executionReservesClosing(execution)
+      && (coordinated || execution.budget.coordinator !== undefined);
+    const retryExcept = execution.dispositionMessageId ? [message.id, execution.dispositionMessageId] : message.id;
+    if (!executionBucketHasCapacity(execution, retryBucket, retryReserveClosing,
+      queuedExecutionRetryCount(value, execution, retryExcept, retryBucket))) reject("EXECUTION_BUDGET_EXHAUSTED");
+    if (retryChild && !durationForTurn(value, execution, message)) reject("EXECUTION_BUDGET_EXHAUSTED");
     if (edge && edge.state === "failed" && edge.dispatchMessageId === message.id) {
       if (coordinated && execution.closingMessageId) {
         const closing = value.transport?.messages.find(m => m.id === execution.closingMessageId);

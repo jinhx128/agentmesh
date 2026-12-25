@@ -26,10 +26,11 @@ type DesktopAutoUpdatePreferenceState = NonNullable<import("../settings/Settings
 
 const SETTINGS_HEADERS: Record<SettingsTabId, { title: string; subtitle: string }> = {
   general: { title: "通用", subtitle: "配置界面显示、会话默认值和权限模式等常用偏好。" },
-  resources: { title: "资源", subtitle: "管理 Agents、Workflows、Presets 和 MCP 服务。" },
+  agents: { title: "Agents", subtitle: "管理可用于会话的 Agent 成员预设。" },
+  resources: { title: "资源", subtitle: "管理工作流和 MCP 服务。" },
   advanced: { title: "高级", subtitle: "配置用户默认值、阶段默认 Agent 和 Fallback 设置。" },
   about: { title: "关于", subtitle: "查看版本信息、更新和桌面端设置。" },
-  skills: { title: "Agent Skill", subtitle: "检查各 CLI 环境并安装或修复 Agent Skill。" },
+  skills: { title: "Skill 集成", subtitle: "管理各 Agent 应用的 CLI 接入、AgentMesh Skill 安装与生效状态。" },
   manual: { title: "使用手册", subtitle: "工作空间、会话与团队、运行记录、退出与恢复的使用说明。" },
 };
 
@@ -172,7 +173,7 @@ export function WorkspaceSettingsView({ client: providedClient, initialCli, init
   };
   const installSkills = async (request: { targets: AgentMeshSkillTarget[]; force: boolean }) => {
     const result = await installAgentSkills(client, request);
-    requireStudioMutationSuccess(result, "Agent Skill 安装失败");
+    requireStudioMutationSuccess(result, "AgentMesh Skill 安装失败");
     if (result.ok && "skills" in result.payload) {
       setIntegrationsState({ status: "ready", report: result.payload, skillResult: result.payload });
       const failed = result.payload.installed_targets.filter(target => !target.ok);

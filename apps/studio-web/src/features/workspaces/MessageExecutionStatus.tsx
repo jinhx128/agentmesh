@@ -9,6 +9,7 @@ import { ChevronIcon } from "./WorkspaceIcons.js";
 import { formatElapsed } from "./elapsed.js";
 import { RoundActivity, RoundActivityList, type RoundLog } from "./RoundActivity.js";
 import { useReplyFocus } from "./ReplyFocus.js";
+import { executionBudgetExpansion, executionBudgetLabel } from "./execution-budget.js";
 
 export function executionStatusLabel(execution: MessageExecution): string {
   if (execution.manualClose) return "已结束 · 结果未核实";
@@ -107,6 +108,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
   const frozen = !!conversation.pendingControl || conversation.state !== "active" || !!conversation.transport?.queue.frozen;
   const needsReply = execution.state === "waiting" && execution.waitingReason === "user";
   const member = (id: string) => conversation.participants.find(p => p.id === id)?.name ?? "已退出成员";
+  const participantNames = new Map(conversation.participants.map(participant => [participant.id, participant.name]));
   const findMessage = (id?: string | null) => id ? messages?.get(id) ?? conversation.transport?.messages.find(m => m.id === id) : undefined;
   const source = findMessage(execution.rootMessageId);
   const closing = findMessage(execution.closingMessageId);
@@ -210,17 +212,21 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     catch (failure) { setError(conversationErrorMessage(failure)); }
     finally { setBusy(false); }
   };
-  // What a budget wait ran out of; a coordinated request also keeps one call and some time for its summary.
+  const allMessages = [...(messages?.values() ?? []), ...(conversation.transport?.messages ?? [])];
+  const budgetExpansion = execution.waitingReason === "budget" ? executionBudgetExpansion(execution, participantNames, allMessages) : undefined;
+  const budgetLabel = executionBudgetLabel(execution, participantNames);
+  // What a budget wait ran out of. A call allowance expands one explicit role or member bucket.
   const shortOf = (() => {
-    const calls = execution.budget.calls >= execution.budget.maxCalls - 1, time = execution.budget.maxDurationMs - execution.budget.elapsedMs < 60000;
-    return calls || time ? { calls, time } : { calls: true, time: true };
+    const calls = !!budgetExpansion, time = execution.budget.maxDurationMs - execution.budget.elapsedMs < 60000;
+    return { calls, time, expansion: budgetExpansion };
   })();
   const resume = async () => {
     setBusy(true); setError(undefined);
     try {
       await onCommand({ kind: "execution.control", executionId: execution.id, action: "resume", expectedExecutionRevision: execution.revision,
         ...(needsReply && reply.trim() ? { text: reply.trim() } : {}),
-        ...(execution.waitingReason === "budget" ? { allowance: { calls: shortOf.calls ? 8 : 0, durationMs: shortOf.time ? 300000 : 0 } } : {}) });
+        ...(execution.waitingReason === "budget" ? { allowance: { calls: shortOf.expansion?.calls ?? 0, durationMs: shortOf.time ? 300000 : 0,
+          ...(shortOf.expansion ? { target: shortOf.expansion.target } : {}) } } : {}) });
       setReply("");
     } catch (failure) {
       const code = failure instanceof Error ? failure.message : "";
@@ -276,7 +282,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
         <Button size="xs" color="dark" radius="md" loading={busy} disabled={frozen || !!execution.pendingControl} onClick={() => void resume()}>{reply.trim() ? "回复并继续" : "继续"}</Button>
       </div>
     </div> : (headline || !terminal) && <Group gap="xs" justify="center">{headline && <span>{headline}</span>}
-      {!terminal && execution.state !== "active" && execution.waitingReason === "budget" && <button type="button" className="text-action" disabled={frozen || !!execution.pendingControl || busy} onClick={() => void resume()}>{`再加${[shortOf.calls && " 8 次调用", shortOf.time && " 5 分钟"].filter(Boolean).join(" 和")}并继续`}</button>}
+      {!terminal && execution.state !== "active" && execution.waitingReason === "budget" && <button type="button" className="text-action" disabled={frozen || !!execution.pendingControl || busy} onClick={() => void resume()}>{`再加${[shortOf.expansion && ` ${shortOf.expansion.calls} 次给${shortOf.expansion.label}`, shortOf.time && " 5 分钟"].filter(Boolean).join(" 和")}并继续`}</button>}
     </Group>}
     {showNotice && <div className="message-session-notice"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg><span>{notice}</span></div>}
     <SessionDecisionPrompts decisions={sessionDecisions} conversation={conversation} onCommand={onCommand} messages={messages} superseded={superseded}/>
@@ -315,7 +321,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     })}{missing.filter(item => !execution.delegations.some(step => step.ownerParticipantId === item.participantId)).map(item => <li key={item.participantId}>{member(item.participantId)} · 未参与：{item.reason}</li>)}</ul>}
     {compactFailure && notice && !(failureCode === "PROVIDER_RESPONSE_INVALID" && detailId && renderEvidence) && <p>{notice}</p>}
     {detailId && renderEvidence?.(detailId, readOnly, reasonShown)}
-    <Text size="xs" title={execution.id}>已用 {execution.budget.calls}/{execution.budget.maxCalls} 次调用 · 本轮参与 {involvedCount} 人{independentRound ? "（主 Agent 直接完成）" : ""}{skippedCount ? ` · 跳过 ${skippedCount} 人` : ""} · 本轮用时 {formatElapsed(execution.budget.elapsedMs)}</Text></div>}
+    <Text size="xs" title={execution.id}>{budgetLabel} · 本轮参与 {involvedCount} 人{independentRound ? "（主 Agent 直接完成）" : ""}{skippedCount ? ` · 跳过 ${skippedCount} 人` : ""} · 本轮用时 {formatElapsed(execution.budget.elapsedMs)}</Text></div>}
     {error && <Alert color="orange">{error}</Alert>}
   </div>;
 }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testExecutionBudget } from "./helpers/execution-budget.js";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -330,7 +331,7 @@ test("the coordinator is told who can look things up online and to let them sear
     participants: [{ id: "g", name: "gpt", enabled: true, toolId: "codex-cli" }, { id: "c", name: "claude", enabled: true, toolId: "claude-code-cli", commandNetwork: true },
       { id: "o", name: "glm", enabled: true, toolId: "opencode-cli", commandNetwork: false }],
     transport: { queue: { frozen: false }, messages: [root], events: [] }, historyGrants: [],
-    executions: [{ id: "x", rootMessageId: "root", ownerParticipantId: "g", revision: 1, state: "active", budget: { calls: 1, maxCalls: 8, elapsedMs: 0, maxDurationMs: 1800000 }, delegations: [], resultMessageId: null, closingMessageId: null }] };
+    executions: [{ id: "x", rootMessageId: "root", ownerParticipantId: "g", revision: 1, state: "active", budget: testExecutionBudget(1, 8, 0, 1800000), delegations: [], resultMessageId: null, closingMessageId: null }] };
   const turn: any = { id: "t", messageId: "root", participantId: "g", executionId: "x", permissionMode: "read-only", profile: { toolId: "codex-cli" } };
   let text: string;
   try { text = conversationPrompt(value, turn, conversationContext(value, "g", 128 * 1024, "root")); } catch (error) { return assert.fail(String(error)); }
@@ -535,6 +536,15 @@ test("the Codex worker measures a turn from the baseline, whichever order Codex 
   assert.deepEqual(spent(split), [undefined, 400, undefined, undefined], split.run.stderr);
 });
 
+test("the Codex worker only publishes current context for a standalone response", () => {
+  const standalone = codexWorker("fresh", { after: [turnStarted, codexReport("t1", 400, 400, 40)] });
+  assert.equal(standalone.outcome?.usage?.contextTokens, 400, standalone.run.stderr);
+  const webSearch = { method: "item/started", params: { threadId: "thread-12345678", turnId: "t1", item: { type: "webSearch", id: "w1", query: "news" } } };
+  const aggregate = codexWorker("fresh", { after: [turnStarted, webSearch, codexReport("t1", 210000, 210000, 300)] });
+  assert.equal(aggregate.outcome?.usage?.inputTokens, 210000, aggregate.run.stderr);
+  assert.equal(aggregate.outcome?.usage?.contextTokens, undefined, "server-side search usage is aggregate and never current context");
+});
+
 test("the Codex worker keeps a report's owner when turn/started has no id, takes a baseline that arrives late, and withdraws a spend the moment it stops being measurable", () => {
   const spent = (result: ReturnType<typeof codexWorker>) => [result.outcome?.failure, result.outcome?.usage?.inputTokens, result.outcome?.usage?.spentInputTokens, result.outcome?.usage?.spentOutputTokens];
   const old = codexReport("t0", 90, 100, 10);
@@ -620,7 +630,7 @@ test("the Codex worker follows the latest report and refuses a baseline the turn
   assert.deepEqual(spent(merged), [undefined, 150, undefined, undefined], merged.run.stderr);
 });
 
-test("Claude spend adds each API call once, keeps the largest prompt as context, and measures each attempt of a retried turn on its own", () => {
+test("Claude spend adds each API call once, keeps the latest prompt as context, and measures each attempt of a retried turn on its own", () => {
   const call = (id: string, input: number, cacheRead: number, cacheWrite: number, output: number) => ({ id, usage: { input_tokens: input, cache_read_input_tokens: cacheRead, cache_creation_input_tokens: cacheWrite, output_tokens: output } });
   const calls = new Map<string, NativeUsage>();
   // One message streams as several content blocks that repeat the same usage.
@@ -629,7 +639,12 @@ test("Claude spend adds each API call once, keeps the largest prompt as context,
   }
   const first = { calls, result: claudeResultUsage({ input_tokens: 500, cache_read_input_tokens: 45000, cache_creation_input_tokens: 1500, output_tokens: 126 }) };
   const turn = claudeTurnSpend([first]);
-  assert.deepEqual([turn?.inputTokens, turn?.spentInputTokens, turn?.spentOutputTokens], [25700, 47000, 126], "context is the largest prompt; spend is both calls; output comes from the turn's own total");
+  assert.deepEqual([turn?.inputTokens, turn?.contextTokens, turn?.spentInputTokens, turn?.spentOutputTokens], [25700, 25700, 47000, 126], "context is the latest prompt; spend is both calls; output comes from the turn's own total");
+  const compacted = new Map<string, NativeUsage>();
+  noteClaudeCall(compacted, "before", claudeCallUsage(call("before", 30000, 0, 0, 5).usage)!);
+  noteClaudeCall(compacted, "after", claudeCallUsage(call("after", 12000, 0, 0, 4).usage)!);
+  const afterCompaction = claudeTurnSpend([{ calls: compacted, result: claudeResultUsage({ input_tokens: 42000, output_tokens: 9 }) }]);
+  assert.deepEqual([afterCompaction?.contextTokens, afterCompaction?.spentInputTokens], [12000, 42000], "a smaller post-compaction prompt replaces the old context");
   assert.equal(claudeCallUsage({ input_tokens: 0 }), undefined, "an empty report is partial, not a zero spend");
   // The empty-reply retry is a second native turn with its own calls and its own result; both were paid for.
   const retryCalls = new Map<string, NativeUsage>(); noteClaudeCall(retryCalls, "retry", claudeCallUsage(call("retry", 100, 26000, 0, 4).usage)!);
@@ -650,15 +665,17 @@ test("Claude spend adds each API call once, keeps the largest prompt as context,
   assert.equal(claudeTurnSpend([{ calls: new Map() }]), undefined);
 });
 
-test("ACP spend is each prompt's already-summed usage, added across a declined step's follow-up", () => {
+test("ACP usage records turn spend but never claims an aggregate prompt is current context", () => {
   // Real OpenCode turn (opencode.db, seq 456-558): input 144751 + cache.read 2321024 + output 4190. OpenCode reports the fresh input and the cache apart.
   const first = acpUsage({ inputTokens: 144751, cachedReadTokens: 2321024, cachedWriteTokens: 0, outputTokens: 4190, totalTokens: 2469965 });
   assert.deepEqual([first?.inputTokens, first?.cachedTokens, first?.spentInputTokens, first?.spentOutputTokens], [144751, 2321024, 2465775, 4190],
-    "the context keeps the fresh input it always showed; the spend is fresh input plus the cache, and totalTokens (which holds the output) is never the input");
+    "provider input and spend stay available, and totalTokens (which holds the output) is never the input");
+  assert.equal(first?.contextTokens, undefined);
   assert.equal(acpUsage({ inputTokens: 10, cachedReadTokens: 5, cachedWriteTokens: 3 })?.spentInputTokens, 18);
   assert.deepEqual(acpUsage({ totalTokens: 15, outputTokens: 5 }), { inputTokens: 15, outputTokens: 5 }, "a report with only a total still shows the context it always did, and says nothing about what the input cost");
   const total = addAcpPrompt(first, acpUsage({ input_tokens: 150000, output_tokens: 600 }));
-  assert.deepEqual([total?.inputTokens, total?.spentInputTokens, total?.spentOutputTokens], [150000, 2615775, 4790], "the context is the latest prompt, the spend is both");
+  assert.deepEqual([total?.inputTokens, total?.spentInputTokens, total?.spentOutputTokens], [150000, 2615775, 4790], "provider input follows the latest report while spend adds both prompts");
+  assert.equal(total?.contextTokens, undefined, "adding ACP prompts never invents a single-call context reading");
   assert.equal(acpUsage(undefined), undefined);
   // A follow-up prompt that reported nothing leaves the sum short, so the spend becomes unknown rather than looking complete.
   const short = addAcpPrompt(first, undefined);
@@ -667,10 +684,10 @@ test("ACP spend is each prompt's already-summed usage, added across a declined s
   assert.deepEqual([noOutput?.spentInputTokens, noOutput?.spentOutputTokens], [2465875, undefined], "a missing output on either prompt leaves the output total unknown");
 });
 
-test("a worker's spend survives the outcome line, and a turn that reported none stays unknown", () => {
+test("a worker's spend and current context survive the outcome line, and a turn that reported none stays unknown", () => {
   const lines = (...rows: unknown[]) => rows.map(row => JSON.stringify(row)).join("\n");
-  const done = nativeOutcome("claude-code-cli", lines({ event: "agentmesh.outcome", text: "ok", tools: [], usage: { inputTokens: 100, spentInputTokens: 300, spentOutputTokens: 7, contextWindow: 1000, extra: 1 } }));
-  assert.deepEqual(done.usage, { inputTokens: 100, contextWindow: 1000, spentInputTokens: 300, spentOutputTokens: 7 });
+  const done = nativeOutcome("claude-code-cli", lines({ event: "agentmesh.outcome", text: "ok", tools: [], usage: { inputTokens: 100, contextTokens: 90, spentInputTokens: 300, spentOutputTokens: 7, contextWindow: 1000, extra: 1 } }));
+  assert.deepEqual(done.usage, { inputTokens: 100, contextTokens: 90, contextWindow: 1000, spentInputTokens: 300, spentOutputTokens: 7 });
   assert.equal(nativeOutcome("codex-cli", lines({ event: "agentmesh.outcome", text: "ok", tools: [], usage: { inputTokens: 100 } })).usage?.spentInputTokens, undefined);
 });
 
@@ -689,6 +706,12 @@ test("the runner's live usage keeps context and spend apart, and a withdrawn spe
   live.accept({ inputTokens: 800, spentInputTokens: 5000, spentOutputTokens: 9 });
   assert.deepEqual([live.value, live.context], [{ inputTokens: 800 }, { inputTokens: 800 }], "once withdrawn the spend stays withdrawn");
   assert.deepEqual(storedUsage({ inputTokens: 700, spentInputTokens: 900, spentOutputTokens: 20 }, live.value!), { inputTokens: 800 }, "what was stored while the spend was still believed is removed");
+  const contextual = new LiveUsage();
+  contextual.accept({ inputTokens: 500, contextTokens: 480, spentInputTokens: 100, spentOutputTokens: 4 });
+  assert.equal(storedUsage(undefined, contextual.value!).contextTokens, 480);
+  contextual.accept({ inputTokens: 520, spentInputTokens: 120, spentOutputTokens: 8 });
+  assert.equal(contextual.value?.contextTokens, undefined, "a later aggregate report clears current context");
+  assert.equal(storedUsage({ inputTokens: 500, contextTokens: 480 }, contextual.value!).contextTokens, undefined, "stale context is not carried forward");
 });
 
 test("the live spend follows the meter's corrections instead of keeping the largest figure it has seen", () => {
@@ -720,7 +743,7 @@ test("the live spend follows the meter's corrections instead of keeping the larg
 
 test("the stored usage keeps accepting data written before the spend fields, and reads the new ones", () => {
   const schema = ConversationTurnSchema.shape.usage.unwrap();
-  assert.ok(schema.safeParse({ inputTokens: 5, cachedTokens: 2, outputTokens: 1, contextWindow: 10 }).success, "new reader, old data");
+  assert.ok(schema.safeParse({ inputTokens: 5, cachedTokens: 2, outputTokens: 1, contextTokens: 4, contextWindow: 10 }).success, "new reader, old data");
   assert.ok(schema.safeParse({ inputTokens: 5, spentInputTokens: 9, spentOutputTokens: 2 }).success, "new reader, new data");
   assert.ok(!schema.safeParse({ inputTokens: 5, spentInputTokens: -1 }).success);
   // The old reader's schema was strict, so it rejects the new keys: rolling back after new data is written cannot read it.

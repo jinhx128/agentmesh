@@ -56,7 +56,8 @@ await client.controlExecution(workspace.id, created.conversationId,
   { executionId: execution.id, action: "pause", expectedExecutionRevision: execution.revision },
   "pause-message-1", current.revision);
 // Resume with fresh conversation/execution revisions. Budget is never reset.
-// An exhausted request needs an explicit allowance: { calls: 8, durationMs: 300000 }.
+// An exhausted request needs an explicit allowance that names the role/member bucket:
+// { calls: 2, durationMs: 300000, target: { kind: "member", participantId: "..." } }.
 ```
 
 An unresolved legacy classification can be explicitly delivered to its original

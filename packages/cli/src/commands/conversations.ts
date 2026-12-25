@@ -10,7 +10,7 @@ export async function conversationsCommand(args: string[]): Promise<number> {
   const flags: Record<string, string[]> = { upload: ["--file", "--workspace-id", "--permissions-file", "--request-id", "--mime-type"], probe: ["--file"], capability: ["--file"], create: ["--file", "--request-id"], list: ["--workspace-id"], show: ["--workspace-id"], status: ["--workspace-id"], command: ["--file", "--workspace-id", "--request-id", "--expected-revision"], invite: ["--file", "--workspace-id", "--request-id", "--expected-revision"],
     send: ["--workspace-id", "--text", "--request-id", "--participant-id", "--coordinator-id", "--expected-primary-revision", "--intent", "--plan-only"], events: ["--workspace-id", "--after", "--limit", "--follow"],
     pause: ["--workspace-id", "--request-id", "--expected-revision"], resume: ["--workspace-id", "--request-id", "--expected-revision"],
-    execution: ["--workspace-id", "--request-id", "--expected-revision", "--execution-id", "--execution-revision", "--action", "--add-calls", "--add-duration-ms"],
+    execution: ["--workspace-id", "--request-id", "--expected-revision", "--execution-id", "--execution-revision", "--action", "--add-calls", "--add-duration-ms", "--add-calls-target"],
     close: ["--workspace-id", "--request-id", "--expected-revision", "--execution-id", "--work-item-id", "--request-revision"],
     delete: ["--workspace-id", "--request-id", "--expected-revision"] };
   let invalid = !Object.hasOwn(flags, operation);
@@ -43,14 +43,15 @@ export async function conversationsCommand(args: string[]): Promise<number> {
     console.error("controls require --expected-revision <nonnegative integer>"); return 2;
   }
   const executionId = optionValue(rest, "--execution-id"), action = optionValue(rest, "--action"), executionRevision = Number(optionValue(rest, "--execution-revision"));
-  const addCalls = optionValue(rest, "--add-calls"), addDuration = optionValue(rest, "--add-duration-ms");
+  const addCalls = optionValue(rest, "--add-calls"), addDuration = optionValue(rest, "--add-duration-ms"), addCallsTarget = optionValue(rest, "--add-calls-target");
   const replyText = operation === "execution" ? optionValue(rest, "--text") : undefined;
   if (replyText !== undefined && (action !== "resume" || !replyText.trim())) { console.error("execution --text requires resume and a nonempty reply to a request waiting for the user"); return 2; }
   const workItemId = optionValue(rest, "--work-item-id"), requestRevision = Number(optionValue(rest, "--request-revision"));
   if (operation === "close" && (!!executionId === !!workItemId || !Number.isSafeInteger(requestRevision) || requestRevision < 0)) { console.error("close requires one --execution-id or --work-item-id, --request-revision and --expected-revision; it ends the whole request with unverified results"); return 2; }
   if (operation === "execution" && (!executionId || !["pause", "resume", "cancel"].includes(action ?? "") || !Number.isSafeInteger(executionRevision) || executionRevision < 0
-    || (addCalls !== undefined || addDuration !== undefined) && (action !== "resume" || !Number.isSafeInteger(Number(addCalls)) || Number(addCalls) < 1 || Number(addCalls) > 32 || !Number.isSafeInteger(Number(addDuration)) || Number(addDuration) < 1000 || Number(addDuration) > 1800000))) {
-    console.error("execution requires --execution-id, --execution-revision and --action pause|resume|cancel; a resume allowance requires --add-calls 1..32 and --add-duration-ms 1000..1800000"); return 2;
+    || (addCalls !== undefined || addDuration !== undefined || addCallsTarget !== undefined) && (action !== "resume" || !Number.isSafeInteger(Number(addCalls)) || Number(addCalls) < 1 || Number(addCalls) > 32 || !Number.isSafeInteger(Number(addDuration)) || Number(addDuration) < 1000 || Number(addDuration) > 1800000
+      || addCalls !== undefined && !addCallsTarget?.trim() || addCalls === undefined && addCallsTarget !== undefined))) {
+    console.error("execution requires --execution-id, --execution-revision and --action pause|resume|cancel; a resume allowance requires --add-calls 1..32, --add-calls-target coordinator|<participant-id> and --add-duration-ms 1000..1800000"); return 2;
   }
   const client = new ConversationClient(await ensureAppRuntime({ directory: process.env.AGENTMESH_RUNTIME_DIRECTORY }), "cli");
   let result: unknown;
@@ -68,7 +69,8 @@ export async function conversationsCommand(args: string[]): Promise<number> {
   else if (operation === "close") result = await client.command(workspaceId!, conversationId, { kind: "request.close", expectedRequestRevision: requestRevision, ...(executionId ? { executionId } : { workItemId: workItemId! }) }, requestId, revision);
   else if (operation === "execution") result = await client.controlExecution(workspaceId!, conversationId, { executionId: executionId!, action: action as "pause" | "resume" | "cancel", expectedExecutionRevision: executionRevision,
     ...(replyText !== undefined ? { text: replyText } : {}),
-    ...(addCalls !== undefined ? { allowance: { calls: Number(addCalls), durationMs: Number(addDuration) } } : {}) }, requestId, revision!);
+    ...(addCalls !== undefined ? { allowance: { calls: Number(addCalls), durationMs: Number(addDuration),
+      ...(addCallsTarget?.trim() ? { target: addCallsTarget.trim() === "coordinator" ? { kind: "coordinator" as const } : { kind: "member" as const, participantId: addCallsTarget.trim() } } : {}) } } : {}) }, requestId, revision!);
   else if (operation === "send") result = rest.includes("--intent")
     ? await client.submitIntent(workspaceId!, conversationId, optionValue(rest, "--text")!, requestId, selected.length ? selected : undefined, (await client.show(workspaceId!, conversationId)).revision, { ...(rest.includes("--plan-only") ? { planOnly: true } : {}), routingVersion: 2, coordinatorParticipantId: optionValue(rest, "--coordinator-id"), expectedPrimaryRevision: primaryRevision })
     : await client.send(workspaceId!, conversationId, optionValue(rest, "--text")!, requestId, selected.length ? selected : undefined, { ...(rest.includes("--plan-only") ? { planOnly: true } : {}), routingVersion: 2, coordinatorParticipantId: optionValue(rest, "--coordinator-id"), expectedPrimaryRevision: primaryRevision });

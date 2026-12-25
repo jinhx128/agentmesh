@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testExecutionBudget } from "./helpers/execution-budget.js";
 import { test } from "node:test";
 import { spawn } from "node:child_process";
 import path from "node:path";
@@ -43,7 +44,7 @@ test("versioned schema binds delivery and unique execution ownership but reads l
   const legacy = structuredClone(value); legacy.transport!.messages.push({ id: "legacy", text: "broadcast", sequence: 1, primaryRevision: 0, addressedParticipantIds: ["b", "c"], status: "queued" });
   assert.deepEqual(ConversationSchema.parse(legacy).transport!.messages[0].addressedParticipantIds, ["b", "c"]);
   assert.equal((ConversationSchema.parse(legacy).transport!.messages[0] as any).routing, undefined);
-  const execution = ConversationExecutionSchema.parse({ id: "execution", rootMessageId: current.transport!.messages[0].id, ownerParticipantId: "a", revision: 0, state: "active", budget: { calls: 0, maxCalls: 8, elapsedMs: 0, maxDurationMs: 300000 }, delegations: [], resultMessageId: null, closingMessageId: null });
+  const execution = ConversationExecutionSchema.parse({ id: "execution", rootMessageId: current.transport!.messages[0].id, ownerParticipantId: "a", revision: 0, state: "active", budget: testExecutionBudget(0, 8, 0, 300000), delegations: [], resultMessageId: null, closingMessageId: null });
   const duplicate = structuredClone(current); duplicate.executions = [execution, { ...execution, id: "other" }];
   assert.equal(ConversationSchema.safeParse(duplicate).success, false);
   const wrongOwner = structuredClone(current); wrongOwner.executions = [{ ...execution, ownerParticipantId: "b" }];

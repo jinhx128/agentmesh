@@ -1,6 +1,7 @@
 import type { ConversationProfile, ConversationView } from "@agentmesh/sdk";
 import type { StudioAgentSummary } from "../../api/agents.js";
 import { contextLevelForAdapter } from "../agents/context-level.js";
+import { suggestMemberName } from "../member-name.js";
 
 export const memberInitial = (name: string) => Array.from(name)[0];
 export const conversationDraftKey = (workspaceId: string, conversationId: string) => JSON.stringify([workspaceId, conversationId]);
@@ -205,8 +206,8 @@ export function defaultConversationToolId(tools: ToolOption[]): string {
   return tools.find(tool => tool.found && tool.supported)?.id ?? "";
 }
 
-export function defaultMemberName(model: string): string {
-  return model.trim();
+export function defaultMemberName(toolId: string, model = "", reasoningEffort = ""): string {
+  return suggestMemberName(toolId, model, reasoningEffort);
 }
 
 export const MAX_CONVERSATION_MEMBERS = 5;

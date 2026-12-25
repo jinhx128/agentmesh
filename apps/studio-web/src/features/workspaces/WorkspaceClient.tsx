@@ -643,7 +643,7 @@ export function WorkspaceClient() {
         }
     };
     const resumeAfterOpen = () => setRefreshVersion(value => value + 1);
-    const openAgents = () => { setSettingsInitialTab("resources"); setSettings(true); setRecordsOpen(false); setInvite(false); };
+    const openAgents = () => { setSettingsInitialTab("agents"); setSettings(true); setRecordsOpen(false); setInvite(false); };
     const reconnecting = isRuntimeConnectionError(error);
     // An empty workspace view has nothing to show, so the create form is the default surface.
     const homeActive = !recordsOpen && !settings;

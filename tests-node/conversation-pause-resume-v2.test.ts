@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testExecutionBudget } from "./helpers/execution-budget.js";
 import { test } from "node:test";
 import { coordinationFixture } from "./fixtures/coordination.js";
 import { ConversationExecutor } from "../packages/runtime/src/conversations/executor.js";
@@ -168,10 +169,10 @@ test("resume puts an older coordinated member fan-out ahead of a newer paused co
     ] }, participants: [], turns: [
       { id: "old-b", executionId: "old", participantId: "b" }, { id: "old-c", executionId: "old", participantId: "c" }, { id: "new-a", executionId: "new", participantId: "a" },
     ], executions: [
-      { id: "old", rootMessageId: "old-root", ownerParticipantId: "a", state: "paused", suspendedState: "active", revision: 0, budget: { calls: 1, maxCalls: 8, elapsedMs: 0, maxDurationMs: 1000 }, resultMessageId: null, closingMessageId: null,
+      { id: "old", rootMessageId: "old-root", ownerParticipantId: "a", state: "paused", suspendedState: "active", revision: 0, budget: testExecutionBudget(1, 8, 0, 1000), resultMessageId: null, closingMessageId: null,
         delegations: [{ id: "db", ownerParticipantId: "b", state: "queued", dispatchMessageId: null }, { id: "dc", ownerParticipantId: "c", state: "queued", dispatchMessageId: null }],
         pauseCheckpoints: [{ turnId: "old-b", participantId: "b", delegationId: "db", inputMessageIds: ["old-root"] }, { turnId: "old-c", participantId: "c", delegationId: "dc", inputMessageIds: ["old-root"] }] },
-      { id: "new", rootMessageId: "new-root", ownerParticipantId: "a", state: "paused", suspendedState: "waiting", revision: 0, budget: { calls: 1, maxCalls: 8, elapsedMs: 0, maxDurationMs: 1000 }, resultMessageId: null, closingMessageId: null,
+      { id: "new", rootMessageId: "new-root", ownerParticipantId: "a", state: "paused", suspendedState: "waiting", revision: 0, budget: testExecutionBudget(1, 8, 0, 1000), resultMessageId: null, closingMessageId: null,
         delegations: [], pauseCheckpoints: [{ turnId: "new-a", participantId: "a", inputMessageIds: ["new-root"] }] },
     ] };
   resumeMessageExecutions(value);
@@ -188,8 +189,8 @@ test("continue orders the most recently interrupted task before older paused roo
     ] }, participants: [], delegations: [], turns: [
       { id: "ta", executionId: "ea", participantId: "a", channel: "control", epoch: 1 }, { id: "td", executionId: "ed", participantId: "a", channel: "control", epoch: 1 },
     ], executions: [
-      { id: "ea", rootMessageId: "a", ownerParticipantId: "a", state: "paused", suspendedState: "active", revision: 0, delegations: [], pauseCheckpoints: [{ turnId: "ta", participantId: "a", inputMessageIds: ["a"] }], budget: { calls: 1, maxCalls: 8, elapsedMs: 0, maxDurationMs: 1000 }, resultMessageId: null, closingMessageId: null },
-      { id: "ed", rootMessageId: "d", ownerParticipantId: "a", state: "paused", suspendedState: "active", revision: 0, delegations: [], pauseCheckpoints: [{ turnId: "td", participantId: "a", inputMessageIds: ["d"] }], budget: { calls: 1, maxCalls: 8, elapsedMs: 0, maxDurationMs: 1000 }, resultMessageId: null, closingMessageId: null },
+      { id: "ea", rootMessageId: "a", ownerParticipantId: "a", state: "paused", suspendedState: "active", revision: 0, delegations: [], pauseCheckpoints: [{ turnId: "ta", participantId: "a", inputMessageIds: ["a"] }], budget: testExecutionBudget(1, 8, 0, 1000), resultMessageId: null, closingMessageId: null },
+      { id: "ed", rootMessageId: "d", ownerParticipantId: "a", state: "paused", suspendedState: "active", revision: 0, delegations: [], pauseCheckpoints: [{ turnId: "td", participantId: "a", inputMessageIds: ["d"] }], budget: testExecutionBudget(1, 8, 0, 1000), resultMessageId: null, closingMessageId: null },
     ] };
   resumeMessageExecutions(value);
   const byText = new Map<string, any>(value.transport.messages.map((message: any) => [message.text, message]));
@@ -222,7 +223,7 @@ test("revision invalidates completed work gates and pending approvals while pres
 
 test("resuming a checkpoint with a user reply creates exactly one continuation", () => {
   const value: any = { primaryRevision: 0, executions: [{ id: "e", rootMessageId: "root", ownerParticipantId: "a", revision: 0, state: "waiting", waitingReason: "user",
-    budget: { calls: 1, maxCalls: 8, elapsedMs: 0, maxDurationMs: 1000 }, delegations: [], resultMessageId: null, closingMessageId: null,
+    budget: testExecutionBudget(1, 8, 0, 1000), delegations: [], resultMessageId: null, closingMessageId: null,
     pauseCheckpoints: [{ turnId: "t", participantId: "a", inputMessageIds: ["root"], reviewTask: false }] }], turns: [], transport: { messages: [{ id: "root", sequence: 1, status: "cancelled" }] } };
   controlMessageExecution(value, "e", "resume", 0, undefined, "use violet");
   assert.equal(value.transport.messages.length, 2);
@@ -319,7 +320,7 @@ test("non-root execution and work messages cannot be submitted as the revision r
 
 test("resume creates one continuation for every checkpoint in a parallel execution", () => {
   const execution: any = { id: "e", rootMessageId: "root", ownerParticipantId: "a", revision: 0, state: "paused", suspendedState: "active",
-    budget: { calls: 2, maxCalls: 8, elapsedMs: 0, maxDurationMs: 1000 }, delegations: [], resultMessageId: null, closingMessageId: null,
+    budget: testExecutionBudget(2, 8, 0, 1000), delegations: [], resultMessageId: null, closingMessageId: null,
     pauseCheckpoints: [{ turnId: "tb", participantId: "b", inputMessageIds: ["root"] }, { turnId: "tc", participantId: "c", inputMessageIds: ["root"] }] };
   const value: any = { primaryRevision: 0, executions: [execution], turns: [{ id: "tb", executionId: "e" }, { id: "tc", executionId: "e" }], transport: { messages: [{ id: "root", sequence: 1, status: "cancelled" }] } };
   resumeMessageExecutions(value);

@@ -125,9 +125,9 @@ export function AgentIntegrationsPanel({
     setBusyTarget(target);
     try {
       await onInstallAgentSkills({ targets: [target], force: true });
-      showStudioSuccess("Agent Skill 安装成功", skillTargetLabels[target] ?? target);
+      showStudioSuccess("AgentMesh Skill 安装成功", skillTargetLabels[target] ?? target);
     } catch (error) {
-      showStudioError("Agent Skill 安装失败", readableError(error, "请稍后重试"));
+      showStudioError("AgentMesh Skill 安装失败", readableError(error, "请稍后重试"));
     } finally {
       setBusyTarget(null);
     }
@@ -141,9 +141,9 @@ export function AgentIntegrationsPanel({
     setBulkBusy(true);
     try {
       await onInstallAgentSkills({ targets, force: true });
-      showStudioSuccess("Agent Skill 安装成功", targets.map((target) => skillTargetLabels[target] ?? target).join("、"));
+      showStudioSuccess("AgentMesh Skill 安装成功", targets.map((target) => skillTargetLabels[target] ?? target).join("、"));
     } catch (error) {
-      showStudioError("Agent Skill 安装失败", readableError(error, "请稍后重试"));
+      showStudioError("AgentMesh Skill 安装失败", readableError(error, "请稍后重试"));
     } finally {
       setBulkBusy(false);
     }
@@ -263,7 +263,7 @@ function IntegrationToolCard({
       <Divider my="xs" />
       <Group justify="space-between" align="center" gap="md" wrap="nowrap">
         <Stack gap={2} miw={0} style={{ flex: 1 }}>
-          <Text size="xs" fw={800} c={cliFound ? undefined : "dimmed"}>{t("agentSkill")}</Text>
+          <Text size="xs" fw={800} c={cliFound ? undefined : "dimmed"}>{t("agentTools")}</Text>
           <Text size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>
             {row.skill.expected_path || row.skill.hint}
           </Text>

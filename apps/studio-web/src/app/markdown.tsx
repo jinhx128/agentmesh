@@ -1,5 +1,5 @@
 import type { ReactElement, ReactNode } from "react";
-import { renderWebLinks } from "./web-links.js";
+import { renderInlineFileCode, renderWebLinks } from "./web-links.js";
 
 type MarkdownOptions = { preserveLineBreaks?: boolean; onFileLink?: (href: string) => void };
 
@@ -202,7 +202,7 @@ function renderInlineMarkdown(text: string, keyPrefix: string, onFileLink?: (hre
     const token = match[0];
     const key = `${keyPrefix}:${nodes.length}`;
     if (token.startsWith("`")) {
-      nodes.push(<code key={key}>{token.slice(1, -1)}</code>);
+      nodes.push(<code key={key}>{renderInlineFileCode(token.slice(1, -1), `${key}:code`, onFileLink)}</code>);
     } else if (token.startsWith("**")) {
       nodes.push(<strong key={key}>{renderWebLinks(token.slice(2, -2), true, key, onFileLink)}</strong>);
     } else if (token.startsWith("~~")) {

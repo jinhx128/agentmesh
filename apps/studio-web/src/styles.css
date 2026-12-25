@@ -60,6 +60,19 @@
   --studio-info-7: var(--mantine-color-blue-7);
   --studio-info-8: var(--mantine-color-blue-8);
   --studio-info-9: var(--mantine-color-blue-9);
+  /* CLI 身份色只用于分组标题与选中筛选器，大面积区域继续保持中性色。 */
+  --studio-cli-codex-soft: #ebf2fa;
+  --studio-cli-codex-border: #c6d8eb;
+  --studio-cli-codex-ink: #365e8a;
+  --studio-cli-claude-soft: #f9efe9;
+  --studio-cli-claude-border: #e9cfc0;
+  --studio-cli-claude-ink: #854b32;
+  --studio-cli-opencode-soft: #f2eff9;
+  --studio-cli-opencode-border: #d9d0eb;
+  --studio-cli-opencode-ink: #5f5088;
+  --studio-cli-antigravity-soft: #e9f5f3;
+  --studio-cli-antigravity-border: #bedfd9;
+  --studio-cli-antigravity-ink: #226763;
   --studio-fs-xs: 11px;
   --studio-fs-sm: 12px;
   --studio-fs-md: 13px;

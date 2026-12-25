@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants, chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, readdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ConversationSchema, type Conversation } from "@agentmesh/core";
+import { ConversationSchema, EXECUTION_COORDINATOR_CALL_LIMIT, EXECUTION_MEMBER_CALL_LIMIT, type Conversation } from "@agentmesh/core";
 import { storageDirectory, syncStorageDirectory as trySyncRoomDirectory, withStorageTransaction } from "../fs/transactions.js";
 
 import { readDirectoryIdentity, sameDirectoryIdentity, type DirectoryIdentity } from '../workspaces/identity.js';
@@ -131,6 +131,43 @@ function normalizeLegacyEvent(value: unknown, levels: Map<string, LegacyContextL
   if (profileHash) { payload.profileHash = profileHash; changed = true; }
   return changed ? { ...value, payload } : value;
 }
+function legacyExecutionParticipants(execution: Record<string, unknown>, root: Record<string, unknown> | undefined): string[] {
+  const ids: string[] = [];
+  const add = (value: unknown) => { if (typeof value === "string" && !ids.includes(value)) ids.push(value); };
+  add(execution.ownerParticipantId);
+  if (isRecord(root?.routing) && root.routing.mode === "coordinated") add(root.routing.coordinatorParticipantId);
+  for (const key of ["effectiveParticipantIds", "addressedParticipantIds"] as const) {
+    if (Array.isArray(root?.[key])) for (const value of root[key]) add(value);
+  }
+  if (Array.isArray(execution.delegations)) for (const delegation of execution.delegations) {
+    if (!isRecord(delegation)) continue;
+    add(delegation.ownerParticipantId); add(delegation.reviewerParticipantId);
+  }
+  return ids.slice(0, 64);
+}
+function normalizeLegacyExecution(value: unknown, messages: unknown[]): unknown {
+  if (!isRecord(value) || !isRecord(value.budget) || Array.isArray(value.budget.members) || value.budget.coordinator !== undefined) return value;
+  const budget = value.budget;
+  const calls = budget.calls, requestedMaxCalls = budget.maxCalls;
+  if (typeof calls !== "number" || !Number.isSafeInteger(calls) || calls < 0
+    || typeof requestedMaxCalls !== "number" || !Number.isSafeInteger(requestedMaxCalls) || requestedMaxCalls <= 0) return value;
+  const root = messages.find(message => isRecord(message) && message.id === value.rootMessageId);
+  const rootRecord = isRecord(root) ? root : undefined;
+  const coordinated = isRecord(rootRecord?.routing) && rootRecord.routing.mode === "coordinated"
+    || Array.isArray(value.delegations) && value.delegations.length > 0;
+  const memberIds = legacyExecutionParticipants(value, rootRecord);
+  if (memberIds.length === 0) return value;
+  const maxCalls = Math.max(requestedMaxCalls, calls);
+  const members = memberIds.map(participantId => ({ participantId, limit: EXECUTION_MEMBER_CALL_LIMIT, charged: 0, reserved: 0 }));
+  if (coordinated) {
+    const coordinatorLimit = Math.max(EXECUTION_COORDINATOR_CALL_LIMIT, maxCalls, calls);
+    return { ...value, budget: { ...budget, calls, maxCalls, coordinator: { limit: coordinatorLimit, charged: calls, reserved: 0 }, members } };
+  }
+  const owner = members[0];
+  owner.limit = Math.max(owner.limit, maxCalls, calls);
+  owner.charged = calls;
+  return { ...value, budget: { ...budget, calls, maxCalls, members } };
+}
 function parseStoredConversation(raw: unknown): Conversation {
   if (!isRecord(raw)) return ConversationSchema.parse(raw);
   const hashes: HashReplacements = new Map();
@@ -156,6 +193,10 @@ function parseStoredConversation(raw: unknown): Conversation {
       ...normalized.transport,
       events: normalized.transport.events.map(value => normalizeLegacyEvent(value, levels, hashes)),
     };
+  }
+  if (Array.isArray(normalized.executions)) {
+    const messages = isRecord(normalized.transport) && Array.isArray(normalized.transport.messages) ? normalized.transport.messages : [];
+    normalized.executions = normalized.executions.map(value => normalizeLegacyExecution(value, messages));
   }
   if (Array.isArray(normalized.providerSessionBindings)) {
     normalized.providerSessionBindings = normalized.providerSessionBindings.map(binding => {

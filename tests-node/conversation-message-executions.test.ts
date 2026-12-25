@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { testExecutionBudget } from "./helpers/execution-budget.js";
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { ConversationSchema, type Conversation } from "@agentmesh/core";
+import { ConversationCommandSchema, ConversationExecutionSchema, ConversationSchema, type Conversation } from "@agentmesh/core";
 import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
 import { ConversationExecutor, type ConversationTurnRunner } from "../packages/runtime/src/conversations/executor.js";
 import { conversationPrompt } from "../packages/runtime/src/conversations/prompt.js";
@@ -14,6 +15,7 @@ import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
 import { NativeConversationRunner } from "../packages/runtime/src/conversations/native-runner.js";
 import { allowFixtureWrites } from "../packages/runtime/src/conversations/native/boundary.js";
+import { executionBucketHasCapacity, expandExecutionCallBucket, memberBucket, reserveExecutionCall, settleExecutionCall } from "../packages/runtime/src/conversations/execution-budget.js";
 // Fake CLIs record their calls in fixture directories under the system temporary directory.
 allowFixtureWrites(os.tmpdir());
 
@@ -42,7 +44,7 @@ test("a running call's uncharged time is taken from the next call's budget", () 
   const value: any = { turns: [{ id: "live", executionId: "x", state: "running" }], transport: { messages: [
     { id: "root", routing: { mode: "coordinated" }, attempts: [{ id: "live", state: "running", unspawned: false, startedAt: null, claimedAt }] },
   ] } };
-  const execution: any = { id: "x", rootMessageId: "root", budget: { calls: 1, maxCalls: 8, elapsedMs: 0, maxDurationMs: 1_800_000 } };
+  const execution: any = { id: "x", rootMessageId: "root", budget: testExecutionBudget(1, 8, 0, 1_800_000) };
   // One clock reading for all three calls: separate Date.now() reads can drift 1ms and break strict equality.
   const now = Date.now();
   const remaining = requestRemainingMs(value, execution, now);
@@ -202,7 +204,8 @@ test("budget exhaustion preserves continuation, requires an explicit allowance, 
     const current = api.store.read(v.workspaceId, v.id), execution = current.executions![0];
     assert.equal(execution.state, "waiting"); assert.equal(execution.waitingReason, "budget"); assert.equal(calls, 1);
     assert.throws(() => controlMessageExecution(structuredClone(current), execution.id, "resume", execution.revision), /EXECUTION_BUDGET_EXHAUSTED/);
-    await api.update(v.workspaceId, v.id, value => controlMessageExecution(value, execution.id, "resume", execution.revision, { calls: 2, durationMs: 1000 }), "fixture.allowance");
+    await api.update(v.workspaceId, v.id, value => controlMessageExecution(value, execution.id, "resume", execution.revision,
+      { calls: 2, durationMs: 1000, target: { kind: "member", participantId: "a" } }), "fixture.allowance");
     await executor.tick(); await executor.idle(); assert.equal(calls, 2);
     const unknown = structuredClone(current); unknown.turns![0].state = "unknown";
     assert.throws(() => controlMessageExecution(unknown, execution.id, "resume", execution.revision), /WAITING_RECONCILE/);
@@ -379,3 +382,85 @@ test("auto participation never skips the only addressed member", () => fixture(a
     assert.equal(execution.state, "completed");
   } finally { await executor.stop(); }
 }));
+
+test("layered execution budgets separate coordinator and member calls and keep the final summary reserved", () => fixture(async (api, v) => {
+  (v.transport!.messages as any[]).push({ id: "budget-root", sequence: 1, text: "work", addressedParticipantIds: ["a", "b"], effectiveParticipantIds: ["a"], recipientSource: "explicit", primaryRevision: 0,
+    routing: { version: 2, mode: "coordinated", coordinatorParticipantId: "a", coordinatorSource: "primary", primaryRevision: 0 }, status: "queued" });
+  await api.store.save(v);
+  const calls: string[] = [], prompts: string[] = [];
+  const executor = new ConversationExecutor(api, { async run({ conversation, turn, context }) {
+    calls.push(turn.participantId);
+    prompts.push(conversationPrompt(conversation, turn, context));
+    if (calls.length === 1) return done("plan", [{ kind: "task.delegate", id: "b-work", ownerParticipantId: "b", title: "B", request: "do B", dependsOn: [] }]);
+    return done("ok");
+  } });
+  try {
+    for (let i = 0; i < 6; i++) { await executor.tick(); await executor.idle(); }
+    const current = api.store.read(v.workspaceId, v.id), execution = current.executions![0];
+    assert.deepEqual(calls, ["a", "b", "a"]);
+    assert.equal(execution.state, "completed");
+    assert.equal(execution.budget.calls, 3);
+    assert.equal(execution.budget.maxCalls, 10, "two participants get coordinator 6 plus two member buckets of 2");
+    assert.equal(execution.budget.coordinator?.charged, 2, "initial coordination and final summary share the coordinator role bucket");
+    assert.equal(execution.budget.coordinator?.reserved, 0);
+    assert.equal(execution.budget.members?.find(bucket => bucket.participantId === "b")?.charged, 1);
+    assert.equal(execution.budget.members?.find(bucket => bucket.participantId === "a")?.charged, 0, "taking coordination turns does not charge the member bucket");
+    assert.match(prompts[0], /Remaining coordinator calls: 5; reserve one final summary call/);
+    assert.match(prompts[1], /Remaining calls for this member: 1/);
+  } finally { await executor.stop(); }
+}));
+
+test("a provider preflight failure releases its layered call reservation", () => fixture(async (api, v) => {
+  (v.transport!.messages as any[]).push({ id: "preflight-root", sequence: 1, text: "work", addressedParticipantIds: ["a", "b"], effectiveParticipantIds: ["a"], recipientSource: "explicit", primaryRevision: 0,
+    routing: { version: 2, mode: "coordinated", coordinatorParticipantId: "a", coordinatorSource: "primary", primaryRevision: 0 }, status: "queued" });
+  await api.store.save(v);
+  const executor = new ConversationExecutor(api, { async run() { return { state: "failed" as const, code: "PROVIDER_PREPARE_FAILED", text: "", unspawned: true, startedAt: null, endedAt: new Date().toISOString() }; } });
+  try {
+    await executor.tick(); await executor.idle();
+    const execution = api.store.read(v.workspaceId, v.id).executions![0];
+    assert.equal(execution.state, "failed");
+    assert.equal(execution.budget.calls, 0);
+    assert.deepEqual(execution.budget.coordinator, { limit: 6, charged: 0, reserved: 0 });
+  } finally { await executor.stop(); }
+}));
+
+test("member buckets block independently and an allowance expands only the requested bucket", () => {
+  const execution: any = { budget: { calls: 0, maxCalls: 4, elapsedMs: 0, maxDurationMs: 1000,
+    coordinator: { limit: 2, charged: 0, reserved: 0 }, members: [{ participantId: "b", limit: 1, charged: 0, reserved: 0 }] } };
+  const turn: any = { participantId: "b" };
+  assert.equal(executionBucketHasCapacity(execution, memberBucket("b"), false), true);
+  reserveExecutionCall(execution, turn, memberBucket("b"));
+  settleExecutionCall(execution, turn, true);
+  assert.equal(executionBucketHasCapacity(execution, memberBucket("b"), false), false);
+  assert.equal(executionBucketHasCapacity(execution, { kind: "coordinator" }, false), true, "one full member never consumes the coordinator bucket");
+  assert.equal(expandExecutionCallBucket(execution, 2, memberBucket("b")), "expanded");
+  assert.equal(execution.budget.members[0].limit, 3);
+  assert.equal(execution.budget.maxCalls, 6);
+  assert.equal(executionBucketHasCapacity(execution, memberBucket("b"), false), true);
+});
+
+test("layered execution budgets reject aggregate counters that disagree with their buckets", () => {
+  const base = { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 0, state: "active", delegations: [], resultMessageId: null, closingMessageId: null };
+  const budget = { calls: 1, maxCalls: 4, elapsedMs: 0, maxDurationMs: 1000,
+    coordinator: { limit: 2, charged: 0, reserved: 0 }, members: [{ participantId: "a", limit: 2, charged: 1, reserved: 0 }] };
+  assert.equal(ConversationExecutionSchema.safeParse({ ...base, budget }).success, true);
+  assert.equal(ConversationExecutionSchema.safeParse({ ...base, budget: { calls: 0, maxCalls: 8, elapsedMs: 0, maxDurationMs: 1000 } }).success, false, "old global budgets are no longer accepted");
+  assert.equal(ConversationExecutionSchema.safeParse({ ...base, budget: { ...budget, calls: 2 } }).success, false);
+  assert.equal(ConversationExecutionSchema.safeParse({ ...base, budget: { ...budget, maxCalls: 5 } }).success, false);
+});
+
+test("targeted resume allowance expands the named member bucket without growing another member", () => {
+  const command = ConversationCommandSchema.parse({ kind: "execution.control", executionId: "x", action: "resume", expectedExecutionRevision: 0,
+    allowance: { calls: 2, durationMs: 0, target: { kind: "member", participantId: "b" } } });
+  assert.deepEqual(command.kind === "execution.control" && command.allowance?.target, { kind: "member", participantId: "b" });
+  const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "a", revision: 0, state: "waiting", waitingReason: "budget",
+    budget: { calls: 3, maxCalls: 3, elapsedMs: 0, maxDurationMs: 300000, coordinator: { limit: 1, charged: 1, reserved: 0 },
+      members: [{ participantId: "a", limit: 1, charged: 0, reserved: 0 }, { participantId: "b", limit: 1, charged: 1, reserved: 0 }] },
+    delegations: [], resultMessageId: null, closingMessageId: null };
+  const value: any = { executions: [execution], participants: [{ id: "a", name: "A" }, { id: "b", name: "B" }], turns: [], transport: { messages: [] } };
+  controlMessageExecution(value, "x", "resume", 0, { calls: 2, durationMs: 0, target: { kind: "member", participantId: "b" } });
+  assert.equal(execution.budget.maxCalls, 5);
+  assert.equal(execution.budget.coordinator.limit, 1, "the coordinator bucket is unchanged");
+  assert.equal(execution.budget.members.find((bucket: any) => bucket.participantId === "a").limit, 1);
+  assert.equal(execution.budget.members.find((bucket: any) => bucket.participantId === "b").limit, 3);
+});

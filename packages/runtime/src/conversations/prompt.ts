@@ -85,6 +85,14 @@ export function buildConversationPrompt(value: Conversation, turn: ConversationT
   const originalReference = originalRequest ? ` The original request is message ${originalRequest.id} (sequence ${originalRequest.sequence}).` : "";
   const closing = execution?.closingMessageId === turn.messageId || (!!previous && !coordinatorFailureRetry);
   const child = !!turn.delegationId;
+  const budgetText = execution && !closing ? (() => {
+    const kind = turn.budgetBucket ?? (coordinatedRoot && !child ? "coordinator" : "member");
+    const bucket = kind === "coordinator" ? execution.budget.coordinator : execution.budget.members.find(item => item.participantId === turn.participantId);
+    const remaining = bucket ? Math.max(0, bucket.limit - bucket.charged - bucket.reserved) : 0;
+    return kind === "coordinator"
+      ? ` Remaining coordinator calls: ${remaining}; reserve one final summary call.`
+      : ` Remaining calls for this member: ${remaining}.`;
+  })() : "";
   // Only the owner of a request, outside its closing call and reviews, can hand out work.
   const delegates = !!execution && !child && !closing && !turn.reviewTask;
   const retryText = previous && !coordinatorFailureRetry
@@ -113,7 +121,7 @@ export function buildConversationPrompt(value: Conversation, turn: ConversationT
     permission: p.permissionMode ?? value.permissionMode ?? "read-only", network: participantNetwork(value, p.id) })))}\nDelegations: ${JSON.stringify(execution!.delegations.map(d => ({ id: d.id, parentId: d.parentId, ownerParticipantId: d.ownerParticipantId, state: d.state, dependsOn: d.dependsOn })))}`
     // The closing request already carries each member's assignment, result and state; the graph itself would repeat it.
     : closing && execution ? `\nParticipants: ${JSON.stringify(enabled.map(p => ({ id: p.id, name: p.name })))}` : "";
-  const executionText = execution ? `\nCurrent request receipt: ${execution.id}; your participant ID: ${turn.participantId}; current delegation: ${turn.delegationId ?? "coordinate"}.${child || closing ? "" : ` Remaining calls: ${execution.budget.maxCalls - execution.budget.calls}; reserve one final summary call.`}${roster}\nAnswer this message directly. ${direct ? "The user addressed you directly. If external verification is unavailable, say so; do not hand the request to another member without the user asking." : coordinatedRoot ? "Follow the coordination instructions below for this round." : "Use tools or delegate only when useful for its request."} ${replyFormat}${titleRule}${delegates ? " " + use(DELEGATION) : ""} ${review}\n` : "";
+  const executionText = execution ? `\nCurrent request receipt: ${execution.id}; your participant ID: ${turn.participantId}; current delegation: ${turn.delegationId ?? "coordinate"}.${budgetText}${roster}\nAnswer this message directly. ${direct ? "The user addressed you directly. If external verification is unavailable, say so; do not hand the request to another member without the user asking." : coordinatedRoot ? "Follow the coordination instructions below for this round." : "Use tools or delegate only when useful for its request."} ${replyFormat}${titleRule}${delegates ? " " + use(DELEGATION) : ""} ${review}\n` : "";
   // A supplement that is this turn's current request is already below; do not repeat its text.
   const supplements = (work?.supplements ?? []).filter(item => turn.supplementIds?.includes(item.id) && item.messageId !== turn.messageId).map(item => context.messages.find(message => message.id === item.messageId)!.text);
   const workText = work ? `\nCurrent work request: ${JSON.stringify(work.goal.request)}\nUser supplements included this turn: ${JSON.stringify(supplements)}\nWork ID ${work.goal.id}; coordinator ${work.authority.coordinatorParticipantId}; your participant ID ${turn.participantId}; current step ${turn.taskId ?? "coordinate"}. Remaining calls ${work.goal.budget.maxCalls - work.goal.budget.chargedCalls}; reserve one final coordination call.\nParticipants: ${JSON.stringify(enabled.map(p => ({ id: p.id, name: p.name })))}\nTask identities/states: ${JSON.stringify(work.tasks.map(t => ({ id: t.id, ownerId: t.ownerId, state: t.state, dependsOn: t.dependsOn })))}\nFor this work turn reply only JSON with fields {"text":"your public text result","disposition":"done","actions":[]}. ${use(WORK_DELEGATION)} ${review}\n` : "";

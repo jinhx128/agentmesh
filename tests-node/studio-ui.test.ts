@@ -644,6 +644,14 @@ test("Studio silver components map update and status semantics", () => {
   assert.match(workspaceCss, /\.settings-manual-page\s*\{[^}]*max-width:\s*860px/s);
   assert.match(workspaceCss, /\.general-setting-row\s*\{[^}]*min-height:\s*60px/s);
   assert.match(workspaceCss, /\.settings-section-toolbar\s*\{[^}]*justify-content:\s*space-between/s);
+  for (const tool of ["codex", "claude", "opencode", "antigravity"]) {
+    assert.match(frontendCss, new RegExp(`--studio-cli-${tool}-soft:\\s*#[0-9a-f]{6}`, "i"));
+    assert.match(workspaceCss, new RegExp(`\\.settings-resource-group\\[data-agent-tool="[^"]+"\\][\\s\\S]*--resource-tool-soft:\\s*var\\(--studio-cli-${tool}-soft\\)`, "s"));
+  }
+  assert.match(workspaceCss, /\.settings-resource-group\[data-agent-tool\]\s+\.settings-resource-group-heading h3\s*\{[^}]*color:\s*var\(--resource-tool-ink\)/s);
+  assert.match(workspaceCss, /\.settings-resource-row-meta,\s*\.settings-resource-row-detail\s*\{[^}]*color:\s*var\(--studio-n-7\);/s);
+  assert.doesNotMatch(workspaceCss, /\.settings-resource-filter/);
+  assert.match(workspaceCss, /\.agent-form-field-row\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);[^}]*gap:\s*12px;/s);
   assert.match(workspaceCss, /\.workspace-rail-update-dot\s*\{[^}]*background:\s*var\(--studio-info-6\)/s);
   assert.match(workspaceCss, /\.settings-update-dot\s*\{[^}]*background:\s*var\(--studio-info-6\)/s);
   assert.match(workspaceClientSource, /onUpdateAvailableChange=\{setSettingsUpdateAvailable\}/);
@@ -762,32 +770,36 @@ test("Studio frontend formats timestamps in the system timezone", () => {
   }
 });
 
-test("Catalog view renders Mantine tabs, cards, diagnostics and states", () => {
+test("Catalog view renders grouped resource sections, diagnostics and states", () => {
   const loaded = renderReactCatalog({ status: "ready", catalog: studioCatalogFixture() });
 
   assert.match(loaded, /data-studio-section="react-catalog-pilot"/);
   assert.match(loaded, /settings-resource-page/);
+  assert.match(loaded, /data-studio-section="resource-sections"/);
+  assert.match(loaded, /data-studio-section="resource-agents-section"/);
+  assert.match(loaded, /data-studio-section="resource-workflows-section"/);
+  assert.match(loaded, /data-studio-section="resource-mcp-section"/);
   assert.match(loaded, /Agents · 2/);
   assert.match(loaded, /Workflows · 2/);
   assert.doesNotMatch(loaded, /Presets · 1/);
   assert.match(loaded, /MCP · 1/);
   assert.match(loaded, /data-studio-section="agent-tool-groups"/);
+  assert.doesNotMatch(loaded, /settings-resource-filter/);
   assert.match(loaded, /data-agent-tool="claude-code-cli"/);
   assert.match(loaded, /data-agent-tool="codex-cli"/);
-  assert.match(loaded, /data-agent-tool="antigravity-cli"/);
+  assert.doesNotMatch(loaded, /data-agent-tool="antigravity-cli"/);
   assert.doesNotMatch(loaded, /data-agent-tool="cursor-agent"/);
-  assert.match(loaded, /data-agent-tool="opencode-cli"/);
-  assert.match(loaded, /claude-code-cli · 1/);
-  assert.match(loaded, /codex-cli · 1/);
-  assert.match(loaded, /antigravity-cli · 0/);
-  assert.doesNotMatch(loaded, /cursor-agent · 0/);
-  assert.match(loaded, /opencode-cli · 0/);
+  assert.doesNotMatch(loaded, /data-agent-tool="opencode-cli"/);
+  assert.match(loaded, /Claude Code CLI/);
+  assert.match(loaded, /Codex CLI/);
+  assert.doesNotMatch(loaded, /Antigravity CLI/);
   assert.doesNotMatch(loaded, /data-agent-tool="gemini-cli"/);
-  assert.match(loaded, /Codex GPT-5\.5 High<\/p><p[^>]*>codex-cli · gpt-5\.5/);
-  assert.doesNotMatch(loaded, /<p[^>]*>codex-gpt-5-5<\/p><p[^>]*>Codex GPT-5\.5 High · codex-cli/);
+  assert.match(loaded, /Codex GPT-5\.5 High[\s\S]*模型 GPT 5\.5 · 推理 工具默认 · 仅保留技能/);
+  assert.match(loaded, /Claude Opus 4\.7 High[\s\S]*模型 Claude Opus 4\.7 · 推理 工具默认 · 仅保留技能/);
   assert.match(loaded, /agent source timed out/);
   assert.match(loaded, /mantine-Paper-root|mantine-Card-root/);
   assert.doesNotMatch(loaded, /catalog-row/);
+  assert.doesNotMatch(loaded, /mantine-Tabs-root/);
 
   const loadedWithLifecycle = renderReactCatalog({
     status: "ready",
@@ -805,24 +817,24 @@ test("Catalog view renders Mantine tabs, cards, diagnostics and states", () => {
   assert.match(loadedWithLifecycle, /data-studio-section="agent-create-open"/);
   assert.match(loadedWithLifecycle, /创建 Agent/);
   assert.doesNotMatch(loadedWithLifecycle, /placeholder="agent-id"/);
-  assert.match(loadedWithLifecycle, /Codex GPT-5\.5<\/p><p[^>]*>codex · gpt-5\.5/);
-  assert.doesNotMatch(loadedWithLifecycle, /<p[^>]*>codex-gpt-5-5<\/p><p[^>]*>Codex GPT-5\.5 · codex/);
+  assert.match(loadedWithLifecycle, /Codex GPT-5\.5[\s\S]*模型 GPT 5\.5 · 推理 工具默认 · 仅保留技能/);
   assert.match(loadedWithLifecycle, /data-agent-action="edit"/);
   assert.doesNotMatch(loadedWithLifecycle, /data-agent-action="(?:enable|disable)"/);
-  assert.match(loadedWithLifecycle, /data-agent-action="delete"/);
-  assert.match(loadedWithLifecycle, />编辑</);
   assert.doesNotMatch(loadedWithLifecycle, />停用<|>已启用</);
-  assert.doesNotMatch(loadedWithLifecycle, /Codex GPT-5\.5 · codex</);
   assert.doesNotMatch(loadedWithLifecycle, /计划, 执行, 审查|plan, execute, review/);
   assert.ok(loadedWithLifecycle.indexOf("创建 Agent") < loadedWithLifecycle.indexOf("Codex GPT-5.5"));
 
   const loadedWorkflowLifecycle = renderReactCatalog({
     status: "ready",
     catalog: studioCatalogFixture(),
-  }, undefined, "workflows");
+  });
   assert.match(loadedWorkflowLifecycle, /data-studio-section="react-workflow-lifecycle"/);
   assert.match(loadedWorkflowLifecycle, /data-studio-section="workflow-create-open"/);
   assert.match(loadedWorkflowLifecycle, /创建 Workflow/);
+  assert.match(loadedWorkflowLifecycle, /data-workflow-source="builtin"/);
+  assert.match(loadedWorkflowLifecycle, /data-workflow-source="custom"/);
+  assert.match(loadedWorkflowLifecycle, /Bug Fix/);
+  assert.match(loadedWorkflowLifecycle, /Custom Flow/);
   assert.match(loadedWorkflowLifecycle, /计划 -&gt; 执行 -&gt; 审查/);
   assert.doesNotMatch(loadedWorkflowLifecycle, /plan -&gt; execute -&gt; review/);
   assert.ok(loadedWorkflowLifecycle.indexOf("创建 Workflow") < loadedWorkflowLifecycle.indexOf("Bug Fix"));
@@ -853,6 +865,9 @@ test("Catalog view renders Mantine tabs, cards, diagnostics and states", () => {
   const agentLifecyclePanelSource = readFileSync(path.resolve("apps/studio-web/src/features/agents/AgentLifecyclePanel.tsx"), "utf-8");
   assert.match(agentLifecyclePanelSource, /data-studio-section="agent-delete-confirmation-modal"/);
   assert.match(agentLifecyclePanelSource, /setDeleteConfirmationAgent\(agent\)/);
+  assert.match(agentLifecyclePanelSource, /useState\("none"\)/, "new Agents default to the tool reasoning default");
+  assert.match(agentLifecyclePanelSource, /useState<"full" \| "skills" \| "lean">\("skills"\)/, "new Agents default to skills-only context");
+  assert.match(agentLifecyclePanelSource, /value === "none" \? "工具默认" : value/, "the Agent reasoning selector uses the same 工具默认 label as conversation members");
   assert.doesNotMatch(agentLifecyclePanelSource, /onClick=\{\(\) => void agentAction\("delete", agent\.id\)\}/);
   assert.doesNotMatch(catalogSource, /StudioWorkflowScope/);
   assert.match(catalogSource, /useState<TomlSourceMode>\("manual"\)/);
@@ -1115,21 +1130,37 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.match(settingsResources, /data-studio-section="studio-settings-view"/);
   assert.match(settingsResources, /settings-section-tabs/);
   assert.match(settingsResources, />通用</);
+  assert.match(settingsResources, />Agents</);
   assert.match(settingsResources, />资源</);
   assert.match(settingsResources, />高级</);
   assert.match(settingsResources, />关于</);
-  assert.match(settingsResources, />Agent Skill</);
+  assert.match(settingsResources, />Skill 集成</);
   assert.match(settingsResources, />使用手册</);
   assert.doesNotMatch(settingsResources, />环境</);
-  assert.ok(settingsResources.indexOf(">通用") < settingsResources.indexOf(">资源"));
+  assert.ok(settingsResources.indexOf(">通用") < settingsResources.indexOf(">Agents"));
+  assert.ok(settingsResources.indexOf(">Agents") < settingsResources.indexOf(">资源"));
   assert.ok(settingsResources.indexOf(">资源") < settingsResources.indexOf(">高级"));
-  assert.ok(settingsResources.indexOf(">高级") < settingsResources.indexOf(">Agent Skill"));
-  assert.ok(settingsResources.indexOf(">Agent Skill") < settingsResources.indexOf(">关于"));
+  assert.ok(settingsResources.indexOf(">高级") < settingsResources.indexOf(">Skill 集成"));
+  assert.ok(settingsResources.indexOf(">Skill 集成") < settingsResources.indexOf(">关于"));
   assert.ok(settingsResources.indexOf(">关于") < settingsResources.indexOf(">使用手册"));
   assert.match(settingsResources, /settings-section-tabs-vertical/);
   assert.match(settingsResources, /orientation="vertical"|data-orientation="vertical"/);
   assert.match(settingsResources, /data-studio-section="settings-resource-workspace"/);
   assert.match(settingsResources, /data-studio-section="react-catalog-pilot"/);
+  assert.match(settingsResources, /data-catalog-section="resources"/);
+  assert.match(settingsResources, /data-studio-section="resource-workflows-section"/);
+  assert.match(settingsResources, /data-studio-section="resource-mcp-section"/);
+  assert.doesNotMatch(settingsResources, /data-studio-section="resource-agents-section"/);
+  assert.doesNotMatch(settingsResources, /agent source timed out/);
+
+  const settingsAgents = renderSettingsView("agents");
+  assert.match(settingsAgents, /data-studio-section="settings-agents-workspace"/);
+  assert.match(settingsAgents, /data-catalog-section="agents"/);
+  assert.match(settingsAgents, /data-studio-section="resource-agents-section"/);
+  assert.match(settingsAgents, /data-studio-section="agent-create-open"/);
+  assert.match(settingsAgents, /agent source timed out/);
+  assert.doesNotMatch(settingsAgents, /data-studio-section="resource-workflows-section"/);
+  assert.doesNotMatch(settingsAgents, /data-studio-section="resource-mcp-section"/);
   assert.match(renderSettingsView("about", undefined, true), /settings-update-dot[^>]*aria-label="有可用更新"/);
   assert.doesNotMatch(renderSettingsView("about"), /settings-update-dot/);
   const settingsGeneral = renderSettingsView("general");
@@ -1298,7 +1329,7 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.match(editModal, /data-studio-section="agent-edit-tool-select"/);
   assert.match(editModal, /data-studio-section="agent-edit-id-field"/);
   assert.match(editModal, /data-studio-section="agent-edit-id-line"/);
-  assert.match(editModal, /data-studio-section="agent-edit-id-field"[\s\S]*?>ID<\/p>[\s\S]*?>claude-claude-opus-4-7<\/p>/);
+  assert.match(editModal, /data-studio-section="agent-edit-id-field"[\s\S]*?>ID<\/span>[\s\S]*?>claude-claude-opus-4-7<\/span>/);
   assert.doesNotMatch(editModal, /<input[^>]*data-studio-section="agent-edit-id-field"/);
   assert.match(editModal, /data-studio-section="agent-edit-name-field"/);
   assert.doesNotMatch(editModal, /agent-edit-name-help|agent-edit-model-help/);
@@ -1309,11 +1340,17 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.match(editModal, /data-studio-section="agent-edit-reasoning-select"/);
   assert.match(editModal, /data-studio-section="agent-edit-context-level"/);
   const editSource = agentLifecycleSource.slice(agentLifecycleSource.indexOf("export function AgentEditForm"));
-  assert.match(editSource, /<div className=\{selectedTool\.supportsReasoning \? "agent-create-field-grid"[^>]*>[\s\S]*agent-edit-reasoning-select[\s\S]*<ContextLevelSelect section="agent-edit-context-level"[\s\S]*?<\/div>/, "reasoning effort and context loading share one half/half row");
+  assert.match(editSource, /<AgentFormSection title="基本信息">[\s\S]*agent-edit-name-field[\s\S]*<\/AgentFormSection>/);
+  assert.match(editSource, /<AgentFormSection title="工具与模型">[\s\S]*agent-edit-tool-select[\s\S]*agent-edit-model-select[\s\S]*<\/AgentFormSection>/);
+  assert.match(editSource, /<AgentFormSection title="运行配置">[\s\S]*agent-edit-reasoning-select[\s\S]*<ContextLevelSelect section="agent-edit-context-level"[\s\S]*<\/AgentFormSection>/);
+  assert.equal((editSource.match(/<div className="agent-form-field-row">/g) ?? []).length, 2);
+  assert.doesNotMatch(editSource, /agent-create-field-grid/);
   const createSource = agentLifecycleSource.slice(agentLifecycleSource.indexOf('data-studio-section="agent-create-modal"'), agentLifecycleSource.indexOf("<AgentEditModal"));
-  assert.match(createSource, /<TextInput[\s\S]*data-studio-section="agent-create-name-field"/, "create keeps the name field first");
-  assert.match(createSource, /<div className="agent-create-field-grid">[\s\S]*agent-create-tool-select[\s\S]*agent-create-model-select[\s\S]*<\/div>/, "tool and model share one half/half row");
-  assert.match(createSource, /<div className=\{selectedTool\.supportsReasoning \? "agent-create-field-grid"[^>]*>[\s\S]*agent-create-reasoning-select[\s\S]*<ContextLevelSelect section="agent-create-context-level"[\s\S]*?<\/div>/, "reasoning effort and context loading share one half/half row");
+  assert.match(createSource, /<AgentFormSection title="基本信息">[\s\S]*<TextInput[\s\S]*data-studio-section="agent-create-name-field"[\s\S]*<\/AgentFormSection>/, "create keeps the name field first");
+  assert.match(createSource, /<AgentFormSection title="工具与模型">[\s\S]*agent-create-tool-select[\s\S]*agent-create-model-select[\s\S]*<\/AgentFormSection>/);
+  assert.match(createSource, /<AgentFormSection title="运行配置">[\s\S]*agent-create-reasoning-select[\s\S]*<ContextLevelSelect section="agent-create-context-level"[\s\S]*<\/AgentFormSection>/);
+  assert.equal((createSource.match(/<div className="agent-form-field-row">/g) ?? []).length, 2);
+  assert.doesNotMatch(createSource, /agent-create-field-grid/);
   assert.match(editModal, /agent-context-level-label[^>]*>上下文加载[\s\S]*?help-hint/);
   assert.match(agentLifecycleSource, /function changeTool[\s\S]*?setContextLevel\(current => contextLevelForAdapter\(current, nextToolId, "direct"\)\)/, "changing the create adapter keeps the context level valid");
   assert.equal((agentLifecycleSource.match(/<ContextLevelSelect/g) ?? []).length, 2, "create and edit share the three-level context selector");
@@ -1334,6 +1371,10 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.equal(
     suggestAgentLabel("codex-cli", "gpt-6-astra", "high"),
     "Codex GPT 6 Astra High",
+  );
+  assert.equal(
+    suggestAgentLabel("codex-cli", "gpt-6-astra", "none"),
+    "Codex GPT 6 Astra",
   );
   assert.equal(
     suggestAgentLabel("claude-code-cli", "claude-opus-4-1", "high"),
@@ -1720,12 +1761,10 @@ function renderStudioElement(element: React.ReactElement): string {
 function renderReactCatalog(
   state: CatalogViewState,
   agentLifecycle?: AgentLifecyclePanelProps,
-  initialTab?: "agents" | "workflows" | "mcp",
 ): string {
   return renderStudioElement(React.createElement(CatalogView, {
     state,
     agentLifecycle,
-    initialTab,
     onCreateWorkflow: async () => workflowOperationResponseFixture(),
     onUpdateWorkflow: async () => workflowOperationResponseFixture(),
     onDeleteWorkflow: async () => workflowOperationResponseFixture(),
@@ -2579,11 +2618,11 @@ test("settings header follows the selected tab", () => {
 test("recent updates expose concise release entries and link to the latest GitHub release", () => {
   assert.equal(recentReleaseUrl("1.0.14"), "https://github.com/jinhx128/agentmesh/releases#release-v1.0.14");
   assert.ok(RECENT_UPDATES.length >= 3);
-  assert.deepEqual(RECENT_UPDATES.slice(0, 3).map(release => release.version), ["2.1.4", "2.1.3", "2.1.2"]);
+  assert.deepEqual(RECENT_UPDATES.slice(0, 3).map(release => release.version), ["2.1.5", "2.1.4", "2.1.3"]);
   assert.ok(RECENT_UPDATES[1]?.items.length);
   assert.equal(recentReleaseUrl("2.0.0"), "https://github.com/jinhx128/agentmesh/releases#release-v2.0.0");
   assert.equal(recentReleaseUrl("2.1.0"), "https://github.com/jinhx128/agentmesh/releases#release-v2.1.0");
-  const html = renderStudioElement(React.createElement(RecentUpdatesButton, { latestVersion: "2.1.4" }));
+  const html = renderStudioElement(React.createElement(RecentUpdatesButton, { latestVersion: "2.1.5" }));
   assert.match(html, /更新日志/);
   const source = readFileSync("apps/studio-web/src/features/settings/RecentUpdatesButton.tsx", "utf8");
   assert.match(source, /#release-v/);

@@ -13,6 +13,14 @@ test('new directory durability sync flushes each entry parent up to the authorit
 test('directory sync reports unsupported fsync instead of claiming durability',()=>{const root=mkdtempSync(path.join(tmpdir(),'conversation-unsupported-fsync-'));try{const unsupported=Object.assign(new Error('unsupported'),{code:'EINVAL'});assert.equal(syncStorageDirectory(root,()=>{throw unsupported;}),false);}finally{rmSync(root,{recursive:true,force:true});}});
 test('client authority refuses durability claims when directory fsync is unsupported',()=>{const root=mkdtempSync(path.join(tmpdir(),'conversation-require-fsync-'));try{assert.throws(()=>syncAuthorityDirectory(root,()=>false),/does not support durable directory synchronization/);assert.doesNotThrow(()=>syncAuthorityDirectory(root,()=>true));}finally{rmSync(root,{recursive:true,force:true});}});
 const conversation=()=>({schemaVersion:1 as const,id:'c',workspaceId:'ws',title:'task',state:'active' as const,primaryParticipantId:'a',primaryRevision:0,participants:[{id:'a',profileId:'a',name:'A',responsibility:'work',enabled:true,joinedSequence:0,leftSequence:null,sessionEpoch:1,configHash:null}],historyGrants:[],providerSessionBindings:[],executionRootId:null,executionEpoch:1,revision:0});
+const legacyExecutionConversation=(coordinated=false)=>{
+  const base=conversation();
+  const participants=coordinated ? [...base.participants,{...base.participants[0],id:'b',profileId:'b',name:'B'}] : base.participants;
+  const root:any=coordinated
+    ? {id:'root',sequence:1,text:'compare',addressedParticipantIds:['a','b'],effectiveParticipantIds:['a'],primaryRevision:0,routing:{version:2,mode:'coordinated',coordinatorParticipantId:'a',coordinatorSource:'primary',primaryRevision:0},status:'succeeded'}
+    : {id:'root',sequence:1,text:'direct',addressedParticipantIds:['a'],primaryRevision:0,status:'succeeded'};
+  return {...base,participants,transport:{queue:{frozen:false,reason:'none',ownerInstanceId:'test'},messages:[root],events:[],receipts:[]},executions:[{id:'x',rootMessageId:'root',ownerParticipantId:'a',revision:0,state:'completed',budget:{calls:coordinated?4:3,maxCalls:8,elapsedMs:10,maxDurationMs:300000},delegations:[],resultMessageId:null,closingMessageId:null}]};
+};
 test('new client storage initializes a versioned manifest and persists conversation atomically',async()=>{const root=mkdtempSync(path.join(tmpdir(),'conversation-storage-'));try{const store=new ConversationStorage({root});const manifest=await store.initialize();assert.equal(manifest.schemaVersion,1);await store.save(conversation());assert.deepEqual(store.read('ws','c'),conversation());assert.equal(store.list().length,1);assert.throws(()=>store.read('ws','missing'),/not found/);}finally{rmSync(root,{recursive:true,force:true});}});
 test('legacy userExtensions snapshots are normalized once when read and can be saved in the new schema',async()=>{
   const root=mkdtempSync(path.join(tmpdir(),'conversation-legacy-'));
@@ -59,6 +67,41 @@ test('legacy userExtensions snapshots are normalized once when read and can be s
     assert.equal(loadedAgy.participants[0].pendingConfig?.profile.contextLevel,'lean');
     assert.ok(loadedAgy.turns?.every(turn=>turn.profile.contextLevel==='lean'));
   }finally{rmSync(root,{recursive:true,force:true});}
+});
+test('legacy direct execution budgets migrate to an owner member bucket when read',async()=>{
+  const root=mkdtempSync(path.join(tmpdir(),'conversation-legacy-budget-direct-'));
+  try {
+    const store=new ConversationStorage({root});await store.save(conversation());const legacy:any=legacyExecutionConversation();
+    assert.equal(ConversationSchema.safeParse(legacy).success,false,'strict protocol rejects the retired global budget');
+    writeFileSync(store.conversationPath('ws','c'),JSON.stringify(legacy),{mode:0o600});
+    const loaded=store.read('ws','c'), budget=loaded.executions![0].budget;
+    assert.deepEqual(budget.members,[{participantId:'a',limit:8,charged:3,reserved:0}]);
+    assert.equal(budget.calls,3);assert.equal(budget.maxCalls,8);assert.equal(budget.coordinator,undefined);
+  } finally { rmSync(root,{recursive:true,force:true}); }
+});
+test('legacy coordinated execution budgets migrate calls to the coordinator and cover routed members',async()=>{
+  const root=mkdtempSync(path.join(tmpdir(),'conversation-legacy-budget-coordinated-'));
+  try {
+    const store=new ConversationStorage({root});await store.save(conversation());const legacy:any=legacyExecutionConversation(true);
+    writeFileSync(store.conversationPath('ws','c'),JSON.stringify(legacy),{mode:0o600});
+    const budget=store.read('ws','c').executions![0].budget;
+    assert.deepEqual(budget.coordinator,{limit:8,charged:4,reserved:0});
+    assert.deepEqual(budget.members,[{participantId:'a',limit:2,charged:0,reserved:0},{participantId:'b',limit:2,charged:0,reserved:0}]);
+    assert.equal(budget.calls,4);assert.equal(budget.maxCalls,8);
+  } finally { rmSync(root,{recursive:true,force:true}); }
+});
+test('backup and restore preserve migrated execution budgets',async()=>{
+  const root=mkdtempSync(path.join(tmpdir(),'conversation-legacy-budget-backup-')),backup=`${root}-backup`,target=`${root}-restored`;
+  try {
+    const source=new ConversationStorage({root});await source.save(conversation());const legacy:any=legacyExecutionConversation(true);
+    writeFileSync(source.conversationPath('ws','c'),JSON.stringify(legacy),{mode:0o600});
+    const backedUp=await source.backup(backup), restored=new ConversationStorage({root:target});
+    assert.ok(backedUp.fileCount>=3);
+    await restored.restore(backup);
+    const budget=restored.read('ws','c').executions![0].budget;
+    assert.deepEqual(budget.coordinator,{limit:8,charged:4,reserved:0});
+    assert.equal(budget.calls,4);assert.equal(budget.maxCalls,8);
+  } finally { rmSync(root,{recursive:true,force:true});rmSync(backup,{recursive:true,force:true});rmSync(target,{recursive:true,force:true}); }
 });
 test('backup and restore only handle new-format data and reject incompatible manifests',async()=>{const root=mkdtempSync(path.join(tmpdir(),'conversation-storage-')),backup=`${root}-backup`;try{const store=new ConversationStorage({root});await store.save(conversation());await store.linkActivity({kind:'run',id:'run1',workspaceId:'ws',conversationId:'c',workItemId:null});const result=await store.backup(backup);assert.equal(result.fileCount,3);const restored=new ConversationStorage({root:`${root}-new`});assert.equal((await restored.restore(backup)).fileCount,3);assert.deepEqual(restored.read('ws','c'),conversation());assert.deepEqual(restored.listActivity().map(x=>x.id),['run1']);}finally{rmSync(root,{recursive:true,force:true});rmSync(backup,{recursive:true,force:true});rmSync(`${root}-new`,{recursive:true,force:true});}});
 

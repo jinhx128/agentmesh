@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import React from "react";
 import { renderMarkdownBlocks } from "../apps/studio-web/src/app/markdown.js";
+import { filePreviewHref, renderWebLinks } from "../apps/studio-web/src/app/web-links.js";
 import { formatFileSize } from "../apps/studio-web/src/app/file-size.js";
 import { workspaceRelativeFilePath } from "../apps/studio-web/src/features/workspaces/workspace-file-links.js";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -33,7 +34,9 @@ import { conversationDraftKey, defaultConversationToolId, defaultMemberName, def
 import { MemberSourcePicker } from "../apps/studio-web/src/features/workspaces/MemberSourcePicker.js";
 import { contextLabel, contextUsageState, latestUsage, memberSpend, spendLabel, spendTotal } from "../apps/studio-web/src/features/workspaces/context-usage.js";
 import { spawn } from "node:child_process";
+import { testExecutionBudget } from "./helpers/execution-budget.js";
 import { isOrdinaryRun, MessageExecutionStatus, sessionDecisionsForExecution } from "../apps/studio-web/src/features/workspaces/MessageExecutionStatus.js";
+import { executionBudgetExpansion, executionBudgetLabel } from "../apps/studio-web/src/features/workspaces/execution-budget.js";
 import { discoverService } from "../packages/sdk/src/discovery.js";
 
 test("user messages offer server revision or independent queue edit without an inline cancel action", () => {
@@ -64,7 +67,7 @@ test("legacy undelivered messages offer direct delivery without classification o
 });
 
 test("message execution status exposes bounded controls and hides internal continuation prompts", () => {
-  const execution: any = { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 2, state: "waiting", waitingReason: "budget", budget: { calls: 8, maxCalls: 8, elapsedMs: 1000, maxDurationMs: 300000 }, delegations: [] };
+  const execution: any = { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 2, state: "waiting", waitingReason: "budget", budget: testExecutionBudget(8, 8, 1000, 300000), delegations: [] };
   const c: any = { id: "c", workspaceId: "w", state: "active", revision: 2, participants: [{ id: "a", name: "A" }], executions: [execution] };
   const messages: any[] = [{ id: "m", text: "ordinary request", sequence: 1, addressedParticipantIds: ["a"], status: "succeeded" }, { id: "internal", text: "PRIVATE_RUNTIME_CONTINUATION", internal: true, executionId: "x", addressedParticipantIds: ["a"], status: "queued" }];
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation: c, messages, onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {} })));
@@ -73,7 +76,7 @@ test("message execution status exposes bounded controls and hides internal conti
 });
 
 test("failed team deliveries display each member's own startup or protocol cause", () => {
-  const execution = (id: string, ownerParticipantId: string): any => ({ id, rootMessageId: "m", ownerParticipantId, revision: 1, state: "failed", budget: { calls: 1, maxCalls: 8, elapsedMs: 0, maxDurationMs: 300000 }, delegations: [] });
+  const execution = (id: string, ownerParticipantId: string): any => ({ id, rootMessageId: "m", ownerParticipantId, revision: 1, state: "failed", budget: testExecutionBudget(1, 8, 0, 300000), delegations: [] });
   const message: any = { id: "m", sequence: 1, text: "request", addressedParticipantIds: ["a", "b"], status: "failed",
     deliveries: [{ participantId: "a", turnId: "ta", state: "failed" }, { participantId: "b", turnId: "tb", state: "failed" }],
     attempts: [{ id: "tb", state: "failed", code: "PROVIDER_PROTOCOL_INVALID" }, { id: "ta", state: "failed", code: "NATIVE_BINDING_CONFIG_CHANGED" }] };
@@ -87,7 +90,7 @@ test("failed team deliveries display each member's own startup or protocol cause
 
 test("native recovery explains each failed or cancelled delivery beside that member", () => {
   const render = (code: string, state = "failed", pending = false) => {
-    const execution: any = { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 1, state, budget: { calls: 1, maxCalls: 8, elapsedMs: 0 }, delegations: [] };
+    const execution: any = { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 1, state, budget: testExecutionBudget(1, 8, 0), delegations: [] };
     const conversation: any = { state: "active", participants: [{ id: "a", name: "A", enabled: true, sessionEpoch: 1, profile: { toolId: "codex-cli", model: "test", reasoningEffort: "none" }, ...(pending ? { pendingConfig: { replaceSession: true, expectedEpoch: 1 } } : {}) }],
       transport: { queue: { frozen: false }, messages: [{ id: "m", deliveries: [{ participantId: "a", turnId: "ta" }], attempts: [{ id: "ta", epoch: 1, code, state }] }] } };
     return renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MessageExecutionStatus, { execution, conversation, onCommand: async () => {} })));
@@ -109,7 +112,7 @@ test("native recovery explains each failed or cancelled delivery beside that mem
 
 test("unusable native sessions ask whether to create a new one and offer declining without a member-settings switch", () => {
   const render = (code: string, options: { previousConfig?: unknown; decisions?: boolean; extra?: Record<string, unknown> } = {}) => {
-    const execution: any = { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 1, state: options.decisions === false ? "succeeded" : "failed", budget: { calls: 1, maxCalls: 8, elapsedMs: 0 }, delegations: [] };
+    const execution: any = { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 1, state: options.decisions === false ? "succeeded" : "failed", budget: testExecutionBudget(1, 8, 0), delegations: [] };
     const conversation: any = { state: "active", participants: [{ id: "a", name: "A", enabled: true, sessionEpoch: 1, profile: { toolId: "codex-cli", model: "test", reasoningEffort: "low" }, ...options.extra }],
       sessionDecisions: options.decisions === false ? [] : [{ id: "sd-ta", participantId: "a", messageId: "m", attemptId: "ta", epoch: 1, failureCode: code, ...(options.previousConfig ? { previousConfig: options.previousConfig } : {}) }],
       transport: { queue: { frozen: false }, messages: [{ id: "m", deliveries: [{ participantId: "a", turnId: "ta" }], attempts: [{ id: "ta", epoch: 1, code, state: "failed", unspawned: true, startedAt: null, endedAt: null }] }] } };
@@ -130,7 +133,7 @@ test("unusable native sessions ask whether to create a new one and offer declini
   const two = render("NATIVE_SESSION_UNAVAILABLE", { extra: {} });
   assert.match(two, /A：原工具会话无法读取/);
   // Two members fail in the same coordinated round: each delivery offers its own choice.
-  const twoExecution: any = { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 1, state: "active", budget: { calls: 2, maxCalls: 8, elapsedMs: 0 }, delegations: [{ id: "s1", ownerParticipantId: "a", state: "running", dispatchMessageId: "m" }, { id: "s2", ownerParticipantId: "b", state: "running", dispatchMessageId: "d2" }] };
+  const twoExecution: any = { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 1, state: "active", budget: testExecutionBudget(2, 8, 0), delegations: [{ id: "s1", ownerParticipantId: "a", state: "running", dispatchMessageId: "m" }, { id: "s2", ownerParticipantId: "b", state: "running", dispatchMessageId: "d2" }] };
   const twoConversation: any = { state: "active", participants: [{ id: "a", name: "A", enabled: true, sessionEpoch: 1, profile: { toolId: "opencode-cli", model: "p2/other", reasoningEffort: "low" } }, { id: "b", name: "B", enabled: true, sessionEpoch: 1, profile: { toolId: "codex-cli", model: "test", reasoningEffort: "none" } }],
     sessionDecisions: [{ id: "sd-a", participantId: "a", messageId: "m", attemptId: "ta", epoch: 1, failureCode: "NATIVE_PROFILE_SWITCH_UNSUPPORTED", previousConfig: { profile: { toolId: "opencode-cli", model: "p1/test", reasoningEffort: "high" }, hash: "a".repeat(64), revision: 0 } }, { id: "sd-b", participantId: "b", messageId: "d2", attemptId: "tb", epoch: 1, failureCode: "NATIVE_SESSION_UNAVAILABLE" }],
     transport: { queue: { frozen: false }, messages: [{ id: "m", deliveries: [{ participantId: "a", turnId: "ta" }], attempts: [{ id: "ta", epoch: 1, code: "NATIVE_PROFILE_SWITCH_UNSUPPORTED", state: "failed" }] }, { id: "d2", deliveries: [{ participantId: "b", turnId: "tb" }], attempts: [{ id: "tb", epoch: 1, code: "NATIVE_SESSION_UNAVAILABLE", state: "failed" }] }] } };
@@ -143,6 +146,8 @@ test("unusable native sessions ask whether to create a new one and offer declini
     profile: { toolId: "opencode-cli", model: "p1/test", reasoningEffort: "high", contextLevel: "skills" },
     pendingConfig: { profile: { toolId: "opencode-cli", model: "p2/other", reasoningEffort: "low", contextLevel: "lean" }, hash: "b".repeat(64), revision: 2, expectedEpoch: 3, replaceSession: false } };
   assert.deepEqual(memberSettingsProfile(member), { name: "A", nameCustomized: true, toolId: "opencode-cli", model: "p2/other", reasoningEffort: "low", contextLevel: "lean" }, "reopening settings starts from the saved pending configuration without renaming it");
+  assert.deepEqual(memberSettingsProfile({ ...member, name: "p2/other" }), { name: "OpenCode Other Low", nameCustomized: false, toolId: "opencode-cli", model: "p2/other", reasoningEffort: "low", contextLevel: "lean" }, "legacy model-only names migrate to the shared Agent display rule");
+  assert.deepEqual(memberSettingsProfile({ ...member, name: "研究员" }), { name: "研究员", nameCustomized: true, toolId: "opencode-cli", model: "p2/other", reasoningEffort: "low", contextLevel: "lean" }, "custom member names remain unchanged");
   assert.deepEqual((memberConfigCommand(member, memberSettingsProfile(member)!) as any).profile, { toolId: "opencode-cli", model: "p2/other", reasoningEffort: "low", contextLevel: "lean" }, "saving unchanged keeps the pending value and epoch");
   assert.equal(memberWithDefaultTool({ name: "新成员", toolId: "", model: "", reasoningEffort: "high" }, "antigravity-cli").contextLevel, "lean", "late catalog replaces an invalid default context level");
   assert.match(pendingMemberConfigText(member) ?? "", /已保存待应用：模型 p2\/other.*上下文 精简.*当前生效：模型 p1\/test.*上下文 仅保留技能/);
@@ -162,7 +167,7 @@ test("unusable native sessions ask whether to create a new one and offer declini
 
 test("paused executions keep declining a session choice but do not offer replacement", () => {
   const render = (state: string) => {
-    const execution: any = { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 1, state, budget: { calls: 1, maxCalls: 8, elapsedMs: 0 }, delegations: [] };
+    const execution: any = { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 1, state, budget: testExecutionBudget(1, 8, 0), delegations: [] };
     const conversation: any = { state: "active", participants: [{ id: "a", name: "A", enabled: true, sessionEpoch: 1, profile: { toolId: "codex-cli", model: "test", reasoningEffort: "low" } }],
       executions: [{ id: "x", state }],
       sessionDecisions: [{ id: "sd-ta", participantId: "a", messageId: "m", attemptId: "ta", epoch: 1, failureCode: "NATIVE_SESSION_UNAVAILABLE", executionId: "x" }],
@@ -625,11 +630,11 @@ test("sidebar orders chats within each workspace by user messages and member rep
   } finally { await runtime.service.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("member default name uses only the selected model",()=>{
- assert.equal(defaultMemberName('claude-sonnet-5'),'claude-sonnet-5');
- assert.equal(defaultMemberName('gpt-6-sol'),'gpt-6-sol');
- assert.equal(defaultMemberName(' zz-tokenhub/deepseek-flash '),'zz-tokenhub/deepseek-flash');
- assert.equal(defaultMemberName(''),'');
+test("member default name follows the Agent display rule",()=>{
+ assert.equal(defaultMemberName('claude-code-cli', 'claude-opus-4-1', 'high'),'Claude Claude Opus 4.1 High');
+ assert.equal(defaultMemberName('codex-cli', 'gpt-6-sol', 'none'),'Codex GPT 6 Sol');
+ assert.equal(defaultMemberName('opencode-cli', ' zz-tokenhub/deepseek-flash ', 'none'),'OpenCode Deepseek Flash');
+ assert.equal(defaultMemberName('codex-cli', '', 'none'),'Codex');
 });
 
 test("an empty model starts on the first one the tool reports and never overrides a choice",()=>{
@@ -738,7 +743,7 @@ test("timeline hides control lifecycle notices while retaining message-level rec
 
 test("timeline keeps only the direct-answer retry from an old rejection loop", () => {
   const conversation: any = { id: "c", workspaceId: "w", title: "retry", state: "active", revision: 2, primaryParticipantId: "a",
-    participants: [{ id: "a", name: "A", enabled: true }], executions: [{ id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "completed", revision: 1, delegations: [], budget: { calls: 3, maxCalls: 8, elapsedMs: 1, maxDurationMs: 1000 } }],
+    participants: [{ id: "a", name: "A", enabled: true }], executions: [{ id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "completed", revision: 1, delegations: [], budget: testExecutionBudget(3, 8, 1, 1000) }],
     transport: { queue: { frozen: false }, messages: [] } };
   const at = (sequence: number) => new Date(Date.UTC(2026, 11, 23, 10, sequence)).toISOString();
   const rejected = (sequence: number, text: string) => [
@@ -763,7 +768,7 @@ test("timeline keeps only the direct-answer retry from an old rejection loop", (
 test("a pause-time new message shows live progress under its own dispatch grant", () => {
   const root: any = { id: "m", sequence: 1, text: "new request", status: "running", addressedParticipantIds: ["a", "b"], routing: { mode: "coordinated", version: 2, coordinatorParticipantId: "a", coordinatorAutoParticipation: false },
     primaryRevision: 0, createdAt: new Date().toISOString(), deliveries: [{ participantId: "a", turnId: "t", state: "running" }], attempts: [{ id: "t", state: "running" }] };
-  const execution: any = { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 1, state: "active", delegations: [], budget: { calls: 1, maxCalls: 8, elapsedMs: 100, maxDurationMs: 1000 } };
+  const execution: any = { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 1, state: "active", delegations: [], budget: testExecutionBudget(1, 8, 100, 1000) };
   const conversation: any = { id: "c", workspaceId: "w", state: "paused", revision: 2, primaryParticipantId: "a", participants: [{ id: "a", name: "A", enabled: true }, { id: "b", name: "B", enabled: true }],
     executions: [execution], dispatchGrants: [{ id: "g", rootMessageId: "m", state: "active", createdAt: new Date().toISOString() }], transport: { queue: { frozen: true, reason: "user" }, messages: [root], events: [] } };
   assert.equal(isOrdinaryRun(execution, conversation, false), true);
@@ -780,7 +785,7 @@ test("a pause-time new message shows live progress under its own dispatch grant"
 
 test("paused member execution keeps its concise paused status until a follow-up action changes it", () => {
   const conversation: any = { id: "c", workspaceId: "w", state: "paused", revision: 1, primaryParticipantId: "a", participants: [{ id: "a", name: "A", enabled: true }], transport: { queue: { frozen: true, reason: "user", ownerInstanceId: "i" }, messages: [] } };
-  const execution: any = { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 1, state: "paused", suspendedState: "active", delegations: [], budget: { calls: 1, maxCalls: 8, elapsedMs: 100, maxDurationMs: 1000 } };
+  const execution: any = { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 1, state: "paused", suspendedState: "active", delegations: [], budget: testExecutionBudget(1, 8, 100, 1000) };
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MessageExecutionStatus, { execution, conversation, messages: new Map(), onCommand: async () => {} })));
   assert.match(html, />会话已暂停</);
 });
@@ -1126,7 +1131,7 @@ test("the app rail gives conversations, records, and settings separate red indic
 test("a finished request puts retry and 查看详情 on one row and does not repeat the member's reason", async () => {
   const { MessageExecutionStatus } = await import("../apps/studio-web/src/features/workspaces/MessageExecutionStatus.js");
   const at = (s: number) => new Date(Date.UTC(2026, 10, 30, 6, 0, s)).toISOString();
-  const execution: any = { id: "x-7864ae91", rootMessageId: "root", ownerParticipantId: "g", revision: 3, state: "failed", budget: { calls: 5, maxCalls: 8, elapsedMs: 258000, maxDurationMs: 300000 },
+  const execution: any = { id: "x-7864ae91", rootMessageId: "root", ownerParticipantId: "g", revision: 3, state: "failed", budget: testExecutionBudget(5, 8, 258000, 300000, "g"),
     closingMessageId: "close", resultMessageId: "final",
     delegations: [{ id: "a", ownerParticipantId: "c", state: "done", dependsOn: [] }, { id: "b", ownerParticipantId: "z", state: "failed", dependsOn: [], dispatchMessageId: "dz", failureCode: "DELEGATION_FAILED" }] };
   const conversation: any = { state: "active", participants: [{ id: "g", name: "gpt", enabled: true }, { id: "c", name: "claude", enabled: true }, { id: "z", name: "glm", enabled: true }],
@@ -1146,14 +1151,14 @@ test("a finished request puts retry and 查看详情 on one row and does not rep
   assert.doesNotMatch(html, /超时，未交回最终回复/);
   assert.match(html, /<strong>glm<\/strong> · 未完成<\/li>/);
   assert.doesNotMatch(html, /<code>timeout<\/code>|x-7864ae91<|累计耗时/);
-  assert.match(html, /title="x-7864ae91"[^>]*>已用 5\/8 次调用 · 本轮参与 3 人 · 本轮用时 00:04:18/);
+  assert.match(html, /title="x-7864ae91"[^>]*>调用 5\/8 · gpt 5\/8 · 本轮参与 3 人 · 本轮用时 00:04:18/);
   assert.deepEqual(evidenceCalls.at(-1), ["dz", true, true], "the receipt is asked for only what it adds");
 });
 
 test("a finished round has one details toggle: 详细记录 holds the log, the extra details and the budget", async () => {
   const { MessageExecutionStatus } = await import("../apps/studio-web/src/features/workspaces/MessageExecutionStatus.js");
   const at = (s: number) => new Date(Date.UTC(2026, 10, 30, 7, 36, s)).toISOString();
-  const execution: any = { id: "x-1", rootMessageId: "root", ownerParticipantId: "g", revision: 3, state: "failed", budget: { calls: 3, maxCalls: 8, elapsedMs: 238000, maxDurationMs: 300000 },
+  const execution: any = { id: "x-1", rootMessageId: "root", ownerParticipantId: "g", revision: 3, state: "failed", budget: testExecutionBudget(3, 8, 238000, 300000, "g"),
     delegations: [{ id: "b", ownerParticipantId: "z", state: "failed", dependsOn: [], dispatchMessageId: "dz" }] };
   const conversation: any = { state: "active", participants: [{ id: "g", name: "gpt", enabled: true }, { id: "z", name: "glm", enabled: true }],
     transport: { queue: { frozen: false }, messages: [{ id: "root", text: "q", addressedParticipantIds: ["g", "z"], routing: { mode: "coordinated", version: 2, coordinatorParticipantId: "g" }, deliveries: [{ participantId: "g", turnId: "t0" }], attempts: [{ id: "t0", state: "succeeded" }] },
@@ -1166,7 +1171,7 @@ test("a finished round has one details toggle: 详细记录 holds the log, the e
   const open = render(true);
   assert.match(open, /class="execution-detail-body is-log"><ol class="round-activity-list"[^]*glm <\/strong>调用超时/);
   assert.doesNotMatch(open, /<strong>glm<\/strong> · 未完成/, "the log already lists the member's step");
-  assert.match(open, /已用 3\/8 次调用 · 本轮参与 2 人 · 本轮用时 00:03:58/);
+  assert.match(open, /调用 3\/8 · gpt 3\/8 · 本轮参与 2 人 · 本轮用时 00:03:58/);
   // A clean finish keeps just the log toggle.
   assert.match(render(false, "completed"), /class="round-activity"><div class="round-activity-heading"><button[^>]*>详细记录/);
 });
@@ -1176,9 +1181,26 @@ test("a budget wait offers to add only what ran out", async () => {
   const render = (budget: any) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MessageExecutionStatus, {
     execution: { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 1, state: "waiting", waitingReason: "budget", budget, delegations: [] },
     conversation: { state: "active", participants: [{ id: "a", name: "A", enabled: true }], transport: { queue: { frozen: false }, messages: [] } }, onCommand: async () => {} } as any)));
-  assert.match(render({ calls: 3, maxCalls: 8, elapsedMs: 280000, maxDurationMs: 300000 }), />再加 5 分钟并继续</);
-  assert.match(render({ calls: 7, maxCalls: 8, elapsedMs: 100000, maxDurationMs: 300000 }), />再加 8 次调用并继续</);
-  assert.match(render({ calls: 8, maxCalls: 8, elapsedMs: 300000, maxDurationMs: 300000 }), />再加 8 次调用 和 5 分钟并继续</);
+  const timeOnly = { calls: 1, maxCalls: 8, elapsedMs: 280000, maxDurationMs: 300000, coordinator: { limit: 6, charged: 1, reserved: 0 }, members: [{ participantId: "a", limit: 2, charged: 0, reserved: 0 }] };
+  const memberFull = { calls: 3, maxCalls: 8, elapsedMs: 100000, maxDurationMs: 300000, coordinator: { limit: 6, charged: 1, reserved: 0 }, members: [{ participantId: "a", limit: 2, charged: 2, reserved: 0 }] };
+  assert.match(render(timeOnly), />再加 5 分钟并继续</);
+  assert.match(render(memberFull), />再加 2 次给A并继续</);
+  assert.match(render({ ...memberFull, elapsedMs: 280000 }), />再加 2 次给A 和 5 分钟并继续</);
+});
+
+test("layered budgets show coordination and member counters and expand the blocked bucket", async () => {
+  const budget: any = { calls: 3, maxCalls: 10, elapsedMs: 100000, maxDurationMs: 300000,
+    coordinator: { limit: 6, charged: 1, reserved: 0 }, members: [{ participantId: "a", limit: 2, charged: 0, reserved: 0 }, { participantId: "b", limit: 2, charged: 2, reserved: 0 }] };
+  const names = new Map([["a", "gpt-6.2-sol"], ["b", "deepseek-flash"]]);
+  assert.equal(executionBudgetLabel({ budget, delegations: [{}] }, names), "调用 3/10 · 协调 1/6 · gpt-6.2-sol 0/2 · deepseek-flash 2/2");
+  assert.deepEqual(executionBudgetExpansion({ budget, delegations: [{}] }, names), { calls: 2, target: { kind: "member", participantId: "b" }, label: "deepseek-flash" });
+  assert.equal(executionBudgetExpansion({ budget: { ...budget, calls: 1, coordinator: { limit: 6, charged: 1, reserved: 0 }, members: budget.members.map((item: any) => ({ ...item, charged: 0 })) }, delegations: [{}] }, names), undefined, "a time-only wait does not offer unnecessary calls");
+  const queuedMember: any = { id: "x", rootMessageId: "m", budget: { ...budget, calls: 7, coordinator: { limit: 6, charged: 5, reserved: 0 } }, delegations: [{}] };
+  assert.deepEqual(executionBudgetExpansion(queuedMember, names, [{ executionId: "x", status: "queued", delegationId: "d", addressedParticipantIds: ["b"] }]), { calls: 2, target: { kind: "member", participantId: "b" }, label: "deepseek-flash" }, "the concrete blocked member wins over a nearly full coordinator bucket");
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MessageExecutionStatus, {
+    execution: { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 1, state: "waiting", waitingReason: "budget", budget, delegations: [{}] },
+    conversation: { state: "active", participants: [{ id: "a", name: "gpt-6.2-sol", enabled: true }, { id: "b", name: "deepseek-flash", enabled: true }], transport: { queue: { frozen: false }, messages: [] } }, onCommand: async () => {} } as any)));
+  assert.match(html, />再加 2 次给deepseek-flash并继续</);
 });
 
 test("sidebar workspace rows drop the count, show a more menu when removable and say 暂无会话 when empty", () => {
@@ -1196,29 +1218,40 @@ test("sidebar workspace rows drop the count, show a more menu when removable and
   assert.doesNotMatch(view(), /更多操作/, "no menu without a handler");
 });
 
-test("context usage labels contradictory provider windows instead of showing a fake 100 percent", () => {
-  const observed = { inputTokens: 322218, contextWindow: 258400 };
-  assert.deepEqual(contextUsageState(observed), { inconsistent: true });
-  assert.equal(contextLabel(observed), "322.2K / 258.4K（窗口值异常）");
-  assert.deepEqual(contextUsageState({ inputTokens: 31690, contextWindow: 258400 }), { percent: 12, inconsistent: false });
-  assert.equal(contextLabel({ inputTokens: 31690, contextWindow: 258400 }), "31.7K / 258.4K（12%）");
-  assert.equal(contextLabel({ inputTokens: 1200 }), "1.2K");
+test("context usage only renders an explicitly measured current prompt", () => {
+  const observed = { inputTokens: 322218, contextTokens: 322218, contextWindow: 258400 };
+  assert.deepEqual(contextUsageState(observed), { unavailable: true });
+  assert.equal(contextLabel(observed), "— / 258.4K（未上报）");
+  assert.deepEqual(contextUsageState({ inputTokens: 51615, contextWindow: 1000000 }), { unavailable: true }, "turn-aggregated ACP input is not current context");
+  assert.equal(contextLabel({ inputTokens: 51615, contextWindow: 1000000 }), "— / 1M（未上报）");
+  assert.deepEqual(contextUsageState({ inputTokens: 31690, contextTokens: 31690, contextWindow: 258400 }), { percent: 12, unavailable: false });
+  const compacted = { turns: [
+    { participantId: "g", profile: { toolId: "codex-cli", model: "gpt-6.2-sol" }, usage: { inputTokens: 178893, contextTokens: 178893, contextWindow: 258400 } },
+    { participantId: "g", profile: { toolId: "codex-cli", model: "gpt-6.2-sol" }, usage: { inputTokens: 41383, contextTokens: 41383, contextWindow: 258400 } },
+  ], participants: [] } as never;
+  assert.equal(latestUsage(compacted, "g")?.inputTokens, 41383, "a Codex compaction reset replaces the pre-compaction reading");
+  assert.equal(contextLabel(latestUsage(compacted, "g")!), "41.4K / 258.4K（16%）");
+  assert.equal(contextLabel({ inputTokens: 31690, contextTokens: 31690, contextWindow: 258400 }), "31.7K / 258.4K（12%）");
+  assert.equal(contextLabel({ inputTokens: 1200, contextTokens: 1200 }), "1.2K");
+  assert.equal(contextLabel({ inputTokens: 1200 }), "—（未上报）");
   const ring = readFileSync("apps/studio-web/src/features/workspaces/ContextRing.tsx", "utf8");
   assert.match(ring, /contextLabel\(entry\.usage\)/);
-  assert.match(ring, /state\.inconsistent \? " is-inconsistent"/);
+  assert.match(ring, /state\.unavailable \|\| used === undefined \? " is-unknown"/);
+  const timeline = readFileSync("apps/studio-web/src/features/workspaces/ConversationTimeline.tsx", "utf8");
+  assert.match(timeline, /evidence\.code === "succeeded"[^]*?return null;/, "a normal successful receipt is redundant inside 详细记录");
   const oldModel = { toolId: "codex-cli", model: "old" }, newModel = { toolId: "codex-cli", model: "new" };
   const sameModel = { turns: [
-    { participantId: "a", profile: oldModel, usage: { inputTokens: 10, contextWindow: 1000 } },
-    { participantId: "a", profile: oldModel, usage: { inputTokens: 20 } },
+    { participantId: "a", profile: oldModel, usage: { inputTokens: 10, contextTokens: 10, contextWindow: 1000 } },
+    { participantId: "a", profile: oldModel, usage: { inputTokens: 20, contextTokens: 20 } },
   ], participants: [] } as never;
   assert.equal(latestUsage(sameModel, "a")?.contextWindow, 1000);
   const changedModel = { turns: [
-    { participantId: "a", profile: oldModel, usage: { inputTokens: 10, contextWindow: 1000 } },
-    { participantId: "a", profile: newModel, usage: { inputTokens: 20 } },
+    { participantId: "a", profile: oldModel, usage: { inputTokens: 10, contextTokens: 10, contextWindow: 1000 } },
+    { participantId: "a", profile: newModel, usage: { inputTokens: 20, contextTokens: 20 } },
   ], participants: [] } as never;
   assert.equal(latestUsage(changedModel, "a")?.contextWindow, undefined, "a new model does not inherit the old model's window");
   const styles = readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8");
-  assert.match(styles, /\.context-usage-bar\.is-inconsistent/);
+  assert.match(styles, /\.context-usage-bar\.is-unknown/);
 });
 
 test("consumption is only shown for reported spend and is marked partial when some finished turns reported none", () => {
@@ -1314,4 +1347,40 @@ test("local file Markdown links open inside the current workspace preview", () =
   assert.deepEqual(opened, [href]);
   const noHandler = renderToStaticMarkup(React.createElement(React.Fragment, null, ...renderMarkdownBlocks(`[随机示例数据.xlsx](${href})`)));
   assert.doesNotMatch(noHandler, /studio-workspace-file-link/);
+
+  const inlinePath = `${root}/实例示例.xlsx`;
+  const inlineHref = filePreviewHref(inlinePath);
+  assert.equal(inlineHref, "file:///Users/zz/Documents/WebStorm/agentmesh/%E5%AE%9E%E4%BE%8B%E7%A4%BA%E4%BE%8B.xlsx");
+  assert.equal(filePreviewHref("C:\\work\\agentmesh\\docs\\a.md"), "file:///C:/work/agentmesh/docs/a.md");
+  const findAnchor = (node: any): any => {
+    if (Array.isArray(node)) {
+      for (const child of node) { const found = findAnchor(child); if (found) return found; }
+      return undefined;
+    }
+    if (!React.isValidElement(node)) return undefined;
+    if (node.type === "a") return node;
+    for (const child of React.Children.toArray((node.props as any).children)) {
+      const found = findAnchor(child);
+      if (found) return found;
+    }
+    return undefined;
+  };
+  const collect = (content: string) => {
+    const opened: string[] = [];
+    const blocks = renderMarkdownBlocks(content, { onFileLink: value => opened.push(value) });
+    const anchor = findAnchor(blocks[0]);
+    anchor?.props.onClick({ preventDefault() {} });
+    return { opened, html: renderToStaticMarkup(React.createElement(React.Fragment, null, ...blocks)) };
+  };
+  const inline = collect(`已生成示例 Excel 文件：\`${inlinePath}\``);
+  assert.match(inline.html, /studio-workspace-file-link/);
+  assert.deepEqual(inline.opened, [inlineHref]);
+  const bare = collect(`已生成示例 Excel 文件：${inlinePath}`);
+  assert.match(bare.html, /studio-workspace-file-link/);
+  assert.deepEqual(bare.opened, [inlineHref]);
+  const userOpened: string[] = [];
+  const userHtml = renderToStaticMarkup(React.createElement(React.Fragment, null, ...renderWebLinks(`已生成：\`${inlinePath}\``, false, "m", value => userOpened.push(value))));
+  assert.match(userHtml, /studio-workspace-file-link/);
+  findAnchor(renderWebLinks(`已生成：\`${inlinePath}\``, false, "m", value => userOpened.push(value)))?.props.onClick({ preventDefault() {} });
+  assert.deepEqual(userOpened, [inlineHref]);
 });

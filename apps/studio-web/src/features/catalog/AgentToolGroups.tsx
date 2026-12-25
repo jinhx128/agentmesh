@@ -1,22 +1,13 @@
-import {
-  Button,
-  Card,
-  Group,
-  Stack,
-  Tabs,
-  Text,
-} from "@mantine/core";
-import { useState, type ReactElement } from "react";
-import { AGENT_TOOLS, type AgentEditableSummary } from "../agents/AgentLifecyclePanel.js";
+import { Menu } from "@mantine/core";
+import type { ReactElement } from "react";
+import { AGENT_TOOLS, modelOptionLabel, type AgentEditableSummary } from "../agents/AgentLifecyclePanel.js";
+import { contextLevelLabel } from "../agents/context-level.js";
 import { useStudioCopy, type StudioCopyKey } from "../../app/copy.js";
 import type { StudioAgentSummary } from "../../api/agents.js";
 import type { StudioCatalogAgent } from "../../api/catalog.js";
+import { TrashIcon } from "../workspaces/WorkspaceIcons.js";
 import { EmptyCatalogRow } from "./CatalogParts.js";
-import {
-  agentDisplayName,
-  agentToolModelLabel,
-  selectRelativeTab,
-} from "./catalog-helpers.js";
+import { agentDisplayName } from "./catalog-helpers.js";
 
 interface AgentToolGroupControls {
   lifecycleAgents: Map<string, StudioAgentSummary>;
@@ -34,49 +25,29 @@ export function AgentToolGroups({
 }): ReactElement {
   const { t } = useStudioCopy();
   const groups = agentToolGroups(agents);
-  const [selectedTool, setSelectedTool] = useState(groups[0]?.tool ?? "");
-  const firstGroup = groups[0];
-  if (!firstGroup) {
+  if (groups.length === 0) {
     return <EmptyCatalogRow label={t("noAgents")} />;
   }
-  const selectedGroup = groups.find((group) => group.tool === selectedTool) ?? firstGroup;
 
   return (
-    <Tabs
-      data-studio-section="agent-tool-groups"
-      value={selectedGroup.tool}
-      onChange={(value) => setSelectedTool(groups.some((group) => group.tool === value) ? value ?? firstGroup.tool : firstGroup.tool)}
-      keepMounted={false}
-    >
-      <Tabs.List aria-label={t("tool")} className="settings-tab-list is-compact">
-        {groups.map((group) => (
-          <Tabs.Tab
-            value={group.tool}
-            data-agent-tool={group.tool}
-            key={group.tool}
-            onKeyDown={(event) => selectRelativeTab(event, groups.map((item) => item.tool), group.tool, setSelectedTool)}
-          >
-            {group.tool} · {group.agents.length}
-          </Tabs.Tab>
-        ))}
-      </Tabs.List>
+    <div className="settings-resource-grouped" data-studio-section="agent-tool-groups">
       {groups.map((group) => (
-        <Tabs.Panel value={group.tool} pt="sm" key={group.tool}>
-          {group.agents.length === 0 ? (
-            <EmptyCatalogRow label={t("noAgents")} />
-          ) : (
-            <div className="settings-resource-list">
-              {group.agents.map((agent) => renderAgent(agent, controls ? {
-                busyAction: controls.busyAction,
-                lifecycleAgent: controls.lifecycleAgents.get(agent.id),
-                onAgentAction: controls.onAgentAction,
-                onAgentEdit: controls.onAgentEdit,
-              } : undefined, t))}
-            </div>
-          )}
-        </Tabs.Panel>
+        <section className="settings-resource-group" data-agent-tool={group.tool} key={group.tool}>
+          <div className="settings-resource-group-heading">
+            <h3>{agentToolLabel(group.tool)}</h3>
+            <span>{group.agents.length}</span>
+          </div>
+          <div className="settings-resource-list">
+            {group.agents.map((agent) => renderAgent(agent, controls ? {
+              busyAction: controls.busyAction,
+              lifecycleAgent: controls.lifecycleAgents.get(agent.id),
+              onAgentAction: controls.onAgentAction,
+              onAgentEdit: controls.onAgentEdit,
+            } : undefined, t))}
+          </div>
+        </section>
       ))}
-    </Tabs>
+    </div>
   );
 }
 
@@ -96,10 +67,13 @@ function agentToolGroups(agents: StudioCatalogAgent[]): Array<{
       groups.set(tool, [agent]);
     }
   }
-  return Array.from(groups.entries()).map(([tool, groupAgents]) => ({
-    tool,
-    agents: groupAgents,
-  }));
+  return Array.from(groups.entries())
+    .filter(([, groupAgents]) => groupAgents.length > 0)
+    .map(([tool, groupAgents]) => ({ tool, agents: groupAgents }));
+}
+
+function agentToolLabel(tool: string): string {
+  return AGENT_TOOLS.find((option) => option.id === tool)?.label ?? tool;
 }
 
 interface AgentLifecycleCardControls {
@@ -116,49 +90,70 @@ function renderAgent(
 ): ReactElement {
   const lifecycleAgent = controls?.lifecycleAgent;
   const editableAgent: AgentEditableSummary = lifecycleAgent
-    ? {
-        ...agent,
-        ...lifecycleAgent,
-      }
+    ? { ...agent, ...lifecycleAgent }
     : agent;
   const displayName = agentDisplayName(editableAgent);
-  const details = agentToolModelLabel(editableAgent);
+  const details = agentRowDetails(editableAgent);
+  const content = (
+    <>
+      <span className="settings-resource-row-title">{displayName}</span>
+      <span className="settings-resource-row-meta">{details}</span>
+    </>
+  );
 
   return (
-    <Card className="studio-resource-card" key={agent.id} withBorder radius="md" p="md">
-      <Group className="studio-resource-card-layout" justify="space-between" align="flex-start" gap="md" wrap="nowrap">
-        <Stack className="studio-resource-card-main" gap={3} miw={0}>
-          <Text fw={800} truncate="end">{displayName}</Text>
-          <Text size="sm" c="dimmed">{details}</Text>
-        </Stack>
-        <Stack className="studio-resource-card-actions" gap="xs" align="flex-end">
-          {controls ? (
-            <Group gap="xs" justify="flex-end">
-              <Button
-                size="xs"
-                variant="light"
-                type="button"
-                data-agent-action="edit"
-                disabled={controls.busyAction !== null}
-                onClick={() => controls.onAgentEdit(editableAgent)}
-              >
-                {t("edit")}
-              </Button>
-              <Button
-                size="xs"
-                color="red"
-                variant="light"
-                type="button"
-                data-agent-action="delete"
-                disabled={controls.busyAction !== null}
-                onClick={() => void controls.onAgentAction("delete", agent.id)}
-              >
-                {t("delete")}
-              </Button>
-            </Group>
-          ) : null}
-        </Stack>
-      </Group>
-    </Card>
+    <div className="settings-resource-row" data-agent-id={agent.id} key={agent.id}>
+      {controls ? (
+        <button
+          type="button"
+          className="settings-resource-row-main"
+          data-agent-action="edit"
+          disabled={controls.busyAction !== null}
+          title={`编辑 ${displayName}`}
+          onClick={() => controls.onAgentEdit(editableAgent)}
+        >
+          {content}
+        </button>
+      ) : (
+        <div className="settings-resource-row-main is-static">{content}</div>
+      )}
+      {controls ? (
+        <Menu position="bottom-end" withinPortal>
+          <Menu.Target>
+            <button
+              type="button"
+              className="settings-resource-more"
+              aria-label={`${displayName} 更多操作`}
+              title="更多操作"
+              disabled={controls.busyAction !== null}
+            >
+              ⋯
+            </button>
+          </Menu.Target>
+          <Menu.Dropdown>
+            <Menu.Item
+              color="red"
+              data-agent-action="delete"
+              disabled={controls.busyAction !== null}
+              leftSection={<TrashIcon size={14}/>}
+              onClick={() => void controls.onAgentAction("delete", agent.id)}
+            >
+              {t("delete")}
+            </Menu.Item>
+          </Menu.Dropdown>
+        </Menu>
+      ) : null}
+    </div>
   );
+}
+
+function agentRowDetails(agent: AgentEditableSummary): string {
+  const model = agent.model?.trim()
+    ? modelOptionLabel(agent.model)
+    : "未设置模型";
+  const reasoning = !agent.reasoning_effort || agent.reasoning_effort === "none"
+    ? "工具默认"
+    : agent.reasoning_effort;
+  const context = contextLevelLabel(agent.context_level ?? "skills");
+  return `模型 ${model} · 推理 ${reasoning} · ${context}`;
 }

@@ -9,6 +9,7 @@ import { MemberEditor } from "./NewConversation.js";
 import { conversationErrorMessage } from "./errors.js";
 import { ConversationErrorNotice } from "./ConversationErrorNotice.js";
 import { contextLevelLabel } from "../agents/context-level.js";
+import { isSuggestedName, suggestMemberName } from "../member-name.js";
 interface Impact {
     revision: number;
     pendingMessageIds: string[];
@@ -21,7 +22,13 @@ type MemberView = ConversationView["participants"][number];
 /** Reopening settings shows the saved pending configuration, not the older active one. */
 export function memberSettingsProfile(member: MemberView | undefined): MemberChoice | undefined {
     const shown = member?.pendingConfig?.profile ?? member?.profile;
-    return shown ? { ...shown, name: member!.name, nameCustomized: true } : undefined;
+    if (!shown || !member) return undefined;
+    const suggested = isSuggestedName(member.name, shown.toolId, shown.model, shown.reasoningEffort, true);
+    return {
+        ...shown,
+        name: suggested ? suggestMemberName(shown.toolId, shown.model, shown.reasoningEffort) : member.name,
+        nameCustomized: !suggested,
+    };
 }
 
 /** Saving the shown (possibly pending) value is idempotent on the runtime. */

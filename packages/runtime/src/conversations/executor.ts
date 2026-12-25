@@ -16,6 +16,7 @@ import { deliveryStatus, isMemberQueueHead } from "./member-queue.js";
 import { manuallyClosedTurn } from "./primary-idle.js";
 import { applyConversationWorkActions, assertConversationTaskTurn, recordTaskFailure, recordTaskFailureByMessage, scheduleConversationTasks, settleConversationTask } from "./delegation.js";
 import { messageExecution, prepareMessageExecution, scheduleMessageExecutions, settleMessageExecution, rejectMessageExecutionActions, failMessageExecutionStep } from "./message-executions.js";
+import { settleExecutionCall } from "./execution-budget.js";
 import { SESSION_DECISION_CODES, previousConfigurationForTurn, recordAcceptedProvider, recordSessionDecision, type SessionDecisionCode } from "./session-decisions.js";
 import type { ConversationWorkOutput, ConversationContextReadSchema, ConversationToolCall } from "@agentmesh/core";
 import type { z } from "zod";
@@ -28,7 +29,7 @@ const UNKNOWN_SETTLE_MS = 10 * 60_000;
 export type ConversationTurn = NonNullable<Conversation["turns"]>[number];
 export interface ConversationTurnResult { state: "succeeded" | "failed" | "cancelled" | "unknown"; code: string | null; cliError?: string; text: string; unspawned: boolean; startedAt: string | null; endedAt: string | null; workOutput?: ConversationWorkOutput & { contextRead?: z.infer<typeof ConversationContextReadSchema> }; toolResults?: unknown[];
   /** Tokens and context window the provider reported for this call. */
-  usage?: { inputTokens: number; cachedTokens?: number; outputTokens?: number; contextWindow?: number; spentInputTokens?: number; spentOutputTokens?: number };
+  usage?: { inputTokens: number; cachedTokens?: number; outputTokens?: number; contextTokens?: number; contextWindow?: number; spentInputTokens?: number; spentOutputTokens?: number };
   /** The member's own tool calls this attempt. */
   tools?: ConversationToolCall[];
   /** Time the call spent waiting for the person's confirmations; not charged to the request. */
@@ -105,6 +106,7 @@ export class ConversationExecutor {
           const key = `${conversation.workspaceId}:${conversation.id}:${participantId}`;
           if (!conversation.participants.some(participant => participant.id === participantId && participant.enabled)) continue;
           if (message.deliveries?.some(delivery => delivery.participantId === participantId) || [...this.active.values()].some(active => active.participant === key)) continue;
+          if (!prepareMessageExecution(conversation, message, participantId)) continue;
           try { assertParticipantIdle(conversation, participantId); candidate = { messageId: message.id, participantId, messageRevision: message.messageRevision ?? 0 }; break; } catch { /* preserve the busy/unknown member's queue */ }
         }
         if (candidate) break;
@@ -117,7 +119,7 @@ export class ConversationExecutor {
           const source = value.transport?.messages.find(message => message.id === messageId);
           if (!source || source.supersededBy || (source.messageRevision ?? 0) !== messageRevision) throw new Error("DISPATCH_CANDIDATE_STALE");
           if (!prepareWorkMessage(value, source)) throw new Error("WORK_NOT_READY");
-          if (!prepareMessageExecution(value, source)) throw new Error("EXECUTION_NOT_READY");
+          if (!prepareMessageExecution(value, source, participantId)) throw new Error("EXECUTION_NOT_READY");
           const turn = freezeConversationTurn(value, messageId, participantId, undefined, this.api.generalSettings().requestDurationMs);
           const context = buildContext(value, participantId, 128 * 1024, messageId, undefined, undefined, delegationContextScope(value, turn));
           if (turn.workItemId || turn.executionId) {
@@ -189,7 +191,9 @@ export class ConversationExecutor {
           }
           if (source.executionId) {
             const execution = messageExecution(value, source);
-            if (execution && !execution.pendingControl) failMessageExecutionStep(value, { ...value.turns?.find(t => t.messageId === source.id), executionId: execution.id, delegationId: source.delegationId } as ConversationTurn, code);
+            const failedTurn = value.turns?.find(t => t.messageId === source.id);
+            if (execution) settleExecutionCall(execution, failedTurn ?? { budgetBucket: undefined, budgetState: undefined, participantId } as ConversationTurn, false);
+            if (execution && !execution.pendingControl) failMessageExecutionStep(value, { ...failedTurn, executionId: execution.id, delegationId: source.delegationId } as ConversationTurn, code);
             const settled = value.executions?.find(execution => execution.id === source.executionId);
             if (settled) consumeDispatchGrantIfTerminal(value, settled.rootMessageId);
           }
@@ -232,7 +236,11 @@ export class ConversationExecutor {
         turn.state = "failed"; attempt.state = "failed"; attempt.code = "RESULT_UNCONFIRMED"; attempt.endedAt = new Date().toISOString();
         if (delivery) delivery.state = "failed";
         message.status = deliveryStatus(message);
-        if (turn.executionId) failMessageExecutionStep(current, turn, "RESULT_UNCONFIRMED");
+        if (turn.executionId) {
+          const execution = current.executions?.find(item => item.id === turn.executionId);
+          if (execution) settleExecutionCall(execution, turn, attempt.unspawned !== true);
+          failMessageExecutionStep(current, turn, "RESULT_UNCONFIRMED");
+        }
         if (turn.workItemId && turn.taskId) {
           const task = current.work?.find(work => work.goal.id === turn.workItemId)?.tasks.find(task => task.id === turn.taskId);
           if (task && task.revision === turn.taskRevision) recordTaskFailure(current, turn, "RESULT_UNCONFIRMED");
@@ -285,7 +293,7 @@ export class ConversationExecutor {
         const execution = turn.executionId ? value.executions?.find(item => item.id === turn.executionId) : undefined;
         const work = turn.workItemId ? value.work?.find(item => item.goal.id === turn.workItemId) : undefined;
         // The call never started, so its reserved call is refunded in every branch below.
-        if (execution && execution.budget.calls > 0) execution.budget.calls--;
+        if (execution) settleExecutionCall(execution, turn, false);
         if (work && work.goal.budget.chargedCalls > 0) work.goal.budget.chargedCalls--;
         const workCurrent = !turn.workItemId ? true : (() => {
           if (!work || ["completed", "failed", "cancelled"].includes(work.goal.state) || work.pendingControl) return false;
@@ -427,7 +435,7 @@ export class ConversationExecutor {
         // Waiting for the workspace is the request's time too: the charged span starts when the wait began.
         const chargedStart = result.waitedMs && (result.startedAt ?? result.endedAt) ? new Date(Date.parse((result.startedAt ?? result.endedAt)!) - result.waitedMs).toISOString() : result.startedAt;
         try { settleMessageExecution(value, turn, state, outputMessageId, result.workOutput, result.toolResults,
-          chargedStart && result.endedAt ? Date.parse(result.endedAt) - Date.parse(chargedStart) : 0, { startedAt: chargedStart, endedAt: result.endedAt, pausedMs: result.pausedMs }); }
+          chargedStart && result.endedAt ? Date.parse(result.endedAt) - Date.parse(chargedStart) : 0, { startedAt: chargedStart, endedAt: result.endedAt, pausedMs: result.pausedMs, started: !result.unspawned }); }
         catch (error) {
           state = "failed";
           turn.state = delivery.state = attempt.state = state;

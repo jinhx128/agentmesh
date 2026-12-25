@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testExecutionBudget } from "./helpers/execution-budget.js";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import React from "react";
@@ -22,7 +23,7 @@ test("timeline exposes one edit action per user message only while the session i
   assert.doesNotMatch(render({ ...conversation, messageRevisionStatus: undefined }, [message, older]), /aria-label="修改消息"/, "a missing server projection never widens edit access");
   const paused = render({ ...conversation, state: "paused", transport: { queue: { frozen: true, reason: "user" }, messages: [message, older] } }, [message, older]);
   assert.equal((paused.match(/aria-label="修改消息"/g) ?? []).length, 1);
-  const running = render({ ...conversation, messageRevisionStatus: revisionStatus(null), executions: [{ id: "x", rootMessageId: "m", ownerParticipantId: "a", state: "active", delegations: [], budget: { calls: 0, maxCalls: 8, elapsedMs: 0, maxDurationMs: 1000 }, resultMessageId: null, closingMessageId: null }] }, [message, older]);
+  const running = render({ ...conversation, messageRevisionStatus: revisionStatus(null), executions: [{ id: "x", rootMessageId: "m", ownerParticipantId: "a", state: "active", delegations: [], budget: testExecutionBudget(0, 8, 0, 1000), resultMessageId: null, closingMessageId: null }] }, [message, older]);
   assert.doesNotMatch(running, /aria-label="修改消息"/);
   assert.match(running, /aria-label="复制消息"/);
   const olderQueued = { ...message, id: "queued-old", sequence: 0, status: "queued", deliveryIds: undefined };
@@ -46,7 +47,7 @@ test("unchanged revision content disables only the send action", () => {
 });
 
 test("a draft stays visible with a copy action after the original starts", () => {
-  const c = { ...conversation, executions: [{ id: "x", rootMessageId: "m", ownerParticipantId: "a", state: "active", delegations: [], budget: { calls: 0, maxCalls: 8, elapsedMs: 0, maxDurationMs: 1000 }, resultMessageId: null, closingMessageId: null }] };
+  const c = { ...conversation, executions: [{ id: "x", rootMessageId: "m", ownerParticipantId: "a", state: "active", delegations: [], budget: testExecutionBudget(0, 8, 0, 1000), resultMessageId: null, closingMessageId: null }] };
   const draft = { message, text: "correction draft", options: { attachmentIds: [] } };
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MessageRevisionComposer, {
     client: {} as any, conversation: c, draft, onDraft() {}, onCancel() {}, onDone() {}, onRefresh() {},
@@ -58,7 +59,7 @@ test("a draft stays visible with a copy action after the original starts", () =>
 
 test("continue appears only under the first recoverable message and resumes the whole paused conversation", () => {
   const cancelledRoot = { ...message, id: "root", status: "cancelled" }, queued = { ...message, id: "queued", sequence: 4, text: "queued", status: "queued" };
-  const c: any = { ...conversation, state: "paused", messageRevisionStatus: { ...revisionStatus("queued"), continueMessageId: "root" }, executions: [{ id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "paused", delegations: [], budget: { calls: 1, maxCalls: 8, elapsedMs: 0, maxDurationMs: 1000 }, resultMessageId: null, closingMessageId: null }],
+  const c: any = { ...conversation, state: "paused", messageRevisionStatus: { ...revisionStatus("queued"), continueMessageId: "root" }, executions: [{ id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "paused", delegations: [], budget: testExecutionBudget(1, 8, 0, 1000), resultMessageId: null, closingMessageId: null }],
     transport: { queue: { frozen: true, reason: "user" }, messages: [cancelledRoot, queued] } };
   const html = render(c, [cancelledRoot, queued]);
   assert.equal((html.match(/>继续<\/span>/g) ?? []).length, 1);
@@ -68,7 +69,7 @@ test("continue appears only under the first recoverable message and resumes the 
 
 test("old requests and agent replies stay out while the correction marker is inline", () => {
   const old = { ...message, supersededBy: "new" }, reply = { ...message, id: "reply", sequence: 2, text: "old reply", senderParticipantId: "a", executionId: "x" };
-  const c = { ...conversation, lastUserMessageId: "new", executions: [{ id: "x", rootMessageId: "m", delegations: [], budget: { calls: 1 }, state: "completed" }] };
+  const c = { ...conversation, lastUserMessageId: "new", executions: [{ id: "x", rootMessageId: "m", delegations: [], budget: testExecutionBudget(1, 8, 0, 1000), state: "completed" }] };
   const html = render(c, [old, reply, { ...message, id: "new", sequence: 3, revisionOf: "m", text: "corrected" }]);
   assert.doesNotMatch(html, /timeline-message-version|旧版本|old reply/);
   assert.match(html, /timeline-message-text">corrected<span class="message-revision-corner" role="img" aria-label="已修改" title="已修改">修<\/span>/);

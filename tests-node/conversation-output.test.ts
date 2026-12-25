@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testExecutionBudget } from "./helpers/execution-budget.js";
 import test from "node:test";
 import { ConversationWorkOutputWithFilesSchema } from "../packages/core/src/conversation-work-actions.js";
 import { readConversationWorkOutput } from "../packages/runtime/src/conversations/output.js";
@@ -191,7 +192,7 @@ test("repairs refuse to merge fields and keep every other schema rule", () => {
 
 test("a delegated contributor may answer in plain Markdown; coordinators and reviewers keep the envelope", async () => {
   const { conversationPrompt } = await import("../packages/runtime/src/conversations/prompt.js");
-  const execution = { id: "x", rootMessageId: "root", ownerParticipantId: "lead", revision: 1, state: "running", budget: { calls: 1, maxCalls: 8, elapsedMs: 0, maxDurationMs: 300000 },
+  const execution = { id: "x", rootMessageId: "root", ownerParticipantId: "lead", revision: 1, state: "running", budget: testExecutionBudget(1, 8, 0, 300000),
     delegations: [{ id: "d", ownerParticipantId: "child", state: "running", dependsOn: [] }] };
   const value: any = { participants: [{ id: "lead", name: "L", enabled: true }, { id: "child", name: "C", enabled: true }], executions: [execution],
     transport: { messages: [{ id: "root", text: "q", addressedParticipantIds: ["lead", "child"], routing: { mode: "coordinated", version: 2, coordinatorParticipantId: "lead" } }] } };

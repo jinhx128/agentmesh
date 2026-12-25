@@ -23,13 +23,13 @@ export function ContextRing({ entries, currentId, label }: {
   const current = entries.find(entry => entry.participantId === currentId);
   const currentState = current ? contextUsageState(current.usage) : undefined, percent = currentState?.percent;
   const size = 13, stroke = 2, radius = (size - stroke) / 2, circumference = 2 * Math.PI * radius;
-  const color = currentState?.inconsistent ? "var(--studio-danger-6)" : tone(percent);
+  const color = tone(percent);
   return <div className="composer-context-meter" ref={root}>
     <Tooltip label={<span style={{ whiteSpace: "nowrap" }}>{label}</span>} position="top" withArrow disabled={open}>
       <button type="button" className="composer-context-ring" aria-label={label} aria-expanded={open} onClick={() => setOpen(value => !value)}>
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
         <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="var(--studio-n-3)" strokeWidth={stroke}/>
-        {percent === undefined || currentState?.inconsistent
+        {percent === undefined
           ? <circle cx={size / 2} cy={size / 2} r={1.6} fill={color}/>
           : <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke={color} strokeWidth={stroke} strokeLinecap="round"
               strokeDasharray={`${circumference * percent / 100} ${circumference}`} transform={`rotate(-90 ${size / 2} ${size / 2})`}/>}
@@ -41,13 +41,13 @@ export function ContextRing({ entries, currentId, label }: {
       <ul>
         {entries.map(entry => {
           const state = contextUsageState(entry.usage), used = state.percent;
-          const detail = state.inconsistent ? "模型上报的上下文窗口小于已用 token，无法计算可靠百分比" : used === undefined ? "这个工具没有上报上下文窗口，只显示已用 token" : undefined;
+          const detail = state.unavailable ? "Provider 没有上报可靠的当前上下文占用；整轮或多步累计值不会用于计算百分比" : used === undefined ? "这个工具没有上报上下文窗口，只显示当前上下文 token" : undefined;
           return <li key={entry.participantId} className={entry.participantId === currentId ? "is-current" : undefined}>
             <div className="context-usage-line">
               <span className="context-usage-name" title={entry.name}>{entry.name ?? "成员"}</span>
               <span className="context-usage-value" title={detail}>{contextLabel(entry.usage)}</span>
             </div>
-            <span className={`context-usage-bar${state.inconsistent ? " is-inconsistent" : used === undefined ? " is-unknown" : ""}`}>{used !== undefined && <i style={{ width: `${used}%`, background: tone(used) }}/>}</span>
+            <span className={`context-usage-bar${state.unavailable || used === undefined ? " is-unknown" : ""}`}>{used !== undefined && <i style={{ width: `${used}%`, background: tone(used) }}/>}</span>
           </li>;
         })}
       </ul>

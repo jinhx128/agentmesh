@@ -11,6 +11,7 @@ import { ConversationTimeline } from "../apps/studio-web/src/features/workspaces
 import { ConversationReplyRound } from "../apps/studio-web/src/features/workspaces/ConversationReplyRound.js";
 import { MessageExecutionStatus } from "../apps/studio-web/src/features/workspaces/MessageExecutionStatus.js";
 import { conversationErrorMessage } from "../apps/studio-web/src/features/workspaces/errors.js";
+import { testExecutionBudget } from "./helpers/execution-budget.js";
 
 const value = { id: "c", workspaceId: "w", title: "team", state: "active", revision: 4, primaryParticipantId: "a", primaryRevision: 2,
   participants: ["a", "b", "c"].map(id => ({ id, name: id.toUpperCase(), enabled: true, sessionEpoch: 1, profileId: "p" })),
@@ -70,7 +71,7 @@ test("timeline renders the coordinator accepted for the message even after the c
 });
 
 test("unknown request offers whole-root manual close only when runtime exit evidence allows it", () => {
-  const execution: any = { id: "e", rootMessageId: "m", ownerParticipantId: "a", state: "failed", revision: 3, delegations: [], budget: { calls: 1, maxCalls: 8, elapsedMs: 0 } };
+  const execution: any = { id: "e", rootMessageId: "m", ownerParticipantId: "a", state: "failed", revision: 3, delegations: [], budget: testExecutionBudget(1, 8, 0) };
   const v: ConversationView = { ...value, requestClosures: [{ executionId: "e", expectedRequestRevision: 3, messageId: "m", allowed: true, participantIds: ["a", "b"] }], transport: { ...value.transport!, messages: [{ id: "m", text: "work", sequence: 1, addressedParticipantIds: ["a"], primaryRevision: 2, status: "unknown" }] } };
   const html = render(React.createElement(MessageExecutionStatus, { execution, conversation: v, async onCommand() {} }));
   assert.match(html, /结束此请求（结果未核实）/);
@@ -91,14 +92,14 @@ test("coordination failures give actionable Chinese feedback", () => {
 test("participation summary and headline stay consistent before the root message page loads", () => {
   const execution: any = { id: "e", rootMessageId: "m", ownerParticipantId: "a", state: "completed", revision: 3,
     delegations: [{ id: "d", ownerParticipantId: "b", state: "done" }, { id: "d2", ownerParticipantId: "c", state: "cancelled" }],
-    nonParticipation: [{ participantId: "c", kind: "skipped", reason: "跳过" }], budget: { calls: 3, maxCalls: 8, elapsedMs: 100 } };
+    nonParticipation: [{ participantId: "c", kind: "skipped", reason: "跳过" }], budget: testExecutionBudget(3, 8, 100) };
   const html = render(React.createElement(MessageExecutionStatus, { execution, conversation: value, async onCommand() {} }));
   assert.match(html, /参与：A、B/);
   assert.match(html, /本轮参与 2 人 · 跳过 1 人/);
 });
 
 test("normal active requests do not show an unconfirmed-exit warning, and waiting roots offer a reply field", () => {
-  const execution: any = { id: "e", rootMessageId: "m", ownerParticipantId: "a", state: "active", revision: 3, delegations: [], budget: { calls: 1, maxCalls: 8, elapsedMs: 0 } };
+  const execution: any = { id: "e", rootMessageId: "m", ownerParticipantId: "a", state: "active", revision: 3, delegations: [], budget: testExecutionBudget(1, 8, 0) };
   const v: ConversationView = { ...value, primaryChange: undefined, requestClosures: [{ executionId: "e", expectedRequestRevision: 3, messageId: "m", allowed: false, participantIds: ["a"] }] };
   const active = render(React.createElement(MessageExecutionStatus, { execution, conversation: v, async onCommand() {} }));
   assert.doesNotMatch(active, /退出尚未确认/);
@@ -117,7 +118,7 @@ test("a request uses one progress indicator from queue to team replies and clear
   const root = { id: "m", text: "work", sequence: 1, addressedParticipantIds: ["a"], status: "queued" };
   const reply = { ...root, id: "r", sequence: 2, senderParticipantId: "a", executionId: "e", status: "succeeded" };
   const execution = { id: "e", state: "active", rootMessageId: root.id, ownerParticipantId: "a", revision: 1,
-    delegations: [{ id: "d", ownerParticipantId: "b", state: "running" }], budget: { calls: 1, maxCalls: 8, elapsedMs: 0 } };
+    delegations: [{ id: "d", ownerParticipantId: "b", state: "running" }], budget: testExecutionBudget(1, 8, 0) };
   const show = (state?: string, replies = false) => render(React.createElement(ConversationTimeline, {
     conversation: { ...value, executions: state ? [{ ...execution, state } as any] : [], requestClosures: [{ executionId: "e", expectedRequestRevision: 1, messageId: "m", allowed: false, participantIds: ["a"] }] },
     messages: (replies ? [root, reply] : [root]) as any, async onCommand() {}, onEvidence() {}, onRecovery() {}, onAttachment() {},
@@ -138,7 +139,7 @@ test("partial team failures stay with their final summary across overlapping req
   const show = (summarized: boolean) => {
     const messages = [root, interim, failed, other, ...(summarized ? [closing, final] : [])];
     const execution: any = { id: "e", rootMessageId: root.id, state: "failed", ownerParticipantId: "a", resultMessageId: summarized ? final.id : interim.id, closingMessageId: closing.id,
-      delegations: [{ id: "work", ownerParticipantId: "b", state: "failed", dispatchMessageId: failed.id }], budget: { calls: 3, elapsedMs: 120, maxCalls: 8 } };
+      delegations: [{ id: "work", ownerParticipantId: "b", state: "failed", dispatchMessageId: failed.id }], budget: testExecutionBudget(3, 8, 120) };
     return render(React.createElement(ConversationTimeline, { conversation: { ...value, executions: [execution] }, messages, async onCommand() {}, onEvidence() {}, onRecovery() {}, onAttachment() {} }));
   };
   for (const [summarized, expected] of [[true, /B 的回复未能解析，本次汇总未包含它的结果/], [false, /未生成最终汇总/]] as const) {
@@ -159,7 +160,7 @@ test("multiple failed assignments show each dispatch receipt, independent of the
     attempts: [{ id: step.id, state: "failed", code: i ? "PROVIDER_PREPARE_FAILED" : "NATIVE_BINDING_CONFIG_CHANGED" }],
   }));
   const html = render(React.createElement(MessageExecutionStatus, {
-    execution: { id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "failed", delegations: steps, budget: { calls: 4, maxCalls: 8, elapsedMs: 0 } } as any,
+    execution: { id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "failed", delegations: steps, budget: testExecutionBudget(4, 8, 0) } as any,
     messages: new Map(messages.map(m => [m.id, m as any])), conversation: value, async onCommand() {}, onDetails() {}, renderEvidence: id => `receipt:${id}`,
   }));
   assert.match(html, /B<\/strong>[^<]*未完成[^]*?工具配置与原会话不匹配/);
@@ -220,7 +221,7 @@ test("a delayed coordinator stays selected and queued, executing and summarizing
   const { roundPhase } = await import("../apps/studio-web/src/features/workspaces/reply-rounds.js");
   const root: any = { id: "root", text: "request", sequence: 1, addressedParticipantIds: ["b","c"], routing: { mode: "coordinated", coordinatorParticipantId: "a" }, status: "running", deliveries: [{participantId:"a",state:"running"}] };
   const b: any = { ...root, text: "B is already done", sequence: 2, id: "b-reply", senderParticipantId: "b", executionId:"e" };
-  const e: any = { id: "e", rootMessageId: root.id, ownerParticipantId: "a", state: "active", delegations: [], budget: {calls: 1,maxCalls: 8} };
+  const e: any = { id: "e", rootMessageId: root.id, ownerParticipantId: "a", state: "active", delegations: [], budget: testExecutionBudget(1, 8, 0) };
   const round = { id:root.id, root, executions:[e], replies:[b] }, lookup = new Map([[root.id,root]]);
   const phase = () => roundPhase(round,[e],lookup,id=>id.toUpperCase());
   assert.equal(phase(), "A协调中");
@@ -236,7 +237,7 @@ test("a delayed coordinator stays selected and queued, executing and summarizing
 test("failed members show the CLI's exact reason without opening receipts, grouped only when the messages match", () => {
   const steps = ["b", "c"].map(id => ({ id, state: "failed", ownerParticipantId: id, dispatchMessageId: `dispatch-${id}` }));
   const renderErrors = (reasons: string[]) => render(React.createElement(MessageExecutionStatus, {
-    execution: { id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "failed", delegations: steps, budget: {calls:3, maxCalls:8, elapsedMs:0} } as any,
+    execution: { id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "failed", delegations: steps, budget: testExecutionBudget(3, 8, 0) } as any,
     messages: new Map(steps.map((s, i) => [s.dispatchMessageId, { deliveries: [{participantId:s.id, turnId:s.id}], attempts: [{id:s.id, state:"failed", code:"PROVIDER_FAILED", cliError:reasons[i]}] } as any])), conversation: value, async onCommand() {},
   })).split("<details")[0];
   const quota = "HTTP 403 · 本周期配额已用完";
@@ -265,7 +266,7 @@ test("a failed final summary falls back to normal member replies and one compact
   const root: any = { id: "root", sequence: 1, text: "compare", status: "succeeded", addressedParticipantIds: ["a", "b", "c"], routing: { mode: "coordinated", version: 2, coordinatorParticipantId: "a", coordinatorAutoParticipation: false }, primaryRevision: 0 };
   const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "failed", revision: 1, resultMessageId: "opening", closingMessageId: "closing", delegations: [
     { id: "b-step", ownerParticipantId: "b", state: "done", dispatchMessageId: "db", resultMessageId: "rb" },
-    { id: "c-step", ownerParticipantId: "c", state: "done", dispatchMessageId: "dc", resultMessageId: "rc" }], budget: { calls: 3, maxCalls: 8, elapsedMs: 1 } };
+    { id: "c-step", ownerParticipantId: "c", state: "done", dispatchMessageId: "dc", resultMessageId: "rc" }], budget: testExecutionBudget(3, 8, 1) };
   const reply = (id: string, sender: string, text: string) => ({ id, sequence: id === "rb" ? 4 : 5, text, senderParticipantId: sender, addressedParticipantIds: [sender], primaryRevision: 0, executionId: "x", status: "succeeded" }) as any;
   const messages: any[] = [root,
     reply("rb", "b", "成员 B 的完整结论"), reply("rc", "c", "成员 C 的完整结论"),
@@ -309,7 +310,7 @@ test("participation counts follow the runtime's receipt-derived record", () => {
   ]);
   const conversation = { ...value, participants: [...value.participants, { id: "d", name: "D", enabled: true, sessionEpoch: 1 }] } as unknown as ConversationView;
   const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "cancelled", revision: 1, resultMessageId: null, closingMessageId: null,
-    delegations: [step("b", "failed"), step("c", "failed"), step("d", "cancelled")], budget: { calls: 3, maxCalls: 8, elapsedMs: 0 },
+    delegations: [step("b", "failed"), step("c", "failed"), step("d", "cancelled")], budget: testExecutionBudget(3, 8, 0),
     // The runtime lists only members that never started; D started before it was cancelled.
     nonParticipation: [{ participantId: "c", reason: "执行未启动（该步骤没有产出）；没有该成员的执行结果。", sourceMessageId: "m", kind: "not-started" }] };
   const html = render(React.createElement(MessageExecutionStatus, { execution, conversation, messages, async onCommand() {} }));
@@ -323,7 +324,7 @@ test("a completed coordinated round headline names who participated, not who ski
   const root = { id: "root", sequence: 1, text: "work", addressedParticipantIds: ["b", "c"], status: "succeeded" };
   const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "completed", revision: 1, resultMessageId: "result", closingMessageId: null,
     delegations: [{ id: "b-step", ownerParticipantId: "b", reviewerParticipantId: null, state: "done", dependsOn: [], dispatchMessageId: "d-b", resultMessageId: "r-b", reviewMessageId: null, inputMessageIds: [] }],
-    budget: { calls: 2, maxCalls: 8, elapsedMs: 0 },
+    budget: testExecutionBudget(2, 8, 0),
     nonParticipation: [{ participantId: "c", reason: "协调者判断该成员无需参与；没有该成员的执行结果。", sourceMessageId: "result", kind: "skipped" }] };
   const html = render(React.createElement(MessageExecutionStatus, { execution, conversation: value, messages: new Map<string, any>([["root", root]]), async onCommand() {} }));
   const summary = html.split("<details")[0];
@@ -338,7 +339,7 @@ test("a coordinator whose original call was cancelled before start still partici
   const recovery = { id: "recovery", sequence: 2, text: "recover", addressedParticipantIds: ["a"], status: "succeeded", executionId: "x",
     deliveries: [{ participantId: "a", turnId: "t1" }], attempts: [{ id: "t1", state: "succeeded", startedAt: "2026-12-18T00:00:00.000Z" }] };
   const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "completed", revision: 1, resultMessageId: null, closingMessageId: null,
-    delegations: [], budget: { calls: 2, maxCalls: 8, elapsedMs: 0 },
+    delegations: [], budget: testExecutionBudget(2, 8, 0),
     nonParticipation: [{ participantId: "b", reason: "协调者判断该成员无需参与。", sourceMessageId: "root", kind: "skipped" }] };
   const conversation = { ...value, transport: { ...value.transport!, messages: [root, recovery] } } as unknown as ConversationView;
   const html = render(React.createElement(MessageExecutionStatus, { execution, conversation, messages: new Map<string, any>([["root", root], ["recovery", recovery]]), async onCommand() {} }));
@@ -355,7 +356,7 @@ test("a review that started and failed is attributed to the reviewer instead of 
     ["done-b", { id: "done-b", sequence: 2, text: "result", status: "succeeded" }],
     ["review", { id: "review", deliveries: [{ participantId: "c", turnId: "t-review" }], attempts: [{ id: "t-review", state: "failed", code: "PROVIDER_FAILED", unspawned: false, startedAt: "2026-12-15T10:00:00.000Z", endedAt: "2026-12-15T10:01:00.000Z" }] }],
   ]);
-  const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "failed", revision: 1, resultMessageId: null, closingMessageId: null, delegations: [step], budget: { calls: 2, maxCalls: 8, elapsedMs: 0 },
+  const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "failed", revision: 1, resultMessageId: null, closingMessageId: null, delegations: [step], budget: testExecutionBudget(2, 8, 0),
     nonParticipation: [] };
   const html = render(React.createElement(MessageExecutionStatus, { execution, conversation: value, messages, async onCommand() {} }));
   assert.match(html, /B<\/strong> · 已回复/);
@@ -367,7 +368,7 @@ test("a review that started and failed is attributed to the reviewer instead of 
 test("only a completed frozen auto round claims the primary agent finished directly", () => {
   const route = { version: 2, mode: "coordinated", coordinatorParticipantId: "a", coordinatorSource: "primary", coordinatorAutoParticipation: true, primaryRevision: 2 };
   const source = (routing: any): any => ({ id: "root", sequence: 1, text: "work", primaryRevision: 2, addressedParticipantIds: ["b", "c"], status: "succeeded", routing });
-  const execution = (state: string): any => ({ id: "x", rootMessageId: "root", ownerParticipantId: "a", state, revision: 1, resultMessageId: "r", closingMessageId: null, delegations: [], budget: { calls: 2, maxCalls: 8, elapsedMs: 0 },
+  const execution = (state: string): any => ({ id: "x", rootMessageId: "root", ownerParticipantId: "a", state, revision: 1, resultMessageId: "r", closingMessageId: null, delegations: [], budget: testExecutionBudget(2, 8, 0),
     nonParticipation: [{ participantId: "b", reason: "协调者判断该成员无需参与；没有该成员的执行结果。", sourceMessageId: "r", kind: "skipped" }] });
   const show = (state: string, routing: any) => render(React.createElement(MessageExecutionStatus, { execution: execution(state), conversation: value, messages: new Map([["root", source(routing)]]), async onCommand() {} }));
   assert.match(show("completed", route), /主 Agent 直接完成/);
@@ -380,7 +381,7 @@ test("a coordinator whose own call never started is not counted as participating
     deliveries: [{ participantId: "a", turnId: "t-root" }],
     attempts: [{ id: "t-root", state: "failed", code: "preflight", unspawned: true, startedAt: null, endedAt: "2026-12-15T10:00:00.000Z" }] };
   const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "failed", revision: 1, resultMessageId: null, closingMessageId: null, delegations: [],
-    budget: { calls: 1, maxCalls: 8, elapsedMs: 0 }, nonParticipation: [] };
+    budget: testExecutionBudget(1, 8, 0), nonParticipation: [] };
   const html = render(React.createElement(MessageExecutionStatus, { execution, conversation: value, messages: new Map([["root", root as any]]), async onCommand() {} }));
   assert.match(html, /本轮参与 0 人/);
 });

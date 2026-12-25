@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testExecutionBudget } from "./helpers/execution-budget.js";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -68,7 +69,7 @@ test("a coordinated round notifies once for its result, not for each progress no
     const msg = (sequence: number, extra: Record<string, unknown> = {}) => ({ id: `m${sequence}`, sequence, text: "t", addressedParticipantIds: ["a"], primaryRevision: 0, status: "succeeded", ...extra });
     const reply = (sequence: number, executionId?: string) => msg(sequence, { senderParticipantId: "a", ...(executionId ? { executionId } : {}) });
     const execution = (id: string, state: string, resultMessageId: string | null) => ({ id, rootMessageId: "m1", ownerParticipantId: "a", revision: 0, state, delegations: [], resultMessageId, closingMessageId: null,
-      budget: { calls: 1, maxCalls: 8, elapsedMs: 0, maxDurationMs: 300000 } });
+      budget: testExecutionBudget(1, 8, 0, 300000) });
     const indexed = (messages: unknown[], executions: unknown[]) =>
       api.__incomingForTest({ id: "c", workspaceId: "w", state: "active", executions, transport: { messages, events: [] } } as any);
     assert.deepEqual(indexed([msg(1), reply(2, "e"), reply(3, "e"), reply(4, "e")], [execution("e", "completed", "m4")]), [4]);

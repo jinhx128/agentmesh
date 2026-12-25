@@ -83,7 +83,14 @@ export const ConversationCommandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("execution.control"), executionId: Id, action: z.enum(["pause", "resume", "cancel"]), expectedExecutionRevision: Revision,
     text: z.string().trim().min(1).max(65536).optional(),
     // Add what ran out: calls, time or both.
-    allowance: z.strictObject({ calls: z.number().int().min(0).max(32), durationMs: z.number().int().min(0).max(1800000) }).refine(v => v.calls > 0 || v.durationMs > 0, "allowance adds nothing").optional() }),
+    allowance: z.strictObject({ calls: z.number().int().min(0).max(32), durationMs: z.number().int().min(0).max(1800000),
+      /** Call allowances always name one explicit role/member bucket. Duration-only allowances omit it. */
+      target: z.discriminatedUnion("kind", [z.strictObject({ kind: z.literal("coordinator") }), z.strictObject({ kind: z.literal("member"), participantId: Id })]).optional() })
+      .superRefine((value, context) => {
+        if (value.calls === 0 && value.durationMs === 0) context.addIssue({ code: "custom", message: "allowance adds nothing" });
+        if (value.calls > 0 && !value.target) context.addIssue({ code: "custom", path: ["target"], message: "call allowance requires a role or member target" });
+        if (value.calls === 0 && value.target) context.addIssue({ code: "custom", path: ["target"], message: "duration-only allowance cannot target a call bucket" });
+      }).optional() }),
   z.strictObject({ kind: z.literal("delete") }),
   z.strictObject({ kind: z.literal("retry"), messageId: Id, replacement: z.strictObject({ participantId: Id, expectedEpoch: z.number().int().positive() }).optional() }),
   z.strictObject({ kind: z.literal("invite"), confirmedFullAccess: z.boolean().optional(), participant: z.strictObject({ permissionMode: ConversationPermissionModeSchema.optional(), profileId: Id, name: z.string().trim().min(1).max(160), responsibility: z.string().trim().min(1).max(500).optional(), sourceAgentId: Id.optional(), profile: ConversationProfileSchema.optional() }), grant: z.strictObject({ boundarySequence: Revision, selectedMessageIds: z.array(Id).max(1000), summaryRef: Id.nullable().optional(), sourceRefs: z.array(Id).max(1000).optional() }) }),

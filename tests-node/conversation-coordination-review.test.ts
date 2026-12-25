@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testExecutionBudget } from "./helpers/execution-budget.js";
 import test from "node:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -169,7 +170,7 @@ test("manual close records members whose assignment never started", () => coordi
     const message = v.transport!.messages.find(m => m.id === sent.messageId)!;
     message.executionId = "x-close";
     (v as any).executions = [{ id: "x-close", rootMessageId: message.id, ownerParticipantId: "a", revision: 0, state: "active",
-      budget: { calls: 1, maxCalls: 8, elapsedMs: 0, maxDurationMs: 300000 },
+      budget: testExecutionBudget(1, 8, 0, 300000),
       delegations: [{ id: "step-b", parentId: null, ownerParticipantId: "b", reviewerParticipantId: null, request: "work", dependsOn: [], depth: 1, revision: 0,
         state: "queued", inputMessageIds: [], dispatchMessageId: null, resultMessageId: null }],
       resultMessageId: null, closingMessageId: null }];

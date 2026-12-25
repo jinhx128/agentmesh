@@ -23,6 +23,7 @@ import { approvalWaiting, deliverApproval, deliverQuestion, questionWaiting, typ
 import { commitConversationIntent } from "./intent-routing.js";
 import { applyWorkControl, queueWorkContinuation, acceptWorkResult } from "./work-controls.js";
 import { controlMessageExecution, coordinatedExecutionRoot, durationForTurn, executionReservesClosing, queuedExecutionRetryCount, queuedWorkRetryCount, resumeMessageExecutions, retryMessageExecution } from "./message-executions.js";
+import { executionBucketHasCapacity, executionCallBucket } from "./execution-budget.js";
 import { pendingWorkCalls, workBudgetLimit } from "./work-state.js";
 import { hasCancelledDecisionTask, pendingReviewCalls, reactivateWorkTasks } from "./work-status.js";
 import { abandonSessionDecision, abandonWorkSessionDecisions, settleOrphanedExecutionDecisions } from "./session-decision-cleanup.js";
@@ -756,7 +757,11 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
                 const limit = coordinated && !closing && executionReservesClosing(execution) ? Math.max(0, execution.budget.maxCalls - 1) : execution.budget.maxCalls;
                 const abandoned = unresolvedSessionDecisions(value).filter(item => item.participantId === member.id && item.id !== pending.id).map(item => item.messageId);
                 const queued = queuedExecutionRetryCount(value, execution, [message.id, ...abandoned]);
+                const reserveClosing = coordinated && !closing && executionReservesClosing(execution);
+                const bucket = executionCallBucket(value, execution, message, command.participantId);
+                const bucketQueued = queuedExecutionRetryCount(value, execution, [message.id, ...abandoned], bucket);
                 if (execution.budget.calls + queued >= limit || execution.budget.elapsedMs >= execution.budget.maxDurationMs
+                  || !executionBucketHasCapacity(execution, bucket, reserveClosing, bucketQueued)
                   || (coordinated && !closing && executionReservesClosing(execution) && !durationForTurn(value, execution, message))) throw new ApiError(409, "EXECUTION_BUDGET_EXHAUSTED");
               }
             }
