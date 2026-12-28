@@ -56,7 +56,7 @@ export function WorkflowGroups({
               {group.workflows.map((workflow) => (
                 <WorkflowCard
                   workflow={workflow}
-                  onEdit={onWorkflowEdit}
+                  onEdit={group.key === "custom" ? onWorkflowEdit : undefined}
                   onDelete={group.key === "custom" ? onWorkflowDelete : undefined}
                   key={workflow.workflowId}
                 />

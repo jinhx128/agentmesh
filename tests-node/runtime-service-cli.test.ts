@@ -33,7 +33,7 @@ test('real CLI provider execution is owned by the existing runtime process',asyn
  const root=realpathSync(mkdtempSync(path.join(os.tmpdir(),'runtime-cli-provider-'))),directory=path.join(root,'runtime');
  try{
    const config=providerConfig(root,'identity');
-   const result=await cli(['--config',config,'call','--agent','probe','--prompt','identity','--no-record','--json'],directory,path.join(root,'workspace'));
+   const result=await cli(['--config',config,'call','--agent','probe','--prompt','identity','--json'],directory,path.join(root,'workspace'));
    assert.equal(result.code,0,result.err);const evidence=JSON.parse(JSON.parse(result.out).output);
    const status=JSON.parse((await cli(['service','status','--json'],directory,root)).out);
    assert.equal(evidence.runtimePid,status.pid);assert.notEqual(evidence.workerPid,status.pid);
@@ -45,7 +45,7 @@ test('stopping the runtime cancels a real provider in its own process group',asy
  let pending:Promise<{code:number|null;out:string;err:string}>|undefined;
  try{
    const config=providerConfig(root,'wait',marker);
-   pending=cli(['--config',config,'call','--agent','probe','--prompt','wait','--no-record','--json'],directory,path.join(root,'workspace'));
+   pending=cli(['--config',config,'call','--agent','probe','--prompt','wait','--json'],directory,path.join(root,'workspace'));
    const deadline=Date.now()+15000;while(!existsSync(marker)&&Date.now()<deadline)await delay(20);
    assert.equal(existsSync(marker),true,'provider must have started');
    const stopped=await cli(['service','stop','--json'],directory,root);assert.equal(stopped.code,0,stopped.err);

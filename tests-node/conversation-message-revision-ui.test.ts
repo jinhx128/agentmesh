@@ -140,6 +140,7 @@ test("revision impact explains affected members, later inputs and real tool effe
   assert.doesNotMatch(html, /message-revision-heading|message-revision-summary/);
   assert.match(html, /<span>修改<\/span>/);
   assert.match(html, />取消<\/span>/);
+  assert.match(readFileSync("apps/studio-web/src/features/workspaces/MessageRevisionComposer.tsx", "utf8"), /onPointerDown=\{event => \{[\s\S]*?onCancel\(\);/, "cancel responds on pointer down so an active IME composition cannot swallow the first click");
   assert.doesNotMatch(html, /修改消息|放弃修改/);
   assert.match(html, /aria-expanded="false"/);
   assert.match(html, /message-revision-popover[^>]*hidden/);

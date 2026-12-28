@@ -10,7 +10,7 @@ import type { StudioAgentSummary } from "../../api/agents.js";
 import { WorkspacePicker } from "./WorkspacePicker.js";
 import { ChevronIcon } from "./WorkspaceIcons.js";
 import { catalogMemberIssue, defaultConversationToolId, defaultMemberName, draftMemberIssue, memberChoiceFromAgent, memberChoiceWithTool, memberReasoningEfforts, memberWithDefaultTool, MAX_DRAFT_MEMBERS, removeDraftMember, uniqueMemberName, type DraftMemberIssue, type MemberChoice, type ToolOption, type WorkspaceMeta, withFirstModel } from "./model.js";
-import { MemberSourcePicker } from "./MemberSourcePicker.js";
+import { ManageAgentsConfirmDialog, MemberSourcePicker } from "./MemberSourcePicker.js";
 import { CONTEXT_LEVEL_HELP, contextLevelForAdapter, contextLevelOptions } from "../agents/context-level.js";
 import { HelpHint } from "./HelpHint.js";
 import { getToolCatalog } from "./tool-catalog.js";
@@ -127,6 +127,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
   const directory = useToolCatalog(client);
   const [primary, setPrimary] = useState(draft?.primary ?? "0"), [members, setMembers] = useState<MemberChoice[]>(draft?.members ?? []), [activeMember, setActiveMember] = useState(draft?.activeMember ?? 0);
   const [memberPickerOpen, setMemberPickerOpen] = useState(false);
+  const [confirmManageAgents, setConfirmManageAgents] = useState(false);
   const [prompt, setPrompt] = useState(draft?.prompt ?? ""), [showConfig, setShowConfig] = useState(draft?.showConfig ?? false), [localError, setLocalError] = useState<string>(), [composing, setComposing] = useState(false);
   // The summary chip keeps the last committed members until the config panel closes,
   // so edits inside the panel do not make the chip jump around on every keystroke.
@@ -198,7 +199,7 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
     if (!showConfig) return;
     const closeOutside = (event: PointerEvent) => {
       if (configRef.current && event.composedPath().includes(configRef.current)) return;
-      if (event.target instanceof Element && event.target.closest("[data-member-config-dropdown]")) return;
+      if (event.target instanceof Element && event.target.closest("[data-member-config-dropdown], .mantine-Modal-root")) return;
       closeConfig();
     };
     document.addEventListener("pointerdown", closeOutside);
@@ -349,7 +350,10 @@ export function NewConversation({ tools, client, busy, workspaces, workspaceId, 
                   {!visibleMemberIssue && creationFailure?.participantIndex !== undefined && creationFailure.refreshTools && <button type="button" className="new-conversation-editor-refresh" disabled={directory.loading} onClick={() => void getToolCatalog(client).refresh()}>{directory.loading ? "刷新中…" : "刷新工具"}</button>}</>}
               <div className="new-conversation-editor-actions">
                 {memberPickerOpen
-                  ? onManageAgents && <button type="button" className="new-conversation-manage-agent" disabled={busy} onClick={onManageAgents}>管理 Agent</button>
+                  ? onManageAgents && <>
+                    <button type="button" className="new-conversation-manage-agent" disabled={busy} onClick={() => setConfirmManageAgents(true)}>管理 Agent</button>
+                    <ManageAgentsConfirmDialog opened={confirmManageAgents} onClose={() => setConfirmManageAgents(false)} onConfirm={() => { setConfirmManageAgents(false); onManageAgents(); }}/>
+                  </>
                   : members[activeMember] && <>
                     <MemberSourcePicker client={client} tools={tools} mode="fill-menu" disabled={busy} onPick={agent => fillMemberPreset(activeMember, agent)}/>
                     {primaryIndex === activeMember

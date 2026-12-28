@@ -21,7 +21,7 @@ import { recordCliWorkspaceActivity } from "../workspace-activity.js";
 export async function call(args: string[], configPath?: string): Promise<number> {
   const agentName = optionValue(args, "--agent");
   if (!agentName) {
-    console.error("usage: agentmesh call --agent <agent-id> [--prompt <text>] [--prompt-file <path>] [--output-file <path>] [--timeout-secs <n>] [--title <title>] [--comparison-group <id>] [--context full|skills|lean] [--json] [--no-record] [--stderr summary|full]");
+    console.error("usage: agentmesh call --agent <agent-id> [--prompt <text>] [--prompt-file <path>] [--output-file <path>] [--timeout-secs <n>] [--title <title>] [--comparison-group <id>] [--context full|skills|lean] [--json] [--stderr summary|full]");
     return 2;
   }
   if (agentName === "current") {
@@ -29,7 +29,6 @@ export async function call(args: string[], configPath?: string): Promise<number>
       "current is host-only and cannot be invoked with agentmesh call; use flow prompt and flow attach on a run stage so the current entrance agent writes an artifact.",
     );
   }
-  const noRecord = args.includes("--no-record");
   const json = args.includes("--json");
   const stderrMode = optionValue(args, "--stderr") ?? "summary";
   if (stderrMode !== "summary" && stderrMode !== "full") {
@@ -43,13 +42,9 @@ export async function call(args: string[], configPath?: string): Promise<number>
   }
   const requestedContext = contextRaw as ContextLevel | undefined;
   const outputFile = optionValue(args, "--output-file");
-  if (!noRecord) {
-    assertAgentMeshWorkspace(process.cwd());
-    if (outputFile) {
-      validateWorkspaceOutputPath(process.cwd(), outputFile);
-    }
-  } else {
-    console.error("call not recorded; it will not appear in Studio");
+  assertAgentMeshWorkspace(process.cwd());
+  if (outputFile) {
+    validateWorkspaceOutputPath(process.cwd(), outputFile);
   }
 
   const agents = loadAgents(configPath);
@@ -57,25 +52,21 @@ export async function call(args: string[], configPath?: string): Promise<number>
   const contextLevel = requestedContext ?? agent.context_level ?? "full";
   const prompt = optionValue(args, "--prompt");
   const promptFile = optionValue(args, "--prompt-file");
-  const created = noRecord
-    ? undefined
-    : createCallRecord({
-        workspace: process.cwd(),
-        cwd: process.cwd(),
-        agentId: agent.id,
-        adapter: agent.adapter,
-        model: agent.model ?? null,
-        title: optionValue(args, "--title"),
-        promptSource: promptFile ? "file" : prompt === undefined ? "unknown" : "inline",
-        promptContent: promptFile
-          ? readFileSync(promptFile, { encoding: "utf-8" })
-          : prompt,
-        comparisonGroupId: optionValue(args, "--comparison-group"),
-        contextLevel,
-      });
-  if (created) {
-    recordCliWorkspaceActivity(process.cwd());
-  }
+  const created = createCallRecord({
+    workspace: process.cwd(),
+    cwd: process.cwd(),
+    agentId: agent.id,
+    adapter: agent.adapter,
+    model: agent.model ?? null,
+    title: optionValue(args, "--title"),
+    promptSource: promptFile ? "file" : prompt === undefined ? "unknown" : "inline",
+    promptContent: promptFile
+      ? readFileSync(promptFile, { encoding: "utf-8" })
+      : prompt,
+    comparisonGroupId: optionValue(args, "--comparison-group"),
+    contextLevel,
+  });
+  recordCliWorkspaceActivity(process.cwd());
 
   try {
     const result = await runAgentCallAsync({
@@ -182,7 +173,7 @@ function providerStderr(raw: string | undefined, mode: "summary" | "full", faile
     const buffer = Buffer.from(lines);
     tail = (buffer.byteLength > STDERR_TAIL_BYTES ? buffer.subarray(buffer.byteLength - STDERR_TAIL_BYTES).toString("utf8").replace(/^\uFFFD+/, "") : lines) + "\n";
   }
-  const saved = callId ? `full text is in call record ${callId} (Studio run history)` : "not saved because of --no-record";
+  const saved = callId ? `full text is in call record ${callId} (Studio run history)` : "not saved";
   const truncated = tail !== (full.endsWith("\n") ? full : `${full}\n`);
   const note = `[agentmesh] provider stderr: ${bytes} bytes${failed ? (truncated ? ", last lines above" : "") : " omitted"}; ${saved}\n`;
   return { text: tail + note, json: { stderr: tail, stderr_bytes: bytes, stderr_truncated: truncated } };

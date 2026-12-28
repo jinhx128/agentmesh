@@ -1,4 +1,4 @@
-import { Menu } from "@mantine/core";
+import { Button, Group, Menu } from "@mantine/core";
 import type { ReactElement } from "react";
 import { AGENT_TOOLS, modelOptionLabel, type AgentEditableSummary } from "../agents/AgentLifecyclePanel.js";
 import { contextLevelLabel } from "../agents/context-level.js";
@@ -38,12 +38,14 @@ export function AgentToolGroups({
             <span>{group.agents.length}</span>
           </div>
           <div className="settings-resource-list">
-            {group.agents.map((agent) => renderAgent(agent, controls ? {
-              busyAction: controls.busyAction,
-              lifecycleAgent: controls.lifecycleAgents.get(agent.id),
-              onAgentAction: controls.onAgentAction,
-              onAgentEdit: controls.onAgentEdit,
-            } : undefined, t))}
+            {group.agents.length === 0
+              ? <div className="settings-resource-row is-empty"><span className="settings-resource-row-meta">暂未创建 Agent，点击右上角「创建 Agent」添加。</span></div>
+              : group.agents.map((agent) => renderAgent(agent, controls ? {
+                busyAction: controls.busyAction,
+                lifecycleAgent: controls.lifecycleAgents.get(agent.id),
+                onAgentAction: controls.onAgentAction,
+                onAgentEdit: controls.onAgentEdit,
+              } : undefined, t))}
           </div>
         </section>
       ))}
@@ -67,9 +69,7 @@ function agentToolGroups(agents: StudioCatalogAgent[]): Array<{
       groups.set(tool, [agent]);
     }
   }
-  return Array.from(groups.entries())
-    .filter(([, groupAgents]) => groupAgents.length > 0)
-    .map(([tool, groupAgents]) => ({ tool, agents: groupAgents }));
+  return Array.from(groups.entries()).map(([tool, groupAgents]) => ({ tool, agents: groupAgents }));
 }
 
 function agentToolLabel(tool: string): string {
@@ -103,45 +103,46 @@ function renderAgent(
 
   return (
     <div className="settings-resource-row" data-agent-id={agent.id} key={agent.id}>
+      <div className="settings-resource-row-main is-static">
+        {content}
+      </div>
       {controls ? (
-        <button
-          type="button"
-          className="settings-resource-row-main"
-          data-agent-action="edit"
-          disabled={controls.busyAction !== null}
-          title={`编辑 ${displayName}`}
-          onClick={() => controls.onAgentEdit(editableAgent)}
-        >
-          {content}
-        </button>
-      ) : (
-        <div className="settings-resource-row-main is-static">{content}</div>
-      )}
-      {controls ? (
-        <Menu position="bottom-end" withinPortal>
-          <Menu.Target>
-            <button
-              type="button"
-              className="settings-resource-more"
-              aria-label={`${displayName} 更多操作`}
-              title="更多操作"
-              disabled={controls.busyAction !== null}
-            >
-              ⋯
-            </button>
-          </Menu.Target>
-          <Menu.Dropdown>
-            <Menu.Item
-              color="red"
-              data-agent-action="delete"
-              disabled={controls.busyAction !== null}
-              leftSection={<TrashIcon size={14}/>}
-              onClick={() => void controls.onAgentAction("delete", agent.id)}
-            >
-              {t("delete")}
-            </Menu.Item>
-          </Menu.Dropdown>
-        </Menu>
+        <Group className="settings-resource-row-actions" gap={4} wrap="nowrap">
+          <Button
+            size="compact-xs"
+            variant="subtle"
+            type="button"
+            data-agent-action="edit"
+            disabled={controls.busyAction !== null}
+            onClick={() => controls.onAgentEdit(editableAgent)}
+          >
+            {t("edit")}
+          </Button>
+          <Menu position="bottom-end" withinPortal>
+            <Menu.Target>
+              <button
+                type="button"
+                className="settings-resource-more"
+                aria-label={`${displayName} 更多操作`}
+                title="更多操作"
+                disabled={controls.busyAction !== null}
+              >
+                ⋯
+              </button>
+            </Menu.Target>
+            <Menu.Dropdown>
+              <Menu.Item
+                color="red"
+                data-agent-action="delete"
+                disabled={controls.busyAction !== null}
+                leftSection={<TrashIcon size={14}/>}
+                onClick={() => void controls.onAgentAction("delete", agent.id)}
+              >
+                {t("delete")}
+              </Menu.Item>
+            </Menu.Dropdown>
+          </Menu>
+        </Group>
       ) : null}
     </div>
   );

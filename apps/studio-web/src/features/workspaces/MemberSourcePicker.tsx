@@ -1,4 +1,4 @@
-import { Alert, Button, Loader, Popover, TextInput } from "@mantine/core";
+import { Alert, Button, Group, Loader, Modal, Popover, Text, TextInput } from "@mantine/core";
 import { useEffect, useState } from "react";
 import type { StudioAgentSummary } from "../../api/agents.js";
 import { loadStudioAgents } from "../../api/agents.js";
@@ -19,7 +19,7 @@ function agentIssue(agent: StudioAgentSummary, tools: ToolOption[]): string | un
 }
 
 /** A preset is only a convenient way to fill an independent member snapshot. */
-export function MemberSourcePicker({ client, tools, mode = "add", pickedPreset, disabled = false, onPick, onManual, onManageAgents }: {
+export function MemberSourcePicker({ client, tools, mode = "add", pickedPreset, disabled = false, onPick, onManual, onManageAgents, onConfirmManageChange }: {
   client: StudioApiClient;
   tools: ToolOption[];
   mode?: Mode;
@@ -29,12 +29,15 @@ export function MemberSourcePicker({ client, tools, mode = "add", pickedPreset, 
   onPick: (agent: StudioAgentSummary) => void;
   onManual?: () => void;
   onManageAgents?: () => void;
+  onConfirmManageChange?: (opened: boolean) => void;
 }) {
   const [query, setQuery] = useState("");
   const [retry, setRetry] = useState(0);
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [inspected, setInspected] = useState<{ id: string; pinned: boolean }>();
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [confirmManage, setConfirmManage] = useState(false);
+  useEffect(() => { onConfirmManageChange?.(confirmManage); }, [confirmManage, onConfirmManageChange]);
   useEffect(() => {
     let live = true;
     setState({ status: "loading" });
@@ -112,7 +115,7 @@ export function MemberSourcePicker({ client, tools, mode = "add", pickedPreset, 
             {options}
           </Popover.Dropdown>
         </Popover>
-        {onManageAgents && <button type="button" className="member-source-manage" onClick={onManageAgents}>管理 Agent</button>}
+        {onManageAgents && <button type="button" className="member-source-manage" onClick={() => setConfirmManage(true)}>管理 Agent</button>}
       </div>
     </div>
     {pickedPreset && <div className="invite-member-preset-echo" role="status">
@@ -123,6 +126,7 @@ export function MemberSourcePicker({ client, tools, mode = "add", pickedPreset, 
       </span>
       <button type="button" onClick={() => setPickerOpen(true)}>更换</button>
     </div>}
+    <ManageAgentsConfirmDialog opened={confirmManage} onClose={() => setConfirmManage(false)} onConfirm={() => { setConfirmManage(false); onManageAgents?.(); }}/>
   </div>;
 
   if (mode === "fill-menu") return <Popover opened={pickerOpen} onChange={setPickerOpen} position="bottom-end" offset={6} withArrow shadow="md" width={380} withinPortal>
@@ -140,7 +144,7 @@ export function MemberSourcePicker({ client, tools, mode = "add", pickedPreset, 
   return <div className="member-source-picker">
     <div className="member-source-toolbar">
       <TextInput aria-label="搜索预设" placeholder="搜索名称、模型或 CLI" value={query} onChange={event => setQuery(event.currentTarget.value)} autoFocus/>
-      {onManageAgents && <button type="button" className="member-source-manage" onClick={onManageAgents}>管理 Agent</button>}
+      {onManageAgents && <button type="button" className="member-source-manage" onClick={() => setConfirmManage(true)}>管理 Agent</button>}
     </div>
     <div className="member-source-group-head">
       <span>从预设快速添加<HelpHint title="从预设快速添加" width={300}
@@ -150,5 +154,16 @@ export function MemberSourcePicker({ client, tools, mode = "add", pickedPreset, 
     {onManual && <div className="member-source-manual">
       <button type="button" onClick={onManual}>＋ 手动填写成员信息</button>
     </div>}
+    <ManageAgentsConfirmDialog opened={confirmManage} onClose={() => setConfirmManage(false)} onConfirm={() => { setConfirmManage(false); onManageAgents?.(); }}/>
   </div>;
+}
+
+export function ManageAgentsConfirmDialog({ opened, onClose, onConfirm }: { opened: boolean; onClose: () => void; onConfirm: () => void }) {
+  return <Modal opened={opened} onClose={onClose} title="前往管理 Agent？" centered zIndex={300} size="var(--studio-dialog-confirm)">
+    <Text size="sm">确认后将离开当前页面，跳转到「设置 → Agents」管理 Agent 预设。当前未保存的填写内容不会保留。</Text>
+    <Group justify="flex-end" mt="lg">
+      <Button variant="default" onClick={onClose}>取消</Button>
+      <Button onClick={onConfirm}>前往管理 Agent</Button>
+    </Group>
+  </Modal>;
 }

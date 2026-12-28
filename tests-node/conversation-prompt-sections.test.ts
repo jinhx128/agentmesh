@@ -30,16 +30,18 @@ test("each kind of turn gets only the instructions it can use", () => {
   assert.match(lead.text, /Delegation actions:/); assert.match(lead.text, /Participants: .*"tool":.*"permission":/); assert.match(lead.text, /You are the only coordinator/);
   assert.match(lead.text, /delivered to every member allowed to read them/, "the coordinator leaves attached files to the members who receive them");
   assert.match(lead.text, /with your own tools\. Permission: /); assert.match(lead.text, /Remaining coordinator calls: 4/);
+  assert.doesNotMatch(lead.text, /Review Gate \(w-9d94d0db\)/, "conversation coordinators keep member delegation instead of replacing participation with a workflow");
+  assert.match(lead.text, /Never invoke provider CLIs such as `codex exec` or `claude -p` directly/, "coordinators use AgentMesh instead of provider CLIs");
 
   const child = buildConversationPrompt(value, turn({ participantId: "child", messageId: "dispatch", delegationId: "d" }), context("dispatch"));
-  assert.doesNotMatch(child.text, /Delegation actions:|Participants:|Delegations:|You are the only coordinator|Remaining coordinator calls/);
+  assert.doesNotMatch(child.text, /Delegation actions:|Participants:|Delegations:|You are the only coordinator|Remaining coordinator calls|Review Gate \(w-9d94d0db\)/);
   assert.match(child.text, /Remaining calls for this member: 2/);
   assert.match(child.text, /plain Markdown, without JSON/); assert.match(child.text, /Lead with your conclusion/);
   assert.match(child.text, /with your own tools\. Permission: /, "a delegated step may still need to change files");
 
   const closingValue = conversation({ executions: [execution({ closingMessageId: "close" })] });
   const closing = buildConversationPrompt(closingValue, turn({ messageId: "close" }), context("close"));
-  assert.doesNotMatch(closing.text, /Delegation actions:|You are the only coordinator|"permission":/);
+  assert.doesNotMatch(closing.text, /Delegation actions:|You are the only coordinator|"permission":|Review Gate \(w-9d94d0db\)/);
   assert.match(closing.text, /coordinationSummary/); assert.match(closing.text, /Participants: \[\{"id":"lead","name":"gpt"\}/);
   // The closing request carries each member's assignment, result and state; the graph and the budget reminder would repeat it.
   assert.doesNotMatch(closing.text, /Delegations:|reserve one final summary call/);

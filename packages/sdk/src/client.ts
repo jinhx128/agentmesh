@@ -31,7 +31,7 @@ export type ConversationTimelineEntry = { type: "message"; position: number; mes
 export interface ConversationTimelinePage { revision?: number; entries: ConversationTimelineEntry[]; messages: NonNullable<ConversationView["transport"]>["messages"];
   updates?: NonNullable<ConversationView["transport"]>["messages"]; hasMore: boolean; nextBefore: number }
 export interface ExecutionResult { stdout: string; stderr: string; exitCode: number | null; truncated: boolean; status?: "completed" | "cancelled" | "unknown"; code?: string }
-export interface ActivityRecord { id: string; kind: "call" | "run"; workspaceId: string; conversationId: string | null; workItemId: string | null; status: string; artifactRef: string; result?: ExecutionResult }
+export interface ActivityRecord { id: string; kind: "call" | "run"; workspaceId: string; conversationId: string | null; workItemId: string | null; status: string; artifactRef: string; result?: ExecutionResult; outcome?: { status?: string; exitCode?: number | null } }
 export type ExecutionCommand =
   | "call" | "run.create" | "run.dispatch" | "run.retry" | "run.resume"
   | "run.attach" | "run.prompt" | "run.status" | "run.events" | "run.validate" | "run.artifacts"

@@ -155,7 +155,7 @@ export function assertAgentMeshWorkspace(cwd: string): void {
   if (activityAuthority()) return;
   if (!isAgentMeshWorkspace(cwd)) {
     throw new Error(
-      `not an AgentMesh workspace: ${cwd}. Run from a workspace or pass --no-record to make this call intentionally invisible in Studio.`,
+      `not an AgentMesh workspace: ${cwd}. Run from an AgentMesh workspace.`,
     );
   }
 }

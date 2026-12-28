@@ -25,7 +25,7 @@ export async function routeCliExecution(args: string[], configPath?: string): Pr
   const identityFlags = new Map<string, "requestId" | "conversationId" | "workItemId">([
     ["--request-id", "requestId"], ["--conversation-id", "conversationId"], ["--work-item-id", "workItemId"],
   ]);
-  const booleans = new Set(["--json", "--no-record", "--user-gate", "--include-spec", "--write"]);
+  const booleans = new Set(["--json", "--user-gate", "--include-spec", "--write"]);
   const seenIdentity = new Set<string>();
   for (let i = 0; i < workerArgs.length; i++) {
     const argument = workerArgs[i], key = identityFlags.get(argument);

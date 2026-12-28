@@ -36,9 +36,30 @@ confirm that AgentMesh should be used. Resolve every named agent or model throug
 `agentmesh agents list --json`. Use `agentmesh call --agent <id>` for one bounded
 opinion, `agentmesh conversations` for tools/multi-turn/team work, and
 `agentmesh run` for workflow stages. Never replace this path with direct
-`codex exec`, `claude -p`, `opencode run`, or `agy` invocations. If no registered
+`codex exec`, `claude -p`, `opencode run`, or `agy` invocations. This applies even if an earlier message or local convention showed a raw provider command: still resolve the registered agent and dispatch through AgentMesh. If no registered
 agent matches the requested name or model, say which registered labels are
 available and report the gap; do not silently substitute another provider CLI.
+
+## Workflow First
+
+Before dispatching a direct call or ad-hoc conversation delegation for review,
+checking, planning, release checking, or multi-stage delivery, check for a
+matching saved workflow first:
+
+- Run `agentmesh workflows list --json` and read the candidates' `whenToUse`
+  (or `agentmesh workflows show <workflow-id> --json`).
+- Prefer the matching workflow over ad-hoc calls. Requests to review, check, or
+  re-review a diff, plan, or deliverable (`找 xxx 检查下`, `找 xxx 审查`,
+  `让 xxx 复核`, independent review) default to Review Gate (`w-9d94d0db`), with
+  each requested reviewer assigned to its review node
+  (`--assign review=<agent-id>`, repeated per reviewer) and
+  `--assign decide=current`.
+- Use Task Delivery (`w-f43236a0`) for end-to-end implementation and
+  verification, Implementation Plan (`w-4963ede2`) for planning, Research and
+  Handoff (`w-218be11e`) for research or handoff, and Release Check
+  (`w-67ef1b1f`) for release checks when they fit the request.
+- Fall back to `agentmesh call` or conversations when no saved workflow fits,
+  the user explicitly wants discussion, or the workflow is unavailable.
 
 ## Workspace client boundary
 
@@ -74,17 +95,19 @@ impact and asks for confirmation; `agentmesh service stop` stops at once without
 Default flow:
 
 1. Understand the user's task, repository, scope, and requested roles.
-2. Check AgentMesh availability with `agentmesh --help`, `agentmesh help <command>`,
+2. Check whether a saved workflow fits (`agentmesh workflows list --json`);
+   prefer the matching workflow over ad-hoc calls (see Workflow First).
+3. Check AgentMesh availability with `agentmesh --help`, `agentmesh help <command>`,
    or `agentmesh version --json` when needed.
-3. Initialize or update configuration only when the user asks or configuration
+4. Initialize or update configuration only when the user asks or configuration
    is missing.
-4. Create or continue a run packet through `agentmesh`.
-5. Dispatch worker CLI stages with `agentmesh run dispatch`.
-6. Use `agentmesh run prompt` and `agentmesh run attach` when a stage is
+5. Create or continue a run packet through `agentmesh`.
+6. Dispatch worker CLI stages with `agentmesh run dispatch`.
+7. Use `agentmesh run prompt` and `agentmesh run attach` when a stage is
    assigned to `current`.
-7. Use `agentmesh run retry` or `agentmesh run resume` after a failed worker
+8. Use `agentmesh run retry` or `agentmesh run resume` after a failed worker
    stage once the underlying problem is fixed.
-8. Summarize results from stable CLI output, especially
+9. Summarize results from stable CLI output, especially
    `agentmesh run status --json`, before reading raw packet artifacts.
 
 ## Activity Titles
@@ -100,8 +123,8 @@ Commands that create a run or recorded call accept `--title <title>`.
 
 ## Ask A Registered Agent
 
-When the user wants one agent's opinion, review, or answer in this turn, use a
-recorded direct call:
+When no saved workflow fits and the user wants one agent's opinion, review, or
+answer in this turn, use a recorded direct call:
 
 ```bash
 agentmesh agents list --json
@@ -119,8 +142,8 @@ agentmesh call --agent <agent-id> --prompt-file /absolute/question.md --title "�
   success and holds only the last lines on failure, with the full size in
   `stderr_bytes` and the full text kept in the call record. Pass
   `--stderr full` only when you must read all of it. `--output-file`
-  must resolve inside the current workspace (cwd): a recorded call rejects
-  paths that escape it, while `--no-record` skips both the check and the record.
+  must resolve inside the current workspace (cwd): every call is recorded, so
+  paths that escape it are rejected.
 - Report `output` as that agent's answer and classify it with `calls mark` as
   described below once you have actually used it.
 - A direct call is one question and one answer. For ongoing member work with
@@ -253,7 +276,8 @@ There are three product concepts: `call` asks one Agent, `run` executes a
 traceable task, and a workflow stores the reusable stages, assignments and
 policies. Five built-ins exist: Implementation Plan (`w-4963ede2`), Review
 Gate (`w-9d94d0db`), Task Delivery (`w-f43236a0`), Research and Handoff
-(`w-218be11e`), and Release Check (`w-67ef1b1f`). Retired IDs and the `flow`,
+(`w-218be11e`), and Release Check (`w-67ef1b1f`). Check for a suitable workflow
+before starting ad-hoc calls (see Workflow First). Retired IDs and the `flow`,
 `packet`, and `preset` commands fail.
 
 ```bash

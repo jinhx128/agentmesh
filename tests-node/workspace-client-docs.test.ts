@@ -13,6 +13,15 @@ test("workspace client docs describe shared runtime, independent desktop, and co
   assert.match(skill, /REMOVED_COMMAND/);
   assert.match(skill, /agentmesh conversations/);
   assert.match(skill, /AGENTMESH_HOME/);
+  assert.match(skill, /## Workflow First/);
+  assert.match(skill, /agentmesh workflows list --json/);
+  assert.match(skill, /Review Gate \(`w-9d94d0db`\)/);
+  assert.match(skill, /Prefer the matching workflow over ad-hoc calls/);
+  assert.match(skill, /whenToUse/);
+  assert.doesNotMatch(skill, /when_to_use/);
+  assert.match(skill, /even if an earlier message or local convention showed a raw provider command/);
+  assert.match(skill, /every call is recorded/);
+  assert.doesNotMatch(skill, /--no-record/);
   assert.doesNotMatch(skill, /先读取 `agentmesh help rooms`/);
   const shape = readFileSync("docs/distribution/package-shape.md", "utf8");
   assert.match(shape, /@jinhx128\/agentmesh-sdk/);

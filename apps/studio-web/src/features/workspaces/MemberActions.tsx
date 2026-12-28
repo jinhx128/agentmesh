@@ -1,5 +1,5 @@
 import { Button, Group, Menu, Modal, Stack, Text, Tooltip } from "@mantine/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ConversationCommand, ConversationView } from "@agentmesh/sdk";
 import type { StudioApiClient } from "../../api/client.js";
 import { SessionPermissionControl } from "./SessionPermissions.js";
@@ -44,20 +44,17 @@ export function pendingMemberConfigText(member: MemberView | undefined): string 
     return `已保存待应用：模型 ${member.pendingConfig.profile.model} · 思考强度 ${effort(member.pendingConfig.profile.reasoningEffort)} · 上下文 ${contextLevelLabel(member.pendingConfig.profile.contextLevel)}；当前生效：模型 ${member.profile.model} · 思考强度 ${effort(member.profile.reasoningEffort)} · 上下文 ${contextLevelLabel(member.profile.contextLevel)}。`;
 }
 
-export function MemberSettingsDialog({ conversation, client, onCommand, participantId, intent = "settings", onClose }: {
+export function MemberSettingsDialog({ conversation, client, onCommand, participantId, onClose }: {
     conversation: ConversationView;
     client: StudioApiClient;
     onCommand: (command: ConversationCommand, revision?: number) => Promise<void>;
     participantId?: string;
-    intent?: "settings" | "remove";
     onClose: () => void;
-    onLocateMessage?: (messageId: string) => boolean;
 }) {
     const [impact, setImpact] = useState<Impact>(), [error, setError] = useState<string>();
     const [confirmPrimary, setConfirmPrimary] = useState<{ id: string; name: string }>();
     const { tools } = useToolCatalog(client);
     const [profile, setProfile] = useState<MemberChoice>(), [busy, setBusy] = useState(false);
-    const removeRef = useRef<HTMLButtonElement>(null);
     const enabled = conversation.participants.filter(p => p.enabled), target = enabled.find(p => p.id === participantId);
     const primaryBusy = conversation.primaryChange?.allowed === false;
     const primaryReason = conversation.primaryChange?.reasons[0];
@@ -80,14 +77,6 @@ export function MemberSettingsDialog({ conversation, client, onCommand, particip
         }
         return () => { live = false; };
     }, [participantId, conversation.id, conversation.revision]);
-    useEffect(() => {
-        if (intent !== "remove" || !target || !impact) return;
-        const frame = requestAnimationFrame(() => {
-            removeRef.current?.scrollIntoView({ block: "nearest" });
-            removeRef.current?.focus({ preventScroll: true });
-        });
-        return () => cancelAnimationFrame(frame);
-    }, [intent, participantId, impact]);
     const execute = async (command: ConversationCommand) => {
         setBusy(true);
         setError(undefined);
@@ -103,33 +92,17 @@ export function MemberSettingsDialog({ conversation, client, onCommand, particip
         }
     };
     const choices = enabled.filter(p => p.id !== participantId).map(p => ({ value: p.id, label: p.name }));
-    const activeRequests = (impact?.executionIds?.length ?? 0) + (impact?.coordinationMessageIds?.length ?? 0);
-    const pendingMessages = impact?.pendingMessageIds.length ?? 0;
-    const removalBlocked = !impact || impact.activeOrUnknown || !!impact.workItemIds.length || activeRequests > 0 || pendingMessages > 0 || choices.length === 0 || (target?.id === conversation.primaryParticipantId && (primaryBusy || choices.length > 1));
-    const removalHint = !impact ? undefined
-        : impact.activeOrUnknown ? "暂不能移除：活动调用或结果尚未核对"
-        : impact.workItemIds.length ? "暂不能移除：先转交或取消承担的工作"
-        : activeRequests > 0 ? "暂不能移除：先取消或完成进行中的请求"
-        : pendingMessages > 0 ? "暂不能移除：先处理完待处理消息"
-        : choices.length === 0 ? "至少保留一位成员"
-        : target?.id === conversation.primaryParticipantId && primaryBusy ? "暂不能移除：当前主 Agent 状态未就绪"
-        : target?.id === conversation.primaryParticipantId && choices.length > 1 ? "暂不能移除：请先切换主 Agent"
-        : undefined;
     const switchingPrimary = target?.id === conversation.primaryParticipantId;
     return <>
-    <Modal opened={!!target && !!participantId} onClose={onClose} title="成员设置" size="var(--studio-dialog-form)" classNames={{ content: "member-settings-modal", header: "member-settings-header", body: "member-settings-body" }}>
+    <Modal opened={!!target && !!participantId} onClose={onClose} title="成员设置" centered size="var(--studio-dialog-form)" classNames={{ content: "member-settings-modal", header: "member-settings-header", body: "member-settings-body" }}>
       <div className="member-settings-scroll">
-      <div className="member-settings-identity">
-        <span className="member-settings-avatar" aria-hidden="true">{target?.name.slice(0, 1)}</span>
-        <strong title={target?.name}>{target?.name}</strong>
-        <div className="member-settings-identity-actions">
-          {primaryBusy && <span className="member-settings-primary-hint" role="status">{primaryReasonText}</span>}
-          {switchingPrimary && <span className="member-settings-primary">主 Agent</span>}
-          {switchingPrimary ? (choices.length > 0 && <Menu position="bottom-end" withinPortal>
-            <Menu.Target><Button size="compact-sm" variant="light" disabled={primaryBusy} loading={busy}>切换</Button></Menu.Target>
-            <Menu.Dropdown>{choices.map(choice => <Menu.Item key={choice.value} onClick={() => setConfirmPrimary({ id: choice.value, name: choice.label })}>{choice.label}</Menu.Item>)}</Menu.Dropdown>
-          </Menu>) : <Button size="compact-sm" variant="light" disabled={primaryBusy} loading={busy} onClick={() => setConfirmPrimary({ id: target!.id, name: target!.name })}>设为主 Agent</Button>}
-        </div>
+      <div className="member-settings-role">
+        {primaryBusy && <span className="member-settings-primary-hint" role="status">{primaryReasonText}</span>}
+        {switchingPrimary && <span className="member-settings-primary">主 Agent</span>}
+        {switchingPrimary ? (choices.length > 0 && <Menu position="bottom-end" withinPortal>
+          <Menu.Target><Button size="compact-sm" variant="subtle" disabled={primaryBusy} loading={busy}>切换<ChevronDownIcon/></Button></Menu.Target>
+          <Menu.Dropdown>{choices.map(choice => <Menu.Item key={choice.value} onClick={() => setConfirmPrimary({ id: choice.value, name: choice.label })}>{choice.label}</Menu.Item>)}</Menu.Dropdown>
+        </Menu>) : <Button size="compact-sm" variant="light" disabled={primaryBusy} loading={busy} onClick={() => setConfirmPrimary({ id: target!.id, name: target!.name })}>设为主 Agent</Button>}
       </div>
       {error && <ConversationErrorNotice message={error}/>}
       {profile && <><MemberEditor plain fixedTool editableName member={profile} tools={tools.length ? tools : [{ id: profile.toolId, name: profile.toolId, found: true, supported: true, version: "" }]} client={client} onChange={setProfile}
@@ -137,10 +110,6 @@ export function MemberSettingsDialog({ conversation, client, onCommand, particip
         {pendingMemberConfigText(target) && <div className="member-settings-session"><span className="member-settings-pending">{pendingMemberConfigText(target)}</span></div>}</>}
       </div>
       <footer className="member-settings-footer">
-      <div className="member-settings-remove">
-      <Button ref={removeRef} color="red" variant="light" size="sm" title={choices.length === 0 ? "至少保留一位成员" : "移除成员"} loading={busy} disabled={removalBlocked} onClick={() => void execute({ kind: "member.remove", participantId: target!.id })}>移除</Button>
-      {removalHint && <span className="member-settings-remove-hint" role="status">{removalHint}</span>}
-      </div>
       <div className="member-settings-save"><Button variant="default" size="sm" disabled={busy} onClick={onClose}>取消</Button>{profile && <Button size="sm" loading={busy} disabled={!impact || !profile.model || !profile.name.trim()} onClick={() => void execute(memberConfigCommand(target!, profile))}>保存配置</Button>}</div>
       </footer>
     </Modal>
@@ -175,4 +144,8 @@ export function MemberActions({ conversation, client, onCommand }: {
     })}</div>
     <MemberSettingsDialog conversation={conversation} client={client} onCommand={onCommand} participantId={selected} onClose={() => setSelected(undefined)}/>
   </>;
+}
+
+function ChevronDownIcon() {
+    return <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true" style={{ marginLeft: 3 }}><path d="m2.5 4.5 3.5 3.5 3.5-3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>;
 }

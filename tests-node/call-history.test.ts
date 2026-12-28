@@ -322,7 +322,7 @@ test("agentmesh call records prompt-file evidence while adapters receive file co
   assert.match(readFileSync(path.join(workspace, ".agentmesh", "calls", call.id, "prompt.md"), "utf-8"), /review from file/);
 });
 
-test("managed call registers an ordinary directory without creating project packet copies; no-record stays explicit", () => {
+test("managed call registers an ordinary directory without creating project packet copies; no-record is rejected", () => {
   const workspace = makeWorkspace();
   const outside = makeWorkspace();
   const runtimeRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "call-service-")));
@@ -355,6 +355,7 @@ test("managed call registers an ordinary directory without creating project pack
   assert.equal(existsSync(marker), true);
   assert.equal(existsSync(path.join(outside, ".agentmesh", "calls")), false);
 
+  rmSync(marker, { force: true });
   const unrecorded = spawnSync(
     process.execPath,
     [
@@ -370,9 +371,9 @@ test("managed call registers an ordinary directory without creating project pack
     ],
     { cwd: outside, env, encoding: "utf-8" },
   );
-  assert.equal(unrecorded.status, 0, unrecorded.stderr);
-  assert.match(unrecorded.stderr, /not recorded; it will not appear in Studio/);
-  assert.equal(existsSync(marker), true);
+  assert.equal(unrecorded.status, 2, unrecorded.stderr);
+  assert.match(unrecorded.stderr, /unsupported option: --no-record/);
+  assert.equal(existsSync(marker), false);
   assert.equal(existsSync(path.join(outside, ".agentmesh", "calls")), false);
 });
 

@@ -8,10 +8,11 @@ import { FullAccessConfirmation, levelOf, MemberPermissionLimits, MemberPermissi
 import { composerControl } from "./composer-control.js";
 import { conversationErrorMessage } from "./errors.js";
 import { MAX_CONVERSATION_MEMBERS, type ToolOption, type WorkspaceMeta } from "./model.js";
+import { contextLevelForAdapter, contextLevelLabel } from "../agents/context-level.js";
 import { ConversationRecentActivity } from "./ConversationRecentActivity.js";
 import { ConversationChatHistory } from "./ConversationChatHistory.js";
 import { HelpHint } from "./HelpHint.js";
-import { contextLabel, latestUsage, memberSpend, spendLabel } from "./context-usage.js";
+import { memberSpend, spendLabel } from "./context-usage.js";
 import { MemberSelect } from "./MemberSelect.js";
 import { MemberSettingsDialog } from "./MemberActions.js";
 
@@ -21,8 +22,8 @@ const HELP = {
   autoParticipation: "开启后，你 @ 的成员作为候选人，由协调者决定实际让谁参与：简单问题可自己回答或只叫少数成员，每轮最多 4 位成员参与。改动从下一条消息开始生效。",
 };
 
-function MemberList({ conversation, tools, client, onCommand, onLocateMessage, onInvite }: Pick<Info, "conversation" | "tools" | "onInvite"> & { client: StudioApiClient; onCommand: Info["onCommand"]; onLocateMessage: (messageId: string) => boolean }) {
-  const [editingMember, setEditingMember] = useState<{ id: string; intent: "settings" | "remove" }>();
+function MemberList({ conversation, tools, client, onCommand, onInvite }: Pick<Info, "conversation" | "tools" | "onInvite"> & { client: StudioApiClient; onCommand: Info["onCommand"] }) {
+  const [editingMember, setEditingMember] = useState<string>();
   const current = conversation.participants.filter(member => member.enabled);
   const full = current.length >= MAX_CONVERSATION_MEMBERS;
   const former = conversation.participants.filter(member => !member.enabled);
@@ -33,15 +34,13 @@ function MemberList({ conversation, tools, client, onCommand, onLocateMessage, o
       const profile = member.profile;
       const grants = conversation.historyGrants?.filter(grant => grant.recipientParticipantId === member.id && grant.epoch === member.sessionEpoch);
       const selected = new Set(grants?.flatMap(grant => [...grant.selectedMessageIds, ...grant.sourceRefs, ...(grant.summaryRef ? [grant.summaryRef] : [])]));
-      const usage = latestUsage(conversation, member.id), spend = spendLabel(memberSpend(conversation, member.id));
-      const usageText = [usage && `上下文 ${contextLabel(usage)}`, spend].filter(Boolean).join(" · ");
+      const usageText = spendLabel(memberSpend(conversation, member.id));
       return <li key={member.id}>
         <div className="info-member-head">
           <span aria-hidden="true" className={isPrimary ? "info-avatar is-primary" : "info-avatar"}>{Array.from(member.name)[0]}</span>
           <div className="info-member-title"><strong title={member.name}>{member.name}</strong>{isPrimary && <span className="draft-primary-badge">主</span>}</div>
           <div className="info-member-actions">
-            <button type="button" className="info-member-action" aria-label={`设置 ${member.name}`} aria-haspopup="dialog" onClick={() => setEditingMember({ id: member.id, intent: "settings" })}>设置</button>
-            {!isPrimary && <button type="button" className="info-member-action is-danger" aria-label={`移除 ${member.name}`} aria-haspopup="dialog" onClick={() => setEditingMember({ id: member.id, intent: "remove" })}>移除</button>}
+            <button type="button" className="info-member-action" aria-label={`设置 ${member.name}`} aria-haspopup="dialog" onClick={() => setEditingMember(member.id)}>设置</button>
           </div>
         </div>
         <div className="info-member-details">
@@ -49,15 +48,15 @@ function MemberList({ conversation, tools, client, onCommand, onLocateMessage, o
             <div><dt>工具</dt><dd>{tools.find(tool => tool.id === profile.toolId)?.name ?? profile.toolId}</dd></div>
             <div><dt>模型</dt><dd>{profile.model}</dd></div>
             <div><dt>思考强度</dt><dd>{profile.reasoningEffort && profile.reasoningEffort !== "none" ? profile.reasoningEffort : "工具默认"}</dd></div>
+            <div><dt>上下文加载</dt><dd>{contextLevelLabel(contextLevelForAdapter(profile.contextLevel, profile.toolId, "conversation"))}</dd></div>
           </dl>}
-          <MemberPermissionLimits conversation={conversation} member={member}/>
-          {usageText && <p className="info-context-usage">{usageText}</p>}
+          <MemberPermissionLimits conversation={conversation} member={member} trailing={usageText}/>
           {!!grants?.length && <p>{selected.size ? `旧记录已选 ${selected.size} 条` : "未选择旧记录"}</p>}
         </div>
       </li>;
     })}</ul>
     {former.length > 0 && <details className="info-former"><summary>已退出成员（{former.length}）</summary><p>{former.map(member => member.name).join("、")}</p></details>}
-    <MemberSettingsDialog conversation={conversation} client={client} onCommand={onCommand} participantId={editingMember?.id} intent={editingMember?.intent} onClose={() => setEditingMember(undefined)} onLocateMessage={onLocateMessage}/>
+    <MemberSettingsDialog conversation={conversation} client={client} onCommand={onCommand} participantId={editingMember} onClose={() => setEditingMember(undefined)}/>
   </>;
 }
 
@@ -224,19 +223,12 @@ function ConversationOverviewPanel({ conversation, workspace, reconnecting, busy
 }
 
 function InfoTabs({ conversation, workspace, tools, reconnecting, busy, onCommand, client, createdAt, onAttachment, onClose, onInvite, onZoomChange, onOverlayOpenChange }: Info & { client: StudioApiClient; createdAt?: string | null; onAttachment: (id: string) => void; onClose: () => void; onZoomChange: (open: boolean) => void; onOverlayOpenChange: (open: boolean) => void }) {
-  const locateMessage = (messageId: string) => {
-    const node = [...document.querySelectorAll<HTMLElement>("[data-message-id]")].find(node => node.dataset.messageId === messageId);
-    if (!node) return false;
-    onClose();
-    requestAnimationFrame(() => node.scrollIntoView({ block: "center", behavior: "smooth" }));
-    return true;
-  };
   return <Tabs defaultValue="overview" keepMounted={false} className="conversation-info-tabs">
     <Tabs.List aria-label="会话信息分类"><Tabs.Tab value="overview">基础</Tabs.Tab><Tabs.Tab value="members">成员</Tabs.Tab><Tabs.Tab value="files">附件</Tabs.Tab><Tabs.Tab value="activity">最近动态</Tabs.Tab><Tabs.Tab value="records">会话记录</Tabs.Tab></Tabs.List>
     <Tabs.Panel value="overview">
       <ConversationOverviewPanel conversation={conversation} workspace={workspace} reconnecting={reconnecting} busy={busy} createdAt={createdAt} onCommand={onCommand}/>
     </Tabs.Panel>
-    <Tabs.Panel value="members"><MemberList conversation={conversation} tools={tools} client={client} onCommand={onCommand} onLocateMessage={locateMessage} onInvite={onInvite}/></Tabs.Panel>
+    <Tabs.Panel value="members"><MemberList conversation={conversation} tools={tools} client={client} onCommand={onCommand} onInvite={onInvite}/></Tabs.Panel>
     <Tabs.Panel value="files"><ConversationInfoFiles client={client} conversation={conversation} onAttachment={onAttachment} onZoomChange={onZoomChange}/></Tabs.Panel>
     <Tabs.Panel value="activity"><ConversationRecentActivity client={client} workspaceId={conversation.workspaceId} conversationId={conversation.id} version={conversation.transport?.eventCount ?? conversation.revision}/></Tabs.Panel>
     <Tabs.Panel value="records"><ConversationChatHistory client={client} conversation={conversation} version={conversation.transport?.messageCount ?? conversation.revision} onAttachment={onAttachment} onOverlayOpenChange={onOverlayOpenChange}/></Tabs.Panel>

@@ -16,7 +16,7 @@ import { ConversationClient, type Workspace } from "../packages/sdk/src/client.j
 import { requestRuntimeService } from "../packages/runtime/src/service/client.js";
 import { WorkspaceNavigation, type SidebarConversation } from "../apps/studio-web/src/features/workspaces/WorkspaceNavigation.js";
 import { WorkspaceView, activityUpdatePending, includeConversationWorkspaces, latestActivityTimestamp } from "../apps/studio-web/src/features/workspaces/WorkspaceClient.js";
-import { ActivityRecordDetail, allActivityRecordRoutes, loadAllActivityRecords, tokenUsageLabel, WorkspaceActivityRecords, promptSourceLabel } from "../apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.js";
+import { ActivityRecordDetail, allActivityRecordRoutes, loadAllActivityRecords, tokenUsageLabel, WorkspaceActivityRecords, promptSourceLabel, type ActivityRecordView } from "../apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.js";
 import { SPREADSHEET_MIME, WorkspaceFilePreview, parseDelimitedPreview, parseSpreadsheetPreview, syntaxLanguage } from "../apps/studio-web/src/features/workspaces/WorkspaceFilePreview.js";
 import { AttachmentPreview } from "../apps/studio-web/src/features/workspaces/AttachmentPreview.js";
 import { WorkspaceSettingsView } from "../apps/studio-web/src/features/workspaces/WorkspaceSettingsView.js";
@@ -32,7 +32,8 @@ import { DetailPanelIcon, PreviewIcon } from "../apps/studio-web/src/features/wo
 import { RecordModeTabs } from "../apps/studio-web/src/features/workspaces/RecordModeTabs.js";
 import { conversationDraftKey, defaultConversationToolId, defaultMemberName, defaultWorkspaceId, deliveryExplanation, draftMemberIssue, memberChoiceFromAgent, memberChoiceWithTool, memberParticipantInput, memberWithDefaultTool, removeDraftMember, uniqueMemberName, shouldAutoResumeOnOpen, withFirstModel } from "../apps/studio-web/src/features/workspaces/model.js";
 import { MemberSourcePicker } from "../apps/studio-web/src/features/workspaces/MemberSourcePicker.js";
-import { contextLabel, contextUsageState, latestUsage, memberSpend, spendLabel, spendTotal } from "../apps/studio-web/src/features/workspaces/context-usage.js";
+import { activeContextUsage, allContextUsages, contextLabel, contextUsageState, latestUsage, memberSpend, spendLabel, spendTotal } from "../apps/studio-web/src/features/workspaces/context-usage.js";
+import { ContextRing } from "../apps/studio-web/src/features/workspaces/ContextRing.js";
 import { spawn } from "node:child_process";
 import { testExecutionBudget } from "./helpers/execution-budget.js";
 import { isOrdinaryRun, MessageExecutionStatus, sessionDecisionsForExecution } from "../apps/studio-web/src/features/workspaces/MessageExecutionStatus.js";
@@ -155,14 +156,22 @@ test("unusable native sessions ask whether to create a new one and offer declini
   const source = readFileSync("apps/studio-web/src/features/workspaces/MemberActions.tsx", "utf8");
   assert.doesNotMatch(source, /允许在当前回合结束后|Checkbox|保存后从该成员下一条消息开始生效/);
   assert.match(source, /pendingMemberConfigText\(target\)/);
-  assert.doesNotMatch(source, /Alert color="yellow"|member-settings-removal[\s\S]*?暂不能移除/);
-  assert.match(source, /className="member-settings-remove-hint"/);
-  assert.match(source, /暂不能移除：活动调用或结果尚未核对/);
+  assert.match(source, /editableName/);
+  assert.doesNotMatch(source, /hideName|member-settings-remove|member-settings-identity|暂不能移除/);
+  assert.match(source, /className="member-settings-role"/);
   assert.doesNotMatch(source, /接替主 Agent|replacementParticipantId/);
   assert.match(source, /setConfirmPrimary\(\{ id: target!\.id, name: target!\.name \}\)/);
   assert.match(source, /switchingPrimary \? "切换主 Agent？" : "设为主 Agent？"/);
   assert.match(source, /switchingPrimary \? "确认切换" : "确认设为主 Agent"/);
-  assert.match(source, /暂不能移除：请先切换主 Agent/);
+  const infoDialog = readFileSync("apps/studio-web/src/features/workspaces/ConversationInfoDialog.tsx", "utf8");
+  assert.doesNotMatch(infoDialog, /移除|is-danger/);
+  assert.match(infoDialog, /<dt>上下文加载<\/dt><dd>\{contextLevelLabel\(contextLevelForAdapter\(profile\.contextLevel, profile\.toolId, "conversation"\)\)\}<\/dd>/);
+  assert.match(infoDialog, /<MemberPermissionLimits conversation=\{conversation\} member=\{member\} trailing=\{usageText\}\/>/);
+  assert.doesNotMatch(infoDialog, /info-context-usage/);
+  const css = readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8");
+  assert.match(css, /\.member-settings-header\{[^}]*padding:10px 20px/);
+  assert.match(css, /\.member-settings-scroll\{[^}]*padding:16px 20px 20px/);
+  assert.match(css, /\.member-settings-footer\{[^}]*padding:10px 20px 12px/);
 });
 
 test("paused executions keep declining a session choice but do not offer replacement", () => {
@@ -342,6 +351,16 @@ test("preset selector uses explicit actions and keeps manual entry separate", ()
   assert.match(pickerSource, /member-source-action-button/);
   assert.match(pickerSource, /onMouseEnter=/);
   assert.match(pickerSource, /action = mode === "add" \? "添加" : "填入"/);
+  assert.match(source, /ManageAgentsConfirmDialog/);
+  assert.match(source, /setConfirmManageAgents\(true\)/);
+  assert.match(pickerSource, /ManageAgentsConfirmDialog/);
+  assert.match(pickerSource, /setConfirmManage\(true\)/);
+  assert.match(pickerSource, /跳转到「设置 → Agents」/);
+  assert.match(pickerSource, /zIndex=\{300\}/, "the confirmation dialog stacks above the add-member modal (zIndex 250)");
+  assert.match(source, /closest\("\[data-member-config-dropdown\], \.mantine-Modal-root"\)/, "clicks inside the confirmation modal do not close the member configuration panel");
+  assert.match(pickerSource, /onConfirmManageChange/);
+  const inviteSource = readFileSync("apps/studio-web/src/features/workspaces/InviteMember.tsx", "utf8");
+  assert.match(inviteSource, /closeOnEscape=\{!confirmManageOpen\}/, "Escape closes only the top confirmation dialog");
   assert.doesNotMatch(pickerSource, /existingAgentIds|onCopyAgent|role="tablist"/);
   const styles = readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8");
   assert.match(styles, /width:min\(720px/);
@@ -945,7 +964,7 @@ test("activity records group by day and keep each day to five rows until expande
 
 test("call detail restores the full 0.3.x metadata and renders prompt/output as Markdown",()=>{
  const record={id:'call-1',kind:'call' as const,workspaceId:'w',conversationId:null,status:'success',title:'复核接口',workspaceLabel:'agentmesh',workspacePath:'/ws',createdAt:'2026-12-05T00:00:00Z',legacy:true};
- const detail={schema_version:1,call:{id:'call-1',title:'复核接口',workspace:{id:'w',label:'agentmesh',path:'/ws',current:true},agent_id:'a-1',adapter:'claude-code',model:'opus-4.7',status:'success',cwd:'/ws',created_at:'2026-12-05T00:00:00Z',started_at:'2026-12-05T00:00:00Z',completed_at:'2026-12-05T00:02:10Z',duration_ms:130000,heartbeat_at:null,prompt_source:'inline',prompt_ref:null,output_ref:null,output_path:null,exit_code:0,error_kind:'none',error_summary:null,redaction_state:'not_applied',redactions_applied:[],related_files:[],related_run_ids:['run-9'],related_call_ids:[],tokens_in:120,tokens_out:340,result_status:'accepted',comparison_group_id:null,replaced_by_call_id:null,unsupported_schema:false,warnings:[]},
+ const detail={schema_version:1,call:{id:'call-1',title:'复核接口',workspace:{id:'w',label:'agentmesh',path:'/ws',current:true},agent_id:'a-1',adapter:'claude-code',model:'opus-4.7',status:'success',cwd:'/ws',created_at:'2026-12-05T00:00:00Z',started_at:'2026-12-05T00:00:00Z',completed_at:'2026-12-05T00:02:10Z',duration_ms:130000,heartbeat_at:null,prompt_source:'inline',prompt_ref:null,output_ref:null,output_path:null,exit_code:0,error_kind:'none',error_summary:null,redaction_state:'not_applied',redactions_applied:[],related_files:[],related_run_ids:['run-9'],related_call_ids:[],tokens_in:1218654,tokens_out:2780,result_status:'accepted',comparison_group_id:null,replaced_by_call_id:null,unsupported_schema:false,warnings:[]},
   prompt:{present:true,path:'prompt.md',content:'# 需求\n\n- 第一项',truncated:false,sha256:null,redaction_state:null,authoritative:true},
   output:{present:true,path:'output.md',content:'## 结论\n\n1. 通过',truncated:false,sha256:null,redaction_state:null,authoritative:true},
   stderr:{present:false,path:null,content:'',truncated:false,sha256:null,redaction_state:null,authoritative:false},
@@ -955,7 +974,7 @@ test("call detail restores the full 0.3.x metadata and renders prompt/output as 
  assert.match(html,/<li>第一项<\/li>/,'prompt markdown renders lists');
  assert.match(html,/<h2>结论<\/h2>/);assert.match(html,/<li>通过<\/li>/);
  assert.match(html,/claude-code/);assert.match(html,/opus-4\.7/);assert.doesNotMatch(html,/<dt>用途<\/dt>/,"用途不再作为用户可见维度");assert.match(html,/Prompt 来源<\/dt><dd[^>]*>直接输入/);assert.match(html,/2分10秒/);
- assert.match(html,/输入 120 Token · 输出 340 Token/);assert.match(html,/关联 Run/);assert.match(html,/run-9/);
+ assert.match(html,/输入<\/dt><dd[^>]*title="1,218,654"[^>]*>1\.2M Token</);assert.match(html,/输出<\/dt><dd[^>]*title="2,780"[^>]*>2\.8K Token</);assert.match(html,/关联 Run/);assert.match(html,/run-9/);
  assert.match(html,/dangling_output_path/);
  assert.match(html,/Prompt、Output 与 Stderr/,"成功的 Call 也保留 Stderr 产物标签");
  assert.match(html,/没有 Stderr 记录/);
@@ -973,7 +992,79 @@ test("modern call detail unwraps JSON output, keeps stderr available, and gives 
  assert.match(html,/2\.0 KB · prompt\.md/);assert.match(html,/1\.5 KB · stderr\.txt/);
  assert.match(html,/<dt>Call ID<\/dt>/);assert.match(html,/<dt>标题<\/dt>/);assert.match(html,/<dt>状态<\/dt>/);
  assert.ok(html.indexOf('<dt>标题</dt>')<html.indexOf('<dt>状态</dt>'),"状态排在标题之后");
- assert.match(html,/grid-column:span 2/,"ID、标题、目录各占两列宽度");
+ assert.match(html,/call-summary-more-list/,"更多信息以气泡列表展示");
+});
+
+test("activity records distinguish Call outcomes from worker exits in the list and details", () => {
+  const call = {
+    id: "call-failed", title: "资源忙", kind: "call" as const, workspaceId: "w", conversationId: null,
+    status: "completed", outcome: { status: "failed", exitCode: null },
+    result: { stdout: "", stderr: "provider diagnostics", exitCode: 1 },
+  };
+  const timeout = { ...call, id: "call-timeout", title: "等待超时", outcome: { status: "timeout", exitCode: null } };
+  const missing = { ...call, id: "call-missing", title: "无产物", outcome: undefined };
+  const stale = { ...call, id: "call-stale", title: "残留状态", outcome: { status: "running" }, status: "unknown" };
+  const unstarted = { ...missing, id: "call-unstarted", title: "无法启动", status: "not_spawned", result: undefined };
+  const starting = { ...unstarted, id: "call-starting", title: "启动中", status: "running", createdAt: "2026-12-25T12:00:00Z" };
+  const unexpected = { ...call, id: "call-unexpected", title: "未知状态", outcome: { status: "completed" }, createdAt: "2026-12-25T12:00:00Z" };
+  const render = (element: React.ReactElement) => renderToStaticMarkup(React.createElement(MantineProvider, {}, element));
+  const list = render(React.createElement(WorkspaceActivityRecords, {
+    client: {} as any, records: [call, timeout, missing, stale, unstarted, starting, unexpected], onOpenConversation() {},
+  }));
+  assert.match(list, /title="资源忙 · 失败"[^>]*><span[^>]*><span class="workspace-record-status-dot is-red"/);
+  assert.match(list, /title="等待超时 · 已超时"[^>]*><span[^>]*><span class="workspace-record-status-dot is-red"/);
+  assert.match(list, /title="无产物 · 结果未知"/);
+  assert.match(list, /title="残留状态 · 结果未知"/);
+  assert.match(list, /title="无法启动 · 未启动"/);
+  assert.match(list, /title="启动中 · 启动中"[^>]*><span[^>]*><span class="workspace-record-status-dot is-blue"/);
+  assert.match(list, /title="未知状态 · 结果未知"[^>]*><span[^>]*><span class="workspace-record-status-dot is-gray"/);
+
+  const detail = (record: ActivityRecordView, modern: { call?: { status?: string; exit_code?: number | null; error_kind?: string; error_summary?: string } }) =>
+    render(React.createElement(ActivityRecordDetail, {
+      client: {} as any, record, state: { status: "ready", modern }, onOpenConversation() {},
+    }));
+  const html = detail(call, { call: { status: "failed", exit_code: null, error_kind: "adapter_error", error_summary: "invocation resource is busy" } });
+  assert.match(html, /<dt>状态<\/dt><dd title="失败" data-tone="danger">失败/);
+  assert.match(html, /<dt>Call 退出码<\/dt><dd title="未记录" data-tone="muted">未记录/);
+  assert.match(html, /<dt>CLI Worker 状态<\/dt><dd title="已退出" data-tone="muted">已退出/);
+  assert.match(html, /<dt>CLI Worker 退出码<\/dt><dd title="1" data-tone="danger">1/);
+  assert.match(html, /<dt>错误<\/dt><dd title="Agent 调用失败 · invocation resource is busy" data-tone="danger">/);
+  assert.equal((html.match(/invocation resource is busy/g) ?? []).length, 2, "one error field, with text and tooltip");
+  assert.match(html, /provider diagnostics/);
+  assert.match(detail(timeout, { call: { status: "timed_out" } }), /<dt>状态<\/dt><dd title="已超时" data-tone="danger">/);
+  assert.match(detail(timeout, { call: { error_kind: "timeout", error_summary: " 调用超时 " } }), /<dt>错误<\/dt><dd title="调用超时" data-tone="danger">/);
+  const interrupted = { ...call, status: "unknown", result: { ...call.result, exitCode: 1, code: "WAITING_RECONCILE" } };
+  assert.match(detail(interrupted, {}), /<dt>CLI 返回码<\/dt><dd title="1" data-tone="danger">/);
+  assert.doesNotMatch(detail(interrupted, {}), /CLI Worker 退出码/);
+  assert.match(detail(missing, {}), /<dt>状态<\/dt><dd title="结果未知" data-tone="muted">/);
+  assert.doesNotMatch(detail(stale, { call: { status: "running" } }), /仍在执行/);
+});
+
+test("activity detail tolerates legacy Call timeouts and malformed modern Run stages", () => {
+  const record = { id: "old", kind: "call" as const, workspaceId: "w", conversationId: null, status: "timed_out", legacy: true };
+  const preview = { present: false, content: "" };
+  const render = (record: ActivityRecordView, state: React.ComponentProps<typeof ActivityRecordDetail>["state"]) =>
+    renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ActivityRecordDetail, {
+      client: {} as any, record, state, onOpenConversation() {},
+    })));
+  assert.match(render(record, { status: "ready", call: {
+    call: { id: "old", status: "timed_out", adapter: "test", cwd: "/tmp", workspace: { label: "w", path: "/tmp" }, result_status: "unprocessed" },
+    prompt: preview, output: preview, stderr: preview, result_events: [], warnings: [],
+  } as any }), /<dt>状态<\/dt><dd title="已超时" data-tone="danger">/);
+  const timedOutWithOutput = render(record, { status: "ready", call: {
+    call: { id: "old", status: "timed_out", adapter: "test", cwd: "/tmp", workspace: { label: "w", path: "/tmp" }, result_status: "unprocessed" },
+    prompt: { present: false, content: "" },
+    output: { present: true, path: "output.md", content: "我会只读核对", truncated: false },
+    stderr: { present: true, path: "stderr.txt", content: "WARN partial", truncated: false },
+    result_events: [], warnings: [],
+  } as any });
+  assert.equal((timedOutWithOutput.match(/调用超时，以下为超时前捕获的部分输出，可能不完整。/g) ?? []).length, 1, "partial-output note only appears on the Output tab");
+  const html = render({ ...record, kind: "run", legacy: false, status: "completed" }, {
+    status: "ready", modern: { runStatus: { run_status: "success", stages: {} } } as any,
+  });
+  assert.match(html, /<dt>运行状态<\/dt><dd title="结果未知" data-tone="muted">/);
+  assert.doesNotMatch(html, /阶段进度|产物（0）|事件（0）/);
+  assert.match(html, /还没有可读取的产物清单/);
 });
 
 test("long stderr artifact content is shown in full without a frontend cutoff",()=>{
@@ -983,6 +1074,11 @@ test("long stderr artifact content is shown in full without a frontend cutoff",(
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:modern as any},onOpenConversation:()=>{}})));
  assert.match(html,new RegExp(tail));
  assert.doesNotMatch(html,/内容已截断/);
+ const many = Array.from({length:1205}, (_, index) => `line ${index + 1}`).join("\n");
+ const manyHtml = renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:{call:{title:'大量日志',status:'success'},prompt:{text:'问题'},stderr:{text:many,truncated:false}} as any},onOpenConversation:()=>{}})));
+ assert.match(manyHtml,/已显示前 1000 行，共 1205 行/);
+ assert.match(manyHtml,/>展开全部<\/button>/);
+ assert.doesNotMatch(manyHtml,/line 1001/);
 });
 
 test("output.md preserves business JSON fields instead of unwrapping them",()=>{
@@ -1004,6 +1100,34 @@ test("modern record detail reads status.json and events.jsonl artifacts for runs
  assert.match(html,/2 次尝试/);assert.match(html,/1分01秒/);assert.match(html,/用户门禁/);assert.match(html,/启用/);assert.match(html,/输入 1,200 Token · 输出 75 Token/);
  assert.match(html,/产物（1）/);assert.match(html,/plan-result/);assert.match(html,/读取产物/);
  assert.match(html,/stage\.failed/);assert.match(html,/codex-cli/);
+});
+
+test("modern Run status and release verdict are independent of its creation worker", () => {
+  const record = {
+    id: "run-active", kind: "run" as const, workspaceId: "w", conversationId: null, status: "completed",
+    result: { stdout: "", stderr: "", exitCode: 0 },
+  };
+  const render = (release_verdict: { value?: string | null; diagnostic?: string }) =>
+    renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ActivityRecordDetail, {
+      client: {} as any, record, state: { status: "ready", modern: { runStatus: {
+        run_status: "awaiting_current", stages: ["plan", "review"], stage_status: { plan: "completed", review: "needs_decision", extra: "completed" }, release_verdict,
+      } } }, onOpenConversation() {},
+    })));
+  const html = render({ value: "needs_decision" });
+  assert.match(html, /<dt>运行状态<\/dt><dd title="等待决策" data-tone="warning">/);
+  assert.match(html, /<dt>阶段进度<\/dt><dd title="1\/2" data-tone="warning">/);
+  assert.match(html, /<dt>CLI Worker 状态<\/dt><dd title="已退出" data-tone="muted">/);
+  assert.match(html, /<dt>发布结论<\/dt><dd title="需要决策" data-tone="warning">/);
+  assert.match(render({ value: "ready" }), /<dt>发布结论<\/dt><dd title="可发布" data-tone="success">/);
+  assert.match(render({ value: null, diagnostic: "unreadable verdict" }), /<dt>发布结论<\/dt><dd title="无效结论" data-tone="danger">/);
+  const repeated = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ActivityRecordDetail, {
+    client: {} as any, record, state: { status: "ready", modern: { runStatus: {
+      run_status: "running", stages: ["review", "review"], stage_nodes: [{ id: "review", type: "review", occurrence: 1 }, { id: "review_2", type: "review", occurrence: 2 }],
+      stage_status: { review: "completed", review_2: "planned" },
+    } } }, onOpenConversation() {},
+  })));
+  assert.match(repeated, /<dt>阶段进度<\/dt><dd title="1\/2" data-tone="warning">/, "repeated stages count each stage node separately");
+  assert.equal((repeated.match(/class="workspace-record-stage"/g) ?? []).length, 2);
 });
 
 test("record detail toggle icon distinguishes collapsed and expanded columns",()=>{
@@ -1220,23 +1344,32 @@ test("sidebar workspace rows drop the count, show a more menu when removable and
 
 test("context usage only renders an explicitly measured current prompt", () => {
   const observed = { inputTokens: 322218, contextTokens: 322218, contextWindow: 258400 };
-  assert.deepEqual(contextUsageState(observed), { unavailable: true });
-  assert.equal(contextLabel(observed), "— / 258.4K（未上报）");
+  assert.deepEqual(contextUsageState(observed), { unavailable: true, overWindow: true });
+  assert.equal(contextLabel(observed), "322.2K / 258.4K · 超出窗口");
   assert.deepEqual(contextUsageState({ inputTokens: 51615, contextWindow: 1000000 }), { unavailable: true }, "turn-aggregated ACP input is not current context");
-  assert.equal(contextLabel({ inputTokens: 51615, contextWindow: 1000000 }), "— / 1M（未上报）");
+  assert.equal(contextLabel({ inputTokens: 51615, contextWindow: 1000000 }), "窗口 1M · 占用未上报");
   assert.deepEqual(contextUsageState({ inputTokens: 31690, contextTokens: 31690, contextWindow: 258400 }), { percent: 12, unavailable: false });
   const compacted = { turns: [
     { participantId: "g", profile: { toolId: "codex-cli", model: "gpt-6.2-sol" }, usage: { inputTokens: 178893, contextTokens: 178893, contextWindow: 258400 } },
     { participantId: "g", profile: { toolId: "codex-cli", model: "gpt-6.2-sol" }, usage: { inputTokens: 41383, contextTokens: 41383, contextWindow: 258400 } },
   ], participants: [] } as never;
   assert.equal(latestUsage(compacted, "g")?.inputTokens, 41383, "a Codex compaction reset replaces the pre-compaction reading");
-  assert.equal(contextLabel(latestUsage(compacted, "g")!), "41.4K / 258.4K（16%）");
-  assert.equal(contextLabel({ inputTokens: 31690, contextTokens: 31690, contextWindow: 258400 }), "31.7K / 258.4K（12%）");
-  assert.equal(contextLabel({ inputTokens: 1200, contextTokens: 1200 }), "1.2K");
-  assert.equal(contextLabel({ inputTokens: 1200 }), "—（未上报）");
+  assert.equal(contextLabel(latestUsage(compacted, "g")!), "41.4K / 258.4K · 16%");
+  assert.equal(contextLabel({ inputTokens: 31690, contextTokens: 31690, contextWindow: 258400 }), "31.7K / 258.4K · 12%");
+  assert.equal(contextLabel({ inputTokens: 1200, contextTokens: 1200 }), "1.2K · 窗口未上报");
+  assert.equal(contextLabel({ inputTokens: 1200 }), "占用未上报");
+  assert.deepEqual(contextUsageState({ inputTokens: 20, contextTokens: -1, contextWindow: 1000 }), { unavailable: true });
+  assert.equal(contextLabel({ inputTokens: 20, contextTokens: 20, contextWindow: Infinity }), "20 · 窗口未上报");
   const ring = readFileSync("apps/studio-web/src/features/workspaces/ContextRing.tsx", "utf8");
   assert.match(ring, /contextLabel\(entry\.usage\)/);
-  assert.match(ring, /state\.unavailable \|\| used === undefined \? " is-unknown"/);
+  assert.match(ring, /!overWindow && <span className=.*used === undefined \? " is-unknown"/);
+  const render = (usage: typeof observed) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ContextRing, {
+    entries: [{ participantId: "c", usage }], currentId: "c", label: contextLabel(usage),
+  })));
+  assert.match(render(observed), /超出窗口/);
+  assert.match(render(observed), /<path[^>]+stroke="var\(--studio-danger-7\)"/);
+  assert.doesNotMatch(render(observed), /stroke-dasharray/);
+  assert.match(render({ ...observed, contextTokens: 31690 }), /stroke-dasharray/);
   const timeline = readFileSync("apps/studio-web/src/features/workspaces/ConversationTimeline.tsx", "utf8");
   assert.match(timeline, /evidence\.code === "succeeded"[^]*?return null;/, "a normal successful receipt is redundant inside 详细记录");
   const oldModel = { toolId: "codex-cli", model: "old" }, newModel = { toolId: "codex-cli", model: "new" };
@@ -1252,6 +1385,19 @@ test("context usage only renders an explicitly measured current prompt", () => {
   assert.equal(latestUsage(changedModel, "a")?.contextWindow, undefined, "a new model does not inherit the old model's window");
   const styles = readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8");
   assert.match(styles, /\.context-usage-bar\.is-unknown/);
+});
+
+test("context usage shows missing measurements for the latest turn and unreported members", () => {
+  const conversation = {
+    turns: [{ participantId: "g", usage: { inputTokens: 40, contextTokens: 40, contextWindow: 1000 } }, { participantId: "g", state: "completed" }],
+    participants: [{ id: "g", name: "GPT", enabled: true }, { id: "c", name: "Claude", enabled: true }],
+    primaryParticipantId: "g",
+  } as never;
+  assert.equal(latestUsage(conversation, "g"), undefined);
+  assert.deepEqual(allContextUsages(conversation).map(entry => entry.participantId), ["g", "c"]);
+  const selected = activeContextUsage(conversation, ["c"]);
+  assert.equal(selected?.participantId, "c");
+  assert.equal(selected?.usage, undefined);
 });
 
 test("consumption is only shown for reported spend and is marked partial when some finished turns reported none", () => {

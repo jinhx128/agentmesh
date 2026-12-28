@@ -12,6 +12,15 @@ export interface RecentUpdateRelease {
 /** Concise, offline copy of the newest releases; full history lives on GitHub Releases. */
 export const RECENT_UPDATES: RecentUpdateRelease[] = [
   {
+    version: "2.1.6",
+    items: [
+      { tag: "新增", text: "移除 Call 的 --no-record，所有调用都会写入运行记录并显示 Token 单位" },
+      { tag: "优化", text: "重构运行记录、Call 详情、恢复中心与 Skill 集成页，统一成员卡片和设置弹窗体验" },
+      { tag: "优化", text: "AgentMesh Skill 优先匹配内置 Workflow（如 Review Gate），禁止绕过 AgentMesh 直接调用 Provider CLI" },
+      { tag: "修复", text: "修复重复阶段统计、超时部分输出提示、长日志渲染、嵌套确认弹窗层级与输入法下取消编辑" },
+    ],
+  },
+  {
     version: "2.1.5",
     items: [
       { tag: "新增", text: "会话执行预算按协调者和成员分层显示，并可针对实际阻塞的额度继续" },

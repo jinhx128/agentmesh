@@ -192,16 +192,16 @@ export function CatalogView({
       ) : null}
       <Stack className="settings-resource-sections" gap="lg" data-studio-section="resource-sections">
         {showAgents ? (
-        <Card component="section" className="studio-subcard settings-resource-section" withBorder radius="md" p="md" data-studio-section="resource-agents-section">
+        <Box component="section" className="settings-resource-section" data-studio-section="resource-agents-section">
           {agentLifecycle ? (
             <AgentLifecyclePanel
               {...agentLifecycle}
               embedded
-              renderEmbeddedHeader={(openCreate) => <ResourceSectionHeader title={t("agents")} count={agents.length} description="可复用的成员预设。点击任意一行即可编辑。" action={(
+              renderEmbeddedHeader={(openCreate) => <ResourceSectionHeader title={t("agents")} count={agents.length} description="可复用的成员预设。点击行尾「编辑」修改配置。" action={(
                 <Button type="button" size="xs" data-studio-section="agent-create-open" onClick={openCreate}>{t("createAgent")}</Button>
               )}/>}
             />
-          ) : <ResourceSectionHeader title={t("agents")} count={agents.length} description="可复用的成员预设。点击任意一行即可编辑。"/>}
+          ) : <ResourceSectionHeader title={t("agents")} count={agents.length} description="可复用的成员预设。点击行尾「编辑」修改配置。"/>}
           {agents.length > 0 ? (
             <AgentToolGroups
               agents={agents}
@@ -213,7 +213,7 @@ export function CatalogView({
               } : undefined}
             />
           ) : <EmptyCatalogRow label={t("noAgents")} />}
-        </Card>
+        </Box>
         ) : null}
         {showResources ? (<>
         <Card component="section" className="studio-subcard settings-resource-section" withBorder radius="md" p="md" data-studio-section="resource-workflows-section">

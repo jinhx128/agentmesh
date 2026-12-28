@@ -148,7 +148,22 @@ export function MessageRevisionComposer({ client, conversation, draft, onDraft, 
       </div>
       <div className="message-revision-actions">
         {unavailable && !draft.pending && draft.text.trim() && <Button size="compact-xs" variant="subtle" onClick={() => void copyDraft()}>复制草稿</Button>}
-        <Button size="compact-xs" variant="subtle" disabled={busy || uploading || !!draft.pending} onClick={onCancel}>取消</Button>
+        <Button
+          size="compact-xs"
+          variant="subtle"
+          disabled={busy || uploading || !!draft.pending}
+          onPointerDown={event => {
+            if (event.button !== 0 || busy || uploading || draft.pending) return;
+            const active = document.activeElement;
+            if (active instanceof HTMLElement && active.matches("input, textarea, [contenteditable='true']")) {
+              event.preventDefault();
+              onCancel();
+            }
+          }}
+          onClick={onCancel}
+        >
+          取消
+        </Button>
       </div>
     </div>
     {!impact && <p className="message-revision-error" role="alert">服务端未返回影响范围。请刷新会话后再提交，草稿已保留。</p>}

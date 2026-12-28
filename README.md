@@ -449,13 +449,7 @@ agentmesh call --agent <agent-id> --prompt "检查当前改动有没有明显风
 agentmesh call --agent <agent-id> --prompt-file ./prompt.md --output-file ./review.md
 ```
 
-`--output-file` 必须位于当前工作空间（cwd）内，记录型调用会拒绝指向工作空间外的路径（`output file escapes workspace`）；不传时结果写入该次调用的 `output.md`。`--no-record` 不写记录，也不做这项检查。
-
-如果只想临时调用，不写 call record：
-
-```bash
-agentmesh call --agent <agent-id> --prompt "hello" --no-record
-```
+`--output-file` 必须位于当前工作空间（cwd）内，记录型调用会拒绝指向工作空间外的路径（`output file escapes workspace`）；不传时结果写入该次调用的 `output.md`。
 
 Call record 包含 prompt、output、stderr、exit code、timing 和结果处理状态。
 `--context` 支持 `full`、`skills`、`lean` 三档：`full` 按 CLI 默认行为加载指令、Skills、插件、MCP、Hooks 和完整工具集；`skills` 保留指令与 Skills，关闭插件、MCP、Hooks 等可选扩展；`lean` 再关闭 Skills，只保留必要指令、模型、认证和权限控制。未指定时使用 Agent 的 `context_level`，注册时可通过 `--context-level full|skills|lean` 设置，默认 `full`。当前 Antigravity 直接调用只支持 `full`，会话成员只支持其已隔离的 `lean`；不支持或无法证明的组合会在启动前明确拒绝。Codex 和 Claude 的直接调用会提取 Provider 报告的输入、输出和缓存用量；缺失项标为未知，不按字节估算。

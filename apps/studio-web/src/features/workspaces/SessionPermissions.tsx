@@ -86,7 +86,7 @@ export function fullAccessNames(members: ReadonlyArray<{ name: string; permissio
 }
 
 /** The member's effective level and reason its last call could not start. */
-export function MemberPermissionLimits({ conversation, member, hideSummary = false }: { conversation: ConversationView; member: Member; hideSummary?: boolean }) {
+export function MemberPermissionLimits({ conversation, member, hideSummary = false, trailing }: { conversation: ConversationView; member: Member; hideSummary?: boolean; trailing?: string }) {
   const level = levelOf(member.permissionMode ?? conversation.permissionMode, member.confirmChanges ?? conversation.confirmChanges);
   const inherited = !member.permissionMode && member.confirmChanges === undefined;
   const messages = conversation.transport?.messages ?? [];
@@ -101,7 +101,7 @@ export function MemberPermissionLimits({ conversation, member, hideSummary = fal
     break;
   }
   return <>
-    {!hideSummary && <Text size="xs" c="dimmed">{inherited ? "跟随团队" : "成员设置"} · {level ? permissionLevels[level].label : "沿用原设置"}{level === "approve-write" ? " · 改动前先问" : ""}</Text>}
+    {!hideSummary && <Text size="xs" c="dimmed">{inherited ? "跟随团队" : "成员设置"} · {level ? permissionLevels[level].label : "沿用原设置"}{level === "approve-write" ? " · 改动前先问" : ""}{trailing ? <span className="member-permission-trailing">{trailing}</span> : null}</Text>}
     {failure && <Text size="xs" c="orange" role="alert">{failure}</Text>}
   </>;
 }

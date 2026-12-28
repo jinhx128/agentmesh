@@ -9,85 +9,83 @@ export const conversationTurns = (conversation: ConversationView): TurnLike[] =>
   (conversation as ConversationView & { turns?: TurnLike[] }).turns ?? [];
 
 export function latestUsage(conversation: ConversationView, participantId: string): TurnUsage | undefined {
-  const turns = conversationTurns(conversation).filter(turn => turn.participantId === participantId && turn.usage);
+  const turns = conversationTurns(conversation).filter(turn => turn.participantId === participantId);
   const latestTurn = turns.at(-1);
   const latest = latestTurn?.usage;
   if (!latest || !latestTurn) return undefined;
-  if (latest.contextWindow) return latest;
+  if (validTokenCount(latest.contextWindow) && latest.contextWindow > 0) return latest;
   // A live report does not know the window. Only an earlier turn frozen with the same tool/model can supply it.
   const profile = latestTurn.profile;
   const window = profile
-    ? [...turns.slice(0, -1)].reverse().find(turn => turn.usage?.contextWindow && turn.profile?.toolId === profile.toolId && turn.profile.model === profile.model)?.usage?.contextWindow
+    ? turns.slice(0, -1).reverse().find(turn => {
+      const count = turn.usage?.contextWindow;
+      return validTokenCount(count) && count > 0 && turn.profile?.toolId === profile.toolId && turn.profile.model === profile.model;
+    })?.usage?.contextWindow
     : undefined;
   return window ? { ...latest, contextWindow: window } : latest;
 }
 
 /** Every enabled member's latest context use, for a tooltip or a per-member list. */
-export function allContextUsages(conversation: ConversationView): Array<{ participantId: string; name?: string; usage: TurnUsage }> {
-  return conversation.participants.flatMap(member => {
-    const usage = member.enabled ? latestUsage(conversation, member.id) : undefined;
-    return usage ? [{ participantId: member.id, name: member.name, usage }] : [];
-  });
+export type MemberContextUsage = { participantId: string; name?: string; usage?: TurnUsage };
+
+export function allContextUsages(conversation: ConversationView): MemberContextUsage[] {
+  return conversation.participants.filter(member => member.enabled).map(member => ({
+    participantId: member.id, name: member.name, usage: latestUsage(conversation, member.id),
+  }));
 }
 
 /** The context use of the member(s) this message is addressed to, else the primary, else the largest. */
-export function contextUsage(conversation: ConversationView, preferredIds: readonly string[] = []): { participantId: string; name?: string; usage: TurnUsage } | undefined {
+export function contextUsage(conversation: ConversationView, preferredIds: readonly string[] = []): MemberContextUsage | undefined {
   const all = allContextUsages(conversation);
-  const name = (participantId: string) => conversation.participants.find(p => p.id === participantId)?.name;
-  const largest = (entries: typeof all) => entries.reduce<typeof all[number] | undefined>((best, entry) => !best || (entry.usage.contextTokens ?? entry.usage.inputTokens) > (best.usage.contextTokens ?? best.usage.inputTokens) ? entry : best, undefined);
+  const measured = (entry: MemberContextUsage) => validTokenCount(entry.usage?.contextTokens) ? entry.usage.contextTokens : -1;
+  const largest = (entries: typeof all) => entries.reduce<MemberContextUsage | undefined>((best, entry) => !best || measured(entry) > measured(best) ? entry : best, undefined);
   const preferred = all.filter(entry => preferredIds.includes(entry.participantId));
-  const chosen = largest(preferred) ?? all.find(entry => entry.participantId === conversation.primaryParticipantId) ?? largest(all);
-  return chosen ? { ...chosen, name: chosen.name ?? name(chosen.participantId) } : undefined;
+  return largest(preferred) ?? all.find(entry => entry.participantId === conversation.primaryParticipantId) ?? largest(all);
 }
 
-type TurnSnapshot = { participantId: string; state?: string; usage?: TurnUsage };
-
 /** Who is using context right now, or who spoke last: the member the visible round belongs to. */
-export function activeContextUsage(conversation: ConversationView, preferredIds: readonly string[] = [], focusId?: string): { participantId: string; name?: string; usage: TurnUsage } | undefined {
+export function activeContextUsage(conversation: ConversationView, preferredIds: readonly string[] = [], focusId?: string): MemberContextUsage | undefined {
   const all = allContextUsages(conversation);
-  const turns = conversationTurns(conversation) as TurnSnapshot[];
-  const name = (participantId: string) => conversation.participants.find(p => p.id === participantId)?.name;
+  const turns = [...conversationTurns(conversation)].reverse();
   const preferred = preferredIds.length ? all.filter(entry => preferredIds.includes(entry.participantId)) : all;
-  const described = (entry: typeof all[number]) => ({ ...entry, name: entry.name ?? name(entry.participantId) });
   // One member selected in the member picker is unambiguous: that is the current member.
-  if (preferredIds.length === 1 && preferred.length === 1) return described(preferred[0]);
+  if (preferredIds.length === 1 && preferred.length === 1) return preferred[0];
   // The reply tab the person opened wins; then the running call, the newest finished turn,
   // and finally the largest use among the addressed members.
   const focused = focusId ? all.find(entry => entry.participantId === focusId) : undefined;
-  if (focused) return described(focused);
+  if (focused) return focused;
   for (const state of ["running", "starting"] as const) {
-    const turn = [...turns].reverse().find(item => item.state === state && item.usage && preferred.some(entry => entry.participantId === item.participantId));
+    const turn = turns.find(item => item.state === state && preferred.some(entry => entry.participantId === item.participantId));
     const entry = turn && all.find(item => item.participantId === turn.participantId);
-    if (entry) return described(entry);
+    if (entry) return entry;
   }
-  const last = [...turns].reverse().find(item => item.usage && preferred.some(entry => entry.participantId === item.participantId));
+  const last = turns.find(item => preferred.some(entry => entry.participantId === item.participantId));
   const entry = last && all.find(item => item.participantId === last.participantId);
-  if (entry) return described(entry);
-  return contextUsage(conversation, preferredIds);
+  return entry ?? contextUsage(conversation, preferredIds);
 }
 
 export const formatTokens = (value: number) => value < 1000 ? String(value) : value < 1_000_000 ? `${(value / 1000).toFixed(1).replace(/\.0$/, "")}K` : `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+const validTokenCount = (value: number | undefined): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
 
 /** Only an explicitly measured single-call prompt may produce a current-context percentage. */
-export function contextUsageState(usage: TurnUsage): { percent?: number; unavailable: boolean } {
-  const current = usage.contextTokens;
-  const window = usage.contextWindow;
-  if (current === undefined) return { unavailable: true };
-  if (!window || window <= 0) return { unavailable: false };
-  if (current > window) return { unavailable: true };
-  return { percent: Math.min(100, Math.round(current / window * 100)), unavailable: false };
+export function contextUsageState(usage: TurnUsage | undefined): { percent?: number; unavailable: boolean; overWindow?: true } {
+  const current = usage?.contextTokens;
+  const window = usage?.contextWindow;
+  if (!validTokenCount(current)) return { unavailable: true };
+  if (!validTokenCount(window) || window === 0) return { unavailable: false };
+  if (current > window) return { unavailable: true, overWindow: true };
+  return { percent: Math.round(current / window * 100), unavailable: false };
 }
 
-/** "36.5K / 1M（4%）"; missing or impossible current context is shown as unreported, never replaced by aggregate input. */
-export function contextLabel(usage: TurnUsage): string {
-  const current = usage.contextTokens;
-  const window = usage.contextWindow;
-  if (current === undefined) return window && window > 0 ? `— / ${formatTokens(window)}（未上报）` : "—（未上报）";
-  if (!window || window <= 0) return formatTokens(current);
+/** Shows measured current context separately from aggregate spend and keeps missing provider data explicit. */
+export function contextLabel(usage: TurnUsage | undefined): string {
+  const current = usage?.contextTokens;
+  const window = usage?.contextWindow;
+  const hasWindow = validTokenCount(window) && window > 0;
+  if (!validTokenCount(current)) return hasWindow ? `窗口 ${formatTokens(window)} · 占用未上报` : "占用未上报";
+  if (!hasWindow) return `${formatTokens(current)} · 窗口未上报`;
   const state = contextUsageState(usage);
-  return state.unavailable
-    ? `— / ${formatTokens(window)}（未上报）`
-    : `${formatTokens(current)} / ${formatTokens(window)}（${state.percent}%）`;
+  return `${formatTokens(current)} / ${formatTokens(window)} · ${state.overWindow ? "超出窗口" : `${state.percent}%`}`;
 }
 
 /** What a set of turns consumed. `missing` counts finished turns whose spend is unknown or only half known (input without output),

@@ -66,6 +66,7 @@ export function inviteCanSubmit(snapshot: ConversationView | undefined, member: 
   return Boolean(snapshot && !busy && member.name.trim() && member.model && member.toolId);
 }
 export function InviteMember({ opened, client, workspaceId, conversation, onClose, onDone, onManageAgents }: { opened: boolean; client: StudioApiClient; workspaceId: string; conversation?: ConversationView; onClose: () => void; onDone: () => void; onManageAgents?: () => void }) {
+  const [confirmManageOpen, setConfirmManageOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<ConversationView>(), [messages, setMessages] = useState<Messages>([]), [selected, setSelected] = useState<string[]>([]);
   const { tools } = useToolCatalog(client);
   const [member, setMember] = useState<MemberChoice>({ name: "", toolId: "", model: "", reasoningEffort: "none", contextLevel: "full", nameCustomized: false });
@@ -123,11 +124,11 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
     } catch (failure) { if (request === generation.current) { setError(inviteErrorMessage(failure)); if (String(failure).includes("REVISION_CONFLICT")) setNeedsRefresh(true); } }
     finally { if (request === generation.current) setOperation(undefined); }
   };
-  return <Modal opened={opened} zIndex={250} onClose={onClose} title="邀请成员" size="var(--studio-dialog-form)" classNames={{ content: "invite-member-modal", header: "invite-member-header", body: "invite-member-body" }}>
+  return <Modal opened={opened} zIndex={250} onClose={onClose} closeOnEscape={!confirmManageOpen} title="添加成员" size="var(--studio-dialog-form)" classNames={{ content: "invite-member-modal", header: "invite-member-header", body: "invite-member-body" }}>
     <div className="invite-member-scroll">
       <section className="invite-member-source" aria-label="从预设填充成员"><MemberSourcePicker client={client} tools={tools} mode="invite" pickedPreset={presetOrigin}
         onPick={agent => { setPresetOrigin(agent); setMember(current => ({ ...memberChoiceFromAgent(agent), ...(current.permissionMode ? { permissionMode: current.permissionMode } : {}), name: uniqueMemberName(agent.label, snapshot?.participants.map(participant => participant.name) ?? []) })); }}
-        onManageAgents={onManageAgents ? () => { onClose(); onManageAgents(); } : undefined}/></section>
+        onManageAgents={onManageAgents ? () => { onClose(); onManageAgents(); } : undefined} onConfirmManageChange={setConfirmManageOpen}/></section>
       <MemberEditor sessionLevel={levelOf(snapshot?.permissionMode, snapshot?.confirmChanges)} member={member} tools={tools} client={client} plain editableName onChange={setMember}/>
       <section className="invite-history-section" aria-label="提供给新成员的历史记录">
         <div className="invite-history-heading"><h3>提供给新成员的聊天记录</h3>
@@ -153,7 +154,7 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
         {error ? <ConversationErrorNotice message={error}/> : notice && <div className="invite-feedback" role="status"><span className="invite-status-icon" aria-hidden="true">!</span><span>{notice}</span></div>}
       </section>
     </div>
-    <footer className="invite-member-footer">{fullAccess && <span className="permission-invite-notice">{member.name || "新成员"} 将获得完全访问，可修改工作区外文件。</span>}<Button variant="default" onClick={onClose} disabled={operation === "invite"}>取消</Button><Button loading={operation === "invite"} aria-disabled={busy} disabled={needsRefresh || !inviteCanSubmit(snapshot, member, operation === "selectAll" || operation === "invite") || !!historyBlockReason} onClick={() => void submit()}>{fullAccess ? "确认权限并邀请" : "邀请成员"}</Button></footer>
+    <footer className="invite-member-footer">{fullAccess && <span className="permission-invite-notice">{member.name || "新成员"} 将获得完全访问，可修改工作区外文件。</span>}<Button variant="default" onClick={onClose} disabled={operation === "invite"}>取消</Button><Button loading={operation === "invite"} aria-disabled={busy} disabled={needsRefresh || !inviteCanSubmit(snapshot, member, operation === "selectAll" || operation === "invite") || !!historyBlockReason} onClick={() => void submit()}>{fullAccess ? "确认权限并添加成员" : "添加成员"}</Button></footer>
   </Modal>;
 }
 

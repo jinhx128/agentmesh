@@ -45,7 +45,7 @@ const COMMAND_USAGE_LINES = [
   "agents update <agent-id> [--adapter <adapter>] [--model <model-or-alias>] [--timeout-seconds <n>] [--context-level full|skills|lean] [--skip-verify] [--reasoning-effort <value>] [--label <label>]",
   "agents remove <agent-id>",
   "adapters list",
-  "call --agent <agent-id> [--prompt <text>] [--prompt-file <path>] [--output-file <path>] [--timeout-secs <n>] [--title <title>] [--comparison-group <id>] [--context full|skills|lean] [--json] [--no-record] [--stderr summary|full]",
+  "call --agent <agent-id> [--prompt <text>] [--prompt-file <path>] [--output-file <path>] [--timeout-secs <n>] [--title <title>] [--comparison-group <id>] [--context full|skills|lean] [--json] [--stderr summary|full]",
   "cli detect [--json]",
   "calls mark <call-id> --status accepted|rejected [--reason <text>] [--json]",
   "calls select <call-id> [--reason <text>] [--json]",
@@ -143,7 +143,7 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
         const arg = parsed.args[i];
         if (!arg.startsWith("--")) continue;
         if (!known.has(arg) && !["--request-id", "--conversation-id", "--work-item-id"].includes(arg)) { console.error(`unsupported option: ${arg}`); return 2; }
-        if (!["--json", "--no-record", "--user-gate", "--include-spec", "--write"].includes(arg)) i++;
+        if (!["--json", "--user-gate", "--include-spec", "--write"].includes(arg)) i++;
       }
     }
     const runtimeResult = await routeCliExecution(parsed.args, parsed.configPath);

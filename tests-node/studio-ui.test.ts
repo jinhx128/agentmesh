@@ -662,8 +662,8 @@ test("Studio silver components map update and status semantics", () => {
   assert.match(frontendCss, /\.status\.current,[\s\S]*\.status\.running\s*\{[^}]*color:\s*var\(--studio-primary-ink\)/s);
   assert.doesNotMatch(frontendCss, /#7b8492|#5d6674/i);
   assert.match(integrationsSource, /data-studio-section="agent-integrations-tools"/);
-  assert.match(integrationsSource, /<Tabs/);
-  assert.match(integrationsSource, /data-studio-section="agent-integrations-tool-tabs"/);
+  assert.match(integrationsSource, /data-studio-section="agent-integrations-section"/);
+  assert.doesNotMatch(integrationsSource, /<Tabs|agent-integrations-tool-tabs/);
   assert.match(integrationsSource, /refreshing=\{refreshBusy\}/);
   assert.match(integrationsSource, /refreshing \? "检查中" : skillTargetStatusLabel\(row\.skill\.status\)/);
   assert.doesNotMatch(integrationsSource, /commandStatusLabel|commandLine\.status/);
@@ -777,6 +777,7 @@ test("Catalog view renders grouped resource sections, diagnostics and states", (
   assert.match(loaded, /settings-resource-page/);
   assert.match(loaded, /data-studio-section="resource-sections"/);
   assert.match(loaded, /data-studio-section="resource-agents-section"/);
+  assert.match(loaded, /<section class="settings-resource-section" data-studio-section="resource-agents-section">/);
   assert.match(loaded, /data-studio-section="resource-workflows-section"/);
   assert.match(loaded, /data-studio-section="resource-mcp-section"/);
   assert.match(loaded, /Agents · 2/);
@@ -787,12 +788,14 @@ test("Catalog view renders grouped resource sections, diagnostics and states", (
   assert.doesNotMatch(loaded, /settings-resource-filter/);
   assert.match(loaded, /data-agent-tool="claude-code-cli"/);
   assert.match(loaded, /data-agent-tool="codex-cli"/);
-  assert.doesNotMatch(loaded, /data-agent-tool="antigravity-cli"/);
+  assert.match(loaded, /data-agent-tool="antigravity-cli"/);
+  assert.match(loaded, /data-agent-tool="opencode-cli"/);
   assert.doesNotMatch(loaded, /data-agent-tool="cursor-agent"/);
-  assert.doesNotMatch(loaded, /data-agent-tool="opencode-cli"/);
   assert.match(loaded, /Claude Code CLI/);
   assert.match(loaded, /Codex CLI/);
-  assert.doesNotMatch(loaded, /Antigravity CLI/);
+  assert.match(loaded, /Antigravity CLI/);
+  assert.match(loaded, /OpenCode CLI/);
+  assert.match(loaded, /暂未创建 Agent/);
   assert.doesNotMatch(loaded, /data-agent-tool="gemini-cli"/);
   assert.match(loaded, /Codex GPT-5\.5 High[\s\S]*模型 GPT 5\.5 · 推理 工具默认 · 仅保留技能/);
   assert.match(loaded, /Claude Opus 4\.7 High[\s\S]*模型 Claude Opus 4\.7 · 推理 工具默认 · 仅保留技能/);
@@ -819,6 +822,8 @@ test("Catalog view renders grouped resource sections, diagnostics and states", (
   assert.doesNotMatch(loadedWithLifecycle, /placeholder="agent-id"/);
   assert.match(loadedWithLifecycle, /Codex GPT-5\.5[\s\S]*模型 GPT 5\.5 · 推理 工具默认 · 仅保留技能/);
   assert.match(loadedWithLifecycle, /data-agent-action="edit"/);
+  assert.match(loadedWithLifecycle, /class="settings-resource-row-main is-static"/);
+  assert.doesNotMatch(loadedWithLifecycle, /<button[^>]*settings-resource-row-main/);
   assert.doesNotMatch(loadedWithLifecycle, /data-agent-action="(?:enable|disable)"/);
   assert.doesNotMatch(loadedWithLifecycle, />停用<|>已启用</);
   assert.doesNotMatch(loadedWithLifecycle, /计划, 执行, 审查|plan, execute, review/);
@@ -833,6 +838,15 @@ test("Catalog view renders grouped resource sections, diagnostics and states", (
   assert.match(loadedWorkflowLifecycle, /创建 Workflow/);
   assert.match(loadedWorkflowLifecycle, /data-workflow-source="builtin"/);
   assert.match(loadedWorkflowLifecycle, /data-workflow-source="custom"/);
+  const builtinWorkflowSection = loadedWorkflowLifecycle.slice(
+    loadedWorkflowLifecycle.indexOf('data-workflow-source="builtin"'),
+    loadedWorkflowLifecycle.indexOf('data-workflow-source="custom"'),
+  );
+  const customWorkflowSection = loadedWorkflowLifecycle.slice(
+    loadedWorkflowLifecycle.indexOf('data-workflow-source="custom"'),
+  );
+  assert.doesNotMatch(builtinWorkflowSection, /data-workflow-action="(?:edit|delete)"/);
+  assert.match(customWorkflowSection, /data-workflow-action="edit"/);
   assert.match(loadedWorkflowLifecycle, /Bug Fix/);
   assert.match(loadedWorkflowLifecycle, /Custom Flow/);
   assert.match(loadedWorkflowLifecycle, /计划 -&gt; 执行 -&gt; 审查/);
@@ -1004,23 +1018,26 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   // Only opencode has a found CLI with a missing Skill, so the bulk action installs rather than repairs.
   assert.match(integrations, /data-studio-action="install-all-agent-skills"/);
   assert.match(integrations, /mantine-Button-label">一键安装</);
-  assert.match(integrations, /data-studio-section="agent-integrations-tool-tabs"/);
-  assert.match(integrations, /mantine-Tabs-list/);
-  // Each tool is its own tab; the tool needing attention opens first and only its panel renders.
-  assert.equal((integrations.match(/role="tab"/g) ?? []).length, 4);
-  assert.match(integrations, /data-studio-section="agent-tool-opencode"/);
-  assert.doesNotMatch(integrations, /data-studio-section="agent-tool-codex"/);
+  assert.match(integrations, /data-studio-section="agent-integrations-section"/);
+  assert.match(integrations, />Skill 集成 · 4</);
+  assert.doesNotMatch(integrations, /role="tab"/);
+  // Every supported CLI renders as one resource row, so a missing CLI is visible without switching tabs.
+  for (const tool of ["codex", "antigravity", "opencode", "claude"]) {
+    assert.match(integrations, new RegExp(`data-studio-section="agent-tool-${tool}"`));
+  }
   assert.match(integrations, /OpenCode/);
   assert.match(integrations, /opencode-cli · opencode/);
   assert.match(integrations, />未安装</);
   assert.match(integrations, />安装</);
-  // With no CLI found, the first tool opens and still reports its own facts.
+  assert.match(integrations, /data-studio-action="install-agent-skill"/);
+  // With no CLI found, every row still reports its own facts and never offers an install button.
   const noCli = integrationsFixture();
   noCli.provider_clis.tools = noCli.provider_clis.tools.map((tool) => ({ ...tool, found: false }));
   const fallback = renderAgentIntegrationsPanel({ status: "ready", report: noCli });
   assert.match(fallback, /data-studio-section="agent-tool-codex"/);
   assert.match(fallback, />未找到</);
   assert.match(fallback, />正常</);
+  assert.doesNotMatch(fallback, /data-studio-action="install-agent-skill"/);
   assert.doesNotMatch(integrations, />ok</);
   assert.doesNotMatch(integrations, />studio-desktop</);
 
@@ -1451,12 +1468,12 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.match(quickstartCopy, /worktree[\s\S]*显式确认/);
   const team = MANUAL_SECTIONS.find(section => section.id === "team");
   assert.ok(team);
-  assert.deepEqual(team.items.map(item => item.title), ["创建团队会话", "邀请成员", "谁来接收和协调", "成员设置与主 Agent", "管理请求"]);
+  assert.deepEqual(team.items.map(item => item.title), ["创建团队会话", "添加成员", "谁来接收和协调", "成员设置与主 Agent", "管理请求"]);
   const teamCopy = team.items.flatMap(item => [item.body, ...item.details]).join("\n");
   assert.match(teamCopy, /2–5 位成员/);
   assert.match(teamCopy, /主 Agent/);
   assert.match(teamCopy, /添加成员/);
-  assert.match(teamCopy, /移除成员/);
+  assert.doesNotMatch(teamCopy, /移除成员/, "the manual only documents the currently available member actions");
   assert.match(teamCopy, /8 次调用/);
   assert.match(teamCopy, /仍由主 Agent 协调并分派/);
   const records = MANUAL_SECTIONS.find(section => section.id === "records");
@@ -2618,11 +2635,11 @@ test("settings header follows the selected tab", () => {
 test("recent updates expose concise release entries and link to the latest GitHub release", () => {
   assert.equal(recentReleaseUrl("1.0.14"), "https://github.com/jinhx128/agentmesh/releases#release-v1.0.14");
   assert.ok(RECENT_UPDATES.length >= 3);
-  assert.deepEqual(RECENT_UPDATES.slice(0, 3).map(release => release.version), ["2.1.5", "2.1.4", "2.1.3"]);
+  assert.deepEqual(RECENT_UPDATES.slice(0, 3).map(release => release.version), ["2.1.6", "2.1.5", "2.1.4"]);
   assert.ok(RECENT_UPDATES[1]?.items.length);
   assert.equal(recentReleaseUrl("2.0.0"), "https://github.com/jinhx128/agentmesh/releases#release-v2.0.0");
   assert.equal(recentReleaseUrl("2.1.0"), "https://github.com/jinhx128/agentmesh/releases#release-v2.1.0");
-  const html = renderStudioElement(React.createElement(RecentUpdatesButton, { latestVersion: "2.1.5" }));
+  const html = renderStudioElement(React.createElement(RecentUpdatesButton, { latestVersion: "2.1.6" }));
   assert.match(html, /更新日志/);
   const source = readFileSync("apps/studio-web/src/features/settings/RecentUpdatesButton.tsx", "utf8");
   assert.match(source, /#release-v/);
