@@ -83,8 +83,7 @@ function WorkflowCard({
     <div className="settings-resource-row" key={workflow.workflowId} data-workflow-id={workflow.workflowId}>
       <div className="settings-resource-row-main is-static">
         <span className="settings-resource-row-title">{workflow.name}</span>
-        <span className="settings-resource-row-meta">{workflow.workflowId}</span>
-        <span className="settings-resource-row-detail">{workflowStageListLabel(workflow.stages)}</span>
+        <span className="settings-resource-row-meta">{workflow.workflowId} · {workflowStageListLabel(workflow.stages)}</span>
       </div>
       {onEdit || onDelete ? (
         <Group className="settings-resource-row-actions" gap={4} wrap="nowrap">

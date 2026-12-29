@@ -65,6 +65,7 @@ export interface FlowRunInput {
   contextFiles?: string[];
   /** User files staged into the run packet and delivered to each stage. */
   attachmentFiles?: string[];
+  attachmentIds?: string[];
   diffFile?: string;
   verificationFile?: string;
   scopes?: string[];

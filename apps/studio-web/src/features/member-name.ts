@@ -20,7 +20,8 @@ export function reasoningDisplayName(reasoningEffort: string): string {
 }
 
 export function modelDisplayName(model: string): string {
-  const segment = model.split("/").filter(Boolean).at(-1) ?? model;
+  const segmented = model.split("/").filter(Boolean).at(-1) ?? model;
+  const segment = segmented.replace(/\[[^\]]+\]$/, "");
   const parts = segment.split(/[-_]+/).filter(Boolean);
   const displayParts: string[] = [];
   for (const part of parts) {

@@ -3,7 +3,7 @@ import { createInterface } from "node:readline";
 import type { ConversationToolCall } from "@agentmesh/core";
 import { conversationImageMime, MAX_CONVERSATION_IMAGE_BYTES, type ConversationImage } from "../image-input.js";
 import type { ApprovalRequest, QuestionAnswer, QuestionItem, QuestionRequest } from "./protocol.js";
-import { acpUsage } from "./usage.js";
+import { acpContextUsage, acpUsage, type AcpContext } from "./usage.js";
 
 const MAX_BYTES = 8 * 1024 * 1024;
 type RecordValue = Record<string, any>;
@@ -71,6 +71,8 @@ export class AcpClient {
   private active = false;
   sessionId = "";
   private text = "";
+  /** The agent's latest `usage_update` of this turn: the last model step's token total and window. */
+  private contextUsage: AcpContext | undefined;
   options: RecordValue[] = [];
   models: string[] = [];
   /** The member's tool calls this turn, by ACP tool call ID. */
@@ -124,6 +126,7 @@ export class AcpClient {
         if (this.sessionId && params.sessionId !== this.sessionId) return;
         if (this.active && (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update")) return this.recordTool(update);
         if (update.sessionUpdate === "config_option_update" && Array.isArray(update.configOptions)) this.options = update.configOptions;
+        if (update.sessionUpdate === "usage_update") { const context = acpContextUsage(update); if (context) this.contextUsage = context; }
         if (this.active && update.sessionUpdate === "agent_message_chunk" && update.content?.type === "text" && typeof update.content.text === "string") this.text += update.content.text;
         return;
       }
@@ -262,11 +265,11 @@ export class AcpClient {
     if (images.length && !this.imageInput) throw new Error("IMAGE_INPUT_UNSUPPORTED");
     if (images.length > 8 || images.some(image => typeof image.data !== "string" || Buffer.byteLength(image.data, "base64") > MAX_CONVERSATION_IMAGE_BYTES
       || conversationImageMime(Buffer.from(image.data, "base64")) !== image.mimeType)) throw new Error("IMAGE_INPUT_INVALID");
-    this.text = ""; this.active = true;
+    this.text = ""; this.active = true; this.contextUsage = undefined;
     try {
       const result = await this.call("session/prompt", { sessionId: this.sessionId, prompt: [{ type: "text", text: prompt }, ...images.map(image => ({ type: "image", data: image.data, mimeType: image.mimeType }))] });
       if (this.failure) throw this.failure;
-      const usage = acpUsage(result.usage && typeof result.usage === "object" ? result.usage as Record<string, unknown> : undefined);
+      const usage = acpUsage(result.usage && typeof result.usage === "object" ? result.usage as Record<string, unknown> : undefined, this.contextUsage);
       return { stopReason: String(result.stopReason ?? ""), text: this.text, ...(usage ? { usage } : {}) };
     } finally { this.active = false; }
   }

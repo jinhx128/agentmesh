@@ -1,7 +1,7 @@
 import {
   readStudioAgent,
   readStudioAgentLifecycleOperation,
-  readStudioAgentModels,
+  readStudioAgentModelsAsync,
   runStudioAgentLifecycleOperation,
   type StudioAgentCreateRequest,
   type StudioAgentUpdateRequest,
@@ -59,8 +59,11 @@ export function handleAgentRoutes({ request, response, url, options }: RouteCont
           models: catalog.models, modelReasoningEfforts: catalog.modelReasoningEfforts, ...(catalog.diagnostic ? { reason: catalog.diagnostic } : {}) });
       });
     }
-    sendJson(response, 200, readStudioAgentModels(adapter, { cwd }));
-    return;
+    return readStudioAgentModelsAsync(adapter, { cwd })
+      .then((payload) => { sendJson(response, 200, payload); })
+      .catch((error) => {
+        sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) });
+      });
   }
   const agentOperationMatch = url.pathname.match(/^\/api\/v1\/agents\/operations\/([^/]+)$/);
   if (agentOperationMatch) {

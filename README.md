@@ -461,6 +461,14 @@ Call record 包含 prompt、output、stderr、exit code、timing 和结果处理
 的纯 JSON，用于 Studio「调用概览」；非法摘要只写入 `summary_warning`，不阻止状态更新。
 `rejected` 保留摘要并标记「未采纳」，被 `select` 替换的旧调用会清除旧摘要。
 
+截图或文件路径不可靠时，可先从 stdin 导入有效期 1 小时、绑定当前工作空间的附件句柄，
+再通过 `--attachment <id>` 传给 `call` 或 `run create`（可与 `--file` 混用）：
+
+```bash
+agentmesh attachments import --stdin --name screenshot.png --json < ./screenshot.png
+agentmesh call --agent <agent-id> --prompt-file ./prompt.md --attachment att-... --json
+```
+
 ## Workflows 与 Run
 
 任务和直接调用支持可选 `--title <title>` 作为展示标题。

@@ -11,6 +11,7 @@ import { InvocationResourcePermits, PermitRecoveryInput, PermitRecoveryConflict,
 import { conversationProfileFailure, validateConversationProfile } from "@agentmesh/runtime/src/conversations/profile-validation.js";
 import { handleStudioRequest } from "./server.js";
 import { generalSettingsPathForRoot } from "@agentmesh/runtime/src/general-settings.js";
+import { cleanupExpiredAttachments } from "@agentmesh/runtime/src/attachments.js";
 
 // Installed CLI and Desktop resolve this bundled entrypoint. It opens no GUI.
 const workerEntrypoint = process.env.AGENTMESH_RUNTIME_WORKER_ENTRYPOINT;
@@ -31,9 +32,14 @@ const conversations = createConversationApi({
 const attachments = createConversationAttachmentApi(conversations);
 const executor = new ConversationExecutor(conversations, new NativeConversationRunner(conversations));
 const worker = workerEntrypoint ? createRuntimeCliWorkerHandler({ entrypoint: workerEntrypoint, authorityRoot }) : undefined;
+let attachmentCleanup: NodeJS.Timeout | undefined;
 const service = await runRuntimeService({
   directory: process.env.AGENTMESH_RUNTIME_DIRECTORY,
-  onStart: async identity => { await conversations.start(identity); await executor.start(); },
+  onStart: async identity => {
+    cleanupExpiredAttachments();
+    attachmentCleanup = setInterval(() => cleanupExpiredAttachments(), 10 * 60_000).unref();
+    await conversations.start(identity); await executor.start();
+  },
   handler: async (request, response, context) => {
     const route = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
     const model = route.match(/^\/api\/v1\/agents\/tools\/([a-z0-9-]+)$/);
@@ -112,6 +118,7 @@ const service = await runRuntimeService({
     return await attachments.handle(request, response) || await conversations.handle(request, response, context) || await worker?.handle(request, response) || false;
   },
   onStop: async () => {
+    if (attachmentCleanup) { clearInterval(attachmentCleanup); attachmentCleanup = undefined; }
     try { await executor.stop(); await worker?.stop(); }
     catch (error) { executor.resume(); throw error; }
     await Promise.all([discovery.close(), settingsDiscovery.close()]);

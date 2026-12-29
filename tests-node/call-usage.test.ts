@@ -34,6 +34,18 @@ test("Claude usage deduplicates one response and keeps cache categories separate
   assert.equal(parsed.usage?.source, "provider_events");
 });
 
+test("Claude usage takes the final result output total over zero streamed assistant snapshots", () => {
+  const parsed = parseUsageOutput("claude-stream-json", [
+    { type: "assistant", message: { id: "msg-1", usage: { input_tokens: 10, cache_read_input_tokens: 1200, cache_creation_input_tokens: 300, output_tokens: 0 } } },
+    { type: "assistant", message: { id: "msg-2", usage: { input_tokens: 20, cache_read_input_tokens: 100, cache_creation_input_tokens: 50, output_tokens: 0 } } },
+    { type: "result", is_error: false, result: "answer", usage: { input_tokens: 30, cache_read_input_tokens: 1300, cache_creation_input_tokens: 350, output_tokens: 1830 } },
+  ].map(value => JSON.stringify(value)).join("\n"));
+  assert.equal(parsed.outputText, "answer");
+  assert.equal(parsed.usage?.output_total, 1830);
+  assert.equal(parsed.usage?.coverage.output_total, "complete");
+  assert.equal(parsed.usage?.model_requests, 2);
+});
+
 test("incomplete provider reports remain unknown rather than estimated from bytes", () => {
   const parsed = parseUsageOutput("claude-stream-json", JSON.stringify({ type: "assistant", message: { id: "m", usage: { input_tokens: 5, output_tokens: 2 } } }));
   assert.equal(parsed.usage?.input_total, null);

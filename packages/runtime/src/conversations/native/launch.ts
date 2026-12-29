@@ -244,8 +244,8 @@ function openCodePermissions(level: ConversationPermissionMode, confirm: boolean
 }
 
 /**
- * The context window each configured OpenCode model declares. Its ACP prompt result reports tokens
- * but never the window, so the user's own model config (`limit.context`) is the only source for it.
+ * The context window each configured OpenCode model declares. Its `usage_update` carries the window when sent;
+ * when it does not, the user's own model config (`limit.context`) is the fallback source for it.
  */
 export function openCodeContextWindows(env: Record<string, string>): Record<string, number> {
   const config = env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");

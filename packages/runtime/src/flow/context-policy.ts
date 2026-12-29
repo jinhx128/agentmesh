@@ -3,6 +3,7 @@ import { realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
 import type { ContextPolicyConfig } from "../config.js";
+import { resolveImportedAttachment } from "../attachments.js";
 import { listCorrections } from "../corrections/index.js";
 import { projectSpecPath } from "../spec/index.js";
 import type { FlowRunInput } from "./types.js";
@@ -38,6 +39,7 @@ export function prepareContextPolicyInput(
     FlowRunInput,
     | "contextFiles"
     | "attachmentFiles"
+    | "attachmentIds"
     | "diffFile"
     | "verificationFile"
     | "scopes"
@@ -49,9 +51,11 @@ export function prepareContextPolicyInput(
 ): ContextPolicyPreparedInput {
   const requiredSources = [...policy.required_sources];
   const contextFiles = uniqueStrings([...requiredSources, ...(input.contextFiles ?? [])]);
+  const importedAttachmentSources = (input.attachmentIds ?? []).map((id) => resolveImportedAttachment(id, cwd).filePath);
   const fileSources = uniqueResolvedSources([
     ...contextFiles,
     ...(input.attachmentFiles ?? []),
+    ...importedAttachmentSources,
     ...(input.diffFile ? [input.diffFile] : []),
     ...(input.verificationFile ? [input.verificationFile] : []),
   ], cwd);

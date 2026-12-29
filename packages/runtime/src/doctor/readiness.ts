@@ -1,6 +1,8 @@
 import { spawnSync } from "node:child_process";
+import { statSync } from "node:fs";
 
 import { ConfigSourceRef, loadConfigWithSources } from "../config.js";
+import { runCommandAsync } from "../process/async-command.js";
 import { listWorkflows, workflowSearchDirs } from "../workflow/registry.js";
 import { normalizeAgents, resolveAgent, type AgentConfig } from "../adapters.js";
 import {
@@ -9,6 +11,7 @@ import {
 } from "../adapters/invocation.js";
 import {
   resolveProviderTool,
+  resolveProviderToolAsync,
   type ProviderToolDiscoveryOptions,
   type ProviderToolResolution,
   type ProviderToolResolutionSource,
@@ -102,6 +105,59 @@ export interface AgentReadinessProbeOptions {
   probeAuth?: boolean;
   probeTimeoutSecs?: number;
   providerToolDiscovery?: ProviderToolDiscoveryOptions;
+}
+
+const STATIC_PROBE_CACHE_TTL_MS = 60_000;
+const staticProbeCache = new Map<string, { expiresAt: number; value: string }>();
+const staticProbeInflight = new Map<string, Promise<string>>();
+
+export function clearReadinessProbeCache(): void {
+  staticProbeCache.clear();
+  staticProbeInflight.clear();
+}
+
+export async function buildDoctorReportAsync(
+  configPath?: string,
+  options: DoctorReportOptions = {},
+): Promise<DoctorReport> {
+  const loaded = loadConfigWithSources(configPath);
+  const resolvedAgents = normalizeAgents(loaded.config, loaded.agentSources);
+  const probeAuth = options.probeAuth ?? true;
+  const agents = await Promise.all(selectDoctorAgents(resolvedAgents, options.agents)
+    .map(agent => probeAgentReadinessAsync(agent, {
+      probeAuth,
+      probeTimeoutSecs: options.probeTimeoutSecs,
+      providerToolDiscovery: options.providerToolDiscovery,
+    })));
+  const diagnostics = workflowRegistryDiagnostics(configPath);
+  return {
+    schema_version: 1,
+    config: loaded.layers.map((layer) => layer.path).join(", "),
+    config_layers: loaded.layers,
+    probe_auth: probeAuth,
+    ok: agents.every((agent) => agent.ok) && diagnostics.length === 0,
+    diagnostics,
+    agents,
+  };
+}
+
+export async function probeAgentReadinessAsync(
+  agent: AgentConfig,
+  options: AgentReadinessProbeOptions = {},
+): Promise<DoctorAgentReport> {
+  const probeAuth = options.probeAuth ?? true;
+  const timeoutSecs = options.probeTimeoutSecs ?? (
+    lookupRuntimeAdapter(agent.adapter).id === "codex-cli"
+      ? DEFAULT_CODEX_PROBE_TIMEOUT_SECS
+      : DEFAULT_DOCTOR_PROBE_TIMEOUT_SECS
+  );
+  const availability = await availabilityStatusAsync(
+    agent,
+    probeAuth,
+    timeoutSecs,
+    options.providerToolDiscovery,
+  );
+  return buildDoctorAgentReportAsync(agent, availability);
 }
 
 export function buildDoctorReport(
@@ -322,6 +378,7 @@ function availabilityStatus(
       const message = error instanceof Error ? error.message : String(error);
       return {
         status: `auth probe failed (${message})`,
+        environmentError: isAdapterEnvironmentError(message) ? message : undefined,
         agent: effectiveAgent,
         toolResolution,
       };
@@ -361,6 +418,148 @@ function availabilityStatus(
     status: detail ? `${status}: ${detail}` : status,
     agent: effectiveAgent,
     toolResolution,
+  };
+}
+
+async function availabilityStatusAsync(
+  agent: AgentConfig,
+  probeAuth: boolean,
+  timeoutSecs: number,
+  providerToolDiscovery?: ProviderToolDiscoveryOptions,
+): Promise<AvailabilityStatus> {
+  const toolResolution = await resolveProviderToolAsync(agent, providerToolDiscovery);
+  if (!toolResolution.ok || !toolResolution.path) {
+    return { status: "command not found", toolResolution };
+  }
+  const effectiveAgent: AgentConfig = { ...agent, command: toolResolution.path };
+  if (lookupRuntimeAdapter(agent.adapter).id === "command") {
+    return { status: COMMAND_OK_NO_AUTH_PROBE, agent: effectiveAgent, toolResolution };
+  }
+  if (!probeAuth) {
+    return { status: COMMAND_OK_AUTH_NOT_CHECKED, agent: effectiveAgent, toolResolution };
+  }
+  const adapterId = lookupRuntimeAdapter(agent.adapter).id;
+  let command: string[];
+  let stdin: string | undefined;
+  let env: Record<string, string> | undefined;
+  try {
+    if (adapterId === "codex-cli") {
+      command = [effectiveAgent.command, "login", "status"];
+      env = prepareAdapterEnvironment(effectiveAgent);
+    } else {
+      const prepared = prepareAdapterInvocation(effectiveAgent, { prompt: DOCTOR_AUTH_PROMPT });
+      command = prepared.command;
+      stdin = prepared.stdin;
+      env = prepared.env;
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      status: `auth probe failed (${message})`,
+      environmentError: isAdapterEnvironmentError(message) ? message : undefined,
+      agent: effectiveAgent,
+      toolResolution,
+    };
+  }
+  let result = await runCommandAsync(command, {
+    env: buildAgentProcessEnv(env, { adapterId }),
+    input: stdin,
+    timeoutMs: timeoutSecs * 1000,
+  });
+  let codexModelProbed = false;
+  if (adapterId === "codex-cli" && !result.error && result.status !== 0) {
+    try {
+      const prepared = prepareAdapterInvocation({
+        ...effectiveAgent,
+        args: [...effectiveAgent.args, "--sandbox", "read-only", "--ephemeral"],
+      }, { prompt: `${DOCTOR_AUTH_PROMPT} Do not access files or run commands.` });
+      result = await runCommandAsync(prepared.command, {
+        env: buildAgentProcessEnv(prepared.env, { adapterId }),
+        input: prepared.stdin,
+        timeoutMs: timeoutSecs * 1000,
+      });
+      codexModelProbed = true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        status: `auth probe failed (${message})`,
+        environmentError: isAdapterEnvironmentError(message) ? message : undefined,
+        agent: effectiveAgent,
+        toolResolution,
+      };
+    }
+  }
+  if (result.error) {
+    if (isTimeoutError(result.error)) {
+      return {
+        status: `auth probe timed out after ${timeoutSecs}s`,
+        agent: effectiveAgent,
+        toolResolution,
+      };
+    }
+    return {
+      status: `auth probe failed (${result.error.message})`,
+      agent: effectiveAgent,
+      toolResolution,
+    };
+  }
+  if (result.status === 0) {
+    if ((adapterId === "antigravity-cli" || codexModelProbed) && !hasProbeResponse(result.stdout ?? "")) {
+      return {
+        status: `auth probe failed (empty response; ${lookupRuntimeAdapter(adapterId).label} did not confirm model readiness)`,
+        agent: effectiveAgent,
+        toolResolution,
+      };
+    }
+    return { status: "ok", agent: effectiveAgent, toolResolution };
+  }
+  const detail = firstDiagnosticLine(
+    result.stderr ?? "",
+    result.stdout ?? "",
+    DOCTOR_OUTPUT_DETAIL_MAX_CHARS,
+  );
+  const status = `auth probe failed (exit ${result.status ?? "unknown"})`;
+  return {
+    status: detail ? `${status}: ${detail}` : status,
+    agent: effectiveAgent,
+    toolResolution,
+  };
+}
+
+async function buildDoctorAgentReportAsync(
+  agent: AgentConfig,
+  availability: AvailabilityStatus,
+): Promise<DoctorAgentReport> {
+  const effectiveAgent = availability.agent ?? agent;
+  const status = availability.status;
+  const { readiness, ready, authProbe } = doctorReadiness(status);
+  const [helpProbe, versionProbe] = await Promise.all([
+    doctorHelpProbeAsync(effectiveAgent, status, availability.environmentError),
+    doctorVersionProbeAsync(effectiveAgent, status, availability.environmentError),
+  ]);
+  const classification = doctorClassification(status, readiness, helpProbe, versionProbe);
+  return {
+    id: effectiveAgent.id,
+    label: effectiveAgent.label,
+    adapter: effectiveAgent.adapter,
+    command: effectiveAgent.command,
+    configured_command:
+      effectiveAgent.command === agent.command ? undefined : agent.command,
+    provider_tool_source: availability.toolResolution.source,
+    provider_tool_path: availability.toolResolution.path,
+    provider_tool_diagnostics: availability.toolResolution.diagnostics,
+    status,
+    ok: DOCTOR_OK_STATUSES.has(status),
+    readiness,
+    ready,
+    classification,
+    non_interactive: doctorNonInteractiveState(agent, authProbe),
+    auth_probe: authProbe,
+    help_probe: helpProbe,
+    version_probe: versionProbe,
+    source_layer: effectiveAgent.source_layer,
+    source_path: effectiveAgent.source_path,
+    hints: doctorHints(effectiveAgent, status, readiness, helpProbe, versionProbe),
   };
 }
 
@@ -480,6 +679,88 @@ function runProbe(command: string[], timeoutSecs: number, env?: Record<string, s
     return "ok";
   }
   return `failed (exit ${result.status ?? "unknown"})`;
+}
+
+async function doctorHelpProbeAsync(
+  agent: AgentConfig,
+  availabilityStatusValue: string,
+  environmentError?: string,
+): Promise<string> {
+  if (lookupRuntimeAdapter(agent.adapter).id === "command") return "not_applicable";
+  if (availabilityStatusValue === "command not found") return "not_run";
+  if (environmentError) return `not_run (${environmentError})`;
+  const probeEnv = probeEnvironment(agent);
+  if (probeEnv.error) return `failed (${probeEnv.error})`;
+  return runProbeAsync(
+    [agent.command, ...agent.args, "--help"],
+    DOCTOR_HELP_TIMEOUT_SECS,
+    probeEnv.env,
+    lookupRuntimeAdapter(agent.adapter).id,
+  );
+}
+
+async function doctorVersionProbeAsync(
+  agent: AgentConfig,
+  availabilityStatusValue: string,
+  environmentError?: string,
+): Promise<string> {
+  if (lookupRuntimeAdapter(agent.adapter).id === "command") return "not_applicable";
+  if (availabilityStatusValue === "command not found") return "not_run";
+  if (environmentError) return `not_run (${environmentError})`;
+  const probeEnv = probeEnvironment(agent);
+  if (probeEnv.error) return `failed (${probeEnv.error})`;
+  return runProbeAsync([agent.command, "--version"], DOCTOR_VERSION_TIMEOUT_SECS, probeEnv.env, lookupRuntimeAdapter(agent.adapter).id);
+}
+
+function runProbeAsync(
+  command: string[],
+  timeoutSecs: number,
+  env?: Record<string, string>,
+  adapterId?: string,
+): Promise<string> {
+  const key = staticProbeKey(command, adapterId, env);
+  const cached = staticProbeCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) {
+    return Promise.resolve(cached.value);
+  }
+  const pending = staticProbeInflight.get(key);
+  if (pending) return pending;
+  const promise = executeProbeAsync(command, timeoutSecs, env, adapterId)
+    .then((value) => {
+      staticProbeCache.set(key, { expiresAt: Date.now() + STATIC_PROBE_CACHE_TTL_MS, value });
+      return value;
+    })
+    .finally(() => { staticProbeInflight.delete(key); });
+  staticProbeInflight.set(key, promise);
+  return promise;
+}
+
+async function executeProbeAsync(
+  command: string[],
+  timeoutSecs: number,
+  env?: Record<string, string>,
+  adapterId?: string,
+): Promise<string> {
+  const result = await runCommandAsync(command, {
+    env: buildAgentProcessEnv(env, { adapterId }),
+    timeoutMs: timeoutSecs * 1000,
+  });
+  if (result.error) {
+    if (isTimeoutError(result.error)) return `timeout after ${timeoutSecs}s`;
+    return `failed (${result.error.message})`;
+  }
+  if (result.status === 0) return "ok";
+  return `failed (exit ${result.status ?? "unknown"})`;
+}
+
+function staticProbeKey(command: string[], adapterId?: string, env?: Record<string, string>): string {
+  let executable = command[0];
+  try {
+    const stat = statSync(command[0]);
+    executable = `${command[0]}:${stat.mtimeMs}:${stat.size}`;
+  } catch { /* Keep the configured command when it cannot be stat'ed. */ }
+  const environment = env ? Object.entries(env).sort(([left], [right]) => left.localeCompare(right)) : undefined;
+  return JSON.stringify([executable, command.slice(1), adapterId ?? "", environment ?? null]);
 }
 
 function doctorHints(

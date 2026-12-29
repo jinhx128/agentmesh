@@ -138,6 +138,9 @@ answer in this turn, use a recorded direct call:
 ```bash
 agentmesh agents list --json
 agentmesh call --agent <agent-id> --prompt-file /absolute/question.md --title "接口评审" --json
+# For screenshot/file inputs, pass an exact existing path or an imported handle:
+# agentmesh attachments import --stdin --name shot.webp --json < /path/to/shot.webp
+# agentmesh call --agent <agent-id> --prompt-file /absolute/question.md --attachment att-... --json
 ```
 
 - `agents list --json` returns an array. Pick the `id` whose `label`, `model`, or
@@ -168,6 +171,26 @@ agentmesh call --agent <agent-id> --prompt-file /absolute/question.md --title "�
   `--context-file` remains for UTF-8 context text. Do not pretend a reviewer
   saw a file you did not pass; report it if the agent could not access the
   material.
+- Screenshot and attachment paths differ by entry client and session, and
+  temporary paths may disappear. Do not guess a path, and prefer the original
+  image over a prose description. When the client exposes the original bytes or
+  a readable path, either pass that exact existing path via `--file`, or import
+  the original bytes once and reference the short-lived, workspace-bound handle
+  with `--attachment <id>`:
+
+  ```bash
+  agentmesh attachments import --stdin --name screenshot.webp --json < /path/to/screenshot.webp
+  agentmesh call --agent <agent-id> --prompt-file /absolute/question.md --attachment att-... --json
+  ```
+
+  Handles expire after one hour and are cleaned up automatically, work only in
+  the workspace where they were imported, and are verified by size and SHA-256
+  before staging. If an attachment path or handle is missing, re-import the
+  original file and retry once. If the original file still cannot be supplied
+  after that attempt (the path is gone and the bytes cannot be read or
+  imported), do not loop or block the task: state that the image could not be
+  attached, then fall back to a concise text description explicitly labeled as a
+  description rather than the original image.
 
 - Keep prompt material in this stable order: assigned role and expected answer, shared task and constraints, objective evidence, then only the changes needed for this turn. Put request IDs, timestamps, titles and temporary paths in AgentMesh metadata rather than in the repeated prompt body.
 - Context levels are `full`, `skills`, and `lean`: `full` loads the CLI defaults including instructions, Skills, plugins, MCP, hooks, and the complete tool set, `skills` keeps instructions and Skills while turning off plugins, MCP, hooks, and other optional extensions, and `lean` also turns off Skills. Use the lowest level that preserves what the task needs. The configured Agent stores its default as `context_level`; an explicit `--context` only overrides that Call. If an adapter cannot enforce the requested level, it rejects the Call instead of silently falling back.

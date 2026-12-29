@@ -123,6 +123,8 @@ export interface CreateCallRecordInput {
   contextLevel?: ContextLevel;
   /** Caller files to stage into the call record and deliver with the prompt. */
   attachmentFiles?: string[];
+  /** Short-lived imported attachment handles staged like --file inputs. */
+  attachmentIds?: string[];
 }
 
 export interface CreatedCallRecord {
@@ -189,7 +191,7 @@ export function createCallRecord(input: CreateCallRecordInput): CreatedCallRecor
   const id = reservation.id;
   const callDir = reservation.path;
   const now = createdAt.toISOString();
-  const attachments = stageAttachments(input.attachmentFiles ?? [], input.cwd, callDir);
+  const attachments = stageAttachments(input.attachmentFiles ?? [], input.cwd, callDir, input.attachmentIds ?? []);
 
   let promptRef: CallArtifactRef | null = null;
   if (input.promptContent !== undefined) {

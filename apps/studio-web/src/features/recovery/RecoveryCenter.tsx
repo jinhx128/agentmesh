@@ -166,7 +166,7 @@ export function RecoveryCenter({ client, modeTabs, visible = true }: { client: S
         </Group>
         <Stack gap={2} className="workspace-record-list">
           {!claims && <Group justify="center" className="workspace-record-loading"><Loader size="sm"/></Group>}
-          {claims && !filtered.length && <Text c="dimmed" className="workspace-record-empty" size="sm">{claims.length ? "没有匹配的许可记录。" : "当前没有执行许可占用。"}</Text>}
+          {claims && claims.length > 0 && !filtered.length && <Text c="dimmed" className="workspace-record-empty" size="sm">没有匹配的许可记录。</Text>}
           {filtered.map(record => {
             const rowMeta = statusMeta(record);
             return <div className="workspace-record-row-wrap" key={record.id}>

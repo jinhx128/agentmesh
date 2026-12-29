@@ -2,7 +2,6 @@ import {
   Alert,
   Box,
   Button,
-  Card,
   Group,
   Stack,
   Text,
@@ -216,7 +215,7 @@ export function CatalogView({
         </Box>
         ) : null}
         {showResources ? (<>
-        <Card component="section" className="studio-subcard settings-resource-section" withBorder radius="md" p="md" data-studio-section="resource-workflows-section">
+        <Box component="section" className="settings-resource-section" data-studio-section="resource-workflows-section">
           {onCreateWorkflow ? (
             <WorkflowLifecyclePanel
               onCreateWorkflow={onCreateWorkflow}
@@ -235,13 +234,15 @@ export function CatalogView({
               } : undefined}
             />
           ) : <EmptyCatalogRow label={t("noWorkflows")} />}
-        </Card>
-        <Card component="section" className="studio-subcard settings-resource-section" withBorder radius="md" p="md" data-studio-section="resource-mcp-section">
+        </Box>
+        <Box component="section" className="settings-resource-section" data-studio-section="resource-mcp-section">
           <ResourceSectionHeader title="MCP" count={mcpServers.length} description="让 Agent 接入外部工具或数据源的协议服务，按需配置即可。"/>
-          {mcpServers.length > 0 ? (
-            <div className="settings-resource-list">{mcpServers.map(renderMcpServer)}</div>
-          ) : <Text className="settings-resource-empty">还没有配置 MCP 服务。普通对话、本地编码和 Workflow 不依赖 MCP，需要接入外部系统时再配置即可。</Text>}
-        </Card>
+          <div className="settings-resource-list">
+            {mcpServers.length > 0
+              ? mcpServers.map(renderMcpServer)
+              : <div className="settings-resource-row is-empty"><span className="settings-resource-row-meta">还没有配置 MCP 服务。普通对话、本地编码和 Workflow 不依赖 MCP，需要接入外部系统时再配置即可。</span></div>}
+          </div>
+        </Box>
         </>) : null}
       </Stack>
       {showAgents && agentLifecycle ? (

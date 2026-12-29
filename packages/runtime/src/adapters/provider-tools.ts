@@ -3,6 +3,7 @@ import { accessSync, constants, statSync } from "node:fs";
 import path from "node:path";
 
 import type { AgentConfig } from "../adapters.js";
+import { runCommandAsync } from "../process/async-command.js";
 
 export type ProviderToolResolutionSource =
   | "configured_path"
@@ -35,44 +36,68 @@ export function resolveProviderTool(
   agent: AgentConfig,
   discovery: ProviderToolDiscoveryOptions = {},
 ): ProviderToolResolution {
+  const pre = resolveBeforeLoginShell(agent, discovery);
+  if (pre.resolution) return pre.resolution;
+  const shellResolved = loginShellProviderPath(agent.command, discovery, pre.diagnostics);
+  return shellResolved
+    ? shellResolution(agent.command, shellResolved, pre.diagnostics)
+    : missingResolution(agent.command, pre.diagnostics);
+}
+
+export async function resolveProviderToolAsync(
+  agent: AgentConfig,
+  discovery: ProviderToolDiscoveryOptions = {},
+): Promise<ProviderToolResolution> {
+  const pre = resolveBeforeLoginShell(agent, discovery);
+  if (pre.resolution) return pre.resolution;
+  const shellResolved = await loginShellProviderPathAsync(agent.command, discovery, pre.diagnostics);
+  return shellResolved
+    ? shellResolution(agent.command, shellResolved, pre.diagnostics)
+    : missingResolution(agent.command, pre.diagnostics);
+}
+
+function resolveBeforeLoginShell(
+  agent: AgentConfig,
+  discovery: ProviderToolDiscoveryOptions,
+): { resolution?: ProviderToolResolution; diagnostics: string[] } {
   const command = agent.command;
   const diagnostics: string[] = [];
   if (hasPathSeparator(command)) {
     const resolvedCommand = path.resolve(command.replace(/[\\/]/g, path.sep));
     if (isExecutableFile(resolvedCommand)) {
-      return {
+      return { resolution: {
         ok: true,
         command,
         path: resolvedCommand,
         source: "configured_path",
         diagnostics: [`configured provider path found: ${resolvedCommand}`],
-      };
+      }, diagnostics };
     }
-    return {
+    return { resolution: {
       ok: false,
       command,
       source: "missing",
       diagnostics: [`configured provider path is not executable: ${resolvedCommand}`],
-    };
+    }, diagnostics };
   }
 
   const found = searchPath(command);
   if (found) {
-    return {
+    return { resolution: {
       ok: true,
       command,
       path: found,
       source: "path",
       diagnostics: [`PATH provider command found: ${found}`],
-    };
+    }, diagnostics };
   }
   if (discovery.enabled !== true) {
-    return {
+    return { resolution: {
       ok: false,
       command,
       source: "missing",
       diagnostics: [`provider command not found on PATH: ${command}`],
-    };
+    }, diagnostics };
   }
 
   const appPreference = discovery.appPreferencePaths?.[agent.adapter]
@@ -86,13 +111,13 @@ export function resolveProviderTool(
       false,
     );
     if (resolved) {
-      return {
+      return { resolution: {
         ok: true,
         command,
         path: resolved,
         source: "app_preference",
         diagnostics: [`app preference provider path found: ${resolved}`, ...diagnostics],
-      };
+      }, diagnostics };
     }
   }
 
@@ -105,26 +130,33 @@ export function resolveProviderTool(
       false,
     );
     if (resolved) {
-      return {
+      return { resolution: {
         ok: true,
         command,
         path: resolved,
         source: "well_known",
         diagnostics: [`well-known provider path found: ${resolved}`],
-      };
+      }, diagnostics };
     }
   }
+  return { diagnostics };
+}
 
-  const shellResolved = loginShellProviderPath(command, discovery, diagnostics);
-  if (shellResolved) {
-    return {
-      ok: true,
-      command,
-      path: shellResolved,
-      source: "login_shell_probe",
-      diagnostics: [`login-shell probe provider path found: ${shellResolved}`, ...diagnostics],
-    };
-  }
+function shellResolution(
+  command: string,
+  pathResolved: string,
+  diagnostics: string[],
+): ProviderToolResolution {
+  return {
+    ok: true,
+    command,
+    path: pathResolved,
+    source: "login_shell_probe",
+    diagnostics: [`login-shell probe provider path found: ${pathResolved}`, ...diagnostics],
+  };
+}
+
+function missingResolution(command: string, diagnostics: string[]): ProviderToolResolution {
   return {
     ok: false,
     command,
@@ -201,23 +233,66 @@ function loginShellProviderPath(
   discovery: ProviderToolDiscoveryOptions,
   diagnostics: string[],
 ): string | undefined {
+  const shellPath = loginShellPath(discovery, diagnostics);
+  if (!shellPath) return undefined;
+  const home = discovery.homeDir ?? process.env.HOME ?? process.cwd();
+  const result = spawnSync(shellPath, ["-lc", `command -v ${shellQuote(command)}`], {
+    cwd: home,
+    env: loginShellEnv(shellPath, home, discovery),
+    encoding: "utf-8",
+    timeout: discovery.probeTimeoutMs ?? 3000,
+  });
+  return parseLoginShellProbe(result, command, discovery, diagnostics);
+}
+
+async function loginShellProviderPathAsync(
+  command: string,
+  discovery: ProviderToolDiscoveryOptions,
+  diagnostics: string[],
+): Promise<string | undefined> {
+  const shellPath = loginShellPath(discovery, diagnostics);
+  if (!shellPath) return undefined;
+  const home = discovery.homeDir ?? process.env.HOME ?? process.cwd();
+  const result = await runCommandAsync([shellPath, "-lc", `command -v ${shellQuote(command)}`], {
+    cwd: home,
+    env: loginShellEnv(shellPath, home, discovery),
+    timeoutMs: discovery.probeTimeoutMs ?? 3000,
+    windowsHide: true,
+  });
+  return parseLoginShellProbe(result, command, discovery, diagnostics);
+}
+
+function loginShellPath(
+  discovery: ProviderToolDiscoveryOptions,
+  diagnostics: string[],
+): string | undefined {
   const shellPath = discovery.shellPath ?? process.env.SHELL ?? "/bin/zsh";
   if (!path.isAbsolute(shellPath) || !isExecutableFile(shellPath)) {
     diagnostics.push(`login-shell probe unavailable; shell is not executable: ${shellPath}`);
     return undefined;
   }
-  const home = discovery.homeDir ?? process.env.HOME ?? process.cwd();
-  const result = spawnSync(shellPath, ["-lc", `command -v ${shellQuote(command)}`], {
-    cwd: home,
-    env: {
-      HOME: home,
-      SHELL: shellPath,
-      PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-      ...(discovery.shellEnv ?? {}),
-    },
-    encoding: "utf-8",
-    timeout: discovery.probeTimeoutMs ?? 3000,
-  });
+  return shellPath;
+}
+
+function loginShellEnv(
+  shellPath: string,
+  home: string,
+  discovery: ProviderToolDiscoveryOptions,
+): NodeJS.ProcessEnv {
+  return {
+    HOME: home,
+    SHELL: shellPath,
+    PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+    ...(discovery.shellEnv ?? {}),
+  };
+}
+
+function parseLoginShellProbe(
+  result: { status: number | null; stdout: string | Buffer | null; error?: Error },
+  command: string,
+  discovery: ProviderToolDiscoveryOptions,
+  diagnostics: string[],
+): string | undefined {
   if (result.error) {
     diagnostics.push(`login-shell probe failed: ${result.error.message}`);
     return undefined;
@@ -226,7 +301,7 @@ function loginShellProviderPath(
     diagnostics.push(`login-shell probe did not find ${command}`);
     return undefined;
   }
-  const lines = (result.stdout ?? "")
+  const lines = (typeof result.stdout === "string" ? result.stdout : result.stdout?.toString("utf-8") ?? "")
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);

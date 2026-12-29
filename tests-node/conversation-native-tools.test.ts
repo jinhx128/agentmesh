@@ -11,7 +11,7 @@ import { antigravityLaunch } from "../packages/runtime/src/conversations/antigra
 import { AcpClient, sessionMissing } from "../packages/runtime/src/conversations/native/acp-client.js";
 import { z } from "zod";
 import { ConversationTurnSchema } from "../packages/core/src/conversations.js";
-import { acpUsage, addAcpPrompt, claudeCallUsage, claudeResultUsage, claudeTurnSpend, CodexMeter, LiveUsage, noteClaudeCall, storedUsage, unknownSpend, withContextWindow, type NativeUsage } from "../packages/runtime/src/conversations/native/usage.js";
+import { acpContextUsage, acpUsage, addAcpPrompt, claudeCallUsage, claudeResultUsage, claudeTurnSpend, CodexMeter, LiveUsage, noteClaudeCall, storedUsage, unknownSpend, withContextWindow, type NativeUsage } from "../packages/runtime/src/conversations/native/usage.js";
 import { claudeOutcome, nativeOutcome } from "../packages/runtime/src/conversations/native/events.js";
 import { acquireWorkspaceWrite, activeWorkspaceWriters, workspaceHolders } from "../packages/runtime/src/conversations/native/workspace-lock.js";
 import { codexAppServerArgs } from "../packages/runtime/src/conversations/native/worker-io.js";
@@ -682,6 +682,56 @@ test("ACP usage records turn spend but never claims an aggregate prompt is curre
   assert.deepEqual([short?.inputTokens, short?.spentInputTokens, short?.spentOutputTokens], [144751, undefined, undefined]);
   const noOutput = addAcpPrompt(first, acpUsage({ inputTokens: 100 }));
   assert.deepEqual([noOutput?.spentInputTokens, noOutput?.spentOutputTokens], [2465875, undefined], "a missing output on either prompt leaves the output total unknown");
+});
+
+test("ACP usage_update supplies the measured current context and window while turn spend stays separate", () => {
+  // Real OpenCode 2.6.7 turn: usage_update { used: 14533, size: 1048576 }, prompt result input 12438 + cache.read 2048 + output 47.
+  const reported = { inputTokens: 12438, cachedReadTokens: 2048, cachedWriteTokens: 0, outputTokens: 47, totalTokens: 14533 };
+  const context = acpContextUsage({ sessionUpdate: "usage_update", used: 14533, size: 1048576, cost: { amount: 0, currency: "USD" } });
+  assert.deepEqual(context, { used: 14533, size: 1048576 });
+  const usage = acpUsage(reported, context);
+  assert.deepEqual([usage?.contextTokens, usage?.contextWindow, usage?.spentInputTokens, usage?.spentOutputTokens], [14533, 1048576, 14486, 47],
+    "the agent's own reading is current context; the aggregate prompt remains spend");
+  assert.equal(acpUsage(reported)?.contextTokens, undefined, "without usage_update the aggregate prompt is never current context");
+  assert.deepEqual(acpUsage({ ...reported, contextWindow: 1000000 }, context)?.contextWindow, 1000000, "a window in the prompt result wins");
+  assert.deepEqual([acpUsage(reported, { used: 0 })?.contextTokens, acpUsage(reported, { size: 0 })?.contextWindow], [undefined, undefined], "zero is not a measurement");
+  assert.equal(acpContextUsage({ sessionUpdate: "usage_update", used: -1, size: "x" }), undefined);
+  assert.equal(acpContextUsage(undefined), undefined);
+  const combined = addAcpPrompt(acpUsage(reported, context), acpUsage({ inputTokens: 100, outputTokens: 5 }, { used: 200, size: 1048576 }));
+  assert.deepEqual([combined?.contextTokens, combined?.contextWindow, combined?.spentInputTokens, combined?.spentOutputTokens], [200, 1048576, 14586, 52],
+    "a follow-up prompt's own usage_update replaces the context while spend still adds up");
+});
+
+test("the ACP client takes the agent's usage_update notification as current context for the prompt", async () => {
+  const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-fake-acp-usage-")));
+  const script = path.join(dir, "acp.js");
+  writeFileSync(script, `#!${process.execPath}
+const rl = require("node:readline").createInterface({ input: process.stdin });
+const send = m => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n");
+const session = "session-12345678";
+let turn = 0;
+rl.on("line", line => {
+  const m = JSON.parse(line);
+  if (m.method === "initialize") return send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+  if (m.method === "session/new") return send({ id: m.id, result: { sessionId: session } });
+  if (m.method === "session/prompt") {
+    turn++;
+    send({ method: "session/update", params: { sessionId: session, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } } } });
+    if (turn === 1) send({ method: "session/update", params: { sessionId: session, update: { sessionUpdate: "usage_update", used: 14533, size: 1048576 } } });
+    return send({ id: m.id, result: { stopReason: "end_turn", usage: { inputTokens: 12438, cachedReadTokens: 2048, outputTokens: 47, totalTokens: 14533 } } });
+  }
+});
+`, { mode: 0o755 });
+  const client = new AcpClient(process.execPath, [script], dir, process.env, async () => ({ allow: false }), "OPENCODE");
+  try {
+    await client.initialize();
+    await client.open({ mode: "fresh", sessionId: "session-12345678" });
+    const first = await client.prompt("hello");
+    assert.deepEqual([first.usage?.contextTokens, first.usage?.contextWindow, first.usage?.spentInputTokens], [14533, 1048576, 14486]);
+    const second = await client.prompt("again");
+    assert.equal(second.usage?.contextTokens, undefined, "a later turn without usage_update does not reuse the earlier reading");
+    assert.equal(second.usage?.contextWindow, undefined);
+  } finally { await client.close().catch(() => {}); rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("a worker's spend and current context survive the outcome line, and a turn that reported none stays unknown", () => {

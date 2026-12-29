@@ -45,6 +45,14 @@ test("file browsing is bounded and excludes private metadata, nested links and h
         assert.equal(desktopRuntimeHeaderTimeoutMs(new URL("http://127.0.0.1/api/v1/conversations/c/files?operation=preview&path=a.xlsx")), 75_000);
         assert.equal(desktopRuntimeHeaderTimeoutMs(new URL("http://127.0.0.1/api/v1/conversations/c/files?operation=attachment&attachmentId=a")), 75_000);
         assert.equal(desktopRuntimeHeaderTimeoutMs(new URL("http://127.0.0.1/api/v1/conversations/c/files?operation=root")), 10_000);
+        assert.equal(desktopRuntimeHeaderTimeoutMs(new URL("http://127.0.0.1/api/v1/agents"), "POST"), 300_000);
+        assert.equal(desktopRuntimeHeaderTimeoutMs(new URL("http://127.0.0.1/api/v1/agents/a-1"), "PUT"), 300_000);
+        assert.equal(desktopRuntimeHeaderTimeoutMs(new URL("http://127.0.0.1/api/v1/agents/a-1"), "DELETE"), 300_000);
+        assert.equal(desktopRuntimeHeaderTimeoutMs(new URL("http://127.0.0.1/api/v1/agents/models"), "POST"), 10_000);
+        assert.equal(desktopRuntimeHeaderTimeoutMs(new URL("http://127.0.0.1/api/v1/agents"), "GET"), 10_000);
+        assert.equal(desktopRuntimeHeaderTimeoutMs(new URL("http://127.0.0.1/api/v1/agents/a-1"), "GET"), 10_000);
+        assert.equal(desktopRuntimeHeaderTimeoutMs(new URL("http://127.0.0.1/api/v1/agents/a-1/extra"), "PUT"), 10_000);
+        assert.equal(desktopRuntimeHeaderTimeoutMs(new URL("http://127.0.0.1/api/v1/conversations"), "POST"), 10_000);
         const large = await service.preview("w", "large.txt");
         assert.equal(large.text!.length, 1024 * 1024);
         assert.equal(large.truncated, false);

@@ -31,7 +31,7 @@ import {
   type PacketStatus,
 } from "../packet/io.js";
 import { buildContextPack } from "./context-pack.js";
-import { buildAttachmentsDocument, normalizeAttachmentSources, stageAttachments } from "../attachments.js";
+import { buildAttachmentsDocument, stageAttachments, validateAttachmentInputs } from "../attachments.js";
 import {
   hasContextPolicy,
   prepareContextPolicyInput,
@@ -70,7 +70,7 @@ interface RoutingResolution {
 export async function createFlowRun(input: FlowRunInput, cwd = process.cwd()): Promise<string> {
   const runStartedAt = Date.now();
   assertWorkspaceWritable(cwd);
-  normalizeAttachmentSources(input.attachmentFiles ?? [], cwd);
+  validateAttachmentInputs(input.attachmentFiles ?? [], input.attachmentIds ?? [], cwd);
   assertWorkflowCompatibility(input.workflowCompatibility);
   const runtimeTiming = { ...(input.runtimeTiming ?? {}) };
   const resolvedHostScope = input.reviewerSessionPolicy?.effective_mode === "interactive_continuous" && input.hostScopeInput
@@ -102,7 +102,7 @@ export async function createFlowRun(input: FlowRunInput, cwd = process.cwd()): P
     path.join(runDir, "assignment.toml"),
     assignmentToml(input, stages, stageNodes, stageAssignments),
   );
-  const attachments = stageAttachments(input.attachmentFiles ?? [], cwd, runDir);
+  const attachments = stageAttachments(input.attachmentFiles ?? [], cwd, runDir, input.attachmentIds ?? []);
   if (attachments.length) {
     const document = await buildAttachmentsDocument(attachments, runDir, cwd);
     writeFileAtomic(

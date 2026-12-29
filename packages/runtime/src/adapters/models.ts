@@ -2,14 +2,27 @@ import { spawnSync } from "node:child_process";
 import {
   existsSync,
   readFileSync,
+  statSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
 import type { AgentConfig } from "../adapters.js";
+import { runCommandAsync } from "../process/async-command.js";
 import { buildAgentProcessEnv } from "../process-env.js";
-import { resolveProviderTool, type ProviderToolDiscoveryOptions } from "./provider-tools.js";
+import { resolveProviderTool, resolveProviderToolAsync, type ProviderToolDiscoveryOptions } from "./provider-tools.js";
 import { lookupRuntimeAdapter, normalizeRuntimeAdapterId } from "./registry.js";
+
+const MODEL_DISCOVERY_CACHE_TTL_MS = 30_000;
+const modelDiscoveryCache = new Map<string, { expiresAt: number; value: AdapterModelDiscovery }>();
+const modelDiscoveryInflight = new Map<string, Promise<AdapterModelDiscovery>>();
+const modelDiscoveryCommandCache = new Map<string, string>();
+
+export function clearModelDiscoveryCache(): void {
+  modelDiscoveryCache.clear();
+  modelDiscoveryInflight.clear();
+  modelDiscoveryCommandCache.clear();
+}
 
 export type ModelDiscoverySource = "adapter-cli" | "unsupported";
 
@@ -20,6 +33,7 @@ export type AdapterModelDiscovery =
       source: "adapter-cli";
       models: string[];
       command?: string[];
+      modelLabels?: Record<string, string>;
     }
   | {
       status: "unsupported";
@@ -146,6 +160,20 @@ export function resolveKnownAdapterModel(
   return resolveKnownAdapterModelWithAliases(adapterIdOrAlias, userInput, {});
 }
 
+export async function resolveKnownAdapterModelWithAliasesAsync(
+  adapterIdOrAlias: string,
+  userInput: string,
+  aliases: Record<string, ModelAliasConfig>,
+  options: ModelResolutionOptions = {},
+): Promise<ModelResolution> {
+  const adapterId = normalizeRuntimeAdapterId(adapterIdOrAlias);
+  if (adapterId === "antigravity-cli" && normalizeModelKey(userInput) === "current") {
+    return { status: "resolved", canonicalModel: "current" };
+  }
+  const discovery = await discoverAdapterModelsAsync(adapterIdOrAlias, options);
+  return resolveWithDiscovery(adapterIdOrAlias, adapterId, userInput, aliases, discovery);
+}
+
 export function resolveKnownAdapterModelWithAliases(
   adapterIdOrAlias: string,
   userInput: string,
@@ -160,6 +188,16 @@ export function resolveKnownAdapterModelWithAliases(
     };
   }
   const discovery = discoverAdapterModels(adapterIdOrAlias, options);
+  return resolveWithDiscovery(adapterIdOrAlias, adapterId, userInput, aliases, discovery);
+}
+
+function resolveWithDiscovery(
+  adapterIdOrAlias: string,
+  adapterId: string,
+  userInput: string,
+  aliases: Record<string, ModelAliasConfig>,
+  discovery: AdapterModelDiscovery,
+): ModelResolution {
   if (discovery.status === "discovered") {
     const discovered = resolveAdapterModel(discovery.adapterId, userInput, discovery.models);
     if (discovered.status !== "not_found") {
@@ -227,14 +265,19 @@ export function discoverAdapterModels(
   const adapterId = normalizeRuntimeAdapterId(adapterIdOrAlias);
   const hook = modelDiscoveryHook(adapterId);
   if (options.runCli && hook.status === "supported") {
-    const { models, command } = discoverCliModels(hook, options);
+    const { models, command, labels } = discoverCliModels(hook, options);
     if (models.length > 0) {
+      const normalized = uniqueSorted(models);
+      const resolvedLabels = adapterId === "opencode-cli"
+        ? Object.fromEntries(normalized.map((model) => [model, model]))
+        : labels;
       return {
         status: "discovered",
         adapterId,
         source: "adapter-cli",
-        models: uniqueSorted(models),
+        models: normalized,
         ...(command ? { command } : {}),
+        ...(resolvedLabels && Object.keys(resolvedLabels).length ? { modelLabels: resolvedLabels } : {}),
       };
     }
   }
@@ -251,30 +294,248 @@ export function discoverAdapterModels(
 function discoverCliModels(
   hook: Extract<AdapterModelDiscoveryHook, { status: "supported"; source: "adapter-cli" }>,
   options: AdapterModelDiscoveryOptions,
-): { models: string[]; command?: string[] } {
+): { models: string[]; command?: string[]; labels?: Record<string, string> } {
   if (hook.strategy === "configured") {
     // The adapter itself defines its catalog; never add or remove entries.
     const configured = discoverConfiguredModels(hook.adapterId, options);
-    return { models: configured.length > 0 ? configured : [...CLAUDE_BUILTIN_MODEL_ALIASES] };
+    const labels = discoverConfiguredModelLabels(hook.adapterId, options);
+    return { models: configured.length > 0 ? configured : [...CLAUDE_BUILTIN_MODEL_ALIASES], ...(Object.keys(labels).length ? { labels } : {}) };
   }
   let command = modelDiscoveryCommand(hook, options);
   const run = options.commandRunner ?? ((args: string[]) => spawnModelDiscoveryCommand(args, options.timeoutMs, hook.adapterId));
   if (hook.adapterId === "opencode-cli") {
-    // Only 1.x lists models locally without --standalone. A bare 2.x command starts a persistent service.
-    const version = run([command[0], "--version"]);
-    if (version.status === 0 && /^(?:opencode\s+)?v?1\.\d+\.\d+(?:[-+][\w.-]+)?$/i.test(version.stdout.trim())) {
-      command = [command[0], "models"];
-    }
+    command = opencodeDiscoveryCommand(command, run([command[0], "--version"]));
   }
   const result = run(command);
-  const cliModels = result.status !== 0
-    ? []
+  const parsed = result.status !== 0
+    ? { models: [] as string[], labels: {} as Record<string, string> }
     : hook.parser === "codex-json"
       ? parseCodexModelCatalog(result.stdout)
       : hook.parser === "antigravity-lines"
-        ? parseAntigravityModelCatalog(result.stdout)
-        : parseModelDiscoveryOutput(result.stdout);
-  return { command, models: [...cliModels, ...discoverConfiguredModels(hook.adapterId, options)] };
+        ? { models: parseAntigravityModelCatalog(result.stdout), labels: {} as Record<string, string> }
+        : { models: parseModelDiscoveryOutput(result.stdout), labels: {} as Record<string, string> };
+  const labels = { ...parsed.labels, ...discoverConfiguredModelLabels(hook.adapterId, options) };
+  return {
+    command,
+    models: [...parsed.models, ...discoverConfiguredModels(hook.adapterId, options)],
+    ...(Object.keys(labels).length ? { labels } : {}),
+  };
+}
+
+export async function discoverAdapterModelsAsync(
+  adapterIdOrAlias: string,
+  options: AdapterModelDiscoveryOptions = {},
+): Promise<AdapterModelDiscovery> {
+  const adapterId = normalizeRuntimeAdapterId(adapterIdOrAlias);
+  const hook = modelDiscoveryHook(adapterId);
+  if (options.runCli && hook.status === "supported") {
+    const cacheable = !options.commandRunner;
+    const key = cacheable ? await discoveryCacheKey(adapterId, hook, options) : undefined;
+    const discover = async (): Promise<AdapterModelDiscovery> => {
+      const { models, command, labels } = await discoverCliModelsAsync(hook, options);
+      if (models.length > 0) {
+        const normalized = uniqueSorted(models);
+        const resolvedLabels = adapterId === "opencode-cli"
+          ? Object.fromEntries(normalized.map((model) => [model, model]))
+          : labels;
+        return {
+          status: "discovered",
+          adapterId,
+          source: "adapter-cli",
+          models: normalized,
+          ...(command ? { command } : {}),
+          ...(resolvedLabels && Object.keys(resolvedLabels).length ? { modelLabels: resolvedLabels } : {}),
+        };
+      }
+      return {
+        status: "unsupported",
+        adapterId,
+        source: "unsupported",
+        reason: `adapter ${adapterId} model discovery returned no models`,
+      };
+    };
+    if (!key) {
+      return discover();
+    }
+    const cached = modelDiscoveryCache.get(key);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value;
+    }
+    const pending = modelDiscoveryInflight.get(key);
+    if (pending) {
+      return pending;
+    }
+    const promise = discover()
+      .then((value) => {
+        modelDiscoveryCache.set(key, { expiresAt: Date.now() + MODEL_DISCOVERY_CACHE_TTL_MS, value });
+        return value;
+      })
+      .finally(() => { modelDiscoveryInflight.delete(key); });
+    modelDiscoveryInflight.set(key, promise);
+    return promise;
+  }
+  return {
+    status: "unsupported",
+    adapterId,
+    source: "unsupported",
+    reason: hook.status === "unsupported"
+      ? hook.reason
+      : `adapter ${adapterId} model discovery returned no models`,
+  };
+}
+
+async function discoverCliModelsAsync(
+  hook: Extract<AdapterModelDiscoveryHook, { status: "supported"; source: "adapter-cli" }>,
+  options: AdapterModelDiscoveryOptions,
+): Promise<{ models: string[]; command?: string[]; labels?: Record<string, string> }> {
+  if (hook.strategy === "configured") {
+    const configured = discoverConfiguredModels(hook.adapterId, options);
+    const labels = discoverConfiguredModelLabels(hook.adapterId, options);
+    return { models: configured.length > 0 ? configured : [...CLAUDE_BUILTIN_MODEL_ALIASES], ...(Object.keys(labels).length ? { labels } : {}) };
+  }
+  let command = await modelDiscoveryCommandAsync(hook, options);
+  const run = options.commandRunner
+    ?? ((args: string[]) => runModelDiscoveryCommandAsync(args, options.timeoutMs, hook.adapterId));
+  if (hook.adapterId === "opencode-cli") {
+    command = opencodeDiscoveryCommand(command, await run([command[0], "--version"]));
+  }
+  const result = await run(command);
+  const parsed = result.status !== 0
+    ? { models: [] as string[], labels: {} as Record<string, string> }
+    : hook.parser === "codex-json"
+      ? parseCodexModelCatalog(result.stdout)
+      : hook.parser === "antigravity-lines"
+        ? { models: parseAntigravityModelCatalog(result.stdout), labels: {} as Record<string, string> }
+        : { models: parseModelDiscoveryOutput(result.stdout), labels: {} as Record<string, string> };
+  const labels = { ...parsed.labels, ...discoverConfiguredModelLabels(hook.adapterId, options) };
+  return {
+    command,
+    models: [...parsed.models, ...discoverConfiguredModels(hook.adapterId, options)],
+    ...(Object.keys(labels).length ? { labels } : {}),
+  };
+}
+
+/** Only 1.x lists models locally without --standalone. A bare 2.x command starts a persistent
+ * service, so an unknown or failed version probe keeps the hook's --standalone fallback. */
+function opencodeDiscoveryCommand(
+  command: string[],
+  version: { status: number | null; stdout: string },
+): string[] {
+  const oneX = version.status === 0 && /^(?:opencode\s+)?v?1\.\d+\.\d+(?:[-+][\w.-]+)?$/i.test(version.stdout.trim());
+  return oneX ? [command[0], "models"] : command;
+}
+
+async function discoveryCacheKey(
+  adapterId: string,
+  hook: AdapterModelDiscoveryHook,
+  options: AdapterModelDiscoveryOptions,
+): Promise<string> {
+  const configPath = options.modelConfigPath ?? defaultModelConfigPath(adapterId);
+  const workspace = options.providerToolDiscovery === false ? "" : options.providerToolDiscovery?.workspace ?? "";
+  const isCommandHook = hook.status === "supported" && hook.strategy === "command";
+  const timeoutMs = options.timeoutMs ?? 15_000;
+  const discoveryMode = options.providerToolDiscovery === false ? false : options.providerToolDiscovery ?? null;
+  const baseKey = JSON.stringify([adapterId, isCommandHook ? hook.command : [], configPath, workspace, discoveryMode, process.env.PATH ?? ""]);
+  let executable = "";
+  if (isCommandHook) {
+    let commandPath = modelDiscoveryCommandCache.get(baseKey);
+    if (commandPath && (commandPath.includes("/") || commandPath.includes("\\")) && !existsSync(commandPath)) {
+      commandPath = undefined;
+      modelDiscoveryCommandCache.delete(baseKey);
+    }
+    if (!commandPath) {
+      commandPath = (await resolveCommandPathAsync(hook.command[0], options, hook.adapterId)) ?? hook.command[0];
+      modelDiscoveryCommandCache.set(baseKey, commandPath);
+    }
+    executable = commandFingerprint(commandPath);
+  }
+  return JSON.stringify([adapterId, executable, fileFingerprint(configPath), workspace, discoveryMode, process.env.PATH ?? "", timeoutMs]);
+}
+
+function commandFingerprint(command: string): string {
+  return command.includes("/") || command.includes("\\") ? fileFingerprint(command) : command;
+}
+
+function fileFingerprint(filePath: string): string {
+  if (!filePath) return "";
+  try {
+    const stat = statSync(filePath);
+    return `${filePath}:${stat.mtimeMs}:${stat.size}`;
+  } catch {
+    return filePath;
+  }
+}
+
+async function modelDiscoveryCommandAsync(
+  hook: Extract<AdapterModelDiscoveryHook, { strategy: "command" }>,
+  options: AdapterModelDiscoveryOptions,
+): Promise<string[]> {
+  if (options.commandRunner) {
+    return [...hook.command];
+  }
+  const commandPath = await resolveCommandPathAsync(hook.command[0], options, hook.adapterId);
+  return [commandPath ?? hook.command[0], ...hook.command.slice(1)];
+}
+
+async function resolveCommandPathAsync(
+  command: string,
+  options: AdapterModelDiscoveryOptions,
+  adapterId?: string,
+): Promise<string | undefined> {
+  const resolved = options.commandPathResolver?.(command);
+  if (resolved) return resolved;
+  if ((command.includes("/") || command.includes("\\")) && existsSync(command)) return command;
+  const providerResolved = adapterId ? await resolveProviderCommandPathAsync(adapterId, command, options) : undefined;
+  if (providerResolved) return providerResolved;
+  const lookupCommand = process.platform === "win32" ? ["where", command] : ["which", command];
+  const result = await runModelDiscoveryCommandAsync(lookupCommand, options.timeoutMs, adapterId);
+  if (result.status !== 0) return undefined;
+  return result.stdout.split(/\r?\n/).map((line) => line.trim()).find(Boolean);
+}
+
+async function resolveProviderCommandPathAsync(
+  adapterId: string,
+  command: string,
+  options: AdapterModelDiscoveryOptions,
+): Promise<string | undefined> {
+  if (options.providerToolDiscovery === false) {
+    return undefined;
+  }
+  let adapter;
+  try {
+    adapter = lookupRuntimeAdapter(adapterId);
+  } catch {
+    return undefined;
+  }
+  if (adapter.command !== command) {
+    return undefined;
+  }
+  const agent: AgentConfig = {
+    id: adapter.id,
+    label: adapter.label,
+    adapter: adapter.id,
+    command: adapter.command,
+    args: [...adapter.args],
+    env: [],
+  };
+  const resolution = await resolveProviderToolAsync(agent, {
+    ...(options.providerToolDiscovery ?? {}),
+    enabled: options.providerToolDiscovery?.enabled ?? true,
+    workspace: options.providerToolDiscovery?.workspace ?? process.cwd(),
+  });
+  return resolution.path;
+}
+
+function runModelDiscoveryCommandAsync(
+  command: string[],
+  timeoutMs = 15_000,
+  adapterId?: string,
+): Promise<{ status: number | null; stdout: string; stderr: string; error?: Error }> {
+  return runCommandAsync(command, {
+    env: buildAgentProcessEnv(undefined, { adapterId }),
+    timeoutMs,
+    windowsHide: true,
+  });
 }
 
 function spawnModelDiscoveryCommand(
@@ -330,27 +591,35 @@ export function parseAntigravityModelRows(stdout: string): Array<{ id: string; l
   return [...new Map(rows.map(row => [row.id, row])).values()];
 }
 
-function parseCodexModelCatalog(stdout: string): string[] {
+function parseCodexModelCatalog(stdout: string): { models: string[]; labels: Record<string, string> } {
   try {
     const payload = JSON.parse(stdout) as {
-      models?: Array<string | { slug?: unknown; id?: unknown; name?: unknown; visibility?: unknown }>;
+      models?: Array<string | { slug?: unknown; id?: unknown; name?: unknown; display_name?: unknown; visibility?: unknown }>;
     };
     const models = Array.isArray(payload.models) ? payload.models : [];
-    return uniqueSorted(models.flatMap((item) => {
+    const values: string[] = [];
+    const labels: Record<string, string> = {};
+    for (const item of models) {
       if (typeof item === "string") {
-        return isModelId(item) ? [item] : [];
+        if (isModelId(item)) values.push(item);
+        continue;
       }
       const visibility = typeof item.visibility === "string" ? item.visibility : "";
       if (visibility.toLowerCase() === "hidden" || visibility.toLowerCase() === "hide") {
-        return [];
+        continue;
       }
       const value = [item.slug, item.id, item.name].find((candidate): candidate is string =>
         typeof candidate === "string" && isModelId(candidate)
       );
-      return value ? [value] : [];
-    }));
+      if (!value) continue;
+      values.push(value);
+      if (typeof item.display_name === "string" && item.display_name.trim()) {
+        labels[value] = item.display_name.trim();
+      }
+    }
+    return { models: uniqueSorted(values), labels };
   } catch {
-    return [];
+    return { models: [], labels: {} };
   }
 }
 
@@ -388,7 +657,7 @@ function discoverConfiguredCodexModels(configPath: string, configText: string): 
   const model = configText.match(/^model\s*=\s*["']([^"']+)["']/m)?.[1];
   const catalogPath = configText.match(/^model_catalog_json\s*=\s*["']([^"']+)["']/m)?.[1];
   const catalogModels = catalogPath
-    ? parseCodexModelCatalog(readTextFile(path.resolve(path.dirname(configPath), catalogPath)) ?? "")
+    ? parseCodexModelCatalog(readTextFile(path.resolve(path.dirname(configPath), catalogPath)) ?? "").models
     : [];
   return uniqueSorted([...(model && isModelId(model) ? [model] : []), ...catalogModels]);
 }
@@ -403,13 +672,58 @@ function discoverConfiguredOpenCodeModels(config: Record<string, unknown>): stri
   });
 }
 
+/** Display labels for configured models, taken verbatim from the tool's own configuration. */
+function discoverConfiguredModelLabels(adapterId: string, options: AdapterModelDiscoveryOptions): Record<string, string> {
+  if (adapterId === "claude-code-cli") {
+    return discoverConfiguredClaudeModelLabels(options);
+  }
+  if (options.commandRunner && !options.modelConfigPath) {
+    return {};
+  }
+  if (adapterId === "codex-cli") {
+    const configPath = options.modelConfigPath ?? defaultModelConfigPath(adapterId);
+    const configText = readTextFile(configPath);
+    if (!configText) return {};
+    const catalogPath = configText.match(/^model_catalog_json\s*=\s*["']([^"']+)["']/m)?.[1];
+    return catalogPath
+      ? parseCodexModelCatalog(readTextFile(path.resolve(path.dirname(configPath), catalogPath)) ?? "").labels
+      : {};
+  }
+  return {};
+}
+
 function discoverConfiguredAntigravityModels(config: Record<string, unknown>): string[] {
   const model = nestedString(config, ["model"]);
   return model && isAntigravityConfiguredModel(model) ? [model] : [];
 }
 
+/** Claude Code reads `ANTHROPIC_DEFAULT_<SLOT>_MODEL_NAME` as the display label for a
+ * configured model id (ccswitch writes the provider name such as `deepseek-flash` here). */
+function discoverConfiguredClaudeModelLabels(options: AdapterModelDiscoveryOptions): Record<string, string> {
+  const settingsPath = options.modelConfigPath ?? defaultModelConfigPath("claude-code-cli");
+  const settingsText = readTextFile(settingsPath);
+  if (!settingsText) return {};
+  try {
+    const settings = JSON.parse(settingsText) as { env?: unknown };
+    const env = settings.env;
+    if (!env || typeof env !== "object" || Array.isArray(env)) return {};
+    const entries = env as Record<string, unknown>;
+    const labels: Record<string, string> = {};
+    for (const [key, value] of Object.entries(entries)) {
+      if (typeof value !== "string" || !value.trim()) continue;
+      const isModel = CLAUDE_FIXED_MODEL_ENV_KEYS.includes(key as typeof CLAUDE_FIXED_MODEL_ENV_KEYS[number]) || CLAUDE_DEFAULT_MODEL_ENV_KEY.test(key);
+      if (!isModel) continue;
+      const name = entries[`${key}_NAME`];
+      if (typeof name === "string" && name.trim()) labels[value.trim()] = name.trim();
+    }
+    return labels;
+  } catch {
+    return {};
+  }
+}
+
 function discoverConfiguredClaudeModels(options: AdapterModelDiscoveryOptions): string[] {
-  const settingsPath = options.modelConfigPath ?? path.join(homedir(), ".claude", "settings.json");
+  const settingsPath = options.modelConfigPath ?? defaultModelConfigPath("claude-code-cli");
   const settingsText = readTextFile(settingsPath);
   if (!settingsText) {
     return [];
@@ -436,6 +750,7 @@ function discoverConfiguredClaudeModels(options: AdapterModelDiscoveryOptions): 
 
 function defaultModelConfigPath(adapterId: string): string {
   switch (adapterId) {
+    case "claude-code-cli": return path.join(homedir(), ".claude", "settings.json");
     case "codex-cli": return path.join(homedir(), ".codex", "config.toml");
     case "opencode-cli": return path.join(homedir(), ".config", "opencode", "opencode.json");
     case "antigravity-cli": return path.join(homedir(), ".gemini", "antigravity-cli", "settings.json");

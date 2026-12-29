@@ -17,14 +17,14 @@ import {
   validateWorkspaceOutputPath,
   type CallRecordStatus,
 } from "@agentmesh/runtime/src/calls/history.js";
-import { buildAttachmentsDocument, invocationAttachments, normalizeAttachmentSources } from "@agentmesh/runtime/src/attachments.js";
+import { buildAttachmentsDocument, invocationAttachments, validateAttachmentInputs } from "@agentmesh/runtime/src/attachments.js";
 import { optionValue, optionValues, hasOptionWithoutValue } from "../flags.js";
 import { recordCliWorkspaceActivity } from "../workspace-activity.js";
 
 export async function call(args: string[], configPath?: string): Promise<number> {
   const agentName = optionValue(args, "--agent");
   if (!agentName) {
-    console.error("usage: agentmesh call --agent <agent-id> [--prompt <text>] [--prompt-file <path>] [--file <path> ...] [--output-file <path>] [--timeout-secs <n>] [--title <title>] [--comparison-group <id>] [--context full|skills|lean] [--json] [--stderr summary|full]");
+    console.error("usage: agentmesh call --agent <agent-id> [--prompt <text>] [--prompt-file <path>] [--file <path> ...] [--attachment <id> ...] [--output-file <path>] [--timeout-secs <n>] [--title <title>] [--comparison-group <id>] [--context full|skills|lean] [--json] [--stderr summary|full]");
     return 2;
   }
   if (agentName === "current") {
@@ -56,13 +56,18 @@ export async function call(args: string[], configPath?: string): Promise<number>
   const prompt = optionValue(args, "--prompt");
   const promptFile = optionValue(args, "--prompt-file");
   const attachmentFiles = optionValues(args, "--file");
+  const attachmentIds = optionValues(args, "--attachment");
   if (hasOptionWithoutValue(args, "--file")) {
     console.error("--file requires a path");
     return 2;
   }
-  if (attachmentFiles.length) {
+  if (hasOptionWithoutValue(args, "--attachment")) {
+    console.error("--attachment requires a handle");
+    return 2;
+  }
+  if (attachmentFiles.length || attachmentIds.length) {
     try {
-      normalizeAttachmentSources(attachmentFiles, process.cwd());
+      validateAttachmentInputs(attachmentFiles, attachmentIds, process.cwd());
     } catch (error) {
       console.error(error instanceof Error ? error.message : String(error));
       return 2;
@@ -82,6 +87,7 @@ export async function call(args: string[], configPath?: string): Promise<number>
     comparisonGroupId: optionValue(args, "--comparison-group"),
     contextLevel,
     attachmentFiles,
+    attachmentIds,
   });
   recordCliWorkspaceActivity(process.cwd());
   let invocationPrompt = prompt, invocationPromptFile = promptFile;

@@ -1,12 +1,12 @@
 import { contextLevelOrDefault, type ContextLevel } from "@agentmesh/core";
 import { listAgents as listSdkAgents } from "@agentmesh/sdk";
 import {
-  createAgentRegistration,
+  createAgentRegistrationAsync,
   deleteAgentRegistration,
-  updateAgentRegistration,
+  updateAgentRegistrationAsync,
   type AgentLifecycleRuntimeResult,
 } from "@agentmesh/runtime/src/agents/lifecycle.js";
-import { discoverAdapterModels } from "@agentmesh/runtime/src/adapters/models.js";
+import { discoverAdapterModels, discoverAdapterModelsAsync } from "@agentmesh/runtime/src/adapters/models.js";
 
 export interface StudioAgentLifecycleOptions {
   cwd?: string;
@@ -127,7 +127,7 @@ export async function runStudioAgentLifecycleOperation(
   try {
     let result: AgentLifecycleRuntimeResult;
     try {
-      result = runRuntimeAgentLifecycle(request, options);
+      result = await runRuntimeAgentLifecycle(request, options);
     } catch (error) {
       const completedAt = Date.now();
       const failed: StudioAgentLifecycleOperation = {
@@ -189,22 +189,21 @@ export function readStudioAgentModels(
       workspace: options.cwd ?? process.cwd(),
     },
   });
-  if (discovery.status === "discovered") {
-    return {
-      adapter_id: discovery.adapterId,
-      status: discovery.status,
-      source: discovery.source,
-      models: discovery.models,
-      ...(discovery.command ? { command: discovery.command } : {}),
-    };
-  }
-  return {
-    adapter_id: discovery.adapterId,
-    status: discovery.status,
-    source: discovery.source,
-    models: [],
-    reason: discovery.reason,
-  };
+  return studioAgentModelPayload(discovery);
+}
+
+export async function readStudioAgentModelsAsync(
+  adapter: string,
+  options: StudioAgentLifecycleOptions = {},
+): Promise<StudioAgentModelListPayload> {
+  const discovery = await discoverAdapterModelsAsync(adapter, {
+    runCli: true,
+    providerToolDiscovery: {
+      enabled: true,
+      workspace: options.cwd ?? process.cwd(),
+    },
+  });
+  return studioAgentModelPayload(discovery);
 }
 
 export function readStudioAgentLifecycleOperation(operationId: string): StudioAgentLifecycleOperation | undefined {
@@ -304,10 +303,29 @@ export function studioAgentLifecycleCommand(
   throw new Error(`unsupported agent lifecycle action: ${String(request.action)}`);
 }
 
-function runRuntimeAgentLifecycle(
+function studioAgentModelPayload(discovery: ReturnType<typeof discoverAdapterModels>): StudioAgentModelListPayload {
+  if (discovery.status === "discovered") {
+    return {
+      adapter_id: discovery.adapterId,
+      status: discovery.status,
+      source: discovery.source,
+      models: discovery.models,
+      ...(discovery.command ? { command: discovery.command } : {}),
+    };
+  }
+  return {
+    adapter_id: discovery.adapterId,
+    status: discovery.status,
+    source: discovery.source,
+    models: [],
+    reason: discovery.reason,
+  };
+}
+
+async function runRuntimeAgentLifecycle(
   request: StudioAgentLifecycleRequest,
   options: StudioAgentLifecycleOptions,
-): AgentLifecycleRuntimeResult {
+): Promise<AgentLifecycleRuntimeResult> {
   rejectAgentScope(request);
   const runtimeOptions = {
     cwd: options.cwd ?? process.cwd(),
@@ -318,7 +336,7 @@ function runRuntimeAgentLifecycle(
     if (!create) {
       throw new Error("create request is required");
     }
-    return createAgentRegistration({
+    return createAgentRegistrationAsync({
       adapter: safeToken(create.adapter, "adapter"),
       model: safeValue(create.model, "model"),
       label: create.label,
@@ -336,7 +354,7 @@ function runRuntimeAgentLifecycle(
     if (!update) {
       throw new Error("update request is required");
     }
-    return updateAgentRegistration(agentId, {
+    return updateAgentRegistrationAsync(agentId, {
       ...(update.adapter ? { adapter: safeToken(update.adapter, "adapter") } : {}),
       ...(update.model ? { model: safeValue(update.model, "model") } : {}),
       label: update.label,

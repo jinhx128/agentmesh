@@ -30,10 +30,25 @@ const MAX_ASSET = 16 * 1024 * 1024;
 const APPLICATION_ROUTE = /^\/api\/(?:v1\/(?:workspaces|conversations|calls|runs|agents|settings|workflows|reviewer-sessions|update)(?:\/|$)|(?:runs|calls|catalog|compatibility|mutations)(?:\/|$)|recovery\/permits(?:\/(?:release|stop))?$|desktop\/integrations(?:\/|$))/;
 const DEFAULT_RUNTIME_HEADER_TIMEOUT_MS = 10_000;
 const DOCUMENT_PREVIEW_HEADER_TIMEOUT_MS = 75_000;
-/** Preview extraction has a 60s worker deadline; the proxy must not time out first. */
-export function desktopRuntimeHeaderTimeoutMs(target: URL): number {
-  return target.pathname.endsWith("/files") && ["preview", "attachment"].includes(target.searchParams.get("operation") ?? "")
-    ? DOCUMENT_PREVIEW_HEADER_TIMEOUT_MS : DEFAULT_RUNTIME_HEADER_TIMEOUT_MS;
+// Agent create/update/delete run model discovery and readiness probes before replying:
+// model discovery (15s, opencode also probes --version 15s), provider-tool login-shell
+// resolution (3s per probe), auth probe (30s, Codex 60s twice), help/version (5s each).
+// Keep a margin above the worst-case sequential budget.
+const AGENT_LIFECYCLE_HEADER_TIMEOUT_MS = 300_000;
+function isAgentLifecycleWriteRoute(pathname: string): boolean {
+  if (pathname === "/api/v1/agents") return true;
+  if (pathname === "/api/v1/agents/models" || pathname.startsWith("/api/v1/agents/operations/")) return false;
+  return /^\/api\/v1\/agents\/[^/]+$/.test(pathname);
+}
+/** Slow routes carry their own server-side deadline; the proxy must not time out first. */
+export function desktopRuntimeHeaderTimeoutMs(target: URL, method = "GET"): number {
+  if (target.pathname.endsWith("/files") && ["preview", "attachment"].includes(target.searchParams.get("operation") ?? "")) {
+    return DOCUMENT_PREVIEW_HEADER_TIMEOUT_MS;
+  }
+  if (["POST", "PUT", "DELETE"].includes(method) && isAgentLifecycleWriteRoute(target.pathname)) {
+    return AGENT_LIFECYCLE_HEADER_TIMEOUT_MS;
+  }
+  return DEFAULT_RUNTIME_HEADER_TIMEOUT_MS;
 }
 function json(response: ServerResponse, status: number, value: unknown): void {
   response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
@@ -137,7 +152,7 @@ export async function startDesktopRuntimeProxy(options: DesktopRuntimeProxyOptio
     headers["content-length"] = String(data.length);
     const upstream = http.request(`${connection.url}${target.pathname}${target.search}`, { method: request.method, headers });
     active.set(upstream, response);
-    const headerDeadline = setTimeout(() => upstream.destroy(new Error("Runtime response headers timed out.")), desktopRuntimeHeaderTimeoutMs(target));
+    const headerDeadline = setTimeout(() => upstream.destroy(new Error("Runtime response headers timed out.")), desktopRuntimeHeaderTimeoutMs(target, request.method ?? "GET"));
     upstream.once("response", incoming => {
       clearTimeout(headerDeadline);
       incoming.once("error", () => { if (!response.writableEnded) response.end(); });

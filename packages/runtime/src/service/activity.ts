@@ -27,6 +27,8 @@ export interface ActivityRecord {
 interface Journal {
   schemaVersion: 1; requestId: string; digest: string; record: ActivityRecord | null;
   state: "prepared" | "completed" | "not_spawned"; result?: RuntimeCliWorkerResult; attempts?: number;
+  /** Tombstone written before destructive removal so a crash can resume deletion. */
+  removed?: true;
 }
 export class ActivityError extends Error { constructor(readonly code: string) { super(code); } }
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -57,6 +59,14 @@ export function createActivityJournal(root: string) {
   const liveJournals = new Set<string>();
   // Journal files may be reached through different path spellings; the basename is stable.
   const liveNames = new Set<string>();
+  const journalLocks = new Map<string, Promise<unknown>>();
+  const withJournalLock = <T>(file: string, task: () => Promise<T>): Promise<T> => {
+    const previous = journalLocks.get(file) ?? Promise.resolve();
+    const next = previous.catch(() => {}).then(task);
+    journalLocks.set(file, next);
+    void next.finally(() => { if (journalLocks.get(file) === next) journalLocks.delete(file); }).catch(() => {});
+    return next;
+  };
   return {
     async records(kind: "call" | "run", workspaceId?: string, recordId?: string): Promise<ActivityRecord[]> {
       await store.initialize(); const records: ActivityRecord[] = [];
@@ -72,6 +82,7 @@ export function createActivityJournal(root: string) {
             journal = read(file);
             fallbackCreatedAt = new Date(lstatSync(file).mtimeMs).toISOString();
           } catch { continue; }
+          if (journal.removed) continue;
           const record = journal.record;
           if (record?.kind !== kind || typeof record.id !== "string" || recordId && record.id !== recordId) continue;
           const title = displayTitle(record.title);
@@ -102,9 +113,22 @@ export function createActivityJournal(root: string) {
         if (!record || record.kind !== kind || record.id !== recordId) continue;
         // A live process still owns this record; removing it would drop its evidence.
         if (liveNames.has(name)) throw new ActivityError("ACTIVITY_RUNNING");
-        removeRecordDirectory(authority, kind, recordId);
-        unlinkSync(file);
-        await store.unlinkActivity(kind, recordId);
+        await withJournalLock(file, async () => {
+          if (!existsSync(file)) throw new ActivityError("ACTIVITY_NOT_FOUND");
+          const latest = read(file);
+          const latestRecord = latest.record;
+          if (!latestRecord || latestRecord.kind !== kind || latestRecord.id !== recordId) throw new ActivityError("ACTIVITY_NOT_FOUND");
+          if (liveNames.has(name)) throw new ActivityError("ACTIVITY_RUNNING");
+          if (!latest.removed) {
+            await write(root, file, {
+              schemaVersion: 1, requestId: latest.requestId, digest: latest.digest, record: latestRecord,
+              state: "completed", attempts: latest.attempts, removed: true,
+            });
+          }
+          removeRecordDirectory(authority, kind, recordId);
+          await store.unlinkActivity(kind, recordId);
+          unlinkSync(file);
+        });
         return record;
       }
       throw new ActivityError("ACTIVITY_NOT_FOUND");
@@ -122,48 +146,75 @@ export function createActivityJournal(root: string) {
         if (request.workItemId) throw new ActivityError("WORK_ITEM_NOT_FOUND");
         const authority = await store.activityRoot(workspace.id), directory = storageDirectory(authority, ["requests"], true);
         const file = path.join(directory, `${hash(request.requestId)}.json`);
-        let attempts = 0;
-        if (existsSync(file)) {
-          const prior = read(file);
-          if (prior.digest !== identity) throw new ActivityError("REQUEST_ID_CONFLICT");
-          if (prior.state === "completed" && prior.result) return prior.result;
-          if (prior.state !== "not_spawned") throw new ActivityError("UNKNOWN_OUTCOME: reconcile the original attempt before requesting a new execution");
-          attempts = prior.attempts ?? 1;
-        }
         const kind = request.command === "call" ? "call"
           : request.command === "run.create" ? "run" : undefined;
         const runIndex = request.args.indexOf("--run-id");
         if (kind === "run" && runIndex >= 0 && (!request.args[runIndex + 1] || request.args[runIndex + 1].startsWith("--"))) throw new ActivityError("INVALID_ACTIVITY_ID");
         const recordId = kind ? kind === "run" && runIndex >= 0 ? request.args[runIndex + 1] : `${kind}-${key.slice(0, 40)}` : undefined;
         if (recordId && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/.test(recordId)) throw new ActivityError("INVALID_ACTIVITY_ID");
-        if (kind && recordId && existsSync(path.join(authority, `${kind}s`, recordId))) throw new ActivityError("ACTIVITY_ALREADY_EXISTS");
-        const record: ActivityRecord | null = kind && recordId ? { id: recordId, kind, workspaceId: workspace.id,
-          conversationId: request.conversationId ?? null, workItemId: request.workItemId ?? null, status: "running", artifactRef: `agentmesh-artifact:${workspace.id}/${kind}s/${recordId}` } : null;
-        const journal: Journal = { schemaVersion: 1, requestId: request.requestId, digest: identity, record, state: "prepared", attempts: attempts + 1 };
-        // A durable prepared record precedes spawn. If its outcome is lost, fail closed.
-        await write(root, file, journal);
-        if (record) await store.linkActivity({ kind: record.kind, id: record.id, workspaceId: workspace.id,
-          conversationId: record.conversationId, workItemId: record.workItemId });
+        const fileName = path.basename(file);
+        const prepared = await withJournalLock(file, async (): Promise<
+          | { early: RuntimeCliWorkerResult }
+          | { record: ActivityRecord | null; journal: Journal }
+        > => {
+          let attempts = 0;
+          if (existsSync(file)) {
+            const prior = read(file);
+            if (prior.removed) {
+              // The earlier record was deleted; a fresh execution may reuse the request id.
+            } else {
+              if (prior.digest !== identity) throw new ActivityError("REQUEST_ID_CONFLICT");
+              if (prior.state === "completed" && prior.result) return { early: prior.result };
+              if (prior.state !== "not_spawned") throw new ActivityError("UNKNOWN_OUTCOME: reconcile the original attempt before requesting a new execution");
+              attempts = prior.attempts ?? 1;
+            }
+          }
+          if (kind && recordId && existsSync(path.join(authority, `${kind}s`, recordId))) throw new ActivityError("ACTIVITY_ALREADY_EXISTS");
+          const record: ActivityRecord | null = kind && recordId ? { id: recordId, kind, workspaceId: workspace.id,
+            conversationId: request.conversationId ?? null, workItemId: request.workItemId ?? null, status: "running", artifactRef: `agentmesh-artifact:${workspace.id}/${kind}s/${recordId}` } : null;
+          const journal: Journal = { schemaVersion: 1, requestId: request.requestId, digest: identity, record, state: "prepared", attempts: attempts + 1 };
+          // A durable prepared record precedes spawn. If its outcome is lost, fail closed.
+          await write(root, file, journal);
+          if (record) await store.linkActivity({ kind: record.kind, id: record.id, workspaceId: workspace.id,
+            conversationId: record.conversationId, workItemId: record.workItemId });
+          liveJournals.add(file);
+          liveNames.add(fileName);
+          return { record, journal };
+        });
+        if ("early" in prepared) return prepared.early;
+        const { record, journal } = prepared;
         const dispatchRequest = kind === "run" && runIndex < 0 ? { ...request, args: [...request.args, "--run-id", recordId!] } : request;
-        liveJournals.add(file);
-        liveNames.add(path.basename(file));
         let output: RuntimeCliWorkerResult;
-        try { output = await dispatch(dispatchRequest, authority, kind === "call" ? recordId : undefined); }
-        catch (error) {
-          if (error instanceof ActivityError && error.code === "NOT_SPAWNED") await write(root, file, { ...journal, state: "not_spawned" });
-          throw error;
-        }
-        finally {
-          liveJournals.delete(file); liveNames.delete(path.basename(file));
-          if (kind && recordId) {
-            const target = path.join(authority, `${kind}s`, recordId);
+        try {
+          try { output = await dispatch(dispatchRequest, authority, kind === "call" ? recordId : undefined); }
+          catch (error) {
+            if (error instanceof ActivityError && error.code === "NOT_SPAWNED") {
+              await withJournalLock(file, () => write(root, file, { ...journal, state: "not_spawned" }));
+            }
+            throw error;
+          }
+          // Expose controlled references, never an instruction to read authority paths.
+          const ref = `agentmesh-artifact:${workspace.id}`, relative = path.relative(request.cwd, authority);
+          const publicResult = { ...output, stdout: output.stdout.replaceAll(authority, ref).replaceAll(relative, ref), stderr: output.stderr.replaceAll(authority, ref).replaceAll(relative, ref) };
+          if (record && output.status === "completed" && output.exitCode !== 0
+            && !existsSync(path.join(authority, `${kind}s`, record.id, kind === "call" ? "call.json" : "status.json"))) {
+            await withJournalLock(file, async () => {
+              // Cleanup is best-effort; a leftover directory must not turn a recorded result into a retry loop.
+              try { removeRecordDirectory(authority, record.kind, record.id); } catch { /* best effort */ }
+              try { await store.unlinkActivity(record.kind, record.id); } catch { /* best effort */ }
+              await write(root, file, { ...journal, record: null, state: "completed", result: publicResult });
+            });
+            return publicResult;
+          }
+          await withJournalLock(file, () => write(root, file, { ...journal, state: "completed", result: publicResult }));
+          return publicResult;
+        } finally {
+          liveJournals.delete(file); liveNames.delete(fileName);
+          if (record) {
+            const target = path.join(authority, `${record.kind}s`, record.id);
             if (existsSync(target)) secureActivityTree(target);
           }
         }
-        // Expose controlled references, never an instruction to read authority paths.
-        const ref = `agentmesh-artifact:${workspace.id}`, relative = path.relative(request.cwd, authority);
-        const publicResult = { ...output, stdout: output.stdout.replaceAll(authority, ref).replaceAll(relative, ref), stderr: output.stderr.replaceAll(authority, ref).replaceAll(relative, ref) };
-        await write(root, file, { ...journal, state: "completed", result: publicResult }); return publicResult;
       })();
       inFlight.set(key, { digest: identity, result });
       void result.finally(() => inFlight.delete(key)).catch(() => {});

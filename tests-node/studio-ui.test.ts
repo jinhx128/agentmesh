@@ -678,7 +678,7 @@ test("Studio silver components map update and status semantics", () => {
   assert.match(frontendCss, /\.recent-updates-actions\s*\{[^}]*border-top/s);
   assert.match(workspaceCss, /\.general-settings-page\s*\{[^}]*max-width:\s*1080px/s);
   assert.match(workspaceCss, /\.settings-body-page\s*\{[^}]*max-width:\s*1080px/s);
-  assert.match(workspaceCss, /\.settings-manual-page\s*\{[^}]*max-width:\s*860px/s);
+  assert.match(workspaceCss, /\.settings-manual-page\s*\{[^}]*max-width:\s*1080px/s);
   assert.match(workspaceCss, /\.general-setting-row\s*\{[^}]*min-height:\s*60px/s);
   assert.match(workspaceCss, /\.settings-section-toolbar\s*\{[^}]*justify-content:\s*space-between/s);
   for (const tool of ["codex", "claude", "opencode", "antigravity"]) {
@@ -1297,6 +1297,8 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.doesNotMatch(agentLifecycleSource, /loadAgentModelOptionCache\([\s\S]*AGENT_TOOLS\.map\(\(tool\) => tool\.id\)/);
   assert.match(agentLifecycleSource, /agentModelSelectData\(toolId, createModelEntry\.options, model\)/);
   assert.match(agentLifecycleSource, /agentModelSelectData\(adapter, modelEntry\.options, model\)/);
+  assert.match(agentLifecycleSource, /values\.map\(\(value\) => \(\{ value, label: value \}\)\)/);
+  assert.doesNotMatch(agentLifecycleSource, /modelLabels/);
   assert.match(agentLifecycleSource, /currentModel\.trim\(\)\.length > 0/);
   assert.match(agentLifecycleSource, /entry\.status !== "ready" && data\.length === 0/);
   assert.doesNotMatch(agentLifecycleSource, /agentModelSelectData\(createModelEntry\.options, model\)/);
@@ -2676,11 +2678,11 @@ test("settings header follows the selected tab", () => {
 test("recent updates expose concise release entries and link to the latest GitHub release", () => {
   assert.equal(recentReleaseUrl("1.0.14"), "https://github.com/jinhx128/agentmesh/releases#release-v1.0.14");
   assert.ok(RECENT_UPDATES.length >= 3);
-  assert.deepEqual(RECENT_UPDATES.slice(0, 3).map(release => release.version), ["2.1.7", "2.1.6", "2.1.5"]);
+  assert.deepEqual(RECENT_UPDATES.slice(0, 3).map(release => release.version), ["2.1.8", "2.1.7", "2.1.6"]);
   assert.ok(RECENT_UPDATES[1]?.items.length);
   assert.equal(recentReleaseUrl("2.0.0"), "https://github.com/jinhx128/agentmesh/releases#release-v2.0.0");
   assert.equal(recentReleaseUrl("2.1.0"), "https://github.com/jinhx128/agentmesh/releases#release-v2.1.0");
-  const html = renderStudioElement(React.createElement(RecentUpdatesButton, { latestVersion: "2.1.7" }));
+  const html = renderStudioElement(React.createElement(RecentUpdatesButton, { latestVersion: "2.1.8" }));
   assert.match(html, /更新日志/);
   const source = readFileSync("apps/studio-web/src/features/settings/RecentUpdatesButton.tsx", "utf8");
   assert.match(source, /#release-v/);

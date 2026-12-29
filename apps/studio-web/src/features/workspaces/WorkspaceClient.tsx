@@ -27,7 +27,7 @@ import { conversationTocItems } from "./conversation-toc.js";
 import { WorkspaceFilesPanel } from "./WorkspaceFilesPanel.js";
 import { WorkspaceFilePreview, type WorkspaceFilePreviewTab } from "./WorkspaceFilePreview.js";
 import { loadAllActivityRecords, WorkspaceActivityRecords, type ActivityRecordView } from "./WorkspaceActivityRecords.js";
-import { RecordModeTabs } from "./RecordModeTabs.js";
+import { RecordModeTabs, type RecordsTab } from "./RecordModeTabs.js";
 import { DesktopQuitDialog } from "../desktop/DesktopQuitDialog.js";
 import { ConversationQuitDialog } from "../desktop/ConversationQuitDialog.js";
 import { NewConversation } from "./NewConversation.js";
@@ -134,6 +134,9 @@ export function WorkspaceClient() {
     const [creating, setCreating] = useState(false), [busy, setBusy] = useState(false);
     const [error, setError] = useState<string>(), [drafts, setDrafts] = useState<Record<string, string>>({}), [records, setRecords] = useState<ActivityRecordView[]>(), [recordsOpen, setRecordsOpen] = useState(false), [recordsLoading, setRecordsLoading] = useState(false), [recordsError, setRecordsError] = useState<string>(), [recordsTab, setRecordsTab] = useState<"history" | "recovery">("history");
     const [settings, setSettings] = useState(false);
+    // While the record page is visible it runs its own refresh, so the badge poll pauses.
+    const recordsPageActiveRef = useRef(false);
+    recordsPageActiveRef.current = recordsOpen && !settings && recordsTab === "history";
     const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>("general");
     const [invite, setInvite] = useState(false);
     const [deleteTarget, setDeleteTarget] = useState<{
@@ -288,11 +291,13 @@ export function WorkspaceClient() {
     useEffect(() => {
         let active = true, timer: ReturnType<typeof setTimeout> | undefined;
         const load = async () => {
-            try {
-                const records = await loadAllActivityRecords(client);
-                if (active) setLatestActivityMs(latestActivityTimestamp(records));
-            } catch { /* Keep the last watermark while the runtime reconnects. */ }
-            finally { if (active) timer = setTimeout(load, 5000); }
+            if (!recordsPageActiveRef.current) {
+                try {
+                    const records = await loadAllActivityRecords(client);
+                    if (active) setLatestActivityMs(latestActivityTimestamp(records));
+                } catch { /* Keep the last watermark while the runtime reconnects. */ }
+            }
+            if (active) timer = setTimeout(load, 5000);
         };
         void load();
         return () => { active = false; clearTimeout(timer); };
@@ -538,38 +543,49 @@ export function WorkspaceClient() {
     // Records stay mounted and cached while another page is shown, so switching pages restores the last list state.
     // Keep their loading errors separate from the conversation error so a late response cannot overwrite another page.
     const recordsRequest = useRef(0);
+    const recordsInFlight = useRef<{ token: object; promise: Promise<void>; mode: "show" | "refresh" } | null>(null);
     const markActivitySeen = (seen: number | undefined) => {
         if (seen === undefined) return;
         setActivitySeenMs(current => typeof current === "number" && current >= seen ? current : seen);
         if (isDesktopPreferencesAvailable()) void saveActivitySeenMs(seen).catch(() => {});
         else writeActivitySeenMs(seen);
     };
-    const loadRecords = async (mode: "show" | "refresh") => {
+    const loadRecords = (mode: "show" | "refresh"): Promise<void> => {
+        const currentInflight = recordsInFlight.current;
+        if (currentInflight && !(mode === "show" && currentInflight.mode === "refresh")) return currentInflight.promise;
         const request = ++recordsRequest.current;
+        const token = {};
         if (mode === "show") { setRecordsError(undefined); setRecords([]); }
         setRecordsLoading(true);
-        try {
-            const listed = await loadAllActivityRecords(client);
-            // Records name their workspace when the runtime provides it; older runtimes only send the id,
-            // so fill the label and path from the workspace registry this window already reads.
-            const next = listed.map(record => {
-                if (record.workspaceLabel && record.workspacePath) return record;
-                const workspace = workspaces.find(item => item.id === record.workspaceId);
-                return workspace ? { ...record, workspaceLabel: record.workspaceLabel ?? workspace.label, workspacePath: record.workspacePath ?? workspace.path } : record;
-            });
-            if (request === recordsRequest.current) {
-                setRecords(next); setRecordsError(undefined);
-                const latest = latestActivityTimestamp(next);
-                if (latest !== undefined) setLatestActivityMs(previous => previous === undefined ? latest : Math.max(previous, latest));
-                markActivitySeen(latest);
+        const promise = (async () => {
+            try {
+                const listed = await loadAllActivityRecords(client);
+                // Records name their workspace when the runtime provides it; older runtimes only send the id,
+                // so fill the label and path from the workspace registry this window already reads.
+                const next = listed.map(record => {
+                    if (record.workspaceLabel && record.workspacePath) return record;
+                    const workspace = workspaces.find(item => item.id === record.workspaceId);
+                    return workspace ? { ...record, workspaceLabel: record.workspaceLabel ?? workspace.label, workspacePath: record.workspacePath ?? workspace.path } : record;
+                });
+                if (request === recordsRequest.current) {
+                    setRecords(next); setRecordsError(undefined);
+                    const latest = latestActivityTimestamp(next);
+                    if (latest !== undefined) setLatestActivityMs(previous => previous === undefined ? latest : Math.max(previous, latest));
+                    markActivitySeen(latest);
+                }
             }
-        }
-        catch (failure) {
-            if (request === recordsRequest.current) setRecordsError(errorText(failure));
-        }
-        finally {
-            if (request === recordsRequest.current) setRecordsLoading(false);
-        }
+            catch (failure) {
+                if (request === recordsRequest.current) setRecordsError(errorText(failure));
+            }
+            finally {
+                if (recordsInFlight.current?.token === token) {
+                    recordsInFlight.current = null;
+                    if (request === recordsRequest.current) setRecordsLoading(false);
+                }
+            }
+        })();
+        recordsInFlight.current = { token, promise, mode };
+        return promise;
     };
     const showRecords = () => loadRecords("show");
     const refreshRecords = () => loadRecords("refresh");
@@ -663,7 +679,12 @@ export function WorkspaceClient() {
     // An empty workspace view has nothing to show, so the create form is the default surface.
     const homeActive = !recordsOpen && !settings;
     const createView = <NewConversation active={homeActive} onOpenWorkspace={registerWorkspace} onManageAgents={openAgents} tools={tools} client={client} busy={busy} workspaces={workspaces} workspaceId={workspaceId} onWorkspace={id => { setWorkspaceId(id); setSelected(""); }} onCreate={create}/>;
-    const recordsModeTabs = <RecordModeTabs value={recordsTab} onChange={setRecordsTab}/>;
+    const previousRecordsTab = useRef<RecordsTab>("history");
+    const changeRecordsTab = (next: RecordsTab) => {
+        previousRecordsTab.current = recordsTab;
+        setRecordsTab(next);
+    };
+    const recordsModeTabs = <RecordModeTabs value={recordsTab} initialTab={previousRecordsTab.current} onChange={changeRecordsTab}/>;
     const macTitlebar = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window && window.navigator.platform.startsWith("Mac");
     const compactTitlebar = macTitlebar && !recordsOpen && !settings;
     const topbarTitle = current && !creating ? current.title : "新会话";
@@ -704,7 +725,7 @@ export function WorkspaceClient() {
     }
     return <><DesktopQuitDialog /><ConversationQuitDialog /><WorkspaceView topbarTitle={topbarTitle} topbarInfo={compactTitlebar && !!current && current.state !== "deleted"} onOpenInfo={() => setInfoOpen(true)} workspaces={workspaces.filter(w => openedWorkspaces?.has(w.id))} recordsUpdateAvailable={activityUpdatePending(latestActivityMs, activitySeenMs)} settingsUpdateAvailable={settingsUpdateAvailable || !!initialCli?.installations.some(row => row.update_available)} workspaceId={workspaceId} conversations={conversations} unread={unread} tools={tools} selected={selected} recordsOpen={recordsOpen} settingsOpen={settings} onWorkspace={id => { setWorkspaceId(id); setCreating(false); }} onDeleteConversation={target => setDeleteTarget({ workspaceId: target.workspaceId, conversationId: target.id, title: target.title })} onRemoveWorkspace={target => setRemoveTarget({ id: target.id, label: target.label, path: target.path })} onSelect={(id, scope) => { resumeAfterOpen(); markWorkspaceOpened(scope ?? workspaceId); if (scope)
         setWorkspaceId(scope); setSelected(id); setCreating(false); setSettings(false); setRecordsOpen(false);
-        window.dispatchEvent(new CustomEvent("agentmesh:conversation-opened", { detail: { workspaceId: scope ?? workspaceId, conversationId: id } })); }} onCreate={scope => void startCreate(scope)} onHome={() => { setRecordsOpen(false); setSettings(false); }} onRecords={() => { setSettings(false); if (recordsOpen) return; setRecordsOpen(true); void (records === undefined ? showRecords() : refreshRecords()); }} onSettings={() => { if (settings) setSettings(false); else { setSettingsInitialTab("general"); setSettings(true); } setRecordsOpen(false); }} busy={busy} error={error} inlineConnection={!settings && !recordsOpen && !creating && !!selected} panelFocus={attachmentFocus} panelKey={current && !creating ? JSON.stringify([current.workspaceId, current.id, current.executionRootId]) : undefined} panel={!creating && current ? (onOpenFile, active) => <WorkspaceFilesPanel client={client} conversation={current} active={active} connectionVersion={connectionVersion} onConnectionError={failure => { interrupted.current = true; setError(errorText(failure)); }} focusAttachment={attachmentFocus} focusPath={workspaceFileFocus} onAttachmentOpened={() => setAttachmentFocus(undefined)} onOpenFile={onOpenFile} onReference={id => { setComposerOptions(value => { const before = value[draftKey] ?? { attachmentIds: [] }; return { ...value, [draftKey]: { ...before, attachmentIds: [...new Set([...before.attachmentIds, id])] } }; }); setRefreshVersion(v => v + 1); }}/> : undefined}>
+        window.dispatchEvent(new CustomEvent("agentmesh:conversation-opened", { detail: { workspaceId: scope ?? workspaceId, conversationId: id } })); }} onCreate={scope => void startCreate(scope)} onHome={() => { setRecordsOpen(false); setSettings(false); }} onRecords={() => { setSettings(false); if (recordsOpen) { if (recordsTab === "history") void refreshRecords(); return; } setRecordsOpen(true); void (records === undefined ? showRecords() : refreshRecords()); }} onSettings={() => { if (settings) setSettings(false); else { setSettingsInitialTab("general"); setSettings(true); } setRecordsOpen(false); }} busy={busy} error={error} inlineConnection={!settings && !recordsOpen && !creating && !!selected} panelFocus={attachmentFocus} panelKey={current && !creating ? JSON.stringify([current.workspaceId, current.id, current.executionRootId]) : undefined} panel={!creating && current ? (onOpenFile, active) => <WorkspaceFilesPanel client={client} conversation={current} active={active} connectionVersion={connectionVersion} onConnectionError={failure => { interrupted.current = true; setError(errorText(failure)); }} focusAttachment={attachmentFocus} focusPath={workspaceFileFocus} onAttachmentOpened={() => setAttachmentFocus(undefined)} onOpenFile={onOpenFile} onReference={id => { setComposerOptions(value => { const before = value[draftKey] ?? { attachmentIds: [] }; return { ...value, [draftKey]: { ...before, attachmentIds: [...new Set([...before.attachmentIds, id])] } }; }); setRefreshVersion(v => v + 1); }}/> : undefined}>
       <div className="workspace-page-panel" hidden={recordsOpen || settings}>{homeView}</div>
       {(recordsOpen || records !== undefined) && <div className="workspace-page-panel" hidden={!recordsOpen || settings}><div className="workspace-record-page">{recordsTab === "recovery" ? <RecoveryCenter client={client} modeTabs={recordsModeTabs} visible={recordsOpen && !settings && recordsTab === "recovery"}/> : <WorkspaceActivityRecords modeTabs={recordsModeTabs} loading={recordsLoading && !records?.length} error={recordsError} onRefresh={refreshRecords} client={client} records={records ?? []} onDeleted={deleted => { setRecords(current => current?.filter(item => !(item.id === deleted.id && item.kind === deleted.kind && item.workspaceId === deleted.workspaceId))); }} onOpenConversation={(workspaceId, conversationId) => { resumeAfterOpen(); markWorkspaceOpened(workspaceId); setWorkspaceId(workspaceId); setSelected(conversationId); setRecordsOpen(false); }}/>}</div></div>}
       {settings && <div className="workspace-page-frame workspace-settings-frame"><WorkspaceSettingsView key={settingsInitialTab} client={client} initialCli={initialCli} initialTab={settingsInitialTab} onCliReport={setInitialCli} onUpdateAvailableChange={setSettingsUpdateAvailable}/></div>}

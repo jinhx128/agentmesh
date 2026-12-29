@@ -5,6 +5,7 @@ import {
 } from "../adapters.js";
 import {
   probeAgentReadiness,
+  probeAgentReadinessAsync,
   type DoctorAgentReport,
 } from "../doctor/readiness.js";
 import type { ProviderToolDiscoveryOptions } from "./provider-tools.js";
@@ -70,16 +71,23 @@ export function buildAgentRegistrationCandidate(
   };
 }
 
-export function probeAgentRegistrationReadiness(
+export async function probeAgentRegistrationReadinessAsync(
   candidate: AgentConfig,
   options: AgentRegistrationReadinessOptions = {},
-): AgentRegistrationReadinessResult {
+): Promise<AgentRegistrationReadinessResult> {
   const skipVerify = options.skipVerify === true;
-  const report = probeAgentReadiness(candidate, {
+  const report = await probeAgentReadinessAsync(candidate, {
     probeAuth: !skipVerify,
     probeTimeoutSecs: options.probeTimeoutSecs,
     providerToolDiscovery: options.providerToolDiscovery,
   });
+  return registrationReadinessResult(report, skipVerify);
+}
+
+function registrationReadinessResult(
+  report: DoctorAgentReport,
+  skipVerify: boolean,
+): AgentRegistrationReadinessResult {
   const warnings = skipVerify
     ? [
         "Agent candidate was not checked for auth/model availability; run `agentmesh doctor` before dispatching.",
@@ -96,6 +104,19 @@ export function probeAgentRegistrationReadiness(
     hints: ok ? [] : report.hints,
     warnings,
   };
+}
+
+export function probeAgentRegistrationReadiness(
+  candidate: AgentConfig,
+  options: AgentRegistrationReadinessOptions = {},
+): AgentRegistrationReadinessResult {
+  const skipVerify = options.skipVerify === true;
+  const report = probeAgentReadiness(candidate, {
+    probeAuth: !skipVerify,
+    probeTimeoutSecs: options.probeTimeoutSecs,
+    providerToolDiscovery: options.providerToolDiscovery,
+  });
+  return registrationReadinessResult(report, skipVerify);
 }
 
 function registrationReadinessMessage(report: DoctorAgentReport): string {

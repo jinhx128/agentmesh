@@ -17,7 +17,7 @@ import { ConversationClient, type Workspace } from "../packages/sdk/src/client.j
 import { requestRuntimeService } from "../packages/runtime/src/service/client.js";
 import { WorkspaceNavigation, type SidebarConversation } from "../apps/studio-web/src/features/workspaces/WorkspaceNavigation.js";
 import { WorkspaceStartupScreen, WorkspaceView, activityUpdatePending, includeConversationWorkspaces, latestActivityTimestamp } from "../apps/studio-web/src/features/workspaces/WorkspaceClient.js";
-import { ActivityRecordDetail, allActivityRecordRoutes, formatAgentDisplayName, formatAgentLabel, formatWorkflowDisplayName, loadAllActivityRecords, tokenUsageLabel, WorkspaceActivityRecords, promptSourceLabel, type ActivityRecordView } from "../apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.js";
+import { ActivityRecordDetail, allActivityRecordRoutes, detailArtifactStatus, formatAgentDisplayName, formatAgentLabel, formatWorkflowDisplayName, loadAllActivityRecords, tokenUsageLabel, WorkspaceActivityRecords, promptSourceLabel, type ActivityRecordView } from "../apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.js";
 import { SPREADSHEET_MIME, WorkspaceFilePreview, parseDelimitedPreview, parseSpreadsheetPreview, syntaxLanguage } from "../apps/studio-web/src/features/workspaces/WorkspaceFilePreview.js";
 import { AttachmentPreview } from "../apps/studio-web/src/features/workspaces/AttachmentPreview.js";
 import { WorkspaceSettingsView } from "../apps/studio-web/src/features/workspaces/WorkspaceSettingsView.js";
@@ -666,6 +666,8 @@ test("sidebar orders chats within each workspace by user messages and member rep
 
 test("member default name follows the Agent display rule",()=>{
  assert.equal(defaultMemberName('claude-code-cli', 'claude-opus-4-1', 'high'),'Claude Claude Opus 4.1 High');
+ assert.equal(defaultMemberName('claude-code-cli', 'claude-fable-5[1m]', 'high'),'Claude Claude Fable 5 High');
+ assert.equal(defaultMemberName('claude-code-cli', 'claude-opus-5-5[1m]', 'none'),'Claude Claude Opus 5.5');
  assert.equal(defaultMemberName('codex-cli', 'gpt-6-sol', 'none'),'Codex GPT 6 Sol');
  assert.equal(defaultMemberName('opencode-cli', ' zz-tokenhub/deepseek-flash ', 'none'),'OpenCode Deepseek Flash');
  assert.equal(defaultMemberName('codex-cli', '', 'none'),'Codex');
@@ -955,8 +957,8 @@ test("prompt source labels explain where a Call prompt came from",()=>{
 });
 
 test("token usage shows readable separators and an explicit unit",()=>{
- assert.equal(tokenUsageLabel(14943,3709),"输入 14,943 Token · 输出 3,709 Token");
- assert.equal(tokenUsageLabel(null,75),"输入 未知 · 输出 75 Token");
+ assert.equal(tokenUsageLabel(14943,3709),"输入 14,943 Token\u00a0\u00a0输出 3,709 Token");
+ assert.equal(tokenUsageLabel(null,75),"输入 未知\u00a0\u00a0输出 75 Token");
 });
 
 test("activity records group by day and keep each day to five rows until expanded",()=>{
@@ -1217,27 +1219,30 @@ test("modern Run detail uses a Call-style summary, compact stages, grouped artif
  assert.match(html,/<dt>工作空间<\/dt><dd title="agentmesh">agentmesh<\/dd>/);
  assert.match(html,/<dt>执行目录<\/dt><dd title="\/ws">\/ws<\/dd>/);
  assert.match(html,/class="run-stage-attempt"/);
- assert.match(html,/<code class="run-stage-attempt-agent" title="a-978c3779">a-978c3779<\/code>/);
- assert.match(html,/退出码 0/);assert.match(html,/输入 2\.7M Token · 输出 0 Token/);
+ assert.match(html,/<span class="wsc-stage-summary-agent">a-978c3779<\/span><div class="run-stage-attempt">/);
+ assert.match(html,/退出码 0/);assert.match(html,/输入 2\.7M Token\u00a0\u00a0输出 0 Token/);
  assert.doesNotMatch(html,/尝试<\/em>1 次/,"single-attempt detail omits the duplicate attempt count");
  assert.match(html,/执行方<\/em>a-978c3779、a-ec0466d8/);
- assert.match(html,/时间<\/em>/);
+ assert.match(html,/class="wsc-stage-detail-aside"[\s\S]*?class="wsc-stage-detail-time"[^>]*>时间 \d\d:\d\d:\d\d – \d\d:\d\d:\d\d<\/span>/,"stage time range sits in the detail header");
+ assert.match(html,/class="wsc-stage-detail-head">(?:(?!<\/div><\/div>)[\s\S])*class="wsc-stage-detail-time"/,"stage time range is inside the stage detail head");
+ assert.match(html,/class="wsc-stage-detail-duration">耗时 [^<]+<\/span>/,"stage duration is labelled in the detail header");
+ assert.doesNotMatch(html,/时间<\/em>/,"stage meta row no longer repeats the time range");
  assert.match(html,/<button[^>]*class="wsc-stage-artifact-card"[^>]*title="查看产物 findings\.md"[^>]*aria-haspopup="dialog"/,"stage artifact cards open the drawer");
  assert.match(html,/<button[^>]*class="wsc-stage-artifact-card"[^>]*title="查看产物 findings\.md"[^>]*>[\s\S]*?findings[\s\S]*?<\/button>/);
  assert.match(html,/class="wsc-stage-artifact-list"/);
  assert.match(html,/<h4>阶段产物<\/h4><span>2 个<\/span>[\s\S]*?class="wsc-stage-artifact-list"/);
  assert.match(html,/<p class="wsc-stage-detail-purpose">独立审查产物并汇总问题<\/p>/,"stage detail explains what the review node does");
  assert.match(html,/<p class="wsc-stage-detail-purpose">汇总结论并给出最终决定<\/p>/,"stage detail explains what the decide node does");
- assert.match(html,/<span>执行记录<\/span><span class="run-disclosure-meta">1 次<\/span>/);
  assert.match(html,/<span>阶段事件<\/span><span class="run-disclosure-meta">1 条<\/span>/);
+ assert.doesNotMatch(html,/执行记录/,"无摘要的执行尝试直接以卡片展示，不再折叠成执行记录");
  assert.match(html,/class="wsc-stage-flow-meta"[^>]*>2 个产物<\/span>/);
  assert.doesNotMatch(html,/2 个执行方 · 1 次尝试/,"flow cards omit routine executor and attempt metadata");
  assert.match(html,/class="run-stage-meta wsc-stage-meta-line"/);
- assert.ok(html.indexOf('<h4>阶段产物</h4>')<html.indexOf('<span>执行记录</span>'),"stage artifacts come before expanded execution details");
- assert.ok(html.indexOf('<span>执行记录</span>')<html.indexOf('<span>阶段事件</span>'),"execution details precede stage events");
+ assert.ok(html.indexOf('<h4>阶段产物</h4>')<html.indexOf('<span>阶段事件</span>'),"stage artifacts come before stage events");
+ assert.match(html,/<div class="wsc-stage-summary is-attempt">/,"无摘要的执行尝试也以同样的模块卡片展示");
  assert.doesNotMatch(html,/wsc-stage-artifact-preview/,"stage artifacts no longer render inline previews");
- assert.match(html,/<button[^>]*aria-selected="false"[^>]*data-stage-id="review"/);
- assert.match(html,/<button[^>]*aria-selected="true"[^>]*data-stage-id="decide"/);
+ assert.match(html,/<button[^>]*aria-selected="true"[^>]*data-stage-id="review"/);
+ assert.match(html,/<button[^>]*aria-selected="false"[^>]*data-stage-id="decide"/);
  assert.match(html,/class="wsc-stage-flow-link" data-link="done"/);
  assert.equal((html.match(/class="wsc-stage-detail"/g)??[]).length,2);
  assert.match(html,/<dt>输入<\/dt><dd title="5,873,450">5\.9M Token<\/dd>/);assert.match(html,/<dt>输出<\/dt><dd title="6,559">6\.6K Token<\/dd>/);
@@ -1259,7 +1264,7 @@ test("modern Run detail uses a Call-style summary, compact stages, grouped artif
  assert.match(activeArtifact,/findings/,"main findings artifact is selected by default");
  assert.match(html,/<strong>日志<\/strong>/);assert.match(html,/标准输出 stdout/);assert.match(html,/错误输出 stderr/);
  const bodies=[...html.matchAll(/class="run-disclosure-body"([^>]*)>/g)].map(match=>match[1]??"");
- assert.equal(bodies.length,5,"two stage disclosures plus three run log disclosures");
+ assert.equal(bodies.length,4,"one stage disclosure plus three run log disclosures");
  for (const body of bodies) assert.doesNotMatch(body,/hidden/,"stage execution details, events and logs expand by default");
 });
 
@@ -1296,6 +1301,16 @@ test("stage detail prefers persisted stage summaries and falls back to the stati
  assert.doesNotMatch(html,/独立审查产物并汇总问题/,"review hides its static purpose once dynamic summaries exist");
  const css=readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css","utf8");
  assert.match(css,/\.wsc-stage-summary-rows dd\{[^}]*font-size:12px/,"stage summary rows use compact type");
+ assert.match(css,/\.workspace-record-artifact-empty\{[^}]*align-items:center[^}]*justify-content:center[^}]*flex:1/,"empty artifact tab text is centered in the panel");
+ assert.match(css,/\.wsc-stage-summary\{[^}]*border:1px solid #ECECF3[^}]*background:#FAFAFC/,"each stage summary card has its own surface");
+ assert.match(css,/\.wsc-stage-summary-head\{[^}]*border-bottom:1px solid #F0F0F5/,"stage summary header is separated from its rows");
+ assert.match(css,/\.wsc-stage-summary-agent\{[^}]*display:inline-flex[^}]*align-items:center/,"stage summary agent has a leading marker");
+ assert.match(css,/\.call-summary-more\{position:relative\}/);
+ assert.match(css,/\.call-summary-more-popover\{[^}]*left:auto;right:0/);
+ assert.doesNotMatch(css,/\.call-summary-more-popover\{[^}]*max-width:100%/);
+ assert.match(css,/\.call-summary-more-slot\{[^}]*margin-left:auto/);
+ assert.match(css,/\.call-summary-more-slot\{display:flex;align-items:center;margin-left:auto\}/,"more info is pinned to the end of the fact row");
+ assert.match(css,/\.run-summary-more-slot\{display:flex;align-items:center;margin-left:auto\}/,"run more info is pinned to the end of the fact row");
 });
 
 test("agent, workflow and CLI tool labels resolve display names with ids",()=>{
@@ -1379,12 +1394,21 @@ test("Call and Run summary headlines keep a consistent full-width divider and fi
  assert.match(loading,/关联会话/);
  assert.doesNotMatch(loading,/class="workspace-record-detail-column"><header/,"Run loading no longer renders the separate 44px header");
  assert.match(loading,/读取详情/);
+ assert.doesNotMatch(loading,/<dt>运行状态<\/dt>/,"Run loading omits the status badge entirely");
+ assert.doesNotMatch(loading,/运行中/);
 
  const call={id:'call-loading',kind:'call' as const,workspaceId:'w',conversationId:'c-1',status:'running',title:'加载中的调用',workspaceLabel:'agentmesh',workspacePath:'/ws'};
  const callLoading=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record:call,state:{status:'loading'},onOpenConversation:()=>{}})));
  assert.match(callLoading,/class="call-summary-headline"/,"Call loading uses the loaded headline frame");
  assert.match(callLoading,/加载中的调用/);
  assert.match(callLoading,/class="call-summary-actions"[\s\S]*关联会话/,"conversation action stays in the headline instead of a separate header");
+ assert.doesNotMatch(callLoading,/<dt>状态<\/dt>/,"loading omits the status badge entirely until the detail is read");
+ assert.doesNotMatch(callLoading,/运行中/,"the list's stale running status is not shown while loading");
+ const callRecord={id:'call-synced',kind:'call' as const,workspaceId:'w',conversationId:null,status:'running',title:'已成功调用'};
+ assert.equal(detailArtifactStatus(callRecord,{modern:{call:{status:'success'}}}),"success","loaded detail status overrides the stale list snapshot");
+ assert.equal(detailArtifactStatus(callRecord,{call:{call:{status:'failed'}} as any}),"failed");
+ assert.equal(detailArtifactStatus({...callRecord,kind:'run'},{modern:{runStatus:{run_status:'completed'}} as any}),"completed");
+ assert.equal(detailArtifactStatus(callRecord,{modern:{}}),undefined);
 });
 
 test("record detail toggle icon distinguishes collapsed and expanded columns",()=>{
@@ -1602,23 +1626,24 @@ test("sidebar workspace rows drop the count, show a more menu when removable and
 test("context usage only renders an explicitly measured current prompt", () => {
   const observed = { inputTokens: 322218, contextTokens: 322218, contextWindow: 258400 };
   assert.deepEqual(contextUsageState(observed), { unavailable: true, overWindow: true });
-  assert.equal(contextLabel(observed), "322.2K / 258.4K · 超出窗口");
+  assert.equal(contextLabel(observed), "322.2K / 258.4K 超出窗口");
   assert.deepEqual(contextUsageState({ inputTokens: 51615, contextWindow: 1000000 }), { unavailable: true }, "turn-aggregated ACP input is not current context");
-  assert.equal(contextLabel({ inputTokens: 51615, contextWindow: 1000000 }), "窗口 1M · 占用未上报");
+  assert.equal(contextLabel({ inputTokens: 51615, contextWindow: 1000000 }), "未上报 / 1M");
   assert.deepEqual(contextUsageState({ inputTokens: 31690, contextTokens: 31690, contextWindow: 258400 }), { percent: 12, unavailable: false });
   const compacted = { turns: [
     { participantId: "g", profile: { toolId: "codex-cli", model: "gpt-6.2-sol" }, usage: { inputTokens: 178893, contextTokens: 178893, contextWindow: 258400 } },
     { participantId: "g", profile: { toolId: "codex-cli", model: "gpt-6.2-sol" }, usage: { inputTokens: 41383, contextTokens: 41383, contextWindow: 258400 } },
   ], participants: [] } as never;
   assert.equal(latestUsage(compacted, "g")?.inputTokens, 41383, "a Codex compaction reset replaces the pre-compaction reading");
-  assert.equal(contextLabel(latestUsage(compacted, "g")!), "41.4K / 258.4K · 16%");
-  assert.equal(contextLabel({ inputTokens: 31690, contextTokens: 31690, contextWindow: 258400 }), "31.7K / 258.4K · 12%");
-  assert.equal(contextLabel({ inputTokens: 1200, contextTokens: 1200 }), "1.2K · 窗口未上报");
-  assert.equal(contextLabel({ inputTokens: 1200 }), "占用未上报");
+  assert.equal(contextLabel(latestUsage(compacted, "g")!), "41.4K / 258.4K 16%");
+  assert.equal(contextLabel({ inputTokens: 31690, contextTokens: 31690, contextWindow: 258400 }), "31.7K / 258.4K 12%");
+  assert.equal(contextLabel({ inputTokens: 1200, contextTokens: 1200 }), "1.2K / 未上报");
+  assert.equal(contextLabel({ inputTokens: 1200 }), "未上报");
   assert.deepEqual(contextUsageState({ inputTokens: 20, contextTokens: -1, contextWindow: 1000 }), { unavailable: true });
-  assert.equal(contextLabel({ inputTokens: 20, contextTokens: 20, contextWindow: Infinity }), "20 · 窗口未上报");
+  assert.equal(contextLabel({ inputTokens: 20, contextTokens: 20, contextWindow: Infinity }), "20 / 未上报");
   const ring = readFileSync("apps/studio-web/src/features/workspaces/ContextRing.tsx", "utf8");
   assert.match(ring, /contextLabel\(entry\.usage\)/);
+  assert.match(ring, /context-usage-percent/);
   assert.match(ring, /!overWindow && <span className=.*used === undefined \? " is-unknown"/);
   const render = (usage: typeof observed) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ContextRing, {
     entries: [{ participantId: "c", usage }], currentId: "c", label: contextLabel(usage),
@@ -1642,6 +1667,7 @@ test("context usage only renders an explicitly measured current prompt", () => {
   assert.equal(latestUsage(changedModel, "a")?.contextWindow, undefined, "a new model does not inherit the old model's window");
   const styles = readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8");
   assert.match(styles, /\.context-usage-bar\.is-unknown/);
+  assert.match(styles, /\.context-usage-percent\s*\{[^}]*margin-left:\s*4px[^}]*color:\s*var\(--studio-n-9\)/);
 });
 
 test("context usage shows missing measurements for the latest turn and unreported members", () => {
@@ -1651,6 +1677,18 @@ test("context usage shows missing measurements for the latest turn and unreporte
     primaryParticipantId: "g",
   } as never;
   assert.equal(latestUsage(conversation, "g"), undefined);
+  for (const state of ["starting", "running"]) {
+    const active = { turns: [
+      { participantId: "g", state: "succeeded", usage: { inputTokens: 40, contextTokens: 40, contextWindow: 1000 } },
+      { participantId: "g", state },
+    ] } as never;
+    assert.equal(latestUsage(active, "g")?.contextTokens, 40, `a ${state} turn without its own reading keeps the last measured context`);
+    const measured = { turns: [
+      { participantId: "g", state: "succeeded", usage: { inputTokens: 40, contextTokens: 40, contextWindow: 1000 } },
+      { participantId: "g", state, usage: { inputTokens: 80, contextTokens: 80, contextWindow: 1000 } },
+    ] } as never;
+    assert.equal(latestUsage(measured, "g")?.contextTokens, 80, "a running turn's own live reading replaces the earlier one");
+  }
   assert.deepEqual(allContextUsages(conversation).map(entry => entry.participantId), ["g", "c"]);
   const selected = activeContextUsage(conversation, ["c"]);
   assert.equal(selected?.participantId, "c");
@@ -1685,7 +1723,7 @@ test("hidden pages ignore desktop drops and records errors stay isolated from th
  assert.match(client, /const \[error, setError\][^;]*recordsError.*setRecordsError/);
  assert.ok(client.includes("error={recordsError}"), "records page receives its own error");
  assert.match(client, /setRecordsError\(undefined\)/);
- const loadRecordsBody = client.slice(client.indexOf("const loadRecords = async"), client.indexOf("const showRecords ="));
+ const loadRecordsBody = client.slice(client.indexOf("const loadRecords ="), client.indexOf("const showRecords ="));
  assert.ok(loadRecordsBody.length > 0);
  assert.doesNotMatch(loadRecordsBody, /setError\(/, "record loading never touches the conversation error");
  const records = read("WorkspaceActivityRecords.tsx");
@@ -1788,7 +1826,7 @@ test("local file Markdown links open inside the current workspace preview", () =
   assert.deepEqual(userOpened, [inlineHref]);
 });
 
-test("stage summaries ignore malformed values and multi-agent stages show authors and missing summaries",()=>{
+test("stage summaries ignore malformed values and multi-agent stages show authors",()=>{
  const record={id:'run-stage-summary-guards',kind:'run' as const,workspaceId:'w',conversationId:null,status:'completed',title:'阶段摘要兼容',workspaceLabel:'agentmesh',workspacePath:'/ws',createdAt:'2026-12-29T03:00:00Z',result:{stdout:'',stderr:'',exitCode:0}};
  const valid=(agent_id:string)=>({version:1,task:'审查改动',outcome:`${agent_id} 完成`,process:'核对 diff',source:'stage',generated_at:'2026-12-29T03:01:00Z',source_ref:`reviews/${agent_id}.md`,node_id:'review',agent_id});
  const detail={
@@ -1801,10 +1839,11 @@ test("stage summaries ignore malformed values and multi-agent stages show author
  const malformed=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:detail as any},onOpenConversation:()=>{}})));
  assert.match(malformed,/<p class="wsc-stage-detail-purpose">独立审查产物并汇总问题<\/p>/,"malformed stage summaries fall back to the static purpose");
  assert.match(malformed,/<p class="wsc-stage-detail-purpose">汇总结论并给出最终决定<\/p>/);
+ assert.match(malformed,/<button[^>]*aria-selected="true"[^>]*data-stage-id="review"/,"completed runs default to the first stage");
  const oneSummary={...detail,runStatus:{...detail.runStatus,stage_summaries:{review:[valid('a-978c3779')],decide:[]}}};
  const partial=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:oneSummary as any},onOpenConversation:()=>{}})));
  assert.match(partial,/<span class="wsc-stage-summary-agent">a-978c3779<\/span>/,"a single multi-agent summary still shows its producer");
- assert.match(partial,/另有 1 个执行方暂无摘要/);
+ assert.doesNotMatch(partial,/暂无摘要/,"missing-summary copy is no longer rendered");
  const fallbackSummary=(agent_id:string,outcome:string)=>({version:1,task:'审查改动',outcome,process:'核对',source:'stage',generated_at:'2026-12-29T03:01:00Z',source_ref:`reviews/${agent_id}.md`,node_id:'review',agent_id});
  const fallbackDetail={...detail,runStatus:{...detail.runStatus,
   stage_attempts:{review:[
@@ -1836,8 +1875,8 @@ test("legacy run detail keeps repeated stage nodes, summaries, and workflow meta
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{
   client:{} as any,record,state:{status:'ready',run:{summary:run,status:{},events:[],artifacts:[],run_actions:{state:'completed',actions:[]},review_release:{} as any} as any},onOpenConversation:()=>{},
  })));
- assert.match(html,/<button[^>]*aria-selected="false"[^>]*data-stage-id="review_1"/);
- assert.match(html,/<button[^>]*aria-selected="true"[^>]*data-stage-id="review_2"/);
+ assert.match(html,/<button[^>]*aria-selected="true"[^>]*data-stage-id="review_1"/);
+ assert.match(html,/<button[^>]*aria-selected="false"[^>]*data-stage-id="review_2"/);
  assert.match(html,/第一次审查/);
  assert.match(html,/第二次审查/);
  assert.match(html,/<dt>工作流 ID<\/dt><dd title="w-review-twice">w-review-twice<\/dd>/);
@@ -1859,4 +1898,64 @@ test("single effective member hides role labels while historical multi-member ro
  assert.match(timelineSource,/singleMember && !compact \? "" : memberRole/);
  const roundSource=readFileSync("apps/studio-web/src/features/workspaces/ConversationReplyRound.tsx","utf8");
  assert.match(roundSource,/singleMember && !multiple \? undefined : memberRole/);
+});
+
+test("stage summaries merge matching execution records into one card and keep only unmatched attempts",()=>{
+ const record={id:'run-merged-summary',kind:'run' as const,workspaceId:'w',conversationId:null,status:'completed',title:'摘要与尝试合并',workspaceLabel:'agentmesh',workspacePath:'/ws',createdAt:'2026-12-29T02:00:00Z',result:{stdout:'',stderr:'',exitCode:0}};
+ const summary=(agent_id:string,outcome:string)=>({version:1,task:'审查改动',outcome,process:'核对 diff',source:'stage',generated_at:'2026-12-29T02:01:00Z',source_ref:`reviews/${agent_id}.md`,node_id:'review',agent_id});
+ const detail={
+  runStatus:{run_status:'completed',title:'摘要与尝试合并',workflow:'w-9d94d0db',stages:['review','decide'],stage_nodes:[{id:'review',type:'review',occurrence:1},{id:'decide',type:'decide',occurrence:1}],
+   stage_status:{review:'completed',decide:'completed'},stage_assignments:{review:['a-978c3779','a-ec0466d8'],decide:['current']},
+   stage_attempts:{review:[
+    {lane_id:'review:a-978c3779',primary_agent:'a-978c3779',actual_agent:'a-978c3779',attempt:1,status:'completed',started_at:'2026-12-29T02:00:00Z',completed_at:'2026-12-29T02:03:00Z',exit_code:0,usage:{input_total:2700000,output_total:0}},
+    {lane_id:'review:a-ec0466d8',primary_agent:'a-ec0466d8',actual_agent:'a-ec0466d8',attempt:1,status:'completed',started_at:'2026-12-29T02:00:00Z',completed_at:'2026-12-29T02:09:09Z',exit_code:0,usage:{input_total:5300000,output_total:20600}},
+    {lane_id:'review:a-extra',primary_agent:'a-extra',actual_agent:'a-extra',attempt:2,status:'failed',exit_code:1},
+   ],decide:[]},
+   stage_summaries:{review:[summary('a-978c3779','发现 2 个问题'),summary('a-ec0466d8','无阻塞问题')],decide:[]},
+  },
+  artifacts:[],events:[],
+ };
+ const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:detail as any},onOpenConversation:()=>{}})));
+ assert.match(html,/<span class="wsc-stage-summary-agent">a-978c3779<\/span><\/button><div class="run-stage-attempt"><span class="run-stage-attempt-state" data-tone="success">完成<\/span>[\s\S]*?退出码 0[\s\S]*?输入 2\.7M Token\u00a0\u00a0输出 0 Token/);
+ assert.match(html,/<span class="wsc-stage-summary-agent">a-ec0466d8<\/span><\/button><div class="run-stage-attempt"><span class="run-stage-attempt-state" data-tone="success">完成<\/span>[\s\S]*?<span class="run-stage-attempt-time">耗时 9分09秒<\/span>[\s\S]*?退出码 0[\s\S]*?输入 5\.3M Token/);
+ assert.doesNotMatch(html,/执行记录/,"unmatched attempts render as the same module cards");
+ assert.match(html,/<span class="wsc-stage-summary-agent">a-extra<\/span><div class="run-stage-attempt">/);
+ assert.equal((html.match(/class="run-stage-attempt"/g)??[]).length,3);
+ assert.doesNotMatch(html,/执行方<\/em>a-978c3779、a-ec0466d8/,"merged summary cards replace the duplicate executor meta line");
+ assert.match(readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css","utf8"),/\.wsc-stage-summary-head\{[^}]*flex-wrap:wrap/);
+});
+
+test("records list refreshes in the background so CLI-created runs appear without a manual reload", () => {
+ const recordsSource = readFileSync("apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.tsx", "utf8");
+ const clientSource = readFileSync("apps/studio-web/src/features/workspaces/WorkspaceClient.tsx", "utf8");
+ assert.match(recordsSource, /window\.setInterval\(backgroundRefresh, 5000\)/);
+ assert.match(recordsSource, /\[client, selected\?\.workspaceId, selected\?\.kind, selected\?\.id, selected\?\.status, selected\?\.outcome\?\.status\]/);
+ assert.match(recordsSource, /const sameRecord = detailKeyRef\.current === key;/);
+ assert.match(clientSource, /if \(currentInflight && !\(mode === "show" && currentInflight\.mode === "refresh"\)\) return currentInflight\.promise;/);
+ assert.match(clientSource, /recordsInFlight\.current\?\.token === token/);
+ assert.match(recordsSource, /refreshError: message/);
+ assert.match(readFileSync("apps/studio-web/src/features/workspaces/RecordModeTabs.tsx", "utf8"), /initialTab\?: RecordsTab/);
+ assert.match(recordsSource, /resolved\?\.signature === recordListSignature\(record\)/);
+ assert.match(clientSource, /recordsPageActiveRef\.current = recordsOpen && !settings && recordsTab === "history"/);
+ assert.match(clientSource, /if \(!recordsPageActiveRef\.current\)/);
+ assert.ok(clientSource.includes('if (recordsOpen) { if (recordsTab === "history") void refreshRecords(); return; }'));
+});
+
+test("stage summaries use the latest successful attempt and always show the producer",()=>{
+ const record={id:'run-attempt-summary',kind:'run' as const,workspaceId:'w',conversationId:null,status:'completed',title:'重试摘要',workspaceLabel:'agentmesh',workspacePath:'/ws',createdAt:'2026-12-29T02:00:00Z'};
+ const detail={
+  runStatus:{run_status:'completed',title:'重试摘要',workflow:'w-9d94d0db',stages:['review'],stage_nodes:[{id:'review',type:'review',occurrence:1}],
+   stage_status:{review:'completed'},stage_assignments:{review:['a-retry']},
+   stage_attempts:{review:[
+    {lane_id:'review:a-retry',primary_agent:'a-retry',actual_agent:'a-retry',attempt:1,status:'failed',started_at:'2026-12-29T02:00:00Z',completed_at:'2026-12-29T02:00:10Z',exit_code:1,usage:{input_total:100,output_total:10}},
+    {lane_id:'review:a-retry',primary_agent:'a-retry',actual_agent:'a-retry',attempt:2,status:'completed',started_at:'2026-12-29T02:00:20Z',completed_at:'2026-12-29T02:01:00Z',exit_code:0,usage:{input_total:2700000,output_total:0}},
+   ],decide:[]},
+   stage_summaries:{review:[{version:1,task:'审查',outcome:'通过',process:'核对',source:'stage',generated_at:'2026-12-29T02:01:00Z',source_ref:'reviews/a-retry.md',node_id:'review',agent_id:'a-retry'}]},
+  },
+  artifacts:[],events:[],
+ };
+ const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:detail as any},onOpenConversation:()=>{}})));
+ assert.match(html,/<span class="wsc-stage-summary-agent">a-retry<\/span><\/button><div class="run-stage-attempt">[\s\S]*?完成[\s\S]*?第 2 次尝试[\s\S]*?退出码 0[\s\S]*?输入 2\.7M Token\u00a0\u00a0输出 0 Token/);
+ assert.doesNotMatch(html,/执行记录/,"the earlier failed attempt also renders as a card");
+ assert.equal((html.match(/class="run-stage-attempt"/g)??[]).length,2);
 });

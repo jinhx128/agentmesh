@@ -12,6 +12,15 @@ export interface RecentUpdateRelease {
 /** Concise, offline copy of the newest releases; full history lives on GitHub Releases. */
 export const RECENT_UPDATES: RecentUpdateRelease[] = [
   {
+    version: "2.1.8",
+    items: [
+      { tag: "新增", text: "新增 agentmesh attachments import 导入短期附件句柄，call / run create 支持 --attachment 传递原图与文件" },
+      { tag: "优化", text: "运行详情默认选中首个阶段，显示时间、耗时、执行尝试与可折叠摘要卡片；运行记录、侧栏与恢复中心列表更紧凑" },
+      { tag: "优化", text: "Agent 注册、更新与模型目录探测改为异步执行，长耗时探测不再阻塞服务端；模型列表原样展示工具目录" },
+      { tag: "修复", text: "修复 Claude 最终输出 Token 统计、运行记录刷新并发与错误提示、ACP 上下文窗口上报与附件重复校验和清理" },
+    ],
+  },
+  {
     version: "2.1.7",
     items: [
       { tag: "新增", text: "Run 阶段支持动态摘要与多执行方摘要，概览和详情统一显示工作流、执行方与结论" },

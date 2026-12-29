@@ -12,7 +12,7 @@ import { antigravityConversationCatalog } from "./antigravity.js";
 export interface ConversationTool {
   id: string; name: string; found: boolean; supported: boolean; version: string; diagnostic?: string; unsupportedReason?: string;
 }
-export interface ConversationToolModels { toolId: string; models: string[]; reasoningEfforts: string[]; modelReasoningEfforts?: Record<string, string[]>; diagnostic?: string; diagnosticCode?: "PROFILE_UNAVAILABLE" | "PROVIDER_AUTH_REQUIRED" }
+export interface ConversationToolModels { toolId: string; models: string[]; reasoningEfforts: string[]; modelReasoningEfforts?: Record<string, string[]>; modelLabels?: Record<string, string>; diagnostic?: string; diagnosticCode?: "PROFILE_UNAVAILABLE" | "PROVIDER_AUTH_REQUIRED" }
 /** Called only in the bounded discovery worker, never in the HTTP event loop. */
 export function conversationTools(): { tools: ConversationTool[] } {
   return { tools: detectSupportedProviderClis({ enabled: true, versionTimeoutMs: 2000, probeTimeoutMs: 1000 }).tools.map(tool => {
@@ -43,7 +43,9 @@ export function conversationToolModels(toolId: string): ConversationToolModels {
   const models = result.status === "discovered" ? result.models.slice(0, 500) : [];
   const { modelReasoningEfforts, diagnostic } = conversationReasoningEfforts(toolId, tool.path, models);
   const reasoningEfforts = [...new Set(["none", ...Object.values(modelReasoningEfforts).flat()])];
+  const modelLabels = result.status === "discovered" ? result.modelLabels : undefined;
   return { toolId, models, reasoningEfforts, modelReasoningEfforts,
+    ...(modelLabels && Object.keys(modelLabels).length ? { modelLabels } : {}),
     ...(result.status === "unsupported" ? { diagnostic: "模型目录读取失败，请检查 CLI 登录与网络后刷新。", diagnosticCode: "PROFILE_UNAVAILABLE" as const }
       : diagnostic ? { diagnostic, diagnosticCode: "PROFILE_UNAVAILABLE" as const } : {}) };
 }

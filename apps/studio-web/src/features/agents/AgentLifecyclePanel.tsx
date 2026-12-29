@@ -894,7 +894,7 @@ function agentModelSelectData(
       ? [...modelOptions, currentModel]
       : modelOptions,
   );
-  return values.map((value) => ({ value, label: modelOptionLabel(value) }));
+  return values.map((value) => ({ value, label: value }));
 }
 
 export function modelOptionLabel(model: string): string {

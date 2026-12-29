@@ -191,6 +191,9 @@ function parseOpenCode(records: Record<string, unknown>[]): ParsedProviderOutput
 
 function parseClaude(records: Record<string, unknown>[]): ParsedProviderOutput {
   const result = records.at(-1);
+  const resultRow = [...records].reverse().find(entry => entry.type === "result");
+  const resultUsage = resultRow && record(resultRow.usage) ? resultRow.usage : undefined;
+  const reportedOutput = count(resultUsage?.output_tokens) ? resultUsage.output_tokens : undefined;
   const outputText = result?.type === "result" && result.is_error === false && typeof result.result === "string" ? result.result : undefined;
   const byId = new Map<string, { input: number; output: number; read?: number; write?: number }>();
   for (const entry of records) {
@@ -208,7 +211,9 @@ function parseClaude(records: Record<string, unknown>[]): ParsedProviderOutput {
   if (byId.size === 0) return { outputText };
   const values = [...byId.values()];
   const usage = emptyUsage("provider_events");
-  usage.output_total = values.reduce((sum, value) => sum + value.output, 0);
+  // Assistant events carry per-message output snapshots (often 0 while streaming); the final
+  // result reports the turn's real output, matching conversation-native usage accounting.
+  usage.output_total = Math.max(values.reduce((sum, value) => sum + value.output, 0), reportedOutput ?? 0);
   usage.coverage.output_total = "complete";
   usage.model_requests = values.length;
   if (values.every(value => value.read !== undefined && value.write !== undefined)) {

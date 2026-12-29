@@ -111,6 +111,7 @@ export function positionalArgs(args: string[]): string[] {
     "--conversation-scope",
     "--stage",
     "--file",
+    "--attachment",
     "--text",
     "--target",
     "--output",

@@ -53,20 +53,19 @@ export function ContextRing({ entries, currentId, label }: {
               : used === undefined
                 ? "这个工具没有上报上下文窗口，只显示当前上下文 token"
                 : undefined;
+          const label = contextLabel(entry.usage);
+          const suffix = used === undefined ? undefined : `${used}%`;
+          const text = suffix ? label.slice(0, -(suffix.length + 1)) : label;
           return <li key={entry.participantId} className={entry.participantId === currentId ? "is-current" : undefined} data-over-window={overWindow}>
             <div className="context-usage-line">
               <span className="context-usage-name" title={entry.name}>{entry.name ?? "成员"}</span>
-              <span className="context-usage-value" title={detail}>{contextLabel(entry.usage)}</span>
+              <span className="context-usage-value" title={detail}>{text}{suffix && <span className="context-usage-percent">{suffix}</span>}</span>
             </div>
             {!overWindow && <span className={`context-usage-bar${used === undefined ? " is-unknown" : ""}`}>{used !== undefined && <i style={{ width: `${used}%`, background: tone(used) }}/>}</span>}
           </li>;
         })}
       </ul>
       {!entries.length && <p className="context-usage-empty">还没有成员上报用量。</p>}
-      {entries.some(entry => {
-        const state = contextUsageState(entry.usage);
-        return state.unavailable && !state.overWindow;
-      }) && <p className="context-usage-footnote">占用未上报时不会用累计 token 推算当前占用。</p>}
     </div>}
   </div>;
 }

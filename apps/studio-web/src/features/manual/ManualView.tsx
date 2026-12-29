@@ -1,5 +1,5 @@
-import { List, Stack, Tabs, Text, Title } from "@mantine/core";
-import { useState, type ReactElement } from "react";
+import { FloatingIndicator, List, Stack, Tabs, Text, Title } from "@mantine/core";
+import { useCallback, useState, type ReactElement } from "react";
 
 type ManualSectionId = "overview" | "quickstart" | "team" | "records" | "operations";
 
@@ -270,24 +270,27 @@ export const MANUAL_SECTIONS: ManualSection[] = [
 
 export function ManualView({ embedded = false }: { embedded?: boolean } = {}): ReactElement {
   const [selectedSectionId, setSelectedSectionId] = useState<ManualSectionId>("overview");
+  const [listNode, setListNode] = useState<HTMLDivElement | null>(null);
+  const [tabNodes, setTabNodes] = useState<Partial<Record<ManualSectionId, HTMLButtonElement | null>>>({});
+  const setTabNode = useCallback((id: ManualSectionId, node: HTMLButtonElement | null) => {
+    setTabNodes(current => current[id] === node ? current : { ...current, [id]: node });
+  }, []);
   const tabs = (<Tabs className={`manual-section-tabs settings-section-tabs${embedded ? " manual-embedded" : ""}`} value={selectedSectionId} onChange={value => setSelectedSectionId(isManualSection(value) ? value : "overview")} keepMounted={false}>
-      <Tabs.List aria-label="手册章节" className="settings-tab-list">
-        {MANUAL_SECTIONS.map(section => <Tabs.Tab value={section.id} id={`definition-tab-${section.id}`} key={section.id}>{section.label}</Tabs.Tab>)}
+      <Tabs.List ref={setListNode} aria-label="手册章节" className="settings-tab-list">
+        <FloatingIndicator target={tabNodes[selectedSectionId] ?? null} parent={listNode} transitionDuration={200} className="settings-tab-indicator"/>
+        {MANUAL_SECTIONS.map(section => <ManualTab value={section.id} label={section.label} onNode={setTabNode} key={section.id}/>) }
       </Tabs.List>
       <div className="settings-body-page settings-manual-page" data-studio-section="react-manual">
         {MANUAL_SECTIONS.map(section => (
           <Tabs.Panel value={section.id} key={section.id}>
             <section className="settings-manual-section">
-              <Title order={3} size="h4" className="settings-manual-title">{section.title}</Title>
-              <div className="settings-card settings-manual-card">
-                {section.items.map(item => (
-                  <article className="settings-manual-item" key={`${section.id}:${item.title}`}>
-                    <Title order={4} size="h5" mb={4}>{item.title}</Title>
-                    <Text size="sm" mb="sm">{item.body}</Text>
-                    <List size="sm">{item.details.map(detail => <List.Item key={detail}>{detail}</List.Item>)}</List>
-                  </article>
-                ))}
-              </div>
+              {section.items.map(item => (
+                <article className="settings-card settings-manual-card settings-manual-item" key={`${section.id}:${item.title}`}>
+                  <Title order={4} size="h5" mb={4}>{item.title}</Title>
+                  <Text size="sm" mb="sm">{item.body}</Text>
+                  <List size="sm">{item.details.map(detail => <List.Item key={detail}>{detail}</List.Item>)}</List>
+                </article>
+              ))}
             </section>
           </Tabs.Panel>
         ))}
@@ -299,6 +302,11 @@ export function ManualView({ embedded = false }: { embedded?: boolean } = {}): R
     <div className="workspace-settings-heading"><Title order={1}>使用手册</Title><Text size="sm" c="dimmed">工作空间、会话与团队、运行记录、退出与恢复的使用说明。</Text></div>
     {tabs}
   </Stack>);
+}
+
+function ManualTab({ value, label, onNode }: { value: ManualSectionId; label: string; onNode: (id: ManualSectionId, node: HTMLButtonElement | null) => void }): ReactElement {
+  const ref = useCallback((node: HTMLButtonElement | null) => onNode(value, node), [onNode, value]);
+  return <Tabs.Tab value={value} id={`definition-tab-${value}`} ref={ref}>{label}</Tabs.Tab>;
 }
 
 function isManualSection(value: string | null): value is ManualSectionId {

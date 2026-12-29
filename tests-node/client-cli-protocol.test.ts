@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -180,6 +180,77 @@ test("activity preflight distinguishes no spawn from unknown and rejects a missi
     const result = { stdout: "executed once", stderr: "", exitCode: 0, truncated: false, status: "completed" as const };
     assert.deepEqual(await createActivityJournal(authority).execute(call, async () => { spawns++; return result; }), result);
     assert.equal(spawns, 1);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("failed call validation without a call artifact does not leave an empty activity record", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-empty-call-"))), authority = path.join(root, "client-v1"), workspace = path.join(root, "workspace");
+  mkdirSync(workspace);
+  try {
+    const journal = createActivityJournal(authority), store = new ConversationStorage({ root: authority });
+    let spawns = 0;
+    const request = { command: "call" as const, args: ["--agent", "probe", "--file", "missing.webp"], cwd: workspace, requestId: "bad-attachment" };
+    const result = { stdout: "", stderr: "attachment not found: missing.webp\n", exitCode: 2, truncated: false, status: "completed" as const };
+    assert.deepEqual(await journal.execute(request, async () => { spawns++; return result; }), result);
+    assert.equal(spawns, 1);
+    assert.deepEqual(await journal.records("call"), []);
+    assert.deepEqual(store.listActivity(), []);
+    assert.deepEqual(await createActivityJournal(authority).execute(request, async () => { spawns++; return result; }), result);
+    assert.equal(spawns, 1, "the cached validation failure is replayed without another spawn");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("failed run creation removes its partial directory so the run id can be reused", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-partial-run-"))), authority = path.join(root, "client-v1"), workspace = path.join(root, "workspace");
+  mkdirSync(workspace);
+  try {
+    const journal = createActivityJournal(authority), store = new ConversationStorage({ root: authority });
+    const registered = await store.openWorkspace(workspace), activityRoot = await store.activityRoot(registered.id);
+    const request = { command: "run.create" as const, args: ["--run-id", "partial-run"], cwd: workspace, requestId: "failed-run" };
+    const failed = { stdout: "", stderr: "validation failed\n", exitCode: 2, truncated: false, status: "completed" as const };
+    assert.deepEqual(await journal.execute(request, async (_request, rootDir) => {
+      const partial = path.join(rootDir, "runs", "partial-run");
+      mkdirSync(partial, { recursive: true, mode: 0o700 });
+      writeFileSync(path.join(partial, "request.md"), "partial\n", { mode: 0o600 });
+      return failed;
+    }), failed);
+    assert.equal(existsSync(path.join(activityRoot, "runs", "partial-run")), false, "the partial record directory is removed");
+    assert.deepEqual(await journal.records("run", registered.id), []);
+    assert.deepEqual(store.listActivity(), []);
+    const success = { stdout: "created", stderr: "", exitCode: 0, truncated: false, status: "completed" as const };
+    assert.deepEqual(await journal.execute({ ...request, requestId: "retry-run" }, async (_request, rootDir) => {
+      const target = path.join(rootDir, "runs", "partial-run");
+      mkdirSync(target, { recursive: true, mode: 0o700 });
+      writeFileSync(path.join(target, "status.json"), JSON.stringify({ run_status: "pending" }), { mode: 0o600 });
+      return success;
+    }), success);
+    assert.equal((await journal.records("run", registered.id)).length, 1);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a removal tombstone left by an interrupted delete is resumed and cleaned up", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-remove-resume-"))), authority = path.join(root, "client-v1"), workspace = path.join(root, "workspace");
+  mkdirSync(workspace);
+  try {
+    const journal = createActivityJournal(authority), store = new ConversationStorage({ root: authority });
+    const registered = await store.openWorkspace(workspace), activityRoot = await store.activityRoot(registered.id);
+    const request = { command: "call" as const, args: ["--agent", "probe"], cwd: workspace, requestId: "remove-resume" };
+    const result = { stdout: "ok", stderr: "", exitCode: 0, truncated: false, status: "completed" as const };
+    await journal.execute(request, async () => result);
+    const record = (await journal.records("call", registered.id))[0];
+    const artifactDir = path.join(activityRoot, "calls", record.id);
+    mkdirSync(artifactDir, { recursive: true, mode: 0o700 });
+    writeFileSync(path.join(artifactDir, "call.json"), JSON.stringify({ status: "success" }), { mode: 0o600 });
+    const requestsDir = path.join(activityRoot, "requests");
+    const journalFile = path.join(requestsDir, readdirSync(requestsDir).find(name => name.endsWith(".json"))!);
+    const parsed = JSON.parse(readFileSync(journalFile, "utf8"));
+    writeFileSync(journalFile, JSON.stringify({ schemaVersion: 1, requestId: parsed.requestId, digest: parsed.digest, record: parsed.record, state: "completed", attempts: parsed.attempts, removed: true }), { mode: 0o600 });
+    assert.deepEqual(await journal.records("call", registered.id), [], "a tombstoned record is hidden before cleanup finishes");
+    await journal.remove("call", registered.id, record.id);
+    assert.equal(existsSync(artifactDir), false);
+    assert.equal(existsSync(journalFile), false);
+    assert.deepEqual(store.listActivity(), []);
+    await assert.rejects(journal.remove("call", registered.id, record.id), /ACTIVITY_NOT_FOUND/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

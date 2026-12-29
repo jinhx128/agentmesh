@@ -5,7 +5,8 @@
  * A spend field that is absent is unknown, never zero. Cache reads and writes are part of input totals and never added again. */
 export type NativeUsage = { inputTokens: number; cachedTokens?: number; outputTokens?: number; contextTokens?: number; contextWindow?: number; spentInputTokens?: number; spentOutputTokens?: number };
 
-/** ACP reports a call's tokens but not the model's window; OpenCode's configured limit fills that in. */
+/** ACP reports a call's tokens but not always the model's window; the agent's own `usage_update`
+ * supplies it when sent, and OpenCode's configured limit fills it in otherwise. */
 export function withContextWindow(usage: NativeUsage, model: string, windows?: Record<string, number>): NativeUsage {
   if (usage.contextWindow || !windows) return usage;
   const window = windows[model];
@@ -250,18 +251,29 @@ export function claudeTurnSpend(attempts: readonly ClaudeAttempt[]): NativeUsage
 /* ---------------- OpenCode and Antigravity (ACP) ---------------- */
 
 /** OpenCode and Antigravity report one prompt's usage already summed over its model calls. That is useful spend,
- * but it cannot identify the current single-call prompt, so `contextTokens` deliberately stays absent. The spend is
- * fresh input plus cache reads and writes; `totalTokens` already contains output and is not a prompt reading. */
-export function acpUsage(reported: Record<string, unknown> | undefined): NativeUsage | undefined {
+ * but it cannot identify the current single-call prompt. Their `usage_update` notification does: `used` is the
+ * total tokens (prompt plus reply) of the latest model step, and `size` the window the agent measured it against. */
+export type AcpContext = { used?: number; size?: number };
+
+/** One `session/update` `usage_update` notification: the last model step's token total and the context window. */
+export function acpContextUsage(update: Record<string, unknown> | undefined): AcpContext | undefined {
+  if (!update) return undefined;
+  const used = finite(update.used), size = finite(update.size);
+  const context: AcpContext = { ...(used && used > 0 ? { used } : {}), ...(size && size > 0 ? { size } : {}) };
+  return context.used !== undefined || context.size !== undefined ? context : undefined;
+}
+
+export function acpUsage(reported: Record<string, unknown> | undefined, context?: AcpContext): NativeUsage | undefined {
   if (!reported) return undefined;
   const fresh = finite(reported.inputTokens ?? reported.input_tokens), total = finite(reported.totalTokens ?? reported.total_tokens);
   const held = fresh ?? total;
   if (held === undefined) return undefined;
   const read = finite(reported.cachedReadTokens ?? reported.cached_read_tokens ?? reported.cachedInputTokens);
   const written = finite(reported.cachedWriteTokens ?? reported.cached_write_tokens);
-  const output = finite(reported.outputTokens ?? reported.output_tokens), window = finite(reported.contextWindow ?? reported.context_window ?? reported.modelContextWindow);
+  const output = finite(reported.outputTokens ?? reported.output_tokens), window = finite(reported.contextWindow ?? reported.context_window ?? reported.modelContextWindow) ?? context?.size;
   const spent = finite(reported.cachedReadTokens ?? reported.cached_read_tokens) ?? 0;
   return { inputTokens: held, ...(read !== undefined ? { cachedTokens: read } : {}), ...(output !== undefined ? { outputTokens: output } : {}), ...(window ? { contextWindow: window } : {}),
+    ...(context?.used ? { contextTokens: context.used } : {}),
     ...(fresh !== undefined ? { spentInputTokens: fresh + spent + (written ?? 0), ...(output !== undefined ? { spentOutputTokens: output } : {}) } : {}) };
 }
 

@@ -713,3 +713,77 @@ test("model resolver reports not_found for punctuation-only input", () => {
     input: "!!!",
   });
 });
+
+test("Claude model discovery exposes configured display names without changing model ids", () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "agentmesh-claude-labels-"));
+  test.after(() => rmSync(directory, { recursive: true, force: true }));
+  const settingsPath = path.join(directory, "settings.json");
+  writeFileSync(settingsPath, JSON.stringify({
+    env: {
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5",
+      ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME: "deepseek-flash",
+      ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-5[1m]",
+      ANTHROPIC_DEFAULT_OPUS_MODEL_NAME: "zz-claude-opus-5-5",
+    },
+  }));
+  const discovered = discoverAdapterModels("claude", { runCli: true, modelConfigPath: settingsPath });
+  assert.equal(discovered.status, "discovered");
+  assert.deepEqual(discovered.models, ["claude-haiku-5-5", "claude-opus-5-5[1m]"]);
+  assert.deepEqual(discovered.modelLabels, {
+    "claude-haiku-5-5": "deepseek-flash",
+    "claude-opus-5-5[1m]": "zz-claude-opus-5-5",
+  });
+});
+
+test("Codex and OpenCode model discovery expose configured display names without changing model ids", () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "agentmesh-tool-model-labels-"));
+  test.after(() => rmSync(directory, { recursive: true, force: true }));
+  const codexConfigPath = path.join(directory, "config.toml");
+  writeFileSync(codexConfigPath, 'model = "deepseek-flash"\n');
+  const codex = discoverAdapterModels("codex", {
+    runCli: true,
+    modelConfigPath: codexConfigPath,
+    commandRunner: () => ({
+      status: 0,
+      stdout: JSON.stringify({
+        models: [
+          { slug: "gpt-6.3-astra", display_name: "gpt-6.3-astra" },
+          { slug: "deepseek-flash", display_name: "deepseek-flash" },
+        ],
+      }),
+      stderr: "",
+    }),
+  });
+  assert.equal(codex.status, "discovered");
+  assert.deepEqual(codex.models, ["deepseek-flash", "gpt-6.3-astra"]);
+  assert.deepEqual(codex.modelLabels, {
+    "gpt-6.3-astra": "gpt-6.3-astra",
+    "deepseek-flash": "deepseek-flash",
+  });
+
+  const opencodeConfigPath = path.join(directory, "opencode.json");
+  writeFileSync(opencodeConfigPath, JSON.stringify({
+    provider: {
+      "zz-tokenhub": {
+        models: {
+          "deepseek-flash": { name: "deepseek-flash" },
+          "glm-5.3-flash": { name: "glm-5.3-flash" },
+        },
+      },
+    },
+  }));
+  const opencode = discoverAdapterModels("opencode", {
+    runCli: true,
+    modelConfigPath: opencodeConfigPath,
+    commandRunner: (command) => command.includes("--version")
+      ? { status: 0, stdout: "2.0.0", stderr: "" }
+      : { status: 0, stdout: "openai/gpt-5.6-luna\nzz-tokenhub/deepseek-flash\nzz-tokenhub/glm-5.3-flash\n", stderr: "" },
+  });
+  assert.equal(opencode.status, "discovered");
+  assert.deepEqual(opencode.models, ["openai/gpt-5.6-luna", "zz-tokenhub/deepseek-flash", "zz-tokenhub/glm-5.3-flash"]);
+  assert.deepEqual(opencode.modelLabels, {
+    "openai/gpt-5.6-luna": "openai/gpt-5.6-luna",
+    "zz-tokenhub/deepseek-flash": "zz-tokenhub/deepseek-flash",
+    "zz-tokenhub/glm-5.3-flash": "zz-tokenhub/glm-5.3-flash",
+  });
+});

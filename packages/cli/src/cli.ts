@@ -8,6 +8,7 @@ import {
   agentsUpdate,
 } from "./commands/agents.js";
 import { call } from "./commands/call.js";
+import { attachmentsCommand } from "./commands/attachments.js";
 import { runCommand } from "./commands/run.js";
 import { callsMark, callsSelect } from "./commands/calls.js";
 import { cliDetect } from "./commands/cli-detect.js";
@@ -45,7 +46,8 @@ const COMMAND_USAGE_LINES = [
   "agents update <agent-id> [--adapter <adapter>] [--model <model-or-alias>] [--timeout-seconds <n>] [--context-level full|skills|lean] [--skip-verify] [--reasoning-effort <value>] [--label <label>]",
   "agents remove <agent-id>",
   "adapters list",
-  "call --agent <agent-id> [--prompt <text>] [--prompt-file <path>] [--file <path> ...] [--output-file <path>] [--timeout-secs <n>] [--title <title>] [--comparison-group <id>] [--context full|skills|lean] [--json] [--stderr summary|full]",
+  "attachments import --stdin [--name <file>] [--json]",
+  "call --agent <agent-id> [--prompt <text>] [--prompt-file <path>] [--file <path> ...] [--attachment <id> ...] [--output-file <path>] [--timeout-secs <n>] [--title <title>] [--comparison-group <id>] [--context full|skills|lean] [--json] [--stderr summary|full]",
   "cli detect [--json]",
   "calls mark <call-id> --status accepted|rejected [--reason <text>] [--summary-file <path>] [--json]",
   "calls select <call-id> [--reason <text>] [--summary-file <path>] [--json]",
@@ -68,7 +70,7 @@ const COMMAND_USAGE_LINES = [
   "correction add --scope <scope> --statement <text> [--id <id>] [--source <source>] [--owner <owner>] [--json]",
   "correction list [--status <active|superseded>] [--scope <scope>] [--json]",
   "correction supersede <correction-id> --statement <text> [--scope <scope>] [--id <replacement-id>] [--source <source>] [--owner <owner>] [--json]",
-  "run create --workflow <id>|--workflow-file <path> [--require reproduce|verify|handoff ...] [--assign <node>=<agent> ...] --task <text>|--task-file <path> [--file <path> ...] [--title <title>] [--run-id <id>] [--timeout-seconds <n>] [--review-session-mode <auto|interactive_continuous|independent>] [--host-kind <host-kind>] [--conversation-scope <amscope_v1:uuid>] [--user-gate] [--context-file <path> ...] [--diff-file <path>] [--verification-file <path>] [--scope <pathspec> ...] [--mcp-resource <server-id>:<resource-uri> ...] [--include-spec] [--exclude-correction <id> ...]",
+  "run create --workflow <id>|--workflow-file <path> [--require reproduce|verify|handoff ...] [--assign <node>=<agent> ...] --task <text>|--task-file <path> [--file <path> ...] [--attachment <id> ...] [--title <title>] [--run-id <id>] [--timeout-seconds <n>] [--review-session-mode <auto|interactive_continuous|independent>] [--host-kind <host-kind>] [--conversation-scope <amscope_v1:uuid>] [--user-gate] [--context-file <path> ...] [--diff-file <path>] [--verification-file <path>] [--scope <pathspec> ...] [--mcp-resource <server-id>:<resource-uri> ...] [--include-spec] [--exclude-correction <id> ...]",
   "run dispatch <run> --node <node|all> [--timeout-secs <n>]",
   "run retry <run> [--node <node>] [--timeout-secs <n>]",
   "run resume <run> [--node <node>] [--timeout-secs <n>]",
@@ -168,6 +170,9 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     }
     if (command === "adapters" && subcommand === "list") {
       return adaptersList(rest);
+    }
+    if (command === "attachments" && subcommand === "import") {
+      return await attachmentsCommand([subcommand, ...rest]);
     }
     if (command === "call") {
       return call([subcommand, ...rest].filter((arg): arg is string => Boolean(arg)), parsed.configPath);

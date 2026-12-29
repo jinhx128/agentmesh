@@ -10,14 +10,22 @@ export const conversationTurns = (conversation: ConversationView): TurnLike[] =>
 
 export function latestUsage(conversation: ConversationView, participantId: string): TurnUsage | undefined {
   const turns = conversationTurns(conversation).filter(turn => turn.participantId === participantId);
-  const latestTurn = turns.at(-1);
-  const latest = latestTurn?.usage;
+  if (!turns.length) return undefined;
+  let index = turns.length - 1;
+  const last = turns[index];
+  // While a turn runs without its own context reading, keep the last measured one; the finished turn replaces it.
+  if ((last.state === "starting" || last.state === "running") && !validTokenCount(last.usage?.contextTokens)) {
+    for (let i = index - 1; i >= 0; i--) {
+      if (validTokenCount(turns[i].usage?.contextTokens)) { index = i; break; }
+    }
+  }
+  const latestTurn = turns[index], latest = latestTurn?.usage;
   if (!latest || !latestTurn) return undefined;
   if (validTokenCount(latest.contextWindow) && latest.contextWindow > 0) return latest;
   // A live report does not know the window. Only an earlier turn frozen with the same tool/model can supply it.
   const profile = latestTurn.profile;
   const window = profile
-    ? turns.slice(0, -1).reverse().find(turn => {
+    ? turns.slice(0, index).reverse().find(turn => {
       const count = turn.usage?.contextWindow;
       return validTokenCount(count) && count > 0 && turn.profile?.toolId === profile.toolId && turn.profile.model === profile.model;
     })?.usage?.contextWindow
@@ -82,10 +90,10 @@ export function contextLabel(usage: TurnUsage | undefined): string {
   const current = usage?.contextTokens;
   const window = usage?.contextWindow;
   const hasWindow = validTokenCount(window) && window > 0;
-  if (!validTokenCount(current)) return hasWindow ? `窗口 ${formatTokens(window)} · 占用未上报` : "占用未上报";
-  if (!hasWindow) return `${formatTokens(current)} · 窗口未上报`;
+  if (!validTokenCount(current)) return hasWindow ? `未上报 / ${formatTokens(window)}` : "未上报";
+  if (!hasWindow) return `${formatTokens(current)} / 未上报`;
   const state = contextUsageState(usage);
-  return `${formatTokens(current)} / ${formatTokens(window)} · ${state.overWindow ? "超出窗口" : `${state.percent}%`}`;
+  return `${formatTokens(current)} / ${formatTokens(window)} ${state.overWindow ? "超出窗口" : `${state.percent}%`}`;
 }
 
 /** What a set of turns consumed. `missing` counts finished turns whose spend is unknown or only half known (input without output),
