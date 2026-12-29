@@ -232,6 +232,11 @@ function VersionUpdateCard({
     : compatibility.decision === "refused"
       ? "当前版本不能安全读取或写入这个工作区；请升级 AgentMesh 后再继续。"
       : undefined;
+  const desktopLatestVersion = desktopUpdater?.state.status === "update_available"
+    ? desktopUpdater.state.version
+    : state.status === "ready" && state.report.latest_version !== "unknown"
+      ? state.report.latest_version
+      : undefined;
 
   return (
     <Box className="studio-update-card" data-studio-section="settings-version-update">
@@ -255,7 +260,7 @@ function VersionUpdateCard({
             refreshing={refreshBusy}
             onRefresh={onRefresh}
           />
-          <CommandLineToolSection integration={commandLineTool} autoCheck={cliAutoCheck} />
+          <CommandLineToolSection integration={commandLineTool} autoCheck={cliAutoCheck} desktopLatestVersion={desktopLatestVersion} />
         </Stack>
       </Stack>
     </Box>
@@ -312,14 +317,33 @@ function RefreshIcon(): ReactElement {
   );
 }
 
+export function compareVersionStrings(left: string | undefined, right: string | undefined): number | undefined {
+  const parse = (value: string | undefined): [number, number, number] | undefined => {
+    const match = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(value?.trim() ?? "");
+    return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : undefined;
+  };
+  const a = parse(left), b = parse(right);
+  if (!a || !b) return undefined;
+  for (let index = 0; index < 3; index += 1) {
+    if (a[index] !== b[index]) return a[index]! - b[index]!;
+  }
+  return 0;
+}
+
+export function isNewerVersion(latest: string | undefined, current: string | undefined): boolean {
+  const order = compareVersionStrings(latest, current);
+  return order !== undefined && order > 0;
+}
+
 const cliSources = { app: "App 内置", npm: "npm 全局安装", unknown: "来源未知" };
 const pathFix = 'export PATH="$HOME/.local/bin:$PATH"';
 
 function CommandLineToolSection({
-  integration, autoCheck,
+  integration, autoCheck, desktopLatestVersion,
 }: {
   integration?: SettingsAboutPanelProps["commandLineTool"];
   autoCheck?: SettingsAboutPanelProps["cliAutoCheck"];
+  desktopLatestVersion?: string;
 }): ReactElement {
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<CliAction>();
@@ -328,7 +352,6 @@ function CommandLineToolSection({
   const rows = report?.installations ?? [];
   const active = rows.find(row => row.active);
   const npmRows = rows.filter(row => row.kind === "npm");
-  const npmLatest = npmRows.map(row => row.latest_version).find(version => version && version !== "unknown");
   const npmUpdateCount = npmRows.filter(row => row.update_available).length;
   const hasNpm = npmRows.length > 0;
   const hasApp = rows.some(row => row.kind === "app" && row.managed);
@@ -338,18 +361,44 @@ function CommandLineToolSection({
   const needsSwitch = selected?.active && rows.some(row => row.managed && row.id !== selected.id);
   const label = pending?.action === "update" ? "更新" : pending?.action === "uninstall" ? "卸载" : "安装 App 版本";
   const currentVersion = active ? active.version === "unknown" ? "未验证" : active.version : rows.length ? "未确认" : "未安装";
-  let summaryDetail: string;
+  let summaryDetail: string | undefined;
   let summaryStatus: string | undefined;
   let summaryTone: VersionTone = "neutral";
   if (checking) {
-    summaryDetail = hasNpm ? "正在检查 npm 最新版本…" : rows.length ? "正在重新检测 CLI…" : "正在检测 CLI…";
-  } else if (hasNpm) {
-    if (npmLatest) {
-      summaryDetail = "npm 最新版本 " + npmLatest;
-      summaryStatus = npmUpdateCount ? `${npmUpdateCount} 份可更新` : "已是最新";
-      summaryTone = npmUpdateCount ? "warning" : "success";
+    summaryDetail = active?.kind === "app" ? "正在确认桌面应用更新状态…" : "正在检查对应渠道最新版本…";
+  } else if (active?.kind === "app") {
+    if (desktopLatestVersion && active.version !== "unknown") {
+      const order = compareVersionStrings(desktopLatestVersion, active.version);
+      if (order === undefined) {
+        summaryDetail = `最新版本 ${desktopLatestVersion}`;
+      } else if (order > 0) {
+        summaryStatus = `有新版本 ${desktopLatestVersion}`;
+        summaryTone = "warning";
+      } else {
+        summaryStatus = "已是最新";
+        summaryTone = "success";
+      }
+    }
+  } else if (active?.kind === "npm") {
+    if (active.latest_version && active.latest_version !== "unknown") {
+      if (active.update_available) {
+        summaryStatus = `有新版本 ${active.latest_version}`;
+        summaryTone = "warning";
+      } else {
+        summaryStatus = "已是最新";
+        summaryTone = "success";
+      }
     } else {
-      summaryDetail = "npm 最新版本暂不可用";
+      summaryStatus = "最新版本暂不可用";
+    }
+  } else if (hasNpm) {
+    summaryDetail = "npm 全局安装";
+    if (npmUpdateCount) {
+      summaryStatus = `${npmUpdateCount} 份可更新`;
+      summaryTone = "warning";
+    } else {
+      summaryStatus = "已是最新";
+      summaryTone = "success";
     }
   } else if (hasApp) {
     summaryDetail = "App 内置，随桌面应用升级";
@@ -393,6 +442,7 @@ function CommandLineToolSection({
             detail={summaryDetail}
             status={summaryStatus}
             tone={summaryTone}
+            inline
           />
           {rows.length ? (
             <div className="studio-cli-table">
@@ -517,6 +567,7 @@ function VersionSummary({
   status,
   tone = "neutral",
   action,
+  inline = false,
 }: {
   label: string;
   version: string;
@@ -524,17 +575,31 @@ function VersionSummary({
   status?: string;
   tone?: VersionTone;
   action?: ReactNode;
+  inline?: boolean;
 }): ReactElement {
   return (
     <div className="studio-version-summary">
       <Group justify="space-between" align="center" gap="md" wrap="nowrap">
         <div className="studio-version-summary-main">
           <Text size="xs" c="dimmed" fw={700}>{label}</Text>
-          <Text component="div" className="studio-version-number">{version}</Text>
+          {inline ? (
+            <div className="studio-version-summary-line">
+              <span className="studio-version-number">{version}</span>
+              {detail || status ? (
+                <span className="studio-version-summary-inline-meta">
+                  {detail}
+                  {detail && status ? <span aria-hidden="true"> · </span> : null}
+                  {status ? <span className="studio-version-state" data-tone={tone}>{status}</span> : null}
+                </span>
+              ) : null}
+            </div>
+          ) : (
+            <Text component="div" className="studio-version-number">{version}</Text>
+          )}
         </div>
         {action}
       </Group>
-      {detail ? (
+      {!inline && detail ? (
         <Text size="xs" c="dimmed" className="studio-version-meta">
           {detail}
           {status ? <><span aria-hidden="true"> · </span><span className="studio-version-state" data-tone={tone}>{status}</span></> : null}

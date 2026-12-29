@@ -12,6 +12,7 @@ import { contextLevelInvocation } from "./context-level.js";
 import { lookupRuntimeAdapter } from "./registry.js";
 import type { AdapterSessionDirective, AdapterStructuredResult } from "./session.js";
 import type { UsageOutputFormat } from "../calls/usage.js";
+import { isNativeImageAttachment, type AdapterAttachment } from "../attachments.js";
 
 export interface AdapterInvocationAgent {
   id: string;
@@ -35,6 +36,7 @@ export interface AdapterInvocationOptions {
   promptFile?: string;
   outputFile?: string;
   workspace?: string;
+  attachments?: AdapterAttachment[];
 }
 
 export interface PreparedAdapterInvocation {
@@ -85,7 +87,7 @@ export function prepareAdapterSessionInvocation(
   const prompt = readPrompt(options.promptFile, options.prompt);
   const agentEnv = prepareAdapterEnvironment(agent);
   const restriction = contextLevelInvocation(adapter.id, agent.context_level ?? "full", agent.args, agentEnv, options.workspace);
-  const command = sessionCommand(agent, prompt, session, options.workspace, restriction.args, agent.context_level ?? "full");
+  const command = sessionCommand(agent, prompt, session, options.workspace, restriction.args, agent.context_level ?? "full", options.attachments);
   const env = Object.keys(restriction.env).length ? { ...agentEnv, ...restriction.env } : agentEnv;
   return {
     adapterId: adapter.id,
@@ -185,6 +187,15 @@ export function prepareAdapterEnvironment(
   return env;
 }
 
+const MAX_SAFE_PROMPT_ARG_BYTES = 120 * 1024;
+
+function assertPromptArgSize(prompt: string, adapterId: string): void {
+  const bytes = Buffer.byteLength(prompt, "utf-8");
+  if (bytes > MAX_SAFE_PROMPT_ARG_BYTES) {
+    throw new Error(`prompt exceeds safe command argument limit for ${adapterId}: ${bytes} bytes (max ${MAX_SAFE_PROMPT_ARG_BYTES} bytes)`);
+  }
+}
+
 function prepareCommandInvocation(
   agent: AdapterInvocationAgent,
   options: AdapterInvocationOptions,
@@ -194,7 +205,9 @@ function prepareCommandInvocation(
   if (agent.prompt_file_arg && options.promptFile) {
     command.push(agent.prompt_file_arg, options.promptFile);
   } else if (agent.prompt_arg) {
-    command.push(agent.prompt_arg, readPrompt(options.promptFile, options.prompt));
+    const prompt = readPrompt(options.promptFile, options.prompt);
+    assertPromptArgSize(prompt, "command");
+    command.push(agent.prompt_arg, prompt);
   } else if (agent.stdin) {
     stdin = readPrompt(options.promptFile, options.prompt);
   } else if (options.promptFile || options.prompt !== undefined) {
@@ -238,12 +251,15 @@ function prepareAiCliInvocation(
     command.push("--format", "json");
     usageOutputFormat = "opencode-json";
   }
+  appendNativeAttachmentArgs(adapterId, command, options.attachments, true);
   const prompt = readPrompt(options.promptFile, options.prompt);
   if (adapterId === "antigravity-cli") {
+    assertPromptArgSize(prompt, adapterId);
     command.push("-p", prompt);
     return { command, usageOutputFormat };
   }
   if (adapterId === "opencode-cli") {
+    assertPromptArgSize(prompt, adapterId);
     command.push(prompt);
     return { command, usageOutputFormat };
   }
@@ -260,6 +276,7 @@ function sessionCommand(
   workspace: string | undefined,
   contextArgs: string[],
   contextLevel: "full" | "skills" | "lean",
+  attachments?: AdapterAttachment[],
 ): string[] {
   if (agent.adapter === "claude-code-cli") {
     return [
@@ -279,7 +296,7 @@ function sessionCommand(
     ];
   }
   if (agent.adapter === "codex-cli") {
-    return [
+    const command = [
       agent.command,
       "exec",
       ...(session.mode === "resume" ? ["resume"] : []),
@@ -289,12 +306,14 @@ function sessionCommand(
       ...modelArgs(agent.adapter, agent),
       ...contextArgs,
       ...(session.mode === "resume" ? [session.providerSessionId] : []),
-      "-",
     ];
+    appendNativeAttachmentArgs("codex-cli", command, attachments, false);
+    command.push("-");
+    return command;
   }
   if (agent.adapter === "opencode-cli") {
     // opencode 2.x has no --pure/--dir and starts in the process cwd; isolation comes from the environment.
-    return [
+    const command = [
       agent.command,
       "run",
       "--format",
@@ -303,14 +322,42 @@ function sessionCommand(
       "plan",
       ...modelArgs(agent.adapter, agent),
       ...(session.mode === "resume" ? ["--session", session.providerSessionId] : []),
-      prompt,
     ];
+    appendNativeAttachmentArgs("opencode-cli", command, attachments, false);
+    assertPromptArgSize(prompt, agent.adapter);
+    command.push(prompt);
+    return command;
   }
   if (agent.adapter === "antigravity-cli") {
+    assertPromptArgSize(prompt, agent.adapter);
     return [agent.command, ...agent.args, ...modelArgs(agent.adapter, agent), "--output-format", "stream-json",
       ...(session.mode === "resume" ? ["--conversation", session.providerSessionId] : []), "-p", prompt];
   }
   throw new Error(`adapter ${agent.adapter} has no verified structured session invocation`);
+}
+
+/** Pass files through the provider's own attachment flag where the CLI supports it. */
+function appendNativeAttachmentArgs(
+  adapterId: string,
+  command: string[],
+  attachments: AdapterAttachment[] | undefined,
+  claudeAddDir: boolean,
+): void {
+  if (!attachments?.length) return;
+  if (adapterId === "codex-cli") {
+    for (const attachment of attachments) {
+      if (isNativeImageAttachment(attachment.mime_type)) command.push("-i", attachment.path);
+    }
+    return;
+  }
+  if (adapterId === "opencode-cli") {
+    for (const attachment of attachments) command.push("--file", attachment.path);
+    return;
+  }
+  if (adapterId === "claude-code-cli" && claudeAddDir) {
+    const directories = [...new Set(attachments.map(attachment => path.dirname(attachment.path)))];
+    if (directories.length) command.push("--add-dir", ...directories);
+  }
 }
 
 function parseClaudeStructuredSessionResult(records: Record<string, unknown>[]): AdapterStructuredResult {

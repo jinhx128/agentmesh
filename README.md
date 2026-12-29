@@ -24,7 +24,7 @@ runtime、单人与团队会话、自然语言协作、文件附件、文件预�
 4. 通过顶部成员条管理成员与主 Agent；仅当前会话没有未结束请求时可以切换主 Agent；排队、暂停、预算等待及结果未知均需先完成或取消并核对。
    邀请历史按最新在前排列，默认零勾选，即“不提供旧历史”；也可勾选最近30条中的记录，或通过表头明确全选全部记录（当前授权上限1000条）。已验收的Claude Code 2.1.319、Codex 0.167.0、OpenCode 2.2.6和Antigravity 1.5.5使用受控集成配置，邀请无需手动验证或额外模型探针；后台仍检查当前版本和配置。不会自动扩大选择范围。版本冲突有中文提示，可在旁边刷新，保留配置和仍在列表内的勾选，新消息不会自动提供给新成员。
 5. 右侧面板按需查看文件、附件和 Git 变更；常见文本、源码、Markdown、PDF、Word、Excel 与 CSV/TSV 最多可预览 64 MiB，工作空间内的本地文件链接可直接打开预览；Git 成果先预览，再由用户确认应用。
-6. 关闭窗口或选择「退出」时，有会话正在进行会先弹窗确认，确认后暂停这些会话再退出；CLI 的 call / run 和后台服务继续执行；服务空闲 5 分钟后自动退出。需要停止时，在「运行记录 → 恢复中心 → 后台服务」选择「停止后台服务并退出」，或运行 `agentmesh service stop`，停止会取消正在执行的工作。
+6. 关闭窗口或选择「退出」时，有会话正在进行会先弹窗确认，确认后暂停这些会话再退出；CLI 的 call / run 继续执行。没有进行中的工作和待核对结果、也没有其他客户端时，后台服务在约 3 秒空闲确认后自动停止；有工作则继续执行，完成后无工作且空闲 5 分钟自动退出。需要停止时，在「运行记录 → 恢复中心 → 后台服务」选择「停止后台服务并退出」，或运行 `agentmesh service stop`，停止会取消正在执行的工作。
 
 ### 入口与边界
 
@@ -457,6 +457,9 @@ Call record 包含 prompt、output、stderr、exit code、timing 和结果处理
 只读展示调用证据。主控从 `call --json` 取得 `call_id` 后，在确实采用或放弃
 结果时调用 `agentmesh calls mark`；同一 `--comparison-group` 的多个结果最终
 通过 `agentmesh calls select` 选择。调用成功本身不等于结果被采用。
+`calls mark/select` 可传 `--summary-file <path>` 提交只含 `task`、`outcome`、`process`
+的纯 JSON，用于 Studio「调用概览」；非法摘要只写入 `summary_warning`，不阻止状态更新。
+`rejected` 保留摘要并标记「未采纳」，被 `select` 替换的旧调用会清除旧摘要。
 
 ## Workflows 与 Run
 
@@ -576,10 +579,12 @@ AgentMesh 不读取 provider token、cookie、keychain、登录态或私有 sess
 
 - `request.md`：原始任务。
 - `context.md`：输入上下文、MCP 资源、项目事实、corrections 和 provenance。
-- `status.json`：workflow、stage、assignment、attempt、timeout、fallback 和 release verdict。
+- `status.json`：workflow、stage、assignment、attempt、timeout、fallback、release verdict，以及最终 decide 写入的结构化 `summary`（或 `summary_warning`）。
 - `events.jsonl`：append-only 事件流。
 - `artifacts.toml`：stage artifacts 的索引。
 - `plan.md`、`handoff.md`、`findings.md`、`decision.md`、`release-summary.md` 等 stage 输出。
+
+最终 `decide` 阶段需在 `decision.md`（重复节点为 `decision_2.md`）最末尾附带唯一的 `agentmesh-summary` fenced JSON 块，只含 `task`、`outcome` 和可选的 `process`；runtime 在阶段完成后解析并写入 `status.json.summary`。缺失、重复或非法摘要只记录 `summary_warning`，不阻断阶段完成，也不新增 `artifacts.toml` 条目。
 
 Packet 是本地事实来源。Studio、CLI status、release summary 和 read SDK 都读同一套文件。
 

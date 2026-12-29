@@ -81,11 +81,25 @@ export interface StudioRunDetailSummary extends StudioRunSummary {
   stage_assignments?: Record<string, string[]>;
   stage_invocations?: Record<string, StudioStageInvocationSummary[]>;
   stage_attempts?: Record<string, StudioStageAttemptSummary[]>;
+  stage_summaries?: Record<string, StudioStageSummary[]>;
+  stage_summary_warnings?: Record<string, string>;
   current_stage?: string;
   resolved_context_policy?: Record<string, unknown>;
   resolved_execution_policy?: Record<string, unknown>;
   reviewer_sessions?: StudioReviewerSessionSummary[];
   usage_summary?: StudioRunUsageSummary;
+}
+
+export interface StudioStageSummary {
+  version?: number;
+  task?: string;
+  outcome?: string;
+  process?: string;
+  source?: string;
+  generated_at?: string;
+  source_ref?: string | null;
+  node_id?: string;
+  agent_id?: string | null;
 }
 
 export interface StudioReviewerSessionSummary {

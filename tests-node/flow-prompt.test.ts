@@ -191,6 +191,58 @@ test("decide prompt preserves packet-derived non-hermetic risk when prior findin
   assert.doesNotMatch(prompt, /session-test-123|raw-host-token/);
 });
 
+test("decide prompts include the trailing agentmesh-summary JSON contract", () => {
+  const workspace = makeWorkspace();
+  test.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const runDir = path.join(workspace, ".agentmesh", "runs", "summary-contract");
+  mkdirSync(runDir, { recursive: true });
+  writeFileSync(path.join(runDir, "status.json"), JSON.stringify({
+    schema_version: 2, run_id: "summary-contract", workflow: "w-4963ede2", stages: ["plan", "decide"],
+    stage_nodes: [{ id: "plan", type: "plan", occurrence: 1 }, { id: "decide", type: "decide", occurrence: 1 }],
+    run_status: "awaiting_current", current_stage: "decide", stage_status: { plan: "completed", decide: "planned" },
+    stage_assignments: { plan: ["current"], decide: ["current"] }, stage_attempts: {}, user_gate: false,
+  }, null, 2) + "\n");
+  writeFileSync(path.join(runDir, "request.md"), "# Request\n\nDecide the plan.\n");
+  writeFileSync(path.join(runDir, "assignment.toml"), "[stage_assignments]\ndecide = [\"current\"]\n");
+  writeFileSync(path.join(runDir, "plan.md"), "# Plan\n\nReady.\n");
+
+  const prompt = buildStagePrompt(runDir, "decide", workspace, "current");
+  assert.match(prompt, /## Decision Summary Contract/);
+  assert.match(prompt, /```agentmesh-summary/);
+  assert.match(prompt, /`task` \(required, 1-100 characters\)/);
+  assert.match(prompt, /`outcome` \(required, 1-300 characters\)/);
+  assert.match(prompt, /`process` \(optional, 1-200 characters\)/);
+  assert.match(prompt, /no text after the closing fence/);
+  assert.match(prompt, /exactly one `agentmesh-summary` block/);
+  assert.doesNotMatch(prompt, /agentmesh-stage-summary/, "decide reuses its decision summary block");
+});
+
+test("non-decide stage prompts include the trailing agentmesh-stage-summary contract", () => {
+  const workspace = makeWorkspace();
+  test.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const runDir = path.join(workspace, ".agentmesh", "runs", "stage-summary-contract");
+  mkdirSync(runDir, { recursive: true });
+  writeFileSync(path.join(runDir, "status.json"), JSON.stringify({
+    schema_version: 2, run_id: "stage-summary-contract", workflow: "w-4963ede2", stages: ["plan"],
+    stage_nodes: [{ id: "plan", type: "plan", occurrence: 1 }],
+    run_status: "awaiting_current", current_stage: "plan", stage_status: { plan: "planned" },
+    stage_assignments: { plan: ["current"] }, stage_attempts: {}, user_gate: false,
+  }, null, 2) + "\n");
+  writeFileSync(path.join(runDir, "request.md"), "# Request\n\nPlan the work.\n");
+  writeFileSync(path.join(runDir, "assignment.toml"), "[stage_assignments]\nplan = [\"current\"]\n");
+
+  const prompt = buildStagePrompt(runDir, "plan", workspace, "current");
+  assert.match(prompt, /## Stage Summary Contract/);
+  assert.match(prompt, /```agentmesh-stage-summary/);
+  assert.match(prompt, /`task` \(required, 1-100 characters\): what this stage was asked to do/);
+  assert.match(prompt, /`outcome` \(required, 1-300 characters\)/);
+  assert.match(prompt, /`process` \(optional, 1-200 characters\)/);
+  assert.match(prompt, /At the very end of `plan\.md`/);
+  assert.match(prompt, /no text after the closing fence/);
+  assert.match(prompt, /exactly one `agentmesh-stage-summary` block/);
+  assert.doesNotMatch(prompt, /## Decision Summary Contract/);
+});
+
 test("prompt assembly displays absolute packet directory when run is outside cwd", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
@@ -578,4 +630,37 @@ test("prompt dedup hashes raw artifacts and does not collide after identical tru
   assert.doesNotMatch(prompt, /Identical content already appears in plan\.md/);
   assert.match(prompt, /AgentMesh omitted middle content/);
   assert.match(prompt, /## Prior Output: execute/);
+});
+
+test("multi-agent decide candidates omit summary contracts and fallback prompts use the actual output path", () => {
+  const workspace = makeWorkspace();
+  test.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const decideRun = path.join(workspace, ".agentmesh", "runs", "decide-fanout-prompt");
+  mkdirSync(decideRun, { recursive: true });
+  writeFileSync(path.join(decideRun, "status.json"), JSON.stringify({
+    schema_version: 2, run_id: "decide-fanout-prompt", workflow: "w-4963ede2", stages: ["decide"],
+    stage_nodes: [{ id: "decide", type: "decide", occurrence: 1 }],
+    run_status: "awaiting_current", current_stage: "decide", stage_status: { decide: "planned" },
+    stage_assignments: { decide: ["agent-a", "agent-b"] }, stage_attempts: {}, user_gate: false,
+  }, null, 2) + "\n");
+  writeFileSync(path.join(decideRun, "request.md"), "# Request\n\nDecide.\n");
+  const candidatePrompt = buildStagePrompt(decideRun, "decide", workspace, "agent-b", {
+    outputPath: path.join(decideRun, "outputs", "decide", "agent-b.md"),
+  });
+  assert.doesNotMatch(candidatePrompt, /Decision Summary Contract|Stage Summary Contract/);
+
+  const reviewRun = path.join(workspace, ".agentmesh", "runs", "review-fallback-prompt");
+  mkdirSync(reviewRun, { recursive: true });
+  writeFileSync(path.join(reviewRun, "status.json"), JSON.stringify({
+    schema_version: 2, run_id: "review-fallback-prompt", workflow: "w-4963ede2", stages: ["review"],
+    stage_nodes: [{ id: "review", type: "review", occurrence: 1 }],
+    run_status: "awaiting_current", current_stage: "review", stage_status: { review: "planned" },
+    stage_assignments: { review: ["agent-a", "agent-b"] }, stage_attempts: {}, user_gate: false,
+  }, null, 2) + "\n");
+  writeFileSync(path.join(reviewRun, "request.md"), "# Request\n\nReview.\n");
+  const fallbackPrompt = buildStagePrompt(reviewRun, "review", workspace, "agent-b", {
+    outputPath: path.join(reviewRun, "reviews", "agent-a.md"),
+  });
+  assert.match(fallbackPrompt, /At the very end of `reviews\/agent-a\.md`/);
+  assert.doesNotMatch(fallbackPrompt, /At the very end of `reviews\/agent-b\.md`/);
 });

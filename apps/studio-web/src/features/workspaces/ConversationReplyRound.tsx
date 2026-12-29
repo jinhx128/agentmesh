@@ -6,9 +6,11 @@ import { PendingReply } from "./PendingReply.js";
 import { useReplyFocus } from "./ReplyFocus.js";
 import { memberRole, roundMembers, summaryOnlyFailure, unfinishedResults, type HistoricalRoles, type ReplyRound, type TimelineMessage } from "./reply-rounds.js";
 
-export function ConversationReplyRound({ round, member, renderMessage, statuses, followUp, activity, duration, superseded, folded, roles, messages }: {
+export function ConversationReplyRound({ round, member, renderMessage, statuses, followUp, activity, duration, superseded, folded, roles, singleMember, messages }: {
   round: ReplyRound; member: (id: string) => string; renderMessage: (m: TimelineMessage, compact: boolean, duration?: number, slots?: { beforeContent?: ReactNode; afterContent?: ReactNode }) => ReactNode;
   messages: ReadonlyMap<string, TimelineMessage>; folded: boolean; roles: HistoricalRoles; statuses: ReactNode; superseded: boolean;
+  /** A single-member conversation shows only its member name, without a role label. */
+  singleMember?: boolean;
   /** The round's activity log and terminal status, shown directly below the member name. */
   activity?: ReactNode;
   /** Waiting controls, shown after the reply at the bottom of the round. */
@@ -90,7 +92,7 @@ export function ConversationReplyRound({ round, member, renderMessage, statuses,
       </Tabs.Panel>)}
     </Tabs> : replies.length || !selected ? <>{renderBody()}</>
       // No reply yet: the member's avatar and name, with what it is doing now.
-      : <><PendingReply name={member(selected)} role={memberRole(selected, roles) || "会话成员"} primary={selected === roles.primary}>{activity}</PendingReply>{statuses}{followUp}</>)}
+      : <><PendingReply name={member(selected)} role={singleMember && !multiple ? undefined : memberRole(selected, roles) || "会话成员"} primary={selected === roles.primary}>{activity}</PendingReply>{statuses}{followUp}</>)}
     {displayDuration !== undefined && !timedInline && <p className="round-duration" title="从发送到最后一条回复的总耗时">用时 {formatElapsed(displayDuration)}</p>}
   </section>;
   if (summaryFailure) return <div className="summary-failure-entry">

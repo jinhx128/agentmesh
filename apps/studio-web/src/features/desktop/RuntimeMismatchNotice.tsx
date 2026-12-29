@@ -43,7 +43,7 @@ export function RuntimeMismatchNotice() {
   return <Modal opened onClose={() => {}} withCloseButton={false} closeOnClickOutside={false} title="后台服务版本不匹配" size="md">
     <Stack gap="sm">
       <Text size="sm">正在运行的后台服务由另一个版本的 AgentMesh 启动，当前应用无法与它安全通信。停止旧服务后，应用会自动启动新服务。</Text>
-      <Text size="sm">停止会取消 CLI 和其他窗口正在执行的工作。</Text>
+      <Text size="sm">停止会取消 CLI 的 call / run 和正在执行的会话。</Text>
       <Text size="sm" c="dimmed">{`旧服务：数据版本 ${status.owner?.dataVersion ?? "未知"}${version ? ` · 版本 ${version}` : ""}`}</Text>
       {entrypoint && <Text size="xs" c="dimmed" style={{ wordBreak: "break-all" }}>{`来源：${entrypoint}`}</Text>}
       {stopped && <Alert color="green">已停止旧后台服务，正在重新连接…</Alert>}

@@ -37,6 +37,7 @@ export function prepareContextPolicyInput(
   input: Pick<
     FlowRunInput,
     | "contextFiles"
+    | "attachmentFiles"
     | "diffFile"
     | "verificationFile"
     | "scopes"
@@ -50,6 +51,7 @@ export function prepareContextPolicyInput(
   const contextFiles = uniqueStrings([...requiredSources, ...(input.contextFiles ?? [])]);
   const fileSources = uniqueResolvedSources([
     ...contextFiles,
+    ...(input.attachmentFiles ?? []),
     ...(input.diffFile ? [input.diffFile] : []),
     ...(input.verificationFile ? [input.verificationFile] : []),
   ], cwd);

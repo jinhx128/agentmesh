@@ -7,17 +7,19 @@ import {
   markCallResult,
   selectCallResult,
 } from "@agentmesh/runtime/src/calls/history.js";
-import { optionValue, positionalArgs } from "../flags.js";
+import { readSummaryFile } from "@agentmesh/runtime/src/summary.js";
+import { hasOptionWithoutValue, optionValue, positionalArgs } from "../flags.js";
 
 export function callsMark(args: string[]): number {
   const positional = positionalArgs(args);
   const callId = positional[0];
   const status = optionValue(args, "--status");
   if (!callId || positional.length !== 1 || (status !== "accepted" && status !== "rejected")) {
-    console.error("usage: agentmesh calls mark <call-id> --status accepted|rejected [--reason <text>] [--json]");
+    console.error("usage: agentmesh calls mark <call-id> --status accepted|rejected [--reason <text>] [--summary-file <path>] [--json]");
     return 2;
   }
   const callDir = resolveCallDirectory(callId, process.cwd());
+  const summary = summaryInput(args);
   const updated = markCallResult({
     callDir,
     status,
@@ -25,34 +27,57 @@ export function callsMark(args: string[]): number {
     ...(optionValue(args, "--reason") !== undefined
       ? { reason: safeText(optionValue(args, "--reason") ?? "") }
       : {}),
+    ...summary,
   });
-  return printResult(updated.id, updated.result_status, callDir, args.includes("--json"));
+  return printResult(updated, callDir, args.includes("--json"));
 }
 
 export function callsSelect(args: string[]): number {
   const positional = positionalArgs(args);
   const callId = positional[0];
   if (!callId || positional.length !== 1) {
-    console.error("usage: agentmesh calls select <call-id> [--reason <text>] [--json]");
+    console.error("usage: agentmesh calls select <call-id> [--reason <text>] [--summary-file <path>] [--json]");
     return 2;
   }
   const callDir = resolveCallDirectory(callId, process.cwd());
+  const summary = summaryInput(args);
   const updated = selectCallResult({
     callDir,
     updatedByEntrypoint: "cli",
     ...(optionValue(args, "--reason") !== undefined
       ? { reason: safeText(optionValue(args, "--reason") ?? "") }
       : {}),
+    ...summary,
   });
-  return printResult(updated.id, updated.result_status, callDir, args.includes("--json"));
+  return printResult(updated, callDir, args.includes("--json"));
 }
 
-function printResult(callId: string, status: string, callDir: string, json: boolean): number {
+function summaryInput(args: string[]): { summaryContent?: unknown; summaryWarning?: string } {
+  const file = optionValue(args, "--summary-file");
+  if (hasOptionWithoutValue(args, "--summary-file")) {
+    return { summaryWarning: "summary file could not be read: missing path" };
+  }
+  if (file === undefined) return {};
+  if (!file) return { summaryWarning: "summary file could not be read: missing path" };
+  const parsed = readSummaryFile(path.resolve(process.cwd(), file));
+  return parsed.content !== undefined
+    ? { summaryContent: parsed.content }
+    : { summaryWarning: parsed.warning ?? "invalid summary file" };
+}
+
+function printResult(updated: ReturnType<typeof markCallResult>, callDir: string, json: boolean): number {
   if (json) {
-    console.log(JSON.stringify({ call_id: callId, result_status: status, result_events: listCallResultEvents(callDir) }, null, 2));
+    console.log(JSON.stringify({
+      call_id: updated.id,
+      result_status: updated.result_status,
+      ...(updated.summary ? { summary: updated.summary } : {}),
+      ...(updated.summary_warning ? { summary_warning: updated.summary_warning } : {}),
+      result_events: listCallResultEvents(callDir),
+    }, null, 2));
   } else {
-    console.log(`Updated call result: ${callId}`);
-    console.log(`Status: ${status}`);
+    console.log(`Updated call result: ${updated.id}`);
+    console.log(`Status: ${updated.result_status}`);
+    if (updated.summary_warning) console.log(`Summary warning: ${updated.summary_warning}`);
   }
   return 0;
 }

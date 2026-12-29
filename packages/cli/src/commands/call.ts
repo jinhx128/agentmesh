@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import { CONTEXT_LEVELS, type ContextLevel } from "@agentmesh/core";
 
 import {
@@ -12,16 +13,18 @@ import {
   assertAgentMeshWorkspace,
   completeCallRecord,
   createCallRecord,
+  updateCallPrompt,
   validateWorkspaceOutputPath,
   type CallRecordStatus,
 } from "@agentmesh/runtime/src/calls/history.js";
-import { optionValue } from "../flags.js";
+import { buildAttachmentsDocument, invocationAttachments, normalizeAttachmentSources } from "@agentmesh/runtime/src/attachments.js";
+import { optionValue, optionValues, hasOptionWithoutValue } from "../flags.js";
 import { recordCliWorkspaceActivity } from "../workspace-activity.js";
 
 export async function call(args: string[], configPath?: string): Promise<number> {
   const agentName = optionValue(args, "--agent");
   if (!agentName) {
-    console.error("usage: agentmesh call --agent <agent-id> [--prompt <text>] [--prompt-file <path>] [--output-file <path>] [--timeout-secs <n>] [--title <title>] [--comparison-group <id>] [--context full|skills|lean] [--json] [--stderr summary|full]");
+    console.error("usage: agentmesh call --agent <agent-id> [--prompt <text>] [--prompt-file <path>] [--file <path> ...] [--output-file <path>] [--timeout-secs <n>] [--title <title>] [--comparison-group <id>] [--context full|skills|lean] [--json] [--stderr summary|full]");
     return 2;
   }
   if (agentName === "current") {
@@ -52,6 +55,19 @@ export async function call(args: string[], configPath?: string): Promise<number>
   const contextLevel = requestedContext ?? agent.context_level ?? "full";
   const prompt = optionValue(args, "--prompt");
   const promptFile = optionValue(args, "--prompt-file");
+  const attachmentFiles = optionValues(args, "--file");
+  if (hasOptionWithoutValue(args, "--file")) {
+    console.error("--file requires a path");
+    return 2;
+  }
+  if (attachmentFiles.length) {
+    try {
+      normalizeAttachmentSources(attachmentFiles, process.cwd());
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error));
+      return 2;
+    }
+  }
   const created = createCallRecord({
     workspace: process.cwd(),
     cwd: process.cwd(),
@@ -65,18 +81,30 @@ export async function call(args: string[], configPath?: string): Promise<number>
       : prompt,
     comparisonGroupId: optionValue(args, "--comparison-group"),
     contextLevel,
+    attachmentFiles,
   });
   recordCliWorkspaceActivity(process.cwd());
+  let invocationPrompt = prompt, invocationPromptFile = promptFile;
+  const stagedAttachments = created.record.attachments;
+  if (stagedAttachments?.length) {
+    const base = promptFile ? readFileSync(promptFile, { encoding: "utf-8" }) : prompt ?? "";
+    const document = await buildAttachmentsDocument(stagedAttachments, created.callDir, process.cwd());
+    invocationPrompt = base.trim() ? `${base.trimEnd()}\n\n${document}` : document;
+    updateCallPrompt(created, invocationPrompt);
+    invocationPromptFile = path.join(created.callDir, "prompt.md");
+  }
+  const attachments = invocationAttachments(stagedAttachments, created.callDir);
 
   try {
     const result = await runAgentCallAsync({
       configPath,
       agentName,
-      prompt,
-      promptFile,
+      prompt: invocationPrompt,
+      promptFile: invocationPromptFile,
       outputFile,
       timeoutSecs: optionalNumber(args, "--timeout-secs"),
       contextLevel: requestedContext,
+      ...(attachments.length ? { attachments } : {}),
     });
     const stderr = providerStderr(result.stderr, stderrMode, result.exitCode !== 0, created?.record.id);
     writeCapturedOutput(json ? undefined : result.stdout, json ? undefined : stderr.text, outputFile);
@@ -100,6 +128,7 @@ export async function call(args: string[], configPath?: string): Promise<number>
         output: result.stdout ?? "",
         context_level: completed?.context_level ?? contextLevel,
         usage: completed?.usage ?? result.usage ?? null,
+        attachments: completed?.attachments ?? stagedAttachments ?? [],
         ...stderr.json,
       }));
     }
@@ -131,6 +160,7 @@ export async function call(args: string[], configPath?: string): Promise<number>
         output: output?.stdout ?? "",
         context_level: completed?.context_level ?? null,
         usage: completed?.usage ?? output?.usage ?? null,
+        attachments: completed?.attachments ?? stagedAttachments ?? [],
         ...stderr.json,
       }));
     }

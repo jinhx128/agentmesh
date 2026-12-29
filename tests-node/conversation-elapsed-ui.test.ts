@@ -189,7 +189,7 @@ test("full-size image viewing, one-line attachment permissions and grouped selec
   assert.match(css, /\.timeline-message\.is-grouped > \.timeline-message-content \{ grid-column: 1; grid-row: auto/);
   assert.match(css, /\.composer-attachment-permission-row\{flex-wrap:nowrap/);
   assert.match(css, /\.workspace-app\.is-compact-titlebar \.workspace-topbar\{[^}]*background:#fff/);
-  assert.match(css, /\.workspace-navigation\{background:#fff!important/);
+  assert.match(css, /\.workspace-navigation\{background:var\(--studio-n-1\)!important/);
   assert.match(css, /\.workspace-settings-page \.settings-sidebar\{[^}]*background:#fff/);
   assert.match(css, /\.workspace-settings-page \.settings-main\{[^}]*background:#fff/);
   const composer = readFileSync("apps/studio-web/src/features/workspaces/AttachmentComposer.tsx", "utf8");
@@ -245,4 +245,23 @@ test("returning to background pages refreshes their data and hides stale errors"
   const scroll = readFileSync("apps/studio-web/src/features/workspaces/ConversationScrollArea.tsx", "utf8");
   assert.match(scroll, /new ResizeObserver/);
   assert.match(scroll, /tocNav\.current/);
+});
+
+test("a single-member conversation shows only the member name without a role label", async () => {
+  const { ConversationReplyRound: ReplyRound } = await import("../apps/studio-web/src/features/workspaces/ConversationReplyRound.js");
+  const root = { id: "root", createdAt: new Date().toISOString(), attempts: [], deliveries: [], addressedParticipantIds: ["a"] } as any;
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ReplyRound, {
+    round: { id: "root", root, replies: [], executions: [] }, member: () => "gpt-6.2-sol", renderMessage: () => null,
+    messages: new Map([["root", root]]), folded: true, roles: { primary: "a" }, singleMember: true, statuses: null, superseded: false,
+    activity: React.createElement("div", { className: "round-activity" }, "PROGRESS") })));
+  assert.match(html, /<strong[^>]*>gpt-6\.2-sol<\/strong>/);
+  assert.doesNotMatch(html, /timeline-message-role|会话成员|主 Agent/);
+
+  const { ConversationTimeline } = await import("../apps/studio-web/src/features/workspaces/ConversationTimeline.js");
+  const conversation: any = { id: "c", participants: [{ id: "a", name: "OpenCode Deepseek Flash High" }], primaryParticipantId: "a", primaryRevision: 0, state: "active", revision: 1, transport: { queue: { frozen: false } } };
+  const reply = { id: "reply", sequence: 2, senderParticipantId: "a", text: "你好哇！", status: "succeeded", addressedParticipantIds: ["a"], createdAt: new Date().toISOString(), primaryRevision: 0 };
+  const messageHtml = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationTimeline, { conversation, messages: [reply],
+    onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {} } as any)));
+  assert.match(messageHtml, /<strong title="OpenCode Deepseek Flash High">OpenCode Deepseek Flash High<\/strong>/);
+  assert.doesNotMatch(messageHtml, /timeline-message-role|会话成员|主 Agent/);
 });

@@ -55,6 +55,7 @@ export interface StudioCallSummary {
   redaction_state: string;
   redactions_applied: string[];
   related_files: string[];
+  attachments?: Array<{ name?: string; path?: string; mime_type?: string; size?: number; sha256?: string }>;
   related_run_ids: string[];
   related_call_ids: string[];
   tokens_in: number | null;

@@ -56,11 +56,13 @@ async function bounded<T>(operation: Promise<T>, timeoutMs: number): Promise<T> 
 /** Owns the loopback HTTP server. Business routes run within this same owner. */
 export async function runRuntimeService(options: RunRuntimeServiceOptions = {}): Promise<RuntimeServiceHandle> {
   const idleTimeoutMs = positiveDuration(options.idleTimeoutMs ?? 5 * 60_000, "idle timeout");
+  const idleShutdownGraceMs = positiveDuration(options.idleShutdownGraceMs ?? 3_000, "idle shutdown grace");
   const drainTimeoutMs = positiveDuration(options.drainTimeoutMs ?? 10_000, "drain timeout");
   const directory = runtimeDirectory(options.directory, true), directoryIdentity = lstatSync(directory);
   const record = await claimOwner(directory);
   const clients = new Map<string, ClientLease>();
   let activeRequests = 0, lastActivity = performance.now(), stopping = false;
+  let activityGeneration = 0, idleShutdownAt: number | undefined;
   let preparing: Promise<void> | undefined, closing: Promise<void> | undefined;
   let idleTimer: NodeJS.Timeout | undefined;
   let resolveClosed!: () => void;
@@ -164,6 +166,22 @@ export async function runRuntimeService(options: RunRuntimeServiceOptions = {}):
       } catch { reply(response, 503, { error: "Runtime drain failed; owner retained." }); }
       return;
     }
+    if (route === `${PREFIX}/idle-shutdown` && method === "POST") {
+      if (scope === "read") { reply(response, 403, { error: "Service capability required." }); return; }
+      if (stopping) { reply(response, 200, { armed: false, reason: "stopping" }); return; }
+      purgeLeases();
+      if (clients.size || activeRequests) { reply(response, 200, { armed: false, reason: "busy" }); return; }
+      const generation = activityGeneration;
+      let safe = false;
+      try { safe = await (options.canIdle?.() ?? true); } catch {}
+      purgeLeases();
+      if (!safe || clients.size || activeRequests || stopping || generation !== activityGeneration) {
+        reply(response, 200, { armed: false, reason: "busy" }); return;
+      }
+      idleShutdownAt = performance.now() + idleShutdownGraceMs;
+      reply(response, 200, { armed: true, graceMs: idleShutdownGraceMs });
+      return;
+    }
     const leaseRoute = /^\/api\/v1\/service\/clients\/([0-9a-f-]{36})(\/heartbeat)?$/.exec(route);
     if (route === `${PREFIX}/clients` || leaseRoute) {
       if (scope !== "service") { reply(response, 403, { error: "Service capability required." }); return; }
@@ -178,6 +196,8 @@ export async function runRuntimeService(options: RunRuntimeServiceOptions = {}):
         const clientId = randomUUID(), leaseToken = randomBytes(32).toString("hex");
         clients.set(clientId, { token: leaseToken, ttlMs, expiresAt: performance.now() + ttlMs });
         lastActivity = performance.now();
+        activityGeneration++;
+        idleShutdownAt = undefined;
         reply(response, 201, { clientId, leaseToken, ttlMs }); return;
       }
       if (leaseRoute && (method === "DELETE" && !leaseRoute[2] || method === "POST" && leaseRoute[2])) {
@@ -209,6 +229,8 @@ export async function runRuntimeService(options: RunRuntimeServiceOptions = {}):
     activeRequests++;
     const finished = responseFinished(response);
     lastActivity = performance.now();
+    activityGeneration++;
+    idleShutdownAt = undefined;
     try {
       const handled = await options.handler?.(request, response, Object.freeze(context));
       if (!handled && !response.writableEnded) reply(response, 404, { error: "Unknown runtime route." });
@@ -244,14 +266,18 @@ export async function runRuntimeService(options: RunRuntimeServiceOptions = {}):
     checkingIdle = true;
     void (async () => {
       purgeLeases();
-      if (clients.size || activeRequests || performance.now() - lastActivity < idleTimeoutMs) return;
+      const now = performance.now();
+      const due = idleShutdownAt !== undefined ? now >= idleShutdownAt : now - lastActivity >= idleTimeoutMs;
+      if (clients.size || activeRequests || !due) return;
       let safe = false;
       try { safe = await (options.canIdle?.() ?? true); } catch { return; }
       // Recheck after the async work/unknown-execution guard: a client may have
-      // registered or started business work while canIdle was pending.
+      // registered or started business work, cancelling a pending idle shutdown.
       purgeLeases();
-      if (safe && !clients.size && !activeRequests && performance.now() - lastActivity >= idleTimeoutMs && !stopping) await close();
+      const recheck = performance.now();
+      const stillDue = idleShutdownAt !== undefined ? recheck >= idleShutdownAt : recheck - lastActivity >= idleTimeoutMs;
+      if (safe && !clients.size && !activeRequests && stillDue && !stopping) await close();
     })().catch(() => {}).finally(() => { checkingIdle = false; });
-  }, Math.max(10, Math.min(1000, idleTimeoutMs / 3)));
+  }, Math.max(10, Math.min(1000, idleTimeoutMs / 3, idleShutdownGraceMs / 3)));
   return { endpoint: endpointFor(record, "service"), closed, close };
 }

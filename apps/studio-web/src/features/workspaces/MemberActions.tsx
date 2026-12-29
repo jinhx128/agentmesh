@@ -131,8 +131,9 @@ export function MemberActions({ conversation, client, onCommand }: {
 }) {
     const [selected, setSelected] = useState<string>();
     const enabled = conversation.participants.filter(p => p.enabled);
+    const hasPrimaryChoice = enabled.length > 1;
     return <><div className="member-roster" role="group" aria-label="会话成员">{enabled.map(member => {
-        const isPrimary = member.id === conversation.primaryParticipantId;
+        const isPrimary = hasPrimaryChoice && member.id === conversation.primaryParticipantId;
         const label = isPrimary ? member.name + " · 主 Agent" : member.name;
         return <Tooltip key={member.id} label={label} position="bottom" withArrow multiline
             classNames={{ tooltip: "member-name-tooltip" }} events={{ hover: true, focus: true, touch: false }} disabled={!!selected}>

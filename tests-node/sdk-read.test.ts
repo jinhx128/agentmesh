@@ -442,6 +442,20 @@ test("read SDK projects only safe reviewer session summaries for a run", () => {
         }],
         decide: [],
       },
+      stage_summaries: {
+        review: [{
+          version: 1,
+          task: "审查改动",
+          outcome: "发现 1 个问题",
+          process: "核对 diff",
+          source: "stage",
+          generated_at: "2026-05-16T00:00:05.000Z",
+          source_ref: "reviews/a-reviewer.md",
+          node_id: "review",
+          agent_id: "a-reviewer",
+        }],
+      },
+      stage_summary_warnings: { decide: "stage summary is not extracted yet" },
     },
   );
 
@@ -487,6 +501,20 @@ test("read SDK projects only safe reviewer session summaries for a run", () => {
     JSON.stringify(detail.summary.reviewer_sessions),
     /provider-session-must-not-project|provider_session_id|native|registry_key/i,
   );
+  assert.deepEqual(detail.summary.stage_summaries?.review, [{
+    version: 1,
+    task: "审查改动",
+    outcome: "发现 1 个问题",
+    process: "核对 diff",
+    source: "stage",
+    generated_at: "2026-05-16T00:00:05.000Z",
+    source_ref: "reviews/a-reviewer.md",
+    node_id: "review",
+    agent_id: "a-reviewer",
+  }]);
+  assert.deepEqual(detail.summary.stage_summary_warnings, {
+    decide: "stage summary is not extracted yet",
+  });
 });
 
 test("read SDK paginates runs and events while keeping artifact content out of indexes", () => {

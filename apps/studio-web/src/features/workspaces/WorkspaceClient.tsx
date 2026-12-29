@@ -107,9 +107,23 @@ export function includeConversationWorkspaces(opened: Set<string> | null, availa
     return changed ? next : opened;
 }
 
+export function WorkspaceStartupScreen({ reconnecting = false, macTitlebar = false }: {
+    reconnecting?: boolean;
+    macTitlebar?: boolean;
+}) {
+    return <div className="studio-startup-screen" role="status" aria-live="polite" data-studio-section="workspace-startup" data-tauri-drag-region={macTitlebar || undefined}>
+        <main className="studio-startup-card">
+            <h1>正在启动 AgentMesh</h1>
+            <p>{reconnecting ? "正在重新连接本地服务，请稍候…" : "正在准备本地服务，请稍候…"}</p>
+            <div className="studio-startup-bar" aria-hidden="true" />
+        </main>
+    </div>;
+}
+
 export function WorkspaceClient() {
     const client = useMemo(() => createStudioApiClient(), []);
     const [workspaces, setWorkspaces] = useState<WorkspaceMeta[]>([]), [workspaceId, setWorkspaceId] = useState("");
+    const [connectedOnce, setConnectedOnce] = useState(false);
     const [conversations, setConversations] = useState<SidebarConversation[]>([]), [selected, setSelected] = useState("");
     const [openedWorkspaces, setOpenedWorkspaces] = useState<Set<string> | null>(() => readOpenedWorkspaces());
     const [unread, setUnread] = useState<ReadonlyMap<string, number>>(() => new Map());
@@ -221,6 +235,7 @@ export function WorkspaceClient() {
             if (active) {
                 const available = value.workspaces.filter(w => w.enabled !== false);
                 setWorkspaces(available);
+                setConnectedOnce(true);
                 setError(errorAfterRuntimeRecovery);
             }
         }).catch(failure => { if (active) {
@@ -684,6 +699,9 @@ export function WorkspaceClient() {
         {localProgress && <Alert color="blue">{localProgress}</Alert>}
         {revisionDrafts[draftKey] ? <MessageRevisionComposer active={homeActive} onCoordinationChange={changeCoordination} onAutoParticipationChange={changeAutoParticipation} updatingCoordination={busy} key={`revision:${draftKey}:${revisionDrafts[draftKey]!.message.id}`} client={client} conversation={current} draft={revisionDrafts[draftKey]!} onDraft={draft => setRevisionDrafts(value => value[draftKey]?.message.id === draft.message.id ? { ...value, [draftKey]: draft } : value)} onCancel={() => setRevisionDrafts(value => ({ ...value, [draftKey]: undefined }))} onDone={() => { setRevisionDrafts(value => ({ ...value, [draftKey]: undefined })); setRefreshVersion(value => value + 1); setMessageScrollVersion(value => value + 1); }} onRefresh={() => setRefreshVersion(value => value + 1)}/> : <ConversationComposer active={homeActive} onPermissionCommand={perform} key={draftKey} client={client} conversation={current} text={drafts[draftKey] ?? ""} onText={text => setDrafts(value => ({ ...value, [draftKey]: text }))} options={composerOptions[draftKey] ?? { attachmentIds: [] }} onOptions={options => setComposerOptions(value => ({ ...value, [draftKey]: { ...(value[draftKey] ?? { attachmentIds: [] }), ...options } }))} busy={busy} onUploadBusy={setComposerUploading} onCoordinationChange={changeCoordination} onAutoParticipationChange={changeAutoParticipation} onControl={kind => perform({ kind })} reconnecting={reconnecting} retryMessageId={selectedReceipt && typeof selectedReceipt !== "string" && selectedReceipt.canRetry && selectedReceipt.nextAction !== "check_binding" ? selectedReceipt.messageId : undefined} onSubmit={send}/>}
       </Stack></ReplyDisplayPreference></ReplyFocusProvider> : selected ? <ConversationPending title={conversations.find(item => item.id === selected && item.workspaceId === workspaceId)?.title} reconnecting={reconnecting} error={error}/> : createView;
+    if (!connectedOnce && (!error || reconnecting)) {
+        return <WorkspaceStartupScreen reconnecting={!!error} macTitlebar={macTitlebar} />;
+    }
     return <><DesktopQuitDialog /><ConversationQuitDialog /><WorkspaceView topbarTitle={topbarTitle} topbarInfo={compactTitlebar && !!current && current.state !== "deleted"} onOpenInfo={() => setInfoOpen(true)} workspaces={workspaces.filter(w => openedWorkspaces?.has(w.id))} recordsUpdateAvailable={activityUpdatePending(latestActivityMs, activitySeenMs)} settingsUpdateAvailable={settingsUpdateAvailable || !!initialCli?.installations.some(row => row.update_available)} workspaceId={workspaceId} conversations={conversations} unread={unread} tools={tools} selected={selected} recordsOpen={recordsOpen} settingsOpen={settings} onWorkspace={id => { setWorkspaceId(id); setCreating(false); }} onDeleteConversation={target => setDeleteTarget({ workspaceId: target.workspaceId, conversationId: target.id, title: target.title })} onRemoveWorkspace={target => setRemoveTarget({ id: target.id, label: target.label, path: target.path })} onSelect={(id, scope) => { resumeAfterOpen(); markWorkspaceOpened(scope ?? workspaceId); if (scope)
         setWorkspaceId(scope); setSelected(id); setCreating(false); setSettings(false); setRecordsOpen(false);
         window.dispatchEvent(new CustomEvent("agentmesh:conversation-opened", { detail: { workspaceId: scope ?? workspaceId, conversationId: id } })); }} onCreate={scope => void startCreate(scope)} onHome={() => { setRecordsOpen(false); setSettings(false); }} onRecords={() => { setSettings(false); if (recordsOpen) return; setRecordsOpen(true); void (records === undefined ? showRecords() : refreshRecords()); }} onSettings={() => { if (settings) setSettings(false); else { setSettingsInitialTab("general"); setSettings(true); } setRecordsOpen(false); }} busy={busy} error={error} inlineConnection={!settings && !recordsOpen && !creating && !!selected} panelFocus={attachmentFocus} panelKey={current && !creating ? JSON.stringify([current.workspaceId, current.id, current.executionRootId]) : undefined} panel={!creating && current ? (onOpenFile, active) => <WorkspaceFilesPanel client={client} conversation={current} active={active} connectionVersion={connectionVersion} onConnectionError={failure => { interrupted.current = true; setError(errorText(failure)); }} focusAttachment={attachmentFocus} focusPath={workspaceFileFocus} onAttachmentOpened={() => setAttachmentFocus(undefined)} onOpenFile={onOpenFile} onReference={id => { setComposerOptions(value => { const before = value[draftKey] ?? { attachmentIds: [] }; return { ...value, [draftKey]: { ...before, attachmentIds: [...new Set([...before.attachmentIds, id])] } }; }); setRefreshVersion(v => v + 1); }}/> : undefined}>

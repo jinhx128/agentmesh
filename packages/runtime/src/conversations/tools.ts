@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { detectSupportedProviderClis } from "../adapters/provider-cli-diagnostics.js";
 import { discoverAdapterModels } from "../adapters/models.js";
 import { resolveProviderTool } from "../adapters/provider-tools.js";
@@ -49,11 +51,30 @@ export function conversationToolModels(toolId: string): ConversationToolModels {
 const OPENCODE_CATALOG_POLLS = 10;
 const OPENCODE_CATALOG_POLL_MS = 300;
 
+function probeOpenCodeCatalog(command: string): Array<Record<string, unknown>> | undefined {
+  const helper = fileURLToPath(new URL("./opencode-probe.js", import.meta.url));
+  if (!existsSync(helper)) return undefined;
+  const result = spawnSync(process.execPath, [helper, command], {
+    encoding: "utf8", timeout: 15_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true,
+    env: buildAgentProcessEnv(undefined, { adapterId: "opencode-cli" }),
+  });
+  if (result.status !== 0) return undefined;
+  try {
+    const payload = JSON.parse(result.stdout ?? "") as { models?: unknown };
+    return Array.isArray(payload.models) ? payload.models as Array<Record<string, unknown>> : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Read metadata only. Never invoke a model or infer support from another model. */
-export function conversationReasoningEfforts(toolId: string, command: string, models: string[], run = (args: string[]) => {
-  const result = spawnSync(command, args, { encoding: "utf8", timeout: 15000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: buildAgentProcessEnv(undefined, { adapterId: toolId }) });
-  return { status: result.status, stdout: result.stdout ?? "" };
+export function conversationReasoningEfforts(toolId: string, command: string, models: string[], injectedRun?: (args: string[]) => {
+  status: number | null; stdout: string;
 }, sleep = (ms: number) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }): { modelReasoningEfforts: Record<string, string[]>; diagnostic?: string } {
+  const run = injectedRun ?? ((args: string[]) => {
+    const result = spawnSync(command, args, { encoding: "utf8", timeout: 15000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: buildAgentProcessEnv(undefined, { adapterId: toolId }) });
+    return { status: result.status, stdout: result.stdout ?? "" };
+  });
   const efforts = Object.fromEntries(models.map(model => [model, ["none"]]));
   const unavailable = () => ({ modelReasoningEfforts: efforts, diagnostic: "思考强度目录读取失败，请刷新工具目录后重试。" });
   const add = (model: string, values: unknown[]) => {
@@ -90,35 +111,41 @@ export function conversationReasoningEfforts(toolId: string, command: string, mo
       };
       const hasVariants = (catalog: Array<Record<string, unknown>> | undefined) =>
         Array.isArray(catalog) && catalog.some(model => model && Array.isArray(model.variants) && model.variants.length > 0);
-      let models = readCatalog(run(["api", "GET", "/api/model"]));
-      if (models && (models.length === 0 || !hasVariants(models))) {
-        // OpenCode only activates provider catalogs after a location has a session,
-        // so a fresh service reports no models or models without variants. Create
-        // a transient probe session, read the same catalog the CLI uses, then
-        // remove the probe.
-        const created = run(["api", "POST", "/api/session", "--data", JSON.stringify({ title: "agentmesh-model-catalog-probe" })]);
-        let probeId: string | undefined;
-        try {
-          const payload = created.status === 0 ? JSON.parse(created.stdout) as { data?: { id?: unknown } } : undefined;
-          probeId = typeof payload?.data?.id === "string" ? payload.data.id : undefined;
-        } catch { probeId = undefined; }
-        if (probeId) {
+      let catalog: Array<Record<string, unknown>> | undefined;
+      if (!injectedRun) {
+        // Use a bounded private server instead of the CLI's background service.
+        catalog = probeOpenCodeCatalog(command);
+      } else {
+        catalog = readCatalog(run(["api", "GET", "/api/model"]));
+        if (catalog && (catalog.length === 0 || !hasVariants(catalog))) {
+          // OpenCode only activates provider catalogs after a location has a session,
+          // so a fresh service reports no models or models without variants. Create
+          // a transient probe session, read the same catalog the CLI uses, then
+          // remove the probe.
+          const created = run(["api", "POST", "/api/session", "--data", JSON.stringify({ title: "agentmesh-model-catalog-probe" })]);
+          let probeId: string | undefined;
           try {
-            // The session only starts the activation; the provider catalog lands a few
-            // hundred milliseconds later. Re-read until variants appear, or a bounded
-            // number of attempts passes, instead of trusting the first read.
-            for (let attempt = 0; attempt < OPENCODE_CATALOG_POLLS; attempt++) {
-              if (attempt) sleep(OPENCODE_CATALOG_POLL_MS);
-              const next = readCatalog(run(["api", "GET", "/api/model"]));
-              if (next) models = next;
-              if (hasVariants(next)) break;
+            const payload = created.status === 0 ? JSON.parse(created.stdout) as { data?: { id?: unknown } } : undefined;
+            probeId = typeof payload?.data?.id === "string" ? payload.data.id : undefined;
+          } catch { probeId = undefined; }
+          if (probeId) {
+            try {
+              // The session only starts the activation; the provider catalog lands a few
+              // hundred milliseconds later. Re-read until variants appear, or a bounded
+              // number of attempts passes, instead of trusting the first read.
+              for (let attempt = 0; attempt < OPENCODE_CATALOG_POLLS; attempt++) {
+                if (attempt) sleep(OPENCODE_CATALOG_POLL_MS);
+                const next = readCatalog(run(["api", "GET", "/api/model"]));
+                if (next) catalog = next;
+                if (hasVariants(next)) break;
+              }
             }
+            finally { run(["api", "DELETE", `/api/session/${encodeURIComponent(probeId)}`]); }
           }
-          finally { run(["api", "DELETE", `/api/session/${encodeURIComponent(probeId)}`]); }
         }
       }
-      if (!models) return unavailable();
-      for (const model of models) {
+      if (!catalog) return unavailable();
+      for (const model of catalog) {
         if (!model || model.enabled !== true || !Array.isArray(model.variants)) continue;
         add(`${model.providerID}/${model.id}`, model.variants.map((variant: { id?: unknown } | null) => variant?.id));
       }

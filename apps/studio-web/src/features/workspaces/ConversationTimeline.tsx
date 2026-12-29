@@ -62,6 +62,7 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
   const [commandError, setCommandError] = useState<string>();
   const actionsReady = messageActionsReady(conversation), resumableId = firstResumableMessageId(conversation, messages);
   const member = (id: string) => conversation.participants.find(p => p.id === id)?.name ?? "已退出成员";
+  const singleMember = conversation.participants.filter(participant => participant.enabled !== false).length <= 1;
   const allMessages = [...new Map([...(conversation.transport?.messages ?? []), ...messages].map(message => [message.id, message])).values()];
   const rejectedByExecution = new Map<string, Message[]>();
   for (const source of allMessages) for (const delivery of source.deliveries ?? []) {
@@ -180,6 +181,10 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     // The coordinator writes a public update whenever it delegates; label it so it is not mistaken for the answer.
     const progressNote = !!execution && execution.ownerParticipantId === message.senderParticipantId && !message.delegationId
       && execution.delegations.length > 0 && message.id !== execution.resultMessageId;
+    const roleText = message.senderParticipantId
+      ? [singleMember && !compact ? "" : memberRole(message.senderParticipantId, roles) || "会话成员", progressNote ? "进度说明" : ""].filter(Boolean).join(" · ")
+      : recipientLabel;
+    const headerRole = [roleText, message.disposition === "redirected" ? "已明确改投" : ""].filter(Boolean).join(" · ");
     const editableMessageId = conversation.messageRevisionStatus?.editable?.messageId;
     const canRevise = !!onEdit && conversation.capabilities?.messageRevisions && editableMessageId === message.id
       && !message.senderParticipantId && !message.internal && !message.supersededBy && message.status !== "unknown";
@@ -191,7 +196,7 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     const executePlan = !old && planExecutionCommand(conversation, message, rounds.get(message.id));
     const article = <article key={message.id} className={`timeline-message${compact ? " is-grouped" : ""} ${message.senderParticipantId ? "is-agent" : "is-user"}`} data-message-id={message.id}>
       {!compact && <><span className={`timeline-avatar ${message.senderParticipantId && message.senderParticipantId === roles.primary ? "is-primary" : ""}`} aria-hidden="true">{message.senderParticipantId ? name.slice(0, 1) : "你"}</span>
-      <div className="timeline-message-header">{message.senderParticipantId && <strong title={name}>{name}</strong>}<span className="timeline-message-role" title={message.senderParticipantId ? undefined : recipientLabel}>{message.senderParticipantId ? `${memberRole(message.senderParticipantId, roles) || "会话成员"}${progressNote ? " · 进度说明" : ""}` : recipientLabel}{message.disposition === "redirected" ? " · 已明确改投" : ""}</span></div></>}
+      <div className="timeline-message-header">{message.senderParticipantId && <strong title={name}>{name}</strong>}{headerRole && <span className="timeline-message-role" title={message.senderParticipantId ? undefined : recipientLabel}>{headerRole}</span>}</div></>}
       <div className="timeline-message-content">
         {slots?.beforeContent}
         {progressNote && <span className="message-revision-label">进度说明</span>}
@@ -259,7 +264,7 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     const lastActivity = ((conversation as { turns?: { messageId?: string; state?: string; lastActivityAt?: string }[] }).turns ?? [])
       .filter(turn => turn.messageId === round.id && ["starting", "running"].includes(turn.state ?? "") && turn.lastActivityAt)
       .map(turn => turn.lastActivityAt!).sort().at(-1);
-    return <ConversationReplyRound key={`round:${round.id}`} round={round} messages={lookup} folded={folded} roles={historicalRoles(round.root, conversation)} member={member} renderMessage={renderMessage}
+    return <ConversationReplyRound key={`round:${round.id}`} round={round} messages={lookup} folded={folded} roles={historicalRoles(round.root, conversation)} singleMember={singleMember} member={member} renderMessage={renderMessage}
       statuses={statuses} followUp={followUp} activity={merged || summaryFailure ? undefined : activity(round.id, progress.has(round.id) ? <MessageProgress {...progress.get(round.id)!} lastActivity={lastActivity}/> : undefined, true, progress.has(round.id))} duration={progress.has(round.id) ? undefined : roundDuration(round, lookup, waitStart(round.id, round.root?.createdAt))} superseded={roundSuperseded}/>;
   });
   return <div className="conversation-timeline" role="log" aria-label="当前会话全部成员的统一消息记录">
@@ -283,7 +288,7 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
           const turn = turns.find(item => item.messageId === message.id && item.participantId === participantId);
           const attempt = message.attempts?.find(item => item.id === turn?.id) as { startedAt?: string | null; claimedAt?: string } | undefined;
           const lastActivity = turn?.lastActivityAt ?? attempt?.startedAt ?? attempt?.claimedAt ?? null;
-          return <PendingReply key={`${id}:${participantId}`} name={member(participantId)} role={memberRole(participantId, roles) || "会话成员"} primary={participantId === roles.primary}>
+          return <PendingReply key={`${id}:${participantId}`} name={member(participantId)} role={singleMember ? undefined : memberRole(participantId, roles) || "会话成员"} primary={participantId === roles.primary}>
             {activity(id, <MessageProgress label={label} showLabel since={props.since} lastActivity={lastActivity}/>, index === 0, true)}
           </PendingReply>;
         });

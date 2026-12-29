@@ -5,10 +5,10 @@ import type { TimelineMessage } from "./reply-rounds.js";
  * Where a member's reply will appear: the same avatar and name as the reply, with what the member is
  * doing right now (children: the log toggle and progress) in place of the reply text.
  */
-export function PendingReply({ name, role, primary, children }: { name: string; role: string; primary?: boolean; children?: ReactNode }) {
+export function PendingReply({ name, role, primary, children }: { name: string; role?: string; primary?: boolean; children?: ReactNode }) {
   return <div className="timeline-message is-agent is-pending" aria-label={`${name} 的回复`}>
     <span className={`timeline-avatar${primary ? " is-primary" : ""}`} aria-hidden="true">{name.slice(0, 1)}</span>
-    <div className="timeline-message-header"><strong title={name}>{name}</strong><span className="timeline-message-role">{role}</span></div>
+    <div className="timeline-message-header"><strong title={name}>{name}</strong>{role && <span className="timeline-message-role">{role}</span>}</div>
     <div className="timeline-message-content">{children}</div>
   </div>;
 }

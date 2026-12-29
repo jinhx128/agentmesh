@@ -1,12 +1,13 @@
-import { ActionIcon, Alert, Badge, Button, Group, Loader, Modal, SegmentedControl, Stack, Text, TextInput } from "@mantine/core";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { ActionIcon, Alert, Badge, Button, Drawer, Group, Loader, Modal, SegmentedControl, Stack, Text, TextInput } from "@mantine/core";
+import { Fragment, createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { StudioApiClient } from "../../api/client.js";
 import { normalizeStudioApiError } from "../../api/client.js";
 import { deleteStudioCall, loadStudioCallDetail, type StudioCallDetail, type StudioCallSummary } from "../../api/calls.js";
+import { loadStudioCatalog } from "../../api/catalog.js";
 import { deleteStudioRun, loadStudioArtifactPreview, loadStudioRunDetail, type StudioRunDetail, type StudioRunEvent, type StudioRunSummary } from "../../api/runs.js";
 import { renderMarkdownBlocks } from "../../app/markdown.js";
 import { parse as parseToml } from "smol-toml";
-import { workflowStageLabel } from "../../app/stages.js";
+import { workflowStageDescription, workflowStageLabel } from "../../app/stages.js";
 import { callErrorKindLabel, callResultStatusLabel, callStatusLabel, releaseVerdictLabel, runStatusLabel } from "../../app/status-labels.js";
 import { formatLocalDate, formatLocalDateTime, formatLocalTime } from "../../app/time.js";
 import { ChevronIcon, RefreshIcon, TrashIcon } from "./WorkspaceIcons.js";
@@ -66,14 +67,31 @@ interface ModernCallRecord {
   comparison_group_id?: string | null; output_path?: string | null; redaction_state?: string; redactions_applied?: string[]; heartbeat_at?: string | null;
   prompt_ref?: { path?: string; sha256?: string | null } | null; output_ref?: { path?: string; sha256?: string | null } | null;
   related_files?: string[]; related_run_ids?: string[]; related_call_ids?: string[];
+  attachments?: Array<{ name?: string; path?: string; mime_type?: string; size?: number; sha256?: string }>;
+  summary?: ModernActivitySummary; summary_warning?: string;
+}
+interface ModernActivitySummary {
+  version?: number; task?: string; outcome?: string; process?: string;
+  source?: string; generated_at?: string; source_ref?: string | null; node_id?: string; agent_id?: string | null;
+}
+interface ModernStageTiming { duration_ms?: number; attempt_count?: number; started_at?: string; completed_at?: string; failed_at?: string; exit_code?: number | null }
+interface ModernStageAttempt {
+  lane_id?: string; primary_agent?: string; actual_agent?: string; attempt?: number; lane_attempt?: number;
+  status?: string; started_at?: string; completed_at?: string; exit_code?: number | null;
+  usage?: { input_total?: number | null; output_total?: number | null; cache_read?: number | null; source?: string };
 }
 interface ModernRunStatus {
-  run_status?: string; current_stage?: string; title?: string; created_at?: string; updated_at?: string;
+  run_status?: string; current_stage?: string; title?: string; workflow?: string; created_at?: string; updated_at?: string;
   stages?: string[]; stage_nodes?: Array<{ id?: string; type?: string; occurrence?: number }>; stage_status?: Record<string, string>;
-  stage_timing?: Record<string, { duration_ms?: number; attempt_count?: number }>;
-  stage_assignments?: Record<string, string[]>; user_gate?: boolean;
+  stage_timing?: Record<string, ModernStageTiming>;
+  stage_assignments?: Record<string, string[]>;
+  stage_attempts?: Record<string, ModernStageAttempt[]>; user_gate?: boolean;
   release_verdict?: { value?: string | null; diagnostic?: string | null } | null;
   usage_summary?: { recorded_attempts?: number; measured_attempts?: number; input_total?: number | null; output_total?: number | null; input_coverage?: string; output_coverage?: string };
+  attachments?: Array<{ name?: string; path?: string; mime_type?: string; size?: number; sha256?: string }>;
+  summary?: ModernActivitySummary; summary_warning?: string;
+  stage_summaries?: Record<string, ModernActivitySummary[]>;
+  stage_summary_warnings?: Record<string, string>;
 }
 const promptSources: Record<string, string> = { inline: "直接输入", stdin: "标准输入", file: "文件", generated: "自动生成", unknown: "未知" };
 export function promptSourceLabel(value: string | undefined): string {
@@ -88,6 +106,18 @@ function usageLabel(value: ModernRunStatus["usage_summary"]): string {
   if (!value || value.measured_attempts === 0) return "未知";
   if (value.input_coverage !== "complete" || value.input_total == null || value.output_total == null) return `部分覆盖（${value.measured_attempts}/${value.recorded_attempts ?? 0} 次记录）`;
   return tokenUsageLabel(value.input_total, value.output_total);
+}
+
+type RunTokenFacts = { input?: number; output?: number; note?: string; partial?: boolean };
+
+/** Run token facts follow the Call summary: separate compact 输入/输出 values with exact totals in the title. */
+function runUsageTokenFacts(value: ModernRunStatus["usage_summary"]): RunTokenFacts | undefined {
+  if (!value) return undefined;
+  if (value.measured_attempts === 0) return { note: "未知" };
+  if (value.input_coverage !== "complete" || value.input_total == null || value.output_total == null) {
+    return { note: `部分覆盖（${value.measured_attempts}/${value.recorded_attempts ?? 0} 次记录）`, partial: true };
+  }
+  return { input: value.input_total, output: value.output_total };
 }
 
 export interface RunArtifactItem { key: string; name: string; path: string; kind: string; stage?: string; agent?: string }
@@ -242,6 +272,11 @@ function formatDurationMs(value: number | null | undefined): string {
 
 function listText(values: string[] | undefined): string {
   return Array.isArray(values) ? values.filter(value => typeof value === "string" && value).join("、") : "";
+}
+
+function attachmentNames(values: Array<{ name?: string }> | undefined): string[] | undefined {
+  const names = (values ?? []).map(item => typeof item?.name === "string" ? item.name : "").filter(Boolean);
+  return names.length ? names : undefined;
 }
 
 function textBytes(value: string): number {
@@ -496,26 +531,56 @@ export function WorkspaceActivityRecords({ client, records, loading = false, err
   </div>;
 }
 
+/** Loading/error states keep the same title/status headline as CallSummary and RunSummary, so the first paint never jumps into the loaded layout. */
+function PendingSummary({ record, action }: { record: ActivityRecordView; action?: ReactNode }) {
+  const title = recordTitle(record), status = recordStatus(record, record.outcome?.status);
+  const statusText = recordStatusLabel(record.kind, status), tone = statusTone(status);
+  if (record.kind === "call") return <section className="call-summary">
+    <dl className="call-summary-headline">
+      <div className="call-summary-title"><dt>标题</dt><dd title={title}>{title || "—"}</dd></div>
+      <div className="call-summary-actions">
+        <div className="call-summary-status"><dt>状态</dt><dd title={statusText} data-tone={tone}>{statusText}</dd></div>
+        {action}
+      </div>
+    </dl>
+  </section>;
+  return <section className="run-summary">
+    <dl className="run-summary-headline">
+      <div className="run-summary-title"><dt>标题</dt><dd title={title}>{title || "—"}</dd></div>
+      <div className="run-summary-actions">
+        <div className="run-summary-status"><dt>运行状态</dt><dd title={statusText} data-tone={tone}>{statusText}</dd></div>
+        {action}
+      </div>
+    </dl>
+  </section>;
+}
+
 export function ActivityRecordDetail({ client, record, state, onOpenConversation }: {
   client: StudioApiClient;
   record: ActivityRecordView;
   state: DetailState;
   onOpenConversation: (workspaceId: string, conversationId: string) => void;
 }) {
+  const conversationAction = record.conversationId
+    ? <Button size="compact-xs" variant="light" onClick={() => onOpenConversation(record.workspaceId, record.conversationId!)}>关联会话</Button>
+    : undefined;
+  const catalog = useDetailCatalog(client);
   return <aside className="workspace-record-detail-column" aria-label="运行记录详情">
-    {(record.kind !== "call" || record.conversationId) && <header>
-      <div>
-        {record.kind !== "call" && <Text className="workspace-record-detail-title">{recordTitle(record)}</Text>}
+    <DetailCatalogContext.Provider value={catalog}>
+      <div className="workspace-record-detail-body">
+        {state.status === "loading" && <>
+          <PendingSummary record={record} action={conversationAction}/>
+          <Group className="workspace-record-detail-loading"><Loader size="sm"/><Text size="sm">读取详情…</Text></Group>
+        </>}
+        {state.status === "error" && <>
+          <PendingSummary record={record} action={conversationAction}/>
+          <Alert color="red">{state.message}</Alert>
+        </>}
+        {state.status === "ready" && state.call && <LegacyCallDetail detail={state.call} action={conversationAction}/>}
+        {state.status === "ready" && state.run && <LegacyRunDetail client={client} detail={state.run} action={conversationAction}/>}
+        {state.status === "ready" && state.modern && <ModernRecordDetail client={client} record={record} detail={state.modern} action={conversationAction}/>}
       </div>
-      {record.conversationId && <Button size="compact-xs" variant="light" onClick={() => onOpenConversation(record.workspaceId, record.conversationId!)}>关联会话</Button>}
-    </header>}
-    <div className="workspace-record-detail-body">
-      {state.status === "loading" && <Group className="workspace-record-detail-loading"><Loader size="sm"/><Text size="sm">读取详情…</Text></Group>}
-      {state.status === "error" && <Alert color="red">{state.message}</Alert>}
-      {state.status === "ready" && state.call && <LegacyCallDetail detail={state.call}/>}
-      {state.status === "ready" && state.run && <LegacyRunDetail client={client} detail={state.run}/>}
-      {state.status === "ready" && state.modern && <ModernRecordDetail client={client} record={record} detail={state.modern}/>}
-    </div>
+    </DetailCatalogContext.Provider>
   </aside>;
 }
 
@@ -534,19 +599,14 @@ function tokenTone(value: string): MetricTone {
   return "info";
 }
 
-function MetricGrid({ items }: { items: MetricItem[] }) {
-  const visible = items.filter(([, value]) => typeof value === "string" && value.length > 0);
-  if (!visible.length) return null;
-  return <dl className="workspace-record-metrics">{visible.map(([label, value, span, tone, nowrap]) => <div key={label} data-tone={tone} className={nowrap ? "is-nowrap" : undefined} style={span && span > 1 ? { gridColumn: `span ${span}` } : undefined}><dt>{label}</dt><dd title={value} data-tone={tone}>{value}</dd></div>)}</dl>;
-}
-
 type CallSummaryProps = {
   title: string;
   statusText: string;
   statusTone: StatusTone;
   agent: string;
+  cliTool?: string;
   model: string;
-  cwd: string;
+  workspace: string;
   startedAt: string;
   completedAt: string;
   duration: string;
@@ -555,23 +615,30 @@ type CallSummaryProps = {
   tokensIn?: number | null;
   tokensOut?: number | null;
   error?: { text: string; tone: MetricTone };
+  overviewRows?: Array<{ label: string; text: string }>;
+  overviewBadge?: string;
+  action?: ReactNode;
   more: MetricItem[];
 };
 
-function CallSummary({ title, statusText, statusTone, agent, model, cwd, startedAt, completedAt, duration, resultStatus, resultStatusTone, tokensIn, tokensOut, error, more }: CallSummaryProps) {
+function CallSummary({ title, statusText, statusTone, agent, cliTool, model, workspace, startedAt, completedAt, duration, resultStatus, resultStatusTone, tokensIn, tokensOut, error, overviewRows, overviewBadge, action, more }: CallSummaryProps) {
   const value = (text: string | undefined) => text?.trim() || "—";
   const tokenText = (count: number | null | undefined) => count == null ? "—" : `${formatTokens(count)} Token`;
   const tokenTitle = (count: number | null | undefined) => count == null ? undefined : tokenNumber.format(count);
   return <section className="call-summary">
     <dl className="call-summary-headline">
       <div className="call-summary-title"><dt>标题</dt><dd title={title}>{value(title)}</dd></div>
-      <div className="call-summary-status"><dt>状态</dt><dd title={statusText} data-tone={statusTone}>{statusText}</dd></div>
+      <div className="call-summary-actions">
+        <div className="call-summary-status"><dt>状态</dt><dd title={statusText} data-tone={statusTone}>{statusText}</dd></div>
+        {action}
+      </div>
     </dl>
     <div className="call-summary-facts">
       <dl className="call-summary-row">
         <div><dt>Agent</dt><dd>{value(agent)}</dd></div>
+        <div><dt>CLI 工具</dt><dd>{value(cliTool)}</dd></div>
         <div className="is-model"><dt>模型</dt><dd>{value(model)}</dd></div>
-        <div className="is-wide"><dt>执行目录</dt><dd title={cwd || undefined}>{value(cwd)}</dd></div>
+        <div className="is-wide"><dt>工作空间</dt><dd title={workspace || undefined}>{value(workspace)}</dd></div>
         <div><dt>结果处理</dt><dd data-tone={resultStatusTone}>{value(resultStatus)}</dd></div>
       </dl>
       <dl className="call-summary-row">
@@ -582,6 +649,7 @@ function CallSummary({ title, statusText, statusTone, agent, model, cwd, started
         <div><dt>输出</dt><dd title={tokenTitle(tokensOut)}>{tokenText(tokensOut)}</dd></div>
         <div className="call-summary-more-slot"><CallSummaryMore items={more}/></div>
       </dl>
+      {overviewRows && <DetailBrief ariaLabel="调用概览" rows={overviewRows} badge={overviewBadge}/>}
     </div>
     {error?.text && <dl className="call-summary-error" role="alert"><div><dt>错误</dt><dd title={error.text} data-tone={error.tone}>{error.text}</dd></div></dl>}
   </section>;
@@ -613,6 +681,608 @@ function CallSummaryMore({ items }: { items: MetricItem[] }) {
         </div>)}
       </dl>
     </div>
+  </div>;
+}
+
+function stageNodeLabel(node: { id: string; type: string }): string {
+  const baseLabel = workflowStageLabel(node.type);
+  const suffix = /^(.+)_(\d+)$/.exec(node.id);
+  return suffix && node.id !== node.type ? `${baseLabel} · 第 ${suffix[2]} 次` : baseLabel;
+}
+
+type DetailBriefProps = { ariaLabel: string; rows: Array<{ label: string; text: string }>; title?: string; badge?: string; panel?: boolean };
+
+function DetailBrief({ ariaLabel, rows, title, badge, panel }: DetailBriefProps) {
+  if (!rows.length) return null;
+  return <section className={`wsc-run-brief${panel ? " is-panel" : ""}`} aria-label={ariaLabel}>
+    {title || badge ? <div className={`wsc-run-brief-head${panel || (!title && badge) ? " is-panel" : ""}`}>
+      {title ? <h3>{title}</h3> : null}
+      {badge ? <span className="wsc-run-brief-badge">{badge}</span> : null}
+    </div> : null}
+    <dl className="wsc-run-brief-rows">
+      {rows.map(row => <div key={row.label}><dt>{row.label}</dt><dd title={row.text}>{row.text}</dd></div>)}
+    </dl>
+  </section>;
+}
+
+function summaryRows(summary: ModernActivitySummary | undefined, outcomeLabel: string): Array<{ label: string; text: string }> | undefined {
+  if (!summary || summary.version !== 1) return undefined;
+  const task = typeof summary.task === "string" ? summary.task.trim() : "";
+  const outcome = typeof summary.outcome === "string" ? summary.outcome.trim() : "";
+  if (!task || !outcome) return undefined;
+  const process = typeof summary.process === "string" ? summary.process.trim() : "";
+  return [
+    { label: "任务", text: task },
+    { label: outcomeLabel, text: outcome },
+    ...(process ? [{ label: "过程", text: process }] : []),
+  ];
+}
+
+function validStageSummaries(value: unknown): ModernActivitySummary[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap(item => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return [];
+    const summary = item as Record<string, unknown>;
+    if (summary.version !== 1 || summary.source !== "stage") return [];
+    const task = typeof summary.task === "string" ? summary.task.trim() : "";
+    const outcome = typeof summary.outcome === "string" ? summary.outcome.trim() : "";
+    if (!task || task.length > 100 || !outcome || outcome.length > 300) return [];
+    const processValue = summary.process;
+    if (processValue !== undefined && typeof processValue !== "string") return [];
+    const process = typeof processValue === "string" ? processValue.trim() : "";
+    if (process.length > 200) return [];
+    const agentValue = summary.agent_id;
+    if (agentValue !== undefined && agentValue !== null && typeof agentValue !== "string") return [];
+    const agentId = typeof agentValue === "string" ? agentValue.trim() : "";
+    return [{ version: 1, task, outcome, process, source: "stage", ...(agentId ? { agent_id: agentId } : {}) }];
+  });
+}
+
+export function formatAgentLabel(agentId: string, labels: Record<string, string> = {}): string {
+  const label = labels[agentId]?.trim();
+  return label && label !== agentId ? label : agentId;
+}
+
+export function formatAgentDisplayName(agentId: string, labels: Record<string, string> = {}): string {
+  const label = formatAgentLabel(agentId, labels);
+  return label !== agentId ? `${label} (${agentId})` : agentId;
+}
+
+export function formatWorkflowDisplayName(workflowId: string | undefined, names: Record<string, string> = {}): string {
+  return workflowId ? names[workflowId]?.trim() ?? "" : "";
+}
+
+function formatStageAgents(value: string, labels: Record<string, string> = {}): string {
+  return value.split("、").map(part => part.trim()).filter(Boolean).map(agentId => formatAgentDisplayName(agentId, labels)).join("、");
+}
+
+type DetailCatalog = { agents: Record<string, string>; workflows: Record<string, string> };
+const DetailCatalogContext = createContext<DetailCatalog>({ agents: {}, workflows: {} });
+
+function useDetailCatalog(client: StudioApiClient): DetailCatalog {
+  const [catalog, setCatalog] = useState<DetailCatalog>({ agents: {}, workflows: {} });
+  useEffect(() => {
+    let live = true;
+    void loadStudioCatalog(client).then(value => {
+      if (!live) return;
+      const agents: Record<string, string> = {}, workflows: Record<string, string> = {};
+      for (const agent of value.agents) if (agent.id && agent.label) agents[agent.id] = agent.label;
+      for (const workflow of value.workflows) if (workflow.workflowId && workflow.name) workflows[workflow.workflowId] = workflow.name;
+      setCatalog({ agents, workflows });
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [client]);
+  return catalog;
+}
+
+type RunSummaryProps = {
+  title: string;
+  statusText: string;
+  statusTone: StatusTone;
+  progress?: RunProgress;
+  currentStage?: string;
+  nextStage?: string;
+  workspace?: string;
+  userGate?: boolean;
+  verdict?: { text: string; tone: MetricTone; title?: string };
+  createdAt?: string;
+  updatedAt?: string;
+  tokens?: RunTokenFacts;
+  action?: ReactNode;
+  overviewRows?: Array<{ label: string; text: string }>;
+  more: MetricItem[];
+};
+
+/** Run headline mirrors CallSummary: identity and outcome first, execution facts second, metadata in More. */
+function RunSummary({ title, statusText, statusTone: tone, progress, currentStage, nextStage, workspace, userGate, verdict, createdAt, updatedAt, tokens, action, overviewRows, more }: RunSummaryProps) {
+  const percent = progress && progress.total > 0 ? Math.min(100, Math.round(progress.completed / progress.total * 100)) : 0;
+  const hasPrimary = !!progress?.text || !!currentStage || !!nextStage || !!workspace || !!userGate || !!verdict;
+  const hasSecondary = !!createdAt || !!updatedAt || !!tokens?.note || tokens?.input !== undefined || tokens?.output !== undefined || more.some(([, value]) => typeof value === "string" && value.length > 0);
+  return <section className="run-summary">
+    <dl className="run-summary-headline">
+      <div className="run-summary-title"><dt>标题</dt><dd title={title || undefined}>{title || "—"}</dd></div>
+      <div className="run-summary-actions">
+        <div className="run-summary-status"><dt>运行状态</dt><dd title={statusText} data-tone={tone}>{statusText}</dd></div>
+        {action}
+      </div>
+    </dl>
+    <div className="run-summary-facts">
+      {hasPrimary && <dl className="run-facts-row">
+        {currentStage && <div><dt>当前阶段</dt><dd title={currentStage}>{currentStage}</dd></div>}
+        {nextStage && <div><dt>下一阶段</dt><dd title={nextStage} data-tone={nextStage === "无" ? "muted" : undefined}>{nextStage}</dd></div>}
+        {userGate && <div><dt>用户门禁</dt><dd data-tone="info">启用</dd></div>}
+        {verdict && <div><dt>发布结论</dt><dd title={verdict.title ?? verdict.text} data-tone={verdict.tone}>{verdict.text}</dd></div>}
+        {progress?.text && <div className="run-summary-progress"><dt>阶段进度</dt><dd title={progress.text} data-tone={progress.tone}>{progress.text}<span className="run-progress-track" aria-hidden="true"><span style={{ width: `${percent}%` }}/></span></dd></div>}
+        {workspace && <div><dt>工作空间</dt><dd title={workspace}>{workspace}</dd></div>}
+      </dl>}
+      {hasSecondary && <dl className="run-facts-row run-facts-meta">
+        {createdAt && <div><dt>创建</dt><dd>{createdAt}</dd></div>}
+        {updatedAt && <div><dt>更新</dt><dd>{updatedAt}</dd></div>}
+        {tokens?.input !== undefined && <div><dt>输入</dt><dd title={tokenNumber.format(tokens.input)}>{formatTokens(tokens.input)} Token</dd></div>}
+        {tokens?.output !== undefined && <div><dt>输出</dt><dd title={tokenNumber.format(tokens.output)}>{formatTokens(tokens.output)} Token</dd></div>}
+        {tokens?.note && <div><dt>Token</dt><dd data-tone={tokens.partial ? "warning" : "muted"}>{tokens.note}</dd></div>}
+        <div className="run-summary-more-slot"><CallSummaryMore items={more}/></div>
+      </dl>}
+      {overviewRows && <DetailBrief panel ariaLabel="运行概览" rows={overviewRows}/>}
+    </div>
+  </section>;
+}
+
+function stageStatusGlyph(status: string): string {
+  if (status === "completed") return "✓";
+  if (status === "failed" || status === "timed_out") return "✕";
+  if (status === "running") return "●";
+  if (status === "needs_decision" || status === "handoff_ready") return "!";
+  if (status === "skipped") return "–";
+  return "○";
+}
+
+function defaultStageSelection(nodes: Array<{ id: string; type: string }>, stageStatus?: Record<string, string>): string | undefined {
+  const active = nodes.find(node => ["running", "failed", "timed_out", "needs_decision", "handoff_ready"].includes(stageStatus?.[node.id] ?? ""));
+  if (active) return active.id;
+  const incomplete = nodes.find(node => stageStatus?.[node.id] !== "completed");
+  if (incomplete) return incomplete.id;
+  return nodes[nodes.length - 1]?.id;
+}
+
+type StageView = {
+  id: string; label: string; purpose: string; summaries: ModernActivitySummary[]; state: string; tone: StatusTone; timing?: ModernStageTiming; attempts: ModernStageAttempt[];
+  agents: string; agentCount: number; attemptCount: number; showsSummaryAuthors: boolean; missingSummaryCount: number; startedAt?: string; endedAt?: string; durationText: string;
+  artifacts: RunArtifactItem[]; events: StudioRunEvent[]; recentEvents: StudioRunEvent[];
+};
+
+type RunArtifactLoader = (item: RunArtifactItem) => Promise<{ content: string; truncated?: boolean; path?: string; size?: number }>;
+
+type StageArtifactPreviewState = {
+  status: "loading" | "ready" | "error";
+  key: string;
+  item: RunArtifactItem;
+  content?: string;
+  truncated?: boolean;
+  path?: string;
+  size?: number;
+  message?: string;
+};
+
+type RunSectionNavigation = {
+  openArtifact: (key: string) => void;
+  openLogs: () => void;
+  artifactTarget?: { key: string; seq: number };
+};
+
+const RunSectionNavigationContext = createContext<RunSectionNavigation | undefined>(undefined);
+
+function StageArtifactDrawer({ state, stageArtifacts, stageLabel, onSelect, onClose, onOpenAll }: {
+  state: StageArtifactPreviewState | null;
+  stageArtifacts: RunArtifactItem[];
+  stageLabel: string;
+  onSelect: (item: RunArtifactItem) => void;
+  onClose: () => void;
+  onOpenAll?: (item: RunArtifactItem) => void;
+}) {
+  const item = state?.item;
+  const { agents: agentLabels } = useContext(DetailCatalogContext);
+  const caption = item ? [artifactCaption(item, agentLabels), state?.path ?? item.path, state?.truncated ? "已截断" : ""].filter(Boolean).join(" · ") : "";
+  return <Drawer
+    opened={!!state}
+    onClose={onClose}
+    position="right"
+    size="min(880px, 100vw)"
+    withCloseButton={false}
+    padding={0}
+    zIndex={300}
+    classNames={{ content: "stage-artifact-drawer-content", body: "stage-artifact-drawer-body-slot", overlay: "stage-artifact-drawer-overlay" }}
+  >
+    {state && item && <div className="stage-artifact-drawer">
+      <header className="stage-artifact-drawer-head">
+        <div className="stage-artifact-drawer-title">
+          <strong title={item.name}>{item.name}</strong>
+          <span title={caption}>{caption}</span>
+        </div>
+        <button type="button" className="stage-artifact-drawer-close" onClick={onClose} aria-label="关闭产物预览">关闭</button>
+      </header>
+      {stageArtifacts.length > 1 && <div className="stage-artifact-drawer-switch" role="group" aria-label="同阶段产物">
+        {stageArtifacts.map(artifact => <button
+          type="button"
+          key={artifact.key}
+          className={artifact.key === state.key ? "is-active" : ""}
+          aria-pressed={artifact.key === state.key}
+          title={artifact.path}
+          onClick={() => onSelect(artifact)}
+        >{artifact.name}</button>)}
+      </div>}
+      <div className="stage-artifact-drawer-body">
+        {state.status === "loading" && <div className="wsc-stage-artifact-state"><Loader size="xs"/><span>读取产物…</span></div>}
+        {state.status === "error" && <div className="wsc-stage-artifact-state is-error" role="alert">
+          <span>{state.message ?? "无法读取该产物。"}</span>
+          <button type="button" className="wsc-stage-link-button" onClick={() => onSelect(item)}>重试</button>
+        </div>}
+        {state.status === "ready" && <ArtifactBlock bare title={item.name} path={state.path ?? item.path} content={state.content ?? ""} truncated={state.truncated} emptyText="产物为空。" size={state.size}/>}
+      </div>
+      {onOpenAll && <footer className="stage-artifact-drawer-foot">
+        <span className="stage-artifact-drawer-stage">{stageLabel}</span>
+        <button type="button" className="stage-artifact-drawer-open-all" onClick={() => onOpenAll(item)}>在全部产物中查看</button>
+      </footer>}
+    </div>}
+  </Drawer>;
+}
+
+function RunStageList({ nodes, stageStatus, stageTiming, stageAssignments, stageAttempts, stageSummaries, artifacts, events, loadArtifact }: {
+  nodes: Array<{ id: string; type: string }>;
+  stageStatus?: Record<string, string>;
+  stageTiming?: Record<string, ModernStageTiming>;
+  stageAssignments?: Record<string, string[]>;
+  stageAttempts?: Record<string, ModernStageAttempt[]>;
+  stageSummaries?: Record<string, ModernActivitySummary[]>;
+  artifacts?: RunArtifactItem[];
+  events?: StudioRunEvent[];
+  loadArtifact?: RunArtifactLoader;
+}) {
+  const id = useId();
+  const { agents: agentLabels } = useContext(DetailCatalogContext);
+  const nav = useContext(RunSectionNavigationContext);
+  const nodeKey = nodes.map(node => node.id).join("|");
+  const [selectedId, setSelectedId] = useState<string | undefined>(() => defaultStageSelection(nodes, stageStatus) ?? nodes[0]?.id);
+  const stageTabs = useRef(new Map<string, HTMLButtonElement>());
+  const artifactRequest = useRef(0);
+  const [artifactPreview, setArtifactPreview] = useState<StageArtifactPreviewState | null>(null);
+  useEffect(() => {
+    setSelectedId(current => current && nodes.some(node => node.id === current) ? current : defaultStageSelection(nodes, stageStatus) ?? nodes[0]?.id);
+  }, [nodeKey]);
+  useEffect(() => {
+    artifactRequest.current += 1;
+    setArtifactPreview(null);
+  }, [selectedId, nodeKey]);
+  const openArtifactPreview = async (item: RunArtifactItem) => {
+    if (!loadArtifact) return;
+    if (artifactPreview?.key === item.key && artifactPreview.status !== "error") return;
+    const request = ++artifactRequest.current;
+    setArtifactPreview({ status: "loading", key: item.key, item });
+    try {
+      const result = await loadArtifact(item);
+      if (artifactRequest.current !== request) return;
+      setArtifactPreview({ status: "ready", key: item.key, item, content: result.content, truncated: result.truncated, path: result.path, size: result.size });
+    } catch (error) {
+      if (artifactRequest.current !== request) return;
+      setArtifactPreview({ status: "error", key: item.key, item, message: normalizeStudioApiError(error).message || "无法读取该产物。" });
+    }
+  };
+  const closeArtifactPreview = () => {
+    artifactRequest.current += 1;
+    setArtifactPreview(null);
+  };
+  useEffect(() => {
+    if (!selectedId) return;
+    stageTabs.current.get(selectedId)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [selectedId, nodeKey]);
+  const views: StageView[] = nodes.map(node => {
+    const state = stageStatus?.[node.id] ?? "pending";
+    const timing = stageTiming?.[node.id];
+    const attempts = stageAttempts?.[node.id] ?? [];
+    const agentList = stageAssignments?.[node.id];
+    const attemptAgents = attempts.map(attempt => attempt.actual_agent || attempt.primary_agent || attempt.lane_id).filter((value): value is string => typeof value === "string" && value.length > 0);
+    const agents = listText(agentList) || [...new Set(attemptAgents)].join("、");
+    const agentCount = Array.isArray(agentList) ? agentList.length : attempts.length;
+    const attemptCount = attempts.length > 0 ? attempts.length : (timing?.attempt_count ?? 0);
+    const endedAt = timing?.completed_at ?? timing?.failed_at;
+    const label = stageNodeLabel(node);
+    const suffix = node.id.startsWith(`${node.type}_`) ? Number(node.id.slice(node.type.length + 1)) : 1;
+    const occurrence = Number.isInteger(suffix) && suffix > 0 ? suffix : 1;
+    const purpose = workflowStageDescription(node.type, occurrence);
+    const summaries = validStageSummaries(stageSummaries?.[node.id]);
+    const expectedAgentCount = Array.isArray(agentList) && agentList.length > 0
+      ? new Set(agentList).size
+      : new Set(attempts.filter(attempt => attempt.status === "completed")
+        .map(attempt => attempt.actual_agent || attempt.primary_agent || attempt.lane_id)
+        .filter((value): value is string => typeof value === "string" && value.length > 0)).size;
+    const showsSummaryAuthors = (node.type === "review" || node.type === "verify") && expectedAgentCount > 1;
+    const missingSummaryCount = showsSummaryAuthors ? Math.max(0, expectedAgentCount - summaries.length) : 0;
+    const stageEvents = (events ?? []).filter(event => event.stage === node.id)
+      .sort((left, right) => (right.timestamp ?? "").localeCompare(left.timestamp ?? ""));
+    return {
+      id: node.id, label, purpose, summaries, state, tone: statusTone(state), timing, attempts, agents, agentCount, attemptCount,
+      showsSummaryAuthors, missingSummaryCount,
+      startedAt: timing?.started_at, endedAt, durationText: timing?.duration_ms === undefined ? "" : formatDurationMs(timing.duration_ms),
+      artifacts: (artifacts ?? []).filter(item => item.stage === node.id),
+      events: stageEvents, recentEvents: stageEvents.slice(0, 3),
+    };
+  });
+  const selectedView = views.find(view => view.id === selectedId) ?? views[0];
+  if (!views.length) return null;
+  const selectStage = (stageId: string, focus = false) => {
+    setSelectedId(stageId);
+    const button = stageTabs.current.get(stageId);
+    if (focus) button?.focus();
+    button?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  };
+  const onStageKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
+    let next: number | undefined;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") next = (index + 1) % views.length;
+    else if (event.key === "ArrowLeft" || event.key === "ArrowUp") next = (index - 1 + views.length) % views.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = views.length - 1;
+    if (next === undefined) return;
+    event.preventDefault();
+    selectStage(views[next].id, true);
+  };
+  const drawerOpen = !!artifactPreview;
+  return <>
+    <div className="wsc-stage-flow-wrap">
+      <div className="wsc-stage-flow-scroll">
+        <div className="wsc-stage-flow" role="tablist" aria-label="运行阶段" aria-orientation="horizontal">
+          {views.map((view, index) => {
+            const selected = view.id === selectedView?.id;
+            const buttonId = `${id}-stage-tab-${index}`;
+            const panelId = `${id}-stage-panel-${index}`;
+            const metaParts = [
+              view.attemptCount > 1 ? `${view.attemptCount} 次尝试` : "",
+              view.artifacts.length ? `${view.artifacts.length} 个产物` : "暂无产物",
+            ].filter(Boolean);
+            return <Fragment key={view.id}>
+              {index > 0 && <span className="wsc-stage-flow-link" data-link={views[index - 1]?.state === "completed" ? "done" : "pending"} aria-hidden="true"/>}
+              <button
+                type="button"
+                role="tab"
+                id={buttonId}
+                aria-selected={selected}
+                aria-controls={panelId}
+                aria-current={view.state === "running" ? "step" : undefined}
+                tabIndex={selected ? 0 : -1}
+                data-stage-id={view.id}
+                data-status={view.state}
+                className={`wsc-stage-flow-node${selected ? " is-selected" : ""}`}
+                data-tone={view.tone}
+                ref={element => {
+                  if (element) stageTabs.current.set(view.id, element);
+                  else stageTabs.current.delete(view.id);
+                }}
+                onClick={() => selectStage(view.id)}
+                onKeyDown={event => onStageKeyDown(event, index)}
+              >
+                <span className="wsc-stage-flow-top">
+                  <span className="wsc-stage-flow-heading">
+                    <span className="wsc-stage-flow-state" data-tone={view.tone}>
+                      <span className="wsc-stage-flow-glyph" aria-hidden="true">{stageStatusGlyph(view.state)}</span>{stageStatusLabel(view.state)}
+                    </span>
+                    <strong className="wsc-stage-flow-name" title={view.label}>{view.label}</strong>
+                  </span>
+                  {view.durationText && <span className="wsc-stage-flow-duration">{view.durationText}</span>}
+                </span>
+                <span className="wsc-stage-flow-meta" title={[view.label, ...metaParts].join(" · ")}>
+                  {metaParts.join(" · ")}
+                </span>
+              </button>
+            </Fragment>;
+          })}
+        </div>
+      </div>
+      {views.map((view, index) => {
+        const started = view.startedAt ? formatLocalTime(view.startedAt) : "";
+        const ended = view.endedAt ? formatLocalTime(view.endedAt) : "";
+        const timeRange = started && ended ? `${started} – ${ended}` : started || ended;
+        const timeTitle = [view.startedAt, view.endedAt].filter(Boolean).map(value => formatLocalDateTime(value!)).join(" – ");
+        const agentNames = formatStageAgents(view.agents, agentLabels);
+        return <div
+          key={view.id}
+          className="wsc-stage-detail"
+          role="tabpanel"
+          id={`${id}-stage-panel-${index}`}
+          aria-labelledby={`${id}-stage-tab-${index}`}
+          data-stage-id={view.id}
+          hidden={view.id !== selectedView?.id}
+        >
+          <div className="wsc-stage-detail-head">
+            <div className="wsc-stage-detail-title">
+              <span className="run-stage-status" data-tone={view.tone}><span className="run-stage-dot" aria-hidden="true"/>{stageStatusLabel(view.state)}</span>
+              <strong>{view.label}</strong>
+            </div>
+            {view.durationText && <span className="wsc-stage-detail-duration">{view.durationText}</span>}
+          </div>
+          {view.summaries.length > 0 ? <div className="wsc-stage-summary-list">
+            {view.summaries.map((summary, summaryIndex) => <div className="wsc-stage-summary" key={`${summary.agent_id ?? "stage"}:${summaryIndex}`}>
+              {(view.summaries.length > 1 || view.showsSummaryAuthors) && summary.agent_id && <span className="wsc-stage-summary-agent">{formatAgentDisplayName(summary.agent_id, agentLabels)}</span>}
+              <dl className="wsc-stage-summary-rows">
+                {summary.task && <div><dt>任务</dt><dd>{summary.task}</dd></div>}
+                {summary.outcome && <div><dt>结果</dt><dd>{summary.outcome}</dd></div>}
+                {summary.process && <div><dt>过程</dt><dd>{summary.process}</dd></div>}
+              </dl>
+            </div>)}
+          </div> : view.purpose && <p className="wsc-stage-detail-purpose">{view.purpose}</p>}
+          {view.missingSummaryCount > 0 && <p className="wsc-stage-summary-missing">另有 {view.missingSummaryCount} 个执行方暂无摘要</p>}
+          {(view.agents || view.attemptCount > 1 || view.attempts.length > 1 || timeRange) && <div className="run-stage-meta wsc-stage-meta-line">
+            {view.agents && <span title={view.agents}><em>执行方</em>{agentNames}</span>}
+            {(view.attemptCount > 1 || view.attempts.length > 1) && <span><em>尝试</em>{Math.max(view.attemptCount, view.attempts.length)} 次</span>}
+            {timeRange && <span title={timeTitle}><em>时间</em>{timeRange}</span>}
+          </div>}
+          {view.artifacts.length > 0 && <div className="wsc-stage-section wsc-stage-artifacts">
+            <div className="wsc-stage-section-head"><h4>阶段产物</h4><span>{view.artifacts.length} 个</span></div>
+            <div className="wsc-stage-artifact-list">
+              {view.artifacts.map(item => loadArtifact
+                ? <button
+                  type="button"
+                  className={`wsc-stage-artifact-card${artifactPreview?.key === item.key ? " is-active" : ""}`}
+                  key={item.key}
+                  title={`查看产物 ${item.path}`}
+                  aria-haspopup="dialog"
+                  aria-expanded={drawerOpen && artifactPreview?.key === item.key}
+                  onClick={() => void openArtifactPreview(item)}
+                >
+                  <span className="wsc-stage-artifact-icon" aria-hidden="true"/>
+                  <span className="wsc-stage-artifact-name">{item.name}</span>
+                  <span className="wsc-stage-artifact-open" aria-hidden="true">↗</span>
+                </button>
+                : <span className="wsc-stage-artifact-card is-static" key={item.key} title={item.path}>
+                  <span className="wsc-stage-artifact-icon" aria-hidden="true"/>
+                  <span className="wsc-stage-artifact-name">{item.name}</span>
+                </span>)}
+            </div>
+          </div>}
+          {(view.attempts.length > 0 || view.events.length > 0) && <div className="wsc-stage-disclosures">
+            {view.attempts.length > 0 && <RunDisclosure title="执行记录" meta={`${view.attempts.length} 次`} defaultOpen>
+              <div className="run-stage-attempts">
+                {view.attempts.map((attempt, attemptIndex) => {
+                  const agent = attempt.actual_agent || attempt.primary_agent || attempt.lane_id || "—";
+                  const startedAt = attempt.started_at ? Date.parse(attempt.started_at) : NaN;
+                  const completedAt = attempt.completed_at ? Date.parse(attempt.completed_at) : NaN;
+                  const duration = Number.isFinite(startedAt) && Number.isFinite(completedAt) ? completedAt - startedAt : undefined;
+                  const inputTotal = attempt.usage?.input_total;
+                  const outputTotal = attempt.usage?.output_total;
+                  const usageText = typeof inputTotal === "number" && typeof outputTotal === "number"
+                    ? `输入 ${formatTokens(inputTotal)} Token · 输出 ${formatTokens(outputTotal)} Token`
+                    : "";
+                  return <div className="run-stage-attempt" key={attempt.lane_id ? `${attempt.lane_id}:${attempt.attempt ?? attemptIndex}` : attemptIndex}>
+                    <code className="run-stage-attempt-agent" title={agent}>{formatAgentDisplayName(agent, agentLabels)}</code>
+                    {attempt.status && <span className="run-stage-attempt-state" data-tone={statusTone(attempt.status)}>{stageStatusLabel(attempt.status)}</span>}
+                    {attempt.attempt && attempt.attempt > 1 && <span>第 {attempt.attempt} 次尝试</span>}
+                    {duration !== undefined && duration >= 0 && <span className="run-stage-attempt-time">{formatDurationMs(duration)}</span>}
+                    {attempt.exit_code !== null && attempt.exit_code !== undefined && <span>退出码 {attempt.exit_code}</span>}
+                    {usageText && <span className="run-stage-attempt-usage">{usageText}</span>}
+                  </div>;
+                })}
+              </div>
+            </RunDisclosure>}
+            {view.events.length > 0 && <RunDisclosure title="阶段事件" meta={`${view.events.length} 条`} defaultOpen>
+              <div className="wsc-stage-events">
+                {view.recentEvents.map((event, eventIndex) => <div className="wsc-stage-event" key={`${event.timestamp ?? "event"}:${eventIndex}`}>
+                  {event.timestamp && <span className="wsc-stage-event-time">{formatLocalTime(event.timestamp)}</span>}
+                  <code className="wsc-stage-event-name">{event.event ?? "event"}</code>
+                  {event.agent && <span className="wsc-stage-event-agent">{formatAgentDisplayName(event.agent, agentLabels)}</span>}
+                </div>)}
+                {(view.events.length > view.recentEvents.length || nav) && <div className="wsc-stage-events-foot">
+                  {view.events.length > view.recentEvents.length && <span className="wsc-stage-events-more">另有 {view.events.length - view.recentEvents.length} 条</span>}
+                  {nav && <button type="button" className="wsc-stage-link-button" onClick={() => nav.openLogs()}>查看日志</button>}
+                </div>}
+              </div>
+            </RunDisclosure>}
+          </div>}
+        </div>;
+      })}
+    </div>
+    <StageArtifactDrawer
+      state={artifactPreview}
+      stageArtifacts={selectedView?.artifacts ?? []}
+      stageLabel={selectedView?.label ?? ""}
+      onSelect={item => void openArtifactPreview(item)}
+      onClose={closeArtifactPreview}
+      onOpenAll={nav ? item => { closeArtifactPreview(); nav.openArtifact(item.key); } : undefined}
+    />
+  </>;
+}
+function RunDisclosure({ title, meta, defaultOpen = false, children }: { title: string; meta?: string; defaultOpen?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(defaultOpen);
+  return <div className="run-disclosure">
+    <button type="button" className="run-disclosure-toggle" aria-expanded={open} onClick={() => setOpen(value => !value)}>
+      <span className="run-disclosure-chevron" aria-hidden="true"/>
+      <span>{title}</span>
+      {meta && <span className="run-disclosure-meta">{meta}</span>}
+    </button>
+    <div className="run-disclosure-body" hidden={!open}>{children}</div>
+  </div>;
+}
+
+function RunDiagnostics({ stdout, stderr, stdoutEmpty, stderrEmpty, events, eventsEmpty }: {
+  stdout?: { text: string; truncated?: boolean; size?: number };
+  stderr?: { text: string; truncated?: boolean; size?: number };
+  stdoutEmpty: string;
+  stderrEmpty: string;
+  events: StudioRunEvent[];
+  eventsEmpty: string;
+}) {
+  const stdoutText = stdout?.text ?? "", stderrText = stderr?.text ?? "";
+  const eventMeta = events.length ? `${events.length} 条` : undefined;
+  return <div className="run-diagnostics-list">
+    <RunDisclosure title="事件" meta={eventMeta} defaultOpen>
+      <EventList events={events} emptyText={eventsEmpty}/>
+    </RunDisclosure>
+    <RunDisclosure title="标准输出 stdout" meta={stdoutText ? formatByteSize(stdout?.size ?? textBytes(stdoutText)) : undefined} defaultOpen>
+      <ArtifactBlock bare title="stdout" content={stdoutText} truncated={stdout?.truncated} present={!!stdoutText} emptyText={stdoutEmpty} size={stdout?.size}/>
+    </RunDisclosure>
+    <RunDisclosure title="错误输出 stderr" meta={stderrText ? formatByteSize(stderr?.size ?? textBytes(stderrText)) : undefined} defaultOpen>
+      <ArtifactBlock bare title="stderr" content={stderrText} truncated={stderr?.truncated} present={!!stderrText} error log emptyText={stderrEmpty} size={stderr?.size}/>
+    </RunDisclosure>
+  </div>;
+}
+
+type RunDetailTab = { key: "artifacts" | "stages" | "logs"; label: string; meta?: string; panel: ReactNode };
+
+function RunDetailTabs({ tabs }: { tabs: RunDetailTab[] }) {
+  const id = useId();
+  const [activeKey, setActiveKey] = useState<RunDetailTab["key"]>(() => tabs[0]?.key ?? "artifacts");
+  const [artifactTarget, setArtifactTarget] = useState<{ key: string; seq: number } | undefined>();
+  const artifactSeq = useRef(0);
+  const active = tabs.find(tab => tab.key === activeKey) ?? tabs[0];
+  const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const openArtifact = useCallback((key: string) => {
+    artifactSeq.current += 1;
+    setArtifactTarget({ key, seq: artifactSeq.current });
+    setActiveKey("artifacts");
+  }, []);
+  const openLogs = useCallback(() => setActiveKey("logs"), []);
+  const navigation = useMemo<RunSectionNavigation>(() => ({ openArtifact, openLogs, artifactTarget }), [openArtifact, openLogs, artifactTarget]);
+  if (!active) return null;
+  const focusTab = (key: string) => {
+    setActiveKey(key as RunDetailTab["key"]);
+    buttons.current.get(key)?.focus();
+  };
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
+    let next: number | undefined;
+    if (event.key === "ArrowRight") next = (index + 1) % tabs.length;
+    else if (event.key === "ArrowLeft") next = (index - 1 + tabs.length) % tabs.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = tabs.length - 1;
+    if (next === undefined) return;
+    event.preventDefault();
+    focusTab(tabs[next].key);
+  };
+  return <div className="run-section-tabs-wrap">
+    <div className="workspace-record-artifact-tabs run-section-tabs" role="tablist" aria-label="运行详情">
+      {tabs.map((tab, index) => <button
+        type="button"
+        role="tab"
+        key={tab.key}
+        id={`${id}-${tab.key}-tab`}
+        aria-selected={tab.key === active.key}
+        aria-controls={`${id}-${tab.key}-panel`}
+        tabIndex={tab.key === active.key ? 0 : -1}
+        className={tab.key === active.key ? "is-active" : ""}
+        ref={element => {
+          if (element) buttons.current.set(tab.key, element);
+          else buttons.current.delete(tab.key);
+        }}
+        onClick={() => setActiveKey(tab.key)}
+        onKeyDown={event => onKeyDown(event, index)}
+      ><strong>{tab.label}</strong>{tab.meta && <small>{tab.meta}</small>}</button>)}
+    </div>
+    <RunSectionNavigationContext.Provider value={navigation}>
+      {tabs.map(tab => <div
+        key={tab.key}
+        className="run-section-panel"
+        role="tabpanel"
+        id={`${id}-${tab.key}-panel`}
+        aria-labelledby={`${id}-${tab.key}-tab`}
+        hidden={tab.key !== active.key}
+      >{tab.panel}</div>)}
+    </RunSectionNavigationContext.Provider>
   </div>;
 }
 
@@ -684,13 +1354,15 @@ function shortHash(value: string | null | undefined): string {
   return hex.length > 16 ? `${hex.slice(0, 16)}…` : hex;
 }
 
-function stageProgress(stages: string[], stageStatus: Record<string, string> | undefined): MetricItem {
+type RunProgress = { completed: number; total: number; text: string; tone: MetricTone };
+
+function stageProgressState(stages: string[], stageStatus: Record<string, string> | undefined): RunProgress {
   const states = stages.map(stage => stageStatus?.[stage] ?? "pending");
   const completed = states.filter(status => status === "completed").length;
-  const tone = states.some(status => statusTone(status) === "danger") ? "danger"
-    : completed === stages.length ? "success"
+  const tone: MetricTone = states.some(status => statusTone(status) === "danger") ? "danger"
+    : stages.length > 0 && completed === stages.length ? "success"
       : states.some(status => status === "running") ? "info" : "warning";
-  return ["阶段进度", stages.length ? `${completed}/${stages.length}` : "", undefined, tone];
+  return { completed, total: stages.length, text: stages.length ? `${completed}/${stages.length}` : "", tone };
 }
 
 function runStageNodes(stages: string[], status: Pick<ModernRunStatus, "stage_nodes"> | undefined): Array<{ id: string; type: string }> {
@@ -701,8 +1373,22 @@ function runStageNodes(stages: string[], status: Pick<ModernRunStatus, "stage_no
   return stages.map(stage => ({ id: stage, type: stage }));
 }
 
-function DetailGroup({ title, children }: { title: string; children: ReactNode }) {
-  return <section className="workspace-record-group"><Text className="workspace-record-group-title">{title}</Text>{children}</section>;
+/** Prefer the active/declared stage; finished runs point at their last completed stage and have no next stage. */
+function runStagePositions(nodes: Array<{ id: string; type: string }>, stageStatus: Record<string, string> | undefined, currentStage: string | undefined): { currentId?: string; nextId?: string } {
+  const ids = nodes.map(node => node.id);
+  if (!ids.length) return {};
+  const explicit = currentStage && ids.includes(currentStage) ? currentStage : undefined;
+  const currentId = explicit ?? ids.find(id => stageStatus?.[id] !== "completed") ?? ids[ids.length - 1];
+  const index = ids.indexOf(currentId);
+  return { currentId, nextId: ids[index + 1] };
+}
+
+function DetailGroup({ title, meta, children }: { title: string; meta?: ReactNode; children: ReactNode }) {
+  return <section className="workspace-record-group">
+    {meta ? <div className="workspace-record-group-head"><Text className="workspace-record-group-title">{title}</Text><span className="workspace-record-group-meta">{meta}</span></div>
+      : <Text className="workspace-record-group-title">{title}</Text>}
+    {children}
+  </section>;
 }
 
 function Warnings({ warnings }: { warnings: Array<{ code: string; message: string; path?: string }> }) {
@@ -760,17 +1446,20 @@ function incompleteOutputNote(status: string): string | undefined {
   return undefined;
 }
 
-function ArtifactBlock({ title, path, content, truncated = false, present = true, error = false, log = false, note, emptyText, size }: {
-  title: string; path?: string | null; content: string; truncated?: boolean; present?: boolean; error?: boolean; log?: boolean; note?: string; emptyText: string; size?: number;
+function ArtifactBlock({ title, path, content, truncated = false, present = true, error = false, log = false, note, emptyText, size, caption, bare = false }: {
+  title: string; path?: string | null; content: string; truncated?: boolean; present?: boolean; error?: boolean; log?: boolean; note?: string; emptyText: string; size?: number; caption?: string; bare?: boolean;
 }) {
   const text = present ? stripAnsi(content) : "";
   const byteSize = present ? size ?? textBytes(content) : undefined;
   const meta = [formatByteSize(byteSize), path ?? "", truncated ? "已截断" : ""].filter(Boolean).join(" · ");
-  return <section className="workspace-record-artifact">
-    <header>
-      <Text fw={600} size="sm">{title}</Text>
+  return <section className={`workspace-record-artifact${bare ? " is-bare" : ""}`}>
+    {!bare && <header>
+      {caption ? <div className="workspace-record-artifact-heading">
+        <Text fw={600} size="sm">{title}</Text>
+        <Text size="xs" c="dimmed" component="span">{caption}</Text>
+      </div> : <Text fw={600} size="sm">{title}</Text>}
       <Text size="xs" c="dimmed" component="span">{meta}</Text>
-    </header>
+    </header>}
     {note && <p className="workspace-record-artifact-note" role="note">{note}</p>}
     {!text.trim() ? <Text size="sm" c="dimmed">{emptyText}</Text>
       : log ? <LogBlock text={text}/>
@@ -780,8 +1469,8 @@ function ArtifactBlock({ title, path, content, truncated = false, present = true
 }
 
 type ArtifactTabItem = {
-  key: string; label: string; path?: string | null; content: string;
-  truncated?: boolean; present?: boolean; error?: boolean; log?: boolean; note?: string; emptyText: string; size?: number;
+  key: string; label: string; path?: string | null; content?: string; panel?: ReactNode;
+  truncated?: boolean; present?: boolean; error?: boolean; log?: boolean; note?: string; emptyText?: string; size?: number;
 };
 
 function ArtifactTabs({ items, label }: { items: ArtifactTabItem[]; label: string }) {
@@ -807,25 +1496,31 @@ function ArtifactTabs({ items, label }: { items: ArtifactTabItem[]; label: strin
       id={`${id}-${item.key}-panel`}
       aria-labelledby={`${id}-${item.key}-tab`}
       hidden={item.key !== active?.key}
-    ><ArtifactBlock title={item.label} path={item.path} content={item.content} truncated={item.truncated} present={item.present} error={item.error} log={item.log} note={item.note} emptyText={item.emptyText} size={item.size}/></div>)}
+    >{item.panel ?? <ArtifactBlock title={item.label} path={item.path} content={item.content ?? ""} truncated={item.truncated} present={item.present} error={item.error} log={item.log} note={item.note} emptyText={item.emptyText ?? ""} size={item.size}/>}</div>)}
   </div>;
 }
 
 function EventList({ events, emptyText }: { events: StudioRunEvent[]; emptyText: string }) {
+  const { agents: agentLabels } = useContext(DetailCatalogContext);
   if (!events.length) return <Text size="sm" c="dimmed">{emptyText}</Text>;
-  return <Stack gap={3} className="workspace-record-events">{events.map((event, index) => <Text size="xs" c="dimmed" key={`${event.timestamp ?? "event"}:${index}`}>{event.timestamp ? `${formatLocalDateTime(event.timestamp)} · ` : ""}{event.event ?? "event"}{event.stage ? ` · ${workflowStageLabel(event.stage)}` : ""}{event.agent ? ` · ${event.agent}` : ""}</Text>)}</Stack>;
+  return <Stack gap={3} className="workspace-record-events">{events.map((event, index) => <Text size="xs" c="dimmed" key={`${event.timestamp ?? "event"}:${index}`}>{event.timestamp ? `${formatLocalDateTime(event.timestamp)} · ` : ""}{event.event ?? "event"}{event.stage ? ` · ${workflowStageLabel(event.stage)}` : ""}{event.agent ? ` · ${formatAgentDisplayName(event.agent, agentLabels)}` : ""}</Text>)}</Stack>;
 }
 
-function LegacyCallDetail({ detail }: { detail: StudioCallDetail }) {
+function LegacyCallDetail({ detail, action }: { detail: StudioCallDetail; action?: ReactNode }) {
+  const { agents: agentLabels } = useContext(DetailCatalogContext);
   const call = detail.call;
   const status = businessStatus("call", call.status);
   const exitCode = exitCodeValue(call.exit_code);
   const errorText = callErrorText(call.error_kind, call.error_summary);
   const errorTone = callErrorTone(call.error_kind, call.error_summary);
   const resultLabel = call.result_status ? callResultStatusLabel(call.result_status) ?? "未知" : "";
+  const promptText = detail.prompt.present ? stripAnsi(detail.prompt.content) : "";
+  const outputText = detail.output.present ? stripAnsi(detail.output.content) : "";
+  const stderrText = detail.stderr.present ? stripAnsi(detail.stderr.content) : "";
   const more: MetricItem[] = [
     ["Call ID", call.id, 2, undefined, true],
-    ["工作空间", call.workspace.label],
+    ["Agent ID", call.agent_id ?? "", 2, undefined, true],
+    ["执行目录", call.cwd ?? ""],
     ["Prompt 来源", promptSourceLabel(call.prompt_source)],
     ["输出路径", call.output_path ?? "", 2, undefined, true],
     ["Prompt SHA256", shortHash(call.prompt_ref?.sha256), 2, undefined, true],
@@ -836,15 +1531,17 @@ function LegacyCallDetail({ detail }: { detail: StudioCallDetail }) {
     ["最后心跳", heartbeatStatuses.has(status) ? heartbeatLabel(call.heartbeat_at) : ""],
     ["对比组", call.comparison_group_id ?? ""],
     ["被替换为", call.replaced_by_call_id ?? ""],
+    ["附件", listText(attachmentNames(call.attachments))],
   ];
   return <>
     <CallSummary
       title={call.title ?? ""}
       statusText={recordStatusLabel("call", status)}
       statusTone={statusTone(status)}
-      agent={[call.agent_id, call.adapter].filter(Boolean).join(" · ") || call.adapter || ""}
+      agent={call.agent_id ? formatAgentLabel(call.agent_id, agentLabels) : call.adapter || ""}
+      cliTool={call.adapter ?? ""}
       model={call.model ?? ""}
-      cwd={call.cwd}
+      workspace={call.workspace.label || call.workspace.path || ""}
       startedAt={call.started_at ? formatLocalDateTime(call.started_at) : ""}
       completedAt={call.completed_at ? formatLocalDateTime(call.completed_at) : ""}
       duration={call.duration_ms == null ? "" : formatDurationMs(call.duration_ms)}
@@ -853,12 +1550,14 @@ function LegacyCallDetail({ detail }: { detail: StudioCallDetail }) {
       tokensIn={call.tokens_in}
       tokensOut={call.tokens_out}
       error={errorTone === "danger" && errorText ? { text: errorText, tone: errorTone } : undefined}
+      action={action}
       more={more}
     />
     <Warnings warnings={detail.warnings ?? call.warnings ?? []}/>
     <RelatedList label="关联 Run" values={call.related_run_ids}/>
     <RelatedList label="关联 Call" values={call.related_call_ids}/>
     <RelatedList label="关联文件" values={call.related_files}/>
+    <RelatedList label="附件" values={attachmentNames(call.attachments)}/>
     <ArtifactTabs label="Prompt、Output 与 Stderr" items={[
       { key: "prompt", label: "Prompt", path: detail.prompt.path ?? "prompt.md", content: stripAnsi(detail.prompt.content), truncated: detail.prompt.truncated, present: detail.prompt.present, emptyText: "没有记录 Prompt", size: detail.prompt.present ? textBytes(detail.prompt.content) : undefined },
       { key: "output", label: "Output", path: detail.output.path ?? "output.md", content: stripAnsi(detail.output.content), truncated: detail.output.truncated, present: detail.output.present, note: incompleteOutputNote(status), emptyText: "没有生成输出。", size: detail.output.present ? textBytes(detail.output.content) : undefined },
@@ -870,18 +1569,69 @@ function LegacyCallDetail({ detail }: { detail: StudioCallDetail }) {
 
 type ArtifactPreviewState = { status: "loading" } | { status: "ready"; content: string; truncated: boolean; path?: string; size?: number } | { status: "error"; message: string };
 
+const RUN_ARTIFACT_GROUPS = [
+  { key: "primary", label: "主要结果" },
+  { key: "review", label: "审查记录" },
+  { key: "stage", label: "阶段产物" },
+  { key: "context", label: "任务输入" },
+  { key: "run", label: "运行信息" },
+] as const;
+
+function artifactBaseName(name: string): string {
+  return name.replace(/\.[^.]+$/, "");
+}
+
+function runArtifactGroup(item: RunArtifactItem): string {
+  const base = artifactBaseName(item.name);
+  if (["decision", "findings", "verdict"].includes(item.kind) || /^(findings|decision|release[_-]?summary|summary|verdict)(?:_\d+)?$/i.test(base)) return "primary";
+  if (item.kind === "review-output" || /^prompt_review(?:[_-]|\d|$)/i.test(base) || /^review(?:[_-]|\d|$)/i.test(base)) return "review";
+  if (/^(request|context|attachments|prompt)(?:_\d+)?$/i.test(base)) return "context";
+  if (/^(assignment|status)(?:_\d+)?$/i.test(base) || item.stage === "run") return "run";
+  return "stage";
+}
+
+function groupedRunArtifacts(items: RunArtifactItem[]) {
+  return RUN_ARTIFACT_GROUPS
+    .map(group => ({ key: group.key, label: group.label, items: items.filter(item => runArtifactGroup(item) === group.key) }))
+    .filter(group => group.items.length > 0);
+}
+
+function preferredRunArtifactKey(items: RunArtifactItem[]): string | undefined {
+  for (const pattern of [/^findings(?:_\d+)?$/i, /^decision(?:_\d+)?$/i, /^release[_-]?summary(?:_\d+)?$/i]) {
+    const match = [...items].reverse().find(item => pattern.test(artifactBaseName(item.name)));
+    if (match) return match.key;
+  }
+  return items[0]?.key;
+}
+
+function artifactCaption(item: RunArtifactItem, agents: Record<string, string> = {}): string {
+  return [item.kind, item.stage ? workflowStageLabel(item.stage) : "", item.agent ? formatAgentDisplayName(item.agent, agents) : ""].filter(Boolean).join(" · ");
+}
+
 function RunArtifactPanel({ items, load, emptyText }: {
   items: RunArtifactItem[];
   load: (item: RunArtifactItem) => Promise<{ content: string; truncated?: boolean; path?: string; size?: number }>;
   emptyText: string;
 }) {
-  const itemKey = items.map(item => item.key).join("|");
-  const [selectedKey, setSelectedKey] = useState<string>();
-  const active = items.find(item => item.key === selectedKey) ?? items[0];
+  const id = useId();
+  const { agents: agentLabels } = useContext(DetailCatalogContext);
+  const itemKey = items.map(item => `${item.key}:${item.path}`).join("|");
+  const groups = groupedRunArtifacts(items);
+  const ordered = groups.flatMap(group => group.items);
+  const navigation = useContext(RunSectionNavigationContext);
+  const [selectedKey, setSelectedKey] = useState<string | undefined>(() => preferredRunArtifactKey(items));
+  const active = ordered.find(item => item.key === selectedKey) ?? ordered[0];
+  const activeIndex = active ? ordered.findIndex(item => item.key === active.key) : 0;
+  const tabsRef = useRef(new Map<string, HTMLButtonElement>());
   const [state, setState] = useState<ArtifactPreviewState>({ status: "loading" });
   useEffect(() => {
-    setSelectedKey(current => current && items.some(item => item.key === current) ? current : items[0]?.key);
+    setSelectedKey(current => current && ordered.some(item => item.key === current) ? current : preferredRunArtifactKey(ordered));
   }, [itemKey]);
+  useEffect(() => {
+    const target = navigation?.artifactTarget;
+    if (!target || !ordered.some(item => item.key === target.key)) return;
+    setSelectedKey(target.key);
+  }, [navigation?.artifactTarget?.seq, itemKey]);
   useEffect(() => {
     if (!active) return;
     let live = true; setState({ status: "loading" });
@@ -889,65 +1639,146 @@ function RunArtifactPanel({ items, load, emptyText }: {
       .then(value => { if (live) setState({ status: "ready", content: value.content, truncated: !!value.truncated, path: value.path ?? active.path, size: value.size }); })
       .catch(error => { if (live) setState({ status: "error", message: normalizeStudioApiError(error).message }); });
     return () => { live = false; };
-  }, [active?.key]);
-  if (!items.length) return <Text size="sm" c="dimmed">{emptyText}</Text>;
-  return <div className="workspace-record-artifact-list">
-    <div className="workspace-record-artifact-tabs">{items.map(item => <button type="button" key={item.key} className={item.key === active?.key ? "is-active" : ""} title={item.path} onClick={() => setSelectedKey(item.key)}><strong>{item.name}</strong><small>{[item.kind, item.stage ? workflowStageLabel(item.stage) : "", item.agent].filter(Boolean).join(" · ")}</small></button>)}</div>
-    {state.status === "loading" && <Group><Loader size="xs"/><Text size="sm" c="dimmed">读取产物…</Text></Group>}
-    {state.status === "error" && <Alert color="red">{state.message}</Alert>}
-    {state.status === "ready" && <ArtifactBlock title={active?.name ?? "产物"} path={state.path} content={state.content} truncated={state.truncated} emptyText="产物为空。" size={state.size}/>}
+  }, [active?.key, active?.path]);
+  if (!ordered.length) return <Text size="sm" c="dimmed">{emptyText}</Text>;
+  const focusTab = (key: string | undefined) => {
+    if (!key) return;
+    setSelectedKey(key);
+    tabsRef.current.get(key)?.focus();
+  };
+  const onTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
+    let next: number | undefined;
+    if (event.key === "ArrowDown" || event.key === "ArrowRight") next = (index + 1) % ordered.length;
+    else if (event.key === "ArrowUp" || event.key === "ArrowLeft") next = (index - 1 + ordered.length) % ordered.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = ordered.length - 1;
+    if (next === undefined) return;
+    event.preventDefault();
+    focusTab(ordered[next]?.key);
+  };
+  const caption = active ? artifactCaption(active, agentLabels) : "";
+  return <div className="run-artifact-browser">
+    <div className="run-artifact-nav" role="tablist" aria-label="运行产物" aria-orientation="vertical">
+      {groups.map(group => <div className="run-artifact-group" key={group.key}>
+        <div className="run-artifact-group-label">{group.label}</div>
+        {group.items.map(item => {
+          const index = ordered.findIndex(entry => entry.key === item.key);
+          const selected = item.key === active?.key;
+          return <button
+            type="button"
+            role="tab"
+            key={item.key}
+            id={`${id}-tab-${index}`}
+            aria-selected={selected}
+            aria-controls={`${id}-panel`}
+            tabIndex={selected ? 0 : -1}
+            ref={element => {
+              if (element) tabsRef.current.set(item.key, element);
+              else tabsRef.current.delete(item.key);
+            }}
+            className={selected ? "is-active" : ""}
+            title={[item.name, artifactCaption(item, agentLabels)].filter(Boolean).join(" · ")}
+            onClick={() => setSelectedKey(item.key)}
+            onKeyDown={event => onTabKeyDown(event, index)}
+          ><span>{item.name}</span></button>;
+        })}
+      </div>)}
+    </div>
+    <div className="run-artifact-preview" role="tabpanel" id={`${id}-panel`} aria-labelledby={active ? `${id}-tab-${activeIndex}` : undefined}>
+      {state.status === "loading" && <Group className="run-artifact-state"><Loader size="xs"/><Text size="sm" c="dimmed">读取产物…</Text></Group>}
+      {state.status === "error" && <Alert color="red">{state.message}</Alert>}
+      {state.status === "ready" && active && <ArtifactBlock title={active.name} path={state.path} content={state.content} truncated={state.truncated} emptyText="产物为空。" size={state.size} caption={caption}/>}
+    </div>
   </div>;
 }
 
-function LegacyRunDetail({ client, detail }: { client: StudioApiClient; detail: StudioRunDetail }) {
+function LegacyRunDetail({ client, detail, action }: { client: StudioApiClient; detail: StudioRunDetail; action?: ReactNode }) {
   const run = detail.summary;
   const status = businessStatus("run", run.run_status);
   const stages = run.stages;
+  const { workflows: workflowNames } = useContext(DetailCatalogContext);
+  const stageNodes = runStageNodes(stages, run);
+  const progress = stageProgressState(stageNodes.map(node => node.id), run.stage_status);
+  const positions = runStagePositions(stageNodes, run.stage_status, run.current_stage);
+  const currentStage = positions.currentId ? workflowStageLabel(positions.currentId) : "";
+  const nextStage = positions.currentId ? (positions.nextId ? workflowStageLabel(positions.nextId) : "无") : "";
   const recordedUsage = (detail.status as { usage_summary?: ModernRunStatus["usage_summary"] } | undefined)?.usage_summary;
-  const tokens = usageLabel(recordedUsage);
-  const metrics: MetricItem[] = [
-    ["Run ID", run.run_id, 2],
-    ["标题", run.title ?? "", 2],
-    ["状态", recordStatusLabel("run", status), undefined, statusTone(status)],
-    ["工作流", run.workflow ?? "未记录", undefined, run.workflow ? "identity" : "muted"],
-    ["当前阶段", run.current_stage ? workflowStageLabel(run.current_stage) : "无", undefined, run.current_stage ? "info" : "muted"],
-    stageProgress(stages, run.stage_status),
-    ["创建", formatLocalDateTime(run.created_at), undefined, "timing"],
-    ["更新", formatLocalDateTime(run.updated_at), undefined, "timing"],
-    ["运行目录", run.run_dir ?? "", 2],
-    ["工作空间", `${run.workspace.label} · ${run.workspace.path}`],
-    ["Token", tokens, undefined, tokenTone(tokens)],
+  const tokenFacts = runUsageTokenFacts(recordedUsage);
+  const tokensLabel = usageLabel(recordedUsage);
+  const tokenKnown = tokensLabel !== "未知";
+  const timing = Object.fromEntries(run.stage_timing.map(item => [item.stage, item]));
+  const stageAttempts = run.stage_attempts as Record<string, ModernStageAttempt[]> | undefined;
+  const legacyArtifacts = detail.artifacts.map(artifact => ({ key: artifact.name, name: artifact.name, path: artifact.path, kind: artifact.kind, stage: artifact.stage, agent: artifact.agent }));
+  const more: MetricItem[] = [
+    ["Run ID", run.run_id, 2, undefined, true],
+    ["运行状态", recordStatusLabel("run", status), undefined, statusTone(status)],
+    ["工作流名称", formatWorkflowDisplayName(run.workflow, workflowNames)],
+    ["工作流 ID", run.workflow ?? ""],
+    ["当前阶段", currentStage || "无", undefined, currentStage ? "info" : "muted"],
+    ["下一阶段", nextStage || "无", undefined, positions.nextId ? "info" : "muted"],
+    ["执行目录", run.workspace.path ?? ""],
+    ["运行目录", run.run_dir ?? ""],
+    ...(!tokenKnown && tokensLabel ? [["Token", tokensLabel, undefined, tokenTone(tokensLabel)] as MetricItem] : []),
   ];
   const events = [...detail.events].sort((left, right) => (right.timestamp ?? "").localeCompare(left.timestamp ?? "")).slice(0, 60);
-  return <>
-    <MetricGrid items={metrics}/>
-    {stages.length > 0 && <DetailGroup title="阶段">
-      <div className="workspace-record-stages">{stages.map(stage => {
-        const status = run.stage_status[stage] ?? "pending";
-        const timing = run.stage_timing.find(item => item.stage === stage);
-        const agents = listText(run.stage_assignments?.[stage]);
-        return <div className="workspace-record-stage" key={stage}>
-          <Badge size="xs" color={statusColor(status)}>{stageStatusLabel(status)}</Badge>
-          <span className="workspace-record-stage-main"><strong>{workflowStageLabel(stage)}</strong><small>{[agents, timing?.attempt_count ? `${timing.attempt_count} 次尝试` : ""].filter(Boolean).join(" · ")}</small></span>
-          <small className="workspace-record-stage-time">{timing?.duration_ms === undefined ? "" : formatDurationMs(timing.duration_ms)}</small>
-        </div>;
-      })}</div>
-    </DetailGroup>}
-    <DetailGroup title={`产物（${detail.artifacts.length}）`}>
-      <RunArtifactPanel
-        items={detail.artifacts.map(artifact => ({ key: artifact.name, name: artifact.name, path: artifact.path, kind: artifact.kind, stage: artifact.stage, agent: artifact.agent }))}
+  const loadLegacyArtifact: RunArtifactLoader = async item => {
+    const preview = await loadStudioArtifactPreview(client, run.run_id, item.name, run.workspace.id);
+    return { content: preview.content, truncated: preview.truncated, path: preview.path };
+  };
+  const tabs: RunDetailTab[] = [
+    ...(stages.length > 0 ? [{
+      key: "stages" as const,
+      label: "运行",
+      meta: progress.text,
+      panel: <RunStageList
+        nodes={stageNodes}
+        stageStatus={run.stage_status}
+        stageTiming={timing}
+        stageAssignments={run.stage_assignments}
+        stageAttempts={stageAttempts}
+        stageSummaries={run.stage_summaries}
+        artifacts={legacyArtifacts}
+        events={detail.events}
+        loadArtifact={loadLegacyArtifact}
+      />,
+    }] : []),
+    {
+      key: "artifacts",
+      label: `产物（${detail.artifacts.length}）`,
+      panel: <RunArtifactPanel
+        key={`legacy:${run.run_id}`}
+        items={legacyArtifacts}
         emptyText="没有产物。"
-        load={async item => {
-          const preview = await loadStudioArtifactPreview(client, run.run_id, item.name, run.workspace.id);
-          return { content: preview.content, truncated: preview.truncated, path: preview.path };
-        }}
-      />
-    </DetailGroup>
-    <DetailGroup title={`事件（${detail.events.length}）`}><EventList events={events} emptyText="没有事件记录。"/></DetailGroup>
+        load={loadLegacyArtifact}
+      />,
+    },
+    {
+      key: "logs",
+      label: "日志",
+      panel: <div className="run-diagnostics-list run-diagnostics-plain"><EventList events={events} emptyText="没有事件记录。"/></div>,
+    },
+  ];
+  return <>
+    <RunSummary
+      title={run.title ?? "工作流运行"}
+      statusText={recordStatusLabel("run", status)}
+      statusTone={statusTone(status)}
+      progress={stages.length ? progress : undefined}
+      currentStage={currentStage || undefined}
+      nextStage={nextStage || undefined}
+      workspace={run.workspace.label || run.workspace.path || undefined}
+      createdAt={run.created_at ? formatLocalDateTime(run.created_at) : ""}
+      updatedAt={run.updated_at ? formatLocalDateTime(run.updated_at) : ""}
+      tokens={tokenFacts}
+      action={action}
+      more={more}
+    />
+    <RunDetailTabs tabs={tabs}/>
   </>;
 }
 
-function ModernRecordDetail({ client, record, detail }: { client: StudioApiClient; record: ActivityRecordView; detail: ModernRecordDetail }) {
+function ModernRecordDetail({ client, record, detail, action }: { client: StudioApiClient; record: ActivityRecordView; detail: ModernRecordDetail; action?: ReactNode }) {
+  const { agents: agentLabels, workflows: workflowNames } = useContext(DetailCatalogContext);
   if (record.kind === "call") {
     const call = detail.call, result = record.result;
     const status = recordStatus(record, call?.status);
@@ -958,7 +1789,8 @@ function ModernRecordDetail({ client, record, detail }: { client: StudioApiClien
     const resultLabel = resultStatus ? callResultStatusLabel(resultStatus) ?? "未知" : "";
     const more: MetricItem[] = [
       ["Call ID", record.id, 2, undefined, true],
-      ["工作空间", record.workspaceLabel ?? ""],
+      ["Agent ID", call?.agent_id ?? "", 2, undefined, true],
+      ["执行目录", call?.cwd ?? ""],
       ["Prompt 来源", promptSourceLabel(call?.prompt_source)],
       ["输出路径", call?.output_path ?? "", 2, undefined, true],
       ["Prompt SHA256", shortHash(call?.prompt_ref?.sha256), 2, undefined, true],
@@ -968,18 +1800,27 @@ function ModernRecordDetail({ client, record, detail }: { client: StudioApiClien
       ["排队耗时", queuedLabel(call?.created_at ?? record.createdAt, call?.started_at)],
       ["最后心跳", heartbeatStatuses.has(status) ? heartbeatLabel(call?.heartbeat_at) : ""],
       ["对比组", call?.comparison_group_id ?? ""],
+      ["附件", listText(attachmentNames(call?.attachments))],
       ...callWorkerMetrics(record, exitCode),
     ];
     const outputText = detail.output?.text || unwrapCallOutput(result?.stdout || "");
     const stderrText = detail.stderr?.text || result?.stderr || "";
+    const callTitle = call?.title ?? record.title ?? "";
+    const overviewRows = summaryRows(call?.summary, "结论");
+    const callTabs: ArtifactTabItem[] = [
+      { key: "prompt", label: "Prompt", path: "prompt.md", content: detail.prompt?.text ?? "", truncated: detail.prompt?.truncated, present: !!detail.prompt, emptyText: detail.prompt ? "Prompt 为空。" : "还没有可读取的 Prompt 产物。", size: detail.prompt?.size },
+      { key: "output", label: "Output", path: "output.md", content: outputText, truncated: detail.output?.truncated, present: !!outputText, note: incompleteOutputNote(status), emptyText: status === "running" || status === "starting" ? "仍在执行，暂无输出。" : "没有生成输出。", size: detail.output?.size },
+      { key: "stderr", label: "Stderr", path: "stderr.txt", content: stderrText, truncated: detail.stderr?.truncated, present: !!stderrText, error: true, log: true, emptyText: "没有 Stderr 记录。", size: detail.stderr?.size },
+    ];
     return <>
       <CallSummary
-        title={call?.title ?? record.title ?? ""}
+        title={callTitle}
         statusText={recordStatusLabel(record.kind, status)}
         statusTone={statusTone(status)}
-        agent={call?.agent_id ? [call.agent_id, call.adapter].filter(Boolean).join(" · ") : record.agentLabel ?? call?.adapter ?? ""}
+        agent={call?.agent_id ? formatAgentLabel(call.agent_id, agentLabels) : record.agentLabel ?? call?.adapter ?? ""}
+        cliTool={call?.adapter ?? ""}
         model={call?.model ?? ""}
-        cwd={call?.cwd ?? ""}
+        workspace={record.workspaceLabel || record.workspacePath || ""}
         startedAt={call?.started_at ? formatLocalDateTime(call.started_at) : record.createdAt ? formatLocalDateTime(record.createdAt) : ""}
         completedAt={call?.completed_at ? formatLocalDateTime(call.completed_at) : ""}
         duration={call?.duration_ms == null ? "" : formatDurationMs(call.duration_ms)}
@@ -988,63 +1829,115 @@ function ModernRecordDetail({ client, record, detail }: { client: StudioApiClien
         tokensIn={call?.tokens_in}
         tokensOut={call?.tokens_out}
         error={errorTone === "danger" && errorText ? { text: errorText, tone: errorTone } : undefined}
+        overviewRows={overviewRows}
+        overviewBadge={call?.result_status === "rejected" ? "未采纳" : undefined}
+        action={action}
         more={more}
       />
+      <ArtifactTabs key={`modern-call:${record.id}`} label="Prompt、Output 与 Stderr" items={callTabs}/>
       <RelatedList label="关联 Run" values={call?.related_run_ids}/>
       <RelatedList label="关联 Call" values={call?.related_call_ids}/>
       <RelatedList label="关联文件" values={call?.related_files}/>
-      <ArtifactTabs label="Prompt、Output 与 Stderr" items={[
-        { key: "prompt", label: "Prompt", path: "prompt.md", content: detail.prompt?.text ?? "", truncated: detail.prompt?.truncated, present: !!detail.prompt, emptyText: detail.prompt ? "Prompt 为空。" : "还没有可读取的 Prompt 产物。", size: detail.prompt?.size },
-        { key: "output", label: "Output", path: "output.md", content: outputText, truncated: detail.output?.truncated, present: !!outputText, note: incompleteOutputNote(status), emptyText: status === "running" || status === "starting" ? "仍在执行，暂无输出。" : "没有生成输出。", size: detail.output?.size },
-        { key: "stderr", label: "Stderr", path: "stderr.txt", content: stderrText, truncated: detail.stderr?.truncated, present: !!stderrText, error: true, log: true, emptyText: "没有 Stderr 记录。", size: detail.stderr?.size },
-      ]}/>
+      <RelatedList label="附件" values={attachmentNames(call?.attachments)}/>
     </>;
   }
   const status = detail.runStatus, result = record.result;
   const stages = Array.isArray(status?.stages) ? status.stages.filter(stage => typeof stage === "string" && stage.trim()) : [];
   const stageNodes = runStageNodes(stages, status);
   const runStatus = recordStatus(record, status?.run_status);
-  const verdict = status?.release_verdict?.value ?? (status?.release_verdict?.diagnostic ? "invalid" : undefined);
-  const tokens = usageLabel(status?.usage_summary);
-  const metrics: MetricItem[] = [
-    ["Run ID", record.id, 2],
-    ["标题", status?.title ?? record.title ?? "", 2],
+  const verdictRaw = status?.release_verdict?.value ?? (status?.release_verdict?.diagnostic ? "invalid" : undefined);
+  const verdict = status?.release_verdict
+    ? { text: releaseVerdictLabel(verdictRaw), tone: releaseTone(verdictRaw), title: releaseVerdictLabel(verdictRaw) }
+    : undefined;
+  const tokenFacts = runUsageTokenFacts(status?.usage_summary);
+  const tokensLabel = usageLabel(status?.usage_summary);
+  const tokenKnown = tokensLabel !== "未知";
+  const progress = stageProgressState(stageNodes.map(node => node.id), status?.stage_status);
+  const positions = runStagePositions(stageNodes, status?.stage_status, status?.current_stage);
+  const currentStage = positions.currentId ? workflowStageLabel(positions.currentId) : "";
+  const nextStage = positions.currentId ? (positions.nextId ? workflowStageLabel(positions.nextId) : "无") : "";
+  const more: MetricItem[] = [
+    ["Run ID", record.id, 2, undefined, true],
     ["运行状态", recordStatusLabel(record.kind, runStatus), undefined, statusTone(runStatus)],
-    ["当前阶段", status?.current_stage ? workflowStageLabel(status.current_stage) : "无", undefined, status?.current_stage ? "info" : "muted"],
-    stageProgress(stageNodes.map(node => node.id), status?.stage_status),
-    ["创建", status?.created_at ? formatLocalDateTime(status.created_at) : record.createdAt ? formatLocalDateTime(record.createdAt) : "", undefined, "timing"],
-    ["更新", status?.updated_at ? formatLocalDateTime(status.updated_at) : "", undefined, "timing"],
+    ["工作流名称", formatWorkflowDisplayName(status?.workflow, workflowNames)],
+    ["工作流 ID", status?.workflow ?? ""],
+    ["当前阶段", status ? (currentStage || "无") : "", undefined, currentStage ? "info" : "muted"],
+    ["下一阶段", status ? (nextStage || "无") : "", undefined, positions.nextId ? "info" : "muted"],
     ["用户门禁", status?.user_gate === undefined ? "" : status.user_gate ? "启用" : "未启用", undefined, status?.user_gate ? "info" : "muted"],
-    ["发布结论", status ? releaseVerdictLabel(verdict) : "", undefined, releaseTone(verdict)],
-    ["Token", tokens, undefined, tokenTone(tokens)],
+    ["发布结论", status ? releaseVerdictLabel(verdictRaw) : "", undefined, releaseTone(verdictRaw)],
+    ["执行目录", record.workspacePath ?? ""],
+    ["附件", listText(attachmentNames(status?.attachments))],
+    ...(!tokenKnown && tokensLabel ? [["Token", tokensLabel, undefined, tokenTone(tokensLabel)] as MetricItem] : []),
     ...workerMetrics(record),
   ];
   const events = [...(detail.events ?? [])].sort((left, right) => (right.timestamp ?? "").localeCompare(left.timestamp ?? "")).slice(0, 60);
+  const artifacts = detail.artifacts ?? [];
+  const loadRunArtifact: RunArtifactLoader = async item => {
+    if (item.path.startsWith("/")) throw new Error("该产物位于运行目录之外，请从磁盘查看。");
+    const artifact = await readRecordArtifact(client, record, item.path);
+    if (!artifact) throw new Error("无法读取该产物。");
+    return { content: artifact.text, truncated: artifact.truncated, path: item.path, size: artifact.size };
+  };
+  const overviewRows = summaryRows(status?.summary, "结论");
+  const hasStages = stageNodes.length > 0;
+  const tabs: RunDetailTab[] = [
+    ...(hasStages ? [{
+      key: "stages" as const,
+      label: "运行",
+      meta: progress.text,
+      panel: <RunStageList
+        nodes={stageNodes}
+        stageStatus={status?.stage_status}
+        stageTiming={status?.stage_timing}
+        stageAssignments={status?.stage_assignments}
+        stageAttempts={status?.stage_attempts}
+        stageSummaries={status?.stage_summaries}
+        artifacts={artifacts}
+        events={detail.events ?? []}
+        loadArtifact={loadRunArtifact}
+      />,
+    }] : []),
+    {
+      key: "artifacts",
+      label: detail.artifacts ? `产物（${artifacts.length}）` : "产物",
+      panel: <RunArtifactPanel
+        key={`modern:${record.id}`}
+        items={artifacts}
+        emptyText={detail.artifacts ? "没有登记产物。" : "还没有可读取的产物清单。"}
+        load={loadRunArtifact}
+      />,
+    },
+    {
+      key: "logs",
+      label: "日志",
+      panel: <RunDiagnostics
+        stdout={result?.stdout ? { text: result.stdout } : undefined}
+        stderr={result?.stderr ? { text: result.stderr } : undefined}
+        stdoutEmpty="没有 stdout。"
+        stderrEmpty="没有 Stderr。"
+        events={events}
+        eventsEmpty={detail.events ? "没有事件记录。" : "还没有可读取的事件流水。"}
+      />,
+    },
+  ];
   return <>
-    <MetricGrid items={metrics}/>
-    {stageNodes.length > 0 && <DetailGroup title="阶段">
-      <div className="workspace-record-stages">{stageNodes.map(node => {
-        const stage = node.id;
-        const stageState = status?.stage_status?.[stage] ?? "pending";
-        const timing = status?.stage_timing?.[stage];
-        const agents = listText(status?.stage_assignments?.[stage]);
-        return <div className="workspace-record-stage" key={stage}>
-          <Badge size="xs" color={statusColor(stageState)}>{stageStatusLabel(stageState)}</Badge>
-          <span className="workspace-record-stage-main"><strong>{workflowStageLabel(node.type)}</strong><small>{[agents, timing?.attempt_count ? `${timing.attempt_count} 次尝试` : ""].filter(Boolean).join(" · ")}</small></span>
-          <small className="workspace-record-stage-time">{timing?.duration_ms === undefined ? "" : formatDurationMs(timing.duration_ms)}</small>
-        </div>;
-      })}</div>
-    </DetailGroup>}
-    <DetailGroup title={detail.artifacts ? `产物（${detail.artifacts.length}）` : "产物"}>
-      <RunArtifactPanel items={detail.artifacts ?? []} emptyText={detail.artifacts ? "没有登记产物。" : "还没有可读取的产物清单。"} load={async item => {
-        if (item.path.startsWith("/")) throw new Error("该产物位于运行目录之外，请从磁盘查看。");
-        const artifact = await readRecordArtifact(client, record, item.path);
-        if (!artifact) throw new Error("无法读取该产物。");
-        return { content: artifact.text, truncated: artifact.truncated, path: item.path, size: artifact.size };
-      }}/>
-    </DetailGroup>
-    <DetailGroup title={detail.events ? `事件（${detail.events.length}）` : "事件"}><EventList events={events} emptyText={detail.events ? "没有事件记录。" : "还没有可读取的事件流水。"}/></DetailGroup>
-    <DetailGroup title="输出"><ArtifactBlock title="stdout" content={result?.stdout ?? ""} present={!!result?.stdout} emptyText="没有 stdout。" error={false}/></DetailGroup>
-    <DetailGroup title="Stderr"><ArtifactBlock title="Stderr" content={result?.stderr ?? ""} present={!!result?.stderr} emptyText="没有 Stderr。" error/></DetailGroup>
+    <RunSummary
+      title={status?.title ?? record.title ?? recordTitle(record)}
+      statusText={recordStatusLabel(record.kind, runStatus)}
+      statusTone={statusTone(runStatus)}
+      progress={stageNodes.length ? progress : undefined}
+      currentStage={currentStage || undefined}
+      nextStage={nextStage || undefined}
+      workspace={record.workspaceLabel || record.workspacePath || undefined}
+      userGate={status?.user_gate === true}
+      verdict={verdict}
+      createdAt={status?.created_at ? formatLocalDateTime(status.created_at) : record.createdAt ? formatLocalDateTime(record.createdAt) : ""}
+      updatedAt={status?.updated_at ? formatLocalDateTime(status.updated_at) : ""}
+      tokens={tokenFacts}
+      action={action}
+      overviewRows={overviewRows}
+      more={more}
+    />
+    <RunDetailTabs key={`modern-run:${record.id}`} tabs={tabs}/>
   </>;
 }

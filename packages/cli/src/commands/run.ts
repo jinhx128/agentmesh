@@ -42,7 +42,7 @@ const JSON_FLAGS = new Set(["--user-gate", "--include-spec", "--json"]);
 const CREATE_VALUE_OPTIONS = new Set([
   "--workflow", "--workflow-file", "--require", "--assign", "--task", "--task-file", "--title", "--run-id",
   "--timeout-seconds", "--review-session-mode", "--host-kind", "--conversation-scope", "--context-file",
-  "--diff-file", "--verification-file", "--scope", "--mcp-resource", "--exclude-correction",
+  "--diff-file", "--verification-file", "--scope", "--mcp-resource", "--exclude-correction", "--file",
 ]);
 
 export async function runCommand(args: string[], configPath?: string): Promise<number> {
@@ -63,7 +63,7 @@ export async function runCommand(args: string[], configPath?: string): Promise<n
 }
 
 async function createRun(args: string[], configPath?: string): Promise<number> {
-  if (args.includes("--help")) { console.log("usage: agentmesh run create --workflow <id>|--workflow-file <path> [--require reproduce|verify|handoff ...] [--assign <node>=<agent> ...] --task <text>|--task-file <path>"); return 0; }
+  if (args.includes("--help")) { console.log("usage: agentmesh run create --workflow <id>|--workflow-file <path> [--require reproduce|verify|handoff ...] [--assign <node>=<agent> ...] --task <text>|--task-file <path> [--file <path> ...] [--context-file <path> ...] [--title <title>] [--run-id <id>]"); return 0; }
   const optionError = validateCreateOptions(args);
   if (optionError) { console.error(optionError); return 2; }
   const cwd = process.cwd();
@@ -116,6 +116,7 @@ async function createRun(args: string[], configPath?: string): Promise<number> {
       workflowFailurePolicy: workflow.failurePolicy, workflowFallback: workflow.fallback,
       agentTimeoutSeconds: agentTimeoutsForConfig(resolvedConfig), timeoutSeconds: optionalInteger(args, "--timeout-seconds"),
       configuredAgentIds: configuredAgentIdsForConfig(resolvedConfig), contextFiles: optionValues(args, "--context-file"),
+      attachmentFiles: optionValues(args, "--file"),
       diffFile: optionValue(args, "--diff-file"), verificationFile: optionValue(args, "--verification-file"),
       scopes: optionValues(args, "--scope"), mcpResources, mcpServers: resolvedConfig?.config.mcp_servers,
       contextPolicy: resolvedConfig?.config.context_policy, reviewReleasePolicy: policy, reviewerSessionPolicy: reviewerSession.policy,

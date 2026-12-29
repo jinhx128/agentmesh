@@ -12,6 +12,16 @@ export interface RecentUpdateRelease {
 /** Concise, offline copy of the newest releases; full history lives on GitHub Releases. */
 export const RECENT_UPDATES: RecentUpdateRelease[] = [
   {
+    version: "2.1.7",
+    items: [
+      { tag: "新增", text: "Run 阶段支持动态摘要与多执行方摘要，概览和详情统一显示工作流、执行方与结论" },
+      { tag: "新增", text: "Call 支持文件附件与原生图片附件，并统一附件预算、脱敏与上下文策略校验" },
+      { tag: "优化", text: "单成员会话隐藏角色，历史多成员角色保留；退出桌面后后台服务按空闲自动停止，不打断进行中的工作" },
+      { tag: "优化", text: "关于页按语义版本比较 App 与 CLI 版本，Call/Run 详情、运行记录与阶段产物的布局和名称展示更清晰" },
+      { tag: "修复", text: "修复摘要文件警告、附件参数缺失、阶段合同与 decide 回退摘要、OpenCode 探针清理与阶段统计等边界问题" },
+    ],
+  },
+  {
     version: "2.1.6",
     items: [
       { tag: "新增", text: "移除 Call 的 --no-record，所有调用都会写入运行记录并显示 Token 单位" },

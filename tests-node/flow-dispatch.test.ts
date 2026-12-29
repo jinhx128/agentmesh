@@ -1656,6 +1656,430 @@ test("decide fanout writes isolated outputs and synthesizes canonical decision",
 
   const synthesisPrompt = readFileSync(path.join(runDir, "prompts", "decide", "synthesis.md"), "utf-8");
   assert.ok(synthesisPrompt.indexOf("### decider_a") < synthesisPrompt.indexOf("### decider_b"));
+  assert.match(synthesisPrompt, /## Decision Summary Contract/);
+  assert.match(synthesisPrompt, /agentmesh-summary/);
+});
+
+test("final decide completion stores the trailing summary from decision_2.md", () => {
+  const workspace = makeWorkspace();
+  test.after(() => rmSync(workspace, { recursive: true, force: true }));
+  writeFileSync(
+    path.join(workspace, "repeat-decide-summary.toml"),
+    [
+      "schema_version = 1",
+      "workflow_recipe_version = 1",
+      "compatible_packet_schema_versions = [2]",
+      'stages = ["plan", "execute", "review", "decide", "execute", "review", "decide"]',
+      'description = "Repeat decide for summary coverage."',
+      'when_to_use = ["Only the final decide writes the run summary."]',
+      'packet_artifacts = ["request.md", "assignment.toml", "plan.md", "handoff.md", "findings.md", "decision.md", "handoff_2.md", "findings_2.md", "decision_2.md"]',
+      'quality_gates = ["The final decide summary is persisted."]',
+      "",
+    ].join("\n"),
+  );
+  const run = runCli(workspace, [
+    "flow", "run", "--workflow-file", "repeat-decide-summary.toml",
+    "--plan", "current", "--execute", "current", "--review", "current", "--decide", "current",
+    "--task", "summary repeated decide", "--run-id", "summary-repeated-decide",
+  ]);
+  assert.equal(run.status, 0, run.stderr);
+  for (const [stage, text] of [
+    ["plan", "# Plan\n\nReady."],
+    ["execute", "# Handoff\n\nFirst execute."],
+    ["review", "# Findings\n\nFirst review."],
+    ["decide", "# Decision\n\nFirst checkpoint."],
+  ] as const) {
+    const attached = runCli(workspace, [
+      "flow", "attach", "summary-repeated-decide", "--stage", stage, "--text", text,
+    ]);
+    assert.equal(attached.status, 0, attached.stderr);
+  }
+  const runDir = path.join(workspace, ".agentmesh", "runs", "summary-repeated-decide");
+  const between = JSON.parse(readFileSync(path.join(runDir, "status.json"), "utf-8"));
+  assert.equal(between.stage_status.decide, "completed");
+  assert.equal(between.summary, undefined, "an earlier decide node does not own the final summary");
+  assert.equal(between.summary_warning, undefined);
+  for (const [stage, text] of [
+    ["execute_2", "# Handoff\n\nSecond execute."],
+    ["review_2", "# Findings\n\nSecond review."],
+  ] as const) {
+    const attached = runCli(workspace, [
+      "flow", "attach", "summary-repeated-decide", "--stage", stage, "--text", text,
+    ]);
+    assert.equal(attached.status, 0, attached.stderr);
+  }
+
+  const finalDecision = [
+    "# Decision",
+    "",
+    "Ship the release.",
+    "",
+    "```agentmesh-summary",
+    '{"task":"补齐运行概览","outcome":"可以发布","process":"完成计划与两次决策"}',
+    "```",
+    "",
+  ].join("\n");
+  const final = runCli(workspace, [
+    "flow", "attach", "summary-repeated-decide", "--stage", "decide_2", "--text", finalDecision,
+  ]);
+  assert.equal(final.status, 0, final.stderr);
+  const status = JSON.parse(readFileSync(path.join(runDir, "status.json"), "utf-8"));
+  assert.equal(status.run_status, "completed");
+  assert.equal(status.summary_warning, undefined);
+  assert.deepEqual({ ...status.summary, generated_at: "<time>" }, {
+    version: 1,
+    task: "补齐运行概览",
+    outcome: "可以发布",
+    process: "完成计划与两次决策",
+    source: "decider",
+    generated_at: "<time>",
+    source_ref: "decision_2.md",
+    node_id: "decide_2",
+    agent_id: "current",
+  });
+  assert.match(status.summary.generated_at, /^\d{4}-\d{2}-\d{2}T/);
+  const artifacts = loadArtifacts(runDir);
+  assert.equal(Object.keys(artifacts).some((key) => /summary/i.test(key)), false, "summary is not registered as an artifact");
+});
+
+test("a decide artifact without a summary block completes with a warning", () => {
+  const workspace = makeWorkspace();
+  test.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const run = runCli(workspace, [
+    "flow", "run", "--workflow", "w-4963ede2",
+    "--plan", "current", "--decide", "current",
+    "--task", "summary missing block", "--run-id", "summary-missing-block",
+  ]);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(runCli(workspace, [
+    "flow", "attach", "summary-missing-block", "--stage", "plan", "--text", "# Plan\n\nReady.",
+  ]).status, 0);
+  const attach = runCli(workspace, [
+    "flow", "attach", "summary-missing-block", "--stage", "decide", "--text", "# Decision\n\nShip without a summary block.",
+  ]);
+  assert.equal(attach.status, 0, attach.stderr);
+  const status = JSON.parse(readFileSync(path.join(workspace, ".agentmesh", "runs", "summary-missing-block", "status.json"), "utf-8"));
+  assert.equal(status.run_status, "completed", "summary is optional and never blocks stage completion");
+  assert.equal(status.summary, undefined);
+  assert.match(status.summary_warning ?? "", /missing an `agentmesh-summary` block/);
+});
+
+test("attach extracts stage summaries for each node while decide keeps the run summary", () => {
+  const workspace = makeWorkspace();
+  test.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const run = runCli(workspace, [
+    "flow", "run", "--workflow", "w-4963ede2",
+    "--plan", "current", "--decide", "current",
+    "--task", "stage summary attach", "--run-id", "stage-summary-attach",
+  ]);
+  assert.equal(run.status, 0, run.stderr);
+  const plan = "# Plan\n\nReady.\n\n```agentmesh-stage-summary\n{\"task\":\"制定计划\",\"outcome\":\"计划完成\",\"process\":\"核对范围\"}\n```\n";
+  assert.equal(runCli(workspace, ["flow", "attach", "stage-summary-attach", "--stage", "plan", "--text", plan]).status, 0);
+  const decision = "# Decision\n\nShip.\n\n```agentmesh-summary\n{\"task\":\"决定是否发布\",\"outcome\":\"可以发布\",\"process\":\"核对门禁\"}\n```\n";
+  assert.equal(runCli(workspace, ["flow", "attach", "stage-summary-attach", "--stage", "decide", "--text", decision]).status, 0);
+  const runDir = path.join(workspace, ".agentmesh", "runs", "stage-summary-attach");
+  const status = JSON.parse(readFileSync(path.join(runDir, "status.json"), "utf-8"));
+  const planSummary = status.stage_summaries.plan[0];
+  assert.match(planSummary.generated_at, /^\d{4}-\d{2}-\d{2}T/);
+  assert.deepEqual({ ...planSummary, generated_at: "<time>" }, {
+    version: 1,
+    task: "制定计划",
+    outcome: "计划完成",
+    process: "核对范围",
+    source: "stage",
+    generated_at: "<time>",
+    source_ref: "plan.md",
+    node_id: "plan",
+    agent_id: "current",
+  });
+  const decideSummary = status.stage_summaries.decide[0];
+  assert.deepEqual({ ...decideSummary, generated_at: "<time>" }, {
+    version: 1,
+    task: "决定是否发布",
+    outcome: "可以发布",
+    process: "核对门禁",
+    source: "stage",
+    generated_at: "<time>",
+    source_ref: "decision.md",
+    node_id: "decide",
+    agent_id: "current",
+  });
+  assert.equal(status.summary.source, "decider");
+  assert.equal(status.summary.outcome, "可以发布");
+  assert.equal(status.stage_summary_warnings?.plan, undefined);
+  assert.equal(status.stage_summary_warnings?.decide, undefined);
+});
+
+test("missing or invalid stage summary blocks complete nodes with warnings only", () => {
+  const workspace = makeWorkspace();
+  test.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const run = runCli(workspace, [
+    "flow", "run", "--workflow", "w-4963ede2",
+    "--plan", "current", "--decide", "current",
+    "--task", "stage summary warnings", "--run-id", "stage-summary-warnings",
+  ]);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(runCli(workspace, [
+    "flow", "attach", "stage-summary-warnings", "--stage", "plan", "--text", "# Plan\n\nReady.",
+  ]).status, 0);
+  const decide = runCli(workspace, [
+    "flow", "attach", "stage-summary-warnings", "--stage", "decide", "--text",
+    "# Decision\n\nShip.\n\n```agentmesh-summary\nnot json\n```\n",
+  ]);
+  assert.equal(decide.status, 0, decide.stderr);
+  const status = JSON.parse(readFileSync(path.join(workspace, ".agentmesh", "runs", "stage-summary-warnings", "status.json"), "utf-8"));
+  assert.equal(status.run_status, "completed");
+  assert.equal(status.summary, undefined);
+  assert.match(status.summary_warning ?? "", /not valid JSON/);
+  assert.equal(status.stage_summaries, undefined);
+  assert.match(status.stage_summary_warnings.plan, /missing an `agentmesh-stage-summary` block/);
+  assert.match(status.stage_summary_warnings.decide, /not valid JSON/);
+});
+
+test("retrying a failed stage stores the final successful stage summary", () => {
+  const workspace = makeWorkspace();
+  test.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const planner = path.join(workspace, "summary-retry-planner.sh");
+  const modeFile = path.join(workspace, "summary-retry-mode.txt");
+  writeFileSync(modeFile, "fail\n");
+  writeOutputAgent(
+    planner,
+    [
+      `mode_file=${bashString(modeFile)}`,
+      "if grep -q fail \"$mode_file\"; then",
+      "  echo 'planned failure' >&2",
+      "  exit 7",
+      "fi",
+      "cat > \"$output_file\" <<'EOF'",
+      "# Plan",
+      "",
+      "Retried plan.",
+      "",
+      "```agentmesh-stage-summary",
+      '{"task":"重试计划","outcome":"第二次成功","process":"首次失败后重试"}',
+      "```",
+      "EOF",
+    ].join("\n"),
+  );
+  const config = writeConfig(
+    workspace,
+    [
+      "[agents.planner]",
+      'adapter = "command"',
+      `command = "${planner}"`,
+      "args = []",
+      'capabilities = ["plan"]',
+      'output_file_arg = "--output-file"',
+      "",
+    ].join("\n"),
+  );
+  const run = runCli(workspace, [
+    "--config", config,
+    "flow", "run", "--workflow", "w-4963ede2",
+    "--plan", "planner", "--decide", "current",
+    "--task", "retry stage summary", "--run-id", "stage-summary-retry",
+  ]);
+  assert.equal(run.status, 0, run.stderr);
+  const failed = runCli(workspace, [
+    "--config", config, "flow", "dispatch", "stage-summary-retry", "--stage", "plan",
+  ]);
+  assert.equal(failed.status, 1);
+  const runDir = path.join(workspace, ".agentmesh", "runs", "stage-summary-retry");
+  const between = JSON.parse(readFileSync(path.join(runDir, "status.json"), "utf-8"));
+  assert.equal(between.stage_summaries?.plan, undefined);
+  assert.equal(between.stage_summary_warnings?.plan, undefined);
+  writeFileSync(modeFile, "pass\n");
+  const retry = runCli(workspace, [
+    "--config", config, "flow", "retry", "stage-summary-retry", "--stage", "plan",
+  ]);
+  assert.equal(retry.status, 0, retry.stderr);
+  const status = JSON.parse(readFileSync(path.join(runDir, "status.json"), "utf-8"));
+  assert.equal(status.stage_summaries.plan.length, 1);
+  assert.deepEqual(
+    { ...status.stage_summaries.plan[0], generated_at: "<time>" },
+    {
+      version: 1,
+      task: "重试计划",
+      outcome: "第二次成功",
+      process: "首次失败后重试",
+      source: "stage",
+      generated_at: "<time>",
+      source_ref: "plan.md",
+      node_id: "plan",
+      agent_id: "planner",
+    },
+  );
+  assert.equal(status.stage_summary_warnings?.plan, undefined);
+});
+
+test("review fanout stores one stage summary per reviewer lane in assignment order", () => {
+  const workspace = makeWorkspace();
+  test.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const reviewer = path.join(workspace, "summary-reviewer.sh");
+  writeExecutable(
+    reviewer,
+    [
+      "#!/usr/bin/env bash",
+      "set -euo pipefail",
+      "output_file=''",
+      "while [[ $# -gt 0 ]]; do",
+      "  case \"$1\" in",
+      "    --output-file) output_file=\"$2\"; shift 2 ;;",
+      "    *) shift ;;",
+      "  esac",
+      "done",
+      "agent_name=$(basename \"$output_file\" .md)",
+      "printf '# Review\\n\\n%s output.\\n\\n```agentmesh-stage-summary\\n{\"task\":\"审查 %s\",\"outcome\":\"%s 无阻塞问题\",\"process\":\"核对 diff\"}\\n```\\n' \"$agent_name\" \"$agent_name\" \"$agent_name\" > \"$output_file\"",
+      "",
+    ].join("\n"),
+  );
+  const config = writeConfig(
+    workspace,
+    [
+      "[agents.reviewer_a]",
+      'adapter = "command"',
+      `command = "${reviewer}"`,
+      "args = []",
+      'capabilities = ["review"]',
+      'prompt_file_arg = "--prompt-file"',
+      'output_file_arg = "--output-file"',
+      "",
+      "[agents.reviewer_b]",
+      'adapter = "command"',
+      `command = "${reviewer}"`,
+      "args = []",
+      'capabilities = ["review"]',
+      'prompt_file_arg = "--prompt-file"',
+      'output_file_arg = "--output-file"',
+      "",
+    ].join("\n"),
+  );
+  const run = runCli(workspace, [
+    "--config", config,
+    "flow", "run",
+    "--plan", "current", "--execute", "current",
+    "--review", "reviewer_a", "--review", "reviewer_b",
+    "--decide", "current",
+    "--task", "review fanout stage summary", "--run-id", "review-fanout-stage-summary",
+  ]);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(runCli(workspace, ["flow", "attach", "review-fanout-stage-summary", "--stage", "plan", "--text", "# Plan\n\nReady."]).status, 0);
+  assert.equal(runCli(workspace, ["flow", "attach", "review-fanout-stage-summary", "--stage", "execute", "--text", "# Handoff\n\nReady."]).status, 0);
+  const dispatch = runCli(workspace, [
+    "--config", config, "flow", "dispatch", "review-fanout-stage-summary", "--stage", "review",
+  ]);
+  assert.equal(dispatch.status, 0, dispatch.stderr);
+  const runDir = path.join(workspace, ".agentmesh", "runs", "review-fanout-stage-summary");
+  const status = JSON.parse(readFileSync(path.join(runDir, "status.json"), "utf-8"));
+  assert.equal(status.stage_summaries.review.length, 2);
+  assert.deepEqual(
+    status.stage_summaries.review.map((summary: Record<string, unknown>) => ({
+      task: summary.task,
+      outcome: summary.outcome,
+      process: summary.process,
+      source: summary.source,
+      source_ref: summary.source_ref,
+      node_id: summary.node_id,
+      agent_id: summary.agent_id,
+    })),
+    [
+      { task: "审查 reviewer_a", outcome: "reviewer_a 无阻塞问题", process: "核对 diff", source: "stage", source_ref: "reviews/reviewer_a.md", node_id: "review", agent_id: "reviewer_a" },
+      { task: "审查 reviewer_b", outcome: "reviewer_b 无阻塞问题", process: "核对 diff", source: "stage", source_ref: "reviews/reviewer_b.md", node_id: "review", agent_id: "reviewer_b" },
+    ],
+  );
+  assert.equal(status.stage_summary_warnings?.review, undefined);
+  const prompt = readFileSync(path.join(runDir, "prompts", "review", "reviewer_a.md"), "utf-8");
+  assert.match(prompt, /## Stage Summary Contract/);
+  assert.match(prompt, /reviews\/reviewer_a\.md/);
+});
+
+test("verify fanout stores one stage summary per verifier lane", () => {
+  const workspace = makeWorkspace();
+  test.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const verifier = path.join(workspace, "summary-verifier.sh");
+  writeExecutable(
+    verifier,
+    [
+      "#!/usr/bin/env bash",
+      "set -euo pipefail",
+      "output_file=''",
+      "while [[ $# -gt 0 ]]; do",
+      "  case \"$1\" in",
+      "    --output-file) output_file=\"$2\"; shift 2 ;;",
+      "    *) shift ;;",
+      "  esac",
+      "done",
+      "agent_name=$(basename \"$output_file\" .md)",
+      "printf '# Verification\\n\\n%s evidence.\\n\\n```agentmesh-stage-summary\\n{\"task\":\"验证 %s\",\"outcome\":\"%s 通过\",\"process\":\"运行测试\"}\\n```\\n' \"$agent_name\" \"$agent_name\" \"$agent_name\" > \"$output_file\"",
+      "",
+    ].join("\n"),
+  );
+  const config = writeConfig(
+    workspace,
+    [
+      "[agents.verifier_a]",
+      'adapter = "command"',
+      `command = "${verifier}"`,
+      "args = []",
+      'capabilities = ["verify"]',
+      'prompt_file_arg = "--prompt-file"',
+      'output_file_arg = "--output-file"',
+      "",
+      "[agents.verifier_b]",
+      'adapter = "command"',
+      `command = "${verifier}"`,
+      "args = []",
+      'capabilities = ["verify"]',
+      'prompt_file_arg = "--prompt-file"',
+      'output_file_arg = "--output-file"',
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(
+    path.join(workspace, "verify-summary.toml"),
+    [
+      "schema_version = 1",
+      "workflow_recipe_version = 1",
+      "compatible_packet_schema_versions = [2]",
+      'stages = ["verify", "decide"]',
+      'description = "Exercise verify fanout summaries."',
+      'when_to_use = ["A workflow tries multi-agent verification."]',
+      'packet_artifacts = ["request.md", "verification.md", "decision.md"]',
+      'quality_gates = ["Verify fanout evidence is aggregated."]',
+      "",
+    ].join("\n"),
+  );
+  const run = runCli(workspace, [
+    "--config", config,
+    "flow", "run", "--workflow-file", "verify-summary.toml",
+    "--verify", "verifier_a", "--verify", "verifier_b", "--decide", "current",
+    "--task", "verify fanout stage summary", "--run-id", "verify-fanout-stage-summary",
+  ]);
+  assert.equal(run.status, 0, run.stderr);
+  const dispatch = runCli(workspace, [
+    "--config", config, "flow", "dispatch", "verify-fanout-stage-summary", "--stage", "verify",
+  ]);
+  assert.equal(dispatch.status, 0, dispatch.stderr);
+  const runDir = path.join(workspace, ".agentmesh", "runs", "verify-fanout-stage-summary");
+  const status = JSON.parse(readFileSync(path.join(runDir, "status.json"), "utf-8"));
+  assert.equal(status.stage_summaries.verify.length, 2);
+  assert.deepEqual(
+    status.stage_summaries.verify.map((summary: Record<string, unknown>) => ({
+      task: summary.task,
+      outcome: summary.outcome,
+      source_ref: summary.source_ref,
+      node_id: summary.node_id,
+      agent_id: summary.agent_id,
+    })),
+    [
+      { task: "验证 verifier_a", outcome: "verifier_a 通过", source_ref: "outputs/verify/verifier_a.md", node_id: "verify", agent_id: "verifier_a" },
+      { task: "验证 verifier_b", outcome: "verifier_b 通过", source_ref: "outputs/verify/verifier_b.md", node_id: "verify", agent_id: "verifier_b" },
+    ],
+  );
+  assert.equal(status.stage_summary_warnings?.verify, undefined);
+  const prompt = readFileSync(path.join(runDir, "prompts", "verify", "verifier_a.md"), "utf-8");
+  assert.match(prompt, /## Stage Summary Contract/);
+  assert.match(prompt, /outputs\/verify\/verifier_a\.md/);
 });
 
 test("decide fanout serializes potential writers in the same workspace", () => {
@@ -3757,4 +4181,79 @@ test("review fanout failure preserves partial evidence for the decider", () => {
   assert.equal(failedEvent.exit_code, 7);
   assert.equal(failedEvent.timed_out, false);
   assert.equal(typeof failedEvent.duration_ms, "number");
+});
+
+test("decide fallback records the successful agent in run and stage summaries", () => {
+  const workspace = makeWorkspace();
+  test.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const primary = path.join(workspace, "primary-fail.sh");
+  const backup = path.join(workspace, "backup-ok.sh");
+  writeExecutable(primary, "#!/usr/bin/env bash\nexit 7\n");
+  writeExecutable(backup, [
+    "#!/usr/bin/env bash",
+    "set -euo pipefail",
+    "out=''",
+    "while [[ $# -gt 0 ]]; do",
+    '  case "$1" in',
+    '    --output-file) out="$2"; shift 2 ;;',
+    "    *) shift ;;",
+    "  esac",
+    "done",
+    'printf \'# Decision\\n\\nReady.\\n\\n```agentmesh-summary\\n{\"task\":\"决定\",\"outcome\":\"通过\"}\\n```\\n\' > "$out"',
+    "",
+  ].join("\n"));
+  const config = writeConfig(workspace, [
+    "[agents.primary]",
+    'adapter = "command"',
+    `command = ${JSON.stringify(primary)}`,
+    "args = []",
+    'capabilities = ["decide"]',
+    'prompt_file_arg = "--prompt-file"',
+    'output_file_arg = "--output-file"',
+    "",
+    "[agents.backup]",
+    'adapter = "command"',
+    `command = ${JSON.stringify(backup)}`,
+    "args = []",
+    'capabilities = ["decide"]',
+    'prompt_file_arg = "--prompt-file"',
+    'output_file_arg = "--output-file"',
+    "",
+  ].join("\n"));
+  const workflow = path.join(workspace, "fallback-decide.toml");
+  writeFileSync(workflow, [
+    "schema_version = 1",
+    "workflow_recipe_version = 1",
+    "compatible_packet_schema_versions = [2]",
+    'stages = ["plan", "decide"]',
+    'description = "Decide fallback summary."',
+    'when_to_use = ["Testing fallback decide summaries."]',
+    'packet_artifacts = ["request.md", "plan.md", "decision.md"]',
+    'quality_gates = ["decision written"]',
+    "",
+    "[fallback]",
+    'agents = ["backup"]',
+    "",
+    "[failure_policy.stage_types.decide]",
+    'mode = "allow"',
+    "",
+  ].join("\n"));
+  const created = runCli(workspace, [
+    "--config", config, "flow", "run", "--workflow-file", workflow,
+    "--plan", "current", "--decide", "primary", "--task", "decide fallback", "--run-id", "fallback-decide-summary",
+  ]);
+  assert.equal(created.status, 0, created.stderr);
+  const plan = "# Plan\n\nReady.\n\n```agentmesh-stage-summary\n{\"task\":\"计划\",\"outcome\":\"就绪\"}\n```\n";
+  const attached = runCli(workspace, ["--config", config, "flow", "attach", "fallback-decide-summary", "--stage", "plan", "--text", plan]);
+  assert.equal(attached.status, 0, attached.stderr);
+  const dispatched = runCli(workspace, ["--config", config, "flow", "dispatch", "fallback-decide-summary", "--stage", "decide"]);
+  assert.equal(dispatched.status, 0, dispatched.stderr);
+  const status = JSON.parse(readFileSync(path.join(workspace, ".agentmesh", "runs", "fallback-decide-summary", "status.json"), "utf-8"));
+  assert.deepEqual(status.stage_attempts.decide.map((attempt: { actual_agent?: string; status?: string }) => [attempt.actual_agent, attempt.status]), [
+    ["primary", "failed"],
+    ["backup", "completed"],
+  ]);
+  assert.equal(status.summary.agent_id, "backup");
+  assert.equal(status.stage_summaries.decide.length, 1);
+  assert.equal(status.stage_summaries.decide[0].agent_id, "backup");
 });

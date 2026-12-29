@@ -11,12 +11,18 @@ import {
 import path from "node:path";
 import { activityAuthority, callsDirectory } from "../packet/location.js";
 
-import type { ContextLevel } from "@agentmesh/core";
+import {
+  ActivitySummaryContentSchema,
+  type ActivitySummary,
+  type ContextLevel,
+} from "@agentmesh/core";
 import type { AgentCallResult } from "../adapters.js";
+import { boundSummaryWarning, buildActivitySummary } from "../summary.js";
 import { formatLocalTimestamp, reserveTimestampedId } from "../generated-id.js";
 import { writeFileAtomic } from "../packet/io.js";
 import { resolveDisplayTitle } from "../display-title.js";
 import type { CallUsage } from "./usage.js";
+import { stageAttachments, type StagedAttachment } from "../attachments.js";
 
 export const CALL_RECORD_SCHEMA_VERSION = 2 as const;
 export const CALLS_RELATIVE_DIR = path.join(".agentmesh", "calls");
@@ -76,6 +82,7 @@ export interface DirectCallRecord {
   error_summary: string | null;
   redaction_state: string;
   redactions_applied: string[];
+  attachments?: StagedAttachment[];
   related_files: string[];
   related_run_ids: string[];
   related_call_ids: string[];
@@ -83,6 +90,8 @@ export interface DirectCallRecord {
   tokens_out: number | null;
   usage?: CallUsage | null;
   result_status: CallResultStatus;
+  summary?: ActivitySummary;
+  summary_warning?: string;
   comparison_group_id: string | null;
   replaced_by_call_id: string | null;
   read_only?: boolean;
@@ -112,6 +121,8 @@ export interface CreateCallRecordInput {
   createdAt?: Date | string;
   comparisonGroupId?: string;
   contextLevel?: ContextLevel;
+  /** Caller files to stage into the call record and deliver with the prompt. */
+  attachmentFiles?: string[];
 }
 
 export interface CreatedCallRecord {
@@ -138,6 +149,8 @@ export interface MarkCallResultInput {
   updatedByEntrypoint: string;
   reason?: string;
   updatedAt?: string;
+  summaryContent?: unknown;
+  summaryWarning?: string;
 }
 
 export interface SelectCallResultInput {
@@ -145,6 +158,8 @@ export interface SelectCallResultInput {
   updatedByEntrypoint: string;
   reason?: string;
   updatedAt?: string;
+  summaryContent?: unknown;
+  summaryWarning?: string;
 }
 
 export function isAgentMeshWorkspace(cwd: string): boolean {
@@ -174,6 +189,7 @@ export function createCallRecord(input: CreateCallRecordInput): CreatedCallRecor
   const id = reservation.id;
   const callDir = reservation.path;
   const now = createdAt.toISOString();
+  const attachments = stageAttachments(input.attachmentFiles ?? [], input.cwd, callDir);
 
   let promptRef: CallArtifactRef | null = null;
   if (input.promptContent !== undefined) {
@@ -211,6 +227,7 @@ export function createCallRecord(input: CreateCallRecordInput): CreatedCallRecor
     error_summary: null,
     redaction_state: "not_applied",
     redactions_applied: [],
+    ...(attachments.length ? { attachments } : {}),
     related_files: [],
     related_run_ids: [],
     related_call_ids: [],
@@ -223,6 +240,15 @@ export function createCallRecord(input: CreateCallRecordInput): CreatedCallRecor
   };
   writeCallRecord(callDir, record);
   return { callDir, workspace: input.workspace, record };
+}
+
+/** Rewrites the recorded prompt after staged attachments are appended for the provider. */
+export function updateCallPrompt(created: CreatedCallRecord, promptContent: string): DirectCallRecord {
+  const promptPath = path.join(created.callDir, "prompt.md");
+  writeFileAtomic(promptPath, promptContent);
+  created.record.prompt_ref = localRef("prompt.md", promptPath, true);
+  writeCallRecord(created.callDir, created.record);
+  return created.record;
 }
 
 export function formatCallIdTimestamp(date: Date): string {
@@ -314,49 +340,42 @@ export function markCallResult(input: MarkCallResultInput): DirectCallRecord {
   if (record.read_only) {
     throw new Error("cannot mutate result status for newer call record schema");
   }
-  const event: CallResultEvent = {
-    schema_version: CALL_RECORD_SCHEMA_VERSION,
-    call_id: record.id,
-    previous_status: record.result_status,
+  return appendResultEvent(input.callDir, record, {
     status: input.status,
-    updated_at: input.updatedAt ?? new Date().toISOString(),
-    updated_by_entrypoint: input.updatedByEntrypoint,
-    reason: input.reason ?? null,
-    replaced_by_call_id: null,
-  };
-  appendFileSync(
-    path.join(input.callDir, "result-events.jsonl"),
-    `${JSON.stringify(event)}\n`,
-    { encoding: "utf-8" },
-  );
-
-  const updated: DirectCallRecord = {
-    ...record,
-    result_status: input.status,
-  };
-  writeCallRecord(input.callDir, updated);
-  return updated;
+    updatedByEntrypoint: input.updatedByEntrypoint,
+    reason: input.reason,
+    updatedAt: input.updatedAt ?? new Date().toISOString(),
+    summaryContent: input.summaryContent,
+    summaryWarning: input.summaryWarning,
+  });
 }
 
 export function selectCallResult(input: SelectCallResultInput): DirectCallRecord {
   validateResultInput(input);
   const current = readCallRecord(input.callDir);
+  if (current.read_only) {
+    throw new Error("cannot mutate result status for newer call record schema");
+  }
   if (!current.comparison_group_id) {
     throw new Error("call does not belong to a comparison group");
   }
   const updatedAt = input.updatedAt ?? new Date().toISOString();
-  for (const previous of listCallRecords(workspaceFromCallDir(input.callDir))) {
-    if (previous.id === current.id
-      || previous.comparison_group_id !== current.comparison_group_id
-      || previous.result_status !== "accepted") {
-      continue;
+  const previousAccepted = listCallRecords(workspaceFromCallDir(input.callDir)).filter((previous) => previous.id !== current.id
+    && previous.comparison_group_id === current.comparison_group_id
+    && previous.result_status === "accepted");
+  for (const previous of previousAccepted) {
+    if (previous.read_only) {
+      throw new Error("cannot mutate result status for newer call record schema");
     }
+  }
+  for (const previous of previousAccepted) {
     appendResultEvent(resolveSiblingCallDirectory(input.callDir, previous.id), previous, {
       status: "superseded",
       updatedByEntrypoint: input.updatedByEntrypoint,
       reason: input.reason,
       replacedByCallId: current.id,
       updatedAt,
+      clearSummary: true,
     });
   }
   const currentUpdated = appendResultEvent(input.callDir, current, {
@@ -364,6 +383,8 @@ export function selectCallResult(input: SelectCallResultInput): DirectCallRecord
     updatedByEntrypoint: input.updatedByEntrypoint,
     reason: input.reason,
     updatedAt,
+    summaryContent: input.summaryContent,
+    summaryWarning: input.summaryWarning,
   });
   return currentUpdated;
 }
@@ -377,6 +398,9 @@ function appendResultEvent(
     reason?: string;
     replacedByCallId?: string;
     updatedAt: string;
+    summaryContent?: unknown;
+    summaryWarning?: string;
+    clearSummary?: boolean;
   },
 ): DirectCallRecord {
   const event: CallResultEvent = {
@@ -390,12 +414,45 @@ function appendResultEvent(
     replaced_by_call_id: input.replacedByCallId ?? null,
   };
   appendFileSync(path.join(callDir, "result-events.jsonl"), `${JSON.stringify(event)}\n`, { encoding: "utf-8" });
-  const updated: DirectCallRecord = {
+  let updated: DirectCallRecord = {
     ...record,
     result_status: input.status,
     replaced_by_call_id: input.replacedByCallId ?? record.replaced_by_call_id,
   };
+  if (input.clearSummary) {
+    delete updated.summary;
+    delete updated.summary_warning;
+  } else {
+    updated = applyCallSummary(updated, input, input.updatedAt);
+  }
   writeCallRecord(callDir, updated);
+  return updated;
+}
+
+function applyCallSummary(
+  record: DirectCallRecord,
+  input: { summaryContent?: unknown; summaryWarning?: string },
+  generatedAt: string,
+): DirectCallRecord {
+  const updated = { ...record };
+  if (input.summaryContent !== undefined) {
+    const parsed = ActivitySummaryContentSchema.safeParse(input.summaryContent);
+    if (parsed.success) {
+      updated.summary = buildActivitySummary(parsed.data, {
+        source: "caller",
+        sourceRef: record.output_ref?.path ?? record.output_path ?? null,
+        generatedAt,
+      });
+      delete updated.summary_warning;
+    } else {
+      delete updated.summary;
+      const detail = parsed.error.issues.map((issue) => `${issue.path.join(".") || "summary"} ${issue.message}`).join("; ");
+      updated.summary_warning = boundSummaryWarning(`invalid summary: ${detail}`);
+    }
+  } else if (input.summaryWarning) {
+    delete updated.summary;
+    updated.summary_warning = boundSummaryWarning(input.summaryWarning);
+  }
   return updated;
 }
 

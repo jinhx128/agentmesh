@@ -132,6 +132,10 @@ export async function attachDesktopRuntime(options: { directory?: string }) {
       clearInterval(heartbeat);
       await sequence(releaseLease);
     },
+    /** Ask an idle shared runtime to stop after a short grace; ignored by older runtimes. */
+    async requestIdleShutdown(): Promise<{ armed: boolean; graceMs?: number; reason?: string }> {
+      return requestRuntimeService(endpoint, { path: "/api/v1/service/idle-shutdown", method: "POST", timeoutMs: 1500 });
+    },
   };
 }
 function endpointIdentity(endpoint: RuntimeServiceEndpoint): DesktopRuntimeIdentity {

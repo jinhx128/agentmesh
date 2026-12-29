@@ -297,6 +297,8 @@ export interface AgentMeshRunSummary {
   stage_failure_policies?: Record<string, Record<string, unknown>>;
   stage_fallbacks?: Record<string, Record<string, unknown>>;
   stage_attempts?: Record<string, Array<Record<string, unknown>>>;
+  stage_summaries?: Record<string, Array<Record<string, unknown>>>;
+  stage_summary_warnings?: Record<string, string>;
   assignment_provenance?: Record<string, unknown>;
   fallback_provenance?: Record<string, unknown>;
   timeout_provenance?: Record<string, unknown>;
@@ -1320,6 +1322,8 @@ function stageExecutionFacts(status: Record<string, unknown>): Partial<AgentMesh
     ...recordIfPresent("stage_failure_policies", recordMap(status.stage_failure_policies)),
     ...recordIfPresent("stage_fallbacks", recordMap(status.stage_fallbacks)),
     ...recordIfPresent("stage_attempts", recordArrayMap(status.stage_attempts)),
+    ...recordIfPresent("stage_summaries", recordArrayMap(status.stage_summaries)),
+    ...recordIfPresent("stage_summary_warnings", stringStringRecord(status.stage_summary_warnings)),
     ...recordIfPresent("assignment_provenance", unknownRecord(status.assignment_provenance)),
     ...recordIfPresent("fallback_provenance", unknownRecord(status.fallback_provenance)),
     ...recordIfPresent("timeout_provenance", unknownRecord(status.timeout_provenance)),
@@ -1353,6 +1357,19 @@ function recordArrayMap(value: unknown): Record<string, Array<Record<string, unk
     output[key] = Array.isArray(items)
       ? items.filter((item): item is Record<string, unknown> => isRecord(item))
       : [];
+  }
+  return output;
+}
+
+function stringStringRecord(value: unknown): Record<string, string> {
+  if (!isRecord(value)) {
+    return {};
+  }
+  const output: Record<string, string> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item === "string") {
+      output[key] = item;
+    }
   }
   return output;
 }

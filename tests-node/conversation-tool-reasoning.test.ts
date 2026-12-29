@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import * as tools from "../packages/runtime/src/conversations/tools.js";
 import { validateConversationProfile } from "../packages/runtime/src/conversations/profile-validation.js";
@@ -106,6 +109,59 @@ test("OpenCode polling after the probe is bounded and always removes the probe s
   assert.equal(api.filter((method: string) => method === "GET").length, 11);
   assert.equal(api.at(-1), "DELETE");
   assert.equal(sleeps, 9);
+});
+
+test("OpenCode production probe uses a private server and never starts serve --service", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "opencode-probe-"));
+  const script = path.join(root, "opencode");
+  const marker = path.join(root, "leak"), pidFile = path.join(root, "server.pid");
+  writeFileSync(script, `#!/usr/bin/env node
+const http = require("node:http"), fs = require("node:fs");
+const args = process.argv.slice(2);
+if (args.includes("--service")) { fs.writeFileSync(${JSON.stringify(marker)}, "service"); process.exit(1); }
+if (args[0] === "--version") { console.log("opencode v2.5.1"); process.exit(0); }
+if (args[0] === "api") { fs.writeFileSync(${JSON.stringify(marker)}, "api"); process.exit(1); }
+if (args[0] !== "serve") process.exit(2);
+let session = false;
+const server = http.createServer((req, res) => {
+  req.resume();
+  req.on("end", () => {
+    const auth = req.headers.authorization || "";
+    if (!auth.startsWith("Basic ")) { res.writeHead(401); res.end(); return; }
+    if (req.method === "GET" && req.url === "/api/model") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ data: session ? [{ providerID: "p", id: "a", enabled: true, variants: [{ id: "high" }] }] : [] }));
+      return;
+    }
+    if (req.method === "POST" && req.url === "/api/session") {
+      session = true;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ data: { id: "ses_probe" } }));
+      return;
+    }
+    if (req.method === "DELETE" && req.url === "/api/session/ses_probe") {
+      session = false; res.writeHead(204); res.end(); return;
+    }
+    res.writeHead(404); res.end();
+  });
+});
+server.listen(0, "127.0.0.1", () => {
+  fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+  console.log("server listening on http://127.0.0.1:" + server.address().port);
+  console.log("server password test-secret");
+});
+process.on("SIGTERM", () => process.exit(0));
+`);
+  chmodSync(script, 0o755);
+  try {
+    const result = (tools.conversationReasoningEfforts as any)("opencode-cli", script, ["p/a"]);
+    assert.deepEqual(result.modelReasoningEfforts, { "p/a": ["none", "high"] });
+    assert.equal(existsSync(marker), false, "probe must not start the OpenCode background service");
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    assert.throws(() => process.kill(pid, 0), /ESRCH/, "private OpenCode server must be terminated after probing");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("reasoning discovery falls back to tool default on failed or malformed catalogs", () => {

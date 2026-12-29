@@ -298,6 +298,45 @@ export const StageFallbackSchema = z
   .passthrough();
 export type StageFallback = z.infer<typeof StageFallbackSchema>;
 
+export const ActivitySummaryContentSchema = z
+  .object({
+    task: z.string().trim().min(1).max(100),
+    outcome: z.string().trim().min(1).max(300),
+    process: z.string().trim().max(200).optional(),
+  })
+  .strict();
+export type ActivitySummaryContent = z.infer<typeof ActivitySummaryContentSchema>;
+
+export const ActivitySummarySchema = z
+  .object({
+    version: z.literal(1),
+    task: z.string().trim().min(1).max(100),
+    outcome: z.string().trim().min(1).max(300),
+    process: z.string().trim().max(200).optional(),
+    source: z.enum(["decider", "caller"]),
+    generated_at: NonEmptyStringSchema,
+    source_ref: NonEmptyStringSchema.nullable(),
+    node_id: NonEmptyStringSchema.optional(),
+    agent_id: NonEmptyStringSchema.nullable().optional(),
+  })
+  .passthrough();
+export type ActivitySummary = z.infer<typeof ActivitySummarySchema>;
+
+export const StageSummarySchema = z
+  .object({
+    version: z.literal(1),
+    task: z.string().trim().min(1).max(100),
+    outcome: z.string().trim().min(1).max(300),
+    process: z.string().trim().max(200).optional(),
+    source: z.literal("stage"),
+    generated_at: NonEmptyStringSchema,
+    source_ref: NonEmptyStringSchema.nullable(),
+    node_id: NonEmptyStringSchema,
+    agent_id: NonEmptyStringSchema.nullable().optional(),
+  })
+  .passthrough();
+export type StageSummary = z.infer<typeof StageSummarySchema>;
+
 export const StageAttemptSchema = z
   .object({
     lane_id: NonEmptyStringSchema,
@@ -323,6 +362,15 @@ export const StageAttemptSchema = z
   })
   .passthrough();
 export type StageAttempt = z.infer<typeof StageAttemptSchema>;
+
+export const PacketAttachmentSchema = z.object({
+  name: NonEmptyStringSchema,
+  path: NonEmptyStringSchema,
+  size: NonNegativeIntegerSchema,
+  sha256: NonEmptyStringSchema,
+  mime_type: NonEmptyStringSchema,
+});
+export type PacketAttachment = z.infer<typeof PacketAttachmentSchema>;
 
 export const PacketStatusSchema = z
   .object({
@@ -363,8 +411,13 @@ export const PacketStatusSchema = z
     }).optional(),
     context_bytes: NonNegativeIntegerSchema.optional(),
     prompt_bytes: z.record(z.string(), PromptByteMetricSchema).optional(),
+    attachments: z.array(PacketAttachmentSchema).optional(),
     user_gate: z.boolean(),
     release_verdict: ReleaseVerdictRecordSchema.optional(),
+    summary: ActivitySummarySchema.optional(),
+    summary_warning: z.string().optional(),
+    stage_summaries: z.record(z.string(), z.array(StageSummarySchema)).optional(),
+    stage_summary_warnings: z.record(z.string(), z.string()).optional(),
   })
   .passthrough()
   .superRefine((status, ctx) => {
@@ -398,6 +451,34 @@ export const PacketStatusSchema = z
     );
     validateExactStageRecordKeys("stage_fallbacks", status.stage_fallbacks, validStageIds, ctx);
     validateExactStageRecordKeys("stage_attempts", status.stage_attempts, validStageIds, ctx);
+    for (const stageId of Object.keys(status.stage_summaries ?? {})) {
+      if (!validStageIds.has(stageId)) {
+        ctx.addIssue({
+          code: "custom",
+          message: `stage_summaries contains unknown stage: ${stageId}`,
+          path: ["stage_summaries", stageId],
+        });
+        continue;
+      }
+      (status.stage_summaries?.[stageId] ?? []).forEach((summary, index) => {
+        if (summary.node_id !== stageId) {
+          ctx.addIssue({
+            code: "custom",
+            message: `stage summary node_id must match its stage key: ${stageId}`,
+            path: ["stage_summaries", stageId, index, "node_id"],
+          });
+        }
+      });
+    }
+    for (const stageId of Object.keys(status.stage_summary_warnings ?? {})) {
+      if (!validStageIds.has(stageId)) {
+        ctx.addIssue({
+          code: "custom",
+          message: `stage_summary_warnings contains unknown stage: ${stageId}`,
+          path: ["stage_summary_warnings", stageId],
+        });
+      }
+    }
     validateExactStageRecordKeys(
       "assignment_provenance",
       status.assignment_provenance,

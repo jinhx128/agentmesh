@@ -31,9 +31,11 @@ import {
   type PacketStatus,
 } from "../packet/io.js";
 import { buildContextPack } from "./context-pack.js";
+import { buildAttachmentsDocument, normalizeAttachmentSources, stageAttachments } from "../attachments.js";
 import {
   hasContextPolicy,
   prepareContextPolicyInput,
+  redactContextContent,
 } from "./context-policy.js";
 import type {
   FailurePolicyConfig,
@@ -68,6 +70,7 @@ interface RoutingResolution {
 export async function createFlowRun(input: FlowRunInput, cwd = process.cwd()): Promise<string> {
   const runStartedAt = Date.now();
   assertWorkspaceWritable(cwd);
+  normalizeAttachmentSources(input.attachmentFiles ?? [], cwd);
   assertWorkflowCompatibility(input.workflowCompatibility);
   const runtimeTiming = { ...(input.runtimeTiming ?? {}) };
   const resolvedHostScope = input.reviewerSessionPolicy?.effective_mode === "interactive_continuous" && input.hostScopeInput
@@ -99,6 +102,14 @@ export async function createFlowRun(input: FlowRunInput, cwd = process.cwd()): P
     path.join(runDir, "assignment.toml"),
     assignmentToml(input, stages, stageNodes, stageAssignments),
   );
+  const attachments = stageAttachments(input.attachmentFiles ?? [], cwd, runDir);
+  if (attachments.length) {
+    const document = await buildAttachmentsDocument(attachments, runDir, cwd);
+    writeFileAtomic(
+      path.join(runDir, "attachments.md"),
+      input.contextPolicy ? redactContextContent(document, input.contextPolicy).content : document,
+    );
+  }
   const status: PacketStatus = {
     schema_version: CURRENT_PACKET_SCHEMA_VERSION,
     run_id: input.runId,
@@ -157,6 +168,7 @@ export async function createFlowRun(input: FlowRunInput, cwd = process.cwd()): P
     agent_timing: {},
     context_bytes: 0,
     prompt_bytes: {},
+    ...(attachments.length ? { attachments } : {}),
   };
   saveStatus(runDir, status);
   writeFileAtomic(path.join(runDir, "events.jsonl"), "");
@@ -164,6 +176,9 @@ export async function createFlowRun(input: FlowRunInput, cwd = process.cwd()): P
   recordArtifact(runDir, "request", path.join(runDir, "request.md"), "request", "run");
   recordArtifact(runDir, "assignment", path.join(runDir, "assignment.toml"), "assignment", "run");
   recordArtifact(runDir, "status", path.join(runDir, "status.json"), "status", "run");
+  if (attachments.length) {
+    recordArtifact(runDir, "attachments", path.join(runDir, "attachments.md"), "attachment", "run");
+  }
   const context = await buildContextPack(effectiveInput, cwd, runtimeTiming);
   status.context_bytes = Buffer.byteLength(context, "utf-8");
   if (context.trim().length > 0) {

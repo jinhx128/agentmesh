@@ -1322,3 +1322,15 @@ test("context_level round-trips through agent registration and rejects invalid v
   writeFileSync(configPath, written.replace('context_level = "lean"', 'context_level = "tiny"'));
   assert.throws(() => loadAgents(configPath, workspace), /context_level must be one of: full, skills, lean/);
 });
+
+test("prompt-argument adapters reject oversized prompts before spawning", () => {
+  const prompt = "x".repeat(121 * 1024);
+  assert.throws(
+    () => prepareAdapterInvocation(builtInAgent("command", { prompt_arg: "--prompt" }), { prompt }),
+    /prompt exceeds safe command argument limit for command/,
+  );
+  assert.throws(
+    () => prepareAdapterInvocation(builtInAgent("opencode-cli", { command: "opencode", args: ["run"] }), { prompt }),
+    /prompt exceeds safe command argument limit for opencode-cli/,
+  );
+});

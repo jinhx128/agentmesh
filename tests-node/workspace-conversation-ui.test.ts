@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import React from "react";
 import { renderMarkdownBlocks } from "../apps/studio-web/src/app/markdown.js";
+import { workflowStageDescription } from "../apps/studio-web/src/app/stages.js";
 import { filePreviewHref, renderWebLinks } from "../apps/studio-web/src/app/web-links.js";
 import { formatFileSize } from "../apps/studio-web/src/app/file-size.js";
 import { workspaceRelativeFilePath } from "../apps/studio-web/src/features/workspaces/workspace-file-links.js";
@@ -15,8 +16,8 @@ import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient, type Workspace } from "../packages/sdk/src/client.js";
 import { requestRuntimeService } from "../packages/runtime/src/service/client.js";
 import { WorkspaceNavigation, type SidebarConversation } from "../apps/studio-web/src/features/workspaces/WorkspaceNavigation.js";
-import { WorkspaceView, activityUpdatePending, includeConversationWorkspaces, latestActivityTimestamp } from "../apps/studio-web/src/features/workspaces/WorkspaceClient.js";
-import { ActivityRecordDetail, allActivityRecordRoutes, loadAllActivityRecords, tokenUsageLabel, WorkspaceActivityRecords, promptSourceLabel, type ActivityRecordView } from "../apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.js";
+import { WorkspaceStartupScreen, WorkspaceView, activityUpdatePending, includeConversationWorkspaces, latestActivityTimestamp } from "../apps/studio-web/src/features/workspaces/WorkspaceClient.js";
+import { ActivityRecordDetail, allActivityRecordRoutes, formatAgentDisplayName, formatAgentLabel, formatWorkflowDisplayName, loadAllActivityRecords, tokenUsageLabel, WorkspaceActivityRecords, promptSourceLabel, type ActivityRecordView } from "../apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.js";
 import { SPREADSHEET_MIME, WorkspaceFilePreview, parseDelimitedPreview, parseSpreadsheetPreview, syntaxLanguage } from "../apps/studio-web/src/features/workspaces/WorkspaceFilePreview.js";
 import { AttachmentPreview } from "../apps/studio-web/src/features/workspaces/AttachmentPreview.js";
 import { WorkspaceSettingsView } from "../apps/studio-web/src/features/workspaces/WorkspaceSettingsView.js";
@@ -248,6 +249,20 @@ test("one connection notice keeps an unconfirmed operation visible while reconne
   assert.match(html, /刚才的操作未收到确认/);
   assert.match(html, /role="status"/);
   assert.doesNotMatch(html, /mantine-Alert-root/);
+});
+
+test("startup keeps the loading screen until the local runtime connection is confirmed", () => {
+  const initial = renderToStaticMarkup(React.createElement(WorkspaceStartupScreen, {}));
+  assert.match(initial, /data-studio-section="workspace-startup"/);
+  assert.match(initial, /正在启动 AgentMesh/);
+  assert.match(initial, /正在准备本地服务，请稍候…/);
+  assert.doesNotMatch(initial, /workspace-client|workspace-connection/);
+  const reconnecting = renderToStaticMarkup(React.createElement(WorkspaceStartupScreen, { reconnecting: true }));
+  assert.match(reconnecting, /正在重新连接本地服务，请稍候…/);
+  assert.doesNotMatch(reconnecting, /操作未收到确认|读取预设失败/);
+  const source = readFileSync("apps/studio-web/src/features/workspaces/WorkspaceClient.tsx", "utf8");
+  assert.match(source, /setConnectedOnce\(true\)/);
+  assert.match(source, /if \(!connectedOnce && \(!error \|\| reconnecting\)\)/);
 });
 
 test("an open conversation moves the reconnect notice from the page top into its own timeline", async () => {
@@ -973,16 +988,49 @@ test("call detail restores the full 0.3.x metadata and renders prompt/output as 
  assert.match(html,/<h1>需求<\/h1>/,'prompt markdown renders as HTML headings');
  assert.match(html,/<li>第一项<\/li>/,'prompt markdown renders lists');
  assert.match(html,/<h2>结论<\/h2>/);assert.match(html,/<li>通过<\/li>/);
- assert.match(html,/claude-code/);assert.match(html,/opus-4\.7/);assert.doesNotMatch(html,/<dt>用途<\/dt>/,"用途不再作为用户可见维度");assert.match(html,/Prompt 来源<\/dt><dd[^>]*>直接输入/);assert.match(html,/2分10秒/);
+ assert.match(html,/<dt>CLI 工具<\/dt><dd>claude-code<\/dd>/);assert.match(html,/opus-4\.7/);assert.doesNotMatch(html,/<dt>用途<\/dt>/,"用途不再作为用户可见维度");assert.match(html,/Prompt 来源<\/dt><dd[^>]*>直接输入/);assert.match(html,/2分10秒/);
  assert.match(html,/输入<\/dt><dd[^>]*title="1,218,654"[^>]*>1\.2M Token</);assert.match(html,/输出<\/dt><dd[^>]*title="2,780"[^>]*>2\.8K Token</);assert.match(html,/关联 Run/);assert.match(html,/run-9/);
  assert.match(html,/dangling_output_path/);
+ assert.doesNotMatch(html,/class="wsc-run-brief"/,"legacy records do not derive an overview from raw prompt or output");
  assert.match(html,/Prompt、Output 与 Stderr/,"成功的 Call 也保留 Stderr 产物标签");
  assert.match(html,/没有 Stderr 记录/);
  assert.match(html,/\d+(?:\.\d+)? (?:B|KB|MB) · prompt\.md/,"产物标题旁显示文件大小");
 });
 
+test("modern call detail shows only a persisted structured summary and marks rejected results",()=>{
+ const record={id:'call-summary',kind:'call' as const,workspaceId:'w',conversationId:null,status:'completed',title:'接口复核',workspaceLabel:'agentmesh',workspacePath:'/ws',createdAt:'2026-12-28T09:00:00Z',result:{stdout:'',stderr:'',exitCode:0}};
+ const render=(call:any)=>renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:{call} as any},onOpenConversation:()=>{}})));
+ const summary={version:1,task:'核对接口变更',outcome:'通过，无需回滚',process:'检查 diff 与测试',source:'caller',generated_at:'2026-12-28T09:01:00Z',source_ref:'output.md',agent_id:null};
+ const accepted=render({title:'接口复核',status:'success',result_status:'accepted',agent_id:'a-978c3779',summary});
+ assert.match(accepted,/class="wsc-run-brief" aria-label="调用概览"/);
+ assert.doesNotMatch(accepted,/<h3>调用概览<\/h3>/,"Call overview heading is omitted inside the unified card");
+ assert.match(accepted,/<dt>任务<\/dt><dd title="核对接口变更">核对接口变更<\/dd>/);
+ assert.match(accepted,/<dt>结论<\/dt><dd title="通过，无需回滚">通过，无需回滚<\/dd>/);
+ assert.match(accepted,/<dt>过程<\/dt><dd title="检查 diff 与测试">检查 diff 与测试<\/dd>/);
+ assert.doesNotMatch(accepted,/wsc-run-brief-badge/);
+ assert.match(accepted,/<dt>Agent<\/dt><dd>a-978c3779<\/dd>/,"call headline shows the agent without a parenthesized id");
+ assert.match(accepted,/<dt>Agent ID<\/dt><dd title="a-978c3779" class="is-nowrap">a-978c3779<\/dd>/,"call agent id lives in 更多信息");
+ const callFacts=accepted.slice(accepted.indexOf('<div class="call-summary-facts">'),accepted.indexOf('workspace-record-artifact-tabs'));
+ assert.match(callFacts,/aria-label="调用概览"/,"Call overview shares the top summary card");
+ assert.equal((accepted.match(/class="call-summary-facts"/g)??[]).length,1,"call facts and overview use one frame");
+ assert.ok(accepted.indexOf('aria-label="调用概览"')<accepted.indexOf('workspace-record-artifact-tabs'),"Call overview sits above the tabs");
+ const acceptedTabs=accepted.match(/<div class="workspace-record-artifact-tabs"[^>]*role="tablist"[^>]*>([\s\S]*?)<\/div>/)?.[1]??"";
+ assert.doesNotMatch(acceptedTabs,/概览/,"Call overview is not a tab");
+ assert.match(acceptedTabs,/aria-selected="true"[^>]*><strong>Prompt<\/strong>/);
+ assert.ok(acceptedTabs.indexOf("<strong>Prompt<\/strong>")<acceptedTabs.indexOf("<strong>Output<\/strong>"),"Prompt is the first Call tab");
+ const rejected=render({title:'接口复核',status:'success',result_status:'rejected',summary});
+ assert.match(rejected,/wsc-run-brief-badge">未采纳<\/span>/);
+ assert.match(rejected,/<dt>结论<\/dt><dd title="通过，无需回滚">通过，无需回滚<\/dd>/);
+ for (const invalid of [{...summary,version:2},{...summary,task:'  '}]) {
+  const html=render({title:'接口复核',status:'success',result_status:'accepted',summary:invalid});
+  assert.doesNotMatch(html,/wsc-run-brief/,"invalid summaries hide the overview panel");
+  assert.doesNotMatch(html,/<strong>概览<\/strong>/,"invalid summaries hide the overview tab");
+  assert.match(html,/aria-selected="true"[^>]*><strong>Prompt<\/strong>/,"Call falls back to Prompt");
+ }
+});
+
 test("modern call detail unwraps JSON output, keeps stderr available, and gives ID/title/directory two columns",()=>{
- const record={id:'call-2',kind:'call' as const,workspaceId:'w',conversationId:null,status:'completed',title:'预设讨论',createdAt:'2026-12-18T01:59:29Z',result:{stdout:JSON.stringify({schema_version:2,call_id:'call-2',status:'success',result_status:'accepted',exit_code:0,output:'## 结论\n\n- 保留 Agent'}),stderr:'',exitCode:0}};
+ const record={id:'call-2',kind:'call' as const,workspaceId:'w',conversationId:null,status:'completed',title:'预设讨论',workspaceLabel:'agentmesh',workspacePath:'/ws',createdAt:'2026-12-18T01:59:29Z',result:{stdout:JSON.stringify({schema_version:2,call_id:'call-2',status:'success',result_status:'accepted',exit_code:0,output:'## 结论\n\n- 保留 Agent'}),stderr:'',exitCode:0}};
  const modern={call:{title:'预设讨论',status:'success',cwd:'/Users/zz/project',created_at:'2026-12-18T01:59:29Z'},prompt:{text:'问题',truncated:false,size:2048},stderr:{text:'provider banner',truncated:false,size:1536}};
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:modern as any},onOpenConversation:()=>{}})));
  assert.match(html,/<h2>结论<\/h2>/,"Output 解包为 Markdown 渲染");
@@ -990,9 +1038,15 @@ test("modern call detail unwraps JSON output, keeps stderr available, and gives 
  assert.doesNotMatch(html,/schema_version/,"Output 解包后不展示 JSON 外壳");
  assert.match(html,/Prompt、Output 与 Stderr/);assert.match(html,/provider banner/,"成功调用也保留 Stderr 标签及内容");
  assert.match(html,/2\.0 KB · prompt\.md/);assert.match(html,/1\.5 KB · stderr\.txt/);
+ assert.doesNotMatch(html,/class="wsc-run-brief"/,"a call without a persisted summary hides the overview panel");
+ assert.doesNotMatch(html,/<strong>概览<\/strong>/,"a call without a persisted summary hides the overview tab");
+ assert.match(html,/aria-selected="true"[^>]*><strong>Prompt<\/strong>/,"Prompt remains the default Call tab without a summary");
+ assert.match(html,/<dt>CLI 工具<\/dt><dd>—<\/dd>/,"modern call shows a dedicated CLI tool field");
  assert.match(html,/<dt>Call ID<\/dt>/);assert.match(html,/<dt>标题<\/dt>/);assert.match(html,/<dt>状态<\/dt>/);
  assert.ok(html.indexOf('<dt>标题</dt>')<html.indexOf('<dt>状态</dt>'),"状态排在标题之后");
  assert.match(html,/call-summary-more-list/,"更多信息以气泡列表展示");
+ assert.match(html,/<dt>工作空间<\/dt><dd title="agentmesh">agentmesh<\/dd>/);
+ assert.match(html,/<dt>执行目录<\/dt><dd title="\/Users\/zz\/project">\/Users\/zz\/project<\/dd>/);
 });
 
 test("activity records distinguish Call outcomes from worker exits in the list and details", () => {
@@ -1097,7 +1151,8 @@ test("modern record detail reads status.json and events.jsonl artifacts for runs
   events:[{event:'stage.failed',timestamp:'2026-12-05T00:01:00Z',stage:'review',agent:'codex-cli'},{event:'stage.completed',timestamp:'2026-12-05T00:00:30Z',stage:'execute',agent:'claude-code'}]};
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:detail as any},onOpenConversation:()=>{}})));
  assert.match(html,/关联会话/);assert.match(html,/运行状态/);assert.match(html,/失败/);assert.match(html,/审查/);
- assert.match(html,/2 次尝试/);assert.match(html,/1分01秒/);assert.match(html,/用户门禁/);assert.match(html,/启用/);assert.match(html,/输入 1,200 Token · 输出 75 Token/);
+ assert.match(html,/尝试<\/em>2 次/);assert.match(html,/1分01秒/);assert.match(html,/用户门禁/);assert.match(html,/启用/);
+ assert.match(html,/<dt>输入<\/dt><dd title="1,200">1\.2K Token<\/dd>/);assert.match(html,/<dt>输出<\/dt><dd title="75">75 Token<\/dd>/);
  assert.match(html,/产物（1）/);assert.match(html,/plan-result/);assert.match(html,/读取产物/);
  assert.match(html,/stage\.failed/);assert.match(html,/codex-cli/);
 });
@@ -1127,7 +1182,209 @@ test("modern Run status and release verdict are independent of its creation work
     } } }, onOpenConversation() {},
   })));
   assert.match(repeated, /<dt>阶段进度<\/dt><dd title="1\/2" data-tone="warning">/, "repeated stages count each stage node separately");
-  assert.equal((repeated.match(/class="workspace-record-stage"/g) ?? []).length, 2);
+  assert.equal((repeated.match(/class="wsc-stage-flow-node/g) ?? []).length, 2);
+});
+
+test("modern Run detail uses a Call-style summary, compact stages, grouped artifacts, and collapsible logs",()=>{
+ const record={id:'run-ui',kind:'run' as const,workspaceId:'w',conversationId:'c-1',status:'completed',title:'全部未提交改动审查',workspaceLabel:'agentmesh',workspacePath:'/ws',createdAt:'2026-12-28T06:11:48Z',result:{stdout:'run stdout',stderr:'run failed detail',exitCode:0}};
+ const detail={
+  runStatus:{run_status:'failed',title:'全部未提交改动审查',workflow:'w-9d94d0db',stages:['review','decide'],stage_status:{review:'completed',decide:'failed'},stage_timing:{review:{duration_ms:377000,attempt_count:1,started_at:'2026-12-28T06:11:51Z',completed_at:'2026-12-28T06:18:09Z'},decide:{duration_ms:0,attempt_count:1,started_at:'2026-12-28T06:22:28Z',completed_at:'2026-12-28T06:22:28Z'}},stage_assignments:{review:['a-978c3779','a-ec0466d8'],decide:['current']},stage_attempts:{review:[{lane_id:'review:a-978c3779',primary_agent:'a-978c3779',actual_agent:'a-978c3779',attempt:1,status:'completed',started_at:'2026-12-28T06:11:51.906Z',completed_at:'2026-12-28T06:14:32.079Z',exit_code:0,usage:{input_total:2693267,output_total:0}}],decide:[]},user_gate:false,release_verdict:{value:null,diagnostic:'none'},created_at:'2026-12-28T06:11:48Z',updated_at:'2026-12-28T06:22:28Z',usage_summary:{recorded_attempts:2,measured_attempts:2,input_total:5873450,output_total:6559,input_coverage:'complete',output_coverage:'complete'}},
+  artifacts:[
+   {key:'assignment',name:'assignment',path:'assignment.toml',kind:'assignment',stage:'run'},
+   {key:'decision',name:'decision',path:'decision.md',kind:'markdown',stage:'decide',agent:'current'},
+   {key:'findings',name:'findings',path:'findings.md',kind:'markdown',stage:'review'},
+   {key:'review_a',name:'review_a-978c3779',path:'reviews/a.md',kind:'review-output',stage:'review',agent:'a-978c3779'},
+   {key:'request',name:'request',path:'request.md',kind:'request',stage:'run'},
+   {key:'status',name:'status',path:'status.json',kind:'status',stage:'run'},
+  ],
+  events:[{event:'stage.failed',timestamp:'2026-12-28T06:22:28Z',stage:'decide',agent:'current'}],
+ };
+ const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:detail as any},onOpenConversation:()=>{}})));
+ assert.match(html,/class="run-summary"/);
+ assert.doesNotMatch(html,/run-summary-identity/);
+ const moreList=html.match(/class="call-summary-more-list"[\s\S]*?<\/dl>/)?.[0]??"";
+ assert.match(moreList,/<dt>Run ID<\/dt><dd title="run-ui" class="is-nowrap">run-ui<\/dd>/);
+ assert.match(moreList,/<dt>工作流 ID<\/dt><dd title="w-9d94d0db">w-9d94d0db<\/dd>/);
+ const detailSource=readFileSync("apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.tsx","utf8");
+ assert.match(detailSource,/\["工作流名称", formatWorkflowDisplayName\(status\?\.workflow, workflowNames\)\]/,"workflow name is a separate more-info field");
+ assert.match(detailSource,/event\.agent \? ` · \$\{formatAgentDisplayName\(event\.agent, agentLabels\)\}`/,"run log events resolve agent names");
+ assert.match(detailSource,/artifactCaption\(item, agentLabels\), state\?\.path/,"artifact drawer captions resolve agent names");
+ assert.match(moreList,/<dt>运行状态<\/dt><dd title="失败" data-tone="danger">失败<\/dd>/);
+ assert.match(html,/<dt>阶段进度<\/dt><dd title="1\/2" data-tone="danger">/);
+ assert.match(html,/<dt>当前阶段<\/dt><dd title="决策">决策<\/dd>/);
+ assert.match(html,/<dt>下一阶段<\/dt><dd title="无" data-tone="muted">无<\/dd>/);
+ assert.match(html,/class="run-facts-row run-facts-meta"/);
+ assert.match(html,/<dt>工作空间<\/dt><dd title="agentmesh">agentmesh<\/dd>/);
+ assert.match(html,/<dt>执行目录<\/dt><dd title="\/ws">\/ws<\/dd>/);
+ assert.match(html,/class="run-stage-attempt"/);
+ assert.match(html,/<code class="run-stage-attempt-agent" title="a-978c3779">a-978c3779<\/code>/);
+ assert.match(html,/退出码 0/);assert.match(html,/输入 2\.7M Token · 输出 0 Token/);
+ assert.doesNotMatch(html,/尝试<\/em>1 次/,"single-attempt detail omits the duplicate attempt count");
+ assert.match(html,/执行方<\/em>a-978c3779、a-ec0466d8/);
+ assert.match(html,/时间<\/em>/);
+ assert.match(html,/<button[^>]*class="wsc-stage-artifact-card"[^>]*title="查看产物 findings\.md"[^>]*aria-haspopup="dialog"/,"stage artifact cards open the drawer");
+ assert.match(html,/<button[^>]*class="wsc-stage-artifact-card"[^>]*title="查看产物 findings\.md"[^>]*>[\s\S]*?findings[\s\S]*?<\/button>/);
+ assert.match(html,/class="wsc-stage-artifact-list"/);
+ assert.match(html,/<h4>阶段产物<\/h4><span>2 个<\/span>[\s\S]*?class="wsc-stage-artifact-list"/);
+ assert.match(html,/<p class="wsc-stage-detail-purpose">独立审查产物并汇总问题<\/p>/,"stage detail explains what the review node does");
+ assert.match(html,/<p class="wsc-stage-detail-purpose">汇总结论并给出最终决定<\/p>/,"stage detail explains what the decide node does");
+ assert.match(html,/<span>执行记录<\/span><span class="run-disclosure-meta">1 次<\/span>/);
+ assert.match(html,/<span>阶段事件<\/span><span class="run-disclosure-meta">1 条<\/span>/);
+ assert.match(html,/class="wsc-stage-flow-meta"[^>]*>2 个产物<\/span>/);
+ assert.doesNotMatch(html,/2 个执行方 · 1 次尝试/,"flow cards omit routine executor and attempt metadata");
+ assert.match(html,/class="run-stage-meta wsc-stage-meta-line"/);
+ assert.ok(html.indexOf('<h4>阶段产物</h4>')<html.indexOf('<span>执行记录</span>'),"stage artifacts come before expanded execution details");
+ assert.ok(html.indexOf('<span>执行记录</span>')<html.indexOf('<span>阶段事件</span>'),"execution details precede stage events");
+ assert.doesNotMatch(html,/wsc-stage-artifact-preview/,"stage artifacts no longer render inline previews");
+ assert.match(html,/<button[^>]*aria-selected="false"[^>]*data-stage-id="review"/);
+ assert.match(html,/<button[^>]*aria-selected="true"[^>]*data-stage-id="decide"/);
+ assert.match(html,/class="wsc-stage-flow-link" data-link="done"/);
+ assert.equal((html.match(/class="wsc-stage-detail"/g)??[]).length,2);
+ assert.match(html,/<dt>输入<\/dt><dd title="5,873,450">5\.9M Token<\/dd>/);assert.match(html,/<dt>输出<\/dt><dd title="6,559">6\.6K Token<\/dd>/);
+ assert.match(html,/class="wsc-stage-flow"/);
+ assert.equal((html.match(/class="wsc-stage-flow-node/g)??[]).length,2);
+ assert.match(html,/class="run-artifact-browser"/);
+ const topTablist=html.match(/<div class="workspace-record-artifact-tabs run-section-tabs"[^>]*>([\s\S]*?)<\/div>/)?.[1]??"";
+ assert.match(topTablist,/aria-selected="true"[^>]*><strong>运行<\/strong><small>1\/2<\/small>/);
+ assert.match(topTablist,/aria-selected="false"[^>]*><strong>产物（6）<\/strong>/);
+ assert.match(topTablist,/aria-selected="false"[^>]*><strong>日志<\/strong>/);
+ assert.ok(topTablist.indexOf("<strong>运行<\/strong>")<topTablist.indexOf("<strong>产物（6）<\/strong>"),"run tab comes before artifacts");
+ assert.deepEqual([...html.matchAll(/class="run-section-panel"([^>]*)>/g)].map(match=>/hidden/.test(match[1]??"")),[false,true,true],"stages tab is active and artifacts/logs start hidden");
+ assert.match(html,/class="run-artifact-group-label">主要结果<\/div>/);
+ assert.match(html,/class="run-artifact-group-label">审查记录<\/div>/);
+ assert.match(html,/class="run-artifact-group-label">任务输入<\/div>/);
+ assert.match(html,/class="run-artifact-group-label">运行信息<\/div>/);
+ const artifactNav=html.match(/<div class="run-artifact-nav"[^>]*>[\s\S]*?<\/div><div class="run-artifact-preview"/)?.[0]??"";
+ const activeArtifact=artifactNav.match(/<button[^>]*aria-selected="true"[^>]*>[\s\S]*?<\/button>/)?.[0]??"";
+ assert.match(activeArtifact,/findings/,"main findings artifact is selected by default");
+ assert.match(html,/<strong>日志<\/strong>/);assert.match(html,/标准输出 stdout/);assert.match(html,/错误输出 stderr/);
+ const bodies=[...html.matchAll(/class="run-disclosure-body"([^>]*)>/g)].map(match=>match[1]??"");
+ assert.equal(bodies.length,5,"two stage disclosures plus three run log disclosures");
+ for (const body of bodies) assert.doesNotMatch(body,/hidden/,"stage execution details, events and logs expand by default");
+});
+
+test("stage nodes carry a short plain-language purpose, including repeated stages",()=>{
+ assert.equal(workflowStageDescription("plan"),"明确实施步骤与验收口径");
+ assert.equal(workflowStageDescription("verify",1),"进行功能与回归验证，记录结果与残余风险");
+ assert.equal(workflowStageDescription("verify",2),"针对审查问题的回归验证");
+ assert.equal(workflowStageDescription("review_2",2),"复审修复结果并给出结论");
+ assert.equal(workflowStageDescription("archive"),"整理归档清单与校验信息");
+ assert.equal(workflowStageDescription("custom"),"");
+});
+
+test("stage detail prefers persisted stage summaries and falls back to the static purpose",()=>{
+ const record={id:'run-stage-summaries',kind:'run' as const,workspaceId:'w',conversationId:null,status:'completed',title:'阶段摘要展示',workspaceLabel:'agentmesh',workspacePath:'/ws',createdAt:'2026-12-29T02:00:00Z',result:{stdout:'',stderr:'',exitCode:0}};
+ const summary=(agent_id:string,outcome:string,process:string)=>({version:1,task:'审查改动',outcome,process,source:'stage',generated_at:'2026-12-29T02:01:00Z',source_ref:`reviews/${agent_id}.md`,node_id:'review',agent_id});
+ const detail={
+  runStatus:{run_status:'completed',title:'阶段摘要展示',workflow:'w-f43236a0',stages:['review','decide'],stage_nodes:[{id:'review',type:'review',occurrence:1},{id:'decide',type:'decide',occurrence:1}],
+   stage_status:{review:'completed',decide:'completed'},stage_assignments:{review:['a-978c3779','a-ec0466d8'],decide:['current']},stage_attempts:{review:[],decide:[]},
+   stage_summaries:{review:[summary('a-978c3779','发现 2 个问题','核对 diff'),summary('a-ec0466d8','无阻塞问题','运行测试')]},
+  },
+  artifacts:[
+   {key:'findings',name:'findings',path:'findings.md',kind:'markdown',stage:'review'},
+   {key:'decision',name:'decision',path:'decision.md',kind:'markdown',stage:'decide'},
+  ],
+  events:[],
+ };
+ const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:detail as any},onOpenConversation:()=>{}})));
+ assert.match(html,/class="wsc-stage-summary-list"/);
+ assert.match(html,/<span class="wsc-stage-summary-agent">a-978c3779<\/span>/);
+ assert.match(html,/<span class="wsc-stage-summary-agent">a-ec0466d8<\/span>/);
+ assert.match(html,/<dl class="wsc-stage-summary-rows"><div><dt>任务<\/dt><dd>审查改动<\/dd><\/div><div><dt>结果<\/dt><dd>发现 2 个问题<\/dd><\/div><div><dt>过程<\/dt><dd>核对 diff<\/dd><\/div><\/dl>/);
+ assert.match(html,/<dt>结果<\/dt><dd>无阻塞问题<\/dd>/);
+ assert.match(html,/<p class="wsc-stage-detail-purpose">汇总结论并给出最终决定<\/p>/,"decide without a persisted summary keeps the static purpose");
+ assert.doesNotMatch(html,/独立审查产物并汇总问题/,"review hides its static purpose once dynamic summaries exist");
+ const css=readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css","utf8");
+ assert.match(css,/\.wsc-stage-summary-rows dd\{[^}]*font-size:12px/,"stage summary rows use compact type");
+});
+
+test("agent, workflow and CLI tool labels resolve display names with ids",()=>{
+ assert.equal(formatAgentLabel("a-ec0466d8",{"a-ec0466d8":"Codex GPT 6.3 Astra High"}),"Codex GPT 6.3 Astra High");
+ assert.equal(formatAgentLabel("a-unknown",{"a-ec0466d8":"Codex GPT 6.3 Astra High"}),"a-unknown");
+ assert.equal(formatAgentDisplayName("a-ec0466d8",{"a-ec0466d8":"Codex GPT 6.3 Astra High"}),"Codex GPT 6.3 Astra High (a-ec0466d8)");
+ assert.equal(formatAgentDisplayName("a-unknown",{"a-ec0466d8":"Codex GPT 6.3 Astra High"}),"a-unknown");
+ assert.equal(formatAgentDisplayName("a-ec0466d8",{}),"a-ec0466d8");
+ assert.equal(formatWorkflowDisplayName("w-f43236a0",{"w-f43236a0":"Task Delivery"}),"Task Delivery");
+ assert.equal(formatWorkflowDisplayName("w-unknown",{"w-f43236a0":"Task Delivery"}),"");
+ assert.equal(formatWorkflowDisplayName(undefined,{}),"");
+});
+
+test("modern Run detail shows a persisted structured run overview",()=>{
+ const record={id:'run-brief',kind:'run' as const,workspaceId:'w',conversationId:null,status:'completed',title:'十阶段发布流水线演示',workspaceLabel:'agentmesh',workspacePath:'/ws',createdAt:'2026-12-28T09:30:15Z',result:{stdout:'',stderr:'',exitCode:0}};
+ const summary={version:1,task:'为发布流水线补齐阶段级可观测性与产物归档',outcome:'可发布（ready），同意合并本次改动',process:'5 个阶段完成 4 个，审查阶段双执行方复核',source:'decider',generated_at:'2026-12-28T09:56:15Z',source_ref:'decision.md',node_id:'decide',agent_id:'current'};
+ const detail={
+  runStatus:{run_status:'running',title:'十阶段发布流水线演示',workflow:'w-f43236a0',created_at:'2026-12-28T09:30:15Z',updated_at:'2026-12-28T09:56:15Z',
+   stages:['plan','execute','review','archive'],
+   stage_status:{plan:'completed',execute:'completed',review:'completed',archive:'running'},
+   summary,
+  },
+  artifacts:[{key:'plan',name:'plan',path:'artifacts/plan.md',kind:'markdown',stage:'plan'}],
+  events:[],
+ };
+ const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:detail as any},onOpenConversation:()=>{}})));
+ assert.match(html,/class="wsc-run-brief is-panel" aria-label="运行概览"/);
+ assert.doesNotMatch(html,/<h3>运行概览<\/h3>/);
+ assert.match(html,/<dt>任务<\/dt><dd title="为发布流水线补齐阶段级可观测性与产物归档">为发布流水线补齐阶段级可观测性与产物归档<\/dd>/);
+ assert.match(html,/<dt>结论<\/dt><dd title="可发布（ready），同意合并本次改动">可发布（ready），同意合并本次改动<\/dd>/);
+ assert.match(html,/<dt>过程<\/dt><dd title="5 个阶段完成 4 个，审查阶段双执行方复核">5 个阶段完成 4 个，审查阶段双执行方复核<\/dd>/);
+ const tabs=html.match(/<div class="workspace-record-artifact-tabs run-section-tabs"[^>]*>([\s\S]*?)<\/div>/)?.[1]??"";
+ assert.match(tabs,/aria-selected="true"[^>]*><strong>运行<\/strong>/);
+ assert.doesNotMatch(tabs,/<strong>概览<\/strong>/,"run overview is not a tab");
+ assert.equal((html.match(/class="wsc-run-brief is-panel"/g)??[]).length,1,"run overview renders once");
+ assert.ok(html.indexOf('class="run-summary-facts"')<html.indexOf('wsc-run-brief is-panel'),"run overview shares the top summary card");
+ assert.ok(html.indexOf('wsc-run-brief is-panel')<html.indexOf('class="run-section-tabs-wrap"'),"run overview sits above the tabs");
+ assert.ok(html.indexOf('wsc-run-brief is-panel')<html.indexOf('class="run-section-panel"'),"run overview is not repeated in the tab panel");
+ assert.deepEqual([...html.matchAll(/class="run-section-panel"([^>]*)>/g)].map(match=>/hidden/.test(match[1]??"")),[false,true,true],"stages tab is active and artifacts/logs start hidden");
+ const hidden=(runStatus:any)=>renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:{runStatus,events:[],artifacts:[]} as any},onOpenConversation:()=>{}})));
+ for (const runStatus of [
+  {run_status:'completed',stages:['plan'],stage_status:{plan:'completed'}},
+  {run_status:'completed',stages:['plan'],stage_status:{plan:'completed'},summary:{...summary,version:2}},
+  {run_status:'completed',stages:['plan'],stage_status:{plan:'completed'},summary:{...summary,outcome:''}},
+ ]) {
+  const withoutSummary=hidden(runStatus);
+  assert.doesNotMatch(withoutSummary,/wsc-run-brief/,"runs without a valid summary hide the overview panel");
+  assert.doesNotMatch(withoutSummary,/<strong>概览<\/strong>/,"runs without a valid summary hide the overview tab");
+ }
+ const noStages=hidden({run_status:'completed',stages:[],stage_nodes:[],stage_status:{},summary});
+ assert.doesNotMatch(noStages,/aria-selected="true"[^>]*><strong>运行<\/strong>/,"runs without stages do not render a run tab");
+ assert.doesNotMatch(noStages,/<strong>概览<\/strong>/,"runs without stages keep the overview in the top card rather than a tab");
+ assert.match(noStages,/wsc-run-brief is-panel/);
+ assert.ok(noStages.indexOf('wsc-run-brief is-panel')<noStages.indexOf('class="run-section-tabs-wrap"'),"runs without stages still show the overview above the tabs");
+});
+
+test("Call and Run summary headlines keep a consistent full-width divider and fixed log panel",()=>{
+ const css=readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css","utf8");
+ assert.match(css,/\.call-summary-headline\{[^}]*border-bottom:1px solid #ECECF3/,"Call headline keeps a divider");
+ assert.match(css,/\.call-summary-headline\{[^}]*margin:0 calc\(-1 \* var\(--record-detail-pad-x/,"Call divider spans the padded detail body");
+ assert.match(css,/\.run-summary-headline\{[^}]*border-bottom:1px solid #ECECF3/,"Run headline keeps a divider");
+ assert.match(css,/\.run-summary-headline\{[^}]*margin:0 calc\(-1 \* var\(--record-detail-pad-x/,"Run divider spans the padded detail body");
+ assert.match(css,/\.workspace-record-detail-body:has\(>\.run-summary\):has\(>\.run-section-tabs-wrap\)\{overflow:hidden\}/,"Run detail locks its body so tabs own the scroll area");
+ assert.match(css,/\.run-diagnostics-list\{[^}]*flex:1;min-height:0/,"Log panel fills the remaining height");
+ assert.match(css,/\.run-diagnostics-list\{[^}]*overflow:auto/,"Log panel scrolls inside itself even after sections collapse");
+ assert.match(css,/\.call-summary-title dd\{[^}]*font-size:20px/,"Call headline title size matches Run");
+ assert.match(css,/\.call-summary-title dd\{[^}]*color:#17171C/,"Call headline title color matches Run");
+ assert.match(css,/\.call-summary-headline\{[^}]*gap:16px/,"Call headline spacing matches Run");
+ assert.match(css,/\.call-summary-row\{[^}]*gap:6px 20px/,"Call fact row spacing matches Run");
+ assert.match(css,/\.wsc-run-brief-rows>div\{[^}]*grid-template-columns:max-content minmax\(0,1fr\)/,"Call/Run overview labels size to content so the value sits close");
+ assert.match(css,/\.wsc-stage-meta-line\{[^}]*border-bottom:1px solid #F3F2F7/,"Stage executor meta is separated from details by a divider");
+ assert.match(css,/\.wsc-stage-flow-wrap\{[^}]*flex:1 0 auto/,"Stage flow wrapper stretches with the tab panel");
+ assert.match(css,/\.wsc-stage-flow\{[^}]*justify-content:flex-start/,"Stage flow keeps stages aligned to the left instead of centering");
+ assert.match(css,/\.wsc-stage-detail\{[^}]*flex:1 0 auto/,"Stage detail card fills the remaining panel height");
+ assert.match(css,/\.wsc-stage-detail-purpose\{[^}]*font-size:12px/,"Stage purpose is displayed as a compact line");
+
+ const run={id:'run-loading',kind:'run' as const,workspaceId:'w',conversationId:'c-1',status:'running',title:'加载中的运行',workspaceLabel:'agentmesh',workspacePath:'/ws'};
+ const loading=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record:run,state:{status:'loading'},onOpenConversation:()=>{}})));
+ assert.match(loading,/class="run-summary-headline"/,"Run loading uses the loaded headline frame");
+ assert.match(loading,/加载中的运行/);
+ assert.match(loading,/关联会话/);
+ assert.doesNotMatch(loading,/class="workspace-record-detail-column"><header/,"Run loading no longer renders the separate 44px header");
+ assert.match(loading,/读取详情/);
+
+ const call={id:'call-loading',kind:'call' as const,workspaceId:'w',conversationId:'c-1',status:'running',title:'加载中的调用',workspaceLabel:'agentmesh',workspacePath:'/ws'};
+ const callLoading=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record:call,state:{status:'loading'},onOpenConversation:()=>{}})));
+ assert.match(callLoading,/class="call-summary-headline"/,"Call loading uses the loaded headline frame");
+ assert.match(callLoading,/加载中的调用/);
+ assert.match(callLoading,/class="call-summary-actions"[\s\S]*关联会话/,"conversation action stays in the headline instead of a separate header");
 });
 
 test("record detail toggle icon distinguishes collapsed and expanded columns",()=>{
@@ -1529,4 +1786,77 @@ test("local file Markdown links open inside the current workspace preview", () =
   assert.match(userHtml, /studio-workspace-file-link/);
   findAnchor(renderWebLinks(`已生成：\`${inlinePath}\``, false, "m", value => userOpened.push(value)))?.props.onClick({ preventDefault() {} });
   assert.deepEqual(userOpened, [inlineHref]);
+});
+
+test("stage summaries ignore malformed values and multi-agent stages show authors and missing summaries",()=>{
+ const record={id:'run-stage-summary-guards',kind:'run' as const,workspaceId:'w',conversationId:null,status:'completed',title:'阶段摘要兼容',workspaceLabel:'agentmesh',workspacePath:'/ws',createdAt:'2026-12-29T03:00:00Z',result:{stdout:'',stderr:'',exitCode:0}};
+ const valid=(agent_id:string)=>({version:1,task:'审查改动',outcome:`${agent_id} 完成`,process:'核对 diff',source:'stage',generated_at:'2026-12-29T03:01:00Z',source_ref:`reviews/${agent_id}.md`,node_id:'review',agent_id});
+ const detail={
+  runStatus:{run_status:'completed',title:'阶段摘要兼容',workflow:'w-f43236a0',stages:['review','decide'],stage_nodes:[{id:'review',type:'review',occurrence:1},{id:'decide',type:'decide',occurrence:1}],
+   stage_status:{review:'completed',decide:'completed'},stage_assignments:{review:['a-978c3779','a-ec0466d8'],decide:['current']},stage_attempts:{review:[],decide:[]},
+   stage_summaries:{review:{not:'an array'},decide:[valid('a-978c3779')].map(item=>({...item,version:2}))},
+  },
+  artifacts:[],events:[],
+ };
+ const malformed=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:detail as any},onOpenConversation:()=>{}})));
+ assert.match(malformed,/<p class="wsc-stage-detail-purpose">独立审查产物并汇总问题<\/p>/,"malformed stage summaries fall back to the static purpose");
+ assert.match(malformed,/<p class="wsc-stage-detail-purpose">汇总结论并给出最终决定<\/p>/);
+ const oneSummary={...detail,runStatus:{...detail.runStatus,stage_summaries:{review:[valid('a-978c3779')],decide:[]}}};
+ const partial=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:oneSummary as any},onOpenConversation:()=>{}})));
+ assert.match(partial,/<span class="wsc-stage-summary-agent">a-978c3779<\/span>/,"a single multi-agent summary still shows its producer");
+ assert.match(partial,/另有 1 个执行方暂无摘要/);
+ const fallbackSummary=(agent_id:string,outcome:string)=>({version:1,task:'审查改动',outcome,process:'核对',source:'stage',generated_at:'2026-12-29T03:01:00Z',source_ref:`reviews/${agent_id}.md`,node_id:'review',agent_id});
+ const fallbackDetail={...detail,runStatus:{...detail.runStatus,
+  stage_attempts:{review:[
+   {lane_id:'review:a-978c3779',primary_agent:'a-978c3779',actual_agent:'a-978c3779',status:'failed'},
+   {lane_id:'review:a-978c3779',primary_agent:'a-978c3779',actual_agent:'a-extra',status:'completed'},
+   {lane_id:'review:a-ec0466d8',primary_agent:'a-ec0466d8',actual_agent:'a-ec0466d8',status:'completed'},
+  ],decide:[]},
+  stage_summaries:{review:[fallbackSummary('a-extra','第一份'),fallbackSummary('a-ec0466d8','第二份')],decide:[]},
+ }};
+ const fallbackHtml=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:fallbackDetail as any},onOpenConversation:()=>{}})));
+ assert.doesNotMatch(fallbackHtml,/暂无摘要/,"fallback actual agents do not inflate the expected lane count");
+ const source=readFileSync("apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.tsx","utf8");
+ assert.match(source,/state\?\.truncated \? "已截断" : ""/,"artifact drawer headers keep the truncation marker");
+ const css=readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css","utf8");
+ assert.match(css,/\.run-artifact-nav\{[^}]*overflow-y:auto/,"artifact navigation scrolls independently");
+});
+
+test("legacy run detail keeps repeated stage nodes, summaries, and workflow metadata",()=>{
+ const record={id:'legacy-run',kind:'run' as const,workspaceId:'w',conversationId:null,status:'completed',title:'旧版重复审查',workspaceLabel:'agentmesh',workspacePath:'/ws',createdAt:'2026-12-28T01:00:00Z',legacy:true};
+ const summary=(agent_id:string,outcome:string)=>({version:1,task:'审查',outcome,process:'核对',source:'stage',generated_at:'2026-12-28T01:01:00Z',source_ref:`reviews/${agent_id}.md`,node_id:'review',agent_id});
+ const run={
+  run_id:'legacy-run',title:'旧版重复审查',run_status:'completed',workflow:'w-review-twice',stages:['review','review'],
+  stage_nodes:[{id:'review_1',type:'review',occurrence:1},{id:'review_2',type:'review',occurrence:2}],
+  stage_status:{review_1:'completed',review_2:'completed'},stage_timing:[{stage:'review_1',duration_ms:10,attempt_count:1},{stage:'review_2',duration_ms:20,attempt_count:1}],
+  stage_assignments:{review_1:['a-1'],review_2:['a-2']},stage_attempts:{},
+  stage_summaries:{review_1:[summary('a-1','第一次审查')],review_2:[summary('a-2','第二次审查')]},
+  workspace:{id:'w',label:'agentmesh',path:'/ws'},created_at:'2026-12-28T01:00:00Z',updated_at:'2026-12-28T01:02:00Z',
+ };
+ const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{
+  client:{} as any,record,state:{status:'ready',run:{summary:run,status:{},events:[],artifacts:[],run_actions:{state:'completed',actions:[]},review_release:{} as any} as any},onOpenConversation:()=>{},
+ })));
+ assert.match(html,/<button[^>]*aria-selected="false"[^>]*data-stage-id="review_1"/);
+ assert.match(html,/<button[^>]*aria-selected="true"[^>]*data-stage-id="review_2"/);
+ assert.match(html,/第一次审查/);
+ assert.match(html,/第二次审查/);
+ assert.match(html,/<dt>工作流 ID<\/dt><dd title="w-review-twice">w-review-twice<\/dd>/);
+ const source=readFileSync("apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.tsx","utf8");
+ assert.match(source,/\["工作流名称", formatWorkflowDisplayName\(run\.workflow, workflowNames\)\]/);
+});
+
+test("single effective member hides role labels while historical multi-member rounds keep them",()=>{
+ const conversation:any={id:'c',workspaceId:'w',title:'成员退出',state:'active',primaryParticipantId:'a',participants:[
+  {id:'a',name:'Alice',enabled:true,sessionEpoch:1,profileId:'p'},
+  {id:'b',name:'Bob',enabled:false,sessionEpoch:1,profileId:'p'},
+ ],transport:{messages:[]},work:[]};
+ const reply:any={id:'m','sequence':2,text:'回答',senderParticipantId:'a',status:'succeeded',createdAt:'2026-12-29T01:00:00Z',addressedParticipantIds:['a'],primaryRevision:0};
+ const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ConversationTimeline,{conversation,messages:[reply],onCommand:async()=>{},onEvidence:()=>{},onRecovery:()=>{},onAttachment:()=>{}})));
+ assert.match(html,/<strong title="Alice">Alice<\/strong>/);
+ assert.doesNotMatch(html,/timeline-message-role|主 Agent/,"single effective member hides role labels");
+ const timelineSource=readFileSync("apps/studio-web/src/features/workspaces/ConversationTimeline.tsx","utf8");
+ assert.match(timelineSource,/participants\.filter\(participant => participant\.enabled !== false\)\.length <= 1/);
+ assert.match(timelineSource,/singleMember && !compact \? "" : memberRole/);
+ const roundSource=readFileSync("apps/studio-web/src/features/workspaces/ConversationReplyRound.tsx","utf8");
+ assert.match(roundSource,/singleMember && !multiple \? undefined : memberRole/);
 });

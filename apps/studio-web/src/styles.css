@@ -911,6 +911,26 @@ input[role="combobox"]:not(:focus, :disabled, [readonly], [aria-disabled="true"]
   overflow-wrap: anywhere;
 }
 
+.studio-version-summary-line {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.studio-version-summary-line .studio-version-number {
+  flex: 0 0 auto;
+}
+
+.studio-version-summary-inline-meta {
+  min-width: 0;
+  color: var(--studio-muted);
+  font-size: var(--studio-fs-md);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
 .studio-version-meta {
   margin-top: 10px;
   line-height: 1.45;

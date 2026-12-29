@@ -1,13 +1,14 @@
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { BUILTIN_WORKFLOW_IDS, isReleaseGateWorkflow } from "@agentmesh/core";
+import { BUILTIN_WORKFLOW_IDS, isReleaseGateWorkflow, type StageSummary } from "@agentmesh/core";
 import {
   appendEvent,
   loadArtifacts,
   loadEvents,
   loadStatus,
   recordArtifact,
+  relativePacketPath,
   resolveRunDirectory,
   saveStatus,
   writeFileAtomic,
@@ -24,6 +25,7 @@ import {
   type AgentCallRuntimeTiming,
 } from "../adapters.js";
 import { combineCallUsage, type CallUsage } from "../calls/usage.js";
+import { invocationAttachments } from "../attachments.js";
 import { summarizeRunUsage } from "./usage-summary.js";
 import {
   lookupRuntimeAdapter,
@@ -53,18 +55,27 @@ import {
   recordRawReviewOutputArtifact,
   refreshFindingsRawReviews,
   reviewArtifactName,
+  reviewOutputPathForNode,
   safeAgentId,
 } from "../review/artifacts.js";
 import { refreshReleaseEvidenceSummary } from "../release/check.js";
+import {
+  buildActivitySummary,
+  buildStageSummary,
+  extractDecisionSummary,
+  extractStageSummary,
+} from "../summary.js";
 import { listCorrections } from "../corrections/index.js";
 import { readOptional } from "./files.js";
 import {
   buildStagePrompt,
   contextReferencePromptContent,
+  decisionSummaryContractSection,
   orderedPriorEvidenceSections,
   packetDisplayPath,
   recordPromptByteMetric,
   releaseSummaryPromptContent,
+  stageSummaryContractSection,
   writePrompt,
 } from "./prompt.js";
 import {
@@ -148,7 +159,7 @@ export function attachStageArtifact(
     if (node.type === "decide") {
       updateReleaseVerdict(runDir, node.id, content);
     }
-    completeStage(runDir, stage, agent);
+    completeStage(runDir, stage, agent, { content, artifactPath, agent });
     return artifactPath;
   }, { entrypoint: options.entrypoint });
 }
@@ -355,7 +366,7 @@ async function dispatchOneStage(
       });
       continue;
     }
-    const promptPath = writePrompt(runDir, node.id, cwd, agent);
+    const promptPath = writePrompt(runDir, node.id, cwd, agent, { outputPath });
     protectCompletedArtifact(status, node.id, outputPath);
     mkdirSync(path.dirname(outputPath), { recursive: true });
     const result = await invokeStageAgentWithFallback(runDir, status, node.id, agent, {
@@ -410,7 +421,12 @@ function startStage(runDir: string, stage: string, agents: string[]): void {
   appendStageEvent(runDir, "stage.started", status, stage, { agents });
 }
 
-function completeStage(runDir: string, stage: string, agent: string): void {
+function completeStage(
+  runDir: string,
+  stage: string,
+  agent: string,
+  attached?: { content: string; artifactPath: string; agent: string },
+): void {
   const status = loadStatus(runDir);
   assertRequiredEvidence(status, stage, runDir);
   const node = stageNodeForId(status, stage);
@@ -441,8 +457,135 @@ function completeStage(runDir: string, stage: string, agent: string): void {
     status.run_status = "completed";
     delete status.current_stage;
   }
+  if (node.type === "decide" && stageNodes(status).at(-1)?.id === node.id) {
+    const sourceRef = stageArtifactFile(status, node.id);
+    const decisionContent = readOptional(canonicalStageOutputPath(runDir, status, node.id));
+    const parsed = extractDecisionSummary(decisionContent);
+    if (parsed.content) {
+      const producer = agent.split(",")[0]?.trim();
+      status.summary = buildActivitySummary(parsed.content, {
+        source: "decider",
+        sourceRef,
+        nodeId: node.id,
+        agentId: producer ? completedAttemptAgent(status, node.id, producer) ?? producer : null,
+        generatedAt: now,
+      });
+      delete status.summary_warning;
+    } else {
+      delete status.summary;
+      status.summary_warning = parsed.warning;
+    }
+  }
+  recordStageSummaries(runDir, status, node, agent, now, attached);
   saveStatus(runDir, status);
   appendStageEvent(runDir, "stage.completed", status, stage, { agent });
+}
+
+function recordStageSummaries(
+  runDir: string,
+  status: PacketStatus,
+  node: ReturnType<typeof stageNodeForId>,
+  agent: string,
+  now: string,
+  attached?: { content: string; artifactPath: string; agent: string },
+): void {
+  const summaries: StageSummary[] = [];
+  const warnings: string[] = [];
+  const addSource = (source: {
+    agentId: string | null;
+    artifactPath: string;
+    content?: string;
+    label?: string;
+  }): void => {
+    const sourceRef = relativePacketPath(runDir, source.artifactPath);
+    let content = source.content;
+    if (content === undefined) {
+      if (!existsSync(source.artifactPath)) {
+        warnings.push(`${source.label ?? sourceRef}: stage output artifact is missing`);
+        return;
+      }
+      content = readOptional(source.artifactPath);
+    }
+    // decide reuses the run-level `agentmesh-summary` block; its task describes the whole run.
+    const parsed = node.type === "decide"
+      ? extractDecisionSummary(content)
+      : extractStageSummary(content);
+    if (parsed.content) {
+      summaries.push(buildStageSummary(parsed.content, {
+        sourceRef,
+        nodeId: node.id,
+        agentId: source.agentId,
+        generatedAt: now,
+      }));
+      return;
+    }
+    const warning = parsed.warning ?? "invalid stage summary";
+    warnings.push(source.label ? `${source.label}: ${warning}` : warning);
+  };
+  if (attached) {
+    addSource({ agentId: attached.agent, artifactPath: attached.artifactPath, content: attached.content });
+  } else if (node.type === "review") {
+    const laneAgents = stageAgents(status, node.id);
+    if (laneAgents.length === 0) {
+      addSource({ agentId: null, artifactPath: canonicalStageOutputPath(runDir, status, node.id) });
+    } else {
+      for (const laneAgent of laneAgents) {
+        addSource({
+          agentId: completedAttemptAgent(status, node.id, laneAgent) ?? laneAgent,
+          artifactPath: reviewOutputPathForNode(runDir, node, laneAgent),
+          label: laneAgent,
+        });
+      }
+    }
+  } else if (node.type === "verify" && stageAgents(status, node.id).length > 1) {
+    for (const laneAgent of stageAgents(status, node.id)) {
+      addSource({
+        agentId: completedAttemptAgent(status, node.id, laneAgent) ?? laneAgent,
+        artifactPath: stageFanoutOutputPath(runDir, status, node.id, laneAgent),
+        label: laneAgent,
+      });
+    }
+  } else {
+    const producer = agent.split(",")[0]?.trim() || null;
+    addSource({
+      agentId: producer ? completedAttemptAgent(status, node.id, producer) ?? producer : null,
+      artifactPath: canonicalStageOutputPath(runDir, status, node.id),
+    });
+  }
+  const nextSummaries = { ...(status.stage_summaries ?? {}) };
+  if (summaries.length > 0) {
+    nextSummaries[node.id] = summaries;
+  } else {
+    delete nextSummaries[node.id];
+  }
+  if (Object.keys(nextSummaries).length > 0) {
+    status.stage_summaries = nextSummaries;
+  } else {
+    delete status.stage_summaries;
+  }
+  const nextWarnings = { ...(status.stage_summary_warnings ?? {}) };
+  if (warnings.length > 0) {
+    nextWarnings[node.id] = warnings.join("; ");
+  } else {
+    delete nextWarnings[node.id];
+  }
+  if (Object.keys(nextWarnings).length > 0) {
+    status.stage_summary_warnings = nextWarnings;
+  } else {
+    delete status.stage_summary_warnings;
+  }
+}
+
+function completedAttemptAgent(
+  status: PacketStatus,
+  nodeId: string,
+  laneAgent: string,
+): string | undefined {
+  const attempts = status.stage_attempts[nodeId] ?? [];
+  return attempts
+    .filter((attempt) => attempt.status === "completed"
+      && (attempt.lane_id === `${nodeId}:${laneAgent}` || attempt.primary_agent === laneAgent))
+    .at(-1)?.actual_agent;
 }
 
 function assertRequiredEvidence(status: PacketStatus, stage: string, runDir: string): void {
@@ -508,7 +651,8 @@ async function invokeAgentForStageAsync(
   startAgentTiming(runDir, stage, agent);
   let result: Awaited<ReturnType<typeof runAgentCallAsync>>;
   try {
-    result = await runAgentCallAsync(input);
+    const attachments = invocationAttachments(loadStatus(runDir).attachments, runDir);
+    result = await runAgentCallAsync({ ...input, ...(attachments.length ? { attachments } : {}) });
     assertInvocationActive();
   } catch (error) {
     failAgentTiming(runDir, stage, agent, undefined, agentCallTimingFromError(error));
@@ -562,7 +706,7 @@ async function dispatchFanoutAgents(
       });
       continue;
     }
-    const promptPath = writePrompt(runDir, stage, cwd, agent);
+    const promptPath = writePrompt(runDir, stage, cwd, agent, { outputPath });
     protectCompletedArtifact(status, stage, outputPath);
     mkdirSync(path.dirname(outputPath), { recursive: true });
     pending.push({ agent, promptPath, outputPath });
@@ -814,7 +958,7 @@ async function invokeStageAgentWithFallback(
   for (const candidate of fallback?.agents ?? []) {
     for (let index = 0; index < maxAttempts; index += 1) {
       assertInvocationActive();
-      const promptPath = writePrompt(runDir, stage, options.cwd, candidate.agent);
+      const promptPath = writePrompt(runDir, stage, options.cwd, candidate.agent, { outputPath: options.outputPath });
       const fallbackResult = await invokeStageAgentAttempt(runDir, status, stage, {
         configPath: options.configPath,
         cwd: options.cwd,
@@ -979,11 +1123,11 @@ async function invokeReviewAgentWithSession(
     attemptIdentity: { runId: status.run_id, laneId: options.laneId, attempt: options.attempt },
     prepareResumedPrompt: () => {
       assertInvocationActive();
-      writePrompt(runDir, stage, options.cwd, options.agent, { reviewerSessionDelta: true });
+      writePrompt(runDir, stage, options.cwd, options.agent, { reviewerSessionDelta: true, outputPath: options.outputPath });
     },
     prepareFreshPrompt: () => {
       assertInvocationActive();
-      writePrompt(runDir, stage, options.cwd, options.agent);
+      writePrompt(runDir, stage, options.cwd, options.agent, { outputPath: options.outputPath });
     },
     invokeFresh: async (context) => {
       try {
@@ -1592,6 +1736,7 @@ function synthesisBaseSections(
   const request = readOptional(path.join(runDir, "request.md"));
   const assignment = readOptional(path.join(runDir, "assignment.toml"));
   const context = readOptional(path.join(runDir, "context.md"));
+  const attachments = readOptional(path.join(runDir, "attachments.md"));
   const releaseSummary = readOptional(path.join(runDir, "release-summary.md"));
   const sections = [
     "# AgentMesh Synthesis",
@@ -1618,6 +1763,9 @@ function synthesisBaseSections(
       "",
     );
   }
+  if (attachments.trim()) {
+    sections.push(attachments.trimEnd(), "");
+  }
   sections.push(...orderedPriorEvidenceSections(runDir, status, node.id));
   if (releaseSummary.trim()) {
     sections.push("## Release Summary", "", releaseSummaryPromptContent(releaseSummary), "");
@@ -1637,6 +1785,12 @@ function synthesisBaseSections(
       "This run is user-gated. Summarize accepted findings, rejected findings, and items that need user decision. Recommend the next action, but do not claim final approval without the user's explicit decision.",
       "",
     );
+  }
+  if (node.type === "decide") {
+    sections.push(decisionSummaryContractSection(stageArtifactFile(status, node.id)), "");
+  }
+  if (node.type === "plan") {
+    sections.push(stageSummaryContractSection(stageArtifactFile(status, node.id)), "");
   }
   return sections.filter((section) => section.length > 0);
 }
@@ -1660,6 +1814,9 @@ function synthesisInstructions(status: PacketStatus, stage: string): string {
         "Include exactly one non-fenced verdict line: `Verdict: ready`, `Verdict: not_ready`, or `Verdict: needs_decision`.",
       );
     }
+    instructions.push(
+      `End the artifact with exactly one \`agentmesh-summary\` fenced JSON block as specified in the Decision Summary Contract.`,
+    );
     return instructions.join(" ");
   }
   return "Synthesize one canonical stage artifact from the fanout outputs above.";

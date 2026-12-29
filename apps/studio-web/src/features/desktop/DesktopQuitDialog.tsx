@@ -87,7 +87,7 @@ export function DesktopQuitDialog() {
   const canCancel = !busy && !runtimeStopped;
   return <Modal opened={opened} onClose={() => { if (canCancel) void cancel(); }} title="停止后台服务并退出" size="var(--studio-dialog-confirm)" closeOnClickOutside={canCancel} closeOnEscape={canCancel} withCloseButton={canCancel}>
     <Stack>
-      <Text size="sm">将停止本机 AgentMesh 后台服务并退出应用，其他窗口和 CLI 正在执行的工作会被取消。</Text>
+      <Text size="sm">将停止本机 AgentMesh 后台服务并退出应用，CLI 的 call / run 和正在执行的会话会被取消。</Text>
       {runtimeStopped ? !error && <Text size="sm">正在等待桌面代理退出…</Text> : impact ? <>
         <Text size="sm">进行中 {impact.activeCalls} 项，待核对 {impact.unknownCalls} 项。</Text>
         {impact.workspaces.map(workspace => <Text key={workspace.path} size="xs">{workspace.path}：进行中 {workspace.activeCalls}，待核对 {workspace.unknownCalls}</Text>)}

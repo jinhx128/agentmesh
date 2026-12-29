@@ -19,6 +19,12 @@ test("workspace client docs describe shared runtime, independent desktop, and co
   assert.match(skill, /Prefer the matching workflow over ad-hoc calls/);
   assert.match(skill, /whenToUse/);
   assert.doesNotMatch(skill, /when_to_use/);
+  assert.match(skill, /Multi-agent rule/);
+  assert.match(skill, /create ONE `agentmesh run`/);
+  assert.match(skill, /Do NOT launch one `agentmesh call` per agent/);
+  assert.doesNotMatch(skill, /the user explicitly wants discussion/);
+  assert.match(skill, /not\s+forwarded\s+automatically/);
+  assert.match(skill, /repeated `--file <path>` on\s+`agentmesh call` or `agentmesh run create`/);
   assert.match(skill, /even if an earlier message or local convention showed a raw provider command/);
   assert.match(skill, /every call is recorded/);
   assert.doesNotMatch(skill, /--no-record/);

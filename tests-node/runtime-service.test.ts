@@ -181,6 +181,52 @@ test("idle shutdown respects active leases, in-flight work and unknown execution
   } finally { await handle?.close(); f.cleanup(); }
 });
 
+test("desktop idle shutdown stops an idle runtime after grace and is cancelled by new clients", async () => {
+  const api = await load(), f = fixture();
+  let handle: any, idleSafe = false;
+  try {
+    handle = await api.runRuntimeService({ directory: f.directory, idleTimeoutMs: 60_000, idleShutdownGraceMs: 120, canIdle: () => idleSafe });
+    const read = await api.ensureRuntimeService({ directory: f.directory, entrypoint: fixturePath, scope: "read" });
+    assert.equal((await raw(read, "/api/v1/service/idle-shutdown", {}, "POST")).status, 403);
+    const busyWork = await (await raw(handle.endpoint, "/api/v1/service/idle-shutdown", {}, "POST")).json();
+    assert.equal(busyWork.armed, false); assert.equal(busyWork.reason, "busy");
+    idleSafe = true;
+    const lease = await api.requestRuntimeService(handle.endpoint, { path: "/api/v1/service/clients", method: "POST", body: { ttlMs: 1000 } });
+    const busyClient = await (await raw(handle.endpoint, "/api/v1/service/idle-shutdown", {}, "POST")).json();
+    assert.equal(busyClient.armed, false); assert.equal(busyClient.reason, "busy");
+    await api.requestRuntimeService(handle.endpoint, { path: `/api/v1/service/clients/${lease.clientId}`, method: "DELETE", body: { leaseToken: lease.leaseToken } });
+    const armed = await (await raw(handle.endpoint, "/api/v1/service/idle-shutdown", {}, "POST")).json();
+    assert.equal(armed.armed, true); assert.equal(armed.graceMs, 120);
+    await delay(50);
+    const next = await api.requestRuntimeService(handle.endpoint, { path: "/api/v1/service/clients", method: "POST", body: { ttlMs: 1000 } });
+    await delay(140);
+    assert.equal((await api.statusRuntimeService({ directory: f.directory })).state, "running");
+    await api.requestRuntimeService(handle.endpoint, { path: `/api/v1/service/clients/${next.clientId}`, method: "DELETE", body: { leaseToken: next.leaseToken } });
+    assert.equal((await (await raw(handle.endpoint, "/api/v1/service/idle-shutdown", {}, "POST")).json()).armed, true);
+    await Promise.race([handle.closed, delay(2000).then(() => { throw new Error("desktop idle shutdown did not close the runtime"); })]);
+    assert.equal((await api.statusRuntimeService({ directory: f.directory })).state, "absent");
+  } finally { await handle?.close().catch(() => {}); f.cleanup(); }
+});
+
+test("business activity during desktop idle grace cancels shutdown", async () => {
+  const api = await load(), f = fixture();
+  let handle: any;
+  try {
+    handle = await api.runRuntimeService({ directory: f.directory, idleTimeoutMs: 60_000, idleShutdownGraceMs: 120, handler: (_request: any, response: any) => {
+      response.writeHead(200, { "content-type": "text/plain" }); response.end("ok"); return true;
+    } });
+    assert.equal((await (await raw(handle.endpoint, "/api/v1/service/idle-shutdown", {}, "POST")).json()).armed, true);
+    const response = await raw(handle.endpoint, "/work");
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), "ok");
+    await delay(160);
+    const status = await api.statusRuntimeService({ directory: f.directory });
+    assert.equal(status.state, "running"); assert.equal(status.clients, 0);
+    assert.equal((await (await raw(handle.endpoint, "/api/v1/service/idle-shutdown", {}, "POST")).json()).armed, true);
+    await Promise.race([handle.closed, delay(2000).then(() => { throw new Error("desktop idle shutdown did not close the runtime"); })]);
+  } finally { await handle?.close().catch(() => {}); f.cleanup(); }
+});
+
 test("discovery fails closed on symlinks, public permissions, oversized metadata and replacement ownership", async () => {
   const api = await load(), f = fixture();
   let handle: any;

@@ -97,6 +97,8 @@ import {
 } from "../apps/studio-web/src/features/agents/AgentLifecyclePanel.js";
 import {
   SettingsAboutPanel,
+  compareVersionStrings,
+  isNewerVersion,
   type SettingsAboutState,
 } from "../apps/studio-web/src/features/settings/SettingsAboutPanel.js";
 import {
@@ -487,7 +489,7 @@ test("general settings hold global display, permission and session defaults", ()
 });
 
 test("CLI settings keep each refresh and latest status scoped to its card or installation", () => {
-  const report = integrationsFixture().command_line_tool;
+  const report = integrationsFixture().command_line_tool!;
   report.installations.unshift({ id: "app", kind: "app", path: report.launcher_path, managed: true, version: "0.1.9", active: true });
   for (const row of report.installations) if (row.kind === "npm") row.active = false;
   const html = renderSettingsAboutPanel({ status: "ready", compatibility: compatibilityFixture(),
@@ -507,9 +509,15 @@ test("CLI settings keep each refresh and latest status scoped to its card or ins
   assert.ok(desktopCard.indexOf("已是最新") > desktopCard.indexOf("最新版本"));
   assert.match(desktopCard, /data-studio-action="refresh-desktop-update"/);
   const cliCard = html.slice(html.indexOf('data-studio-section="settings-command-line-tool"'));
+  const cliSummary = cliCard.slice(0, cliCard.indexOf("studio-cli-table-head"));
   assert.ok(cliCard.indexOf('aria-label="自动检测更新"') < cliCard.indexOf('App 内置'));
   assert.match(cliCard, /data-studio-action="refresh-cli-status"/);
-  assert.doesNotMatch(cliCard, /已是最新/);
+  assert.match(cliSummary, /当前生效 · App 内置/);
+  assert.match(cliSummary, /studio-version-summary-line/);
+  assert.match(cliSummary, /studio-version-state[^>]*data-tone="success"[^>]*>已是最新/);
+  assert.doesNotMatch(cliSummary, /随桌面应用升级/);
+  assert.doesNotMatch(cliSummary, /studio-version-meta/);
+  assert.doesNotMatch(cliCard, /npm 最新版本/);
   assert.match(cliCard, /studio-cli-row-status[^>]*data-tone="success"[^>]*>生效中/);
   assert.match(cliCard, /studio-cli-version-state[^>]*data-tone="warning"[^>]*>有新版本 0\.1\.10/);
   assert.match(cliCard, />已安装 · 2</);
@@ -519,11 +527,11 @@ test("CLI settings keep each refresh and latest status scoped to its card or ins
   assert.doesNotMatch(cliCard, />卸载</);
 });
 
-test("CLI summary and npm row keep latest status scoped to npm", () => {
-  const report = integrationsFixture().command_line_tool;
+test("CLI summary reflects the active channel while npm row keeps its own latest status", () => {
+  const report = integrationsFixture().command_line_tool!;
   const npm = report.installations.find(row => row.kind === "npm")!;
   npm.version = "0.1.10"; npm.latest_version = "0.1.10"; npm.update_available = false; npm.active = false;
-  report.installations.unshift({ id: "app", kind: "app", path: report.launcher_path, managed: true, version: "0.1.10", active: true });
+  report.installations.unshift({ id: "app", kind: "app", path: report.launcher_path, managed: true, version: "0.1.9", active: true });
   const html = renderSettingsAboutPanel({ status: "ready", compatibility: compatibilityFixture(),
     update: { status: "ready", report: updateFixture() } }, undefined, {
       state: { status: "ready", report }, onInstall: async () => {}, onRefresh: async () => {},
@@ -532,11 +540,40 @@ test("CLI summary and npm row keep latest status scoped to npm", () => {
   const listStart = cliCard.indexOf("studio-cli-table-head");
   const summary = cliCard.slice(0, listStart);
   const npmRow = cliCard.slice(listStart);
-  assert.match(summary, /当前生效/);
-  assert.match(summary, /npm 最新版本 0\.1\.10/);
+  assert.match(summary, /当前生效 · App 内置/);
+  assert.match(summary, /studio-version-summary-line/);
+  assert.match(summary, /0\.1\.9/);
   assert.match(summary, /已是最新/);
+  assert.doesNotMatch(summary, /随桌面应用升级|npm 最新版本|npm 全局安装/);
+  assert.doesNotMatch(summary, /studio-version-meta/);
   assert.match(npmRow, /已是最新/);
   assert.doesNotMatch(npmRow, /更新至/);
+
+  const appOutdated = renderSettingsAboutPanel({ status: "ready", compatibility: compatibilityFixture(),
+    update: { status: "ready", report: updateFixture() } }, undefined, {
+      state: { status: "ready", report: {
+        ...report,
+        installations: report.installations.map(row => row.kind === "app" ? { ...row, version: "0.1.8" } : row),
+      } }, onInstall: async () => {}, onRefresh: async () => {},
+    });
+  assert.match(appOutdated.slice(0, appOutdated.indexOf("studio-cli-table-head")), /有新版本 0\.1\.9/);
+
+  const npmActive = renderSettingsAboutPanel({ status: "ready", compatibility: compatibilityFixture(),
+    update: { status: "ready", report: updateFixture() } }, undefined, {
+      state: { status: "ready", report: {
+        ...report,
+        installations: report.installations.map(row => row.kind === "app"
+          ? { ...row, active: false }
+          : row.kind === "npm"
+            ? { ...row, active: true, version: "0.1.9", latest_version: "0.1.10", update_available: true }
+            : row),
+      } }, onInstall: async () => {}, onRefresh: async () => {},
+    });
+  const npmSummary = npmActive.slice(npmActive.indexOf('data-studio-section="settings-command-line-tool"'), npmActive.indexOf("studio-cli-table-head"));
+  assert.match(npmSummary, /当前生效 · npm 全局安装/);
+  assert.equal((npmSummary.match(/npm 全局安装/g) ?? []).length, 1);
+  assert.match(npmSummary, /有新版本 0\.1\.10/);
+  assert.doesNotMatch(npmSummary, /npm 最新版本/);
 });
 
 test("about still holds the automatic update check switches", () => {
@@ -1010,16 +1047,19 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.doesNotMatch(integrations, /Agent 工具/);
   assert.doesNotMatch(integrations, /CLI 可用后才需要安装 Agent Skill/);
   assert.match(integrations, /data-studio-action="refresh-agent-integrations"/);
-  assert.match(integrations, /aria-label="刷新"/);
+  assert.match(integrations, /class="[^"]*studio-refresh-button/);
+  assert.match(integrations, /aria-label="检查更新"/);
+  assert.match(integrations, />检查更新</);
   assert.doesNotMatch(integrations, />刷新</);
   assert.doesNotMatch(integrations, /data-studio-action="refresh-agent-skills|refresh-cli-diagnostics"/);
   assert.doesNotMatch(integrations, /agent-integrations-tabs|agent-integrations-skill-tab|agent-integrations-cli-tab/);
-  assert.match(integrations, />0 \/ 4</);
+  assert.match(integrations, />0 \/ 4 已就绪</);
   // Only opencode has a found CLI with a missing Skill, so the bulk action installs rather than repairs.
   assert.match(integrations, /data-studio-action="install-all-agent-skills"/);
   assert.match(integrations, /mantine-Button-label">一键安装</);
   assert.match(integrations, /data-studio-section="agent-integrations-section"/);
-  assert.match(integrations, />Skill 集成 · 4</);
+  assert.match(integrations, />Skill 集成</);
+  assert.doesNotMatch(integrations, /Skill 集成 · 4/);
   assert.doesNotMatch(integrations, /role="tab"/);
   // Every supported CLI renders as one resource row, so a missing CLI is visible without switching tabs.
   for (const tool of ["codex", "antigravity", "opencode", "claude"]) {
@@ -1070,7 +1110,7 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
       },
     },
   });
-  assert.match(installedIntegrations, />4 \/ 4</);
+  assert.match(installedIntegrations, />4 \/ 4 正常</);
   assert.doesNotMatch(installedIntegrations, />已找到</);
   // Nothing is actionable once every Skill is ok, so the bulk action disappears.
   assert.doesNotMatch(installedIntegrations, /install-all-agent-skills|一键安装|一键修复/);
@@ -1095,7 +1135,7 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   // The first actionable tool opens; codex carries the mismatch here.
   assert.match(mismatchedIntegrations, />内容不一致</);
   assert.doesNotMatch(mismatchedIntegrations, /Re-run `agentmesh skill install|Check file permissions/);
-  assert.match(mismatchedIntegrations, />0 \/ 4</);
+  assert.match(mismatchedIntegrations, />0 \/ 4 已就绪</);
   // A mismatch/unreadable mix is a repair, not a fresh install.
   assert.match(mismatchedIntegrations, /mantine-Button-label">一键修复</);
   const unreadableIntegrations = renderAgentIntegrationsPanel({
@@ -1492,6 +1532,7 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   const operationsCopy = operations.items.flatMap(item => [item.body, ...item.details]).join("\n");
   assert.match(operationsCopy, /窗口关闭按钮[^\n]*有会话正在进行会先确认[^\n]*CLI 的 call \/ run 继续执行/);
   assert.match(operationsCopy, /没有会话在进行时直接退出/);
+  assert.match(operationsCopy, /约 3 秒空闲确认后自动停止/);
   assert.match(operationsCopy, /停止后台服务并退出/);
   assert.match(operationsCopy, /不会自动删除/);
   assert.match(operationsCopy, /历史 Call \/ Run 可在运行记录中查看/);
@@ -2635,11 +2676,11 @@ test("settings header follows the selected tab", () => {
 test("recent updates expose concise release entries and link to the latest GitHub release", () => {
   assert.equal(recentReleaseUrl("1.0.14"), "https://github.com/jinhx128/agentmesh/releases#release-v1.0.14");
   assert.ok(RECENT_UPDATES.length >= 3);
-  assert.deepEqual(RECENT_UPDATES.slice(0, 3).map(release => release.version), ["2.1.6", "2.1.5", "2.1.4"]);
+  assert.deepEqual(RECENT_UPDATES.slice(0, 3).map(release => release.version), ["2.1.7", "2.1.6", "2.1.5"]);
   assert.ok(RECENT_UPDATES[1]?.items.length);
   assert.equal(recentReleaseUrl("2.0.0"), "https://github.com/jinhx128/agentmesh/releases#release-v2.0.0");
   assert.equal(recentReleaseUrl("2.1.0"), "https://github.com/jinhx128/agentmesh/releases#release-v2.1.0");
-  const html = renderStudioElement(React.createElement(RecentUpdatesButton, { latestVersion: "2.1.6" }));
+  const html = renderStudioElement(React.createElement(RecentUpdatesButton, { latestVersion: "2.1.7" }));
   assert.match(html, /更新日志/);
   const source = readFileSync("apps/studio-web/src/features/settings/RecentUpdatesButton.tsx", "utf8");
   assert.match(source, /#release-v/);
@@ -2666,4 +2707,24 @@ test("question hint affordances use the pointer cursor", () => {
   ]) {
     assert.match(readFileSync(file, "utf8"), /HelpTooltip/, `${file} 的问号提示使用共享白底卡片`);
   }
+});
+
+test("app-managed CLI version summary only reports a newer semantic version", () => {
+  assert.equal(compareVersionStrings("0.1.9", "0.1.9"), 0);
+  assert.equal(compareVersionStrings("1.0.9", "1.0.10"), -1);
+  assert.equal(isNewerVersion("v1.0.10", "1.0.9"), true);
+  assert.equal(isNewerVersion("1.0.9", "1.0.10"), false);
+  const report = integrationsFixture().command_line_tool!;
+  const localNewer = {
+    ...report,
+    installations: [{ id: "app", kind: "app", path: "/Applications/AgentMesh.app", managed: true, version: "0.1.10", active: true }],
+  };
+  const html = renderSettingsAboutPanel(
+    { status: "ready", compatibility: compatibilityFixture(), update: { status: "ready", report: updateFixture() } },
+    undefined,
+    { state: { status: "ready", report: localNewer }, onInstall: async () => {}, onRefresh: async () => {} },
+  );
+  const cli = html.slice(html.indexOf('data-studio-section="settings-command-line-tool"'));
+  assert.match(cli, /已是最新/);
+  assert.doesNotMatch(cli, /有新版本/);
 });

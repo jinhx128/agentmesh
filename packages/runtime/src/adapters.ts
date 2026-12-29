@@ -27,6 +27,7 @@ import {
   prepareAdapterInvocation,
   prepareAdapterSessionInvocation,
 } from "./adapters/invocation.js";
+import type { AdapterAttachment } from "./attachments.js";
 import type { AdapterSessionDirective, AdapterStructuredResult } from "./adapters/session.js";
 import { adapterUsageFormat, parseUsageOutput, type CallUsage } from "./calls/usage.js";
 import { writeFileAtomic } from "./packet/io.js";
@@ -299,6 +300,8 @@ export async function runAgentCallAsync(options: {
   timeoutSecs?: number;
   session?: AdapterSessionDirective;
   contextLevel?: ContextLevel;
+  /** Staged files from call/run attachments; provider-native flags are added where supported. */
+  attachments?: AdapterAttachment[];
   /** Opaque runtime metadata; never added to prompts, artifacts, or adapter argv. */
   idempotencyKey?: string;
 }): Promise<AgentCallResult> {

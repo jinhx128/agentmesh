@@ -252,6 +252,46 @@ test("validates repeated packet status against stage node ids", () => {
   assert.match(invalid.errors.join("\n"), /current_stage contains unknown stage: missing_node/);
 });
 
+test("validates optional stage summaries and warnings against stage node ids", () => {
+  const runDir = makeRunDir();
+  test.after(() => rmSync(runDir, { recursive: true, force: true }));
+  const summary = {
+    version: 1,
+    task: "t",
+    outcome: "o",
+    source: "stage",
+    generated_at: "2026-12-29T00:00:00.000Z",
+    source_ref: "plan.md",
+    node_id: "plan",
+    agent_id: "current",
+  };
+  writeFileSync(
+    path.join(runDir, "status.json"),
+    `${JSON.stringify(currentPacketStatus({
+      stage_summaries: { plan: [summary] },
+      stage_summary_warnings: { plan: "none yet" },
+    }), null, 2)}\n`,
+  );
+  assert.equal(validatePacket(runDir).ok, true);
+
+  writeFileSync(
+    path.join(runDir, "status.json"),
+    `${JSON.stringify(currentPacketStatus({
+      stage_summaries: {
+        plan: [{ ...summary, node_id: "review" }],
+        missing: [summary],
+      },
+      stage_summary_warnings: { ghost: "warning" },
+    }), null, 2)}\n`,
+  );
+  const invalid = validatePacket(runDir);
+  assert.equal(invalid.ok, false);
+  const errors = invalid.errors.join("\n");
+  assert.match(errors, /stage_summaries contains unknown stage: missing/);
+  assert.match(errors, /stage summary node_id must match its stage key: plan/);
+  assert.match(errors, /stage_summary_warnings contains unknown stage: ghost/);
+});
+
 test("validates verify packet status and verification artifact", () => {
   const runDir = makeRunDir();
   test.after(() => rmSync(runDir, { recursive: true, force: true }));

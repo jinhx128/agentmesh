@@ -264,7 +264,15 @@ export async function startDesktopRuntimeProxy(options: DesktopRuntimeProxyOptio
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Desktop proxy did not bind loopback.");
     url = `http://127.0.0.1:${address.port}`;
-  } catch (error) { await runtime.detach(); throw error; }
+  } catch (error) {
+    await runtime.detach().catch((detachError: unknown) => {
+      process.stderr.write(`desktop runtime detach failed: ${detachError instanceof Error ? detachError.message : String(detachError)}\n`);
+    });
+    await runtime.requestIdleShutdown().catch((shutdownError: unknown) => {
+      process.stderr.write(`desktop runtime idle shutdown failed: ${shutdownError instanceof Error ? shutdownError.message : String(shutdownError)}\n`);
+    });
+    throw error;
+  }
   if (inbox) poll = setTimeout(() => void pollInbox(), 0).unref();
   return {
     server, url, identity: runtime.identity,
@@ -281,6 +289,9 @@ export async function startDesktopRuntimeProxy(options: DesktopRuntimeProxyOptio
       closed = true; clearTimeout(poll); visible = false; endConnections();
       closing = (async () => {
         await runtime.detach();
+        // The shared runtime stops soon after the last desktop window exits only
+        // if it is idle; new CLI requests or another client cancel that grace.
+        await runtime.requestIdleShutdown().catch(() => {});
         if (!server.listening) return;
         await new Promise<void>((resolve, reject) => {
           server.close(error => error ? reject(error) : resolve());

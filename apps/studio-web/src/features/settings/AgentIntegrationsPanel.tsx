@@ -1,11 +1,9 @@
 import {
-  ActionIcon,
   Alert,
   Badge,
   Box,
   Button,
   Group,
-  Loader,
   Text,
 } from "@mantine/core";
 import { useRef, useState, type ReactElement } from "react";
@@ -89,6 +87,7 @@ export function AgentIntegrationsPanel({
   const report = state.report;
   const toolRows = integrationToolRows(targetRows, report.provider_clis.tools);
   const readyCount = toolRows.filter((row) => row.cli?.found && row.skill.status === "ok").length;
+  const allReady = readyCount === toolRows.length;
   // Only tools whose CLI was found can have their Skill written, so they define the bulk action.
   const actionableRows = toolRows.filter((row) => row.cli?.found && row.skill.status !== "ok");
   const bulkLabel = actionableRows.every((row) => row.skill.status === "missing")
@@ -147,28 +146,42 @@ export function AgentIntegrationsPanel({
       <section className="settings-resource-section" data-studio-section="agent-integrations-section">
         <Group className="settings-resource-section-header" justify="space-between" align="flex-start" gap="md" wrap="nowrap">
           <div className="settings-resource-section-title">
-            <Text fw={800}>Skill 集成 · {toolRows.length}</Text>
+            <Group gap="xs" align="center" wrap="nowrap">
+              <Text fw={800}>Skill 集成</Text>
+              <Badge
+                className="settings-skills-summary-badge"
+                color={allReady ? "green" : "yellow"}
+                variant={allReady ? "light" : "filled"}
+              >
+                {allReady ? `${readyCount} / ${toolRows.length} 正常` : `${readyCount} / ${toolRows.length} 已就绪`}
+              </Badge>
+            </Group>
             <Text size="xs" c="dimmed">管理各 Agent 应用的 CLI 接入、AgentMesh Skill 安装与生效状态。</Text>
           </div>
           <Group className="settings-integration-toolbar" gap="xs" align="center" wrap="nowrap">
-            <Badge color={readyCount === toolRows.length ? "green" : "gray"}>
-              {readyCount} / {toolRows.length}
-            </Badge>
-            <ActionIcon
+            <Button
               type="button"
-              size={24}
-              variant="light"
+              className="studio-refresh-button"
+              size="compact-xs"
+              variant="subtle"
+              color="gray"
               disabled={refreshBusy || busyTarget !== null || bulkBusy}
               data-studio-action="refresh-agent-integrations"
-              onClick={() => void refreshIntegrations(
-                "环境状态已刷新",
-                "环境状态刷新失败",
-              )}
-              title="刷新"
-              aria-label="刷新"
+              onClick={() => {
+                if (!refreshBusy && busyTarget === null && !bulkBusy) {
+                  void refreshIntegrations(
+                    "环境状态已刷新",
+                    "环境状态刷新失败",
+                  );
+                }
+              }}
+              aria-busy={refreshBusy || undefined}
+              title="检查更新"
+              aria-label={refreshBusy ? "检查更新中" : "检查更新"}
+              leftSection={refreshBusy ? <span className="settings-spinner" aria-hidden="true" /> : <RefreshIcon />}
             >
-              {refreshBusy ? <Loader size={15} color="currentColor"/> : <RefreshIcon/>}
-            </ActionIcon>
+              {refreshBusy ? "检查中…" : "检查更新"}
+            </Button>
             {actionableRows.length > 0 ? (
               <Button
                 type="button"

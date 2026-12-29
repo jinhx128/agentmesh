@@ -228,6 +228,25 @@ test("Desktop sidecar stdin visibility commands and EOF detach without stopping 
   } finally { child?.kill("SIGTERM"); await runtime.close(); f.cleanup(); }
 });
 
+test("Desktop quit lets an idle runtime stop after the idle grace", async () => {
+  const api = await load(), f = fixture(); let child: ReturnType<typeof spawn> | undefined;
+  const runtime = await api.runRuntimeService({ directory: f.directory, idleShutdownGraceMs: 120 });
+  try {
+    const entrypoint = fileURLToPath(new URL("../apps/studio-desktop/src/main.js", import.meta.url));
+    child = spawn(process.execPath, [entrypoint, "--launch-json", "--workspace", f.workspace, "--asset-dir", f.assetDir], {
+      env: { ...process.env, AGENTMESH_RUNTIME_DIRECTORY: f.directory }, stdio: ["pipe", "pipe", "pipe"],
+    });
+    let out = "", err = ""; child.stdout!.on("data", chunk => { out += String(chunk); }); child.stderr!.on("data", chunk => { err += String(chunk); });
+    child.stdin!.write(`${JSON.stringify({ schema_version: 1, studio_token: "sidecar-token" })}\n`);
+    await until(() => out.includes("agentmesh_studio_ready"));
+    await until(async () => (await api.statusRuntimeService({ directory: f.directory })).clients === 1);
+    const exit = new Promise<number | null>(resolve => child!.once("exit", resolve));
+    child.stdin!.end(); assert.equal(await exit, 0, err);
+    await until(async () => (await api.statusRuntimeService({ directory: f.directory })).state === "absent");
+    assert.equal(existsSync(path.join(f.directory, "OWNER.json")), false);
+  } finally { child?.kill("SIGTERM"); await runtime.close().catch(() => {}); f.cleanup(); }
+});
+
 test("Desktop stop requires its inspected runtime instance and never targets a replacement owner", async () => {
   const api = await load(), f = fixture(); let host: any;
   const runtime = await api.runRuntimeService({ directory: f.directory, inspectImpact: () => ({ activeCalls: 0, unknownCalls: 0, workspaces: [] }) });

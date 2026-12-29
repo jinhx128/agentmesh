@@ -32,6 +32,17 @@ export function optionValues(args: string[], name: string): string[] {
   return values;
 }
 
+/** True when a value-taking option is present without a usable value. */
+export function hasOptionWithoutValue(args: string[], name: string): boolean {
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] !== name) continue;
+    const value = args[index + 1];
+    if (value === undefined || !value.trim() || value.startsWith("--")) return true;
+    index += 1;
+  }
+  return false;
+}
+
 export function firstPresent(args: string[], names: string[]): string | undefined {
   return names.find((name) => args.includes(name));
 }
@@ -84,6 +95,7 @@ export function positionalArgs(args: string[]): string[] {
     "--status",
     "--entrypoint",
     "--reason",
+    "--summary-file",
     "--related-commit",
     "--related-run-id",
     "--superseded-by-call-id",

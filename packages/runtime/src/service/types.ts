@@ -60,6 +60,8 @@ export interface RunRuntimeServiceOptions {
   onStart?: (identity: RuntimeServiceIdentity) => void | Promise<void>;
   directory?: string;
   idleTimeoutMs?: number;
+  /** Idle confirmation window after a desktop client requests early idle shutdown. */
+  idleShutdownGraceMs?: number;
   drainTimeoutMs?: number;
   handler?: (request: IncomingMessage, response: ServerResponse, context: RuntimeServiceContext) => boolean | Promise<boolean>;
   /** Return false for active work or unknown/unreconciled execution ownership. */

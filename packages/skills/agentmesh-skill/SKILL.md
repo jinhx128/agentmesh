@@ -34,8 +34,9 @@ Treat the following as an AgentMesh request even when the user does not say
 These requests authorize immediate AgentMesh dispatch; do not ask the user to
 confirm that AgentMesh should be used. Resolve every named agent or model through
 `agentmesh agents list --json`. Use `agentmesh call --agent <id>` for one bounded
-opinion, `agentmesh conversations` for tools/multi-turn/team work, and
-`agentmesh run` for workflow stages. Never replace this path with direct
+opinion from a single agent, `agentmesh conversations` for tools/multi-turn/team
+work, and `agentmesh run` for workflow stages including multi-agent checks,
+reviews, discussions, or comparisons in one run. Never replace this path with direct
 `codex exec`, `claude -p`, `opencode run`, or `agy` invocations. This applies even if an earlier message or local convention showed a raw provider command: still resolve the registered agent and dispatch through AgentMesh. If no registered
 agent matches the requested name or model, say which registered labels are
 available and report the gap; do not silently substitute another provider CLI.
@@ -54,17 +55,25 @@ matching saved workflow first:
   each requested reviewer assigned to its review node
   (`--assign review=<agent-id>`, repeated per reviewer) and
   `--assign decide=current`.
+- Multi-agent rule: when the user names two or more agents for the same check,
+  review, discussion, or comparison, create ONE `agentmesh run` and assign all
+  named reviewers to its `review` node (`--assign review=<agent-id>` repeated,
+  `--assign decide=current`). Do NOT launch one `agentmesh call` per agent as a
+  substitute for a multi-agent review or discussion run. Use separate direct
+  calls only when the user explicitly asks for standalone calls, different
+  one-off questions per agent, or no saved workflow fits; say why in that case.
 - Use Task Delivery (`w-f43236a0`) for end-to-end implementation and
   verification, Implementation Plan (`w-4963ede2`) for planning, Research and
   Handoff (`w-218be11e`) for research or handoff, and Release Check
   (`w-67ef1b1f`) for release checks when they fit the request.
-- Fall back to `agentmesh call` or conversations when no saved workflow fits,
-  the user explicitly wants discussion, or the workflow is unavailable.
+- A single-agent bounded question falls back to one `agentmesh call` (or a
+  conversation for multi-turn/team work) only when no saved workflow fits or the
+  workflow is unavailable.
 
 ## Workspace client boundary
 
 AgentMesh Desktop 是以工作空间为核心的独立客户端。Desktop、CLI、SDK 与外部入口 agent
-共用认证 runtime。关闭窗口或退出 Desktop 时，正在进行的会话经确认后暂停，再断开 UI lease；CLI call / run 继续；quitting pauses running conversations after confirmation and never stops the runtime or CLI work.
+共用认证 runtime。关闭窗口或退出 Desktop 时，正在进行的会话经确认后暂停，再断开 UI lease；CLI call / run 继续。没有其他客户端、进行中请求或进行中/待核对工作时，断开后约 3 秒空闲确认后自动停止 runtime；确认期内出现新的 CLI 请求或客户端租约会取消停服，有工作时 runtime 继续运行，完成后空闲 5 分钟自动退出；quitting pauses running conversations after confirmation and never stops CLI work; an idle runtime stops shortly after the last desktop client exits unless new work arrives.
 Stopping the runtime is an explicit action that cancels in-flight CLI work: Desktop 恢复中心 → 后台服务 shows cross-workspace
 impact and asks for confirmation; `agentmesh service stop` stops at once without a preview. Unknown owners or outcomes retain evidence and must never be replayed blindly.
 
@@ -137,8 +146,8 @@ agentmesh call --agent <agent-id> --prompt-file /absolute/question.md --title "�
 - `call` runs that agent's own provider CLI in the current workspace and, when
   it ends, returns `call_id`, `status`, `exit_code`, `output`, and `stderr`.
   Use `--prompt` for short text, `--prompt-file` for a longer question,
-  `--timeout-secs` to bound the wait, and `--json` whenever the result will be
-  used. `stderr` is provider noise, not the answer: by default it is empty on
+  `--file <path>` (repeatable) to attach images or other files, `--timeout-secs`
+  to bound the wait, and `--json` whenever the result will be used. `stderr` is provider noise, not the answer: by default it is empty on
   success and holds only the last lines on failure, with the full size in
   `stderr_bytes` and the full text kept in the call record. Pass
   `--stderr full` only when you must read all of it. `--output-file`
@@ -149,6 +158,16 @@ agentmesh call --agent <agent-id> --prompt-file /absolute/question.md --title "�
 - A direct call is one question and one answer. For ongoing member work with
   tools, files, and multiple turns, use the workspace conversation commands in
   the boundary section above instead.
+- Files and images attached to the entry conversation are not forwarded
+  automatically. Pass them explicitly with repeated `--file <path>` on
+  `agentmesh call` or `agentmesh run create`: AgentMesh stages the original
+  files with the call/run record, injects bounded extracted text from text,
+  PDF, DOCX and XLSX files into the prompt, and uses provider-native attachment
+  flags where supported (for example Codex images and OpenCode files). Other
+  formats stay staged at paths named in the prompt for the agent's file tools.
+  `--context-file` remains for UTF-8 context text. Do not pretend a reviewer
+  saw a file you did not pass; report it if the agent could not access the
+  material.
 
 - Keep prompt material in this stable order: assigned role and expected answer, shared task and constraints, objective evidence, then only the changes needed for this turn. Put request IDs, timestamps, titles and temporary paths in AgentMesh metadata rather than in the repeated prompt body.
 - Context levels are `full`, `skills`, and `lean`: `full` loads the CLI defaults including instructions, Skills, plugins, MCP, hooks, and the complete tool set, `skills` keeps instructions and Skills while turning off plugins, MCP, hooks, and other optional extensions, and `lean` also turns off Skills. Use the lowest level that preserves what the task needs. The configured Agent stores its default as `context_level`; an explicit `--context` only overrides that Call. If an adapter cannot enforce the requested level, it rejects the Call instead of silently falling back.
@@ -165,10 +184,26 @@ Use `--json` for recorded direct calls whose result will be consumed. Read the
 consumer has made a real downstream decision:
 
 ```bash
-agentmesh calls mark <call-id> --status accepted --reason "used in implementation" --json
-agentmesh calls mark <call-id> --status rejected --reason "discarded after verification" --json
-agentmesh calls select <call-id> --reason "selected from comparison group" --json
+agentmesh calls mark <call-id> --status accepted --reason "used in implementation" --summary-file /abs/call-summary.json --json
+agentmesh calls mark <call-id> --status rejected --reason "discarded after verification" --summary-file /abs/call-summary.json --json
+agentmesh calls select <call-id> --reason "selected from comparison group" --summary-file /abs/call-summary.json --json
 ```
+
+Always generate and pass `--summary-file` when recording the decision so
+Studio shows an accurate 「调用概览」 card. The file is plain JSON with only these fields:
+
+```json
+{"task": "这次调用要回答的问题", "outcome": "回答要点或结论，1-300 字", "process": "可选的推理/验证过程，1-200 字"}
+```
+
+`task` is required and 1-100 characters; `outcome` is required and 1-300
+characters; `process` is optional and at most 200 characters. Summarize for a
+human reader instead of copying the prompt or output verbatim. The summary is
+optional only in that a missing or invalid file still updates `result_status`
+and records a `summary_warning`; Studio then has no accurate overview. Do not
+retry the decision just because the summary failed.
+`rejected` keeps the summary and Studio marks it 「未采纳」; superseding an
+earlier selected call clears that earlier summary.
 
 - Mark `accepted` only when the output materially influences subsequent work.
 - Mark `rejected` only after the consumer explicitly discards the output.
@@ -317,6 +352,32 @@ agentmesh run attach <run-id> --node review --agent current --file review.md
 agentmesh run prompt <run-id> --node decide
 agentmesh run attach <run-id> --node decide --file decision.md
 ```
+
+The final `decide` stage writes the structured 「运行概览」 summary. End
+`decision.md` (or `decision_2.md`) with exactly one `agentmesh-summary` fenced
+JSON block and no text after it:
+
+````markdown
+```agentmesh-summary
+{"task": "这次运行要完成的任务", "outcome": "最终结论，1-300 字", "process": "可选的关键过程，1-200 字"}
+```
+````
+
+`task` is required and 1-100 characters; `outcome` is required and 1-300
+characters; `process` is optional and at most 200 characters; no extra keys are
+allowed. The summary is optional and never blocks stage completion: a missing,
+duplicate or invalid block records a `summary_warning`, and does not add an
+entry to `artifacts.toml`.
+
+Every non-`decide` stage also records its own stage summary. End the stage
+artifact with exactly one `agentmesh-stage-summary` fenced JSON block (same
+`task` / `outcome` / `process` fields and limits) and no text after it; a
+multi-reviewer review or multi-verifier verify node writes one such block at the
+end of each reviewer/verifier artifact. `decide` reuses its
+`agentmesh-summary` block for the stage summary. Runtime extracts the block
+automatically when the node completes into `status.json` under
+`stage_summaries[node_id]`; missing or invalid blocks only record
+`stage_summary_warnings[node_id]` and never block completion.
 
 Worker nodes are advanced explicitly:
 

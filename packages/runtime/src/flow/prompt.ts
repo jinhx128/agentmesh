@@ -15,6 +15,7 @@ import { refreshReleaseEvidenceSummary } from "../release/check.js";
 import {
   listRawReviewOutputs,
   RAW_REVIEW_OUTPUTS_HEADING,
+  reviewOutputPathForNode,
   reviewerSessionProvenanceMarkdown,
   usableRawReviewerIdsForNodes,
   safeReviewArtifactId,
@@ -25,6 +26,7 @@ import {
   assertStageInRun,
   stageAgents,
   stageArtifactFile,
+  stageFanoutOutputPath,
   stageNodeForId,
   stageNodes,
 } from "./state.js";
@@ -44,6 +46,7 @@ const REVIEWER_SESSION_DELTA_END = "<!-- agentmesh:reviewer-session-delta:end --
 
 export interface StagePromptOptions {
   reviewerSessionDelta?: boolean;
+  outputPath?: string;
 }
 
 export function buildStagePrompt(
@@ -66,6 +69,7 @@ export function buildStagePrompt(
   const request = readOptional(path.join(runDir, "request.md"));
   const assignment = readOptional(path.join(runDir, "assignment.toml"));
   const context = readOptional(path.join(runDir, "context.md"));
+  const attachments = readOptional(path.join(runDir, "attachments.md"));
   const releaseSummary = readOptional(path.join(runDir, "release-summary.md"));
   const sections = [
     "# AgentMesh Dispatch",
@@ -91,6 +95,9 @@ export function buildStagePrompt(
       contextReferencePromptContent(context, `${packetDisplayPath(runDir, cwd)}/context.md`),
       "",
     );
+  }
+  if (attachments.trim()) {
+    sections.push(attachments.trimEnd(), "");
   }
   sections.push(...orderedPriorEvidenceSections(runDir, status, node.id));
   if (node.type === "decide") {
@@ -175,6 +182,20 @@ export function buildStagePrompt(
       "",
     );
   }
+  const multiAgent = stageAgents(status, node.id).length > 1;
+  if (node.type === "decide") {
+    if (!multiAgent) {
+      sections.push(
+        decisionSummaryContractSection(stageSummaryArtifactFile(runDir, status, node, agentId, options.outputPath)),
+        "",
+      );
+    }
+  } else if (!(node.type === "plan" && multiAgent)) {
+    sections.push(
+      stageSummaryContractSection(stageSummaryArtifactFile(runDir, status, node, agentId, options.outputPath)),
+      "",
+    );
+  }
   const prompt = sections.filter((section) => section.length > 0).join("\n");
   return options.reviewerSessionDelta
     ? withReviewerSessionDelta(prompt, context)
@@ -207,6 +228,65 @@ export function withReviewerSessionDelta(prompt: string, context: string): strin
     "- previous_file_line_references_are_stale: true",
     "- authoritative_evidence: current packet request/diff/verification/corrections",
     REVIEWER_SESSION_DELTA_END,
+  ].join("\n");
+}
+
+export function stageSummaryContractSection(artifactFile: string): string {
+  return [
+    "## Stage Summary Contract",
+    "",
+    `At the very end of \`${artifactFile}\`, after all stage content, append exactly one fenced JSON block with the info string \`agentmesh-stage-summary\`:`,
+    "",
+    "```agentmesh-stage-summary",
+    '{"task":"...","outcome":"...","process":"..."}',
+    "```",
+    "",
+    "- `task` (required, 1-100 characters): what this stage was asked to do.",
+    "- `outcome` (required, 1-300 characters): what this stage actually produced or concluded, not a raw excerpt.",
+    "- `process` (optional, 1-200 characters): key verification, review, or retry facts.",
+    "- Use the request's language. Include no extra fields and no text after the closing fence.",
+    "- The artifact must contain exactly one `agentmesh-stage-summary` block.",
+  ].join("\n");
+}
+
+function stageSummaryArtifactFile(
+  runDir: string,
+  status: PacketStatus,
+  node: { id: string; type: string },
+  agentId?: string,
+  outputPath?: string,
+): string {
+  if (outputPath) {
+    return relativePacketPath(runDir, outputPath);
+  }
+  const agents = stageAgents(status, node.id);
+  const requestedAgent = agentId?.trim();
+  const targetAgent = requestedAgent || (agents.includes("current") ? "current" : agents[0] ?? "current");
+  if (node.type === "review" && requestedAgent) {
+    const stageNode = stageNodeForId(status, node.id);
+    return relativePacketPath(runDir, reviewOutputPathForNode(runDir, stageNode, targetAgent));
+  }
+  if (node.type === "verify" && agents.length > 1) {
+    return relativePacketPath(runDir, stageFanoutOutputPath(runDir, status, node.id, targetAgent));
+  }
+  return stageArtifactFile(status, node.id);
+}
+
+export function decisionSummaryContractSection(artifactFile: string): string {
+  return [
+    "## Decision Summary Contract",
+    "",
+    `At the very end of \`${artifactFile}\`, after all decision content, append exactly one fenced JSON block with the info string \`agentmesh-summary\`:`,
+    "",
+    "```agentmesh-summary",
+    '{"task":"...","outcome":"...","process":"..."}',
+    "```",
+    "",
+    "- `task` (required, 1-100 characters): what this run was asked to do.",
+    "- `outcome` (required, 1-300 characters): the final decision or result, not a raw excerpt.",
+    "- `process` (optional, 1-200 characters): key verification, review, or retry facts.",
+    "- Use the request's language. Include no extra fields and no text after the closing fence.",
+    "- The artifact must contain exactly one `agentmesh-summary` block.",
   ].join("\n");
 }
 
